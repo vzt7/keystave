@@ -1,0 +1,232 @@
+use std::path::Path;
+
+use keystone_core::{
+    InvalidateRequest, UpsertCaseRequest, UpsertNodeInput, Vault, ViewportDimension,
+};
+use keystone_renderer::WorkbenchController;
+use tempfile::TempDir;
+
+#[test]
+fn m3_exit_gate_1_120fps_rigid_sync_300_nodes_500_edges() {
+    let tmp = TempDir::new().expect("tempdir");
+    let mut vault = Vault::init(tmp.path()).expect("init vault");
+
+    // Populate ~300 Chinese nodes and >= 500 polarized edges
+    let mut nodes = Vec::with_capacity(300);
+    for i in 0..300 {
+        let id = format!("f-{i:03}");
+        let causes = if i >= 1 {
+            vec![format!("#f-{:03}", i - 1)]
+        } else {
+            vec![]
+        };
+        let supports = if i >= 2 {
+            vec![format!("#f-{:03}", i - 2)]
+        } else {
+            vec![]
+        };
+
+        let day = 1 + (i % 25);
+        let rec_date = if i < 150 {
+            format!("2026-06-{day:02}")
+        } else {
+            format!("2026-07-{day:02}")
+        };
+
+        nodes.push(UpsertNodeInput {
+            id,
+            node_type: if i % 5 == 0 {
+                "decision".to_string()
+            } else if i % 3 == 0 {
+                "note".to_string()
+            } else {
+                "fact".to_string()
+            },
+            event_time: Some(rec_date.clone()),
+            entities: vec![format!("实体{}", i % 6)],
+            is_folded: Some(false),
+            recorded_at: Some(rec_date),
+            invalidated_at: None,
+            content: format!("中文案卷节点 #{i:03}：多维时空沙盘高帧率渲染测试卡片"),
+            causes,
+            supports,
+            depends_on: vec![],
+            links: vec![],
+            falsifies: vec![],
+            supersedes: vec![],
+        });
+    }
+
+    vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: "massive-benchmark-case".to_string(),
+                case_meta: None,
+                branch_id: "main".to_string(),
+                section_heading: Some("300 Nodes & 500+ Edges Benchmark".to_string()),
+                nodes,
+            },
+            "m3-bench",
+        )
+        .expect("upsert 300 nodes");
+
+    // Invalidate #f-010 on 2026-07-20 via #f-200 so we can test Bi-Temporal Time-Travel Scrubber restoration
+    vault
+        .invalidate(
+            &InvalidateRequest {
+                case_id: "massive-benchmark-case".to_string(),
+                branch_id: "main".to_string(),
+                target_node_id: "#f-010".to_string(),
+                falsified_by_node_id: Some("#f-200".to_string()),
+                invalidated_at: Some("2026-07-20".to_string()),
+            },
+            "m3-bench",
+        )
+        .expect("invalidate f-010");
+
+    let mut wb = WorkbenchController::new(vault, 1920, 1080).expect("init workbench controller");
+    assert!(
+        wb.current_scene.nodes.len() >= 300,
+        "Expected >= 300 nodes, got {}",
+        wb.current_scene.nodes.len()
+    );
+    assert!(
+        wb.current_scene.edges.len() >= 500,
+        "Expected >= 500 edges, got {}",
+        wb.current_scene.edges.len()
+    );
+
+    // Morph 2.5D -> 3D -> 2D while measuring 120fps frame time (< 8,333µs) and 0.0 anchor drift
+    wb.set_viewport_dimension(ViewportDimension::D3)
+        .expect("switch to 3D");
+
+    let mut total_frame_micros = 0u128;
+    let frames = 30usize;
+    for _ in 0..frames {
+        let telemetry = wb.step_frame(1.0 / 120.0).expect("step frame");
+        assert!(
+            telemetry.max_anchor_drift_error < 1e-4,
+            "Card quad and 3D curve anchor drifted by {}",
+            telemetry.max_anchor_drift_error
+        );
+        total_frame_micros += telemetry.frame_time_micros;
+    }
+
+    // After 30 frames at 120fps (250ms < 300ms), camera morphing must be settled!
+    assert!(
+        wb.renderer.camera.is_morph_settled(),
+        "Camera morphing must settle within <300ms"
+    );
+
+    let avg_frame_micros = total_frame_micros / (frames as u128);
+    assert!(
+        avg_frame_micros < 8_333,
+        "Expected 120fps (<8333µs/frame), got {avg_frame_micros}µs"
+    );
+
+    // Verify Bi-Temporal Time-Travel Scrubber restores #f-010 when scrubbed back to 2026-06-30
+    let historical_frame = wb
+        .set_scrubber_timestamp(Some("2026-06-30".to_string()))
+        .expect("scrub to 2026-06-30");
+    assert!(
+        historical_frame.restored_falsified_nodes_at_scrubber >= 1,
+        "Scrubbing to 2026-06-30 must restore f-010 (invalidated later on 2026-07-20)"
+    );
+    assert!(
+        historical_frame.active_visible_nodes_at_scrubber < wb.current_scene.nodes.len(),
+        "Future July nodes must be hidden when scrubbed to 2026-06-30"
+    );
+
+    // Highlight @实体0 thread ribbon
+    let entity_frame = wb
+        .highlight_entity_thread(Some("实体0".to_string()))
+        .expect("highlight entity thread");
+    assert!(entity_frame.frame_time_micros < 8_333);
+}
+
+#[test]
+fn m3_exit_gate_2_dual_end_live_growth_under_100ms() {
+    let tmp = TempDir::new().expect("tempdir");
+    let vault = Vault::init(tmp.path()).expect("init vault");
+    let mut wb = WorkbenchController::new(vault, 1280, 720).expect("init workbench");
+
+    // Simulate external MCP (`cc`) writing a new node into the sample case on disk
+    let mut external_vault = Vault::open(tmp.path()).expect("open external vault");
+    let sample_case_id = external_vault.overview().unwrap().cases[0].case_id.clone();
+
+    let external_upsert = external_vault
+        .upsert(
+            &UpsertCaseRequest {
+                case_id: sample_case_id.clone(),
+                case_meta: None,
+                branch_id: "main".to_string(),
+                section_heading: Some("External MCP Live Write".to_string()),
+                nodes: vec![UpsertNodeInput {
+                    id: "d-999".to_string(),
+                    node_type: "decision".to_string(),
+                    event_time: Some("2026-10-15".to_string()),
+                    entities: vec!["合伙人A".to_string()],
+                    is_folded: Some(false),
+                    recorded_at: Some("2026-10-15".to_string()),
+                    invalidated_at: None,
+                    content: "外部 Claude Code 通过 MCP 实时写入的新决策节点".to_string(),
+                    causes: vec![],
+                    supports: vec![],
+                    depends_on: vec![],
+                    links: vec![],
+                    falsifies: vec![],
+                    supersedes: vec![],
+                }],
+            },
+            "mcp-cc",
+        )
+        .expect("external mcp upsert");
+
+    let growth = wb
+        .sync_external_file_and_grow(Path::new(&external_upsert.file_path))
+        .expect("sync external file and grow");
+    assert!(
+        growth
+            .newly_grown_node_ids
+            .iter()
+            .any(|id| id.trim_start_matches('#') == "d-999"),
+        "Expected newly grown node d-999, got {:?}",
+        growth.newly_grown_node_ids
+    );
+    assert!(
+        growth.total_elapsed_micros < 100_000,
+        "Dual-end live growth must complete in <100ms (100,000µs), took {}µs",
+        growth.total_elapsed_micros
+    );
+
+    // Also test built-in Cmd+K dump & one-click Undo refresh
+    let dump_res = wb
+        .submit_cmd_k_dump(
+            Some(sample_case_id.clone()),
+            "2026-10-15 和 @合伙人A 复盘后决定启动自动对账网关。",
+        )
+        .expect("cmd+k dump");
+    assert!(!dump_res.upsert.upserted_node_ids.is_empty());
+
+    let undo_res = wb
+        .undo_last_mutation(Some(dump_res.upsert.mutation_id))
+        .expect("undo last mutation");
+    assert_eq!(undo_res.undo.case_id, sample_case_id);
+}
+
+#[test]
+fn m3_exit_gate_3_realtime_theme_switching_under_16ms() {
+    let tmp = TempDir::new().expect("tempdir");
+    let vault = Vault::init(tmp.path()).expect("init vault");
+    let mut wb = WorkbenchController::new(vault, 1280, 720).expect("init workbench");
+
+    for theme_id in ["blueprint_cad", "outer_wilds_stars", "tva_timeline"] {
+        let sw = wb.set_visual_theme(theme_id).expect("switch theme");
+        assert_eq!(sw.frame.active_theme_id, theme_id);
+        assert!(
+            sw.total_frame_micros < 16_000,
+            "Theme switch to {theme_id} must finish in <16ms (16,000µs), took {}µs",
+            sw.total_frame_micros
+        );
+    }
+}

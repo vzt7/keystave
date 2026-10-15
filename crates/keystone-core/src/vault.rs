@@ -1,0 +1,771 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+use serde::{Deserialize, Serialize};
+use uuid::Uuid;
+
+use crate::ast::{
+    parse_case_markdown, parse_principles_markdown, weave_invalidation_into_case_markdown,
+    weave_upsert_into_case_markdown, AstNode, CaseMetaPatch, UpsertNodeInput,
+};
+use crate::error::{KeystoneError, Result};
+use crate::graph::{
+    BranchWhatIfRequest, BranchWhatIfResponse, GraphDb, InvalidateRequest, InvalidateResponse,
+    OverviewResponse, RecallRequest, RecallResponse, MAIN_BRANCH,
+};
+use crate::mode::ModeSchema;
+use crate::templates;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultConfigFile {
+    #[serde(default)]
+    pub vault: VaultSection,
+    #[serde(default)]
+    pub router: RouterSection,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultSection {
+    #[serde(default = "default_mode_id")]
+    pub default_mode: String,
+    #[serde(default = "default_theme_id")]
+    pub default_theme: String,
+    #[serde(default = "default_camera_mode")]
+    pub default_camera: String,
+}
+
+impl Default for VaultSection {
+    fn default() -> Self {
+        Self {
+            default_mode: default_mode_id(),
+            default_theme: default_theme_id(),
+            default_camera: default_camera_mode(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RouterSection {
+    #[serde(default = "default_provider")]
+    pub provider: String,
+    #[serde(default = "default_model")]
+    pub model: String,
+    #[serde(default = "default_base_url")]
+    pub base_url: String,
+    #[serde(default = "default_api_key_env")]
+    pub api_key_env: String,
+}
+
+impl Default for RouterSection {
+    fn default() -> Self {
+        Self {
+            provider: default_provider(),
+            model: default_model(),
+            base_url: default_base_url(),
+            api_key_env: default_api_key_env(),
+        }
+    }
+}
+
+fn default_mode_id() -> String {
+    "decision_os".to_string()
+}
+fn default_theme_id() -> String {
+    "tva_timeline".to_string()
+}
+fn default_camera_mode() -> String {
+    "2.5d".to_string()
+}
+fn default_provider() -> String {
+    "ollama".to_string()
+}
+fn default_model() -> String {
+    "qwen2.5:14b".to_string()
+}
+fn default_base_url() -> String {
+    "http://127.0.0.1:11434/v1".to_string()
+}
+fn default_api_key_env() -> String {
+    "KEYSTONE_LLM_API_KEY".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpsertCaseRequest {
+    pub case_id: String,
+    #[serde(default)]
+    pub case_meta: Option<CaseMetaPatch>,
+    #[serde(default = "default_branch")]
+    pub branch_id: String,
+    #[serde(default)]
+    pub section_heading: Option<String>,
+    pub nodes: Vec<UpsertNodeInput>,
+}
+
+fn default_branch() -> String {
+    MAIN_BRANCH.to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpsertCaseResponse {
+    pub case_id: String,
+    pub file_path: String,
+    pub upserted_node_ids: Vec<String>,
+    pub mutation_id: String,
+    pub sync_elapsed_micros: u128,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RebuildStats {
+    pub cases_synced: usize,
+    pub principles_synced: usize,
+    pub snapshot_hash: String,
+    pub elapsed_micros: u128,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UndoResponse {
+    pub mutation_id: String,
+    pub case_id: String,
+    pub file_path: String,
+}
+
+pub struct Vault {
+    root: PathBuf,
+    config: VaultConfigFile,
+    db: GraphDb,
+    mode_cache: std::collections::BTreeMap<String, ModeSchema>,
+}
+
+impl Vault {
+    /// Initializes a new Keystone Vault at `root` with default modes, themes, sample principles, and sample case.
+    pub fn init(root: impl AsRef<Path>) -> Result<Self> {
+        let raw_root = root.as_ref().to_path_buf();
+        fs::create_dir_all(&raw_root)?;
+        let root = fs::canonicalize(&raw_root).unwrap_or(raw_root);
+        let ks_dir = root.join(".keystone");
+        let modes_dir = ks_dir.join("modes");
+        let themes_dir = ks_dir.join("themes");
+        let principles_dir = root.join("principles");
+        let cases_dir = root.join("cases");
+
+        fs::create_dir_all(&modes_dir)?;
+        fs::create_dir_all(&themes_dir)?;
+        fs::create_dir_all(&principles_dir)?;
+        fs::create_dir_all(&cases_dir)?;
+
+        write_if_missing(&root.join(".gitignore"), templates::VAULT_GITIGNORE)?;
+        write_if_missing(&ks_dir.join("config.toml"), templates::DEFAULT_CONFIG_TOML)?;
+
+        write_if_missing(
+            &modes_dir.join("decision_os.yml"),
+            templates::MODE_DECISION_OS_YML,
+        )?;
+        write_if_missing(
+            &modes_dir.join("narrative_engine.yml"),
+            templates::MODE_NARRATIVE_ENGINE_YML,
+        )?;
+        write_if_missing(
+            &modes_dir.join("adr_architect.yml"),
+            templates::MODE_ADR_ARCHITECT_YML,
+        )?;
+
+        write_if_missing(
+            &themes_dir.join("tva_timeline.yml"),
+            templates::THEME_TVA_TIMELINE_YML,
+        )?;
+        write_if_missing(
+            &themes_dir.join("blueprint_cad.yml"),
+            templates::THEME_BLUEPRINT_CAD_YML,
+        )?;
+        write_if_missing(
+            &themes_dir.join("outer_wilds_stars.yml"),
+            templates::THEME_OUTER_WILDS_STARS_YML,
+        )?;
+
+        write_if_missing(
+            &principles_dir.join("core-principles.md"),
+            templates::SAMPLE_PRINCIPLES_MD,
+        )?;
+        write_if_missing(
+            &cases_dir.join("2025-w-partnership.md"),
+            templates::SAMPLE_CASE_W_PARTNERSHIP_MD,
+        )?;
+
+        let mut vault = Self::open(&root)?;
+        vault.sync_all()?;
+        Ok(vault)
+    }
+
+    /// Opens an existing Keystone Vault at `root`. If `graph.sqlite` was deleted, automatically rebuilds it.
+    pub fn open(root: impl AsRef<Path>) -> Result<Self> {
+        let raw_root = root.as_ref().to_path_buf();
+        let root = fs::canonicalize(&raw_root).unwrap_or(raw_root);
+        let ks_dir = root.join(".keystone");
+        if !ks_dir.exists() {
+            return Err(KeystoneError::VaultNotInitialized(root));
+        }
+
+        let config_path = ks_dir.join("config.toml");
+        let config: VaultConfigFile = if config_path.exists() {
+            let raw = fs::read_to_string(&config_path)?;
+            toml::from_str(&raw)?
+        } else {
+            toml::from_str(templates::DEFAULT_CONFIG_TOML)?
+        };
+
+        let sqlite_path = ks_dir.join("graph.sqlite");
+        let db_existed = sqlite_path.exists();
+        let db = GraphDb::open(&sqlite_path)?;
+
+        let mut vault = Self {
+            root,
+            config,
+            db,
+            mode_cache: std::collections::BTreeMap::new(),
+        };
+        if !db_existed {
+            vault.sync_all()?;
+        }
+        Ok(vault)
+    }
+
+    fn get_mode_schema(&mut self, mode_id: &str) -> Result<ModeSchema> {
+        if let Some(s) = self.mode_cache.get(mode_id) {
+            return Ok(s.clone());
+        }
+        let s = ModeSchema::load_from_vault(&self.root, mode_id)?;
+        self.mode_cache.insert(mode_id.to_string(), s.clone());
+        Ok(s)
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn config(&self) -> &VaultConfigFile {
+        &self.config
+    }
+
+    pub fn db(&self) -> &GraphDb {
+        &self.db
+    }
+
+    pub fn db_mut(&mut self) -> &mut GraphDb {
+        &mut self.db
+    }
+
+    /// Synchronizes all `principles/*.md` and `cases/*.md` files in deterministic alphabetical order.
+    pub fn sync_all(&mut self) -> Result<(usize, usize)> {
+        let mut principles_synced = 0;
+        let principles_dir = self.root.join("principles");
+        if principles_dir.exists() {
+            let mut entries: Vec<PathBuf> = fs::read_dir(&principles_dir)?
+                .filter_map(|e| e.ok().map(|d| d.path()))
+                .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("md"))
+                .collect();
+            entries.sort();
+            for path in entries {
+                if self.sync_file(&path)? {
+                    principles_synced += 1;
+                }
+            }
+        }
+
+        let mut cases_synced = 0;
+        let cases_dir = self.root.join("cases");
+        if cases_dir.exists() {
+            let mut entries: Vec<PathBuf> = fs::read_dir(&cases_dir)?
+                .filter_map(|e| e.ok().map(|d| d.path()))
+                .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("md"))
+                .collect();
+            entries.sort();
+            for path in entries {
+                if self.sync_file(&path)? {
+                    cases_synced += 1;
+                }
+            }
+        }
+
+        Ok((cases_synced, principles_synced))
+    }
+
+    /// Incrementally syncs a single `.md` file (`cases/*.md` or `principles/*.md`) into SQLite in `<5ms`.
+    pub fn sync_file(&mut self, file_path: &Path) -> Result<bool> {
+        let abs_path = if file_path.is_absolute() || file_path.exists() {
+            fs::canonicalize(file_path).unwrap_or_else(|_| file_path.to_path_buf())
+        } else {
+            self.root.join(file_path)
+        };
+        let raw = fs::read_to_string(&abs_path)?;
+        let content_hash = blake3::hash(raw.as_bytes()).to_hex().to_string();
+        let rel_path = abs_path
+            .strip_prefix(&self.root)
+            .unwrap_or(file_path)
+            .to_string_lossy()
+            .replace('\\', "/");
+
+        if rel_path.starts_with("principles/") {
+            let doc = parse_principles_markdown(&raw)?;
+            self.db.sync_principles_doc(&rel_path, &content_hash, &doc)
+        } else {
+            let doc = parse_case_markdown(&raw)?;
+            let mode_schema = self.get_mode_schema(&doc.frontmatter.mode)?;
+            self.db
+                .sync_case_doc(&rel_path, &content_hash, &doc, &mode_schema)
+        }
+    }
+
+    /// Cold-rebuilds `.keystone/graph.sqlite` from scratch using only `.md` files on disk.
+    pub fn rebuild(&mut self) -> Result<RebuildStats> {
+        let start = Instant::now();
+        let ks_dir = self.root.join(".keystone");
+        let sqlite_path = ks_dir.join("graph.sqlite");
+        let wal_path = ks_dir.join("graph.sqlite-wal");
+        let shm_path = ks_dir.join("graph.sqlite-shm");
+
+        // Replace current connection with an in-memory one so file handles are closed before removing sqlite files
+        self.db = GraphDb::open_in_memory()?;
+        if sqlite_path.exists() {
+            let _ = fs::remove_file(&sqlite_path);
+        }
+        if wal_path.exists() {
+            let _ = fs::remove_file(&wal_path);
+        }
+        if shm_path.exists() {
+            let _ = fs::remove_file(&shm_path);
+        }
+
+        self.db = GraphDb::open(&sqlite_path)?;
+        let (cases_synced, principles_synced) = self.sync_all()?;
+        let snapshot_hash = self.db.snapshot_hash()?;
+
+        Ok(RebuildStats {
+            cases_synced,
+            principles_synced,
+            snapshot_hash,
+            elapsed_micros: start.elapsed().as_micros(),
+        })
+    }
+
+    /// Directly weaves structured nodes into `cases/<case_id>.md`, records an Undo snapshot in `mutation_log`,
+    /// and syncs SQLite in `<5ms`.
+    pub fn upsert(
+        &mut self,
+        req: &UpsertCaseRequest,
+        source_channel: &str,
+    ) -> Result<UpsertCaseResponse> {
+        let start = Instant::now();
+        let case_file = self.root.join("cases").join(format!("{}.md", req.case_id));
+        let rel_path = format!("cases/{}.md", req.case_id);
+
+        let previous_markdown = if case_file.exists() {
+            Some(fs::read_to_string(&case_file)?)
+        } else {
+            None
+        };
+
+        let mode_id = req
+            .case_meta
+            .as_ref()
+            .and_then(|m| m.mode.clone())
+            .or_else(|| {
+                previous_markdown
+                    .as_deref()
+                    .and_then(|raw| parse_case_markdown(raw).ok().map(|d| d.frontmatter.mode))
+            })
+            .unwrap_or_else(|| self.config.vault.default_mode.clone());
+
+        let mode_schema = self.get_mode_schema(&mode_id)?;
+
+        let ast_nodes: Vec<AstNode> = req
+            .nodes
+            .iter()
+            .cloned()
+            .map(|input| {
+                let (_, default_folded) = mode_schema.resolve_node_type(&input.node_type);
+                input.into_ast_node(default_folded, req.section_heading.clone())
+            })
+            .collect();
+
+        let upserted_node_ids: Vec<String> = ast_nodes.iter().map(|n| n.id.clone()).collect();
+
+        let updated_markdown = weave_upsert_into_case_markdown(
+            previous_markdown.as_deref(),
+            &req.case_id,
+            req.case_meta.as_ref(),
+            req.section_heading.as_deref(),
+            &ast_nodes,
+            &self.config.vault.default_mode,
+        )?;
+
+        atomic_write_string(&case_file, &updated_markdown)?;
+
+        let after_hash = blake3::hash(updated_markdown.as_bytes())
+            .to_hex()
+            .to_string();
+        let mutation_id = format!("mut-{}", Uuid::new_v4().simple());
+        let summary = format!(
+            "Upserted {} node(s) into {}",
+            upserted_node_ids.len(),
+            req.case_id
+        );
+
+        self.db.record_mutation(
+            &mutation_id,
+            &req.case_id,
+            &rel_path,
+            source_channel,
+            &summary,
+            previous_markdown.as_deref().unwrap_or(""),
+            &after_hash,
+        )?;
+
+        let parsed_doc = parse_case_markdown(&updated_markdown)?;
+        self.db
+            .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
+
+        Ok(UpsertCaseResponse {
+            case_id: req.case_id.clone(),
+            file_path: rel_path,
+            upserted_node_ids,
+            mutation_id,
+            sync_elapsed_micros: start.elapsed().as_micros(),
+        })
+    }
+
+    /// Executes non-destructive invalidation (`keystone_invalidate`): marks target node as `(falsified @date)`,
+    /// cascades `(stale)` to downstream dependents, weaves changes into `cases/<case_id>.md`, and records an Undo snapshot.
+    pub fn invalidate(
+        &mut self,
+        req: &InvalidateRequest,
+        source_channel: &str,
+    ) -> Result<InvalidateResponse> {
+        let res = self.db.invalidate_node(req)?;
+
+        if req.branch_id == MAIN_BRANCH || req.branch_id.is_empty() {
+            let case_file = self.root.join("cases").join(format!("{}.md", req.case_id));
+            let rel_path = format!("cases/{}.md", req.case_id);
+            if !case_file.exists() {
+                return Err(KeystoneError::CaseNotFound(req.case_id.clone()));
+            }
+            let previous_markdown = fs::read_to_string(&case_file)?;
+            let updated_markdown = weave_invalidation_into_case_markdown(
+                &previous_markdown,
+                &res.target_node_id,
+                &res.invalidated_at,
+                req.falsified_by_node_id.as_deref(),
+                &res.stale_downstream_nodes,
+            )?;
+
+            atomic_write_string(&case_file, &updated_markdown)?;
+            let after_hash = blake3::hash(updated_markdown.as_bytes())
+                .to_hex()
+                .to_string();
+            let mutation_id = format!("mut-{}", Uuid::new_v4().simple());
+            let summary = format!(
+                "Invalidated #{} (@{}) with {} stale downstream node(s)",
+                res.target_node_id,
+                res.invalidated_at,
+                res.stale_downstream_nodes.len()
+            );
+
+            self.db.record_mutation(
+                &mutation_id,
+                &req.case_id,
+                &rel_path,
+                source_channel,
+                &summary,
+                &previous_markdown,
+                &after_hash,
+            )?;
+
+            let parsed_doc = parse_case_markdown(&updated_markdown)?;
+            let mode_schema = self.get_mode_schema(&parsed_doc.frontmatter.mode)?;
+            self.db
+                .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
+        }
+
+        Ok(res)
+    }
+
+    /// Reverts the most recent `mutation_log` entry byte-for-byte on disk and re-synchronizes SQLite.
+    pub fn undo(&mut self) -> Result<UndoResponse> {
+        let Some((mutation_id, case_id, rel_file_path, previous_markdown)) =
+            self.db.pop_latest_undoable_mutation()?
+        else {
+            return Err(KeystoneError::NothingToUndo);
+        };
+
+        let target_path = self.root.join(&rel_file_path);
+        if previous_markdown.is_empty() {
+            if target_path.exists() {
+                fs::remove_file(&target_path)?;
+            }
+            self.db.connection().execute(
+                "DELETE FROM cases WHERE case_id = ?1",
+                rusqlite::params![case_id],
+            )?;
+            self.db.connection().execute(
+                "DELETE FROM nodes WHERE case_id = ?1 AND branch_id = 'main'",
+                rusqlite::params![case_id],
+            )?;
+            self.db.connection().execute(
+                "DELETE FROM edges WHERE case_id = ?1 AND branch_id = 'main'",
+                rusqlite::params![case_id],
+            )?;
+            self.db.connection().execute(
+                "DELETE FROM node_entities WHERE case_id = ?1 AND branch_id = 'main'",
+                rusqlite::params![case_id],
+            )?;
+            self.db.connection().execute(
+                "DELETE FROM nodes_fts WHERE case_id = ?1 AND branch_id = 'main'",
+                rusqlite::params![case_id],
+            )?;
+        } else {
+            atomic_write_string(&target_path, &previous_markdown)?;
+            self.sync_file(&target_path)?;
+        }
+
+        self.db.mark_mutation_undone(&mutation_id)?;
+
+        Ok(UndoResponse {
+            mutation_id,
+            case_id,
+            file_path: rel_file_path,
+        })
+    }
+
+    pub fn recall(&self, req: &RecallRequest) -> Result<RecallResponse> {
+        self.db.recall(req)
+    }
+
+    pub fn branch_what_if(&mut self, req: &BranchWhatIfRequest) -> Result<BranchWhatIfResponse> {
+        let default_mode = self.config.vault.default_mode.clone();
+        let mode_schema = self.get_mode_schema(&default_mode)?;
+        self.db.branch_what_if(req, &mode_schema)
+    }
+
+    /// Promotes a `what-if/<slug>` sandbox branch into the `main` timeline `.md` file for `case_id`.
+    /// Extracts counterfactual nodes that were added on `branch_id` and weaves them into `cases/<case_id>.md`.
+    pub fn promote_what_if_branch(
+        &mut self,
+        branch_id: &str,
+        case_id: &str,
+        source_channel: &str,
+    ) -> Result<UpsertCaseResponse> {
+        let mut stmt = self.db.connection().prepare(
+            r#"
+            SELECT n.id, n.node_type, n.event_time, n.is_folded, n.recorded_at, n.invalidated_at, n.content
+            FROM nodes n
+            WHERE n.branch_id = ?1
+              AND n.case_id = ?2
+              AND NOT EXISTS (
+                  SELECT 1 FROM nodes m
+                  WHERE m.branch_id = 'main' AND m.id = n.id
+              )
+            ORDER BY COALESCE(n.event_time, ''), n.line_number, n.id
+            "#,
+        )?;
+
+        let rows = stmt
+            .query_map(rusqlite::params![branch_id, case_id], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<String>>(2)?,
+                    r.get::<_, i64>(3)? != 0,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, Option<String>>(5)?,
+                    r.get::<_, String>(6)?,
+                ))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        drop(stmt);
+
+        let mut nodes_to_promote = Vec::new();
+        for (id, node_type, event_time, is_folded, recorded_at, invalidated_at, content) in rows {
+            let mut ent_stmt = self.db.connection().prepare(
+                "SELECT entity_name FROM node_entities WHERE branch_id = ?1 AND node_id = ?2 ORDER BY entity_name",
+            )?;
+            let entities: Vec<String> = ent_stmt
+                .query_map(rusqlite::params![branch_id, id], |r| r.get(0))?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            drop(ent_stmt);
+
+            let mut causes = Vec::new();
+            let mut supports = Vec::new();
+            let mut depends_on = Vec::new();
+            let mut links = Vec::new();
+            let mut falsifies = Vec::new();
+            let mut supersedes = Vec::new();
+
+            // Incoming CAUSES / SUPPORTS edges where target_id == id
+            let mut in_stmt = self.db.connection().prepare(
+                "SELECT source_id, relation FROM edges WHERE branch_id = ?1 AND target_id = ?2",
+            )?;
+            let in_edges = in_stmt
+                .query_map(rusqlite::params![branch_id, id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            drop(in_stmt);
+            for (src, rel) in in_edges {
+                match rel.as_str() {
+                    "CAUSES" => causes.push(format!("#{src}")),
+                    "SUPPORTS" => supports.push(format!("#{src}")),
+                    _ => {}
+                }
+            }
+
+            // Outgoing DEPENDS_ON / LINKS / FALSIFIES / SUPERSEDES edges where source_id == id
+            let mut out_stmt = self.db.connection().prepare(
+                "SELECT target_id, relation FROM edges WHERE branch_id = ?1 AND source_id = ?2",
+            )?;
+            let out_edges = out_stmt
+                .query_map(rusqlite::params![branch_id, id], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })?
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            drop(out_stmt);
+            for (dst, rel) in out_edges {
+                match rel.as_str() {
+                    "DEPENDS_ON" => depends_on.push(format!("#{dst}")),
+                    "LINKS" => links.push(format!("#{dst}")),
+                    "FALSIFIES" => falsifies.push(format!("#{dst}")),
+                    "SUPERSEDES" => supersedes.push(format!("#{dst}")),
+                    _ => {}
+                }
+            }
+
+            nodes_to_promote.push(UpsertNodeInput {
+                id,
+                node_type,
+                event_time,
+                entities,
+                is_folded: Some(is_folded),
+                recorded_at: if recorded_at == "1970-01-01T00:00:00Z" {
+                    None
+                } else {
+                    Some(recorded_at)
+                },
+                invalidated_at,
+                content,
+                causes,
+                supports,
+                depends_on,
+                links,
+                falsifies,
+                supersedes,
+            });
+        }
+
+        let upsert_res = self.upsert(
+            &UpsertCaseRequest {
+                case_id: case_id.to_string(),
+                case_meta: None,
+                branch_id: MAIN_BRANCH.to_string(),
+                section_heading: Some(format!("Promoted from {branch_id}")),
+                nodes: nodes_to_promote,
+            },
+            source_channel,
+        )?;
+
+        self.db.connection().execute(
+            "DELETE FROM nodes WHERE branch_id = ?1",
+            rusqlite::params![branch_id],
+        )?;
+        self.db.connection().execute(
+            "DELETE FROM edges WHERE branch_id = ?1",
+            rusqlite::params![branch_id],
+        )?;
+        self.db.connection().execute(
+            "DELETE FROM node_entities WHERE branch_id = ?1",
+            rusqlite::params![branch_id],
+        )?;
+        self.db.connection().execute(
+            "DELETE FROM nodes_fts WHERE branch_id = ?1",
+            rusqlite::params![branch_id],
+        )?;
+        self.db.connection().execute(
+            "DELETE FROM branches WHERE branch_id = ?1",
+            rusqlite::params![branch_id],
+        )?;
+
+        Ok(upsert_res)
+    }
+
+    /// Computes deterministic 2D / 2.5D / 3D coordinates, Cubic Bézier curves, and `@Entity` thread ribbons
+    /// in `<2ms` and caches the 3D coordinates in SQLite.
+    pub fn compute_layout(
+        &mut self,
+        include_what_if_branches: bool,
+        persist_to_sqlite: bool,
+    ) -> Result<crate::layout::SceneLayout> {
+        let default_mode = self.config.vault.default_mode.clone();
+        let mode_schema = self.get_mode_schema(&default_mode)?;
+        self.db
+            .compute_scene_layout(&mode_schema, include_what_if_branches, persist_to_sqlite)
+    }
+
+    /// Accepts unstructured natural language (from `Cmd+K` or CLI), recalls relevant `principles` and context,
+    /// invokes the built-in BYOK / local Ollama / offline structurer (`StructurerRouter`), and weaves the resulting
+    /// structured nodes directly into `cases/<case_id>.md`.
+    pub fn submit_natural_language_dump(
+        &mut self,
+        case_id: &str,
+        section_heading: Option<String>,
+        raw_text: &str,
+        default_date: &str,
+        source_channel: &str,
+    ) -> Result<UpsertCaseResponse> {
+        let default_mode = self.config.vault.default_mode.clone();
+        let mode_schema = self.get_mode_schema(&default_mode)?;
+        let recall_ctx = self
+            .recall(&RecallRequest {
+                query: Some(raw_text.to_string()),
+                include_principles: true,
+                ..Default::default()
+            })
+            .ok();
+
+        let router = crate::router::StructurerRouter::new(self.config.router.clone());
+        let ctx = crate::router::StructuringContext {
+            case_id: case_id.to_string(),
+            section_heading,
+            raw_text: raw_text.to_string(),
+        };
+        let upsert_req = router.structure_natural_language(
+            &ctx,
+            &mode_schema,
+            recall_ctx.as_ref(),
+            default_date,
+        )?;
+        self.upsert(&upsert_req, source_channel)
+    }
+
+    pub fn overview(&self) -> Result<OverviewResponse> {
+        self.db.overview()
+    }
+
+    pub fn snapshot_hash(&self) -> Result<String> {
+        self.db.snapshot_hash()
+    }
+}
+
+fn write_if_missing(path: &Path, content: &str) -> Result<()> {
+    if !path.exists() {
+        atomic_write_string(path, content)?;
+    }
+    Ok(())
+}
+
+fn atomic_write_string(path: &Path, content: &str) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp_path = path.with_extension("md.tmp");
+    fs::write(&tmp_path, content.as_bytes())?;
+    fs::rename(&tmp_path, path)?;
+    Ok(())
+}

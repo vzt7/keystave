@@ -1,0 +1,9 @@
+{
+  "name": "keystone-workspace",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "typecheck": "pnpm --filter @keystone/desktop typecheck",
+    "test": "pnpm --filter @keystone/desktop test"
+  }
+}

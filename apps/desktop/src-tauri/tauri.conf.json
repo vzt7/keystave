@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Keystone",
+  "version": "0.1.0",
+  "identifier": "dev.keystone.workbench",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Keystone — Bi-Temporal Case Vault & 120fps wgpu Workbench",
+        "width": 1440,
+        "height": 900,
+        "transparent": true
+      }
+    ]
+  }
+}

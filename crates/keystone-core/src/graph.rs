@@ -1,0 +1,1690 @@
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::Path;
+
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+
+use crate::ast::{normalize_node_id, AstNode, ParsedCaseDoc, ParsedPrinciplesDoc, UpsertNodeInput};
+use crate::error::{KeystoneError, Result};
+use crate::mode::ModeSchema;
+
+pub const MAIN_BRANCH: &str = "main";
+const DETERMINISTIC_EPOCH: &str = "1970-01-01T00:00:00Z";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecallRequest {
+    #[serde(default)]
+    pub query: Option<String>,
+    #[serde(default)]
+    pub entities: Vec<String>,
+    #[serde(default)]
+    pub case_ids: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub as_of_time: Option<String>,
+    #[serde(default = "default_hop_depth")]
+    pub hop_depth: usize,
+    #[serde(default = "default_true")]
+    pub include_principles: bool,
+    #[serde(default = "default_main_branch")]
+    pub branch_id: String,
+    #[serde(default)]
+    pub include_folded: bool,
+}
+
+fn default_hop_depth() -> usize {
+    2
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_main_branch() -> String {
+    MAIN_BRANCH.to_string()
+}
+
+impl Default for RecallRequest {
+    fn default() -> Self {
+        Self {
+            query: None,
+            entities: Vec::new(),
+            case_ids: Vec::new(),
+            tags: Vec::new(),
+            as_of_time: None,
+            hop_depth: 2,
+            include_principles: true,
+            branch_id: MAIN_BRANCH.to_string(),
+            include_folded: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MatchedPrinciple {
+    pub id: String,
+    pub title: String,
+    pub content: String,
+    pub tags: Vec<String>,
+    pub derived_from: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecalledNode {
+    pub id: String,
+    pub case_id: String,
+    pub branch_id: String,
+    pub layer: u8,
+    pub node_type: String,
+    pub event_time: Option<String>,
+    pub recorded_at: String,
+    pub invalidated_at: Option<String>,
+    pub status: String,
+    pub is_folded: bool,
+    pub entities: Vec<String>,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecalledEdge {
+    pub source_id: String,
+    pub target_id: String,
+    pub polarity: String,
+    pub relation: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EntityTrajectoryPoint {
+    pub case_id: String,
+    pub node_id: String,
+    pub node_type: String,
+    pub event_time: Option<String>,
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub invalidated_at: Option<String>,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RelatedCaseSummary {
+    pub case_id: String,
+    pub title: String,
+    pub track: String,
+    pub tags: Vec<String>,
+    pub status: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecallResponse {
+    pub matched_principles: Vec<MatchedPrinciple>,
+    pub entity_trajectories: BTreeMap<String, Vec<EntityTrajectoryPoint>>,
+    pub nodes: Vec<RecalledNode>,
+    pub edges: Vec<RecalledEdge>,
+    pub related_cases: Vec<RelatedCaseSummary>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InvalidateRequest {
+    pub case_id: String,
+    #[serde(default = "default_main_branch")]
+    pub branch_id: String,
+    pub target_node_id: String,
+    #[serde(default)]
+    pub falsified_by_node_id: Option<String>,
+    #[serde(default)]
+    pub invalidated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InvalidateResponse {
+    pub case_id: String,
+    pub branch_id: String,
+    pub falsified_node: String,
+    pub target_node_id: String,
+    pub invalidated_at: String,
+    pub stale_downstream_nodes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BranchWhatIfRequest {
+    pub branch_id: String,
+    #[serde(default = "default_main_branch")]
+    pub parent_branch_id: String,
+    pub pivot_node_id: String,
+    pub case_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub hypothesis: String,
+    #[serde(default)]
+    pub nodes: Vec<UpsertNodeInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BranchWhatIfResponse {
+    pub branch_id: String,
+    pub parent_branch_id: String,
+    pub pivot_node_id: String,
+    pub inserted_node_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EntityStat {
+    pub entity_name: String,
+    pub node_count: usize,
+    pub case_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MutationRecord {
+    pub mutation_id: String,
+    pub case_id: String,
+    pub file_path: String,
+    pub source_channel: String,
+    pub summary: String,
+    pub after_hash: String,
+    pub undone: bool,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OverviewResponse {
+    pub total_cases: usize,
+    pub active_nodes: usize,
+    pub falsified_nodes: usize,
+    pub stale_nodes: usize,
+    pub total_edges: usize,
+    pub total_principles: usize,
+    pub tracks: Vec<String>,
+    pub cases: Vec<RelatedCaseSummary>,
+    pub top_entities: Vec<EntityStat>,
+    pub branches: Vec<String>,
+    pub recent_mutations: Vec<MutationRecord>,
+}
+
+pub struct GraphDb {
+    pub(crate) conn: Connection,
+}
+
+impl GraphDb {
+    pub fn open(sqlite_path: &Path) -> Result<Self> {
+        if let Some(parent) = sqlite_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let conn = Connection::open(sqlite_path)?;
+        let db = Self { conn };
+        db.init_pragmas_and_schema()?;
+        Ok(db)
+    }
+
+    pub fn open_in_memory() -> Result<Self> {
+        let conn = Connection::open_in_memory()?;
+        let db = Self { conn };
+        db.init_pragmas_and_schema()?;
+        Ok(db)
+    }
+
+    pub fn connection(&self) -> &Connection {
+        &self.conn
+    }
+
+    fn init_pragmas_and_schema(&self) -> Result<()> {
+        self.conn.execute_batch(
+            r#"
+            PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA foreign_keys = ON;
+            PRAGMA busy_timeout = 5000;
+
+            CREATE TABLE IF NOT EXISTS cases (
+                case_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                file_path TEXT NOT NULL UNIQUE,
+                content_hash TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                track TEXT NOT NULL DEFAULT 'main',
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                status TEXT NOT NULL DEFAULT 'active',
+                summary TEXT DEFAULT '',
+                updated_at DATETIME NOT NULL DEFAULT '1970-01-01T00:00:00Z'
+            );
+
+            CREATE TABLE IF NOT EXISTS nodes (
+                id TEXT NOT NULL,
+                branch_id TEXT NOT NULL DEFAULT 'main',
+                case_id TEXT NOT NULL,
+                layer INTEGER NOT NULL CHECK (layer BETWEEN 1 AND 5),
+                node_type TEXT NOT NULL,
+                event_time DATETIME,
+                recorded_at DATETIME NOT NULL DEFAULT '1970-01-01T00:00:00Z',
+                invalidated_at DATETIME,
+                status TEXT NOT NULL DEFAULT 'active'
+                    CHECK (status IN ('active', 'falsified', 'stale')),
+                is_folded INTEGER NOT NULL DEFAULT 0,
+                content TEXT NOT NULL,
+                section_heading TEXT,
+                line_number INTEGER,
+                layout_x REAL NOT NULL DEFAULT 0.0,
+                layout_y REAL NOT NULL DEFAULT 0.0,
+                layout_z REAL NOT NULL DEFAULT 0.0,
+                PRIMARY KEY (id, branch_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_nodes_case_branch ON nodes(case_id, branch_id);
+            CREATE INDEX IF NOT EXISTS idx_nodes_bitemporal ON nodes(branch_id, event_time, recorded_at, invalidated_at);
+            CREATE INDEX IF NOT EXISTS idx_nodes_status ON nodes(branch_id, status);
+
+            CREATE TABLE IF NOT EXISTS edges (
+                source_id TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                branch_id TEXT NOT NULL DEFAULT 'main',
+                case_id TEXT NOT NULL DEFAULT '',
+                polarity TEXT NOT NULL DEFAULT 'positive'
+                    CHECK (polarity IN ('positive', 'negative')),
+                relation TEXT NOT NULL
+                    CHECK (relation IN ('CAUSES', 'SUPPORTS', 'DEPENDS_ON', 'LINKS', 'FALSIFIES', 'SUPERSEDES')),
+                created_at DATETIME NOT NULL DEFAULT '1970-01-01T00:00:00Z',
+                PRIMARY KEY (source_id, target_id, relation, branch_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_edges_source ON edges(source_id, branch_id, polarity, relation);
+            CREATE INDEX IF NOT EXISTS idx_edges_target ON edges(target_id, branch_id, polarity, relation);
+
+            CREATE TABLE IF NOT EXISTS node_entities (
+                node_id TEXT NOT NULL,
+                branch_id TEXT NOT NULL DEFAULT 'main',
+                entity_name TEXT NOT NULL,
+                case_id TEXT NOT NULL,
+                event_time DATETIME,
+                PRIMARY KEY (node_id, branch_id, entity_name)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_entities_lookup ON node_entities(entity_name, branch_id, event_time);
+
+            CREATE TABLE IF NOT EXISTS principles (
+                id TEXT PRIMARY KEY,
+                principles_set TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                content_hash TEXT NOT NULL,
+                mode TEXT NOT NULL,
+                node_type TEXT NOT NULL,
+                title TEXT NOT NULL,
+                tags_json TEXT NOT NULL DEFAULT '[]',
+                derived_from_json TEXT NOT NULL DEFAULT '[]',
+                content TEXT NOT NULL,
+                line_number INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE VIRTUAL TABLE IF NOT EXISTS nodes_fts USING fts5(
+                node_id UNINDEXED,
+                branch_id UNINDEXED,
+                case_id,
+                node_type,
+                entities,
+                tags,
+                content,
+                tokenize = 'trigram'
+            );
+
+            CREATE TABLE IF NOT EXISTS branches (
+                branch_id TEXT PRIMARY KEY,
+                parent_branch_id TEXT NOT NULL DEFAULT 'main',
+                pivot_node_id TEXT,
+                title TEXT NOT NULL,
+                hypothesis TEXT DEFAULT '',
+                created_at DATETIME NOT NULL DEFAULT '1970-01-01T00:00:00Z'
+            );
+
+            INSERT OR IGNORE INTO branches (branch_id, parent_branch_id, pivot_node_id, title, hypothesis, created_at)
+            VALUES ('main', 'main', NULL, 'Sacred Timeline (Main)', 'Ground truth main timeline', '1970-01-01T00:00:00Z');
+
+            CREATE TABLE IF NOT EXISTS mutation_log (
+                mutation_id TEXT PRIMARY KEY,
+                case_id TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                source_channel TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                previous_markdown TEXT NOT NULL,
+                after_hash TEXT NOT NULL,
+                undone INTEGER NOT NULL DEFAULT 0,
+                created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            "#,
+        )?;
+        Ok(())
+    }
+
+    /// Synchronizes a parsed `cases/*.md` document into SQLite in a single `<5ms` transaction.
+    /// Returns `Ok(true)` if the database was updated, or `Ok(false)` if the `BLAKE3` content hash was unchanged.
+    pub fn sync_case_doc(
+        &mut self,
+        rel_file_path: &str,
+        content_hash: &str,
+        doc: &ParsedCaseDoc,
+        mode_schema: &ModeSchema,
+    ) -> Result<bool> {
+        let case_id = &doc.frontmatter.case_id;
+        let existing_hash: Option<String> = self
+            .conn
+            .prepare_cached("SELECT content_hash FROM cases WHERE case_id = ?1")?
+            .query_row(params![case_id], |row| row.get(0))
+            .optional()?;
+
+        if existing_hash.as_deref() == Some(content_hash) {
+            return Ok(false);
+        }
+
+        let tags_json = serde_json::to_string(&doc.frontmatter.tags)?;
+        let tags_joined = doc.frontmatter.tags.join(" ");
+
+        let tx = self.conn.transaction()?;
+
+        tx.prepare_cached(
+            r#"
+            INSERT INTO cases (case_id, title, file_path, content_hash, mode, track, tags_json, status, summary, updated_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+            ON CONFLICT(case_id) DO UPDATE SET
+                title = excluded.title,
+                file_path = excluded.file_path,
+                content_hash = excluded.content_hash,
+                mode = excluded.mode,
+                track = excluded.track,
+                tags_json = excluded.tags_json,
+                status = excluded.status,
+                summary = excluded.summary,
+                updated_at = excluded.updated_at
+            "#,
+        )?
+        .execute(params![
+            case_id,
+            doc.frontmatter.title,
+            rel_file_path,
+            content_hash,
+            doc.frontmatter.mode,
+            doc.frontmatter.track,
+            tags_json,
+            doc.frontmatter.status,
+            doc.frontmatter.summary,
+            DETERMINISTIC_EPOCH,
+        ])?;
+
+        // Clean existing main-branch rows for this case
+        tx.prepare_cached("DELETE FROM nodes WHERE case_id = ?1 AND branch_id = ?2")?
+            .execute(params![case_id, MAIN_BRANCH])?;
+        tx.prepare_cached("DELETE FROM edges WHERE case_id = ?1 AND branch_id = ?2")?
+            .execute(params![case_id, MAIN_BRANCH])?;
+        tx.prepare_cached("DELETE FROM node_entities WHERE case_id = ?1 AND branch_id = ?2")?
+            .execute(params![case_id, MAIN_BRANCH])?;
+        tx.prepare_cached("DELETE FROM nodes_fts WHERE case_id = ?1 AND branch_id = ?2")?
+            .execute(params![case_id, MAIN_BRANCH])?;
+
+        for (idx, node) in doc.nodes.iter().enumerate() {
+            Self::insert_ast_node_in_tx(
+                &tx,
+                case_id,
+                MAIN_BRANCH,
+                &tags_joined,
+                idx,
+                node,
+                mode_schema,
+            )?;
+        }
+
+        tx.commit()?;
+        self.recompute_falsification_cascades(MAIN_BRANCH)?;
+        Ok(true)
+    }
+
+    fn insert_ast_node_in_tx(
+        tx: &rusqlite::Transaction<'_>,
+        case_id: &str,
+        branch_id: &str,
+        case_tags_joined: &str,
+        idx: usize,
+        node: &AstNode,
+        mode_schema: &ModeSchema,
+    ) -> Result<()> {
+        let (layer, _) = mode_schema.resolve_node_type(&node.node_type);
+        let recorded_at = node
+            .recorded_at
+            .clone()
+            .or_else(|| node.event_time.clone())
+            .unwrap_or_else(|| DETERMINISTIC_EPOCH.to_string());
+
+        let layout_x = idx as f64 * 10.0;
+        let layout_y = layer as f64 * 5.0;
+        let layout_z = if branch_id == MAIN_BRANCH { 0.0 } else { 15.0 };
+
+        tx.prepare_cached(
+            r#"
+            INSERT OR REPLACE INTO nodes (
+                id, branch_id, case_id, layer, node_type,
+                event_time, recorded_at, invalidated_at, status, is_folded,
+                content, section_heading, line_number,
+                layout_x, layout_y, layout_z
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+            "#,
+        )?
+        .execute(params![
+            node.id,
+            branch_id,
+            case_id,
+            layer,
+            node.node_type,
+            node.event_time,
+            recorded_at,
+            node.invalidated_at,
+            node.status.as_str(),
+            if node.is_folded { 1 } else { 0 },
+            node.content,
+            node.section_heading,
+            node.line_number as i64,
+            layout_x,
+            layout_y,
+            layout_z,
+        ])?;
+
+        for entity in &node.entities {
+            tx.prepare_cached(
+                r#"
+                INSERT OR REPLACE INTO node_entities (node_id, branch_id, entity_name, case_id, event_time)
+                VALUES (?1, ?2, ?3, ?4, ?5)
+                "#,
+            )?
+            .execute(params![node.id, branch_id, entity, case_id, node.event_time])?;
+        }
+
+        for edge in node.resolved_edges() {
+            tx.prepare_cached(
+                r#"
+                INSERT OR REPLACE INTO edges (source_id, target_id, branch_id, case_id, polarity, relation, created_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                "#,
+            )?
+            .execute(params![
+                edge.source_id,
+                edge.target_id,
+                branch_id,
+                case_id,
+                edge.polarity.as_str(),
+                edge.relation.as_sql_str(),
+                DETERMINISTIC_EPOCH,
+            ])?;
+        }
+
+        let entities_joined = node.entities.join(" ");
+        tx.prepare_cached(
+            r#"
+            INSERT INTO nodes_fts (node_id, branch_id, case_id, node_type, entities, tags, content)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            "#,
+        )?
+        .execute(params![
+            node.id,
+            branch_id,
+            case_id,
+            node.node_type,
+            entities_joined,
+            case_tags_joined,
+            node.content,
+        ])?;
+
+        Ok(())
+    }
+
+    /// Synchronizes a parsed `principles/*.md` file into SQLite.
+    pub fn sync_principles_doc(
+        &mut self,
+        rel_file_path: &str,
+        content_hash: &str,
+        doc: &ParsedPrinciplesDoc,
+    ) -> Result<bool> {
+        let existing_hash: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT content_hash FROM principles WHERE file_path = ?1 LIMIT 1",
+                params![rel_file_path],
+                |row| row.get(0),
+            )
+            .optional()?;
+
+        if existing_hash.as_deref() == Some(content_hash) {
+            return Ok(false);
+        }
+
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "DELETE FROM principles WHERE file_path = ?1",
+            params![rel_file_path],
+        )?;
+        tx.execute(
+            "DELETE FROM nodes WHERE case_id = ?1 AND branch_id = ?2",
+            params![doc.frontmatter.principles_set, MAIN_BRANCH],
+        )?;
+        tx.execute(
+            "DELETE FROM nodes_fts WHERE case_id = ?1 AND branch_id = ?2",
+            params![doc.frontmatter.principles_set, MAIN_BRANCH],
+        )?;
+
+        for (idx, p) in doc.principles.iter().enumerate() {
+            let tags_json = serde_json::to_string(&p.tags)?;
+            let df_json = serde_json::to_string(&p.derived_from)?;
+            let tags_joined = p.tags.join(" ");
+
+            tx.execute(
+                r#"
+                INSERT OR REPLACE INTO principles (
+                    id, principles_set, file_path, content_hash, mode,
+                    node_type, title, tags_json, derived_from_json, content, line_number
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                "#,
+                params![
+                    p.id,
+                    doc.frontmatter.principles_set,
+                    rel_file_path,
+                    content_hash,
+                    doc.frontmatter.mode,
+                    p.node_type,
+                    p.title,
+                    tags_json,
+                    df_json,
+                    p.content,
+                    p.line_number as i64,
+                ],
+            )?;
+
+            // Also mirror Principle as a Layer 5 node so `-> links: #prin-001` resolves in the graph
+            let full_text = if p.title.is_empty() {
+                p.content.clone()
+            } else {
+                format!("{}: {}", p.title, p.content)
+            };
+            tx.execute(
+                r#"
+                INSERT OR REPLACE INTO nodes (
+                    id, branch_id, case_id, layer, node_type,
+                    event_time, recorded_at, invalidated_at, status, is_folded,
+                    content, section_heading, line_number,
+                    layout_x, layout_y, layout_z
+                ) VALUES (?1, ?2, ?3, 5, ?4, NULL, ?5, NULL, 'active', 0, ?6, ?7, ?8, ?9, 25.0, 0.0)
+                "#,
+                params![
+                    p.id,
+                    MAIN_BRANCH,
+                    doc.frontmatter.principles_set,
+                    p.node_type,
+                    DETERMINISTIC_EPOCH,
+                    full_text,
+                    p.title,
+                    p.line_number as i64,
+                    idx as f64 * 15.0,
+                ],
+            )?;
+
+            tx.execute(
+                r#"
+                INSERT INTO nodes_fts (node_id, branch_id, case_id, node_type, entities, tags, content)
+                VALUES (?1, ?2, ?3, ?4, '', ?5, ?6)
+                "#,
+                params![
+                    p.id,
+                    MAIN_BRANCH,
+                    doc.frontmatter.principles_set,
+                    p.node_type,
+                    tags_joined,
+                    full_text,
+                ],
+            )?;
+        }
+
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// Ensures any node targeted by a negative `FALSIFIES`/`SUPERSEDES` edge is marked `'falsified'`
+    /// and its positive downstream dependents are marked `'stale'`.
+    pub fn recompute_falsification_cascades(&self, branch_id: &str) -> Result<()> {
+        let mut stmt = self.conn.prepare(
+            r#"
+            SELECT DISTINCT n.id
+            FROM nodes n
+            WHERE n.branch_id = ?1 AND n.status = 'falsified'
+            UNION
+            SELECT DISTINCT e.target_id
+            FROM edges e
+            WHERE e.branch_id = ?1 AND e.polarity = 'negative'
+            "#,
+        )?;
+        let falsified_ids: Vec<String> = stmt
+            .query_map(params![branch_id], |row| row.get(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        for fid in falsified_ids {
+            let downstream = self.find_downstream_dependent_nodes(branch_id, &fid)?;
+            self.conn.execute(
+                "UPDATE nodes SET status = 'falsified' WHERE branch_id = ?1 AND id = ?2",
+                params![branch_id, fid],
+            )?;
+            for dep_id in downstream {
+                if dep_id != fid {
+                    self.conn.execute(
+                        "UPDATE nodes SET status = 'stale' WHERE branch_id = ?1 AND id = ?2 AND status = 'active'",
+                        params![branch_id, dep_id],
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Finds all downstream nodes that depend on `target_id` via positive `CAUSES`, `SUPPORTS`, or `DEPENDS_ON` edges.
+    pub fn find_downstream_dependent_nodes(
+        &self,
+        branch_id: &str,
+        target_id: &str,
+    ) -> Result<Vec<String>> {
+        let norm_target = normalize_node_id(target_id);
+        let mut stmt = self.conn.prepare(
+            r#"
+            WITH RECURSIVE downstream_chain(node_id) AS (
+                SELECT ?1
+                UNION
+                SELECT
+                    CASE
+                        WHEN e.relation IN ('CAUSES', 'SUPPORTS') THEN e.target_id
+                        WHEN e.relation = 'DEPENDS_ON' THEN e.source_id
+                    END AS next_node_id
+                FROM edges e
+                JOIN downstream_chain dc ON (
+                    (e.relation IN ('CAUSES', 'SUPPORTS') AND e.source_id = dc.node_id)
+                    OR (e.relation = 'DEPENDS_ON' AND e.target_id = dc.node_id)
+                )
+                WHERE e.branch_id = ?2
+                  AND e.polarity = 'positive'
+            )
+            SELECT node_id FROM downstream_chain WHERE node_id != ?1 ORDER BY node_id
+            "#,
+        )?;
+
+        let rows = stmt
+            .query_map(params![norm_target, branch_id], |row| row.get(0))?
+            .collect::<std::result::Result<Vec<String>, _>>()?;
+        Ok(rows)
+    }
+
+    /// Executes `keystone_invalidate` on SQLite: non-destructively marks `target_node_id` as `'falsified'`,
+    /// records `invalidated_at`, inserts `--[FALSIFIES]->` edge if `falsified_by_node_id` is given,
+    /// and cascades `'stale'` to all downstream nodes.
+    pub fn invalidate_node(&mut self, req: &InvalidateRequest) -> Result<InvalidateResponse> {
+        let target_id = normalize_node_id(&req.target_node_id);
+        let invalidated_at = req
+            .invalidated_at
+            .clone()
+            .unwrap_or_else(|| "2026-10-15".to_string());
+
+        let exists: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM nodes WHERE id = ?1 AND branch_id = ?2)",
+            params![target_id, req.branch_id],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(KeystoneError::NodeNotFound(target_id));
+        }
+
+        let downstream = self.find_downstream_dependent_nodes(&req.branch_id, &target_id)?;
+
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE nodes SET status = 'falsified', invalidated_at = ?1 WHERE id = ?2 AND branch_id = ?3",
+            params![invalidated_at, target_id, req.branch_id],
+        )?;
+
+        if let Some(ref by_raw) = req.falsified_by_node_id {
+            let by_id = normalize_node_id(by_raw);
+            if !by_id.is_empty() {
+                tx.execute(
+                    r#"
+                    INSERT OR REPLACE INTO edges (source_id, target_id, branch_id, case_id, polarity, relation, created_at)
+                    VALUES (?1, ?2, ?3, ?4, 'negative', 'FALSIFIES', ?5)
+                    "#,
+                    params![
+                        by_id,
+                        target_id,
+                        req.branch_id,
+                        req.case_id,
+                        DETERMINISTIC_EPOCH
+                    ],
+                )?;
+            }
+        }
+
+        for dep_id in &downstream {
+            tx.execute(
+                "UPDATE nodes SET status = 'stale' WHERE id = ?1 AND branch_id = ?2 AND status = 'active'",
+                params![dep_id, req.branch_id],
+            )?;
+        }
+        tx.commit()?;
+
+        Ok(InvalidateResponse {
+            case_id: req.case_id.clone(),
+            branch_id: req.branch_id.clone(),
+            falsified_node: format!("#{target_id} (falsified @{invalidated_at})"),
+            target_node_id: target_id,
+            invalidated_at,
+            stale_downstream_nodes: downstream,
+        })
+    }
+
+    /// High-SNR Bi-Temporal Context Recall (`keystone_recall`).
+    pub fn recall(&self, req: &RecallRequest) -> Result<RecallResponse> {
+        let branch_id = if req.branch_id.is_empty() {
+            MAIN_BRANCH
+        } else {
+            req.branch_id.as_str()
+        };
+
+        let mut seed_node_ids: BTreeSet<String> = BTreeSet::new();
+        let mut entity_trajectories: BTreeMap<String, Vec<EntityTrajectoryPoint>> = BTreeMap::new();
+
+        // 1. Entity lookup & trajectories (`@entity`)
+        let mut entity_stmt = self.conn.prepare_cached(
+            r#"
+            SELECT n.case_id, n.id, n.node_type, n.event_time, n.recorded_at, n.invalidated_at, n.status, n.content
+            FROM node_entities ne
+            JOIN nodes n ON n.id = ne.node_id AND n.branch_id = ne.branch_id
+            WHERE ne.branch_id = ?1 AND ne.entity_name = ?2
+            ORDER BY COALESCE(n.event_time, ''), n.line_number, n.id
+            "#,
+        )?;
+        for raw_entity in &req.entities {
+            let ent = raw_entity.trim().trim_start_matches('@');
+            if ent.is_empty() {
+                continue;
+            }
+            let rows = entity_stmt.query_map(params![branch_id, ent], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                    row.get::<_, String>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, String>(6)?,
+                    row.get::<_, String>(7)?,
+                ))
+            })?;
+
+            let mut points = Vec::new();
+            for r in rows {
+                let (
+                    case_id,
+                    node_id,
+                    node_type,
+                    event_time,
+                    recorded_at,
+                    invalidated_at,
+                    status,
+                    content,
+                ) = r?;
+                if !is_visible_at_time(
+                    req.as_of_time.as_deref(),
+                    event_time.as_deref(),
+                    &recorded_at,
+                ) {
+                    continue;
+                }
+                let effective_status = compute_effective_status(
+                    req.as_of_time.as_deref(),
+                    &status,
+                    invalidated_at.as_deref(),
+                );
+                let effective_inv = if effective_status == "falsified" {
+                    invalidated_at
+                } else {
+                    None
+                };
+                seed_node_ids.insert(node_id.clone());
+                points.push(EntityTrajectoryPoint {
+                    case_id,
+                    node_id,
+                    node_type,
+                    event_time,
+                    status: effective_status,
+                    invalidated_at: effective_inv,
+                    content,
+                });
+            }
+            entity_trajectories.insert(ent.to_string(), points);
+        }
+
+        // 2. Query search (FTS5 trigram + substring token matching for CJK / short terms)
+        let has_query = req
+            .query
+            .as_deref()
+            .map(|q| !q.trim().is_empty())
+            .unwrap_or(false);
+        if let Some(ref q) = req.query {
+            let trimmed_q = q.trim();
+            if !trimmed_q.is_empty() {
+                let terms: Vec<&str> = trimmed_q
+                    .split(|c: char| c.is_whitespace() || c == ',' || c == '，' || c == '、')
+                    .filter(|s| !s.is_empty())
+                    .collect();
+
+                for term in &terms {
+                    let mut fts_hits = 0usize;
+                    if term.chars().count() >= 3 {
+                        let fts_escaped = format!("\"{}\"", term.replace('"', "\"\""));
+                        if let Ok(mut stmt) = self.conn.prepare_cached(
+                            "SELECT node_id FROM nodes_fts WHERE branch_id = ?1 AND nodes_fts MATCH ?2",
+                        ) {
+                            if let Ok(rows) =
+                                stmt.query_map(params![branch_id, fts_escaped], |r| r.get::<_, String>(0))
+                            {
+                                for id in rows.flatten() {
+                                    seed_node_ids.insert(id);
+                                    fts_hits += 1;
+                                }
+                            }
+                        }
+                    }
+
+                    if fts_hits == 0 {
+                        let like_pat = format!("%{term}%");
+                        let mut stmt = self.conn.prepare_cached(
+                            r#"
+                            SELECT id FROM nodes
+                            WHERE branch_id = ?1 AND (content LIKE ?2 OR id LIKE ?2 OR case_id LIKE ?2)
+                            UNION
+                            SELECT node_id FROM node_entities
+                            WHERE branch_id = ?1 AND entity_name LIKE ?2
+                            UNION
+                            SELECT n.id FROM nodes n
+                            JOIN cases c ON c.case_id = n.case_id
+                            WHERE n.branch_id = ?1 AND (c.title LIKE ?2 OR c.summary LIKE ?2 OR c.tags_json LIKE ?2)
+                            "#,
+                        )?;
+                        let ids = stmt
+                            .query_map(params![branch_id, like_pat], |r| r.get::<_, String>(0))?;
+                        for id in ids {
+                            seed_node_ids.insert(id?);
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. When neither `query` nor `entities` was specified, seed from `case_ids` / `tags` (or all nodes)
+        if !has_query && req.entities.is_empty() {
+            for cid in &req.case_ids {
+                let mut stmt = self
+                    .conn
+                    .prepare_cached("SELECT id FROM nodes WHERE branch_id = ?1 AND case_id = ?2")?;
+                let ids = stmt.query_map(params![branch_id, cid], |r| r.get::<_, String>(0))?;
+                for id in ids {
+                    seed_node_ids.insert(id?);
+                }
+            }
+
+            for tag in &req.tags {
+                let pattern = format!("%\"{}\"%", tag.trim());
+                let mut stmt = self.conn.prepare_cached(
+                    r#"
+                    SELECT n.id
+                    FROM nodes n
+                    JOIN cases c ON c.case_id = n.case_id
+                    WHERE n.branch_id = ?1 AND c.tags_json LIKE ?2
+                    "#,
+                )?;
+                let ids = stmt.query_map(params![branch_id, pattern], |r| r.get::<_, String>(0))?;
+                for id in ids {
+                    seed_node_ids.insert(id?);
+                }
+            }
+
+            if seed_node_ids.is_empty() && req.case_ids.is_empty() && req.tags.is_empty() {
+                let mut stmt = self
+                    .conn
+                    .prepare_cached("SELECT id FROM nodes WHERE branch_id = ?1")?;
+                let ids = stmt.query_map(params![branch_id], |r| r.get::<_, String>(0))?;
+                for id in ids {
+                    seed_node_ids.insert(id?);
+                }
+            }
+        }
+
+        // 4. Expand `hop_depth` hops across positive and negative edges in `branch_id`
+        let mut visited_ids = seed_node_ids.clone();
+        let mut queue: VecDeque<(String, usize)> =
+            seed_node_ids.into_iter().map(|id| (id, 0)).collect();
+
+        let mut hop_stmt = self.conn.prepare_cached(
+            r#"
+            SELECT target_id FROM edges WHERE branch_id = ?1 AND source_id = ?2
+            UNION
+            SELECT source_id FROM edges WHERE branch_id = ?1 AND target_id = ?2
+            "#,
+        )?;
+        while let Some((curr_id, depth)) = queue.pop_front() {
+            if depth >= req.hop_depth {
+                continue;
+            }
+            let neighbors =
+                hop_stmt.query_map(params![branch_id, curr_id], |r| r.get::<_, String>(0))?;
+            for nb in neighbors {
+                let nb_id = nb?;
+                if visited_ids.insert(nb_id.clone()) {
+                    queue.push_back((nb_id, depth + 1));
+                }
+            }
+        }
+
+        // 6. Fetch recalled nodes, applying Bi-Temporal `as_of_time` filter and default folded filter
+        let mut recalled_nodes = Vec::new();
+        let mut visible_node_ids = BTreeSet::new();
+        let mut touched_case_ids = BTreeSet::new();
+        let mut linked_principle_ids = BTreeSet::new();
+
+        for node_id in &visited_ids {
+            let row_opt = self
+                .conn
+                .query_row(
+                    r#"
+                    SELECT id, case_id, branch_id, layer, node_type,
+                           event_time, recorded_at, invalidated_at, status, is_folded, content
+                    FROM nodes
+                    WHERE branch_id = ?1 AND id = ?2
+                    "#,
+                    params![branch_id, node_id],
+                    |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, u8>(3)?,
+                            row.get::<_, String>(4)?,
+                            row.get::<_, Option<String>>(5)?,
+                            row.get::<_, String>(6)?,
+                            row.get::<_, Option<String>>(7)?,
+                            row.get::<_, String>(8)?,
+                            row.get::<_, i64>(9)? != 0,
+                            row.get::<_, String>(10)?,
+                        ))
+                    },
+                )
+                .optional()?;
+
+            if let Some((
+                id,
+                case_id,
+                b_id,
+                layer,
+                node_type,
+                event_time,
+                recorded_at,
+                invalidated_at,
+                status,
+                is_folded,
+                content,
+            )) = row_opt
+            {
+                if layer == 5 {
+                    linked_principle_ids.insert(id);
+                    continue;
+                }
+
+                if !is_visible_at_time(
+                    req.as_of_time.as_deref(),
+                    event_time.as_deref(),
+                    &recorded_at,
+                ) {
+                    continue;
+                }
+
+                let effective_status = compute_effective_status(
+                    req.as_of_time.as_deref(),
+                    &status,
+                    invalidated_at.as_deref(),
+                );
+
+                // Filter out active folded Layer 3 draft nodes unless `include_folded` is true
+                // or the node was explicitly falsified (historical mistake worth showing)
+                if is_folded
+                    && !req.include_folded
+                    && effective_status == "active"
+                    && req.as_of_time.is_none()
+                {
+                    continue;
+                }
+
+                let mut ent_stmt = self.conn.prepare(
+                    "SELECT entity_name FROM node_entities WHERE branch_id = ?1 AND node_id = ?2 ORDER BY entity_name",
+                )?;
+                let entities: Vec<String> = ent_stmt
+                    .query_map(params![branch_id, id], |r| r.get(0))?
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+
+                visible_node_ids.insert(id.clone());
+                touched_case_ids.insert(case_id.clone());
+
+                recalled_nodes.push(RecalledNode {
+                    id,
+                    case_id,
+                    branch_id: b_id,
+                    layer,
+                    node_type,
+                    event_time,
+                    recorded_at,
+                    invalidated_at: if effective_status == "falsified" {
+                        invalidated_at
+                    } else {
+                        None
+                    },
+                    status: effective_status,
+                    is_folded,
+                    entities,
+                    content,
+                });
+            }
+        }
+
+        // If `as_of_time` is active, recompute whether a node is `stale` at `as_of_time`
+        // (i.e. only if its upstream dependency was ALREADY falsified at or before `as_of_time`!)
+        if req.as_of_time.is_some() {
+            let falsified_at_time: BTreeSet<String> = recalled_nodes
+                .iter()
+                .filter(|n| n.status == "falsified")
+                .map(|n| n.id.clone())
+                .collect();
+            let mut stale_at_time = BTreeSet::new();
+            for fid in &falsified_at_time {
+                for dep in self.find_downstream_dependent_nodes(branch_id, fid)? {
+                    stale_at_time.insert(dep);
+                }
+            }
+            for node in &mut recalled_nodes {
+                if node.status != "falsified" {
+                    if stale_at_time.contains(&node.id) {
+                        node.status = "stale".to_string();
+                    } else {
+                        node.status = "active".to_string();
+                    }
+                }
+            }
+        }
+
+        // 7. Collect edges between visible nodes (or linking to principles) using idx_edges_source
+        let mut recalled_edges = Vec::new();
+        let mut edge_stmt = self.conn.prepare_cached(
+            "SELECT source_id, target_id, polarity, relation FROM edges WHERE branch_id = ?1 AND source_id = ?2 ORDER BY target_id, relation",
+        )?;
+        for src_id in &visible_node_ids {
+            let rows = edge_stmt.query_map(params![branch_id, src_id], |r| {
+                Ok(RecalledEdge {
+                    source_id: r.get(0)?,
+                    target_id: r.get(1)?,
+                    polarity: r.get(2)?,
+                    relation: r.get(3)?,
+                })
+            })?;
+            for e in rows {
+                let edge = e?;
+                if visible_node_ids.contains(&edge.target_id)
+                    || linked_principle_ids.contains(&edge.target_id)
+                {
+                    recalled_edges.push(edge);
+                }
+            }
+        }
+
+        // 8. Fetch related case summaries
+        let mut related_cases = Vec::new();
+        for cid in &touched_case_ids {
+            if let Some(c) = self
+                .conn
+                .query_row(
+                    "SELECT case_id, title, track, tags_json, status, summary FROM cases WHERE case_id = ?1",
+                    params![cid],
+                    |row| {
+                        let tags_str: String = row.get(3)?;
+                        let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
+                        Ok(RelatedCaseSummary {
+                            case_id: row.get(0)?,
+                            title: row.get(1)?,
+                            track: row.get(2)?,
+                            tags,
+                            status: row.get(4)?,
+                            summary: row.get(5)?,
+                        })
+                    },
+                )
+                .optional()?
+            {
+                related_cases.push(c);
+            }
+        }
+
+        // 9. Recall matched principles (`principles/*.md`)
+        let mut matched_principles = Vec::new();
+        if req.include_principles {
+            let case_tag_set: BTreeSet<String> = related_cases
+                .iter()
+                .flat_map(|c| c.tags.iter().cloned())
+                .chain(req.tags.iter().cloned())
+                .collect();
+
+            let mut p_stmt = self.conn.prepare(
+                "SELECT id, title, content, tags_json, derived_from_json FROM principles ORDER BY id",
+            )?;
+            let p_rows = p_stmt.query_map([], |row| {
+                let tags_str: String = row.get(3)?;
+                let df_str: String = row.get(4)?;
+                Ok(MatchedPrinciple {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    content: row.get(2)?,
+                    tags: serde_json::from_str(&tags_str).unwrap_or_default(),
+                    derived_from: serde_json::from_str(&df_str).unwrap_or_default(),
+                })
+            })?;
+
+            let mut all_principles = Vec::new();
+            for pr in p_rows {
+                let p = pr?;
+                let mut is_match = linked_principle_ids.contains(&p.id)
+                    || p.derived_from.iter().any(|c| touched_case_ids.contains(c))
+                    || p.tags.iter().any(|t| case_tag_set.contains(t));
+
+                if !is_match {
+                    if let Some(ref q) = req.query {
+                        for term in q
+                            .split(|c: char| {
+                                c.is_whitespace() || c == ',' || c == '，' || c == '、'
+                            })
+                            .filter(|s| !s.is_empty())
+                        {
+                            if p.title.contains(term)
+                                || p.content.contains(term)
+                                || p.tags.iter().any(|t| t.contains(term))
+                            {
+                                is_match = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if is_match {
+                    matched_principles.push(p.clone());
+                }
+                all_principles.push(p);
+            }
+
+            // If still empty and we have core principles in the vault, return them as high-priority guardrails
+            if matched_principles.is_empty() && !all_principles.is_empty() {
+                matched_principles = all_principles;
+            }
+        }
+
+        Ok(RecallResponse {
+            matched_principles,
+            entity_trajectories,
+            nodes: recalled_nodes,
+            edges: recalled_edges,
+            related_cases,
+        })
+    }
+
+    /// Creates an isolated `what-if/<slug>` counterfactual branch in SQLite without touching `main` `.md` files.
+    pub fn branch_what_if(
+        &mut self,
+        req: &BranchWhatIfRequest,
+        mode_schema: &ModeSchema,
+    ) -> Result<BranchWhatIfResponse> {
+        let branch_id = if req.branch_id.starts_with("what-if/") {
+            req.branch_id.clone()
+        } else {
+            format!("what-if/{}", req.branch_id.trim_start_matches('/'))
+        };
+        let parent_branch = if req.parent_branch_id.is_empty() {
+            MAIN_BRANCH.to_string()
+        } else {
+            req.parent_branch_id.clone()
+        };
+        let pivot_id = normalize_node_id(&req.pivot_node_id);
+
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            r#"
+            INSERT OR REPLACE INTO branches (branch_id, parent_branch_id, pivot_node_id, title, hypothesis, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "#,
+            params![
+                branch_id,
+                parent_branch,
+                pivot_id,
+                req.title,
+                req.hypothesis,
+                DETERMINISTIC_EPOCH,
+            ],
+        )?;
+
+        // Copy parent branch nodes & edges for this case into the what-if branch
+        tx.execute(
+            r#"
+            INSERT OR REPLACE INTO nodes (
+                id, branch_id, case_id, layer, node_type,
+                event_time, recorded_at, invalidated_at, status, is_folded,
+                content, section_heading, line_number,
+                layout_x, layout_y, layout_z
+            )
+            SELECT
+                id, ?1, case_id, layer, node_type,
+                event_time, recorded_at, invalidated_at, status, is_folded,
+                content, section_heading, line_number,
+                layout_x, layout_y, 15.0
+            FROM nodes
+            WHERE branch_id = ?2 AND case_id = ?3
+            "#,
+            params![branch_id, parent_branch, req.case_id],
+        )?;
+
+        tx.execute(
+            r#"
+            INSERT OR REPLACE INTO edges (source_id, target_id, branch_id, case_id, polarity, relation, created_at)
+            SELECT source_id, target_id, ?1, case_id, polarity, relation, created_at
+            FROM edges
+            WHERE branch_id = ?2 AND case_id = ?3
+            "#,
+            params![branch_id, parent_branch, req.case_id],
+        )?;
+
+        tx.execute(
+            r#"
+            INSERT OR REPLACE INTO node_entities (node_id, branch_id, entity_name, case_id, event_time)
+            SELECT node_id, ?1, entity_name, case_id, event_time
+            FROM node_entities
+            WHERE branch_id = ?2 AND case_id = ?3
+            "#,
+            params![branch_id, parent_branch, req.case_id],
+        )?;
+
+        let mut inserted_ids = Vec::new();
+        for (idx, input) in req.nodes.iter().cloned().enumerate() {
+            let (_, default_folded) = mode_schema.resolve_node_type(&input.node_type);
+            let ast_node = input.into_ast_node(default_folded, None);
+            inserted_ids.push(ast_node.id.clone());
+            Self::insert_ast_node_in_tx(
+                &tx,
+                &req.case_id,
+                &branch_id,
+                "",
+                100 + idx,
+                &ast_node,
+                mode_schema,
+            )?;
+        }
+
+        tx.commit()?;
+        self.recompute_falsification_cascades(&branch_id)?;
+
+        Ok(BranchWhatIfResponse {
+            branch_id,
+            parent_branch_id: parent_branch,
+            pivot_node_id: pivot_id,
+            inserted_node_ids: inserted_ids,
+        })
+    }
+
+    /// Returns global vault status and statistics (`keystone_overview` / `ks status`).
+    pub fn overview(&self) -> Result<OverviewResponse> {
+        let total_cases: usize = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM cases", [], |r| r.get(0))?;
+        let active_nodes: usize = self.conn.query_row(
+            "SELECT COUNT(*) FROM nodes WHERE branch_id = 'main' AND layer < 5 AND status = 'active'",
+            [],
+            |r| r.get(0),
+        )?;
+        let falsified_nodes: usize = self.conn.query_row(
+            "SELECT COUNT(*) FROM nodes WHERE branch_id = 'main' AND layer < 5 AND status = 'falsified'",
+            [],
+            |r| r.get(0),
+        )?;
+        let stale_nodes: usize = self.conn.query_row(
+            "SELECT COUNT(*) FROM nodes WHERE branch_id = 'main' AND layer < 5 AND status = 'stale'",
+            [],
+            |r| r.get(0),
+        )?;
+        let total_edges: usize = self.conn.query_row(
+            "SELECT COUNT(*) FROM edges WHERE branch_id = 'main'",
+            [],
+            |r| r.get(0),
+        )?;
+        let total_principles: usize =
+            self.conn
+                .query_row("SELECT COUNT(*) FROM principles", [], |r| r.get(0))?;
+
+        let mut case_stmt = self.conn.prepare(
+            "SELECT case_id, title, track, tags_json, status, summary FROM cases ORDER BY case_id",
+        )?;
+        let cases: Vec<RelatedCaseSummary> = case_stmt
+            .query_map([], |row| {
+                let tags_str: String = row.get(3)?;
+                Ok(RelatedCaseSummary {
+                    case_id: row.get(0)?,
+                    title: row.get(1)?,
+                    track: row.get(2)?,
+                    tags: serde_json::from_str(&tags_str).unwrap_or_default(),
+                    status: row.get(4)?,
+                    summary: row.get(5)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        let tracks: Vec<String> = cases
+            .iter()
+            .map(|c| c.track.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+
+        let mut ent_stmt = self.conn.prepare(
+            r#"
+            SELECT entity_name, COUNT(DISTINCT node_id) AS n_cnt, COUNT(DISTINCT case_id) AS c_cnt
+            FROM node_entities
+            WHERE branch_id = 'main'
+            GROUP BY entity_name
+            ORDER BY n_cnt DESC, entity_name ASC
+            "#,
+        )?;
+        let top_entities: Vec<EntityStat> = ent_stmt
+            .query_map([], |row| {
+                Ok(EntityStat {
+                    entity_name: row.get(0)?,
+                    node_count: row.get(1)?,
+                    case_count: row.get(2)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        let mut br_stmt = self
+            .conn
+            .prepare("SELECT branch_id FROM branches ORDER BY branch_id")?;
+        let branches: Vec<String> = br_stmt
+            .query_map([], |row| row.get(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        let mut mut_stmt = self.conn.prepare(
+            r#"
+            SELECT mutation_id, case_id, file_path, source_channel, summary, after_hash, undone, created_at
+            FROM mutation_log
+            ORDER BY rowid DESC
+            LIMIT 10
+            "#,
+        )?;
+        let recent_mutations: Vec<MutationRecord> = mut_stmt
+            .query_map([], |row| {
+                Ok(MutationRecord {
+                    mutation_id: row.get(0)?,
+                    case_id: row.get(1)?,
+                    file_path: row.get(2)?,
+                    source_channel: row.get(3)?,
+                    summary: row.get(4)?,
+                    after_hash: row.get(5)?,
+                    undone: row.get::<_, i64>(6)? != 0,
+                    created_at: row.get(7)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
+        Ok(OverviewResponse {
+            total_cases,
+            active_nodes,
+            falsified_nodes,
+            stale_nodes,
+            total_edges,
+            total_principles,
+            tracks,
+            cases,
+            top_entities,
+            branches,
+            recent_mutations,
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_mutation(
+        &self,
+        mutation_id: &str,
+        case_id: &str,
+        rel_file_path: &str,
+        source_channel: &str,
+        summary: &str,
+        previous_markdown: &str,
+        after_hash: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            r#"
+            INSERT INTO mutation_log (
+                mutation_id, case_id, file_path, source_channel, summary, previous_markdown, after_hash, undone
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
+            "#,
+            params![
+                mutation_id,
+                case_id,
+                rel_file_path,
+                source_channel,
+                summary,
+                previous_markdown,
+                after_hash
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn pop_latest_undoable_mutation(&self) -> Result<Option<(String, String, String, String)>> {
+        let row = self
+            .conn
+            .query_row(
+                r#"
+                SELECT mutation_id, case_id, file_path, previous_markdown
+                FROM mutation_log
+                WHERE undone = 0
+                ORDER BY rowid DESC
+                LIMIT 1
+                "#,
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, String>(3)?,
+                    ))
+                },
+            )
+            .optional()?;
+        Ok(row)
+    }
+
+    pub fn mark_mutation_undone(&self, mutation_id: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE mutation_log SET undone = 1 WHERE mutation_id = ?1",
+            params![mutation_id],
+        )?;
+        Ok(())
+    }
+
+    /// Computes a deterministic BLAKE3 hash over the entire derived graph state
+    /// (`cases`, `nodes`, `edges`, `node_entities`, `principles`, `branches`).
+    /// Used to verify 100% rebuild idempotency (`ks rebuild`).
+    pub fn snapshot_hash(&self) -> Result<String> {
+        let mut hasher = blake3::Hasher::new();
+
+        // 1. cases
+        let mut s1 = self.conn.prepare(
+            "SELECT case_id, title, file_path, content_hash, mode, track, tags_json, status, summary, updated_at FROM cases ORDER BY case_id",
+        )?;
+        let r1 = s1.query_map([], |r| {
+            Ok(format!(
+                "CASE|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, String>(9)?,
+            ))
+        })?;
+        for line in r1 {
+            hasher.update(line?.as_bytes());
+        }
+
+        // 2. nodes
+        let mut s2 = self.conn.prepare(
+            r#"
+            SELECT id, branch_id, case_id, layer, node_type,
+                   COALESCE(event_time, ''), recorded_at, COALESCE(invalidated_at, ''),
+                   status, is_folded, content, COALESCE(section_heading, ''), COALESCE(line_number, 0),
+                   layout_x, layout_y, layout_z
+            FROM nodes
+            ORDER BY id, branch_id
+            "#,
+        )?;
+        let r2 = s2.query_map([], |r| {
+            Ok(format!(
+                "NODE|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:.2}|{:.2}|{:.2}\n",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, i64>(9)?,
+                r.get::<_, String>(10)?,
+                r.get::<_, String>(11)?,
+                r.get::<_, i64>(12)?,
+                r.get::<_, f64>(13)?,
+                r.get::<_, f64>(14)?,
+                r.get::<_, f64>(15)?,
+            ))
+        })?;
+        for line in r2 {
+            hasher.update(line?.as_bytes());
+        }
+
+        // 3. edges
+        let mut s3 = self.conn.prepare(
+            "SELECT source_id, target_id, branch_id, case_id, polarity, relation FROM edges ORDER BY source_id, target_id, relation, branch_id",
+        )?;
+        let r3 = s3.query_map([], |r| {
+            Ok(format!(
+                "EDGE|{}|{}|{}|{}|{}|{}\n",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+            ))
+        })?;
+        for line in r3 {
+            hasher.update(line?.as_bytes());
+        }
+
+        // 4. node_entities
+        let mut s4 = self.conn.prepare(
+            "SELECT node_id, branch_id, entity_name, case_id, COALESCE(event_time, '') FROM node_entities ORDER BY node_id, branch_id, entity_name",
+        )?;
+        let r4 = s4.query_map([], |r| {
+            Ok(format!(
+                "ENTITY|{}|{}|{}|{}|{}\n",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })?;
+        for line in r4 {
+            hasher.update(line?.as_bytes());
+        }
+
+        // 5. principles
+        let mut s5 = self.conn.prepare(
+            "SELECT id, principles_set, file_path, content_hash, mode, node_type, title, tags_json, derived_from_json, content FROM principles ORDER BY id",
+        )?;
+        let r5 = s5.query_map([], |r| {
+            Ok(format!(
+                "PRIN|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}\n",
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, String>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, String>(9)?,
+            ))
+        })?;
+        for line in r5 {
+            hasher.update(line?.as_bytes());
+        }
+
+        Ok(hasher.finalize().to_hex().to_string())
+    }
+}
+
+fn is_visible_at_time(
+    as_of_time: Option<&str>,
+    event_time: Option<&str>,
+    recorded_at: &str,
+) -> bool {
+    let Some(scrubber) = as_of_time else {
+        return true;
+    };
+    let scrubber = scrubber.trim();
+    if scrubber.is_empty() {
+        return true;
+    }
+    if recorded_at != DETERMINISTIC_EPOCH && recorded_at > scrubber {
+        return false;
+    }
+    if let Some(et) = event_time {
+        if !et.is_empty() && et > scrubber {
+            return false;
+        }
+    }
+    true
+}
+
+fn compute_effective_status(
+    as_of_time: Option<&str>,
+    current_status: &str,
+    invalidated_at: Option<&str>,
+) -> String {
+    let Some(scrubber) = as_of_time else {
+        return current_status.to_string();
+    };
+    let scrubber = scrubber.trim();
+    if scrubber.is_empty() {
+        return current_status.to_string();
+    }
+    if let Some(inv) = invalidated_at {
+        if !inv.is_empty() && inv <= scrubber {
+            return "falsified".to_string();
+        }
+    }
+    "active".to_string()
+}

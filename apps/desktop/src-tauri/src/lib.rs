@@ -1,0 +1,188 @@
+use std::path::Path;
+use std::sync::Mutex;
+
+use anyhow::{bail, Context, Result};
+use keystone_core::{Vault, ViewportDimension};
+use keystone_renderer::WorkbenchController;
+use serde_json::{json, Value};
+
+/// Tauri v2 Host Bridge mounting `keystone-renderer` (`wgpu`) and bridging the 7 IPC commands
+/// between the React HTML HUD (`apps/desktop/src`) and `keystone-core`.
+pub struct TauriHostBridge {
+    controller: Mutex<WorkbenchController>,
+}
+
+impl TauriHostBridge {
+    pub fn open_or_init(vault_root: impl AsRef<Path>, width: u32, height: u32) -> Result<Self> {
+        let root = vault_root.as_ref();
+        let vault = if root.join(".keystone").exists() {
+            Vault::open(root)?
+        } else {
+            Vault::init(root)?
+        };
+        let controller = WorkbenchController::new(vault, width, height)?;
+        Ok(Self {
+            controller: Mutex::new(controller),
+        })
+    }
+
+    /// Dispatches any of the 7 Tauri v2 IPC commands defined in `docs/gui-workbench.md` Section 5.
+    pub fn dispatch_ipc_command(&self, command: &str, payload: Value) -> Result<Value> {
+        let mut wb = self
+            .controller
+            .lock()
+            .map_err(|_| anyhow::anyhow!("WorkbenchController mutex poisoned"))?;
+
+        match command {
+            "set_viewport_dimension" => {
+                let dim_str = payload
+                    .get("dimension")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'dimension' string")?;
+                let dim = match dim_str {
+                    "2d" => ViewportDimension::D2,
+                    "2.5d" => ViewportDimension::D2_5,
+                    "3d" => ViewportDimension::D3,
+                    other => bail!("Unsupported viewport dimension: {other}"),
+                };
+                let frame = wb.set_viewport_dimension(dim)?;
+                Ok(serde_json::to_value(frame)?)
+            }
+            "set_scrubber_timestamp" => {
+                let ts = payload
+                    .get("timestamp")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let frame = wb.set_scrubber_timestamp(ts)?;
+                Ok(serde_json::to_value(frame)?)
+            }
+            "highlight_entity_thread" => {
+                let entity = payload
+                    .get("entity_name")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let frame = wb.highlight_entity_thread(entity)?;
+                Ok(serde_json::to_value(frame)?)
+            }
+            "set_visual_theme" => {
+                let theme_id = payload
+                    .get("theme_id")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'theme_id' string")?;
+                let res = wb.set_visual_theme(theme_id)?;
+                Ok(serde_json::to_value(res)?)
+            }
+            "set_active_branch" => {
+                let branch_id = payload
+                    .get("branch_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("main")
+                    .to_string();
+                let show_overlay = payload
+                    .get("show_what_if_overlay")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let frame = wb.set_active_branch(branch_id, show_overlay)?;
+                Ok(serde_json::to_value(frame)?)
+            }
+            "submit_cmd_k_dump" => {
+                let case_id = payload
+                    .get("case_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let raw_text = payload
+                    .get("raw_text")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'raw_text' string")?;
+                let res = wb.submit_cmd_k_dump(case_id, raw_text)?;
+                Ok(serde_json::to_value(res)?)
+            }
+            "undo_last_mutation" => {
+                let mutation_id = payload
+                    .get("mutation_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let res = wb.undo_last_mutation(mutation_id)?;
+                Ok(serde_json::to_value(res)?)
+            }
+            "snapshot_state" => {
+                let snap = wb.snapshot_state()?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            other => bail!("Unknown IPC command: {other}"),
+        }
+    }
+
+    pub fn status_summary(&self) -> Result<Value> {
+        let mut wb = self
+            .controller
+            .lock()
+            .map_err(|_| anyhow::anyhow!("WorkbenchController mutex poisoned"))?;
+        let snap = wb.snapshot_state()?;
+        Ok(json!({
+            "active_dimension": snap.active_dimension,
+            "active_theme_id": snap.active_theme_id,
+            "node_count": snap.latest_frame.node_count,
+            "edge_count": snap.latest_frame.edge_count,
+        }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::TempDir;
+
+    #[test]
+    fn test_tauri_host_bridge_all_7_ipc_commands() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = TauriHostBridge::open_or_init(tmp.path(), 1280, 720).expect("init bridge");
+
+        let r1 = bridge
+            .dispatch_ipc_command("set_viewport_dimension", json!({ "dimension": "3d" }))
+            .expect("ipc 1");
+        assert_eq!(r1["active_dimension"], "3d");
+
+        let r2 = bridge
+            .dispatch_ipc_command(
+                "set_scrubber_timestamp",
+                json!({ "timestamp": "2026-06-20" }),
+            )
+            .expect("ipc 2");
+        assert!(r2["frame_time_micros"].as_u64().unwrap() < 16_000);
+
+        let r3 = bridge
+            .dispatch_ipc_command("highlight_entity_thread", json!({ "entity_name": "老张" }))
+            .expect("ipc 3");
+        assert!(r3["node_count"].as_u64().unwrap() >= 1);
+
+        let r4 = bridge
+            .dispatch_ipc_command("set_visual_theme", json!({ "theme_id": "blueprint_cad" }))
+            .expect("ipc 4");
+        assert_eq!(r4["theme_id"], "blueprint_cad");
+
+        let r5 = bridge
+            .dispatch_ipc_command(
+                "set_active_branch",
+                json!({ "branch_id": "main", "show_what_if_overlay": true }),
+            )
+            .expect("ipc 5");
+        assert!(r5["node_count"].as_u64().unwrap() >= 1);
+
+        let r6 = bridge
+            .dispatch_ipc_command(
+                "submit_cmd_k_dump",
+                json!({ "raw_text": "2026-10-15 和 @老张 确认启动架构升级决策" }),
+            )
+            .expect("ipc 6");
+        assert!(!r6["upsert"]["upserted_node_ids"]
+            .as_array()
+            .unwrap()
+            .is_empty());
+
+        let r7 = bridge
+            .dispatch_ipc_command("undo_last_mutation", json!({}))
+            .expect("ipc 7");
+        assert!(r7["undo"]["mutation_id"].is_string());
+    }
+}

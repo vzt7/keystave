@@ -15,6 +15,7 @@ pub use renderer::{
 };
 pub use theme::VisualTheme;
 pub use workbench::{
-    CmdKDumpResult, LiveGrowthTelemetry, ThemeSwitchTelemetry, UndoRefreshResult, VaultFileEntry,
-    WorkbenchController, WorkbenchHudSnapshot,
+    write_project_meta_json, CmdKDumpResult, LiveGrowthTelemetry, ProjectSummary,
+    ThemeSwitchTelemetry, UndoRefreshResult, VaultFileEntry, WorkbenchController,
+    WorkbenchHudSnapshot,
 };

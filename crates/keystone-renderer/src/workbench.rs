@@ -52,7 +52,20 @@ pub struct VaultFileEntry {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectSummary {
+    pub project_id: String,
+    pub name: String,
+    pub mode: String,
+    pub description: String,
+    pub case_count: usize,
+    pub node_count: usize,
+    pub edge_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkbenchHudSnapshot {
+    pub active_project_id: String,
+    pub projects: Vec<ProjectSummary>,
     pub active_dimension: ViewportDimension,
     pub active_theme_id: String,
     pub active_branch_id: String,
@@ -71,6 +84,8 @@ pub struct WorkbenchHudSnapshot {
 /// High-level Workbench Controller bridging `keystone_core::Vault` and `KeystoneWgpuRenderer`.
 /// Powers both the Tauri v2 IPC commands (`apps/desktop/src-tauri`) and headless GPU integration tests.
 pub struct WorkbenchController {
+    pub primary_root: std::path::PathBuf,
+    pub active_project_id: String,
     pub vault: Vault,
     pub renderer: KeystoneWgpuRenderer,
     pub current_scene: SceneLayout,
@@ -81,6 +96,7 @@ pub struct WorkbenchController {
 
 impl WorkbenchController {
     pub fn new(mut vault: Vault, width: u32, height: u32) -> Result<Self> {
+        let primary_root = vault.root().to_path_buf();
         let mut renderer = KeystoneWgpuRenderer::new_offscreen(width, height)?;
         let default_theme =
             VisualTheme::load_from_vault(vault.root(), &vault.config().vault.default_theme)?;
@@ -96,6 +112,8 @@ impl WorkbenchController {
             .unwrap_or_else(|| "cases/2025-w-partnership.md".to_string());
 
         Ok(Self {
+            primary_root,
+            active_project_id: "proj-2025-venture".to_string(),
             vault,
             renderer,
             current_scene,
@@ -283,6 +301,80 @@ impl WorkbenchController {
         self.save_markdown_file(&rel_path, &template)
     }
 
+    /// IPC 11: Switches the active Project in the workspace and reloads its multi-document Vault and SceneLayout.
+    pub fn switch_project(&mut self, project_id: &str) -> Result<WorkbenchHudSnapshot> {
+        let clean_id = sanitize_slug(project_id, "proj-2025-venture");
+        let target_root = if clean_id == "proj-2025-venture" || clean_id == "default" {
+            self.primary_root.clone()
+        } else {
+            self.primary_root
+                .join(".keystone")
+                .join("projects")
+                .join(&clean_id)
+        };
+
+        let mut next_vault = if target_root.join(".keystone").exists() {
+            Vault::open(&target_root)?
+        } else {
+            Vault::init(&target_root)?
+        };
+        let _ = next_vault.sync_all();
+        let next_scene = next_vault.compute_layout(self.show_what_if_overlay, true)?;
+        let default_file = list_markdown_files_in_vault(&next_vault)
+            .first()
+            .map(|f| f.rel_path.clone())
+            .unwrap_or_else(|| "cases/initial-case.md".to_string());
+
+        self.active_project_id = clean_id;
+        self.vault = next_vault;
+        self.current_scene = next_scene;
+        self.active_branch_id = "main".to_string();
+        self.active_file_path = default_file;
+        self.renderer.set_scrubber_timestamp(None);
+        self.renderer.set_highlighted_entity(None);
+        self.snapshot_state()
+    }
+
+    /// IPC 12: Creates a new multi-document Project with custom name, mode, and description, then activates it.
+    pub fn create_project(
+        &mut self,
+        project_id: &str,
+        name: &str,
+        mode: &str,
+        description: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let slug = sanitize_slug(project_id, "new-project");
+        let valid_mode = match mode {
+            "decision_os" | "narrative_engine" | "adr_architect" => mode,
+            _ => "decision_os",
+        };
+        let target_root = self
+            .primary_root
+            .join(".keystone")
+            .join("projects")
+            .join(&slug);
+
+        let mut vault = if target_root.join(".keystone").exists() {
+            Vault::open(&target_root)?
+        } else {
+            Vault::init(&target_root)?
+        };
+
+        write_project_meta_json(&target_root, &slug, name, valid_mode, description)?;
+
+        // Seed an initial Case if no custom case exists
+        let starter_case = target_root.join("cases").join("01-kickoff.md");
+        if !starter_case.exists() {
+            let md = format!(
+                "---\ncase_id: 01-kickoff\ntitle: \"{name} · 核心立项脉络\"\nmode: {valid_mode}\ntrack: Core-Track\ntags: [kickoff, project]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 核心立项脉络\n\n## 初始设定与因果推演\n- [fact] #f-101 @2026-06-17 @ProjectLead 项目启动与核心边界确立\n  -> links: #prin-001\n- [note] #n-102 @2026-06-18 @ProjectLead 关键假设：初期资源可支撑双线并行验证\n  <- causes: #f-101\n- [decision] #d-103 @2026-06-19 @ProjectLead 决策：锁定第一阶段里程碑并建立复盘基线\n  <- causes: #n-102\n"
+            );
+            fs::write(&starter_case, md.as_bytes())?;
+            let _ = vault.sync_file(&starter_case);
+        }
+
+        self.switch_project(&slug)
+    }
+
     /// Dual-End Live Growth Linkage (`<100ms`):
     /// When an external MCP process (`cc` / Cursor) modifies a `.md` file on disk,
     /// incrementally syncs the file into SQLite, recomputes the 3D layout, flies the camera
@@ -344,8 +436,11 @@ impl WorkbenchController {
         let overview = self.vault.overview()?;
         let entity_names = self.current_scene.entity_ribbons.keys().cloned().collect();
         let latest_frame = self.renderer.render_frame(&self.current_scene, 0.0)?;
+        let projects = list_projects_in_workspace(&self.primary_root, &overview);
 
         Ok(WorkbenchHudSnapshot {
+            active_project_id: self.active_project_id.clone(),
+            projects,
             active_dimension: self.renderer.camera.active_dimension,
             active_theme_id: self.renderer.theme.id.clone(),
             active_branch_id: self.active_branch_id.clone(),
@@ -361,6 +456,145 @@ impl WorkbenchController {
             scene: self.current_scene.clone(),
         })
     }
+}
+
+fn sanitize_slug(raw: &str, fallback: &str) -> String {
+    let clean: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = clean.trim_matches('-');
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+pub fn write_project_meta_json(
+    project_root: &Path,
+    project_id: &str,
+    name: &str,
+    mode: &str,
+    description: &str,
+) -> Result<()> {
+    let ks_dir = project_root.join(".keystone");
+    fs::create_dir_all(&ks_dir)?;
+    let meta = serde_json::json!({
+        "project_id": project_id,
+        "name": name,
+        "mode": mode,
+        "description": description,
+    });
+    fs::write(
+        ks_dir.join("project.json"),
+        serde_json::to_string_pretty(&meta)?,
+    )?;
+    Ok(())
+}
+
+fn read_project_summary(
+    project_root: &Path,
+    default_id: &str,
+    default_name: &str,
+) -> ProjectSummary {
+    let meta_path = project_root.join(".keystone").join("project.json");
+    let (project_id, name, mode, description) = if let Ok(raw) = fs::read_to_string(&meta_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            (
+                val.get("project_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(default_id)
+                    .to_string(),
+                val.get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(default_name)
+                    .to_string(),
+                val.get("mode")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("decision_os")
+                    .to_string(),
+                val.get("description")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+            )
+        } else {
+            (
+                default_id.to_string(),
+                default_name.to_string(),
+                "decision_os".to_string(),
+                String::new(),
+            )
+        }
+    } else {
+        (
+            default_id.to_string(),
+            default_name.to_string(),
+            "decision_os".to_string(),
+            "双时态结构化案卷与跨文档因果网络".to_string(),
+        )
+    };
+
+    let (case_count, node_count, edge_count) = if let Ok(v) = Vault::open(project_root) {
+        if let Ok(ov) = v.overview() {
+            (
+                ov.total_cases,
+                ov.active_nodes + ov.falsified_nodes + ov.stale_nodes,
+                ov.total_edges,
+            )
+        } else {
+            (1, 0, 0)
+        }
+    } else {
+        (1, 0, 0)
+    };
+
+    ProjectSummary {
+        project_id,
+        name,
+        mode,
+        description,
+        case_count,
+        node_count,
+        edge_count,
+    }
+}
+
+fn list_projects_in_workspace(
+    primary_root: &Path,
+    _active_overview: &OverviewResponse,
+) -> Vec<ProjectSummary> {
+    let mut list = Vec::new();
+    list.push(read_project_summary(
+        primary_root,
+        "proj-2025-venture",
+        "2025 商业尽调与风控复盘",
+    ));
+
+    let sub_dir = primary_root.join(".keystone").join("projects");
+    if let Ok(rd) = fs::read_dir(&sub_dir) {
+        let mut dirs: Vec<_> = rd
+            .filter_map(|e| e.ok().map(|d| d.path()))
+            .filter(|p| p.is_dir() && p.join(".keystone").exists())
+            .collect();
+        dirs.sort();
+        for d in dirs {
+            let folder_name = d
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("project")
+                .to_string();
+            list.push(read_project_summary(&d, &folder_name, &folder_name));
+        }
+    }
+    list
 }
 
 fn validate_safe_rel_path(rel_path: &str) -> Result<()> {

@@ -1,4 +1,6 @@
 export * from "./types.ts";
+export * from "./icons.ts";
+export * from "./frontmatterParser.ts";
 export * from "./cardAtlasRasterizer.ts";
 export * from "./codemirrorKeystonePlugin.ts";
 export * from "./ipc.ts";

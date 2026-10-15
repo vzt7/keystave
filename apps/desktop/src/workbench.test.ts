@@ -7,9 +7,42 @@ import {
   KeystoneWorkbenchIpcClient,
   extractNodeIdAtCursorLine,
   rasterizeNodeCardToRgba8,
+  reassembleMarkdownFrontmatterAndBody,
   renderWorkbenchHudHtml,
   scanKeystoneLineTokens,
+  splitMarkdownFrontmatterAndBody,
 } from "./index.ts";
+
+test("Obsidian 1.5+ Properties parser splits YAML frontmatter and reassembles losslessly", () => {
+  const sampleMd = [
+    "---",
+    "case_id: 2025-w-partnership",
+    'title: "2025 W 合伙立项与止损复盘"',
+    "mode: decision_os",
+    "track: Core-Business",
+    "tags: [partnership, postmortem]",
+    "status: active",
+    'summary: "演示双时态非破坏性证伪"',
+    "---",
+    "",
+    "# 立项与尽调脉络",
+    "",
+    "- [fact] #f-101 @2026-06-17 @W女士 签署合作意向书",
+  ].join("\n");
+
+  const split = splitMarkdownFrontmatterAndBody(sampleMd);
+  assert.ok(split.rawFrontmatterBlock.startsWith("---\n"));
+  assert.equal(split.properties.case_id, "2025-w-partnership");
+  assert.equal(split.title, "2025 W 合伙立项与止损复盘");
+  assert.equal(split.properties.mode, "decision_os");
+  assert.equal(Array.isArray(split.properties.tags), true);
+  assert.equal((split.properties.tags as string[]).join(","), "partnership,postmortem");
+  assert.equal(split.frontmatterLineCount, 10);
+  assert.ok(split.bodyMarkdown.includes("# 立项与尽调脉络"));
+
+  const roundTrip = reassembleMarkdownFrontmatterAndBody(split.rawFrontmatterBlock, split.bodyMarkdown);
+  assert.equal(roundTrip, sampleMd);
+});
 
 test("Offscreen 2D Canvas rasterizer generates 128x64 RGBA8 bitmap for CJK node cards", () => {
   const activeCard = rasterizeNodeCardToRgba8({

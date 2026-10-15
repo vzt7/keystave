@@ -21,11 +21,12 @@ export interface KeystoneTokenMatch {
     | "edge_positive"
     | "edge_negative";
   label: string;
+  subkind?: string;
   raw: string;
 }
 
 /**
- * Pure tokenizer for Keystone Bi-Temporal Markdown lines.
+ * Pure tokenizer for Keystone Bi-Temporal Markdown lines (Obsidian Minimal / Linear style — zero emojis).
  * Used both by the CodeMirror 6 Live-Preview `ViewPlugin` and by headless unit tests.
  */
 export function scanKeystoneLineTokens(lineText: string, lineStartOffset = 0): KeystoneTokenMatch[] {
@@ -35,31 +36,37 @@ export function scanKeystoneLineTokens(lineText: string, lineStartOffset = 0): K
     regex: RegExp;
     kind: KeystoneTokenMatch["kind"];
     formatLabel: (m: RegExpExecArray) => string;
+    getSubkind?: (m: RegExpExecArray) => string;
   }> = [
     {
       regex: /\[(fact|note|idea|decision|outcome|principle|action|claim|evidence|question)\]/gi,
       kind: "node_type",
       formatLabel: (m) => m[1].toUpperCase(),
+      getSubkind: (m) => m[1].toLowerCase(),
     },
     {
       regex: /\(falsified(?:\s+@([0-9]{4}-[0-9]{2}-[0-9]{2}))?\)/g,
       kind: "status_falsified",
-      formatLabel: (m) => (m[1] ? `✕ FALSIFIED @${m[1]}` : "✕ FALSIFIED"),
+      formatLabel: (m) => (m[1] ? `FALSIFIED · ${m[1].slice(5)}` : "FALSIFIED"),
     },
     {
       regex: /\(stale\)/g,
       kind: "status_stale",
-      formatLabel: () => "⚠ STALE",
+      formatLabel: () => "STALE",
     },
     {
       regex: /(?:<-\s*(?:causes|supports|depends_on)|->\s*links):/g,
       kind: "edge_positive",
-      formatLabel: (m) => `⟵ ${m[0].replace(/^(<-|->)\s*/, "").replace(/:$/, "")}`,
+      formatLabel: (m) => {
+        const isOut = m[0].trim().startsWith("->");
+        const rel = m[0].replace(/^(<-|->)\s*/, "").replace(/:$/, "");
+        return `${isOut ? "→" : "←"} ${rel}`;
+      },
     },
     {
       regex: /!\s*(?:falsifies|supersedes):/g,
       kind: "edge_negative",
-      formatLabel: (m) => `⚡ ${m[0].replace(/^!\s*/, "").replace(/:$/, "")}`,
+      formatLabel: (m) => `! ${m[0].replace(/^!\s*/, "").replace(/:$/, "")}`,
     },
     {
       regex: /#[a-zA-Z0-9_-]+/g,
@@ -69,12 +76,12 @@ export function scanKeystoneLineTokens(lineText: string, lineStartOffset = 0): K
     {
       regex: /@([0-9]{4}-[0-9]{2}-[0-9]{2})/g,
       kind: "date_tag",
-      formatLabel: (m) => `📅 ${m[1]}`,
+      formatLabel: (m) => m[1],
     },
     {
       regex: /@([^\s@#()[.,;:!?0-9][^\s@#()[.,;:!?]*)/g,
       kind: "entity_tag",
-      formatLabel: (m) => `👤 @${m[1]}`,
+      formatLabel: (m) => `@${m[1]}`,
     },
   ];
 
@@ -83,7 +90,6 @@ export function scanKeystoneLineTokens(lineText: string, lineStartOffset = 0): K
     while ((m = rule.regex.exec(lineText)) !== null) {
       const from = lineStartOffset + m.index;
       const to = from + m[0].length;
-      // Avoid overlapping token ranges
       const overlaps = matches.some((ex) => !(to <= ex.from || from >= ex.to));
       if (!overlaps) {
         matches.push({
@@ -91,6 +97,7 @@ export function scanKeystoneLineTokens(lineText: string, lineStartOffset = 0): K
           to,
           kind: rule.kind,
           label: rule.formatLabel(m),
+          subkind: rule.getSubkind ? rule.getSubkind(m) : undefined,
           raw: m[0],
         });
       }
@@ -140,9 +147,10 @@ class KeystonePillWidget extends WidgetType {
 
   override toDOM(): HTMLElement {
     const span = document.createElement("span");
-    span.className = `cm-ks-pill cm-ks-${this.token.kind}`;
+    const subClass = this.token.subkind ? ` cm-ks-type-${this.token.subkind}` : "";
+    span.className = `cm-ks-pill cm-ks-${this.token.kind}${subClass}`;
     span.textContent = this.token.label;
-    span.title = `Raw Markdown: ${this.token.raw} (click to edit or filter)`;
+    span.title = `${this.token.raw}`;
     span.dataset.raw = this.token.raw;
     span.dataset.kind = this.token.kind;
     return span;
@@ -185,9 +193,10 @@ export const newlyWovenLinesField = StateField.define<DecorationSet>({
 });
 
 /**
- * Obsidian-style Live Preview plugin for CodeMirror 6:
- * Renders Keystone tokens (`[fact]`, `#f-101`, `@2026-06-17`, `@W女士`, `(falsified)`, `<- causes:`)
- * as inline capsule badges on inactive lines, and reveals raw Markdown syntax on the active cursor line.
+ * Obsidian Minimal + Linear style Live Preview plugin for CodeMirror 6:
+ * - Renders Keystone tokens (`[fact]`, `#f-101`, `@2026-06-17`, `@W女士`, `(falsified)`, `<- causes:`)
+ *   as sleek inline pills on inactive lines, and reveals raw Markdown syntax on the active cursor line.
+ * - Styles indented causal edge lines (`  <- causes: #f-101`) with a vertical indentation guide.
  */
 export function createKeystoneLivePreviewExtension(options?: {
   onCursorNodeChange?: (nodeId: string | null, lineNumber: number) => void;
@@ -243,7 +252,24 @@ export function createKeystoneLivePreviewExtension(options?: {
           let pos = from;
           while (pos <= to) {
             const line = view.state.doc.lineAt(pos);
-            // If cursor is NOT on this line, decorate Keystone tokens as Obsidian Live-Preview pills
+            const trimmed = line.text.trimStart();
+            const isIndentedEdge =
+              line.text.startsWith("  ") &&
+              (trimmed.startsWith("<-") ||
+                trimmed.startsWith("->") ||
+                trimmed.startsWith("!") ||
+                trimmed.startsWith("- <-") ||
+                trimmed.startsWith("- ->") ||
+                trimmed.startsWith("- !"));
+
+            if (isIndentedEdge) {
+              builder.add(line.from, line.from, Decoration.line({ class: "cm-ks-indented-edge-line" }));
+            } else if (trimmed.startsWith("## ")) {
+              builder.add(line.from, line.from, Decoration.line({ class: "cm-ks-section-h2-line" }));
+            } else if (trimmed.startsWith("# ")) {
+              builder.add(line.from, line.from, Decoration.line({ class: "cm-ks-doc-h1-line" }));
+            }
+
             if (!activeLines.has(line.number)) {
               const tokens = scanKeystoneLineTokens(line.text, line.from);
               for (const tok of tokens) {

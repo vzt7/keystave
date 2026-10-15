@@ -137,6 +137,34 @@ impl TauriHostBridge {
                 let snap = wb.create_markdown_file(case_id, title)?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "switch_project" => {
+                let project_id = payload
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'project_id' string")?;
+                let snap = wb.switch_project(project_id)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "create_project" => {
+                let project_id = payload
+                    .get("project_id")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'project_id' string")?;
+                let name = payload
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(project_id);
+                let mode = payload
+                    .get("mode")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("decision_os");
+                let description = payload
+                    .get("description")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let snap = wb.create_project(project_id, name, mode, description)?;
+                Ok(serde_json::to_value(snap)?)
+            }
             "snapshot_state" => {
                 let snap = wb.snapshot_state()?;
                 Ok(serde_json::to_value(snap)?)
@@ -254,5 +282,27 @@ mod tests {
                 |n| n["node_id"].as_str().unwrap_or("").trim_start_matches('#') == "f-777"
                     && n["line_number"].as_u64().unwrap() >= 1
             ));
+
+        let r11 = bridge
+            .dispatch_ipc_command(
+                "create_project",
+                json!({
+                    "project_id": "proj-sci-fi",
+                    "name": "Sci-Fi Worldbuilding",
+                    "mode": "narrative_engine",
+                    "description": "Multi-chapter narrative timeline"
+                }),
+            )
+            .expect("ipc 11 create_project");
+        assert_eq!(r11["active_project_id"], "proj-sci-fi");
+        assert!(r11["projects"].as_array().unwrap().len() >= 2);
+
+        let r12 = bridge
+            .dispatch_ipc_command(
+                "switch_project",
+                json!({ "project_id": "proj-2025-venture" }),
+            )
+            .expect("ipc 12 switch_project");
+        assert_eq!(r12["active_project_id"], "proj-2025-venture");
     }
 }

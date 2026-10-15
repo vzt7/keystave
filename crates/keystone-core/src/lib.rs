@@ -1,0 +1,33 @@
+pub mod ast;
+pub mod error;
+pub mod graph;
+pub mod layout;
+pub mod mode;
+pub mod router;
+pub mod templates;
+pub mod vault;
+pub mod watcher;
+
+pub use ast::{
+    normalize_node_id, parse_case_markdown, parse_principles_markdown,
+    weave_invalidation_into_case_markdown, weave_upsert_into_case_markdown, AstNode,
+    CaseFrontmatter, CaseMetaPatch, EdgePolarity, EdgeRelation, InlineEdgeGroup, NodeStatus,
+    ParsedCaseDoc, ParsedPrinciplesDoc, PrincipleItem, ResolvedGraphEdge, UpsertNodeInput,
+};
+pub use error::{KeystoneError, Result};
+pub use graph::{
+    BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint, GraphDb,
+    InvalidateRequest, InvalidateResponse, MatchedPrinciple, MutationRecord, OverviewResponse,
+    RecallRequest, RecallResponse, RecalledEdge, RecalledNode, RelatedCaseSummary, MAIN_BRANCH,
+};
+pub use layout::{
+    CubicBezier3D, EdgeCurveLayout, EntityThreadRibbon, NodeSpatialLayout, SceneLayout, Vec3,
+    ViewportDimension,
+};
+pub use mode::{LayerConfig, ModeSchema};
+pub use router::{StructurerRouter, StructuringContext};
+pub use vault::{
+    RebuildStats, RouterSection, UndoResponse, UpsertCaseRequest, UpsertCaseResponse, Vault,
+    VaultConfigFile, VaultSection,
+};
+pub use watcher::VaultWatcher;

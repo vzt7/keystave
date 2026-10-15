@@ -1,0 +1,315 @@
+use std::io::{self, BufRead, Write};
+use std::path::Path;
+
+use anyhow::Result;
+use keystone_core::{
+    BranchWhatIfRequest, InvalidateRequest, RecallRequest, UpsertCaseRequest, Vault,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+#[derive(Debug, Deserialize)]
+struct JsonRpcRequest {
+    #[allow(dead_code)]
+    jsonrpc: Option<String>,
+    id: Option<Value>,
+    method: String,
+    #[serde(default)]
+    params: Value,
+}
+
+#[derive(Debug, Serialize)]
+pub struct JsonRpcResponse {
+    pub jsonrpc: &'static str,
+    pub id: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<JsonRpcError>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct JsonRpcError {
+    pub code: i64,
+    pub message: String,
+}
+
+/// Runs the Keystone MCP Server over `stdio` (JSON-RPC 2.0 line-delimited).
+pub fn run_mcp_stdio(vault_root: &Path) -> Result<()> {
+    let mut vault = if vault_root.join(".keystone").exists() {
+        Vault::open(vault_root)?
+    } else {
+        Vault::init(vault_root)?
+    };
+    vault.sync_all()?;
+
+    let stdin = io::stdin();
+    let mut stdout = io::stdout();
+
+    for line in stdin.lock().lines() {
+        let line = line?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+
+        let req: JsonRpcRequest = match serde_json::from_str(trimmed) {
+            Ok(r) => r,
+            Err(e) => {
+                let err_resp = JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id: Value::Null,
+                    result: None,
+                    error: Some(JsonRpcError {
+                        code: -32700,
+                        message: format!("Parse error: {e}"),
+                    }),
+                };
+                writeln!(stdout, "{}", serde_json::to_string(&err_resp)?)?;
+                stdout.flush()?;
+                continue;
+            }
+        };
+
+        // Notifications (without `id`) do not expect a response
+        let Some(req_id) = req.id.clone() else {
+            continue;
+        };
+
+        let response = handle_rpc_request(&mut vault, req_id, &req.method, &req.params);
+        writeln!(stdout, "{}", serde_json::to_string(&response)?)?;
+        stdout.flush()?;
+    }
+
+    Ok(())
+}
+
+/// Handles a single MCP JSON-RPC 2.0 request (also exposed for integration testing).
+pub fn handle_rpc_request(
+    vault: &mut Vault,
+    id: Value,
+    method: &str,
+    params: &Value,
+) -> JsonRpcResponse {
+    match method {
+        "initialize" => JsonRpcResponse {
+            jsonrpc: "2.0",
+            id,
+            result: Some(json!({
+                "protocolVersion": "2024-11-05",
+                "capabilities": {
+                    "tools": {}
+                },
+                "serverInfo": {
+                    "name": "keystone-mcp",
+                    "version": env!("CARGO_PKG_VERSION")
+                }
+            })),
+            error: None,
+        },
+        "ping" => JsonRpcResponse {
+            jsonrpc: "2.0",
+            id,
+            result: Some(json!({})),
+            error: None,
+        },
+        "tools/list" => JsonRpcResponse {
+            jsonrpc: "2.0",
+            id,
+            result: Some(json!({
+                "tools": mcp_tool_definitions()
+            })),
+            error: None,
+        },
+        "tools/call" => {
+            let tool_name = params
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default();
+            let args = params
+                .get("arguments")
+                .cloned()
+                .unwrap_or_else(|| json!({}));
+
+            match dispatch_tool_call(vault, tool_name, args) {
+                Ok(payload) => JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id,
+                    result: Some(json!({
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": serde_json::to_string_pretty(&payload).unwrap_or_default()
+                            }
+                        ],
+                        "structuredContent": payload,
+                        "isError": false
+                    })),
+                    error: None,
+                },
+                Err(err) => JsonRpcResponse {
+                    jsonrpc: "2.0",
+                    id,
+                    result: Some(json!({
+                        "content": [
+                            {
+                                "type": "text",
+                                "text": format!("Error: {err}")
+                            }
+                        ],
+                        "isError": true
+                    })),
+                    error: None,
+                },
+            }
+        }
+        _ => JsonRpcResponse {
+            jsonrpc: "2.0",
+            id,
+            result: None,
+            error: Some(JsonRpcError {
+                code: -32601,
+                message: format!("Method not found: {method}"),
+            }),
+        },
+    }
+}
+
+pub fn dispatch_tool_call(vault: &mut Vault, tool_name: &str, args: Value) -> Result<Value> {
+    // Opportunistically refresh any modified .md files on disk (`<1ms` hash check)
+    vault.sync_all()?;
+
+    match tool_name {
+        "keystone_recall" => {
+            let req: RecallRequest = serde_json::from_value(args)?;
+            let res = vault.recall(&req)?;
+            Ok(serde_json::to_value(res)?)
+        }
+        "keystone_upsert" => {
+            let req: UpsertCaseRequest = serde_json::from_value(args)?;
+            let res = vault.upsert(&req, "mcp")?;
+            Ok(serde_json::to_value(res)?)
+        }
+        "keystone_invalidate" => {
+            let req: InvalidateRequest = serde_json::from_value(args)?;
+            let res = vault.invalidate(&req, "mcp")?;
+            Ok(serde_json::to_value(res)?)
+        }
+        "keystone_branch_what_if" => {
+            let req: BranchWhatIfRequest = serde_json::from_value(args)?;
+            let res = vault.branch_what_if(&req)?;
+            Ok(serde_json::to_value(res)?)
+        }
+        "keystone_overview" => {
+            let res = vault.overview()?;
+            Ok(serde_json::to_value(res)?)
+        }
+        _ => anyhow::bail!("Unknown MCP tool: {tool_name}"),
+    }
+}
+
+pub fn mcp_tool_definitions() -> Value {
+    json!([
+        {
+            "name": "keystone_recall",
+            "description": "High-SNR bi-temporal context recall across cases, @entity trajectories, causal edges, and principles.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "description": "Search keywords or topic phrase (FTS5 + substring match)" },
+                    "entities": { "type": "array", "items": { "type": "string" }, "description": "Optional @entity names to recall cross-case trajectories, e.g. ['老张', 'W女士']" },
+                    "case_ids": { "type": "array", "items": { "type": "string" }, "description": "Optional filter by case IDs" },
+                    "tags": { "type": "array", "items": { "type": "string" }, "description": "Optional filter by tags, e.g. ['partnership', 'equity']" },
+                    "as_of_time": { "type": "string", "description": "Optional ISO-8601 cognitive time-travel timestamp to restore historical snapshot" },
+                    "hop_depth": { "type": "integer", "default": 2, "description": "Number of causal hops to expand" },
+                    "include_principles": { "type": "boolean", "default": true, "description": "Whether to automatically include matching principles from principles/*.md" }
+                }
+            }
+        },
+        {
+            "name": "keystone_upsert",
+            "description": "Directly weave structured bi-temporal nodes (@time, @entity, polarized causal edges) into local cases/<case_id>.md and sync to SQLite in <5ms.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["case_id", "nodes"],
+                "properties": {
+                    "case_id": { "type": "string", "description": "Target case ID (creates cases/<case_id>.md if missing)" },
+                    "case_meta": {
+                        "type": "object",
+                        "properties": {
+                            "title": { "type": "string" },
+                            "mode": { "type": "string" },
+                            "track": { "type": "string" },
+                            "tags": { "type": "array", "items": { "type": "string" } },
+                            "status": { "type": "string", "enum": ["active", "closed", "archived"] },
+                            "summary": { "type": "string" }
+                        }
+                    },
+                    "branch_id": { "type": "string", "default": "main" },
+                    "section_heading": { "type": "string", "description": "Markdown H2 section heading to group nodes under" },
+                    "nodes": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "required": ["id", "node_type", "content"],
+                            "properties": {
+                                "id": { "type": "string" },
+                                "node_type": { "type": "string", "description": "fact, note, idea, decision, outcome, canon, scene, etc." },
+                                "event_time": { "type": "string" },
+                                "entities": { "type": "array", "items": { "type": "string" } },
+                                "is_folded": { "type": "boolean" },
+                                "content": { "type": "string" },
+                                "causes": { "type": "array", "items": { "type": "string" } },
+                                "supports": { "type": "array", "items": { "type": "string" } },
+                                "depends_on": { "type": "array", "items": { "type": "string" } },
+                                "links": { "type": "array", "items": { "type": "string" } },
+                                "falsifies": { "type": "array", "items": { "type": "string" } },
+                                "supersedes": { "type": "array", "items": { "type": "string" } }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        {
+            "name": "keystone_invalidate",
+            "description": "Non-destructively falsify a hypothesis/decision node (recording invalidated_at and ! falsifies edge) and cascade 'stale' status to downstream dependents.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["case_id", "target_node_id"],
+                "properties": {
+                    "case_id": { "type": "string" },
+                    "branch_id": { "type": "string", "default": "main" },
+                    "target_node_id": { "type": "string", "description": "ID of the node being falsified (e.g. #n-301)" },
+                    "falsified_by_node_id": { "type": "string", "description": "ID of the new evidence/note node that falsifies target_node_id" },
+                    "invalidated_at": { "type": "string", "description": "ISO-8601 date when falsification occurred" }
+                }
+            }
+        },
+        {
+            "name": "keystone_branch_what_if",
+            "description": "Create an isolated what-if/<slug> counterfactual sandbox branch in SQLite from a pivot node without modifying main .md files.",
+            "inputSchema": {
+                "type": "object",
+                "required": ["branch_id", "pivot_node_id", "case_id", "title"],
+                "properties": {
+                    "branch_id": { "type": "string", "description": "Branch slug, e.g. 'what-if/accept-offer'" },
+                    "parent_branch_id": { "type": "string", "default": "main" },
+                    "pivot_node_id": { "type": "string" },
+                    "case_id": { "type": "string" },
+                    "title": { "type": "string" },
+                    "hypothesis": { "type": "string" },
+                    "nodes": { "type": "array", "items": { "type": "object" } }
+                }
+            }
+        },
+        {
+            "name": "keystone_overview",
+            "description": "Return global Vault overview including cases, tracks, top @entities, active/falsified/stale node counts, and recent mutations.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        }
+    ])
+}

@@ -1,0 +1,67 @@
+export type ViewportDimension = "2d" | "2.5d" | "3d";
+
+export type VisualThemeId = "tva_timeline" | "blueprint_cad" | "outer_wilds_stars";
+
+export interface FrameRenderTelemetry {
+  frame_time_micros: number;
+  node_count: number;
+  edge_count: number;
+  vertex_count: number;
+  max_anchor_drift_error: number;
+  active_visible_nodes_at_scrubber: number;
+  restored_falsified_nodes_at_scrubber: number;
+  active_theme_id: VisualThemeId | string;
+  active_dimension: ViewportDimension;
+}
+
+export interface CaseDrawerItem {
+  case_id: string;
+  title: string;
+  track: string;
+  tags: string[];
+  status: string;
+  summary: string | null;
+}
+
+export interface RecentMutationItem {
+  mutation_id: string;
+  case_id: string;
+  source_channel: string;
+  created_at: string;
+  summary: string;
+}
+
+export interface WorkbenchHudSnapshot {
+  vault_name: string;
+  active_mode: string;
+  active_dimension: ViewportDimension;
+  active_theme_id: VisualThemeId | string;
+  active_branch_id: string;
+  show_what_if_overlay: boolean;
+  what_if_branches: string[];
+  scrubber_timestamp: string | null;
+  highlighted_entity: string | null;
+  entity_names: string[];
+  cases: CaseDrawerItem[];
+  recent_mutations: RecentMutationItem[];
+  latest_frame: FrameRenderTelemetry;
+}
+
+export interface CardRasterizeInput {
+  node_id: string;
+  node_type: string;
+  status: "active" | "falsified" | "stale" | "folded";
+  event_time: string | null;
+  recorded_at: string;
+  invalidated_at: string | null;
+  entities: string[];
+  content: string;
+}
+
+export interface RasterizedCardBitmap {
+  node_id: string;
+  width: number;
+  height: number;
+  rgba8: Uint8ClampedArray;
+  glyph_pixel_count: number;
+}

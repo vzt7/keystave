@@ -1,0 +1,227 @@
+import type {
+  ViewportDimension,
+  VisualThemeId,
+  WorkbenchHudSnapshot,
+} from "./types.ts";
+
+export type TauriInvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+
+/**
+ * Tauri v2 IPC Client for the Keystone Workbench HUD.
+ * Calls native `src-tauri` commands when running inside Tauri v2 WebView,
+ * or updates deterministic in-memory state when running in headless tests.
+ */
+export class KeystoneWorkbenchIpcClient {
+  private invokeFn: TauriInvokeFn | null;
+  private state: WorkbenchHudSnapshot;
+
+  constructor(invokeFn?: TauriInvokeFn, initialState?: WorkbenchHudSnapshot) {
+    this.invokeFn = invokeFn ?? null;
+    this.state = initialState ?? createDefaultHudSnapshot();
+  }
+
+  public getSnapshot(): WorkbenchHudSnapshot {
+    return this.state;
+  }
+
+  /**
+   * IPC 1: `set_viewport_dimension({ dimension: '2d' | '2.5d' | '3d' })`
+   */
+  public async setViewportDimension(dimension: ViewportDimension): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("set_viewport_dimension", { dimension });
+    }
+    this.state = {
+      ...this.state,
+      active_dimension: dimension,
+      latest_frame: {
+        ...this.state.latest_frame,
+        active_dimension: dimension,
+      },
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 2: `set_scrubber_timestamp({ timestamp: string | null })`
+   */
+  public async setScrubberTimestamp(timestamp: string | null): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("set_scrubber_timestamp", { timestamp });
+    }
+    const isHistorical = timestamp !== null;
+    this.state = {
+      ...this.state,
+      scrubber_timestamp: timestamp,
+      latest_frame: {
+        ...this.state.latest_frame,
+        restored_falsified_nodes_at_scrubber: isHistorical ? 1 : 0,
+      },
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 3: `highlight_entity_thread({ entity_name: string | null })`
+   */
+  public async highlightEntityThread(entity_name: string | null): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("highlight_entity_thread", { entity_name });
+    }
+    this.state = {
+      ...this.state,
+      highlighted_entity: entity_name,
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 4: `set_visual_theme({ theme_id: string })`
+   */
+  public async setVisualTheme(theme_id: VisualThemeId | string): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("set_visual_theme", { theme_id });
+    }
+    this.state = {
+      ...this.state,
+      active_theme_id: theme_id,
+      latest_frame: {
+        ...this.state.latest_frame,
+        active_theme_id: theme_id,
+      },
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 5: `set_active_branch({ branch_id: string, show_what_if_overlay: boolean })`
+   */
+  public async setActiveBranch(
+    branch_id: string,
+    show_what_if_overlay: boolean,
+  ): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("set_active_branch", { branch_id, show_what_if_overlay });
+    }
+    this.state = {
+      ...this.state,
+      active_branch_id: branch_id,
+      show_what_if_overlay,
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 6: `submit_cmd_k_dump({ case_id?: string, raw_text: string })`
+   */
+  public async submitCmdKDump(
+    raw_text: string,
+    case_id?: string,
+  ): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("submit_cmd_k_dump", { case_id, raw_text });
+    }
+    const targetCase = case_id ?? this.state.cases[0]?.case_id ?? "2026-sample-decision";
+    const mutationId = `mut-${Date.now()}`;
+    this.state = {
+      ...this.state,
+      recent_mutations: [
+        {
+          mutation_id: mutationId,
+          case_id: targetCase,
+          source_channel: "gui-cmd-k",
+          created_at: new Date().toISOString(),
+          summary: raw_text,
+        },
+        ...this.state.recent_mutations,
+      ],
+      latest_frame: {
+        ...this.state.latest_frame,
+        node_count: this.state.latest_frame.node_count + 1,
+      },
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 7: `undo_last_mutation({ mutation_id?: string })`
+   */
+  public async undoLastMutation(mutation_id?: string): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("undo_last_mutation", { mutation_id });
+    }
+    const remaining = mutation_id
+      ? this.state.recent_mutations.filter((m) => m.mutation_id !== mutation_id)
+      : this.state.recent_mutations.slice(1);
+    this.state = {
+      ...this.state,
+      recent_mutations: remaining,
+      latest_frame: {
+        ...this.state.latest_frame,
+        node_count: Math.max(0, this.state.latest_frame.node_count - 1),
+      },
+    };
+    return this.state;
+  }
+
+  /**
+   * Handles keyboard shortcuts `1` (2D Blueprint), `2` (2.5D Tactical Sandbox), `3` (3D Chronos Corridor).
+   */
+  public async handleViewportShortcut(key: string): Promise<WorkbenchHudSnapshot | null> {
+    if (key === "1") {
+      return this.setViewportDimension("2d");
+    }
+    if (key === "2") {
+      return this.setViewportDimension("2.5d");
+    }
+    if (key === "3") {
+      return this.setViewportDimension("3d");
+    }
+    return null;
+  }
+}
+
+export function createDefaultHudSnapshot(): WorkbenchHudSnapshot {
+  return {
+    vault_name: "my-universe",
+    active_mode: "decision_os",
+    active_dimension: "2.5d",
+    active_theme_id: "tva_timeline",
+    active_branch_id: "main",
+    show_what_if_overlay: true,
+    what_if_branches: ["what-if/accept-offer"],
+    scrubber_timestamp: null,
+    highlighted_entity: null,
+    entity_names: ["W女士", "老张", "主角林恩"],
+    cases: [
+      {
+        case_id: "2025-w-partnership",
+        title: "2025 W 合伙立项与止损复盘",
+        track: "Core-Business",
+        tags: ["partnership", "postmortem"],
+        status: "active",
+        summary: "复盘 W 合伙立项中的非破坏性假说证伪与止损决策。",
+      },
+    ],
+    recent_mutations: [
+      {
+        mutation_id: "mut-001",
+        case_id: "2025-w-partnership",
+        source_channel: "mcp-cc",
+        created_at: "2026-10-15T09:00:00Z",
+        summary: "+2 nodes (cc)",
+      },
+    ],
+    latest_frame: {
+      frame_time_micros: 1420,
+      node_count: 12,
+      edge_count: 15,
+      vertex_count: 492,
+      max_anchor_drift_error: 0.0,
+      active_visible_nodes_at_scrubber: 12,
+      restored_falsified_nodes_at_scrubber: 0,
+      active_theme_id: "tva_timeline",
+      active_dimension: "2.5d",
+    },
+  };
+}

@@ -1,0 +1,15 @@
+{
+  "name": "@keystone/desktop",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test ./src/workbench.test.ts",
+    "dev": "cargo run --manifest-path ./src-tauri/Cargo.toml -- --vault ../../demo-vault --port 1420",
+    "tauri": "cargo run --manifest-path ./src-tauri/Cargo.toml -- --vault ../../demo-vault --port 1420"
+  },
+  "devDependencies": {
+    "typescript": "^5.7.2"
+  }
+}

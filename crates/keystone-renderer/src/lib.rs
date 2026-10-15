@@ -1,0 +1,20 @@
+pub mod atlas;
+pub mod camera;
+pub mod renderer;
+pub mod shaders;
+pub mod theme;
+pub mod workbench;
+
+pub use atlas::{
+    CardAtlasSlot, CardTextureAtlas, ATLAS_COLS, ATLAS_HEIGHT, ATLAS_ROWS, ATLAS_WIDTH,
+    CARD_SLOT_HEIGHT, CARD_SLOT_WIDTH,
+};
+pub use camera::CameraRig;
+pub use renderer::{
+    date_to_day_index, FrameRenderTelemetry, GpuVertex, KeystoneWgpuRenderer, SceneUniforms,
+};
+pub use theme::VisualTheme;
+pub use workbench::{
+    CmdKDumpResult, LiveGrowthTelemetry, ThemeSwitchTelemetry, UndoRefreshResult,
+    WorkbenchController, WorkbenchHudSnapshot,
+};

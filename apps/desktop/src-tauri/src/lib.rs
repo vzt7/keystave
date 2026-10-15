@@ -105,6 +105,38 @@ impl TauriHostBridge {
                 let res = wb.undo_last_mutation(mutation_id)?;
                 Ok(serde_json::to_value(res)?)
             }
+            "open_markdown_file" => {
+                let rel_path = payload
+                    .get("rel_path")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'rel_path' string")?;
+                let snap = wb.open_markdown_file(rel_path)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "save_markdown_file" => {
+                let rel_path = payload
+                    .get("rel_path")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'rel_path' string")?;
+                let content = payload
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'content' string")?;
+                let snap = wb.save_markdown_file(rel_path, content)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "create_markdown_file" => {
+                let case_id = payload
+                    .get("case_id")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'case_id' string")?;
+                let title = payload
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(case_id);
+                let snap = wb.create_markdown_file(case_id, title)?;
+                Ok(serde_json::to_value(snap)?)
+            }
             "snapshot_state" => {
                 let snap = wb.snapshot_state()?;
                 Ok(serde_json::to_value(snap)?)
@@ -184,5 +216,43 @@ mod tests {
             .dispatch_ipc_command("undo_last_mutation", json!({}))
             .expect("ipc 7");
         assert!(r7["undo"]["mutation_id"].is_string());
+
+        let r8 = bridge
+            .dispatch_ipc_command(
+                "create_markdown_file",
+                json!({ "case_id": "2026-obsidian-split", "title": "Obsidian Split Case" }),
+            )
+            .expect("ipc 8 create_markdown_file");
+        assert_eq!(r8["active_file_path"], "cases/2026-obsidian-split.md");
+
+        let r9 = bridge
+            .dispatch_ipc_command(
+                "open_markdown_file",
+                json!({ "rel_path": "principles/core-principles.md" }),
+            )
+            .expect("ipc 9 open_markdown_file");
+        assert_eq!(r9["active_file_path"], "principles/core-principles.md");
+        assert!(r9["active_file_content"]
+            .as_str()
+            .unwrap()
+            .contains("principles_set"));
+
+        let r10 = bridge
+            .dispatch_ipc_command(
+                "save_markdown_file",
+                json!({
+                    "rel_path": "cases/2026-obsidian-split.md",
+                    "content": "---\ncase_id: 2026-obsidian-split\ntitle: \"Obsidian Split Case\"\nmode: decision_os\ntrack: Core-Business\ntags: [draft]\nstatus: active\n---\n\n# Obsidian Split Case\n- [fact] #f-777 @2026-10-15 @老张 直接在 CodeMirror 6 中编辑保存的新事实节点\n"
+                }),
+            )
+            .expect("ipc 10 save_markdown_file");
+        assert!(r10["scene"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(
+                |n| n["node_id"].as_str().unwrap_or("").trim_start_matches('#') == "f-777"
+                    && n["line_number"].as_u64().unwrap() >= 1
+            ));
     }
 }

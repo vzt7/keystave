@@ -1,8 +1,9 @@
 use std::collections::HashSet;
+use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use keystone_core::{
     OverviewResponse, SceneLayout, UndoResponse, UpsertCaseResponse, Vault, ViewportDimension,
 };
@@ -43,6 +44,14 @@ pub struct UndoRefreshResult {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VaultFileEntry {
+    pub rel_path: String,
+    pub id: String,
+    pub title: String,
+    pub kind: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkbenchHudSnapshot {
     pub active_dimension: ViewportDimension,
     pub active_theme_id: String,
@@ -50,6 +59,9 @@ pub struct WorkbenchHudSnapshot {
     pub show_what_if_overlay: bool,
     pub scrubber_timestamp: Option<String>,
     pub highlighted_entity: Option<String>,
+    pub active_file_path: String,
+    pub active_file_content: String,
+    pub vault_files: Vec<VaultFileEntry>,
     pub overview: OverviewResponse,
     pub entity_names: Vec<String>,
     pub latest_frame: FrameRenderTelemetry,
@@ -64,6 +76,7 @@ pub struct WorkbenchController {
     pub current_scene: SceneLayout,
     pub active_branch_id: String,
     pub show_what_if_overlay: bool,
+    pub active_file_path: String,
 }
 
 impl WorkbenchController {
@@ -77,12 +90,18 @@ impl WorkbenchController {
         let current_scene = vault.compute_layout(show_what_if_overlay, true)?;
         renderer.render_frame(&current_scene, 0.0)?;
 
+        let default_file = list_markdown_files_in_vault(&vault)
+            .first()
+            .map(|f| f.rel_path.clone())
+            .unwrap_or_else(|| "cases/2025-w-partnership.md".to_string());
+
         Ok(Self {
             vault,
             renderer,
             current_scene,
             active_branch_id: "main".to_string(),
             show_what_if_overlay,
+            active_file_path: default_file,
         })
     }
 
@@ -149,11 +168,19 @@ impl WorkbenchController {
     ) -> Result<CmdKDumpResult> {
         let start = Instant::now();
         let target_case = case_id.unwrap_or_else(|| {
-            self.vault
-                .overview()
-                .ok()
-                .and_then(|ov| ov.cases.first().map(|c| c.case_id.clone()))
-                .unwrap_or_else(|| "inbox-dump".to_string())
+            if self.active_file_path.starts_with("cases/") {
+                Path::new(&self.active_file_path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("2025-w-partnership")
+                    .to_string()
+            } else {
+                self.vault
+                    .overview()
+                    .ok()
+                    .and_then(|ov| ov.cases.first().map(|c| c.case_id.clone()))
+                    .unwrap_or_else(|| "inbox-dump".to_string())
+            }
         });
 
         let upsert = self.vault.submit_natural_language_dump(
@@ -164,6 +191,7 @@ impl WorkbenchController {
             "gui-cmd-k",
         )?;
 
+        self.active_file_path = upsert.file_path.clone();
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
         if let Some(last_id) = upsert.upserted_node_ids.last() {
             if let Some(node) = self
@@ -203,6 +231,56 @@ impl WorkbenchController {
             total_elapsed_micros: start.elapsed().as_micros(),
             frame,
         })
+    }
+
+    /// IPC 8 (Obsidian Split IDE): Opens a Markdown file (`cases/*.md` or `principles/*.md`) in the active CodeMirror 6 tab.
+    pub fn open_markdown_file(&mut self, rel_path: &str) -> Result<WorkbenchHudSnapshot> {
+        validate_safe_rel_path(rel_path)?;
+        self.active_file_path = rel_path.to_string();
+        self.snapshot_state()
+    }
+
+    /// IPC 9 (Obsidian Split IDE): Saves direct CodeMirror 6 edits to disk, syncs SQLite in `<5ms`, and refreshes the 3D scene.
+    pub fn save_markdown_file(
+        &mut self,
+        rel_path: &str,
+        content: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        validate_safe_rel_path(rel_path)?;
+        let abs_path = self.vault.root().join(rel_path);
+        if let Some(parent) = abs_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&abs_path, content.as_bytes())?;
+        self.active_file_path = rel_path.to_string();
+        self.vault.sync_file(&abs_path)?;
+        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.snapshot_state()
+    }
+
+    /// IPC 10 (Obsidian Split IDE): Creates a new Case `.md` file in `cases/<case_id>.md`.
+    pub fn create_markdown_file(
+        &mut self,
+        case_id: &str,
+        title: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let clean_slug: String = case_id
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let slug = clean_slug.trim_matches('-');
+        let slug = if slug.is_empty() { "new-case" } else { slug };
+        let rel_path = format!("cases/{slug}.md");
+        let template = format!(
+            "---\ncase_id: {slug}\ntitle: \"{title}\"\nmode: decision_os\ntrack: Core-Business\ntags: [draft]\nstatus: active\n---\n\n# {title}\n\n## 核心脉络\n- [fact] #f-001 @2026-10-15 初始背景事实记录\n"
+        );
+        self.save_markdown_file(&rel_path, &template)
     }
 
     /// Dual-End Live Growth Linkage (`<100ms`):
@@ -251,6 +329,18 @@ impl WorkbenchController {
                 self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
             }
         }
+        let vault_files = list_markdown_files_in_vault(&self.vault);
+        if !vault_files
+            .iter()
+            .any(|f| f.rel_path == self.active_file_path)
+        {
+            if let Some(first) = vault_files.first() {
+                self.active_file_path = first.rel_path.clone();
+            }
+        }
+        let active_abs = self.vault.root().join(&self.active_file_path);
+        let active_file_content = fs::read_to_string(&active_abs).unwrap_or_default();
+
         let overview = self.vault.overview()?;
         let entity_names = self.current_scene.entity_ribbons.keys().cloned().collect();
         let latest_frame = self.renderer.render_frame(&self.current_scene, 0.0)?;
@@ -262,10 +352,69 @@ impl WorkbenchController {
             show_what_if_overlay: self.show_what_if_overlay,
             scrubber_timestamp: self.renderer.scrubber_timestamp.clone(),
             highlighted_entity: self.renderer.highlighted_entity.clone(),
+            active_file_path: self.active_file_path.clone(),
+            active_file_content,
+            vault_files,
             overview,
             entity_names,
             latest_frame,
             scene: self.current_scene.clone(),
         })
     }
+}
+
+fn validate_safe_rel_path(rel_path: &str) -> Result<()> {
+    if rel_path.contains("..")
+        || (!rel_path.starts_with("cases/") && !rel_path.starts_with("principles/"))
+        || !rel_path.ends_with(".md")
+    {
+        bail!("Invalid vault markdown path: {rel_path}");
+    }
+    Ok(())
+}
+
+fn list_markdown_files_in_vault(vault: &Vault) -> Vec<VaultFileEntry> {
+    let mut entries = Vec::new();
+    let root = vault.root();
+
+    for (folder, kind) in [("cases", "case"), ("principles", "principle")] {
+        let dir = root.join(folder);
+        if let Ok(read_dir) = fs::read_dir(&dir) {
+            let mut paths: Vec<_> = read_dir
+                .filter_map(|e| e.ok().map(|d| d.path()))
+                .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("md"))
+                .collect();
+            paths.sort();
+            for p in paths {
+                let stem = p
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("doc")
+                    .to_string();
+                let rel_path = format!("{folder}/{stem}.md");
+                let raw = fs::read_to_string(&p).unwrap_or_default();
+                let title = extract_title_from_md(&raw).unwrap_or_else(|| stem.clone());
+                entries.push(VaultFileEntry {
+                    rel_path,
+                    id: stem,
+                    title,
+                    kind: kind.to_string(),
+                });
+            }
+        }
+    }
+    entries
+}
+
+fn extract_title_from_md(raw: &str) -> Option<String> {
+    for line in raw.lines().take(20) {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("title:") {
+            return Some(rest.trim().trim_matches('"').trim_matches('\'').to_string());
+        }
+        if let Some(rest) = trimmed.strip_prefix("# ") {
+            return Some(rest.trim().to_string());
+        }
+    }
+    None
 }

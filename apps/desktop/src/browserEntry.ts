@@ -1,13 +1,18 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
-import { EditorView, keymap, lineNumbers, highlightActiveLine } from "@codemirror/view";
+import { EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import {
   createKeystoneLivePreviewExtension,
   highlightNewlyWovenLinesEffect,
   newlyWovenLinesField,
   setLivePreviewEffect,
 } from "./codemirrorKeystonePlugin.ts";
+import {
+  reassembleMarkdownFrontmatterAndBody,
+  splitMarkdownFrontmatterAndBody,
+} from "./frontmatterParser.ts";
+import { Icons } from "./icons.ts";
 
 interface NodeLayoutItem {
   node_id: string;
@@ -70,26 +75,32 @@ interface RuntimeSnapshot {
   };
 }
 
-const SCRUB_STEPS: Array<string | null> = [
-  "2026-06-17",
-  "2026-06-18",
-  "2026-06-19",
-  "2026-06-20",
-  "2026-06-26",
-  null,
+const SCRUB_TIMELINE_POINTS: Array<{ date: string | null; shortLabel: string }> = [
+  { date: "2026-06-17", shortLabel: "06-17" },
+  { date: "2026-06-18", shortLabel: "06-18" },
+  { date: "2026-06-19", shortLabel: "06-19" },
+  { date: "2026-06-20", shortLabel: "06-20" },
+  { date: "2026-06-25", shortLabel: "06-25" },
+  { date: "2026-06-26", shortLabel: "06-26" },
+  { date: null, shortLabel: "LIVE" },
 ];
 
 let SNAP: RuntimeSnapshot | null = null;
 let editorView: EditorView | null = null;
 let currentEditorFilePath = "";
+let currentRawFrontmatterBlock = "";
+let currentFrontmatterLineCount = 0;
+let lastLoadedFullContent = "";
 let isApplyingRemoteDoc = false;
 let livePreviewEnabled = true;
+let showRawYamlDrawer = false;
 let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let focusedNodeId: string | null = null;
+let hoveredNodeId: string | null = null;
 
-// Graph viewport interactive camera state
-let panX = 0;
-let panY = 0;
+// Heptabase Whiteboard camera state
+let panX = 30;
+let panY = 20;
 let zoom = 1.0;
 let isDraggingGraph = false;
 let dragStartX = 0;
@@ -102,7 +113,10 @@ let renderedNodeBoxes: Array<{
   h: number;
 }> = [];
 
-async function callIpc(command: string, payload: Record<string, unknown> = {}): Promise<RuntimeSnapshot> {
+async function callIpc(
+  command: string,
+  payload: Record<string, unknown> = {},
+): Promise<RuntimeSnapshot> {
   const res = await fetch("/api/ipc", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -114,11 +128,13 @@ async function callIpc(command: string, payload: Record<string, unknown> = {}): 
   return data;
 }
 
-function initCodeMirrorEditor(mountEl: HTMLElement, initialDoc: string) {
+function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
   const startState = EditorState.create({
-    doc: initialDoc,
+    doc: initialBodyDoc,
     extensions: [
-      lineNumbers(),
+      lineNumbers({
+        formatNumber: (lineNo) => String(lineNo + currentFrontmatterLineCount),
+      }),
       highlightActiveLine(),
       history(),
       markdown(),
@@ -130,7 +146,7 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialDoc: string) {
             focusedNodeId = cleanId;
             const statusEl = document.getElementById("cursor-node-indicator");
             if (statusEl) {
-              statusEl.textContent = `Cursor ⇄ Node #${cleanId}`;
+              statusEl.textContent = `#${cleanId}`;
             }
           }
         },
@@ -149,7 +165,11 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialDoc: string) {
           key: "Mod-s",
           run: (view) => {
             if (SNAP) {
-              void saveMarkdownNow(SNAP.active_file_path, view.state.doc.toString());
+              const fullMd = reassembleMarkdownFrontmatterAndBody(
+                currentRawFrontmatterBlock,
+                view.state.doc.toString(),
+              );
+              void saveMarkdownNow(SNAP.active_file_path, fullMd);
             }
             return true;
           },
@@ -158,13 +178,17 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialDoc: string) {
       EditorView.updateListener.of((update) => {
         if (update.docChanged && !isApplyingRemoteDoc && SNAP) {
           const fileToSave = SNAP.active_file_path;
-          const newContent = update.state.doc.toString();
-          setSaveStatus("● Editing...");
+          const fullMd = reassembleMarkdownFrontmatterAndBody(
+            currentRawFrontmatterBlock,
+            update.state.doc.toString(),
+          );
+          setSaveStatus("Editing...");
           if (saveDebounceTimer) {
             clearTimeout(saveDebounceTimer);
           }
           saveDebounceTimer = setTimeout(() => {
-            void saveMarkdownNow(fileToSave, newContent);
+            saveDebounceTimer = null;
+            void saveMarkdownNow(fileToSave, fullMd);
           }, 380);
         }
       }),
@@ -176,7 +200,6 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialDoc: string) {
     parent: mountEl,
   });
 
-  // Delegate clicks on inline @Entity or #node-id pills inside CodeMirror
   mountEl.addEventListener("click", (ev) => {
     const target = ev.target as HTMLElement | null;
     if (!target || !target.classList.contains("cm-ks-pill")) return;
@@ -187,17 +210,18 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialDoc: string) {
       const next = SNAP?.highlighted_entity === entityName ? null : entityName;
       void callIpc("highlight_entity_thread", { entity_name: next });
     } else if (kind === "node_id") {
-      focusedNodeId = raw;
+      focusedNodeId = raw.replace(/^#/, "");
     }
   });
 }
 
-async function saveMarkdownNow(relPath: string, content: string) {
-  setSaveStatus("↻ Syncing AST & SQLite...");
+async function saveMarkdownNow(relPath: string, fullMarkdownContent: string) {
+  setSaveStatus("Syncing AST & SQLite...");
   const t0 = performance.now();
-  await callIpc("save_markdown_file", { rel_path: relPath, content });
+  lastLoadedFullContent = fullMarkdownContent;
+  await callIpc("save_markdown_file", { rel_path: relPath, content: fullMarkdownContent });
   const elapsed = (performance.now() - t0).toFixed(1);
-  setSaveStatus(`✓ Saved & Synced (${elapsed}ms)`);
+  setSaveStatus(`Synced in ${elapsed}ms`);
 }
 
 function setSaveStatus(text: string) {
@@ -205,15 +229,16 @@ function setSaveStatus(text: string) {
   if (el) el.textContent = text;
 }
 
-function jumpEditorToLine(lineNumber: number, highlightBreathing = false) {
+function jumpEditorToFileLine(fileLineNumber: number, highlightBreathing = false) {
   if (!editorView) return;
-  const lineNo = Math.min(Math.max(1, lineNumber), editorView.state.doc.lines);
-  const line = editorView.state.doc.line(lineNo);
+  const bodyLine = Math.max(1, fileLineNumber - currentFrontmatterLineCount);
+  const clampedLine = Math.min(bodyLine, editorView.state.doc.lines);
+  const line = editorView.state.doc.line(clampedLine);
   editorView.dispatch({
     selection: { anchor: line.from },
     effects: [
       EditorView.scrollIntoView(line.from, { y: "center" }),
-      ...(highlightBreathing ? [highlightNewlyWovenLinesEffect.of([lineNo])] : []),
+      ...(highlightBreathing ? [highlightNewlyWovenLinesEffect.of([clampedLine])] : []),
     ],
   });
   editorView.focus();
@@ -233,21 +258,63 @@ function closeInlineCmdKModal() {
   if (modal) modal.classList.remove("open");
 }
 
+function renderObsidianPropertiesHeader(rawMarkdown: string) {
+  const parsed = splitMarkdownFrontmatterAndBody(rawMarkdown);
+  currentRawFrontmatterBlock = parsed.rawFrontmatterBlock;
+  currentFrontmatterLineCount = parsed.frontmatterLineCount;
+
+  const titleEl = document.getElementById("obs-doc-title");
+  if (titleEl) {
+    titleEl.textContent = parsed.title;
+  }
+
+  const gridEl = document.getElementById("obs-properties-grid");
+  if (gridEl) {
+    const entries = Object.entries(parsed.properties).filter(([k]) => k !== "title");
+    gridEl.innerHTML = entries
+      .map(([key, val]) => {
+        let renderedVal = "";
+        if (Array.isArray(val)) {
+          renderedVal = val.map((t) => `<span class="prop-pill">${t}</span>`).join("");
+        } else if (key === "status") {
+          const isAct = val === "active";
+          renderedVal = `<span class="prop-status-badge ${isAct ? "active" : ""}"><span class="status-dot"></span>${val}</span>`;
+        } else if (key === "mode" || key === "track" || key === "case_id" || key === "principles_set") {
+          renderedVal = `<span class="prop-mono">${val}</span>`;
+        } else {
+          renderedVal = `<span class="prop-text">${val}</span>`;
+        }
+        return `<div class="obs-prop-row">
+          <div class="obs-prop-key">${key}</div>
+          <div class="obs-prop-val">${renderedVal}</div>
+        </div>`;
+      })
+      .join("");
+  }
+
+  const yamlPre = document.getElementById("obs-raw-yaml-pre");
+  if (yamlPre) {
+    yamlPre.textContent = parsed.rawFrontmatterBlock.trim();
+    yamlPre.style.display = showRawYamlDrawer ? "block" : "none";
+  }
+
+  return parsed;
+}
+
 function syncWorkspaceUi() {
   if (!SNAP) return;
 
-  // Apply root theme attribute
   document.documentElement.dataset.theme = SNAP.active_theme_id;
 
-  // 1. Vault File Explorer list
+  // 1. Left Sidebar: Vault File Tree (Zero Emojis — Pure SVG Icons)
   const fileListEl = document.getElementById("vault-file-list");
   if (fileListEl) {
     fileListEl.innerHTML = SNAP.vault_files
       .map((f) => {
         const active = f.rel_path === SNAP?.active_file_path ? "active" : "";
-        const badge = f.kind === "principle" ? "⚖️" : "📄";
+        const svgIcon = f.kind === "principle" ? Icons.scale : Icons.fileText;
         return `<li class="tree-item ${active}" data-rel-path="${f.rel_path}">
-          <span class="tree-icon">${badge}</span>
+          <span class="tree-icon">${svgIcon}</span>
           <div class="tree-label">
             <div class="tree-title">${f.title}</div>
             <div class="tree-path">${f.rel_path}</div>
@@ -264,11 +331,11 @@ function syncWorkspaceUi() {
     });
   }
 
-  // 2. Entity Tags list in Left Sidebar
+  // 2. Left Sidebar: @Entity Threads Filter
   const entityPillsEl = document.getElementById("sidebar-entity-list");
   if (entityPillsEl) {
     entityPillsEl.innerHTML = [
-      `<button class="entity-chip ${!SNAP.highlighted_entity ? "active" : ""}" data-entity="">All</button>`,
+      `<button class="entity-chip ${!SNAP.highlighted_entity ? "active" : ""}" data-entity="">All Entities</button>`,
       ...SNAP.entity_names.map((name) => {
         const active = SNAP?.highlighted_entity === name ? "active" : "";
         return `<button class="entity-chip ${active}" data-entity="${name}">@${name}</button>`;
@@ -282,7 +349,7 @@ function syncWorkspaceUi() {
     });
   }
 
-  // 3. Recent Mutations / Activity Undo Drawer in Left Sidebar
+  // 3. Left Sidebar: Mutation Log & One-Click Undo
   const mutListEl = document.getElementById("sidebar-mutation-list");
   if (mutListEl) {
     const muts = SNAP.overview?.recent_mutations ?? [];
@@ -294,12 +361,12 @@ function syncWorkspaceUi() {
               <div class="mut-summary">${m.summary}</div>
               <div class="mut-meta">
                 <span>${m.source_channel} · ${m.case_id}</span>
-                <button class="mut-undo-btn" data-mut="${m.mutation_id}">↺ Undo</button>
+                <button class="mut-undo-btn" data-mut="${m.mutation_id}">${Icons.undo} Undo</button>
               </div>
             </li>`,
           )
           .join("")
-      : `<li class="mut-empty">暂无最近变更记录</li>`;
+      : `<li class="mut-empty">No recent mutations</li>`;
 
     mutListEl.querySelectorAll<HTMLButtonElement>(".mut-undo-btn").forEach((btn) => {
       btn.onclick = () => {
@@ -308,31 +375,34 @@ function syncWorkspaceUi() {
     });
   }
 
-  // 4. Sync CodeMirror 6 Editor Content when active file changes or external/AI write occurs
+  // 4. Center Pane: Obsidian 1.5+ Properties + CodeMirror 6 Body
   const activeTabTitle = document.getElementById("active-tab-filename");
   if (activeTabTitle) {
     activeTabTitle.textContent = SNAP.active_file_path;
   }
 
+  const parsedDoc = renderObsidianPropertiesHeader(SNAP.active_file_content);
+
   const mountEl = document.getElementById("cm6-editor-host");
   if (mountEl && !editorView) {
     currentEditorFilePath = SNAP.active_file_path;
-    initCodeMirrorEditor(mountEl, SNAP.active_file_content);
+    lastLoadedFullContent = SNAP.active_file_content;
+    initCodeMirrorEditor(mountEl, parsedDoc.bodyMarkdown);
   } else if (editorView) {
-    const currentDoc = editorView.state.doc.toString();
     const fileSwitched = currentEditorFilePath !== SNAP.active_file_path;
-    if (fileSwitched || (currentDoc !== SNAP.active_file_content && !saveDebounceTimer)) {
+    const remoteChanged = SNAP.active_file_content !== lastLoadedFullContent;
+    if (fileSwitched || (remoteChanged && !saveDebounceTimer)) {
       const oldLineCount = editorView.state.doc.lines;
       currentEditorFilePath = SNAP.active_file_path;
+      lastLoadedFullContent = SNAP.active_file_content;
       isApplyingRemoteDoc = true;
       editorView.dispatch({
         changes: {
           from: 0,
           to: editorView.state.doc.length,
-          insert: SNAP.active_file_content,
+          insert: parsedDoc.bodyMarkdown,
         },
       });
-      // If lines grew (e.g. from Cmd+K AI weave or external MCP write), highlight newly woven lines!
       const newLineCount = editorView.state.doc.lines;
       if (!fileSwitched && newLineCount > oldLineCount) {
         const addedLines: number[] = [];
@@ -352,7 +422,7 @@ function syncWorkspaceUi() {
     }
   }
 
-  // 5. Sync Dimension buttons & Telemetry Pill
+  // 5. Right Pane: Dimension Switcher, Telemetry, & Aeon Timeline Ruler
   (["2d", "2.5d", "3d"] as const).forEach((dim) => {
     const btn = document.getElementById(`dim-btn-${dim}`);
     if (btn) {
@@ -369,13 +439,54 @@ function syncWorkspaceUi() {
   if (telemetryEl) {
     const f = SNAP.latest_frame;
     telemetryEl.innerHTML =
-      `<span>⚡ <strong>wgpu ${(f.frame_time_micros / 1000).toFixed(2)}ms</strong> (120fps)</span>` +
-      `<span>Nodes: <strong>${f.active_visible_nodes_at_scrubber}/${f.node_count}</strong></span>` +
-      `<span>Edges: <strong>${f.edge_count}</strong></span>` +
+      `<span class="tel-badge"><span class="tel-dot"></span>wgpu ${(f.frame_time_micros / 1000).toFixed(2)}ms</span>` +
+      `<span>${f.active_visible_nodes_at_scrubber}/${f.node_count} nodes</span>` +
+      `<span>${f.edge_count} edges</span>` +
       (f.restored_falsified_nodes_at_scrubber > 0
-        ? `<span class="restored-pill">⏪ Restored @ ${SNAP.scrubber_timestamp}: ${f.restored_falsified_nodes_at_scrubber}</span>`
+        ? `<span class="restored-pill">Restored @ ${SNAP.scrubber_timestamp}: +${f.restored_falsified_nodes_at_scrubber}</span>`
         : "");
   }
+
+  renderAeonTimelineRuler();
+}
+
+function renderAeonTimelineRuler() {
+  const rulerEl = document.getElementById("aeon-timeline-ticks");
+  if (!rulerEl || !SNAP) return;
+
+  const nodes = SNAP.scene?.nodes ?? [];
+  const activeScrub = SNAP.scrubber_timestamp;
+
+  rulerEl.innerHTML = SCRUB_TIMELINE_POINTS.map((pt, idx) => {
+    const isSelected = pt.date === activeScrub;
+    const countOnDate = pt.date
+      ? nodes.filter((n) => (n.event_time ?? n.recorded_at) === pt.date).length
+      : nodes.length;
+    const pipsHtml =
+      pt.date && countOnDate > 0
+        ? `<div class="aeon-tick-pips">${Array.from({ length: Math.min(4, countOnDate) })
+            .map(() => `<span class="aeon-pip"></span>`)
+            .join("")}</div>`
+        : `<div class="aeon-tick-pips"><span class="aeon-pip live"></span></div>`;
+
+    return `<button class="aeon-tick ${isSelected ? "active" : ""}" data-idx="${idx}">
+      ${pipsHtml}
+      <div class="aeon-tick-line"></div>
+      <span class="aeon-tick-label">${pt.shortLabel}</span>
+    </button>`;
+  }).join("");
+
+  rulerEl.querySelectorAll<HTMLButtonElement>(".aeon-tick").forEach((btn) => {
+    btn.onclick = () => {
+      const idx = Number(btn.dataset.idx ?? 6);
+      const pt = SCRUB_TIMELINE_POINTS[idx];
+      const slider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
+      if (slider) slider.value = String(idx);
+      const label = document.getElementById("time-scrubber-label");
+      if (label) label.textContent = pt?.date ?? "LIVE";
+      void callIpc("set_scrubber_timestamp", { timestamp: pt?.date ?? null });
+    };
+  });
 }
 
 function projectNodePosition(
@@ -385,13 +496,61 @@ function projectNodePosition(
   height: number,
 ): [number, number] {
   const p = dim === "2d" ? node.pos_2d : dim === "3d" ? node.pos_3d : node.pos_2_5d;
-  const rawX = (p.x - 18) * 11.5 * zoom + panX;
+  const rawX = (p.x - 14) * 14.2 * zoom + panX;
   const rawY =
-    (dim === "2d" ? (p.y - 10) * 9.5 : (p.y - 8) * 8.5 - p.z * 7.2) * zoom + panY;
-  return [width * 0.25 + rawX, height * 0.45 + rawY];
+    (dim === "2d" ? (p.y - 6) * 11.5 : (p.y - 5) * 10.5 - p.z * 9.5) * zoom + panY;
+  return [width * 0.22 + rawX, height * 0.46 + rawY];
 }
 
-function startGraphCanvasLoop() {
+function wrapCanvasText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number,
+): string[] {
+  const lines: string[] = [];
+  let current = "";
+  for (const ch of text) {
+    const test = current + ch;
+    if (ctx.measureText(test).width > maxWidth && current.length > 0) {
+      lines.push(current);
+      if (lines.length >= maxLines) {
+        const last = lines[lines.length - 1];
+        lines[lines.length - 1] = `${last.slice(0, Math.max(1, last.length - 1))}…`;
+        return lines;
+      }
+      current = ch;
+    } else {
+      current = test;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+function drawArrowhead(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  angleRadians: number,
+  size: number,
+  color: string,
+) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angleRadians);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(0, 0);
+  ctx.lineTo(-size, -size * 0.55);
+  ctx.lineTo(-size * 0.8, 0);
+  ctx.lineTo(-size, size * 0.55);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function startHeptabaseWhiteboardLoop() {
   const canvas = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null;
   if (!canvas) return;
 
@@ -400,20 +559,22 @@ function startGraphCanvasLoop() {
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
 
-    // Check if user clicked on a node card -> Bidirectional jump to CodeMirror 6 line!
     for (let i = renderedNodeBoxes.length - 1; i >= 0; i--) {
       const box = renderedNodeBoxes[i];
       if (mx >= box.x && mx <= box.x + box.w && my >= box.y && my <= box.y + box.h) {
         focusedNodeId = box.node.node_id;
-        const targetRelPath = `cases/${box.node.case_id}.md`;
+        const isPrinciple = box.node.layer === 5 || box.node.node_type === "principle";
+        const targetRelPath = isPrinciple
+          ? `principles/${box.node.case_id}.md`
+          : `cases/${box.node.case_id}.md`;
         if (SNAP && SNAP.active_file_path !== targetRelPath) {
           void callIpc("open_markdown_file", { rel_path: targetRelPath }).then(() => {
             if (box.node.line_number > 0) {
-              jumpEditorToLine(box.node.line_number, true);
+              jumpEditorToFileLine(box.node.line_number, true);
             }
           });
         } else if (box.node.line_number > 0) {
-          jumpEditorToLine(box.node.line_number, true);
+          jumpEditorToFileLine(box.node.line_number, true);
         }
         return;
       }
@@ -424,10 +585,25 @@ function startGraphCanvasLoop() {
     dragStartY = e.clientY - panY;
   });
 
-  window.addEventListener("mousemove", (e) => {
-    if (!isDraggingGraph) return;
-    panX = e.clientX - dragStartX;
-    panY = e.clientY - dragStartY;
+  canvas.addEventListener("mousemove", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    let foundHover: string | null = null;
+    for (let i = renderedNodeBoxes.length - 1; i >= 0; i--) {
+      const box = renderedNodeBoxes[i];
+      if (mx >= box.x && mx <= box.x + box.w && my >= box.y && my <= box.y + box.h) {
+        foundHover = box.node.node_id;
+        break;
+      }
+    }
+    hoveredNodeId = foundHover;
+    canvas.style.cursor = foundHover ? "pointer" : isDraggingGraph ? "grabbing" : "grab";
+
+    if (isDraggingGraph) {
+      panX = e.clientX - dragStartX;
+      panY = e.clientY - dragStartY;
+    }
   });
 
   window.addEventListener("mouseup", () => {
@@ -438,8 +614,10 @@ function startGraphCanvasLoop() {
     "wheel",
     (e) => {
       e.preventDefault();
-      const factor = e.deltaY < 0 ? 1.08 : 0.92;
-      zoom = Math.min(2.6, Math.max(0.45, zoom * factor));
+      const factor = e.deltaY < 0 ? 1.07 : 0.93;
+      zoom = Math.min(2.2, Math.max(0.5, zoom * factor));
+      const zoomLabel = document.getElementById("canvas-zoom-label");
+      if (zoomLabel) zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
     },
     { passive: false },
   );
@@ -460,27 +638,22 @@ function startGraphCanvasLoop() {
       const theme = SNAP?.active_theme_id ?? "tva_timeline";
       ctx.fillStyle =
         theme === "blueprint_cad"
-          ? "#0B192C"
+          ? "#0A1424"
           : theme === "outer_wilds_stars"
-            ? "#090D16"
-            : "#0B0E14";
+            ? "#080B12"
+            : "#09090B";
       ctx.fillRect(0, 0, cw, ch);
 
-      // Subtle Obsidian dot/grid matrix
-      ctx.strokeStyle = "rgba(148, 163, 184, 0.07)";
-      ctx.lineWidth = 1;
-      const gridStep = 36 * zoom;
-      for (let gx = ((panX % gridStep) + gridStep) % gridStep; gx < cw; gx += gridStep) {
-        ctx.beginPath();
-        ctx.moveTo(gx, 0);
-        ctx.lineTo(gx, ch);
-        ctx.stroke();
-      }
-      for (let gy = ((panY % gridStep) + gridStep) % gridStep; gy < ch; gy += gridStep) {
-        ctx.beginPath();
-        ctx.moveTo(0, gy);
-        ctx.lineTo(cw, gy);
-        ctx.stroke();
+      // 1. Heptabase Micro-Dot Matrix Background
+      const dotSpacing = Math.max(14, Math.round(22 * zoom));
+      const offsetX = ((panX % dotSpacing) + dotSpacing) % dotSpacing;
+      const offsetY = ((panY % dotSpacing) + dotSpacing) % dotSpacing;
+      ctx.fillStyle =
+        theme === "blueprint_cad" ? "rgba(56, 189, 248, 0.14)" : "rgba(255, 255, 255, 0.09)";
+      for (let x = offsetX; x < cw; x += dotSpacing) {
+        for (let y = offsetY; y < ch; y += dotSpacing) {
+          ctx.fillRect(x, y, 1.25, 1.25);
+        }
       }
 
       renderedNodeBoxes = [];
@@ -493,47 +666,24 @@ function startGraphCanvasLoop() {
           ? new Set(SNAP.scene.entity_ribbons[highlightedEntity]?.node_ids ?? [])
           : null;
 
+        const scale = Math.min(1.15, Math.max(0.78, zoom));
+        const cardW = 208 * scale;
+        const cardH = 88 * scale;
+
         const posMap = new Map<string, [number, number]>();
         for (const n of SNAP.scene.nodes) {
           if (scrub && n.recorded_at > scrub) continue;
           posMap.set(n.node_id, projectNodePosition(n, dim, cw, ch));
         }
 
-        // 1. Draw Polarized Causal Edges & What-If Tracks
-        for (const e of SNAP.scene.edges) {
-          const p0 = posMap.get(e.source_id);
-          const p3 = posMap.get(e.target_id);
-          if (!p0 || !p3) continue;
-
-          const isNeg = e.polarity === "-" || e.polarity === "negative";
-          const isWhatIf = e.branch_id !== "main";
-
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(p0[0], p0[1]);
-          const midX = (p0[0] + p3[0]) * 0.5;
-          const arch = isWhatIf ? -28 * zoom : -12 * zoom;
-          ctx.bezierCurveTo(midX, p0[1] + arch, midX, p3[1] + arch, p3[0], p3[1]);
-
-          ctx.strokeStyle = isNeg
-            ? "#F43F5E"
-            : isWhatIf
-              ? "#A855F7"
-              : theme === "blueprint_cad"
-                ? "#38BDF8"
-                : "#F59E0B";
-          ctx.lineWidth = isNeg ? 2.4 : 2.0;
-          if (isNeg) ctx.setLineDash([6, 4]);
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        // 2. Draw Highlighted @Entity Thread Ribbon
+        // 2. Highlighted @Entity Thread Ribbon (Soft Glow Track)
         if (highlightedEntity && SNAP.scene.entity_ribbons[highlightedEntity]) {
           const ids = SNAP.scene.entity_ribbons[highlightedEntity].node_ids;
           ctx.save();
-          ctx.strokeStyle = "rgba(34, 211, 238, 0.85)";
-          ctx.lineWidth = 4.5;
+          ctx.strokeStyle = "rgba(99, 102, 241, 0.35)";
+          ctx.lineWidth = 10 * scale;
+          ctx.lineCap = "round";
+          ctx.lineJoin = "round";
           ctx.beginPath();
           let started = false;
           for (const nid of ids) {
@@ -550,68 +700,199 @@ function startGraphCanvasLoop() {
           ctx.restore();
         }
 
-        // 3. Draw Node Cards (Click to jump to Markdown line!)
+        // 3. Polarized Cubic Bézier Edges + Arrowheads + Midpoint Relation Pills
+        for (const e of SNAP.scene.edges) {
+          const c0 = posMap.get(e.source_id);
+          const c3 = posMap.get(e.target_id);
+          if (!c0 || !c3) continue;
+
+          const isNeg = e.polarity === "-" || e.polarity === "negative";
+          const isWhatIf = e.branch_id !== "main";
+
+          // Connect card ports cleanly
+          const dx = c3[0] - c0[0];
+          const dy = c3[1] - c0[1];
+          const startX = Math.abs(dx) > cardW * 0.6 ? c0[0] + Math.sign(dx) * (cardW * 0.5) : c0[0];
+          const startY = Math.abs(dx) > cardW * 0.6 ? c0[1] : c0[1] + Math.sign(dy) * (cardH * 0.5);
+          const endX = Math.abs(dx) > cardW * 0.6 ? c3[0] - Math.sign(dx) * (cardW * 0.5) : c3[0];
+          const endY = Math.abs(dx) > cardW * 0.6 ? c3[1] : c3[1] - Math.sign(dy) * (cardH * 0.5);
+
+          const cpOffset = Math.max(36, Math.abs(endX - startX) * 0.42);
+          const cp1x = startX + (endX >= startX ? cpOffset : -cpOffset);
+          const cp1y = startY + (isWhatIf ? -18 * scale : 0);
+          const cp2x = endX - (endX >= startX ? cpOffset : -cpOffset);
+          const cp2y = endY + (isWhatIf ? -18 * scale : 0);
+
+          const strokeColor = isNeg
+            ? "#F43F5E"
+            : isWhatIf
+              ? "#818CF8"
+              : theme === "blueprint_cad"
+                ? "#38BDF8"
+                : "#71717A";
+
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(startX, startY);
+          ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, endX, endY);
+          ctx.strokeStyle = strokeColor;
+          ctx.lineWidth = isNeg ? 1.8 : 1.5;
+          if (isNeg) ctx.setLineDash([5, 4]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          // Directional arrowhead at target port
+          const angle = Math.atan2(endY - cp2y, endX - cp2x);
+          drawArrowhead(ctx, endX, endY, angle, 7 * scale, strokeColor);
+
+          // Midpoint relation pill
+          const midX = 0.125 * startX + 0.375 * cp1x + 0.375 * cp2x + 0.125 * endX;
+          const midY = 0.125 * startY + 0.375 * cp1y + 0.375 * cp2y + 0.125 * endY;
+          const relLabel = e.relation.toLowerCase();
+          ctx.font = `500 ${Math.round(9.5 * scale)}px "JetBrains Mono", ui-monospace, monospace`;
+          const tw = ctx.measureText(relLabel).width + 10 * scale;
+          const th = 15 * scale;
+          ctx.fillStyle = "#121216";
+          ctx.strokeStyle = isNeg ? "rgba(244, 63, 94, 0.45)" : "rgba(255, 255, 255, 0.1)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.roundRect(midX - tw * 0.5, midY - th * 0.5, tw, th, 4);
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = isNeg ? "#FDA4AF" : "#A1A1AA";
+          ctx.fillText(relLabel, midX - tw * 0.5 + 5 * scale, midY + 3.2 * scale);
+          ctx.restore();
+        }
+
+        // 4. Heptabase 3-Tier Cards
         for (const n of SNAP.scene.nodes) {
           const pt = posMap.get(n.node_id);
           if (!pt) continue;
 
           let effectiveStatus = n.status;
+          let wasRestoredAtScrubber = false;
           if (scrub && n.invalidated_at && n.invalidated_at > scrub) {
             effectiveStatus = "active";
+            wasRestoredAtScrubber = true;
           }
 
           const isFocused = focusedNodeId === n.node_id;
+          const isHovered = hoveredNodeId === n.node_id;
           const isDimmed = entityNodeSet && !entityNodeSet.has(n.node_id);
-          const cardW = 152 * Math.min(1.15, Math.max(0.85, zoom));
-          const cardH = 54 * Math.min(1.15, Math.max(0.85, zoom));
+          const isWhatIf = n.branch_id !== "main";
+
           const x = pt[0] - cardW * 0.5;
           const y = pt[1] - cardH * 0.5;
-
           renderedNodeBoxes.push({ node: n, x, y, w: cardW, h: cardH });
 
           ctx.save();
-          ctx.globalAlpha = isDimmed ? 0.28 : 1.0;
-          ctx.fillStyle = isFocused ? "#1E293B" : "#111726";
+          ctx.globalAlpha = isDimmed ? 0.25 : 1.0;
+
+          // Subtle elevation shadow
+          ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+          ctx.shadowBlur = isFocused || isHovered ? 22 : 12;
+          ctx.shadowOffsetY = 4;
+
+          // Card surface
+          ctx.fillStyle = isFocused ? "#181820" : "#131317";
           ctx.strokeStyle = isFocused
-            ? "#38BDF8"
-            : effectiveStatus === "falsified"
-              ? "#F43F5E"
-              : effectiveStatus === "stale"
-                ? "#FBBF24"
-                : n.branch_id !== "main"
-                  ? "#A855F7"
-                  : "#F59E0B";
-          ctx.lineWidth = isFocused ? 2.8 : 1.8;
+            ? "#6366F1"
+            : wasRestoredAtScrubber
+              ? "#10B981"
+              : effectiveStatus === "falsified"
+                ? "rgba(244, 63, 94, 0.55)"
+                : effectiveStatus === "stale"
+                  ? "rgba(245, 158, 11, 0.55)"
+                  : isWhatIf
+                    ? "rgba(129, 140, 248, 0.5)"
+                    : isHovered
+                      ? "rgba(255, 255, 255, 0.22)"
+                      : "rgba(255, 255, 255, 0.09)";
+          ctx.lineWidth = isFocused ? 1.8 : 1.0;
+          if (effectiveStatus === "falsified") {
+            ctx.setLineDash([4, 3]);
+          }
 
           ctx.beginPath();
-          ctx.roundRect(x, y, cardW, cardH, 7);
+          ctx.roundRect(x, y, cardW, cardH, 8 * scale);
           ctx.fill();
           ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.shadowBlur = 0;
+          ctx.shadowOffsetY = 0;
 
-          // Header row: #id + [type] + date
-          ctx.fillStyle = "#F8FAFC";
-          ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, monospace";
-          ctx.fillText(
-            `${n.node_id} · ${n.node_type.toUpperCase()}`,
-            x + 8,
-            y + 17,
+          // Tier 1: Header (Status Dot + #id + Type Pill + Date)
+          const dotColor =
+            effectiveStatus === "falsified"
+              ? "#F43F5E"
+              : effectiveStatus === "stale"
+                ? "#F59E0B"
+                : isWhatIf
+                  ? "#818CF8"
+                  : "#10B981";
+          ctx.fillStyle = dotColor;
+          ctx.beginPath();
+          ctx.arc(x + 12 * scale, y + 15 * scale, 3.2 * scale, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "#F4F4F5";
+          ctx.font = `600 ${Math.round(11 * scale)}px "JetBrains Mono", ui-monospace, monospace`;
+          ctx.fillText(`#${n.node_id}`, x + 20 * scale, y + 18.5 * scale);
+
+          const typeStr = n.node_type.toUpperCase();
+          ctx.fillStyle = "#71717A";
+          ctx.font = `500 ${Math.round(9.5 * scale)}px "JetBrains Mono", ui-monospace, monospace`;
+          ctx.fillText(typeStr, x + 68 * scale, y + 18.5 * scale);
+
+          const shortDate = (n.event_time ?? n.recorded_at).slice(5);
+          const dateW = ctx.measureText(shortDate).width;
+          ctx.fillStyle = "#52525B";
+          ctx.fillText(shortDate, x + cardW - dateW - 10 * scale, y + 18.5 * scale);
+
+          // Tier 2: Multi-line Wrapped CJK Body
+          ctx.fillStyle = effectiveStatus === "falsified" ? "#71717A" : "#D4D4D8";
+          ctx.font = `400 ${Math.round(11.5 * scale)}px -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", sans-serif`;
+          const bodyLines = wrapCanvasText(
+            ctx,
+            n.content || n.node_type,
+            cardW - 20 * scale,
+            2,
           );
+          bodyLines.forEach((ln, idx) => {
+            ctx.fillText(ln, x + 10 * scale, y + (37 + idx * 15) * scale);
+          });
 
-          // Summary text (CJK)
-          ctx.fillStyle = effectiveStatus === "falsified" ? "#FDA4AF" : "#CBD5E1";
-          ctx.font = "11px -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif";
-          const snippet =
-            n.content.length > 12 ? `${n.content.slice(0, 12)}…` : n.content || effectiveStatus;
-          ctx.fillText(snippet, x + 8, y + 34);
+          // Tier 3: Footer (Divider + Branch/Status + Line Jump Link)
+          ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x + 10 * scale, y + cardH - 21 * scale);
+          ctx.lineTo(x + cardW - 10 * scale, y + cardH - 21 * scale);
+          ctx.stroke();
 
-          // Line link hint
-          ctx.fillStyle = "#64748B";
-          ctx.font = "10px ui-monospace, monospace";
-          ctx.fillText(
-            `L${n.line_number || 1} · ${n.event_time ?? n.recorded_at}`,
-            x + 8,
-            y + 47,
-          );
+          ctx.font = `500 ${Math.round(9.5 * scale)}px "JetBrains Mono", ui-monospace, monospace`;
+          ctx.fillStyle =
+            effectiveStatus === "falsified"
+              ? "#F43F5E"
+              : effectiveStatus === "stale"
+                ? "#F59E0B"
+                : isWhatIf
+                  ? "#818CF8"
+                  : "#71717A";
+          const footerLeft = wasRestoredAtScrubber
+            ? "RESTORED @ T"
+            : isWhatIf
+              ? n.branch_id
+              : effectiveStatus.toUpperCase();
+          ctx.fillText(footerLeft, x + 10 * scale, y + cardH - 7.5 * scale);
+
+          if (n.line_number > 0) {
+            const lineTag = `L${n.line_number} ↗`;
+            const lw = ctx.measureText(lineTag).width;
+            ctx.fillStyle = isFocused || isHovered ? "#A5B4FC" : "#52525B";
+            ctx.fillText(lineTag, x + cardW - lw - 10 * scale, y + cardH - 7.5 * scale);
+          }
+
           ctx.restore();
         }
       }
@@ -624,8 +905,40 @@ function startGraphCanvasLoop() {
   requestAnimationFrame(renderFrame);
 }
 
+function initSplitPaneResizer() {
+  const resizer = document.getElementById("split-resizer");
+  const workspace = document.getElementById("obsidian-workspace");
+  if (!resizer || !workspace) return;
+
+  let dragging = false;
+  resizer.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    dragging = true;
+    resizer.classList.add("dragging");
+    document.body.style.cursor = "col-resize";
+  });
+
+  window.addEventListener("mousemove", (e) => {
+    if (!dragging) return;
+    const sidebarWidth = 40 + 236; // ribbon + sidebar
+    const available = window.innerWidth - sidebarWidth;
+    const editorWidth = Math.min(Math.max(360, e.clientX - sidebarWidth), available - 360);
+    const editorRatio = ((editorWidth / available) * 100).toFixed(1);
+    const graphRatio = (100 - Number(editorRatio)).toFixed(1);
+    workspace.style.gridTemplateColumns = `40px 236px ${editorRatio}fr 4px ${graphRatio}fr`;
+  });
+
+  window.addEventListener("mouseup", () => {
+    if (!dragging) return;
+    dragging = false;
+    resizer.classList.remove("dragging");
+    document.body.style.cursor = "";
+  });
+}
+
 window.addEventListener("DOMContentLoaded", () => {
-  // Bind Topbar Dimension Switchers
+  initSplitPaneResizer();
+
   (["2d", "2.5d", "3d"] as const).forEach((dim) => {
     const btn = document.getElementById(`dim-btn-${dim}`);
     if (btn) {
@@ -633,12 +946,11 @@ window.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  // Bind Live Preview toggle button
   const lpBtn = document.getElementById("toggle-live-preview-btn");
   if (lpBtn) {
     lpBtn.onclick = () => {
       livePreviewEnabled = !livePreviewEnabled;
-      lpBtn.textContent = livePreviewEnabled ? "◉ Live Preview" : "○ Source Mode";
+      lpBtn.textContent = livePreviewEnabled ? "Live Preview" : "Source Mode";
       lpBtn.classList.toggle("active", livePreviewEnabled);
       if (editorView) {
         editorView.dispatch({
@@ -648,7 +960,39 @@ window.addEventListener("DOMContentLoaded", () => {
     };
   }
 
-  // Bind Theme Selector
+  const toggleYamlBtn = document.getElementById("toggle-raw-yaml-btn");
+  if (toggleYamlBtn) {
+    toggleYamlBtn.onclick = () => {
+      showRawYamlDrawer = !showRawYamlDrawer;
+      toggleYamlBtn.classList.toggle("active", showRawYamlDrawer);
+      const yamlPre = document.getElementById("obs-raw-yaml-pre");
+      if (yamlPre) {
+        yamlPre.style.display = showRawYamlDrawer ? "block" : "none";
+      }
+    };
+  }
+
+  const fitViewBtn = document.getElementById("canvas-fit-btn");
+  if (fitViewBtn) {
+    fitViewBtn.onclick = () => {
+      panX = 30;
+      panY = 20;
+      zoom = 1.0;
+      const zoomLabel = document.getElementById("canvas-zoom-label");
+      if (zoomLabel) zoomLabel.textContent = "100%";
+    };
+  }
+
+  const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
+  if (branchSelect) {
+    branchSelect.onchange = () => {
+      void callIpc("set_active_branch", {
+        branch_id: branchSelect.value,
+        compare_with_main: true,
+      });
+    };
+  }
+
   const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
   if (themeSelect) {
     themeSelect.onchange = () => {
@@ -656,24 +1000,21 @@ window.addEventListener("DOMContentLoaded", () => {
     };
   }
 
-  // Bind Undo Button
   const undoBtn = document.getElementById("top-undo-btn");
   if (undoBtn) {
     undoBtn.onclick = () => void callIpc("undo_last_mutation", {});
   }
 
-  // Bind New Case Button
   const newCaseBtn = document.getElementById("new-case-btn");
   if (newCaseBtn) {
     newCaseBtn.onclick = () => {
-      const slug = window.prompt("输入新案卷 ID (如 2026-q4-strategy):", "2026-q4-strategy");
+      const slug = window.prompt("New Case ID (e.g. 2026-q4-strategy):", "2026-q4-strategy");
       if (!slug) return;
-      const title = window.prompt("输入新案卷标题:", "2026 Q4 核心战略推演") || slug;
+      const title = window.prompt("Case Title:", "2026 Q4 核心战略推演") || slug;
       void callIpc("create_markdown_file", { case_id: slug, title });
     };
   }
 
-  // Bind Inline Cmd+K Trigger & Form
   const openCmdKBtn = document.getElementById("open-cmdk-btn");
   if (openCmdKBtn) {
     openCmdKBtn.onclick = () => openInlineCmdKModal();
@@ -691,27 +1032,25 @@ window.addEventListener("DOMContentLoaded", () => {
       const text = input.value.trim();
       input.value = "";
       closeInlineCmdKModal();
-      setSaveStatus("✨ AI Structuring & Weaving into .md...");
+      setSaveStatus("Structuring & weaving into .md...");
       await callIpc("submit_cmd_k_dump", { raw_text: text });
-      setSaveStatus("✓ AI Node Woven (Click ↺ Undo to revert)");
+      setSaveStatus("Node woven into .md");
     };
   }
 
-  // Bind Time-Travel Scrubber
   const scrubber = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
   const scrubberLabel = document.getElementById("time-scrubber-label");
   if (scrubber) {
     scrubber.oninput = () => {
       const idx = Number(scrubber.value);
-      const ts = SCRUB_STEPS[idx] ?? null;
+      const pt = SCRUB_TIMELINE_POINTS[idx];
       if (scrubberLabel) {
-        scrubberLabel.textContent = ts ? `⏪ ${ts}` : "LIVE (Now)";
+        scrubberLabel.textContent = pt?.date ?? "LIVE";
       }
-      void callIpc("set_scrubber_timestamp", { timestamp: ts });
+      void callIpc("set_scrubber_timestamp", { timestamp: pt?.date ?? null });
     };
   }
 
-  // Global keyboard shortcuts (Cmd+K, Escape)
   window.addEventListener("keydown", (ev) => {
     if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") {
       ev.preventDefault();
@@ -721,7 +1060,7 @@ window.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  startGraphCanvasLoop();
+  startHeptabaseWhiteboardLoop();
   void callIpc("snapshot_state", {});
   setInterval(() => {
     if (!saveDebounceTimer) {

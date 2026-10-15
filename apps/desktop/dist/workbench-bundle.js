@@ -24982,27 +24982,32 @@
       {
         regex: /\[(fact|note|idea|decision|outcome|principle|action|claim|evidence|question)\]/gi,
         kind: "node_type",
-        formatLabel: (m) => m[1].toUpperCase()
+        formatLabel: (m) => m[1].toUpperCase(),
+        getSubkind: (m) => m[1].toLowerCase()
       },
       {
         regex: /\(falsified(?:\s+@([0-9]{4}-[0-9]{2}-[0-9]{2}))?\)/g,
         kind: "status_falsified",
-        formatLabel: (m) => m[1] ? `\u2715 FALSIFIED @${m[1]}` : "\u2715 FALSIFIED"
+        formatLabel: (m) => m[1] ? `FALSIFIED \xB7 ${m[1].slice(5)}` : "FALSIFIED"
       },
       {
         regex: /\(stale\)/g,
         kind: "status_stale",
-        formatLabel: () => "\u26A0 STALE"
+        formatLabel: () => "STALE"
       },
       {
         regex: /(?:<-\s*(?:causes|supports|depends_on)|->\s*links):/g,
         kind: "edge_positive",
-        formatLabel: (m) => `\u27F5 ${m[0].replace(/^(<-|->)\s*/, "").replace(/:$/, "")}`
+        formatLabel: (m) => {
+          const isOut = m[0].trim().startsWith("->");
+          const rel = m[0].replace(/^(<-|->)\s*/, "").replace(/:$/, "");
+          return `${isOut ? "\u2192" : "\u2190"} ${rel}`;
+        }
       },
       {
         regex: /!\s*(?:falsifies|supersedes):/g,
         kind: "edge_negative",
-        formatLabel: (m) => `\u26A1 ${m[0].replace(/^!\s*/, "").replace(/:$/, "")}`
+        formatLabel: (m) => `! ${m[0].replace(/^!\s*/, "").replace(/:$/, "")}`
       },
       {
         regex: /#[a-zA-Z0-9_-]+/g,
@@ -25012,12 +25017,12 @@
       {
         regex: /@([0-9]{4}-[0-9]{2}-[0-9]{2})/g,
         kind: "date_tag",
-        formatLabel: (m) => `\u{1F4C5} ${m[1]}`
+        formatLabel: (m) => m[1]
       },
       {
         regex: /@([^\s@#()[.,;:!?0-9][^\s@#()[.,;:!?]*)/g,
         kind: "entity_tag",
-        formatLabel: (m) => `\u{1F464} @${m[1]}`
+        formatLabel: (m) => `@${m[1]}`
       }
     ];
     for (const rule of rules) {
@@ -25032,6 +25037,7 @@
             to,
             kind: rule.kind,
             label: rule.formatLabel(m),
+            subkind: rule.getSubkind ? rule.getSubkind(m) : void 0,
             raw: m[0]
           });
         }
@@ -25066,9 +25072,10 @@
     }
     toDOM() {
       const span = document.createElement("span");
-      span.className = `cm-ks-pill cm-ks-${this.token.kind}`;
+      const subClass = this.token.subkind ? ` cm-ks-type-${this.token.subkind}` : "";
+      span.className = `cm-ks-pill cm-ks-${this.token.kind}${subClass}`;
       span.textContent = this.token.label;
-      span.title = `Raw Markdown: ${this.token.raw} (click to edit or filter)`;
+      span.title = `${this.token.raw}`;
       span.dataset.raw = this.token.raw;
       span.dataset.kind = this.token.kind;
       return span;
@@ -25149,6 +25156,15 @@
             let pos = from;
             while (pos <= to) {
               const line = view.state.doc.lineAt(pos);
+              const trimmed = line.text.trimStart();
+              const isIndentedEdge = line.text.startsWith("  ") && (trimmed.startsWith("<-") || trimmed.startsWith("->") || trimmed.startsWith("!") || trimmed.startsWith("- <-") || trimmed.startsWith("- ->") || trimmed.startsWith("- !"));
+              if (isIndentedEdge) {
+                builder.add(line.from, line.from, Decoration.line({ class: "cm-ks-indented-edge-line" }));
+              } else if (trimmed.startsWith("## ")) {
+                builder.add(line.from, line.from, Decoration.line({ class: "cm-ks-section-h2-line" }));
+              } else if (trimmed.startsWith("# ")) {
+                builder.add(line.from, line.from, Decoration.line({ class: "cm-ks-doc-h1-line" }));
+              }
               if (!activeLines.has(line.number)) {
                 const tokens = scanKeystoneLineTokens(line.text, line.from);
                 for (const tok of tokens) {
@@ -25173,24 +25189,117 @@
     );
   }
 
+  // src/frontmatterParser.ts
+  function splitMarkdownFrontmatterAndBody(rawMarkdown) {
+    const normalized = rawMarkdown.replace(/\r\n/g, "\n");
+    if (!normalized.startsWith("---\n")) {
+      return {
+        rawFrontmatterBlock: "",
+        properties: {},
+        title: extractFirstH1(normalized) ?? "Untitled Document",
+        bodyMarkdown: normalized,
+        frontmatterLineCount: 0
+      };
+    }
+    const endMarkerIdx = normalized.indexOf("\n---\n", 4);
+    if (endMarkerIdx === -1) {
+      return {
+        rawFrontmatterBlock: "",
+        properties: {},
+        title: extractFirstH1(normalized) ?? "Untitled Document",
+        bodyMarkdown: normalized,
+        frontmatterLineCount: 0
+      };
+    }
+    const yamlInner = normalized.slice(4, endMarkerIdx);
+    let bodyStartIdx = endMarkerIdx + 5;
+    if (normalized[bodyStartIdx] === "\n") {
+      bodyStartIdx += 1;
+    }
+    const rawFrontmatterBlock = normalized.slice(0, bodyStartIdx);
+    const bodyMarkdown = normalized.slice(bodyStartIdx);
+    const frontmatterLineCount = rawFrontmatterBlock.split("\n").length - 1;
+    const properties2 = {};
+    for (const line of yamlInner.split("\n")) {
+      const colonIdx = line.indexOf(":");
+      if (colonIdx === -1) continue;
+      const key = line.slice(0, colonIdx).trim();
+      const rawVal = line.slice(colonIdx + 1).trim();
+      if (!key) continue;
+      if (rawVal.startsWith("[") && rawVal.endsWith("]")) {
+        const inner = rawVal.slice(1, -1).trim();
+        properties2[key] = inner ? inner.split(",").map((s) => s.trim().replace(/^["']|["']$/g, "")) : [];
+      } else {
+        properties2[key] = rawVal.replace(/^["']|["']$/g, "");
+      }
+    }
+    const title = typeof properties2.title === "string" && properties2.title || extractFirstH1(bodyMarkdown) || typeof properties2.case_id === "string" && properties2.case_id || typeof properties2.principles_set === "string" && properties2.principles_set || "Untitled Case";
+    return {
+      rawFrontmatterBlock,
+      properties: properties2,
+      title,
+      bodyMarkdown,
+      frontmatterLineCount
+    };
+  }
+  function reassembleMarkdownFrontmatterAndBody(rawFrontmatterBlock, editedBodyMarkdown) {
+    if (!rawFrontmatterBlock) {
+      return editedBodyMarkdown;
+    }
+    return `${rawFrontmatterBlock}${editedBodyMarkdown}`;
+  }
+  function extractFirstH1(md) {
+    for (const line of md.split("\n")) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith("# ")) {
+        return trimmed.slice(2).trim();
+      }
+    }
+    return null;
+  }
+
+  // src/icons.ts
+  var Icons = {
+    vault: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>`,
+    folder: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`,
+    fileText: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>`,
+    scale: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></svg>`,
+    sparkles: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>`,
+    undo: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>`,
+    plus: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`,
+    gitBranch: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>`,
+    users: `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`,
+    clock: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`,
+    splitPane: `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><line x1="12" x2="12" y1="3" y2="21"/></svg>`,
+    eye: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>`,
+    code: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>`,
+    sliders: `<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="4" y1="21" y2="14"/><line x1="4" x2="4" y1="10" y2="3"/><line x1="12" x2="12" y1="21" y2="12"/><line x1="12" x2="12" y1="8" y2="3"/><line x1="20" x2="20" y1="21" y2="16"/><line x1="20" x2="20" y1="12" y2="3"/><line x1="2" x2="6" y1="14" y2="14"/><line x1="10" x2="14" y1="8" y2="8"/><line x1="18" x2="22" y1="16" y2="16"/></svg>`
+  };
+
   // src/browserEntry.ts
-  var SCRUB_STEPS = [
-    "2026-06-17",
-    "2026-06-18",
-    "2026-06-19",
-    "2026-06-20",
-    "2026-06-26",
-    null
+  var SCRUB_TIMELINE_POINTS = [
+    { date: "2026-06-17", shortLabel: "06-17" },
+    { date: "2026-06-18", shortLabel: "06-18" },
+    { date: "2026-06-19", shortLabel: "06-19" },
+    { date: "2026-06-20", shortLabel: "06-20" },
+    { date: "2026-06-25", shortLabel: "06-25" },
+    { date: "2026-06-26", shortLabel: "06-26" },
+    { date: null, shortLabel: "LIVE" }
   ];
   var SNAP = null;
   var editorView = null;
   var currentEditorFilePath = "";
+  var currentRawFrontmatterBlock = "";
+  var currentFrontmatterLineCount = 0;
+  var lastLoadedFullContent = "";
   var isApplyingRemoteDoc = false;
   var livePreviewEnabled = true;
+  var showRawYamlDrawer = false;
   var saveDebounceTimer = null;
   var focusedNodeId = null;
-  var panX = 0;
-  var panY = 0;
+  var hoveredNodeId = null;
+  var panX = 30;
+  var panY = 20;
   var zoom = 1;
   var isDraggingGraph = false;
   var dragStartX = 0;
@@ -25207,11 +25316,13 @@
     syncWorkspaceUi();
     return data2;
   }
-  function initCodeMirrorEditor(mountEl, initialDoc) {
+  function initCodeMirrorEditor(mountEl, initialBodyDoc) {
     const startState = EditorState.create({
-      doc: initialDoc,
+      doc: initialBodyDoc,
       extensions: [
-        lineNumbers(),
+        lineNumbers({
+          formatNumber: (lineNo) => String(lineNo + currentFrontmatterLineCount)
+        }),
         highlightActiveLine(),
         history(),
         markdown(),
@@ -25223,7 +25334,7 @@
               focusedNodeId = cleanId;
               const statusEl = document.getElementById("cursor-node-indicator");
               if (statusEl) {
-                statusEl.textContent = `Cursor \u21C4 Node #${cleanId}`;
+                statusEl.textContent = `#${cleanId}`;
               }
             }
           }
@@ -25242,7 +25353,11 @@
             key: "Mod-s",
             run: (view) => {
               if (SNAP) {
-                void saveMarkdownNow(SNAP.active_file_path, view.state.doc.toString());
+                const fullMd = reassembleMarkdownFrontmatterAndBody(
+                  currentRawFrontmatterBlock,
+                  view.state.doc.toString()
+                );
+                void saveMarkdownNow(SNAP.active_file_path, fullMd);
               }
               return true;
             }
@@ -25251,13 +25366,17 @@
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !isApplyingRemoteDoc && SNAP) {
             const fileToSave = SNAP.active_file_path;
-            const newContent = update.state.doc.toString();
-            setSaveStatus("\u25CF Editing...");
+            const fullMd = reassembleMarkdownFrontmatterAndBody(
+              currentRawFrontmatterBlock,
+              update.state.doc.toString()
+            );
+            setSaveStatus("Editing...");
             if (saveDebounceTimer) {
               clearTimeout(saveDebounceTimer);
             }
             saveDebounceTimer = setTimeout(() => {
-              void saveMarkdownNow(fileToSave, newContent);
+              saveDebounceTimer = null;
+              void saveMarkdownNow(fileToSave, fullMd);
             }, 380);
           }
         })
@@ -25277,30 +25396,32 @@
         const next = SNAP?.highlighted_entity === entityName ? null : entityName;
         void callIpc("highlight_entity_thread", { entity_name: next });
       } else if (kind === "node_id") {
-        focusedNodeId = raw;
+        focusedNodeId = raw.replace(/^#/, "");
       }
     });
   }
-  async function saveMarkdownNow(relPath, content2) {
-    setSaveStatus("\u21BB Syncing AST & SQLite...");
+  async function saveMarkdownNow(relPath, fullMarkdownContent) {
+    setSaveStatus("Syncing AST & SQLite...");
     const t0 = performance.now();
-    await callIpc("save_markdown_file", { rel_path: relPath, content: content2 });
+    lastLoadedFullContent = fullMarkdownContent;
+    await callIpc("save_markdown_file", { rel_path: relPath, content: fullMarkdownContent });
     const elapsed = (performance.now() - t0).toFixed(1);
-    setSaveStatus(`\u2713 Saved & Synced (${elapsed}ms)`);
+    setSaveStatus(`Synced in ${elapsed}ms`);
   }
   function setSaveStatus(text) {
     const el = document.getElementById("save-status-badge");
     if (el) el.textContent = text;
   }
-  function jumpEditorToLine(lineNumber, highlightBreathing = false) {
+  function jumpEditorToFileLine(fileLineNumber, highlightBreathing = false) {
     if (!editorView) return;
-    const lineNo = Math.min(Math.max(1, lineNumber), editorView.state.doc.lines);
-    const line = editorView.state.doc.line(lineNo);
+    const bodyLine = Math.max(1, fileLineNumber - currentFrontmatterLineCount);
+    const clampedLine = Math.min(bodyLine, editorView.state.doc.lines);
+    const line = editorView.state.doc.line(clampedLine);
     editorView.dispatch({
       selection: { anchor: line.from },
       effects: [
         EditorView.scrollIntoView(line.from, { y: "center" }),
-        ...highlightBreathing ? [highlightNewlyWovenLinesEffect.of([lineNo])] : []
+        ...highlightBreathing ? [highlightNewlyWovenLinesEffect.of([clampedLine])] : []
       ]
     });
     editorView.focus();
@@ -25317,6 +25438,42 @@
     const modal = document.getElementById("inline-cmdk-modal");
     if (modal) modal.classList.remove("open");
   }
+  function renderObsidianPropertiesHeader(rawMarkdown) {
+    const parsed = splitMarkdownFrontmatterAndBody(rawMarkdown);
+    currentRawFrontmatterBlock = parsed.rawFrontmatterBlock;
+    currentFrontmatterLineCount = parsed.frontmatterLineCount;
+    const titleEl = document.getElementById("obs-doc-title");
+    if (titleEl) {
+      titleEl.textContent = parsed.title;
+    }
+    const gridEl = document.getElementById("obs-properties-grid");
+    if (gridEl) {
+      const entries = Object.entries(parsed.properties).filter(([k]) => k !== "title");
+      gridEl.innerHTML = entries.map(([key, val]) => {
+        let renderedVal = "";
+        if (Array.isArray(val)) {
+          renderedVal = val.map((t2) => `<span class="prop-pill">${t2}</span>`).join("");
+        } else if (key === "status") {
+          const isAct = val === "active";
+          renderedVal = `<span class="prop-status-badge ${isAct ? "active" : ""}"><span class="status-dot"></span>${val}</span>`;
+        } else if (key === "mode" || key === "track" || key === "case_id" || key === "principles_set") {
+          renderedVal = `<span class="prop-mono">${val}</span>`;
+        } else {
+          renderedVal = `<span class="prop-text">${val}</span>`;
+        }
+        return `<div class="obs-prop-row">
+          <div class="obs-prop-key">${key}</div>
+          <div class="obs-prop-val">${renderedVal}</div>
+        </div>`;
+      }).join("");
+    }
+    const yamlPre = document.getElementById("obs-raw-yaml-pre");
+    if (yamlPre) {
+      yamlPre.textContent = parsed.rawFrontmatterBlock.trim();
+      yamlPre.style.display = showRawYamlDrawer ? "block" : "none";
+    }
+    return parsed;
+  }
   function syncWorkspaceUi() {
     if (!SNAP) return;
     document.documentElement.dataset.theme = SNAP.active_theme_id;
@@ -25324,9 +25481,9 @@
     if (fileListEl) {
       fileListEl.innerHTML = SNAP.vault_files.map((f) => {
         const active = f.rel_path === SNAP?.active_file_path ? "active" : "";
-        const badge = f.kind === "principle" ? "\u2696\uFE0F" : "\u{1F4C4}";
+        const svgIcon = f.kind === "principle" ? Icons.scale : Icons.fileText;
         return `<li class="tree-item ${active}" data-rel-path="${f.rel_path}">
-          <span class="tree-icon">${badge}</span>
+          <span class="tree-icon">${svgIcon}</span>
           <div class="tree-label">
             <div class="tree-title">${f.title}</div>
             <div class="tree-path">${f.rel_path}</div>
@@ -25343,7 +25500,7 @@
     const entityPillsEl = document.getElementById("sidebar-entity-list");
     if (entityPillsEl) {
       entityPillsEl.innerHTML = [
-        `<button class="entity-chip ${!SNAP.highlighted_entity ? "active" : ""}" data-entity="">All</button>`,
+        `<button class="entity-chip ${!SNAP.highlighted_entity ? "active" : ""}" data-entity="">All Entities</button>`,
         ...SNAP.entity_names.map((name2) => {
           const active = SNAP?.highlighted_entity === name2 ? "active" : "";
           return `<button class="entity-chip ${active}" data-entity="${name2}">@${name2}</button>`;
@@ -25364,10 +25521,10 @@
               <div class="mut-summary">${m.summary}</div>
               <div class="mut-meta">
                 <span>${m.source_channel} \xB7 ${m.case_id}</span>
-                <button class="mut-undo-btn" data-mut="${m.mutation_id}">\u21BA Undo</button>
+                <button class="mut-undo-btn" data-mut="${m.mutation_id}">${Icons.undo} Undo</button>
               </div>
             </li>`
-      ).join("") : `<li class="mut-empty">\u6682\u65E0\u6700\u8FD1\u53D8\u66F4\u8BB0\u5F55</li>`;
+      ).join("") : `<li class="mut-empty">No recent mutations</li>`;
       mutListEl.querySelectorAll(".mut-undo-btn").forEach((btn) => {
         btn.onclick = () => {
           void callIpc("undo_last_mutation", { mutation_id: btn.dataset.mut });
@@ -25378,22 +25535,25 @@
     if (activeTabTitle) {
       activeTabTitle.textContent = SNAP.active_file_path;
     }
+    const parsedDoc = renderObsidianPropertiesHeader(SNAP.active_file_content);
     const mountEl = document.getElementById("cm6-editor-host");
     if (mountEl && !editorView) {
       currentEditorFilePath = SNAP.active_file_path;
-      initCodeMirrorEditor(mountEl, SNAP.active_file_content);
+      lastLoadedFullContent = SNAP.active_file_content;
+      initCodeMirrorEditor(mountEl, parsedDoc.bodyMarkdown);
     } else if (editorView) {
-      const currentDoc = editorView.state.doc.toString();
       const fileSwitched = currentEditorFilePath !== SNAP.active_file_path;
-      if (fileSwitched || currentDoc !== SNAP.active_file_content && !saveDebounceTimer) {
+      const remoteChanged = SNAP.active_file_content !== lastLoadedFullContent;
+      if (fileSwitched || remoteChanged && !saveDebounceTimer) {
         const oldLineCount = editorView.state.doc.lines;
         currentEditorFilePath = SNAP.active_file_path;
+        lastLoadedFullContent = SNAP.active_file_content;
         isApplyingRemoteDoc = true;
         editorView.dispatch({
           changes: {
             from: 0,
             to: editorView.state.doc.length,
-            insert: SNAP.active_file_content
+            insert: parsedDoc.bodyMarkdown
           }
         });
         const newLineCount = editorView.state.doc.lines;
@@ -25427,16 +25587,78 @@
     const telemetryEl = document.getElementById("wgpu-telemetry-bar");
     if (telemetryEl) {
       const f = SNAP.latest_frame;
-      telemetryEl.innerHTML = `<span>\u26A1 <strong>wgpu ${(f.frame_time_micros / 1e3).toFixed(2)}ms</strong> (120fps)</span><span>Nodes: <strong>${f.active_visible_nodes_at_scrubber}/${f.node_count}</strong></span><span>Edges: <strong>${f.edge_count}</strong></span>` + (f.restored_falsified_nodes_at_scrubber > 0 ? `<span class="restored-pill">\u23EA Restored @ ${SNAP.scrubber_timestamp}: ${f.restored_falsified_nodes_at_scrubber}</span>` : "");
+      telemetryEl.innerHTML = `<span class="tel-badge"><span class="tel-dot"></span>wgpu ${(f.frame_time_micros / 1e3).toFixed(2)}ms</span><span>${f.active_visible_nodes_at_scrubber}/${f.node_count} nodes</span><span>${f.edge_count} edges</span>` + (f.restored_falsified_nodes_at_scrubber > 0 ? `<span class="restored-pill">Restored @ ${SNAP.scrubber_timestamp}: +${f.restored_falsified_nodes_at_scrubber}</span>` : "");
     }
+    renderAeonTimelineRuler();
+  }
+  function renderAeonTimelineRuler() {
+    const rulerEl = document.getElementById("aeon-timeline-ticks");
+    if (!rulerEl || !SNAP) return;
+    const nodes = SNAP.scene?.nodes ?? [];
+    const activeScrub = SNAP.scrubber_timestamp;
+    rulerEl.innerHTML = SCRUB_TIMELINE_POINTS.map((pt, idx) => {
+      const isSelected = pt.date === activeScrub;
+      const countOnDate = pt.date ? nodes.filter((n) => (n.event_time ?? n.recorded_at) === pt.date).length : nodes.length;
+      const pipsHtml = pt.date && countOnDate > 0 ? `<div class="aeon-tick-pips">${Array.from({ length: Math.min(4, countOnDate) }).map(() => `<span class="aeon-pip"></span>`).join("")}</div>` : `<div class="aeon-tick-pips"><span class="aeon-pip live"></span></div>`;
+      return `<button class="aeon-tick ${isSelected ? "active" : ""}" data-idx="${idx}">
+      ${pipsHtml}
+      <div class="aeon-tick-line"></div>
+      <span class="aeon-tick-label">${pt.shortLabel}</span>
+    </button>`;
+    }).join("");
+    rulerEl.querySelectorAll(".aeon-tick").forEach((btn) => {
+      btn.onclick = () => {
+        const idx = Number(btn.dataset.idx ?? 6);
+        const pt = SCRUB_TIMELINE_POINTS[idx];
+        const slider = document.getElementById("time-scrubber-input");
+        if (slider) slider.value = String(idx);
+        const label = document.getElementById("time-scrubber-label");
+        if (label) label.textContent = pt?.date ?? "LIVE";
+        void callIpc("set_scrubber_timestamp", { timestamp: pt?.date ?? null });
+      };
+    });
   }
   function projectNodePosition(node, dim, width, height) {
     const p = dim === "2d" ? node.pos_2d : dim === "3d" ? node.pos_3d : node.pos_2_5d;
-    const rawX = (p.x - 18) * 11.5 * zoom + panX;
-    const rawY = (dim === "2d" ? (p.y - 10) * 9.5 : (p.y - 8) * 8.5 - p.z * 7.2) * zoom + panY;
-    return [width * 0.25 + rawX, height * 0.45 + rawY];
+    const rawX = (p.x - 14) * 14.2 * zoom + panX;
+    const rawY = (dim === "2d" ? (p.y - 6) * 11.5 : (p.y - 5) * 10.5 - p.z * 9.5) * zoom + panY;
+    return [width * 0.22 + rawX, height * 0.46 + rawY];
   }
-  function startGraphCanvasLoop() {
+  function wrapCanvasText(ctx, text, maxWidth, maxLines) {
+    const lines = [];
+    let current = "";
+    for (const ch of text) {
+      const test = current + ch;
+      if (ctx.measureText(test).width > maxWidth && current.length > 0) {
+        lines.push(current);
+        if (lines.length >= maxLines) {
+          const last2 = lines[lines.length - 1];
+          lines[lines.length - 1] = `${last2.slice(0, Math.max(1, last2.length - 1))}\u2026`;
+          return lines;
+        }
+        current = ch;
+      } else {
+        current = test;
+      }
+    }
+    if (current) lines.push(current);
+    return lines;
+  }
+  function drawArrowhead(ctx, x, y, angleRadians, size, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angleRadians);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(-size, -size * 0.55);
+    ctx.lineTo(-size * 0.8, 0);
+    ctx.lineTo(-size, size * 0.55);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+  function startHeptabaseWhiteboardLoop() {
     const canvas = document.getElementById("bitemporal-graph-canvas");
     if (!canvas) return;
     canvas.addEventListener("mousedown", (e) => {
@@ -25447,15 +25669,16 @@
         const box = renderedNodeBoxes[i2];
         if (mx >= box.x && mx <= box.x + box.w && my >= box.y && my <= box.y + box.h) {
           focusedNodeId = box.node.node_id;
-          const targetRelPath = `cases/${box.node.case_id}.md`;
+          const isPrinciple = box.node.layer === 5 || box.node.node_type === "principle";
+          const targetRelPath = isPrinciple ? `principles/${box.node.case_id}.md` : `cases/${box.node.case_id}.md`;
           if (SNAP && SNAP.active_file_path !== targetRelPath) {
             void callIpc("open_markdown_file", { rel_path: targetRelPath }).then(() => {
               if (box.node.line_number > 0) {
-                jumpEditorToLine(box.node.line_number, true);
+                jumpEditorToFileLine(box.node.line_number, true);
               }
             });
           } else if (box.node.line_number > 0) {
-            jumpEditorToLine(box.node.line_number, true);
+            jumpEditorToFileLine(box.node.line_number, true);
           }
           return;
         }
@@ -25464,10 +25687,24 @@
       dragStartX = e.clientX - panX;
       dragStartY = e.clientY - panY;
     });
-    window.addEventListener("mousemove", (e) => {
-      if (!isDraggingGraph) return;
-      panX = e.clientX - dragStartX;
-      panY = e.clientY - dragStartY;
+    canvas.addEventListener("mousemove", (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      let foundHover = null;
+      for (let i2 = renderedNodeBoxes.length - 1; i2 >= 0; i2--) {
+        const box = renderedNodeBoxes[i2];
+        if (mx >= box.x && mx <= box.x + box.w && my >= box.y && my <= box.y + box.h) {
+          foundHover = box.node.node_id;
+          break;
+        }
+      }
+      hoveredNodeId = foundHover;
+      canvas.style.cursor = foundHover ? "pointer" : isDraggingGraph ? "grabbing" : "grab";
+      if (isDraggingGraph) {
+        panX = e.clientX - dragStartX;
+        panY = e.clientY - dragStartY;
+      }
     });
     window.addEventListener("mouseup", () => {
       isDraggingGraph = false;
@@ -25476,8 +25713,10 @@
       "wheel",
       (e) => {
         e.preventDefault();
-        const factor = e.deltaY < 0 ? 1.08 : 0.92;
-        zoom = Math.min(2.6, Math.max(0.45, zoom * factor));
+        const factor = e.deltaY < 0 ? 1.07 : 0.93;
+        zoom = Math.min(2.2, Math.max(0.5, zoom * factor));
+        const zoomLabel = document.getElementById("canvas-zoom-label");
+        if (zoomLabel) zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
       },
       { passive: false }
     );
@@ -25494,22 +25733,16 @@
         ctx.save();
         ctx.scale(dpr, dpr);
         const theme2 = SNAP?.active_theme_id ?? "tva_timeline";
-        ctx.fillStyle = theme2 === "blueprint_cad" ? "#0B192C" : theme2 === "outer_wilds_stars" ? "#090D16" : "#0B0E14";
+        ctx.fillStyle = theme2 === "blueprint_cad" ? "#0A1424" : theme2 === "outer_wilds_stars" ? "#080B12" : "#09090B";
         ctx.fillRect(0, 0, cw, ch);
-        ctx.strokeStyle = "rgba(148, 163, 184, 0.07)";
-        ctx.lineWidth = 1;
-        const gridStep = 36 * zoom;
-        for (let gx = (panX % gridStep + gridStep) % gridStep; gx < cw; gx += gridStep) {
-          ctx.beginPath();
-          ctx.moveTo(gx, 0);
-          ctx.lineTo(gx, ch);
-          ctx.stroke();
-        }
-        for (let gy = (panY % gridStep + gridStep) % gridStep; gy < ch; gy += gridStep) {
-          ctx.beginPath();
-          ctx.moveTo(0, gy);
-          ctx.lineTo(cw, gy);
-          ctx.stroke();
+        const dotSpacing = Math.max(14, Math.round(22 * zoom));
+        const offsetX = (panX % dotSpacing + dotSpacing) % dotSpacing;
+        const offsetY = (panY % dotSpacing + dotSpacing) % dotSpacing;
+        ctx.fillStyle = theme2 === "blueprint_cad" ? "rgba(56, 189, 248, 0.14)" : "rgba(255, 255, 255, 0.09)";
+        for (let x = offsetX; x < cw; x += dotSpacing) {
+          for (let y = offsetY; y < ch; y += dotSpacing) {
+            ctx.fillRect(x, y, 1.25, 1.25);
+          }
         }
         renderedNodeBoxes = [];
         if (SNAP && SNAP.scene) {
@@ -25517,34 +25750,21 @@
           const scrub = SNAP.scrubber_timestamp;
           const highlightedEntity = SNAP.highlighted_entity;
           const entityNodeSet = highlightedEntity ? new Set(SNAP.scene.entity_ribbons[highlightedEntity]?.node_ids ?? []) : null;
+          const scale = Math.min(1.15, Math.max(0.78, zoom));
+          const cardW = 208 * scale;
+          const cardH = 88 * scale;
           const posMap = /* @__PURE__ */ new Map();
           for (const n of SNAP.scene.nodes) {
             if (scrub && n.recorded_at > scrub) continue;
             posMap.set(n.node_id, projectNodePosition(n, dim, cw, ch));
           }
-          for (const e of SNAP.scene.edges) {
-            const p0 = posMap.get(e.source_id);
-            const p3 = posMap.get(e.target_id);
-            if (!p0 || !p3) continue;
-            const isNeg = e.polarity === "-" || e.polarity === "negative";
-            const isWhatIf = e.branch_id !== "main";
-            ctx.save();
-            ctx.beginPath();
-            ctx.moveTo(p0[0], p0[1]);
-            const midX = (p0[0] + p3[0]) * 0.5;
-            const arch = isWhatIf ? -28 * zoom : -12 * zoom;
-            ctx.bezierCurveTo(midX, p0[1] + arch, midX, p3[1] + arch, p3[0], p3[1]);
-            ctx.strokeStyle = isNeg ? "#F43F5E" : isWhatIf ? "#A855F7" : theme2 === "blueprint_cad" ? "#38BDF8" : "#F59E0B";
-            ctx.lineWidth = isNeg ? 2.4 : 2;
-            if (isNeg) ctx.setLineDash([6, 4]);
-            ctx.stroke();
-            ctx.restore();
-          }
           if (highlightedEntity && SNAP.scene.entity_ribbons[highlightedEntity]) {
             const ids = SNAP.scene.entity_ribbons[highlightedEntity].node_ids;
             ctx.save();
-            ctx.strokeStyle = "rgba(34, 211, 238, 0.85)";
-            ctx.lineWidth = 4.5;
+            ctx.strokeStyle = "rgba(99, 102, 241, 0.35)";
+            ctx.lineWidth = 10 * scale;
+            ctx.lineCap = "round";
+            ctx.lineJoin = "round";
             ctx.beginPath();
             let started = false;
             for (const nid of ids) {
@@ -25560,47 +25780,129 @@
             ctx.stroke();
             ctx.restore();
           }
+          for (const e of SNAP.scene.edges) {
+            const c0 = posMap.get(e.source_id);
+            const c3 = posMap.get(e.target_id);
+            if (!c0 || !c3) continue;
+            const isNeg = e.polarity === "-" || e.polarity === "negative";
+            const isWhatIf = e.branch_id !== "main";
+            const dx = c3[0] - c0[0];
+            const dy = c3[1] - c0[1];
+            const startX = Math.abs(dx) > cardW * 0.6 ? c0[0] + Math.sign(dx) * (cardW * 0.5) : c0[0];
+            const startY = Math.abs(dx) > cardW * 0.6 ? c0[1] : c0[1] + Math.sign(dy) * (cardH * 0.5);
+            const endX = Math.abs(dx) > cardW * 0.6 ? c3[0] - Math.sign(dx) * (cardW * 0.5) : c3[0];
+            const endY = Math.abs(dx) > cardW * 0.6 ? c3[1] : c3[1] - Math.sign(dy) * (cardH * 0.5);
+            const cpOffset = Math.max(36, Math.abs(endX - startX) * 0.42);
+            const cp1x = startX + (endX >= startX ? cpOffset : -cpOffset);
+            const cp1y = startY + (isWhatIf ? -18 * scale : 0);
+            const cp2x = endX - (endX >= startX ? cpOffset : -cpOffset);
+            const cp2y = endY + (isWhatIf ? -18 * scale : 0);
+            const strokeColor = isNeg ? "#F43F5E" : isWhatIf ? "#818CF8" : theme2 === "blueprint_cad" ? "#38BDF8" : "#71717A";
+            ctx.save();
+            ctx.beginPath();
+            ctx.moveTo(startX, startY);
+            ctx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, endX, endY);
+            ctx.strokeStyle = strokeColor;
+            ctx.lineWidth = isNeg ? 1.8 : 1.5;
+            if (isNeg) ctx.setLineDash([5, 4]);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            const angle = Math.atan2(endY - cp2y, endX - cp2x);
+            drawArrowhead(ctx, endX, endY, angle, 7 * scale, strokeColor);
+            const midX = 0.125 * startX + 0.375 * cp1x + 0.375 * cp2x + 0.125 * endX;
+            const midY = 0.125 * startY + 0.375 * cp1y + 0.375 * cp2y + 0.125 * endY;
+            const relLabel = e.relation.toLowerCase();
+            ctx.font = `500 ${Math.round(9.5 * scale)}px "JetBrains Mono", ui-monospace, monospace`;
+            const tw = ctx.measureText(relLabel).width + 10 * scale;
+            const th = 15 * scale;
+            ctx.fillStyle = "#121216";
+            ctx.strokeStyle = isNeg ? "rgba(244, 63, 94, 0.45)" : "rgba(255, 255, 255, 0.1)";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.roundRect(midX - tw * 0.5, midY - th * 0.5, tw, th, 4);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = isNeg ? "#FDA4AF" : "#A1A1AA";
+            ctx.fillText(relLabel, midX - tw * 0.5 + 5 * scale, midY + 3.2 * scale);
+            ctx.restore();
+          }
           for (const n of SNAP.scene.nodes) {
             const pt = posMap.get(n.node_id);
             if (!pt) continue;
             let effectiveStatus = n.status;
+            let wasRestoredAtScrubber = false;
             if (scrub && n.invalidated_at && n.invalidated_at > scrub) {
               effectiveStatus = "active";
+              wasRestoredAtScrubber = true;
             }
             const isFocused = focusedNodeId === n.node_id;
+            const isHovered = hoveredNodeId === n.node_id;
             const isDimmed = entityNodeSet && !entityNodeSet.has(n.node_id);
-            const cardW = 152 * Math.min(1.15, Math.max(0.85, zoom));
-            const cardH = 54 * Math.min(1.15, Math.max(0.85, zoom));
+            const isWhatIf = n.branch_id !== "main";
             const x = pt[0] - cardW * 0.5;
             const y = pt[1] - cardH * 0.5;
             renderedNodeBoxes.push({ node: n, x, y, w: cardW, h: cardH });
             ctx.save();
-            ctx.globalAlpha = isDimmed ? 0.28 : 1;
-            ctx.fillStyle = isFocused ? "#1E293B" : "#111726";
-            ctx.strokeStyle = isFocused ? "#38BDF8" : effectiveStatus === "falsified" ? "#F43F5E" : effectiveStatus === "stale" ? "#FBBF24" : n.branch_id !== "main" ? "#A855F7" : "#F59E0B";
-            ctx.lineWidth = isFocused ? 2.8 : 1.8;
+            ctx.globalAlpha = isDimmed ? 0.25 : 1;
+            ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+            ctx.shadowBlur = isFocused || isHovered ? 22 : 12;
+            ctx.shadowOffsetY = 4;
+            ctx.fillStyle = isFocused ? "#181820" : "#131317";
+            ctx.strokeStyle = isFocused ? "#6366F1" : wasRestoredAtScrubber ? "#10B981" : effectiveStatus === "falsified" ? "rgba(244, 63, 94, 0.55)" : effectiveStatus === "stale" ? "rgba(245, 158, 11, 0.55)" : isWhatIf ? "rgba(129, 140, 248, 0.5)" : isHovered ? "rgba(255, 255, 255, 0.22)" : "rgba(255, 255, 255, 0.09)";
+            ctx.lineWidth = isFocused ? 1.8 : 1;
+            if (effectiveStatus === "falsified") {
+              ctx.setLineDash([4, 3]);
+            }
             ctx.beginPath();
-            ctx.roundRect(x, y, cardW, cardH, 7);
+            ctx.roundRect(x, y, cardW, cardH, 8 * scale);
             ctx.fill();
             ctx.stroke();
-            ctx.fillStyle = "#F8FAFC";
-            ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, monospace";
-            ctx.fillText(
-              `${n.node_id} \xB7 ${n.node_type.toUpperCase()}`,
-              x + 8,
-              y + 17
+            ctx.setLineDash([]);
+            ctx.shadowBlur = 0;
+            ctx.shadowOffsetY = 0;
+            const dotColor = effectiveStatus === "falsified" ? "#F43F5E" : effectiveStatus === "stale" ? "#F59E0B" : isWhatIf ? "#818CF8" : "#10B981";
+            ctx.fillStyle = dotColor;
+            ctx.beginPath();
+            ctx.arc(x + 12 * scale, y + 15 * scale, 3.2 * scale, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = "#F4F4F5";
+            ctx.font = `600 ${Math.round(11 * scale)}px "JetBrains Mono", ui-monospace, monospace`;
+            ctx.fillText(`#${n.node_id}`, x + 20 * scale, y + 18.5 * scale);
+            const typeStr = n.node_type.toUpperCase();
+            ctx.fillStyle = "#71717A";
+            ctx.font = `500 ${Math.round(9.5 * scale)}px "JetBrains Mono", ui-monospace, monospace`;
+            ctx.fillText(typeStr, x + 68 * scale, y + 18.5 * scale);
+            const shortDate = (n.event_time ?? n.recorded_at).slice(5);
+            const dateW = ctx.measureText(shortDate).width;
+            ctx.fillStyle = "#52525B";
+            ctx.fillText(shortDate, x + cardW - dateW - 10 * scale, y + 18.5 * scale);
+            ctx.fillStyle = effectiveStatus === "falsified" ? "#71717A" : "#D4D4D8";
+            ctx.font = `400 ${Math.round(11.5 * scale)}px -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", sans-serif`;
+            const bodyLines = wrapCanvasText(
+              ctx,
+              n.content || n.node_type,
+              cardW - 20 * scale,
+              2
             );
-            ctx.fillStyle = effectiveStatus === "falsified" ? "#FDA4AF" : "#CBD5E1";
-            ctx.font = "11px -apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif";
-            const snippet2 = n.content.length > 12 ? `${n.content.slice(0, 12)}\u2026` : n.content || effectiveStatus;
-            ctx.fillText(snippet2, x + 8, y + 34);
-            ctx.fillStyle = "#64748B";
-            ctx.font = "10px ui-monospace, monospace";
-            ctx.fillText(
-              `L${n.line_number || 1} \xB7 ${n.event_time ?? n.recorded_at}`,
-              x + 8,
-              y + 47
-            );
+            bodyLines.forEach((ln, idx) => {
+              ctx.fillText(ln, x + 10 * scale, y + (37 + idx * 15) * scale);
+            });
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.05)";
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(x + 10 * scale, y + cardH - 21 * scale);
+            ctx.lineTo(x + cardW - 10 * scale, y + cardH - 21 * scale);
+            ctx.stroke();
+            ctx.font = `500 ${Math.round(9.5 * scale)}px "JetBrains Mono", ui-monospace, monospace`;
+            ctx.fillStyle = effectiveStatus === "falsified" ? "#F43F5E" : effectiveStatus === "stale" ? "#F59E0B" : isWhatIf ? "#818CF8" : "#71717A";
+            const footerLeft = wasRestoredAtScrubber ? "RESTORED @ T" : isWhatIf ? n.branch_id : effectiveStatus.toUpperCase();
+            ctx.fillText(footerLeft, x + 10 * scale, y + cardH - 7.5 * scale);
+            if (n.line_number > 0) {
+              const lineTag = `L${n.line_number} \u2197`;
+              const lw = ctx.measureText(lineTag).width;
+              ctx.fillStyle = isFocused || isHovered ? "#A5B4FC" : "#52525B";
+              ctx.fillText(lineTag, x + cardW - lw - 10 * scale, y + cardH - 7.5 * scale);
+            }
             ctx.restore();
           }
         }
@@ -25610,7 +25912,35 @@
     };
     requestAnimationFrame(renderFrame);
   }
+  function initSplitPaneResizer() {
+    const resizer = document.getElementById("split-resizer");
+    const workspace = document.getElementById("obsidian-workspace");
+    if (!resizer || !workspace) return;
+    let dragging = false;
+    resizer.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      dragging = true;
+      resizer.classList.add("dragging");
+      document.body.style.cursor = "col-resize";
+    });
+    window.addEventListener("mousemove", (e) => {
+      if (!dragging) return;
+      const sidebarWidth = 40 + 236;
+      const available = window.innerWidth - sidebarWidth;
+      const editorWidth = Math.min(Math.max(360, e.clientX - sidebarWidth), available - 360);
+      const editorRatio = (editorWidth / available * 100).toFixed(1);
+      const graphRatio = (100 - Number(editorRatio)).toFixed(1);
+      workspace.style.gridTemplateColumns = `40px 236px ${editorRatio}fr 4px ${graphRatio}fr`;
+    });
+    window.addEventListener("mouseup", () => {
+      if (!dragging) return;
+      dragging = false;
+      resizer.classList.remove("dragging");
+      document.body.style.cursor = "";
+    });
+  }
   window.addEventListener("DOMContentLoaded", () => {
+    initSplitPaneResizer();
     ["2d", "2.5d", "3d"].forEach((dim) => {
       const btn = document.getElementById(`dim-btn-${dim}`);
       if (btn) {
@@ -25621,13 +25951,43 @@
     if (lpBtn) {
       lpBtn.onclick = () => {
         livePreviewEnabled = !livePreviewEnabled;
-        lpBtn.textContent = livePreviewEnabled ? "\u25C9 Live Preview" : "\u25CB Source Mode";
+        lpBtn.textContent = livePreviewEnabled ? "Live Preview" : "Source Mode";
         lpBtn.classList.toggle("active", livePreviewEnabled);
         if (editorView) {
           editorView.dispatch({
             effects: setLivePreviewEffect.of(livePreviewEnabled)
           });
         }
+      };
+    }
+    const toggleYamlBtn = document.getElementById("toggle-raw-yaml-btn");
+    if (toggleYamlBtn) {
+      toggleYamlBtn.onclick = () => {
+        showRawYamlDrawer = !showRawYamlDrawer;
+        toggleYamlBtn.classList.toggle("active", showRawYamlDrawer);
+        const yamlPre = document.getElementById("obs-raw-yaml-pre");
+        if (yamlPre) {
+          yamlPre.style.display = showRawYamlDrawer ? "block" : "none";
+        }
+      };
+    }
+    const fitViewBtn = document.getElementById("canvas-fit-btn");
+    if (fitViewBtn) {
+      fitViewBtn.onclick = () => {
+        panX = 30;
+        panY = 20;
+        zoom = 1;
+        const zoomLabel = document.getElementById("canvas-zoom-label");
+        if (zoomLabel) zoomLabel.textContent = "100%";
+      };
+    }
+    const branchSelect = document.getElementById("branch-select");
+    if (branchSelect) {
+      branchSelect.onchange = () => {
+        void callIpc("set_active_branch", {
+          branch_id: branchSelect.value,
+          compare_with_main: true
+        });
       };
     }
     const themeSelect = document.getElementById("theme-select");
@@ -25643,9 +26003,9 @@
     const newCaseBtn = document.getElementById("new-case-btn");
     if (newCaseBtn) {
       newCaseBtn.onclick = () => {
-        const slug = window.prompt("\u8F93\u5165\u65B0\u6848\u5377 ID (\u5982 2026-q4-strategy):", "2026-q4-strategy");
+        const slug = window.prompt("New Case ID (e.g. 2026-q4-strategy):", "2026-q4-strategy");
         if (!slug) return;
-        const title = window.prompt("\u8F93\u5165\u65B0\u6848\u5377\u6807\u9898:", "2026 Q4 \u6838\u5FC3\u6218\u7565\u63A8\u6F14") || slug;
+        const title = window.prompt("Case Title:", "2026 Q4 \u6838\u5FC3\u6218\u7565\u63A8\u6F14") || slug;
         void callIpc("create_markdown_file", { case_id: slug, title });
       };
     }
@@ -25666,9 +26026,9 @@
         const text = input.value.trim();
         input.value = "";
         closeInlineCmdKModal();
-        setSaveStatus("\u2728 AI Structuring & Weaving into .md...");
+        setSaveStatus("Structuring & weaving into .md...");
         await callIpc("submit_cmd_k_dump", { raw_text: text });
-        setSaveStatus("\u2713 AI Node Woven (Click \u21BA Undo to revert)");
+        setSaveStatus("Node woven into .md");
       };
     }
     const scrubber = document.getElementById("time-scrubber-input");
@@ -25676,11 +26036,11 @@
     if (scrubber) {
       scrubber.oninput = () => {
         const idx = Number(scrubber.value);
-        const ts = SCRUB_STEPS[idx] ?? null;
+        const pt = SCRUB_TIMELINE_POINTS[idx];
         if (scrubberLabel) {
-          scrubberLabel.textContent = ts ? `\u23EA ${ts}` : "LIVE (Now)";
+          scrubberLabel.textContent = pt?.date ?? "LIVE";
         }
-        void callIpc("set_scrubber_timestamp", { timestamp: ts });
+        void callIpc("set_scrubber_timestamp", { timestamp: pt?.date ?? null });
       };
     }
     window.addEventListener("keydown", (ev) => {
@@ -25691,7 +26051,7 @@
         closeInlineCmdKModal();
       }
     });
-    startGraphCanvasLoop();
+    startHeptabaseWhiteboardLoop();
     void callIpc("snapshot_state", {});
     setInterval(() => {
       if (!saveDebounceTimer) {

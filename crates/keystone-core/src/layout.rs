@@ -69,6 +69,8 @@ pub struct NodeSpatialLayout {
     pub event_time: Option<String>,
     pub recorded_at: String,
     pub invalidated_at: Option<String>,
+    pub content: String,
+    pub line_number: usize,
     pub pos_2d: Vec3,
     pub pos_2_5d: Vec3,
     pub pos_3d: Vec3,
@@ -115,6 +117,7 @@ struct RawNodeRow {
     event_time: Option<String>,
     recorded_at: String,
     invalidated_at: Option<String>,
+    content: String,
     line_number: i64,
 }
 
@@ -146,14 +149,14 @@ impl GraphDb {
         let sql = if include_what_if_branches {
             r#"
             SELECT id, branch_id, case_id, layer, node_type, status,
-                   event_time, recorded_at, invalidated_at, COALESCE(line_number, 0)
+                   event_time, recorded_at, invalidated_at, COALESCE(line_number, 0), COALESCE(content, '')
             FROM nodes
             WHERE is_folded = 0 OR status = 'falsified'
             "#
         } else {
             r#"
             SELECT id, branch_id, case_id, layer, node_type, status,
-                   event_time, recorded_at, invalidated_at, COALESCE(line_number, 0)
+                   event_time, recorded_at, invalidated_at, COALESCE(line_number, 0), COALESCE(content, '')
             FROM nodes
             WHERE branch_id = 'main' AND (is_folded = 0 OR status = 'falsified')
             "#
@@ -179,6 +182,7 @@ impl GraphDb {
                     recorded_at: r.get(7)?,
                     invalidated_at: r.get(8)?,
                     line_number: r.get(9)?,
+                    content: r.get(10)?,
                 })
             })?;
             mapped.collect::<std::result::Result<Vec<_>, _>>()?
@@ -319,6 +323,8 @@ impl GraphDb {
                 event_time: r.event_time,
                 recorded_at: r.recorded_at,
                 invalidated_at: r.invalidated_at,
+                content: r.content,
+                line_number: r.line_number.max(0) as usize,
                 pos_2d,
                 pos_2_5d,
                 pos_3d,

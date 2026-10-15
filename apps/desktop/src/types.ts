@@ -14,6 +14,13 @@ export interface FrameRenderTelemetry {
   active_dimension: ViewportDimension;
 }
 
+export interface VaultFileEntry {
+  rel_path: string;
+  id: string;
+  title: string;
+  kind: "case" | "principle" | string;
+}
+
 export interface CaseDrawerItem {
   case_id: string;
   title: string;
@@ -41,6 +48,9 @@ export interface WorkbenchHudSnapshot {
   what_if_branches: string[];
   scrubber_timestamp: string | null;
   highlighted_entity: string | null;
+  active_file_path: string;
+  active_file_content: string;
+  vault_files: VaultFileEntry[];
   entity_names: string[];
   cases: CaseDrawerItem[];
   recent_mutations: RecentMutationItem[];

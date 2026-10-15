@@ -5,8 +5,10 @@ import {
   CARD_SLOT_HEIGHT,
   CARD_SLOT_WIDTH,
   KeystoneWorkbenchIpcClient,
+  extractNodeIdAtCursorLine,
   rasterizeNodeCardToRgba8,
   renderWorkbenchHudHtml,
+  scanKeystoneLineTokens,
 } from "./index.ts";
 
 test("Offscreen 2D Canvas rasterizer generates 128x64 RGBA8 bitmap for CJK node cards", () => {
@@ -47,7 +49,34 @@ test("Offscreen 2D Canvas rasterizer generates 128x64 RGBA8 bitmap for CJK node 
   assert.equal(falsifiedCard.rgba8[2], 48);
 });
 
-test("KeystoneWorkbenchIpcClient dispatches all 7 Tauri v2 IPC commands and keyboard shortcuts", async () => {
+test("CodeMirror 6 Live-Preview scanner tokenizes Keystone pills and resolves cursor node ID", () => {
+  const line = "- [note] #n-301 (falsified @2026-06-26) @2026-06-18 @W女士 假说内容";
+  const tokens = scanKeystoneLineTokens(line, 0);
+
+  const kinds = tokens.map((t) => t.kind);
+  assert.ok(kinds.includes("node_type"));
+  assert.ok(kinds.includes("node_id"));
+  assert.ok(kinds.includes("status_falsified"));
+  assert.ok(kinds.includes("date_tag"));
+  assert.ok(kinds.includes("entity_tag"));
+
+  const edgeLine = "  ! falsifies: #n-301";
+  const edgeTokens = scanKeystoneLineTokens(edgeLine, 0);
+  assert.ok(edgeTokens.some((t) => t.kind === "edge_negative"));
+
+  const sampleDoc = [
+    "# Case Title",
+    "- [fact] #f-101 @2026-06-17 @W女士 初始事实",
+    "  -> links: #prin-001",
+    "- [decision] #d-401 (stale) @2026-06-19 决策内容",
+  ].join("\n");
+
+  assert.equal(extractNodeIdAtCursorLine(sampleDoc, 2), "#f-101");
+  assert.equal(extractNodeIdAtCursorLine(sampleDoc, 3), "#f-101");
+  assert.equal(extractNodeIdAtCursorLine(sampleDoc, 4), "#d-401");
+});
+
+test("KeystoneWorkbenchIpcClient dispatches all IPC commands and Obsidian file operations", async () => {
   const invokedCalls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
   const client = new KeystoneWorkbenchIpcClient(async <T>(cmd: string, args?: Record<string, unknown>) => {
     invokedCalls.push({ cmd, args });
@@ -89,6 +118,12 @@ test("KeystoneWorkbenchIpcClient dispatches all 7 Tauri v2 IPC commands and keyb
   await client.undoLastMutation(latestMutationId);
   assert.equal(client.getSnapshot().latest_frame.node_count, beforeNodes);
 
+  // 8. open_markdown_file & save_markdown_file
+  await client.openMarkdownFile("principles/core-principles.md");
+  assert.equal(client.getSnapshot().active_file_path, "principles/core-principles.md");
+  await client.saveMarkdownFile("principles/core-principles.md", "# Updated Principles\n");
+  assert.equal(client.getSnapshot().active_file_content, "# Updated Principles\n");
+
   const cmdNames = invokedCalls.map((c) => c.cmd);
   assert.ok(cmdNames.includes("set_viewport_dimension"));
   assert.ok(cmdNames.includes("set_scrubber_timestamp"));
@@ -97,18 +132,20 @@ test("KeystoneWorkbenchIpcClient dispatches all 7 Tauri v2 IPC commands and keyb
   assert.ok(cmdNames.includes("set_active_branch"));
   assert.ok(cmdNames.includes("submit_cmd_k_dump"));
   assert.ok(cmdNames.includes("undo_last_mutation"));
+  assert.ok(cmdNames.includes("open_markdown_file"));
+  assert.ok(cmdNames.includes("save_markdown_file"));
 });
 
-test("renderWorkbenchHudHtml renders all 4 HUD zones and reflects state updates", async () => {
+test("renderWorkbenchHudHtml renders Obsidian Split IDE panes and CodeMirror 6 mount", async () => {
   const client = new KeystoneWorkbenchIpcClient();
   await client.setScrubberTimestamp("2026-06-20");
   const html = renderWorkbenchHudHtml(client.getSnapshot());
 
-  assert.ok(html.includes("hud-top-bar"));
-  assert.ok(html.includes("wgpu-viewport-host"));
-  assert.ok(html.includes("CASE &amp; ACTIVITY DRAWER"));
+  assert.ok(html.includes("keystone-obsidian-ide"));
+  assert.ok(html.includes("obsidian-left-sidebar"));
+  assert.ok(html.includes("codemirror-mount"));
+  assert.ok(html.includes("obsidian-graph-pane"));
   assert.ok(html.includes("Time-Travel Scrubber"));
   assert.ok(html.includes("2026-06-20"));
   assert.ok(html.includes("cmd-k-dump-bar"));
-  assert.ok(html.includes("Undo This Write"));
 });

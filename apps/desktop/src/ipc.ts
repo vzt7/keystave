@@ -7,7 +7,7 @@ import type {
 export type TauriInvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
 /**
- * Tauri v2 IPC Client for the Keystone Workbench HUD.
+ * Tauri v2 IPC Client for the Keystone Obsidian Split IDE Workbench.
  * Calls native `src-tauri` commands when running inside Tauri v2 WebView,
  * or updates deterministic in-memory state when running in headless tests.
  */
@@ -123,8 +123,10 @@ export class KeystoneWorkbenchIpcClient {
     }
     const targetCase = case_id ?? this.state.cases[0]?.case_id ?? "2026-sample-decision";
     const mutationId = `mut-${Date.now()}`;
+    const newNodeLine = `- [decision] #d-${this.state.latest_frame.node_count + 100} @2026-10-15 ${raw_text}`;
     this.state = {
       ...this.state,
+      active_file_content: `${this.state.active_file_content.trimEnd()}\n${newNodeLine}\n`,
       recent_mutations: [
         {
           mutation_id: mutationId,
@@ -165,6 +167,35 @@ export class KeystoneWorkbenchIpcClient {
   }
 
   /**
+   * IPC 8: `open_markdown_file({ rel_path: string })`
+   */
+  public async openMarkdownFile(rel_path: string): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("open_markdown_file", { rel_path });
+    }
+    this.state = {
+      ...this.state,
+      active_file_path: rel_path,
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 9: `save_markdown_file({ rel_path: string, content: string })`
+   */
+  public async saveMarkdownFile(rel_path: string, content: string): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("save_markdown_file", { rel_path, content });
+    }
+    this.state = {
+      ...this.state,
+      active_file_path: rel_path,
+      active_file_content: content,
+    };
+    return this.state;
+  }
+
+  /**
    * Handles keyboard shortcuts `1` (2D Blueprint), `2` (2.5D Tactical Sandbox), `3` (3D Chronos Corridor).
    */
   public async handleViewportShortcut(key: string): Promise<WorkbenchHudSnapshot | null> {
@@ -192,6 +223,42 @@ export function createDefaultHudSnapshot(): WorkbenchHudSnapshot {
     what_if_branches: ["what-if/accept-offer"],
     scrubber_timestamp: null,
     highlighted_entity: null,
+    active_file_path: "cases/2025-w-partnership.md",
+    active_file_content: `---
+case_id: 2025-w-partnership
+title: "2025 W 合伙立项与止损复盘"
+mode: decision_os
+track: Core-Business
+tags: [partnership, postmortem]
+status: active
+---
+
+# 2025 W 合伙立项与止损复盘
+
+## 立项与尽调脉络
+- [fact] #f-101 @2026-06-17 @W女士 @老张 与 @W女士 签署合作意向书
+  -> links: #prin-001
+- [note] #n-301 (falsified @2026-06-26) @2026-06-18 @W女士 假说：可跳过书面止损协议先行垫资
+  <- causes: #f-101
+- [decision] #d-401 (stale) @2026-06-19 @W女士 @老张 决策：基于假说 #n-301 提前锁定算力
+  <- causes: #n-301
+- [fact] #f-102 @2026-06-26 @W女士 尽调发现 @W女士 核心资质造假且资金链已断裂
+  ! falsifies: #n-301
+`,
+    vault_files: [
+      {
+        rel_path: "cases/2025-w-partnership.md",
+        id: "2025-w-partnership",
+        title: "2025 W 合伙立项与止损复盘",
+        kind: "case",
+      },
+      {
+        rel_path: "principles/core-principles.md",
+        id: "core-principles",
+        title: "核心决策原则库",
+        kind: "principle",
+      },
+    ],
     entity_names: ["W女士", "老张", "主角林恩"],
     cases: [
       {

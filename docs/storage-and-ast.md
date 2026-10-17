@@ -4,31 +4,31 @@ Keystone 融合了 **Basic Memory 的本地 Markdown/SQLite 双层底座**、**G
 
 ---
 
-## 1. Vault 磁盘目录结构
+## 1. 多项目隔离 Vault 磁盘目录结构
 
-每个 Keystone 工作区（Vault）是一个标准的本地文件夹，可直接初始化为 Git 仓库：
+每个 Keystone 项目（Project）拥有完全独立的本地工作区文件夹（`<project_id>/`），互不混用路径，每个项目目录可直接作为独立 Git 仓库管理：
 
 ```text
-my-universe-vault/
-├── .gitignore               # 默认忽略 .keystone/graph.sqlite* 及本地临时锁文件
+<workspace-root>/<project_id>/   # 如 proj-2025-venture/ 或 proj-chronos-novel/
+├── .gitignore                   # 默认忽略 .keystone/graph.sqlite* 及本地临时锁文件
 ├── .keystone/
-│   ├── config.toml          # BYOK 模型配置、默认激活 Mode、默认视觉主题与视角 (2D/2.5D/3D)
-│   ├── graph.sqlite         # 实时派生的双时态图与 FTS5 索引库（可随时由 ks rebuild 100% 重建）
-│   ├── modes/               # 内置与自定义领域 Mode Schema 定义
+│   ├── config.toml              # BYOK 模型配置、默认激活 Mode、默认视觉主题与视角 (2D/2.5D/3D)
+│   ├── graph.sqlite             # 实时派生的双时态图与 FTS5 索引库（可随时由 ks rebuild 100% 重建）
+│   ├── modes/                   # 内置与自定义领域 Mode Schema 定义
 │   │   ├── decision_os.yml
 │   │   ├── narrative_engine.yml
 │   │   └── adr_architect.yml
-│   └── themes/              # 内置与自定义 wgpu 视觉主题配置
+│   └── themes/                  # 内置与自定义 wgpu 视觉主题配置
 │       ├── tva_timeline.yml
 │       ├── blueprint_cad.yml
 │       └── outer_wilds_stars.yml
-├── sources/                 # 长期自由随写、会议纪要与 Agent 讨论落档（不污染 2D/3D 因果画布，作为案卷节点的证据来源）
+├── sources/                     # [第 1 层: 随写与来源] 长期自由随写、会议纪要与 Agent 讨论落档（不污染画布，供卷宗节点引用）
 │   └── 2026-06-17-w-meeting.md
-├── principles/
-│   └── core-principles.md   # 集中沉淀的经验原则 / 世界观设定集 / 架构规范（召回时自动关联）
-└── cases/
-    ├── 2025-w-partnership.md
-    └── 2026-project-alpha.md
+├── cases/                       # [第 2 层: 结构化卷宗] 提炼后的双时态因果节点与正负极性边（驱动 2D/2.5D/3D 空间画布）
+│   ├── 2025-w-partnership.md
+│   └── 2026-project-alpha.md
+└── principles/                  # [第 3 层: 经验与原则] 跨案卷沉淀的原则库 / 世界观设定集 / 架构规范（召回时自动关联）
+    └── core-principles.md
 ```
 
 ---
@@ -229,7 +229,17 @@ CREATE TABLE IF NOT EXISTS branches (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- 7. 写入流水与一键回退快照表 (mutation_log)
+-- 7. 原始随写与事实来源溯源关联表 (node_sources)
+CREATE TABLE IF NOT EXISTS node_sources (
+    node_id TEXT NOT NULL,
+    branch_id TEXT NOT NULL DEFAULT 'main',
+    case_id TEXT NOT NULL,
+    source_path TEXT NOT NULL,              -- 如 'sources/2026-06-17-w-meeting.md#L6-L10'
+    label TEXT DEFAULT '',                  -- 可选引文摘要或段落标签
+    PRIMARY KEY (node_id, branch_id, source_path)
+);
+
+-- 8. 写入流水与一键回退快照表 (mutation_log)
 CREATE TABLE IF NOT EXISTS mutation_log (
     mutation_id TEXT PRIMARY KEY,
     case_id TEXT NOT NULL,

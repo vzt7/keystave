@@ -59,12 +59,12 @@ Keystone 去除了繁琐死板的静态规则编译器（No Strict SQL Linter）
                                            │ 双向事务同步 (File Watcher <-> AST)
                                            ▼
 ┌─────────────────────────────────────────────────────────────────────────────────────┐
-│                      3. 本地优先主权存储层 (Local-First Vault)                       │
+│                 3. 本地优先多项目主权存储层 (Multi-Project Local Vault)               │
 ├─────────────────────────┬─────────────────────────────────┬─────────────────────────┤
-│ 📄 /cases/*.md          │ 🗄️ /.keystone/graph.sqlite      │ ⚙️ /principles/*.md      │
-│ • 人类可读的案卷级文件   │ • nodes (双时态 + 3D 坐标缓存)   │ • 沉淀的经验原则/设定集  │
-│ • 正负极性边 + @实体标注 │ • edges / node_entities / fts5  │ • /.keystone/modes/*.yml│
-│ • Git 友好，支持一键Undo │ • branches / mutation_log 表    │ • /.keystone/themes/*.yml│
+│ 📝 /sources/*.md        │ 📄 /cases/*.md                  │ 🧭 /principles/*.md     │
+│ • 长期自由随写与讨论落档 │ • 提炼后的双时态结构化因果案卷   │ • 跨案卷经验原则/设定集  │
+│ • 不生成碎片画布孤岛     │ • 正负极性边 + @entity + @source│ • /.keystone/graph.sqlite│
+│ • 供案卷节点挂载行号溯源 │ • Git 友好，支持一键无损 Undo    │ • /.keystone/modes/*.yml │
 └─────────────────────────┴─────────────────────────────────┴─────────────────────────┘
 ```
 
@@ -76,7 +76,7 @@ Keystone 去除了繁琐死板的静态规则编译器（No Strict SQL Linter）
 
 ### 3.1 `crates/keystone-core`（纯 Rust 无头双时态图与布局库）
 承载全部领域模型、文件同步、双时态图检索与三维空间坐标计算，零 GUI/图形库依赖：
-- **`ast` 模块**：负责 `cases/*.md` 与 `principles/*.md` 的双向无损解析（Parser）与确定性织入序列化（Serializer），支持双时态修饰符 `(falsified @date)`、`@entity` 实体提取与正负极性边。
+- **`ast` 模块**：负责 `cases/*.md`、`sources/*.md` 与 `principles/*.md` 的双向无损解析（Parser）与确定性织入序列化（Serializer），支持双时态修饰符 `(falsified @date)`、`@entity` 实体提取、`@source` 原始随写行号溯源与正负极性边。
 - **`graph` 模块**：管理 `/.keystone/graph.sqlite`（WAL 模式）、有向属性图（Property DAG）查询、FTS5 + `@entity` 混合检索、非破坏性证伪传导（`! falsifies -> stale`）、历史时间切片查询（`as_of_time`）以及虚拟平行世界线分支（`what-if/*`）。
 - **`layout` 模块**：根据节点的发生时间（`event_time` $\rightarrow$ X 轴）、轨道与分类层级（`track` + `layer` $\rightarrow$ Y 轴）、平行分支深度与拓扑关系（`branch` + `depth` $\rightarrow$ Z 轴），确定性计算出每个节点在 2D / 2.5D / 3D 视角下的三维空间坐标与 3D 贝塞尔控制点。
 - **`sync` 模块**：基于文件系统监听（File Watcher）、BLAKE3 指纹与 `mutation_log` 逆向快照，在 `<5ms` 内完成 `.md <-> SQLite` 双向增量同步与一键 Undo。
@@ -94,19 +94,21 @@ Keystone 去除了繁琐死板的静态规则编译器（No Strict SQL Linter）
 - `ks init [path]`、`ks mcp`、`ks status`、`ks undo [steps]`、`ks rebuild`。
 
 ### 3.4 `apps/desktop`（Tauri v2 双时态空间画布与纯文档工作台）
-- **`src-tauri`**：管理多文档项目（Multi-Document Projects）、内嵌 `keystone-core` 与 `keystone-renderer`，实时同步 `.md <-> SQLite` 并响应前端 IPC 指令。
+- **`src-tauri`**：管理多文档独立项目（Multi-Project Vaults，每个项目拥有 `<project_id>/` 隔离目录）、内嵌 `keystone-core` 与 `keystone-renderer`，实时同步 `.md <-> SQLite` 并响应前端 IPC 指令。
 - **`src` (TypeScript + CodeMirror 6 + Spatial Canvas)**：
-  - **外围克制 UI**：左侧项目案卷与实体脉络导航（带即时 Hover 完整标题 Tooltip、底部单行可折叠变更历史与独立设置弹窗）、顶部统一舞台切换（`空间画布 ⇄ 文档预览`）及 **Hover 弹出下拉列表 + 点击直接循环切换** 的“视角/模式”与“布局算法”合体按钮。
-  - **中央双模空间画布**：支持 **2D 节点端口流程图** 与 **2.5D/3D 低多边形拟物建筑沙盘**，具备 4 种自动布局算法、全模式节点 1:1 自由拖拽与位置自动持久化、2.5D 地面层与顶部信息栏一体倾斜的文档范围（默认淡化、聚焦显化）、单节点 Hover 独立上浮与选中因果链路高亮、以及视角运动能量驱动的软连接贝塞尔边与粒子显隐。
-  - **右侧纯文档容器抽屉 & 底部零渐变计时器时间轴**：固定 `560px` 内核宽度的三态文档抽屉（`92px / 280px / 560px` 伸缩零重排抖动，切换到预览舞台时 `100%` 铺满）与严禁渐变的工业计时器风格双时态回溯轴。
+  - **外围克制 UI（Editorial Obsidian）**：最左侧 `#obsidian-ribbon` 图标栏切换 3 个独立全高导航面板（`项目文档`、`实体脉络`、`变更历史`）、统一新建随写/卷宗对话框（`#create-doc-modal`）、顶部舞台切换（`空间画布 ⇄ 文档预览`）及 **Hover 弹出下拉列表 + 点击直接循环切换** 的“视角/模式”与“布局算法”合体按钮。
+  - **中央双模空间画布**：支持 **2D 节点端口流程图** 与 **2.5D/3D 低多边形拟物建筑沙盘**，具备对数空间临界阻尼缩放弹簧、4 种自动布局算法、全模式节点 1:1 自由拖拽与位置自动持久化、2.5D 地面层与顶部信息栏一体倾斜的文档范围、单节点 Hover 独立上浮与选中因果链路高亮。
+  - **右侧文档+助理双模抽屉 & 底部零渐变计时器时间轴**：宽度可拖拽（`300px–920px`，默认 `560px`，收敛在 `--drawer-w` 零重排）的三态抽屉（支持 `文档 | 助理` 一键切换与 `sources/*.md` 随写提炼）与严禁渐变的工业计时器风格双时态回溯轴。
 
 ---
 
 ## 4. 核心子系统规范与工程经验索引
 
-1. **基线验收门禁与核心工程经验参考**：详见 [`docs/milestones.md`](milestones.md)
-2. **双层存储与双时态 AST 协议**：详见 [`docs/storage-and-ast.md`](storage-and-ast.md)
-3. **MCP 读写协议与高信噪比召回**：详见 [`docs/mcp-and-context.md`](mcp-and-context.md)
-4. **可插拔领域模式引擎**：详见 [`docs/mode-schemas.md`](mode-schemas.md)
-5. **空间画布与双时态桌面工作台规范**：详见 [`docs/gui-workbench.md`](gui-workbench.md)
+1. **视觉与设计系统最高权威（Editorial Obsidian）**：详见 [`DESIGN.md`](../DESIGN.md)
+2. **样式偏好与交互动效工程补充规范**：详见 [`docs/ui-motion-and-styling.md`](ui-motion-and-styling.md)
+3. **自动化回归门禁与高频踩坑防回归手册**：详见 [`docs/pitfalls-and-lessons.md`](pitfalls-and-lessons.md)
+4. **双层存储与双时态 AST 协议**：详见 [`docs/storage-and-ast.md`](storage-and-ast.md)
+5. **MCP 读写协议与高信噪比召回**：详见 [`docs/mcp-and-context.md`](mcp-and-context.md)
+6. **可插拔领域模式引擎**：详见 [`docs/mode-schemas.md`](mode-schemas.md)
+7. **空间画布与双时态桌面工作台规范**：详见 [`docs/gui-workbench.md`](gui-workbench.md)
 

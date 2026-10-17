@@ -22,6 +22,8 @@ my-universe-vault/
 │       ├── tva_timeline.yml
 │       ├── blueprint_cad.yml
 │       └── outer_wilds_stars.yml
+├── sources/                 # 长期自由随写、会议纪要与 Agent 讨论落档（不污染 2D/3D 因果画布，作为案卷节点的证据来源）
+│   └── 2026-06-17-w-meeting.md
 ├── principles/
 │   └── core-principles.md   # 集中沉淀的经验原则 / 世界观设定集 / 架构规范（召回时自动关联）
 └── cases/
@@ -33,7 +35,7 @@ my-universe-vault/
 
 ## 2. 案卷级 Markdown 语法规范 (`cases/*.md`)
 
-用户无需手写任何标签——**全部由 Agent 在对话后通过 `keystone_upsert` / `keystone_invalidate` 自动归类直接写入**，但用户用任何编辑器打开都一目了然。
+用户无需手写任何标签——**全部由 Agent 在对话后通过 `keystone_upsert` / `keystone_invalidate` 自动归类直接写入（或从 `sources/*.md` 随写中一键提炼）**，但用户用任何编辑器打开都一目了然。
 
 ### 2.1 标准案卷示例 (`cases/2025-w-partnership.md`)
 
@@ -52,8 +54,10 @@ summary: "口头承诺阶段先行投入精力，对方关键节点失约后及�
 
 ## 2026-06 早期接洽与信号
 - [fact] #f-101 @2026-06-17 @W女士 对方口头承诺共同出资并约定线上关键节点
+  - @source: sources/2026-06-17-w-meeting.md#L6-L10 "6月17日晚间语音通话随记"
 - [idea] #n-301 @2026-06-20 @W女士 (folded, falsified @2026-06-26) 她平时沟通很热情，应该会按时推进
 - [fact] #f-102 @2026-06-26 @W女士 关键节点失约，且事后 9 天内零主动解释或补偿动作
+  - @source: sources/2026-06-17-w-meeting.md#L13-L16 "6月26日线上原型对齐复盘补记"
 - [note] #i-201 @2026-06-26 @W女士 合作优先级极低，属于典型的低成本社交承诺
   - <- causes: #f-101, #f-102
   - ! falsifies: #n-301
@@ -64,7 +68,7 @@ summary: "口头承诺阶段先行投入精力，对方关键节点失约后及�
   - -> links: #prin-001, #prin-002
 ```
 
-### 2.2 双时态、实体与正负极性边语法定义
+### 2.2 双时态、实体、来源溯源与正负极性边语法定义
 
 1. **节点声明行（Top-level Semantic List Item）**：
    ```text
@@ -80,8 +84,8 @@ summary: "口头承诺阶段先行投入精力，对方关键节点失约后及�
      - `falsified @YYYY-MM-DD`：**非破坏性证伪标记**，记录该假说/草稿在哪一天被新证据击碎（保留原节点不删除，供 3D 认知时间回溯使用）。
      - `stale`：标识该节点的上游依据已被证伪，当前节点处于“待复核”状态。
 
-2. **内联强极性有向边声明（Indented Sub-list Item，2 空格缩进）**：
-   彻底摒弃无意义的 `[[双链]]`，强制区分 **正向极性（Positive Polarity）** 与 **反向极性（Negative Polarity）**：
+2. **内联强极性有向边与来源溯源声明（Indented Sub-list Item，2 空格缩进）**：
+   彻底摒弃无意义的 `[[双链]]`，强制区分 **正向极性（Positive Polarity）**、**反向极性（Negative Polarity）** 与 **原始来源溯源（`@source` Provenance）**：
    - **🟢 正向构建边（Positive Edges）**：
      - `- <- causes: #src1, #src2` $\implies$ `src1 --[CAUSES (+)]-> current_id`（`src` 是原因，当前节点是结果）。
      - `- <- supports: #src1` $\implies$ `src1 --[SUPPORTS (+)]-> current_id`（`src` 为当前判断提供正向证据支撑）。
@@ -90,6 +94,8 @@ summary: "口头承诺阶段先行投入精力，对方关键节点失约后及�
    - **🔴 反向击碎边（Negative Edges）**：
      - `- ! falsifies: #target1` $\implies$ `current_id --[FALSIFIES (-)]-> target1`（当前新证据直接证伪/击碎了旧节点 `target1`）。
      - `- ! supersedes: #old1` $\implies$ `current_id --[SUPERSEDES (-)]-> old1`（当前新决定取代了旧决定 `old1`）。
+   - **📎 原始随写与事实来源溯源（Optional `@source` Provenance Citations）**：
+     - `- @source: sources/<file>.md[#L<start>-L<end>] ["<label>"]`：指向 `sources/*.md` 长期自由随写层中的原始段落或 Agent 讨论落档（该层为 100% 自由 Markdown，不生成画布散碎孤岛，仅通过精炼节点挂载可选的证据溯源胶囊）。
 
 ---
 

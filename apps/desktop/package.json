@@ -6,7 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test ./src/workbench.test.ts",
-    "build": "esbuild ./src/browserEntry.ts --bundle --format=iife --target=es2022 --outfile=./dist/workbench-bundle.js",
+    "build": "esbuild ./src/browserEntry.ts --bundle --format=iife --target=es2022 --alias:@mariozechner/pi-ai=./src/piAiBrowserShim.ts --outfile=./dist/workbench-bundle.js",
     "dev": "pnpm run build && cargo run --manifest-path ./src-tauri/Cargo.toml -- --vault ../../demo-vault --port 1420",
     "tauri": "pnpm run build && cargo run --manifest-path ./src-tauri/Cargo.toml -- --vault ../../demo-vault --port 1420"
   },
@@ -15,7 +15,10 @@
     "@codemirror/lang-markdown": "^6.5.0",
     "@codemirror/language": "^6.12.2",
     "@codemirror/state": "^6.6.0",
-    "@codemirror/view": "^6.41.0"
+    "@codemirror/view": "^6.41.0",
+    "@mariozechner/pi-agent-core": "^0.73.1",
+    "@mariozechner/pi-ai": "^0.73.1",
+    "typebox": "^1.4.0"
   },
   "devDependencies": {
     "esbuild": "^0.28.2",

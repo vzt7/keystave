@@ -5,7 +5,8 @@ use std::time::Instant;
 
 use anyhow::{bail, Result};
 use keystone_core::{
-    OverviewResponse, SceneLayout, UndoResponse, UpsertCaseResponse, Vault, ViewportDimension,
+    BranchWhatIfRequest, InvalidateRequest, OverviewResponse, SceneLayout, UndoResponse,
+    UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
 };
 use serde::{Deserialize, Serialize};
 
@@ -325,6 +326,16 @@ impl WorkbenchController {
             .map(|f| f.rel_path.clone())
             .unwrap_or_else(|| "cases/initial-case.md".to_string());
 
+        let proj_summary = read_project_summary(&target_root, &clean_id, &clean_id);
+        let matched_theme_id = match proj_summary.mode.as_str() {
+            "narrative_engine" => "outer_wilds_stars",
+            "adr_architect" => "blueprint_cad",
+            _ => "tva_timeline",
+        };
+        if let Ok(theme) = VisualTheme::load_from_vault(next_vault.root(), matched_theme_id) {
+            self.renderer.apply_theme(theme);
+        }
+
         self.active_project_id = clean_id;
         self.vault = next_vault;
         self.current_scene = next_scene;
@@ -373,6 +384,281 @@ impl WorkbenchController {
         }
 
         self.switch_project(&slug)
+    }
+
+    /// IPC 13: Distills a reusable Principle entry (`[principle] #prin-xxx`) into `principles/core-principles.md`,
+    /// records a reversible mutation log snapshot, syncs SQLite, and refreshes the 2D/3D scene.
+    pub fn distill_principle(
+        &mut self,
+        principle_id: Option<String>,
+        title: &str,
+        content: &str,
+        tags: Vec<String>,
+        derived_from: Vec<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let rel_path = "principles/core-principles.md";
+        let abs_path = self.vault.root().join(rel_path);
+        let previous_md = fs::read_to_string(&abs_path).unwrap_or_else(|_| {
+            "---\nprinciples_set: \"core-principles\"\nmode: \"decision_os\"\n---\n\n# 核心经验与决策原则库\n".to_string()
+        });
+
+        let existing_prin_count = self
+            .current_scene
+            .nodes
+            .iter()
+            .filter(|n| n.node_type == "principle" || n.layer >= 5)
+            .count();
+        let raw_id = principle_id
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| format!("prin-{:03}", existing_prin_count + 1));
+        let clean_id = raw_id.trim_start_matches('#').to_string();
+
+        let tags_list = if tags.is_empty() {
+            vec!["distilled".to_string(), "governance".to_string()]
+        } else {
+            tags
+        };
+        let derived_list = if derived_from.is_empty() {
+            self.vault
+                .overview()
+                .ok()
+                .and_then(|ov| ov.cases.first().map(|c| vec![c.case_id.clone()]))
+                .unwrap_or_else(|| vec!["2025-w-partnership".to_string()])
+        } else {
+            derived_from
+        };
+
+        let tags_formatted = tags_list
+            .iter()
+            .map(|t| format!("\"{t}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let derived_formatted = derived_list
+            .iter()
+            .map(|d| format!("\"{d}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        let appended_block = format!(
+            "\n## [principle] #{clean_id} {title}\n- tags: [{tags_formatted}]\n- derived_from: [{derived_formatted}]\n- content: {content}\n"
+        );
+        let updated_md = format!("{}{}", previous_md.trim_end(), appended_block);
+
+        if let Some(parent) = abs_path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(&abs_path, updated_md.as_bytes())?;
+
+        let after_hash = format!("prin-distill-{clean_id}");
+        let mutation_id = format!("mut-prin-{clean_id}");
+        let summary = format!("Distilled principle #{clean_id} ({title})");
+        let _ = self.vault.db().record_mutation(
+            &mutation_id,
+            "principles",
+            rel_path,
+            "agent-assistant",
+            &summary,
+            &previous_md,
+            &after_hash,
+        );
+
+        let _ = self.vault.sync_file(&abs_path);
+        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.snapshot_state()
+    }
+
+    /// IPC 14: Creates a counterfactual `what-if/<slug>` branch from the Agent Assistant and activates it on the canvas.
+    pub fn create_what_if_branch(
+        &mut self,
+        branch_slug: &str,
+        case_id: Option<String>,
+        pivot_node_id: Option<String>,
+        title: &str,
+        hypothesis: &str,
+        decision_content: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let slug = sanitize_slug(branch_slug, "agent-counterfactual");
+        let branch_id = if slug.starts_with("what-if/") {
+            slug
+        } else {
+            format!("what-if/{slug}")
+        };
+
+        let target_case = case_id.unwrap_or_else(|| {
+            if self.active_file_path.starts_with("cases/") {
+                Path::new(&self.active_file_path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("2025-w-partnership")
+                    .to_string()
+            } else {
+                self.vault
+                    .overview()
+                    .ok()
+                    .and_then(|ov| ov.cases.first().map(|c| c.case_id.clone()))
+                    .unwrap_or_else(|| "2025-w-partnership".to_string())
+            }
+        });
+
+        let pivot = pivot_node_id.unwrap_or_else(|| {
+            self.current_scene
+                .nodes
+                .iter()
+                .find(|n| n.case_id == target_case && n.branch_id == "main")
+                .map(|n| format!("#{}", n.node_id.trim_start_matches('#')))
+                .unwrap_or_else(|| "#f-101".to_string())
+        });
+        let pivot_formatted = if pivot.starts_with('#') {
+            pivot
+        } else {
+            format!("#{pivot}")
+        };
+
+        let suffix = self
+            .current_scene
+            .nodes
+            .iter()
+            .filter(|n| n.branch_id == branch_id)
+            .count()
+            + 1;
+        let note_id = format!("w-hyp-{:02}", suffix);
+        let dec_id = format!("w-dec-{:02}", suffix);
+
+        let _ = self.vault.branch_what_if(&BranchWhatIfRequest {
+            branch_id: branch_id.clone(),
+            parent_branch_id: "main".to_string(),
+            pivot_node_id: pivot_formatted.clone(),
+            case_id: target_case,
+            title: title.to_string(),
+            hypothesis: hypothesis.to_string(),
+            nodes: vec![
+                UpsertNodeInput {
+                    id: note_id.clone(),
+                    node_type: "note".to_string(),
+                    event_time: Some("2026-06-20".to_string()),
+                    entities: vec![],
+                    is_folded: Some(false),
+                    recorded_at: Some("2026-06-20".to_string()),
+                    invalidated_at: None,
+                    content: hypothesis.to_string(),
+                    causes: vec![pivot_formatted],
+                    supports: vec![],
+                    depends_on: vec![],
+                    links: vec!["#prin-001".to_string()],
+                    falsifies: vec![],
+                    supersedes: vec![],
+                },
+                UpsertNodeInput {
+                    id: dec_id,
+                    node_type: "decision".to_string(),
+                    event_time: Some("2026-06-25".to_string()),
+                    entities: vec![],
+                    is_folded: Some(false),
+                    recorded_at: Some("2026-06-25".to_string()),
+                    invalidated_at: None,
+                    content: decision_content.to_string(),
+                    causes: vec![format!("#{note_id}")],
+                    supports: vec![],
+                    depends_on: vec![],
+                    links: vec![],
+                    falsifies: vec![],
+                    supersedes: vec![],
+                },
+            ],
+        })?;
+
+        self.active_branch_id = branch_id;
+        self.show_what_if_overlay = true;
+        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.snapshot_state()
+    }
+
+    /// IPC 15: Simulates or handles an inbound External Agent (`mcp:claude-code` / `mcp:cursor` / `mcp:codex-cli`)
+    /// tool call that mutates the Vault and triggers real-time Workbench focus & discussion sync.
+    pub fn simulate_external_agent_trigger(
+        &mut self,
+        agent_source: &str,
+        trigger_kind: &str,
+        case_id: Option<String>,
+        payload_text: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let target_case = case_id.unwrap_or_else(|| {
+            if self.active_file_path.starts_with("cases/") {
+                Path::new(&self.active_file_path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("2025-w-partnership")
+                    .to_string()
+            } else {
+                self.vault
+                    .overview()
+                    .ok()
+                    .and_then(|ov| ov.cases.first().map(|c| c.case_id.clone()))
+                    .unwrap_or_else(|| "2025-w-partnership".to_string())
+            }
+        });
+
+        match trigger_kind {
+            "invalidate" => {
+                let candidate = self
+                    .current_scene
+                    .nodes
+                    .iter()
+                    .find(|n| {
+                        n.case_id == target_case
+                            && n.branch_id == "main"
+                            && n.status == "active"
+                            && (n.node_type == "note" || n.node_type == "idea")
+                    })
+                    .or_else(|| {
+                        self.current_scene.nodes.iter().find(|n| {
+                            n.case_id == target_case
+                                && n.branch_id == "main"
+                                && n.status == "active"
+                        })
+                    })
+                    .map(|n| format!("#{}", n.node_id.trim_start_matches('#')));
+
+                if let Some(target_node_id) = candidate {
+                    let _ = self.vault.invalidate(
+                        &InvalidateRequest {
+                            case_id: target_case.clone(),
+                            branch_id: "main".to_string(),
+                            target_node_id,
+                            falsified_by_node_id: None,
+                            invalidated_at: Some("2026-06-30".to_string()),
+                        },
+                        agent_source,
+                    );
+                }
+            }
+            "what_if" => {
+                return self.create_what_if_branch(
+                    "ext-agent-plan",
+                    Some(target_case),
+                    None,
+                    "外部 Agent 反事实推演分支：分阶段对赌与里程碑验收",
+                    "外部 Agent (MCP) 推演假说：将一次性投入拆分为 2 周技术验证对赌条款",
+                    "外部 Agent 推演结论：即使合作方违约，最大风险敞口控制在 8% 以内",
+                );
+            }
+            _ => {
+                let dump_text = payload_text.unwrap_or_else(|| {
+                    "2026-06-30 外部 Agent 归档：@老张 完成跨案卷风控审计，决定将第三方共管条款纳入标准立项模板".to_string()
+                });
+                let upsert = self.vault.submit_natural_language_dump(
+                    &target_case,
+                    Some("External Agent MCP Stream".to_string()),
+                    &dump_text,
+                    "2026-06-30",
+                    agent_source,
+                )?;
+                self.active_file_path = upsert.file_path;
+            }
+        }
+
+        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.snapshot_state()
     }
 
     /// Dual-End Live Growth Linkage (`<100ms`):

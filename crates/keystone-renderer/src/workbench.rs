@@ -553,6 +553,7 @@ impl WorkbenchController {
                     links: vec!["#prin-001".to_string()],
                     falsifies: vec![],
                     supersedes: vec![],
+                    sources: vec![],
                 },
                 UpsertNodeInput {
                     id: dec_id,
@@ -569,6 +570,7 @@ impl WorkbenchController {
                     links: vec![],
                     falsifies: vec![],
                     supersedes: vec![],
+                    sources: vec![],
                 },
             ],
         })?;
@@ -576,6 +578,175 @@ impl WorkbenchController {
         self.active_branch_id = branch_id;
         self.show_what_if_overlay = true;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.snapshot_state()
+    }
+
+    /// IPC 16: Creates or updates a free-form Source / Raw Notes manuscript (`sources/<slug>.md`)
+    /// for long-term user free-writing or Agent discussion archiving.
+    pub fn create_source_file(
+        &mut self,
+        source_id: &str,
+        title: &str,
+        content: Option<String>,
+        linked_case_id: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let slug = sanitize_slug(source_id, "source-note");
+        let rel_path = format!("sources/{slug}.md");
+        let target_case = linked_case_id.unwrap_or_else(|| {
+            if self.active_file_path.starts_with("cases/") {
+                Path::new(&self.active_file_path)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("2025-w-partnership")
+                    .to_string()
+            } else {
+                self.vault
+                    .overview()
+                    .ok()
+                    .and_then(|ov| ov.cases.first().map(|c| c.case_id.clone()))
+                    .unwrap_or_else(|| "2025-w-partnership".to_string())
+            }
+        });
+
+        let body = content.filter(|c| !c.trim().is_empty()).unwrap_or_else(|| {
+            format!(
+                "# {title}\n\n> 类型：自由随写 / 原始事实来源（未提炼手稿）\n> 关联卷宗：`cases/{target_case}.md`\n\n## 原始记录与随笔\n- 2026-06-28 在此自由记录会议原话、调研摘录、脑暴草稿或 Agent 讨论纪要。\n- 核心事实与结论可通过右上角「✦ 提炼入卷」一键萃取为结构化卷宗节点并自动挂载 `@source` 溯源锚点。\n"
+            )
+        });
+
+        self.save_markdown_file(&rel_path, &body)
+    }
+
+    /// IPC 17: Distills raw prose or excerpts from a `sources/*.md` manuscript into structured
+    /// `[fact]` / `[note]` / `[decision]` nodes in `cases/<case_id>.md` with an automatic `- @source:` link.
+    pub fn extract_from_source_to_case(
+        &mut self,
+        source_path: Option<String>,
+        case_id: Option<String>,
+        raw_excerpt: Option<String>,
+        line_range: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let resolved_source_path =
+            source_path
+                .filter(|s| !s.trim().is_empty())
+                .unwrap_or_else(|| {
+                    if self.active_file_path.starts_with("sources/") {
+                        self.active_file_path.clone()
+                    } else {
+                        list_markdown_files_in_vault(&self.vault)
+                            .into_iter()
+                            .find(|f| f.kind == "source")
+                            .map(|f| f.rel_path)
+                            .unwrap_or_else(|| "sources/2026-06-17-w-meeting.md".to_string())
+                    }
+                });
+
+        let clean_source_path = if resolved_source_path.starts_with("sources/") {
+            resolved_source_path
+        } else {
+            format!(
+                "sources/{}.md",
+                resolved_source_path
+                    .trim_start_matches("sources/")
+                    .trim_end_matches(".md")
+            )
+        };
+
+        let abs_source = self.vault.root().join(&clean_source_path);
+        let source_raw = fs::read_to_string(&abs_source).unwrap_or_default();
+        let source_title =
+            extract_title_from_md(&source_raw).unwrap_or_else(|| clean_source_path.clone());
+
+        let inferred_case_from_source = source_raw.lines().find_map(|line| {
+            let pos = line.find("cases/")?;
+            let after = &line[pos + 6..];
+            let end = after.find(".md")?;
+            let cid = after[..end].trim();
+            if cid.is_empty() {
+                None
+            } else {
+                Some(cid.to_string())
+            }
+        });
+
+        let target_case = case_id
+            .filter(|s| !s.trim().is_empty())
+            .or(inferred_case_from_source)
+            .unwrap_or_else(|| {
+                if self.active_file_path.starts_with("cases/") {
+                    Path::new(&self.active_file_path)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("2025-w-partnership")
+                        .to_string()
+                } else {
+                    self.vault
+                        .overview()
+                        .ok()
+                        .and_then(|ov| ov.cases.first().map(|c| c.case_id.clone()))
+                        .unwrap_or_else(|| "2025-w-partnership".to_string())
+                }
+            });
+
+        let excerpt_text = raw_excerpt
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| {
+                let mut bullets: Vec<String> = source_raw
+                    .lines()
+                    .map(|l| l.trim())
+                    .filter(|l| {
+                        !l.is_empty()
+                            && !l.starts_with('#')
+                            && !l.starts_with('>')
+                            && !l.starts_with("---")
+                    })
+                    .map(|l| {
+                        l.trim_start_matches("- ")
+                            .trim_start_matches("* ")
+                            .to_string()
+                    })
+                    .take(2)
+                    .collect();
+                if bullets.is_empty() {
+                    bullets.push(format!(
+                        "从来源手稿《{source_title}》提炼的核心事实与决策结论"
+                    ));
+                }
+                bullets.join("；")
+            });
+
+        let range_suffix = line_range
+            .filter(|r| !r.trim().is_empty())
+            .map(|r| {
+                let clean = r.trim().trim_start_matches('#');
+                format!("#{clean}")
+            })
+            .unwrap_or_else(|| "#L1-L15".to_string());
+
+        let citation = format!("{clean_source_path}{range_suffix} \"{source_title}\"");
+
+        let upsert = self.vault.extract_source_into_case(
+            &target_case,
+            Some("从来源手稿提炼 (Distilled from Sources)".to_string()),
+            &excerpt_text,
+            &citation,
+            "2026-06-28",
+            "source-distiller",
+        )?;
+
+        self.active_file_path = upsert.file_path;
+        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        if let Some(last_id) = upsert.upserted_node_ids.last() {
+            if let Some(node) = self
+                .current_scene
+                .nodes
+                .iter()
+                .find(|n| &n.node_id == last_id)
+            {
+                let pos = self.renderer.camera.interpolate_node(node);
+                self.renderer.camera.fly_to_position(pos);
+            }
+        }
         self.snapshot_state()
     }
 
@@ -891,7 +1062,9 @@ fn list_projects_in_workspace(
 
 fn validate_safe_rel_path(rel_path: &str) -> Result<()> {
     if rel_path.contains("..")
-        || (!rel_path.starts_with("cases/") && !rel_path.starts_with("principles/"))
+        || (!rel_path.starts_with("cases/")
+            && !rel_path.starts_with("principles/")
+            && !rel_path.starts_with("sources/"))
         || !rel_path.ends_with(".md")
     {
         bail!("Invalid vault markdown path: {rel_path}");
@@ -903,7 +1076,11 @@ fn list_markdown_files_in_vault(vault: &Vault) -> Vec<VaultFileEntry> {
     let mut entries = Vec::new();
     let root = vault.root();
 
-    for (folder, kind) in [("cases", "case"), ("principles", "principle")] {
+    for (folder, kind) in [
+        ("cases", "case"),
+        ("sources", "source"),
+        ("principles", "principle"),
+    ] {
         let dir = root.join(folder);
         if let Ok(read_dir) = fs::read_dir(&dir) {
             let mut paths: Vec<_> = read_dir

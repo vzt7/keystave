@@ -17,6 +17,9 @@
 # Node / pnpm
 node_modules/
 
+# Frontend bundle artifacts (built by `pnpm --filter @keystone/desktop run build`)
+apps/desktop/dist/
+
 # Local debug vaults
 /demo-vault/
 /my-vault/

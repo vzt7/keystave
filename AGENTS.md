@@ -46,6 +46,8 @@ keystone/
    - No CSS gradients (`linear-gradient` / `radial-gradient`) in `#aeon-scrubber-dock`.
    - Left sidebar uses `#obsidian-ribbon` to switch 3 separate full-height panels (`docs`, `entities`, `mutations`); never merge them into one list.
    - Right drawer (`#obsidian-editor-pane`) width is stored in `--drawer-w` (`560px` default, `300px–920px` drag range). Rail state changes use `translateX(...)` only; never add `width` to CSS `transition`.
+   - Floating drawer dismissal: `Esc`, a canvas *background* click (canvas mode only), and `Cmd+K` / `⌘J` toggles must all collapse it back to `peek` — no open-only panel. Node/territory clicks keep it open on purpose.
+   - Sticky overlays must stay opaque: the CodeMirror gutter (`.cm-gutters`, `position: sticky; z-index: 200`) paints `var(--bg-drawer)`, the single surface token shared with `#obsidian-editor-pane`, so horizontally scrolled lines can never bleed through the line numbers.
    - Never hardcode API keys; store only environment variable names (`api_key_env`) in `config.toml`.
 
 ---

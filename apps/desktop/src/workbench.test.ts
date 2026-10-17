@@ -214,6 +214,7 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('data-drawer-resizable="300-920"'));
   assert.ok(html.includes('data-drawer-resize-snap="expand@360,collapse@300,tuck@48"'));
   assert.ok(html.includes('data-drawer-grip="faded-expanded-hover-reveal"'));
+  assert.ok(html.includes('data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle"'));
 
   // 2. Zero-gradient Chronograph timeline transport controls
   assert.ok(html.includes("kinetic-timeline-dock"));

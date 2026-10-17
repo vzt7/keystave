@@ -54,6 +54,7 @@ fn m3_exit_gate_1_120fps_rigid_sync_300_nodes_500_edges() {
             links: vec![],
             falsifies: vec![],
             supersedes: vec![],
+            sources: vec![],
         });
     }
 
@@ -176,6 +177,7 @@ fn m3_exit_gate_2_dual_end_live_growth_under_100ms() {
                     links: vec![],
                     falsifies: vec![],
                     supersedes: vec![],
+                    sources: vec![],
                 }],
             },
             "mcp-cc",

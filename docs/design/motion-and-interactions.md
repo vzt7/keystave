@@ -1,23 +1,23 @@
-# UI Motion & Styling Supplement
+# Motion & Interaction Supplement
 
-> **Authority**: Visual tokens (colors, typography, spacing, border radius, base components) are defined in [`DESIGN.md`](../DESIGN.md). This file specifies interaction transitions, portal patterns, spring physics, and styling constraints.
+> **Authority**: Static visual tokens (colors, typography, spacing, border radius, base components) are defined in [`DESIGN.md`](../../DESIGN.md). This document defines dynamic transitions, portal patterns, spring physics, and styling constraints.
 
 ---
 
-## 1. Easing & Transition Rules
+## 1. Easing & Transition Tokens
 
-- **GPU-only transitions**: Animate `transform` (`translate3d`, `scale`, `rotate`) and `opacity`. Use `grid-template-rows: 0fr -> 1fr` for height collapse. Never animate `width` on containers holding wrapping text.
+- **GPU-only rule**: Animate `transform` (`translate3d`, `scale`, `rotate`) and `opacity`. Use `grid-template-rows: 0fr -> 1fr` for height collapse. Never animate `width` on containers holding wrapping text.
 - **Standard curves**:
   - Spatial slide / popover: `cubic-bezier(0.22, 1, 0.36, 1)` (`180ms–260ms`)
   - Color / border / chevron fade: `ease` or `cubic-bezier(0.4, 0, 0.2, 1)` (`140ms–160ms`)
   - Drawer rail slide (`#obsidian-editor-pane`): `transform 240ms cubic-bezier(0.22, 1, 0.36, 1)`
-  - Camera log-zoom spring: Critically damped 2nd-order ODE ($\zeta = 1.0, \omega_0 = 26\text{ rad/s}$) in [`apps/desktop/src/cameraRig3d.ts`](../apps/desktop/src/cameraRig3d.ts)
+  - Camera log-zoom spring: Critically damped 2nd-order ODE ($\zeta = 1.0, \omega_0 = 26\text{ rad/s}$) in [`apps/desktop/src/cameraRig3d.ts`](../../apps/desktop/src/cameraRig3d.ts)
 
 ---
 
-## 2. Component Motion Patterns
+## 2. Interaction Recipes
 
-### 2.1 Modal Segmented Tab Slider & Field Collapse (`#create-doc-modal`)
+### 2.1 Segmented Tab Slider & Field Collapse (`#create-doc-modal`)
 - **Tab slider (`.ks-doc-kind-slider`)**:
   - Positioned inside `.ks-doc-kind-switch` (`width: calc(50% - 3px)`).
   - Toggling `[data-active-kind="source"]` on `.ks-doc-kind-switch` translates `.ks-doc-kind-slider` via `transform: translate3d(100%, 0, 0)` (`0.26s cubic-bezier(0.22, 1, 0.36, 1)`).

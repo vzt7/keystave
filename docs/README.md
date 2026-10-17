@@ -1,15 +1,21 @@
 # `docs/` Subsystem Index
 
-Global rules and task routing live in [`AGENTS.md`](../AGENTS.md). Visual design tokens live in [`DESIGN.md`](../DESIGN.md).
+Global rules and task routing live in [`AGENTS.md`](../AGENTS.md). Static visual design tokens live in [`DESIGN.md`](../DESIGN.md).
 
-## Files
+## Four Universal Subsystems
 
-| File | Scope |
-| :--- | :--- |
-| [`blueprint.md`](blueprint.md) | System architecture, 3-tier funnel (`sources` -> `cases` -> `principles`), crate/package boundaries |
-| [`storage-and-ast.md`](storage-and-ast.md) | Multi-project Vault layout, Markdown AST syntax, SQLite DDL (8 tables), `<5ms` sync & undo |
-| [`mcp-and-context.md`](mcp-and-context.md) | 5 MCP tools JSON schemas, bi-temporal `as_of_time` query, recursive CTE `stale` cascade |
-| [`mode-schemas.md`](mode-schemas.md) | 5-layer Property DAG mapping and built-in mode YAML schemas (`decision_os`, `narrative_engine`, `adr_architect`) |
-| [`gui-workbench.md`](gui-workbench.md) | Desktop layout, 3-tab sidebar, 2D/2.5D/3D canvas rules, right drawer & agent panel, Tauri IPC table |
-| [`ui-motion-and-styling.md`](ui-motion-and-styling.md) | Supplement to `DESIGN.md`: easing curves, tab sliders, `0fr->1fr` collapse, custom select portal, hover pills, log-zoom spring |
-| [`pitfalls-and-lessons.md`](pitfalls-and-lessons.md) | Permanent regression test gates + 10 recurring engineering pitfalls and standard fixes |
+```text
+docs/
+├── architecture/                     # Universal Subsystem 1: Architecture, Storage & Protocols
+│   ├── overview.md                   #   Module topology, dependency walls, core data flow
+│   ├── storage-and-schema.md         #   Disk layout, data/AST grammar, SQLite DDL, sync & undo
+│   └── protocols-and-ipc.md          #   External MCP schemas, internal Tauri IPC, SQL query algorithms
+├── design/                           # Universal Subsystem 2: Motion & Styling Supplement (extends DESIGN.md)
+│   └── motion-and-interactions.md    #   Easing tokens, tab sliders, 0fr->1fr collapse, portals, hover pills, springs
+├── modules/                          # Universal Subsystem 3: Project-Specific Feature Modules (parallel extension slot)
+│   ├── spatial-workbench.md          #   Desktop 5-domain layout, 2D/2.5D/3D canvas, right drawer & agent panel
+│   └── domain-modes.md               #   5-layer DAG mapping & .keystone/modes/*.yml schemas
+└── engineering/                      # Universal Subsystem 4: Quality Gates & Troubleshooting Playbook
+    ├── verification-gates.md         #   Pre-commit commands, test suites, performance budgets
+    └── pitfalls-playbook.md          #   Recurring engineering pitfalls (`[PIT-XX] Cause -> Fix`)
+```

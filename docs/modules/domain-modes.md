@@ -1,4 +1,4 @@
-# Domain Mode Schemas (`.keystone/modes/*.yml`)
+# Module: Domain Mode Schemas (`.keystone/modes/*.yml`)
 
 ## 1. Layer 1–5 Mapping Across Built-in Modes
 
@@ -12,7 +12,7 @@
 
 ---
 
-## 2. Mode YAML Structure
+## 2. Mode YAML Schema
 
 Each `.keystone/modes/<mode_id>.yml` file specifies:
 - `id`, `name`, `description`

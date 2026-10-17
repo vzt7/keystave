@@ -19,22 +19,21 @@ Keystone 桌面工作台（`apps/desktop` + `crates/keystone-renderer`）遵循 
 ## 2. 界面拓扑与五大交互域
 
 ```text
-┌─────────────────────────────────────────────────────────────────────────────────────────┐
-│ [项目切换 ▾] [+新项目] │ [空间画布 | 文档预览 (⌘\)]               [⌘K AI 织入] [↺ 撤销] │
-├────────────────────┬───────────────────────────────────────────────────┬────────────────┤
-│ 📁 项目文档 (主区) │ [全部文档|当前文档] [概览] │ [2.5D 沙盘 ▾] [DAG ▾]│ 📖 纯文档抽屉  │
-│ • 2025-w-partner.. │ ───────────────────────────────────────────────── │ (固定560px内核)│
-│ • 2026-q3-arch..   │                                                   │                │
-│ (Hover 显示完整名) │     🌌 2D 流程图 / 2.5D 低多边形拟物沙盘画布      │ # 案卷标题     │
-│ ────────────────── │                                                   │ [属性网格]     │
-│ 👤 实体脉络 (主区) │   ┌─ [底层倾斜文档范围层: 2025 W 合伙复盘] ────┐  │                │
-│ • @W女士  • @老张  │   │  [Fact 勘探雷达塔] ──► [Decision 指挥要塞] │  │ CodeMirror 6   │
-│ ────────────────── │   │  (支持自由拖拽节点并自动持久化位置)        │  │ 实时双向编辑   │
-│ ▸ 变更历史 (3) [折]│   └────────────────────────────────────────────┘  │                │
-│ [⚙ 工作台设置    ] │                                                   │ (92/280/560px) │
-├────────────────────┴───────────────────────────────────────────────────┴────────────────┤
-│ ⏪ 双时态时间轴 (零渐变 Chronograph) [|<] [▶ 播放] [>|] [1.0×] ──●──●──◉── LIVE · HEAD │
-└─────────────────────────────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────────────────────────┐
+│ [项目切换 ▾] [+新项目] │ [空间画布 | 文档预览 (⌘\)]                   [⌘K AI 织入] [↺ 撤销] │
+├────┬───────────────────┬───────────────────────────────────────────────────┬────────────────┤
+│ 🗂 │ 📁 项目文档       │ [全部文档|当前文档] [概览] │ [2.5D 沙盘 ▾] [DAG ▾]│ 📖文档 | ✦助理 │
+│ ── │ [+ 随写] [+ 卷宗] │ ───────────────────────────────────────────────── │ (可拖拽宽度)   │
+│ 👤 │ ▸ 结构化卷宗 (2)  │                                                   │                │
+│ ── │ ▸ 随写与来源 (1)  │     🌌 2D 流程图 / 2.5D 低多边形拟物沙盘画布      │ # 案卷/随写标题│
+│ 🕘 │ ▸ 原则与规范 (1)  │   ┌─ [底层倾斜文档范围层: 2025 W 合伙复盘] ────┐  │ [属性/来源溯源]│
+│    │ (显示 <proj>/路径)│   │  [Fact 勘探雷达塔] ──► [Decision 指挥要塞] │  │                │
+│ ── │                   │   │  (支持自由拖拽节点并自动持久化位置)        │  │ CodeMirror 6   │
+│ ⚙  │ (点击左侧图标栏切换│   └────────────────────────────────────────────┘  │ 实时双向编辑   │
+│    │  实体脉络/变更历史)│                                                   │ (76/280/拖拽px)│
+├────┴───────────────────┴───────────────────────────────────────────────────┴────────────────┤
+│ ⏪ 双时态时间轴 (零渐变 Chronograph) [|<] [▶ 播放] [>|] [1.0×] ──●──●──◉── LIVE · HEAD     │
+└─────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -54,10 +53,26 @@ Keystone 桌面工作台（`apps/desktop` + `crates/keystone-renderer`）遵循 
 ### 3.2 舞台切换（Stage Toggle）与右侧纯文档容器抽屉
 - **空间画布 ⇄ 文档预览一键切换（`#stage-toggle-canvas` / `#stage-toggle-preview` 或 `⌘\`）**：
   - **文档预览模式（`preview`）**：文档区域 `100%` 铺满主舞台（Full-Bleed），`.obsidian-properties-panel` 与 `.cm-content` 宽度完全自适应撑满容器，零多余留白。
-  - **空间画布模式（`canvas`）**：右侧文档面板化身为三态抽屉（`closed: 0px`、`peek: 92px`、Hover 半展开 `280px`、点击完全展开 `expanded: 560px`）。
+  - **空间画布模式（`canvas`）**：右侧文档面板化身为三态抽屉（`closed: 18px`、`peek: 76px`、Hover 半展开 `280px`、`expanded` 展示用户拖拽宽度，默认 `560px`）。
 - **纯文档容器铁律（禁止宽度重排抖动）**：
-  - 抽屉在未展开（`92px`）或 Hover 半展开（`280px`）时，**不添加任何额外胶囊或自定义预览 DOM**，直接展示原生的文档容器本身；
-  - 内部 `.editor-pane-inner-fixed` 保持恒定 `560px` 宽度并配合 `overflow: hidden` 视口裁剪，使抽屉在 `92px -> 280px -> 560px` 动效伸缩过程中，内部 Markdown 标题、属性表格与 CodeMirror 代码行**零折行、零排版抖动**。
+  - 抽屉在未展开（`76px`）或 Hover 半展开（`280px`）时，**不添加任何额外胶囊或自定义预览 DOM**，直接展示原生的文档容器本身；
+  - 抽屉宽度统一收敛到 `--drawer-w`（写在 `#unified-main-stage` 上，默认 `560px`），把手条伸缩一律走 `translateX(calc(100% - Npx))`，因此 rail 动画期间容器宽度恒定，内部 Markdown 标题、属性表格与 CodeMirror 代码行**零折行、零排版抖动**；
+  - `width` **绝不参与 CSS `transition`**：只有用户主动拖拽宽度时，文档才会随指针实时重新折行。
+- **宽度拖拽与状态吸附（Drag-Resize & Live Snap）**：
+  - 抓取左缘 `8px` 手柄（`.drawer-edge-grip`，`cursor: col-resize`）拖拽展开态宽度，区间 `300px–920px` 且不超过舞台 `72%`；`closed` / `peek` 把手条整条都是拖拽命中区，可直接拉出；
+  - 拖拽过程中阈值**实时换态**（无需松手确认）：从把手条拉出超过 `360px` 立即展开、展开态收窄到 `300px` 以下立即回落到 `76px` 把手条、低于 `48px` 进一步收进 `18px`；`300px–360px` 为滞回死区，避免边界反复抖动；
+  - 单击把手条仍保持原有展开语义：位移超过 `3px` 才判定为改宽，且改宽结束后吞掉尾随的 `click`，避免「刚收窄就被重新展开」；双击手柄复位到 `560px`（与左侧边栏手柄一致）；
+  - 宽度与状态一起持久化在 `keystone_right_drawer_state_v1`；窗口变窄时按舞台 `72%` 上限重新夹取。
+- **左缘手柄可见性（Expanded-Only Faded Grip）**：
+  - `.drawer-edge-grip` 的 `2px` 竖条**仅在 `expanded`（点击展开）状态淡显**（`opacity: 0.28`），静置时几乎不可见；
+  - 直接 Hover 手柄（`8px` 命中区）或正在拖拽宽度（`[data-drawer-resizing="true"]`）时显化到 `opacity: 1`、背景 `0.42` 并加长到 `52px`；
+  - `closed` / `peek` 下竖条完全不可见，但保留 `col-resize` 命中区，保证把手条依然可被拉出。
+- **未展开态收紧 + 淡化（Rest Tuck & Ghost Fade）**：
+  - `closed` / `peek` 静置时仅露出 `18px` / `76px` 把手条，并整体 `opacity` 淡化（`0.42` / `0.6`），让抽屉把手融进画布而不是浮在画布之上；
+  - Hover（含 JS 置位的 `[data-drawer-hover="true"]`）或 `expanded` 时 `opacity` 平滑回升至 `1`，配合加宽的 Hover 半展开实现“静置退让、需要时浮现”。
+- **阴影按需浮现（Hover / Expanded-Gated Shadow）**：
+  - 静置态不投影：`box-shadow` 仍声明为与原设计**完全同构**的 4 段阴影列表（2 段外投影 + 2 段 `inset` 高光），仅把外投影颜色置为全透明；
+  - 仅 Hover（`closed` / `peek`）或 `expanded` 时插值为实体投影。切忌直接写 `box-shadow: none`——`none` 无法与含 `inset` 的混合阴影列表插值，过渡会瞬间跳变而非平滑浮现。
 
 ### 3.3 2D / 3D 文档范围层（Doc Territory）与 2.5D 地面层一体倾斜
 - **默认淡化、聚焦显化（Focus-Reactive Territory Opacity）**：
@@ -95,11 +110,17 @@ Keystone 桌面工作台（`apps/desktop` + `crates/keystone-renderer`）遵循 
   - 2D 与 3D 边均采用张力自适应的软连接三次贝塞尔曲线（3D 模式下贴地光轨 + 悬浮拱形能量桥双层绘制）；
   - 3D 边与脉冲粒子跟随镜头移动能量（`cameraMotionEnergy`）与聚焦状态动态显化/淡化：静止且未选中节点时，非主干边与粒子自动降低透明度与密度以消除视觉疲劳；平移、缩放、旋转视角或选中节点时平滑显化。
 
-### 3.7 左侧导航栏与底部零渐变计时器时间轴（Zero-Gradient Chronograph）
-- **左侧导航栏视觉重心**：
-  - 突出展示 **项目案卷（Project Docs）** 与 **实体脉络（Entity Threads）**，鼠标移入任何列表项立即在右侧弹出完整标题 Tooltip（`#ks-sidebar-tooltip`）；
-  - **变更历史（Mutation Log）** 压缩为底部单行可折叠抽屉（默认收起），点击展开后可查看最近写入并一键撤销；
-  - 最底部提供 **工作台设置按钮（`#sidebar-settings-btn`）**，点击唤起设置弹窗（集中管理界面语言、布局算法、沙盘世界主题、边与粒子防疲劳模式、3D 文档边界冗余）。
+### 3.7 左侧三独立 Tab 导航栏、统一新建弹窗与底部零渐变时间轴
+- **最左 Icon Ribbon（`#obsidian-ribbon`）与三独立全高面板（禁止混排列表）**：
+  - 左侧栏严格拆分为 3 个互斥的全高专属 Tab（由 `#obsidian-ribbon` 的 `[data-ribbon-tab="docs" | "entities" | "mutations"]` 切换，严禁将实体脉络与变更历史塞进同一个列表）：
+    1. **`项目文档`（`#sidebar-panel-docs`）**：按三层认知漏斗分组展示 **结构化卷宗 (`cases/*.md`)**、**随写与来源 (`sources/*.md`)** 与 **原则与规范 (`principles/*.md`)**，每个条目副标题显示带项目隔离前缀的落盘路径（`<active_project_id>/cases/<slug>.md`），鼠标移入在右侧弹出完整标题 Tooltip（`#ks-sidebar-tooltip`）。
+    2. **`实体脉络`（`#sidebar-panel-entities`）**：独立展示跨案卷 `@entity` 人物/组织/系统轨迹卡片及出现频次，点击即在 2D/3D 画布中点亮对应实体光轨。
+    3. **`变更历史`（`#sidebar-panel-mutations`）**：独立展示 `mutation_log` 写入流水卡片与顶部一键回退按钮（`#sidebar-undo-latest-btn`）。
+  - 最左 Ribbon 底部固定提供 **工作台设置按钮（`#ribbon-settings-btn`）**，唤起 `#ks-settings-modal` 弹窗。
+- **统一新建文档弹窗（`#create-doc-modal`）与三层认知漏斗联动**：
+  - 点击侧栏顶部的 **`+ 随写`（`#new-source-btn`）** 或 **`+ 卷宗`（`#new-case-btn`）** 均唤起同一个自定义模态框 `#create-doc-modal`（严禁调用系统原生 `window.prompt`），并自动预选中对应分段 Tab（`自由随写 Source` 或 `结构化卷宗 Case`）。
+  - 弹窗内含 `.ks-doc-kind-slider` 滑块过渡、`.ks-doc-source-collapse` 随写专属字段平滑折叠、以及内嵌项目隔离路径前缀（`<active_project_id>/cases/` 或 `<active_project_id>/sources/` + `.md`）的 `.ks-input-affix-wrap` 输入槽。
+  - 在右侧文档抽屉打开 `sources/*.md` 随写时，自动展示“随写阅读与一键提炼”工具条，支持将随写段落提炼为目标卷宗中的结构化因果节点并自动挂载 `- @source: sources/<file>.md#L<start>-L<end> "<quote>"` 溯源胶囊。
 - **底部双时态时间轴（禁止任何 CSS 渐变）**：
   - 严格禁止 `linear-gradient` / `radial-gradient`，采用权威瑞士计时器/工业时间尺风格：纯色暗底、`1px` 精密刻度线、纯色关键帧状态锚点（金色新增、天蓝分叉、绯红证伪）、悬浮游标预览与 `|<`、`▶ 播放`、`>|`、`1.0×/1.5×/2.0×` 播放控制。
 
@@ -107,14 +128,18 @@ Keystone 桌面工作台（`apps/desktop` + `crates/keystone-renderer`）遵循 
 
 ## 4. Tauri v2 核心 IPC 契约 (`src-tauri` <-> `src`)
 
+> **路径约定**：以下 IPC 参数中的 `rel_path` 均为相对于当前活动项目 Vault 根目录的路径（如 `cases/2025-w-partnership.md` 或 `sources/2026-06-17-w-meeting.md`）；而在前端 UI 展示给用户时统一拼接项目前缀 `${SNAP.active_project_id}/${rel_path}`。
+
 | Command 名称 | 参数 | 说明 |
 | :--- | :--- | :--- |
-| `snapshot_state` | `{}` | 获取当前多项目列表、活动项目文件树、双时态节点/边快照与时间轴状态 |
-| `switch_project` | `{ project_id: string }` | 切换当前激活的多文档项目（如商业决策复盘 / 分布式架构演进 / 科幻叙事设定） |
-| `create_project` | `{ project_id, name, mode, description }` | 创建新的多文档项目并自动初始化示例案卷与原则库 |
-| `open_markdown_file` | `{ rel_path: string }` | 切换当前打开的案卷或原则 `.md` 文件 |
+| `snapshot_state` | `{}` | 获取当前多项目列表、活动项目文件树（含 `cases` / `sources` / `principles`）、双时态节点/边快照与时间轴状态 |
+| `switch_project` | `{ project_id: string }` | 切换当前激活的多文档独立 Vault 项目 |
+| `create_project` | `{ project_id, name, mode, description }` | 创建新的多文档项目并初始化独立 Vault 目录与示例文档 |
+| `open_markdown_file` | `{ rel_path: string }` | 切换当前打开的案卷（`cases/*.md`）、随写（`sources/*.md`）或原则（`principles/*.md`）文件 |
 | `save_markdown_file` | `{ rel_path: string, content: string }` | 实时保存 CodeMirror 6 修改并在 `<5ms` 内增量同步至 SQLite 与空间画布 |
-| `create_markdown_file`| `{ case_id: string, title: string }` | 在当前项目下新建 Markdown 案卷文件 |
+| `create_markdown_file`| `{ case_id: string, title: string }` | 在当前项目 Vault 下新建结构化 Markdown 案卷文件（`cases/<case_id>.md`） |
+| `create_source_file` | `{ source_id: string, title: string, source_type?: string }` | 在当前项目 Vault 下新建长期自由随写/原始来源文件（`sources/<source_id>.md`） |
+| `extract_source_to_case` | `{ source_path: string, target_case_id: string, excerpt?: string }` | 从 `sources/*.md` 随写中提炼结构化因果节点织入目标 `cases/*.md`，并自动附加 `@source` 行号溯源引用 |
 | `set_viewport_dimension` | `{ dimension: '2d' \| '2.5d' \| '3d' }` | 同步当前空间视口维度状态 |
 | `set_scrubber_timestamp` | `{ timestamp: string \| null }` | 更新双时态时间回溯滑块时间戳（`null` 表示回到 `LIVE`） |
 | `highlight_entity_thread`| `{ entity_name: string \| null }` | 点亮或清除指定 `@entity` 跨案卷实体轨迹脉络 |
@@ -128,9 +153,9 @@ Keystone 桌面工作台（`apps/desktop` + `crates/keystone-renderer`）遵循 
 
 ---
 
-## 6. 右侧常驻双模因果助理面板 (`#agent-panel-view`) 与外部 MCP 活动流
+## 5. 右侧常驻双模因果助理面板 (`#agent-panel-view`) 与外部 MCP 活动流
 
-摒弃遮挡 2D/3D 画布的居中模态大弹窗，将 AI 助理直接内嵌至右侧固定 `560px` 容器（`#obsidian-editor-pane`），通过顶部 **`文档 | 助理`** 分段开关与纯文档容器共享同一物理容器（支持 `⌘J` / `⌘K` 唤起，点击右上角 `最大化` 可进入全屏居中 **专注模式 Focus Mode**）：
+摒弃遮挡 2D/3D 画布的居中模态大弹窗，将 AI 助理直接内嵌至右侧可拖拽宽度的文档容器（`#obsidian-editor-pane`，默认 `560px`），通过顶部 **`文档 | 助理`** 分段开关与纯文档容器共享同一物理容器（支持 `⌘J` / `⌘K` 唤起，点击右上角 `最大化` 可进入全屏居中 **专注模式 Focus Mode**）：
 
 1. **顶部上下文芯片栏（Context Chips Bar `#agent-context-bar`）**
    - 自动挂载当前聚焦节点（`#node-id`）、打开案卷、高亮 `@entity`、时间轴历史截面与 `what-if/*` 分支（直接对应 `keystone_recall` 检索参数）。

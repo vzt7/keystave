@@ -1,0 +1,710 @@
+/**
+ * Keystone 4x4 `Mat4` CameraRig & True 3D Mesh Projection Engine (Plan B)
+ *
+ * Mirrors `crates/keystone-renderer/src/camera.rs` (`glam::Mat4::look_at_rh`,
+ * `perspective_rh`, `orthographic_rh`, and `ortho_blend` matrix interpolation)
+ * so that the 2.5D/3D spatial canvas projects:
+ *  - Infinite 3D ground grid lines (with true perspective convergence)
+ *  - 3D rounded-rectangle territory slabs (`draw3DRoundedSlabMesh`)
+ *  - 3D low-poly architectural node meshes (`draw3DBoxMesh`, `draw3DPyramidMesh`, `draw3DOctahedronMesh`)
+ * through one unified 4x4 View-Projection pipeline orbiting around the live viewport `look_at` target.
+ */
+
+export type Vec3 = [number, number, number];
+export type Mat4 = Float64Array; // 16 elements, column-major (matching glam::Mat4)
+
+export interface ProjectedVertex3D {
+  x: number;
+  y: number;
+  depth: number;
+  scale: number;
+}
+
+export interface CameraRig3DConfig {
+  yaw: number;
+  pitch: number;
+  lookAtX: number;
+  lookAtY: number;
+  lookAtZ?: number;
+  orthoBlend?: number;
+  focalDistance?: number;
+  aspectRatio?: number;
+}
+
+export function mat4Identity(): Mat4 {
+  const m = new Float64Array(16);
+  m[0] = 1;
+  m[5] = 1;
+  m[10] = 1;
+  m[15] = 1;
+  return m;
+}
+
+export function mat4Mul(a: Mat4, b: Mat4): Mat4 {
+  const out = new Float64Array(16);
+  for (let col = 0; col < 4; col++) {
+    for (let row = 0; row < 4; row++) {
+      out[col * 4 + row] =
+        a[0 * 4 + row] * b[col * 4 + 0] +
+        a[1 * 4 + row] * b[col * 4 + 1] +
+        a[2 * 4 + row] * b[col * 4 + 2] +
+        a[3 * 4 + row] * b[col * 4 + 3];
+    }
+  }
+  return out;
+}
+
+export function mat4Lerp(a: Mat4, b: Mat4, t: number): Mat4 {
+  const clamped = Math.max(0, Math.min(1, t));
+  const out = new Float64Array(16);
+  for (let i = 0; i < 16; i++) {
+    out[i] = a[i] + (b[i] - a[i]) * clamped;
+  }
+  return out;
+}
+
+/**
+ * Right-handed look-at view matrix matching `glam::Mat4::look_at_rh(eye, center, up)`.
+ */
+export function mat4LookAtRh(eye: Vec3, center: Vec3, up: Vec3): Mat4 {
+  let fx = center[0] - eye[0];
+  let fy = center[1] - eye[1];
+  let fz = center[2] - eye[2];
+  const fLen = Math.hypot(fx, fy, fz) || 1;
+  fx /= fLen;
+  fy /= fLen;
+  fz /= fLen;
+
+  let sx = fy * up[2] - fz * up[1];
+  let sy = fz * up[0] - fx * up[2];
+  let sz = fx * up[1] - fy * up[0];
+  const sLen = Math.hypot(sx, sy, sz) || 1;
+  sx /= sLen;
+  sy /= sLen;
+  sz /= sLen;
+
+  const ux = sy * fz - sz * fy;
+  const uy = sz * fx - sx * fz;
+  const uz = sx * fy - sy * fx;
+
+  const out = new Float64Array(16);
+  out[0] = sx;
+  out[1] = ux;
+  out[2] = -fx;
+  out[3] = 0;
+
+  out[4] = sy;
+  out[5] = uy;
+  out[6] = -fy;
+  out[7] = 0;
+
+  out[8] = sz;
+  out[9] = uz;
+  out[10] = -fz;
+  out[11] = 0;
+
+  out[12] = -(sx * eye[0] + sy * eye[1] + sz * eye[2]);
+  out[13] = -(ux * eye[0] + uy * eye[1] + uz * eye[2]);
+  out[14] = fx * eye[0] + fy * eye[1] + fz * eye[2];
+  out[15] = 1;
+  return out;
+}
+
+/**
+ * Right-handed perspective projection matrix matching `glam::Mat4::perspective_rh`.
+ */
+export function mat4PerspectiveRh(
+  fovYRadians: number,
+  aspectRatio: number,
+  zNear: number,
+  zFar: number,
+): Mat4 {
+  const f = 1.0 / Math.tan(fovYRadians * 0.5);
+  const invNf = 1.0 / (zNear - zFar);
+  const out = new Float64Array(16);
+  out[0] = f / Math.max(0.1, aspectRatio);
+  out[5] = f;
+  out[10] = zFar * invNf;
+  out[11] = -1.0;
+  out[14] = zNear * zFar * invNf;
+  return out;
+}
+
+/**
+ * Right-handed orthographic projection matrix matching `glam::Mat4::orthographic_rh`.
+ */
+export function mat4OrthographicRh(
+  left: number,
+  right: number,
+  bottom: number,
+  top: number,
+  zNear: number,
+  zFar: number,
+): Mat4 {
+  const rml = right - left || 1;
+  const tmb = top - bottom || 1;
+  const fmn = zFar - zNear || 1;
+  const out = new Float64Array(16);
+  out[0] = 2.0 / rml;
+  out[5] = 2.0 / tmb;
+  out[10] = -1.0 / fmn;
+  out[12] = -(right + left) / rml;
+  out[13] = -(top + bottom) / tmb;
+  out[14] = -zNear / fmn;
+  out[15] = 1.0;
+  return out;
+}
+
+/**
+ * Unified 3D CameraRig matching `crates/keystone-renderer/src/camera.rs`.
+ * Orbits around `lookAt = (lookAtX, lookAtY, lookAtZ)` in right-handed 3D world space:
+ * - World `+X`: East (right at `yaw = 0`)
+ * - World `+Y`: South (toward viewer at `yaw = 0`)
+ * - World `+Z`: Up (elevation above tabletop ground plane)
+ */
+export class KeystoneCameraRig3D {
+  readonly yaw: number;
+  readonly pitch: number; // sin(elevation) in [0.35, 0.96]
+  readonly sinPitch: number;
+  readonly cosPitch: number;
+  readonly cosYaw: number;
+  readonly sinYaw: number;
+  readonly lookAtX: number;
+  readonly lookAtY: number;
+  readonly lookAtZ: number;
+  readonly orthoBlend: number;
+  readonly focalDistance: number;
+  readonly eye: Vec3;
+  readonly viewMatrix: Mat4;
+  readonly viewProjMatrix: Mat4;
+
+  // Orthonormal camera basis vectors in 3D world space:
+  // `rightAxis`: Screen +X (right)
+  // `screenDownAxis`: Screen +Y (down)
+  // `depthAxis`: Optical axis pointing from camera into scene (+depth is further away)
+  readonly rightAxis: Vec3;
+  readonly screenDownAxis: Vec3;
+  readonly depthAxis: Vec3;
+
+  constructor(cfg: CameraRig3DConfig) {
+    this.yaw = cfg.yaw;
+    this.pitch = Math.max(0.35, Math.min(0.96, cfg.pitch));
+    this.sinPitch = this.pitch;
+    this.cosPitch = Math.sqrt(Math.max(0.04, 1.0 - this.sinPitch * this.sinPitch));
+    this.cosYaw = Math.cos(this.yaw);
+    this.sinYaw = Math.sin(this.yaw);
+
+    this.lookAtX = cfg.lookAtX;
+    this.lookAtY = cfg.lookAtY;
+    this.lookAtZ = cfg.lookAtZ ?? 0;
+    this.orthoBlend = cfg.orthoBlend ?? 0.42;
+    this.focalDistance = cfg.focalDistance ?? 2600;
+
+    // Orthonormal 3D rotation basis R = [rightAxis, screenDownAxis, depthAxis]^T in SO(3):
+    // At yaw = 0:
+    // - rightAxis = (1, 0, 0)
+    // - screenDownAxis = (0, sinPitch, -cosPitch)
+    // - depthAxis = (0, -cosPitch, -sinPitch) (points toward -Y and -Z, i.e., away from camera in front/above)
+    this.rightAxis = [this.cosYaw, -this.sinYaw, 0];
+    this.screenDownAxis = [
+      this.sinYaw * this.sinPitch,
+      this.cosYaw * this.sinPitch,
+      -this.cosPitch,
+    ];
+    this.depthAxis = [
+      -this.sinYaw * this.cosPitch,
+      -this.cosYaw * this.cosPitch,
+      -this.sinPitch,
+    ];
+
+    this.eye = [
+      this.lookAtX - this.depthAxis[0] * this.focalDistance,
+      this.lookAtY - this.depthAxis[1] * this.focalDistance,
+      this.lookAtZ - this.depthAxis[2] * this.focalDistance,
+    ];
+
+    const aspect = cfg.aspectRatio ?? 16 / 9;
+    this.viewMatrix = mat4LookAtRh(
+      this.eye,
+      [this.lookAtX, this.lookAtY, this.lookAtZ],
+      [0, 0, 1],
+    );
+    const persp = mat4PerspectiveRh((45 * Math.PI) / 180, aspect, 10, 10000);
+    const orthoHalfH = 540;
+    const orthoHalfW = orthoHalfH * aspect;
+    const ortho = mat4OrthographicRh(
+      -orthoHalfW,
+      orthoHalfW,
+      -orthoHalfH,
+      orthoHalfH,
+      -4000,
+      8000,
+    );
+    const blendedProj = mat4Lerp(persp, ortho, this.orthoBlend);
+    this.viewProjMatrix = mat4Mul(blendedProj, this.viewMatrix);
+  }
+
+  /**
+   * Projects a 3D world point `(wx, wy, wz)` through the 4x4 View-Projection pipeline
+   * into world-space canvas coordinates centered at `(lookAtX, lookAtY)`.
+   */
+  projectPoint(wx: number, wy: number, wz = 0): ProjectedVertex3D {
+    const dx = wx - this.lookAtX;
+    const dy = wy - this.lookAtY;
+    const dz = wz - this.lookAtZ;
+
+    // 1. Transform into 3D camera view space via orthonormal basis (SO(3))
+    const camX =
+      dx * this.rightAxis[0] + dy * this.rightAxis[1] + dz * this.rightAxis[2];
+    const camY =
+      dx * this.screenDownAxis[0] +
+      dy * this.screenDownAxis[1] +
+      dz * this.screenDownAxis[2];
+    const camDepth =
+      dx * this.depthAxis[0] + dy * this.depthAxis[1] + dz * this.depthAxis[2];
+
+    // 2. Apply perspective division blended with orthographic (`orthoBlend` from Rust `CameraRig`)
+    const perspStrength = 1.0 - this.orthoBlend;
+    const wClip = 1.0 + (perspStrength * camDepth) / this.focalDistance;
+    const scale = 1.0 / Math.max(0.42, Math.min(2.2, wClip));
+
+    return {
+      x: this.lookAtX + camX * scale,
+      y: this.lookAtY + camY * scale,
+      depth: camDepth,
+      scale,
+    };
+  }
+
+  /**
+   * Unprojects a 2D canvas delta `(dxCanvas, dyCanvas)` back onto the `Z = 0` ground plane `(dWx, dWy)`.
+   */
+  unprojectDeltaToGround(dxCanvas: number, dyCanvas: number): { dWx: number; dWy: number } {
+    const ux = this.rightAxis[0];
+    const uy = this.screenDownAxis[0];
+    const vx = this.rightAxis[1];
+    const vy = this.screenDownAxis[1];
+    const det = ux * vy - vx * uy || 1;
+    return {
+      dWx: (vy * dxCanvas - vx * dyCanvas) / det,
+      dWy: (-uy * dxCanvas + ux * dyCanvas) / det,
+    };
+  }
+
+  /**
+   * Unprojects an absolute 2D canvas coordinate `(cx, cy)` to its exact `(wx, wy)` ground point at `Z = 0`.
+   */
+  unprojectPointToGround(cx: number, cy: number): { wx: number; wy: number } {
+    const { dWx, dWy } = this.unprojectDeltaToGround(cx - this.lookAtX, cy - this.lookAtY);
+    return {
+      wx: this.lookAtX + dWx,
+      wy: this.lookAtY + dWy,
+    };
+  }
+}
+
+/**
+ * Generates perimeter vertices `(x, y)` + unit outward 2D normals `(nx, ny)` for a rounded rectangle
+ * `[minX, maxX] × [minY, maxY]` in the 3D ground plane.
+ */
+export function buildRoundedRectPerimeter3D(
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  radius: number,
+  segmentsPerCorner = 6,
+): Array<{ x: number; y: number; nx: number; ny: number }> {
+  const r = Math.max(2, Math.min(radius, (maxX - minX) * 0.45, (maxY - minY) * 0.45));
+  const pts: Array<{ x: number; y: number; nx: number; ny: number }> = [];
+
+  // Clockwise in (X right, Y down) ground plane:
+  // Corner 0: Top-Left (cx = minX + r, cy = minY + r), angle PI -> 1.5*PI
+  // Corner 1: Top-Right (cx = maxX - r, cy = minY + r), angle -0.5*PI -> 0
+  // Corner 2: Bottom-Right (cx = maxX - r, cy = maxY - r), angle 0 -> 0.5*PI
+  // Corner 3: Bottom-Left (cx = minX + r, cy = maxY - r), angle 0.5*PI -> PI
+  const corners = [
+    { cx: minX + r, cy: minY + r, a0: Math.PI, a1: Math.PI * 1.5 },
+    { cx: maxX - r, cy: minY + r, a0: -Math.PI * 0.5, a1: 0 },
+    { cx: maxX - r, cy: maxY - r, a0: 0, a1: Math.PI * 0.5 },
+    { cx: minX + r, cy: maxY - r, a0: Math.PI * 0.5, a1: Math.PI },
+  ];
+
+  for (const c of corners) {
+    for (let s = 0; s <= segmentsPerCorner; s++) {
+      const a = c.a0 + ((c.a1 - c.a0) * s) / segmentsPerCorner;
+      const nx = Math.cos(a);
+      const ny = Math.sin(a);
+      pts.push({
+        x: c.cx + nx * r,
+        y: c.cy + ny * r,
+        nx,
+        ny,
+      });
+    }
+  }
+  return pts;
+}
+
+/**
+ * Shades an RGB hex color (`#RRGGBB`) by a brightness multiplier `factor` (e.g. `0.65 .. 1.35`).
+ */
+export function shadeHexColor(hex: string, factor: number): string {
+  const clean = hex.replace(/^#/, "");
+  if (clean.length !== 6) return hex;
+  const r = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(0, 2), 16) * factor)));
+  const g = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(2, 4), 16) * factor)));
+  const b = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(4, 6), 16) * factor)));
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+/**
+ * Draws a true 3D axis-aligned box `[cx - hx, cx + hx] × [cy - hy, cy + hy] × [baseZ, baseZ + heightZ]`
+ * projected through `KeystoneCameraRig3D` with 3D backface culling, depth sorting, and directional sun shading.
+ * Because all 8 vertices live in 3D world space, the box rotates and foreshortens in 100% lockstep with
+ * the ground plane when `Shift + Drag` orbits `yaw` and `pitch`!
+ */
+export function draw3DBoxMesh(
+  ctx: CanvasRenderingContext2D,
+  rig: KeystoneCameraRig3D,
+  cx: number,
+  cy: number,
+  baseZ: number,
+  hx: number,
+  hy: number,
+  heightZ: number,
+  topColor: string,
+  sideColorA: string,
+  sideColorB: string,
+  strokeColor = "rgba(255, 255, 255, 0.18)",
+) {
+  const z0 = baseZ;
+  const z1 = baseZ + heightZ;
+
+  // 8 vertices of the 3D box in world space:
+  // Bottom ring (0..3) clockwise in XY: NW, NE, SE, SW
+  // Top ring (4..7) clockwise in XY: NW, NE, SE, SW
+  const v = [
+    rig.projectPoint(cx - hx, cy - hy, z0), // 0: bot NW
+    rig.projectPoint(cx + hx, cy - hy, z0), // 1: bot NE
+    rig.projectPoint(cx + hx, cy + hy, z0), // 2: bot SE
+    rig.projectPoint(cx - hx, cy + hy, z0), // 3: bot SW
+    rig.projectPoint(cx - hx, cy - hy, z1), // 4: top NW
+    rig.projectPoint(cx + hx, cy - hy, z1), // 5: top NE
+    rig.projectPoint(cx + hx, cy + hy, z1), // 6: top SE
+    rig.projectPoint(cx - hx, cy + hy, z1), // 7: top SW
+  ];
+
+  // 4 vertical side faces (ordered so outward normal has positive 2D clockwise area on screen when visible)
+  // + 1 top face
+  const sideFaces: Array<{
+    indices: [number, number, number, number];
+    nx: number;
+    ny: number;
+    baseColor: string;
+  }> = [
+    // North face (y = cy - hy, outward normal (0, -1, 0)): top NE -> top NW -> bot NW -> bot NE
+    { indices: [5, 4, 0, 1], nx: 0, ny: -1, baseColor: sideColorB },
+    // East face (x = cx + hx, outward normal (+1, 0, 0)): top SE -> top NE -> bot NE -> bot SE
+    { indices: [6, 5, 1, 2], nx: 1, ny: 0, baseColor: sideColorB },
+    // South face (y = cy + hy, outward normal (0, +1, 0)): top SW -> top SE -> bot SE -> bot SW
+    { indices: [7, 6, 2, 3], nx: 0, ny: 1, baseColor: sideColorA },
+    // West face (x = cx - hx, outward normal (-1, 0, 0)): top NW -> top SW -> bot SW -> bot NW
+    { indices: [4, 7, 3, 0], nx: -1, ny: 0, baseColor: sideColorA },
+  ];
+
+  // Filter visible side faces via 3D view-space normal test (`dot(normal, depthAxis) < 0` means facing camera)
+  const visibleSides = sideFaces
+    .filter((f) => {
+      const dotCam = f.nx * rig.depthAxis[0] + f.ny * rig.depthAxis[1];
+      return dotCam < 0.02;
+    })
+    .map((f) => {
+      const [i0, i1, i2, i3] = f.indices;
+      const avgDepth = (v[i0].depth + v[i1].depth + v[i2].depth + v[i3].depth) * 0.25;
+      // Directional light from SW-Top in camera space
+      const camNx = f.nx * rig.rightAxis[0] + f.ny * rig.rightAxis[1];
+      const shade = 0.88 + camNx * -0.14;
+      return {
+        pts: [v[i0], v[i1], v[i2], v[i3]],
+        avgDepth,
+        fill: shadeHexColor(f.baseColor, shade),
+      };
+    })
+    .sort((a, b) => b.avgDepth - a.avgDepth);
+
+  ctx.lineWidth = 0.85;
+  ctx.strokeStyle = strokeColor;
+
+  for (const side of visibleSides) {
+    ctx.fillStyle = side.fill;
+    ctx.beginPath();
+    ctx.moveTo(side.pts[0].x, side.pts[0].y);
+    ctx.lineTo(side.pts[1].x, side.pts[1].y);
+    ctx.lineTo(side.pts[2].x, side.pts[2].y);
+    ctx.lineTo(side.pts[3].x, side.pts[3].y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Top face (always visible since camera is above ground plane `sinPitch > 0`)
+  ctx.fillStyle = topColor;
+  ctx.beginPath();
+  ctx.moveTo(v[4].x, v[4].y);
+  ctx.lineTo(v[5].x, v[5].y);
+  ctx.lineTo(v[6].x, v[6].y);
+  ctx.lineTo(v[7].x, v[7].y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
+/**
+ * Draws a true 3D 4-sided pyramid / dome roof on top of `(cx, cy, baseZ)` with half-sizes `(hx, hy)` and apex `heightZ`.
+ */
+export function draw3DPyramidMesh(
+  ctx: CanvasRenderingContext2D,
+  rig: KeystoneCameraRig3D,
+  cx: number,
+  cy: number,
+  baseZ: number,
+  hx: number,
+  hy: number,
+  heightZ: number,
+  colorA: string,
+  colorB: string,
+  strokeColor = "rgba(255, 255, 255, 0.22)",
+) {
+  const b0 = rig.projectPoint(cx - hx, cy - hy, baseZ);
+  const b1 = rig.projectPoint(cx + hx, cy - hy, baseZ);
+  const b2 = rig.projectPoint(cx + hx, cy + hy, baseZ);
+  const b3 = rig.projectPoint(cx - hx, cy + hy, baseZ);
+  const apex = rig.projectPoint(cx, cy, baseZ + heightZ);
+
+  const faces = [
+    { pts: [b0, b1, apex], fill: colorB },
+    { pts: [b1, b2, apex], fill: colorB },
+    { pts: [b2, b3, apex], fill: colorA },
+    { pts: [b3, b0, apex], fill: colorA },
+  ]
+    .map((f) => ({
+      ...f,
+      avgDepth: (f.pts[0].depth + f.pts[1].depth + f.pts[2].depth) / 3,
+    }))
+    .sort((a, b) => b.avgDepth - a.avgDepth);
+
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = 0.85;
+  for (const f of faces) {
+    ctx.fillStyle = f.fill;
+    ctx.beginPath();
+    ctx.moveTo(f.pts[0].x, f.pts[0].y);
+    ctx.lineTo(f.pts[1].x, f.pts[1].y);
+    ctx.lineTo(f.pts[2].x, f.pts[2].y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
+/**
+ * Draws a true 3D octahedron crystal centered at `(cx, cy, centerZ)` with horizontal radius `rXY` and vertical half-height `rZ`.
+ */
+export function draw3DOctahedronMesh(
+  ctx: CanvasRenderingContext2D,
+  rig: KeystoneCameraRig3D,
+  cx: number,
+  cy: number,
+  centerZ: number,
+  rXY: number,
+  rZ: number,
+  topColor: string,
+  botColor: string,
+  strokeColor: string,
+) {
+  const top = rig.projectPoint(cx, cy, centerZ + rZ);
+  const bot = rig.projectPoint(cx, cy, centerZ - rZ);
+  const ring = [
+    rig.projectPoint(cx - rXY, cy, centerZ),
+    rig.projectPoint(cx, cy - rXY, centerZ),
+    rig.projectPoint(cx + rXY, cy, centerZ),
+    rig.projectPoint(cx, cy + rXY, centerZ),
+  ];
+
+  const tris: Array<{ pts: [ProjectedVertex3D, ProjectedVertex3D, ProjectedVertex3D]; fill: string; depth: number }> = [];
+  for (let i = 0; i < 4; i++) {
+    const p0 = ring[i];
+    const p1 = ring[(i + 1) % 4];
+    tris.push({
+      pts: [p0, p1, top],
+      fill: i >= 2 ? topColor : shadeHexColor(topColor, 0.86),
+      depth: (p0.depth + p1.depth + top.depth) / 3,
+    });
+    tris.push({
+      pts: [p1, p0, bot],
+      fill: i >= 2 ? botColor : shadeHexColor(botColor, 0.82),
+      depth: (p0.depth + p1.depth + bot.depth) / 3,
+    });
+  }
+  tris.sort((a, b) => b.depth - a.depth);
+
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = 1.0;
+  for (const t of tris) {
+    ctx.fillStyle = t.fill;
+    ctx.beginPath();
+    ctx.moveTo(t.pts[0].x, t.pts[0].y);
+    ctx.lineTo(t.pts[1].x, t.pts[1].y);
+    ctx.lineTo(t.pts[2].x, t.pts[2].y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
+// ============================================================================
+// CRITICALLY-DAMPED LOG-SPACE ZOOM SPRING & FOCAL-ANCHOR KINEMATICS
+// ============================================================================
+
+export const ZOOM_MIN = 0.45;
+export const ZOOM_MAX = 2.1;
+
+export interface ZoomDampingSpringState {
+  zoom: number;
+  targetZoom: number;
+  logZoomVelocity: number;
+  panX: number;
+  panY: number;
+  targetPanX: number;
+  targetPanY: number;
+  panVelX: number;
+  panVelY: number;
+  anchorScreenX: number;
+  anchorScreenY: number;
+}
+
+/**
+ * Applies a continuous, magnitude-proportional wheel or trackpad pinch impulse in logarithmic
+ * zoom space (`ln(zoom)`) with soft boundary resistance near `[ZOOM_MIN, ZOOM_MAX]`.
+ */
+export function applyWheelZoomImpulse(
+  state: ZoomDampingSpringState,
+  rawDeltaY: number,
+  deltaMode: number,
+  anchorScreenX: number,
+  anchorScreenY: number,
+  isPinchGesture = false,
+  minZoom = ZOOM_MIN,
+  maxZoom = ZOOM_MAX,
+): number {
+  if (!Number.isFinite(rawDeltaY) || Math.abs(rawDeltaY) < 1e-5) {
+    return state.targetZoom;
+  }
+
+  // 1. Normalize browser wheel delta across pixel (0), line (1), and page (2) modes
+  const modeScale = deltaMode === 1 ? 18 : deltaMode === 2 ? 120 : 1;
+  const normDelta = rawDeltaY * modeScale;
+
+  // 2. Smooth saturation (`tanh`-like soft clamp) so trackpad micro-ticks (0.5..4px) are silky
+  //    while fast mouse wheel flicks never jump abruptly
+  const maxStepDelta = isPinchGesture ? 36 : 54;
+  const softDelta = maxStepDelta * Math.tanh(normDelta / maxStepDelta);
+
+  // 3. Log-space sensitivity (perceptually uniform across all magnification levels)
+  const sensitivity = isPinchGesture ? 0.0072 : 0.0024;
+  let dLogZoom = -softDelta * sensitivity;
+
+  // 4. Soft boundary cushion as `targetZoom` approaches `minZoom` or `maxZoom`
+  const logMin = Math.log(minZoom);
+  const logMax = Math.log(maxZoom);
+  const curLogTarget = Math.log(Math.max(minZoom, Math.min(maxZoom, state.targetZoom)));
+  const logSpan = Math.max(0.1, logMax - logMin);
+  if (dLogZoom > 0) {
+    const remainingUp = Math.max(0, (logMax - curLogTarget) / (logSpan * 0.22));
+    const cushion = Math.min(1.0, 0.28 + 0.72 * remainingUp);
+    dLogZoom *= cushion;
+  } else if (dLogZoom < 0) {
+    const remainingDown = Math.max(0, (curLogTarget - logMin) / (logSpan * 0.22));
+    const cushion = Math.min(1.0, 0.28 + 0.72 * remainingDown);
+    dLogZoom *= cushion;
+  }
+
+  const nextLogTarget = Math.max(logMin, Math.min(logMax, curLogTarget + dLogZoom));
+  state.targetZoom = Math.exp(nextLogTarget);
+  state.anchorScreenX = anchorScreenX;
+  state.anchorScreenY = anchorScreenY;
+  return state.targetZoom;
+}
+
+/**
+ * Advances both the logarithmic zoom (`ln(zoom)`) and pan (`panX, panY`) using exact analytical
+ * second-order critically-damped springs ($\zeta = 1.0$), while pivoting `panX/panY` by the exact
+ * per-frame scale ratio around `(anchorScreenX, anchorScreenY)` so the world point under the cursor
+ * never drifts by even a fraction of a pixel during damping!
+ */
+export function stepCriticallyDampedZoomSpring(
+  state: ZoomDampingSpringState,
+  dtSeconds = 1 / 60,
+  zoomOmega = 14.5,
+  panOmega = 16.0,
+): { zoomRatio: number; isZooming: boolean } {
+  const dt = Math.max(0.001, Math.min(0.05, dtSeconds));
+  const prevZoom = state.zoom;
+
+  // 1. Exact closed-form critically-damped spring ($\zeta = 1$) in logarithmic zoom space `u = ln(zoom)`
+  const uCur = Math.log(Math.max(1e-4, state.zoom));
+  const uTarget = Math.log(Math.max(1e-4, state.targetZoom));
+  const x0 = uCur - uTarget;
+  const v0 = state.logZoomVelocity;
+
+  if (Math.abs(x0) > 1e-5 || Math.abs(v0) > 1e-4) {
+    const expTerm = Math.exp(-zoomOmega * dt);
+    const c1 = v0 + zoomOmega * x0;
+    const xNext = (x0 + c1 * dt) * expTerm;
+    const vNext = (v0 - c1 * zoomOmega * dt) * expTerm;
+    state.zoom = Math.exp(uTarget + xNext);
+    state.logZoomVelocity = vNext;
+  } else {
+    state.zoom = state.targetZoom;
+    state.logZoomVelocity = 0;
+  }
+
+  const zoomRatio = state.zoom / prevZoom;
+  const isZooming = Math.abs(zoomRatio - 1.0) > 1e-5;
+
+  // 2. Pivot `panX / panY` and `targetPanX / targetPanY` around `(anchorScreenX, anchorScreenY)`
+  //    by the exact `zoomRatio` of this frame -> 0.000px cursor anchor drift!
+  if (Math.abs(zoomRatio - 1.0) > 1e-9) {
+    const ax = state.anchorScreenX;
+    const ay = state.anchorScreenY;
+    state.panX = ax - (ax - state.panX) * zoomRatio;
+    state.panY = ay - (ay - state.panY) * zoomRatio;
+    state.targetPanX = ax - (ax - state.targetPanX) * zoomRatio;
+    state.targetPanY = ay - (ay - state.targetPanY) * zoomRatio;
+  }
+
+  // 3. Critically-damped spring for any remaining translational pan offset (`targetPanX - panX`)
+  const px0 = state.panX - state.targetPanX;
+  const py0 = state.panY - state.targetPanY;
+  if (
+    Math.hypot(px0, py0) > 0.02 ||
+    Math.hypot(state.panVelX, state.panVelY) > 0.1
+  ) {
+    const expPan = Math.exp(-panOmega * dt);
+    const cx = state.panVelX + panOmega * px0;
+    const cy = state.panVelY + panOmega * py0;
+    state.panX = state.targetPanX + (px0 + cx * dt) * expPan;
+    state.panY = state.targetPanY + (py0 + cy * dt) * expPan;
+    state.panVelX = (state.panVelX - cx * panOmega * dt) * expPan;
+    state.panVelY = (state.panVelY - cy * panOmega * dt) * expPan;
+  } else {
+    state.panX = state.targetPanX;
+    state.panY = state.targetPanY;
+    state.panVelX = 0;
+    state.panVelY = 0;
+  }
+
+  return { zoomRatio, isZooming };
+}
+

@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   CARD_SLOT_HEIGHT,
   CARD_SLOT_WIDTH,
+  KeystonePiAgentRuntime,
   KeystoneWorkbenchIpcClient,
   extractNodeIdAtCursorLine,
   rasterizeNodeCardToRgba8,
@@ -157,6 +158,24 @@ test("KeystoneWorkbenchIpcClient dispatches all IPC commands and Obsidian file o
   await client.saveMarkdownFile("principles/core-principles.md", "# Updated Principles\n");
   assert.equal(client.getSnapshot().active_file_content, "# Updated Principles\n");
 
+  // 9. distill_principle, create_what_if_branch, and simulate_external_agent_trigger
+  const beforePrinNodes = client.getSnapshot().latest_frame.node_count;
+  await client.distillPrinciple("双重穿透核验原则", "涉及大额资金前置锁定必须穿透核验底层资质", ["#f-102"]);
+  assert.equal(client.getSnapshot().latest_frame.node_count, beforePrinNodes + 1);
+  assert.equal(client.getSnapshot().recent_mutations[0].source_channel, "gui-agent-distill");
+
+  await client.createWhatIfBranch(
+    "what-if/escrow-account",
+    "#d-401",
+    "反事实：使用共管账户锁定首期款",
+    "平行分支行动：分阶段释放资金",
+  );
+  assert.equal(client.getSnapshot().active_branch_id, "what-if/escrow-account");
+  assert.ok(client.getSnapshot().what_if_branches.includes("what-if/escrow-account"));
+
+  await client.simulateExternalAgentTrigger("claude-code", "upsert");
+  assert.equal(client.getSnapshot().recent_mutations[0].source_channel, "mcp:claude-code");
+
   const cmdNames = invokedCalls.map((c) => c.cmd);
   assert.ok(cmdNames.includes("set_viewport_dimension"));
   assert.ok(cmdNames.includes("set_scrubber_timestamp"));
@@ -167,9 +186,12 @@ test("KeystoneWorkbenchIpcClient dispatches all IPC commands and Obsidian file o
   assert.ok(cmdNames.includes("undo_last_mutation"));
   assert.ok(cmdNames.includes("open_markdown_file"));
   assert.ok(cmdNames.includes("save_markdown_file"));
+  assert.ok(cmdNames.includes("distill_principle"));
+  assert.ok(cmdNames.includes("create_what_if_branch"));
+  assert.ok(cmdNames.includes("simulate_external_agent_trigger"));
 });
 
-test("renderWorkbenchHudHtml renders Obsidian Split IDE panes and CodeMirror 6 mount", async () => {
+test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive Document Drawer, kinetic Timeline, and 3D World profiles", async () => {
   const client = new KeystoneWorkbenchIpcClient();
   await client.setScrubberTimestamp("2026-06-20");
   const html = renderWorkbenchHudHtml(client.getSnapshot());
@@ -181,4 +203,203 @@ test("renderWorkbenchHudHtml renders Obsidian Split IDE panes and CodeMirror 6 m
   assert.ok(html.includes("Time-Travel Scrubber"));
   assert.ok(html.includes("2026-06-20"));
   assert.ok(html.includes("cmd-k-dump-bar"));
+
+  // 1. Unified Preview ⇄ Canvas stage toggle & pure fixed-width Document Container drawer
+  assert.ok(html.includes('data-stage-toggle="canvas"'));
+  assert.ok(html.includes('data-stage-toggle="preview"'));
+  assert.ok(html.includes("canvas-doc-drawer"));
+  assert.ok(html.includes('data-drawer-state="peek"'));
+  assert.ok(html.includes('data-expand-trigger="hover-plus-click"'));
+  assert.ok(html.includes('data-drawer-container="pure-doc-fixed-width"'));
+
+  // 2. Zero-gradient Chronograph timeline transport controls
+  assert.ok(html.includes("kinetic-timeline-dock"));
+  assert.ok(html.includes('data-timeline-gradients="none"'));
+  assert.ok(html.includes('data-timeline-action="play-toggle"'));
+
+  // 3. 2D Workflow UX + 3D Isometric Low-Poly Sandbox + Zero Zoom Jitter + Multi-Language
+  assert.ok(html.includes('data-2d-ux="workflow-ports"'));
+  assert.ok(html.includes('data-3d-ux="isometric-lowpoly-sandbox"'));
+  assert.ok(html.includes('data-zoom-text-jitter="none"'));
+  assert.ok(html.includes('data-i18n-support="zh-CN,en-US"'));
+  assert.ok(html.includes('data-world-profile="chronos_citadel"'));
+
+  // 4. Sidebar hover tooltip, full-bleed preview stage, bottom settings modal, 4 layout algorithms, soft camera-reactive edges, and compact mutation log
+  assert.ok(html.includes('data-sidebar-hover-tooltip="true"'));
+  assert.ok(html.includes('id="ks-sidebar-tooltip"'));
+  assert.ok(html.includes('data-preview-layout="full-bleed"'));
+  assert.ok(html.includes('data-preview-bleed="100%"'));
+  assert.ok(html.includes('data-action="open-settings-modal"'));
+  assert.ok(html.includes('data-settings-modal="true"'));
+  assert.ok(html.includes('data-layout-algorithms="dag_layered,chronological,radial_hub,compact_matrix"'));
+  assert.ok(html.includes('data-edge-ux="soft-spline-camera-reactive"'));
+  assert.ok(html.includes('data-3d-territory-padding="spacious"'));
+  assert.ok(html.includes("sidebar-mutation-compact-wrap"));
+
+  // 5. Unified hover-droplist + click-to-cycle buttons for View Mode & Layout, removed bottom-left card preview, tilted ground-plane 2.5D territories, free node drag auto-save, and single-node hover lift vs selection-only chain highlight
+  assert.ok(html.includes('id="view-mode-dropdown-wrap"'));
+  assert.ok(html.includes('id="view-mode-cycle-btn"'));
+  assert.ok(html.includes('id="view-mode-droplist-menu"'));
+  assert.ok(html.includes('data-click-action="cycle-view-mode"'));
+  assert.ok(html.includes('id="layout-dropdown-wrap"'));
+  assert.ok(html.includes('id="layout-cycle-btn"'));
+  assert.ok(html.includes('id="layout-droplist-menu"'));
+  assert.ok(html.includes('data-click-action="cycle-layout"'));
+  assert.ok(html.includes('id="reset-dragged-positions-btn"'));
+  assert.equal(html.includes("canvas-node-inspector"), false);
+  assert.ok(html.includes('data-bottom-left-card="removed"'));
+  assert.ok(html.includes('data-territory-ux="faded-focus-reactive-tilted-ground"'));
+  assert.ok(html.includes('data-node-drag="free-autosave"'));
+  assert.ok(html.includes('data-hover-ux="single-node-lift-only"'));
+  assert.ok(html.includes('data-select-ux="causal-chain-highlight"'));
+
+  // 6. Docked Right-Container AI Agent Panel (`文档 | 助理`) & External MCP Activity / Settings
+  assert.ok(html.includes('data-agent-workbench="true"'));
+  assert.ok(html.includes('data-external-agent-bridge="true"'));
+  assert.ok(html.includes('data-right-view="doc"'));
+  assert.ok(html.includes('data-right-view-btn="agent"'));
+  assert.ok(html.includes('data-drawer-border="faded-unhovered"'));
+  assert.ok(html.includes('data-drawer-state-memory="preserved"'));
+  assert.ok(html.includes('data-sidebar-resizable="180-420"'));
+  assert.ok(html.includes('id="sidebar-resize-handle"'));
+  assert.ok(html.includes('data-ribbon-repeat-click="toggle-active-collapse"'));
+  assert.ok(html.includes('data-sidebar-collapsed-hover="out-of-flow-overlay"'));
+  assert.ok(html.includes('id="agent-panel-view"'));
+  assert.ok(html.includes('id="agent-context-bar"'));
+  assert.ok(html.includes('id="agent-composer-input"'));
+  assert.ok(
+    html.includes(
+      'data-agent-skills="audit_project,inspect_stale,trace_entities,propose_what_if,distill_principle"',
+    ),
+  );
+  assert.ok(html.includes('data-external-agents="claude-code,cursor,codex-cli"'));
+  assert.ok(html.includes('data-mcp-settings="claude-code,cursor,codex-cli"'));
+
+  await client.setVisualTheme("blueprint_cad");
+  assert.ok(renderWorkbenchHudHtml(client.getSnapshot()).includes('data-world-profile="silicon_cad_lab"'));
+  await client.setVisualTheme("outer_wilds_stars");
+  assert.ok(renderWorkbenchHudHtml(client.getSnapshot()).includes('data-world-profile="astrolabe_cosmos"'));
+});
+
+test("KeystonePiAgentRuntime executes @mariozechner/pi-agent-core TypeBox tools and forks session branches", async () => {
+  let activeBranch = "main";
+  const upsertedLines: string[] = [];
+
+  const runtime = new KeystonePiAgentRuntime({
+    getVaultContext: () => ({
+      project_id: "2025-risk-audit",
+      project_name: "2025 商业尽调与风控复盘",
+      project_mode: "decision_os",
+      active_file_path: "cases/2025-w-partnership.md",
+      active_branch_id: activeBranch,
+      scrubber_timestamp: null,
+      highlighted_entity: "W女士",
+      focused_node_id: "d-401",
+      pinned_node_ids: [],
+      nodes: [
+        {
+          node_id: "#f-101",
+          branch_id: "main",
+          case_id: "2025-w-partnership",
+          layer: 1,
+          node_type: "fact",
+          status: "active",
+          event_time: "2026-06-17",
+          recorded_at: "2026-06-17",
+          invalidated_at: null,
+          content: "与 @W女士 签署合作意向书",
+          entities: ["W女士"],
+          line_number: 12,
+        },
+        {
+          node_id: "#n-201",
+          branch_id: "main",
+          case_id: "2025-w-partnership",
+          layer: 2,
+          node_type: "note",
+          status: "falsified",
+          event_time: "2026-06-18",
+          recorded_at: "2026-06-18",
+          invalidated_at: "2026-06-26",
+          content: "假设 @W女士 持有独家渠道资质",
+          entities: ["W女士"],
+          line_number: 18,
+        },
+        {
+          node_id: "#d-401",
+          branch_id: "main",
+          case_id: "2025-w-partnership",
+          layer: 4,
+          node_type: "decision",
+          status: "stale",
+          event_time: "2026-06-19",
+          recorded_at: "2026-06-19",
+          invalidated_at: null,
+          content: "决定向 @W女士 释放首期预付款",
+          entities: ["W女士"],
+          line_number: 24,
+        },
+        {
+          node_id: "#prin-001",
+          branch_id: "main",
+          case_id: "core-principles",
+          layer: 5,
+          node_type: "principle",
+          status: "active",
+          event_time: null,
+          recorded_at: "2026-06-30",
+          invalidated_at: null,
+          content: "核心资质原件穿透核验原则",
+          entities: [],
+          line_number: 8,
+        },
+      ],
+      edges: [
+        {
+          source_id: "#n-201",
+          target_id: "#d-401",
+          branch_id: "main",
+          polarity: "positive",
+          relation: "supports",
+        },
+      ],
+    }),
+    executeUpsert: async (rawText: string) => {
+      upsertedLines.push(rawText);
+      return {
+        node_id: "d-409",
+        node_type: "decision",
+        file_path: "cases/2025-w-partnership.md",
+        markdown_line: `+ - [decision] #d-409 ${rawText}`,
+        mutation_id: "mut-pi-001",
+      };
+    },
+  });
+
+  // 1. Diagnose stale & falsification chain (`/诊断`) -> runs `keystone_recall` + `keystone_invalidate`
+  const diagTurn = await runtime.runPrompt("/诊断", { lang: "zh", intentOverride: "ask" });
+  assert.equal(diagTurn.traces.length, 2);
+  assert.equal(diagTurn.traces[0].tool, "keystone_recall");
+  assert.equal(diagTurn.traces[1].tool, "keystone_invalidate");
+  assert.ok(diagTurn.assistantMarkdown.includes("<code>#n-201</code>"));
+  assert.ok(diagTurn.assistantMarkdown.includes("<code>#d-401</code>"));
+
+  // 2. Propose counterfactual What-If branch (`/推演`) -> runs `keystone_recall` + `keystone_branch_what_if`
+  const whatIfTurn = await runtime.runPrompt("/推演", { lang: "zh", intentOverride: "ask" });
+  assert.ok(whatIfTurn.traces.some((tr) => tr.tool === "keystone_branch_what_if"));
+  assert.ok(whatIfTurn.toolDetails.some((d) => d.details?.kind === "what_if_proposal"));
+
+  // 3. Fork session to `what-if/escrow-milestone-audit` and weave a new node (`/织入`)
+  activeBranch = "what-if/escrow-milestone-audit";
+  const branchInfo = runtime.syncSessionBranch("2025-risk-audit", activeBranch);
+  assert.equal(branchInfo.sessionKey, "2025-risk-audit::what-if/escrow-milestone-audit");
+  assert.equal(branchInfo.forkedFromMain, true);
+
+  const weaveTurn = await runtime.runPrompt("2026-06-29 决定与 @W女士 启动共管账户止损交割", {
+    lang: "zh",
+    intentOverride: "weave",
+  });
+  assert.equal(upsertedLines.length, 1);
+  assert.equal(weaveTurn.traces[0].tool, "keystone_upsert");
+  assert.ok(weaveTurn.assistantMarkdown.includes("<code>#d-409</code>"));
 });

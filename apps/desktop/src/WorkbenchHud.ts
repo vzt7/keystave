@@ -17,7 +17,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
   const fileListHtml = snapshot.vault_files
     .map(
       (f) => `
-      <li class="vault-file-item ${f.rel_path === snapshot.active_file_path ? "active" : ""}" data-ipc="open_markdown_file" data-rel-path="${f.rel_path}">
+      <li class="vault-file-item ${f.rel_path === snapshot.active_file_path ? "active" : ""}" data-ipc="open_markdown_file" data-rel-path="${f.rel_path}" data-tooltip-title="${f.rel_path}" title="${f.rel_path}">
         <span class="file-icon">${f.kind === "principle" ? Icons.scale : Icons.fileText}</span>
         <span class="file-name">${f.rel_path}</span>
       </li>`,
@@ -52,16 +52,45 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
     .join("");
 
   const scrubberLabel = snapshot.scrubber_timestamp ?? "LIVE";
+  const worldProfile =
+    snapshot.active_theme_id === "blueprint_cad"
+      ? "silicon_cad_lab"
+      : snapshot.active_theme_id === "outer_wilds_stars"
+        ? "astrolabe_cosmos"
+        : "chronos_citadel";
 
   return `
-<div class="keystone-obsidian-ide" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}">
+<div class="keystone-obsidian-ide" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}" data-stage-mode="canvas" data-world-profile="${worldProfile}" data-i18n-support="zh-CN,en-US">
   <header class="hud-top-bar">
     <div class="hud-top-left">
       <span class="vault-badge">${Icons.vault} <strong>${snapshot.vault_name}</strong> · ${snapshot.active_mode}</span>
+      <div class="stage-mode-toggle" role="tablist" aria-label="Workspace Stage Mode">
+        <button class="stage-toggle-btn active" data-stage-toggle="canvas">Spatial Canvas</button>
+        <button class="stage-toggle-btn" data-stage-toggle="preview">Document Preview</button>
+      </div>
     </div>
     <div class="hud-top-right">
-      <div class="dimension-switcher" role="group" aria-label="Viewport Dimension">
-        ${dimButton("2d", "2D")} ${dimButton("2.5d", "2.5D")} ${dimButton("3d", "3D")}
+      <div class="ks-toolbar-dropdown view-mode-dropdown" id="view-mode-dropdown-wrap" data-hover-droplist="true" data-click-action="cycle-view-mode">
+        <button type="button" class="ks-toolbar-trigger-btn" id="view-mode-cycle-btn" data-ipc="set_viewport_dimension" data-dimension="${snapshot.active_dimension}">
+          <span>${snapshot.active_dimension === "2d" ? "2D Workflow" : "2.5D Iso"}</span>
+        </button>
+        <div class="ks-toolbar-droplist" id="view-mode-droplist-menu" role="menu">
+          ${dimButton("2d", "2D Workflow")}
+          ${dimButton("2.5d", "2.5D Iso Sandbox")}
+          ${dimButton("3d", "3D Sandbox")}
+        </div>
+      </div>
+      <div class="ks-toolbar-dropdown layout-dropdown" id="layout-dropdown-wrap" data-hover-droplist="true" data-click-action="cycle-layout">
+        <button type="button" class="ks-toolbar-trigger-btn" id="layout-cycle-btn" data-layout-switcher="true">
+          <span>DAG Causal Layers</span>
+        </button>
+        <div class="ks-toolbar-droplist" id="layout-droplist-menu" role="menu">
+          <button type="button" class="ks-droplist-item active" data-layout-opt="dag_layered">DAG Causal Layers</button>
+          <button type="button" class="ks-droplist-item" data-layout-opt="chronological">Chronological Stream</button>
+          <button type="button" class="ks-droplist-item" data-layout-opt="radial_hub">Entity Gravity Hub</button>
+          <button type="button" class="ks-droplist-item" data-layout-opt="compact_matrix">Compact Matrix Grid</button>
+          <button type="button" class="ks-droplist-item" id="reset-dragged-positions-btn">Reset Custom Dragged Positions</button>
+        </div>
       </div>
       <div class="entity-selector">
         <select data-ipc="highlight_entity_thread">
@@ -70,50 +99,92 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         </select>
       </div>
       <div class="theme-selector" data-active-theme="${snapshot.active_theme_id}">
-        <button data-ipc="set_visual_theme" data-theme="tva_timeline">Linear Dark</button>
-        <button data-ipc="set_visual_theme" data-theme="blueprint_cad">Blueprint</button>
-        <button data-ipc="set_visual_theme" data-theme="outer_wilds_stars">Cosmos</button>
+        <button data-ipc="set_visual_theme" data-theme="tva_timeline">Chronos</button>
+        <button data-ipc="set_visual_theme" data-theme="blueprint_cad">CAD Lab</button>
+        <button data-ipc="set_visual_theme" data-theme="outer_wilds_stars">Astrolabe</button>
       </div>
       <button class="undo-top-btn" data-ipc="undo_last_mutation">${Icons.undo} Undo</button>
     </div>
   </header>
 
-  <main class="obsidian-split-workspace">
-    <aside class="obsidian-left-sidebar hud-case-drawer">
-      <section class="vault-explorer-section">
-        <h3>VAULT EXPLORER</h3>
+  <main class="obsidian-split-workspace unified-stage-workspace" data-sidebar-state="pinned" data-sidebar-hover="false" data-ribbon-repeat-click="toggle-active-collapse" data-sidebar-collapsed-hover="out-of-flow-overlay">
+    <aside class="obsidian-left-sidebar hud-case-drawer" data-sidebar-hover-tooltip="true" data-sidebar-resizable="180-420">
+      <div class="sidebar-resize-handle" id="sidebar-resize-handle"></div>
+      <section class="vault-explorer-section sidebar-primary-docs">
+        <h3>PROJECT DOCS</h3>
         <ul class="vault-file-list">${fileListHtml}</ul>
       </section>
-      <section class="recent-agent-writes">
-        <h3>CASE &amp; ACTIVITY DRAWER</h3>
-        <ul>${recentWritesHtml}</ul>
+      <section class="sidebar-primary-entities">
+        <h3>ENTITY THREADS</h3>
       </section>
+      <div class="sidebar-bottom-dock">
+        <div class="sidebar-mutation-compact-wrap" data-collapsed="true">
+          <button type="button" class="sidebar-mutation-toggle-btn" data-action="toggle-mutation-log">
+            <span>MUTATION LOG (${snapshot.recent_mutations.length})</span>
+          </button>
+          <ul class="sidebar-mutation-body">${recentWritesHtml}</ul>
+        </div>
+        <button type="button" class="sidebar-settings-trigger" data-action="open-settings-modal">
+          <span>Settings &amp; Preferences</span>
+        </button>
+      </div>
     </aside>
 
-    <section class="obsidian-editor-pane">
-      <div class="editor-tab-bar">
-        <span class="active-tab">${Icons.fileText} ${snapshot.active_file_path}</span>
-        <span class="editor-mode-pill">Live Preview</span>
-      </div>
-      <div class="obsidian-properties-panel">
-        <h1 class="obsidian-doc-title">${parsedDoc.title}</h1>
-        <div class="obsidian-properties-grid">${propRowsHtml}</div>
-      </div>
-      <div class="codemirror-mount" data-active-file="${snapshot.active_file_path}"></div>
-      <form class="cmd-k-dump-bar" data-ipc="submit_cmd_k_dump">
-        <input type="text" name="raw_text" placeholder="Cmd+K Inline AI Weave..." />
-      </form>
-    </section>
+    <div class="unified-main-stage" data-active-stage="canvas" data-preview-layout="full-bleed">
+      <section class="obsidian-graph-pane wgpu-viewport-host" data-fps-budget="120fps" data-drift-error="${snapshot.latest_frame.max_anchor_drift_error}" data-world-sim="${worldProfile}" data-2d-ux="workflow-ports" data-3d-ux="isometric-lowpoly-sandbox" data-zoom-text-jitter="none" data-layout-algorithms="dag_layered,chronological,radial_hub,compact_matrix" data-edge-ux="soft-spline-camera-reactive" data-3d-territory-padding="spacious" data-bottom-left-card="removed" data-territory-ux="faded-focus-reactive-tilted-ground" data-node-drag="free-autosave" data-hover-ux="single-node-lift-only" data-select-ux="causal-chain-highlight">
+        <div class="wgpu-telemetry-pill">
+          wgpu ${(snapshot.latest_frame.frame_time_micros / 1000).toFixed(2)}ms · ${snapshot.latest_frame.node_count} nodes · ${snapshot.latest_frame.edge_count} edges
+        </div>
+        <div class="time-travel-scrubber kinetic-timeline-dock" data-scrubber="${scrubberLabel}" data-timeline-gradients="none">
+          <div class="timeline-transport">
+            <button data-timeline-action="step-prev" title="Previous Event">|&lt;</button>
+            <button data-timeline-action="play-toggle" title="Play Bi-Temporal Evolution">Play</button>
+            <button data-timeline-action="step-next" title="Next Event">&gt;|</button>
+          </div>
+          <span>Time-Travel Scrubber: <strong>${scrubberLabel}</strong>
+          (Visible: ${snapshot.latest_frame.active_visible_nodes_at_scrubber}, Restored: ${snapshot.latest_frame.restored_falsified_nodes_at_scrubber})</span>
+        </div>
+      </section>
 
-    <section class="obsidian-graph-pane wgpu-viewport-host" data-fps-budget="120fps" data-drift-error="${snapshot.latest_frame.max_anchor_drift_error}">
-      <div class="wgpu-telemetry-pill">
-        wgpu ${(snapshot.latest_frame.frame_time_micros / 1000).toFixed(2)}ms · ${snapshot.latest_frame.node_count} nodes · ${snapshot.latest_frame.edge_count} edges
-      </div>
-      <div class="time-travel-scrubber" data-scrubber="${scrubberLabel}">
-        Time-Travel Scrubber: <strong>${scrubberLabel}</strong>
-        (Visible: ${snapshot.latest_frame.active_visible_nodes_at_scrubber}, Restored: ${snapshot.latest_frame.restored_falsified_nodes_at_scrubber})
-      </div>
-    </section>
+      <section class="obsidian-editor-pane canvas-doc-drawer" data-drawer-state="peek" data-expand-trigger="hover-plus-click" data-drawer-container="pure-doc-fixed-width" data-drawer-border="faded-unhovered" data-drawer-state-memory="preserved" data-preview-bleed="100%" data-right-view="doc" data-agent-workbench="true" data-external-agent-bridge="true">
+        <header class="drawer-head">
+          <div class="drawer-view-seg" role="tablist">
+            <button type="button" class="drawer-seg-btn active" data-right-view-btn="doc">${Icons.fileText} Document</button>
+            <button type="button" class="drawer-seg-btn" data-right-view-btn="agent">${Icons.sparkles} Agent</button>
+          </div>
+        </header>
+        <div class="drawer-view drawer-view-doc">
+          <div class="editor-tab-bar">
+            <span class="active-tab">${Icons.fileText} ${snapshot.active_file_path}</span>
+            <span class="editor-mode-pill">Live Preview</span>
+          </div>
+          <div class="obsidian-properties-panel">
+            <h1 class="obsidian-doc-title">${parsedDoc.title}</h1>
+            <div class="obsidian-properties-grid">${propRowsHtml}</div>
+          </div>
+          <div class="codemirror-mount" data-active-file="${snapshot.active_file_path}"></div>
+          <form class="cmd-k-dump-bar" data-ipc="submit_cmd_k_dump">
+            <input type="text" name="raw_text" placeholder="Cmd+K Inline AI Weave..." />
+          </form>
+        </div>
+        <div class="drawer-view drawer-view-agent" id="agent-panel-view" data-agent-subview="chat" data-agent-skills="audit_project,inspect_stale,trace_entities,propose_what_if,distill_principle">
+          <div class="ap-context-bar" id="agent-context-bar"></div>
+          <div class="ap-feed" id="agent-chat-feed"></div>
+          <div class="ap-activity" id="agent-activity-view" data-external-agents="claude-code,cursor,codex-cli"></div>
+          <div class="ap-composer">
+            <textarea id="agent-composer-input" rows="1" placeholder="Ask or weave..."></textarea>
+          </div>
+        </div>
+      </section>
+    </div>
   </main>
+
+  <div class="ks-sidebar-tooltip" id="ks-sidebar-tooltip" role="tooltip"></div>
+  <div class="ks-modal-backdrop" id="ks-settings-modal" data-settings-modal="true" data-mcp-settings="claude-code,cursor,codex-cli">
+    <select class="lang-selector" data-i18n-switcher="true" aria-label="Interface Language">
+      <option value="zh">中文</option>
+      <option value="en">EN</option>
+    </select>
+  </div>
 </div>`.trim();
 }

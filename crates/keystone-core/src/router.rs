@@ -323,6 +323,7 @@ impl StructurerRouter {
                 links,
                 falsifies: Vec::new(),
                 supersedes: Vec::new(),
+                sources: Vec::new(),
             });
 
             prev_node_id = Some(node_id);

@@ -51,6 +51,7 @@ fn test_m2_exit_gate_1_500_node_3d_layout_determinism_and_zero_overlap() {
                 links: vec![],
                 falsifies: vec![],
                 supersedes: vec![],
+                sources: vec![],
             });
         }
 
@@ -94,6 +95,7 @@ fn test_m2_exit_gate_1_500_node_3d_layout_determinism_and_zero_overlap() {
                 links: vec![],
                 falsifies: vec![],
                 supersedes: vec![],
+                sources: vec![],
             });
         }
         vault
@@ -215,6 +217,7 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
                         links: vec![],
                         falsifies: vec![],
                         supersedes: vec![],
+                        sources: vec![],
                     },
                     UpsertNodeInput {
                         id: "B".to_string(),
@@ -231,6 +234,7 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
                         links: vec![],
                         falsifies: vec![],
                         supersedes: vec![],
+                        sources: vec![],
                     },
                     UpsertNodeInput {
                         id: "C".to_string(),
@@ -247,6 +251,7 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
                         links: vec![],
                         falsifies: vec![],
                         supersedes: vec![],
+                        sources: vec![],
                     },
                 ],
             },
@@ -327,6 +332,7 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
                 links: vec!["#prin-001".to_string()],
                 falsifies: vec![],
                 supersedes: vec!["#B".to_string()],
+                sources: vec![],
             }],
         })
         .unwrap();

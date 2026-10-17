@@ -84,6 +84,8 @@ pub struct RecalledNode {
     pub is_folded: bool,
     pub entities: Vec<String>,
     pub content: String,
+    #[serde(default)]
+    pub sources: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -265,6 +267,7 @@ impl GraphDb {
                 content TEXT NOT NULL,
                 section_heading TEXT,
                 line_number INTEGER,
+                sources_json TEXT NOT NULL DEFAULT '[]',
                 layout_x REAL NOT NULL DEFAULT 0.0,
                 layout_y REAL NOT NULL DEFAULT 0.0,
                 layout_z REAL NOT NULL DEFAULT 0.0,
@@ -352,6 +355,10 @@ impl GraphDb {
             );
             "#,
         )?;
+        let _ = self.conn.execute(
+            "ALTER TABLE nodes ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
         Ok(())
     }
 
@@ -455,15 +462,16 @@ impl GraphDb {
         let layout_x = idx as f64 * 10.0;
         let layout_y = layer as f64 * 5.0;
         let layout_z = if branch_id == MAIN_BRANCH { 0.0 } else { 15.0 };
+        let sources_json = serde_json::to_string(&node.sources)?;
 
         tx.prepare_cached(
             r#"
             INSERT OR REPLACE INTO nodes (
                 id, branch_id, case_id, layer, node_type,
                 event_time, recorded_at, invalidated_at, status, is_folded,
-                content, section_heading, line_number,
+                content, section_heading, line_number, sources_json,
                 layout_x, layout_y, layout_z
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
             "#,
         )?
         .execute(params![
@@ -480,6 +488,7 @@ impl GraphDb {
             node.content,
             node.section_heading,
             node.line_number as i64,
+            sources_json,
             layout_x,
             layout_y,
             layout_z,
@@ -993,7 +1002,7 @@ impl GraphDb {
                 .query_row(
                     r#"
                     SELECT id, case_id, branch_id, layer, node_type,
-                           event_time, recorded_at, invalidated_at, status, is_folded, content
+                           event_time, recorded_at, invalidated_at, status, is_folded, content, COALESCE(sources_json, '[]')
                     FROM nodes
                     WHERE branch_id = ?1 AND id = ?2
                     "#,
@@ -1011,6 +1020,7 @@ impl GraphDb {
                             row.get::<_, String>(8)?,
                             row.get::<_, i64>(9)? != 0,
                             row.get::<_, String>(10)?,
+                            row.get::<_, String>(11)?,
                         ))
                     },
                 )
@@ -1028,6 +1038,7 @@ impl GraphDb {
                 status,
                 is_folded,
                 content,
+                sources_json,
             )) = row_opt
             {
                 if layer == 5 {
@@ -1065,6 +1076,7 @@ impl GraphDb {
                 let entities: Vec<String> = ent_stmt
                     .query_map(params![branch_id, id], |r| r.get(0))?
                     .collect::<std::result::Result<Vec<_>, _>>()?;
+                let sources: Vec<String> = serde_json::from_str(&sources_json).unwrap_or_default();
 
                 visible_node_ids.insert(id.clone());
                 touched_case_ids.insert(case_id.clone());
@@ -1086,6 +1098,7 @@ impl GraphDb {
                     is_folded,
                     entities,
                     content,
+                    sources,
                 });
             }
         }
@@ -1276,13 +1289,13 @@ impl GraphDb {
             INSERT OR REPLACE INTO nodes (
                 id, branch_id, case_id, layer, node_type,
                 event_time, recorded_at, invalidated_at, status, is_folded,
-                content, section_heading, line_number,
+                content, section_heading, line_number, sources_json,
                 layout_x, layout_y, layout_z
             )
             SELECT
                 id, ?1, case_id, layer, node_type,
                 event_time, recorded_at, invalidated_at, status, is_folded,
-                content, section_heading, line_number,
+                content, section_heading, line_number, COALESCE(sources_json, '[]'),
                 layout_x, layout_y, 15.0
             FROM nodes
             WHERE branch_id = ?2 AND case_id = ?3

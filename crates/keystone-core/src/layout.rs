@@ -71,6 +71,8 @@ pub struct NodeSpatialLayout {
     pub invalidated_at: Option<String>,
     pub content: String,
     pub line_number: usize,
+    #[serde(default)]
+    pub sources: Vec<String>,
     pub pos_2d: Vec3,
     pub pos_2_5d: Vec3,
     pub pos_3d: Vec3,
@@ -119,6 +121,7 @@ struct RawNodeRow {
     invalidated_at: Option<String>,
     content: String,
     line_number: i64,
+    sources_json: String,
 }
 
 impl GraphDb {
@@ -149,14 +152,14 @@ impl GraphDb {
         let sql = if include_what_if_branches {
             r#"
             SELECT id, branch_id, case_id, layer, node_type, status,
-                   event_time, recorded_at, invalidated_at, COALESCE(line_number, 0), COALESCE(content, '')
+                   event_time, recorded_at, invalidated_at, COALESCE(line_number, 0), COALESCE(content, ''), COALESCE(sources_json, '[]')
             FROM nodes
             WHERE is_folded = 0 OR status = 'falsified'
             "#
         } else {
             r#"
             SELECT id, branch_id, case_id, layer, node_type, status,
-                   event_time, recorded_at, invalidated_at, COALESCE(line_number, 0), COALESCE(content, '')
+                   event_time, recorded_at, invalidated_at, COALESCE(line_number, 0), COALESCE(content, ''), COALESCE(sources_json, '[]')
             FROM nodes
             WHERE branch_id = 'main' AND (is_folded = 0 OR status = 'falsified')
             "#
@@ -183,6 +186,7 @@ impl GraphDb {
                     invalidated_at: r.get(8)?,
                     line_number: r.get(9)?,
                     content: r.get(10)?,
+                    sources_json: r.get(11)?,
                 })
             })?;
             mapped.collect::<std::result::Result<Vec<_>, _>>()?
@@ -311,6 +315,8 @@ impl GraphDb {
                 (t_idx as f64) * 20.0 + branch_z_3d,
             );
 
+            let sources: Vec<String> = serde_json::from_str(&r.sources_json).unwrap_or_default();
+
             node_layouts.push(NodeSpatialLayout {
                 node_id: r.id,
                 branch_id: r.branch_id,
@@ -325,6 +331,7 @@ impl GraphDb {
                 invalidated_at: r.invalidated_at,
                 content: r.content,
                 line_number: r.line_number.max(0) as usize,
+                sources,
                 pos_2d,
                 pos_2_5d,
                 pos_3d,

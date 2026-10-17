@@ -182,6 +182,8 @@ pub struct AstNode {
     pub section_heading: Option<String>,
     pub line_number: usize,
     pub edge_groups: Vec<InlineEdgeGroup>,
+    #[serde(default)]
+    pub sources: Vec<String>,
 }
 
 impl AstNode {
@@ -283,6 +285,12 @@ impl AstNode {
                 lines.push(eg.format_markdown_line());
             }
         }
+        for src in &self.sources {
+            let trimmed = src.trim();
+            if !trimmed.is_empty() {
+                lines.push(format!("  - @source: {trimmed}"));
+            }
+        }
         lines
     }
 }
@@ -378,12 +386,17 @@ pub fn parse_case_markdown(raw: &str) -> Result<ParsedCaseDoc> {
             }
         }
 
-        // Check for 2-space indented inline edge declaration `  - ...`
+        // Check for 2-space indented inline edge or @source declaration `  - ...`
         if (trimmed_end.starts_with("  - ") || trimmed_end.starts_with("\t- ")) && !nodes.is_empty()
         {
-            if let Some(edge_group) = parse_inline_edge_line(trimmed_end.trim_start())? {
+            let trimmed_start = trimmed_end.trim_start();
+            if let Some(edge_group) = parse_inline_edge_line(trimmed_start)? {
                 if let Some(last_node) = nodes.last_mut() {
                     last_node.edge_groups.push(edge_group);
+                }
+            } else if let Some(source_ref) = parse_inline_source_line(trimmed_start) {
+                if let Some(last_node) = nodes.last_mut() {
+                    last_node.sources.push(source_ref);
                 }
             }
         }
@@ -480,6 +493,7 @@ fn parse_node_declaration_line(
         section_heading,
         line_number,
         edge_groups: Vec::new(),
+        sources: Vec::new(),
     }))
 }
 
@@ -572,6 +586,19 @@ fn parse_inline_edge_line(trimmed: &str) -> Result<Option<InlineEdgeGroup>> {
         relation,
         target_ids,
     }))
+}
+
+fn parse_inline_source_line(trimmed: &str) -> Option<String> {
+    let body = trimmed.strip_prefix("- ")?.trim();
+    let raw = body
+        .strip_prefix("@source:")
+        .or_else(|| body.strip_prefix("source:"))?;
+    let cleaned = raw.trim();
+    if cleaned.is_empty() {
+        None
+    } else {
+        Some(cleaned.to_string())
+    }
 }
 
 /// Parses a `principles/*.md` file into `ParsedPrinciplesDoc`.
@@ -677,6 +704,8 @@ pub struct UpsertNodeInput {
     pub falsifies: Vec<String>,
     #[serde(default)]
     pub supersedes: Vec<String>,
+    #[serde(default)]
+    pub sources: Vec<String>,
 }
 
 impl UpsertNodeInput {
@@ -762,6 +791,7 @@ impl UpsertNodeInput {
             section_heading,
             line_number: 0,
             edge_groups,
+            sources: self.sources,
         }
     }
 }
@@ -823,7 +853,15 @@ pub fn weave_upsert_into_case_markdown(
         for node in nodes_to_upsert {
             let target_id = normalize_node_id(&node.id);
             if let Some((start_idx, end_idx)) = find_node_line_span(&body_lines, &target_id) {
-                let replacement = node.to_markdown_lines();
+                let mut merged_node = node.clone();
+                if merged_node.sources.is_empty() {
+                    if let Ok(Some(existing_node)) =
+                        parse_node_block(&body_lines[start_idx..end_idx])
+                    {
+                        merged_node.sources = existing_node.sources;
+                    }
+                }
+                let replacement = merged_node.to_markdown_lines();
                 body_lines.splice(start_idx..end_idx, replacement);
             } else {
                 remaining_new_nodes.push(node);
@@ -1005,8 +1043,11 @@ fn parse_node_block(block_lines: &[String]) -> Result<Option<AstNode>> {
     for line in &block_lines[1..] {
         let trimmed = line.trim_end();
         if trimmed.starts_with("  - ") || trimmed.starts_with("\t- ") {
-            if let Some(eg) = parse_inline_edge_line(trimmed.trim_start())? {
+            let trimmed_start = trimmed.trim_start();
+            if let Some(eg) = parse_inline_edge_line(trimmed_start)? {
                 node.edge_groups.push(eg);
+            } else if let Some(source_ref) = parse_inline_source_line(trimmed_start) {
+                node.sources.push(source_ref);
             }
         }
     }

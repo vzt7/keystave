@@ -36,6 +36,7 @@ fn test_m1_exit_gate_1_round_trip_and_byte_exact_undo() {
             links: vec!["#prin-001".to_string()],
             falsifies: vec![],
             supersedes: vec![],
+            sources: vec![],
         }],
     };
 
@@ -119,6 +120,7 @@ fn test_m1_exit_gate_2_sync_and_1000_node_recall_performance() {
                 links: vec![],
                 falsifies: vec![],
                 supersedes: vec![],
+                sources: vec![],
             });
         }
 
@@ -234,6 +236,7 @@ fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
                         links: vec![],
                         falsifies: vec![],
                         supersedes: vec![],
+                        sources: vec![],
                     },
                     UpsertNodeInput {
                         id: "d-01".to_string(),
@@ -250,6 +253,7 @@ fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
                         links: vec![],
                         falsifies: vec![],
                         supersedes: vec![],
+                        sources: vec![],
                     },
                     UpsertNodeInput {
                         id: "f-02".to_string(),
@@ -266,6 +270,7 @@ fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
                         links: vec![],
                         falsifies: vec![],
                         supersedes: vec![],
+                        sources: vec![],
                     },
                 ],
             },
@@ -350,6 +355,7 @@ fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
                 links: vec!["#prin-001".to_string()],
                 falsifies: vec![],
                 supersedes: vec![],
+                sources: vec![],
             }],
         })
         .unwrap();
@@ -360,5 +366,46 @@ fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
     assert_eq!(
         md_raw, md_after_branch,
         "`what-if/*` branch must never pollute main `.md` files"
+    );
+}
+
+#[test]
+fn test_sources_provenance_round_trip_and_extract() {
+    let tmp = TempDir::new().unwrap();
+    let mut vault = Vault::init(tmp.path()).unwrap();
+
+    // Verify sample source file was created in `sources/`
+    assert!(tmp.path().join("sources/2026-06-17-w-meeting.md").exists());
+
+    // Distill an excerpt from `sources/2026-06-17-w-meeting.md` into `cases/2025-w-partnership.md`
+    let extracted = vault
+        .extract_source_into_case(
+            "2025-w-partnership",
+            Some("从来源手稿提炼".to_string()),
+            "@2026-06-28 @W女士 补充核实：对方此前关联公司已有两起股权冻结；决定永久列入黑名单",
+            "sources/2026-06-17-w-meeting.md#L12-L15 \"6月17日晚间语音通话随记\"",
+            "2026-06-28",
+            "source-distiller",
+        )
+        .unwrap();
+    assert!(!extracted.upserted_node_ids.is_empty());
+
+    let case_md = fs::read_to_string(tmp.path().join("cases/2025-w-partnership.md")).unwrap();
+    assert!(
+        case_md.contains(
+            "  - @source: sources/2026-06-17-w-meeting.md#L12-L15 \"6月17日晚间语音通话随记\""
+        ),
+        "Case markdown must include indented `- @source:` citation line"
+    );
+
+    let scene = vault.compute_layout(false, false).unwrap();
+    let cited_node = scene
+        .nodes
+        .iter()
+        .find(|n| n.node_id == extracted.upserted_node_ids[0])
+        .expect("extracted node in scene");
+    assert_eq!(
+        cited_node.sources,
+        vec!["sources/2026-06-17-w-meeting.md#L12-L15 \"6月17日晚间语音通话随记\""]
     );
 }

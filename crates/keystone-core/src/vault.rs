@@ -148,11 +148,13 @@ impl Vault {
         let themes_dir = ks_dir.join("themes");
         let principles_dir = root.join("principles");
         let cases_dir = root.join("cases");
+        let sources_dir = root.join("sources");
 
         fs::create_dir_all(&modes_dir)?;
         fs::create_dir_all(&themes_dir)?;
         fs::create_dir_all(&principles_dir)?;
         fs::create_dir_all(&cases_dir)?;
+        fs::create_dir_all(&sources_dir)?;
 
         write_if_missing(&root.join(".gitignore"), templates::VAULT_GITIGNORE)?;
         write_if_missing(&ks_dir.join("config.toml"), templates::DEFAULT_CONFIG_TOML)?;
@@ -190,6 +192,10 @@ impl Vault {
         write_if_missing(
             &cases_dir.join("2025-w-partnership.md"),
             templates::SAMPLE_CASE_W_PARTNERSHIP_MD,
+        )?;
+        write_if_missing(
+            &sources_dir.join("2026-06-17-w-meeting.md"),
+            templates::SAMPLE_SOURCE_W_MEETING_MD,
         )?;
 
         let mut vault = Self::open(&root)?;
@@ -305,7 +311,9 @@ impl Vault {
             .to_string_lossy()
             .replace('\\', "/");
 
-        if rel_path.starts_with("principles/") {
+        if rel_path.starts_with("sources/") {
+            Ok(false)
+        } else if rel_path.starts_with("principles/") {
             let doc = parse_principles_markdown(&raw)?;
             self.db.sync_principles_doc(&rel_path, &content_hash, &doc)
         } else {
@@ -556,7 +564,7 @@ impl Vault {
     ) -> Result<UpsertCaseResponse> {
         let mut stmt = self.db.connection().prepare(
             r#"
-            SELECT n.id, n.node_type, n.event_time, n.is_folded, n.recorded_at, n.invalidated_at, n.content
+            SELECT n.id, n.node_type, n.event_time, n.is_folded, n.recorded_at, n.invalidated_at, n.content, COALESCE(n.sources_json, '[]')
             FROM nodes n
             WHERE n.branch_id = ?1
               AND n.case_id = ?2
@@ -578,13 +586,24 @@ impl Vault {
                     r.get::<_, String>(4)?,
                     r.get::<_, Option<String>>(5)?,
                     r.get::<_, String>(6)?,
+                    r.get::<_, String>(7)?,
                 ))
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         drop(stmt);
 
         let mut nodes_to_promote = Vec::new();
-        for (id, node_type, event_time, is_folded, recorded_at, invalidated_at, content) in rows {
+        for (
+            id,
+            node_type,
+            event_time,
+            is_folded,
+            recorded_at,
+            invalidated_at,
+            content,
+            sources_json,
+        ) in rows
+        {
             let mut ent_stmt = self.db.connection().prepare(
                 "SELECT entity_name FROM node_entities WHERE branch_id = ?1 AND node_id = ?2 ORDER BY entity_name",
             )?;
@@ -592,6 +611,7 @@ impl Vault {
                 .query_map(rusqlite::params![branch_id, id], |r| r.get(0))?
                 .collect::<std::result::Result<Vec<_>, _>>()?;
             drop(ent_stmt);
+            let sources: Vec<String> = serde_json::from_str(&sources_json).unwrap_or_default();
 
             let mut causes = Vec::new();
             let mut supports = Vec::new();
@@ -657,6 +677,7 @@ impl Vault {
                 links,
                 falsifies,
                 supersedes,
+                sources,
             });
         }
 
@@ -741,6 +762,67 @@ impl Vault {
             recall_ctx.as_ref(),
             default_date,
         )?;
+        self.upsert(&upsert_req, source_channel)
+    }
+
+    /// Distills raw prose or excerpts from a `sources/*.md` manuscript into structured nodes
+    /// in `cases/<case_id>.md`, automatically attaching an indented `- @source: ...` provenance link.
+    pub fn extract_source_into_case(
+        &mut self,
+        case_id: &str,
+        section_heading: Option<String>,
+        raw_text: &str,
+        source_citation: &str,
+        default_date: &str,
+        source_channel: &str,
+    ) -> Result<UpsertCaseResponse> {
+        let default_mode = self.config.vault.default_mode.clone();
+        let mode_schema = self.get_mode_schema(&default_mode)?;
+        let recall_ctx = self
+            .recall(&RecallRequest {
+                query: Some(raw_text.to_string()),
+                include_principles: true,
+                ..Default::default()
+            })
+            .ok();
+
+        let router = crate::router::StructurerRouter::new(self.config.router.clone());
+        let ctx = crate::router::StructuringContext {
+            case_id: case_id.to_string(),
+            section_heading,
+            raw_text: raw_text.to_string(),
+        };
+        let mut upsert_req = router.structure_natural_language(
+            &ctx,
+            &mode_schema,
+            recall_ctx.as_ref(),
+            default_date,
+        )?;
+        let citation = source_citation.trim().to_string();
+        let existing_count = self
+            .db
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM nodes WHERE case_id = ?1 AND branch_id = 'main'",
+                rusqlite::params![case_id],
+                |r| r.get::<_, usize>(0),
+            )
+            .unwrap_or(0);
+        let mut prev_id: Option<String> = None;
+        for (i, node) in upsert_req.nodes.iter_mut().enumerate() {
+            let prefix = &node.node_type[..1.min(node.node_type.len())];
+            let new_id = format!("{prefix}-src-{:02}", existing_count + i + 1);
+            if let Some(ref pid) = prev_id {
+                node.causes = vec![format!("#{pid}")];
+            } else {
+                node.causes.clear();
+            }
+            node.id = new_id.clone();
+            prev_id = Some(new_id);
+            if !citation.is_empty() && !node.sources.contains(&citation) {
+                node.sources.push(citation.clone());
+            }
+        }
         self.upsert(&upsert_req, source_channel)
     }
 

@@ -498,7 +498,7 @@ impl KeystoneWgpuRenderer {
         let mut vertices =
             Vec::with_capacity((scene.nodes.len() * 6) + (scene.edges.len() * 24) + 120);
 
-        // Pass 1: Procedural Anti-Aliased Time Grid Ribbons
+        // Pass 1: Procedural Anti-Aliased Time Grid Ribbons & Theme-Matched 3D World Geometry
         for gx in (-2..=12).map(|i| i as f32 * 24.0) {
             push_ribbon_segment(
                 &mut vertices,
@@ -508,6 +508,50 @@ impl KeystoneWgpuRenderer {
                 self.theme.grid_color,
                 [0.0, LIVE_SCRUBBER_DAY, 0.0, 0.0],
             );
+        }
+        if self.theme.id == "outer_wilds_stars" {
+            // Astrolabe Orbital Rings in 3D space
+            let ring_segments = 16usize;
+            for radius in [28.0_f32, 56.0_f32] {
+                for seg in 0..ring_segments {
+                    let a0 = (seg as f32 / ring_segments as f32) * std::f32::consts::TAU;
+                    let a1 = ((seg + 1) as f32 / ring_segments as f32) * std::f32::consts::TAU;
+                    let p0 = GVec3::new(72.0 + radius * a0.cos(), 20.0 + radius * a0.sin(), -0.2);
+                    let p1 = GVec3::new(72.0 + radius * a1.cos(), 20.0 + radius * a1.sin(), -0.2);
+                    push_ribbon_segment(
+                        &mut vertices,
+                        p0,
+                        p1,
+                        0.06,
+                        self.theme.entity_ribbon_color,
+                        [0.0, LIVE_SCRUBBER_DAY, 0.0, 0.0],
+                    );
+                }
+            }
+        } else if self.theme.id == "blueprint_cad" {
+            // Precision CAD Horizontal Calibration Bus Rails
+            for gy in (-1..=5).map(|i| i as f32 * 20.0) {
+                push_ribbon_segment(
+                    &mut vertices,
+                    GVec3::new(-48.0, gy, -0.1),
+                    GVec3::new(288.0, gy, -0.1),
+                    0.07,
+                    self.theme.grid_color,
+                    [0.0, LIVE_SCRUBBER_DAY, 0.0, 0.0],
+                );
+            }
+        } else {
+            // Sacred Timeline Horizon Conduit Rails
+            for gy in [0.0_f32, 32.0_f32] {
+                push_ribbon_segment(
+                    &mut vertices,
+                    GVec3::new(-48.0, gy, -0.08),
+                    GVec3::new(288.0, gy, -0.08),
+                    0.10,
+                    self.theme.positive_edge_color,
+                    [0.0, LIVE_SCRUBBER_DAY, 0.0, 0.0],
+                );
+            }
         }
 
         // Compute interpolated world-space node centers once and cache for both Card Quads and Edge Drift Verification

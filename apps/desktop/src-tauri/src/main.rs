@@ -984,26 +984,34 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: var(--text-muted);
     font-size: var(--fs-2xs);
     font-family: var(--font-mono);
-    padding-left: 4px;
-    max-width: 180px;
+    padding: 2.5px 8px;
+    border-radius: 999px;
+    background: #0F0F15;
+    border: 1px solid var(--border-hairline);
+    max-width: 156px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     flex-shrink: 0;
   }
-  .cursor-link-indicator {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
-    color: var(--text-secondary);
-    background: #101015;
-    border: 1px solid var(--border-hairline);
-    padding: 3.5px 8px;
-    border-radius: 5px;
-    white-space: nowrap;
+  .save-badge::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #10B981;
+    box-shadow: 0 0 6px rgba(16, 185, 129, 0.55);
     flex-shrink: 0;
+  }
+  .cursor-link-indicator,
+  .topbar-right #theme-select {
+    display: none;
+  }
+  .ks-icon-only-btn {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    justify-content: center;
   }
 
   /* ── Main 3-Column Unified Workspace (Ribbon | Resizable & Collapsible Left Sidebar | Unified Main Stage) ── */
@@ -1022,7 +1030,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     user-select: none !important;
   }
 
-  /* Column 0: Minimalist Monochrome MingCute Icon Ribbon */
+  /* Column 0: Minimalist Monochrome MingCute Icon Ribbon (Dedicated Sidebar View Switcher) */
   .obsidian-ribbon {
     width: 44px;
     min-width: 44px;
@@ -1033,12 +1041,13 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: flex;
     flex-direction: column;
     align-items: center;
-    padding: 12px 0;
-    gap: 8px;
+    padding: 10px 0;
+    gap: 6px;
     color: var(--text-muted);
     z-index: 90;
   }
   .ribbon-icon {
+    position: relative;
     width: 30px;
     height: 30px;
     border-radius: 6px;
@@ -1059,6 +1068,16 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: var(--text-primary);
     border-color: var(--border-hairline);
   }
+  .ribbon-icon.active::before {
+    content: "";
+    position: absolute;
+    left: -7px;
+    top: 7px;
+    bottom: 7px;
+    width: 2px;
+    border-radius: 2px;
+    background: #F59E0B;
+  }
 
   /* Column 1: Left Vault Explorer Sidebar — Resizable (180px..420px), Docked when Active, Out-of-Flow Floating on Hover when Collapsed */
   .obsidian-sidebar {
@@ -1074,7 +1093,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     min-height: 0;
     overflow: hidden;
     padding: 10px 8px 8px 8px;
-    gap: 10px;
+    gap: 8px;
     z-index: 80;
     transition:
       transform 0.2s var(--ease-spring),
@@ -1133,21 +1152,39 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .obsidian-workspace[data-sidebar-resizing="true"] .sidebar-resize-handle::after {
     background: rgba(245, 166, 35, 0.65);
   }
-  .sidebar-primary-docs {
-    flex: 1.45;
-    min-height: 150px;
-    display: flex;
+
+  /* Dedicated Full-Height Sidebar Panels switched via .obsidian-ribbon [data-sidebar-tab] */
+  .sidebar-tab-panel {
+    display: none;
+    flex: 1;
+    min-height: 0;
     flex-direction: column;
     overflow: hidden;
   }
-  .sidebar-primary-entities {
+  .obsidian-sidebar[data-sidebar-tab="docs"] .sidebar-tab-panel[data-tab-panel="docs"],
+  .obsidian-sidebar[data-sidebar-tab="entities"] .sidebar-tab-panel[data-tab-panel="entities"],
+  .obsidian-sidebar[data-sidebar-tab="mutations"] .sidebar-tab-panel[data-tab-panel="mutations"] {
+    display: flex;
+    animation: ksSidebarPanelIn 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes ksSidebarPanelIn {
+    from {
+      opacity: 0.4;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  .sidebar-primary-docs,
+  .sidebar-primary-entities,
+  .sidebar-primary-mutations {
     flex: 1;
-    min-height: 110px;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    border-top: 1px solid var(--border-hairline);
-    padding-top: 10px;
   }
   .sidebar-section-header {
     display: flex;
@@ -1159,8 +1196,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     letter-spacing: 0.05em;
     color: var(--text-muted);
     text-transform: uppercase;
-    margin-bottom: 6px;
-    padding: 0 6px;
+    margin-bottom: 8px;
+    padding: 2px 6px 6px 6px;
+    border-bottom: 1px solid var(--border-hairline);
     white-space: nowrap;
     flex-shrink: 0;
   }
@@ -1259,7 +1297,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: flex;
     flex-wrap: wrap;
     align-content: flex-start;
-    gap: 5px;
+    gap: 6px;
     padding: 2px 4px;
     overflow-y: auto;
     overflow-x: hidden;
@@ -1299,84 +1337,31 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     padding-left: 2px;
   }
 
-  /* ── Item 6 & Item 3: Compact Collapsible Mutation Log + Bottom Settings Footer ── */
-  .sidebar-bottom-dock {
-    margin-top: auto;
-    flex-shrink: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    border-top: 1px solid var(--border-hairline);
-    padding-top: 8px;
-  }
-  .sidebar-mutation-compact-wrap {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-  }
-  .sidebar-mutation-toggle-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 6px;
-    width: 100%;
-    padding: 5.5px 8px;
-    border-radius: 6px;
-    background: #0E0E13;
-    border: 1px solid var(--border-hairline);
-    color: var(--text-muted);
-    font-size: var(--fs-xs);
-    font-family: var(--font-sans);
-    cursor: pointer;
-    white-space: nowrap;
-    transition: all 0.14s ease;
-  }
-  .sidebar-mutation-toggle-bar:hover {
-    background: #15151E;
-    color: var(--text-primary);
-    border-color: var(--border-strong);
-  }
-  .mut-toggle-left {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
+  /* ── Mutation Log Panel inside Left Sidebar ── */
   .mut-toggle-latest {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     color: var(--text-faint);
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 78px;
-  }
-  .mut-chevron {
-    font-size: var(--fs-2xs);
-    color: var(--text-muted);
-    transition: transform 0.16s ease;
-  }
-  .sidebar-mutation-compact-wrap.expanded .mut-chevron {
-    transform: rotate(180deg);
+    max-width: 96px;
+    text-transform: none;
   }
   #sidebar-mutation-list {
     list-style: none;
-    display: none;
-    flex-direction: column;
-    gap: 4px;
-    max-height: 132px;
-    overflow-y: auto;
-    padding: 2px 1px;
-  }
-  .sidebar-mutation-compact-wrap.expanded #sidebar-mutation-list {
     display: flex;
+    flex-direction: column;
+    gap: 5px;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 2px 2px;
   }
   .mutation-card {
     background: #101015;
     border: 1px solid var(--border-hairline);
-    border-radius: 5px;
-    padding: 5px 8px;
+    border-radius: 6px;
+    padding: 6px 8px;
     font-size: var(--fs-2xs);
   }
   .mut-summary {
@@ -1809,7 +1794,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
   /* Mode B: Right-Side Floating Drawer Container (when in "canvas" stage mode)
    * Positioned with 8px breathing room below top `.pane-tab-bar` (38px -> top: 46px)
-   * and 8px breathing room above bottom `.aeon-scrubber-dock` (~90px -> bottom: 98px)
+   * and 8px breathing room above bottom compact `.aeon-scrubber-dock` (52px -> bottom: 60px)
    * so top, bottom, and left borders are never occluded by sibling containers.
    * Unhovered border remains subtly faded; highlights cleanly on hover.
    */
@@ -1817,7 +1802,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     position: absolute;
     top: 46px;
     right: 0;
-    bottom: 98px;
+    bottom: 60px;
     width: 560px;
     min-width: 560px;
     max-width: 560px;
@@ -1926,8 +1911,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
 
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="closed"] .drawer-full-body,
-  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="peek"] .drawer-full-body {
-    pointer-events: none;
+  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="peek"] .drawer-full-body,
+  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="closed"] .drawer-view,
+  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="peek"] .drawer-view {
+    pointer-events: none !important;
     user-select: none;
   }
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="expanded"] .drawer-full-body {
@@ -1936,6 +1923,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
 
   .drawer-full-body {
+    position: relative;
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -2206,21 +2194,43 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     min-width: 0;
   }
   .drawer-view-seg {
-    display: inline-flex;
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
     align-items: center;
     background: #050507;
     border: 1px solid var(--border-hairline);
-    border-radius: 6px;
+    border-radius: 7px;
     padding: 2px;
-    gap: 2px;
+    gap: 0;
     flex-shrink: 0;
   }
+  .drawer-seg-slider {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    left: 2px;
+    width: calc(50% - 2px);
+    border-radius: 5px;
+    background: #171722;
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48);
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+    z-index: 0;
+  }
+  .obsidian-editor-pane[data-right-view="agent"] .drawer-seg-slider {
+    transform: translateX(100%);
+  }
   .drawer-seg-btn {
+    position: relative;
+    z-index: 1;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 5px;
-    padding: 3.5px 10px;
-    border-radius: 4px;
+    padding: 3.5px 11px;
+    border-radius: 5px;
     border: 1px solid transparent;
     background: transparent;
     color: var(--text-muted);
@@ -2229,15 +2239,13 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
-    transition: all 0.14s ease;
+    transition: color 0.18s ease;
   }
   .drawer-seg-btn:hover {
     color: var(--text-secondary);
   }
   .drawer-seg-btn.active {
-    background: #171721;
     color: var(--text-primary);
-    border-color: rgba(255, 255, 255, 0.12);
     font-weight: 600;
   }
   .drawer-head-actions {
@@ -2246,6 +2254,17 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 5px;
     min-width: 0;
     flex-shrink: 0;
+    animation: ksHeadActionsIn 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes ksHeadActionsIn {
+    from {
+      opacity: 0;
+      transform: translateX(6px);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0);
+    }
   }
   .obsidian-editor-pane[data-right-view="doc"] .drawer-head-actions[data-for="doc"] {
     display: inline-flex;
@@ -2326,20 +2345,46 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
   }
 
-  /* View toggling inside #obsidian-editor-pane */
+  /* Silky GPU-accelerated Crossfade & Spring Slide between 文档 and 助理 (Zero DOM reflow!) */
   .drawer-view {
-    display: none;
+    position: absolute;
+    inset: 0 0 0 6px;
+    display: flex;
     flex-direction: column;
-    flex: 1;
     min-height: 0;
     min-width: 0;
     overflow: hidden;
+    will-change: transform, opacity;
+    transition:
+      opacity 0.2s ease,
+      transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .unified-main-stage[data-stage-mode="preview"] .drawer-view {
+    inset: 0;
   }
   .obsidian-editor-pane[data-right-view="doc"] .drawer-view-doc {
-    display: flex;
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    pointer-events: auto;
+    z-index: 2;
+  }
+  .obsidian-editor-pane[data-right-view="doc"] .drawer-view-agent {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0);
+    pointer-events: none;
+    z-index: 1;
+  }
+  .obsidian-editor-pane[data-right-view="agent"] .drawer-view-doc {
+    opacity: 0;
+    transform: translate3d(-20px, 0, 0);
+    pointer-events: none;
+    z-index: 1;
   }
   .obsidian-editor-pane[data-right-view="agent"] .drawer-view-agent {
-    display: flex;
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    pointer-events: auto;
+    z-index: 2;
   }
   .doc-path-line {
     display: inline-flex;
@@ -3565,115 +3610,193 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .stat-pill.amber i { background: #F59E0B; }
   .stat-pill.rose i { background: #F43F5E; }
 
-  /* ── In-Canvas Zoom & Telemetry Bars ── */
+  /* ── In-Canvas Bottom-Right HUD & Integrated Help / Legend / Shortcuts Dialog ── */
   .canvas-zoom-hud {
     position: absolute;
     bottom: 10px;
-    right: 104px;
+    right: 100px;
     display: inline-flex;
     align-items: center;
     gap: 6px;
     background: #0E0E13;
     border: 1px solid var(--border-hairline);
-    border-radius: 6px;
-    padding: 3px 8px;
+    border-radius: 7px;
+    padding: 3px 6px 3px 9px;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     color: var(--text-secondary);
     white-space: nowrap;
-    z-index: 20;
+    z-index: 26;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    transition: right 0.28s var(--ease-spring), border-color 0.16s ease;
   }
-
-  #wgpu-telemetry-bar {
+  .unified-main-stage[data-stage-mode="canvas"][data-drawer-state="expanded"] .canvas-zoom-hud {
+    right: 572px;
+  }
+  .unified-main-stage[data-stage-mode="canvas"][data-drawer-state="closed"] .canvas-zoom-hud {
+    right: 14px;
+  }
+  .canvas-hud-sep {
+    width: 1px;
+    height: 12px;
+    background: var(--border-hairline);
+    margin: 0 1px;
+    flex-shrink: 0;
+  }
+  .canvas-help-btn {
+    width: 22px;
+    height: 22px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  }
+  .canvas-help-btn:hover,
+  .canvas-help-btn.active {
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+  .canvas-help-popover {
     position: absolute;
-    top: 10px;
-    left: 12px;
-    background: #0C0C10;
-    border: 1px solid var(--border-hairline);
-    border-radius: 6px;
-    padding: 4px 10px;
+    bottom: calc(100% + 8px);
+    right: 0;
+    width: 308px;
+    background: #101016;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    padding: 12px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+    white-space: normal;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translateY(6px) scale(0.97);
+    transform-origin: bottom right;
+    transition: opacity 0.16s ease, transform 0.18s var(--ease-spring), visibility 0.16s ease;
+    z-index: 40;
+  }
+  .canvas-help-popover.open {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translateY(0) scale(1);
+  }
+  .chp-section + .chp-section {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-hairline);
+  }
+  .chp-title {
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+    margin-bottom: 7px;
     display: flex;
     align-items: center;
-    gap: 10px;
+    justify-content: space-between;
+  }
+  .chp-legend-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 10px;
+  }
+  .chp-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     font-size: var(--fs-2xs);
+    color: var(--text-primary);
+  }
+  .chp-rows {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .chp-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: var(--fs-2xs);
+    color: var(--text-secondary);
+  }
+  .chp-kbd {
     font-family: var(--font-mono);
-    color: var(--text-muted);
-    white-space: nowrap;
-    pointer-events: none;
-    z-index: 20;
-  }
-  .telemetry-chip { display: inline-flex; align-items: center; gap: 4px; color: var(--text-secondary); white-space: nowrap; }
-  .telemetry-muted { color: var(--text-muted); white-space: nowrap; }
-  .restored-pill { color: #34D399; font-weight: 600; white-space: nowrap; }
-
-  .graph-legend-bar {
-    position: absolute;
-    bottom: 10px;
-    left: 12px;
-    background: #0C0C10;
+    font-size: 10.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: #181822;
     border: 1px solid var(--border-hairline);
-    border-radius: 6px;
-    padding: 4px 10px;
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    font-size: var(--fs-2xs);
-    color: var(--text-muted);
-    white-space: nowrap;
-    pointer-events: none;
-    z-index: 20;
+    color: var(--text-primary);
+    flex-shrink: 0;
+  }
+
+  /* Hidden legacy corner bars (kept in DOM for telemetry/i18n compatibility, zero visual clutter) */
+  #wgpu-telemetry-bar,
+  .graph-legend-bar {
+    display: none !important;
   }
   .legend-dot {
     display: inline-block;
     width: 6.5px;
     height: 6.5px;
     border-radius: 50%;
-    margin-right: 4px;
     flex-shrink: 0;
   }
 
-  /* ── Item 2: Authoritative Chronograph / NLE Bi-Temporal Timeline (.aeon-scrubber-dock) ──
+  /* ── Item 2: Single-Row Authoritative Chronograph Bi-Temporal Timeline (.aeon-scrubber-dock) ──
    * STRICTLY ZERO GRADIENTS. Pure solid surfaces, 1px hairline borders, Vernier ruler ticks,
-   * solid caliper playhead needle, and discrete logic-analyzer event blocks.
+   * solid caliper playhead needle, and discrete logic-analyzer event blocks in a sleek 52px bar.
    */
   .aeon-scrubber-dock {
     position: relative;
+    height: 52px;
     background: #08080B;
     border-top: 1px solid var(--border-hairline);
-    padding: 6px 14px 8px 14px;
+    padding: 6px 12px;
     display: flex;
-    flex-direction: column;
-    gap: 6px;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
     flex-shrink: 0;
     z-index: 28;
     user-select: none;
   }
   .aeon-scrubber-top {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    font-size: var(--fs-xs);
-    white-space: nowrap;
-    min-width: 0;
+    display: contents;
   }
   .aeon-scrubber-left, .aeon-scrubber-center, .aeon-scrubber-right {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
     flex-shrink: 0;
     white-space: nowrap;
     min-width: 0;
   }
-  .aeon-scrubber-title {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    color: var(--text-secondary);
-    font-weight: 600;
-    font-size: var(--fs-xs);
-    letter-spacing: 0.01em;
-    white-space: nowrap;
+  .aeon-scrubber-left {
+    order: 1;
+  }
+  .aeon-scrubber-center {
+    order: 2;
+  }
+  .aeon-scrubber-right {
+    order: 4;
+  }
+  .aeon-scrubber-title,
+  .tl-active-summary-badge {
+    display: none !important;
   }
   .timeline-transport-group {
     display: inline-flex;
@@ -3689,7 +3812,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: transparent;
     border: 1px solid transparent;
     color: var(--text-secondary);
-    padding: 3px 8px;
+    padding: 3px 7px;
     border-radius: 4px;
     font-size: var(--fs-2xs);
     font-family: var(--font-mono);
@@ -3716,14 +3839,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-width: 112px;
+    min-width: 104px;
     justify-content: center;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     color: var(--text-primary);
     font-weight: 600;
-    padding: 2.5px 9px;
-    border-radius: 4px;
+    padding: 3px 8px;
+    border-radius: 5px;
     background: #111117;
     border: 1px solid var(--border-hairline);
     cursor: pointer;
@@ -3746,23 +3869,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   #time-scrubber-label.historical .tl-led {
     background: #F59E0B;
   }
-  .tl-active-summary-badge {
-    font-size: var(--fs-2xs);
-    color: var(--text-secondary);
-    padding: 2.5px 8px;
-    background: #0D0D12;
-    border: 1px solid var(--border-hairline);
-    border-radius: 4px;
-    white-space: nowrap;
-    max-width: 240px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
 
   .timeline-metrics-strip {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     white-space: nowrap;
@@ -3785,8 +3896,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
   /* Recessed Chronograph Vernier Ruler Well (Zero Gradients!) */
   .kinetic-track-wrap {
+    order: 3;
+    flex: 1;
+    min-width: 180px;
     position: relative;
-    height: 44px;
+    height: 38px;
     background: #050507;
     border: 1px solid rgba(255, 255, 255, 0.085);
     border-radius: 6px;
@@ -4220,11 +4334,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <span>Keystone</span>
       </span>
       <select class="ks-select" id="project-select" title="Switch Active Project"></select>
-      <button class="ks-btn" id="new-project-btn" title="Create New Multi-Document Project"><span data-i18n="top.newProject">+ 新建项目</span></button>
-      <button class="ks-btn cmdk-trigger" id="open-cmdk-btn">
-        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_sparkles_2_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 11.8 8.2 17 10 11.8 11.8 10 17 8.2 11.8 3 10 8.2 8.2 10 3Z"/><path d="M18.5 14 19.4 16.6 22 17.5 19.4 18.4 18.5 21 17.6 18.4 15 17.5 17.6 16.6 18.5 14Z"/></svg>
-        <span data-i18n="top.aiWeave">AI 助理</span>
-        <span class="kbd-hint">⌘K</span>
+      <button class="ks-btn" id="new-project-btn" title="创建新项目 (Create New Project)" style="padding:4px 7px">
+        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_add_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+        <span data-i18n="top.newProject" style="display:none">+ 新建项目</span>
       </button>
     </div>
 
@@ -4240,7 +4352,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           <span data-i18n="top.stagePreview">文档预览</span>
         </button>
       </div>
-      <span id="save-status-badge" class="save-badge" data-i18n="top.synced">已同步 (.md ⇄ SQLite)</span>
+      <span id="save-status-badge" class="save-badge" data-i18n="top.synced" title="Local Markdown ⇄ SQLite WAL (<5ms Sync)">已同步</span>
     </div>
 
     <div class="topbar-right">
@@ -4258,35 +4370,39 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_back_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
         <span data-i18n="top.undo">撤销</span>
       </button>
+      <button class="ks-btn cmdk-trigger" id="open-cmdk-btn" title="唤起 AI 助理 (⌘J / ⌘K)">
+        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_sparkles_2_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 11.8 8.2 17 10 11.8 11.8 10 17 8.2 11.8 3 10 8.2 8.2 10 3Z"/><path d="M18.5 14 19.4 16.6 22 17.5 19.4 18.4 18.5 21 17.6 18.4 15 17.5 17.6 16.6 18.5 14Z"/></svg>
+        <span data-i18n="top.aiWeave">AI 助理</span>
+        <span class="kbd-hint">⌘K</span>
+      </button>
     </div>
   </header>
 
   <!-- Main 3-Column Unified Workspace -->
   <main class="obsidian-workspace" id="obsidian-workspace" data-sidebar-state="pinned" data-sidebar-hover="false">
-    <!-- Far-Left MingCute Monochrome SVG Icon Ribbon -->
+    <!-- Far-Left MingCute Monochrome SVG Icon Ribbon (Dedicated Sidebar Panel Switcher) -->
     <nav class="obsidian-ribbon" id="obsidian-ribbon">
-      <div class="ribbon-icon active" id="ribbon-canvas-btn" data-ribbon-tab="canvas" title="Spatial Canvas Stage (Click active tab again to collapse sidebar)">
-        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layers_line" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 8.5 12 14l10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/><path d="m2 17.5 10 5.5 10-5.5"/></svg>
+      <div class="ribbon-icon active" id="ribbon-docs-btn" data-sidebar-tab="docs" title="项目案卷 (点击切换 / 再次点击收起侧栏 · 收起时悬停预览)">
+        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_folder_2_line" width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h3.8a2 2 0 0 1 1.6.8l1.2 1.6a1 1 0 0 0 .8.4h5.6A2.5 2.5 0 0 1 21 9.3v8.2a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z"/></svg>
       </div>
-      <div class="ribbon-icon" id="ribbon-preview-btn" data-ribbon-tab="preview" title="Document Preview Stage (Click active tab again to collapse sidebar)">
-        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2.5H6.8A2.3 2.3 0 0 0 4.5 4.8v14.4a2.3 2.3 0 0 0 2.3 2.3h10.4a2.3 2.3 0 0 0 2.3-2.3V7.5L14.5 2.5Z"/><path d="M14 2.5V8h5.5"/><path d="M8.5 13h7"/><path d="M8.5 17h4.5"/></svg>
+      <div class="ribbon-icon" id="ribbon-entities-btn" data-sidebar-tab="entities" title="实体脉络 (点击切换 / 再次点击收起侧栏 · 收起时悬停预览)">
+        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_group_line" width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7.5" r="3.2"/><path d="M3 19.5c0-3 2.7-5.2 6-5.2s6 2.2 6 5.2"/><circle cx="17" cy="8.5" r="2.5"/><path d="M16.5 14.5c2.5.3 4.5 2.1 4.5 4.8"/></svg>
       </div>
-      <div class="ribbon-icon" id="ribbon-overview-btn" data-ribbon-tab="overview" title="Toggle Project Panorama Overview">
-        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layout_grid_line" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3.5" y="3.5" rx="1.5"/><rect width="7" height="7" x="13.5" y="3.5" rx="1.5"/><rect width="7" height="7" x="13.5" y="13.5" rx="1.5"/><rect width="7" height="7" x="3.5" y="13.5" rx="1.5"/></svg>
-      </div>
-      <div class="ribbon-icon" id="ribbon-agent-btn" title="AI Copilot (⌘J)" onclick="document.getElementById('open-cmdk-btn').click()">
-        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_sparkles_2_line" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 11.8 8.2 17 10 11.8 11.8 10 17 8.2 11.8 3 10 8.2 8.2 10 3Z"/><path d="M18.5 14 19.4 16.6 22 17.5 19.4 18.4 18.5 21 17.6 18.4 15 17.5 17.6 16.6 18.5 14Z"/></svg>
+      <div class="ribbon-icon" id="ribbon-mutations-btn" data-sidebar-tab="mutations" title="变更历史 (点击切换 / 再次点击收起侧栏 · 收起时悬停预览)">
+        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_time_line" width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
       </div>
       <div style="margin-top:auto"></div>
-      <div class="ribbon-icon" id="ribbon-settings-btn" title="Preferences & Language Settings" onclick="document.getElementById('sidebar-settings-btn').click()">
-        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_settings_3_line" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="10" y1="6" y2="6"/><line x1="14" x2="20" y1="6" y2="6"/><circle cx="12" cy="6" r="2"/><line x1="4" x2="8" y1="12" y2="12"/><line x1="12" x2="20" y1="12" y2="12"/><circle cx="10" cy="12" r="2"/><line x1="4" x2="14" y1="18" y2="18"/><line x1="18" x2="20" y1="18" y2="18"/><circle cx="16" cy="18" r="2"/></svg>
+      <div class="ribbon-icon" id="ribbon-settings-btn" title="偏好设置 (Preferences & Language Settings)" onclick="document.getElementById('sidebar-settings-btn').click()">
+        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_settings_3_line" width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="10" y1="6" y2="6"/><line x1="14" x2="20" y1="6" y2="6"/><circle cx="12" cy="6" r="2"/><line x1="4" x2="8" y1="12" y2="12"/><line x1="12" x2="20" y1="12" y2="12"/><circle cx="10" cy="12" r="2"/><line x1="4" x2="14" y1="18" y2="18"/><line x1="18" x2="20" y1="18" y2="18"/><circle cx="16" cy="18" r="2"/></svg>
       </div>
     </nav>
 
-    <!-- Left Sidebar: Resizable (180px..420px), Docked when Active, Out-of-Flow Floating on Hover when Collapsed -->
-    <aside class="obsidian-sidebar" id="obsidian-sidebar">
+    <!-- Left Sidebar: Resizable (180px..420px), 100% Full-Height Active Panel, Docked when Active, Out-of-Flow Floating on Hover when Collapsed -->
+    <aside class="obsidian-sidebar" id="obsidian-sidebar" data-sidebar-tab="docs">
       <div class="sidebar-resize-handle" id="sidebar-resize-handle" title="Drag to resize sidebar (180px–420px, double-click to reset)"></div>
-      <section class="sidebar-primary-docs">
+
+      <!-- Tab Panel 1: Full-Height Project Case Documents -->
+      <section class="sidebar-tab-panel sidebar-primary-docs" data-tab-panel="docs">
         <div class="sidebar-section-header">
           <span class="sidebar-header-label">
             <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_folder_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h3.8a2 2 0 0 1 1.6.8l1.2 1.6a1 1 0 0 0 .8.4h5.6A2.5 2.5 0 0 1 21 9.3v8.2a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z"/></svg>
@@ -4298,7 +4414,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <ul id="vault-file-list"></ul>
       </section>
 
-      <section class="sidebar-primary-entities">
+      <!-- Tab Panel 2: Full-Height Entity Threads -->
+      <section class="sidebar-tab-panel sidebar-primary-entities" data-tab-panel="entities">
         <div class="sidebar-section-header">
           <span class="sidebar-header-label">
             <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_group_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7.5" r="3.2"/><path d="M3 19.5c0-3 2.7-5.2 6-5.2s6 2.2 6 5.2"/><circle cx="17" cy="8.5" r="2.5"/><path d="M16.5 14.5c2.5.3 4.5 2.1 4.5 4.8"/></svg>
@@ -4309,33 +4426,27 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <div class="entity-chips-wrap" id="sidebar-entity-list"></div>
       </section>
 
-      <!-- Item 6 & Item 3: Compact Collapsible Mutation Log + Bottom Settings Button -->
-      <div class="sidebar-bottom-dock">
-        <div class="sidebar-mutation-compact-wrap" id="sidebar-mutation-compact-wrap">
-          <button type="button" class="sidebar-mutation-toggle-bar" id="sidebar-mutation-toggle-btn" title="Click to toggle recent mutation log">
-            <span class="mut-toggle-left">
-              <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_time_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
-              <span data-i18n="sidebar.mutations">变更历史</span>
-              <span class="sidebar-count-pill" id="sidebar-mutation-count-pill">0</span>
-            </span>
-            <span class="mut-toggle-latest" id="sidebar-mutation-latest-label">就绪</span>
-            <span class="mut-chevron">▴</span>
-          </button>
-          <ul id="sidebar-mutation-list"></ul>
-        </div>
-
-        <button type="button" class="sidebar-settings-trigger" id="sidebar-settings-btn" title="Open Workspace Settings & Language Preferences">
-          <span class="settings-trigger-left">
-            <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_settings_3_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="10" y1="6" y2="6"/><line x1="14" x2="20" y1="6" y2="6"/><circle cx="12" cy="6" r="2"/><line x1="4" x2="8" y1="12" y2="12"/><line x1="12" x2="20" y1="12" y2="12"/><circle cx="10" cy="12" r="2"/><line x1="4" x2="14" y1="18" y2="18"/><line x1="18" x2="20" y1="18" y2="18"/><circle cx="16" cy="18" r="2"/></svg>
-            <span data-i18n="sidebar.settings">偏好设置</span>
+      <!-- Tab Panel 3: Full-Height Mutation History -->
+      <section class="sidebar-tab-panel sidebar-primary-mutations" data-tab-panel="mutations">
+        <div class="sidebar-section-header">
+          <span class="sidebar-header-label">
+            <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_time_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+            <span data-i18n="sidebar.mutations">变更历史</span>
+            <span class="sidebar-count-pill" id="sidebar-mutation-count-pill">0</span>
           </span>
-          <span class="settings-trigger-summary" id="sidebar-settings-summary-pill">中文 · 分层</span>
-        </button>
-      </div>
+          <span class="mut-toggle-latest" id="sidebar-mutation-latest-label">就绪</span>
+        </div>
+        <ul id="sidebar-mutation-list"></ul>
+      </section>
+
+      <!-- Hidden compatibility triggers for settings modal -->
+      <button type="button" id="sidebar-settings-btn" style="display:none" aria-hidden="true">
+        <span id="sidebar-settings-summary-pill">中文 · 分层</span>
+      </button>
     </aside>
 
     <!-- Unified Main Stage: Integrates Spatial Canvas + Pure Document Container Drawer / Full-Bleed Preview -->
-    <div class="unified-main-stage" id="unified-main-stage" data-stage-mode="canvas">
+    <div class="unified-main-stage" id="unified-main-stage" data-stage-mode="canvas" data-drawer-state="peek">
 
       <!-- Layer A: Full-Bleed Spatial Canvas (2D Workflow UX ⇄ 3D Isometric Low-Poly Sandbox) -->
       <section class="obsidian-graph-pane" id="obsidian-graph-pane">
@@ -4433,9 +4544,46 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             <span><i class="legend-dot" style="background:#38BDF8"></i><span data-i18n="legend.whatIf">平行分支 (What-If)</span></span>
             <span style="color:var(--text-faint)" data-i18n="legend.hint">· 点击模型定位文档 · Shift+拖拽旋转沙盘</span>
           </div>
-          <div class="canvas-zoom-hud">
+
+          <div class="canvas-zoom-hud" id="canvas-zoom-hud">
             <span id="canvas-zoom-label">92%</span>
             <button class="ks-btn" id="canvas-fit-btn" style="padding:1px 6px;font-size:var(--fs-2xs)"><span data-i18n="canvas.resetView">重置视角</span></button>
+            <span class="canvas-hud-sep" aria-hidden="true"></span>
+            <button type="button" class="canvas-help-btn" id="canvas-help-btn" title="图例、操作提示与快捷键 (?)" aria-label="Canvas Legend and Shortcuts">
+              <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_question_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.3a2.7 2.7 0 1 1 3.9 2.4c-.8.4-1.3 1-1.3 1.8v.3"/><circle cx="12" cy="17" r="0.9" fill="currentColor" stroke="none"/></svg>
+            </button>
+
+            <div class="canvas-help-popover" id="canvas-help-popover" role="dialog" aria-label="Canvas Legend and Shortcuts">
+              <div class="chp-section">
+                <div class="chp-title"><span data-i18n="help.legendTitle">节点状态与分支图例</span><span>Legend</span></div>
+                <div class="chp-legend-grid">
+                  <span class="chp-legend-item"><i class="legend-dot" style="background:#10B981"></i><span data-i18n="legend.active">有效 (Active)</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot" style="background:#F59E0B"></i><span data-i18n="legend.stale">待复核 (Stale)</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot" style="background:#F43F5E"></i><span data-i18n="legend.falsified">已证伪 (Falsified)</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot" style="background:#38BDF8"></i><span data-i18n="legend.whatIf">平行分支 (What-If)</span></span>
+                </div>
+              </div>
+
+              <div class="chp-section">
+                <div class="chp-title"><span data-i18n="help.controlsTitle">画布交互指南</span><span>Controls</span></div>
+                <div class="chp-rows">
+                  <div class="chp-row"><span data-i18n="help.clickNode">高亮因果链路并定位文档</span><span class="chp-kbd" data-i18n="help.clickNodeKey">点击节点</span></div>
+                  <div class="chp-row"><span data-i18n="help.dragNode">微调节点位置并自动保存</span><span class="chp-kbd" data-i18n="help.dragNodeKey">拖拽节点</span></div>
+                  <div class="chp-row"><span data-i18n="help.rotate3d">3D 沙盘自由旋转视角</span><span class="chp-kbd">Shift + Drag</span></div>
+                  <div class="chp-row"><span data-i18n="help.panZoom">平移画布 / 无抖动缩放</span><span class="chp-kbd">Drag / Wheel</span></div>
+                </div>
+              </div>
+
+              <div class="chp-section">
+                <div class="chp-title"><span data-i18n="help.shortcutsTitle">全局快捷键</span><span>Shortcuts</span></div>
+                <div class="chp-rows">
+                  <div class="chp-row"><span data-i18n="help.scAgent">唤起 / 收起右侧 AI 助理</span><span class="chp-kbd">⌘J / ⌘K</span></div>
+                  <div class="chp-row"><span data-i18n="help.scStage">切换空间画布 / 文档预览</span><span class="chp-kbd">⌘\</span></div>
+                  <div class="chp-row"><span data-i18n="help.scDim">切换 2D / 2.5D / 3D 视角</span><span class="chp-kbd">1 / 2 / 3</span></div>
+                  <div class="chp-row"><span data-i18n="help.scEsc">关闭弹窗 / 退回微露抽屉</span><span class="chp-kbd">Esc</span></div>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -4495,6 +4643,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <div class="drawer-edge-grip" aria-hidden="true"></div>
         <header class="drawer-head">
           <div class="drawer-view-seg" role="tablist" aria-label="Right panel view">
+            <span class="drawer-seg-slider" aria-hidden="true"></span>
             <button type="button" class="drawer-seg-btn active" data-right-view-btn="doc"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span data-i18n="panel.doc">文档</span></button>
             <button type="button" class="drawer-seg-btn" data-right-view-btn="agent"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_sparkles_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m10 3 1.8 4.7L16.5 9.5l-4.7 1.8L10 16l-1.8-4.7L3.5 9.5l4.7-1.8L10 3Z"/><path d="m18 14 .9 2.1L21 17l-2.1.9L18 20l-.9-2.1L15 17l2.1-.9L18 14Z"/></svg><span data-i18n="panel.agent">助理</span></button>
           </div>

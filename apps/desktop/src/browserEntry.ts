@@ -16,6 +16,17 @@ import {
 } from "./frontmatterParser.ts";
 import { Icons } from "./icons.ts";
 import { KeystonePiAgentRuntime } from "./piAgentRuntime.ts";
+import {
+  KeystoneCameraRig3D,
+  type ZoomDampingSpringState,
+  applyWheelZoomImpulse,
+  buildRoundedRectPerimeter3D,
+  draw3DBoxMesh,
+  draw3DOctahedronMesh,
+  draw3DPyramidMesh,
+  shadeHexColor,
+  stepCriticallyDampedZoomSpring,
+} from "./cameraRig3d.ts";
 
 interface Vec3 {
   x: number;
@@ -137,9 +148,9 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "top.aiWeave": "AI 助理",
     "top.stageCanvas": "空间画布",
     "top.stagePreview": "文档预览",
-    "top.synced": "已同步 (.md ⇄ SQLite)",
+    "top.synced": "已同步",
     "top.editing": "编辑中...",
-    "top.syncing": "同步 AST & SQLite...",
+    "top.syncing": "同步中...",
     "top.undo": "撤销",
     "theme.citadel": "沙盘: 黑曜石要塞",
     "theme.cad": "沙盘: 硅基工程台",
@@ -252,6 +263,19 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "legend.whatIf": "平行分支 (What-If)",
     "legend.hint3d": "· 拖拽节点自动保存布局 · 选中高亮因果链 · Shift+拖拽旋转沙盘",
     "legend.hint2d": "· 拖拽节点自动保存布局 · 选中高亮因果链 · 点击定位文档",
+    "help.legendTitle": "节点状态与分支图例",
+    "help.controlsTitle": "画布交互指南",
+    "help.clickNode": "高亮因果链路并定位文档",
+    "help.clickNodeKey": "点击节点",
+    "help.dragNode": "微调节点位置并自动保存",
+    "help.dragNodeKey": "拖拽节点",
+    "help.rotate3d": "3D 沙盘自由旋转视角",
+    "help.panZoom": "平移画布 / 无抖动缩放",
+    "help.shortcutsTitle": "全局快捷键",
+    "help.scAgent": "唤起 / 收起右侧 AI 助理",
+    "help.scStage": "切换空间画布 / 文档预览",
+    "help.scDim": "切换 2D / 2.5D / 3D 视角",
+    "help.scEsc": "关闭弹窗 / 退回微露抽屉",
     "timeline.title": "双时态时间轴",
     "timeline.play": "播放",
     "timeline.pause": "暂停",
@@ -297,9 +321,22 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "top.aiWeave": "AI Copilot",
     "top.stageCanvas": "Spatial Canvas",
     "top.stagePreview": "Doc Preview",
-    "top.synced": "Synced (.md ⇄ SQLite)",
+    "top.synced": "Synced",
     "top.editing": "Editing...",
-    "top.syncing": "Syncing AST...",
+    "top.syncing": "Syncing...",
+    "help.legendTitle": "Node & Branch Legend",
+    "help.controlsTitle": "Canvas Controls",
+    "help.clickNode": "Highlight chain & jump to doc",
+    "help.clickNodeKey": "Click Node",
+    "help.dragNode": "Fine-tune position (auto-saved)",
+    "help.dragNodeKey": "Drag Node",
+    "help.rotate3d": "Orbit 3D sandbox camera",
+    "help.panZoom": "Pan canvas / Jitter-free zoom",
+    "help.shortcutsTitle": "Keyboard Shortcuts",
+    "help.scAgent": "Toggle right AI Copilot",
+    "help.scStage": "Switch Canvas / Doc Preview",
+    "help.scDim": "Switch 2D / 2.5D / 3D mode",
+    "help.scEsc": "Close dialog / Peek drawer",
     "top.undo": "Undo",
     "theme.citadel": "Sandbox: Citadel",
     "theme.cad": "Sandbox: Silicon Lab",
@@ -574,6 +611,7 @@ let canvasDrawerState: "closed" | "peek" | "expanded" = "peek";
 const RIGHT_DRAWER_STORAGE_KEY = "keystone_right_drawer_state_v1";
 
 // ── Resizable & Collapsible Left Document Sidebar (`#obsidian-sidebar` & `#obsidian-ribbon`) ──
+export type SidebarTabId = "docs" | "entities" | "mutations";
 const SIDEBAR_STORAGE_KEY = "keystone_left_sidebar_state_v1";
 const SIDEBAR_MIN_WIDTH = 180;
 const SIDEBAR_MAX_WIDTH = 420;
@@ -582,6 +620,7 @@ let sidebarWidthPx = SIDEBAR_DEFAULT_WIDTH;
 let sidebarPinnedOpen = true;
 let sidebarHoverOpen = false;
 let isResizingSidebar = false;
+let activeSidebarTab: SidebarTabId = "docs";
 
 // ── Authoritative Zero-Gradient Chronograph Timeline State ──
 let timelinePoints: TimelineKeyframePoint[] = [];
@@ -684,8 +723,13 @@ let panX = 54;
 let panY = 38;
 let targetPanX = 54;
 let targetPanY = 38;
+let panVelX = 0;
+let panVelY = 0;
 let zoom = 0.92;
 let targetZoom = 0.92;
+let logZoomVelocity = 0;
+let zoomAnchorScreenX = 640;
+let zoomAnchorScreenY = 400;
 
 let cameraYaw = -0.14;
 let targetCameraYaw = -0.14;
@@ -832,6 +876,7 @@ function saveSidebarStateToStorage() {
       JSON.stringify({
         widthPx: sidebarWidthPx,
         pinnedOpen: sidebarPinnedOpen,
+        activeTab: activeSidebarTab,
       }),
     );
   } catch {
@@ -844,15 +889,38 @@ function loadSidebarStateFromStorage() {
     if (typeof window === "undefined" || !window.localStorage) return;
     const raw = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
     if (!raw) return;
-    const parsed = JSON.parse(raw) as { widthPx?: number; pinnedOpen?: boolean };
+    const parsed = JSON.parse(raw) as {
+      widthPx?: number;
+      pinnedOpen?: boolean;
+      activeTab?: SidebarTabId;
+    };
     if (typeof parsed.widthPx === "number" && Number.isFinite(parsed.widthPx)) {
       setSidebarWidth(parsed.widthPx, false);
+    }
+    if (
+      parsed.activeTab === "docs" ||
+      parsed.activeTab === "entities" ||
+      parsed.activeTab === "mutations"
+    ) {
+      setActiveSidebarTab(parsed.activeTab, false);
     }
     if (typeof parsed.pinnedOpen === "boolean") {
       setSidebarPinnedState(parsed.pinnedOpen, false);
     }
   } catch {
     // Ignore storage read errors
+  }
+}
+
+export function setActiveSidebarTab(tab: SidebarTabId, persist = true) {
+  activeSidebarTab = tab;
+  const sidebarEl = document.getElementById("obsidian-sidebar");
+  if (sidebarEl) {
+    sidebarEl.setAttribute("data-sidebar-tab", tab);
+  }
+  syncStageToggleButtons();
+  if (persist) {
+    saveSidebarStateToStorage();
   }
 }
 
@@ -939,6 +1007,10 @@ export function setCanvasDrawerState(state: "closed" | "peek" | "expanded") {
     if (state !== "peek") {
       editorPane.removeAttribute("data-drawer-hover");
     }
+  }
+  const stageEl = document.getElementById("unified-main-stage");
+  if (stageEl) {
+    stageEl.setAttribute("data-drawer-state", state);
   }
   saveRightDrawerStateToStorage();
   requestAnimationFrame(() => {
@@ -2263,12 +2335,10 @@ export function setRightPanelView(view: RightPanelView) {
 function syncStageToggleButtons() {
   document.getElementById("stage-toggle-canvas")?.classList.toggle("active", activeStageMode === "canvas");
   document.getElementById("stage-toggle-preview")?.classList.toggle("active", activeStageMode === "preview");
-  document
-    .getElementById("ribbon-canvas-btn")
-    ?.classList.toggle("active", sidebarPinnedOpen && activeStageMode === "canvas");
-  document
-    .getElementById("ribbon-preview-btn")
-    ?.classList.toggle("active", sidebarPinnedOpen && activeStageMode === "preview");
+  document.querySelectorAll<HTMLElement>(".ribbon-icon[data-sidebar-tab]").forEach((tabEl) => {
+    const tabId = tabEl.dataset.sidebarTab as SidebarTabId | undefined;
+    tabEl.classList.toggle("active", sidebarPinnedOpen && tabId === activeSidebarTab);
+  });
   document
     .getElementById("drawer-full-preview-btn")
     ?.classList.toggle("active", activeStageMode === "preview" && rightPanelView === "doc");
@@ -4201,14 +4271,6 @@ function startDioramaAndBoardLoop() {
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
 
-    if (Math.hypot(mx - gimbalHitRect.x, my - gimbalHitRect.y) <= gimbalHitRect.r) {
-      isOrbitDragging = true;
-      dragMoved = false;
-      dragStartX = e.clientX;
-      dragStartY = e.clientY;
-      return;
-    }
-
     if (e.button === 2 || e.shiftKey) {
       isOrbitDragging = true;
       dragMoved = false;
@@ -4269,16 +4331,10 @@ function startDioramaAndBoardLoop() {
         let dWx = px;
         let dWy = py;
         if (activeViewMode === "3d") {
-          // Invert the 2.5D isometric ground projection matrix so the 3D node slides 1:1 under cursor
-          const cosY = Math.cos(cameraYaw);
-          const sinY = Math.sin(cameraYaw);
-          const a = cosY;
-          const b = -sinY * 0.48;
-          const c = sinY * 0.28 * cameraPitch;
-          const d = cosY * cameraPitch;
-          const det = a * d - b * c || 1;
-          dWx = (d * px - b * py) / det;
-          dWy = (-c * px + a * py) / det;
+          // Invert the exact 3D orthographic ground projection matrix so the 3D node slides 1:1 under cursor
+          const unprojected = unprojectSandboxScreenDeltaToGround(px, py);
+          dWx = unprojected.dWx;
+          dWy = unprojected.dWy;
         }
         const nextWx = Math.round(draggingNode.startNodeWx + dWx);
         const nextWy = Math.round(draggingNode.startNodeWy + dWy);
@@ -4300,8 +4356,8 @@ function startDioramaAndBoardLoop() {
       if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
         dragMoved = true;
       }
-      targetCameraYaw = Math.max(-0.52, Math.min(0.52, targetCameraYaw + dx * 0.0045));
-      targetCameraPitch = Math.max(0.52, Math.min(0.92, targetCameraPitch + dy * 0.0035));
+      targetCameraYaw += dx * 0.0052;
+      targetCameraPitch = Math.max(0.38, Math.min(0.95, targetCameraPitch + dy * 0.0038));
       cameraMotionEnergy = Math.min(1.0, cameraMotionEnergy + Math.hypot(dx, dy) * 0.032);
       dragStartX = e.clientX;
       dragStartY = e.clientY;
@@ -4318,6 +4374,8 @@ function startDioramaAndBoardLoop() {
       panY += dy;
       targetPanX = panX;
       targetPanY = panY;
+      panVelX = 0;
+      panVelY = 0;
       cameraMotionEnergy = Math.min(1.0, cameraMotionEnergy + Math.hypot(dx, dy) * 0.025);
       dragStartX = e.clientX;
       dragStartY = e.clientY;
@@ -4373,11 +4431,17 @@ function startDioramaAndBoardLoop() {
       draggingNode = null;
       canvas.style.cursor = hoveredNodeId ? "grab" : "default";
     }
+    if (isOrbitDragging && dragMoved) {
+      void callIpc("set_camera_orbit", {
+        yaw: targetCameraYaw,
+        pitch: targetCameraPitch,
+      });
+    }
     isDragging = false;
     isOrbitDragging = false;
   });
 
-  // Zoom around mouse cursor position smoothly
+  // Zoom around mouse cursor position with continuous logarithmic impulse & critically-damped spring
   canvas.addEventListener(
     "wheel",
     (e) => {
@@ -4386,14 +4450,33 @@ function startDioramaAndBoardLoop() {
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
 
-      const factor = e.deltaY < 0 ? 1.08 : 0.92;
-      const nextZoom = Math.max(0.45, Math.min(2.1, targetZoom * factor));
-      const zoomRatio = nextZoom / targetZoom;
-
-      targetPanX = mx - (mx - targetPanX) * zoomRatio;
-      targetPanY = my - (my - targetPanY) * zoomRatio;
-      targetZoom = nextZoom;
-      cameraMotionEnergy = Math.min(1.0, cameraMotionEnergy + 0.35);
+      zoomAnchorScreenX = mx;
+      zoomAnchorScreenY = my;
+      const springState: ZoomDampingSpringState = {
+        zoom,
+        targetZoom,
+        logZoomVelocity,
+        panX,
+        panY,
+        targetPanX,
+        targetPanY,
+        panVelX,
+        panVelY,
+        anchorScreenX: zoomAnchorScreenX,
+        anchorScreenY: zoomAnchorScreenY,
+      };
+      targetZoom = applyWheelZoomImpulse(
+        springState,
+        e.deltaY,
+        e.deltaMode,
+        mx,
+        my,
+        e.ctrlKey || e.metaKey,
+      );
+      cameraMotionEnergy = Math.min(
+        1.0,
+        cameraMotionEnergy + Math.min(0.28, Math.abs(e.deltaY) * 0.006),
+      );
 
       const zoomLabel = document.getElementById("canvas-zoom-label");
       if (zoomLabel) {
@@ -4408,11 +4491,6 @@ function startDioramaAndBoardLoop() {
     const rect = canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
-
-    if (Math.hypot(mx - gimbalHitRect.x, my - gimbalHitRect.y) <= gimbalHitRect.r) {
-      cycleViewPresetOrMode();
-      return;
-    }
 
     const worldMouseX = (mx - panX) / zoom;
     const worldMouseY = (my - panY) / zoom;
@@ -4461,9 +4539,30 @@ function startDioramaAndBoardLoop() {
   });
 
   let animTick = 0;
+  let lastFrameTimeMs = 0;
 
-  function renderFrame() {
-    animTick += 0.016;
+  function renderFrame(nowMs = performance.now()) {
+    const dt =
+      lastFrameTimeMs > 0
+        ? Math.max(0.004, Math.min(0.033, (nowMs - lastFrameTimeMs) * 0.001))
+        : 1 / 60;
+    lastFrameTimeMs = nowMs;
+    animTick += dt;
+
+    const dpr = window.devicePixelRatio || 1;
+    const rect = canvas!.getBoundingClientRect();
+    if (
+      canvas!.width !== Math.floor(rect.width * dpr) ||
+      canvas!.height !== Math.floor(rect.height * dpr)
+    ) {
+      canvas!.width = Math.floor(rect.width * dpr);
+      canvas!.height = Math.floor(rect.height * dpr);
+    }
+
+    const w = rect.width;
+    const h = rect.height;
+    const visCenterX = getVisibleCanvasCenterX(w);
+    const visCenterY = h * 0.48;
 
     // Measure camera velocity before updating spring positions to drive 3D edge & particle reveal/fade
     const panVel = Math.hypot(targetPanX - panX, targetPanY - panY);
@@ -4476,14 +4575,76 @@ function startDioramaAndBoardLoop() {
       cameraMotionEnergy = 0;
     }
 
-    panX += (targetPanX - panX) * 0.18;
-    panY += (targetPanY - panY) * 0.18;
-    zoom += (targetZoom - zoom) * 0.18;
-    cameraYaw += (targetCameraYaw - cameraYaw) * 0.14;
-    cameraPitch += (targetCameraPitch - cameraPitch) * 0.14;
+    // Step critically-damped log-zoom spring & focal-anchor pan pivot (`ζ = 1.0`, zero cursor drift!)
+    const springState: ZoomDampingSpringState = {
+      zoom,
+      targetZoom,
+      logZoomVelocity,
+      panX,
+      panY,
+      targetPanX,
+      targetPanY,
+      panVelX,
+      panVelY,
+      anchorScreenX: zoomAnchorScreenX,
+      anchorScreenY: zoomAnchorScreenY,
+    };
+    const { isZooming } = stepCriticallyDampedZoomSpring(springState, dt, 14.5, 16.0);
+    zoom = springState.zoom;
+    logZoomVelocity = springState.logZoomVelocity;
+    panX = springState.panX;
+    panY = springState.panY;
+    targetPanX = springState.targetPanX;
+    targetPanY = springState.targetPanY;
+    panVelX = springState.panVelX;
+    panVelY = springState.panVelY;
+
+    if (isZooming) {
+      const zoomLabel = document.getElementById("canvas-zoom-label");
+      if (zoomLabel) {
+        zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+      }
+    }
+
+    // Step camera orbit yaw/pitch and keep the 3D ground point at `(visCenterX, visCenterY)` locked in-place during orbit
+    const prevYaw = cameraYaw;
+    const prevPitch = cameraPitch;
+    const orbitAlpha = 1 - Math.exp(-10.5 * dt);
+    cameraYaw += (targetCameraYaw - cameraYaw) * orbitAlpha;
+    cameraPitch += (targetCameraPitch - cameraPitch) * orbitAlpha;
+
+    const nextRig = new KeystoneCameraRig3D({
+      yaw: cameraYaw,
+      pitch: cameraPitch,
+      lookAtX: activeSandboxLookAtX,
+      lookAtY: activeSandboxLookAtY,
+      orthoBlend: 0.42,
+      aspectRatio: w / Math.max(1, h),
+    });
+
+    if (
+      activeViewMode === "3d" &&
+      (Math.abs(cameraYaw - prevYaw) > 1e-6 || Math.abs(cameraPitch - prevPitch) > 1e-6)
+    ) {
+      const centerCanvasX = (visCenterX - panX) / zoom;
+      const centerCanvasY = (visCenterY - panY) / zoom;
+      const groundFocus = activeSandboxCameraRig.unprojectPointToGround(
+        centerCanvasX,
+        centerCanvasY,
+      );
+      const prevProj = activeSandboxCameraRig.projectPoint(groundFocus.wx, groundFocus.wy, 0);
+      const nextProj = nextRig.projectPoint(groundFocus.wx, groundFocus.wy, 0);
+      const dxScreen = (nextProj.x - prevProj.x) * zoom;
+      const dyScreen = (nextProj.y - prevProj.y) * zoom;
+      panX -= dxScreen;
+      panY -= dyScreen;
+      targetPanX -= dxScreen;
+      targetPanY -= dyScreen;
+    }
+    activeSandboxCameraRig = nextRig;
 
     const targetMorph = activeViewMode === "3d" ? 1.0 : 0.0;
-    modeMorph += (targetMorph - modeMorph) * 0.16;
+    modeMorph += (targetMorph - modeMorph) * (1 - Math.exp(-11.0 * dt));
     if (Math.abs(targetMorph - modeMorph) < 0.002) {
       modeMorph = targetMorph;
     }
@@ -4493,21 +4654,9 @@ function startDioramaAndBoardLoop() {
       temporalWaveAlpha *= 0.92;
     }
 
-    const dpr = window.devicePixelRatio || 1;
-    const rect = canvas!.getBoundingClientRect();
-    if (
-      canvas!.width !== Math.floor(rect.width * dpr) ||
-      canvas!.height !== Math.floor(rect.height * dpr)
-    ) {
-      canvas!.width = Math.floor(rect.width * dpr);
-      canvas!.height = Math.floor(rect.height * dpr);
-    }
-
     ctx!.save();
     ctx!.scale(dpr, dpr);
 
-    const w = rect.width;
-    const h = rect.height;
     const theme = SNAP?.active_theme_id ?? "tva_timeline";
 
     // 1. Screen-Space Ambient Canvas Backdrop
@@ -4528,7 +4677,7 @@ function startDioramaAndBoardLoop() {
 
     ctx!.restore();
 
-    // 3. Screen-Space Temporal Ripple & Sandbox Gimbal Compass
+    // 3. Screen-Space Temporal Ripple
     if (temporalWaveAlpha > 0.02) {
       ctx!.save();
       ctx!.strokeStyle = `rgba(245, 158, 11, ${temporalWaveAlpha * 0.45})`;
@@ -4539,13 +4688,80 @@ function startDioramaAndBoardLoop() {
       ctx!.restore();
     }
 
-    drawSandboxGimbalCompass(ctx!, w, h, theme);
-
     ctx!.restore();
     requestAnimationFrame(renderFrame);
   }
 
   requestAnimationFrame(renderFrame);
+}
+
+let activeSandboxLookAtX = 620;
+let activeSandboxLookAtY = 320;
+const SANDBOX_GRID_STEP = 76;
+let activeSandboxCameraRig = new KeystoneCameraRig3D({
+  yaw: cameraYaw,
+  pitch: cameraPitch,
+  lookAtX: activeSandboxLookAtX,
+  lookAtY: activeSandboxLookAtY,
+  orthoBlend: 0.42,
+});
+
+export function getSandboxGroundBasis(yaw = cameraYaw, pitch = cameraPitch) {
+  const rig = new KeystoneCameraRig3D({
+    yaw,
+    pitch,
+    lookAtX: activeSandboxLookAtX,
+    lookAtY: activeSandboxLookAtY,
+    orthoBlend: 1.0,
+  });
+  return {
+    ux: rig.rightAxis[0],
+    uy: rig.screenDownAxis[0],
+    vx: rig.rightAxis[1],
+    vy: rig.screenDownAxis[1],
+    pitch: rig.sinPitch,
+    zScale: rig.cosPitch,
+  };
+}
+
+export function projectSandbox3DPoint(
+  wx: number,
+  wy: number,
+  wz = 0,
+  yaw = cameraYaw,
+  pitch = cameraPitch,
+): { x: number; y: number } {
+  const rig =
+    yaw === cameraYaw && pitch === cameraPitch
+      ? activeSandboxCameraRig
+      : new KeystoneCameraRig3D({
+          yaw,
+          pitch,
+          lookAtX: activeSandboxLookAtX,
+          lookAtY: activeSandboxLookAtY,
+          orthoBlend: 0.42,
+        });
+  const pt = rig.projectPoint(wx, wy, wz);
+  return { x: pt.x, y: pt.y };
+}
+
+export function unprojectSandboxScreenDeltaToGround(
+  dxWorld: number,
+  dyWorld: number,
+  yaw = cameraYaw,
+  pitch = cameraPitch,
+): { dWx: number; dWy: number } {
+  const rig =
+    yaw === cameraYaw && pitch === cameraPitch
+      ? activeSandboxCameraRig
+      : new KeystoneCameraRig3D({
+          yaw,
+          pitch,
+          lookAtX: activeSandboxLookAtX,
+          lookAtY: activeSandboxLookAtY,
+          orthoBlend: 0.42,
+        });
+  return rig.unprojectDeltaToGround(dxWorld, dyWorld);
 }
 
 function drawScreenBackdrop(
@@ -4581,41 +4797,74 @@ function drawScreenBackdrop(
         : "#090A0F";
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle Isometric Sandbox Table Grid Lines tilted in lockstep with `cameraYaw` & `cameraPitch`
-  ctx.save();
-  ctx.strokeStyle =
-    theme === "blueprint_cad"
-      ? "rgba(56, 189, 248, 0.036)"
-      : theme === "outer_wilds_stars"
-        ? "rgba(167, 139, 250, 0.036)"
-        : "rgba(255, 255, 255, 0.028)";
-  ctx.lineWidth = 1;
-  const isoStep = 76 * zoom;
-  if (isoStep >= 20) {
-    const cosY = Math.cos(cameraYaw);
-    const sinY = Math.sin(cameraYaw);
-    // Basis vector 1 (world X axis projected)
-    const uX = cosY;
-    const uY = sinY * 0.28 * cameraPitch;
-    // Basis vector 2 (world Y axis projected)
-    const vX = -sinY * 0.48;
-    const vY = cosY * cameraPitch;
+  // True 4x4 Perspective-Blended 3D Ground Grid projected through `activeSandboxCameraRig`
+  if (SANDBOX_GRID_STEP * zoom >= 18) {
+    const rig = activeSandboxCameraRig;
+    const screenCorners = [
+      { sx: 0, sy: 0 },
+      { sx: w, sy: 0 },
+      { sx: w, sy: h },
+      { sx: 0, sy: h },
+    ];
+    let minGx = Number.POSITIVE_INFINITY;
+    let maxGx = Number.NEGATIVE_INFINITY;
+    let minGy = Number.POSITIVE_INFINITY;
+    let maxGy = Number.NEGATIVE_INFINITY;
 
-    const ox = ((panX % isoStep) + isoStep) % isoStep;
-    const oy = ((panY % isoStep) + isoStep) % isoStep;
-    ctx.beginPath();
-    for (let i = -18; i <= 28; i++) {
-      const startX = ox + i * isoStep;
-      ctx.moveTo(startX - vX * 1600, oy - vY * 1600);
-      ctx.lineTo(startX + vX * 1600, oy + vY * 1600);
-
-      const startY = oy + i * isoStep;
-      ctx.moveTo(ox - uX * 1600, startY - uY * 1600);
-      ctx.lineTo(ox + uX * 1600, startY + uY * 1600);
+    for (const c of screenCorners) {
+      const worldX = (c.sx - panX) / zoom;
+      const worldY = (c.sy - panY) / zoom;
+      const gPt = rig.unprojectPointToGround(worldX, worldY);
+      minGx = Math.min(minGx, gPt.wx);
+      maxGx = Math.max(maxGx, gPt.wx);
+      minGy = Math.min(minGy, gPt.wy);
+      maxGy = Math.max(maxGy, gPt.wy);
     }
+
+    const startGx = Math.floor(minGx / SANDBOX_GRID_STEP) * SANDBOX_GRID_STEP;
+    const endGx = Math.ceil(maxGx / SANDBOX_GRID_STEP) * SANDBOX_GRID_STEP;
+    const startGy = Math.floor(minGy / SANDBOX_GRID_STEP) * SANDBOX_GRID_STEP;
+    const endGy = Math.ceil(maxGy / SANDBOX_GRID_STEP) * SANDBOX_GRID_STEP;
+
+    const stepX =
+      (endGx - startGx) / SANDBOX_GRID_STEP > 64 ? SANDBOX_GRID_STEP * 2 : SANDBOX_GRID_STEP;
+    const stepY =
+      (endGy - startGy) / SANDBOX_GRID_STEP > 64 ? SANDBOX_GRID_STEP * 2 : SANDBOX_GRID_STEP;
+
+    const toScreen = (gx: number, gy: number) => {
+      const p = rig.projectPoint(gx, gy, 0);
+      return {
+        x: panX + p.x * zoom,
+        y: panY + p.y * zoom,
+      };
+    };
+
+    ctx.save();
+    ctx.strokeStyle =
+      theme === "blueprint_cad"
+        ? "rgba(56, 189, 248, 0.038)"
+        : theme === "outer_wilds_stars"
+          ? "rgba(167, 139, 250, 0.038)"
+          : "rgba(255, 255, 255, 0.03)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+
+    for (let gx = startGx; gx <= endGx; gx += stepX) {
+      const p0 = toScreen(gx, startGy);
+      const p1 = toScreen(gx, endGy);
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+    }
+    for (let gy = startGy; gy <= endGy; gy += stepY) {
+      const p0 = toScreen(startGx, gy);
+      const p1 = toScreen(endGx, gy);
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+    }
+
     ctx.stroke();
+    ctx.restore();
   }
-  ctx.restore();
 }
 
 // ============================================================================
@@ -5140,6 +5389,7 @@ function render3DIsometricSandboxScene(
   if (!SNAP) return;
   const scrubDate = SNAP.scrubber_timestamp;
   const territories = computeProjectTerritories("3d");
+  const rig = activeSandboxCameraRig;
 
   // Item 5: ONLY `focusedNodeId` (selected node) activates causal chain highlighting (`spotlightSet`)!
   // Hovering a node (`hoveredNodeId`) only lifts that single 3D model itself!
@@ -5147,19 +5397,7 @@ function render3DIsometricSandboxScene(
   const spotlightSet = computeConnectedSubgraph(selectedCleanId);
   const padCfg = getTerritoryPaddingConfig("3d");
 
-  // 2.5D Isometric Tabletop Projection within World Space
-  const isoProject = (wx: number, wy: number, wz: number) => {
-    const cx = 620;
-    const cy = 320;
-    const dx = wx - cx;
-    const dy = wy - cy;
-    const cosY = Math.cos(cameraYaw);
-    const sinY = Math.sin(cameraYaw);
-
-    const rx = cx + dx * cosY - dy * sinY * 0.48;
-    const ry = cy + (dx * sinY * 0.28 + dy * cosY) * cameraPitch - wz;
-    return { x: rx, y: ry };
-  };
+  const isoProject = (wx: number, wy: number, wz: number) => rig.projectPoint(wx, wy, wz);
 
   const sandboxNodes = new Map<
     string,
@@ -5167,10 +5405,13 @@ function render3DIsometricSandboxScene(
       wx: number;
       wy: number;
       wz: number;
+      depth: number;
       tileX: number;
       tileY: number;
       topX: number;
       topY: number;
+      roofX: number;
+      roofY: number;
       node: NodeSpatialLayout;
       effectiveStatus: string;
       inSpotlight: boolean;
@@ -5247,9 +5488,9 @@ function render3DIsometricSandboxScene(
     const isHovered = cleanId === hoveredNodeId;
     const isSelected = cleanId === selectedCleanId;
 
-    // Item 5: Hovering a single node lifts ONLY that node (`+13px`); selecting lifts `+6px`
+    // Item 5: Hovering a single node lifts ONLY that node (`+14px`); selecting lifts `+7px`
     const curLift = nodeHoverLiftMap.get(cleanId) ?? 0;
-    const targetLift = isHovered ? 13 : isSelected ? 6 : 0;
+    const targetLift = isHovered ? 14 : isSelected ? 7 : 0;
     const nextLift = curLift + (targetLift - curLift) * 0.22;
     nodeHoverLiftMap.set(cleanId, nextLift);
 
@@ -5278,6 +5519,7 @@ function render3DIsometricSandboxScene(
 
     const tilePt = isoProject(wx, wy, 0);
     const topPt = isoProject(wx, wy, wz);
+    const roofPt = isoProject(wx, wy, wz + 32);
 
     // Expand 3D document territory boundary with generous redundant padding around every 3D model & nameplate
     const bnd = territoryBounds.get(territoryKey);
@@ -5297,10 +5539,13 @@ function render3DIsometricSandboxScene(
       wx,
       wy,
       wz,
+      depth: topPt.depth,
       tileX: tilePt.x,
       tileY: tilePt.y,
       topX: topPt.x,
       topY: topPt.y,
+      roofX: roofPt.x,
+      roofY: roofPt.y,
       node: n,
       effectiveStatus,
       inSpotlight,
@@ -5312,12 +5557,28 @@ function render3DIsometricSandboxScene(
     }
   });
 
-  // World-space center of the current viewport
-  const viewCenterWorldX = (viewportW * 0.44 - panX) / zoom;
+  // World-space center of the current visible viewport
+  const viewCenterWorldX = (getVisibleCanvasCenterX(viewportW) - panX) / zoom;
   const viewCenterWorldY = (viewportH * 0.48 - panY) / zoom;
 
-  // ── Layer 1: Draw 2.5D Low-Poly Isometric Terrain Islands (Tilted Ground Layer + Focus-Reactive Opacity) ──
+  // ── Layer 1: Draw True 3D Rounded-Slab Territory Islands (Sorted Back-to-Front by 3D View Depth) ──
   const nextTerritoryBoxes: WorldTerritoryHitBox[] = [];
+  const preparedTerritories: Array<{
+    tid: string;
+    bnd: {
+      minX: number;
+      minY: number;
+      maxX: number;
+      maxY: number;
+      info: TerritoryLayoutInfo;
+      nodeCount: number;
+      hasFocusedOrHoveredNode: boolean;
+    };
+    smoothBnd: { minX: number; minY: number; maxX: number; maxY: number };
+    focusAlpha: number;
+    centerDepth: number;
+  }> = [];
+
   for (const [tid, bnd] of territoryBounds.entries()) {
     if (!Number.isFinite(bnd.minX)) {
       bnd.minX = bnd.info.originX;
@@ -5338,10 +5599,10 @@ function render3DIsometricSandboxScene(
     const pSE = isoProject(smoothBnd.maxX, smoothBnd.maxY, 0);
     const pSW = isoProject(smoothBnd.minX, smoothBnd.maxY, 0);
 
-    const boxWx = Math.min(pNW.x, pSW.x);
-    const boxWy = Math.min(pNW.y, pNE.y);
-    const boxWw = Math.max(pNE.x, pSE.x) - boxWx;
-    const boxWh = Math.max(pSE.y, pSW.y) - boxWy;
+    const boxWx = Math.min(pNW.x, pNE.x, pSE.x, pSW.x);
+    const boxWy = Math.min(pNW.y, pNE.y, pSE.y, pSW.y);
+    const boxWw = Math.max(pNW.x, pNE.x, pSE.x, pSW.x) - boxWx;
+    const boxWh = Math.max(pNW.y, pNE.y, pSE.y, pSW.y) - boxWy;
 
     nextTerritoryBoxes.push({
       case_id: bnd.info.case_id,
@@ -5354,11 +5615,16 @@ function render3DIsometricSandboxScene(
     });
 
     const isActiveDoc = bnd.info.rel_path === SNAP.active_file_path;
-    const centerDist = Math.hypot(
-      boxWx + boxWw * 0.5 - viewCenterWorldX,
-      boxWy + boxWh * 0.5 - viewCenterWorldY,
+    const centerPt = isoProject(
+      (smoothBnd.minX + smoothBnd.maxX) * 0.5,
+      (smoothBnd.minY + smoothBnd.maxY) * 0.5,
+      0,
     );
-    const isViewportFocused = centerDist < 480 && zoom >= 0.82;
+    const centerDist = Math.hypot(
+      centerPt.x - viewCenterWorldX,
+      centerPt.y - viewCenterWorldY,
+    );
+    const isViewportFocused = centerDist < 520 && zoom >= 0.8;
     const isTerritoryFocused =
       bnd.hasFocusedOrHoveredNode ||
       hoveredTerritoryId === tid ||
@@ -5369,17 +5635,29 @@ function render3DIsometricSandboxScene(
     const focusAlpha = prevFocus + (targetFocus - prevFocus) * 0.16;
     territoryFocusAlphaMap.set(`3d::${tid}`, focusAlpha);
 
+    preparedTerritories.push({
+      tid,
+      bnd,
+      smoothBnd,
+      focusAlpha,
+      centerDepth: centerPt.depth,
+    });
+  }
+
+  // Sort territory islands back-to-front by 3D camera depth (`b.centerDepth - a.centerDepth`)
+  preparedTerritories.sort((a, b) => b.centerDepth - a.centerDepth);
+  for (const t of preparedTerritories) {
     drawLowPolySandboxIsland(
       ctx,
       theme,
-      smoothBnd.minX,
-      smoothBnd.minY,
-      smoothBnd.maxX,
-      smoothBnd.maxY,
-      isoProject,
-      bnd.info,
-      bnd.nodeCount,
-      focusAlpha,
+      t.smoothBnd.minX,
+      t.smoothBnd.minY,
+      t.smoothBnd.maxX,
+      t.smoothBnd.maxY,
+      rig,
+      t.bnd.info,
+      t.bnd.nodeCount,
+      t.focusAlpha,
       animTick,
     );
   }
@@ -5478,13 +5756,15 @@ function render3DIsometricSandboxScene(
     ctx.setLineDash([]);
 
     // 2B. Soft Elevated 3D Catenary/Arch Spline between Miniature Model Roofs (配合布局的软连接)
-    const startY = s.topY - 24;
-    const endY = tNode.topY - 24;
-    const archH = isCrossDoc ? 38 : 22;
+    const startX = s.roofX;
+    const startY = s.roofY;
+    const endX = tNode.roofX;
+    const endY = tNode.roofY;
+    const archH = isCrossDoc ? 34 : 18;
     const roofSpline = computeLayoutAwareSoftSpline(
-      s.topX,
+      startX,
       startY,
-      tNode.topX,
+      endX,
       endY,
       activeLayoutAlgo,
       archH,
@@ -5497,13 +5777,13 @@ function render3DIsometricSandboxScene(
       ctx.setLineDash([6, 4]);
     }
     ctx.beginPath();
-    ctx.moveTo(s.topX, startY);
+    ctx.moveTo(startX, startY);
     ctx.bezierCurveTo(
       roofSpline.c1x,
       roofSpline.c1y,
       roofSpline.c2x,
       roofSpline.c2y,
-      tNode.topX,
+      endX,
       endY,
     );
     ctx.stroke();
@@ -5512,8 +5792,8 @@ function render3DIsometricSandboxScene(
     if (isDirectSelected || (inSpot && cameraMotionEnergy > 0.1)) {
       ctx.fillStyle = pipeColor;
       ctx.beginPath();
-      ctx.arc(s.topX, startY, 2.2, 0, Math.PI * 2);
-      ctx.arc(tNode.topX, endY, 2.2, 0, Math.PI * 2);
+      ctx.arc(startX, startY, 2.2, 0, Math.PI * 2);
+      ctx.arc(endX, endY, 2.2, 0, Math.PI * 2);
       ctx.fill();
     }
 
@@ -5536,13 +5816,13 @@ function render3DIsometricSandboxScene(
         const speed = isDirectSelected ? 0.36 : 0.26 + cameraMotionEnergy * 0.18;
         const phase = (animTick * speed) % 1.0;
         const orb = evalCubicBezier(
-          s.topX,
+          startX,
           startY,
           roofSpline.c1x,
           roofSpline.c1y,
           roofSpline.c2x,
           roofSpline.c2y,
-          tNode.topX,
+          endX,
           endY,
           phase,
         );
@@ -5566,13 +5846,13 @@ function render3DIsometricSandboxScene(
     // 2D. Compact Callout Tag at Arch Apex — Only shown on Direct Selected edges or during active camera inspection
     if (isDirectSelected || (inSpot && isCrossDoc && cameraMotionEnergy > 0.15)) {
       const apex = evalCubicBezier(
-        s.topX,
+        startX,
         startY,
         roofSpline.c1x,
         roofSpline.c1y,
         roofSpline.c2x,
         roofSpline.c2y,
-        tNode.topX,
+        endX,
         endY,
         0.5,
       );
@@ -5592,7 +5872,7 @@ function render3DIsometricSandboxScene(
     ctx.restore();
   }
 
-  // ── Layer 3: Draw Skeuomorphic Low-Poly 3D Miniature Buildings (Sorted Back-to-Front by Y) ──
+  // ── Layer 3: Draw Skeuomorphic Low-Poly 3D Miniature Buildings (Sorted Back-to-Front by 3D View Depth) ──
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const sortedModels = Array.from(sandboxNodes.entries())
     .filter(
@@ -5603,7 +5883,7 @@ function render3DIsometricSandboxScene(
           sandboxNodes.has(`${key}::main`)
         ),
     )
-    .sort((a, b) => a[1].tileY - b[1].tileY);
+    .sort((a, b) => b[1].depth - a[1].depth);
 
   for (const [, item] of sortedModels) {
     const cleanId = item.node.node_id.replace(/^#/, "");
@@ -5632,6 +5912,7 @@ function render3DIsometricSandboxScene(
 
     drawSkeuomorphicLowPolyNodeModel(
       ctx,
+      rig,
       theme,
       item,
       cleanId,
@@ -5646,11 +5927,10 @@ function render3DIsometricSandboxScene(
 }
 
 /**
- * Item 3 Core: Draws a 2.5D Low-Poly Isometric Terrain Island (立体沙盘底层范围层)
- * where BOTH the territory base plate AND its top header bar & typography are transformed
- * onto the 2.5D tilted ground plane (`ctx.transform(ux, uy, vx, vy, pNW.x, pNW.y)`) as one
- * unified ground layer ("属于底层的范围层，有一体的感觉"), while staying faded by default
- * and highlighting smoothly when focused in the viewport/selection!
+ * Plan B Unified 3D Mesh Projection: Draws a 3D Rounded-Rectangle Territory Slab (`drawLowPolySandboxIsland`)
+ * where every vertex of the top surface (`Z = 0`), bottom rim (`Z = -20`), side wall facets,
+ * internal 76px ground grid, and top info header bar is projected through `KeystoneCameraRig3D` (`Mat4`).
+ * Eliminates all 2D affine shear illusions and keeps stroke widths 100% uniform in screen space!
  */
 function drawLowPolySandboxIsland(
   ctx: CanvasRenderingContext2D,
@@ -5659,98 +5939,97 @@ function drawLowPolySandboxIsland(
   minY: number,
   maxX: number,
   maxY: number,
-  isoProject: (wx: number, wy: number, wz: number) => { x: number; y: number },
+  rig: KeystoneCameraRig3D,
   info: TerritoryLayoutInfo,
   nodeCount: number,
   focusAlpha: number,
   animTick: number,
 ) {
-  const pNW = isoProject(minX, minY, 0);
-  const pNE = isoProject(maxX, minY, 0);
-  const pSE = isoProject(maxX, maxY, 0);
-  const pSW = isoProject(minX, maxY, 0);
-
-  const cliffDepth = 20;
-  const bSW = { x: pSW.x, y: pSW.y + cliffDepth };
-  const bSE = { x: pSE.x, y: pSE.y + cliffDepth };
-  const bNE = { x: pNE.x, y: pNE.y + cliffDepth };
+  const localW = Math.max(220, maxX - minX);
+  const localH = Math.max(160, maxY - minY);
+  const maxXClamped = minX + localW;
+  const maxYClamped = minY + localH;
+  const isPrinciple = info.kind === "principle";
+  const slabThickness = 20;
 
   // Faded by default (`focusAlpha ≈ 0`), prominent when focused (`focusAlpha → 1`)
   const basePlateAlpha = 0.28 + focusAlpha * 0.62;
 
-  ctx.save();
+  // Build 3D rounded-rectangle perimeter vertices in world XY + outward 2D normals `(nx, ny)`
+  const perim3D = buildRoundedRectPerimeter3D(minX, minY, maxXClamped, maxYClamped, 16, 6);
+  const topRing = perim3D.map((p) => rig.projectPoint(p.x, p.y, 0));
+  const botRing = perim3D.map((p) => rig.projectPoint(p.x, p.y, -slabThickness));
+  const shadowRing = perim3D.map((p) =>
+    rig.projectPoint(p.x + 6, p.y + 6, -slabThickness - 9),
+  );
 
-  // 1. Subtle Tabletop Drop Shadow
-  ctx.globalAlpha = basePlateAlpha * 0.65;
-  ctx.fillStyle = "rgba(0, 0, 0, 0.48)";
-  ctx.beginPath();
-  ctx.moveTo(pNW.x + 6, pNW.y + cliffDepth + 8);
-  ctx.lineTo(pNE.x + 6, pNE.y + cliffDepth + 8);
-  ctx.lineTo(pSE.x + 6, pSE.y + cliffDepth + 8);
-  ctx.lineTo(pSW.x + 6, pSW.y + cliffDepth + 8);
-  ctx.closePath();
-  ctx.fill();
-
-  // 2. Faceted Low-Poly South & East Cliff Walls (modulated by `basePlateAlpha`)
-  const midSouthX = (pSW.x + pSE.x) * 0.5;
-  const midSouthY = (pSW.y + pSE.y) * 0.5;
-  ctx.globalAlpha = basePlateAlpha * 0.85;
-  ctx.fillStyle =
-    theme === "blueprint_cad"
-      ? "#081E38"
-      : theme === "outer_wilds_stars"
-        ? "#14122E"
-        : "#151620";
-  ctx.beginPath();
-  ctx.moveTo(pSW.x, pSW.y);
-  ctx.lineTo(midSouthX, midSouthY);
-  ctx.lineTo(midSouthX - 5, midSouthY + cliffDepth);
-  ctx.lineTo(bSW.x, bSW.y);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle =
-    theme === "blueprint_cad"
-      ? "#06162B"
-      : theme === "outer_wilds_stars"
-        ? "#0E0D22"
-        : "#101119";
-  ctx.beginPath();
-  ctx.moveTo(midSouthX, midSouthY);
-  ctx.lineTo(pSE.x, pSE.y);
-  ctx.lineTo(bSE.x, bSE.y);
-  ctx.lineTo(midSouthX - 5, midSouthY + cliffDepth);
-  ctx.closePath();
-  ctx.fill();
-
-  ctx.fillStyle =
-    theme === "blueprint_cad"
-      ? "#041020"
-      : theme === "outer_wilds_stars"
-        ? "#090818"
-        : "#0B0C12";
-  ctx.beginPath();
-  ctx.moveTo(pSE.x, pSE.y);
-  ctx.lineTo(pNE.x, pNE.y);
-  ctx.lineTo(bNE.x, bNE.y);
-  ctx.lineTo(bSE.x, bSE.y);
-  ctx.closePath();
-  ctx.fill();
-
-  // 3. Unified 2.5D Tilted Ground Range Layer (`ctx.transform(ux, uy, vx, vy, pNW.x, pNW.y)`):
-  //    Transforms the territory background surface, border, grid, AND top info header bar
-  //    onto the exact same isometric plane so they tilt together as one physical ground layer!
-  const localW = Math.max(220, maxX - minX);
-  const localH = Math.max(160, maxY - minY);
-  const ux = (pNE.x - pNW.x) / localW;
-  const uy = (pNE.y - pNW.y) / localW;
-  const vx = (pSW.x - pNW.x) / localH;
-  const vy = (pSW.y - pNW.y) / localH;
+  const traceProjectedRing = (ring: Array<{ x: number; y: number }>) => {
+    if (ring.length === 0) return;
+    ctx.beginPath();
+    ctx.moveTo(ring[0].x, ring[0].y);
+    for (let i = 1; i < ring.length; i++) {
+      ctx.lineTo(ring[i].x, ring[i].y);
+    }
+    ctx.closePath();
+  };
 
   ctx.save();
-  ctx.transform(ux, uy, vx, vy, pNW.x, pNW.y);
 
-  const isPrinciple = info.kind === "principle";
+  // 1. True 3D Projected Drop Shadow (`Z = -slabThickness - 9`)
+  ctx.save();
+  ctx.globalAlpha = basePlateAlpha * 0.62;
+  ctx.fillStyle = "rgba(0, 0, 0, 0.50)";
+  traceProjectedRing(shadowRing);
+  ctx.fill();
+  ctx.restore();
+
+  // 2. True 3D Extruded Side Wall Mesh with 3D Normal Backface Culling & Lambertian Sun Shading
+  const wallBaseHex =
+    theme === "blueprint_cad"
+      ? "#071B34"
+      : theme === "outer_wilds_stars"
+        ? "#110F28"
+        : isPrinciple
+          ? "#17120D"
+          : "#10121B";
+
+  ctx.save();
+  ctx.globalAlpha = basePlateAlpha * 0.94;
+  for (let i = 0; i < perim3D.length; i++) {
+    const next = (i + 1) % perim3D.length;
+    const nx = (perim3D[i].nx + perim3D[next].nx) * 0.5;
+    const ny = (perim3D[i].ny + perim3D[next].ny) * 0.5;
+    // Outward normal faces camera when `dot(normal, depthAxis) < 0`
+    const dotCam = nx * rig.depthAxis[0] + ny * rig.depthAxis[1];
+    if (dotCam < 0.08) {
+      const camNx = nx * rig.rightAxis[0] + ny * rig.rightAxis[1];
+      const shade = 0.86 + camNx * -0.18;
+      const wallColor = shadeHexColor(wallBaseHex, shade);
+      ctx.fillStyle = wallColor;
+      ctx.strokeStyle = wallColor;
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(topRing[i].x, topRing[i].y);
+      ctx.lineTo(topRing[next].x, topRing[next].y);
+      ctx.lineTo(botRing[next].x, botRing[next].y);
+      ctx.lineTo(botRing[i].x, botRing[i].y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+
+  // Crisp machined bottom rim stroke on the 3D slab base (`Z = -slabThickness`)
+  ctx.strokeStyle = isPrinciple
+    ? `rgba(245, 158, 11, ${(0.08 + focusAlpha * 0.22).toFixed(3)})`
+    : `rgba(255, 255, 255, ${(0.04 + focusAlpha * 0.14).toFixed(3)})`;
+  ctx.lineWidth = 1;
+  traceProjectedRing(botRing);
+  ctx.stroke();
+  ctx.restore();
+
+  // 3. Top Surface of the 3D Territory Slab (`Z = 0`) + Perspective-Converging Ground Grid + Integrated Top Header Bar
+  ctx.save();
   ctx.globalAlpha = basePlateAlpha;
   ctx.fillStyle =
     theme === "blueprint_cad"
@@ -5760,40 +6039,46 @@ function drawLowPolySandboxIsland(
         : isPrinciple
           ? "#1C1711"
           : "#13141D";
-  drawRoundedRect(ctx, 0, 0, localW, localH, 14);
+  traceProjectedRing(topRing);
   ctx.fill();
 
-  // Clip strictly inside the tilted territory slab so grid & top header bar never overflow
+  // Clip strictly inside the projected 3D top surface polygon
   ctx.save();
-  drawRoundedRect(ctx, 0, 0, localW, localH, 14);
+  traceProjectedRing(topRing);
   ctx.clip();
 
-  // 3A. Tilted Ground Grid Lines inside Territory Slab
-  const cols = 6;
-  const rows = 4;
+  // 3A. True 3D Perspective-Projected Ground Grid Lines (`SANDBOX_GRID_STEP = 76px`)
   ctx.strokeStyle =
     theme === "blueprint_cad"
       ? `rgba(56, 189, 248, ${(0.03 + focusAlpha * 0.08).toFixed(3)})`
       : `rgba(255, 255, 255, ${(0.02 + focusAlpha * 0.05).toFixed(3)})`;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (let c = 1; c < cols; c++) {
-    const x = (localW * c) / cols;
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, localH);
+  for (let gx = minX + SANDBOX_GRID_STEP; gx < maxXClamped; gx += SANDBOX_GRID_STEP) {
+    const p0 = rig.projectPoint(gx, minY, 0);
+    const p1 = rig.projectPoint(gx, maxYClamped, 0);
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(p1.x, p1.y);
   }
-  for (let r = 1; r < rows; r++) {
-    const y = (localH * r) / rows;
-    ctx.moveTo(0, y);
-    ctx.lineTo(localW, y);
+  for (let gy = minY + SANDBOX_GRID_STEP; gy < maxYClamped; gy += SANDBOX_GRID_STEP) {
+    const p0 = rig.projectPoint(minX, gy, 0);
+    const p1 = rig.projectPoint(maxXClamped, gy, 0);
+    ctx.moveTo(p0.x, p0.y);
+    ctx.lineTo(p1.x, p1.y);
   }
   ctx.stroke();
 
-  // 3B. Tilted Ground-Layer Top Info Bar (Tilts & rotates 100% with the 2.5D island surface!)
-  const hdrX = 16;
-  const hdrY = 14;
+  // 3B. True 3D Projected Ground-Layer Top Info Bar (`[minX + 16, maxX - 16] × [minY + 14, minY + 46]`)
+  const hdrMinX = minX + 16;
+  const hdrMinY = minY + 14;
   const hdrW = Math.max(120, localW - 32);
   const hdrH = 32;
+  const hdrMaxX = hdrMinX + hdrW;
+  const hdrMaxY = hdrMinY + hdrH;
+
+  const hdrRing = buildRoundedRectPerimeter3D(hdrMinX, hdrMinY, hdrMaxX, hdrMaxY, 7, 4).map(
+    (p) => rig.projectPoint(p.x, p.y, 0.5),
+  );
 
   ctx.globalAlpha = 0.26 + focusAlpha * 0.68;
   ctx.fillStyle = "#0B0C12";
@@ -5801,14 +6086,23 @@ function drawLowPolySandboxIsland(
     ? `rgba(245, 158, 11, ${(0.14 + focusAlpha * 0.36).toFixed(3)})`
     : `rgba(255, 255, 255, ${(0.06 + focusAlpha * 0.22).toFixed(3)})`;
   ctx.lineWidth = 1;
-  drawRoundedRect(ctx, hdrX, hdrY, hdrW, hdrH, 7);
+  traceProjectedRing(hdrRing);
   ctx.fill();
   ctx.stroke();
 
-  // Clip inside the tilted top info bar to guarantee zero text overflow
+  // Render header badge & title on the local tangent plane of the projected 3D header bar
+  const pHdrOrigin = rig.projectPoint(hdrMinX, hdrMinY, 0.5);
+  const pHdrRight = rig.projectPoint(hdrMaxX, hdrMinY, 0.5);
+  const pHdrDown = rig.projectPoint(hdrMinX, hdrMaxY, 0.5);
+  const tx = (pHdrRight.x - pHdrOrigin.x) / hdrW;
+  const ty = (pHdrRight.y - pHdrOrigin.y) / hdrW;
+  const bx = (pHdrDown.x - pHdrOrigin.x) / hdrH;
+  const by = (pHdrDown.y - pHdrOrigin.y) / hdrH;
+
   ctx.save();
+  ctx.transform(tx, ty, bx, by, pHdrOrigin.x, pHdrOrigin.y);
   ctx.beginPath();
-  ctx.rect(hdrX + 6, hdrY, hdrW - 12, hdrH);
+  ctx.rect(6, 0, hdrW - 12, hdrH);
   ctx.clip();
   ctx.globalAlpha = 0.38 + focusAlpha * 0.60;
 
@@ -5816,143 +6110,140 @@ function drawLowPolySandboxIsland(
   ctx.font = `600 10px "JetBrains Mono", "SF Mono", monospace`;
   const badgeW = ctx.measureText(badgeText).width + 14;
   ctx.fillStyle = isPrinciple ? "rgba(245, 158, 11, 0.18)" : "rgba(56, 189, 248, 0.14)";
-  drawRoundedRect(ctx, hdrX + 8, hdrY + 6, badgeW, 20, 4);
+  drawRoundedRect(ctx, 8, 6, badgeW, 20, 4);
   ctx.fill();
   ctx.fillStyle = isPrinciple ? "#FBBF24" : "#38BDF8";
-  ctx.fillText(badgeText, hdrX + 15, hdrY + 19.5);
+  ctx.fillText(badgeText, 15, 19.5);
 
   const rightText =
     hdrW > 480 ? `${info.rel_path} · ${nodeCount} MODELS` : `${nodeCount} MODELS`;
   ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
   const rightW = ctx.measureText(rightText).width;
   ctx.fillStyle = "#71717A";
-  ctx.fillText(rightText, hdrX + hdrW - rightW - 10, hdrY + 20);
+  ctx.fillText(rightText, hdrW - rightW - 10, 20);
 
-  const titleStartX = hdrX + 8 + badgeW + 10;
-  const maxTitleW = Math.max(30, hdrX + hdrW - rightW - 22 - titleStartX);
+  const titleStartX = 8 + badgeW + 10;
+  const maxTitleW = Math.max(30, hdrW - rightW - 22 - titleStartX);
   ctx.fillStyle = "#F4F4F6";
   ctx.font = `600 12.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   const fittedTitle = truncateTextToWidth(ctx, info.title, maxTitleW);
-  ctx.fillText(fittedTitle, titleStartX, hdrY + 20.5);
+  ctx.fillText(fittedTitle, titleStartX, 20.5);
 
   ctx.restore();
   ctx.restore();
+  ctx.restore();
 
-  // 3C. Outer Tilted Island Rim Border (Faded by default, Crisp when focused)
+  // 3C. Uniform Screen-Space Outer Top Rim Border around the 3D Projected Territory Slab
+  ctx.save();
   ctx.globalAlpha = 1.0;
   ctx.strokeStyle = isPrinciple
     ? `rgba(245, 158, 11, ${(0.12 + focusAlpha * 0.42).toFixed(3)})`
     : `rgba(255, 255, 255, ${(0.055 + focusAlpha * 0.26).toFixed(3)})`;
-  ctx.lineWidth = 1 + focusAlpha * 0.7;
-  drawRoundedRect(ctx, 0, 0, localW, localH, 14);
+  ctx.lineWidth = 1.15 + focusAlpha * 0.7;
+  traceProjectedRing(topRing);
   ctx.stroke();
-
   ctx.restore();
 
-  // 4. Low-Poly Environmental Props on Corner Tiles (modulated by `basePlateAlpha`)
+  // 4. True 3D Low-Poly Environmental Props on Corner Tiles (modulated by `basePlateAlpha`)
   ctx.globalAlpha = basePlateAlpha;
-  const propNE = isoProject(maxX - 38, minY + 58, 0);
-  const propSW = isoProject(minX + 38, maxY - 36, 0);
-  drawSandboxEnvironmentalProp(ctx, theme, propNE.x, propNE.y, animTick);
-  drawSandboxEnvironmentalProp(ctx, theme, propSW.x, propSW.y, animTick + 1.5);
+  drawSandboxEnvironmentalProp(
+    ctx,
+    rig,
+    theme,
+    minX + localW - 38,
+    minY + 62,
+    0,
+    animTick,
+  );
+  drawSandboxEnvironmentalProp(
+    ctx,
+    rig,
+    theme,
+    minX + 38,
+    minY + localH - 36,
+    0,
+    animTick + 1.5,
+  );
 
   ctx.restore();
 }
 
 /**
- * Draws miniature low-poly environmental props on the sandbox terrain island corners.
+ * Draws true 3D miniature low-poly environmental props on the sandbox terrain island corners.
  */
 function drawSandboxEnvironmentalProp(
   ctx: CanvasRenderingContext2D,
+  rig: KeystoneCameraRig3D,
   theme: string,
-  px: number,
-  py: number,
+  wx: number,
+  wy: number,
+  wz: number,
   animTick: number,
 ) {
   ctx.save();
   if (theme === "blueprint_cad") {
-    // Low-Poly Miniature Cooling Tower / Capacitor Cylinder
-    drawIsoBox(ctx, px, py, 10, 6, 14, "#1E3A5F", "#0F2942", "#09192B", "rgba(56,189,248,0.35)");
+    draw3DBoxMesh(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz,
+      8,
+      8,
+      14,
+      "#1E3A5F",
+      "#0F2942",
+      "#09192B",
+      "rgba(56,189,248,0.35)",
+    );
   } else if (theme === "outer_wilds_stars") {
-    // Low-Poly Alien Crystal Outcrop
-    ctx.fillStyle = "#6D28D9";
-    ctx.beginPath();
-    ctx.moveTo(px, py - 16);
-    ctx.lineTo(px + 6, py - 4);
-    ctx.lineTo(px, py);
-    ctx.lineTo(px - 6, py - 4);
-    ctx.closePath();
-    ctx.fill();
+    draw3DPyramidMesh(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz,
+      7,
+      7,
+      16,
+      "#7C3AED",
+      "#5B21B6",
+      "rgba(167,139,250,0.4)",
+    );
   } else {
-    // Low-Poly Obsidian Tactical Pylon & Outcrop
-    drawIsoBox(ctx, px, py, 9, 5, 13, "#272732", "#1C1C26", "#121218", "rgba(255,255,255,0.15)");
+    draw3DBoxMesh(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz,
+      7,
+      7,
+      13,
+      "#272732",
+      "#1C1C26",
+      "#121218",
+      "rgba(255,255,255,0.16)",
+    );
+    const tip = rig.projectPoint(wx, wy, wz + 15);
     const blink = 0.4 + 0.6 * Math.sin(animTick * 3);
     ctx.fillStyle = `rgba(245, 158, 11, ${blink})`;
     ctx.beginPath();
-    ctx.arc(px, py - 15, 2, 0, Math.PI * 2);
+    ctx.arc(tip.x, tip.y, 2, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
 }
 
 /**
- * Helper to draw a crisp 3-face isometric low-poly box (Top face, Left face, Right face)
- * centered at `(cx, baseY)` with half-width `hw`, half-depth `hd`, and vertical height `h`.
- */
-function drawIsoBox(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  baseY: number,
-  hw: number,
-  hd: number,
-  h: number,
-  topColor: string,
-  leftColor: string,
-  rightColor: string,
-  strokeColor = "rgba(255, 255, 255, 0.18)",
-) {
-  // Left face
-  ctx.fillStyle = leftColor;
-  ctx.beginPath();
-  ctx.moveTo(cx - hw, baseY - h);
-  ctx.lineTo(cx, baseY + hd - h);
-  ctx.lineTo(cx, baseY + hd);
-  ctx.lineTo(cx - hw, baseY);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = strokeColor;
-  ctx.lineWidth = 0.8;
-  ctx.stroke();
-
-  // Right face
-  ctx.fillStyle = rightColor;
-  ctx.beginPath();
-  ctx.moveTo(cx, baseY + hd - h);
-  ctx.lineTo(cx + hw, baseY - h);
-  ctx.lineTo(cx + hw, baseY);
-  ctx.lineTo(cx, baseY + hd);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Top face
-  ctx.fillStyle = topColor;
-  ctx.beginPath();
-  ctx.moveTo(cx, baseY - hd - h);
-  ctx.lineTo(cx + hw, baseY - h);
-  ctx.lineTo(cx, baseY + hd - h);
-  ctx.lineTo(cx - hw, baseY - h);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-}
-
-/**
- * Item 3 Core: Draws a Skeuomorphic Low-Poly 3D Miniature Building Model for each node
- * standing on an isometric tile foundation pad, plus a compact non-jittering nameplate below!
+ * Plan B Core: Draws a True 3D Skeuomorphic Low-Poly Miniature Building Model for each node
+ * projected through `KeystoneCameraRig3D` (`draw3DBoxMesh`, `draw3DPyramidMesh`, `draw3DOctahedronMesh`).
+ * Because all building vertices live in 3D world space `(wx, wy, wz)`, every building face rotates and
+ * foreshortens in 100% lockstep with the territory slab during `Shift + Drag` camera orbit!
  */
 function drawSkeuomorphicLowPolyNodeModel(
   ctx: CanvasRenderingContext2D,
+  rig: KeystoneCameraRig3D,
   _theme: string,
   item: {
     wx: number;
@@ -5971,192 +6262,336 @@ function drawSkeuomorphicLowPolyNodeModel(
   animTick: number,
 ) {
   const accent = statusAccentColor(item.effectiveStatus, item.node.branch_id);
-  const bx = item.topX;
-  const by = item.topY;
+  const { wx, wy, wz } = item;
 
-  // 1. Isometric Tile Shadow & Raised Hexagonal/Diamond Foundation Pad on Terrain
-  ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+  // 1. Ground Shadow Pad at `Z = 0` + Raised 3D Stepped Foundation Plinth at `[wz - 6, wz]`
+  const shadowPoly = [
+    rig.projectPoint(wx - 34, wy - 34, 0),
+    rig.projectPoint(wx + 34, wy - 34, 0),
+    rig.projectPoint(wx + 34, wy + 34, 0),
+    rig.projectPoint(wx - 34, wy + 34, 0),
+  ];
+  ctx.fillStyle = "rgba(0, 0, 0, 0.52)";
   ctx.beginPath();
-  ctx.ellipse(item.tileX, item.tileY + 4, 38, 16, 0, 0, Math.PI * 2);
+  ctx.moveTo(shadowPoly[0].x, shadowPoly[0].y + 3);
+  ctx.lineTo(shadowPoly[1].x, shadowPoly[1].y + 3);
+  ctx.lineTo(shadowPoly[2].x, shadowPoly[2].y + 3);
+  ctx.lineTo(shadowPoly[3].x, shadowPoly[3].y + 3);
+  ctx.closePath();
   ctx.fill();
 
-  // Stepped Foundation Plinth
-  drawIsoBox(
+  // 3D Stepped Foundation Plinth (`[wx - 30, wx + 30] × [wy - 30, wy + 30] × [wz - 6, wz]`)
+  draw3DBoxMesh(
     ctx,
-    bx,
-    by + 6,
-    36,
-    16,
+    rig,
+    wx,
+    wy,
+    wz - 6,
+    30,
+    30,
     6,
     isFocused ? "#272736" : "#1C1C28",
     "#15151F",
     "#0F0F17",
-    isFocused || isHighlightedEntity ? accent : "rgba(255, 255, 255, 0.2)",
+    isFocused || isHighlightedEntity ? accent : "rgba(255, 255, 255, 0.20)",
   );
 
-  // Glowing Isometric Selection Ring around the Foundation Pad when focused/hovered
+  // Glowing 3D Selection Ring around the Foundation Pad when focused/hovered
   if (isFocused || isHighlightedEntity) {
+    const ringPts = [
+      rig.projectPoint(wx - 35, wy - 35, wz),
+      rig.projectPoint(wx + 35, wy - 35, wz),
+      rig.projectPoint(wx + 35, wy + 35, wz),
+      rig.projectPoint(wx - 35, wy + 35, wz),
+    ];
     ctx.strokeStyle = accent;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(bx, by - 16);
-    ctx.lineTo(bx + 42, by + 2);
-    ctx.lineTo(bx, by + 20);
-    ctx.lineTo(bx - 42, by + 2);
+    ctx.moveTo(ringPts[0].x, ringPts[0].y);
+    ctx.lineTo(ringPts[1].x, ringPts[1].y);
+    ctx.lineTo(ringPts[2].x, ringPts[2].y);
+    ctx.lineTo(ringPts[3].x, ringPts[3].y);
     ctx.closePath();
     ctx.stroke();
   }
 
-  // 2. Skeuomorphic Low-Poly 3D Building Geometry by Node Type & Status
+  // 2. True 3D Skeuomorphic Low-Poly Building Geometry by Node Type & Status
   if (item.effectiveStatus === "falsified") {
-    // ── FALSIFIED MODEL: Fractured Low-Poly Ruin + 4 Crimson Hazard Containment Pylons ──
-    drawIsoBox(ctx, bx - 7, by, 14, 7, 16, "#4C1D24", "#381319", "#260B10", "#F43F5E");
-    drawIsoBox(ctx, bx + 9, by + 2, 12, 6, 11, "#3F1D24", "#2E1218", "#1F0A0E", "#F43F5E");
+    // ── FALSIFIED MODEL: Fractured 3D Low-Poly Ruin + 4 Crimson Hazard Containment Pylons ──
+    draw3DBoxMesh(
+      ctx,
+      rig,
+      wx - 8,
+      wy - 4,
+      wz,
+      11,
+      11,
+      16,
+      "#4C1D24",
+      "#381319",
+      "#260B10",
+      "#F43F5E",
+    );
+    draw3DBoxMesh(
+      ctx,
+      rig,
+      wx + 9,
+      wy + 5,
+      wz,
+      10,
+      10,
+      11,
+      "#3F1D24",
+      "#2E1218",
+      "#1F0A0E",
+      "#F43F5E",
+    );
 
-    // 4 Corner Hazard Containment Pylons & Laser Barrier
-    const corners = [
-      { x: bx - 30, y: by },
-      { x: bx, y: by - 13 },
-      { x: bx + 30, y: by },
-      { x: bx, y: by + 13 },
+    const pylonOffsets = [
+      [-26, -26],
+      [26, -26],
+      [26, 26],
+      [-26, 26],
     ];
+    const laserRing: Array<{ x: number; y: number }> = [];
     ctx.strokeStyle = "#F43F5E";
     ctx.lineWidth = 1.5;
-    for (const c of corners) {
+    for (const [ox, oy] of pylonOffsets) {
+      const pBase = rig.projectPoint(wx + ox, wy + oy, wz);
+      const pTop = rig.projectPoint(wx + ox, wy + oy, wz + 22);
+      const pLaser = rig.projectPoint(wx + ox, wy + oy, wz + 18);
+      laserRing.push(pLaser);
       ctx.beginPath();
-      ctx.moveTo(c.x, c.y);
-      ctx.lineTo(c.x, c.y - 22);
+      ctx.moveTo(pBase.x, pBase.y);
+      ctx.lineTo(pTop.x, pTop.y);
       ctx.stroke();
     }
-    ctx.strokeStyle = "rgba(244, 63, 94, 0.75)";
+    ctx.strokeStyle = "rgba(244, 63, 94, 0.78)";
     ctx.lineWidth = 1;
     ctx.setLineDash([3, 3]);
     ctx.beginPath();
-    ctx.moveTo(corners[0].x, corners[0].y - 18);
-    ctx.lineTo(corners[1].x, corners[1].y - 18);
-    ctx.lineTo(corners[2].x, corners[2].y - 18);
-    ctx.lineTo(corners[3].x, corners[3].y - 18);
+    ctx.moveTo(laserRing[0].x, laserRing[0].y);
+    ctx.lineTo(laserRing[1].x, laserRing[1].y);
+    ctx.lineTo(laserRing[2].x, laserRing[2].y);
+    ctx.lineTo(laserRing[3].x, laserRing[3].y);
     ctx.closePath();
     ctx.stroke();
     ctx.setLineDash([]);
   } else if (item.node.node_type === "fact") {
-    // ── FACT MODEL: Skeuomorphic Low-Poly Radar & Sensor Obelisk Tower (拟物勘探雷达塔) ──
-    // Lower equipment bunker
-    drawIsoBox(ctx, bx, by, 24, 11, 12, "#1F3A33", "#162B26", "#0E1D19", "rgba(16, 185, 129, 0.4)");
-    // Central sensor tower shaft
-    drawIsoBox(ctx, bx, by - 12, 12, 6, 24, "#34D399", "#10B981", "#059669", "#6EE7B7");
+    // ── FACT MODEL: True 3D Radar & Sensor Obelisk Tower (拟物勘探雷达塔) ──
+    draw3DBoxMesh(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz,
+      20,
+      20,
+      12,
+      "#1F3A33",
+      "#162B26",
+      "#0E1D19",
+      "rgba(16, 185, 129, 0.42)",
+    );
+    draw3DBoxMesh(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz + 12,
+      10,
+      10,
+      24,
+      "#34D399",
+      "#10B981",
+      "#059669",
+      "#6EE7B7",
+    );
 
-    // Glowing telemetry slits on left face
-    ctx.fillStyle = "#A7F3D0";
-    ctx.fillRect(bx - 8, by - 30, 5, 2);
-    ctx.fillRect(bx - 8, by - 25, 5, 2);
-    ctx.fillRect(bx - 8, by - 20, 5, 2);
-
-    // Rotating 3D Parabolic Radar Dish on Roof
+    // Rotating 3D Parabolic Radar Dish on Roof (`Z = wz + 41`)
     const dishAngle = animTick * 1.6;
-    const dishX = bx + Math.cos(dishAngle) * 3;
-    const dishY = by - 42;
+    const dishCenter = rig.projectPoint(wx, wy, wz + 41);
+    const hornTip = rig.projectPoint(
+      wx + Math.cos(dishAngle) * 8,
+      wy + Math.sin(dishAngle) * 8,
+      wz + 48,
+    );
     ctx.fillStyle = "#D1FAE5";
     ctx.strokeStyle = "#10B981";
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.ellipse(dishX, dishY, 10, 5.5, Math.sin(dishAngle) * 0.35, 0, Math.PI * 2);
+    ctx.ellipse(
+      dishCenter.x,
+      dishCenter.y,
+      10,
+      5.5,
+      Math.sin(dishAngle - cameraYaw) * 0.35,
+      0,
+      Math.PI * 2,
+    );
     ctx.fill();
     ctx.stroke();
-    // Radar feed horn spike
     ctx.beginPath();
-    ctx.moveTo(dishX, dishY);
-    ctx.lineTo(dishX + Math.cos(dishAngle) * 6, dishY - 7);
+    ctx.moveTo(dishCenter.x, dishCenter.y);
+    ctx.lineTo(hornTip.x, hornTip.y);
     ctx.stroke();
   } else if (item.node.node_type === "decision" || item.node.node_type === "outcome") {
-    // ── DECISION MODEL: Skeuomorphic Low-Poly Command Citadel & Reactor Complex (拟物指挥要塞大厦) ──
-    // Tier 1 Heavy Bastion Base
-    drawIsoBox(ctx, bx, by, 30, 14, 14, "#312E81", "#252266", "#1A184B", "rgba(129, 140, 248, 0.45)");
-    // Left & Right Wing Buttress Towers
-    drawIsoBox(ctx, bx - 14, by - 8, 9, 5, 18, "#4338CA", "#3730A3", "#282278", "#818CF8");
-    drawIsoBox(ctx, bx + 14, by - 8, 9, 5, 18, "#4338CA", "#3730A3", "#282278", "#818CF8");
-    // Central Command Citadel Tower
-    drawIsoBox(ctx, bx, by - 14, 16, 8, 26, "#6366F1", "#4F46E5", "#3730A3", "#A5B4FC");
+    // ── DECISION MODEL: True 3D Command Citadel & Reactor Complex (拟物指挥要塞大厦) ──
+    draw3DBoxMesh(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz,
+      24,
+      24,
+      14,
+      "#312E81",
+      "#252266",
+      "#1A184B",
+      "rgba(129, 140, 248, 0.45)",
+    );
+    // Depth-sort West Wing, East Wing, and Central Citadel Tower by 3D camera depth!
+    const citadelParts = [
+      {
+        cx: wx - 15,
+        cy: wy,
+        z0: wz + 14,
+        hx: 7,
+        hy: 10,
+        hz: 18,
+        top: "#4338CA",
+        sA: "#3730A3",
+        sB: "#282278",
+        str: "#818CF8",
+      },
+      {
+        cx: wx + 15,
+        cy: wy,
+        z0: wz + 14,
+        hx: 7,
+        hy: 10,
+        hz: 18,
+        top: "#4338CA",
+        sA: "#3730A3",
+        sB: "#282278",
+        str: "#818CF8",
+      },
+      {
+        cx: wx,
+        cy: wy,
+        z0: wz + 14,
+        hx: 12,
+        hy: 12,
+        hz: 26,
+        top: "#6366F1",
+        sA: "#4F46E5",
+        sB: "#3730A3",
+        str: "#A5B4FC",
+      },
+    ].sort(
+      (a, b) =>
+        rig.projectPoint(b.cx, b.cy, b.z0).depth -
+        rig.projectPoint(a.cx, a.cy, a.z0).depth,
+    );
 
-    // Glowing Reactor Core Window Strip
-    ctx.fillStyle = "#E0E7FF";
-    ctx.fillRect(bx - 2, by - 36, 4, 16);
+    for (const p of citadelParts) {
+      draw3DBoxMesh(ctx, rig, p.cx, p.cy, p.z0, p.hx, p.hy, p.hz, p.top, p.sA, p.sB, p.str);
+    }
 
-    // Skyward Command Mast & Beacon
+    // Skyward 3D Command Mast & Beacon (`wz + 40 -> wz + 54`)
+    const mastBase = rig.projectPoint(wx, wy, wz + 40);
+    const mastTop = rig.projectPoint(wx, wy, wz + 54);
     ctx.strokeStyle = "#A5B4FC";
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(bx, by - 44);
-    ctx.lineTo(bx, by - 56);
+    ctx.moveTo(mastBase.x, mastBase.y);
+    ctx.lineTo(mastTop.x, mastTop.y);
     ctx.stroke();
     ctx.fillStyle = accent;
     ctx.beginPath();
-    ctx.arc(bx, by - 56, 3, 0, Math.PI * 2);
+    ctx.arc(mastTop.x, mastTop.y, 3, 0, Math.PI * 2);
     ctx.fill();
   } else if (item.node.node_type === "principle" || item.node.layer >= 5) {
-    // ── PRINCIPLE MODEL: Low-Poly Golden Keystone Temple & Levitating Octahedron (拟物拱顶石圣殿) ──
-    drawIsoBox(ctx, bx, by, 30, 14, 9, "#78350F", "#5C280B", "#421C07", "#F59E0B");
-    drawIsoBox(ctx, bx, by - 9, 21, 10, 9, "#92400E", "#78350F", "#542409", "#FBBF24");
+    // ── PRINCIPLE MODEL: True 3D Golden Keystone Temple & Levitating Octahedron (拟物拱顶石圣殿) ──
+    draw3DBoxMesh(ctx, rig, wx, wy, wz, 24, 24, 9, "#78350F", "#5C280B", "#421C07", "#F59E0B");
+    draw3DBoxMesh(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz + 9,
+      17,
+      17,
+      9,
+      "#92400E",
+      "#78350F",
+      "#542409",
+      "#FBBF24",
+    );
 
-    // Levitating Low-Poly Golden Octahedron Crystal
+    // Levitating 3D Golden Octahedron Crystal
     const bob = Math.sin(animTick * 2.4) * 3;
-    const cy = by - 36 + bob;
-    ctx.fillStyle = "#FDE68A";
-    ctx.strokeStyle = "#F59E0B";
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.moveTo(bx, cy - 12);
-    ctx.lineTo(bx + 10, cy);
-    ctx.lineTo(bx, cy + 12);
-    ctx.lineTo(bx - 10, cy);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
+    draw3DOctahedronMesh(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz + 35 + bob,
+      10,
+      13,
+      "#FDE68A",
+      "#D97706",
+      "#F59E0B",
+    );
   } else {
-    // ── NOTE / HYPOTHESIS MODEL: Low-Poly Geodesic Observatory Dome & Lab (拟物穹顶观测站) ──
-    // Hexagonal Research Lab Base
-    drawIsoBox(ctx, bx, by, 26, 12, 11, "#0C4A6E", "#073854", "#04263B", "rgba(56, 189, 248, 0.45)");
+    // ── NOTE / HYPOTHESIS MODEL: True 3D Geodesic Observatory & Pyramid Dome (拟物穹顶观测站) ──
+    draw3DBoxMesh(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz,
+      21,
+      21,
+      12,
+      "#0C4A6E",
+      "#073854",
+      "#04263B",
+      "rgba(56, 189, 248, 0.45)",
+    );
+    draw3DPyramidMesh(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz + 12,
+      19,
+      19,
+      18,
+      "#0284C7",
+      "#0369A1",
+      "#7DD3FC",
+    );
 
-    // Faceted Low-Poly Geodesic Dome Roof
-    const domeY = by - 11;
-    // Left facet
-    ctx.fillStyle = "#0284C7";
-    ctx.beginPath();
-    ctx.moveTo(bx - 18, domeY);
-    ctx.lineTo(bx - 8, domeY - 16);
-    ctx.lineTo(bx, domeY - 20);
-    ctx.lineTo(bx, domeY + 6);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = "#7DD3FC";
-    ctx.lineWidth = 0.9;
-    ctx.stroke();
-
-    // Right facet
-    ctx.fillStyle = "#0369A1";
-    ctx.beginPath();
-    ctx.moveTo(bx, domeY + 6);
-    ctx.lineTo(bx, domeY - 20);
-    ctx.lineTo(bx + 8, domeY - 16);
-    ctx.lineTo(bx + 18, domeY);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Observatory Telescope Barrel protruding from Dome
+    // 3D Observatory Telescope Barrel protruding from Dome
+    const scopeBase = rig.projectPoint(wx + 2, wy - 2, wz + 22);
+    const scopeTip = rig.projectPoint(wx + 14, wy - 10, wz + 33);
     ctx.strokeStyle = "#E0F2FE";
     ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.moveTo(bx + 2, domeY - 12);
-    ctx.lineTo(bx + 14, domeY - 24);
+    ctx.moveTo(scopeBase.x, scopeBase.y);
+    ctx.lineTo(scopeTip.x, scopeTip.y);
     ctx.stroke();
   }
 
   // 3. Compact, Crisp Floating Sandbox Nameplate Below the 3D Model (Zero Zoom Jitter!)
+  const bx = item.topX;
+  const by = item.topY;
   const plateW = 164;
   const plateH = 34;
   const plateX = bx - plateW * 0.5;
-  const plateY = by + 12;
+  const plateY = by + 15;
 
   ctx.fillStyle = isFocused ? "#161622" : "rgba(12, 12, 18, 0.92)";
   ctx.strokeStyle = isFocused ? accent : "rgba(255, 255, 255, 0.14)";
@@ -6215,11 +6650,13 @@ function drawSandboxGimbalCompass(
   ctx.fill();
   ctx.stroke();
 
-  // Isometric Sandbox Cube Wireframe inside Gimbal
-  const xVecX = Math.cos(cameraYaw) * 13;
-  const xVecY = Math.sin(cameraYaw) * 13 * cameraPitch;
-  const yVecX = -Math.sin(cameraYaw) * 13;
-  const yVecY = Math.cos(cameraYaw) * 13 * cameraPitch;
+  // True 3D Orthonormal CameraRig Basis Axes inside Gimbal
+  const rig = activeSandboxCameraRig;
+  const xVecX = rig.rightAxis[0] * 14;
+  const xVecY = rig.screenDownAxis[0] * 14;
+  const yVecX = rig.rightAxis[1] * 14;
+  const yVecY = rig.screenDownAxis[1] * 14;
+  const zVecY = rig.screenDownAxis[2] * 15 * modeMorph;
 
   ctx.strokeStyle = "#F43F5E";
   ctx.lineWidth = 1.4;
@@ -6237,14 +6674,15 @@ function drawSandboxGimbalCompass(
   ctx.strokeStyle = "#38BDF8";
   ctx.beginPath();
   ctx.moveTo(gx, gy);
-  ctx.lineTo(gx, gy - 14 * modeMorph);
+  ctx.lineTo(gx, gy + zVecY);
   ctx.stroke();
 
+  const degNorm = ((((cameraYaw * 180) / Math.PI) % 360) + 360) % 360;
   ctx.fillStyle = "#A1A1AA";
   ctx.font = `600 9px "JetBrains Mono", "SF Mono", monospace`;
   ctx.textAlign = "center";
   ctx.fillText(
-    activeViewMode === "3d" ? `2.5D ${Math.round((cameraYaw * 180) / Math.PI)}°` : "2D FLOW",
+    activeViewMode === "3d" ? `3D ${Math.round(degNorm)}°` : "2D FLOW",
     gx,
     gy + gr + 11,
   );
@@ -6403,15 +6841,12 @@ function initPureDocumentDrawerInteractions() {
   }
 }
 
-// ── Item 2: Left Sidebar Width Drag-Resize + Far-Left Ribbon Active Toggle & Out-of-Flow Hover ──
+// ── Item 2: Left Sidebar Width Drag-Resize + Far-Left Ribbon 3-Tab Switcher, Active Toggle & Out-of-Flow Hover ──
 function initLeftSidebarAndRibbonInteractions() {
   const workspaceEl = document.getElementById("obsidian-workspace");
   const ribbonEl = document.getElementById("obsidian-ribbon");
   const sidebarEl = document.getElementById("obsidian-sidebar");
   const resizeHandleEl = document.getElementById("sidebar-resize-handle");
-  const ribbonCanvasBtn = document.getElementById("ribbon-canvas-btn");
-  const ribbonPreviewBtn = document.getElementById("ribbon-preview-btn");
-  const ribbonOverviewBtn = document.getElementById("ribbon-overview-btn");
 
   let hoverHideTimer: ReturnType<typeof setTimeout> | null = null;
   let suppressHoverUntilLeave = false;
@@ -6433,62 +6868,35 @@ function initLeftSidebarAndRibbonInteractions() {
     }, 110);
   };
 
-  // 1. Repeat-click on active ribbon tab toggles active state off & collapses second-level sidebar
-  if (ribbonCanvasBtn) {
-    ribbonCanvasBtn.onclick = (ev) => {
-      ev.stopPropagation();
-      if (activeStageMode === "canvas") {
-        const nextPinned = !sidebarPinnedOpen;
-        setSidebarPinnedState(nextPinned);
-        if (!nextPinned) {
-          suppressHoverUntilLeave = true;
-          setSidebarHoverState(false);
-        }
-      } else {
-        setStageMode("canvas");
-        setSidebarPinnedState(true);
-      }
-    };
-  }
-
-  if (ribbonPreviewBtn) {
-    ribbonPreviewBtn.onclick = (ev) => {
-      ev.stopPropagation();
-      if (activeStageMode === "preview") {
-        const nextPinned = !sidebarPinnedOpen;
-        setSidebarPinnedState(nextPinned);
-        if (!nextPinned) {
-          suppressHoverUntilLeave = true;
-          setSidebarHoverState(false);
-        }
-      } else {
-        setStageMode("preview");
-        setSidebarPinnedState(true);
-      }
-    };
-  }
-
-  if (ribbonOverviewBtn) {
-    ribbonOverviewBtn.onclick = (ev) => {
-      ev.stopPropagation();
-      showProjectOverviewDrawer = !showProjectOverviewDrawer;
-      ribbonOverviewBtn.classList.toggle("active", showProjectOverviewDrawer);
-      document
-        .getElementById("toggle-project-overview-btn")
-        ?.classList.toggle("active", showProjectOverviewDrawer);
-      renderProjectOverviewDrawer();
-    };
-  }
-
-  // 2. When sidebar is collapsed, hovering a ribbon tab item reveals the sidebar out-of-flow
+  // 1. Dedicated 3-Tab Sidebar Switcher (`docs` | `entities` | `mutations`):
+  //    - Clicking a different tab switches `#obsidian-sidebar` to that full-height panel and pins open;
+  //    - Repeat-clicking the currently `.active` tab toggles `.active` off and collapses `#obsidian-sidebar`;
+  //    - Hovering any tab while collapsed previews that tab's panel out-of-flow (`data-sidebar-hover="true"`).
   if (ribbonEl) {
-    ribbonEl.querySelectorAll<HTMLElement>(".ribbon-icon[data-ribbon-tab]").forEach((tabEl) => {
+    ribbonEl.querySelectorAll<HTMLElement>(".ribbon-icon[data-sidebar-tab]").forEach((tabEl) => {
+      const tabId = tabEl.dataset.sidebarTab as SidebarTabId | undefined;
+      if (!tabId) return;
+
+      tabEl.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        if (sidebarPinnedOpen && activeSidebarTab === tabId) {
+          setSidebarPinnedState(false);
+          suppressHoverUntilLeave = true;
+          setSidebarHoverState(false);
+        } else {
+          setActiveSidebarTab(tabId, true);
+          setSidebarPinnedState(true);
+        }
+      });
+
       tabEl.addEventListener("mouseenter", () => {
         clearHoverHideTimer();
         if (!sidebarPinnedOpen && !suppressHoverUntilLeave) {
+          setActiveSidebarTab(tabId, false);
           setSidebarHoverState(true);
         }
       });
+
       tabEl.addEventListener("mouseleave", () => {
         suppressHoverUntilLeave = false;
         if (!sidebarPinnedOpen) {
@@ -6512,7 +6920,7 @@ function initLeftSidebarAndRibbonInteractions() {
     });
   }
 
-  // 3. Drag-resize left sidebar width within [180px, 420px]
+  // 2. Drag-resize left sidebar width within [180px, 420px]
   if (resizeHandleEl && workspaceEl && sidebarEl) {
     let startClientX = 0;
     let startWidth = sidebarWidthPx;
@@ -6568,9 +6976,10 @@ function initLeftSidebarAndRibbonInteractions() {
   }
 }
 
-window.addEventListener("DOMContentLoaded", () => {
-  loadCustomNodePositionsFromStorage();
-  loadSidebarStateFromStorage();
+if (typeof window !== "undefined") {
+  window.addEventListener("DOMContentLoaded", () => {
+    loadCustomNodePositionsFromStorage();
+    loadSidebarStateFromStorage();
 
   const cmMount = document.getElementById("cm6-editor-host");
   if (cmMount) {
@@ -6802,9 +7211,6 @@ window.addEventListener("DOMContentLoaded", () => {
     overviewBtn.onclick = () => {
       showProjectOverviewDrawer = !showProjectOverviewDrawer;
       overviewBtn.classList.toggle("active", showProjectOverviewDrawer);
-      document
-        .getElementById("ribbon-overview-btn")
-        ?.classList.toggle("active", showProjectOverviewDrawer);
       renderProjectOverviewDrawer();
     };
   }
@@ -6833,6 +7239,27 @@ window.addEventListener("DOMContentLoaded", () => {
       const zoomLabel = document.getElementById("canvas-zoom-label");
       if (zoomLabel) zoomLabel.textContent = "92%";
     };
+  }
+
+  // Bottom-Right Canvas Help / Legend / Shortcuts Dialog (`#canvas-help-btn` & `#canvas-help-popover`)
+  const canvasHelpBtn = document.getElementById("canvas-help-btn");
+  const canvasHelpPopover = document.getElementById("canvas-help-popover");
+  if (canvasHelpBtn && canvasHelpPopover) {
+    canvasHelpBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      const nextOpen = !canvasHelpPopover.classList.contains("open");
+      canvasHelpPopover.classList.toggle("open", nextOpen);
+      canvasHelpBtn.classList.toggle("active", nextOpen);
+    };
+    canvasHelpPopover.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+    });
+    window.addEventListener("click", () => {
+      if (canvasHelpPopover.classList.contains("open")) {
+        canvasHelpPopover.classList.remove("open");
+        canvasHelpBtn.classList.remove("active");
+      }
+    });
   }
 
   const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
@@ -6965,6 +7392,11 @@ window.addEventListener("DOMContentLoaded", () => {
       }
     } else if (ev.key === "Escape") {
       hideSidebarHoverTooltip();
+      if (canvasHelpPopover?.classList.contains("open")) {
+        canvasHelpPopover.classList.remove("open");
+        canvasHelpBtn?.classList.remove("active");
+        return;
+      }
       const modalOpen =
         createProjModal?.classList.contains("open") || settingsModal?.classList.contains("open");
       if (modalOpen) {
@@ -6991,4 +7423,6 @@ window.addEventListener("DOMContentLoaded", () => {
       void callIpc("snapshot_state", {});
     }
   }, 2000);
-});
+  });
+}
+

@@ -299,12 +299,24 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "drawer.fullView": "全屏预览",
     "drawer.collapse": "收起",
     "modal.newProjTitle": "创建多案卷因果项目",
-    "modal.projId": "项目标识 (Slug ID)",
+    "modal.projId": "项目标识",
     "modal.projName": "项目名称",
-    "modal.projMode": "领域模式 (Domain Mode)",
+    "modal.projMode": "领域模式",
     "modal.projDesc": "项目摘要",
     "modal.createBtn": "创建并进入项目",
-    "settings.modalTitle": "工作台偏好与全局配置 (Settings)",
+    "modal.cancelBtn": "取消",
+    "modal.newDocTitle": "新建案卷与随写文档",
+    "modal.kindCaseTab": "结构化卷宗",
+    "modal.kindSourceTab": "自由随写与来源",
+    "modal.caseHint": "自动解析双时态因果节点，并在 2D/3D 沙盘中渲染为独立领地",
+    "modal.sourceHint": "100% 自由落笔手稿，不进入画布沙盘，供卷宗通过 @source 引用与提炼",
+    "modal.docTitleLabel": "文档标题",
+    "modal.docSlugLabel": "文件落盘路径",
+    "modal.docLinkedCaseLabel": "关联目标卷宗",
+    "modal.docSourceBodyLabel": "初始随写或原始事实记录（可选）",
+    "modal.createCaseBtn": "创建卷宗",
+    "modal.createSourceBtn": "创建随写",
+    "settings.modalTitle": "工作台偏好与全局配置",
     "settings.langLabel": "界面语言 (Interface Language)",
     "settings.langDesc": "切换全局 UI、时间轴与图谱标签的多语言显示",
     "settings.layoutLabel": "空间布局算法 (Spatial Layout Algorithm)",
@@ -482,12 +494,24 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "drawer.fullView": "Full View",
     "drawer.collapse": "Collapse",
     "modal.newProjTitle": "Create Multi-Document Project",
-    "modal.projId": "Project Slug ID",
+    "modal.projId": "Project Slug",
     "modal.projName": "Project Name",
-    "modal.projMode": "Domain Mode Schema",
+    "modal.projMode": "Domain Mode",
     "modal.projDesc": "Project Summary",
     "modal.createBtn": "Create & Open Project",
-    "settings.modalTitle": "Workbench Preferences & Settings",
+    "modal.cancelBtn": "Cancel",
+    "modal.newDocTitle": "Create Case or Source Document",
+    "modal.kindCaseTab": "Structured Case",
+    "modal.kindSourceTab": "Free-Form Source",
+    "modal.caseHint": "Parsed into bi-temporal causal nodes and rendered as a 2D/3D territory island",
+    "modal.sourceHint": "100% free-writing manuscript (off-canvas), cited and extracted into cases via @source",
+    "modal.docTitleLabel": "Document Title",
+    "modal.docSlugLabel": "File Path",
+    "modal.docLinkedCaseLabel": "Linked Target Case",
+    "modal.docSourceBodyLabel": "Initial Raw Notes / Excerpt (Optional)",
+    "modal.createCaseBtn": "Create Case",
+    "modal.createSourceBtn": "Create Source",
+    "settings.modalTitle": "Workbench Preferences",
     "settings.langLabel": "Interface Language",
     "settings.langDesc": "Switch interface language for UI, timeline, and canvas labels",
     "settings.layoutLabel": "Spatial Layout Algorithm",
@@ -630,6 +654,22 @@ let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let activeStageMode: "canvas" | "preview" = "canvas";
 let canvasDrawerState: "closed" | "peek" | "expanded" = "peek";
 const RIGHT_DRAWER_STORAGE_KEY = "keystone_right_drawer_state_v1";
+
+// ── Right Document Container width drag (`--drawer-w`, mirrored by `data-drawer-resizable` in the
+//    served markup). Pulling a rail past `DRAWER_EXPAND_AT` expands the drawer live; dragging an
+//    expanded drawer below `DRAWER_MIN_WIDTH` collapses it live back to a rail. Widths live in a
+//    CSS custom property on `#unified-main-stage`, so the rail offsets stay pixel-exact. ──
+const DRAWER_DEFAULT_WIDTH = 560;
+const DRAWER_MIN_WIDTH = 300;
+const DRAWER_MAX_WIDTH = 920;
+const DRAWER_MAX_STAGE_RATIO = 0.72;
+const DRAWER_EXPAND_AT = 360;
+const DRAWER_TUCK_AT = 48;
+const DRAWER_GRIP_HIT_ZONE = 8;
+const DRAWER_RAIL_PEEK_WIDTH = 76;
+const DRAWER_RAIL_CLOSED_WIDTH = 18;
+let canvasDrawerWidth = DRAWER_DEFAULT_WIDTH;
+let isResizingDrawer = false;
 
 // ── Resizable & Collapsible Left Document Sidebar (`#obsidian-sidebar` & `#obsidian-ribbon`) ──
 export type SidebarTabId = "docs" | "entities" | "mutations";
@@ -858,11 +898,32 @@ function saveRightDrawerStateToStorage() {
         stageMode: activeStageMode,
         drawerState: canvasDrawerState,
         rightView: rightPanelView,
+        drawerWidth: canvasDrawerWidth,
       }),
     );
   } catch {
     // Ignore storage write errors
   }
+}
+
+/** Visible strip width of the document drawer for the current state. */
+function canvasDrawerVisibleWidth(state: "closed" | "peek" | "expanded" = canvasDrawerState): number {
+  if (state === "expanded") return canvasDrawerWidth;
+  return state === "peek" ? DRAWER_RAIL_PEEK_WIDTH : DRAWER_RAIL_CLOSED_WIDTH;
+}
+
+/** Upper bound for a dragged width: never swallow more than 72% of the stage. */
+function canvasDrawerMaxWidth(): number {
+  const stage = document.getElementById("unified-main-stage");
+  const stageWidth = stage?.getBoundingClientRect().width ?? window.innerWidth;
+  return Math.max(DRAWER_MIN_WIDTH, Math.min(DRAWER_MAX_WIDTH, Math.round(stageWidth * DRAWER_MAX_STAGE_RATIO)));
+}
+
+/** Commit a drag-resizable document drawer width (clamped, written to `--drawer-w`). */
+function applyCanvasDrawerWidth(width: number) {
+  canvasDrawerWidth = Math.round(Math.min(canvasDrawerMaxWidth(), Math.max(DRAWER_MIN_WIDTH, width)));
+  const host = document.getElementById("unified-main-stage") ?? document.documentElement;
+  host.style.setProperty("--drawer-w", `${canvasDrawerWidth}px`);
 }
 
 function loadRightDrawerStateFromStorage() {
@@ -874,7 +935,11 @@ function loadRightDrawerStateFromStorage() {
       stageMode?: "canvas" | "preview";
       drawerState?: "closed" | "peek" | "expanded";
       rightView?: RightPanelView;
+      drawerWidth?: number;
     };
+    if (typeof parsed.drawerWidth === "number" && Number.isFinite(parsed.drawerWidth)) {
+      applyCanvasDrawerWidth(parsed.drawerWidth);
+    }
     if (parsed.drawerState === "closed" || parsed.drawerState === "peek" || parsed.drawerState === "expanded") {
       setCanvasDrawerState(parsed.drawerState);
     }
@@ -1944,7 +2009,7 @@ function renderProjectOverviewDrawer() {
       return `<div class="proj-doc-card ${isCurrent ? "active" : ""}" data-rel-path="${escapeHtml(vf.rel_path)}" data-case-id="${escapeHtml(vf.id)}" data-doc-kind="${escapeHtml(vf.kind)}">
         <div class="proj-doc-card-top">
           <span class="proj-doc-kind-badge ${vf.kind}">${badgeLabel}</span>
-          <span class="proj-doc-path">${escapeHtml(vf.rel_path)}</span>
+          <span class="proj-doc-path">${escapeHtml(`${SNAP!.active_project_id}/${vf.rel_path}`)}</span>
         </div>
         <div class="proj-doc-title">${escapeHtml(vf.title)}</div>
         <div class="proj-doc-stats">
@@ -2009,7 +2074,7 @@ function renderProjectOverviewDrawer() {
         if (activeStageMode === "canvas" && canvasDrawerState === "closed") {
           setCanvasDrawerState("peek");
         }
-        showToast(relPath, docKind === "source" ? "SOURCE" : "DOCUMENT");
+        showToast(`${SNAP?.active_project_id ?? "project"}/${relPath}`, docKind === "source" ? "SOURCE" : "DOCUMENT");
       }
     };
   });
@@ -2136,6 +2201,11 @@ function syncWorkspaceUi() {
       .join("");
   }
 
+  const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
+  if (branchSelect && SNAP.active_branch_id) {
+    branchSelect.value = SNAP.active_branch_id;
+  }
+
   const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
   if (themeSelect) {
     themeSelect.value = SNAP.active_theme_id;
@@ -2155,6 +2225,7 @@ function syncWorkspaceUi() {
   }
   syncSettingsSummaryPill();
   syncUnifiedToolbarDropdownUi();
+  refreshAllCustomSelects();
 
   const docCountPill = document.getElementById("sidebar-doc-count-pill");
   if (docCountPill) {
@@ -2163,9 +2234,11 @@ function syncWorkspaceUi() {
 
   const fileListEl = document.getElementById("vault-file-list");
   if (fileListEl) {
+    const activeProjId = SNAP.active_project_id || "proj-2025-venture";
     const renderFileItem = (f: VaultFileEntry) => {
       const isActive = f.rel_path === SNAP?.active_file_path;
       const isSource = f.kind === "source";
+      const scopedPath = `${activeProjId}/${f.rel_path}`;
       const iconSvg =
         f.kind === "principle"
           ? Icons.scale
@@ -2196,14 +2269,14 @@ function syncWorkspaceUi() {
           : `Free-form Source Manuscript · Cited by ${citedCount} case nodes`
         : `${activeCount} Active · ${staleCount} Stale · ${falsifiedCount} Falsified`;
 
-      return `<li class="tree-item kind-${escapeHtml(f.kind)} ${isActive ? "active" : ""}" title="${escapeHtml(f.title)} (${escapeHtml(f.rel_path)})" data-rel-path="${escapeHtml(f.rel_path)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${escapeHtml(statsText)}">
+      return `<li class="tree-item kind-${escapeHtml(f.kind)} ${isActive ? "active" : ""}" title="${escapeHtml(f.title)} (${escapeHtml(scopedPath)})" data-rel-path="${escapeHtml(f.rel_path)}" data-scoped-path="${escapeHtml(scopedPath)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${escapeHtml(statsText)}">
         <span class="tree-icon">${iconSvg}</span>
         <div class="tree-meta">
           <div class="tree-title-row">
             <div class="tree-title" title="${escapeHtml(f.title)}">${escapeHtml(f.title)}</div>
             <span class="tree-node-count ${isSource ? "is-source-ref" : ""}">${countBadge}</span>
           </div>
-          <div class="tree-path">${escapeHtml(f.rel_path)}</div>
+          <div class="tree-path">${escapeHtml(scopedPath)}</div>
         </div>
       </li>`;
     };
@@ -2260,7 +2333,7 @@ function syncWorkspaceUi() {
       // Item 1: Instant floating hover tooltip showing full untruncated document title & stats
       el.onmouseenter = () => {
         const title = el.dataset.docTitle ?? "";
-        const relPath = el.dataset.relPath ?? "";
+        const scopedPath = el.dataset.scopedPath ?? el.dataset.relPath ?? "";
         const rawKind = el.dataset.docKind;
         const kind =
           rawKind === "principle"
@@ -2271,7 +2344,7 @@ function syncWorkspaceUi() {
         const stats = el.dataset.nodeStats ?? "";
         showSidebarHoverTooltip(el, {
           badge: kind,
-          rightMeta: relPath,
+          rightMeta: scopedPath,
           title,
           subMeta: stats,
         });
@@ -2284,7 +2357,7 @@ function syncWorkspaceUi() {
 
   const tabTitleEl = document.getElementById("active-tab-filename");
   if (tabTitleEl) {
-    tabTitleEl.textContent = SNAP.active_file_path;
+    tabTitleEl.textContent = `${SNAP.active_project_id}/${SNAP.active_file_path}`;
   }
 
   if (
@@ -2844,7 +2917,7 @@ function syncAgentUnreadBadge() {
   badge.classList.toggle("visible", agentUnreadActivity > 0);
 }
 
-/** Camera-safe focus: keeps the panel open and the node visible left of the 560px container. */
+/** Camera-safe focus: keeps the panel open and the node visible left of the dragged drawer width. */
 function focusNodeFromAgent(nodeId: string) {
   const cleanId = cleanNodeIdOf(nodeId);
   const nodeObj = findSnapNode(cleanId);
@@ -4721,9 +4794,10 @@ function computeConnectedSubgraph(seedNodeId: string | null): Set<string> | null
   return connected;
 }
 
+// Rail widths mirror the CSS tuck offsets (`.obsidian-editor-pane[data-drawer-state]`):
+// closed 18px / peek 76px / expanded = the live dragged `--drawer-w` width.
 function getVisibleCanvasCenterX(rectWidth: number): number {
-  const occluded =
-    activeStageMode === "canvas" ? (canvasDrawerState === "expanded" ? 560 : canvasDrawerState === "peek" ? 92 : 28) : 0;
+  const occluded = activeStageMode === "canvas" ? canvasDrawerVisibleWidth() : 0;
   return Math.max(rectWidth * 0.3, (rectWidth - occluded) * 0.5);
 }
 
@@ -7190,7 +7264,8 @@ function drawSandboxGimbalCompass(
   h: number,
   theme: string,
 ) {
-  const rightSafeMargin = canvasDrawerState === "expanded" ? 572 : 104;
+  // Keep clear of the rail / dragged drawer (peek rail 76px, see `.canvas-zoom-hud { right: 84px }`).
+  const rightSafeMargin = canvasDrawerState === "expanded" ? canvasDrawerWidth + 12 : 88;
   const gx = w - rightSafeMargin - 32;
   const gy = 48;
   const gr = 24;
@@ -7343,10 +7418,14 @@ function escapeHtml(s: string): string {
 // ── Item 1: Pure Document Container Drawer Interactions ──
 function initPureDocumentDrawerInteractions() {
   const editorPane = document.getElementById("obsidian-editor-pane");
+  const gripEl = editorPane?.querySelector<HTMLElement>(".drawer-edge-grip") ?? null;
   const collapsePeekBtn = document.getElementById("drawer-collapse-peek-btn");
   const fullPreviewBtn = document.getElementById("drawer-full-preview-btn");
 
   if (editorPane) {
+    // `false` while a width drag is in flight: the trailing click must not re-expand the drawer.
+    let suppressDrawerClick = false;
+
     editorPane.addEventListener("mouseenter", () => {
       if (activeStageMode === "canvas" && canvasDrawerState === "peek") {
         editorPane.setAttribute("data-drawer-hover", "true");
@@ -7358,8 +7437,12 @@ function initPureDocumentDrawerInteractions() {
       }
     });
 
-    // Clicking anywhere on the unexpanded (92px) or half-expanded (280px) Document Container expands it to full 560px
+    // Clicking anywhere on the unexpanded (76px) or half-expanded (280px) Document Container expands it to the dragged width (560px by default)
     editorPane.addEventListener("click", (ev) => {
+      if (suppressDrawerClick) {
+        suppressDrawerClick = false;
+        return;
+      }
       if (activeStageMode !== "canvas") return;
       if (canvasDrawerState === "closed") {
         ev.stopPropagation();
@@ -7370,6 +7453,70 @@ function initPureDocumentDrawerInteractions() {
         ev.stopPropagation();
         setCanvasDrawerState("expanded");
       }
+    });
+
+    // ── Drag-resizable width (300-920px) with live rail snapping ──
+    // Grabbing the left 8px grip resizes an expanded drawer; the whole `closed` / `peek` rail is a
+    // pull handle. Crossing the thresholds swaps state live, so the snap is visible while dragging.
+    let dragStartClientX = 0;
+    let dragStartWidth = 0;
+    let dragMoved = false;
+
+    const hitDrawerResizeZone = (clientX: number): boolean => {
+      if (activeStageMode !== "canvas") return false;
+      // Rails are pure handles: any point of the visible strip can be pulled open.
+      if (canvasDrawerState !== "expanded") return true;
+      return clientX - editorPane.getBoundingClientRect().left <= DRAWER_GRIP_HIT_ZONE;
+    };
+
+    editorPane.addEventListener("mousedown", (ev) => {
+      if (ev.button !== 0 || !hitDrawerResizeZone(ev.clientX)) return;
+      ev.preventDefault();
+      suppressDrawerClick = false; // a fresh gesture always clears a stale drag trail
+      isResizingDrawer = true;
+      dragMoved = false;
+      dragStartClientX = ev.clientX;
+      dragStartWidth = canvasDrawerVisibleWidth();
+      editorPane.setAttribute("data-drawer-resizing", "true");
+    });
+
+    window.addEventListener("mousemove", (ev) => {
+      if (!isResizingDrawer) return;
+      const deltaX = dragStartClientX - ev.clientX; // dragging left widens the drawer
+      if (!dragMoved && Math.abs(deltaX) < 3) return;
+      dragMoved = true;
+      document.body.classList.add("ks-drawer-resizing");
+      const nextWidth = Math.max(0, Math.min(canvasDrawerMaxWidth(), dragStartWidth + deltaX));
+      const staysExpanded =
+        canvasDrawerState === "expanded" ? nextWidth >= DRAWER_MIN_WIDTH : nextWidth >= DRAWER_EXPAND_AT;
+      if (staysExpanded) {
+        if (canvasDrawerState !== "expanded") setCanvasDrawerState("expanded");
+        applyCanvasDrawerWidth(nextWidth);
+      } else {
+        const railState = nextWidth <= DRAWER_TUCK_AT ? "closed" : "peek";
+        if (canvasDrawerState !== railState) setCanvasDrawerState(railState);
+      }
+    });
+
+    window.addEventListener("mouseup", () => {
+      if (!isResizingDrawer) return;
+      isResizingDrawer = false;
+      editorPane.removeAttribute("data-drawer-resizing");
+      document.body.classList.remove("ks-drawer-resizing");
+      if (!dragMoved) return;
+      // A finished width drag swallows the click that follows `mouseup`.
+      suppressDrawerClick = true;
+      saveRightDrawerStateToStorage();
+      requestAnimationFrame(() => editorView?.requestMeasure());
+    });
+
+    // Double-clicking the grip restores the default 560px container (mirrors the left sidebar handle).
+    gripEl?.addEventListener("dblclick", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      applyCanvasDrawerWidth(DRAWER_DEFAULT_WIDTH);
+      saveRightDrawerStateToStorage();
+      requestAnimationFrame(() => editorView?.requestMeasure());
     });
   }
 
@@ -7534,6 +7681,233 @@ function initLeftSidebarAndRibbonInteractions() {
   }
 }
 
+// ── Item 3: Smooth Sliding Hover Highlight Pill & Progressive-Enhanced Custom Select Controls ──
+
+interface CustomSelectInstance {
+  selectEl: HTMLSelectElement;
+  wrapEl: HTMLElement;
+  btnEl: HTMLButtonElement;
+  labelEl: HTMLElement;
+}
+
+const customSelectRegistry = new Map<HTMLSelectElement, CustomSelectInstance>();
+let activeCustomSelect: CustomSelectInstance | null = null;
+let sharedSelectPortalEl: HTMLElement | null = null;
+
+function attachMenuHoverPill(menuEl: HTMLElement, itemSelector: string) {
+  let pill = menuEl.querySelector<HTMLElement>(":scope > .ks-menu-hover-pill");
+  if (!pill) {
+    pill = document.createElement("div");
+    pill.className = "ks-menu-hover-pill";
+    pill.setAttribute("aria-hidden", "true");
+    menuEl.prepend(pill);
+  }
+  menuEl.setAttribute("data-has-hover-pill", "true");
+
+  const movePillToItem = (item: HTMLElement | null) => {
+    if (!pill) return;
+    if (!item) {
+      pill.style.opacity = "0";
+      return;
+    }
+    const top = item.offsetTop;
+    const h = item.offsetHeight;
+    pill.style.height = `${h}px`;
+    pill.style.transform = `translate3d(0, ${top}px, 0)`;
+    pill.style.opacity = "1";
+  };
+
+  menuEl.addEventListener("mouseover", (ev) => {
+    const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>(itemSelector);
+    if (target && menuEl.contains(target)) {
+      movePillToItem(target);
+    }
+  });
+
+  menuEl.addEventListener("mouseleave", () => {
+    movePillToItem(null);
+  });
+}
+
+export function closeActiveCustomSelect() {
+  if (activeCustomSelect) {
+    activeCustomSelect.wrapEl.classList.remove("open");
+    activeCustomSelect.btnEl.setAttribute("aria-expanded", "false");
+    activeCustomSelect = null;
+  }
+  if (sharedSelectPortalEl) {
+    sharedSelectPortalEl.classList.remove("open");
+    const pill = sharedSelectPortalEl.querySelector<HTMLElement>(":scope > .ks-menu-hover-pill");
+    if (pill) pill.style.opacity = "0";
+  }
+}
+
+export function refreshAllCustomSelects() {
+  for (const inst of customSelectRegistry.values()) {
+    const selectedOpt =
+      inst.selectEl.options[inst.selectEl.selectedIndex] ?? inst.selectEl.options[0];
+    inst.labelEl.textContent = selectedOpt?.textContent?.trim() || "";
+  }
+}
+
+function renderAndOpenCustomSelectPortal(inst: CustomSelectInstance) {
+  if (typeof document === "undefined") return;
+  if (!sharedSelectPortalEl) {
+    sharedSelectPortalEl = document.createElement("div");
+    sharedSelectPortalEl.className = "ks-custom-select-portal";
+    sharedSelectPortalEl.id = "ks-custom-select-portal";
+    sharedSelectPortalEl.setAttribute("role", "listbox");
+    document.body.appendChild(sharedSelectPortalEl);
+    attachMenuHoverPill(sharedSelectPortalEl, ".ks-cs-option");
+    sharedSelectPortalEl.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const optBtn = (ev.target as HTMLElement | null)?.closest<HTMLButtonElement>(".ks-cs-option");
+      if (!optBtn || !activeCustomSelect) return;
+      const nextVal = optBtn.dataset.optValue ?? "";
+      const sel = activeCustomSelect.selectEl;
+      if (sel.value !== nextVal) {
+        sel.value = nextVal;
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+      }
+      refreshAllCustomSelects();
+      closeActiveCustomSelect();
+    });
+  }
+
+  if (activeCustomSelect && activeCustomSelect !== inst) {
+    activeCustomSelect.wrapEl.classList.remove("open");
+    activeCustomSelect.btnEl.setAttribute("aria-expanded", "false");
+  }
+
+  activeCustomSelect = inst;
+  inst.wrapEl.classList.add("open");
+  inst.btnEl.setAttribute("aria-expanded", "true");
+
+  const options = Array.from(inst.selectEl.options);
+  const currentVal = inst.selectEl.value;
+  const checkSvg = `<svg class="ks-cs-option-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>`;
+
+  const optionsHtml = options
+    .map((opt) => {
+      const isSelected = opt.value === currentVal;
+      const text = opt.textContent?.trim() ?? "";
+      return `<button type="button" role="option" aria-selected="${isSelected}" class="ks-cs-option ${isSelected ? "selected" : ""}" data-opt-value="${escapeHtml(opt.value)}">
+        <span class="ks-cs-option-label">${escapeHtml(text)}</span>
+        ${checkSvg}
+      </button>`;
+    })
+    .join("");
+
+  sharedSelectPortalEl.innerHTML = `<div class="ks-menu-hover-pill" aria-hidden="true"></div>${optionsHtml}`;
+
+  const rect = inst.btnEl.getBoundingClientRect();
+  const minW = Math.max(Math.round(rect.width), 192);
+  sharedSelectPortalEl.style.minWidth = `${minW}px`;
+  sharedSelectPortalEl.style.maxWidth = `${Math.max(minW, 380)}px`;
+
+  const spaceBelow = window.innerHeight - rect.bottom;
+  const estHeight = Math.min(280, options.length * 34 + 14);
+  const topPx =
+    spaceBelow < estHeight && rect.top > estHeight
+      ? Math.max(8, Math.round(rect.top - estHeight - 5))
+      : Math.round(rect.bottom + 5);
+  const leftPx = Math.max(8, Math.min(window.innerWidth - minW - 12, Math.round(rect.left)));
+
+  sharedSelectPortalEl.style.top = `${topPx}px`;
+  sharedSelectPortalEl.style.left = `${leftPx}px`;
+  sharedSelectPortalEl.classList.add("open");
+
+  requestAnimationFrame(() => {
+    if (!sharedSelectPortalEl || !sharedSelectPortalEl.classList.contains("open")) return;
+    const selectedBtn = sharedSelectPortalEl.querySelector<HTMLElement>(".ks-cs-option.selected");
+    const pill = sharedSelectPortalEl.querySelector<HTMLElement>(":scope > .ks-menu-hover-pill");
+    if (selectedBtn && pill) {
+      pill.style.height = `${selectedBtn.offsetHeight}px`;
+      pill.style.transform = `translate3d(0, ${selectedBtn.offsetTop}px, 0)`;
+    }
+  });
+}
+
+function initCustomSelectsAndMenuHoverTransitions() {
+  // 1. Attach smooth sliding hover indicator pill to toolbar droplists
+  document.querySelectorAll<HTMLElement>(".ks-toolbar-droplist").forEach((menuEl) => {
+    attachMenuHoverPill(menuEl, ".ks-droplist-item");
+  });
+
+  // 2. Progressively enhance visible <select> elements with Editorial Obsidian custom select + portal
+  const selectIds = [
+    "project-select",
+    "branch-select",
+    "new-proj-mode",
+    "new-doc-linked-case",
+    "lang-select",
+    "settings-theme-select",
+    "settings-layout-select",
+    "settings-edge-intensity-select",
+    "settings-territory-padding-select",
+    "settings-follow-select",
+  ];
+
+  for (const id of selectIds) {
+    const selectEl = document.getElementById(id) as HTMLSelectElement | null;
+    if (!selectEl || customSelectRegistry.has(selectEl)) continue;
+    if (selectEl.style.display === "none") continue;
+
+    const wrapEl = document.createElement("div");
+    wrapEl.className = `ks-custom-select${selectEl.classList.contains("ks-select") ? " ks-cs-inline" : ""}`;
+    wrapEl.dataset.selectFor = id;
+
+    const btnEl = document.createElement("button");
+    btnEl.type = "button";
+    btnEl.className = "ks-custom-select-btn";
+    btnEl.setAttribute("aria-haspopup", "listbox");
+    btnEl.setAttribute("aria-expanded", "false");
+    if (selectEl.title) btnEl.title = selectEl.title;
+
+    const labelEl = document.createElement("span");
+    labelEl.className = "ks-cs-label";
+
+    btnEl.innerHTML = `<svg class="ks-cs-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`;
+    btnEl.prepend(labelEl);
+
+    const parent = selectEl.parentNode;
+    if (!parent) continue;
+    parent.insertBefore(wrapEl, selectEl);
+    wrapEl.appendChild(selectEl);
+    wrapEl.appendChild(btnEl);
+
+    const inst: CustomSelectInstance = { selectEl, wrapEl, btnEl, labelEl };
+    customSelectRegistry.set(selectEl, inst);
+
+    btnEl.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (activeCustomSelect === inst) {
+        closeActiveCustomSelect();
+      } else {
+        renderAndOpenCustomSelectPortal(inst);
+      }
+    });
+
+    selectEl.addEventListener("change", () => {
+      refreshAllCustomSelects();
+    });
+  }
+
+  refreshAllCustomSelects();
+
+  window.addEventListener("click", () => {
+    if (activeCustomSelect) {
+      closeActiveCustomSelect();
+    }
+  });
+  window.addEventListener("resize", () => {
+    if (activeCustomSelect) {
+      closeActiveCustomSelect();
+    }
+  });
+}
+
 if (typeof window !== "undefined") {
   window.addEventListener("DOMContentLoaded", () => {
     loadCustomNodePositionsFromStorage();
@@ -7547,7 +7921,13 @@ if (typeof window !== "undefined") {
 
   initPureDocumentDrawerInteractions();
   initLeftSidebarAndRibbonInteractions();
+  initCustomSelectsAndMenuHoverTransitions();
   loadRightDrawerStateFromStorage();
+
+  // A narrower window can shrink the drag ceiling below the stored width — re-clamp on resize.
+  window.addEventListener("resize", () => {
+    applyCanvasDrawerWidth(canvasDrawerWidth);
+  });
 
   // Item 3: Left Sidebar Bottom Settings Button & Settings Modal (`#ks-settings-modal`)
   const sidebarSettingsBtn = document.getElementById("sidebar-settings-btn");
@@ -7856,46 +8236,259 @@ if (typeof window !== "undefined") {
     };
   }
 
+  // Unified Modal Backdrop Click & Cancel Button Wiring for all `.ks-modal-backdrop` dialogs
+  const closeAllKsModals = (): boolean => {
+    closeActiveCustomSelect();
+    let closedAny = false;
+    document.querySelectorAll<HTMLElement>(".ks-modal-backdrop.open").forEach((m) => {
+      m.classList.remove("open");
+      closedAny = true;
+    });
+    return closedAny;
+  };
+
+  document.querySelectorAll<HTMLElement>(".ks-modal-backdrop").forEach((backdrop) => {
+    backdrop.addEventListener("click", (ev) => {
+      if (ev.target === backdrop) {
+        closeActiveCustomSelect();
+        backdrop.classList.remove("open");
+      }
+    });
+  });
+
+  document.getElementById("cancel-project-modal-btn")?.addEventListener("click", () => {
+    closeActiveCustomSelect();
+    createProjModal?.classList.remove("open");
+  });
+
+  // Unified Create Case / Source Document Dialog (`#create-doc-modal`)
+  const createDocModal = document.getElementById("create-doc-modal");
+  const createDocForm = document.getElementById("create-doc-form") as HTMLFormElement | null;
+  const docTitleInput = document.getElementById("new-doc-title") as HTMLInputElement | null;
+  const docSlugInput = document.getElementById("new-doc-slug") as HTMLInputElement | null;
+  const docPathPreview = document.getElementById("new-doc-path-preview");
+  const docPathPrefix = document.getElementById("new-doc-path-prefix");
+  const docSourceFields = document.getElementById("new-doc-source-fields");
+  const docLinkedCaseSelect = document.getElementById(
+    "new-doc-linked-case",
+  ) as HTMLSelectElement | null;
+  const docBodyTextarea = document.getElementById("new-doc-body") as HTMLTextAreaElement | null;
+  const docKindHint = document.getElementById("create-doc-kind-hint");
+  const docSubmitLabel = document.getElementById("submit-doc-modal-label");
+
+  let activeDocModalKind: "case" | "source" = "case";
+  let docSlugManuallyEdited = false;
+
+  const sanitizeDocSlug = (raw: string, fallback: string): string => {
+    const cleaned = raw
+      .trim()
+      .toLowerCase()
+      .replace(/\.md$/i, "")
+      .replace(/^[a-z0-9_-]+\/(?:cases|sources)\//i, "")
+      .replace(/^(?:cases|sources)\//i, "")
+      .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    return cleaned || fallback;
+  };
+
+  const syncDocPathPreview = () => {
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const fallback = activeDocModalKind === "source" ? `${dateStr}-field-note` : "2026-q4-strategy";
+    const slug = sanitizeDocSlug(docSlugInput?.value ?? "", fallback);
+    const projId = SNAP?.active_project_id || "proj-2025-venture";
+    const prefix = activeDocModalKind === "source" ? "sources" : "cases";
+    if (docPathPrefix) {
+      docPathPrefix.textContent = `${projId}/${prefix}/`;
+    }
+    if (docPathPreview) {
+      docPathPreview.textContent = `${projId}/${prefix}/${slug}.md`;
+    }
+  };
+
+  const syncCreateDocModalKindUi = (kind: "case" | "source", resetDefaults = true) => {
+    const isTabSwitch = activeDocModalKind !== kind;
+    activeDocModalKind = kind;
+    closeActiveCustomSelect();
+    createDocModal?.setAttribute("data-doc-modal-kind", kind);
+    createDocModal
+      ?.querySelectorAll<HTMLElement>("[data-doc-kind-tab]")
+      .forEach((tabBtn) => {
+        tabBtn.classList.toggle("active", tabBtn.dataset.docKindTab === kind);
+      });
+
+    if (docKindHint) {
+      if (isTabSwitch) {
+        docKindHint.style.opacity = "0";
+        docKindHint.style.transform = "translateY(-2px)";
+        requestAnimationFrame(() => {
+          if (!docKindHint) return;
+          docKindHint.textContent = t(kind === "source" ? "modal.sourceHint" : "modal.caseHint");
+          docKindHint.style.opacity = "1";
+          docKindHint.style.transform = "translateY(0)";
+        });
+      } else {
+        docKindHint.textContent = t(kind === "source" ? "modal.sourceHint" : "modal.caseHint");
+      }
+    }
+    if (docSubmitLabel) {
+      docSubmitLabel.textContent = t(
+        kind === "source" ? "modal.createSourceBtn" : "modal.createCaseBtn",
+      );
+    }
+    if (docSourceFields) {
+      docSourceFields.classList.toggle("open", kind === "source");
+    }
+
+    if (docLinkedCaseSelect && SNAP) {
+      const caseFiles = SNAP.vault_files.filter((f) => f.kind === "case");
+      const activeCase =
+        caseFiles.find((f) => f.rel_path === SNAP?.active_file_path) ?? caseFiles[0];
+      docLinkedCaseSelect.innerHTML = caseFiles
+        .map(
+          (cf) =>
+            `<option value="${escapeHtml(cf.id)}" ${cf.id === activeCase?.id ? "selected" : ""}>${escapeHtml(cf.title)} (${escapeHtml(cf.id)})</option>`,
+        )
+        .join("");
+    }
+    refreshAllCustomSelects();
+
+    if (resetDefaults) {
+      docSlugManuallyEdited = false;
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const existingCount =
+        (SNAP?.vault_files.filter((f) => f.kind === kind).length ?? 0) + 1;
+      if (kind === "source") {
+        if (docTitleInput) {
+          docTitleInput.value =
+            currentLang === "zh"
+              ? `${dateStr} 随写与会议原始记录 #${existingCount}`
+              : `${dateStr} Field & Meeting Note #${existingCount}`;
+        }
+        if (docSlugInput) {
+          docSlugInput.value = `${dateStr}-note-${existingCount}`;
+        }
+        if (docBodyTextarea) {
+          docBodyTextarea.value = "";
+        }
+      } else {
+        if (docTitleInput) {
+          docTitleInput.value =
+            currentLang === "zh"
+              ? `2026 关键决策与因果复盘 #${existingCount}`
+              : `2026 Strategic Case Review #${existingCount}`;
+        }
+        if (docSlugInput) {
+          docSlugInput.value = `${dateStr}-case-${existingCount}`;
+        }
+      }
+    }
+    syncDocPathPreview();
+  };
+
+  const openCreateDocumentDialog = (kind: "case" | "source") => {
+    hideSidebarHoverTooltip();
+    closeAllKsModals();
+    syncCreateDocModalKindUi(kind, true);
+    createDocModal?.classList.add("open");
+    requestAnimationFrame(() => {
+      docTitleInput?.focus();
+      docTitleInput?.select();
+    });
+  };
+
+  createDocModal
+    ?.querySelectorAll<HTMLElement>("[data-doc-kind-tab]")
+    .forEach((tabBtn) => {
+      tabBtn.onclick = () => {
+        const nextKind = tabBtn.dataset.docKindTab === "source" ? "source" : "case";
+        syncCreateDocModalKindUi(nextKind, true);
+        docTitleInput?.focus();
+      };
+    });
+
+  docTitleInput?.addEventListener("input", () => {
+    if (!docSlugManuallyEdited && docSlugInput) {
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const rawTitle = docTitleInput.value.trim();
+      const asciiWords = rawTitle
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "");
+      if (asciiWords.length >= 3) {
+        docSlugInput.value = asciiWords.slice(0, 40);
+      } else {
+        const count = (SNAP?.vault_files.filter((f) => f.kind === activeDocModalKind).length ?? 0) + 1;
+        docSlugInput.value = `${dateStr}-${activeDocModalKind}-${count}`;
+      }
+    }
+    syncDocPathPreview();
+  });
+
+  docSlugInput?.addEventListener("input", () => {
+    docSlugManuallyEdited = true;
+    syncDocPathPreview();
+  });
+
+  document.getElementById("close-doc-modal-btn")?.addEventListener("click", () => {
+    closeActiveCustomSelect();
+    createDocModal?.classList.remove("open");
+  });
+  document.getElementById("cancel-doc-modal-btn")?.addEventListener("click", () => {
+    closeActiveCustomSelect();
+    createDocModal?.classList.remove("open");
+  });
+
+  if (createDocForm && createDocModal) {
+    createDocForm.onsubmit = async (ev) => {
+      ev.preventDefault();
+      closeActiveCustomSelect();
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const fallbackSlug =
+        activeDocModalKind === "source" ? `${dateStr}-field-note` : "2026-q4-strategy";
+      const slug = sanitizeDocSlug(docSlugInput?.value ?? "", fallbackSlug);
+      const title = docTitleInput?.value.trim() || slug;
+      const projId = SNAP?.active_project_id || "proj-2025-venture";
+      createDocModal.classList.remove("open");
+
+      if (activeDocModalKind === "source") {
+        const linkedCaseId =
+          docLinkedCaseSelect?.value ||
+          SNAP?.vault_files.find((f) => f.kind === "case")?.id ||
+          "2025-w-partnership";
+        const rawBody = docBodyTextarea?.value.trim();
+        await callIpc("create_source_file", {
+          source_id: slug,
+          title,
+          body_markdown: rawBody && rawBody.length > 0 ? `## ${dateStr} 原始记录\n\n${rawBody}\n` : undefined,
+          linked_case_id: linkedCaseId,
+        });
+        setRightPanelView("doc");
+        if (activeStageMode === "canvas") {
+          setCanvasDrawerState("expanded");
+        }
+        showToast(`${projId}/sources/${slug}.md`, "SOURCE");
+      } else {
+        await callIpc("create_markdown_file", { case_id: slug, title });
+        setRightPanelView("doc");
+        if (activeStageMode === "canvas" && canvasDrawerState === "closed") {
+          setCanvasDrawerState("peek");
+        }
+        showToast(`${projId}/cases/${slug}.md`, "NEW DOC");
+      }
+    };
+  }
+
   const newCaseBtn = document.getElementById("new-case-btn");
   if (newCaseBtn) {
-    newCaseBtn.onclick = async () => {
-      const slug = window.prompt("New Case ID (e.g. 2026-q4-strategy):", "2026-q4-strategy");
-      if (!slug) return;
-      const title = window.prompt("Case Title:", "2026 Q4 核心战略推演") || slug;
-      await callIpc("create_markdown_file", { case_id: slug, title });
-      showToast(`cases/${slug}.md`, "NEW DOC");
+    newCaseBtn.onclick = () => {
+      openCreateDocumentDialog("case");
     };
   }
 
   const newSourceBtn = document.getElementById("new-source-btn");
   if (newSourceBtn) {
-    newSourceBtn.onclick = async () => {
-      const dateStr = new Date().toISOString().slice(0, 10);
-      const slug = window.prompt(
-        currentLang === "zh"
-          ? "新建随写/事实来源文件名 (sources/<slug>.md)："
-          : "New Source Note ID (sources/<slug>.md):",
-        `${dateStr}-field-note`,
-      );
-      if (!slug) return;
-      const title =
-        window.prompt(
-          currentLang === "zh" ? "随写/来源标题：" : "Source Note Title:",
-          currentLang === "zh" ? `${dateStr} 随写与会议原始记录` : `${dateStr} Field & Meeting Note`,
-        ) || slug;
-      const activeCase =
-        SNAP?.vault_files.find((f) => f.rel_path === SNAP?.active_file_path && f.kind === "case") ??
-        SNAP?.vault_files.find((f) => f.kind === "case");
-      await callIpc("create_source_file", {
-        source_id: slug,
-        title,
-        linked_case_id: activeCase?.id ?? "w-supply-crisis",
-      });
-      setRightPanelView("doc");
-      if (activeStageMode === "canvas") {
-        setCanvasDrawerState("expanded");
-      }
-      showToast(`sources/${slug}.md`, "SOURCE");
+    newSourceBtn.onclick = () => {
+      openCreateDocumentDialog("source");
     };
   }
 
@@ -7988,11 +8581,7 @@ if (typeof window !== "undefined") {
         canvasHelpBtn?.classList.remove("active");
         return;
       }
-      const modalOpen =
-        createProjModal?.classList.contains("open") || settingsModal?.classList.contains("open");
-      if (modalOpen) {
-        createProjModal?.classList.remove("open");
-        settingsModal?.classList.remove("open");
+      if (closeAllKsModals()) {
         return;
       }
       if (activeStageMode === "preview" && rightPanelView === "agent") {

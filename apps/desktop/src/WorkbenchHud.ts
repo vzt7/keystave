@@ -152,7 +152,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         </div>
       </section>
 
-      <section class="obsidian-editor-pane canvas-doc-drawer" data-drawer-state="peek" data-expand-trigger="hover-plus-click" data-drawer-container="pure-doc-fixed-width" data-drawer-border="faded-unhovered" data-drawer-state-memory="preserved" data-view-switch="gpu-translate3d-crossfade" data-preview-bleed="100%" data-right-view="doc" data-agent-workbench="true" data-external-agent-bridge="true">
+      <section class="obsidian-editor-pane canvas-doc-drawer" data-drawer-state="peek" data-expand-trigger="hover-plus-click" data-drawer-container="pure-doc-drag-width" data-drawer-border="faded-unhovered" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-state-memory="preserved" data-view-switch="gpu-translate3d-crossfade" data-preview-bleed="100%" data-right-view="doc" data-agent-workbench="true" data-external-agent-bridge="true">
         <header class="drawer-head">
           <div class="drawer-view-seg" role="tablist">
             <span class="drawer-seg-slider" aria-hidden="true"></span>
@@ -188,6 +188,39 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
   </main>
 
   <div class="ks-sidebar-tooltip" id="ks-sidebar-tooltip" role="tooltip"></div>
+  <div class="ks-modal-backdrop" id="create-doc-modal" data-unified-doc-dialog="case,source" data-design-system="editorial-obsidian" data-doc-modal-kind="case">
+    <form class="ks-modal-card" id="create-doc-form">
+      <div class="ks-modal-header">
+        <div class="ks-modal-title-group">
+          <span class="ks-modal-title" id="create-doc-modal-title">Create Case or Source Document</span>
+          <span class="ks-modal-subtitle" id="create-doc-kind-hint">Parsed into bi-temporal causal nodes</span>
+        </div>
+        <button type="button" class="ks-modal-close-btn" id="close-doc-modal-btn" aria-label="Close"></button>
+      </div>
+      <div class="ks-doc-kind-switch" role="tablist">
+        <span class="ks-doc-kind-slider" aria-hidden="true"></span>
+        <button type="button" class="ks-doc-kind-tab active" data-doc-kind-tab="case"><i class="kind-dot"></i><span>Case</span></button>
+        <button type="button" class="ks-doc-kind-tab" data-doc-kind-tab="source"><i class="kind-dot"></i><span>Source</span></button>
+      </div>
+      <input type="text" id="new-doc-title" />
+      <span id="new-doc-path-preview">${snapshot.vault_name}/cases/new-case.md</span>
+      <div class="ks-input-affix-wrap">
+        <span class="ks-input-prefix" id="new-doc-path-prefix">${snapshot.vault_name}/cases/</span>
+        <input type="text" id="new-doc-slug" />
+        <span class="ks-input-suffix">.md</span>
+      </div>
+      <div class="ks-doc-source-collapse" id="new-doc-source-fields">
+        <div class="ks-doc-source-collapse-inner">
+          <select id="new-doc-linked-case"></select>
+          <textarea id="new-doc-body" rows="3"></textarea>
+        </div>
+      </div>
+      <div class="ks-modal-footer">
+        <button type="button" class="ks-modal-cancel-btn" id="cancel-doc-modal-btn">Cancel</button>
+        <button type="submit" class="ks-modal-submit-btn" id="submit-doc-modal-btn">Create</button>
+      </div>
+    </form>
+  </div>
   <div class="ks-modal-backdrop" id="ks-settings-modal" data-settings-modal="true" data-mcp-settings="claude-code,cursor,codex-cli">
     <select class="lang-selector" data-i18n-switcher="true" aria-label="Interface Language">
       <option value="zh">中文</option>

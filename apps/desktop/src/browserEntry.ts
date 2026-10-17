@@ -15,6 +15,7 @@ import {
   splitMarkdownFrontmatterAndBody,
 } from "./frontmatterParser.ts";
 import { Icons } from "./icons.ts";
+import { KeystonePiAgentRuntime } from "./piAgentRuntime.ts";
 
 interface Vec3 {
   x: number;
@@ -110,14 +111,423 @@ interface RuntimeSnapshot {
   };
 }
 
-const SCRUB_TIMELINE_POINTS: Array<{ date: string | null; label: string; summary: string }> = [
-  { date: "2026-06-17", label: "06-17", summary: "初始事实与立项" },
-  { date: "2026-06-18", label: "06-18", summary: "核心假说提出" },
-  { date: "2026-06-19", label: "06-19", summary: "关键行动决策" },
-  { date: "2026-06-20", label: "06-20", summary: "跨卷下游触发" },
-  { date: "2026-06-26", label: "06-26", summary: "铁证证伪与污染" },
-  { date: null, label: "LIVE", summary: "当前全局认知" },
-];
+interface TimelineKeyframePoint {
+  date: string | null;
+  label: string;
+  summary: string;
+  factCount: number;
+  noteCount: number;
+  decisionCount: number;
+  falsifiedCount: number;
+  nodeIds: string[];
+}
+
+// ── Comprehensive Multi-Language (i18n) System (`zh` ⇄ `en`) ──
+type LangCode = "zh" | "en";
+let currentLang: LangCode = "zh";
+
+export type LayoutAlgorithmId = "dag_layered" | "chronological" | "radial_hub" | "compact_matrix";
+export type ViewPresetId = "2d_workflow" | "3d_iso" | "3d_low" | "3d_west" | "3d_top";
+export type EdgeIntensityMode = "focus_reactive" | "minimal" | "full";
+export type TerritoryPaddingMode = "spacious" | "standard" | "compact";
+
+const I18N: Record<LangCode, Record<string, string>> = {
+  zh: {
+    "top.newProject": "+ 新建项目",
+    "top.aiWeave": "AI 助理",
+    "top.stageCanvas": "空间画布",
+    "top.stagePreview": "文档预览",
+    "top.synced": "已同步 (.md ⇄ SQLite)",
+    "top.editing": "编辑中...",
+    "top.syncing": "同步 AST & SQLite...",
+    "top.undo": "撤销",
+    "theme.citadel": "沙盘: 黑曜石要塞",
+    "theme.cad": "沙盘: 硅基工程台",
+    "theme.cosmos": "沙盘: 深空星域",
+    "layout.dag": "布局: 因果分层 (DAG)",
+    "layout.chrono": "布局: 时序星轨 (Timeline)",
+    "layout.radial": "布局: 中心辐射 (Radial Hub)",
+    "layout.matrix": "布局: 领地矩阵 (Matrix)",
+    "layout.resetCustom": "重置自由拖拽位置",
+    "layout.short.dag_layered": "分层",
+    "layout.short.chronological": "时序",
+    "layout.short.radial_hub": "辐射",
+    "layout.short.compact_matrix": "矩阵",
+    "view.menuHeader": "维度与沙盘视角 (View & Angle)",
+    "view.opt2d": "2D 端口工作流 (Workflow)",
+    "view.opt3dIso": "3D 沙盘 · 标准等轴测",
+    "view.opt3dLow": "3D 沙盘 · 低仰角战术视角",
+    "view.opt3dWest": "3D 沙盘 · 西侧纵深走廊",
+    "view.opt3dTop": "3D 沙盘 · 高空全局鸟瞰",
+    "cmdk.title": "AI 助理",
+    "cmdk.placeholder":
+      "输入自然语言（例如：2026-06-28 和 @老张 复盘后决定启动二期审计，由 #f-102 触发）...",
+    "cmdk.submit": "发送 / 执行",
+    "panel.doc": "文档",
+    "panel.agent": "助理",
+    "agent.chat": "对话",
+    "agent.activity": "活动",
+    "agent.newThread": "新对话",
+    "agent.focusMode": "专注模式",
+    "agent.collapse": "收起",
+    "agent.ctxSlice": "截面",
+    "agent.addContext": "添加上下文（@ 引用节点、实体或案卷）",
+    "agent.followCanvas": "跟随画布",
+    "agent.followCanvasTip": "开启后，画布中选中的节点会自动成为对话上下文",
+    "agent.composerPlaceholder": "问点什么，或直接描述发生的事…",
+    "agent.hintWeave": "将写入",
+    "agent.hintAsk": "仅讨论，不写入",
+    "agent.hintSlash": "输入命令",
+    "agent.hintToggle": "点击切换：讨论 / 写入",
+    "agent.slashBtn": "命令",
+    "agent.mentionBtn": "引用",
+    "agent.modelLocal": "pi · Ollama",
+    "agent.send": "发送",
+    "agent.popSlash": "命令",
+    "agent.popMention": "引用到上下文",
+    "agent.mentionEntity": "实体",
+    "agent.mentionEmpty": "无匹配项",
+    "agent.emptyTitle": "想先了解这个项目的什么？",
+    "agent.emptyTip": "输入 / 使用命令，@ 引用节点；描述一件已发生的事会直接织入当前案卷。",
+    "agent.suggestStale": "{n} 个节点待复核，诊断原因",
+    "agent.suggestSummary": "总结这个项目的因果主线",
+    "agent.suggestWhatIf": "如果 {id} 当初换一种决定会怎样？",
+    "agent.suggestDistill": "从已证伪的假说中沉淀一条原则",
+    "agent.suggestEntity": "追踪 @{e} 的跨案卷轨迹",
+    "agent.traceSummary": "召回 {n} 个节点 · {p} 条原则",
+    "agent.traceWrite": "写入 {id}",
+    "agent.cardWritten": "已写入",
+    "agent.undo": "撤销",
+    "agent.undone": "已撤销",
+    "agent.cardBranch": "What-If 分支提案",
+    "agent.createBranch": "创建并切换",
+    "agent.created": "已创建",
+    "agent.viewOnCanvas": "在画布观察",
+    "agent.backToMain": "回到 main",
+    "agent.mainUntouched": "仅在沙盒中推演，主干 .md 不会被修改",
+    "agent.cardDraft": "原则草案",
+    "agent.draftTitle": "标题",
+    "agent.draftContent": "原则正文与触发条件",
+    "agent.draftSources": "来源节点",
+    "agent.draftWrite": "写入原则库",
+    "agent.draftEmpty": "原则正文不能为空",
+    "agent.unknownCommand": "没有这个命令，可以试试：",
+    "agent.weaveNeedsText": "请在 /织入 后面写上要记录的内容。",
+    "agent.activityEmpty": "暂无写入记录。外部 Agent 通过 MCP 写入后会出现在这里。",
+    "agent.activityFocus": "定位",
+    "agent.activityDiscuss": "讨论",
+    "agent.sourceLocal": "本地",
+    "agent.followOn": "自动跟随：开",
+    "agent.followOff": "自动跟随：关",
+    "agent.copyCmd": "复制配置",
+    "agent.copied": "已复制 MCP 配置",
+    "agent.testTrigger": "测试触发",
+    "agent.cmd.summary.desc": "总结项目因果主线",
+    "agent.cmd.stale.desc": "诊断证伪与待复核链路",
+    "agent.cmd.entity.desc": "追踪 @实体 跨案卷轨迹",
+    "agent.cmd.whatif.desc": "推演反事实平行分支",
+    "agent.cmd.distill.desc": "起草并沉淀原则",
+    "agent.cmd.weave.desc": "把一段描述写入当前案卷",
+    "settings.mcpSection": "Agent 接入 (MCP)",
+    "settings.mcpDesc": "外部 Agent 通过 ks mcp 读写本地案卷，写入会实时出现在助理的「活动」中",
+    "settings.followLabel": "自动跟随外部 Agent",
+    "settings.followDesc": "外部写入时，画布相机自动聚焦到对应节点",
+    "settings.followOn": "开启",
+    "settings.followOff": "关闭",
+    "sidebar.docs": "项目案卷",
+    "sidebar.newDoc": "+ 新建",
+    "sidebar.entities": "实体脉络",
+    "sidebar.mutations": "变更历史",
+    "sidebar.settings": "偏好设置",
+    "sidebar.ready": "就绪",
+    "canvas.allDocs": "全部文档",
+    "canvas.currentDoc": "当前文档",
+    "canvas.overview": "项目总览",
+    "canvas.mode2d": "2D 工作流",
+    "canvas.mode3d": "3D 模拟沙盘",
+    "canvas.resetView": "重置视角",
+    "legend.active": "有效 (Active)",
+    "legend.stale": "待复核 (Stale)",
+    "legend.falsified": "已证伪 (Falsified)",
+    "legend.whatIf": "平行分支 (What-If)",
+    "legend.hint3d": "· 拖拽节点自动保存布局 · 选中高亮因果链 · Shift+拖拽旋转沙盘",
+    "legend.hint2d": "· 拖拽节点自动保存布局 · 选中高亮因果链 · 点击定位文档",
+    "timeline.title": "双时态时间轴",
+    "timeline.play": "播放",
+    "timeline.pause": "暂停",
+    "timeline.liveHead": "实时 · LIVE",
+    "timeline.slicePrefix": "回溯 · ",
+    "timeline.liveSummary": "当前全局认知截面",
+    "timeline.vis": "可见",
+    "timeline.restored": "回溯恢复",
+    "timeline.falsified": "已证伪",
+    "drawer.fullView": "全屏预览",
+    "drawer.collapse": "收起",
+    "modal.newProjTitle": "创建多案卷因果项目",
+    "modal.projId": "项目标识 (Slug ID)",
+    "modal.projName": "项目名称",
+    "modal.projMode": "领域模式 (Domain Mode)",
+    "modal.projDesc": "项目摘要",
+    "modal.createBtn": "创建并进入项目",
+    "settings.modalTitle": "工作台偏好与全局配置 (Settings)",
+    "settings.langLabel": "界面语言 (Interface Language)",
+    "settings.langDesc": "切换全局 UI、时间轴与图谱标签的多语言显示",
+    "settings.layoutLabel": "空间布局算法 (Spatial Layout Algorithm)",
+    "settings.layoutDesc": "控制 2D 工作流与 3D 沙盘的节点排布与软连接流向",
+    "settings.themeLabel": "沙盘世界主题 (Sandbox World Theme)",
+    "settings.themeDesc": "切换 3D 模拟沙盘的地形材质、灯光与拟物建模风格",
+    "settings.edgeIntensityLabel": "因果边与粒子视觉模式 (Edge & Particle Focus)",
+    "settings.edgeIntensityDesc": "防视觉疲劳：3D 边与粒子随视角移动动态显化/淡化",
+    "settings.edgeFocusReactive": "聚焦 + 视角显化 (推荐)",
+    "settings.edgeMinimal": "极简低噪 (仅选中脉冲)",
+    "settings.edgeFull": "全量显示 (Full Pulse)",
+    "settings.paddingLabel": "3D 案卷领地边界冗余 (3D Territory Margin)",
+    "settings.paddingDesc": "为每个 3D 案卷岛屿边缘保留呼吸空间，避免模型拥挤",
+    "settings.padSpacious": "宽敞冗余 (+96px 推荐)",
+    "settings.padStandard": "标准间距 (+68px)",
+    "settings.padCompact": "紧凑沙盘 (+48px)",
+    "ov.docs": "案卷数",
+    "ov.active": "有效节点",
+    "ov.stale": "待复核",
+    "ov.falsified": "已证伪",
+    "ov.crossLinks": "跨卷因果",
+  },
+  en: {
+    "top.newProject": "+ Project",
+    "top.aiWeave": "AI Copilot",
+    "top.stageCanvas": "Spatial Canvas",
+    "top.stagePreview": "Doc Preview",
+    "top.synced": "Synced (.md ⇄ SQLite)",
+    "top.editing": "Editing...",
+    "top.syncing": "Syncing AST...",
+    "top.undo": "Undo",
+    "theme.citadel": "Sandbox: Citadel",
+    "theme.cad": "Sandbox: Silicon Lab",
+    "theme.cosmos": "Sandbox: Cosmos",
+    "layout.dag": "Layout: Layered DAG",
+    "layout.chrono": "Layout: Timeline Stream",
+    "layout.radial": "Layout: Radial Hub",
+    "layout.matrix": "Layout: Territory Matrix",
+    "layout.resetCustom": "Reset Custom Drag Positions",
+    "layout.short.dag_layered": "DAG",
+    "layout.short.chronological": "Chrono",
+    "layout.short.radial_hub": "Radial",
+    "layout.short.compact_matrix": "Matrix",
+    "view.menuHeader": "View Mode & Camera Angle",
+    "view.opt2d": "2D Port Workflow",
+    "view.opt3dIso": "3D Sandbox · 2.5D Iso",
+    "view.opt3dLow": "3D Sandbox · Low Tactical",
+    "view.opt3dWest": "3D Sandbox · West Corridor",
+    "view.opt3dTop": "3D Sandbox · High Overview",
+    "cmdk.title": "AI Copilot",
+    "cmdk.placeholder":
+      "Describe an event or decision (e.g. 2026-06-28 Decided with @Zhang to launch phase-2 audit, caused by #f-102)...",
+    "cmdk.submit": "Send / Run",
+    "panel.doc": "Doc",
+    "panel.agent": "Copilot",
+    "agent.chat": "Chat",
+    "agent.activity": "Activity",
+    "agent.newThread": "New chat",
+    "agent.focusMode": "Focus mode",
+    "agent.collapse": "Collapse",
+    "agent.ctxSlice": "Slice",
+    "agent.addContext": "Add context (@ node, entity or doc)",
+    "agent.followCanvas": "Follow canvas",
+    "agent.followCanvasTip": "When on, the node selected on the canvas becomes chat context",
+    "agent.composerPlaceholder": "Ask anything, or describe what happened…",
+    "agent.hintWeave": "Will write to",
+    "agent.hintAsk": "Discuss only",
+    "agent.hintSlash": "Type a command",
+    "agent.hintToggle": "Click to switch: discuss / write",
+    "agent.slashBtn": "Commands",
+    "agent.mentionBtn": "Mention",
+    "agent.modelLocal": "pi · Ollama",
+    "agent.send": "Send",
+    "agent.popSlash": "Commands",
+    "agent.popMention": "Add to context",
+    "agent.mentionEntity": "Entity",
+    "agent.mentionEmpty": "No matches",
+    "agent.emptyTitle": "What would you like to explore?",
+    "agent.emptyTip": "Type / for commands, @ to mention. Describing something that happened weaves it into the current doc.",
+    "agent.suggestStale": "{n} stale nodes — diagnose why",
+    "agent.suggestSummary": "Summarize the causal storyline",
+    "agent.suggestWhatIf": "What if {id} had gone differently?",
+    "agent.suggestDistill": "Distill a principle from falsified hypotheses",
+    "agent.suggestEntity": "Trace @{e} across docs",
+    "agent.traceSummary": "Recalled {n} nodes · {p} principles",
+    "agent.traceWrite": "Wrote {id}",
+    "agent.cardWritten": "Written to",
+    "agent.undo": "Undo",
+    "agent.undone": "Undone",
+    "agent.cardBranch": "What-If proposal",
+    "agent.createBranch": "Create & switch",
+    "agent.created": "created",
+    "agent.viewOnCanvas": "View on canvas",
+    "agent.backToMain": "Back to main",
+    "agent.mainUntouched": "Sandbox only — main .md files stay untouched",
+    "agent.cardDraft": "Principle draft",
+    "agent.draftTitle": "Title",
+    "agent.draftContent": "Statement & trigger conditions",
+    "agent.draftSources": "Source nodes",
+    "agent.draftWrite": "Save principle",
+    "agent.draftEmpty": "Statement cannot be empty",
+    "agent.unknownCommand": "Unknown command. Try:",
+    "agent.weaveNeedsText": "Add the text to record after /weave.",
+    "agent.activityEmpty": "No writes yet. External agent writes via MCP will appear here.",
+    "agent.activityFocus": "Locate",
+    "agent.activityDiscuss": "Discuss",
+    "agent.sourceLocal": "local",
+    "agent.followOn": "Auto-follow: on",
+    "agent.followOff": "Auto-follow: off",
+    "agent.copyCmd": "Copy config",
+    "agent.copied": "MCP config copied",
+    "agent.testTrigger": "Test",
+    "agent.cmd.summary.desc": "Summarize the causal storyline",
+    "agent.cmd.stale.desc": "Diagnose falsified & stale chains",
+    "agent.cmd.entity.desc": "Trace @entities across docs",
+    "agent.cmd.whatif.desc": "Simulate a counterfactual branch",
+    "agent.cmd.distill.desc": "Draft and save a principle",
+    "agent.cmd.weave.desc": "Write a description into the current doc",
+    "settings.mcpSection": "Agent Integrations (MCP)",
+    "settings.mcpDesc": "External agents read/write local docs via ks mcp; writes show up in Copilot Activity",
+    "settings.followLabel": "Auto-follow external agents",
+    "settings.followDesc": "Fly the canvas camera to nodes written by external agents",
+    "settings.followOn": "On",
+    "settings.followOff": "Off",
+    "sidebar.docs": "Project Docs",
+    "sidebar.newDoc": "+ New",
+    "sidebar.entities": "Entity Threads",
+    "sidebar.mutations": "Mutation Log",
+    "sidebar.settings": "Settings",
+    "sidebar.ready": "Ready",
+    "canvas.allDocs": "All Docs",
+    "canvas.currentDoc": "Current Doc",
+    "canvas.overview": "Overview",
+    "canvas.mode2d": "2D Workflow",
+    "canvas.mode3d": "3D Sandbox",
+    "canvas.resetView": "Reset View",
+    "legend.active": "Active",
+    "legend.stale": "Stale",
+    "legend.falsified": "Falsified",
+    "legend.whatIf": "What-If Branch",
+    "legend.hint3d": "· Drag nodes to save position · Click to highlight chain · Shift+Drag to orbit",
+    "legend.hint2d": "· Drag nodes to save position · Click to highlight chain & open Doc",
+    "timeline.title": "Bi-Temporal Timeline",
+    "timeline.play": "Play",
+    "timeline.pause": "Pause",
+    "timeline.liveHead": "LIVE · HEAD",
+    "timeline.slicePrefix": "SLICE · ",
+    "timeline.liveSummary": "Current Cognitive State",
+    "timeline.vis": "VIS",
+    "timeline.restored": "RESTORED",
+    "timeline.falsified": "FALSIFIED",
+    "drawer.fullView": "Full View",
+    "drawer.collapse": "Collapse",
+    "modal.newProjTitle": "Create Multi-Document Project",
+    "modal.projId": "Project Slug ID",
+    "modal.projName": "Project Name",
+    "modal.projMode": "Domain Mode Schema",
+    "modal.projDesc": "Project Summary",
+    "modal.createBtn": "Create & Open Project",
+    "settings.modalTitle": "Workbench Preferences & Settings",
+    "settings.langLabel": "Interface Language",
+    "settings.langDesc": "Switch interface language for UI, timeline, and canvas labels",
+    "settings.layoutLabel": "Spatial Layout Algorithm",
+    "settings.layoutDesc": "Control node placement and soft spline routing across 2D & 3D",
+    "settings.themeLabel": "Sandbox World Theme",
+    "settings.themeDesc": "Switch 3D isometric terrain materials and skeuomorphic model style",
+    "settings.edgeIntensityLabel": "Edge & Particle Visual Mode",
+    "settings.edgeIntensityDesc": "Anti-fatigue hierarchy: 3D edges & particles reveal/fade with camera motion",
+    "settings.edgeFocusReactive": "Focus + Camera-Reactive (Recommended)",
+    "settings.edgeMinimal": "Minimal Low-Noise (Focus Only)",
+    "settings.edgeFull": "Full Pulse",
+    "settings.paddingLabel": "3D Territory Boundary Padding",
+    "settings.paddingDesc": "Add breathing room around 3D document islands to prevent crowding",
+    "settings.padSpacious": "Spacious (+96px Recommended)",
+    "settings.padStandard": "Standard (+68px)",
+    "settings.padCompact": "Compact (+48px)",
+    "ov.docs": "Documents",
+    "ov.active": "Active Nodes",
+    "ov.stale": "Stale Nodes",
+    "ov.falsified": "Falsified",
+    "ov.crossLinks": "Cross-Doc Links",
+  },
+};
+
+function t(key: string): string {
+  return I18N[currentLang][key] ?? I18N.zh[key] ?? key;
+}
+
+const TIMELINE_SUMMARIES_I18N: Record<LangCode, Record<string, string>> = {
+  zh: {
+    "2026-06-17": "初始事实与立项基线",
+    "2026-06-18": "核心假说与反事实推演",
+    "2026-06-19": "关键行动与资源锁定",
+    "2026-06-20": "跨卷下游传导触发",
+    "2026-06-25": "平行分支阶段交割",
+    "2026-06-26": "铁证证伪与级联污染",
+    "2026-06-27": "紧急止损与转租交割",
+    "2026-06-28": "架构/回款闭环定型",
+    "2026-06-30": "全局制度颁布与复盘",
+  },
+  en: {
+    "2026-06-17": "Initial Fact & Baseline",
+    "2026-06-18": "Core Hypothesis & What-If",
+    "2026-06-19": "Resource Lock Decision",
+    "2026-06-20": "Cross-Doc Cascade Trigger",
+    "2026-06-25": "Counterfactual Outcome",
+    "2026-06-26": "Falsification & Stale Cascade",
+    "2026-06-27": "Emergency Stop-Loss",
+    "2026-06-28": "Architecture Finalization",
+    "2026-06-30": "Governance Policy Issued",
+  },
+};
+
+export function applyLanguage(lang: LangCode) {
+  currentLang = lang;
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en-US";
+
+  document.querySelectorAll<HTMLElement>("[data-i18n]").forEach((el) => {
+    const key = el.getAttribute("data-i18n");
+    if (key) {
+      el.textContent = t(key);
+    }
+  });
+
+  document.querySelectorAll<HTMLInputElement>("[data-i18n-placeholder]").forEach((el) => {
+    const key = el.getAttribute("data-i18n-placeholder");
+    if (key) {
+      el.placeholder = t(key);
+    }
+  });
+
+  const langSelect = document.getElementById("lang-select") as HTMLSelectElement | null;
+  if (langSelect) {
+    langSelect.value = lang;
+  }
+
+  updateLegendHintText();
+  syncSettingsSummaryPill();
+  syncUnifiedToolbarDropdownUi();
+  syncWorkspaceUi();
+}
+
+function syncSettingsSummaryPill() {
+  const pill = document.getElementById("sidebar-settings-summary-pill");
+  if (!pill) return;
+  const langLabel = currentLang === "zh" ? "中文" : "EN";
+  const algoLabel = t(`layout.short.${activeLayoutAlgo}`);
+  pill.textContent = `${langLabel} · ${algoLabel}`;
+}
+
+function updateLegendHintText() {
+  const hintEl = document.querySelector<HTMLElement>('[data-i18n^="legend.hint"]');
+  if (hintEl) {
+    const key = activeViewMode === "3d" ? "legend.hint3d" : "legend.hint2d";
+    hintEl.setAttribute("data-i18n", key);
+    hintEl.textContent = t(key);
+  }
+}
 
 const setNewlyWovenLinesEffect = StateEffect.define<number[]>();
 const newlyWovenLinesField = StateField.define<DecorationSet>({
@@ -158,52 +568,188 @@ let currentFrontmatterLineCount = 0;
 let showRawYamlDrawer = false;
 let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-// Canvas & View State
-let activeViewMode: "2d" | "3d" = "3d"; // Default to the signature 3D Diorama Engine (or switchable to 2D Layered Board)
-let modeMorph = 1.0; // Smooth 0.0 (2D Layered Board) <-> 1.0 (3D Fixed-Perspective Diorama)
-let canvasScope: "project" | "file" = "project"; // Whole-project multi-doc panorama vs single active doc
+// ── Unified Stage Mode ("canvas" ⇄ "preview") & Pure Document Container Drawer ──
+let activeStageMode: "canvas" | "preview" = "canvas";
+let canvasDrawerState: "closed" | "peek" | "expanded" = "peek";
+const RIGHT_DRAWER_STORAGE_KEY = "keystone_right_drawer_state_v1";
+
+// ── Resizable & Collapsible Left Document Sidebar (`#obsidian-sidebar` & `#obsidian-ribbon`) ──
+const SIDEBAR_STORAGE_KEY = "keystone_left_sidebar_state_v1";
+const SIDEBAR_MIN_WIDTH = 180;
+const SIDEBAR_MAX_WIDTH = 420;
+const SIDEBAR_DEFAULT_WIDTH = 248;
+let sidebarWidthPx = SIDEBAR_DEFAULT_WIDTH;
+let sidebarPinnedOpen = true;
+let sidebarHoverOpen = false;
+let isResizingSidebar = false;
+
+// ── Authoritative Zero-Gradient Chronograph Timeline State ──
+let timelinePoints: TimelineKeyframePoint[] = [];
+let timelinePlaying = false;
+let timelinePlaybackSpeed = 1.0;
+let timelinePlayTimer: ReturnType<typeof setInterval> | null = null;
+let temporalWaveAlpha = 0.0;
+let temporalWaveRadius = 0.0;
+
+// ── 3D Isometric Low-Poly Sandbox vs. 2D Workflow UX + Unified View Presets ──
+let activeViewMode: "2d" | "3d" = "3d";
+let activeViewPreset: ViewPresetId = "3d_iso";
+let modeMorph = 1.0; // Smooth 0.0 (2D Workflow UX) <-> 1.0 (3D Low-Poly Sandbox)
+let canvasScope: "project" | "file" = "project";
 let showProjectOverviewDrawer = false;
 
+// ── Multi-Layout Algorithm, Edge/Particle Anti-Fatigue Mode, & 3D Territory Padding ──
+let activeLayoutAlgo: LayoutAlgorithmId = "dag_layered";
+let activeEdgeIntensity: EdgeIntensityMode = "focus_reactive";
+let activeTerritoryPadding: TerritoryPaddingMode = "spacious";
+let sidebarMutationExpanded = false;
+
+// Smoothly interpolated world-space positions for nodes and territories when switching layout algorithms
+const animatedNodePosMap = new Map<string, { wx: number; wy: number }>();
+const animatedTerritoryBoundsMap = new Map<
+  string,
+  { minX: number; minY: number; maxX: number; maxY: number }
+>();
+
+// ── Item 4: Free Node Dragging + Automatic Persistence of Custom Layout Positions ──
+const CUSTOM_POS_STORAGE_KEY = "keystone_custom_node_positions_v1";
+const customNodePosMap = new Map<string, { wx: number; wy: number }>();
+
+function loadCustomNodePositionsFromStorage() {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    const raw = window.localStorage.getItem(CUSTOM_POS_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as Record<string, { wx: number; wy: number }>;
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v && typeof v.wx === "number" && typeof v.wy === "number") {
+        customNodePosMap.set(k, { wx: v.wx, wy: v.wy });
+      }
+    }
+  } catch {
+    // Ignore storage access errors in headless/sandbox environments
+  }
+}
+
+function saveCustomNodePositionsToStorage() {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    const obj: Record<string, { wx: number; wy: number }> = {};
+    for (const [k, v] of customNodePosMap.entries()) {
+      obj[k] = v;
+    }
+    window.localStorage.setItem(CUSTOM_POS_STORAGE_KEY, JSON.stringify(obj));
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function getCustomNodePosKey(cleanNodeId: string, branchId: string, mode: "2d" | "3d"): string {
+  const projId = SNAP?.active_project_id ?? "default";
+  return `${projId}::${activeLayoutAlgo}::${mode}::${cleanNodeId}::${branchId}`;
+}
+
+export function resetCustomDraggedPositions(announce = true) {
+  const projId = SNAP?.active_project_id ?? "default";
+  const prefix = `${projId}::${activeLayoutAlgo}::`;
+  for (const key of Array.from(customNodePosMap.keys())) {
+    if (key.startsWith(prefix)) {
+      customNodePosMap.delete(key);
+    }
+  }
+  saveCustomNodePositionsToStorage();
+  cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.7);
+  if (announce) {
+    showToast(t("layout.resetCustom"), "LAYOUT");
+  }
+}
+
+// Camera-motion energy [0.0 .. 1.0] for 3D camera-reactive edge & particle reveal/fade micro-animation
+let cameraMotionEnergy = 0.0;
+
+// ── Item 5: Strictly Separate Selected Node (`focusedNodeId`) from Hovered Node (`hoveredNodeId`) ──
+// - Hovering (`hoveredNodeId`) ONLY floats & highlights that single node itself!
+// - Selecting (`focusedNodeId`) highlights the full causal chain (`spotlightSet`)!
 let focusedNodeId: string | null = null;
 let hoveredNodeId: string | null = null;
-const nodeHoverLiftMap = new Map<string, number>(); // Smooth per-node hover lift animation
+let hoveredTerritoryId: string | null = null;
+const nodeHoverLiftMap = new Map<string, number>();
+const territoryFocusAlphaMap = new Map<string, number>();
 
-// Critically damped spring camera state
-let panX = 40;
-let panY = 28;
-let targetPanX = 40;
-let targetPanY = 28;
+// Memoized CJK text wrapping cache in logical world units -> 100% eliminates zoom text jitter!
+const textWrapCache = new Map<string, string[]>();
+
+// Critically damped spring camera state + 2.5D/3D Sandbox Orbit Yaw / Pitch
+let panX = 54;
+let panY = 38;
+let targetPanX = 54;
+let targetPanY = 38;
 let zoom = 0.92;
 let targetZoom = 0.92;
 
-// Subtle mouse parallax for 3D Diorama mode
-let mouseNormX = 0;
-let mouseNormY = 0;
-let smoothParallaxX = 0;
-let smoothParallaxY = 0;
+let cameraYaw = -0.14;
+let targetCameraYaw = -0.14;
+let cameraPitch = 0.72;
+let targetCameraPitch = 0.72;
 
-interface ScreenNodeHitBox {
+interface WorldNodeHitBox {
   node_id: string;
+  branch_id: string;
   case_id: string;
   line_number: number;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+  nodeWx: number;
+  nodeWy: number;
+  wx: number;
+  wy: number;
+  ww: number;
+  wh: number;
 }
 
-interface ScreenTerritoryHitBox {
+interface WorldTerritoryHitBox {
   case_id: string;
   rel_path: string;
   title: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
+  wx: number;
+  wy: number;
+  ww: number;
+  wh: number;
 }
 
-let renderedNodeHitBoxes: ScreenNodeHitBox[] = [];
-let renderedTerritoryHitBoxes: ScreenTerritoryHitBox[] = [];
+let renderedNodeHitBoxes: WorldNodeHitBox[] = [];
+let renderedTerritoryHitBoxes: WorldTerritoryHitBox[] = [];
+let gimbalHitRect = { x: 0, y: 0, r: 30 };
+
+// ── Item 1: Instant Floating Sidebar Hover Tooltip for Full Titles ──
+export function showSidebarHoverTooltip(
+  anchorEl: HTMLElement,
+  payload: { badge: string; rightMeta: string; title: string; subMeta: string },
+) {
+  const tipEl = document.getElementById("ks-sidebar-tooltip");
+  if (!tipEl) return;
+
+  tipEl.innerHTML = `
+    <div class="ks-tip-badge-row">
+      <span class="ks-tip-kind">${escapeHtml(payload.badge)}</span>
+      <span>${escapeHtml(payload.rightMeta)}</span>
+    </div>
+    <div class="ks-tip-title">${escapeHtml(payload.title)}</div>
+    <div class="ks-tip-meta"><span>${escapeHtml(payload.subMeta)}</span></div>
+  `;
+
+  const rect = anchorEl.getBoundingClientRect();
+  const topY = Math.max(44, Math.min(window.innerHeight - 96, rect.top - 4));
+  const leftX = Math.max(56, rect.right + 10);
+  tipEl.style.top = `${topY}px`;
+  tipEl.style.left = `${leftX}px`;
+  tipEl.classList.add("visible");
+}
+
+export function hideSidebarHoverTooltip() {
+  const tipEl = document.getElementById("ks-sidebar-tooltip");
+  if (tipEl) {
+    tipEl.classList.remove("visible");
+  }
+}
 
 export function showToast(message: string, badge = "KEYSTONE") {
   const container = document.getElementById("ks-toast-container");
@@ -217,8 +763,8 @@ export function showToast(message: string, badge = "KEYSTONE") {
   });
   setTimeout(() => {
     toast.classList.remove("visible");
-    setTimeout(() => toast.remove(), 260);
-  }, 2600);
+    setTimeout(() => toast.remove(), 240);
+  }, 2400);
 }
 
 async function callIpc(
@@ -234,6 +780,170 @@ async function callIpc(
   SNAP = data;
   syncWorkspaceUi();
   return data;
+}
+
+// ── Item 1 & Item 2: Stage Mode, Right Drawer State Memory, & Left Sidebar State Machine ──
+
+function saveRightDrawerStateToStorage() {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    window.localStorage.setItem(
+      RIGHT_DRAWER_STORAGE_KEY,
+      JSON.stringify({
+        stageMode: activeStageMode,
+        drawerState: canvasDrawerState,
+        rightView: rightPanelView,
+      }),
+    );
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function loadRightDrawerStateFromStorage() {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    const raw = window.localStorage.getItem(RIGHT_DRAWER_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as {
+      stageMode?: "canvas" | "preview";
+      drawerState?: "closed" | "peek" | "expanded";
+      rightView?: RightPanelView;
+    };
+    if (parsed.drawerState === "closed" || parsed.drawerState === "peek" || parsed.drawerState === "expanded") {
+      setCanvasDrawerState(parsed.drawerState);
+    }
+    if (parsed.rightView === "doc" || parsed.rightView === "agent") {
+      setRightPanelView(parsed.rightView);
+    }
+    if (parsed.stageMode === "canvas" || parsed.stageMode === "preview") {
+      setStageMode(parsed.stageMode);
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+}
+
+function saveSidebarStateToStorage() {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    window.localStorage.setItem(
+      SIDEBAR_STORAGE_KEY,
+      JSON.stringify({
+        widthPx: sidebarWidthPx,
+        pinnedOpen: sidebarPinnedOpen,
+      }),
+    );
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function loadSidebarStateFromStorage() {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    const raw = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as { widthPx?: number; pinnedOpen?: boolean };
+    if (typeof parsed.widthPx === "number" && Number.isFinite(parsed.widthPx)) {
+      setSidebarWidth(parsed.widthPx, false);
+    }
+    if (typeof parsed.pinnedOpen === "boolean") {
+      setSidebarPinnedState(parsed.pinnedOpen, false);
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+}
+
+export function setSidebarWidth(widthPx: number, persist = true) {
+  const clamped = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.round(widthPx)));
+  sidebarWidthPx = clamped;
+  const workspaceEl = document.getElementById("obsidian-workspace");
+  if (workspaceEl) {
+    workspaceEl.style.setProperty("--sidebar-width", `${clamped}px`);
+  }
+  if (persist) {
+    saveSidebarStateToStorage();
+  }
+}
+
+export function setSidebarPinnedState(pinned: boolean, persist = true) {
+  sidebarPinnedOpen = pinned;
+  const workspaceEl = document.getElementById("obsidian-workspace");
+  if (workspaceEl) {
+    workspaceEl.setAttribute("data-sidebar-state", pinned ? "pinned" : "collapsed");
+    if (pinned) {
+      sidebarHoverOpen = false;
+      workspaceEl.setAttribute("data-sidebar-hover", "false");
+    }
+  }
+  hideSidebarHoverTooltip();
+  syncStageToggleButtons();
+  if (persist) {
+    saveSidebarStateToStorage();
+  }
+  requestAnimationFrame(() => {
+    editorView?.requestMeasure();
+  });
+}
+
+export function setSidebarHoverState(hovered: boolean) {
+  if (sidebarPinnedOpen) {
+    sidebarHoverOpen = false;
+    return;
+  }
+  sidebarHoverOpen = hovered;
+  const workspaceEl = document.getElementById("obsidian-workspace");
+  if (workspaceEl) {
+    workspaceEl.setAttribute("data-sidebar-hover", hovered ? "true" : "false");
+  }
+  if (!hovered) {
+    hideSidebarHoverTooltip();
+  }
+}
+
+export function setStageMode(mode: "canvas" | "preview") {
+  activeStageMode = mode;
+  const stageEl = document.getElementById("unified-main-stage");
+  if (stageEl) {
+    stageEl.setAttribute("data-stage-mode", mode);
+  }
+  syncStageToggleButtons();
+  saveRightDrawerStateToStorage();
+
+  if (mode === "preview") {
+    requestAnimationFrame(() => {
+      editorView?.requestMeasure();
+      if (rightPanelView === "doc") {
+        editorView?.focus();
+      } else {
+        getAgentComposerInput()?.focus();
+      }
+    });
+  } else {
+    if (canvasDrawerState === "closed") {
+      setCanvasDrawerState("peek");
+    }
+    requestAnimationFrame(() => {
+      editorView?.requestMeasure();
+    });
+  }
+}
+
+export function setCanvasDrawerState(state: "closed" | "peek" | "expanded") {
+  canvasDrawerState = state;
+  const editorPane = document.getElementById("obsidian-editor-pane");
+  if (editorPane) {
+    editorPane.setAttribute("data-drawer-state", state);
+    if (state !== "peek") {
+      editorPane.removeAttribute("data-drawer-hover");
+    }
+  }
+  saveRightDrawerStateToStorage();
+  requestAnimationFrame(() => {
+    editorView?.requestMeasure();
+  });
 }
 
 function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
@@ -266,7 +976,14 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
         {
           key: "Mod-k",
           run: () => {
-            openInlineCmdKModal();
+            openAgentPanel();
+            return true;
+          },
+        },
+        {
+          key: "Mod-j",
+          run: () => {
+            toggleAgentPanel();
             return true;
           },
         },
@@ -292,7 +1009,7 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
             currentRawFrontmatterBlock,
             update.state.doc.toString(),
           );
-          setSaveStatus("Editing...");
+          setSaveStatus(t("top.editing"));
           if (saveDebounceTimer) {
             clearTimeout(saveDebounceTimer);
           }
@@ -319,7 +1036,7 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
       const entityName = raw.replace(/^@/, "");
       const next = SNAP?.highlighted_entity === entityName ? null : entityName;
       void callIpc("highlight_entity_thread", { entity_name: next });
-      showToast(next ? `Entity Thread: @${entityName}` : "Cleared Entity Filter", "ENTITY");
+      showToast(next ? `@${entityName}` : "All Entities", "ENTITY");
     } else if (kind === "node_id") {
       focusedNodeId = raw.replace(/^#/, "");
       centerCameraOnNode(focusedNodeId);
@@ -329,12 +1046,12 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
 }
 
 async function saveMarkdownNow(relPath: string, fullMarkdownContent: string) {
-  setSaveStatus("Syncing AST & SQLite...");
+  setSaveStatus(t("top.syncing"));
   const t0 = performance.now();
   lastLoadedFullContent = fullMarkdownContent;
   await callIpc("save_markdown_file", { rel_path: relPath, content: fullMarkdownContent });
   const elapsed = (performance.now() - t0).toFixed(1);
-  setSaveStatus(`Synced in ${elapsed}ms`);
+  setSaveStatus(`${t("top.synced")} · ${elapsed}ms`);
 }
 
 function setSaveStatus(text: string) {
@@ -362,7 +1079,7 @@ function renderObsidianPropertiesPanel(fullMarkdown: string) {
         .map(([key, val]) => {
           if (key === "tags" && Array.isArray(val)) {
             const tagsHtml = val
-              .map((t) => `<span class="obs-tag-pill">${escapeHtml(t)}</span>`)
+              .map((tagVal) => `<span class="obs-tag-pill">${escapeHtml(tagVal)}</span>`)
               .join("");
             return `<div class="obs-prop-row">
               <span class="obs-prop-key">${Icons.tag}<span>tags</span></span>
@@ -379,7 +1096,7 @@ function renderObsidianPropertiesPanel(fullMarkdown: string) {
           if (key === "summary") {
             return `<div class="obs-prop-row obs-prop-summary-row">
               <span class="obs-prop-key">${Icons.alignLeft}<span>summary</span></span>
-              <div class="obs-prop-val obs-prop-summary">${escapeHtml(String(val))}</div>
+              <div class="obs-prop-val obs-prop-summary" title="${escapeHtml(String(val))}">${escapeHtml(String(val))}</div>
             </div>`;
           }
           return `<div class="obs-prop-row">
@@ -401,23 +1118,37 @@ function renderObsidianPropertiesPanel(fullMarkdown: string) {
   return parsed.bodyMarkdown;
 }
 
-export async function jumpToNodeInProject(caseId: string, fileLineNumber: number, nodeId: string) {
+export async function selectNodeOnCanvas(
+  caseId: string,
+  fileLineNumber: number,
+  nodeId: string,
+  expandImmediately = false,
+) {
   focusedNodeId = nodeId.replace(/^#/, "");
-  updateFloatingNodeInspector();
 
   if (SNAP) {
-    // Check if this node belongs to a different `.md` file than the currently active one!
     const targetFile = findVaultFileForCaseId(caseId);
     if (targetFile && targetFile.rel_path !== SNAP.active_file_path) {
       await callIpc("open_markdown_file", { rel_path: targetFile.rel_path });
-      showToast(`Switched editor to ${targetFile.rel_path}`, "CROSS-DOC");
     }
   }
 
-  jumpToEditorLine(fileLineNumber, nodeId);
+  jumpToEditorLine(fileLineNumber, nodeId, expandImmediately);
+  if (activeStageMode === "canvas") {
+    if (expandImmediately) {
+      setCanvasDrawerState("expanded");
+    } else if (canvasDrawerState !== "expanded") {
+      setCanvasDrawerState("peek");
+    }
+  }
+  updateFloatingNodeInspector();
 }
 
-export function jumpToEditorLine(fileLineNumber: number, nodeId?: string) {
+export async function jumpToNodeInProject(caseId: string, fileLineNumber: number, nodeId: string) {
+  await selectNodeOnCanvas(caseId, fileLineNumber, nodeId, false);
+}
+
+export function jumpToEditorLine(fileLineNumber: number, nodeId?: string, focusEditor = false) {
   if (!editorView) return;
   const doc = editorView.state.doc;
   const bodyLine = Math.max(1, fileLineNumber - currentFrontmatterLineCount);
@@ -431,14 +1162,16 @@ export function jumpToEditorLine(fileLineNumber: number, nodeId?: string) {
       setNewlyWovenLinesEffect.of([clampedLine]),
     ],
   });
-  editorView.focus();
+  if (focusEditor || activeStageMode === "preview" || canvasDrawerState === "expanded") {
+    editorView.focus();
+  }
 
   if (nodeId) {
     const cleanId = nodeId.replace(/^#/, "");
     focusedNodeId = cleanId;
     const statusEl = document.getElementById("cursor-node-indicator");
     if (statusEl) {
-      statusEl.textContent = `#${cleanId} (L${fileLineNumber})`;
+      statusEl.textContent = `#${cleanId} · L${fileLineNumber}`;
     }
   }
 }
@@ -451,37 +1184,317 @@ function findVaultFileForCaseId(caseId: string): VaultFileEntry | undefined {
   );
 }
 
+// ── Item 2: Authoritative Zero-Gradient Chronograph Bi-Temporal Timeline ──
+
+function computeDynamicTimelinePoints(): TimelineKeyframePoint[] {
+  const dateMap = new Map<
+    string,
+    {
+      factCount: number;
+      noteCount: number;
+      decisionCount: number;
+      falsifiedCount: number;
+      nodeIds: string[];
+      firstContent: string;
+    }
+  >();
+
+  for (const d of ["2026-06-17", "2026-06-18", "2026-06-19", "2026-06-20", "2026-06-26"]) {
+    dateMap.set(d, {
+      factCount: 0,
+      noteCount: 0,
+      decisionCount: 0,
+      falsifiedCount: 0,
+      nodeIds: [],
+      firstContent: "",
+    });
+  }
+
+  if (SNAP?.scene?.nodes) {
+    for (const n of SNAP.scene.nodes) {
+      const d = n.event_time || n.recorded_at;
+      if (!d) continue;
+      let entry = dateMap.get(d);
+      if (!entry) {
+        entry = {
+          factCount: 0,
+          noteCount: 0,
+          decisionCount: 0,
+          falsifiedCount: 0,
+          nodeIds: [],
+          firstContent: "",
+        };
+        dateMap.set(d, entry);
+      }
+      const cleanId = `#${n.node_id.replace(/^#/, "")}`;
+      if (!entry.nodeIds.includes(cleanId)) {
+        entry.nodeIds.push(cleanId);
+      }
+      if (!entry.firstContent && n.content) {
+        entry.firstContent = n.content;
+      }
+      if (n.node_type === "fact") entry.factCount++;
+      else if (n.node_type === "decision" || n.node_type === "outcome") entry.decisionCount++;
+      else entry.noteCount++;
+
+      if (n.invalidated_at) {
+        let invEntry = dateMap.get(n.invalidated_at);
+        if (!invEntry) {
+          invEntry = {
+            factCount: 0,
+            noteCount: 0,
+            decisionCount: 0,
+            falsifiedCount: 0,
+            nodeIds: [],
+            firstContent: "",
+          };
+          dateMap.set(n.invalidated_at, invEntry);
+        }
+        invEntry.falsifiedCount++;
+        if (!invEntry.nodeIds.includes(cleanId)) {
+          invEntry.nodeIds.push(cleanId);
+        }
+      }
+    }
+  }
+
+  const sortedDates = Array.from(dateMap.keys()).sort();
+  const summaries = TIMELINE_SUMMARIES_I18N[currentLang];
+  const points: TimelineKeyframePoint[] = sortedDates.map((d) => {
+    const info = dateMap.get(d)!;
+    const shortLabel = d.length >= 10 ? d.slice(5, 10) : d;
+    const summary =
+      summaries[d] ||
+      (info.firstContent ? info.firstContent.slice(0, 14) : t("timeline.liveSummary"));
+    return {
+      date: d,
+      label: shortLabel,
+      summary,
+      factCount: info.factCount,
+      noteCount: info.noteCount,
+      decisionCount: info.decisionCount,
+      falsifiedCount: info.falsifiedCount,
+      nodeIds: info.nodeIds,
+    };
+  });
+
+  const totalNodes = SNAP?.scene?.nodes?.length ?? 0;
+  points.push({
+    date: null,
+    label: "LIVE",
+    summary: t("timeline.liveSummary"),
+    factCount: Math.max(1, Math.round(totalNodes * 0.4)),
+    noteCount: Math.max(1, Math.round(totalNodes * 0.3)),
+    decisionCount: Math.max(1, Math.round(totalNodes * 0.3)),
+    falsifiedCount: SNAP?.overview?.falsified_nodes ?? 1,
+    nodeIds: ["ALL"],
+  });
+
+  return points;
+}
+
+function triggerTemporalWave() {
+  temporalWaveAlpha = 0.85;
+  temporalWaveRadius = 24;
+}
+
+function applyScrubberIndex(idx: number, announceToast = false) {
+  if (timelinePoints.length === 0) return;
+  const clampedIdx = Math.max(0, Math.min(timelinePoints.length - 1, idx));
+  const pt = timelinePoints[clampedIdx];
+
+  const slider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
+  if (slider) {
+    slider.max = String(Math.max(1, timelinePoints.length - 1));
+    slider.value = String(clampedIdx);
+  }
+
+  updateKineticTrackVisuals(clampedIdx, timelinePoints.length);
+  triggerTemporalWave();
+  void callIpc("set_scrubber_timestamp", { timestamp: pt?.date ?? null });
+
+  if (announceToast) {
+    showToast(
+      pt?.date ? `${t("timeline.slicePrefix")}${pt.date} · ${pt.summary}` : t("timeline.liveHead"),
+      "TIMELINE",
+    );
+  }
+}
+
+function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
+  // Position caliper needle at the center of the active tick cell
+  const cellCenterPct =
+    totalCount > 0 ? ((activeIdx + 0.5) / totalCount) * 100 : 100;
+  const fillEl = document.getElementById("kinetic-track-fill");
+  const thumbEl = document.getElementById("kinetic-thumb-beacon");
+  const wrapEl = document.getElementById("kinetic-track-wrap");
+  const labelEl = document.getElementById("time-scrubber-label");
+  const textEl = document.getElementById("time-scrubber-text");
+  const summaryEl = document.getElementById("timeline-active-summary");
+
+  const pt = timelinePoints[activeIdx];
+  const isHistorical = Boolean(pt && pt.date !== null);
+
+  if (fillEl) fillEl.style.width = `${cellCenterPct}%`;
+  if (thumbEl) thumbEl.style.left = `${cellCenterPct}%`;
+  if (wrapEl) wrapEl.classList.toggle("historical", isHistorical);
+  if (labelEl) labelEl.classList.toggle("historical", isHistorical);
+  if (textEl) {
+    textEl.textContent = pt?.date ? `${t("timeline.slicePrefix")}${pt.date}` : t("timeline.liveHead");
+  }
+  if (summaryEl && pt) {
+    summaryEl.textContent = pt.summary;
+  }
+}
+
 function renderAeonTimelineRuler(activeScrubberDate: string | null) {
+  timelinePoints = computeDynamicTimelinePoints();
   const rulerEl = document.getElementById("aeon-timeline-ticks");
   if (!rulerEl) return;
 
-  rulerEl.innerHTML = SCRUB_TIMELINE_POINTS.map((pt, idx) => {
-    const isSelected =
-      (pt.date === null && activeScrubberDate === null) || pt.date === activeScrubberDate;
-    const isPassed =
-      activeScrubberDate === null || (pt.date !== null && pt.date <= activeScrubberDate);
-    return `<div class="aeon-tick-item ${isSelected ? "active" : ""} ${isPassed ? "passed" : ""}" data-tick-idx="${idx}">
-      <div class="aeon-tick-pip"></div>
-      <div class="aeon-tick-date">${escapeHtml(pt.label)}</div>
-      <div class="aeon-tick-sub">${escapeHtml(pt.summary)}</div>
-    </div>`;
-  }).join("");
+  let activeIdx = timelinePoints.findIndex(
+    (pt) => (pt.date === null && activeScrubberDate === null) || pt.date === activeScrubberDate,
+  );
+  if (activeIdx < 0) {
+    activeIdx = timelinePoints.length - 1;
+  }
+
+  const slider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
+  if (slider) {
+    slider.max = String(Math.max(1, timelinePoints.length - 1));
+    slider.value = String(activeIdx);
+  }
+  updateKineticTrackVisuals(activeIdx, timelinePoints.length);
+
+  const metricsEl = document.getElementById("timeline-metrics-strip");
+  if (metricsEl && SNAP) {
+    const vis = SNAP.latest_frame.active_visible_nodes_at_scrubber;
+    const res = SNAP.latest_frame.restored_falsified_nodes_at_scrubber;
+    const fal = SNAP.overview.falsified_nodes;
+    metricsEl.innerHTML = `
+      <span class="tl-metric-pill">${escapeHtml(t("timeline.vis"))} <strong>${vis}</strong></span>
+      <span class="tl-metric-pill ${res > 0 ? "restored-active" : ""}">${escapeHtml(t("timeline.restored"))} <strong>+${res}</strong></span>
+      <span class="tl-metric-pill">${escapeHtml(t("timeline.falsified"))} <strong>${fal}</strong></span>
+    `;
+  }
+
+  rulerEl.style.gridTemplateColumns = `repeat(${timelinePoints.length}, minmax(0, 1fr))`;
+
+  rulerEl.innerHTML = timelinePoints
+    .map((pt, idx) => {
+      const isSelected = idx === activeIdx;
+      const isPassed = idx <= activeIdx;
+      const fH = Math.min(8, 2 + pt.factCount * 2);
+      const nH = Math.min(8, 2 + pt.noteCount * 2);
+      const dH = Math.min(8, 2 + pt.decisionCount * 2);
+      const xH = pt.falsifiedCount > 0 ? Math.min(8, 3 + pt.falsifiedCount * 2) : 0;
+
+      return `<div class="aeon-tick-item ${isSelected ? "active" : ""} ${isPassed ? "passed" : ""}" data-tick-idx="${idx}">
+        <div class="aeon-vernier-subticks"><i></i><i></i><i></i><i></i><i></i></div>
+        <div class="aeon-tick-top-row">
+          <div class="aeon-tick-date-group">
+            <div class="aeon-tick-pip"></div>
+            <div class="aeon-tick-date">${escapeHtml(pt.label)}</div>
+          </div>
+          <div class="aeon-tick-density">
+            <span class="density-bar fact" style="height:${fH}px"></span>
+            <span class="density-bar note" style="height:${nH}px"></span>
+            <span class="density-bar decision" style="height:${dH}px"></span>
+            ${xH > 0 ? `<span class="density-bar falsified" style="height:${xH}px"></span>` : ""}
+          </div>
+        </div>
+        <div class="aeon-tick-sub">${escapeHtml(pt.summary)}</div>
+      </div>`;
+    })
+    .join("");
+
+  const popoverEl = document.getElementById("timeline-hover-popover");
 
   rulerEl.querySelectorAll<HTMLElement>(".aeon-tick-item").forEach((el) => {
+    const idx = Number(el.dataset.tickIdx ?? timelinePoints.length - 1);
+    const pt = timelinePoints[idx];
+
     el.onclick = () => {
-      const idx = Number(el.dataset.tickIdx ?? 5);
-      const pt = SCRUB_TIMELINE_POINTS[idx];
-      const slider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
-      if (slider) slider.value = String(idx);
-      const label = document.getElementById("time-scrubber-label");
-      if (label) label.textContent = pt?.date ?? "LIVE (Now)";
-      void callIpc("set_scrubber_timestamp", { timestamp: pt?.date ?? null });
-      showToast(
-        pt?.date ? `Time-Travel Scrubber: as of ${pt.date}` : "Time-Travel Scrubber: LIVE",
-        "TEMPORAL",
-      );
+      stopTimelinePlayback();
+      applyScrubberIndex(idx, true);
+    };
+
+    el.onmouseenter = () => {
+      if (!popoverEl || !pt) return;
+      const chips = pt.nodeIds
+        .slice(0, 6)
+        .map((id) => `<span class="tl-pop-node-chip">${escapeHtml(id)}</span>`)
+        .join("");
+      popoverEl.innerHTML = `
+        <div class="tl-pop-header">
+          <strong>${escapeHtml(pt.date ?? t("timeline.liveHead"))}</strong>
+          <span>${pt.factCount}F · ${pt.noteCount}N · ${pt.decisionCount}D${pt.falsifiedCount > 0 ? ` · ${pt.falsifiedCount}X` : ""}</span>
+        </div>
+        <div class="tl-pop-summary">${escapeHtml(pt.summary)}</div>
+        <div class="tl-pop-nodes">${chips}</div>
+      `;
+      const dockRect = document.getElementById("aeon-scrubber-dock")?.getBoundingClientRect();
+      const itemRect = el.getBoundingClientRect();
+      if (dockRect) {
+        const centerX = itemRect.left - dockRect.left + itemRect.width * 0.5;
+        const clampedX = Math.max(140, Math.min(dockRect.width - 140, centerX));
+        popoverEl.style.left = `${clampedX}px`;
+      }
+      popoverEl.classList.add("visible");
+    };
+
+    el.onmouseleave = () => {
+      popoverEl?.classList.remove("visible");
     };
   });
+}
+
+function updatePlayButtonUi() {
+  const playBtn = document.getElementById("timeline-play-btn");
+  if (!playBtn) return;
+  if (timelinePlaying) {
+    playBtn.innerHTML = `<svg class="ks-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg><span>${escapeHtml(t("timeline.pause"))}</span>`;
+    playBtn.classList.add("playing");
+  } else {
+    playBtn.innerHTML = `<svg class="ks-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>${escapeHtml(t("timeline.play"))}</span>`;
+    playBtn.classList.remove("playing");
+  }
+}
+
+function toggleTimelinePlayback() {
+  if (timelinePlaying) {
+    stopTimelinePlayback();
+    return;
+  }
+  timelinePlaying = true;
+  updatePlayButtonUi();
+
+  const slider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
+  let curIdx = slider ? Number(slider.value) : 0;
+  if (curIdx >= timelinePoints.length - 1) {
+    curIdx = 0;
+    applyScrubberIndex(0, false);
+  }
+
+  const intervalMs = Math.round(1350 / timelinePlaybackSpeed);
+  timelinePlayTimer = setInterval(() => {
+    if (!timelinePlaying) return;
+    curIdx++;
+    if (curIdx >= timelinePoints.length) {
+      stopTimelinePlayback();
+      return;
+    }
+    applyScrubberIndex(curIdx, false);
+  }, intervalMs);
+}
+
+function stopTimelinePlayback() {
+  timelinePlaying = false;
+  if (timelinePlayTimer) {
+    clearInterval(timelinePlayTimer);
+    timelinePlayTimer = null;
+  }
+  updatePlayButtonUi();
 }
 
 function renderProjectOverviewDrawer() {
@@ -492,7 +1505,6 @@ function renderProjectOverviewDrawer() {
   const activeProj =
     SNAP.projects.find((p) => p.project_id === SNAP?.active_project_id) ?? SNAP.projects[0];
 
-  // Count cross-document causal edges
   const nodeCaseMap = new Map<string, string>();
   for (const n of SNAP.scene.nodes) {
     nodeCaseMap.set(n.node_id, n.case_id);
@@ -506,7 +1518,6 @@ function renderProjectOverviewDrawer() {
     }
   }
 
-  // Group node stats per vault file
   const docCardsHtml = SNAP.vault_files
     .map((vf) => {
       const docNodes = SNAP!.scene.nodes.filter(
@@ -526,9 +1537,9 @@ function renderProjectOverviewDrawer() {
         </div>
         <div class="proj-doc-title">${escapeHtml(vf.title)}</div>
         <div class="proj-doc-stats">
-          <span class="stat-pill emerald"><i></i>${activeCount} Active</span>
-          ${staleCount > 0 ? `<span class="stat-pill amber"><i></i>${staleCount} Stale</span>` : ""}
-          ${falsifiedCount > 0 ? `<span class="stat-pill rose"><i></i>${falsifiedCount} Falsified</span>` : ""}
+          <span class="stat-pill emerald"><i></i>${activeCount}</span>
+          ${staleCount > 0 ? `<span class="stat-pill amber"><i></i>${staleCount}</span>` : ""}
+          ${falsifiedCount > 0 ? `<span class="stat-pill rose"><i></i>${falsifiedCount}</span>` : ""}
         </div>
       </div>`;
     })
@@ -536,7 +1547,7 @@ function renderProjectOverviewDrawer() {
 
   drawerEl.innerHTML = `
     <div class="proj-overview-header">
-      <div>
+      <div style="min-width:0">
         <div class="proj-overview-title-row">
           <span class="proj-mode-tag">${escapeHtml(activeProj?.mode ?? "decision_os")}</span>
           <h3>${escapeHtml(activeProj?.name ?? "Project Panorama")}</h3>
@@ -546,23 +1557,23 @@ function renderProjectOverviewDrawer() {
       <div class="proj-kpi-strip">
         <div class="proj-kpi-box">
           <span class="kpi-val">${SNAP.vault_files.length}</span>
-          <span class="kpi-lbl">Documents</span>
+          <span class="kpi-lbl">${escapeHtml(t("ov.docs"))}</span>
         </div>
         <div class="proj-kpi-box emerald">
           <span class="kpi-val">${SNAP.overview.active_nodes}</span>
-          <span class="kpi-lbl">Active Nodes</span>
+          <span class="kpi-lbl">${escapeHtml(t("ov.active"))}</span>
         </div>
         <div class="proj-kpi-box amber">
           <span class="kpi-val">${SNAP.overview.stale_nodes}</span>
-          <span class="kpi-lbl">Stale (Tainted)</span>
+          <span class="kpi-lbl">${escapeHtml(t("ov.stale"))}</span>
         </div>
         <div class="proj-kpi-box rose">
           <span class="kpi-val">${SNAP.overview.falsified_nodes}</span>
-          <span class="kpi-lbl">Falsified</span>
+          <span class="kpi-lbl">${escapeHtml(t("ov.falsified"))}</span>
         </div>
         <div class="proj-kpi-box indigo">
           <span class="kpi-val">${crossDocEdges}</span>
-          <span class="kpi-lbl">Cross-Doc Links</span>
+          <span class="kpi-lbl">${escapeHtml(t("ov.crossLinks"))}</span>
         </div>
       </div>
     </div>
@@ -578,138 +1589,183 @@ function renderProjectOverviewDrawer() {
       }
       if (relPath) {
         void callIpc("open_markdown_file", { rel_path: relPath });
-        showToast(`Focused Territory: ${relPath}`, "TERRITORY");
+        if (activeStageMode === "canvas" && canvasDrawerState === "closed") {
+          setCanvasDrawerState("peek");
+        }
+        showToast(relPath, "DOCUMENT");
       }
     };
   });
 }
 
 function updateFloatingNodeInspector() {
-  const inspectorEl = document.getElementById("canvas-node-inspector");
-  if (!inspectorEl || !SNAP) return;
+  // Bottom-left card preview removed per user optimization #2 (redundant with right-side Document Drawer)
+}
 
-  const targetId = hoveredNodeId ?? focusedNodeId;
-  if (!targetId) {
-    inspectorEl.classList.remove("visible");
-    return;
+function getLayoutI18nKey(algo: LayoutAlgorithmId): string {
+  if (algo === "dag_layered") return "layout.dag";
+  if (algo === "chronological") return "layout.chrono";
+  if (algo === "radial_hub") return "layout.radial";
+  return "layout.matrix";
+}
+
+function syncUnifiedToolbarDropdownUi() {
+  // 1. Sync Layout Button & Droplist
+  const layoutLabelEl = document.getElementById("layout-trigger-label");
+  if (layoutLabelEl) {
+    const key = getLayoutI18nKey(activeLayoutAlgo);
+    layoutLabelEl.setAttribute("data-i18n", key);
+    layoutLabelEl.textContent = t(key);
   }
+  document
+    .querySelectorAll<HTMLElement>("#layout-droplist-menu [data-layout-opt]")
+    .forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.layoutOpt === activeLayoutAlgo);
+    });
 
-  const node = SNAP.scene.nodes.find((n) => n.node_id.replace(/^#/, "") === targetId);
-  if (!node) {
-    inspectorEl.classList.remove("visible");
-    return;
+  // 2. Sync 2D/3D/View Button & Droplist
+  const viewLabelEl = document.getElementById("view-mode-trigger-label");
+  const viewBadgeEl = document.getElementById("view-mode-angle-badge");
+  if (viewLabelEl) {
+    const modeKey = activeViewMode === "2d" ? "canvas.mode2d" : "canvas.mode3d";
+    viewLabelEl.setAttribute("data-i18n", modeKey);
+    viewLabelEl.textContent = t(modeKey);
   }
-
-  // Find upstream causes and downstream effects
-  const fullId = node.node_id.startsWith("#") ? node.node_id : `#${node.node_id}`;
-  const upstream: Array<{ id: string; rel: string }> = [];
-  const downstream: Array<{ id: string; rel: string }> = [];
-
-  for (const e of SNAP.scene.edges) {
-    if (e.target_id === fullId || e.target_id.replace(/^#/, "") === targetId) {
-      upstream.push({ id: e.source_id, rel: e.relation });
-    }
-    if (e.source_id === fullId || e.source_id.replace(/^#/, "") === targetId) {
-      downstream.push({ id: e.target_id, rel: e.relation });
-    }
-  }
-
-  const fileEntry = findVaultFileForCaseId(node.case_id);
-  const docLabel = fileEntry ? fileEntry.rel_path : `cases/${node.case_id}.md`;
-
-  const upChips =
-    upstream.length > 0
-      ? upstream
-          .map(
-            (u) =>
-              `<button class="inspector-chain-chip" data-jump-node="${escapeHtml(u.id)}">${escapeHtml(u.id)} <small>${escapeHtml(u.rel)} ➔</small></button>`,
-          )
-          .join("")
-      : `<span class="inspector-empty">Root Node (无上游依赖)</span>`;
-
-  const downChips =
-    downstream.length > 0
-      ? downstream
-          .map(
-            (d) =>
-              `<button class="inspector-chain-chip" data-jump-node="${escapeHtml(d.id)}"><small>➔ ${escapeHtml(d.rel)}</small> ${escapeHtml(d.id)}</button>`,
-          )
-          .join("")
-      : `<span class="inspector-empty">Terminal Node (无下游节点)</span>`;
-
-  inspectorEl.innerHTML = `
-    <div class="inspector-top">
-      <div class="inspector-id-group">
-        <span class="inspector-status-dot ${escapeHtml(node.status)}"></span>
-        <span class="inspector-id">#${escapeHtml(targetId)}</span>
-        <span class="inspector-type-badge">${escapeHtml(node.node_type.toUpperCase())}</span>
-        <span class="inspector-status-label ${escapeHtml(node.status)}">${escapeHtml(node.status.toUpperCase())}</span>
-      </div>
-      <button class="ks-btn inspector-jump-btn" id="inspector-jump-md-btn">L${node.line_number} ↗</button>
-    </div>
-    <div class="inspector-doc-row">
-      <span>${Icons.fileText} ${escapeHtml(docLabel)}</span>
-      <span>Event: ${escapeHtml(node.event_time ?? "Always")}</span>
-    </div>
-    <div class="inspector-content">${escapeHtml(node.content)}</div>
-    <div class="inspector-chain-section">
-      <div class="inspector-chain-row">
-        <span class="chain-lbl">Upstream:</span>
-        <div class="chain-chips">${upChips}</div>
-      </div>
-      <div class="inspector-chain-row">
-        <span class="chain-lbl">Downstream:</span>
-        <div class="chain-chips">${downChips}</div>
-      </div>
-    </div>
-  `;
-  inspectorEl.classList.add("visible");
-
-  const jumpBtn = document.getElementById("inspector-jump-md-btn");
-  if (jumpBtn) {
-    jumpBtn.onclick = () => {
-      void jumpToNodeInProject(node.case_id, node.line_number, node.node_id);
+  if (viewBadgeEl) {
+    const badgeMap: Record<ViewPresetId, string> = {
+      "2d_workflow": "2D Flow",
+      "3d_iso": "2.5D Iso",
+      "3d_low": "Low 33°",
+      "3d_west": "West -18°",
+      "3d_top": "Top 50°",
     };
+    viewBadgeEl.textContent = badgeMap[activeViewPreset] ?? "2.5D Iso";
   }
+  document
+    .querySelectorAll<HTMLElement>("#view-mode-droplist-menu [data-view-preset]")
+    .forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.viewPreset === activeViewPreset);
+    });
+}
 
-  inspectorEl.querySelectorAll<HTMLElement>(".inspector-chain-chip").forEach((btn) => {
-    btn.onclick = () => {
-      const nid = (btn.dataset.jumpNode ?? "").replace(/^#/, "");
-      const targetNode = SNAP?.scene.nodes.find((n) => n.node_id.replace(/^#/, "") === nid);
-      if (targetNode) {
-        focusedNodeId = nid;
-        centerCameraOnNode(nid);
-        void jumpToNodeInProject(targetNode.case_id, targetNode.line_number, targetNode.node_id);
-      }
+export function applyViewPreset(preset: ViewPresetId, announce = true) {
+  activeViewPreset = preset;
+  if (preset === "2d_workflow") {
+    activeViewMode = "2d";
+    void callIpc("set_viewport_dimension", { dimension: "2d" });
+  } else {
+    activeViewMode = "3d";
+    if (preset === "3d_iso") {
+      targetCameraYaw = -0.14;
+      targetCameraPitch = 0.72;
+    } else if (preset === "3d_low") {
+      targetCameraYaw = 0.22;
+      targetCameraPitch = 0.56;
+    } else if (preset === "3d_west") {
+      targetCameraYaw = -0.32;
+      targetCameraPitch = 0.66;
+    } else if (preset === "3d_top") {
+      targetCameraYaw = 0.0;
+      targetCameraPitch = 0.88;
+    }
+    void callIpc("set_viewport_dimension", { dimension: "3d" });
+  }
+  cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.78);
+  syncUnifiedToolbarDropdownUi();
+  updateLegendHintText();
+  syncWorkspaceUi();
+
+  if (announce) {
+    const labelMap: Record<ViewPresetId, string> = {
+      "2d_workflow": t("view.opt2d"),
+      "3d_iso": t("view.opt3dIso"),
+      "3d_low": t("view.opt3dLow"),
+      "3d_west": t("view.opt3dWest"),
+      "3d_top": t("view.opt3dTop"),
     };
-  });
+    showToast(labelMap[preset], "VIEW");
+  }
+}
+
+export function cycleViewPresetOrMode() {
+  const order: ViewPresetId[] = ["3d_iso", "2d_workflow", "3d_low", "3d_west", "3d_top"];
+  const idx = order.indexOf(activeViewPreset);
+  const nextPreset = order[(idx + 1) % order.length];
+  applyViewPreset(nextPreset, true);
+}
+
+export function cycleSpatialLayoutAlgorithm() {
+  const order: LayoutAlgorithmId[] = [
+    "dag_layered",
+    "chronological",
+    "radial_hub",
+    "compact_matrix",
+  ];
+  const idx = order.indexOf(activeLayoutAlgo);
+  const nextAlgo = order[(idx + 1) % order.length];
+  setSpatialLayoutAlgorithm(nextAlgo, true);
 }
 
 function syncWorkspaceUi() {
   if (!SNAP) return;
 
-  // 0. Sync Topbar Project Switcher
   const projSelect = document.getElementById("project-select") as HTMLSelectElement | null;
   if (projSelect && SNAP.projects) {
     projSelect.innerHTML = SNAP.projects
       .map(
         (p) =>
-          `<option value="${escapeHtml(p.project_id)}" ${p.project_id === SNAP?.active_project_id ? "selected" : ""}>${escapeHtml(p.name)} (${p.case_count} Cases · ${p.node_count} Nodes)</option>`,
+          `<option value="${escapeHtml(p.project_id)}" ${p.project_id === SNAP?.active_project_id ? "selected" : ""}>${escapeHtml(p.name)} (${p.case_count})</option>`,
       )
       .join("");
   }
 
-  // 1. Update Left Vault File Explorer
+  const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
+  if (themeSelect) {
+    themeSelect.value = SNAP.active_theme_id;
+  }
+  const settingsThemeSelect = document.getElementById(
+    "settings-theme-select",
+  ) as HTMLSelectElement | null;
+  if (settingsThemeSelect) {
+    settingsThemeSelect.value = SNAP.active_theme_id;
+  }
+
+  const settingsLayoutSelect = document.getElementById(
+    "settings-layout-select",
+  ) as HTMLSelectElement | null;
+  if (settingsLayoutSelect) {
+    settingsLayoutSelect.value = activeLayoutAlgo;
+  }
+  syncSettingsSummaryPill();
+  syncUnifiedToolbarDropdownUi();
+
+  const docCountPill = document.getElementById("sidebar-doc-count-pill");
+  if (docCountPill) {
+    docCountPill.textContent = String(SNAP.vault_files.length);
+  }
+
   const fileListEl = document.getElementById("vault-file-list");
   if (fileListEl) {
     fileListEl.innerHTML = SNAP.vault_files
       .map((f) => {
         const isActive = f.rel_path === SNAP?.active_file_path;
         const iconSvg = f.kind === "principle" ? Icons.scale : Icons.fileText;
-        return `<li class="tree-item ${isActive ? "active" : ""}" data-rel-path="${escapeHtml(f.rel_path)}" data-case-id="${escapeHtml(f.id)}">
+        const docNodes = SNAP!.scene.nodes.filter(
+          (n) =>
+            n.branch_id === "main" &&
+            (n.case_id === f.id || (f.kind === "principle" && n.layer === 5)),
+        );
+        const activeCount = docNodes.filter((n) => n.status === "active").length;
+        const staleCount = docNodes.filter((n) => n.status === "stale").length;
+        const falsifiedCount = docNodes.filter((n) => n.status === "falsified").length;
+
+        return `<li class="tree-item ${isActive ? "active" : ""}" title="${escapeHtml(f.title)} (${escapeHtml(f.rel_path)})" data-rel-path="${escapeHtml(f.rel_path)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${activeCount} Active · ${staleCount} Stale · ${falsifiedCount} Falsified">
           <span class="tree-icon">${iconSvg}</span>
           <div class="tree-meta">
-            <div class="tree-title">${escapeHtml(f.title)}</div>
+            <div class="tree-title-row">
+              <div class="tree-title" title="${escapeHtml(f.title)}">${escapeHtml(f.title)}</div>
+              <span class="tree-node-count">${docNodes.length}</span>
+            </div>
             <div class="tree-path">${escapeHtml(f.rel_path)}</div>
           </div>
         </li>`;
@@ -718,6 +1774,7 @@ function syncWorkspaceUi() {
 
     fileListEl.querySelectorAll<HTMLElement>(".tree-item").forEach((el) => {
       el.onclick = () => {
+        hideSidebarHoverTooltip();
         const p = el.dataset.relPath;
         const cid = el.dataset.caseId;
         if (cid) {
@@ -725,12 +1782,31 @@ function syncWorkspaceUi() {
         }
         if (p) {
           void callIpc("open_markdown_file", { rel_path: p });
+          if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
+            setCanvasDrawerState("peek");
+          }
         }
+      };
+
+      // Item 1: Instant floating hover tooltip showing full untruncated document title & stats
+      el.onmouseenter = () => {
+        const title = el.dataset.docTitle ?? "";
+        const relPath = el.dataset.relPath ?? "";
+        const kind = el.dataset.docKind === "principle" ? "PRINCIPLES" : "CASE DOC";
+        const stats = el.dataset.nodeStats ?? "";
+        showSidebarHoverTooltip(el, {
+          badge: kind,
+          rightMeta: relPath,
+          title,
+          subMeta: stats,
+        });
+      };
+      el.onmouseleave = () => {
+        hideSidebarHoverTooltip();
       };
     });
   }
 
-  // 2. Update Editor Tab & Obsidian 1.5+ Properties Panel + CodeMirror 6 Body
   const tabTitleEl = document.getElementById("active-tab-filename");
   if (tabTitleEl) {
     tabTitleEl.textContent = SNAP.active_file_path;
@@ -771,105 +1847,1969 @@ function syncWorkspaceUi() {
     isApplyingRemoteDoc = false;
   }
 
-  // 3. Update @Entity Thread Chips
+  const entityCountPill = document.getElementById("sidebar-entity-count-pill");
+  if (entityCountPill) {
+    entityCountPill.textContent = String(SNAP.entity_names.length);
+  }
+
   const entityContainer = document.getElementById("sidebar-entity-list");
   if (entityContainer) {
     entityContainer.innerHTML = SNAP.entity_names
       .map((name) => {
         const active = SNAP?.highlighted_entity === name;
-        return `<button class="entity-chip ${active ? "active" : ""}" data-entity="${escapeHtml(name)}">@${escapeHtml(name)}</button>`;
+        const refNodes = SNAP!.scene.nodes.filter(
+          (n) => n.branch_id === "main" && n.content.includes(name),
+        );
+        const refCount = Math.max(1, refNodes.length);
+        return `<button class="entity-chip ${active ? "active" : ""}" title="@${escapeHtml(name)} (${refCount} nodes)" data-entity="${escapeHtml(name)}" data-ref-count="${refCount}">@${escapeHtml(name)}<span class="entity-chip-count">${refCount}</span></button>`;
       })
       .join("");
     entityContainer.querySelectorAll<HTMLElement>(".entity-chip").forEach((btn) => {
       btn.onclick = () => {
+        hideSidebarHoverTooltip();
         const name = btn.dataset.entity ?? "";
         const next = SNAP?.highlighted_entity === name ? null : name;
         void callIpc("highlight_entity_thread", { entity_name: next });
-        showToast(next ? `Entity Thread: @${name}` : "All Entities Visible", "ENTITY");
+        showToast(next ? `@${name}` : "All Entities", "ENTITY");
+      };
+      btn.onmouseenter = () => {
+        const name = btn.dataset.entity ?? "";
+        const cnt = btn.dataset.refCount ?? "1";
+        showSidebarHoverTooltip(btn, {
+          badge: "ENTITY THREAD",
+          rightMeta: `${cnt} Nodes`,
+          title: `@${name}`,
+          subMeta:
+            currentLang === "zh"
+              ? `点击高亮 @${name} 关联的全部跨案卷因果节点`
+              : `Click to filter all causal nodes involving @${name}`,
+        });
+      };
+      btn.onmouseleave = () => {
+        hideSidebarHoverTooltip();
       };
     });
   }
 
-  // 4. Update Scope Buttons & Dimension Buttons (2D Layered Board vs 3D Diorama Engine)
   const scopeProjBtn = document.getElementById("scope-btn-project");
   const scopeFileBtn = document.getElementById("scope-btn-file");
   if (scopeProjBtn) {
     scopeProjBtn.classList.toggle("active", canvasScope === "project");
     const countSpan = scopeProjBtn.querySelector(".scope-doc-count");
-    if (countSpan) countSpan.textContent = `${SNAP.vault_files.length} Docs`;
+    if (countSpan) countSpan.textContent = `${SNAP.vault_files.length}`;
   }
   if (scopeFileBtn) {
     scopeFileBtn.classList.toggle("active", canvasScope === "file");
   }
 
-  const btn2d = document.getElementById("dim-btn-2d");
-  const btn3d = document.getElementById("dim-btn-3d");
-  if (btn2d) btn2d.classList.toggle("active", activeViewMode === "2d");
-  if (btn3d) btn3d.classList.toggle("active", activeViewMode === "3d");
+  updateLegendHintText();
 
-  // 5. Update Telemetry Badge
   const telemetryEl = document.getElementById("wgpu-telemetry-bar");
   if (telemetryEl) {
     const f = SNAP.latest_frame;
     const restoredBadge =
       f.restored_falsified_nodes_at_scrubber > 0
-        ? ` · <span class="restored-pill">Restored +${f.restored_falsified_nodes_at_scrubber}</span>`
+        ? ` · <span class="restored-pill">+${f.restored_falsified_nodes_at_scrubber}</span>`
         : "";
-    const modeTag = activeViewMode === "3d" ? "3D DIORAMA ENGINE" : "2D LAYERED BOARD";
+    const worldTitle =
+      SNAP.active_theme_id === "blueprint_cad"
+        ? "SILICON LAB"
+        : SNAP.active_theme_id === "outer_wilds_stars"
+           ? "COSMOS"
+          : "CITADEL";
+    const algoBadge = t(`layout.short.${activeLayoutAlgo}`).toUpperCase();
+    const modeTag =
+      activeViewMode === "3d"
+        ? `2.5D SANDBOX // ${worldTitle} · ${algoBadge}`
+        : `2D WORKFLOW // ${worldTitle} · ${algoBadge}`;
     telemetryEl.innerHTML = `
       <span class="telemetry-chip">${Icons.layers} <strong>${modeTag}</strong></span>
-      <span class="telemetry-chip">${SNAP.vault_files.length} Docs · ${f.active_visible_nodes_at_scrubber}/${f.node_count} Nodes · ${f.edge_count} Chains${restoredBadge}</span>
-      <span class="telemetry-muted">${(f.frame_time_micros / 1000).toFixed(2)}ms (120fps)</span>
+      <span class="telemetry-chip">${SNAP.vault_files.length} Docs · ${f.active_visible_nodes_at_scrubber}/${f.node_count} Nodes · ${f.edge_count} Edges${restoredBadge}</span>
+      <span class="telemetry-muted">${(f.frame_time_micros / 1000).toFixed(2)}ms</span>
     `;
   }
 
-  // 6. Update Aeon Timeline Ruler & Project Overview Drawer
   renderAeonTimelineRuler(SNAP.scrubber_timestamp);
   renderProjectOverviewDrawer();
-  updateFloatingNodeInspector();
 
-  // 7. Update Mutation History & Undo Drawer
+  // Item 6: Compact Collapsible Mutation Log at bottom of Left Sidebar
+  const mutCountPill = document.getElementById("sidebar-mutation-count-pill");
+  const mutLatestLabel = document.getElementById("sidebar-mutation-latest-label");
+  const mutWrap = document.getElementById("sidebar-mutation-compact-wrap");
   const mutList = document.getElementById("sidebar-mutation-list");
+
+  const recentMuts = SNAP.overview.recent_mutations ?? [];
+  if (mutCountPill) {
+    mutCountPill.textContent = String(recentMuts.length);
+  }
+  if (mutLatestLabel) {
+    mutLatestLabel.textContent =
+      recentMuts.length > 0 ? recentMuts[0].source_channel : t("sidebar.ready");
+  }
+  if (mutWrap) {
+    mutWrap.classList.toggle("expanded", sidebarMutationExpanded);
+  }
+
   if (mutList) {
-    mutList.innerHTML = SNAP.overview.recent_mutations
-      .slice(0, 6)
+    mutList.innerHTML = recentMuts
+      .slice(0, 4)
       .map(
         (m) => `<li class="mutation-card">
-          <div class="mut-summary">${escapeHtml(m.summary)}</div>
+          <div class="mut-summary" title="${escapeHtml(m.summary)}">${escapeHtml(m.summary)}</div>
           <div class="mut-meta">
             <span>${escapeHtml(m.source_channel)}</span>
-            <button class="mut-undo-btn" data-mut-id="${escapeHtml(m.mutation_id)}">${Icons.undo} Undo</button>
+            <button class="mut-undo-btn" data-mut-id="${escapeHtml(m.mutation_id)}">${Icons.undo} ${escapeHtml(t("top.undo"))}</button>
           </div>
         </li>`,
       )
       .join("");
     mutList.querySelectorAll<HTMLElement>(".mut-undo-btn").forEach((btn) => {
-      btn.onclick = async () => {
+      btn.onclick = async (ev) => {
+        ev.stopPropagation();
         await callIpc("undo_last_mutation", { mutation_id: btn.dataset.mutId });
-        showToast("Reverted last Markdown & SQLite mutation", "UNDO");
+        showToast(t("top.undo"), "UNDO");
       };
     });
   }
+
+  detectExternalAgentMutationAndFollow();
+  syncAgentWorkbenchUi();
 }
 
-function openInlineCmdKModal() {
-  const modal = document.getElementById("inline-cmdk-modal");
-  const input = document.getElementById("inline-cmdk-input") as HTMLInputElement | null;
-  if (modal && input) {
-    modal.classList.add("open");
-    input.focus();
-    input.select();
+// ── Keystone AI Agent Panel (Docked in the Right Container: 文档 | 助理) ──
+//
+// Design (docs/gui-workbench.md §6):
+// - Lives in the same fixed-width right container as the document drawer, so the canvas stays visible
+//   and every reference click drives the canvas WITHOUT closing the conversation.
+// - One composer: intent is detected automatically (ask vs. weave), with a non-blocking hint the user can flip.
+// - Slash commands replace the old skill buttons; context chips (auto-following canvas selection) replace
+//   the old context sidebar and map 1:1 to `keystone_recall` parameters.
+// - Agent messages = collapsible tool trace + linked body + result card + ≤3 follow-ups.
+// - External MCP writes go to the "Activity" sub-view (never interrupt the chat); MCP config lives in Settings.
+
+export type RightPanelView = "doc" | "agent";
+export type AgentPanelSubView = "chat" | "activity";
+type AgentIntent = "ask" | "weave";
+
+interface AgentActionChip {
+  kind:
+    | "focus_node"
+    | "scrub_time"
+    | "switch_branch"
+    | "highlight_entity"
+    | "open_doc"
+    | "exec_weave"
+    | "run_skill"
+    | "open_activity";
+  label: string;
+  value: string;
+  extra?: string;
+  accent?: "gold" | "emerald" | "indigo" | "rose";
+}
+
+interface AgentToolTrace {
+  tool: string;
+  detail: string;
+  result: string;
+}
+
+interface AgentPrincipleDraft {
+  title: string;
+  content: string;
+  sources: string[];
+  candidates: Array<{ id: string; label: string; status: string }>;
+}
+
+interface AgentResultCard {
+  kind: "write" | "branch" | "principle_draft" | "principle_written";
+  tone: "gold" | "emerald" | "rose" | "indigo";
+  title: string;
+  meta?: string;
+  body?: string;
+  code?: string;
+  mutationId?: string;
+  undone?: boolean;
+  done?: boolean;
+  draft?: AgentPrincipleDraft;
+  branch?: { slug: string; pivot: string; hypothesis: string; decision: string };
+}
+
+interface AgentChatMessage {
+  id: string;
+  role: "agent" | "user";
+  timestamp: string;
+  htmlBody: string;
+  trace?: AgentToolTrace[];
+  traceSummary?: string;
+  traceMs?: number;
+  card?: AgentResultCard;
+  followUps?: AgentActionChip[];
+}
+
+interface AgentContextItem {
+  key: string;
+  kind: "project" | "doc" | "slice" | "branch" | "node" | "entity";
+  value: string;
+  label: string;
+  removable: boolean;
+  pinned?: boolean;
+}
+
+interface AgentPopoverItem {
+  key: string;
+  icon: string;
+  label: string;
+  desc: string;
+  apply: () => void;
+}
+
+interface AgentSlashCommand {
+  id: "summary" | "stale" | "entity" | "whatif" | "distill" | "weave";
+  aliases: string[];
+  skill: string;
+  icon: string;
+}
+
+const AGENT_SLASH_COMMANDS: AgentSlashCommand[] = [
+  { id: "summary", aliases: ["总结", "summary", "audit"], skill: "audit_project", icon: Icons.activity },
+  { id: "stale", aliases: ["诊断", "stale", "diagnose"], skill: "inspect_stale", icon: Icons.search },
+  { id: "entity", aliases: ["实体", "entity", "trace"], skill: "trace_entities", icon: Icons.users },
+  { id: "whatif", aliases: ["推演", "whatif", "what-if"], skill: "propose_what_if", icon: Icons.gitBranch },
+  { id: "distill", aliases: ["沉淀", "distill", "principle"], skill: "distill_principle", icon: Icons.scale },
+  { id: "weave", aliases: ["织入", "weave"], skill: "weave", icon: Icons.edit },
+];
+
+let rightPanelView: RightPanelView = "doc";
+let agentSubView: AgentPanelSubView = "chat";
+let agentChatHistory: AgentChatMessage[] = [];
+let agentLoadedProjectId = "";
+let agentFollowCanvas = true;
+let agentLockedNodeId: string | null = null;
+let agentPinnedContext: AgentContextItem[] = [];
+const agentDismissedContext = new Set<string>();
+let agentIntentOverride: AgentIntent | null = null;
+let agentFeedVersion = 0;
+let agentFeedSignature = "";
+let agentContextSignature = "";
+let agentActivitySignature = "";
+let agentUnreadActivity = 0;
+let agentPopoverMode: "slash" | "mention" | null = null;
+let agentPopoverItems: AgentPopoverItem[] = [];
+let agentPopoverIndex = 0;
+let autoFollowExternalAgent = true;
+let lastKnownMutationId: string | null = null;
+let agentLoadedBranchId = "main";
+
+// ── Pi Agent Runtime (`@mariozechner/pi-agent-core` + 5 Bi-Temporal Causal Tools) ──
+const piAgentRuntime = new KeystonePiAgentRuntime({
+  getVaultContext: () => {
+    const activeProj =
+      SNAP?.projects.find((p) => p.project_id === SNAP?.active_project_id) ?? SNAP?.projects[0];
+    const ctxItems = computeAgentContextItems();
+    const ctxNodeId = ctxItems.find((c) => c.kind === "node")?.value ?? focusedNodeId;
+    const ctxEntity = ctxItems.find((c) => c.kind === "entity")?.value ?? SNAP?.highlighted_entity ?? null;
+    const ctxSlice = ctxItems.find((c) => c.kind === "slice")?.value ?? SNAP?.scrubber_timestamp ?? null;
+    const ctxBranch = ctxItems.find((c) => c.kind === "branch")?.value ?? SNAP?.active_branch_id ?? "main";
+    const entityNames = SNAP?.entity_names ?? [];
+
+    return {
+      project_id: SNAP?.active_project_id ?? "default",
+      project_name: activeProj?.name ?? "Keystone Vault",
+      project_mode: activeProj?.mode ?? "decision_os",
+      active_file_path: SNAP?.active_file_path ?? "cases/index.md",
+      active_branch_id: ctxBranch,
+      scrubber_timestamp: ctxSlice,
+      highlighted_entity: ctxEntity,
+      focused_node_id: ctxNodeId,
+      pinned_node_ids: ctxItems.filter((c) => c.kind === "node").map((c) => c.value),
+      nodes: (SNAP?.scene.nodes ?? []).map((n) => ({
+        node_id: n.node_id,
+        branch_id: n.branch_id,
+        case_id: n.case_id,
+        layer: n.layer,
+        node_type: n.node_type,
+        status: n.status,
+        event_time: n.event_time,
+        recorded_at: n.recorded_at,
+        invalidated_at: n.invalidated_at,
+        content: n.content,
+        entities: entityNames.filter((e) => n.content.includes(e)),
+        line_number: n.line_number,
+      })),
+      edges: (SNAP?.scene.edges ?? []).map((e) => ({
+        source_id: e.source_id,
+        target_id: e.target_id,
+        branch_id: e.branch_id,
+        polarity: e.polarity,
+        relation: e.relation,
+      })),
+    };
+  },
+  executeUpsert: async (rawText: string) => {
+    setSaveStatus(t("top.syncing"));
+    const snap = await callIpc("submit_cmd_k_dump", { raw_text: rawText.trim() });
+    setSaveStatus(t("top.synced"));
+    const latestMut = snap.overview.recent_mutations[0];
+    const nodeMatch = latestMut?.summary.match(/#([a-z]+-\d+)/i);
+    const newNodeId = nodeMatch ? nodeMatch[1] : "d-new";
+    lastKnownMutationId = latestMut?.mutation_id ?? lastKnownMutationId;
+    const newNode = findSnapNode(newNodeId);
+    return {
+      node_id: newNodeId,
+      node_type: newNode?.node_type ?? "decision",
+      file_path: snap.active_file_path,
+      markdown_line: `+ ${rawText.trim()}`,
+      mutation_id: latestMut?.mutation_id,
+    };
+  },
+  executeWhatIfBranch: async (params) => {
+    const slug = params.branch_slug.startsWith("what-if/")
+      ? params.branch_slug
+      : `what-if/${params.branch_slug}`;
+    await callIpc("create_what_if_branch", {
+      branch_slug: slug,
+      pivot_node_id: params.pivot_node_id,
+      hypothesis_text: params.hypothesis,
+      decision_text: params.decision_content,
+    });
+    return {
+      branch_id: slug,
+      pivot_node_id: params.pivot_node_id,
+      title: params.title,
+      hypothesis: params.hypothesis,
+      decision_content: params.decision_content,
+    };
+  },
+  executeDistillPrinciple: async (params) => {
+    const snap = await callIpc("distill_principle", {
+      title: params.title,
+      content: params.content,
+      linked_nodes: params.derived_from,
+    });
+    const latestMut = snap.overview.recent_mutations[0];
+    const prinMatch = latestMut?.summary.match(/#(prin-\d+)/);
+    const newPrinId = prinMatch ? `#${prinMatch[1]}` : "#prin-new";
+    lastKnownMutationId = latestMut?.mutation_id ?? lastKnownMutationId;
+    return {
+      principle_id: newPrinId,
+      title: params.title,
+      content: params.content,
+      derived_from: params.derived_from,
+    };
+  },
+});
+
+function nowTimeHHMMSS(): string {
+  return new Date().toTimeString().slice(0, 8);
+}
+
+function tf(key: string, vars: Record<string, string | number>): string {
+  return t(key).replace(/\{(\w+)\}/g, (_m, k: string) => String(vars[k] ?? ""));
+}
+
+function fileBaseName(path: string): string {
+  const parts = path.split("/");
+  return parts[parts.length - 1] || path;
+}
+
+function bumpAgentFeed() {
+  agentFeedVersion++;
+}
+
+function pushAgentMessage(msg: Omit<AgentChatMessage, "id" | "timestamp"> & { id?: string }) {
+  agentChatHistory.push({
+    id: msg.id ?? `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    timestamp: nowTimeHHMMSS(),
+    ...msg,
+  } as AgentChatMessage);
+  bumpAgentFeed();
+  renderAgentChatFeed(true);
+}
+
+function findAgentMessage(id: string | undefined): AgentChatMessage | undefined {
+  if (!id) return undefined;
+  return agentChatHistory.find((m) => m.id === id);
+}
+
+function cleanNodeIdOf(id: string): string {
+  return id.replace(/^#/, "");
+}
+
+function findSnapNode(id: string): NodeSpatialLayout | undefined {
+  const clean = cleanNodeIdOf(id);
+  return SNAP?.scene.nodes.find((n) => cleanNodeIdOf(n.node_id) === clean);
+}
+
+// ── Right Container View Switching (文档 | 助理) & Focus Mode ──
+
+export function setRightPanelView(view: RightPanelView) {
+  rightPanelView = view;
+  const pane = document.getElementById("obsidian-editor-pane");
+  pane?.setAttribute("data-right-view", view);
+  document.querySelectorAll<HTMLElement>("[data-right-view-btn]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.rightViewBtn === view);
+  });
+  syncStageToggleButtons();
+  saveRightDrawerStateToStorage();
+  if (view === "agent") {
+    agentFeedSignature = "";
+    agentContextSignature = "";
+    renderAgentPanel();
+  } else {
+    requestAnimationFrame(() => editorView?.requestMeasure());
   }
 }
 
-function closeInlineCmdKModal() {
-  const modal = document.getElementById("inline-cmdk-modal");
-  if (modal) {
-    modal.classList.remove("open");
+function syncStageToggleButtons() {
+  document.getElementById("stage-toggle-canvas")?.classList.toggle("active", activeStageMode === "canvas");
+  document.getElementById("stage-toggle-preview")?.classList.toggle("active", activeStageMode === "preview");
+  document
+    .getElementById("ribbon-canvas-btn")
+    ?.classList.toggle("active", sidebarPinnedOpen && activeStageMode === "canvas");
+  document
+    .getElementById("ribbon-preview-btn")
+    ?.classList.toggle("active", sidebarPinnedOpen && activeStageMode === "preview");
+  document
+    .getElementById("drawer-full-preview-btn")
+    ?.classList.toggle("active", activeStageMode === "preview" && rightPanelView === "doc");
+  const focusBtn = document.getElementById("agent-focus-mode-btn");
+  focusBtn?.classList.toggle("active", activeStageMode === "preview" && rightPanelView === "agent");
+}
+
+function isAgentPanelVisible(): boolean {
+  return (
+    rightPanelView === "agent" &&
+    (activeStageMode === "preview" || canvasDrawerState === "expanded")
+  );
+}
+
+export function openAgentPanel(opts: { prefill?: string; subView?: AgentPanelSubView } = {}) {
+  setRightPanelView("agent");
+  if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
+    setCanvasDrawerState("expanded");
+  }
+  setAgentSubView(opts.subView ?? "chat");
+  requestAnimationFrame(() => {
+    const input = getAgentComposerInput();
+    if (input && (opts.subView ?? "chat") === "chat") {
+      if (opts.prefill !== undefined) {
+        input.value = opts.prefill;
+        onAgentComposerInput();
+      }
+      input.focus();
+      input.setSelectionRange(input.value.length, input.value.length);
+    }
+  });
+}
+
+export function toggleAgentPanel() {
+  if (isAgentPanelVisible()) {
+    if (activeStageMode === "preview") {
+      setStageMode("canvas");
+    }
+    setCanvasDrawerState("peek");
+  } else {
+    openAgentPanel();
   }
 }
 
-// ── Spatial Layout & Camera Centering Helpers ──
+export function toggleAgentFocusMode() {
+  if (activeStageMode === "preview") {
+    setStageMode("canvas");
+    if (canvasDrawerState === "closed") {
+      setCanvasDrawerState("expanded");
+    }
+  } else {
+    setRightPanelView("agent");
+    setStageMode("preview");
+  }
+  syncStageToggleButtons();
+}
+
+export function setAgentSubView(view: AgentPanelSubView) {
+  agentSubView = view;
+  const root = document.getElementById("agent-panel-view");
+  root?.setAttribute("data-agent-subview", view);
+  document.querySelectorAll<HTMLElement>("[data-agent-subview-btn]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.agentSubviewBtn === view);
+  });
+  if (view === "activity") {
+    agentUnreadActivity = 0;
+    agentActivitySignature = "";
+    renderAgentActivity();
+  }
+  syncAgentUnreadBadge();
+}
+
+function syncAgentUnreadBadge() {
+  const badge = document.getElementById("agent-activity-unread");
+  if (!badge) return;
+  badge.textContent = agentUnreadActivity > 9 ? "9+" : String(agentUnreadActivity);
+  badge.classList.toggle("visible", agentUnreadActivity > 0);
+}
+
+/** Camera-safe focus: keeps the panel open and the node visible left of the 560px container. */
+function focusNodeFromAgent(nodeId: string) {
+  const cleanId = cleanNodeIdOf(nodeId);
+  const nodeObj = findSnapNode(cleanId);
+  if (activeStageMode === "preview") {
+    setStageMode("canvas");
+    setCanvasDrawerState("expanded");
+  }
+  focusedNodeId = cleanId;
+  centerCameraOnNode(cleanId);
+  cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.85);
+  if (nodeObj) {
+    void selectNodeOnCanvas(nodeObj.case_id, nodeObj.line_number, cleanId, false);
+  }
+  renderAgentContextBar();
+}
+
+function ensureCanvasStageForAgentAction() {
+  if (activeStageMode === "preview") {
+    setStageMode("canvas");
+    setCanvasDrawerState("expanded");
+  }
+}
+
+// ── Project Scope & Context Chips ──
+
+function syncAgentProjectScope() {
+  if (!SNAP) return;
+  const activeBranch = SNAP.active_branch_id || "main";
+  if (agentLoadedProjectId !== SNAP.active_project_id) {
+    agentLoadedProjectId = SNAP.active_project_id;
+    agentLoadedBranchId = activeBranch;
+    agentChatHistory = [];
+    agentPinnedContext = [];
+    agentDismissedContext.clear();
+    agentLockedNodeId = null;
+    piAgentRuntime.syncSessionBranch(SNAP.active_project_id, activeBranch);
+    bumpAgentFeed();
+  } else if (agentLoadedBranchId !== activeBranch) {
+    agentLoadedBranchId = activeBranch;
+    piAgentRuntime.syncSessionBranch(SNAP.active_project_id, activeBranch);
+  }
+}
+
+function computeAgentContextItems(): AgentContextItem[] {
+  if (!SNAP) return [];
+  const items: AgentContextItem[] = [];
+  const nodeId = agentFollowCanvas ? focusedNodeId : agentLockedNodeId;
+  if (nodeId) {
+    items.push({
+      key: `node:${nodeId}`,
+      kind: "node",
+      value: cleanNodeIdOf(nodeId),
+      label: `#${cleanNodeIdOf(nodeId)}`,
+      removable: true,
+    });
+  }
+  if (SNAP.highlighted_entity) {
+    items.push({
+      key: `entity:${SNAP.highlighted_entity}`,
+      kind: "entity",
+      value: SNAP.highlighted_entity,
+      label: `@${SNAP.highlighted_entity}`,
+      removable: true,
+    });
+  }
+  if (SNAP.scrubber_timestamp) {
+    items.push({
+      key: `slice:${SNAP.scrubber_timestamp}`,
+      kind: "slice",
+      value: SNAP.scrubber_timestamp,
+      label: `${t("agent.ctxSlice")} ${SNAP.scrubber_timestamp}`,
+      removable: true,
+    });
+  }
+  if (SNAP.active_branch_id && SNAP.active_branch_id !== "main") {
+    items.push({
+      key: `branch:${SNAP.active_branch_id}`,
+      kind: "branch",
+      value: SNAP.active_branch_id,
+      label: SNAP.active_branch_id,
+      removable: true,
+    });
+  }
+  for (const p of agentPinnedContext) {
+    if (!items.some((it) => it.key === p.key)) {
+      items.push(p);
+    }
+  }
+  return items.filter((it) => !agentDismissedContext.has(it.key));
+}
+
+function getAgentContextNodeIds(): string[] {
+  return computeAgentContextItems()
+    .filter((c) => c.kind === "node")
+    .map((c) => c.value);
+}
+
+function contextChipIcon(kind: AgentContextItem["kind"]): string {
+  switch (kind) {
+    case "project":
+      return Icons.layers;
+    case "doc":
+      return Icons.fileText;
+    case "slice":
+      return Icons.clock;
+    case "branch":
+      return Icons.gitBranch;
+    case "node":
+      return Icons.hash;
+    case "entity":
+      return Icons.user;
+    default:
+      return Icons.tag;
+  }
+}
+
+function renderAgentContextBar(force = false) {
+  const bar = document.getElementById("agent-context-bar");
+  if (!bar || !SNAP) return;
+  const items = computeAgentContextItems();
+  const sig = `${currentLang}|${agentFollowCanvas}|${items.map((i) => i.key).join(",")}`;
+  if (!force && sig === agentContextSignature) return;
+  agentContextSignature = sig;
+
+  bar.classList.toggle("empty", items.length === 0);
+  if (items.length === 0) {
+    bar.innerHTML = "";
+    return;
+  }
+
+  const chips = items
+    .map((it) => {
+      const node = it.kind === "node" ? findSnapNode(it.value) : undefined;
+      const statusCls = node ? ` st-${node.status}` : "";
+      return `<span class="ap-ctx-chip kind-${it.kind}${statusCls}${it.pinned ? " pinned" : ""}" data-ctx-key="${escapeHtml(it.key)}" title="${escapeHtml(it.kind === "node" && node ? node.content : it.value)}">
+        ${contextChipIcon(it.kind)}
+        <span class="ap-ctx-chip-text">${escapeHtml(it.label)}</span>
+        ${it.removable ? `<button type="button" class="ap-ctx-remove" data-ctx-remove="${escapeHtml(it.key)}" aria-label="remove">${Icons.close}</button>` : ""}
+      </span>`;
+    })
+    .join("");
+
+  bar.innerHTML = `<div class="ap-ctx-chips">${chips}</div>
+    <button type="button" class="ap-follow-toggle ${agentFollowCanvas ? "active" : ""}" id="agent-follow-canvas-btn" title="${escapeHtml(t("agent.followCanvasTip"))}">
+      ${Icons.target}<span>${escapeHtml(t("agent.followCanvas"))}</span>
+    </button>`;
+}
+
+function onAgentContextBarClick(ev: MouseEvent) {
+  const target = ev.target as HTMLElement;
+  const removeBtn = target.closest<HTMLElement>("[data-ctx-remove]");
+  if (removeBtn) {
+    ev.stopPropagation();
+    const key = removeBtn.dataset.ctxRemove ?? "";
+    const pinnedIdx = agentPinnedContext.findIndex((p) => p.key === key);
+    if (pinnedIdx >= 0) {
+      agentPinnedContext.splice(pinnedIdx, 1);
+    } else {
+      agentDismissedContext.add(key);
+    }
+    renderAgentContextBar(true);
+    return;
+  }
+  if (target.closest("#agent-ctx-add-btn")) {
+    const input = getAgentComposerInput();
+    if (input) {
+      const needsSpace = input.value.length > 0 && !/\s$/.test(input.value);
+      input.value = `${input.value}${needsSpace ? " " : ""}@`;
+      input.focus();
+      onAgentComposerInput();
+    }
+    return;
+  }
+  if (target.closest("#agent-follow-canvas-btn")) {
+    agentFollowCanvas = !agentFollowCanvas;
+    agentLockedNodeId = agentFollowCanvas ? null : focusedNodeId;
+    renderAgentContextBar(true);
+    return;
+  }
+  const chip = target.closest<HTMLElement>("[data-ctx-key]");
+  if (chip) {
+    const item = computeAgentContextItems().find((c) => c.key === chip.dataset.ctxKey);
+    if (!item) return;
+    if (item.kind === "node") focusNodeFromAgent(item.value);
+    else if (item.kind === "doc") {
+      void callIpc("open_markdown_file", { rel_path: item.value });
+      setRightPanelView("doc");
+    } else if (item.kind === "entity") {
+      void executeAgentActionChip("highlight_entity", item.value, "");
+    }
+  }
+}
+
+// ── Composer: Intent Detection, Slash Commands & @ Mentions ──
+
+function getAgentComposerInput(): HTMLTextAreaElement | null {
+  return document.getElementById("agent-composer-input") as HTMLTextAreaElement | null;
+}
+
+function detectAgentIntent(text: string): AgentIntent | "slash" {
+  const s = text.trim();
+  if (!s) return "ask";
+  if (s.startsWith("/")) return "slash";
+  if (s.startsWith("- [")) return "weave";
+  const question =
+    /[?？]|为什么|如何|怎么|总结|分析|有哪些|什么|帮我|查看|巡检|诊断|解释|是否|能否|哪些|why|how|what|which|summar|audit|explain|should|could/i.test(
+      s,
+    );
+  const event =
+    /\b20\d{2}-\d{2}-\d{2}\b/.test(s) ||
+    ((s.includes("@") || s.includes("#")) &&
+      /决定|签署|发现|启动|确认|推翻|证伪|完成|切换|上线|撤回|暂停|decided|launched|signed|found|shipped|paused/i.test(
+        s,
+      ));
+  return event && !question ? "weave" : "ask";
+}
+
+function findSlashCommand(token: string): AgentSlashCommand | undefined {
+  const lower = token.toLowerCase();
+  return AGENT_SLASH_COMMANDS.find((c) => c.aliases.some((a) => a.toLowerCase() === lower));
+}
+
+function slashToken(cmd: AgentSlashCommand): string {
+  return currentLang === "zh" ? cmd.aliases[0] : cmd.aliases[1];
+}
+
+function renderAgentIntentHint() {
+  const hint = document.getElementById("agent-intent-hint");
+  const input = getAgentComposerInput();
+  if (!hint || !input || !SNAP) return;
+  const raw = input.value;
+  const detected = detectAgentIntent(raw);
+  if (detected === "slash") {
+    const token = raw.trim().slice(1).split(/\s+/)[0] ?? "";
+    const cmd = findSlashCommand(token);
+    hint.className = "ap-intent-hint intent-slash";
+    hint.innerHTML = `${Icons.slash}<span>${escapeHtml(cmd ? t(`agent.cmd.${cmd.id}.desc`) : t("agent.hintSlash"))}</span>`;
+    hint.removeAttribute("data-toggleable");
+    return;
+  }
+  const effective = agentIntentOverride ?? detected;
+  hint.setAttribute("data-toggleable", raw.trim() ? "true" : "false");
+  hint.title = raw.trim() ? t("agent.hintToggle") : "";
+  if (effective === "weave") {
+    hint.className = "ap-intent-hint intent-weave";
+    hint.innerHTML = `${Icons.edit}<span>${escapeHtml(t("agent.hintWeave"))} ${escapeHtml(fileBaseName(SNAP.active_file_path))}</span>`;
+  } else {
+    hint.className = "ap-intent-hint intent-ask";
+    hint.innerHTML = `${Icons.chat}<span>${escapeHtml(t("agent.hintAsk"))}</span>`;
+  }
+}
+
+function autosizeAgentComposer(input: HTMLTextAreaElement) {
+  input.style.height = "auto";
+  input.style.height = `${Math.min(168, Math.max(22, input.scrollHeight))}px`;
+}
+
+function onAgentComposerInput() {
+  const input = getAgentComposerInput();
+  if (!input) return;
+  autosizeAgentComposer(input);
+  if (!input.value.trim()) {
+    agentIntentOverride = null;
+  }
+  renderAgentIntentHint();
+
+  const value = input.value;
+  const caret = input.selectionStart ?? value.length;
+  const beforeCaret = value.slice(0, caret);
+
+  if (/^\/[^\s]*$/.test(beforeCaret)) {
+    openAgentPopover("slash", beforeCaret.slice(1));
+    return;
+  }
+  const mention = beforeCaret.match(/(^|\s)@([^\s@]*)$/);
+  if (mention) {
+    openAgentPopover("mention", mention[2]);
+    return;
+  }
+  closeAgentPopover();
+}
+
+function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
+  const q = query.toLowerCase();
+  return AGENT_SLASH_COMMANDS.filter(
+    (c) => !q || c.aliases.some((a) => a.toLowerCase().startsWith(q)),
+  ).map((c) => ({
+    key: `slash:${c.id}`,
+    icon: c.icon,
+    label: `/${slashToken(c)}`,
+    desc: t(`agent.cmd.${c.id}.desc`),
+    apply: () => {
+      const input = getAgentComposerInput();
+      if (!input) return;
+      if (c.id === "weave") {
+        input.value = `/${slashToken(c)} `;
+        input.focus();
+        onAgentComposerInput();
+        closeAgentPopover();
+        return;
+      }
+      input.value = "";
+      closeAgentPopover();
+      onAgentComposerInput();
+      void submitAgentPrompt(`/${slashToken(c)}`);
+    },
+  }));
+}
+
+function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
+  if (!SNAP) return [];
+  const q = query.toLowerCase();
+  const out: AgentPopoverItem[] = [];
+  const pin = (item: AgentContextItem) => {
+    agentDismissedContext.delete(item.key);
+    if (!agentPinnedContext.some((p) => p.key === item.key)) {
+      agentPinnedContext.push(item);
+    }
+    const input = getAgentComposerInput();
+    if (input) {
+      const caret = input.selectionStart ?? input.value.length;
+      const before = input.value.slice(0, caret).replace(/(^|\s)@[^\s@]*$/, "$1");
+      input.value = before + input.value.slice(caret);
+      input.focus();
+      input.setSelectionRange(before.length, before.length);
+    }
+    closeAgentPopover();
+    renderAgentContextBar(true);
+    renderAgentIntentHint();
+  };
+
+  for (const ent of SNAP.entity_names) {
+    if (!q || ent.toLowerCase().includes(q)) {
+      out.push({
+        key: `m-ent:${ent}`,
+        icon: Icons.user,
+        label: `@${ent}`,
+        desc: t("agent.mentionEntity"),
+        apply: () =>
+          pin({ key: `entity:${ent}`, kind: "entity", value: ent, label: `@${ent}`, removable: true, pinned: true }),
+      });
+    }
+  }
+  const seen = new Set<string>();
+  for (const n of SNAP.scene.nodes) {
+    const id = cleanNodeIdOf(n.node_id);
+    if (seen.has(id) || n.branch_id !== "main") continue;
+    seen.add(id);
+    if (!q || id.toLowerCase().includes(q) || n.content.toLowerCase().includes(q)) {
+      out.push({
+        key: `m-node:${id}`,
+        icon: Icons.hash,
+        label: `#${id}`,
+        desc: n.content,
+        apply: () =>
+          pin({ key: `node:${id}`, kind: "node", value: id, label: `#${id}`, removable: true, pinned: true }),
+      });
+    }
+  }
+  for (const vf of SNAP.vault_files) {
+    if (!q || vf.rel_path.toLowerCase().includes(q) || vf.title.toLowerCase().includes(q)) {
+      out.push({
+        key: `m-doc:${vf.rel_path}`,
+        icon: vf.kind === "principle" ? Icons.scale : Icons.fileText,
+        label: fileBaseName(vf.rel_path),
+        desc: vf.title,
+        apply: () =>
+          pin({
+            key: `doc:${vf.rel_path}`,
+            kind: "doc",
+            value: vf.rel_path,
+            label: fileBaseName(vf.rel_path),
+            removable: true,
+            pinned: true,
+          }),
+      });
+    }
+  }
+  return out.slice(0, 8);
+}
+
+function openAgentPopover(mode: "slash" | "mention", query: string) {
+  agentPopoverMode = mode;
+  agentPopoverItems = mode === "slash" ? buildSlashPopoverItems(query) : buildMentionPopoverItems(query);
+  agentPopoverIndex = 0;
+  renderAgentPopover();
+}
+
+function closeAgentPopover() {
+  agentPopoverMode = null;
+  agentPopoverItems = [];
+  renderAgentPopover();
+}
+
+function renderAgentPopover() {
+  const pop = document.getElementById("agent-composer-popover");
+  if (!pop) return;
+  if (!agentPopoverMode) {
+    pop.classList.remove("open");
+    pop.innerHTML = "";
+    return;
+  }
+  const header = agentPopoverMode === "slash" ? t("agent.popSlash") : t("agent.popMention");
+  const rows = agentPopoverItems.length
+    ? agentPopoverItems
+        .map(
+          (it, idx) => `<button type="button" class="ap-pop-item ${idx === agentPopoverIndex ? "active" : ""}" data-pop-idx="${idx}">
+            <span class="ap-pop-icon">${it.icon}</span>
+            <span class="ap-pop-label">${escapeHtml(it.label)}</span>
+            <span class="ap-pop-desc">${escapeHtml(it.desc)}</span>
+          </button>`,
+        )
+        .join("")
+    : `<div class="ap-pop-empty">${escapeHtml(t("agent.mentionEmpty"))}</div>`;
+  pop.innerHTML = `<div class="ap-pop-header">${escapeHtml(header)}</div>${rows}`;
+  pop.classList.add("open");
+}
+
+function onAgentComposerKeydown(ev: KeyboardEvent) {
+  if (agentPopoverMode) {
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault();
+      const n = agentPopoverItems.length;
+      if (n > 0) {
+        agentPopoverIndex = (agentPopoverIndex + (ev.key === "ArrowDown" ? 1 : n - 1)) % n;
+        renderAgentPopover();
+      }
+      return;
+    }
+    if ((ev.key === "Enter" || ev.key === "Tab") && agentPopoverItems.length > 0) {
+      ev.preventDefault();
+      agentPopoverItems[agentPopoverIndex]?.apply();
+      return;
+    }
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeAgentPopover();
+      return;
+    }
+  }
+  if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+    ev.preventDefault();
+    const input = getAgentComposerInput();
+    if (!input) return;
+    const text = input.value;
+    if (!text.trim()) return;
+    input.value = "";
+    autosizeAgentComposer(input);
+    const override = agentIntentOverride;
+    agentIntentOverride = null;
+    renderAgentIntentHint();
+    void submitAgentPrompt(text, override);
+  }
+}
+
+async function submitAgentPrompt(rawText: string, override: AgentIntent | null = null) {
+  const trimmed = rawText.trim();
+  if (!trimmed || !SNAP) return;
+  if (agentSubView !== "chat") setAgentSubView("chat");
+
+  pushAgentMessage({ role: "user", htmlBody: `<p>${escapeHtml(trimmed)}</p>` });
+
+  if (trimmed.startsWith("/")) {
+    const [tokenWithSlash, ...rest] = trimmed.split(/\s+/);
+    const cmd = findSlashCommand(tokenWithSlash.slice(1));
+    const remainder = rest.join(" ").trim();
+    if (!cmd) {
+      pushAgentMessage({
+        role: "agent",
+        htmlBody: `<p>${escapeHtml(t("agent.unknownCommand"))}</p>`,
+        followUps: AGENT_SLASH_COMMANDS.slice(0, 3).map((c) => ({
+          kind: "run_skill",
+          label: `/${slashToken(c)}`,
+          value: c.skill,
+        })),
+      });
+      return;
+    }
+    if (cmd.skill === "weave") {
+      if (!remainder) {
+        pushAgentMessage({ role: "agent", htmlBody: `<p>${escapeHtml(t("agent.weaveNeedsText"))}</p>` });
+        return;
+      }
+      await executeSemanticWeaveToMarkdown(remainder);
+      return;
+    }
+    await runAgentQuickSkill(cmd.skill);
+    return;
+  }
+
+  const intent = override ?? (detectAgentIntent(trimmed) as AgentIntent);
+  if (intent === "weave") {
+    await executeSemanticWeaveToMarkdown(trimmed);
+    return;
+  }
+  await answerAgentQuestion(trimmed);
+}
+
+// ── Message Rendering (Trace · Linked Body · Result Card · Follow-Ups) ──
+
+function linkifyAgentRefs(html: string): string {
+  return html
+    .replace(/<code>#([a-zA-Z0-9_-]+)<\/code>/g, (_m, id: string) => {
+      const node = findSnapNode(id);
+      const st = node ? ` st-${node.status}` : "";
+      return `<button type="button" class="ap-ref ref-node${st}" data-ref-node="${escapeHtml(id)}">#${escapeHtml(id)}</button>`;
+    })
+    .replace(
+      /<code>@(\d{4}-\d{2}-\d{2})<\/code>/g,
+      (_m, d: string) =>
+        `<button type="button" class="ap-ref ref-date" data-ref-date="${d}">${Icons.clock}${d}</button>`,
+    )
+    .replace(
+      /<code>(what-if\/[a-zA-Z0-9_-]+)<\/code>/g,
+      (_m, b: string) =>
+        `<button type="button" class="ap-ref ref-branch" data-ref-branch="${escapeHtml(b)}">${Icons.gitBranch}${escapeHtml(b)}</button>`,
+    )
+    .replace(
+      /<code>((?:cases|principles)\/[^<]+?\.md)<\/code>/g,
+      (_m, p: string) =>
+        `<button type="button" class="ap-ref ref-doc" data-ref-doc="${escapeHtml(p)}">${Icons.fileText}${escapeHtml(fileBaseName(p))}</button>`,
+    )
+    .replace(
+      /<strong>@([^<]+)<\/strong>/g,
+      (_m, e: string) =>
+        `<button type="button" class="ap-ref ref-entity" data-ref-entity="${escapeHtml(e)}">@${escapeHtml(e)}</button>`,
+    );
+}
+
+function chipIcon(c: AgentActionChip): string {
+  switch (c.kind) {
+    case "focus_node":
+      return c.accent === "rose" ? Icons.search : Icons.target;
+    case "scrub_time":
+      return Icons.rewind;
+    case "switch_branch":
+      return c.value === "main" ? Icons.undo : Icons.gitBranch;
+    case "highlight_entity":
+      return Icons.user;
+    case "open_doc":
+      return Icons.fileText;
+    case "exec_weave":
+      return Icons.edit;
+    case "run_skill": {
+      const cmd = AGENT_SLASH_COMMANDS.find((s) => s.skill === c.value);
+      return cmd?.icon ?? Icons.sparkles;
+    }
+    case "open_activity":
+      return Icons.plug;
+    default:
+      return Icons.sparkles;
+  }
+}
+
+function renderChipButtons(chips: AgentActionChip[] | undefined, cls = "ap-followup"): string {
+  if (!chips || chips.length === 0) return "";
+  return chips
+    .slice(0, 3)
+    .map(
+      (c) =>
+        `<button type="button" class="${cls}${c.accent ? ` accent-${c.accent}` : ""}" data-chip-kind="${escapeHtml(c.kind)}" data-chip-val="${escapeHtml(c.value)}" data-chip-extra="${escapeHtml(c.extra ?? "")}">${chipIcon(c)}<span>${escapeHtml(c.label)}</span></button>`,
+    )
+    .join("");
+}
+
+function renderAgentResultCard(msg: AgentChatMessage): string {
+  const card = msg.card;
+  if (!card) return "";
+  const mid = escapeHtml(msg.id);
+  const head = (icon: string, right = "") => `<div class="ap-card-head">
+      <span class="ap-card-title">${icon}<span>${escapeHtml(card.title)}</span></span>
+      ${card.meta ? `<span class="ap-card-meta">${escapeHtml(card.meta)}</span>` : ""}
+      ${right}
+    </div>`;
+
+  if (card.kind === "write" || card.kind === "principle_written") {
+    const undoBtn = card.undone
+      ? `<span class="ap-card-status">${Icons.check}<span>${escapeHtml(t("agent.undone"))}</span></span>`
+      : card.mutationId
+        ? `<button type="button" class="ap-card-btn ghost" data-card-action="undo" data-msg-id="${mid}">${Icons.undo}<span>${escapeHtml(t("agent.undo"))}</span></button>`
+        : "";
+    return `<div class="ap-card tone-${card.tone}${card.undone ? " is-undone" : ""}">
+      ${head(card.kind === "write" ? Icons.edit : Icons.scale, undoBtn)}
+      ${card.body ? `<div class="ap-card-body">${escapeHtml(card.body)}</div>` : ""}
+      ${card.code ? `<pre class="ap-diff">${escapeHtml(card.code)}</pre>` : ""}
+    </div>`;
+  }
+
+  if (card.kind === "branch" && card.branch) {
+    const b = card.branch;
+    const actions = card.done
+      ? `<button type="button" class="ap-card-btn" data-chip-kind="switch_branch" data-chip-val="${escapeHtml(b.slug)}" data-chip-extra="">${Icons.gitBranch}<span>${escapeHtml(t("agent.viewOnCanvas"))}</span></button>
+         <button type="button" class="ap-card-btn ghost" data-chip-kind="switch_branch" data-chip-val="main" data-chip-extra="">${Icons.undo}<span>${escapeHtml(t("agent.backToMain"))}</span></button>`
+      : `<button type="button" class="ap-card-btn primary" data-card-action="create-branch" data-msg-id="${mid}">${Icons.gitBranch}<span>${escapeHtml(t("agent.createBranch"))}</span></button>`;
+    return `<div class="ap-card tone-${card.tone}">
+      ${head(Icons.gitBranch)}
+      <div class="ap-card-body">${escapeHtml(b.hypothesis)}</div>
+      ${card.code ? `<pre class="ap-diff">${escapeHtml(card.code)}</pre>` : ""}
+      <div class="ap-card-foot">
+        <span class="ap-card-note">${escapeHtml(t("agent.mainUntouched"))}</span>
+        <span class="ap-card-actions">${actions}</span>
+      </div>
+    </div>`;
+  }
+
+  if (card.kind === "principle_draft" && card.draft) {
+    const d = card.draft;
+    const sources = d.candidates
+      .map((c) => {
+        const on = d.sources.includes(c.id);
+        return `<button type="button" class="ap-source-chip st-${escapeHtml(c.status)} ${on ? "on" : ""}" data-card-action="toggle-source" data-msg-id="${mid}" data-source-id="${escapeHtml(c.id)}" title="${escapeHtml(c.label)}">${on ? Icons.check : Icons.hash}<span>${escapeHtml(c.id)}</span></button>`;
+      })
+      .join("");
+    return `<div class="ap-card tone-${card.tone}">
+      ${head(Icons.scale)}
+      <label class="ap-field">
+        <span>${escapeHtml(t("agent.draftTitle"))}</span>
+        <input type="text" data-draft-field="title" data-msg-id="${mid}" value="${escapeHtml(d.title)}" />
+      </label>
+      <label class="ap-field">
+        <span>${escapeHtml(t("agent.draftContent"))}</span>
+        <textarea data-draft-field="content" data-msg-id="${mid}" rows="4">${escapeHtml(d.content)}</textarea>
+      </label>
+      <div class="ap-field">
+        <span>${escapeHtml(t("agent.draftSources"))}</span>
+        <div class="ap-source-list">${sources}</div>
+      </div>
+      <div class="ap-card-foot">
+        <span class="ap-card-note">principles/core-principles.md</span>
+        <span class="ap-card-actions"><button type="button" class="ap-card-btn primary" data-card-action="write-principle" data-msg-id="${mid}">${Icons.scale}<span>${escapeHtml(t("agent.draftWrite"))}</span></button></span>
+      </div>
+    </div>`;
+  }
+  return "";
+}
+
+function renderAgentEmptyState(): string {
+  if (!SNAP) return "";
+  const ov = SNAP.overview;
+  const mainNodes = SNAP.scene.nodes.filter((n) => n.branch_id === "main");
+  const stale = mainNodes.filter((n) => n.status === "stale");
+  const pivot = stale[0] ?? mainNodes.find((n) => n.node_type === "decision");
+  const proj = SNAP.projects.find((p) => p.project_id === SNAP?.active_project_id) ?? SNAP.projects[0];
+
+  const suggestions: Array<{ icon: string; label: string; run: string }> = [];
+  if (stale.length > 0) {
+    suggestions.push({ icon: Icons.search, label: tf("agent.suggestStale", { n: stale.length }), run: "skill:inspect_stale" });
+  }
+  suggestions.push({ icon: Icons.activity, label: t("agent.suggestSummary"), run: "skill:audit_project" });
+  if (pivot) {
+    suggestions.push({
+      icon: Icons.gitBranch,
+      label: tf("agent.suggestWhatIf", { id: `#${cleanNodeIdOf(pivot.node_id)}` }),
+      run: "skill:propose_what_if",
+    });
+  }
+  if (ov.falsified_nodes > 0) {
+    suggestions.push({ icon: Icons.scale, label: t("agent.suggestDistill"), run: "skill:distill_principle" });
+  } else if (SNAP.entity_names[0]) {
+    suggestions.push({
+      icon: Icons.users,
+      label: tf("agent.suggestEntity", { e: SNAP.entity_names[0] }),
+      run: "skill:trace_entities",
+    });
+  }
+
+  return `<div class="ap-empty">
+    <div class="ap-empty-title">${escapeHtml(t("agent.emptyTitle"))}</div>
+    <div class="ap-empty-sub">${escapeHtml(proj?.name ?? "")}</div>
+    <div class="ap-empty-stats">
+      <span><b>${SNAP.vault_files.length}</b>${escapeHtml(t("ov.docs"))}</span>
+      <span class="st-active"><b>${ov.active_nodes}</b>${escapeHtml(t("ov.active"))}</span>
+      <span class="st-stale"><b>${ov.stale_nodes}</b>${escapeHtml(t("ov.stale"))}</span>
+      <span class="st-falsified"><b>${ov.falsified_nodes}</b>${escapeHtml(t("ov.falsified"))}</span>
+    </div>
+    <div class="ap-suggest-list">
+      ${suggestions
+        .slice(0, 4)
+        .map(
+          (s) =>
+            `<button type="button" class="ap-suggest" data-suggest="${escapeHtml(s.run)}">${s.icon}<span>${escapeHtml(s.label)}</span></button>`,
+        )
+        .join("")}
+    </div>
+    <div class="ap-empty-tip">${escapeHtml(t("agent.emptyTip"))}</div>
+  </div>`;
+}
+
+function renderAgentChatFeed(force = false) {
+  const feedEl = document.getElementById("agent-chat-feed");
+  if (!feedEl || !SNAP) return;
+  syncAgentProjectScope();
+  const emptySig =
+    agentChatHistory.length === 0
+      ? `${SNAP.active_project_id}:${SNAP.overview.stale_nodes}:${SNAP.overview.falsified_nodes}:${SNAP.overview.active_nodes}`
+      : "";
+  const sig = `${currentLang}|${agentFeedVersion}|${agentChatHistory.length}|${emptySig}`;
+  if (!force && sig === agentFeedSignature) return;
+  agentFeedSignature = sig;
+
+  if (agentChatHistory.length === 0) {
+    feedEl.innerHTML = renderAgentEmptyState();
+    return;
+  }
+
+  feedEl.innerHTML = agentChatHistory
+    .map((msg) => {
+      if (msg.role === "user") {
+        return `<div class="ap-msg ap-user"><div class="ap-bubble">${msg.htmlBody}</div></div>`;
+      }
+      const traceHtml =
+        msg.trace && msg.trace.length > 0
+          ? `<details class="ap-trace">
+              <summary>${Icons.activity}<span>${escapeHtml(msg.traceSummary ?? "")}</span><span class="ap-trace-ms">${msg.traceMs ?? 1}ms</span></summary>
+              <ul>${msg.trace
+                .map(
+                  (tr) =>
+                    `<li><code>${escapeHtml(tr.tool)}</code><span class="ap-trace-detail">${escapeHtml(tr.detail)}</span><span class="ap-trace-result">${escapeHtml(tr.result)}</span></li>`,
+                )
+                .join("")}</ul>
+            </details>`
+          : "";
+      const followHtml = renderChipButtons(msg.followUps);
+      return `<div class="ap-msg ap-agent" data-msg-id="${escapeHtml(msg.id)}">
+        ${traceHtml}
+        <div class="ap-body">${linkifyAgentRefs(msg.htmlBody)}</div>
+        ${renderAgentResultCard(msg)}
+        ${followHtml ? `<div class="ap-followups">${followHtml}</div>` : ""}
+      </div>`;
+    })
+    .join("");
+
+  feedEl.scrollTop = feedEl.scrollHeight;
+}
+
+async function onAgentFeedClick(ev: MouseEvent) {
+  const target = ev.target as HTMLElement;
+
+  const suggest = target.closest<HTMLElement>("[data-suggest]");
+  if (suggest) {
+    const run = suggest.dataset.suggest ?? "";
+    if (run.startsWith("skill:")) {
+      const skill = run.slice(6);
+      const cmd = AGENT_SLASH_COMMANDS.find((c) => c.skill === skill);
+      pushAgentMessage({ role: "user", htmlBody: `<p>${escapeHtml(suggest.textContent?.trim() ?? (cmd ? `/${slashToken(cmd)}` : skill))}</p>` });
+      await runAgentQuickSkill(skill);
+    }
+    return;
+  }
+
+  const ref = target.closest<HTMLElement>(".ap-ref");
+  if (ref) {
+    if (ref.dataset.refNode) focusNodeFromAgent(ref.dataset.refNode);
+    else if (ref.dataset.refDate) await executeAgentActionChip("scrub_time", ref.dataset.refDate, "");
+    else if (ref.dataset.refBranch) await executeAgentActionChip("switch_branch", ref.dataset.refBranch, "");
+    else if (ref.dataset.refDoc) await executeAgentActionChip("open_doc", ref.dataset.refDoc, "");
+    else if (ref.dataset.refEntity) await executeAgentActionChip("highlight_entity", ref.dataset.refEntity, "");
+    return;
+  }
+
+  const chip = target.closest<HTMLElement>("[data-chip-kind]");
+  if (chip) {
+    await executeAgentActionChip(
+      chip.dataset.chipKind as AgentActionChip["kind"],
+      chip.dataset.chipVal ?? "",
+      chip.dataset.chipExtra ?? "",
+    );
+    return;
+  }
+
+  const action = target.closest<HTMLElement>("[data-card-action]");
+  if (!action) return;
+  const msg = findAgentMessage(action.dataset.msgId);
+  if (!msg || !msg.card) return;
+  const card = msg.card;
+
+  if (action.dataset.cardAction === "undo" && card.mutationId && !card.undone) {
+    await callIpc("undo_last_mutation", { mutation_id: card.mutationId });
+    card.undone = true;
+    bumpAgentFeed();
+    renderAgentChatFeed(true);
+    showToast(t("agent.undone"), "UNDO");
+    return;
+  }
+  if (action.dataset.cardAction === "toggle-source" && card.draft) {
+    const sid = action.dataset.sourceId ?? "";
+    const idx = card.draft.sources.indexOf(sid);
+    if (idx >= 0) card.draft.sources.splice(idx, 1);
+    else card.draft.sources.push(sid);
+    bumpAgentFeed();
+    renderAgentChatFeed(true);
+    return;
+  }
+  if (action.dataset.cardAction === "write-principle" && card.draft) {
+    const d = card.draft;
+    if (!d.content.trim()) {
+      showToast(t("agent.draftEmpty"), "PRINCIPLE");
+      return;
+    }
+    card.done = true;
+    await executeDistillPrincipleWrite(d.title, d.content, d.sources);
+    return;
+  }
+  if (action.dataset.cardAction === "create-branch" && card.branch && !card.done) {
+    await executeWhatIfBranch(msg);
+  }
+}
+
+function onAgentFeedInput(ev: Event) {
+  const el = ev.target as HTMLInputElement | HTMLTextAreaElement;
+  const field = el.dataset?.draftField;
+  if (!field) return;
+  const msg = findAgentMessage(el.dataset.msgId);
+  if (!msg?.card?.draft) return;
+  if (field === "title") msg.card.draft.title = el.value;
+  if (field === "content") msg.card.draft.content = el.value;
+}
+
+function onAgentFeedHover(ev: MouseEvent, entering: boolean) {
+  const ref = (ev.target as HTMLElement).closest<HTMLElement>(".ap-ref.ref-node");
+  if (!ref) return;
+  hoveredNodeId = entering ? cleanNodeIdOf(ref.dataset.refNode ?? "") : null;
+}
+
+// ── Actions ──
+
+async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string, _extra: string) {
+  if (kind === "focus_node") {
+    focusNodeFromAgent(val);
+    return;
+  }
+  if (kind === "scrub_time") {
+    ensureCanvasStageForAgentAction();
+    const targetDate = val === "LIVE" ? null : val;
+    const idx = timelinePoints.findIndex((p) => p.date === targetDate);
+    if (idx >= 0) {
+      applyScrubberIndex(idx, true);
+    } else {
+      await callIpc("set_scrubber_timestamp", { timestamp: targetDate });
+      triggerTemporalWave();
+      showToast(targetDate ? `${t("timeline.slicePrefix")}${targetDate}` : t("timeline.liveHead"), "TIMELINE");
+    }
+    renderAgentContextBar();
+    return;
+  }
+  if (kind === "switch_branch") {
+    ensureCanvasStageForAgentAction();
+    await callIpc("set_active_branch", { branch_id: val, compare_with_main: true });
+    const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
+    if (branchSelect) branchSelect.value = val;
+    showToast(val, "BRANCH");
+    return;
+  }
+  if (kind === "highlight_entity") {
+    ensureCanvasStageForAgentAction();
+    const cleanEntity = val.replace(/^@/, "");
+    await callIpc("highlight_entity_thread", { entity_name: cleanEntity });
+    showToast(`@${cleanEntity}`, "ENTITY");
+    return;
+  }
+  if (kind === "open_doc") {
+    await callIpc("open_markdown_file", { rel_path: val });
+    const vf = SNAP?.vault_files.find((f) => f.rel_path === val);
+    if (vf) centerCameraOnTerritory(vf.id);
+    setRightPanelView("doc");
+    if (activeStageMode === "canvas") setCanvasDrawerState("expanded");
+    return;
+  }
+  if (kind === "exec_weave") {
+    await executeSemanticWeaveToMarkdown(val);
+    return;
+  }
+  if (kind === "run_skill") {
+    await runAgentQuickSkill(val);
+    return;
+  }
+  if (kind === "open_activity") {
+    setAgentSubView("activity");
+  }
+}
+
+function getPrincipleCandidates(): AgentPrincipleDraft["candidates"] {
+  if (!SNAP) return [];
+  return SNAP.scene.nodes
+    .filter(
+      (n) =>
+        n.branch_id === "main" &&
+        (n.status === "falsified" || n.status === "stale" || n.node_type === "decision"),
+    )
+    .slice(0, 8)
+    .map((n) => ({ id: `#${cleanNodeIdOf(n.node_id)}`, label: n.content, status: n.status }));
+}
+
+function buildAgentMessageFromPiResult(
+  piResult: Awaited<ReturnType<typeof piAgentRuntime.runPrompt>>,
+  followUps: AgentActionChip[] = [],
+): Omit<AgentChatMessage, "id" | "timestamp"> {
+  const traces: AgentToolTrace[] = piResult.traces.map((tr) => ({
+    tool: tr.tool,
+    detail: tr.detail,
+    result: tr.result,
+  }));
+  const recallDet = piResult.toolDetails.find((d) => d.details?.kind === "recall")?.details;
+  const writeDet = piResult.toolDetails.find((d) => d.details?.kind === "write_diff")?.details;
+  const whatIfDet = piResult.toolDetails.find((d) => d.details?.kind === "what_if_proposal")?.details;
+  const distillDet = piResult.toolDetails.find((d) => d.details?.kind === "principle_draft")?.details;
+
+  const traceSummary = writeDet
+    ? tf("agent.traceWrite", { id: `#${writeDet.nodeId}` })
+    : tf("agent.traceSummary", {
+        n: recallDet?.recalledCount ?? SNAP?.scene.nodes.length ?? 0,
+        p: recallDet?.principlesRecalled ?? 1,
+      });
+
+  let card: AgentResultCard | undefined;
+  if (writeDet) {
+    const newNode = findSnapNode(writeDet.nodeId);
+    card = {
+      kind: "write",
+      tone: "gold",
+      title: `${t("agent.cardWritten")} ${fileBaseName(writeDet.filePath)}`,
+      meta: newNode ? `L${newNode.line_number}` : `#${writeDet.nodeId}`,
+      mutationId: writeDet.mutationId,
+      code: writeDet.diffCode,
+    };
+  } else if (whatIfDet) {
+    const slug = `what-if/${whatIfDet.branchSlug}`;
+    card = {
+      kind: "branch",
+      tone: "indigo",
+      title: t("agent.cardBranch"),
+      meta: slug,
+      code: `- [note] #wi-hyp (${slug}) ${whatIfDet.whatIfHypothesis}\n  <- causes: ${whatIfDet.pivotNodeId}\n- [decision] #wi-dec (${slug}) ${whatIfDet.whatIfDecision}`,
+      branch: {
+        slug,
+        pivot: whatIfDet.pivotNodeId,
+        hypothesis: whatIfDet.whatIfHypothesis,
+        decision: whatIfDet.whatIfDecision,
+      },
+    };
+  } else if (distillDet) {
+    const candidates = getPrincipleCandidates();
+    const sources = (distillDet.sourceNodes as string[]).map((s) => (s.startsWith("#") ? s : `#${s}`));
+    card = {
+      kind: "principle_draft",
+      tone: "emerald",
+      title: t("agent.cardDraft"),
+      draft: {
+        title: distillDet.principleTitle,
+        content: distillDet.principleContent,
+        sources,
+        candidates,
+      },
+    };
+  }
+
+  return {
+    role: "agent",
+    trace: traces,
+    traceSummary,
+    traceMs: Math.max(1, piResult.totalDurationMs),
+    htmlBody: piResult.assistantMarkdown,
+    card,
+    followUps,
+  };
+}
+
+export async function runAgentQuickSkill(skillId: string) {
+  if (!SNAP) return;
+  syncAgentProjectScope();
+  if (agentSubView !== "chat") setAgentSubView("chat");
+
+  const mainNodes = SNAP.scene.nodes.filter((n) => n.branch_id === "main");
+  const falsifiedNodes = mainNodes.filter((n) => n.status === "falsified");
+  const staleNodes = mainNodes.filter((n) => n.status === "stale");
+  const zh = currentLang === "zh";
+
+  const skillPromptMap: Record<string, string> = {
+    audit_project: "/总结",
+    inspect_stale: "/诊断",
+    trace_entities: "/实体",
+    propose_what_if: "/推演",
+    distill_principle: "/沉淀",
+  };
+  const prompt = skillPromptMap[skillId] ?? `/${skillId}`;
+  const piResult = await piAgentRuntime.runPrompt(prompt, {
+    lang: currentLang,
+    intentOverride: "ask",
+  });
+
+  const followUps: AgentActionChip[] = [];
+  if (skillId === "audit_project") {
+    if (staleNodes.length > 0) {
+      followUps.push({
+        kind: "run_skill",
+        label: zh ? "诊断待复核原因" : "Diagnose stale nodes",
+        value: "inspect_stale",
+        accent: "gold",
+      });
+    }
+    followUps.push({
+      kind: "run_skill",
+      label: zh ? "推演 What-If" : "Simulate What-If",
+      value: "propose_what_if",
+    });
+    if (falsifiedNodes.length > 0) {
+      followUps.push({
+        kind: "run_skill",
+        label: zh ? "沉淀原则" : "Distill principle",
+        value: "distill_principle",
+        accent: "emerald",
+      });
+    }
+  } else if (skillId === "inspect_stale") {
+    if (falsifiedNodes[0]?.event_time) {
+      followUps.push({
+        kind: "scrub_time",
+        label: zh ? `回溯到证伪前 ${falsifiedNodes[0].event_time}` : `Rewind to ${falsifiedNodes[0].event_time}`,
+        value: falsifiedNodes[0].event_time,
+        accent: "indigo",
+      });
+    }
+    followUps.push({
+      kind: "run_skill",
+      label: zh ? "推演 What-If" : "Simulate What-If",
+      value: "propose_what_if",
+    });
+    followUps.push({
+      kind: "run_skill",
+      label: zh ? "沉淀原则" : "Distill principle",
+      value: "distill_principle",
+      accent: "emerald",
+    });
+  } else if (skillId === "trace_entities") {
+    for (const ent of SNAP.entity_names.slice(0, 3)) {
+      followUps.push({
+        kind: "highlight_entity",
+        label: zh ? `追踪 @${ent}` : `Trace @${ent}`,
+        value: ent,
+        accent: "indigo",
+      });
+    }
+  }
+
+  pushAgentMessage(buildAgentMessageFromPiResult(piResult, followUps));
+}
+
+async function answerAgentQuestion(question: string) {
+  if (!SNAP) return;
+  const lower = question.toLowerCase();
+
+  if (/stale|待复核|证伪|falsif|污染|为什么.*(失效|复核)/.test(lower)) {
+    await runAgentQuickSkill("inspect_stale");
+    return;
+  }
+  if (/what-if|what if|平行|如果|假设|反事实|分叉/.test(lower)) {
+    await runAgentQuickSkill("propose_what_if");
+    return;
+  }
+  if (/原则|沉淀|教训|principle|lesson/.test(lower)) {
+    await runAgentQuickSkill("distill_principle");
+    return;
+  }
+  if (/实体|entity|人物|轨迹|角色/.test(lower)) {
+    await runAgentQuickSkill("trace_entities");
+    return;
+  }
+  if (/总结|概览|主线|summar|overview/.test(lower)) {
+    await runAgentQuickSkill("audit_project");
+    return;
+  }
+
+  const zh = currentLang === "zh";
+  const piResult = await piAgentRuntime.runPrompt(question, {
+    lang: currentLang,
+    intentOverride: "ask",
+  });
+
+  pushAgentMessage(
+    buildAgentMessageFromPiResult(piResult, [
+      {
+        kind: "exec_weave",
+        label: zh ? `织入 ${fileBaseName(SNAP.active_file_path)}` : `Weave into ${fileBaseName(SNAP.active_file_path)}`,
+        value: question,
+        accent: "gold",
+      },
+      { kind: "run_skill", label: zh ? "诊断待复核" : "Diagnose stale", value: "inspect_stale" },
+    ]),
+  );
+}
+
+async function executeWhatIfBranch(msg: AgentChatMessage) {
+  const b = msg.card?.branch;
+  if (!b || !msg.card) return;
+  setSaveStatus(t("top.syncing"));
+  await callIpc("create_what_if_branch", {
+    branch_slug: b.slug,
+    pivot_node_id: b.pivot,
+    hypothesis_text: b.hypothesis,
+    decision_text: b.decision,
+  });
+  setSaveStatus(t("top.synced"));
+  const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
+  if (branchSelect) branchSelect.value = b.slug;
+  if (SNAP) {
+    piAgentRuntime.syncSessionBranch(SNAP.active_project_id, b.slug);
+  }
+  msg.card.done = true;
+  msg.card.meta = `${b.slug} · ${t("agent.created")}`;
+  bumpAgentFeed();
+  renderAgentChatFeed(true);
+  showToast(b.slug, "WHAT-IF");
+}
+
+async function executeDistillPrincipleWrite(title: string, content: string, linkedNodes: string[]) {
+  if (!content.trim()) return;
+  setSaveStatus(t("top.syncing"));
+  const snap = await callIpc("distill_principle", {
+    title: title.trim(),
+    content: content.trim(),
+    linked_nodes: linkedNodes,
+  });
+  setSaveStatus(t("top.synced"));
+
+  const latestMut = snap.overview.recent_mutations[0];
+  const prinMatch = latestMut?.summary.match(/#(prin-\d+)/);
+  const newPrinId = prinMatch ? `#${prinMatch[1]}` : "#prin-new";
+  lastKnownMutationId = latestMut?.mutation_id ?? lastKnownMutationId;
+
+  pushAgentMessage({
+    role: "agent",
+    htmlBody:
+      currentLang === "zh"
+        ? `<p>原则已写入 <code>principles/core-principles.md</code>，新节点 <code>${escapeHtml(newPrinId)}</code>。</p>`
+        : `<p>Saved to <code>principles/core-principles.md</code> as <code>${escapeHtml(newPrinId)}</code>.</p>`,
+    card: {
+      kind: "principle_written",
+      tone: "emerald",
+      title: `${t("agent.cardWritten")} core-principles.md`,
+      meta: newPrinId,
+      mutationId: latestMut?.mutation_id,
+      code: `+ - [principle] ${newPrinId} 【${title.trim()}】${content.trim()}\n${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`,
+    },
+  });
+  showToast(`${newPrinId} → principles/core-principles.md`, "PRINCIPLE");
+}
+
+async function executeSemanticWeaveToMarkdown(rawText: string) {
+  if (!rawText.trim() || !SNAP) return;
+  const piResult = await piAgentRuntime.runPrompt(rawText.trim(), {
+    lang: currentLang,
+    intentOverride: "weave",
+  });
+  const writeDet = piResult.toolDetails.find((d) => d.details?.kind === "write_diff")?.details;
+  const newNodeId = writeDet?.nodeId ?? "d-new";
+  const filePath = writeDet?.filePath ?? SNAP.active_file_path;
+
+  pushAgentMessage(
+    buildAgentMessageFromPiResult(piResult, [
+      {
+        kind: "focus_node",
+        label: currentLang === "zh" ? `在画布定位 #${newNodeId}` : `Locate #${newNodeId}`,
+        value: newNodeId,
+        accent: "gold",
+      },
+      {
+        kind: "open_doc",
+        label: currentLang === "zh" ? "查看文档" : "Open doc",
+        value: filePath,
+      },
+    ]),
+  );
+  showToast(`#${newNodeId} → ${fileBaseName(filePath)}`, "WEAVE");
+}
+
+// ── Activity (External MCP Writes) — never interrupts the chat ──
+
+function renderAgentActivity(force = false) {
+  const listEl = document.getElementById("agent-activity-list");
+  const followBtn = document.getElementById("agent-activity-follow-btn");
+  if (followBtn) {
+    followBtn.classList.toggle("active", autoFollowExternalAgent);
+    const label = followBtn.querySelector("span");
+    if (label) label.textContent = t(autoFollowExternalAgent ? "agent.followOn" : "agent.followOff");
+  }
+  if (!listEl || !SNAP) return;
+  const muts = SNAP.overview.recent_mutations ?? [];
+  const sig = `${currentLang}|${muts.map((m) => m.mutation_id).join(",")}`;
+  if (!force && sig === agentActivitySignature) return;
+  agentActivitySignature = sig;
+
+  if (muts.length === 0) {
+    listEl.innerHTML = `<li class="ap-activity-empty">${escapeHtml(t("agent.activityEmpty"))}</li>`;
+    return;
+  }
+  listEl.innerHTML = muts
+    .slice(0, 12)
+    .map((m) => {
+      const isExt = m.source_channel.startsWith("mcp:");
+      const nodeMatch = m.summary.match(/#([a-z0-9-]+)/i);
+      const focusNode = nodeMatch ? nodeMatch[1] : "";
+      const source = isExt ? m.source_channel.replace(/^mcp:/, "") : t("agent.sourceLocal");
+      return `<li class="ap-activity-item ${isExt ? "is-external" : ""}">
+        <div class="ap-activity-top">
+          <span class="ap-activity-source">${isExt ? Icons.plug : Icons.edit}<span>${escapeHtml(source)}</span></span>
+          <span class="ap-activity-file">${escapeHtml(fileBaseName(m.file_path))}</span>
+          <span class="ap-activity-time">${escapeHtml(m.created_at.slice(11, 19) || "LIVE")}</span>
+        </div>
+        <div class="ap-activity-summary">${escapeHtml(m.summary)}</div>
+        <div class="ap-activity-actions">
+          ${focusNode ? `<button type="button" class="ap-mini-btn" data-act-focus="${escapeHtml(focusNode)}">${Icons.target}<span>${escapeHtml(t("agent.activityFocus"))}</span></button>` : ""}
+          <button type="button" class="ap-mini-btn" data-act-discuss="${escapeHtml(m.mutation_id)}">${Icons.chat}<span>${escapeHtml(t("agent.activityDiscuss"))}</span></button>
+          <button type="button" class="ap-mini-btn" data-act-undo="${escapeHtml(m.mutation_id)}">${Icons.undo}<span>${escapeHtml(t("agent.undo"))}</span></button>
+        </div>
+      </li>`;
+    })
+    .join("");
+}
+
+async function onAgentActivityClick(ev: MouseEvent) {
+  const target = ev.target as HTMLElement;
+  if (target.closest("#agent-activity-follow-btn")) {
+    autoFollowExternalAgent = !autoFollowExternalAgent;
+    syncFollowSettingSelect();
+    renderAgentActivity(true);
+    return;
+  }
+  const focusBtn = target.closest<HTMLElement>("[data-act-focus]");
+  if (focusBtn) {
+    focusNodeFromAgent(focusBtn.dataset.actFocus ?? "");
+    return;
+  }
+  const discussBtn = target.closest<HTMLElement>("[data-act-discuss]");
+  if (discussBtn && SNAP) {
+    const m = SNAP.overview.recent_mutations.find((x) => x.mutation_id === discussBtn.dataset.actDiscuss);
+    if (!m) return;
+    setAgentSubView("chat");
+    const nodeMatch = m.summary.match(/#([a-z0-9-]+)/i);
+    if (nodeMatch) {
+      agentPinnedContext.push({
+        key: `node:${nodeMatch[1]}`,
+        kind: "node",
+        value: nodeMatch[1],
+        label: `#${nodeMatch[1]}`,
+        removable: true,
+        pinned: true,
+      });
+      renderAgentContextBar(true);
+    }
+    await submitAgentPrompt(
+      currentLang === "zh" ? `解释这次写入的影响：${m.summary}` : `Explain the impact of this write: ${m.summary}`,
+      "ask",
+    );
+    return;
+  }
+  const undoBtn = target.closest<HTMLElement>("[data-act-undo]");
+  if (undoBtn) {
+    await callIpc("undo_last_mutation", { mutation_id: undoBtn.dataset.actUndo });
+    showToast(t("agent.undone"), "UNDO");
+  }
+}
+
+function syncFollowSettingSelect() {
+  const sel = document.getElementById("settings-follow-select") as HTMLSelectElement | null;
+  if (sel) sel.value = autoFollowExternalAgent ? "on" : "off";
+}
+
+function detectExternalAgentMutationAndFollow() {
+  if (!SNAP) return;
+  const latest = SNAP.overview.recent_mutations?.[0];
+  if (!latest) return;
+  if (lastKnownMutationId === null) {
+    lastKnownMutationId = latest.mutation_id;
+    return;
+  }
+  if (latest.mutation_id === lastKnownMutationId) return;
+  lastKnownMutationId = latest.mutation_id;
+
+  if (!latest.source_channel.startsWith("mcp:")) return;
+  if (!(isAgentPanelVisible() && agentSubView === "activity")) {
+    agentUnreadActivity++;
+    syncAgentUnreadBadge();
+  }
+  showToast(latest.summary, latest.source_channel.replace(/^mcp:/, "").toUpperCase());
+  if (autoFollowExternalAgent) {
+    triggerTemporalWave();
+    cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.9);
+    const nodeMatch = latest.summary.match(/#([a-z0-9-]+)/i);
+    if (nodeMatch) {
+      focusedNodeId = nodeMatch[1];
+      centerCameraOnNode(nodeMatch[1]);
+    } else if (latest.case_id) {
+      centerCameraOnTerritory(latest.case_id);
+    }
+  }
+}
+
+export async function triggerSimulatedExternalAgent(simKind: string) {
+  setSaveStatus(t("top.syncing"));
+  const map: Record<string, { agent_name: string; action_kind: string }> = {
+    claude_code: { agent_name: "claude-code", action_kind: "upsert" },
+    cursor: { agent_name: "cursor", action_kind: "invalidate" },
+    codex: { agent_name: "codex-cli", action_kind: "what_if" },
+  };
+  const payload = map[simKind] ?? map.claude_code;
+  await callIpc("simulate_external_agent_trigger", payload);
+  setSaveStatus(t("top.synced"));
+}
+
+function renderAgentPanel() {
+  renderAgentContextBar();
+  renderAgentChatFeed();
+  renderAgentActivity();
+  renderAgentIntentHint();
+  syncAgentUnreadBadge();
+}
+
+function syncAgentWorkbenchUi() {
+  syncAgentProjectScope();
+  if (rightPanelView === "agent") {
+    renderAgentPanel();
+  }
+}
+
+function initAgentPanelInteractions() {
+  document.querySelectorAll<HTMLElement>("[data-right-view-btn]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const view = (btn.dataset.rightViewBtn as RightPanelView) || "doc";
+      setRightPanelView(view);
+      if (activeStageMode === "canvas" && canvasDrawerState === "closed") {
+        setCanvasDrawerState("peek");
+      }
+      if (view === "agent" && (activeStageMode === "preview" || canvasDrawerState === "expanded")) {
+        requestAnimationFrame(() => getAgentComposerInput()?.focus());
+      }
+    });
+  });
+  document.querySelectorAll<HTMLElement>("[data-agent-subview-btn]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      setAgentSubView((btn.dataset.agentSubviewBtn as AgentPanelSubView) || "chat");
+    });
+  });
+
+  document.getElementById("agent-new-thread-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    agentChatHistory = [];
+    agentPinnedContext = [];
+    agentDismissedContext.clear();
+    piAgentRuntime.resetActiveSession();
+    bumpAgentFeed();
+    setAgentSubView("chat");
+    renderAgentPanel();
+    getAgentComposerInput()?.focus();
+  });
+  document.getElementById("agent-focus-mode-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    toggleAgentFocusMode();
+  });
+  document.getElementById("agent-collapse-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    if (activeStageMode === "preview") setStageMode("canvas");
+    setCanvasDrawerState("peek");
+  });
+
+  document.getElementById("agent-context-bar")?.addEventListener("click", (ev) => onAgentContextBarClick(ev));
+
+  const feed = document.getElementById("agent-chat-feed");
+  if (feed) {
+    feed.addEventListener("click", (ev) => void onAgentFeedClick(ev));
+    feed.addEventListener("input", (ev) => onAgentFeedInput(ev));
+    feed.addEventListener("mouseover", (ev) => onAgentFeedHover(ev, true));
+    feed.addEventListener("mouseout", (ev) => onAgentFeedHover(ev, false));
+  }
+  document.getElementById("agent-activity-view")?.addEventListener("click", (ev) => void onAgentActivityClick(ev));
+
+  const input = getAgentComposerInput();
+  if (input) {
+    input.addEventListener("input", () => onAgentComposerInput());
+    input.addEventListener("keydown", (ev) => onAgentComposerKeydown(ev));
+    input.addEventListener("blur", () => setTimeout(() => closeAgentPopover(), 160));
+  }
+  document.getElementById("agent-composer-popover")?.addEventListener("mousedown", (ev) => {
+    const item = (ev.target as HTMLElement).closest<HTMLElement>("[data-pop-idx]");
+    if (!item) return;
+    ev.preventDefault();
+    agentPopoverItems[Number(item.dataset.popIdx)]?.apply();
+  });
+  document.getElementById("agent-intent-hint")?.addEventListener("click", () => {
+    const hint = document.getElementById("agent-intent-hint");
+    const inp = getAgentComposerInput();
+    if (!hint || !inp || hint.getAttribute("data-toggleable") !== "true") return;
+    const detected = detectAgentIntent(inp.value);
+    if (detected === "slash") return;
+    const current = agentIntentOverride ?? detected;
+    agentIntentOverride = current === "weave" ? "ask" : "weave";
+    renderAgentIntentHint();
+    inp.focus();
+  });
+  document.getElementById("agent-slash-btn")?.addEventListener("click", () => {
+    const inp = getAgentComposerInput();
+    if (!inp) return;
+    inp.value = "/";
+    inp.focus();
+    onAgentComposerInput();
+  });
+  document.getElementById("agent-mention-btn")?.addEventListener("click", () => {
+    const inp = getAgentComposerInput();
+    if (!inp) return;
+    const needsSpace = inp.value.length > 0 && !/\s$/.test(inp.value);
+    inp.value = `${inp.value}${needsSpace ? " " : ""}@`;
+    inp.focus();
+    onAgentComposerInput();
+  });
+  document.getElementById("agent-send-btn")?.addEventListener("click", () => {
+    const inp = getAgentComposerInput();
+    if (!inp || !inp.value.trim()) return;
+    const text = inp.value;
+    inp.value = "";
+    autosizeAgentComposer(inp);
+    const override = agentIntentOverride;
+    agentIntentOverride = null;
+    renderAgentIntentHint();
+    void submitAgentPrompt(text, override);
+  });
+
+  // Settings → Agent Integrations (MCP)
+  document.querySelectorAll<HTMLElement>("[data-copy-mcp]").forEach((btn) => {
+    btn.onclick = async () => {
+      const kind = btn.dataset.copyMcp ?? "claude_code";
+      const snippet =
+        kind === "cursor"
+          ? `{ "mcpServers": { "keystone": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }`
+          : kind === "codex"
+            ? `codex --mcp "ks mcp --vault ./my-vault"`
+            : `claude mcp add keystone -- ks mcp --vault ./my-vault`;
+      try {
+        await navigator.clipboard?.writeText(snippet);
+      } catch {
+        // Clipboard may be unavailable in headless environments
+      }
+      showToast(t("agent.copied"), "MCP");
+    };
+  });
+  document.querySelectorAll<HTMLElement>("[data-sim-ext]").forEach((btn) => {
+    btn.onclick = async () => {
+      await triggerSimulatedExternalAgent(btn.dataset.simExt ?? "claude_code");
+    };
+  });
+  const followSel = document.getElementById("settings-follow-select") as HTMLSelectElement | null;
+  if (followSel) {
+    followSel.onchange = () => {
+      autoFollowExternalAgent = followSel.value === "on";
+      renderAgentActivity(true);
+    };
+  }
+}
+
+// ── Item 4 & Item 5: Multi-Algorithm Spatial Layout Engine & Generous 3D Padding ──
 
 interface TerritoryLayoutInfo {
   case_id: string;
@@ -880,7 +3820,38 @@ interface TerritoryLayoutInfo {
   originY: number;
 }
 
-function computeProjectTerritories(): Map<string, TerritoryLayoutInfo> {
+function getTerritoryPaddingConfig(mode: "2d" | "3d") {
+  if (mode === "2d") {
+    return { padX: 36, padTop: 58, padBottom: 32 };
+  }
+  // Item 5: Generous boundary redundancy for 3D document islands so models never look crowded
+  if (activeTerritoryPadding === "compact") {
+    return { padX: 66, padTop: 76, padBottom: 60 };
+  }
+  if (activeTerritoryPadding === "standard") {
+    return { padX: 86, padTop: 88, padBottom: 72 };
+  }
+  return { padX: 108, padTop: 102, padBottom: 88 };
+}
+
+export function setSpatialLayoutAlgorithm(algo: LayoutAlgorithmId, announce = true) {
+  activeLayoutAlgo = algo;
+  const settingsLayoutSelect = document.getElementById(
+    "settings-layout-select",
+  ) as HTMLSelectElement | null;
+  if (settingsLayoutSelect) settingsLayoutSelect.value = algo;
+
+  // Trigger a gentle camera motion pulse so edges shimmer during layout transition
+  cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.75);
+  syncSettingsSummaryPill();
+  syncUnifiedToolbarDropdownUi();
+  syncWorkspaceUi();
+  if (announce) {
+    showToast(t(getLayoutI18nKey(algo)), "LAYOUT");
+  }
+}
+
+function computeProjectTerritories(mode: "2d" | "3d" = activeViewMode): Map<string, TerritoryLayoutInfo> {
   const map = new Map<string, TerritoryLayoutInfo>();
   if (!SNAP) return map;
 
@@ -896,12 +3867,49 @@ function computeProjectTerritories(): Map<string, TerritoryLayoutInfo> {
         )
       : SNAP.vault_files;
 
+  const is3d = mode === "3d";
+  const gapX = is3d ? 860 : 690;
+  const gapY = is3d ? 530 : 410;
+
   files.forEach((vf, idx) => {
-    // Arrange Document Territories in clean horizontal/vertical bands so all project docs and cross-doc links are clearly visible
-    const col = idx % 2;
-    const row = Math.floor(idx / 2);
-    const originX = col * 680;
-    const originY = row * 390;
+    let originX = 0;
+    let originY = 0;
+
+    if (activeLayoutAlgo === "dag_layered") {
+      // Causal Layered DAG: Case territories arranged left-to-right by progression; Principles anchored on the right/bottom governance tier
+      if (vf.kind === "principle") {
+        originX = gapX * 1.15;
+        originY = Math.max(1, Math.floor((files.length - 1) / 2)) * gapY * 0.92;
+      } else {
+        const col = idx % 2;
+        const row = Math.floor(idx / 2);
+        originX = col * gapX;
+        originY = row * gapY;
+      }
+    } else if (activeLayoutAlgo === "chronological") {
+      // Chronological Timeline Stream: Each document forms a horizontal temporal track swimlane
+      originX = (idx % 2) * (is3d ? 380 : 280);
+      originY = idx * (is3d ? 390 : 310);
+    } else if (activeLayoutAlgo === "radial_hub") {
+      // Radial Hub-and-Spoke: Primary / Principle doc at central hub, satellite cases radiating outward
+      if (idx === 0) {
+        originX = is3d ? 440 : 380;
+        originY = is3d ? 280 : 240;
+      } else {
+        const satelliteCount = Math.max(1, files.length - 1);
+        const angle = ((idx - 1) / satelliteCount) * Math.PI * 2 - Math.PI * 0.35;
+        const radiusX = is3d ? 660 : 540;
+        const radiusY = is3d ? 440 : 360;
+        originX = (is3d ? 440 : 380) + Math.cos(angle) * radiusX;
+        originY = (is3d ? 280 : 240) + Math.sin(angle) * radiusY;
+      }
+    } else {
+      // Compact Matrix Grid: Balanced 2-column spacious territory islands
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      originX = col * gapX;
+      originY = row * gapY;
+    }
 
     map.set(vf.id, {
       case_id: vf.id,
@@ -916,25 +3924,187 @@ function computeProjectTerritories(): Map<string, TerritoryLayoutInfo> {
   return map;
 }
 
+/**
+ * Computes deterministic target node positions within its territory according to `activeLayoutAlgo`,
+ * then smoothly interpolates (`lerp`) from the previous frame's coordinates for silky layout transitions.
+ */
+function computeTargetNodeOffsetInTerritory(
+  n: NodeSpatialLayout,
+  localIdx: number,
+  totalInTerritory: number,
+  globalChronoRank: number,
+  mode: "2d" | "3d",
+): { dx: number; dy: number } {
+  const is3d = mode === "3d";
+  const branchOffY = n.branch_id === "main" ? 0 : is3d ? 132 : 112;
+  const branchOffX = n.branch_id === "main" ? 0 : is3d ? 28 : 14;
+
+  if (activeLayoutAlgo === "dag_layered") {
+    // Group by Causal Layer: Fact (col 0) -> Note/Idea (col 1) -> Decision/Principle (col 2)
+    const layerCol =
+      n.node_type === "fact"
+        ? 0
+        : n.node_type === "decision" || n.node_type === "outcome" || n.node_type === "principle"
+          ? 2
+          : 1;
+    const rowInLayer = Math.floor(localIdx / 2);
+    const stepX = is3d ? 235 : 248;
+    const stepY = is3d ? 148 : 118;
+    return {
+      dx: (is3d ? 140 : 36) + layerCol * stepX + branchOffX,
+      dy: (is3d ? 115 : 58) + rowInLayer * stepY + (layerCol % 2) * 22 + branchOffY,
+    };
+  }
+
+  if (activeLayoutAlgo === "chronological") {
+    // Strictly horizontal progression by chronological rank inside the swimlane
+    const stepX = is3d ? 255 : 262;
+    const laneWaveY = (localIdx % 2) * (is3d ? 92 : 76);
+    const colIndex = Math.min(localIdx, globalChronoRank);
+    return {
+      dx: (is3d ? 150 : 38) + colIndex * stepX + branchOffX,
+      dy: (is3d ? 115 : 58) + laneWaveY + branchOffY,
+    };
+  }
+
+  if (activeLayoutAlgo === "radial_hub") {
+    // Nodes orbit around the territory's center in a radial arc
+    if (totalInTerritory <= 1) {
+      return { dx: is3d ? 240 : 140, dy: is3d ? 150 : 95 };
+    }
+    const angle = (localIdx / Math.max(1, totalInTerritory)) * Math.PI * 1.45 - Math.PI * 0.55;
+    const rx = is3d ? 185 : 165;
+    const ry = is3d ? 118 : 96;
+    return {
+      dx: (is3d ? 275 : 195) + Math.cos(angle) * rx + branchOffX,
+      dy: (is3d ? 175 : 125) + Math.sin(angle) * ry + branchOffY,
+    };
+  }
+
+  // Default `compact_matrix`: Spacious 2-column grid
+  const col = localIdx % 2;
+  const row = Math.floor(localIdx / 2);
+  const stepX = is3d ? 305 : 284;
+  const stepY = is3d ? 154 : 118;
+  return {
+    dx: (is3d ? 155 : 34) + col * stepX + branchOffX,
+    dy: (is3d ? 118 : 58) + row * stepY + branchOffY,
+  };
+}
+
+function getInterpolatedNodeWorldPos(
+  key: string,
+  targetWx: number,
+  targetWy: number,
+  instantSnap = false,
+): { wx: number; wy: number } {
+  const prev = animatedNodePosMap.get(key);
+  if (!prev || instantSnap) {
+    const init = { wx: targetWx, wy: targetWy };
+    animatedNodePosMap.set(key, init);
+    return init;
+  }
+  prev.wx += (targetWx - prev.wx) * 0.18;
+  prev.wy += (targetWy - prev.wy) * 0.18;
+  return prev;
+}
+
+function getInterpolatedTerritoryBounds(
+  key: string,
+  targetMinX: number,
+  targetMinY: number,
+  targetMaxX: number,
+  targetMaxY: number,
+): { minX: number; minY: number; maxX: number; maxY: number } {
+  const prev = animatedTerritoryBoundsMap.get(key);
+  if (!prev) {
+    const init = {
+      minX: targetMinX,
+      minY: targetMinY,
+      maxX: targetMaxX,
+      maxY: targetMaxY,
+    };
+    animatedTerritoryBoundsMap.set(key, init);
+    return init;
+  }
+  prev.minX += (targetMinX - prev.minX) * 0.18;
+  prev.minY += (targetMinY - prev.minY) * 0.18;
+  prev.maxX += (targetMaxX - prev.maxX) * 0.18;
+  prev.maxY += (targetMaxY - prev.maxY) * 0.18;
+  return prev;
+}
+
+/**
+ * Item 5: Layout-Aware Soft Spline Generator (柔性自适应贝塞尔软连接)
+ * Adapts cubic Bezier control tangents to `activeLayoutAlgo` and smooths out sharp turns.
+ */
+function computeLayoutAwareSoftSpline(
+  sx: number,
+  sy: number,
+  tx: number,
+  ty: number,
+  algo: LayoutAlgorithmId,
+  verticalArchLift = 0,
+): { c1x: number; c1y: number; c2x: number; c2y: number } {
+  const dx = tx - sx;
+  const dy = ty - sy;
+  const dist = Math.hypot(dx, dy);
+
+  if (algo === "radial_hub") {
+    // Organic radial arc curving gently outward
+    const midX = (sx + tx) * 0.5;
+    const midY = (sy + ty) * 0.5;
+    const perpX = -dy * 0.18;
+    const perpY = dx * 0.18 - verticalArchLift;
+    return {
+      c1x: (sx + midX) * 0.5 + perpX * 0.7,
+      c1y: (sy + midY) * 0.5 + perpY * 0.7,
+      c2x: (tx + midX) * 0.5 + perpX * 0.7,
+      c2y: (ty + midY) * 0.5 + perpY * 0.7,
+    };
+  }
+
+  if (Math.abs(dx) >= Math.abs(dy) * 0.65 || algo === "dag_layered" || algo === "chronological") {
+    // Smooth horizontal-flow S-spline with gentle catenary lift
+    const dir = dx >= 0 ? 1 : -1;
+    const tension = Math.max(52, Math.min(220, Math.abs(dx) * 0.44 + dist * 0.08));
+    return {
+      c1x: sx + dir * tension,
+      c1y: sy - verticalArchLift * 0.85,
+      c2x: tx - dir * tension,
+      c2y: ty - verticalArchLift * 0.85,
+    };
+  }
+
+  // Smooth vertical/diagonal S-spline when nodes are stacked vertically
+  const vTension = Math.max(48, Math.min(180, Math.abs(dy) * 0.42));
+  const vDir = dy >= 0 ? 1 : -1;
+  return {
+    c1x: sx + dx * 0.18,
+    c1y: sy + vDir * vTension - verticalArchLift * 0.6,
+    c2x: tx - dx * 0.18,
+    c2y: ty - vDir * vTension - verticalArchLift * 0.6,
+  };
+}
+
 function computeConnectedSubgraph(seedNodeId: string | null): Set<string> | null {
   if (!seedNodeId || !SNAP) return null;
   const cleanSeed = seedNodeId.replace(/^#/, "");
   const connected = new Set<string>([cleanSeed]);
 
-  // Bidirectional traversal (upstream causes + downstream effects)
   let changed = true;
-  letguard = 0;
-  while (changed && letguard < 12) {
+  let guard = 0;
+  while (changed && guard < 12) {
     changed = false;
-    letguard++;
+    guard++;
     for (const e of SNAP.scene.edges) {
       const s = e.source_id.replace(/^#/, "");
-      const t = e.target_id.replace(/^#/, "");
-      if (connected.has(s) && !connected.has(t)) {
-        connected.add(t);
+      const tNode = e.target_id.replace(/^#/, "");
+      if (connected.has(s) && !connected.has(tNode)) {
+        connected.add(tNode);
         changed = true;
       }
-      if (connected.has(t) && !connected.has(s)) {
+      if (connected.has(tNode) && !connected.has(s)) {
         connected.add(s);
         changed = true;
       }
@@ -943,15 +4113,21 @@ function computeConnectedSubgraph(seedNodeId: string | null): Set<string> | null
   return connected;
 }
 
-let letguard = 0;
+function getVisibleCanvasCenterX(rectWidth: number): number {
+  const occluded =
+    activeStageMode === "canvas" ? (canvasDrawerState === "expanded" ? 560 : canvasDrawerState === "peek" ? 92 : 28) : 0;
+  return Math.max(rectWidth * 0.3, (rectWidth - occluded) * 0.5);
+}
 
 function centerCameraOnTerritory(caseId: string) {
   const box = renderedTerritoryHitBoxes.find((b) => b.case_id === caseId);
   const canvas = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null;
   if (!box || !canvas) return;
   const rect = canvas.getBoundingClientRect();
-  targetPanX = panX + (rect.width * 0.5 - (box.x + box.w * 0.5));
-  targetPanY = panY + (rect.height * 0.5 - (box.y + box.h * 0.5));
+  const worldCenterX = box.wx + box.ww * 0.5;
+  const worldCenterY = box.wy + box.wh * 0.5;
+  targetPanX = getVisibleCanvasCenterX(rect.width) - worldCenterX * zoom;
+  targetPanY = rect.height * 0.48 - worldCenterY * zoom;
 }
 
 function centerCameraOnNode(nodeId: string) {
@@ -960,17 +4136,38 @@ function centerCameraOnNode(nodeId: string) {
   const canvas = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null;
   if (!box || !canvas) return;
   const rect = canvas.getBoundingClientRect();
-  targetPanX = panX + (rect.width * 0.5 - (box.x + box.w * 0.5));
-  targetPanY = panY + (rect.height * 0.5 - (box.y + box.h * 0.5));
+  const worldCenterX = box.wx + box.ww * 0.5;
+  const worldCenterY = box.wy + box.wh * 0.5;
+  targetPanX = getVisibleCanvasCenterX(rect.width) - worldCenterX * zoom;
+  targetPanY = rect.height * 0.48 - worldCenterY * zoom;
+}
+
+function truncateTextToWidth(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string {
+  if (maxWidth <= 12) return "";
+  if (ctx.measureText(text).width <= maxWidth) return text;
+  let lo = 0;
+  let hi = text.length;
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2);
+    const candidate = `${text.slice(0, mid)}…`;
+    if (ctx.measureText(candidate).width <= maxWidth) {
+      lo = mid;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  return lo > 0 ? `${text.slice(0, lo)}…` : "…";
 }
 
 /**
- * 120fps Unified 2D Layered Board & Fixed-Perspective 3D Diorama Engine
- * - Mode 1 (`2D Board`): Uses the layered 2.5D spatial card layout across Document Territories
- * - Mode 2 (`3D Engine`): Merges 2.5D+3D into a Fixed-Perspective 3D Diorama with:
- *   - 3D Extruded Obsidian Territory Slabs
- *   - 3D Volumetric Multi-Face Node Pedestals + Ground Drop Shadows + Laser Stems
- *   - 3D Arched Catenary Energy Conduits + Floor Shadow Curves + 4-Pass Volumetric Glow + Multi-Comet Pulse Streams
+ * Dual-Mode Spatial Renderer with Unified World-Space Affine Transform (Zero Zoom Text Jitter!):
+ * - Mode 3D (`activeViewMode === "3d"`): 2.5D Isometric Low-Poly Simulation Sandbox Diorama
+ *   with unified tilted ground-layer territories, free node dragging, and camera-reactive soft splines.
+ * - Mode 2D (`activeViewMode === "2d"`): Authoritative Node-Port Workflow Graph UI/UX.
  */
 function startDioramaAndBoardLoop() {
   const canvas = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null;
@@ -979,11 +4176,76 @@ function startDioramaAndBoardLoop() {
   if (!ctx) return;
 
   let isDragging = false;
+  let isOrbitDragging = false;
   let dragMoved = false;
   let dragStartX = 0;
   let dragStartY = 0;
 
+  // Item 4: Free Node Dragging State (works in both 2D and 2.5D/3D modes & auto-saves to localStorage)
+  let draggingNode: {
+    nodeId: string;
+    branchId: string;
+    caseId: string;
+    lineNumber: number;
+    startClientX: number;
+    startClientY: number;
+    startNodeWx: number;
+    startNodeWy: number;
+    moved: boolean;
+  } | null = null;
+
+  canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
   canvas.addEventListener("mousedown", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+
+    if (Math.hypot(mx - gimbalHitRect.x, my - gimbalHitRect.y) <= gimbalHitRect.r) {
+      isOrbitDragging = true;
+      dragMoved = false;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      return;
+    }
+
+    if (e.button === 2 || e.shiftKey) {
+      isOrbitDragging = true;
+      dragMoved = false;
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      return;
+    }
+
+    // Check if pointer pressed down on a node for free node dragging (Item 4)
+    if (e.button === 0) {
+      const worldMouseX = (mx - panX) / zoom;
+      const worldMouseY = (my - panY) / zoom;
+      for (let i = renderedNodeHitBoxes.length - 1; i >= 0; i--) {
+        const b = renderedNodeHitBoxes[i];
+        if (
+          worldMouseX >= b.wx &&
+          worldMouseX <= b.wx + b.ww &&
+          worldMouseY >= b.wy &&
+          worldMouseY <= b.wy + b.wh
+        ) {
+          draggingNode = {
+            nodeId: b.node_id,
+            branchId: b.branch_id,
+            caseId: b.case_id,
+            lineNumber: b.line_number,
+            startClientX: e.clientX,
+            startClientY: e.clientY,
+            startNodeWx: b.nodeWx,
+            startNodeWy: b.nodeWy,
+            moved: false,
+          };
+          dragMoved = false;
+          return;
+        }
+      }
+    }
+
     isDragging = true;
     dragMoved = false;
     dragStartX = e.clientX;
@@ -992,9 +4254,58 @@ function startDioramaAndBoardLoop() {
 
   window.addEventListener("mousemove", (e) => {
     const rect = canvas.getBoundingClientRect();
-    if (rect.width > 0 && rect.height > 0) {
-      mouseNormX = ((e.clientX - rect.left) / rect.width - 0.5) * 2;
-      mouseNormY = ((e.clientY - rect.top) / rect.height - 0.5) * 2;
+
+    // Item 4: Active Free Node Dragging (1:1 cursor tracking in both 2D and 2.5D/3D)
+    if (draggingNode) {
+      const dxScreen = e.clientX - draggingNode.startClientX;
+      const dyScreen = e.clientY - draggingNode.startClientY;
+      if (Math.hypot(dxScreen, dyScreen) > 4) {
+        draggingNode.moved = true;
+        dragMoved = true;
+      }
+      if (draggingNode.moved) {
+        const px = dxScreen / zoom;
+        const py = dyScreen / zoom;
+        let dWx = px;
+        let dWy = py;
+        if (activeViewMode === "3d") {
+          // Invert the 2.5D isometric ground projection matrix so the 3D node slides 1:1 under cursor
+          const cosY = Math.cos(cameraYaw);
+          const sinY = Math.sin(cameraYaw);
+          const a = cosY;
+          const b = -sinY * 0.48;
+          const c = sinY * 0.28 * cameraPitch;
+          const d = cosY * cameraPitch;
+          const det = a * d - b * c || 1;
+          dWx = (d * px - b * py) / det;
+          dWy = (-c * px + a * py) / det;
+        }
+        const nextWx = Math.round(draggingNode.startNodeWx + dWx);
+        const nextWy = Math.round(draggingNode.startNodeWy + dWy);
+        const customKey = getCustomNodePosKey(
+          draggingNode.nodeId,
+          draggingNode.branchId,
+          activeViewMode,
+        );
+        customNodePosMap.set(customKey, { wx: nextWx, wy: nextWy });
+        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.35);
+        canvas.style.cursor = "grabbing";
+      }
+      return;
+    }
+
+    if (isOrbitDragging) {
+      const dx = e.clientX - dragStartX;
+      const dy = e.clientY - dragStartY;
+      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
+        dragMoved = true;
+      }
+      targetCameraYaw = Math.max(-0.52, Math.min(0.52, targetCameraYaw + dx * 0.0045));
+      targetCameraPitch = Math.max(0.52, Math.min(0.92, targetCameraPitch + dy * 0.0035));
+      cameraMotionEnergy = Math.min(1.0, cameraMotionEnergy + Math.hypot(dx, dy) * 0.032);
+      dragStartX = e.clientX;
+      dragStartY = e.clientY;
+      return;
     }
 
     if (isDragging) {
@@ -1007,39 +4318,83 @@ function startDioramaAndBoardLoop() {
       panY += dy;
       targetPanX = panX;
       targetPanY = panY;
+      cameraMotionEnergy = Math.min(1.0, cameraMotionEnergy + Math.hypot(dx, dy) * 0.025);
       dragStartX = e.clientX;
       dragStartY = e.clientY;
       return;
     }
 
-    // Hover hit-testing for nodes
+    // Convert screen cursor (mx, my) into world-space (wx, wy) for exact hit-testing
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
+    const worldMouseX = (mx - panX) / zoom;
+    const worldMouseY = (my - panY) / zoom;
+
     let foundHover: string | null = null;
     for (let i = renderedNodeHitBoxes.length - 1; i >= 0; i--) {
       const b = renderedNodeHitBoxes[i];
-      if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
+      if (
+        worldMouseX >= b.wx &&
+        worldMouseX <= b.wx + b.ww &&
+        worldMouseY >= b.wy &&
+        worldMouseY <= b.wy + b.wh
+      ) {
         foundHover = b.node_id;
         break;
       }
     }
     if (foundHover !== hoveredNodeId) {
       hoveredNodeId = foundHover;
-      canvas.style.cursor = foundHover ? "pointer" : "grab";
-      updateFloatingNodeInspector();
+      canvas.style.cursor = foundHover ? "grab" : "default";
     }
+
+    // Track hovered document territory so its faded background & header highlight smoothly on focus
+    let foundTerritory: string | null = null;
+    for (let i = renderedTerritoryHitBoxes.length - 1; i >= 0; i--) {
+      const tb = renderedTerritoryHitBoxes[i];
+      if (
+        worldMouseX >= tb.wx &&
+        worldMouseX <= tb.wx + tb.ww &&
+        worldMouseY >= tb.wy &&
+        worldMouseY <= tb.wy + tb.wh
+      ) {
+        foundTerritory = tb.case_id;
+        break;
+      }
+    }
+    hoveredTerritoryId = foundTerritory;
   });
 
   window.addEventListener("mouseup", () => {
+    if (draggingNode) {
+      if (draggingNode.moved) {
+        saveCustomNodePositionsToStorage();
+      }
+      draggingNode = null;
+      canvas.style.cursor = hoveredNodeId ? "grab" : "default";
+    }
     isDragging = false;
+    isOrbitDragging = false;
   });
 
+  // Zoom around mouse cursor position smoothly
   canvas.addEventListener(
     "wheel",
     (e) => {
       e.preventDefault();
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+
       const factor = e.deltaY < 0 ? 1.08 : 0.92;
-      targetZoom = Math.max(0.42, Math.min(2.2, targetZoom * factor));
+      const nextZoom = Math.max(0.45, Math.min(2.1, targetZoom * factor));
+      const zoomRatio = nextZoom / targetZoom;
+
+      targetPanX = mx - (mx - targetPanX) * zoomRatio;
+      targetPanY = my - (my - targetPanY) * zoomRatio;
+      targetZoom = nextZoom;
+      cameraMotionEnergy = Math.min(1.0, cameraMotionEnergy + 0.35);
+
       const zoomLabel = document.getElementById("canvas-zoom-label");
       if (zoomLabel) {
         zoomLabel.textContent = `${Math.round(targetZoom * 100)}%`;
@@ -1054,25 +4409,55 @@ function startDioramaAndBoardLoop() {
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
 
-    // 1. Check node hitboxes first
+    if (Math.hypot(mx - gimbalHitRect.x, my - gimbalHitRect.y) <= gimbalHitRect.r) {
+      cycleViewPresetOrMode();
+      return;
+    }
+
+    const worldMouseX = (mx - panX) / zoom;
+    const worldMouseY = (my - panY) / zoom;
+
     for (let i = renderedNodeHitBoxes.length - 1; i >= 0; i--) {
       const b = renderedNodeHitBoxes[i];
-      if (mx >= b.x && mx <= b.x + b.w && my >= b.y && my <= b.y + b.h) {
+      if (
+        worldMouseX >= b.wx &&
+        worldMouseX <= b.wx + b.ww &&
+        worldMouseY >= b.wy &&
+        worldMouseY <= b.wy + b.wh
+      ) {
+        // Item 5: Clicking a node selects it (`focusedNodeId`) and highlights its causal chain
         focusedNodeId = b.node_id;
-        void jumpToNodeInProject(b.case_id, b.line_number, b.node_id);
+        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.52);
+        void selectNodeOnCanvas(b.case_id, b.line_number, b.node_id, false);
+        renderAgentContextBar();
+        if (rightPanelView === "doc") {
+          showToast(`#${b.node_id} · L${b.line_number}`, "NODE");
+        }
         return;
       }
     }
 
-    // 2. Check Document Territory Header hitboxes
     for (const tb of renderedTerritoryHitBoxes) {
-      if (mx >= tb.x && mx <= tb.x + tb.w && my >= tb.y && my <= tb.y + 38) {
+      if (
+        worldMouseX >= tb.wx &&
+        worldMouseX <= tb.wx + tb.ww &&
+        worldMouseY >= tb.wy &&
+        worldMouseY <= tb.wy + 46
+      ) {
         centerCameraOnTerritory(tb.case_id);
         void callIpc("open_markdown_file", { rel_path: tb.rel_path });
-        showToast(`Opened ${tb.title}`, "DOCUMENT");
+        if (canvasDrawerState !== "expanded") {
+          setCanvasDrawerState("peek");
+        }
+        showToast(tb.title, "DOCUMENT");
         return;
       }
     }
+
+    // Clicking empty canvas space clears node selection (`focusedNodeId = null`) so chain highlight resets.
+    // The right drawer (both 文档 and 助理) preserves its current expansion state.
+    focusedNodeId = null;
+    renderAgentContextBar();
   });
 
   let animTick = 0;
@@ -1080,19 +4465,33 @@ function startDioramaAndBoardLoop() {
   function renderFrame() {
     animTick += 0.016;
 
-    // Spring interpolation for camera pan, zoom, parallax, and 2D<->3D morphing
-    panX += (targetPanX - panX) * 0.16;
-    panY += (targetPanY - panY) * 0.16;
+    // Measure camera velocity before updating spring positions to drive 3D edge & particle reveal/fade
+    const panVel = Math.hypot(targetPanX - panX, targetPanY - panY);
+    const zoomVel = Math.abs(targetZoom - zoom) * 320;
+    const orbitVel =
+      (Math.abs(targetCameraYaw - cameraYaw) + Math.abs(targetCameraPitch - cameraPitch)) * 480;
+    const instantVel = Math.min(1.0, (panVel + zoomVel + orbitVel) * 0.025);
+    cameraMotionEnergy = Math.max(instantVel, cameraMotionEnergy * 0.93);
+    if (cameraMotionEnergy < 0.004) {
+      cameraMotionEnergy = 0;
+    }
+
+    panX += (targetPanX - panX) * 0.18;
+    panY += (targetPanY - panY) * 0.18;
     zoom += (targetZoom - zoom) * 0.18;
+    cameraYaw += (targetCameraYaw - cameraYaw) * 0.14;
+    cameraPitch += (targetCameraPitch - cameraPitch) * 0.14;
 
     const targetMorph = activeViewMode === "3d" ? 1.0 : 0.0;
-    modeMorph += (targetMorph - modeMorph) * 0.14;
+    modeMorph += (targetMorph - modeMorph) * 0.16;
     if (Math.abs(targetMorph - modeMorph) < 0.002) {
       modeMorph = targetMorph;
     }
 
-    smoothParallaxX += (mouseNormX * 14 * modeMorph - smoothParallaxX) * 0.1;
-    smoothParallaxY += (mouseNormY * 10 * modeMorph - smoothParallaxY) * 0.1;
+    if (temporalWaveAlpha > 0.01) {
+      temporalWaveRadius += 26;
+      temporalWaveAlpha *= 0.92;
+    }
 
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas!.getBoundingClientRect();
@@ -1109,786 +4508,1748 @@ function startDioramaAndBoardLoop() {
 
     const w = rect.width;
     const h = rect.height;
-
-    // 1. Background Surface & Perspective Floor Grid
     const theme = SNAP?.active_theme_id ?? "tva_timeline";
-    const bgHex =
-      theme === "blueprint_cad"
-        ? "#07101E"
-        : theme === "outer_wilds_stars"
-          ? "#07070E"
-          : "#09090C";
-    ctx!.fillStyle = bgHex;
-    ctx!.fillRect(0, 0, w, h);
 
-    // Subtle radial ambient glow in 3D mode
-    if (modeMorph > 0.05) {
-      const radGrad = ctx!.createRadialGradient(
-        w * 0.5 + smoothParallaxX,
-        h * 0.45 + smoothParallaxY,
-        40,
-        w * 0.5,
-        h * 0.5,
-        Math.max(w, h) * 0.72,
-      );
-      radGrad.addColorStop(0, `rgba(99, 102, 241, ${0.07 * modeMorph})`);
-      radGrad.addColorStop(0.5, `rgba(16, 185, 129, ${0.025 * modeMorph})`);
-      radGrad.addColorStop(1, "rgba(9, 9, 12, 0)");
-      ctx!.fillStyle = radGrad;
-      ctx!.fillRect(0, 0, w, h);
-    }
+    // 1. Screen-Space Ambient Canvas Backdrop
+    drawScreenBackdrop(ctx!, w, h, theme, activeViewMode);
 
-    // Micro-dot grid
-    const gridStep = Math.max(16, Math.round(24 * zoom));
-    const offsetX = ((panX % gridStep) + gridStep) % gridStep;
-    const offsetY = ((panY % gridStep) + gridStep) % gridStep;
-    ctx!.fillStyle =
-      theme === "blueprint_cad" ? "rgba(56, 189, 248, 0.14)" : "rgba(255, 255, 255, 0.065)";
-    for (let gx = offsetX; gx < w; gx += gridStep) {
-      for (let gy = offsetY; gy < h; gy += gridStep) {
-        ctx!.fillRect(gx, gy, 1.3, 1.3);
-      }
-    }
+    // 2. Unified World-Space Affine Transform (Eliminates all font-size rounding & text jitter during zoom!)
+    ctx!.save();
+    ctx!.translate(panX, panY);
+    ctx!.scale(zoom, zoom);
 
     if (SNAP && SNAP.scene) {
-      const scrubDate = SNAP.scrubber_timestamp;
-      const territories = computeProjectTerritories();
-      const spotlightSet = computeConnectedSubgraph(hoveredNodeId ?? focusedNodeId);
-
-      // Fixed-perspective 3D projection function:
-      // Smoothly interpolates between 2D Layered Board (modeMorph=0) and 3D Fixed-Perspective Diorama (modeMorph=1)
-      const project3D = (wx: number, wy: number, wz: number) => {
-        // In 3D mode, apply subtle isometric foreshortening on Y + elevation lift on Z + mouse parallax
-        const foreshortenY = 1.0 - 0.16 * modeMorph;
-        const isoSkewX = (wy - 220) * -0.09 * modeMorph;
-        const sx =
-          70 + panX + smoothParallaxX * (1 + wz * 0.012) + (wx + isoSkewX) * zoom;
-        const sy =
-          84 +
-          panY +
-          smoothParallaxY * (1 + wz * 0.012) +
-          (wy * foreshortenY - wz * 1.15 * modeMorph) * zoom;
-        return { sx, sy };
-      };
-
-      // Map each visible node to its World (wx, wy, wz) and Screen (sx, sy) coordinates
-      const nodeCoords = new Map<
-        string,
-        {
-          sx: number;
-          sy: number;
-          floorSx: number;
-          floorSy: number;
-          wx: number;
-          wy: number;
-          wz: number;
-          node: NodeSpatialLayout;
-          effectiveStatus: string;
-          inSpotlight: boolean;
-        }
-      >();
-
-      // Group nodes per territory to compute local coordinates cleanly
-      const territoryNodeCounter = new Map<string, number>();
-      const territoryBounds = new Map<
-        string,
-        {
-          minX: number;
-          minY: number;
-          maxX: number;
-          maxY: number;
-          info: TerritoryLayoutInfo;
-          nodeCount: number;
-        }
-      >();
-
-      for (const [tid, tinfo] of territories.entries()) {
-        territoryBounds.set(tid, {
-          minX: tinfo.originX,
-          minY: tinfo.originY,
-          maxX: tinfo.originX + 560,
-          maxY: tinfo.originY + 280,
-          info: tinfo,
-          nodeCount: 0,
-        });
+      if (activeViewMode === "2d") {
+        render2DWorkflowScene(ctx!, theme, animTick, draggingNode?.nodeId ?? null, w, h);
+      } else {
+        render3DIsometricSandboxScene(ctx!, theme, animTick, w, h, draggingNode?.nodeId ?? null);
       }
-
-      for (const n of SNAP.scene.nodes) {
-        if (scrubDate && n.event_time && n.event_time > scrubDate && n.recorded_at > scrubDate) {
-          continue;
-        }
-
-        // Resolve which Document Territory this node belongs to
-        let territoryKey = n.case_id;
-        if (!territories.has(territoryKey)) {
-          const matched = Array.from(territories.values()).find(
-            (t) =>
-              t.case_id === n.case_id ||
-              (t.kind === "principle" && (n.layer === 5 || n.node_type === "principle")),
-          );
-          if (matched) {
-            territoryKey = matched.case_id;
-          } else if (canvasScope === "file") {
-            continue;
-          }
-        }
-
-        const tinfo = territories.get(territoryKey);
-        if (!tinfo) continue;
-
-        const localIdx = territoryNodeCounter.get(territoryKey) ?? 0;
-        territoryNodeCounter.set(territoryKey, localIdx + 1);
-
-        let effectiveStatus = n.status;
-        if (
-          scrubDate &&
-          n.status === "falsified" &&
-          n.invalidated_at &&
-          n.invalidated_at > scrubDate
-        ) {
-          effectiveStatus = "active";
-        }
-
-        const cleanId = n.node_id.replace(/^#/, "");
-        const isHoveredOrFocused = cleanId === hoveredNodeId || cleanId === focusedNodeId;
-
-        // Smooth hover lift spring
-        const curLift = nodeHoverLiftMap.get(cleanId) ?? 0;
-        const targetLift = isHoveredOrFocused ? 14 : 0;
-        const nextLift = curLift + (targetLift - curLift) * 0.22;
-        nodeHoverLiftMap.set(cleanId, nextLift);
-
-        // Local layout inside the Document Territory
-        const colInTerritory = localIdx % 2;
-        const rowInTerritory = Math.floor(localIdx / 2);
-        const branchOffsetY = n.branch_id === "main" ? 0 : 115;
-
-        const wx = tinfo.originX + 36 + colInTerritory * 276 + (n.branch_id === "main" ? 0 : 28);
-        const wy = tinfo.originY + 62 + rowInTerritory * 124 + branchOffsetY;
-
-        // Epistemic 3D elevation (wz):
-        // Decisions & Principles stand on higher 3D pedestals; What-If branches float on an elevated deck
-        const baseElevation =
-          n.branch_id !== "main"
-            ? 38
-            : n.layer >= 4
-              ? 28
-              : n.node_type === "note"
-                ? 20
-                : 14;
-        const wz = baseElevation * modeMorph + nextLift;
-
-        const floorPt = project3D(wx + 115, wy + 44, 0);
-        const topPt = project3D(wx + 115, wy + 44, wz);
-
-        const bnd = territoryBounds.get(territoryKey);
-        if (bnd) {
-          bnd.nodeCount++;
-          bnd.maxX = Math.max(bnd.maxX, wx + 266);
-          bnd.maxY = Math.max(bnd.maxY, wy + 115);
-        }
-
-        const inSpotlight = !spotlightSet || spotlightSet.has(cleanId);
-
-        nodeCoords.set(`${cleanId}::${n.branch_id}`, {
-          sx: topPt.sx,
-          sy: topPt.sy,
-          floorSx: floorPt.sx,
-          floorSy: floorPt.sy,
-          wx,
-          wy,
-          wz,
-          node: n,
-          effectiveStatus,
-          inSpotlight,
-        });
-        if (n.branch_id === "main") {
-          nodeCoords.set(cleanId, {
-            sx: topPt.sx,
-            sy: topPt.sy,
-            floorSx: floorPt.sx,
-            floorSy: floorPt.sy,
-            wx,
-            wy,
-            wz,
-            node: n,
-            effectiveStatus,
-            inSpotlight,
-          });
-        }
-      }
-
-      // ── Layer 1: Render Document Territory Slabs (2D Zone Plates <-> 3D Beveled Obsidian Slabs) ──
-      const nextTerritoryBoxes: ScreenTerritoryHitBox[] = [];
-      for (const bnd of territoryBounds.values()) {
-        const tl = project3D(bnd.minX, bnd.minY, 0);
-        const br = project3D(bnd.maxX, bnd.maxY, 0);
-        const slabX = tl.sx;
-        const slabY = tl.sy;
-        const slabW = Math.max(280 * zoom, br.sx - tl.sx);
-        const slabH = Math.max(160 * zoom, br.sy - tl.sy);
-        const slabThickness = 14 * zoom * modeMorph;
-
-        nextTerritoryBoxes.push({
-          case_id: bnd.info.case_id,
-          rel_path: bnd.info.rel_path,
-          title: bnd.info.title,
-          x: slabX,
-          y: slabY,
-          w: slabW,
-          h: slabH,
-        });
-
-        const isActiveDoc = bnd.info.rel_path === SNAP.active_file_path;
-
-        // 3D Ground Shadow & Extruded Slab Side Walls when modeMorph > 0.05
-        if (slabThickness > 0.8) {
-          ctx!.save();
-          ctx!.shadowColor = "rgba(0, 0, 0, 0.72)";
-          ctx!.shadowBlur = 24 * zoom;
-          ctx!.shadowOffsetY = 12 * zoom;
-          ctx!.fillStyle = "rgba(9, 9, 12, 0.9)";
-          drawRoundedRect(ctx!, slabX, slabY, slabW, slabH, 10 * zoom);
-          ctx!.fill();
-          ctx!.restore();
-
-          // 3D Front Bevel Wall
-          const wallGrad = ctx!.createLinearGradient(
-            slabX,
-            slabY + slabH,
-            slabX,
-            slabY + slabH + slabThickness,
-          );
-          wallGrad.addColorStop(
-            0,
-            isActiveDoc ? "rgba(30, 32, 48, 0.96)" : "rgba(20, 20, 28, 0.95)",
-          );
-          wallGrad.addColorStop(1, "rgba(9, 9, 13, 0.98)");
-          ctx!.fillStyle = wallGrad;
-          ctx!.beginPath();
-          ctx!.moveTo(slabX + 6 * zoom, slabY + slabH);
-          ctx!.lineTo(slabX + slabW - 6 * zoom, slabY + slabH);
-          ctx!.lineTo(slabX + slabW - 2 * zoom, slabY + slabH + slabThickness);
-          ctx!.lineTo(slabX + 2 * zoom, slabY + slabH + slabThickness);
-          ctx!.closePath();
-          ctx!.fill();
-          ctx!.strokeStyle = isActiveDoc
-            ? "rgba(99, 102, 241, 0.32)"
-            : "rgba(255, 255, 255, 0.06)";
-          ctx!.lineWidth = 1;
-          ctx!.stroke();
-        }
-
-        // Territory Top Surface Plate
-        const topGrad = ctx!.createLinearGradient(slabX, slabY, slabX, slabY + slabH);
-        if (bnd.info.kind === "principle") {
-          topGrad.addColorStop(0, "rgba(28, 22, 16, 0.84)");
-          topGrad.addColorStop(1, "rgba(15, 13, 12, 0.88)");
-        } else if (isActiveDoc) {
-          topGrad.addColorStop(0, "rgba(22, 24, 36, 0.86)");
-          topGrad.addColorStop(1, "rgba(13, 14, 21, 0.9)");
-        } else {
-          topGrad.addColorStop(0, "rgba(17, 17, 23, 0.78)");
-          topGrad.addColorStop(1, "rgba(11, 11, 15, 0.84)");
-        }
-
-        ctx!.fillStyle = topGrad;
-        drawRoundedRect(ctx!, slabX, slabY, slabW, slabH, 10 * zoom);
-        ctx!.fill();
-
-        ctx!.strokeStyle =
-          bnd.info.kind === "principle"
-            ? "rgba(245, 158, 11, 0.32)"
-            : isActiveDoc
-              ? "rgba(99, 102, 241, 0.48)"
-              : "rgba(255, 255, 255, 0.08)";
-        ctx!.lineWidth = isActiveDoc ? 1.5 : 1;
-        ctx!.stroke();
-
-        // Subtle inner engineering grid lines on 3D slab deck
-        if (modeMorph > 0.2) {
-          ctx!.strokeStyle = `rgba(255, 255, 255, ${0.025 * modeMorph})`;
-          ctx!.lineWidth = 1;
-          const step = 48 * zoom;
-          for (let lx = slabX + step; lx < slabX + slabW - 10; lx += step) {
-            ctx!.beginPath();
-            ctx!.moveTo(lx, slabY + 34 * zoom);
-            ctx!.lineTo(lx, slabY + slabH - 6 * zoom);
-            ctx!.stroke();
-          }
-        }
-
-        // Territory Header Bar
-        ctx!.fillStyle =
-          bnd.info.kind === "principle"
-            ? "rgba(245, 158, 11, 0.14)"
-            : isActiveDoc
-              ? "rgba(99, 102, 241, 0.16)"
-              : "rgba(255, 255, 255, 0.04)";
-        drawRoundedRect(
-          ctx!,
-          slabX + 10 * zoom,
-          slabY + 8 * zoom,
-          slabW - 20 * zoom,
-          26 * zoom,
-          6 * zoom,
-        );
-        ctx!.fill();
-
-        // Territory Kind Pill & Title
-        const badgeColor = bnd.info.kind === "principle" ? "#FBBF24" : "#818CF8";
-        ctx!.fillStyle = badgeColor;
-        ctx!.font = `600 ${Math.max(9, Math.round(10 * zoom))}px "JetBrains Mono", monospace`;
-        const kindTag = bnd.info.kind === "principle" ? "PRINCIPLES" : "CASE TERRITORY";
-        ctx!.fillText(kindTag, slabX + 18 * zoom, slabY + 24.5 * zoom);
-
-        ctx!.fillStyle = "#F4F4F6";
-        ctx!.font = `600 ${Math.max(10, Math.round(12 * zoom))}px -apple-system, "Inter", "PingFang SC", sans-serif`;
-        ctx!.fillText(bnd.info.title, slabX + 114 * zoom, slabY + 24.5 * zoom);
-
-        ctx!.fillStyle = "#71717A";
-        ctx!.font = `500 ${Math.max(9, Math.round(10 * zoom))}px "JetBrains Mono", monospace`;
-        ctx!.fillText(
-          `${bnd.info.rel_path} · ${bnd.nodeCount} nodes`,
-          slabX + slabW - 185 * zoom,
-          slabY + 24.5 * zoom,
-        );
-      }
-      renderedTerritoryHitBoxes = nextTerritoryBoxes;
-
-      // ── Layer 2: In 3D Mode, Render Pedestal Floor Drop Shadows, Socket Rings & Vertical Laser Stems ──
-      if (modeMorph > 0.05) {
-        for (const [, item] of nodeCoords.entries()) {
-          if (
-            item.node.branch_id === "main" &&
-            nodeCoords.has(`${item.node.node_id.replace(/^#/, "")}::main`)
-          ) {
-            continue;
-          }
-          ctx!.save();
-          ctx!.globalAlpha = (item.inSpotlight ? 1.0 : 0.25) * modeMorph;
-
-          const accent = statusAccentColor(item.effectiveStatus, item.node.branch_id);
-
-          // Floor Drop Shadow on Territory Slab
-          ctx!.fillStyle = "rgba(0, 0, 0, 0.52)";
-          ctx!.beginPath();
-          ctx!.ellipse(
-            item.floorSx,
-            item.floorSy + 12 * zoom,
-            92 * zoom,
-            24 * zoom,
-            0,
-            0,
-            Math.PI * 2,
-          );
-          ctx!.fill();
-
-          // Glowing 3D Floor Socket Ring
-          ctx!.strokeStyle = accent;
-          ctx!.lineWidth = 1.4;
-          ctx!.beginPath();
-          ctx!.ellipse(item.floorSx, item.floorSy, 11 * zoom, 5 * zoom, 0, 0, Math.PI * 2);
-          ctx!.stroke();
-
-          // Vertical Laser Anchor Stem connecting Slab Floor (wz=0) to 3D Node Block (wz)
-          const stemGrad = ctx!.createLinearGradient(
-            item.floorSx,
-            item.floorSy,
-            item.sx,
-            item.sy,
-          );
-          stemGrad.addColorStop(0, accent);
-          stemGrad.addColorStop(1, "rgba(255,255,255,0.85)");
-          ctx!.strokeStyle = stemGrad;
-          ctx!.lineWidth = 2.0 * zoom;
-          ctx!.beginPath();
-          ctx!.moveTo(item.floorSx, item.floorSy);
-          ctx!.lineTo(item.sx, item.sy + 32 * zoom);
-          ctx!.stroke();
-
-          ctx!.restore();
-        }
-      }
-
-      // ── Layer 3: Render High-Fidelity 2D/3D Causal Chains (Floor Shadows + 3D Arched Energy Conduits + Comets) ──
-      for (const e of SNAP.scene.edges) {
-        const sClean = e.source_id.replace(/^#/, "");
-        const tClean = e.target_id.replace(/^#/, "");
-        const s = nodeCoords.get(`${sClean}::${e.branch_id}`) ?? nodeCoords.get(sClean);
-        const t = nodeCoords.get(`${tClean}::${e.branch_id}`) ?? nodeCoords.get(tClean);
-        if (!s || !t) continue;
-
-        const isNeg = e.polarity === "negative";
-        const isWhatIf = e.branch_id !== "main";
-        const isCrossDoc = s.node.case_id !== t.node.case_id;
-        const chainInSpotlight =
-          !spotlightSet || (spotlightSet.has(sClean) && spotlightSet.has(tClean));
-
-        const primaryColor = isNeg
-          ? "#F43F5E"
-          : isWhatIf
-            ? "#38BDF8"
-            : isCrossDoc
-              ? "#F59E0B"
-              : "#818CF8";
-        const secondaryColor = isNeg
-          ? "#FB7185"
-          : isWhatIf
-            ? "#7DD3FC"
-            : isCrossDoc
-              ? "#38BDF8"
-              : "#34D399";
-
-        ctx!.save();
-        ctx!.globalAlpha = chainInSpotlight ? 1.0 : 0.16;
-
-        // Calculate 3D Arch Control Points:
-        // In 2D mode (modeMorph=0), smooth S-curve in the XY plane.
-        // In 3D mode (modeMorph=1), high-arch catenary suspension conduit vaulting upward in Z!
-        const dist = Math.hypot(t.sx - s.sx, t.sy - s.sy);
-        const archLift =
-          (isCrossDoc ? 92 : isNeg ? 76 : 54) * zoom * modeMorph +
-          Math.min(45 * zoom, dist * 0.12) * modeMorph;
-
-        const c1x = s.sx + (t.sx - s.sx) * 0.32;
-        const c1y = s.sy + (t.sy - s.sy) * 0.15 - archLift;
-        const c2x = s.sx + (t.sx - s.sx) * 0.68;
-        const c2y = t.sy - (t.sy - s.sy) * 0.15 - archLift;
-
-        // 3A. In 3D Mode, Cast Curved Conduit Shadow onto Territory Floor
-        if (modeMorph > 0.15) {
-          ctx!.save();
-          ctx!.strokeStyle = "rgba(0, 0, 0, 0.38)";
-          ctx!.lineWidth = 4 * zoom;
-          ctx!.beginPath();
-          ctx!.moveTo(s.floorSx, s.floorSy);
-          ctx!.bezierCurveTo(
-            s.floorSx + (t.floorSx - s.floorSx) * 0.35,
-            s.floorSy,
-            s.floorSx + (t.floorSx - s.floorSx) * 0.65,
-            t.floorSy,
-            t.floorSx,
-            t.floorSy,
-          );
-          ctx!.stroke();
-          ctx!.restore();
-        }
-
-        // 3B. Pass 1: Outer Atmospheric Bloom Halo
-        ctx!.save();
-        ctx!.strokeStyle = primaryColor;
-        ctx!.globalAlpha = (chainInSpotlight ? 0.22 : 0.04) * (0.6 + 0.4 * modeMorph);
-        ctx!.lineWidth = (isCrossDoc ? 11 : 8.5) * zoom;
-        ctx!.lineCap = "round";
-        ctx!.beginPath();
-        ctx!.moveTo(s.sx, s.sy);
-        ctx!.bezierCurveTo(c1x, c1y, c2x, c2y, t.sx, t.sy);
-        ctx!.stroke();
-        ctx!.restore();
-
-        // 3C. Pass 2: Main Gradient Conduit Tube
-        const tubeGrad = ctx!.createLinearGradient(s.sx, s.sy, t.sx, t.sy);
-        tubeGrad.addColorStop(0, primaryColor);
-        tubeGrad.addColorStop(1, secondaryColor);
-        ctx!.strokeStyle = tubeGrad;
-        ctx!.lineWidth = (chainInSpotlight ? 3.0 : 1.8) * zoom;
-        if (isNeg) {
-          ctx!.setLineDash([7 * zoom, 5 * zoom]);
-        } else {
-          ctx!.setLineDash([]);
-        }
-        ctx!.beginPath();
-        ctx!.moveTo(s.sx, s.sy);
-        ctx!.bezierCurveTo(c1x, c1y, c2x, c2y, t.sx, t.sy);
-        ctx!.stroke();
-        ctx!.setLineDash([]);
-
-        // 3D. Pass 3: Hot Specular Core Filament (gives 3D physical cable/fiber-optic feel)
-        if (modeMorph > 0.2 && chainInSpotlight) {
-          ctx!.strokeStyle = isNeg ? "#FFE4E6" : "#EEF2FF";
-          ctx!.globalAlpha = 0.65 * modeMorph;
-          ctx!.lineWidth = 1.0 * zoom;
-          ctx!.beginPath();
-          ctx!.moveTo(s.sx, s.sy);
-          ctx!.bezierCurveTo(c1x, c1y, c2x, c2y, t.sx, t.sy);
-          ctx!.stroke();
-          ctx!.globalAlpha = chainInSpotlight ? 1.0 : 0.16;
-        }
-
-        // 3E. 3D Emitter & Receiver Socket Rings at Pedestal Connection Points
-        if (modeMorph > 0.25) {
-          ctx!.strokeStyle = primaryColor;
-          ctx!.lineWidth = 1.3 * zoom;
-          ctx!.beginPath();
-          ctx!.ellipse(s.sx, s.sy, 7 * zoom, 3.2 * zoom, 0, 0, Math.PI * 2);
-          ctx!.stroke();
-
-          ctx!.strokeStyle = secondaryColor;
-          ctx!.beginPath();
-          ctx!.ellipse(t.sx, t.sy, 7 * zoom, 3.2 * zoom, 0, 0, Math.PI * 2);
-          ctx!.stroke();
-        }
-
-        // 3F. Directional Arrowhead near Target
-        const arrowT = 0.86;
-        const ptNear = evalCubicBezier(s.sx, s.sy, c1x, c1y, c2x, c2y, t.sx, t.sy, arrowT);
-        const ptTip = evalCubicBezier(s.sx, s.sy, c1x, c1y, c2x, c2y, t.sx, t.sy, 0.91);
-        const angle = Math.atan2(ptTip.y - ptNear.y, ptTip.x - ptNear.x);
-        const arrowLen = 8.5 * zoom;
-        ctx!.fillStyle = secondaryColor;
-        ctx!.beginPath();
-        ctx!.moveTo(ptTip.x, ptTip.y);
-        ctx!.lineTo(
-          ptTip.x - arrowLen * Math.cos(angle - Math.PI / 6),
-          ptTip.y - arrowLen * Math.sin(angle - Math.PI / 6),
-        );
-        ctx!.lineTo(
-          ptTip.x - arrowLen * Math.cos(angle + Math.PI / 6),
-          ptTip.y - arrowLen * Math.sin(angle + Math.PI / 6),
-        );
-        ctx!.closePath();
-        ctx!.fill();
-
-        // 3G. Multi-Comet Energy Pulse Stream along the 3D Arch
-        if (chainInSpotlight) {
-          const speed = hoveredNodeId || focusedNodeId ? 0.55 : 0.32;
-          const cometCount = isCrossDoc ? 2 : 1;
-          for (let cIdx = 0; cIdx < cometCount; cIdx++) {
-            const basePhase = (animTick * speed + cIdx * 0.5) % 1.0;
-            // Draw tapered 5-segment comet tail
-            for (let tail = 0; tail < 5; tail++) {
-              const tSample = Math.max(0, basePhase - tail * 0.018);
-              const p = evalCubicBezier(s.sx, s.sy, c1x, c1y, c2x, c2y, t.sx, t.sy, tSample);
-              const radius = (4.2 - tail * 0.65) * zoom;
-              ctx!.fillStyle = tail === 0 ? "#FFFFFF" : secondaryColor;
-              ctx!.globalAlpha = (1 - tail * 0.18) * 0.95;
-              ctx!.beginPath();
-              ctx!.arc(p.x, p.y, Math.max(1, radius), 0, Math.PI * 2);
-              ctx!.fill();
-            }
-          }
-          ctx!.globalAlpha = 1.0;
-        }
-
-        // 3H. Apex Relation Badge (with CROSS-DOC indicator when bridging two `.md` files)
-        if (zoom >= 0.62) {
-          const mid = evalCubicBezier(s.sx, s.sy, c1x, c1y, c2x, c2y, t.sx, t.sy, 0.5);
-          const relText = isCrossDoc
-            ? `CROSS-DOC · ${e.relation}`
-            : isNeg
-              ? `! ${e.relation}`
-              : e.relation;
-          ctx!.font = `600 ${Math.max(9, Math.round(9.5 * zoom))}px "JetBrains Mono", monospace`;
-          const textW = ctx!.measureText(relText).width;
-          const pillW = textW + 12 * zoom;
-          const pillH = 16 * zoom;
-
-          ctx!.fillStyle = "rgba(9, 9, 13, 0.92)";
-          ctx!.strokeStyle = isCrossDoc
-            ? "rgba(245, 158, 11, 0.55)"
-            : isNeg
-              ? "rgba(244, 63, 94, 0.5)"
-              : "rgba(129, 140, 248, 0.38)";
-          ctx!.lineWidth = 1;
-          drawRoundedRect(ctx!, mid.x - pillW / 2, mid.y - pillH / 2, pillW, pillH, 4 * zoom);
-          ctx!.fill();
-          ctx!.stroke();
-
-          ctx!.fillStyle = isCrossDoc ? "#FCD34D" : isNeg ? "#FDA4AF" : "#C7D2FE";
-          ctx!.fillText(relText, mid.x - textW / 2, mid.y + 3.2 * zoom);
-        }
-
-        ctx!.restore();
-      }
-
-      // ── Layer 4: Render 2D Cards / 3D Extruded Node Pedestals (Sorted Back-to-Front by Y) ──
-      const nextHitBoxes: ScreenNodeHitBox[] = [];
-      const sortedNodes = Array.from(nodeCoords.entries())
-        .filter(
-          ([key, item]) =>
-            !(
-              item.node.branch_id === "main" &&
-              key === item.node.node_id.replace(/^#/, "") &&
-              nodeCoords.has(`${key}::main`)
-            ),
-        )
-        .sort((a, b) => a[1].sy - b[1].sy);
-
-      for (const [, item] of sortedNodes) {
-        const cleanId = item.node.node_id.replace(/^#/, "");
-        const isHighlightedEntity =
-          SNAP.highlighted_entity && item.node.content.includes(SNAP.highlighted_entity);
-        const isCursorFocused = focusedNodeId === cleanId || hoveredNodeId === cleanId;
-
-        const cardW = 232 * zoom;
-        const cardH = 92 * zoom;
-        const cardX = item.sx - cardW / 2;
-        const cardY = item.sy - cardH / 2;
-
-        nextHitBoxes.push({
-          node_id: cleanId,
-          case_id: item.node.case_id,
-          line_number: item.node.line_number,
-          x: cardX,
-          y: cardY,
-          w: cardW,
-          h: cardH,
-        });
-
-        ctx!.save();
-        ctx!.globalAlpha = item.inSpotlight ? 1.0 : 0.24;
-
-        const accentColor = statusAccentColor(item.effectiveStatus, item.node.branch_id);
-
-        // In 3D Mode, draw the 3D Extruded Pedestal Front & Right Walls underneath the Card Face!
-        const extrudeDepth = (item.node.layer >= 4 ? 12 : 8) * zoom * modeMorph;
-        if (extrudeDepth > 0.6) {
-          // 3D Pedestal Front Wall
-          const frontGrad = ctx!.createLinearGradient(
-            cardX,
-            cardY + cardH,
-            cardX,
-            cardY + cardH + extrudeDepth,
-          );
-          frontGrad.addColorStop(0, "rgba(28, 29, 42, 0.98)");
-          frontGrad.addColorStop(1, "rgba(12, 12, 18, 0.99)");
-          ctx!.fillStyle = frontGrad;
-          ctx!.beginPath();
-          ctx!.moveTo(cardX + 4 * zoom, cardY + cardH);
-          ctx!.lineTo(cardX + cardW - 4 * zoom, cardY + cardH);
-          ctx!.lineTo(cardX + cardW - 1 * zoom, cardY + cardH + extrudeDepth);
-          ctx!.lineTo(cardX + 1 * zoom, cardY + cardH + extrudeDepth);
-          ctx!.closePath();
-          ctx!.fill();
-          ctx!.strokeStyle = accentColor;
-          ctx!.lineWidth = 0.8;
-          ctx!.stroke();
-        }
-
-        // Card Shadow & Spotlight Halo
-        ctx!.save();
-        ctx!.shadowColor = isCursorFocused ? accentColor : "rgba(0, 0, 0, 0.6)";
-        ctx!.shadowBlur = isCursorFocused ? 22 * zoom : 14 * zoom;
-        ctx!.shadowOffsetY = 5 * zoom;
-
-        const cardGrad = ctx!.createLinearGradient(cardX, cardY, cardX, cardY + cardH);
-        if (isCursorFocused) {
-          cardGrad.addColorStop(0, "rgba(31, 32, 48, 0.98)");
-          cardGrad.addColorStop(1, "rgba(20, 21, 31, 0.98)");
-        } else {
-          cardGrad.addColorStop(0, "rgba(23, 23, 31, 0.95)");
-          cardGrad.addColorStop(1, "rgba(15, 15, 21, 0.96)");
-        }
-        ctx!.fillStyle = cardGrad;
-        drawRoundedRect(ctx!, cardX, cardY, cardW, cardH, 8 * zoom);
-        ctx!.fill();
-        ctx!.restore();
-
-        // Card Hairline Border + Top Specular Rim
-        ctx!.strokeStyle = isCursorFocused
-          ? accentColor
-          : isHighlightedEntity
-            ? "#38BDF8"
-            : "rgba(255, 255, 255, 0.11)";
-        ctx!.lineWidth = isCursorFocused || isHighlightedEntity ? 1.8 : 1;
-        drawRoundedRect(ctx!, cardX, cardY, cardW, cardH, 8 * zoom);
-        ctx!.fill();
-        ctx!.stroke();
-
-        // Left Status Accent Bar
-        ctx!.fillStyle = accentColor;
-        drawRoundedRect(
-          ctx!,
-          cardX + 1,
-          cardY + 6 * zoom,
-          3.2 * zoom,
-          cardH - 12 * zoom,
-          2 * zoom,
-        );
-        ctx!.fill();
-
-        // Tier 1: Status Beacon + #id + Type Badge + Date
-        const padX = cardX + 12 * zoom;
-        const row1Y = cardY + 18 * zoom;
-
-        ctx!.fillStyle = accentColor;
-        ctx!.beginPath();
-        ctx!.arc(padX + 3.5 * zoom, row1Y - 3.5 * zoom, 3.2 * zoom, 0, Math.PI * 2);
-        ctx!.fill();
-
-        ctx!.fillStyle = "#F4F4F6";
-        ctx!.font = `600 ${Math.max(9, Math.round(11 * zoom))}px "JetBrains Mono", monospace`;
-        ctx!.fillText(`#${cleanId}`, padX + 11 * zoom, row1Y);
-
-        const typeLabel = item.node.node_type.toUpperCase();
-        ctx!.fillStyle = "#A1A1AA";
-        ctx!.font = `500 ${Math.max(8, Math.round(9.5 * zoom))}px "JetBrains Mono", monospace`;
-        ctx!.fillText(typeLabel, padX + 58 * zoom, row1Y);
-
-        const dateStr = item.node.event_time ?? "";
-        if (dateStr) {
-          ctx!.fillStyle = "#71717A";
-          ctx!.fillText(dateStr, cardX + cardW - 68 * zoom, row1Y);
-        }
-
-        // Tier 2: Two-line CJK Word-Wrapped Content
-        const summaryText = item.node.content || `${item.node.node_type} #${cleanId}`;
-        ctx!.fillStyle = item.effectiveStatus === "falsified" ? "#71717A" : "#E4E4E7";
-        ctx!.font = `400 ${Math.max(9, Math.round(11.2 * zoom))}px -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", sans-serif`;
-
-        const maxTextW = cardW - 24 * zoom;
-        const wrappedLines = wrapCjkText(ctx!, summaryText, maxTextW, 2);
-        wrappedLines.forEach((ln, idx) => {
-          const ly = cardY + (37 + idx * 15.5) * zoom;
-          ctx!.fillText(ln, padX, ly);
-          if (item.effectiveStatus === "falsified") {
-            const lw = ctx!.measureText(ln).width;
-            ctx!.strokeStyle = "rgba(244, 63, 94, 0.7)";
-            ctx!.lineWidth = 1;
-            ctx!.beginPath();
-            ctx!.moveTo(padX, ly - 3.5 * zoom);
-            ctx!.lineTo(padX + lw, ly - 3.5 * zoom);
-            ctx!.stroke();
-          }
-        });
-
-        // Tier 3: Footer Divider + Status/Case Badge + Line Jump Link
-        const footerY = cardY + cardH - 9 * zoom;
-        ctx!.strokeStyle = "rgba(255, 255, 255, 0.05)";
-        ctx!.lineWidth = 1;
-        ctx!.beginPath();
-        ctx!.moveTo(padX, cardY + cardH - 22 * zoom);
-        ctx!.lineTo(cardX + cardW - 10 * zoom, cardY + cardH - 22 * zoom);
-        ctx!.stroke();
-
-        ctx!.fillStyle = accentColor;
-        ctx!.font = `500 ${Math.max(8, Math.round(9.2 * zoom))}px "JetBrains Mono", monospace`;
-        const statusBadge =
-          item.effectiveStatus === "falsified"
-            ? `FALSIFIED @${item.node.invalidated_at ?? ""}`
-            : item.effectiveStatus === "stale"
-              ? "STALE · TAINTED"
-              : item.node.branch_id !== "main"
-                ? item.node.branch_id
-                : item.node.case_id;
-        ctx!.fillText(statusBadge.slice(0, 22), padX, footerY);
-
-        if (item.node.line_number > 0) {
-          ctx!.fillStyle = isCursorFocused ? "#A5B4FC" : "#71717A";
-          ctx!.fillText(`L${item.node.line_number} ↗`, cardX + cardW - 42 * zoom, footerY);
-        }
-
-        ctx!.restore();
-      }
-      renderedNodeHitBoxes = nextHitBoxes;
     }
+
+    ctx!.restore();
+
+    // 3. Screen-Space Temporal Ripple & Sandbox Gimbal Compass
+    if (temporalWaveAlpha > 0.02) {
+      ctx!.save();
+      ctx!.strokeStyle = `rgba(245, 158, 11, ${temporalWaveAlpha * 0.45})`;
+      ctx!.lineWidth = 2;
+      ctx!.beginPath();
+      ctx!.arc(w * 0.44, h * 0.5, temporalWaveRadius, 0, Math.PI * 2);
+      ctx!.stroke();
+      ctx!.restore();
+    }
+
+    drawSandboxGimbalCompass(ctx!, w, h, theme);
 
     ctx!.restore();
     requestAnimationFrame(renderFrame);
   }
 
   requestAnimationFrame(renderFrame);
+}
+
+function drawScreenBackdrop(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  theme: string,
+  viewMode: "2d" | "3d",
+) {
+  if (viewMode === "2d") {
+    ctx.fillStyle = "#09090C";
+    ctx.fillRect(0, 0, w, h);
+
+    // Clean 2D Workflow Dot-Matrix Grid
+    const step = Math.max(14, Math.round(22 * zoom));
+    const ox = ((panX % step) + step) % step;
+    const oy = ((panY % step) + step) % step;
+    ctx.fillStyle = "rgba(255, 255, 255, 0.055)";
+    for (let x = ox; x < w; x += step) {
+      for (let y = oy; y < h; y += step) {
+        ctx.fillRect(x, y, 1.2, 1.2);
+      }
+    }
+    return;
+  }
+
+  // 3D Isometric Low-Poly Sandbox Table Backdrop
+  ctx.fillStyle =
+    theme === "blueprint_cad"
+      ? "#06101E"
+      : theme === "outer_wilds_stars"
+        ? "#070712"
+        : "#090A0F";
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle Isometric Sandbox Table Grid Lines tilted in lockstep with `cameraYaw` & `cameraPitch`
+  ctx.save();
+  ctx.strokeStyle =
+    theme === "blueprint_cad"
+      ? "rgba(56, 189, 248, 0.036)"
+      : theme === "outer_wilds_stars"
+        ? "rgba(167, 139, 250, 0.036)"
+        : "rgba(255, 255, 255, 0.028)";
+  ctx.lineWidth = 1;
+  const isoStep = 76 * zoom;
+  if (isoStep >= 20) {
+    const cosY = Math.cos(cameraYaw);
+    const sinY = Math.sin(cameraYaw);
+    // Basis vector 1 (world X axis projected)
+    const uX = cosY;
+    const uY = sinY * 0.28 * cameraPitch;
+    // Basis vector 2 (world Y axis projected)
+    const vX = -sinY * 0.48;
+    const vY = cosY * cameraPitch;
+
+    const ox = ((panX % isoStep) + isoStep) % isoStep;
+    const oy = ((panY % isoStep) + isoStep) % isoStep;
+    ctx.beginPath();
+    for (let i = -18; i <= 28; i++) {
+      const startX = ox + i * isoStep;
+      ctx.moveTo(startX - vX * 1600, oy - vY * 1600);
+      ctx.lineTo(startX + vX * 1600, oy + vY * 1600);
+
+      const startY = oy + i * isoStep;
+      ctx.moveTo(ox - uX * 1600, startY - uY * 1600);
+      ctx.lineTo(ox + uX * 1600, startY + uY * 1600);
+    }
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// ============================================================================
+// MODE A: 2D WORKFLOW GRAPH UI/UX
+// (Multi-Layout + Free Dragging + Faded/Focus-Reactive Doc Territories + Selection-Only Chain Highlight)
+// ============================================================================
+
+function render2DWorkflowScene(
+  ctx: CanvasRenderingContext2D,
+  _theme: string,
+  animTick: number,
+  activelyDraggedNodeId: string | null = null,
+  viewportW = 1280,
+  viewportH = 800,
+) {
+  if (!SNAP) return;
+  const scrubDate = SNAP.scrubber_timestamp;
+  const territories = computeProjectTerritories("2d");
+
+  // Item 5: ONLY `focusedNodeId` (selected node) activates causal chain highlighting (`spotlightSet`)!
+  // Hovering a node (`hoveredNodeId`) only lifts that single node itself without chain highlighting!
+  const selectedCleanId = focusedNodeId ? focusedNodeId.replace(/^#/, "") : null;
+  const spotlightSet = computeConnectedSubgraph(selectedCleanId);
+  const padCfg = getTerritoryPaddingConfig("2d");
+
+  const CARD_W = 228;
+  const CARD_H = 82;
+
+  const nodeWorkflowCoords = new Map<
+    string,
+    {
+      nodeWx: number;
+      nodeWy: number;
+      wx: number;
+      wy: number;
+      inPortX: number;
+      inPortY: number;
+      outPortX: number;
+      outPortY: number;
+      node: NodeSpatialLayout;
+      effectiveStatus: string;
+      inSpotlight: boolean;
+      hoverLift: number;
+    }
+  >();
+
+  const territoryTotals = new Map<string, number>();
+  const territoryCounter = new Map<string, number>();
+  const territoryBounds = new Map<
+    string,
+    {
+      minX: number;
+      minY: number;
+      maxX: number;
+      maxY: number;
+      info: TerritoryLayoutInfo;
+      nodeCount: number;
+      hasFocusedOrHoveredNode: boolean;
+    }
+  >();
+
+  for (const [tid, tinfo] of territories.entries()) {
+    territoryBounds.set(tid, {
+      minX: Number.POSITIVE_INFINITY,
+      minY: Number.POSITIVE_INFINITY,
+      maxX: Number.NEGATIVE_INFINITY,
+      maxY: Number.NEGATIVE_INFINITY,
+      info: tinfo,
+      nodeCount: 0,
+      hasFocusedOrHoveredNode: false,
+    });
+  }
+
+  const visibleNodes: Array<{ n: NodeSpatialLayout; territoryKey: string }> = [];
+  for (const n of SNAP.scene.nodes) {
+    if (scrubDate && n.event_time && n.event_time > scrubDate && n.recorded_at > scrubDate) {
+      continue;
+    }
+    let territoryKey = n.case_id;
+    if (!territories.has(territoryKey)) {
+      const matched = Array.from(territories.values()).find(
+        (tItem) =>
+          tItem.case_id === n.case_id ||
+          (tItem.kind === "principle" && (n.layer === 5 || n.node_type === "principle")),
+      );
+      if (matched) {
+        territoryKey = matched.case_id;
+      } else if (canvasScope === "file") {
+        continue;
+      }
+    }
+    if (!territories.has(territoryKey)) continue;
+    visibleNodes.push({ n, territoryKey });
+    territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);
+  }
+
+  visibleNodes.forEach(({ n, territoryKey }, globalIdx) => {
+    const tinfo = territories.get(territoryKey)!;
+    const localIdx = territoryCounter.get(territoryKey) ?? 0;
+    territoryCounter.set(territoryKey, localIdx + 1);
+    const totalInTerritory = territoryTotals.get(territoryKey) ?? 1;
+
+    let effectiveStatus = n.status;
+    if (
+      scrubDate &&
+      n.status === "falsified" &&
+      n.invalidated_at &&
+      n.invalidated_at > scrubDate
+    ) {
+      effectiveStatus = "active";
+    }
+
+    const cleanId = n.node_id.replace(/^#/, "");
+    const isHovered = cleanId === hoveredNodeId;
+    const isSelected = cleanId === selectedCleanId;
+
+    // Item 5: Single-node hover lift animation (only the hovered node itself floats upward!)
+    const curLift = nodeHoverLiftMap.get(`2d::${cleanId}`) ?? 0;
+    const targetLift = isHovered ? 6.5 : isSelected ? 3.0 : 0;
+    const nextLift = curLift + (targetLift - curLift) * 0.24;
+    nodeHoverLiftMap.set(`2d::${cleanId}`, nextLift);
+
+    // Item 4: Check custom dragged node position first; otherwise use layout algorithm position
+    const customKey = getCustomNodePosKey(cleanId, n.branch_id, "2d");
+    const customPos = customNodePosMap.get(customKey);
+    const offset = computeTargetNodeOffsetInTerritory(
+      n,
+      localIdx,
+      totalInTerritory,
+      globalIdx,
+      "2d",
+    );
+    const targetCardX = customPos ? customPos.wx : tinfo.originX + offset.dx;
+    const targetCardY = customPos ? customPos.wy : tinfo.originY + offset.dy;
+    const isBeingDragged = activelyDraggedNodeId === cleanId;
+    const smoothPos = getInterpolatedNodeWorldPos(
+      `2d::${cleanId}::${n.branch_id}`,
+      targetCardX,
+      targetCardY,
+      isBeingDragged,
+    );
+    const baseCardX = smoothPos.wx;
+    const baseCardY = smoothPos.wy;
+    const cardX = baseCardX;
+    const cardY = baseCardY - nextLift;
+
+    const bnd = territoryBounds.get(territoryKey);
+    if (bnd) {
+      bnd.nodeCount++;
+      if (isHovered || isSelected) {
+        bnd.hasFocusedOrHoveredNode = true;
+      }
+      bnd.minX = Math.min(bnd.minX, baseCardX - padCfg.padX);
+      bnd.minY = Math.min(bnd.minY, baseCardY - padCfg.padTop);
+      bnd.maxX = Math.max(bnd.maxX, baseCardX + CARD_W + padCfg.padX);
+      bnd.maxY = Math.max(bnd.maxY, baseCardY + CARD_H + padCfg.padBottom);
+    }
+
+    const inSpotlight = !spotlightSet || spotlightSet.has(cleanId);
+    const entry = {
+      nodeWx: baseCardX,
+      nodeWy: baseCardY,
+      wx: cardX,
+      wy: cardY,
+      inPortX: cardX,
+      inPortY: cardY + CARD_H * 0.5,
+      outPortX: cardX + CARD_W,
+      outPortY: cardY + CARD_H * 0.5,
+      node: n,
+      effectiveStatus,
+      inSpotlight,
+      hoverLift: nextLift,
+    };
+
+    nodeWorkflowCoords.set(`${cleanId}::${n.branch_id}`, entry);
+    if (n.branch_id === "main") {
+      nodeWorkflowCoords.set(cleanId, entry);
+    }
+  });
+
+  const viewCenterWorldX = (viewportW * 0.44 - panX) / zoom;
+  const viewCenterWorldY = (viewportH * 0.48 - panY) / zoom;
+
+  // 1. Render 2D Document Territory Ranges (Item 3: Faded by default, Highlighted on Focus, Zero Header Overflow)
+  const nextTerritoryBoxes: WorldTerritoryHitBox[] = [];
+  for (const [tid, bnd] of territoryBounds.entries()) {
+    if (!Number.isFinite(bnd.minX)) {
+      bnd.minX = bnd.info.originX;
+      bnd.minY = bnd.info.originY;
+      bnd.maxX = bnd.info.originX + 560;
+      bnd.maxY = bnd.info.originY + 260;
+    }
+    const smoothBnd = getInterpolatedTerritoryBounds(
+      `2d::bnd::${tid}`,
+      bnd.minX,
+      bnd.minY,
+      bnd.maxX,
+      bnd.maxY,
+    );
+    const gx = smoothBnd.minX;
+    const gy = smoothBnd.minY;
+    const gw = Math.max(260, smoothBnd.maxX - smoothBnd.minX);
+    const gh = Math.max(150, smoothBnd.maxY - smoothBnd.minY);
+    const isActiveDoc = bnd.info.rel_path === SNAP.active_file_path;
+
+    // Check if this territory is in viewport focus or hovered/selected
+    const centerDist = Math.hypot(
+      gx + gw * 0.5 - viewCenterWorldX,
+      gy + gh * 0.5 - viewCenterWorldY,
+    );
+    const isViewportFocused = centerDist < 420 && zoom >= 0.85;
+    const isTerritoryFocused =
+      bnd.hasFocusedOrHoveredNode ||
+      hoveredTerritoryId === tid ||
+      (hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused);
+
+    const prevFocus = territoryFocusAlphaMap.get(`2d::${tid}`) ?? 0.15;
+    const targetFocus = isTerritoryFocused ? 1.0 : isActiveDoc ? 0.25 : 0.0;
+    const focusAlpha = prevFocus + (targetFocus - prevFocus) * 0.16;
+    territoryFocusAlphaMap.set(`2d::${tid}`, focusAlpha);
+
+    nextTerritoryBoxes.push({
+      case_id: bnd.info.case_id,
+      rel_path: bnd.info.rel_path,
+      title: bnd.info.title,
+      wx: gx,
+      wy: gy,
+      ww: gw,
+      wh: gh,
+    });
+
+    ctx.save();
+    // Clip to territory rounded rect so nothing ever bleeds outside the doc range
+    drawRoundedRect(ctx, gx, gy, gw, gh, 10);
+    ctx.fillStyle = `rgba(14, 15, 22, ${(0.20 + focusAlpha * 0.58).toFixed(3)})`;
+    ctx.fill();
+
+    const isPrinciple = bnd.info.kind === "principle";
+    ctx.strokeStyle = isPrinciple
+      ? `rgba(245, 158, 11, ${(0.08 + focusAlpha * 0.34).toFixed(3)})`
+      : `rgba(255, 255, 255, ${(0.042 + focusAlpha * 0.19).toFixed(3)})`;
+    ctx.lineWidth = 1 + focusAlpha * 0.5;
+    ctx.stroke();
+    ctx.clip();
+
+    // Top Info Bar inside 2D Doc Territory (strictly clipped & dynamically truncated -> zero overflow!)
+    const hdrX = gx + 8;
+    const hdrY = gy + 8;
+    const hdrW = Math.max(80, gw - 16);
+    const hdrH = 26;
+
+    ctx.fillStyle = `rgba(22, 23, 33, ${(0.24 + focusAlpha * 0.68).toFixed(3)})`;
+    drawRoundedRect(ctx, hdrX, hdrY, hdrW, hdrH, 6);
+    ctx.fill();
+
+    const contentAlpha = 0.36 + focusAlpha * 0.62;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(hdrX + 4, hdrY, hdrW - 8, hdrH);
+    ctx.clip();
+    ctx.globalAlpha = contentAlpha;
+
+    // 1) Compact Left Kind Badge Pill
+    const badgeLabel = isPrinciple ? "PRINCIPLE" : "CASE";
+    ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
+    const badgeW = ctx.measureText(badgeLabel).width + 12;
+    ctx.fillStyle = isPrinciple ? "rgba(245, 158, 11, 0.18)" : "rgba(255, 255, 255, 0.07)";
+    drawRoundedRect(ctx, hdrX + 6, hdrY + 5, badgeW, 16, 4);
+    ctx.fill();
+    ctx.fillStyle = isPrinciple ? "#FBBF24" : "#A1A1AA";
+    ctx.fillText(badgeLabel, hdrX + 12, hdrY + 16);
+
+    // 2) Right Metadata (only show path if territory is wide enough, otherwise compact node count)
+    const rightMetaText =
+      hdrW > 430 ? `${bnd.info.rel_path} · ${bnd.nodeCount}` : `${bnd.nodeCount}N`;
+    ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
+    const rightMetaW = ctx.measureText(rightMetaText).width;
+    ctx.fillStyle = "#71717A";
+    ctx.fillText(rightMetaText, hdrX + hdrW - rightMetaW - 8, hdrY + 16.5);
+
+    // 3) Truncated Document Title in between (guaranteed zero overlap / zero overflow)
+    const titleStartX = hdrX + 6 + badgeW + 8;
+    const maxTitleW = Math.max(24, hdrX + hdrW - rightMetaW - 18 - titleStartX);
+    ctx.fillStyle = "#F4F4F6";
+    ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    const fittedTitle = truncateTextToWidth(ctx, bnd.info.title, maxTitleW);
+    ctx.fillText(fittedTitle, titleStartX, hdrY + 16.8);
+
+    ctx.restore();
+    ctx.restore();
+  }
+  renderedTerritoryHitBoxes = nextTerritoryBoxes;
+
+  // 2. Render Soft Layout-Aware Port-to-Port Workflow Splines (Selection-Only Chain Focus Hierarchy)
+  for (const e of SNAP.scene.edges) {
+    const sClean = e.source_id.replace(/^#/, "");
+    const tClean = e.target_id.replace(/^#/, "");
+    const s = nodeWorkflowCoords.get(`${sClean}::${e.branch_id}`) ?? nodeWorkflowCoords.get(sClean);
+    const tNode =
+      nodeWorkflowCoords.get(`${tClean}::${e.branch_id}`) ?? nodeWorkflowCoords.get(tClean);
+    if (!s || !tNode) continue;
+
+    const isNeg = e.polarity === "negative" || e.polarity === "-";
+    const isWhatIf = e.branch_id !== "main";
+    const isCrossDoc = s.node.case_id !== tNode.node.case_id;
+    // Item 5: Only highlight edges when a node is SELECTED (`selectedCleanId`), not on hover!
+    const isDirectSelected =
+      selectedCleanId !== null && (sClean === selectedCleanId || tClean === selectedCleanId);
+    const inSpot = !spotlightSet || (spotlightSet.has(sClean) && spotlightSet.has(tClean));
+
+    const wireColor = isNeg
+      ? "#F43F5E"
+      : isWhatIf
+        ? "#38BDF8"
+        : isCrossDoc
+          ? "#F59E0B"
+          : "#6366F1";
+
+    const sx = s.outPortX;
+    const sy = s.outPortY;
+    const tx = tNode.inPortX;
+    const ty = tNode.inPortY;
+
+    const { c1x, c1y, c2x, c2y } = computeLayoutAwareSoftSpline(
+      sx,
+      sy,
+      tx,
+      ty,
+      activeLayoutAlgo,
+      0,
+    );
+
+    const edgeAlpha = isDirectSelected
+      ? 0.94
+      : selectedCleanId !== null
+        ? inSpot
+          ? 0.62
+          : 0.10
+        : Math.min(0.56, 0.28 + cameraMotionEnergy * 0.24);
+
+    ctx.save();
+    ctx.globalAlpha = edgeAlpha;
+
+    ctx.strokeStyle = wireColor;
+    ctx.lineWidth = isDirectSelected ? 2.1 : isCrossDoc ? 1.55 : 1.25;
+    if (isNeg) {
+      ctx.setLineDash([5, 4]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.bezierCurveTo(c1x, c1y, c2x, c2y, tx, ty);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    const showParticle =
+      activeEdgeIntensity === "full"
+        ? inSpot
+        : activeEdgeIntensity === "minimal"
+          ? isDirectSelected
+          : isDirectSelected || (inSpot && cameraMotionEnergy > 0.06);
+
+    if (showParticle) {
+      const particleAlpha = isDirectSelected
+        ? 0.95
+        : activeEdgeIntensity === "full"
+          ? 0.72
+          : Math.min(0.82, cameraMotionEnergy * 0.95);
+      const tPulse = (animTick * (isDirectSelected ? 0.38 : 0.28)) % 1.0;
+      const p = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, tPulse);
+      ctx.save();
+      ctx.globalAlpha = particleAlpha;
+      ctx.fillStyle = "#F4F4F6";
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, isDirectSelected ? 3.1 : 2.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (isDirectSelected || (selectedCleanId !== null && inSpot && isCrossDoc)) {
+      const mid = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.5);
+      const relLabel = isNeg ? `! ${e.relation}` : e.relation;
+      ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
+      const tw = ctx.measureText(relLabel).width + 10;
+      ctx.fillStyle = "#0D0D12";
+      ctx.strokeStyle = wireColor;
+      ctx.lineWidth = 1;
+      drawRoundedRect(ctx, mid.x - tw * 0.5, mid.y - 7.5, tw, 15, 4);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = isNeg ? "#FDA4AF" : "#E4E4E7";
+      ctx.fillText(relLabel, mid.x - tw * 0.5 + 5, mid.y + 3);
+    }
+    ctx.restore();
+  }
+
+  // 3. Render 2D Workflow Node Cards with Left Input Port (○) & Right Output Port (●)
+  const nextHitBoxes: WorldNodeHitBox[] = [];
+  for (const [key, item] of nodeWorkflowCoords.entries()) {
+    if (
+      item.node.branch_id === "main" &&
+      key === item.node.node_id.replace(/^#/, "") &&
+      nodeWorkflowCoords.has(`${key}::main`)
+    ) {
+      continue;
+    }
+
+    const cleanId = item.node.node_id.replace(/^#/, "");
+    const isSelected = selectedCleanId === cleanId;
+    const isHovered = hoveredNodeId === cleanId;
+    const isEmphasized = isSelected || isHovered;
+    const accent = statusAccentColor(item.effectiveStatus, item.node.branch_id);
+
+    nextHitBoxes.push({
+      node_id: cleanId,
+      branch_id: item.node.branch_id,
+      case_id: item.node.case_id,
+      line_number: item.node.line_number,
+      nodeWx: item.nodeWx,
+      nodeWy: item.nodeWy,
+      wx: item.wx,
+      wy: item.wy,
+      ww: CARD_W,
+      wh: CARD_H,
+    });
+
+    ctx.save();
+    // Item 5: Dimming only happens when a node is SELECTED (`selectedCleanId !== null`), never on hover!
+    ctx.globalAlpha = item.inSpotlight ? 1.0 : 0.25;
+
+    // Subtle elevation drop shadow when a single node is hovered or selected
+    if (item.hoverLift > 0.4) {
+      ctx.save();
+      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.65, item.hoverLift * 0.09).toFixed(3)})`;
+      drawRoundedRect(ctx, item.wx + 2, item.wy + item.hoverLift + 4, CARD_W, CARD_H, 7);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Workflow Card Body
+    ctx.fillStyle = isEmphasized ? "#181824" : "#12121A";
+    ctx.strokeStyle = isEmphasized ? accent : "rgba(255, 255, 255, 0.13)";
+    ctx.lineWidth = isEmphasized ? 1.8 : 1;
+    drawRoundedRect(ctx, item.wx, item.wy, CARD_W, CARD_H, 7);
+    ctx.fill();
+    ctx.stroke();
+
+    // Top Workflow Node Category Band
+    ctx.fillStyle = "#191924";
+    drawRoundedRect(ctx, item.wx + 1, item.wy + 1, CARD_W - 2, 22, 6);
+    ctx.fill();
+
+    // Category Color Dot + Type + #ID
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(item.wx + 11, item.wy + 12, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#F4F4F6";
+    ctx.font = `600 10.5px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.fillText(`#${cleanId}`, item.wx + 19, item.wy + 15.5);
+
+    ctx.fillStyle = "#A1A1AA";
+    ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.fillText(item.node.node_type.toUpperCase(), item.wx + 66, item.wy + 15.5);
+
+    if (item.node.event_time) {
+      ctx.fillStyle = "#71717A";
+      ctx.fillText(item.node.event_time.slice(5), item.wx + CARD_W - 42, item.wy + 15.5);
+    }
+
+    // Pre-wrapped 2-Line Body Text (Cached in logical units -> zero zoom jitter!)
+    ctx.fillStyle = item.effectiveStatus === "falsified" ? "#71717A" : "#E4E4E7";
+    ctx.font = `450 11.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    const lines = wrapCjkTextCached(ctx, item.node.content, CARD_W - 22, 2);
+    lines.forEach((ln, idx) => {
+      const ly = item.wy + 38 + idx * 14.5;
+      ctx.fillText(ln, item.wx + 11, ly);
+    });
+
+    // Footer Status & Line Number
+    ctx.fillStyle = accent;
+    ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.fillText(item.effectiveStatus.toUpperCase(), item.wx + 11, item.wy + CARD_H - 6);
+
+    ctx.fillStyle = "#71717A";
+    ctx.fillText(`L${item.node.line_number}`, item.wx + CARD_W - 28, item.wy + CARD_H - 6);
+
+    // Left Input Port Handle (○)
+    ctx.fillStyle = "#09090C";
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(item.inPortX, item.inPortY, 4.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Right Output Port Handle (●)
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(item.outPortX, item.outPortY, 4.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+  renderedNodeHitBoxes = nextHitBoxes;
+}
+
+// ============================================================================
+// MODE B: 3D ISOMETRIC LOW-POLY SIMULATION SANDBOX DIORAMA
+// (一体倾斜底层范围层 + 聚焦高亮/默认淡化 + 自由拖拽自动保存 + 仅选中按链路高亮)
+// ============================================================================
+
+function render3DIsometricSandboxScene(
+  ctx: CanvasRenderingContext2D,
+  theme: string,
+  animTick: number,
+  viewportW = 1280,
+  viewportH = 800,
+  activelyDraggedNodeId: string | null = null,
+) {
+  if (!SNAP) return;
+  const scrubDate = SNAP.scrubber_timestamp;
+  const territories = computeProjectTerritories("3d");
+
+  // Item 5: ONLY `focusedNodeId` (selected node) activates causal chain highlighting (`spotlightSet`)!
+  // Hovering a node (`hoveredNodeId`) only lifts that single 3D model itself!
+  const selectedCleanId = focusedNodeId ? focusedNodeId.replace(/^#/, "") : null;
+  const spotlightSet = computeConnectedSubgraph(selectedCleanId);
+  const padCfg = getTerritoryPaddingConfig("3d");
+
+  // 2.5D Isometric Tabletop Projection within World Space
+  const isoProject = (wx: number, wy: number, wz: number) => {
+    const cx = 620;
+    const cy = 320;
+    const dx = wx - cx;
+    const dy = wy - cy;
+    const cosY = Math.cos(cameraYaw);
+    const sinY = Math.sin(cameraYaw);
+
+    const rx = cx + dx * cosY - dy * sinY * 0.48;
+    const ry = cy + (dx * sinY * 0.28 + dy * cosY) * cameraPitch - wz;
+    return { x: rx, y: ry };
+  };
+
+  const sandboxNodes = new Map<
+    string,
+    {
+      wx: number;
+      wy: number;
+      wz: number;
+      tileX: number;
+      tileY: number;
+      topX: number;
+      topY: number;
+      node: NodeSpatialLayout;
+      effectiveStatus: string;
+      inSpotlight: boolean;
+    }
+  >();
+
+  const territoryTotals = new Map<string, number>();
+  const territoryCounter = new Map<string, number>();
+  const territoryBounds = new Map<
+    string,
+    {
+      minX: number;
+      minY: number;
+      maxX: number;
+      maxY: number;
+      info: TerritoryLayoutInfo;
+      nodeCount: number;
+      hasFocusedOrHoveredNode: boolean;
+    }
+  >();
+
+  for (const [tid, tinfo] of territories.entries()) {
+    territoryBounds.set(tid, {
+      minX: Number.POSITIVE_INFINITY,
+      minY: Number.POSITIVE_INFINITY,
+      maxX: Number.NEGATIVE_INFINITY,
+      maxY: Number.NEGATIVE_INFINITY,
+      info: tinfo,
+      nodeCount: 0,
+      hasFocusedOrHoveredNode: false,
+    });
+  }
+
+  const visibleNodes: Array<{ n: NodeSpatialLayout; territoryKey: string }> = [];
+  for (const n of SNAP.scene.nodes) {
+    if (scrubDate && n.event_time && n.event_time > scrubDate && n.recorded_at > scrubDate) {
+      continue;
+    }
+    let territoryKey = n.case_id;
+    if (!territories.has(territoryKey)) {
+      const matched = Array.from(territories.values()).find(
+        (tItem) =>
+          tItem.case_id === n.case_id ||
+          (tItem.kind === "principle" && (n.layer === 5 || n.node_type === "principle")),
+      );
+      if (matched) {
+        territoryKey = matched.case_id;
+      } else if (canvasScope === "file") {
+        continue;
+      }
+    }
+    if (!territories.has(territoryKey)) continue;
+    visibleNodes.push({ n, territoryKey });
+    territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);
+  }
+
+  visibleNodes.forEach(({ n, territoryKey }, globalIdx) => {
+    const tinfo = territories.get(territoryKey)!;
+    const localIdx = territoryCounter.get(territoryKey) ?? 0;
+    territoryCounter.set(territoryKey, localIdx + 1);
+    const totalInTerritory = territoryTotals.get(territoryKey) ?? 1;
+
+    let effectiveStatus = n.status;
+    if (
+      scrubDate &&
+      n.status === "falsified" &&
+      n.invalidated_at &&
+      n.invalidated_at > scrubDate
+    ) {
+      effectiveStatus = "active";
+    }
+
+    const cleanId = n.node_id.replace(/^#/, "");
+    const isHovered = cleanId === hoveredNodeId;
+    const isSelected = cleanId === selectedCleanId;
+
+    // Item 5: Hovering a single node lifts ONLY that node (`+13px`); selecting lifts `+6px`
+    const curLift = nodeHoverLiftMap.get(cleanId) ?? 0;
+    const targetLift = isHovered ? 13 : isSelected ? 6 : 0;
+    const nextLift = curLift + (targetLift - curLift) * 0.22;
+    nodeHoverLiftMap.set(cleanId, nextLift);
+
+    // Item 4: Check custom dragged node position first; otherwise use layout algorithm position
+    const customKey = getCustomNodePosKey(cleanId, n.branch_id, "3d");
+    const customPos = customNodePosMap.get(customKey);
+    const offset = computeTargetNodeOffsetInTerritory(
+      n,
+      localIdx,
+      totalInTerritory,
+      globalIdx,
+      "3d",
+    );
+    const targetWx = customPos ? customPos.wx : tinfo.originX + offset.dx;
+    const targetWy = customPos ? customPos.wy : tinfo.originY + offset.dy;
+    const isBeingDragged = activelyDraggedNodeId === cleanId;
+    const smoothPos = getInterpolatedNodeWorldPos(
+      `3d::${cleanId}::${n.branch_id}`,
+      targetWx,
+      targetWy,
+      isBeingDragged,
+    );
+    const wx = smoothPos.wx;
+    const wy = smoothPos.wy;
+    const wz = nextLift;
+
+    const tilePt = isoProject(wx, wy, 0);
+    const topPt = isoProject(wx, wy, wz);
+
+    // Expand 3D document territory boundary with generous redundant padding around every 3D model & nameplate
+    const bnd = territoryBounds.get(territoryKey);
+    if (bnd) {
+      bnd.nodeCount++;
+      if (isHovered || isSelected) {
+        bnd.hasFocusedOrHoveredNode = true;
+      }
+      bnd.minX = Math.min(bnd.minX, wx - 84 - padCfg.padX);
+      bnd.minY = Math.min(bnd.minY, wy - 56 - padCfg.padTop);
+      bnd.maxX = Math.max(bnd.maxX, wx + 84 + padCfg.padX);
+      bnd.maxY = Math.max(bnd.maxY, wy + 52 + padCfg.padBottom);
+    }
+
+    const inSpotlight = !spotlightSet || spotlightSet.has(cleanId);
+    const entry = {
+      wx,
+      wy,
+      wz,
+      tileX: tilePt.x,
+      tileY: tilePt.y,
+      topX: topPt.x,
+      topY: topPt.y,
+      node: n,
+      effectiveStatus,
+      inSpotlight,
+    };
+
+    sandboxNodes.set(`${cleanId}::${n.branch_id}`, entry);
+    if (n.branch_id === "main") {
+      sandboxNodes.set(cleanId, entry);
+    }
+  });
+
+  // World-space center of the current viewport
+  const viewCenterWorldX = (viewportW * 0.44 - panX) / zoom;
+  const viewCenterWorldY = (viewportH * 0.48 - panY) / zoom;
+
+  // ── Layer 1: Draw 2.5D Low-Poly Isometric Terrain Islands (Tilted Ground Layer + Focus-Reactive Opacity) ──
+  const nextTerritoryBoxes: WorldTerritoryHitBox[] = [];
+  for (const [tid, bnd] of territoryBounds.entries()) {
+    if (!Number.isFinite(bnd.minX)) {
+      bnd.minX = bnd.info.originX;
+      bnd.minY = bnd.info.originY;
+      bnd.maxX = bnd.info.originX + 640;
+      bnd.maxY = bnd.info.originY + 360;
+    }
+    const smoothBnd = getInterpolatedTerritoryBounds(
+      `3d::bnd::${tid}`,
+      bnd.minX,
+      bnd.minY,
+      bnd.maxX,
+      bnd.maxY,
+    );
+
+    const pNW = isoProject(smoothBnd.minX, smoothBnd.minY, 0);
+    const pNE = isoProject(smoothBnd.maxX, smoothBnd.minY, 0);
+    const pSE = isoProject(smoothBnd.maxX, smoothBnd.maxY, 0);
+    const pSW = isoProject(smoothBnd.minX, smoothBnd.maxY, 0);
+
+    const boxWx = Math.min(pNW.x, pSW.x);
+    const boxWy = Math.min(pNW.y, pNE.y);
+    const boxWw = Math.max(pNE.x, pSE.x) - boxWx;
+    const boxWh = Math.max(pSE.y, pSW.y) - boxWy;
+
+    nextTerritoryBoxes.push({
+      case_id: bnd.info.case_id,
+      rel_path: bnd.info.rel_path,
+      title: bnd.info.title,
+      wx: boxWx,
+      wy: boxWy,
+      ww: boxWw,
+      wh: boxWh,
+    });
+
+    const isActiveDoc = bnd.info.rel_path === SNAP.active_file_path;
+    const centerDist = Math.hypot(
+      boxWx + boxWw * 0.5 - viewCenterWorldX,
+      boxWy + boxWh * 0.5 - viewCenterWorldY,
+    );
+    const isViewportFocused = centerDist < 480 && zoom >= 0.82;
+    const isTerritoryFocused =
+      bnd.hasFocusedOrHoveredNode ||
+      hoveredTerritoryId === tid ||
+      (hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused);
+
+    const prevFocus = territoryFocusAlphaMap.get(`3d::${tid}`) ?? 0.15;
+    const targetFocus = isTerritoryFocused ? 1.0 : isActiveDoc ? 0.25 : 0.0;
+    const focusAlpha = prevFocus + (targetFocus - prevFocus) * 0.16;
+    territoryFocusAlphaMap.set(`3d::${tid}`, focusAlpha);
+
+    drawLowPolySandboxIsland(
+      ctx,
+      theme,
+      smoothBnd.minX,
+      smoothBnd.minY,
+      smoothBnd.maxX,
+      smoothBnd.maxY,
+      isoProject,
+      bnd.info,
+      bnd.nodeCount,
+      focusAlpha,
+      animTick,
+    );
+  }
+  renderedTerritoryHitBoxes = nextTerritoryBoxes;
+
+  // ── Layer 2: Draw Soft Layout-Aware 3D Splines + Camera-Reactive Reveal/Fade & Selection-Only Chain Highlight ──
+  for (const e of SNAP.scene.edges) {
+    const sClean = e.source_id.replace(/^#/, "");
+    const tClean = e.target_id.replace(/^#/, "");
+    const s = sandboxNodes.get(`${sClean}::${e.branch_id}`) ?? sandboxNodes.get(sClean);
+    const tNode = sandboxNodes.get(`${tClean}::${e.branch_id}`) ?? sandboxNodes.get(tClean);
+    if (!s || !tNode) continue;
+
+    const isNeg = e.polarity === "negative" || e.polarity === "-";
+    const isWhatIf = e.branch_id !== "main";
+    const isCrossDoc = s.node.case_id !== tNode.node.case_id;
+    // Item 5: Only highlight edges when a node is SELECTED (`selectedCleanId`), NOT on hover!
+    const isDirectSelected =
+      selectedCleanId !== null && (sClean === selectedCleanId || tClean === selectedCleanId);
+    const inSpot = !spotlightSet || (spotlightSet.has(sClean) && spotlightSet.has(tClean));
+
+    const pipeColor = isNeg
+      ? "#F43F5E"
+      : isWhatIf
+        ? "#38BDF8"
+        : isCrossDoc
+          ? "#F59E0B"
+          : "#10B981";
+
+    // Compute camera-reactive view alignment & viewport proximity factor (`viewRevealFactor` ∈ [0.25 .. 1.0])
+    const midTileX = (s.tileX + tNode.tileX) * 0.5;
+    const midTileY = (s.tileY + tNode.tileY) * 0.5;
+    const distToViewCenter = Math.hypot(midTileX - viewCenterWorldX, midTileY - viewCenterWorldY);
+    const proximityFactor = Math.max(0.25, Math.min(1.0, 1.18 - distToViewCenter / 820));
+    const edgeAngle = Math.atan2(tNode.tileY - s.tileY, tNode.tileX - s.tileX);
+    const yawShimmer = 0.65 + 0.35 * Math.cos(edgeAngle - cameraYaw * 2.2);
+    const viewRevealFactor = proximityFactor * yawShimmer;
+
+    const baseAlpha = isDirectSelected
+      ? 0.90
+      : selectedCleanId !== null
+        ? inSpot
+          ? 0.54
+          : 0.07
+        : 0.24;
+    const motionRevealBoost = isDirectSelected
+      ? cameraMotionEnergy * 0.1
+      : inSpot
+        ? cameraMotionEnergy * 0.44 * viewRevealFactor
+        : cameraMotionEnergy * 0.18 * viewRevealFactor;
+    const edgeAlpha = Math.min(0.96, baseAlpha + motionRevealBoost);
+
+    ctx.save();
+
+    // 2A. Soft Organic Ground Shadow Spline on Terrain
+    const groundSpline = computeLayoutAwareSoftSpline(
+      s.tileX,
+      s.tileY,
+      tNode.tileX,
+      tNode.tileY,
+      activeLayoutAlgo,
+      0,
+    );
+    ctx.globalAlpha = edgeAlpha * 0.46;
+    ctx.strokeStyle = "rgba(0, 0, 0, 0.52)";
+    ctx.lineWidth = isDirectSelected ? 4.0 : 2.5;
+    ctx.beginPath();
+    ctx.moveTo(s.tileX, s.tileY);
+    ctx.bezierCurveTo(
+      groundSpline.c1x,
+      groundSpline.c1y,
+      groundSpline.c2x,
+      groundSpline.c2y,
+      tNode.tileX,
+      tNode.tileY,
+    );
+    ctx.stroke();
+
+    ctx.globalAlpha = edgeAlpha * 0.42;
+    ctx.strokeStyle = pipeColor;
+    ctx.lineWidth = isDirectSelected ? 1.4 : 0.95;
+    if (isNeg) {
+      ctx.setLineDash([5, 4]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(s.tileX, s.tileY);
+    ctx.bezierCurveTo(
+      groundSpline.c1x,
+      groundSpline.c1y,
+      groundSpline.c2x,
+      groundSpline.c2y,
+      tNode.tileX,
+      tNode.tileY,
+    );
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 2B. Soft Elevated 3D Catenary/Arch Spline between Miniature Model Roofs (配合布局的软连接)
+    const startY = s.topY - 24;
+    const endY = tNode.topY - 24;
+    const archH = isCrossDoc ? 38 : 22;
+    const roofSpline = computeLayoutAwareSoftSpline(
+      s.topX,
+      startY,
+      tNode.topX,
+      endY,
+      activeLayoutAlgo,
+      archH,
+    );
+
+    ctx.globalAlpha = edgeAlpha;
+    ctx.strokeStyle = pipeColor;
+    ctx.lineWidth = isDirectSelected ? 2.1 : isCrossDoc ? 1.55 : 1.2;
+    if (isNeg) {
+      ctx.setLineDash([6, 4]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(s.topX, startY);
+    ctx.bezierCurveTo(
+      roofSpline.c1x,
+      roofSpline.c1y,
+      roofSpline.c2x,
+      roofSpline.c2y,
+      tNode.topX,
+      endY,
+    );
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (isDirectSelected || (inSpot && cameraMotionEnergy > 0.1)) {
+      ctx.fillStyle = pipeColor;
+      ctx.beginPath();
+      ctx.arc(s.topX, startY, 2.2, 0, Math.PI * 2);
+      ctx.arc(tNode.topX, endY, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 2C. Camera-Reactive & Selection-Aware 3D Signal Particles
+    const shouldEmitParticle =
+      activeEdgeIntensity === "full"
+        ? inSpot
+        : activeEdgeIntensity === "minimal"
+          ? isDirectSelected
+          : isDirectSelected || (inSpot && cameraMotionEnergy > 0.04);
+
+    if (shouldEmitParticle) {
+      const particleAlpha = isDirectSelected
+        ? 0.94
+        : activeEdgeIntensity === "full"
+          ? 0.72 * viewRevealFactor
+          : Math.min(0.88, cameraMotionEnergy * 1.15 * viewRevealFactor);
+
+      if (particleAlpha > 0.03) {
+        const speed = isDirectSelected ? 0.36 : 0.26 + cameraMotionEnergy * 0.18;
+        const phase = (animTick * speed) % 1.0;
+        const orb = evalCubicBezier(
+          s.topX,
+          startY,
+          roofSpline.c1x,
+          roofSpline.c1y,
+          roofSpline.c2x,
+          roofSpline.c2y,
+          tNode.topX,
+          endY,
+          phase,
+        );
+
+        ctx.save();
+        ctx.globalAlpha = particleAlpha * 0.32;
+        ctx.fillStyle = pipeColor;
+        ctx.beginPath();
+        ctx.arc(orb.x, orb.y, isDirectSelected ? 5.6 : 4.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.globalAlpha = particleAlpha;
+        ctx.fillStyle = "#F4F4F6";
+        ctx.beginPath();
+        ctx.arc(orb.x, orb.y, isDirectSelected ? 2.8 : 2.1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // 2D. Compact Callout Tag at Arch Apex — Only shown on Direct Selected edges or during active camera inspection
+    if (isDirectSelected || (inSpot && isCrossDoc && cameraMotionEnergy > 0.15)) {
+      const apex = evalCubicBezier(
+        s.topX,
+        startY,
+        roofSpline.c1x,
+        roofSpline.c1y,
+        roofSpline.c2x,
+        roofSpline.c2y,
+        tNode.topX,
+        endY,
+        0.5,
+      );
+      const tagText = isNeg ? `! ${e.relation}` : e.relation;
+      ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
+      const tw = ctx.measureText(tagText).width + 8;
+      ctx.fillStyle = "#0B0B10";
+      ctx.strokeStyle = pipeColor;
+      ctx.lineWidth = 1;
+      drawRoundedRect(ctx, apex.x - tw * 0.5, apex.y - 7, tw, 14, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = isNeg ? "#FDA4AF" : "#E4E4E7";
+      ctx.fillText(tagText, apex.x - tw * 0.5 + 4, apex.y + 3);
+    }
+
+    ctx.restore();
+  }
+
+  // ── Layer 3: Draw Skeuomorphic Low-Poly 3D Miniature Buildings (Sorted Back-to-Front by Y) ──
+  const nextHitBoxes: WorldNodeHitBox[] = [];
+  const sortedModels = Array.from(sandboxNodes.entries())
+    .filter(
+      ([key, item]) =>
+        !(
+          item.node.branch_id === "main" &&
+          key === item.node.node_id.replace(/^#/, "") &&
+          sandboxNodes.has(`${key}::main`)
+        ),
+    )
+    .sort((a, b) => a[1].tileY - b[1].tileY);
+
+  for (const [, item] of sortedModels) {
+    const cleanId = item.node.node_id.replace(/^#/, "");
+    const isEmphasized = selectedCleanId === cleanId || hoveredNodeId === cleanId;
+    const isHighlightedEntity = Boolean(
+      SNAP.highlighted_entity && item.node.content.includes(SNAP.highlighted_entity),
+    );
+
+    // Hitbox covers both the 3D miniature building and its base nameplate
+    nextHitBoxes.push({
+      node_id: cleanId,
+      branch_id: item.node.branch_id,
+      case_id: item.node.case_id,
+      line_number: item.node.line_number,
+      nodeWx: item.wx,
+      nodeWy: item.wy,
+      wx: item.topX - 82,
+      wy: item.topY - 64,
+      ww: 164,
+      wh: 108,
+    });
+
+    ctx.save();
+    // Item 5: Dimming only happens when a node is SELECTED (`selectedCleanId !== null`), never on hover!
+    ctx.globalAlpha = item.inSpotlight ? 1.0 : 0.25;
+
+    drawSkeuomorphicLowPolyNodeModel(
+      ctx,
+      theme,
+      item,
+      cleanId,
+      isEmphasized,
+      isHighlightedEntity,
+      animTick,
+    );
+
+    ctx.restore();
+  }
+  renderedNodeHitBoxes = nextHitBoxes;
+}
+
+/**
+ * Item 3 Core: Draws a 2.5D Low-Poly Isometric Terrain Island (立体沙盘底层范围层)
+ * where BOTH the territory base plate AND its top header bar & typography are transformed
+ * onto the 2.5D tilted ground plane (`ctx.transform(ux, uy, vx, vy, pNW.x, pNW.y)`) as one
+ * unified ground layer ("属于底层的范围层，有一体的感觉"), while staying faded by default
+ * and highlighting smoothly when focused in the viewport/selection!
+ */
+function drawLowPolySandboxIsland(
+  ctx: CanvasRenderingContext2D,
+  theme: string,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  isoProject: (wx: number, wy: number, wz: number) => { x: number; y: number },
+  info: TerritoryLayoutInfo,
+  nodeCount: number,
+  focusAlpha: number,
+  animTick: number,
+) {
+  const pNW = isoProject(minX, minY, 0);
+  const pNE = isoProject(maxX, minY, 0);
+  const pSE = isoProject(maxX, maxY, 0);
+  const pSW = isoProject(minX, maxY, 0);
+
+  const cliffDepth = 20;
+  const bSW = { x: pSW.x, y: pSW.y + cliffDepth };
+  const bSE = { x: pSE.x, y: pSE.y + cliffDepth };
+  const bNE = { x: pNE.x, y: pNE.y + cliffDepth };
+
+  // Faded by default (`focusAlpha ≈ 0`), prominent when focused (`focusAlpha → 1`)
+  const basePlateAlpha = 0.28 + focusAlpha * 0.62;
+
+  ctx.save();
+
+  // 1. Subtle Tabletop Drop Shadow
+  ctx.globalAlpha = basePlateAlpha * 0.65;
+  ctx.fillStyle = "rgba(0, 0, 0, 0.48)";
+  ctx.beginPath();
+  ctx.moveTo(pNW.x + 6, pNW.y + cliffDepth + 8);
+  ctx.lineTo(pNE.x + 6, pNE.y + cliffDepth + 8);
+  ctx.lineTo(pSE.x + 6, pSE.y + cliffDepth + 8);
+  ctx.lineTo(pSW.x + 6, pSW.y + cliffDepth + 8);
+  ctx.closePath();
+  ctx.fill();
+
+  // 2. Faceted Low-Poly South & East Cliff Walls (modulated by `basePlateAlpha`)
+  const midSouthX = (pSW.x + pSE.x) * 0.5;
+  const midSouthY = (pSW.y + pSE.y) * 0.5;
+  ctx.globalAlpha = basePlateAlpha * 0.85;
+  ctx.fillStyle =
+    theme === "blueprint_cad"
+      ? "#081E38"
+      : theme === "outer_wilds_stars"
+        ? "#14122E"
+        : "#151620";
+  ctx.beginPath();
+  ctx.moveTo(pSW.x, pSW.y);
+  ctx.lineTo(midSouthX, midSouthY);
+  ctx.lineTo(midSouthX - 5, midSouthY + cliffDepth);
+  ctx.lineTo(bSW.x, bSW.y);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle =
+    theme === "blueprint_cad"
+      ? "#06162B"
+      : theme === "outer_wilds_stars"
+        ? "#0E0D22"
+        : "#101119";
+  ctx.beginPath();
+  ctx.moveTo(midSouthX, midSouthY);
+  ctx.lineTo(pSE.x, pSE.y);
+  ctx.lineTo(bSE.x, bSE.y);
+  ctx.lineTo(midSouthX - 5, midSouthY + cliffDepth);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle =
+    theme === "blueprint_cad"
+      ? "#041020"
+      : theme === "outer_wilds_stars"
+        ? "#090818"
+        : "#0B0C12";
+  ctx.beginPath();
+  ctx.moveTo(pSE.x, pSE.y);
+  ctx.lineTo(pNE.x, pNE.y);
+  ctx.lineTo(bNE.x, bNE.y);
+  ctx.lineTo(bSE.x, bSE.y);
+  ctx.closePath();
+  ctx.fill();
+
+  // 3. Unified 2.5D Tilted Ground Range Layer (`ctx.transform(ux, uy, vx, vy, pNW.x, pNW.y)`):
+  //    Transforms the territory background surface, border, grid, AND top info header bar
+  //    onto the exact same isometric plane so they tilt together as one physical ground layer!
+  const localW = Math.max(220, maxX - minX);
+  const localH = Math.max(160, maxY - minY);
+  const ux = (pNE.x - pNW.x) / localW;
+  const uy = (pNE.y - pNW.y) / localW;
+  const vx = (pSW.x - pNW.x) / localH;
+  const vy = (pSW.y - pNW.y) / localH;
+
+  ctx.save();
+  ctx.transform(ux, uy, vx, vy, pNW.x, pNW.y);
+
+  const isPrinciple = info.kind === "principle";
+  ctx.globalAlpha = basePlateAlpha;
+  ctx.fillStyle =
+    theme === "blueprint_cad"
+      ? "#081D36"
+      : theme === "outer_wilds_stars"
+        ? "#14122E"
+        : isPrinciple
+          ? "#1C1711"
+          : "#13141D";
+  drawRoundedRect(ctx, 0, 0, localW, localH, 14);
+  ctx.fill();
+
+  // Clip strictly inside the tilted territory slab so grid & top header bar never overflow
+  ctx.save();
+  drawRoundedRect(ctx, 0, 0, localW, localH, 14);
+  ctx.clip();
+
+  // 3A. Tilted Ground Grid Lines inside Territory Slab
+  const cols = 6;
+  const rows = 4;
+  ctx.strokeStyle =
+    theme === "blueprint_cad"
+      ? `rgba(56, 189, 248, ${(0.03 + focusAlpha * 0.08).toFixed(3)})`
+      : `rgba(255, 255, 255, ${(0.02 + focusAlpha * 0.05).toFixed(3)})`;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let c = 1; c < cols; c++) {
+    const x = (localW * c) / cols;
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, localH);
+  }
+  for (let r = 1; r < rows; r++) {
+    const y = (localH * r) / rows;
+    ctx.moveTo(0, y);
+    ctx.lineTo(localW, y);
+  }
+  ctx.stroke();
+
+  // 3B. Tilted Ground-Layer Top Info Bar (Tilts & rotates 100% with the 2.5D island surface!)
+  const hdrX = 16;
+  const hdrY = 14;
+  const hdrW = Math.max(120, localW - 32);
+  const hdrH = 32;
+
+  ctx.globalAlpha = 0.26 + focusAlpha * 0.68;
+  ctx.fillStyle = "#0B0C12";
+  ctx.strokeStyle = isPrinciple
+    ? `rgba(245, 158, 11, ${(0.14 + focusAlpha * 0.36).toFixed(3)})`
+    : `rgba(255, 255, 255, ${(0.06 + focusAlpha * 0.22).toFixed(3)})`;
+  ctx.lineWidth = 1;
+  drawRoundedRect(ctx, hdrX, hdrY, hdrW, hdrH, 7);
+  ctx.fill();
+  ctx.stroke();
+
+  // Clip inside the tilted top info bar to guarantee zero text overflow
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(hdrX + 6, hdrY, hdrW - 12, hdrH);
+  ctx.clip();
+  ctx.globalAlpha = 0.38 + focusAlpha * 0.60;
+
+  const badgeText = isPrinciple ? "PRINCIPLE" : "SECTOR";
+  ctx.font = `600 10px "JetBrains Mono", "SF Mono", monospace`;
+  const badgeW = ctx.measureText(badgeText).width + 14;
+  ctx.fillStyle = isPrinciple ? "rgba(245, 158, 11, 0.18)" : "rgba(56, 189, 248, 0.14)";
+  drawRoundedRect(ctx, hdrX + 8, hdrY + 6, badgeW, 20, 4);
+  ctx.fill();
+  ctx.fillStyle = isPrinciple ? "#FBBF24" : "#38BDF8";
+  ctx.fillText(badgeText, hdrX + 15, hdrY + 19.5);
+
+  const rightText =
+    hdrW > 480 ? `${info.rel_path} · ${nodeCount} MODELS` : `${nodeCount} MODELS`;
+  ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
+  const rightW = ctx.measureText(rightText).width;
+  ctx.fillStyle = "#71717A";
+  ctx.fillText(rightText, hdrX + hdrW - rightW - 10, hdrY + 20);
+
+  const titleStartX = hdrX + 8 + badgeW + 10;
+  const maxTitleW = Math.max(30, hdrX + hdrW - rightW - 22 - titleStartX);
+  ctx.fillStyle = "#F4F4F6";
+  ctx.font = `600 12.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  const fittedTitle = truncateTextToWidth(ctx, info.title, maxTitleW);
+  ctx.fillText(fittedTitle, titleStartX, hdrY + 20.5);
+
+  ctx.restore();
+  ctx.restore();
+
+  // 3C. Outer Tilted Island Rim Border (Faded by default, Crisp when focused)
+  ctx.globalAlpha = 1.0;
+  ctx.strokeStyle = isPrinciple
+    ? `rgba(245, 158, 11, ${(0.12 + focusAlpha * 0.42).toFixed(3)})`
+    : `rgba(255, 255, 255, ${(0.055 + focusAlpha * 0.26).toFixed(3)})`;
+  ctx.lineWidth = 1 + focusAlpha * 0.7;
+  drawRoundedRect(ctx, 0, 0, localW, localH, 14);
+  ctx.stroke();
+
+  ctx.restore();
+
+  // 4. Low-Poly Environmental Props on Corner Tiles (modulated by `basePlateAlpha`)
+  ctx.globalAlpha = basePlateAlpha;
+  const propNE = isoProject(maxX - 38, minY + 58, 0);
+  const propSW = isoProject(minX + 38, maxY - 36, 0);
+  drawSandboxEnvironmentalProp(ctx, theme, propNE.x, propNE.y, animTick);
+  drawSandboxEnvironmentalProp(ctx, theme, propSW.x, propSW.y, animTick + 1.5);
+
+  ctx.restore();
+}
+
+/**
+ * Draws miniature low-poly environmental props on the sandbox terrain island corners.
+ */
+function drawSandboxEnvironmentalProp(
+  ctx: CanvasRenderingContext2D,
+  theme: string,
+  px: number,
+  py: number,
+  animTick: number,
+) {
+  ctx.save();
+  if (theme === "blueprint_cad") {
+    // Low-Poly Miniature Cooling Tower / Capacitor Cylinder
+    drawIsoBox(ctx, px, py, 10, 6, 14, "#1E3A5F", "#0F2942", "#09192B", "rgba(56,189,248,0.35)");
+  } else if (theme === "outer_wilds_stars") {
+    // Low-Poly Alien Crystal Outcrop
+    ctx.fillStyle = "#6D28D9";
+    ctx.beginPath();
+    ctx.moveTo(px, py - 16);
+    ctx.lineTo(px + 6, py - 4);
+    ctx.lineTo(px, py);
+    ctx.lineTo(px - 6, py - 4);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    // Low-Poly Obsidian Tactical Pylon & Outcrop
+    drawIsoBox(ctx, px, py, 9, 5, 13, "#272732", "#1C1C26", "#121218", "rgba(255,255,255,0.15)");
+    const blink = 0.4 + 0.6 * Math.sin(animTick * 3);
+    ctx.fillStyle = `rgba(245, 158, 11, ${blink})`;
+    ctx.beginPath();
+    ctx.arc(px, py - 15, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+/**
+ * Helper to draw a crisp 3-face isometric low-poly box (Top face, Left face, Right face)
+ * centered at `(cx, baseY)` with half-width `hw`, half-depth `hd`, and vertical height `h`.
+ */
+function drawIsoBox(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  baseY: number,
+  hw: number,
+  hd: number,
+  h: number,
+  topColor: string,
+  leftColor: string,
+  rightColor: string,
+  strokeColor = "rgba(255, 255, 255, 0.18)",
+) {
+  // Left face
+  ctx.fillStyle = leftColor;
+  ctx.beginPath();
+  ctx.moveTo(cx - hw, baseY - h);
+  ctx.lineTo(cx, baseY + hd - h);
+  ctx.lineTo(cx, baseY + hd);
+  ctx.lineTo(cx - hw, baseY);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+
+  // Right face
+  ctx.fillStyle = rightColor;
+  ctx.beginPath();
+  ctx.moveTo(cx, baseY + hd - h);
+  ctx.lineTo(cx + hw, baseY - h);
+  ctx.lineTo(cx + hw, baseY);
+  ctx.lineTo(cx, baseY + hd);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Top face
+  ctx.fillStyle = topColor;
+  ctx.beginPath();
+  ctx.moveTo(cx, baseY - hd - h);
+  ctx.lineTo(cx + hw, baseY - h);
+  ctx.lineTo(cx, baseY + hd - h);
+  ctx.lineTo(cx - hw, baseY - h);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+}
+
+/**
+ * Item 3 Core: Draws a Skeuomorphic Low-Poly 3D Miniature Building Model for each node
+ * standing on an isometric tile foundation pad, plus a compact non-jittering nameplate below!
+ */
+function drawSkeuomorphicLowPolyNodeModel(
+  ctx: CanvasRenderingContext2D,
+  _theme: string,
+  item: {
+    wx: number;
+    wy: number;
+    wz: number;
+    tileX: number;
+    tileY: number;
+    topX: number;
+    topY: number;
+    node: NodeSpatialLayout;
+    effectiveStatus: string;
+  },
+  cleanId: string,
+  isFocused: boolean,
+  isHighlightedEntity: boolean,
+  animTick: number,
+) {
+  const accent = statusAccentColor(item.effectiveStatus, item.node.branch_id);
+  const bx = item.topX;
+  const by = item.topY;
+
+  // 1. Isometric Tile Shadow & Raised Hexagonal/Diamond Foundation Pad on Terrain
+  ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+  ctx.beginPath();
+  ctx.ellipse(item.tileX, item.tileY + 4, 38, 16, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Stepped Foundation Plinth
+  drawIsoBox(
+    ctx,
+    bx,
+    by + 6,
+    36,
+    16,
+    6,
+    isFocused ? "#272736" : "#1C1C28",
+    "#15151F",
+    "#0F0F17",
+    isFocused || isHighlightedEntity ? accent : "rgba(255, 255, 255, 0.2)",
+  );
+
+  // Glowing Isometric Selection Ring around the Foundation Pad when focused/hovered
+  if (isFocused || isHighlightedEntity) {
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(bx, by - 16);
+    ctx.lineTo(bx + 42, by + 2);
+    ctx.lineTo(bx, by + 20);
+    ctx.lineTo(bx - 42, by + 2);
+    ctx.closePath();
+    ctx.stroke();
+  }
+
+  // 2. Skeuomorphic Low-Poly 3D Building Geometry by Node Type & Status
+  if (item.effectiveStatus === "falsified") {
+    // ── FALSIFIED MODEL: Fractured Low-Poly Ruin + 4 Crimson Hazard Containment Pylons ──
+    drawIsoBox(ctx, bx - 7, by, 14, 7, 16, "#4C1D24", "#381319", "#260B10", "#F43F5E");
+    drawIsoBox(ctx, bx + 9, by + 2, 12, 6, 11, "#3F1D24", "#2E1218", "#1F0A0E", "#F43F5E");
+
+    // 4 Corner Hazard Containment Pylons & Laser Barrier
+    const corners = [
+      { x: bx - 30, y: by },
+      { x: bx, y: by - 13 },
+      { x: bx + 30, y: by },
+      { x: bx, y: by + 13 },
+    ];
+    ctx.strokeStyle = "#F43F5E";
+    ctx.lineWidth = 1.5;
+    for (const c of corners) {
+      ctx.beginPath();
+      ctx.moveTo(c.x, c.y);
+      ctx.lineTo(c.x, c.y - 22);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = "rgba(244, 63, 94, 0.75)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(corners[0].x, corners[0].y - 18);
+    ctx.lineTo(corners[1].x, corners[1].y - 18);
+    ctx.lineTo(corners[2].x, corners[2].y - 18);
+    ctx.lineTo(corners[3].x, corners[3].y - 18);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.setLineDash([]);
+  } else if (item.node.node_type === "fact") {
+    // ── FACT MODEL: Skeuomorphic Low-Poly Radar & Sensor Obelisk Tower (拟物勘探雷达塔) ──
+    // Lower equipment bunker
+    drawIsoBox(ctx, bx, by, 24, 11, 12, "#1F3A33", "#162B26", "#0E1D19", "rgba(16, 185, 129, 0.4)");
+    // Central sensor tower shaft
+    drawIsoBox(ctx, bx, by - 12, 12, 6, 24, "#34D399", "#10B981", "#059669", "#6EE7B7");
+
+    // Glowing telemetry slits on left face
+    ctx.fillStyle = "#A7F3D0";
+    ctx.fillRect(bx - 8, by - 30, 5, 2);
+    ctx.fillRect(bx - 8, by - 25, 5, 2);
+    ctx.fillRect(bx - 8, by - 20, 5, 2);
+
+    // Rotating 3D Parabolic Radar Dish on Roof
+    const dishAngle = animTick * 1.6;
+    const dishX = bx + Math.cos(dishAngle) * 3;
+    const dishY = by - 42;
+    ctx.fillStyle = "#D1FAE5";
+    ctx.strokeStyle = "#10B981";
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(dishX, dishY, 10, 5.5, Math.sin(dishAngle) * 0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Radar feed horn spike
+    ctx.beginPath();
+    ctx.moveTo(dishX, dishY);
+    ctx.lineTo(dishX + Math.cos(dishAngle) * 6, dishY - 7);
+    ctx.stroke();
+  } else if (item.node.node_type === "decision" || item.node.node_type === "outcome") {
+    // ── DECISION MODEL: Skeuomorphic Low-Poly Command Citadel & Reactor Complex (拟物指挥要塞大厦) ──
+    // Tier 1 Heavy Bastion Base
+    drawIsoBox(ctx, bx, by, 30, 14, 14, "#312E81", "#252266", "#1A184B", "rgba(129, 140, 248, 0.45)");
+    // Left & Right Wing Buttress Towers
+    drawIsoBox(ctx, bx - 14, by - 8, 9, 5, 18, "#4338CA", "#3730A3", "#282278", "#818CF8");
+    drawIsoBox(ctx, bx + 14, by - 8, 9, 5, 18, "#4338CA", "#3730A3", "#282278", "#818CF8");
+    // Central Command Citadel Tower
+    drawIsoBox(ctx, bx, by - 14, 16, 8, 26, "#6366F1", "#4F46E5", "#3730A3", "#A5B4FC");
+
+    // Glowing Reactor Core Window Strip
+    ctx.fillStyle = "#E0E7FF";
+    ctx.fillRect(bx - 2, by - 36, 4, 16);
+
+    // Skyward Command Mast & Beacon
+    ctx.strokeStyle = "#A5B4FC";
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(bx, by - 44);
+    ctx.lineTo(bx, by - 56);
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(bx, by - 56, 3, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (item.node.node_type === "principle" || item.node.layer >= 5) {
+    // ── PRINCIPLE MODEL: Low-Poly Golden Keystone Temple & Levitating Octahedron (拟物拱顶石圣殿) ──
+    drawIsoBox(ctx, bx, by, 30, 14, 9, "#78350F", "#5C280B", "#421C07", "#F59E0B");
+    drawIsoBox(ctx, bx, by - 9, 21, 10, 9, "#92400E", "#78350F", "#542409", "#FBBF24");
+
+    // Levitating Low-Poly Golden Octahedron Crystal
+    const bob = Math.sin(animTick * 2.4) * 3;
+    const cy = by - 36 + bob;
+    ctx.fillStyle = "#FDE68A";
+    ctx.strokeStyle = "#F59E0B";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(bx, cy - 12);
+    ctx.lineTo(bx + 10, cy);
+    ctx.lineTo(bx, cy + 12);
+    ctx.lineTo(bx - 10, cy);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // ── NOTE / HYPOTHESIS MODEL: Low-Poly Geodesic Observatory Dome & Lab (拟物穹顶观测站) ──
+    // Hexagonal Research Lab Base
+    drawIsoBox(ctx, bx, by, 26, 12, 11, "#0C4A6E", "#073854", "#04263B", "rgba(56, 189, 248, 0.45)");
+
+    // Faceted Low-Poly Geodesic Dome Roof
+    const domeY = by - 11;
+    // Left facet
+    ctx.fillStyle = "#0284C7";
+    ctx.beginPath();
+    ctx.moveTo(bx - 18, domeY);
+    ctx.lineTo(bx - 8, domeY - 16);
+    ctx.lineTo(bx, domeY - 20);
+    ctx.lineTo(bx, domeY + 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#7DD3FC";
+    ctx.lineWidth = 0.9;
+    ctx.stroke();
+
+    // Right facet
+    ctx.fillStyle = "#0369A1";
+    ctx.beginPath();
+    ctx.moveTo(bx, domeY + 6);
+    ctx.lineTo(bx, domeY - 20);
+    ctx.lineTo(bx + 8, domeY - 16);
+    ctx.lineTo(bx + 18, domeY);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Observatory Telescope Barrel protruding from Dome
+    ctx.strokeStyle = "#E0F2FE";
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(bx + 2, domeY - 12);
+    ctx.lineTo(bx + 14, domeY - 24);
+    ctx.stroke();
+  }
+
+  // 3. Compact, Crisp Floating Sandbox Nameplate Below the 3D Model (Zero Zoom Jitter!)
+  const plateW = 164;
+  const plateH = 34;
+  const plateX = bx - plateW * 0.5;
+  const plateY = by + 12;
+
+  ctx.fillStyle = isFocused ? "#161622" : "rgba(12, 12, 18, 0.92)";
+  ctx.strokeStyle = isFocused ? accent : "rgba(255, 255, 255, 0.14)";
+  ctx.lineWidth = isFocused ? 1.5 : 1;
+  drawRoundedRect(ctx, plateX, plateY, plateW, plateH, 5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Status dot + #id + Type + Date
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.arc(plateX + 8, plateY + 10.5, 3, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#F4F4F6";
+  ctx.font = `600 10px "JetBrains Mono", "SF Mono", monospace`;
+  ctx.fillText(`#${cleanId}`, plateX + 15, plateY + 13.5);
+
+  ctx.fillStyle = "#A1A1AA";
+  ctx.font = `500 9px "JetBrains Mono", "SF Mono", monospace`;
+  ctx.fillText(item.node.node_type.toUpperCase(), plateX + 56, plateY + 13.5);
+
+  if (item.node.event_time) {
+    ctx.fillStyle = "#71717A";
+    ctx.fillText(item.node.event_time.slice(5), plateX + plateW - 36, plateY + 13.5);
+  }
+
+  // Single-line cached summary
+  ctx.fillStyle = item.effectiveStatus === "falsified" ? "#71717A" : "#D4D4D8";
+  ctx.font = `450 10.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  const oneLine = wrapCjkTextCached(ctx, item.node.content, plateW - 16, 1)[0] ?? "";
+  ctx.fillText(oneLine, plateX + 8, plateY + 27.5);
+}
+
+function drawSandboxGimbalCompass(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  theme: string,
+) {
+  const rightSafeMargin = canvasDrawerState === "expanded" ? 572 : 104;
+  const gx = w - rightSafeMargin - 32;
+  const gy = 48;
+  const gr = 24;
+  gimbalHitRect = { x: gx, y: gy, r: gr + 6 };
+
+  ctx.save();
+  ctx.fillStyle = "#0C0C12";
+  ctx.strokeStyle =
+    theme === "blueprint_cad"
+      ? "rgba(56, 189, 248, 0.38)"
+      : "rgba(255, 255, 255, 0.14)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Isometric Sandbox Cube Wireframe inside Gimbal
+  const xVecX = Math.cos(cameraYaw) * 13;
+  const xVecY = Math.sin(cameraYaw) * 13 * cameraPitch;
+  const yVecX = -Math.sin(cameraYaw) * 13;
+  const yVecY = Math.cos(cameraYaw) * 13 * cameraPitch;
+
+  ctx.strokeStyle = "#F43F5E";
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(gx, gy);
+  ctx.lineTo(gx + xVecX, gy + xVecY);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#10B981";
+  ctx.beginPath();
+  ctx.moveTo(gx, gy);
+  ctx.lineTo(gx + yVecX, gy + yVecY);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#38BDF8";
+  ctx.beginPath();
+  ctx.moveTo(gx, gy);
+  ctx.lineTo(gx, gy - 14 * modeMorph);
+  ctx.stroke();
+
+  ctx.fillStyle = "#A1A1AA";
+  ctx.font = `600 9px "JetBrains Mono", "SF Mono", monospace`;
+  ctx.textAlign = "center";
+  ctx.fillText(
+    activeViewMode === "3d" ? `2.5D ${Math.round((cameraYaw * 180) / Math.PI)}°` : "2D FLOW",
+    gx,
+    gy + gr + 11,
+  );
+  ctx.textAlign = "start";
+  ctx.restore();
 }
 
 function statusAccentColor(status: string, branchId: string): string {
@@ -1907,31 +6268,39 @@ function evalCubicBezier(
   y2: number,
   x3: number,
   y3: number,
-  t: number,
+  tVal: number,
 ): { x: number; y: number } {
-  const mt = 1 - t;
+  const mt = 1 - tVal;
   const x =
-    mt * mt * mt * x0 + 3 * mt * mt * t * x1 + 3 * mt * t * t * x2 + t * t * t * x3;
+    mt * mt * mt * x0 + 3 * mt * mt * tVal * x1 + 3 * mt * tVal * tVal * x2 + tVal * tVal * tVal * x3;
   const y =
-    mt * mt * mt * y0 + 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t * y3;
+    mt * mt * mt * y0 + 3 * mt * mt * tVal * y1 + 3 * mt * tVal * tVal * y2 + tVal * tVal * tVal * y3;
   return { x, y };
 }
 
-function wrapCjkText(
+/**
+ * Memoized CJK text wrapper at fixed logical width -> 100% prevents line-break oscillation during zoom!
+ */
+function wrapCjkTextCached(
   ctx: CanvasRenderingContext2D,
   text: string,
-  maxWidth: number,
+  logicalMaxWidth: number,
   maxLines: number,
 ): string[] {
+  const cacheKey = `${text}::${logicalMaxWidth}::${maxLines}`;
+  const cached = textWrapCache.get(cacheKey);
+  if (cached) return cached;
+
   const lines: string[] = [];
   let current = "";
   for (const ch of text) {
     const test = current + ch;
-    if (ctx.measureText(test).width > maxWidth && current.length > 0) {
+    if (ctx.measureText(test).width > logicalMaxWidth && current.length > 0) {
       lines.push(current);
       if (lines.length >= maxLines) {
         const last = lines[lines.length - 1];
         lines[lines.length - 1] = `${last.slice(0, Math.max(1, last.length - 1))}…`;
+        textWrapCache.set(cacheKey, lines);
         return lines;
       }
       current = ch;
@@ -1942,6 +6311,7 @@ function wrapCjkText(
   if (current) {
     lines.push(current);
   }
+  textWrapCache.set(cacheKey, lines);
   return lines;
 }
 
@@ -1974,59 +6344,399 @@ function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
-function initSplitPaneResizer() {
-  const resizer = document.getElementById("split-resizer");
-  const workspace = document.getElementById("obsidian-workspace");
-  if (!resizer || !workspace) return;
+// ── Item 1: Pure Document Container Drawer Interactions ──
+function initPureDocumentDrawerInteractions() {
+  const editorPane = document.getElementById("obsidian-editor-pane");
+  const collapsePeekBtn = document.getElementById("drawer-collapse-peek-btn");
+  const fullPreviewBtn = document.getElementById("drawer-full-preview-btn");
 
-  let isResizing = false;
-  resizer.addEventListener("mousedown", (e) => {
-    e.preventDefault();
-    isResizing = true;
-    document.body.style.cursor = "col-resize";
-    resizer.classList.add("dragging");
-  });
+  if (editorPane) {
+    editorPane.addEventListener("mouseenter", () => {
+      if (activeStageMode === "canvas" && canvasDrawerState === "peek") {
+        editorPane.setAttribute("data-drawer-hover", "true");
+      }
+    });
+    editorPane.addEventListener("mouseleave", () => {
+      if (activeStageMode === "canvas" && canvasDrawerState === "peek") {
+        editorPane.removeAttribute("data-drawer-hover");
+      }
+    });
 
-  window.addEventListener("mousemove", (e) => {
-    if (!isResizing) return;
-    const rect = workspace.getBoundingClientRect();
-    const sidebarRight = 40 + 248;
-    const available = rect.width - sidebarRight;
-    if (available <= 400) return;
-    const editorWidth = Math.max(
-      320,
-      Math.min(available - 340, e.clientX - rect.left - sidebarRight),
-    );
-    workspace.style.gridTemplateColumns = `40px 248px ${editorWidth}px 5px 1fr`;
-  });
+    // Clicking anywhere on the unexpanded (92px) or half-expanded (280px) Document Container expands it to full 560px
+    editorPane.addEventListener("click", (ev) => {
+      if (activeStageMode !== "canvas") return;
+      if (canvasDrawerState === "closed") {
+        ev.stopPropagation();
+        setCanvasDrawerState("peek");
+        return;
+      }
+      if (canvasDrawerState === "peek") {
+        ev.stopPropagation();
+        setCanvasDrawerState("expanded");
+      }
+    });
+  }
 
-  window.addEventListener("mouseup", () => {
-    if (isResizing) {
-      isResizing = false;
-      document.body.style.cursor = "";
-      resizer.classList.remove("dragging");
+  if (collapsePeekBtn) {
+    collapsePeekBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      if (activeStageMode === "preview") {
+        setStageMode("canvas");
+      }
+      setCanvasDrawerState("peek");
+    };
+  }
+
+  if (fullPreviewBtn) {
+    fullPreviewBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      if (activeStageMode === "preview") {
+        setStageMode("canvas");
+        if (canvasDrawerState === "closed") {
+          setCanvasDrawerState("expanded");
+        }
+      } else {
+        setRightPanelView("doc");
+        setStageMode("preview");
+      }
+    };
+  }
+}
+
+// ── Item 2: Left Sidebar Width Drag-Resize + Far-Left Ribbon Active Toggle & Out-of-Flow Hover ──
+function initLeftSidebarAndRibbonInteractions() {
+  const workspaceEl = document.getElementById("obsidian-workspace");
+  const ribbonEl = document.getElementById("obsidian-ribbon");
+  const sidebarEl = document.getElementById("obsidian-sidebar");
+  const resizeHandleEl = document.getElementById("sidebar-resize-handle");
+  const ribbonCanvasBtn = document.getElementById("ribbon-canvas-btn");
+  const ribbonPreviewBtn = document.getElementById("ribbon-preview-btn");
+  const ribbonOverviewBtn = document.getElementById("ribbon-overview-btn");
+
+  let hoverHideTimer: ReturnType<typeof setTimeout> | null = null;
+  let suppressHoverUntilLeave = false;
+
+  const clearHoverHideTimer = () => {
+    if (hoverHideTimer) {
+      clearTimeout(hoverHideTimer);
+      hoverHideTimer = null;
     }
-  });
+  };
+
+  const scheduleHoverHide = () => {
+    clearHoverHideTimer();
+    hoverHideTimer = setTimeout(() => {
+      hoverHideTimer = null;
+      if (!sidebarPinnedOpen && !isResizingSidebar) {
+        setSidebarHoverState(false);
+      }
+    }, 110);
+  };
+
+  // 1. Repeat-click on active ribbon tab toggles active state off & collapses second-level sidebar
+  if (ribbonCanvasBtn) {
+    ribbonCanvasBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      if (activeStageMode === "canvas") {
+        const nextPinned = !sidebarPinnedOpen;
+        setSidebarPinnedState(nextPinned);
+        if (!nextPinned) {
+          suppressHoverUntilLeave = true;
+          setSidebarHoverState(false);
+        }
+      } else {
+        setStageMode("canvas");
+        setSidebarPinnedState(true);
+      }
+    };
+  }
+
+  if (ribbonPreviewBtn) {
+    ribbonPreviewBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      if (activeStageMode === "preview") {
+        const nextPinned = !sidebarPinnedOpen;
+        setSidebarPinnedState(nextPinned);
+        if (!nextPinned) {
+          suppressHoverUntilLeave = true;
+          setSidebarHoverState(false);
+        }
+      } else {
+        setStageMode("preview");
+        setSidebarPinnedState(true);
+      }
+    };
+  }
+
+  if (ribbonOverviewBtn) {
+    ribbonOverviewBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      showProjectOverviewDrawer = !showProjectOverviewDrawer;
+      ribbonOverviewBtn.classList.toggle("active", showProjectOverviewDrawer);
+      document
+        .getElementById("toggle-project-overview-btn")
+        ?.classList.toggle("active", showProjectOverviewDrawer);
+      renderProjectOverviewDrawer();
+    };
+  }
+
+  // 2. When sidebar is collapsed, hovering a ribbon tab item reveals the sidebar out-of-flow
+  if (ribbonEl) {
+    ribbonEl.querySelectorAll<HTMLElement>(".ribbon-icon[data-ribbon-tab]").forEach((tabEl) => {
+      tabEl.addEventListener("mouseenter", () => {
+        clearHoverHideTimer();
+        if (!sidebarPinnedOpen && !suppressHoverUntilLeave) {
+          setSidebarHoverState(true);
+        }
+      });
+      tabEl.addEventListener("mouseleave", () => {
+        suppressHoverUntilLeave = false;
+        if (!sidebarPinnedOpen) {
+          scheduleHoverHide();
+        }
+      });
+    });
+  }
+
+  if (sidebarEl) {
+    sidebarEl.addEventListener("mouseenter", () => {
+      clearHoverHideTimer();
+      if (!sidebarPinnedOpen) {
+        setSidebarHoverState(true);
+      }
+    });
+    sidebarEl.addEventListener("mouseleave", () => {
+      if (!sidebarPinnedOpen && !isResizingSidebar) {
+        scheduleHoverHide();
+      }
+    });
+  }
+
+  // 3. Drag-resize left sidebar width within [180px, 420px]
+  if (resizeHandleEl && workspaceEl && sidebarEl) {
+    let startClientX = 0;
+    let startWidth = sidebarWidthPx;
+
+    resizeHandleEl.addEventListener("mousedown", (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      isResizingSidebar = true;
+      startClientX = ev.clientX;
+      startWidth = sidebarEl.getBoundingClientRect().width || sidebarWidthPx;
+      workspaceEl.setAttribute("data-sidebar-resizing", "true");
+    });
+
+    resizeHandleEl.addEventListener("dblclick", (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      setSidebarWidth(SIDEBAR_DEFAULT_WIDTH, true);
+      requestAnimationFrame(() => editorView?.requestMeasure());
+    });
+
+    window.addEventListener("mousemove", (ev) => {
+      if (!isResizingSidebar) return;
+      const deltaX = ev.clientX - startClientX;
+      setSidebarWidth(startWidth + deltaX, false);
+    });
+
+    window.addEventListener("mouseup", (ev) => {
+      if (!isResizingSidebar) return;
+      isResizingSidebar = false;
+      workspaceEl.removeAttribute("data-sidebar-resizing");
+      saveSidebarStateToStorage();
+      requestAnimationFrame(() => editorView?.requestMeasure());
+      if (!sidebarPinnedOpen) {
+        const sbRect = sidebarEl.getBoundingClientRect();
+        const rbRect = ribbonEl?.getBoundingClientRect();
+        const insideSidebar =
+          ev.clientX >= sbRect.left &&
+          ev.clientX <= sbRect.right &&
+          ev.clientY >= sbRect.top &&
+          ev.clientY <= sbRect.bottom;
+        const insideRibbon =
+          rbRect &&
+          ev.clientX >= rbRect.left &&
+          ev.clientX <= rbRect.right &&
+          ev.clientY >= rbRect.top &&
+          ev.clientY <= rbRect.bottom;
+        if (!insideSidebar && !insideRibbon) {
+          scheduleHoverHide();
+        }
+      }
+    });
+  }
 }
 
 window.addEventListener("DOMContentLoaded", () => {
+  loadCustomNodePositionsFromStorage();
+  loadSidebarStateFromStorage();
+
   const cmMount = document.getElementById("cm6-editor-host");
   if (cmMount) {
     initCodeMirrorEditor(cmMount, "# Loading Keystone Project...\n");
   }
 
-  initSplitPaneResizer();
+  initPureDocumentDrawerInteractions();
+  initLeftSidebarAndRibbonInteractions();
+  loadRightDrawerStateFromStorage();
 
-  // 1. Project Switcher & New Project Modal
+  // Item 3: Left Sidebar Bottom Settings Button & Settings Modal (`#ks-settings-modal`)
+  const sidebarSettingsBtn = document.getElementById("sidebar-settings-btn");
+  const settingsModal = document.getElementById("ks-settings-modal");
+  const closeSettingsModalBtn = document.getElementById("close-settings-modal-btn");
+
+  if (sidebarSettingsBtn && settingsModal) {
+    sidebarSettingsBtn.onclick = () => {
+      hideSidebarHoverTooltip();
+      settingsModal.classList.add("open");
+    };
+  }
+  if (closeSettingsModalBtn && settingsModal) {
+    closeSettingsModalBtn.onclick = () => {
+      settingsModal.classList.remove("open");
+    };
+  }
+  if (settingsModal) {
+    settingsModal.addEventListener("click", (ev) => {
+      if (ev.target === settingsModal) {
+        settingsModal.classList.remove("open");
+      }
+    });
+  }
+
+  // Item 6: Compact Collapsible Mutation Log Toggle at Bottom of Left Sidebar
+  const mutToggleBtn = document.getElementById("sidebar-mutation-toggle-btn");
+  const mutWrap = document.getElementById("sidebar-mutation-compact-wrap");
+  if (mutToggleBtn && mutWrap) {
+    mutToggleBtn.onclick = () => {
+      sidebarMutationExpanded = !sidebarMutationExpanded;
+      mutWrap.classList.toggle("expanded", sidebarMutationExpanded);
+    };
+  }
+
+  // Language Switcher (`zh` ⇄ `en`) inside Settings Modal
+  const langSelect = document.getElementById("lang-select") as HTMLSelectElement | null;
+  if (langSelect) {
+    langSelect.onchange = () => {
+      const nextLang = langSelect.value === "en" ? "en" : "zh";
+      applyLanguage(nextLang);
+      showToast(nextLang === "en" ? "Language: English" : "语言：简体中文", "I18N");
+    };
+  }
+
+  // Item 1 (New): Unified Layout Switch Button (Hover opens Droplist, Click directly cycles Layout)
+  const layoutCycleBtn = document.getElementById("layout-cycle-btn");
+  if (layoutCycleBtn) {
+    layoutCycleBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      cycleSpatialLayoutAlgorithm();
+    };
+  }
+  document
+    .querySelectorAll<HTMLButtonElement>("#layout-droplist-menu [data-layout-opt]")
+    .forEach((btn) => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        const algo = btn.getAttribute("data-layout-opt") as LayoutAlgorithmId | null;
+        if (algo) {
+          setSpatialLayoutAlgorithm(algo, true);
+        }
+      };
+    });
+
+  const resetDraggedBtn = document.getElementById("reset-dragged-positions-btn");
+  if (resetDraggedBtn) {
+    resetDraggedBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      resetCustomDraggedPositions(true);
+    };
+  }
+
+  // Settings Modal Layout Select
+  const settingsLayoutSelect = document.getElementById(
+    "settings-layout-select",
+  ) as HTMLSelectElement | null;
+  if (settingsLayoutSelect) {
+    settingsLayoutSelect.onchange = () => {
+      setSpatialLayoutAlgorithm(settingsLayoutSelect.value as LayoutAlgorithmId, true);
+    };
+  }
+
+  // Item 1 (New): Unified 2D/3D/Viewport Switch Button (Hover opens Droplist, Click directly switches)
+  const viewModeCycleBtn = document.getElementById("view-mode-cycle-btn");
+  if (viewModeCycleBtn) {
+    viewModeCycleBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      cycleViewPresetOrMode();
+    };
+  }
+  document
+    .querySelectorAll<HTMLButtonElement>("#view-mode-droplist-menu [data-view-preset]")
+    .forEach((btn) => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        const preset = btn.getAttribute("data-view-preset") as ViewPresetId | null;
+        if (preset) {
+          applyViewPreset(preset, true);
+        }
+      };
+    });
+
+  // Edge & Particle Anti-Fatigue Mode + 3D Territory Padding in Settings Modal
+  const edgeIntensitySelect = document.getElementById(
+    "settings-edge-intensity-select",
+  ) as HTMLSelectElement | null;
+  if (edgeIntensitySelect) {
+    edgeIntensitySelect.onchange = () => {
+      activeEdgeIntensity = edgeIntensitySelect.value as EdgeIntensityMode;
+      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.55);
+      showToast(
+        edgeIntensitySelect.options[edgeIntensitySelect.selectedIndex]?.text ?? activeEdgeIntensity,
+        "EDGES",
+      );
+    };
+  }
+
+  const paddingSelect = document.getElementById(
+    "settings-territory-padding-select",
+  ) as HTMLSelectElement | null;
+  if (paddingSelect) {
+    paddingSelect.onchange = () => {
+      activeTerritoryPadding = paddingSelect.value as TerritoryPaddingMode;
+      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.45);
+      showToast(
+        paddingSelect.options[paddingSelect.selectedIndex]?.text ?? activeTerritoryPadding,
+        "PADDING",
+      );
+    };
+  }
+
+  // Unified Stage Mode Toggle (Spatial Canvas ⇄ Document Preview)
+  const stageBtnCanvas = document.getElementById("stage-toggle-canvas");
+  const stageBtnPreview = document.getElementById("stage-toggle-preview");
+  if (stageBtnCanvas) {
+    stageBtnCanvas.onclick = () => {
+      setStageMode("canvas");
+    };
+  }
+  if (stageBtnPreview) {
+    stageBtnPreview.onclick = () => {
+      setStageMode("preview");
+    };
+  }
+
+  // Project Switcher & New Project Modal
   const projSelect = document.getElementById("project-select") as HTMLSelectElement | null;
   if (projSelect) {
     projSelect.onchange = async () => {
       const pid = projSelect.value;
+      stopTimelinePlayback();
       await callIpc("switch_project", { project_id: pid });
-      targetPanX = 40;
-      targetPanY = 28;
+      targetPanX = 54;
+      targetPanY = 38;
       const proj = SNAP?.projects.find((p) => p.project_id === pid);
-      showToast(`Switched Project: ${proj?.name ?? pid}`, "PROJECT");
+      showToast(proj?.name ?? pid, "PROJECT");
     };
   }
 
@@ -2061,31 +6771,29 @@ window.addEventListener("DOMContentLoaded", () => {
 
       createProjModal.classList.remove("open");
       await callIpc("create_project", { project_id, name, mode, description });
-      targetPanX = 40;
-      targetPanY = 28;
-      showToast(`Created & opened project "${name}"`, "NEW PROJECT");
+      targetPanX = 54;
+      targetPanY = 38;
+      showToast(name, "NEW PROJECT");
     };
   }
 
-  // 2. Canvas Scope Switcher (Whole Project Panorama vs Single Active File) & Project Overview Drawer
+  // Canvas Scope Switcher & Project Overview Drawer
   const scopeProjBtn = document.getElementById("scope-btn-project");
   const scopeFileBtn = document.getElementById("scope-btn-file");
   if (scopeProjBtn) {
     scopeProjBtn.onclick = () => {
       canvasScope = "project";
-      targetPanX = 40;
-      targetPanY = 28;
+      targetPanX = 54;
+      targetPanY = 38;
       syncWorkspaceUi();
-      showToast("Viewing All Project Documents & Cross-Doc Chains", "PANORAMA");
     };
   }
   if (scopeFileBtn) {
     scopeFileBtn.onclick = () => {
       canvasScope = "file";
-      targetPanX = 40;
-      targetPanY = 28;
+      targetPanX = 54;
+      targetPanY = 38;
       syncWorkspaceUi();
-      showToast(`Focused on ${SNAP?.active_file_path ?? "current document"}`, "SINGLE DOC");
     };
   }
 
@@ -2094,31 +6802,13 @@ window.addEventListener("DOMContentLoaded", () => {
     overviewBtn.onclick = () => {
       showProjectOverviewDrawer = !showProjectOverviewDrawer;
       overviewBtn.classList.toggle("active", showProjectOverviewDrawer);
+      document
+        .getElementById("ribbon-overview-btn")
+        ?.classList.toggle("active", showProjectOverviewDrawer);
       renderProjectOverviewDrawer();
     };
   }
 
-  // 3. 2D Layered Board vs 3D Diorama Engine Switcher
-  const btn2d = document.getElementById("dim-btn-2d");
-  const btn3d = document.getElementById("dim-btn-3d");
-  if (btn2d) {
-    btn2d.onclick = () => {
-      activeViewMode = "2d";
-      void callIpc("set_viewport_dimension", { dimension: "2.5d" });
-      syncWorkspaceUi();
-      showToast("Switched to 2D Layered Causal Board", "2D BOARD");
-    };
-  }
-  if (btn3d) {
-    btn3d.onclick = () => {
-      activeViewMode = "3d";
-      void callIpc("set_viewport_dimension", { dimension: "3d" });
-      syncWorkspaceUi();
-      showToast("Switched to Fixed-Perspective 3D Diorama Engine", "3D ENGINE");
-    };
-  }
-
-  // 4. YAML Toggle, Fit View, Branch, Theme, Undo, New Case, Cmd+K, Scrubber
   const toggleYamlBtn = document.getElementById("toggle-raw-yaml-btn");
   if (toggleYamlBtn) {
     toggleYamlBtn.onclick = () => {
@@ -2134,12 +6824,14 @@ window.addEventListener("DOMContentLoaded", () => {
   const fitViewBtn = document.getElementById("canvas-fit-btn");
   if (fitViewBtn) {
     fitViewBtn.onclick = () => {
-      targetPanX = 40;
-      targetPanY = 28;
+      targetPanX = 54;
+      targetPanY = 38;
       targetZoom = 0.92;
+      targetCameraYaw = -0.14;
+      targetCameraPitch = 0.72;
+      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.65);
       const zoomLabel = document.getElementById("canvas-zoom-label");
       if (zoomLabel) zoomLabel.textContent = "92%";
-      showToast("Camera reset to Project Panorama", "CAMERA");
     };
   }
 
@@ -2150,15 +6842,23 @@ window.addEventListener("DOMContentLoaded", () => {
         branch_id: branchSelect.value,
         compare_with_main: true,
       });
-      showToast(`Branch: ${branchSelect.value}`, "BRANCH");
     };
   }
 
   const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
+  const settingsThemeSelect = document.getElementById(
+    "settings-theme-select",
+  ) as HTMLSelectElement | null;
   if (themeSelect) {
     themeSelect.onchange = () => {
+      if (settingsThemeSelect) settingsThemeSelect.value = themeSelect.value;
       void callIpc("set_visual_theme", { theme_id: themeSelect.value });
-      showToast(`Theme: ${themeSelect.value}`, "THEME");
+    };
+  }
+  if (settingsThemeSelect) {
+    settingsThemeSelect.onchange = () => {
+      if (themeSelect) themeSelect.value = settingsThemeSelect.value;
+      void callIpc("set_visual_theme", { theme_id: settingsThemeSelect.value });
     };
   }
 
@@ -2166,7 +6866,7 @@ window.addEventListener("DOMContentLoaded", () => {
   if (undoBtn) {
     undoBtn.onclick = async () => {
       await callIpc("undo_last_mutation", {});
-      showToast("Undid last mutation", "UNDO");
+      showToast(t("top.undo"), "UNDO");
     };
   }
 
@@ -2177,61 +6877,117 @@ window.addEventListener("DOMContentLoaded", () => {
       if (!slug) return;
       const title = window.prompt("Case Title:", "2026 Q4 核心战略推演") || slug;
       await callIpc("create_markdown_file", { case_id: slug, title });
-      showToast(`Created cases/${slug}.md in project`, "NEW DOC");
+      showToast(`cases/${slug}.md`, "NEW DOC");
     };
   }
 
   const openCmdKBtn = document.getElementById("open-cmdk-btn");
   if (openCmdKBtn) {
-    openCmdKBtn.onclick = () => openInlineCmdKModal();
+    openCmdKBtn.onclick = () => toggleAgentPanel();
   }
-  const closeCmdKBtn = document.getElementById("close-cmdk-btn");
-  if (closeCmdKBtn) {
-    closeCmdKBtn.onclick = () => closeInlineCmdKModal();
-  }
-  const cmdKForm = document.getElementById("inline-cmdk-form") as HTMLFormElement | null;
-  if (cmdKForm) {
-    cmdKForm.onsubmit = async (ev) => {
-      ev.preventDefault();
-      const input = document.getElementById("inline-cmdk-input") as HTMLInputElement | null;
-      if (!input || !input.value.trim()) return;
-      const text = input.value.trim();
-      input.value = "";
-      closeInlineCmdKModal();
-      setSaveStatus("Structuring & weaving into .md...");
-      await callIpc("submit_cmd_k_dump", { raw_text: text });
-      setSaveStatus("Node woven into .md");
-      showToast("AI node woven into Markdown & 3D Diorama", "AI WEAVE");
-    };
-  }
+  initAgentPanelInteractions();
 
+  // Authoritative Zero-Gradient Chronograph Timeline Controls
   const scrubber = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
   const scrubberLabel = document.getElementById("time-scrubber-label");
+  const trackWrap = document.getElementById("kinetic-track-wrap");
+  const trackGhost = document.getElementById("kinetic-track-ghost");
+  const prevBtn = document.getElementById("timeline-prev-btn");
+  const nextBtn = document.getElementById("timeline-next-btn");
+  const playBtn = document.getElementById("timeline-play-btn");
+  const speedBtn = document.getElementById("timeline-speed-btn");
+
   if (scrubber) {
     scrubber.oninput = () => {
+      stopTimelinePlayback();
       const idx = Number(scrubber.value);
-      const pt = SCRUB_TIMELINE_POINTS[idx];
-      if (scrubberLabel) {
-        scrubberLabel.textContent = pt?.date ?? "LIVE (Now)";
+      applyScrubberIndex(idx, false);
+    };
+  }
+  if (scrubberLabel) {
+    scrubberLabel.onclick = () => {
+      stopTimelinePlayback();
+      applyScrubberIndex(timelinePoints.length - 1, true);
+    };
+  }
+  if (trackWrap && trackGhost) {
+    trackWrap.addEventListener("mousemove", (ev) => {
+      const r = trackWrap.getBoundingClientRect();
+      const pct = Math.max(0, Math.min(100, ((ev.clientX - r.left) / r.width) * 100));
+      trackGhost.style.left = `${pct}%`;
+    });
+  }
+  if (prevBtn) {
+    prevBtn.onclick = () => {
+      stopTimelinePlayback();
+      const cur = scrubber ? Number(scrubber.value) : timelinePoints.length - 1;
+      applyScrubberIndex(Math.max(0, cur - 1), true);
+    };
+  }
+  if (nextBtn) {
+    nextBtn.onclick = () => {
+      stopTimelinePlayback();
+      const cur = scrubber ? Number(scrubber.value) : 0;
+      applyScrubberIndex(Math.min(timelinePoints.length - 1, cur + 1), true);
+    };
+  }
+  if (playBtn) {
+    playBtn.onclick = () => toggleTimelinePlayback();
+  }
+  if (speedBtn) {
+    speedBtn.onclick = () => {
+      const speeds = [1.0, 1.5, 2.0];
+      const nextIdx = (speeds.indexOf(timelinePlaybackSpeed) + 1) % speeds.length;
+      timelinePlaybackSpeed = speeds[nextIdx];
+      speedBtn.textContent = `${timelinePlaybackSpeed.toFixed(1)}×`;
+      if (timelinePlaying) {
+        stopTimelinePlayback();
+        toggleTimelinePlayback();
       }
-      void callIpc("set_scrubber_timestamp", { timestamp: pt?.date ?? null });
     };
   }
 
   window.addEventListener("keydown", (ev) => {
-    if ((ev.metaKey || ev.ctrlKey) && ev.key.toLowerCase() === "k") {
+    const mod = ev.metaKey || ev.ctrlKey;
+    if (mod && ev.key.toLowerCase() === "k") {
       ev.preventDefault();
-      openInlineCmdKModal();
+      openAgentPanel();
+    } else if (mod && ev.key.toLowerCase() === "j") {
+      ev.preventDefault();
+      toggleAgentPanel();
+    } else if (mod && ev.key === "\\") {
+      ev.preventDefault();
+      if (activeStageMode === "canvas") {
+        setRightPanelView("doc");
+        setStageMode("preview");
+      } else {
+        setStageMode("canvas");
+      }
     } else if (ev.key === "Escape") {
-      closeInlineCmdKModal();
-      createProjModal?.classList.remove("open");
+      hideSidebarHoverTooltip();
+      const modalOpen =
+        createProjModal?.classList.contains("open") || settingsModal?.classList.contains("open");
+      if (modalOpen) {
+        createProjModal?.classList.remove("open");
+        settingsModal?.classList.remove("open");
+        return;
+      }
+      if (activeStageMode === "preview" && rightPanelView === "agent") {
+        setStageMode("canvas");
+        setCanvasDrawerState("expanded");
+        return;
+      }
+      if (activeStageMode === "canvas" && canvasDrawerState === "expanded") {
+        setCanvasDrawerState("peek");
+      }
     }
   });
 
+  applyLanguage("zh");
   startDioramaAndBoardLoop();
   void callIpc("snapshot_state", {});
   setInterval(() => {
-    if (!saveDebounceTimer) {
+    if (!saveDebounceTimer && !timelinePlaying) {
       void callIpc("snapshot_state", {});
     }
   }, 2000);

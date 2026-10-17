@@ -974,7 +974,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    background: #101015;
+    background: #141413;
     color: var(--text-secondary);
     border: 1px solid var(--border-hairline);
     padding: 4.5px 9px;
@@ -986,16 +986,23 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     cursor: pointer;
     white-space: nowrap;
     flex-shrink: 0;
-    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+    transition: background 0.16s cubic-bezier(0.22, 1, 0.36, 1), color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
   }
   select.ks-select {
-    background-color: #101015;
-    max-width: 196px;
+    appearance: none;
+    -webkit-appearance: none;
+    background-color: #141413;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a09d96' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 9px center;
+    background-size: 12px 12px;
+    padding-right: 28px;
+    max-width: 210px;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .ks-btn:hover, select.ks-select:hover {
-    background: #181820;
+    background-color: #1b1a18;
     color: var(--text-primary);
     border-color: var(--border-strong);
   }
@@ -1003,7 +1010,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transform: scale(0.98);
   }
   .ks-btn.active {
-    background: #1D1D27;
+    background: #242320;
     color: var(--text-primary);
     border-color: rgba(255, 255, 255, 0.2);
     font-weight: 600;
@@ -1760,22 +1767,24 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     top: calc(100% + 5px);
     right: 0;
     min-width: 236px;
-    background: #111118;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    box-shadow: 0 20px 52px rgba(0, 0, 0, 0.9);
-    border-radius: 8px;
+    background: #141413;
+    border: 1px solid #262522;
+    box-shadow:
+      0 20px 52px rgba(0, 0, 0, 0.85),
+      inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    border-radius: 10px;
     padding: 5px;
     display: flex;
     flex-direction: column;
     gap: 2px;
     opacity: 0;
     visibility: hidden;
-    transform: translateY(-4px) scale(0.98);
+    transform: translateY(-5px) scale(0.985);
     pointer-events: none;
     transition:
-      opacity 0.14s ease,
-      transform 0.16s var(--ease-spring),
-      visibility 0.14s ease;
+      opacity 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0.16s ease;
     z-index: 110;
   }
   .ks-toolbar-dropdown:hover .ks-toolbar-droplist,
@@ -1785,7 +1794,26 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transform: translateY(0) scale(1);
     pointer-events: auto;
   }
+  .ks-menu-hover-pill {
+    position: absolute;
+    left: 5px;
+    right: 5px;
+    top: 0;
+    height: 30px;
+    border-radius: 6px;
+    background: #242320;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 0;
+    transition:
+      transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      height 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.14s ease;
+  }
   .ks-droplist-header {
+    position: relative;
+    z-index: 1;
     font-size: var(--fs-2xs);
     font-family: var(--font-mono);
     color: var(--text-faint);
@@ -1794,13 +1822,15 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     padding: 4px 8px 2px 8px;
   }
   .ks-droplist-item {
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
     width: 100%;
     padding: 6.5px 8px;
-    border-radius: 5px;
+    border-radius: 6px;
     border: 1px solid transparent;
     background: transparent;
     color: var(--text-secondary);
@@ -1809,16 +1839,23 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     text-align: left;
     cursor: pointer;
     white-space: nowrap;
-    transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    transition:
+      background 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+      color 0.16s ease,
+      border-color 0.16s ease,
+      transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .ks-droplist-item:hover {
-    background: #1A1A25;
     color: var(--text-primary);
+    transform: translateX(1.5px);
+  }
+  .ks-toolbar-droplist:not([data-has-hover-pill="true"]) .ks-droplist-item:hover {
+    background: #242320;
   }
   .ks-droplist-item.active {
-    background: #181824;
-    color: #FFFFFF;
-    border-color: rgba(255, 255, 255, 0.13);
+    background: rgba(255, 255, 255, 0.045);
+    color: #faf9f5;
+    border-color: rgba(255, 255, 255, 0.11);
     font-weight: 600;
   }
   .ks-droplist-item-left {
@@ -1832,6 +1869,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 50%;
     background: var(--text-faint);
     flex-shrink: 0;
+    transition: background 0.16s ease, transform 0.16s ease;
+  }
+  .ks-droplist-item:hover .ks-droplist-dot {
+    transform: scale(1.15);
   }
   .ks-droplist-item.active .ks-droplist-dot {
     background: #10B981;
@@ -1840,11 +1881,13 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     color: var(--text-muted);
-    background: #15151E;
+    background: #1b1a18;
     padding: 0.5px 5.5px;
-    border-radius: 3px;
+    border-radius: 4px;
   }
   .ks-droplist-divider {
+    position: relative;
+    z-index: 1;
     height: 1px;
     background: var(--border-hairline);
     margin: 3px 4px;
@@ -1929,15 +1972,23 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
    * and 8px breathing room above bottom compact `.aeon-scrubber-dock` (52px -> bottom: 60px)
    * so top, bottom, and left borders are never occluded by sibling containers.
    * Unhovered border remains subtly faded; highlights cleanly on hover.
+   * Un-expanded rails tuck further right (closed 18px / peek 76px) and ghost down through
+   * `opacity`, so the resting handle melts into the canvas instead of floating above it.
+   * The drop shadow is hover / expanded gated: the resting declaration keeps the very same
+   * 4-shadow structure (2 drop + 2 inset) with fully transparent colors, because
+   * `box-shadow: none` cannot interpolate against a list that mixes `inset` shadows and the
+   * reveal would snap instead of gliding.
+   * Outer width is user-draggable through `--drawer-w` (written on `#unified-main-stage` by the
+   * drag handler; 560px is merely the default). Rail offsets are `calc(100% - Npx)`, so they stay
+   * pixel-exact at any dragged width, and `width` is deliberately never transitioned — the
+   * document only re-wraps while the pointer is actually dragging, never during rail animation.
    */
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane {
     position: absolute;
     top: 46px;
     right: 0;
     bottom: 60px;
-    width: 560px;
-    min-width: 560px;
-    max-width: 560px;
+    width: var(--drawer-w, 560px);
     z-index: 35;
     border-left: 1px solid rgba(255, 255, 255, 0.05);
     border-top: 1px solid rgba(255, 255, 255, 0.045);
@@ -1945,15 +1996,15 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-top-left-radius: 10px;
     border-bottom-left-radius: 10px;
     box-shadow:
-      -20px 0 48px rgba(0, 0, 0, 0.72),
-      0 10px 30px rgba(0, 0, 0, 0.58),
+      -20px 0 48px rgba(0, 0, 0, 0),
+      0 10px 30px rgba(0, 0, 0, 0),
       inset 0 1px 0 rgba(255, 255, 255, 0.028),
       inset 0 -1px 0 rgba(255, 255, 255, 0.022);
     transition:
-      transform 0.26s var(--ease-spring),
+      transform 0.28s var(--ease-spring),
       border-color 0.2s ease,
-      box-shadow 0.24s ease,
-      opacity 0.2s ease;
+      box-shadow 0.26s ease,
+      opacity 0.3s ease;
   }
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane:hover,
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-hover="true"] {
@@ -1962,68 +2013,96 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-bottom-color: rgba(255, 255, 255, 0.14);
   }
   .unified-main-stage[data-stage-mode="canvas"] .drawer-full-body {
-    width: 560px;
-    min-width: 560px;
-    max-width: 560px;
+    width: var(--drawer-w, 560px);
+    min-width: var(--drawer-w, 560px);
+    max-width: var(--drawer-w, 560px);
   }
 
-  /* Subtle 6px Left Edge Grip Handle inside the Document Container */
+  /* Left Edge Width-Drag Grip (8px hit zone) inside the Document Container.
+   * The visible 2px rail surfaces (faded) only while the drawer is click-expanded; hovering the
+   * grip itself — or actively dragging the width — reveals it fully. In `closed` / `peek` the
+   * grip stays invisible but keeps its `col-resize` hit zone, so a rail can be pulled open.
+   */
   .drawer-edge-grip {
     position: absolute;
     top: 0;
     bottom: 0;
     left: 0;
-    width: 6px;
+    width: 8px;
     display: flex;
     align-items: center;
     justify-content: center;
     z-index: 42;
-    pointer-events: none;
+    cursor: col-resize;
+    touch-action: none;
   }
   .drawer-edge-grip::after {
     content: "";
     width: 2px;
-    height: 36px;
+    height: 34px;
     border-radius: 2px;
-    background: rgba(255, 255, 255, 0.08);
-    transition: background 0.18s ease, height 0.18s var(--ease-spring);
+    background: rgba(255, 255, 255, 0.34);
+    opacity: 0;
+    transition:
+      opacity 0.2s ease,
+      background 0.18s ease,
+      height 0.18s var(--ease-spring);
   }
-  .obsidian-editor-pane:hover .drawer-edge-grip::after,
-  .obsidian-editor-pane[data-drawer-hover="true"] .drawer-edge-grip::after {
-    background: rgba(255, 255, 255, 0.36);
-    height: 48px;
+  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="expanded"] .drawer-edge-grip::after {
+    opacity: 0.28;
+  }
+  /* The reveal rules must out-specify the faded `expanded` rule above them. */
+  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="expanded"] .drawer-edge-grip:hover::after,
+  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-resizing="true"] .drawer-edge-grip::after {
+    opacity: 1;
+    background: rgba(255, 255, 255, 0.42);
+    height: 52px;
+  }
+  body.ks-drawer-resizing,
+  body.ks-drawer-resizing * {
+    cursor: col-resize !important;
+    user-select: none !important;
   }
 
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="closed"] {
-    transform: translateX(calc(100% - 28px));
-    opacity: 0.86;
+    transform: translateX(calc(100% - 18px));
+    opacity: 0.42;
     cursor: pointer;
   }
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="closed"]:hover {
     transform: translateX(calc(100% - 96px));
-    opacity: 0.98;
+    opacity: 1;
     border-color: rgba(255, 255, 255, 0.16);
+    box-shadow:
+      -20px 0 52px rgba(0, 0, 0, 0.72),
+      0 10px 30px rgba(0, 0, 0, 0.56),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.04);
   }
 
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="peek"] {
-    transform: translateX(calc(100% - 92px));
+    transform: translateX(calc(100% - 76px));
+    opacity: 0.6;
     cursor: pointer;
   }
 
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="peek"]:hover,
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="peek"][data-drawer-hover="true"] {
     transform: translateX(calc(100% - 280px));
+    opacity: 1;
     border-left-color: rgba(255, 255, 255, 0.16);
     border-top-color: rgba(255, 255, 255, 0.14);
     border-bottom-color: rgba(255, 255, 255, 0.14);
     box-shadow:
       -26px 0 64px rgba(0, 0, 0, 0.84),
       0 10px 32px rgba(0, 0, 0, 0.7),
-      inset 0 1px 0 rgba(255, 255, 255, 0.07);
+      inset 0 1px 0 rgba(255, 255, 255, 0.07),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.05);
   }
 
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="expanded"] {
     transform: translateX(0);
+    opacity: 1;
     cursor: default;
     box-shadow:
       -28px 0 70px rgba(0, 0, 0, 0.82),
@@ -3924,7 +4003,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .canvas-zoom-hud {
     position: absolute;
     bottom: 10px;
-    right: 100px;
+    right: 84px;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -3941,7 +4020,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: right 0.28s var(--ease-spring), border-color 0.16s ease;
   }
   .unified-main-stage[data-stage-mode="canvas"][data-drawer-state="expanded"] .canvas-zoom-hud {
-    right: 572px;
+    /* `--drawer-w` lives on the stage, so the HUD tracks any dragged drawer width. */
+    right: calc(var(--drawer-w, 560px) + 12px);
   }
   .unified-main-stage[data-stage-mode="canvas"][data-drawer-state="closed"] .canvas-zoom-hud {
     right: 14px;
@@ -4466,61 +4546,152 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     white-space: nowrap;
   }
 
-  /* Create New Project & Settings Modals */
+  /* ── Editorial Obsidian Dialogs & Modals (DESIGN.md) ── */
+  .ks-sidebar-action-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .ks-sidebar-action-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4.5px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: #141413;
+    border: 1px solid #262522;
+    color: #a09d96;
+    font-family: var(--font-sans);
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  .ks-sidebar-action-btn:hover {
+    background: #1c1b19;
+    border-color: #363430;
+    color: #faf9f5;
+  }
+  .ks-sidebar-action-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .ks-sidebar-action-dot.source {
+    background: #818cf8;
+  }
+  .ks-sidebar-action-dot.case {
+    background: #10b981;
+  }
+
   .ks-modal-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(0, 0, 0, 0.74);
-    display: none;
+    background: rgba(5, 5, 8, 0.68);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    display: flex;
     align-items: center;
     justify-content: center;
     z-index: 100;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .ks-modal-backdrop.open { display: flex; }
+  .ks-modal-backdrop.open {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
   .ks-modal-card {
-    width: min(480px, 92vw);
-    background: #121218;
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    border-radius: 10px;
-    padding: 16px 18px;
-    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.85);
+    width: min(460px, 92vw);
+    background: #1c1b19;
+    border: 1px solid #262522;
+    border-radius: 14px;
+    padding: 20px 22px;
+    box-shadow:
+      0 32px 72px rgba(0, 0, 0, 0.78),
+      0 8px 24px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.06);
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 15px;
+    transform: translateY(8px) scale(0.975);
+    transition: transform 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .ks-modal-backdrop.open .ks-modal-card {
+    transform: translateY(0) scale(1);
   }
   .ks-settings-card {
     width: min(560px, 94vw);
-    max-height: 88vh;
+    max-height: 86vh;
     overflow-y: auto;
-    gap: 14px;
+    gap: 16px;
   }
   .ks-modal-header {
     display: flex;
     justify-content: space-between;
-    align-items: center;
-    gap: 8px;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .ks-modal-title-group {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .ks-modal-title {
     font-family: var(--font-display);
-    font-size: var(--fs-md);
+    font-size: 15px;
     font-weight: 600;
-    color: var(--text-primary);
-    white-space: nowrap;
-    padding-bottom: 10px;
-    border-bottom: 1px solid var(--border-hairline);
+    letter-spacing: -0.2px;
+    color: #faf9f5;
+    line-height: 1.35;
+  }
+  .ks-modal-subtitle {
+    font-size: 12px;
+    color: #6c6a64;
+    line-height: 1.5;
+  }
+  .ks-modal-close-btn {
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #6c6a64;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    margin-top: -2px;
+    margin-right: -4px;
+    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  }
+  .ks-modal-close-btn:hover {
+    background: #242320;
+    color: #faf9f5;
   }
   .ks-settings-section {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 8px;
   }
   .ks-settings-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 14px;
-    padding: 9px 12px;
-    border-radius: 7px;
-    background: #0D0D12;
-    border: 1px solid var(--border-hairline);
+    padding: 10px 13px;
+    border-radius: 8px;
+    background: #0f0f0e;
+    border: 1px solid #1e1d1a;
   }
   .ks-settings-label-col {
     display: flex;
@@ -4529,66 +4700,554 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     min-width: 0;
   }
   .ks-settings-title {
-    font-size: var(--fs-sm);
-    font-weight: 560;
-    color: var(--text-primary);
+    font-size: 13px;
+    font-weight: 550;
+    color: #faf9f5;
     white-space: nowrap;
   }
   .ks-settings-desc {
     font-size: var(--fs-2xs);
-    color: var(--text-muted);
+    color: #a09d96;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .ks-settings-row select {
-    background: #14141C;
-    color: var(--text-primary);
-    border: 1px solid var(--border-strong);
+    appearance: none;
+    -webkit-appearance: none;
+    background-color: #141413;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a09d96' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    background-size: 12px 12px;
+    color: #faf9f5;
+    border: 1px solid #262522;
     border-radius: 6px;
-    padding: 5px 10px;
+    padding: 5.5px 30px 5.5px 10px;
     font-size: var(--fs-xs);
     font-family: var(--font-sans);
     outline: none;
-    min-width: 184px;
+    min-width: 192px;
     cursor: pointer;
+    transition: border-color 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease;
+  }
+  .ks-settings-row select:hover {
+    border-color: #363430;
+    background-color: #1b1a18;
   }
   .ks-settings-row select:focus {
-    border-color: rgba(255, 255, 255, 0.35);
+    border-color: #363430;
   }
   .ks-settings-diag {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 7px 10px;
-    border-radius: 6px;
-    background: #09090D;
-    border: 1px solid var(--border-hairline);
+    padding: 8px 11px;
+    border-radius: 8px;
+    background: #0d0d0c;
+    border: 1px solid #1e1d1a;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    color: var(--text-muted);
+    color: #6c6a64;
     white-space: nowrap;
   }
   .ks-form-field {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    font-size: var(--fs-xs);
-    color: var(--text-secondary);
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    color: #a09d96;
   }
-  .ks-form-field input, .ks-form-field select {
-    background: #08080A;
-    color: var(--text-primary);
-    border: 1px solid var(--border-strong);
-    border-radius: 6px;
-    padding: 7px 10px;
-    font-size: var(--fs-sm);
+  .ks-form-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ks-path-preview-pill {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 400;
+    color: #6c6a64;
+    white-space: nowrap;
+    transition: color 0.18s ease, opacity 0.18s ease;
+  }
+  .ks-form-field > input,
+  .ks-form-field > select,
+  .ks-form-field > textarea {
+    background-color: #0d0d0c;
+    color: #faf9f5;
+    border: 1px solid #262522;
+    border-radius: 8px;
+    padding: 8.5px 11px;
+    font-size: 13.5px;
     font-family: var(--font-sans);
     outline: none;
+    transition:
+      border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .ks-form-field input:focus, .ks-form-field select:focus {
-    border-color: rgba(255, 255, 255, 0.35);
+  .ks-form-field > select {
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%23a09d96' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 11px center;
+    background-size: 13px 13px;
+    padding-right: 34px;
+    cursor: pointer;
+  }
+  .ks-form-field > select:hover {
+    background-color: #141413;
+    border-color: #363430;
+  }
+  .ks-form-field > input::placeholder,
+  .ks-form-field > textarea::placeholder {
+    color: #6c6a64;
+  }
+  .ks-form-field > textarea {
+    resize: vertical;
+    min-height: 76px;
+    line-height: 1.6;
+  }
+  .ks-form-field > input:focus,
+  .ks-form-field > select:focus,
+  .ks-form-field > textarea:focus {
+    background-color: #141413;
+    border-color: #363430;
+    box-shadow: 0 0 0 3px rgba(250, 249, 245, 0.06);
+  }
+  /* ── Custom Progressive-Enhanced Select Control & Floating Portal Menu ── */
+  .ks-custom-select {
+    position: relative;
+    display: inline-flex;
+    width: 100%;
+    min-width: 0;
+  }
+  .ks-custom-select.ks-cs-inline {
+    width: auto;
+    max-width: 218px;
+  }
+  .ks-settings-row .ks-custom-select {
+    width: auto;
+    min-width: 196px;
+    max-width: 240px;
+  }
+  .ks-custom-select > select {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+  .ks-custom-select-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    background: #0d0d0c;
+    color: #faf9f5;
+    border: 1px solid #262522;
+    border-radius: 8px;
+    padding: 8.5px 11px;
+    font-size: 13px;
+    font-family: var(--font-sans);
+    font-weight: 500;
+    line-height: 1.35;
+    text-align: left;
+    cursor: pointer;
+    outline: none;
+    transition:
+      background 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      color 0.16s ease;
+  }
+  .ks-custom-select.ks-cs-inline .ks-custom-select-btn {
+    background: #141413;
+    color: var(--text-secondary);
+    border: 1px solid var(--border-hairline);
+    border-radius: 6px;
+    padding: 4.5px 9px;
+    font-size: var(--fs-xs);
+    gap: 8px;
+  }
+  .ks-settings-row .ks-custom-select .ks-custom-select-btn {
+    background: #141413;
+    border-radius: 6px;
+    padding: 5.5px 10px;
+    font-size: var(--fs-xs);
+    gap: 9px;
+  }
+  .ks-custom-select-btn:hover {
+    background: #141413;
+    border-color: #363430;
+    color: #faf9f5;
+  }
+  .ks-custom-select.ks-cs-inline .ks-custom-select-btn:hover,
+  .ks-settings-row .ks-custom-select .ks-custom-select-btn:hover {
+    background: #1b1a18;
+    border-color: #363430;
+    color: #faf9f5;
+  }
+  .ks-custom-select.open .ks-custom-select-btn,
+  .ks-custom-select-btn:focus-visible {
+    background: #141413;
+    border-color: #363430;
+    color: #faf9f5;
+    box-shadow: 0 0 0 3px rgba(250, 249, 245, 0.06);
+  }
+  .ks-cs-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ks-cs-chevron {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+    color: #6c6a64;
+    margin-left: 2px;
+    transition:
+      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      color 0.16s ease;
+  }
+  .ks-custom-select-btn:hover .ks-cs-chevron {
+    color: #a09d96;
+  }
+  .ks-custom-select.open .ks-cs-chevron {
+    transform: rotate(180deg);
+    color: #faf9f5;
+  }
+  .ks-custom-select-portal {
+    position: fixed;
+    top: 0;
+    left: 0;
+    min-width: 180px;
+    max-height: 280px;
+    overflow-y: auto;
+    background: #141413;
+    border: 1px solid #262522;
+    border-radius: 10px;
+    padding: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    box-shadow:
+      0 20px 48px rgba(0, 0, 0, 0.78),
+      0 4px 12px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-5px) scale(0.985);
+    pointer-events: none;
+    transition:
+      opacity 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0.16s ease;
+    z-index: 650;
+  }
+  .ks-custom-select-portal.open {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0) scale(1);
+    pointer-events: auto;
+  }
+  .ks-cs-option {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 7px 9px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #a09d96;
+    font-size: 12.5px;
+    font-family: var(--font-sans);
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    white-space: nowrap;
+    transition:
+      color 0.16s ease,
+      transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+      background 0.16s ease;
+  }
+  .ks-cs-option:hover,
+  .ks-cs-option.is-hovered {
+    color: #faf9f5;
+    transform: translateX(1.5px);
+  }
+  .ks-cs-option.selected {
+    color: #faf9f5;
+    font-weight: 600;
+    background: rgba(255, 255, 255, 0.04);
+    border-color: rgba(255, 255, 255, 0.08);
+  }
+  .ks-cs-option-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ks-cs-option-check {
+    width: 13px;
+    height: 13px;
+    flex-shrink: 0;
+    color: #10b981;
+    opacity: 0;
+    transform: scale(0.8);
+    transition:
+      opacity 0.16s ease,
+      transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ks-cs-option.selected .ks-cs-option-check {
+    opacity: 1;
+    transform: scale(1);
+  }
+  .ks-input-affix-wrap {
+    display: flex;
+    align-items: center;
+    background: #0d0d0c;
+    border: 1px solid #262522;
+    border-radius: 8px;
+    overflow: hidden;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+  }
+  .ks-input-affix-wrap:focus-within {
+    background: #141413;
+    border-color: #363430;
+    box-shadow: 0 0 0 3px rgba(250, 249, 245, 0.06);
+  }
+  .ks-input-prefix,
+  .ks-input-suffix {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: #6c6a64;
+    padding: 0 10px;
+    background: rgba(255, 255, 255, 0.02);
+    align-self: stretch;
+    display: inline-flex;
+    align-items: center;
+    user-select: none;
+    white-space: nowrap;
+    transition: color 0.18s ease, opacity 0.18s ease;
+  }
+  .ks-input-prefix {
+    border-right: 1px solid #1e1d1a;
+  }
+  .ks-input-suffix {
+    border-left: 1px solid #1e1d1a;
+  }
+  .ks-input-affix-wrap input {
+    flex: 1;
+    min-width: 0;
+    border: none !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    padding: 8.5px 10px;
+    color: #faf9f5;
+    outline: none;
+  }
+  .ks-input-affix-wrap input::placeholder {
+    color: #6c6a64;
+  }
+  .ks-doc-kind-switch {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 8px;
+    background: #0d0d0c;
+    border: 1px solid #1e1d1a;
+    isolation: isolate;
+  }
+  .ks-doc-kind-slider {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 3px;
+    width: calc(50% - 5px);
+    border-radius: 6px;
+    background: #242320;
+    border: 1px solid #363430;
+    box-shadow:
+      0 2px 6px rgba(0, 0, 0, 0.35),
+      inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    pointer-events: none;
+    z-index: 0;
+    transform: translate3d(0, 0, 0);
+    transition:
+      transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.22s ease,
+      background 0.22s ease;
+  }
+  #create-doc-modal[data-doc-modal-kind="source"] .ks-doc-kind-slider {
+    transform: translate3d(calc(100% + 4px), 0, 0);
+  }
+  .ks-doc-kind-tab {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 7px 12px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #a09d96;
+    font-size: 12px;
+    font-family: var(--font-sans);
+    font-weight: 500;
+    cursor: pointer;
+    transition:
+      color 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ks-doc-kind-tab:hover {
+    color: #d4d2ca;
+  }
+  .ks-doc-kind-tab:active {
+    transform: scale(0.985);
+  }
+  .ks-doc-kind-tab.active {
+    color: #faf9f5;
+  }
+  .ks-doc-kind-switch:not(:has(.ks-doc-kind-slider)) .ks-doc-kind-tab.active {
+    background: #242320;
+    border-color: #363430;
+  }
+  .ks-doc-kind-tab .kind-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    opacity: 0.45;
+    transition:
+      opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.22s ease;
+  }
+  .ks-doc-kind-tab.active .kind-dot {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+  .ks-doc-kind-tab[data-doc-kind-tab="case"] .kind-dot {
+    background: #10b981;
+  }
+  .ks-doc-kind-tab[data-doc-kind-tab="case"].active .kind-dot {
+    box-shadow: 0 0 8px rgba(16, 185, 129, 0.55);
+  }
+  .ks-doc-kind-tab[data-doc-kind-tab="source"] .kind-dot {
+    background: #818cf8;
+  }
+  .ks-doc-kind-tab[data-doc-kind-tab="source"].active .kind-dot {
+    box-shadow: 0 0 8px rgba(129, 140, 248, 0.55);
+  }
+  .ks-doc-source-collapse {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    margin-top: -14px;
+    transform: translateY(-4px);
+    pointer-events: none;
+    transition:
+      grid-template-rows 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      margin-top 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #create-doc-modal[data-doc-modal-kind="source"] .ks-doc-source-collapse,
+  .ks-doc-source-collapse.open {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    margin-top: 0;
+    transform: translateY(0);
+    pointer-events: auto;
+  }
+  .ks-doc-source-collapse-inner {
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    min-height: 0;
+    padding: 1px 0;
+  }
+  .ks-modal-subtitle {
+    transition: opacity 0.18s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ks-modal-footer {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+    padding-top: 14px;
+    border-top: 1px solid #1e1d1a;
+  }
+  .ks-modal-cancel-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 7px 13px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #a09d96;
+    font-size: 12px;
+    font-family: var(--font-sans);
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+  .ks-modal-cancel-btn:hover {
+    background: #242320;
+    color: #faf9f5;
+  }
+  .ks-modal-submit-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 15px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    background: #faf9f5;
+    color: #141413;
+    font-size: 12px;
+    font-family: var(--font-sans);
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.32);
+    transition: background 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
+  }
+  .ks-modal-submit-btn:hover {
+    background: #e8e0d2;
+    color: #141413;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.42);
+  }
+  .ks-modal-submit-btn:active {
+    background: #e8e0d2;
+    transform: scale(0.985);
   }
 
   /* Micro-Animated Restrained Luxury Toast Notifications */
@@ -4719,9 +5378,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             <span data-i18n="sidebar.docs">项目案卷</span>
             <span class="sidebar-count-pill" id="sidebar-doc-count-pill">4</span>
           </span>
-          <span style="display:inline-flex;align-items:center;gap:4px">
-            <button class="ks-btn" id="new-source-btn" title="新建自由随写或事实来源 (sources/*.md)" style="padding:2px 6px;font-size:var(--fs-2xs);border-color:rgba(129,140,248,0.28);color:#A5B4FC"><span data-i18n="sidebar.newSource">+ 随写</span></button>
-            <button class="ks-btn" id="new-case-btn" title="新建结构化卷宗 (cases/*.md)" style="padding:2px 6px;font-size:var(--fs-2xs)"><span data-i18n="sidebar.newDoc">+ 卷宗</span></button>
+          <span class="ks-sidebar-action-group">
+            <button type="button" class="ks-sidebar-action-btn" id="new-source-btn" title="新建自由随写或事实来源 (sources/*.md)"><i class="ks-sidebar-action-dot source"></i><span data-i18n="sidebar.newSource">+ 随写</span></button>
+            <button type="button" class="ks-sidebar-action-btn" id="new-case-btn" title="新建结构化卷宗 (cases/*.md)"><i class="ks-sidebar-action-dot case"></i><span data-i18n="sidebar.newDoc">+ 卷宗</span></button>
           </span>
         </div>
         <ul id="vault-file-list"></ul>
@@ -4951,10 +5610,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         </div>
       </section>
 
-      <!-- Layer B: Right Container (Fixed 560px in Canvas mode; full-bleed in Preview / Agent Focus mode).
+      <!-- Layer B: Right Container (drag-resizable 300-920px in Canvas mode, default 560px; full-bleed in Preview / Agent Focus mode).
            Hosts two views behind one segmented switch: 文档 (pure document container) | 助理 (docked Agent panel). -->
-      <section class="obsidian-editor-pane canvas-doc-drawer" id="obsidian-editor-pane" data-drawer-state="peek" data-expand-trigger="hover-plus-click" data-right-view="doc">
-        <div class="drawer-edge-grip" aria-hidden="true"></div>
+      <section class="obsidian-editor-pane canvas-doc-drawer" id="obsidian-editor-pane" data-drawer-state="peek" data-expand-trigger="hover-plus-click" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-right-view="doc">
+        <div class="drawer-edge-grip" role="separator" aria-orientation="vertical"></div>
         <header class="drawer-head">
           <div class="drawer-view-seg" role="tablist" aria-label="Right panel view">
             <span class="drawer-seg-slider" aria-hidden="true"></span>
@@ -5033,11 +5692,13 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   <div class="ks-modal-backdrop" id="ks-settings-modal">
     <div class="ks-modal-card ks-settings-card">
       <div class="ks-modal-header">
-        <span style="display:inline-flex;align-items:center;gap:7px">
-          <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_settings_3_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="10" y1="6" y2="6"/><line x1="14" x2="20" y1="6" y2="6"/><circle cx="12" cy="6" r="2"/><line x1="4" x2="8" y1="12" y2="12"/><line x1="12" x2="20" y1="12" y2="12"/><circle cx="10" cy="12" r="2"/><line x1="4" x2="14" y1="18" y2="18"/><line x1="18" x2="20" y1="18" y2="18"/><circle cx="16" cy="18" r="2"/></svg>
-          <span data-i18n="settings.modalTitle">工作台偏好与全局配置 (Settings)</span>
-        </span>
-        <button type="button" class="ks-btn" id="close-settings-modal-btn">Esc</button>
+        <div class="ks-modal-title-group">
+          <span class="ks-modal-title" data-i18n="settings.modalTitle">工作台偏好与全局配置</span>
+          <span class="ks-modal-subtitle">定制多维沙盘布局、视觉主题与外部 MCP 协同参数</span>
+        </div>
+        <button type="button" class="ks-modal-close-btn" id="close-settings-modal-btn" title="Close (Esc)" aria-label="Close">
+          <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
       </div>
 
       <div class="ks-settings-section">
@@ -5160,19 +5821,24 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   <div class="ks-modal-backdrop" id="create-project-modal">
     <form class="ks-modal-card" id="create-project-form">
       <div class="ks-modal-header">
-        <span data-i18n="modal.newProjTitle">创建多案卷因果项目</span>
-        <button type="button" class="ks-btn" id="close-project-modal-btn">Esc</button>
+        <div class="ks-modal-title-group">
+          <span class="ks-modal-title" data-i18n="modal.newProjTitle">创建多案卷因果项目</span>
+          <span class="ks-modal-subtitle">初始化独立的双时态 Markdown 案卷仓与 SQLite 派生图谱</span>
+        </div>
+        <button type="button" class="ks-modal-close-btn" id="close-project-modal-btn" title="Close (Esc)" aria-label="Close">
+          <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
       </div>
       <label class="ks-form-field">
-        <span data-i18n="modal.projId">项目标识 (Slug ID)</span>
+        <span data-i18n="modal.projName">项目名称</span>
+        <input type="text" id="new-proj-name" placeholder="例如：2026 海外业务扩张与合规推演" value="2026 海外业务扩张与合规推演" required />
+      </label>
+      <label class="ks-form-field">
+        <span data-i18n="modal.projId">项目标识</span>
         <input type="text" id="new-proj-id" placeholder="e.g. proj-2026-expansion" value="proj-2026-expansion" required />
       </label>
       <label class="ks-form-field">
-        <span data-i18n="modal.projName">项目名称</span>
-        <input type="text" id="new-proj-name" placeholder="e.g. 2026 海外业务扩张与合规推演" value="2026 海外业务扩张与合规推演" required />
-      </label>
-      <label class="ks-form-field">
-        <span data-i18n="modal.projMode">领域模式 (Domain Mode)</span>
+        <span data-i18n="modal.projMode">领域模式</span>
         <select id="new-proj-mode">
           <option value="decision_os">decision_os (商业决策与风控复盘 · Chronos Citadel)</option>
           <option value="narrative_engine">narrative_engine (多线小说叙事设定 · Astrolabe Cosmos)</option>
@@ -5183,8 +5849,71 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <span data-i18n="modal.projDesc">项目摘要</span>
         <input type="text" id="new-proj-desc" placeholder="跨案卷因果推演与原则沉淀" value="跨案卷因果推演与原则沉淀" />
       </label>
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:4px">
-        <button type="submit" class="cmdk-submit-btn" style="padding:6px 14px"><span data-i18n="modal.createBtn">创建并进入项目</span></button>
+      <div class="ks-modal-footer">
+        <button type="button" class="ks-modal-cancel-btn" id="cancel-project-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
+        <button type="submit" class="ks-modal-submit-btn"><span data-i18n="modal.createBtn">创建并进入项目</span></button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Unified Create Case / Source Document Modal (#create-doc-modal) -->
+  <div class="ks-modal-backdrop" id="create-doc-modal" data-unified-doc-dialog="case,source" data-doc-modal-kind="case">
+    <form class="ks-modal-card" id="create-doc-form">
+      <div class="ks-modal-header">
+        <div class="ks-modal-title-group">
+          <span class="ks-modal-title" id="create-doc-modal-title" data-i18n="modal.newDocTitle">新建案卷与随写文档</span>
+          <span class="ks-modal-subtitle" id="create-doc-kind-hint">自动解析双时态因果节点，并在 2D/3D 沙盘中渲染为独立领地</span>
+        </div>
+        <button type="button" class="ks-modal-close-btn" id="close-doc-modal-btn" title="Close (Esc)" aria-label="Close">
+          <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+
+      <div class="ks-doc-kind-switch" role="tablist">
+        <span class="ks-doc-kind-slider" aria-hidden="true"></span>
+        <button type="button" class="ks-doc-kind-tab active" data-doc-kind-tab="case">
+          <i class="kind-dot"></i>
+          <span data-i18n="modal.kindCaseTab">结构化卷宗</span>
+        </button>
+        <button type="button" class="ks-doc-kind-tab" data-doc-kind-tab="source">
+          <i class="kind-dot"></i>
+          <span data-i18n="modal.kindSourceTab">自由随写与来源</span>
+        </button>
+      </div>
+
+      <label class="ks-form-field">
+        <span data-i18n="modal.docTitleLabel">文档标题</span>
+        <input type="text" id="new-doc-title" placeholder="例如：2026 Q4 供应链穿透与风控推演" required />
+      </label>
+
+      <label class="ks-form-field">
+        <span class="ks-form-field-head">
+          <span data-i18n="modal.docSlugLabel">文件落盘路径</span>
+          <span class="ks-path-preview-pill" id="new-doc-path-preview">proj-2025-venture/cases/2026-q4-strategy.md</span>
+        </span>
+        <div class="ks-input-affix-wrap">
+          <span class="ks-input-prefix" id="new-doc-path-prefix">proj-2025-venture/cases/</span>
+          <input type="text" id="new-doc-slug" placeholder="2026-q4-strategy" required />
+          <span class="ks-input-suffix">.md</span>
+        </div>
+      </label>
+
+      <div class="ks-doc-source-collapse" id="new-doc-source-fields">
+        <div class="ks-doc-source-collapse-inner">
+          <label class="ks-form-field">
+            <span data-i18n="modal.docLinkedCaseLabel">关联目标卷宗</span>
+            <select id="new-doc-linked-case"></select>
+          </label>
+          <label class="ks-form-field">
+            <span data-i18n="modal.docSourceBodyLabel">初始随写或原始事实记录（可选）</span>
+            <textarea id="new-doc-body" rows="3" placeholder="直接在此随手记录会议纪要、访谈原话或未提炼的想法…"></textarea>
+          </label>
+        </div>
+      </div>
+
+      <div class="ks-modal-footer">
+        <button type="button" class="ks-modal-cancel-btn" id="cancel-doc-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
+        <button type="submit" class="ks-modal-submit-btn" id="submit-doc-modal-btn"><span id="submit-doc-modal-label">创建卷宗</span></button>
       </div>
     </form>
   </div>

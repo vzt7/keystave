@@ -210,7 +210,10 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes("canvas-doc-drawer"));
   assert.ok(html.includes('data-drawer-state="peek"'));
   assert.ok(html.includes('data-expand-trigger="hover-plus-click"'));
-  assert.ok(html.includes('data-drawer-container="pure-doc-fixed-width"'));
+  assert.ok(html.includes('data-drawer-container="pure-doc-drag-width"'));
+  assert.ok(html.includes('data-drawer-resizable="300-920"'));
+  assert.ok(html.includes('data-drawer-resize-snap="expand@360,collapse@300,tuck@48"'));
+  assert.ok(html.includes('data-drawer-grip="faded-expanded-hover-reveal"'));
 
   // 2. Zero-gradient Chronograph timeline transport controls
   assert.ok(html.includes("kinetic-timeline-dock"));
@@ -262,6 +265,8 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('data-right-view="doc"'));
   assert.ok(html.includes('data-right-view-btn="agent"'));
   assert.ok(html.includes('data-drawer-border="faded-unhovered"'));
+  assert.ok(html.includes('data-drawer-rest="tucked-ghosted"'));
+  assert.ok(html.includes('data-drawer-shadow="hover-or-expanded-only"'));
   assert.ok(html.includes('data-drawer-state-memory="preserved"'));
   assert.ok(html.includes('data-view-switch="gpu-translate3d-crossfade"'));
   assert.ok(html.includes('class="drawer-seg-slider"'));
@@ -584,9 +589,16 @@ test("Three-Tier Epistemic Funnel: tokenizes - @source: citations, parses specs,
       ),
   );
 
-  // 4. Workbench HUD exposes epistemic funnel attributes and buttons
+  // 4. Workbench HUD exposes epistemic funnel attributes, buttons, and unified document creation dialog
   const html = renderWorkbenchHudHtml(client.getSnapshot());
   assert.ok(html.includes('data-epistemic-funnel="sources-cases-principles"'));
   assert.ok(html.includes('id="new-source-btn"'));
   assert.ok(html.includes('id="extract-source-to-case-btn"'));
+  assert.ok(html.includes('id="create-doc-modal"'));
+  assert.ok(html.includes('data-unified-doc-dialog="case,source"'));
+  assert.ok(html.includes('data-design-system="editorial-obsidian"'));
+  assert.ok(html.includes('data-doc-kind-tab="case"'));
+  assert.ok(html.includes('data-doc-kind-tab="source"'));
+  assert.ok(html.includes('class="ks-input-affix-wrap"'));
+  assert.ok(html.includes('id="new-doc-path-prefix"'));
 });

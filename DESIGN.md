@@ -1,0 +1,466 @@
+---
+version: alpha
+name: keystone-editorial-obsidian
+description: An editorial dark-obsidian workbench interface synthesizing Anthropic Claude's warm humanist typography, parchment-tinted ink hierarchy, and warm terracotta/ivory accents with Keystone's 120fps bi-temporal spatial canvas. Chrome surfaces stay warm-charcoal and quiet while semantic color is reserved strictly for causal graph nodes, AST pills, and 6px status dots.
+
+colors:
+  primary: "#faf9f5"
+  primary-active: "#e8e0d2"
+  primary-disabled: "#2a2926"
+  brand-coral: "#cc785c"
+  brand-coral-active: "#a9583e"
+  ink: "#faf9f5"
+  body: "#d4d2ca"
+  body-strong: "#f4f3ee"
+  muted: "#a09d96"
+  muted-soft: "#6c6a64"
+  hairline: "#262522"
+  hairline-soft: "#1e1d1a"
+  hairline-strong: "#363430"
+  canvas: "#08080a"
+  surface-dark: "#141413"
+  surface-dark-elevated: "#1c1b19"
+  surface-dark-soft: "#0f0f0e"
+  surface-card: "#242320"
+  surface-input: "#0d0d0c"
+  on-primary: "#141413"
+  on-coral: "#ffffff"
+  on-dark: "#faf9f5"
+  on-dark-soft: "#a09d96"
+  accent-indigo: "#818cf8"
+  accent-sky: "#38bdf8"
+  accent-amber: "#f59e0b"
+  success: "#10b981"
+  warning: "#f59e0b"
+  error: "#f43f5e"
+
+typography:
+  display-lg:
+    fontFamily: "Copernicus, Tiempos Headline, Songti SC, Georgia, serif"
+    fontSize: 24px
+    fontWeight: 400
+    lineHeight: 1.2
+    letterSpacing: -0.4px
+  display-md:
+    fontFamily: "Copernicus, Tiempos Headline, Songti SC, Georgia, serif"
+    fontSize: 18px
+    fontWeight: 500
+    lineHeight: 1.28
+    letterSpacing: -0.3px
+  title-lg:
+    fontFamily: "StyreneB, Inter, PingFang SC, -apple-system, sans-serif"
+    fontSize: 16px
+    fontWeight: 600
+    lineHeight: 1.32
+    letterSpacing: -0.2px
+  title-md:
+    fontFamily: "StyreneB, Inter, PingFang SC, -apple-system, sans-serif"
+    fontSize: 15px
+    fontWeight: 600
+    lineHeight: 1.35
+    letterSpacing: -0.2px
+  title-sm:
+    fontFamily: "StyreneB, Inter, PingFang SC, -apple-system, sans-serif"
+    fontSize: 13px
+    fontWeight: 550
+    lineHeight: 1.4
+    letterSpacing: 0
+  body-md:
+    fontFamily: "StyreneB, Inter, PingFang SC, -apple-system, sans-serif"
+    fontSize: 13.5px
+    fontWeight: 400
+    lineHeight: 1.6
+    letterSpacing: 0
+  body-sm:
+    fontFamily: "StyreneB, Inter, PingFang SC, -apple-system, sans-serif"
+    fontSize: 12px
+    fontWeight: 400
+    lineHeight: 1.5
+    letterSpacing: 0
+  caption:
+    fontFamily: "StyreneB, Inter, PingFang SC, -apple-system, sans-serif"
+    fontSize: 12px
+    fontWeight: 500
+    lineHeight: 1.4
+    letterSpacing: 0
+  caption-uppercase:
+    fontFamily: "JetBrains Mono, SF Mono, ui-monospace, monospace"
+    fontSize: 10.5px
+    fontWeight: 600
+    lineHeight: 1.35
+    letterSpacing: 0.8px
+  code:
+    fontFamily: "JetBrains Mono, SF Mono, ui-monospace, monospace"
+    fontSize: 12.5px
+    fontWeight: 400
+    lineHeight: 1.65
+    letterSpacing: 0
+  button:
+    fontFamily: "StyreneB, Inter, PingFang SC, -apple-system, sans-serif"
+    fontSize: 12px
+    fontWeight: 600
+    lineHeight: 1
+    letterSpacing: 0
+  nav-link:
+    fontFamily: "StyreneB, Inter, PingFang SC, -apple-system, sans-serif"
+    fontSize: 12px
+    fontWeight: 500
+    lineHeight: 1.35
+    letterSpacing: 0
+
+rounded:
+  xs: 4px
+  sm: 6px
+  md: 8px
+  lg: 12px
+  xl: 14px
+  pill: 9999px
+  full: 9999px
+
+spacing:
+  xxs: 4px
+  xs: 8px
+  sm: 12px
+  md: 16px
+  lg: 20px
+  xl: 24px
+  xxl: 32px
+  section: 48px
+
+components:
+  button-primary:
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.on-primary}"
+    typography: "{typography.button}"
+    rounded: "{rounded.md}"
+    padding: 7px 15px
+    height: 32px
+  button-primary-active:
+    backgroundColor: "{colors.primary-active}"
+    textColor: "{colors.on-primary}"
+    rounded: "{rounded.md}"
+  button-primary-disabled:
+    backgroundColor: "{colors.primary-disabled}"
+    textColor: "{colors.muted-soft}"
+    rounded: "{rounded.md}"
+  button-coral:
+    backgroundColor: "{colors.brand-coral}"
+    textColor: "{colors.on-coral}"
+    typography: "{typography.button}"
+    rounded: "{rounded.md}"
+    padding: 7px 15px
+    height: 32px
+  button-coral-active:
+    backgroundColor: "{colors.brand-coral-active}"
+    textColor: "{colors.on-coral}"
+    rounded: "{rounded.md}"
+  button-secondary-on-dark:
+    backgroundColor: "{colors.surface-dark-elevated}"
+    textColor: "{colors.on-dark}"
+    typography: "{typography.nav-link}"
+    rounded: "{rounded.sm}"
+    padding: 5px 10px
+    height: 28px
+  button-ghost:
+    backgroundColor: transparent
+    textColor: "{colors.muted}"
+    typography: "{typography.nav-link}"
+    rounded: "{rounded.md}"
+    padding: 7px 13px
+  button-icon-close:
+    backgroundColor: transparent
+    textColor: "{colors.muted-soft}"
+    rounded: "{rounded.sm}"
+    size: 28px
+  sidebar-action-button:
+    backgroundColor: "{colors.surface-dark}"
+    textColor: "{colors.on-dark-soft}"
+    typography: "{typography.caption}"
+    rounded: "{rounded.sm}"
+    padding: 3px 8px
+  modal-card:
+    backgroundColor: "{colors.surface-dark-elevated}"
+    textColor: "{colors.on-dark}"
+    typography: "{typography.title-md}"
+    rounded: "{rounded.xl}"
+    padding: 20px 22px
+  settings-row-card:
+    backgroundColor: "{colors.surface-dark-soft}"
+    textColor: "{colors.on-dark}"
+    typography: "{typography.title-sm}"
+    rounded: "{rounded.md}"
+    padding: 10px 13px
+  segmented-track:
+    backgroundColor: "{colors.surface-input}"
+    textColor: "{colors.muted}"
+    rounded: "{rounded.md}"
+    padding: 3px
+  segmented-tab:
+    backgroundColor: transparent
+    textColor: "{colors.muted}"
+    typography: "{typography.nav-link}"
+    rounded: "{rounded.sm}"
+    padding: 7px 12px
+  segmented-tab-active:
+    backgroundColor: "{colors.surface-card}"
+    textColor: "{colors.on-dark}"
+    typography: "{typography.nav-link}"
+    rounded: "{rounded.sm}"
+    padding: 7px 12px
+  text-input:
+    backgroundColor: "{colors.surface-input}"
+    textColor: "{colors.on-dark}"
+    typography: "{typography.body-md}"
+    rounded: "{rounded.md}"
+    padding: 8.5px 11px
+    height: 36px
+  text-input-focused:
+    backgroundColor: "{colors.surface-dark}"
+    textColor: "{colors.on-dark}"
+    rounded: "{rounded.md}"
+  input-affix-group:
+    backgroundColor: "{colors.surface-input}"
+    textColor: "{colors.on-dark}"
+    typography: "{typography.code}"
+    rounded: "{rounded.md}"
+    height: 36px
+  badge-pill:
+    backgroundColor: "{colors.surface-card}"
+    textColor: "{colors.on-dark}"
+    typography: "{typography.caption}"
+    rounded: "{rounded.pill}"
+    padding: 2px 8px
+  doc-drawer:
+    backgroundColor: "{colors.surface-dark-soft}"
+    textColor: "{colors.on-dark}"
+    typography: "{typography.body-md}"
+    rounded: "{rounded.lg}"
+    widthDefault: 560px
+    widthRange: 300px–920px
+  timeline-dock:
+    backgroundColor: "{colors.surface-dark-soft}"
+    textColor: "{colors.on-dark}"
+    typography: "{typography.code}"
+    height: 68px
+---
+
+## Overview
+
+Keystone's interface (**Editorial Obsidian**) merges the warm, literary intelligence of Anthropic's **Claude** design system with the high-density precision of a dark-obsidian spatial workbench. Whereas typical developer and graph tools rely on cold cyan/purple neon borders and sterile pure-black (`#000000`) chrome, Keystone anchors its UI chrome on Claude's warm charcoal-obsidian surfaces (`{colors.surface-dark}` — `#141413` and `{colors.surface-dark-elevated}` — `#1c1b19`) paired with parchment-tinted warm-ivory typography (`{colors.on-dark}` — `#faf9f5`).
+
+The system enforces a strict separation between **Chromatic Data** and **Quiet Chrome**:
+1. **Void Canvas Floor** (`{colors.canvas}` — `#08080a`) — the deep spatial floor for 2D/2.5D/3D causal territories and entity light-threads.
+2. **Warm Obsidian Chrome & Cards** (`{colors.surface-dark}` / `{colors.surface-dark-elevated}`) — sidebars, pure document drawers, and floating modal dialogs that frame the work without competing with the graph.
+3. **Warm Ivory & Terracotta Voltage** (`{colors.primary}` — `#faf9f5` / `{colors.brand-coral}` — `#cc785c`) — high-contrast warm ivory for primary dialog CTAs and warm coral for editorial AI weave accents.
+
+**Key Characteristics:**
+- Warm parchment-ivory text (`{colors.on-dark}` — `#faf9f5`) on warm charcoal-obsidian surfaces (`{colors.surface-dark-elevated}` — `#1c1b19`), eliminating harsh blue-light eye strain.
+- High-contrast Warm Ivory primary CTA (`{colors.primary}` — `#faf9f5` with `{colors.on-primary}` — `#141413` ink) inside dark modals, paired with borderless ghost secondary buttons.
+- Editorial typography pairing: literary serif/humanist display headers (`{typography.display-md}`, `{typography.title-md}`) with clean humanist sans (`StyreneB` / `Inter`) for controls and `JetBrains Mono` (`{typography.code}`) for bi-temporal timestamps, slugs, and AST tokens.
+- Recessed neutral segmented controls (`{component.segmented-track}`) where semantic identity is communicated via a single `6px` status dot (`{colors.success}` for Cases, `{colors.accent-indigo}` for Sources) rather than neon glowing borders.
+- Unified inline prefix/suffix path wells (`{component.input-affix-group}`) that embed `cases/` or `sources/` and `.md` directly into the input geometry instead of floating redundant colored badges above inputs.
+- Border radius hierarchy: `{rounded.sm}` (`6px`) for compact toolbar/sidebar buttons and segmented tabs, `{rounded.md}` (`8px`) for inputs and primary dialog CTAs, `{rounded.xl}` (`14px`) for modal dialog cards.
+
+## Colors
+
+### Brand & Accent
+- **Primary Ivory** (`{colors.primary}` — `#faf9f5`): Warm parchment ivory used as the primary high-contrast CTA fill on dark modal surfaces.
+- **Primary Ivory Active** (`{colors.primary-active}` — `#e8e0d2`): Warm cream press/active state for primary CTA buttons.
+- **Primary Disabled** (`{colors.primary-disabled}` — `#2a2926`): Desaturated warm-ash disabled button fill.
+- **Brand Coral** (`{colors.brand-coral}` — `#cc785c`): Anthropic-inspired warm terracotta accent reserved for AI copilot weave indicators and featured editorial callouts.
+- **Brand Coral Active** (`{colors.brand-coral-active}` — `#a9583e`): Pressed variant of the terracotta accent.
+- **Accent Indigo** (`{colors.accent-indigo}` — `#818cf8`): Semantic marker for `sources/*.md` free-writing manuscripts and `@source` provenance citations.
+- **Accent Sky** (`{colors.accent-sky}` — `#38bdf8`): Semantic marker for `what-if/*` counterfactual branches and `@entity` tags.
+- **Accent Amber** (`{colors.accent-amber}` — `#f59e0b`): Semantic marker for `principles/*.md`, historical time-slice playback, and `stale` cascade warnings.
+
+### Surface
+- **Canvas** (`{colors.canvas}` — `#08080a`): Deep void floor for the central 2D/2.5D/3D spatial workbench.
+- **Surface Input** (`{colors.surface-input}` — `#0d0d0c`): Recessed well for text inputs, selects, textareas, and segmented control tracks.
+- **Surface Dark Soft** (`{colors.surface-dark-soft}` — `#0f0f0e`): Docked left sidebar, right pure-document drawer (`560px` default, drag-resizable `300px–920px`), and settings row containers.
+- **Surface Dark** (`{colors.surface-dark}` — `#141413`): Top bar, sidebar action buttons, and focused input background.
+- **Surface Dark Elevated** (`{colors.surface-dark-elevated}` — `#1c1b19`): Floating modal dialogs (`#create-doc-modal`, `#create-project-modal`, `#ks-settings-modal`), command popovers, and hover tooltips.
+- **Surface Card** (`{colors.surface-card}` — `#242320`): Active segmented tab pill and elevated interactive chips inside modals.
+- **Hairline** (`{colors.hairline}` — `#262522`): Standard `1px` structural border across panels, inputs, and modal cards.
+- **Hairline Soft** (`{colors.hairline-soft}` — `#1e1d1a`): Subtle internal divider inside settings rows and input affix wells.
+- **Hairline Strong** (`{colors.hairline-strong}` — `#363430`): Focused input border and active card edge highlight.
+
+### Text
+- **Ink / On Dark** (`{colors.on-dark}` — `#faf9f5`): Primary titles, modal headers, active tab labels, and input values. Warm cream-white, never harsh `#ffffff`.
+- **Body Strong** (`{colors.body-strong}` — `#f4f3ee`): Lead document titles and emphasized prose.
+- **Body** (`{colors.body}` — `#d4d2ca`): Default Markdown editor running text and AI copilot responses.
+- **Muted / On Dark Soft** (`{colors.on-dark-soft}` — `#a09d96`): Form field labels, inactive segmented tabs, and secondary descriptions.
+- **Muted Soft** (`{colors.muted-soft}` — `#6c6a64`): Modal subtitles, input placeholders, inline path prefixes (`cases/`, `.md`), and keyboard hints.
+- **On Primary** (`{colors.on-primary}` — `#141413`): Warm dark ink used on `{colors.primary}` ivory CTA buttons.
+- **On Coral** (`{colors.on-coral}` — `#ffffff`): Crisp white text on `{colors.brand-coral}` elements.
+
+### Semantic
+- **Success / Active Fact** (`{colors.success}` — `#10b981`): Active causal nodes, `cases/*.md` indicator dots, and positive causal edges (`<- causes`, `<- supports`).
+- **Warning / Stale** (`{colors.warning}` — `#f59e0b`): Downstream nodes marked `stale` after upstream invalidation, and historical scrubber state.
+- **Error / Falsified** (`{colors.error}` — `#f43f5e`): Non-destructively invalidated nodes (`falsified`) and negative polarity edges (`! falsifies`).
+
+## Typography
+
+### Font Family
+The system pairs an editorial serif/humanist display voice (`Copernicus`, `Tiempos Headline`, `Songti SC`) for document titles with a clean humanist sans (`StyreneB`, `Inter`, `PingFang SC`) for UI chrome, form labels, and prose, plus `JetBrains Mono` for bi-temporal anchors (`@2026-06-17`), node IDs (`#f-101`), and file slugs.
+
+### Hierarchy
+
+| Token | Size | Weight | Line Height | Letter Spacing | Use |
+|---|---|---|---|---|---|
+| `{typography.display-lg}` | 24px | 400 | 1.20 | -0.4px | Full-bleed document preview h1 title |
+| `{typography.display-md}` | 18px | 500 | 1.28 | -0.3px | Right document drawer header title (`.obs-doc-title`) |
+| `{typography.title-lg}` | 16px | 600 | 1.32 | -0.2px | Major panel titles and overview headers |
+| `{typography.title-md}` | 15px | 600 | 1.35 | -0.2px | Modal dialog titles (`.ks-modal-title`) |
+| `{typography.title-sm}` | 13px | 550 | 1.40 | 0 | Settings row titles and sidebar tree item titles |
+| `{typography.body-md}` | 13.5px | 400 | 1.60 | 0 | CodeMirror 6 prose, AI chat feed, and text inputs |
+| `{typography.body-sm}` | 12px | 400 | 1.50 | 0 | Modal subtitles (`.ks-modal-subtitle`) and helper descriptions |
+| `{typography.caption}` | 12px | 500 | 1.40 | 0 | Form field labels, segmented tabs, and badge pills |
+| `{typography.caption-uppercase}` | 10.5px | 600 | 1.35 | 0.8px | Sidebar section headers (`CASES`, `SOURCES`, `PRINCIPLES`) |
+| `{typography.code}` | 12.5px | 400 | 1.65 | 0 | File slugs, `@source` citations, node IDs, and YAML frontmatter |
+| `{typography.button}` | 12px | 600 | 1.00 | 0 | Primary and secondary modal action buttons |
+| `{typography.nav-link}` | 12px | 500 | 1.35 | 0 | Top bar controls, cancel buttons, and segmented switch items |
+
+### Principles
+- Modal and panel titles use negative letter-spacing (`-0.2px` to `-0.4px`) and warm ivory (`{colors.on-dark}`) so headers feel composed and editorial rather than mechanical.
+- Form labels stay compact (`12px`, weight `500`, `{colors.on-dark-soft}`) without redundant bilingual parentheticals (`文档标题` instead of `文档标题 (Title)`).
+- Monospace (`{typography.code}`) is strictly reserved for paths, IDs, dates, and code—never used for prose descriptions or dialog titles.
+
+### Note on Font Substitutes
+When `Copernicus` / `Tiempos Headline` or `StyreneB` are not locally installed, the stack falls back to `Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif` for UI/body and `"JetBrains Mono", "SF Mono", ui-monospace, monospace` for code and temporal anchors.
+
+## Layout
+
+### Spacing System
+- **Base unit:** `4px`.
+- **Tokens:** `{spacing.xxs}` `4px` · `{spacing.xs}` `8px` · `{spacing.sm}` `12px` · `{spacing.md}` `16px` · `{spacing.lg}` `20px` · `{spacing.xl}` `24px` · `{spacing.xxl}` `32px` · `{spacing.section}` `48px`.
+- **Modal internal padding:** `20px 22px` (`{spacing.lg}`) with `15px` vertical rhythm between header, segmented switch, form fields, and footer.
+- **Field label-to-input gap:** `6px` (`1.5×` base unit).
+
+### Grid & Container
+- **Workbench 3-column shell:** `38px` far-left icon ribbon + resizable `180px–420px` left sidebar (`248px` default) + `1fr` unified main stage.
+- **Right pure-document drawer:** Drag-resizable `300px–920px` in Canvas mode (`560px` default, grabbed by the left edge grip, capped at `72%` of the stage). Width lives in the `--drawer-w` custom property and is never transitioned, so rail animation still cannot re-wrap Markdown; `100%` full-bleed in Document Preview mode.
+- **Modal widths:** `460px` max-width (`92vw` on narrow viewports) for creation dialogs (`#create-doc-modal`, `#create-project-modal`); `560px` max-width for `#ks-settings-modal`.
+
+### Whitespace Philosophy
+Information density in a workbench comes from eliminating redundant boxes, not from cramming elements together. Instead of stacking a bordered banner box under a bordered tab bar above a bordered path pill, Keystone uses a single recessed segmented control and a quiet 1-line subtitle (`{typography.body-sm}`) directly beneath the dialog title.
+
+## Elevation & Depth
+
+| Level | Treatment | Use |
+|---|---|---|
+| Void Floor (`Z0`) | `{colors.canvas}` (`#08080a`) — flat | Spatial 2D/2.5D/3D graph canvas and chronograph ruler well |
+| Recessed Well (`Z-1`) | `{colors.surface-input}` (`#0d0d0c`) + `1px` `{colors.hairline}` | Text inputs, inline path affix wells, segmented control tracks |
+| Docked Chrome (`Z1`) | `{colors.surface-dark-soft}` (`#0f0f0e`) + `1px` `{colors.hairline}` | Left sidebar, top bar, right document drawer (`560px` default, drag-resizable `300px–920px`), timeline dock |
+| Active Pill (`Z2`) | `{colors.surface-card}` (`#242320`) + `0 2px 6px rgba(0,0,0,0.35)` | Active segmented tab, selected file tree row |
+| Floating Modal (`Z3`) | `{colors.surface-dark-elevated}` (`#1c1b19`) + `backdrop-filter: blur(10px)` scrim + `0 32px 72px rgba(0,0,0,0.78)` + `inset 0 1px 0 rgba(255,255,255,0.06)` | Creation dialogs, settings modal, command popovers |
+
+### Decorative Depth
+- Top-edge specular highlight (`inset 0 1px 0 rgba(255, 255, 255, 0.06)`) on floating modals and elevated tabs gives dark surfaces a milled-anodized tactile edge without bright borders.
+- Backdrop scrim (`rgba(5, 5, 8, 0.68)` with `blur(10px)`) optically separates modal dialogs from dense 2D/3D canvas geometry underneath.
+
+## Shapes
+
+### Border Radius Scale
+
+| Token | Value | Use |
+|---|---|---|
+| `{rounded.xs}` | 4px | Inline AST syntax pills (`.cm-ks-pill`), count badges |
+| `{rounded.sm}` | 6px | Sidebar action buttons (`.ks-sidebar-action-btn`), segmented tabs, close icon button |
+| `{rounded.md}` | 8px | Text inputs, `.ks-input-affix-wrap`, primary/cancel modal buttons, settings rows |
+| `{rounded.lg}` | 12px | Docked right drawer left corners, overview cards |
+| `{rounded.xl}` | 14px | Modal dialog cards (`.ks-modal-card`) |
+| `{rounded.pill}` | 9999px | Status badges, entity chips |
+| `{rounded.full}` | 9999px / 50% | `6px` semantic indicator dots (`.kind-dot`, `.ks-sidebar-action-dot`) |
+
+### Spatial Canvas & Iconography
+- Icons use `1.75px–1.8px` stroke monochrome MingCute vector geometry (`13px–15px`), inheriting current text color.
+- Zero emojis are permitted in UI chrome, modal headers, or buttons.
+
+## Components
+
+### Top Navigation & Sidebar Actions
+
+**`sidebar-action-button`** (`.ks-sidebar-action-btn`) — Used for `+ 随写` (`#new-source-btn`) and `+ 卷宗` (`#new-case-btn`) in the left sidebar header. Both buttons share the exact same quiet surface (`{colors.surface-dark}`, `1px` `{colors.hairline}` border, `{colors.on-dark-soft}` label, `{rounded.sm}` `6px` radius) and differentiate their target tier solely via a `5px` circular dot (`.ks-sidebar-action-dot.source` in `{colors.accent-indigo}`, `.ks-sidebar-action-dot.case` in `{colors.success}`).
+
+### Buttons
+
+**`button-primary`** (`.ks-modal-submit-btn`) — High-contrast Warm Ivory primary CTA inside dialogs. Background `{colors.primary}` (`#faf9f5`), text `{colors.on-primary}` (`#141413`), type `{typography.button}` (`12px` / `600`), padding `7px 15px`, rounded `{rounded.md}` (`8px`). Active state `button-primary-active` shifts to `{colors.primary-active}` (`#e8e0d2`) with `scale(0.985)`.
+
+**`button-coral`** — Editorial terracotta CTA (`{colors.brand-coral}` — `#cc785c`, text `{colors.on-coral}`) reserved for AI weave/extract primary highlights when warm brand voltage is needed.
+
+**`button-ghost`** (`.ks-modal-cancel-btn`) — Borderless secondary dialog button. Transparent background, `{colors.muted}` text, padding `7px 13px`, rounded `{rounded.md}`.
+
+**`button-icon-close`** (`.ks-modal-close-btn`) — `28px × 28px` borderless icon button in the top-right corner of modals carrying a `15px` `×` SVG stroke icon. Replaces boxed `"Esc"` text buttons.
+
+### Modals & Dialogs
+
+**`modal-card`** (`.ks-modal-card`) — Floating dialog container over a blurred scrim (`.ks-modal-backdrop`). Background `{colors.surface-dark-elevated}`, `1px` border in `{colors.hairline}`, rounded `{rounded.xl}` (`14px`), padding `20px 22px`. Header (`.ks-modal-header`) pairs `.ks-modal-title` (`{typography.title-md}`) and a single-line `.ks-modal-subtitle` (`{typography.body-sm}`) on the left with `{component.button-icon-close}` on the right.
+
+**`settings-row-card`** (`.ks-settings-row`) — Horizontal preference item inside `#ks-settings-modal`. Background `{colors.surface-dark-soft}`, `1px` `{colors.hairline-soft}` border, rounded `{rounded.md}`, padding `10px 13px`.
+
+### Segmented Controls & Tabs
+
+**`segmented-track`** + **`segmented-tab`** + **`segmented-tab-active`** (`.ks-doc-kind-switch` / `.ks-doc-kind-slider` / `.ks-doc-kind-tab`) — Recessed 2-column switch in `#create-doc-modal`. Track uses `{colors.surface-input}` (`#0d0d0c`) with `3px` padding and `{rounded.md}` (`8px`). An underlying GPU-accelerated indicator pill (`.ks-doc-kind-slider`, `{colors.surface-card}` `#242320` with `1px` `{colors.hairline-strong}` border and subtle drop shadow) smoothly glides across tabs via `transform: translate3d(...)` (`0.26s cubic-bezier(0.22, 1, 0.36, 1)`), while source-only fields (`.ks-doc-source-collapse`) smoothly expand/collapse via `grid-template-rows: 0fr -> 1fr` and `opacity`.
+
+### Inputs, Custom Selects & Menus
+
+**`text-input`** + **`text-input-focused`** — Standard form input inside `.ks-form-field`. Background `{colors.surface-input}`, `1px` border in `{colors.hairline}`, text `{colors.on-dark}`, type `{typography.body-md}`, rounded `{rounded.md}` (`8px`), padding `8.5px 11px`. Focus state `text-input-focused` shifts background to `{colors.surface-dark}` and border to `{colors.hairline-strong}` with a `3px` warm-ivory halo (`rgba(250, 249, 245, 0.06)`).
+
+**`custom-select`** (`.ks-custom-select` / `.ks-custom-select-btn` / `.ks-custom-select-portal`) — All `<select>` controls use `appearance: none` with consistent right chevron spacing (`right 10px center`, `padding-right: 30px`) and are progressively enhanced with a custom trigger button (`.ks-cs-chevron` rotating `180deg` on open) and a `position: fixed` floating portal menu (`#ks-custom-select-portal`). Both the custom select portal and toolbar droplists (`.ks-toolbar-droplist`) feature a shared sliding hover highlight pill (`.ks-menu-hover-pill`) that smoothly glides from item to item (`transform 0.18s cubic-bezier(0.22, 1, 0.36, 1)`).
+
+**`input-affix-group`** (`.ks-input-affix-wrap`) — Unified file-slug input well that embeds the active project's isolated vault directory prefix (`#new-doc-path-prefix`: `<project_id>/cases/` or `<project_id>/sources/`) on the left and `.md` suffix on the right in `{typography.code}` (`{colors.muted-soft}`) with `1px` `{colors.hairline-soft}` dividers, while the inner `#new-doc-slug` input remains borderless.
+
+### Spatial Workbench Panels
+
+**`doc-drawer`** (`#obsidian-editor-pane`) — Right-hand pure document container, drag-resizable `300px–920px` in Canvas mode (`560px` default; `closed` / `peek` are `18px` / `76px` rails) and `100%` width in Preview mode. The left edge carries an `8px` `col-resize` grip whose `2px` pill only surfaces — faded (`opacity: 0.28`) — while the drawer is expanded, brightening on grip hover or during an active width drag.
+
+**`timeline-dock`** (`#aeon-scrubber-dock`) — Bottom `68px` zero-gradient chronograph ruler dock on `{colors.surface-dark-soft}`.
+
+## Do's and Don'ts
+
+### Do
+- Anchor all floating dialogs on `{colors.surface-dark-elevated}` (`#1c1b19`) with parchment-ivory text (`{colors.on-dark}` — `#faf9f5`) and a `1px` top inner highlight.
+- Use `{component.button-primary}` (warm ivory `#faf9f5` fill with `#141413` ink) for primary modal submit actions so the CTA is unmistakable without relying on neon colors.
+- Keep UI chrome quiet and neutral; express document-tier semantics (`case` vs `source`) through `5px–6px` indicator dots (`{colors.success}` vs `{colors.accent-indigo}`).
+- Embed path prefixes (`cases/`, `sources/`) and extensions (`.md`) inside `{component.input-affix-group}` so users see the exact disk path inline where they type.
+- Keep `#obsidian-editor-pane` width in the `--drawer-w` custom property with **no `width` transition**: opening, closing, and rail-peeking the drawer must never animate a Markdown re-wrap, and only a deliberate width drag may re-wrap text live.
+
+### Don't
+- Don't apply neon green, purple, or cyan borders to segmented tabs, modal cards, or sidebar action buttons.
+- Don't stack a separate boxed hint banner (`.ks-doc-kind-banner`) below segmented tabs; place the 1-line description inside `.ks-modal-subtitle` in the dialog header.
+- Don't float colored path-preview pills above inputs when `{component.input-affix-group}` already displays the folder prefix and `.md` suffix inline.
+- Don't use boxed `"Esc"` text buttons in modal headers; always use `{component.button-icon-close}` (`28×28px` `×` SVG icon button).
+- Don't use `linear-gradient` or `radial-gradient` anywhere in the bottom bi-temporal timeline dock (`#aeon-scrubber-dock`).
+- Don't repeat bilingual parentheticals on obvious form labels (write `文档标题`, not `文档标题 (Title)`).
+
+## Responsive Behavior
+
+### Breakpoints
+
+| Name | Width | Key Changes |
+|---|---|---|
+| Compact Window | < 960px | Left sidebar collapses to out-of-flow hover overlay (`data-sidebar-state="collapsed"`); right document drawer defaults to `peek` (`76px` visible strip); modals cap at `92vw` |
+| Standard Desktop | 960–1440px | Pinned `248px` left sidebar + fluid central `wgpu` canvas + drag-resizable (`560px` default, up to `920px`) right document drawer |
+| Wide Studio | > 1440px | Full 3-column workbench with generous canvas breathing room; left sidebar resizable up to `420px` |
+
+### Touch & Pointer Targets
+- `{component.button-primary}` and `{component.button-ghost}` maintain `32px–36px` height with comfortable horizontal padding (`13px–15px`).
+- `{component.button-icon-close}` is `28 × 28px` with `7px` hit padding.
+- `{component.text-input}` and `{component.input-affix-group}` are `36px` tall.
+
+### Collapsing Strategy
+- Left sidebar (`#obsidian-sidebar`) collapses into the `38px` icon ribbon (`#obsidian-ribbon`) and peeks out-of-flow on ribbon hover without resizing the central canvas.
+- Right document drawer (`#obsidian-editor-pane`) translates horizontally via GPU `translateX(...)` across `closed` (`18px`) and `peek` (`76px`) rail states, and shows the dragged `--drawer-w` width (`560px` default, `300px–920px`) when expanded. Dragging a rail past `360px` expands it live; dragging an expanded drawer below `300px` (and `48px` for the deep `closed` rail) collapses it live — no separate "apply" step.
+
+## Iteration Guide
+
+1. Focus on ONE component at a time and reference its YAML key (`{component.modal-card}`, `{component.input-affix-group}`, `{component.button-primary}`).
+2. Variants of an existing component (`-active`, `-disabled`, `-focused`) live as separate entries in `components:`.
+3. Use `{token.refs}` across specifications rather than ad-hoc hex values.
+4. Keep chrome surfaces strictly in the warm charcoal-obsidian ladder (`#08080a` → `#0d0d0c` → `#0f0f0e` → `#141413` → `#1c1b19` → `#242320`).
+5. Reserve semantic hues (`{colors.success}`, `{colors.accent-indigo}`, `{colors.warning}`, `{colors.error}`) for graph data, inline AST tokens, and `6px` status dots—never for structural borders.
+
+## Known Gaps
+
+- `Copernicus` and `StyreneB` are proprietary Anthropic typefaces; on macOS/Windows/Linux desktops without those licenses, the system relies on the documented fallback stack (`Tiempos Headline` / `Songti SC` / `Georgia` for serif display and `Inter` / `PingFang SC` / `-apple-system` for humanist sans).
+- 3D `wgpu` shader materials inside `crates/keystone-renderer` use linear-space PBR/procedural uniforms corresponding to the three sandbox world themes (`Chronos Citadel`, `Silicon CAD Lab`, `Astrolabe Cosmos`) rather than CSS variables.

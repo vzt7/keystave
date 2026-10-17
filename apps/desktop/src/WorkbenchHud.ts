@@ -107,17 +107,17 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
     </div>
   </header>
 
-  <main class="obsidian-split-workspace unified-stage-workspace" data-sidebar-state="pinned" data-sidebar-hover="false" data-ribbon-repeat-click="toggle-active-collapse" data-sidebar-collapsed-hover="out-of-flow-overlay">
-    <aside class="obsidian-left-sidebar hud-case-drawer" data-sidebar-hover-tooltip="true" data-sidebar-resizable="180-420">
+  <main class="obsidian-split-workspace unified-stage-workspace" data-sidebar-state="pinned" data-sidebar-hover="false" data-ribbon-repeat-click="toggle-active-collapse" data-sidebar-collapsed-hover="out-of-flow-overlay" data-sidebar-tabs="docs,entities,mutations">
+    <aside class="obsidian-left-sidebar hud-case-drawer" data-sidebar-hover-tooltip="true" data-sidebar-resizable="180-420" data-sidebar-tab="docs">
       <div class="sidebar-resize-handle" id="sidebar-resize-handle"></div>
-      <section class="vault-explorer-section sidebar-primary-docs">
+      <section class="vault-explorer-section sidebar-tab-panel sidebar-primary-docs" data-tab-panel="docs">
         <h3>PROJECT DOCS</h3>
         <ul class="vault-file-list">${fileListHtml}</ul>
       </section>
-      <section class="sidebar-primary-entities">
+      <section class="sidebar-tab-panel sidebar-primary-entities" data-tab-panel="entities">
         <h3>ENTITY THREADS</h3>
       </section>
-      <div class="sidebar-bottom-dock">
+      <div class="sidebar-bottom-dock sidebar-tab-panel sidebar-primary-mutations" data-tab-panel="mutations">
         <div class="sidebar-mutation-compact-wrap" data-collapsed="true">
           <button type="button" class="sidebar-mutation-toggle-btn" data-action="toggle-mutation-log">
             <span>MUTATION LOG (${snapshot.recent_mutations.length})</span>
@@ -135,7 +135,12 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <div class="wgpu-telemetry-pill">
           wgpu ${(snapshot.latest_frame.frame_time_micros / 1000).toFixed(2)}ms · ${snapshot.latest_frame.node_count} nodes · ${snapshot.latest_frame.edge_count} edges
         </div>
-        <div class="time-travel-scrubber kinetic-timeline-dock" data-scrubber="${scrubberLabel}" data-timeline-gradients="none">
+        <div class="canvas-zoom-hud" id="canvas-zoom-hud">
+          <span id="canvas-zoom-label">92%</span>
+          <button type="button" class="canvas-help-btn" id="canvas-help-btn" aria-label="Canvas Legend and Shortcuts">?</button>
+          <div class="canvas-help-popover" id="canvas-help-popover" role="dialog"></div>
+        </div>
+        <div class="time-travel-scrubber kinetic-timeline-dock" data-scrubber="${scrubberLabel}" data-timeline-gradients="none" data-timeline-layout="single-row-chronograph">
           <div class="timeline-transport">
             <button data-timeline-action="step-prev" title="Previous Event">|&lt;</button>
             <button data-timeline-action="play-toggle" title="Play Bi-Temporal Evolution">Play</button>
@@ -146,9 +151,10 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         </div>
       </section>
 
-      <section class="obsidian-editor-pane canvas-doc-drawer" data-drawer-state="peek" data-expand-trigger="hover-plus-click" data-drawer-container="pure-doc-fixed-width" data-drawer-border="faded-unhovered" data-drawer-state-memory="preserved" data-preview-bleed="100%" data-right-view="doc" data-agent-workbench="true" data-external-agent-bridge="true">
+      <section class="obsidian-editor-pane canvas-doc-drawer" data-drawer-state="peek" data-expand-trigger="hover-plus-click" data-drawer-container="pure-doc-fixed-width" data-drawer-border="faded-unhovered" data-drawer-state-memory="preserved" data-view-switch="gpu-translate3d-crossfade" data-preview-bleed="100%" data-right-view="doc" data-agent-workbench="true" data-external-agent-bridge="true">
         <header class="drawer-head">
           <div class="drawer-view-seg" role="tablist">
+            <span class="drawer-seg-slider" aria-hidden="true"></span>
             <button type="button" class="drawer-seg-btn active" data-right-view-btn="doc">${Icons.fileText} Document</button>
             <button type="button" class="drawer-seg-btn" data-right-view-btn="agent">${Icons.sparkles} Agent</button>
           </div>

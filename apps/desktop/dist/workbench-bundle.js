@@ -36528,6 +36528,447 @@ ${JSON.stringify(toolCall.arguments, null, 2)}`;
     }
   };
 
+  // src/cameraRig3d.ts
+  function mat4Mul(a, b) {
+    const out = new Float64Array(16);
+    for (let col = 0; col < 4; col++) {
+      for (let row = 0; row < 4; row++) {
+        out[col * 4 + row] = a[0 * 4 + row] * b[col * 4 + 0] + a[1 * 4 + row] * b[col * 4 + 1] + a[2 * 4 + row] * b[col * 4 + 2] + a[3 * 4 + row] * b[col * 4 + 3];
+      }
+    }
+    return out;
+  }
+  function mat4Lerp(a, b, t3) {
+    const clamped = Math.max(0, Math.min(1, t3));
+    const out = new Float64Array(16);
+    for (let i2 = 0; i2 < 16; i2++) {
+      out[i2] = a[i2] + (b[i2] - a[i2]) * clamped;
+    }
+    return out;
+  }
+  function mat4LookAtRh(eye, center, up) {
+    let fx = center[0] - eye[0];
+    let fy = center[1] - eye[1];
+    let fz = center[2] - eye[2];
+    const fLen = Math.hypot(fx, fy, fz) || 1;
+    fx /= fLen;
+    fy /= fLen;
+    fz /= fLen;
+    let sx = fy * up[2] - fz * up[1];
+    let sy = fz * up[0] - fx * up[2];
+    let sz = fx * up[1] - fy * up[0];
+    const sLen = Math.hypot(sx, sy, sz) || 1;
+    sx /= sLen;
+    sy /= sLen;
+    sz /= sLen;
+    const ux = sy * fz - sz * fy;
+    const uy = sz * fx - sx * fz;
+    const uz = sx * fy - sy * fx;
+    const out = new Float64Array(16);
+    out[0] = sx;
+    out[1] = ux;
+    out[2] = -fx;
+    out[3] = 0;
+    out[4] = sy;
+    out[5] = uy;
+    out[6] = -fy;
+    out[7] = 0;
+    out[8] = sz;
+    out[9] = uz;
+    out[10] = -fz;
+    out[11] = 0;
+    out[12] = -(sx * eye[0] + sy * eye[1] + sz * eye[2]);
+    out[13] = -(ux * eye[0] + uy * eye[1] + uz * eye[2]);
+    out[14] = fx * eye[0] + fy * eye[1] + fz * eye[2];
+    out[15] = 1;
+    return out;
+  }
+  function mat4PerspectiveRh(fovYRadians, aspectRatio, zNear, zFar) {
+    const f = 1 / Math.tan(fovYRadians * 0.5);
+    const invNf = 1 / (zNear - zFar);
+    const out = new Float64Array(16);
+    out[0] = f / Math.max(0.1, aspectRatio);
+    out[5] = f;
+    out[10] = zFar * invNf;
+    out[11] = -1;
+    out[14] = zNear * zFar * invNf;
+    return out;
+  }
+  function mat4OrthographicRh(left, right, bottom, top2, zNear, zFar) {
+    const rml = right - left || 1;
+    const tmb = top2 - bottom || 1;
+    const fmn = zFar - zNear || 1;
+    const out = new Float64Array(16);
+    out[0] = 2 / rml;
+    out[5] = 2 / tmb;
+    out[10] = -1 / fmn;
+    out[12] = -(right + left) / rml;
+    out[13] = -(top2 + bottom) / tmb;
+    out[14] = -zNear / fmn;
+    out[15] = 1;
+    return out;
+  }
+  var KeystoneCameraRig3D = class {
+    yaw;
+    pitch;
+    // sin(elevation) in [0.35, 0.96]
+    sinPitch;
+    cosPitch;
+    cosYaw;
+    sinYaw;
+    lookAtX;
+    lookAtY;
+    lookAtZ;
+    orthoBlend;
+    focalDistance;
+    eye;
+    viewMatrix;
+    viewProjMatrix;
+    // Orthonormal camera basis vectors in 3D world space:
+    // `rightAxis`: Screen +X (right)
+    // `screenDownAxis`: Screen +Y (down)
+    // `depthAxis`: Optical axis pointing from camera into scene (+depth is further away)
+    rightAxis;
+    screenDownAxis;
+    depthAxis;
+    constructor(cfg) {
+      this.yaw = cfg.yaw;
+      this.pitch = Math.max(0.35, Math.min(0.96, cfg.pitch));
+      this.sinPitch = this.pitch;
+      this.cosPitch = Math.sqrt(Math.max(0.04, 1 - this.sinPitch * this.sinPitch));
+      this.cosYaw = Math.cos(this.yaw);
+      this.sinYaw = Math.sin(this.yaw);
+      this.lookAtX = cfg.lookAtX;
+      this.lookAtY = cfg.lookAtY;
+      this.lookAtZ = cfg.lookAtZ ?? 0;
+      this.orthoBlend = cfg.orthoBlend ?? 0.42;
+      this.focalDistance = cfg.focalDistance ?? 2600;
+      this.rightAxis = [this.cosYaw, -this.sinYaw, 0];
+      this.screenDownAxis = [
+        this.sinYaw * this.sinPitch,
+        this.cosYaw * this.sinPitch,
+        -this.cosPitch
+      ];
+      this.depthAxis = [
+        -this.sinYaw * this.cosPitch,
+        -this.cosYaw * this.cosPitch,
+        -this.sinPitch
+      ];
+      this.eye = [
+        this.lookAtX - this.depthAxis[0] * this.focalDistance,
+        this.lookAtY - this.depthAxis[1] * this.focalDistance,
+        this.lookAtZ - this.depthAxis[2] * this.focalDistance
+      ];
+      const aspect = cfg.aspectRatio ?? 16 / 9;
+      this.viewMatrix = mat4LookAtRh(
+        this.eye,
+        [this.lookAtX, this.lookAtY, this.lookAtZ],
+        [0, 0, 1]
+      );
+      const persp = mat4PerspectiveRh(45 * Math.PI / 180, aspect, 10, 1e4);
+      const orthoHalfH = 540;
+      const orthoHalfW = orthoHalfH * aspect;
+      const ortho = mat4OrthographicRh(
+        -orthoHalfW,
+        orthoHalfW,
+        -orthoHalfH,
+        orthoHalfH,
+        -4e3,
+        8e3
+      );
+      const blendedProj = mat4Lerp(persp, ortho, this.orthoBlend);
+      this.viewProjMatrix = mat4Mul(blendedProj, this.viewMatrix);
+    }
+    /**
+     * Projects a 3D world point `(wx, wy, wz)` through the 4x4 View-Projection pipeline
+     * into world-space canvas coordinates centered at `(lookAtX, lookAtY)`.
+     */
+    projectPoint(wx, wy, wz = 0) {
+      const dx = wx - this.lookAtX;
+      const dy = wy - this.lookAtY;
+      const dz = wz - this.lookAtZ;
+      const camX = dx * this.rightAxis[0] + dy * this.rightAxis[1] + dz * this.rightAxis[2];
+      const camY = dx * this.screenDownAxis[0] + dy * this.screenDownAxis[1] + dz * this.screenDownAxis[2];
+      const camDepth = dx * this.depthAxis[0] + dy * this.depthAxis[1] + dz * this.depthAxis[2];
+      const perspStrength = 1 - this.orthoBlend;
+      const wClip = 1 + perspStrength * camDepth / this.focalDistance;
+      const scale = 1 / Math.max(0.42, Math.min(2.2, wClip));
+      return {
+        x: this.lookAtX + camX * scale,
+        y: this.lookAtY + camY * scale,
+        depth: camDepth,
+        scale
+      };
+    }
+    /**
+     * Unprojects a 2D canvas delta `(dxCanvas, dyCanvas)` back onto the `Z = 0` ground plane `(dWx, dWy)`.
+     */
+    unprojectDeltaToGround(dxCanvas, dyCanvas) {
+      const ux = this.rightAxis[0];
+      const uy = this.screenDownAxis[0];
+      const vx = this.rightAxis[1];
+      const vy = this.screenDownAxis[1];
+      const det = ux * vy - vx * uy || 1;
+      return {
+        dWx: (vy * dxCanvas - vx * dyCanvas) / det,
+        dWy: (-uy * dxCanvas + ux * dyCanvas) / det
+      };
+    }
+    /**
+     * Unprojects an absolute 2D canvas coordinate `(cx, cy)` to its exact `(wx, wy)` ground point at `Z = 0`.
+     */
+    unprojectPointToGround(cx, cy) {
+      const { dWx, dWy } = this.unprojectDeltaToGround(cx - this.lookAtX, cy - this.lookAtY);
+      return {
+        wx: this.lookAtX + dWx,
+        wy: this.lookAtY + dWy
+      };
+    }
+  };
+  function buildRoundedRectPerimeter3D(minX, minY, maxX, maxY, radius, segmentsPerCorner = 6) {
+    const r = Math.max(2, Math.min(radius, (maxX - minX) * 0.45, (maxY - minY) * 0.45));
+    const pts = [];
+    const corners = [
+      { cx: minX + r, cy: minY + r, a0: Math.PI, a1: Math.PI * 1.5 },
+      { cx: maxX - r, cy: minY + r, a0: -Math.PI * 0.5, a1: 0 },
+      { cx: maxX - r, cy: maxY - r, a0: 0, a1: Math.PI * 0.5 },
+      { cx: minX + r, cy: maxY - r, a0: Math.PI * 0.5, a1: Math.PI }
+    ];
+    for (const c of corners) {
+      for (let s = 0; s <= segmentsPerCorner; s++) {
+        const a = c.a0 + (c.a1 - c.a0) * s / segmentsPerCorner;
+        const nx = Math.cos(a);
+        const ny = Math.sin(a);
+        pts.push({
+          x: c.cx + nx * r,
+          y: c.cy + ny * r,
+          nx,
+          ny
+        });
+      }
+    }
+    return pts;
+  }
+  function shadeHexColor(hex, factor) {
+    const clean = hex.replace(/^#/, "");
+    if (clean.length !== 6) return hex;
+    const r = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(0, 2), 16) * factor)));
+    const g = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(2, 4), 16) * factor)));
+    const b = Math.max(0, Math.min(255, Math.round(parseInt(clean.slice(4, 6), 16) * factor)));
+    return `rgb(${r}, ${g}, ${b})`;
+  }
+  function draw3DBoxMesh(ctx, rig, cx, cy, baseZ, hx, hy, heightZ, topColor, sideColorA, sideColorB, strokeColor = "rgba(255, 255, 255, 0.18)") {
+    const z0 = baseZ;
+    const z1 = baseZ + heightZ;
+    const v = [
+      rig.projectPoint(cx - hx, cy - hy, z0),
+      // 0: bot NW
+      rig.projectPoint(cx + hx, cy - hy, z0),
+      // 1: bot NE
+      rig.projectPoint(cx + hx, cy + hy, z0),
+      // 2: bot SE
+      rig.projectPoint(cx - hx, cy + hy, z0),
+      // 3: bot SW
+      rig.projectPoint(cx - hx, cy - hy, z1),
+      // 4: top NW
+      rig.projectPoint(cx + hx, cy - hy, z1),
+      // 5: top NE
+      rig.projectPoint(cx + hx, cy + hy, z1),
+      // 6: top SE
+      rig.projectPoint(cx - hx, cy + hy, z1)
+      // 7: top SW
+    ];
+    const sideFaces = [
+      // North face (y = cy - hy, outward normal (0, -1, 0)): top NE -> top NW -> bot NW -> bot NE
+      { indices: [5, 4, 0, 1], nx: 0, ny: -1, baseColor: sideColorB },
+      // East face (x = cx + hx, outward normal (+1, 0, 0)): top SE -> top NE -> bot NE -> bot SE
+      { indices: [6, 5, 1, 2], nx: 1, ny: 0, baseColor: sideColorB },
+      // South face (y = cy + hy, outward normal (0, +1, 0)): top SW -> top SE -> bot SE -> bot SW
+      { indices: [7, 6, 2, 3], nx: 0, ny: 1, baseColor: sideColorA },
+      // West face (x = cx - hx, outward normal (-1, 0, 0)): top NW -> top SW -> bot SW -> bot NW
+      { indices: [4, 7, 3, 0], nx: -1, ny: 0, baseColor: sideColorA }
+    ];
+    const visibleSides = sideFaces.filter((f) => {
+      const dotCam = f.nx * rig.depthAxis[0] + f.ny * rig.depthAxis[1];
+      return dotCam < 0.02;
+    }).map((f) => {
+      const [i0, i1, i2, i3] = f.indices;
+      const avgDepth = (v[i0].depth + v[i1].depth + v[i2].depth + v[i3].depth) * 0.25;
+      const camNx = f.nx * rig.rightAxis[0] + f.ny * rig.rightAxis[1];
+      const shade = 0.88 + camNx * -0.14;
+      return {
+        pts: [v[i0], v[i1], v[i2], v[i3]],
+        avgDepth,
+        fill: shadeHexColor(f.baseColor, shade)
+      };
+    }).sort((a, b) => b.avgDepth - a.avgDepth);
+    ctx.lineWidth = 0.85;
+    ctx.strokeStyle = strokeColor;
+    for (const side of visibleSides) {
+      ctx.fillStyle = side.fill;
+      ctx.beginPath();
+      ctx.moveTo(side.pts[0].x, side.pts[0].y);
+      ctx.lineTo(side.pts[1].x, side.pts[1].y);
+      ctx.lineTo(side.pts[2].x, side.pts[2].y);
+      ctx.lineTo(side.pts[3].x, side.pts[3].y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.fillStyle = topColor;
+    ctx.beginPath();
+    ctx.moveTo(v[4].x, v[4].y);
+    ctx.lineTo(v[5].x, v[5].y);
+    ctx.lineTo(v[6].x, v[6].y);
+    ctx.lineTo(v[7].x, v[7].y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  function draw3DPyramidMesh(ctx, rig, cx, cy, baseZ, hx, hy, heightZ, colorA, colorB, strokeColor = "rgba(255, 255, 255, 0.22)") {
+    const b0 = rig.projectPoint(cx - hx, cy - hy, baseZ);
+    const b1 = rig.projectPoint(cx + hx, cy - hy, baseZ);
+    const b2 = rig.projectPoint(cx + hx, cy + hy, baseZ);
+    const b3 = rig.projectPoint(cx - hx, cy + hy, baseZ);
+    const apex = rig.projectPoint(cx, cy, baseZ + heightZ);
+    const faces = [
+      { pts: [b0, b1, apex], fill: colorB },
+      { pts: [b1, b2, apex], fill: colorB },
+      { pts: [b2, b3, apex], fill: colorA },
+      { pts: [b3, b0, apex], fill: colorA }
+    ].map((f) => ({
+      ...f,
+      avgDepth: (f.pts[0].depth + f.pts[1].depth + f.pts[2].depth) / 3
+    })).sort((a, b) => b.avgDepth - a.avgDepth);
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = 0.85;
+    for (const f of faces) {
+      ctx.fillStyle = f.fill;
+      ctx.beginPath();
+      ctx.moveTo(f.pts[0].x, f.pts[0].y);
+      ctx.lineTo(f.pts[1].x, f.pts[1].y);
+      ctx.lineTo(f.pts[2].x, f.pts[2].y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  function draw3DOctahedronMesh(ctx, rig, cx, cy, centerZ, rXY, rZ, topColor, botColor, strokeColor) {
+    const top2 = rig.projectPoint(cx, cy, centerZ + rZ);
+    const bot = rig.projectPoint(cx, cy, centerZ - rZ);
+    const ring = [
+      rig.projectPoint(cx - rXY, cy, centerZ),
+      rig.projectPoint(cx, cy - rXY, centerZ),
+      rig.projectPoint(cx + rXY, cy, centerZ),
+      rig.projectPoint(cx, cy + rXY, centerZ)
+    ];
+    const tris = [];
+    for (let i2 = 0; i2 < 4; i2++) {
+      const p0 = ring[i2];
+      const p1 = ring[(i2 + 1) % 4];
+      tris.push({
+        pts: [p0, p1, top2],
+        fill: i2 >= 2 ? topColor : shadeHexColor(topColor, 0.86),
+        depth: (p0.depth + p1.depth + top2.depth) / 3
+      });
+      tris.push({
+        pts: [p1, p0, bot],
+        fill: i2 >= 2 ? botColor : shadeHexColor(botColor, 0.82),
+        depth: (p0.depth + p1.depth + bot.depth) / 3
+      });
+    }
+    tris.sort((a, b) => b.depth - a.depth);
+    ctx.strokeStyle = strokeColor;
+    ctx.lineWidth = 1;
+    for (const t3 of tris) {
+      ctx.fillStyle = t3.fill;
+      ctx.beginPath();
+      ctx.moveTo(t3.pts[0].x, t3.pts[0].y);
+      ctx.lineTo(t3.pts[1].x, t3.pts[1].y);
+      ctx.lineTo(t3.pts[2].x, t3.pts[2].y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  var ZOOM_MIN = 0.45;
+  var ZOOM_MAX = 2.1;
+  function applyWheelZoomImpulse(state2, rawDeltaY, deltaMode, anchorScreenX, anchorScreenY, isPinchGesture = false, minZoom = ZOOM_MIN, maxZoom = ZOOM_MAX) {
+    if (!Number.isFinite(rawDeltaY) || Math.abs(rawDeltaY) < 1e-5) {
+      return state2.targetZoom;
+    }
+    const modeScale = deltaMode === 1 ? 18 : deltaMode === 2 ? 120 : 1;
+    const normDelta = rawDeltaY * modeScale;
+    const maxStepDelta = isPinchGesture ? 36 : 54;
+    const softDelta = maxStepDelta * Math.tanh(normDelta / maxStepDelta);
+    const sensitivity = isPinchGesture ? 72e-4 : 24e-4;
+    let dLogZoom = -softDelta * sensitivity;
+    const logMin = Math.log(minZoom);
+    const logMax = Math.log(maxZoom);
+    const curLogTarget = Math.log(Math.max(minZoom, Math.min(maxZoom, state2.targetZoom)));
+    const logSpan = Math.max(0.1, logMax - logMin);
+    if (dLogZoom > 0) {
+      const remainingUp = Math.max(0, (logMax - curLogTarget) / (logSpan * 0.22));
+      const cushion = Math.min(1, 0.28 + 0.72 * remainingUp);
+      dLogZoom *= cushion;
+    } else if (dLogZoom < 0) {
+      const remainingDown = Math.max(0, (curLogTarget - logMin) / (logSpan * 0.22));
+      const cushion = Math.min(1, 0.28 + 0.72 * remainingDown);
+      dLogZoom *= cushion;
+    }
+    const nextLogTarget = Math.max(logMin, Math.min(logMax, curLogTarget + dLogZoom));
+    state2.targetZoom = Math.exp(nextLogTarget);
+    state2.anchorScreenX = anchorScreenX;
+    state2.anchorScreenY = anchorScreenY;
+    return state2.targetZoom;
+  }
+  function stepCriticallyDampedZoomSpring(state2, dtSeconds = 1 / 60, zoomOmega = 14.5, panOmega = 16) {
+    const dt = Math.max(1e-3, Math.min(0.05, dtSeconds));
+    const prevZoom = state2.zoom;
+    const uCur = Math.log(Math.max(1e-4, state2.zoom));
+    const uTarget = Math.log(Math.max(1e-4, state2.targetZoom));
+    const x0 = uCur - uTarget;
+    const v0 = state2.logZoomVelocity;
+    if (Math.abs(x0) > 1e-5 || Math.abs(v0) > 1e-4) {
+      const expTerm = Math.exp(-zoomOmega * dt);
+      const c1 = v0 + zoomOmega * x0;
+      const xNext = (x0 + c1 * dt) * expTerm;
+      const vNext = (v0 - c1 * zoomOmega * dt) * expTerm;
+      state2.zoom = Math.exp(uTarget + xNext);
+      state2.logZoomVelocity = vNext;
+    } else {
+      state2.zoom = state2.targetZoom;
+      state2.logZoomVelocity = 0;
+    }
+    const zoomRatio = state2.zoom / prevZoom;
+    const isZooming = Math.abs(zoomRatio - 1) > 1e-5;
+    if (Math.abs(zoomRatio - 1) > 1e-9) {
+      const ax = state2.anchorScreenX;
+      const ay = state2.anchorScreenY;
+      state2.panX = ax - (ax - state2.panX) * zoomRatio;
+      state2.panY = ay - (ay - state2.panY) * zoomRatio;
+      state2.targetPanX = ax - (ax - state2.targetPanX) * zoomRatio;
+      state2.targetPanY = ay - (ay - state2.targetPanY) * zoomRatio;
+    }
+    const px0 = state2.panX - state2.targetPanX;
+    const py0 = state2.panY - state2.targetPanY;
+    if (Math.hypot(px0, py0) > 0.02 || Math.hypot(state2.panVelX, state2.panVelY) > 0.1) {
+      const expPan = Math.exp(-panOmega * dt);
+      const cx = state2.panVelX + panOmega * px0;
+      const cy = state2.panVelY + panOmega * py0;
+      state2.panX = state2.targetPanX + (px0 + cx * dt) * expPan;
+      state2.panY = state2.targetPanY + (py0 + cy * dt) * expPan;
+      state2.panVelX = (state2.panVelX - cx * panOmega * dt) * expPan;
+      state2.panVelY = (state2.panVelY - cy * panOmega * dt) * expPan;
+    } else {
+      state2.panX = state2.targetPanX;
+      state2.panY = state2.targetPanY;
+      state2.panVelX = 0;
+      state2.panVelY = 0;
+    }
+    return { zoomRatio, isZooming };
+  }
+
   // src/browserEntry.ts
   var currentLang = "zh";
   var I18N = {
@@ -36536,9 +36977,9 @@ ${JSON.stringify(toolCall.arguments, null, 2)}`;
       "top.aiWeave": "AI \u52A9\u7406",
       "top.stageCanvas": "\u7A7A\u95F4\u753B\u5E03",
       "top.stagePreview": "\u6587\u6863\u9884\u89C8",
-      "top.synced": "\u5DF2\u540C\u6B65 (.md \u21C4 SQLite)",
+      "top.synced": "\u5DF2\u540C\u6B65",
       "top.editing": "\u7F16\u8F91\u4E2D...",
-      "top.syncing": "\u540C\u6B65 AST & SQLite...",
+      "top.syncing": "\u540C\u6B65\u4E2D...",
       "top.undo": "\u64A4\u9500",
       "theme.citadel": "\u6C99\u76D8: \u9ED1\u66DC\u77F3\u8981\u585E",
       "theme.cad": "\u6C99\u76D8: \u7845\u57FA\u5DE5\u7A0B\u53F0",
@@ -36650,6 +37091,19 @@ ${JSON.stringify(toolCall.arguments, null, 2)}`;
       "legend.whatIf": "\u5E73\u884C\u5206\u652F (What-If)",
       "legend.hint3d": "\xB7 \u62D6\u62FD\u8282\u70B9\u81EA\u52A8\u4FDD\u5B58\u5E03\u5C40 \xB7 \u9009\u4E2D\u9AD8\u4EAE\u56E0\u679C\u94FE \xB7 Shift+\u62D6\u62FD\u65CB\u8F6C\u6C99\u76D8",
       "legend.hint2d": "\xB7 \u62D6\u62FD\u8282\u70B9\u81EA\u52A8\u4FDD\u5B58\u5E03\u5C40 \xB7 \u9009\u4E2D\u9AD8\u4EAE\u56E0\u679C\u94FE \xB7 \u70B9\u51FB\u5B9A\u4F4D\u6587\u6863",
+      "help.legendTitle": "\u8282\u70B9\u72B6\u6001\u4E0E\u5206\u652F\u56FE\u4F8B",
+      "help.controlsTitle": "\u753B\u5E03\u4EA4\u4E92\u6307\u5357",
+      "help.clickNode": "\u9AD8\u4EAE\u56E0\u679C\u94FE\u8DEF\u5E76\u5B9A\u4F4D\u6587\u6863",
+      "help.clickNodeKey": "\u70B9\u51FB\u8282\u70B9",
+      "help.dragNode": "\u5FAE\u8C03\u8282\u70B9\u4F4D\u7F6E\u5E76\u81EA\u52A8\u4FDD\u5B58",
+      "help.dragNodeKey": "\u62D6\u62FD\u8282\u70B9",
+      "help.rotate3d": "3D \u6C99\u76D8\u81EA\u7531\u65CB\u8F6C\u89C6\u89D2",
+      "help.panZoom": "\u5E73\u79FB\u753B\u5E03 / \u65E0\u6296\u52A8\u7F29\u653E",
+      "help.shortcutsTitle": "\u5168\u5C40\u5FEB\u6377\u952E",
+      "help.scAgent": "\u5524\u8D77 / \u6536\u8D77\u53F3\u4FA7 AI \u52A9\u7406",
+      "help.scStage": "\u5207\u6362\u7A7A\u95F4\u753B\u5E03 / \u6587\u6863\u9884\u89C8",
+      "help.scDim": "\u5207\u6362 2D / 2.5D / 3D \u89C6\u89D2",
+      "help.scEsc": "\u5173\u95ED\u5F39\u7A97 / \u9000\u56DE\u5FAE\u9732\u62BD\u5C49",
       "timeline.title": "\u53CC\u65F6\u6001\u65F6\u95F4\u8F74",
       "timeline.play": "\u64AD\u653E",
       "timeline.pause": "\u6682\u505C",
@@ -36695,9 +37149,22 @@ ${JSON.stringify(toolCall.arguments, null, 2)}`;
       "top.aiWeave": "AI Copilot",
       "top.stageCanvas": "Spatial Canvas",
       "top.stagePreview": "Doc Preview",
-      "top.synced": "Synced (.md \u21C4 SQLite)",
+      "top.synced": "Synced",
       "top.editing": "Editing...",
-      "top.syncing": "Syncing AST...",
+      "top.syncing": "Syncing...",
+      "help.legendTitle": "Node & Branch Legend",
+      "help.controlsTitle": "Canvas Controls",
+      "help.clickNode": "Highlight chain & jump to doc",
+      "help.clickNodeKey": "Click Node",
+      "help.dragNode": "Fine-tune position (auto-saved)",
+      "help.dragNodeKey": "Drag Node",
+      "help.rotate3d": "Orbit 3D sandbox camera",
+      "help.panZoom": "Pan canvas / Jitter-free zoom",
+      "help.shortcutsTitle": "Keyboard Shortcuts",
+      "help.scAgent": "Toggle right AI Copilot",
+      "help.scStage": "Switch Canvas / Doc Preview",
+      "help.scDim": "Switch 2D / 2.5D / 3D mode",
+      "help.scEsc": "Close dialog / Peek drawer",
       "top.undo": "Undo",
       "theme.citadel": "Sandbox: Citadel",
       "theme.cad": "Sandbox: Silicon Lab",
@@ -36964,6 +37431,7 @@ ${JSON.stringify(toolCall.arguments, null, 2)}`;
   var sidebarPinnedOpen = true;
   var sidebarHoverOpen = false;
   var isResizingSidebar = false;
+  var activeSidebarTab = "docs";
   var timelinePoints = [];
   var timelinePlaying = false;
   var timelinePlaybackSpeed = 1;
@@ -37037,15 +37505,19 @@ ${JSON.stringify(toolCall.arguments, null, 2)}`;
   var panY = 38;
   var targetPanX = 54;
   var targetPanY = 38;
+  var panVelX = 0;
+  var panVelY = 0;
   var zoom = 0.92;
   var targetZoom = 0.92;
+  var logZoomVelocity = 0;
+  var zoomAnchorScreenX = 640;
+  var zoomAnchorScreenY = 400;
   var cameraYaw = -0.14;
   var targetCameraYaw = -0.14;
   var cameraPitch = 0.72;
   var targetCameraPitch = 0.72;
   var renderedNodeHitBoxes = [];
   var renderedTerritoryHitBoxes = [];
-  var gimbalHitRect = { x: 0, y: 0, r: 30 };
   function showSidebarHoverTooltip(anchorEl, payload) {
     const tipEl = document.getElementById("ks-sidebar-tooltip");
     if (!tipEl) return;
@@ -37135,7 +37607,8 @@ ${JSON.stringify(toolCall.arguments, null, 2)}`;
         SIDEBAR_STORAGE_KEY,
         JSON.stringify({
           widthPx: sidebarWidthPx,
-          pinnedOpen: sidebarPinnedOpen
+          pinnedOpen: sidebarPinnedOpen,
+          activeTab: activeSidebarTab
         })
       );
     } catch {
@@ -37150,10 +37623,24 @@ ${JSON.stringify(toolCall.arguments, null, 2)}`;
       if (typeof parsed.widthPx === "number" && Number.isFinite(parsed.widthPx)) {
         setSidebarWidth(parsed.widthPx, false);
       }
+      if (parsed.activeTab === "docs" || parsed.activeTab === "entities" || parsed.activeTab === "mutations") {
+        setActiveSidebarTab(parsed.activeTab, false);
+      }
       if (typeof parsed.pinnedOpen === "boolean") {
         setSidebarPinnedState(parsed.pinnedOpen, false);
       }
     } catch {
+    }
+  }
+  function setActiveSidebarTab(tab, persist = true) {
+    activeSidebarTab = tab;
+    const sidebarEl = document.getElementById("obsidian-sidebar");
+    if (sidebarEl) {
+      sidebarEl.setAttribute("data-sidebar-tab", tab);
+    }
+    syncStageToggleButtons();
+    if (persist) {
+      saveSidebarStateToStorage();
     }
   }
   function setSidebarWidth(widthPx, persist = true) {
@@ -37234,6 +37721,10 @@ ${JSON.stringify(toolCall.arguments, null, 2)}`;
       if (state2 !== "peek") {
         editorPane.removeAttribute("data-drawer-hover");
       }
+    }
+    const stageEl = document.getElementById("unified-main-stage");
+    if (stageEl) {
+      stageEl.setAttribute("data-drawer-state", state2);
     }
     saveRightDrawerStateToStorage();
     requestAnimationFrame(() => {
@@ -38275,8 +38766,10 @@ ${JSON.stringify(toolCall.arguments, null, 2)}`;
   function syncStageToggleButtons() {
     document.getElementById("stage-toggle-canvas")?.classList.toggle("active", activeStageMode === "canvas");
     document.getElementById("stage-toggle-preview")?.classList.toggle("active", activeStageMode === "preview");
-    document.getElementById("ribbon-canvas-btn")?.classList.toggle("active", sidebarPinnedOpen && activeStageMode === "canvas");
-    document.getElementById("ribbon-preview-btn")?.classList.toggle("active", sidebarPinnedOpen && activeStageMode === "preview");
+    document.querySelectorAll(".ribbon-icon[data-sidebar-tab]").forEach((tabEl) => {
+      const tabId = tabEl.dataset.sidebarTab;
+      tabEl.classList.toggle("active", sidebarPinnedOpen && tabId === activeSidebarTab);
+    });
     document.getElementById("drawer-full-preview-btn")?.classList.toggle("active", activeStageMode === "preview" && rightPanelView === "doc");
     const focusBtn = document.getElementById("agent-focus-mode-btn");
     focusBtn?.classList.toggle("active", activeStageMode === "preview" && rightPanelView === "agent");
@@ -39901,13 +40394,6 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
       const rect = canvas.getBoundingClientRect();
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
-      if (Math.hypot(mx - gimbalHitRect.x, my - gimbalHitRect.y) <= gimbalHitRect.r) {
-        isOrbitDragging = true;
-        dragMoved = false;
-        dragStartX = e.clientX;
-        dragStartY = e.clientY;
-        return;
-      }
       if (e.button === 2 || e.shiftKey) {
         isOrbitDragging = true;
         dragMoved = false;
@@ -39957,15 +40443,9 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
           let dWx = px;
           let dWy = py;
           if (activeViewMode === "3d") {
-            const cosY = Math.cos(cameraYaw);
-            const sinY = Math.sin(cameraYaw);
-            const a = cosY;
-            const b = -sinY * 0.48;
-            const c = sinY * 0.28 * cameraPitch;
-            const d = cosY * cameraPitch;
-            const det = a * d - b * c || 1;
-            dWx = (d * px - b * py) / det;
-            dWy = (-c * px + a * py) / det;
+            const unprojected = unprojectSandboxScreenDeltaToGround(px, py);
+            dWx = unprojected.dWx;
+            dWy = unprojected.dWy;
           }
           const nextWx = Math.round(draggingNode.startNodeWx + dWx);
           const nextWy = Math.round(draggingNode.startNodeWy + dWy);
@@ -39986,8 +40466,8 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
         if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
           dragMoved = true;
         }
-        targetCameraYaw = Math.max(-0.52, Math.min(0.52, targetCameraYaw + dx * 45e-4));
-        targetCameraPitch = Math.max(0.52, Math.min(0.92, targetCameraPitch + dy * 35e-4));
+        targetCameraYaw += dx * 52e-4;
+        targetCameraPitch = Math.max(0.38, Math.min(0.95, targetCameraPitch + dy * 38e-4));
         cameraMotionEnergy = Math.min(1, cameraMotionEnergy + Math.hypot(dx, dy) * 0.032);
         dragStartX = e.clientX;
         dragStartY = e.clientY;
@@ -40003,6 +40483,8 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
         panY += dy;
         targetPanX = panX;
         targetPanY = panY;
+        panVelX = 0;
+        panVelY = 0;
         cameraMotionEnergy = Math.min(1, cameraMotionEnergy + Math.hypot(dx, dy) * 0.025);
         dragStartX = e.clientX;
         dragStartY = e.clientY;
@@ -40042,6 +40524,12 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
         draggingNode = null;
         canvas.style.cursor = hoveredNodeId ? "grab" : "default";
       }
+      if (isOrbitDragging && dragMoved) {
+        void callIpc("set_camera_orbit", {
+          yaw: targetCameraYaw,
+          pitch: targetCameraPitch
+        });
+      }
       isDragging = false;
       isOrbitDragging = false;
     });
@@ -40052,13 +40540,33 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
         const rect = canvas.getBoundingClientRect();
         const mx = e.clientX - rect.left;
         const my = e.clientY - rect.top;
-        const factor = e.deltaY < 0 ? 1.08 : 0.92;
-        const nextZoom = Math.max(0.45, Math.min(2.1, targetZoom * factor));
-        const zoomRatio = nextZoom / targetZoom;
-        targetPanX = mx - (mx - targetPanX) * zoomRatio;
-        targetPanY = my - (my - targetPanY) * zoomRatio;
-        targetZoom = nextZoom;
-        cameraMotionEnergy = Math.min(1, cameraMotionEnergy + 0.35);
+        zoomAnchorScreenX = mx;
+        zoomAnchorScreenY = my;
+        const springState = {
+          zoom,
+          targetZoom,
+          logZoomVelocity,
+          panX,
+          panY,
+          targetPanX,
+          targetPanY,
+          panVelX,
+          panVelY,
+          anchorScreenX: zoomAnchorScreenX,
+          anchorScreenY: zoomAnchorScreenY
+        };
+        targetZoom = applyWheelZoomImpulse(
+          springState,
+          e.deltaY,
+          e.deltaMode,
+          mx,
+          my,
+          e.ctrlKey || e.metaKey
+        );
+        cameraMotionEnergy = Math.min(
+          1,
+          cameraMotionEnergy + Math.min(0.28, Math.abs(e.deltaY) * 6e-3)
+        );
         const zoomLabel = document.getElementById("canvas-zoom-label");
         if (zoomLabel) {
           zoomLabel.textContent = `${Math.round(targetZoom * 100)}%`;
@@ -40071,10 +40579,6 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
       const rect = canvas.getBoundingClientRect();
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
-      if (Math.hypot(mx - gimbalHitRect.x, my - gimbalHitRect.y) <= gimbalHitRect.r) {
-        cycleViewPresetOrMode();
-        return;
-      }
       const worldMouseX = (mx - panX) / zoom;
       const worldMouseY = (my - panY) / zoom;
       for (let i2 = renderedNodeHitBoxes.length - 1; i2 >= 0; i2--) {
@@ -40105,8 +40609,21 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
       renderAgentContextBar();
     });
     let animTick = 0;
-    function renderFrame() {
-      animTick += 0.016;
+    let lastFrameTimeMs = 0;
+    function renderFrame(nowMs = performance.now()) {
+      const dt = lastFrameTimeMs > 0 ? Math.max(4e-3, Math.min(0.033, (nowMs - lastFrameTimeMs) * 1e-3)) : 1 / 60;
+      lastFrameTimeMs = nowMs;
+      animTick += dt;
+      const dpr = window.devicePixelRatio || 1;
+      const rect = canvas.getBoundingClientRect();
+      if (canvas.width !== Math.floor(rect.width * dpr) || canvas.height !== Math.floor(rect.height * dpr)) {
+        canvas.width = Math.floor(rect.width * dpr);
+        canvas.height = Math.floor(rect.height * dpr);
+      }
+      const w = rect.width;
+      const h = rect.height;
+      const visCenterX = getVisibleCanvasCenterX(w);
+      const visCenterY = h * 0.48;
       const panVel = Math.hypot(targetPanX - panX, targetPanY - panY);
       const zoomVel = Math.abs(targetZoom - zoom) * 320;
       const orbitVel = (Math.abs(targetCameraYaw - cameraYaw) + Math.abs(targetCameraPitch - cameraPitch)) * 480;
@@ -40115,13 +40632,66 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
       if (cameraMotionEnergy < 4e-3) {
         cameraMotionEnergy = 0;
       }
-      panX += (targetPanX - panX) * 0.18;
-      panY += (targetPanY - panY) * 0.18;
-      zoom += (targetZoom - zoom) * 0.18;
-      cameraYaw += (targetCameraYaw - cameraYaw) * 0.14;
-      cameraPitch += (targetCameraPitch - cameraPitch) * 0.14;
+      const springState = {
+        zoom,
+        targetZoom,
+        logZoomVelocity,
+        panX,
+        panY,
+        targetPanX,
+        targetPanY,
+        panVelX,
+        panVelY,
+        anchorScreenX: zoomAnchorScreenX,
+        anchorScreenY: zoomAnchorScreenY
+      };
+      const { isZooming } = stepCriticallyDampedZoomSpring(springState, dt, 14.5, 16);
+      zoom = springState.zoom;
+      logZoomVelocity = springState.logZoomVelocity;
+      panX = springState.panX;
+      panY = springState.panY;
+      targetPanX = springState.targetPanX;
+      targetPanY = springState.targetPanY;
+      panVelX = springState.panVelX;
+      panVelY = springState.panVelY;
+      if (isZooming) {
+        const zoomLabel = document.getElementById("canvas-zoom-label");
+        if (zoomLabel) {
+          zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+        }
+      }
+      const prevYaw = cameraYaw;
+      const prevPitch = cameraPitch;
+      const orbitAlpha = 1 - Math.exp(-10.5 * dt);
+      cameraYaw += (targetCameraYaw - cameraYaw) * orbitAlpha;
+      cameraPitch += (targetCameraPitch - cameraPitch) * orbitAlpha;
+      const nextRig = new KeystoneCameraRig3D({
+        yaw: cameraYaw,
+        pitch: cameraPitch,
+        lookAtX: activeSandboxLookAtX,
+        lookAtY: activeSandboxLookAtY,
+        orthoBlend: 0.42,
+        aspectRatio: w / Math.max(1, h)
+      });
+      if (activeViewMode === "3d" && (Math.abs(cameraYaw - prevYaw) > 1e-6 || Math.abs(cameraPitch - prevPitch) > 1e-6)) {
+        const centerCanvasX = (visCenterX - panX) / zoom;
+        const centerCanvasY = (visCenterY - panY) / zoom;
+        const groundFocus = activeSandboxCameraRig.unprojectPointToGround(
+          centerCanvasX,
+          centerCanvasY
+        );
+        const prevProj = activeSandboxCameraRig.projectPoint(groundFocus.wx, groundFocus.wy, 0);
+        const nextProj = nextRig.projectPoint(groundFocus.wx, groundFocus.wy, 0);
+        const dxScreen = (nextProj.x - prevProj.x) * zoom;
+        const dyScreen = (nextProj.y - prevProj.y) * zoom;
+        panX -= dxScreen;
+        panY -= dyScreen;
+        targetPanX -= dxScreen;
+        targetPanY -= dyScreen;
+      }
+      activeSandboxCameraRig = nextRig;
       const targetMorph = activeViewMode === "3d" ? 1 : 0;
-      modeMorph += (targetMorph - modeMorph) * 0.16;
+      modeMorph += (targetMorph - modeMorph) * (1 - Math.exp(-11 * dt));
       if (Math.abs(targetMorph - modeMorph) < 2e-3) {
         modeMorph = targetMorph;
       }
@@ -40129,16 +40699,8 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
         temporalWaveRadius += 26;
         temporalWaveAlpha *= 0.92;
       }
-      const dpr = window.devicePixelRatio || 1;
-      const rect = canvas.getBoundingClientRect();
-      if (canvas.width !== Math.floor(rect.width * dpr) || canvas.height !== Math.floor(rect.height * dpr)) {
-        canvas.width = Math.floor(rect.width * dpr);
-        canvas.height = Math.floor(rect.height * dpr);
-      }
       ctx.save();
       ctx.scale(dpr, dpr);
-      const w = rect.width;
-      const h = rect.height;
       const theme2 = SNAP?.active_theme_id ?? "tva_timeline";
       drawScreenBackdrop(ctx, w, h, theme2, activeViewMode);
       ctx.save();
@@ -40161,11 +40723,58 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
         ctx.stroke();
         ctx.restore();
       }
-      drawSandboxGimbalCompass(ctx, w, h, theme2);
       ctx.restore();
       requestAnimationFrame(renderFrame);
     }
     requestAnimationFrame(renderFrame);
+  }
+  var activeSandboxLookAtX = 620;
+  var activeSandboxLookAtY = 320;
+  var SANDBOX_GRID_STEP = 76;
+  var activeSandboxCameraRig = new KeystoneCameraRig3D({
+    yaw: cameraYaw,
+    pitch: cameraPitch,
+    lookAtX: activeSandboxLookAtX,
+    lookAtY: activeSandboxLookAtY,
+    orthoBlend: 0.42
+  });
+  function getSandboxGroundBasis(yaw = cameraYaw, pitch = cameraPitch) {
+    const rig = new KeystoneCameraRig3D({
+      yaw,
+      pitch,
+      lookAtX: activeSandboxLookAtX,
+      lookAtY: activeSandboxLookAtY,
+      orthoBlend: 1
+    });
+    return {
+      ux: rig.rightAxis[0],
+      uy: rig.screenDownAxis[0],
+      vx: rig.rightAxis[1],
+      vy: rig.screenDownAxis[1],
+      pitch: rig.sinPitch,
+      zScale: rig.cosPitch
+    };
+  }
+  function projectSandbox3DPoint(wx, wy, wz = 0, yaw = cameraYaw, pitch = cameraPitch) {
+    const rig = yaw === cameraYaw && pitch === cameraPitch ? activeSandboxCameraRig : new KeystoneCameraRig3D({
+      yaw,
+      pitch,
+      lookAtX: activeSandboxLookAtX,
+      lookAtY: activeSandboxLookAtY,
+      orthoBlend: 0.42
+    });
+    const pt = rig.projectPoint(wx, wy, wz);
+    return { x: pt.x, y: pt.y };
+  }
+  function unprojectSandboxScreenDeltaToGround(dxWorld, dyWorld, yaw = cameraYaw, pitch = cameraPitch) {
+    const rig = yaw === cameraYaw && pitch === cameraPitch ? activeSandboxCameraRig : new KeystoneCameraRig3D({
+      yaw,
+      pitch,
+      lookAtX: activeSandboxLookAtX,
+      lookAtY: activeSandboxLookAtY,
+      orthoBlend: 0.42
+    });
+    return rig.unprojectDeltaToGround(dxWorld, dyWorld);
   }
   function drawScreenBackdrop(ctx, w, h, theme2, viewMode) {
     if (viewMode === "2d") {
@@ -40184,31 +40793,59 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
     }
     ctx.fillStyle = theme2 === "blueprint_cad" ? "#06101E" : theme2 === "outer_wilds_stars" ? "#070712" : "#090A0F";
     ctx.fillRect(0, 0, w, h);
-    ctx.save();
-    ctx.strokeStyle = theme2 === "blueprint_cad" ? "rgba(56, 189, 248, 0.036)" : theme2 === "outer_wilds_stars" ? "rgba(167, 139, 250, 0.036)" : "rgba(255, 255, 255, 0.028)";
-    ctx.lineWidth = 1;
-    const isoStep = 76 * zoom;
-    if (isoStep >= 20) {
-      const cosY = Math.cos(cameraYaw);
-      const sinY = Math.sin(cameraYaw);
-      const uX = cosY;
-      const uY = sinY * 0.28 * cameraPitch;
-      const vX = -sinY * 0.48;
-      const vY = cosY * cameraPitch;
-      const ox = (panX % isoStep + isoStep) % isoStep;
-      const oy = (panY % isoStep + isoStep) % isoStep;
+    if (SANDBOX_GRID_STEP * zoom >= 18) {
+      const rig = activeSandboxCameraRig;
+      const screenCorners = [
+        { sx: 0, sy: 0 },
+        { sx: w, sy: 0 },
+        { sx: w, sy: h },
+        { sx: 0, sy: h }
+      ];
+      let minGx = Number.POSITIVE_INFINITY;
+      let maxGx = Number.NEGATIVE_INFINITY;
+      let minGy = Number.POSITIVE_INFINITY;
+      let maxGy = Number.NEGATIVE_INFINITY;
+      for (const c of screenCorners) {
+        const worldX = (c.sx - panX) / zoom;
+        const worldY = (c.sy - panY) / zoom;
+        const gPt = rig.unprojectPointToGround(worldX, worldY);
+        minGx = Math.min(minGx, gPt.wx);
+        maxGx = Math.max(maxGx, gPt.wx);
+        minGy = Math.min(minGy, gPt.wy);
+        maxGy = Math.max(maxGy, gPt.wy);
+      }
+      const startGx = Math.floor(minGx / SANDBOX_GRID_STEP) * SANDBOX_GRID_STEP;
+      const endGx = Math.ceil(maxGx / SANDBOX_GRID_STEP) * SANDBOX_GRID_STEP;
+      const startGy = Math.floor(minGy / SANDBOX_GRID_STEP) * SANDBOX_GRID_STEP;
+      const endGy = Math.ceil(maxGy / SANDBOX_GRID_STEP) * SANDBOX_GRID_STEP;
+      const stepX = (endGx - startGx) / SANDBOX_GRID_STEP > 64 ? SANDBOX_GRID_STEP * 2 : SANDBOX_GRID_STEP;
+      const stepY = (endGy - startGy) / SANDBOX_GRID_STEP > 64 ? SANDBOX_GRID_STEP * 2 : SANDBOX_GRID_STEP;
+      const toScreen = (gx, gy) => {
+        const p = rig.projectPoint(gx, gy, 0);
+        return {
+          x: panX + p.x * zoom,
+          y: panY + p.y * zoom
+        };
+      };
+      ctx.save();
+      ctx.strokeStyle = theme2 === "blueprint_cad" ? "rgba(56, 189, 248, 0.038)" : theme2 === "outer_wilds_stars" ? "rgba(167, 139, 250, 0.038)" : "rgba(255, 255, 255, 0.03)";
+      ctx.lineWidth = 1;
       ctx.beginPath();
-      for (let i2 = -18; i2 <= 28; i2++) {
-        const startX = ox + i2 * isoStep;
-        ctx.moveTo(startX - vX * 1600, oy - vY * 1600);
-        ctx.lineTo(startX + vX * 1600, oy + vY * 1600);
-        const startY = oy + i2 * isoStep;
-        ctx.moveTo(ox - uX * 1600, startY - uY * 1600);
-        ctx.lineTo(ox + uX * 1600, startY + uY * 1600);
+      for (let gx = startGx; gx <= endGx; gx += stepX) {
+        const p0 = toScreen(gx, startGy);
+        const p1 = toScreen(gx, endGy);
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+      }
+      for (let gy = startGy; gy <= endGy; gy += stepY) {
+        const p0 = toScreen(startGx, gy);
+        const p1 = toScreen(endGx, gy);
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
       }
       ctx.stroke();
+      ctx.restore();
     }
-    ctx.restore();
   }
   function render2DWorkflowScene(ctx, _theme, animTick, activelyDraggedNodeId = null, viewportW = 1280, viewportH = 800) {
     if (!SNAP) return;
@@ -40560,20 +41197,11 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
     if (!SNAP) return;
     const scrubDate = SNAP.scrubber_timestamp;
     const territories = computeProjectTerritories("3d");
+    const rig = activeSandboxCameraRig;
     const selectedCleanId = focusedNodeId ? focusedNodeId.replace(/^#/, "") : null;
     const spotlightSet = computeConnectedSubgraph(selectedCleanId);
     const padCfg = getTerritoryPaddingConfig("3d");
-    const isoProject = (wx, wy, wz) => {
-      const cx = 620;
-      const cy = 320;
-      const dx = wx - cx;
-      const dy = wy - cy;
-      const cosY = Math.cos(cameraYaw);
-      const sinY = Math.sin(cameraYaw);
-      const rx = cx + dx * cosY - dy * sinY * 0.48;
-      const ry = cy + (dx * sinY * 0.28 + dy * cosY) * cameraPitch - wz;
-      return { x: rx, y: ry };
-    };
+    const isoProject = (wx, wy, wz) => rig.projectPoint(wx, wy, wz);
     const sandboxNodes = /* @__PURE__ */ new Map();
     const territoryTotals = /* @__PURE__ */ new Map();
     const territoryCounter = /* @__PURE__ */ new Map();
@@ -40622,7 +41250,7 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
       const isHovered = cleanId2 === hoveredNodeId;
       const isSelected = cleanId2 === selectedCleanId;
       const curLift = nodeHoverLiftMap.get(cleanId2) ?? 0;
-      const targetLift = isHovered ? 13 : isSelected ? 6 : 0;
+      const targetLift = isHovered ? 14 : isSelected ? 7 : 0;
       const nextLift = curLift + (targetLift - curLift) * 0.22;
       nodeHoverLiftMap.set(cleanId2, nextLift);
       const customKey = getCustomNodePosKey(cleanId2, n.branch_id, "3d");
@@ -40648,6 +41276,7 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
       const wz = nextLift;
       const tilePt = isoProject(wx, wy, 0);
       const topPt = isoProject(wx, wy, wz);
+      const roofPt = isoProject(wx, wy, wz + 32);
       const bnd = territoryBounds.get(territoryKey);
       if (bnd) {
         bnd.nodeCount++;
@@ -40664,10 +41293,13 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
         wx,
         wy,
         wz,
+        depth: topPt.depth,
         tileX: tilePt.x,
         tileY: tilePt.y,
         topX: topPt.x,
         topY: topPt.y,
+        roofX: roofPt.x,
+        roofY: roofPt.y,
         node: n,
         effectiveStatus,
         inSpotlight
@@ -40677,9 +41309,10 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
         sandboxNodes.set(cleanId2, entry);
       }
     });
-    const viewCenterWorldX = (viewportW * 0.44 - panX) / zoom;
+    const viewCenterWorldX = (getVisibleCanvasCenterX(viewportW) - panX) / zoom;
     const viewCenterWorldY = (viewportH * 0.48 - panY) / zoom;
     const nextTerritoryBoxes = [];
+    const preparedTerritories = [];
     for (const [tid, bnd] of territoryBounds.entries()) {
       if (!Number.isFinite(bnd.minX)) {
         bnd.minX = bnd.info.originX;
@@ -40698,10 +41331,10 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
       const pNE = isoProject(smoothBnd.maxX, smoothBnd.minY, 0);
       const pSE = isoProject(smoothBnd.maxX, smoothBnd.maxY, 0);
       const pSW = isoProject(smoothBnd.minX, smoothBnd.maxY, 0);
-      const boxWx = Math.min(pNW.x, pSW.x);
-      const boxWy = Math.min(pNW.y, pNE.y);
-      const boxWw = Math.max(pNE.x, pSE.x) - boxWx;
-      const boxWh = Math.max(pSE.y, pSW.y) - boxWy;
+      const boxWx = Math.min(pNW.x, pNE.x, pSE.x, pSW.x);
+      const boxWy = Math.min(pNW.y, pNE.y, pSE.y, pSW.y);
+      const boxWw = Math.max(pNW.x, pNE.x, pSE.x, pSW.x) - boxWx;
+      const boxWh = Math.max(pNW.y, pNE.y, pSE.y, pSW.y) - boxWy;
       nextTerritoryBoxes.push({
         case_id: bnd.info.case_id,
         rel_path: bnd.info.rel_path,
@@ -40712,27 +41345,42 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
         wh: boxWh
       });
       const isActiveDoc = bnd.info.rel_path === SNAP.active_file_path;
-      const centerDist = Math.hypot(
-        boxWx + boxWw * 0.5 - viewCenterWorldX,
-        boxWy + boxWh * 0.5 - viewCenterWorldY
+      const centerPt = isoProject(
+        (smoothBnd.minX + smoothBnd.maxX) * 0.5,
+        (smoothBnd.minY + smoothBnd.maxY) * 0.5,
+        0
       );
-      const isViewportFocused = centerDist < 480 && zoom >= 0.82;
+      const centerDist = Math.hypot(
+        centerPt.x - viewCenterWorldX,
+        centerPt.y - viewCenterWorldY
+      );
+      const isViewportFocused = centerDist < 520 && zoom >= 0.8;
       const isTerritoryFocused = bnd.hasFocusedOrHoveredNode || hoveredTerritoryId === tid || hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused;
       const prevFocus = territoryFocusAlphaMap.get(`3d::${tid}`) ?? 0.15;
       const targetFocus = isTerritoryFocused ? 1 : isActiveDoc ? 0.25 : 0;
       const focusAlpha = prevFocus + (targetFocus - prevFocus) * 0.16;
       territoryFocusAlphaMap.set(`3d::${tid}`, focusAlpha);
+      preparedTerritories.push({
+        tid,
+        bnd,
+        smoothBnd,
+        focusAlpha,
+        centerDepth: centerPt.depth
+      });
+    }
+    preparedTerritories.sort((a, b) => b.centerDepth - a.centerDepth);
+    for (const t3 of preparedTerritories) {
       drawLowPolySandboxIsland(
         ctx,
         theme2,
-        smoothBnd.minX,
-        smoothBnd.minY,
-        smoothBnd.maxX,
-        smoothBnd.maxY,
-        isoProject,
-        bnd.info,
-        bnd.nodeCount,
-        focusAlpha,
+        t3.smoothBnd.minX,
+        t3.smoothBnd.minY,
+        t3.smoothBnd.maxX,
+        t3.smoothBnd.maxY,
+        rig,
+        t3.bnd.info,
+        t3.bnd.nodeCount,
+        t3.focusAlpha,
         animTick
       );
     }
@@ -40800,13 +41448,15 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
       );
       ctx.stroke();
       ctx.setLineDash([]);
-      const startY = s.topY - 24;
-      const endY = tNode.topY - 24;
-      const archH = isCrossDoc ? 38 : 22;
+      const startX = s.roofX;
+      const startY = s.roofY;
+      const endX = tNode.roofX;
+      const endY = tNode.roofY;
+      const archH = isCrossDoc ? 34 : 18;
       const roofSpline = computeLayoutAwareSoftSpline(
-        s.topX,
+        startX,
         startY,
-        tNode.topX,
+        endX,
         endY,
         activeLayoutAlgo,
         archH
@@ -40818,13 +41468,13 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
         ctx.setLineDash([6, 4]);
       }
       ctx.beginPath();
-      ctx.moveTo(s.topX, startY);
+      ctx.moveTo(startX, startY);
       ctx.bezierCurveTo(
         roofSpline.c1x,
         roofSpline.c1y,
         roofSpline.c2x,
         roofSpline.c2y,
-        tNode.topX,
+        endX,
         endY
       );
       ctx.stroke();
@@ -40832,8 +41482,8 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
       if (isDirectSelected || inSpot && cameraMotionEnergy > 0.1) {
         ctx.fillStyle = pipeColor;
         ctx.beginPath();
-        ctx.arc(s.topX, startY, 2.2, 0, Math.PI * 2);
-        ctx.arc(tNode.topX, endY, 2.2, 0, Math.PI * 2);
+        ctx.arc(startX, startY, 2.2, 0, Math.PI * 2);
+        ctx.arc(endX, endY, 2.2, 0, Math.PI * 2);
         ctx.fill();
       }
       const shouldEmitParticle = activeEdgeIntensity === "full" ? inSpot : activeEdgeIntensity === "minimal" ? isDirectSelected : isDirectSelected || inSpot && cameraMotionEnergy > 0.04;
@@ -40843,13 +41493,13 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
           const speed = isDirectSelected ? 0.36 : 0.26 + cameraMotionEnergy * 0.18;
           const phase = animTick * speed % 1;
           const orb = evalCubicBezier(
-            s.topX,
+            startX,
             startY,
             roofSpline.c1x,
             roofSpline.c1y,
             roofSpline.c2x,
             roofSpline.c2y,
-            tNode.topX,
+            endX,
             endY,
             phase
           );
@@ -40869,13 +41519,13 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
       }
       if (isDirectSelected || inSpot && isCrossDoc && cameraMotionEnergy > 0.15) {
         const apex = evalCubicBezier(
-          s.topX,
+          startX,
           startY,
           roofSpline.c1x,
           roofSpline.c1y,
           roofSpline.c2x,
           roofSpline.c2y,
-          tNode.topX,
+          endX,
           endY,
           0.5
         );
@@ -40896,7 +41546,7 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
     const nextHitBoxes = [];
     const sortedModels = Array.from(sandboxNodes.entries()).filter(
       ([key, item]) => !(item.node.branch_id === "main" && key === item.node.node_id.replace(/^#/, "") && sandboxNodes.has(`${key}::main`))
-    ).sort((a, b) => a[1].tileY - b[1].tileY);
+    ).sort((a, b) => b[1].depth - a[1].depth);
     for (const [, item] of sortedModels) {
       const cleanId2 = item.node.node_id.replace(/^#/, "");
       const isEmphasized = selectedCleanId === cleanId2 || hoveredNodeId === cleanId2;
@@ -40919,6 +41569,7 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
       ctx.globalAlpha = item.inSpotlight ? 1 : 0.25;
       drawSkeuomorphicLowPolyNodeModel(
         ctx,
+        rig,
         theme2,
         item,
         cleanId2,
@@ -40930,336 +41581,528 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
     }
     renderedNodeHitBoxes = nextHitBoxes;
   }
-  function drawLowPolySandboxIsland(ctx, theme2, minX, minY, maxX, maxY, isoProject, info, nodeCount, focusAlpha, animTick) {
-    const pNW = isoProject(minX, minY, 0);
-    const pNE = isoProject(maxX, minY, 0);
-    const pSE = isoProject(maxX, maxY, 0);
-    const pSW = isoProject(minX, maxY, 0);
-    const cliffDepth = 20;
-    const bSW = { x: pSW.x, y: pSW.y + cliffDepth };
-    const bSE = { x: pSE.x, y: pSE.y + cliffDepth };
-    const bNE = { x: pNE.x, y: pNE.y + cliffDepth };
-    const basePlateAlpha = 0.28 + focusAlpha * 0.62;
-    ctx.save();
-    ctx.globalAlpha = basePlateAlpha * 0.65;
-    ctx.fillStyle = "rgba(0, 0, 0, 0.48)";
-    ctx.beginPath();
-    ctx.moveTo(pNW.x + 6, pNW.y + cliffDepth + 8);
-    ctx.lineTo(pNE.x + 6, pNE.y + cliffDepth + 8);
-    ctx.lineTo(pSE.x + 6, pSE.y + cliffDepth + 8);
-    ctx.lineTo(pSW.x + 6, pSW.y + cliffDepth + 8);
-    ctx.closePath();
-    ctx.fill();
-    const midSouthX = (pSW.x + pSE.x) * 0.5;
-    const midSouthY = (pSW.y + pSE.y) * 0.5;
-    ctx.globalAlpha = basePlateAlpha * 0.85;
-    ctx.fillStyle = theme2 === "blueprint_cad" ? "#081E38" : theme2 === "outer_wilds_stars" ? "#14122E" : "#151620";
-    ctx.beginPath();
-    ctx.moveTo(pSW.x, pSW.y);
-    ctx.lineTo(midSouthX, midSouthY);
-    ctx.lineTo(midSouthX - 5, midSouthY + cliffDepth);
-    ctx.lineTo(bSW.x, bSW.y);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = theme2 === "blueprint_cad" ? "#06162B" : theme2 === "outer_wilds_stars" ? "#0E0D22" : "#101119";
-    ctx.beginPath();
-    ctx.moveTo(midSouthX, midSouthY);
-    ctx.lineTo(pSE.x, pSE.y);
-    ctx.lineTo(bSE.x, bSE.y);
-    ctx.lineTo(midSouthX - 5, midSouthY + cliffDepth);
-    ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = theme2 === "blueprint_cad" ? "#041020" : theme2 === "outer_wilds_stars" ? "#090818" : "#0B0C12";
-    ctx.beginPath();
-    ctx.moveTo(pSE.x, pSE.y);
-    ctx.lineTo(pNE.x, pNE.y);
-    ctx.lineTo(bNE.x, bNE.y);
-    ctx.lineTo(bSE.x, bSE.y);
-    ctx.closePath();
-    ctx.fill();
+  function drawLowPolySandboxIsland(ctx, theme2, minX, minY, maxX, maxY, rig, info, nodeCount, focusAlpha, animTick) {
     const localW = Math.max(220, maxX - minX);
     const localH = Math.max(160, maxY - minY);
-    const ux = (pNE.x - pNW.x) / localW;
-    const uy = (pNE.y - pNW.y) / localW;
-    const vx = (pSW.x - pNW.x) / localH;
-    const vy = (pSW.y - pNW.y) / localH;
-    ctx.save();
-    ctx.transform(ux, uy, vx, vy, pNW.x, pNW.y);
+    const maxXClamped = minX + localW;
+    const maxYClamped = minY + localH;
     const isPrinciple = info.kind === "principle";
+    const slabThickness = 20;
+    const basePlateAlpha = 0.28 + focusAlpha * 0.62;
+    const perim3D = buildRoundedRectPerimeter3D(minX, minY, maxXClamped, maxYClamped, 16, 6);
+    const topRing = perim3D.map((p) => rig.projectPoint(p.x, p.y, 0));
+    const botRing = perim3D.map((p) => rig.projectPoint(p.x, p.y, -slabThickness));
+    const shadowRing = perim3D.map(
+      (p) => rig.projectPoint(p.x + 6, p.y + 6, -slabThickness - 9)
+    );
+    const traceProjectedRing = (ring) => {
+      if (ring.length === 0) return;
+      ctx.beginPath();
+      ctx.moveTo(ring[0].x, ring[0].y);
+      for (let i2 = 1; i2 < ring.length; i2++) {
+        ctx.lineTo(ring[i2].x, ring[i2].y);
+      }
+      ctx.closePath();
+    };
+    ctx.save();
+    ctx.save();
+    ctx.globalAlpha = basePlateAlpha * 0.62;
+    ctx.fillStyle = "rgba(0, 0, 0, 0.50)";
+    traceProjectedRing(shadowRing);
+    ctx.fill();
+    ctx.restore();
+    const wallBaseHex = theme2 === "blueprint_cad" ? "#071B34" : theme2 === "outer_wilds_stars" ? "#110F28" : isPrinciple ? "#17120D" : "#10121B";
+    ctx.save();
+    ctx.globalAlpha = basePlateAlpha * 0.94;
+    for (let i2 = 0; i2 < perim3D.length; i2++) {
+      const next = (i2 + 1) % perim3D.length;
+      const nx = (perim3D[i2].nx + perim3D[next].nx) * 0.5;
+      const ny = (perim3D[i2].ny + perim3D[next].ny) * 0.5;
+      const dotCam = nx * rig.depthAxis[0] + ny * rig.depthAxis[1];
+      if (dotCam < 0.08) {
+        const camNx = nx * rig.rightAxis[0] + ny * rig.rightAxis[1];
+        const shade = 0.86 + camNx * -0.18;
+        const wallColor = shadeHexColor(wallBaseHex, shade);
+        ctx.fillStyle = wallColor;
+        ctx.strokeStyle = wallColor;
+        ctx.lineWidth = 0.7;
+        ctx.beginPath();
+        ctx.moveTo(topRing[i2].x, topRing[i2].y);
+        ctx.lineTo(topRing[next].x, topRing[next].y);
+        ctx.lineTo(botRing[next].x, botRing[next].y);
+        ctx.lineTo(botRing[i2].x, botRing[i2].y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+    ctx.strokeStyle = isPrinciple ? `rgba(245, 158, 11, ${(0.08 + focusAlpha * 0.22).toFixed(3)})` : `rgba(255, 255, 255, ${(0.04 + focusAlpha * 0.14).toFixed(3)})`;
+    ctx.lineWidth = 1;
+    traceProjectedRing(botRing);
+    ctx.stroke();
+    ctx.restore();
+    ctx.save();
     ctx.globalAlpha = basePlateAlpha;
     ctx.fillStyle = theme2 === "blueprint_cad" ? "#081D36" : theme2 === "outer_wilds_stars" ? "#14122E" : isPrinciple ? "#1C1711" : "#13141D";
-    drawRoundedRect(ctx, 0, 0, localW, localH, 14);
+    traceProjectedRing(topRing);
     ctx.fill();
     ctx.save();
-    drawRoundedRect(ctx, 0, 0, localW, localH, 14);
+    traceProjectedRing(topRing);
     ctx.clip();
-    const cols = 6;
-    const rows = 4;
     ctx.strokeStyle = theme2 === "blueprint_cad" ? `rgba(56, 189, 248, ${(0.03 + focusAlpha * 0.08).toFixed(3)})` : `rgba(255, 255, 255, ${(0.02 + focusAlpha * 0.05).toFixed(3)})`;
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let c = 1; c < cols; c++) {
-      const x = localW * c / cols;
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, localH);
+    for (let gx = minX + SANDBOX_GRID_STEP; gx < maxXClamped; gx += SANDBOX_GRID_STEP) {
+      const p0 = rig.projectPoint(gx, minY, 0);
+      const p1 = rig.projectPoint(gx, maxYClamped, 0);
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
     }
-    for (let r = 1; r < rows; r++) {
-      const y = localH * r / rows;
-      ctx.moveTo(0, y);
-      ctx.lineTo(localW, y);
+    for (let gy = minY + SANDBOX_GRID_STEP; gy < maxYClamped; gy += SANDBOX_GRID_STEP) {
+      const p0 = rig.projectPoint(minX, gy, 0);
+      const p1 = rig.projectPoint(maxXClamped, gy, 0);
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
     }
     ctx.stroke();
-    const hdrX = 16;
-    const hdrY = 14;
+    const hdrMinX = minX + 16;
+    const hdrMinY = minY + 14;
     const hdrW = Math.max(120, localW - 32);
     const hdrH = 32;
+    const hdrMaxX = hdrMinX + hdrW;
+    const hdrMaxY = hdrMinY + hdrH;
+    const hdrRing = buildRoundedRectPerimeter3D(hdrMinX, hdrMinY, hdrMaxX, hdrMaxY, 7, 4).map(
+      (p) => rig.projectPoint(p.x, p.y, 0.5)
+    );
     ctx.globalAlpha = 0.26 + focusAlpha * 0.68;
     ctx.fillStyle = "#0B0C12";
     ctx.strokeStyle = isPrinciple ? `rgba(245, 158, 11, ${(0.14 + focusAlpha * 0.36).toFixed(3)})` : `rgba(255, 255, 255, ${(0.06 + focusAlpha * 0.22).toFixed(3)})`;
     ctx.lineWidth = 1;
-    drawRoundedRect(ctx, hdrX, hdrY, hdrW, hdrH, 7);
+    traceProjectedRing(hdrRing);
     ctx.fill();
     ctx.stroke();
+    const pHdrOrigin = rig.projectPoint(hdrMinX, hdrMinY, 0.5);
+    const pHdrRight = rig.projectPoint(hdrMaxX, hdrMinY, 0.5);
+    const pHdrDown = rig.projectPoint(hdrMinX, hdrMaxY, 0.5);
+    const tx = (pHdrRight.x - pHdrOrigin.x) / hdrW;
+    const ty = (pHdrRight.y - pHdrOrigin.y) / hdrW;
+    const bx = (pHdrDown.x - pHdrOrigin.x) / hdrH;
+    const by = (pHdrDown.y - pHdrOrigin.y) / hdrH;
     ctx.save();
+    ctx.transform(tx, ty, bx, by, pHdrOrigin.x, pHdrOrigin.y);
     ctx.beginPath();
-    ctx.rect(hdrX + 6, hdrY, hdrW - 12, hdrH);
+    ctx.rect(6, 0, hdrW - 12, hdrH);
     ctx.clip();
     ctx.globalAlpha = 0.38 + focusAlpha * 0.6;
     const badgeText = isPrinciple ? "PRINCIPLE" : "SECTOR";
     ctx.font = `600 10px "JetBrains Mono", "SF Mono", monospace`;
     const badgeW = ctx.measureText(badgeText).width + 14;
     ctx.fillStyle = isPrinciple ? "rgba(245, 158, 11, 0.18)" : "rgba(56, 189, 248, 0.14)";
-    drawRoundedRect(ctx, hdrX + 8, hdrY + 6, badgeW, 20, 4);
+    drawRoundedRect(ctx, 8, 6, badgeW, 20, 4);
     ctx.fill();
     ctx.fillStyle = isPrinciple ? "#FBBF24" : "#38BDF8";
-    ctx.fillText(badgeText, hdrX + 15, hdrY + 19.5);
+    ctx.fillText(badgeText, 15, 19.5);
     const rightText = hdrW > 480 ? `${info.rel_path} \xB7 ${nodeCount} MODELS` : `${nodeCount} MODELS`;
     ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
     const rightW = ctx.measureText(rightText).width;
     ctx.fillStyle = "#71717A";
-    ctx.fillText(rightText, hdrX + hdrW - rightW - 10, hdrY + 20);
-    const titleStartX = hdrX + 8 + badgeW + 10;
-    const maxTitleW = Math.max(30, hdrX + hdrW - rightW - 22 - titleStartX);
+    ctx.fillText(rightText, hdrW - rightW - 10, 20);
+    const titleStartX = 8 + badgeW + 10;
+    const maxTitleW = Math.max(30, hdrW - rightW - 22 - titleStartX);
     ctx.fillStyle = "#F4F4F6";
     ctx.font = `600 12.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
     const fittedTitle = truncateTextToWidth(ctx, info.title, maxTitleW);
-    ctx.fillText(fittedTitle, titleStartX, hdrY + 20.5);
+    ctx.fillText(fittedTitle, titleStartX, 20.5);
     ctx.restore();
     ctx.restore();
+    ctx.restore();
+    ctx.save();
     ctx.globalAlpha = 1;
     ctx.strokeStyle = isPrinciple ? `rgba(245, 158, 11, ${(0.12 + focusAlpha * 0.42).toFixed(3)})` : `rgba(255, 255, 255, ${(0.055 + focusAlpha * 0.26).toFixed(3)})`;
-    ctx.lineWidth = 1 + focusAlpha * 0.7;
-    drawRoundedRect(ctx, 0, 0, localW, localH, 14);
+    ctx.lineWidth = 1.15 + focusAlpha * 0.7;
+    traceProjectedRing(topRing);
     ctx.stroke();
     ctx.restore();
     ctx.globalAlpha = basePlateAlpha;
-    const propNE = isoProject(maxX - 38, minY + 58, 0);
-    const propSW = isoProject(minX + 38, maxY - 36, 0);
-    drawSandboxEnvironmentalProp(ctx, theme2, propNE.x, propNE.y, animTick);
-    drawSandboxEnvironmentalProp(ctx, theme2, propSW.x, propSW.y, animTick + 1.5);
+    drawSandboxEnvironmentalProp(
+      ctx,
+      rig,
+      theme2,
+      minX + localW - 38,
+      minY + 62,
+      0,
+      animTick
+    );
+    drawSandboxEnvironmentalProp(
+      ctx,
+      rig,
+      theme2,
+      minX + 38,
+      minY + localH - 36,
+      0,
+      animTick + 1.5
+    );
     ctx.restore();
   }
-  function drawSandboxEnvironmentalProp(ctx, theme2, px, py, animTick) {
+  function drawSandboxEnvironmentalProp(ctx, rig, theme2, wx, wy, wz, animTick) {
     ctx.save();
     if (theme2 === "blueprint_cad") {
-      drawIsoBox(ctx, px, py, 10, 6, 14, "#1E3A5F", "#0F2942", "#09192B", "rgba(56,189,248,0.35)");
+      draw3DBoxMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz,
+        8,
+        8,
+        14,
+        "#1E3A5F",
+        "#0F2942",
+        "#09192B",
+        "rgba(56,189,248,0.35)"
+      );
     } else if (theme2 === "outer_wilds_stars") {
-      ctx.fillStyle = "#6D28D9";
-      ctx.beginPath();
-      ctx.moveTo(px, py - 16);
-      ctx.lineTo(px + 6, py - 4);
-      ctx.lineTo(px, py);
-      ctx.lineTo(px - 6, py - 4);
-      ctx.closePath();
-      ctx.fill();
+      draw3DPyramidMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz,
+        7,
+        7,
+        16,
+        "#7C3AED",
+        "#5B21B6",
+        "rgba(167,139,250,0.4)"
+      );
     } else {
-      drawIsoBox(ctx, px, py, 9, 5, 13, "#272732", "#1C1C26", "#121218", "rgba(255,255,255,0.15)");
+      draw3DBoxMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz,
+        7,
+        7,
+        13,
+        "#272732",
+        "#1C1C26",
+        "#121218",
+        "rgba(255,255,255,0.16)"
+      );
+      const tip = rig.projectPoint(wx, wy, wz + 15);
       const blink = 0.4 + 0.6 * Math.sin(animTick * 3);
       ctx.fillStyle = `rgba(245, 158, 11, ${blink})`;
       ctx.beginPath();
-      ctx.arc(px, py - 15, 2, 0, Math.PI * 2);
+      ctx.arc(tip.x, tip.y, 2, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
   }
-  function drawIsoBox(ctx, cx, baseY, hw, hd, h, topColor, leftColor, rightColor, strokeColor = "rgba(255, 255, 255, 0.18)") {
-    ctx.fillStyle = leftColor;
-    ctx.beginPath();
-    ctx.moveTo(cx - hw, baseY - h);
-    ctx.lineTo(cx, baseY + hd - h);
-    ctx.lineTo(cx, baseY + hd);
-    ctx.lineTo(cx - hw, baseY);
-    ctx.closePath();
-    ctx.fill();
-    ctx.strokeStyle = strokeColor;
-    ctx.lineWidth = 0.8;
-    ctx.stroke();
-    ctx.fillStyle = rightColor;
-    ctx.beginPath();
-    ctx.moveTo(cx, baseY + hd - h);
-    ctx.lineTo(cx + hw, baseY - h);
-    ctx.lineTo(cx + hw, baseY);
-    ctx.lineTo(cx, baseY + hd);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = topColor;
-    ctx.beginPath();
-    ctx.moveTo(cx, baseY - hd - h);
-    ctx.lineTo(cx + hw, baseY - h);
-    ctx.lineTo(cx, baseY + hd - h);
-    ctx.lineTo(cx - hw, baseY - h);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
-  function drawSkeuomorphicLowPolyNodeModel(ctx, _theme, item, cleanId2, isFocused, isHighlightedEntity, animTick) {
+  function drawSkeuomorphicLowPolyNodeModel(ctx, rig, _theme, item, cleanId2, isFocused, isHighlightedEntity, animTick) {
     const accent = statusAccentColor(item.effectiveStatus, item.node.branch_id);
-    const bx = item.topX;
-    const by = item.topY;
-    ctx.fillStyle = "rgba(0, 0, 0, 0.55)";
+    const { wx, wy, wz } = item;
+    const shadowPoly = [
+      rig.projectPoint(wx - 34, wy - 34, 0),
+      rig.projectPoint(wx + 34, wy - 34, 0),
+      rig.projectPoint(wx + 34, wy + 34, 0),
+      rig.projectPoint(wx - 34, wy + 34, 0)
+    ];
+    ctx.fillStyle = "rgba(0, 0, 0, 0.52)";
     ctx.beginPath();
-    ctx.ellipse(item.tileX, item.tileY + 4, 38, 16, 0, 0, Math.PI * 2);
+    ctx.moveTo(shadowPoly[0].x, shadowPoly[0].y + 3);
+    ctx.lineTo(shadowPoly[1].x, shadowPoly[1].y + 3);
+    ctx.lineTo(shadowPoly[2].x, shadowPoly[2].y + 3);
+    ctx.lineTo(shadowPoly[3].x, shadowPoly[3].y + 3);
+    ctx.closePath();
     ctx.fill();
-    drawIsoBox(
+    draw3DBoxMesh(
       ctx,
-      bx,
-      by + 6,
-      36,
-      16,
+      rig,
+      wx,
+      wy,
+      wz - 6,
+      30,
+      30,
       6,
       isFocused ? "#272736" : "#1C1C28",
       "#15151F",
       "#0F0F17",
-      isFocused || isHighlightedEntity ? accent : "rgba(255, 255, 255, 0.2)"
+      isFocused || isHighlightedEntity ? accent : "rgba(255, 255, 255, 0.20)"
     );
     if (isFocused || isHighlightedEntity) {
+      const ringPts = [
+        rig.projectPoint(wx - 35, wy - 35, wz),
+        rig.projectPoint(wx + 35, wy - 35, wz),
+        rig.projectPoint(wx + 35, wy + 35, wz),
+        rig.projectPoint(wx - 35, wy + 35, wz)
+      ];
       ctx.strokeStyle = accent;
       ctx.lineWidth = 1.6;
       ctx.beginPath();
-      ctx.moveTo(bx, by - 16);
-      ctx.lineTo(bx + 42, by + 2);
-      ctx.lineTo(bx, by + 20);
-      ctx.lineTo(bx - 42, by + 2);
+      ctx.moveTo(ringPts[0].x, ringPts[0].y);
+      ctx.lineTo(ringPts[1].x, ringPts[1].y);
+      ctx.lineTo(ringPts[2].x, ringPts[2].y);
+      ctx.lineTo(ringPts[3].x, ringPts[3].y);
       ctx.closePath();
       ctx.stroke();
     }
     if (item.effectiveStatus === "falsified") {
-      drawIsoBox(ctx, bx - 7, by, 14, 7, 16, "#4C1D24", "#381319", "#260B10", "#F43F5E");
-      drawIsoBox(ctx, bx + 9, by + 2, 12, 6, 11, "#3F1D24", "#2E1218", "#1F0A0E", "#F43F5E");
-      const corners = [
-        { x: bx - 30, y: by },
-        { x: bx, y: by - 13 },
-        { x: bx + 30, y: by },
-        { x: bx, y: by + 13 }
+      draw3DBoxMesh(
+        ctx,
+        rig,
+        wx - 8,
+        wy - 4,
+        wz,
+        11,
+        11,
+        16,
+        "#4C1D24",
+        "#381319",
+        "#260B10",
+        "#F43F5E"
+      );
+      draw3DBoxMesh(
+        ctx,
+        rig,
+        wx + 9,
+        wy + 5,
+        wz,
+        10,
+        10,
+        11,
+        "#3F1D24",
+        "#2E1218",
+        "#1F0A0E",
+        "#F43F5E"
+      );
+      const pylonOffsets = [
+        [-26, -26],
+        [26, -26],
+        [26, 26],
+        [-26, 26]
       ];
+      const laserRing = [];
       ctx.strokeStyle = "#F43F5E";
       ctx.lineWidth = 1.5;
-      for (const c of corners) {
+      for (const [ox, oy] of pylonOffsets) {
+        const pBase = rig.projectPoint(wx + ox, wy + oy, wz);
+        const pTop = rig.projectPoint(wx + ox, wy + oy, wz + 22);
+        const pLaser = rig.projectPoint(wx + ox, wy + oy, wz + 18);
+        laserRing.push(pLaser);
         ctx.beginPath();
-        ctx.moveTo(c.x, c.y);
-        ctx.lineTo(c.x, c.y - 22);
+        ctx.moveTo(pBase.x, pBase.y);
+        ctx.lineTo(pTop.x, pTop.y);
         ctx.stroke();
       }
-      ctx.strokeStyle = "rgba(244, 63, 94, 0.75)";
+      ctx.strokeStyle = "rgba(244, 63, 94, 0.78)";
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
-      ctx.moveTo(corners[0].x, corners[0].y - 18);
-      ctx.lineTo(corners[1].x, corners[1].y - 18);
-      ctx.lineTo(corners[2].x, corners[2].y - 18);
-      ctx.lineTo(corners[3].x, corners[3].y - 18);
+      ctx.moveTo(laserRing[0].x, laserRing[0].y);
+      ctx.lineTo(laserRing[1].x, laserRing[1].y);
+      ctx.lineTo(laserRing[2].x, laserRing[2].y);
+      ctx.lineTo(laserRing[3].x, laserRing[3].y);
       ctx.closePath();
       ctx.stroke();
       ctx.setLineDash([]);
     } else if (item.node.node_type === "fact") {
-      drawIsoBox(ctx, bx, by, 24, 11, 12, "#1F3A33", "#162B26", "#0E1D19", "rgba(16, 185, 129, 0.4)");
-      drawIsoBox(ctx, bx, by - 12, 12, 6, 24, "#34D399", "#10B981", "#059669", "#6EE7B7");
-      ctx.fillStyle = "#A7F3D0";
-      ctx.fillRect(bx - 8, by - 30, 5, 2);
-      ctx.fillRect(bx - 8, by - 25, 5, 2);
-      ctx.fillRect(bx - 8, by - 20, 5, 2);
+      draw3DBoxMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz,
+        20,
+        20,
+        12,
+        "#1F3A33",
+        "#162B26",
+        "#0E1D19",
+        "rgba(16, 185, 129, 0.42)"
+      );
+      draw3DBoxMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 12,
+        10,
+        10,
+        24,
+        "#34D399",
+        "#10B981",
+        "#059669",
+        "#6EE7B7"
+      );
       const dishAngle = animTick * 1.6;
-      const dishX = bx + Math.cos(dishAngle) * 3;
-      const dishY = by - 42;
+      const dishCenter = rig.projectPoint(wx, wy, wz + 41);
+      const hornTip = rig.projectPoint(
+        wx + Math.cos(dishAngle) * 8,
+        wy + Math.sin(dishAngle) * 8,
+        wz + 48
+      );
       ctx.fillStyle = "#D1FAE5";
       ctx.strokeStyle = "#10B981";
       ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.ellipse(dishX, dishY, 10, 5.5, Math.sin(dishAngle) * 0.35, 0, Math.PI * 2);
+      ctx.ellipse(
+        dishCenter.x,
+        dishCenter.y,
+        10,
+        5.5,
+        Math.sin(dishAngle - cameraYaw) * 0.35,
+        0,
+        Math.PI * 2
+      );
       ctx.fill();
       ctx.stroke();
       ctx.beginPath();
-      ctx.moveTo(dishX, dishY);
-      ctx.lineTo(dishX + Math.cos(dishAngle) * 6, dishY - 7);
+      ctx.moveTo(dishCenter.x, dishCenter.y);
+      ctx.lineTo(hornTip.x, hornTip.y);
       ctx.stroke();
     } else if (item.node.node_type === "decision" || item.node.node_type === "outcome") {
-      drawIsoBox(ctx, bx, by, 30, 14, 14, "#312E81", "#252266", "#1A184B", "rgba(129, 140, 248, 0.45)");
-      drawIsoBox(ctx, bx - 14, by - 8, 9, 5, 18, "#4338CA", "#3730A3", "#282278", "#818CF8");
-      drawIsoBox(ctx, bx + 14, by - 8, 9, 5, 18, "#4338CA", "#3730A3", "#282278", "#818CF8");
-      drawIsoBox(ctx, bx, by - 14, 16, 8, 26, "#6366F1", "#4F46E5", "#3730A3", "#A5B4FC");
-      ctx.fillStyle = "#E0E7FF";
-      ctx.fillRect(bx - 2, by - 36, 4, 16);
+      draw3DBoxMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz,
+        24,
+        24,
+        14,
+        "#312E81",
+        "#252266",
+        "#1A184B",
+        "rgba(129, 140, 248, 0.45)"
+      );
+      const citadelParts = [
+        {
+          cx: wx - 15,
+          cy: wy,
+          z0: wz + 14,
+          hx: 7,
+          hy: 10,
+          hz: 18,
+          top: "#4338CA",
+          sA: "#3730A3",
+          sB: "#282278",
+          str: "#818CF8"
+        },
+        {
+          cx: wx + 15,
+          cy: wy,
+          z0: wz + 14,
+          hx: 7,
+          hy: 10,
+          hz: 18,
+          top: "#4338CA",
+          sA: "#3730A3",
+          sB: "#282278",
+          str: "#818CF8"
+        },
+        {
+          cx: wx,
+          cy: wy,
+          z0: wz + 14,
+          hx: 12,
+          hy: 12,
+          hz: 26,
+          top: "#6366F1",
+          sA: "#4F46E5",
+          sB: "#3730A3",
+          str: "#A5B4FC"
+        }
+      ].sort(
+        (a, b) => rig.projectPoint(b.cx, b.cy, b.z0).depth - rig.projectPoint(a.cx, a.cy, a.z0).depth
+      );
+      for (const p of citadelParts) {
+        draw3DBoxMesh(ctx, rig, p.cx, p.cy, p.z0, p.hx, p.hy, p.hz, p.top, p.sA, p.sB, p.str);
+      }
+      const mastBase = rig.projectPoint(wx, wy, wz + 40);
+      const mastTop = rig.projectPoint(wx, wy, wz + 54);
       ctx.strokeStyle = "#A5B4FC";
       ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.moveTo(bx, by - 44);
-      ctx.lineTo(bx, by - 56);
+      ctx.moveTo(mastBase.x, mastBase.y);
+      ctx.lineTo(mastTop.x, mastTop.y);
       ctx.stroke();
       ctx.fillStyle = accent;
       ctx.beginPath();
-      ctx.arc(bx, by - 56, 3, 0, Math.PI * 2);
+      ctx.arc(mastTop.x, mastTop.y, 3, 0, Math.PI * 2);
       ctx.fill();
     } else if (item.node.node_type === "principle" || item.node.layer >= 5) {
-      drawIsoBox(ctx, bx, by, 30, 14, 9, "#78350F", "#5C280B", "#421C07", "#F59E0B");
-      drawIsoBox(ctx, bx, by - 9, 21, 10, 9, "#92400E", "#78350F", "#542409", "#FBBF24");
+      draw3DBoxMesh(ctx, rig, wx, wy, wz, 24, 24, 9, "#78350F", "#5C280B", "#421C07", "#F59E0B");
+      draw3DBoxMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 9,
+        17,
+        17,
+        9,
+        "#92400E",
+        "#78350F",
+        "#542409",
+        "#FBBF24"
+      );
       const bob = Math.sin(animTick * 2.4) * 3;
-      const cy = by - 36 + bob;
-      ctx.fillStyle = "#FDE68A";
-      ctx.strokeStyle = "#F59E0B";
-      ctx.lineWidth = 1.2;
-      ctx.beginPath();
-      ctx.moveTo(bx, cy - 12);
-      ctx.lineTo(bx + 10, cy);
-      ctx.lineTo(bx, cy + 12);
-      ctx.lineTo(bx - 10, cy);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      draw3DOctahedronMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 35 + bob,
+        10,
+        13,
+        "#FDE68A",
+        "#D97706",
+        "#F59E0B"
+      );
     } else {
-      drawIsoBox(ctx, bx, by, 26, 12, 11, "#0C4A6E", "#073854", "#04263B", "rgba(56, 189, 248, 0.45)");
-      const domeY = by - 11;
-      ctx.fillStyle = "#0284C7";
-      ctx.beginPath();
-      ctx.moveTo(bx - 18, domeY);
-      ctx.lineTo(bx - 8, domeY - 16);
-      ctx.lineTo(bx, domeY - 20);
-      ctx.lineTo(bx, domeY + 6);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = "#7DD3FC";
-      ctx.lineWidth = 0.9;
-      ctx.stroke();
-      ctx.fillStyle = "#0369A1";
-      ctx.beginPath();
-      ctx.moveTo(bx, domeY + 6);
-      ctx.lineTo(bx, domeY - 20);
-      ctx.lineTo(bx + 8, domeY - 16);
-      ctx.lineTo(bx + 18, domeY);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
+      draw3DBoxMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz,
+        21,
+        21,
+        12,
+        "#0C4A6E",
+        "#073854",
+        "#04263B",
+        "rgba(56, 189, 248, 0.45)"
+      );
+      draw3DPyramidMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 12,
+        19,
+        19,
+        18,
+        "#0284C7",
+        "#0369A1",
+        "#7DD3FC"
+      );
+      const scopeBase = rig.projectPoint(wx + 2, wy - 2, wz + 22);
+      const scopeTip = rig.projectPoint(wx + 14, wy - 10, wz + 33);
       ctx.strokeStyle = "#E0F2FE";
       ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.moveTo(bx + 2, domeY - 12);
-      ctx.lineTo(bx + 14, domeY - 24);
+      ctx.moveTo(scopeBase.x, scopeBase.y);
+      ctx.lineTo(scopeTip.x, scopeTip.y);
       ctx.stroke();
     }
+    const bx = item.topX;
+    const by = item.topY;
     const plateW = 164;
     const plateH = 34;
     const plateX = bx - plateW * 0.5;
-    const plateY = by + 12;
+    const plateY = by + 15;
     ctx.fillStyle = isFocused ? "#161622" : "rgba(12, 12, 18, 0.92)";
     ctx.strokeStyle = isFocused ? accent : "rgba(255, 255, 255, 0.14)";
     ctx.lineWidth = isFocused ? 1.5 : 1;
@@ -41284,51 +42127,6 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
     ctx.font = `450 10.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
     const oneLine = wrapCjkTextCached(ctx, item.node.content, plateW - 16, 1)[0] ?? "";
     ctx.fillText(oneLine, plateX + 8, plateY + 27.5);
-  }
-  function drawSandboxGimbalCompass(ctx, w, h, theme2) {
-    const rightSafeMargin = canvasDrawerState === "expanded" ? 572 : 104;
-    const gx = w - rightSafeMargin - 32;
-    const gy = 48;
-    const gr = 24;
-    gimbalHitRect = { x: gx, y: gy, r: gr + 6 };
-    ctx.save();
-    ctx.fillStyle = "#0C0C12";
-    ctx.strokeStyle = theme2 === "blueprint_cad" ? "rgba(56, 189, 248, 0.38)" : "rgba(255, 255, 255, 0.14)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(gx, gy, gr, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    const xVecX = Math.cos(cameraYaw) * 13;
-    const xVecY = Math.sin(cameraYaw) * 13 * cameraPitch;
-    const yVecX = -Math.sin(cameraYaw) * 13;
-    const yVecY = Math.cos(cameraYaw) * 13 * cameraPitch;
-    ctx.strokeStyle = "#F43F5E";
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(gx, gy);
-    ctx.lineTo(gx + xVecX, gy + xVecY);
-    ctx.stroke();
-    ctx.strokeStyle = "#10B981";
-    ctx.beginPath();
-    ctx.moveTo(gx, gy);
-    ctx.lineTo(gx + yVecX, gy + yVecY);
-    ctx.stroke();
-    ctx.strokeStyle = "#38BDF8";
-    ctx.beginPath();
-    ctx.moveTo(gx, gy);
-    ctx.lineTo(gx, gy - 14 * modeMorph);
-    ctx.stroke();
-    ctx.fillStyle = "#A1A1AA";
-    ctx.font = `600 9px "JetBrains Mono", "SF Mono", monospace`;
-    ctx.textAlign = "center";
-    ctx.fillText(
-      activeViewMode === "3d" ? `2.5D ${Math.round(cameraYaw * 180 / Math.PI)}\xB0` : "2D FLOW",
-      gx,
-      gy + gr + 11
-    );
-    ctx.textAlign = "start";
-    ctx.restore();
   }
   function statusAccentColor(status, branchId) {
     if (status === "falsified") return "#F43F5E";
@@ -41442,9 +42240,6 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
     const ribbonEl = document.getElementById("obsidian-ribbon");
     const sidebarEl = document.getElementById("obsidian-sidebar");
     const resizeHandleEl = document.getElementById("sidebar-resize-handle");
-    const ribbonCanvasBtn = document.getElementById("ribbon-canvas-btn");
-    const ribbonPreviewBtn = document.getElementById("ribbon-preview-btn");
-    const ribbonOverviewBtn = document.getElementById("ribbon-overview-btn");
     let hoverHideTimer = null;
     let suppressHoverUntilLeave = false;
     const clearHoverHideTimer = () => {
@@ -41462,52 +42257,25 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
         }
       }, 110);
     };
-    if (ribbonCanvasBtn) {
-      ribbonCanvasBtn.onclick = (ev) => {
-        ev.stopPropagation();
-        if (activeStageMode === "canvas") {
-          const nextPinned = !sidebarPinnedOpen;
-          setSidebarPinnedState(nextPinned);
-          if (!nextPinned) {
-            suppressHoverUntilLeave = true;
-            setSidebarHoverState(false);
-          }
-        } else {
-          setStageMode("canvas");
-          setSidebarPinnedState(true);
-        }
-      };
-    }
-    if (ribbonPreviewBtn) {
-      ribbonPreviewBtn.onclick = (ev) => {
-        ev.stopPropagation();
-        if (activeStageMode === "preview") {
-          const nextPinned = !sidebarPinnedOpen;
-          setSidebarPinnedState(nextPinned);
-          if (!nextPinned) {
-            suppressHoverUntilLeave = true;
-            setSidebarHoverState(false);
-          }
-        } else {
-          setStageMode("preview");
-          setSidebarPinnedState(true);
-        }
-      };
-    }
-    if (ribbonOverviewBtn) {
-      ribbonOverviewBtn.onclick = (ev) => {
-        ev.stopPropagation();
-        showProjectOverviewDrawer = !showProjectOverviewDrawer;
-        ribbonOverviewBtn.classList.toggle("active", showProjectOverviewDrawer);
-        document.getElementById("toggle-project-overview-btn")?.classList.toggle("active", showProjectOverviewDrawer);
-        renderProjectOverviewDrawer();
-      };
-    }
     if (ribbonEl) {
-      ribbonEl.querySelectorAll(".ribbon-icon[data-ribbon-tab]").forEach((tabEl) => {
+      ribbonEl.querySelectorAll(".ribbon-icon[data-sidebar-tab]").forEach((tabEl) => {
+        const tabId = tabEl.dataset.sidebarTab;
+        if (!tabId) return;
+        tabEl.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          if (sidebarPinnedOpen && activeSidebarTab === tabId) {
+            setSidebarPinnedState(false);
+            suppressHoverUntilLeave = true;
+            setSidebarHoverState(false);
+          } else {
+            setActiveSidebarTab(tabId, true);
+            setSidebarPinnedState(true);
+          }
+        });
         tabEl.addEventListener("mouseenter", () => {
           clearHoverHideTimer();
           if (!sidebarPinnedOpen && !suppressHoverUntilLeave) {
+            setActiveSidebarTab(tabId, false);
             setSidebarHoverState(true);
           }
         });
@@ -41573,378 +42341,403 @@ ${linkedNodes.map((n) => `+   -> links: ${n}`).join("\n")}`
       });
     }
   }
-  window.addEventListener("DOMContentLoaded", () => {
-    loadCustomNodePositionsFromStorage();
-    loadSidebarStateFromStorage();
-    const cmMount = document.getElementById("cm6-editor-host");
-    if (cmMount) {
-      initCodeMirrorEditor(cmMount, "# Loading Keystone Project...\n");
-    }
-    initPureDocumentDrawerInteractions();
-    initLeftSidebarAndRibbonInteractions();
-    loadRightDrawerStateFromStorage();
-    const sidebarSettingsBtn = document.getElementById("sidebar-settings-btn");
-    const settingsModal = document.getElementById("ks-settings-modal");
-    const closeSettingsModalBtn = document.getElementById("close-settings-modal-btn");
-    if (sidebarSettingsBtn && settingsModal) {
-      sidebarSettingsBtn.onclick = () => {
-        hideSidebarHoverTooltip();
-        settingsModal.classList.add("open");
-      };
-    }
-    if (closeSettingsModalBtn && settingsModal) {
-      closeSettingsModalBtn.onclick = () => {
-        settingsModal.classList.remove("open");
-      };
-    }
-    if (settingsModal) {
-      settingsModal.addEventListener("click", (ev) => {
-        if (ev.target === settingsModal) {
+  if (typeof window !== "undefined") {
+    window.addEventListener("DOMContentLoaded", () => {
+      loadCustomNodePositionsFromStorage();
+      loadSidebarStateFromStorage();
+      const cmMount = document.getElementById("cm6-editor-host");
+      if (cmMount) {
+        initCodeMirrorEditor(cmMount, "# Loading Keystone Project...\n");
+      }
+      initPureDocumentDrawerInteractions();
+      initLeftSidebarAndRibbonInteractions();
+      loadRightDrawerStateFromStorage();
+      const sidebarSettingsBtn = document.getElementById("sidebar-settings-btn");
+      const settingsModal = document.getElementById("ks-settings-modal");
+      const closeSettingsModalBtn = document.getElementById("close-settings-modal-btn");
+      if (sidebarSettingsBtn && settingsModal) {
+        sidebarSettingsBtn.onclick = () => {
+          hideSidebarHoverTooltip();
+          settingsModal.classList.add("open");
+        };
+      }
+      if (closeSettingsModalBtn && settingsModal) {
+        closeSettingsModalBtn.onclick = () => {
           settingsModal.classList.remove("open");
-        }
-      });
-    }
-    const mutToggleBtn = document.getElementById("sidebar-mutation-toggle-btn");
-    const mutWrap = document.getElementById("sidebar-mutation-compact-wrap");
-    if (mutToggleBtn && mutWrap) {
-      mutToggleBtn.onclick = () => {
-        sidebarMutationExpanded = !sidebarMutationExpanded;
-        mutWrap.classList.toggle("expanded", sidebarMutationExpanded);
-      };
-    }
-    const langSelect = document.getElementById("lang-select");
-    if (langSelect) {
-      langSelect.onchange = () => {
-        const nextLang = langSelect.value === "en" ? "en" : "zh";
-        applyLanguage(nextLang);
-        showToast(nextLang === "en" ? "Language: English" : "\u8BED\u8A00\uFF1A\u7B80\u4F53\u4E2D\u6587", "I18N");
-      };
-    }
-    const layoutCycleBtn = document.getElementById("layout-cycle-btn");
-    if (layoutCycleBtn) {
-      layoutCycleBtn.onclick = (ev) => {
-        ev.stopPropagation();
-        cycleSpatialLayoutAlgorithm();
-      };
-    }
-    document.querySelectorAll("#layout-droplist-menu [data-layout-opt]").forEach((btn) => {
-      btn.onclick = (ev) => {
-        ev.stopPropagation();
-        const algo = btn.getAttribute("data-layout-opt");
-        if (algo) {
-          setSpatialLayoutAlgorithm(algo, true);
-        }
-      };
-    });
-    const resetDraggedBtn = document.getElementById("reset-dragged-positions-btn");
-    if (resetDraggedBtn) {
-      resetDraggedBtn.onclick = (ev) => {
-        ev.stopPropagation();
-        resetCustomDraggedPositions(true);
-      };
-    }
-    const settingsLayoutSelect = document.getElementById(
-      "settings-layout-select"
-    );
-    if (settingsLayoutSelect) {
-      settingsLayoutSelect.onchange = () => {
-        setSpatialLayoutAlgorithm(settingsLayoutSelect.value, true);
-      };
-    }
-    const viewModeCycleBtn = document.getElementById("view-mode-cycle-btn");
-    if (viewModeCycleBtn) {
-      viewModeCycleBtn.onclick = (ev) => {
-        ev.stopPropagation();
-        cycleViewPresetOrMode();
-      };
-    }
-    document.querySelectorAll("#view-mode-droplist-menu [data-view-preset]").forEach((btn) => {
-      btn.onclick = (ev) => {
-        ev.stopPropagation();
-        const preset = btn.getAttribute("data-view-preset");
-        if (preset) {
-          applyViewPreset(preset, true);
-        }
-      };
-    });
-    const edgeIntensitySelect = document.getElementById(
-      "settings-edge-intensity-select"
-    );
-    if (edgeIntensitySelect) {
-      edgeIntensitySelect.onchange = () => {
-        activeEdgeIntensity = edgeIntensitySelect.value;
-        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.55);
-        showToast(
-          edgeIntensitySelect.options[edgeIntensitySelect.selectedIndex]?.text ?? activeEdgeIntensity,
-          "EDGES"
-        );
-      };
-    }
-    const paddingSelect = document.getElementById(
-      "settings-territory-padding-select"
-    );
-    if (paddingSelect) {
-      paddingSelect.onchange = () => {
-        activeTerritoryPadding = paddingSelect.value;
-        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.45);
-        showToast(
-          paddingSelect.options[paddingSelect.selectedIndex]?.text ?? activeTerritoryPadding,
-          "PADDING"
-        );
-      };
-    }
-    const stageBtnCanvas = document.getElementById("stage-toggle-canvas");
-    const stageBtnPreview = document.getElementById("stage-toggle-preview");
-    if (stageBtnCanvas) {
-      stageBtnCanvas.onclick = () => {
-        setStageMode("canvas");
-      };
-    }
-    if (stageBtnPreview) {
-      stageBtnPreview.onclick = () => {
-        setStageMode("preview");
-      };
-    }
-    const projSelect = document.getElementById("project-select");
-    if (projSelect) {
-      projSelect.onchange = async () => {
-        const pid = projSelect.value;
-        stopTimelinePlayback();
-        await callIpc("switch_project", { project_id: pid });
-        targetPanX = 54;
-        targetPanY = 38;
-        const proj = SNAP?.projects.find((p) => p.project_id === pid);
-        showToast(proj?.name ?? pid, "PROJECT");
-      };
-    }
-    const newProjBtn = document.getElementById("new-project-btn");
-    const createProjModal = document.getElementById("create-project-modal");
-    const closeProjModalBtn = document.getElementById("close-project-modal-btn");
-    const createProjForm = document.getElementById("create-project-form");
-    if (newProjBtn && createProjModal) {
-      newProjBtn.onclick = () => {
-        createProjModal.classList.add("open");
-        const nameInput = document.getElementById("new-proj-name");
-        nameInput?.focus();
-      };
-    }
-    if (closeProjModalBtn && createProjModal) {
-      closeProjModalBtn.onclick = () => createProjModal.classList.remove("open");
-    }
-    if (createProjForm && createProjModal) {
-      createProjForm.onsubmit = async (ev) => {
-        ev.preventDefault();
-        const idInput = document.getElementById("new-proj-id");
-        const nameInput = document.getElementById("new-proj-name");
-        const modeSelect = document.getElementById("new-proj-mode");
-        const descInput = document.getElementById("new-proj-desc");
-        const project_id = idInput?.value.trim() || `proj-${Date.now()}`;
-        const name2 = nameInput?.value.trim() || "New Keystone Project";
-        const mode = modeSelect?.value || "decision_os";
-        const description = descInput?.value.trim() || "Multi-document bi-temporal causal project";
-        createProjModal.classList.remove("open");
-        await callIpc("create_project", { project_id, name: name2, mode, description });
-        targetPanX = 54;
-        targetPanY = 38;
-        showToast(name2, "NEW PROJECT");
-      };
-    }
-    const scopeProjBtn = document.getElementById("scope-btn-project");
-    const scopeFileBtn = document.getElementById("scope-btn-file");
-    if (scopeProjBtn) {
-      scopeProjBtn.onclick = () => {
-        canvasScope = "project";
-        targetPanX = 54;
-        targetPanY = 38;
-        syncWorkspaceUi();
-      };
-    }
-    if (scopeFileBtn) {
-      scopeFileBtn.onclick = () => {
-        canvasScope = "file";
-        targetPanX = 54;
-        targetPanY = 38;
-        syncWorkspaceUi();
-      };
-    }
-    const overviewBtn = document.getElementById("toggle-project-overview-btn");
-    if (overviewBtn) {
-      overviewBtn.onclick = () => {
-        showProjectOverviewDrawer = !showProjectOverviewDrawer;
-        overviewBtn.classList.toggle("active", showProjectOverviewDrawer);
-        document.getElementById("ribbon-overview-btn")?.classList.toggle("active", showProjectOverviewDrawer);
-        renderProjectOverviewDrawer();
-      };
-    }
-    const toggleYamlBtn = document.getElementById("toggle-raw-yaml-btn");
-    if (toggleYamlBtn) {
-      toggleYamlBtn.onclick = () => {
-        showRawYamlDrawer = !showRawYamlDrawer;
-        toggleYamlBtn.classList.toggle("active", showRawYamlDrawer);
-        const yamlPre = document.getElementById("obs-raw-yaml-pre");
-        if (yamlPre) {
-          yamlPre.style.display = showRawYamlDrawer ? "block" : "none";
-        }
-      };
-    }
-    const fitViewBtn = document.getElementById("canvas-fit-btn");
-    if (fitViewBtn) {
-      fitViewBtn.onclick = () => {
-        targetPanX = 54;
-        targetPanY = 38;
-        targetZoom = 0.92;
-        targetCameraYaw = -0.14;
-        targetCameraPitch = 0.72;
-        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.65);
-        const zoomLabel = document.getElementById("canvas-zoom-label");
-        if (zoomLabel) zoomLabel.textContent = "92%";
-      };
-    }
-    const branchSelect = document.getElementById("branch-select");
-    if (branchSelect) {
-      branchSelect.onchange = () => {
-        void callIpc("set_active_branch", {
-          branch_id: branchSelect.value,
-          compare_with_main: true
+        };
+      }
+      if (settingsModal) {
+        settingsModal.addEventListener("click", (ev) => {
+          if (ev.target === settingsModal) {
+            settingsModal.classList.remove("open");
+          }
         });
-      };
-    }
-    const themeSelect = document.getElementById("theme-select");
-    const settingsThemeSelect = document.getElementById(
-      "settings-theme-select"
-    );
-    if (themeSelect) {
-      themeSelect.onchange = () => {
-        if (settingsThemeSelect) settingsThemeSelect.value = themeSelect.value;
-        void callIpc("set_visual_theme", { theme_id: themeSelect.value });
-      };
-    }
-    if (settingsThemeSelect) {
-      settingsThemeSelect.onchange = () => {
-        if (themeSelect) themeSelect.value = settingsThemeSelect.value;
-        void callIpc("set_visual_theme", { theme_id: settingsThemeSelect.value });
-      };
-    }
-    const undoBtn = document.getElementById("top-undo-btn");
-    if (undoBtn) {
-      undoBtn.onclick = async () => {
-        await callIpc("undo_last_mutation", {});
-        showToast(t2("top.undo"), "UNDO");
-      };
-    }
-    const newCaseBtn = document.getElementById("new-case-btn");
-    if (newCaseBtn) {
-      newCaseBtn.onclick = async () => {
-        const slug = window.prompt("New Case ID (e.g. 2026-q4-strategy):", "2026-q4-strategy");
-        if (!slug) return;
-        const title = window.prompt("Case Title:", "2026 Q4 \u6838\u5FC3\u6218\u7565\u63A8\u6F14") || slug;
-        await callIpc("create_markdown_file", { case_id: slug, title });
-        showToast(`cases/${slug}.md`, "NEW DOC");
-      };
-    }
-    const openCmdKBtn = document.getElementById("open-cmdk-btn");
-    if (openCmdKBtn) {
-      openCmdKBtn.onclick = () => toggleAgentPanel();
-    }
-    initAgentPanelInteractions();
-    const scrubber = document.getElementById("time-scrubber-input");
-    const scrubberLabel = document.getElementById("time-scrubber-label");
-    const trackWrap = document.getElementById("kinetic-track-wrap");
-    const trackGhost = document.getElementById("kinetic-track-ghost");
-    const prevBtn = document.getElementById("timeline-prev-btn");
-    const nextBtn = document.getElementById("timeline-next-btn");
-    const playBtn = document.getElementById("timeline-play-btn");
-    const speedBtn = document.getElementById("timeline-speed-btn");
-    if (scrubber) {
-      scrubber.oninput = () => {
-        stopTimelinePlayback();
-        const idx = Number(scrubber.value);
-        applyScrubberIndex(idx, false);
-      };
-    }
-    if (scrubberLabel) {
-      scrubberLabel.onclick = () => {
-        stopTimelinePlayback();
-        applyScrubberIndex(timelinePoints.length - 1, true);
-      };
-    }
-    if (trackWrap && trackGhost) {
-      trackWrap.addEventListener("mousemove", (ev) => {
-        const r = trackWrap.getBoundingClientRect();
-        const pct = Math.max(0, Math.min(100, (ev.clientX - r.left) / r.width * 100));
-        trackGhost.style.left = `${pct}%`;
+      }
+      const mutToggleBtn = document.getElementById("sidebar-mutation-toggle-btn");
+      const mutWrap = document.getElementById("sidebar-mutation-compact-wrap");
+      if (mutToggleBtn && mutWrap) {
+        mutToggleBtn.onclick = () => {
+          sidebarMutationExpanded = !sidebarMutationExpanded;
+          mutWrap.classList.toggle("expanded", sidebarMutationExpanded);
+        };
+      }
+      const langSelect = document.getElementById("lang-select");
+      if (langSelect) {
+        langSelect.onchange = () => {
+          const nextLang = langSelect.value === "en" ? "en" : "zh";
+          applyLanguage(nextLang);
+          showToast(nextLang === "en" ? "Language: English" : "\u8BED\u8A00\uFF1A\u7B80\u4F53\u4E2D\u6587", "I18N");
+        };
+      }
+      const layoutCycleBtn = document.getElementById("layout-cycle-btn");
+      if (layoutCycleBtn) {
+        layoutCycleBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          cycleSpatialLayoutAlgorithm();
+        };
+      }
+      document.querySelectorAll("#layout-droplist-menu [data-layout-opt]").forEach((btn) => {
+        btn.onclick = (ev) => {
+          ev.stopPropagation();
+          const algo = btn.getAttribute("data-layout-opt");
+          if (algo) {
+            setSpatialLayoutAlgorithm(algo, true);
+          }
+        };
       });
-    }
-    if (prevBtn) {
-      prevBtn.onclick = () => {
-        stopTimelinePlayback();
-        const cur = scrubber ? Number(scrubber.value) : timelinePoints.length - 1;
-        applyScrubberIndex(Math.max(0, cur - 1), true);
-      };
-    }
-    if (nextBtn) {
-      nextBtn.onclick = () => {
-        stopTimelinePlayback();
-        const cur = scrubber ? Number(scrubber.value) : 0;
-        applyScrubberIndex(Math.min(timelinePoints.length - 1, cur + 1), true);
-      };
-    }
-    if (playBtn) {
-      playBtn.onclick = () => toggleTimelinePlayback();
-    }
-    if (speedBtn) {
-      speedBtn.onclick = () => {
-        const speeds = [1, 1.5, 2];
-        const nextIdx = (speeds.indexOf(timelinePlaybackSpeed) + 1) % speeds.length;
-        timelinePlaybackSpeed = speeds[nextIdx];
-        speedBtn.textContent = `${timelinePlaybackSpeed.toFixed(1)}\xD7`;
-        if (timelinePlaying) {
-          stopTimelinePlayback();
-          toggleTimelinePlayback();
-        }
-      };
-    }
-    window.addEventListener("keydown", (ev) => {
-      const mod = ev.metaKey || ev.ctrlKey;
-      if (mod && ev.key.toLowerCase() === "k") {
-        ev.preventDefault();
-        openAgentPanel();
-      } else if (mod && ev.key.toLowerCase() === "j") {
-        ev.preventDefault();
-        toggleAgentPanel();
-      } else if (mod && ev.key === "\\") {
-        ev.preventDefault();
-        if (activeStageMode === "canvas") {
-          setRightPanelView("doc");
+      const resetDraggedBtn = document.getElementById("reset-dragged-positions-btn");
+      if (resetDraggedBtn) {
+        resetDraggedBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          resetCustomDraggedPositions(true);
+        };
+      }
+      const settingsLayoutSelect = document.getElementById(
+        "settings-layout-select"
+      );
+      if (settingsLayoutSelect) {
+        settingsLayoutSelect.onchange = () => {
+          setSpatialLayoutAlgorithm(settingsLayoutSelect.value, true);
+        };
+      }
+      const viewModeCycleBtn = document.getElementById("view-mode-cycle-btn");
+      if (viewModeCycleBtn) {
+        viewModeCycleBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          cycleViewPresetOrMode();
+        };
+      }
+      document.querySelectorAll("#view-mode-droplist-menu [data-view-preset]").forEach((btn) => {
+        btn.onclick = (ev) => {
+          ev.stopPropagation();
+          const preset = btn.getAttribute("data-view-preset");
+          if (preset) {
+            applyViewPreset(preset, true);
+          }
+        };
+      });
+      const edgeIntensitySelect = document.getElementById(
+        "settings-edge-intensity-select"
+      );
+      if (edgeIntensitySelect) {
+        edgeIntensitySelect.onchange = () => {
+          activeEdgeIntensity = edgeIntensitySelect.value;
+          cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.55);
+          showToast(
+            edgeIntensitySelect.options[edgeIntensitySelect.selectedIndex]?.text ?? activeEdgeIntensity,
+            "EDGES"
+          );
+        };
+      }
+      const paddingSelect = document.getElementById(
+        "settings-territory-padding-select"
+      );
+      if (paddingSelect) {
+        paddingSelect.onchange = () => {
+          activeTerritoryPadding = paddingSelect.value;
+          cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.45);
+          showToast(
+            paddingSelect.options[paddingSelect.selectedIndex]?.text ?? activeTerritoryPadding,
+            "PADDING"
+          );
+        };
+      }
+      const stageBtnCanvas = document.getElementById("stage-toggle-canvas");
+      const stageBtnPreview = document.getElementById("stage-toggle-preview");
+      if (stageBtnCanvas) {
+        stageBtnCanvas.onclick = () => {
+          setStageMode("canvas");
+        };
+      }
+      if (stageBtnPreview) {
+        stageBtnPreview.onclick = () => {
           setStageMode("preview");
-        } else {
-          setStageMode("canvas");
-        }
-      } else if (ev.key === "Escape") {
-        hideSidebarHoverTooltip();
-        const modalOpen = createProjModal?.classList.contains("open") || settingsModal?.classList.contains("open");
-        if (modalOpen) {
-          createProjModal?.classList.remove("open");
-          settingsModal?.classList.remove("open");
-          return;
-        }
-        if (activeStageMode === "preview" && rightPanelView === "agent") {
-          setStageMode("canvas");
-          setCanvasDrawerState("expanded");
-          return;
-        }
-        if (activeStageMode === "canvas" && canvasDrawerState === "expanded") {
-          setCanvasDrawerState("peek");
-        }
+        };
       }
+      const projSelect = document.getElementById("project-select");
+      if (projSelect) {
+        projSelect.onchange = async () => {
+          const pid = projSelect.value;
+          stopTimelinePlayback();
+          await callIpc("switch_project", { project_id: pid });
+          targetPanX = 54;
+          targetPanY = 38;
+          const proj = SNAP?.projects.find((p) => p.project_id === pid);
+          showToast(proj?.name ?? pid, "PROJECT");
+        };
+      }
+      const newProjBtn = document.getElementById("new-project-btn");
+      const createProjModal = document.getElementById("create-project-modal");
+      const closeProjModalBtn = document.getElementById("close-project-modal-btn");
+      const createProjForm = document.getElementById("create-project-form");
+      if (newProjBtn && createProjModal) {
+        newProjBtn.onclick = () => {
+          createProjModal.classList.add("open");
+          const nameInput = document.getElementById("new-proj-name");
+          nameInput?.focus();
+        };
+      }
+      if (closeProjModalBtn && createProjModal) {
+        closeProjModalBtn.onclick = () => createProjModal.classList.remove("open");
+      }
+      if (createProjForm && createProjModal) {
+        createProjForm.onsubmit = async (ev) => {
+          ev.preventDefault();
+          const idInput = document.getElementById("new-proj-id");
+          const nameInput = document.getElementById("new-proj-name");
+          const modeSelect = document.getElementById("new-proj-mode");
+          const descInput = document.getElementById("new-proj-desc");
+          const project_id = idInput?.value.trim() || `proj-${Date.now()}`;
+          const name2 = nameInput?.value.trim() || "New Keystone Project";
+          const mode = modeSelect?.value || "decision_os";
+          const description = descInput?.value.trim() || "Multi-document bi-temporal causal project";
+          createProjModal.classList.remove("open");
+          await callIpc("create_project", { project_id, name: name2, mode, description });
+          targetPanX = 54;
+          targetPanY = 38;
+          showToast(name2, "NEW PROJECT");
+        };
+      }
+      const scopeProjBtn = document.getElementById("scope-btn-project");
+      const scopeFileBtn = document.getElementById("scope-btn-file");
+      if (scopeProjBtn) {
+        scopeProjBtn.onclick = () => {
+          canvasScope = "project";
+          targetPanX = 54;
+          targetPanY = 38;
+          syncWorkspaceUi();
+        };
+      }
+      if (scopeFileBtn) {
+        scopeFileBtn.onclick = () => {
+          canvasScope = "file";
+          targetPanX = 54;
+          targetPanY = 38;
+          syncWorkspaceUi();
+        };
+      }
+      const overviewBtn = document.getElementById("toggle-project-overview-btn");
+      if (overviewBtn) {
+        overviewBtn.onclick = () => {
+          showProjectOverviewDrawer = !showProjectOverviewDrawer;
+          overviewBtn.classList.toggle("active", showProjectOverviewDrawer);
+          renderProjectOverviewDrawer();
+        };
+      }
+      const toggleYamlBtn = document.getElementById("toggle-raw-yaml-btn");
+      if (toggleYamlBtn) {
+        toggleYamlBtn.onclick = () => {
+          showRawYamlDrawer = !showRawYamlDrawer;
+          toggleYamlBtn.classList.toggle("active", showRawYamlDrawer);
+          const yamlPre = document.getElementById("obs-raw-yaml-pre");
+          if (yamlPre) {
+            yamlPre.style.display = showRawYamlDrawer ? "block" : "none";
+          }
+        };
+      }
+      const fitViewBtn = document.getElementById("canvas-fit-btn");
+      if (fitViewBtn) {
+        fitViewBtn.onclick = () => {
+          targetPanX = 54;
+          targetPanY = 38;
+          targetZoom = 0.92;
+          targetCameraYaw = -0.14;
+          targetCameraPitch = 0.72;
+          cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.65);
+          const zoomLabel = document.getElementById("canvas-zoom-label");
+          if (zoomLabel) zoomLabel.textContent = "92%";
+        };
+      }
+      const canvasHelpBtn = document.getElementById("canvas-help-btn");
+      const canvasHelpPopover = document.getElementById("canvas-help-popover");
+      if (canvasHelpBtn && canvasHelpPopover) {
+        canvasHelpBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          const nextOpen = !canvasHelpPopover.classList.contains("open");
+          canvasHelpPopover.classList.toggle("open", nextOpen);
+          canvasHelpBtn.classList.toggle("active", nextOpen);
+        };
+        canvasHelpPopover.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+        });
+        window.addEventListener("click", () => {
+          if (canvasHelpPopover.classList.contains("open")) {
+            canvasHelpPopover.classList.remove("open");
+            canvasHelpBtn.classList.remove("active");
+          }
+        });
+      }
+      const branchSelect = document.getElementById("branch-select");
+      if (branchSelect) {
+        branchSelect.onchange = () => {
+          void callIpc("set_active_branch", {
+            branch_id: branchSelect.value,
+            compare_with_main: true
+          });
+        };
+      }
+      const themeSelect = document.getElementById("theme-select");
+      const settingsThemeSelect = document.getElementById(
+        "settings-theme-select"
+      );
+      if (themeSelect) {
+        themeSelect.onchange = () => {
+          if (settingsThemeSelect) settingsThemeSelect.value = themeSelect.value;
+          void callIpc("set_visual_theme", { theme_id: themeSelect.value });
+        };
+      }
+      if (settingsThemeSelect) {
+        settingsThemeSelect.onchange = () => {
+          if (themeSelect) themeSelect.value = settingsThemeSelect.value;
+          void callIpc("set_visual_theme", { theme_id: settingsThemeSelect.value });
+        };
+      }
+      const undoBtn = document.getElementById("top-undo-btn");
+      if (undoBtn) {
+        undoBtn.onclick = async () => {
+          await callIpc("undo_last_mutation", {});
+          showToast(t2("top.undo"), "UNDO");
+        };
+      }
+      const newCaseBtn = document.getElementById("new-case-btn");
+      if (newCaseBtn) {
+        newCaseBtn.onclick = async () => {
+          const slug = window.prompt("New Case ID (e.g. 2026-q4-strategy):", "2026-q4-strategy");
+          if (!slug) return;
+          const title = window.prompt("Case Title:", "2026 Q4 \u6838\u5FC3\u6218\u7565\u63A8\u6F14") || slug;
+          await callIpc("create_markdown_file", { case_id: slug, title });
+          showToast(`cases/${slug}.md`, "NEW DOC");
+        };
+      }
+      const openCmdKBtn = document.getElementById("open-cmdk-btn");
+      if (openCmdKBtn) {
+        openCmdKBtn.onclick = () => toggleAgentPanel();
+      }
+      initAgentPanelInteractions();
+      const scrubber = document.getElementById("time-scrubber-input");
+      const scrubberLabel = document.getElementById("time-scrubber-label");
+      const trackWrap = document.getElementById("kinetic-track-wrap");
+      const trackGhost = document.getElementById("kinetic-track-ghost");
+      const prevBtn = document.getElementById("timeline-prev-btn");
+      const nextBtn = document.getElementById("timeline-next-btn");
+      const playBtn = document.getElementById("timeline-play-btn");
+      const speedBtn = document.getElementById("timeline-speed-btn");
+      if (scrubber) {
+        scrubber.oninput = () => {
+          stopTimelinePlayback();
+          const idx = Number(scrubber.value);
+          applyScrubberIndex(idx, false);
+        };
+      }
+      if (scrubberLabel) {
+        scrubberLabel.onclick = () => {
+          stopTimelinePlayback();
+          applyScrubberIndex(timelinePoints.length - 1, true);
+        };
+      }
+      if (trackWrap && trackGhost) {
+        trackWrap.addEventListener("mousemove", (ev) => {
+          const r = trackWrap.getBoundingClientRect();
+          const pct = Math.max(0, Math.min(100, (ev.clientX - r.left) / r.width * 100));
+          trackGhost.style.left = `${pct}%`;
+        });
+      }
+      if (prevBtn) {
+        prevBtn.onclick = () => {
+          stopTimelinePlayback();
+          const cur = scrubber ? Number(scrubber.value) : timelinePoints.length - 1;
+          applyScrubberIndex(Math.max(0, cur - 1), true);
+        };
+      }
+      if (nextBtn) {
+        nextBtn.onclick = () => {
+          stopTimelinePlayback();
+          const cur = scrubber ? Number(scrubber.value) : 0;
+          applyScrubberIndex(Math.min(timelinePoints.length - 1, cur + 1), true);
+        };
+      }
+      if (playBtn) {
+        playBtn.onclick = () => toggleTimelinePlayback();
+      }
+      if (speedBtn) {
+        speedBtn.onclick = () => {
+          const speeds = [1, 1.5, 2];
+          const nextIdx = (speeds.indexOf(timelinePlaybackSpeed) + 1) % speeds.length;
+          timelinePlaybackSpeed = speeds[nextIdx];
+          speedBtn.textContent = `${timelinePlaybackSpeed.toFixed(1)}\xD7`;
+          if (timelinePlaying) {
+            stopTimelinePlayback();
+            toggleTimelinePlayback();
+          }
+        };
+      }
+      window.addEventListener("keydown", (ev) => {
+        const mod = ev.metaKey || ev.ctrlKey;
+        if (mod && ev.key.toLowerCase() === "k") {
+          ev.preventDefault();
+          openAgentPanel();
+        } else if (mod && ev.key.toLowerCase() === "j") {
+          ev.preventDefault();
+          toggleAgentPanel();
+        } else if (mod && ev.key === "\\") {
+          ev.preventDefault();
+          if (activeStageMode === "canvas") {
+            setRightPanelView("doc");
+            setStageMode("preview");
+          } else {
+            setStageMode("canvas");
+          }
+        } else if (ev.key === "Escape") {
+          hideSidebarHoverTooltip();
+          if (canvasHelpPopover?.classList.contains("open")) {
+            canvasHelpPopover.classList.remove("open");
+            canvasHelpBtn?.classList.remove("active");
+            return;
+          }
+          const modalOpen = createProjModal?.classList.contains("open") || settingsModal?.classList.contains("open");
+          if (modalOpen) {
+            createProjModal?.classList.remove("open");
+            settingsModal?.classList.remove("open");
+            return;
+          }
+          if (activeStageMode === "preview" && rightPanelView === "agent") {
+            setStageMode("canvas");
+            setCanvasDrawerState("expanded");
+            return;
+          }
+          if (activeStageMode === "canvas" && canvasDrawerState === "expanded") {
+            setCanvasDrawerState("peek");
+          }
+        }
+      });
+      applyLanguage("zh");
+      startDioramaAndBoardLoop();
+      void callIpc("snapshot_state", {});
+      setInterval(() => {
+        if (!saveDebounceTimer && !timelinePlaying) {
+          void callIpc("snapshot_state", {});
+        }
+      }, 2e3);
     });
-    applyLanguage("zh");
-    startDioramaAndBoardLoop();
-    void callIpc("snapshot_state", {});
-    setInterval(() => {
-      if (!saveDebounceTimer && !timelinePlaying) {
-        void callIpc("snapshot_state", {});
-      }
-    }, 2e3);
-  });
+  }
 })();

@@ -260,10 +260,16 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('data-right-view-btn="agent"'));
   assert.ok(html.includes('data-drawer-border="faded-unhovered"'));
   assert.ok(html.includes('data-drawer-state-memory="preserved"'));
+  assert.ok(html.includes('data-view-switch="gpu-translate3d-crossfade"'));
+  assert.ok(html.includes('class="drawer-seg-slider"'));
   assert.ok(html.includes('data-sidebar-resizable="180-420"'));
   assert.ok(html.includes('id="sidebar-resize-handle"'));
   assert.ok(html.includes('data-ribbon-repeat-click="toggle-active-collapse"'));
   assert.ok(html.includes('data-sidebar-collapsed-hover="out-of-flow-overlay"'));
+  assert.ok(html.includes('data-sidebar-tabs="docs,entities,mutations"'));
+  assert.ok(html.includes('id="canvas-help-btn"'));
+  assert.ok(html.includes('id="canvas-help-popover"'));
+  assert.ok(html.includes('data-timeline-layout="single-row-chronograph"'));
   assert.ok(html.includes('id="agent-panel-view"'));
   assert.ok(html.includes('id="agent-context-bar"'));
   assert.ok(html.includes('id="agent-composer-input"'));
@@ -403,3 +409,125 @@ test("KeystonePiAgentRuntime executes @mariozechner/pi-agent-core TypeBox tools 
   assert.equal(weaveTurn.traces[0].tool, "keystone_upsert");
   assert.ok(weaveTurn.assistantMarkdown.includes("<code>#d-409</code>"));
 });
+
+test("KeystoneCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening, 360° yaw orbit, and round-trip ground unprojection", async () => {
+  const {
+    KeystoneCameraRig3D,
+    buildRoundedRectPerimeter3D,
+  } = await import("./index.ts");
+  const {
+    getSandboxGroundBasis,
+    unprojectSandboxScreenDeltaToGround,
+  } = await import("./browserEntry.ts");
+
+  const W = 800;
+  const H = 440;
+  const pitch = 0.72;
+
+  // 1. Orthonormal basis preserves area determinant `ux * vy - vx * uy === pitch` across full 360° yaw orbit
+  for (const yaw of [-Math.PI, -1.2, -0.45, -0.14, 0, 0.35, Math.PI * 0.5, Math.PI]) {
+    const basis = getSandboxGroundBasis(yaw, pitch);
+    const det = basis.ux * basis.vy - basis.vx * basis.uy;
+    assert.ok(Math.abs(det - pitch) < 1e-6, `Expected det=${pitch} at yaw=${yaw}, got ${det}`);
+
+    const orthoRig = new KeystoneCameraRig3D({
+      yaw,
+      pitch,
+      lookAtX: 620,
+      lookAtY: 320,
+      orthoBlend: 1.0,
+    });
+    assert.equal(orthoRig.viewProjMatrix.length, 16);
+
+    const pOrigin = orthoRig.projectPoint(620, 320, 0);
+    const pTarget = orthoRig.projectPoint(620 + 240, 320 - 150, 0);
+    const unproj = unprojectSandboxScreenDeltaToGround(
+      pTarget.x - pOrigin.x,
+      pTarget.y - pOrigin.y,
+      yaw,
+      pitch,
+    );
+    assert.ok(Math.abs(unproj.dWx - 240) < 1e-6);
+    assert.ok(Math.abs(unproj.dWy - -150) < 1e-6);
+  }
+
+  // 2. Perspective-blended CameraRig (`orthoBlend: 0.42`) makes the far edge shorter than the near edge
+  //    (eliminating the orthographic parallel-line reverse-perspective optical illusion)
+  const perspRig = new KeystoneCameraRig3D({
+    yaw: 0,
+    pitch,
+    lookAtX: 620,
+    lookAtY: 320,
+    orthoBlend: 0.42,
+  });
+  const farNW = perspRig.projectPoint(620 - W * 0.5, 320 - H * 0.5, 0);
+  const farNE = perspRig.projectPoint(620 + W * 0.5, 320 - H * 0.5, 0);
+  const nearSW = perspRig.projectPoint(620 - W * 0.5, 320 + H * 0.5, 0);
+  const nearSE = perspRig.projectPoint(620 + W * 0.5, 320 + H * 0.5, 0);
+
+  const farEdgeWidth = Math.hypot(farNE.x - farNW.x, farNE.y - farNW.y);
+  const nearEdgeWidth = Math.hypot(nearSE.x - nearSW.x, nearSE.y - nearSW.y);
+  assert.ok(
+    farEdgeWidth < nearEdgeWidth,
+    `Expected far edge (${farEdgeWidth}) < near edge (${nearEdgeWidth}) under perspective division`,
+  );
+  assert.ok(farNW.depth > nearSW.depth, "Far North vertices must have greater camera depth than near South vertices");
+
+  // 3. 3D Rounded Rectangle perimeter generator produces closed ring with unit outward normals
+  const perim = buildRoundedRectPerimeter3D(100, 100, 500, 360, 16, 6);
+  assert.equal(perim.length, 4 * 7);
+  for (const pt of perim) {
+    assert.ok(Math.abs(Math.hypot(pt.nx, pt.ny) - 1.0) < 1e-6);
+  }
+});
+
+test("Critically-damped log-zoom spring provides smooth S-curve damping and zero cursor-anchor drift", async () => {
+  const { applyWheelZoomImpulse, stepCriticallyDampedZoomSpring } = await import("./index.ts");
+
+  const state = {
+    zoom: 0.92,
+    targetZoom: 0.92,
+    logZoomVelocity: 0,
+    panX: 54,
+    panY: 38,
+    targetPanX: 54,
+    targetPanY: 38,
+    panVelX: 0,
+    panVelY: 0,
+    anchorScreenX: 420,
+    anchorScreenY: 260,
+  };
+
+  // World coordinate under cursor `(420, 260)` before zooming
+  const initialWorldX = (state.anchorScreenX - state.panX) / state.zoom;
+  const initialWorldY = (state.anchorScreenY - state.panY) / state.zoom;
+
+  // 1. Trackpad micro-delta (-1.5px) produces a gentle <0.5% impulse (not an abrupt 8% jump)
+  applyWheelZoomImpulse(state, -1.5, 0, 420, 260, false);
+  assert.ok(state.targetZoom > 0.92 && state.targetZoom < 0.926);
+
+  // 2. Wheel zoom-in impulse (-48px)
+  applyWheelZoomImpulse(state, -48, 0, 420, 260, false);
+  const targetAfterWheel = state.targetZoom;
+  assert.ok(targetAfterWheel > 1.0);
+
+  // 3. Step 60 frames at 120Hz (dt = 1/120s): verify zero overshoot & zero cursor-anchor drift!
+  let prevZoom = state.zoom;
+  for (let frame = 0; frame < 60; frame++) {
+    stepCriticallyDampedZoomSpring(state, 1 / 120);
+    assert.ok(state.zoom >= prevZoom - 1e-9, "Zoom must increase monotonically without oscillation");
+    assert.ok(state.zoom <= targetAfterWheel + 1e-9, "Critically-damped spring must never overshoot targetZoom");
+
+    const curWorldX = (state.anchorScreenX - state.panX) / state.zoom;
+    const curWorldY = (state.anchorScreenY - state.panY) / state.zoom;
+    assert.ok(
+      Math.abs(curWorldX - initialWorldX) < 1e-9 && Math.abs(curWorldY - initialWorldY) < 1e-9,
+      `Cursor focal point drifted during zoom frame ${frame}: (${curWorldX}, ${curWorldY}) vs (${initialWorldX}, ${initialWorldY})`,
+    );
+    prevZoom = state.zoom;
+  }
+
+  assert.ok(Math.abs(state.zoom - targetAfterWheel) < 1e-3);
+});
+
+

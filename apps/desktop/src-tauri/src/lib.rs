@@ -165,6 +165,101 @@ impl TauriHostBridge {
                 let snap = wb.create_project(project_id, name, mode, description)?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "distill_principle" => {
+                let principle_id = payload
+                    .get("principle_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let title = payload
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("经验原则沉淀");
+                let content = payload
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'content' string")?;
+                let tags = payload
+                    .get("tags")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let derived_from = payload
+                    .get("derived_from")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default();
+                let snap =
+                    wb.distill_principle(principle_id, title, content, tags, derived_from)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "create_what_if_branch" => {
+                let branch_slug = payload
+                    .get("branch_slug")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("agent-plan");
+                let case_id = payload
+                    .get("case_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let pivot_node_id = payload
+                    .get("pivot_node_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let title = payload
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("平行推演分支");
+                let hypothesis = payload
+                    .get("hypothesis")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("反事实假设推演");
+                let decision_content = payload
+                    .get("decision_content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("平行分支行动结论");
+                let snap = wb.create_what_if_branch(
+                    branch_slug,
+                    case_id,
+                    pivot_node_id,
+                    title,
+                    hypothesis,
+                    decision_content,
+                )?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "simulate_external_agent_trigger" => {
+                let agent_source = payload
+                    .get("agent_source")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("mcp:claude-code");
+                let trigger_kind = payload
+                    .get("trigger_kind")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("upsert");
+                let case_id = payload
+                    .get("case_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let payload_text = payload
+                    .get("payload_text")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let snap = wb.simulate_external_agent_trigger(
+                    agent_source,
+                    trigger_kind,
+                    case_id,
+                    payload_text,
+                )?;
+                Ok(serde_json::to_value(snap)?)
+            }
             "snapshot_state" => {
                 let snap = wb.snapshot_state()?;
                 Ok(serde_json::to_value(snap)?)
@@ -304,5 +399,55 @@ mod tests {
             )
             .expect("ipc 12 switch_project");
         assert_eq!(r12["active_project_id"], "proj-2025-venture");
+
+        let r13 = bridge
+            .dispatch_ipc_command(
+                "distill_principle",
+                json!({
+                    "title": "资金共管与止损红线",
+                    "content": "涉及大额资金合作必须设立第三方共管账户，单节点逾期超过7天自动触发熔断。",
+                    "tags": ["escrow", "stop-loss"],
+                    "derived_from": ["2025-w-partnership"]
+                }),
+            )
+            .expect("ipc 13 distill_principle");
+        assert!(r13["scene"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["node_type"] == "principle"
+                && n["content"]
+                    .as_str()
+                    .unwrap_or("")
+                    .contains("第三方共管账户")));
+
+        let r14 = bridge
+            .dispatch_ipc_command(
+                "create_what_if_branch",
+                json!({
+                    "branch_slug": "milestone-escrow",
+                    "title": "平行推演：里程碑分期共管",
+                    "hypothesis": "假设首期仅释放 15% 启动金并绑定交付验收",
+                    "decision_content": "风险敞口降低 85%，且可随时无损替换供应商"
+                }),
+            )
+            .expect("ipc 14 create_what_if_branch");
+        assert_eq!(r14["active_branch_id"], "what-if/milestone-escrow");
+
+        let r15 = bridge
+            .dispatch_ipc_command(
+                "simulate_external_agent_trigger",
+                json!({
+                    "agent_source": "mcp:claude-code",
+                    "trigger_kind": "upsert",
+                    "payload_text": "2026-06-30 @老张 在 Claude Code 中完成跨案卷复盘并归档风控结论"
+                }),
+            )
+            .expect("ipc 15 simulate_external_agent_trigger");
+        assert!(r15["overview"]["recent_mutations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["source_channel"] == "mcp:claude-code"));
     }
 }

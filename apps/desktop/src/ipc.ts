@@ -196,6 +196,108 @@ export class KeystoneWorkbenchIpcClient {
   }
 
   /**
+   * IPC 10: `distill_principle({ title, content, linked_nodes })`
+   */
+  public async distillPrinciple(
+    title: string,
+    content: string,
+    linked_nodes: string[] = [],
+  ): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("distill_principle", { title, content, linked_nodes });
+    }
+    const prinId = `#prin-${this.state.latest_frame.node_count + 101}`;
+    const mutationId = `mut-prin-${Date.now()}`;
+    this.state = {
+      ...this.state,
+      recent_mutations: [
+        {
+          mutation_id: mutationId,
+          case_id: "core-principles",
+          source_channel: "gui-agent-distill",
+          created_at: new Date().toISOString(),
+          summary: `${prinId}: ${title}`,
+        },
+        ...this.state.recent_mutations,
+      ],
+      latest_frame: {
+        ...this.state.latest_frame,
+        node_count: this.state.latest_frame.node_count + 1,
+        edge_count: this.state.latest_frame.edge_count + linked_nodes.length,
+      },
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 11: `create_what_if_branch({ branch_slug, pivot_node_id, hypothesis_text, decision_text })`
+   */
+  public async createWhatIfBranch(
+    branch_slug: string,
+    pivot_node_id: string,
+    hypothesis_text: string,
+    decision_text: string,
+  ): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("create_what_if_branch", {
+        branch_slug,
+        pivot_node_id,
+        hypothesis_text,
+        decision_text,
+      });
+    }
+    const branchId = branch_slug.startsWith("what-if/") ? branch_slug : `what-if/${branch_slug}`;
+    const branches = this.state.what_if_branches.includes(branchId)
+      ? this.state.what_if_branches
+      : [...this.state.what_if_branches, branchId];
+    this.state = {
+      ...this.state,
+      active_branch_id: branchId,
+      show_what_if_overlay: true,
+      what_if_branches: branches,
+      latest_frame: {
+        ...this.state.latest_frame,
+        node_count: this.state.latest_frame.node_count + 2,
+      },
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 12: `simulate_external_agent_trigger({ agent_name, action_kind })`
+   */
+  public async simulateExternalAgentTrigger(
+    agent_name: string,
+    action_kind: "upsert" | "invalidate" | "what_if",
+  ): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("simulate_external_agent_trigger", { agent_name, action_kind });
+    }
+    const mutationId = `mut-ext-${Date.now()}`;
+    this.state = {
+      ...this.state,
+      recent_mutations: [
+        {
+          mutation_id: mutationId,
+          case_id: this.state.cases[0]?.case_id ?? "2025-w-partnership",
+          source_channel: `mcp:${agent_name}`,
+          created_at: new Date().toISOString(),
+          summary: `[${agent_name}] ${action_kind}`,
+        },
+        ...this.state.recent_mutations,
+      ],
+      latest_frame: {
+        ...this.state.latest_frame,
+        node_count:
+          action_kind === "invalidate"
+            ? this.state.latest_frame.node_count
+            : this.state.latest_frame.node_count + 1,
+      },
+    };
+    return this.state;
+  }
+
+  /**
    * Handles keyboard shortcuts `1` (2D Blueprint), `2` (2.5D Tactical Sandbox), `3` (3D Chronos Corridor).
    */
   public async handleViewportShortcut(key: string): Promise<WorkbenchHudSnapshot | null> {

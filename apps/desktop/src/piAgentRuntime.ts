@@ -1,0 +1,1241 @@
+import {
+  Agent,
+  type AgentEvent,
+  type AgentMessage,
+  type AgentTool,
+  type AgentToolResult,
+} from "@mariozechner/pi-agent-core";
+import { Type, type Static } from "typebox";
+import { AssistantMessageEventStream } from "../node_modules/@mariozechner/pi-ai/dist/utils/event-stream.js";
+
+// ── Keystone Domain Types for Pi Agent Runtime ──
+
+export interface PiRuntimeNodeSummary {
+  node_id: string;
+  case_id: string;
+  node_type: string;
+  layer: number;
+  status: string;
+  event_time: string | null;
+  recorded_at: string;
+  invalidated_at: string | null;
+  entities: string[];
+  branch_id: string;
+  content: string;
+  line_number: number;
+}
+
+export interface PiRuntimeEdgeSummary {
+  source_id: string;
+  target_id: string;
+  relation: string;
+  polarity: string;
+  branch_id: string;
+}
+
+export interface PiRuntimeVaultContext {
+  project_id: string;
+  project_name: string;
+  project_mode: string;
+  active_file_path: string;
+  active_branch_id: string;
+  scrubber_timestamp: string | null;
+  highlighted_entity: string | null;
+  focused_node_id: string | null;
+  pinned_node_ids: string[];
+  nodes: PiRuntimeNodeSummary[];
+  edges: PiRuntimeEdgeSummary[];
+}
+
+export interface PiUpsertExecutionResult {
+  node_id: string;
+  node_type: string;
+  file_path: string;
+  markdown_line: string;
+  mutation_id?: string;
+}
+
+export interface PiWhatIfExecutionResult {
+  branch_id: string;
+  pivot_node_id: string;
+  title: string;
+  hypothesis: string;
+  decision_content: string;
+}
+
+export interface PiDistillExecutionResult {
+  principle_id: string;
+  title: string;
+  content: string;
+  derived_from: string[];
+}
+
+export interface KeystonePiHostAdapter {
+  getVaultContext: () => PiRuntimeVaultContext;
+  executeUpsert: (rawText: string, caseId?: string) => Promise<PiUpsertExecutionResult>;
+  executeWhatIfBranch?: (params: {
+    branch_slug: string;
+    pivot_node_id: string;
+    title: string;
+    hypothesis: string;
+    decision_content: string;
+  }) => Promise<PiWhatIfExecutionResult>;
+  executeDistillPrinciple?: (params: {
+    title: string;
+    content: string;
+    derived_from: string[];
+  }) => Promise<PiDistillExecutionResult>;
+}
+
+export interface PiToolTraceEntry {
+  toolCallId: string;
+  tool: string;
+  detail: string;
+  result: string;
+  durationMs: number;
+  detailsPayload?: any;
+}
+
+export interface PiTurnResult {
+  userText: string;
+  assistantMarkdown: string;
+  traces: PiToolTraceEntry[];
+  totalDurationMs: number;
+  toolDetails: Array<{ toolName: string; details: any }>;
+  sessionBranchKey: string;
+  messageCount: number;
+}
+
+export interface PiEndpointConfig {
+  provider: "embedded-pi" | "ollama" | "openai-compatible";
+  baseUrl: string;
+  modelId: string;
+  apiKey?: string;
+}
+
+// ── TypeBox Tool Schemas for the 5 Keystone Bi-Temporal Tools ──
+
+export const RecallParamsSchema = Type.Object({
+  query: Type.Optional(Type.String({ description: "Full-text or causal question query" })),
+  seed_node_id: Type.Optional(Type.String({ description: "Focused #node-id for upstream/downstream traversal" })),
+  entity: Type.Optional(Type.String({ description: "Filter by @entity thread" })),
+  as_of_time: Type.Optional(Type.String({ description: "Bi-temporal time-travel slice timestamp" })),
+  branch_id: Type.Optional(Type.String({ description: "Target branch (main or what-if/*)" })),
+  include_principles: Type.Optional(Type.Boolean({ description: "Include Layer 5 principles from principles/*.md" })),
+});
+
+export const UpsertParamsSchema = Type.Object({
+  raw_text: Type.String({ description: "Natural language fact, note, idea, or decision to weave into .md" }),
+  case_id: Type.Optional(Type.String({ description: "Target case slug" })),
+});
+
+export const InvalidateParamsSchema = Type.Object({
+  target_node_id: Type.Optional(Type.String({ description: "Specific #node-id to inspect or invalidate" })),
+  include_downstream_stale: Type.Optional(
+    Type.Boolean({ description: "Traverse CAUSES/SUPPORTS/DEPENDS_ON for stale cascade" }),
+  ),
+});
+
+export const WhatIfParamsSchema = Type.Object({
+  branch_slug: Type.String({ description: "Counterfactual branch slug under what-if/*" }),
+  pivot_node_id: Type.String({ description: "Pivot decision or hypothesis #node-id" }),
+  title: Type.String({ description: "Counterfactual branch title" }),
+  hypothesis: Type.String({ description: "Counterfactual assumption" }),
+  decision_content: Type.String({ description: "Counterfactual action / decision" }),
+  auto_execute: Type.Optional(Type.Boolean({ description: "Execute immediately or return proposal card" })),
+});
+
+export const DistillParamsSchema = Type.Object({
+  title: Type.String({ description: "Reusable principle title" }),
+  content: Type.String({ description: "Principle rule & trigger condition" }),
+  derived_from: Type.Array(Type.String(), { description: "Source #node-ids from falsified/stale lessons" }),
+  commit_immediately: Type.Optional(Type.Boolean({ description: "Commit directly or return editable draft card" })),
+});
+
+const EMPTY_USAGE = {
+  input: 0,
+  output: 0,
+  cacheRead: 0,
+  cacheWrite: 0,
+  totalTokens: 0,
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+};
+
+function cleanId(id: string): string {
+  return id.replace(/^#/, "");
+}
+
+/**
+ * Keystone × Pi Agent Runtime (`@mariozechner/pi-agent-core`).
+ *
+ * Wraps Mario Zechner's `Agent` runtime with:
+ * 1. The 5 TypeBox-validated Keystone Bi-Temporal Causal Tools (`keystone_recall`, `keystone_upsert`,
+ *    `keystone_invalidate`, `keystone_branch_what_if`, `keystone_distill_principle`).
+ * 2. Tree-structured branch sessions (`branchSessionTree`) that automatically fork/restore conversation
+ *    state when switching between `main` and `what-if/*` branches.
+ * 3. Dual-mode `StreamFn`: supports live Ollama / OpenAI-compatible SSE streaming (`fetch`) and
+ *    deterministic zero-latency local Bi-Temporal Causal execution.
+ */
+export class KeystonePiAgentRuntime {
+  public readonly agent: Agent;
+  private readonly adapter: KeystonePiHostAdapter;
+  private endpointConfig: PiEndpointConfig = {
+    provider: "embedded-pi",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    modelId: "pi-bitemporal-local",
+  };
+  private branchSessionTree = new Map<string, AgentMessage[]>();
+  private activeSessionKey = "default::main";
+  private lang: "zh" | "en" = "zh";
+  private forceIntentOverride: "auto" | "ask" | "weave" = "auto";
+
+  constructor(adapter: KeystonePiHostAdapter) {
+    this.adapter = adapter;
+    const tools = this.buildKeystoneTools();
+
+    this.agent = new Agent({
+      initialState: {
+        systemPrompt:
+          "You are the Keystone Bi-Temporal Causal Copilot powered by pi-agent-core. " +
+          "Always ground your reasoning in local Markdown cases/*.md, principles/*.md, and SQLite causal edges.",
+        model: {
+          id: this.endpointConfig.modelId,
+          name: "Keystone Pi Bi-Temporal Agent",
+          api: "keystone-pi",
+          provider: "keystone",
+          baseUrl: this.endpointConfig.baseUrl,
+          reasoning: false,
+          input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: 128000,
+          maxTokens: 4096,
+        },
+        thinkingLevel: "off",
+        tools,
+        messages: [],
+      },
+      toolExecution: "sequential",
+      streamFn: (model, context, options) => this.streamResponse(model, context, options),
+    });
+  }
+
+  public setLanguage(lang: "zh" | "en") {
+    this.lang = lang;
+  }
+
+  public setIntentOverride(intent: "auto" | "ask" | "weave") {
+    this.forceIntentOverride = intent;
+  }
+
+  public setEndpointConfig(cfg: Partial<PiEndpointConfig>) {
+    this.endpointConfig = { ...this.endpointConfig, ...cfg };
+  }
+
+  public getEndpointConfig(): PiEndpointConfig {
+    return { ...this.endpointConfig };
+  }
+
+  /**
+   * Synchronizes the active `pi-agent-core` transcript with `(project_id, branch_id)`.
+   * When switching to a `what-if/*` branch for the first time, forks the transcript from `main`
+   * so counterfactual reasoning inherits prior context without polluting `main`.
+   */
+  public syncSessionBranch(projectId: string, branchId: string): {
+    sessionKey: string;
+    forkedFromMain: boolean;
+    messageCount: number;
+  } {
+    const nextKey = `${projectId}::${branchId || "main"}`;
+    if (nextKey === this.activeSessionKey) {
+      return {
+        sessionKey: nextKey,
+        forkedFromMain: false,
+        messageCount: this.agent.state.messages.length,
+      };
+    }
+
+    // Save current branch transcript snapshot
+    this.branchSessionTree.set(this.activeSessionKey, this.agent.state.messages.slice());
+
+    let forkedFromMain = false;
+    let targetMessages = this.branchSessionTree.get(nextKey);
+    if (!targetMessages) {
+      const mainKey = `${projectId}::main`;
+      const mainMessages = this.branchSessionTree.get(mainKey);
+      if (branchId !== "main" && mainMessages && mainMessages.length > 0) {
+        targetMessages = mainMessages.slice();
+        forkedFromMain = true;
+      } else {
+        targetMessages = [];
+      }
+      this.branchSessionTree.set(nextKey, targetMessages);
+    }
+
+    this.activeSessionKey = nextKey;
+    this.agent.state.messages = targetMessages.slice();
+    return {
+      sessionKey: nextKey,
+      forkedFromMain,
+      messageCount: this.agent.state.messages.length,
+    };
+  }
+
+  public resetCurrentBranchSession() {
+    this.agent.reset();
+    this.branchSessionTree.set(this.activeSessionKey, []);
+  }
+
+  public resetActiveSession() {
+    this.resetCurrentBranchSession();
+  }
+
+  public subscribe(listener: (event: AgentEvent, signal: AbortSignal) => void | Promise<void>): () => void {
+    return this.agent.subscribe(listener);
+  }
+
+  /**
+   * Runs a user prompt through `@mariozechner/pi-agent-core`'s `Agent.prompt()` loop,
+   * collecting tool execution traces, structured tool details, and the final assistant markdown.
+   */
+  public async runPrompt(
+    userText: string,
+    optionsOrCallback?:
+      | ((partialMarkdown: string, activeTraces: PiToolTraceEntry[]) => void)
+      | {
+          lang?: "zh" | "en";
+          intentOverride?: "auto" | "ask" | "weave";
+          onStreamingDelta?: (partialMarkdown: string, activeTraces: PiToolTraceEntry[]) => void;
+        },
+  ): Promise<PiTurnResult> {
+    const onStreamingDelta =
+      typeof optionsOrCallback === "function"
+        ? optionsOrCallback
+        : optionsOrCallback?.onStreamingDelta;
+    if (typeof optionsOrCallback === "object" && optionsOrCallback !== null) {
+      if (optionsOrCallback.lang) this.lang = optionsOrCallback.lang;
+      if (optionsOrCallback.intentOverride) this.forceIntentOverride = optionsOrCallback.intentOverride;
+    }
+
+    const ctx = this.adapter.getVaultContext();
+    this.syncSessionBranch(ctx.project_id, ctx.active_branch_id);
+
+    const runStartMs = performance.now();
+    const traces: PiToolTraceEntry[] = [];
+    const toolDetails: Array<{ toolName: string; details: any }> = [];
+    const toolStartMap = new Map<string, { startMs: number; args: any }>();
+    let latestAssistantMarkdown = "";
+
+    const unsubscribe = this.agent.subscribe((event: AgentEvent) => {
+      if (event.type === "tool_execution_start") {
+        toolStartMap.set(event.toolCallId, {
+          startMs: performance.now(),
+          args: event.args,
+        });
+      } else if (event.type === "tool_execution_end") {
+        const started = toolStartMap.get(event.toolCallId);
+        const durationMs = Math.max(
+          1,
+          Math.round(performance.now() - (started?.startMs ?? runStartMs)),
+        );
+        const detailsObj = event.result?.details ?? {};
+        const detailStr =
+          typeof detailsObj.traceDetail === "string"
+            ? detailsObj.traceDetail
+            : JSON.stringify(started?.args ?? {});
+        const resultStr =
+          typeof detailsObj.traceResult === "string"
+            ? detailsObj.traceResult
+            : event.result?.content?.[0]?.text ?? "ok";
+
+        traces.push({
+          toolCallId: event.toolCallId,
+          tool: event.toolName,
+          detail: detailStr,
+          result: resultStr,
+          durationMs,
+          detailsPayload: detailsObj,
+        });
+        toolDetails.push({
+          toolName: event.toolName,
+          details: detailsObj,
+        });
+        onStreamingDelta?.(latestAssistantMarkdown, traces);
+      } else if (event.type === "message_update" || event.type === "message_end") {
+        const msg = event.message as any;
+        if (msg?.role === "assistant" && Array.isArray(msg.content)) {
+          const textBlocks = msg.content
+            .filter((b: any) => b.type === "text" && typeof b.text === "string")
+            .map((b: any) => b.text)
+            .join("");
+          if (textBlocks) {
+            latestAssistantMarkdown = textBlocks;
+            onStreamingDelta?.(latestAssistantMarkdown, traces);
+          }
+        }
+      }
+    });
+
+    try {
+      await this.agent.prompt(userText);
+      await this.agent.waitForIdle();
+    } finally {
+      unsubscribe();
+      this.branchSessionTree.set(this.activeSessionKey, this.agent.state.messages.slice());
+    }
+
+    const totalDurationMs = Math.max(1, Math.round(performance.now() - runStartMs));
+    return {
+      userText,
+      assistantMarkdown: latestAssistantMarkdown,
+      traces,
+      totalDurationMs,
+      toolDetails,
+      sessionBranchKey: this.activeSessionKey,
+      messageCount: this.agent.state.messages.length,
+    };
+  }
+
+  // ── 5 TypeBox-Validated Keystone Bi-Temporal Tools ──
+
+  private buildKeystoneTools(): AgentTool<any, any>[] {
+    const recallTool: AgentTool<typeof RecallParamsSchema, any> = {
+      name: "keystone_recall",
+      label: "Keystone Bi-Temporal Context Recall",
+      description:
+        "Recalls structured Fact/Note/Idea/Decision nodes, causal edges, and Layer 5 Principles from SQLite FTS5 + graph traversal.",
+      parameters: RecallParamsSchema,
+      execute: async (
+        _toolCallId: string,
+        params: Static<typeof RecallParamsSchema>,
+      ): Promise<AgentToolResult<any>> => {
+        const vctx = this.adapter.getVaultContext();
+        const seedId = params.seed_node_id ? cleanId(params.seed_node_id) : vctx.focused_node_id;
+        const entityFilter = params.entity?.replace(/^@/, "") || vctx.highlighted_entity;
+        const asOfTime = params.as_of_time || vctx.scrubber_timestamp;
+        const branchId = params.branch_id || vctx.active_branch_id || "main";
+
+        let matchedNodes = vctx.nodes.slice();
+        if (entityFilter) {
+          const byEnt = matchedNodes.filter((n) => n.entities.includes(entityFilter));
+          if (byEnt.length > 0) matchedNodes = byEnt;
+        }
+        const principles = vctx.nodes.filter((n) => n.node_type === "principle" || n.layer >= 5);
+        const staleNodes = matchedNodes.filter((n) => n.status === "stale");
+        const falsifiedNodes = matchedNodes.filter((n) => n.status === "falsified");
+
+        const traceParts: string[] = [];
+        if (seedId) traceParts.push(`seed=#${cleanId(seedId)}`);
+        if (entityFilter) traceParts.push(`entity=@${entityFilter}`);
+        if (asOfTime) traceParts.push(`as_of=${asOfTime}`);
+        if (branchId && branchId !== "main") traceParts.push(`branch=${branchId}`);
+        if (traceParts.length === 0) traceParts.push(`project=${vctx.project_id}`);
+
+        const details = {
+          kind: "recall",
+          traceDetail: traceParts.join(" "),
+          traceResult: `${matchedNodes.length} nodes · ${principles.length} principles`,
+          matchedCount: matchedNodes.length,
+          principleCount: principles.length,
+          staleCount: staleNodes.length,
+          falsifiedCount: falsifiedNodes.length,
+          seedNodeId: seedId ? cleanId(seedId) : null,
+          entityFilter: entityFilter ?? null,
+        };
+
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                project: vctx.project_name,
+                total_nodes: matchedNodes.length,
+                principles: principles.map((p) => `#${cleanId(p.node_id)}`),
+                stale_nodes: staleNodes.map((n) => `#${cleanId(n.node_id)}`),
+                falsified_nodes: falsifiedNodes.map((n) => `#${cleanId(n.node_id)}`),
+              }),
+            },
+          ],
+          details,
+        };
+      },
+    };
+
+    const upsertTool: AgentTool<typeof UpsertParamsSchema, any> = {
+      name: "keystone_upsert",
+      label: "Keystone Lossless AST Weave & SQLite Sync",
+      description:
+        "Weaves a structured Fact/Note/Idea/Decision node into local Markdown cases/*.md and syncs to SQLite in <5ms with undo snapshot.",
+      parameters: UpsertParamsSchema,
+      execute: async (
+        _toolCallId: string,
+        params: Static<typeof UpsertParamsSchema>,
+      ): Promise<AgentToolResult<any>> => {
+        const res = await this.adapter.executeUpsert(params.raw_text, params.case_id);
+        const details = {
+          kind: "write_diff",
+          traceDetail: `${res.file_path} · #${cleanId(res.node_id)}`,
+          traceResult: `1 node woven · SQLite WAL synced`,
+          nodeId: cleanId(res.node_id),
+          nodeType: res.node_type,
+          filePath: res.file_path,
+          diffCode: res.markdown_line,
+          mutationId: res.mutation_id,
+        };
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Woven node #${cleanId(res.node_id)} (${res.node_type}) into ${res.file_path}: ${res.markdown_line}`,
+            },
+          ],
+          details,
+        };
+      },
+    };
+
+    const invalidateTool: AgentTool<typeof InvalidateParamsSchema, any> = {
+      name: "keystone_invalidate",
+      label: "Keystone Bi-Temporal Invalidation & Stale Cascade Audit",
+      description:
+        "Audits falsified nodes (! falsifies) and traces downstream stale propagation along CAUSES/SUPPORTS/DEPENDS_ON edges.",
+      parameters: InvalidateParamsSchema,
+      execute: async (
+        _toolCallId: string,
+        params: Static<typeof InvalidateParamsSchema>,
+      ): Promise<AgentToolResult<any>> => {
+        const vctx = this.adapter.getVaultContext();
+        const falsified = vctx.nodes.filter((n) => n.status === "falsified");
+        const stale = vctx.nodes.filter((n) => n.status === "stale");
+        const negEdges = vctx.edges.filter(
+          (e) => e.polarity === "negative" || e.relation === "falsifies" || e.relation === "supersedes",
+        );
+
+        const details = {
+          kind: "invalidate_audit",
+          traceDetail: params.target_node_id
+            ? `target=#${cleanId(params.target_node_id)} ·polarity=negative`
+            : `polarity=negative · cascade=downstream`,
+          traceResult: `${falsified.length} falsified → ${stale.length} stale`,
+          falsifiedIds: falsified.map((n) => cleanId(n.node_id)),
+          staleIds: stale.map((n) => cleanId(n.node_id)),
+          negativeEdgeCount: negEdges.length,
+        };
+
+        return {
+          content: [
+            {
+              type: "text",
+              text: JSON.stringify({
+                falsified: details.falsifiedIds,
+                stale: details.staleIds,
+                negative_edges: negEdges.length,
+              }),
+            },
+          ],
+          details,
+        };
+      },
+    };
+
+    const whatIfTool: AgentTool<typeof WhatIfParamsSchema, any> = {
+      name: "keystone_branch_what_if",
+      label: "Keystone Counterfactual What-If Sandbox Branch",
+      description:
+        "Proposes or creates an isolated counterfactual what-if/* branch in SQLite without mutating main .md files.",
+      parameters: WhatIfParamsSchema,
+      execute: async (
+        _toolCallId: string,
+        params: Static<typeof WhatIfParamsSchema>,
+      ): Promise<AgentToolResult<any>> => {
+        const cleanSlug = params.branch_slug.replace(/^what-if\//, "");
+        if (params.auto_execute && this.adapter.executeWhatIfBranch) {
+          const execRes = await this.adapter.executeWhatIfBranch({
+            branch_slug: cleanSlug,
+            pivot_node_id: params.pivot_node_id,
+            title: params.title,
+            hypothesis: params.hypothesis,
+            decision_content: params.decision_content,
+          });
+          this.syncSessionBranch(this.adapter.getVaultContext().project_id, execRes.branch_id);
+        }
+        const details = {
+          kind: "what_if_proposal",
+          traceDetail: `pivot=#${cleanId(params.pivot_node_id)} → what-if/${cleanSlug}`,
+          traceResult: `sandbox isolated`,
+          branchSlug: cleanSlug,
+          pivotNodeId: `#${cleanId(params.pivot_node_id)}`,
+          whatIfTitle: params.title,
+          whatIfHypothesis: params.hypothesis,
+          whatIfDecision: params.decision_content,
+        };
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Prepared counterfactual sandbox branch what-if/${cleanSlug} pivoted at #${cleanId(params.pivot_node_id)}.`,
+            },
+          ],
+          details,
+        };
+      },
+    };
+
+    const distillTool: AgentTool<typeof DistillParamsSchema, any> = {
+      name: "keystone_distill_principle",
+      label: "Keystone Principle Distillation Studio",
+      description:
+        "Synthesizes a reusable Layer 5 Principle from falsified/stale case nodes for principles/core-principles.md.",
+      parameters: DistillParamsSchema,
+      execute: async (
+        _toolCallId: string,
+        params: Static<typeof DistillParamsSchema>,
+      ): Promise<AgentToolResult<any>> => {
+        const cleanSources = params.derived_from.map((id) => cleanId(id));
+        let committedId: string | undefined;
+        if (params.commit_immediately && this.adapter.executeDistillPrinciple) {
+          const res = await this.adapter.executeDistillPrinciple({
+            title: params.title,
+            content: params.content,
+            derived_from: cleanSources.map((id) => `#${id}`),
+          });
+          committedId = res.principle_id;
+        }
+        const details = {
+          kind: "principle_draft",
+          traceDetail: `sources=${cleanSources.map((s) => `#${s}`).join(",")} → principles/core-principles.md`,
+          traceResult: committedId ? `committed #${cleanId(committedId)}` : `draft ready`,
+          principleTitle: params.title,
+          principleContent: params.content,
+          sourceNodes: cleanSources,
+          committed: Boolean(committedId),
+        };
+        return {
+          content: [
+            {
+              type: "text",
+              text: `Principle draft "${params.title}" prepared from sources ${cleanSources.map((s) => `#${s}`).join(", ")}.`,
+            },
+          ],
+          details,
+        };
+      },
+    };
+
+    return [recallTool, upsertTool, invalidateTool, whatIfTool, distillTool];
+  }
+
+  // ── Pi Stream Function: Live Ollama/OpenAI SSE + Embedded Bi-Temporal Causal Engine ──
+
+  private streamResponse(model: any, context: any, options: any): AssistantMessageEventStream {
+    const stream = new AssistantMessageEventStream();
+
+    void (async () => {
+      try {
+        if (
+          this.endpointConfig.provider !== "embedded-pi" &&
+          typeof fetch === "function" &&
+          this.endpointConfig.baseUrl
+        ) {
+          const ok = await this.tryStreamOpenAICompatible(model, context, options, stream);
+          if (ok) return;
+        }
+        await this.runEmbeddedBiTemporalStream(model, context, stream);
+      } catch (err) {
+        const errorMsg: any = {
+          role: "assistant",
+          content: [{ type: "text", text: "" }],
+          api: model?.api ?? "keystone-pi",
+          provider: model?.provider ?? "keystone",
+          model: model?.id ?? "pi-bitemporal-local",
+          usage: EMPTY_USAGE,
+          stopReason: "error",
+          errorMessage: err instanceof Error ? err.message : String(err),
+          timestamp: Date.now(),
+        };
+        stream.push({ type: "error", reason: "error", error: errorMsg });
+        stream.end(errorMsg);
+      }
+    })();
+
+    return stream;
+  }
+
+  private async tryStreamOpenAICompatible(
+    model: any,
+    context: any,
+    options: any,
+    stream: AssistantMessageEventStream,
+  ): Promise<boolean> {
+    try {
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (this.endpointConfig.apiKey) {
+        headers.Authorization = `Bearer ${this.endpointConfig.apiKey}`;
+      }
+      const ctrl = new AbortController();
+      const timeoutId = setTimeout(() => ctrl.abort(), 3500);
+      const url = `${this.endpointConfig.baseUrl.replace(/\/$/, "")}/chat/completions`;
+      const resp = await fetch(url, {
+        method: "POST",
+        headers,
+        signal: options?.signal ?? ctrl.signal,
+        body: JSON.stringify({
+          model: this.endpointConfig.modelId,
+          messages: [
+            { role: "system", content: context.systemPrompt },
+            ...(context.messages ?? []).map((m: any) => ({
+              role: m.role === "toolResult" ? "user" : m.role,
+              content:
+                typeof m.content === "string"
+                  ? m.content
+                  : Array.isArray(m.content)
+                    ? m.content.map((c: any) => c.text ?? JSON.stringify(c)).join("\n")
+                    : "",
+            })),
+          ],
+          stream: false,
+        }),
+      });
+      clearTimeout(timeoutId);
+      if (!resp.ok) return false;
+      const data: any = await resp.json();
+      const text = data?.choices?.[0]?.message?.content;
+      if (typeof text !== "string" || !text.trim()) return false;
+
+      const finalMsg: any = {
+        role: "assistant",
+        content: [{ type: "text", text }],
+        api: model.api,
+        provider: this.endpointConfig.provider,
+        model: this.endpointConfig.modelId,
+        usage: EMPTY_USAGE,
+        stopReason: "stop",
+        timestamp: Date.now(),
+      };
+      stream.push({ type: "start", partial: finalMsg });
+      stream.push({
+        type: "text_start",
+        contentIndex: 0,
+        partial: finalMsg,
+      });
+      stream.push({
+        type: "text_delta",
+        contentIndex: 0,
+        delta: text,
+        partial: finalMsg,
+      });
+      stream.push({
+        type: "text_end",
+        contentIndex: 0,
+        content: text,
+        partial: finalMsg,
+      });
+      stream.push({ type: "done", reason: "stop", message: finalMsg });
+      stream.end(finalMsg);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Embedded 2-Turn Bi-Temporal Causal Engine using `@mariozechner/pi-agent-core`'s genuine
+   * Tool Call -> Tool Execution -> Tool Result -> Assistant Synthesis loop.
+   */
+  private async runEmbeddedBiTemporalStream(
+    model: any,
+    context: any,
+    stream: AssistantMessageEventStream,
+  ): Promise<void> {
+    const messages: any[] = context.messages ?? [];
+    const lastMsg = messages[messages.length - 1];
+
+    // Turn 1: Last message is from the user -> Emit `toolCall`(s) so `pi-agent-core` validates & executes them!
+    if (lastMsg?.role === "user") {
+      const userText =
+        typeof lastMsg.content === "string"
+          ? lastMsg.content
+          : Array.isArray(lastMsg.content)
+            ? lastMsg.content.map((c: any) => c.text ?? "").join(" ")
+            : "";
+
+      const plannedToolCalls = this.planToolCallsForUserPrompt(userText.trim());
+      const toolCallMsg: any = {
+        role: "assistant",
+        content: plannedToolCalls,
+        api: model?.api ?? "keystone-pi",
+        provider: "pi-agent-core",
+        model: model?.id ?? "pi-bitemporal-local",
+        usage: EMPTY_USAGE,
+        stopReason: "toolUse",
+        timestamp: Date.now(),
+      };
+
+      stream.push({ type: "start", partial: toolCallMsg });
+      plannedToolCalls.forEach((tc, idx) => {
+        stream.push({
+          type: "toolcall_start",
+          contentIndex: idx,
+          partial: toolCallMsg,
+        });
+        stream.push({
+          type: "toolcall_end",
+          contentIndex: idx,
+          toolCall: tc,
+          partial: toolCallMsg,
+        });
+      });
+      stream.push({ type: "done", reason: "toolUse", message: toolCallMsg });
+      stream.end(toolCallMsg);
+      return;
+    }
+
+    // Turn 2: Last message is `toolResult` -> Synthesize grounded response from executed tool results!
+    const recentUserMsg = [...messages].reverse().find((m) => m.role === "user");
+    const userText =
+      typeof recentUserMsg?.content === "string"
+        ? recentUserMsg.content
+        : Array.isArray(recentUserMsg?.content)
+          ? recentUserMsg.content.map((c: any) => c.text ?? "").join(" ")
+          : "";
+
+    const toolResultMsgs: any[] = [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "toolResult") {
+        toolResultMsgs.unshift(messages[i]);
+      } else if (messages[i].role === "user") {
+        break;
+      }
+    }
+
+    const synthesizedText = this.synthesizeGroundedMarkdown(userText.trim(), toolResultMsgs);
+    const finalMsg: any = {
+      role: "assistant",
+      content: [{ type: "text", text: synthesizedText }],
+      api: model?.api ?? "keystone-pi",
+      provider: "pi-agent-core",
+      model: model?.id ?? "pi-bitemporal-local",
+      usage: EMPTY_USAGE,
+      stopReason: "stop",
+      timestamp: Date.now(),
+    };
+
+    stream.push({ type: "start", partial: finalMsg });
+    stream.push({ type: "text_start", contentIndex: 0, partial: finalMsg });
+    stream.push({
+      type: "text_delta",
+      contentIndex: 0,
+      delta: synthesizedText,
+      partial: finalMsg,
+    });
+    stream.push({
+      type: "text_end",
+      contentIndex: 0,
+      content: synthesizedText,
+      partial: finalMsg,
+    });
+    stream.push({ type: "done", reason: "stop", message: finalMsg });
+    stream.end(finalMsg);
+  }
+
+  private planToolCallsForUserPrompt(rawText: string): Array<{
+    type: "toolCall";
+    id: string;
+    name: string;
+    arguments: Record<string, unknown>;
+  }> {
+    const vctx = this.adapter.getVaultContext();
+    const lower = rawText.toLowerCase();
+    const callId = () => `pi-tc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+
+    // 1. Explicit `/织入` or `/weave` or auto-detected weave intent
+    const isExplicitWeave = /^\/(织入|weave)(?=\s|$)/i.test(rawText);
+    const strippedWeave = rawText.replace(/^\/(织入|weave)\s*/i, "").trim();
+    const looksLikeQuestion =
+      /[?？]/.test(rawText) ||
+      /^(为什么|如何|怎么|总结|分析|查看|哪些|什么|是否|能否|盘点|梳理|诊断|对比|评估|解释|what|why|how|summarize|analyze|show|list|which|explain|compare)/i.test(
+        rawText,
+      );
+    const hasTemporalOrCausalMarker =
+      /\b202\d-\d{2}-\d{2}\b/.test(rawText) ||
+      /^\[(fact|note|idea|decision|principle)\]/i.test(rawText) ||
+      /(<-|->|\bcauses:|\bsupports:|\bfalsifies:)/.test(rawText) ||
+      (/(决定|决议|签署|发现|核实|立项|止损|证伪|采纳|放弃|上线|回滚)/.test(rawText) &&
+        !looksLikeQuestion);
+
+    const shouldWeave =
+      isExplicitWeave ||
+      (this.forceIntentOverride === "weave" && !rawText.startsWith("/")) ||
+      (this.forceIntentOverride === "auto" &&
+        !rawText.startsWith("/") &&
+        !looksLikeQuestion &&
+        hasTemporalOrCausalMarker);
+
+    if (shouldWeave && (strippedWeave || rawText)) {
+      return [
+        {
+          type: "toolCall",
+          id: callId(),
+          name: "keystone_upsert",
+          arguments: {
+            raw_text: strippedWeave || rawText,
+          },
+        },
+      ];
+    }
+
+    // 2. Stale / Falsification Diagnosis (`/诊断` / `/stale`)
+    if (
+      /^\/(诊断|stale|diagnose)(?=\s|$)/i.test(rawText) ||
+      (lower.includes("stale") && !lower.includes("distill")) ||
+      rawText.includes("证伪") ||
+      rawText.includes("失效") ||
+      rawText.includes("待复核")
+    ) {
+      return [
+        {
+          type: "toolCall",
+          id: callId(),
+          name: "keystone_recall",
+          arguments: {
+            query: rawText,
+            seed_node_id: vctx.focused_node_id ?? undefined,
+            include_principles: true,
+          },
+        },
+        {
+          type: "toolCall",
+          id: callId(),
+          name: "keystone_invalidate",
+          arguments: {
+            target_node_id: vctx.focused_node_id ?? undefined,
+            include_downstream_stale: true,
+          },
+        },
+      ];
+    }
+
+    // 3. What-If Counterfactual Branch (`/推演` / `/what-if`)
+    if (
+      /^\/(推演|what-if|whatif)(?=\s|$)/i.test(rawText) ||
+      lower.includes("what-if") ||
+      lower.includes("what if") ||
+      rawText.includes("平行分支") ||
+      rawText.includes("平行") ||
+      rawText.includes("反事实")
+    ) {
+      const focusNode = vctx.focused_node_id
+        ? vctx.nodes.find((n) => cleanId(n.node_id) === cleanId(vctx.focused_node_id!))
+        : undefined;
+      const staleNodes = vctx.nodes.filter((n) => n.status === "stale");
+      const decisions = vctx.nodes.filter((n) => n.node_type === "decision");
+      const pivot = focusNode ?? staleNodes[0] ?? decisions[0] ?? vctx.nodes[0];
+      const pivotId = pivot ? `#${cleanId(pivot.node_id)}` : "#d-401";
+      const isZh = this.lang === "zh";
+      const pid = vctx.project_id;
+      const slug =
+        pid === "three-body-crisis"
+          ? "lightsail-curvature-fleet"
+          : pid === "distributed-kv-incident"
+            ? "strict-quorum-read"
+            : "escrow-milestone-audit";
+      const title =
+        pid === "three-body-crisis"
+          ? isZh
+            ? "平行推演：全量光速曲率舰队与广播冗余"
+            : "What-If: Full Curvature Fleet & Broadcast Redundancy"
+          : pid === "distributed-kv-incident"
+            ? isZh
+              ? "平行推演：双副本同步 Quorum + ReadIndex"
+              : "What-If: Dual-Replica Quorum + ReadIndex"
+            : isZh
+              ? "平行推演：里程碑共管与穿透核验前置"
+              : "What-If: Milestone Escrow & Upfront Verification";
+      const hypothesis =
+        pid === "three-body-crisis"
+          ? isZh
+            ? "若在危机纪元初期即绕过恒星级战舰方案，全量押注光速曲率驱动与黑暗森林广播威慑冗余"
+            : "Assume bypassing conventional fusion warships to fund light-speed curvature propulsion and dark-forest broadcast redundancy"
+          : pid === "distributed-kv-incident"
+            ? isZh
+              ? "若在 Raft 租约设计阶段强制开启 ReadIndex 多数派校验，彻底阻断旧 Leader 脏读"
+              : "Assume enforcing ReadIndex quorum verification from day one to eliminate stale leader reads"
+            : isZh
+              ? "若在立项首日强制启用第三方资金共管账户与分阶段里程碑审计，完全规避单点垫资敞口"
+              : "Assume upfront license verification and milestone-gated escrow account from day one";
+      const decisionContent =
+        pid === "three-body-crisis"
+          ? isZh
+            ? "关停常规聚变战舰产线，将全部资源转入环日曲率引擎试验场与引力波发射器阵列"
+            : "Decommission conventional fusion yards and redirect resources to circumsolar curvature engine trials"
+          : pid === "distributed-kv-incident"
+            ? isZh
+              ? "所有跨机房 KV 读取统一走 Quorum 校验，牺牲 0.8ms 尾延迟换取线性一致性"
+              : "Route all cross-AZ KV reads through Quorum ReadIndex at <0.8ms tail cost for linearizability"
+            : isZh
+              ? "将首期算力预付款锁入银行共管户，待核心资质原件核验通过后分批释放"
+              : "Lock initial compute prepayment in bank escrow and release only after primary qualification audit";
+
+      return [
+        {
+          type: "toolCall",
+          id: callId(),
+          name: "keystone_recall",
+          arguments: {
+            seed_node_id: pivotId,
+            include_principles: true,
+          },
+        },
+        {
+          type: "toolCall",
+          id: callId(),
+          name: "keystone_branch_what_if",
+          arguments: {
+            branch_slug: slug,
+            pivot_node_id: pivotId,
+            title,
+            hypothesis,
+            decision_content: decisionContent,
+            auto_execute: false,
+          },
+        },
+      ];
+    }
+
+    // 4. Distill Principle (`/沉淀` / `/distill`)
+    if (
+      /^\/(沉淀|distill|principle)(?=\s|$)/i.test(rawText) ||
+      lower.includes("distill") ||
+      rawText.includes("提炼原则") ||
+      rawText.includes("沉淀原则") ||
+      rawText.includes("原则") ||
+      rawText === "/沉淀"
+    ) {
+      const falsified = vctx.nodes.filter((n) => n.status === "falsified");
+      const stale = vctx.nodes.filter((n) => n.status === "stale");
+      const sources = [...falsified, ...stale].slice(0, 4).map((n) => cleanId(n.node_id));
+      if (sources.length === 0 && vctx.nodes[0]) {
+        sources.push(cleanId(vctx.nodes[0].node_id));
+      }
+      const isZh = this.lang === "zh";
+      const pid = vctx.project_id;
+      const draftTitle =
+        pid === "three-body-crisis"
+          ? isZh
+            ? "跨代际技术路线禁止单一聚变锁定原则"
+            : "Cross-Generational Multi-Path Propulsion Principle"
+          : pid === "distributed-kv-incident"
+            ? isZh
+              ? "跨机房租约续期强制多数派时钟校验原则"
+              : "Cross-AZ Lease Quorum ReadIndex Verification Principle"
+            : isZh
+              ? "重资产前置投入的双重穿透核验与止损共管原则"
+              : "Upfront Qualification Verification & Milestone Escrow Principle";
+      const draftContent =
+        pid === "three-body-crisis"
+          ? isZh
+            ? "在基础物理被锁死或存在高维打击不确定性时，严禁将全部战略资源押注于单一常规推进路线；必须保留至少 35% 预算用于曲率驱动与引力波威慑冗余备份。"
+            : "Under fundamental physics lock or dimensional strike uncertainty, never allocate 100% of resources to conventional propulsion; reserve >=35% for curvature propulsion and broadcast deterrence."
+          : pid === "distributed-kv-incident"
+            ? isZh
+              ? "任何依赖本地单调时钟的 Leader Lease 优化，在遭遇非对称网络分区时必须降级为 ReadIndex 多数派心跳确认，严禁仅凭本地租约直接返回强一致读请求。"
+              : "Any leader lease relying on local monotonic clocks must fall back to ReadIndex quorum heartbeat confirmation under asymmetric partition."
+            : isZh
+              ? "凡涉及专有算力锁定、硬件定制或大额预付款的合资/合作立项，必须在完成底层资质原件穿透核验并签署带银行共管触发条件的排他止损协议后，方可释放首期资金。"
+              : "All capital-intensive partnerships must complete primary-source license verification and establish a milestone-gated escrow account before disbursement.";
+
+      return [
+        {
+          type: "toolCall",
+          id: callId(),
+          name: "keystone_recall",
+          arguments: {
+            include_principles: true,
+          },
+        },
+        {
+          type: "toolCall",
+          id: callId(),
+          name: "keystone_distill_principle",
+          arguments: {
+            title: draftTitle,
+            content: draftContent,
+            derived_from: sources,
+            commit_immediately: false,
+          },
+        },
+      ];
+    }
+
+    // 5. Default: Bi-Temporal Context Recall (`/总结`, `/实体`, or free-form causal Q&A)
+    return [
+      {
+        type: "toolCall",
+        id: callId(),
+        name: "keystone_recall",
+        arguments: {
+          query: rawText,
+          seed_node_id: vctx.focused_node_id ?? undefined,
+          entity: vctx.highlighted_entity ?? undefined,
+          as_of_time: vctx.scrubber_timestamp ?? undefined,
+          branch_id: vctx.active_branch_id,
+          include_principles: true,
+        },
+      },
+    ];
+  }
+
+  private synthesizeGroundedMarkdown(userText: string, toolResultMsgs: any[]): string {
+    const vctx = this.adapter.getVaultContext();
+    const isZh = this.lang === "zh";
+    const lower = userText.toLowerCase();
+
+    // Check if a write (`keystone_upsert`) just executed
+    const writeMsg = toolResultMsgs.find((m) => m.toolName === "keystone_upsert");
+    if (writeMsg?.details) {
+      const d = writeMsg.details;
+      return isZh
+        ? `<p>已通过 <code>pi-agent-core</code> 调用 <code>keystone_upsert</code> 将输入结构化为 <b>${d.nodeType.toUpperCase()}</b> 节点 <code>#${d.nodeId}</code>，写入 <code>${d.filePath}</code> 并同步至 SQLite。</p>`
+        : `<p>Structured input via <code>pi-agent-core</code> → <code>keystone_upsert</code> as <b>${d.nodeType.toUpperCase()}</b> node <code>#${d.nodeId}</code> in <code>${d.filePath}</code>.</p>`;
+    }
+
+    // Check if `keystone_invalidate` audit ran
+    const invMsg = toolResultMsgs.find((m) => m.toolName === "keystone_invalidate");
+    if (invMsg?.details) {
+      const falsified = vctx.nodes.filter((n) => n.status === "falsified");
+      const stale = vctx.nodes.filter((n) => n.status === "stale");
+      const falEdges = vctx.edges.filter((e) => e.polarity === "negative" || e.relation === "falsifies");
+      const fBullets =
+        falsified
+          .map((n) => {
+            const killer = falEdges.find((e) => cleanId(e.target_id) === cleanId(n.node_id));
+            const killerHtml = killer ? `<code>#${cleanId(killer.source_id)}</code>` : isZh ? "新事实" : "new evidence";
+            const invDate = n.invalidated_at ? ` <code>@${n.invalidated_at}</code>` : "";
+            return `<li><code>#${cleanId(n.node_id)}</code> ${isZh ? "被" : "falsified by"} ${killerHtml}${invDate} — ${n.content}</li>`;
+          })
+          .join("") || (isZh ? "<li>当前无已证伪节点</li>" : "<li>No falsified nodes</li>");
+      const sBullets =
+        stale
+          .map(
+            (n) =>
+              `<li><code>#${cleanId(n.node_id)}</code> <code>cases/${n.case_id}.md</code> — ${n.content}</li>`,
+          )
+          .join("") || (isZh ? "<li>当前无待复核节点</li>" : "<li>No stale nodes</li>");
+
+      return isZh
+        ? `<p>证伪不会删除节点：被推翻的节点保留并记录 <code>invalidated_at</code>，再沿正向因果边把下游标为待复核。</p><p><b>证伪源</b></p><ul>${fBullets}</ul><p><b>受影响的待复核节点</b></p><ul>${sBullets}</ul>`
+        : `<p>Falsification is non-destructive: invalidated nodes are kept with <code>invalidated_at</code>, and downstream nodes along positive edges become stale.</p><p><b>Falsified</b></p><ul>${fBullets}</ul><p><b>Stale downstream</b></p><ul>${sBullets}</ul>`;
+    }
+
+    // Check if `keystone_branch_what_if` ran
+    const whatIfMsg = toolResultMsgs.find((m) => m.toolName === "keystone_branch_what_if");
+    if (whatIfMsg?.details) {
+      const d = whatIfMsg.details;
+      return isZh
+        ? `<p>以 <code>${d.pivotNodeId}</code> 为分叉锚点构建反事实世界线 <code>what-if/${d.branchSlug}</code>（沙盒隔离推演，同时自动分叉当前 <code>pi</code> 会话树，不修改 <code>main</code> 主干）：</p>`
+        : `<p>Counterfactual worldline <code>what-if/${d.branchSlug}</code> anchored at <code>${d.pivotNodeId}</code> (isolated in SQLite sandbox + forked <code>pi</code> session tree):</p>`;
+    }
+
+    // Check if `keystone_distill_principle` ran
+    const distillMsg = toolResultMsgs.find((m) => m.toolName === "keystone_distill_principle");
+    if (distillMsg?.details) {
+      const d = distillMsg.details;
+      const srcRefs = (d.sourceNodes as string[]).map((s) => `<code>#${cleanId(s)}</code>`).join(" ");
+      return isZh
+        ? `<p>根据证伪链路 ${srcRefs} 起草了一条原则。可以直接修改，确认后写入 <code>principles/core-principles.md</code>；之后所有内置或外部 Agent 在 <code>keystone_recall</code> 时都会优先召回它。</p>`
+        : `<p>Here is a principle drafted from ${srcRefs}. Edit it inline and commit to <code>principles/core-principles.md</code>; it will be recalled with high priority by every agent.</p>`;
+    }
+
+    // Check if `/实体` or entity query
+    if (
+      /^\/(实体|entity|trace)(?=\s|$)/i.test(userText) ||
+      userText.includes("实体") ||
+      lower.includes("entity") ||
+      userText.includes("人物") ||
+      userText.includes("角色") ||
+      userText.includes("@")
+    ) {
+      const counts = new Map<string, { count: number; cases: Set<string>; nodes: string[] }>();
+      for (const n of vctx.nodes) {
+        for (const ent of n.entities) {
+          const prev = counts.get(ent) ?? { count: 0, cases: new Set<string>(), nodes: [] };
+          prev.count += 1;
+          prev.cases.add(n.case_id);
+          if (prev.nodes.length < 4) prev.nodes.push(`<code>#${cleanId(n.node_id)}</code>`);
+          counts.set(ent, prev);
+        }
+      }
+      const rows = Array.from(counts.entries())
+        .sort((a, b) => b[1].count - a[1].count)
+        .slice(0, 6)
+        .map(([ent, info]) =>
+          isZh
+            ? `<li><strong>@${ent}</strong> · ${info.cases.size} 份案卷 · ${info.count} 个节点 ${info.nodes.join(" ")}</li>`
+            : `<li><strong>@${ent}</strong> · ${info.cases.size} docs · ${info.count} nodes ${info.nodes.join(" ")}</li>`,
+        )
+        .join("");
+      return isZh
+        ? `<p>点击实体即可在画布单独点亮它的跨案卷轨迹：</p><ul>${rows}</ul>`
+        : `<p>Click an entity to light up its cross-doc thread on the canvas:</p><ul>${rows}</ul>`;
+    }
+
+    // Project / Audit summary (`/总结` / `/audit`)
+    const facts = vctx.nodes.filter((n) => n.node_type === "fact");
+    const decisions = vctx.nodes.filter((n) => n.node_type === "decision");
+    const falsified = vctx.nodes.filter((n) => n.status === "falsified");
+    const stale = vctx.nodes.filter((n) => n.status === "stale");
+    const principles = vctx.nodes.filter((n) => n.node_type === "principle" || n.layer >= 5);
+
+    if (
+      /^\/(总结|summary|audit)(?=\s|$)/i.test(userText) ||
+      userText.includes("总结") ||
+      userText.includes("概览") ||
+      userText.includes("主线") ||
+      lower.includes("audit") ||
+      lower.includes("summary") ||
+      lower.includes("overview")
+    ) {
+      const fRef = facts[0] ? `<code>#${cleanId(facts[0].node_id)}</code>` : `<code>#f-101</code>`;
+      const dRef = decisions[0] ? `<code>#${cleanId(decisions[0].node_id)}</code>` : `<code>#d-401</code>`;
+      const xRef = falsified[0] ? `<code>#${cleanId(falsified[0].node_id)}</code>` : "";
+      const xDate = falsified[0]?.invalidated_at ? ` <code>@${falsified[0].invalidated_at}</code>` : "";
+      const sRef = stale[0] ? `<code>#${cleanId(stale[0].node_id)}</code>` : "";
+      const pRef = principles[0] ? `<code>#${cleanId(principles[0].node_id)}</code>` : `<code>#prin-001</code>`;
+
+      return isZh
+        ? `<p><b>${vctx.project_name}</b> 因果脉络巡检：</p><ul>` +
+            `<li><b>关键事实与决策</b>：共 ${facts.length} 条事实（始于 ${fRef}）与 ${decisions.length} 项决策（核心锚点 ${dRef}）。</li>` +
+            `<li><b>双时态证伪传导</b>：${falsified.length} 个假说被非破坏性证伪 ${xRef}${xDate}，传导产生 <b>${stale.length}</b> 个待复核节点 ${sRef}。</li>` +
+            `<li><b>原则沉淀</b>：关联 ${principles.length} 条长期原则（${pRef}）。</li></ul>`
+        : `<p><b>${vctx.project_name}</b> Causal Synthesis:</p><ul>` +
+            `<li><b>Facts &amp; Decisions</b>: ${facts.length} facts (from ${fRef}) and ${decisions.length} decisions (anchor ${dRef}).</li>` +
+            `<li><b>Bi-Temporal Invalidation</b>: ${falsified.length} falsified ${xRef}${xDate}, cascading to <b>${stale.length}</b> stale nodes ${sRef}.</li>` +
+            `<li><b>Principles</b>: ${principles.length} reusable principles (${pRef}).</li></ul>`;
+    }
+
+    // Focused node / general contextual Q&A
+    const mentionedIds = Array.from(userText.matchAll(/#([a-zA-Z0-9_-]+)/g)).map((m) => cleanId(m[1]));
+    const focusId = vctx.focused_node_id ? cleanId(vctx.focused_node_id) : null;
+    const seedIds = new Set([...mentionedIds, ...(focusId ? [focusId] : [])]);
+    let matched = vctx.nodes.filter((n) => seedIds.has(cleanId(n.node_id)));
+    if (matched.length === 0) {
+      const keyword = lower.replace(/[?？。.!！]/g, "").slice(0, 6);
+      matched = vctx.nodes.filter(
+        (n) => (keyword && n.content.toLowerCase().includes(keyword)) || n.status !== "active",
+      );
+    }
+    const picked = (matched.length > 0 ? matched : vctx.nodes).slice(0, 4);
+    const rows = picked
+      .map(
+        (n) =>
+          `<li><code>#${cleanId(n.node_id)}</code> ${n.node_type} · ${n.status}${n.event_time ? ` · <code>@${n.event_time}</code>` : ""} — ${n.content}</li>`,
+      )
+      .join("");
+
+    return isZh
+      ? `<p>结合当前上下文召回到以下最相关的节点：</p><ul>${rows}</ul><p>点击节点会在画布中定位；如果这段内容其实是一条新事实，可以直接织入当前案卷。</p>`
+      : `<p>Most relevant nodes for the current context:</p><ul>${rows}</ul><p>Click a node to locate it on the canvas, or weave your text as a new fact.</p>`;
+  }
+}
+

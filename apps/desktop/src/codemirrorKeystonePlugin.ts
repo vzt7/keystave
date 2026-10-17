@@ -19,7 +19,8 @@ export interface KeystoneTokenMatch {
     | "date_tag"
     | "entity_tag"
     | "edge_positive"
-    | "edge_negative";
+    | "edge_negative"
+    | "source_ref";
   label: string;
   subkind?: string;
   raw: string;
@@ -53,6 +54,15 @@ export function scanKeystoneLineTokens(lineText: string, lineStartOffset = 0): K
       regex: /\(stale\)/g,
       kind: "status_stale",
       formatLabel: () => "STALE",
+    },
+    {
+      regex: /(?:-\s*)?@(?:source|引用|来源):\s*(sources\/[^\s"]+?\.md(?:#L\d+(?:-L?\d+)?)?)(?:\s+"([^"]+)")?/g,
+      kind: "source_ref",
+      formatLabel: (m) => {
+        const shortTarget = m[1].replace(/^sources\//, "");
+        return m[2] ? `SOURCE · ${m[2]} (${shortTarget})` : `SOURCE · ${shortTarget}`;
+      },
+      getSubkind: (m) => (m[2] ? `${m[1]} "${m[2]}"` : m[1]),
     },
     {
       regex: /(?:<-\s*(?:causes|supports|depends_on)|->\s*links):/g,
@@ -116,7 +126,7 @@ export function extractNodeIdAtCursorLine(docText: string, cursorLineNumber: num
   const lines = docText.split("\n");
   const startIdx = Math.min(Math.max(0, cursorLineNumber - 1), lines.length - 1);
 
-  for (let i = startIdx; i >= Math.max(0, startIdx - 5); i--) {
+  for (let i = startIdx; i >= Math.max(0, startIdx - 8); i--) {
     const line = lines[i] ?? "";
     const m = line.match(/^\s*-\s*\[[a-zA-Z_]+\]\s*(#[a-zA-Z0-9_-]+)/);
     if (m) {
@@ -147,12 +157,18 @@ class KeystonePillWidget extends WidgetType {
 
   override toDOM(): HTMLElement {
     const span = document.createElement("span");
-    const subClass = this.token.subkind ? ` cm-ks-type-${this.token.subkind}` : "";
+    const subClass =
+      this.token.subkind && this.token.kind === "node_type"
+        ? ` cm-ks-type-${this.token.subkind}`
+        : "";
     span.className = `cm-ks-pill cm-ks-${this.token.kind}${subClass}`;
     span.textContent = this.token.label;
     span.title = `${this.token.raw}`;
     span.dataset.raw = this.token.raw;
     span.dataset.kind = this.token.kind;
+    if (this.token.subkind) {
+      span.dataset.subkind = this.token.subkind;
+    }
     return span;
   }
 
@@ -260,7 +276,11 @@ export function createKeystoneLivePreviewExtension(options?: {
                 trimmed.startsWith("!") ||
                 trimmed.startsWith("- <-") ||
                 trimmed.startsWith("- ->") ||
-                trimmed.startsWith("- !"));
+                trimmed.startsWith("- !") ||
+                trimmed.startsWith("- @source:") ||
+                trimmed.startsWith("@source:") ||
+                trimmed.startsWith("- @引用:") ||
+                trimmed.startsWith("- @来源:"));
 
             if (isIndentedEdge) {
               builder.add(line.from, line.from, Decoration.line({ class: "cm-ks-indented-edge-line" }));

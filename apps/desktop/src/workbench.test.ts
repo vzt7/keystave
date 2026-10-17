@@ -234,7 +234,10 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('data-layout-algorithms="dag_layered,chronological,radial_hub,compact_matrix"'));
   assert.ok(html.includes('data-edge-ux="soft-spline-camera-reactive"'));
   assert.ok(html.includes('data-3d-territory-padding="spacious"'));
-  assert.ok(html.includes("sidebar-mutation-compact-wrap"));
+  assert.ok(html.includes('data-tab-panel="entities" hidden'));
+  assert.ok(html.includes('id="sidebar-entity-list"'));
+  assert.ok(html.includes('data-tab-panel="mutations" hidden'));
+  assert.ok(html.includes('id="sidebar-mutation-list"'));
 
   // 5. Unified hover-droplist + click-to-cycle buttons for View Mode & Layout, removed bottom-left card preview, tilted ground-plane 2.5D territories, free node drag auto-save, and single-node hover lift vs selection-only chain highlight
   assert.ok(html.includes('id="view-mode-dropdown-wrap"'));
@@ -275,7 +278,7 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('id="agent-composer-input"'));
   assert.ok(
     html.includes(
-      'data-agent-skills="audit_project,inspect_stale,trace_entities,propose_what_if,distill_principle"',
+      'data-agent-skills="audit_project,inspect_stale,trace_entities,propose_what_if,distill_principle,extract_source"',
     ),
   );
   assert.ok(html.includes('data-external-agents="claude-code,cursor,codex-cli"'));
@@ -530,4 +533,60 @@ test("Critically-damped log-zoom spring provides smooth S-curve damping and zero
   assert.ok(Math.abs(state.zoom - targetAfterWheel) < 1e-3);
 });
 
+test("Three-Tier Epistemic Funnel: tokenizes - @source: citations, parses specs, creates source notes, and extracts nodes into cases", async () => {
+  const { parseSourceCitationSpec } = await import("./browserEntry.ts");
 
+  // 1. CodeMirror 6 Live-Preview scanner tokenizes indented `- @source:` provenance lines
+  const sourceLine = '  - @source: sources/2026-06-17-w-meeting.md#L6-L10 "6月17日晚间语音通话随记"';
+  const tokens = scanKeystoneLineTokens(sourceLine, 0);
+  assert.equal(tokens.length, 1);
+  assert.equal(tokens[0].kind, "source_ref");
+  assert.equal(
+    tokens[0].subkind,
+    'sources/2026-06-17-w-meeting.md#L6-L10 "6月17日晚间语音通话随记"',
+  );
+
+  // 2. parseSourceCitationSpec extracts relPath, startLine, endLine, and optional label
+  const parsed = parseSourceCitationSpec(tokens[0].subkind!);
+  assert.equal(parsed.relPath, "sources/2026-06-17-w-meeting.md");
+  assert.equal(parsed.startLine, 6);
+  assert.equal(parsed.endLine, 10);
+  assert.equal(parsed.label, "6月17日晚间语音通话随记 · L6-10");
+
+  // 3. KeystoneWorkbenchIpcClient supports createSourceFile & extractFromSourceToCase
+  const client = new KeystoneWorkbenchIpcClient();
+  const initialFiles = client.getSnapshot().vault_files.length;
+  await client.createSourceFile(
+    "2026-06-29-due-diligence-memo",
+    "6月29日供应链穿透核验随写",
+    "## 现场访谈随记\n\n- 发现二道贩子伪造海关报关单原件。\n",
+    "2025-w-partnership",
+  );
+  assert.equal(client.getSnapshot().vault_files.length, initialFiles + 1);
+  assert.equal(
+    client.getSnapshot().active_file_path,
+    "sources/2026-06-29-due-diligence-memo.md",
+  );
+
+  const beforeNodes = client.getSnapshot().latest_frame.node_count;
+  await client.extractFromSourceToCase(
+    "sources/2026-06-29-due-diligence-memo.md",
+    "2025-w-partnership",
+    "发现二道贩子伪造海关报关单原件",
+    "L3-L5",
+  );
+  assert.equal(client.getSnapshot().latest_frame.node_count, beforeNodes + 1);
+  assert.ok(
+    client
+      .getSnapshot()
+      .active_file_content.includes(
+        '- @source: sources/2026-06-29-due-diligence-memo.md#L3-L5',
+      ),
+  );
+
+  // 4. Workbench HUD exposes epistemic funnel attributes and buttons
+  const html = renderWorkbenchHudHtml(client.getSnapshot());
+  assert.ok(html.includes('data-epistemic-funnel="sources-cases-principles"'));
+  assert.ok(html.includes('id="new-source-btn"'));
+  assert.ok(html.includes('id="extract-source-to-case-btn"'));
+});

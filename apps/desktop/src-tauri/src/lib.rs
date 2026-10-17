@@ -269,6 +269,47 @@ impl TauriHostBridge {
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "create_source_file" => {
+                let source_id = payload
+                    .get("source_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("source-note");
+                let title = payload
+                    .get("title")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("随写与来源手稿");
+                let content = payload
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let linked_case_id = payload
+                    .get("linked_case_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let snap = wb.create_source_file(source_id, title, content, linked_case_id)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "extract_from_source_to_case" => {
+                let source_path = payload
+                    .get("source_path")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let case_id = payload
+                    .get("case_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let raw_excerpt = payload
+                    .get("raw_excerpt")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let line_range = payload
+                    .get("line_range")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let snap =
+                    wb.extract_from_source_to_case(source_path, case_id, raw_excerpt, line_range)?;
+                Ok(serde_json::to_value(snap)?)
+            }
             "snapshot_state" => {
                 let snap = wb.snapshot_state()?;
                 Ok(serde_json::to_value(snap)?)
@@ -458,5 +499,43 @@ mod tests {
             .unwrap()
             .iter()
             .any(|m| m["source_channel"] == "mcp:claude-code"));
+
+        let r16 = bridge
+            .dispatch_ipc_command(
+                "create_source_file",
+                json!({
+                    "source_id": "2026-07-01-board-notes",
+                    "title": "7月1日投委会复盘随记",
+                    "content": "2026-07-01 @老张 在投委会上确认：所有新合资主体必须先完成穿透尽调与共管开户。",
+                    "linked_case_id": "2025-w-partnership"
+                }),
+            )
+            .expect("ipc 16 create_source_file");
+        assert_eq!(r16["active_file_path"], "sources/2026-07-01-board-notes.md");
+        assert!(
+            r16["vault_files"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["rel_path"] == "sources/2026-07-01-board-notes.md"
+                    && f["kind"] == "source")
+        );
+
+        let r17 = bridge
+            .dispatch_ipc_command(
+                "extract_from_source_to_case",
+                json!({
+                    "source_path": "sources/2026-07-01-board-notes.md",
+                    "case_id": "2025-w-partnership",
+                    "raw_excerpt": "2026-07-01 @老张 在投委会上决定：所有新合资主体必须先完成穿透尽调与共管开户",
+                    "line_range": "L10-L12"
+                }),
+            )
+            .expect("ipc 17 extract_from_source_to_case");
+        assert_eq!(r17["active_file_path"], "cases/2025-w-partnership.md");
+        assert!(r17["active_file_content"]
+            .as_str()
+            .unwrap()
+            .contains("@source: sources/2026-07-01-board-notes.md#L10-L12"));
     }
 }

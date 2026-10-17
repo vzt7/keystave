@@ -91,6 +91,28 @@ fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
         "跨 4 份案卷与原则文档的商业尽调、暴雷证伪与共管止损全链路推演",
     );
 
+    let sources_dir = vault_root.join("sources");
+    let _ = std::fs::create_dir_all(&sources_dir);
+    let dd_source_path = sources_dir.join("2026-06-26-due-diligence-raw.md");
+    if !dd_source_path.exists() {
+        let _ = std::fs::write(
+            &dd_source_path,
+            r##"# 2026-06-26 第三方资信调查与算力合同解约沟通原始底稿
+
+> 类型：自由随写 / 尽调事实底稿（未提炼手稿）
+> 关联卷宗：`cases/2025-w-partnership.md`, `cases/2025-q3-bridge-loan.md`
+
+## 1. 工商与司法穿透核查摘录（6月26日 11:30）
+- 委托 @陈律师 调取对方关联主体近 12 个月流水与涉诉记录，发现其宣称的“独家行业牌照”系挂靠过期主体，且实控人名下已有 2 起执行中股权冻结。
+- 所谓月底前注入首期资金不具备履约能力，此前关于“渠道资源真实可靠”的假说完全不成立。
+
+## 2. 机房算力供应商紧急磋商随记（6月26日 16:00）
+- 机房商务代表要求按前期意向函催缴 150 万首期预付款。
+- @陈律师 提出：我方可在 48 小时窗口期内援引补充备忘录第 4 条（合作方资信重大不利变化），将长租合同转为短期算力转租，预计可挽回 92% 预付款项（约 138 万）。
+"##,
+        );
+    }
+
     let ov = vault.overview()?;
     let has_demo_branch = ov.branches.iter().any(|b| b == "what-if/accept-offer");
     if !has_demo_branch {
@@ -126,6 +148,10 @@ fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
                         links: vec!["#prin-001".to_string()],
                         falsifies: vec![],
                         supersedes: vec![],
+                        sources: vec![
+                            "sources/2026-06-17-w-meeting.md#L6-L10 \"6月17日晚间语音通话随记\""
+                                .to_string(),
+                        ],
                     },
                     UpsertNodeInput {
                         id: "n-301".to_string(),
@@ -143,6 +169,7 @@ fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
                         links: vec![],
                         falsifies: vec![],
                         supersedes: vec![],
+                        sources: vec![],
                     },
                     UpsertNodeInput {
                         id: "d-401".to_string(),
@@ -159,6 +186,7 @@ fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
                         links: vec![],
                         falsifies: vec![],
                         supersedes: vec![],
+                        sources: vec![],
                     },
                     UpsertNodeInput {
                         id: "f-102".to_string(),
@@ -175,6 +203,10 @@ fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
                         links: vec![],
                         falsifies: vec![],
                         supersedes: vec![],
+                        sources: vec![
+                            "sources/2026-06-26-due-diligence-raw.md#L6-L9 \"第三方资信穿透核查底稿\""
+                                .to_string(),
+                        ],
                     },
                 ],
             },
@@ -215,6 +247,7 @@ fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
                     links: vec!["#prin-001".to_string()],
                     falsifies: vec![],
                     supersedes: vec![],
+                    sources: vec![],
                 },
                 UpsertNodeInput {
                     id: "w-02".to_string(),
@@ -231,6 +264,7 @@ fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
                     links: vec![],
                     falsifies: vec![],
                     supersedes: vec![],
+                    sources: vec![],
                 },
             ],
         })?;
@@ -271,6 +305,7 @@ fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
                         links: vec![],
                         falsifies: vec![],
                         supersedes: vec![],
+                        sources: vec![],
                     },
                     UpsertNodeInput {
                         id: "n-202".to_string(),
@@ -288,6 +323,10 @@ fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
                         links: vec!["#prin-001".to_string()],
                         falsifies: vec![],
                         supersedes: vec![],
+                        sources: vec![
+                            "sources/2026-06-26-due-diligence-raw.md#L11-L14 \"算力供应商磋商底稿\""
+                                .to_string(),
+                        ],
                     },
                     UpsertNodeInput {
                         id: "d-203".to_string(),
@@ -305,6 +344,7 @@ fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
                         links: vec!["#prin-001".to_string()],
                         falsifies: vec![],
                         supersedes: vec![],
+                        sources: vec![],
                     },
                 ],
             },
@@ -348,6 +388,7 @@ fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
                         links: vec![],
                         falsifies: vec![],
                         supersedes: vec![],
+                        sources: vec![],
                     },
                     UpsertNodeInput {
                         id: "d-302".to_string(),
@@ -365,6 +406,7 @@ fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
                         links: vec!["#prin-001".to_string()],
                         falsifies: vec![],
                         supersedes: vec![],
+                        sources: vec![],
                     },
                 ],
             },
@@ -426,6 +468,7 @@ fn seed_narrative_project(primary_root: &Path) -> Result<()> {
                     links: vec!["#prin-001".to_string()],
                     falsifies: vec![],
                     supersedes: vec![],
+                    sources: vec![],
                 },
                 UpsertNodeInput {
                     id: "n-301".to_string(),
@@ -442,6 +485,7 @@ fn seed_narrative_project(primary_root: &Path) -> Result<()> {
                     links: vec![],
                     falsifies: vec![],
                     supersedes: vec![],
+                    sources: vec![],
                 },
                 UpsertNodeInput {
                     id: "d-401".to_string(),
@@ -458,6 +502,7 @@ fn seed_narrative_project(primary_root: &Path) -> Result<()> {
                     links: vec![],
                     falsifies: vec![],
                     supersedes: vec![],
+                    sources: vec![],
                 },
                 UpsertNodeInput {
                     id: "f-102".to_string(),
@@ -474,6 +519,7 @@ fn seed_narrative_project(primary_root: &Path) -> Result<()> {
                     links: vec![],
                     falsifies: vec![],
                     supersedes: vec![],
+                    sources: vec![],
                 },
             ],
         },
@@ -521,6 +567,7 @@ fn seed_narrative_project(primary_root: &Path) -> Result<()> {
                     links: vec![],
                     falsifies: vec![],
                     supersedes: vec![],
+                    sources: vec![],
                 },
                 UpsertNodeInput {
                     id: "d-202".to_string(),
@@ -537,6 +584,7 @@ fn seed_narrative_project(primary_root: &Path) -> Result<()> {
                     links: vec!["#prin-001".to_string()],
                     falsifies: vec![],
                     supersedes: vec![],
+                    sources: vec![],
                 },
             ],
         },
@@ -593,6 +641,7 @@ fn seed_adr_project(primary_root: &Path) -> Result<()> {
                     links: vec!["#prin-001".to_string()],
                     falsifies: vec![],
                     supersedes: vec![],
+                    sources: vec![],
                 },
                 UpsertNodeInput {
                     id: "n-301".to_string(),
@@ -610,6 +659,7 @@ fn seed_adr_project(primary_root: &Path) -> Result<()> {
                     links: vec![],
                     falsifies: vec![],
                     supersedes: vec![],
+                    sources: vec![],
                 },
                 UpsertNodeInput {
                     id: "d-401".to_string(),
@@ -626,6 +676,7 @@ fn seed_adr_project(primary_root: &Path) -> Result<()> {
                     links: vec![],
                     falsifies: vec![],
                     supersedes: vec![],
+                    sources: vec![],
                 },
                 UpsertNodeInput {
                     id: "f-102".to_string(),
@@ -642,6 +693,7 @@ fn seed_adr_project(primary_root: &Path) -> Result<()> {
                     links: vec![],
                     falsifies: vec![],
                     supersedes: vec![],
+                    sources: vec![],
                 },
             ],
         },
@@ -690,6 +742,7 @@ fn seed_adr_project(primary_root: &Path) -> Result<()> {
                 links: vec!["#prin-001".to_string()],
                 falsifies: vec![],
                 supersedes: vec![],
+                sources: vec![],
             }],
         },
         "demo-seed",
@@ -1155,16 +1208,16 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
   /* Dedicated Full-Height Sidebar Panels switched via .obsidian-ribbon [data-sidebar-tab] */
   .sidebar-tab-panel {
-    display: none;
+    display: none !important;
     flex: 1;
     min-height: 0;
     flex-direction: column;
     overflow: hidden;
   }
-  .obsidian-sidebar[data-sidebar-tab="docs"] .sidebar-tab-panel[data-tab-panel="docs"],
-  .obsidian-sidebar[data-sidebar-tab="entities"] .sidebar-tab-panel[data-tab-panel="entities"],
-  .obsidian-sidebar[data-sidebar-tab="mutations"] .sidebar-tab-panel[data-tab-panel="mutations"] {
-    display: flex;
+  .obsidian-sidebar[data-sidebar-tab="docs"] > .sidebar-tab-panel[data-tab-panel="docs"],
+  .obsidian-sidebar[data-sidebar-tab="entities"] > .sidebar-tab-panel[data-tab-panel="entities"],
+  .obsidian-sidebar[data-sidebar-tab="mutations"] > .sidebar-tab-panel[data-tab-panel="mutations"] {
+    display: flex !important;
     animation: ksSidebarPanelIn 0.16s cubic-bezier(0.22, 1, 0.36, 1);
   }
   @keyframes ksSidebarPanelIn {
@@ -1182,7 +1235,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .sidebar-primary-mutations {
     flex: 1;
     min-height: 0;
-    display: flex;
     flex-direction: column;
     overflow: hidden;
   }
@@ -1284,6 +1336,41 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     padding: 0 5px;
     flex-shrink: 0;
   }
+  .tree-node-count.is-source-ref {
+    color: #A5B4FC;
+    border-color: rgba(129, 140, 248, 0.28);
+    background: rgba(99, 102, 241, 0.12);
+  }
+  .tree-item.kind-source .tree-icon {
+    color: #818CF8;
+  }
+  .tree-group-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 6px 8px 3px 8px;
+    margin-top: 4px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    color: var(--text-faint);
+    text-transform: uppercase;
+    user-select: none;
+  }
+  .tree-group-header:first-child {
+    margin-top: 0;
+  }
+  .tree-group-header.source-tier {
+    color: #818CF8;
+  }
+  .tree-group-header.principle-tier {
+    color: #F59E0B;
+  }
+  .tree-group-count {
+    font-size: 10px;
+    color: var(--text-faint);
+  }
   .tree-path {
     font-size: var(--fs-2xs);
     color: var(--text-faint);
@@ -1293,51 +1380,85 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     text-overflow: ellipsis;
   }
 
+  /* ── Entity Threads Panel inside Left Sidebar (`data-tab-panel="entities"`) ── */
   .entity-chips-wrap {
     display: flex;
-    flex-wrap: wrap;
-    align-content: flex-start;
-    gap: 6px;
-    padding: 2px 4px;
+    flex-direction: column;
+    gap: 4px;
+    padding: 2px 2px;
     overflow-y: auto;
     overflow-x: hidden;
     flex: 1;
+    min-height: 0;
   }
   .entity-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    background: #111117;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 3px;
+    width: 100%;
+    text-align: left;
+    background: #101016;
     color: var(--text-secondary);
     border: 1px solid var(--border-hairline);
-    border-radius: 5px;
-    padding: 4px 8px;
+    border-radius: 6px;
+    padding: 7px 9px;
     font-size: var(--fs-xs);
     font-family: var(--font-sans);
     font-weight: 500;
     cursor: pointer;
-    white-space: nowrap;
     flex-shrink: 0;
     transition: all 0.14s ease;
   }
   .entity-chip:hover {
-    border-color: var(--border-strong);
+    border-color: rgba(255, 255, 255, 0.14);
     color: var(--text-primary);
-    background: #181822;
+    background: #161620;
   }
   .entity-chip.active {
-    background: #222230;
+    background: #1A1A28;
     color: #FFFFFF;
-    border-color: rgba(255, 255, 255, 0.28);
+    border-color: rgba(245, 158, 11, 0.45);
+  }
+  .entity-chip-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+  }
+  .entity-chip-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-sm);
+    font-weight: 500;
+    color: inherit;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .entity-chip-sub {
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    color: var(--text-faint);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .entity-chip-count {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     color: var(--text-muted);
-    padding-left: 2px;
+    background: #15151E;
+    border: 1px solid var(--border-hairline);
+    border-radius: 4px;
+    padding: 0 5px;
+    flex-shrink: 0;
   }
 
-  /* ── Mutation Log Panel inside Left Sidebar ── */
+  /* ── Mutation Log Panel inside Left Sidebar (`data-tab-panel="mutations"`) ── */
   .mut-toggle-latest {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
@@ -1361,13 +1482,24 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #101015;
     border: 1px solid var(--border-hairline);
     border-radius: 6px;
-    padding: 6px 8px;
+    padding: 7px 9px;
     font-size: var(--fs-2xs);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
   }
   .mut-summary {
     color: var(--text-secondary);
-    margin-bottom: 3px;
-    line-height: 1.35;
+    line-height: 1.38;
+    font-size: var(--fs-xs);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mut-file-line {
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    color: var(--text-faint);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2168,6 +2300,179 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: rgba(244, 63, 94, 0.13);
     color: #FDA4AF;
     border: 1px solid rgba(244, 63, 94, 0.32);
+  }
+  .cm-ks-source_ref {
+    background: rgba(99, 102, 241, 0.14);
+    color: #C7D2FE;
+    border: 1px solid rgba(129, 140, 248, 0.34);
+    transition: border-color 0.14s ease, background 0.14s ease;
+  }
+  .cm-ks-source_ref:hover {
+    background: rgba(99, 102, 241, 0.24);
+    border-color: rgba(165, 180, 252, 0.6);
+  }
+
+  /* ── Epistemic Funnel Bar: Source Manuscript Extraction & Case Provenance Citations (#source-manuscript-bar) ── */
+  .source-manuscript-bar {
+    margin-top: 10px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    background: #0E0E16;
+    border: 1px solid rgba(129, 140, 248, 0.22);
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .smb-return-row {
+    display: flex;
+    align-items: center;
+  }
+  .smb-return-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 5px;
+    background: rgba(245, 158, 11, 0.12);
+    border: 1px solid rgba(245, 158, 11, 0.32);
+    color: #FCD34D;
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  .smb-return-btn:hover {
+    background: rgba(245, 158, 11, 0.2);
+    border-color: rgba(245, 158, 11, 0.5);
+  }
+  .smb-extract-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .smb-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    align-self: flex-start;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: rgba(99, 102, 241, 0.16);
+    border: 1px solid rgba(129, 140, 248, 0.32);
+    color: #A5B4FC;
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+  }
+  .smb-hint {
+    font-size: var(--fs-2xs);
+    color: var(--text-muted);
+    line-height: 1.45;
+  }
+  .smb-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .smb-link-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: #14141F;
+    border: 1px solid var(--border-hairline);
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    cursor: pointer;
+  }
+  .smb-link-chip:hover {
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+  .smb-extract-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 5px;
+    background: #6366F1;
+    border: 1px solid rgba(165, 180, 252, 0.4);
+    color: #FFFFFF;
+    font-family: var(--font-sans);
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.14s ease, transform 0.12s ease;
+  }
+  .smb-extract-btn:hover {
+    background: #4F46E5;
+  }
+  .smb-provenance-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .smb-prov-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .smb-prov-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    color: #C7D2FE;
+  }
+  .smb-prov-sub {
+    font-size: 10.5px;
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .smb-prov-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .smb-source-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 5px;
+    background: rgba(99, 102, 241, 0.12);
+    border: 1px solid rgba(129, 140, 248, 0.28);
+    color: #E0E7FF;
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    cursor: pointer;
+    max-width: 100%;
+    transition: all 0.14s ease;
+  }
+  .smb-source-chip:hover {
+    background: rgba(99, 102, 241, 0.22);
+    border-color: rgba(165, 180, 252, 0.52);
+  }
+  .smb-chip-range {
+    color: #818CF8;
+    font-weight: 600;
+  }
+  .smb-chip-label {
+    font-family: var(--font-sans);
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 180px;
   }
 
   @keyframes ksBreathingGlow {
@@ -3568,6 +3873,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: rgba(245, 158, 11, 0.15);
     color: #FCD34D;
   }
+  .proj-doc-kind-badge.source {
+    background: rgba(99, 102, 241, 0.16);
+    color: #A5B4FC;
+  }
   .proj-doc-path {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
@@ -3609,6 +3918,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .stat-pill.emerald i { background: #10B981; }
   .stat-pill.amber i { background: #F59E0B; }
   .stat-pill.rose i { background: #F43F5E; }
+  .stat-pill.indigo i { background: #818CF8; }
 
   /* ── In-Canvas Bottom-Right HUD & Integrated Help / Legend / Shortcuts Dialog ── */
   .canvas-zoom-hud {
@@ -4409,25 +4719,29 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             <span data-i18n="sidebar.docs">项目案卷</span>
             <span class="sidebar-count-pill" id="sidebar-doc-count-pill">4</span>
           </span>
-          <button class="ks-btn" id="new-case-btn" style="padding:2px 7px;font-size:var(--fs-2xs)"><span data-i18n="sidebar.newDoc">+ 新建</span></button>
+          <span style="display:inline-flex;align-items:center;gap:4px">
+            <button class="ks-btn" id="new-source-btn" title="新建自由随写或事实来源 (sources/*.md)" style="padding:2px 6px;font-size:var(--fs-2xs);border-color:rgba(129,140,248,0.28);color:#A5B4FC"><span data-i18n="sidebar.newSource">+ 随写</span></button>
+            <button class="ks-btn" id="new-case-btn" title="新建结构化卷宗 (cases/*.md)" style="padding:2px 6px;font-size:var(--fs-2xs)"><span data-i18n="sidebar.newDoc">+ 卷宗</span></button>
+          </span>
         </div>
         <ul id="vault-file-list"></ul>
       </section>
 
       <!-- Tab Panel 2: Full-Height Entity Threads -->
-      <section class="sidebar-tab-panel sidebar-primary-entities" data-tab-panel="entities">
+      <section class="sidebar-tab-panel sidebar-primary-entities" data-tab-panel="entities" hidden>
         <div class="sidebar-section-header">
           <span class="sidebar-header-label">
             <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_group_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7.5" r="3.2"/><path d="M3 19.5c0-3 2.7-5.2 6-5.2s6 2.2 6 5.2"/><circle cx="17" cy="8.5" r="2.5"/><path d="M16.5 14.5c2.5.3 4.5 2.1 4.5 4.8"/></svg>
             <span data-i18n="sidebar.entities">实体脉络</span>
             <span class="sidebar-count-pill" id="sidebar-entity-count-pill">0</span>
           </span>
+          <button type="button" class="ks-btn" id="clear-entity-filter-btn" style="display:none;padding:2px 6px;font-size:var(--fs-2xs)">All</button>
         </div>
         <div class="entity-chips-wrap" id="sidebar-entity-list"></div>
       </section>
 
       <!-- Tab Panel 3: Full-Height Mutation History -->
-      <section class="sidebar-tab-panel sidebar-primary-mutations" data-tab-panel="mutations">
+      <section class="sidebar-tab-panel sidebar-primary-mutations" data-tab-panel="mutations" hidden>
         <div class="sidebar-section-header">
           <span class="sidebar-header-label">
             <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_time_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
@@ -4672,6 +4986,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 <h1 class="obs-doc-title" id="obs-doc-title">2025 W 合伙立项与止损复盘</h1>
               </div>
               <div class="obs-properties-grid" id="obs-properties-grid"></div>
+              <div class="source-manuscript-bar" id="source-manuscript-bar" style="display:none"></div>
               <pre class="obs-raw-yaml-pre" id="obs-raw-yaml-pre"></pre>
             </div>
             <div id="cm6-editor-host"></div>

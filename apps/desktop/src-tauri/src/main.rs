@@ -1966,8 +1966,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex: 1;
     margin: 0;
   }
+  /* Left padding of `.cm-scroller` must stay `0`: anything left of the opaque gutter is a strip
+   * where horizontally scrolled lines remain visible next to the line numbers. Preview mode moves
+   * that breathing room *inside* the opaque gutter instead. */
   .unified-main-stage[data-stage-mode="preview"] .cm-scroller {
-    padding: 14px 26px 42px 14px;
+    padding: 14px 26px 42px 0;
+  }
+  .unified-main-stage[data-stage-mode="preview"] .cm-gutters {
+    padding-left: 14px !important;
   }
 
   /* Mode B: Right-Side Floating Drawer Container (when in "canvas" stage mode)
@@ -2297,7 +2303,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .cm-scroller {
     font-family: var(--font-mono) !important;
     line-height: 1.74 !important;
-    padding: 10px 14px 36px 4px;
+    /* No left padding: the gutter must sit flush against the container's left edge, otherwise the
+     * scroller keeps a see-through strip where scrolled lines show up beside the line numbers. */
+    padding: 10px 14px 36px 0;
   }
   /* CodeMirror keeps `.cm-gutters` at `position: sticky; left: 0; z-index: 200` while the scroller
    * scrolls horizontally. A transparent gutter therefore lets long lines slide *through* the line
@@ -2751,6 +2759,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .unified-main-stage[data-stage-mode="preview"] .drawer-view {
+    inset: 0;
+  }
+  /* Document view runs flush to the container's left edge so the line-number gutter touches the
+   * drawer border (the agent view keeps its 6px inset — it has no sticky gutter to protect). */
+  .unified-main-stage[data-stage-mode="canvas"] .drawer-view-doc {
     inset: 0;
   }
   .obsidian-editor-pane[data-right-view="doc"] .drawer-view-doc {
@@ -5620,7 +5633,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
       <!-- Layer B: Right Container (drag-resizable 300-920px in Canvas mode, default 560px; full-bleed in Preview / Agent Focus mode).
            Hosts two views behind one segmented switch: 文档 (pure document container) | 助理 (docked Agent panel). -->
-      <section class="obsidian-editor-pane canvas-doc-drawer" id="obsidian-editor-pane" data-drawer-state="peek" data-expand-trigger="hover-plus-click" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle" data-right-view="doc">
+      <section class="obsidian-editor-pane canvas-doc-drawer" id="obsidian-editor-pane" data-drawer-state="peek" data-expand-trigger="hover-plus-click" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click" data-right-view="doc">
         <div class="drawer-edge-grip" role="separator" aria-orientation="vertical"></div>
         <header class="drawer-head">
           <div class="drawer-view-seg" role="tablist" aria-label="Right panel view">

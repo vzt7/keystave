@@ -7443,7 +7443,8 @@ function initPureDocumentDrawerInteractions() {
       }
     });
 
-    // Clicking anywhere on the unexpanded (76px) or half-expanded (280px) Document Container expands it to the dragged width (560px by default)
+    // Rail clicks (76px / 18px) expand the container; a click on the expanded container's left
+    // drag grip collapses it back to the `peek` rail (same target as `Esc` and the canvas click-away).
     editorPane.addEventListener("click", (ev) => {
       if (suppressDrawerClick) {
         suppressDrawerClick = false;
@@ -7458,6 +7459,11 @@ function initPureDocumentDrawerInteractions() {
       if (canvasDrawerState === "peek") {
         ev.stopPropagation();
         setCanvasDrawerState("expanded");
+        return;
+      }
+      if (ev.clientX - editorPane.getBoundingClientRect().left <= DRAWER_GRIP_HIT_ZONE) {
+        ev.stopPropagation();
+        setCanvasDrawerState("peek");
       }
     });
 

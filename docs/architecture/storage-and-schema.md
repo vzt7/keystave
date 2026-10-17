@@ -1,6 +1,6 @@
-# Storage & Bi-Temporal AST Specification
+# Storage & Schema Specification
 
-## 1. Multi-Project Vault Directory Structure
+## 1. Multi-Project Vault Layout
 
 Each project occupies an isolated `<project_id>/` directory:
 
@@ -8,7 +8,7 @@ Each project occupies an isolated `<project_id>/` directory:
 <workspace-root>/<project_id>/
 ├── .gitignore                   # Ignores .keystone/graph.sqlite*
 ├── .keystone/
-│   ├── config.toml              # BYOK routing, default mode, theme, and viewport
+│   ├── config.toml              # BYOK routing (`api_key_env`), default mode, theme, viewport
 │   ├── graph.sqlite             # Derived bi-temporal graph & FTS5 index (rebuildable via `ks rebuild`)
 │   ├── modes/*.yml              # `decision_os.yml`, `narrative_engine.yml`, `adr_architect.yml`
 │   └── themes/*.yml             # `tva_timeline.yml`, `blueprint_cad.yml`, `outer_wilds_stars.yml`
@@ -17,11 +17,11 @@ Each project occupies an isolated `<project_id>/` directory:
 └── principles/*.md              # Tier 3: Cross-case principles, lore, or guidelines
 ```
 
+- **Path contract**: UI displays `<active_project_id>/<rel_path>`; backend IPC (`rel_path`) accepts paths relative to the active project root (`cases/<slug>.md`, `sources/<slug>.md`, `principles/<slug>.md`).
+
 ---
 
 ## 2. Case Markdown AST Grammar (`cases/*.md`)
-
-### Example
 
 ```markdown
 ---
@@ -51,33 +51,21 @@ summary: "口头承诺阶段先行投入精力，对方关键节点失约后及�
   - -> links: #prin-001
 ```
 
-### Node & Sub-item Syntax Rules
-1. **Node declaration line**:
-   `- [<node_type>] #<node_id> [@<event_time>] [@<entity_name>...] [(<modifier>...)] <content>`
-   - `[<node_type>]`: Case-insensitive type (`fact`, `note`, `idea`, `decision`, `outcome`, `canon`, `scene`, etc.), serialized lowercase, mapped to `Layer 1..5` by the active Mode schema.
-   - `#<node_id>`: Node ID (`#f-101`, or cross-case `#case_id/node_id`).
-   - `@<event_time>`: Token starting with a digit (ISO-8601 date/timestamp, e.g., `@2026-06-17`).
-   - `@<entity_name>`: Token starting with a non-digit (e.g., `@W女士`, `@AuthService`).
-   - `(<modifier>, ...)`: Optional comma-separated modifiers:
-     - `folded`: Hidden from default recall and canvas.
-     - `recorded @YYYY-MM-DD`: Transaction start time (`recorded_at`).
-     - `falsified @YYYY-MM-DD`: Non-destructive invalidation timestamp (`invalidated_at`).
-     - `stale`: Upstream dependency was falsified; requires review.
-2. **2-space indented edge & provenance lines**:
-   - Positive edges:
-     - `- <- causes: #src1, #src2` (`src -> current`, `CAUSES`, `positive`)
-     - `- <- supports: #src1` (`src -> current`, `SUPPORTS`, `positive`)
-     - `- <- depends_on: #src1` (`current -> src`, `DEPENDS_ON`, `positive`)
-     - `- -> links: #prin-001` (`current -> prin-001`, `LINKS`, `positive`)
-   - Negative edges:
-     - `- ! falsifies: #target1` (`current -> target1`, `FALSIFIES`, `negative`)
-     - `- ! supersedes: #old1` (`current -> old1`, `SUPERSEDES`, `negative`)
-   - Source provenance citation:
-     - `- @source: sources/<file>.md[#L<start>-L<end>] ["<label>"]`
+### Syntax Rules
+1. **Node line**: `- [<node_type>] #<node_id> [@<event_time>] [@<entity_name>...] [(<modifier>...)] <content>`
+   - `[<node_type>]`: Case-insensitive type (`fact`, `note`, `idea`, `decision`, `outcome`, `canon`, `scene`, etc.), serialized lowercase, mapped to `Layer 1..5`.
+   - `#<node_id>`: Node ID (`#f-101` or `#case_id/node_id`).
+   - `@<event_time>`: Token starting with a digit (ISO-8601 date/timestamp).
+   - `@<entity_name>`: Token starting with a non-digit.
+   - `(<modifier>, ...)`: Optional modifiers: `folded`, `recorded @YYYY-MM-DD`, `falsified @YYYY-MM-DD`, `stale`.
+2. **2-space indented sub-items**:
+   - Positive edges: `- <- causes: #id1, #id2`, `- <- supports: #id1`, `- <- depends_on: #id1`, `- -> links: #prin-001`
+   - Negative edges: `- ! falsifies: #target1`, `- ! supersedes: #old1`
+   - Source citation: `- @source: sources/<file>.md[#L<start>-L<end>] ["<label>"]`
 
 ---
 
-## 3. Principles Syntax (`principles/*.md`)
+## 3. Principles Grammar (`principles/*.md`)
 
 ```markdown
 ---
@@ -97,15 +85,8 @@ mode: "decision_os"
 
 ## 4. SQLite Schema DDL (`.keystone/graph.sqlite`)
 
-Initialization pragmas:
-```sql
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous = NORMAL;
-PRAGMA foreign_keys = ON;
-PRAGMA busy_timeout = 5000;
-```
+Pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`, `busy_timeout = 5000`.
 
-Tables:
 ```sql
 CREATE TABLE IF NOT EXISTS cases (
     case_id TEXT PRIMARY KEY,
@@ -214,9 +195,6 @@ CREATE TABLE IF NOT EXISTS mutation_log (
 
 ## 5. Sync & Undo Protocol
 
-1. **Direct write (`keystone_upsert` / `keystone_invalidate`)**:
-   - Store original `.md` content in `mutation_log.previous_markdown`.
-   - Weave AST updates into `.md` and write atomically.
-   - Update `cases`, `nodes`, `edges`, `node_entities`, `node_sources`, `nodes_fts`, and 3D layout coordinates in a single SQLite transaction (`<5ms`).
-2. **External file edit**: File watcher checks `BLAKE3` hash and syncs changed `.md` to SQLite in `<5ms`.
-3. **Undo**: Restore latest `undone = 0` `previous_markdown` from `mutation_log` to disk and re-sync SQLite.
+1. **Write (`keystone_upsert` / `keystone_invalidate`)**: Save original `.md` to `mutation_log.previous_markdown`, weave AST into `.md` atomically, and update SQLite tables + 3D layout coordinates in a single `<5ms` transaction.
+2. **File Watcher**: Compute `BLAKE3` hash on external `.md` save and incrementally sync SQLite in `<5ms`.
+3. **Undo**: Restore latest `undone = 0` `previous_markdown` from `mutation_log` and re-sync SQLite.

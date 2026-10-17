@@ -1,6 +1,6 @@
-# MCP Protocol, Recall & Invalidation Specification
+# Protocols & IPC Specification
 
-## 1. MCP Tools Overview (`ks mcp`)
+## 1. External MCP Tools (`ks mcp` over stdio JSON-RPC)
 
 | Tool | Purpose |
 | :--- | :--- |
@@ -10,11 +10,7 @@
 | `keystone_branch_what_if` | Create sandbox branch `what-if/<slug>` from a pivot node in SQLite without mutating mainline `.md` |
 | `keystone_overview` | Return cases, tracks, top `@entity` counts, `stale` node count, and recent mutations |
 
----
-
-## 2. JSON Schemas
-
-### 2.1 `keystone_recall`
+### 1.1 `keystone_recall` Schema
 ```json
 {
   "type": "object",
@@ -30,7 +26,7 @@
 }
 ```
 
-### 2.2 `keystone_upsert`
+### 1.2 `keystone_upsert` Schema
 ```json
 {
   "type": "object",
@@ -75,7 +71,7 @@
 }
 ```
 
-### 2.3 `keystone_invalidate`
+### 1.3 `keystone_invalidate` Schema
 ```json
 {
   "type": "object",
@@ -92,7 +88,34 @@
 
 ---
 
-## 3. Core SQL Algorithms
+## 2. Internal Tauri v2 IPC Commands (`src-tauri` <-> `src`)
+
+All `rel_path` arguments are relative to the active project's Vault root (`cases/<slug>.md`, `sources/<slug>.md`, `principles/<slug>.md`).
+
+| Command | Payload | Behavior |
+| :--- | :--- | :--- |
+| `snapshot_state` | `{}` | Returns projects, active project file tree (`cases`, `sources`, `principles`), nodes, edges, and scrubber state |
+| `switch_project` | `{ project_id: string }` | Switches active project Vault |
+| `create_project` | `{ project_id, name, mode, description }` | Creates an isolated `<project_id>/` Vault directory and seed files |
+| `open_markdown_file` | `{ rel_path: string }` | Opens target `cases/*.md`, `sources/*.md`, or `principles/*.md` |
+| `save_markdown_file` | `{ rel_path: string, content: string }` | Saves Markdown and syncs SQLite + layout in `<5ms` |
+| `create_markdown_file`| `{ case_id: string, title: string }` | Creates `cases/<case_id>.md` in active project Vault |
+| `create_source_file` | `{ source_id: string, title: string, source_type?: string }` | Creates `sources/<source_id>.md` in active project Vault |
+| `extract_source_to_case` | `{ source_path: string, target_case_id: string, excerpt?: string }` | Extracts causal nodes from a source file into `cases/<target_case_id>.md` with `- @source:` citation |
+| `set_viewport_dimension` | `{ dimension: '2d' \| '2.5d' \| '3d' }` | Updates viewport dimension state |
+| `set_scrubber_timestamp` | `{ timestamp: string \| null }` | Sets historical scrubber timestamp (`null` = `LIVE`) |
+| `highlight_entity_thread`| `{ entity_name: string \| null }` | Toggles `@entity` trajectory highlight |
+| `set_visual_theme` | `{ theme_id: string }` | Switches world theme (`tva_timeline`, `blueprint_cad`, `outer_wilds_stars`) |
+| `set_active_branch` | `{ branch_id: string, compare_with_main: boolean }` | Switches `main` or `what-if/*` branch |
+| `submit_cmd_k_dump` | `{ case_id?: string, raw_text: string }` | Parses natural language and weaves structured nodes into `.md` |
+| `distill_principle` | `{ title: string, content: string, linked_nodes?: string[] }` | Appends principle to `principles/core-principles.md` with `-> links:` edges |
+| `create_what_if_branch` | `{ branch_slug: string, pivot_node_id: string, hypothesis_text: string, decision_text: string }` | Creates counterfactual branch in SQLite |
+| `simulate_external_agent_trigger` | `{ agent_name: string, action_kind: string }` | Simulates external MCP write/invalidate/branch event |
+| `undo_last_mutation` | `{ mutation_id?: string }` | Restores `previous_markdown` from `mutation_log` |
+
+---
+
+## 3. Core SQL Query & Propagation Algorithms
 
 ### 3.1 Bi-Temporal `as_of_time` Snapshot Query
 ```sql

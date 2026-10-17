@@ -17,8 +17,8 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
   const fileListHtml = snapshot.vault_files
     .map(
       (f) => `
-      <li class="vault-file-item ${f.rel_path === snapshot.active_file_path ? "active" : ""}" data-ipc="open_markdown_file" data-rel-path="${f.rel_path}" data-tooltip-title="${f.rel_path}" title="${f.rel_path}">
-        <span class="file-icon">${f.kind === "principle" ? Icons.scale : Icons.fileText}</span>
+      <li class="vault-file-item ${f.rel_path === snapshot.active_file_path ? "active" : ""}" data-ipc="open_markdown_file" data-rel-path="${f.rel_path}" data-file-kind="${f.kind}" data-tooltip-title="${f.rel_path}" title="${f.rel_path}">
+        <span class="file-icon">${f.kind === "principle" ? Icons.scale : f.kind === "source" ? Icons.sourceNote : Icons.fileText}</span>
         <span class="file-name">${f.rel_path}</span>
       </li>`,
     )
@@ -60,7 +60,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         : "chronos_citadel";
 
   return `
-<div class="keystone-obsidian-ide" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}" data-stage-mode="canvas" data-world-profile="${worldProfile}" data-i18n-support="zh-CN,en-US">
+<div class="keystone-obsidian-ide" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}" data-stage-mode="canvas" data-world-profile="${worldProfile}" data-epistemic-funnel="sources-cases-principles" data-i18n-support="zh-CN,en-US">
   <header class="hud-top-bar">
     <div class="hud-top-left">
       <span class="vault-badge">${Icons.vault} <strong>${snapshot.vault_name}</strong> · ${snapshot.active_mode}</span>
@@ -112,26 +112,27 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       <div class="sidebar-resize-handle" id="sidebar-resize-handle"></div>
       <section class="vault-explorer-section sidebar-tab-panel sidebar-primary-docs" data-tab-panel="docs">
         <h3>PROJECT DOCS</h3>
+        <div class="sidebar-doc-actions">
+          <button type="button" data-ipc="create_source_file" id="new-source-btn">+ Source Note</button>
+          <button type="button" data-ipc="create_markdown_file" id="new-case-btn">+ Case Doc</button>
+        </div>
         <ul class="vault-file-list">${fileListHtml}</ul>
       </section>
-      <section class="sidebar-tab-panel sidebar-primary-entities" data-tab-panel="entities">
+      <section class="sidebar-tab-panel sidebar-primary-entities" data-tab-panel="entities" hidden>
         <h3>ENTITY THREADS</h3>
+        <div class="entity-chips-wrap" id="sidebar-entity-list"></div>
       </section>
-      <div class="sidebar-bottom-dock sidebar-tab-panel sidebar-primary-mutations" data-tab-panel="mutations">
-        <div class="sidebar-mutation-compact-wrap" data-collapsed="true">
-          <button type="button" class="sidebar-mutation-toggle-btn" data-action="toggle-mutation-log">
-            <span>MUTATION LOG (${snapshot.recent_mutations.length})</span>
-          </button>
-          <ul class="sidebar-mutation-body">${recentWritesHtml}</ul>
-        </div>
+      <section class="sidebar-bottom-dock sidebar-tab-panel sidebar-primary-mutations" data-tab-panel="mutations" hidden>
+        <h3>MUTATION LOG (${snapshot.recent_mutations.length})</h3>
+        <ul class="sidebar-mutation-body" id="sidebar-mutation-list">${recentWritesHtml}</ul>
         <button type="button" class="sidebar-settings-trigger" data-action="open-settings-modal">
           <span>Settings &amp; Preferences</span>
         </button>
-      </div>
+      </section>
     </aside>
 
     <div class="unified-main-stage" data-active-stage="canvas" data-preview-layout="full-bleed">
-      <section class="obsidian-graph-pane wgpu-viewport-host" data-fps-budget="120fps" data-drift-error="${snapshot.latest_frame.max_anchor_drift_error}" data-world-sim="${worldProfile}" data-2d-ux="workflow-ports" data-3d-ux="isometric-lowpoly-sandbox" data-zoom-text-jitter="none" data-layout-algorithms="dag_layered,chronological,radial_hub,compact_matrix" data-edge-ux="soft-spline-camera-reactive" data-3d-territory-padding="spacious" data-bottom-left-card="removed" data-territory-ux="faded-focus-reactive-tilted-ground" data-node-drag="free-autosave" data-hover-ux="single-node-lift-only" data-select-ux="causal-chain-highlight">
+      <section class="obsidian-graph-pane wgpu-viewport-host" data-fps-budget="120fps" data-drift-error="${snapshot.latest_frame.max_anchor_drift_error}" data-world-sim="${worldProfile}" data-2d-ux="workflow-ports" data-3d-ux="isometric-lowpoly-sandbox" data-zoom-text-jitter="none" data-layout-algorithms="dag_layered,chronological,radial_hub,compact_matrix" data-edge-ux="soft-spline-camera-reactive" data-3d-territory-padding="spacious" data-bottom-left-card="removed" data-territory-ux="faded-focus-reactive-tilted-ground" data-node-drag="free-autosave" data-hover-ux="single-node-lift-only" data-select-ux="causal-chain-highlight" data-source-provenance="optional-citation-links">
         <div class="wgpu-telemetry-pill">
           wgpu ${(snapshot.latest_frame.frame_time_micros / 1000).toFixed(2)}ms · ${snapshot.latest_frame.node_count} nodes · ${snapshot.latest_frame.edge_count} edges
         </div>
@@ -162,6 +163,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <div class="drawer-view drawer-view-doc">
           <div class="editor-tab-bar">
             <span class="active-tab">${Icons.fileText} ${snapshot.active_file_path}</span>
+            <button type="button" data-ipc="extract_from_source_to_case" id="extract-source-to-case-btn">Extract to Case</button>
             <span class="editor-mode-pill">Live Preview</span>
           </div>
           <div class="obsidian-properties-panel">
@@ -173,7 +175,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
             <input type="text" name="raw_text" placeholder="Cmd+K Inline AI Weave..." />
           </form>
         </div>
-        <div class="drawer-view drawer-view-agent" id="agent-panel-view" data-agent-subview="chat" data-agent-skills="audit_project,inspect_stale,trace_entities,propose_what_if,distill_principle">
+        <div class="drawer-view drawer-view-agent" id="agent-panel-view" data-agent-subview="chat" data-agent-skills="audit_project,inspect_stale,trace_entities,propose_what_if,distill_principle,extract_source">
           <div class="ap-context-bar" id="agent-context-bar"></div>
           <div class="ap-feed" id="agent-chat-feed"></div>
           <div class="ap-activity" id="agent-activity-view" data-external-agents="claude-code,cursor,codex-cli"></div>

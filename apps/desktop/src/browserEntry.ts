@@ -48,6 +48,7 @@ interface NodeSpatialLayout {
   invalidated_at: string | null;
   content: string;
   line_number: number;
+  sources?: string[];
   pos_2d: Vec3;
   pos_2_5d: Vec3;
   pos_3d: Vec3;
@@ -239,6 +240,8 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.cmd.whatif.desc": "推演反事实平行分支",
     "agent.cmd.distill.desc": "起草并沉淀原则",
     "agent.cmd.weave.desc": "把一段描述写入当前案卷",
+    "agent.cmd.extract.desc": "从随写/来源手稿提炼结构化节点入卷",
+    "agent.saveToSource": "落档为来源随写",
     "settings.mcpSection": "Agent 接入 (MCP)",
     "settings.mcpDesc": "外部 Agent 通过 ks mcp 读写本地案卷，写入会实时出现在助理的「活动」中",
     "settings.followLabel": "自动跟随外部 Agent",
@@ -246,7 +249,15 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.followOn": "开启",
     "settings.followOff": "关闭",
     "sidebar.docs": "项目案卷",
-    "sidebar.newDoc": "+ 新建",
+    "sidebar.newDoc": "+ 案卷",
+    "sidebar.newSource": "+ 随写",
+    "sidebar.groupCases": "结构化卷宗 · CASES",
+    "sidebar.groupSources": "随写与来源 · SOURCES",
+    "sidebar.groupPrinciples": "经验原则 · PRINCIPLES",
+    "doc.sourceBadge": "随写与事实来源 · 自由落笔（不进入画布沙盘）",
+    "doc.extractToCase": "提炼入卷",
+    "doc.returnToCase": "返回卷宗",
+    "doc.sourceCitations": "引用来源",
     "sidebar.entities": "实体脉络",
     "sidebar.mutations": "变更历史",
     "sidebar.settings": "偏好设置",
@@ -425,6 +436,8 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.cmd.whatif.desc": "Simulate a counterfactual branch",
     "agent.cmd.distill.desc": "Draft and save a principle",
     "agent.cmd.weave.desc": "Write a description into the current doc",
+    "agent.cmd.extract.desc": "Extract structured node from source note into case",
+    "agent.saveToSource": "Save to Sources",
     "settings.mcpSection": "Agent Integrations (MCP)",
     "settings.mcpDesc": "External agents read/write local docs via ks mcp; writes show up in Copilot Activity",
     "settings.followLabel": "Auto-follow external agents",
@@ -432,7 +445,15 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.followOn": "On",
     "settings.followOff": "Off",
     "sidebar.docs": "Project Docs",
-    "sidebar.newDoc": "+ New",
+    "sidebar.newDoc": "+ Case",
+    "sidebar.newSource": "+ Source",
+    "sidebar.groupCases": "STRUCTURED CASES",
+    "sidebar.groupSources": "RAW SOURCES & NOTES",
+    "sidebar.groupPrinciples": "PRINCIPLES",
+    "doc.sourceBadge": "Raw Source & Free-Writing · Unextracted (Off-Canvas)",
+    "doc.extractToCase": "Extract to Case",
+    "doc.returnToCase": "Back to Case",
+    "doc.sourceCitations": "Provenance Sources",
     "sidebar.entities": "Entity Threads",
     "sidebar.mutations": "Mutation Log",
     "sidebar.settings": "Settings",
@@ -917,6 +938,10 @@ export function setActiveSidebarTab(tab: SidebarTabId, persist = true) {
   const sidebarEl = document.getElementById("obsidian-sidebar");
   if (sidebarEl) {
     sidebarEl.setAttribute("data-sidebar-tab", tab);
+    sidebarEl.querySelectorAll<HTMLElement>(".sidebar-tab-panel[data-tab-panel]").forEach((panel) => {
+      const isMatch = panel.dataset.tabPanel === tab;
+      panel.hidden = !isMatch;
+    });
   }
   syncStageToggleButtons();
   if (persist) {
@@ -1018,6 +1043,297 @@ export function setCanvasDrawerState(state: "closed" | "peek" | "expanded") {
   });
 }
 
+let sourceReturnBreadcrumb: {
+  caseRelPath: string;
+  caseId: string;
+  nodeId: string;
+  lineNumber: number;
+} | null = null;
+
+export function parseSourceCitationSpec(raw: string): {
+  relPath: string;
+  startLine: number | null;
+  endLine: number | null;
+  label: string;
+} {
+  const cleaned = raw
+    .trim()
+    .replace(/^(?:-\s*)?@(?:source|引用|来源):\s*/i, "")
+    .trim();
+  const m = cleaned.match(
+    /^(sources\/[^\s"#]+?\.md)(?:#L(\d+)(?:-L?(\d+))?)?(?:\s+"([^"]+)")?/i,
+  );
+  if (!m) {
+    const fallbackPath =
+      cleaned.split(/\s+/)[0]?.split("#")[0] || "sources/2026-06-17-w-meeting.md";
+    return {
+      relPath: fallbackPath,
+      startLine: null,
+      endLine: null,
+      label: fileBaseName(fallbackPath),
+    };
+  }
+  const relPath = m[1];
+  const startLine = m[2] ? Number(m[2]) : null;
+  const endLine = m[3] ? Number(m[3]) : startLine;
+  const rangeSuffix = startLine
+    ? endLine && endLine !== startLine
+      ? ` · L${startLine}-${endLine}`
+      : ` · L${startLine}`
+    : "";
+  const label = m[4] ? `${m[4]}${rangeSuffix}` : `${fileBaseName(relPath)}${rangeSuffix}`;
+  return { relPath, startLine, endLine, label };
+}
+
+export async function openSourceCitation(rawSourceRef: string, originNodeId?: string) {
+  if (!SNAP) return;
+  const spec = parseSourceCitationSpec(rawSourceRef);
+  const currentNodeId = originNodeId ? cleanNodeIdOf(originNodeId) : focusedNodeId;
+  const currentNode = currentNodeId ? findSnapNode(currentNodeId) : undefined;
+
+  if (SNAP.active_file_path.startsWith("cases/")) {
+    sourceReturnBreadcrumb = {
+      caseRelPath: SNAP.active_file_path,
+      caseId: SNAP.active_file_path.replace(/^cases\//, "").replace(/\.md$/, ""),
+      nodeId: currentNodeId ?? "",
+      lineNumber: currentNode?.line_number ?? 1,
+    };
+  } else if (currentNode) {
+    sourceReturnBreadcrumb = {
+      caseRelPath: `cases/${currentNode.case_id}.md`,
+      caseId: currentNode.case_id,
+      nodeId: cleanNodeIdOf(currentNode.node_id),
+      lineNumber: currentNode.line_number,
+    };
+  }
+
+  await callIpc("open_markdown_file", { rel_path: spec.relPath });
+  setRightPanelView("doc");
+  if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
+    setCanvasDrawerState("expanded");
+  }
+
+  if (spec.startLine !== null && editorView) {
+    const doc = editorView.state.doc;
+    const bodyStart = Math.max(1, Math.min(doc.lines, spec.startLine - currentFrontmatterLineCount));
+    const bodyEnd = Math.max(
+      bodyStart,
+      Math.min(doc.lines, (spec.endLine ?? spec.startLine) - currentFrontmatterLineCount),
+    );
+    const highlightLines: number[] = [];
+    for (let l = bodyStart; l <= bodyEnd; l++) {
+      highlightLines.push(l);
+    }
+    const startLineObj = doc.line(bodyStart);
+    const endLineObj = doc.line(bodyEnd);
+    editorView.dispatch({
+      selection: { anchor: startLineObj.from, head: endLineObj.to },
+      effects: [
+        EditorView.scrollIntoView(startLineObj.from, { y: "center" }),
+        setNewlyWovenLinesEffect.of(highlightLines),
+      ],
+    });
+  }
+  showToast(spec.label, "SOURCE");
+}
+
+export async function extractActiveSourceToCase(overrideCaseId?: string) {
+  if (!SNAP) return;
+  const isViewingSource = SNAP.active_file_path.startsWith("sources/");
+  const sourcePath = isViewingSource
+    ? SNAP.active_file_path
+    : (SNAP.vault_files.find((f) => f.kind === "source")?.rel_path ??
+        "sources/2026-06-17-w-meeting.md");
+
+  const caseSelectEl = document.getElementById(
+    "source-extract-case-select",
+  ) as HTMLSelectElement | null;
+  const targetCaseId =
+    overrideCaseId ||
+    caseSelectEl?.value ||
+    sourceReturnBreadcrumb?.caseId ||
+    SNAP.vault_files.find((f) => f.kind === "case")?.id ||
+    "2025-w-partnership";
+
+  let rawExcerpt: string | undefined;
+  let lineRange: string | undefined;
+
+  if (isViewingSource && editorView) {
+    const state = editorView.state;
+    const sel = state.selection.main;
+    if (sel.from !== sel.to) {
+      const selectedText = state.sliceDoc(sel.from, sel.to).trim().replace(/\s+/g, " ");
+      if (selectedText.length > 0) {
+        rawExcerpt = selectedText;
+        const startLine = state.doc.lineAt(sel.from).number + currentFrontmatterLineCount;
+        const endLine = state.doc.lineAt(sel.to).number + currentFrontmatterLineCount;
+        lineRange = startLine === endLine ? `L${startLine}` : `L${startLine}-L${endLine}`;
+      }
+    } else {
+      const curLineObj = state.doc.lineAt(sel.head);
+      const curText = curLineObj.text.trim().replace(/^[-*>]\s*/, "").trim();
+      if (curText.length >= 6 && !curText.startsWith("#")) {
+        rawExcerpt = curText;
+        const fileLine = curLineObj.number + currentFrontmatterLineCount;
+        lineRange = `L${fileLine}`;
+      }
+    }
+  }
+
+  setSaveStatus(t("top.syncing"));
+  const snap = await callIpc("extract_from_source_to_case", {
+    source_path: sourcePath,
+    case_id: targetCaseId,
+    raw_excerpt: rawExcerpt,
+    line_range: lineRange,
+  });
+  setSaveStatus(t("top.synced"));
+
+  const latestMut = snap.overview.recent_mutations[0];
+  const nodeMatch = latestMut?.summary.match(/#([a-z0-9-]+)/i);
+  const newNodeId = nodeMatch ? nodeMatch[1] : null;
+  if (newNodeId) {
+    focusedNodeId = newNodeId;
+    centerCameraOnNode(newNodeId);
+    const nodeObj = findSnapNode(newNodeId);
+    if (nodeObj) {
+      jumpToEditorLine(nodeObj.line_number, newNodeId, false);
+    }
+  }
+  showToast(
+    newNodeId
+      ? `#${newNodeId} ← ${fileBaseName(sourcePath)} (${targetCaseId})`
+      : `${fileBaseName(sourcePath)} → ${targetCaseId}`,
+    "EXTRACT",
+  );
+}
+
+function renderSourceAndProvenanceBar(parsedProps?: Record<string, string | string[]>) {
+  const barEl = document.getElementById("source-manuscript-bar");
+  if (!barEl || !SNAP) return;
+
+  const isSourceDoc = SNAP.active_file_path.startsWith("sources/");
+  if (isSourceDoc) {
+    const caseFiles = SNAP.vault_files.filter((f) => f.kind === "case");
+    const linkedCaseProp =
+      typeof parsedProps?.linked_case === "string" ? parsedProps.linked_case : undefined;
+    const defaultCaseId =
+      linkedCaseProp || sourceReturnBreadcrumb?.caseId || caseFiles[0]?.id || "2025-w-partnership";
+
+    const caseOptionsHtml = caseFiles
+      .map(
+        (cf) =>
+          `<option value="${escapeHtml(cf.id)}" ${cf.id === defaultCaseId ? "selected" : ""}>${escapeHtml(cf.title)} (${escapeHtml(cf.id)})</option>`,
+      )
+      .join("");
+
+    const returnBtnHtml = sourceReturnBreadcrumb
+      ? `<button type="button" class="source-return-btn" id="source-return-case-btn" title="${escapeHtml(sourceReturnBreadcrumb.caseRelPath)}">
+          ${Icons.arrowLeft}
+          <span>${escapeHtml(t("doc.returnToCase"))} ${sourceReturnBreadcrumb.nodeId ? `#${escapeHtml(sourceReturnBreadcrumb.nodeId)}` : escapeHtml(fileBaseName(sourceReturnBreadcrumb.caseRelPath))}</span>
+        </button>`
+      : "";
+
+    barEl.className = "source-manuscript-bar mode-source";
+    barEl.style.display = "flex";
+    barEl.innerHTML = `
+      <div class="smb-left">
+        ${returnBtnHtml}
+        <span class="smb-badge">${Icons.sourceNote}<span>${escapeHtml(t("doc.sourceBadge"))}</span></span>
+      </div>
+      <div class="smb-right">
+        <select class="ks-select smb-case-select" id="source-extract-case-select" title="Target Case for Extraction">${caseOptionsHtml}</select>
+        <button type="button" class="ks-btn smb-extract-btn" id="extract-source-to-case-btn">
+          ${Icons.sparkles}
+          <span>${escapeHtml(t("doc.extractToCase"))}</span>
+        </button>
+      </div>
+    `;
+
+    const retBtn = document.getElementById("source-return-case-btn");
+    if (retBtn && sourceReturnBreadcrumb) {
+      const crumb = sourceReturnBreadcrumb;
+      retBtn.onclick = async (ev) => {
+        ev.stopPropagation();
+        await callIpc("open_markdown_file", { rel_path: crumb.caseRelPath });
+        if (crumb.nodeId) {
+          focusedNodeId = crumb.nodeId;
+          centerCameraOnNode(crumb.nodeId);
+          jumpToEditorLine(crumb.lineNumber, crumb.nodeId, false);
+        }
+      };
+    }
+
+    const extractBtn = document.getElementById("extract-source-to-case-btn");
+    if (extractBtn) {
+      extractBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        void extractActiveSourceToCase();
+      };
+    }
+    return;
+  }
+
+  // Viewing a structured `cases/*.md` or `principles/*.md` document:
+  // Show clickable `@source` provenance chips for the focused node (or all nodes in this case)
+  const activeCaseStem = SNAP.active_file_path
+    .replace(/^cases\//, "")
+    .replace(/^principles\//, "")
+    .replace(/\.md$/, "");
+  const focusedNode = focusedNodeId ? findSnapNode(focusedNodeId) : undefined;
+  const citationEntries: Array<{ nodeId: string; raw: string }> = [];
+
+  if (focusedNode && (focusedNode.sources?.length ?? 0) > 0) {
+    for (const src of focusedNode.sources ?? []) {
+      citationEntries.push({ nodeId: cleanNodeIdOf(focusedNode.node_id), raw: src });
+    }
+  } else {
+    for (const n of SNAP.scene.nodes) {
+      if (n.branch_id === "main" && n.case_id === activeCaseStem && (n.sources?.length ?? 0) > 0) {
+        for (const src of n.sources ?? []) {
+          citationEntries.push({ nodeId: cleanNodeIdOf(n.node_id), raw: src });
+        }
+      }
+    }
+  }
+
+  if (citationEntries.length === 0) {
+    barEl.style.display = "none";
+    barEl.innerHTML = "";
+    return;
+  }
+
+  const chipsHtml = citationEntries
+    .slice(0, 4)
+    .map((entry) => {
+      const spec = parseSourceCitationSpec(entry.raw);
+      return `<button type="button" class="smb-source-chip" data-source-raw="${escapeHtml(entry.raw)}" data-source-node="${escapeHtml(entry.nodeId)}" title="${escapeHtml(spec.relPath)}">
+        ${Icons.paperclip}
+        <span class="smb-chip-node">#${escapeHtml(entry.nodeId)}</span>
+        <span class="smb-chip-label">${escapeHtml(spec.label)}</span>
+      </button>`;
+    })
+    .join("");
+
+  barEl.className = "source-manuscript-bar mode-provenance";
+  barEl.style.display = "flex";
+  barEl.innerHTML = `
+    <span class="smb-prov-title">${Icons.sourceNote}<span>${escapeHtml(t("doc.sourceCitations"))}</span></span>
+    <div class="smb-chip-list">${chipsHtml}</div>
+  `;
+
+  barEl.querySelectorAll<HTMLElement>(".smb-source-chip").forEach((chip) => {
+    chip.onclick = (ev) => {
+      ev.stopPropagation();
+      const raw = chip.dataset.sourceRaw ?? "";
+      const nid = chip.dataset.sourceNode;
+      if (raw) {
+        void openSourceCitation(raw, nid);
+      }
+    };
+  });
+}
+
 function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
   const startState = EditorState.create({
     doc: initialBodyDoc,
@@ -1039,6 +1355,7 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
               statusEl.textContent = `#${cleanId}`;
             }
             updateFloatingNodeInspector();
+            renderSourceAndProvenanceBar();
           }
         },
       }),
@@ -1113,6 +1430,9 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
       focusedNodeId = raw.replace(/^#/, "");
       centerCameraOnNode(focusedNodeId);
       updateFloatingNodeInspector();
+      renderSourceAndProvenanceBar();
+    } else if (kind === "source_ref") {
+      void openSourceCitation(raw, focusedNodeId ?? undefined);
     }
   });
 }
@@ -1187,6 +1507,8 @@ function renderObsidianPropertiesPanel(fullMarkdown: string) {
       showRawYamlDrawer && parsed.rawFrontmatterBlock ? "block" : "none";
   }
 
+  renderSourceAndProvenanceBar(parsed.properties);
+
   return parsed.bodyMarkdown;
 }
 
@@ -1206,6 +1528,7 @@ export async function selectNodeOnCanvas(
   }
 
   jumpToEditorLine(fileLineNumber, nodeId, expandImmediately);
+  renderSourceAndProvenanceBar();
   if (activeStageMode === "canvas") {
     if (expandImmediately) {
       setCanvasDrawerState("expanded");
@@ -1592,26 +1915,46 @@ function renderProjectOverviewDrawer() {
 
   const docCardsHtml = SNAP.vault_files
     .map((vf) => {
-      const docNodes = SNAP!.scene.nodes.filter(
-        (n) =>
-          n.branch_id === "main" &&
-          (n.case_id === vf.id || (vf.kind === "principle" && n.layer === 5)),
-      );
+      const isSource = vf.kind === "source";
+      const docNodes = isSource
+        ? []
+        : SNAP!.scene.nodes.filter(
+            (n) =>
+              n.branch_id === "main" &&
+              (n.case_id === vf.id || (vf.kind === "principle" && n.layer === 5)),
+          );
+      const citedCount = isSource
+        ? SNAP!.scene.nodes.filter(
+            (n) =>
+              n.branch_id === "main" &&
+              (n.sources ?? []).some((s) => s.includes(vf.rel_path) || s.includes(vf.id)),
+          ).length
+        : 0;
       const activeCount = docNodes.filter((n) => n.status === "active").length;
       const staleCount = docNodes.filter((n) => n.status === "stale").length;
       const falsifiedCount = docNodes.filter((n) => n.status === "falsified").length;
       const isCurrent = vf.rel_path === SNAP!.active_file_path;
+      const badgeLabel =
+        vf.kind === "principle"
+          ? "PRINCIPLES"
+          : vf.kind === "source"
+            ? "SOURCE NOTE"
+            : "CASE DOC";
 
-      return `<div class="proj-doc-card ${isCurrent ? "active" : ""}" data-rel-path="${escapeHtml(vf.rel_path)}" data-case-id="${escapeHtml(vf.id)}">
+      return `<div class="proj-doc-card ${isCurrent ? "active" : ""}" data-rel-path="${escapeHtml(vf.rel_path)}" data-case-id="${escapeHtml(vf.id)}" data-doc-kind="${escapeHtml(vf.kind)}">
         <div class="proj-doc-card-top">
-          <span class="proj-doc-kind-badge ${vf.kind}">${vf.kind === "principle" ? "PRINCIPLES" : "CASE DOC"}</span>
+          <span class="proj-doc-kind-badge ${vf.kind}">${badgeLabel}</span>
           <span class="proj-doc-path">${escapeHtml(vf.rel_path)}</span>
         </div>
         <div class="proj-doc-title">${escapeHtml(vf.title)}</div>
         <div class="proj-doc-stats">
-          <span class="stat-pill emerald"><i></i>${activeCount}</span>
-          ${staleCount > 0 ? `<span class="stat-pill amber"><i></i>${staleCount}</span>` : ""}
-          ${falsifiedCount > 0 ? `<span class="stat-pill rose"><i></i>${falsifiedCount}</span>` : ""}
+          ${
+            isSource
+              ? `<span class="stat-pill indigo"><i></i>${citedCount} Refs</span>`
+              : `<span class="stat-pill emerald"><i></i>${activeCount}</span>
+                 ${staleCount > 0 ? `<span class="stat-pill amber"><i></i>${staleCount}</span>` : ""}
+                 ${falsifiedCount > 0 ? `<span class="stat-pill rose"><i></i>${falsifiedCount}</span>` : ""}`
+          }
         </div>
       </div>`;
     })
@@ -1656,15 +1999,17 @@ function renderProjectOverviewDrawer() {
     card.onclick = () => {
       const relPath = card.dataset.relPath;
       const caseId = card.dataset.caseId;
-      if (caseId) {
+      const docKind = card.dataset.docKind;
+      if (caseId && docKind !== "source") {
         centerCameraOnTerritory(caseId);
       }
       if (relPath) {
+        sourceReturnBreadcrumb = null;
         void callIpc("open_markdown_file", { rel_path: relPath });
         if (activeStageMode === "canvas" && canvasDrawerState === "closed") {
           setCanvasDrawerState("peek");
         }
-        showToast(relPath, "DOCUMENT");
+        showToast(relPath, docKind === "source" ? "SOURCE" : "DOCUMENT");
       }
     };
   });
@@ -1818,43 +2163,95 @@ function syncWorkspaceUi() {
 
   const fileListEl = document.getElementById("vault-file-list");
   if (fileListEl) {
-    fileListEl.innerHTML = SNAP.vault_files
-      .map((f) => {
-        const isActive = f.rel_path === SNAP?.active_file_path;
-        const iconSvg = f.kind === "principle" ? Icons.scale : Icons.fileText;
-        const docNodes = SNAP!.scene.nodes.filter(
-          (n) =>
-            n.branch_id === "main" &&
-            (n.case_id === f.id || (f.kind === "principle" && n.layer === 5)),
-        );
-        const activeCount = docNodes.filter((n) => n.status === "active").length;
-        const staleCount = docNodes.filter((n) => n.status === "stale").length;
-        const falsifiedCount = docNodes.filter((n) => n.status === "falsified").length;
+    const renderFileItem = (f: VaultFileEntry) => {
+      const isActive = f.rel_path === SNAP?.active_file_path;
+      const isSource = f.kind === "source";
+      const iconSvg =
+        f.kind === "principle"
+          ? Icons.scale
+          : isSource
+            ? Icons.sourceNote
+            : Icons.fileText;
+      const docNodes = isSource
+        ? []
+        : SNAP!.scene.nodes.filter(
+            (n) =>
+              n.branch_id === "main" &&
+              (n.case_id === f.id || (f.kind === "principle" && n.layer === 5)),
+          );
+      const citedCount = isSource
+        ? SNAP!.scene.nodes.filter(
+            (n) =>
+              n.branch_id === "main" &&
+              (n.sources ?? []).some((s) => s.includes(f.rel_path) || s.includes(f.id)),
+          ).length
+        : 0;
+      const activeCount = docNodes.filter((n) => n.status === "active").length;
+      const staleCount = docNodes.filter((n) => n.status === "stale").length;
+      const falsifiedCount = docNodes.filter((n) => n.status === "falsified").length;
+      const countBadge = isSource ? `@${citedCount}` : `${docNodes.length}`;
+      const statsText = isSource
+        ? currentLang === "zh"
+          ? `自由随写与事实来源 · 被卷宗引用 ${citedCount} 次（不进入画布沙盘）`
+          : `Free-form Source Manuscript · Cited by ${citedCount} case nodes`
+        : `${activeCount} Active · ${staleCount} Stale · ${falsifiedCount} Falsified`;
 
-        return `<li class="tree-item ${isActive ? "active" : ""}" title="${escapeHtml(f.title)} (${escapeHtml(f.rel_path)})" data-rel-path="${escapeHtml(f.rel_path)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${activeCount} Active · ${staleCount} Stale · ${falsifiedCount} Falsified">
-          <span class="tree-icon">${iconSvg}</span>
-          <div class="tree-meta">
-            <div class="tree-title-row">
-              <div class="tree-title" title="${escapeHtml(f.title)}">${escapeHtml(f.title)}</div>
-              <span class="tree-node-count">${docNodes.length}</span>
-            </div>
-            <div class="tree-path">${escapeHtml(f.rel_path)}</div>
+      return `<li class="tree-item kind-${escapeHtml(f.kind)} ${isActive ? "active" : ""}" title="${escapeHtml(f.title)} (${escapeHtml(f.rel_path)})" data-rel-path="${escapeHtml(f.rel_path)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${escapeHtml(statsText)}">
+        <span class="tree-icon">${iconSvg}</span>
+        <div class="tree-meta">
+          <div class="tree-title-row">
+            <div class="tree-title" title="${escapeHtml(f.title)}">${escapeHtml(f.title)}</div>
+            <span class="tree-node-count ${isSource ? "is-source-ref" : ""}">${countBadge}</span>
           </div>
-        </li>`;
-      })
-      .join("");
+          <div class="tree-path">${escapeHtml(f.rel_path)}</div>
+        </div>
+      </li>`;
+    };
+
+    const caseFiles = SNAP.vault_files.filter((f) => f.kind === "case");
+    const sourceFiles = SNAP.vault_files.filter((f) => f.kind === "source");
+    const principleFiles = SNAP.vault_files.filter((f) => f.kind === "principle");
+
+    const groupsHtml: string[] = [];
+    if (caseFiles.length > 0) {
+      groupsHtml.push(
+        `<li class="tree-group-header"><span>${escapeHtml(t("sidebar.groupCases"))}</span><span class="tree-group-count">${caseFiles.length}</span></li>`,
+        ...caseFiles.map(renderFileItem),
+      );
+    }
+    if (sourceFiles.length > 0) {
+      groupsHtml.push(
+        `<li class="tree-group-header source-tier"><span>${escapeHtml(t("sidebar.groupSources"))}</span><span class="tree-group-count">${sourceFiles.length}</span></li>`,
+        ...sourceFiles.map(renderFileItem),
+      );
+    }
+    if (principleFiles.length > 0) {
+      groupsHtml.push(
+        `<li class="tree-group-header principle-tier"><span>${escapeHtml(t("sidebar.groupPrinciples"))}</span><span class="tree-group-count">${principleFiles.length}</span></li>`,
+        ...principleFiles.map(renderFileItem),
+      );
+    }
+
+    fileListEl.innerHTML = groupsHtml.join("");
 
     fileListEl.querySelectorAll<HTMLElement>(".tree-item").forEach((el) => {
       el.onclick = () => {
         hideSidebarHoverTooltip();
         const p = el.dataset.relPath;
         const cid = el.dataset.caseId;
-        if (cid) {
+        const kind = el.dataset.docKind;
+        if (cid && kind !== "source") {
           centerCameraOnTerritory(cid);
         }
         if (p) {
+          sourceReturnBreadcrumb = null;
           void callIpc("open_markdown_file", { rel_path: p });
-          if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
+          if (kind === "source") {
+            setRightPanelView("doc");
+            if (activeStageMode === "canvas") {
+              setCanvasDrawerState("expanded");
+            }
+          } else if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
             setCanvasDrawerState("peek");
           }
         }
@@ -1864,7 +2261,13 @@ function syncWorkspaceUi() {
       el.onmouseenter = () => {
         const title = el.dataset.docTitle ?? "";
         const relPath = el.dataset.relPath ?? "";
-        const kind = el.dataset.docKind === "principle" ? "PRINCIPLES" : "CASE DOC";
+        const rawKind = el.dataset.docKind;
+        const kind =
+          rawKind === "principle"
+            ? "PRINCIPLES"
+            : rawKind === "source"
+              ? "SOURCE MANUSCRIPT"
+              : "CASE DOC";
         const stats = el.dataset.nodeStats ?? "";
         showSidebarHoverTooltip(el, {
           badge: kind,
@@ -1924,6 +2327,17 @@ function syncWorkspaceUi() {
     entityCountPill.textContent = String(SNAP.entity_names.length);
   }
 
+  const clearEntityBtn = document.getElementById("clear-entity-filter-btn");
+  if (clearEntityBtn) {
+    clearEntityBtn.style.display = SNAP.highlighted_entity ? "inline-flex" : "none";
+    clearEntityBtn.textContent = currentLang === "zh" ? "全部实体" : "All";
+    clearEntityBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      void callIpc("highlight_entity_thread", { entity_name: null });
+      showToast("All Entities", "ENTITY");
+    };
+  }
+
   const entityContainer = document.getElementById("sidebar-entity-list");
   if (entityContainer) {
     entityContainer.innerHTML = SNAP.entity_names
@@ -1933,7 +2347,20 @@ function syncWorkspaceUi() {
           (n) => n.branch_id === "main" && n.content.includes(name),
         );
         const refCount = Math.max(1, refNodes.length);
-        return `<button class="entity-chip ${active ? "active" : ""}" title="@${escapeHtml(name)} (${refCount} nodes)" data-entity="${escapeHtml(name)}" data-ref-count="${refCount}">@${escapeHtml(name)}<span class="entity-chip-count">${refCount}</span></button>`;
+        const activeCnt = refNodes.filter((n) => n.status === "active").length;
+        const falsifiedCnt = refNodes.filter((n) => n.status === "falsified").length;
+        const caseSet = new Set(refNodes.map((n) => n.case_id));
+        const subText =
+          currentLang === "zh"
+            ? `${Math.max(1, caseSet.size)} 卷宗 · ${activeCnt} 有效${falsifiedCnt > 0 ? ` · ${falsifiedCnt} 已证伪` : ""}`
+            : `${Math.max(1, caseSet.size)} Cases · ${activeCnt} Active${falsifiedCnt > 0 ? ` · ${falsifiedCnt} Falsified` : ""}`;
+        return `<button class="entity-chip ${active ? "active" : ""}" title="@${escapeHtml(name)} (${refCount} nodes)" data-entity="${escapeHtml(name)}" data-ref-count="${refCount}">
+          <div class="entity-chip-top">
+            <span class="entity-chip-name">${Icons.user}<span>@${escapeHtml(name)}</span></span>
+            <span class="entity-chip-count">${refCount}</span>
+          </div>
+          <div class="entity-chip-sub">${escapeHtml(subText)}</div>
+        </button>`;
       })
       .join("");
     entityContainer.querySelectorAll<HTMLElement>(".entity-chip").forEach((btn) => {
@@ -2004,10 +2431,9 @@ function syncWorkspaceUi() {
   renderAeonTimelineRuler(SNAP.scrubber_timestamp);
   renderProjectOverviewDrawer();
 
-  // Item 6: Compact Collapsible Mutation Log at bottom of Left Sidebar
+  // Dedicated Mutation History List in `[data-tab-panel="mutations"]`
   const mutCountPill = document.getElementById("sidebar-mutation-count-pill");
   const mutLatestLabel = document.getElementById("sidebar-mutation-latest-label");
-  const mutWrap = document.getElementById("sidebar-mutation-compact-wrap");
   const mutList = document.getElementById("sidebar-mutation-list");
 
   const recentMuts = SNAP.overview.recent_mutations ?? [];
@@ -2018,16 +2444,13 @@ function syncWorkspaceUi() {
     mutLatestLabel.textContent =
       recentMuts.length > 0 ? recentMuts[0].source_channel : t("sidebar.ready");
   }
-  if (mutWrap) {
-    mutWrap.classList.toggle("expanded", sidebarMutationExpanded);
-  }
 
   if (mutList) {
     mutList.innerHTML = recentMuts
-      .slice(0, 4)
       .map(
         (m) => `<li class="mutation-card">
           <div class="mut-summary" title="${escapeHtml(m.summary)}">${escapeHtml(m.summary)}</div>
+          <div class="mut-file-line">${escapeHtml(m.file_path)}</div>
           <div class="mut-meta">
             <span>${escapeHtml(m.source_channel)}</span>
             <button class="mut-undo-btn" data-mut-id="${escapeHtml(m.mutation_id)}">${Icons.undo} ${escapeHtml(t("top.undo"))}</button>
@@ -2072,7 +2495,8 @@ interface AgentActionChip {
     | "open_doc"
     | "exec_weave"
     | "run_skill"
-    | "open_activity";
+    | "open_activity"
+    | "save_to_source";
   label: string;
   value: string;
   extra?: string;
@@ -2136,7 +2560,7 @@ interface AgentPopoverItem {
 }
 
 interface AgentSlashCommand {
-  id: "summary" | "stale" | "entity" | "whatif" | "distill" | "weave";
+  id: "summary" | "stale" | "entity" | "whatif" | "distill" | "weave" | "extract";
   aliases: string[];
   skill: string;
   icon: string;
@@ -2148,6 +2572,7 @@ const AGENT_SLASH_COMMANDS: AgentSlashCommand[] = [
   { id: "entity", aliases: ["实体", "entity", "trace"], skill: "trace_entities", icon: Icons.users },
   { id: "whatif", aliases: ["推演", "whatif", "what-if"], skill: "propose_what_if", icon: Icons.gitBranch },
   { id: "distill", aliases: ["沉淀", "distill", "principle"], skill: "distill_principle", icon: Icons.scale },
+  { id: "extract", aliases: ["提炼", "extract", "source"], skill: "extract_source", icon: Icons.paperclip },
   { id: "weave", aliases: ["织入", "weave"], skill: "weave", icon: Icons.edit },
 ];
 
@@ -2206,6 +2631,7 @@ const piAgentRuntime = new KeystonePiAgentRuntime({
         invalidated_at: n.invalidated_at,
         content: n.content,
         entities: entityNames.filter((e) => n.content.includes(e)),
+        sources: n.sources ?? [],
         line_number: n.line_number,
       })),
       edges: (SNAP?.scene.edges ?? []).map((e) => ({
@@ -2938,9 +3364,11 @@ function linkifyAgentRefs(html: string): string {
         `<button type="button" class="ap-ref ref-branch" data-ref-branch="${escapeHtml(b)}">${Icons.gitBranch}${escapeHtml(b)}</button>`,
     )
     .replace(
-      /<code>((?:cases|principles)\/[^<]+?\.md)<\/code>/g,
-      (_m, p: string) =>
-        `<button type="button" class="ap-ref ref-doc" data-ref-doc="${escapeHtml(p)}">${Icons.fileText}${escapeHtml(fileBaseName(p))}</button>`,
+      /<code>((?:cases|principles|sources)\/[^<]+?\.md)<\/code>/g,
+      (_m, p: string) => {
+        const icon = p.startsWith("sources/") ? Icons.sourceNote : Icons.fileText;
+        return `<button type="button" class="ap-ref ref-doc" data-ref-doc="${escapeHtml(p)}">${icon}${escapeHtml(fileBaseName(p))}</button>`;
+      },
     )
     .replace(
       /<strong>@([^<]+)<\/strong>/g,
@@ -2963,6 +3391,8 @@ function chipIcon(c: AgentActionChip): string {
       return Icons.fileText;
     case "exec_weave":
       return Icons.edit;
+    case "save_to_source":
+      return Icons.sourceNote;
     case "run_skill": {
       const cmd = AGENT_SLASH_COMMANDS.find((s) => s.skill === c.value);
       return cmd?.icon ?? Icons.sparkles;
@@ -3283,13 +3713,54 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
   if (kind === "open_doc") {
     await callIpc("open_markdown_file", { rel_path: val });
     const vf = SNAP?.vault_files.find((f) => f.rel_path === val);
-    if (vf) centerCameraOnTerritory(vf.id);
+    if (vf && vf.kind !== "source") centerCameraOnTerritory(vf.id);
     setRightPanelView("doc");
     if (activeStageMode === "canvas") setCanvasDrawerState("expanded");
     return;
   }
   if (kind === "exec_weave") {
     await executeSemanticWeaveToMarkdown(val);
+    return;
+  }
+  if (kind === "save_to_source") {
+    if (!SNAP) return;
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const slug = `${dateStr}-agent-note-${Date.now().toString(36).slice(-4)}`;
+    const title =
+      currentLang === "zh"
+        ? `助理对话随写落档 · ${val.slice(0, 18)}`
+        : `Agent Discussion Note · ${val.slice(0, 22)}`;
+    const linkedCase =
+      SNAP.vault_files.find((f) => f.rel_path === SNAP?.active_file_path && f.kind === "case") ??
+      SNAP.vault_files.find((f) => f.kind === "case");
+    const lastAgentMsg = [...agentChatHistory].reverse().find((m) => m.role === "agent");
+    const plainReply = lastAgentMsg
+      ? lastAgentMsg.htmlBody.replace(/<[^>]+>/g, "").trim()
+      : val;
+    const body = `## 讨论摘录 (${dateStr})\n\n- **议题**：${val}\n- **要点记录**：${plainReply.slice(0, 320)}\n`;
+    await callIpc("create_source_file", {
+      source_id: slug,
+      title,
+      content: body,
+      linked_case_id: linkedCase?.id ?? "w-supply-crisis",
+    });
+    const relPath = `sources/${slug}.md`;
+    pushAgentMessage({
+      role: "agent",
+      htmlBody:
+        currentLang === "zh"
+          ? `<p>已将本次探讨落档至随写与事实来源层 <code>${escapeHtml(relPath)}</code>。您可随时在其中自由补充，并将核心结论提炼入卷宗。</p>`
+          : `<p>Archived this discussion as a free-form source manuscript at <code>${escapeHtml(relPath)}</code>.</p>`,
+      followUps: [
+        {
+          kind: "open_doc",
+          label: currentLang === "zh" ? `打开 ${slug}.md` : `Open ${slug}.md`,
+          value: relPath,
+          accent: "indigo",
+        },
+      ],
+    });
+    showToast(`${t("source.savedToast")} ${relPath}`, "SOURCE");
     return;
   }
   if (kind === "run_skill") {
@@ -3392,6 +3863,61 @@ export async function runAgentQuickSkill(skillId: string) {
   syncAgentProjectScope();
   if (agentSubView !== "chat") setAgentSubView("chat");
 
+  if (skillId === "extract_source") {
+    const sourceFile =
+      SNAP.vault_files.find((f) => f.rel_path === SNAP?.active_file_path && f.kind === "source") ??
+      SNAP.vault_files.find((f) => f.kind === "source");
+    const targetCase =
+      SNAP.vault_files.find((f) => f.rel_path === SNAP?.active_file_path && f.kind === "case") ??
+      SNAP.vault_files.find((f) => f.kind === "case");
+    if (!sourceFile) {
+      pushAgentMessage({
+        role: "agent",
+        htmlBody:
+          currentLang === "zh"
+            ? `<p>当前项目尚无来源随写文档（<code>sources/*.md</code>）。可先点击左侧 <b>+ 随写</b> 创建自由随写。</p>`
+            : `<p>No source manuscript found in <code>sources/*.md</code> yet.</p>`,
+      });
+      return;
+    }
+    const snap = await callIpc("extract_from_source_to_case", {
+      source_path: sourceFile.rel_path,
+      case_id: targetCase?.id ?? "w-supply-crisis",
+    });
+    const latestMut = snap.overview.recent_mutations[0];
+    const nodeMatch = latestMut?.summary.match(/#([a-z0-9_-]+)/i);
+    const extractedId = nodeMatch ? nodeMatch[1] : "n-src";
+    pushAgentMessage({
+      role: "agent",
+      htmlBody:
+        currentLang === "zh"
+          ? `<p>已从来源随写 <code>${escapeHtml(sourceFile.rel_path)}</code> 提炼结构化节点 <code>#${escapeHtml(extractedId)}</code> 并织入卷宗 <code>cases/${escapeHtml(targetCase?.id ?? "w-supply-crisis")}.md</code>，自动挂载 <code>@source</code> 溯源引用。</p>`
+          : `<p>Distilled node <code>#${escapeHtml(extractedId)}</code> from <code>${escapeHtml(sourceFile.rel_path)}</code> into <code>cases/${escapeHtml(targetCase?.id ?? "w-supply-crisis")}.md</code> with <code>@source</code> provenance.</p>`,
+      card: {
+        kind: "write",
+        tone: "indigo",
+        title: `${t("agent.cardWritten")} cases/${targetCase?.id ?? "w-supply-crisis"}.md`,
+        meta: `#${extractedId}`,
+        mutationId: latestMut?.mutation_id,
+        code: `+ - [note] #${extractedId} ...\n+   - @source: ${sourceFile.rel_path} "${sourceFile.title}"`,
+      },
+      followUps: [
+        {
+          kind: "focus_node",
+          label: currentLang === "zh" ? `在画布定位 #${extractedId}` : `Locate #${extractedId}`,
+          value: extractedId,
+          accent: "indigo",
+        },
+        {
+          kind: "open_doc",
+          label: currentLang === "zh" ? "查看原随写" : "Open source note",
+          value: sourceFile.rel_path,
+        },
+      ],
+    });
+    return;
+  }
+
   const mainNodes = SNAP.scene.nodes.filter((n) => n.branch_id === "main");
   const falsifiedNodes = mainNodes.filter((n) => n.status === "falsified");
   const staleNodes = mainNodes.filter((n) => n.status === "stale");
@@ -3483,6 +4009,10 @@ async function answerAgentQuestion(question: string) {
     await runAgentQuickSkill("distill_principle");
     return;
   }
+  if (/提炼|来源|随写|extract|source/.test(lower)) {
+    await runAgentQuickSkill("extract_source");
+    return;
+  }
   if (/实体|entity|人物|轨迹|角色/.test(lower)) {
     await runAgentQuickSkill("trace_entities");
     return;
@@ -3505,6 +4035,12 @@ async function answerAgentQuestion(question: string) {
         label: zh ? `织入 ${fileBaseName(SNAP.active_file_path)}` : `Weave into ${fileBaseName(SNAP.active_file_path)}`,
         value: question,
         accent: "gold",
+      },
+      {
+        kind: "save_to_source",
+        label: t("agent.saveToSource"),
+        value: question,
+        accent: "indigo",
       },
       { kind: "run_skill", label: zh ? "诊断待复核" : "Diagnose stale", value: "inspect_stale" },
     ]),
@@ -3930,12 +4466,14 @@ function computeProjectTerritories(mode: "2d" | "3d" = activeViewMode): Map<stri
     .replace(/^principles\//, "")
     .replace(/\.md$/, "");
 
+  const canvasEligibleFiles = SNAP.vault_files.filter((f) => f.kind !== "source");
+
   const files =
     canvasScope === "file"
-      ? SNAP.vault_files.filter(
+      ? canvasEligibleFiles.filter(
           (f) => f.id === activeCaseStem || f.rel_path === SNAP?.active_file_path,
         )
-      : SNAP.vault_files;
+      : canvasEligibleFiles;
 
   const is3d = mode === "3d";
   const gapX = is3d ? 860 : 690;
@@ -4536,6 +5074,7 @@ function startDioramaAndBoardLoop() {
     // The right drawer (both 文档 and 助理) preserves its current expansion state.
     focusedNodeId = null;
     renderAgentContextBar();
+    renderSourceAndProvenanceBar();
   });
 
   let animTick = 0;
@@ -5345,12 +5884,24 @@ function render2DWorkflowScene(
       ctx.fillText(ln, item.wx + 11, ly);
     });
 
-    // Footer Status & Line Number
+    // Footer Status, @source Provenance Indicator & Line Number
     ctx.fillStyle = accent;
     ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
     ctx.fillText(item.effectiveStatus.toUpperCase(), item.wx + 11, item.wy + CARD_H - 6);
 
+    const srcCount = item.node.sources?.length ?? 0;
+    if (srcCount > 0) {
+      const srcTag = srcCount > 1 ? `SRC×${srcCount}` : "SRC";
+      ctx.fillStyle = "rgba(129, 140, 248, 0.16)";
+      drawRoundedRect(ctx, item.wx + CARD_W - 68, item.wy + CARD_H - 16, 34, 13, 3);
+      ctx.fill();
+      ctx.fillStyle = "#A5B4FC";
+      ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+      ctx.fillText(srcTag, item.wx + CARD_W - 63, item.wy + CARD_H - 6.5);
+    }
+
     ctx.fillStyle = "#71717A";
+    ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
     ctx.fillText(`L${item.node.line_number}`, item.wx + CARD_W - 28, item.wy + CARD_H - 6);
 
     // Left Input Port Handle (○)
@@ -6614,8 +7165,15 @@ function drawSkeuomorphicLowPolyNodeModel(
   ctx.font = `500 9px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(item.node.node_type.toUpperCase(), plateX + 56, plateY + 13.5);
 
+  if ((item.node.sources?.length ?? 0) > 0) {
+    ctx.fillStyle = "#A5B4FC";
+    ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.fillText("SRC", plateX + 98, plateY + 13.5);
+  }
+
   if (item.node.event_time) {
     ctx.fillStyle = "#71717A";
+    ctx.font = `500 9px "JetBrains Mono", "SF Mono", monospace`;
     ctx.fillText(item.node.event_time.slice(5), plateX + plateW - 36, plateY + 13.5);
   }
 
@@ -6980,6 +7538,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("DOMContentLoaded", () => {
     loadCustomNodePositionsFromStorage();
     loadSidebarStateFromStorage();
+    setActiveSidebarTab(activeSidebarTab, false);
 
   const cmMount = document.getElementById("cm6-editor-host");
   if (cmMount) {
@@ -7305,6 +7864,38 @@ if (typeof window !== "undefined") {
       const title = window.prompt("Case Title:", "2026 Q4 核心战略推演") || slug;
       await callIpc("create_markdown_file", { case_id: slug, title });
       showToast(`cases/${slug}.md`, "NEW DOC");
+    };
+  }
+
+  const newSourceBtn = document.getElementById("new-source-btn");
+  if (newSourceBtn) {
+    newSourceBtn.onclick = async () => {
+      const dateStr = new Date().toISOString().slice(0, 10);
+      const slug = window.prompt(
+        currentLang === "zh"
+          ? "新建随写/事实来源文件名 (sources/<slug>.md)："
+          : "New Source Note ID (sources/<slug>.md):",
+        `${dateStr}-field-note`,
+      );
+      if (!slug) return;
+      const title =
+        window.prompt(
+          currentLang === "zh" ? "随写/来源标题：" : "Source Note Title:",
+          currentLang === "zh" ? `${dateStr} 随写与会议原始记录` : `${dateStr} Field & Meeting Note`,
+        ) || slug;
+      const activeCase =
+        SNAP?.vault_files.find((f) => f.rel_path === SNAP?.active_file_path && f.kind === "case") ??
+        SNAP?.vault_files.find((f) => f.kind === "case");
+      await callIpc("create_source_file", {
+        source_id: slug,
+        title,
+        linked_case_id: activeCase?.id ?? "w-supply-crisis",
+      });
+      setRightPanelView("doc");
+      if (activeStageMode === "canvas") {
+        setCanvasDrawerState("expanded");
+      }
+      showToast(`sources/${slug}.md`, "SOURCE");
     };
   }
 

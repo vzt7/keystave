@@ -298,6 +298,89 @@ export class KeystoneWorkbenchIpcClient {
   }
 
   /**
+   * IPC 13: `create_source_file({ source_id, title, content?, linked_case_id? })`
+   */
+  public async createSourceFile(
+    source_id: string,
+    title: string,
+    content?: string,
+    linked_case_id?: string,
+  ): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("create_source_file", {
+        source_id,
+        title,
+        content,
+        linked_case_id,
+      });
+    }
+    const cleanId = source_id.replace(/^sources\//, "").replace(/\.md$/, "");
+    const relPath = `sources/${cleanId}.md`;
+    const bodyText =
+      content ??
+      `---\nsource_id: ${cleanId}\ntitle: "${title}"\nkind: source\n---\n\n# ${title}\n\n`;
+    const nextFiles = this.state.vault_files.some((f) => f.rel_path === relPath)
+      ? this.state.vault_files
+      : [
+          ...this.state.vault_files,
+          { rel_path: relPath, id: cleanId, title, kind: "source" as const },
+        ];
+    this.state = {
+      ...this.state,
+      active_file_path: relPath,
+      active_file_content: bodyText,
+      vault_files: nextFiles,
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 14: `extract_from_source_to_case({ source_path, case_id?, raw_excerpt?, line_range? })`
+   */
+  public async extractFromSourceToCase(
+    source_path: string,
+    case_id?: string,
+    raw_excerpt?: string,
+    line_range?: string,
+  ): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("extract_from_source_to_case", {
+        source_path,
+        case_id,
+        raw_excerpt,
+        line_range,
+      });
+    }
+    const targetCase = case_id ?? this.state.cases[0]?.case_id ?? "2025-w-partnership";
+    const targetRelPath = `cases/${targetCase}.md`;
+    const newNodeId = `f-${this.state.latest_frame.node_count + 201}`;
+    const excerptText = raw_excerpt ?? "从来源随写提炼的关键事实";
+    const anchor = line_range ? `${source_path}#${line_range}` : source_path;
+    const wovenBlock = `- [fact] #${newNodeId} @2026-06-26 ${excerptText}\n  - @source: ${anchor}`;
+    const mutationId = `mut-src-${Date.now()}`;
+    this.state = {
+      ...this.state,
+      active_file_path: targetRelPath,
+      active_file_content: `${this.state.active_file_content.trimEnd()}\n${wovenBlock}\n`,
+      recent_mutations: [
+        {
+          mutation_id: mutationId,
+          case_id: targetCase,
+          source_channel: "gui-source-extract",
+          created_at: new Date().toISOString(),
+          summary: `extract #${newNodeId} <- ${source_path}`,
+        },
+        ...this.state.recent_mutations,
+      ],
+      latest_frame: {
+        ...this.state.latest_frame,
+        node_count: this.state.latest_frame.node_count + 1,
+      },
+    };
+    return this.state;
+  }
+
+  /**
    * Handles keyboard shortcuts `1` (2D Blueprint), `2` (2.5D Tactical Sandbox), `3` (3D Chronos Corridor).
    */
   public async handleViewportShortcut(key: string): Promise<WorkbenchHudSnapshot | null> {
@@ -340,12 +423,14 @@ status: active
 ## 立项与尽调脉络
 - [fact] #f-101 @2026-06-17 @W女士 @老张 与 @W女士 签署合作意向书
   -> links: #prin-001
+  - @source: sources/2026-06-17-w-meeting.md#L6-L10 "6月17日晚间语音通话随记"
 - [note] #n-301 (falsified @2026-06-26) @2026-06-18 @W女士 假说：可跳过书面止损协议先行垫资
   <- causes: #f-101
 - [decision] #d-401 (stale) @2026-06-19 @W女士 @老张 决策：基于假说 #n-301 提前锁定算力
   <- causes: #n-301
 - [fact] #f-102 @2026-06-26 @W女士 尽调发现 @W女士 核心资质造假且资金链已断裂
   ! falsifies: #n-301
+  - @source: sources/2026-06-26-due-diligence-raw.md#L6-L12 "尽调原始录音与流水摘要"
 `,
     vault_files: [
       {
@@ -353,6 +438,12 @@ status: active
         id: "2025-w-partnership",
         title: "2025 W 合伙立项与止损复盘",
         kind: "case",
+      },
+      {
+        rel_path: "sources/2026-06-17-w-meeting.md",
+        id: "2026-06-17-w-meeting",
+        title: "6月17日晚间与 W 女士语音通话随记",
+        kind: "source",
       },
       {
         rel_path: "principles/core-principles.md",

@@ -18,7 +18,7 @@ export interface VaultFileEntry {
   rel_path: string;
   id: string;
   title: string;
-  kind: "case" | "principle" | string;
+  kind: "case" | "principle" | "source" | string;
 }
 
 export interface CaseDrawerItem {

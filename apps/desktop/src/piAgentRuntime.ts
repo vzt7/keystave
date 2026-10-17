@@ -23,6 +23,7 @@ export interface PiRuntimeNodeSummary {
   branch_id: string;
   content: string;
   line_number: number;
+  sources?: string[];
 }
 
 export interface PiRuntimeEdgeSummary {

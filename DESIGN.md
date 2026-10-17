@@ -424,6 +424,8 @@ Information density in a workbench comes from eliminating redundant boxes, not f
 - Keep UI chrome quiet and neutral; express document-tier semantics (`case` vs `source`) through `5px–6px` indicator dots (`{colors.success}` vs `{colors.accent-indigo}`).
 - Embed path prefixes (`cases/`, `sources/`) and extensions (`.md`) inside `{component.input-affix-group}` so users see the exact disk path inline where they type.
 - Keep `#obsidian-editor-pane` width in the `--drawer-w` custom property with **no `width` transition**: opening, closing, and rail-peeking the drawer must never animate a Markdown re-wrap, and only a deliberate width drag may re-wrap text live.
+- Keep the CodeMirror gutter opaque with `var(--bg-drawer)` (never `transparent`): it is a sticky, `z-index: 200` column that horizontally scrolled lines pass beneath.
+- Give every floating panel a way out: `Esc`, a canvas background click, and `Cmd+K` / `⌘J` toggles collapse the drawer to its `peek` rail instead of leaving it stuck open.
 
 ### Don't
 - Don't apply neon green, purple, or cyan borders to segmented tabs, modal cards, or sidebar action buttons.

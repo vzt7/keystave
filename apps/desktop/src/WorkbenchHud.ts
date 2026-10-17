@@ -152,7 +152,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         </div>
       </section>
 
-      <section class="obsidian-editor-pane canvas-doc-drawer" data-drawer-state="peek" data-expand-trigger="hover-plus-click" data-drawer-container="pure-doc-drag-width" data-drawer-border="faded-unhovered" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-state-memory="preserved" data-view-switch="gpu-translate3d-crossfade" data-preview-bleed="100%" data-right-view="doc" data-agent-workbench="true" data-external-agent-bridge="true">
+      <section class="obsidian-editor-pane canvas-doc-drawer" data-drawer-state="peek" data-expand-trigger="hover-plus-click" data-drawer-container="pure-doc-drag-width" data-drawer-border="faded-unhovered" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle" data-drawer-state-memory="preserved" data-view-switch="gpu-translate3d-crossfade" data-preview-bleed="100%" data-right-view="doc" data-agent-workbench="true" data-external-agent-bridge="true">
         <header class="drawer-head">
           <div class="drawer-view-seg" role="tablist">
             <span class="drawer-seg-slider" aria-hidden="true"></span>

@@ -287,6 +287,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "help.scStage": "切换空间画布 / 文档预览",
     "help.scDim": "切换 2D / 2.5D / 3D 视角",
     "help.scEsc": "关闭弹窗 / 退回微露抽屉",
+    "help.clickAway": "点击画布空白处收起抽屉",
     "timeline.title": "双时态时间轴",
     "timeline.play": "播放",
     "timeline.pause": "暂停",
@@ -360,6 +361,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "help.scStage": "Switch Canvas / Doc Preview",
     "help.scDim": "Switch 2D / 2.5D / 3D mode",
     "help.scEsc": "Close dialog / Peek drawer",
+    "help.clickAway": "Click empty canvas to dismiss drawer",
     "top.undo": "Undo",
     "theme.citadel": "Sandbox: Citadel",
     "theme.cad": "Sandbox: Silicon Lab",
@@ -5144,9 +5146,13 @@ function startDioramaAndBoardLoop() {
       }
     }
 
-    // Clicking empty canvas space clears node selection (`focusedNodeId = null`) so chain highlight resets.
-    // The right drawer (both 文档 and 助理) preserves its current expansion state.
+    // Clicking empty canvas space clears node selection (`focusedNodeId = null`) so chain highlight
+    // resets, and dismisses a floating (non full-bleed) drawer back to its `peek` rail. Node and
+    // territory hits above intentionally keep the drawer open: those clicks mean "show me this doc".
     focusedNodeId = null;
+    if (activeStageMode === "canvas" && canvasDrawerState === "expanded") {
+      setCanvasDrawerState("peek");
+    }
     renderAgentContextBar();
     renderSourceAndProvenanceBar();
   });
@@ -8562,7 +8568,9 @@ if (typeof window !== "undefined") {
     const mod = ev.metaKey || ev.ctrlKey;
     if (mod && ev.key.toLowerCase() === "k") {
       ev.preventDefault();
-      openAgentPanel();
+      // `Cmd+K` toggles (mirrors `#cmd-k-trigger-btn`): a second press must dismiss the panel,
+      // never leave it stuck open with no keyboard way out.
+      toggleAgentPanel();
     } else if (mod && ev.key.toLowerCase() === "j") {
       ev.preventDefault();
       toggleAgentPanel();

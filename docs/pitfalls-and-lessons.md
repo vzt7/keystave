@@ -59,3 +59,14 @@
 - **Fix**:
   - Invert the $2 \times 2$ isometric Jacobian $\begin{bmatrix}\cos\theta & -\sin\theta\cdot 0.48 \\ \sin\theta\cdot 0.28\cdot\text{pitch} & \cos\theta\cdot\text{pitch}\end{bmatrix}$ to map `(dx, dy)` to `(dWx, dWy)` and persist to `localStorage` (`keystone_custom_node_positions_v1`).
   - Step zoom via `stepLogZoomSpring` first, then compute `panX = anchorScreenX - anchorWorldX * zoom`.
+
+### 11. Transparent CodeMirror gutter letting scrolled text bleed through the line numbers
+- **Cause**: `.cm-gutters` stays `position: sticky; left: 0; z-index: 200` while `.cm-scroller` scrolls horizontally, so the content box physically slides *underneath* the pinned gutter column. The drawer CSS forced `background: transparent !important`, which removed CodeMirror's own opaque dark-theme gutter and let long lines render over/through the line numbers during horizontal scrolling.
+- **Fix**: Keep the gutter opaque with the drawer surface token — `background: var(--bg-drawer) !important` (token declared once in `:root`, reused by `#obsidian-editor-pane`). Never re-introduce a transparent gutter; a transparent sticky column is only safe if nothing scrolls beneath it.
+
+### 12. Floating drawer with no way out (click-away / shortcut dismissal)
+- **Cause**: The drawer's expanded state could only be dismissed via `Esc`; `Cmd+K` always called `openAgentPanel()` so the panel re-opened on every press, and clicking the canvas kept the drawer expanded.
+- **Fix**:
+  - `Cmd+K` toggles the agent panel (`toggleAgentPanel()`, mirroring `#cmd-k-trigger-btn`); `⌘J` stays the alternate toggle.
+  - A canvas *background* click (`canvas.addEventListener("click")` after the `dragMoved` guard, in the "empty space" branch) collapses an expanded floating drawer back to its `peek` rail — canvas stage mode only, never in full-bleed `preview`.
+  - Node / territory hits still `return` early on purpose: those clicks mean "jump to this document" and must keep the drawer open.

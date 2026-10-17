@@ -51,3 +51,5 @@
 2. **Inline project path affix (`.ks-input-affix-wrap`)**: Display `<active_project_id>/cases/` or `<active_project_id>/sources/` inside `#new-doc-path-prefix` on the left of `#new-doc-slug` and `.md` on the right. Do not render floating path pills above inputs.
 3. **Homologous `box-shadow` transitions**: Keep the exact same 4-shadow structure (2 outer + 2 `inset`) across rest and active states, setting outer shadow alpha to `0` at rest. Never transition from/to `box-shadow: none`.
 4. **Zero emojis & zero timeline gradients**: Use monochrome SVG stroke icons in UI chrome; never use CSS gradients in `#aeon-scrubber-dock`.
+5. **Sticky overlays stay opaque**: Any `position: sticky` / pinned overlay that scrollable content passes beneath (CodeMirror `.cm-gutters` above `.cm-scroller` content) must paint an opaque surface (`var(--bg-drawer)` for the document drawer). Transparent sticky columns let scrolled text bleed through the line numbers.
+6. **Floating panels need an exit**: A panel that expands over the canvas must be dismissible by `Esc`, a canvas background click, and its own toggle shortcut — never open-only (`Cmd+K` toggles the Agent panel).

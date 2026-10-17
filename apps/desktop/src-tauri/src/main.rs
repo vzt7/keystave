@@ -816,6 +816,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     --bg-app: #08080A;
     --bg-sidebar: #0B0B0E;
     --bg-pane: #0D0D11;
+    --bg-drawer: #0D0D12;
     --bg-surface: rgba(255, 255, 255, 0.032);
     --bg-surface-solid: #121217;
     --bg-elevated: #17171E;
@@ -1913,7 +1914,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .obsidian-editor-pane {
     display: flex;
     flex-direction: column;
-    background: #0D0D12;
+    /* Single source of truth for the drawer surface: the sticky CodeMirror gutter reuses it
+     * (see `.cm-gutters`) so scrolled lines can never bleed through the line numbers. */
+    background: var(--bg-drawer);
     overflow: hidden;
     transition:
       transform 0.34s var(--ease-spring),
@@ -2296,8 +2299,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     line-height: 1.74 !important;
     padding: 10px 14px 36px 4px;
   }
+  /* CodeMirror keeps `.cm-gutters` at `position: sticky; left: 0; z-index: 200` while the scroller
+   * scrolls horizontally. A transparent gutter therefore lets long lines slide *through* the line
+   * numbers — keep it opaque with the drawer surface token. Vertical scroll still shows only the
+   * gutter area of the same colour, so the gutter reads as a clean hairline column. */
   .cm-gutters {
-    background: transparent !important;
+    background: var(--bg-drawer) !important;
     border-right: 1px solid rgba(255, 255, 255, 0.04) !important;
     color: #52525B !important;
     font-size: var(--fs-2xs);
@@ -5554,6 +5561,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                   <div class="chp-row"><span data-i18n="help.scStage">切换空间画布 / 文档预览</span><span class="chp-kbd">⌘\</span></div>
                   <div class="chp-row"><span data-i18n="help.scDim">切换 2D / 2.5D / 3D 视角</span><span class="chp-kbd">1 / 2 / 3</span></div>
                   <div class="chp-row"><span data-i18n="help.scEsc">关闭弹窗 / 退回微露抽屉</span><span class="chp-kbd">Esc</span></div>
+                  <div class="chp-row"><span data-i18n="help.clickAway">点击画布空白处收起抽屉</span><span class="chp-kbd">Click</span></div>
                 </div>
               </div>
             </div>
@@ -5612,7 +5620,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
       <!-- Layer B: Right Container (drag-resizable 300-920px in Canvas mode, default 560px; full-bleed in Preview / Agent Focus mode).
            Hosts two views behind one segmented switch: 文档 (pure document container) | 助理 (docked Agent panel). -->
-      <section class="obsidian-editor-pane canvas-doc-drawer" id="obsidian-editor-pane" data-drawer-state="peek" data-expand-trigger="hover-plus-click" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-right-view="doc">
+      <section class="obsidian-editor-pane canvas-doc-drawer" id="obsidian-editor-pane" data-drawer-state="peek" data-expand-trigger="hover-plus-click" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle" data-right-view="doc">
         <div class="drawer-edge-grip" role="separator" aria-orientation="vertical"></div>
         <header class="drawer-head">
           <div class="drawer-view-seg" role="tablist" aria-label="Right panel view">

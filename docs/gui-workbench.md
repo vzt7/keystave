@@ -33,6 +33,7 @@
    - Width is stored in `--drawer-w` on `#unified-main-stage` (`560px` default, `300px–920px` drag range, max `72%` of stage; `100%` in `preview` stage mode).
    - Rail states (`closed: 18px`, `peek: 76px`, hover peek `280px`, `expanded`) animate strictly via `transform: translateX(calc(100% - Npx))` with no `width` transition.
    - Dragging `.drawer-edge-grip` updates `--drawer-w` live and snaps state at `360px` (expand), `300px` (`peek`), and `48px` (`closed`); `300px–360px` is a hysteresis dead zone.
+   - **Dismissal (`data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle"`)**: `Esc` and a *canvas background* click (canvas stage mode only, never in full-bleed `preview`) collapse an expanded drawer to `peek`; node/territory clicks intentionally keep it open. `Cmd+K` / `⌘J` / `#cmd-k-trigger-btn` toggle the Agent panel (`Cmd+K` must never be open-only).
    - Top segmented toggle switches between **Document View** (Frontmatter property grid, `@source` provenance pills, CodeMirror 6 editor, and `sources/*.md` extract-to-case bar) and **Agent Panel** (`#agent-panel-view`: context chips, unified composer, 4-layer structured messages with interactive `.ap-ref` chips, and MCP activity feed `#agent-activity-view`).
 6. **Bottom Bi-Temporal Scrubber Dock (`#aeon-scrubber-dock`)**:
    - Strictly zero CSS gradients. Pure solid dark background, `1px` tick marks, keyframe dots, and playback controls (`|<`, `Play/Pause`, `>|`, `1.0x/1.5x/2.0x`, `LIVE`).

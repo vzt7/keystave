@@ -93,15 +93,20 @@ Keystone 去除了繁琐死板的静态规则编译器（No Strict SQL Linter）
 面向外部 Agent（Claude Code `cc`、Codex CLI、Cursor）与终端用户的命令行入口：
 - `ks init [path]`、`ks mcp`、`ks status`、`ks undo [steps]`、`ks rebuild`。
 
-### 3.4 `apps/desktop`（Tauri v2 + 外围 HTML HUD 工作台）
-- **`src-tauri`**：挂载 `keystone-renderer` 原生 `wgpu` 渲染表面，内嵌 `keystone-core` 实时监听文件与 MCP 写入，驱动画面 120fps 实时生长。
-- **`src` (React + Tailwind)**：实现轻量透明外围 HUD（顶部视角 `2D/2.5D/3D` 开关、主题切换器、实体高亮选择器、Branch 切换器；右侧案卷 Markdown 阅读器与最近变更 Undo 流；底部 `Cmd+K` 倾倒栏与 **Time-Travel 认知时间回溯滑块**）以及离屏 2D `<canvas>` 中文卡片贴图生成器。
+### 3.4 `apps/desktop`（Tauri v2 双时态空间画布与纯文档工作台）
+- **`src-tauri`**：管理多文档项目（Multi-Document Projects）、内嵌 `keystone-core` 与 `keystone-renderer`，实时同步 `.md <-> SQLite` 并响应前端 IPC 指令。
+- **`src` (TypeScript + CodeMirror 6 + Spatial Canvas)**：
+  - **外围克制 UI**：左侧项目案卷与实体脉络导航（带即时 Hover 完整标题 Tooltip、底部单行可折叠变更历史与独立设置弹窗）、顶部统一舞台切换（`空间画布 ⇄ 文档预览`）及 **Hover 弹出下拉列表 + 点击直接循环切换** 的“视角/模式”与“布局算法”合体按钮。
+  - **中央双模空间画布**：支持 **2D 节点端口流程图** 与 **2.5D/3D 低多边形拟物建筑沙盘**，具备 4 种自动布局算法、全模式节点 1:1 自由拖拽与位置自动持久化、2.5D 地面层与顶部信息栏一体倾斜的文档范围（默认淡化、聚焦显化）、单节点 Hover 独立上浮与选中因果链路高亮、以及视角运动能量驱动的软连接贝塞尔边与粒子显隐。
+  - **右侧纯文档容器抽屉 & 底部零渐变计时器时间轴**：固定 `560px` 内核宽度的三态文档抽屉（`92px / 280px / 560px` 伸缩零重排抖动，切换到预览舞台时 `100%` 铺满）与严禁渐变的工业计时器风格双时态回溯轴。
 
 ---
 
-## 4. 核心子系统规范索引
+## 4. 核心子系统规范与工程经验索引
 
-1. **双层存储与双时态 AST 协议**：详见 [`docs/storage-and-ast.md`](storage-and-ast.md)
-2. **MCP 读写协议与高信噪比召回**：详见 [`docs/mcp-and-context.md`](mcp-and-context.md)
-3. **可插拔领域模式引擎**：详见 [`docs/mode-schemas.md`](mode-schemas.md)
-4. **纯血 Rust `wgpu` 2D/2.5D/3D 双时态工作台规范**：详见 [`docs/gui-workbench.md`](gui-workbench.md)
+1. **基线验收门禁与核心工程经验参考**：详见 [`docs/milestones.md`](milestones.md)
+2. **双层存储与双时态 AST 协议**：详见 [`docs/storage-and-ast.md`](storage-and-ast.md)
+3. **MCP 读写协议与高信噪比召回**：详见 [`docs/mcp-and-context.md`](mcp-and-context.md)
+4. **可插拔领域模式引擎**：详见 [`docs/mode-schemas.md`](mode-schemas.md)
+5. **空间画布与双时态桌面工作台规范**：详见 [`docs/gui-workbench.md`](gui-workbench.md)
+

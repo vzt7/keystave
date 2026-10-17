@@ -133,6 +133,12 @@ impl WorkbenchController {
         self.renderer.render_frame(&self.current_scene, 1.0 / 120.0)
     }
 
+    /// IPC 1B: `set_camera_orbit({ yaw: f32, pitch: f32 })`
+    pub fn set_camera_orbit(&mut self, yaw: f32, pitch: f32) -> Result<FrameRenderTelemetry> {
+        self.renderer.camera.set_orbit(yaw, pitch);
+        self.renderer.render_frame(&self.current_scene, 1.0 / 120.0)
+    }
+
     /// IPC 2: `set_scrubber_timestamp({ timestamp: string | null })`
     pub fn set_scrubber_timestamp(
         &mut self,

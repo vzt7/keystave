@@ -21,6 +21,9 @@ pub struct CameraRig {
     pub ortho_half_height: f32,
     pub fov_y_radians: f32,
     pub aspect_ratio: f32,
+    pub orbit_yaw: f32,
+    pub orbit_pitch: f32,
+    pub orbit_distance: f32,
 }
 
 impl Default for CameraRig {
@@ -45,6 +48,9 @@ impl CameraRig {
             ortho_half_height: 45.0,
             fov_y_radians: 48.0_f32.to_radians(),
             aspect_ratio: aspect_ratio.max(0.1),
+            orbit_yaw: -0.14,
+            orbit_pitch: 0.72,
+            orbit_distance: 88.0,
         };
         rig.set_dimension(initial_dim);
         // Snap initial state to target
@@ -53,6 +59,24 @@ impl CameraRig {
         rig.look_at = rig.target_look_at;
         rig.ortho_blend = rig.target_ortho_blend;
         rig
+    }
+
+    /// Updates spherical orbit angles `(yaw, pitch)` around `target_look_at` and recomputes `target_eye`
+    /// using the right-handed spherical coordinate system (`+Z` up).
+    pub fn set_orbit(&mut self, yaw: f32, pitch: f32) {
+        self.orbit_yaw = yaw;
+        self.orbit_pitch = pitch.clamp(0.32, 0.96);
+        let sin_p = self.orbit_pitch;
+        let cos_p = (1.0 - sin_p * sin_p).max(0.04).sqrt();
+        let sin_y = self.orbit_yaw.sin();
+        let cos_y = self.orbit_yaw.cos();
+        let d = self.orbit_distance.max(20.0);
+        self.target_eye = GVec3::new(
+            self.target_look_at.x - d * sin_y * cos_p,
+            self.target_look_at.y - d * cos_y * cos_p,
+            self.target_look_at.z + d * sin_p,
+        );
+        self.up = GVec3::new(0.0, 0.0, 1.0);
     }
 
     /// Triggers `<300ms` spring morphing to the requested `ViewportDimension`.
@@ -68,22 +92,12 @@ impl CameraRig {
             ViewportDimension::D2_5 => {
                 self.target_morph_weights = [0.0, 1.0, 0.0];
                 self.target_ortho_blend = 0.35;
-                self.target_eye = GVec3::new(
-                    self.target_look_at.x - 15.0,
-                    self.target_look_at.y - 60.0,
-                    58.0,
-                );
-                self.up = GVec3::new(0.0, 0.0, 1.0);
+                self.set_orbit(self.orbit_yaw, self.orbit_pitch);
             }
             ViewportDimension::D3 => {
                 self.target_morph_weights = [0.0, 0.0, 1.0];
                 self.target_ortho_blend = 0.0;
-                self.target_eye = GVec3::new(
-                    self.target_look_at.x - 45.0,
-                    self.target_look_at.y + 8.0,
-                    self.target_look_at.z + 35.0,
-                );
-                self.up = GVec3::new(0.0, 1.0, 0.0);
+                self.set_orbit(self.orbit_yaw, self.orbit_pitch);
             }
         }
     }

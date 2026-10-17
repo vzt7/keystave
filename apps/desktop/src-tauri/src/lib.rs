@@ -48,6 +48,15 @@ impl TauriHostBridge {
                 let frame = wb.set_viewport_dimension(dim)?;
                 Ok(serde_json::to_value(frame)?)
             }
+            "set_camera_orbit" => {
+                let yaw = payload.get("yaw").and_then(|v| v.as_f64()).unwrap_or(-0.14) as f32;
+                let pitch = payload
+                    .get("pitch")
+                    .and_then(|v| v.as_f64())
+                    .unwrap_or(0.72) as f32;
+                let frame = wb.set_camera_orbit(yaw, pitch)?;
+                Ok(serde_json::to_value(frame)?)
+            }
             "set_scrubber_timestamp" => {
                 let ts = payload
                     .get("timestamp")

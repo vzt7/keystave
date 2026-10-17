@@ -6,4 +6,5 @@ export * from "./codemirrorKeystonePlugin.ts";
 export * from "./ipc.ts";
 export * from "./WorkbenchHud.ts";
 export * from "./piAgentRuntime.ts";
+export * from "./cameraRig3d.ts";
 

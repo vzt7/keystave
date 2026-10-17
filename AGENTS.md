@@ -19,7 +19,7 @@
 ### What Keystone is NOT (严禁越界)
 - ❌ **不做死板的静态规则编译器（No Strict SQL Linter）与阻塞式弹窗审批**：严禁编写脆弱的 SQL 规则断言去硬拦截用户写入；严禁要求用户每次聊天归档都像审 PR 一样去点 `Approve`。经验与原则（`principles/*.md`）仅在 `keystone_recall` 时作为高优先级 Context 召回给 Agent，所有日常归档**默认直接落盘 `.md`**（通过 Git 与 `mutation_log` 一键 Undo 兜底）。
 - ❌ **不做虚荣无向双链（No Meaningless `[[Backlinks]]`）**：图谱中的每一条边必须具备明确的因果方向与正负极性（正向支撑 `causes/supports/depends_on/links` 或反向证伪 `falsifies/supersedes`）。
-- ❌ **不做手动拖拽画线与富文本编辑器**：严禁实现字号/颜色/排版工具栏；严禁要求用户手动连线画图，所有节点在 2D/2.5D/3D 空间中的坐标 100% 由 Rust 布局引擎自动计算。
+- ❌ **不做手动连线与富文本排版工具栏**：严禁实现字号/颜色/排版工具栏；严禁要求用户手动连线，节点默认由 4 种确定性布局算法自动排布，同时支持用户自由拖拽微调节点位置并自动持久化。
 - ❌ **不做碎片知识剪藏库**：不实现网页书签、稍后读、非结构化剪藏功能。
 
 ---
@@ -39,16 +39,16 @@ keystone/
 │   └── ks/                       # CLI 与 MCP Server 二进制入口 (`ks init`, `ks mcp`, `ks status`, `ks rebuild`, `ks undo`)
 ├── apps/
 │   └── desktop/                  # Tauri v2 桌面工作台
-│       ├── src/                  # 外围 HTML HUD (顶栏视角/主题/分支切换、右侧案卷阅读与 Undo 抽屉、底部 Cmd+K 倾倒栏与时间回溯滑块、离屏 Canvas 贴图器)
-│       └── src-tauri/            # Tauri 宿主层：挂载 `keystone-renderer` 原生 wgpu 表面并桥接 `keystone-core` IPC 事件流
-└── docs/                         # 架构蓝图、里程碑与细粒度技术规范
+│       ├── src/                  # 克制外围 UI、2D工作流/2.5D拟物沙盘画布、固定宽度纯文档抽屉、零渐变计时器时间轴
+│       └── src-tauri/            # Tauri 宿主层：多项目管理、挂载 `keystone-renderer` 并桥接 `keystone-core` IPC 事件流
+└── docs/                         # 架构蓝图、基线门禁与实战经验参考、细粒度子系统规范
 ```
 
 ### 依赖铁律
 1. **`keystone-core` 零图形/UI 依赖**：`crates/keystone-core` 严禁依赖 `wgpu` 或 `tauri`，必须保持纯正的轻量无头（Headless）库形态，供 `crates/ks` CLI/MCP 独立极速运行。
-2. **渲染与 HUD 职责分离**：
-   - 中央时空画布的所有节点几何体、3D 发光贝塞尔因果边、正负极性脉冲粒子、实体轨迹光带、景深/辉光后处理及节点卡片贴片，**100% 在 `crates/keystone-renderer`（Rust `wgpu`）同一 Render Pass 内完成渲染**，彻底杜绝跨进程移动 HTML 标签导致的“果冻脱节延迟”。
-   - 前端 React (`apps/desktop/src`) 仅负责外围固定 HUD 面板与利用离屏 2D `<canvas>` 将中文节点卡片栅格化为高清位图纹理上传给 `wgpu`。
+2. **外围克制与画布高表现力分离**：
+   - 外围 UI（顶栏、左侧项目与实体导航、右侧纯文档抽屉、底部零渐变计时器时间轴、设置弹窗）保持克制、简洁、高对比度的精密工具感。
+   - 中央画布支持 **2D 节点端口流程图** 与 **2.5D/3D 低多边形拟物建筑沙盘**，通过统一世界坐标仿射变换消除缩放文字抖动，并通过 2.5D 地面仿射矩阵实现底层文档范围与顶部信息栏的一体倾斜。
 3. **Mode 无关内核**：`keystone-core` 的图引擎与三维坐标算法只认抽象有向属性图（Property DAG）与 5 层分类模型（`Layer 1~5`），具体业务语义（商业复盘 / 小说叙事 / 架构演进）一律由 `.keystone/modes/*.yml` 驱动。
 
 ---
@@ -68,15 +68,24 @@ keystone/
    - `keystone_recall` 必须结合 SQLite FTS5 全文检索、`@entity` 实体过滤、标签匹配与图上下游遍历（支持传入 `as_of_time` 进行历史时间切片回溯），默认过滤 `(folded)` 的 `Layer 3 (Idea/Draft)` 草稿节点，并自动关联召回 `principles/*.md` 中的相关原则条目。
 5. **平行世界线沙盒隔离（`what-if/*` Branch Isolation）**
    - `keystone_branch_what_if` 创建的反事实推演分支仅在 SQLite 分支层（`branch_id = 'what-if/<slug>'`）中推演下游因果链并在 2.5D/3D 画布中渲染为分叉发光轨道，**严禁直接修改 `main` 主干的 `.md` 案卷文件**，除非用户显式执行分支转正合并。
-6. **120fps 原生渲染与确定性三维布局**
-   - 每个节点在 2D（`Z = 0` 正交蓝图）、2.5D（分层沙盘）、3D（时空纵深走廊）下的目标坐标 `(x, y, z)` 由 `keystone-core` 确定性计算；视角切换、双时态时间滑块（Time-Travel Scrubber）与主题切换全部在 `keystone-renderer` (`wgpu`) 中通过 GPU 矩阵插值与 Uniform 更新完成，帧率目标为 **120fps（ProMotion）**。
+6. **空间画布与桌面交互不变量**
+   - **单节点 Hover vs. 选中链路解耦**：Hover 单个节点仅使该节点自身上浮突出；仅在点击选中节点时才按上下游因果链路高亮。
+   - **纯文档容器抽屉**：右侧抽屉固定 `560px` 内核宽度裁剪，未展开/半展开时不增加额外状态卡片，杜绝宽度过渡引起的文档重排抖动；切换到 `文档预览` 舞台时 `100%` 铺满容器。
+   - **底部时间轴零渐变**：时间轴严禁使用任何 `linear-gradient` 或 `radial-gradient`，保持工业级纯色计时器设计。
 
 ---
 
 ## 4. 常用开发与验证命令 (Commands)
 
+> **注意**：`apps/desktop/src-tauri/src/main.rs` 通过 `include_str!` 内嵌 `apps/desktop/dist/workbench-bundle.js`。修改前端代码后，先运行 `pnpm --filter @keystone/desktop run build` 再运行 `cargo test` 或 `cargo clippy`。
+
 ```bash
-# Rust 核心、wgpu 渲染器与 CLI/MCP 编译测试
+# 前端打包、类型检查与测试
+pnpm --filter @keystone/desktop run build
+pnpm --filter @keystone/desktop typecheck
+pnpm --filter @keystone/desktop test
+
+# Rust 核心、wgpu 渲染器、Tauri 宿主与 CLI/MCP 编译测试
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
@@ -87,12 +96,6 @@ cargo run -p ks -- status --vault ./my-vault
 cargo run -p ks -- rebuild --vault ./my-vault
 cargo run -p ks -- undo --vault ./my-vault
 cargo run -p ks -- mcp --vault ./my-vault
-
-# 桌面端观察台 (Tauri v2 + Rust wgpu + React HUD)
-pnpm install
-pnpm --filter @keystone/desktop typecheck
-pnpm --filter @keystone/desktop test
-pnpm --filter @keystone/desktop tauri dev
 ```
 
 ---
@@ -101,7 +104,7 @@ pnpm --filter @keystone/desktop tauri dev
 
 - **Don't** 引入阻塞式的“提交前静态规则报错拦截”或强制用户在 GUI 点击 `Approve` 才能写入 `.md`。
 - **Don't** 在推翻旧节点（`keystone_invalidate`）时直接从 `.md` 或 SQLite 中物理删除该节点（必须保留历史认知痕迹并通过 `(falsified @date)` 与 `! falsifies` 边做非破坏性标记）。
-- **Don't** 用浮动 HTML DOM 元素去跟随 3D 视口中的每个节点（会导致旋转视角时出现 IPC 果冻延迟和遮挡错误；节点文字卡片必须渲染为 GPU 纹理贴片）。
+- **Don't** 在底部时间轴中使用任何 CSS 渐变（`linear-gradient` / `radial-gradient`），或在画布左下角放置与右侧抽屉重复的浮动预览卡片。
 - **Don't** 在 `keystone-core` 中引入阻塞式文件锁或超过 `5ms` 的全量重解析逻辑（文件监听必须按单案卷增量更新 SQLite）。
 - **Don't** 让外部 MCP 进程与 Tauri 桌面端并发写同一个 SQLite 连接而不开启 `WAL`（Write-Ahead Logging）模式与 `busy_timeout`。
 - **Don't** 在 `config.toml` 或代码中硬编码明文 API Keys（仅存环境变量名 `api_key_env`，且保持 100% 本地 Ollama 离线可用性）。
@@ -110,14 +113,15 @@ pnpm --filter @keystone/desktop tauri dev
 
 ## 6. 文档索引与细粒度规范导航 (`docs/*`)
 
-详细设计、协议契约与里程碑验收标准拆分在 [`docs/`](file:///Users/x/Workspace/keystone/docs) 目录下，开发对应模块前**必须先阅读对应规范**：
+详细设计、协议契约、回归门禁与实战工程经验拆分在 [`docs/`](file:///Users/x/Workspace/keystone/docs) 目录下，开发对应模块前**必须先阅读对应规范**：
 
 | 文档路径 | 核心职责与覆盖范围 |
 | :--- | :--- |
 | [`docs/README.md`](file:///Users/x/Workspace/keystone/docs/README.md) | 文档体系总览、阅读顺序与推进工作流 |
-| [`docs/blueprint.md`](file:///Users/x/Workspace/keystone/docs/blueprint.md) | **项目蓝图**：四大先驱基因融合、三层系统架构、Monorepo 拓扑与商业化战略 |
-| [`docs/milestones.md`](file:///Users/x/Workspace/keystone/docs/milestones.md) | **关键里程碑**：M1~M3 阶段目标、交付物清单、验收标准（DoD）与追踪矩阵 |
+| [`docs/blueprint.md`](file:///Users/x/Workspace/keystone/docs/blueprint.md) | **项目蓝图**：四大先驱基因融合、三层系统架构与 Monorepo 拓扑 |
+| [`docs/milestones.md`](file:///Users/x/Workspace/keystone/docs/milestones.md) | **基线验收门禁与核心工程经验参考**：自动化回归门禁矩阵、2.5D 地面仿射矩阵、逆雅可比拖拽、防缩放抖动与抽屉防重排经验 |
 | [`docs/storage-and-ast.md`](file:///Users/x/Workspace/keystone/docs/storage-and-ast.md) | **存储与双时态 AST 规范**：Vault 目录结构、双时态+`@entity`+正负极性边语法、SQLite DDL 与 `<5ms` 同步 |
 | [`docs/mcp-and-context.md`](file:///Users/x/Workspace/keystone/docs/mcp-and-context.md) | **MCP 读写与上下文召回规范**：5 个核心 MCP Tools 契约、双时态与实体混合召回、非破坏性证伪传导与 BYOK |
 | [`docs/mode-schemas.md`](file:///Users/x/Workspace/keystone/docs/mode-schemas.md) | **领域模式引擎规范**：Property DAG 5 层分类映射、`.keystone/modes/*.yml` Schema 与三大内置 Mode 定义 |
-| [`docs/gui-workbench.md`](file:///Users/x/Workspace/keystone/docs/gui-workbench.md) | **Rust `wgpu` 双时态时空工作台规范**：`wgpu` 渲染管线、离屏 Canvas 贴图、2D/2.5D/3D 切换、Time-Travel 滑块与实体轨迹光带 |
+| [`docs/gui-workbench.md`](file:///Users/x/Workspace/keystone/docs/gui-workbench.md) | **空间画布与双时态桌面工作台规范**：顶栏合体按钮、2D 工作流/2.5D 拟物沙盘、地面层一体倾斜、自由拖拽持久化、纯文档抽屉与零渐变时间轴 |
+

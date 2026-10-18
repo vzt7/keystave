@@ -10,8 +10,6 @@ use keystone_core::{
     Vault,
 };
 use keystone_desktop_tauri::TauriHostBridge;
-
-mod demo_seed;
 use serde_json::{json, Value};
 
 const WORKBENCH_BUNDLE_JS: &str = include_str!("../../dist/workbench-bundle.js");
@@ -420,17 +418,6 @@ fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
     seed_narrative_project(vault_root)?;
     // Seed Project 3: Distributed Systems ADR Project
     seed_adr_project(vault_root)?;
-
-    // Seed the wider QA corpus (5 extra projects: growth, supply chain, mobile ADRs, narrative lore,
-    // and a generated 120-node stress graph). Idempotent: existing projects are skipped.
-    let created = demo_seed::seed_extra_demo_projects(vault_root)?;
-    if !created.is_empty() {
-        println!(
-            "[ok] Seeded {} demo project(s): {}",
-            created.len(),
-            created.join(", ")
-        );
-    }
 
     Ok(())
 }

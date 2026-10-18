@@ -44,32 +44,20 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   $$u = \frac{p_{NE} - p_{NW}}{\text{localW}}, \quad v = \frac{p_{SW} - p_{NW}}{\text{localH}}$$
   Call `ctx.transform(u.x, u.y, v.x, v.y, pNW.x, pNW.y)` and draw base, grid, divider, title, and count badge in local `[0..localW, 0..localH]` coordinates. Keep Layer 3 3D building billboards horizontal outside this transform.
 
-### [PIT-11] Empty strip beside the line-number gutter shows scrolled content
-- **Cause**: `.cm-gutters` is `position: sticky; left: 0; z-index: 200` and only covers its own 34px column. Any horizontal space *left* of it — `.cm-scroller` left padding plus the `.drawer-view` left inset — stays inside the scroller's clip box, so horizontally scrolled lines keep rendering in that gap and the gutter looks transparent.
-- **Fix**:
-  - Keep `.cm-scroller { padding-left: 0 }` and run `.drawer-view-doc` flush with the container (`inset: 0` in canvas mode) so the gutter touches the drawer border: `.cm-gutters` left edge === `#obsidian-editor-pane` left edge + `1px` border.
-  - Move any desired breathing room *inside* the opaque gutter (e.g. `preview` uses `.cm-gutters { padding-left: 14px }`) instead of into the scroller padding.
-  - `.cm-gutters` stays opaque with `background: var(--bg-drawer) !important` (shared with `#obsidian-editor-pane`); never re-introduce `background: transparent`.
-
-### [PIT-12] Floating drawer with no way out (click-away / shortcut dismissal)
-- **Cause**: The expanded drawer could only be dismissed with `Esc`; `Cmd+K` always called `openAgentPanel()`, and clicking the canvas or the left drag grip kept it expanded.
-- **Fix**: `data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click"`:
-  - `Cmd+K` toggles the agent panel (`toggleAgentPanel()`, mirroring `#cmd-k-trigger-btn`; `Cmd+J` stays the alternate).
-  - A canvas *background* click collapses an expanded floating drawer to its `peek` rail (canvas stage mode only, never in full-bleed `preview`); node/territory hits still `return` early because those clicks mean "jump to this document".
-  - A click within `DRAWER_GRIP_HIT_ZONE` (`8px`) of the expanded container's left edge collapses it (the trailing `click` of a width drag is swallowed, so dragging never collapses).
-
 ### [PIT-10] 2.5D node drag drift & zoom cursor drift
 - **Cause**: Adding raw screen delta `(dx, dy)` to world `(wx, wy)` ignores isometric rotation/pitch; linear zoom interpolation shifts the cursor anchor.
 - **Fix**:
   - Invert the $2 \times 2$ isometric Jacobian $\begin{bmatrix}\cos\theta & -\sin\theta\cdot 0.48 \\ \sin\theta\cdot 0.28\cdot\text{pitch} & \cos\theta\cdot\text{pitch}\end{bmatrix}$ to map `(dx, dy)` to `(dWx, dWy)` and persist to `localStorage` (`keystone_custom_node_positions_v1`).
   - Step zoom via `stepLogZoomSpring` first, then compute `panX = anchorScreenX - anchorWorldX * zoom`.
 
-### [PIT-11] Transparent CodeMirror gutter letting scrolled text bleed through line numbers
-- **Cause**: `.cm-gutters` is `position: sticky; left: 0; z-index: 200` while `.cm-scroller` scrolls horizontally beneath it. Forcing `background: transparent !important` on `.cm-gutters` exposes scrolled lines behind line numbers.
-- **Fix**: Paint `.cm-gutters` with the opaque drawer surface token `background: var(--bg-drawer) !important` (shared with `#obsidian-editor-pane`).
+### [PIT-11] Transparent or inset CodeMirror gutter letting scrolled text bleed through
+- **Cause**: `.cm-gutters` is `position: sticky; left: 0; z-index: 200` while `.cm-scroller` scrolls horizontally beneath it. A transparent background or any left padding/inset outside `.cm-gutters` leaves a strip where scrolled text shows through.
+- **Fix**:
+  - Paint `.cm-gutters` with opaque `background: var(--bg-drawer) !important` (shared with `#obsidian-editor-pane`).
+  - Keep `.cm-scroller { padding-left: 0 }` and `.drawer-view-doc { inset: 0 }` in canvas mode so `.cm-gutters` sits flush against the drawer's left border; put any horizontal breathing room inside `.cm-gutters` (`padding-left: 14px` in `preview`).
 
 ### [PIT-12] Floating drawer with no click-away or shortcut exit
-- **Cause**: Calling `openAgentPanel()` on `Cmd+K` made the shortcut open-only, and canvas background clicks ignored expanded drawer state.
-- **Fix**:
+- **Cause**: Calling `openAgentPanel()` on `Cmd+K` made the shortcut open-only, and clicking the canvas background or left drag grip kept the drawer expanded.
+- **Fix** (`data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click"`):
   - Bind `Cmd+K` and `Cmd+J` to `toggleAgentPanel()` (matching `#cmd-k-trigger-btn`).
-  - Collapse an expanded floating drawer back to `peek` on canvas background click (`canvas` stage mode only, after the `dragMoved` guard). Node/territory clicks return early and keep the drawer open.
+  - Collapse an expanded floating drawer to `peek` on canvas background click (`canvas` stage mode only, after the `dragMoved` guard; node/territory hits return early) and on clicking within `8px` (`DRAWER_GRIP_HIT_ZONE`) of the expanded left edge (trailing `click` of a width drag is swallowed).

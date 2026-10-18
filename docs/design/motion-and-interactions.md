@@ -1,6 +1,6 @@
 # Motion & Interaction Supplement
 
-> **Authority**: Static visual tokens (colors, typography, spacing, border radius, base components) are defined in [`DESIGN.md`](../../DESIGN.md). This document defines dynamic transitions, portal patterns, spring physics, and styling constraints.
+> **Authority**: Static visual tokens (colors, typography, spacing, border radius, base components) are defined in [`DESIGN.md`](../../DESIGN.md). This document defines dynamic transitions, portal patterns, spring physics, and CSS interpolation constraints.
 
 ---
 
@@ -43,13 +43,5 @@
 - Integrate zoom in logarithmic space $u = \ln(z)$, $u_{\text{target}} = \ln(z_{\text{target}})$ with $\zeta = 1.0, \omega_0 = 26\text{ rad/s}$ and `16ms` max substep.
 - Compute $z_{\text{next}} = e^{u_{\text{next}}}$ first, then derive `panX / panY` from the locked cursor world anchor so the point under the cursor never drifts.
 
----
-
-## 3. Styling Constraints
-
-1. **Custom modals only**: Use `.ks-modal-backdrop > .ks-modal-card` for all creation/settings flows; never call `window.prompt`, `confirm`, or `alert`.
-2. **Inline project path affix (`.ks-input-affix-wrap`)**: Display `<active_project_id>/cases/` or `<active_project_id>/sources/` inside `#new-doc-path-prefix` on the left of `#new-doc-slug` and `.md` on the right. Do not render floating path pills above inputs.
-3. **Homologous `box-shadow` transitions**: Keep the exact same 4-shadow structure (2 outer + 2 `inset`) across rest and active states, setting outer shadow alpha to `0` at rest. Never transition from/to `box-shadow: none`.
-4. **Zero emojis & zero timeline gradients**: Use monochrome SVG stroke icons in UI chrome; never use CSS gradients in `#aeon-scrubber-dock`.
-5. **Sticky overlays stay opaque and flush**: Any `position: sticky` / pinned overlay that scrollable content passes beneath (CodeMirror `.cm-gutters` above `.cm-scroller` content) must paint an opaque surface (`var(--bg-drawer)` for the document drawer) **and own the container edge** — `.cm-scroller { padding-left: 0 }` plus `.drawer-view-doc { inset: 0 }` in canvas mode. Transparent *or* detached sticky columns leave a strip where scrolled text stays visible beside the line numbers; breathing room belongs inside the opaque overlay (`preview` uses `.cm-gutters { padding-left: 14px }`).
-6. **Floating panels need an exit**: A panel that expands over the canvas must be dismissible by `Esc`, a canvas background click, a click on its left drag grip, and its own toggle shortcut — never open-only (`Cmd+K` toggles the Agent panel).
+### 2.5 Homologous `box-shadow` Interpolation
+- Containers that fade shadows in/out (such as `#obsidian-editor-pane`) must keep the exact same 4-shadow structure (2 outer + 2 `inset`) across rest and active states, setting outer shadow `rgba` alpha to `0` at rest. Never transition from/to `box-shadow: none`.

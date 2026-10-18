@@ -185,11 +185,11 @@ components:
     rounded: "{rounded.xl}"
     padding: 20px 22px
   settings-row-card:
-    backgroundColor: "{colors.surface-dark-soft}"
+    backgroundColor: transparent
     textColor: "{colors.on-dark}"
     typography: "{typography.title-sm}"
-    rounded: "{rounded.md}"
-    padding: 10px 13px
+    rounded: 0px
+    padding: 10px 2px
   segmented-track:
     backgroundColor: "{colors.surface-input}"
     textColor: "{colors.muted}"
@@ -224,12 +224,18 @@ components:
     typography: "{typography.code}"
     rounded: "{rounded.md}"
     height: 36px
-  badge-pill:
-    backgroundColor: "{colors.surface-card}"
-    textColor: "{colors.on-dark}"
+  blueprint-chip:
+    backgroundColor: "{colors.surface-dark}"
+    textColor: "{colors.on-dark-soft}"
     typography: "{typography.caption}"
-    rounded: "{rounded.pill}"
-    padding: 2px 8px
+    rounded: "{rounded.xs}"
+    padding: 2px 7px
+  badge-pill:
+    backgroundColor: "{colors.surface-dark}"
+    textColor: "{colors.on-dark-soft}"
+    typography: "{typography.caption}"
+    rounded: "{rounded.xs}"
+    padding: 2px 7px
   doc-drawer:
     backgroundColor: "{colors.surface-dark-soft}"
     textColor: "{colors.on-dark}"
@@ -364,19 +370,25 @@ Information density in a workbench comes from eliminating redundant boxes, not f
 
 | Token | Value | Use |
 |---|---|---|
-| `{rounded.xs}` | 4px | Inline AST syntax pills (`.cm-ks-pill`), count badges |
+| `{rounded.xs}` | 4px | Unified Blueprint Chips (`.cm-ks-pill`, `.entity-chip`, `.obs-status-badge`, `.obs-tag-pill`, `.ap-ctx-chip`, `.ap-ref`, `.ap-source-chip`, `.ap-model-pill`, `.ks-trigger-badge`, `.tl-metric-pill`), keyboard hints (`.kbd-hint`), count badges |
 | `{rounded.sm}` | 6px | Sidebar action buttons (`.ks-sidebar-action-btn`), segmented tabs, close icon button |
-| `{rounded.md}` | 8px | Text inputs, `.ks-input-affix-wrap`, primary/cancel modal buttons, settings rows |
+| `{rounded.md}` | 8px | Text inputs, `.ks-input-affix-wrap`, primary/cancel modal buttons, segmented control tracks |
 | `{rounded.lg}` | 12px | Docked right drawer left corners, overview cards |
 | `{rounded.xl}` | 14px | Modal dialog cards (`.ks-modal-card`) |
-| `{rounded.pill}` | 9999px | Status badges, entity chips |
-| `{rounded.full}` | 9999px / 50% | `6px` semantic indicator dots (`.kind-dot`, `.ks-sidebar-action-dot`) |
+| `{rounded.pill}` / `{rounded.full}` | 9999px / 50% | Strictly reserved for `5px–6px` circular semantic indicator dots (`.kind-dot`, `.ks-sidebar-action-dot`); never used for text chips or badges |
 
 ### Spatial Canvas & Iconography
 - Icons use `1.75px–1.8px` stroke monochrome MingCute vector geometry (`13px–15px`), inheriting current text color.
 - Zero emojis are permitted in UI chrome, modal headers, or buttons.
 
 ## Components
+
+### Blueprint Chips & Badges (`blueprint-chip`)
+
+All chips, tags, status badges, AST pills, entity filters, context tokens, and metric counters across the workbench follow a single **Blueprint Chip** specification inspired by Linear, Raycast, and Anthropic Claude:
+- **Geometry:** Architectural `{rounded.xs}` (`4px`) corner radius (`3px` for micro inline counters), compact `2px 7px` (`3px 8px` for interactive filter chips) padding, and `JetBrains Mono` (`{typography.code}` / `10.5px–11.5px`) or `{typography.caption}` typography. Never use `999px` stadium/capsule pills for text badges.
+- **Quiet Obsidian Surface:** Warm charcoal-obsidian fill (`{colors.surface-dark}` `#141413` on `#0f0f0e` panels, or `{colors.surface-input}` `#0d0d0c` when recessed inside `#141413` / `#1c1b19` headers) with a `1px solid {colors.hairline}` (`#262522`) structural border that shifts to `{colors.hairline-strong}` (`#363430`) on hover. Never use cold-blue `#12121A` / `#15151E` fills or translucent `rgba(...)` neon backgrounds/borders.
+- **Semantic Encoding (Dot or Left Accent Bar):** Semantic identity (`active` `#10b981`, `stale` `#f59e0b`, `falsified` `#f43f5e`, `source` `#818cf8`, `entity` `#38bdf8`, `coral` `#cc785c`) is communicated either by a `5px` circular dot inside the chip or a `2px` left semantic accent bar (`border-left: 2px solid <semantic-color>`) while the remaining three border edges stay `1px solid #262522`.
 
 ### Top Navigation & Sidebar Actions
 
@@ -396,11 +408,11 @@ Information density in a workbench comes from eliminating redundant boxes, not f
 
 **`modal-card`** (`.ks-modal-card`) — Floating dialog container over a blurred scrim (`.ks-modal-backdrop`). Background `{colors.surface-dark-elevated}`, `1px` border in `{colors.hairline}`, rounded `{rounded.xl}` (`14px`), padding `20px 22px`. Header (`.ks-modal-header`) pairs `.ks-modal-title` (`{typography.title-md}`) and a single-line `.ks-modal-subtitle` (`{typography.body-sm}`) on the left with `{component.button-icon-close}` on the right.
 
-**`settings-row-card`** (`.ks-settings-row`) — Horizontal preference item inside `#ks-settings-modal`. Background `{colors.surface-dark-soft}`, `1px` `{colors.hairline-soft}` border, rounded `{rounded.md}`, padding `10px 13px`.
+**`settings-row-card`** (`.ks-settings-row`) — Flat horizontal preference row inside `#ks-settings-modal`. Sits directly on the `{colors.surface-dark-elevated}` (`#1c1b19`) modal surface with `background: transparent`, zero outer card borders, and a `1px solid {colors.hairline-soft}` (`#242320`) bottom hairline divider (`padding: 10px 2px`). Only interactive controls inside the row (selects, text inputs, segmented tracks, and code wells) have recessed `{colors.surface-input}` (`#0d0d0c`) borders.
 
 ### Segmented Controls & Tabs
 
-**`segmented-track`** + **`segmented-tab`** + **`segmented-tab-active`** (`.ks-doc-kind-switch` / `.ks-doc-kind-slider` / `.ks-doc-kind-tab`) — Recessed 2-column switch in `#create-doc-modal`. Track uses `{colors.surface-input}` (`#0d0d0c`) with `3px` padding and `{rounded.md}` (`8px`). An underlying GPU-accelerated indicator pill (`.ks-doc-kind-slider`, `{colors.surface-card}` `#242320` with `1px` `{colors.hairline-strong}` border and subtle drop shadow) smoothly glides across tabs via `transform: translate3d(...)` (`0.26s cubic-bezier(0.22, 1, 0.36, 1)`), while source-only fields (`.ks-doc-source-collapse`) smoothly expand/collapse via `grid-template-rows: 0fr -> 1fr` and `opacity`.
+**`segmented-track`** + **`segmented-tab`** + **`segmented-tab-active`** (`.ks-doc-kind-switch` / `.ks-doc-kind-slider` / `.ks-doc-kind-tab`, `.ks-settings-nav`, `.ks-byok-scope-Tabs`) — Recessed multi-column switch inside modals. Track uses `{colors.surface-input}` (`#0d0d0c`) with `3px` padding and `{rounded.md}` (`8px`). An underlying GPU-accelerated indicator pill (`.ks-doc-kind-slider`, `.ks-settings-nav-slider`, `.ks-byok-scope-slider`, `{colors.surface-card}` `#242320` with `1px` `{colors.hairline-strong}` border and subtle drop shadow) smoothly glides across tabs via `transform: translate3d(...)` (`0.26s cubic-bezier(0.22, 1, 0.36, 1)`), while conditional fields (`.ks-doc-source-collapse`) smoothly expand/collapse via `grid-template-rows: 0fr -> 1fr` and `opacity`.
 
 ### Inputs, Custom Selects & Menus
 
@@ -420,6 +432,8 @@ Information density in a workbench comes from eliminating redundant boxes, not f
 
 ### Do
 - Anchor all floating dialogs on `{colors.surface-dark-elevated}` (`#1c1b19`) with parchment-ivory text (`{colors.on-dark}` — `#faf9f5`) and a `1px` top inner highlight.
+- Use flat hairline-divided rows (`.ks-settings-row`, `border-bottom: 1px solid #242320`) inside `#ks-settings-modal` so settings panes never nest bordered boxes inside bordered boxes.
+- Style every chip, tag, badge, and AST pill according to `{component.blueprint-chip}` (`4px` `{rounded.xs}` radius, `#141413` / `#0d0d0c` warm obsidian surface, `1px solid #262522` border, semantic `5px` dot or `2px` left accent bar).
 - Use `{component.button-primary}` (warm ivory `#faf9f5` fill with `#141413` ink) for primary modal submit actions so the CTA is unmistakable without relying on neon colors.
 - Keep UI chrome quiet and neutral; express document-tier semantics (`case` vs `source`) through `5px–6px` indicator dots (`{colors.success}` vs `{colors.accent-indigo}`).
 - Embed path prefixes (`cases/`, `sources/`) and extensions (`.md`) inside `{component.input-affix-group}` so users see the exact disk path inline where they type.
@@ -428,8 +442,10 @@ Information density in a workbench comes from eliminating redundant boxes, not f
 - Give every floating panel a way out: `Esc`, a canvas background click, a click on the expanded left drag grip, and `Cmd+K` / `⌘J` toggles collapse the drawer to its `peek` rail instead of leaving it stuck open.
 
 ### Don't
+- Don't nest bordered card containers inside modal dialogs or use `999px` neon-tinted pill capsules (`rgba(...)` colored backgrounds/borders) for chips and badges.
 - Don't apply neon green, purple, or cyan borders to segmented tabs, modal cards, or sidebar action buttons.
-- Don't stack a separate boxed hint banner (`.ks-doc-kind-banner`) below segmented tabs; place the 1-line description inside `.ks-modal-subtitle` in the dialog header.
+- Don't stack a separate boxed hint banner (`.ks-doc-kind-banner`) or diagnostic footer (`.ks-settings-diag`) inside modals; place the 1-line description inside `.ks-modal-subtitle` in the dialog header.
+- Don't mix AI/Agent settings into the Workspace & Sandbox settings tab; keep `#settings-follow-select` strictly inside the MCP Integrations tab.
 - Don't float colored path-preview pills above inputs when `{component.input-affix-group}` already displays the folder prefix and `.md` suffix inline.
 - Don't use boxed `"Esc"` text buttons in modal headers; always use `{component.button-icon-close}` (`28×28px` `×` SVG icon button).
 - Don't use `linear-gradient` or `radial-gradient` anywhere in the bottom bi-temporal timeline dock (`#aeon-scrubber-dock`).

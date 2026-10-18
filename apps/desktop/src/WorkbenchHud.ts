@@ -232,20 +232,25 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       <div class="ks-settings-nav-track">
         <span class="ks-settings-nav-slider" aria-hidden="true"></span>
         <button type="button" class="ks-settings-nav-btn active" data-settings-tab="workspace">Workspace</button>
-        <button type="button" class="ks-settings-nav-btn" data-settings-tab="byok">AI &amp; BYOK <span class="ks-tab-pill" id="settings-tab-byok-pill">${snapshot.byok?.project_override_enabled ? "PROJECT" : "GLOBAL"}</span></button>
+        <button type="button" class="ks-settings-nav-btn" data-settings-tab="byok">AI &amp; BYOK</button>
         <button type="button" class="ks-settings-nav-btn" data-settings-tab="mcp">MCP</button>
       </div>
     </div>
-    <select class="lang-selector" id="lang-select" data-i18n-switcher="true" aria-label="Interface Language">
-      <option value="zh">中文</option>
-      <option value="en">EN</option>
-    </select>
+    <div class="ks-settings-pane" data-settings-pane="workspace">
+      <div class="ks-settings-row">
+        <select class="lang-selector" id="lang-select" data-i18n-switcher="true" aria-label="Interface Language">
+          <option value="zh">中文</option>
+          <option value="en">EN</option>
+        </select>
+      </div>
+    </div>
     <div class="ks-settings-pane ks-settings-section" id="settings-byok-section" data-settings-pane="byok" data-byok-config="global-default-plus-project-override">
       <div class="ks-byok-effective-strip">
         <span id="byok-effective-route-summary">${snapshot.byok?.effective_config.provider ?? "ollama"} · ${snapshot.byok?.effective_config.model ?? "qwen2.5:7b"}</span>
         <span class="ks-byok-scope-badge" id="settings-byok-effective-badge">${snapshot.byok?.project_override_enabled ? "PROJECT" : "GLOBAL"}</span>
       </div>
       <div class="ks-byok-scope-switcher" role="tablist">
+        <span class="ks-byok-scope-slider" aria-hidden="true"></span>
         <button type="button" class="ks-byok-scope-tab active" data-byok-scope-tab="global">Global Default</button>
         <button type="button" class="ks-byok-scope-tab" data-byok-scope-tab="project">Project Scope</button>
       </div>
@@ -271,6 +276,14 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <input type="password" id="settings-byok-sessionkey-input" />
       </div>
       <button type="button" id="settings-byok-save-btn"><span id="settings-byok-save-label">Save BYOK</span></button>
+    </div>
+    <div class="ks-settings-pane" data-settings-pane="mcp">
+      <div class="ks-settings-row">
+        <select id="settings-follow-select">
+          <option value="on">On</option>
+          <option value="off">Off</option>
+        </select>
+      </div>
     </div>
   </div>
 </div>`.trim();

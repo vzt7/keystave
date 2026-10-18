@@ -61,3 +61,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 - **Fix** (`data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click"`):
   - Bind `Cmd+K` and `Cmd+J` to `toggleAgentPanel()` (matching `#cmd-k-trigger-btn`).
   - Collapse an expanded floating drawer to `peek` on canvas background click (`canvas` stage mode only, after the `dragMoved` guard; node/territory hits return early) and on clicking within `8px` (`DRAWER_GRIP_HIT_ZONE`) of the expanded left edge (trailing `click` of a width drag is swallowed).
+
+### [PIT-13] Detached `.ks-menu-hover-pill` closure after portal `innerHTML` re-render
+- **Cause**: Capturing `const pill = ...` once when binding `attachMenuHoverPill(sharedSelectPortalEl, ".ks-cs-option")` holds a reference to the initial DOM node. Subsequent `sharedSelectPortalEl.innerHTML = ...` calls on open replace all children, detaching the closure's `pill` so hover events update an invisible detached node.
+- **Fix**: Resolve `:scope > .ks-menu-hover-pill` dynamically via `ensureMenuHoverPill(menuEl)` inside `movePillToItem`, and pre-position the pill synchronously (`transition: none`, reflow, `transition: ""`) via `snapMenuHoverPillToItem` when opening.

@@ -35,9 +35,11 @@
   - Open transition: `.ks-cs-chevron` rotates `180deg`; portal transitions `opacity: 0 -> 1` and `transform: translateY(-4px) scale(0.97) -> translateY(0) scale(1)` (`0.18s cubic-bezier(0.22, 1, 0.36, 1)`).
   - After programmatic changes to `<select>` options or value, call `refreshAllCustomSelects()`.
 
-### 2.3 Menu Sliding Hover Pill (`.ks-menu-hover-pill`)
-- Used in `#ks-custom-select-portal`, `#layout-droplist-menu`, and `#view-mode-droplist-menu`.
-- `attachMenuHoverPill(menuEl, itemSelector)` inserts an absolute `.ks-menu-hover-pill` (`pointer-events: none; z-index: 0`) that glides to the hovered item's `offsetTop` and `offsetHeight` via `transform: translate3d(0, ${offsetTop}px, 0)` (`0.18s cubic-bezier(0.22, 1, 0.36, 1)`).
+### 2.3 Menu Sliding Hover Pill (`.ks-menu-hover-pill`) & Unified Item Hover
+- Used identically across `#ks-custom-select-portal`, `#layout-droplist-menu`, and `#view-mode-droplist-menu`.
+- `attachMenuHoverPill(menuEl, itemSelector)` resolves `:scope > .ks-menu-hover-pill` (`pointer-events: none; z-index: 0; background: #242320; border: 1px solid rgba(255, 255, 255, 0.06)`) dynamically via `ensureMenuHoverPill(menuEl)` on each hover event and glides to `offsetTop` / `offsetHeight` via `transform: translate3d(0, ${offsetTop}px, 0)` (`0.18s cubic-bezier(0.22, 1, 0.36, 1)`).
+- Pre-position the hidden pill (`opacity: 0; transition: none`) onto the `.active` / `.selected` item via `snapMenuHoverPillToItem` when opening so the first hover slides from the active item without jumping from `top: 0`.
+- Both `.ks-droplist-item` and `.ks-cs-option` share `<span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i>...</span>`, `:hover { color: var(--text-primary); transform: translateX(1.5px); }`, `:hover .ks-droplist-dot { transform: scale(1.15); }`, and `.active / .selected` (`background: rgba(255, 255, 255, 0.045); border-color: rgba(255, 255, 255, 0.11);` + `#10B981` dot).
 
 ### 2.4 Critically-Damped Log-Zoom Spring (`stepLogZoomSpring`)
 - Integrate zoom in logarithmic space $u = \ln(z)$, $u_{\text{target}} = \ln(z_{\text{target}})$ with $\zeta = 1.0, \omega_0 = 26\text{ rad/s}$ and `16ms` max substep.

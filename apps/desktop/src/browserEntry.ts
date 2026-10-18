@@ -1317,6 +1317,10 @@ function renderSourceAndProvenanceBar(parsedProps?: Record<string, string | stri
       </div>
     `;
 
+    upgradeSelectToCustomSelect(
+      document.getElementById("source-extract-case-select") as HTMLSelectElement | null,
+    );
+
     const retBtn = document.getElementById("source-return-case-btn");
     if (retBtn && sourceReturnBreadcrumb) {
       const crumb = sourceReturnBreadcrumb;
@@ -7706,7 +7710,7 @@ const customSelectRegistry = new Map<HTMLSelectElement, CustomSelectInstance>();
 let activeCustomSelect: CustomSelectInstance | null = null;
 let sharedSelectPortalEl: HTMLElement | null = null;
 
-function attachMenuHoverPill(menuEl: HTMLElement, itemSelector: string) {
+function ensureMenuHoverPill(menuEl: HTMLElement): HTMLElement {
   let pill = menuEl.querySelector<HTMLElement>(":scope > .ks-menu-hover-pill");
   if (!pill) {
     pill = document.createElement("div");
@@ -7714,10 +7718,27 @@ function attachMenuHoverPill(menuEl: HTMLElement, itemSelector: string) {
     pill.setAttribute("aria-hidden", "true");
     menuEl.prepend(pill);
   }
+  return pill;
+}
+
+function snapMenuHoverPillToItem(menuEl: HTMLElement, itemEl: HTMLElement | null) {
+  const pill = ensureMenuHoverPill(menuEl);
+  pill.style.transition = "none";
+  pill.style.opacity = "0";
+  if (itemEl) {
+    pill.style.height = `${itemEl.offsetHeight}px`;
+    pill.style.transform = `translate3d(0, ${itemEl.offsetTop}px, 0)`;
+  }
+  void pill.offsetHeight;
+  pill.style.transition = "";
+}
+
+function attachMenuHoverPill(menuEl: HTMLElement, itemSelector: string) {
+  ensureMenuHoverPill(menuEl);
   menuEl.setAttribute("data-has-hover-pill", "true");
 
   const movePillToItem = (item: HTMLElement | null) => {
-    if (!pill) return;
+    const pill = ensureMenuHoverPill(menuEl);
     if (!item) {
       pill.style.opacity = "0";
       return;
@@ -7729,12 +7750,15 @@ function attachMenuHoverPill(menuEl: HTMLElement, itemSelector: string) {
     pill.style.opacity = "1";
   };
 
-  menuEl.addEventListener("mouseover", (ev) => {
+  const handleHover = (ev: Event) => {
     const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>(itemSelector);
     if (target && menuEl.contains(target)) {
       movePillToItem(target);
     }
-  });
+  };
+
+  menuEl.addEventListener("pointerover", handleHover);
+  menuEl.addEventListener("mouseover", handleHover);
 
   menuEl.addEventListener("mouseleave", () => {
     movePillToItem(null);
@@ -7755,7 +7779,11 @@ export function closeActiveCustomSelect() {
 }
 
 export function refreshAllCustomSelects() {
-  for (const inst of customSelectRegistry.values()) {
+  for (const [sel, inst] of customSelectRegistry.entries()) {
+    if (!sel.isConnected) {
+      customSelectRegistry.delete(sel);
+      continue;
+    }
     const selectedOpt =
       inst.selectEl.options[inst.selectEl.selectedIndex] ?? inst.selectEl.options[0];
     inst.labelEl.textContent = selectedOpt?.textContent?.trim() || "";
@@ -7803,8 +7831,8 @@ function renderAndOpenCustomSelectPortal(inst: CustomSelectInstance) {
     .map((opt) => {
       const isSelected = opt.value === currentVal;
       const text = opt.textContent?.trim() ?? "";
-      return `<button type="button" role="option" aria-selected="${isSelected}" class="ks-cs-option ${isSelected ? "selected" : ""}" data-opt-value="${escapeHtml(opt.value)}">
-        <span class="ks-cs-option-label">${escapeHtml(text)}</span>
+      return `<button type="button" role="option" aria-selected="${isSelected}" class="ks-cs-option ks-droplist-item ${isSelected ? "selected active" : ""}" data-opt-value="${escapeHtml(opt.value)}">
+        <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span class="ks-cs-option-label">${escapeHtml(text)}</span></span>
         ${checkSvg}
       </button>`;
     })
@@ -7829,14 +7857,57 @@ function renderAndOpenCustomSelectPortal(inst: CustomSelectInstance) {
   sharedSelectPortalEl.style.left = `${leftPx}px`;
   sharedSelectPortalEl.classList.add("open");
 
-  requestAnimationFrame(() => {
-    if (!sharedSelectPortalEl || !sharedSelectPortalEl.classList.contains("open")) return;
-    const selectedBtn = sharedSelectPortalEl.querySelector<HTMLElement>(".ks-cs-option.selected");
-    const pill = sharedSelectPortalEl.querySelector<HTMLElement>(":scope > .ks-menu-hover-pill");
-    if (selectedBtn && pill) {
-      pill.style.height = `${selectedBtn.offsetHeight}px`;
-      pill.style.transform = `translate3d(0, ${selectedBtn.offsetTop}px, 0)`;
+  const selectedBtn = sharedSelectPortalEl.querySelector<HTMLElement>(".ks-cs-option.selected");
+  snapMenuHoverPillToItem(sharedSelectPortalEl, selectedBtn);
+}
+
+function upgradeSelectToCustomSelect(selectEl: HTMLSelectElement | null) {
+  if (!selectEl || customSelectRegistry.has(selectEl)) return;
+  if (selectEl.style.display === "none") return;
+
+  const wrapEl = document.createElement("div");
+  wrapEl.className = `ks-custom-select${selectEl.classList.contains("ks-select") ? " ks-cs-inline" : ""}`;
+  if (selectEl.id) {
+    wrapEl.dataset.selectFor = selectEl.id;
+  }
+
+  const btnEl = document.createElement("button");
+  btnEl.type = "button";
+  btnEl.className = "ks-custom-select-btn";
+  btnEl.setAttribute("aria-haspopup", "listbox");
+  btnEl.setAttribute("aria-expanded", "false");
+  if (selectEl.title) btnEl.title = selectEl.title;
+
+  const labelEl = document.createElement("span");
+  labelEl.className = "ks-cs-label";
+
+  btnEl.innerHTML = `<svg class="ks-cs-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`;
+  btnEl.prepend(labelEl);
+
+  const parent = selectEl.parentNode;
+  if (!parent) return;
+  parent.insertBefore(wrapEl, selectEl);
+  wrapEl.appendChild(selectEl);
+  wrapEl.appendChild(btnEl);
+
+  const inst: CustomSelectInstance = { selectEl, wrapEl, btnEl, labelEl };
+  customSelectRegistry.set(selectEl, inst);
+
+  const selectedOpt = selectEl.options[selectEl.selectedIndex] ?? selectEl.options[0];
+  labelEl.textContent = selectedOpt?.textContent?.trim() || "";
+
+  btnEl.addEventListener("click", (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+    if (activeCustomSelect === inst) {
+      closeActiveCustomSelect();
+    } else {
+      renderAndOpenCustomSelectPortal(inst);
     }
+  });
+
+  selectEl.addEventListener("change", () => {
+    refreshAllCustomSelects();
   });
 }
 
@@ -7844,6 +7915,8 @@ function initCustomSelectsAndMenuHoverTransitions() {
   // 1. Attach smooth sliding hover indicator pill to toolbar droplists
   document.querySelectorAll<HTMLElement>(".ks-toolbar-droplist").forEach((menuEl) => {
     attachMenuHoverPill(menuEl, ".ks-droplist-item");
+    const activeItem = menuEl.querySelector<HTMLElement>(".ks-droplist-item.active");
+    snapMenuHoverPillToItem(menuEl, activeItem);
   });
 
   // 2. Progressively enhance visible <select> elements with Editorial Obsidian custom select + portal
@@ -7858,52 +7931,12 @@ function initCustomSelectsAndMenuHoverTransitions() {
     "settings-edge-intensity-select",
     "settings-territory-padding-select",
     "settings-follow-select",
+    "source-extract-case-select",
   ];
 
   for (const id of selectIds) {
     const selectEl = document.getElementById(id) as HTMLSelectElement | null;
-    if (!selectEl || customSelectRegistry.has(selectEl)) continue;
-    if (selectEl.style.display === "none") continue;
-
-    const wrapEl = document.createElement("div");
-    wrapEl.className = `ks-custom-select${selectEl.classList.contains("ks-select") ? " ks-cs-inline" : ""}`;
-    wrapEl.dataset.selectFor = id;
-
-    const btnEl = document.createElement("button");
-    btnEl.type = "button";
-    btnEl.className = "ks-custom-select-btn";
-    btnEl.setAttribute("aria-haspopup", "listbox");
-    btnEl.setAttribute("aria-expanded", "false");
-    if (selectEl.title) btnEl.title = selectEl.title;
-
-    const labelEl = document.createElement("span");
-    labelEl.className = "ks-cs-label";
-
-    btnEl.innerHTML = `<svg class="ks-cs-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>`;
-    btnEl.prepend(labelEl);
-
-    const parent = selectEl.parentNode;
-    if (!parent) continue;
-    parent.insertBefore(wrapEl, selectEl);
-    wrapEl.appendChild(selectEl);
-    wrapEl.appendChild(btnEl);
-
-    const inst: CustomSelectInstance = { selectEl, wrapEl, btnEl, labelEl };
-    customSelectRegistry.set(selectEl, inst);
-
-    btnEl.addEventListener("click", (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      if (activeCustomSelect === inst) {
-        closeActiveCustomSelect();
-      } else {
-        renderAndOpenCustomSelectPortal(inst);
-      }
-    });
-
-    selectEl.addEventListener("change", () => {
-      refreshAllCustomSelects();
-    });
+    upgradeSelectToCustomSelect(selectEl);
   }
 
   refreshAllCustomSelects();

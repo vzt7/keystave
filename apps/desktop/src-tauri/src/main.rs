@@ -5006,32 +5006,46 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     justify-content: space-between;
     gap: 10px;
     width: 100%;
-    padding: 7px 9px;
+    padding: 6.5px 8px;
     border-radius: 6px;
     border: 1px solid transparent;
     background: transparent;
-    color: #a09d96;
-    font-size: 12.5px;
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
     font-family: var(--font-sans);
-    font-weight: 500;
     text-align: left;
     cursor: pointer;
     white-space: nowrap;
     transition:
+      background 0.16s cubic-bezier(0.22, 1, 0.36, 1),
       color 0.16s ease,
-      transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
-      background 0.16s ease;
+      border-color 0.16s ease,
+      transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .ks-cs-option:hover,
   .ks-cs-option.is-hovered {
-    color: #faf9f5;
+    color: var(--text-primary);
     transform: translateX(1.5px);
   }
+  .ks-custom-select-portal:not([data-has-hover-pill="true"]) .ks-cs-option:hover {
+    background: #242320;
+  }
   .ks-cs-option.selected {
+    background: rgba(255, 255, 255, 0.045);
     color: #faf9f5;
+    border-color: rgba(255, 255, 255, 0.11);
     font-weight: 600;
-    background: rgba(255, 255, 255, 0.04);
-    border-color: rgba(255, 255, 255, 0.08);
+  }
+  .ks-cs-option .ks-droplist-item-left {
+    flex: 1;
+    min-width: 0;
+  }
+  .ks-cs-option:hover .ks-droplist-dot,
+  .ks-cs-option.is-hovered .ks-droplist-dot {
+    transform: scale(1.15);
+  }
+  .ks-cs-option.selected .ks-droplist-dot {
+    background: #10B981;
   }
   .ks-cs-option-label {
     flex: 1;

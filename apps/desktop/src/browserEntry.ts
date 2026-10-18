@@ -4539,6 +4539,9 @@ function setActiveSettingsTab(tab: SettingsModalTabId) {
   document.querySelectorAll<HTMLElement>("[data-settings-tab]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.settingsTab === tab);
   });
+  document.querySelectorAll<HTMLElement>(".ks-settings-pane[data-settings-pane]").forEach((pane) => {
+    pane.hidden = pane.dataset.settingsPane !== tab;
+  });
 }
 
 function syncByokEnableToggleUi() {

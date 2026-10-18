@@ -307,12 +307,23 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('id="settings-byok-apikey-input"'));
   assert.ok(html.includes('data-ui-library="shadcn-editorial-obsidian"'));
   assert.ok(html.includes('data-zero-left-border-highlight="true"'));
+  assert.ok(html.includes('data-settings-size="large"'));
   assert.ok(html.includes('data-provider-preset="openai-compatible"'));
   assert.ok(html.includes('data-provider-preset="openai"'));
   assert.ok(html.includes('data-provider-preset="anthropic"'));
   assert.ok(html.includes('<span data-i18n="settings.tabWorkspace">通用</span>'));
-  assert.ok(html.includes('<span data-i18n="settings.tabByok">内置模型 (BYOK)</span>'));
   assert.ok(html.includes('<span data-i18n="settings.tabMcp">MCP 接入 (推荐)</span>'));
+  assert.ok(html.includes('<span data-i18n="settings.tabByok">内置模型 (BYOK)</span>'));
+  assert.ok(
+    html.indexOf('data-settings-tab="workspace"') < html.indexOf('data-settings-tab="mcp"') &&
+      html.indexOf('data-settings-tab="mcp"') < html.indexOf('data-settings-tab="byok"'),
+    "Settings tabs must be ordered: 通用 -> MCP 接入 (推荐) -> 内置模型 (BYOK)",
+  );
+  assert.ok(
+    html.indexOf('data-settings-pane="workspace"') < html.indexOf('data-settings-pane="mcp"') &&
+      html.indexOf('data-settings-pane="mcp"') < html.indexOf('data-settings-pane="byok"'),
+    "Settings panes must be ordered: workspace -> mcp -> byok (last)",
+  );
   assert.ok(html.includes('data-active-settings-tab="workspace"'));
   assert.ok(html.includes('data-byok-scope-view="global"'));
   assert.ok(html.includes('data-byok-scope-tab="global"'));

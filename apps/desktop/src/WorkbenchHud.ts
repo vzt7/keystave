@@ -246,39 +246,72 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       </div>
     </form>
   </div>
-  <div class="ks-modal-backdrop" id="ks-settings-modal" data-settings-modal="true" data-active-settings-tab="workspace" data-byok-scope-view="global" data-mcp-settings="claude-code,cursor,codex-cli">
+  <div class="ks-modal-backdrop" id="ks-settings-modal" data-settings-modal="true" data-settings-size="large" data-active-settings-tab="workspace" data-byok-scope-view="global" data-mcp-settings="claude-code,cursor,codex-cli">
     <div class="ks-settings-nav" role="tablist" data-slot="tabs-list">
       <div class="ks-settings-nav-track">
         <span class="ks-settings-nav-slider" aria-hidden="true"></span>
         <button type="button" class="ks-settings-nav-btn active" data-slot="tabs-trigger" data-settings-tab="workspace"><span data-i18n="settings.tabWorkspace">通用</span></button>
-        <button type="button" class="ks-settings-nav-btn" data-slot="tabs-trigger" data-settings-tab="byok"><span data-i18n="settings.tabByok">内置模型 (BYOK)</span></button>
         <button type="button" class="ks-settings-nav-btn" data-slot="tabs-trigger" data-settings-tab="mcp"><span data-i18n="settings.tabMcp">MCP 接入 (推荐)</span></button>
+        <button type="button" class="ks-settings-nav-btn" data-slot="tabs-trigger" data-settings-tab="byok"><span data-i18n="settings.tabByok">内置模型 (BYOK)</span></button>
       </div>
     </div>
     <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="workspace">
+      <div class="ks-settings-group">
+        <div class="ks-settings-group-title" data-i18n="settings.groupGeneral">外观与语言</div>
+        <div class="ks-settings-row">
+          <select class="lang-selector" id="lang-select" data-i18n-switcher="true" aria-label="Interface Language">
+            <option value="zh">简体中文</option>
+            <option value="en">English</option>
+          </select>
+        </div>
+        <div class="ks-settings-row">
+          <select id="settings-theme-select">
+            <option value="tva_timeline">黑曜石暗色（默认）</option>
+            <option value="blueprint_cad">工程蓝图</option>
+            <option value="outer_wilds_stars">深空星图</option>
+          </select>
+        </div>
+      </div>
+      <div class="ks-settings-group">
+        <div class="ks-settings-group-title" data-i18n="settings.groupSandbox">画布与视图偏好</div>
+        <div class="ks-settings-row">
+          <select id="settings-layout-select">
+            <option value="dag_layered">按因果层级排列（推荐）</option>
+            <option value="chronological">按时间先后排列</option>
+            <option value="radial_hub">按核心主体聚合</option>
+            <option value="compact_matrix">紧凑网格平铺</option>
+          </select>
+        </div>
+      </div>
+    </div>
+    <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="mcp">
+      <div class="ks-mcp-intro">
+        <span class="ks-mcp-intro-title" data-i18n="settings.mcpSection">连接你正在使用的 AI 工具（推荐）</span>
+        <span class="ks-mcp-intro-desc" data-i18n="settings.mcpDesc">无需在应用内填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目案卷。</span>
+      </div>
       <div class="ks-settings-row">
-        <select class="lang-selector" id="lang-select" data-i18n-switcher="true" aria-label="Interface Language">
-          <option value="zh">中文</option>
-          <option value="en">EN</option>
+        <select id="settings-follow-select">
+          <option value="on">开启</option>
+          <option value="off">关闭</option>
         </select>
       </div>
     </div>
     <div class="ks-settings-pane ks-settings-section" id="settings-byok-section" data-slot="tabs-content" data-settings-pane="byok" data-byok-config="global-default-plus-project-override" data-byok-storage="direct-config-toml-multi-model">
       <div class="ks-byok-effective-strip">
         <span id="byok-effective-route-summary">${snapshot.byok?.effective_config.provider ?? "openai-compatible"} · ${snapshot.byok?.effective_config.model ?? "qwen2.5:14b"}</span>
-        <span class="ks-byok-scope-badge" data-slot="badge" id="settings-byok-effective-badge">${snapshot.byok?.byok_configured ? (snapshot.byok?.project_override_enabled ? "PROJECT" : "GLOBAL") : "STANDBY"}</span>
-        <button type="button" class="ks-byok-enable-toggle-btn" data-slot="switch" id="byok-enabled-toggle-btn">Enable BYOK</button>
+        <span class="ks-byok-scope-badge" data-slot="badge" id="settings-byok-effective-badge">${snapshot.byok?.byok_configured ? (snapshot.byok?.project_override_enabled ? "当前项目" : "全局生效") : "未开启"}</span>
+        <button type="button" class="ks-byok-enable-toggle-btn" data-slot="switch" id="byok-enabled-toggle-btn"><span id="byok-enabled-toggle-label">开启内置模型</span></button>
         <input type="checkbox" id="settings-byok-enabled-checkbox" class="ks-sr-only" ${snapshot.byok?.effective_config.enabled ? "checked" : ""} />
       </div>
       <div class="ks-byok-scope-switcher" role="tablist" data-slot="tabs-list">
         <span class="ks-byok-scope-slider" aria-hidden="true"></span>
-        <button type="button" class="ks-byok-scope-tab active" data-slot="tabs-trigger" data-byok-scope-tab="global">Global Default</button>
-        <button type="button" class="ks-byok-scope-tab" data-slot="tabs-trigger" data-byok-scope-tab="project">Project Scope</button>
+        <button type="button" class="ks-byok-scope-tab active" data-slot="tabs-trigger" data-byok-scope-tab="global">全局默认配置</button>
+        <button type="button" class="ks-byok-scope-tab" data-slot="tabs-trigger" data-byok-scope-tab="project">当前项目配置</button>
       </div>
       <input type="checkbox" id="settings-byok-override-checkbox" class="ks-sr-only" ${snapshot.byok?.project_override_enabled ? "checked" : ""} />
       <div class="ks-byok-project-policy-bar" id="byok-project-policy-bar">
-        <button type="button" class="ks-byok-policy-btn ${snapshot.byok?.project_override_enabled ? "" : "active"}" data-byok-proj-policy="inherit">Inherit Global</button>
-        <button type="button" class="ks-byok-policy-btn ${snapshot.byok?.project_override_enabled ? "active" : ""}" data-byok-proj-policy="custom">Project Custom</button>
+        <button type="button" class="ks-byok-policy-btn ${snapshot.byok?.project_override_enabled ? "" : "active"}" data-byok-proj-policy="inherit">使用全局默认</button>
+        <button type="button" class="ks-byok-policy-btn ${snapshot.byok?.project_override_enabled ? "active" : ""}" data-byok-proj-policy="custom">为此项目单独设置</button>
       </div>
       <div class="ks-byok-inherited-card" id="byok-project-inherited-card">
         <span id="byok-inherit-val-provider">${snapshot.byok?.global_config.provider ?? "openai-compatible"}</span>
@@ -286,32 +319,24 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       </div>
       <div class="ks-byok-card" id="byok-endpoint-editor-card">
         <div class="ks-byok-provider-cards" id="byok-provider-preset-cards" data-byok-providers="openai-compatible,openai,anthropic">
-          <button type="button" class="ks-provider-preset-btn active" data-provider-preset="openai-compatible">Provider (OpenAI Compatible)</button>
+          <button type="button" class="ks-provider-preset-btn active" data-provider-preset="openai-compatible">OpenAI 兼容服务</button>
           <button type="button" class="ks-provider-preset-btn" data-provider-preset="openai">OpenAI</button>
           <button type="button" class="ks-provider-preset-btn" data-provider-preset="anthropic">Anthropic</button>
         </div>
-        <select id="settings-byok-provider-select">
-          <option value="openai-compatible">Provider (OpenAI Compatible)</option>
+        <select id="settings-byok-provider-select" class="ks-sr-only">
+          <option value="openai-compatible">OpenAI 兼容服务</option>
           <option value="openai">OpenAI</option>
           <option value="anthropic">Anthropic</option>
         </select>
         <input type="text" id="settings-byok-baseurl-input" data-slot="input" value="${snapshot.byok?.effective_config.base_url ?? "http://127.0.0.1:11434/v1"}" />
+        <input type="password" id="settings-byok-apikey-input" data-slot="input" value="${snapshot.byok?.effective_config.api_key ?? ""}" />
         <div class="ks-byok-models-chips" id="byok-models-chip-list"></div>
         <select id="byok-catalog-model-select"></select>
         <input type="text" id="settings-byok-model-input" data-slot="input" value="${snapshot.byok?.effective_config.model ?? "qwen2.5:14b"}" />
-        <button type="button" id="byok-add-model-btn" data-slot="button">+ Add Model</button>
-        <input type="password" id="settings-byok-apikey-input" data-slot="input" value="${snapshot.byok?.effective_config.api_key ?? ""}" />
+        <button type="button" id="byok-add-model-btn" data-slot="button">+ 添加模型</button>
         <input type="hidden" id="settings-byok-keyenv-input" value="" />
       </div>
-      <button type="button" id="settings-byok-save-btn" data-slot="button"><span id="settings-byok-save-label">Save BYOK</span></button>
-    </div>
-    <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="mcp">
-      <div class="ks-settings-row">
-        <select id="settings-follow-select">
-          <option value="on">On</option>
-          <option value="off">Off</option>
-        </select>
-      </div>
+      <button type="button" id="settings-byok-save-btn" data-slot="button"><span id="settings-byok-save-label">保存设置</span></button>
     </div>
   </div>
 </div>`.trim();

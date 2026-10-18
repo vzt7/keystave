@@ -6539,7 +6539,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     <div class="unified-main-stage" id="unified-main-stage" data-stage-mode="canvas" data-drawer-state="peek">
 
       <!-- Layer A: Full-Bleed Spatial Canvas (2D Workflow UX ⇄ 3D Isometric Low-Poly Sandbox) -->
-      <section class="obsidian-graph-pane" id="obsidian-graph-pane" data-3d-theme-models="chronos_citadel,silicon_cad_lab,astrolabe_cosmos" data-3d-edge-shadow="none">
+      <section class="obsidian-graph-pane" id="obsidian-graph-pane" data-3d-theme-models="chronos_citadel,silicon_cad_lab,astrolabe_cosmos" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none">
         <div class="pane-tab-bar">
           <div class="pane-tab-group">
             <button class="ks-btn active" id="scope-btn-project">
@@ -6614,6 +6614,30 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 <button type="button" class="ks-droplist-item" data-view-preset="3d_top">
                   <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dTop">3D 沙盘 · 高空全局鸟瞰</span></span>
                   <span class="ks-droplist-tag">Top 50°</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Item 1C: External Canvas Theme Style Switcher Button (Click to cycle theme, Hover for Droplist) -->
+            <div class="ks-toolbar-dropdown" id="theme-dropdown-wrap" data-hover-droplist="true" data-click-action="cycle-theme">
+              <button type="button" class="ks-toolbar-trigger-btn" id="theme-cycle-btn" title="Click to cycle canvas theme · Hover to select theme style">
+                <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_palette_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+                <span id="theme-trigger-label" data-i18n="theme.citadel">黑曜石暗色（默认）</span>
+                <span class="ks-trigger-chevron">▾</span>
+              </button>
+              <div class="ks-toolbar-droplist" id="theme-droplist-menu" role="menu">
+                <div class="ks-droplist-header" data-i18n="settings.themeLabel">画布主题风格</div>
+                <button type="button" class="ks-droplist-item active" data-theme-opt="tva_timeline">
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.citadel">黑曜石暗色（默认）</span></span>
+                  <span class="ks-droplist-tag">DARK</span>
+                </button>
+                <button type="button" class="ks-droplist-item" data-theme-opt="blueprint_cad">
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.cad">工程蓝图</span></span>
+                  <span class="ks-droplist-tag">CAD</span>
+                </button>
+                <button type="button" class="ks-droplist-item" data-theme-opt="outer_wilds_stars">
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.cosmos">深空星图</span></span>
+                  <span class="ks-droplist-tag">STAR</span>
                 </button>
               </div>
             </div>
@@ -6892,17 +6916,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
               <select id="lang-select" title="Switch Interface Language / 切换语言">
                 <option value="zh">简体中文</option>
                 <option value="en">English</option>
-              </select>
-            </div>
-            <div class="ks-settings-row">
-              <div class="ks-settings-label-col">
-                <span class="ks-settings-title" data-i18n="settings.themeLabel">画布主题风格</span>
-                <span class="ks-settings-desc" data-i18n="settings.themeDesc">切换画布与 3D 视图的整体配色和视觉风格</span>
-              </div>
-              <select id="settings-theme-select">
-                <option value="tva_timeline" data-i18n="theme.citadel">黑曜石暗色（默认）</option>
-                <option value="blueprint_cad" data-i18n="theme.cad">工程蓝图</option>
-                <option value="outer_wilds_stars" data-i18n="theme.cosmos">深空星图</option>
               </select>
             </div>
           </div>

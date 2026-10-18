@@ -245,7 +245,7 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('data-tab-panel="mutations" hidden'));
   assert.ok(html.includes('id="sidebar-mutation-list"'));
 
-  // 5. Unified hover-droplist + click-to-cycle buttons for View Mode & Layout, removed bottom-left card preview, tilted ground-plane 2.5D territories, free node drag auto-save, and single-node hover lift vs selection-only chain highlight
+  // 5. Unified hover-droplist + click-to-cycle buttons for View Mode, Layout & External Theme Switcher, removed bottom-left card preview, tilted ground-plane 2.5D territories, free node drag auto-save, and single-node hover lift vs selection-only chain highlight
   assert.ok(html.includes('id="view-mode-dropdown-wrap"'));
   assert.ok(html.includes('id="view-mode-cycle-btn"'));
   assert.ok(html.includes('id="view-mode-droplist-menu"'));
@@ -254,6 +254,12 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('id="layout-cycle-btn"'));
   assert.ok(html.includes('id="layout-droplist-menu"'));
   assert.ok(html.includes('data-click-action="cycle-layout"'));
+  assert.ok(html.includes('id="theme-dropdown-wrap"'));
+  assert.ok(html.includes('id="theme-cycle-btn"'));
+  assert.ok(html.includes('id="theme-droplist-menu"'));
+  assert.ok(html.includes('data-click-action="cycle-theme"'));
+  assert.ok(html.includes('data-3d-node-meshes="prebuilt-indexed-polyhedra"'));
+  assert.equal(html.includes('id="settings-theme-select"'), false);
   assert.ok(html.includes('id="reset-dragged-positions-btn"'));
   assert.equal(html.includes("canvas-node-inspector"), false);
   assert.ok(html.includes('data-bottom-left-card="removed"'));
@@ -620,6 +626,35 @@ test("KeystoneCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening,
   assert.ok(fillCalls >= 14, `Expected >= 14 3D mesh facet fills, got ${fillCalls}`);
   assert.ok(strokeCalls >= 16, `Expected >= 16 3D mesh strokes, got ${strokeCalls}`);
   assert.equal(arcCalls, 2, "Expected 2 orbiting satellite beads on draw3DOrbitalRing");
+
+  // 5. Pre-built 3D indexed polyhedral node meshes (`PREBUILT_3D_NODE_MESHES` & `renderPrebuilt3DMesh`)
+  const {
+    PREBUILT_3D_NODE_MESHES,
+    renderPrebuilt3DMesh,
+    resolveMeshMaterialPalette,
+    selectNodeMeshArchetype,
+  } = await import("./index.ts");
+
+  assert.equal(selectNodeMeshArchetype("fact", "active", 1), "fact_monolith");
+  assert.equal(selectNodeMeshArchetype("note", "active", 2), "note_prism_gem");
+  assert.equal(selectNodeMeshArchetype("decision", "active", 4), "decision_citadel");
+  assert.equal(selectNodeMeshArchetype("principle", "active", 5), "principle_sanctuary");
+  assert.equal(selectNodeMeshArchetype("fact", "falsified", 1), "falsified_relic");
+
+  for (const themeId of ["tva_timeline", "blueprint_cad", "outer_wilds_stars"]) {
+    for (const archId of [
+      "fact_monolith",
+      "note_prism_gem",
+      "decision_citadel",
+      "principle_sanctuary",
+      "falsified_relic",
+    ] as const) {
+      const asset = PREBUILT_3D_NODE_MESHES[archId];
+      const palette = resolveMeshMaterialPalette(themeId, archId, "active", "main", false);
+      const res = renderPrebuilt3DMesh(mockCtx, perspRig, asset, palette, 620, 320, 0, 1.2, 0.5, 1.0);
+      assert.ok(res.renderedFaceCount >= 6, `Expected >= 6 visible facets for ${archId} (${themeId}), got ${res.renderedFaceCount}`);
+    }
+  }
 });
 
 test("Critically-damped log-zoom spring provides smooth S-curve damping and zero cursor-anchor drift", async () => {

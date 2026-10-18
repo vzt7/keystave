@@ -1,0 +1,6 @@
+{
+  "project_id": "proj-supply-chain",
+  "name": "硬件供应链韧性与合规",
+  "mode": "decision_os",
+  "description": "双供应商切换、长交期囤货、代工厂质量事故、跨境物流改道与关税合规的决策链"
+}

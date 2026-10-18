@@ -1,0 +1,6 @@
+{
+  "project_id": "proj-mobile-platform",
+  "name": "移动端架构演进 (ADR)",
+  "mode": "adr_architect",
+  "description": "状态管理选型、离线同步冲突、崩溃率预算、包体瘦身与灰度发布列车的架构决议"
+}

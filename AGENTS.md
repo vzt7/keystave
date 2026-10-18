@@ -80,3 +80,15 @@ cargo test --workspace
 | **M2 Bi-Temporal & Modes** | [`crates/keystone-core/tests/m2_acceptance.rs`](file:///Users/x/Workspace/keystone/crates/keystone-core/tests/m2_acceptance.rs) | Non-destructive `falsified` + downstream `stale` cascade; `as_of_time` snapshot accuracy; 500-node layout `<3ms` |
 | **M3 Renderer** | [`crates/keystone-renderer/tests/m3_acceptance.rs`](file:///Users/x/Workspace/keystone/crates/keystone-renderer/tests/m3_acceptance.rs) | 300 nodes + 500 edges frame time `<8.3ms` (120fps) across camera morph, scrubber, and 3 themes |
 | **Desktop & HUD** | [`apps/desktop/src-tauri/src/lib.rs`](file:///Users/x/Workspace/keystone/apps/desktop/src-tauri/src/lib.rs) & [`workbench.test.ts`](file:///Users/x/Workspace/keystone/apps/desktop/src/workbench.test.ts) | Frontmatter split/join, CodeMirror token scan, IPC coverage, HUD DOM invariants |
+
+### Mock data (one-shot script)
+
+Mock/QA data is **not** compiled into the app and never seeded on startup. [`scripts/seed-mock-data.py`](file:///Users/x/Workspace/keystone/scripts/seed-mock-data.py) copies the Markdown fixtures in [`scripts/mock-data/`](file:///Users/x/Workspace/keystone/scripts/mock-data/README.md) into `<vault>/.keystone/projects/<project_id>/`:
+
+```bash
+cargo run -p ks -- init ./demo-vault                # once, if the vault is still empty
+python3 scripts/seed-mock-data.py --list            # fixture inventory
+python3 scripts/seed-mock-data.py --vault ./demo-vault
+```
+
+Five projects ship as fixtures: `proj-atlas-growth`, `proj-supply-chain`, `proj-mobile-platform`, `proj-orion-lore`, and the generated `proj-stress-mesh` (120 nodes / 135 edges with a real `stale` cascade). Existing projects are skipped unless `--force` is passed. The script writes no `graph.sqlite`, so `Vault::open` / `ks rebuild` indexes the fixtures on first open; `what-if/*` branches are SQLite-only and therefore stay out of the fixtures.

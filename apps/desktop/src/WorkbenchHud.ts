@@ -92,6 +92,16 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <button type="button" class="ks-droplist-item" id="reset-dragged-positions-btn">Reset Custom Dragged Positions</button>
         </div>
       </div>
+      <div class="ks-toolbar-dropdown theme-dropdown" id="theme-dropdown-wrap" data-hover-droplist="true" data-click-action="cycle-theme">
+        <button type="button" class="ks-toolbar-trigger-btn" id="theme-cycle-btn" data-theme-switcher="true">
+          <span id="theme-trigger-label">黑曜石暗色（默认）</span>
+        </button>
+        <div class="ks-toolbar-droplist" id="theme-droplist-menu" role="menu">
+          <button type="button" class="ks-droplist-item active" data-theme-opt="tva_timeline">黑曜石暗色（默认）</button>
+          <button type="button" class="ks-droplist-item" data-theme-opt="blueprint_cad">工程蓝图</button>
+          <button type="button" class="ks-droplist-item" data-theme-opt="outer_wilds_stars">深空星图</button>
+        </div>
+      </div>
       <div class="entity-selector">
         <select data-ipc="highlight_entity_thread">
           <option value="">All Entities</option>
@@ -132,7 +142,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
     </aside>
 
     <div class="unified-main-stage" data-active-stage="canvas" data-preview-layout="full-bleed">
-      <section class="obsidian-graph-pane wgpu-viewport-host" data-fps-budget="120fps" data-drift-error="${snapshot.latest_frame.max_anchor_drift_error}" data-world-sim="${worldProfile}" data-2d-ux="workflow-ports" data-3d-ux="isometric-lowpoly-sandbox" data-3d-theme-models="chronos_citadel,silicon_cad_lab,astrolabe_cosmos" data-3d-edge-shadow="none" data-zoom-text-jitter="none" data-layout-algorithms="dag_layered,chronological,radial_hub,compact_matrix" data-edge-ux="soft-spline-camera-reactive" data-3d-territory-padding="spacious" data-bottom-left-card="removed" data-territory-ux="faded-focus-reactive-tilted-ground" data-node-drag="free-autosave" data-hover-ux="single-node-lift-only" data-select-ux="causal-chain-highlight" data-source-provenance="optional-citation-links">
+      <section class="obsidian-graph-pane wgpu-viewport-host" data-fps-budget="120fps" data-drift-error="${snapshot.latest_frame.max_anchor_drift_error}" data-world-sim="${worldProfile}" data-2d-ux="workflow-ports" data-3d-ux="isometric-lowpoly-sandbox" data-3d-theme-models="chronos_citadel,silicon_cad_lab,astrolabe_cosmos" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-zoom-text-jitter="none" data-layout-algorithms="dag_layered,chronological,radial_hub,compact_matrix" data-edge-ux="soft-spline-camera-reactive" data-3d-territory-padding="spacious" data-bottom-left-card="removed" data-territory-ux="faded-focus-reactive-tilted-ground" data-node-drag="free-autosave" data-hover-ux="single-node-lift-only" data-select-ux="causal-chain-highlight" data-source-provenance="optional-citation-links">
         <div class="wgpu-telemetry-pill">
           wgpu ${(snapshot.latest_frame.frame_time_micros / 1000).toFixed(2)}ms · ${snapshot.latest_frame.node_count} nodes · ${snapshot.latest_frame.edge_count} edges
         </div>
@@ -262,13 +272,6 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <select class="lang-selector" id="lang-select" data-i18n-switcher="true" aria-label="Interface Language">
             <option value="zh">简体中文</option>
             <option value="en">English</option>
-          </select>
-        </div>
-        <div class="ks-settings-row">
-          <select id="settings-theme-select">
-            <option value="tva_timeline">黑曜石暗色（默认）</option>
-            <option value="blueprint_cad">工程蓝图</option>
-            <option value="outer_wilds_stars">深空星图</option>
           </select>
         </div>
       </div>

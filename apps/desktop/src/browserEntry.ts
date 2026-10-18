@@ -338,6 +338,14 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "modal.createCaseBtn": "创建卷宗",
     "modal.createSourceBtn": "创建随写",
     "settings.modalTitle": "工作台偏好与全局配置",
+    "settings.modalSubtitle": "管理多维沙盘视觉、两级 BYOK 模型路由（全局默认 / 项目策略）与外部 MCP 协同",
+    "settings.tabWorkspace": "工作台与沙盘",
+    "settings.tabByok": "AI 模型与 BYOK",
+    "settings.tabMcp": "MCP 外部协同",
+    "settings.groupGeneral": "界面与协同交互",
+    "settings.groupGeneralDesc": "多语言显示与外部 Agent 实时聚焦行为",
+    "settings.groupSandbox": "多维沙盘与视觉引擎",
+    "settings.groupSandboxDesc": "2D 端口工作流与 3D 等轴测沙盘渲染参数",
     "settings.langLabel": "界面语言 (Interface Language)",
     "settings.langDesc": "切换全局 UI、时间轴与图谱标签的多语言显示",
     "settings.layoutLabel": "空间布局算法 (Spatial Layout Algorithm)",
@@ -356,15 +364,29 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.padCompact": "紧凑沙盘 (+48px)",
     "settings.byokSection": "AI 模型与 BYOK 路由 (pi-agent-core)",
     "settings.byokDesc": "默认全局共享同一套模型配置，也可按需为当前项目开启独立覆盖",
+    "settings.byokEffectiveCaption": "当前实际生效路由 · EFFECTIVE ROUTE",
+    "settings.byokScopeGlobal": "全局默认配置",
+    "settings.byokScopeProject": "当前项目策略",
+    "settings.byokPolicyInherit": "跟随全局默认 (Inherit Global)",
+    "settings.byokPolicyInheritSub": "直接复用应用级全局配置，保持多项目统一",
+    "settings.byokPolicyCustom": "项目独立配置 (Project Custom)",
+    "settings.byokPolicyCustomSub": "为此项目单独指定模型或本地私有网关",
+    "settings.byokInheritedCardTitle": "当前项目继承自全局默认的参数预览 (.keystone/config.toml)",
+    "settings.byokJumpGlobalBtn": "去编辑全局默认 →",
+    "settings.byokCopyFromGlobal": "从全局默认复制参数",
+    "settings.byokTargetFile": "目标配置文件:",
     "settings.byokOverrideLabel": "为当前项目单独覆盖模型配置",
     "settings.byokProvider": "推理引擎 (Provider)",
     "settings.byokModel": "模型标识 (Model ID)",
     "settings.byokBaseUrl": "接口地址 (Base URL)",
     "settings.byokKeyEnv": "密钥环境变量名 (config.toml)",
     "settings.byokSessionKey": "临时会话 API Key（仅驻留内存，绝不写入磁盘或 Git）",
-    "settings.byokSaveBtn": "保存并应用路由",
+    "settings.byokSaveBtn": "保存全局默认配置",
+    "settings.byokSaveProjectBtn": "保存当前项目独立配置",
+    "settings.byokApplyInheritBtn": "应用：恢复跟随全局默认",
     "settings.byokSavedGlobal": "已保存全局默认 AI 路由配置",
     "settings.byokSavedProject": "已保存当前项目专属 AI 路由配置",
+    "settings.byokSavedInherit": "当前项目已恢复跟随全局默认路由",
     "ov.docs": "案卷数",
     "ov.active": "有效节点",
     "ov.stale": "待复核",
@@ -545,6 +567,14 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "modal.createCaseBtn": "Create Case",
     "modal.createSourceBtn": "Create Source",
     "settings.modalTitle": "Workbench Preferences",
+    "settings.modalSubtitle": "Configure spatial sandbox visuals, 2-tier BYOK model routing (Global Default / Project Policy), and MCP bridges",
+    "settings.tabWorkspace": "Workspace & Sandbox",
+    "settings.tabByok": "AI & BYOK Router",
+    "settings.tabMcp": "MCP Integrations",
+    "settings.groupGeneral": "Interface & Collaboration",
+    "settings.groupGeneralDesc": "Language display and external agent camera follow behavior",
+    "settings.groupSandbox": "Spatial Canvas & 3D World",
+    "settings.groupSandboxDesc": "2D workflow ports and 3D isometric diorama rendering parameters",
     "settings.langLabel": "Interface Language",
     "settings.langDesc": "Switch interface language for UI, timeline, and canvas labels",
     "settings.layoutLabel": "Spatial Layout Algorithm",
@@ -563,15 +593,29 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.padCompact": "Compact (+48px)",
     "settings.byokSection": "AI Provider & BYOK Router (pi-agent-core)",
     "settings.byokDesc": "Global app-level provider config by default; optionally override per project",
+    "settings.byokEffectiveCaption": "EFFECTIVE ROUTE · ACTIVE IN CURRENT PROJECT",
+    "settings.byokScopeGlobal": "Global Default",
+    "settings.byokScopeProject": "Current Project Policy",
+    "settings.byokPolicyInherit": "Inherit Global Default",
+    "settings.byokPolicyInheritSub": "Reuse app-wide default configuration without per-project maintenance",
+    "settings.byokPolicyCustom": "Custom Project Endpoint",
+    "settings.byokPolicyCustomSub": "Configure a dedicated model or local gateway for this project only",
+    "settings.byokInheritedCardTitle": "Inherited Global Default Snapshot (.keystone/config.toml)",
+    "settings.byokJumpGlobalBtn": "Edit Global Default →",
+    "settings.byokCopyFromGlobal": "Copy from Global Default",
+    "settings.byokTargetFile": "Target Config File:",
     "settings.byokOverrideLabel": "Override AI provider for current project",
     "settings.byokProvider": "Provider",
     "settings.byokModel": "Model ID",
     "settings.byokBaseUrl": "Base URL",
     "settings.byokKeyEnv": "API Key Env Var (config.toml)",
     "settings.byokSessionKey": "Session API Key (in-memory only, never written to disk)",
-    "settings.byokSaveBtn": "Save & Apply Router",
+    "settings.byokSaveBtn": "Save Global Default",
+    "settings.byokSaveProjectBtn": "Save Project Config",
+    "settings.byokApplyInheritBtn": "Apply: Inherit Global Default",
     "settings.byokSavedGlobal": "Saved Global AI Provider Config",
     "settings.byokSavedProject": "Saved Project Override AI Provider Config",
+    "settings.byokSavedInherit": "Project reverted to inherit Global Default",
     "ov.docs": "Documents",
     "ov.active": "Active Nodes",
     "ov.stale": "Stale Nodes",
@@ -4400,6 +4444,14 @@ function renderAgentPanel() {
   syncAgentUnreadBadge();
 }
 
+export type SettingsModalTabId = "workspace" | "byok" | "mcp";
+export type ByokScopeViewId = "global" | "project";
+export type ByokProjectPolicyId = "inherit" | "custom";
+
+let activeSettingsTab: SettingsModalTabId = "workspace";
+let activeByokScopeTab: ByokScopeViewId = "global";
+let activeProjectByokPolicy: ByokProjectPolicyId = "inherit";
+let lastSyncedProjectIdForByok = "";
 let lastByokFormSignature = "";
 
 function normalizePiProvider(raw: string | undefined): PiProviderKind {
@@ -4409,12 +4461,149 @@ function normalizePiProvider(raw: string | undefined): PiProviderKind {
   return "embedded-pi";
 }
 
+function syncProviderPresetCardsHighlight(prov: PiProviderKind) {
+  document
+    .querySelectorAll<HTMLElement>("#byok-provider-preset-cards [data-provider-preset]")
+    .forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.providerPreset === prov);
+    });
+}
+
+function setActiveSettingsTab(tab: SettingsModalTabId) {
+  activeSettingsTab = tab;
+  closeActiveCustomSelect();
+  const modal = document.getElementById("ks-settings-modal");
+  modal?.setAttribute("data-active-settings-tab", tab);
+  document.querySelectorAll<HTMLElement>("[data-settings-tab]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.settingsTab === tab);
+  });
+}
+
+function populateByokEditorFieldsFromConfig(cfg: {
+  provider: string;
+  model: string;
+  base_url: string;
+  api_key_env: string;
+}) {
+  const prov = normalizePiProvider(cfg.provider);
+  const providerSelect = document.getElementById(
+    "settings-byok-provider-select",
+  ) as HTMLSelectElement | null;
+  const modelInput = document.getElementById("settings-byok-model-input") as HTMLInputElement | null;
+  const baseUrlInput = document.getElementById(
+    "settings-byok-baseurl-input",
+  ) as HTMLInputElement | null;
+  const keyEnvInput = document.getElementById(
+    "settings-byok-keyenv-input",
+  ) as HTMLInputElement | null;
+
+  if (providerSelect) providerSelect.value = prov;
+  if (modelInput) modelInput.value = cfg.model || "qwen2.5:7b";
+  if (baseUrlInput) baseUrlInput.value = cfg.base_url || "http://127.0.0.1:11434/v1";
+  if (keyEnvInput) keyEnvInput.value = cfg.api_key_env || "OPENAI_API_KEY";
+  syncProviderPresetCardsHighlight(prov);
+  refreshAllCustomSelects();
+}
+
+function syncByokScopeViewChrome() {
+  if (!SNAP?.byok) return;
+  const byok = SNAP.byok;
+  const isProjActiveInBackend = byok.project_override_enabled;
+  const isGlobalTab = activeByokScopeTab === "global";
+  const showInheritCard = !isGlobalTab && activeProjectByokPolicy === "inherit";
+  const showEditorCard = isGlobalTab || activeProjectByokPolicy === "custom";
+
+  const modal = document.getElementById("ks-settings-modal");
+  modal?.setAttribute("data-byok-scope-view", activeByokScopeTab);
+
+  document.querySelectorAll<HTMLElement>("[data-byok-scope-tab]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.byokScopeTab === activeByokScopeTab);
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-byok-proj-policy]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.byokProjPolicy === activeProjectByokPolicy);
+  });
+
+  const overrideCheckbox = document.getElementById(
+    "settings-byok-override-checkbox",
+  ) as HTMLInputElement | null;
+  if (overrideCheckbox) {
+    overrideCheckbox.checked = !isGlobalTab && activeProjectByokPolicy === "custom";
+  }
+
+  const policyBar = document.getElementById("byok-project-policy-bar");
+  const inheritedCard = document.getElementById("byok-project-inherited-card");
+  const editorCard = document.getElementById("byok-endpoint-editor-card");
+  const copyFromGlobalBtn = document.getElementById("byok-copy-from-global-btn");
+  const editorScopeTitle = document.getElementById("byok-editor-scope-title");
+  const targetFileCode = document.getElementById("byok-target-file-code");
+  const saveLabel = document.getElementById("settings-byok-save-label");
+  const inheritNote = document.getElementById("byok-inherited-status-note");
+
+  if (policyBar) policyBar.style.display = isGlobalTab ? "none" : "grid";
+  if (inheritedCard) inheritedCard.style.display = showInheritCard ? "flex" : "none";
+  if (editorCard) editorCard.style.display = showEditorCard ? "flex" : "none";
+  if (copyFromGlobalBtn) {
+    copyFromGlobalBtn.style.display =
+      !isGlobalTab && activeProjectByokPolicy === "custom" ? "inline-flex" : "none";
+  }
+
+  if (editorScopeTitle) {
+    editorScopeTitle.textContent = isGlobalTab
+      ? currentLang === "zh"
+        ? "正在编辑：应用级全局默认配置 (.keystone/config.toml)"
+        : "Editing: App-Wide Global Default (.keystone/config.toml)"
+      : currentLang === "zh"
+        ? `正在编辑：项目独立配置 (${SNAP.active_project_id}/.keystone/config.toml)`
+        : `Editing: Custom Project Endpoint (${SNAP.active_project_id}/.keystone/config.toml)`;
+  }
+
+  if (targetFileCode) {
+    targetFileCode.textContent = isGlobalTab
+      ? ".keystone/config.toml"
+      : `${SNAP.active_project_id}/.keystone/config.toml`;
+  }
+
+  if (saveLabel) {
+    if (isGlobalTab) {
+      saveLabel.textContent = t("settings.byokSaveBtn");
+    } else if (activeProjectByokPolicy === "custom") {
+      saveLabel.textContent = t("settings.byokSaveProjectBtn");
+    } else {
+      saveLabel.textContent = t("settings.byokApplyInheritBtn");
+    }
+  }
+
+  if (inheritNote) {
+    const pendingRevert = isProjActiveInBackend && activeProjectByokPolicy === "inherit";
+    inheritNote.classList.toggle("is-pending-revert", pendingRevert);
+    if (pendingRevert) {
+      inheritNote.textContent =
+        currentLang === "zh"
+          ? `当前项目 (${SNAP.active_project_id}) 原本启用了独立覆盖。点击下方「应用：恢复跟随全局默认」即可关闭项目覆盖并立即恢复继承全局默认路由。`
+          : `Project (${SNAP.active_project_id}) currently has a custom override. Click "${t("settings.byokApplyInheritBtn")}" below to disable the override and inherit Global Default.`;
+    } else {
+      inheritNote.textContent =
+        currentLang === "zh"
+          ? "当前项目正直接复用全局默认配置。若需修改所有项目的默认模型，请切换至「全局默认配置」；若需为此项目指定专属模型，请选择上方「项目独立配置」。"
+          : "This project inherits the Global Default configuration. Switch to 'Global Default' to edit app-wide settings, or choose 'Custom Project Endpoint' above.";
+    }
+  }
+}
+
 function syncByokSettingsAndRuntimeUi(forceForm = false) {
   if (!SNAP?.byok) return;
   const byok = SNAP.byok;
   const eff = byok.effective_config;
+  const globalCfg = byok.global_config;
+  const projCfg = byok.project_config;
   const isProj = byok.project_override_enabled;
   const providerKind = normalizePiProvider(eff.provider);
+
+  if (lastSyncedProjectIdForByok !== SNAP.active_project_id) {
+    lastSyncedProjectIdForByok = SNAP.active_project_id;
+    activeProjectByokPolicy = isProj ? "custom" : "inherit";
+  }
 
   const sessionKeyInput = document.getElementById(
     "settings-byok-sessionkey-input",
@@ -4431,15 +4620,16 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
     apiKey: currentSessionKey,
   });
 
+  const shortEffProvider =
+    providerKind === "embedded-pi"
+      ? "pi-local"
+      : providerKind === "openai-compatible"
+        ? "openai"
+        : providerKind;
+
   const pillLabel = document.getElementById("agent-model-pill-label");
   if (pillLabel) {
-    const shortProvider =
-      providerKind === "embedded-pi"
-        ? "pi-local"
-        : providerKind === "openai-compatible"
-          ? "openai"
-          : providerKind;
-    pillLabel.textContent = `${shortProvider} · ${eff.model}`;
+    pillLabel.textContent = `${shortEffProvider} · ${eff.model}`;
   }
   const pillScope = document.getElementById("agent-model-scope-tag");
   if (pillScope) {
@@ -4447,69 +4637,110 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
     pillScope.classList.toggle("is-project", isProj);
   }
 
+  const navByokPill = document.getElementById("settings-tab-byok-pill");
+  if (navByokPill) {
+    navByokPill.textContent = isProj ? "PROJECT" : "GLOBAL";
+    navByokPill.classList.toggle("is-project", isProj);
+    navByokPill.classList.toggle("is-global", !isProj);
+  }
+
+  const effDot = document.getElementById("byok-effective-dot");
+  if (effDot) {
+    effDot.classList.toggle("is-project", isProj);
+  }
+  const effRouteSummary = document.getElementById("byok-effective-route-summary");
+  if (effRouteSummary) {
+    effRouteSummary.textContent = `${eff.provider} · ${eff.model}`;
+  }
+  const effUrlSummary = document.getElementById("byok-effective-url-summary");
+  if (effUrlSummary) {
+    effUrlSummary.textContent = eff.base_url;
+  }
+
   const badgeEl = document.getElementById("settings-byok-effective-badge");
   if (badgeEl) {
     badgeEl.classList.toggle("is-project", isProj);
     badgeEl.textContent = isProj
       ? currentLang === "zh"
-        ? `PROJECT · 当前项目独立覆盖 (${SNAP.active_project_id})`
-        : `PROJECT · Project Override Active (${SNAP.active_project_id})`
+        ? `PROJECT · 项目专属 (${SNAP.active_project_id})`
+        : `PROJECT · Custom (${SNAP.active_project_id})`
       : currentLang === "zh"
-        ? "GLOBAL · 全局默认配置生效中"
-        : "GLOBAL · App-Wide Default Active";
+        ? "GLOBAL · 继承全局默认"
+        : "GLOBAL · Inherited Default";
   }
 
   const envStatusEl = document.getElementById("settings-byok-env-status");
   if (envStatusEl) {
     const hasKey = byok.api_key_env_present || Boolean(currentSessionKey);
-    envStatusEl.classList.toggle("is-ready", hasKey || providerKind === "embedded-pi" || providerKind === "ollama");
+    envStatusEl.classList.toggle(
+      "is-ready",
+      hasKey || providerKind === "embedded-pi" || providerKind === "ollama",
+    );
     if (providerKind === "embedded-pi") {
       envStatusEl.textContent =
-        currentLang === "zh"
-          ? "内置零延迟双时态引擎（无需外部 API Key）"
-          : "Embedded zero-latency bi-temporal runtime (no API key required)";
+        currentLang === "zh" ? "内置引擎 · 0ms 就绪" : "Embedded · 0ms Ready";
     } else if (currentSessionKey) {
       envStatusEl.textContent =
-        currentLang === "zh"
-          ? "已加载内存会话 Key · 实时工具调用已就绪"
-          : "In-memory session key active · Live tool-calling ready";
+        currentLang === "zh" ? "Session Key 已就绪" : "Session Key Active";
     } else if (byok.api_key_env_present) {
       envStatusEl.textContent =
-        currentLang === "zh"
-          ? `环境变量 ${eff.api_key_env} 已就绪`
-          : `Env var ${eff.api_key_env} detected in environment`;
+        currentLang === "zh" ? `Env: ${eff.api_key_env} ✓` : `Env: ${eff.api_key_env} ✓`;
     } else {
-      envStatusEl.textContent =
-        currentLang === "zh"
-          ? `config.toml 仅存变量名 (${eff.api_key_env}) · 未检测到环境变量时自动回退本地引擎`
-          : `Stores ${eff.api_key_env} in config.toml · Falls back to local runtime if unset`;
+      envStatusEl.textContent = `Env: ${eff.api_key_env}`;
     }
   }
 
-  const sig = `${SNAP.active_project_id}|${isProj}|${eff.provider}|${eff.model}|${eff.base_url}|${eff.api_key_env}`;
+  // Update 2-Scope Switcher Cards & Read-Only Inherited Snapshot Card
+  const globalTabSummary = document.getElementById("byok-scope-global-summary");
+  if (globalTabSummary) {
+    globalTabSummary.textContent =
+      currentLang === "zh"
+        ? `${globalCfg.provider} · ${globalCfg.model} · 所有项目默认继承`
+        : `${globalCfg.provider} · ${globalCfg.model} · App-wide default`;
+  }
+  const projTabId = document.getElementById("byok-scope-project-id");
+  if (projTabId) {
+    projTabId.textContent = SNAP.active_project_id;
+  }
+  const projTabTag = document.getElementById("byok-scope-project-tag");
+  if (projTabTag) {
+    projTabTag.classList.toggle("is-project", isProj);
+    projTabTag.textContent = isProj
+      ? currentLang === "zh"
+        ? "独立覆盖"
+        : "OVERRIDDEN"
+      : currentLang === "zh"
+        ? "继承全局"
+        : "INHERITED";
+  }
+  const projTabSummary = document.getElementById("byok-scope-project-summary");
+  if (projTabSummary) {
+    projTabSummary.textContent = isProj
+      ? currentLang === "zh"
+        ? `当前使用专属: ${projCfg.provider} · ${projCfg.model}`
+        : `Custom active: ${projCfg.provider} · ${projCfg.model}`
+      : currentLang === "zh"
+        ? `跟随全局默认 (${globalCfg.provider} · ${globalCfg.model})`
+        : `Inherits global (${globalCfg.provider} · ${globalCfg.model})`;
+  }
+
+  const inhProv = document.getElementById("byok-inherit-val-provider");
+  const inhModel = document.getElementById("byok-inherit-val-model");
+  const inhUrl = document.getElementById("byok-inherit-val-url");
+  const inhEnv = document.getElementById("byok-inherit-val-env");
+  if (inhProv) inhProv.textContent = globalCfg.provider;
+  if (inhModel) inhModel.textContent = globalCfg.model;
+  if (inhUrl) inhUrl.textContent = globalCfg.base_url;
+  if (inhEnv) inhEnv.textContent = globalCfg.api_key_env;
+
+  syncByokScopeViewChrome();
+
+  const sig = `${SNAP.active_project_id}|${activeByokScopeTab}|${isProj}|${globalCfg.provider}|${globalCfg.model}|${globalCfg.base_url}|${globalCfg.api_key_env}|${projCfg.provider}|${projCfg.model}|${projCfg.base_url}|${projCfg.api_key_env}`;
   if (!forceForm && sig === lastByokFormSignature) return;
   lastByokFormSignature = sig;
 
-  const overrideCheckbox = document.getElementById(
-    "settings-byok-override-checkbox",
-  ) as HTMLInputElement | null;
-  const providerSelect = document.getElementById(
-    "settings-byok-provider-select",
-  ) as HTMLSelectElement | null;
-  const modelInput = document.getElementById("settings-byok-model-input") as HTMLInputElement | null;
-  const baseUrlInput = document.getElementById(
-    "settings-byok-baseurl-input",
-  ) as HTMLInputElement | null;
-  const keyEnvInput = document.getElementById(
-    "settings-byok-keyenv-input",
-  ) as HTMLInputElement | null;
-
-  if (overrideCheckbox) overrideCheckbox.checked = isProj;
-  if (providerSelect) providerSelect.value = providerKind;
-  if (modelInput) modelInput.value = eff.model || "qwen2.5:7b";
-  if (baseUrlInput) baseUrlInput.value = eff.base_url || "http://127.0.0.1:11434/v1";
-  if (keyEnvInput) keyEnvInput.value = eff.api_key_env || "OPENAI_API_KEY";
-  refreshAllCustomSelects();
+  const targetCfg = activeByokScopeTab === "global" ? globalCfg : projCfg;
+  populateByokEditorFieldsFromConfig(targetCfg);
 }
 
 function syncAgentWorkbenchUi() {
@@ -4623,21 +4854,33 @@ function initAgentPanelInteractions() {
     void submitAgentPrompt(text, override);
   });
 
-  // Model Pill in Composer -> Opens Settings Modal directly to BYOK Provider Router
+  // Top-level 3-Tab Settings Modal Switcher (`workspace` | `byok` | `mcp`)
+  document.querySelectorAll<HTMLElement>("[data-settings-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tab = (btn.dataset.settingsTab as SettingsModalTabId) || "workspace";
+      setActiveSettingsTab(tab);
+      if (tab === "byok") {
+        syncByokSettingsAndRuntimeUi(true);
+      }
+    });
+  });
+
+  // Model Pill in Composer -> Opens Settings Modal directly to the `byok` Tab
   document.getElementById("agent-model-pill")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     const settingsModal = document.getElementById("ks-settings-modal");
-    const byokSection = document.getElementById("settings-byok-section");
     if (settingsModal) {
+      setActiveSettingsTab("byok");
+      if (SNAP?.byok?.project_override_enabled) {
+        activeByokScopeTab = "project";
+        activeProjectByokPolicy = "custom";
+      }
       syncByokSettingsAndRuntimeUi(true);
       settingsModal.classList.add("open");
-      requestAnimationFrame(() => {
-        byokSection?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      });
     }
   });
 
-  // Settings → Global Default + Optional Per-Project BYOK Provider Configuration
+  // 2-Scope BYOK Switcher (`global` vs `project`) & Project Policy (`inherit` vs `custom`)
   const byokOverrideCheckbox = document.getElementById(
     "settings-byok-override-checkbox",
   ) as HTMLInputElement | null;
@@ -4658,20 +4901,72 @@ function initAgentPanelInteractions() {
   ) as HTMLInputElement | null;
   const byokSaveBtn = document.getElementById("settings-byok-save-btn");
 
-  byokOverrideCheckbox?.addEventListener("change", () => {
-    if (!SNAP?.byok) return;
-    const targetCfg = byokOverrideCheckbox.checked
-      ? SNAP.byok.project_config
-      : SNAP.byok.global_config;
-    if (byokProviderSelect) byokProviderSelect.value = normalizePiProvider(targetCfg.provider);
-    if (byokModelInput) byokModelInput.value = targetCfg.model;
-    if (byokBaseUrlInput) byokBaseUrlInput.value = targetCfg.base_url;
-    if (byokKeyEnvInput) byokKeyEnvInput.value = targetCfg.api_key_env;
-    refreshAllCustomSelects();
+  document.querySelectorAll<HTMLElement>("[data-byok-scope-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!SNAP?.byok) return;
+      closeActiveCustomSelect();
+      const nextScope = (btn.dataset.byokScopeTab as ByokScopeViewId) || "global";
+      activeByokScopeTab = nextScope;
+      if (nextScope === "project") {
+        activeProjectByokPolicy = SNAP.byok.project_override_enabled ? "custom" : "inherit";
+      }
+      const targetCfg =
+        nextScope === "global" ? SNAP.byok.global_config : SNAP.byok.project_config;
+      populateByokEditorFieldsFromConfig(targetCfg);
+      syncByokScopeViewChrome();
+    });
   });
 
-  byokProviderSelect?.addEventListener("change", () => {
-    const prov = normalizePiProvider(byokProviderSelect.value);
+  document.querySelectorAll<HTMLElement>("[data-byok-proj-policy]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!SNAP?.byok) return;
+      closeActiveCustomSelect();
+      const nextPolicy = (btn.dataset.byokProjPolicy as ByokProjectPolicyId) || "inherit";
+      activeByokScopeTab = "project";
+      activeProjectByokPolicy = nextPolicy;
+      if (nextPolicy === "custom") {
+        populateByokEditorFieldsFromConfig(SNAP.byok.project_config);
+      }
+      syncByokScopeViewChrome();
+    });
+  });
+
+  document.getElementById("byok-jump-global-btn")?.addEventListener("click", () => {
+    if (!SNAP?.byok) return;
+    activeByokScopeTab = "global";
+    populateByokEditorFieldsFromConfig(SNAP.byok.global_config);
+    syncByokScopeViewChrome();
+  });
+
+  document.getElementById("byok-copy-from-global-btn")?.addEventListener("click", () => {
+    if (!SNAP?.byok) return;
+    populateByokEditorFieldsFromConfig(SNAP.byok.global_config);
+    showToast(
+      currentLang === "zh"
+        ? "已将全局默认参数复制到当前项目表单"
+        : "Copied Global Default parameters into project form",
+      "BYOK",
+    );
+  });
+
+  byokOverrideCheckbox?.addEventListener("change", () => {
+    if (!SNAP?.byok) return;
+    if (byokOverrideCheckbox.checked) {
+      activeByokScopeTab = "project";
+      activeProjectByokPolicy = "custom";
+      populateByokEditorFieldsFromConfig(SNAP.byok.project_config);
+    } else {
+      activeProjectByokPolicy = "inherit";
+      populateByokEditorFieldsFromConfig(SNAP.byok.global_config);
+    }
+    syncByokScopeViewChrome();
+  });
+
+  const applyProviderDefaultsToInputs = (prov: PiProviderKind) => {
+    syncProviderPresetCardsHighlight(prov);
+    if (byokProviderSelect && byokProviderSelect.value !== prov) {
+      byokProviderSelect.value = prov;
+    }
     if (prov === "embedded-pi") {
       if (byokModelInput) byokModelInput.value = "pi-bitemporal-local";
       if (byokBaseUrlInput) byokBaseUrlInput.value = "local://pi-agent-core";
@@ -4689,50 +4984,64 @@ function initAgentPanelInteractions() {
       if (byokBaseUrlInput) byokBaseUrlInput.value = "https://api.anthropic.com";
       if (byokKeyEnvInput) byokKeyEnvInput.value = "ANTHROPIC_API_KEY";
     }
+    refreshAllCustomSelects();
+  };
+
+  document
+    .querySelectorAll<HTMLElement>("#byok-provider-preset-cards [data-provider-preset]")
+    .forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const prov = normalizePiProvider(btn.dataset.providerPreset);
+        applyProviderDefaultsToInputs(prov);
+      });
+    });
+
+  byokProviderSelect?.addEventListener("change", () => {
+    const prov = normalizePiProvider(byokProviderSelect.value);
+    applyProviderDefaultsToInputs(prov);
   });
 
   byokSaveBtn?.addEventListener("click", async () => {
-    const isProjectOverride = Boolean(byokOverrideCheckbox?.checked);
     const provider = normalizePiProvider(byokProviderSelect?.value);
     const model = byokModelInput?.value.trim() || "qwen2.5:7b";
     const base_url = byokBaseUrlInput?.value.trim() || "http://127.0.0.1:11434/v1";
     const api_key_env = byokKeyEnvInput?.value.trim() || "OPENAI_API_KEY";
     const sessionApiKey = byokSessionKeyInput?.value.trim() || undefined;
 
-    // 1. If the user unchecked project override while it was previously enabled on the project,
-    //    disable the project override first and then save the global config.
-    if (!isProjectOverride && SNAP?.byok?.project_override_enabled) {
+    if (activeByokScopeTab === "global") {
+      // Save strictly to Global Default (.keystone/config.toml) without disturbing per-project override state
       await callIpc("configure_byok_provider", {
-        scope: "project",
+        scope: "global",
         override_global: false,
         provider,
         model,
         base_url,
         api_key_env,
       });
+      syncByokSettingsAndRuntimeUi(true);
+      showToast(t("settings.byokSavedGlobal"), "BYOK · GLOBAL");
+      return;
     }
 
+    // In Project Scope Tab: either apply "Inherit Global" (`override_global: false`) or save "Project Custom" (`override_global: true`)
+    const enableCustom = activeProjectByokPolicy === "custom";
     await callIpc("configure_byok_provider", {
-      scope: isProjectOverride ? "project" : "global",
-      override_global: isProjectOverride,
+      scope: "project",
+      override_global: enableCustom,
       provider,
       model,
       base_url,
       api_key_env,
     });
-
-    piAgentRuntime.setEndpointConfig({
-      provider,
-      modelId: model,
-      baseUrl: base_url,
-      apiKeyEnv: api_key_env,
-      scope: isProjectOverride ? "project" : "global",
-      apiKey: sessionApiKey,
-    });
+    if (sessionApiKey) {
+      piAgentRuntime.setEndpointConfig({
+        apiKey: sessionApiKey,
+      });
+    }
     syncByokSettingsAndRuntimeUi(true);
     showToast(
-      t(isProjectOverride ? "settings.byokSavedProject" : "settings.byokSavedGlobal"),
-      "BYOK",
+      t(enableCustom ? "settings.byokSavedProject" : "settings.byokSavedInherit"),
+      enableCustom ? "BYOK · PROJECT" : "BYOK · INHERIT",
     );
   });
 

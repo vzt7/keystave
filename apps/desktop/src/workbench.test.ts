@@ -295,6 +295,14 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
     ),
   );
   assert.ok(html.includes('data-byok-config="global-default-plus-project-override"'));
+  assert.ok(html.includes('data-active-settings-tab="workspace"'));
+  assert.ok(html.includes('data-byok-scope-view="global"'));
+  assert.ok(html.includes('data-byok-scope-tab="global"'));
+  assert.ok(html.includes('data-byok-scope-tab="project"'));
+  assert.ok(html.includes('data-byok-proj-policy="inherit"'));
+  assert.ok(html.includes('data-byok-proj-policy="custom"'));
+  assert.ok(html.includes('id="byok-project-inherited-card"'));
+  assert.ok(html.includes('id="byok-endpoint-editor-card"'));
   assert.ok(html.includes('id="settings-byok-provider-select"'));
 
   await client.setVisualTheme("blueprint_cad");

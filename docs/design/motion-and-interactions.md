@@ -42,7 +42,7 @@
 - Both `.ks-droplist-item` and `.ks-cs-option` use `:hover { color: var(--text-primary); }` (never indent/shift horizontally via `translateX`) and `.active / .selected` (`background: rgba(255, 255, 255, 0.045); border-color: rgba(255, 255, 255, 0.11); color: #faf9f5; font-weight: 600;`).
 
 ### 2.4 Critically-Damped Log-Zoom Spring (`stepLogZoomSpring`)
-- Integrate zoom in logarithmic space $u = \ln(z)$, $u_{\text{target}} = \ln(z_{\text{target}})$ with $\zeta = 1.0, \omega_0 = 26\text{ rad/s}$ and `16ms` max substep.
+- Integrate zoom in logarithmic space $u = \ln(z)$, $u_{\text{target}} = \ln(z_{\text{target}})$ with $\zeta = 1.0, \omega_0 = 26\text{ rad/s}$ and `16ms` max substep. The zoom range is `10%–210%` (`ZOOM_MIN = 0.1` / `ZOOM_MAX = 2.1`), clamped in log space with a soft boundary cushion so the approach to 10% decelerates instead of snapping.
 - Compute $z_{\text{next}} = e^{u_{\text{next}}}$ first, then derive `panX / panY` from the locked cursor world anchor so the point under the cursor never drifts.
 
 ### 2.5 Homologous `box-shadow` Interpolation

@@ -30,6 +30,7 @@
      - Territory base and border stay low-opacity by default and brighten via `territoryFocusAlphaMap` on hover/focus.
      - In `2D`, top header clips via `ctx.clip()` and truncates text with `truncateTextToWidth`.
      - In `2.5D / 3D`, island base, grid, and top header bar are drawn inside a single ground-plane affine transform `ctx.transform(ux, uy, vx, vy, pNW.x, pNW.y)`, while 3D building nameplates remain horizontal.
+   - **Zoom (wheel / trackpad pinch, `#canvas-zoom-label`)**: critically-damped log-space spring (`ln(zoom)`) with a soft boundary cushion, cursor-anchored so the world point under the pointer never drifts. Range `10%–210%` (`ZOOM_MIN` / `ZOOM_MAX` in [`cameraRig3d.ts`](../../apps/desktop/src/cameraRig3d.ts)) — 10% is the whole-vault overview. `#canvas-fit-btn` resets to `92%`.
    - **Hover vs Selection Decoupling**:
      - `hoveredNodeId` lifts only the hovered node (`nodeHoverLiftMap`).
      - `focusedNodeId` (click) highlights the connected causal subgraph (`computeConnectedSubgraph`) and dims unrelated nodes.

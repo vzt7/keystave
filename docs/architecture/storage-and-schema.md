@@ -26,22 +26,25 @@ Each project occupies an isolated `<project_id>/` directory:
 ### 2.1 `cases/*.md` Syntax
 ```markdown
 ---
-case_id: "2025-w-partnership"
-title: "W 合伙立项与止损复盘"
+case_id: "2026-q2-search-migration"
+title: "Q2 Search Index Migration Review"
 mode: "decision_os"
-track: "Track-A-Venture"
-tags: ["partnership", "equity", "contract"]
-status: "closed"
-summary: "口头承诺阶段先行投入精力，对方关键节点失约后及时拒绝10%占股提议并止损退出"
+track: "Core-Platform"
+tags: ["search", "latency", "sqlite"]
+status: "active"
+summary: "Switched local recall index to SQLite FTS5 trigram after benchmark falsified the external vector daemon hypothesis"
 ---
 
-## 2026-06 早期接洽与信号
-- [fact] #f-101 @2026-06-17 @W女士 对方口头承诺共同出资并约定线上关键节点
-  - @source: sources/2026-06-17-w-meeting.md#L6-L10 "6月17日晚间语音通话随记"
-- [idea] #n-301 @2026-06-20 @W女士 (folded, falsified @2026-06-26) 她平时沟通很热情，应该会按时推进
-- [note] #i-201 @2026-06-26 @W女士 合作优先级极低，属于典型的低成本社交承诺
+## 2026-04 Benchmark & Root Cause
+- [fact] #f-101 @2026-04-10 @SearchService Cold-start latency reached 420ms on 1,000-node vaults
+  - @source: sources/2026-04-10-bench-notes.md#L4-L12 "Q2 benchmark log"
+- [idea] #n-301 @2026-04-11 @SearchService (folded, falsified @2026-04-14) External vector daemon is required for sub-10ms CJK recall
+- [note] #i-201 @2026-04-14 @SearchService SQLite FTS5 trigram achieves 1.8ms p99 recall without IPC overhead
   - <- causes: #f-101
   - ! falsifies: #n-301
+- [decision] #d-401 @2026-04-15 @SearchService Adopt embedded SQLite WAL + FTS5 trigram as the default index
+  - <- causes: #i-201
+  - -> links: #prin-001
 ```
 
 1. **Node line**: `- [<node_type>] #<node_id> [@<event_time>] [@<entity_name>...] [(<modifier>...)] <content>`

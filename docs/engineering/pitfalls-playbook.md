@@ -65,3 +65,8 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 ### [PIT-13] Detached `.ks-menu-hover-pill` closure after portal `innerHTML` re-render
 - **Cause**: Capturing `const pill = ...` once when binding `attachMenuHoverPill(sharedSelectPortalEl, ".ks-cs-option")` holds a reference to the initial DOM node. Subsequent `sharedSelectPortalEl.innerHTML = ...` calls on open replace all children, detaching the closure's `pill` so hover events update an invisible detached node.
 - **Fix**: Resolve `:scope > .ks-menu-hover-pill` dynamically via `ensureMenuHoverPill(menuEl)` inside `movePillToItem`, and pre-position the pill synchronously (`transition: none`, reflow, `transition: ""`) via `snapMenuHoverPillToItem` when opening.
+
+### [PIT-14] Settings tab pane leakage from later utility class with equal specificity
+- **Cause**: `#settings-byok-section` carries `class="ks-settings-pane ks-settings-section"`. If `.ks-settings-section` defines `display: flex;` later in the stylesheet than `.ks-settings-pane { display: none; }`, both have `(0, 1, 0)` specificity and the later rule forces `#settings-byok-section` visible on every settings tab.
+- **Fix**: Enforce `.ks-settings-pane { display: none !important; }` with `#ks-settings-modal[data-active-settings-tab="..."] .ks-settings-pane[data-settings-pane="..."] { display: flex !important; }`, omit `display: flex` from `.ks-settings-section`, and sync `pane.hidden = pane.dataset.settingsPane !== tab` in `setActiveSettingsTab`.
+

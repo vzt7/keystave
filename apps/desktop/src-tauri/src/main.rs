@@ -868,9 +868,36 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     --input: #0d0d0c;
     --ring: #363430;
     --radius: 8px;
+    color-scheme: dark;
   }
 
-  * { box-sizing: border-box; margin: 0; padding: 0; }
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.13);
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.25);
+  }
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  html, body {
+    color-scheme: dark;
+  }
   body {
     background: var(--bg-app);
     color: var(--text-primary);
@@ -4115,7 +4142,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-settings-nav {
     padding: 0 28px 14px 28px;
-    border-bottom: 1px solid #262522;
+    border-bottom: 1px solid #1c1c23;
     flex-shrink: 0;
   }
   .ks-settings-nav-track {
@@ -4123,8 +4150,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     align-items: center;
-    background: #0d0d0c;
-    border: 1px solid #262522;
+    background: #060608;
+    border: 1px solid #1c1c23;
     border-radius: 8px;
     padding: 3px;
     gap: 0;
@@ -4136,9 +4163,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     left: 3px;
     width: calc((100% - 6px) / 3);
     border-radius: 6px;
-    background: #242320;
-    border: 1px solid #363430;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+    background: #14141a;
+    border: 1px solid #282833;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
     transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
     pointer-events: none;
     z-index: 0;
@@ -4160,7 +4187,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border: none;
     border-radius: 6px;
     background: transparent;
-    color: #a09d96;
+    color: #9696a3;
     font-family: var(--font-sans);
     font-size: 13px;
     font-weight: 500;
@@ -4169,10 +4196,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: color 0.16s ease;
   }
   .ks-settings-nav-btn:hover {
-    color: #d4d2ca;
+    color: #d4d4df;
   }
   .ks-settings-nav-btn.active {
-    color: #faf9f5;
+    color: #f4f4f8;
     font-weight: 600;
   }
   .ks-settings-body {
@@ -4183,16 +4210,32 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: flex;
     flex-direction: column;
     gap: 0;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  }
+  .ks-settings-body::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .ks-settings-body::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .ks-settings-body::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+  }
+  .ks-settings-body::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.26);
   }
   .ks-settings-pane {
-    display: none;
+    display: none !important;
     flex-direction: column;
     gap: 0;
   }
   #ks-settings-modal[data-active-settings-tab="workspace"] .ks-settings-pane[data-settings-pane="workspace"],
   #ks-settings-modal[data-active-settings-tab="mcp"] .ks-settings-pane[data-settings-pane="mcp"],
   #ks-settings-modal[data-active-settings-tab="byok"] .ks-settings-pane[data-settings-pane="byok"] {
-    display: flex;
+    display: flex !important;
   }
   .ks-settings-group {
     display: flex;
@@ -4202,12 +4245,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-settings-group + .ks-settings-group {
     margin-top: 20px;
     padding-top: 18px;
-    border-top: 1px solid #242320;
+    border-top: 1px solid #1c1c23;
   }
   .ks-settings-group-title {
     font-size: 12px;
     font-weight: 600;
-    color: #a09d96;
+    color: #9696a3;
     margin-bottom: 6px;
     padding: 0 2px;
   }
@@ -4219,7 +4262,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     justify-content: space-between;
     gap: 14px;
     padding: 0 2px 14px 2px;
-    border-bottom: 1px solid #242320;
+    border-bottom: 1px solid #1c1c23;
     margin-bottom: 16px;
     flex-wrap: wrap;
   }
@@ -4251,13 +4294,13 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-family: var(--font-sans);
     font-size: 13.5px;
     font-weight: 600;
-    color: #faf9f5;
+    color: #f4f4f8;
     min-width: 0;
   }
   .ks-byok-eff-url {
     font-weight: 400;
     font-size: 12px;
-    color: #a09d96;
+    color: #9696a3;
     line-height: 1.45;
   }
   .ks-byok-eff-right {
@@ -4275,9 +4318,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-weight: 500;
     padding: 4px 10px;
     border-radius: 6px;
-    background: #141413;
-    border: 1px solid #262522;
-    color: #d4d2ca;
+    background: #0e0e13;
+    border: 1px solid #22222b;
+    color: #d4d4df;
     white-space: nowrap;
   }
   .ks-byok-scope-badge::before {
@@ -4289,14 +4332,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex-shrink: 0;
   }
   .ks-byok-scope-badge.is-project {
-    color: #faf9f5;
+    color: #f4f4f8;
   }
   .ks-byok-scope-badge.is-project::before {
     background: #f59e0b;
   }
   .ks-byok-scope-badge.is-disabled,
   .ks-byok-scope-badge.is-unconfigured {
-    color: #a09d96;
+    color: #9696a3;
   }
   .ks-byok-scope-badge.is-disabled::before,
   .ks-byok-scope-badge.is-unconfigured::before {
@@ -4311,21 +4354,21 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-weight: 500;
     padding: 5.5px 12px;
     border-radius: 6px;
-    background: #141413;
-    border: 1px solid #262522;
-    color: #d4d2ca;
+    background: #0e0e13;
+    border: 1px solid #22222b;
+    color: #d4d4df;
     cursor: pointer;
     transition: all 0.14s ease;
   }
   .ks-byok-enable-toggle-btn:hover {
-    color: #faf9f5;
-    border-color: #363430;
-    background: #1c1b19;
+    color: #f4f4f8;
+    border-color: #30303d;
+    background: #14141b;
   }
   .ks-byok-enable-toggle-btn.is-enabled {
-    color: #faf9f5;
-    border-color: #363430;
-    background: #242320;
+    color: #f4f4f8;
+    border-color: #30303d;
+    background: #181820;
     font-weight: 600;
   }
 
@@ -4337,8 +4380,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 4px;
     padding: 3px;
     border-radius: 8px;
-    background: #0d0d0c;
-    border: 1px solid #262522;
+    background: #060608;
+    border: 1px solid #1c1c23;
     margin-bottom: 16px;
     isolation: isolate;
   }
@@ -4349,9 +4392,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     left: 3px;
     width: calc(50% - 5px);
     border-radius: 6px;
-    background: #242320;
-    border: 1px solid #363430;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+    background: #14141a;
+    border: 1px solid #282833;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
     pointer-events: none;
     z-index: 0;
     transform: translate3d(0, 0, 0);
@@ -4371,17 +4414,17 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 6px;
     background: transparent;
     border: none;
-    color: #a09d96;
+    color: #9696a3;
     text-align: left;
     cursor: pointer;
     transition: color 0.16s ease;
     min-width: 0;
   }
   .ks-byok-scope-tab:hover {
-    color: #d4d2ca;
+    color: #d4d4df;
   }
   .ks-byok-scope-tab.active {
-    color: #faf9f5;
+    color: #f4f4f8;
   }
   .ks-byok-scope-tab-title {
     display: inline-flex;
@@ -4399,7 +4442,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-family: var(--font-mono);
     font-size: 11px;
     font-weight: 500;
-    color: #a09d96;
+    color: #9696a3;
   }
   .ks-byok-scope-tab-tag {
     display: inline-flex;
@@ -4410,9 +4453,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-weight: 500;
     padding: 1.5px 7px;
     border-radius: 4px;
-    background: #141413;
-    border: 1px solid #262522;
-    color: #a09d96;
+    background: #0e0e13;
+    border: 1px solid #22222b;
+    color: #9696a3;
     white-space: nowrap;
     flex-shrink: 0;
   }
@@ -4428,7 +4471,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #10b981;
   }
   .ks-byok-scope-tab-tag.is-project {
-    color: #faf9f5;
+    color: #f4f4f8;
   }
   .ks-byok-scope-tab-tag.is-project::before {
     background: #f59e0b;
@@ -4444,7 +4487,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     justify-content: space-between;
     gap: 14px;
     padding: 2px 2px 14px 2px;
-    border-bottom: 1px solid #242320;
+    border-bottom: 1px solid #1c1c23;
     margin-bottom: 16px;
   }
   .ks-byok-policy-switch {
@@ -4453,8 +4496,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 2px;
     padding: 2px;
     border-radius: 6px;
-    background: #0d0d0c;
-    border: 1px solid #262522;
+    background: #060608;
+    border: 1px solid #1c1c23;
     flex-shrink: 0;
   }
   .ks-byok-policy-btn {
@@ -4465,7 +4508,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 4px;
     background: transparent;
     border: none;
-    color: #a09d96;
+    color: #9696a3;
     font-family: var(--font-sans);
     font-size: 12px;
     font-weight: 500;
@@ -4474,11 +4517,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: background 0.14s ease, color 0.14s ease;
   }
   .ks-byok-policy-btn:hover {
-    color: #d4d2ca;
+    color: #d4d4df;
   }
   .ks-byok-policy-btn.active {
-    background: #242320;
-    color: #faf9f5;
+    background: #14141a;
+    color: #f4f4f8;
     font-weight: 600;
   }
   .ks-byok-policy-dot {
@@ -4517,19 +4560,19 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 7px;
     font-size: 13px;
     font-weight: 600;
-    color: #faf9f5;
+    color: #f4f4f8;
   }
   .ks-byok-inherited-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 0 24px;
-    border-top: 1px solid #242320;
+    border-top: 1px solid #1c1c23;
   }
   .ks-byok-kv-cell {
     padding: 11px 2px;
     background: transparent;
     border: none;
-    border-bottom: 1px solid #242320;
+    border-bottom: 1px solid #1c1c23;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -4538,27 +4581,27 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-byok-kv-label {
     font-size: 12px;
-    color: #a09d96;
+    color: #9696a3;
     white-space: nowrap;
   }
   .ks-byok-kv-val {
     font-family: var(--font-mono);
     font-size: 12px;
     font-weight: 500;
-    color: #faf9f5;
+    color: #f4f4f8;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .ks-byok-inherited-note {
     font-size: 12px;
-    color: #a09d96;
+    color: #9696a3;
     line-height: 1.55;
     padding: 4px 2px;
     background: transparent;
   }
   .ks-byok-inherited-note.is-pending-revert {
-    color: #faf9f5;
+    color: #f4f4f8;
   }
 
   /* ── BYOK Tab: 5. Flat Endpoint Form Section & Multi-Model Chips ── */
@@ -4583,15 +4626,15 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 6px;
     font-size: 12.5px;
     font-weight: 600;
-    color: #d4d2ca;
+    color: #d4d4df;
   }
   .ks-byok-provider-cards {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 4px;
     padding: 4px;
-    background: #0d0d0c;
-    border: 1px solid #262522;
+    background: #060608;
+    border: 1px solid #1c1c23;
     border-radius: 8px;
   }
   .ks-provider-preset-btn {
@@ -4603,19 +4646,19 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 6px;
     background: transparent;
     border: 1px solid transparent;
-    color: #a09d96;
+    color: #9696a3;
     text-align: left;
     cursor: pointer;
     transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
     min-width: 0;
   }
   .ks-provider-preset-btn:hover {
-    color: #faf9f5;
+    color: #f4f4f8;
   }
   .ks-provider-preset-btn.active {
-    background: #242320;
-    border-color: #363430;
-    color: #faf9f5;
+    background: #14141a;
+    border-color: #282833;
+    color: #f4f4f8;
   }
   .ks-provider-preset-name {
     font-size: 13px;
@@ -4629,7 +4672,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-provider-preset-sub {
     font-family: var(--font-sans);
     font-size: 11px;
-    color: #a09d96;
+    color: #9696a3;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -4658,18 +4701,18 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-byok-field-label {
     font-size: 12px;
-    color: #d4d2ca;
+    color: #d4d4df;
     font-weight: 550;
   }
   .ks-byok-field-sub {
     font-size: 11.5px;
-    color: #a09d96;
+    color: #9696a3;
   }
   .ks-byok-field > input {
     width: 100%;
-    background: #0d0d0c;
-    color: #faf9f5;
-    border: 1px solid #262522;
+    background: #060608;
+    color: #f4f4f8;
+    border: 1px solid #1e1e26;
     border-radius: 7px;
     padding: 8px 11px;
     font-family: var(--font-mono);
@@ -4678,8 +4721,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: border-color 0.16s ease, background-color 0.16s ease;
   }
   .ks-byok-field > input:focus {
-    border-color: #363430;
-    background: #141413;
+    border-color: #30303d;
+    background: #0c0c10;
   }
   .ks-byok-models-chips {
     display: flex;
@@ -4696,9 +4739,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 6px;
     padding: 4px 9px;
     border-radius: 6px;
-    background: #141413;
-    border: 1px solid #262522;
-    color: #d4d2ca;
+    background: #0e0e13;
+    border: 1px solid #22222b;
+    color: #d4d4df;
     font-family: var(--font-mono);
     font-size: 11.5px;
     cursor: pointer;
@@ -4728,14 +4771,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #f43f5e;
   }
   .ks-model-chip:hover {
-    background: #1c1b19;
-    border-color: #363430;
-    color: #faf9f5;
+    background: #14141b;
+    border-color: #30303d;
+    color: #f4f4f8;
   }
   .ks-model-chip.active {
-    background: #1c1b19;
-    border-color: #363430;
-    color: #faf9f5;
+    background: #16161e;
+    border-color: #30303d;
+    color: #f4f4f8;
     font-weight: 600;
   }
   .ks-model-chip-remove,
@@ -4756,7 +4799,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-model-chip-remove:hover,
   .ks-ui-badge-remove:hover {
-    background: #242320;
+    background: #20202a;
     color: #fb7185;
   }
   .ks-byok-models-add-row {
@@ -4767,9 +4810,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-byok-models-add-row > input {
     width: 100%;
-    background: #0d0d0c;
-    color: #faf9f5;
-    border: 1px solid #262522;
+    background: #060608;
+    color: #f4f4f8;
+    border: 1px solid #1e1e26;
     border-radius: 7px;
     padding: 7.5px 11px;
     font-family: var(--font-mono);
@@ -4777,8 +4820,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     outline: none;
   }
   .ks-byok-models-add-row > input:focus {
-    border-color: #363430;
-    background: #141413;
+    border-color: #30303d;
+    background: #0c0c10;
   }
   .ks-byok-foot {
     display: flex;
@@ -4787,7 +4830,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 12px;
     padding-top: 14px;
     margin-top: 14px;
-    border-top: 1px solid #242320;
+    border-top: 1px solid #1c1c23;
     flex-wrap: wrap;
   }
   .ks-byok-target-path {
@@ -4796,31 +4839,31 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 6px;
     font-family: var(--font-sans);
     font-size: 12px;
-    color: #a09d96;
+    color: #9696a3;
   }
   .ks-mcp-intro {
     display: flex;
     flex-direction: column;
     gap: 4px;
     padding: 0 2px 14px 2px;
-    border-bottom: 1px solid #242320;
+    border-bottom: 1px solid #1c1c23;
     margin-bottom: 4px;
   }
   .ks-mcp-intro-title {
     font-size: 14px;
     font-weight: 600;
-    color: #faf9f5;
+    color: #f4f4f8;
   }
   .ks-mcp-intro-desc {
     font-size: 12.5px;
-    color: #a09d96;
+    color: #9696a3;
     line-height: 1.5;
   }
   .ks-mcp-row {
     padding: 14px 2px;
     background: transparent;
     border: none;
-    border-bottom: 1px solid #242320;
+    border-bottom: 1px solid #1c1c23;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -4842,12 +4885,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-mcp-name {
     font-size: 13.5px;
     font-weight: 600;
-    color: #faf9f5;
+    color: #f4f4f8;
     white-space: nowrap;
   }
   .ks-mcp-hint {
     font-size: 12px;
-    color: #a09d96;
+    color: #9696a3;
   }
   .ks-mcp-actions {
     display: inline-flex;
@@ -4862,13 +4905,15 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-mcp-code {
     font-family: var(--font-mono);
     font-size: 12px;
-    color: #d4d2ca;
-    background: #0d0d0c;
-    border: 1px solid #262522;
+    color: #d4d4df;
+    background: #060608;
+    border: 1px solid #1c1c23;
     border-radius: 6px;
     padding: 7.5px 11px;
     overflow-x: auto;
     white-space: nowrap;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
   }
 
   /* Collapsible Project Panorama Overview Drawer */
@@ -5657,9 +5702,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-modal-backdrop {
     position: fixed;
     inset: 0;
-    background: rgba(5, 5, 8, 0.68);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    background: rgba(3, 3, 5, 0.82);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -5678,14 +5723,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-modal-card {
     width: min(460px, 92vw);
-    background: #1c1b19;
-    border: 1px solid #262522;
+    background: #0b0b0e;
+    border: 1px solid #1f1f27;
     border-radius: 14px;
     padding: 20px 22px;
     box-shadow:
-      0 32px 72px rgba(0, 0, 0, 0.78),
-      0 8px 24px rgba(0, 0, 0, 0.45),
-      inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      0 36px 84px rgba(0, 0, 0, 0.88),
+      0 12px 32px rgba(0, 0, 0, 0.65),
+      inset 0 1px 0 rgba(255, 255, 255, 0.05);
     display: flex;
     flex-direction: column;
     gap: 15px;
@@ -5702,6 +5747,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     padding: 0;
     overflow: hidden;
     gap: 0;
+    background: #0b0b0e;
+    border-color: #1f1f27;
   }
   .ks-settings-card > .ks-modal-header {
     padding: 22px 28px 14px 28px;
@@ -5724,12 +5771,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-size: 16px;
     font-weight: 600;
     letter-spacing: -0.2px;
-    color: #faf9f5;
+    color: #f4f4f8;
     line-height: 1.35;
   }
   .ks-modal-subtitle {
     font-size: 12.5px;
-    color: #a09d96;
+    color: #9696a3;
     line-height: 1.5;
   }
   .ks-modal-close-btn {
@@ -5738,7 +5785,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 6px;
     border: 1px solid transparent;
     background: transparent;
-    color: #6c6a64;
+    color: #70707c;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -5749,11 +5796,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
   }
   .ks-modal-close-btn:hover {
-    background: #242320;
-    color: #faf9f5;
+    background: #16161e;
+    color: #f4f4f8;
   }
   .ks-settings-section {
-    display: flex;
     flex-direction: column;
     gap: 0;
   }
@@ -5766,7 +5812,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 0;
     background: transparent;
     border: none;
-    border-bottom: 1px solid #242320;
+    border-bottom: 1px solid #1c1c23;
   }
   .ks-settings-row:first-child {
     padding-top: 4px;
@@ -5784,23 +5830,23 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-settings-title {
     font-size: 13.5px;
     font-weight: 550;
-    color: #faf9f5;
+    color: #f4f4f8;
   }
   .ks-settings-desc {
     font-size: 12px;
-    color: #a09d96;
+    color: #9696a3;
     line-height: 1.45;
   }
   .ks-settings-row select {
     appearance: none;
     -webkit-appearance: none;
-    background-color: #0d0d0c;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a09d96' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-color: #060608;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239696a3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 10px center;
     background-size: 12px 12px;
-    color: #faf9f5;
-    border: 1px solid #262522;
+    color: #f4f4f8;
+    border: 1px solid #1e1e26;
     border-radius: 6px;
     padding: 6.5px 30px 6.5px 11px;
     font-size: 12.5px;
@@ -5811,11 +5857,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: border-color 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease;
   }
   .ks-settings-row select:hover {
-    border-color: #363430;
-    background-color: #141413;
+    border-color: #30303d;
+    background-color: #0e0e13;
   }
   .ks-settings-row select:focus {
-    border-color: #363430;
+    border-color: #30303d;
   }
   .ks-form-field {
     display: flex;
@@ -5823,7 +5869,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 6px;
     font-size: 12px;
     font-weight: 500;
-    color: #a09d96;
+    color: #9696a3;
   }
   .ks-form-field-head {
     display: flex;
@@ -5842,9 +5888,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-form-field > input,
   .ks-form-field > select,
   .ks-form-field > textarea {
-    background-color: #0d0d0c;
-    color: #faf9f5;
-    border: 1px solid #262522;
+    background-color: #060608;
+    color: #f4f4f8;
+    border: 1px solid #1e1e26;
     border-radius: 8px;
     padding: 8.5px 11px;
     font-size: 13.5px;
@@ -5858,7 +5904,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-form-field > select {
     appearance: none;
     -webkit-appearance: none;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%23a09d96' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='%239696a3' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 11px center;
     background-size: 13px 13px;
@@ -5866,8 +5912,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     cursor: pointer;
   }
   .ks-form-field > select:hover {
-    background-color: #141413;
-    border-color: #363430;
+    background-color: #0e0e13;
+    border-color: #30303d;
   }
   .ks-form-field > input::placeholder,
   .ks-form-field > textarea::placeholder {
@@ -5881,9 +5927,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-form-field > input:focus,
   .ks-form-field > select:focus,
   .ks-form-field > textarea:focus {
-    background-color: #141413;
-    border-color: #363430;
-    box-shadow: 0 0 0 3px rgba(250, 249, 245, 0.06);
+    background-color: #0c0c10;
+    border-color: #30303d;
+    box-shadow: 0 0 0 3px rgba(244, 244, 248, 0.06);
   }
   /* ── Custom Progressive-Enhanced Select Control & Floating Portal Menu ── */
   .ks-custom-select {
@@ -5921,9 +5967,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     justify-content: space-between;
     gap: 10px;
     width: 100%;
-    background: #0d0d0c;
-    color: #faf9f5;
-    border: 1px solid #262522;
+    background: #060608;
+    color: #f4f4f8;
+    border: 1px solid #1e1e26;
     border-radius: 8px;
     padding: 8.5px 11px;
     font-size: 13px;
@@ -5940,7 +5986,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       color 0.16s ease;
   }
   .ks-custom-select.ks-cs-inline .ks-custom-select-btn {
-    background: #141413;
+    background: #0e0e13;
     color: var(--text-secondary);
     border: 1px solid var(--border-hairline);
     border-radius: 6px;
@@ -5949,29 +5995,30 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 8px;
   }
   .ks-settings-row .ks-custom-select .ks-custom-select-btn {
-    background: #141413;
+    background: #060608;
+    border: 1px solid #1e1e26;
     border-radius: 7px;
     padding: 7px 11px;
     font-size: 12.5px;
     gap: 10px;
   }
   .ks-custom-select-btn:hover {
-    background: #141413;
-    border-color: #363430;
-    color: #faf9f5;
+    background: #0e0e13;
+    border-color: #30303d;
+    color: #f4f4f8;
   }
   .ks-custom-select.ks-cs-inline .ks-custom-select-btn:hover,
   .ks-settings-row .ks-custom-select .ks-custom-select-btn:hover {
-    background: #1b1a18;
-    border-color: #363430;
-    color: #faf9f5;
+    background: #14141b;
+    border-color: #30303d;
+    color: #f4f4f8;
   }
   .ks-custom-select.open .ks-custom-select-btn,
   .ks-custom-select-btn:focus-visible {
-    background: #141413;
-    border-color: #363430;
-    color: #faf9f5;
-    box-shadow: 0 0 0 3px rgba(250, 249, 245, 0.06);
+    background: #0e0e13;
+    border-color: #30303d;
+    color: #f4f4f8;
+    box-shadow: 0 0 0 3px rgba(244, 244, 248, 0.06);
   }
   .ks-cs-label {
     flex: 1;
@@ -5984,18 +6031,18 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     width: 13px;
     height: 13px;
     flex-shrink: 0;
-    color: #6c6a64;
+    color: #70707c;
     margin-left: 2px;
     transition:
       transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
       color 0.16s ease;
   }
   .ks-custom-select-btn:hover .ks-cs-chevron {
-    color: #a09d96;
+    color: #9696a3;
   }
   .ks-custom-select.open .ks-cs-chevron {
     transform: rotate(180deg);
-    color: #faf9f5;
+    color: #f4f4f8;
   }
   .ks-custom-select-portal {
     position: fixed;
@@ -6004,16 +6051,18 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     min-width: 180px;
     max-height: 280px;
     overflow-y: auto;
-    background: #141413;
-    border: 1px solid #262522;
+    background: #0d0d12;
+    border: 1px solid #23232c;
     border-radius: 10px;
     padding: 5px;
     display: flex;
     flex-direction: column;
     gap: 2px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
     box-shadow:
-      0 20px 48px rgba(0, 0, 0, 0.78),
-      0 4px 12px rgba(0, 0, 0, 0.45),
+      0 20px 48px rgba(0, 0, 0, 0.85),
+      0 4px 12px rgba(0, 0, 0, 0.55),
       inset 0 1px 0 rgba(255, 255, 255, 0.05);
     opacity: 0;
     visibility: hidden;
@@ -6059,11 +6108,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: var(--text-primary);
   }
   .ks-custom-select-portal:not([data-has-hover-pill="true"]) .ks-cs-option:hover {
-    background: #242320;
+    background: #181820;
   }
   .ks-cs-option.selected {
-    background: rgba(255, 255, 255, 0.045);
-    color: #faf9f5;
+    background: rgba(255, 255, 255, 0.055);
+    color: #f4f4f8;
     border-color: rgba(255, 255, 255, 0.11);
     font-weight: 600;
   }
@@ -6091,22 +6140,22 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-input-affix-wrap {
     display: flex;
     align-items: center;
-    background: #0d0d0c;
-    border: 1px solid #262522;
+    background: #060608;
+    border: 1px solid #1e1e26;
     border-radius: 8px;
     overflow: hidden;
     transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
   }
   .ks-input-affix-wrap:focus-within {
-    background: #141413;
-    border-color: #363430;
-    box-shadow: 0 0 0 3px rgba(250, 249, 245, 0.06);
+    background: #0c0c10;
+    border-color: #30303d;
+    box-shadow: 0 0 0 3px rgba(244, 244, 248, 0.06);
   }
   .ks-input-prefix,
   .ks-input-suffix {
     font-family: var(--font-mono);
     font-size: 12px;
-    color: #6c6a64;
+    color: #70707c;
     padding: 0 10px;
     background: rgba(255, 255, 255, 0.02);
     align-self: stretch;
@@ -6117,10 +6166,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: color 0.18s ease, opacity 0.18s ease;
   }
   .ks-input-prefix {
-    border-right: 1px solid #1e1d1a;
+    border-right: 1px solid #1c1c23;
   }
   .ks-input-suffix {
-    border-left: 1px solid #1e1d1a;
+    border-left: 1px solid #1c1c23;
   }
   .ks-input-affix-wrap input {
     flex: 1;
@@ -6131,7 +6180,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-family: var(--font-mono);
     font-size: 12.5px;
     padding: 8.5px 10px;
-    color: #faf9f5;
+    color: #f4f4f8;
     outline: none;
   }
   .ks-input-affix-wrap input::placeholder {
@@ -6144,8 +6193,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 4px;
     padding: 3px;
     border-radius: 8px;
-    background: #0d0d0c;
-    border: 1px solid #1e1d1a;
+    background: #060608;
+    border: 1px solid #1c1c23;
     isolation: isolate;
   }
   .ks-doc-kind-slider {
@@ -6155,10 +6204,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     left: 3px;
     width: calc(50% - 5px);
     border-radius: 6px;
-    background: #242320;
-    border: 1px solid #363430;
+    background: #14141a;
+    border: 1px solid #282833;
     box-shadow:
-      0 2px 6px rgba(0, 0, 0, 0.35),
+      0 2px 8px rgba(0, 0, 0, 0.5),
       inset 0 1px 0 rgba(255, 255, 255, 0.05);
     pointer-events: none;
     z-index: 0;
@@ -6182,7 +6231,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 6px;
     border: 1px solid transparent;
     background: transparent;
-    color: #a09d96;
+    color: #9696a3;
     font-size: 12px;
     font-family: var(--font-sans);
     font-weight: 500;
@@ -6192,17 +6241,17 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .ks-doc-kind-tab:hover {
-    color: #d4d2ca;
+    color: #d4d4df;
   }
   .ks-doc-kind-tab:active {
     transform: scale(0.985);
   }
   .ks-doc-kind-tab.active {
-    color: #faf9f5;
+    color: #f4f4f8;
   }
   .ks-doc-kind-switch:not(:has(.ks-doc-kind-slider)) .ks-doc-kind-tab.active {
-    background: #242320;
-    border-color: #363430;
+    background: #14141a;
+    border-color: #282833;
   }
   .ks-doc-kind-tab .kind-dot {
     width: 6px;
@@ -6269,7 +6318,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 8px;
     margin-top: 4px;
     padding-top: 14px;
-    border-top: 1px solid #1e1d1a;
+    border-top: 1px solid #1c1c23;
   }
   .ks-modal-cancel-btn {
     display: inline-flex;
@@ -6279,7 +6328,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 8px;
     border: 1px solid transparent;
     background: transparent;
-    color: #a09d96;
+    color: #9696a3;
     font-size: 12px;
     font-family: var(--font-sans);
     font-weight: 500;
@@ -6287,8 +6336,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: background 0.14s ease, color 0.14s ease;
   }
   .ks-modal-cancel-btn:hover {
-    background: #242320;
-    color: #faf9f5;
+    background: #16161e;
+    color: #f4f4f8;
   }
   .ks-modal-submit-btn {
     display: inline-flex;
@@ -6898,7 +6947,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         </div>
 
         <!-- Pane 2: External Agent Integrations (MCP - Recommended) -->
-        <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="mcp">
+        <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="mcp" hidden>
           <div class="ks-mcp-intro">
             <span class="ks-mcp-intro-title" data-i18n="settings.mcpSection">连接你正在使用的 AI 工具（推荐）</span>
             <span class="ks-mcp-intro-desc" data-i18n="settings.mcpDesc">无需在应用内重复填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目案卷。</span>
@@ -6952,7 +7001,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         </div>
 
         <!-- Pane 3 (Last): Built-in Model (BYOK) -->
-        <div class="ks-settings-pane ks-settings-section" id="settings-byok-section" data-slot="tabs-content" data-settings-pane="byok" data-byok-config="global-default-plus-project-override" data-byok-storage="direct-config-toml-multi-model">
+        <div class="ks-settings-pane ks-settings-section" id="settings-byok-section" data-slot="tabs-content" data-settings-pane="byok" data-byok-config="global-default-plus-project-override" data-byok-storage="direct-config-toml-multi-model" hidden>
           <!-- 1. Master Switch & Status Strip -->
           <div class="ks-byok-effective-strip">
             <div class="ks-byok-eff-left">

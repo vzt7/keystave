@@ -325,6 +325,13 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
     "Settings panes must be ordered: workspace -> mcp -> byok (last)",
   );
   assert.ok(html.includes('data-active-settings-tab="workspace"'));
+  assert.ok(html.includes('data-settings-pane="workspace">'));
+  assert.ok(html.includes('data-settings-pane="mcp" hidden>'));
+  assert.ok(
+    html.includes(
+      'id="settings-byok-section" data-slot="tabs-content" data-settings-pane="byok" data-byok-config="global-default-plus-project-override" data-byok-storage="direct-config-toml-multi-model" hidden>',
+    ),
+  );
   assert.ok(html.includes('data-byok-scope-view="global"'));
   assert.ok(html.includes('data-byok-scope-tab="global"'));
   assert.ok(html.includes('data-byok-scope-tab="project"'));

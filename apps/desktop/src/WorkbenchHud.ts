@@ -284,7 +284,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         </div>
       </div>
     </div>
-    <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="mcp">
+    <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="mcp" hidden>
       <div class="ks-mcp-intro">
         <span class="ks-mcp-intro-title" data-i18n="settings.mcpSection">连接你正在使用的 AI 工具（推荐）</span>
         <span class="ks-mcp-intro-desc" data-i18n="settings.mcpDesc">无需在应用内填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目案卷。</span>
@@ -296,7 +296,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         </select>
       </div>
     </div>
-    <div class="ks-settings-pane ks-settings-section" id="settings-byok-section" data-slot="tabs-content" data-settings-pane="byok" data-byok-config="global-default-plus-project-override" data-byok-storage="direct-config-toml-multi-model">
+    <div class="ks-settings-pane ks-settings-section" id="settings-byok-section" data-slot="tabs-content" data-settings-pane="byok" data-byok-config="global-default-plus-project-override" data-byok-storage="direct-config-toml-multi-model" hidden>
       <div class="ks-byok-effective-strip">
         <span id="byok-effective-route-summary">${snapshot.byok?.effective_config.provider ?? "openai-compatible"} · ${snapshot.byok?.effective_config.model ?? "qwen2.5:14b"}</span>
         <span class="ks-byok-scope-badge" data-slot="badge" id="settings-byok-effective-badge">${snapshot.byok?.byok_configured ? (snapshot.byok?.project_override_enabled ? "当前项目" : "全局生效") : "未开启"}</span>

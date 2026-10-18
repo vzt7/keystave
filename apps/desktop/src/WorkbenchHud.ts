@@ -175,12 +175,18 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
             <input type="text" name="raw_text" placeholder="Cmd+K Inline AI Weave..." />
           </form>
         </div>
-        <div class="drawer-view drawer-view-agent" id="agent-panel-view" data-agent-subview="chat" data-agent-skills="audit_project,inspect_stale,trace_entities,propose_what_if,distill_principle,extract_source">
+        <div class="drawer-view drawer-view-agent" id="agent-panel-view" data-agent-subview="chat" data-pi-web-ui="pi-user-message,pi-assistant-message,pi-tool-message,pi-thinking-block" data-agent-skills="audit_project,inspect_stale,trace_entities,propose_what_if,distill_principle,extract_source">
           <div class="ap-context-bar" id="agent-context-bar"></div>
           <div class="ap-feed" id="agent-chat-feed"></div>
           <div class="ap-activity" id="agent-activity-view" data-external-agents="claude-code,cursor,codex-cli"></div>
           <div class="ap-composer">
             <textarea id="agent-composer-input" rows="1" placeholder="Ask or weave..."></textarea>
+            <div class="ap-composer-right">
+              <button type="button" class="ap-model-pill" id="agent-model-pill">
+                <span id="agent-model-pill-label">${snapshot.byok?.effective_config.provider ?? "ollama"} · ${snapshot.byok?.effective_config.model ?? "qwen2.5:7b"}</span>
+                <span class="ap-model-scope-tag" id="agent-model-scope-tag">${snapshot.byok?.project_override_enabled ? "PROJECT" : "GLOBAL"}</span>
+              </button>
+            </div>
           </div>
         </div>
       </section>
@@ -226,6 +232,20 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       <option value="zh">中文</option>
       <option value="en">EN</option>
     </select>
+    <div class="ks-settings-section" id="settings-byok-section" data-byok-config="global-default-plus-project-override">
+      <input type="checkbox" id="settings-byok-override-checkbox" ${snapshot.byok?.project_override_enabled ? "checked" : ""} />
+      <select id="settings-byok-provider-select">
+        <option value="embedded-pi">Embedded Pi</option>
+        <option value="ollama">Ollama</option>
+        <option value="openai-compatible">OpenAI Compatible</option>
+        <option value="anthropic">Anthropic</option>
+      </select>
+      <input type="text" id="settings-byok-model-input" value="${snapshot.byok?.effective_config.model ?? "qwen2.5:7b"}" />
+      <input type="text" id="settings-byok-baseurl-input" value="${snapshot.byok?.effective_config.base_url ?? "http://127.0.0.1:11434/v1"}" />
+      <input type="text" id="settings-byok-keyenv-input" value="${snapshot.byok?.effective_config.api_key_env ?? "OPENAI_API_KEY"}" />
+      <input type="password" id="settings-byok-sessionkey-input" />
+      <button type="button" id="settings-byok-save-btn">Save BYOK</button>
+    </div>
   </div>
 </div>`.trim();
 }

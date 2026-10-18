@@ -310,6 +310,41 @@ impl TauriHostBridge {
                     wb.extract_from_source_to_case(source_path, case_id, raw_excerpt, line_range)?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "configure_byok_provider" => {
+                let scope = payload
+                    .get("scope")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("global");
+                let override_global = payload
+                    .get("override_global")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
+                let provider = payload
+                    .get("provider")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("ollama");
+                let model = payload
+                    .get("model")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("qwen2.5:14b");
+                let base_url = payload
+                    .get("base_url")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("http://127.0.0.1:11434/v1");
+                let api_key_env = payload
+                    .get("api_key_env")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("KEYSTONE_LLM_API_KEY");
+                let snap = wb.configure_byok_provider(
+                    scope,
+                    override_global,
+                    provider,
+                    model,
+                    base_url,
+                    api_key_env,
+                )?;
+                Ok(serde_json::to_value(snap)?)
+            }
             "snapshot_state" => {
                 let snap = wb.snapshot_state()?;
                 Ok(serde_json::to_value(snap)?)
@@ -537,5 +572,65 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("@source: sources/2026-07-01-board-notes.md#L10-L12"));
+
+        // 18. Global App-Level BYOK Configuration (shared across all projects by default)
+        let r18 = bridge
+            .dispatch_ipc_command(
+                "configure_byok_provider",
+                json!({
+                    "scope": "global",
+                    "override_global": false,
+                    "provider": "openai-compatible",
+                    "model": "gpt-4o-mini",
+                    "base_url": "https://api.openai.com/v1",
+                    "api_key_env": "OPENAI_API_KEY"
+                }),
+            )
+            .expect("ipc 18 configure_byok_provider global");
+        assert_eq!(r18["byok"]["project_override_enabled"], false);
+        assert_eq!(
+            r18["byok"]["effective_config"]["provider"],
+            "openai-compatible"
+        );
+        assert_eq!(r18["byok"]["effective_config"]["model"], "gpt-4o-mini");
+
+        // Switching to another project inherits the Global BYOK config automatically
+        let r19 = bridge
+            .dispatch_ipc_command("switch_project", json!({ "project_id": "proj-sci-fi" }))
+            .expect("ipc 19 switch_project inherits global byok");
+        assert_eq!(r19["byok"]["project_override_enabled"], false);
+        assert_eq!(r19["byok"]["effective_config"]["model"], "gpt-4o-mini");
+
+        // 20. Per-Project Override (`override_global: true`) overrides only `proj-sci-fi`
+        let r20 = bridge
+            .dispatch_ipc_command(
+                "configure_byok_provider",
+                json!({
+                    "scope": "project",
+                    "override_global": true,
+                    "provider": "anthropic",
+                    "model": "claude-3-7-sonnet-latest",
+                    "base_url": "https://api.anthropic.com",
+                    "api_key_env": "ANTHROPIC_API_KEY"
+                }),
+            )
+            .expect("ipc 20 configure_byok_provider project override");
+        assert_eq!(r20["byok"]["project_override_enabled"], true);
+        assert_eq!(r20["byok"]["effective_config"]["provider"], "anthropic");
+        assert_eq!(
+            r20["byok"]["effective_config"]["model"],
+            "claude-3-7-sonnet-latest"
+        );
+        assert_eq!(r20["byok"]["global_config"]["model"], "gpt-4o-mini");
+
+        // Switching back to `proj-2025-venture` still uses the Global BYOK config (`gpt-4o-mini`)
+        let r21 = bridge
+            .dispatch_ipc_command(
+                "switch_project",
+                json!({ "project_id": "proj-2025-venture" }),
+            )
+            .expect("ipc 21 switch_project keeps global default");
+        assert_eq!(r21["byok"]["project_override_enabled"], false);
+        assert_eq!(r21["byok"]["effective_config"]["model"], "gpt-4o-mini");
     }
 }

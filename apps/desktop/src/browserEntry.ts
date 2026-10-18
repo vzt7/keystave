@@ -15,7 +15,12 @@ import {
   splitMarkdownFrontmatterAndBody,
 } from "./frontmatterParser.ts";
 import { Icons } from "./icons.ts";
-import { KeystonePiAgentRuntime } from "./piAgentRuntime.ts";
+import { KeystonePiAgentRuntime, type PiProviderKind } from "./piAgentRuntime.ts";
+import {
+  registerPiWebUiCustomElements,
+  renderPiThinkingBlockHtml,
+  renderPiToolTraceBlockHtml,
+} from "./piWebUiComponents.ts";
 import {
   KeystoneCameraRig3D,
   type ZoomDampingSpringState,
@@ -79,6 +84,14 @@ interface ProjectSummary {
   edge_count: number;
 }
 
+interface RouterSectionSnapshot {
+  provider: string;
+  model: string;
+  base_url: string;
+  api_key_env: string;
+  override_global?: boolean;
+}
+
 interface RuntimeSnapshot {
   active_project_id: string;
   projects: ProjectSummary[];
@@ -92,6 +105,13 @@ interface RuntimeSnapshot {
   active_file_content: string;
   vault_files: VaultFileEntry[];
   entity_names: string[];
+  byok?: {
+    global_config: RouterSectionSnapshot;
+    project_override_enabled: boolean;
+    project_config: RouterSectionSnapshot;
+    effective_config: RouterSectionSnapshot;
+    api_key_env_present: boolean;
+  };
   overview: {
     total_cases: number;
     active_nodes: number;
@@ -334,6 +354,17 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.padSpacious": "宽敞冗余 (+96px 推荐)",
     "settings.padStandard": "标准间距 (+68px)",
     "settings.padCompact": "紧凑沙盘 (+48px)",
+    "settings.byokSection": "AI 模型与 BYOK 路由 (pi-agent-core)",
+    "settings.byokDesc": "默认全局共享同一套模型配置，也可按需为当前项目开启独立覆盖",
+    "settings.byokOverrideLabel": "为当前项目单独覆盖模型配置",
+    "settings.byokProvider": "推理引擎 (Provider)",
+    "settings.byokModel": "模型标识 (Model ID)",
+    "settings.byokBaseUrl": "接口地址 (Base URL)",
+    "settings.byokKeyEnv": "密钥环境变量名 (config.toml)",
+    "settings.byokSessionKey": "临时会话 API Key（仅驻留内存，绝不写入磁盘或 Git）",
+    "settings.byokSaveBtn": "保存并应用路由",
+    "settings.byokSavedGlobal": "已保存全局默认 AI 路由配置",
+    "settings.byokSavedProject": "已保存当前项目专属 AI 路由配置",
     "ov.docs": "案卷数",
     "ov.active": "有效节点",
     "ov.stale": "待复核",
@@ -530,6 +561,17 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.padSpacious": "Spacious (+96px Recommended)",
     "settings.padStandard": "Standard (+68px)",
     "settings.padCompact": "Compact (+48px)",
+    "settings.byokSection": "AI Provider & BYOK Router (pi-agent-core)",
+    "settings.byokDesc": "Global app-level provider config by default; optionally override per project",
+    "settings.byokOverrideLabel": "Override AI provider for current project",
+    "settings.byokProvider": "Provider",
+    "settings.byokModel": "Model ID",
+    "settings.byokBaseUrl": "Base URL",
+    "settings.byokKeyEnv": "API Key Env Var (config.toml)",
+    "settings.byokSessionKey": "Session API Key (in-memory only, never written to disk)",
+    "settings.byokSaveBtn": "Save & Apply Router",
+    "settings.byokSavedGlobal": "Saved Global AI Provider Config",
+    "settings.byokSavedProject": "Saved Project Override AI Provider Config",
     "ov.docs": "Documents",
     "ov.active": "Active Nodes",
     "ov.stale": "Stale Nodes",
@@ -2614,6 +2656,9 @@ interface AgentChatMessage {
   role: "agent" | "user";
   timestamp: string;
   htmlBody: string;
+  thinkingText?: string;
+  providerUsed?: string;
+  modelUsed?: string;
   trace?: AgentToolTrace[];
   traceSummary?: string;
   traceMs?: number;
@@ -3637,27 +3682,27 @@ function renderAgentChatFeed(force = false) {
   feedEl.innerHTML = agentChatHistory
     .map((msg) => {
       if (msg.role === "user") {
-        return `<div class="ap-msg ap-user"><div class="ap-bubble">${msg.htmlBody}</div></div>`;
+        return `<pi-user-message class="ap-msg ap-user" data-pi-component="user-message"><div class="ap-bubble">${msg.htmlBody}</div></pi-user-message>`;
       }
-      const traceHtml =
-        msg.trace && msg.trace.length > 0
-          ? `<details class="ap-trace">
-              <summary>${Icons.activity}<span>${escapeHtml(msg.traceSummary ?? "")}</span><span class="ap-trace-ms">${msg.traceMs ?? 1}ms</span></summary>
-              <ul>${msg.trace
-                .map(
-                  (tr) =>
-                    `<li><code>${escapeHtml(tr.tool)}</code><span class="ap-trace-detail">${escapeHtml(tr.detail)}</span><span class="ap-trace-result">${escapeHtml(tr.result)}</span></li>`,
-                )
-                .join("")}</ul>
-            </details>`
-          : "";
+      const thinkingHtml = renderPiThinkingBlockHtml(msg.thinkingText, currentLang, escapeHtml);
+      const traceHtml = renderPiToolTraceBlockHtml(
+        {
+          traces: msg.trace,
+          traceSummary: msg.traceSummary,
+          traceMs: msg.traceMs,
+          providerUsed: msg.providerUsed,
+          modelUsed: msg.modelUsed,
+        },
+        escapeHtml,
+      );
       const followHtml = renderChipButtons(msg.followUps);
-      return `<div class="ap-msg ap-agent" data-msg-id="${escapeHtml(msg.id)}">
+      return `<pi-assistant-message class="ap-msg ap-agent" data-pi-component="assistant-message" data-msg-id="${escapeHtml(msg.id)}" data-pi-provider="${escapeHtml(msg.providerUsed ?? "embedded-pi")}" data-pi-model="${escapeHtml(msg.modelUsed ?? "pi-bitemporal-local")}">
+        ${thinkingHtml}
         ${traceHtml}
         <div class="ap-body">${linkifyAgentRefs(msg.htmlBody)}</div>
         ${renderAgentResultCard(msg)}
         ${followHtml ? `<div class="ap-followups">${followHtml}</div>` : ""}
-      </div>`;
+      </pi-assistant-message>`;
     })
     .join("");
 
@@ -3928,6 +3973,9 @@ function buildAgentMessageFromPiResult(
 
   return {
     role: "agent",
+    thinkingText: piResult.thinkingText,
+    providerUsed: piResult.providerUsed,
+    modelUsed: piResult.modelUsed,
     trace: traces,
     traceSummary,
     traceMs: Math.max(1, piResult.totalDurationMs),
@@ -4352,8 +4400,121 @@ function renderAgentPanel() {
   syncAgentUnreadBadge();
 }
 
+let lastByokFormSignature = "";
+
+function normalizePiProvider(raw: string | undefined): PiProviderKind {
+  if (raw === "ollama") return "ollama";
+  if (raw === "anthropic") return "anthropic";
+  if (raw === "openai-compatible" || raw === "openai") return "openai-compatible";
+  return "embedded-pi";
+}
+
+function syncByokSettingsAndRuntimeUi(forceForm = false) {
+  if (!SNAP?.byok) return;
+  const byok = SNAP.byok;
+  const eff = byok.effective_config;
+  const isProj = byok.project_override_enabled;
+  const providerKind = normalizePiProvider(eff.provider);
+
+  const sessionKeyInput = document.getElementById(
+    "settings-byok-sessionkey-input",
+  ) as HTMLInputElement | null;
+  const currentSessionKey =
+    sessionKeyInput?.value.trim() || piAgentRuntime.getEndpointConfig().apiKey;
+
+  piAgentRuntime.setEndpointConfig({
+    provider: providerKind,
+    modelId: eff.model || "qwen2.5:7b",
+    baseUrl: eff.base_url || "http://127.0.0.1:11434/v1",
+    apiKeyEnv: eff.api_key_env || "OPENAI_API_KEY",
+    scope: isProj ? "project" : "global",
+    apiKey: currentSessionKey,
+  });
+
+  const pillLabel = document.getElementById("agent-model-pill-label");
+  if (pillLabel) {
+    const shortProvider =
+      providerKind === "embedded-pi"
+        ? "pi-local"
+        : providerKind === "openai-compatible"
+          ? "openai"
+          : providerKind;
+    pillLabel.textContent = `${shortProvider} · ${eff.model}`;
+  }
+  const pillScope = document.getElementById("agent-model-scope-tag");
+  if (pillScope) {
+    pillScope.textContent = isProj ? "PROJECT" : "GLOBAL";
+    pillScope.classList.toggle("is-project", isProj);
+  }
+
+  const badgeEl = document.getElementById("settings-byok-effective-badge");
+  if (badgeEl) {
+    badgeEl.classList.toggle("is-project", isProj);
+    badgeEl.textContent = isProj
+      ? currentLang === "zh"
+        ? `PROJECT · 当前项目独立覆盖 (${SNAP.active_project_id})`
+        : `PROJECT · Project Override Active (${SNAP.active_project_id})`
+      : currentLang === "zh"
+        ? "GLOBAL · 全局默认配置生效中"
+        : "GLOBAL · App-Wide Default Active";
+  }
+
+  const envStatusEl = document.getElementById("settings-byok-env-status");
+  if (envStatusEl) {
+    const hasKey = byok.api_key_env_present || Boolean(currentSessionKey);
+    envStatusEl.classList.toggle("is-ready", hasKey || providerKind === "embedded-pi" || providerKind === "ollama");
+    if (providerKind === "embedded-pi") {
+      envStatusEl.textContent =
+        currentLang === "zh"
+          ? "内置零延迟双时态引擎（无需外部 API Key）"
+          : "Embedded zero-latency bi-temporal runtime (no API key required)";
+    } else if (currentSessionKey) {
+      envStatusEl.textContent =
+        currentLang === "zh"
+          ? "已加载内存会话 Key · 实时工具调用已就绪"
+          : "In-memory session key active · Live tool-calling ready";
+    } else if (byok.api_key_env_present) {
+      envStatusEl.textContent =
+        currentLang === "zh"
+          ? `环境变量 ${eff.api_key_env} 已就绪`
+          : `Env var ${eff.api_key_env} detected in environment`;
+    } else {
+      envStatusEl.textContent =
+        currentLang === "zh"
+          ? `config.toml 仅存变量名 (${eff.api_key_env}) · 未检测到环境变量时自动回退本地引擎`
+          : `Stores ${eff.api_key_env} in config.toml · Falls back to local runtime if unset`;
+    }
+  }
+
+  const sig = `${SNAP.active_project_id}|${isProj}|${eff.provider}|${eff.model}|${eff.base_url}|${eff.api_key_env}`;
+  if (!forceForm && sig === lastByokFormSignature) return;
+  lastByokFormSignature = sig;
+
+  const overrideCheckbox = document.getElementById(
+    "settings-byok-override-checkbox",
+  ) as HTMLInputElement | null;
+  const providerSelect = document.getElementById(
+    "settings-byok-provider-select",
+  ) as HTMLSelectElement | null;
+  const modelInput = document.getElementById("settings-byok-model-input") as HTMLInputElement | null;
+  const baseUrlInput = document.getElementById(
+    "settings-byok-baseurl-input",
+  ) as HTMLInputElement | null;
+  const keyEnvInput = document.getElementById(
+    "settings-byok-keyenv-input",
+  ) as HTMLInputElement | null;
+
+  if (overrideCheckbox) overrideCheckbox.checked = isProj;
+  if (providerSelect) providerSelect.value = providerKind;
+  if (modelInput) modelInput.value = eff.model || "qwen2.5:7b";
+  if (baseUrlInput) baseUrlInput.value = eff.base_url || "http://127.0.0.1:11434/v1";
+  if (keyEnvInput) keyEnvInput.value = eff.api_key_env || "OPENAI_API_KEY";
+  refreshAllCustomSelects();
+}
+
 function syncAgentWorkbenchUi() {
   syncAgentProjectScope();
+  syncByokSettingsAndRuntimeUi();
   if (rightPanelView === "agent") {
     renderAgentPanel();
   }
@@ -4460,6 +4621,119 @@ function initAgentPanelInteractions() {
     agentIntentOverride = null;
     renderAgentIntentHint();
     void submitAgentPrompt(text, override);
+  });
+
+  // Model Pill in Composer -> Opens Settings Modal directly to BYOK Provider Router
+  document.getElementById("agent-model-pill")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const settingsModal = document.getElementById("ks-settings-modal");
+    const byokSection = document.getElementById("settings-byok-section");
+    if (settingsModal) {
+      syncByokSettingsAndRuntimeUi(true);
+      settingsModal.classList.add("open");
+      requestAnimationFrame(() => {
+        byokSection?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      });
+    }
+  });
+
+  // Settings → Global Default + Optional Per-Project BYOK Provider Configuration
+  const byokOverrideCheckbox = document.getElementById(
+    "settings-byok-override-checkbox",
+  ) as HTMLInputElement | null;
+  const byokProviderSelect = document.getElementById(
+    "settings-byok-provider-select",
+  ) as HTMLSelectElement | null;
+  const byokModelInput = document.getElementById(
+    "settings-byok-model-input",
+  ) as HTMLInputElement | null;
+  const byokBaseUrlInput = document.getElementById(
+    "settings-byok-baseurl-input",
+  ) as HTMLInputElement | null;
+  const byokKeyEnvInput = document.getElementById(
+    "settings-byok-keyenv-input",
+  ) as HTMLInputElement | null;
+  const byokSessionKeyInput = document.getElementById(
+    "settings-byok-sessionkey-input",
+  ) as HTMLInputElement | null;
+  const byokSaveBtn = document.getElementById("settings-byok-save-btn");
+
+  byokOverrideCheckbox?.addEventListener("change", () => {
+    if (!SNAP?.byok) return;
+    const targetCfg = byokOverrideCheckbox.checked
+      ? SNAP.byok.project_config
+      : SNAP.byok.global_config;
+    if (byokProviderSelect) byokProviderSelect.value = normalizePiProvider(targetCfg.provider);
+    if (byokModelInput) byokModelInput.value = targetCfg.model;
+    if (byokBaseUrlInput) byokBaseUrlInput.value = targetCfg.base_url;
+    if (byokKeyEnvInput) byokKeyEnvInput.value = targetCfg.api_key_env;
+    refreshAllCustomSelects();
+  });
+
+  byokProviderSelect?.addEventListener("change", () => {
+    const prov = normalizePiProvider(byokProviderSelect.value);
+    if (prov === "embedded-pi") {
+      if (byokModelInput) byokModelInput.value = "pi-bitemporal-local";
+      if (byokBaseUrlInput) byokBaseUrlInput.value = "local://pi-agent-core";
+      if (byokKeyEnvInput) byokKeyEnvInput.value = "NONE";
+    } else if (prov === "ollama") {
+      if (byokModelInput) byokModelInput.value = "qwen2.5:7b";
+      if (byokBaseUrlInput) byokBaseUrlInput.value = "http://127.0.0.1:11434/v1";
+      if (byokKeyEnvInput) byokKeyEnvInput.value = "OLLAMA_API_KEY";
+    } else if (prov === "openai-compatible") {
+      if (byokModelInput) byokModelInput.value = "gpt-4o-mini";
+      if (byokBaseUrlInput) byokBaseUrlInput.value = "https://api.openai.com/v1";
+      if (byokKeyEnvInput) byokKeyEnvInput.value = "OPENAI_API_KEY";
+    } else if (prov === "anthropic") {
+      if (byokModelInput) byokModelInput.value = "claude-3-7-sonnet-latest";
+      if (byokBaseUrlInput) byokBaseUrlInput.value = "https://api.anthropic.com";
+      if (byokKeyEnvInput) byokKeyEnvInput.value = "ANTHROPIC_API_KEY";
+    }
+  });
+
+  byokSaveBtn?.addEventListener("click", async () => {
+    const isProjectOverride = Boolean(byokOverrideCheckbox?.checked);
+    const provider = normalizePiProvider(byokProviderSelect?.value);
+    const model = byokModelInput?.value.trim() || "qwen2.5:7b";
+    const base_url = byokBaseUrlInput?.value.trim() || "http://127.0.0.1:11434/v1";
+    const api_key_env = byokKeyEnvInput?.value.trim() || "OPENAI_API_KEY";
+    const sessionApiKey = byokSessionKeyInput?.value.trim() || undefined;
+
+    // 1. If the user unchecked project override while it was previously enabled on the project,
+    //    disable the project override first and then save the global config.
+    if (!isProjectOverride && SNAP?.byok?.project_override_enabled) {
+      await callIpc("configure_byok_provider", {
+        scope: "project",
+        override_global: false,
+        provider,
+        model,
+        base_url,
+        api_key_env,
+      });
+    }
+
+    await callIpc("configure_byok_provider", {
+      scope: isProjectOverride ? "project" : "global",
+      override_global: isProjectOverride,
+      provider,
+      model,
+      base_url,
+      api_key_env,
+    });
+
+    piAgentRuntime.setEndpointConfig({
+      provider,
+      modelId: model,
+      baseUrl: base_url,
+      apiKeyEnv: api_key_env,
+      scope: isProjectOverride ? "project" : "global",
+      apiKey: sessionApiKey,
+    });
+    syncByokSettingsAndRuntimeUi(true);
+    showToast(
+      t(isProjectOverride ? "settings.byokSavedProject" : "settings.byokSavedGlobal"),
+      "BYOK",
+    );
   });
 
   // Settings → Agent Integrations (MCP)
@@ -7930,6 +8204,7 @@ function initCustomSelectsAndMenuHoverTransitions() {
     "settings-layout-select",
     "settings-edge-intensity-select",
     "settings-territory-padding-select",
+    "settings-byok-provider-select",
     "settings-follow-select",
     "source-extract-case-select",
   ];
@@ -7955,6 +8230,7 @@ function initCustomSelectsAndMenuHoverTransitions() {
 
 if (typeof window !== "undefined") {
   window.addEventListener("DOMContentLoaded", () => {
+    registerPiWebUiCustomElements();
     loadCustomNodePositionsFromStorage();
     loadSidebarStateFromStorage();
     setActiveSidebarTab(activeSidebarTab, false);
@@ -7982,6 +8258,7 @@ if (typeof window !== "undefined") {
   if (sidebarSettingsBtn && settingsModal) {
     sidebarSettingsBtn.onclick = () => {
       hideSidebarHoverTooltip();
+      syncByokSettingsAndRuntimeUi(true);
       settingsModal.classList.add("open");
     };
   }

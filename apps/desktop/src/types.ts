@@ -38,6 +38,22 @@ export interface RecentMutationItem {
   summary: string;
 }
 
+export interface ByokRouterConfig {
+  provider: string;
+  model: string;
+  base_url: string;
+  api_key_env: string;
+  override_global?: boolean;
+}
+
+export interface ByokConfigSnapshot {
+  global_config: ByokRouterConfig;
+  project_override_enabled: boolean;
+  project_config: ByokRouterConfig;
+  effective_config: ByokRouterConfig;
+  api_key_env_present: boolean;
+}
+
 export interface WorkbenchHudSnapshot {
   vault_name: string;
   active_mode: string;
@@ -55,6 +71,7 @@ export interface WorkbenchHudSnapshot {
   cases: CaseDrawerItem[];
   recent_mutations: RecentMutationItem[];
   latest_frame: FrameRenderTelemetry;
+  byok?: ByokConfigSnapshot;
 }
 
 export interface CardRasterizeInput {

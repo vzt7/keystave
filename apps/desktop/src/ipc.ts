@@ -381,6 +381,84 @@ export class KeystoneWorkbenchIpcClient {
   }
 
   /**
+   * IPC 15: `configure_byok_provider({ scope, override_global, provider, model, base_url, api_key_env })`
+   */
+  public async configureByokProvider(params: {
+    scope: "global" | "project";
+    override_global: boolean;
+    provider: string;
+    model: string;
+    base_url: string;
+    api_key_env: string;
+  }): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("configure_byok_provider", params);
+    }
+    const prevByok = this.state.byok ?? {
+      global_config: {
+        provider: "ollama",
+        model: "qwen2.5:14b",
+        base_url: "http://127.0.0.1:11434/v1",
+        api_key_env: "KEYSTONE_LLM_API_KEY",
+        override_global: false,
+      },
+      project_override_enabled: false,
+      project_config: {
+        provider: "ollama",
+        model: "qwen2.5:14b",
+        base_url: "http://127.0.0.1:11434/v1",
+        api_key_env: "KEYSTONE_LLM_API_KEY",
+        override_global: false,
+      },
+      effective_config: {
+        provider: "ollama",
+        model: "qwen2.5:14b",
+        base_url: "http://127.0.0.1:11434/v1",
+        api_key_env: "KEYSTONE_LLM_API_KEY",
+        override_global: false,
+      },
+      api_key_env_present: false,
+    };
+
+    const nextGlobal =
+      params.scope === "global"
+        ? {
+            provider: params.provider,
+            model: params.model,
+            base_url: params.base_url,
+            api_key_env: params.api_key_env,
+            override_global: false,
+          }
+        : prevByok.global_config;
+
+    const nextProject =
+      params.scope === "project"
+        ? {
+            provider: params.provider,
+            model: params.model,
+            base_url: params.base_url,
+            api_key_env: params.api_key_env,
+            override_global: params.override_global,
+          }
+        : prevByok.project_config;
+
+    const overrideEnabled = Boolean(nextProject.override_global);
+    const effective = overrideEnabled ? nextProject : nextGlobal;
+
+    this.state = {
+      ...this.state,
+      byok: {
+        global_config: nextGlobal,
+        project_override_enabled: overrideEnabled,
+        project_config: nextProject,
+        effective_config: effective,
+        api_key_env_present: false,
+      },
+    };
+    return this.state;
+  }
+
+  /**
    * Handles keyboard shortcuts `1` (2D Blueprint), `2` (2.5D Tactical Sandbox), `3` (3D Chronos Corridor).
    */
   public async handleViewportShortcut(key: string): Promise<WorkbenchHudSnapshot | null> {
@@ -398,6 +476,13 @@ export class KeystoneWorkbenchIpcClient {
 }
 
 export function createDefaultHudSnapshot(): WorkbenchHudSnapshot {
+  const defaultRouter = {
+    provider: "ollama",
+    model: "qwen2.5:14b",
+    base_url: "http://127.0.0.1:11434/v1",
+    api_key_env: "KEYSTONE_LLM_API_KEY",
+    override_global: false,
+  };
   return {
     vault_name: "my-universe",
     active_mode: "decision_os",
@@ -482,6 +567,13 @@ status: active
       restored_falsified_nodes_at_scrubber: 0,
       active_theme_id: "tva_timeline",
       active_dimension: "2.5d",
+    },
+    byok: {
+      global_config: { ...defaultRouter },
+      project_override_enabled: false,
+      project_config: { ...defaultRouter },
+      effective_config: { ...defaultRouter },
+      api_key_env_present: false,
     },
   };
 }

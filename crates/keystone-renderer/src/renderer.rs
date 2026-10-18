@@ -13,7 +13,7 @@ use crate::camera::CameraRig;
 use crate::shaders::{POST_PROCESS_SHADER_WGSL, SCENE_SHADER_WGSL};
 use crate::theme::VisualTheme;
 
-const MAX_VERTICES: usize = 131_072;
+const MAX_VERTICES: usize = 262_144;
 const LIVE_SCRUBBER_DAY: f32 = 1_000_000_000.0;
 
 #[repr(C)]
@@ -57,8 +57,12 @@ pub struct FrameRenderTelemetry {
 }
 
 pub struct KeystoneWgpuRenderer {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
     device: wgpu::Device,
     queue: wgpu::Queue,
+    pipeline_layout: wgpu::PipelineLayout,
+    post_shader: wgpu::ShaderModule,
     scene_pipeline: wgpu::RenderPipeline,
     post_pipeline: wgpu::RenderPipeline,
     uniform_buffer: wgpu::Buffer,
@@ -114,7 +118,7 @@ impl KeystoneWgpuRenderer {
             .await
             .context("Failed to create wgpu Device and Queue")?;
 
-        let theme = VisualTheme::builtin("tva_timeline");
+        let theme = VisualTheme::builtin("maquette");
         let camera = CameraRig::new(ViewportDimension::D2_5, width as f32 / height as f32);
         let atlas = CardTextureAtlas::new();
 
@@ -382,8 +386,12 @@ impl KeystoneWgpuRenderer {
         });
 
         Ok(Self {
+            instance,
+            adapter,
             device,
             queue,
+            pipeline_layout,
+            post_shader,
             scene_pipeline,
             post_pipeline,
             uniform_buffer,
@@ -404,7 +412,92 @@ impl KeystoneWgpuRenderer {
         })
     }
 
-    /// Switches the active visual theme (`tva_timeline`, `blueprint_cad`, `outer_wilds_stars`)
+    pub fn instance(&self) -> &wgpu::Instance {
+        &self.instance
+    }
+
+    pub fn adapter(&self) -> &wgpu::Adapter {
+        &self.adapter
+    }
+
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    pub fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    /// Creates a post-process presentation pipeline targeting a native window `wgpu::Surface` format.
+    pub fn create_surface_pipeline(
+        &self,
+        surface_format: wgpu::TextureFormat,
+    ) -> wgpu::RenderPipeline {
+        self.device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("keystone-surface-present-pipeline"),
+                layout: Some(&self.pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &self.post_shader,
+                    entry_point: Some("vs_main"),
+                    buffers: &[],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &self.post_shader,
+                    entry_point: Some("fs_main"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: surface_format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    ..Default::default()
+                },
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                multiview: None,
+                cache: None,
+            })
+    }
+
+    /// Presents the latest offscreen scene texture through the post-processing shader directly onto a native `wgpu::Surface` view.
+    pub fn present_to_surface_view(
+        &self,
+        surface_pipeline: &wgpu::RenderPipeline,
+        surface_view: &wgpu::TextureView,
+    ) {
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("keystone-surface-present-encoder"),
+            });
+        {
+            let mut ppass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("keystone-surface-present-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: surface_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            ppass.set_pipeline(surface_pipeline);
+            ppass.set_bind_group(0, &self.post_bind_group, &[]);
+            ppass.draw(0..3, 0..1);
+        }
+        self.queue.submit(std::iter::once(encoder.finish()));
+    }
+
+    /// Switches the active visual theme (`maquette`, `glass`, `tabletop`, `terrain`)
     /// in a single uniform buffer update (`<1ms`, well within the `<16ms` Exit Gate) with zero flicker.
     pub fn apply_theme(&mut self, theme: VisualTheme) -> u128 {
         let start = Instant::now();
@@ -477,7 +570,7 @@ impl KeystoneWgpuRenderer {
     }
 
     /// Executes a complete frame across all 4 rendering stages:
-    /// - Pass 1..3 (Unified Rigid Scene Pass): Grid + 3D Bézier Causal Tracks + `@Entity` Ribbons + Node Card Texture Quads.
+    /// - Pass 1..3 (Unified Rigid Scene Pass): Case Platform Slabs + 3D Bézier Causal Light Arcs + `@Entity` Ribbons + 3D Sculptural Node Primitives + Card Texture Quads.
     /// - Pass 4 (Cinematic Post-Processing Pass): Kawase Bloom + Bokeh DOF + ACES Filmic Tone Mapping.
     pub fn render_frame(
         &mut self,
@@ -496,72 +589,24 @@ impl KeystoneWgpuRenderer {
             .map(|r| r.node_ids.iter().map(|s| s.as_str()).collect());
 
         let mut vertices =
-            Vec::with_capacity((scene.nodes.len() * 6) + (scene.edges.len() * 24) + 120);
+            Vec::with_capacity((scene.nodes.len() * 36) + (scene.edges.len() * 24) + 256);
 
-        // Pass 1: Procedural Anti-Aliased Time Grid Ribbons & Theme-Matched 3D World Geometry
-        for gx in (-2..=12).map(|i| i as f32 * 24.0) {
-            push_ribbon_segment(
-                &mut vertices,
-                GVec3::new(gx, -40.0, -0.1),
-                GVec3::new(gx, 120.0, -0.1),
-                0.08,
-                self.theme.grid_color,
-                [0.0, LIVE_SCRUBBER_DAY, 0.0, 0.0],
-            );
-        }
-        if self.theme.id == "outer_wilds_stars" {
-            // Astrolabe Orbital Rings in 3D space
-            let ring_segments = 16usize;
-            for radius in [28.0_f32, 56.0_f32] {
-                for seg in 0..ring_segments {
-                    let a0 = (seg as f32 / ring_segments as f32) * std::f32::consts::TAU;
-                    let a1 = ((seg + 1) as f32 / ring_segments as f32) * std::f32::consts::TAU;
-                    let p0 = GVec3::new(72.0 + radius * a0.cos(), 20.0 + radius * a0.sin(), -0.2);
-                    let p1 = GVec3::new(72.0 + radius * a1.cos(), 20.0 + radius * a1.sin(), -0.2);
-                    push_ribbon_segment(
-                        &mut vertices,
-                        p0,
-                        p1,
-                        0.06,
-                        self.theme.entity_ribbon_color,
-                        [0.0, LIVE_SCRUBBER_DAY, 0.0, 0.0],
-                    );
-                }
-            }
-        } else if self.theme.id == "blueprint_cad" {
-            // Precision CAD Horizontal Calibration Bus Rails
-            for gy in (-1..=5).map(|i| i as f32 * 20.0) {
-                push_ribbon_segment(
-                    &mut vertices,
-                    GVec3::new(-48.0, gy, -0.1),
-                    GVec3::new(288.0, gy, -0.1),
-                    0.07,
-                    self.theme.grid_color,
-                    [0.0, LIVE_SCRUBBER_DAY, 0.0, 0.0],
-                );
-            }
-        } else {
-            // Sacred Timeline Horizon Conduit Rails
-            for gy in [0.0_f32, 32.0_f32] {
-                push_ribbon_segment(
-                    &mut vertices,
-                    GVec3::new(-48.0, gy, -0.08),
-                    GVec3::new(288.0, gy, -0.08),
-                    0.10,
-                    self.theme.positive_edge_color,
-                    [0.0, LIVE_SCRUBBER_DAY, 0.0, 0.0],
-                );
-            }
-        }
-
-        // Compute interpolated world-space node centers once and cache for both Card Quads and Edge Drift Verification
+        // Compute interpolated world-space node centers once and cache for Case Platform Slabs, Sculptural Meshes, Card Quads, and Edge Drift Verification
         let mut node_positions: HashMap<&str, GVec3> = HashMap::with_capacity(scene.nodes.len());
+        let mut case_bounds: HashMap<&str, (GVec3, GVec3)> = HashMap::new();
         let mut active_visible_nodes = 0usize;
         let mut restored_falsified_nodes = 0usize;
 
         for node in &scene.nodes {
             let pos = self.camera.interpolate_node(node);
             node_positions.insert(node.node_id.as_str(), pos);
+            case_bounds
+                .entry(node.case_id.as_str())
+                .and_modify(|(min_p, max_p)| {
+                    *min_p = min_p.min(pos);
+                    *max_p = max_p.max(pos);
+                })
+                .or_insert((pos, pos));
 
             let rec_day = date_to_day_index(&node.recorded_at);
             let inv_day = node
@@ -584,7 +629,39 @@ impl KeystoneWgpuRenderer {
             }
         }
 
-        // Pass 2: Polarized Causal 3D Cubic Bézier Curves & What-If Branch Tracks
+        // Pass 1: Theme-Matched World Grid & 3D Case Platform Slabs (`maquette`, `glass`, `tabletop`, `terrain`)
+        for gx in (-2..=12).map(|i| i as f32 * 24.0) {
+            push_ribbon_segment(
+                &mut vertices,
+                GVec3::new(gx, -40.0, -0.35),
+                GVec3::new(gx, 120.0, -0.35),
+                0.06,
+                self.theme.grid_color,
+                [0.0, LIVE_SCRUBBER_DAY, 0.0, 0.0],
+            );
+        }
+
+        let slab_color = match self.theme.id.as_str() {
+            "glass" => [0.09, 0.12, 0.18, 0.78],
+            "tabletop" => [0.11, 0.24, 0.17, 0.94],
+            "terrain" => [0.14, 0.20, 0.27, 0.92],
+            _ => [0.22, 0.21, 0.20, 0.95], // maquette warm museum grey
+        };
+        for (min_p, max_p) in case_bounds.values() {
+            let center = (*min_p + *max_p) * 0.5;
+            let width = (max_p.x - min_p.x + 14.0).max(16.0);
+            let height = (max_p.y - min_p.y + 10.0).max(12.0);
+            push_case_slab_quad(
+                &mut vertices,
+                GVec3::new(center.x, center.y, -0.22),
+                width,
+                height,
+                slab_color,
+                [0.0, LIVE_SCRUBBER_DAY, 4.0, 0.0],
+            );
+        }
+
+        // Pass 2: Polarized Causal 3D Cubic Bézier Curves & What-If Branch Tracks (Shadowless Elevated Light Arcs)
         let mut max_anchor_drift_error: f32 = 0.0;
         for edge in &scene.edges {
             let ctrl =
@@ -620,7 +697,7 @@ impl KeystoneWgpuRenderer {
                     &mut vertices,
                     p_a,
                     p_b,
-                    0.22,
+                    0.18,
                     edge_color,
                     [0.0, LIVE_SCRUBBER_DAY, kind, 0.0],
                 );
@@ -648,7 +725,7 @@ impl KeystoneWgpuRenderer {
                             &mut vertices,
                             eval_cubic_bezier(&ctrl, t0),
                             eval_cubic_bezier(&ctrl, t1),
-                            0.42,
+                            0.36,
                             self.theme.entity_ribbon_color,
                             [0.0, LIVE_SCRUBBER_DAY, 0.0, 0.0],
                         );
@@ -657,7 +734,7 @@ impl KeystoneWgpuRenderer {
             }
         }
 
-        // Pass 3: 3D Node Core & High-DPI Card Texture Atlas Quads (in the EXACT SAME Render Pass!)
+        // Pass 3: 3D Sculptural Node Primitives & High-DPI Card Texture Atlas Quads (in the EXACT SAME Render Pass!)
         for node in &scene.nodes {
             let slot = self
                 .atlas
@@ -684,6 +761,16 @@ impl KeystoneWgpuRenderer {
                 Some(set) if !set.contains(node.node_id.as_str()) => 0.30,
                 _ => 1.0,
             };
+
+            push_sculptural_node_mesh(
+                &mut vertices,
+                center,
+                &self.theme.id,
+                &node.node_type,
+                &node.status,
+                opacity,
+                [rec_day, inv_day, 3.0, status_code],
+            );
 
             let tint = if node.branch_id != "main" {
                 [0.92, 0.85, 1.0, opacity]
@@ -719,7 +806,7 @@ impl KeystoneWgpuRenderer {
                 label: Some("keystone-frame-encoder"),
             });
 
-        // Execute Unified Scene Render Pass (Grid + Curves + Ribbons + Card Texture Quads)
+        // Execute Unified Scene Render Pass (Slabs + Curves + Ribbons + 3D Sculptural Meshes + Card Texture Quads)
         {
             let bg = self.theme.background_color;
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -858,6 +945,226 @@ fn push_ribbon_segment(
         GpuVertex {
             position: v3,
             uv: [1.0, 0.0],
+            color,
+            meta,
+        },
+    ]);
+}
+
+fn push_case_slab_quad(
+    out: &mut Vec<GpuVertex>,
+    center: GVec3,
+    width: f32,
+    height: f32,
+    color: [f32; 4],
+    meta: [f32; 4],
+) {
+    let hw = width * 0.5;
+    let hh = height * 0.5;
+    let p0 = [center.x - hw, center.y - hh, center.z];
+    let p1 = [center.x + hw, center.y - hh, center.z];
+    let p2 = [center.x + hw, center.y + hh, center.z];
+    let p3 = [center.x - hw, center.y + hh, center.z];
+
+    out.extend_from_slice(&[
+        GpuVertex {
+            position: p0,
+            uv: [0.0, 1.0],
+            color,
+            meta,
+        },
+        GpuVertex {
+            position: p1,
+            uv: [1.0, 1.0],
+            color,
+            meta,
+        },
+        GpuVertex {
+            position: p2,
+            uv: [1.0, 0.0],
+            color,
+            meta,
+        },
+        GpuVertex {
+            position: p0,
+            uv: [0.0, 1.0],
+            color,
+            meta,
+        },
+        GpuVertex {
+            position: p2,
+            uv: [1.0, 0.0],
+            color,
+            meta,
+        },
+        GpuVertex {
+            position: p3,
+            uv: [0.0, 0.0],
+            color,
+            meta,
+        },
+    ]);
+}
+
+/// Emits a 3D sculptural node mesh (3-face isometric architectural column/tower/crystal/piece + 1 status accent cap)
+/// tailored to the active theme (`maquette`, `glass`, `tabletop`, `terrain`).
+fn push_sculptural_node_mesh(
+    out: &mut Vec<GpuVertex>,
+    center: GVec3,
+    theme_id: &str,
+    node_type: &str,
+    status: &str,
+    opacity: f32,
+    meta: [f32; 4],
+) {
+    let status_accent = match status {
+        "falsified" => [0.88, 0.30, 0.26, opacity],
+        "stale" => [0.96, 0.62, 0.04, opacity],
+        _ => match node_type {
+            "decision" | "outcome" | "scene" | "payoff" | "milestone" => {
+                [0.39, 0.40, 0.95, opacity]
+            }
+            "principle" | "world_lore" | "guideline" => [0.85, 0.68, 0.22, opacity],
+            "note" | "hypothesis" | "foreshadow" | "thread" => [0.22, 0.74, 0.97, opacity],
+            _ => [0.06, 0.73, 0.51, opacity],
+        },
+    };
+
+    let (body_col, body_alpha) = match theme_id {
+        "glass" => (
+            [
+                0.55 + status_accent[0] * 0.35,
+                0.62 + status_accent[1] * 0.32,
+                0.72 + status_accent[2] * 0.25,
+            ],
+            0.76 * opacity,
+        ),
+        "tabletop" => (
+            [
+                status_accent[0] * 0.85 + 0.12,
+                status_accent[1] * 0.85 + 0.10,
+                status_accent[2] * 0.85 + 0.08,
+            ],
+            0.98 * opacity,
+        ),
+        "terrain" => ([0.82, 0.79, 0.72], 0.96 * opacity),
+        _ => ([0.95, 0.94, 0.91], 0.98 * opacity), // maquette architectural white plaster
+    };
+
+    let height = match node_type {
+        "decision" | "outcome" | "scene" | "payoff" | "milestone" => 2.6,
+        "principle" | "world_lore" | "guideline" => 2.9,
+        "note" | "hypothesis" | "foreshadow" | "thread" => 1.9,
+        _ => 1.5,
+    };
+    let radius = match node_type {
+        "decision" | "outcome" => 0.85,
+        "principle" | "world_lore" | "guideline" => 0.95,
+        _ => 0.72,
+    };
+
+    let z0 = center.z;
+    let z1 = center.z + height;
+    let body_rgba = [body_col[0], body_col[1], body_col[2], body_alpha];
+
+    // Left sunlit face (`key_light = 0.92`)
+    let l0 = [center.x - radius, center.y, z0];
+    let l1 = [center.x, center.y - radius * 0.65, z0];
+    let l2 = [center.x, center.y - radius * 0.65, z1];
+    let l3 = [center.x - radius, center.y, z1];
+    push_mesh_quad(
+        out,
+        l0,
+        l1,
+        l2,
+        l3,
+        [0.92, 0.3],
+        [0.92, 1.0],
+        body_rgba,
+        meta,
+    );
+
+    // Right shadow face (`key_light = 0.66`)
+    let r0 = [center.x, center.y - radius * 0.65, z0];
+    let r1 = [center.x + radius, center.y, z0];
+    let r2 = [center.x + radius, center.y, z1];
+    let r3 = [center.x, center.y - radius * 0.65, z1];
+    push_mesh_quad(
+        out,
+        r0,
+        r1,
+        r2,
+        r3,
+        [0.66, 0.3],
+        [0.66, 1.0],
+        body_rgba,
+        meta,
+    );
+
+    // Top cap accented with single status color identity (`key_light = 1.05`)
+    let t0 = [center.x - radius, center.y, z1];
+    let t1 = [center.x, center.y - radius * 0.65, z1];
+    let t2 = [center.x + radius, center.y, z1];
+    let t3 = [center.x, center.y + radius * 0.65, z1];
+    push_mesh_quad(
+        out,
+        t0,
+        t1,
+        t2,
+        t3,
+        [1.05, 1.0],
+        [1.05, 1.0],
+        status_accent,
+        meta,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_mesh_quad(
+    out: &mut Vec<GpuVertex>,
+    p0: [f32; 3],
+    p1: [f32; 3],
+    p2: [f32; 3],
+    p3: [f32; 3],
+    uv_bot: [f32; 2],
+    uv_top: [f32; 2],
+    color: [f32; 4],
+    meta: [f32; 4],
+) {
+    out.extend_from_slice(&[
+        GpuVertex {
+            position: p0,
+            uv: uv_bot,
+            color,
+            meta,
+        },
+        GpuVertex {
+            position: p1,
+            uv: uv_bot,
+            color,
+            meta,
+        },
+        GpuVertex {
+            position: p2,
+            uv: uv_top,
+            color,
+            meta,
+        },
+        GpuVertex {
+            position: p0,
+            uv: uv_bot,
+            color,
+            meta,
+        },
+        GpuVertex {
+            position: p2,
+            uv: uv_top,
+            color,
+            meta,
+        },
+        GpuVertex {
+            position: p3,
+            uv: uv_top,
             color,
             meta,
         },

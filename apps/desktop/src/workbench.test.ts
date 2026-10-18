@@ -135,8 +135,8 @@ test("KeystoneWorkbenchIpcClient dispatches all IPC commands and Obsidian file o
   assert.equal(client.getSnapshot().highlighted_entity, "W女士");
 
   // 4. set_visual_theme
-  await client.setVisualTheme("blueprint_cad");
-  assert.equal(client.getSnapshot().active_theme_id, "blueprint_cad");
+  await client.setVisualTheme("glass");
+  assert.equal(client.getSnapshot().active_theme_id, "glass");
 
   // 5. set_active_branch
   await client.setActiveBranch("what-if/accept-offer", true);
@@ -224,11 +224,11 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   // 3. 2D Workflow UX + 3D Isometric Low-Poly Sandbox + Zero Zoom Jitter + Multi-Language
   assert.ok(html.includes('data-2d-ux="workflow-ports"'));
   assert.ok(html.includes('data-3d-ux="isometric-lowpoly-sandbox"'));
-  assert.ok(html.includes('data-3d-theme-models="chronos_citadel,silicon_cad_lab,astrolabe_cosmos"'));
+  assert.ok(html.includes('data-3d-theme-models="maquette,glass,tabletop,terrain"'));
   assert.ok(html.includes('data-3d-edge-shadow="none"'));
   assert.ok(html.includes('data-zoom-text-jitter="none"'));
   assert.ok(html.includes('data-i18n-support="zh-CN,en-US"'));
-  assert.ok(html.includes('data-world-profile="chronos_citadel"'));
+  assert.ok(html.includes('data-world-profile="maquette"'));
 
   // 4. Sidebar hover tooltip, full-bleed preview stage, bottom settings modal, 4 layout algorithms, soft camera-reactive edges, and compact mutation log
   assert.ok(html.includes('data-sidebar-hover-tooltip="true"'));
@@ -352,10 +352,12 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.equal(html.includes("ks-settings-diag"), false);
   assert.equal(html.includes("border-left:"), false);
 
-  await client.setVisualTheme("blueprint_cad");
-  assert.ok(renderWorkbenchHudHtml(client.getSnapshot()).includes('data-world-profile="silicon_cad_lab"'));
-  await client.setVisualTheme("outer_wilds_stars");
-  assert.ok(renderWorkbenchHudHtml(client.getSnapshot()).includes('data-world-profile="astrolabe_cosmos"'));
+  await client.setVisualTheme("glass");
+  assert.ok(renderWorkbenchHudHtml(client.getSnapshot()).includes('data-world-profile="glass"'));
+  await client.setVisualTheme("tabletop");
+  assert.ok(renderWorkbenchHudHtml(client.getSnapshot()).includes('data-world-profile="tabletop"'));
+  await client.setVisualTheme("terrain");
+  assert.ok(renderWorkbenchHudHtml(client.getSnapshot()).includes('data-world-profile="terrain"'));
 });
 
 test("KeystonePiAgentRuntime executes @mariozechner/pi-agent-core TypeBox tools and forks session branches", async () => {
@@ -627,11 +629,12 @@ test("KeystoneCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening,
   assert.ok(strokeCalls >= 16, `Expected >= 16 3D mesh strokes, got ${strokeCalls}`);
   assert.equal(arcCalls, 2, "Expected 2 orbiting satellite beads on draw3DOrbitalRing");
 
-  // 5. Pre-built 3D indexed polyhedral node meshes (`PREBUILT_3D_NODE_MESHES` & `renderPrebuilt3DMesh`)
+  // 5. Pre-built 3D indexed polyhedral node meshes (`PREBUILT_3D_NODE_MESHES`, `resolveThemeNodeMesh` & `renderPrebuilt3DMesh`)
   const {
     PREBUILT_3D_NODE_MESHES,
     renderPrebuilt3DMesh,
     resolveMeshMaterialPalette,
+    resolveThemeNodeMesh,
     selectNodeMeshArchetype,
   } = await import("./index.ts");
 
@@ -641,7 +644,7 @@ test("KeystoneCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening,
   assert.equal(selectNodeMeshArchetype("principle", "active", 5), "principle_sanctuary");
   assert.equal(selectNodeMeshArchetype("fact", "falsified", 1), "falsified_relic");
 
-  for (const themeId of ["tva_timeline", "blueprint_cad", "outer_wilds_stars"]) {
+  for (const themeId of ["maquette", "glass", "tabletop", "terrain"]) {
     for (const archId of [
       "fact_monolith",
       "note_prism_gem",
@@ -649,10 +652,10 @@ test("KeystoneCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening,
       "principle_sanctuary",
       "falsified_relic",
     ] as const) {
-      const asset = PREBUILT_3D_NODE_MESHES[archId];
+      const asset = resolveThemeNodeMesh(themeId, archId) ?? PREBUILT_3D_NODE_MESHES[archId];
       const palette = resolveMeshMaterialPalette(themeId, archId, "active", "main", false);
       const res = renderPrebuilt3DMesh(mockCtx, perspRig, asset, palette, 620, 320, 0, 1.2, 0.5, 1.0);
-      assert.ok(res.renderedFaceCount >= 6, `Expected >= 6 visible facets for ${archId} (${themeId}), got ${res.renderedFaceCount}`);
+      assert.ok(res.renderedFaceCount >= 4, `Expected >= 4 visible facets for ${archId} (${themeId}), got ${res.renderedFaceCount}`);
     }
   }
 });

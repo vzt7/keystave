@@ -31,7 +31,7 @@ All `rel_path` arguments are relative to the active project's Vault root (`cases
 | `set_viewport_dimension` | `{ dimension: '2d' \| '2.5d' \| '3d' }` | Updates viewport dimension state |
 | `set_scrubber_timestamp` | `{ timestamp: string \| null }` | Sets historical scrubber timestamp (`null` = `LIVE`) |
 | `highlight_entity_thread`| `{ entity_name: string \| null }` | Toggles `@entity` trajectory highlight |
-| `set_visual_theme` | `{ theme_id: string }` | Switches world theme (`tva_timeline`, `blueprint_cad`, `outer_wilds_stars`) |
+| `set_visual_theme` | `{ theme_id: string }` | Switches world theme (`maquette`, `glass`, `tabletop`, `terrain`) |
 | `set_active_branch` | `{ branch_id: string, compare_with_main: boolean }` | Switches `main` or `what-if/*` branch |
 | `submit_cmd_k_dump` | `{ case_id?: string, raw_text: string }` | Parses natural language and weaves structured nodes into `.md` |
 | `distill_principle` | `{ title: string, content: string, linked_nodes?: string[] }` | Appends principle to `principles/core-principles.md` with `-> links:` edges |

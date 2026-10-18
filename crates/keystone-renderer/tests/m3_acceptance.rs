@@ -222,7 +222,7 @@ fn m3_exit_gate_3_realtime_theme_switching_under_16ms() {
     let vault = Vault::init(tmp.path()).expect("init vault");
     let mut wb = WorkbenchController::new(vault, 1280, 720).expect("init workbench");
 
-    for theme_id in ["blueprint_cad", "outer_wilds_stars", "tva_timeline"] {
+    for theme_id in ["glass", "tabletop", "terrain", "maquette"] {
         let sw = wb.set_visual_theme(theme_id).expect("switch theme");
         assert_eq!(sw.frame.active_theme_id, theme_id);
         assert!(

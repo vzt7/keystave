@@ -345,9 +345,9 @@ impl WorkbenchController {
 
         let proj_summary = read_project_summary(&target_root, &clean_id, &clean_id);
         let matched_theme_id = match proj_summary.mode.as_str() {
-            "narrative_engine" => "outer_wilds_stars",
-            "adr_architect" => "blueprint_cad",
-            _ => "tva_timeline",
+            "narrative_engine" => "glass",
+            "adr_architect" => "terrain",
+            _ => "maquette",
         };
         if let Ok(theme) = VisualTheme::load_from_vault(next_vault.root(), matched_theme_id) {
             self.renderer.apply_theme(theme);

@@ -11,7 +11,7 @@ Each project occupies an isolated `<project_id>/` directory:
 │   ├── config.toml              # Optional BYOK fallback (`enabled`, `provider`, `model`, `models[]`, `base_url`, `api_key`), default mode, theme, viewport
 │   ├── graph.sqlite             # Derived bi-temporal graph & FTS5 index (rebuildable via `ks rebuild`)
 │   ├── modes/*.yml              # `decision_os.yml`, `narrative_engine.yml`, `adr_architect.yml`
-│   └── themes/*.yml             # `tva_timeline.yml`, `blueprint_cad.yml`, `outer_wilds_stars.yml`
+│   └── themes/*.yml             # `maquette.yml`, `glass.yml`, `tabletop.yml`, `terrain.yml`
 ├── sources/*.md                 # Tier 1: Free-form notes/transcripts (excluded from canvas, cited via @source)
 ├── cases/*.md                   # Tier 2: Structured bi-temporal causal cases (rendered on canvas)
 └── principles/*.md              # Tier 3: Cross-case principles, lore, or guidelines

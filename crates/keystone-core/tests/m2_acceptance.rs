@@ -433,6 +433,7 @@ fn test_m2_exit_gate_3_offline_ollama_and_three_builtin_modes() {
         model: "qwen2.5:14b".to_string(),
         base_url: format!("http://{addr}/v1"),
         api_key_env: "KEYSTONE_LLM_API_KEY".to_string(),
+        override_global: false,
     });
 
     let recall_ctx = vault

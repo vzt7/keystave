@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use anyhow::{bail, Result};
 use keystone_core::{
-    BranchWhatIfRequest, InvalidateRequest, OverviewResponse, SceneLayout, UndoResponse,
-    UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
+    BranchWhatIfRequest, InvalidateRequest, OverviewResponse, RouterSection, SceneLayout,
+    UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
 };
 use serde::{Deserialize, Serialize};
 
@@ -64,6 +64,15 @@ pub struct ProjectSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ByokConfigSnapshot {
+    pub global_config: RouterSection,
+    pub project_override_enabled: bool,
+    pub project_config: RouterSection,
+    pub effective_config: RouterSection,
+    pub api_key_env_present: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkbenchHudSnapshot {
     pub active_project_id: String,
     pub projects: Vec<ProjectSummary>,
@@ -80,6 +89,7 @@ pub struct WorkbenchHudSnapshot {
     pub entity_names: Vec<String>,
     pub latest_frame: FrameRenderTelemetry,
     pub scene: SceneLayout,
+    pub byok: ByokConfigSnapshot,
 }
 
 /// High-level Workbench Controller bridging `keystone_core::Vault` and `KeystoneWgpuRenderer`.
@@ -874,6 +884,106 @@ impl WorkbenchController {
         })
     }
 
+    pub fn resolve_byok_snapshot(&self) -> ByokConfigSnapshot {
+        let mut global_config = Vault::read_router_config_from_root(&self.primary_root);
+        global_config.override_global = false;
+
+        let is_primary = self.vault.root() == self.primary_root;
+        let project_config = if is_primary {
+            let mut cfg = global_config.clone();
+            cfg.override_global = false;
+            cfg
+        } else {
+            self.vault.config().router.clone()
+        };
+
+        let project_override_enabled = !is_primary && project_config.override_global;
+        let effective_config = if project_override_enabled {
+            project_config.clone()
+        } else {
+            global_config.clone()
+        };
+
+        let api_key_env_present = !effective_config.api_key_env.trim().is_empty()
+            && std::env::var(effective_config.api_key_env.trim())
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .is_some();
+
+        ByokConfigSnapshot {
+            global_config,
+            project_override_enabled,
+            project_config,
+            effective_config,
+            api_key_env_present,
+        }
+    }
+
+    /// IPC 18: Updates Global App-Level BYOK `[router]` config or optional Per-Project Override in `.keystone/config.toml`.
+    pub fn configure_byok_provider(
+        &mut self,
+        scope: &str,
+        override_global: bool,
+        provider: &str,
+        model: &str,
+        base_url: &str,
+        api_key_env: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let clean_provider = if provider.trim().is_empty() {
+            "ollama".to_string()
+        } else {
+            provider.trim().to_string()
+        };
+        let clean_model = if model.trim().is_empty() {
+            "qwen2.5:14b".to_string()
+        } else {
+            model.trim().to_string()
+        };
+        let clean_url = if base_url.trim().is_empty() {
+            "http://127.0.0.1:11434/v1".to_string()
+        } else {
+            base_url.trim().to_string()
+        };
+        let clean_env = if api_key_env.trim().is_empty() {
+            "KEYSTONE_LLM_API_KEY".to_string()
+        } else {
+            api_key_env.trim().to_string()
+        };
+
+        let is_primary = self.vault.root() == self.primary_root;
+
+        if scope == "project" && !is_primary {
+            let proj_router = RouterSection {
+                provider: clean_provider,
+                model: clean_model,
+                base_url: clean_url,
+                api_key_env: clean_env,
+                override_global,
+            };
+            self.vault.set_router_config(proj_router)?;
+        } else {
+            let global_router = RouterSection {
+                provider: clean_provider,
+                model: clean_model,
+                base_url: clean_url,
+                api_key_env: clean_env,
+                override_global: false,
+            };
+            Vault::write_router_config_to_root(
+                &self.primary_root,
+                &self.vault.config().vault,
+                &global_router,
+            )?;
+            if is_primary || !self.vault.config().router.override_global {
+                let mut synced = global_router;
+                synced.override_global = false;
+                let _ = self.vault.set_router_config(synced);
+            }
+        }
+
+        self.snapshot_state()
+    }
+
     pub fn step_frame(&mut self, dt_seconds: f32) -> Result<FrameRenderTelemetry> {
         self.renderer.render_frame(&self.current_scene, dt_seconds)
     }
@@ -900,6 +1010,7 @@ impl WorkbenchController {
         let entity_names = self.current_scene.entity_ribbons.keys().cloned().collect();
         let latest_frame = self.renderer.render_frame(&self.current_scene, 0.0)?;
         let projects = list_projects_in_workspace(&self.primary_root, &overview);
+        let byok = self.resolve_byok_snapshot();
 
         Ok(WorkbenchHudSnapshot {
             active_project_id: self.active_project_id.clone(),
@@ -917,6 +1028,7 @@ impl WorkbenchController {
             entity_names,
             latest_frame,
             scene: self.current_scene.clone(),
+            byok,
         })
     }
 }

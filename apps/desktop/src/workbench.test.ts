@@ -289,6 +289,13 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   );
   assert.ok(html.includes('data-external-agents="claude-code,cursor,codex-cli"'));
   assert.ok(html.includes('data-mcp-settings="claude-code,cursor,codex-cli"'));
+  assert.ok(
+    html.includes(
+      'data-pi-web-ui="pi-user-message,pi-assistant-message,pi-tool-message,pi-thinking-block"',
+    ),
+  );
+  assert.ok(html.includes('data-byok-config="global-default-plus-project-override"'));
+  assert.ok(html.includes('id="settings-byok-provider-select"'));
 
   await client.setVisualTheme("blueprint_cad");
   assert.ok(renderWorkbenchHudHtml(client.getSnapshot()).includes('data-world-profile="silicon_cad_lab"'));
@@ -398,6 +405,7 @@ test("KeystonePiAgentRuntime executes @mariozechner/pi-agent-core TypeBox tools 
   assert.equal(diagTurn.traces[1].tool, "keystone_invalidate");
   assert.ok(diagTurn.assistantMarkdown.includes("<code>#n-201</code>"));
   assert.ok(diagTurn.assistantMarkdown.includes("<code>#d-401</code>"));
+  assert.ok(diagTurn.thinkingText?.includes("双时态图谱检索"));
 
   // 2. Propose counterfactual What-If branch (`/推演`) -> runs `keystone_recall` + `keystone_branch_what_if`
   const whatIfTurn = await runtime.runPrompt("/推演", { lang: "zh", intentOverride: "ask" });
@@ -417,6 +425,39 @@ test("KeystonePiAgentRuntime executes @mariozechner/pi-agent-core TypeBox tools 
   assert.equal(upsertedLines.length, 1);
   assert.equal(weaveTurn.traces[0].tool, "keystone_upsert");
   assert.ok(weaveTurn.assistantMarkdown.includes("<code>#d-409</code>"));
+
+  // 4. Verify BYOK endpoint switching (global vs project override) & pi-web-ui component rendering
+  runtime.setEndpointConfig({
+    provider: "anthropic",
+    modelId: "claude-3-7-sonnet-latest",
+    baseUrl: "https://api.anthropic.com",
+    apiKeyEnv: "ANTHROPIC_API_KEY",
+    scope: "project",
+  });
+  assert.equal(runtime.getEndpointConfig().provider, "anthropic");
+  assert.equal(runtime.getEndpointConfig().scope, "project");
+
+  const {
+    renderPiThinkingBlockHtml,
+    renderPiToolTraceBlockHtml,
+    renderRegisteredToolCards,
+  } = await import("./index.ts");
+  const esc = (s: string) => s;
+  const thinkingHtml = renderPiThinkingBlockHtml(diagTurn.thinkingText, "zh", esc);
+  assert.ok(thinkingHtml.includes("<pi-thinking-block"));
+  const traceHtml = renderPiToolTraceBlockHtml(
+    {
+      traces: diagTurn.traces,
+      traceSummary: "召回 4 个节点",
+      traceMs: diagTurn.totalDurationMs,
+      providerUsed: diagTurn.providerUsed,
+      modelUsed: diagTurn.modelUsed,
+    },
+    esc,
+  );
+  assert.ok(traceHtml.includes("<pi-tool-message"));
+  const cardsHtml = renderRegisteredToolCards(whatIfTurn.toolDetails, "zh", esc);
+  assert.ok(cardsHtml.includes('data-pi-tool-renderer="keystone_branch_what_if"'));
 });
 
 test("KeystoneCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening, 360° yaw orbit, and round-trip ground unprojection", async () => {

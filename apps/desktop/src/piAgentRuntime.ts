@@ -97,21 +97,29 @@ export interface PiToolTraceEntry {
   detailsPayload?: any;
 }
 
+export type PiProviderKind = "embedded-pi" | "ollama" | "openai-compatible" | "anthropic";
+
 export interface PiTurnResult {
   userText: string;
   assistantMarkdown: string;
+  thinkingText?: string;
   traces: PiToolTraceEntry[];
   totalDurationMs: number;
   toolDetails: Array<{ toolName: string; details: any }>;
   sessionBranchKey: string;
   messageCount: number;
+  providerUsed?: string;
+  modelUsed?: string;
 }
 
 export interface PiEndpointConfig {
-  provider: "embedded-pi" | "ollama" | "openai-compatible";
+  provider: PiProviderKind;
   baseUrl: string;
   modelId: string;
+  apiKeyEnv?: string;
   apiKey?: string;
+  scope?: "global" | "project";
+  overrideGlobal?: boolean;
 }
 
 // ── TypeBox Tool Schemas for the 5 Keystone Bi-Temporal Tools ──
@@ -325,6 +333,9 @@ export class KeystonePiAgentRuntime {
     const toolDetails: Array<{ toolName: string; details: any }> = [];
     const toolStartMap = new Map<string, { startMs: number; args: any }>();
     let latestAssistantMarkdown = "";
+    let latestThinkingText = "";
+    let latestProviderUsed: string = this.endpointConfig.provider;
+    let latestModelUsed: string = this.endpointConfig.modelId;
 
     const unsubscribe = this.agent.subscribe((event: AgentEvent) => {
       if (event.type === "tool_execution_start") {
@@ -364,6 +375,15 @@ export class KeystonePiAgentRuntime {
       } else if (event.type === "message_update" || event.type === "message_end") {
         const msg = event.message as any;
         if (msg?.role === "assistant" && Array.isArray(msg.content)) {
+          if (typeof msg.provider === "string") latestProviderUsed = msg.provider;
+          if (typeof msg.model === "string") latestModelUsed = msg.model;
+          const thinkingBlocks = msg.content
+            .filter((b: any) => b.type === "thinking" && typeof b.thinking === "string")
+            .map((b: any) => b.thinking)
+            .join("\n");
+          if (thinkingBlocks) {
+            latestThinkingText = thinkingBlocks;
+          }
           const textBlocks = msg.content
             .filter((b: any) => b.type === "text" && typeof b.text === "string")
             .map((b: any) => b.text)
@@ -388,11 +408,14 @@ export class KeystonePiAgentRuntime {
     return {
       userText,
       assistantMarkdown: latestAssistantMarkdown,
+      thinkingText: latestThinkingText || undefined,
       traces,
       totalDurationMs,
       toolDetails,
       sessionBranchKey: this.activeSessionKey,
       messageCount: this.agent.state.messages.length,
+      providerUsed: latestProviderUsed,
+      modelUsed: latestModelUsed,
     };
   }
 
@@ -625,7 +648,7 @@ export class KeystonePiAgentRuntime {
     return [recallTool, upsertTool, invalidateTool, whatIfTool, distillTool];
   }
 
-  // ── Pi Stream Function: Live Ollama/OpenAI SSE + Embedded Bi-Temporal Causal Engine ──
+  // ── Pi Stream Function: Live Ollama/OpenAI/Anthropic Tool Calling + Embedded Bi-Temporal Engine ──
 
   private streamResponse(model: any, context: any, options: any): AssistantMessageEventStream {
     const stream = new AssistantMessageEventStream();
@@ -637,8 +660,13 @@ export class KeystonePiAgentRuntime {
           typeof fetch === "function" &&
           this.endpointConfig.baseUrl
         ) {
-          const ok = await this.tryStreamOpenAICompatible(model, context, options, stream);
-          if (ok) return;
+          if (this.endpointConfig.provider === "anthropic") {
+            const ok = await this.tryStreamAnthropic(model, context, options, stream);
+            if (ok) return;
+          } else {
+            const ok = await this.tryStreamOpenAICompatible(model, context, options, stream);
+            if (ok) return;
+          }
         }
         await this.runEmbeddedBiTemporalStream(model, context, stream);
       } catch (err) {
@@ -675,38 +703,149 @@ export class KeystonePiAgentRuntime {
         headers.Authorization = `Bearer ${this.endpointConfig.apiKey}`;
       }
       const ctrl = new AbortController();
-      const timeoutId = setTimeout(() => ctrl.abort(), 3500);
+      const timeoutId = setTimeout(() => ctrl.abort(), 12000);
       const url = `${this.endpointConfig.baseUrl.replace(/\/$/, "")}/chat/completions`;
+
+      const openAiTools = Array.isArray(context.tools)
+        ? context.tools.map((t: any) => ({
+            type: "function",
+            function: {
+              name: t.name,
+              description: t.description,
+              parameters: t.parameters,
+            },
+          }))
+        : undefined;
+
+      const openAiMessages: any[] = [{ role: "system", content: context.systemPrompt }];
+      for (const m of context.messages ?? []) {
+        if (m.role === "toolResult") {
+          const textOut = Array.isArray(m.content)
+            ? m.content.map((c: any) => c.text ?? JSON.stringify(c)).join("\n")
+            : String(m.content ?? "");
+          openAiMessages.push({
+            role: "tool",
+            tool_call_id: m.toolCallId ?? "call_0",
+            content: textOut,
+          });
+        } else if (m.role === "assistant" && Array.isArray(m.content)) {
+          const toolCalls = m.content.filter((c: any) => c.type === "toolCall");
+          const textParts = m.content
+            .filter((c: any) => c.type === "text")
+            .map((c: any) => c.text)
+            .join("\n");
+          if (toolCalls.length > 0) {
+            openAiMessages.push({
+              role: "assistant",
+              content: textParts || null,
+              tool_calls: toolCalls.map((tc: any) => ({
+                id: tc.id,
+                type: "function",
+                function: {
+                  name: tc.name,
+                  arguments: JSON.stringify(tc.arguments ?? {}),
+                },
+              })),
+            });
+          } else {
+            openAiMessages.push({ role: "assistant", content: textParts });
+          }
+        } else {
+          openAiMessages.push({
+            role: m.role,
+            content:
+              typeof m.content === "string"
+                ? m.content
+                : Array.isArray(m.content)
+                  ? m.content.map((c: any) => c.text ?? JSON.stringify(c)).join("\n")
+                  : "",
+          });
+        }
+      }
+
       const resp = await fetch(url, {
         method: "POST",
         headers,
         signal: options?.signal ?? ctrl.signal,
         body: JSON.stringify({
           model: this.endpointConfig.modelId,
-          messages: [
-            { role: "system", content: context.systemPrompt },
-            ...(context.messages ?? []).map((m: any) => ({
-              role: m.role === "toolResult" ? "user" : m.role,
-              content:
-                typeof m.content === "string"
-                  ? m.content
-                  : Array.isArray(m.content)
-                    ? m.content.map((c: any) => c.text ?? JSON.stringify(c)).join("\n")
-                    : "",
-            })),
-          ],
+          messages: openAiMessages,
+          tools: openAiTools && openAiTools.length > 0 ? openAiTools : undefined,
           stream: false,
         }),
       });
       clearTimeout(timeoutId);
       if (!resp.ok) return false;
       const data: any = await resp.json();
-      const text = data?.choices?.[0]?.message?.content;
-      if (typeof text !== "string" || !text.trim()) return false;
+      const choiceMsg = data?.choices?.[0]?.message;
+      if (!choiceMsg) return false;
+
+      // Handle tool_calls returned by OpenAI / Ollama
+      if (Array.isArray(choiceMsg.tool_calls) && choiceMsg.tool_calls.length > 0) {
+        const parsedToolCalls = choiceMsg.tool_calls.map((tc: any, idx: number) => {
+          let parsedArgs: Record<string, unknown> = {};
+          try {
+            parsedArgs =
+              typeof tc.function?.arguments === "string"
+                ? JSON.parse(tc.function.arguments)
+                : tc.function?.arguments ?? {};
+          } catch {
+            parsedArgs = {};
+          }
+          return {
+            type: "toolCall" as const,
+            id: tc.id || `call_${Date.now()}_${idx}`,
+            name: tc.function?.name || "keystone_recall",
+            arguments: parsedArgs,
+          };
+        });
+
+        const toolCallMsg: any = {
+          role: "assistant",
+          content: parsedToolCalls,
+          api: model.api,
+          provider: this.endpointConfig.provider,
+          model: this.endpointConfig.modelId,
+          usage: EMPTY_USAGE,
+          stopReason: "toolUse",
+          timestamp: Date.now(),
+        };
+        stream.push({ type: "start", partial: toolCallMsg });
+        parsedToolCalls.forEach((tc: any, idx: number) => {
+          stream.push({ type: "toolcall_start", contentIndex: idx, partial: toolCallMsg });
+          stream.push({
+            type: "toolcall_end",
+            contentIndex: idx,
+            toolCall: tc,
+            partial: toolCallMsg,
+          });
+        });
+        stream.push({ type: "done", reason: "toolUse", message: toolCallMsg });
+        stream.end(toolCallMsg);
+        return true;
+      }
+
+      let rawText: string = typeof choiceMsg.content === "string" ? choiceMsg.content : "";
+      let reasoningText: string =
+        typeof choiceMsg.reasoning_content === "string" ? choiceMsg.reasoning_content.trim() : "";
+
+      const thinkMatch = rawText.match(/^<think>([\s\S]*?)<\/think>\s*/i);
+      if (thinkMatch) {
+        reasoningText = (reasoningText ? `${reasoningText}\n` : "") + thinkMatch[1].trim();
+        rawText = rawText.slice(thinkMatch[0].length);
+      }
+
+      if (!rawText.trim()) return false;
+
+      const contentBlocks: any[] = [];
+      if (reasoningText) {
+        contentBlocks.push({ type: "thinking", thinking: reasoningText });
+      }
+      contentBlocks.push({ type: "text", text: rawText });
 
       const finalMsg: any = {
         role: "assistant",
-        content: [{ type: "text", text }],
+        content: contentBlocks,
         api: model.api,
         provider: this.endpointConfig.provider,
         model: this.endpointConfig.modelId,
@@ -715,23 +854,183 @@ export class KeystonePiAgentRuntime {
         timestamp: Date.now(),
       };
       stream.push({ type: "start", partial: finalMsg });
+      const textIdx = reasoningText ? 1 : 0;
       stream.push({
         type: "text_start",
-        contentIndex: 0,
+        contentIndex: textIdx,
         partial: finalMsg,
       });
       stream.push({
         type: "text_delta",
-        contentIndex: 0,
-        delta: text,
+        contentIndex: textIdx,
+        delta: rawText,
         partial: finalMsg,
       });
       stream.push({
         type: "text_end",
-        contentIndex: 0,
-        content: text,
+        contentIndex: textIdx,
+        content: rawText,
         partial: finalMsg,
       });
+      stream.push({ type: "done", reason: "stop", message: finalMsg });
+      stream.end(finalMsg);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async tryStreamAnthropic(
+    model: any,
+    context: any,
+    options: any,
+    stream: AssistantMessageEventStream,
+  ): Promise<boolean> {
+    try {
+      if (!this.endpointConfig.apiKey) return false;
+      const base = this.endpointConfig.baseUrl.replace(/\/$/, "");
+      const url = base.endsWith("/messages")
+        ? base
+        : base.endsWith("/v1")
+          ? `${base}/messages`
+          : `${base}/v1/messages`;
+
+      const anthropicTools = Array.isArray(context.tools)
+        ? context.tools.map((t: any) => ({
+            name: t.name,
+            description: t.description,
+            input_schema: t.parameters,
+          }))
+        : undefined;
+
+      const anthropicMessages: any[] = [];
+      for (const m of context.messages ?? []) {
+        if (m.role === "toolResult") {
+          const textOut = Array.isArray(m.content)
+            ? m.content.map((c: any) => c.text ?? JSON.stringify(c)).join("\n")
+            : String(m.content ?? "");
+          anthropicMessages.push({
+            role: "user",
+            content: [
+              {
+                type: "tool_result",
+                tool_use_id: m.toolCallId ?? "toolu_0",
+                content: textOut,
+              },
+            ],
+          });
+        } else if (m.role === "assistant" && Array.isArray(m.content)) {
+          const blocks = m.content.map((c: any) => {
+            if (c.type === "toolCall") {
+              return {
+                type: "tool_use",
+                id: c.id,
+                name: c.name,
+                input: c.arguments ?? {},
+              };
+            }
+            return { type: "text", text: c.text ?? "" };
+          });
+          anthropicMessages.push({ role: "assistant", content: blocks });
+        } else {
+          const text =
+            typeof m.content === "string"
+              ? m.content
+              : Array.isArray(m.content)
+                ? m.content.map((c: any) => c.text ?? "").join("\n")
+                : "";
+          anthropicMessages.push({ role: "user", content: text });
+        }
+      }
+
+      const ctrl = new AbortController();
+      const timeoutId = setTimeout(() => ctrl.abort(), 12000);
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": this.endpointConfig.apiKey,
+          "anthropic-version": "2023-06-01",
+          "anthropic-dangerous-direct-browser-access": "true",
+        },
+        signal: options?.signal ?? ctrl.signal,
+        body: JSON.stringify({
+          model: this.endpointConfig.modelId,
+          max_tokens: 4096,
+          system: context.systemPrompt,
+          messages: anthropicMessages,
+          tools: anthropicTools && anthropicTools.length > 0 ? anthropicTools : undefined,
+        }),
+      });
+      clearTimeout(timeoutId);
+      if (!resp.ok) return false;
+      const data: any = await resp.json();
+      if (!Array.isArray(data?.content)) return false;
+
+      const toolUses = data.content.filter((b: any) => b.type === "tool_use");
+      if (toolUses.length > 0) {
+        const parsedToolCalls = toolUses.map((tu: any, idx: number) => ({
+          type: "toolCall" as const,
+          id: tu.id || `toolu_${Date.now()}_${idx}`,
+          name: tu.name,
+          arguments: tu.input ?? {},
+        }));
+        const toolCallMsg: any = {
+          role: "assistant",
+          content: parsedToolCalls,
+          api: model.api,
+          provider: "anthropic",
+          model: this.endpointConfig.modelId,
+          usage: EMPTY_USAGE,
+          stopReason: "toolUse",
+          timestamp: Date.now(),
+        };
+        stream.push({ type: "start", partial: toolCallMsg });
+        parsedToolCalls.forEach((tc: any, idx: number) => {
+          stream.push({ type: "toolcall_start", contentIndex: idx, partial: toolCallMsg });
+          stream.push({
+            type: "toolcall_end",
+            contentIndex: idx,
+            toolCall: tc,
+            partial: toolCallMsg,
+          });
+        });
+        stream.push({ type: "done", reason: "toolUse", message: toolCallMsg });
+        stream.end(toolCallMsg);
+        return true;
+      }
+
+      const thinkingText = data.content
+        .filter((b: any) => b.type === "thinking" && typeof b.thinking === "string")
+        .map((b: any) => b.thinking)
+        .join("\n");
+      const outText = data.content
+        .filter((b: any) => b.type === "text" && typeof b.text === "string")
+        .map((b: any) => b.text)
+        .join("\n");
+      if (!outText.trim()) return false;
+
+      const contentBlocks: any[] = [];
+      if (thinkingText) {
+        contentBlocks.push({ type: "thinking", thinking: thinkingText });
+      }
+      contentBlocks.push({ type: "text", text: outText });
+
+      const finalMsg: any = {
+        role: "assistant",
+        content: contentBlocks,
+        api: model.api,
+        provider: "anthropic",
+        model: this.endpointConfig.modelId,
+        usage: EMPTY_USAGE,
+        stopReason: "stop",
+        timestamp: Date.now(),
+      };
+      stream.push({ type: "start", partial: finalMsg });
+      const textIdx = thinkingText ? 1 : 0;
+      stream.push({ type: "text_start", contentIndex: textIdx, partial: finalMsg });
+      stream.push({ type: "text_delta", contentIndex: textIdx, delta: outText, partial: finalMsg });
+      stream.push({ type: "text_end", contentIndex: textIdx, content: outText, partial: finalMsg });
       stream.push({ type: "done", reason: "stop", message: finalMsg });
       stream.end(finalMsg);
       return true;
@@ -766,8 +1065,8 @@ export class KeystonePiAgentRuntime {
         role: "assistant",
         content: plannedToolCalls,
         api: model?.api ?? "keystone-pi",
-        provider: "pi-agent-core",
-        model: model?.id ?? "pi-bitemporal-local",
+        provider: "embedded-pi",
+        model: this.endpointConfig.modelId || "pi-bitemporal-local",
         usage: EMPTY_USAGE,
         stopReason: "toolUse",
         timestamp: Date.now(),
@@ -810,29 +1109,39 @@ export class KeystonePiAgentRuntime {
       }
     }
 
+    const vctx = this.adapter.getVaultContext();
+    const toolNames = toolResultMsgs.map((m) => m.toolName || "keystone_recall").join(" → ");
+    const thinkingSummary =
+      this.lang === "en"
+        ? `Bi-Temporal Graph Recall & Causal Planning [${vctx.project_id} · ${vctx.active_branch_id}] | Tools: ${toolNames} | Scanned ${vctx.nodes.length} causal nodes & ${vctx.edges.length} polarized edges.`
+        : `双时态图谱检索与因果规划 [${vctx.project_id} · ${vctx.active_branch_id}] | 工具链: ${toolNames} | 穿透扫描 ${vctx.nodes.length} 个因果节点与 ${vctx.edges.length} 条极性边。`;
+
     const synthesizedText = this.synthesizeGroundedMarkdown(userText.trim(), toolResultMsgs);
     const finalMsg: any = {
       role: "assistant",
-      content: [{ type: "text", text: synthesizedText }],
+      content: [
+        { type: "thinking", thinking: thinkingSummary },
+        { type: "text", text: synthesizedText },
+      ],
       api: model?.api ?? "keystone-pi",
-      provider: "pi-agent-core",
-      model: model?.id ?? "pi-bitemporal-local",
+      provider: "embedded-pi",
+      model: this.endpointConfig.modelId || "pi-bitemporal-local",
       usage: EMPTY_USAGE,
       stopReason: "stop",
       timestamp: Date.now(),
     };
 
     stream.push({ type: "start", partial: finalMsg });
-    stream.push({ type: "text_start", contentIndex: 0, partial: finalMsg });
+    stream.push({ type: "text_start", contentIndex: 1, partial: finalMsg });
     stream.push({
       type: "text_delta",
-      contentIndex: 0,
+      contentIndex: 1,
       delta: synthesizedText,
       partial: finalMsg,
     });
     stream.push({
       type: "text_end",
-      contentIndex: 0,
+      contentIndex: 1,
       content: synthesizedText,
       partial: finalMsg,
     });

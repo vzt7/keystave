@@ -45,7 +45,7 @@ impl Default for VaultSection {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RouterSection {
     #[serde(default = "default_provider")]
     pub provider: String,
@@ -55,6 +55,8 @@ pub struct RouterSection {
     pub base_url: String,
     #[serde(default = "default_api_key_env")]
     pub api_key_env: String,
+    #[serde(default)]
+    pub override_global: bool,
 }
 
 impl Default for RouterSection {
@@ -64,6 +66,7 @@ impl Default for RouterSection {
             model: default_model(),
             base_url: default_base_url(),
             api_key_env: default_api_key_env(),
+            override_global: false,
         }
     }
 }
@@ -251,6 +254,45 @@ impl Vault {
 
     pub fn config(&self) -> &VaultConfigFile {
         &self.config
+    }
+
+    pub fn set_router_config(&mut self, router: RouterSection) -> Result<()> {
+        self.config.router = router.clone();
+        Self::write_router_config_to_root(&self.root, &self.config.vault, &router)
+    }
+
+    pub fn read_router_config_from_root(root: &Path) -> RouterSection {
+        let config_path = root.join(".keystone").join("config.toml");
+        if let Ok(raw) = fs::read_to_string(&config_path) {
+            if let Ok(parsed) = toml::from_str::<VaultConfigFile>(&raw) {
+                return parsed.router;
+            }
+        }
+        RouterSection::default()
+    }
+
+    pub fn write_router_config_to_root(
+        root: &Path,
+        vault_section: &VaultSection,
+        router: &RouterSection,
+    ) -> Result<()> {
+        let ks_dir = root.join(".keystone");
+        fs::create_dir_all(&ks_dir)?;
+        let config_path = ks_dir.join("config.toml");
+        let existing_vault = if let Ok(raw) = fs::read_to_string(&config_path) {
+            toml::from_str::<VaultConfigFile>(&raw)
+                .map(|c| c.vault)
+                .unwrap_or_else(|_| vault_section.clone())
+        } else {
+            vault_section.clone()
+        };
+        let cfg = VaultConfigFile {
+            vault: existing_vault,
+            router: router.clone(),
+        };
+        let serialized = toml::to_string_pretty(&cfg)?;
+        fs::write(&config_path, serialized.as_bytes())?;
+        Ok(())
     }
 
     pub fn db(&self) -> &GraphDb {

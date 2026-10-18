@@ -338,47 +338,49 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "modal.createCaseBtn": "创建卷宗",
     "modal.createSourceBtn": "创建随写",
     "settings.modalTitle": "工作台偏好与全局配置",
-    "settings.modalSubtitle": "管理多维沙盘视觉、两级 BYOK 模型路由（全局默认 / 项目策略）与外部 MCP 协同",
+    "settings.modalSubtitle": "管理多维沙盘视觉、两级 BYOK 模型路由与外部 MCP 协同",
     "settings.tabWorkspace": "工作台与沙盘",
     "settings.tabByok": "AI 模型与 BYOK",
     "settings.tabMcp": "MCP 外部协同",
-    "settings.groupGeneral": "界面与协同交互",
-    "settings.groupGeneralDesc": "多语言显示与外部 Agent 实时聚焦行为",
+    "settings.groupGeneral": "界面显示",
+    "settings.groupGeneralDesc": "切换全局界面与图谱标签语言",
     "settings.groupSandbox": "多维沙盘与视觉引擎",
     "settings.groupSandboxDesc": "2D 端口工作流与 3D 等轴测沙盘渲染参数",
-    "settings.langLabel": "界面语言 (Interface Language)",
+    "settings.langLabel": "界面语言",
     "settings.langDesc": "切换全局 UI、时间轴与图谱标签的多语言显示",
-    "settings.layoutLabel": "空间布局算法 (Spatial Layout Algorithm)",
+    "settings.layoutLabel": "空间布局算法",
     "settings.layoutDesc": "控制 2D 工作流与 3D 沙盘的节点排布与软连接流向",
-    "settings.themeLabel": "沙盘世界主题 (Sandbox World Theme)",
+    "settings.themeLabel": "沙盘世界主题",
     "settings.themeDesc": "切换 3D 模拟沙盘的地形材质、灯光与拟物建模风格",
-    "settings.edgeIntensityLabel": "因果边与粒子视觉模式 (Edge & Particle Focus)",
-    "settings.edgeIntensityDesc": "防视觉疲劳：3D 边与粒子随视角移动动态显化/淡化",
+    "settings.edgeIntensityLabel": "因果边与粒子视觉模式",
+    "settings.edgeIntensityDesc": "防视觉疲劳：3D 边与粒子随视角移动动态显化或淡化",
     "settings.edgeFocusReactive": "聚焦 + 视角显化 (推荐)",
     "settings.edgeMinimal": "极简低噪 (仅选中脉冲)",
-    "settings.edgeFull": "全量显示 (Full Pulse)",
-    "settings.paddingLabel": "3D 案卷领地边界冗余 (3D Territory Margin)",
+    "settings.edgeFull": "全量显示",
+    "settings.paddingLabel": "3D 案卷领地边界冗余",
     "settings.paddingDesc": "为每个 3D 案卷岛屿边缘保留呼吸空间，避免模型拥挤",
     "settings.padSpacious": "宽敞冗余 (+96px 推荐)",
     "settings.padStandard": "标准间距 (+68px)",
     "settings.padCompact": "紧凑沙盘 (+48px)",
-    "settings.byokSection": "AI 模型与 BYOK 路由 (pi-agent-core)",
+    "settings.byokSection": "AI 模型与 BYOK 路由",
     "settings.byokDesc": "默认全局共享同一套模型配置，也可按需为当前项目开启独立覆盖",
-    "settings.byokEffectiveCaption": "当前实际生效路由 · EFFECTIVE ROUTE",
+    "settings.byokEffectiveCaption": "当前实际生效路由",
     "settings.byokScopeGlobal": "全局默认配置",
     "settings.byokScopeProject": "当前项目策略",
-    "settings.byokPolicyInherit": "跟随全局默认 (Inherit Global)",
+    "settings.byokPolicyRowLabel": "项目路由策略",
+    "settings.byokPolicyRowDesc": "复用全局默认或为此项目开启独立模型配置",
+    "settings.byokPolicyInherit": "跟随全局默认",
     "settings.byokPolicyInheritSub": "直接复用应用级全局配置，保持多项目统一",
-    "settings.byokPolicyCustom": "项目独立配置 (Project Custom)",
+    "settings.byokPolicyCustom": "项目独立配置",
     "settings.byokPolicyCustomSub": "为此项目单独指定模型或本地私有网关",
     "settings.byokInheritedCardTitle": "当前项目继承自全局默认的参数预览 (.keystone/config.toml)",
     "settings.byokJumpGlobalBtn": "去编辑全局默认 →",
     "settings.byokCopyFromGlobal": "从全局默认复制参数",
     "settings.byokTargetFile": "目标配置文件:",
     "settings.byokOverrideLabel": "为当前项目单独覆盖模型配置",
-    "settings.byokProvider": "推理引擎 (Provider)",
-    "settings.byokModel": "模型标识 (Model ID)",
-    "settings.byokBaseUrl": "接口地址 (Base URL)",
+    "settings.byokProvider": "推理引擎",
+    "settings.byokModel": "模型标识",
+    "settings.byokBaseUrl": "接口地址",
     "settings.byokKeyEnv": "密钥环境变量名 (config.toml)",
     "settings.byokSessionKey": "临时会话 API Key（仅驻留内存，绝不写入磁盘或 Git）",
     "settings.byokSaveBtn": "保存全局默认配置",
@@ -596,6 +598,8 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.byokEffectiveCaption": "EFFECTIVE ROUTE · ACTIVE IN CURRENT PROJECT",
     "settings.byokScopeGlobal": "Global Default",
     "settings.byokScopeProject": "Current Project Policy",
+    "settings.byokPolicyRowLabel": "Project Routing Policy",
+    "settings.byokPolicyRowDesc": "Inherit global default or configure a dedicated endpoint for this project",
     "settings.byokPolicyInherit": "Inherit Global Default",
     "settings.byokPolicyInheritSub": "Reuse app-wide default configuration without per-project maintenance",
     "settings.byokPolicyCustom": "Custom Project Endpoint",
@@ -4540,7 +4544,7 @@ function syncByokScopeViewChrome() {
   const saveLabel = document.getElementById("settings-byok-save-label");
   const inheritNote = document.getElementById("byok-inherited-status-note");
 
-  if (policyBar) policyBar.style.display = isGlobalTab ? "none" : "grid";
+  if (policyBar) policyBar.style.display = isGlobalTab ? "none" : "flex";
   if (inheritedCard) inheritedCard.style.display = showInheritCard ? "flex" : "none";
   if (editorCard) editorCard.style.display = showEditorCard ? "flex" : "none";
   if (copyFromGlobalBtn) {
@@ -4635,13 +4639,6 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
   if (pillScope) {
     pillScope.textContent = isProj ? "PROJECT" : "GLOBAL";
     pillScope.classList.toggle("is-project", isProj);
-  }
-
-  const navByokPill = document.getElementById("settings-tab-byok-pill");
-  if (navByokPill) {
-    navByokPill.textContent = isProj ? "PROJECT" : "GLOBAL";
-    navByokPill.classList.toggle("is-project", isProj);
-    navByokPill.classList.toggle("is-global", !isProj);
   }
 
   const effDot = document.getElementById("byok-effective-dot");

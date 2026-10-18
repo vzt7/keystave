@@ -1017,24 +1017,24 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-weight: 600;
   }
   .ks-btn.cmdk-trigger {
-    background: #14141E;
-    border-color: rgba(165, 180, 252, 0.24);
-    color: #F4F4F6;
+    background: #1c1b19;
+    border-color: #363430;
+    color: #faf9f5;
     font-weight: 600;
   }
   .ks-btn.cmdk-trigger:hover {
-    background: #1C1C2A;
-    border-color: rgba(165, 180, 252, 0.42);
-    color: #FFFFFF;
+    background: #242320;
+    border-color: rgba(250, 249, 245, 0.28);
+    color: #faf9f5;
   }
   .kbd-hint {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     padding: 1px 5px;
     border-radius: 4px;
-    background: #1B1B24;
-    color: var(--text-muted);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: #141413;
+    color: #a09d96;
+    border: 1px solid #262522;
     white-space: nowrap;
     flex-shrink: 0;
   }
@@ -1042,13 +1042,13 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    color: var(--text-muted);
+    color: #a09d96;
     font-size: var(--fs-2xs);
     font-family: var(--font-mono);
-    padding: 2.5px 8px;
-    border-radius: 999px;
-    background: #0F0F15;
-    border: 1px solid var(--border-hairline);
+    padding: 2.5px 7px;
+    border-radius: 4px;
+    background: #141413;
+    border: 1px solid #262522;
     max-width: 156px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1057,11 +1057,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .save-badge::before {
     content: "";
-    width: 6px;
-    height: 6px;
+    width: 5px;
+    height: 5px;
     border-radius: 50%;
-    background: #10B981;
-    box-shadow: 0 0 6px rgba(16, 185, 129, 0.55);
+    background: #10b981;
     flex-shrink: 0;
   }
   .cursor-link-indicator,
@@ -1125,9 +1124,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: var(--text-primary);
   }
   .ribbon-icon.active {
-    background: #17171F;
+    background: #1c1b19;
     color: var(--text-primary);
-    border-color: var(--border-hairline);
+    border-color: #262522;
   }
   .ribbon-icon.active::before {
     content: "";
@@ -1137,7 +1136,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     bottom: 7px;
     width: 2px;
     border-radius: 2px;
-    background: #F59E0B;
+    background: #f59e0b;
   }
 
   /* Column 1: Left Vault Explorer Sidebar — Resizable (180px..420px), Docked when Active, Out-of-Flow Floating on Hover when Collapsed */
@@ -1276,9 +1275,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-size: var(--fs-2xs);
     padding: 0.5px 5.5px;
     border-radius: 4px;
-    background: #15151E;
-    color: var(--text-secondary);
-    border: 1px solid var(--border-hairline);
+    background: #141413;
+    color: #a09d96;
+    border: 1px solid #262522;
     flex-shrink: 0;
   }
   #vault-file-list {
@@ -1305,14 +1304,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     min-width: 0;
   }
   .tree-item:hover {
-    background: var(--bg-hover);
+    background: #161514;
     color: var(--text-primary);
-    border-color: rgba(255, 255, 255, 0.07);
+    border-color: #262522;
   }
   .tree-item.active {
-    background: #15151E;
+    background: #1c1b19;
     color: var(--text-primary);
-    border-color: rgba(255, 255, 255, 0.13);
+    border-color: #363430;
   }
   .tree-icon { color: var(--text-muted); margin-top: 2px; flex-shrink: 0; }
   .tree-item.active .tree-icon { color: var(--text-primary); }
@@ -1335,22 +1334,33 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     min-width: 0;
   }
   .tree-node-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    color: var(--text-muted);
-    background: #111117;
-    border: 1px solid var(--border-hairline);
+    color: #a09d96;
+    background: #141413;
+    border: 1px solid #262522;
     border-radius: 4px;
     padding: 0 5px;
     flex-shrink: 0;
   }
   .tree-node-count.is-source-ref {
-    color: #A5B4FC;
-    border-color: rgba(129, 140, 248, 0.28);
-    background: rgba(99, 102, 241, 0.12);
+    color: #d4d2ca;
+    border-color: #262522;
+    background: #141413;
+  }
+  .tree-node-count.is-source-ref::before {
+    content: "";
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: #818cf8;
+    flex-shrink: 0;
   }
   .tree-item.kind-source .tree-icon {
-    color: #818CF8;
+    color: #818cf8;
   }
   .tree-group-header {
     display: flex;
@@ -1370,10 +1380,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     margin-top: 0;
   }
   .tree-group-header.source-tier {
-    color: #818CF8;
+    color: #a09d96;
   }
   .tree-group-header.principle-tier {
-    color: #F59E0B;
+    color: #a09d96;
   }
   .tree-group-count {
     font-size: 10px;
@@ -1406,9 +1416,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 3px;
     width: 100%;
     text-align: left;
-    background: #101016;
-    color: var(--text-secondary);
-    border: 1px solid var(--border-hairline);
+    background: #141413;
+    color: #d4d2ca;
+    border: 1px solid #262522;
     border-radius: 6px;
     padding: 7px 9px;
     font-size: var(--fs-xs);
@@ -1419,14 +1429,15 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: all 0.14s ease;
   }
   .entity-chip:hover {
-    border-color: rgba(255, 255, 255, 0.14);
-    color: var(--text-primary);
-    background: #161620;
+    border-color: #363430;
+    color: #faf9f5;
+    background: #1c1b19;
   }
   .entity-chip.active {
-    background: #1A1A28;
-    color: #FFFFFF;
-    border-color: rgba(245, 158, 11, 0.45);
+    background: #242320;
+    color: #faf9f5;
+    border-color: #363430;
+    border-left: 2px solid #f59e0b;
   }
   .entity-chip-top {
     display: flex;
@@ -1458,9 +1469,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .entity-chip-count {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    color: var(--text-muted);
-    background: #15151E;
-    border: 1px solid var(--border-hairline);
+    color: #a09d96;
+    background: #0f0f0e;
+    border: 1px solid #262522;
     border-radius: 4px;
     padding: 0 5px;
     flex-shrink: 0;
@@ -1487,8 +1498,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     padding: 2px 2px;
   }
   .mutation-card {
-    background: #101015;
-    border: 1px solid var(--border-hairline);
+    background: #141413;
+    border: 1px solid #262522;
     border-radius: 6px;
     padding: 7px 9px;
     font-size: var(--fs-2xs);
@@ -1526,9 +1537,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    background: #16161E;
-    color: var(--text-secondary);
-    border: 1px solid var(--border-hairline);
+    background: #1c1b19;
+    color: #d4d2ca;
+    border: 1px solid #262522;
     border-radius: 4px;
     padding: 1.5px 6px;
     font-size: var(--fs-2xs);
@@ -1539,9 +1550,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: all 0.14s ease;
   }
   .mut-undo-btn:hover {
-    background: rgba(244, 63, 94, 0.16);
-    color: #FDA4AF;
-    border-color: rgba(244, 63, 94, 0.34);
+    background: #242320;
+    color: #faf9f5;
+    border-color: #363430;
   }
 
   /* Left Sidebar Bottom Settings Trigger Button (Item 3) */
@@ -1553,8 +1564,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     width: 100%;
     padding: 6.5px 8px;
     border-radius: 6px;
-    background: #111117;
-    border: 1px solid var(--border-hairline);
+    background: #141413;
+    border: 1px solid #262522;
     color: var(--text-secondary);
     font-size: var(--fs-xs);
     font-family: var(--font-sans);
@@ -1564,9 +1575,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: all 0.15s ease;
   }
   .sidebar-settings-trigger:hover {
-    background: #181822;
+    background: #1c1b19;
     color: var(--text-primary);
-    border-color: var(--border-strong);
+    border-color: #363430;
   }
   .settings-trigger-left {
     display: inline-flex;
@@ -1577,11 +1588,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .settings-trigger-summary {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    color: var(--text-muted);
-    background: #171720;
+    color: #a09d96;
+    background: #0f0f0e;
     padding: 1px 6px;
     border-radius: 4px;
-    border: 1px solid rgba(255, 255, 255, 0.06);
+    border: 1px solid #262522;
     flex-shrink: 0;
   }
 
@@ -1697,10 +1708,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .scope-doc-count {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    padding: 0.5px 5.5px;
-    border-radius: 3px;
-    background: #1C1C26;
-    color: #E4E4E7;
+    padding: 0.5px 5px;
+    border-radius: 4px;
+    background: #1c1b19;
+    color: #d4d2ca;
+    border: 1px solid #262522;
     white-space: nowrap;
     flex-shrink: 0;
   }
@@ -1724,9 +1736,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    background: #12121A;
+    background: #141413;
     color: var(--text-primary);
-    border: 1px solid rgba(255, 255, 255, 0.13);
+    border: 1px solid #262522;
     padding: 4.5px 10px;
     border-radius: 6px;
     font-size: var(--fs-xs);
@@ -1738,8 +1750,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-toolbar-dropdown:hover .ks-toolbar-trigger-btn,
   .ks-toolbar-trigger-btn:hover {
-    background: #1B1B26;
-    border-color: rgba(255, 255, 255, 0.25);
+    background: #1c1b19;
+    border-color: #363430;
   }
   .ks-toolbar-trigger-btn:active {
     transform: scale(0.98);
@@ -1748,10 +1760,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     padding: 0.5px 5.5px;
-    border-radius: 3px;
-    background: #1F1F2D;
-    color: #A5B4FC;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 4px;
+    background: #1c1b19;
+    color: #a09d96;
+    border: 1px solid #262522;
   }
   .ks-trigger-chevron {
     font-size: var(--fs-2xs);
@@ -2178,7 +2190,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .obsidian-doc-header {
     padding: 14px 20px 12px 18px;
     border-bottom: 1px solid var(--border-hairline);
-    background: #0A0A0E;
+    background: #0f0f0e;
     flex-shrink: 0;
   }
   .doc-title-row {
@@ -2242,34 +2254,34 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .obs-prop-mono { font-family: var(--font-mono); font-size: var(--fs-2xs); color: #D4D4D8; }
+  .obs-prop-mono { font-family: var(--font-mono); font-size: var(--fs-2xs); color: #d4d2ca; }
   .obs-prop-summary { color: var(--text-secondary); font-size: var(--fs-xs); }
   .obs-status-badge {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 1px 7px;
-    border-radius: 999px;
+    padding: 1.5px 7px;
+    border-radius: 4px;
     font-size: var(--fs-2xs);
     font-family: var(--font-mono);
-    background: rgba(16, 185, 129, 0.12);
-    color: #6EE7B7;
-    border: 1px solid rgba(16, 185, 129, 0.28);
+    background: #141413;
+    color: #d4d2ca;
+    border: 1px solid #262522;
     white-space: nowrap;
     flex-shrink: 0;
   }
   .obs-status-dot {
-    width: 6px;
-    height: 6px;
+    width: 5px;
+    height: 5px;
     border-radius: 50%;
-    background: #10B981;
+    background: #10b981;
     flex-shrink: 0;
   }
   .obs-tag-pill {
-    background: #16161E;
-    border: 1px solid var(--border-hairline);
-    color: var(--text-secondary);
-    padding: 1px 6px;
+    background: #141413;
+    border: 1px solid #262522;
+    color: #a09d96;
+    padding: 1.5px 6px;
     border-radius: 4px;
     font-size: var(--fs-2xs);
     font-family: var(--font-mono);
@@ -2280,8 +2292,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: none;
     margin-top: 8px;
     padding: 8px 10px;
-    background: #08080A;
-    border: 1px solid var(--border-hairline);
+    background: #08080a;
+    border: 1px solid #262522;
     border-radius: 5px;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
@@ -2323,11 +2335,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     margin-left: 6px;
   }
 
-  /* Keystone CodeMirror 6 Semantic Pill Badges */
+  /* Keystone CodeMirror 6 Blueprint AST Chips */
   .cm-ks-pill {
     display: inline-flex;
     align-items: center;
-    padding: 1px 6px;
+    padding: 0.5px 6px;
     margin: 0 2px;
     border-radius: 4px;
     font-size: var(--fs-2xs);
@@ -2337,154 +2349,132 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     vertical-align: baseline;
     line-height: 1.45;
     white-space: nowrap;
+    background: #141413;
+    border: 1px solid #262522;
+    color: #d4d2ca;
+    transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+  }
+  .cm-ks-pill:hover {
+    background: #1c1b19;
+    border-color: #363430;
+    color: #faf9f5;
   }
   .cm-ks-node_type {
-    background: rgba(161, 161, 170, 0.11);
-    color: #D4D4D8;
-    border: 1px solid rgba(161, 161, 170, 0.22);
+    color: #d4d2ca;
   }
   .cm-ks-type-fact {
-    background: rgba(16, 185, 129, 0.11);
-    color: #6EE7B7;
-    border-color: rgba(16, 185, 129, 0.28);
+    border-left: 2px solid #10b981;
   }
   .cm-ks-type-note, .cm-ks-type-idea {
-    background: rgba(56, 189, 248, 0.11);
-    color: #7DD3FC;
-    border-color: rgba(56, 189, 248, 0.28);
+    border-left: 2px solid #38bdf8;
   }
   .cm-ks-type-decision {
-    background: rgba(168, 85, 247, 0.12);
-    color: #D8B4FE;
-    border-color: rgba(168, 85, 247, 0.3);
+    border-left: 2px solid #818cf8;
   }
   .cm-ks-node_id {
-    background: rgba(245, 158, 11, 0.11);
-    color: #FCD34D;
-    border: 1px solid rgba(245, 158, 11, 0.28);
+    border-left: 2px solid #f59e0b;
+    color: #faf9f5;
   }
   .cm-ks-status_falsified {
-    background: rgba(244, 63, 94, 0.14);
-    color: #FDA4AF;
-    border: 1px solid rgba(244, 63, 94, 0.36);
+    border-left: 2px solid #f43f5e;
+    color: #fda4af;
   }
   .cm-ks-status_stale {
-    background: rgba(245, 158, 11, 0.14);
-    color: #FDE047;
-    border: 1px solid rgba(245, 158, 11, 0.36);
+    border-left: 2px solid #f59e0b;
+    color: #fcd34d;
   }
   .cm-ks-date_tag {
-    background: rgba(255, 255, 255, 0.04);
-    color: #A1A1AA;
-    border: 1px solid rgba(255, 255, 255, 0.07);
+    color: #a09d96;
   }
   .cm-ks-entity_tag {
-    background: rgba(56, 189, 248, 0.1);
-    color: #7DD3FC;
-    border: 1px solid rgba(56, 189, 248, 0.24);
+    border-left: 2px solid #38bdf8;
   }
   .cm-ks-edge_positive {
-    background: rgba(16, 185, 129, 0.1);
-    color: #6EE7B7;
-    border: 1px solid rgba(16, 185, 129, 0.25);
+    border-left: 2px solid #10b981;
   }
   .cm-ks-edge_negative {
-    background: rgba(244, 63, 94, 0.13);
-    color: #FDA4AF;
-    border: 1px solid rgba(244, 63, 94, 0.32);
+    border-left: 2px solid #f43f5e;
+    color: #fda4af;
   }
   .cm-ks-source_ref {
-    background: rgba(99, 102, 241, 0.14);
-    color: #C7D2FE;
-    border: 1px solid rgba(129, 140, 248, 0.34);
-    transition: border-color 0.14s ease, background 0.14s ease;
-  }
-  .cm-ks-source_ref:hover {
-    background: rgba(99, 102, 241, 0.24);
-    border-color: rgba(165, 180, 252, 0.6);
+    border-left: 2px solid #818cf8;
   }
 
   /* ── Epistemic Funnel Bar: Source Manuscript Extraction & Case Provenance Citations (#source-manuscript-bar) ── */
   .source-manuscript-bar {
-    margin-top: 10px;
-    padding: 8px 10px;
-    border-radius: 7px;
-    background: #0E0E16;
-    border: 1px solid rgba(129, 140, 248, 0.22);
-    display: flex;
-    flex-direction: column;
-    gap: 7px;
-  }
-  .smb-return-row {
-    display: flex;
-    align-items: center;
-  }
-  .smb-return-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 8px;
-    border-radius: 5px;
-    background: rgba(245, 158, 11, 0.12);
-    border: 1px solid rgba(245, 158, 11, 0.32);
-    color: #FCD34D;
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
-    font-weight: 500;
-    cursor: pointer;
-    transition: all 0.14s ease;
-  }
-  .smb-return-btn:hover {
-    background: rgba(245, 158, 11, 0.2);
-    border-color: rgba(245, 158, 11, 0.5);
-  }
-  .smb-extract-row {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .smb-badge {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    align-self: flex-start;
-    padding: 2px 7px;
-    border-radius: 4px;
-    background: rgba(99, 102, 241, 0.16);
-    border: 1px solid rgba(129, 140, 248, 0.32);
-    color: #A5B4FC;
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
-    font-weight: 600;
-  }
-  .smb-hint {
-    font-size: var(--fs-2xs);
-    color: var(--text-muted);
-    line-height: 1.45;
-  }
-  .smb-actions {
+    margin-top: 8px;
+    padding: 7px 10px;
+    border-radius: 6px;
+    background: #141413;
+    border: 1px solid #262522;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
     flex-wrap: wrap;
   }
-  .smb-link-chip {
+  .smb-left,
+  .smb-right,
+  .smb-chip-list {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .source-return-btn,
+  .smb-return-btn {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 2px 7px;
+    gap: 5px;
+    padding: 2.5px 7px;
     border-radius: 4px;
-    background: #14141F;
-    border: 1px solid var(--border-hairline);
-    color: var(--text-secondary);
+    background: #1c1b19;
+    border: 1px solid #262522;
+    color: #d4d2ca;
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  .source-return-btn:hover,
+  .smb-return-btn:hover {
+    background: #242320;
+    border-color: #363430;
+    color: #faf9f5;
+  }
+  .smb-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: #a09d96;
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+  }
+  .smb-link-chip,
+  .smb-source-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2.5px 7px;
+    border-radius: 4px;
+    background: #1c1b19;
+    border: 1px solid #262522;
+    border-left: 2px solid #818cf8;
+    color: #d4d2ca;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     cursor: pointer;
+    max-width: 100%;
+    transition: all 0.14s ease;
   }
-  .smb-link-chip:hover {
-    color: var(--text-primary);
-    border-color: var(--border-strong);
+  .smb-link-chip:hover,
+  .smb-source-chip:hover {
+    background: #242320;
+    border-color: #363430;
+    border-left-color: #818cf8;
+    color: #faf9f5;
   }
   .smb-extract-btn {
     display: inline-flex;
@@ -2492,9 +2482,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 5px;
     padding: 4px 10px;
     border-radius: 5px;
-    background: #6366F1;
-    border: 1px solid rgba(165, 180, 252, 0.4);
-    color: #FFFFFF;
+    background: #faf9f5;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color: #141413;
     font-family: var(--font-sans);
     font-size: var(--fs-2xs);
     font-weight: 600;
@@ -2502,65 +2492,24 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: background 0.14s ease, transform 0.12s ease;
   }
   .smb-extract-btn:hover {
-    background: #4F46E5;
-  }
-  .smb-provenance-row {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .smb-prov-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    background: #e8e0d2;
+    color: #141413;
   }
   .smb-prov-title {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     font-size: var(--fs-2xs);
-    font-weight: 600;
-    color: #C7D2FE;
+    font-weight: 500;
+    color: #a09d96;
   }
-  .smb-prov-sub {
-    font-size: 10.5px;
-    color: var(--text-muted);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .smb-prov-chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-  }
-  .smb-source-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 3px 8px;
-    border-radius: 5px;
-    background: rgba(99, 102, 241, 0.12);
-    border: 1px solid rgba(129, 140, 248, 0.28);
-    color: #E0E7FF;
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
-    cursor: pointer;
-    max-width: 100%;
-    transition: all 0.14s ease;
-  }
-  .smb-source-chip:hover {
-    background: rgba(99, 102, 241, 0.22);
-    border-color: rgba(165, 180, 252, 0.52);
-  }
-  .smb-chip-range {
-    color: #818CF8;
+  .smb-chip-node {
+    color: #faf9f5;
     font-weight: 600;
   }
   .smb-chip-label {
     font-family: var(--font-sans);
-    color: var(--text-secondary);
+    color: #a09d96;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -2718,7 +2667,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: var(--text-secondary);
   }
   .ap-subview-seg > button.active {
-    background: #1B1B27;
+    background: #242320;
     color: var(--text-primary);
     font-weight: 600;
   }
@@ -2728,11 +2677,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     justify-content: center;
     min-width: 15px;
     height: 15px;
-    padding: 0 4px;
-    border-radius: 999px;
-    background: rgba(16, 185, 129, 0.2);
-    border: 1px solid rgba(16, 185, 129, 0.45);
-    color: #6EE7B7;
+    padding: 0 4.5px;
+    border-radius: 4px;
+    background: #141413;
+    border: 1px solid #262522;
+    color: #34d399;
     font-family: var(--font-mono);
     font-size: 10px;
     font-weight: 600;
@@ -2812,7 +2761,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex: 1;
     margin: 0;
     border: none;
-    background: #0B0B10;
+    background: var(--bg-canvas);
   }
   .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-feed,
   .unified-main-stage[data-stage-mode="preview"] #agent-panel-view .ap-activity {
@@ -2852,8 +2801,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     justify-content: space-between;
     gap: 8px;
     padding: 6.5px 12px;
-    background: #0A0A0F;
-    border-bottom: 1px solid var(--border-hairline);
+    background: var(--bg-drawer);
+    border-bottom: 1px solid #262522;
     flex-shrink: 0;
     min-width: 0;
   }
@@ -2877,22 +2826,24 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ap-ctx-chip {
     display: inline-flex;
     align-items: center;
-    gap: 4.5px;
+    gap: 5px;
     padding: 2px 7px;
-    border-radius: 5px;
-    background: #12121A;
-    border: 1px solid var(--border-hairline);
-    color: var(--text-secondary);
+    border-radius: 4px;
+    background: #141413;
+    border: 1px solid #262522;
+    border-left: 2px solid #6c6a64;
+    color: #d4d2ca;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     max-width: 188px;
     flex-shrink: 0;
     white-space: nowrap;
-    transition: border-color 0.14s ease, color 0.14s ease;
+    transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
   }
   .ap-ctx-chip:hover {
-    border-color: var(--border-strong);
-    color: var(--text-primary);
+    background: #1c1b19;
+    border-color: #363430;
+    color: #faf9f5;
   }
   .ap-ctx-chip-text {
     overflow: hidden;
@@ -2901,24 +2852,20 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     min-width: 0;
   }
   .ap-ctx-chip.kind-node {
-    color: #FCD34D;
-    border-color: rgba(245, 158, 11, 0.28);
-    background: rgba(245, 158, 11, 0.08);
+    color: #faf9f5;
+    border-left-color: #f59e0b;
   }
   .ap-ctx-chip.kind-entity {
-    color: #7DD3FC;
-    border-color: rgba(56, 189, 248, 0.26);
-    background: rgba(56, 189, 248, 0.08);
+    color: #faf9f5;
+    border-left-color: #38bdf8;
   }
   .ap-ctx-chip.kind-time {
-    color: #FDE047;
-    border-color: rgba(234, 179, 8, 0.28);
-    background: rgba(234, 179, 8, 0.08);
+    color: #faf9f5;
+    border-left-color: #eab308;
   }
   .ap-ctx-chip.kind-branch {
-    color: #A5B4FC;
-    border-color: rgba(129, 140, 248, 0.28);
-    background: rgba(99, 102, 241, 0.1);
+    color: #faf9f5;
+    border-left-color: #818cf8;
   }
   .ap-ctx-remove {
     display: inline-flex;
@@ -2929,22 +2876,22 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 3px;
     border: none;
     background: transparent;
-    color: var(--text-muted);
+    color: #6c6a64;
     cursor: pointer;
     padding: 0;
     flex-shrink: 0;
   }
   .ap-ctx-remove:hover {
-    color: var(--text-primary);
-    background: rgba(255, 255, 255, 0.1);
+    color: #faf9f5;
+    background: #242320;
   }
   .ap-ctx-add {
     width: 20px;
     height: 20px;
     border-radius: 4px;
-    border: 1px dashed rgba(255, 255, 255, 0.16);
+    border: 1px dashed #363430;
     background: transparent;
-    color: var(--text-muted);
+    color: #6c6a64;
     font-family: var(--font-mono);
     font-size: var(--fs-xs);
     line-height: 1;
@@ -2956,19 +2903,19 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: all 0.14s ease;
   }
   .ap-ctx-add:hover {
-    color: var(--text-primary);
-    border-color: var(--border-strong);
-    background: #161620;
+    color: #faf9f5;
+    border-color: #6c6a64;
+    background: #1c1b19;
   }
   .ap-follow-toggle {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 2px 7px;
+    gap: 5px;
+    padding: 2.5px 7.5px;
     border-radius: 4px;
-    border: 1px solid var(--border-hairline);
-    background: #101016;
-    color: var(--text-muted);
+    border: 1px solid #262522;
+    background: #141413;
+    color: #a09d96;
     font-family: var(--font-sans);
     font-size: var(--fs-2xs);
     cursor: pointer;
@@ -2977,13 +2924,17 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: all 0.14s ease;
   }
   .ap-follow-toggle:hover {
-    color: var(--text-secondary);
-    border-color: var(--border-strong);
+    color: #faf9f5;
+    background: #1c1b19;
+    border-color: #363430;
   }
   .ap-follow-toggle.active {
-    color: #6EE7B7;
-    border-color: rgba(16, 185, 129, 0.32);
-    background: rgba(16, 185, 129, 0.08);
+    color: #faf9f5;
+    border-color: #363430;
+    background: #1c1b19;
+  }
+  .ap-follow-toggle.active > svg {
+    color: #10b981;
   }
 
   /* ── Conversation Thread & Contextual Empty State (#agent-chat-feed) ── */
@@ -3015,10 +2966,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ap-empty-icon {
     width: 28px;
     height: 28px;
-    border-radius: 7px;
-    background: #14141F;
-    border: 1px solid rgba(165, 180, 252, 0.22);
-    color: #A5B4FC;
+    border-radius: 6px;
+    background: #141413;
+    border: 1px solid #262522;
+    color: #d4d2ca;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -3044,26 +2995,34 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 5px;
   }
   .ap-stat {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    padding: 2px 7px;
+    padding: 2px 7.5px;
     border-radius: 4px;
-    background: #111118;
-    border: 1px solid var(--border-hairline);
-    color: var(--text-secondary);
+    background: #141413;
+    border: 1px solid #262522;
+    color: #d4d2ca;
     white-space: nowrap;
   }
-  .ap-stat.tone-amber {
-    color: #FCD34D;
-    border-color: rgba(245, 158, 11, 0.28);
+  .ap-stat::before {
+    content: "";
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #6c6a64;
+    flex-shrink: 0;
   }
-  .ap-stat.tone-rose {
-    color: #FDA4AF;
-    border-color: rgba(244, 63, 94, 0.28);
+  .ap-stat.tone-amber::before {
+    background: #f59e0b;
   }
-  .ap-stat.tone-emerald {
-    color: #6EE7B7;
-    border-color: rgba(16, 185, 129, 0.28);
+  .ap-stat.tone-rose::before {
+    background: #f43f5e;
+  }
+  .ap-stat.tone-emerald::before {
+    background: #10b981;
   }
   .ap-suggest-list {
     display: flex;
@@ -3077,9 +3036,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 8px;
     width: 100%;
     padding: 8px 10px;
-    border-radius: 7px;
-    background: #101017;
-    border: 1px solid var(--border-hairline);
+    border-radius: 6px;
+    background: #141413;
+    border: 1px solid #262522;
     color: var(--text-secondary);
     font-family: var(--font-sans);
     font-size: var(--fs-xs);
@@ -3089,16 +3048,16 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: all 0.14s ease;
   }
   .ap-suggest:hover {
-    background: #161621;
+    background: #1c1b19;
     color: var(--text-primary);
-    border-color: var(--border-strong);
+    border-color: #363430;
   }
   .ap-suggest > svg {
     color: var(--text-muted);
     flex-shrink: 0;
   }
   .ap-suggest:hover > svg {
-    color: #A5B4FC;
+    color: #cc785c;
   }
   .ap-suggest-label {
     flex: 1;
@@ -3110,9 +3069,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ap-suggest-cmd {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    color: var(--text-muted);
-    background: #181824;
-    border: 1px solid var(--border-hairline);
+    color: #a09d96;
+    background: #0d0d0c;
+    border: 1px solid #262522;
     padding: 1px 6px;
     border-radius: 4px;
     flex-shrink: 0;
@@ -3132,8 +3091,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     max-width: 88%;
     padding: 8px 12px;
     border-radius: 8px;
-    background: #171723;
-    border: 1px solid rgba(165, 180, 252, 0.22);
+    background: #1c1b19;
+    border: 1px solid #262522;
     color: var(--text-primary);
     font-size: var(--fs-sm);
     line-height: 1.55;
@@ -3142,8 +3101,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ap-msg.ap-agent {
     padding: 10px 12px;
     border-radius: 8px;
-    background: #101016;
-    border: 1px solid var(--border-hairline);
+    background: #141413;
+    border: 1px solid #262522;
   }
   pi-user-message,
   pi-assistant-message,
@@ -3158,7 +3117,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     color: var(--text-muted);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+    border-bottom: 1px solid #262522;
     padding-bottom: 6px;
     margin-bottom: 2px;
   }
@@ -3169,20 +3128,20 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 6px;
     cursor: pointer;
     user-select: none;
-    color: #A5B4FC;
+    color: #a09d96;
   }
   .ap-thinking > summary::-webkit-details-marker {
     display: none;
   }
   .ap-thinking > summary:hover {
-    color: #C7D2FE;
+    color: #faf9f5;
   }
   .ap-thinking-body {
     margin-top: 6px;
     padding: 6px 8px;
-    border-radius: 5px;
-    background: #08080C;
-    border-left: 2px solid rgba(129, 140, 248, 0.45);
+    border-radius: 4px;
+    background: #0d0d0c;
+    border-left: 2px solid #818cf8;
     color: var(--text-secondary);
     line-height: 1.5;
     white-space: pre-wrap;
@@ -3194,7 +3153,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     color: var(--text-muted);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.045);
+    border-bottom: 1px solid #262522;
     padding-bottom: 6px;
   }
   .ap-trace > summary {
@@ -3222,11 +3181,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .pi-provider-trace-tag {
     display: inline-flex;
     align-items: center;
-    padding: 1px 5px;
-    border-radius: 3px;
-    background: rgba(99, 102, 241, 0.12);
-    border: 1px solid rgba(129, 140, 248, 0.28);
-    color: #A5B4FC;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #141413;
+    border: 1px solid #262522;
+    color: #a09d96;
     font-size: 10px;
     white-space: nowrap;
     flex-shrink: 0;
@@ -3238,9 +3197,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ap-trace-body {
     margin-top: 6px;
     padding: 6px 8px;
-    border-radius: 5px;
-    background: #09090D;
-    border: 1px solid var(--border-hairline);
+    border-radius: 4px;
+    background: #0d0d0c;
+    border: 1px solid #262522;
     color: var(--text-secondary);
     line-height: 1.45;
     word-break: break-word;
@@ -3250,7 +3209,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ap-body {
     font-size: var(--fs-sm);
     line-height: 1.64;
-    color: #D4D4D8;
+    color: #d4d2ca;
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -3273,82 +3232,78 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ap-body code {
     font-family: var(--font-mono);
     font-size: var(--fs-xs);
-    background: #181822;
-    color: #E4E4E7;
+    background: #0d0d0c;
+    color: #faf9f5;
     padding: 1px 5px;
     border-radius: 4px;
-    border: 1px solid var(--border-hairline);
+    border: 1px solid #262522;
   }
   .ap-ref {
     display: inline-flex;
     align-items: center;
-    padding: 0.5px 5.5px;
-    margin: 0 1px;
+    padding: 0.5px 6px;
+    margin: 0 1.5px;
     border-radius: 4px;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     font-weight: 500;
-    line-height: 1.4;
+    line-height: 1.45;
     cursor: pointer;
-    border: 1px solid var(--border-hairline);
-    background: #161620;
-    color: var(--text-primary);
+    border: 1px solid #262522;
+    border-left: 2px solid #6c6a64;
+    background: #141413;
+    color: #faf9f5;
     vertical-align: baseline;
-    transition: all 0.12s ease;
+    transition: background 0.12s ease, border-color 0.12s ease;
   }
   .ap-ref:hover {
-    border-color: rgba(255, 255, 255, 0.32);
-    transform: translateY(-0.5px);
+    background: #1c1b19;
+    border-color: #363430;
   }
   .ap-ref-node {
-    color: #FCD34D;
-    background: rgba(245, 158, 11, 0.1);
-    border-color: rgba(245, 158, 11, 0.28);
+    border-left-color: #f59e0b;
+    color: #faf9f5;
   }
   .ap-ref-entity {
-    color: #7DD3FC;
-    background: rgba(56, 189, 248, 0.1);
-    border-color: rgba(56, 189, 248, 0.26);
+    border-left-color: #38bdf8;
+    color: #faf9f5;
   }
   .ap-ref-date {
-    color: #E4E4E7;
-    background: rgba(255, 255, 255, 0.05);
-    border-color: rgba(255, 255, 255, 0.12);
+    border-left-color: #eab308;
+    color: #d4d2ca;
   }
   .ap-ref-branch {
-    color: #A5B4FC;
-    background: rgba(99, 102, 241, 0.12);
-    border-color: rgba(129, 140, 248, 0.3);
+    border-left-color: #818cf8;
+    color: #faf9f5;
   }
   .ap-ref-doc {
-    color: #6EE7B7;
-    background: rgba(16, 185, 129, 0.1);
-    border-color: rgba(16, 185, 129, 0.26);
+    border-left-color: #10b981;
+    color: #faf9f5;
   }
 
   /* Layer 3: Structured Result Cards (.ap-card) — 1px border + 2px left status accent */
   .ap-card {
     padding: 10px 12px;
-    border-radius: 7px;
-    background: #0A0A0F;
-    border: 1px solid var(--border-hairline);
-    border-left: 2px solid #A1A1AA;
+    border-radius: 6px;
+    background: #0d0d0c;
+    border: 1px solid #262522;
+    border-left: 2px solid #6c6a64;
     display: flex;
     flex-direction: column;
     gap: 8px;
     min-width: 0;
   }
   .ap-card.tone-gold {
-    border-left-color: #F59E0B;
+    border-left-color: #f59e0b;
   }
   .ap-card.tone-emerald {
-    border-left-color: #10B981;
+    border-left-color: #10b981;
   }
   .ap-card.tone-indigo {
-    border-left-color: #818CF8;
+    border-left-color: #818cf8;
   }
   .ap-card.tone-rose {
-    border-left-color: #F43F5E;
+    border-left-color: #f43f5e;
   }
   .ap-card-head {
     display: flex;
@@ -3361,24 +3316,24 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     font-weight: 600;
-    color: var(--text-secondary);
+    color: #a09d96;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     min-width: 0;
   }
-  .ap-card.tone-gold .ap-card-badge { color: #FCD34D; }
-  .ap-card.tone-emerald .ap-card-badge { color: #6EE7B7; }
-  .ap-card.tone-indigo .ap-card-badge { color: #A5B4FC; }
-  .ap-card.tone-rose .ap-card-badge { color: #FDA4AF; }
+  .ap-card.tone-gold .ap-card-badge { color: #fbbf24; }
+  .ap-card.tone-emerald .ap-card-badge { color: #34d399; }
+  .ap-card.tone-indigo .ap-card-badge { color: #a5b4fc; }
+  .ap-card.tone-rose .ap-card-badge { color: #fb7185; }
   .ap-card-act {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     padding: 3px 8px;
-    border-radius: 5px;
-    border: 1px solid var(--border-hairline);
-    background: #15151F;
+    border-radius: 4px;
+    border: 1px solid #262522;
+    background: #141413;
     color: var(--text-secondary);
     font-family: var(--font-sans);
     font-size: var(--fs-2xs);
@@ -3389,18 +3344,18 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: all 0.14s ease;
   }
   .ap-card-act:hover {
-    background: #1E1E2C;
+    background: #1c1b19;
     color: var(--text-primary);
-    border-color: var(--border-strong);
+    border-color: #363430;
   }
   .ap-card-act.primary {
-    background: #F4F4F6;
-    color: #09090B;
+    background: #faf9f5;
+    color: #141413;
     border-color: transparent;
     font-weight: 600;
   }
   .ap-card-act.primary:hover {
-    opacity: 0.92;
+    background: #e8e0d2;
   }
   .ap-card-title {
     font-size: var(--fs-xs);
@@ -3416,13 +3371,13 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ap-diff {
     margin: 0;
     padding: 7px 9px;
-    border-radius: 5px;
-    background: #07070A;
-    border: 1px solid var(--border-hairline);
+    border-radius: 4px;
+    background: #09090b;
+    border: 1px solid #262522;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     line-height: 1.5;
-    color: #A5B4FC;
+    color: #d4d2ca;
     white-space: pre-wrap;
     word-break: break-word;
     overflow-x: auto;
@@ -3438,10 +3393,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ap-field input,
   .ap-field textarea {
     width: 100%;
-    background: #07070B;
+    background: #0d0d0c;
     color: var(--text-primary);
-    border: 1px solid var(--border-strong);
-    border-radius: 5px;
+    border: 1px solid #262522;
+    border-radius: 4px;
     padding: 6px 8px;
     font-family: var(--font-sans);
     font-size: var(--fs-xs);
@@ -3451,7 +3406,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ap-field input:focus,
   .ap-field textarea:focus {
-    border-color: rgba(255, 255, 255, 0.32);
+    border-color: #363430;
   }
   .ap-source-list {
     display: flex;
@@ -3461,21 +3416,27 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ap-source-chip {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 2px 7px;
+    gap: 4.5px;
+    padding: 2px 7.5px;
     border-radius: 4px;
-    border: 1px solid var(--border-hairline);
-    background: #12121A;
-    color: var(--text-muted);
+    border: 1px solid #262522;
+    background: #141413;
+    color: #a09d96;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     cursor: pointer;
     transition: all 0.12s ease;
   }
+  .ap-source-chip:hover {
+    background: #1c1b19;
+    border-color: #363430;
+    color: #faf9f5;
+  }
   .ap-source-chip.active {
-    color: #6EE7B7;
-    border-color: rgba(16, 185, 129, 0.35);
-    background: rgba(16, 185, 129, 0.1);
+    color: #faf9f5;
+    border-color: #363430;
+    border-left: 2px solid #10b981;
+    background: #1c1b19;
   }
 
   /* Layer 4: Follow-up Action Chips (.ap-followups) */
@@ -3489,11 +3450,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 4px 9px;
-    border-radius: 5px;
-    border: 1px solid var(--border-hairline);
-    background: #14141E;
-    color: var(--text-secondary);
+    padding: 3.5px 9px;
+    border-radius: 4px;
+    border: 1px solid #262522;
+    background: #141413;
+    color: #a09d96;
     font-family: var(--font-sans);
     font-size: var(--fs-2xs);
     font-weight: 500;
@@ -3505,9 +3466,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: all 0.14s ease;
   }
   .ap-followup:hover {
-    background: #1C1C2A;
-    color: var(--text-primary);
-    border-color: var(--border-strong);
+    background: #1c1b19;
+    color: #faf9f5;
+    border-color: #363430;
   }
 
   /* ── Activity Subview (#agent-activity-view) ── */
@@ -3544,14 +3505,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     text-align: center;
     color: var(--text-muted);
     font-size: var(--fs-xs);
-    border: 1px dashed var(--border-hairline);
-    border-radius: 7px;
+    border: 1px dashed #262522;
+    border-radius: 6px;
   }
   .ap-activity-item {
     padding: 9px 11px;
-    border-radius: 7px;
-    background: #101016;
-    border: 1px solid var(--border-hairline);
+    border-radius: 6px;
+    background: #141413;
+    border: 1px solid #262522;
     display: flex;
     flex-direction: column;
     gap: 5px;
@@ -3569,7 +3530,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    color: #7DD3FC;
+    color: #d4d2ca;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -3594,8 +3555,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ap-mini-btn {
     padding: 2px 7px;
     border-radius: 4px;
-    border: 1px solid var(--border-hairline);
-    background: #15151F;
+    border: 1px solid #262522;
+    background: #1c1b19;
     color: var(--text-secondary);
     font-family: var(--font-sans);
     font-size: var(--fs-2xs);
@@ -3604,21 +3565,21 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ap-mini-btn:hover {
     color: var(--text-primary);
-    border-color: var(--border-strong);
-    background: #1D1D29;
+    border-color: #363430;
+    background: #242320;
   }
   .ap-mini-btn.danger:hover {
-    color: #FDA4AF;
+    color: #fb7185;
     border-color: rgba(244, 63, 94, 0.35);
-    background: rgba(244, 63, 94, 0.14);
+    background: rgba(244, 63, 94, 0.12);
   }
 
   /* ── Single Unified Composer & Slash / Mention Popover (.ap-composer) ── */
   .ap-composer {
     position: relative;
     padding: 10px 12px 12px 12px;
-    background: #09090D;
-    border-top: 1px solid var(--border-hairline);
+    background: var(--bg-drawer);
+    border-top: 1px solid #262522;
     flex-shrink: 0;
     min-width: 0;
   }
@@ -3627,8 +3588,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     left: 12px;
     right: 12px;
     bottom: calc(100% + 4px);
-    background: #111119;
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: #141413;
+    border: 1px solid #262522;
     border-radius: 8px;
     box-shadow: 0 18px 46px rgba(0, 0, 0, 0.88);
     padding: 5px;
@@ -3661,7 +3622,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: background 0.12s ease, color 0.12s ease;
   }
   .ap-pop-item:hover {
-    background: #1A1A26;
+    background: #242320;
     color: var(--text-primary);
   }
   .ap-pop-left {
@@ -3686,8 +3647,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     min-width: 0;
   }
   .ap-composer-box {
-    background: #111118;
-    border: 1px solid rgba(255, 255, 255, 0.13);
+    background: #0d0d0c;
+    border: 1px solid #262522;
     border-radius: 8px;
     padding: 8px 10px 7px 10px;
     display: flex;
@@ -3696,8 +3657,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: border-color 0.15s ease, background 0.15s ease;
   }
   .ap-composer-box:focus-within {
-    border-color: rgba(165, 180, 252, 0.42);
-    background: #14141D;
+    border-color: #363430;
+    background: #141413;
   }
   #agent-composer-input {
     width: 100%;
@@ -3744,16 +3705,18 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: all 0.12s ease;
   }
   .ap-tool-btn:hover {
-    background: #1B1B26;
+    background: #1c1b19;
     color: var(--text-primary);
-    border-color: var(--border-hairline);
+    border-color: #262522;
   }
   .ap-intent-hint {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    color: var(--text-muted);
-    padding: 1.5px 6px;
+    color: #a09d96;
+    padding: 1.5px 6.5px;
     border-radius: 4px;
+    background: #141413;
+    border: 1px solid #262522;
     cursor: pointer;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -3765,19 +3728,16 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-block;
   }
   .ap-intent-hint.intent-weave {
-    color: #FCD34D;
-    background: rgba(245, 158, 11, 0.1);
-    border: 1px solid rgba(245, 158, 11, 0.25);
+    color: #faf9f5;
+    border-left: 2px solid #f59e0b;
   }
   .ap-intent-hint.intent-ask {
-    color: var(--text-muted);
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid var(--border-hairline);
+    color: #a09d96;
+    border-left: 2px solid #6c6a64;
   }
   .ap-intent-hint.intent-cmd {
-    color: #A5B4FC;
-    background: rgba(99, 102, 241, 0.12);
-    border: 1px solid rgba(129, 140, 248, 0.28);
+    color: #faf9f5;
+    border-left: 2px solid #818cf8;
   }
   .ap-composer-right {
     display: inline-flex;
@@ -3788,38 +3748,49 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ap-model-pill {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 5.5px;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    color: var(--text-secondary);
-    padding: 2.5px 7px;
-    border-radius: 5px;
-    background: #0D0D13;
-    border: 1px solid var(--border-hairline);
+    color: #d4d2ca;
+    padding: 2.5px 7.5px;
+    border-radius: 4px;
+    background: #141413;
+    border: 1px solid #262522;
     white-space: nowrap;
     cursor: pointer;
     transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
   }
   .ap-model-pill:hover {
-    background: #161622;
-    border-color: rgba(165, 180, 252, 0.36);
-    color: var(--text-primary);
+    background: #1c1b19;
+    border-color: #363430;
+    color: #faf9f5;
   }
   .ap-model-scope-tag {
     display: inline-flex;
     align-items: center;
-    padding: 0.5px 4.5px;
+    gap: 4px;
+    padding: 0 5px;
     border-radius: 3px;
     font-size: 9.5px;
     font-weight: 600;
-    background: rgba(255, 255, 255, 0.06);
-    color: var(--text-muted);
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    background: #0d0d0c;
+    color: #a09d96;
+    border: 1px solid #262522;
+  }
+  .ap-model-scope-tag::before {
+    content: "";
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: #10b981;
+    flex-shrink: 0;
   }
   .ap-model-scope-tag.is-project {
-    background: rgba(245, 158, 11, 0.14);
-    color: #FCD34D;
-    border-color: rgba(245, 158, 11, 0.34);
+    color: #faf9f5;
+    border-color: #363430;
+  }
+  .ap-model-scope-tag.is-project::before {
+    background: #f59e0b;
   }
   .ap-send-btn {
     width: 26px;
@@ -3842,7 +3813,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transform: scale(0.96);
   }
 
-  /* ── Redesigned Settings Modal: 3-Tab Segmented Shell + 2-Scope BYOK Architecture (Global Default vs Project Policy) ── */
+  /* ── Redesigned Settings Modal: Flat Hairline Architecture + 2-Scope BYOK Router ── */
   .ks-sr-only {
     position: absolute !important;
     width: 1px !important;
@@ -3864,9 +3835,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     align-items: center;
-    background: #0D0D0C;
+    background: #0d0d0c;
     border: 1px solid #262522;
-    border-radius: 9px;
+    border-radius: 8px;
     padding: 3px;
     gap: 0;
   }
@@ -3878,8 +3849,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     width: calc((100% - 6px) / 3);
     border-radius: 6px;
     background: #242320;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.42);
+    border: 1px solid #363430;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
     transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
     pointer-events: none;
     z-index: 0;
@@ -3901,7 +3872,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border: none;
     border-radius: 6px;
     background: transparent;
-    color: #A09D96;
+    color: #a09d96;
     font-family: var(--font-sans);
     font-size: 12px;
     font-weight: 500;
@@ -3910,135 +3881,67 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: color 0.16s ease;
   }
   .ks-settings-nav-btn:hover {
-    color: #D4D2CA;
+    color: #d4d2ca;
   }
   .ks-settings-nav-btn.active {
-    color: #FAF9F5;
+    color: #faf9f5;
     font-weight: 600;
-  }
-  .ks-tab-pill {
-    font-family: var(--font-mono);
-    font-size: 9.5px;
-    font-weight: 600;
-    padding: 1px 5.5px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    color: #A09D96;
-  }
-  .ks-tab-pill.is-global {
-    background: rgba(16, 185, 129, 0.12);
-    border-color: rgba(16, 185, 129, 0.32);
-    color: #6EE7B7;
-  }
-  .ks-tab-pill.is-project {
-    background: rgba(245, 158, 11, 0.14);
-    border-color: rgba(245, 158, 11, 0.36);
-    color: #FCD34D;
   }
   .ks-settings-body {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    padding: 16px 22px;
+    padding: 16px 22px 20px 22px;
     display: flex;
     flex-direction: column;
-    gap: 14px;
+    gap: 0;
   }
   .ks-settings-pane {
     display: none;
     flex-direction: column;
-    gap: 12px;
+    gap: 0;
   }
   #ks-settings-modal[data-active-settings-tab="workspace"] .ks-settings-pane[data-settings-pane="workspace"],
   #ks-settings-modal[data-active-settings-tab="byok"] .ks-settings-pane[data-settings-pane="byok"],
   #ks-settings-modal[data-active-settings-tab="mcp"] .ks-settings-pane[data-settings-pane="mcp"] {
     display: flex;
   }
-  .ks-settings-card-group {
-    background: #141413;
-    border: 1px solid #262522;
-    border-radius: 10px;
-    padding: 12px 13px;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-  }
-  .ks-settings-group-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 0 2px 4px 2px;
-    min-width: 0;
-  }
-  .ks-settings-group-label {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-family: var(--font-sans);
-    font-size: 12.5px;
-    font-weight: 600;
-    color: #FAF9F5;
-    white-space: nowrap;
-    flex-shrink: 0;
-  }
-  .ks-settings-group-desc {
-    font-size: var(--fs-2xs);
-    color: #6C6A64;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    min-width: 0;
-  }
 
-  /* ── BYOK Tab: 1. Effective Route Banner ── */
+  /* ── BYOK Tab: 1. Flat Effective Route Strip (Zero Outer Box Border) ── */
   .ks-byok-effective-strip {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 10px 13px;
-    border-radius: 9px;
-    background: #0F0F0E;
-    border: 1px solid #262522;
+    gap: 10px;
+    padding: 0 2px 12px 2px;
+    border-bottom: 1px solid #242320;
+    margin-bottom: 12px;
     flex-wrap: wrap;
   }
   .ks-byok-eff-left {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-  }
-  .ks-byok-eff-caption {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    font-family: var(--font-mono);
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    color: #A09D96;
+    gap: 8px;
+    min-width: 0;
   }
   .ks-live-dot {
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: #10B981;
+    background: #10b981;
     flex-shrink: 0;
   }
   .ks-live-dot.is-project {
-    background: #F59E0B;
+    background: #f59e0b;
   }
   .ks-byok-eff-route {
-    display: flex;
-    align-items: center;
-    gap: 7px;
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
     font-family: var(--font-mono);
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 600;
-    color: #FAF9F5;
+    color: #faf9f5;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -4046,7 +3949,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-byok-eff-url {
     font-weight: 400;
     font-size: 11px;
-    color: #6C6A64;
+    color: #6c6a64;
   }
   .ks-byok-eff-right {
     display: inline-flex;
@@ -4060,82 +3963,105 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 5px;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    font-weight: 600;
-    padding: 2.5px 8px;
-    border-radius: 5px;
-    background: rgba(16, 185, 129, 0.12);
-    border: 1px solid rgba(16, 185, 129, 0.32);
-    color: #6EE7B7;
+    font-weight: 500;
+    padding: 2px 7.5px;
+    border-radius: 4px;
+    background: #141413;
+    border: 1px solid #262522;
+    color: #d4d2ca;
     white-space: nowrap;
   }
+  .ks-byok-scope-badge::before {
+    content: "";
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #10b981;
+    flex-shrink: 0;
+  }
   .ks-byok-scope-badge.is-project {
-    background: rgba(245, 158, 11, 0.14);
-    border-color: rgba(245, 158, 11, 0.36);
-    color: #FCD34D;
+    color: #faf9f5;
+  }
+  .ks-byok-scope-badge.is-project::before {
+    background: #f59e0b;
   }
   .ks-byok-env-hint {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    color: #A09D96;
-    padding: 2.5px 7px;
-    border-radius: 5px;
+    color: #a09d96;
+    padding: 2px 7.5px;
+    border-radius: 4px;
     background: #141413;
     border: 1px solid #262522;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    max-width: 240px;
+    max-width: 220px;
   }
   .ks-byok-env-hint.is-ready {
-    color: #6EE7B7;
-    border-color: rgba(16, 185, 129, 0.25);
+    color: #d4d2ca;
+    border-left: 2px solid #10b981;
   }
 
-  /* ── BYOK Tab: 2. Dual-Scope Switcher Cards (Global Default vs Current Project) ── */
+  /* ── BYOK Tab: 2. Single Recessed 2-Scope Segmented Switcher (Global Default vs Current Project) ── */
   .ks-byok-scope-switcher {
+    position: relative;
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 8px;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 8px;
+    background: #0d0d0c;
+    border: 1px solid #262522;
+    margin-bottom: 12px;
+    isolation: isolate;
+  }
+  .ks-byok-scope-slider {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 3px;
+    width: calc(50% - 5px);
+    border-radius: 6px;
+    background: #242320;
+    border: 1px solid #363430;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+    pointer-events: none;
+    z-index: 0;
+    transform: translate3d(0, 0, 0);
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #ks-settings-modal[data-byok-scope-view="project"] .ks-byok-scope-slider {
+    transform: translate3d(calc(100% + 4px), 0, 0);
   }
   .ks-byok-scope-tab {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-    padding: 10px 12px;
-    border-radius: 9px;
-    background: #0F0F0E;
-    border: 1px solid #262522;
-    color: #A09D96;
-    text-align: left;
-    cursor: pointer;
-    transition: background 0.16s ease, border-color 0.16s ease, color 0.16s ease;
-    min-width: 0;
-  }
-  .ks-byok-scope-tab:hover {
-    background: #161514;
-    border-color: #363430;
-    color: #D4D2CA;
-  }
-  .ks-byok-scope-tab.active {
-    background: #242320;
-    border-color: rgba(250, 249, 245, 0.24);
-    color: #FAF9F5;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  }
-  .ks-byok-scope-tab-top {
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    width: 100%;
+    padding: 7px 11px;
+    border-radius: 6px;
+    background: transparent;
+    border: none;
+    color: #a09d96;
+    text-align: left;
+    cursor: pointer;
+    transition: color 0.16s ease;
     min-width: 0;
+  }
+  .ks-byok-scope-tab:hover {
+    color: #d4d2ca;
+  }
+  .ks-byok-scope-tab.active {
+    color: #faf9f5;
   }
   .ks-byok-scope-tab-title {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 600;
     color: inherit;
     min-width: 0;
@@ -4147,134 +4073,107 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-family: var(--font-mono);
     font-size: 11px;
     font-weight: 500;
-    color: #D4D2CA;
-    background: rgba(255, 255, 255, 0.06);
-    padding: 1px 5px;
-    border-radius: 4px;
+    color: #a09d96;
   }
   .ks-byok-scope-tab-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4.5px;
     font-family: var(--font-mono);
-    font-size: 9.5px;
-    font-weight: 600;
-    padding: 1.5px 6px;
+    font-size: 10px;
+    font-weight: 500;
+    padding: 1px 6px;
     border-radius: 4px;
     background: #141413;
     border: 1px solid #262522;
-    color: #A09D96;
+    color: #a09d96;
     white-space: nowrap;
     flex-shrink: 0;
   }
-  .ks-byok-scope-tab-tag.is-global {
-    color: #6EE7B7;
-    border-color: rgba(16, 185, 129, 0.28);
-    background: rgba(16, 185, 129, 0.1);
+  .ks-byok-scope-tab-tag::before {
+    content: "";
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: #6c6a64;
+    flex-shrink: 0;
+  }
+  .ks-byok-scope-tab-tag.is-global::before {
+    background: #10b981;
   }
   .ks-byok-scope-tab-tag.is-project {
-    color: #FCD34D;
-    border-color: rgba(245, 158, 11, 0.34);
-    background: rgba(245, 158, 11, 0.12);
+    color: #faf9f5;
+  }
+  .ks-byok-scope-tab-tag.is-project::before {
+    background: #f59e0b;
   }
   .ks-byok-scope-tab-meta {
-    font-family: var(--font-mono);
-    font-size: 11px;
-    color: #6C6A64;
-    width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .ks-byok-scope-tab.active .ks-byok-scope-tab-meta {
-    color: #A09D96;
+    display: none;
   }
 
-  /* ── BYOK Tab: 3. Project Routing Policy Selector (Inherit Global vs Custom Project Endpoint) ── */
+  /* ── BYOK Tab: 3. Flat Project Routing Policy Row (Zero Nested Card Box) ── */
   .ks-byok-project-policy-bar {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px;
-    padding: 10px 12px;
-    border-radius: 9px;
-    background: #141413;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 2px 2px 12px 2px;
+    border-bottom: 1px solid #242320;
+    margin-bottom: 12px;
+  }
+  .ks-byok-policy-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 6px;
+    background: #0d0d0c;
     border: 1px solid #262522;
+    flex-shrink: 0;
   }
   .ks-byok-policy-btn {
-    display: flex;
-    align-items: flex-start;
-    gap: 8px;
-    padding: 8px 10px;
-    border-radius: 7px;
-    background: #0D0D0C;
-    border: 1px solid #1E1D1A;
-    color: #A09D96;
-    text-align: left;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: 4px;
+    background: transparent;
+    border: none;
+    color: #a09d96;
+    font-family: var(--font-sans);
+    font-size: 11.5px;
+    font-weight: 500;
     cursor: pointer;
-    transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
-    min-width: 0;
+    white-space: nowrap;
+    transition: background 0.14s ease, color 0.14s ease;
   }
   .ks-byok-policy-btn:hover {
-    background: #181715;
-    border-color: #363430;
-    color: #FAF9F5;
+    color: #d4d2ca;
   }
   .ks-byok-policy-btn.active {
-    background: #1C1B19;
-    border-color: rgba(250, 249, 245, 0.22);
-    color: #FAF9F5;
-  }
-  .ks-byok-policy-radio {
-    width: 12px;
-    height: 12px;
-    border-radius: 50%;
-    border: 1.5px solid #6C6A64;
-    margin-top: 2px;
-    flex-shrink: 0;
-    position: relative;
-    transition: border-color 0.15s ease;
-  }
-  .ks-byok-policy-btn.active[data-byok-proj-policy="inherit"] .ks-byok-policy-radio {
-    border-color: #10B981;
-  }
-  .ks-byok-policy-btn.active[data-byok-proj-policy="inherit"] .ks-byok-policy-radio::after {
-    content: "";
-    position: absolute;
-    inset: 2px;
-    border-radius: 50%;
-    background: #10B981;
-  }
-  .ks-byok-policy-btn.active[data-byok-proj-policy="custom"] .ks-byok-policy-radio {
-    border-color: #F59E0B;
-  }
-  .ks-byok-policy-btn.active[data-byok-proj-policy="custom"] .ks-byok-policy-radio::after {
-    content: "";
-    position: absolute;
-    inset: 2px;
-    border-radius: 50%;
-    background: #F59E0B;
-  }
-  .ks-byok-policy-text {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    min-width: 0;
-  }
-  .ks-byok-policy-text strong {
-    font-size: 12px;
+    background: #242320;
+    color: #faf9f5;
     font-weight: 600;
-    color: inherit;
-    white-space: nowrap;
   }
-  .ks-byok-policy-text span {
-    font-size: 11px;
-    color: #6C6A64;
-    line-height: 1.35;
+  .ks-byok-policy-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #6c6a64;
+    flex-shrink: 0;
+  }
+  .ks-byok-policy-btn.active[data-byok-proj-policy="inherit"] .ks-byok-policy-dot {
+    background: #10b981;
+  }
+  .ks-byok-policy-btn.active[data-byok-proj-policy="custom"] .ks-byok-policy-dot {
+    background: #f59e0b;
   }
 
-  /* ── BYOK Tab: 4. Read-Only Inherited Snapshot Card (when Project Policy == Inherit) ── */
+  /* ── BYOK Tab: 4. Flat Inherited Snapshot View (Zero Outer Border) ── */
   .ks-byok-inherited-card {
-    padding: 12px 14px;
-    border-radius: 9px;
-    background: #141413;
-    border: 1px solid #262522;
+    padding: 2px;
+    background: transparent;
+    border: none;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -4292,68 +4191,66 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 6px;
     font-size: 12px;
     font-weight: 600;
-    color: #D4D2CA;
+    color: #d4d2ca;
   }
   .ks-byok-inherited-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 7px 10px;
+    gap: 0 20px;
+    border-top: 1px solid #242320;
   }
   .ks-byok-kv-cell {
-    padding: 7px 10px;
-    border-radius: 6px;
-    background: #0D0D0C;
-    border: 1px solid #1E1D1A;
+    padding: 9px 2px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid #242320;
     display: flex;
-    flex-direction: column;
-    gap: 2px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
     min-width: 0;
   }
   .ks-byok-kv-label {
-    font-size: 10.5px;
-    color: #6C6A64;
+    font-size: 11.5px;
+    color: #a09d96;
+    white-space: nowrap;
   }
   .ks-byok-kv-val {
     font-family: var(--font-mono);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 500;
-    color: #FAF9F5;
+    color: #faf9f5;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .ks-byok-inherited-note {
     font-size: 11.5px;
-    color: #A09D96;
+    color: #a09d96;
     line-height: 1.5;
-    padding: 7px 10px;
-    border-radius: 6px;
-    background: rgba(16, 185, 129, 0.06);
-    border: 1px solid rgba(16, 185, 129, 0.18);
+    padding: 4px 0 4px 10px;
+    border-left: 2px solid #10b981;
+    background: transparent;
   }
   .ks-byok-inherited-note.is-pending-revert {
-    background: rgba(245, 158, 11, 0.09);
-    border-color: rgba(245, 158, 11, 0.28);
-    color: #FCD34D;
+    border-left-color: #f59e0b;
+    color: #faf9f5;
   }
 
-  /* ── BYOK Tab: 5. Endpoint Editor Card & 4-Provider Quick Preset Grid ── */
+  /* ── BYOK Tab: 5. Flat Endpoint Form Section (Zero Outer Card Border) ── */
   .ks-byok-card {
-    padding: 12px 14px;
-    border-radius: 9px;
-    background: #141413;
-    border: 1px solid #262522;
+    padding: 0;
+    background: transparent;
+    border: none;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
   }
   .ks-byok-editor-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding-bottom: 8px;
-    border-bottom: 1px solid #1E1D1A;
     flex-wrap: wrap;
   }
   .ks-byok-editor-title {
@@ -4362,37 +4259,38 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 6px;
     font-size: 12px;
     font-weight: 600;
-    color: #FAF9F5;
+    color: #d4d2ca;
   }
   .ks-byok-provider-cards {
     display: grid;
     grid-template-columns: repeat(4, 1fr);
-    gap: 6px;
+    gap: 3px;
+    padding: 3px;
+    background: #0d0d0c;
+    border: 1px solid #262522;
+    border-radius: 7px;
   }
   .ks-provider-preset-btn {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 2px;
-    padding: 6.5px 8px;
-    border-radius: 6px;
-    background: #0D0D0C;
-    border: 1px solid #1E1D1A;
-    color: #A09D96;
+    gap: 1px;
+    padding: 6px 8px;
+    border-radius: 5px;
+    background: transparent;
+    border: none;
+    color: #a09d96;
     text-align: left;
     cursor: pointer;
-    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+    transition: background 0.14s ease, color 0.14s ease;
     min-width: 0;
   }
   .ks-provider-preset-btn:hover {
-    background: #181715;
-    border-color: #363430;
-    color: #FAF9F5;
+    color: #faf9f5;
   }
   .ks-provider-preset-btn.active {
     background: #242320;
-    border-color: rgba(204, 120, 92, 0.52);
-    color: #FAF9F5;
+    color: #faf9f5;
   }
   .ks-provider-preset-name {
     font-size: 11.5px;
@@ -4406,7 +4304,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-provider-preset-sub {
     font-family: var(--font-mono);
     font-size: 9.5px;
-    color: #6C6A64;
+    color: #6c6a64;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -4415,12 +4313,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-byok-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 9px 10px;
+    gap: 10px 12px;
   }
   .ks-byok-field {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 5px;
     min-width: 0;
   }
   .ks-byok-field.span-2 {
@@ -4428,13 +4326,13 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-byok-field-label {
     font-size: var(--fs-2xs);
-    color: #A09D96;
+    color: #a09d96;
     font-weight: 500;
   }
   .ks-byok-field > input {
     width: 100%;
-    background: #0D0D0C;
-    color: #FAF9F5;
+    background: #0d0d0c;
+    color: #faf9f5;
     border: 1px solid #262522;
     border-radius: 6px;
     padding: 6.5px 9px;
@@ -4452,7 +4350,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     align-items: center;
     justify-content: space-between;
     gap: 10px;
-    padding-top: 4px;
+    padding-top: 12px;
+    margin-top: 12px;
+    border-top: 1px solid #242320;
     flex-wrap: wrap;
   }
   .ks-byok-target-path {
@@ -4461,24 +4361,28 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 5px;
     font-family: var(--font-mono);
     font-size: 11px;
-    color: #6C6A64;
+    color: #6c6a64;
   }
   .ks-byok-target-path code {
-    color: #A09D96;
-    background: #0D0D0C;
-    border: 1px solid #1E1D1A;
+    color: #d4d2ca;
+    background: #141413;
+    border: 1px solid #262522;
     padding: 1.5px 6px;
     border-radius: 4px;
   }
   .ks-mcp-row {
-    padding: 10px 12px;
-    border-radius: 8px;
-    background: #0F0F0E;
-    border: 1px solid #1E1D1A;
+    padding: 12px 2px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid #242320;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 7px;
     min-width: 0;
+  }
+  .ks-mcp-row:last-child {
+    border-bottom: none;
+    padding-bottom: 2px;
   }
   .ks-mcp-row-head {
     display: flex;
@@ -4490,7 +4394,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-mcp-name {
     font-size: 12.5px;
     font-weight: 600;
-    color: #FAF9F5;
+    color: #faf9f5;
     white-space: nowrap;
   }
   .ks-mcp-actions {
@@ -4506,19 +4410,19 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-mcp-code {
     font-family: var(--font-mono);
     font-size: 11.5px;
-    color: #D4D2CA;
-    background: #08080A;
+    color: #d4d2ca;
+    background: #0d0d0c;
     border: 1px solid #262522;
     border-radius: 5px;
-    padding: 5px 8px;
+    padding: 5.5px 9px;
     overflow-x: auto;
     white-space: nowrap;
   }
 
   /* Collapsible Project Panorama Overview Drawer */
   .project-overview-drawer {
-    background: #0C0C10;
-    border-bottom: 1px solid var(--border-hairline);
+    background: #0d0d0c;
+    border-bottom: 1px solid #262522;
     padding: 0 14px;
     max-height: 0;
     opacity: 0;
@@ -4556,11 +4460,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .proj-mode-tag {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    padding: 1px 6px;
+    padding: 1px 6.5px;
     border-radius: 4px;
-    background: #16161E;
-    color: var(--text-secondary);
-    border: 1px solid var(--border-hairline);
+    background: #141413;
+    color: #a09d96;
+    border: 1px solid #262522;
     white-space: nowrap;
     flex-shrink: 0;
   }
@@ -4578,8 +4482,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex-shrink: 0;
   }
   .proj-kpi-box {
-    background: #111116;
-    border: 1px solid var(--border-hairline);
+    background: #141413;
+    border: 1px solid #262522;
     border-radius: 6px;
     padding: 5px 10px;
     display: flex;
@@ -4594,10 +4498,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-weight: 650;
     color: var(--text-primary);
   }
-  .proj-kpi-box.emerald .kpi-val { color: #34D399; }
-  .proj-kpi-box.amber .kpi-val { color: #FBBF24; }
-  .proj-kpi-box.rose .kpi-val { color: #FB7185; }
-  .proj-kpi-box.indigo .kpi-val { color: #A5B4FC; }
+  .proj-kpi-box.emerald .kpi-val { color: #34d399; }
+  .proj-kpi-box.amber .kpi-val { color: #fbbf24; }
+  .proj-kpi-box.rose .kpi-val { color: #fb7185; }
+  .proj-kpi-box.indigo .kpi-val { color: #a5b4fc; }
   .proj-kpi-box .kpi-lbl {
     font-size: var(--fs-2xs);
     color: var(--text-muted);
@@ -4609,21 +4513,21 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 8px;
   }
   .proj-doc-card {
-    background: #111116;
-    border: 1px solid var(--border-hairline);
+    background: #141413;
+    border: 1px solid #262522;
     border-radius: 6px;
     padding: 8px 10px;
     cursor: pointer;
     transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
   }
   .proj-doc-card:hover {
-    transform: translateY(-1.5px);
-    border-color: var(--border-strong);
-    background: var(--bg-elevated);
+    transform: translateY(-1px);
+    border-color: #363430;
+    background: #1c1b19;
   }
   .proj-doc-card.active {
-    border-color: rgba(255, 255, 255, 0.25);
-    background: #181822;
+    border-color: #363430;
+    background: #1c1b19;
   }
   .proj-doc-card-top {
     display: flex;
@@ -4636,21 +4540,23 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .proj-doc-kind-badge {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    font-weight: 600;
+    font-weight: 500;
     padding: 1px 6px;
     border-radius: 4px;
-    background: #1B1B24;
-    color: var(--text-secondary);
+    background: #0d0d0c;
+    border: 1px solid #262522;
+    border-left: 2px solid #10b981;
+    color: #d4d2ca;
     white-space: nowrap;
     flex-shrink: 0;
   }
   .proj-doc-kind-badge.principle {
-    background: rgba(245, 158, 11, 0.15);
-    color: #FCD34D;
+    border-left-color: #f59e0b;
+    color: #faf9f5;
   }
   .proj-doc-kind-badge.source {
-    background: rgba(99, 102, 241, 0.16);
-    color: #A5B4FC;
+    border-left-color: #818cf8;
+    color: #faf9f5;
   }
   .proj-doc-path {
     font-family: var(--font-mono);
@@ -4966,18 +4872,19 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex-shrink: 0;
   }
   .tl-metric-pill {
-    padding: 2px 6px;
+    padding: 2px 6.5px;
     border-radius: 4px;
-    background: #101016;
-    border: 1px solid var(--border-hairline);
+    background: #141413;
+    border: 1px solid #262522;
     color: var(--text-secondary);
     white-space: nowrap;
     flex-shrink: 0;
   }
   .tl-metric-pill.restored-active {
-    background: #0A221A;
-    border-color: #10B981;
-    color: #6EE7B7;
+    background: #141413;
+    border-color: #262522;
+    border-left: 2px solid #10b981;
+    color: #faf9f5;
   }
 
   /* Recessed Chronograph Vernier Ruler Well (Zero Gradients!) */
@@ -5193,8 +5100,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transform: translateX(-50%) translateY(6px);
     min-width: 248px;
     max-width: 320px;
-    background: #0F0F15;
-    border: 1px solid var(--border-strong);
+    background: #141413;
+    border: 1px solid #262522;
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.78);
     border-radius: 7px;
     padding: 8px 11px;
@@ -5217,7 +5124,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: var(--text-primary);
     margin-bottom: 4px;
     padding-bottom: 4px;
-    border-bottom: 1px solid var(--border-hairline);
+    border-bottom: 1px solid #262522;
     white-space: nowrap;
   }
   .tl-pop-summary {
@@ -5234,11 +5141,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-size: var(--fs-2xs);
   }
   .tl-pop-node-chip {
-    padding: 1px 5px;
-    border-radius: 3px;
-    background: #181822;
-    color: #E4E4E7;
-    border: 1px solid var(--border-hairline);
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #0d0d0c;
+    color: #faf9f5;
+    border: 1px solid #262522;
     white-space: nowrap;
   }
 
@@ -5324,7 +5231,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transform: translateY(0) scale(1);
   }
   .ks-settings-card {
-    width: min(648px, 94vw);
+    width: min(636px, 94vw);
     max-height: 86vh;
     padding: 0;
     overflow: hidden;
@@ -5382,22 +5289,30 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-settings-section {
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 0;
   }
   .ks-settings-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 14px;
-    padding: 10px 13px;
-    border-radius: 8px;
-    background: #0f0f0e;
-    border: 1px solid #1e1d1a;
+    gap: 16px;
+    padding: 12px 2px;
+    border-radius: 0;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid #242320;
+  }
+  .ks-settings-row:first-child {
+    padding-top: 2px;
+  }
+  .ks-settings-row:last-child {
+    border-bottom: none;
+    padding-bottom: 2px;
   }
   .ks-settings-label-col {
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 2.5px;
     min-width: 0;
   }
   .ks-settings-title {
@@ -5408,7 +5323,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-settings-desc {
     font-size: var(--fs-2xs);
-    color: #a09d96;
+    color: #6c6a64;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -5416,7 +5331,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-settings-row select {
     appearance: none;
     -webkit-appearance: none;
-    background-color: #141413;
+    background-color: #0d0d0c;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a09d96' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 10px center;
@@ -5434,24 +5349,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-settings-row select:hover {
     border-color: #363430;
-    background-color: #1b1a18;
+    background-color: #141413;
   }
   .ks-settings-row select:focus {
     border-color: #363430;
-  }
-  .ks-settings-diag {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 10px 22px;
-    background: #141413;
-    border-top: 1px solid #262522;
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
-    color: #6c6a64;
-    white-space: nowrap;
-    flex-shrink: 0;
   }
   .ks-form-field {
     display: flex;
@@ -5967,10 +5868,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    background: #111117;
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: #141413;
+    border: 1px solid #262522;
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.72);
-    border-radius: 7px;
+    border-radius: 6px;
     padding: 7px 12px;
     font-size: var(--fs-xs);
     color: var(--text-primary);
@@ -5986,11 +5887,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-toast-badge {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    font-weight: 600;
+    font-weight: 500;
     padding: 1px 6px;
-    border-radius: 3px;
-    background: #1D1D28;
-    color: var(--text-primary);
+    border-radius: 4px;
+    background: #0d0d0c;
+    border: 1px solid #262522;
+    color: #faf9f5;
     white-space: nowrap;
     flex-shrink: 0;
   }
@@ -6415,199 +6317,168 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           <button type="button" class="ks-settings-nav-btn" data-settings-tab="byok">
             <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4"/><circle cx="9" cy="13" r="1.2" fill="currentColor"/><circle cx="15" cy="13" r="1.2" fill="currentColor"/><path d="M9 17h6"/></svg>
             <span data-i18n="settings.tabByok">AI 模型与 BYOK</span>
-            <span class="ks-tab-pill is-global" id="settings-tab-byok-pill">GLOBAL</span>
           </button>
           <button type="button" class="ks-settings-nav-btn" data-settings-tab="mcp">
             <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_plug_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5"/><path d="M15 3v5"/><path d="M6 8h12v4a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Z"/><path d="M12 18v3"/></svg>
             <span data-i18n="settings.tabMcp">MCP 外部协同</span>
-            <span class="ks-tab-pill">3</span>
           </button>
         </div>
       </div>
 
       <div class="ks-settings-body">
-        <!-- Pane 1: Workspace & Spatial Sandbox Preferences -->
+        <!-- Pane 1: Pure Workspace UI & Spatial Sandbox Preferences (Zero AI Settings, Zero Nested Cards) -->
         <div class="ks-settings-pane" data-settings-pane="workspace">
-          <div class="ks-settings-card-group">
-            <div class="ks-settings-group-head">
-              <span class="ks-settings-group-label" data-i18n="settings.groupGeneral">界面与协同交互</span>
-              <span class="ks-settings-group-desc" data-i18n="settings.groupGeneralDesc">多语言显示与外部 Agent 实时聚焦行为</span>
+          <div class="ks-settings-row">
+            <div class="ks-settings-label-col">
+              <span class="ks-settings-title" data-i18n="settings.langLabel">界面语言</span>
+              <span class="ks-settings-desc" data-i18n="settings.langDesc">切换全局工作台、时间轴与图谱标签的显示语言</span>
             </div>
-            <div class="ks-settings-row">
-              <div class="ks-settings-label-col">
-                <span class="ks-settings-title" data-i18n="settings.langLabel">界面语言 (Interface Language)</span>
-                <span class="ks-settings-desc" data-i18n="settings.langDesc">切换全局 UI、时间轴与图谱标签的多语言显示</span>
-              </div>
-              <select id="lang-select" title="Switch Interface Language / 切换语言">
-                <option value="zh">简体中文 (zh-CN)</option>
-                <option value="en">English (en-US)</option>
-              </select>
-            </div>
-            <div class="ks-settings-row">
-              <div class="ks-settings-label-col">
-                <span class="ks-settings-title" data-i18n="settings.followLabel">自动跟随外部 Agent</span>
-                <span class="ks-settings-desc" data-i18n="settings.followDesc">外部写入时，画布相机自动聚焦到对应节点</span>
-              </div>
-              <select id="settings-follow-select">
-                <option value="on" data-i18n="settings.followOn">开启</option>
-                <option value="off" data-i18n="settings.followOff">关闭</option>
-              </select>
-            </div>
+            <select id="lang-select" title="Switch Interface Language / 切换语言">
+              <option value="zh">简体中文 (zh-CN)</option>
+              <option value="en">English (en-US)</option>
+            </select>
           </div>
-
-          <div class="ks-settings-card-group">
-            <div class="ks-settings-group-head">
-              <span class="ks-settings-group-label" data-i18n="settings.groupSandbox">多维沙盘与视觉引擎</span>
-              <span class="ks-settings-group-desc" data-i18n="settings.groupSandboxDesc">2D 端口工作流与 3D 等轴测沙盘渲染参数</span>
+          <div class="ks-settings-row">
+            <div class="ks-settings-label-col">
+              <span class="ks-settings-title" data-i18n="settings.layoutLabel">空间布局算法</span>
+              <span class="ks-settings-desc" data-i18n="settings.layoutDesc">控制 2D 端口工作流与 3D 沙盘的节点排布流向</span>
             </div>
-            <div class="ks-settings-row">
-              <div class="ks-settings-label-col">
-                <span class="ks-settings-title" data-i18n="settings.layoutLabel">空间布局算法 (Spatial Layout Algorithm)</span>
-                <span class="ks-settings-desc" data-i18n="settings.layoutDesc">控制 2D 工作流与 3D 沙盘的节点排布与软连接流向</span>
-              </div>
-              <select id="settings-layout-select">
-                <option value="dag_layered" data-i18n="layout.dag">布局: 因果分层 (DAG)</option>
-                <option value="chronological" data-i18n="layout.chrono">布局: 时序星轨 (Timeline)</option>
-                <option value="radial_hub" data-i18n="layout.radial">布局: 中心辐射 (Radial Hub)</option>
-                <option value="compact_matrix" data-i18n="layout.matrix">布局: 领地矩阵 (Matrix)</option>
-              </select>
+            <select id="settings-layout-select">
+              <option value="dag_layered" data-i18n="layout.dag">布局: 因果分层 (DAG)</option>
+              <option value="chronological" data-i18n="layout.chrono">布局: 时序星轨 (Timeline)</option>
+              <option value="radial_hub" data-i18n="layout.radial">布局: 中心辐射 (Radial Hub)</option>
+              <option value="compact_matrix" data-i18n="layout.matrix">布局: 领地矩阵 (Matrix)</option>
+            </select>
+          </div>
+          <div class="ks-settings-row">
+            <div class="ks-settings-label-col">
+              <span class="ks-settings-title" data-i18n="settings.themeLabel">沙盘世界主题</span>
+              <span class="ks-settings-desc" data-i18n="settings.themeDesc">切换 3D 模拟沙盘的地形材质、灯光与拟物建模风格</span>
             </div>
-            <div class="ks-settings-row">
-              <div class="ks-settings-label-col">
-                <span class="ks-settings-title" data-i18n="settings.themeLabel">沙盘世界主题 (Sandbox World Theme)</span>
-                <span class="ks-settings-desc" data-i18n="settings.themeDesc">切换 3D 模拟沙盘的地形材质、灯光与拟物建模风格</span>
-              </div>
-              <select id="settings-theme-select">
-                <option value="tva_timeline" data-i18n="theme.citadel">沙盘: 黑曜石要塞</option>
-                <option value="blueprint_cad" data-i18n="theme.cad">沙盘: 硅基工程台</option>
-                <option value="outer_wilds_stars" data-i18n="theme.cosmos">沙盘: 深空星域</option>
-              </select>
+            <select id="settings-theme-select">
+              <option value="tva_timeline" data-i18n="theme.citadel">沙盘: 黑曜石要塞</option>
+              <option value="blueprint_cad" data-i18n="theme.cad">沙盘: 硅基工程台</option>
+              <option value="outer_wilds_stars" data-i18n="theme.cosmos">沙盘: 深空星域</option>
+            </select>
+          </div>
+          <div class="ks-settings-row">
+            <div class="ks-settings-label-col">
+              <span class="ks-settings-title" data-i18n="settings.edgeIntensityLabel">因果边与粒子视觉模式</span>
+              <span class="ks-settings-desc" data-i18n="settings.edgeIntensityDesc">防视觉疲劳：3D 边与粒子随视角移动动态显化/淡化</span>
             </div>
-            <div class="ks-settings-row">
-              <div class="ks-settings-label-col">
-                <span class="ks-settings-title" data-i18n="settings.edgeIntensityLabel">因果边与粒子视觉模式 (Edge &amp; Particle Focus)</span>
-                <span class="ks-settings-desc" data-i18n="settings.edgeIntensityDesc">防视觉疲劳：3D 边与粒子随视角移动动态显化/淡化</span>
-              </div>
-              <select id="settings-edge-intensity-select">
-                <option value="focus_reactive" data-i18n="settings.edgeFocusReactive">聚焦 + 视角显化 (推荐)</option>
-                <option value="minimal" data-i18n="settings.edgeMinimal">极简低噪 (仅选中脉冲)</option>
-                <option value="full" data-i18n="settings.edgeFull">全量显示 (Full Pulse)</option>
-              </select>
+            <select id="settings-edge-intensity-select">
+              <option value="focus_reactive" data-i18n="settings.edgeFocusReactive">聚焦 + 视角显化 (推荐)</option>
+              <option value="minimal" data-i18n="settings.edgeMinimal">极简低噪 (仅选中脉冲)</option>
+              <option value="full" data-i18n="settings.edgeFull">全量显示 (Full Pulse)</option>
+            </select>
+          </div>
+          <div class="ks-settings-row">
+            <div class="ks-settings-label-col">
+              <span class="ks-settings-title" data-i18n="settings.paddingLabel">3D 案卷领地边界冗余</span>
+              <span class="ks-settings-desc" data-i18n="settings.paddingDesc">为每个 3D 案卷岛屿边缘保留呼吸空间，避免模型拥挤</span>
             </div>
-            <div class="ks-settings-row">
-              <div class="ks-settings-label-col">
-                <span class="ks-settings-title" data-i18n="settings.paddingLabel">3D 案卷领地边界冗余 (3D Territory Margin)</span>
-                <span class="ks-settings-desc" data-i18n="settings.paddingDesc">为每个 3D 案卷岛屿边缘保留呼吸空间，避免模型拥挤</span>
-              </div>
-              <select id="settings-territory-padding-select">
-                <option value="spacious" data-i18n="settings.padSpacious">宽敞冗余 (+96px 推荐)</option>
-                <option value="standard" data-i18n="settings.padStandard">标准间距 (+68px)</option>
-                <option value="compact" data-i18n="settings.padCompact">紧凑沙盘 (+48px)</option>
-              </select>
-            </div>
+            <select id="settings-territory-padding-select">
+              <option value="spacious" data-i18n="settings.padSpacious">宽敞冗余 (+96px 推荐)</option>
+              <option value="standard" data-i18n="settings.padStandard">标准间距 (+68px)</option>
+              <option value="compact" data-i18n="settings.padCompact">紧凑沙盘 (+48px)</option>
+            </select>
           </div>
         </div>
 
-        <!-- Pane 2: 2-Scope BYOK Provider Router (Explicit Global Default vs Per-Project Strategy) -->
+        <!-- Pane 2: Flat 2-Scope BYOK Provider Router (Explicit Global Default vs Per-Project Strategy) -->
         <div class="ks-settings-pane ks-settings-section" id="settings-byok-section" data-settings-pane="byok" data-byok-config="global-default-plus-project-override">
-          <!-- 1. Live Effective Route Banner -->
+          <!-- 1. Flat Live Effective Route Strip -->
           <div class="ks-byok-effective-strip">
             <div class="ks-byok-eff-left">
-              <span class="ks-byok-eff-caption">
-                <i class="ks-live-dot" id="byok-effective-dot"></i>
-                <span data-i18n="settings.byokEffectiveCaption">当前实际生效路由 · EFFECTIVE ROUTE</span>
-              </span>
+              <i class="ks-live-dot" id="byok-effective-dot"></i>
               <div class="ks-byok-eff-route">
                 <span id="byok-effective-route-summary">ollama · qwen2.5:7b</span>
                 <span class="ks-byok-eff-url" id="byok-effective-url-summary">http://127.0.0.1:11434/v1</span>
               </div>
             </div>
             <div class="ks-byok-eff-right">
-              <span class="ks-byok-scope-badge" id="settings-byok-effective-badge">GLOBAL · 全局默认生效中</span>
+              <span class="ks-byok-scope-badge" id="settings-byok-effective-badge">全局默认生效中</span>
               <span class="ks-byok-env-hint" id="settings-byok-env-status">Env: OPENAI_API_KEY</span>
             </div>
           </div>
 
-          <!-- 2. Explicit 2-Scope Switcher Cards (Global Default vs Current Project Strategy) -->
+          <!-- 2. Single Recessed 2-Scope Segmented Switcher (Global Default vs Current Project Strategy) -->
           <div class="ks-byok-scope-switcher" role="tablist" aria-label="BYOK Configuration Scope">
+            <span class="ks-byok-scope-slider" aria-hidden="true"></span>
             <button type="button" class="ks-byok-scope-tab active" data-byok-scope-tab="global">
-              <div class="ks-byok-scope-tab-top">
-                <span class="ks-byok-scope-tab-title">
-                  <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a14.5 14.5 0 0 0 0 18"/><path d="M12 3a14.5 14.5 0 0 1 0 18"/></svg>
-                  <span data-i18n="settings.byokScopeGlobal">全局默认配置</span>
-                </span>
-                <span class="ks-byok-scope-tab-tag is-global">APP DEFAULT</span>
-              </div>
-              <div class="ks-byok-scope-tab-meta" id="byok-scope-global-summary">ollama · qwen2.5:7b · 所有项目默认继承</div>
+              <span class="ks-byok-scope-tab-title">
+                <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a14.5 14.5 0 0 0 0 18"/><path d="M12 3a14.5 14.5 0 0 1 0 18"/></svg>
+                <span data-i18n="settings.byokScopeGlobal">全局默认配置</span>
+              </span>
+              <span class="ks-byok-scope-tab-tag is-global">DEFAULT</span>
+              <span class="ks-byok-scope-tab-meta" id="byok-scope-global-summary"></span>
             </button>
 
             <button type="button" class="ks-byok-scope-tab" data-byok-scope-tab="project">
-              <div class="ks-byok-scope-tab-top">
-                <span class="ks-byok-scope-tab-title">
-                  <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
-                  <span data-i18n="settings.byokScopeProject">当前项目策略</span>
-                  <code id="byok-scope-project-id">2025-risk-audit</code>
-                </span>
-                <span class="ks-byok-scope-tab-tag" id="byok-scope-project-tag">继承全局</span>
-              </div>
-              <div class="ks-byok-scope-tab-meta" id="byok-scope-project-summary">跟随全局默认配置，无需单独维护</div>
+              <span class="ks-byok-scope-tab-title">
+                <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
+                <span data-i18n="settings.byokScopeProject">当前项目策略</span>
+                <code id="byok-scope-project-id">2025-risk-audit</code>
+              </span>
+              <span class="ks-byok-scope-tab-tag" id="byok-scope-project-tag">继承全局</span>
+              <span class="ks-byok-scope-tab-meta" id="byok-scope-project-summary"></span>
             </button>
           </div>
 
           <!-- Hidden checkbox kept synced for backward test & programmatic compatibility -->
           <input type="checkbox" id="settings-byok-override-checkbox" class="ks-sr-only" tabindex="-1" aria-hidden="true" />
 
-          <!-- 3. Project Routing Policy Selector (Only visible when Scope == Project) -->
+          <!-- 3. Flat Project Routing Policy Row (Only visible when Scope == Project) -->
           <div class="ks-byok-project-policy-bar" id="byok-project-policy-bar" style="display:none">
-            <button type="button" class="ks-byok-policy-btn active" data-byok-proj-policy="inherit">
-              <span class="ks-byok-policy-radio"></span>
-              <span class="ks-byok-policy-text">
-                <strong data-i18n="settings.byokPolicyInherit">跟随全局默认 (Inherit Global)</strong>
-                <span data-i18n="settings.byokPolicyInheritSub">直接复用应用级全局配置，保持多项目统一</span>
-              </span>
-            </button>
-            <button type="button" class="ks-byok-policy-btn" data-byok-proj-policy="custom">
-              <span class="ks-byok-policy-radio"></span>
-              <span class="ks-byok-policy-text">
-                <strong data-i18n="settings.byokPolicyCustom">项目独立配置 (Project Custom)</strong>
-                <span data-i18n="settings.byokPolicyCustomSub">为此项目单独指定模型或本地私有网关</span>
-              </span>
-            </button>
+            <div class="ks-settings-label-col">
+              <span class="ks-settings-title" data-i18n="settings.byokPolicyRowLabel">项目模型路由策略</span>
+              <span class="ks-settings-desc" data-i18n="settings.byokPolicyRowDesc">选择直接复用全局默认，或为此项目单独指定专属模型端点</span>
+            </div>
+            <div class="ks-byok-policy-switch">
+              <button type="button" class="ks-byok-policy-btn active" data-byok-proj-policy="inherit">
+                <i class="ks-byok-policy-dot"></i>
+                <span data-i18n="settings.byokPolicyInherit">跟随全局默认</span>
+              </button>
+              <button type="button" class="ks-byok-policy-btn" data-byok-proj-policy="custom">
+                <i class="ks-byok-policy-dot"></i>
+                <span data-i18n="settings.byokPolicyCustom">项目独立配置</span>
+              </button>
+            </div>
           </div>
 
-          <!-- 4A. Read-Only Inherited Snapshot Inspector (Visible when Scope == Project & Policy == Inherit) -->
+          <!-- 4A. Flat Read-Only Inherited Snapshot View (Visible when Scope == Project & Policy == Inherit) -->
           <div class="ks-byok-inherited-card" id="byok-project-inherited-card" style="display:none">
             <div class="ks-byok-inherited-head">
               <span class="ks-byok-inherited-title">
                 <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-                <span data-i18n="settings.byokInheritedCardTitle">当前项目继承自全局默认的参数预览 (.keystone/config.toml)</span>
+                <span data-i18n="settings.byokInheritedCardTitle">当前继承自全局默认的参数 (.keystone/config.toml)</span>
               </span>
               <button type="button" class="ks-btn" id="byok-jump-global-btn"><span data-i18n="settings.byokJumpGlobalBtn">去编辑全局默认 →</span></button>
             </div>
             <div class="ks-byok-inherited-grid">
               <div class="ks-byok-kv-cell">
-                <span class="ks-byok-kv-label" data-i18n="settings.byokProvider">推理引擎 (Provider)</span>
+                <span class="ks-byok-kv-label" data-i18n="settings.byokProvider">推理引擎</span>
                 <span class="ks-byok-kv-val" id="byok-inherit-val-provider">ollama</span>
               </div>
               <div class="ks-byok-kv-cell">
-                <span class="ks-byok-kv-label" data-i18n="settings.byokModel">模型标识 (Model ID)</span>
+                <span class="ks-byok-kv-label" data-i18n="settings.byokModel">模型标识</span>
                 <span class="ks-byok-kv-val" id="byok-inherit-val-model">qwen2.5:7b</span>
               </div>
               <div class="ks-byok-kv-cell">
-                <span class="ks-byok-kv-label" data-i18n="settings.byokBaseUrl">接口地址 (Base URL)</span>
+                <span class="ks-byok-kv-label" data-i18n="settings.byokBaseUrl">接口地址</span>
                 <span class="ks-byok-kv-val" id="byok-inherit-val-url">http://127.0.0.1:11434/v1</span>
               </div>
               <div class="ks-byok-kv-cell">
-                <span class="ks-byok-kv-label" data-i18n="settings.byokKeyEnv">密钥环境变量名 (config.toml)</span>
+                <span class="ks-byok-kv-label" data-i18n="settings.byokKeyEnv">环境变量</span>
                 <span class="ks-byok-kv-val" id="byok-inherit-val-env">OLLAMA_API_KEY</span>
               </div>
             </div>
             <div class="ks-byok-inherited-note" id="byok-inherited-status-note">
-              当前项目正直接复用全局默认配置。若需为当前项目指定专属模型（例如单独走本地 Ollama 或特定 Claude 模型），请点击上方「项目独立配置」。
+              当前项目正直接复用全局默认配置。若需为此项目指定专属模型（例如单独走本地 Ollama 或特定 Claude 模型），请切换上方策略为「项目独立配置」。
             </div>
           </div>
 
-          <!-- 4B. Dedicated Endpoint Form Card (Visible when Scope == Global OR (Scope == Project & Policy == Custom)) -->
+          <!-- 4B. Flat Endpoint Form Section (Visible when Scope == Global OR (Scope == Project & Policy == Custom)) -->
           <div class="ks-byok-card" id="byok-endpoint-editor-card">
             <div class="ks-byok-editor-head">
               <span class="ks-byok-editor-title" id="byok-editor-scope-title">正在编辑：应用级全局默认配置 (.keystone/config.toml)</span>
@@ -6616,7 +6487,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
               </button>
             </div>
 
-            <!-- 4-Provider Quick Preset Cards -->
+            <!-- Segmented 4-Provider Quick Preset Strip -->
             <div class="ks-byok-provider-cards" id="byok-provider-preset-cards">
               <button type="button" class="ks-provider-preset-btn" data-provider-preset="embedded-pi">
                 <span class="ks-provider-preset-name">Embedded Pi</span>
@@ -6675,50 +6546,49 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           </div>
         </div>
 
-        <!-- Pane 3: External Agent Integrations (MCP) -->
+        <!-- Pane 3: External Agent Integrations (MCP) & Follow Behavior -->
         <div class="ks-settings-pane" data-settings-pane="mcp">
-          <div class="ks-settings-card-group">
-            <div class="ks-settings-group-head">
-              <span class="ks-settings-group-label"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_plug_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5"/><path d="M15 3v5"/><path d="M6 8h12v4a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Z"/><path d="M12 18v3"/></svg><span data-i18n="settings.mcpSection">Agent 接入 (MCP)</span></span>
-              <span class="ks-settings-group-desc" data-i18n="settings.mcpDesc">外部 Agent 通过 ks mcp 读写本地案卷，写入会实时出现在助理的「活动」中</span>
+          <div class="ks-settings-row">
+            <div class="ks-settings-label-col">
+              <span class="ks-settings-title" data-i18n="settings.followLabel">自动跟随外部 Agent</span>
+              <span class="ks-settings-desc" data-i18n="settings.followDesc">外部 Agent 通过 MCP 写入时，画布相机自动聚焦到对应节点</span>
             </div>
-            <div class="ks-mcp-row">
-              <div class="ks-mcp-row-head">
-                <span class="ks-mcp-name">Claude Code</span>
-                <span class="ks-mcp-actions">
-                  <button type="button" class="ks-btn" data-copy-mcp="claude_code"><span data-i18n="agent.copyCmd">复制配置</span></button>
-                  <button type="button" class="ks-btn" data-sim-ext="claude_code"><span data-i18n="agent.testTrigger">测试触发</span></button>
-                </span>
-              </div>
-              <code class="ks-mcp-code">claude mcp add keystone -- ks mcp --vault ./my-vault</code>
+            <select id="settings-follow-select">
+              <option value="on" data-i18n="settings.followOn">开启</option>
+              <option value="off" data-i18n="settings.followOff">关闭</option>
+            </select>
+          </div>
+          <div class="ks-mcp-row">
+            <div class="ks-mcp-row-head">
+              <span class="ks-mcp-name">Claude Code</span>
+              <span class="ks-mcp-actions">
+                <button type="button" class="ks-btn" data-copy-mcp="claude_code"><span data-i18n="agent.copyCmd">复制配置</span></button>
+                <button type="button" class="ks-btn" data-sim-ext="claude_code"><span data-i18n="agent.testTrigger">测试触发</span></button>
+              </span>
             </div>
-            <div class="ks-mcp-row">
-              <div class="ks-mcp-row-head">
-                <span class="ks-mcp-name">Cursor / Windsurf</span>
-                <span class="ks-mcp-actions">
-                  <button type="button" class="ks-btn" data-copy-mcp="cursor"><span data-i18n="agent.copyCmd">复制配置</span></button>
-                  <button type="button" class="ks-btn" data-sim-ext="cursor"><span data-i18n="agent.testTrigger">测试触发</span></button>
-                </span>
-              </div>
-              <code class="ks-mcp-code">{{ "mcpServers": {{ "keystone": {{ "command": "ks", "args": ["mcp", "--vault", "./my-vault"] }} }} }}</code>
+            <code class="ks-mcp-code">claude mcp add keystone -- ks mcp --vault ./my-vault</code>
+          </div>
+          <div class="ks-mcp-row">
+            <div class="ks-mcp-row-head">
+              <span class="ks-mcp-name">Cursor / Windsurf</span>
+              <span class="ks-mcp-actions">
+                <button type="button" class="ks-btn" data-copy-mcp="cursor"><span data-i18n="agent.copyCmd">复制配置</span></button>
+                <button type="button" class="ks-btn" data-sim-ext="cursor"><span data-i18n="agent.testTrigger">测试触发</span></button>
+              </span>
             </div>
-            <div class="ks-mcp-row">
-              <div class="ks-mcp-row-head">
-                <span class="ks-mcp-name">Codex CLI</span>
-                <span class="ks-mcp-actions">
-                  <button type="button" class="ks-btn" data-copy-mcp="codex"><span data-i18n="agent.copyCmd">复制配置</span></button>
-                  <button type="button" class="ks-btn" data-sim-ext="codex"><span data-i18n="agent.testTrigger">测试触发</span></button>
-                </span>
-              </div>
-              <code class="ks-mcp-code">codex --mcp "ks mcp --vault ./my-vault"</code>
+            <code class="ks-mcp-code">{{ "mcpServers": {{ "keystone": {{ "command": "ks", "args": ["mcp", "--vault", "./my-vault"] }} }} }}</code>
+          </div>
+          <div class="ks-mcp-row">
+            <div class="ks-mcp-row-head">
+              <span class="ks-mcp-name">Codex CLI</span>
+              <span class="ks-mcp-actions">
+                <button type="button" class="ks-btn" data-copy-mcp="codex"><span data-i18n="agent.copyCmd">复制配置</span></button>
+                <button type="button" class="ks-btn" data-sim-ext="codex"><span data-i18n="agent.testTrigger">测试触发</span></button>
+              </span>
             </div>
+            <code class="ks-mcp-code">codex --mcp "ks mcp --vault ./my-vault"</code>
           </div>
         </div>
-      </div>
-
-      <div class="ks-settings-diag">
-        <span>Storage: Local Markdown + SQLite WAL (&lt;5ms AST Sync)</span>
-        <span>Shortcuts: ⌘K / ⌘J Copilot · ⌘\ Stage · Esc</span>
       </div>
     </div>
   </div>

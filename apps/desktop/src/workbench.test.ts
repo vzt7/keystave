@@ -304,6 +304,8 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('id="byok-project-inherited-card"'));
   assert.ok(html.includes('id="byok-endpoint-editor-card"'));
   assert.ok(html.includes('id="settings-byok-provider-select"'));
+  assert.ok(html.includes('class="ks-byok-scope-slider"'));
+  assert.equal(html.includes("ks-settings-diag"), false);
 
   await client.setVisualTheme("blueprint_cad");
   assert.ok(renderWorkbenchHudHtml(client.getSnapshot()).includes('data-world-profile="silicon_cad_lab"'));

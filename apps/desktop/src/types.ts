@@ -39,9 +39,12 @@ export interface RecentMutationItem {
 }
 
 export interface ByokRouterConfig {
+  enabled?: boolean;
   provider: string;
   model: string;
+  models?: string[];
   base_url: string;
+  api_key?: string;
   api_key_env: string;
   override_global?: boolean;
 }
@@ -51,6 +54,7 @@ export interface ByokConfigSnapshot {
   project_override_enabled: boolean;
   project_config: ByokRouterConfig;
   effective_config: ByokRouterConfig;
+  byok_configured: boolean;
   api_key_env_present: boolean;
 }
 

@@ -37,7 +37,7 @@ All `rel_path` arguments are relative to the active project's Vault root (`cases
 | `distill_principle` | `{ title: string, content: string, linked_nodes?: string[] }` | Appends principle to `principles/core-principles.md` with `-> links:` edges |
 | `create_what_if_branch` | `{ branch_slug: string, pivot_node_id: string, hypothesis_text: string, decision_text: string }` | Creates counterfactual branch in SQLite |
 | `simulate_external_agent_trigger` | `{ agent_name: string, action_kind: string }` | Simulates external MCP write/invalidate/branch event |
-| `configure_byok_provider` | `{ scope?: 'global' \| 'project', override_global?: boolean, provider: string, model: string, base_url: string, api_key_env: string }` | Writes app-wide default BYOK config to `<primary_root>/.keystone/config.toml` (`scope = 'global'`) or optional per-project override to `<project_root>/.keystone/config.toml` (`scope = 'project'`, `override_global = true`). Never persists raw API keys |
+| `configure_byok_provider` | `{ scope?: 'global' \| 'project', enabled?: boolean, override_global?: boolean, provider: string, model: string, models?: string[], base_url: string, api_key?: string, api_key_env?: string }` | Writes app-wide default BYOK fallback config to gitignored `<primary_root>/.keystone/config.toml` (`scope = 'global'`) or optional per-project override to `<project_root>/.keystone/config.toml` (`scope = 'project'`, `override_global = true`), updating `byok_configured` |
 | `undo_last_mutation` | `{ mutation_id?: string }` | Restores `previous_markdown` from `mutation_log` |
 
 ---

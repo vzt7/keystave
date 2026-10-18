@@ -47,13 +47,19 @@ impl Default for VaultSection {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RouterSection {
+    #[serde(default)]
+    pub enabled: bool,
     #[serde(default = "default_provider")]
     pub provider: String,
     #[serde(default = "default_model")]
     pub model: String,
+    #[serde(default = "default_models")]
+    pub models: Vec<String>,
     #[serde(default = "default_base_url")]
     pub base_url: String,
-    #[serde(default = "default_api_key_env")]
+    #[serde(default)]
+    pub api_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub api_key_env: String,
     #[serde(default)]
     pub override_global: bool,
@@ -62,12 +68,55 @@ pub struct RouterSection {
 impl Default for RouterSection {
     fn default() -> Self {
         Self {
+            enabled: false,
             provider: default_provider(),
             model: default_model(),
+            models: default_models(),
             base_url: default_base_url(),
-            api_key_env: default_api_key_env(),
+            api_key: String::new(),
+            api_key_env: String::new(),
             override_global: false,
         }
+    }
+}
+
+impl RouterSection {
+    pub fn normalized_models(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let primary = self.model.trim();
+        if !primary.is_empty() {
+            out.push(primary.to_string());
+        }
+        for m in &self.models {
+            let trimmed = m.trim();
+            if !trimmed.is_empty() && !out.iter().any(|existing| existing == trimmed) {
+                out.push(trimmed.to_string());
+            }
+        }
+        if out.is_empty() {
+            out.push(default_model());
+        }
+        out
+    }
+
+    pub fn is_configured(&self) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let prov = self.provider.trim().to_ascii_lowercase();
+        let is_local_or_gateway = matches!(
+            prov.as_str(),
+            "ollama" | "magpie" | "embedded-pi" | "lmstudio"
+        ) || self.base_url.contains("127.0.0.1")
+            || self.base_url.contains("localhost");
+        let has_key = !self.api_key.trim().is_empty()
+            || (!self.api_key_env.trim().is_empty()
+                && std::env::var(self.api_key_env.trim())
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+                    .is_some());
+        (!self.model.trim().is_empty() || !self.models.is_empty())
+            && (is_local_or_gateway || has_key)
     }
 }
 
@@ -86,11 +135,11 @@ fn default_provider() -> String {
 fn default_model() -> String {
     "qwen2.5:14b".to_string()
 }
+fn default_models() -> Vec<String> {
+    vec!["qwen2.5:14b".to_string(), "qwen2.5:7b".to_string()]
+}
 fn default_base_url() -> String {
     "http://127.0.0.1:11434/v1".to_string()
-}
-fn default_api_key_env() -> String {
-    "KEYSTONE_LLM_API_KEY".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

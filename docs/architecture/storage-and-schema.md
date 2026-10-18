@@ -6,9 +6,9 @@ Each project occupies an isolated `<project_id>/` directory:
 
 ```text
 <workspace-root>/<project_id>/
-├── .gitignore                   # Ignores .keystone/graph.sqlite*
+├── .gitignore                   # Ignores .keystone/graph.sqlite* and .keystone/config.toml
 ├── .keystone/
-│   ├── config.toml              # BYOK routing (`api_key_env`), default mode, theme, viewport
+│   ├── config.toml              # Optional BYOK fallback (`enabled`, `provider`, `model`, `models[]`, `base_url`, `api_key`), default mode, theme, viewport
 │   ├── graph.sqlite             # Derived bi-temporal graph & FTS5 index (rebuildable via `ks rebuild`)
 │   ├── modes/*.yml              # `decision_os.yml`, `narrative_engine.yml`, `adr_architect.yml`
 │   └── themes/*.yml             # `tva_timeline.yml`, `blueprint_cad.yml`, `outer_wilds_stars.yml`

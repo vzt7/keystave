@@ -319,6 +319,10 @@ impl TauriHostBridge {
                     .get("override_global")
                     .and_then(|v| v.as_bool())
                     .unwrap_or(false);
+                let enabled = payload
+                    .get("enabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
                 let provider = payload
                     .get("provider")
                     .and_then(|v| v.as_str())
@@ -327,21 +331,32 @@ impl TauriHostBridge {
                     .get("model")
                     .and_then(|v| v.as_str())
                     .unwrap_or("qwen2.5:14b");
+                let models = payload
+                    .get("models")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_else(|| vec![model.to_string()]);
                 let base_url = payload
                     .get("base_url")
                     .and_then(|v| v.as_str())
                     .unwrap_or("http://127.0.0.1:11434/v1");
-                let api_key_env = payload
-                    .get("api_key_env")
+                let api_key = payload
+                    .get("api_key")
                     .and_then(|v| v.as_str())
-                    .unwrap_or("KEYSTONE_LLM_API_KEY");
+                    .unwrap_or("");
                 let snap = wb.configure_byok_provider(
                     scope,
                     override_global,
+                    enabled,
                     provider,
                     model,
+                    models,
                     base_url,
-                    api_key_env,
+                    api_key,
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }

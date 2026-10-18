@@ -429,10 +429,13 @@ fn test_m2_exit_gate_3_offline_ollama_and_three_builtin_modes() {
     });
 
     let router = StructurerRouter::new(RouterSection {
+        enabled: true,
         provider: "ollama".to_string(),
         model: "qwen2.5:14b".to_string(),
+        models: vec!["qwen2.5:14b".to_string()],
         base_url: format!("http://{addr}/v1"),
-        api_key_env: "KEYSTONE_LLM_API_KEY".to_string(),
+        api_key: String::new(),
+        api_key_env: String::new(),
         override_global: false,
     });
 

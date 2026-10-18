@@ -227,24 +227,50 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       </div>
     </form>
   </div>
-  <div class="ks-modal-backdrop" id="ks-settings-modal" data-settings-modal="true" data-mcp-settings="claude-code,cursor,codex-cli">
-    <select class="lang-selector" data-i18n-switcher="true" aria-label="Interface Language">
+  <div class="ks-modal-backdrop" id="ks-settings-modal" data-settings-modal="true" data-active-settings-tab="workspace" data-byok-scope-view="global" data-mcp-settings="claude-code,cursor,codex-cli">
+    <div class="ks-settings-nav" role="tablist">
+      <div class="ks-settings-nav-track">
+        <span class="ks-settings-nav-slider" aria-hidden="true"></span>
+        <button type="button" class="ks-settings-nav-btn active" data-settings-tab="workspace">Workspace</button>
+        <button type="button" class="ks-settings-nav-btn" data-settings-tab="byok">AI &amp; BYOK <span class="ks-tab-pill" id="settings-tab-byok-pill">${snapshot.byok?.project_override_enabled ? "PROJECT" : "GLOBAL"}</span></button>
+        <button type="button" class="ks-settings-nav-btn" data-settings-tab="mcp">MCP</button>
+      </div>
+    </div>
+    <select class="lang-selector" id="lang-select" data-i18n-switcher="true" aria-label="Interface Language">
       <option value="zh">中文</option>
       <option value="en">EN</option>
     </select>
-    <div class="ks-settings-section" id="settings-byok-section" data-byok-config="global-default-plus-project-override">
-      <input type="checkbox" id="settings-byok-override-checkbox" ${snapshot.byok?.project_override_enabled ? "checked" : ""} />
-      <select id="settings-byok-provider-select">
-        <option value="embedded-pi">Embedded Pi</option>
-        <option value="ollama">Ollama</option>
-        <option value="openai-compatible">OpenAI Compatible</option>
-        <option value="anthropic">Anthropic</option>
-      </select>
-      <input type="text" id="settings-byok-model-input" value="${snapshot.byok?.effective_config.model ?? "qwen2.5:7b"}" />
-      <input type="text" id="settings-byok-baseurl-input" value="${snapshot.byok?.effective_config.base_url ?? "http://127.0.0.1:11434/v1"}" />
-      <input type="text" id="settings-byok-keyenv-input" value="${snapshot.byok?.effective_config.api_key_env ?? "OPENAI_API_KEY"}" />
-      <input type="password" id="settings-byok-sessionkey-input" />
-      <button type="button" id="settings-byok-save-btn">Save BYOK</button>
+    <div class="ks-settings-pane ks-settings-section" id="settings-byok-section" data-settings-pane="byok" data-byok-config="global-default-plus-project-override">
+      <div class="ks-byok-effective-strip">
+        <span id="byok-effective-route-summary">${snapshot.byok?.effective_config.provider ?? "ollama"} · ${snapshot.byok?.effective_config.model ?? "qwen2.5:7b"}</span>
+        <span class="ks-byok-scope-badge" id="settings-byok-effective-badge">${snapshot.byok?.project_override_enabled ? "PROJECT" : "GLOBAL"}</span>
+      </div>
+      <div class="ks-byok-scope-switcher" role="tablist">
+        <button type="button" class="ks-byok-scope-tab active" data-byok-scope-tab="global">Global Default</button>
+        <button type="button" class="ks-byok-scope-tab" data-byok-scope-tab="project">Project Scope</button>
+      </div>
+      <input type="checkbox" id="settings-byok-override-checkbox" class="ks-sr-only" ${snapshot.byok?.project_override_enabled ? "checked" : ""} />
+      <div class="ks-byok-project-policy-bar" id="byok-project-policy-bar">
+        <button type="button" class="ks-byok-policy-btn ${snapshot.byok?.project_override_enabled ? "" : "active"}" data-byok-proj-policy="inherit">Inherit Global</button>
+        <button type="button" class="ks-byok-policy-btn ${snapshot.byok?.project_override_enabled ? "active" : ""}" data-byok-proj-policy="custom">Project Custom</button>
+      </div>
+      <div class="ks-byok-inherited-card" id="byok-project-inherited-card">
+        <span id="byok-inherit-val-provider">${snapshot.byok?.global_config.provider ?? "ollama"}</span>
+        <span id="byok-inherit-val-model">${snapshot.byok?.global_config.model ?? "qwen2.5:7b"}</span>
+      </div>
+      <div class="ks-byok-card" id="byok-endpoint-editor-card">
+        <select id="settings-byok-provider-select">
+          <option value="embedded-pi">Embedded Pi</option>
+          <option value="ollama">Ollama</option>
+          <option value="openai-compatible">OpenAI Compatible</option>
+          <option value="anthropic">Anthropic</option>
+        </select>
+        <input type="text" id="settings-byok-model-input" value="${snapshot.byok?.effective_config.model ?? "qwen2.5:7b"}" />
+        <input type="text" id="settings-byok-baseurl-input" value="${snapshot.byok?.effective_config.base_url ?? "http://127.0.0.1:11434/v1"}" />
+        <input type="text" id="settings-byok-keyenv-input" value="${snapshot.byok?.effective_config.api_key_env ?? "OPENAI_API_KEY"}" />
+        <input type="password" id="settings-byok-sessionkey-input" />
+      </div>
+      <button type="button" id="settings-byok-save-btn"><span id="settings-byok-save-label">Save BYOK</span></button>
     </div>
   </div>
 </div>`.trim();

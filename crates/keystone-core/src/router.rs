@@ -32,9 +32,12 @@ impl StructurerRouter {
         &self.config
     }
 
-    /// Resolves the API key from the environment variable named in `config.api_key_env`.
-    /// Never stores or reads plaintext keys from `config.toml`.
+    /// Resolves the API key directly from `config.api_key` in `.keystone/config.toml`,
+    /// falling back to `config.api_key_env` only if `api_key` is empty.
     pub fn resolve_api_key(&self) -> Option<String> {
+        if !self.config.api_key.trim().is_empty() {
+            return Some(self.config.api_key.trim().to_string());
+        }
         if self.config.api_key_env.trim().is_empty() {
             return None;
         }

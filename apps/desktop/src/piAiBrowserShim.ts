@@ -8,6 +8,11 @@ import {
   validateToolArguments,
   validateToolCall,
 } from "../node_modules/@mariozechner/pi-ai/dist/utils/validation.js";
+import {
+  getModel,
+  getModels,
+  getProviders,
+} from "../node_modules/@mariozechner/pi-ai/dist/models.js";
 
 export {
   Type,
@@ -16,7 +21,68 @@ export {
   createAssistantMessageEventStream,
   validateToolArguments,
   validateToolCall,
+  getModel,
+  getModels,
+  getProviders,
 };
+
+export interface CatalogModelEntry {
+  id: string;
+  name: string;
+  provider: string;
+  reasoning: boolean;
+  contextWindow: number;
+}
+
+/**
+ * Resolves curated model catalog entries powered by `@mariozechner/pi-ai` (`models.dev`,
+ * the same model registry used by `yetone/magpie`) for a given Keystone provider preset.
+ */
+export function getCatalogModelsForProvider(providerPreset: string): CatalogModelEntry[] {
+  const normalized = (providerPreset || "").toLowerCase();
+  if (normalized === "ollama") {
+    return [
+      { id: "qwen2.5:14b", name: "Qwen 2.5 14B (Ollama Local)", provider: "ollama", reasoning: false, contextWindow: 128000 },
+      { id: "qwen2.5:7b", name: "Qwen 2.5 7B (Ollama Local)", provider: "ollama", reasoning: false, contextWindow: 128000 },
+      { id: "qwen3:14b", name: "Qwen 3 14B (Ollama Local)", provider: "ollama", reasoning: true, contextWindow: 128000 },
+      { id: "deepseek-r1:14b", name: "DeepSeek R1 14B (Ollama Local)", provider: "ollama", reasoning: true, contextWindow: 128000 },
+      { id: "llama3.3:70b", name: "Llama 3.3 70B (Ollama Local)", provider: "ollama", reasoning: false, contextWindow: 128000 },
+    ];
+  }
+
+  const catalogProviders: string[] =
+    normalized === "anthropic"
+      ? ["anthropic"]
+      : normalized === "deepseek"
+        ? ["deepseek"]
+        : normalized === "openrouter"
+          ? ["openrouter"]
+          : normalized === "magpie"
+            ? ["anthropic", "openai", "deepseek", "google", "moonshotai", "zai", "minimax"]
+            : ["openai", "deepseek", "google", "moonshotai", "zai", "minimax", "xai"];
+
+  const out: CatalogModelEntry[] = [];
+  const seen = new Set<string>();
+  for (const prov of catalogProviders) {
+    try {
+      const list = (getModels as (p: any) => any[])(prov) ?? [];
+      for (const m of list.slice(-8).reverse()) {
+        if (!m?.id || seen.has(m.id)) continue;
+        seen.add(m.id);
+        out.push({
+          id: String(m.id),
+          name: String(m.name || m.id),
+          provider: String(m.provider || prov),
+          reasoning: Boolean(m.reasoning),
+          contextWindow: Number(m.contextWindow || 128000),
+        });
+      }
+    } catch {
+      // ignore unknown provider key
+    }
+  }
+  return out;
+}
 
 /**
  * Browser-safe default `streamSimple` implementation for `@mariozechner/pi-agent-core`.

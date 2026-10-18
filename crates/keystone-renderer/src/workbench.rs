@@ -69,6 +69,7 @@ pub struct ByokConfigSnapshot {
     pub project_override_enabled: bool,
     pub project_config: RouterSection,
     pub effective_config: RouterSection,
+    pub byok_configured: bool,
     pub api_key_env_present: bool,
 }
 
@@ -887,15 +888,17 @@ impl WorkbenchController {
     pub fn resolve_byok_snapshot(&self) -> ByokConfigSnapshot {
         let mut global_config = Vault::read_router_config_from_root(&self.primary_root);
         global_config.override_global = false;
+        global_config.models = global_config.normalized_models();
 
         let is_primary = self.vault.root() == self.primary_root;
-        let project_config = if is_primary {
+        let mut project_config = if is_primary {
             let mut cfg = global_config.clone();
             cfg.override_global = false;
             cfg
         } else {
             self.vault.config().router.clone()
         };
+        project_config.models = project_config.normalized_models();
 
         let project_override_enabled = !is_primary && project_config.override_global;
         let effective_config = if project_override_enabled {
@@ -904,30 +907,37 @@ impl WorkbenchController {
             global_config.clone()
         };
 
-        let api_key_env_present = !effective_config.api_key_env.trim().is_empty()
-            && std::env::var(effective_config.api_key_env.trim())
-                .ok()
-                .filter(|v| !v.trim().is_empty())
-                .is_some();
+        let byok_configured = effective_config.is_configured();
+        let api_key_env_present = byok_configured
+            || !effective_config.api_key.trim().is_empty()
+            || (!effective_config.api_key_env.trim().is_empty()
+                && std::env::var(effective_config.api_key_env.trim())
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+                    .is_some());
 
         ByokConfigSnapshot {
             global_config,
             project_override_enabled,
             project_config,
             effective_config,
+            byok_configured,
             api_key_env_present,
         }
     }
 
     /// IPC 18: Updates Global App-Level BYOK `[router]` config or optional Per-Project Override in `.keystone/config.toml`.
+    #[allow(clippy::too_many_arguments)]
     pub fn configure_byok_provider(
         &mut self,
         scope: &str,
         override_global: bool,
+        enabled: bool,
         provider: &str,
         model: &str,
+        models: Vec<String>,
         base_url: &str,
-        api_key_env: &str,
+        api_key: &str,
     ) -> Result<WorkbenchHudSnapshot> {
         let clean_provider = if provider.trim().is_empty() {
             "ollama".to_string()
@@ -935,38 +945,52 @@ impl WorkbenchController {
             provider.trim().to_string()
         };
         let clean_model = if model.trim().is_empty() {
-            "qwen2.5:14b".to_string()
+            models
+                .first()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "qwen2.5:14b".to_string())
         } else {
             model.trim().to_string()
         };
+        let mut clean_models = Vec::new();
+        clean_models.push(clean_model.clone());
+        for m in models {
+            let trimmed = m.trim();
+            if !trimmed.is_empty() && !clean_models.iter().any(|existing| existing == trimmed) {
+                clean_models.push(trimmed.to_string());
+            }
+        }
         let clean_url = if base_url.trim().is_empty() {
             "http://127.0.0.1:11434/v1".to_string()
         } else {
             base_url.trim().to_string()
         };
-        let clean_env = if api_key_env.trim().is_empty() {
-            "KEYSTONE_LLM_API_KEY".to_string()
-        } else {
-            api_key_env.trim().to_string()
-        };
+        let clean_key = api_key.trim().to_string();
 
         let is_primary = self.vault.root() == self.primary_root;
 
         if scope == "project" && !is_primary {
             let proj_router = RouterSection {
+                enabled,
                 provider: clean_provider,
                 model: clean_model,
+                models: clean_models,
                 base_url: clean_url,
-                api_key_env: clean_env,
+                api_key: clean_key,
+                api_key_env: String::new(),
                 override_global,
             };
             self.vault.set_router_config(proj_router)?;
         } else {
             let global_router = RouterSection {
+                enabled,
                 provider: clean_provider,
                 model: clean_model,
+                models: clean_models,
                 base_url: clean_url,
-                api_key_env: clean_env,
+                api_key: clean_key,
+                api_key_env: String::new(),
                 override_global: false,
             };
             Vault::write_router_config_to_root(

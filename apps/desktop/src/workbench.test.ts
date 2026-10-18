@@ -295,6 +295,17 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
     ),
   );
   assert.ok(html.includes('data-byok-config="global-default-plus-project-override"'));
+  assert.ok(html.includes('data-byok-storage="direct-config-toml-multi-model"'));
+  assert.ok(html.includes('data-byok-ready="false"'));
+  assert.ok(html.includes('id="agent-byok-hijack-view"'));
+  assert.ok(html.includes('data-byok-hijack-view="mcp-first-onboarding"'));
+  assert.ok(html.includes('id="agent-hijack-open-mcp-btn"'));
+  assert.ok(html.includes('id="agent-hijack-open-byok-btn"'));
+  assert.ok(html.includes('id="agent-model-switcher-popover"'));
+  assert.ok(html.includes('id="byok-models-chip-list"'));
+  assert.ok(html.includes('id="byok-catalog-model-select"'));
+  assert.ok(html.includes('id="settings-byok-apikey-input"'));
+  assert.ok(html.includes('data-provider-preset="magpie"'));
   assert.ok(html.includes('data-active-settings-tab="workspace"'));
   assert.ok(html.includes('data-byok-scope-view="global"'));
   assert.ok(html.includes('data-byok-scope-tab="global"'));
@@ -715,3 +726,45 @@ test("Three-Tier Epistemic Funnel: tokenizes - @source: citations, parses specs,
   assert.ok(html.includes('class="ks-input-affix-wrap"'));
   assert.ok(html.includes('id="new-doc-path-prefix"'));
 });
+
+test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct config.toml api_key, multi-model list, and models.dev / Magpie catalog unlock it", async () => {
+  const { getCatalogModelsForProvider } = await import("./index.ts");
+
+  // 1. Default snapshot has BYOK disabled (`byok_configured: false`) -> AI Copilot is dimmed (`data-byok-ready="false"`) and shows hijack view
+  const client = new KeystoneWorkbenchIpcClient();
+  assert.equal(client.getSnapshot().byok?.byok_configured, false);
+  const unconfiguredHtml = renderWorkbenchHudHtml(client.getSnapshot());
+  assert.ok(unconfiguredHtml.includes('id="agent-panel-view" data-agent-subview="chat" data-byok-ready="false"'));
+  assert.ok(unconfiguredHtml.includes('id="agent-byok-hijack-view"'));
+
+  // 2. Configure BYOK with direct `api_key` in config.toml and multiple models (`models: [...]`)
+  await client.configureByokProvider({
+    scope: "global",
+    enabled: true,
+    override_global: false,
+    provider: "magpie",
+    model: "claude-sonnet-4-20250514",
+    models: ["claude-sonnet-4-20250514", "gpt-4.1", "deepseek-chat"],
+    base_url: "http://127.0.0.1:3425/v1",
+    api_key: "sk-direct-config-toml",
+  });
+  const snapAfterEnable = client.getSnapshot();
+  assert.equal(snapAfterEnable.byok?.byok_configured, true);
+  assert.equal(snapAfterEnable.byok?.effective_config.provider, "magpie");
+  assert.equal(snapAfterEnable.byok?.effective_config.model, "claude-sonnet-4-20250514");
+  assert.deepEqual(snapAfterEnable.byok?.effective_config.models, [
+    "claude-sonnet-4-20250514",
+    "gpt-4.1",
+    "deepseek-chat",
+  ]);
+  assert.equal(snapAfterEnable.byok?.effective_config.api_key, "sk-direct-config-toml");
+
+  const readyHtml = renderWorkbenchHudHtml(snapAfterEnable);
+  assert.ok(readyHtml.includes('id="agent-panel-view" data-agent-subview="chat" data-byok-ready="true"'));
+
+  // 3. Verify `@mariozechner/pi-ai` (`models.dev` catalog, shared with `yetone/magpie`) returns curated multi-provider models
+  const magpieCatalog = getCatalogModelsForProvider("magpie");
+  assert.ok(magpieCatalog.length > 5);
+  assert.ok(magpieCatalog.some((m) => m.provider === "anthropic" || m.provider === "openai" || m.provider === "deepseek"));
+});
+

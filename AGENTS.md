@@ -29,7 +29,7 @@ Global repository rules and 4-subsystem router. Read this file first, then load 
    - Left sidebar uses `#obsidian-ribbon` to switch 3 separate full-height panels (`docs`, `entities`, `mutations`); never merge them into one list.
    - Right drawer (`#obsidian-editor-pane`) width lives in `--drawer-w` (`560px` default, `300px–920px` drag range). Rail state changes use `translateX(...)` only (never transition `width`); expanded state must be dismissible via `Esc`, canvas background click, left grip click, and `Cmd+K` / `Cmd+J` toggle.
    - Sticky editor gutter (`.cm-gutters`) must remain opaque (`var(--bg-drawer)`) and flush with the container's left edge.
-   - Never hardcode API keys; store only environment variable names (`api_key_env`) in `config.toml`.
+   - Never hardcode API keys in source code; persist user BYOK keys and multi-model lists (`enabled`, `models`, `api_key`) only in gitignored `.keystone/config.toml`. Prioritize external Agent connections via `ks mcp`; when BYOK is unconfigured (`byok_configured = false`), `#agent-panel-view` must remain dimmed (`data-byok-ready="false"`) and display `#agent-byok-hijack-view`.
 
 ---
 

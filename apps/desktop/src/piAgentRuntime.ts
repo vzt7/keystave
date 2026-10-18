@@ -97,7 +97,14 @@ export interface PiToolTraceEntry {
   detailsPayload?: any;
 }
 
-export type PiProviderKind = "embedded-pi" | "ollama" | "openai-compatible" | "anthropic";
+export type PiProviderKind =
+  | "embedded-pi"
+  | "ollama"
+  | "magpie"
+  | "deepseek"
+  | "openrouter"
+  | "openai-compatible"
+  | "anthropic";
 
 export interface PiTurnResult {
   userText: string;
@@ -113,9 +120,11 @@ export interface PiTurnResult {
 }
 
 export interface PiEndpointConfig {
+  enabled?: boolean;
   provider: PiProviderKind;
   baseUrl: string;
   modelId: string;
+  models?: string[];
   apiKeyEnv?: string;
   apiKey?: string;
   scope?: "global" | "project";

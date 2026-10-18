@@ -1,8 +1,10 @@
-pub const VAULT_GITIGNORE: &str = r#"# Keystone derived SQLite index & WAL files
+pub const VAULT_GITIGNORE: &str = r#"# Keystone derived SQLite index, WAL & local BYOK config files
 .keystone/graph.sqlite
 .keystone/graph.sqlite-shm
 .keystone/graph.sqlite-wal
 .keystone/*.lock
+.keystone/config.toml
+.keystone/projects/*/.keystone/config.toml
 .DS_Store
 "#;
 
@@ -13,10 +15,12 @@ default_theme = "tva_timeline"
 default_camera = "2.5d"
 
 [router]
+enabled = false
 provider = "ollama"
 model = "qwen2.5:14b"
+models = ["qwen2.5:14b", "qwen2.5:7b"]
 base_url = "http://127.0.0.1:11434/v1"
-api_key_env = "KEYSTONE_LLM_API_KEY"
+api_key = ""
 "#;
 
 pub const MODE_DECISION_OS_YML: &str = r#"id: "decision_os"

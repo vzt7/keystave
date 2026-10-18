@@ -848,6 +848,26 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     --fs-lg: 18px;
     --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
     --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+    /* shadcn/ui Base Primitive Tokens Adapted to Editorial Obsidian (DESIGN.md) */
+    --background: #0f0f0e;
+    --foreground: #faf9f5;
+    --card: #141413;
+    --card-foreground: #faf9f5;
+    --popover: #1c1b19;
+    --popover-foreground: #faf9f5;
+    --primary: #faf9f5;
+    --primary-foreground: #141413;
+    --secondary: #1c1b19;
+    --secondary-foreground: #d4d2ca;
+    --muted: #141413;
+    --muted-foreground: #a09d96;
+    --accent: #242320;
+    --accent-foreground: #faf9f5;
+    --destructive: #f43f5e;
+    --border: #262522;
+    --input: #0d0d0c;
+    --ring: #363430;
+    --radius: 8px;
   }
 
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -1124,19 +1144,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: var(--text-primary);
   }
   .ribbon-icon.active {
-    background: #1c1b19;
-    color: var(--text-primary);
-    border-color: #262522;
-  }
-  .ribbon-icon.active::before {
-    content: "";
-    position: absolute;
-    left: -7px;
-    top: 7px;
-    bottom: 7px;
-    width: 2px;
-    border-radius: 2px;
-    background: #f59e0b;
+    background: #242320;
+    color: #faf9f5;
+    border-color: #363430;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
 
   /* Column 1: Left Vault Explorer Sidebar — Resizable (180px..420px), Docked when Active, Out-of-Flow Floating on Hover when Collapsed */
@@ -1437,7 +1448,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #242320;
     color: #faf9f5;
     border-color: #363430;
-    border-left: 2px solid #f59e0b;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   }
   .entity-chip-top {
     display: flex;
@@ -2335,10 +2346,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     margin-left: 6px;
   }
 
-  /* Keystone CodeMirror 6 Blueprint AST Chips */
+  /* Keystone CodeMirror 6 Blueprint AST Chips (shadcn/ui Badge style — uniform 1px border + circular dot) */
   .cm-ks-pill {
     display: inline-flex;
     align-items: center;
+    gap: 4.5px;
     padding: 0.5px 6px;
     margin: 0 2px;
     border-radius: 4px;
@@ -2359,45 +2371,64 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-color: #363430;
     color: #faf9f5;
   }
+  .cm-ks-pill::before {
+    content: "";
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: #6c6a64;
+    flex-shrink: 0;
+  }
+  .cm-ks-date_tag::before {
+    display: none;
+  }
   .cm-ks-node_type {
     color: #d4d2ca;
   }
-  .cm-ks-type-fact {
-    border-left: 2px solid #10b981;
+  .cm-ks-type-fact::before {
+    background: #10b981;
   }
-  .cm-ks-type-note, .cm-ks-type-idea {
-    border-left: 2px solid #38bdf8;
+  .cm-ks-type-note::before, .cm-ks-type-idea::before {
+    background: #38bdf8;
   }
-  .cm-ks-type-decision {
-    border-left: 2px solid #818cf8;
+  .cm-ks-type-decision::before {
+    background: #818cf8;
   }
   .cm-ks-node_id {
-    border-left: 2px solid #f59e0b;
     color: #faf9f5;
   }
+  .cm-ks-node_id::before {
+    background: #f59e0b;
+  }
   .cm-ks-status_falsified {
-    border-left: 2px solid #f43f5e;
     color: #fda4af;
   }
+  .cm-ks-status_falsified::before {
+    background: #f43f5e;
+  }
   .cm-ks-status_stale {
-    border-left: 2px solid #f59e0b;
     color: #fcd34d;
+  }
+  .cm-ks-status_stale::before {
+    background: #f59e0b;
   }
   .cm-ks-date_tag {
     color: #a09d96;
   }
-  .cm-ks-entity_tag {
-    border-left: 2px solid #38bdf8;
+  .cm-ks-entity_tag::before {
+    background: #38bdf8;
   }
-  .cm-ks-edge_positive {
-    border-left: 2px solid #10b981;
+  .cm-ks-edge_positive::before {
+    background: #10b981;
   }
   .cm-ks-edge_negative {
-    border-left: 2px solid #f43f5e;
     color: #fda4af;
   }
-  .cm-ks-source_ref {
-    border-left: 2px solid #818cf8;
+  .cm-ks-edge_negative::before {
+    background: #f43f5e;
+  }
+  .cm-ks-source_ref::before {
+    background: #818cf8;
   }
 
   /* ── Epistemic Funnel Bar: Source Manuscript Extraction & Case Provenance Citations (#source-manuscript-bar) ── */
@@ -2461,7 +2492,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 4px;
     background: #1c1b19;
     border: 1px solid #262522;
-    border-left: 2px solid #818cf8;
     color: #d4d2ca;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
@@ -2473,7 +2503,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .smb-source-chip:hover {
     background: #242320;
     border-color: #363430;
-    border-left-color: #818cf8;
     color: #faf9f5;
   }
   .smb-extract-btn {
@@ -2518,12 +2547,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
   @keyframes ksBreathingGlow {
     0% { background-color: rgba(255, 255, 255, 0.09); }
-    50% { background-color: rgba(99, 102, 241, 0.14); }
+    50% { background-color: rgba(204, 120, 92, 0.14); }
     100% { background-color: rgba(255, 255, 255, 0.03); }
   }
   .cm-ks-ai-woven-line {
     animation: ksBreathingGlow 3.2s ease-in-out infinite;
-    border-left: 2px solid #E4E4E7 !important;
+    border-radius: 3px;
   }
 
   /* ── Docked Right-Container View Switcher (文档 | 助理) & Agent Panel (#agent-panel-view) ── */
@@ -2831,7 +2860,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 4px;
     background: #141413;
     border: 1px solid #262522;
-    border-left: 2px solid #6c6a64;
     color: #d4d2ca;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
@@ -2839,6 +2867,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex-shrink: 0;
     white-space: nowrap;
     transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+  }
+  .ap-ctx-chip::before {
+    content: "";
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: #6c6a64;
+    flex-shrink: 0;
   }
   .ap-ctx-chip:hover {
     background: #1c1b19;
@@ -2853,19 +2889,27 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ap-ctx-chip.kind-node {
     color: #faf9f5;
-    border-left-color: #f59e0b;
+  }
+  .ap-ctx-chip.kind-node::before {
+    background: #f59e0b;
   }
   .ap-ctx-chip.kind-entity {
     color: #faf9f5;
-    border-left-color: #38bdf8;
+  }
+  .ap-ctx-chip.kind-entity::before {
+    background: #38bdf8;
   }
   .ap-ctx-chip.kind-time {
     color: #faf9f5;
-    border-left-color: #eab308;
+  }
+  .ap-ctx-chip.kind-time::before {
+    background: #eab308;
   }
   .ap-ctx-chip.kind-branch {
     color: #faf9f5;
-    border-left-color: #818cf8;
+  }
+  .ap-ctx-chip.kind-branch::before {
+    background: #818cf8;
   }
   .ap-ctx-remove {
     display: inline-flex;
@@ -3141,7 +3185,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     padding: 6px 8px;
     border-radius: 4px;
     background: #0d0d0c;
-    border-left: 2px solid #818cf8;
+    border: 1px solid #262522;
     color: var(--text-secondary);
     line-height: 1.5;
     white-space: pre-wrap;
@@ -3241,6 +3285,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ap-ref {
     display: inline-flex;
     align-items: center;
+    gap: 4.5px;
     padding: 0.5px 6px;
     margin: 0 1.5px;
     border-radius: 4px;
@@ -3250,60 +3295,64 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     line-height: 1.45;
     cursor: pointer;
     border: 1px solid #262522;
-    border-left: 2px solid #6c6a64;
     background: #141413;
     color: #faf9f5;
     vertical-align: baseline;
     transition: background 0.12s ease, border-color 0.12s ease;
+  }
+  .ap-ref::before {
+    content: "";
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
+    background: #6c6a64;
+    flex-shrink: 0;
   }
   .ap-ref:hover {
     background: #1c1b19;
     border-color: #363430;
   }
   .ap-ref-node {
-    border-left-color: #f59e0b;
     color: #faf9f5;
+  }
+  .ap-ref-node::before {
+    background: #f59e0b;
   }
   .ap-ref-entity {
-    border-left-color: #38bdf8;
     color: #faf9f5;
+  }
+  .ap-ref-entity::before {
+    background: #38bdf8;
   }
   .ap-ref-date {
-    border-left-color: #eab308;
     color: #d4d2ca;
   }
+  .ap-ref-date::before {
+    background: #eab308;
+  }
   .ap-ref-branch {
-    border-left-color: #818cf8;
     color: #faf9f5;
+  }
+  .ap-ref-branch::before {
+    background: #818cf8;
   }
   .ap-ref-doc {
-    border-left-color: #10b981;
     color: #faf9f5;
   }
+  .ap-ref-doc::before {
+    background: #10b981;
+  }
 
-  /* Layer 3: Structured Result Cards (.ap-card) — 1px border + 2px left status accent */
+  /* Layer 3: Structured Result Cards (.ap-card) — uniform 1px border + semantic header badge */
   .ap-card {
     padding: 10px 12px;
     border-radius: 6px;
     background: #0d0d0c;
     border: 1px solid #262522;
-    border-left: 2px solid #6c6a64;
     display: flex;
     flex-direction: column;
     gap: 8px;
     min-width: 0;
-  }
-  .ap-card.tone-gold {
-    border-left-color: #f59e0b;
-  }
-  .ap-card.tone-emerald {
-    border-left-color: #10b981;
-  }
-  .ap-card.tone-indigo {
-    border-left-color: #818cf8;
-  }
-  .ap-card.tone-rose {
-    border-left-color: #f43f5e;
   }
   .ap-card-head {
     display: flex;
@@ -3435,7 +3484,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ap-source-chip.active {
     color: #faf9f5;
     border-color: #363430;
-    border-left: 2px solid #10b981;
     background: #1c1b19;
   }
 
@@ -3723,21 +3771,37 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     white-space: nowrap;
     min-width: 0;
     display: none;
+    align-items: center;
+    gap: 5px;
+  }
+  .ap-intent-hint::before {
+    content: "";
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: #6c6a64;
+    flex-shrink: 0;
   }
   .ap-intent-hint:not(:empty) {
-    display: inline-block;
+    display: inline-flex;
   }
   .ap-intent-hint.intent-weave {
     color: #faf9f5;
-    border-left: 2px solid #f59e0b;
+  }
+  .ap-intent-hint.intent-weave::before {
+    background: #f59e0b;
   }
   .ap-intent-hint.intent-ask {
     color: #a09d96;
-    border-left: 2px solid #6c6a64;
+  }
+  .ap-intent-hint.intent-ask::before {
+    background: #6c6a64;
   }
   .ap-intent-hint.intent-cmd {
     color: #faf9f5;
-    border-left: 2px solid #818cf8;
+  }
+  .ap-intent-hint.intent-cmd::before {
+    background: #818cf8;
   }
   .ap-composer-right {
     position: relative;
@@ -3929,8 +3993,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ap-hijack-sheet {
     background: #141413;
-    border: 1px solid #262522;
-    border-left: 2px solid #f59e0b;
+    border: 1px solid #363430;
     border-radius: 8px;
     padding: 16px;
     display: flex;
@@ -4234,7 +4297,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-byok-env-hint.is-ready {
     color: #d4d2ca;
-    border-left: 2px solid #10b981;
+    border-color: #363430;
   }
   .ks-byok-enable-toggle-btn {
     display: inline-flex;
@@ -4258,7 +4321,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-byok-enable-toggle-btn.is-enabled {
     color: #faf9f5;
-    border-left: 2px solid #10b981;
+    border-color: #363430;
+    background: #1c1b19;
   }
 
   /* ── BYOK Tab: 2. Single Recessed 2-Scope Segmented Switcher (Global Default vs Current Project) ── */
@@ -4486,12 +4550,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-size: 11.5px;
     color: #a09d96;
     line-height: 1.5;
-    padding: 4px 0 4px 10px;
-    border-left: 2px solid #10b981;
+    padding: 4px 2px;
     background: transparent;
   }
   .ks-byok-inherited-note.is-pending-revert {
-    border-left-color: #f59e0b;
     color: #faf9f5;
   }
 
@@ -4521,7 +4583,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-byok-provider-cards {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(3, 1fr);
     gap: 3px;
     padding: 3px;
     background: #0d0d0c;
@@ -4622,20 +4684,44 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     min-height: 26px;
     align-items: center;
   }
-  .ks-model-chip {
+  .ks-model-chip,
+  .ks-blueprint-chip,
+  .ks-ui-badge {
     display: inline-flex;
     align-items: center;
     gap: 6px;
     padding: 3px 8px;
-    border-radius: 4px;
+    border-radius: 5px;
     background: #141413;
     border: 1px solid #262522;
-    border-left: 2px solid #6c6a64;
     color: #d4d2ca;
     font-family: var(--font-mono);
     font-size: 11px;
     cursor: pointer;
     transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  .ks-ui-badge-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #6c6a64;
+    flex-shrink: 0;
+  }
+  .ks-ui-badge-emerald .ks-ui-badge-dot,
+  .ks-model-chip.active .ks-ui-badge-dot {
+    background: #10b981;
+  }
+  .ks-ui-badge-amber .ks-ui-badge-dot {
+    background: #f59e0b;
+  }
+  .ks-ui-badge-sky .ks-ui-badge-dot {
+    background: #38bdf8;
+  }
+  .ks-ui-badge-indigo .ks-ui-badge-dot {
+    background: #818cf8;
+  }
+  .ks-ui-badge-rose .ks-ui-badge-dot {
+    background: #f43f5e;
   }
   .ks-model-chip:hover {
     background: #1c1b19;
@@ -4645,11 +4731,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-model-chip.active {
     background: #1c1b19;
     border-color: #363430;
-    border-left: 2px solid #10b981;
     color: #faf9f5;
     font-weight: 600;
   }
-  .ks-model-chip-remove {
+  .ks-model-chip-remove,
+  .ks-ui-badge-remove {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -4664,7 +4750,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     cursor: pointer;
     padding: 0;
   }
-  .ks-model-chip-remove:hover {
+  .ks-model-chip-remove:hover,
+  .ks-ui-badge-remove:hover {
     background: #242320;
     color: #fb7185;
   }
@@ -4882,6 +4969,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     white-space: nowrap;
   }
   .proj-doc-kind-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4.5px;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     font-weight: 500;
@@ -4889,18 +4979,29 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 4px;
     background: #0d0d0c;
     border: 1px solid #262522;
-    border-left: 2px solid #10b981;
     color: #d4d2ca;
     white-space: nowrap;
     flex-shrink: 0;
   }
+  .proj-doc-kind-badge::before {
+    content: "";
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: #10b981;
+    flex-shrink: 0;
+  }
   .proj-doc-kind-badge.principle {
-    border-left-color: #f59e0b;
     color: #faf9f5;
   }
+  .proj-doc-kind-badge.principle::before {
+    background: #f59e0b;
+  }
   .proj-doc-kind-badge.source {
-    border-left-color: #818cf8;
     color: #faf9f5;
+  }
+  .proj-doc-kind-badge.source::before {
+    background: #818cf8;
   }
   .proj-doc-path {
     font-family: var(--font-mono);
@@ -5225,9 +5326,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex-shrink: 0;
   }
   .tl-metric-pill.restored-active {
-    background: #141413;
-    border-color: #262522;
-    border-left: 2px solid #10b981;
+    background: #1c1b19;
+    border-color: #363430;
     color: #faf9f5;
   }
 
@@ -6679,12 +6779,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   <div class="ks-sidebar-tooltip" id="ks-sidebar-tooltip" role="tooltip"></div>
 
   <!-- Item 3: Workspace Settings, 2-Scope BYOK Fallback Router & MCP Modal -->
-  <div class="ks-modal-backdrop" id="ks-settings-modal" data-active-settings-tab="workspace" data-byok-scope-view="global">
-    <div class="ks-modal-card ks-settings-card">
-      <div class="ks-modal-header">
+  <div class="ks-modal-backdrop" id="ks-settings-modal" data-slot="dialog" data-ui-library="shadcn-editorial-obsidian" data-zero-left-border-highlight="true" data-active-settings-tab="workspace" data-byok-scope-view="global">
+    <div class="ks-modal-card ks-settings-card" data-slot="dialog-content">
+      <div class="ks-modal-header" data-slot="dialog-header">
         <div class="ks-modal-title-group">
-          <span class="ks-modal-title" data-i18n="settings.modalTitle">工作台偏好与全局配置</span>
-          <span class="ks-modal-subtitle" data-i18n="settings.modalSubtitle">管理多维沙盘视觉、外部 MCP 协同（推荐主力）与内置 BYOK 兜底模型配置</span>
+          <span class="ks-modal-title" data-i18n="settings.modalTitle">偏好与连接设置</span>
+          <span class="ks-modal-subtitle" data-i18n="settings.modalSubtitle">管理通用界面视觉、内置模型 (BYOK) 与 MCP 外部智能体接入（推荐）</span>
         </div>
         <button type="button" class="ks-modal-close-btn" id="close-settings-modal-btn" title="Close (Esc)" aria-label="Close">
           <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
@@ -6692,27 +6792,27 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       </div>
 
       <!-- Top-Level 3-Tab Segmented Navigation -->
-      <div class="ks-settings-nav" role="tablist" aria-label="Settings Categories">
+      <div class="ks-settings-nav" data-slot="tabs-list" role="tablist" aria-label="Settings Categories">
         <div class="ks-settings-nav-track">
           <span class="ks-settings-nav-slider" aria-hidden="true"></span>
-          <button type="button" class="ks-settings-nav-btn active" data-settings-tab="workspace">
+          <button type="button" class="ks-settings-nav-btn active" data-slot="tabs-trigger" data-settings-tab="workspace">
             <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="10" y1="6" y2="6"/><line x1="14" x2="20" y1="6" y2="6"/><circle cx="12" cy="6" r="2"/><line x1="4" x2="14" y1="12" y2="12"/><line x1="18" x2="20" y1="12" y2="12"/><circle cx="16" cy="12" r="2"/><line x1="4" x2="6" y1="18" y2="18"/><line x1="10" x2="20" y1="18" y2="18"/><circle cx="8" cy="18" r="2"/></svg>
-            <span data-i18n="settings.tabWorkspace">工作台与沙盘</span>
+            <span data-i18n="settings.tabWorkspace">通用</span>
           </button>
-          <button type="button" class="ks-settings-nav-btn" data-settings-tab="byok">
+          <button type="button" class="ks-settings-nav-btn" data-slot="tabs-trigger" data-settings-tab="byok">
             <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4"/><circle cx="9" cy="13" r="1.2" fill="currentColor"/><circle cx="15" cy="13" r="1.2" fill="currentColor"/><path d="M9 17h6"/></svg>
-            <span data-i18n="settings.tabByok">BYOK 兜底模型</span>
+            <span data-i18n="settings.tabByok">内置模型 (BYOK)</span>
           </button>
-          <button type="button" class="ks-settings-nav-btn" data-settings-tab="mcp">
+          <button type="button" class="ks-settings-nav-btn" data-slot="tabs-trigger" data-settings-tab="mcp">
             <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_plug_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5"/><path d="M15 3v5"/><path d="M6 8h12v4a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Z"/><path d="M12 18v3"/></svg>
-            <span data-i18n="settings.tabMcp">MCP 外部协同 (推荐)</span>
+            <span data-i18n="settings.tabMcp">MCP 接入 (推荐)</span>
           </button>
         </div>
       </div>
 
       <div class="ks-settings-body">
-        <!-- Pane 1: Pure Workspace UI & Spatial Sandbox Preferences (Zero AI Settings, Zero Nested Cards) -->
-        <div class="ks-settings-pane" data-settings-pane="workspace">
+        <!-- Pane 1: General Preferences (Zero AI Settings, Zero Nested Cards) -->
+        <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="workspace">
           <div class="ks-settings-row">
             <div class="ks-settings-label-col">
               <span class="ks-settings-title" data-i18n="settings.langLabel">界面语言</span>
@@ -6770,14 +6870,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           </div>
         </div>
 
-        <!-- Pane 2: Flat 2-Scope BYOK Fallback Router (Direct config.toml Persistence + Multi-Model Switcher) -->
-        <div class="ks-settings-pane ks-settings-section" id="settings-byok-section" data-settings-pane="byok" data-byok-config="global-default-plus-project-override" data-byok-storage="direct-config-toml-multi-model">
+        <!-- Pane 2: Flat 2-Scope BYOK Fallback Router (3 Providers: openai-compatible / openai / anthropic) -->
+        <div class="ks-settings-pane ks-settings-section" id="settings-byok-section" data-slot="tabs-content" data-settings-pane="byok" data-byok-config="global-default-plus-project-override" data-byok-storage="direct-config-toml-multi-model">
           <!-- 1. Flat Live Effective Route Strip -->
           <div class="ks-byok-effective-strip">
             <div class="ks-byok-eff-left">
               <i class="ks-live-dot is-disabled" id="byok-effective-dot"></i>
               <div class="ks-byok-eff-route">
-                <span id="byok-effective-route-summary">ollama · qwen2.5:14b</span>
+                <span id="byok-effective-route-summary">openai-compatible · qwen2.5:14b</span>
                 <span class="ks-byok-eff-url" id="byok-effective-url-summary">http://127.0.0.1:11434/v1</span>
               </div>
             </div>
@@ -6845,7 +6945,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             <div class="ks-byok-inherited-grid">
               <div class="ks-byok-kv-cell">
                 <span class="ks-byok-kv-label" data-i18n="settings.byokProvider">推理引擎</span>
-                <span class="ks-byok-kv-val" id="byok-inherit-val-provider">ollama</span>
+                <span class="ks-byok-kv-val" id="byok-inherit-val-provider">openai-compatible</span>
               </div>
               <div class="ks-byok-kv-cell">
                 <span class="ks-byok-kv-label" data-i18n="settings.byokModel">模型标识列表</span>
@@ -6861,7 +6961,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
               </div>
             </div>
             <div class="ks-byok-inherited-note" id="byok-inherited-status-note">
-              当前项目正直接复用全局默认配置。若需为此项目指定专属模型（例如单独走 Magpie 本地网关、Ollama 或特定 Claude 模型），请切换上方策略为「项目独立配置」。
+              当前项目正直接复用全局默认配置。若需为此项目指定专属模型（例如单独走自定义 OpenAI 兼容网关、OpenAI 官方或 Anthropic Claude），请切换上方策略为「项目独立配置」。
             </div>
           </div>
 
@@ -6874,39 +6974,29 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
               </button>
             </div>
 
-            <!-- Segmented 5-Provider Quick Preset Strip (Includes Magpie Local Gateway!) -->
-            <div class="ks-byok-provider-cards" id="byok-provider-preset-cards">
-              <button type="button" class="ks-provider-preset-btn" data-provider-preset="magpie">
-                <span class="ks-provider-preset-name">Magpie 网关</span>
-                <span class="ks-provider-preset-sub">127.0.0.1:3425</span>
+            <!-- Segmented 3-Provider Quick Preset Strip (Provider OpenAI-Compatible / OpenAI / Anthropic) -->
+            <div class="ks-byok-provider-cards" id="byok-provider-preset-cards" data-slot="segmented-control">
+              <button type="button" class="ks-provider-preset-btn active" data-provider-preset="openai-compatible">
+                <span class="ks-provider-preset-name" data-i18n="settings.providerCompatTitle">Provider (OpenAI 兼容)</span>
+                <span class="ks-provider-preset-sub" data-i18n="settings.providerCompatSub">自定义 Base URL · Ollama / DeepSeek 等</span>
               </button>
-              <button type="button" class="ks-provider-preset-btn active" data-provider-preset="ollama">
-                <span class="ks-provider-preset-name">Ollama 本地</span>
-                <span class="ks-provider-preset-sub">127.0.0.1:11434</span>
-              </button>
-              <button type="button" class="ks-provider-preset-btn" data-provider-preset="openai-compatible">
-                <span class="ks-provider-preset-name">OpenAI / DeepSeek</span>
-                <span class="ks-provider-preset-sub">GPT · DeepSeek</span>
+              <button type="button" class="ks-provider-preset-btn" data-provider-preset="openai">
+                <span class="ks-provider-preset-name" data-i18n="settings.providerOpenaiTitle">OpenAI</span>
+                <span class="ks-provider-preset-sub" data-i18n="settings.providerOpenaiSub">api.openai.com/v1</span>
               </button>
               <button type="button" class="ks-provider-preset-btn" data-provider-preset="anthropic">
-                <span class="ks-provider-preset-name">Anthropic</span>
-                <span class="ks-provider-preset-sub">Claude Messages</span>
-              </button>
-              <button type="button" class="ks-provider-preset-btn" data-provider-preset="embedded-pi">
-                <span class="ks-provider-preset-name">Embedded Pi</span>
-                <span class="ks-provider-preset-sub">Local · 0ms</span>
+                <span class="ks-provider-preset-name" data-i18n="settings.providerAnthropicTitle">Anthropic</span>
+                <span class="ks-provider-preset-sub" data-i18n="settings.providerAnthropicSub">api.anthropic.com</span>
               </button>
             </div>
 
             <div class="ks-byok-grid">
               <div class="ks-byok-field">
                 <span class="ks-byok-field-label" data-i18n="settings.byokProvider">推理引擎 (Provider)</span>
-                <select id="settings-byok-provider-select">
-                  <option value="magpie">Magpie 本地网关 (127.0.0.1:3425/v1)</option>
-                  <option value="ollama">Ollama (Local OpenAI-Compat)</option>
-                  <option value="openai-compatible">OpenAI / DeepSeek / OpenRouter</option>
-                  <option value="anthropic">Anthropic Claude (/v1/messages)</option>
-                  <option value="embedded-pi">Embedded Pi (Zero-Latency Local)</option>
+                <select id="settings-byok-provider-select" data-slot="select">
+                  <option value="openai-compatible">Provider (OpenAI 兼容 · 自定义 Base URL)</option>
+                  <option value="openai">OpenAI (api.openai.com/v1)</option>
+                  <option value="anthropic">Anthropic (api.anthropic.com)</option>
                 </select>
               </div>
               <div class="ks-byok-field">
@@ -6946,7 +7036,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         </div>
 
         <!-- Pane 3: External Agent Integrations (MCP) & Follow Behavior -->
-        <div class="ks-settings-pane" data-settings-pane="mcp">
+        <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="mcp">
           <div class="ks-settings-row">
             <div class="ks-settings-label-col">
               <span class="ks-settings-title" data-i18n="settings.followLabel">自动跟随外部 Agent</span>

@@ -381,14 +381,16 @@ Information density in a workbench comes from eliminating redundant boxes, not f
 - Icons use `1.75px–1.8px` stroke monochrome MingCute vector geometry (`13px–15px`), inheriting current text color.
 - Zero emojis are permitted in UI chrome, modal headers, or buttons.
 
-## Components
+## Components (`shadcn/ui` Editorial Obsidian Base System)
 
-### Blueprint Chips & Badges (`blueprint-chip`)
+Keystone adopts a customized **`shadcn/ui`** primitive architecture ([`apps/desktop/src/shadcnPrimitives.ts`](file:///Users/x/Workspace/keystone/apps/desktop/src/shadcnPrimitives.ts)) adapted to the **Editorial Obsidian** token ladder (`--background: #0f0f0e`, `--foreground: #faf9f5`, `--card: #141413`, `--popover: #1c1b19`, `--primary: #faf9f5`, `--secondary: #1c1b19`, `--muted: #242320`, `--accent: #242320`, `--border: #262522`, `--input: #0d0d0c`, `--ring: #363430`, `--radius: 6px`), with semantic `data-slot` attributes (`dialog`, `tabs-list`, `tabs-trigger`, `tabs-content`, `badge`, `badge-dot`, `segmented-control`, `select`, `input`, `button`).
 
-All chips, tags, status badges, AST pills, entity filters, context tokens, and metric counters across the workbench follow a single **Blueprint Chip** specification inspired by Linear, Raycast, and Anthropic Claude:
-- **Geometry:** Architectural `{rounded.xs}` (`4px`) corner radius (`3px` for micro inline counters), compact `2px 7px` (`3px 8px` for interactive filter chips) padding, and `JetBrains Mono` (`{typography.code}` / `10.5px–11.5px`) or `{typography.caption}` typography. Never use `999px` stadium/capsule pills for text badges.
-- **Quiet Obsidian Surface:** Warm charcoal-obsidian fill (`{colors.surface-dark}` `#141413` on `#0f0f0e` panels, or `{colors.surface-input}` `#0d0d0c` when recessed inside `#141413` / `#1c1b19` headers) with a `1px solid {colors.hairline}` (`#262522`) structural border that shifts to `{colors.hairline-strong}` (`#363430`) on hover. Never use cold-blue `#12121A` / `#15151E` fills or translucent `rgba(...)` neon backgrounds/borders.
-- **Semantic Encoding (Dot or Left Accent Bar):** Semantic identity (`active` `#10b981`, `stale` `#f59e0b`, `falsified` `#f43f5e`, `source` `#818cf8`, `entity` `#38bdf8`, `coral` `#cc785c`) is communicated either by a `5px` circular dot inside the chip or a `2px` left semantic accent bar (`border-left: 2px solid <semantic-color>`) while the remaining three border edges stay `1px solid #262522`.
+### Blueprint Chips & Badges (`blueprint-chip` / `data-slot="badge"`)
+
+All chips, tags, status badges, AST pills, entity filters, context tokens, and metric counters across the workbench follow a single **Blueprint Chip** (`shadcnBadgeVariants`) specification inspired by Linear, Raycast, and Anthropic Claude:
+- **Geometry:** Architectural `{rounded.xs}` (`4px`–`5px`) corner radius (`3px` for micro inline counters), compact `2px 7px` (`3px 8px` for interactive filter chips) padding, and `JetBrains Mono` (`{typography.code}` / `10.5px–11.5px`) or `{typography.caption}` typography. Never use `999px` stadium/capsule pills for text badges.
+- **Quiet Obsidian Surface & Uniform 4-Sided Border:** Warm charcoal-obsidian fill (`{colors.surface-dark}` `#141413` on `#0f0f0e` panels, or `{colors.surface-input}` `#0d0d0c` when recessed inside `#141413` / `#1c1b19` headers) with a uniform 4-sided `1px solid {colors.hairline}` (`#262522`) structural border that shifts to `{colors.hairline-strong}` (`#363430`) on hover or active selection. Never use cold-blue `#12121A` / `#15151E` fills, translucent `rgba(...)` neon backgrounds/borders, or **any left-border highlight (`border-left: 2px solid ...`)**.
+- **Semantic Encoding (Circular Dot Only — Zero Left-Border Highlights):** Semantic identity (`active` `#10b981`, `stale` `#f59e0b`, `falsified` `#f43f5e`, `source` `#818cf8`, `entity` `#38bdf8`, `coral` `#cc785c`) is communicated strictly via a `4.5px–5px` circular status dot (`::before` or `<i data-slot="badge-dot" class="ks-ui-badge-dot">`) inside a uniform 4-sided `1px solid #262522` border. Left-border accent bars are strictly forbidden across all UI components.
 
 ### Top Navigation & Sidebar Actions
 
@@ -408,7 +410,7 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 
 **`modal-card`** (`.ks-modal-card`) — Floating dialog container over a blurred scrim (`.ks-modal-backdrop`). Background `{colors.surface-dark-elevated}`, `1px` border in `{colors.hairline}`, rounded `{rounded.xl}` (`14px`), padding `20px 22px`. Header (`.ks-modal-header`) pairs `.ks-modal-title` (`{typography.title-md}`) and a single-line `.ks-modal-subtitle` (`{typography.body-sm}`) on the left with `{component.button-icon-close}` on the right.
 
-**`settings-row-card`** (`.ks-settings-row`) — Flat horizontal preference row inside `#ks-settings-modal`. Sits directly on the `{colors.surface-dark-elevated}` (`#1c1b19`) modal surface with `background: transparent`, zero outer card borders, and a `1px solid {colors.hairline-soft}` (`#242320`) bottom hairline divider (`padding: 10px 2px`). Only interactive controls inside the row (selects, text inputs, segmented tracks, and code wells) have recessed `{colors.surface-input}` (`#0d0d0c`) borders.
+**`settings-row-card`** (`.ks-settings-row`) — Flat horizontal preference row inside `#ks-settings-modal`. Sits directly on the `{colors.surface-dark-elevated}` (`#1c1b19`) modal surface with `background: transparent`, zero outer card borders, and a `1px solid {colors.hairline-soft}` (`#242320`) bottom hairline divider (`padding: 10px 2px`). Only interactive controls inside the row (selects, text inputs, segmented tracks, and code wells) have recessed `{colors.surface-input}` (`#0d0d0c`) borders. `#ks-settings-modal` organizes preferences into 3 top-level tabs (`通用` with zero AI settings, `内置模型 (BYOK)` with 3 providers `openai-compatible` / `openai` / `anthropic`, and `MCP 接入 (推荐)`).
 
 ### Segmented Controls & Tabs
 
@@ -433,7 +435,7 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 ### Do
 - Anchor all floating dialogs on `{colors.surface-dark-elevated}` (`#1c1b19`) with parchment-ivory text (`{colors.on-dark}` — `#faf9f5`) and a `1px` top inner highlight.
 - Use flat hairline-divided rows (`.ks-settings-row`, `border-bottom: 1px solid #242320`) inside `#ks-settings-modal` so settings panes never nest bordered boxes inside bordered boxes.
-- Style every chip, tag, badge, and AST pill according to `{component.blueprint-chip}` (`4px` `{rounded.xs}` radius, `#141413` / `#0d0d0c` warm obsidian surface, `1px solid #262522` border, semantic `5px` dot or `2px` left accent bar).
+- Style every chip, tag, badge, and AST pill according to `{component.blueprint-chip}` (`4px`–`5px` radius, `#141413` / `#0d0d0c` warm obsidian surface, uniform 4-sided `1px solid #262522` border, semantic `4.5px–5px` circular status dot).
 - Use `{component.button-primary}` (warm ivory `#faf9f5` fill with `#141413` ink) for primary modal submit actions so the CTA is unmistakable without relying on neon colors.
 - Keep UI chrome quiet and neutral; express document-tier semantics (`case` vs `source`) through `5px–6px` indicator dots (`{colors.success}` vs `{colors.accent-indigo}`).
 - Embed path prefixes (`cases/`, `sources/`) and extensions (`.md`) inside `{component.input-affix-group}` so users see the exact disk path inline where they type.
@@ -442,10 +444,11 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 - Give every floating panel a way out: `Esc`, a canvas background click, a click on the expanded left drag grip, and `Cmd+K` / `⌘J` toggles collapse the drawer to its `peek` rail instead of leaving it stuck open.
 
 ### Don't
+- **Never use left-border highlights (`border-left: 2px solid ...` or left-edge active indicator bars) anywhere in the UI**; always use uniform 4-sided `1px solid` borders paired with circular indicator dots or subtle surface/border shifts.
 - Don't nest bordered card containers inside modal dialogs or use `999px` neon-tinted pill capsules (`rgba(...)` colored backgrounds/borders) for chips and badges.
 - Don't apply neon green, purple, or cyan borders to segmented tabs, modal cards, or sidebar action buttons.
 - Don't stack a separate boxed hint banner (`.ks-doc-kind-banner`) or diagnostic footer (`.ks-settings-diag`) inside modals; place the 1-line description inside `.ks-modal-subtitle` in the dialog header.
-- Don't mix AI/Agent settings into the Workspace & Sandbox settings tab; keep `#settings-follow-select` strictly inside the MCP Integrations tab.
+- Don't mix AI/Agent settings into the `通用` (`General`) settings tab; keep `#settings-follow-select` strictly inside the `MCP 接入 (推荐)` tab.
 - Don't float colored path-preview pills above inputs when `{component.input-affix-group}` already displays the folder prefix and `.md` suffix inline.
 - Don't use boxed `"Esc"` text buttons in modal headers; always use `{component.button-icon-close}` (`28×28px` `×` SVG icon button).
 - Don't use `linear-gradient` or `radial-gradient` anywhere in the bottom bi-temporal timeline dock (`#aeon-scrubber-dock`).

@@ -26,6 +26,7 @@ Global repository rules and 4-subsystem router. Read this file first, then load 
    - No native `window.prompt`, `window.confirm`, or `window.alert`; use custom `.ks-modal-backdrop > .ks-modal-card` dialogs.
    - No emojis in UI chrome; use `1.5px–1.8px` monochrome SVG stroke icons.
    - No CSS gradients (`linear-gradient` / `radial-gradient`) in `#aeon-scrubber-dock`.
+   - **Zero left-border highlights anywhere (`border-left: 2px solid ...` or left-edge active indicator bars)**: All chips, badges, AST pills, cards, and active items use `shadcn/ui` Editorial Obsidian primitives ([`apps/desktop/src/shadcnPrimitives.ts`](file:///Users/x/Workspace/keystone/apps/desktop/src/shadcnPrimitives.ts)) with uniform 4-sided `1px solid` borders + `4.5px–5px` circular status dots (`::before` / `data-slot="badge-dot"`).
    - Left sidebar uses `#obsidian-ribbon` to switch 3 separate full-height panels (`docs`, `entities`, `mutations`); never merge them into one list.
    - Right drawer (`#obsidian-editor-pane`) width lives in `--drawer-w` (`560px` default, `300px–920px` drag range). Rail state changes use `translateX(...)` only (never transition `width`); expanded state must be dismissible via `Esc`, canvas background click, left grip click, and `Cmd+K` / `Cmd+J` toggle.
    - Sticky editor gutter (`.cm-gutters`) must remain opaque (`var(--bg-drawer)`) and flush with the container's left edge.

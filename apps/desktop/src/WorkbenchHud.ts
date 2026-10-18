@@ -60,7 +60,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         : "chronos_citadel";
 
   return `
-<div class="keystone-obsidian-ide" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}" data-stage-mode="canvas" data-world-profile="${worldProfile}" data-epistemic-funnel="sources-cases-principles" data-i18n-support="zh-CN,en-US">
+<div class="keystone-obsidian-ide" data-ui-library="shadcn-editorial-obsidian" data-zero-left-border-highlight="true" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}" data-stage-mode="canvas" data-world-profile="${worldProfile}" data-epistemic-funnel="sources-cases-principles" data-i18n-support="zh-CN,en-US">
   <header class="hud-top-bar">
     <div class="hud-top-left">
       <span class="vault-badge">${Icons.vault} <strong>${snapshot.vault_name}</strong> · ${snapshot.active_mode}</span>
@@ -202,7 +202,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
             <div class="ap-composer-right">
               <div class="ap-model-switcher-popover" id="agent-model-switcher-popover"></div>
               <button type="button" class="ap-model-pill" id="agent-model-pill">
-                <span id="agent-model-pill-label">${snapshot.byok?.byok_configured ? `${snapshot.byok?.effective_config.provider ?? "ollama"} · ${snapshot.byok?.effective_config.model ?? "qwen2.5:14b"}` : "BYOK 未启用"}</span>
+                <span id="agent-model-pill-label">${snapshot.byok?.byok_configured ? `${snapshot.byok?.effective_config.provider ?? "openai-compatible"} · ${snapshot.byok?.effective_config.model ?? "qwen2.5:14b"}` : "BYOK 未启用"}</span>
                 <span class="ap-model-scope-tag ${snapshot.byok?.byok_configured ? "" : "is-unconfigured"}" id="agent-model-scope-tag">${snapshot.byok?.byok_configured ? (snapshot.byok?.project_override_enabled ? "PROJECT" : "GLOBAL") : "STANDBY"}</span>
               </button>
             </div>
@@ -214,7 +214,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
 
   <div class="ks-sidebar-tooltip" id="ks-sidebar-tooltip" role="tooltip"></div>
   <div class="ks-modal-backdrop" id="create-doc-modal" data-unified-doc-dialog="case,source" data-design-system="editorial-obsidian" data-doc-modal-kind="case">
-    <form class="ks-modal-card" id="create-doc-form">
+    <form class="ks-modal-card" id="create-doc-form" data-slot="dialog-content">
       <div class="ks-modal-header">
         <div class="ks-modal-title-group">
           <span class="ks-modal-title" id="create-doc-modal-title">Create Case or Source Document</span>
@@ -222,16 +222,16 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         </div>
         <button type="button" class="ks-modal-close-btn" id="close-doc-modal-btn" aria-label="Close"></button>
       </div>
-      <div class="ks-doc-kind-switch" role="tablist">
+      <div class="ks-doc-kind-switch" role="tablist" data-slot="tabs-list">
         <span class="ks-doc-kind-slider" aria-hidden="true"></span>
-        <button type="button" class="ks-doc-kind-tab active" data-doc-kind-tab="case"><i class="kind-dot"></i><span>Case</span></button>
-        <button type="button" class="ks-doc-kind-tab" data-doc-kind-tab="source"><i class="kind-dot"></i><span>Source</span></button>
+        <button type="button" class="ks-doc-kind-tab active" data-slot="tabs-trigger" data-doc-kind-tab="case"><i class="kind-dot"></i><span>Case</span></button>
+        <button type="button" class="ks-doc-kind-tab" data-slot="tabs-trigger" data-doc-kind-tab="source"><i class="kind-dot"></i><span>Source</span></button>
       </div>
-      <input type="text" id="new-doc-title" />
+      <input type="text" id="new-doc-title" data-slot="input" />
       <span id="new-doc-path-preview">${snapshot.vault_name}/cases/new-case.md</span>
       <div class="ks-input-affix-wrap">
         <span class="ks-input-prefix" id="new-doc-path-prefix">${snapshot.vault_name}/cases/</span>
-        <input type="text" id="new-doc-slug" />
+        <input type="text" id="new-doc-slug" data-slot="input" />
         <span class="ks-input-suffix">.md</span>
       </div>
       <div class="ks-doc-source-collapse" id="new-doc-source-fields">
@@ -241,21 +241,21 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         </div>
       </div>
       <div class="ks-modal-footer">
-        <button type="button" class="ks-modal-cancel-btn" id="cancel-doc-modal-btn">Cancel</button>
-        <button type="submit" class="ks-modal-submit-btn" id="submit-doc-modal-btn">Create</button>
+        <button type="button" class="ks-modal-cancel-btn" data-slot="button" id="cancel-doc-modal-btn">Cancel</button>
+        <button type="submit" class="ks-modal-submit-btn" data-slot="button" id="submit-doc-modal-btn">Create</button>
       </div>
     </form>
   </div>
   <div class="ks-modal-backdrop" id="ks-settings-modal" data-settings-modal="true" data-active-settings-tab="workspace" data-byok-scope-view="global" data-mcp-settings="claude-code,cursor,codex-cli">
-    <div class="ks-settings-nav" role="tablist">
+    <div class="ks-settings-nav" role="tablist" data-slot="tabs-list">
       <div class="ks-settings-nav-track">
         <span class="ks-settings-nav-slider" aria-hidden="true"></span>
-        <button type="button" class="ks-settings-nav-btn active" data-settings-tab="workspace">Workspace</button>
-        <button type="button" class="ks-settings-nav-btn" data-settings-tab="byok">BYOK Fallback</button>
-        <button type="button" class="ks-settings-nav-btn" data-settings-tab="mcp">MCP (Recommended)</button>
+        <button type="button" class="ks-settings-nav-btn active" data-slot="tabs-trigger" data-settings-tab="workspace"><span data-i18n="settings.tabWorkspace">通用</span></button>
+        <button type="button" class="ks-settings-nav-btn" data-slot="tabs-trigger" data-settings-tab="byok"><span data-i18n="settings.tabByok">内置模型 (BYOK)</span></button>
+        <button type="button" class="ks-settings-nav-btn" data-slot="tabs-trigger" data-settings-tab="mcp"><span data-i18n="settings.tabMcp">MCP 接入 (推荐)</span></button>
       </div>
     </div>
-    <div class="ks-settings-pane" data-settings-pane="workspace">
+    <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="workspace">
       <div class="ks-settings-row">
         <select class="lang-selector" id="lang-select" data-i18n-switcher="true" aria-label="Interface Language">
           <option value="zh">中文</option>
@@ -263,17 +263,17 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         </select>
       </div>
     </div>
-    <div class="ks-settings-pane ks-settings-section" id="settings-byok-section" data-settings-pane="byok" data-byok-config="global-default-plus-project-override" data-byok-storage="direct-config-toml-multi-model">
+    <div class="ks-settings-pane ks-settings-section" id="settings-byok-section" data-slot="tabs-content" data-settings-pane="byok" data-byok-config="global-default-plus-project-override" data-byok-storage="direct-config-toml-multi-model">
       <div class="ks-byok-effective-strip">
-        <span id="byok-effective-route-summary">${snapshot.byok?.effective_config.provider ?? "ollama"} · ${snapshot.byok?.effective_config.model ?? "qwen2.5:14b"}</span>
-        <span class="ks-byok-scope-badge" id="settings-byok-effective-badge">${snapshot.byok?.byok_configured ? (snapshot.byok?.project_override_enabled ? "PROJECT" : "GLOBAL") : "STANDBY"}</span>
-        <button type="button" class="ks-byok-enable-toggle-btn" id="byok-enabled-toggle-btn">Enable BYOK</button>
+        <span id="byok-effective-route-summary">${snapshot.byok?.effective_config.provider ?? "openai-compatible"} · ${snapshot.byok?.effective_config.model ?? "qwen2.5:14b"}</span>
+        <span class="ks-byok-scope-badge" data-slot="badge" id="settings-byok-effective-badge">${snapshot.byok?.byok_configured ? (snapshot.byok?.project_override_enabled ? "PROJECT" : "GLOBAL") : "STANDBY"}</span>
+        <button type="button" class="ks-byok-enable-toggle-btn" data-slot="switch" id="byok-enabled-toggle-btn">Enable BYOK</button>
         <input type="checkbox" id="settings-byok-enabled-checkbox" class="ks-sr-only" ${snapshot.byok?.effective_config.enabled ? "checked" : ""} />
       </div>
-      <div class="ks-byok-scope-switcher" role="tablist">
+      <div class="ks-byok-scope-switcher" role="tablist" data-slot="tabs-list">
         <span class="ks-byok-scope-slider" aria-hidden="true"></span>
-        <button type="button" class="ks-byok-scope-tab active" data-byok-scope-tab="global">Global Default</button>
-        <button type="button" class="ks-byok-scope-tab" data-byok-scope-tab="project">Project Scope</button>
+        <button type="button" class="ks-byok-scope-tab active" data-slot="tabs-trigger" data-byok-scope-tab="global">Global Default</button>
+        <button type="button" class="ks-byok-scope-tab" data-slot="tabs-trigger" data-byok-scope-tab="project">Project Scope</button>
       </div>
       <input type="checkbox" id="settings-byok-override-checkbox" class="ks-sr-only" ${snapshot.byok?.project_override_enabled ? "checked" : ""} />
       <div class="ks-byok-project-policy-bar" id="byok-project-policy-bar">
@@ -281,35 +281,31 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <button type="button" class="ks-byok-policy-btn ${snapshot.byok?.project_override_enabled ? "active" : ""}" data-byok-proj-policy="custom">Project Custom</button>
       </div>
       <div class="ks-byok-inherited-card" id="byok-project-inherited-card">
-        <span id="byok-inherit-val-provider">${snapshot.byok?.global_config.provider ?? "ollama"}</span>
+        <span id="byok-inherit-val-provider">${snapshot.byok?.global_config.provider ?? "openai-compatible"}</span>
         <span id="byok-inherit-val-model">${snapshot.byok?.global_config.model ?? "qwen2.5:14b"}</span>
       </div>
       <div class="ks-byok-card" id="byok-endpoint-editor-card">
-        <div class="ks-byok-provider-cards" id="byok-provider-preset-cards">
-          <button type="button" class="ks-provider-preset-btn" data-provider-preset="magpie">Magpie</button>
-          <button type="button" class="ks-provider-preset-btn active" data-provider-preset="ollama">Ollama</button>
-          <button type="button" class="ks-provider-preset-btn" data-provider-preset="openai-compatible">OpenAI / DeepSeek</button>
+        <div class="ks-byok-provider-cards" id="byok-provider-preset-cards" data-byok-providers="openai-compatible,openai,anthropic">
+          <button type="button" class="ks-provider-preset-btn active" data-provider-preset="openai-compatible">Provider (OpenAI Compatible)</button>
+          <button type="button" class="ks-provider-preset-btn" data-provider-preset="openai">OpenAI</button>
           <button type="button" class="ks-provider-preset-btn" data-provider-preset="anthropic">Anthropic</button>
-          <button type="button" class="ks-provider-preset-btn" data-provider-preset="embedded-pi">Embedded Pi</button>
         </div>
         <select id="settings-byok-provider-select">
-          <option value="magpie">Magpie</option>
-          <option value="ollama">Ollama</option>
-          <option value="openai-compatible">OpenAI Compatible</option>
+          <option value="openai-compatible">Provider (OpenAI Compatible)</option>
+          <option value="openai">OpenAI</option>
           <option value="anthropic">Anthropic</option>
-          <option value="embedded-pi">Embedded Pi</option>
         </select>
-        <input type="text" id="settings-byok-baseurl-input" value="${snapshot.byok?.effective_config.base_url ?? "http://127.0.0.1:11434/v1"}" />
+        <input type="text" id="settings-byok-baseurl-input" data-slot="input" value="${snapshot.byok?.effective_config.base_url ?? "http://127.0.0.1:11434/v1"}" />
         <div class="ks-byok-models-chips" id="byok-models-chip-list"></div>
         <select id="byok-catalog-model-select"></select>
-        <input type="text" id="settings-byok-model-input" value="${snapshot.byok?.effective_config.model ?? "qwen2.5:14b"}" />
-        <button type="button" id="byok-add-model-btn">+ Add Model</button>
-        <input type="password" id="settings-byok-apikey-input" value="${snapshot.byok?.effective_config.api_key ?? ""}" />
+        <input type="text" id="settings-byok-model-input" data-slot="input" value="${snapshot.byok?.effective_config.model ?? "qwen2.5:14b"}" />
+        <button type="button" id="byok-add-model-btn" data-slot="button">+ Add Model</button>
+        <input type="password" id="settings-byok-apikey-input" data-slot="input" value="${snapshot.byok?.effective_config.api_key ?? ""}" />
         <input type="hidden" id="settings-byok-keyenv-input" value="" />
       </div>
-      <button type="button" id="settings-byok-save-btn"><span id="settings-byok-save-label">Save BYOK</span></button>
+      <button type="button" id="settings-byok-save-btn" data-slot="button"><span id="settings-byok-save-label">Save BYOK</span></button>
     </div>
-    <div class="ks-settings-pane" data-settings-pane="mcp">
+    <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="mcp">
       <div class="ks-settings-row">
         <select id="settings-follow-select">
           <option value="on">On</option>

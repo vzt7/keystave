@@ -22,6 +22,7 @@ import {
   renderPiThinkingBlockHtml,
   renderPiToolTraceBlockHtml,
 } from "./piWebUiComponents.ts";
+import { renderShadcnBadgeHtml } from "./shadcnPrimitives.ts";
 import {
   KeystoneCameraRig3D,
   type ZoomDampingSpringState,
@@ -343,10 +344,10 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "modal.createCaseBtn": "创建卷宗",
     "modal.createSourceBtn": "创建随写",
     "settings.modalTitle": "工作台偏好与全局配置",
-    "settings.modalSubtitle": "管理多维沙盘视觉、两级 BYOK 模型路由与外部 MCP 协同",
-    "settings.tabWorkspace": "工作台与沙盘",
-    "settings.tabByok": "BYOK 兜底模型",
-    "settings.tabMcp": "MCP 外部协同",
+    "settings.modalSubtitle": "管理通用画布显示、MCP 外部协同（推荐）与内置 BYOK 兜底模型",
+    "settings.tabWorkspace": "通用",
+    "settings.tabByok": "内置模型 (BYOK)",
+    "settings.tabMcp": "MCP 接入 (推荐)",
     "settings.groupGeneral": "界面显示",
     "settings.groupGeneralDesc": "切换全局界面与图谱标签语言",
     "settings.groupSandbox": "多维沙盘与视觉引擎",
@@ -374,7 +375,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.hijackOpenMcpBtn": "MCP 协同与跟随设置",
     "agent.hijackOpenByokBtn": "配置 BYOK 兜底模型 →",
     "settings.byokSection": "内置 AI 兜底路由 (BYOK · 可选方案)",
-    "settings.byokDesc": "优先推荐通过「MCP 外部协同」接入 Claude Code / Cursor；此处配置直接写入本地 config.toml（无需配置系统环境变量），作为内置对话兜底",
+    "settings.byokDesc": "优先推荐通过「MCP 接入 (推荐)」连接 Claude Code / Cursor；此处配置直接写入本地 config.toml，作为内置对话兜底",
     "settings.byokEnableFallbackLabel": "启用内置 BYOK 兜底对话引擎",
     "settings.byokEnableFallbackDesc": "关闭时右侧「助理」对话面板保持置灰并展示 MCP 接入引导页；开启并保存配置后解锁内置对话",
     "settings.byokEnabledOff": "未启用 (面板置灰)",
@@ -393,19 +394,17 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.byokCopyFromGlobal": "从全局默认复制参数",
     "settings.byokTargetFile": "目标配置文件:",
     "settings.byokOverrideLabel": "为当前项目单独覆盖模型配置",
-    "settings.byokProvider": "推理引擎与聚合网关",
-    "settings.byokPresetMagpieDesc": "复用本地 Magpie / OpenAI 兼容聚合网关 (127.0.0.1:3425/v1)",
-    "settings.byokPresetOllamaDesc": "127.0.0.1:11434 · 离线隐私推理",
-    "settings.byokPresetOpenaiDesc": "OpenAI / DeepSeek / 硅基流动 / OpenRouter",
-    "settings.byokPresetAnthropicDesc": "Claude 3.7 Sonnet / Claude 4 Messages API",
-    "settings.byokPresetPiDesc": "零外部依赖 · 双时态确定性因果合成引擎",
-    "settings.byokModel": "模型列表 (可配置多个并随时切换 · 复用 models.dev 开源模型目录)",
-    "settings.byokAddModelBtn": "添加并设为当前",
+    "settings.byokProvider": "协议类型 (Provider)",
+    "settings.providerOpenaiCompat": "Provider (OpenAI 兼容接口 · 自定义 Base URL)",
+    "settings.providerOpenai": "OpenAI 官方 (api.openai.com)",
+    "settings.providerAnthropic": "Anthropic 官方 (Claude Messages API)",
+    "settings.byokModel": "模型标识列表（支持配置多个并一键切换 · 点击标签切换当前主模型）",
+    "settings.byokAddModelBtn": "+ 添加模型",
     "settings.byokBaseUrl": "接口地址 (Base URL)",
     "settings.byokDirectKeyLabel": "API Key 密钥 (直接保存在本地 config.toml，已加入 .gitignore，无需配置环境变量)",
     "settings.byokKeyEnv": "API Key (config.toml)",
     "settings.byokSessionKey": "API Key (config.toml)",
-    "settings.byokSaveBtn": "保存并启用 BYOK 兜底配置",
+    "settings.byokSaveBtn": "保存并启用全局 BYOK 兜底",
     "settings.byokSaveProjectBtn": "保存并启用当前项目独立配置",
     "settings.byokApplyInheritBtn": "应用：恢复跟随全局默认",
     "settings.byokSavedGlobal": "已保存全局默认 AI 路由配置",
@@ -591,12 +590,12 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "modal.createCaseBtn": "Create Case",
     "modal.createSourceBtn": "Create Source",
     "settings.modalTitle": "Workbench Preferences",
-    "settings.modalSubtitle": "Configure spatial sandbox visuals, 2-tier BYOK model routing (Global Default / Project Policy), and MCP bridges",
-    "settings.tabWorkspace": "Workspace & Sandbox",
-    "settings.tabByok": "BYOK Fallback",
-    "settings.tabMcp": "MCP Integrations",
-    "settings.groupGeneral": "Interface & Collaboration",
-    "settings.groupGeneralDesc": "Language display and external agent camera follow behavior",
+    "settings.modalSubtitle": "Configure general canvas visuals, MCP agent integrations (Recommended), and built-in BYOK fallback models",
+    "settings.tabWorkspace": "General",
+    "settings.tabByok": "Built-in Model (BYOK)",
+    "settings.tabMcp": "MCP Agent (Recommended)",
+    "settings.groupGeneral": "Interface Display",
+    "settings.groupGeneralDesc": "Switch interface language and workspace label display",
     "settings.groupSandbox": "Spatial Canvas & 3D World",
     "settings.groupSandboxDesc": "2D workflow ports and 3D isometric diorama rendering parameters",
     "settings.langLabel": "Interface Language",
@@ -622,7 +621,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.hijackOpenMcpBtn": "MCP & Auto-Follow Settings",
     "agent.hijackOpenByokBtn": "Configure BYOK Fallback →",
     "settings.byokSection": "Built-in AI Fallback Router (BYOK · Optional)",
-    "settings.byokDesc": "Prefer connecting Claude Code / Cursor via MCP; settings here write directly to local config.toml (no OS env vars needed) as a built-in fallback",
+    "settings.byokDesc": "Prefer connecting Claude Code / Cursor via MCP; settings here write directly to local config.toml as a built-in fallback",
     "settings.byokEnableFallbackLabel": "Enable Built-in BYOK Fallback Engine",
     "settings.byokEnableFallbackDesc": "When off, the right Copilot chat stays dimmed with the MCP onboarding guide; enable and save to unlock built-in chat",
     "settings.byokEnabledOff": "Disabled (Dimmed)",
@@ -641,19 +640,17 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.byokCopyFromGlobal": "Copy from Global Default",
     "settings.byokTargetFile": "Target Config File:",
     "settings.byokOverrideLabel": "Override AI provider for current project",
-    "settings.byokProvider": "Provider & Local Gateway",
-    "settings.byokPresetMagpieDesc": "Reuse local Magpie / OpenAI-compatible gateway (127.0.0.1:3425/v1)",
-    "settings.byokPresetOllamaDesc": "127.0.0.1:11434 · Private local inference",
-    "settings.byokPresetOpenaiDesc": "OpenAI / DeepSeek / SiliconFlow / OpenRouter",
-    "settings.byokPresetAnthropicDesc": "Claude 3.7 Sonnet / Claude 4 Messages API",
-    "settings.byokPresetPiDesc": "Zero external deps · Bi-temporal deterministic engine",
+    "settings.byokProvider": "Provider Protocol",
+    "settings.providerOpenaiCompat": "Provider (OpenAI Compatible · Custom Base URL)",
+    "settings.providerOpenai": "OpenAI (api.openai.com)",
+    "settings.providerAnthropic": "Anthropic (Claude Messages API)",
     "settings.byokModel": "Model List (Configure multiple & switch anytime · Powered by models.dev catalog)",
-    "settings.byokAddModelBtn": "Add & Set Active",
+    "settings.byokAddModelBtn": "+ Add Model",
     "settings.byokBaseUrl": "Base URL",
     "settings.byokDirectKeyLabel": "API Key (Saved directly in local config.toml, gitignored, no OS env vars required)",
     "settings.byokKeyEnv": "API Key (config.toml)",
     "settings.byokSessionKey": "API Key (config.toml)",
-    "settings.byokSaveBtn": "Save & Enable BYOK Fallback",
+    "settings.byokSaveBtn": "Save & Enable Global BYOK",
     "settings.byokSaveProjectBtn": "Save & Enable Project Config",
     "settings.byokApplyInheritBtn": "Apply: Inherit Global Default",
     "settings.byokSavedGlobal": "Saved Global AI Provider Config",
@@ -4501,13 +4498,9 @@ let editingByokModels: string[] = ["qwen2.5:14b", "qwen2.5:7b"];
 let editingActiveModel = "qwen2.5:14b";
 
 function normalizePiProvider(raw: string | undefined): PiProviderKind {
-  if (raw === "magpie") return "magpie";
-  if (raw === "ollama") return "ollama";
   if (raw === "anthropic") return "anthropic";
-  if (raw === "deepseek") return "deepseek";
-  if (raw === "openrouter") return "openrouter";
-  if (raw === "openai-compatible" || raw === "openai") return "openai-compatible";
-  return "embedded-pi";
+  if (raw === "openai") return "openai";
+  return "openai-compatible";
 }
 
 function syncProviderPresetCardsHighlight(prov: PiProviderKind) {
@@ -4536,6 +4529,7 @@ function syncByokEnableToggleUi() {
   ) as HTMLInputElement | null;
   if (toggleBtn) {
     toggleBtn.classList.toggle("active", editingByokEnabled);
+    toggleBtn.classList.toggle("is-enabled", editingByokEnabled);
   }
   if (toggleLabel) {
     toggleLabel.setAttribute(
@@ -4563,11 +4557,24 @@ function renderByokModelsChips() {
   listEl.innerHTML = editingByokModels
     .map((m) => {
       const isPrimary = m === editingActiveModel;
-      return `<span class="ks-blueprint-chip ${isPrimary ? "is-active" : ""}" data-byok-model-chip="${escapeHtml(m)}" title="${escapeHtml(m)}">
-        <span>${escapeHtml(m)}</span>
-        ${isPrimary ? `<span class="ks-chip-primary-tag">${currentLang === "zh" ? "当前" : "ACTIVE"}</span>` : ""}
-        ${editingByokModels.length > 1 ? `<button type="button" class="ks-chip-remove" data-byok-model-remove="${escapeHtml(m)}" aria-label="remove">×</button>` : ""}
-      </span>`;
+      const innerHtml = [
+        `<span>${escapeHtml(m)}</span>`,
+        isPrimary
+          ? `<span class="ks-chip-primary-tag">${currentLang === "zh" ? "当前" : "ACTIVE"}</span>`
+          : "",
+        editingByokModels.length > 1
+          ? `<button type="button" class="ks-model-chip-remove ks-chip-remove" data-byok-model-remove="${escapeHtml(m)}" aria-label="remove">×</button>`
+          : "",
+      ].join("");
+      return renderShadcnBadgeHtml({
+        labelHtml: innerHtml,
+        variant: isPrimary ? "active" : "outline",
+        tone: isPrimary ? "emerald" : "neutral",
+        active: isPrimary,
+        dot: true,
+        className: "ks-model-chip",
+        attrs: `data-byok-model-chip="${escapeHtml(m)}" title="${escapeHtml(m)}"`,
+      });
     })
     .join("");
 }
@@ -5340,26 +5347,19 @@ function initAgentPanelInteractions() {
     if (byokProviderSelect && byokProviderSelect.value !== prov) {
       byokProviderSelect.value = prov;
     }
-    if (prov === "magpie") {
-      editingByokModels = ["claude-sonnet-4-20250514", "gpt-4.1", "deepseek-chat"];
-      editingActiveModel = editingByokModels[0];
-      if (byokBaseUrlInput) byokBaseUrlInput.value = "http://127.0.0.1:3425/v1";
-    } else if (prov === "embedded-pi") {
-      editingByokModels = ["pi-bitemporal-local"];
-      editingActiveModel = "pi-bitemporal-local";
-      if (byokBaseUrlInput) byokBaseUrlInput.value = "local://pi-agent-core";
-    } else if (prov === "ollama") {
-      editingByokModels = ["qwen2.5:14b", "qwen2.5:7b", "deepseek-r1:14b"];
-      editingActiveModel = editingByokModels[0];
-      if (byokBaseUrlInput) byokBaseUrlInput.value = "http://127.0.0.1:11434/v1";
-    } else if (prov === "openai-compatible") {
-      editingByokModels = ["gpt-4.1-mini", "gpt-4.1", "deepseek-chat"];
+    if (prov === "openai") {
+      editingByokModels = ["gpt-4.1", "gpt-4.1-mini", "o4-mini"];
       editingActiveModel = editingByokModels[0];
       if (byokBaseUrlInput) byokBaseUrlInput.value = "https://api.openai.com/v1";
     } else if (prov === "anthropic") {
       editingByokModels = ["claude-sonnet-4-20250514", "claude-3-7-sonnet-latest"];
       editingActiveModel = editingByokModels[0];
       if (byokBaseUrlInput) byokBaseUrlInput.value = "https://api.anthropic.com";
+    } else {
+      // openai-compatible (Custom Base URL: Ollama / DeepSeek / OpenRouter / Magpie / vLLM)
+      editingByokModels = ["qwen2.5:14b", "deepseek-chat", "gpt-4.1-mini"];
+      editingActiveModel = editingByokModels[0];
+      if (byokBaseUrlInput) byokBaseUrlInput.value = "http://127.0.0.1:11434/v1";
     }
     if (byokModelInput) byokModelInput.value = editingActiveModel;
     renderByokModelsChips();

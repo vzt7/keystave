@@ -98,13 +98,14 @@ export interface PiToolTraceEntry {
 }
 
 export type PiProviderKind =
+  | "openai-compatible"
+  | "openai"
+  | "anthropic"
   | "embedded-pi"
   | "ollama"
   | "magpie"
   | "deepseek"
-  | "openrouter"
-  | "openai-compatible"
-  | "anthropic";
+  | "openrouter";
 
 export interface PiTurnResult {
   userText: string;

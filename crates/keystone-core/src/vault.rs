@@ -124,7 +124,7 @@ fn default_mode_id() -> String {
     "decision_os".to_string()
 }
 fn default_theme_id() -> String {
-    "tva_timeline".to_string()
+    "maquette".to_string()
 }
 fn default_camera_mode() -> String {
     "2.5d".to_string()
@@ -225,16 +225,17 @@ impl Vault {
         )?;
 
         write_if_missing(
-            &themes_dir.join("tva_timeline.yml"),
-            templates::THEME_TVA_TIMELINE_YML,
+            &themes_dir.join("maquette.yml"),
+            templates::THEME_MAQUETTE_YML,
+        )?;
+        write_if_missing(&themes_dir.join("glass.yml"), templates::THEME_GLASS_YML)?;
+        write_if_missing(
+            &themes_dir.join("tabletop.yml"),
+            templates::THEME_TABLETOP_YML,
         )?;
         write_if_missing(
-            &themes_dir.join("blueprint_cad.yml"),
-            templates::THEME_BLUEPRINT_CAD_YML,
-        )?;
-        write_if_missing(
-            &themes_dir.join("outer_wilds_stars.yml"),
-            templates::THEME_OUTER_WILDS_STARS_YML,
+            &themes_dir.join("terrain.yml"),
+            templates::THEME_TERRAIN_YML,
         )?;
 
         write_if_missing(
@@ -265,12 +266,18 @@ impl Vault {
         }
 
         let config_path = ks_dir.join("config.toml");
-        let config: VaultConfigFile = if config_path.exists() {
+        let mut config: VaultConfigFile = if config_path.exists() {
             let raw = fs::read_to_string(&config_path)?;
             toml::from_str(&raw)?
         } else {
             toml::from_str(templates::DEFAULT_CONFIG_TOML)?
         };
+        if !matches!(
+            config.vault.default_theme.as_str(),
+            "maquette" | "glass" | "tabletop" | "terrain"
+        ) {
+            config.vault.default_theme = default_theme_id();
+        }
 
         let sqlite_path = ks_dir.join("graph.sqlite");
         let db_existed = sqlite_path.exists();

@@ -36,6 +36,7 @@ import {
   PREBUILT_3D_NODE_MESHES,
   renderPrebuilt3DMesh,
   resolveMeshMaterialPalette,
+  resolveThemeNodeMesh,
   selectNodeMeshArchetype,
 } from "./meshes3d.ts";
 
@@ -184,9 +185,10 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "top.editing": "编辑中...",
     "top.syncing": "同步中...",
     "top.undo": "撤销",
-    "theme.citadel": "黑曜石暗色（默认）",
-    "theme.cad": "工程蓝图",
-    "theme.cosmos": "深空星图",
+    "theme.maquette": "白膜建筑模型（默认）",
+    "theme.glass": "玻璃光体",
+    "theme.tabletop": "桌游棋子",
+    "theme.terrain": "地形等高线",
     "layout.dag": "按因果层级排列（推荐）",
     "layout.chrono": "按时间先后排列",
     "layout.radial": "按核心主体聚合",
@@ -454,9 +456,10 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "help.scEsc": "Close dialog / Peek drawer",
     "help.clickAway": "Click empty canvas to dismiss drawer",
     "top.undo": "Undo",
-    "theme.citadel": "Obsidian Dark (Default)",
-    "theme.cad": "Engineering Blueprint",
-    "theme.cosmos": "Deep Space Starfield",
+    "theme.maquette": "Plaster Maquette (Default)",
+    "theme.glass": "Frosted Glass",
+    "theme.tabletop": "Tabletop Pieces",
+    "theme.terrain": "Topographic Relief",
     "layout.dag": "Causal Hierarchy (Recommended)",
     "layout.chrono": "Chronological Timeline",
     "layout.radial": "Entity Hub",
@@ -1025,10 +1028,33 @@ export function showToast(message: string, badge = "KEYSTONE") {
   }, 2400);
 }
 
+type TauriInvokeHook = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+
+function getTauriInvoke(): TauriInvokeHook | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as {
+    __TAURI__?: { core?: { invoke?: TauriInvokeHook } };
+    __TAURI_INTERNALS__?: { invoke?: TauriInvokeHook };
+  };
+  return w.__TAURI__?.core?.invoke ?? w.__TAURI_INTERNALS__?.invoke ?? null;
+}
+
+export function isNativeTauriWindow(): boolean {
+  return getTauriInvoke() !== null;
+}
+
 async function callIpc(
   command: string,
   payload: Record<string, unknown> = {},
 ): Promise<RuntimeSnapshot> {
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    const data = (await tauriInvoke("dispatch_ipc", { command, payload })) as RuntimeSnapshot;
+    SNAP = data;
+    syncWorkspaceUi();
+    return data;
+  }
+
   const res = await fetch("/api/ipc", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -2249,9 +2275,10 @@ function getLayoutI18nKey(algo: LayoutAlgorithmId): string {
 }
 
 function getThemeI18nKey(themeId: string): string {
-  if (themeId === "blueprint_cad") return "theme.cad";
-  if (themeId === "outer_wilds_stars") return "theme.cosmos";
-  return "theme.citadel";
+  if (themeId === "glass") return "theme.glass";
+  if (themeId === "tabletop") return "theme.tabletop";
+  if (themeId === "terrain") return "theme.terrain";
+  return "theme.maquette";
 }
 
 function syncUnifiedToolbarDropdownUi() {
@@ -2269,7 +2296,7 @@ function syncUnifiedToolbarDropdownUi() {
     });
 
   // 2. Sync External Canvas Theme Button & Droplist (`#theme-dropdown-wrap`)
-  const activeThemeId = SNAP?.active_theme_id || "tva_timeline";
+  const activeThemeId = SNAP?.active_theme_id || "maquette";
   const themeLabelEl = document.getElementById("theme-trigger-label");
   if (themeLabelEl) {
     const themeKey = getThemeI18nKey(activeThemeId);
@@ -2327,8 +2354,8 @@ export function applyVisualTheme(themeId: string, announce = true) {
 }
 
 export function cycleVisualTheme() {
-  const order = ["tva_timeline", "blueprint_cad", "outer_wilds_stars"];
-  const cur = SNAP?.active_theme_id || "tva_timeline";
+  const order = ["maquette", "glass", "tabletop", "terrain"];
+  const cur = SNAP?.active_theme_id || "maquette";
   const idx = order.indexOf(cur);
   const nextTheme = order[(idx + 1) % order.length];
   applyVisualTheme(nextTheme, true);
@@ -2689,11 +2716,13 @@ function syncWorkspaceUi() {
         ? ` · <span class="restored-pill">+${f.restored_falsified_nodes_at_scrubber}</span>`
         : "";
     const worldTitle =
-      SNAP.active_theme_id === "blueprint_cad"
-        ? "SILICON LAB"
-        : SNAP.active_theme_id === "outer_wilds_stars"
-           ? "COSMOS"
-          : "CITADEL";
+      SNAP.active_theme_id === "glass"
+        ? "GLASS"
+        : SNAP.active_theme_id === "tabletop"
+          ? "TABLETOP"
+          : SNAP.active_theme_id === "terrain"
+            ? "TERRAIN"
+            : "MAQUETTE";
     const algoBadge = t(`layout.short.${activeLayoutAlgo}`).toUpperCase();
     const modeTag =
       activeViewMode === "3d"
@@ -6050,6 +6079,17 @@ function startDioramaAndBoardLoop() {
     // Convert screen cursor (mx, my) into world-space (wx, wy) for exact hit-testing
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
+    const tauriInvoke = getTauriInvoke();
+    if (tauriInvoke) {
+      void tauriInvoke("wgpu_update_viewport_state", {
+        x: e.clientX,
+        y: e.clientY,
+        width: window.innerWidth,
+        height: window.innerHeight,
+        dpr: window.devicePixelRatio || 1,
+        theme: SNAP?.active_theme_id ?? "maquette",
+      }).catch(() => {});
+    }
     const worldMouseX = (mx - panX) / zoom;
     const worldMouseY = (my - panY) / zoom;
 
@@ -6327,7 +6367,7 @@ function startDioramaAndBoardLoop() {
     ctx!.save();
     ctx!.scale(dpr, dpr);
 
-    const theme = SNAP?.active_theme_id ?? "tva_timeline";
+    const theme = SNAP?.active_theme_id ?? "maquette";
 
     // 1. Screen-Space Ambient Canvas Backdrop
     drawScreenBackdrop(ctx!, w, h, theme, activeViewMode, animTick);
@@ -6442,9 +6482,15 @@ function drawScreenBackdrop(
   viewMode: "2d" | "3d",
   animTick = 0,
 ) {
+  const nativeWgpuUnderlay = isNativeTauriWindow();
+
   if (viewMode === "2d") {
-    ctx.fillStyle = "#09090C";
-    ctx.fillRect(0, 0, w, h);
+    if (nativeWgpuUnderlay) {
+      ctx.clearRect(0, 0, w, h);
+    } else {
+      ctx.fillStyle = "#09090C";
+      ctx.fillRect(0, 0, w, h);
+    }
 
     // Clean 2D Workflow Dot-Matrix Grid
     const step = Math.max(14, Math.round(22 * zoom));
@@ -6459,38 +6505,22 @@ function drawScreenBackdrop(
     return;
   }
 
-  // 3D Theme-Driven Spatial Diorama Backdrop
-  ctx.fillStyle =
-    theme === "blueprint_cad"
-      ? "#051120"
-      : theme === "outer_wilds_stars"
-        ? "#060711"
-        : "#08080B";
-  ctx.fillRect(0, 0, w, h);
-
-  // Theme-Specific Ambient Horizon / Starfield Layer
-  if (theme === "outer_wilds_stars") {
-    // Astrolabe Cosmos: Parallax twinkling starfield motes
-    ctx.save();
-    for (let i = 0; i < 44; i++) {
-      const seedX = ((i * 173 + 47) % 997) / 997;
-      const seedY = ((i * 311 + 89) % 991) / 991;
-      const sx = ((seedX * w + panX * (0.06 + (i % 3) * 0.03)) % w + w) % w;
-      const sy = ((seedY * h + panY * (0.06 + (i % 3) * 0.03)) % h + h) % h;
-      const twinkle = 0.22 + 0.58 * (0.5 + 0.5 * Math.sin(animTick * (1.2 + (i % 5) * 0.35) + i * 1.7));
-      ctx.fillStyle =
-        i % 5 === 0
-          ? `rgba(52, 211, 153, ${twinkle * 0.65})`
-          : i % 4 === 0
-            ? `rgba(192, 132, 252, ${twinkle * 0.65})`
-            : `rgba(244, 243, 238, ${twinkle * 0.55})`;
-      const r = i % 7 === 0 ? 1.45 : 0.95;
-      ctx.beginPath();
-      ctx.arc(sx, sy, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
+  // In native Tauri v2 + wgpu mode, clear the canvas so the 120fps Metal wgpu studio surface shines through!
+  if (nativeWgpuUnderlay) {
+    ctx.clearRect(0, 0, w, h);
+  } else {
+    ctx.fillStyle =
+      theme === "glass"
+        ? "#07090F"
+        : theme === "tabletop"
+          ? "#16110C"
+          : theme === "terrain"
+            ? "#0A121C"
+            : "#121214";
+    ctx.fillRect(0, 0, w, h);
   }
+
+  void animTick;
 
   // True 4x4 Perspective-Blended 3D Ground Grid projected through `activeSandboxCameraRig`
   if (SANDBOX_GRID_STEP * zoom >= 18) {
@@ -6536,11 +6566,13 @@ function drawScreenBackdrop(
 
     ctx.save();
     ctx.strokeStyle =
-      theme === "blueprint_cad"
-        ? "rgba(56, 189, 248, 0.055)"
-        : theme === "outer_wilds_stars"
-          ? "rgba(167, 139, 250, 0.042)"
-          : "rgba(255, 255, 255, 0.032)";
+      theme === "glass"
+        ? "rgba(125, 211, 252, 0.045)"
+        : theme === "tabletop"
+          ? "rgba(217, 119, 6, 0.045)"
+          : theme === "terrain"
+            ? "rgba(56, 189, 248, 0.06)"
+            : "rgba(232, 217, 181, 0.036)";
     ctx.lineWidth = 1;
     ctx.beginPath();
 
@@ -6558,8 +6590,8 @@ function drawScreenBackdrop(
     }
     ctx.stroke();
 
-    // CAD Blueprint Precision Crosshairs (`+`) at Major Sector Intersections
-    if (theme === "blueprint_cad" && stepX === SANDBOX_GRID_STEP) {
+    // Cartographic survey crosshairs (`+`) for `terrain` theme
+    if (theme === "terrain" && stepX === SANDBOX_GRID_STEP) {
       const majorStep = SANDBOX_GRID_STEP * 4;
       const mStartX = Math.floor(minGx / majorStep) * majorStep;
       const mStartY = Math.floor(minGy / majorStep) * majorStep;
@@ -7407,22 +7439,24 @@ function render3DIsometricSandboxScene(
       selectedCleanId !== null && (sClean === selectedCleanId || tClean === selectedCleanId);
     const inSpot = !spotlightSet || (spotlightSet.has(sClean) && spotlightSet.has(tClean));
 
-    // Theme-aware edge color palette
+    // Theme-aware edge color palette (`maquette`, `glass`, `tabletop`, `terrain`)
     const pipeColor = isNeg
-      ? theme === "outer_wilds_stars"
+      ? theme === "terrain"
         ? "#F97316"
-        : "#F43F5E"
+        : "#E14D43"
       : isWhatIf
-        ? theme === "outer_wilds_stars"
+        ? theme === "glass"
           ? "#C084FC"
-          : "#38BDF8"
+          : "#818CF8"
         : isCrossDoc
           ? "#F59E0B"
-          : theme === "blueprint_cad"
-            ? "#38BDF8"
-            : theme === "outer_wilds_stars"
-              ? "#34D399"
-              : "#10B981";
+          : theme === "glass"
+            ? "#7DD3FC"
+            : theme === "tabletop"
+              ? "#F59E0B"
+              : theme === "terrain"
+                ? "#38BDF8"
+                : "#E8D9B5"; // maquette warm ivory-gold arc
 
     // Compute camera-reactive view alignment & viewport proximity factor (`viewRevealFactor` ∈ [0.28 .. 1.0])
     const midTileX = (s.tileX + tNode.tileX) * 0.5;
@@ -7440,7 +7474,7 @@ function render3DIsometricSandboxScene(
         ? inSpot
           ? 0.62
           : 0.08
-        : 0.32 + idleBreath;
+        : 0.36 + idleBreath;
     const motionRevealBoost = isDirectSelected
       ? cameraMotionEnergy * 0.06
       : inSpot
@@ -7466,7 +7500,7 @@ function render3DIsometricSandboxScene(
     );
 
     // Pass 1: Soft Atmospheric Outer Halo (replaces messy ground shadows with clean 3D optical bloom)
-    ctx.globalAlpha = edgeAlpha * (theme === "blueprint_cad" ? 0.15 : 0.24);
+    ctx.globalAlpha = edgeAlpha * (theme === "terrain" ? 0.16 : 0.24);
     ctx.strokeStyle = pipeColor;
     ctx.lineWidth = isDirectSelected ? 5.4 : isCrossDoc ? 3.8 : 3.0;
     ctx.beginPath();
@@ -7481,16 +7515,16 @@ function render3DIsometricSandboxScene(
     );
     ctx.stroke();
 
-    // Pass 2: Crisp Core Energy Filament (with animated dash flow on negative/CAD threads)
+    // Pass 2: Crisp Core Energy Filament (with animated dash flow on negative or terrain survey routes)
     ctx.globalAlpha = edgeAlpha;
     ctx.strokeStyle = pipeColor;
     ctx.lineWidth = isDirectSelected ? 2.15 : isCrossDoc ? 1.6 : 1.25;
     if (isNeg) {
       ctx.setLineDash([6, 4]);
       ctx.lineDashOffset = -(animTick * 22);
-    } else if (theme === "blueprint_cad" && isWhatIf) {
-      ctx.setLineDash([8, 3, 2, 3]);
-      ctx.lineDashOffset = -(animTick * 14);
+    } else if (theme === "terrain") {
+      ctx.setLineDash([7, 4]);
+      ctx.lineDashOffset = -(animTick * 12);
     }
     ctx.beginPath();
     ctx.moveTo(startX, startY);
@@ -7508,11 +7542,11 @@ function render3DIsometricSandboxScene(
 
     // Pass 3: Theme-Coordinated 3D Emitter/Receiver Terminals & Directional Chevron
     if (isDirectSelected || (inSpot && edgeAlpha > 0.26)) {
-      if (theme === "blueprint_cad") {
-        // Precision CAD diamond reticles (`◇`) at source & target anchors
+      if (theme === "terrain") {
+        // Cartographic diamond survey waypoints (`◇`) at source & target anchors
         const r = isDirectSelected ? 3.4 : 2.5;
         ctx.strokeStyle = pipeColor;
-        ctx.fillStyle = "#051120";
+        ctx.fillStyle = "#0A121C";
         ctx.lineWidth = 1.1;
         for (const [px, py] of [
           [startX, startY],
@@ -7528,8 +7562,8 @@ function render3DIsometricSandboxScene(
           ctx.stroke();
         }
       } else {
-        // Luminous emitter/receiver anchor rings
-        ctx.fillStyle = pipeColor;
+        // Luminous emitter/receiver anchor rings (brass pins for tabletop, light beads for maquette/glass)
+        ctx.fillStyle = theme === "tabletop" ? "#FBBF24" : pipeColor;
         ctx.beginPath();
         ctx.arc(startX, startY, isDirectSelected ? 2.6 : 2.0, 0, Math.PI * 2);
         ctx.arc(endX, endY, isDirectSelected ? 2.6 : 2.0, 0, Math.PI * 2);
@@ -7647,7 +7681,7 @@ function render3DIsometricSandboxScene(
       const tagText = isNeg ? `! ${e.relation}` : e.relation;
       ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
       const tw = ctx.measureText(tagText).width + 8;
-      ctx.fillStyle = theme === "blueprint_cad" ? "#061529" : "#0B0B10";
+      ctx.fillStyle = theme === "terrain" ? "#081420" : "#0B0B10";
       ctx.strokeStyle = pipeColor;
       ctx.lineWidth = 1;
       drawRoundedRect(ctx, apex.x - tw * 0.5, apex.y - 7, tw, 14, 3);
@@ -7715,11 +7749,12 @@ function render3DIsometricSandboxScene(
 }
 
 /**
- * Plan B Unified 3D Mesh Projection: Draws a 3D Rounded-Rectangle Territory Slab (`drawLowPolySandboxIsland`)
- * with theme-specific architectural detailing:
- * - `tva_timeline`: Milled dark-obsidian monolith with recessed inner groove rim.
- * - `blueprint_cad`: Prussian CAD drafting plate with 3D corner registration L-brackets (`⌜ ⌝ ⌞ ⌟`).
- * - `outer_wilds_stars`: Astral slate island with engraved 3D celestial astrolabe degree ring.
+ * Draws a 3D Rounded-Rectangle Territory Slab (`drawLowPolySandboxIsland`)
+ * with theme-specific architectural detailing for the 4 Keystone 3D Themes:
+ * - `maquette`: Warm-grey museum architectural foam-board model base with subtle bevel rim.
+ * - `glass`: Smoked translucent glass slab with crisp Fresnel edge highlight.
+ * - `tabletop`: Dark green felt board inlaid inside a warm walnut wooden frame.
+ * - `terrain`: Layered topographic relief land plate with contour isolines and survey corner marks.
  */
 function drawLowPolySandboxIsland(
   ctx: CanvasRenderingContext2D,
@@ -7742,7 +7777,7 @@ function drawLowPolySandboxIsland(
   const slabThickness = 20;
 
   // Faded by default (`focusAlpha ≈ 0`), prominent when focused (`focusAlpha → 1`)
-  const basePlateAlpha = 0.28 + focusAlpha * 0.62;
+  const basePlateAlpha = 0.34 + focusAlpha * 0.58;
 
   // Build 3D rounded-rectangle perimeter vertices in world XY + outward 2D normals `(nx, ny)`
   const perim3D = buildRoundedRectPerimeter3D(minX, minY, maxXClamped, maxYClamped, 16, 6);
@@ -7774,13 +7809,15 @@ function drawLowPolySandboxIsland(
 
   // 2. True 3D Extruded Side Wall Mesh with 3D Normal Backface Culling & Lambertian Sun Shading
   const wallBaseHex =
-    theme === "blueprint_cad"
-      ? "#061A33"
-      : theme === "outer_wilds_stars"
-        ? "#100E26"
-        : isPrinciple
-          ? "#17120D"
-          : "#0F1016";
+    theme === "glass"
+      ? "#0A101D"
+      : theme === "tabletop"
+        ? "#3B2616"
+        : theme === "terrain"
+          ? "#152331"
+          : isPrinciple
+            ? "#2A251E"
+            : "#252422"; // maquette warm museum grey side bevel
 
   ctx.save();
   ctx.globalAlpha = basePlateAlpha * 0.94;
@@ -7809,10 +7846,14 @@ function drawLowPolySandboxIsland(
 
   // Crisp machined bottom rim stroke on the 3D slab base (`Z = -slabThickness`)
   ctx.strokeStyle = isPrinciple
-    ? `rgba(245, 158, 11, ${(0.08 + focusAlpha * 0.22).toFixed(3)})`
-    : theme === "blueprint_cad"
-      ? `rgba(56, 189, 248, ${(0.10 + focusAlpha * 0.24).toFixed(3)})`
-      : `rgba(255, 255, 255, ${(0.04 + focusAlpha * 0.14).toFixed(3)})`;
+    ? `rgba(245, 158, 11, ${(0.10 + focusAlpha * 0.24).toFixed(3)})`
+    : theme === "glass"
+      ? `rgba(125, 211, 252, ${(0.12 + focusAlpha * 0.26).toFixed(3)})`
+      : theme === "tabletop"
+        ? `rgba(217, 119, 6, ${(0.14 + focusAlpha * 0.28).toFixed(3)})`
+        : theme === "terrain"
+          ? `rgba(56, 189, 248, ${(0.12 + focusAlpha * 0.26).toFixed(3)})`
+          : `rgba(255, 255, 255, ${(0.06 + focusAlpha * 0.16).toFixed(3)})`;
   ctx.lineWidth = 1;
   traceProjectedRing(botRing);
   ctx.stroke();
@@ -7822,13 +7863,15 @@ function drawLowPolySandboxIsland(
   ctx.save();
   ctx.globalAlpha = basePlateAlpha;
   ctx.fillStyle =
-    theme === "blueprint_cad"
-      ? "#071C36"
-      : theme === "outer_wilds_stars"
-        ? "#121029"
-        : isPrinciple
-          ? "#1A1510"
-          : "#12131A";
+    theme === "glass"
+      ? "#0E1422"
+      : theme === "tabletop"
+        ? "#14291D"
+        : theme === "terrain"
+          ? "#182635"
+          : isPrinciple
+            ? "#26221C"
+            : "#21201E"; // maquette warm museum grey slab surface
   traceProjectedRing(topRing);
   ctx.fill();
 
@@ -7839,11 +7882,13 @@ function drawLowPolySandboxIsland(
 
   // 3A. True 3D Perspective-Projected Ground Grid Lines (`SANDBOX_GRID_STEP = 76px`)
   ctx.strokeStyle =
-    theme === "blueprint_cad"
-      ? `rgba(56, 189, 248, ${(0.05 + focusAlpha * 0.11).toFixed(3)})`
-      : theme === "outer_wilds_stars"
-        ? `rgba(167, 139, 250, ${(0.03 + focusAlpha * 0.07).toFixed(3)})`
-        : `rgba(255, 255, 255, ${(0.022 + focusAlpha * 0.055).toFixed(3)})`;
+    theme === "glass"
+      ? `rgba(125, 211, 252, ${(0.04 + focusAlpha * 0.09).toFixed(3)})`
+      : theme === "tabletop"
+        ? `rgba(245, 158, 11, ${(0.05 + focusAlpha * 0.10).toFixed(3)})`
+        : theme === "terrain"
+          ? `rgba(56, 189, 248, ${(0.06 + focusAlpha * 0.12).toFixed(3)})`
+          : `rgba(255, 255, 255, ${(0.03 + focusAlpha * 0.065).toFixed(3)})`;
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let gx = minX + SANDBOX_GRID_STEP; gx < maxXClamped; gx += SANDBOX_GRID_STEP) {
@@ -7860,65 +7905,43 @@ function drawLowPolySandboxIsland(
   }
   ctx.stroke();
 
-  // Theme-Specific Ground Surface Engraving inside the 3D Island
+  // Theme-Specific Ground Surface Detailing inside the 3D Island
   const midX = (minX + maxXClamped) * 0.5;
   const midY = (minY + maxYClamped) * 0.5;
-  if (theme === "outer_wilds_stars") {
-    // Astrolabe Cosmos: Engraved 3D celestial astrolabe concentric rings on the slab floor
-    const astroR = Math.min(localW, localH) * 0.34;
-    draw3DOrbitalRing(
-      ctx,
-      rig,
-      midX,
-      midY + 14,
-      0.2,
-      astroR,
-      0,
-      0,
-      animTick * 0.15,
-      `rgba(52, 211, 153, ${(0.06 + focusAlpha * 0.14).toFixed(3)})`,
-      1.0,
-      2,
-      "rgba(52, 211, 153, 0.45)",
-      32,
-    );
-    draw3DOrbitalRing(
-      ctx,
-      rig,
-      midX,
-      midY + 14,
-      0.2,
-      astroR * 0.62,
-      0,
-      0,
-      -animTick * 0.22,
-      `rgba(192, 132, 252, ${(0.05 + focusAlpha * 0.12).toFixed(3)})`,
-      0.85,
-      0,
-      "#C084FC",
-      24,
-    );
-  } else if (theme === "blueprint_cad") {
-    // CAD Lab: 3D Corner Registration Crop-Marks (`⌜ ⌝ ⌞ ⌟`) on the drafting slab
-    const pad = 10;
-    const tick = 18;
-    const corners: Array<[number, number, number, number]> = [
-      [minX + pad, minY + 54, 1, 1],
-      [maxXClamped - pad, minY + 54, -1, 1],
-      [maxXClamped - pad, maxYClamped - pad, -1, -1],
-      [minX + pad, maxYClamped - pad, 1, -1],
-    ];
-    ctx.strokeStyle = `rgba(56, 189, 248, ${(0.22 + focusAlpha * 0.38).toFixed(3)})`;
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    for (const [cx, cy, dx, dy] of corners) {
-      const pCorner = rig.projectPoint(cx, cy, 0.3);
-      const pHoriz = rig.projectPoint(cx + dx * tick, cy, 0.3);
-      const pVert = rig.projectPoint(cx, cy + dy * tick, 0.3);
-      ctx.moveTo(pHoriz.x, pHoriz.y);
-      ctx.lineTo(pCorner.x, pCorner.y);
-      ctx.lineTo(pVert.x, pVert.y);
+  if (theme === "terrain") {
+    // Topographic Relief: Concentric contour elevation rings on the land plate
+    const contourR = Math.min(localW, localH) * 0.36;
+    for (const ratio of [1.0, 0.72, 0.46]) {
+      draw3DOrbitalRing(
+        ctx,
+        rig,
+        midX,
+        midY + 14,
+        0.2,
+        contourR * ratio,
+        0,
+        0,
+        0,
+        `rgba(148, 163, 184, ${(0.08 + focusAlpha * 0.14).toFixed(3)})`,
+        1.0,
+        0,
+        "#94A3B8",
+        28,
+      );
     }
+  } else if (theme === "tabletop") {
+    // Tabletop Board Game: Inlaid brass trim line inside the wooden frame
+    const insetRing = buildRoundedRectPerimeter3D(
+      minX + 10,
+      minY + 50,
+      maxXClamped - 10,
+      maxYClamped - 10,
+      10,
+      4,
+    ).map((p) => rig.projectPoint(p.x, p.y, 0.2));
+    ctx.strokeStyle = `rgba(217, 119, 6, ${(0.20 + focusAlpha * 0.32).toFixed(3)})`;
+    ctx.lineWidth = 1.1;
+    traceProjectedRing(insetRing);
     ctx.stroke();
   }
 
@@ -7935,12 +7958,15 @@ function drawLowPolySandboxIsland(
   );
 
   ctx.globalAlpha = 0.26 + focusAlpha * 0.68;
-  ctx.fillStyle = theme === "blueprint_cad" ? "#051428" : "#0B0C12";
+  ctx.fillStyle =
+    theme === "tabletop" ? "#1E1610" : theme === "terrain" ? "#0F1B29" : "#141416";
   ctx.strokeStyle = isPrinciple
     ? `rgba(245, 158, 11, ${(0.14 + focusAlpha * 0.36).toFixed(3)})`
-    : theme === "blueprint_cad"
-      ? `rgba(56, 189, 248, ${(0.14 + focusAlpha * 0.36).toFixed(3)})`
-      : `rgba(255, 255, 255, ${(0.06 + focusAlpha * 0.22).toFixed(3)})`;
+    : theme === "glass"
+      ? `rgba(125, 211, 252, ${(0.14 + focusAlpha * 0.36).toFixed(3)})`
+      : theme === "tabletop"
+        ? `rgba(217, 119, 6, ${(0.18 + focusAlpha * 0.36).toFixed(3)})`
+        : `rgba(255, 255, 255, ${(0.08 + focusAlpha * 0.22).toFixed(3)})`;
   ctx.lineWidth = 1;
   traceProjectedRing(hdrRing);
   ctx.fill();
@@ -7964,24 +7990,26 @@ function drawLowPolySandboxIsland(
 
   const badgeText = isPrinciple
     ? "PRINCIPLE"
-    : theme === "blueprint_cad"
-      ? "CAD-SEC"
-      : theme === "outer_wilds_stars"
-        ? "ORBIT"
-        : "SECTOR";
+    : theme === "glass"
+      ? "PRISM"
+      : theme === "tabletop"
+        ? "BOARD"
+        : theme === "terrain"
+          ? "RELIEF"
+          : "MAQUETTE";
   ctx.font = `600 10px "JetBrains Mono", "SF Mono", monospace`;
   const badgeW = ctx.measureText(badgeText).width + 14;
   ctx.fillStyle = isPrinciple
     ? "rgba(245, 158, 11, 0.18)"
-    : theme === "outer_wilds_stars"
-      ? "rgba(52, 211, 153, 0.16)"
+    : theme === "tabletop"
+      ? "rgba(217, 119, 6, 0.18)"
       : "rgba(56, 189, 248, 0.14)";
   drawRoundedRect(ctx, 8, 6, badgeW, 20, 4);
   ctx.fill();
   ctx.fillStyle = isPrinciple
     ? "#FBBF24"
-    : theme === "outer_wilds_stars"
-      ? "#34D399"
+    : theme === "tabletop"
+      ? "#FBBF24"
       : "#38BDF8";
   ctx.fillText(badgeText, 15, 19.5);
 
@@ -7989,7 +8017,7 @@ function drawLowPolySandboxIsland(
     hdrW > 480 ? `${info.rel_path} · ${nodeCount} MODELS` : `${nodeCount} MODELS`;
   ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
   const rightW = ctx.measureText(rightText).width;
-  ctx.fillStyle = "#71717A";
+  ctx.fillStyle = "#A1A1AA";
   ctx.fillText(rightText, hdrW - rightW - 10, 20);
 
   const titleStartX = 8 + badgeW + 10;
@@ -8007,12 +8035,14 @@ function drawLowPolySandboxIsland(
   ctx.save();
   ctx.globalAlpha = 1.0;
   ctx.strokeStyle = isPrinciple
-    ? `rgba(245, 158, 11, ${(0.12 + focusAlpha * 0.42).toFixed(3)})`
-    : theme === "blueprint_cad"
-      ? `rgba(56, 189, 248, ${(0.14 + focusAlpha * 0.44).toFixed(3)})`
-      : theme === "outer_wilds_stars"
-        ? `rgba(167, 139, 250, ${(0.10 + focusAlpha * 0.36).toFixed(3)})`
-        : `rgba(255, 255, 255, ${(0.055 + focusAlpha * 0.26).toFixed(3)})`;
+    ? `rgba(245, 158, 11, ${(0.14 + focusAlpha * 0.42).toFixed(3)})`
+    : theme === "glass"
+      ? `rgba(125, 211, 252, ${(0.18 + focusAlpha * 0.46).toFixed(3)})`
+      : theme === "tabletop"
+        ? `rgba(217, 119, 6, ${(0.22 + focusAlpha * 0.46).toFixed(3)})`
+        : theme === "terrain"
+          ? `rgba(56, 189, 248, ${(0.14 + focusAlpha * 0.40).toFixed(3)})`
+          : `rgba(255, 255, 255, ${(0.08 + focusAlpha * 0.28).toFixed(3)})`;
   ctx.lineWidth = 1.15 + focusAlpha * 0.7;
   traceProjectedRing(topRing);
   ctx.stroke();
@@ -8036,10 +8066,8 @@ function computeNodeAnimPhase(cleanId: string): number {
 }
 
 /**
- * Plan B Core: Renders each node using a clean, pre-built 3D polyhedral / architectural mesh asset
- * (`PREBUILT_3D_NODE_MESHES` via `renderPrebuilt3DMesh`) with studio directional facet shading,
- * theme-adapted surface shaders (`tva_timeline` matte obsidian, `blueprint_cad` technical solid,
- * `outer_wilds_stars` iridescent crystal), and restrained vertical float / polyhedral rotation.
+ * Renders each node using the active theme's 3D mesh family (`resolveThemeNodeMesh`)
+ * and material palette (`resolveMeshMaterialPalette`) for `maquette`, `glass`, `tabletop`, and `terrain`.
  */
 function drawSkeuomorphicLowPolyNodeModel(
   ctx: CanvasRenderingContext2D,
@@ -8064,18 +8092,33 @@ function drawSkeuomorphicLowPolyNodeModel(
   const accent = statusAccentColor(item.effectiveStatus, item.node.branch_id);
   const { wx, wy, wz } = item;
   const phase = computeNodeAnimPhase(cleanId);
-  const isCad = theme === "blueprint_cad";
-  const isAstro = theme === "outer_wilds_stars";
+  const isGlass = theme === "glass";
+  const isTabletop = theme === "tabletop";
+  const isTerrain = theme === "terrain";
   const isStale = item.effectiveStatus === "stale";
 
-  // ── 1. Clean Ground Contact Shadow & Optional Selection / Stale Ground Halo (`Z = 0`) ──
+  const archetype = selectNodeMeshArchetype(
+    item.node.node_type,
+    item.effectiveStatus,
+    item.node.layer,
+  );
+  const asset = resolveThemeNodeMesh(theme, archetype) ?? PREBUILT_3D_NODE_MESHES[archetype];
+  const palette = resolveMeshMaterialPalette(
+    theme,
+    archetype,
+    item.effectiveStatus,
+    item.node.branch_id,
+    isFocused || isHighlightedEntity,
+  );
+
+  // ── 1. Clean Ground Contact Shadow / Colored Light Pool (`glass`) & Selection Halo (`Z = 0`) ──
   const shadowPoly = [
-    rig.projectPoint(wx - 26, wy - 26, 0),
-    rig.projectPoint(wx + 26, wy - 26, 0),
-    rig.projectPoint(wx + 26, wy + 26, 0),
-    rig.projectPoint(wx - 26, wy + 26, 0),
+    rig.projectPoint(wx - 24, wy - 24, 0),
+    rig.projectPoint(wx + 24, wy - 24, 0),
+    rig.projectPoint(wx + 24, wy + 24, 0),
+    rig.projectPoint(wx - 24, wy + 24, 0),
   ];
-  ctx.fillStyle = isCad ? "rgba(2, 12, 27, 0.44)" : "rgba(0, 0, 0, 0.46)";
+  ctx.fillStyle = isGlass ? palette.ambientFloorGlow : "rgba(0, 0, 0, 0.38)";
   ctx.beginPath();
   ctx.moveTo(shadowPoly[0].x, shadowPoly[0].y + 2.0);
   ctx.lineTo(shadowPoly[1].x, shadowPoly[1].y + 2.0);
@@ -8107,21 +8150,7 @@ function drawSkeuomorphicLowPolyNodeModel(
     ctx.restore();
   }
 
-  // ── 2. Render Pre-Built 3D Polyhedral / Architectural Mesh Asset with Studio Shading ──
-  const archetype = selectNodeMeshArchetype(
-    item.node.node_type,
-    item.effectiveStatus,
-    item.node.layer,
-  );
-  const asset = PREBUILT_3D_NODE_MESHES[archetype];
-  const palette = resolveMeshMaterialPalette(
-    theme,
-    archetype,
-    item.effectiveStatus,
-    item.node.branch_id,
-    isFocused || isHighlightedEntity,
-  );
-
+  // ── 2. Render Theme-Specific 3D Sculptural Mesh Asset (`maquette` / `glass` / `tabletop` / `terrain`) ──
   renderPrebuilt3DMesh(ctx, rig, asset, palette, wx, wy, wz, animTick, phase, 1.0);
 
   // ── 3. Theme-Coordinated Floating Sandbox Nameplate Below the 3D Model (Zero Zoom Jitter!) ──
@@ -8134,23 +8163,29 @@ function drawSkeuomorphicLowPolyNodeModel(
   const plateY = by + 15;
 
   ctx.fillStyle = isFocused
-    ? isCad
-      ? "#08223D"
-      : isAstro
-        ? "#1A1633"
-        : "#1C1B19"
-    : isCad
-      ? "rgba(5, 19, 36, 0.92)"
-      : isAstro
-        ? "rgba(12, 10, 24, 0.92)"
-        : "rgba(15, 15, 14, 0.92)";
+    ? isGlass
+      ? "#0F172A"
+      : isTabletop
+        ? "#291D12"
+        : isTerrain
+          ? "#0F2236"
+          : "#1C1B19"
+    : isGlass
+      ? "rgba(9, 13, 24, 0.90)"
+      : isTabletop
+        ? "rgba(28, 20, 14, 0.94)"
+        : isTerrain
+          ? "rgba(11, 22, 35, 0.92)"
+          : "rgba(18, 18, 17, 0.92)";
   ctx.strokeStyle = isFocused
     ? accent
-    : isCad
-      ? "rgba(56, 189, 248, 0.24)"
-      : isAstro
-        ? "rgba(167, 139, 250, 0.22)"
-        : "rgba(250, 249, 245, 0.14)";
+    : isGlass
+      ? "rgba(125, 211, 252, 0.24)"
+      : isTabletop
+        ? "rgba(217, 119, 6, 0.28)"
+        : isTerrain
+          ? "rgba(56, 189, 248, 0.24)"
+          : "rgba(250, 249, 245, 0.14)";
   ctx.lineWidth = isFocused ? 1.5 : 1;
   drawRoundedRect(ctx, plateX, plateY, plateW, plateH, 5);
   ctx.fill();
@@ -8205,8 +8240,8 @@ function drawSandboxGimbalCompass(
   ctx.save();
   ctx.fillStyle = "#0C0C12";
   ctx.strokeStyle =
-    theme === "blueprint_cad"
-      ? "rgba(56, 189, 248, 0.38)"
+    theme === "glass" || theme === "terrain"
+      ? "rgba(56, 189, 248, 0.36)"
       : "rgba(255, 255, 255, 0.14)";
   ctx.lineWidth = 1;
   ctx.beginPath();

@@ -23,20 +23,15 @@
    - **Combined Toolbar Buttons**:
      - `#view-mode-dropdown-wrap`: Hover opens `#view-mode-droplist-menu` (`2D`, `2.5D`, `3D Low`, `3D West`, `3D Top`); click on `#view-mode-cycle-btn` cycles presets sequentially.
      - `#layout-dropdown-wrap`: Hover opens `#layout-droplist-menu` (`dag`, `timeline`, `entity_gravity`, `matrix` + reset custom positions); click on `#layout-cycle-btn` cycles layouts.
-     - `#theme-dropdown-wrap`: Placed directly on the canvas toolbar outside `#ks-settings-modal`; hover opens `#theme-droplist-menu` (`tva_timeline` 黑曜石暗色, `blueprint_cad` 工程蓝图, `outer_wilds_stars` 深空星图) and click on `#theme-cycle-btn` cycles themes sequentially.
+      - `#theme-dropdown-wrap`: Placed directly on the canvas toolbar outside `#ks-settings-modal`; hover opens `#theme-droplist-menu` (`maquette` 白膜建筑模型（默认）, `glass` 玻璃光体, `tabletop` 桌游棋子, `terrain` 地形等高线) and click on `#theme-cycle-btn` cycles themes sequentially.
    - **2D vs 2.5D/3D Rendering**:
      - `2D`: Workflow cards with `inPort` / `outPort` and horizontal-tangent cubic Bezier edges.
-     - `2.5D / 3D` (`data-3d-theme-models="chronos_citadel,silicon_cad_lab,astrolabe_cosmos"`, `data-3d-node-meshes="prebuilt-indexed-polyhedra"`, `data-3d-edge-shadow="none"`):
-       - **Pre-Built 3D Indexed Polyhedral Node Meshes ([`meshes3d.ts`](../../apps/desktop/src/meshes3d.ts))**: Nodes render from clean, canonical pre-built 3D lofted polyhedral mesh assets (`PREBUILT_3D_NODE_MESHES` via `renderPrebuilt3DMesh`) with analytical 3D face normals, backface culling, painter's depth sorting, and 3-point studio directional lighting — eliminating cluttered wireframe cages, antennas, and excessive orbital rings:
-         - `fact_monolith` (`Fact`): Chamfered hexagonal obelisk on a hexagonal pad with a 6-faceted pyramidal crystal cap.
-         - `note_prism_gem` (`Note / Hypothesis`): Cut 24-facet octagonal bipyramid gem gently levitating and slowly rotating above an octagonal dish pad.
-         - `decision_citadel` (`Decision / Outcome`): Stepped chamfered square architectural bastion tower with a luminous roof lantern.
-         - `principle_sanctuary` (`Principle`): Two-stepped ziggurat altar supporting a levitating, slowly rotating golden Keystone polyhedron.
-         - `falsified_relic` (`Falsified`): Asymmetrically cleaved twin monolith shards on a dark hexagonal plinth.
-       - **Theme-Adapted 3D Material Shaders (`resolveMeshMaterialPalette`)**:
-         - `tva_timeline` (`chronos_citadel` — Editorial Obsidian): Satin-matte obsidian plinths and studio-lit facets with low-contrast seam strokes.
-         - `blueprint_cad` (`silicon_cad_lab` — Architectural Blueprint): Translucent CAD acrylic solid facets with crisp cyan technical edge creases directly on the mesh geometry (`0.7px`).
-         - `outer_wilds_stars` (`astrolabe_cosmos` — Astrolabe Cosmos): Iridescent crystalline facet shading with soft cosmic under-glow.
+     - `2.5D / 3D` (`data-3d-theme-models="maquette,glass,tabletop,terrain"`, `data-3d-node-meshes="prebuilt-indexed-polyhedra"`, `data-3d-edge-shadow="none"`):
+       - **Theme-Specific 3D Indexed Polyhedral Node Meshes ([`meshes3d.ts`](../../apps/desktop/src/meshes3d.ts) & [`crates/keystone-renderer/src/renderer.rs`](../../crates/keystone-renderer/src/renderer.rs))**: Nodes render from 4 theme-distinct sculptural mesh families (`resolveThemeNodeMesh(theme, archetype)` / `push_sculptural_node_mesh`) with analytical 3D face normals, backface culling, painter's depth sorting, and hemisphere + bottom-up AO lighting — eliminating cluttered wireframe cages, antennas, and excessive orbital rings:
+         - `maquette` (**白膜建筑模型 / Plaster Maquette** — Default): Architectural matte-white scale models (`fact` = slender square column on warm-grey base, `note` = sphere on cylinder pedestal, `decision` = 3-tier stepped tower, `principle` = sanctuary pedestal + levitating golden keystone, `falsified` = cleaved split column) with a single colored status accent per node.
+         - `glass` (**玻璃光体 / Frosted Glass & Inner Light**): Translucent frosted-glass outer shells (`fact` = hexagonal crystal prism, `note` = glass sphere, `decision` = rounded capsule tower, `principle` = floating bipyramid gem, `falsified` = dimmed cracked shard) enclosing glowing colored inner cores on smoked-glass slabs.
+         - `tabletop` (**桌游棋子 / Designer Board Game Pieces**): Lathed lacquered wood & enamel game pieces (`fact` = stacked tokens, `note` = turned pawn, `decision` = crenelated castle rook, `principle` = sovereign crown piece, `falsified` = toppled broken piece) on felt-inlaid wooden boards.
+         - `terrain` (**地形等高线 / Topographic Relief & Survey Markers**): Stepped contour relief terraces topped by cartographic survey markers (`fact` = survey obelisk, `note` = stacked stone cairn, `decision` = flag pin marker, `principle` = lighthouse beacon, `falsified` = toppled survey post).
        - **Shadowless 3D Causal Light-Threads (`data-3d-edge-shadow="none"`)**: Edges cast zero ground shadows; each edge renders as an elevated 3D catenary spline between model emitter/receiver anchors with a soft atmospheric outer aura pass, a crisp theme-colored core filament (with animated dash flow on negative `falsifies` edges), emitter/receiver reticles + directional tangent chevron (`t = 0.82`), and a 3-sample graduated comet pulse trail.
    - **Doc Territory & Ground-Plane Transform**:
      - Territory base and border stay low-opacity by default and brighten via `territoryFocusAlphaMap` on hover/focus.

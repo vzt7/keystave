@@ -34,7 +34,12 @@ struct VertexInput {
     @location(2) color: vec4<f32>,
     // node_attrs.x = recorded_day
     // node_attrs.y = invalidated_day (1e9 if not invalidated)
-    // node_attrs.z = kind (0.0 = grid/line/ribbon, 1.0 = card_quad, 2.0 = negative_falsify_beam)
+    // node_attrs.z = kind:
+    //   0.0 = grid / elevated causal light arc / entity ribbon
+    //   1.0 = card_quad
+    //   2.0 = negative_falsify_beam
+    //   3.0 = 3D sculptural node mesh facet (uv.x = key_light, uv.y = height_ao)
+    //   4.0 = 3D case platform slab (uv = normalized slab coords)
     // node_attrs.w = status_code (0.0 = active, 1.0 = falsified, 2.0 = stale)
     @location(3) node_attrs: vec4<f32>,
 };
@@ -78,26 +83,57 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
 
     var base_col = in.color;
 
-    if (kind > 0.5 && kind < 1.5) {
+    if (kind < 0.5) {
+        // Elevated causal arc / grid ribbon with subtle traveling light pulse
+        let pulse_pos = fract(in.uv.x - time_s * 0.45);
+        let pulse = smoothstep(0.18, 0.0, abs(pulse_pos - 0.5)) * 0.28;
+        let edge_soft = 1.0 - smoothstep(0.65, 1.0, abs(in.uv.y * 2.0 - 1.0));
+        base_col = vec4<f32>(base_col.rgb + vec3<f32>(pulse), base_col.a * edge_soft);
+    } else if (kind > 0.5 && kind < 1.5) {
         // Card Texture Atlas Quad sampling
         let tex_col = textureSample(t_card_atlas, s_card_atlas, in.uv);
         base_col = vec4<f32>(tex_col.rgb * in.color.rgb, tex_col.a * in.color.a);
 
         // Apply status styling
         if (status_code > 0.5 && status_code < 1.5) {
-            // Falsified in LIVE view: semi-transparent shattered crimson tint
             base_col = vec4<f32>(mix(base_col.rgb, u_scene.negative_edge_color.rgb, 0.45), base_col.a * 0.42);
         } else if (status_code >= 1.5) {
-            // Stale node: amber breathing warning glow
             let pulse = 0.5 + 0.5 * sin(time_s * 5.0);
             base_col = vec4<f32>(mix(base_col.rgb, u_scene.stale_border_color.rgb, 0.35 * pulse), base_col.a);
         }
-    } else if (kind >= 1.5) {
-        // Negative falsification laser beam (dashed pulse)
+    } else if (kind >= 1.5 && kind < 2.5) {
+        // Negative falsification laser beam (dashed pulse, no shadow)
         let dash = step(0.35, fract(in.uv.x * 12.0 - time_s * 2.0));
         if (dash < 0.5) {
             discard;
         }
+    } else if (kind >= 2.5 && kind < 3.5) {
+        // 3D Sculptural Node Mesh Facet (Hemisphere studio light + bottom-up AO)
+        let key_lit = clamp(in.uv.x, 0.25, 1.15);
+        let height_ao = clamp(0.72 + 0.28 * in.uv.y, 0.65, 1.05);
+        var shaded_rgb = base_col.rgb * key_lit * height_ao;
+        var alpha = base_col.a;
+
+        if (status_code > 0.5 && status_code < 1.5) {
+            shaded_rgb = mix(shaded_rgb, u_scene.negative_edge_color.rgb * 0.65, 0.42);
+            alpha = alpha * 0.58;
+        } else if (status_code >= 1.5) {
+            let pulse = 0.5 + 0.5 * sin(time_s * 4.2);
+            shaded_rgb = mix(shaded_rgb, u_scene.stale_border_color.rgb, 0.32 * pulse);
+        }
+        base_col = vec4<f32>(shaded_rgb, alpha);
+    } else if (kind >= 3.5) {
+        // 3D Case Platform Slab with rounded-corner SDF and subtle recessed inner border
+        let p = in.uv * 2.0 - vec2<f32>(1.0, 1.0);
+        let b = vec2<f32>(0.88, 0.84);
+        let q = abs(p) - b;
+        let sdf = length(max(q, vec2<f32>(0.0, 0.0))) + min(max(q.x, q.y), 0.0) - 0.10;
+        if (sdf > 0.0) {
+            discard;
+        }
+        let rim = smoothstep(-0.035, 0.0, sdf);
+        let inner_rgb = mix(base_col.rgb, u_scene.grid_color.rgb, rim * 0.38);
+        base_col = vec4<f32>(inner_rgb, base_col.a);
     }
 
     return base_col;

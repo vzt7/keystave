@@ -53,11 +53,13 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
 
   const scrubberLabel = snapshot.scrubber_timestamp ?? "LIVE";
   const worldProfile =
-    snapshot.active_theme_id === "blueprint_cad"
-      ? "silicon_cad_lab"
-      : snapshot.active_theme_id === "outer_wilds_stars"
-        ? "astrolabe_cosmos"
-        : "chronos_citadel";
+    snapshot.active_theme_id === "glass"
+      ? "glass"
+      : snapshot.active_theme_id === "tabletop"
+        ? "tabletop"
+        : snapshot.active_theme_id === "terrain"
+          ? "terrain"
+          : "maquette";
 
   return `
 <div class="keystone-obsidian-ide" data-ui-library="shadcn-editorial-obsidian" data-zero-left-border-highlight="true" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}" data-stage-mode="canvas" data-world-profile="${worldProfile}" data-epistemic-funnel="sources-cases-principles" data-i18n-support="zh-CN,en-US">
@@ -94,12 +96,13 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       </div>
       <div class="ks-toolbar-dropdown theme-dropdown" id="theme-dropdown-wrap" data-hover-droplist="true" data-click-action="cycle-theme">
         <button type="button" class="ks-toolbar-trigger-btn" id="theme-cycle-btn" data-theme-switcher="true">
-          <span id="theme-trigger-label">黑曜石暗色（默认）</span>
+          <span id="theme-trigger-label">白膜建筑模型（默认）</span>
         </button>
         <div class="ks-toolbar-droplist" id="theme-droplist-menu" role="menu">
-          <button type="button" class="ks-droplist-item active" data-theme-opt="tva_timeline">黑曜石暗色（默认）</button>
-          <button type="button" class="ks-droplist-item" data-theme-opt="blueprint_cad">工程蓝图</button>
-          <button type="button" class="ks-droplist-item" data-theme-opt="outer_wilds_stars">深空星图</button>
+          <button type="button" class="ks-droplist-item active" data-theme-opt="maquette">白膜建筑模型（默认）</button>
+          <button type="button" class="ks-droplist-item" data-theme-opt="glass">玻璃光体</button>
+          <button type="button" class="ks-droplist-item" data-theme-opt="tabletop">桌游棋子</button>
+          <button type="button" class="ks-droplist-item" data-theme-opt="terrain">地形等高线</button>
         </div>
       </div>
       <div class="entity-selector">
@@ -109,9 +112,10 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         </select>
       </div>
       <div class="theme-selector" data-active-theme="${snapshot.active_theme_id}">
-        <button data-ipc="set_visual_theme" data-theme="tva_timeline">Chronos</button>
-        <button data-ipc="set_visual_theme" data-theme="blueprint_cad">CAD Lab</button>
-        <button data-ipc="set_visual_theme" data-theme="outer_wilds_stars">Astrolabe</button>
+        <button data-ipc="set_visual_theme" data-theme="maquette">Maquette</button>
+        <button data-ipc="set_visual_theme" data-theme="glass">Glass</button>
+        <button data-ipc="set_visual_theme" data-theme="tabletop">Tabletop</button>
+        <button data-ipc="set_visual_theme" data-theme="terrain">Terrain</button>
       </div>
       <button class="undo-top-btn" data-ipc="undo_last_mutation">${Icons.undo} Undo</button>
     </div>
@@ -142,7 +146,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
     </aside>
 
     <div class="unified-main-stage" data-active-stage="canvas" data-preview-layout="full-bleed">
-      <section class="obsidian-graph-pane wgpu-viewport-host" data-fps-budget="120fps" data-drift-error="${snapshot.latest_frame.max_anchor_drift_error}" data-world-sim="${worldProfile}" data-2d-ux="workflow-ports" data-3d-ux="isometric-lowpoly-sandbox" data-3d-theme-models="chronos_citadel,silicon_cad_lab,astrolabe_cosmos" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-zoom-text-jitter="none" data-layout-algorithms="dag_layered,chronological,radial_hub,compact_matrix" data-edge-ux="soft-spline-camera-reactive" data-3d-territory-padding="spacious" data-bottom-left-card="removed" data-territory-ux="faded-focus-reactive-tilted-ground" data-node-drag="free-autosave" data-hover-ux="single-node-lift-only" data-select-ux="causal-chain-highlight" data-source-provenance="optional-citation-links">
+      <section class="obsidian-graph-pane wgpu-viewport-host" data-fps-budget="120fps" data-drift-error="${snapshot.latest_frame.max_anchor_drift_error}" data-world-sim="${worldProfile}" data-2d-ux="workflow-ports" data-3d-ux="isometric-lowpoly-sandbox" data-3d-theme-models="maquette,glass,tabletop,terrain" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-zoom-text-jitter="none" data-layout-algorithms="dag_layered,chronological,radial_hub,compact_matrix" data-edge-ux="soft-spline-camera-reactive" data-3d-territory-padding="spacious" data-bottom-left-card="removed" data-territory-ux="faded-focus-reactive-tilted-ground" data-node-drag="free-autosave" data-hover-ux="single-node-lift-only" data-select-ux="causal-chain-highlight" data-source-provenance="optional-citation-links">
         <div class="wgpu-telemetry-pill">
           wgpu ${(snapshot.latest_frame.frame_time_micros / 1000).toFixed(2)}ms · ${snapshot.latest_frame.node_count} nodes · ${snapshot.latest_frame.edge_count} edges
         </div>

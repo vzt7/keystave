@@ -1,6 +1,6 @@
 export type ViewportDimension = "2d" | "2.5d" | "3d";
 
-export type VisualThemeId = "tva_timeline" | "blueprint_cad" | "outer_wilds_stars";
+export type VisualThemeId = "maquette" | "glass" | "tabletop" | "terrain";
 
 export interface FrameRenderTelemetry {
   frame_time_micros: number;

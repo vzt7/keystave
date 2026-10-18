@@ -360,12 +360,32 @@ impl TauriHostBridge {
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "wgpu_update_viewport_state" => {
+                if let Some(theme) = payload.get("theme").and_then(|v| v.as_str()) {
+                    let _ = wb.set_visual_theme(theme);
+                }
+                Ok(json!({
+                    "ok": true,
+                    "active_theme_id": wb.renderer.theme.id,
+                }))
+            }
             "snapshot_state" => {
                 let snap = wb.snapshot_state()?;
                 Ok(serde_json::to_value(snap)?)
             }
             other => bail!("Unknown IPC command: {other}"),
         }
+    }
+
+    pub fn with_controller<F, R>(&self, f: F) -> Result<R>
+    where
+        F: FnOnce(&mut WorkbenchController) -> Result<R>,
+    {
+        let mut wb = self
+            .controller
+            .lock()
+            .map_err(|_| anyhow::anyhow!("WorkbenchController mutex poisoned"))?;
+        f(&mut wb)
     }
 
     pub fn status_summary(&self) -> Result<Value> {
@@ -411,10 +431,12 @@ mod tests {
             .expect("ipc 3");
         assert!(r3["node_count"].as_u64().unwrap() >= 1);
 
-        let r4 = bridge
-            .dispatch_ipc_command("set_visual_theme", json!({ "theme_id": "blueprint_cad" }))
-            .expect("ipc 4");
-        assert_eq!(r4["theme_id"], "blueprint_cad");
+        for theme_id in ["glass", "tabletop", "terrain", "maquette"] {
+            let r4 = bridge
+                .dispatch_ipc_command("set_visual_theme", json!({ "theme_id": theme_id }))
+                .expect("ipc 4");
+            assert_eq!(r4["theme_id"], theme_id);
+        }
 
         let r5 = bridge
             .dispatch_ipc_command(

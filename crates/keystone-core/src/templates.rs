@@ -11,7 +11,7 @@ pub const VAULT_GITIGNORE: &str = r#"# Keystone derived SQLite index, WAL & loca
 pub const DEFAULT_CONFIG_TOML: &str = r#"# Keystone Vault Configuration
 [vault]
 default_mode = "decision_os"
-default_theme = "tva_timeline"
+default_theme = "maquette"
 default_camera = "2.5d"
 
 [router]
@@ -161,24 +161,31 @@ structuring_guide: |
   - [guideline] (Layer 5): 团队长期遵守的工程与架构准则（存入 principles/*.md）。
 "#;
 
-pub const THEME_TVA_TIMELINE_YML: &str = r##"id: "tva_timeline"
-name: "TVA Sacred Timeline (暗黑金线)"
-background_color: "#0A0B0E"
-positive_edge_color: "#F5A623"
-negative_edge_color: "#FF3B30"
+pub const THEME_MAQUETTE_YML: &str = r##"id: "maquette"
+name: "白膜建筑模型 (Plaster Maquette)"
+background_color: "#121214"
+positive_edge_color: "#E8D9B5"
+negative_edge_color: "#E14D43"
 "##;
 
-pub const THEME_BLUEPRINT_CAD_YML: &str = r##"id: "blueprint_cad"
-name: "Architectural Blueprint (工程蓝图)"
-background_color: "#0F2537"
-positive_edge_color: "#38BDF8"
+pub const THEME_GLASS_YML: &str = r##"id: "glass"
+name: "玻璃光体 (Frosted Glass)"
+background_color: "#090A0F"
+positive_edge_color: "#7DD3FC"
 negative_edge_color: "#FB7185"
 "##;
 
-pub const THEME_OUTER_WILDS_STARS_YML: &str = r##"id: "outer_wilds_stars"
-name: "Outer Wilds Rumor Map (深空星图)"
-background_color: "#090D16"
-positive_edge_color: "#34D399"
+pub const THEME_TABLETOP_YML: &str = r##"id: "tabletop"
+name: "桌游棋子 (Tabletop Pieces)"
+background_color: "#17120E"
+positive_edge_color: "#D97706"
+negative_edge_color: "#DC2626"
+"##;
+
+pub const THEME_TERRAIN_YML: &str = r##"id: "terrain"
+name: "地形等高线 (Topographic Relief)"
+background_color: "#0B131E"
+positive_edge_color: "#38BDF8"
 negative_edge_color: "#F97316"
 "##;
 

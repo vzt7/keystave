@@ -484,4 +484,4 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 ## Known Gaps
 
 - `Copernicus` and `StyreneB` are proprietary Anthropic typefaces; on macOS/Windows/Linux desktops without those licenses, the system relies on the documented fallback stack (`Tiempos Headline` / `Songti SC` / `Georgia` for serif display and `Inter` / `PingFang SC` / `-apple-system` for humanist sans).
-- 3D `wgpu` shader materials inside `crates/keystone-renderer` use linear-space PBR/procedural uniforms corresponding to the three sandbox world themes (`Chronos Citadel`, `Silicon CAD Lab`, `Astrolabe Cosmos`) rather than CSS variables.
+- 3D `wgpu` shader materials inside `crates/keystone-renderer` use linear-space PBR/procedural uniforms corresponding to the four sandbox world themes (`maquette` Plaster Maquette, `glass` Frosted Glass & Inner Light, `tabletop` Designer Board Game Pieces, `terrain` Topographic Relief & Survey Markers) rather than CSS variables.

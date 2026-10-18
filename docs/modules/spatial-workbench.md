@@ -7,7 +7,7 @@
 ## 1. Five Interaction Domains
 
 1. **Topbar (`.obsidian-topbar`)**:
-   - Left: `#project-switcher-select`, `#new-project-btn`.
+   - Left: `#project-select`, `#new-project-btn`.
    - Center: Stage toggle (`#stage-toggle-canvas` vs `#stage-toggle-preview` / `Cmd+\`), active document label (`#active-tab-filename` showing `<active_project_id>/<rel_path>`).
    - Right: `#cmd-k-trigger-btn` (`Cmd+K`), `#undo-last-btn`.
 2. **Far-Left Icon Ribbon (`#obsidian-ribbon`, `38px`) & Left Sidebar (`#obsidian-sidebar`, `180px–420px`, default `248px`)**:

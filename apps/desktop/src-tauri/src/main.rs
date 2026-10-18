@@ -4114,7 +4114,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border: 0 !important;
   }
   .ks-settings-nav {
-    padding: 0 22px 12px 22px;
+    padding: 0 28px 14px 28px;
     border-bottom: 1px solid #262522;
     flex-shrink: 0;
   }
@@ -4143,10 +4143,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     pointer-events: none;
     z-index: 0;
   }
-  #ks-settings-modal[data-active-settings-tab="byok"] .ks-settings-nav-slider {
+  #ks-settings-modal[data-active-settings-tab="mcp"] .ks-settings-nav-slider {
     transform: translate3d(100%, 0, 0);
   }
-  #ks-settings-modal[data-active-settings-tab="mcp"] .ks-settings-nav-slider {
+  #ks-settings-modal[data-active-settings-tab="byok"] .ks-settings-nav-slider {
     transform: translate3d(200%, 0, 0);
   }
   .ks-settings-nav-btn {
@@ -4155,14 +4155,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
-    padding: 7px 10px;
+    gap: 7px;
+    padding: 8.5px 14px;
     border: none;
     border-radius: 6px;
     background: transparent;
     color: #a09d96;
     font-family: var(--font-sans);
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
@@ -4179,7 +4179,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    padding: 16px 22px 20px 22px;
+    padding: 20px 28px 24px 28px;
     display: flex;
     flex-direction: column;
     gap: 0;
@@ -4190,73 +4190,91 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 0;
   }
   #ks-settings-modal[data-active-settings-tab="workspace"] .ks-settings-pane[data-settings-pane="workspace"],
-  #ks-settings-modal[data-active-settings-tab="byok"] .ks-settings-pane[data-settings-pane="byok"],
-  #ks-settings-modal[data-active-settings-tab="mcp"] .ks-settings-pane[data-settings-pane="mcp"] {
+  #ks-settings-modal[data-active-settings-tab="mcp"] .ks-settings-pane[data-settings-pane="mcp"],
+  #ks-settings-modal[data-active-settings-tab="byok"] .ks-settings-pane[data-settings-pane="byok"] {
     display: flex;
   }
+  .ks-settings-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+  .ks-settings-group + .ks-settings-group {
+    margin-top: 20px;
+    padding-top: 18px;
+    border-top: 1px solid #242320;
+  }
+  .ks-settings-group-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #a09d96;
+    margin-bottom: 6px;
+    padding: 0 2px;
+  }
 
-  /* ── BYOK Tab: 1. Flat Effective Route Strip (Zero Outer Box Border) ── */
+  /* ── BYOK Tab: 1. Flat Master Switch & Status Strip ── */
   .ks-byok-effective-strip {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding: 0 2px 12px 2px;
+    gap: 14px;
+    padding: 0 2px 14px 2px;
     border-bottom: 1px solid #242320;
-    margin-bottom: 12px;
+    margin-bottom: 16px;
     flex-wrap: wrap;
   }
   .ks-byok-eff-left {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
     min-width: 0;
   }
   .ks-live-dot {
-    width: 6px;
-    height: 6px;
+    width: 7px;
+    height: 7px;
     border-radius: 50%;
     background: #10b981;
     flex-shrink: 0;
+    margin-top: 6px;
   }
   .ks-live-dot.is-project {
     background: #f59e0b;
   }
-  .ks-live-dot.is-disabled {
+  .ks-live-dot.is-disabled,
+  .ks-live-dot.is-unconfigured {
     background: #6c6a64;
   }
   .ks-byok-eff-route {
-    display: inline-flex;
-    align-items: baseline;
-    gap: 8px;
-    font-family: var(--font-mono);
-    font-size: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 2.5px;
+    font-family: var(--font-sans);
+    font-size: 13.5px;
     font-weight: 600;
     color: #faf9f5;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    min-width: 0;
   }
   .ks-byok-eff-url {
     font-weight: 400;
-    font-size: 11px;
-    color: #6c6a64;
+    font-size: 12px;
+    color: #a09d96;
+    line-height: 1.45;
   }
   .ks-byok-eff-right {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     flex-shrink: 0;
   }
   .ks-byok-scope-badge {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
+    gap: 6px;
+    font-family: var(--font-sans);
+    font-size: 12px;
     font-weight: 500;
-    padding: 2px 7.5px;
-    border-radius: 4px;
+    padding: 4px 10px;
+    border-radius: 6px;
     background: #141413;
     border: 1px solid #262522;
     color: #d4d2ca;
@@ -4276,41 +4294,26 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-byok-scope-badge.is-project::before {
     background: #f59e0b;
   }
-  .ks-byok-scope-badge.is-disabled {
+  .ks-byok-scope-badge.is-disabled,
+  .ks-byok-scope-badge.is-unconfigured {
     color: #a09d96;
   }
-  .ks-byok-scope-badge.is-disabled::before {
+  .ks-byok-scope-badge.is-disabled::before,
+  .ks-byok-scope-badge.is-unconfigured::before {
     background: #6c6a64;
-  }
-  .ks-byok-env-hint {
-    font-family: var(--font-mono);
-    font-size: var(--fs-2xs);
-    color: #a09d96;
-    padding: 2px 7.5px;
-    border-radius: 4px;
-    background: #141413;
-    border: 1px solid #262522;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 220px;
-  }
-  .ks-byok-env-hint.is-ready {
-    color: #d4d2ca;
-    border-color: #363430;
   }
   .ks-byok-enable-toggle-btn {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     font-family: var(--font-sans);
-    font-size: var(--fs-2xs);
+    font-size: 12.5px;
     font-weight: 500;
-    padding: 2.5px 8px;
-    border-radius: 4px;
+    padding: 5.5px 12px;
+    border-radius: 6px;
     background: #141413;
     border: 1px solid #262522;
-    color: #a09d96;
+    color: #d4d2ca;
     cursor: pointer;
     transition: all 0.14s ease;
   }
@@ -4322,7 +4325,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-byok-enable-toggle-btn.is-enabled {
     color: #faf9f5;
     border-color: #363430;
-    background: #1c1b19;
+    background: #242320;
+    font-weight: 600;
   }
 
   /* ── BYOK Tab: 2. Single Recessed 2-Scope Segmented Switcher (Global Default vs Current Project) ── */
@@ -4335,7 +4339,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 8px;
     background: #0d0d0c;
     border: 1px solid #262522;
-    margin-bottom: 12px;
+    margin-bottom: 16px;
     isolation: isolate;
   }
   .ks-byok-scope-slider {
@@ -4363,7 +4367,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 7px 11px;
+    padding: 8px 12px;
     border-radius: 6px;
     background: transparent;
     border: none;
@@ -4382,8 +4386,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-byok-scope-tab-title {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    font-size: 12px;
+    gap: 7px;
+    font-size: 12.5px;
     font-weight: 600;
     color: inherit;
     min-width: 0;
@@ -4401,10 +4405,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 4.5px;
-    font-family: var(--font-mono);
-    font-size: 10px;
+    font-family: var(--font-sans);
+    font-size: 11px;
     font-weight: 500;
-    padding: 1px 6px;
+    padding: 1.5px 7px;
     border-radius: 4px;
     background: #141413;
     border: 1px solid #262522;
@@ -4433,15 +4437,15 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: none;
   }
 
-  /* ── BYOK Tab: 3. Flat Project Routing Policy Row (Zero Nested Card Box) ── */
+  /* ── BYOK Tab: 3. Flat Project Routing Policy Row ── */
   .ks-byok-project-policy-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 2px 2px 12px 2px;
+    gap: 14px;
+    padding: 2px 2px 14px 2px;
     border-bottom: 1px solid #242320;
-    margin-bottom: 12px;
+    margin-bottom: 16px;
   }
   .ks-byok-policy-switch {
     display: inline-flex;
@@ -4457,13 +4461,13 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 5px 10px;
+    padding: 6px 11px;
     border-radius: 4px;
     background: transparent;
     border: none;
     color: #a09d96;
     font-family: var(--font-sans);
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
@@ -4491,14 +4495,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #f59e0b;
   }
 
-  /* ── BYOK Tab: 4. Flat Inherited Snapshot View (Zero Outer Border) ── */
+  /* ── BYOK Tab: 4. Flat Inherited Snapshot View ── */
   .ks-byok-inherited-card {
     padding: 2px;
     background: transparent;
     border: none;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 12px;
   }
   .ks-byok-inherited-head {
     display: flex;
@@ -4510,36 +4514,36 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-byok-inherited-title {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    font-size: 12px;
+    gap: 7px;
+    font-size: 13px;
     font-weight: 600;
-    color: #d4d2ca;
+    color: #faf9f5;
   }
   .ks-byok-inherited-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 0 20px;
+    gap: 0 24px;
     border-top: 1px solid #242320;
   }
   .ks-byok-kv-cell {
-    padding: 9px 2px;
+    padding: 11px 2px;
     background: transparent;
     border: none;
     border-bottom: 1px solid #242320;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     min-width: 0;
   }
   .ks-byok-kv-label {
-    font-size: 11.5px;
+    font-size: 12px;
     color: #a09d96;
     white-space: nowrap;
   }
   .ks-byok-kv-val {
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 500;
     color: #faf9f5;
     overflow: hidden;
@@ -4547,9 +4551,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     white-space: nowrap;
   }
   .ks-byok-inherited-note {
-    font-size: 11.5px;
+    font-size: 12px;
     color: #a09d96;
-    line-height: 1.5;
+    line-height: 1.55;
     padding: 4px 2px;
     background: transparent;
   }
@@ -4557,14 +4561,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: #faf9f5;
   }
 
-  /* ── BYOK Tab: 5. Flat Endpoint Form Section & Multi-Model Blueprint Chips ── */
+  /* ── BYOK Tab: 5. Flat Endpoint Form Section & Multi-Model Chips ── */
   .ks-byok-card {
     padding: 0;
     background: transparent;
     border: none;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 14px;
   }
   .ks-byok-editor-head {
     display: flex;
@@ -4577,32 +4581,32 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 600;
     color: #d4d2ca;
   }
   .ks-byok-provider-cards {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
-    gap: 3px;
-    padding: 3px;
+    gap: 4px;
+    padding: 4px;
     background: #0d0d0c;
     border: 1px solid #262522;
-    border-radius: 7px;
+    border-radius: 8px;
   }
   .ks-provider-preset-btn {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 1px;
-    padding: 6px 8px;
-    border-radius: 5px;
+    gap: 2.5px;
+    padding: 9px 12px;
+    border-radius: 6px;
     background: transparent;
-    border: none;
+    border: 1px solid transparent;
     color: #a09d96;
     text-align: left;
     cursor: pointer;
-    transition: background 0.14s ease, color 0.14s ease;
+    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
     min-width: 0;
   }
   .ks-provider-preset-btn:hover {
@@ -4610,10 +4614,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-provider-preset-btn.active {
     background: #242320;
+    border-color: #363430;
     color: #faf9f5;
   }
   .ks-provider-preset-name {
-    font-size: 11.5px;
+    font-size: 13px;
     font-weight: 600;
     color: inherit;
     white-space: nowrap;
@@ -4622,9 +4627,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     width: 100%;
   }
   .ks-provider-preset-sub {
-    font-family: var(--font-mono);
-    font-size: 9.5px;
-    color: #6c6a64;
+    font-family: var(--font-sans);
+    font-size: 11px;
+    color: #a09d96;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -4633,12 +4638,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-byok-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 10px 12px;
+    gap: 14px 16px;
   }
   .ks-byok-field {
     display: flex;
     flex-direction: column;
-    gap: 5px;
+    gap: 6px;
     min-width: 0;
   }
   .ks-byok-field.span-2 {
@@ -4652,24 +4657,23 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex-wrap: wrap;
   }
   .ks-byok-field-label {
-    font-size: var(--fs-2xs);
-    color: #a09d96;
-    font-weight: 500;
+    font-size: 12px;
+    color: #d4d2ca;
+    font-weight: 550;
   }
   .ks-byok-field-sub {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    color: #6c6a64;
+    font-size: 11.5px;
+    color: #a09d96;
   }
   .ks-byok-field > input {
     width: 100%;
     background: #0d0d0c;
     color: #faf9f5;
     border: 1px solid #262522;
-    border-radius: 6px;
-    padding: 6.5px 9px;
+    border-radius: 7px;
+    padding: 8px 11px;
     font-family: var(--font-mono);
-    font-size: var(--fs-xs);
+    font-size: 12.5px;
     outline: none;
     transition: border-color 0.16s ease, background-color 0.16s ease;
   }
@@ -4680,8 +4684,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-byok-models-chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 5px;
-    min-height: 26px;
+    gap: 6px;
+    min-height: 28px;
     align-items: center;
   }
   .ks-model-chip,
@@ -4690,13 +4694,13 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 3px 8px;
-    border-radius: 5px;
+    padding: 4px 9px;
+    border-radius: 6px;
     background: #141413;
     border: 1px solid #262522;
     color: #d4d2ca;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: 11.5px;
     cursor: pointer;
     transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
   }
@@ -4758,7 +4762,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-byok-models-add-row {
     display: grid;
     grid-template-columns: 1fr 1.15fr auto;
-    gap: 6px;
+    gap: 8px;
     align-items: center;
   }
   .ks-byok-models-add-row > input {
@@ -4766,10 +4770,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #0d0d0c;
     color: #faf9f5;
     border: 1px solid #262522;
-    border-radius: 6px;
-    padding: 6px 9px;
+    border-radius: 7px;
+    padding: 7.5px 11px;
     font-family: var(--font-mono);
-    font-size: var(--fs-xs);
+    font-size: 12.5px;
     outline: none;
   }
   .ks-byok-models-add-row > input:focus {
@@ -4780,72 +4784,89 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding-top: 12px;
-    margin-top: 12px;
+    gap: 12px;
+    padding-top: 14px;
+    margin-top: 14px;
     border-top: 1px solid #242320;
     flex-wrap: wrap;
   }
   .ks-byok-target-path {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    font-family: var(--font-mono);
-    font-size: 11px;
-    color: #6c6a64;
+    gap: 6px;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    color: #a09d96;
   }
-  .ks-byok-target-path code {
-    color: #d4d2ca;
-    background: #141413;
-    border: 1px solid #262522;
-    padding: 1.5px 6px;
-    border-radius: 4px;
+  .ks-mcp-intro {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 0 2px 14px 2px;
+    border-bottom: 1px solid #242320;
+    margin-bottom: 4px;
+  }
+  .ks-mcp-intro-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #faf9f5;
+  }
+  .ks-mcp-intro-desc {
+    font-size: 12.5px;
+    color: #a09d96;
+    line-height: 1.5;
   }
   .ks-mcp-row {
-    padding: 12px 2px;
+    padding: 14px 2px;
     background: transparent;
     border: none;
     border-bottom: 1px solid #242320;
     display: flex;
     flex-direction: column;
-    gap: 7px;
+    gap: 8px;
     min-width: 0;
-  }
-  .ks-mcp-row:last-child {
-    border-bottom: none;
-    padding-bottom: 2px;
   }
   .ks-mcp-row-head {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
+    gap: 10px;
+    min-width: 0;
+  }
+  .ks-mcp-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
     min-width: 0;
   }
   .ks-mcp-name {
-    font-size: 12.5px;
+    font-size: 13.5px;
     font-weight: 600;
     color: #faf9f5;
     white-space: nowrap;
   }
+  .ks-mcp-hint {
+    font-size: 12px;
+    color: #a09d96;
+  }
   .ks-mcp-actions {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     flex-shrink: 0;
   }
   .ks-mcp-actions .ks-btn {
-    padding: 3px 8.5px;
-    font-size: var(--fs-2xs);
+    padding: 5px 11px;
+    font-size: 12px;
   }
   .ks-mcp-code {
     font-family: var(--font-mono);
-    font-size: 11.5px;
+    font-size: 12px;
     color: #d4d2ca;
     background: #0d0d0c;
     border: 1px solid #262522;
-    border-radius: 5px;
-    padding: 5.5px 9px;
+    border-radius: 6px;
+    padding: 7.5px 11px;
     overflow-x: auto;
     white-space: nowrap;
   }
@@ -5675,14 +5696,15 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transform: translateY(0) scale(1);
   }
   .ks-settings-card {
-    width: min(636px, 94vw);
-    max-height: 86vh;
+    width: min(860px, 92vw);
+    height: min(640px, 88vh);
+    max-height: 88vh;
     padding: 0;
     overflow: hidden;
     gap: 0;
   }
   .ks-settings-card > .ks-modal-header {
-    padding: 18px 22px 12px 22px;
+    padding: 22px 28px 14px 28px;
     flex-shrink: 0;
   }
   .ks-modal-header {
@@ -5694,20 +5716,20 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-modal-title-group {
     display: flex;
     flex-direction: column;
-    gap: 3px;
+    gap: 4px;
     min-width: 0;
   }
   .ks-modal-title {
     font-family: var(--font-display);
-    font-size: 15px;
+    font-size: 16px;
     font-weight: 600;
     letter-spacing: -0.2px;
     color: #faf9f5;
     line-height: 1.35;
   }
   .ks-modal-subtitle {
-    font-size: 12px;
-    color: #6c6a64;
+    font-size: 12.5px;
+    color: #a09d96;
     line-height: 1.5;
   }
   .ks-modal-close-btn {
@@ -5739,38 +5761,35 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 16px;
-    padding: 12px 2px;
+    gap: 20px;
+    padding: 13px 2px;
     border-radius: 0;
     background: transparent;
     border: none;
     border-bottom: 1px solid #242320;
   }
   .ks-settings-row:first-child {
-    padding-top: 2px;
+    padding-top: 4px;
   }
   .ks-settings-row:last-child {
     border-bottom: none;
-    padding-bottom: 2px;
+    padding-bottom: 4px;
   }
   .ks-settings-label-col {
     display: flex;
     flex-direction: column;
-    gap: 2.5px;
+    gap: 3.5px;
     min-width: 0;
   }
   .ks-settings-title {
-    font-size: 13px;
+    font-size: 13.5px;
     font-weight: 550;
     color: #faf9f5;
-    white-space: nowrap;
   }
   .ks-settings-desc {
-    font-size: var(--fs-2xs);
-    color: #6c6a64;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    font-size: 12px;
+    color: #a09d96;
+    line-height: 1.45;
   }
   .ks-settings-row select {
     appearance: none;
@@ -5783,11 +5802,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: #faf9f5;
     border: 1px solid #262522;
     border-radius: 6px;
-    padding: 5.5px 30px 5.5px 10px;
-    font-size: var(--fs-xs);
+    padding: 6.5px 30px 6.5px 11px;
+    font-size: 12.5px;
     font-family: var(--font-sans);
     outline: none;
-    min-width: 192px;
+    min-width: 210px;
     cursor: pointer;
     transition: border-color 0.16s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease;
   }
@@ -5879,8 +5898,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-settings-row .ks-custom-select {
     width: auto;
-    min-width: 196px;
-    max-width: 240px;
+    min-width: 218px;
+    max-width: 268px;
+    flex-shrink: 0;
   }
   .ks-custom-select > select {
     position: absolute !important;
@@ -5930,10 +5950,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-settings-row .ks-custom-select .ks-custom-select-btn {
     background: #141413;
-    border-radius: 6px;
-    padding: 5.5px 10px;
-    font-size: var(--fs-xs);
-    gap: 9px;
+    border-radius: 7px;
+    padding: 7px 11px;
+    font-size: 12.5px;
+    gap: 10px;
   }
   .ks-custom-select-btn:hover {
     background: #141413;
@@ -6712,8 +6732,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                   <span class="ap-hijack-status-tag" id="agent-hijack-status-tag" data-i18n="agent.hijackBadge">内置 BYOK 未启用 · 优先走 MCP</span>
                   <button type="button" class="ks-btn" id="agent-hijack-open-mcp-btn"><span data-i18n="agent.hijackOpenMcp">MCP 协同设置</span></button>
                 </div>
-                <div class="ap-hijack-title" data-i18n="agent.hijackTitle">优先通过 MCP 接入外部主力 Agent</div>
-                <div class="ap-hijack-desc" data-i18n="agent.hijackDesc">Keystone 推荐将 Claude Code、Cursor 或 Codex CLI 通过 stdio MCP 接入本地因果库（零额外密钥配置，共享完整 5 大双时态工具）；内置助理仅作为 BYOK 兜底方案。</div>
+                <div class="ap-hijack-title" data-i18n="agent.hijackTitle">连接你常用的 AI 工具，或开启内置对话模型</div>
+                <div class="ap-hijack-desc" data-i18n="agent.hijackDesc">推荐将 Claude Code、Cursor 或 Codex CLI 通过 MCP 直接连接到当前项目，无需重复配置密钥；也可以开启内置模型在右侧直接对话。</div>
                 <div class="ap-hijack-mcp-list">
                   <div class="ap-hijack-mcp-item">
                     <div class="ap-hijack-mcp-top">
@@ -6727,7 +6747,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                       <span class="ap-hijack-mcp-name"><i></i><span>Cursor / Windsurf</span></span>
                       <button type="button" class="ks-btn" data-copy-mcp="cursor"><span data-i18n="agent.copyCmd">复制配置</span></button>
                     </div>
-                    <code class="ap-hijack-mcp-cmd">{{ "mcpServers": {{ "keystone": {{ "command": "ks", "args": ["mcp", "--vault", "./my-vault"] }} }} }}</code>
+                    <code class="ap-hijack-mcp-cmd">{ "mcpServers": { "keystone": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }</code>
                   </div>
                   <div class="ap-hijack-mcp-item">
                     <div class="ap-hijack-mcp-top">
@@ -6738,8 +6758,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                   </div>
                 </div>
                 <div class="ap-hijack-fallback-bar">
-                  <span class="ap-hijack-fallback-label" data-i18n="agent.hijackFallbackHint">需要使用内置 AI 助理作为兜底方案？配置后即可解锁对话与多模型切换。</span>
-                  <button type="button" class="ks-btn cmdk-trigger" id="agent-hijack-open-byok-btn"><span data-i18n="agent.hijackConfigByok">配置内置 BYOK 兜底 →</span></button>
+                  <span class="ap-hijack-fallback-label" data-i18n="agent.hijackFallbackHint">如果你没有使用外部 AI 工具，也可以配置内置模型在右侧直接对话。</span>
+                  <button type="button" class="ks-btn cmdk-trigger" id="agent-hijack-open-byok-btn"><span data-i18n="agent.hijackOpenByokBtn">配置内置模型 (BYOK) →</span></button>
                 </div>
               </div>
             </div>
@@ -6763,7 +6783,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                   </div>
                   <div class="ap-composer-right">
                     <div class="ap-model-switcher-popover" id="agent-model-switcher-popover"></div>
-                    <button type="button" class="ap-model-pill" id="agent-model-pill" title="Click to switch model or configure BYOK Fallback"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4"/><circle cx="9" cy="13" r="1.2" fill="currentColor"/><circle cx="15" cy="13" r="1.2" fill="currentColor"/><path d="M9 17h6"/></svg><span id="agent-model-pill-label" data-i18n="agent.modelLocal">BYOK 未启用</span><span class="ap-model-scope-tag is-unconfigured" id="agent-model-scope-tag">STANDBY</span></button>
+                    <button type="button" class="ap-model-pill" id="agent-model-pill" title="点击切换模型或管理连接设置"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4"/><circle cx="9" cy="13" r="1.2" fill="currentColor"/><circle cx="15" cy="13" r="1.2" fill="currentColor"/><path d="M9 17h6"/></svg><span id="agent-model-pill-label" data-i18n="agent.modelLocal">未开启内置模型</span><span class="ap-model-scope-tag is-unconfigured" id="agent-model-scope-tag">MCP</span></button>
                     <button type="button" class="ap-send-btn" id="agent-send-btn" title="Enter"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_arrow_up_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg></button>
                   </div>
                 </div>
@@ -6778,20 +6798,20 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   <!-- Item 1: Instant Floating Sidebar Hover Tooltip for Full Titles -->
   <div class="ks-sidebar-tooltip" id="ks-sidebar-tooltip" role="tooltip"></div>
 
-  <!-- Item 3: Workspace Settings, 2-Scope BYOK Fallback Router & MCP Modal -->
-  <div class="ks-modal-backdrop" id="ks-settings-modal" data-slot="dialog" data-ui-library="shadcn-editorial-obsidian" data-zero-left-border-highlight="true" data-active-settings-tab="workspace" data-byok-scope-view="global">
+  <!-- Item 3: Large Preferences Modal (Tab 1: 通用 · Tab 2: MCP 接入 (推荐) · Tab 3: 内置模型 (BYOK)) -->
+  <div class="ks-modal-backdrop" id="ks-settings-modal" data-slot="dialog" data-settings-size="large" data-ui-library="shadcn-editorial-obsidian" data-zero-left-border-highlight="true" data-active-settings-tab="workspace" data-byok-scope-view="global">
     <div class="ks-modal-card ks-settings-card" data-slot="dialog-content">
       <div class="ks-modal-header" data-slot="dialog-header">
         <div class="ks-modal-title-group">
-          <span class="ks-modal-title" data-i18n="settings.modalTitle">偏好与连接设置</span>
-          <span class="ks-modal-subtitle" data-i18n="settings.modalSubtitle">管理通用界面视觉、内置模型 (BYOK) 与 MCP 外部智能体接入（推荐）</span>
+          <span class="ks-modal-title" data-i18n="settings.modalTitle">偏好设置</span>
+          <span class="ks-modal-subtitle" data-i18n="settings.modalSubtitle">管理界面外观、画布视图、MCP 外部 AI 工具接入（推荐）与内置对话模型</span>
         </div>
         <button type="button" class="ks-modal-close-btn" id="close-settings-modal-btn" title="Close (Esc)" aria-label="Close">
           <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
       </div>
 
-      <!-- Top-Level 3-Tab Segmented Navigation -->
+      <!-- Top-Level 3-Tab Segmented Navigation (通用 -> MCP 接入 (推荐) -> 内置模型 (BYOK)) -->
       <div class="ks-settings-nav" data-slot="tabs-list" role="tablist" aria-label="Settings Categories">
         <div class="ks-settings-nav-track">
           <span class="ks-settings-nav-slider" aria-hidden="true"></span>
@@ -6799,97 +6819,158 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="10" y1="6" y2="6"/><line x1="14" x2="20" y1="6" y2="6"/><circle cx="12" cy="6" r="2"/><line x1="4" x2="14" y1="12" y2="12"/><line x1="18" x2="20" y1="12" y2="12"/><circle cx="16" cy="12" r="2"/><line x1="4" x2="6" y1="18" y2="18"/><line x1="10" x2="20" y1="18" y2="18"/><circle cx="8" cy="18" r="2"/></svg>
             <span data-i18n="settings.tabWorkspace">通用</span>
           </button>
-          <button type="button" class="ks-settings-nav-btn" data-slot="tabs-trigger" data-settings-tab="byok">
-            <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4"/><circle cx="9" cy="13" r="1.2" fill="currentColor"/><circle cx="15" cy="13" r="1.2" fill="currentColor"/><path d="M9 17h6"/></svg>
-            <span data-i18n="settings.tabByok">内置模型 (BYOK)</span>
-          </button>
           <button type="button" class="ks-settings-nav-btn" data-slot="tabs-trigger" data-settings-tab="mcp">
             <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_plug_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5"/><path d="M15 3v5"/><path d="M6 8h12v4a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Z"/><path d="M12 18v3"/></svg>
             <span data-i18n="settings.tabMcp">MCP 接入 (推荐)</span>
+          </button>
+          <button type="button" class="ks-settings-nav-btn" data-slot="tabs-trigger" data-settings-tab="byok">
+            <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4"/><circle cx="9" cy="13" r="1.2" fill="currentColor"/><circle cx="15" cy="13" r="1.2" fill="currentColor"/><path d="M9 17h6"/></svg>
+            <span data-i18n="settings.tabByok">内置模型 (BYOK)</span>
           </button>
         </div>
       </div>
 
       <div class="ks-settings-body">
-        <!-- Pane 1: General Preferences (Zero AI Settings, Zero Nested Cards) -->
+        <!-- Pane 1: General Preferences (Appearance & Canvas Defaults) -->
         <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="workspace">
-          <div class="ks-settings-row">
-            <div class="ks-settings-label-col">
-              <span class="ks-settings-title" data-i18n="settings.langLabel">界面语言</span>
-              <span class="ks-settings-desc" data-i18n="settings.langDesc">切换全局工作台、时间轴与图谱标签的显示语言</span>
+          <div class="ks-settings-group">
+            <div class="ks-settings-group-title" data-i18n="settings.groupGeneral">外观与语言</div>
+            <div class="ks-settings-row">
+              <div class="ks-settings-label-col">
+                <span class="ks-settings-title" data-i18n="settings.langLabel">界面语言</span>
+                <span class="ks-settings-desc" data-i18n="settings.langDesc">切换应用菜单、时间轴与操作提示的显示语言</span>
+              </div>
+              <select id="lang-select" title="Switch Interface Language / 切换语言">
+                <option value="zh">简体中文</option>
+                <option value="en">English</option>
+              </select>
             </div>
-            <select id="lang-select" title="Switch Interface Language / 切换语言">
-              <option value="zh">简体中文 (zh-CN)</option>
-              <option value="en">English (en-US)</option>
-            </select>
+            <div class="ks-settings-row">
+              <div class="ks-settings-label-col">
+                <span class="ks-settings-title" data-i18n="settings.themeLabel">画布主题风格</span>
+                <span class="ks-settings-desc" data-i18n="settings.themeDesc">切换画布与 3D 视图的整体配色和视觉风格</span>
+              </div>
+              <select id="settings-theme-select">
+                <option value="tva_timeline" data-i18n="theme.citadel">黑曜石暗色（默认）</option>
+                <option value="blueprint_cad" data-i18n="theme.cad">工程蓝图</option>
+                <option value="outer_wilds_stars" data-i18n="theme.cosmos">深空星图</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="ks-settings-group">
+            <div class="ks-settings-group-title" data-i18n="settings.groupSandbox">画布与视图偏好</div>
+            <div class="ks-settings-row">
+              <div class="ks-settings-label-col">
+                <span class="ks-settings-title" data-i18n="settings.layoutLabel">默认排布方式</span>
+                <span class="ks-settings-desc" data-i18n="settings.layoutDesc">选择画布中事件、假设与决策卡片的自动排列方式</span>
+              </div>
+              <select id="settings-layout-select">
+                <option value="dag_layered" data-i18n="layout.dag">按因果层级排列（推荐）</option>
+                <option value="chronological" data-i18n="layout.chrono">按时间先后排列</option>
+                <option value="radial_hub" data-i18n="layout.radial">按核心主体聚合</option>
+                <option value="compact_matrix" data-i18n="layout.matrix">紧凑网格平铺</option>
+              </select>
+            </div>
+            <div class="ks-settings-row">
+              <div class="ks-settings-label-col">
+                <span class="ks-settings-title" data-i18n="settings.edgeIntensityLabel">连线高亮方式</span>
+                <span class="ks-settings-desc" data-i18n="settings.edgeIntensityDesc">控制节点之间因果连线在日常浏览时的显示强度</span>
+              </div>
+              <select id="settings-edge-intensity-select">
+                <option value="focus_reactive" data-i18n="settings.edgeFocusReactive">智能高亮关键连线（推荐）</option>
+                <option value="minimal" data-i18n="settings.edgeMinimal">仅显示当前选中连线</option>
+                <option value="full" data-i18n="settings.edgeFull">始终显示全部连线</option>
+              </select>
+            </div>
+            <div class="ks-settings-row">
+              <div class="ks-settings-label-col">
+                <span class="ks-settings-title" data-i18n="settings.paddingLabel">分组区域留白</span>
+                <span class="ks-settings-desc" data-i18n="settings.paddingDesc">调整不同文档分组在画布上的间距，避免卡片显得拥挤</span>
+              </div>
+              <select id="settings-territory-padding-select">
+                <option value="spacious" data-i18n="settings.padSpacious">宽松（推荐）</option>
+                <option value="standard" data-i18n="settings.padStandard">适中</option>
+                <option value="compact" data-i18n="settings.padCompact">紧凑</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Pane 2: External Agent Integrations (MCP - Recommended) -->
+        <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="mcp">
+          <div class="ks-mcp-intro">
+            <span class="ks-mcp-intro-title" data-i18n="settings.mcpSection">连接你正在使用的 AI 工具（推荐）</span>
+            <span class="ks-mcp-intro-desc" data-i18n="settings.mcpDesc">无需在应用内重复填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目案卷。</span>
+          </div>
+          <div class="ks-mcp-row">
+            <div class="ks-mcp-row-head">
+              <div class="ks-mcp-meta">
+                <span class="ks-mcp-name">Claude Code</span>
+                <span class="ks-mcp-hint" data-i18n="settings.mcpHintClaude">在终端运行以下命令完成连接</span>
+              </div>
+              <span class="ks-mcp-actions">
+                <button type="button" class="ks-btn" data-copy-mcp="claude_code"><span data-i18n="agent.copyCmd">复制配置</span></button>
+              </span>
+            </div>
+            <code class="ks-mcp-code">claude mcp add keystone -- ks mcp --vault ./my-vault</code>
+          </div>
+          <div class="ks-mcp-row">
+            <div class="ks-mcp-row-head">
+              <div class="ks-mcp-meta">
+                <span class="ks-mcp-name">Cursor / Windsurf</span>
+                <span class="ks-mcp-hint" data-i18n="settings.mcpHintCursor">粘贴到 Cursor 或 Windsurf 的 mcp.json 配置文件中</span>
+              </div>
+              <span class="ks-mcp-actions">
+                <button type="button" class="ks-btn" data-copy-mcp="cursor"><span data-i18n="agent.copyCmd">复制配置</span></button>
+              </span>
+            </div>
+            <code class="ks-mcp-code">{ "mcpServers": { "keystone": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }</code>
+          </div>
+          <div class="ks-mcp-row">
+            <div class="ks-mcp-row-head">
+              <div class="ks-mcp-meta">
+                <span class="ks-mcp-name">Codex CLI</span>
+                <span class="ks-mcp-hint" data-i18n="settings.mcpHintCodex">在终端启动 Codex CLI 时附加此参数</span>
+              </div>
+              <span class="ks-mcp-actions">
+                <button type="button" class="ks-btn" data-copy-mcp="codex"><span data-i18n="agent.copyCmd">复制配置</span></button>
+              </span>
+            </div>
+            <code class="ks-mcp-code">codex --mcp "ks mcp --vault ./my-vault"</code>
           </div>
           <div class="ks-settings-row">
             <div class="ks-settings-label-col">
-              <span class="ks-settings-title" data-i18n="settings.layoutLabel">空间布局算法</span>
-              <span class="ks-settings-desc" data-i18n="settings.layoutDesc">控制 2D 端口工作流与 3D 沙盘的节点排布流向</span>
+              <span class="ks-settings-title" data-i18n="settings.followLabel">画布视角自动跟随</span>
+              <span class="ks-settings-desc" data-i18n="settings.followDesc">当外部 AI 工具新增或修改节点时，画布自动平滑聚焦到最新改动位置</span>
             </div>
-            <select id="settings-layout-select">
-              <option value="dag_layered" data-i18n="layout.dag">布局: 因果分层 (DAG)</option>
-              <option value="chronological" data-i18n="layout.chrono">布局: 时序星轨 (Timeline)</option>
-              <option value="radial_hub" data-i18n="layout.radial">布局: 中心辐射 (Radial Hub)</option>
-              <option value="compact_matrix" data-i18n="layout.matrix">布局: 领地矩阵 (Matrix)</option>
-            </select>
-          </div>
-          <div class="ks-settings-row">
-            <div class="ks-settings-label-col">
-              <span class="ks-settings-title" data-i18n="settings.themeLabel">沙盘世界主题</span>
-              <span class="ks-settings-desc" data-i18n="settings.themeDesc">切换 3D 模拟沙盘的地形材质、灯光与拟物建模风格</span>
-            </div>
-            <select id="settings-theme-select">
-              <option value="tva_timeline" data-i18n="theme.citadel">沙盘: 黑曜石要塞</option>
-              <option value="blueprint_cad" data-i18n="theme.cad">沙盘: 硅基工程台</option>
-              <option value="outer_wilds_stars" data-i18n="theme.cosmos">沙盘: 深空星域</option>
-            </select>
-          </div>
-          <div class="ks-settings-row">
-            <div class="ks-settings-label-col">
-              <span class="ks-settings-title" data-i18n="settings.edgeIntensityLabel">因果边与粒子视觉模式</span>
-              <span class="ks-settings-desc" data-i18n="settings.edgeIntensityDesc">防视觉疲劳：3D 边与粒子随视角移动动态显化/淡化</span>
-            </div>
-            <select id="settings-edge-intensity-select">
-              <option value="focus_reactive" data-i18n="settings.edgeFocusReactive">聚焦 + 视角显化 (推荐)</option>
-              <option value="minimal" data-i18n="settings.edgeMinimal">极简低噪 (仅选中脉冲)</option>
-              <option value="full" data-i18n="settings.edgeFull">全量显示 (Full Pulse)</option>
-            </select>
-          </div>
-          <div class="ks-settings-row">
-            <div class="ks-settings-label-col">
-              <span class="ks-settings-title" data-i18n="settings.paddingLabel">3D 案卷领地边界冗余</span>
-              <span class="ks-settings-desc" data-i18n="settings.paddingDesc">为每个 3D 案卷岛屿边缘保留呼吸空间，避免模型拥挤</span>
-            </div>
-            <select id="settings-territory-padding-select">
-              <option value="spacious" data-i18n="settings.padSpacious">宽敞冗余 (+96px 推荐)</option>
-              <option value="standard" data-i18n="settings.padStandard">标准间距 (+68px)</option>
-              <option value="compact" data-i18n="settings.padCompact">紧凑沙盘 (+48px)</option>
+            <select id="settings-follow-select">
+              <option value="on" data-i18n="settings.followOn">开启</option>
+              <option value="off" data-i18n="settings.followOff">关闭</option>
             </select>
           </div>
         </div>
 
-        <!-- Pane 2: Flat 2-Scope BYOK Fallback Router (3 Providers: openai-compatible / openai / anthropic) -->
+        <!-- Pane 3 (Last): Built-in Model (BYOK) -->
         <div class="ks-settings-pane ks-settings-section" id="settings-byok-section" data-slot="tabs-content" data-settings-pane="byok" data-byok-config="global-default-plus-project-override" data-byok-storage="direct-config-toml-multi-model">
-          <!-- 1. Flat Live Effective Route Strip -->
+          <!-- 1. Master Switch & Status Strip -->
           <div class="ks-byok-effective-strip">
             <div class="ks-byok-eff-left">
               <i class="ks-live-dot is-disabled" id="byok-effective-dot"></i>
               <div class="ks-byok-eff-route">
-                <span id="byok-effective-route-summary">openai-compatible · qwen2.5:14b</span>
-                <span class="ks-byok-eff-url" id="byok-effective-url-summary">http://127.0.0.1:11434/v1</span>
+                <span id="byok-effective-route-summary">内置 AI 对话助手（当前未开启）</span>
+                <span class="ks-byok-eff-url" id="byok-effective-url-summary">如果你没有使用 Claude Code 或 Cursor 等外部工具，可在此开启内置对话模型</span>
               </div>
             </div>
             <div class="ks-byok-eff-right">
-              <span class="ks-byok-scope-badge is-disabled" id="settings-byok-effective-badge">未启用兜底 · 优先走 MCP</span>
-              <span class="ks-byok-env-hint" id="settings-byok-env-status">config.toml · 待启用</span>
-              <button type="button" class="ks-byok-enable-toggle-btn" id="byok-enabled-toggle-btn">启用 BYOK 兜底</button>
+              <span class="ks-byok-scope-badge is-disabled" id="settings-byok-effective-badge">未开启</span>
+              <span class="ks-sr-only" id="settings-byok-env-status">未填写密钥</span>
+              <button type="button" class="ks-byok-enable-toggle-btn" id="byok-enabled-toggle-btn"><span id="byok-enabled-toggle-label" data-i18n="settings.byokEnabledOff">开启内置模型</span></button>
               <input type="checkbox" id="settings-byok-enabled-checkbox" class="ks-sr-only" tabindex="-1" aria-hidden="true" />
             </div>
           </div>
 
-          <!-- 2. Single Recessed 2-Scope Segmented Switcher (Global Default vs Current Project Strategy) -->
+          <!-- 2. Scope Switcher (Global Default vs Current Project) -->
           <div class="ks-byok-scope-switcher" role="tablist" aria-label="BYOK Configuration Scope">
             <span class="ks-byok-scope-slider" aria-hidden="true"></span>
             <button type="button" class="ks-byok-scope-tab active" data-byok-scope-tab="global">
@@ -6897,17 +6978,17 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a14.5 14.5 0 0 0 0 18"/><path d="M12 3a14.5 14.5 0 0 1 0 18"/></svg>
                 <span data-i18n="settings.byokScopeGlobal">全局默认配置</span>
               </span>
-              <span class="ks-byok-scope-tab-tag is-global">DEFAULT</span>
+              <span class="ks-byok-scope-tab-tag is-global">所有项目通用</span>
               <span class="ks-byok-scope-tab-meta" id="byok-scope-global-summary"></span>
             </button>
 
             <button type="button" class="ks-byok-scope-tab" data-byok-scope-tab="project">
               <span class="ks-byok-scope-tab-title">
                 <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/></svg>
-                <span data-i18n="settings.byokScopeProject">当前项目策略</span>
+                <span data-i18n="settings.byokScopeProject">当前项目配置</span>
                 <code id="byok-scope-project-id">2025-risk-audit</code>
               </span>
-              <span class="ks-byok-scope-tab-tag" id="byok-scope-project-tag">继承全局</span>
+              <span class="ks-byok-scope-tab-tag" id="byok-scope-project-tag">使用全局</span>
               <span class="ks-byok-scope-tab-meta" id="byok-scope-project-summary"></span>
             </button>
           </div>
@@ -6915,40 +6996,40 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           <!-- Hidden checkbox kept synced for backward test & programmatic compatibility -->
           <input type="checkbox" id="settings-byok-override-checkbox" class="ks-sr-only" tabindex="-1" aria-hidden="true" />
 
-          <!-- 3. Flat Project Routing Policy Row (Only visible when Scope == Project) -->
+          <!-- 3. Project Routing Policy Row (Only visible when Scope == Project) -->
           <div class="ks-byok-project-policy-bar" id="byok-project-policy-bar" style="display:none">
             <div class="ks-settings-label-col">
-              <span class="ks-settings-title" data-i18n="settings.byokPolicyRowLabel">项目模型路由策略</span>
-              <span class="ks-settings-desc" data-i18n="settings.byokPolicyRowDesc">选择直接复用全局默认，或为此项目单独指定专属模型端点</span>
+              <span class="ks-settings-title" data-i18n="settings.byokPolicyRowLabel">当前项目模型设置</span>
+              <span class="ks-settings-desc" data-i18n="settings.byokPolicyRowDesc">选择沿用全局默认配置，或为当前项目单独指定服务商与模型</span>
             </div>
             <div class="ks-byok-policy-switch">
               <button type="button" class="ks-byok-policy-btn active" data-byok-proj-policy="inherit">
                 <i class="ks-byok-policy-dot"></i>
-                <span data-i18n="settings.byokPolicyInherit">跟随全局默认</span>
+                <span data-i18n="settings.byokPolicyInherit">使用全局默认</span>
               </button>
               <button type="button" class="ks-byok-policy-btn" data-byok-proj-policy="custom">
                 <i class="ks-byok-policy-dot"></i>
-                <span data-i18n="settings.byokPolicyCustom">项目独立配置</span>
+                <span data-i18n="settings.byokPolicyCustom">为此项目单独设置</span>
               </button>
             </div>
           </div>
 
-          <!-- 4A. Flat Read-Only Inherited Snapshot View (Visible when Scope == Project & Policy == Inherit) -->
+          <!-- 4A. Read-Only Inherited Snapshot View (Visible when Scope == Project & Policy == Inherit) -->
           <div class="ks-byok-inherited-card" id="byok-project-inherited-card" style="display:none">
             <div class="ks-byok-inherited-head">
               <span class="ks-byok-inherited-title">
                 <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
-                <span data-i18n="settings.byokInheritedCardTitle">当前继承自全局默认的参数 (.keystone/config.toml)</span>
+                <span data-i18n="settings.byokInheritedCardTitle">当前项目正在使用全局默认配置</span>
               </span>
-              <button type="button" class="ks-btn" id="byok-jump-global-btn"><span data-i18n="settings.byokJumpGlobalBtn">去编辑全局默认 →</span></button>
+              <button type="button" class="ks-btn" id="byok-jump-global-btn"><span data-i18n="settings.byokJumpGlobalBtn">修改全局默认配置 →</span></button>
             </div>
             <div class="ks-byok-inherited-grid">
               <div class="ks-byok-kv-cell">
-                <span class="ks-byok-kv-label" data-i18n="settings.byokProvider">推理引擎</span>
-                <span class="ks-byok-kv-val" id="byok-inherit-val-provider">openai-compatible</span>
+                <span class="ks-byok-kv-label" data-i18n="settings.byokProvider">模型服务商</span>
+                <span class="ks-byok-kv-val" id="byok-inherit-val-provider">OpenAI 兼容服务</span>
               </div>
               <div class="ks-byok-kv-cell">
-                <span class="ks-byok-kv-label" data-i18n="settings.byokModel">模型标识列表</span>
+                <span class="ks-byok-kv-label" data-i18n="settings.byokModel">可用模型</span>
                 <span class="ks-byok-kv-val" id="byok-inherit-val-model">qwen2.5:14b</span>
               </div>
               <div class="ks-byok-kv-cell">
@@ -6956,71 +7037,67 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 <span class="ks-byok-kv-val" id="byok-inherit-val-url">http://127.0.0.1:11434/v1</span>
               </div>
               <div class="ks-byok-kv-cell">
-                <span class="ks-byok-kv-label" data-i18n="settings.byokApiKeyLabel">配置文件密钥</span>
-                <span class="ks-byok-kv-val" id="byok-inherit-val-env">本地免密 (config.toml)</span>
+                <span class="ks-byok-kv-label" data-i18n="settings.byokApiKeyLabel">API Key 密钥</span>
+                <span class="ks-byok-kv-val" id="byok-inherit-val-env">未填写（本地免密服务可留空）</span>
               </div>
             </div>
             <div class="ks-byok-inherited-note" id="byok-inherited-status-note">
-              当前项目正直接复用全局默认配置。若需为此项目指定专属模型（例如单独走自定义 OpenAI 兼容网关、OpenAI 官方或 Anthropic Claude），请切换上方策略为「项目独立配置」。
+              当前项目直接沿用全局默认设置。如需为这个项目单独指定其他服务商或模型，请点击上方「为此项目单独设置」。
             </div>
           </div>
 
-          <!-- 4B. Flat Endpoint Form Section (Visible when Scope == Global OR (Scope == Project & Policy == Custom)) -->
+          <!-- 4B. Endpoint Form Section (Visible when Scope == Global OR (Scope == Project & Policy == Custom)) -->
           <div class="ks-byok-card" id="byok-endpoint-editor-card">
             <div class="ks-byok-editor-head">
-              <span class="ks-byok-editor-title" id="byok-editor-scope-title">正在编辑：应用级全局默认配置 (.keystone/config.toml)</span>
+              <span class="ks-byok-editor-title" id="byok-editor-scope-title">服务商与模型参数（对所有项目默认生效）</span>
               <button type="button" class="ks-btn" id="byok-copy-from-global-btn" style="display:none">
-                <span data-i18n="settings.byokCopyFromGlobal">从全局默认复制参数</span>
+                <span data-i18n="settings.byokCopyFromGlobal">复制全局配置作为起点</span>
               </button>
             </div>
 
-            <!-- Segmented 3-Provider Quick Preset Strip (Provider OpenAI-Compatible / OpenAI / Anthropic) -->
+            <!-- Single Clean 3-Provider Selector (OpenAI-Compatible / OpenAI / Anthropic) -->
             <div class="ks-byok-provider-cards" id="byok-provider-preset-cards" data-slot="segmented-control">
               <button type="button" class="ks-provider-preset-btn active" data-provider-preset="openai-compatible">
-                <span class="ks-provider-preset-name" data-i18n="settings.providerCompatTitle">Provider (OpenAI 兼容)</span>
-                <span class="ks-provider-preset-sub" data-i18n="settings.providerCompatSub">自定义 Base URL · Ollama / DeepSeek 等</span>
+                <span class="ks-provider-preset-name" data-i18n="settings.providerCompatTitle">OpenAI 兼容服务</span>
+                <span class="ks-provider-preset-sub" data-i18n="settings.providerCompatSub">Ollama / DeepSeek / 硅基流动 / 第三方或本地接口</span>
               </button>
               <button type="button" class="ks-provider-preset-btn" data-provider-preset="openai">
                 <span class="ks-provider-preset-name" data-i18n="settings.providerOpenaiTitle">OpenAI</span>
-                <span class="ks-provider-preset-sub" data-i18n="settings.providerOpenaiSub">api.openai.com/v1</span>
+                <span class="ks-provider-preset-sub" data-i18n="settings.providerOpenaiSub">GPT-4.1 / o3 / o4-mini 官方接口</span>
               </button>
               <button type="button" class="ks-provider-preset-btn" data-provider-preset="anthropic">
                 <span class="ks-provider-preset-name" data-i18n="settings.providerAnthropicTitle">Anthropic</span>
-                <span class="ks-provider-preset-sub" data-i18n="settings.providerAnthropicSub">api.anthropic.com</span>
+                <span class="ks-provider-preset-sub" data-i18n="settings.providerAnthropicSub">Claude Sonnet / Opus 官方接口</span>
               </button>
             </div>
 
+            <!-- Hidden select kept synced for programmatic & test compatibility (never rendered as a duplicate dropdown) -->
+            <select id="settings-byok-provider-select" class="ks-sr-only" tabindex="-1" aria-hidden="true">
+              <option value="openai-compatible">OpenAI 兼容服务</option>
+              <option value="openai">OpenAI</option>
+              <option value="anthropic">Anthropic</option>
+            </select>
+
             <div class="ks-byok-grid">
-              <div class="ks-byok-field">
-                <span class="ks-byok-field-label" data-i18n="settings.byokProvider">推理引擎 (Provider)</span>
-                <select id="settings-byok-provider-select" data-slot="select">
-                  <option value="openai-compatible">Provider (OpenAI 兼容 · 自定义 Base URL)</option>
-                  <option value="openai">OpenAI (api.openai.com/v1)</option>
-                  <option value="anthropic">Anthropic (api.anthropic.com)</option>
-                </select>
-              </div>
               <div class="ks-byok-field">
                 <span class="ks-byok-field-label" data-i18n="settings.byokBaseUrl">接口地址 (Base URL)</span>
                 <input type="text" id="settings-byok-baseurl-input" placeholder="http://127.0.0.1:11434/v1" value="http://127.0.0.1:11434/v1" />
               </div>
-              <div class="ks-byok-field span-2">
-                <div class="ks-byok-field-head">
-                  <span class="ks-byok-field-label" data-i18n="settings.byokModel">模型标识列表（支持配置多个并一键切换 · 点击标签切换当前主模型）</span>
-                  <span class="ks-byok-field-sub">Catalog: @mariozechner/pi-ai · models.dev</span>
-                </div>
-                <div class="ks-byok-models-chips" id="byok-models-chip-list"></div>
-                <div class="ks-byok-models-add-row">
-                  <select id="byok-catalog-model-select" title="从内置 models.dev 模型目录快速选择添加"></select>
-                  <input type="text" id="settings-byok-model-input" placeholder="主模型标识，如 qwen2.5:14b / claude-sonnet-4-5 / deepseek-chat" value="qwen2.5:14b" />
-                  <button type="button" class="ks-btn" id="byok-add-model-btn"><span data-i18n="settings.byokAddModelBtn">+ 添加模型</span></button>
-                </div>
+              <div class="ks-byok-field">
+                <span class="ks-byok-field-label" data-i18n="settings.byokApiKeyLabel">API Key 密钥</span>
+                <input type="password" id="settings-byok-apikey-input" placeholder="输入 sk-... 密钥，本地免密服务可留空" autocomplete="off" />
+                <input type="hidden" id="settings-byok-keyenv-input" value="" />
               </div>
               <div class="ks-byok-field span-2">
                 <div class="ks-byok-field-head">
-                  <span class="ks-byok-field-label" data-i18n="settings.byokApiKeyLabel">API Key 密钥（直接写入本地 config.toml，已自动加入 .gitignore；本地免密网关可留空）</span>
+                  <span class="ks-byok-field-label" data-i18n="settings.byokModel">可用模型（点击已添加的模型即可设为当前默认）</span>
                 </div>
-                <input type="password" id="settings-byok-apikey-input" placeholder="sk-... (直接保存在本地 .keystone/config.toml，无需配置系统环境变量)" autocomplete="off" />
-                <input type="hidden" id="settings-byok-keyenv-input" value="" />
+                <div class="ks-byok-models-chips" id="byok-models-chip-list"></div>
+                <div class="ks-byok-models-add-row">
+                  <select id="byok-catalog-model-select" title="从常用模型列表快速选择添加"></select>
+                  <input type="text" id="settings-byok-model-input" placeholder="输入模型名称，如 qwen2.5:14b / deepseek-chat / gpt-4.1" value="qwen2.5:14b" />
+                  <button type="button" class="ks-btn" id="byok-add-model-btn"><span data-i18n="settings.byokAddModelBtn">+ 添加模型</span></button>
+                </div>
               </div>
             </div>
           </div>
@@ -7028,54 +7105,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           <!-- 5. Action Footer -->
           <div class="ks-byok-foot">
             <span class="ks-byok-target-path">
-              <span data-i18n="settings.byokTargetFile">目标配置文件:</span>
-              <code id="byok-target-file-code">.keystone/config.toml</code>
+              <span data-i18n="settings.byokTargetFile">所有设置与密钥仅保存在本机，不会上传云端</span>
+              <code id="byok-target-file-code" class="ks-sr-only">.keystone/config.toml</code>
             </span>
-            <button type="button" class="ks-btn cmdk-trigger" id="settings-byok-save-btn"><span id="settings-byok-save-label" data-i18n="settings.byokSaveBtn">保存并启用全局 BYOK 兜底</span></button>
-          </div>
-        </div>
-
-        <!-- Pane 3: External Agent Integrations (MCP) & Follow Behavior -->
-        <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="mcp">
-          <div class="ks-settings-row">
-            <div class="ks-settings-label-col">
-              <span class="ks-settings-title" data-i18n="settings.followLabel">自动跟随外部 Agent</span>
-              <span class="ks-settings-desc" data-i18n="settings.followDesc">外部 Agent 通过 MCP 写入时，画布相机自动聚焦到对应节点</span>
-            </div>
-            <select id="settings-follow-select">
-              <option value="on" data-i18n="settings.followOn">开启</option>
-              <option value="off" data-i18n="settings.followOff">关闭</option>
-            </select>
-          </div>
-          <div class="ks-mcp-row">
-            <div class="ks-mcp-row-head">
-              <span class="ks-mcp-name">Claude Code</span>
-              <span class="ks-mcp-actions">
-                <button type="button" class="ks-btn" data-copy-mcp="claude_code"><span data-i18n="agent.copyCmd">复制配置</span></button>
-                <button type="button" class="ks-btn" data-sim-ext="claude_code"><span data-i18n="agent.testTrigger">测试触发</span></button>
-              </span>
-            </div>
-            <code class="ks-mcp-code">claude mcp add keystone -- ks mcp --vault ./my-vault</code>
-          </div>
-          <div class="ks-mcp-row">
-            <div class="ks-mcp-row-head">
-              <span class="ks-mcp-name">Cursor / Windsurf</span>
-              <span class="ks-mcp-actions">
-                <button type="button" class="ks-btn" data-copy-mcp="cursor"><span data-i18n="agent.copyCmd">复制配置</span></button>
-                <button type="button" class="ks-btn" data-sim-ext="cursor"><span data-i18n="agent.testTrigger">测试触发</span></button>
-              </span>
-            </div>
-            <code class="ks-mcp-code">{{ "mcpServers": {{ "keystone": {{ "command": "ks", "args": ["mcp", "--vault", "./my-vault"] }} }} }}</code>
-          </div>
-          <div class="ks-mcp-row">
-            <div class="ks-mcp-row-head">
-              <span class="ks-mcp-name">Codex CLI</span>
-              <span class="ks-mcp-actions">
-                <button type="button" class="ks-btn" data-copy-mcp="codex"><span data-i18n="agent.copyCmd">复制配置</span></button>
-                <button type="button" class="ks-btn" data-sim-ext="codex"><span data-i18n="agent.testTrigger">测试触发</span></button>
-              </span>
-            </div>
-            <code class="ks-mcp-code">codex --mcp "ks mcp --vault ./my-vault"</code>
+            <button type="button" class="ks-btn cmdk-trigger" id="settings-byok-save-btn"><span id="settings-byok-save-label" data-i18n="settings.byokSaveBtn">保存设置</span></button>
           </div>
         </div>
       </div>

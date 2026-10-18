@@ -179,24 +179,24 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "top.editing": "编辑中...",
     "top.syncing": "同步中...",
     "top.undo": "撤销",
-    "theme.citadel": "沙盘: 黑曜石要塞",
-    "theme.cad": "沙盘: 硅基工程台",
-    "theme.cosmos": "沙盘: 深空星域",
-    "layout.dag": "布局: 因果分层 (DAG)",
-    "layout.chrono": "布局: 时序星轨 (Timeline)",
-    "layout.radial": "布局: 中心辐射 (Radial Hub)",
-    "layout.matrix": "布局: 领地矩阵 (Matrix)",
+    "theme.citadel": "黑曜石暗色（默认）",
+    "theme.cad": "工程蓝图",
+    "theme.cosmos": "深空星图",
+    "layout.dag": "按因果层级排列（推荐）",
+    "layout.chrono": "按时间先后排列",
+    "layout.radial": "按核心主体聚合",
+    "layout.matrix": "紧凑网格平铺",
     "layout.resetCustom": "重置自由拖拽位置",
     "layout.short.dag_layered": "分层",
     "layout.short.chronological": "时序",
-    "layout.short.radial_hub": "辐射",
-    "layout.short.compact_matrix": "矩阵",
-    "view.menuHeader": "维度与沙盘视角 (View & Angle)",
-    "view.opt2d": "2D 端口工作流 (Workflow)",
-    "view.opt3dIso": "3D 沙盘 · 标准等轴测",
-    "view.opt3dLow": "3D 沙盘 · 低仰角战术视角",
-    "view.opt3dWest": "3D 沙盘 · 西侧纵深走廊",
-    "view.opt3dTop": "3D 沙盘 · 高空全局鸟瞰",
+    "layout.short.radial_hub": "聚合",
+    "layout.short.compact_matrix": "网格",
+    "view.menuHeader": "画布视图与视角",
+    "view.opt2d": "2D 平面流程图",
+    "view.opt3dIso": "3D 沙盘 · 标准等轴视角",
+    "view.opt3dLow": "3D 沙盘 · 低角度平视",
+    "view.opt3dWest": "3D 沙盘 · 侧向纵深视角",
+    "view.opt3dTop": "3D 沙盘 · 全局俯视",
     "cmdk.title": "AI 助理",
     "cmdk.placeholder":
       "输入自然语言（例如：2026-06-28 和 @老张 复盘后决定启动二期审计，由 #f-102 触发）...",
@@ -219,7 +219,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.hintToggle": "点击切换：讨论 / 写入",
     "agent.slashBtn": "命令",
     "agent.mentionBtn": "引用",
-    "agent.modelLocal": "pi · Ollama",
+    "agent.modelLocal": "内置模型",
     "agent.send": "发送",
     "agent.popSlash": "命令",
     "agent.popMention": "引用到上下文",
@@ -251,14 +251,14 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.draftEmpty": "原则正文不能为空",
     "agent.unknownCommand": "没有这个命令，可以试试：",
     "agent.weaveNeedsText": "请在 /织入 后面写上要记录的内容。",
-    "agent.activityEmpty": "暂无写入记录。外部 Agent 通过 MCP 写入后会出现在这里。",
+    "agent.activityEmpty": "暂无写入记录。外部 AI 工具通过 MCP 写入后会显示在这里。",
     "agent.activityFocus": "定位",
     "agent.activityDiscuss": "讨论",
     "agent.sourceLocal": "本地",
     "agent.followOn": "自动跟随：开",
     "agent.followOff": "自动跟随：关",
     "agent.copyCmd": "复制配置",
-    "agent.copied": "已复制 MCP 配置",
+    "agent.copied": "已复制到剪贴板",
     "agent.testTrigger": "测试触发",
     "agent.cmd.summary.desc": "总结项目因果主线",
     "agent.cmd.stale.desc": "诊断证伪与待复核链路",
@@ -268,10 +268,13 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.cmd.weave.desc": "把一段描述写入当前案卷",
     "agent.cmd.extract.desc": "从随写/来源手稿提炼结构化节点入卷",
     "agent.saveToSource": "落档为来源随写",
-    "settings.mcpSection": "Agent 接入 (MCP)",
-    "settings.mcpDesc": "外部 Agent 通过 ks mcp 读写本地案卷，写入会实时出现在助理的「活动」中",
-    "settings.followLabel": "自动跟随外部 Agent",
-    "settings.followDesc": "外部写入时，画布相机自动聚焦到对应节点",
+    "settings.mcpSection": "连接你正在使用的 AI 工具（推荐）",
+    "settings.mcpDesc": "无需在应用内重复填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目案卷。",
+    "settings.mcpHintClaude": "在终端运行以下命令完成连接",
+    "settings.mcpHintCursor": "粘贴到 Cursor 或 Windsurf 的 mcp.json 配置文件中",
+    "settings.mcpHintCodex": "在终端启动 Codex CLI 时附加此参数",
+    "settings.followLabel": "画布视角自动跟随",
+    "settings.followDesc": "当外部 AI 工具新增或修改节点时，画布自动平滑聚焦到最新改动位置",
     "settings.followOn": "开启",
     "settings.followOff": "关闭",
     "sidebar.docs": "项目案卷",
@@ -291,8 +294,8 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "canvas.allDocs": "全部文档",
     "canvas.currentDoc": "当前文档",
     "canvas.overview": "项目总览",
-    "canvas.mode2d": "2D 工作流",
-    "canvas.mode3d": "3D 模拟沙盘",
+    "canvas.mode2d": "2D 视图",
+    "canvas.mode3d": "3D 视图",
     "canvas.resetView": "重置视角",
     "legend.active": "有效 (Active)",
     "legend.stale": "待复核 (Stale)",
@@ -343,73 +346,80 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "modal.docSourceBodyLabel": "初始随写或原始事实记录（可选）",
     "modal.createCaseBtn": "创建卷宗",
     "modal.createSourceBtn": "创建随写",
-    "settings.modalTitle": "工作台偏好与全局配置",
-    "settings.modalSubtitle": "管理通用画布显示、MCP 外部协同（推荐）与内置 BYOK 兜底模型",
+    "settings.modalTitle": "偏好设置",
+    "settings.modalSubtitle": "管理界面外观、画布视图、MCP 外部 AI 工具接入（推荐）与内置对话模型",
     "settings.tabWorkspace": "通用",
-    "settings.tabByok": "内置模型 (BYOK)",
     "settings.tabMcp": "MCP 接入 (推荐)",
-    "settings.groupGeneral": "界面显示",
-    "settings.groupGeneralDesc": "切换全局界面与图谱标签语言",
-    "settings.groupSandbox": "多维沙盘与视觉引擎",
-    "settings.groupSandboxDesc": "2D 端口工作流与 3D 等轴测沙盘渲染参数",
+    "settings.tabByok": "内置模型 (BYOK)",
+    "settings.groupGeneral": "外观与语言",
+    "settings.groupGeneralDesc": "调整应用界面语言与画布整体主题",
+    "settings.groupSandbox": "画布与视图偏好",
+    "settings.groupSandboxDesc": "设置节点排布方式、连线高亮效果与分组间距",
     "settings.langLabel": "界面语言",
-    "settings.langDesc": "切换全局 UI、时间轴与图谱标签的多语言显示",
-    "settings.layoutLabel": "空间布局算法",
-    "settings.layoutDesc": "控制 2D 工作流与 3D 沙盘的节点排布与软连接流向",
-    "settings.themeLabel": "沙盘世界主题",
-    "settings.themeDesc": "切换 3D 模拟沙盘的地形材质、灯光与拟物建模风格",
-    "settings.edgeIntensityLabel": "因果边与粒子视觉模式",
-    "settings.edgeIntensityDesc": "防视觉疲劳：3D 边与粒子随视角移动动态显化或淡化",
-    "settings.edgeFocusReactive": "聚焦 + 视角显化 (推荐)",
-    "settings.edgeMinimal": "极简低噪 (仅选中脉冲)",
-    "settings.edgeFull": "全量显示",
-    "settings.paddingLabel": "3D 案卷领地边界冗余",
-    "settings.paddingDesc": "为每个 3D 案卷岛屿边缘保留呼吸空间，避免模型拥挤",
-    "settings.padSpacious": "宽敞冗余 (+96px 推荐)",
-    "settings.padStandard": "标准间距 (+68px)",
-    "settings.padCompact": "紧凑沙盘 (+48px)",
-    "agent.hijackBadge": "优先推荐 MCP 外部接入 · 内置 BYOK 尚未启用",
-    "agent.hijackTitle": "AI 助理当前已置灰 · 优先通过 MCP 接入外部 Agent",
-    "agent.hijackDesc": "Keystone 推荐将 Claude Code、Cursor 或 Codex CLI 通过 ks mcp 标准协议直接接入本地案卷库，无需在应用内重复维护密钥。内置 BYOK 仅作为离线或独立模型兜底方案。",
-    "agent.hijackMcpHeader": "首选方案 · 一键复制 MCP 接入配置",
-    "agent.hijackOpenMcpBtn": "MCP 协同与跟随设置",
-    "agent.hijackOpenByokBtn": "配置 BYOK 兜底模型 →",
-    "settings.byokSection": "内置 AI 兜底路由 (BYOK · 可选方案)",
-    "settings.byokDesc": "优先推荐通过「MCP 接入 (推荐)」连接 Claude Code / Cursor；此处配置直接写入本地 config.toml，作为内置对话兜底",
-    "settings.byokEnableFallbackLabel": "启用内置 BYOK 兜底对话引擎",
-    "settings.byokEnableFallbackDesc": "关闭时右侧「助理」对话面板保持置灰并展示 MCP 接入引导页；开启并保存配置后解锁内置对话",
-    "settings.byokEnabledOff": "未启用 (面板置灰)",
-    "settings.byokEnabledOn": "已启用 (兜底激活)",
-    "settings.byokEffectiveCaption": "内置兜底状态",
+    "settings.langDesc": "切换应用菜单、时间轴与操作提示的显示语言",
+    "settings.layoutLabel": "默认排布方式",
+    "settings.layoutDesc": "选择画布中事件、假设与决策卡片的自动排列方式",
+    "settings.themeLabel": "画布主题风格",
+    "settings.themeDesc": "切换画布与 3D 视图的整体配色和视觉风格",
+    "settings.edgeIntensityLabel": "连线高亮方式",
+    "settings.edgeIntensityDesc": "控制节点之间因果连线在日常浏览时的显示强度",
+    "settings.edgeFocusReactive": "智能高亮关键连线（推荐）",
+    "settings.edgeMinimal": "仅显示当前选中连线",
+    "settings.edgeFull": "始终显示全部连线",
+    "settings.paddingLabel": "分组区域留白",
+    "settings.paddingDesc": "调整不同文档分组在画布上的间距，避免卡片显得拥挤",
+    "settings.padSpacious": "宽松（推荐）",
+    "settings.padStandard": "适中",
+    "settings.padCompact": "紧凑",
+    "agent.hijackBadge": "推荐使用 MCP 连接外部 AI · 内置模型尚未开启",
+    "agent.hijackTitle": "连接你常用的 AI 工具，或开启内置对话模型",
+    "agent.hijackDesc": "推荐将 Claude Code、Cursor 或 Codex CLI 通过 MCP 直接连接到当前项目，无需重复配置密钥；也可以开启内置模型在右侧直接对话。",
+    "agent.hijackMcpHeader": "推荐方式 · 一键复制 MCP 连接配置",
+    "agent.hijackOpenMcpBtn": "查看 MCP 接入指南",
+    "agent.hijackOpenByokBtn": "配置内置模型 (BYOK) →",
+    "settings.byokSection": "内置对话模型 (BYOK)",
+    "settings.byokDesc": "当你不使用外部 MCP 工具时，可配置自己的 API Key 或本地模型，在应用右侧「助理」面板中直接对话",
+    "settings.byokEnableFallbackLabel": "启用内置 AI 对话助手",
+    "settings.byokEnableFallbackDesc": "开启并保存后，可直接在右侧「助理」面板中使用你配置的模型进行对话与分析",
+    "settings.byokEnabledOff": "开启内置模型",
+    "settings.byokEnabledOn": "已开启",
+    "settings.byokEffectiveCaption": "内置模型状态",
     "settings.byokScopeGlobal": "全局默认配置",
-    "settings.byokScopeProject": "当前项目策略",
-    "settings.byokPolicyRowLabel": "项目路由策略",
-    "settings.byokPolicyRowDesc": "复用全局默认或为此项目开启独立模型配置",
-    "settings.byokPolicyInherit": "跟随全局默认",
-    "settings.byokPolicyInheritSub": "直接复用应用级全局配置，保持多项目统一",
-    "settings.byokPolicyCustom": "项目独立配置",
-    "settings.byokPolicyCustomSub": "为此项目单独指定模型或本地私有网关",
-    "settings.byokInheritedCardTitle": "当前项目继承自全局默认的参数预览 (.keystone/config.toml)",
-    "settings.byokJumpGlobalBtn": "去编辑全局默认 →",
-    "settings.byokCopyFromGlobal": "从全局默认复制参数",
-    "settings.byokTargetFile": "目标配置文件:",
-    "settings.byokOverrideLabel": "为当前项目单独覆盖模型配置",
-    "settings.byokProvider": "协议类型 (Provider)",
-    "settings.providerOpenaiCompat": "Provider (OpenAI 兼容接口 · 自定义 Base URL)",
-    "settings.providerOpenai": "OpenAI 官方 (api.openai.com)",
-    "settings.providerAnthropic": "Anthropic 官方 (Claude Messages API)",
-    "settings.byokModel": "模型标识列表（支持配置多个并一键切换 · 点击标签切换当前主模型）",
+    "settings.byokScopeProject": "当前项目配置",
+    "settings.byokPolicyRowLabel": "当前项目模型设置",
+    "settings.byokPolicyRowDesc": "选择沿用全局默认配置，或为当前项目单独指定服务商与模型",
+    "settings.byokPolicyInherit": "使用全局默认",
+    "settings.byokPolicyInheritSub": "直接沿用全局默认设置，无需重复配置",
+    "settings.byokPolicyCustom": "为此项目单独设置",
+    "settings.byokPolicyCustomSub": "为当前项目单独指定服务商、接口地址或模型",
+    "settings.byokInheritedCardTitle": "当前项目正在使用全局默认配置",
+    "settings.byokJumpGlobalBtn": "修改全局默认配置 →",
+    "settings.byokCopyFromGlobal": "复制全局配置作为起点",
+    "settings.byokTargetFile": "所有设置与密钥仅保存在本机，不会上传云端",
+    "settings.byokOverrideLabel": "为当前项目单独设置模型",
+    "settings.byokProvider": "模型服务商",
+    "settings.providerCompatTitle": "OpenAI 兼容服务",
+    "settings.providerCompatSub": "Ollama / DeepSeek / 硅基流动 / 第三方或本地接口",
+    "settings.providerOpenaiTitle": "OpenAI",
+    "settings.providerOpenaiSub": "GPT-4.1 / o3 / o4-mini 官方接口",
+    "settings.providerAnthropicTitle": "Anthropic",
+    "settings.providerAnthropicSub": "Claude Sonnet / Opus 官方接口",
+    "settings.providerOpenaiCompat": "OpenAI 兼容服务",
+    "settings.providerOpenai": "OpenAI",
+    "settings.providerAnthropic": "Anthropic",
+    "settings.byokModel": "可用模型（点击已添加的模型即可设为当前默认）",
     "settings.byokAddModelBtn": "+ 添加模型",
     "settings.byokBaseUrl": "接口地址 (Base URL)",
-    "settings.byokDirectKeyLabel": "API Key 密钥 (直接保存在本地 config.toml，已加入 .gitignore，无需配置环境变量)",
-    "settings.byokKeyEnv": "API Key (config.toml)",
-    "settings.byokSessionKey": "API Key (config.toml)",
-    "settings.byokSaveBtn": "保存并启用全局 BYOK 兜底",
-    "settings.byokSaveProjectBtn": "保存并启用当前项目独立配置",
-    "settings.byokApplyInheritBtn": "应用：恢复跟随全局默认",
-    "settings.byokSavedGlobal": "已保存全局默认 AI 路由配置",
-    "settings.byokSavedProject": "已保存当前项目专属 AI 路由配置",
-    "settings.byokSavedInherit": "当前项目已恢复跟随全局默认路由",
+    "settings.byokApiKeyLabel": "API Key 密钥",
+    "settings.byokDirectKeyLabel": "API Key 密钥",
+    "settings.byokKeyEnv": "API Key",
+    "settings.byokSessionKey": "API Key",
+    "settings.byokSaveBtn": "保存设置",
+    "settings.byokSaveProjectBtn": "保存当前项目设置",
+    "settings.byokApplyInheritBtn": "恢复使用全局默认",
+    "settings.byokSavedGlobal": "已保存全局模型设置",
+    "settings.byokSavedProject": "已保存当前项目模型设置",
+    "settings.byokSavedInherit": "当前项目已恢复使用全局默认设置",
     "ov.docs": "案卷数",
     "ov.active": "有效节点",
     "ov.stale": "待复核",
@@ -439,24 +449,24 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "help.scEsc": "Close dialog / Peek drawer",
     "help.clickAway": "Click empty canvas to dismiss drawer",
     "top.undo": "Undo",
-    "theme.citadel": "Sandbox: Citadel",
-    "theme.cad": "Sandbox: Silicon Lab",
-    "theme.cosmos": "Sandbox: Cosmos",
-    "layout.dag": "Layout: Layered DAG",
-    "layout.chrono": "Layout: Timeline Stream",
-    "layout.radial": "Layout: Radial Hub",
-    "layout.matrix": "Layout: Territory Matrix",
+    "theme.citadel": "Obsidian Dark (Default)",
+    "theme.cad": "Engineering Blueprint",
+    "theme.cosmos": "Deep Space Starfield",
+    "layout.dag": "Causal Hierarchy (Recommended)",
+    "layout.chrono": "Chronological Timeline",
+    "layout.radial": "Entity Hub",
+    "layout.matrix": "Compact Grid",
     "layout.resetCustom": "Reset Custom Drag Positions",
-    "layout.short.dag_layered": "DAG",
-    "layout.short.chronological": "Chrono",
-    "layout.short.radial_hub": "Radial",
-    "layout.short.compact_matrix": "Matrix",
-    "view.menuHeader": "View Mode & Camera Angle",
-    "view.opt2d": "2D Port Workflow",
-    "view.opt3dIso": "3D Sandbox · 2.5D Iso",
-    "view.opt3dLow": "3D Sandbox · Low Tactical",
-    "view.opt3dWest": "3D Sandbox · West Corridor",
-    "view.opt3dTop": "3D Sandbox · High Overview",
+    "layout.short.dag_layered": "Hierarchy",
+    "layout.short.chronological": "Timeline",
+    "layout.short.radial_hub": "Hub",
+    "layout.short.compact_matrix": "Grid",
+    "view.menuHeader": "Canvas View & Camera Angle",
+    "view.opt2d": "2D Workflow Canvas",
+    "view.opt3dIso": "3D Sandbox · Standard Isometric",
+    "view.opt3dLow": "3D Sandbox · Low Angle",
+    "view.opt3dWest": "3D Sandbox · Side Corridor",
+    "view.opt3dTop": "3D Sandbox · Top Overview",
     "cmdk.title": "AI Copilot",
     "cmdk.placeholder":
       "Describe an event or decision (e.g. 2026-06-28 Decided with @Zhang to launch phase-2 audit, caused by #f-102)...",
@@ -479,7 +489,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.hintToggle": "Click to switch: discuss / write",
     "agent.slashBtn": "Commands",
     "agent.mentionBtn": "Mention",
-    "agent.modelLocal": "pi · Ollama",
+    "agent.modelLocal": "Built-in Model",
     "agent.send": "Send",
     "agent.popSlash": "Commands",
     "agent.popMention": "Add to context",
@@ -511,14 +521,14 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.draftEmpty": "Statement cannot be empty",
     "agent.unknownCommand": "Unknown command. Try:",
     "agent.weaveNeedsText": "Add the text to record after /weave.",
-    "agent.activityEmpty": "No writes yet. External agent writes via MCP will appear here.",
+    "agent.activityEmpty": "No writes yet. External AI updates via MCP will appear here.",
     "agent.activityFocus": "Locate",
     "agent.activityDiscuss": "Discuss",
     "agent.sourceLocal": "local",
     "agent.followOn": "Auto-follow: on",
     "agent.followOff": "Auto-follow: off",
     "agent.copyCmd": "Copy config",
-    "agent.copied": "MCP config copied",
+    "agent.copied": "Copied to clipboard",
     "agent.testTrigger": "Test",
     "agent.cmd.summary.desc": "Summarize the causal storyline",
     "agent.cmd.stale.desc": "Diagnose falsified & stale chains",
@@ -528,10 +538,13 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.cmd.weave.desc": "Write a description into the current doc",
     "agent.cmd.extract.desc": "Extract structured node from source note into case",
     "agent.saveToSource": "Save to Sources",
-    "settings.mcpSection": "Agent Integrations (MCP)",
-    "settings.mcpDesc": "External agents read/write local docs via ks mcp; writes show up in Copilot Activity",
-    "settings.followLabel": "Auto-follow external agents",
-    "settings.followDesc": "Fly the canvas camera to nodes written by external agents",
+    "settings.mcpSection": "Connect Your Existing AI Tools (Recommended)",
+    "settings.mcpDesc": "No in-app API key needed. Copy the command or config below so your external AI assistant can read and update project cases directly.",
+    "settings.mcpHintClaude": "Run this command in your terminal to connect",
+    "settings.mcpHintCursor": "Paste into your Cursor or Windsurf mcp.json file",
+    "settings.mcpHintCodex": "Pass this flag when launching Codex CLI",
+    "settings.followLabel": "Auto-Follow External AI Updates",
+    "settings.followDesc": "Automatically pan the canvas camera to nodes added or updated by external AI tools",
     "settings.followOn": "On",
     "settings.followOff": "Off",
     "sidebar.docs": "Project Docs",
@@ -551,8 +564,8 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "canvas.allDocs": "All Docs",
     "canvas.currentDoc": "Current Doc",
     "canvas.overview": "Overview",
-    "canvas.mode2d": "2D Workflow",
-    "canvas.mode3d": "3D Sandbox",
+    "canvas.mode2d": "2D View",
+    "canvas.mode3d": "3D View",
     "canvas.resetView": "Reset View",
     "legend.active": "Active",
     "legend.stale": "Stale",
@@ -589,73 +602,80 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "modal.docSourceBodyLabel": "Initial Raw Notes / Excerpt (Optional)",
     "modal.createCaseBtn": "Create Case",
     "modal.createSourceBtn": "Create Source",
-    "settings.modalTitle": "Workbench Preferences",
-    "settings.modalSubtitle": "Configure general canvas visuals, MCP agent integrations (Recommended), and built-in BYOK fallback models",
+    "settings.modalTitle": "Preferences",
+    "settings.modalSubtitle": "Customize appearance, canvas layout, MCP AI integrations (Recommended), and built-in models",
     "settings.tabWorkspace": "General",
+    "settings.tabMcp": "MCP Integration (Recommended)",
     "settings.tabByok": "Built-in Model (BYOK)",
-    "settings.tabMcp": "MCP Agent (Recommended)",
-    "settings.groupGeneral": "Interface Display",
-    "settings.groupGeneralDesc": "Switch interface language and workspace label display",
-    "settings.groupSandbox": "Spatial Canvas & 3D World",
-    "settings.groupSandboxDesc": "2D workflow ports and 3D isometric diorama rendering parameters",
+    "settings.groupGeneral": "Appearance & Language",
+    "settings.groupGeneralDesc": "Customize interface language and overall canvas theme",
+    "settings.groupSandbox": "Canvas & View Defaults",
+    "settings.groupSandboxDesc": "Configure default node arrangement, connection line visibility, and group spacing",
     "settings.langLabel": "Interface Language",
-    "settings.langDesc": "Switch interface language for UI, timeline, and canvas labels",
-    "settings.layoutLabel": "Spatial Layout Algorithm",
-    "settings.layoutDesc": "Control node placement and soft spline routing across 2D & 3D",
-    "settings.themeLabel": "Sandbox World Theme",
-    "settings.themeDesc": "Switch 3D isometric terrain materials and skeuomorphic model style",
-    "settings.edgeIntensityLabel": "Edge & Particle Visual Mode",
-    "settings.edgeIntensityDesc": "Anti-fatigue hierarchy: 3D edges & particles reveal/fade with camera motion",
-    "settings.edgeFocusReactive": "Focus + Camera-Reactive (Recommended)",
-    "settings.edgeMinimal": "Minimal Low-Noise (Focus Only)",
-    "settings.edgeFull": "Full Pulse",
-    "settings.paddingLabel": "3D Territory Boundary Padding",
-    "settings.paddingDesc": "Add breathing room around 3D document islands to prevent crowding",
-    "settings.padSpacious": "Spacious (+96px Recommended)",
-    "settings.padStandard": "Standard (+68px)",
-    "settings.padCompact": "Compact (+48px)",
-    "agent.hijackBadge": "MCP Recommended · Built-in BYOK Not Configured",
-    "agent.hijackTitle": "Copilot Dimmed · Connect External Agent via MCP First",
-    "agent.hijackDesc": "Keystone recommends connecting Claude Code, Cursor, or Codex CLI via ks mcp directly to your local Vault without duplicating API keys. Built-in BYOK serves as an optional fallback.",
-    "agent.hijackMcpHeader": "PRIMARY · 1-CLICK COPY MCP CONFIG",
-    "agent.hijackOpenMcpBtn": "MCP & Auto-Follow Settings",
-    "agent.hijackOpenByokBtn": "Configure BYOK Fallback →",
-    "settings.byokSection": "Built-in AI Fallback Router (BYOK · Optional)",
-    "settings.byokDesc": "Prefer connecting Claude Code / Cursor via MCP; settings here write directly to local config.toml as a built-in fallback",
-    "settings.byokEnableFallbackLabel": "Enable Built-in BYOK Fallback Engine",
-    "settings.byokEnableFallbackDesc": "When off, the right Copilot chat stays dimmed with the MCP onboarding guide; enable and save to unlock built-in chat",
-    "settings.byokEnabledOff": "Disabled (Dimmed)",
-    "settings.byokEnabledOn": "Enabled (Active)",
-    "settings.byokEffectiveCaption": "FALLBACK STATUS",
+    "settings.langDesc": "Choose the display language for menus, timeline, and interface labels",
+    "settings.layoutLabel": "Default Node Layout",
+    "settings.layoutDesc": "Choose how events, hypotheses, and decisions are automatically arranged on the canvas",
+    "settings.themeLabel": "Canvas Theme",
+    "settings.themeDesc": "Choose the color palette and visual style for the canvas and 3D views",
+    "settings.edgeIntensityLabel": "Connection Line Visibility",
+    "settings.edgeIntensityDesc": "Control how prominently causal links are displayed while browsing the canvas",
+    "settings.edgeFocusReactive": "Smart Highlight (Recommended)",
+    "settings.edgeMinimal": "Selected Node Only",
+    "settings.edgeFull": "Always Show All Lines",
+    "settings.paddingLabel": "Document Group Spacing",
+    "settings.paddingDesc": "Adjust the breathing room around document groups on the canvas",
+    "settings.padSpacious": "Spacious (Recommended)",
+    "settings.padStandard": "Standard",
+    "settings.padCompact": "Compact",
+    "agent.hijackBadge": "MCP Recommended · Built-in Model Not Enabled",
+    "agent.hijackTitle": "Connect Your AI Tools via MCP, or Enable a Built-in Model",
+    "agent.hijackDesc": "We recommend connecting Claude Code, Cursor, or Codex CLI directly to this project via MCP without managing extra API keys. You can also enable a built-in model for in-app chat.",
+    "agent.hijackMcpHeader": "RECOMMENDED · 1-CLICK COPY MCP CONFIG",
+    "agent.hijackOpenMcpBtn": "View MCP Setup Guide",
+    "agent.hijackOpenByokBtn": "Configure Built-in Model (BYOK) →",
+    "settings.byokSection": "Built-in AI Model (BYOK)",
+    "settings.byokDesc": "Use your own API key or local model for in-app chat when not using external MCP tools",
+    "settings.byokEnableFallbackLabel": "Enable Built-in AI Chat",
+    "settings.byokEnableFallbackDesc": "When enabled and saved, you can chat directly in the right Copilot panel using your configured model",
+    "settings.byokEnabledOff": "Enable Built-in Model",
+    "settings.byokEnabledOn": "Enabled",
+    "settings.byokEffectiveCaption": "MODEL STATUS",
     "settings.byokScopeGlobal": "Global Default",
-    "settings.byokScopeProject": "Current Project Policy",
-    "settings.byokPolicyRowLabel": "Project Routing Policy",
-    "settings.byokPolicyRowDesc": "Inherit global default or configure a dedicated endpoint for this project",
-    "settings.byokPolicyInherit": "Inherit Global Default",
-    "settings.byokPolicyInheritSub": "Reuse app-wide default configuration without per-project maintenance",
-    "settings.byokPolicyCustom": "Custom Project Endpoint",
-    "settings.byokPolicyCustomSub": "Configure a dedicated model or local gateway for this project only",
-    "settings.byokInheritedCardTitle": "Inherited Global Default Snapshot (.keystone/config.toml)",
+    "settings.byokScopeProject": "Current Project",
+    "settings.byokPolicyRowLabel": "Project Model Preference",
+    "settings.byokPolicyRowDesc": "Use the global default model or configure a dedicated model for this project",
+    "settings.byokPolicyInherit": "Use Global Default",
+    "settings.byokPolicyInheritSub": "Reuse app-wide default settings without extra setup",
+    "settings.byokPolicyCustom": "Custom for This Project",
+    "settings.byokPolicyCustomSub": "Set a dedicated provider, endpoint, or model for this project",
+    "settings.byokInheritedCardTitle": "This Project Uses the Global Default Configuration",
     "settings.byokJumpGlobalBtn": "Edit Global Default →",
     "settings.byokCopyFromGlobal": "Copy from Global Default",
-    "settings.byokTargetFile": "Target Config File:",
-    "settings.byokOverrideLabel": "Override AI provider for current project",
-    "settings.byokProvider": "Provider Protocol",
-    "settings.providerOpenaiCompat": "Provider (OpenAI Compatible · Custom Base URL)",
-    "settings.providerOpenai": "OpenAI (api.openai.com)",
-    "settings.providerAnthropic": "Anthropic (Claude Messages API)",
-    "settings.byokModel": "Model List (Configure multiple & switch anytime · Powered by models.dev catalog)",
+    "settings.byokTargetFile": "All settings and API keys are stored locally on your device",
+    "settings.byokOverrideLabel": "Use custom model settings for this project",
+    "settings.byokProvider": "Model Provider",
+    "settings.providerCompatTitle": "OpenAI-Compatible",
+    "settings.providerCompatSub": "Ollama, DeepSeek, OpenRouter, or custom endpoint",
+    "settings.providerOpenaiTitle": "OpenAI",
+    "settings.providerOpenaiSub": "Official GPT-4.1 / o3 / o4-mini API",
+    "settings.providerAnthropicTitle": "Anthropic",
+    "settings.providerAnthropicSub": "Official Claude Sonnet / Opus API",
+    "settings.providerOpenaiCompat": "OpenAI-Compatible",
+    "settings.providerOpenai": "OpenAI",
+    "settings.providerAnthropic": "Anthropic",
+    "settings.byokModel": "Available Models (Click an added model tag to set it as active)",
     "settings.byokAddModelBtn": "+ Add Model",
-    "settings.byokBaseUrl": "Base URL",
-    "settings.byokDirectKeyLabel": "API Key (Saved directly in local config.toml, gitignored, no OS env vars required)",
-    "settings.byokKeyEnv": "API Key (config.toml)",
-    "settings.byokSessionKey": "API Key (config.toml)",
-    "settings.byokSaveBtn": "Save & Enable Global BYOK",
-    "settings.byokSaveProjectBtn": "Save & Enable Project Config",
-    "settings.byokApplyInheritBtn": "Apply: Inherit Global Default",
-    "settings.byokSavedGlobal": "Saved Global AI Provider Config",
-    "settings.byokSavedProject": "Saved Project Override AI Provider Config",
-    "settings.byokSavedInherit": "Project reverted to inherit Global Default",
+    "settings.byokBaseUrl": "API Base URL",
+    "settings.byokApiKeyLabel": "API Key",
+    "settings.byokDirectKeyLabel": "API Key",
+    "settings.byokKeyEnv": "API Key",
+    "settings.byokSessionKey": "API Key",
+    "settings.byokSaveBtn": "Save Settings",
+    "settings.byokSaveProjectBtn": "Save Project Settings",
+    "settings.byokApplyInheritBtn": "Revert to Global Default",
+    "settings.byokSavedGlobal": "Global model settings saved",
+    "settings.byokSavedProject": "Project model settings saved",
+    "settings.byokSavedInherit": "Project reverted to global default settings",
     "ov.docs": "Documents",
     "ov.active": "Active Nodes",
     "ov.stale": "Stale Nodes",
@@ -4579,6 +4599,13 @@ function renderByokModelsChips() {
     .join("");
 }
 
+function formatFriendlyProviderName(provRaw: string | undefined): string {
+  const prov = normalizePiProvider(provRaw);
+  if (prov === "openai") return "OpenAI";
+  if (prov === "anthropic") return "Anthropic";
+  return currentLang === "zh" ? "OpenAI 兼容服务" : "OpenAI-Compatible";
+}
+
 function populateCatalogModelSelect(prov: PiProviderKind) {
   const catalogSelect = document.getElementById(
     "byok-catalog-model-select",
@@ -4587,13 +4614,14 @@ function populateCatalogModelSelect(prov: PiProviderKind) {
   const entries = getCatalogModelsForProvider(prov);
   const placeholder =
     currentLang === "zh"
-      ? "从开源模型库 (models.dev) 快速选择添加…"
-      : "Quick-add from models.dev catalog…";
+      ? "从常用模型快速添加…"
+      : "Quick-add a popular model…";
+  const reasoningTag = currentLang === "zh" ? " · 深度推理" : " · Reasoning";
   catalogSelect.innerHTML = [
     `<option value="">${escapeHtml(placeholder)}</option>`,
     ...entries.map(
       (entry) =>
-        `<option value="${escapeHtml(entry.id)}">${escapeHtml(entry.provider)} · ${escapeHtml(entry.id)}${entry.reasoning ? " · Reasoning" : ""}</option>`,
+        `<option value="${escapeHtml(entry.id)}">${escapeHtml(entry.id)}${entry.reasoning ? reasoningTag : ""}</option>`,
     ),
   ].join("");
   catalogSelect.value = "";
@@ -4679,11 +4707,11 @@ function syncByokScopeViewChrome() {
   if (editorScopeTitle) {
     editorScopeTitle.textContent = isGlobalTab
       ? currentLang === "zh"
-        ? "正在编辑：应用级全局默认配置 (.keystone/config.toml)"
-        : "Editing: App-Wide Global Default (.keystone/config.toml)"
+        ? "服务商与模型参数（对所有项目默认生效）"
+        : "Provider & Model Settings (Default for all projects)"
       : currentLang === "zh"
-        ? `正在编辑：项目独立配置 (${SNAP.active_project_id}/.keystone/config.toml)`
-        : `Editing: Custom Project Endpoint (${SNAP.active_project_id}/.keystone/config.toml)`;
+        ? `当前项目专属设置（仅对 ${SNAP.active_project_id} 生效）`
+        : `Custom Settings for Project (${SNAP.active_project_id})`;
   }
 
   if (targetFileCode) {
@@ -4708,13 +4736,13 @@ function syncByokScopeViewChrome() {
     if (pendingRevert) {
       inheritNote.textContent =
         currentLang === "zh"
-          ? `当前项目 (${SNAP.active_project_id}) 原本启用了独立覆盖。点击下方「应用：恢复跟随全局默认」即可关闭项目覆盖并立即恢复继承全局默认路由。`
-          : `Project (${SNAP.active_project_id}) currently has a custom override. Click "${t("settings.byokApplyInheritBtn")}" below to disable the override and inherit Global Default.`;
+          ? `当前项目原本使用了独立设置。点击下方「恢复使用全局默认」即可立即恢复为全局默认模型。`
+          : `This project currently uses custom settings. Click "${t("settings.byokApplyInheritBtn")}" below to switch back to the global default.`;
     } else {
       inheritNote.textContent =
         currentLang === "zh"
-          ? "当前项目正直接复用全局默认配置。若需修改所有项目的默认模型，请切换至「全局默认配置」；若需为此项目指定专属模型，请选择上方「项目独立配置」。"
-          : "This project inherits the Global Default configuration. Switch to 'Global Default' to edit app-wide settings, or choose 'Custom Project Endpoint' above.";
+          ? "当前项目直接沿用全局默认设置。如需为这个项目单独指定其他服务商或模型，请点击上方「为此项目单独设置」。"
+          : "This project uses your Global Default model settings. To set a different model just for this project, select 'Custom for This Project' above.";
     }
   }
 }
@@ -4727,12 +4755,12 @@ function renderComposerModelSwitcherPopover() {
     Array.isArray(eff.models) && eff.models.length > 0 ? eff.models : [eff.model || "qwen2.5:14b"];
   const headerText =
     currentLang === "zh"
-      ? "切换当前对话模型 (CONFIG.TOML)"
-      : "SWITCH ACTIVE MODEL (CONFIG.TOML)";
+      ? "切换当前对话模型"
+      : "SWITCH ACTIVE MODEL";
   const settingsBtnText =
     currentLang === "zh"
-      ? "打开 BYOK 模型与路由设置…"
-      : "Open BYOK Model & Router Settings…";
+      ? "管理模型与连接设置…"
+      : "Manage Models & Connections…";
 
   popEl.innerHTML = `
     <div class="ap-model-switcher-head">${escapeHtml(headerText)}</div>
@@ -4740,7 +4768,7 @@ function renderComposerModelSwitcherPopover() {
       .map(
         (m) => `<button type="button" class="ap-model-switcher-item ${m === eff.model ? "active" : ""}" data-switch-model="${escapeHtml(m)}">
           <span>${escapeHtml(m)}</span>
-          <span class="ap-ms-provider">${escapeHtml(eff.provider)}</span>
+          <span class="ap-ms-provider">${escapeHtml(formatFriendlyProviderName(eff.provider))}</span>
         </button>`,
       )
       .join("")}
@@ -4799,90 +4827,84 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
     sendBtn.disabled = !isByokConfigured;
   }
 
-  const shortEffProvider =
-    providerKind === "embedded-pi"
-      ? "pi-local"
-      : providerKind === "openai-compatible"
-        ? "openai"
-        : providerKind;
+  const friendlyEffProvider = formatFriendlyProviderName(eff.provider);
 
   const pillLabel = document.getElementById("agent-model-pill-label");
   if (pillLabel) {
     const modelCount = Array.isArray(eff.models) ? eff.models.length : 1;
     pillLabel.textContent = isByokConfigured
-      ? `${shortEffProvider} · ${eff.model}${modelCount > 1 ? ` (+${modelCount - 1})` : ""}`
+      ? `${ eff.model }${modelCount > 1 ? ` (+${modelCount - 1})` : ""}`
       : currentLang === "zh"
-        ? "BYOK 未启用 · 点击配置"
-        : "BYOK Off · Configure";
+        ? "未开启内置模型"
+        : "Built-in Model Off";
   }
   const pillScope = document.getElementById("agent-model-scope-tag");
   if (pillScope) {
     pillScope.textContent = !isByokConfigured
-      ? "MCP FIRST"
+      ? "MCP"
       : isProj
-        ? "PROJECT"
-        : "GLOBAL";
+        ? currentLang === "zh"
+          ? "项目"
+          : "PROJECT"
+        : currentLang === "zh"
+          ? "全局"
+          : "GLOBAL";
     pillScope.classList.toggle("is-project", isByokConfigured && isProj);
   }
 
   const effDot = document.getElementById("byok-effective-dot");
   if (effDot) {
     effDot.classList.toggle("is-unconfigured", !isByokConfigured);
+    effDot.classList.toggle("is-disabled", !isByokConfigured);
     effDot.classList.toggle("is-project", isByokConfigured && isProj);
   }
   const effRouteSummary = document.getElementById("byok-effective-route-summary");
   if (effRouteSummary) {
     const extraCount = Array.isArray(eff.models) && eff.models.length > 1 ? ` (+${eff.models.length - 1})` : "";
     effRouteSummary.textContent = isByokConfigured
-      ? `${eff.provider} · ${eff.model}${extraCount}`
+      ? `${friendlyEffProvider} · ${eff.model}${extraCount}`
       : currentLang === "zh"
-        ? "未启用 · 优先使用 MCP 接入外部 Agent"
-        : "Disabled · Prefer External Agent via MCP";
+        ? "内置 AI 对话助手（当前未开启）"
+        : "Built-in AI Chat (Currently Off)";
   }
   const effUrlSummary = document.getElementById("byok-effective-url-summary");
   if (effUrlSummary) {
     effUrlSummary.textContent = isByokConfigured
       ? eff.base_url
       : currentLang === "zh"
-        ? "右侧「助理」面板当前置灰并展示 MCP 接入引导页"
-        : "Right Copilot chat is dimmed with MCP onboarding hijack view";
+        ? "如果你没有使用 Claude Code 或 Cursor 等外部工具，可在此开启内置对话模型"
+        : "Enable a built-in model here if you aren't connecting an external tool via MCP";
   }
 
   const badgeEl = document.getElementById("settings-byok-effective-badge");
   if (badgeEl) {
     badgeEl.classList.toggle("is-unconfigured", !isByokConfigured);
+    badgeEl.classList.toggle("is-disabled", !isByokConfigured);
     badgeEl.classList.toggle("is-project", isByokConfigured && isProj);
     badgeEl.textContent = !isByokConfigured
       ? currentLang === "zh"
-        ? "DISABLED · 优先走 MCP"
-        : "DISABLED · MCP Primary"
+        ? "未开启"
+        : "Off"
       : isProj
         ? currentLang === "zh"
-          ? `PROJECT · 项目专属 (${SNAP.active_project_id})`
-          : `PROJECT · Custom (${SNAP.active_project_id})`
+          ? "当前项目专属"
+          : "Project Custom"
         : currentLang === "zh"
-          ? "GLOBAL · 全局默认已激活"
-          : "GLOBAL · Default Active";
+          ? "全局生效"
+          : "Active";
   }
 
   const envStatusEl = document.getElementById("settings-byok-env-status");
   if (envStatusEl) {
     const hasKey = Boolean(directApiKey) || byok.api_key_env_present;
-    const isLocalFree =
-      providerKind === "embedded-pi" || providerKind === "ollama" || providerKind === "magpie";
-    envStatusEl.classList.toggle("is-ready", isByokConfigured && (hasKey || isLocalFree));
-    if (!isByokConfigured) {
-      envStatusEl.textContent = "config.toml · disabled";
-    } else if (directApiKey) {
-      envStatusEl.textContent =
-        currentLang === "zh" ? "config.toml · API Key 已配置 ✓" : "config.toml · API Key Ready ✓";
-    } else if (isLocalFree) {
-      envStatusEl.textContent =
-        currentLang === "zh" ? "本地网关 · 免密钥就绪" : "Local Gateway · Keyless Ready";
-    } else {
-      envStatusEl.textContent =
-        currentLang === "zh" ? "config.toml · 待填 API Key" : "config.toml · API Key Needed";
-    }
+    envStatusEl.classList.toggle("is-ready", isByokConfigured && hasKey);
+    envStatusEl.textContent = directApiKey
+      ? currentLang === "zh"
+        ? "已填写密钥"
+        : "Key Configured"
+      : currentLang === "zh"
+        ? "未填写密钥"
+        : "No Key Set";
   }
 
   // Update 2-Scope Switcher Cards & Read-Only Inherited Snapshot Card
@@ -4891,8 +4913,8 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
     const gModelsCount = Array.isArray(globalCfg.models) ? globalCfg.models.length : 1;
     globalTabSummary.textContent =
       currentLang === "zh"
-        ? `${globalCfg.provider} · ${globalCfg.model} (${gModelsCount} 模型) · 全局默认`
-        : `${globalCfg.provider} · ${globalCfg.model} (${gModelsCount} models) · App-wide default`;
+        ? `${formatFriendlyProviderName(globalCfg.provider)} · ${globalCfg.model} (${gModelsCount})`
+        : `${formatFriendlyProviderName(globalCfg.provider)} · ${globalCfg.model} (${gModelsCount})`;
   }
   const projTabId = document.getElementById("byok-scope-project-id");
   if (projTabId) {
@@ -4903,28 +4925,24 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
     projTabTag.classList.toggle("is-project", isProj);
     projTabTag.textContent = isProj
       ? currentLang === "zh"
-        ? "独立覆盖"
-        : "OVERRIDDEN"
+        ? "独立设置"
+        : "Custom"
       : currentLang === "zh"
-        ? "继承全局"
-        : "INHERITED";
+        ? "使用全局"
+        : "Global";
   }
   const projTabSummary = document.getElementById("byok-scope-project-summary");
   if (projTabSummary) {
     projTabSummary.textContent = isProj
-      ? currentLang === "zh"
-        ? `当前使用专属: ${projCfg.provider} · ${projCfg.model}`
-        : `Custom active: ${projCfg.provider} · ${projCfg.model}`
-      : currentLang === "zh"
-        ? `跟随全局默认 (${globalCfg.provider} · ${globalCfg.model})`
-        : `Inherits global (${globalCfg.provider} · ${globalCfg.model})`;
+      ? `${formatFriendlyProviderName(projCfg.provider)} · ${projCfg.model}`
+      : `${formatFriendlyProviderName(globalCfg.provider)} · ${globalCfg.model}`;
   }
 
   const inhProv = document.getElementById("byok-inherit-val-provider");
   const inhModel = document.getElementById("byok-inherit-val-model");
   const inhUrl = document.getElementById("byok-inherit-val-url");
   const inhEnv = document.getElementById("byok-inherit-val-env");
-  if (inhProv) inhProv.textContent = globalCfg.provider;
+  if (inhProv) inhProv.textContent = formatFriendlyProviderName(globalCfg.provider);
   if (inhModel) {
     inhModel.textContent =
       Array.isArray(globalCfg.models) && globalCfg.models.length > 0
@@ -4934,8 +4952,12 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
   if (inhUrl) inhUrl.textContent = globalCfg.base_url;
   if (inhEnv) {
     inhEnv.textContent = globalCfg.api_key
-      ? "config.toml (API Key ✓)"
-      : "config.toml (本地免密 / 未填)";
+      ? currentLang === "zh"
+        ? "已配置密钥"
+        : "API Key Set"
+      : currentLang === "zh"
+        ? "未填写（本地免密服务可留空）"
+        : "Empty (Local / Keyless)";
   }
 
   syncByokScopeViewChrome();
@@ -8899,7 +8921,6 @@ function initCustomSelectsAndMenuHoverTransitions() {
     "settings-layout-select",
     "settings-edge-intensity-select",
     "settings-territory-padding-select",
-    "settings-byok-provider-select",
     "byok-catalog-model-select",
     "settings-follow-select",
     "source-extract-case-select",

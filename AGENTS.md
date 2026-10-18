@@ -80,25 +80,3 @@ cargo test --workspace
 | **M2 Bi-Temporal & Modes** | [`crates/keystone-core/tests/m2_acceptance.rs`](file:///Users/x/Workspace/keystone/crates/keystone-core/tests/m2_acceptance.rs) | Non-destructive `falsified` + downstream `stale` cascade; `as_of_time` snapshot accuracy; 500-node layout `<3ms` |
 | **M3 Renderer** | [`crates/keystone-renderer/tests/m3_acceptance.rs`](file:///Users/x/Workspace/keystone/crates/keystone-renderer/tests/m3_acceptance.rs) | 300 nodes + 500 edges frame time `<8.3ms` (120fps) across camera morph, scrubber, and 3 themes |
 | **Desktop & HUD** | [`apps/desktop/src-tauri/src/lib.rs`](file:///Users/x/Workspace/keystone/apps/desktop/src-tauri/src/lib.rs) & [`workbench.test.ts`](file:///Users/x/Workspace/keystone/apps/desktop/src/workbench.test.ts) | Frontmatter split/join, CodeMirror token scan, IPC coverage, HUD DOM invariants |
-
-### Demo & QA corpus
-
-[`apps/desktop/src-tauri/src/demo_seed.rs`](file:///Users/x/Workspace/keystone/apps/desktop/src-tauri/src/demo_seed.rs) seeds five extra projects next to the three hand-written ones. Seeding is idempotent: a project is skipped as soon as `<project>/.keystone` exists, so existing vaults only gain what they lack.
-
-| Project | Mode | Content |
-| :--- | :--- | :--- |
-| `proj-atlas-growth` | `decision_os` | Pricing reset, channel audit, onboarding funnel, enterprise pilot, churn postmortem, partner integration |
-| `proj-supply-chain` | `decision_os` | Dual sourcing, chip stockpile, factory quality incident, logistics reroute, tariff compliance |
-| `proj-mobile-platform` | `adr_architect` | ADR-101..105: state management, offline sync, crash budget, package slimming, release train |
-| `proj-orion-lore` | `narrative_engine` | Narrative bible: canon, foreshadowing, payoffs and continuity corrections |
-| `proj-stress-mesh` | `decision_os` | Generated 120-node / 141-edge chain with a real `stale` cascade, for layout, FPS and scrubber passes |
-
-Every project carries falsified nodes, `what-if/*` branches, `@source` citations and cross-case principles; the stress graph spreads `event_time` across 2026 and marks every 11th row as *recorded* nine days late to exercise bi-temporal recall.
-
-```bash
-# Fresh, fully populated vault (8 projects, ~29 case files, 16 sources, 14 principles)
-cargo run -p keystone-desktop-tauri -- --vault /tmp/ks-corpus --once
-cargo run -p ks -- status --vault /tmp/ks-corpus/.keystone/projects/proj-stress-mesh
-```
-
-Regression guard: `cargo test -p keystone-desktop-tauri` runs `corpus_seeds_every_project_once_and_stays_rebuildable` (≥ 4 cases and ≥ 10 edges per project, ≥ 120 nodes in the stress graph, exactly-once seeding).

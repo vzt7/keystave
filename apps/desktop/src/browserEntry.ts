@@ -7831,8 +7831,8 @@ function renderAndOpenCustomSelectPortal(inst: CustomSelectInstance) {
     .map((opt) => {
       const isSelected = opt.value === currentVal;
       const text = opt.textContent?.trim() ?? "";
-      return `<button type="button" role="option" aria-selected="${isSelected}" class="ks-cs-option ks-droplist-item ${isSelected ? "selected active" : ""}" data-opt-value="${escapeHtml(opt.value)}">
-        <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span class="ks-cs-option-label">${escapeHtml(text)}</span></span>
+      return `<button type="button" role="option" aria-selected="${isSelected}" class="ks-cs-option ${isSelected ? "selected" : ""}" data-opt-value="${escapeHtml(opt.value)}">
+        <span class="ks-cs-option-label">${escapeHtml(text)}</span>
         ${checkSvg}
       </button>`;
     })

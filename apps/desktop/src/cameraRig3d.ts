@@ -509,7 +509,8 @@ export function draw3DPyramidMesh(
 }
 
 /**
- * Draws a true 3D octahedron crystal centered at `(cx, cy, centerZ)` with horizontal radius `rXY` and vertical half-height `rZ`.
+ * Draws a true 3D octahedron crystal centered at `(cx, cy, centerZ)` with horizontal radius `rXY`,
+ * vertical half-height `rZ`, and optional Z-axis rotation `rotRad` for continuous 3D crystal spin.
  */
 export function draw3DOctahedronMesh(
   ctx: CanvasRenderingContext2D,
@@ -522,28 +523,47 @@ export function draw3DOctahedronMesh(
   topColor: string,
   botColor: string,
   strokeColor: string,
+  rotRad = 0,
 ) {
   const top = rig.projectPoint(cx, cy, centerZ + rZ);
   const bot = rig.projectPoint(cx, cy, centerZ - rZ);
-  const ring = [
-    rig.projectPoint(cx - rXY, cy, centerZ),
-    rig.projectPoint(cx, cy - rXY, centerZ),
-    rig.projectPoint(cx + rXY, cy, centerZ),
-    rig.projectPoint(cx, cy + rXY, centerZ),
+  const angles = [
+    Math.PI + rotRad,
+    -Math.PI * 0.5 + rotRad,
+    rotRad,
+    Math.PI * 0.5 + rotRad,
   ];
+  const ringWorld = angles.map((a) => ({
+    wx: cx + Math.cos(a) * rXY,
+    wy: cy + Math.sin(a) * rXY,
+    nx: Math.cos(a),
+    ny: Math.sin(a),
+  }));
+  const ring = ringWorld.map((p) => rig.projectPoint(p.wx, p.wy, centerZ));
 
-  const tris: Array<{ pts: [ProjectedVertex3D, ProjectedVertex3D, ProjectedVertex3D]; fill: string; depth: number }> = [];
+  const tris: Array<{
+    pts: [ProjectedVertex3D, ProjectedVertex3D, ProjectedVertex3D];
+    fill: string;
+    depth: number;
+  }> = [];
   for (let i = 0; i < 4; i++) {
+    const next = (i + 1) % 4;
     const p0 = ring[i];
-    const p1 = ring[(i + 1) % 4];
+    const p1 = ring[next];
+    const avgNx = (ringWorld[i].nx + ringWorld[next].nx) * 0.5;
+    const avgNy = (ringWorld[i].ny + ringWorld[next].ny) * 0.5;
+    const camNx = avgNx * rig.rightAxis[0] + avgNy * rig.rightAxis[1];
+    const topShade = Math.max(0.74, Math.min(1.18, 0.96 - camNx * 0.16));
+    const botShade = Math.max(0.66, Math.min(1.06, 0.84 - camNx * 0.14));
+
     tris.push({
       pts: [p0, p1, top],
-      fill: i >= 2 ? topColor : shadeHexColor(topColor, 0.86),
+      fill: shadeHexColor(topColor, topShade),
       depth: (p0.depth + p1.depth + top.depth) / 3,
     });
     tris.push({
       pts: [p1, p0, bot],
-      fill: i >= 2 ? botColor : shadeHexColor(botColor, 0.82),
+      fill: shadeHexColor(botColor, botShade),
       depth: (p0.depth + p1.depth + bot.depth) / 3,
     });
   }
@@ -562,6 +582,326 @@ export function draw3DOctahedronMesh(
     ctx.stroke();
   }
 }
+
+/**
+ * Draws a true 3D tapered architectural frustum (beveled plinth, tapered obelisk, ziggurat step)
+ * from bottom half-extents `(hx0, hy0)` at `baseZ` to top half-extents `(hx1, hy1)` at `baseZ + heightZ`.
+ */
+export function draw3DFrustumMesh(
+  ctx: CanvasRenderingContext2D,
+  rig: KeystoneCameraRig3D,
+  cx: number,
+  cy: number,
+  baseZ: number,
+  hx0: number,
+  hy0: number,
+  hx1: number,
+  hy1: number,
+  heightZ: number,
+  topColor: string,
+  sideColorA: string,
+  sideColorB: string,
+  strokeColor = "rgba(255, 255, 255, 0.20)",
+  rotRad = 0,
+) {
+  const z0 = baseZ;
+  const z1 = baseZ + heightZ;
+  const c = Math.cos(rotRad);
+  const s = Math.sin(rotRad);
+
+  const rotPt = (lx: number, ly: number, z: number) =>
+    rig.projectPoint(cx + lx * c - ly * s, cy + lx * s + ly * c, z);
+  const rotNorm = (nx: number, ny: number) => ({
+    nx: nx * c - ny * s,
+    ny: nx * s + ny * c,
+  });
+
+  const v = [
+    rotPt(-hx0, -hy0, z0),
+    rotPt(hx0, -hy0, z0),
+    rotPt(hx0, hy0, z0),
+    rotPt(-hx0, hy0, z0),
+    rotPt(-hx1, -hy1, z1),
+    rotPt(hx1, -hy1, z1),
+    rotPt(hx1, hy1, z1),
+    rotPt(-hx1, hy1, z1),
+  ];
+
+  const rawSides: Array<{
+    indices: [number, number, number, number];
+    nx: number;
+    ny: number;
+    baseColor: string;
+  }> = [
+    { indices: [5, 4, 0, 1], ...rotNorm(0, -1), baseColor: sideColorB },
+    { indices: [6, 5, 1, 2], ...rotNorm(1, 0), baseColor: sideColorB },
+    { indices: [7, 6, 2, 3], ...rotNorm(0, 1), baseColor: sideColorA },
+    { indices: [4, 7, 3, 0], ...rotNorm(-1, 0), baseColor: sideColorA },
+  ];
+
+  const visibleSides = rawSides
+    .filter((f) => f.nx * rig.depthAxis[0] + f.ny * rig.depthAxis[1] < 0.14)
+    .map((f) => {
+      const [i0, i1, i2, i3] = f.indices;
+      const avgDepth = (v[i0].depth + v[i1].depth + v[i2].depth + v[i3].depth) * 0.25;
+      const camNx = f.nx * rig.rightAxis[0] + f.ny * rig.rightAxis[1];
+      const shade = 0.90 + camNx * -0.16;
+      return {
+        pts: [v[i0], v[i1], v[i2], v[i3]],
+        avgDepth,
+        fill: shadeHexColor(f.baseColor, shade),
+      };
+    })
+    .sort((a, b) => b.avgDepth - a.avgDepth);
+
+  ctx.lineWidth = 0.9;
+  ctx.strokeStyle = strokeColor;
+
+  for (const side of visibleSides) {
+    ctx.fillStyle = side.fill;
+    ctx.beginPath();
+    ctx.moveTo(side.pts[0].x, side.pts[0].y);
+    ctx.lineTo(side.pts[1].x, side.pts[1].y);
+    ctx.lineTo(side.pts[2].x, side.pts[2].y);
+    ctx.lineTo(side.pts[3].x, side.pts[3].y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  if (hx1 > 0.5 && hy1 > 0.5) {
+    ctx.fillStyle = topColor;
+    ctx.beginPath();
+    ctx.moveTo(v[4].x, v[4].y);
+    ctx.lineTo(v[5].x, v[5].y);
+    ctx.lineTo(v[6].x, v[6].y);
+    ctx.lineTo(v[7].x, v[7].y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
+/**
+ * Draws a true 3D N-sided polygonal prism / cylinder / dome cap (`sides` facets, `rBot` to `rTop`)
+ * with per-facet directional sun shading and depth sorting.
+ */
+export function draw3DCylinderMesh(
+  ctx: CanvasRenderingContext2D,
+  rig: KeystoneCameraRig3D,
+  cx: number,
+  cy: number,
+  baseZ: number,
+  rBot: number,
+  rTop: number,
+  heightZ: number,
+  sides: number,
+  topColor: string,
+  sideBaseHex: string,
+  strokeColor = "rgba(255, 255, 255, 0.18)",
+  rotRad = 0,
+) {
+  const n = Math.max(3, Math.min(20, Math.round(sides)));
+  const z0 = baseZ;
+  const z1 = baseZ + heightZ;
+
+  const botPts: ProjectedVertex3D[] = [];
+  const topPts: ProjectedVertex3D[] = [];
+  const angles: number[] = [];
+
+  for (let i = 0; i < n; i++) {
+    const a = rotRad + (i / n) * Math.PI * 2;
+    angles.push(a);
+    const ca = Math.cos(a);
+    const sa = Math.sin(a);
+    botPts.push(rig.projectPoint(cx + ca * rBot, cy + sa * rBot, z0));
+    topPts.push(rig.projectPoint(cx + ca * rTop, cy + sa * rTop, z1));
+  }
+
+  const facets: Array<{
+    pts: [ProjectedVertex3D, ProjectedVertex3D, ProjectedVertex3D, ProjectedVertex3D];
+    avgDepth: number;
+    fill: string;
+  }> = [];
+
+  for (let i = 0; i < n; i++) {
+    const next = (i + 1) % n;
+    const midAngle = rotRad + ((i + 0.5) / n) * Math.PI * 2;
+    const nx = Math.cos(midAngle);
+    const ny = Math.sin(midAngle);
+    const dotCam = nx * rig.depthAxis[0] + ny * rig.depthAxis[1];
+    if (dotCam < 0.18) {
+      const pB0 = botPts[i];
+      const pB1 = botPts[next];
+      const pT1 = topPts[next];
+      const pT0 = topPts[i];
+      const avgDepth = (pB0.depth + pB1.depth + pT1.depth + pT0.depth) * 0.25;
+      const camNx = nx * rig.rightAxis[0] + ny * rig.rightAxis[1];
+      const camNy = nx * rig.screenDownAxis[0] + ny * rig.screenDownAxis[1];
+      const shade = Math.max(0.68, Math.min(1.22, 0.90 - camNx * 0.18 + camNy * 0.08));
+      facets.push({
+        pts: [pT0, pT1, pB1, pB0],
+        avgDepth,
+        fill: shadeHexColor(sideBaseHex, shade),
+      });
+    }
+  }
+
+  facets.sort((a, b) => b.avgDepth - a.avgDepth);
+
+  ctx.lineWidth = 0.85;
+  ctx.strokeStyle = strokeColor;
+  for (const f of facets) {
+    ctx.fillStyle = f.fill;
+    ctx.beginPath();
+    ctx.moveTo(f.pts[0].x, f.pts[0].y);
+    ctx.lineTo(f.pts[1].x, f.pts[1].y);
+    ctx.lineTo(f.pts[2].x, f.pts[2].y);
+    ctx.lineTo(f.pts[3].x, f.pts[3].y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  if (rTop > 0.6) {
+    ctx.fillStyle = topColor;
+    ctx.beginPath();
+    ctx.moveTo(topPts[0].x, topPts[0].y);
+    for (let i = 1; i < n; i++) {
+      ctx.lineTo(topPts[i].x, topPts[i].y);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+}
+
+/**
+ * Projects a true 3D tilted orbital ring / gyroscope / astrolabe dial around `(cx, cy, cz)`
+ * with optional orbiting satellite beads at `spinRad`.
+ */
+export function draw3DOrbitalRing(
+  ctx: CanvasRenderingContext2D,
+  rig: KeystoneCameraRig3D,
+  cx: number,
+  cy: number,
+  cz: number,
+  radius: number,
+  tiltX: number,
+  tiltY: number,
+  spinRad: number,
+  strokeColor: string,
+  lineWidth = 1.2,
+  satelliteCount = 0,
+  satelliteColor = "#FAF9F5",
+  segments = 28,
+) {
+  const pts: ProjectedVertex3D[] = [];
+  for (let i = 0; i <= segments; i++) {
+    const a = (i / segments) * Math.PI * 2;
+    const lx = Math.cos(a) * radius;
+    const ly = Math.sin(a) * radius;
+    const lz = lx * Math.sin(tiltX) + ly * Math.sin(tiltY);
+    pts.push(rig.projectPoint(cx + lx, cy + ly, cz + lz));
+  }
+
+  ctx.save();
+  ctx.strokeStyle = strokeColor;
+  ctx.lineWidth = lineWidth;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) {
+    ctx.lineTo(pts[i].x, pts[i].y);
+  }
+  ctx.closePath();
+  ctx.stroke();
+
+  if (satelliteCount > 0) {
+    for (let s = 0; s < satelliteCount; s++) {
+      const a = spinRad + (s / satelliteCount) * Math.PI * 2;
+      const lx = Math.cos(a) * radius;
+      const ly = Math.sin(a) * radius;
+      const lz = lx * Math.sin(tiltX) + ly * Math.sin(tiltY);
+      const sp = rig.projectPoint(cx + lx, cy + ly, cz + lz);
+      ctx.fillStyle = satelliteColor;
+      ctx.beginPath();
+      ctx.arc(sp.x, sp.y, lineWidth + 1.1, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+
+/**
+ * Draws a 3D technical CAD wireframe bounding cage with an optional animated horizontal laser scan-slice.
+ */
+export function draw3DWireframeBox(
+  ctx: CanvasRenderingContext2D,
+  rig: KeystoneCameraRig3D,
+  cx: number,
+  cy: number,
+  baseZ: number,
+  hx: number,
+  hy: number,
+  heightZ: number,
+  wireColor: string,
+  scanRatio: number | null = null,
+  scanColor = "#38BDF8",
+) {
+  const z0 = baseZ;
+  const z1 = baseZ + heightZ;
+  const b = [
+    rig.projectPoint(cx - hx, cy - hy, z0),
+    rig.projectPoint(cx + hx, cy - hy, z0),
+    rig.projectPoint(cx + hx, cy + hy, z0),
+    rig.projectPoint(cx - hx, cy + hy, z0),
+  ];
+  const t = [
+    rig.projectPoint(cx - hx, cy - hy, z1),
+    rig.projectPoint(cx + hx, cy - hy, z1),
+    rig.projectPoint(cx + hx, cy + hy, z1),
+    rig.projectPoint(cx - hx, cy + hy, z1),
+  ];
+
+  ctx.save();
+  ctx.strokeStyle = wireColor;
+  ctx.lineWidth = 0.9;
+  ctx.beginPath();
+  for (let i = 0; i < 4; i++) {
+    const next = (i + 1) % 4;
+    ctx.moveTo(b[i].x, b[i].y);
+    ctx.lineTo(b[next].x, b[next].y);
+    ctx.moveTo(t[i].x, t[i].y);
+    ctx.lineTo(t[next].x, t[next].y);
+    ctx.moveTo(b[i].x, b[i].y);
+    ctx.lineTo(t[i].x, t[i].y);
+  }
+  ctx.stroke();
+
+  if (scanRatio !== null) {
+    const clamped = Math.max(0, Math.min(1, scanRatio));
+    const zScan = z0 + heightZ * clamped;
+    const sRing = [
+      rig.projectPoint(cx - hx - 2, cy - hy - 2, zScan),
+      rig.projectPoint(cx + hx + 2, cy - hy - 2, zScan),
+      rig.projectPoint(cx + hx + 2, cy + hy + 2, zScan),
+      rig.projectPoint(cx - hx - 2, cy + hy + 2, zScan),
+    ];
+    ctx.fillStyle = "rgba(56, 189, 248, 0.12)";
+    ctx.strokeStyle = scanColor;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.moveTo(sRing[0].x, sRing[0].y);
+    ctx.lineTo(sRing[1].x, sRing[1].y);
+    ctx.lineTo(sRing[2].x, sRing[2].y);
+    ctx.lineTo(sRing[3].x, sRing[3].y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 
 // ============================================================================
 // CRITICALLY-DAMPED LOG-SPACE ZOOM SPRING & FOCAL-ANCHOR KINEMATICS

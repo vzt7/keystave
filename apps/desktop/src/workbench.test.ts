@@ -224,6 +224,8 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   // 3. 2D Workflow UX + 3D Isometric Low-Poly Sandbox + Zero Zoom Jitter + Multi-Language
   assert.ok(html.includes('data-2d-ux="workflow-ports"'));
   assert.ok(html.includes('data-3d-ux="isometric-lowpoly-sandbox"'));
+  assert.ok(html.includes('data-3d-theme-models="chronos_citadel,silicon_cad_lab,astrolabe_cosmos"'));
+  assert.ok(html.includes('data-3d-edge-shadow="none"'));
   assert.ok(html.includes('data-zoom-text-jitter="none"'));
   assert.ok(html.includes('data-i18n-support="zh-CN,en-US"'));
   assert.ok(html.includes('data-world-profile="chronos_citadel"'));
@@ -576,6 +578,48 @@ test("KeystoneCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening,
   for (const pt of perim) {
     assert.ok(Math.abs(Math.hypot(pt.nx, pt.ny) - 1.0) < 1e-6);
   }
+
+  // 4. Theme-differentiated 3D architectural mesh primitives execute backface culling & projection
+  const {
+    draw3DCylinderMesh,
+    draw3DFrustumMesh,
+    draw3DOctahedronMesh,
+    draw3DOrbitalRing,
+    draw3DWireframeBox,
+  } = await import("./index.ts");
+  let fillCalls = 0;
+  let strokeCalls = 0;
+  let arcCalls = 0;
+  const mockCtx = {
+    lineWidth: 1,
+    strokeStyle: "",
+    fillStyle: "",
+    save() {},
+    restore() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    closePath() {},
+    fill() {
+      fillCalls++;
+    },
+    stroke() {
+      strokeCalls++;
+    },
+    arc() {
+      arcCalls++;
+    },
+  } as unknown as CanvasRenderingContext2D;
+
+  draw3DFrustumMesh(mockCtx, perspRig, 620, 320, 0, 24, 24, 18, 18, 14, "#6366F1", "#4F46E5", "#3730A3", "#A5B4FC", 0.25);
+  draw3DCylinderMesh(mockCtx, perspRig, 620, 320, 14, 12, 8, 22, 6, "#34D399", "#10B981", "#6EE7B7", 0.4);
+  draw3DOctahedronMesh(mockCtx, perspRig, 620, 320, 42, 10, 14, "#FDE68A", "#D97706", "#FBBF24", 1.1);
+  draw3DOrbitalRing(mockCtx, perspRig, 620, 320, 30, 22, 0.35, -0.22, 0.8, "#38BDF8", 1.2, 2, "#FAF9F5", 20);
+  draw3DWireframeBox(mockCtx, perspRig, 620, 320, 0, 22, 22, 36, "#38BDF8", 0.55, "#7DD3FC");
+
+  assert.ok(fillCalls >= 14, `Expected >= 14 3D mesh facet fills, got ${fillCalls}`);
+  assert.ok(strokeCalls >= 16, `Expected >= 16 3D mesh strokes, got ${strokeCalls}`);
+  assert.equal(arcCalls, 2, "Expected 2 orbiting satellite beads on draw3DOrbitalRing");
 });
 
 test("Critically-damped log-zoom spring provides smooth S-curve damping and zero cursor-anchor drift", async () => {

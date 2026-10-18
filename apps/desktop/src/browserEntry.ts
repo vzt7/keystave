@@ -29,8 +29,12 @@ import {
   applyWheelZoomImpulse,
   buildRoundedRectPerimeter3D,
   draw3DBoxMesh,
+  draw3DCylinderMesh,
+  draw3DFrustumMesh,
   draw3DOctahedronMesh,
+  draw3DOrbitalRing,
   draw3DPyramidMesh,
+  draw3DWireframeBox,
   shadeHexColor,
   stepCriticallyDampedZoomSpring,
 } from "./cameraRig3d.ts";
@@ -6277,7 +6281,7 @@ function startDioramaAndBoardLoop() {
     const theme = SNAP?.active_theme_id ?? "tva_timeline";
 
     // 1. Screen-Space Ambient Canvas Backdrop
-    drawScreenBackdrop(ctx!, w, h, theme, activeViewMode);
+    drawScreenBackdrop(ctx!, w, h, theme, activeViewMode, animTick);
 
     // 2. Unified World-Space Affine Transform (Eliminates all font-size rounding & text jitter during zoom!)
     ctx!.save();
@@ -6387,6 +6391,7 @@ function drawScreenBackdrop(
   h: number,
   theme: string,
   viewMode: "2d" | "3d",
+  animTick = 0,
 ) {
   if (viewMode === "2d") {
     ctx.fillStyle = "#09090C";
@@ -6405,14 +6410,38 @@ function drawScreenBackdrop(
     return;
   }
 
-  // 3D Isometric Low-Poly Sandbox Table Backdrop
+  // 3D Theme-Driven Spatial Diorama Backdrop
   ctx.fillStyle =
     theme === "blueprint_cad"
-      ? "#06101E"
+      ? "#051120"
       : theme === "outer_wilds_stars"
-        ? "#070712"
-        : "#090A0F";
+        ? "#060711"
+        : "#08080B";
   ctx.fillRect(0, 0, w, h);
+
+  // Theme-Specific Ambient Horizon / Starfield Layer
+  if (theme === "outer_wilds_stars") {
+    // Astrolabe Cosmos: Parallax twinkling starfield motes
+    ctx.save();
+    for (let i = 0; i < 44; i++) {
+      const seedX = ((i * 173 + 47) % 997) / 997;
+      const seedY = ((i * 311 + 89) % 991) / 991;
+      const sx = ((seedX * w + panX * (0.06 + (i % 3) * 0.03)) % w + w) % w;
+      const sy = ((seedY * h + panY * (0.06 + (i % 3) * 0.03)) % h + h) % h;
+      const twinkle = 0.22 + 0.58 * (0.5 + 0.5 * Math.sin(animTick * (1.2 + (i % 5) * 0.35) + i * 1.7));
+      ctx.fillStyle =
+        i % 5 === 0
+          ? `rgba(52, 211, 153, ${twinkle * 0.65})`
+          : i % 4 === 0
+            ? `rgba(192, 132, 252, ${twinkle * 0.65})`
+            : `rgba(244, 243, 238, ${twinkle * 0.55})`;
+      const r = i % 7 === 0 ? 1.45 : 0.95;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
 
   // True 4x4 Perspective-Blended 3D Ground Grid projected through `activeSandboxCameraRig`
   if (SANDBOX_GRID_STEP * zoom >= 18) {
@@ -6459,10 +6488,10 @@ function drawScreenBackdrop(
     ctx.save();
     ctx.strokeStyle =
       theme === "blueprint_cad"
-        ? "rgba(56, 189, 248, 0.038)"
+        ? "rgba(56, 189, 248, 0.055)"
         : theme === "outer_wilds_stars"
-          ? "rgba(167, 139, 250, 0.038)"
-          : "rgba(255, 255, 255, 0.03)";
+          ? "rgba(167, 139, 250, 0.042)"
+          : "rgba(255, 255, 255, 0.032)";
     ctx.lineWidth = 1;
     ctx.beginPath();
 
@@ -6478,8 +6507,27 @@ function drawScreenBackdrop(
       ctx.moveTo(p0.x, p0.y);
       ctx.lineTo(p1.x, p1.y);
     }
-
     ctx.stroke();
+
+    // CAD Blueprint Precision Crosshairs (`+`) at Major Sector Intersections
+    if (theme === "blueprint_cad" && stepX === SANDBOX_GRID_STEP) {
+      const majorStep = SANDBOX_GRID_STEP * 4;
+      const mStartX = Math.floor(minGx / majorStep) * majorStep;
+      const mStartY = Math.floor(minGy / majorStep) * majorStep;
+      ctx.strokeStyle = "rgba(56, 189, 248, 0.22)";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let gx = mStartX; gx <= endGx; gx += majorStep) {
+        for (let gy = mStartY; gy <= endGy; gy += majorStep) {
+          const pt = toScreen(gx, gy);
+          ctx.moveTo(pt.x - 4, pt.y);
+          ctx.lineTo(pt.x + 4, pt.y);
+          ctx.moveTo(pt.x, pt.y - 4);
+          ctx.lineTo(pt.x, pt.y + 4);
+        }
+      }
+      ctx.stroke();
+    }
     ctx.restore();
   }
 }
@@ -7292,8 +7340,10 @@ function render3DIsometricSandboxScene(
   }
   renderedTerritoryHitBoxes = nextTerritoryBoxes;
 
-  // ── Layer 2: Draw Soft Layout-Aware 3D Splines + Camera-Reactive Reveal/Fade & Selection-Only Chain Highlight ──
+  // ── Layer 2: Shadowless Theme-Coordinated 3D Causal Light-Threads (无地面阴影 · 立体流光能量轨) ──
+  let edgeIdx = 0;
   for (const e of SNAP.scene.edges) {
+    edgeIdx++;
     const sClean = e.source_id.replace(/^#/, "");
     const tClean = e.target_id.replace(/^#/, "");
     const s = sandboxNodes.get(`${sClean}::${e.branch_id}`) ?? sandboxNodes.get(sClean);
@@ -7308,88 +7358,55 @@ function render3DIsometricSandboxScene(
       selectedCleanId !== null && (sClean === selectedCleanId || tClean === selectedCleanId);
     const inSpot = !spotlightSet || (spotlightSet.has(sClean) && spotlightSet.has(tClean));
 
+    // Theme-aware edge color palette
     const pipeColor = isNeg
-      ? "#F43F5E"
+      ? theme === "outer_wilds_stars"
+        ? "#F97316"
+        : "#F43F5E"
       : isWhatIf
-        ? "#38BDF8"
+        ? theme === "outer_wilds_stars"
+          ? "#C084FC"
+          : "#38BDF8"
         : isCrossDoc
           ? "#F59E0B"
-          : "#10B981";
+          : theme === "blueprint_cad"
+            ? "#38BDF8"
+            : theme === "outer_wilds_stars"
+              ? "#34D399"
+              : "#10B981";
 
-    // Compute camera-reactive view alignment & viewport proximity factor (`viewRevealFactor` ∈ [0.25 .. 1.0])
+    // Compute camera-reactive view alignment & viewport proximity factor (`viewRevealFactor` ∈ [0.28 .. 1.0])
     const midTileX = (s.tileX + tNode.tileX) * 0.5;
     const midTileY = (s.tileY + tNode.tileY) * 0.5;
     const distToViewCenter = Math.hypot(midTileX - viewCenterWorldX, midTileY - viewCenterWorldY);
-    const proximityFactor = Math.max(0.25, Math.min(1.0, 1.18 - distToViewCenter / 820));
+    const proximityFactor = Math.max(0.28, Math.min(1.0, 1.18 - distToViewCenter / 860));
     const edgeAngle = Math.atan2(tNode.tileY - s.tileY, tNode.tileX - s.tileX);
-    const yawShimmer = 0.65 + 0.35 * Math.cos(edgeAngle - cameraYaw * 2.2);
+    const yawShimmer = 0.68 + 0.32 * Math.cos(edgeAngle - cameraYaw * 2.2);
     const viewRevealFactor = proximityFactor * yawShimmer;
 
+    const idleBreath = 0.04 * Math.sin(animTick * 2.1 + edgeIdx * 0.9);
     const baseAlpha = isDirectSelected
-      ? 0.90
+      ? 0.94
       : selectedCleanId !== null
         ? inSpot
-          ? 0.54
-          : 0.07
-        : 0.24;
+          ? 0.62
+          : 0.08
+        : 0.32 + idleBreath;
     const motionRevealBoost = isDirectSelected
-      ? cameraMotionEnergy * 0.1
+      ? cameraMotionEnergy * 0.06
       : inSpot
-        ? cameraMotionEnergy * 0.44 * viewRevealFactor
-        : cameraMotionEnergy * 0.18 * viewRevealFactor;
-    const edgeAlpha = Math.min(0.96, baseAlpha + motionRevealBoost);
+        ? cameraMotionEnergy * 0.42 * viewRevealFactor
+        : cameraMotionEnergy * 0.16 * viewRevealFactor;
+    const edgeAlpha = Math.min(0.98, Math.max(0.06, baseAlpha + motionRevealBoost));
 
     ctx.save();
 
-    // 2A. Soft Organic Ground Shadow Spline on Terrain
-    const groundSpline = computeLayoutAwareSoftSpline(
-      s.tileX,
-      s.tileY,
-      tNode.tileX,
-      tNode.tileY,
-      activeLayoutAlgo,
-      0,
-    );
-    ctx.globalAlpha = edgeAlpha * 0.46;
-    ctx.strokeStyle = "rgba(0, 0, 0, 0.52)";
-    ctx.lineWidth = isDirectSelected ? 4.0 : 2.5;
-    ctx.beginPath();
-    ctx.moveTo(s.tileX, s.tileY);
-    ctx.bezierCurveTo(
-      groundSpline.c1x,
-      groundSpline.c1y,
-      groundSpline.c2x,
-      groundSpline.c2y,
-      tNode.tileX,
-      tNode.tileY,
-    );
-    ctx.stroke();
-
-    ctx.globalAlpha = edgeAlpha * 0.42;
-    ctx.strokeStyle = pipeColor;
-    ctx.lineWidth = isDirectSelected ? 1.4 : 0.95;
-    if (isNeg) {
-      ctx.setLineDash([5, 4]);
-    }
-    ctx.beginPath();
-    ctx.moveTo(s.tileX, s.tileY);
-    ctx.bezierCurveTo(
-      groundSpline.c1x,
-      groundSpline.c1y,
-      groundSpline.c2x,
-      groundSpline.c2y,
-      tNode.tileX,
-      tNode.tileY,
-    );
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // 2B. Soft Elevated 3D Catenary/Arch Spline between Miniature Model Roofs (配合布局的软连接)
+    // 2A. Elevated 3D Catenary/Arch Spline between Model Emitter/Receiver Anchors (Zero Ground Shadow!)
     const startX = s.roofX;
     const startY = s.roofY;
     const endX = tNode.roofX;
     const endY = tNode.roofY;
-    const archH = isCrossDoc ? 34 : 18;
+    const archH = isCrossDoc ? 36 : 20;
     const roofSpline = computeLayoutAwareSoftSpline(
       startX,
       startY,
@@ -7399,11 +7416,32 @@ function render3DIsometricSandboxScene(
       archH,
     );
 
+    // Pass 1: Soft Atmospheric Outer Halo (replaces messy ground shadows with clean 3D optical bloom)
+    ctx.globalAlpha = edgeAlpha * (theme === "blueprint_cad" ? 0.15 : 0.24);
+    ctx.strokeStyle = pipeColor;
+    ctx.lineWidth = isDirectSelected ? 5.4 : isCrossDoc ? 3.8 : 3.0;
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.bezierCurveTo(
+      roofSpline.c1x,
+      roofSpline.c1y,
+      roofSpline.c2x,
+      roofSpline.c2y,
+      endX,
+      endY,
+    );
+    ctx.stroke();
+
+    // Pass 2: Crisp Core Energy Filament (with animated dash flow on negative/CAD threads)
     ctx.globalAlpha = edgeAlpha;
     ctx.strokeStyle = pipeColor;
-    ctx.lineWidth = isDirectSelected ? 2.1 : isCrossDoc ? 1.55 : 1.2;
+    ctx.lineWidth = isDirectSelected ? 2.15 : isCrossDoc ? 1.6 : 1.25;
     if (isNeg) {
       ctx.setLineDash([6, 4]);
+      ctx.lineDashOffset = -(animTick * 22);
+    } else if (theme === "blueprint_cad" && isWhatIf) {
+      ctx.setLineDash([8, 3, 2, 3]);
+      ctx.lineDashOffset = -(animTick * 14);
     }
     ctx.beginPath();
     ctx.moveTo(startX, startY);
@@ -7417,62 +7455,134 @@ function render3DIsometricSandboxScene(
     );
     ctx.stroke();
     ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
 
-    if (isDirectSelected || (inSpot && cameraMotionEnergy > 0.1)) {
-      ctx.fillStyle = pipeColor;
+    // Pass 3: Theme-Coordinated 3D Emitter/Receiver Terminals & Directional Chevron
+    if (isDirectSelected || (inSpot && edgeAlpha > 0.26)) {
+      if (theme === "blueprint_cad") {
+        // Precision CAD diamond reticles (`◇`) at source & target anchors
+        const r = isDirectSelected ? 3.4 : 2.5;
+        ctx.strokeStyle = pipeColor;
+        ctx.fillStyle = "#051120";
+        ctx.lineWidth = 1.1;
+        for (const [px, py] of [
+          [startX, startY],
+          [endX, endY],
+        ]) {
+          ctx.beginPath();
+          ctx.moveTo(px, py - r);
+          ctx.lineTo(px + r, py);
+          ctx.lineTo(px, py + r);
+          ctx.lineTo(px - r, py);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+        }
+      } else {
+        // Luminous emitter/receiver anchor rings
+        ctx.fillStyle = pipeColor;
+        ctx.beginPath();
+        ctx.arc(startX, startY, isDirectSelected ? 2.6 : 2.0, 0, Math.PI * 2);
+        ctx.arc(endX, endY, isDirectSelected ? 2.6 : 2.0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Sleek Directional Tangent Chevron near Target (`t = 0.82`)
+      const pNear = evalCubicBezier(
+        startX,
+        startY,
+        roofSpline.c1x,
+        roofSpline.c1y,
+        roofSpline.c2x,
+        roofSpline.c2y,
+        endX,
+        endY,
+        0.82,
+      );
+      const pPrev = evalCubicBezier(
+        startX,
+        startY,
+        roofSpline.c1x,
+        roofSpline.c1y,
+        roofSpline.c2x,
+        roofSpline.c2y,
+        endX,
+        endY,
+        0.78,
+      );
+      const tangAngle = Math.atan2(pNear.y - pPrev.y, pNear.x - pPrev.x);
+      const chevLen = isDirectSelected ? 5.5 : 4.2;
+      ctx.strokeStyle = pipeColor;
+      ctx.lineWidth = isDirectSelected ? 1.6 : 1.2;
       ctx.beginPath();
-      ctx.arc(startX, startY, 2.2, 0, Math.PI * 2);
-      ctx.arc(endX, endY, 2.2, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(
+        pNear.x - Math.cos(tangAngle - 0.48) * chevLen,
+        pNear.y - Math.sin(tangAngle - 0.48) * chevLen,
+      );
+      ctx.lineTo(pNear.x, pNear.y);
+      ctx.lineTo(
+        pNear.x - Math.cos(tangAngle + 0.48) * chevLen,
+        pNear.y - Math.sin(tangAngle + 0.48) * chevLen,
+      );
+      ctx.stroke();
     }
 
-    // 2C. Camera-Reactive & Selection-Aware 3D Signal Particles
+    // Pass 4: Graduated Multi-Sample Comet Pulse Stream (流光脉冲微动效)
     const shouldEmitParticle =
       activeEdgeIntensity === "full"
         ? inSpot
         : activeEdgeIntensity === "minimal"
           ? isDirectSelected
-          : isDirectSelected || (inSpot && cameraMotionEnergy > 0.04);
+          : isDirectSelected || (inSpot && (cameraMotionEnergy > 0.02 || edgeAlpha > 0.28));
 
     if (shouldEmitParticle) {
       const particleAlpha = isDirectSelected
-        ? 0.94
+        ? 0.96
         : activeEdgeIntensity === "full"
-          ? 0.72 * viewRevealFactor
-          : Math.min(0.88, cameraMotionEnergy * 1.15 * viewRevealFactor);
+          ? 0.78 * viewRevealFactor
+          : Math.min(0.88, (0.42 + cameraMotionEnergy * 0.75) * viewRevealFactor);
 
-      if (particleAlpha > 0.03) {
-        const speed = isDirectSelected ? 0.36 : 0.26 + cameraMotionEnergy * 0.18;
-        const phase = (animTick * speed) % 1.0;
-        const orb = evalCubicBezier(
-          startX,
-          startY,
-          roofSpline.c1x,
-          roofSpline.c1y,
-          roofSpline.c2x,
-          roofSpline.c2y,
-          endX,
-          endY,
-          phase,
-        );
+      if (particleAlpha > 0.04) {
+        const speed = isDirectSelected ? 0.38 : 0.24 + cameraMotionEnergy * 0.16;
+        const headPhase = (animTick * speed + edgeIdx * 0.19) % 1.0;
 
-        ctx.save();
-        ctx.globalAlpha = particleAlpha * 0.32;
-        ctx.fillStyle = pipeColor;
-        ctx.beginPath();
-        ctx.arc(orb.x, orb.y, isDirectSelected ? 5.6 : 4.2, 0, Math.PI * 2);
-        ctx.fill();
+        // 3-sample comet trail (head + 2 trailing wake beads)
+        const trailOffsets = [0, 0.026, 0.052];
+        trailOffsets.forEach((off, tIdx) => {
+          const pPhase = (headPhase - off + 1.0) % 1.0;
+          const orb = evalCubicBezier(
+            startX,
+            startY,
+            roofSpline.c1x,
+            roofSpline.c1y,
+            roofSpline.c2x,
+            roofSpline.c2y,
+            endX,
+            endY,
+            pPhase,
+          );
+          const falloff = tIdx === 0 ? 1.0 : tIdx === 1 ? 0.52 : 0.24;
+          const rCore = (isDirectSelected ? 2.7 : 2.0) * (1 - tIdx * 0.24);
 
-        ctx.globalAlpha = particleAlpha;
-        ctx.fillStyle = "#F4F4F6";
-        ctx.beginPath();
-        ctx.arc(orb.x, orb.y, isDirectSelected ? 2.8 : 2.1, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
+          ctx.save();
+          if (tIdx === 0) {
+            ctx.globalAlpha = particleAlpha * 0.34;
+            ctx.fillStyle = pipeColor;
+            ctx.beginPath();
+            ctx.arc(orb.x, orb.y, isDirectSelected ? 5.6 : 4.2, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.globalAlpha = particleAlpha * falloff;
+          ctx.fillStyle = tIdx === 0 ? "#FAF9F5" : pipeColor;
+          ctx.beginPath();
+          ctx.arc(orb.x, orb.y, rCore, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        });
       }
     }
 
-    // 2D. Compact Callout Tag at Arch Apex — Only shown on Direct Selected edges or during active camera inspection
+    // Pass 5: Compact Callout Tag at Arch Apex — Only shown on Direct Selected edges or active cross-doc inspection
     if (isDirectSelected || (inSpot && isCrossDoc && cameraMotionEnergy > 0.15)) {
       const apex = evalCubicBezier(
         startX,
@@ -7488,20 +7598,20 @@ function render3DIsometricSandboxScene(
       const tagText = isNeg ? `! ${e.relation}` : e.relation;
       ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
       const tw = ctx.measureText(tagText).width + 8;
-      ctx.fillStyle = "#0B0B10";
+      ctx.fillStyle = theme === "blueprint_cad" ? "#061529" : "#0B0B10";
       ctx.strokeStyle = pipeColor;
       ctx.lineWidth = 1;
       drawRoundedRect(ctx, apex.x - tw * 0.5, apex.y - 7, tw, 14, 3);
       ctx.fill();
       ctx.stroke();
-      ctx.fillStyle = isNeg ? "#FDA4AF" : "#E4E4E7";
+      ctx.fillStyle = isNeg ? "#FDA4AF" : "#FAF9F5";
       ctx.fillText(tagText, apex.x - tw * 0.5 + 4, apex.y + 3);
     }
 
     ctx.restore();
   }
 
-  // ── Layer 3: Draw Skeuomorphic Low-Poly 3D Miniature Buildings (Sorted Back-to-Front by 3D View Depth) ──
+  // ── Layer 3: Draw Theme-Driven 3D Architectural Miniature Models (Sorted Back-to-Front by 3D View Depth) ──
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const sortedModels = Array.from(sandboxNodes.entries())
     .filter(
@@ -7557,9 +7667,10 @@ function render3DIsometricSandboxScene(
 
 /**
  * Plan B Unified 3D Mesh Projection: Draws a 3D Rounded-Rectangle Territory Slab (`drawLowPolySandboxIsland`)
- * where every vertex of the top surface (`Z = 0`), bottom rim (`Z = -20`), side wall facets,
- * internal 76px ground grid, and top info header bar is projected through `KeystoneCameraRig3D` (`Mat4`).
- * Eliminates all 2D affine shear illusions and keeps stroke widths 100% uniform in screen space!
+ * with theme-specific architectural detailing:
+ * - `tva_timeline`: Milled dark-obsidian monolith with recessed inner groove rim.
+ * - `blueprint_cad`: Prussian CAD drafting plate with 3D corner registration L-brackets (`⌜ ⌝ ⌞ ⌟`).
+ * - `outer_wilds_stars`: Astral slate island with engraved 3D celestial astrolabe degree ring.
  */
 function drawLowPolySandboxIsland(
   ctx: CanvasRenderingContext2D,
@@ -7615,12 +7726,12 @@ function drawLowPolySandboxIsland(
   // 2. True 3D Extruded Side Wall Mesh with 3D Normal Backface Culling & Lambertian Sun Shading
   const wallBaseHex =
     theme === "blueprint_cad"
-      ? "#071B34"
+      ? "#061A33"
       : theme === "outer_wilds_stars"
-        ? "#110F28"
+        ? "#100E26"
         : isPrinciple
           ? "#17120D"
-          : "#10121B";
+          : "#0F1016";
 
   ctx.save();
   ctx.globalAlpha = basePlateAlpha * 0.94;
@@ -7628,7 +7739,6 @@ function drawLowPolySandboxIsland(
     const next = (i + 1) % perim3D.length;
     const nx = (perim3D[i].nx + perim3D[next].nx) * 0.5;
     const ny = (perim3D[i].ny + perim3D[next].ny) * 0.5;
-    // Outward normal faces camera when `dot(normal, depthAxis) < 0`
     const dotCam = nx * rig.depthAxis[0] + ny * rig.depthAxis[1];
     if (dotCam < 0.08) {
       const camNx = nx * rig.rightAxis[0] + ny * rig.rightAxis[1];
@@ -7651,23 +7761,25 @@ function drawLowPolySandboxIsland(
   // Crisp machined bottom rim stroke on the 3D slab base (`Z = -slabThickness`)
   ctx.strokeStyle = isPrinciple
     ? `rgba(245, 158, 11, ${(0.08 + focusAlpha * 0.22).toFixed(3)})`
-    : `rgba(255, 255, 255, ${(0.04 + focusAlpha * 0.14).toFixed(3)})`;
+    : theme === "blueprint_cad"
+      ? `rgba(56, 189, 248, ${(0.10 + focusAlpha * 0.24).toFixed(3)})`
+      : `rgba(255, 255, 255, ${(0.04 + focusAlpha * 0.14).toFixed(3)})`;
   ctx.lineWidth = 1;
   traceProjectedRing(botRing);
   ctx.stroke();
   ctx.restore();
 
-  // 3. Top Surface of the 3D Territory Slab (`Z = 0`) + Perspective-Converging Ground Grid + Integrated Top Header Bar
+  // 3. Top Surface of the 3D Territory Slab (`Z = 0`) + Theme-Specific Ground Engravings + Integrated Top Header Bar
   ctx.save();
   ctx.globalAlpha = basePlateAlpha;
   ctx.fillStyle =
     theme === "blueprint_cad"
-      ? "#081D36"
+      ? "#071C36"
       : theme === "outer_wilds_stars"
-        ? "#14122E"
+        ? "#121029"
         : isPrinciple
-          ? "#1C1711"
-          : "#13141D";
+          ? "#1A1510"
+          : "#12131A";
   traceProjectedRing(topRing);
   ctx.fill();
 
@@ -7679,8 +7791,10 @@ function drawLowPolySandboxIsland(
   // 3A. True 3D Perspective-Projected Ground Grid Lines (`SANDBOX_GRID_STEP = 76px`)
   ctx.strokeStyle =
     theme === "blueprint_cad"
-      ? `rgba(56, 189, 248, ${(0.03 + focusAlpha * 0.08).toFixed(3)})`
-      : `rgba(255, 255, 255, ${(0.02 + focusAlpha * 0.05).toFixed(3)})`;
+      ? `rgba(56, 189, 248, ${(0.05 + focusAlpha * 0.11).toFixed(3)})`
+      : theme === "outer_wilds_stars"
+        ? `rgba(167, 139, 250, ${(0.03 + focusAlpha * 0.07).toFixed(3)})`
+        : `rgba(255, 255, 255, ${(0.022 + focusAlpha * 0.055).toFixed(3)})`;
   ctx.lineWidth = 1;
   ctx.beginPath();
   for (let gx = minX + SANDBOX_GRID_STEP; gx < maxXClamped; gx += SANDBOX_GRID_STEP) {
@@ -7697,6 +7811,68 @@ function drawLowPolySandboxIsland(
   }
   ctx.stroke();
 
+  // Theme-Specific Ground Surface Engraving inside the 3D Island
+  const midX = (minX + maxXClamped) * 0.5;
+  const midY = (minY + maxYClamped) * 0.5;
+  if (theme === "outer_wilds_stars") {
+    // Astrolabe Cosmos: Engraved 3D celestial astrolabe concentric rings on the slab floor
+    const astroR = Math.min(localW, localH) * 0.34;
+    draw3DOrbitalRing(
+      ctx,
+      rig,
+      midX,
+      midY + 14,
+      0.2,
+      astroR,
+      0,
+      0,
+      animTick * 0.15,
+      `rgba(52, 211, 153, ${(0.06 + focusAlpha * 0.14).toFixed(3)})`,
+      1.0,
+      2,
+      "rgba(52, 211, 153, 0.45)",
+      32,
+    );
+    draw3DOrbitalRing(
+      ctx,
+      rig,
+      midX,
+      midY + 14,
+      0.2,
+      astroR * 0.62,
+      0,
+      0,
+      -animTick * 0.22,
+      `rgba(192, 132, 252, ${(0.05 + focusAlpha * 0.12).toFixed(3)})`,
+      0.85,
+      0,
+      "#C084FC",
+      24,
+    );
+  } else if (theme === "blueprint_cad") {
+    // CAD Lab: 3D Corner Registration Crop-Marks (`⌜ ⌝ ⌞ ⌟`) on the drafting slab
+    const pad = 10;
+    const tick = 18;
+    const corners: Array<[number, number, number, number]> = [
+      [minX + pad, minY + 54, 1, 1],
+      [maxXClamped - pad, minY + 54, -1, 1],
+      [maxXClamped - pad, maxYClamped - pad, -1, -1],
+      [minX + pad, maxYClamped - pad, 1, -1],
+    ];
+    ctx.strokeStyle = `rgba(56, 189, 248, ${(0.22 + focusAlpha * 0.38).toFixed(3)})`;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    for (const [cx, cy, dx, dy] of corners) {
+      const pCorner = rig.projectPoint(cx, cy, 0.3);
+      const pHoriz = rig.projectPoint(cx + dx * tick, cy, 0.3);
+      const pVert = rig.projectPoint(cx, cy + dy * tick, 0.3);
+      ctx.moveTo(pHoriz.x, pHoriz.y);
+      ctx.lineTo(pCorner.x, pCorner.y);
+      ctx.lineTo(pVert.x, pVert.y);
+    }
+    ctx.stroke();
+  }
+
   // 3B. True 3D Projected Ground-Layer Top Info Bar (`[minX + 16, maxX - 16] × [minY + 14, minY + 46]`)
   const hdrMinX = minX + 16;
   const hdrMinY = minY + 14;
@@ -7710,10 +7886,12 @@ function drawLowPolySandboxIsland(
   );
 
   ctx.globalAlpha = 0.26 + focusAlpha * 0.68;
-  ctx.fillStyle = "#0B0C12";
+  ctx.fillStyle = theme === "blueprint_cad" ? "#051428" : "#0B0C12";
   ctx.strokeStyle = isPrinciple
     ? `rgba(245, 158, 11, ${(0.14 + focusAlpha * 0.36).toFixed(3)})`
-    : `rgba(255, 255, 255, ${(0.06 + focusAlpha * 0.22).toFixed(3)})`;
+    : theme === "blueprint_cad"
+      ? `rgba(56, 189, 248, ${(0.14 + focusAlpha * 0.36).toFixed(3)})`
+      : `rgba(255, 255, 255, ${(0.06 + focusAlpha * 0.22).toFixed(3)})`;
   ctx.lineWidth = 1;
   traceProjectedRing(hdrRing);
   ctx.fill();
@@ -7735,13 +7913,27 @@ function drawLowPolySandboxIsland(
   ctx.clip();
   ctx.globalAlpha = 0.38 + focusAlpha * 0.60;
 
-  const badgeText = isPrinciple ? "PRINCIPLE" : "SECTOR";
+  const badgeText = isPrinciple
+    ? "PRINCIPLE"
+    : theme === "blueprint_cad"
+      ? "CAD-SEC"
+      : theme === "outer_wilds_stars"
+        ? "ORBIT"
+        : "SECTOR";
   ctx.font = `600 10px "JetBrains Mono", "SF Mono", monospace`;
   const badgeW = ctx.measureText(badgeText).width + 14;
-  ctx.fillStyle = isPrinciple ? "rgba(245, 158, 11, 0.18)" : "rgba(56, 189, 248, 0.14)";
+  ctx.fillStyle = isPrinciple
+    ? "rgba(245, 158, 11, 0.18)"
+    : theme === "outer_wilds_stars"
+      ? "rgba(52, 211, 153, 0.16)"
+      : "rgba(56, 189, 248, 0.14)";
   drawRoundedRect(ctx, 8, 6, badgeW, 20, 4);
   ctx.fill();
-  ctx.fillStyle = isPrinciple ? "#FBBF24" : "#38BDF8";
+  ctx.fillStyle = isPrinciple
+    ? "#FBBF24"
+    : theme === "outer_wilds_stars"
+      ? "#34D399"
+      : "#38BDF8";
   ctx.fillText(badgeText, 15, 19.5);
 
   const rightText =
@@ -7767,7 +7959,11 @@ function drawLowPolySandboxIsland(
   ctx.globalAlpha = 1.0;
   ctx.strokeStyle = isPrinciple
     ? `rgba(245, 158, 11, ${(0.12 + focusAlpha * 0.42).toFixed(3)})`
-    : `rgba(255, 255, 255, ${(0.055 + focusAlpha * 0.26).toFixed(3)})`;
+    : theme === "blueprint_cad"
+      ? `rgba(56, 189, 248, ${(0.14 + focusAlpha * 0.44).toFixed(3)})`
+      : theme === "outer_wilds_stars"
+        ? `rgba(167, 139, 250, ${(0.10 + focusAlpha * 0.36).toFixed(3)})`
+        : `rgba(255, 255, 255, ${(0.055 + focusAlpha * 0.26).toFixed(3)})`;
   ctx.lineWidth = 1.15 + focusAlpha * 0.7;
   traceProjectedRing(topRing);
   ctx.stroke();
@@ -7798,7 +7994,7 @@ function drawLowPolySandboxIsland(
 }
 
 /**
- * Draws true 3D miniature low-poly environmental props on the sandbox terrain island corners.
+ * Draws theme-differentiated 3D miniature environmental beacons on the sandbox island corners.
  */
 function drawSandboxEnvironmentalProp(
   ctx: CanvasRenderingContext2D,
@@ -7811,7 +8007,8 @@ function drawSandboxEnvironmentalProp(
 ) {
   ctx.save();
   if (theme === "blueprint_cad") {
-    draw3DBoxMesh(
+    // CAD Reference Datum Pylon with Wireframe Cage
+    draw3DFrustumMesh(
       ctx,
       rig,
       wx,
@@ -7819,61 +8016,84 @@ function drawSandboxEnvironmentalProp(
       wz,
       8,
       8,
+      5,
+      5,
       14,
-      "#1E3A5F",
-      "#0F2942",
-      "#09192B",
-      "rgba(56,189,248,0.35)",
+      "#0E4D80",
+      "#0A365C",
+      "#07223B",
+      "rgba(56, 189, 248, 0.55)",
     );
+    draw3DWireframeBox(ctx, rig, wx, wy, wz, 9, 9, 15, "rgba(56, 189, 248, 0.28)");
   } else if (theme === "outer_wilds_stars") {
-    draw3DPyramidMesh(
+    // Astral Floating Mini-Crystal Beacon
+    const bob = Math.sin(animTick * 2.2) * 1.8;
+    draw3DOctahedronMesh(
       ctx,
       rig,
       wx,
       wy,
-      wz,
-      7,
-      7,
-      16,
-      "#7C3AED",
+      wz + 10 + bob,
+      6,
+      9,
+      "#A78BFA",
       "#5B21B6",
-      "rgba(167,139,250,0.4)",
+      "rgba(192, 132, 252, 0.65)",
+      animTick * 0.8,
     );
   } else {
-    draw3DBoxMesh(
+    // Editorial Obsidian Tapered Chronometer Pylon
+    draw3DFrustumMesh(
       ctx,
       rig,
       wx,
       wy,
       wz,
-      7,
-      7,
-      13,
-      "#272732",
-      "#1C1C26",
-      "#121218",
-      "rgba(255,255,255,0.16)",
+      8,
+      8,
+      5,
+      5,
+      14,
+      "#27272A",
+      "#1C1B19",
+      "#141413",
+      "rgba(250, 249, 245, 0.20)",
     );
-    const tip = rig.projectPoint(wx, wy, wz + 15);
-    const blink = 0.4 + 0.6 * Math.sin(animTick * 3);
+    const tip = rig.projectPoint(wx, wy, wz + 16);
+    const blink = 0.45 + 0.55 * Math.sin(animTick * 2.6);
     ctx.fillStyle = `rgba(245, 158, 11, ${blink})`;
     ctx.beginPath();
-    ctx.arc(tip.x, tip.y, 2, 0, Math.PI * 2);
+    ctx.arc(tip.x, tip.y, 2.1, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
 }
 
 /**
- * Plan B Core: Draws a True 3D Skeuomorphic Low-Poly Miniature Building Model for each node
- * projected through `KeystoneCameraRig3D` (`draw3DBoxMesh`, `draw3DPyramidMesh`, `draw3DOctahedronMesh`).
- * Because all building vertices live in 3D world space `(wx, wy, wz)`, every building face rotates and
- * foreshortens in 100% lockstep with the territory slab during `Shift + Drag` camera orbit!
+ * Deterministic phase hash from `cleanId` so each 3D building's micro-animations
+ * (crystal spin, radar sweep, gyroscope precession, sonar rings) run at an organic phase offset.
+ */
+function computeNodeAnimPhase(cleanId: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < cleanId.length; i++) {
+    h ^= cleanId.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 628) * 0.01;
+}
+
+/**
+ * Plan B Core: Draws a Theme-Differentiated, High-Design 3D Architectural Miniature Model for each node
+ * projected through `KeystoneCameraRig3D` (`draw3DFrustumMesh`, `draw3DCylinderMesh`, `draw3DOctahedronMesh`,
+ * `draw3DOrbitalRing`, `draw3DWireframeBox`), complete with continuous 120fps micro-animations:
+ *  - `tva_timeline` ("黑曜石暗色 · 纪元圣殿"): Precision-milled dark obsidian & brushed gold/emerald monuments
+ *  - `blueprint_cad` ("工程蓝图 · 精密制图实验室"): X-ray blueprint solids + cyan wireframe cages + animated laser section-slices
+ *  - `outer_wilds_stars` ("深空星图 · 天体星盘"): Precessing brass/emerald/violet armillary gyroscopes & levitating star-crystals
  */
 function drawSkeuomorphicLowPolyNodeModel(
   ctx: CanvasRenderingContext2D,
   rig: KeystoneCameraRig3D,
-  _theme: string,
+  theme: string,
   item: {
     wx: number;
     wy: number;
@@ -7892,329 +8112,890 @@ function drawSkeuomorphicLowPolyNodeModel(
 ) {
   const accent = statusAccentColor(item.effectiveStatus, item.node.branch_id);
   const { wx, wy, wz } = item;
+  const phase = computeNodeAnimPhase(cleanId);
+  const isCad = theme === "blueprint_cad";
+  const isAstro = theme === "outer_wilds_stars";
+  const isStale = item.effectiveStatus === "stale";
 
-  // 1. Ground Shadow Pad at `Z = 0` + Raised 3D Stepped Foundation Plinth at `[wz - 6, wz]`
+  // ── 1. Ground Ambient Contact Pad (`Z = 0`) & Theme-Specific 3D Stepped Foundation Plinth (`[wz - 7, wz]`) ──
   const shadowPoly = [
     rig.projectPoint(wx - 34, wy - 34, 0),
     rig.projectPoint(wx + 34, wy - 34, 0),
     rig.projectPoint(wx + 34, wy + 34, 0),
     rig.projectPoint(wx - 34, wy + 34, 0),
   ];
-  ctx.fillStyle = "rgba(0, 0, 0, 0.52)";
+  ctx.fillStyle = isCad ? "rgba(2, 12, 27, 0.55)" : "rgba(0, 0, 0, 0.54)";
   ctx.beginPath();
-  ctx.moveTo(shadowPoly[0].x, shadowPoly[0].y + 3);
-  ctx.lineTo(shadowPoly[1].x, shadowPoly[1].y + 3);
-  ctx.lineTo(shadowPoly[2].x, shadowPoly[2].y + 3);
-  ctx.lineTo(shadowPoly[3].x, shadowPoly[3].y + 3);
+  ctx.moveTo(shadowPoly[0].x, shadowPoly[0].y + 2.5);
+  ctx.lineTo(shadowPoly[1].x, shadowPoly[1].y + 2.5);
+  ctx.lineTo(shadowPoly[2].x, shadowPoly[2].y + 2.5);
+  ctx.lineTo(shadowPoly[3].x, shadowPoly[3].y + 2.5);
   ctx.closePath();
   ctx.fill();
 
-  // 3D Stepped Foundation Plinth (`[wx - 30, wx + 30] × [wy - 30, wy + 30] × [wz - 6, wz]`)
-  draw3DBoxMesh(
-    ctx,
-    rig,
-    wx,
-    wy,
-    wz - 6,
-    30,
-    30,
-    6,
-    isFocused ? "#272736" : "#1C1C28",
-    "#15151F",
-    "#0F0F17",
-    isFocused || isHighlightedEntity ? accent : "rgba(255, 255, 255, 0.20)",
-  );
-
-  // Glowing 3D Selection Ring around the Foundation Pad when focused/hovered
-  if (isFocused || isHighlightedEntity) {
-    const ringPts = [
-      rig.projectPoint(wx - 35, wy - 35, wz),
-      rig.projectPoint(wx + 35, wy - 35, wz),
-      rig.projectPoint(wx + 35, wy + 35, wz),
-      rig.projectPoint(wx - 35, wy + 35, wz),
-    ];
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(ringPts[0].x, ringPts[0].y);
-    ctx.lineTo(ringPts[1].x, ringPts[1].y);
-    ctx.lineTo(ringPts[2].x, ringPts[2].y);
-    ctx.lineTo(ringPts[3].x, ringPts[3].y);
-    ctx.closePath();
-    ctx.stroke();
+  if (isAstro) {
+    // Astrolabe Cosmos Foundation: Concentric celestial degree ring on ground + octagonal star-stone altar
+    draw3DOrbitalRing(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz - 5.5,
+      36,
+      0,
+      0,
+      animTick * 0.4 + phase,
+      isFocused ? accent : "rgba(167, 139, 250, 0.34)",
+      1.1,
+      2,
+      accent,
+      24,
+    );
+    draw3DCylinderMesh(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz - 6,
+      30,
+      26,
+      6,
+      8,
+      isFocused ? "#231F42" : "#181530",
+      "#120F24",
+      isFocused || isHighlightedEntity ? accent : "rgba(192, 132, 252, 0.32)",
+      Math.PI * 0.125,
+    );
+  } else if (isCad) {
+    // Silicon CAD Lab Foundation: Chamfered technical datum pad + corner CAD registration ticks
+    draw3DFrustumMesh(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz - 6,
+      32,
+      32,
+      27,
+      27,
+      6,
+      isFocused ? "#0D3559" : "#092642",
+      "#071E36",
+      "#051628",
+      isFocused || isHighlightedEntity ? accent : "rgba(56, 189, 248, 0.45)",
+    );
+  } else {
+    // Editorial Obsidian (Chronos Citadel) Foundation: Two-tier precision-milled beveled obsidian plinth
+    draw3DFrustumMesh(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz - 7,
+      33,
+      33,
+      28,
+      28,
+      4.5,
+      "#1E1E26",
+      "#15151C",
+      "#0E0E14",
+      "rgba(255, 255, 255, 0.14)",
+    );
+    draw3DFrustumMesh(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz - 2.5,
+      26,
+      26,
+      24,
+      24,
+      2.5,
+      isFocused ? "#28272E" : "#1F1E24",
+      "#18171C",
+      "#121116",
+      isFocused || isHighlightedEntity ? accent : "rgba(250, 249, 245, 0.22)",
+    );
   }
 
-  // 2. True 3D Skeuomorphic Low-Poly Building Geometry by Node Type & Status
+  // Glowing 3D Selection / Stale Diagnostic Ring around the Plinth
+  if (isFocused || isHighlightedEntity || isStale) {
+    const ringPulse = isStale ? 0.65 + 0.35 * Math.sin(animTick * 4.2 + phase) : 1.0;
+    ctx.save();
+    ctx.globalAlpha *= ringPulse;
+    draw3DOrbitalRing(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz + 0.5,
+      36,
+      0,
+      0,
+      animTick * (isStale ? -1.4 : 0.9) + phase,
+      accent,
+      isFocused ? 1.6 : 1.25,
+      isFocused ? 2 : 1,
+      "#FAF9F5",
+      28,
+    );
+    ctx.restore();
+  }
+
+  // Normalized laser scan ratio `[0 .. 1]` for CAD Blueprint theme micro-animation
+  const cadScanRatio = 0.5 + 0.45 * Math.sin(animTick * 2.0 + phase);
+
+  // ── 2. Theme-Driven 3D Architectural Superstructure & Micro-Animations ──
   if (item.effectiveStatus === "falsified") {
-    // ── FALSIFIED MODEL: Fractured 3D Low-Poly Ruin + 4 Crimson Hazard Containment Pylons ──
-    draw3DBoxMesh(
+    // =========================================================================
+    // ARCHETYPE 0: FALSIFIED NODE (坍塌封印遗迹 / CAD 作废红线 / 坍缩超新星残骸)
+    // =========================================================================
+    // Shattered, asymmetrically tilted monolith shards
+    draw3DFrustumMesh(
       ctx,
       rig,
       wx - 8,
       wy - 4,
       wz,
-      11,
-      11,
-      16,
-      "#4C1D24",
+      12,
+      12,
+      7,
+      9,
+      18,
+      isCad ? "#3B1219" : "#4C1D24",
       "#381319",
-      "#260B10",
+      "#240A0F",
       "#F43F5E",
+      0.22,
     );
-    draw3DBoxMesh(
+    draw3DFrustumMesh(
       ctx,
       rig,
       wx + 9,
-      wy + 5,
+      wy + 6,
       wz,
-      10,
-      10,
       11,
+      10,
+      6,
+      6,
+      12,
       "#3F1D24",
       "#2E1218",
-      "#1F0A0E",
-      "#F43F5E",
+      "#1D090D",
+      "#FB7185",
+      -0.34,
     );
 
-    const pylonOffsets = [
-      [-26, -26],
-      [26, -26],
-      [26, 26],
-      [-26, 26],
-    ];
-    const laserRing: Array<{ x: number; y: number }> = [];
-    ctx.strokeStyle = "#F43F5E";
-    ctx.lineWidth = 1.5;
-    for (const [ox, oy] of pylonOffsets) {
-      const pBase = rig.projectPoint(wx + ox, wy + oy, wz);
-      const pTop = rig.projectPoint(wx + ox, wy + oy, wz + 22);
-      const pLaser = rig.projectPoint(wx + ox, wy + oy, wz + 18);
-      laserRing.push(pLaser);
+    if (isAstro) {
+      // Unstable flickering crimson-orange singularity ring + orbiting debris shards
+      const flicker = 0.65 + 0.35 * Math.sin(animTick * 7.5 + phase);
+      ctx.save();
+      ctx.globalAlpha *= flicker;
+      draw3DOrbitalRing(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 16,
+        24,
+        0.32,
+        -0.24,
+        animTick * 2.6 + phase,
+        "#F97316",
+        1.4,
+        3,
+        "#FDA4AF",
+        24,
+      );
+      ctx.restore();
+    } else {
+      // 4 Crimson Containment Pylons + Vertically Scanning Laser Containment Barrier (`zLaser`)
+      const pylonOffsets = [
+        [-24, -24],
+        [24, -24],
+        [24, 24],
+        [-24, 24],
+      ];
+      const zLaser = wz + 8 + (0.5 + 0.5 * Math.sin(animTick * 2.8 + phase)) * 14;
+      const laserRing: Array<{ x: number; y: number }> = [];
+      ctx.strokeStyle = "#F43F5E";
+      ctx.lineWidth = 1.5;
+      for (const [ox, oy] of pylonOffsets) {
+        const pBase = rig.projectPoint(wx + ox, wy + oy, wz);
+        const pTop = rig.projectPoint(wx + ox, wy + oy, wz + 24);
+        laserRing.push(rig.projectPoint(wx + ox, wy + oy, zLaser));
+        ctx.beginPath();
+        ctx.moveTo(pBase.x, pBase.y);
+        ctx.lineTo(pTop.x, pTop.y);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "rgba(244, 63, 94, 0.85)";
+      ctx.lineWidth = 1.15;
+      ctx.setLineDash([4, 3]);
       ctx.beginPath();
-      ctx.moveTo(pBase.x, pBase.y);
-      ctx.lineTo(pTop.x, pTop.y);
+      ctx.moveTo(laserRing[0].x, laserRing[0].y);
+      ctx.lineTo(laserRing[1].x, laserRing[1].y);
+      ctx.lineTo(laserRing[2].x, laserRing[2].y);
+      ctx.lineTo(laserRing[3].x, laserRing[3].y);
+      ctx.closePath();
       ctx.stroke();
+      ctx.setLineDash([]);
     }
-    ctx.strokeStyle = "rgba(244, 63, 94, 0.78)";
-    ctx.lineWidth = 1;
-    ctx.setLineDash([3, 3]);
-    ctx.beginPath();
-    ctx.moveTo(laserRing[0].x, laserRing[0].y);
-    ctx.lineTo(laserRing[1].x, laserRing[1].y);
-    ctx.lineTo(laserRing[2].x, laserRing[2].y);
-    ctx.lineTo(laserRing[3].x, laserRing[3].y);
-    ctx.closePath();
-    ctx.stroke();
-    ctx.setLineDash([]);
   } else if (item.node.node_type === "fact") {
-    // ── FACT MODEL: True 3D Radar & Sensor Obelisk Tower (拟物勘探雷达塔) ──
-    draw3DBoxMesh(
-      ctx,
-      rig,
-      wx,
-      wy,
-      wz,
-      20,
-      20,
-      12,
-      "#1F3A33",
-      "#162B26",
-      "#0E1D19",
-      "rgba(16, 185, 129, 0.42)",
-    );
-    draw3DBoxMesh(
-      ctx,
-      rig,
-      wx,
-      wy,
-      wz + 12,
-      10,
-      10,
-      24,
-      "#34D399",
-      "#10B981",
-      "#059669",
-      "#6EE7B7",
-    );
+    // =========================================================================
+    // ARCHETYPE 1: FACT NODE (实证勘探尖塔 / CAD 测绘水准塔 / 星历脉冲方尖碑)
+    // =========================================================================
+    if (isAstro) {
+      // Astrolabe Cosmos: Tapered Emerald Star-Monolith + Inclined Brass-Emerald Orbital Ring & Moonlet
+      draw3DCylinderMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz,
+        18,
+        13,
+        12,
+        6,
+        "#134E4A",
+        "#0F3D39",
+        "rgba(52, 211, 153, 0.48)",
+        phase * 0.2,
+      );
+      draw3DCylinderMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 12,
+        11,
+        4.5,
+        28,
+        6,
+        "#6EE7B7",
+        "#10B981",
+        "#A7F3D0",
+        phase * 0.2,
+      );
+      // Inclined orbital ring carrying a glowing emerald pulsar moonlet
+      draw3DOrbitalRing(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 26,
+        22,
+        0.36,
+        0.18,
+        animTick * 1.45 + phase,
+        "rgba(52, 211, 153, 0.78)",
+        1.3,
+        1,
+        "#ECFDF5",
+        24,
+      );
+      const apex = rig.projectPoint(wx, wy, wz + 44);
+      ctx.fillStyle = "#A7F3D0";
+      ctx.beginPath();
+      ctx.arc(apex.x, apex.y, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (isCad) {
+      // Silicon CAD Lab: Hexagonal Survey Telemetry Tower + Laser Scan-Slice + Polar Radar Vector
+      draw3DCylinderMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz,
+        19,
+        15,
+        12,
+        6,
+        "#0C4A6E",
+        "#083344",
+        "#38BDF8",
+      );
+      draw3DCylinderMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 12,
+        11,
+        8,
+        24,
+        6,
+        "#0284C7",
+        "#0369A1",
+        "#7DD3FC",
+      );
+      draw3DWireframeBox(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz,
+        20,
+        20,
+        38,
+        "rgba(56, 189, 248, 0.34)",
+        cadScanRatio,
+        "#38BDF8",
+      );
+      // Rotating 3D polar sweep vector on roof (`wz + 38`)
+      const sweepAngle = animTick * 1.8 + phase;
+      draw3DOrbitalRing(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 38,
+        14,
+        0,
+        0,
+        sweepAngle,
+        "#7DD3FC",
+        1.1,
+        1,
+        "#E0F2FE",
+        20,
+      );
+      const cPt = rig.projectPoint(wx, wy, wz + 38);
+      const rPt = rig.projectPoint(
+        wx + Math.cos(sweepAngle) * 14,
+        wy + Math.sin(sweepAngle) * 14,
+        wz + 38,
+      );
+      ctx.strokeStyle = "#E0F2FE";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(cPt.x, cPt.y);
+      ctx.lineTo(rPt.x, rPt.y);
+      ctx.stroke();
+    } else {
+      // Chronos Citadel (Editorial Obsidian): Beveled Obsidian Pedestal + Hexagonal Emerald Core + Rotating Dish & Sonar Pulse
+      draw3DFrustumMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz,
+        20,
+        20,
+        15,
+        15,
+        11,
+        "#1B332C",
+        "#132620",
+        "#0C1A16",
+        "rgba(16, 185, 129, 0.45)",
+      );
+      draw3DCylinderMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 11,
+        11.5,
+        7.5,
+        25,
+        6,
+        "#34D399",
+        "#10B981",
+        "#6EE7B7",
+      );
+      // Floating mid-tower telemetry collar ring
+      draw3DOrbitalRing(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 23,
+        16,
+        0.12,
+        -0.12,
+        -animTick * 1.1 + phase,
+        "rgba(110, 231, 183, 0.55)",
+        1.1,
+        1,
+        "#D1FAE5",
+        20,
+      );
 
-    // Rotating 3D Parabolic Radar Dish on Roof (`Z = wz + 41`)
-    const dishAngle = animTick * 1.6;
-    const dishCenter = rig.projectPoint(wx, wy, wz + 41);
-    const hornTip = rig.projectPoint(
-      wx + Math.cos(dishAngle) * 8,
-      wy + Math.sin(dishAngle) * 8,
-      wz + 48,
-    );
-    ctx.fillStyle = "#D1FAE5";
-    ctx.strokeStyle = "#10B981";
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.ellipse(
-      dishCenter.x,
-      dishCenter.y,
-      10,
-      5.5,
-      Math.sin(dishAngle - cameraYaw) * 0.35,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(dishCenter.x, dishCenter.y);
-    ctx.lineTo(hornTip.x, hornTip.y);
-    ctx.stroke();
+      // Rotating 3D Parabolic Radar Dish on Roof (`Z = wz + 41`) + Periodic Sonar Pulse Ring
+      const dishAngle = animTick * 1.5 + phase;
+      const dishCenter = rig.projectPoint(wx, wy, wz + 41);
+      const hornTip = rig.projectPoint(
+        wx + Math.cos(dishAngle) * 8.5,
+        wy + Math.sin(dishAngle) * 8.5,
+        wz + 48,
+      );
+      ctx.fillStyle = "#D1FAE5";
+      ctx.strokeStyle = "#10B981";
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(
+        dishCenter.x,
+        dishCenter.y,
+        10.5,
+        5.8,
+        Math.sin(dishAngle - cameraYaw) * 0.35,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(dishCenter.x, dishCenter.y);
+      ctx.lineTo(hornTip.x, hornTip.y);
+      ctx.stroke();
+
+      // Expanding 3D sonar pulse ring emitted from horn tip
+      const sonarPhase = (animTick * 0.65 + phase * 0.3) % 1.0;
+      ctx.save();
+      ctx.globalAlpha *= (1.0 - sonarPhase) * 0.68;
+      draw3DOrbitalRing(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 46 + sonarPhase * 10,
+        4 + sonarPhase * 16,
+        0,
+        0,
+        0,
+        "#6EE7B7",
+        1.1,
+        0,
+        "#D1FAE5",
+        18,
+      );
+      ctx.restore();
+    }
   } else if (item.node.node_type === "decision" || item.node.node_type === "outcome") {
-    // ── DECISION MODEL: True 3D Command Citadel & Reactor Complex (拟物指挥要塞大厦) ──
-    draw3DBoxMesh(
-      ctx,
-      rig,
-      wx,
-      wy,
-      wz,
-      24,
-      24,
-      14,
-      "#312E81",
-      "#252266",
-      "#1A184B",
-      "rgba(129, 140, 248, 0.45)",
-    );
-    // Depth-sort West Wing, East Wing, and Central Citadel Tower by 3D camera depth!
-    const citadelParts = [
-      {
-        cx: wx - 15,
-        cy: wy,
-        z0: wz + 14,
-        hx: 7,
-        hy: 10,
-        hz: 18,
-        top: "#4338CA",
-        sA: "#3730A3",
-        sB: "#282278",
-        str: "#818CF8",
-      },
-      {
-        cx: wx + 15,
-        cy: wy,
-        z0: wz + 14,
-        hx: 7,
-        hy: 10,
-        hz: 18,
-        top: "#4338CA",
-        sA: "#3730A3",
-        sB: "#282278",
-        str: "#818CF8",
-      },
-      {
-        cx: wx,
-        cy: wy,
-        z0: wz + 14,
-        hx: 12,
-        hy: 12,
-        hz: 26,
-        top: "#6366F1",
-        sA: "#4F46E5",
-        sB: "#3730A3",
-        str: "#A5B4FC",
-      },
-    ].sort(
-      (a, b) =>
-        rig.projectPoint(b.cx, b.cy, b.z0).depth -
-        rig.projectPoint(a.cx, a.cy, a.z0).depth,
-    );
+    // =========================================================================
+    // ARCHETYPE 2: DECISION / OUTCOME NODE (中枢指挥要塞 / CAD 结构主梁 / 引力奇点星枢)
+    // =========================================================================
+    if (isAstro) {
+      // Astrolabe Cosmos: Cosmic Gravity Nexus Spire + Accretion Halo Ring with 3 Orbiting Star-Motes
+      draw3DCylinderMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz,
+        22,
+        17,
+        12,
+        8,
+        "#2E1065",
+        "#1E1B4B",
+        "rgba(167, 139, 250, 0.48)",
+      );
+      draw3DFrustumMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 12,
+        13,
+        13,
+        6,
+        6,
+        30,
+        "#818CF8",
+        "#6366F1",
+        "#4338CA",
+        "#C4B5FD",
+        animTick * 0.25 + phase,
+      );
+      draw3DOrbitalRing(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 26,
+        25,
+        0.24,
+        -0.20,
+        animTick * 1.25 + phase,
+        "rgba(192, 132, 252, 0.82)",
+        1.4,
+        3,
+        "#FAF9F5",
+        28,
+      );
+    } else {
+      // Chronos Citadel & Silicon CAD Lab: Tapered Brutalist Command Complex + Twin Angled Bastion Wings
+      draw3DFrustumMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz,
+        24,
+        24,
+        20,
+        20,
+        12,
+        isCad ? "#0C4A6E" : "#27245E",
+        isCad ? "#083344" : "#1E1B4B",
+        isCad ? "#05202E" : "#151338",
+        isCad ? "rgba(56, 189, 248, 0.5)" : "rgba(129, 140, 248, 0.45)",
+      );
 
-    for (const p of citadelParts) {
-      draw3DBoxMesh(ctx, rig, p.cx, p.cy, p.z0, p.hx, p.hy, p.hz, p.top, p.sA, p.sB, p.str);
+      // Depth-sort West Wing, East Wing, and Central Tapered Command Spire by 3D camera depth
+      const citadelParts = [
+        {
+          cx: wx - 15,
+          cy: wy,
+          z0: wz + 12,
+          hx0: 7.5,
+          hy0: 11,
+          hx1: 5.5,
+          hy1: 8.5,
+          hz: 19,
+          top: isCad ? "#0284C7" : "#4338CA",
+          sA: isCad ? "#0369A1" : "#3730A3",
+          sB: isCad ? "#075985" : "#282278",
+          str: isCad ? "#38BDF8" : "#818CF8",
+        },
+        {
+          cx: wx + 15,
+          cy: wy,
+          z0: wz + 12,
+          hx0: 7.5,
+          hy0: 11,
+          hx1: 5.5,
+          hy1: 8.5,
+          hz: 19,
+          top: isCad ? "#0284C7" : "#4338CA",
+          sA: isCad ? "#0369A1" : "#3730A3",
+          sB: isCad ? "#075985" : "#282278",
+          str: isCad ? "#38BDF8" : "#818CF8",
+        },
+        {
+          cx: wx,
+          cy: wy,
+          z0: wz + 12,
+          hx0: 12.5,
+          hy0: 12.5,
+          hx1: 8.5,
+          hy1: 8.5,
+          hz: 28,
+          top: isCad ? "#38BDF8" : "#6366F1",
+          sA: isCad ? "#0284C7" : "#4F46E5",
+          sB: isCad ? "#0369A1" : "#3730A3",
+          str: isCad ? "#BAE6FD" : "#A5B4FC",
+        },
+      ].sort(
+        (a, b) =>
+          rig.projectPoint(b.cx, b.cy, b.z0).depth -
+          rig.projectPoint(a.cx, a.cy, a.z0).depth,
+      );
+
+      for (const p of citadelParts) {
+        draw3DFrustumMesh(
+          ctx,
+          rig,
+          p.cx,
+          p.cy,
+          p.z0,
+          p.hx0,
+          p.hy0,
+          p.hx1,
+          p.hy1,
+          p.hz,
+          p.top,
+          p.sA,
+          p.sB,
+          p.str,
+        );
+      }
+
+      if (isCad) {
+        draw3DWireframeBox(
+          ctx,
+          rig,
+          wx,
+          wy,
+          wz,
+          25,
+          25,
+          42,
+          "rgba(56, 189, 248, 0.32)",
+          cadScanRatio,
+          "#38BDF8",
+        );
+      } else {
+        // Levitating Sovereign Crown Ring around the Central Spire (`wz + 36`)
+        draw3DOrbitalRing(
+          ctx,
+          rig,
+          wx,
+          wy,
+          wz + 36,
+          14,
+          0,
+          0,
+          animTick * 1.2 + phase,
+          "rgba(165, 180, 252, 0.72)",
+          1.2,
+          2,
+          "#FAF9F5",
+          22,
+        );
+      }
     }
 
-    // Skyward 3D Command Mast & Beacon (`wz + 40 -> wz + 54`)
+    // Skyward 3D Command Mast & Climbing Beacon Pulse (`wz + 40 -> wz + 55`)
     const mastBase = rig.projectPoint(wx, wy, wz + 40);
-    const mastTop = rig.projectPoint(wx, wy, wz + 54);
-    ctx.strokeStyle = "#A5B4FC";
+    const mastTop = rig.projectPoint(wx, wy, wz + 55);
+    const pulseZ = wz + 40 + ((animTick * 18 + phase * 5) % 15);
+    const pulsePt = rig.projectPoint(wx, wy, pulseZ);
+    ctx.strokeStyle = isCad ? "#7DD3FC" : "#A5B4FC";
     ctx.lineWidth = 1.8;
     ctx.beginPath();
     ctx.moveTo(mastBase.x, mastBase.y);
     ctx.lineTo(mastTop.x, mastTop.y);
     ctx.stroke();
+
+    ctx.fillStyle = "#FAF9F5";
+    ctx.beginPath();
+    ctx.arc(pulsePt.x, pulsePt.y, 2.0, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.fillStyle = accent;
     ctx.beginPath();
-    ctx.arc(mastTop.x, mastTop.y, 3, 0, Math.PI * 2);
+    ctx.arc(mastTop.x, mastTop.y, 3.2, 0, Math.PI * 2);
     ctx.fill();
   } else if (item.node.node_type === "principle" || item.node.layer >= 5) {
-    // ── PRINCIPLE MODEL: True 3D Golden Keystone Temple & Levitating Octahedron (拟物拱顶石圣殿) ──
-    draw3DBoxMesh(ctx, rig, wx, wy, wz, 24, 24, 9, "#78350F", "#5C280B", "#421C07", "#F59E0B");
-    draw3DBoxMesh(
+    // =========================================================================
+    // ARCHETYPE 3: PRINCIPLE NODE (拱顶石圣殿 / CAD 基准晶格 / 恒星拱顶浑天仪)
+    // =========================================================================
+    // Two-tier stepped golden-obsidian ziggurat sanctuary altar
+    draw3DFrustumMesh(
       ctx,
       rig,
       wx,
       wy,
-      wz + 9,
-      17,
-      17,
-      9,
+      wz,
+      25,
+      25,
+      21,
+      21,
+      8,
+      "#78350F",
+      "#5C280B",
+      "#3E1A06",
+      "#F59E0B",
+    );
+    draw3DFrustumMesh(
+      ctx,
+      rig,
+      wx,
+      wy,
+      wz + 8,
+      18,
+      18,
+      14,
+      14,
+      8,
       "#92400E",
       "#78350F",
       "#542409",
       "#FBBF24",
     );
 
-    // Levitating 3D Golden Octahedron Crystal
-    const bob = Math.sin(animTick * 2.4) * 3;
+    // Levitating, Continuously Spinning 3D Golden Octahedron Crystal
+    const bob = Math.sin(animTick * 2.3 + phase) * 3.2;
+    const crystalZ = wz + 34 + bob;
+    const crystalSpin = animTick * 0.95 + phase;
+
+    // Dual Counter-Rotating 3D Celestial Armillary / Gyroscope Halo Rings around the Crystal
+    draw3DOrbitalRing(
+      ctx,
+      rig,
+      wx,
+      wy,
+      crystalZ,
+      19,
+      0.38,
+      0.22,
+      animTick * 1.35 + phase,
+      isCad ? "rgba(56, 189, 248, 0.78)" : "rgba(251, 191, 36, 0.78)",
+      1.3,
+      2,
+      "#FEF3C7",
+      26,
+    );
+    if (isAstro || isFocused) {
+      draw3DOrbitalRing(
+        ctx,
+        rig,
+        wx,
+        wy,
+        crystalZ,
+        23,
+        -0.32,
+        0.28,
+        -animTick * 1.05 + phase,
+        "rgba(245, 158, 11, 0.52)",
+        1.05,
+        1,
+        "#FAF9F5",
+        26,
+      );
+    }
+
     draw3DOctahedronMesh(
       ctx,
       rig,
       wx,
       wy,
-      wz + 35 + bob,
-      10,
-      13,
+      crystalZ,
+      10.5,
+      14,
       "#FDE68A",
       "#D97706",
-      "#F59E0B",
+      "#FBBF24",
+      crystalSpin,
     );
+
+    if (isCad) {
+      draw3DWireframeBox(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz,
+        25,
+        25,
+        48,
+        "rgba(251, 191, 36, 0.34)",
+        cadScanRatio,
+        "#FBBF24",
+      );
+    }
   } else {
-    // ── NOTE / HYPOTHESIS MODEL: True 3D Geodesic Observatory & Pyramid Dome (拟物穹顶观测站) ──
-    draw3DBoxMesh(
+    // =========================================================================
+    // ARCHETYPE 4: NOTE / HYPOTHESIS NODE (全息棱镜观测台 / CAD 球面网壳 / 深空星云棱镜台)
+    // =========================================================================
+    // Octagonal Observatory Drum (`draw3DCylinderMesh`, 8 sides) + Tapered Geodesic Dome Cap
+    draw3DCylinderMesh(
       ctx,
       rig,
       wx,
       wy,
       wz,
-      21,
-      21,
-      12,
-      "#0C4A6E",
-      "#073854",
-      "#04263B",
-      "rgba(56, 189, 248, 0.45)",
-    );
-    draw3DPyramidMesh(
-      ctx,
-      rig,
-      wx,
-      wy,
-      wz + 12,
-      19,
-      19,
+      20,
       18,
-      "#0284C7",
-      "#0369A1",
-      "#7DD3FC",
+      12,
+      8,
+      isAstro ? "#1E1B4B" : "#0C4A6E",
+      isAstro ? "#17153B" : "#073854",
+      isAstro ? "rgba(167, 139, 250, 0.48)" : "rgba(56, 189, 248, 0.48)",
     );
 
-    // 3D Observatory Telescope Barrel protruding from Dome
-    const scopeBase = rig.projectPoint(wx + 2, wy - 2, wz + 22);
-    const scopeTip = rig.projectPoint(wx + 14, wy - 10, wz + 33);
-    ctx.strokeStyle = "#E0F2FE";
-    ctx.lineWidth = 2.4;
-    ctx.beginPath();
-    ctx.moveTo(scopeBase.x, scopeBase.y);
-    ctx.lineTo(scopeTip.x, scopeTip.y);
-    ctx.stroke();
+    if (isAstro) {
+      // Astrolabe Cosmos: Levitating Spinning Prism Core + Dual-Axis Armillary Rings
+      const bob = Math.sin(animTick * 2.0 + phase) * 2.4;
+      draw3DOctahedronMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 26 + bob,
+        9.5,
+        11.5,
+        "#7DD3FC",
+        "#6366F1",
+        "#C4B5FD",
+        -animTick * 0.85 + phase,
+      );
+      draw3DOrbitalRing(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 26 + bob,
+        18,
+        0.34,
+        -0.28,
+        animTick * 1.3 + phase,
+        "rgba(56, 189, 248, 0.72)",
+        1.2,
+        1,
+        "#E0F2FE",
+        24,
+      );
+    } else {
+      // Octagonal Geodesic Dome Cap + Sweeping Telescope Aperture + Orbiting Holographic Data Ring
+      draw3DCylinderMesh(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 12,
+        17.5,
+        6.5,
+        16,
+        8,
+        "#38BDF8",
+        "#0284C7",
+        "#7DD3FC",
+      );
+
+      // Slowly sweeping 3D Observatory Telescope Aperture
+      const sweepYaw = Math.sin(animTick * 0.9 + phase) * 0.45 - 0.55;
+      const scopeBase = rig.projectPoint(wx + Math.cos(sweepYaw) * 3, wy + Math.sin(sweepYaw) * 3, wz + 22);
+      const scopeTip = rig.projectPoint(wx + Math.cos(sweepYaw) * 16, wy + Math.sin(sweepYaw) * 16, wz + 34);
+      ctx.strokeStyle = "#E0F2FE";
+      ctx.lineWidth = 2.3;
+      ctx.beginPath();
+      ctx.moveTo(scopeBase.x, scopeBase.y);
+      ctx.lineTo(scopeTip.x, scopeTip.y);
+      ctx.stroke();
+
+      // Orbiting holographic data ring around the observatory dome
+      draw3DOrbitalRing(
+        ctx,
+        rig,
+        wx,
+        wy,
+        wz + 20,
+        21,
+        -0.22,
+        0.18,
+        animTick * 1.15 + phase,
+        "rgba(125, 211, 252, 0.62)",
+        1.1,
+        1,
+        "#E0F2FE",
+        24,
+      );
+
+      if (isCad) {
+        draw3DWireframeBox(
+          ctx,
+          rig,
+          wx,
+          wy,
+          wz,
+          21,
+          21,
+          32,
+          "rgba(56, 189, 248, 0.32)",
+          cadScanRatio,
+          "#38BDF8",
+        );
+      }
+    }
   }
 
-  // 3. Compact, Crisp Floating Sandbox Nameplate Below the 3D Model (Zero Zoom Jitter!)
+  // ── 3. Theme-Coordinated Floating Sandbox Nameplate Below the 3D Model (Zero Zoom Jitter!) ──
   const bx = item.topX;
   const by = item.topY;
   const plateW = 164;
@@ -8222,8 +9003,24 @@ function drawSkeuomorphicLowPolyNodeModel(
   const plateX = bx - plateW * 0.5;
   const plateY = by + 15;
 
-  ctx.fillStyle = isFocused ? "#161622" : "rgba(12, 12, 18, 0.92)";
-  ctx.strokeStyle = isFocused ? accent : "rgba(255, 255, 255, 0.14)";
+  ctx.fillStyle = isFocused
+    ? isCad
+      ? "#08223D"
+      : isAstro
+        ? "#1A1633"
+        : "#1C1B19"
+    : isCad
+      ? "rgba(5, 19, 36, 0.92)"
+      : isAstro
+        ? "rgba(12, 10, 24, 0.92)"
+        : "rgba(15, 15, 14, 0.92)";
+  ctx.strokeStyle = isFocused
+    ? accent
+    : isCad
+      ? "rgba(56, 189, 248, 0.24)"
+      : isAstro
+        ? "rgba(167, 139, 250, 0.22)"
+        : "rgba(250, 249, 245, 0.14)";
   ctx.lineWidth = isFocused ? 1.5 : 1;
   drawRoundedRect(ctx, plateX, plateY, plateW, plateH, 5);
   ctx.fill();
@@ -8235,11 +9032,11 @@ function drawSkeuomorphicLowPolyNodeModel(
   ctx.arc(plateX + 8, plateY + 10.5, 3, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = "#F4F4F6";
+  ctx.fillStyle = "#FAF9F5";
   ctx.font = `600 10px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(`#${cleanId}`, plateX + 15, plateY + 13.5);
 
-  ctx.fillStyle = "#A1A1AA";
+  ctx.fillStyle = "#A09D96";
   ctx.font = `500 9px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(item.node.node_type.toUpperCase(), plateX + 56, plateY + 13.5);
 
@@ -8250,13 +9047,13 @@ function drawSkeuomorphicLowPolyNodeModel(
   }
 
   if (item.node.event_time) {
-    ctx.fillStyle = "#71717A";
+    ctx.fillStyle = "#6C6A64";
     ctx.font = `500 9px "JetBrains Mono", "SF Mono", monospace`;
     ctx.fillText(item.node.event_time.slice(5), plateX + plateW - 36, plateY + 13.5);
   }
 
   // Single-line cached summary
-  ctx.fillStyle = item.effectiveStatus === "falsified" ? "#71717A" : "#D4D4D8";
+  ctx.fillStyle = item.effectiveStatus === "falsified" ? "#6C6A64" : "#D4D2CA";
   ctx.font = `450 10.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   const oneLine = wrapCjkTextCached(ctx, item.node.content, plateW - 16, 1)[0] ?? "";
   ctx.fillText(oneLine, plateX + 8, plateY + 27.5);

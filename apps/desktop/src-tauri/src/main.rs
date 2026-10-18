@@ -6539,7 +6539,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     <div class="unified-main-stage" id="unified-main-stage" data-stage-mode="canvas" data-drawer-state="peek">
 
       <!-- Layer A: Full-Bleed Spatial Canvas (2D Workflow UX ⇄ 3D Isometric Low-Poly Sandbox) -->
-      <section class="obsidian-graph-pane" id="obsidian-graph-pane">
+      <section class="obsidian-graph-pane" id="obsidian-graph-pane" data-3d-theme-models="chronos_citadel,silicon_cad_lab,astrolabe_cosmos" data-3d-edge-shadow="none">
         <div class="pane-tab-bar">
           <div class="pane-tab-group">
             <button class="ks-btn active" id="scope-btn-project">

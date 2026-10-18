@@ -53,13 +53,13 @@ export function getCatalogModelsForProvider(providerPreset: string): CatalogMode
   const catalogProviders: string[] =
     normalized === "anthropic"
       ? ["anthropic"]
-      : normalized === "deepseek"
-        ? ["deepseek"]
-        : normalized === "openrouter"
-          ? ["openrouter"]
-          : normalized === "magpie"
-            ? ["anthropic", "openai", "deepseek", "google", "moonshotai", "zai", "minimax"]
-            : ["openai", "deepseek", "google", "moonshotai", "zai", "minimax", "xai"];
+      : normalized === "openai"
+        ? ["openai"]
+        : normalized === "deepseek"
+          ? ["deepseek"]
+          : normalized === "openrouter"
+            ? ["openrouter"]
+            : ["openai", "deepseek", "anthropic", "google", "moonshotai", "zai", "minimax", "xai"];
 
   const out: CatalogModelEntry[] = [];
   const seen = new Set<string>();

@@ -305,7 +305,14 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('id="byok-models-chip-list"'));
   assert.ok(html.includes('id="byok-catalog-model-select"'));
   assert.ok(html.includes('id="settings-byok-apikey-input"'));
-  assert.ok(html.includes('data-provider-preset="magpie"'));
+  assert.ok(html.includes('data-ui-library="shadcn-editorial-obsidian"'));
+  assert.ok(html.includes('data-zero-left-border-highlight="true"'));
+  assert.ok(html.includes('data-provider-preset="openai-compatible"'));
+  assert.ok(html.includes('data-provider-preset="openai"'));
+  assert.ok(html.includes('data-provider-preset="anthropic"'));
+  assert.ok(html.includes('<span data-i18n="settings.tabWorkspace">通用</span>'));
+  assert.ok(html.includes('<span data-i18n="settings.tabByok">内置模型 (BYOK)</span>'));
+  assert.ok(html.includes('<span data-i18n="settings.tabMcp">MCP 接入 (推荐)</span>'));
   assert.ok(html.includes('data-active-settings-tab="workspace"'));
   assert.ok(html.includes('data-byok-scope-view="global"'));
   assert.ok(html.includes('data-byok-scope-tab="global"'));
@@ -317,6 +324,7 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('id="settings-byok-provider-select"'));
   assert.ok(html.includes('class="ks-byok-scope-slider"'));
   assert.equal(html.includes("ks-settings-diag"), false);
+  assert.equal(html.includes("border-left:"), false);
 
   await client.setVisualTheme("blueprint_cad");
   assert.ok(renderWorkbenchHudHtml(client.getSnapshot()).includes('data-world-profile="silicon_cad_lab"'));
@@ -762,9 +770,28 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
   const readyHtml = renderWorkbenchHudHtml(snapAfterEnable);
   assert.ok(readyHtml.includes('id="agent-panel-view" data-agent-subview="chat" data-byok-ready="true"'));
 
-  // 3. Verify `@mariozechner/pi-ai` (`models.dev` catalog, shared with `yetone/magpie`) returns curated multi-provider models
-  const magpieCatalog = getCatalogModelsForProvider("magpie");
-  assert.ok(magpieCatalog.length > 5);
-  assert.ok(magpieCatalog.some((m) => m.provider === "anthropic" || m.provider === "openai" || m.provider === "deepseek"));
+  // 3. Verify `@mariozechner/pi-ai` (`models.dev` catalog) supports the 3 providers (`openai-compatible`, `openai`, `anthropic`)
+  const compatCatalog = getCatalogModelsForProvider("openai-compatible");
+  const openaiCatalog = getCatalogModelsForProvider("openai");
+  const anthropicCatalog = getCatalogModelsForProvider("anthropic");
+  assert.ok(compatCatalog.length >= 6);
+  assert.ok(openaiCatalog.every((m) => m.provider === "openai"));
+  assert.ok(anthropicCatalog.every((m) => m.provider === "anthropic"));
+
+  // 4. Verify `shadcn/ui` Editorial Obsidian primitives (`SHADCN_EDITORIAL_OBSIDIAN_TOKENS` & `renderShadcnBadgeHtml`)
+  const { SHADCN_EDITORIAL_OBSIDIAN_TOKENS, renderShadcnBadgeHtml } = await import("./index.ts");
+  assert.equal(SHADCN_EDITORIAL_OBSIDIAN_TOKENS["--background"], "#0f0f0e");
+  assert.equal(SHADCN_EDITORIAL_OBSIDIAN_TOKENS["--primary"], "#faf9f5");
+  const badgeHtml = renderShadcnBadgeHtml({
+    labelHtml: "<span>claude-sonnet-4-20250514 · 主模型</span>",
+    tone: "emerald",
+    active: true,
+    dot: true,
+    className: "ks-model-chip",
+    attrs: 'data-switch-model="claude-sonnet-4-20250514"',
+  });
+  assert.ok(badgeHtml.includes('data-slot="badge"'));
+  assert.ok(badgeHtml.includes('data-slot="badge-dot"'));
+  assert.equal(badgeHtml.includes("border-left"), false);
 });
 

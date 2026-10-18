@@ -588,6 +588,67 @@ test("Critically-damped log-zoom spring provides smooth S-curve damping and zero
   assert.ok(Math.abs(state.zoom - targetAfterWheel) < 1e-3);
 });
 
+test("Zoom-out floor reaches 10% and never undershoots it (whole-vault overview)", async () => {
+  const { applyWheelZoomImpulse, stepCriticallyDampedZoomSpring, ZOOM_MIN, ZOOM_MAX } = await import(
+    "./index.ts"
+  );
+
+  assert.equal(ZOOM_MIN, 0.1, "zoom-out floor must expose a 10% overview");
+  assert.ok(ZOOM_MAX > 1, "zoom-in ceiling stays above 100%");
+
+  const state = {
+    zoom: 0.92,
+    targetZoom: 0.92,
+    logZoomVelocity: 0,
+    panX: 54,
+    panY: 38,
+    targetPanX: 54,
+    targetPanY: 38,
+    panVelX: 0,
+    panVelY: 0,
+    anchorScreenX: 420,
+    anchorScreenY: 260,
+  };
+
+  // 1. Hammer the wheel-out impulse far past the floor: target clamps exactly at `ZOOM_MIN`
+  let framesToFloor = 0;
+  for (let i = 0; i < 200; i++) {
+    applyWheelZoomImpulse(state, 240, 0, 420, 260, false);
+    framesToFloor++;
+    assert.ok(
+      state.targetZoom >= ZOOM_MIN - 1e-12,
+      `targetZoom ${state.targetZoom} dropped below the 10% floor`,
+    );
+    if (Math.abs(state.targetZoom - ZOOM_MIN) < 1e-9) break;
+  }
+  assert.ok(framesToFloor > 4, "reaching the floor should take several wheel notches, not one jump");
+  assert.ok(Math.abs(state.targetZoom - ZOOM_MIN) < 1e-9);
+
+  // 2. The spring settles exactly on the floor without undershooting it
+  let prevZoom = state.zoom;
+  for (let frame = 0; frame < 900; frame++) {
+    stepCriticallyDampedZoomSpring(state, 1 / 120);
+    assert.ok(
+      state.zoom >= ZOOM_MIN - 1e-9,
+      `spring undershot the 10% floor: ${state.zoom}`,
+    );
+    assert.ok(
+      state.zoom <= prevZoom + 1e-9,
+      "spring must decrease monotonically towards the floor (no oscillation)",
+    );
+    prevZoom = state.zoom;
+  }
+  assert.ok(Math.abs(state.zoom - ZOOM_MIN) < 1e-3, `expected 10% overview, got ${state.zoom}`);
+
+  // 3. From the floor the wheel can climb back up again
+  applyWheelZoomImpulse(state, -240, 0, 420, 260, false);
+  assert.ok(state.targetZoom > ZOOM_MIN, "zoom-in must work again from the floor");
+  for (let frame = 0; frame < 240; frame++) {
+    stepCriticallyDampedZoomSpring(state, 1 / 120);
+  }
+  assert.ok(Math.abs(state.zoom - state.targetZoom) < 1e-3);
+});
+
 test("Three-Tier Epistemic Funnel: tokenizes - @source: citations, parses specs, creates source notes, and extracts nodes into cases", async () => {
   const { parseSourceCitationSpec } = await import("./browserEntry.ts");
 

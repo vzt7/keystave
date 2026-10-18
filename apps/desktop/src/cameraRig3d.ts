@@ -567,7 +567,8 @@ export function draw3DOctahedronMesh(
 // CRITICALLY-DAMPED LOG-SPACE ZOOM SPRING & FOCAL-ANCHOR KINEMATICS
 // ============================================================================
 
-export const ZOOM_MIN = 0.45;
+/** Zoom-out floor: `0.10` → a whole-vault overview (10%) for the multi-project 2D/3D map. */
+export const ZOOM_MIN = 0.1;
 export const ZOOM_MAX = 2.1;
 
 export interface ZoomDampingSpringState {

@@ -70,3 +70,11 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 - **Cause**: `#settings-byok-section` carries `class="ks-settings-pane ks-settings-section"`. If `.ks-settings-section` defines `display: flex;` later in the stylesheet than `.ks-settings-pane { display: none; }`, both have `(0, 1, 0)` specificity and the later rule forces `#settings-byok-section` visible on every settings tab.
 - **Fix**: Enforce `.ks-settings-pane { display: none !important; }` with `#ks-settings-modal[data-active-settings-tab="..."] .ks-settings-pane[data-settings-pane="..."] { display: flex !important; }`, omit `display: flex` from `.ks-settings-section`, and sync `pane.hidden = pane.dataset.settingsPane !== tab` in `setActiveSettingsTab`.
 
+### [PIT-15] Lower-canvas 3D slab clipping & particle/grid flicker during zoom and pan
+- **Cause**:
+  1. Placing the inverse SDF ray origin too close to `pPlane` (`ro = pPlane - 450.0 * rd`) causes lower-canvas territory slabs and nodes (where `camDepth < -450.0`) to lie behind `ro` (`t < 0`), slicing the bottom slabs in half while still drawing the `tFloor` shadow.
+  2. Multiplying cumulative `animTick` by a velocity-dependent speed (`animTick * (0.24 + cameraMotionEnergy * 0.16)`), gating particle/crosshair visibility on `cameraMotionEnergy` or `(endGx - startGx)`, or rounding 2D dot spacing (`Math.round(22 * zoom)`) causes particles and grid markers to jump, drift backward, and flash on/off during zoom and pan.
+- **Fix**:
+  - Place the SDF ray origin at `ro = pPlane - 6000.0 * rd` (`tMax = 12000.0`) and use perpendicular ray-sphere intersection (`perp = oc - dot(oc, rd) * rd`) in [`sdfStudioRenderer.ts`](../../apps/desktop/src/sdfStudioRenderer.ts).
+  - Keep edge particle speed and opacity strictly constant (independent of `cameraMotionEnergy` and `viewCenterWorldX`), use unrounded world-locked dot spacing (`worldStep * zoom`), and sample 3D ground grid lines along `gridStep`-aligned world vertices in [`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts).
+

@@ -190,10 +190,10 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "top.editing": "编辑中...",
     "top.syncing": "同步中...",
     "top.undo": "撤销",
-    "theme.maquette": "白膜建筑模型（默认）",
-    "theme.glass": "玻璃光体",
-    "theme.tabletop": "桌游棋子",
-    "theme.terrain": "地形等高线",
+    "theme.maquette": "宇宙星轨（默认）",
+    "theme.glass": "天空浮岛",
+    "theme.tabletop": "赛博夜城",
+    "theme.terrain": "纪念碑绿洲",
     "layout.dag": "按因果层级排列（推荐）",
     "layout.chrono": "按时间先后排列",
     "layout.radial": "按核心主体聚合",
@@ -461,10 +461,10 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "help.scEsc": "Close dialog / Peek drawer",
     "help.clickAway": "Click empty canvas to dismiss drawer",
     "top.undo": "Undo",
-    "theme.maquette": "Plaster Maquette (Default)",
-    "theme.glass": "Frosted Glass",
-    "theme.tabletop": "Tabletop Pieces",
-    "theme.terrain": "Topographic Relief",
+    "theme.maquette": "Deep Cosmos (Default)",
+    "theme.glass": "Celestial Sky Island",
+    "theme.tabletop": "Cyber Metropolis",
+    "theme.terrain": "Monument Oasis",
     "layout.dag": "Causal Hierarchy (Recommended)",
     "layout.chrono": "Chronological Timeline",
     "layout.radial": "Entity Hub",
@@ -6493,7 +6493,7 @@ function drawScreenBackdrop(
     if (nativeWgpuUnderlay) {
       ctx.clearRect(0, 0, w, h);
     } else {
-      ctx.fillStyle = "#09090C";
+      ctx.fillStyle = "#090B12";
       ctx.fillRect(0, 0, w, h);
     }
 
@@ -6515,55 +6515,221 @@ function drawScreenBackdrop(
   if (nativeWgpuUnderlay) {
     ctx.clearRect(0, 0, w, h);
   } else {
-    ctx.fillStyle =
-      theme === "glass"
-        ? "#07090F"
-        : theme === "tabletop"
-          ? "#16110C"
-          : theme === "terrain"
-            ? "#0A121C"
-            : "#121214";
-    ctx.fillRect(0, 0, w, h);
-  }
+    ctx.save();
+    // 1. Harmonious World-Scene Skybox Base Fill & Atmospheric Glows (100% pitch/tilt stable)
+    if (theme === "glass") {
+      // 天空浮岛 (Celestial Sky Sanctuary): Deep twilight-azure sky + warm golden-hour cloud glow
+      ctx.fillStyle = "#0B1628";
+      ctx.fillRect(0, 0, w, h);
 
-  void animTick;
+      const sunGlow = ctx.createRadialGradient(
+        w * 0.72,
+        h * 0.18,
+        10,
+        w * 0.72,
+        h * 0.18,
+        Math.max(w, h) * 0.65,
+      );
+      sunGlow.addColorStop(0, "rgba(251, 191, 36, 0.13)");
+      sunGlow.addColorStop(0.45, "rgba(56, 189, 248, 0.09)");
+      sunGlow.addColorStop(1, "rgba(11, 22, 40, 0.0)");
+      ctx.fillStyle = sunGlow;
+      ctx.fillRect(0, 0, w, h);
+
+      // Soft drifting distant cloud wisps (parallax-locked to panX/panY with gentle wind drift)
+      const cloudBands = [
+        { x: 0.18, y: 0.14, rx: 140, ry: 26, alpha: 0.045, speed: 4.5 },
+        { x: 0.56, y: 0.10, rx: 185, ry: 32, alpha: 0.04, speed: 3.2 },
+        { x: 0.84, y: 0.22, rx: 155, ry: 28, alpha: 0.05, speed: 5.1 },
+        { x: 0.28, y: 0.86, rx: 190, ry: 34, alpha: 0.035, speed: 3.8 },
+      ];
+      for (const cb of cloudBands) {
+        const cx =
+          (((cb.x * w + panX * 0.05 + animTick * cb.speed) % (w + 320)) + (w + 320)) %
+            (w + 320) -
+          160;
+        const cy = cb.y * h + Math.sin(animTick * 0.35 + cb.x * 6) * 4;
+        ctx.fillStyle = `rgba(224, 242, 254, ${cb.alpha})`;
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, cb.rx, cb.ry, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx - cb.rx * 0.42, cy + 5, cb.rx * 0.65, cb.ry * 0.8, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx + cb.rx * 0.45, cy + 4, cb.rx * 0.6, cb.ry * 0.75, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (theme === "tabletop") {
+      // 赛博夜城 (Cyber Metropolis): Midnight obsidian-violet sky + dual cyan/magenta neon smog + distant skyline
+      ctx.fillStyle = "#060611";
+      ctx.fillRect(0, 0, w, h);
+
+      const cyanBloom = ctx.createRadialGradient(
+        w * 0.25,
+        h * 0.22,
+        12,
+        w * 0.25,
+        h * 0.22,
+        Math.max(w, h) * 0.58,
+      );
+      cyanBloom.addColorStop(0, "rgba(6, 182, 212, 0.13)");
+      cyanBloom.addColorStop(1, "rgba(6, 6, 17, 0.0)");
+      ctx.fillStyle = cyanBloom;
+      ctx.fillRect(0, 0, w, h);
+
+      const magBloom = ctx.createRadialGradient(
+        w * 0.78,
+        h * 0.72,
+        12,
+        w * 0.78,
+        h * 0.72,
+        Math.max(w, h) * 0.58,
+      );
+      magBloom.addColorStop(0, "rgba(217, 70, 239, 0.11)");
+      magBloom.addColorStop(1, "rgba(6, 6, 17, 0.0)");
+      ctx.fillStyle = magBloom;
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle distant procedural cyberpunk city skyline along the top-background horizon
+      const skylineBaseY = 74;
+      ctx.fillStyle = "rgba(12, 14, 30, 0.55)";
+      const towerCount = Math.min(36, Math.ceil(w / 48));
+      for (let i = 0; i < towerCount; i++) {
+        const seed = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
+        const frac = seed - Math.floor(seed);
+        const tw = 22 + Math.floor(frac * 24);
+        const th = 16 + Math.floor(((frac * 17) % 1) * 42);
+        const tx = i * 48 + ((panX * 0.03) % 48);
+        ctx.fillRect(tx, skylineBaseY - th, tw, th);
+        if (i % 3 === 0) {
+          ctx.fillStyle = i % 6 === 0 ? "rgba(6, 182, 212, 0.28)" : "rgba(217, 70, 239, 0.24)";
+          ctx.fillRect(tx + 3, skylineBaseY - th + 3, tw - 6, 1.5);
+          ctx.fillStyle = "rgba(12, 14, 30, 0.55)";
+        }
+      }
+    } else if (theme === "terrain") {
+      // 纪念碑绿洲 (Monument Oasis): Twilight plum-indigo vault + terracotta-rose horizon + sacred constellations
+      ctx.fillStyle = "#120D1D";
+      ctx.fillRect(0, 0, w, h);
+
+      const oasisGlow = ctx.createRadialGradient(
+        w * 0.5,
+        h * 0.2,
+        10,
+        w * 0.5,
+        h * 0.2,
+        Math.max(w, h) * 0.68,
+      );
+      oasisGlow.addColorStop(0, "rgba(244, 114, 182, 0.11)");
+      oasisGlow.addColorStop(0.5, "rgba(251, 146, 60, 0.08)");
+      oasisGlow.addColorStop(1, "rgba(18, 13, 29, 0.0)");
+      ctx.fillStyle = oasisGlow;
+      ctx.fillRect(0, 0, w, h);
+
+      // Sacred geometric constellation lines & stars in upper twilight sky
+      ctx.strokeStyle = "rgba(251, 191, 36, 0.11)";
+      ctx.fillStyle = "rgba(253, 230, 138, 0.45)";
+      ctx.lineWidth = 0.8;
+      const constPts = [
+        [0.14, 0.12],
+        [0.21, 0.08],
+        [0.27, 0.14],
+        [0.33, 0.10],
+        [0.72, 0.11],
+        [0.79, 0.07],
+        [0.85, 0.13],
+      ];
+      ctx.beginPath();
+      for (let i = 0; i < constPts.length; i++) {
+        const px = constPts[i][0] * w + panX * 0.02;
+        const py = constPts[i][1] * h + panY * 0.02;
+        if (i === 0 || i === 4) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+      for (const [cx, cy] of constPts) {
+        const px = cx * w + panX * 0.02;
+        const py = cy * h + panY * 0.02;
+        ctx.beginPath();
+        ctx.arc(px, py, 1.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      // 宇宙星轨 (Deep Cosmos / Astral Orrery — Default `maquette`):
+      // Deep astral obsidian-indigo void + nebula clouds + twinkling starfield + ecliptic rings
+      ctx.fillStyle = "#060915";
+      ctx.fillRect(0, 0, w, h);
+
+      const nebula1 = ctx.createRadialGradient(
+        w * 0.28,
+        h * 0.26,
+        10,
+        w * 0.28,
+        h * 0.26,
+        Math.max(w, h) * 0.56,
+      );
+      nebula1.addColorStop(0, "rgba(79, 70, 229, 0.15)");
+      nebula1.addColorStop(0.55, "rgba(14, 165, 233, 0.08)");
+      nebula1.addColorStop(1, "rgba(6, 9, 21, 0.0)");
+      ctx.fillStyle = nebula1;
+      ctx.fillRect(0, 0, w, h);
+
+      const nebula2 = ctx.createRadialGradient(
+        w * 0.76,
+        h * 0.68,
+        10,
+        w * 0.76,
+        h * 0.68,
+        Math.max(w, h) * 0.52,
+      );
+      nebula2.addColorStop(0, "rgba(56, 189, 248, 0.11)");
+      nebula2.addColorStop(0.6, "rgba(168, 85, 247, 0.06)");
+      nebula2.addColorStop(1, "rgba(6, 9, 21, 0.0)");
+      ctx.fillStyle = nebula2;
+      ctx.fillRect(0, 0, w, h);
+
+      // Deterministic 45-star deep-space starfield (zero tilt-angle flicker)
+      for (let i = 0; i < 45; i++) {
+        const s1 = Math.sin(i * 91.7 + 13.1) * 43758.5453;
+        const s2 = Math.cos(i * 47.3 + 29.7) * 28411.9132;
+        const fx = s1 - Math.floor(s1);
+        const fy = s2 - Math.floor(s2);
+        const sx = (((fx * w + panX * 0.03) % w) + w) % w;
+        const sy = (((fy * h + panY * 0.03) % h) + h) % h;
+        const twinkle = 0.28 + 0.42 * (0.5 + 0.5 * Math.sin(animTick * 1.4 + i * 2.1));
+        const r = i % 7 === 0 ? 1.6 : 1.0;
+        ctx.fillStyle =
+          i % 5 === 0
+            ? `rgba(125, 211, 252, ${twinkle.toFixed(3)})`
+            : i % 9 === 0
+              ? `rgba(253, 224, 71, ${twinkle.toFixed(3)})`
+              : `rgba(241, 245, 249, ${twinkle.toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
 
   // True 4x4 Perspective-Blended 3D Ground Grid projected through `activeSandboxCameraRig`
   if (SANDBOX_GRID_STEP * zoom >= 12) {
     const rig = activeSandboxCameraRig;
-    const screenCorners = [
-      { sx: -w * 0.25, sy: -h * 0.25 },
-      { sx: w * 1.25, sy: -h * 0.25 },
-      { sx: w * 1.25, sy: h * 1.25 },
-      { sx: -w * 0.25, sy: h * 1.25 },
-    ];
-    let minGx = Number.POSITIVE_INFINITY;
-    let maxGx = Number.NEGATIVE_INFINITY;
-    let minGy = Number.POSITIVE_INFINITY;
-    let maxGy = Number.NEGATIVE_INFINITY;
+    const centerWorldX = (w * 0.5 - panX) / zoom;
+    const centerWorldY = (h * 0.5 - panY) / zoom;
+    const focusGround = rig.unprojectPointToGround(centerWorldX, centerWorldY);
 
-    for (const c of screenCorners) {
-      const worldX = (c.sx - panX) / zoom;
-      const worldY = (c.sy - panY) / zoom;
-      // Expand around lookAt by 2.25x to compensate for perspective foreshortening (wClip up to 2.2)
-      // so the ground grid never cuts off in the lower or upper region of the viewport.
-      const expX = rig.lookAtX + (worldX - rig.lookAtX) * 2.25;
-      const expY = rig.lookAtY + (worldY - rig.lookAtY) * 2.25;
-      const gPt = rig.unprojectPointToGround(expX, expY);
-      minGx = Math.min(minGx, gPt.wx);
-      maxGx = Math.max(maxGx, gPt.wx);
-      minGy = Math.min(minGy, gPt.wy);
-      maxGy = Math.max(maxGy, gPt.wy);
-    }
-
-    // Determine gridStep strictly from zoom and align startGx/startGy to gridStep
     const gridStep = zoom < 0.32 ? SANDBOX_GRID_STEP * 2 : SANDBOX_GRID_STEP;
-    const startGx = Math.floor(minGx / gridStep) * gridStep;
-    const endGx = Math.ceil(maxGx / gridStep) * gridStep;
-    const startGy = Math.floor(minGy / gridStep) * gridStep;
-    const endGy = Math.ceil(maxGy / gridStep) * gridStep;
+    const halfSpan = Math.min(2600, Math.ceil(1500 / Math.max(0.35, zoom)));
+    const startGx = Math.floor((focusGround.wx - halfSpan) / gridStep) * gridStep;
+    const endGx = Math.ceil((focusGround.wx + halfSpan) / gridStep) * gridStep;
+    const startGy = Math.floor((focusGround.wy - halfSpan) / gridStep) * gridStep;
+    const endGy = Math.ceil((focusGround.wy + halfSpan) / gridStep) * gridStep;
 
-    const toScreen = (gx: number, gy: number) => {
+    const perspStrength = 1.0 - rig.orthoBlend;
+    const toScreenSafe = (gx: number, gy: number) => {
+      const dx = gx - rig.lookAtX;
+      const dy = gy - rig.lookAtY;
+      const camDepth = dx * rig.depthAxis[0] + dy * rig.depthAxis[1];
+      const wClip = 1.0 + (perspStrength * camDepth) / rig.focalDistance;
+      if (wClip < 0.48 || wClip > 2.05) return null;
       const p = rig.projectPoint(gx, gy, 0);
       return {
         x: panX + p.x * zoom,
@@ -6574,51 +6740,72 @@ function drawScreenBackdrop(
     ctx.save();
     ctx.strokeStyle =
       theme === "glass"
-        ? "rgba(125, 211, 252, 0.045)"
+        ? "rgba(186, 230, 253, 0.05)"
         : theme === "tabletop"
-          ? "rgba(217, 119, 6, 0.045)"
+          ? "rgba(6, 182, 212, 0.065)"
           : theme === "terrain"
-            ? "rgba(56, 189, 248, 0.06)"
-            : "rgba(232, 217, 181, 0.036)";
+            ? "rgba(251, 191, 36, 0.055)"
+            : "rgba(56, 189, 248, 0.055)";
     ctx.lineWidth = 1;
     ctx.beginPath();
 
-    // Sample along each grid line at `segStep` intervals so vertices never hit distant wClip clamp drift
-    const segStep = gridStep * 4;
+    // Step strictly along world-aligned multiples of `segStep` so vertices never shift when startGx/startGy changes
+    const segStep = gridStep * 2;
+    const segStartGx = Math.floor(startGx / segStep) * segStep;
+    const segEndGx = Math.ceil(endGx / segStep) * segStep;
+    const segStartGy = Math.floor(startGy / segStep) * segStep;
+    const segEndGy = Math.ceil(endGy / segStep) * segStep;
+
     for (let gx = startGx; gx <= endGx; gx += gridStep) {
-      const firstPt = toScreen(gx, startGy);
-      ctx.moveTo(firstPt.x, firstPt.y);
-      for (let gy = startGy + segStep; gy < endGy; gy += segStep) {
-        const midPt = toScreen(gx, gy);
-        ctx.lineTo(midPt.x, midPt.y);
+      let penDown = false;
+      for (let gy = segStartGy; gy <= segEndGy; gy += segStep) {
+        const pt = toScreenSafe(gx, gy);
+        if (!pt) {
+          penDown = false;
+          continue;
+        }
+        if (!penDown) {
+          ctx.moveTo(pt.x, pt.y);
+          penDown = true;
+        } else {
+          ctx.lineTo(pt.x, pt.y);
+        }
       }
-      const lastPt = toScreen(gx, endGy);
-      ctx.lineTo(lastPt.x, lastPt.y);
     }
     for (let gy = startGy; gy <= endGy; gy += gridStep) {
-      const firstPt = toScreen(startGx, gy);
-      ctx.moveTo(firstPt.x, firstPt.y);
-      for (let gx = startGx + segStep; gx < endGx; gx += segStep) {
-        const midPt = toScreen(gx, gy);
-        ctx.lineTo(midPt.x, midPt.y);
+      let penDown = false;
+      for (let gx = segStartGx; gx <= segEndGx; gx += segStep) {
+        const pt = toScreenSafe(gx, gy);
+        if (!pt) {
+          penDown = false;
+          continue;
+        }
+        if (!penDown) {
+          ctx.moveTo(pt.x, pt.y);
+          penDown = true;
+        } else {
+          ctx.lineTo(pt.x, pt.y);
+        }
       }
-      const lastPt = toScreen(endGx, gy);
-      ctx.lineTo(lastPt.x, lastPt.y);
     }
     ctx.stroke();
 
-    // Cartographic survey crosshairs (`+`) for `terrain` theme (world-locked, smooth zoom fade, zero pan/zoom flicker)
-    if (theme === "terrain") {
+    // World-locked survey crosshairs (`+`) for Cosmos (`maquette`) and Monument Oasis (`terrain`)
+    if (theme === "terrain" || theme === "maquette") {
       const majorStep = SANDBOX_GRID_STEP * 4;
-      const mStartX = Math.floor(minGx / majorStep) * majorStep;
-      const mStartY = Math.floor(minGy / majorStep) * majorStep;
-      const crossAlpha = Math.max(0.04, Math.min(0.22, (zoom - 0.15) * 0.45));
-      ctx.strokeStyle = `rgba(56, 189, 248, ${crossAlpha.toFixed(3)})`;
+      const mStartX = Math.floor(startGx / majorStep) * majorStep;
+      const mStartY = Math.floor(startGy / majorStep) * majorStep;
+      const crossAlpha = Math.max(0.04, Math.min(0.20, (zoom - 0.15) * 0.42));
+      ctx.strokeStyle =
+        theme === "terrain"
+          ? `rgba(251, 191, 36, ${crossAlpha.toFixed(3)})`
+          : `rgba(56, 189, 248, ${crossAlpha.toFixed(3)})`;
       ctx.lineWidth = 1;
       ctx.beginPath();
       for (let gx = mStartX; gx <= endGx; gx += majorStep) {
         for (let gy = mStartY; gy <= endGy; gy += majorStep) {
-          const pt = toScreen(gx, gy);
+          const pt = toScreenSafe(gx, gy);
+          if (!pt) continue;
           ctx.moveTo(pt.x - 4, pt.y);
           ctx.lineTo(pt.x + 4, pt.y);
           ctx.moveTo(pt.x, pt.y - 4);
@@ -7472,7 +7659,7 @@ function render3DIsometricSandboxScene(
             : archetype === "falsified_relic"
               ? 4
               : 0;
-    const accentHex = statusAccentColor(item.effectiveStatus, item.node.branch_id);
+    const accentHex = statusAccentColor(item.effectiveStatus, item.node.branch_id, theme);
     return {
       wx: item.wx,
       wy: item.wy,
@@ -7502,17 +7689,19 @@ function render3DIsometricSandboxScene(
     nodes: sdfNodes,
   };
 
-  // ── Layer 1: GPU Per-Pixel SDF Raymarched Bevelled Territory Slabs + Soft Contact Shadows ──
+  // ── Layer 1: GPU Per-Pixel SDF Raymarched Bevelled Territory Slabs + Soft Contact Shadows + Peripheral 3D Diorama Props ──
   const gpuSlabsRendered = sharedSdfStudioRenderer.renderSlabsPass(ctx, sdfScene);
   for (const t of preparedTerritories) {
+    const clampedMaxX = Math.max(t.smoothBnd.minX + 220, t.smoothBnd.maxX);
+    const clampedMaxY = Math.max(t.smoothBnd.minY + 160, t.smoothBnd.maxY);
     if (!gpuSlabsRendered) {
       drawLowPolySandboxIsland(
         ctx,
         theme,
         t.smoothBnd.minX,
         t.smoothBnd.minY,
-        t.smoothBnd.maxX,
-        t.smoothBnd.maxY,
+        clampedMaxX,
+        clampedMaxY,
         rig,
         t.bnd.info,
         t.bnd.nodeCount,
@@ -7525,13 +7714,25 @@ function render3DIsometricSandboxScene(
         theme,
         t.smoothBnd.minX,
         t.smoothBnd.minY,
-        Math.max(t.smoothBnd.minX + 220, t.smoothBnd.maxX),
+        clampedMaxX,
         rig,
         t.bnd.info,
         t.bnd.nodeCount,
         t.focusAlpha,
       );
     }
+    // Render theme-specific 3D peripheral environmental diorama props on the island margins
+    drawTerritorySceneProps3D(
+      ctx,
+      theme,
+      t.smoothBnd.minX,
+      t.smoothBnd.minY,
+      clampedMaxX,
+      clampedMaxY,
+      rig,
+      t.focusAlpha,
+      animTick,
+    );
   }
 
   // ── Layer 2: Shadowless Theme-Coordinated 3D Causal Light-Threads (无地面阴影 · 立体流光能量轨) ──
@@ -7552,24 +7753,26 @@ function render3DIsometricSandboxScene(
       selectedCleanId !== null && (sClean === selectedCleanId || tClean === selectedCleanId);
     const inSpot = !spotlightSet || (spotlightSet.has(sClean) && spotlightSet.has(tClean));
 
-    // Theme-aware edge color palette (`maquette`, `glass`, `tabletop`, `terrain`)
+    // Harmonized World-Scene edge color palette (`maquette` Cosmos, `glass` Sky, `tabletop` Cyber, `terrain` Oasis)
     const pipeColor = isNeg
       ? theme === "terrain"
-        ? "#F97316"
-        : "#E14D43"
+        ? "#FB7185"
+        : theme === "tabletop"
+          ? "#F43F5E"
+          : "#F87171"
       : isWhatIf
-        ? theme === "glass"
-          ? "#C084FC"
-          : "#818CF8"
+        ? theme === "tabletop"
+          ? "#E879F9"
+          : "#A78BFA"
         : isCrossDoc
-          ? "#F59E0B"
+          ? "#FBBF24"
           : theme === "glass"
-            ? "#7DD3FC"
+            ? "#34D399" // Celestial Sky: serene celadon-wind stream
             : theme === "tabletop"
-              ? "#F59E0B"
+              ? "#06B6D4" // Cyber Metropolis: electric neon cyan data-bus
               : theme === "terrain"
-                ? "#38BDF8"
-                : "#E8D9B5"; // maquette warm ivory-gold arc
+                ? "#FBBF24" // Monument Oasis: sacred sun-gold aqueduct thread
+                : "#38BDF8"; // Deep Cosmos (`maquette`): astral starlight cyan-blue orbit
 
     // Steady, world-locked edge opacity & constant-velocity particle phase (zero flicker or phase drift on zoom/pan)
     const edgeAlpha = isDirectSelected
@@ -7578,7 +7781,7 @@ function render3DIsometricSandboxScene(
         ? inSpot
           ? 0.64
           : 0.09
-        : 0.42;
+        : 0.44;
 
     ctx.save();
 
@@ -7598,7 +7801,7 @@ function render3DIsometricSandboxScene(
     );
 
     // Pass 1: Soft Atmospheric Outer Halo (replaces ground shadows with clean 3D optical bloom)
-    ctx.globalAlpha = edgeAlpha * (theme === "terrain" ? 0.16 : 0.22);
+    ctx.globalAlpha = edgeAlpha * (theme === "terrain" ? 0.18 : 0.24);
     ctx.strokeStyle = pipeColor;
     ctx.lineWidth = isDirectSelected ? 5.0 : isCrossDoc ? 3.5 : 2.6;
     ctx.beginPath();
@@ -7640,7 +7843,7 @@ function render3DIsometricSandboxScene(
 
     // Pass 3: Theme-Coordinated 3D Emitter/Receiver Terminals & Directional Chevron
     if (isDirectSelected || (inSpot && edgeAlpha > 0.26)) {
-      ctx.fillStyle = theme === "tabletop" ? "#FBBF24" : pipeColor;
+      ctx.fillStyle = theme === "tabletop" ? "#E879F9" : pipeColor;
       ctx.beginPath();
       ctx.arc(startX, startY, isDirectSelected ? 2.4 : 1.8, 0, Math.PI * 2);
       ctx.arc(endX, endY, isDirectSelected ? 2.4 : 1.8, 0, Math.PI * 2);
@@ -7797,6 +8000,308 @@ function render3DIsometricSandboxScene(
 }
 
 /**
+ * 3D Peripheral Environmental Diorama Props rendered on the corners/edges of each territory island:
+ * - `maquette` (宇宙星轨 Deep Cosmos): Deep-Space Radio Telescope Dish + Floating Asteroid/Crystal Cluster
+ * - `glass` (天空浮岛 Celestial Sky): 3D Volumetric Cloud Cushions + Sacred Wind Bonsai + Floating Sky Lantern
+ * - `tabletop` (赛博夜城 Cyber Metropolis): Peripheral Neon Micro-Skyscrapers + Holo-Billboard + Helipad `H`
+ * - `terrain` (纪念碑绿洲 Monument Oasis): Stepped Sandstone Ziggurat Pyramid + Oasis Palm & Turquoise Basin
+ */
+function drawTerritorySceneProps3D(
+  ctx: CanvasRenderingContext2D,
+  theme: string,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  rig: KeystoneCameraRig3D,
+  focusAlpha: number,
+  animTick: number,
+) {
+  const propAlpha = 0.52 + focusAlpha * 0.42;
+  ctx.save();
+  ctx.globalAlpha = propAlpha;
+
+  const neX = maxX - 34;
+  const neY = minY + 30;
+  const swX = minX + 34;
+  const swY = maxY - 30;
+  const seX = maxX - 36;
+  const seY = maxY - 32;
+
+  if (theme === "glass") {
+    // ── 天空浮岛 (Celestial Sky Sanctuary): Puffy 3D Cloud Clusters, Wind Bonsai & Floating Lantern ──
+    const drawCloudCluster = (wx: number, wy: number, wz: number, scale: number) => {
+      const c0 = rig.projectPoint(wx, wy, wz);
+      const cL = rig.projectPoint(wx - 12 * scale, wy + 4 * scale, wz - 2);
+      const cR = rig.projectPoint(wx + 13 * scale, wy - 3 * scale, wz - 1);
+      // Warm underside tint
+      ctx.fillStyle = "rgba(186, 230, 253, 0.45)";
+      ctx.beginPath();
+      ctx.arc(c0.x, c0.y + 3 * scale, 10 * scale, 0, Math.PI * 2);
+      ctx.arc(cL.x, cL.y + 2 * scale, 7.5 * scale, 0, Math.PI * 2);
+      ctx.arc(cR.x, cR.y + 2 * scale, 8 * scale, 0, Math.PI * 2);
+      ctx.fill();
+      // Sunlit alabaster cloud puffs
+      ctx.fillStyle = "rgba(248, 250, 252, 0.88)";
+      ctx.beginPath();
+      ctx.arc(c0.x, c0.y, 10.5 * scale, 0, Math.PI * 2);
+      ctx.arc(cL.x, cL.y, 7.8 * scale, 0, Math.PI * 2);
+      ctx.arc(cR.x, cR.y, 8.2 * scale, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    const bob1 = Math.sin(animTick * 1.3 + minX * 0.01) * 3.5;
+    const bob2 = Math.cos(animTick * 1.1 + minY * 0.01) * 3.5;
+    drawCloudCluster(neX, neY, 6 + bob1, 1.0);
+    drawCloudCluster(swX, swY, 4 + bob2, 0.85);
+
+    // Floating Golden Sky Lantern above NE cloud
+    const lanternPt = rig.projectPoint(neX - 6, neY - 4, 22 + bob1 * 1.4);
+    ctx.fillStyle = "rgba(251, 191, 36, 0.28)";
+    ctx.beginPath();
+    ctx.arc(lanternPt.x, lanternPt.y, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#FDE68A";
+    ctx.strokeStyle = "#D97706";
+    ctx.lineWidth = 0.9;
+    drawRoundedRect(ctx, lanternPt.x - 3.2, lanternPt.y - 4.5, 6.4, 9, 2.5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Sacred Wind Bonsai Pine on SE terrace corner
+    const bBase = rig.projectPoint(seX, seY, 0);
+    const bTrunk = rig.projectPoint(seX + 3, seY - 2, 12);
+    const bCanopy1 = rig.projectPoint(seX + 5, seY - 3, 15);
+    const bCanopy2 = rig.projectPoint(seX - 4, seY + 2, 11);
+    ctx.strokeStyle = "#785A46";
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(bBase.x, bBase.y);
+    ctx.quadraticCurveTo(bBase.x - 3, (bBase.y + bTrunk.y) * 0.5, bTrunk.x, bTrunk.y);
+    ctx.stroke();
+    ctx.fillStyle = "#10B981";
+    ctx.beginPath();
+    ctx.ellipse(bCanopy1.x, bCanopy1.y, 11, 5.5, 0, 0, Math.PI * 2);
+    ctx.ellipse(bCanopy2.x, bCanopy2.y, 8.5, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#6EE7B7";
+    ctx.beginPath();
+    ctx.ellipse(bCanopy1.x - 1, bCanopy1.y - 1.5, 7.5, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (theme === "tabletop") {
+    // ── 赛博夜城 (Cyber Metropolis): Peripheral Micro-Skyscraper, Holo-Billboard & Rooftop Helipad `H` ──
+    const drawMiniTower = (wx: number, wy: number, halfW: number, height: number, neonColor: string) => {
+      const b0 = rig.projectPoint(wx - halfW, wy - halfW, 0);
+      const b1 = rig.projectPoint(wx + halfW, wy - halfW, 0);
+      const b2 = rig.projectPoint(wx + halfW, wy + halfW, 0);
+      const b3 = rig.projectPoint(wx - halfW, wy + halfW, 0);
+      const t0 = rig.projectPoint(wx - halfW, wy - halfW, height);
+      const t1 = rig.projectPoint(wx + halfW, wy - halfW, height);
+      const t2 = rig.projectPoint(wx + halfW, wy + halfW, height);
+      const t3 = rig.projectPoint(wx - halfW, wy + halfW, height);
+
+      ctx.fillStyle = "#0F172A";
+      ctx.strokeStyle = neonColor;
+      ctx.lineWidth = 0.85;
+      ctx.beginPath();
+      ctx.moveTo(b3.x, b3.y);
+      ctx.lineTo(b2.x, b2.y);
+      ctx.lineTo(t2.x, t2.y);
+      ctx.lineTo(t3.x, t3.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#1E293B";
+      ctx.beginPath();
+      ctx.moveTo(b1.x, b1.y);
+      ctx.lineTo(b2.x, b2.y);
+      ctx.lineTo(t2.x, t2.y);
+      ctx.lineTo(t1.x, t1.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#090D1A";
+      ctx.beginPath();
+      ctx.moveTo(t0.x, t0.y);
+      ctx.lineTo(t1.x, t1.y);
+      ctx.lineTo(t2.x, t2.y);
+      ctx.lineTo(t3.x, t3.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    };
+
+    drawMiniTower(neX, neY, 9, 26, "rgba(6, 182, 212, 0.7)");
+    drawMiniTower(neX - 18, neY + 8, 7, 17, "rgba(217, 70, 239, 0.65)");
+
+    // Floating Holographic Billboard above NE mini-towers
+    const holoZ = 33 + Math.sin(animTick * 2.0) * 1.5;
+    const hL = rig.projectPoint(neX - 16, neY, holoZ);
+    const hR = rig.projectPoint(neX + 6, neY, holoZ);
+    ctx.fillStyle = "rgba(6, 182, 212, 0.16)";
+    ctx.strokeStyle = "#22D3EE";
+    ctx.lineWidth = 1;
+    drawRoundedRect(ctx, Math.min(hL.x, hR.x), hL.y - 8, Math.max(18, Math.abs(hR.x - hL.x)), 10, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cyber Helipad `H` on SW Plaza Corner
+    draw3DOrbitalRing(
+      ctx,
+      rig,
+      swX,
+      swY,
+      0.6,
+      14,
+      0.0,
+      0.0,
+      animTick * 0.8,
+      "rgba(6, 182, 212, 0.55)",
+      1.1,
+      2,
+      "#22D3EE",
+    );
+    const hCenter = rig.projectPoint(swX, swY, 0.8);
+    ctx.fillStyle = "rgba(6, 182, 212, 0.75)";
+    ctx.font = `700 8px "JetBrains Mono", monospace`;
+    ctx.textAlign = "center";
+    ctx.fillText("H", hCenter.x, hCenter.y + 3);
+    ctx.textAlign = "start";
+  } else if (theme === "terrain") {
+    // ── 纪念碑绿洲 (Monument Oasis): Stepped Sandstone Ziggurat + Oasis Palm & Turquoise Basin ──
+    const drawStepTier = (wx: number, wy: number, r: number, z0: number, z1: number, color: string) => {
+      const p0 = rig.projectPoint(wx - r, wy + r, z0);
+      const p1 = rig.projectPoint(wx + r, wy + r, z0);
+      const p2 = rig.projectPoint(wx + r, wy - r, z1);
+      const p3 = rig.projectPoint(wx - r, wy - r, z1);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.lineTo(p3.x, p3.y);
+      ctx.closePath();
+      ctx.fill();
+    };
+    drawStepTier(neX, neY, 12, 0, 5, "#C26D53");
+    drawStepTier(neX, neY, 8.5, 5, 10, "#DC8665");
+    drawStepTier(neX, neY, 5, 10, 15, "#F3B391");
+    const sunOrb = rig.projectPoint(neX, neY, 21 + Math.sin(animTick * 1.5) * 2);
+    ctx.fillStyle = "#FBBF24";
+    ctx.beginPath();
+    ctx.arc(sunOrb.x, sunOrb.y, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Oasis Turquoise Pool & Palm Tree on SW Courtyard Corner
+    draw3DOrbitalRing(
+      ctx,
+      rig,
+      swX,
+      swY,
+      0.5,
+      11,
+      0.0,
+      0.0,
+      0.0,
+      "rgba(45, 212, 191, 0.7)",
+      1.5,
+    );
+    const palmBase = rig.projectPoint(swX + 5, swY - 3, 0.5);
+    const palmTop = rig.projectPoint(swX + 8, swY - 5, 16);
+    ctx.strokeStyle = "#9A5B42";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(palmBase.x, palmBase.y);
+    ctx.quadraticCurveTo(palmBase.x + 4, (palmBase.y + palmTop.y) * 0.5, palmTop.x, palmTop.y);
+    ctx.stroke();
+    ctx.fillStyle = "#14B8A6";
+    for (const ang of [-2.4, -1.2, 0, 1.1, 2.3]) {
+      ctx.beginPath();
+      ctx.ellipse(
+        palmTop.x + Math.cos(ang) * 6,
+        palmTop.y + Math.sin(ang) * 3,
+        6,
+        2.2,
+        ang * 0.4,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+    }
+  } else {
+    // ── 宇宙星轨 (Deep Cosmos / Astral Orrery — Default `maquette`):
+    //    Deep-Space Radio Dish Array + Floating Astral Asteroid/Crystal Cluster ──
+    const dishBase = rig.projectPoint(neX, neY, 0);
+    const dishMount = rig.projectPoint(neX, neY, 10);
+    const dishTip = rig.projectPoint(neX - 5, neY - 4, 19);
+    ctx.strokeStyle = "#94A3B8";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(dishBase.x - 5, dishBase.y + 3);
+    ctx.lineTo(dishMount.x, dishMount.y);
+    ctx.lineTo(dishBase.x + 5, dishBase.y + 3);
+    ctx.stroke();
+
+    // Parabolic Dish Bowl
+    ctx.fillStyle = "#E2E8F0";
+    ctx.strokeStyle = "#38BDF8";
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.ellipse(dishMount.x, dishMount.y - 2, 10, 5.5, -0.35, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Receiver needle & pulsing cyan starlight beacon
+    ctx.beginPath();
+    ctx.moveTo(dishMount.x, dishMount.y - 2);
+    ctx.lineTo(dishTip.x, dishTip.y);
+    ctx.stroke();
+    ctx.fillStyle = "#38BDF8";
+    ctx.beginPath();
+    ctx.arc(dishTip.x, dishTip.y, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // SW Corner: Levitating Astral Asteroid & Golden Orrery Ring
+    const floatZ = 10 + Math.sin(animTick * 1.6 + minX * 0.02) * 3;
+    draw3DOrbitalRing(
+      ctx,
+      rig,
+      swX,
+      swY,
+      floatZ,
+      13,
+      0.28,
+      -0.22,
+      animTick * 0.9,
+      "rgba(251, 191, 36, 0.55)",
+      1.0,
+      2,
+      "#38BDF8",
+    );
+    const ast1 = rig.projectPoint(swX, swY, floatZ + 2);
+    const ast2 = rig.projectPoint(swX - 9, swY + 5, floatZ - 2);
+    const ast3 = rig.projectPoint(swX + 8, swY - 4, floatZ + 4);
+    ctx.fillStyle = "#38BDF8";
+    ctx.beginPath();
+    ctx.moveTo(ast1.x, ast1.y - 6);
+    ctx.lineTo(ast1.x + 5, ast1.y);
+    ctx.lineTo(ast1.x, ast1.y + 6);
+    ctx.lineTo(ast1.x - 5, ast1.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = "#94A3B8";
+    ctx.beginPath();
+    ctx.arc(ast2.x, ast2.y, 2.8, 0, Math.PI * 2);
+    ctx.arc(ast3.x, ast3.y, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+/**
  * Minimalist frameless architectural engraving on the top-left of a 3D territory slab (Scheme 3).
  * Replaces bulky boxed header bars with whisper-quiet museum typography projected onto the slab plane.
  */
@@ -7829,30 +8334,32 @@ function drawMinimalTerritoryCaption3D(
   const dotColor = isPrinciple
     ? "#FBBF24"
     : theme === "glass"
-      ? "#7DD3FC"
+      ? "#10B981"
       : theme === "tabletop"
-        ? "#F59E0B"
+        ? "#06B6D4"
         : theme === "terrain"
-          ? "#38BDF8"
-          : "#E4E2DD";
+          ? "#FBBF24"
+          : "#38BDF8";
 
   ctx.save();
   ctx.transform(tx, ty, bx, by, pOrigin.x, pOrigin.y);
-  ctx.globalAlpha = 0.42 + focusAlpha * 0.52;
+  ctx.globalAlpha = 0.52 + focusAlpha * 0.46;
 
   ctx.fillStyle = dotColor;
   ctx.beginPath();
   ctx.arc(4, 13, 2.6, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = "#F4F4F6";
+  // Warm dark ink on light alabaster/sandstone slabs (`glass` & `terrain`), crisp starlight white on dark slabs (`maquette` & `tabletop`)
+  const isLightSlab = theme === "glass" || theme === "terrain";
+  ctx.fillStyle = isLightSlab ? "#1E293B" : "#F4F4F6";
   ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   const maxTitleW = Math.max(60, hdrW - 64);
   const fittedTitle = truncateTextToWidth(ctx, info.title, maxTitleW);
   ctx.fillText(fittedTitle, 13, 17);
 
   const titleW = ctx.measureText(fittedTitle).width;
-  ctx.fillStyle = "rgba(161, 161, 170, 0.72)";
+  ctx.fillStyle = isLightSlab ? "rgba(51, 65, 85, 0.78)" : "rgba(161, 161, 170, 0.78)";
   ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(`· ${nodeCount}`, 19 + titleW, 16.5);
 
@@ -7877,7 +8384,7 @@ function drawNodeSandboxCaption3D(
   isFocused: boolean,
   isHighlightedEntity: boolean,
 ) {
-  const accent = statusAccentColor(item.effectiveStatus, item.node.branch_id);
+  const accent = statusAccentColor(item.effectiveStatus, item.node.branch_id, theme);
   const bx = item.topX;
   const by = item.topY;
   const isExpanded = isFocused || isHighlightedEntity;
@@ -7894,13 +8401,14 @@ function drawNodeSandboxCaption3D(
 
     ctx.fillStyle =
       theme === "glass"
-        ? "rgba(8, 12, 22, 0.72)"
+        ? "rgba(15, 28, 46, 0.80)"
         : theme === "tabletop"
-          ? "rgba(24, 17, 12, 0.76)"
+          ? "rgba(9, 11, 24, 0.84)"
           : theme === "terrain"
-            ? "rgba(10, 20, 32, 0.74)"
-            : "rgba(16, 16, 15, 0.74)";
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.075)";
+            ? "rgba(28, 19, 38, 0.82)"
+            : "rgba(10, 15, 32, 0.82)";
+    ctx.strokeStyle =
+      theme === "tabletop" ? "rgba(6, 182, 212, 0.22)" : "rgba(255, 255, 255, 0.10)";
     ctx.lineWidth = 0.85;
     drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 10.5);
     ctx.fill();
@@ -7911,7 +8419,7 @@ function drawNodeSandboxCaption3D(
     ctx.arc(pillX + 9, pillY + pillH * 0.5, 2.6, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = item.effectiveStatus === "falsified" ? "#71717A" : "rgba(244, 244, 246, 0.88)";
+    ctx.fillStyle = item.effectiveStatus === "falsified" ? "#94A3B8" : "rgba(248, 250, 252, 0.92)";
     ctx.fillText(shortLine, pillX + 16, pillY + 14.2);
     return;
   }
@@ -7924,12 +8432,12 @@ function drawNodeSandboxCaption3D(
 
   ctx.fillStyle =
     theme === "glass"
-      ? "rgba(12, 19, 34, 0.94)"
+      ? "rgba(15, 28, 46, 0.95)"
       : theme === "tabletop"
-        ? "rgba(36, 25, 16, 0.95)"
+        ? "rgba(9, 12, 26, 0.96)"
         : theme === "terrain"
-          ? "rgba(13, 28, 44, 0.94)"
-          : "rgba(24, 23, 21, 0.95)";
+          ? "rgba(28, 19, 38, 0.95)"
+          : "rgba(10, 15, 32, 0.95)";
   ctx.strokeStyle = accent;
   ctx.lineWidth = 1.25;
   drawRoundedRect(ctx, plateX, plateY, plateW, plateH, 6);
@@ -7945,17 +8453,17 @@ function drawNodeSandboxCaption3D(
   ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(`#${cleanId}`, plateX + 15, plateY + 13.5);
 
-  ctx.fillStyle = "#A09D96";
+  ctx.fillStyle = "#94A3B8";
   ctx.font = `500 8.5px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(item.node.node_type.toUpperCase(), plateX + 54, plateY + 13.5);
 
   if (item.node.event_time) {
-    ctx.fillStyle = "#8E8B82";
+    ctx.fillStyle = "#94A3B8";
     ctx.font = `500 8.5px "JetBrains Mono", "SF Mono", monospace`;
     ctx.fillText(item.node.event_time.slice(5), plateX + plateW - 35, plateY + 13.5);
   }
 
-  ctx.fillStyle = "#F4F4F6";
+  ctx.fillStyle = "#F8FAFC";
   ctx.font = `500 10.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   const oneLine = wrapCjkTextCached(ctx, item.node.content, plateW - 16, 1)[0] ?? "";
   ctx.fillText(oneLine, plateX + 8.5, plateY + 27.2);
@@ -7983,7 +8491,7 @@ function drawLowPolySandboxIsland(
   const maxYClamped = minY + localH;
   const isPrinciple = info.kind === "principle";
   const slabThickness = 20;
-  const basePlateAlpha = 0.42 + focusAlpha * 0.50;
+  const basePlateAlpha = 0.46 + focusAlpha * 0.48;
 
   const perim3D = buildRoundedRectPerimeter3D(minX, minY, maxXClamped, maxYClamped, 18, 6);
   const topRing = perim3D.map((p) => rig.projectPoint(p.x, p.y, 0));
@@ -8012,14 +8520,14 @@ function drawLowPolySandboxIsland(
 
   const wallBaseHex =
     theme === "glass"
-      ? "#0A101D"
+      ? "#94A3B8"
       : theme === "tabletop"
-        ? "#3B2616"
+        ? "#0F172A"
         : theme === "terrain"
-          ? "#152331"
+          ? "#9A4E40"
           : isPrinciple
-            ? "#2A251E"
-            : "#252422";
+            ? "#1E1B4B"
+            : "#0F172A";
 
   ctx.save();
   ctx.globalAlpha = basePlateAlpha * 0.94;
@@ -8051,17 +8559,17 @@ function drawLowPolySandboxIsland(
   ctx.globalAlpha = basePlateAlpha;
   ctx.fillStyle =
     theme === "glass"
-      ? "#0E1422"
+      ? "#D6E8E0"
       : theme === "tabletop"
-        ? "#14291D"
+        ? "#0B1120"
         : theme === "terrain"
-          ? "#182635"
+          ? "#C87A65"
           : isPrinciple
-            ? "#26221C"
-            : "#232220";
+            ? "#161B36"
+            : "#10172E";
   traceProjectedRing(topRing);
   ctx.fill();
-  ctx.strokeStyle = `rgba(255, 255, 255, ${(0.07 + focusAlpha * 0.18).toFixed(3)})`;
+  ctx.strokeStyle = `rgba(255, 255, 255, ${(0.09 + focusAlpha * 0.22).toFixed(3)})`;
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.restore();
@@ -8216,11 +8724,14 @@ function drawSandboxGimbalCompass(
   ctx.restore();
 }
 
-function statusAccentColor(status: string, branchId: string): string {
+function statusAccentColor(status: string, branchId: string, theme = "maquette"): string {
   if (status === "falsified") return "#F43F5E";
   if (status === "stale") return "#F59E0B";
-  if (branchId !== "main") return "#38BDF8";
-  return "#10B981";
+  if (branchId !== "main") return theme === "tabletop" ? "#E879F9" : "#38BDF8";
+  if (theme === "maquette") return "#38BDF8"; // Deep Cosmos: Astral Cyan-Blue
+  if (theme === "tabletop") return "#06B6D4"; // Cyber Metropolis: Electric Neon Cyan
+  if (theme === "terrain") return "#14B8A6"; // Monument Oasis: Oasis Turquoise-Jade
+  return "#10B981"; // Celestial Sky (`glass`): Serene Celadon-Emerald
 }
 
 function evalCubicBezier(

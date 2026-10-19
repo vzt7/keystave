@@ -131,32 +131,18 @@ float sdRoundBox2D(vec2 p, vec2 b, float r) {
   return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
 
-float sdSlab3D(vec3 p, vec2 center, vec2 halfSize, float cornerR) {
-  float d2 = sdRoundBox2D(p.xy - center, halfSize, cornerR);
-  float dz = abs(p.z + 10.0) - 10.0;
-  float bevelR = 2.6;
-  vec2 w = vec2(d2 + bevelR, dz + bevelR);
-  return min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - bevelR;
-}
-
-vec3 calcSlabNormal(vec3 p, vec2 center, vec2 halfSize, float cornerR) {
-  const vec2 e = vec2(0.35, -0.35);
-  return normalize(
-    e.xyy * sdSlab3D(p + e.xyy, center, halfSize, cornerR) +
-    e.yyx * sdSlab3D(p + e.yyx, center, halfSize, cornerR) +
-    e.yxy * sdSlab3D(p + e.yxy, center, halfSize, cornerR) +
-    e.xxx * sdSlab3D(p + e.xxx, center, halfSize, cornerR)
-  );
+vec2 gradRoundBox2D(vec2 p, vec2 b, float r) {
+  vec2 q = abs(p) - b + vec2(r);
+  vec2 g = (q.x > 0.0 && q.y > 0.0) ? normalize(max(q, 1e-4)) : step(q.yx, q.xy);
+  return sign(p) * g;
 }
 
 void main() {
   // Exact inverse ray matching KeystoneCameraRig3D.projectPoint(wx, wy, wz)
-  // Place ray origin 6000 units behind pPlane so lower-canvas slabs (negative camDepth) are never clipped
   vec2 uv = v_canvasWorld - u_lookAt.xy;
   vec3 pPlane = u_lookAt + uv.x * u_rightAxis + uv.y * u_screenDownAxis;
   vec3 raySlope = u_depthAxis + u_perspK * (uv.x * u_rightAxis + uv.y * u_screenDownAxis);
   vec3 rd = normalize(raySlope);
-  vec3 ro = pPlane - 6000.0 * rd;
 
   vec2 center = 0.5 * (v_bounds.xy + v_bounds.zw);
   vec2 halfSize = max(vec2(110.0, 80.0), 0.5 * (v_bounds.zw - v_bounds.xy));
@@ -164,49 +150,53 @@ void main() {
   float isPrinciple = v_meta.x;
   float focusAlpha = v_meta.y;
 
-  float tMin = 0.0;
-  float tMax = 12000.0;
-  if (abs(rd.z) > 0.001) {
-    float tz0 = (4.0 - ro.z) / rd.z;
-    float tz1 = (-32.0 - ro.z) / rd.z;
-    tMin = max(0.0, min(tz0, tz1) - 20.0);
-    tMax = min(12000.0, max(tz0, tz1) + 20.0);
-  }
+  // 100% Analytical Ray-Slab Intersection (Zero sphere-tracing step exhaustion or tilt-angle Moiré flicker!)
+  float slopeZ = abs(raySlope.z) > 1e-4 ? raySlope.z : -1e-4;
+  vec3 pTop = pPlane + raySlope * ((0.0 - pPlane.z) / slopeZ);
+  vec3 pBot = pPlane + raySlope * ((-18.0 - pPlane.z) / slopeZ);
 
-  float t = tMin;
-  float minD = 1e5;
+  float dTop = sdRoundBox2D(pTop.xy - center, halfSize, cornerR);
+  float dBot = sdRoundBox2D(pBot.xy - center, halfSize, cornerR);
+
+  vec3 pos = pTop;
+  vec3 N = vec3(0.0, 0.0, 1.0);
+  float minD = min(dTop, dBot);
   bool hit = false;
-  for (int i = 0; i < 32; i++) {
-    vec3 p = ro + rd * t;
-    float d = sdSlab3D(p, center, halfSize, cornerR);
-    minD = min(minD, d);
-    if (d < 0.08) {
-      hit = true;
-      break;
+
+  if (dTop <= 0.0) {
+    hit = true;
+    pos = pTop;
+    minD = dTop;
+    float bevelMaskTop = smoothstep(-3.2, 0.0, dTop);
+    if (bevelMaskTop > 0.001) {
+      vec2 g2 = gradRoundBox2D(pTop.xy - center, halfSize, cornerR);
+      N = normalize(vec3(g2 * bevelMaskTop * 0.82, 1.0));
     }
-    t += max(d * 0.85, 0.38);
-    if (t > tMax) break;
+  } else if (dBot <= 0.0) {
+    // Ray crosses the extruded side skirt between Z = 0 and Z = -18
+    hit = true;
+    float frac = clamp(dTop / max(0.001, dTop - dBot), 0.0, 1.0);
+    float zHit = mix(0.0, -18.0, frac);
+    pos = pPlane + raySlope * ((zHit - pPlane.z) / slopeZ);
+    minD = dBot;
+    vec2 g2 = gradRoundBox2D(pos.xy - center, halfSize, cornerR);
+    float topBev = smoothstep(-3.2, 0.0, zHit) * 0.55;
+    float botBev = smoothstep(-14.8, -18.0, zHit) * 0.35;
+    N = normalize(vec3(g2, topBev - botBev));
   }
 
   // Soft studio drop shadow on the floor plane (Z = -24.0)
   if (!hit) {
-    if (abs(rd.z) > 0.001) {
-      float tFloor = (-24.0 - ro.z) / rd.z;
-      if (tFloor > 0.0) {
-        vec3 pFloor = ro + rd * tFloor;
-        float dShadow = sdRoundBox2D(pFloor.xy - (center + vec2(7.0, 9.0)), halfSize, cornerR);
-        if (dShadow < 32.0) {
-          float shadowAlpha = smoothstep(32.0, -8.0, dShadow) * (0.36 + focusAlpha * 0.28);
-          fragColor = vec4(0.0, 0.0, 0.0, shadowAlpha);
-          return;
-        }
-      }
+    vec3 pFloor = pPlane + raySlope * ((-24.0 - pPlane.z) / slopeZ);
+    float dShadow = sdRoundBox2D(pFloor.xy - (center + vec2(7.0, 9.0)), halfSize, cornerR);
+    if (dShadow < 32.0) {
+      float shadowAlpha = smoothstep(32.0, -8.0, dShadow) * (0.36 + focusAlpha * 0.28);
+      fragColor = vec4(0.0, 0.0, 0.0, shadowAlpha);
+      return;
     }
     discard;
   }
 
-  vec3 pos = ro + rd * t;
-  vec3 N = calcSlabNormal(pos, center, halfSize, cornerR);
   vec3 V = -rd;
 
   vec3 Lkey = normalize(vec3(-0.48, -0.56, 0.67));
@@ -215,57 +205,86 @@ void main() {
   float fill = max(dot(N, Lfill), 0.0);
   float rim = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 2.6);
 
-  vec3 baseCol = vec3(0.145, 0.141, 0.133);
-  float specStrength = 0.14;
-  float shininess = 28.0;
+  vec3 baseCol = vec3(0.065, 0.095, 0.185);
+  float specStrength = 0.28;
+  float shininess = 42.0;
 
   if (u_themeCode == 1) {
-    // Glass: deep smoked optical glass plate
-    baseCol = isPrinciple > 0.5 ? vec3(0.11, 0.09, 0.06) : vec3(0.055, 0.082, 0.135);
-    specStrength = 0.52;
-    shininess = 64.0;
-  } else if (u_themeCode == 2) {
-    // Tabletop: walnut wooden frame around inlaid baize felt (smooth, zero high-frequency hash shimmer)
-    float dInset = sdRoundBox2D(pos.xy - center, halfSize - vec2(12.0), max(4.0, cornerR - 8.0));
+    // ── THEME 1: CELESTIAL SKY (天空浮岛 · Warm Alabaster Terrace & Celadon Jade Sanctuary Lawn) ──
+    float dInset = sdRoundBox2D(pos.xy - center, halfSize - vec2(14.0), max(4.0, cornerR - 8.0));
     if (N.z > 0.65 && dInset < 0.0) {
-      vec2 relFelt = (pos.xy - center) / max(halfSize, vec2(1.0));
-      float feltVignette = 1.0 - 0.08 * dot(relFelt, relFelt);
-      baseCol = vec3(0.075, 0.165, 0.118) * feltVignette;
-      specStrength = 0.05;
-      shininess = 10.0;
-      float brassLine = smoothstep(1.6, 0.0, abs(dInset + 4.0));
-      baseCol = mix(baseCol, vec3(0.78, 0.62, 0.28), brassLine * 0.55);
+      vec2 relLawn = (pos.xy - center) / max(halfSize, vec2(1.0));
+      float lawnGrad = 1.0 - 0.14 * dot(relLawn, relLawn);
+      baseCol = (isPrinciple > 0.5 ? vec3(0.13, 0.28, 0.29) : vec3(0.10, 0.24, 0.25)) * lawnGrad;
+      float sunDialRing = smoothstep(1.8, 0.0, abs(length(pos.xy - center) - min(halfSize.x, halfSize.y) * 0.58));
+      float goldBorder = smoothstep(1.8, 0.0, abs(dInset + 4.5));
+      baseCol = mix(baseCol, vec3(0.92, 0.78, 0.46), max(goldBorder * 0.52, sunDialRing * 0.22));
+      specStrength = 0.16;
+      shininess = 28.0;
     } else {
-      float woodWave = sin((pos.x * 0.06 + pos.y * 0.025) + sin(pos.y * 0.04) * 1.5) * 0.5 + 0.5;
-      baseCol = mix(vec3(0.20, 0.125, 0.078), vec3(0.27, 0.17, 0.105), woodWave);
-      specStrength = 0.34;
-      shininess = 42.0;
+      // Warm alabaster-limestone floating island rim
+      baseCol = mix(vec3(0.22, 0.29, 0.38), vec3(0.76, 0.70, 0.58), clamp((pos.z + 18.0) / 18.0, 0.0, 1.0) * 0.65);
+      specStrength = 0.36;
+      shininess = 48.0;
     }
+  } else if (u_themeCode == 2) {
+    // ── THEME 2: CYBER METROPOLIS (赛博夜城 · Obsidian City Block Plaza + Neon Street Lanes) ──
+    float dInset = sdRoundBox2D(pos.xy - center, halfSize - vec2(12.0), max(4.0, cornerR - 8.0));
+    baseCol = isPrinciple > 0.5 ? vec3(0.075, 0.045, 0.135) : vec3(0.045, 0.048, 0.098);
+    if (N.z > 0.65) {
+      vec2 localXY = pos.xy - center;
+      float laneX = smoothstep(1.1, 0.0, abs( fract(localXY.x / 68.0 + 0.5) - 0.5 ) * 68.0);
+      float laneY = smoothstep(1.1, 0.0, abs( fract(localXY.y / 68.0 + 0.5) - 0.5 ) * 68.0);
+      float circuitMask = max(laneX, laneY) * smoothstep(2.0, -8.0, dInset);
+      vec3 neonLaneCol = isPrinciple > 0.5 ? vec3(1.0, 0.18, 0.56) : vec3(0.0, 0.92, 1.0);
+      baseCol = mix(baseCol, neonLaneCol, circuitMask * 0.24);
+      float curbNeon = smoothstep(2.0, 0.0, abs(dInset + 2.0));
+      baseCol = mix(baseCol, vec3(0.0, 0.94, 1.0), curbNeon * 0.62);
+      float innerMagenta = smoothstep(1.8, 0.0, abs(dInset + 9.0));
+      baseCol = mix(baseCol, vec3(1.0, 0.18, 0.54), innerMagenta * 0.38);
+    }
+    specStrength = 0.58;
+    shininess = 72.0;
   } else if (u_themeCode == 3) {
-    // Terrain: Swiss cartographic relief plate with subtle contour elevation rings
-    baseCol = vec3(0.095, 0.148, 0.205);
-    if (N.z > 0.65) {
-      vec2 rel = (pos.xy - center) / max(halfSize, vec2(1.0));
-      float radial = length(rel * vec2(1.0, 1.15));
-      float contourSteps = floor((1.0 - clamp(radial, 0.0, 1.0)) * 4.5);
-      baseCol += vec3(0.016, 0.024, 0.032) * contourSteps;
-      float isoline = smoothstep(0.055, 0.0, abs(fract((1.0 - radial) * 4.5) - 0.5));
-      baseCol = mix(baseCol, vec3(0.38, 0.62, 0.78), isoline * 0.16);
+    // ── THEME 3: MONUMENT OASIS (纪念碑绿洲 · Warm Terracotta Courtyard & Turquoise Reflecting Pool) ──
+    float dPool = sdRoundBox2D(pos.xy - center, halfSize - vec2(22.0), max(4.0, cornerR - 10.0));
+    if (N.z > 0.65 && dPool < 0.0) {
+      // Recessed turquoise-jade oasis pool with gentle concentric water ripples
+      vec2 relPool = (pos.xy - center) / max(halfSize, vec2(1.0));
+      float poolDepth = smoothstep(0.0, -28.0, dPool);
+      baseCol = mix(vec3(0.11, 0.34, 0.38), vec3(0.06, 0.22, 0.28), poolDepth);
+      float rippleWave = sin(length(pos.xy - center) * 0.14 - u_time * 1.6) * 0.5 + 0.5;
+      float rippleRing = smoothstep(0.92, 1.0, rippleWave) * (1.0 - 0.4 * dot(relPool, relPool));
+      baseCol = mix(baseCol, vec3(0.24, 0.86, 0.78), rippleRing * 0.22);
+      float stepLip = smoothstep(2.2, 0.0, abs(dPool + 2.5));
+      baseCol = mix(baseCol, vec3(0.92, 0.68, 0.52), stepLip * 0.55);
+      specStrength = 0.48;
+      shininess = 64.0;
+    } else {
+      // Monument Valley warm terracotta sandstone courtyard wall
+      baseCol = isPrinciple > 0.5 ? vec3(0.34, 0.21, 0.24) : vec3(0.28, 0.18, 0.22);
+      if (N.z > 0.65) {
+        float archTile = smoothstep(1.4, 0.0, abs(sdRoundBox2D(pos.xy - center, halfSize - vec2(10.0), cornerR - 5.0)));
+        baseCol = mix(baseCol, vec3(0.94, 0.66, 0.48), archTile * 0.42);
+      }
+      specStrength = 0.22;
+      shininess = 32.0;
     }
-    specStrength = 0.18;
-    shininess = 28.0;
   } else {
-    // Maquette: warm museum architectural scale-model board (smooth, zero high-frequency hash shimmer)
-    baseCol = isPrinciple > 0.5 ? vec3(0.165, 0.148, 0.125) : vec3(0.142, 0.138, 0.132);
+    // ── THEME 0: DEEP COSMOS (宇宙星轨 · Astral Observatory Deck & Golden Orrery Rings) ──
+    baseCol = isPrinciple > 0.5 ? vec3(0.095, 0.082, 0.195) : vec3(0.058, 0.086, 0.175);
     if (N.z > 0.65) {
-      vec2 relBoard = (pos.xy - center) / max(halfSize, vec2(1.0));
-      baseCol *= (1.0 - 0.04 * dot(relBoard, relBoard));
-      float dGroove = abs(sdRoundBox2D(pos.xy - center, halfSize - vec2(10.0), cornerR - 6.0));
-      float grooveMask = smoothstep(1.2, 0.0, dGroove);
-      baseCol *= (1.0 - grooveMask * 0.14);
+      vec2 localP = pos.xy - center;
+      float r = length(localP);
+      float maxR = min(halfSize.x, halfSize.y);
+      float orbit1 = smoothstep(1.6, 0.0, abs(r - maxR * 0.42));
+      float orbit2 = smoothstep(1.6, 0.0, abs(r - maxR * 0.76));
+      float orbit3 = smoothstep(1.8, 0.0, abs(sdRoundBox2D(localP, halfSize - vec2(11.0), cornerR - 6.0)));
+      baseCol = mix(baseCol, vec3(0.24, 0.74, 0.98), (orbit1 + orbit3) * 0.34);
+      baseCol = mix(baseCol, vec3(0.98, 0.76, 0.28), orbit2 * 0.32);
     }
-    specStrength = 0.18;
-    shininess = 32.0;
+    specStrength = 0.42;
+    shininess = 54.0;
   }
 
   // Analytic soft contact shadows + colored subsurface bounce from all nodes standing on this slab
@@ -278,16 +297,16 @@ void main() {
       vec2 shadowCenter = np.xy + vec2(3.5, 4.5);
       float dist2D = length(pos.xy - shadowCenter);
       float rawDist = length(pos.xy - np.xy);
-      float umbra = exp(-dist2D * dist2D / (2.0 * 13.5 * 13.5)) * 0.56;
-      float penumbra = exp(-dist2D * dist2D / (2.0 * 28.0 * 28.0)) * 0.28;
+      float umbra = exp(-dist2D * dist2D / (2.0 * 14.0 * 14.0)) * 0.52;
+      float penumbra = exp(-dist2D * dist2D / (2.0 * 29.0 * 29.0)) * 0.26;
       contactOcclusion = max(contactOcclusion, umbra + penumbra);
 
       vec3 nCol = u_nodeColorFocus[i].rgb;
       float focusBoost = u_nodeColorFocus[i].w;
-      float poolStrength = (u_themeCode == 1 ? 0.42 : 0.14) * (1.0 + focusBoost * 0.65);
-      float pool = exp(-rawDist * rawDist / (2.0 * 26.0 * 26.0)) * poolStrength;
+      float poolStrength = (u_themeCode == 2 ? 0.48 : 0.28) * (1.0 + focusBoost * 0.65);
+      float pool = exp(-rawDist * rawDist / (2.0 * 28.0 * 28.0)) * poolStrength;
       if (focusBoost > 0.2) {
-        float ring = smoothstep(2.0, 0.0, abs(rawDist - 29.0)) * focusBoost * 0.62;
+        float ring = smoothstep(2.2, 0.0, abs(rawDist - 30.0)) * focusBoost * 0.68;
         pool += ring;
       }
       bounceGlow += nCol * pool;
@@ -298,23 +317,27 @@ void main() {
   float spec = pow(max(dot(N, H), 0.0), shininess) * specStrength;
 
   float bevelMask = smoothstep(0.15, 0.85, N.z) * smoothstep(0.98, 0.65, N.z);
-  vec3 bevelHighlight = (u_themeCode == 1)
-    ? vec3(0.45, 0.78, 1.0) * bevelMask * 0.45
-    : (u_themeCode == 2)
-      ? vec3(0.95, 0.76, 0.42) * bevelMask * 0.32
-      : vec3(1.0, 0.98, 0.94) * bevelMask * 0.28;
+  vec3 bevelHighlight = (u_themeCode == 0)
+    ? vec3(0.38, 0.78, 1.0) * bevelMask * 0.48
+    : (u_themeCode == 1)
+      ? vec3(1.0, 0.92, 0.72) * bevelMask * 0.42
+      : (u_themeCode == 2)
+        ? vec3(0.0, 0.95, 1.0) * bevelMask * 0.58
+        : vec3(0.96, 0.68, 0.50) * bevelMask * 0.42;
 
-  vec3 lit = baseCol * (0.52 + 0.42 * ndl + 0.16 * fill);
-  lit *= (1.0 - contactOcclusion * (u_themeCode == 1 ? 0.55 : 0.78));
+  vec3 lit = baseCol * (0.56 + 0.42 * ndl + 0.18 * fill);
+  lit *= (1.0 - contactOcclusion * (u_themeCode == 2 ? 0.52 : 0.68));
   lit += bounceGlow;
-  lit += vec3(spec) * (1.0 - contactOcclusion * 0.6);
+  lit += vec3(spec) * (1.0 - contactOcclusion * 0.55);
   lit += bevelHighlight;
-  if (u_themeCode == 1) {
-    lit += vec3(0.32, 0.65, 0.95) * rim * 0.28;
+  if (u_themeCode == 0) {
+    lit += vec3(0.35, 0.68, 1.0) * rim * 0.26;
+  } else if (u_themeCode == 2) {
+    lit += vec3(0.95, 0.18, 0.56) * rim * 0.30;
   }
 
   float edgeAA = smoothstep(1.2, -0.6, minD);
-  float slabAlpha = (0.56 + focusAlpha * 0.38) * edgeAA;
+  float slabAlpha = (0.64 + focusAlpha * 0.32) * edgeAA;
   fragColor = vec4(lit, slabAlpha);
 }
 `;
@@ -354,8 +377,8 @@ vec2 projectWorldToCanvas(vec3 w) {
 
 void main() {
   vec3 center = a_posArchetype.xyz;
-  vec3 bMin = center + vec3(-38.0, -38.0, -8.0);
-  vec3 bMax = center + vec3(38.0, 38.0, 76.0);
+  vec3 bMin = center + vec3(-40.0, -40.0, -8.0);
+  vec3 bMax = center + vec3(40.0, 40.0, 78.0);
 
   vec2 p0 = projectWorldToCanvas(vec3(bMin.x, bMin.y, bMin.z));
   vec2 p1 = projectWorldToCanvas(vec3(bMax.x, bMin.y, bMin.z));
@@ -398,7 +421,7 @@ uniform vec3 u_rightAxis;
 uniform vec3 u_screenDownAxis;
 uniform vec3 u_depthAxis;
 uniform float u_perspK;
-uniform int u_themeCode; // 0: maquette, 1: glass, 2: tabletop, 3: terrain
+uniform int u_themeCode; // 0: cosmos (maquette), 1: sky (glass), 2: cyber (tabletop), 3: oasis (terrain)
 uniform float u_time;
 
 out vec4 fragColor;
@@ -468,206 +491,281 @@ vec3 rotY(vec3 p, float a) {
   return vec3(c * p.x + s * p.z, p.y, -s * p.x + c * p.z);
 }
 
+vec3 rotX(vec3 p, float a) {
+  float c = cos(a), s = sin(a);
+  return vec3(p.x, c * p.y - s * p.z, s * p.y + c * p.z);
+}
+
+// Organic 3D sculpted cloud cushion for Celestial Sky theme
+float sdCloudCushion(vec3 p) {
+  float c0 = sdSphere((p - vec3(0.0, 0.0, 5.5)) * vec3(1.0, 1.0, 1.55), 14.5);
+  float c1 = sdSphere(p - vec3(10.5, 4.0, 5.2), 7.8);
+  float c2 = sdSphere(p - vec3(-10.0, 5.0, 5.0), 7.4);
+  float c3 = sdSphere(p - vec3(2.5, -10.0, 4.8), 7.6);
+  float c4 = sdSphere(p - vec3(-6.5, -7.5, 5.0), 6.8);
+  float d = opSmoothUnion(c0, c1, 3.8);
+  d = opSmoothUnion(d, c2, 3.8);
+  d = opSmoothUnion(d, c3, 3.8);
+  d = opSmoothUnion(d, c4, 3.8);
+  return d;
+}
+
 vec2 mapSculpture(vec3 p, int theme, int arch, float time, float phase) {
-  float bob = sin(time * 2.2 + phase) * 1.4;
-  float spin = time * 0.85 + phase;
+  float bob = sin(time * 2.1 + phase) * 1.6;
+  float spin = time * 0.78 + phase;
 
   if (theme == 0) {
-    // ── THEME 0: PLASTER MAQUETTE (Dieter Rams / Architectural Gypsum Models) ──
-    float dPlinth = sdRoundBox(p - vec3(0.0, 0.0, 3.2), vec3(19.0, 19.0, 3.2), 3.0);
-    vec2 res = vec2(dPlinth, 1.0);
+    // ── THEME 0: DEEP COSMOS (宇宙星轨 · Ringed Planets, Dyson Gyroscopes & Solar Astrolabes) ──
+    float dDish = sdCappedCone(p - vec3(0.0, 0.0, 3.6), 3.4, 17.5, 12.5, 1.4);
+    float dCup = sdSphere(p - vec3(0.0, 0.0, 9.5), 10.5);
+    dDish = opSmoothSub(dDish, dCup, 1.2);
+    float dBaseRing = sdTorus(p - vec3(0.0, 0.0, 6.5), vec2(13.2, 1.2));
+    vec2 res = minMat(vec2(dDish, 1.0), vec2(dBaseRing, 4.0));
 
     if (arch == 0) {
-      float dCollar = sdRoundBox(p - vec3(0.0, 0.0, 7.6), vec3(13.5, 13.5, 1.6), 1.4);
-      res = minMat(res, vec2(dCollar, 3.0));
+      // Fact: Ringed Exoplanet + Tilted Saturn Ring + Orbiting Moonlet
+      vec3 pPlanet = p - vec3(0.0, 0.0, 27.5 + bob);
+      float dPlanet = sdSphere(pPlanet, 11.2);
+      res = minMat(res, vec2(dPlanet, 2.0));
 
-      vec3 pCol = p - vec3(0.0, 0.0, 29.0);
-      float dCol = sdRoundBox(pCol, vec3(11.0, 11.0, 20.5), 2.4);
-      float fluteX = sdRoundBox(vec3(abs(pCol.x) - 11.2, pCol.y, pCol.z), vec3(1.6, 3.2, 15.0), 1.0);
-      float fluteY = sdRoundBox(vec3(pCol.x, abs(pCol.y) - 11.2, pCol.z), vec3(3.2, 1.6, 15.0), 1.0);
-      dCol = opSmoothSub(dCol, min(fluteX, fluteY), 0.8);
-      res = minMat(res, vec2(dCol, 2.0));
+      vec3 pRing = rotY(rotZ(pPlanet, spin * 0.5), 0.46);
+      float dRing1 = sdTorus(pRing, vec2(17.8, 1.35));
+      float dRing2 = sdTorus(pRing, vec2(21.2, 0.75));
+      res = minMat(res, vec2(min(dRing1, dRing2), 3.0));
+
+      vec3 moonPos = vec3(cos(spin * 1.4) * 21.0, sin(spin * 1.4) * 21.0, 29.0 + sin(spin) * 4.5);
+      float dMoon = sdSphere(p - moonPos, 3.0);
+      res = minMat(res, vec2(dMoon, 4.0));
     } else if (arch == 1) {
-      float dPed = sdCappedCylinder(p - vec3(0.0, 0.0, 12.5), 13.0, 6.5, 2.0);
-      float dDish = sdSphere(p - vec3(0.0, 0.0, 20.5), 10.5);
-      dPed = opSmoothSub(dPed, dDish, 1.5);
-      res = minMat(res, vec2(dPed, 2.0));
+      // Note: Binary Astral Crystal Probe + Dual Orbital Rings
+      vec3 pCore = p - vec3(0.0, 0.0, 27.0 + bob);
+      float dStarA = sdOctahedron(rotZ(pCore, spin), 11.8, 1.8);
+      float dStarB = sdSphere(pCore, 8.2);
+      res = minMat(res, vec2(opSmoothUnion(dStarA, dStarB, 2.2), 3.0));
 
-      float dRing = sdTorus(p - vec3(0.0, 0.0, 19.5), vec2(10.8, 1.45));
-      res = minMat(res, vec2(dRing, 3.0));
-
-      float dOrb = sdSphere(p - vec3(0.0, 0.0, 32.5 + bob * 0.7), 12.2);
-      res = minMat(res, vec2(dOrb, 2.0));
+      vec3 pOrb = rotX(rotZ(pCore, -spin * 0.7), 0.65);
+      float dOrbit = sdTorus(pOrb, vec2(16.5, 1.15));
+      res = minMat(res, vec2(dOrbit, 2.0));
     } else if (arch == 2) {
-      float t1 = sdRoundBox(p - vec3(0.0, 0.0, 13.5), vec3(15.5, 15.5, 7.5), 2.2);
-      float t2 = sdRoundBox(p - vec3(0.0, 0.0, 26.5), vec3(12.2, 12.2, 6.2), 2.0);
-      float t3 = sdRoundBox(p - vec3(0.0, 0.0, 37.5), vec3(9.2, 9.2, 5.2), 1.8);
-      float dTower = min(t1, min(t2, t3));
-      res = minMat(res, vec2(dTower, 2.0));
+      // Decision: Dyson-Ring Stargate Command Core (Intersecting Dual Gyroscopes)
+      vec3 pGate = p - vec3(0.0, 0.0, 28.5 + bob * 0.6);
+      float dSun = sdSphere(pGate, 7.6);
+      res = minMat(res, vec2(dSun, 3.0));
 
-      float dLantern = sdRoundBox(p - vec3(0.0, 0.0, 45.2), vec3(6.2, 6.2, 3.0), 1.4);
-      res = minMat(res, vec2(dLantern, 3.0));
+      float g1 = sdTorus(rotX(rotZ(pGate, spin * 0.6), 0.82), vec2(15.2, 1.65));
+      float g2 = sdTorus(rotY(rotZ(pGate, -spin * 0.5), 0.82), vec2(18.5, 1.45));
+      res = minMat(res, vec2(min(g1, g2), 2.0));
     } else if (arch == 3) {
-      float s1 = sdRoundBox(p - vec3(0.0, 0.0, 10.0), vec3(16.0, 16.0, 4.0), 2.0);
-      float s2 = sdRoundBox(p - vec3(0.0, 0.0, 16.5), vec3(11.8, 11.8, 3.0), 1.8);
-      res = minMat(res, vec2(opSmoothUnion(s1, s2, 1.2), 2.0));
+      // Principle: Grand Solar Corona Armillary Sphere
+      vec3 pSun = p - vec3(0.0, 0.0, 31.0 + bob * 0.8);
+      float dSun = sdSphere(pSun, 9.8);
+      res = minMat(res, vec2(dSun, 3.0));
 
-      vec3 pKey = rotZ(p - vec3(0.0, 0.0, 36.0 + bob), spin);
-      float dKey = sdOctahedron(pKey, 13.5, 1.8);
-      res = minMat(res, vec2(dKey, 3.0));
-
-      float dHalo = sdTorus(p - vec3(0.0, 0.0, 21.0), vec2(10.5, 1.1));
-      res = minMat(res, vec2(dHalo, 4.0));
+      float r1 = sdTorus(rotY(rotZ(pSun, spin * 0.5), 0.52), vec2(15.5, 1.35));
+      float r2 = sdTorus(rotX(rotZ(pSun, -spin * 0.6), 0.68), vec2(19.2, 1.35));
+      float r3 = sdTorus(pSun, vec2(22.0, 0.95));
+      res = minMat(res, vec2(min(r1, r2), 4.0));
+      res = minMat(res, vec2(r3, 2.0));
     } else {
-      vec3 pL = p - vec3(-2.2, 0.0, 24.0);
-      float colL = sdRoundBox(pL, vec3(10.5, 10.5, 17.5), 2.0);
-      float planeL = dot(p - vec3(0.0, 0.0, 25.0), normalize(vec3(0.68, 0.15, 0.72))) + 1.4;
-      colL = opSmoothSub(colL, -planeL, 0.9);
-
-      vec3 pR = rotY(p - vec3(3.2, 0.0, 21.0), 0.22);
-      float colR = sdRoundBox(pR, vec3(9.8, 10.2, 15.0), 2.0);
-      float planeR = dot(p - vec3(0.0, 0.0, 24.0), normalize(vec3(0.68, 0.15, 0.72))) - 1.4;
-      colR = opSmoothSub(colR, planeR, 0.9);
-
-      res = minMat(res, vec2(min(colL, colR), 2.0));
-      float dCore = sdSphere(p - vec3(0.5, 0.0, 23.0), 5.0);
-      res = minMat(res, vec2(dCore, 3.0));
+      // Falsified: Shattered Drifting Meteorite in Stasis Ring
+      vec3 pL = rotY(p - vec3(-4.5, -1.0, 23.0 + bob * 0.4), 0.42);
+      vec3 pR = rotX(p - vec3(5.0, 2.0, 26.0 - bob * 0.4), -0.52);
+      float dRockL = sdOctahedron(pL, 9.5, 1.6);
+      float dRockR = sdOctahedron(pR, 8.2, 1.5);
+      res = minMat(res, vec2(min(dRockL, dRockR), 2.0));
+      float dStasis = sdTorus(p - vec3(0.0, 0.0, 24.0), vec2(16.5, 1.1));
+      res = minMat(res, vec2(dStasis, 3.0));
     }
     return res;
   }
 
   if (theme == 1) {
-    // ── THEME 1: FROSTED GLASS & INNER LIGHT (Optical Crystal Shell + Volumetric Core) ──
-    float dPlinth = sdCappedCylinder(p - vec3(0.0, 0.0, 2.6), 19.0, 2.6, 1.5);
-    vec2 res = vec2(dPlinth, 1.0);
+    // ── THEME 1: CELESTIAL SKY (天空浮岛 · Cloud-Cradled Pagodas, Lotus Chalices & Sun Halos) ──
+    float dCloud = sdCloudCushion(p);
+    vec2 res = vec2(dCloud, 4.0);
 
     if (arch == 0) {
-      float dShell = sdRoundBox(rotZ(p - vec3(0.0, 0.0, 28.0), 0.785398), vec3(11.5, 11.5, 22.0), 3.6);
-      res = minMat(res, vec2(dShell, 2.0));
+      // Fact: Curved-Eave Wind Pavilion on Cloud Cushion
+      float dDeck = sdCappedCylinder(p - vec3(0.0, 0.0, 12.0), 12.5, 2.2, 1.0);
+      res = minMat(res, vec2(dDeck, 1.0));
+
+      vec3 pCols = vec3(abs(p.x) - 6.8, abs(p.y) - 6.8, p.z - 21.5);
+      float dCols = sdCappedCylinder(pCols, 1.55, 7.5, 0.4);
+      res = minMat(res, vec2(dCols, 2.0));
+
+      // Sweeping upturned oriental roof
+      float dRoofCone = sdCappedCone(p - vec3(0.0, 0.0, 32.5), 4.8, 16.2, 2.2, 1.2);
+      float dEaveFlare = sdTorus(p - vec3(0.0, 0.0, 29.0), vec2(14.8, 1.6));
+      res = minMat(res, vec2(opSmoothUnion(dRoofCone, dEaveFlare, 2.0), 1.0));
+
+      float dCrystal = sdOctahedron(rotZ(p - vec3(0.0, 0.0, 21.5 + bob * 0.6), spin), 4.8, 0.8);
+      res = minMat(res, vec2(dCrystal, 3.0));
     } else if (arch == 1) {
-      float dPed = sdCappedCylinder(p - vec3(0.0, 0.0, 8.5), 12.5, 4.0, 1.8);
-      float dSphere = sdSphere(p - vec3(0.0, 0.0, 29.0 + bob), 14.8);
-      res = minMat(res, vec2(min(dPed, dSphere), 2.0));
+      // Note: Cloud-Cradled Lotus Chalice & Levitating Pearl
+      float dCup1 = sdCappedCone(p - vec3(0.0, 0.0, 14.5), 4.2, 8.5, 14.2, 1.4);
+      float dCup2 = sdCappedCone(p - vec3(0.0, 0.0, 19.5), 3.8, 7.2, 11.8, 1.2);
+      res = minMat(res, vec2(opSmoothUnion(dCup1, dCup2, 1.8), 2.0));
+
+      float dPearl = sdSphere(p - vec3(0.0, 0.0, 30.0 + bob), 7.8);
+      res = minMat(res, vec2(dPearl, 3.0));
+
+      float dHalo = sdTorus(rotX(p - vec3(0.0, 0.0, 30.0 + bob), 0.35), vec2(12.8, 1.0));
+      res = minMat(res, vec2(dHalo, 1.0));
     } else if (arch == 2) {
-      vec3 pCap = p - vec3(0.0, 0.0, 29.5);
-      float dCap = sdCappedCylinder(pCap, 13.5, 23.5, 5.5);
-      res = minMat(res, vec2(dCap, 2.0));
+      // Decision: 3-Tiered Winged Sky-Citadel Pagoda
+      float body1 = sdRoundBox(p - vec3(0.0, 0.0, 16.5), vec3(9.5, 9.5, 5.0), 1.5);
+      float roof1 = sdCappedCone(p - vec3(0.0, 0.0, 22.5), 3.0, 15.0, 7.5, 1.0);
+      float body2 = sdRoundBox(p - vec3(0.0, 0.0, 27.5), vec3(7.2, 7.2, 4.0), 1.2);
+      float roof2 = sdCappedCone(p - vec3(0.0, 0.0, 32.5), 2.8, 12.2, 5.2, 1.0);
+      float body3 = sdRoundBox(p - vec3(0.0, 0.0, 37.0), vec3(5.0, 5.0, 3.5), 1.0);
+      float roof3 = sdCappedCone(p - vec3(0.0, 0.0, 42.0), 3.2, 9.2, 1.2, 0.9);
+      res = minMat(res, vec2(min(body1, min(body2, body3)), 2.0));
+      res = minMat(res, vec2(min(roof1, min(roof2, roof3)), 1.0));
+
+      float dSpireOrb = sdSphere(p - vec3(0.0, 0.0, 47.5 + bob * 0.5), 3.2);
+      res = minMat(res, vec2(dSpireOrb, 3.0));
     } else if (arch == 3) {
-      float dPed = sdCappedCylinder(p - vec3(0.0, 0.0, 8.0), 14.0, 3.5, 1.6);
-      vec3 pGem = rotZ(p - vec3(0.0, 0.0, 33.0 + bob), spin * 0.8);
-      float dGem = sdOctahedron(pGem, 16.5, 2.4);
-      res = minMat(res, vec2(min(dPed, dGem), 2.0));
+      // Principle: Celestial Sun-Halo Sanctuary Rotunda
+      float dRotunda = sdCappedCylinder(p - vec3(0.0, 0.0, 16.5), 11.5, 5.5, 1.5);
+      float dDome = sdSphere(p - vec3(0.0, 0.0, 22.0), 10.2);
+      res = minMat(res, vec2(opSmoothUnion(dRotunda, dDome, 1.8), 2.0));
+
+      // Vertical celestial sun-halo behind/around the sanctuary
+      float dSunHalo = sdTorus(rotX(rotZ(p - vec3(0.0, 0.0, 33.5 + bob * 0.5), spin * 0.3), 1.25), vec2(15.5, 1.55));
+      float dSunCore = sdSphere(p - vec3(0.0, 0.0, 36.5 + bob), 5.6);
+      res = minMat(res, vec2(min(dSunHalo, dSunCore), 3.0));
     } else {
-      vec3 pShard = rotY(rotZ(p - vec3(0.0, 0.0, 22.0), 0.4), 0.28);
-      float dShard = sdOctahedron(pShard, 15.0, 1.6);
-      res = minMat(res, vec2(dShard, 2.0));
+      // Falsified: Weathered Sky Ruin & Broken Arch
+      vec3 pArch = rotY(p - vec3(0.0, 0.0, 20.0), 0.32);
+      float dRing = sdTorus(rotX(pArch, 1.57), vec2(10.5, 2.4));
+      float dCut = sdSphere(p - vec3(5.5, 0.0, 26.5), 9.5);
+      res = minMat(res, vec2(opSmoothSub(dRing, dCut, 1.0), 2.0));
+      float dEmber = sdSphere(p - vec3(-1.5, 0.0, 18.0), 3.8);
+      res = minMat(res, vec2(dEmber, 3.0));
     }
     return res;
   }
 
   if (theme == 2) {
-    // ── THEME 2: TABLETOP BOARD GAME PIECES (Lathed Lacquered Enamel, Walnut & Brass) ──
-    float dWoodBase = sdCappedCylinder(p - vec3(0.0, 0.0, 3.2), 18.5, 3.2, 1.8);
-    float dBrassRing = sdTorus(p - vec3(0.0, 0.0, 6.8), vec2(15.2, 1.8));
-    vec2 res = minMat(vec2(dWoodBase, 1.0), vec2(dBrassRing, 4.0));
+    // ── THEME 2: CYBER METROPOLIS (赛博夜城 · Slanted Neon Megatowers, Skybridges & Holo-Domes) ──
+    float dPad = sdRoundBox(p - vec3(0.0, 0.0, 2.8), vec3(18.5, 18.5, 2.8), 2.4);
+    float dNeonTrim = sdRoundBox(p - vec3(0.0, 0.0, 6.2), vec3(15.5, 15.5, 0.9), 1.2);
+    vec2 res = minMat(vec2(dPad, 1.0), vec2(dNeonTrim, 4.0));
 
     if (arch == 0) {
-      float c1 = sdCappedCylinder(p - vec3(0.0, 0.0, 11.5), 14.2, 3.8, 1.6);
-      float c2 = sdCappedCylinder(p - vec3(1.4, -0.8, 19.5), 13.5, 3.8, 1.6);
-      float c3 = sdCappedCylinder(p - vec3(-0.9, 1.1, 27.5), 12.8, 3.8, 1.6);
-      float topCap = sdCappedCylinder(p - vec3(-0.9, 1.1, 32.0), 8.2, 1.2, 0.6);
-      res = minMat(res, vec2(min(c1, min(c2, c3)), 3.0));
-      res = minMat(res, vec2(topCap, 2.0));
+      // Fact: Blade-Runner Slanted Megatower with Diagonal Wedge Cut & Neon Strips
+      vec3 pTower = p - vec3(0.0, 0.0, 26.5);
+      float dTower = sdRoundBox(pTower, vec3(9.8, 9.8, 20.5), 1.6);
+      float wedgePlane = dot(p - vec3(0.0, 0.0, 41.0), normalize(vec3(0.55, 0.25, 0.80)));
+      dTower = opSmoothSub(dTower, -wedgePlane, 1.2);
+      res = minMat(res, vec2(dTower, 2.0));
+
+      float dCoreStrip = sdRoundBox(p - vec3(8.8, 0.0, 24.0), vec3(1.6, 4.2, 16.5), 0.6);
+      float dSpire = sdCappedCylinder(p - vec3(-4.5, -3.5, 46.0), 1.1, 7.5, 0.3);
+      res = minMat(res, vec2(min(dCoreStrip, dSpire), 3.0));
     } else if (arch == 1) {
-      float dStem = sdCappedCone(p - vec3(0.0, 0.0, 18.5), 11.5, 13.2, 5.8, 1.5);
-      float dCollar = sdTorus(p - vec3(0.0, 0.0, 29.5), vec2(7.6, 1.7));
-      float dHead = sdSphere(p - vec3(0.0, 0.0, 39.0), 9.4);
-      res = minMat(res, vec2(opSmoothUnion(dStem, dHead, 2.2), 3.0));
-      res = minMat(res, vec2(dCollar, 4.0));
+      // Note: Geodesic Holographic Projection Dome & Orbiting Drone
+      float dCollar = sdTorus(p - vec3(0.0, 0.0, 10.5), vec2(13.2, 1.8));
+      float dDome = sdSphere(p - vec3(0.0, 0.0, 12.0), 12.8);
+      dDome = max(dDome, -(p.z - 9.0));
+      res = minMat(res, vec2(dCollar, 1.0));
+      res = minMat(res, vec2(dDome, 2.0));
+
+      vec3 pHolo = rotZ(rotY(p - vec3(0.0, 0.0, 32.5 + bob), spin), 0.6);
+      float dHolo = sdOctahedron(pHolo, 8.8, 1.2);
+      float dDroneRing = sdTorus(p - vec3(0.0, 0.0, 32.5 + bob), vec2(13.5, 0.95));
+      res = minMat(res, vec2(dHolo, 3.0));
+      res = minMat(res, vec2(dDroneRing, 4.0));
     } else if (arch == 2) {
-      float dBody = sdCappedCone(p - vec3(0.0, 0.0, 21.0), 14.0, 14.2, 11.2, 1.6);
-      float dCrown = sdCappedCylinder(p - vec3(0.0, 0.0, 38.5), 13.2, 5.5, 1.5);
-      float dInnerCup = sdCappedCylinder(p - vec3(0.0, 0.0, 42.5), 8.5, 4.0, 0.8);
-      dCrown = opSmoothSub(dCrown, dInnerCup, 0.8);
-      float slotX = sdRoundBox(p - vec3(0.0, 0.0, 43.0), vec3(3.2, 16.0, 3.2), 0.6);
-      float slotY = sdRoundBox(p - vec3(0.0, 0.0, 43.0), vec3(16.0, 3.2, 3.2), 0.6);
-      dCrown = opSmoothSub(dCrown, min(slotX, slotY), 0.6);
-      res = minMat(res, vec2(opSmoothUnion(dBody, dCrown, 2.0), 3.0));
-      float dBeacon = sdSphere(p - vec3(0.0, 0.0, 40.5), 5.5);
-      res = minMat(res, vec2(dBeacon, 2.0));
+      // Decision: Twin-Tower Corporate HQ with Elevated Neon Skybridge
+      float dT1 = sdRoundBox(p - vec3(-7.2, -2.0, 26.5), vec3(5.6, 6.8, 20.5), 1.4);
+      float dT2 = sdRoundBox(p - vec3(7.2, 2.0, 22.5), vec3(5.6, 6.8, 16.5), 1.4);
+      res = minMat(res, vec2(min(dT1, dT2), 2.0));
+
+      float dBridge = sdRoundBox(p - vec3(0.0, 0.0, 28.0), vec3(9.5, 3.2, 2.4), 0.8);
+      float dHeli = sdTorus(p - vec3(-7.2, -2.0, 48.2), vec2(4.6, 0.85));
+      res = minMat(res, vec2(min(dBridge, dHeli), 3.0));
     } else if (arch == 3) {
-      float dStem = sdCappedCone(p - vec3(0.0, 0.0, 21.0), 14.0, 14.0, 6.8, 1.5);
-      float dChalice = sdCappedCone(p - vec3(0.0, 0.0, 37.5), 6.5, 6.8, 12.2, 1.6);
-      float dCollar = sdTorus(p - vec3(0.0, 0.0, 31.0), vec2(8.8, 1.8));
-      float dOrb = sdSphere(p - vec3(0.0, 0.0, 48.0 + bob * 0.5), 5.2);
-      res = minMat(res, vec2(opSmoothUnion(dStem, dChalice, 2.0), 3.0));
-      res = minMat(res, vec2(min(dCollar, dOrb), 4.0));
+      // Principle: Levitating Quantum AI Core Pyramid + Triple Holo-Rings
+      vec3 pPyr = rotZ(p - vec3(0.0, 0.0, 29.5 + bob * 0.7), spin * 0.4);
+      float dPyr = sdOctahedron(pPyr, 13.8, 1.6);
+      res = minMat(res, vec2(dPyr, 2.0));
+
+      float r1 = sdTorus(p - vec3(0.0, 0.0, 17.5), vec2(15.5, 1.2));
+      float r2 = sdTorus(rotX(p - vec3(0.0, 0.0, 29.5 + bob * 0.7), 0.45), vec2(17.2, 1.1));
+      float r3 = sdTorus(p - vec3(0.0, 0.0, 43.5 + bob), vec2(9.2, 1.1));
+      res = minMat(res, vec2(min(r1, r3), 3.0));
+      res = minMat(res, vec2(r2, 4.0));
     } else {
-      vec3 pTilt = rotY(p - vec3(-2.0, 0.0, 14.5), 1.12);
-      float dStem = sdCappedCone(pTilt, 10.5, 11.0, 5.0, 1.4);
-      float dHead = sdSphere(p - vec3(11.5, 2.0, 11.5), 7.2);
-      res = minMat(res, vec2(min(dStem, dHead), 3.0));
+      // Falsified: Glitched Leaning Quarantine Tower + Red Laser Barrier Ring
+      vec3 pLean = rotY(p - vec3(0.0, 0.0, 21.0), 0.36);
+      float dShard = sdRoundBox(pLean, vec3(7.5, 7.5, 15.5), 1.4);
+      res = minMat(res, vec2(dShard, 2.0));
+      float dWarnRing = sdTorus(p - vec3(0.0, 0.0, 22.0), vec2(15.5, 1.25));
+      res = minMat(res, vec2(dWarnRing, 3.0));
     }
     return res;
   }
 
-  // ── THEME 3: TOPOGRAPHIC RELIEF & SURVEY MARKERS ──
-  float t1 = sdCappedCylinder(p - vec3(0.0, 0.0, 2.6), 19.5, 2.6, 1.2);
-  float t2 = sdCappedCylinder(p - vec3(0.8, -0.5, 7.2), 15.2, 2.4, 1.1);
-  float t3 = sdCappedCylinder(p - vec3(1.4, -0.8, 11.4), 11.2, 2.2, 1.0);
-  float dTerrace = min(t1, min(t2, t3));
-  vec2 res = vec2(dTerrace, 1.0);
+  // ── THEME 3: MONUMENT OASIS (纪念碑绿洲 · Escher Sandstone Arches, Moroccan Domes & Oasis Pools) ──
+  float dPoolBase = sdRoundBox(p - vec3(0.0, 0.0, 2.6), vec3(19.0, 19.0, 2.6), 3.2);
+  float dStepRim = sdRoundBox(p - vec3(0.0, 0.0, 6.4), vec3(15.2, 15.2, 1.6), 2.2);
+  vec2 res = minMat(vec2(dPoolBase, 1.0), vec2(dStepRim, 2.0));
 
-  vec3 pTop = p - vec3(1.4, -0.8, 13.6);
   if (arch == 0) {
-    float dObelisk = sdCappedCone(pTop - vec3(0.0, 0.0, 15.0), 15.0, 6.8, 2.8, 1.0);
-    float dApex = sdSphere(pTop - vec3(0.0, 0.0, 32.0), 3.6);
-    res = minMat(res, vec2(dObelisk, 2.0));
-    res = minMat(res, vec2(dApex, 3.0));
+    // Fact: Monument Valley Arched Aqueduct Tower + Pointed Dome Cap
+    vec3 pBody = p - vec3(0.0, 0.0, 22.5);
+    float dBody = sdRoundBox(pBody, vec3(9.2, 9.2, 15.0), 1.6);
+    float dArchX = sdCappedCylinder(rotX(p - vec3(0.0, 0.0, 16.0), 1.5708), 5.2, 12.0, 0.5);
+    float dSlotX = sdRoundBox(p - vec3(0.0, 0.0, 11.0), vec3(5.2, 12.0, 5.0), 0.4);
+    dBody = opSmoothSub(dBody, min(dArchX, dSlotX), 0.8);
+    res = minMat(res, vec2(dBody, 2.0));
+
+    float dRoof = sdCappedCone(p - vec3(0.0, 0.0, 41.5), 5.2, 9.8, 1.2, 1.0);
+    res = minMat(res, vec2(dRoof, 3.0));
   } else if (arch == 1) {
-    float s1 = sdSphere((pTop - vec3(0.0, 0.0, 5.2)) * vec3(0.82, 0.88, 1.35), 7.2);
-    float s2 = sdSphere((pTop - vec3(-1.0, 0.6, 13.5)) * vec3(0.88, 0.85, 1.3), 5.8);
-    float s3 = sdSphere((pTop - vec3(0.6, -0.4, 20.5)) * vec3(0.95, 0.95, 1.15), 4.2);
-    res = minMat(res, vec2(min(s1, s2), 2.0));
-    res = minMat(res, vec2(s3, 3.0));
+    // Note: Oasis Rotunda Pavilion with Moroccan Onion Dome & Turquoise Basin
+    vec3 pCols = vec3(abs(p.x) - 6.5, abs(p.y) - 6.5, p.z - 16.5);
+    float dCols = sdCappedCylinder(pCols, 1.8, 8.5, 0.5);
+    res = minMat(res, vec2(dCols, 2.0));
+
+    float dDomeSphere = sdSphere(p - vec3(0.0, 0.0, 29.5), 9.6);
+    float dDomeTip = sdCappedCone(p - vec3(0.0, 0.0, 36.5), 5.5, 6.5, 0.8, 0.8);
+    res = minMat(res, vec2(opSmoothUnion(dDomeSphere, dDomeTip, 2.2), 3.0));
+
+    float dOasisOrb = sdSphere(p - vec3(0.0, 0.0, 15.5 + bob * 0.5), 4.5);
+    res = minMat(res, vec2(dOasisOrb, 4.0));
   } else if (arch == 2) {
-    float dMast = sdCappedCylinder(pTop - vec3(-4.0, 0.0, 16.5), 1.6, 16.5, 0.5);
-    float dFlag = sdRoundBox(pTop - vec3(3.5, 0.0, 25.5), vec3(7.2, 1.5, 5.2), 1.0);
-    res = minMat(res, vec2(dMast, 2.0));
-    res = minMat(res, vec2(dFlag, 3.0));
+    // Decision: Escher Stepped Citadel with Arched Bridge & Sun Obelisk
+    float dKeepL = sdRoundBox(p - vec3(-6.2, 0.0, 21.5), vec3(5.8, 8.8, 14.0), 1.4);
+    float dKeepR = sdRoundBox(p - vec3(6.8, 0.0, 16.5), vec3(5.2, 7.8, 9.0), 1.4);
+    float dBridge = sdRoundBox(p - vec3(0.5, 0.0, 21.0), vec3(6.5, 3.8, 2.5), 0.8);
+    res = minMat(res, vec2(min(dKeepL, min(dKeepR, dBridge)), 2.0));
+
+    float dSpire = sdCappedCone(p - vec3(-6.2, 0.0, 40.5), 5.8, 5.5, 1.0, 0.9);
+    float dSunOrb = sdSphere(p - vec3(6.8, 0.0, 30.5 + bob * 0.6), 4.2);
+    res = minMat(res, vec2(dSpire, 3.0));
+    res = minMat(res, vec2(dSunOrb, 4.0));
   } else if (arch == 3) {
-    float dTower = sdCappedCone(pTop - vec3(0.0, 0.0, 12.0), 12.0, 7.6, 5.2, 1.0);
-    float dLantern = sdCappedCylinder(pTop - vec3(0.0, 0.0, 27.0), 5.6, 3.8, 0.8);
-    float dRoof = sdCappedCone(pTop - vec3(0.0, 0.0, 33.0), 2.8, 6.8, 1.2, 0.8);
-    res = minMat(res, vec2(min(dTower, dRoof), 2.0));
-    res = minMat(res, vec2(dLantern, 3.0));
+    // Principle: Sacred Sun-Wheel Pantheon Portal & Floating Polyhedron
+    float dPillarL = sdRoundBox(p - vec3(-8.5, 0.0, 21.5), vec3(2.8, 4.2, 14.0), 1.0);
+    float dPillarR = sdRoundBox(p - vec3(8.5, 0.0, 21.5), vec3(2.8, 4.2, 14.0), 1.0);
+    float dLintel = sdRoundBox(p - vec3(0.0, 0.0, 35.5), vec3(12.5, 4.8, 2.6), 1.2);
+    res = minMat(res, vec2(min(dPillarL, min(dPillarR, dLintel)), 2.0));
+
+    float dSunWheel = sdTorus(rotX(p - vec3(0.0, 0.0, 23.5), 1.5708), vec2(6.5, 1.2));
+    float dGem = sdOctahedron(rotZ(p - vec3(0.0, 0.0, 44.5 + bob), spin), 6.2, 1.0);
+    res = minMat(res, vec2(dSunWheel, 4.0));
+    res = minMat(res, vec2(dGem, 3.0));
   } else {
-    float dStub = sdCappedCylinder(pTop - vec3(-3.0, 0.0, 4.5), 4.2, 4.5, 0.8);
-    vec3 pFall = rotY(pTop - vec3(5.5, 0.0, 6.0), 1.18);
-    float dFall = sdCappedCone(pFall, 10.0, 4.0, 2.2, 0.8);
-    res = minMat(res, vec2(dStub, 2.0));
-    res = minMat(res, vec2(dFall, 3.0));
+    // Falsified: Sunken Sandstone Ruin & Tilted Column in Oasis Pool
+    vec3 pFall = rotY(p - vec3(1.5, 0.0, 16.5), 0.58);
+    float dArch = sdTorus(rotX(pFall, 1.5708), vec2(9.2, 2.4));
+    res = minMat(res, vec2(dArch, 2.0));
+    float dSubOrb = sdSphere(p - vec3(-3.0, 0.0, 12.5), 4.5);
+    res = minMat(res, vec2(dSubOrb, 3.0));
   }
   return res;
-}
-
-float mapGlassInnerCore(vec3 p, int arch, float time, float phase) {
-  float bob = sin(time * 2.2 + phase) * 1.4;
-  float spin = time * 0.85 + phase;
-  if (arch == 0) {
-    return sdCappedCylinder(p - vec3(0.0, 0.0, 27.0), 4.5, 13.5, 2.2);
-  } else if (arch == 1) {
-    return sdSphere(p - vec3(0.0, 0.0, 29.0 + bob), 6.8);
-  } else if (arch == 2) {
-    float w1 = sdCappedCylinder(p - vec3(0.0, 0.0, 18.0), 7.5, 2.0, 0.9);
-    float w2 = sdCappedCylinder(p - vec3(0.0, 0.0, 29.0), 7.5, 2.0, 0.9);
-    float w3 = sdCappedCylinder(p - vec3(0.0, 0.0, 40.0), 7.5, 2.0, 0.9);
-    return min(w1, min(w2, w3));
-  } else if (arch == 3) {
-    return sdOctahedron(rotZ(p - vec3(0.0, 0.0, 33.0 + bob), -spin), 8.2, 1.2);
-  } else {
-    return sdSphere(p - vec3(0.0, 0.0, 19.0), 5.2);
-  }
 }
 
 vec3 calcNormal(vec3 p, int theme, int arch, float time, float phase) {
@@ -689,7 +787,7 @@ float calcAO(vec3 pos, vec3 nor, int theme, int arch, float time, float phase) {
     occ += (h - d) * sca;
     sca *= 0.68;
   }
-  return clamp(1.0 - 0.14 * occ, 0.18, 1.0);
+  return clamp(1.0 - 0.14 * occ, 0.22, 1.0);
 }
 
 float calcSoftShadow(vec3 ro, vec3 rd, int theme, int arch, float time, float phase) {
@@ -701,7 +799,7 @@ float calcSoftShadow(vec3 ro, vec3 rd, int theme, int arch, float time, float ph
     t += clamp(h, 1.2, 5.0);
     if (res < 0.05 || t > 45.0) break;
   }
-  return clamp(res, 0.32, 1.0);
+  return clamp(res, 0.36, 1.0);
 }
 
 vec3 acesToneMap(vec3 x) {
@@ -728,7 +826,7 @@ void main() {
   bool isFocused = (flags & 2) != 0;
   bool isDimmed = (flags & 8) != 0;
   float focusBoost = (isFocused ? 0.65 : 0.0) + (isHovered ? 0.35 : 0.0);
-  float spotlightAlpha = isDimmed ? 0.25 : 1.0;
+  float spotlightAlpha = isDimmed ? 0.28 : 1.0;
 
   vec3 ro = roWorld - nodeOrigin;
 
@@ -736,7 +834,7 @@ void main() {
   float tClosest = dot(oc, rd);
   vec3 perp = oc - tClosest * rd;
   float dist2 = dot(perp, perp);
-  const float r2 = 44.0 * 44.0;
+  const float r2 = 46.0 * 46.0;
   if (dist2 > r2) {
     discard;
   }
@@ -775,9 +873,9 @@ void main() {
   vec3 Lfill = normalize(vec3(0.65, 0.28, 0.70));
 
   float ndl = max(dot(N, Lkey), 0.0);
-  float wrapDiff = clamp((dot(N, Lkey) + 0.35) / 1.35, 0.0, 1.0);
+  float wrapDiff = clamp((dot(N, Lkey) + 0.38) / 1.38, 0.0, 1.0);
   float fillDiff = max(dot(N, Lfill), 0.0);
-  float rim = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 2.8);
+  float rim = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 2.5);
   float sha = calcSoftShadow(pos + N * 0.35, Lkey, u_themeCode, arch, u_time, v_animPhase);
 
   vec3 Hkey = normalize(Lkey + V);
@@ -787,103 +885,91 @@ void main() {
   float alpha = 1.0;
 
   if (u_themeCode == 0) {
-    // ── THEME 0: PLASTER MAQUETTE ──
+    // ── THEME 0: DEEP COSMOS (宇宙星轨 · Astral Titanium, Starlight Cyan-Gold & Planetary Bands) ──
     if (hitMat < 1.5) {
-      vec3 albedo = vec3(0.15, 0.145, 0.14);
-      float spec = pow(max(dot(N, Hkey), 0.0), 36.0) * 0.22;
-      col = albedo * (0.38 + 0.55 * ndl * sha + 0.20 * fillDiff) * ao + vec3(spec);
-    } else if (hitMat < 2.5) {
-      vec3 warmGypsum = mix(vec3(0.89, 0.87, 0.83), vec3(0.98, 0.97, 0.94), clamp(pos.z / 48.0, 0.0, 1.0));
-      vec3 keyCol = vec3(1.04, 0.99, 0.93);
-      vec3 skyFill = vec3(0.76, 0.83, 0.94);
-      float spec = pow(max(dot(N, Hkey), 0.0), 28.0) * 0.16;
-      col = warmGypsum * (
-        0.34 * skyFill +
-        0.66 * keyCol * (0.45 * ndl * sha + 0.55 * wrapDiff) +
-        0.18 * fillDiff
-      ) * ao;
-      float accentBounce = exp(-abs(pos.z - 10.0) * 0.11) * 0.18;
-      col += statusCol * accentBounce * (1.0 + focusBoost * 0.5);
-      col += vec3(spec * sha) + warmGypsum * rim * 0.18;
-    } else if (hitMat < 3.5) {
-      vec3 accentCol = (arch == 3) ? vec3(0.95, 0.75, 0.22) : statusCol;
+      vec3 titanium = vec3(0.11, 0.15, 0.26);
       float spec = pow(max(dot(N, Hkey), 0.0), 48.0) * 0.45;
-      col = accentCol * (0.72 + 0.55 * wrapDiff + focusBoost * 0.35) + vec3(spec) + accentCol * rim * 0.4;
+      col = titanium * (0.45 + 0.55 * ndl * sha + 0.22 * fillDiff) * ao + vec3(spec) + statusCol * rim * 0.25;
+    } else if (hitMat < 2.5) {
+      float latBand = sin(pos.z * 0.55 + pos.x * 0.15) * 0.5 + 0.5;
+      vec3 bodyCol = mix(vec3(0.22, 0.34, 0.58), mix(vec3(0.75, 0.86, 0.98), statusCol, 0.42), latBand);
+      float spec = pow(max(dot(N, Hkey), 0.0), 56.0) * 0.48;
+      col = bodyCol * (0.42 + 0.58 * wrapDiff * sha + 0.22 * fillDiff) * ao + vec3(spec) + statusCol * rim * 0.45;
+    } else if (hitMat < 3.5) {
+      vec3 starHue = (arch == 3) ? vec3(1.0, 0.80, 0.28) : statusCol;
+      float spec = pow(max(dot(N, Hkey), 0.0), 72.0) * 0.75;
+      col = starHue * (0.85 + 0.55 * wrapDiff + focusBoost * 0.4) + vec3(spec) + vec3(1.0, 0.96, 0.88) * rim * 0.55;
     } else {
-      vec3 gold = vec3(0.88, 0.72, 0.34);
-      float spec = pow(max(dot(N, Hkey), 0.0), 64.0) * 0.65;
-      col = gold * (0.45 + 0.65 * ndl) * ao + vec3(spec);
+      vec3 solarGold = vec3(0.98, 0.78, 0.32);
+      float spec = pow(max(dot(N, Hkey), 0.0), 84.0) * 0.82;
+      col = solarGold * (0.55 + 0.65 * ndl) * ao + vec3(spec) + solarGold * rim * 0.4;
     }
   } else if (u_themeCode == 1) {
-    // ── THEME 1: FROSTED GLASS & INNER LIGHT ──
-    if (hitMat < 1.5) {
-      vec3 plinthCol = vec3(0.06, 0.09, 0.15);
-      float spec = pow(max(dot(N, Hkey), 0.0), 64.0) * 0.45;
-      col = plinthCol * (0.45 + 0.55 * ndl) * ao + vec3(spec) + statusCol * 0.14;
+    // ── THEME 1: CELESTIAL SKY (天空浮岛 · Fluffy Alabaster Clouds, Celadon Jade & Warm Sun-Gold) ──
+    if (hitMat > 3.5) {
+      // Sculpted volumetric cloud cushion (subsurface sunlit alabaster-ivory)
+      vec3 cloudBase = mix(vec3(0.74, 0.82, 0.92), vec3(1.0, 0.98, 0.94), wrapDiff);
+      vec3 sunRim = vec3(1.0, 0.88, 0.64) * rim * 0.42;
+      col = cloudBase * (0.62 + 0.44 * wrapDiff + 0.18 * fillDiff) * mix(0.65, 1.0, ao) + sunRim;
+    } else if (hitMat < 1.5) {
+      // Celadon jade roof / golden sanctuary ring
+      vec3 jade = (arch == 3) ? vec3(0.95, 0.76, 0.28) : mix(vec3(0.16, 0.58, 0.52), statusCol, 0.35);
+      float spec = pow(max(dot(N, Hkey), 0.0), 54.0) * 0.52;
+      col = jade * (0.48 + 0.56 * wrapDiff * sha + 0.22 * fillDiff) * ao + vec3(spec) + vec3(0.98, 0.92, 0.76) * rim * 0.32;
+    } else if (hitMat < 2.5) {
+      // Warm alabaster sanctuary stone & lotus petals
+      vec3 alabaster = mix(vec3(0.88, 0.84, 0.76), vec3(0.99, 0.96, 0.90), clamp(pos.z / 42.0, 0.0, 1.0));
+      float spec = pow(max(dot(N, Hkey), 0.0), 36.0) * 0.26;
+      col = alabaster * (0.52 + 0.52 * wrapDiff * sha + 0.20 * fillDiff) * ao + vec3(spec) + statusCol * 0.12;
     } else {
-      vec3 refrDir = refract(rd, N, 1.0 / 1.46);
-      if (length(refrDir) < 0.01) refrDir = rd;
-      vec3 coreSamplePos1 = pos + refrDir * 6.5;
-      vec3 coreSamplePos2 = pos + refrDir * 12.0;
-      float dCore1 = mapGlassInnerCore(coreSamplePos1, arch, u_time, v_animPhase);
-      float dCore2 = mapGlassInnerCore(coreSamplePos2, arch, u_time, v_animPhase);
-      float dCore = min(dCore1, dCore2);
-
-      vec3 coreHue = (arch == 3) ? mix(statusCol, vec3(1.0, 0.84, 0.35), 0.55) : statusCol;
-      float coreTransmission = exp(-max(dCore, 0.0) * 0.19) * (0.95 + focusBoost * 0.35);
-      float hotCore = smoothstep(3.5, -1.5, dCore) * 0.65;
-
-      vec3 glassBody = mix(vec3(0.10, 0.16, 0.26), coreHue * 0.38, 0.55);
-      float fresnel = pow(clamp(1.0 - max(dot(N, V), 0.0), 0.0, 1.0), 2.4);
-      float specKey = pow(max(dot(N, Hkey), 0.0), 96.0) * 0.85;
-      float specFill = pow(max(dot(N, Hfill), 0.0), 48.0) * 0.32;
-
-      col = glassBody * (0.55 + 0.45 * wrapDiff) * ao;
-      col += coreHue * coreTransmission + vec3(1.0, 0.98, 0.95) * hotCore;
-      col += mix(vec3(0.65, 0.88, 1.0), coreHue, 0.35) * fresnel * 0.72;
-      col += vec3(specKey + specFill);
-      alpha = clamp(0.88 + fresnel * 0.12 + hotCore * 0.12, 0.0, 1.0);
+      // Radiant celestial pearl / sun-halo
+      vec3 pearlHue = (arch == 3) ? vec3(1.0, 0.82, 0.32) : statusCol;
+      float spec = pow(max(dot(N, Hkey), 0.0), 88.0) * 0.85;
+      col = pearlHue * (0.82 + 0.52 * wrapDiff + focusBoost * 0.38) + vec3(spec) + vec3(1.0, 0.97, 0.90) * rim * 0.55;
     }
   } else if (u_themeCode == 2) {
-    // ── THEME 2: TABLETOP BOARD GAME PIECES ──
+    // ── THEME 2: CYBER METROPOLIS (赛博夜城 · Dark Chrome, Neon Window Grids & Holograms) ──
     if (hitMat < 1.5) {
-      vec3 walnut = vec3(0.24, 0.145, 0.088);
-      float spec = pow(max(dot(N, Hkey), 0.0), 42.0) * 0.32;
-      col = walnut * (0.42 + 0.58 * ndl * sha + 0.18 * fillDiff) * ao + vec3(spec);
-    } else if (hitMat > 3.5) {
-      vec3 brass = vec3(0.88, 0.69, 0.30);
-      float specBroad = pow(max(dot(N, Hkey), 0.0), 24.0) * 0.55;
-      float specSharp = pow(max(dot(N, Hkey), 0.0), 96.0) * 0.75;
-      col = brass * (0.38 + 0.68 * ndl * sha + 0.25 * fillDiff) * ao + brass * specBroad + vec3(specSharp);
+      vec3 carbon = vec3(0.08, 0.08, 0.15);
+      float spec = pow(max(dot(N, Hkey), 0.0), 64.0) * 0.55;
+      col = carbon * (0.45 + 0.55 * ndl) * ao + vec3(spec) + vec3(0.0, 0.92, 1.0) * rim * 0.28;
+    } else if (hitMat < 2.5) {
+      vec3 darkChrome = vec3(0.12, 0.14, 0.24);
+      float winBandZ = smoothstep(0.32, 0.0, abs(fract(pos.z * 0.22) - 0.5));
+      float winSide = step(0.25, abs(N.x) + abs(N.y)) * step(10.0, pos.z);
+      vec3 winHue = mix(vec3(0.0, 0.94, 1.0), statusCol, 0.55);
+      float spec = pow(max(dot(N, Hkey), 0.0), 96.0) * 0.78;
+      col = darkChrome * (0.42 + 0.58 * ndl * sha + 0.24 * fillDiff) * ao;
+      col += winHue * winBandZ * winSide * (0.65 + focusBoost * 0.45);
+      col += vec3(spec) + winHue * rim * 0.48;
+    } else if (hitMat < 3.5) {
+      vec3 neonCol = (arch == 3) ? vec3(1.0, 0.76, 0.12) : statusCol;
+      float spec = pow(max(dot(N, Hkey), 0.0), 96.0) * 0.90;
+      col = neonCol * (0.92 + 0.48 * wrapDiff + focusBoost * 0.45) + vec3(spec) + vec3(0.85, 0.98, 1.0) * rim * 0.65;
     } else {
-      vec3 enamel = (hitMat < 2.5)
-        ? vec3(0.95, 0.91, 0.82)
-        : mix(statusCol, statusCol * 0.85 + vec3(0.08, 0.06, 0.04), 0.2);
-      float baseSpec = pow(max(dot(N, Hkey), 0.0), 28.0) * 0.25;
-      float clearcoatSpec = pow(max(dot(N, Hkey), 0.0), 110.0) * 0.82;
-      float fillCoat = pow(max(dot(N, Hfill), 0.0), 56.0) * 0.24;
-      col = enamel * (0.36 + 0.58 * wrapDiff * sha + 0.20 * fillDiff) * ao;
-      col += enamel * baseSpec + vec3(1.0, 0.98, 0.92) * (clearcoatSpec * sha + fillCoat);
-      col += vec3(0.98, 0.90, 0.75) * rim * 0.22;
+      vec3 holoMagenta = vec3(1.0, 0.18, 0.58);
+      float spec = pow(max(dot(N, Hfill), 0.0), 72.0) * 0.75;
+      col = holoMagenta * (0.85 + 0.45 * wrapDiff) + vec3(spec);
     }
   } else {
-    // ── THEME 3: TOPOGRAPHIC RELIEF & SURVEY MARKERS ──
+    // ── THEME 3: MONUMENT OASIS (纪念碑绿洲 · Warm Terracotta Sandstone, Turquoise Oasis & Sun Gold) ──
     if (hitMat < 1.5) {
-      float stepIdx = clamp(floor(pos.z / 4.4), 0.0, 3.0);
-      vec3 lowSlate = vec3(0.14, 0.22, 0.30);
-      vec3 highSand = vec3(0.32, 0.44, 0.54);
-      vec3 terraceCol = mix(lowSlate, highSand, stepIdx / 3.0);
-      float ledgeLine = smoothstep(0.45, 0.0, abs(fract(pos.z / 4.4) - 0.92));
-      terraceCol = mix(terraceCol, vec3(0.62, 0.82, 0.95), ledgeLine * 0.45);
-      float spec = pow(max(dot(N, Hkey), 0.0), 24.0) * 0.16;
-      col = terraceCol * (0.42 + 0.55 * ndl * sha + 0.20 * fillDiff) * ao + vec3(spec);
-    } else if (hitMat < 2.5) {
-      vec3 stone = vec3(0.88, 0.89, 0.91);
-      float spec = pow(max(dot(N, Hkey), 0.0), 32.0) * 0.20;
-      col = stone * (0.40 + 0.58 * wrapDiff * sha + 0.20 * fillDiff) * ao + vec3(spec) + stone * rim * 0.16;
-    } else {
+      vec3 oasisTeal = vec3(0.12, 0.48, 0.52);
       float spec = pow(max(dot(N, Hkey), 0.0), 56.0) * 0.48;
-      col = statusCol * (0.68 + 0.52 * wrapDiff + focusBoost * 0.35) + vec3(spec) + statusCol * rim * 0.35;
+      col = oasisTeal * (0.50 + 0.52 * wrapDiff * sha + 0.20 * fillDiff) * ao + vec3(spec) + vec3(0.28, 0.92, 0.84) * rim * 0.30;
+    } else if (hitMat < 2.5) {
+      vec3 terracotta = mix(vec3(0.76, 0.44, 0.36), vec3(0.95, 0.68, 0.52), clamp(pos.z / 40.0, 0.0, 1.0));
+      vec3 roseShadow = vec3(0.42, 0.22, 0.32);
+      float spec = pow(max(dot(N, Hkey), 0.0), 28.0) * 0.18;
+      col = mix(roseShadow, terracotta, 0.38 + 0.62 * wrapDiff * sha) * ao + vec3(spec) + vec3(1.0, 0.84, 0.68) * rim * 0.25;
+    } else if (hitMat < 3.5) {
+      vec3 domeCol = (arch == 3) ? vec3(0.98, 0.78, 0.28) : mix(statusCol, vec3(0.22, 0.85, 0.78), 0.35);
+      float spec = pow(max(dot(N, Hkey), 0.0), 52.0) * 0.45;
+      col = domeCol * (0.68 + 0.52 * wrapDiff + focusBoost * 0.35) * ao + vec3(spec) + domeCol * rim * 0.38;
+    } else {
+      vec3 sunGold = vec3(0.98, 0.80, 0.32);
+      float spec = pow(max(dot(N, Hkey), 0.0), 72.0) * 0.70;
+      col = sunGold * (0.78 + 0.50 * wrapDiff) + vec3(spec) + vec3(1.0, 0.95, 0.80) * rim * 0.45;
     }
   }
 

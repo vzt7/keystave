@@ -6448,10 +6448,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <option value="what-if/accept-offer">what-if/accept-offer</option>
       </select>
       <select class="ks-select" id="theme-select" title="Switch Sandbox World Theme">
-        <option value="maquette" data-i18n="theme.maquette">白膜建筑模型（默认）</option>
-        <option value="glass" data-i18n="theme.glass">玻璃光体</option>
-        <option value="tabletop" data-i18n="theme.tabletop">桌游棋子</option>
-        <option value="terrain" data-i18n="theme.terrain">地形等高线</option>
+        <option value="maquette" data-i18n="theme.maquette">宇宙星轨（默认）</option>
+        <option value="glass" data-i18n="theme.glass">天空浮岛</option>
+        <option value="tabletop" data-i18n="theme.tabletop">赛博夜城</option>
+        <option value="terrain" data-i18n="theme.terrain">纪念碑绿洲</option>
       </select>
       <button class="ks-btn" id="top-undo-btn" title="Undo Last Mutation">
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_back_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
@@ -6623,26 +6623,26 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             <div class="ks-toolbar-dropdown" id="theme-dropdown-wrap" data-hover-droplist="true" data-click-action="cycle-theme">
               <button type="button" class="ks-toolbar-trigger-btn" id="theme-cycle-btn" title="Click to cycle canvas theme · Hover to select theme style">
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_palette_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
-                <span id="theme-trigger-label" data-i18n="theme.maquette">白膜建筑模型（默认）</span>
+                <span id="theme-trigger-label" data-i18n="theme.maquette">宇宙星轨（默认）</span>
                 <span class="ks-trigger-chevron">▾</span>
               </button>
               <div class="ks-toolbar-droplist" id="theme-droplist-menu" role="menu">
                 <div class="ks-droplist-header" data-i18n="settings.themeLabel">画布主题风格</div>
                 <button type="button" class="ks-droplist-item active" data-theme-opt="maquette">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.maquette">白膜建筑模型（默认）</span></span>
-                  <span class="ks-droplist-tag">MAQUETTE</span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.maquette">宇宙星轨（默认）</span></span>
+                  <span class="ks-droplist-tag">COSMOS</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-theme-opt="glass">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.glass">玻璃光体</span></span>
-                  <span class="ks-droplist-tag">GLASS</span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.glass">天空浮岛</span></span>
+                  <span class="ks-droplist-tag">SKY</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-theme-opt="tabletop">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.tabletop">桌游棋子</span></span>
-                  <span class="ks-droplist-tag">TABLETOP</span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.tabletop">赛博夜城</span></span>
+                  <span class="ks-droplist-tag">CYBER</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-theme-opt="terrain">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.terrain">地形等高线</span></span>
-                  <span class="ks-droplist-tag">TERRAIN</span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.terrain">纪念碑绿洲</span></span>
+                  <span class="ks-droplist-tag">OASIS</span>
                 </button>
               </div>
             </div>

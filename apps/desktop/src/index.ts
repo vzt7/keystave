@@ -9,6 +9,7 @@ export * from "./piAgentRuntime.ts";
 export * from "./piWebUiComponents.ts";
 export * from "./cameraRig3d.ts";
 export * from "./meshes3d.ts";
+export * from "./sdfStudioRenderer.ts";
 export * from "./shadcnPrimitives.ts";
 export { getCatalogModelsForProvider, type CatalogModelEntry } from "./piAiBrowserShim.ts";
 

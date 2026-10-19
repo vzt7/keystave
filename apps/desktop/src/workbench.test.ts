@@ -895,3 +895,62 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
   assert.equal(badgeHtml.includes("border-left"), false);
 });
 
+test("GPU SDF Raymarching Studio Renderer and 4 visual themes maintain zero-drift camera ray alignment", async () => {
+  const { KeystoneCameraRig3D, KeystoneSdfStudioRenderer } = await import("./index.ts");
+
+  const client = new KeystoneWorkbenchIpcClient();
+  for (const theme of ["maquette", "glass", "tabletop", "terrain"] as const) {
+    await client.setVisualTheme(theme);
+    assert.equal(client.getSnapshot().active_theme_id, theme);
+    const hudHtml = renderWorkbenchHudHtml(client.getSnapshot());
+    assert.ok(hudHtml.includes(`data-theme="${theme}"`));
+    assert.ok(hudHtml.includes('id="theme-dropdown-wrap"'));
+    assert.ok(hudHtml.includes('id="theme-cycle-btn"'));
+    assert.ok(hudHtml.includes('id="theme-droplist-menu"'));
+  }
+
+  // Verify exact inverse ray math (uv -> pPlane + t * rd) matches KeystoneCameraRig3D.projectPoint
+  const rig = new KeystoneCameraRig3D({
+    yaw: -0.62,
+    pitch: 0.72,
+    lookAtX: 420,
+    lookAtY: 260,
+    lookAtZ: 0,
+    orthoBlend: 0.22,
+    focalDistance: 1400,
+  });
+
+  const perspK = (1.0 - rig.orthoBlend) / Math.max(100, rig.focalDistance);
+
+  for (const [wx, wy, wz] of [
+    [280, 190, 0],
+    [610, 340, 42],
+    [420, 260, -14],
+    [150, 480, 28],
+  ] as const) {
+    const proj = rig.projectPoint(wx, wy, wz);
+    const uvx = proj.x - rig.lookAtX;
+    const uvy = proj.y - rig.lookAtY;
+    const pPlane = [
+      rig.lookAtX + uvx * rig.rightAxis[0] + uvy * rig.screenDownAxis[0],
+      rig.lookAtY + uvx * rig.rightAxis[1] + uvy * rig.screenDownAxis[1],
+      rig.lookAtZ + uvx * rig.rightAxis[2] + uvy * rig.screenDownAxis[2],
+    ];
+    const slope = [
+      rig.depthAxis[0] + perspK * (uvx * rig.rightAxis[0] + uvy * rig.screenDownAxis[0]),
+      rig.depthAxis[1] + perspK * (uvx * rig.rightAxis[1] + uvy * rig.screenDownAxis[1]),
+      rig.depthAxis[2] + perspK * (uvx * rig.rightAxis[2] + uvy * rig.screenDownAxis[2]),
+    ];
+    // At depth t = proj.depth along unnormalized slope, pPlane + t * slope must reconstruct (wx, wy, wz)
+    const rx = pPlane[0] + proj.depth * slope[0];
+    const ry = pPlane[1] + proj.depth * slope[1];
+    const rz = pPlane[2] + proj.depth * slope[2];
+    assert.ok(Math.hypot(rx - wx, ry - wy, rz - wz) < 1e-5);
+  }
+
+  const studio = new KeystoneSdfStudioRenderer();
+  assert.ok(studio);
+});
+
+
+

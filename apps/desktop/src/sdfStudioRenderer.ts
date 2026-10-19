@@ -8,6 +8,7 @@ export interface SdfTerritorySlabInput {
   maxY: number;
   isPrinciple: boolean;
   focusAlpha: number;
+  isDimmed?: boolean;
 }
 
 export interface SdfNodeSculptureInput {
@@ -20,6 +21,7 @@ export interface SdfNodeSculptureInput {
   isHovered: boolean;
   isStale: boolean;
   inSpotlight: boolean;
+  isDimmed?: boolean;
   animPhase: number;
 }
 
@@ -552,7 +554,9 @@ void main() {
   vec2 center = 0.5 * (v_bounds.xy + v_bounds.zw);
   vec2 halfSize = max(vec2(110.0, 80.0), 0.5 * (v_bounds.zw - v_bounds.xy));
   float isPrinciple = v_meta.x;
-  float focusAlpha = v_meta.y;
+  float rawFocus = v_meta.y;
+  float isDimmed = step(rawFocus, -0.01);
+  float focusAlpha = max(0.0, rawFocus);
 
   vec2 uv = v_canvasWorld - u_lookAt.xy;
   vec3 pPlane = u_lookAt + uv.x * u_rightAxis + uv.y * u_screenDownAxis;
@@ -604,7 +608,7 @@ void main() {
   vec2 tileDist = abs(fract(pTop.xy / tilePitch + 0.5) - 0.5) * tilePitch;
   float seam = max(aaLine(tileDist.x, 0.0), aaLine(tileDist.y, 0.0));
   float cellHash = hash21(tileCell);
-  float cellBreathe = pow(0.5 + 0.5 * sin(u_time * 1.5 + cellHash * 6.28318), 3.0);
+  float cellBreathe = pow(0.5 + 0.5 * sin(u_time * 1.5 + cellHash * 6.28318), 3.0) * (1.0 - isDimmed * 0.85);
   float fiducialCross = max(
     aaLine(tileDist.x, 0.0) * (1.0 - smoothstep(2.5, 3.8, tileDist.y)),
     aaLine(tileDist.y, 0.0) * (1.0 - smoothstep(2.5, 3.8, tileDist.x))
@@ -612,7 +616,7 @@ void main() {
 
   vec2 localXY = pTop.xy - center;
   float perimAngle = atan(localXY.y, localXY.x);
-  float perimFlow = pow(0.5 + 0.5 * sin(perimAngle * 2.0 - u_time * 1.15 + center.x * 0.005), 5.0);
+  float perimFlow = pow(0.5 + 0.5 * sin(perimAngle * 2.0 - u_time * 1.15 + center.x * 0.005), 5.0) * (1.0 - isDimmed);
   float outerChamfer = aaLine(dTop + 0.8, 0.55) * topMask;
 
   vec4 curOut = evalSlabForTheme(
@@ -628,6 +632,12 @@ void main() {
     float radialNorm = clamp(length(pTop.xy - u_lookAt.xy) / 1800.0, 0.0, 1.0);
     float localMix = smoothstep(0.0, 1.0, clamp(u_themeMix * 1.28 - radialNorm * 0.28, 0.0, 1.0));
     curOut = mix(prevOut, curOut, localMix);
+  }
+
+  if (isDimmed > 0.5) {
+    float luma = dot(curOut.rgb, vec3(0.299, 0.587, 0.114));
+    curOut.rgb = mix(curOut.rgb, vec3(luma * 0.72), 0.88);
+    curOut.a *= 0.45;
   }
 
   fragColor = vec4(acesFilm(curOut.rgb), curOut.a);
@@ -1146,8 +1156,11 @@ void main() {
   vec3 statusCol = v_colorFocus.rgb;
   float focusFlags = v_colorFocus.w;
   bool isEmphasized = focusFlags > 0.5;
-  float inSpotlight = v_extra.x;
+  float rawSpotlight = v_extra.x;
+  bool isDimmedDoc = rawSpotlight < -0.01;
+  float inSpotlight = max(0.0, rawSpotlight);
   float animPhase = v_extra.y;
+  float effTime = isDimmedDoc ? 0.0 : u_time;
 
   vec2 uv = v_canvasWorld - u_lookAt.xy;
   vec3 pPlane = u_lookAt + uv.x * u_rightAxis + uv.y * u_screenDownAxis;
@@ -1171,7 +1184,7 @@ void main() {
 
   for (int i = 0; i < 40; i++) {
     vec3 p = ro + rd * t;
-    vec2 res = mapSculpture(p, arch, u_time, animPhase);
+    vec2 res = mapSculpture(p, arch, effTime, animPhase);
     minDist = min(minDist, res.x);
     if (res.x < 0.16) {
       hit = true;
@@ -1188,12 +1201,12 @@ void main() {
   }
 
   vec3 pHit = ro + rd * t;
-  vec3 N = calcNormal(pHit, arch, u_time, animPhase);
+  vec3 N = calcNormal(pHit, arch, effTime, animPhase);
   vec3 V = normalize(-rd);
   vec3 Lkey = normalize(vec3(-0.48, -0.58, 0.66));
   vec3 Lrim = normalize(vec3(0.65, 0.52, 0.55));
   vec3 Hkey = normalize(V + Lkey);
-  float ao = calcSoftAO(pHit, N, arch, u_time, animPhase);
+  float ao = calcSoftAO(pHit, N, arch, effTime, animPhase);
 
   vec3 bodyAlbedo;
   vec3 skyColor;
@@ -1250,15 +1263,20 @@ void main() {
   rimLight += statusCol * backLight * 0.22 * ao;
 
   vec3 emissive = isAccentPart
-    ? statusCol * (0.58 + (isEmphasized ? 0.38 : 0.0) + 0.14 * sin(u_time * 3.0 + animPhase))
+    ? statusCol * (0.58 + (isEmphasized ? 0.38 : 0.0) + 0.14 * sin(effTime * 3.0 + animPhase))
     : statusCol * smoothstep(10.0, 0.0, pHit.z) * 0.14;
 
   vec3 color = ambientGI + (kD * albedo / 3.14159265 + specular * 1.40) * NdotL * 1.42 * ao + sssCol + rimLight + emissive;
-  // Keep unselected nodes clearly visible in 3D space (gentle 78% brightness instead of vanishing)
-  color *= (0.55 + 0.45 * inSpotlight);
+  if (isDimmedDoc) {
+    float luma = dot(color, vec3(0.299, 0.587, 0.114));
+    color = mix(color, vec3(luma) * vec3(0.70, 0.73, 0.78), 0.92) * 0.44;
+  } else {
+    // Keep unselected nodes clearly visible in 3D space (gentle 78% brightness instead of vanishing)
+    color *= (0.55 + 0.45 * inSpotlight);
+  }
   color = acesFilm(color);
 
-  float alpha = (hit ? 1.0 : edgeAA) * clamp(0.38 + 0.62 * inSpotlight, 0.0, 1.0);
+  float alpha = (hit ? 1.0 : edgeAA) * (isDimmedDoc ? 0.36 : clamp(0.38 + 0.62 * inSpotlight, 0.0, 1.0));
   fragColor = vec4(color, alpha);
 }
 `;
@@ -1497,7 +1515,7 @@ export class KeystoneSdfStudioRenderer {
       this.slabBoundsUniformData[bOff + 3] = s.maxY;
       const mOff = i * 2;
       this.slabMetaUniformData[mOff + 0] = s.isPrinciple ? 1.0 : 0.0;
-      this.slabMetaUniformData[mOff + 1] = s.focusAlpha;
+      this.slabMetaUniformData[mOff + 1] = s.isDimmed ? -1.0 : s.focusAlpha;
     }
     const locSlabCount = gl.getUniformLocation(prog, "u_slabCount");
     if (locSlabCount !== null) {
@@ -1589,7 +1607,7 @@ export class KeystoneSdfStudioRenderer {
       this.slabInstanceData[off + 2] = s.maxX;
       this.slabInstanceData[off + 3] = s.maxY;
       this.slabInstanceData[off + 4] = s.isPrinciple ? 1.0 : 0.0;
-      this.slabInstanceData[off + 5] = s.focusAlpha;
+      this.slabInstanceData[off + 5] = s.isDimmed ? -1.0 : s.focusAlpha;
     }
 
     gl.viewport(0, 0, scene.pixelWidth, scene.pixelHeight);
@@ -1637,7 +1655,7 @@ export class KeystoneSdfStudioRenderer {
       this.nodeInstanceData[off + 5] = n.statusRgb[1];
       this.nodeInstanceData[off + 6] = n.statusRgb[2];
       this.nodeInstanceData[off + 7] = n.isFocused || n.isHovered ? 1.0 : 0.0;
-      this.nodeInstanceData[off + 8] = n.inSpotlight ? 1.0 : 0.65;
+      this.nodeInstanceData[off + 8] = n.isDimmed ? -1.0 : n.inSpotlight ? 1.0 : 0.65;
       this.nodeInstanceData[off + 9] = n.animPhase;
     }
 

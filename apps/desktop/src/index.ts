@@ -12,7 +12,10 @@ export * from "./meshes3d.ts";
 export * from "./sdfStudioRenderer.ts";
 export * from "./shadcnPrimitives.ts";
 export { getCatalogModelsForProvider, type CatalogModelEntry } from "./piAiBrowserShim.ts";
-
-
-
+export {
+  toggleCanvasDocScope,
+  resolveActiveCanvasDocMatch,
+  evaluateCanvasDocScopeItem,
+  type CanvasDocScopeMode,
+} from "./browserEntry.ts";
 

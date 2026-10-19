@@ -952,5 +952,86 @@ test("GPU SDF Raymarching Studio Renderer and 4 visual themes maintain zero-drif
   assert.ok(studio);
 });
 
+test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables non-active documents without hiding them", async () => {
+  const {
+    toggleCanvasDocScope,
+    resolveActiveCanvasDocMatch,
+    evaluateCanvasDocScopeItem,
+  } = await import("./index.ts");
 
+  // 1. Toggle state transitions cleanly between "project" (全部文档) and "file" (当前文档)
+  assert.equal(toggleCanvasDocScope("project"), "file");
+  assert.equal(toggleCanvasDocScope("file"), "project");
 
+  // 2. HUD renders unified #scope-toggle-btn and removes legacy dual buttons
+  const client = new KeystoneWorkbenchIpcClient();
+  const snap = client.getSnapshot();
+  const hudHtml = renderWorkbenchHudHtml(snap);
+  assert.ok(hudHtml.includes('id="scope-toggle-btn"'));
+  assert.ok(hudHtml.includes('id="scope-toggle-label"'));
+  assert.ok(hudHtml.includes('data-file-scope-behavior="dim-and-disable-other-docs"'));
+  assert.equal(hudHtml.includes('id="scope-btn-project"'), false);
+  assert.equal(hudHtml.includes('id="scope-btn-file"'), false);
+
+  // 3. In "project" mode, all documents are selectable and undimmed
+  const files = snap.vault_files;
+  const activeRelPath = snap.active_file_path;
+  const activeMatch = resolveActiveCanvasDocMatch(activeRelPath, files);
+  assert.ok(activeMatch.activeCaseId);
+
+  const otherDoc = files.find((f) => f.kind !== "source" && f.rel_path !== activeRelPath);
+  assert.ok(otherDoc, "expected at least one non-active canvas document");
+
+  const projScopeActive = evaluateCanvasDocScopeItem(
+    "project",
+    activeMatch.activeCaseId!,
+    activeRelPath,
+    activeRelPath,
+    files,
+  );
+  assert.deepEqual(projScopeActive, {
+    isActiveDoc: true,
+    isDimmedOtherDoc: false,
+    isSelectable: true,
+  });
+
+  const projScopeOther = evaluateCanvasDocScopeItem(
+    "project",
+    otherDoc!.id,
+    otherDoc!.rel_path,
+    activeRelPath,
+    files,
+  );
+  assert.deepEqual(projScopeOther, {
+    isActiveDoc: false,
+    isDimmedOtherDoc: false,
+    isSelectable: true,
+  });
+
+  // 4. In "file" (当前文档) mode, active document remains selectable & undimmed while other documents are dimmed & unselectable
+  const fileScopeActive = evaluateCanvasDocScopeItem(
+    "file",
+    activeMatch.activeCaseId!,
+    activeRelPath,
+    activeRelPath,
+    files,
+  );
+  assert.deepEqual(fileScopeActive, {
+    isActiveDoc: true,
+    isDimmedOtherDoc: false,
+    isSelectable: true,
+  });
+
+  const fileScopeOther = evaluateCanvasDocScopeItem(
+    "file",
+    otherDoc!.id,
+    otherDoc!.rel_path,
+    activeRelPath,
+    files,
+  );
+  assert.deepEqual(fileScopeOther, {
+    isActiveDoc: false,
+    isDimmedOtherDoc: true,
+    isSelectable: false,
+  });
+});

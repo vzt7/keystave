@@ -856,8 +856,73 @@ let temporalWaveRadius = 0.0;
 let activeViewMode: "2d" | "3d" = "3d";
 let activeViewPreset: ViewPresetId = "3d_iso";
 let modeMorph = 1.0; // Smooth 0.0 (2D Workflow UX) <-> 1.0 (3D Low-Poly Sandbox)
-let canvasScope: "project" | "file" = "project";
+export type CanvasDocScopeMode = "project" | "file";
+let canvasScope: CanvasDocScopeMode = "project";
 let showProjectOverviewDrawer = false;
+
+export function toggleCanvasDocScope(current: CanvasDocScopeMode): CanvasDocScopeMode {
+  return current === "project" ? "file" : "project";
+}
+
+export function resolveActiveCanvasDocMatch(
+  activeFilePath: string,
+  vaultFiles: Array<{ id: string; rel_path: string; kind?: string }>,
+  fallbackCaseId?: string | null,
+): { activeRelPath: string; activeCaseId: string } {
+  const cleanPath = (activeFilePath || "").trim();
+  const stem = cleanPath
+    .replace(/^cases\//, "")
+    .replace(/^principles\//, "")
+    .replace(/^sources\//, "")
+    .replace(/\.md$/, "");
+  const directMatch = vaultFiles.find(
+    (f) => f.kind !== "source" && (f.rel_path === cleanPath || f.id === stem),
+  );
+  if (directMatch) {
+    return { activeRelPath: directMatch.rel_path, activeCaseId: directMatch.id };
+  }
+  if (fallbackCaseId) {
+    const fb = vaultFiles.find(
+      (f) => f.kind !== "source" && (f.id === fallbackCaseId || f.rel_path === fallbackCaseId),
+    );
+    if (fb) {
+      return { activeRelPath: fb.rel_path, activeCaseId: fb.id };
+    }
+  }
+  const firstCanvasDoc = vaultFiles.find((f) => f.kind !== "source");
+  return {
+    activeRelPath: firstCanvasDoc?.rel_path ?? cleanPath,
+    activeCaseId: firstCanvasDoc?.id ?? stem,
+  };
+}
+
+export function evaluateCanvasDocScopeItem(
+  scope: CanvasDocScopeMode,
+  itemCaseId: string,
+  itemRelPath: string | undefined,
+  activeFilePath: string,
+  vaultFiles: Array<{ id: string; rel_path: string; kind?: string }>,
+  fallbackCaseId?: string | null,
+): {
+  isActiveDoc: boolean;
+  isDimmedOtherDoc: boolean;
+  isSelectable: boolean;
+} {
+  const { activeRelPath, activeCaseId } = resolveActiveCanvasDocMatch(
+    activeFilePath,
+    vaultFiles,
+    fallbackCaseId,
+  );
+  const isActiveDoc =
+    (Boolean(itemRelPath) && itemRelPath === activeRelPath) || itemCaseId === activeCaseId;
+  const isDimmedOtherDoc = scope === "file" && !isActiveDoc;
+  const isSelectable = !isDimmedOtherDoc;
+  return {
+    isActiveDoc,
+    isDimmedOtherDoc,
+    isSelectable,
+  };
+}
 
 // ── Multi-Layout Algorithm, Edge/Particle Anti-Fatigue Mode, & 3D Territory Padding ──
 let activeLayoutAlgo: LayoutAlgorithmId = "dag_layered";
@@ -969,6 +1034,8 @@ interface WorldNodeHitBox {
   wy: number;
   ww: number;
   wh: number;
+  isActiveDoc: boolean;
+  isSelectable: boolean;
 }
 
 interface WorldTerritoryHitBox {
@@ -979,6 +1046,8 @@ interface WorldTerritoryHitBox {
   wy: number;
   ww: number;
   wh: number;
+  isActiveDoc: boolean;
+  isSelectable: boolean;
 }
 
 let renderedNodeHitBoxes: WorldNodeHitBox[] = [];
@@ -2700,15 +2769,25 @@ function syncWorkspaceUi() {
     });
   }
 
-  const scopeProjBtn = document.getElementById("scope-btn-project");
-  const scopeFileBtn = document.getElementById("scope-btn-file");
-  if (scopeProjBtn) {
-    scopeProjBtn.classList.toggle("active", canvasScope === "project");
-    const countSpan = scopeProjBtn.querySelector(".scope-doc-count");
-    if (countSpan) countSpan.textContent = `${SNAP.vault_files.length}`;
+  const graphPaneEl = document.getElementById("obsidian-graph-pane");
+  if (graphPaneEl) {
+    graphPaneEl.setAttribute("data-canvas-scope", canvasScope);
   }
-  if (scopeFileBtn) {
-    scopeFileBtn.classList.toggle("active", canvasScope === "file");
+  const scopeToggleBtn = document.getElementById("scope-toggle-btn");
+  if (scopeToggleBtn) {
+    scopeToggleBtn.classList.toggle("active", canvasScope === "file");
+    scopeToggleBtn.setAttribute("data-canvas-scope", canvasScope);
+    const labelSpan = document.getElementById("scope-toggle-label");
+    if (labelSpan) {
+      const i18nKey = canvasScope === "file" ? "canvas.currentDoc" : "canvas.allDocs";
+      labelSpan.setAttribute("data-i18n", i18nKey);
+      labelSpan.textContent = t(i18nKey);
+    }
+    const countSpan = scopeToggleBtn.querySelector(".scope-doc-count");
+    if (countSpan) {
+      const totalDocs = SNAP.vault_files.length;
+      countSpan.textContent = canvasScope === "file" ? `1/${totalDocs}` : `${totalDocs}`;
+    }
   }
 
   updateLegendHintText();
@@ -5621,19 +5700,9 @@ function computeProjectTerritories(mode: "2d" | "3d" = activeViewMode): Map<stri
   const map = new Map<string, TerritoryLayoutInfo>();
   if (!SNAP) return map;
 
-  const activeCaseStem = SNAP.active_file_path
-    .replace(/^cases\//, "")
-    .replace(/^principles\//, "")
-    .replace(/\.md$/, "");
-
-  const canvasEligibleFiles = SNAP.vault_files.filter((f) => f.kind !== "source");
-
-  const files =
-    canvasScope === "file"
-      ? canvasEligibleFiles.filter(
-          (f) => f.id === activeCaseStem || f.rel_path === SNAP?.active_file_path,
-        )
-      : canvasEligibleFiles;
+  // All canvas-eligible documents remain in place across both `project` and `file` scopes;
+  // in `file` (Current Doc) scope, non-active documents are visually grayed out and unselectable rather than hidden.
+  const files = SNAP.vault_files.filter((f) => f.kind !== "source");
 
   const is3d = mode === "3d";
   const gapX = is3d ? 860 : 690;
@@ -5984,6 +6053,7 @@ function startDioramaAndBoardLoop() {
       const worldMouseY = (my - panY) / zoom;
       for (let i = renderedNodeHitBoxes.length - 1; i >= 0; i--) {
         const b = renderedNodeHitBoxes[i];
+        if (!b.isSelectable) continue;
         if (
           worldMouseX >= b.wx &&
           worldMouseX <= b.wx + b.ww &&
@@ -6101,6 +6171,7 @@ function startDioramaAndBoardLoop() {
     let foundHover: string | null = null;
     for (let i = renderedNodeHitBoxes.length - 1; i >= 0; i--) {
       const b = renderedNodeHitBoxes[i];
+      if (!b.isSelectable) continue;
       if (
         worldMouseX >= b.wx &&
         worldMouseX <= b.wx + b.ww &&
@@ -6120,6 +6191,7 @@ function startDioramaAndBoardLoop() {
     let foundTerritory: string | null = null;
     for (let i = renderedTerritoryHitBoxes.length - 1; i >= 0; i--) {
       const tb = renderedTerritoryHitBoxes[i];
+      if (!tb.isSelectable) continue;
       if (
         worldMouseX >= tb.wx &&
         worldMouseX <= tb.wx + tb.ww &&
@@ -6207,6 +6279,7 @@ function startDioramaAndBoardLoop() {
 
     for (let i = renderedNodeHitBoxes.length - 1; i >= 0; i--) {
       const b = renderedNodeHitBoxes[i];
+      if (!b.isSelectable) continue;
       if (
         worldMouseX >= b.wx &&
         worldMouseX <= b.wx + b.ww &&
@@ -6226,6 +6299,7 @@ function startDioramaAndBoardLoop() {
     }
 
     for (const tb of renderedTerritoryHitBoxes) {
+      if (!tb.isSelectable) continue;
       if (
         worldMouseX >= tb.wx &&
         worldMouseX <= tb.wx + tb.ww &&
@@ -6616,6 +6690,59 @@ function render2DWorkflowScene(
   const scrubDate = SNAP.scrubber_timestamp;
   const territories = computeProjectTerritories("2d");
 
+  const getTerritoryScope = (tinfo: TerritoryLayoutInfo) =>
+    evaluateCanvasDocScopeItem(
+      canvasScope,
+      tinfo.case_id,
+      tinfo.rel_path,
+      SNAP!.active_file_path,
+      SNAP!.vault_files,
+      sourceReturnBreadcrumb?.caseId,
+    );
+
+  if (canvasScope === "file") {
+    if (focusedNodeId) {
+      const cleanFocus = focusedNodeId.replace(/^#/, "");
+      const fNode = SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === cleanFocus);
+      if (
+        fNode &&
+        !evaluateCanvasDocScopeItem(
+          canvasScope,
+          fNode.case_id,
+          undefined,
+          SNAP.active_file_path,
+          SNAP.vault_files,
+          sourceReturnBreadcrumb?.caseId,
+        ).isSelectable
+      ) {
+        focusedNodeId = null;
+      }
+    }
+    if (hoveredNodeId) {
+      const cleanHover = hoveredNodeId.replace(/^#/, "");
+      const hNode = SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === cleanHover);
+      if (
+        hNode &&
+        !evaluateCanvasDocScopeItem(
+          canvasScope,
+          hNode.case_id,
+          undefined,
+          SNAP.active_file_path,
+          SNAP.vault_files,
+          sourceReturnBreadcrumb?.caseId,
+        ).isSelectable
+      ) {
+        hoveredNodeId = null;
+      }
+    }
+    if (hoveredTerritoryId) {
+      const hTerr = territories.get(hoveredTerritoryId);
+      if (hTerr && !getTerritoryScope(hTerr).isSelectable) {
+        hoveredTerritoryId = null;
+      }
+    }
+  }
+
   // Item 5: ONLY `focusedNodeId` (selected node) activates causal chain highlighting (`spotlightSet`)!
   // Hovering a node (`hoveredNodeId`) only lifts that single node itself without chain highlighting!
   const selectedCleanId = focusedNodeId ? focusedNodeId.replace(/^#/, "") : null;
@@ -6640,6 +6767,9 @@ function render2DWorkflowScene(
       effectiveStatus: string;
       inSpotlight: boolean;
       hoverLift: number;
+      isActiveDoc: boolean;
+      isOtherDoc: boolean;
+      isSelectable: boolean;
     }
   >();
 
@@ -6684,8 +6814,6 @@ function render2DWorkflowScene(
       );
       if (matched) {
         territoryKey = matched.case_id;
-      } else if (canvasScope === "file") {
-        continue;
       }
     }
     if (!territories.has(territoryKey)) continue;
@@ -6695,6 +6823,8 @@ function render2DWorkflowScene(
 
   visibleNodes.forEach(({ n, territoryKey }, globalIdx) => {
     const tinfo = territories.get(territoryKey)!;
+    const scopeInfo = getTerritoryScope(tinfo);
+    const isOtherDoc = scopeInfo.isDimmedOtherDoc;
     const localIdx = territoryCounter.get(territoryKey) ?? 0;
     territoryCounter.set(territoryKey, localIdx + 1);
     const totalInTerritory = territoryTotals.get(territoryKey) ?? 1;
@@ -6710,8 +6840,8 @@ function render2DWorkflowScene(
     }
 
     const cleanId = n.node_id.replace(/^#/, "");
-    const isHovered = cleanId === hoveredNodeId;
-    const isSelected = cleanId === selectedCleanId;
+    const isHovered = !isOtherDoc && cleanId === hoveredNodeId;
+    const isSelected = !isOtherDoc && cleanId === selectedCleanId;
 
     // Item 5: Single-node hover lift animation (only the hovered node itself floats upward!)
     const curLift = nodeHoverLiftMap.get(`2d::${cleanId}`) ?? 0;
@@ -6755,7 +6885,7 @@ function render2DWorkflowScene(
       bnd.maxY = Math.max(bnd.maxY, baseCardY + CARD_H + padCfg.padBottom);
     }
 
-    const inSpotlight = !spotlightSet || spotlightSet.has(cleanId);
+    const inSpotlight = !isOtherDoc && (!spotlightSet || spotlightSet.has(cleanId));
     const entry = {
       nodeWx: baseCardX,
       nodeWy: baseCardY,
@@ -6769,6 +6899,9 @@ function render2DWorkflowScene(
       effectiveStatus,
       inSpotlight,
       hoverLift: nextLift,
+      isActiveDoc: scopeInfo.isActiveDoc,
+      isOtherDoc,
+      isSelectable: scopeInfo.isSelectable,
     };
 
     nodeWorkflowCoords.set(`${cleanId}::${n.branch_id}`, entry);
@@ -6800,7 +6933,9 @@ function render2DWorkflowScene(
     const gy = smoothBnd.minY;
     const gw = Math.max(260, smoothBnd.maxX - smoothBnd.minX);
     const gh = Math.max(150, smoothBnd.maxY - smoothBnd.minY);
-    const isActiveDoc = bnd.info.rel_path === SNAP.active_file_path;
+    const scopeInfo = getTerritoryScope(bnd.info);
+    const isActiveDoc = scopeInfo.isActiveDoc;
+    const isOtherDoc = scopeInfo.isDimmedOtherDoc;
 
     // Check if this territory is in viewport focus or hovered/selected
     const centerDist = Math.hypot(
@@ -6809,12 +6944,13 @@ function render2DWorkflowScene(
     );
     const isViewportFocused = centerDist < 420 && zoom >= 0.85;
     const isTerritoryFocused =
-      bnd.hasFocusedOrHoveredNode ||
-      hoveredTerritoryId === tid ||
-      (hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused);
+      !isOtherDoc &&
+      (bnd.hasFocusedOrHoveredNode ||
+        hoveredTerritoryId === tid ||
+        (hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused));
 
     const prevFocus = territoryFocusAlphaMap.get(`2d::${tid}`) ?? 0.15;
-    const targetFocus = isTerritoryFocused ? 1.0 : isActiveDoc ? 0.25 : 0.0;
+    const targetFocus = isOtherDoc ? 0.0 : isTerritoryFocused ? 1.0 : isActiveDoc ? 0.25 : 0.0;
     const focusAlpha = prevFocus + (targetFocus - prevFocus) * 0.16;
     territoryFocusAlphaMap.set(`2d::${tid}`, focusAlpha);
 
@@ -6826,19 +6962,25 @@ function render2DWorkflowScene(
       wy: gy,
       ww: gw,
       wh: gh,
+      isActiveDoc,
+      isSelectable: scopeInfo.isSelectable,
     });
 
     ctx.save();
     // Clip to territory rounded rect so nothing ever bleeds outside the doc range
     drawRoundedRect(ctx, gx, gy, gw, gh, 10);
-    ctx.fillStyle = `rgba(14, 15, 22, ${(0.12 + focusAlpha * 0.28).toFixed(3)})`;
+    ctx.fillStyle = isOtherDoc
+      ? "rgba(12, 13, 18, 0.07)"
+      : `rgba(14, 15, 22, ${(0.12 + focusAlpha * 0.28).toFixed(3)})`;
     ctx.fill();
 
     const isPrinciple = bnd.info.kind === "principle";
-    ctx.strokeStyle = isPrinciple
-      ? `rgba(245, 158, 11, ${(0.07 + focusAlpha * 0.26).toFixed(3)})`
-      : `rgba(255, 255, 255, ${(0.038 + focusAlpha * 0.14).toFixed(3)})`;
-    ctx.lineWidth = 1 + focusAlpha * 0.4;
+    ctx.strokeStyle = isOtherDoc
+      ? "rgba(148, 163, 184, 0.032)"
+      : isPrinciple
+        ? `rgba(245, 158, 11, ${(0.07 + focusAlpha * 0.26).toFixed(3)})`
+        : `rgba(255, 255, 255, ${(0.038 + focusAlpha * 0.14).toFixed(3)})`;
+    ctx.lineWidth = isOtherDoc ? 1 : 1 + focusAlpha * 0.4;
     ctx.stroke();
     ctx.clip();
 
@@ -6848,11 +6990,13 @@ function render2DWorkflowScene(
     const hdrW = Math.max(80, gw - 16);
     const hdrH = 26;
 
-    ctx.fillStyle = `rgba(22, 23, 33, ${(0.18 + focusAlpha * 0.42).toFixed(3)})`;
+    ctx.fillStyle = isOtherDoc
+      ? "rgba(18, 19, 25, 0.12)"
+      : `rgba(22, 23, 33, ${(0.18 + focusAlpha * 0.42).toFixed(3)})`;
     drawRoundedRect(ctx, hdrX, hdrY, hdrW, hdrH, 6);
     ctx.fill();
 
-    const contentAlpha = 0.42 + focusAlpha * 0.52;
+    const contentAlpha = isOtherDoc ? 0.24 : 0.42 + focusAlpha * 0.52;
     ctx.save();
     ctx.beginPath();
     ctx.rect(hdrX + 4, hdrY, hdrW - 8, hdrH);
@@ -6863,10 +7007,14 @@ function render2DWorkflowScene(
     const badgeLabel = isPrinciple ? "PRINCIPLE" : "CASE";
     ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
     const badgeW = ctx.measureText(badgeLabel).width + 12;
-    ctx.fillStyle = isPrinciple ? "rgba(245, 158, 11, 0.18)" : "rgba(255, 255, 255, 0.07)";
+    ctx.fillStyle = isOtherDoc
+      ? "rgba(148, 163, 184, 0.08)"
+      : isPrinciple
+        ? "rgba(245, 158, 11, 0.18)"
+        : "rgba(255, 255, 255, 0.07)";
     drawRoundedRect(ctx, hdrX + 6, hdrY + 5, badgeW, 16, 4);
     ctx.fill();
-    ctx.fillStyle = isPrinciple ? "#FBBF24" : "#A1A1AA";
+    ctx.fillStyle = isOtherDoc ? "#64748B" : isPrinciple ? "#FBBF24" : "#A1A1AA";
     ctx.fillText(badgeLabel, hdrX + 12, hdrY + 16);
 
     // 2) Right Metadata (only show path if territory is wide enough, otherwise compact node count)
@@ -6880,7 +7028,7 @@ function render2DWorkflowScene(
     // 3) Truncated Document Title in between (guaranteed zero overlap / zero overflow)
     const titleStartX = hdrX + 6 + badgeW + 8;
     const maxTitleW = Math.max(24, hdrX + hdrW - rightMetaW - 18 - titleStartX);
-    ctx.fillStyle = "#F4F4F6";
+    ctx.fillStyle = isOtherDoc ? "#71717A" : "#F4F4F6";
     ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
     const fittedTitle = truncateTextToWidth(ctx, bnd.info.title, maxTitleW);
     ctx.fillText(fittedTitle, titleStartX, hdrY + 16.8);
@@ -6899,21 +7047,29 @@ function render2DWorkflowScene(
       nodeWorkflowCoords.get(`${tClean}::${e.branch_id}`) ?? nodeWorkflowCoords.get(tClean);
     if (!s || !tNode) continue;
 
+    const touchesOtherDoc = s.isOtherDoc || tNode.isOtherDoc;
+    const bothOtherDoc = s.isOtherDoc && tNode.isOtherDoc;
     const isNeg = e.polarity === "negative" || e.polarity === "-";
     const isWhatIf = e.branch_id !== "main";
     const isCrossDoc = s.node.case_id !== tNode.node.case_id;
     // Item 5: Only highlight edges when a node is SELECTED (`selectedCleanId`), not on hover!
     const isDirectSelected =
-      selectedCleanId !== null && (sClean === selectedCleanId || tClean === selectedCleanId);
-    const inSpot = !spotlightSet || (spotlightSet.has(sClean) && spotlightSet.has(tClean));
+      !touchesOtherDoc &&
+      selectedCleanId !== null &&
+      (sClean === selectedCleanId || tClean === selectedCleanId);
+    const inSpot =
+      !touchesOtherDoc &&
+      (!spotlightSet || (spotlightSet.has(sClean) && spotlightSet.has(tClean)));
 
-    const wireColor = isNeg
-      ? "#F43F5E"
-      : isWhatIf
-        ? "#38BDF8"
-        : isCrossDoc
-          ? "#F59E0B"
-          : "#6366F1";
+    const wireColor = touchesOtherDoc
+      ? "#52525B"
+      : isNeg
+        ? "#F43F5E"
+        : isWhatIf
+          ? "#38BDF8"
+          : isCrossDoc
+            ? "#F59E0B"
+            : "#6366F1";
 
     const sx = s.outPortX;
     const sy = s.outPortY;
@@ -6929,13 +7085,17 @@ function render2DWorkflowScene(
       0,
     );
 
-    const edgeAlpha = isDirectSelected
-      ? 0.94
-      : selectedCleanId !== null
-        ? inSpot
-          ? 0.72
-          : 0.28
-        : 0.45;
+    const edgeAlpha = touchesOtherDoc
+      ? bothOtherDoc
+        ? 0.14
+        : 0.22
+      : isDirectSelected
+        ? 0.94
+        : selectedCleanId !== null
+          ? inSpot
+            ? 0.72
+            : 0.28
+          : 0.45;
 
     ctx.save();
     ctx.globalAlpha = edgeAlpha;
@@ -6952,11 +7112,12 @@ function render2DWorkflowScene(
     ctx.setLineDash([]);
 
     const showParticle =
-      activeEdgeIntensity === "full"
+      !touchesOtherDoc &&
+      (activeEdgeIntensity === "full"
         ? inSpot
         : activeEdgeIntensity === "minimal"
           ? isDirectSelected
-          : inSpot;
+          : inSpot);
 
     if (showParticle) {
       const particleAlpha = isDirectSelected
@@ -7005,10 +7166,13 @@ function render2DWorkflowScene(
     }
 
     const cleanId = item.node.node_id.replace(/^#/, "");
-    const isSelected = selectedCleanId === cleanId;
-    const isHovered = hoveredNodeId === cleanId;
+    const isOtherDoc = item.isOtherDoc;
+    const isSelected = !isOtherDoc && selectedCleanId === cleanId;
+    const isHovered = !isOtherDoc && hoveredNodeId === cleanId;
     const isEmphasized = isSelected || isHovered;
-    const accent = statusAccentColor(item.effectiveStatus, item.node.branch_id);
+    const accent = isOtherDoc
+      ? "#52525B"
+      : statusAccentColor(item.effectiveStatus, item.node.branch_id);
 
     nextHitBoxes.push({
       node_id: cleanId,
@@ -7021,14 +7185,17 @@ function render2DWorkflowScene(
       wy: item.wy,
       ww: CARD_W,
       wh: CARD_H,
+      isActiveDoc: item.isActiveDoc,
+      isSelectable: item.isSelectable,
     });
 
     ctx.save();
-    // Item 5: Dimming only happens when a node is SELECTED (`selectedCleanId !== null`), never on hover!
-    ctx.globalAlpha = item.inSpotlight ? 1.0 : 0.68;
+    // In `file` scope, other documents' nodes are visually grayed out (0.28 alpha);
+    // otherwise dimming only happens when a node is SELECTED (`selectedCleanId !== null`).
+    ctx.globalAlpha = isOtherDoc ? 0.28 : item.inSpotlight ? 1.0 : 0.68;
 
     // Subtle elevation drop shadow when a single node is hovered or selected
-    if (item.hoverLift > 0.4) {
+    if (!isOtherDoc && item.hoverLift > 0.4) {
       ctx.save();
       ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.65, item.hoverLift * 0.09).toFixed(3)})`;
       drawRoundedRect(ctx, item.wx + 2, item.wy + item.hoverLift + 4, CARD_W, CARD_H, 7);
@@ -7037,15 +7204,19 @@ function render2DWorkflowScene(
     }
 
     // Workflow Card Body
-    ctx.fillStyle = isEmphasized ? "#181824" : "#12121A";
-    ctx.strokeStyle = isEmphasized ? accent : "rgba(255, 255, 255, 0.13)";
+    ctx.fillStyle = isOtherDoc ? "#0E0E13" : isEmphasized ? "#181824" : "#12121A";
+    ctx.strokeStyle = isOtherDoc
+      ? "rgba(255, 255, 255, 0.06)"
+      : isEmphasized
+        ? accent
+        : "rgba(255, 255, 255, 0.13)";
     ctx.lineWidth = isEmphasized ? 1.8 : 1;
     drawRoundedRect(ctx, item.wx, item.wy, CARD_W, CARD_H, 7);
     ctx.fill();
     ctx.stroke();
 
     // Top Workflow Node Category Band
-    ctx.fillStyle = "#191924";
+    ctx.fillStyle = isOtherDoc ? "#13131A" : "#191924";
     drawRoundedRect(ctx, item.wx + 1, item.wy + 1, CARD_W - 2, 22, 6);
     ctx.fill();
 
@@ -7055,11 +7226,11 @@ function render2DWorkflowScene(
     ctx.arc(item.wx + 11, item.wy + 12, 3.5, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = "#F4F4F6";
+    ctx.fillStyle = isOtherDoc ? "#71717A" : "#F4F4F6";
     ctx.font = `600 10.5px "JetBrains Mono", "SF Mono", monospace`;
     ctx.fillText(`#${cleanId}`, item.wx + 19, item.wy + 15.5);
 
-    ctx.fillStyle = "#A1A1AA";
+    ctx.fillStyle = isOtherDoc ? "#52525B" : "#A1A1AA";
     ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
     ctx.fillText(item.node.node_type.toUpperCase(), item.wx + 66, item.wy + 15.5);
 
@@ -7069,7 +7240,8 @@ function render2DWorkflowScene(
     }
 
     // Pre-wrapped 2-Line Body Text (Cached in logical units -> zero zoom jitter!)
-    ctx.fillStyle = item.effectiveStatus === "falsified" ? "#71717A" : "#E4E4E7";
+    ctx.fillStyle =
+      isOtherDoc || item.effectiveStatus === "falsified" ? "#71717A" : "#E4E4E7";
     ctx.font = `450 11.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
     const lines = wrapCjkTextCached(ctx, item.node.content, CARD_W - 22, 2);
     lines.forEach((ln, idx) => {
@@ -7085,10 +7257,10 @@ function render2DWorkflowScene(
     const srcCount = item.node.sources?.length ?? 0;
     if (srcCount > 0) {
       const srcTag = srcCount > 1 ? `SRC×${srcCount}` : "SRC";
-      ctx.fillStyle = "rgba(129, 140, 248, 0.16)";
+      ctx.fillStyle = isOtherDoc ? "rgba(113, 113, 122, 0.14)" : "rgba(129, 140, 248, 0.16)";
       drawRoundedRect(ctx, item.wx + CARD_W - 68, item.wy + CARD_H - 16, 34, 13, 3);
       ctx.fill();
-      ctx.fillStyle = "#A5B4FC";
+      ctx.fillStyle = isOtherDoc ? "#71717A" : "#A5B4FC";
       ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
       ctx.fillText(srcTag, item.wx + CARD_W - 63, item.wy + CARD_H - 6.5);
     }
@@ -7135,6 +7307,59 @@ function render3DIsometricSandboxScene(
   const territories = computeProjectTerritories("3d");
   const rig = activeSandboxCameraRig;
 
+  const getTerritoryScope = (tinfo: TerritoryLayoutInfo) =>
+    evaluateCanvasDocScopeItem(
+      canvasScope,
+      tinfo.case_id,
+      tinfo.rel_path,
+      SNAP!.active_file_path,
+      SNAP!.vault_files,
+      sourceReturnBreadcrumb?.caseId,
+    );
+
+  if (canvasScope === "file") {
+    if (focusedNodeId) {
+      const cleanFocus = focusedNodeId.replace(/^#/, "");
+      const fNode = SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === cleanFocus);
+      if (
+        fNode &&
+        !evaluateCanvasDocScopeItem(
+          canvasScope,
+          fNode.case_id,
+          undefined,
+          SNAP.active_file_path,
+          SNAP.vault_files,
+          sourceReturnBreadcrumb?.caseId,
+        ).isSelectable
+      ) {
+        focusedNodeId = null;
+      }
+    }
+    if (hoveredNodeId) {
+      const cleanHover = hoveredNodeId.replace(/^#/, "");
+      const hNode = SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === cleanHover);
+      if (
+        hNode &&
+        !evaluateCanvasDocScopeItem(
+          canvasScope,
+          hNode.case_id,
+          undefined,
+          SNAP.active_file_path,
+          SNAP.vault_files,
+          sourceReturnBreadcrumb?.caseId,
+        ).isSelectable
+      ) {
+        hoveredNodeId = null;
+      }
+    }
+    if (hoveredTerritoryId) {
+      const hTerr = territories.get(hoveredTerritoryId);
+      if (hTerr && !getTerritoryScope(hTerr).isSelectable) {
+        hoveredTerritoryId = null;
+      }
+    }
+  }
+
   // Item 5: ONLY `focusedNodeId` (selected node) activates causal chain highlighting (`spotlightSet`)!
   // Hovering a node (`hoveredNodeId`) only lifts that single 3D model itself!
   const selectedCleanId = focusedNodeId ? focusedNodeId.replace(/^#/, "") : null;
@@ -7159,6 +7384,8 @@ function render3DIsometricSandboxScene(
       node: NodeSpatialLayout;
       effectiveStatus: string;
       inSpotlight: boolean;
+      isActiveDoc: boolean;
+      isSelectable: boolean;
     }
   >();
 
@@ -7203,8 +7430,6 @@ function render3DIsometricSandboxScene(
       );
       if (matched) {
         territoryKey = matched.case_id;
-      } else if (canvasScope === "file") {
-        continue;
       }
     }
     if (!territories.has(territoryKey)) continue;
@@ -7228,9 +7453,10 @@ function render3DIsometricSandboxScene(
       effectiveStatus = "active";
     }
 
+    const docScopeState = getTerritoryScope(tinfo);
     const cleanId = n.node_id.replace(/^#/, "");
-    const isHovered = cleanId === hoveredNodeId;
-    const isSelected = cleanId === selectedCleanId;
+    const isHovered = docScopeState.isSelectable && cleanId === hoveredNodeId;
+    const isSelected = docScopeState.isSelectable && cleanId === selectedCleanId;
 
     // Item 5: Hovering a single node lifts ONLY that node (`+14px`); selecting lifts `+7px`
     const curLift = nodeHoverLiftMap.get(cleanId) ?? 0;
@@ -7293,6 +7519,8 @@ function render3DIsometricSandboxScene(
       node: n,
       effectiveStatus,
       inSpotlight,
+      isActiveDoc: docScopeState.isActiveDoc,
+      isSelectable: docScopeState.isSelectable,
     };
 
     sandboxNodes.set(`${cleanId}::${n.branch_id}`, entry);
@@ -7321,6 +7549,7 @@ function render3DIsometricSandboxScene(
     smoothBnd: { minX: number; minY: number; maxX: number; maxY: number };
     focusAlpha: number;
     centerDepth: number;
+    isDimmed: boolean;
   }> = [];
 
   for (const [tid, bnd] of territoryBounds.entries()) {
@@ -7348,6 +7577,11 @@ function render3DIsometricSandboxScene(
     const boxWw = Math.max(pNW.x, pNE.x, pSE.x, pSW.x) - boxWx;
     const boxWh = Math.max(pNW.y, pNE.y, pSE.y, pSW.y) - boxWy;
 
+    const docScopeState = getTerritoryScope(bnd.info);
+    const isActiveDoc = docScopeState.isActiveDoc;
+    const isTerritorySelectable = docScopeState.isSelectable;
+    const isOtherDocDimmed = docScopeState.isDimmedOtherDoc;
+
     nextTerritoryBoxes.push({
       case_id: bnd.info.case_id,
       rel_path: bnd.info.rel_path,
@@ -7356,9 +7590,10 @@ function render3DIsometricSandboxScene(
       wy: boxWy,
       ww: boxWw,
       wh: boxWh,
+      isActiveDoc,
+      isSelectable: isTerritorySelectable,
     });
 
-    const isActiveDoc = bnd.info.rel_path === SNAP.active_file_path;
     const centerPt = isoProject(
       (smoothBnd.minX + smoothBnd.maxX) * 0.5,
       (smoothBnd.minY + smoothBnd.maxY) * 0.5,
@@ -7370,12 +7605,13 @@ function render3DIsometricSandboxScene(
     );
     const isViewportFocused = centerDist < 520 && zoom >= 0.8;
     const isTerritoryFocused =
-      bnd.hasFocusedOrHoveredNode ||
-      hoveredTerritoryId === tid ||
-      (hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused);
+      !isOtherDocDimmed &&
+      (bnd.hasFocusedOrHoveredNode ||
+        hoveredTerritoryId === tid ||
+        (hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused));
 
     const prevFocus = territoryFocusAlphaMap.get(`3d::${tid}`) ?? 0.15;
-    const targetFocus = isTerritoryFocused ? 1.0 : isActiveDoc ? 0.25 : 0.0;
+    const targetFocus = isOtherDocDimmed ? 0.0 : isTerritoryFocused ? 1.0 : isActiveDoc ? 0.25 : 0.0;
     const focusAlpha = prevFocus + (targetFocus - prevFocus) * 0.16;
     territoryFocusAlphaMap.set(`3d::${tid}`, focusAlpha);
 
@@ -7385,6 +7621,7 @@ function render3DIsometricSandboxScene(
       smoothBnd,
       focusAlpha,
       centerDepth: centerPt.depth,
+      isDimmed: isOtherDocDimmed,
     });
   }
 
@@ -7421,10 +7658,12 @@ function render3DIsometricSandboxScene(
     maxY: Math.max(t.smoothBnd.minY + 160, t.smoothBnd.maxY),
     isPrinciple: t.bnd.info.kind === "principle",
     focusAlpha: t.focusAlpha,
+    isDimmed: t.isDimmed,
   }));
 
   const sdfNodes: SdfNodeSculptureInput[] = sortedModels.map(([, item]) => {
     const cleanId = item.node.node_id.replace(/^#/, "");
+    const isOtherDoc = !item.isSelectable;
     const archetype = selectNodeMeshArchetype(
       item.node.node_type,
       item.effectiveStatus,
@@ -7440,21 +7679,24 @@ function render3DIsometricSandboxScene(
             : archetype === "falsified_relic"
               ? 4
               : 0;
-    const accentHex = lerpHexColor(
-      statusAccentColor(item.effectiveStatus, item.node.branch_id, themeTransitionFrom),
-      statusAccentColor(item.effectiveStatus, item.node.branch_id, theme),
-      themeTransitionMix,
-    );
+    const accentHex = isOtherDoc
+      ? "#52525B"
+      : lerpHexColor(
+          statusAccentColor(item.effectiveStatus, item.node.branch_id, themeTransitionFrom),
+          statusAccentColor(item.effectiveStatus, item.node.branch_id, theme),
+          themeTransitionMix,
+        );
     return {
       wx: item.wx,
       wy: item.wy,
       wz: item.wz,
       archetypeCode,
       statusRgb: hexToRgb01(accentHex),
-      isFocused: selectedCleanId === cleanId,
-      isHovered: hoveredNodeId === cleanId,
+      isFocused: item.isSelectable && selectedCleanId === cleanId,
+      isHovered: item.isSelectable && hoveredNodeId === cleanId,
       isStale: item.effectiveStatus === "stale",
-      inSpotlight: item.inSpotlight,
+      inSpotlight: item.isSelectable ? item.inSpotlight : false,
+      isDimmed: isOtherDoc,
       animPhase: computeNodeAnimPhase(cleanId),
     };
   });
@@ -7499,6 +7741,7 @@ function render3DIsometricSandboxScene(
         t.bnd.nodeCount,
         t.focusAlpha,
         animTick,
+        t.isDimmed,
       );
     } else {
       drawMinimalTerritoryCaption3D(
@@ -7511,6 +7754,7 @@ function render3DIsometricSandboxScene(
         t.bnd.info,
         t.bnd.nodeCount,
         t.focusAlpha,
+        t.isDimmed,
       );
     }
     drawTerritorySceneProps3D(
@@ -7523,6 +7767,7 @@ function render3DIsometricSandboxScene(
       rig,
       t.focusAlpha,
       animTick,
+      t.isDimmed,
     );
   }
 
@@ -7563,25 +7808,35 @@ function render3DIsometricSandboxScene(
     const isNeg = e.polarity === "negative" || e.polarity === "-";
     const isWhatIf = e.branch_id !== "main";
     const isCrossDoc = s.node.case_id !== tNode.node.case_id;
+    const isEdgeOutsideActiveFile =
+      canvasScope === "file" && (!s.isSelectable || !tNode.isSelectable);
     // Item 5: Only highlight edges when a node is SELECTED (`selectedCleanId`), NOT on hover!
     const isDirectSelected =
-      selectedCleanId !== null && (sClean === selectedCleanId || tClean === selectedCleanId);
-    const inSpot = !spotlightSet || (spotlightSet.has(sClean) && spotlightSet.has(tClean));
+      !isEdgeOutsideActiveFile &&
+      selectedCleanId !== null &&
+      (sClean === selectedCleanId || tClean === selectedCleanId);
+    const inSpot =
+      !isEdgeOutsideActiveFile &&
+      (!spotlightSet || (spotlightSet.has(sClean) && spotlightSet.has(tClean)));
 
-    const pipeColor = lerpHexColor(
-      resolveEdgePipeColorForTheme(themeTransitionFrom, isNeg, isWhatIf, isCrossDoc),
-      resolveEdgePipeColorForTheme(theme, isNeg, isWhatIf, isCrossDoc),
-      themeTransitionMix,
-    );
+    const pipeColor = isEdgeOutsideActiveFile
+      ? "#52525B"
+      : lerpHexColor(
+          resolveEdgePipeColorForTheme(themeTransitionFrom, isNeg, isWhatIf, isCrossDoc),
+          resolveEdgePipeColorForTheme(theme, isNeg, isWhatIf, isCrossDoc),
+          themeTransitionMix,
+        );
 
-    // Keep unselected edges clearly visible as structural context (0.28 instead of vanishing at 0.09)
-    const edgeAlpha = isDirectSelected
-      ? 0.96
-      : selectedCleanId !== null
-        ? inSpot
-          ? 0.76
-          : 0.28
-        : 0.48;
+    // Keep unselected edges clearly visible as structural context; dim edges outside active file in `file` scope
+    const edgeAlpha = isEdgeOutsideActiveFile
+      ? 0.14
+      : isDirectSelected
+        ? 0.96
+        : selectedCleanId !== null
+          ? inSpot
+            ? 0.76
+            : 0.28
+          : 0.48;
 
     ctx.save();
 
@@ -7752,10 +8007,12 @@ function render3DIsometricSandboxScene(
 
   for (const [, item] of sortedModels) {
     const cleanId = item.node.node_id.replace(/^#/, "");
-    const isEmphasized = selectedCleanId === cleanId || hoveredNodeId === cleanId;
-    const isHighlightedEntity = Boolean(
-      SNAP.highlighted_entity && item.node.content.includes(SNAP.highlighted_entity),
-    );
+    const isOtherDoc = !item.isSelectable;
+    const isEmphasized =
+      !isOtherDoc && (selectedCleanId === cleanId || hoveredNodeId === cleanId);
+    const isHighlightedEntity =
+      !isOtherDoc &&
+      Boolean(SNAP.highlighted_entity && item.node.content.includes(SNAP.highlighted_entity));
 
     nextHitBoxes.push({
       node_id: cleanId,
@@ -7768,11 +8025,13 @@ function render3DIsometricSandboxScene(
       wy: item.topY - 62,
       ww: 156,
       wh: 102,
+      isActiveDoc: item.isActiveDoc,
+      isSelectable: item.isSelectable,
     });
 
     ctx.save();
-    // Keep unselected node captions & fallback models clearly readable (0.72 instead of vanishing at 0.25)
-    ctx.globalAlpha = item.inSpotlight ? 1.0 : 0.72;
+    // Keep unselected node captions & fallback models clearly readable; dim other documents in `file` scope
+    ctx.globalAlpha = isOtherDoc ? 0.32 : item.inSpotlight ? 1.0 : 0.72;
 
     if (!gpuNodesRendered) {
       drawSkeuomorphicLowPolyNodeModel(
@@ -7784,6 +8043,7 @@ function render3DIsometricSandboxScene(
         isEmphasized,
         isHighlightedEntity,
         animTick,
+        isOtherDoc,
       );
     } else {
       drawNodeSandboxCaption3D(
@@ -7793,6 +8053,7 @@ function render3DIsometricSandboxScene(
         cleanId,
         isEmphasized,
         isHighlightedEntity,
+        isOtherDoc,
       );
     }
 
@@ -7818,8 +8079,9 @@ function drawTerritorySceneProps3D(
   rig: KeystoneCameraRig3D,
   focusAlpha: number,
   animTick: number,
+  isDimmed = false,
 ) {
-  const propAlpha = 0.56 + focusAlpha * 0.36;
+  const propAlpha = isDimmed ? 0.14 : 0.56 + focusAlpha * 0.36;
   ctx.save();
   ctx.globalAlpha = propAlpha;
 
@@ -8096,6 +8358,7 @@ function drawMinimalTerritoryCaption3D(
   info: TerritoryLayoutInfo,
   nodeCount: number,
   focusAlpha: number,
+  isDimmed = false,
 ) {
   const localW = Math.max(220, maxX - minX);
   const hdrMinX = minX + 22;
@@ -8112,19 +8375,21 @@ function drawMinimalTerritoryCaption3D(
   const by = (pDown.y - pOrigin.y) / hdrH;
 
   const isPrinciple = info.kind === "principle";
-  const dotColor = isPrinciple
-    ? "#FBBF24"
-    : theme === "glass"
-      ? "#10B981"
-      : theme === "tabletop"
-        ? "#06B6D4"
-        : theme === "terrain"
-          ? "#FBBF24"
-          : "#38BDF8";
+  const dotColor = isDimmed
+    ? "#52525B"
+    : isPrinciple
+      ? "#FBBF24"
+      : theme === "glass"
+        ? "#10B981"
+        : theme === "tabletop"
+          ? "#06B6D4"
+          : theme === "terrain"
+            ? "#FBBF24"
+            : "#38BDF8";
 
   ctx.save();
   ctx.transform(tx, ty, bx, by, pOrigin.x, pOrigin.y);
-  ctx.globalAlpha = 0.68 + focusAlpha * 0.32;
+  ctx.globalAlpha = isDimmed ? 0.28 : 0.68 + focusAlpha * 0.32;
   ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
   ctx.shadowBlur = 4;
 
@@ -8133,14 +8398,14 @@ function drawMinimalTerritoryCaption3D(
   ctx.arc(4, 13, 2.6, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = "#FAF9F5";
+  ctx.fillStyle = isDimmed ? "#71717A" : "#FAF9F5";
   ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   const maxTitleW = Math.max(60, hdrW - 64);
   const fittedTitle = truncateTextToWidth(ctx, info.title, maxTitleW);
   ctx.fillText(fittedTitle, 13, 17);
 
   const titleW = ctx.measureText(fittedTitle).width;
-  ctx.fillStyle = "rgba(226, 232, 240, 0.82)";
+  ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.65)" : "rgba(226, 232, 240, 0.82)";
   ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(`· ${nodeCount}`, 19 + titleW, 16.5);
 
@@ -8164,11 +8429,14 @@ function drawNodeSandboxCaption3D(
   cleanId: string,
   isFocused: boolean,
   isHighlightedEntity: boolean,
+  isDimmed = false,
 ) {
-  const accent = statusAccentColor(item.effectiveStatus, item.node.branch_id, theme);
+  const accent = isDimmed
+    ? "#52525B"
+    : statusAccentColor(item.effectiveStatus, item.node.branch_id, theme);
   const bx = item.topX;
   const by = item.topY;
-  const isExpanded = isFocused || isHighlightedEntity;
+  const isExpanded = !isDimmed && (isFocused || isHighlightedEntity);
 
   if (!isExpanded) {
     // Whisper-quiet floating museum pill at rest
@@ -8180,16 +8448,20 @@ function drawNodeSandboxCaption3D(
     const pillX = bx - pillW * 0.5;
     const pillY = by + 13;
 
-    ctx.fillStyle =
-      theme === "glass"
+    ctx.fillStyle = isDimmed
+      ? "rgba(12, 12, 16, 0.68)"
+      : theme === "glass"
         ? "rgba(15, 28, 46, 0.80)"
         : theme === "tabletop"
           ? "rgba(9, 11, 24, 0.84)"
           : theme === "terrain"
             ? "rgba(28, 19, 38, 0.82)"
             : "rgba(10, 15, 32, 0.82)";
-    ctx.strokeStyle =
-      theme === "tabletop" ? "rgba(6, 182, 212, 0.22)" : "rgba(255, 255, 255, 0.10)";
+    ctx.strokeStyle = isDimmed
+      ? "rgba(113, 113, 122, 0.14)"
+      : theme === "tabletop"
+        ? "rgba(6, 182, 212, 0.22)"
+        : "rgba(255, 255, 255, 0.10)";
     ctx.lineWidth = 0.85;
     drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 10.5);
     ctx.fill();
@@ -8200,7 +8472,11 @@ function drawNodeSandboxCaption3D(
     ctx.arc(pillX + 9, pillY + pillH * 0.5, 2.6, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = item.effectiveStatus === "falsified" ? "#94A3B8" : "rgba(248, 250, 252, 0.92)";
+    ctx.fillStyle = isDimmed
+      ? "#71717A"
+      : item.effectiveStatus === "falsified"
+        ? "#94A3B8"
+        : "rgba(248, 250, 252, 0.92)";
     ctx.fillText(shortLine, pillX + 16, pillY + 14.2);
     return;
   }
@@ -8265,6 +8541,7 @@ function drawLowPolySandboxIsland(
   nodeCount: number,
   focusAlpha: number,
   animTick: number,
+  isDimmed = false,
 ) {
   const localW = Math.max(220, maxX - minX);
   const localH = Math.max(160, maxY - minY);
@@ -8272,7 +8549,7 @@ function drawLowPolySandboxIsland(
   const maxYClamped = minY + localH;
   const isPrinciple = info.kind === "principle";
   const slabThickness = 10;
-  const basePlateAlpha = 0.22 + focusAlpha * 0.28;
+  const basePlateAlpha = isDimmed ? 0.10 : 0.22 + focusAlpha * 0.28;
 
   const perim3D = buildRoundedRectPerimeter3D(minX, minY, maxXClamped, maxYClamped, 18, 6);
   const topRing = perim3D.map((p) => rig.projectPoint(p.x, p.y, 0));
@@ -8320,8 +8597,9 @@ function drawLowPolySandboxIsland(
             ? "#161B36"
             : "#10172E";
 
-  const wallBaseHex =
-    themeTransitionMix < 0.999 && themeTransitionFrom !== theme
+  const wallBaseHex = isDimmed
+    ? "#14141A"
+    : themeTransitionMix < 0.999 && themeTransitionFrom !== theme
       ? lerpHexColor(resolveWallHex(themeTransitionFrom), resolveWallHex(theme), themeTransitionMix)
       : resolveWallHex(theme);
 
@@ -8353,13 +8631,14 @@ function drawLowPolySandboxIsland(
 
   ctx.save();
   ctx.globalAlpha = basePlateAlpha;
-  ctx.fillStyle =
-    themeTransitionMix < 0.999 && themeTransitionFrom !== theme
+  ctx.fillStyle = isDimmed
+    ? "#121218"
+    : themeTransitionMix < 0.999 && themeTransitionFrom !== theme
       ? lerpHexColor(resolveDeckHex(themeTransitionFrom), resolveDeckHex(theme), themeTransitionMix)
       : resolveDeckHex(theme);
   traceProjectedRing(topRing);
   ctx.fill();
-  ctx.strokeStyle = `rgba(255, 255, 255, ${(0.09 + focusAlpha * 0.22).toFixed(3)})`;
+  ctx.strokeStyle = `rgba(255, 255, 255, ${(isDimmed ? 0.04 : 0.09 + focusAlpha * 0.22).toFixed(3)})`;
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.restore();
@@ -8374,6 +8653,7 @@ function drawLowPolySandboxIsland(
     info,
     nodeCount,
     focusAlpha,
+    isDimmed,
   );
 
   void animTick;
@@ -8411,6 +8691,7 @@ function drawSkeuomorphicLowPolyNodeModel(
   isFocused: boolean,
   isHighlightedEntity: boolean,
   animTick: number,
+  isDimmed = false,
 ) {
   const { wx, wy, wz } = item;
   const phase = computeNodeAnimPhase(cleanId);
@@ -8425,7 +8706,7 @@ function drawSkeuomorphicLowPolyNodeModel(
     archetype,
     item.effectiveStatus,
     item.node.branch_id,
-    isFocused || isHighlightedEntity,
+    !isDimmed && (isFocused || isHighlightedEntity),
   );
 
   // Soft radial Gaussian contact shadow instead of a hard polygon
@@ -8438,7 +8719,14 @@ function drawSkeuomorphicLowPolyNodeModel(
     shadowPt.y,
     28,
   );
-  grad.addColorStop(0, theme === "glass" ? palette.ambientFloorGlow : "rgba(0, 0, 0, 0.42)");
+  grad.addColorStop(
+    0,
+    isDimmed
+      ? "rgba(0, 0, 0, 0.18)"
+      : theme === "glass"
+        ? palette.ambientFloorGlow
+        : "rgba(0, 0, 0, 0.42)",
+  );
   grad.addColorStop(1, "rgba(0, 0, 0, 0.0)");
   ctx.fillStyle = grad;
   ctx.beginPath();
@@ -8446,7 +8734,15 @@ function drawSkeuomorphicLowPolyNodeModel(
   ctx.fill();
 
   renderPrebuilt3DMesh(ctx, rig, asset, palette, wx, wy, wz, animTick, phase, 1.0);
-  drawNodeSandboxCaption3D(ctx, theme, item, cleanId, isFocused, isHighlightedEntity);
+  drawNodeSandboxCaption3D(
+    ctx,
+    theme,
+    item,
+    cleanId,
+    isFocused,
+    isHighlightedEntity,
+    isDimmed,
+  );
 }
 
 function drawSandboxGimbalCompass(
@@ -9378,23 +9674,21 @@ if (typeof window !== "undefined") {
     };
   }
 
-  // Canvas Scope Switcher & Project Overview Drawer
-  const scopeProjBtn = document.getElementById("scope-btn-project");
-  const scopeFileBtn = document.getElementById("scope-btn-file");
-  if (scopeProjBtn) {
-    scopeProjBtn.onclick = () => {
-      canvasScope = "project";
-      targetPanX = 54;
-      targetPanY = 38;
+  // Canvas Scope Toggle Button (`全部文档` ⇄ `当前文档`: dims & disables other documents in place)
+  const scopeToggleBtn = document.getElementById("scope-toggle-btn");
+  if (scopeToggleBtn) {
+    scopeToggleBtn.onclick = () => {
+      canvasScope = toggleCanvasDocScope(canvasScope);
+      if (canvasScope === "file") {
+        hoveredNodeId = null;
+        hoveredTerritoryId = null;
+      }
+      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.38);
       syncWorkspaceUi();
-    };
-  }
-  if (scopeFileBtn) {
-    scopeFileBtn.onclick = () => {
-      canvasScope = "file";
-      targetPanX = 54;
-      targetPanY = 38;
-      syncWorkspaceUi();
+      showToast(
+        canvasScope === "file" ? t("canvas.currentDoc") : t("canvas.allDocs"),
+        "SCOPE",
+      );
     };
   }
 

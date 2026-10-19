@@ -78,3 +78,11 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   - Place the SDF ray origin at `ro = pPlane - 6000.0 * rd` (`tMax = 12000.0`) and use perpendicular ray-sphere intersection (`perp = oc - dot(oc, rd) * rd`) in [`sdfStudioRenderer.ts`](../../apps/desktop/src/sdfStudioRenderer.ts).
   - Keep edge particle speed and opacity strictly constant (independent of `cameraMotionEnergy` and `viewCenterWorldX`), use unrounded world-locked dot spacing (`worldStep * zoom`), and sample 3D ground grid lines along `gridStep`-aligned world vertices in [`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts).
 
+### [PIT-16] Background Moiré banding & horizon grid folding when tilting camera pitch
+- **Cause**:
+  1. Iterative sphere tracing (`for (int i = 0; i < 32; i++)`) against a flat horizontal territory slab (`Z = 0`) at a grazing pitch angle (`sinPitch ≈ 0.38`) advances vertically by only ~67% per step; as `cameraPitch` tilts, rays starting near `Z = +16` oscillate between hitting the slab on step 31 and exhausting step 32 (falling through to the black floor shadow in alternating Moiré bands).
+  2. Unprojecting screen corners `(0, 0)..(w, h)` to the ground plane in `drawScreenBackdrop` explodes when upper screen corners approach the perspective horizon (`wClip <= 0.48`), causing grid bounds and lines to fold and flash during pitch changes.
+- **Fix**:
+  - Replace iterative slab sphere tracing in `SLAB_FRAGMENT_SHADER` ([`sdfStudioRenderer.ts`](../../apps/desktop/src/sdfStudioRenderer.ts)) with **100% analytical ray-plane intersection** (`pTop` at `Z = 0`, `pBot` at `Z = -18`, `pFloor` at `Z = -24`, and linear root interpolation `frac = dTop / (dTop - dBot)` for the extruded side skirt).
+  - Center the 3D ground grid on `unprojectPointToGround(centerWorldX, centerWorldY)` with a bounded `halfSpan`, step strictly along multiples of `segStep`, and cull any vertex outside `wClip ∈ [0.48, 2.05]` via `toScreenSafe`.
+

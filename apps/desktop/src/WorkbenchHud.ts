@@ -96,13 +96,13 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       </div>
       <div class="ks-toolbar-dropdown theme-dropdown" id="theme-dropdown-wrap" data-hover-droplist="true" data-click-action="cycle-theme">
         <button type="button" class="ks-toolbar-trigger-btn" id="theme-cycle-btn" data-theme-switcher="true">
-          <span id="theme-trigger-label">白膜建筑模型（默认）</span>
+          <span id="theme-trigger-label">宇宙星轨（默认）</span>
         </button>
         <div class="ks-toolbar-droplist" id="theme-droplist-menu" role="menu">
-          <button type="button" class="ks-droplist-item active" data-theme-opt="maquette">白膜建筑模型（默认）</button>
-          <button type="button" class="ks-droplist-item" data-theme-opt="glass">玻璃光体</button>
-          <button type="button" class="ks-droplist-item" data-theme-opt="tabletop">桌游棋子</button>
-          <button type="button" class="ks-droplist-item" data-theme-opt="terrain">地形等高线</button>
+          <button type="button" class="ks-droplist-item active" data-theme-opt="maquette">宇宙星轨（默认）</button>
+          <button type="button" class="ks-droplist-item" data-theme-opt="glass">天空浮岛</button>
+          <button type="button" class="ks-droplist-item" data-theme-opt="tabletop">赛博夜城</button>
+          <button type="button" class="ks-droplist-item" data-theme-opt="terrain">纪念碑绿洲</button>
         </div>
       </div>
       <div class="entity-selector">

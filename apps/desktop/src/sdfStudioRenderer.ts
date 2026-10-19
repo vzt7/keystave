@@ -69,7 +69,7 @@ vec2 projectWorldToCanvas(vec3 w) {
 }
 
 void main() {
-  float pad = 42.0;
+  float pad = 64.0;
   vec3 c0 = vec3(a_bounds.x - pad, a_bounds.y - pad, -28.0);
   vec3 c1 = vec3(a_bounds.z + pad, a_bounds.y - pad, -28.0);
   vec3 c2 = vec3(a_bounds.z + pad, a_bounds.w + pad, -28.0);
@@ -149,19 +149,14 @@ vec3 calcSlabNormal(vec3 p, vec2 center, vec2 halfSize, float cornerR) {
   );
 }
 
-float hash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
-}
-
 void main() {
   // Exact inverse ray matching KeystoneCameraRig3D.projectPoint(wx, wy, wz)
+  // Place ray origin 6000 units behind pPlane so lower-canvas slabs (negative camDepth) are never clipped
   vec2 uv = v_canvasWorld - u_lookAt.xy;
   vec3 pPlane = u_lookAt + uv.x * u_rightAxis + uv.y * u_screenDownAxis;
   vec3 raySlope = u_depthAxis + u_perspK * (uv.x * u_rightAxis + uv.y * u_screenDownAxis);
   vec3 rd = normalize(raySlope);
-  vec3 ro = pPlane - 450.0 * rd;
+  vec3 ro = pPlane - 6000.0 * rd;
 
   vec2 center = 0.5 * (v_bounds.xy + v_bounds.zw);
   vec2 halfSize = max(vec2(110.0, 80.0), 0.5 * (v_bounds.zw - v_bounds.xy));
@@ -170,18 +165,18 @@ void main() {
   float focusAlpha = v_meta.y;
 
   float tMin = 0.0;
-  float tMax = 900.0;
+  float tMax = 12000.0;
   if (abs(rd.z) > 0.001) {
-    float tz0 = (3.0 - ro.z) / rd.z;
-    float tz1 = (-30.0 - ro.z) / rd.z;
-    tMin = max(0.0, min(tz0, tz1) - 16.0);
-    tMax = min(900.0, max(tz0, tz1) + 16.0);
+    float tz0 = (4.0 - ro.z) / rd.z;
+    float tz1 = (-32.0 - ro.z) / rd.z;
+    tMin = max(0.0, min(tz0, tz1) - 20.0);
+    tMax = min(12000.0, max(tz0, tz1) + 20.0);
   }
 
   float t = tMin;
   float minD = 1e5;
   bool hit = false;
-  for (int i = 0; i < 30; i++) {
+  for (int i = 0; i < 32; i++) {
     vec3 p = ro + rd * t;
     float d = sdSlab3D(p, center, halfSize, cornerR);
     minD = min(minD, d);
@@ -197,12 +192,14 @@ void main() {
   if (!hit) {
     if (abs(rd.z) > 0.001) {
       float tFloor = (-24.0 - ro.z) / rd.z;
-      vec3 pFloor = ro + rd * tFloor;
-      float dShadow = sdRoundBox2D(pFloor.xy - (center + vec2(7.0, 9.0)), halfSize, cornerR);
-      if (dShadow < 32.0) {
-        float shadowAlpha = smoothstep(32.0, -8.0, dShadow) * (0.36 + focusAlpha * 0.28);
-        fragColor = vec4(0.0, 0.0, 0.0, shadowAlpha);
-        return;
+      if (tFloor > 0.0) {
+        vec3 pFloor = ro + rd * tFloor;
+        float dShadow = sdRoundBox2D(pFloor.xy - (center + vec2(7.0, 9.0)), halfSize, cornerR);
+        if (dShadow < 32.0) {
+          float shadowAlpha = smoothstep(32.0, -8.0, dShadow) * (0.36 + focusAlpha * 0.28);
+          fragColor = vec4(0.0, 0.0, 0.0, shadowAlpha);
+          return;
+        }
       }
     }
     discard;
@@ -228,11 +225,12 @@ void main() {
     specStrength = 0.52;
     shininess = 64.0;
   } else if (u_themeCode == 2) {
-    // Tabletop: walnut wooden frame around inlaid baize felt
+    // Tabletop: walnut wooden frame around inlaid baize felt (smooth, zero high-frequency hash shimmer)
     float dInset = sdRoundBox2D(pos.xy - center, halfSize - vec2(12.0), max(4.0, cornerR - 8.0));
     if (N.z > 0.65 && dInset < 0.0) {
-      float feltGrain = (hash21(floor(pos.xy * 1.5)) - 0.5) * 0.016;
-      baseCol = vec3(0.075, 0.165, 0.118) + vec3(feltGrain);
+      vec2 relFelt = (pos.xy - center) / max(halfSize, vec2(1.0));
+      float feltVignette = 1.0 - 0.08 * dot(relFelt, relFelt);
+      baseCol = vec3(0.075, 0.165, 0.118) * feltVignette;
       specStrength = 0.05;
       shininess = 10.0;
       float brassLine = smoothstep(1.6, 0.0, abs(dInset + 4.0));
@@ -257,11 +255,11 @@ void main() {
     specStrength = 0.18;
     shininess = 28.0;
   } else {
-    // Maquette: warm museum architectural scale-model board
+    // Maquette: warm museum architectural scale-model board (smooth, zero high-frequency hash shimmer)
     baseCol = isPrinciple > 0.5 ? vec3(0.165, 0.148, 0.125) : vec3(0.142, 0.138, 0.132);
     if (N.z > 0.65) {
-      float grain = (hash21(floor(pos.xy * 1.2)) - 0.5) * 0.011;
-      baseCol += vec3(grain);
+      vec2 relBoard = (pos.xy - center) / max(halfSize, vec2(1.0));
+      baseCol *= (1.0 - 0.04 * dot(relBoard, relBoard));
       float dGroove = abs(sdRoundBox2D(pos.xy - center, halfSize - vec2(10.0), cornerR - 6.0));
       float grooveMask = smoothstep(1.2, 0.0, dGroove);
       baseCol *= (1.0 - grooveMask * 0.14);
@@ -720,7 +718,7 @@ void main() {
   vec3 pPlane = u_lookAt + uv.x * u_rightAxis + uv.y * u_screenDownAxis;
   vec3 raySlope = u_depthAxis + u_perspK * (uv.x * u_rightAxis + uv.y * u_screenDownAxis);
   vec3 rd = normalize(raySlope);
-  vec3 roWorld = pPlane - 450.0 * rd;
+  vec3 roWorld = pPlane - 6000.0 * rd;
 
   vec3 nodeOrigin = v_posArchetype.xyz;
   int arch = int(v_posArchetype.w + 0.5);
@@ -734,16 +732,17 @@ void main() {
 
   vec3 ro = roWorld - nodeOrigin;
 
-  vec3 oc = ro - vec3(0.0, 0.0, 26.0);
-  float b = dot(oc, rd);
-  float c = dot(oc, oc) - 44.0 * 44.0;
-  float disc = b * b - c;
-  if (disc < 0.0) {
+  vec3 oc = vec3(0.0, 0.0, 26.0) - ro;
+  float tClosest = dot(oc, rd);
+  vec3 perp = oc - tClosest * rd;
+  float dist2 = dot(perp, perp);
+  const float r2 = 44.0 * 44.0;
+  if (dist2 > r2) {
     discard;
   }
-  float sqrtDisc = sqrt(disc);
-  float tStart = max(0.0, -b - sqrtDisc);
-  float tEnd = -b + sqrtDisc;
+  float halfChord = sqrt(r2 - dist2);
+  float tStart = max(0.0, tClosest - halfChord);
+  float tEnd = tClosest + halfChord;
 
   float t = tStart;
   float minD = 1e5;

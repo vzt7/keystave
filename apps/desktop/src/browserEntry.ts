@@ -6497,8 +6497,9 @@ function drawScreenBackdrop(
       ctx.fillRect(0, 0, w, h);
     }
 
-    // Clean 2D Workflow Dot-Matrix Grid
-    const step = Math.max(14, Math.round(22 * zoom));
+    // Clean 2D Workflow Dot-Matrix Grid (world-locked floating-point step, zero zoom/pan drift)
+    const worldStep = zoom < 0.35 ? 88 : zoom < 0.7 ? 44 : 22;
+    const step = worldStep * zoom;
     const ox = ((panX % step) + step) % step;
     const oy = ((panY % step) + step) % step;
     ctx.fillStyle = "rgba(255, 255, 255, 0.055)";
@@ -6528,13 +6529,13 @@ function drawScreenBackdrop(
   void animTick;
 
   // True 4x4 Perspective-Blended 3D Ground Grid projected through `activeSandboxCameraRig`
-  if (SANDBOX_GRID_STEP * zoom >= 18) {
+  if (SANDBOX_GRID_STEP * zoom >= 12) {
     const rig = activeSandboxCameraRig;
     const screenCorners = [
-      { sx: 0, sy: 0 },
-      { sx: w, sy: 0 },
-      { sx: w, sy: h },
-      { sx: 0, sy: h },
+      { sx: -w * 0.25, sy: -h * 0.25 },
+      { sx: w * 1.25, sy: -h * 0.25 },
+      { sx: w * 1.25, sy: h * 1.25 },
+      { sx: -w * 0.25, sy: h * 1.25 },
     ];
     let minGx = Number.POSITIVE_INFINITY;
     let maxGx = Number.NEGATIVE_INFINITY;
@@ -6544,22 +6545,23 @@ function drawScreenBackdrop(
     for (const c of screenCorners) {
       const worldX = (c.sx - panX) / zoom;
       const worldY = (c.sy - panY) / zoom;
-      const gPt = rig.unprojectPointToGround(worldX, worldY);
+      // Expand around lookAt by 2.25x to compensate for perspective foreshortening (wClip up to 2.2)
+      // so the ground grid never cuts off in the lower or upper region of the viewport.
+      const expX = rig.lookAtX + (worldX - rig.lookAtX) * 2.25;
+      const expY = rig.lookAtY + (worldY - rig.lookAtY) * 2.25;
+      const gPt = rig.unprojectPointToGround(expX, expY);
       minGx = Math.min(minGx, gPt.wx);
       maxGx = Math.max(maxGx, gPt.wx);
       minGy = Math.min(minGy, gPt.wy);
       maxGy = Math.max(maxGy, gPt.wy);
     }
 
-    const startGx = Math.floor(minGx / SANDBOX_GRID_STEP) * SANDBOX_GRID_STEP;
-    const endGx = Math.ceil(maxGx / SANDBOX_GRID_STEP) * SANDBOX_GRID_STEP;
-    const startGy = Math.floor(minGy / SANDBOX_GRID_STEP) * SANDBOX_GRID_STEP;
-    const endGy = Math.ceil(maxGy / SANDBOX_GRID_STEP) * SANDBOX_GRID_STEP;
-
-    const stepX =
-      (endGx - startGx) / SANDBOX_GRID_STEP > 64 ? SANDBOX_GRID_STEP * 2 : SANDBOX_GRID_STEP;
-    const stepY =
-      (endGy - startGy) / SANDBOX_GRID_STEP > 64 ? SANDBOX_GRID_STEP * 2 : SANDBOX_GRID_STEP;
+    // Determine gridStep strictly from zoom and align startGx/startGy to gridStep
+    const gridStep = zoom < 0.32 ? SANDBOX_GRID_STEP * 2 : SANDBOX_GRID_STEP;
+    const startGx = Math.floor(minGx / gridStep) * gridStep;
+    const endGx = Math.ceil(maxGx / gridStep) * gridStep;
+    const startGy = Math.floor(minGy / gridStep) * gridStep;
+    const endGy = Math.ceil(maxGy / gridStep) * gridStep;
 
     const toScreen = (gx: number, gy: number) => {
       const p = rig.projectPoint(gx, gy, 0);
@@ -6581,26 +6583,37 @@ function drawScreenBackdrop(
     ctx.lineWidth = 1;
     ctx.beginPath();
 
-    for (let gx = startGx; gx <= endGx; gx += stepX) {
-      const p0 = toScreen(gx, startGy);
-      const p1 = toScreen(gx, endGy);
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(p1.x, p1.y);
+    // Sample along each grid line at `segStep` intervals so vertices never hit distant wClip clamp drift
+    const segStep = gridStep * 4;
+    for (let gx = startGx; gx <= endGx; gx += gridStep) {
+      const firstPt = toScreen(gx, startGy);
+      ctx.moveTo(firstPt.x, firstPt.y);
+      for (let gy = startGy + segStep; gy < endGy; gy += segStep) {
+        const midPt = toScreen(gx, gy);
+        ctx.lineTo(midPt.x, midPt.y);
+      }
+      const lastPt = toScreen(gx, endGy);
+      ctx.lineTo(lastPt.x, lastPt.y);
     }
-    for (let gy = startGy; gy <= endGy; gy += stepY) {
-      const p0 = toScreen(startGx, gy);
-      const p1 = toScreen(endGx, gy);
-      ctx.moveTo(p0.x, p0.y);
-      ctx.lineTo(p1.x, p1.y);
+    for (let gy = startGy; gy <= endGy; gy += gridStep) {
+      const firstPt = toScreen(startGx, gy);
+      ctx.moveTo(firstPt.x, firstPt.y);
+      for (let gx = startGx + segStep; gx < endGx; gx += segStep) {
+        const midPt = toScreen(gx, gy);
+        ctx.lineTo(midPt.x, midPt.y);
+      }
+      const lastPt = toScreen(endGx, gy);
+      ctx.lineTo(lastPt.x, lastPt.y);
     }
     ctx.stroke();
 
-    // Cartographic survey crosshairs (`+`) for `terrain` theme
-    if (theme === "terrain" && stepX === SANDBOX_GRID_STEP) {
+    // Cartographic survey crosshairs (`+`) for `terrain` theme (world-locked, smooth zoom fade, zero pan/zoom flicker)
+    if (theme === "terrain") {
       const majorStep = SANDBOX_GRID_STEP * 4;
       const mStartX = Math.floor(minGx / majorStep) * majorStep;
       const mStartY = Math.floor(minGy / majorStep) * majorStep;
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.22)";
+      const crossAlpha = Math.max(0.04, Math.min(0.22, (zoom - 0.15) * 0.45));
+      ctx.strokeStyle = `rgba(56, 189, 248, ${crossAlpha.toFixed(3)})`;
       ctx.lineWidth = 1;
       ctx.beginPath();
       for (let gx = mStartX; gx <= endGx; gx += majorStep) {
@@ -6954,7 +6967,7 @@ function render2DWorkflowScene(
         ? inSpot
           ? 0.62
           : 0.10
-        : Math.min(0.56, 0.28 + cameraMotionEnergy * 0.24);
+        : 0.42;
 
     ctx.save();
     ctx.globalAlpha = edgeAlpha;
@@ -6975,15 +6988,15 @@ function render2DWorkflowScene(
         ? inSpot
         : activeEdgeIntensity === "minimal"
           ? isDirectSelected
-          : isDirectSelected || (inSpot && cameraMotionEnergy > 0.06);
+          : inSpot;
 
     if (showParticle) {
       const particleAlpha = isDirectSelected
         ? 0.95
         : activeEdgeIntensity === "full"
           ? 0.72
-          : Math.min(0.82, cameraMotionEnergy * 0.95);
-      const tPulse = (animTick * (isDirectSelected ? 0.38 : 0.28)) % 1.0;
+          : 0.58;
+      const tPulse = (animTick * (isDirectSelected ? 0.32 : 0.22)) % 1.0;
       const p = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, tPulse);
       ctx.save();
       ctx.globalAlpha = particleAlpha;
@@ -7558,28 +7571,14 @@ function render3DIsometricSandboxScene(
                 ? "#38BDF8"
                 : "#E8D9B5"; // maquette warm ivory-gold arc
 
-    const midTileX = (s.tileX + tNode.tileX) * 0.5;
-    const midTileY = (s.tileY + tNode.tileY) * 0.5;
-    const distToViewCenter = Math.hypot(midTileX - viewCenterWorldX, midTileY - viewCenterWorldY);
-    const proximityFactor = Math.max(0.28, Math.min(1.0, 1.18 - distToViewCenter / 860));
-    const edgeAngle = Math.atan2(tNode.tileY - s.tileY, tNode.tileX - s.tileX);
-    const yawShimmer = 0.68 + 0.32 * Math.cos(edgeAngle - cameraYaw * 2.2);
-    const viewRevealFactor = proximityFactor * yawShimmer;
-
-    const idleBreath = 0.04 * Math.sin(animTick * 2.1 + edgeIdx * 0.9);
-    const baseAlpha = isDirectSelected
+    // Steady, world-locked edge opacity & constant-velocity particle phase (zero flicker or phase drift on zoom/pan)
+    const edgeAlpha = isDirectSelected
       ? 0.94
       : selectedCleanId !== null
         ? inSpot
-          ? 0.62
-          : 0.08
-        : 0.34 + idleBreath;
-    const motionRevealBoost = isDirectSelected
-      ? cameraMotionEnergy * 0.06
-      : inSpot
-        ? cameraMotionEnergy * 0.42 * viewRevealFactor
-        : cameraMotionEnergy * 0.16 * viewRevealFactor;
-    const edgeAlpha = Math.min(0.98, Math.max(0.06, baseAlpha + motionRevealBoost));
+          ? 0.64
+          : 0.09
+        : 0.42;
 
     ctx.save();
 
@@ -7686,23 +7685,23 @@ function render3DIsometricSandboxScene(
       ctx.stroke();
     }
 
-    // Pass 4: Graduated Multi-Sample Comet Pulse Stream (流光脉冲微动效)
+    // Pass 4: Graduated Multi-Sample Comet Pulse Stream (流光脉冲微动效 — constant speed & steady alpha)
     const shouldEmitParticle =
       activeEdgeIntensity === "full"
         ? inSpot
         : activeEdgeIntensity === "minimal"
           ? isDirectSelected
-          : isDirectSelected || (inSpot && (cameraMotionEnergy > 0.02 || edgeAlpha > 0.28));
+          : inSpot;
 
     if (shouldEmitParticle) {
       const particleAlpha = isDirectSelected
         ? 0.96
         : activeEdgeIntensity === "full"
-          ? 0.78 * viewRevealFactor
-          : Math.min(0.88, (0.42 + cameraMotionEnergy * 0.75) * viewRevealFactor);
+          ? 0.78
+          : 0.62;
 
       if (particleAlpha > 0.04) {
-        const speed = isDirectSelected ? 0.38 : 0.24 + cameraMotionEnergy * 0.16;
+        const speed = isDirectSelected ? 0.32 : 0.20;
         const headPhase = (animTick * speed + edgeIdx * 0.19) % 1.0;
 
         const trailOffsets = [0, 0.026, 0.052];

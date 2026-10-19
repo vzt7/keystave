@@ -39,6 +39,11 @@ import {
   resolveThemeNodeMesh,
   selectNodeMeshArchetype,
 } from "./meshes3d.ts";
+import {
+  type SdfNodeSculptureInput,
+  type SdfTerritorySlabInput,
+  sharedSdfStudioRenderer,
+} from "./sdfStudioRenderer.ts";
 
 
 interface Vec3 {
@@ -7404,22 +7409,117 @@ function render3DIsometricSandboxScene(
 
   // Sort territory islands back-to-front by 3D camera depth (`b.centerDepth - a.centerDepth`)
   preparedTerritories.sort((a, b) => b.centerDepth - a.centerDepth);
-  for (const t of preparedTerritories) {
-    drawLowPolySandboxIsland(
-      ctx,
-      theme,
-      t.smoothBnd.minX,
-      t.smoothBnd.minY,
-      t.smoothBnd.maxX,
-      t.smoothBnd.maxY,
-      rig,
-      t.bnd.info,
-      t.bnd.nodeCount,
-      t.focusAlpha,
-      animTick,
-    );
-  }
   renderedTerritoryHitBoxes = nextTerritoryBoxes;
+
+  // Prepare sorted 3D node models and GPU SDF input descriptors
+  const sortedModels = Array.from(sandboxNodes.entries())
+    .filter(
+      ([key, item]) =>
+        !(
+          item.node.branch_id === "main" &&
+          key === item.node.node_id.replace(/^#/, "") &&
+          sandboxNodes.has(`${key}::main`)
+        ),
+    )
+    .sort((a, b) => b[1].depth - a[1].depth);
+
+  const hexToRgb01 = (hex: string): [number, number, number] => {
+    const c = hex.replace("#", "").trim();
+    if (c.length !== 6) return [0.06, 0.73, 0.51];
+    return [
+      parseInt(c.slice(0, 2), 16) / 255,
+      parseInt(c.slice(2, 4), 16) / 255,
+      parseInt(c.slice(4, 6), 16) / 255,
+    ];
+  };
+
+  const sdfSlabs: SdfTerritorySlabInput[] = preparedTerritories.map((t) => ({
+    minX: t.smoothBnd.minX,
+    minY: t.smoothBnd.minY,
+    maxX: Math.max(t.smoothBnd.minX + 220, t.smoothBnd.maxX),
+    maxY: Math.max(t.smoothBnd.minY + 160, t.smoothBnd.maxY),
+    isPrinciple: t.bnd.info.kind === "principle",
+    focusAlpha: t.focusAlpha,
+  }));
+
+  const sdfNodes: SdfNodeSculptureInput[] = sortedModels.map(([, item]) => {
+    const cleanId = item.node.node_id.replace(/^#/, "");
+    const archetype = selectNodeMeshArchetype(
+      item.node.node_type,
+      item.effectiveStatus,
+      item.node.layer,
+    );
+    const archetypeCode =
+      archetype === "note_prism_gem"
+        ? 1
+        : archetype === "decision_citadel"
+          ? 2
+          : archetype === "principle_sanctuary"
+            ? 3
+            : archetype === "falsified_relic"
+              ? 4
+              : 0;
+    const accentHex = statusAccentColor(item.effectiveStatus, item.node.branch_id);
+    return {
+      wx: item.wx,
+      wy: item.wy,
+      wz: item.wz,
+      archetypeCode,
+      statusRgb: hexToRgb01(accentHex),
+      isFocused: selectedCleanId === cleanId,
+      isHovered: hoveredNodeId === cleanId,
+      isStale: item.effectiveStatus === "stale",
+      inSpotlight: item.inSpotlight,
+      animPhase: computeNodeAnimPhase(cleanId),
+    };
+  });
+
+  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  const sdfScene = {
+    pixelWidth: ctx.canvas.width || Math.round(viewportW * dpr),
+    pixelHeight: ctx.canvas.height || Math.round(viewportH * dpr),
+    dpr,
+    panX,
+    panY,
+    zoom,
+    theme,
+    rig,
+    animTick,
+    slabs: sdfSlabs,
+    nodes: sdfNodes,
+  };
+
+  // ── Layer 1: GPU Per-Pixel SDF Raymarched Bevelled Territory Slabs + Soft Contact Shadows ──
+  const gpuSlabsRendered = sharedSdfStudioRenderer.renderSlabsPass(ctx, sdfScene);
+  for (const t of preparedTerritories) {
+    if (!gpuSlabsRendered) {
+      drawLowPolySandboxIsland(
+        ctx,
+        theme,
+        t.smoothBnd.minX,
+        t.smoothBnd.minY,
+        t.smoothBnd.maxX,
+        t.smoothBnd.maxY,
+        rig,
+        t.bnd.info,
+        t.bnd.nodeCount,
+        t.focusAlpha,
+        animTick,
+      );
+    } else {
+      drawMinimalTerritoryCaption3D(
+        ctx,
+        theme,
+        t.smoothBnd.minX,
+        t.smoothBnd.minY,
+        Math.max(t.smoothBnd.minX + 220, t.smoothBnd.maxX),
+        rig,
+        t.bnd.info,
+        t.bnd.nodeCount,
+        t.focusAlpha,
+      );
+    }
+  }
 
   // ── Layer 2: Shadowless Theme-Coordinated 3D Causal Light-Threads (无地面阴影 · 立体流光能量轨) ──
   let edgeIdx = 0;
@@ -7458,7 +7558,6 @@ function render3DIsometricSandboxScene(
                 ? "#38BDF8"
                 : "#E8D9B5"; // maquette warm ivory-gold arc
 
-    // Compute camera-reactive view alignment & viewport proximity factor (`viewRevealFactor` ∈ [0.28 .. 1.0])
     const midTileX = (s.tileX + tNode.tileX) * 0.5;
     const midTileY = (s.tileY + tNode.tileY) * 0.5;
     const distToViewCenter = Math.hypot(midTileX - viewCenterWorldX, midTileY - viewCenterWorldY);
@@ -7474,7 +7573,7 @@ function render3DIsometricSandboxScene(
         ? inSpot
           ? 0.62
           : 0.08
-        : 0.36 + idleBreath;
+        : 0.34 + idleBreath;
     const motionRevealBoost = isDirectSelected
       ? cameraMotionEnergy * 0.06
       : inSpot
@@ -7499,10 +7598,10 @@ function render3DIsometricSandboxScene(
       archH,
     );
 
-    // Pass 1: Soft Atmospheric Outer Halo (replaces messy ground shadows with clean 3D optical bloom)
-    ctx.globalAlpha = edgeAlpha * (theme === "terrain" ? 0.16 : 0.24);
+    // Pass 1: Soft Atmospheric Outer Halo (replaces ground shadows with clean 3D optical bloom)
+    ctx.globalAlpha = edgeAlpha * (theme === "terrain" ? 0.16 : 0.22);
     ctx.strokeStyle = pipeColor;
-    ctx.lineWidth = isDirectSelected ? 5.4 : isCrossDoc ? 3.8 : 3.0;
+    ctx.lineWidth = isDirectSelected ? 5.0 : isCrossDoc ? 3.5 : 2.6;
     ctx.beginPath();
     ctx.moveTo(startX, startY);
     ctx.bezierCurveTo(
@@ -7515,10 +7614,10 @@ function render3DIsometricSandboxScene(
     );
     ctx.stroke();
 
-    // Pass 2: Crisp Core Energy Filament (with animated dash flow on negative or terrain survey routes)
+    // Pass 2: Crisp Core Energy Filament
     ctx.globalAlpha = edgeAlpha;
     ctx.strokeStyle = pipeColor;
-    ctx.lineWidth = isDirectSelected ? 2.15 : isCrossDoc ? 1.6 : 1.25;
+    ctx.lineWidth = isDirectSelected ? 2.0 : isCrossDoc ? 1.5 : 1.15;
     if (isNeg) {
       ctx.setLineDash([6, 4]);
       ctx.lineDashOffset = -(animTick * 22);
@@ -7542,35 +7641,12 @@ function render3DIsometricSandboxScene(
 
     // Pass 3: Theme-Coordinated 3D Emitter/Receiver Terminals & Directional Chevron
     if (isDirectSelected || (inSpot && edgeAlpha > 0.26)) {
-      if (theme === "terrain") {
-        // Cartographic diamond survey waypoints (`◇`) at source & target anchors
-        const r = isDirectSelected ? 3.4 : 2.5;
-        ctx.strokeStyle = pipeColor;
-        ctx.fillStyle = "#0A121C";
-        ctx.lineWidth = 1.1;
-        for (const [px, py] of [
-          [startX, startY],
-          [endX, endY],
-        ]) {
-          ctx.beginPath();
-          ctx.moveTo(px, py - r);
-          ctx.lineTo(px + r, py);
-          ctx.lineTo(px, py + r);
-          ctx.lineTo(px - r, py);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        }
-      } else {
-        // Luminous emitter/receiver anchor rings (brass pins for tabletop, light beads for maquette/glass)
-        ctx.fillStyle = theme === "tabletop" ? "#FBBF24" : pipeColor;
-        ctx.beginPath();
-        ctx.arc(startX, startY, isDirectSelected ? 2.6 : 2.0, 0, Math.PI * 2);
-        ctx.arc(endX, endY, isDirectSelected ? 2.6 : 2.0, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      ctx.fillStyle = theme === "tabletop" ? "#FBBF24" : pipeColor;
+      ctx.beginPath();
+      ctx.arc(startX, startY, isDirectSelected ? 2.4 : 1.8, 0, Math.PI * 2);
+      ctx.arc(endX, endY, isDirectSelected ? 2.4 : 1.8, 0, Math.PI * 2);
+      ctx.fill();
 
-      // Sleek Directional Tangent Chevron near Target (`t = 0.82`)
       const pNear = evalCubicBezier(
         startX,
         startY,
@@ -7594,9 +7670,9 @@ function render3DIsometricSandboxScene(
         0.78,
       );
       const tangAngle = Math.atan2(pNear.y - pPrev.y, pNear.x - pPrev.x);
-      const chevLen = isDirectSelected ? 5.5 : 4.2;
+      const chevLen = isDirectSelected ? 5.2 : 4.0;
       ctx.strokeStyle = pipeColor;
-      ctx.lineWidth = isDirectSelected ? 1.6 : 1.2;
+      ctx.lineWidth = isDirectSelected ? 1.5 : 1.15;
       ctx.beginPath();
       ctx.moveTo(
         pNear.x - Math.cos(tangAngle - 0.48) * chevLen,
@@ -7629,7 +7705,6 @@ function render3DIsometricSandboxScene(
         const speed = isDirectSelected ? 0.38 : 0.24 + cameraMotionEnergy * 0.16;
         const headPhase = (animTick * speed + edgeIdx * 0.19) % 1.0;
 
-        // 3-sample comet trail (head + 2 trailing wake beads)
         const trailOffsets = [0, 0.026, 0.052];
         trailOffsets.forEach((off, tIdx) => {
           const pPhase = (headPhase - off + 1.0) % 1.0;
@@ -7645,14 +7720,14 @@ function render3DIsometricSandboxScene(
             pPhase,
           );
           const falloff = tIdx === 0 ? 1.0 : tIdx === 1 ? 0.52 : 0.24;
-          const rCore = (isDirectSelected ? 2.7 : 2.0) * (1 - tIdx * 0.24);
+          const rCore = (isDirectSelected ? 2.5 : 1.8) * (1 - tIdx * 0.24);
 
           ctx.save();
           if (tIdx === 0) {
-            ctx.globalAlpha = particleAlpha * 0.34;
+            ctx.globalAlpha = particleAlpha * 0.32;
             ctx.fillStyle = pipeColor;
             ctx.beginPath();
-            ctx.arc(orb.x, orb.y, isDirectSelected ? 5.6 : 4.2, 0, Math.PI * 2);
+            ctx.arc(orb.x, orb.y, isDirectSelected ? 5.2 : 3.8, 0, Math.PI * 2);
             ctx.fill();
           }
           ctx.globalAlpha = particleAlpha * falloff;
@@ -7665,47 +7740,12 @@ function render3DIsometricSandboxScene(
       }
     }
 
-    // Pass 5: Compact Callout Tag at Arch Apex — Only shown on Direct Selected edges or active cross-doc inspection
-    if (isDirectSelected || (inSpot && isCrossDoc && cameraMotionEnergy > 0.15)) {
-      const apex = evalCubicBezier(
-        startX,
-        startY,
-        roofSpline.c1x,
-        roofSpline.c1y,
-        roofSpline.c2x,
-        roofSpline.c2y,
-        endX,
-        endY,
-        0.5,
-      );
-      const tagText = isNeg ? `! ${e.relation}` : e.relation;
-      ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
-      const tw = ctx.measureText(tagText).width + 8;
-      ctx.fillStyle = theme === "terrain" ? "#081420" : "#0B0B10";
-      ctx.strokeStyle = pipeColor;
-      ctx.lineWidth = 1;
-      drawRoundedRect(ctx, apex.x - tw * 0.5, apex.y - 7, tw, 14, 3);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = isNeg ? "#FDA4AF" : "#FAF9F5";
-      ctx.fillText(tagText, apex.x - tw * 0.5 + 4, apex.y + 3);
-    }
-
     ctx.restore();
   }
 
-  // ── Layer 3: Draw Theme-Driven 3D Architectural Miniature Models (Sorted Back-to-Front by 3D View Depth) ──
+  // ── Layer 3: GPU Per-Pixel SDF Raymarched 3D Sculptures + De-Noised Minimalist Captions ──
+  const gpuNodesRendered = sharedSdfStudioRenderer.renderNodesPass(ctx, sdfScene);
   const nextHitBoxes: WorldNodeHitBox[] = [];
-  const sortedModels = Array.from(sandboxNodes.entries())
-    .filter(
-      ([key, item]) =>
-        !(
-          item.node.branch_id === "main" &&
-          key === item.node.node_id.replace(/^#/, "") &&
-          sandboxNodes.has(`${key}::main`)
-        ),
-    )
-    .sort((a, b) => b[1].depth - a[1].depth);
 
   for (const [, item] of sortedModels) {
     const cleanId = item.node.node_id.replace(/^#/, "");
@@ -7714,7 +7754,6 @@ function render3DIsometricSandboxScene(
       SNAP.highlighted_entity && item.node.content.includes(SNAP.highlighted_entity),
     );
 
-    // Hitbox covers both the 3D miniature building and its base nameplate
     nextHitBoxes.push({
       node_id: cleanId,
       branch_id: item.node.branch_id,
@@ -7722,26 +7761,36 @@ function render3DIsometricSandboxScene(
       line_number: item.node.line_number,
       nodeWx: item.wx,
       nodeWy: item.wy,
-      wx: item.topX - 82,
-      wy: item.topY - 64,
-      ww: 164,
-      wh: 108,
+      wx: item.topX - 78,
+      wy: item.topY - 62,
+      ww: 156,
+      wh: 102,
     });
 
     ctx.save();
-    // Item 5: Dimming only happens when a node is SELECTED (`selectedCleanId !== null`), never on hover!
     ctx.globalAlpha = item.inSpotlight ? 1.0 : 0.25;
 
-    drawSkeuomorphicLowPolyNodeModel(
-      ctx,
-      rig,
-      theme,
-      item,
-      cleanId,
-      isEmphasized,
-      isHighlightedEntity,
-      animTick,
-    );
+    if (!gpuNodesRendered) {
+      drawSkeuomorphicLowPolyNodeModel(
+        ctx,
+        rig,
+        theme,
+        item,
+        cleanId,
+        isEmphasized,
+        isHighlightedEntity,
+        animTick,
+      );
+    } else {
+      drawNodeSandboxCaption3D(
+        ctx,
+        theme,
+        item,
+        cleanId,
+        isEmphasized,
+        isHighlightedEntity,
+      );
+    }
 
     ctx.restore();
   }
@@ -7749,12 +7798,172 @@ function render3DIsometricSandboxScene(
 }
 
 /**
- * Draws a 3D Rounded-Rectangle Territory Slab (`drawLowPolySandboxIsland`)
- * with theme-specific architectural detailing for the 4 Keystone 3D Themes:
- * - `maquette`: Warm-grey museum architectural foam-board model base with subtle bevel rim.
- * - `glass`: Smoked translucent glass slab with crisp Fresnel edge highlight.
- * - `tabletop`: Dark green felt board inlaid inside a warm walnut wooden frame.
- * - `terrain`: Layered topographic relief land plate with contour isolines and survey corner marks.
+ * Minimalist frameless architectural engraving on the top-left of a 3D territory slab (Scheme 3).
+ * Replaces bulky boxed header bars with whisper-quiet museum typography projected onto the slab plane.
+ */
+function drawMinimalTerritoryCaption3D(
+  ctx: CanvasRenderingContext2D,
+  theme: string,
+  minX: number,
+  minY: number,
+  maxX: number,
+  rig: KeystoneCameraRig3D,
+  info: TerritoryLayoutInfo,
+  nodeCount: number,
+  focusAlpha: number,
+) {
+  const localW = Math.max(220, maxX - minX);
+  const hdrMinX = minX + 22;
+  const hdrMinY = minY + 16;
+  const hdrW = Math.max(120, localW - 44);
+  const hdrH = 26;
+
+  const pOrigin = rig.projectPoint(hdrMinX, hdrMinY, 0.5);
+  const pRight = rig.projectPoint(hdrMinX + hdrW, hdrMinY, 0.5);
+  const pDown = rig.projectPoint(hdrMinX, hdrMinY + hdrH, 0.5);
+  const tx = (pRight.x - pOrigin.x) / hdrW;
+  const ty = (pRight.y - pOrigin.y) / hdrW;
+  const bx = (pDown.x - pOrigin.x) / hdrH;
+  const by = (pDown.y - pOrigin.y) / hdrH;
+
+  const isPrinciple = info.kind === "principle";
+  const dotColor = isPrinciple
+    ? "#FBBF24"
+    : theme === "glass"
+      ? "#7DD3FC"
+      : theme === "tabletop"
+        ? "#F59E0B"
+        : theme === "terrain"
+          ? "#38BDF8"
+          : "#E4E2DD";
+
+  ctx.save();
+  ctx.transform(tx, ty, bx, by, pOrigin.x, pOrigin.y);
+  ctx.globalAlpha = 0.42 + focusAlpha * 0.52;
+
+  ctx.fillStyle = dotColor;
+  ctx.beginPath();
+  ctx.arc(4, 13, 2.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#F4F4F6";
+  ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  const maxTitleW = Math.max(60, hdrW - 64);
+  const fittedTitle = truncateTextToWidth(ctx, info.title, maxTitleW);
+  ctx.fillText(fittedTitle, 13, 17);
+
+  const titleW = ctx.measureText(fittedTitle).width;
+  ctx.fillStyle = "rgba(161, 161, 170, 0.72)";
+  ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
+  ctx.fillText(`· ${nodeCount}`, 19 + titleW, 16.5);
+
+  ctx.restore();
+}
+
+/**
+ * De-noised floating micro-caption below a 3D node sculpture (Scheme 3):
+ * - At rest: ultra-clean pill capsule with status dot + concise 1-line title (no heavy multi-row box).
+ * - On hover/focus: expands smoothly into a museum plaque with `#id · TYPE · @date` and summary.
+ */
+function drawNodeSandboxCaption3D(
+  ctx: CanvasRenderingContext2D,
+  theme: string,
+  item: {
+    topX: number;
+    topY: number;
+    node: NodeSpatialLayout;
+    effectiveStatus: string;
+  },
+  cleanId: string,
+  isFocused: boolean,
+  isHighlightedEntity: boolean,
+) {
+  const accent = statusAccentColor(item.effectiveStatus, item.node.branch_id);
+  const bx = item.topX;
+  const by = item.topY;
+  const isExpanded = isFocused || isHighlightedEntity;
+
+  if (!isExpanded) {
+    // Whisper-quiet floating museum pill at rest
+    ctx.font = `500 10.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    const shortLine = wrapCjkTextCached(ctx, item.node.content, 108, 1)[0] ?? `#${cleanId}`;
+    const textW = Math.min(108, ctx.measureText(shortLine).width);
+    const pillW = Math.max(58, textW + 24);
+    const pillH = 21;
+    const pillX = bx - pillW * 0.5;
+    const pillY = by + 13;
+
+    ctx.fillStyle =
+      theme === "glass"
+        ? "rgba(8, 12, 22, 0.72)"
+        : theme === "tabletop"
+          ? "rgba(24, 17, 12, 0.76)"
+          : theme === "terrain"
+            ? "rgba(10, 20, 32, 0.74)"
+            : "rgba(16, 16, 15, 0.74)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.075)";
+    ctx.lineWidth = 0.85;
+    drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 10.5);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(pillX + 9, pillY + pillH * 0.5, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = item.effectiveStatus === "falsified" ? "#71717A" : "rgba(244, 244, 246, 0.88)";
+    ctx.fillText(shortLine, pillX + 16, pillY + 14.2);
+    return;
+  }
+
+  // Expanded museum inspection plaque when hovered or focused
+  const plateW = 166;
+  const plateH = 34;
+  const plateX = bx - plateW * 0.5;
+  const plateY = by + 13;
+
+  ctx.fillStyle =
+    theme === "glass"
+      ? "rgba(12, 19, 34, 0.94)"
+      : theme === "tabletop"
+        ? "rgba(36, 25, 16, 0.95)"
+        : theme === "terrain"
+          ? "rgba(13, 28, 44, 0.94)"
+          : "rgba(24, 23, 21, 0.95)";
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 1.25;
+  drawRoundedRect(ctx, plateX, plateY, plateW, plateH, 6);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.arc(plateX + 8.5, plateY + 10.5, 2.8, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = "#FAF9F5";
+  ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
+  ctx.fillText(`#${cleanId}`, plateX + 15, plateY + 13.5);
+
+  ctx.fillStyle = "#A09D96";
+  ctx.font = `500 8.5px "JetBrains Mono", "SF Mono", monospace`;
+  ctx.fillText(item.node.node_type.toUpperCase(), plateX + 54, plateY + 13.5);
+
+  if (item.node.event_time) {
+    ctx.fillStyle = "#8E8B82";
+    ctx.font = `500 8.5px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.fillText(item.node.event_time.slice(5), plateX + plateW - 35, plateY + 13.5);
+  }
+
+  ctx.fillStyle = "#F4F4F6";
+  ctx.font = `500 10.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  const oneLine = wrapCjkTextCached(ctx, item.node.content, plateW - 16, 1)[0] ?? "";
+  ctx.fillText(oneLine, plateX + 8.5, plateY + 27.2);
+}
+
+/**
+ * Fallback 2D Canvas Territory Slab renderer (used only when WebGL2 is unavailable).
  */
 function drawLowPolySandboxIsland(
   ctx: CanvasRenderingContext2D,
@@ -7775,16 +7984,13 @@ function drawLowPolySandboxIsland(
   const maxYClamped = minY + localH;
   const isPrinciple = info.kind === "principle";
   const slabThickness = 20;
+  const basePlateAlpha = 0.42 + focusAlpha * 0.50;
 
-  // Faded by default (`focusAlpha ≈ 0`), prominent when focused (`focusAlpha → 1`)
-  const basePlateAlpha = 0.34 + focusAlpha * 0.58;
-
-  // Build 3D rounded-rectangle perimeter vertices in world XY + outward 2D normals `(nx, ny)`
-  const perim3D = buildRoundedRectPerimeter3D(minX, minY, maxXClamped, maxYClamped, 16, 6);
+  const perim3D = buildRoundedRectPerimeter3D(minX, minY, maxXClamped, maxYClamped, 18, 6);
   const topRing = perim3D.map((p) => rig.projectPoint(p.x, p.y, 0));
   const botRing = perim3D.map((p) => rig.projectPoint(p.x, p.y, -slabThickness));
   const shadowRing = perim3D.map((p) =>
-    rig.projectPoint(p.x + 6, p.y + 6, -slabThickness - 9),
+    rig.projectPoint(p.x + 6, p.y + 8, -slabThickness - 8),
   );
 
   const traceProjectedRing = (ring: Array<{ x: number; y: number }>) => {
@@ -7798,16 +8004,13 @@ function drawLowPolySandboxIsland(
   };
 
   ctx.save();
-
-  // 1. True 3D Projected Drop Shadow (`Z = -slabThickness - 9`)
   ctx.save();
-  ctx.globalAlpha = basePlateAlpha * 0.62;
-  ctx.fillStyle = "rgba(0, 0, 0, 0.50)";
+  ctx.globalAlpha = basePlateAlpha * 0.45;
+  ctx.fillStyle = "rgba(0, 0, 0, 0.48)";
   traceProjectedRing(shadowRing);
   ctx.fill();
   ctx.restore();
 
-  // 2. True 3D Extruded Side Wall Mesh with 3D Normal Backface Culling & Lambertian Sun Shading
   const wallBaseHex =
     theme === "glass"
       ? "#0A101D"
@@ -7817,7 +8020,7 @@ function drawLowPolySandboxIsland(
           ? "#152331"
           : isPrinciple
             ? "#2A251E"
-            : "#252422"; // maquette warm museum grey side bevel
+            : "#252422";
 
   ctx.save();
   ctx.globalAlpha = basePlateAlpha * 0.94;
@@ -7843,23 +8046,8 @@ function drawLowPolySandboxIsland(
       ctx.stroke();
     }
   }
-
-  // Crisp machined bottom rim stroke on the 3D slab base (`Z = -slabThickness`)
-  ctx.strokeStyle = isPrinciple
-    ? `rgba(245, 158, 11, ${(0.10 + focusAlpha * 0.24).toFixed(3)})`
-    : theme === "glass"
-      ? `rgba(125, 211, 252, ${(0.12 + focusAlpha * 0.26).toFixed(3)})`
-      : theme === "tabletop"
-        ? `rgba(217, 119, 6, ${(0.14 + focusAlpha * 0.28).toFixed(3)})`
-        : theme === "terrain"
-          ? `rgba(56, 189, 248, ${(0.12 + focusAlpha * 0.26).toFixed(3)})`
-          : `rgba(255, 255, 255, ${(0.06 + focusAlpha * 0.16).toFixed(3)})`;
-  ctx.lineWidth = 1;
-  traceProjectedRing(botRing);
-  ctx.stroke();
   ctx.restore();
 
-  // 3. Top Surface of the 3D Territory Slab (`Z = 0`) + Theme-Specific Ground Engravings + Integrated Top Header Bar
   ctx.save();
   ctx.globalAlpha = basePlateAlpha;
   ctx.fillStyle =
@@ -7871,191 +8059,30 @@ function drawLowPolySandboxIsland(
           ? "#182635"
           : isPrinciple
             ? "#26221C"
-            : "#21201E"; // maquette warm museum grey slab surface
+            : "#232220";
   traceProjectedRing(topRing);
   ctx.fill();
-
-  // Clip strictly inside the projected 3D top surface polygon
-  ctx.save();
-  traceProjectedRing(topRing);
-  ctx.clip();
-
-  // 3A. True 3D Perspective-Projected Ground Grid Lines (`SANDBOX_GRID_STEP = 76px`)
-  ctx.strokeStyle =
-    theme === "glass"
-      ? `rgba(125, 211, 252, ${(0.04 + focusAlpha * 0.09).toFixed(3)})`
-      : theme === "tabletop"
-        ? `rgba(245, 158, 11, ${(0.05 + focusAlpha * 0.10).toFixed(3)})`
-        : theme === "terrain"
-          ? `rgba(56, 189, 248, ${(0.06 + focusAlpha * 0.12).toFixed(3)})`
-          : `rgba(255, 255, 255, ${(0.03 + focusAlpha * 0.065).toFixed(3)})`;
+  ctx.strokeStyle = `rgba(255, 255, 255, ${(0.07 + focusAlpha * 0.18).toFixed(3)})`;
   ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let gx = minX + SANDBOX_GRID_STEP; gx < maxXClamped; gx += SANDBOX_GRID_STEP) {
-    const p0 = rig.projectPoint(gx, minY, 0);
-    const p1 = rig.projectPoint(gx, maxYClamped, 0);
-    ctx.moveTo(p0.x, p0.y);
-    ctx.lineTo(p1.x, p1.y);
-  }
-  for (let gy = minY + SANDBOX_GRID_STEP; gy < maxYClamped; gy += SANDBOX_GRID_STEP) {
-    const p0 = rig.projectPoint(minX, gy, 0);
-    const p1 = rig.projectPoint(maxXClamped, gy, 0);
-    ctx.moveTo(p0.x, p0.y);
-    ctx.lineTo(p1.x, p1.y);
-  }
   ctx.stroke();
+  ctx.restore();
 
-  // Theme-Specific Ground Surface Detailing inside the 3D Island
-  const midX = (minX + maxXClamped) * 0.5;
-  const midY = (minY + maxYClamped) * 0.5;
-  if (theme === "terrain") {
-    // Topographic Relief: Concentric contour elevation rings on the land plate
-    const contourR = Math.min(localW, localH) * 0.36;
-    for (const ratio of [1.0, 0.72, 0.46]) {
-      draw3DOrbitalRing(
-        ctx,
-        rig,
-        midX,
-        midY + 14,
-        0.2,
-        contourR * ratio,
-        0,
-        0,
-        0,
-        `rgba(148, 163, 184, ${(0.08 + focusAlpha * 0.14).toFixed(3)})`,
-        1.0,
-        0,
-        "#94A3B8",
-        28,
-      );
-    }
-  } else if (theme === "tabletop") {
-    // Tabletop Board Game: Inlaid brass trim line inside the wooden frame
-    const insetRing = buildRoundedRectPerimeter3D(
-      minX + 10,
-      minY + 50,
-      maxXClamped - 10,
-      maxYClamped - 10,
-      10,
-      4,
-    ).map((p) => rig.projectPoint(p.x, p.y, 0.2));
-    ctx.strokeStyle = `rgba(217, 119, 6, ${(0.20 + focusAlpha * 0.32).toFixed(3)})`;
-    ctx.lineWidth = 1.1;
-    traceProjectedRing(insetRing);
-    ctx.stroke();
-  }
-
-  // 3B. True 3D Projected Ground-Layer Top Info Bar (`[minX + 16, maxX - 16] × [minY + 14, minY + 46]`)
-  const hdrMinX = minX + 16;
-  const hdrMinY = minY + 14;
-  const hdrW = Math.max(120, localW - 32);
-  const hdrH = 32;
-  const hdrMaxX = hdrMinX + hdrW;
-  const hdrMaxY = hdrMinY + hdrH;
-
-  const hdrRing = buildRoundedRectPerimeter3D(hdrMinX, hdrMinY, hdrMaxX, hdrMaxY, 7, 4).map(
-    (p) => rig.projectPoint(p.x, p.y, 0.5),
+  drawMinimalTerritoryCaption3D(
+    ctx,
+    theme,
+    minX,
+    minY,
+    maxXClamped,
+    rig,
+    info,
+    nodeCount,
+    focusAlpha,
   );
-
-  ctx.globalAlpha = 0.26 + focusAlpha * 0.68;
-  ctx.fillStyle =
-    theme === "tabletop" ? "#1E1610" : theme === "terrain" ? "#0F1B29" : "#141416";
-  ctx.strokeStyle = isPrinciple
-    ? `rgba(245, 158, 11, ${(0.14 + focusAlpha * 0.36).toFixed(3)})`
-    : theme === "glass"
-      ? `rgba(125, 211, 252, ${(0.14 + focusAlpha * 0.36).toFixed(3)})`
-      : theme === "tabletop"
-        ? `rgba(217, 119, 6, ${(0.18 + focusAlpha * 0.36).toFixed(3)})`
-        : `rgba(255, 255, 255, ${(0.08 + focusAlpha * 0.22).toFixed(3)})`;
-  ctx.lineWidth = 1;
-  traceProjectedRing(hdrRing);
-  ctx.fill();
-  ctx.stroke();
-
-  // Render header badge & title on the local tangent plane of the projected 3D header bar
-  const pHdrOrigin = rig.projectPoint(hdrMinX, hdrMinY, 0.5);
-  const pHdrRight = rig.projectPoint(hdrMaxX, hdrMinY, 0.5);
-  const pHdrDown = rig.projectPoint(hdrMinX, hdrMaxY, 0.5);
-  const tx = (pHdrRight.x - pHdrOrigin.x) / hdrW;
-  const ty = (pHdrRight.y - pHdrOrigin.y) / hdrW;
-  const bx = (pHdrDown.x - pHdrOrigin.x) / hdrH;
-  const by = (pHdrDown.y - pHdrOrigin.y) / hdrH;
-
-  ctx.save();
-  ctx.transform(tx, ty, bx, by, pHdrOrigin.x, pHdrOrigin.y);
-  ctx.beginPath();
-  ctx.rect(6, 0, hdrW - 12, hdrH);
-  ctx.clip();
-  ctx.globalAlpha = 0.38 + focusAlpha * 0.60;
-
-  const badgeText = isPrinciple
-    ? "PRINCIPLE"
-    : theme === "glass"
-      ? "PRISM"
-      : theme === "tabletop"
-        ? "BOARD"
-        : theme === "terrain"
-          ? "RELIEF"
-          : "MAQUETTE";
-  ctx.font = `600 10px "JetBrains Mono", "SF Mono", monospace`;
-  const badgeW = ctx.measureText(badgeText).width + 14;
-  ctx.fillStyle = isPrinciple
-    ? "rgba(245, 158, 11, 0.18)"
-    : theme === "tabletop"
-      ? "rgba(217, 119, 6, 0.18)"
-      : "rgba(56, 189, 248, 0.14)";
-  drawRoundedRect(ctx, 8, 6, badgeW, 20, 4);
-  ctx.fill();
-  ctx.fillStyle = isPrinciple
-    ? "#FBBF24"
-    : theme === "tabletop"
-      ? "#FBBF24"
-      : "#38BDF8";
-  ctx.fillText(badgeText, 15, 19.5);
-
-  const rightText =
-    hdrW > 480 ? `${info.rel_path} · ${nodeCount} MODELS` : `${nodeCount} MODELS`;
-  ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
-  const rightW = ctx.measureText(rightText).width;
-  ctx.fillStyle = "#A1A1AA";
-  ctx.fillText(rightText, hdrW - rightW - 10, 20);
-
-  const titleStartX = 8 + badgeW + 10;
-  const maxTitleW = Math.max(30, hdrW - rightW - 22 - titleStartX);
-  ctx.fillStyle = "#F4F4F6";
-  ctx.font = `600 12.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-  const fittedTitle = truncateTextToWidth(ctx, info.title, maxTitleW);
-  ctx.fillText(fittedTitle, titleStartX, 20.5);
-
-  ctx.restore();
-  ctx.restore();
-  ctx.restore();
-
-  // 3C. Uniform Screen-Space Outer Top Rim Border around the 3D Projected Territory Slab
-  ctx.save();
-  ctx.globalAlpha = 1.0;
-  ctx.strokeStyle = isPrinciple
-    ? `rgba(245, 158, 11, ${(0.14 + focusAlpha * 0.42).toFixed(3)})`
-    : theme === "glass"
-      ? `rgba(125, 211, 252, ${(0.18 + focusAlpha * 0.46).toFixed(3)})`
-      : theme === "tabletop"
-        ? `rgba(217, 119, 6, ${(0.22 + focusAlpha * 0.46).toFixed(3)})`
-        : theme === "terrain"
-          ? `rgba(56, 189, 248, ${(0.14 + focusAlpha * 0.40).toFixed(3)})`
-          : `rgba(255, 255, 255, ${(0.08 + focusAlpha * 0.28).toFixed(3)})`;
-  ctx.lineWidth = 1.15 + focusAlpha * 0.7;
-  traceProjectedRing(topRing);
-  ctx.stroke();
-  ctx.restore();
 
   void animTick;
   ctx.restore();
 }
 
-/**
- * Deterministic phase hash from `cleanId` so each 3D model's gentle levitation / crystal rotation
- * runs at an organic phase offset.
- */
 function computeNodeAnimPhase(cleanId: string): number {
   let h = 2166136261;
   for (let i = 0; i < cleanId.length; i++) {
@@ -8066,8 +8093,7 @@ function computeNodeAnimPhase(cleanId: string): number {
 }
 
 /**
- * Renders each node using the active theme's 3D mesh family (`resolveThemeNodeMesh`)
- * and material palette (`resolveMeshMaterialPalette`) for `maquette`, `glass`, `tabletop`, and `terrain`.
+ * Fallback 2D Canvas Node Model renderer (used only when WebGL2 is unavailable).
  */
 function drawSkeuomorphicLowPolyNodeModel(
   ctx: CanvasRenderingContext2D,
@@ -8089,14 +8115,8 @@ function drawSkeuomorphicLowPolyNodeModel(
   isHighlightedEntity: boolean,
   animTick: number,
 ) {
-  const accent = statusAccentColor(item.effectiveStatus, item.node.branch_id);
   const { wx, wy, wz } = item;
   const phase = computeNodeAnimPhase(cleanId);
-  const isGlass = theme === "glass";
-  const isTabletop = theme === "tabletop";
-  const isTerrain = theme === "terrain";
-  const isStale = item.effectiveStatus === "stale";
-
   const archetype = selectNodeMeshArchetype(
     item.node.node_type,
     item.effectiveStatus,
@@ -8111,117 +8131,25 @@ function drawSkeuomorphicLowPolyNodeModel(
     isFocused || isHighlightedEntity,
   );
 
-  // ── 1. Clean Ground Contact Shadow / Colored Light Pool (`glass`) & Selection Halo (`Z = 0`) ──
-  const shadowPoly = [
-    rig.projectPoint(wx - 24, wy - 24, 0),
-    rig.projectPoint(wx + 24, wy - 24, 0),
-    rig.projectPoint(wx + 24, wy + 24, 0),
-    rig.projectPoint(wx - 24, wy + 24, 0),
-  ];
-  ctx.fillStyle = isGlass ? palette.ambientFloorGlow : "rgba(0, 0, 0, 0.38)";
+  // Soft radial Gaussian contact shadow instead of a hard polygon
+  const shadowPt = rig.projectPoint(wx + 2, wy + 3, 0);
+  const grad = ctx.createRadialGradient(
+    shadowPt.x,
+    shadowPt.y,
+    2,
+    shadowPt.x,
+    shadowPt.y,
+    28,
+  );
+  grad.addColorStop(0, theme === "glass" ? palette.ambientFloorGlow : "rgba(0, 0, 0, 0.42)");
+  grad.addColorStop(1, "rgba(0, 0, 0, 0.0)");
+  ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.moveTo(shadowPoly[0].x, shadowPoly[0].y + 2.0);
-  ctx.lineTo(shadowPoly[1].x, shadowPoly[1].y + 2.0);
-  ctx.lineTo(shadowPoly[2].x, shadowPoly[2].y + 2.0);
-  ctx.lineTo(shadowPoly[3].x, shadowPoly[3].y + 2.0);
-  ctx.closePath();
+  ctx.arc(shadowPt.x, shadowPt.y, 28, 0, Math.PI * 2);
   ctx.fill();
 
-  if (isFocused || isHighlightedEntity || isStale) {
-    const ringPulse = isStale ? 0.65 + 0.35 * Math.sin(animTick * 3.6 + phase) : 1.0;
-    ctx.save();
-    ctx.globalAlpha *= ringPulse;
-    draw3DOrbitalRing(
-      ctx,
-      rig,
-      wx,
-      wy,
-      wz - 5.2,
-      30,
-      0,
-      0,
-      0,
-      accent,
-      isFocused ? 1.5 : 1.15,
-      0,
-      accent,
-      28,
-    );
-    ctx.restore();
-  }
-
-  // ── 2. Render Theme-Specific 3D Sculptural Mesh Asset (`maquette` / `glass` / `tabletop` / `terrain`) ──
   renderPrebuilt3DMesh(ctx, rig, asset, palette, wx, wy, wz, animTick, phase, 1.0);
-
-  // ── 3. Theme-Coordinated Floating Sandbox Nameplate Below the 3D Model (Zero Zoom Jitter!) ──
-  const bx = item.topX;
-  const by = item.topY;
-
-  const plateW = 164;
-  const plateH = 34;
-  const plateX = bx - plateW * 0.5;
-  const plateY = by + 15;
-
-  ctx.fillStyle = isFocused
-    ? isGlass
-      ? "#0F172A"
-      : isTabletop
-        ? "#291D12"
-        : isTerrain
-          ? "#0F2236"
-          : "#1C1B19"
-    : isGlass
-      ? "rgba(9, 13, 24, 0.90)"
-      : isTabletop
-        ? "rgba(28, 20, 14, 0.94)"
-        : isTerrain
-          ? "rgba(11, 22, 35, 0.92)"
-          : "rgba(18, 18, 17, 0.92)";
-  ctx.strokeStyle = isFocused
-    ? accent
-    : isGlass
-      ? "rgba(125, 211, 252, 0.24)"
-      : isTabletop
-        ? "rgba(217, 119, 6, 0.28)"
-        : isTerrain
-          ? "rgba(56, 189, 248, 0.24)"
-          : "rgba(250, 249, 245, 0.14)";
-  ctx.lineWidth = isFocused ? 1.5 : 1;
-  drawRoundedRect(ctx, plateX, plateY, plateW, plateH, 5);
-  ctx.fill();
-  ctx.stroke();
-
-  // Status dot + #id + Type + Date
-  ctx.fillStyle = accent;
-  ctx.beginPath();
-  ctx.arc(plateX + 8, plateY + 10.5, 3, 0, Math.PI * 2);
-  ctx.fill();
-
-  ctx.fillStyle = "#FAF9F5";
-  ctx.font = `600 10px "JetBrains Mono", "SF Mono", monospace`;
-  ctx.fillText(`#${cleanId}`, plateX + 15, plateY + 13.5);
-
-  ctx.fillStyle = "#A09D96";
-  ctx.font = `500 9px "JetBrains Mono", "SF Mono", monospace`;
-  ctx.fillText(item.node.node_type.toUpperCase(), plateX + 56, plateY + 13.5);
-
-  if ((item.node.sources?.length ?? 0) > 0) {
-    ctx.fillStyle = "#A5B4FC";
-    ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
-    ctx.fillText("SRC", plateX + 98, plateY + 13.5);
-  }
-
-  if (item.node.event_time) {
-    ctx.fillStyle = "#6C6A64";
-    ctx.font = `500 9px "JetBrains Mono", "SF Mono", monospace`;
-    ctx.fillText(item.node.event_time.slice(5), plateX + plateW - 36, plateY + 13.5);
-  }
-
-  // Single-line cached summary
-  ctx.fillStyle = item.effectiveStatus === "falsified" ? "#6C6A64" : "#D4D2CA";
-  ctx.font = `450 10.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-  const oneLine = wrapCjkTextCached(ctx, item.node.content, plateW - 16, 1)[0] ?? "";
-  ctx.fillText(oneLine, plateX + 8, plateY + 27.5);
+  drawNodeSandboxCaption3D(ctx, theme, item, cleanId, isFocused, isHighlightedEntity);
 }
 
 function drawSandboxGimbalCompass(

@@ -6510,39 +6510,39 @@ function drawScreenBackdrop(
     return;
   }
 
-  // In 3D mode, render the Full-Screen GPU Volumetric Environment & Cinematic Skybox Pass
-  // (Zero 2D wireframe grid lines that clash with natural/cinematic worlds!)
+  // In 3D mode, render the Unified 3D World-Space Stage Plane (Z = -22).
+  // When SNAP.scene is active, render3DIsometricSandboxScene invokes renderBackdropPass(ctx, sdfScene)
+  // with all territory slabs and 3D nodes so the world floor physically wraps around every island!
   if (nativeWgpuUnderlay) {
     ctx.clearRect(0, 0, w, h);
     return;
   }
 
-  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-  const gpuBackdropOk = sharedSdfStudioRenderer.renderBackdropPass(ctx, {
-    pixelWidth: ctx.canvas.width || Math.round(w * dpr),
-    pixelHeight: ctx.canvas.height || Math.round(h * dpr),
-    dpr,
-    panX,
-    panY,
-    zoom,
-    theme,
-    rig: activeSandboxCameraRig,
-    animTick,
-    slabs: [],
-    nodes: [],
-  });
+  ctx.fillStyle =
+    theme === "glass"
+      ? "#0B1628"
+      : theme === "tabletop"
+        ? "#060812"
+        : theme === "terrain"
+          ? "#0A2229"
+          : "#060915";
+  ctx.fillRect(0, 0, w, h);
 
-  if (!gpuBackdropOk) {
-    // Headless / non-WebGL2 fallback
-    ctx.fillStyle =
-      theme === "glass"
-        ? "#0B1628"
-        : theme === "tabletop"
-          ? "#060611"
-          : theme === "terrain"
-            ? "#120D1D"
-            : "#060915";
-    ctx.fillRect(0, 0, w, h);
+  if (!SNAP || !SNAP.scene) {
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    sharedSdfStudioRenderer.renderBackdropPass(ctx, {
+      pixelWidth: ctx.canvas.width || Math.round(w * dpr),
+      pixelHeight: ctx.canvas.height || Math.round(h * dpr),
+      dpr,
+      panX,
+      panY,
+      zoom,
+      theme,
+      rig: activeSandboxCameraRig,
+      animTick,
+      slabs: [],
+      nodes: [],
+    });
   }
 }
 
@@ -7417,7 +7417,12 @@ function render3DIsometricSandboxScene(
     nodes: sdfNodes,
   };
 
-  // ── Layer 1: GPU Per-Pixel SDF Raymarched Multi-Tiered Territory Islands + Soft Contact Shadows + GPU 3D Peripheral Props ──
+  // ── Layer 0: Unified 3D World-Space Stage Plane (Z = -22) physically coupled to all Territory Islands & Nodes ──
+  if (!isNativeTauriWindow()) {
+    sharedSdfStudioRenderer.renderBackdropPass(ctx, sdfScene);
+  }
+
+  // ── Layer 1: GPU Per-Pixel SDF Raymarched Multi-Tiered Territory Islands + Inlaid Node Sockets + 3D Corner Props ──
   const gpuSlabsRendered = sharedSdfStudioRenderer.renderSlabsPass(ctx, sdfScene);
   for (const t of preparedTerritories) {
     const clampedMaxX = Math.max(t.smoothBnd.minX + 220, t.smoothBnd.maxX);
@@ -7462,7 +7467,7 @@ function render3DIsometricSandboxScene(
     }
   }
 
-  // ── Layer 2: Shadowless Theme-Coordinated 3D Causal Light-Threads (无地面阴影 · 立体流光能量轨) ──
+  // ── Layer 2: Integrated 3D Architectural Conduit System (底层嵌入导槽 + 竖向立柱 + 护套能量拱桥) ──
   let edgeIdx = 0;
   for (const e of SNAP.scene.edges) {
     edgeIdx++;
@@ -7494,30 +7499,94 @@ function render3DIsometricSandboxScene(
         : isCrossDoc
           ? "#FBBF24"
           : theme === "glass"
-            ? "#34D399" // Celestial Sky: serene celadon-wind stream
+            ? "#10B981" // Celestial Sky: serene jade-emerald sanctuary stream
             : theme === "tabletop"
               ? "#06B6D4" // Cyber Metropolis: electric neon cyan data-bus
               : theme === "terrain"
-                ? "#FBBF24" // Monument Oasis: sacred sun-gold aqueduct thread
+                ? "#F59E0B" // Monument Oasis: sacred sun-gold aqueduct thread
                 : "#38BDF8"; // Deep Cosmos (`maquette`): astral starlight cyan-blue orbit
+
+    const casingColor =
+      theme === "glass"
+        ? "rgba(30, 58, 95, 0.55)"
+        : theme === "terrain"
+          ? "rgba(68, 42, 34, 0.58)"
+          : "rgba(7, 11, 22, 0.72)";
 
     // Steady, world-locked edge opacity & constant-velocity particle phase (zero flicker or phase drift on zoom/pan)
     const edgeAlpha = isDirectSelected
-      ? 0.94
+      ? 0.96
       : selectedCleanId !== null
         ? inSpot
-          ? 0.64
-          : 0.09
-        : 0.44;
+          ? 0.68
+          : 0.11
+        : 0.52;
 
     ctx.save();
 
-    // 2A. Elevated 3D Catenary/Arch Spline between Model Emitter/Receiver Anchors (Zero Ground Shadow!)
+    // 2A. Deck-Level Inlaid Ground Conduit Track & Socket Rings (Z = 0)
+    // Physically embeds the causal route into the territory island floor between source & target sockets!
+    const deckSpline = computeLayoutAwareSoftSpline(
+      s.tileX,
+      s.tileY,
+      tNode.tileX,
+      tNode.tileY,
+      activeLayoutAlgo,
+      0,
+    );
+
+    ctx.globalAlpha = edgeAlpha * (isCrossDoc ? 0.28 : 0.46);
+    ctx.strokeStyle = casingColor;
+    ctx.lineWidth = isDirectSelected ? 3.2 : 2.2;
+    ctx.beginPath();
+    ctx.moveTo(s.tileX, s.tileY);
+    ctx.bezierCurveTo(
+      deckSpline.c1x,
+      deckSpline.c1y,
+      deckSpline.c2x,
+      deckSpline.c2y,
+      tNode.tileX,
+      tNode.tileY,
+    );
+    ctx.stroke();
+
+    ctx.globalAlpha = edgeAlpha * (isCrossDoc ? 0.24 : 0.38);
+    ctx.strokeStyle = pipeColor;
+    ctx.lineWidth = isDirectSelected ? 1.25 : 0.85;
+    if (isCrossDoc) {
+      ctx.setLineDash([4, 4]);
+    }
+    ctx.beginPath();
+    ctx.moveTo(s.tileX, s.tileY);
+    ctx.bezierCurveTo(
+      deckSpline.c1x,
+      deckSpline.c1y,
+      deckSpline.c2x,
+      deckSpline.c2y,
+      tNode.tileX,
+      tNode.tileY,
+    );
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // 2B. Vertical 3D Pylon Risers connecting Deck Sockets (tileX, tileY) to Sculpture Crowns (roofX, roofY)
     const startX = s.roofX;
     const startY = s.roofY;
     const endX = tNode.roofX;
     const endY = tNode.roofY;
-    const archH = isCrossDoc ? 36 : 20;
+
+    ctx.globalAlpha = edgeAlpha * 0.42;
+    ctx.strokeStyle = pipeColor;
+    ctx.lineWidth = isDirectSelected ? 1.35 : 0.95;
+    ctx.beginPath();
+    ctx.moveTo(s.tileX, s.tileY);
+    ctx.lineTo(startX, startY);
+    ctx.moveTo(tNode.tileX, tNode.tileY);
+    ctx.lineTo(endX, endY);
+    ctx.stroke();
+
+    // 2C. Elevated 3D Cased Structural Arch between Sculpture Crowns (roofX, roofY)
+    const archH = isCrossDoc ? 34 : 18;
     const roofSpline = computeLayoutAwareSoftSpline(
       startX,
       startY,
@@ -7527,10 +7596,10 @@ function render3DIsometricSandboxScene(
       archH,
     );
 
-    // Pass 1: Soft Atmospheric Outer Halo (replaces ground shadows with clean 3D optical bloom)
-    ctx.globalAlpha = edgeAlpha * (theme === "terrain" ? 0.18 : 0.24);
-    ctx.strokeStyle = pipeColor;
-    ctx.lineWidth = isDirectSelected ? 5.0 : isCrossDoc ? 3.5 : 2.6;
+    // Pass 1: Architectural Outer Conduit Casing + Soft Optical Halo
+    ctx.globalAlpha = edgeAlpha * 0.55;
+    ctx.strokeStyle = casingColor;
+    ctx.lineWidth = isDirectSelected ? 4.4 : isCrossDoc ? 3.4 : 2.8;
     ctx.beginPath();
     ctx.moveTo(startX, startY);
     ctx.bezierCurveTo(
@@ -7543,15 +7612,30 @@ function render3DIsometricSandboxScene(
     );
     ctx.stroke();
 
-    // Pass 2: Crisp Core Energy Filament
+    ctx.globalAlpha = edgeAlpha * (theme === "terrain" ? 0.20 : 0.26);
+    ctx.strokeStyle = pipeColor;
+    ctx.lineWidth = isDirectSelected ? 5.6 : isCrossDoc ? 4.0 : 3.0;
+    ctx.beginPath();
+    ctx.moveTo(startX, startY);
+    ctx.bezierCurveTo(
+      roofSpline.c1x,
+      roofSpline.c1y,
+      roofSpline.c2x,
+      roofSpline.c2y,
+      endX,
+      endY,
+    );
+    ctx.stroke();
+
+    // Pass 2: Crisp Luminous Core Energy Filament
     ctx.globalAlpha = edgeAlpha;
     ctx.strokeStyle = pipeColor;
-    ctx.lineWidth = isDirectSelected ? 2.0 : isCrossDoc ? 1.5 : 1.15;
+    ctx.lineWidth = isDirectSelected ? 2.1 : isCrossDoc ? 1.6 : 1.25;
     if (isNeg) {
       ctx.setLineDash([6, 4]);
       ctx.lineDashOffset = -(animTick * 22);
     } else if (theme === "terrain") {
-      ctx.setLineDash([7, 4]);
+      ctx.setLineDash([8, 3.5]);
       ctx.lineDashOffset = -(animTick * 12);
     }
     ctx.beginPath();
@@ -7568,12 +7652,27 @@ function render3DIsometricSandboxScene(
     ctx.setLineDash([]);
     ctx.lineDashOffset = 0;
 
-    // Pass 3: Theme-Coordinated 3D Emitter/Receiver Terminals & Directional Chevron
-    if (isDirectSelected || (inSpot && edgeAlpha > 0.26)) {
-      ctx.fillStyle = theme === "tabletop" ? "#E879F9" : pipeColor;
+    // Pass 3: Precision Dual-Ring 3D Emitter/Receiver Collars & Directional Chevron
+    if (isDirectSelected || (inSpot && edgeAlpha > 0.24)) {
+      const collarR = isDirectSelected ? 3.6 : 2.7;
+      ctx.globalAlpha = edgeAlpha * 0.85;
+      ctx.fillStyle = "#090D18";
+      ctx.strokeStyle = pipeColor;
+      ctx.lineWidth = 1.15;
       ctx.beginPath();
-      ctx.arc(startX, startY, isDirectSelected ? 2.4 : 1.8, 0, Math.PI * 2);
-      ctx.arc(endX, endY, isDirectSelected ? 2.4 : 1.8, 0, Math.PI * 2);
+      ctx.arc(startX, startY, collarR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(endX, endY, collarR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.globalAlpha = edgeAlpha;
+      ctx.fillStyle = theme === "tabletop" ? "#E879F9" : "#FAF9F5";
+      ctx.beginPath();
+      ctx.arc(startX, startY, isDirectSelected ? 1.7 : 1.25, 0, Math.PI * 2);
+      ctx.arc(endX, endY, isDirectSelected ? 1.7 : 1.25, 0, Math.PI * 2);
       ctx.fill();
 
       const pNear = evalCubicBezier(
@@ -7599,9 +7698,9 @@ function render3DIsometricSandboxScene(
         0.78,
       );
       const tangAngle = Math.atan2(pNear.y - pPrev.y, pNear.x - pPrev.x);
-      const chevLen = isDirectSelected ? 5.2 : 4.0;
+      const chevLen = isDirectSelected ? 5.4 : 4.2;
       ctx.strokeStyle = pipeColor;
-      ctx.lineWidth = isDirectSelected ? 1.5 : 1.15;
+      ctx.lineWidth = isDirectSelected ? 1.6 : 1.2;
       ctx.beginPath();
       ctx.moveTo(
         pNear.x - Math.cos(tangAngle - 0.48) * chevLen,

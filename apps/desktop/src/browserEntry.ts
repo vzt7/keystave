@@ -6831,14 +6831,14 @@ function render2DWorkflowScene(
     ctx.save();
     // Clip to territory rounded rect so nothing ever bleeds outside the doc range
     drawRoundedRect(ctx, gx, gy, gw, gh, 10);
-    ctx.fillStyle = `rgba(14, 15, 22, ${(0.20 + focusAlpha * 0.58).toFixed(3)})`;
+    ctx.fillStyle = `rgba(14, 15, 22, ${(0.12 + focusAlpha * 0.28).toFixed(3)})`;
     ctx.fill();
 
     const isPrinciple = bnd.info.kind === "principle";
     ctx.strokeStyle = isPrinciple
-      ? `rgba(245, 158, 11, ${(0.08 + focusAlpha * 0.34).toFixed(3)})`
-      : `rgba(255, 255, 255, ${(0.042 + focusAlpha * 0.19).toFixed(3)})`;
-    ctx.lineWidth = 1 + focusAlpha * 0.5;
+      ? `rgba(245, 158, 11, ${(0.07 + focusAlpha * 0.26).toFixed(3)})`
+      : `rgba(255, 255, 255, ${(0.038 + focusAlpha * 0.14).toFixed(3)})`;
+    ctx.lineWidth = 1 + focusAlpha * 0.4;
     ctx.stroke();
     ctx.clip();
 
@@ -6848,11 +6848,11 @@ function render2DWorkflowScene(
     const hdrW = Math.max(80, gw - 16);
     const hdrH = 26;
 
-    ctx.fillStyle = `rgba(22, 23, 33, ${(0.24 + focusAlpha * 0.68).toFixed(3)})`;
+    ctx.fillStyle = `rgba(22, 23, 33, ${(0.18 + focusAlpha * 0.42).toFixed(3)})`;
     drawRoundedRect(ctx, hdrX, hdrY, hdrW, hdrH, 6);
     ctx.fill();
 
-    const contentAlpha = 0.36 + focusAlpha * 0.62;
+    const contentAlpha = 0.42 + focusAlpha * 0.52;
     ctx.save();
     ctx.beginPath();
     ctx.rect(hdrX + 4, hdrY, hdrW - 8, hdrH);
@@ -6933,9 +6933,9 @@ function render2DWorkflowScene(
       ? 0.94
       : selectedCleanId !== null
         ? inSpot
-          ? 0.62
-          : 0.10
-        : 0.42;
+          ? 0.72
+          : 0.28
+        : 0.45;
 
     ctx.save();
     ctx.globalAlpha = edgeAlpha;
@@ -7025,7 +7025,7 @@ function render2DWorkflowScene(
 
     ctx.save();
     // Item 5: Dimming only happens when a node is SELECTED (`selectedCleanId !== null`), never on hover!
-    ctx.globalAlpha = item.inSpotlight ? 1.0 : 0.25;
+    ctx.globalAlpha = item.inSpotlight ? 1.0 : 0.68;
 
     // Subtle elevation drop shadow when a single node is hovered or selected
     if (item.hoverLift > 0.4) {
@@ -7500,17 +7500,6 @@ function render3DIsometricSandboxScene(
         t.focusAlpha,
         animTick,
       );
-      drawTerritorySceneProps3D(
-        ctx,
-        theme,
-        t.smoothBnd.minX,
-        t.smoothBnd.minY,
-        clampedMaxX,
-        clampedMaxY,
-        rig,
-        t.focusAlpha,
-        animTick,
-      );
     } else {
       drawMinimalTerritoryCaption3D(
         ctx,
@@ -7524,6 +7513,17 @@ function render3DIsometricSandboxScene(
         t.focusAlpha,
       );
     }
+    drawTerritorySceneProps3D(
+      ctx,
+      theme,
+      t.smoothBnd.minX,
+      t.smoothBnd.minY,
+      clampedMaxX,
+      clampedMaxY,
+      rig,
+      t.focusAlpha,
+      animTick,
+    );
   }
 
   // ── Layer 2: Shadowless 3D Causal Light-Threads (无地面投影 · 纯净悬空流光能量弧) ──
@@ -7574,14 +7574,14 @@ function render3DIsometricSandboxScene(
       themeTransitionMix,
     );
 
-    // Steady, world-locked edge opacity & constant-velocity particle phase (zero flicker or phase drift on zoom/pan)
+    // Keep unselected edges clearly visible as structural context (0.28 instead of vanishing at 0.09)
     const edgeAlpha = isDirectSelected
-      ? 0.94
+      ? 0.96
       : selectedCleanId !== null
         ? inSpot
-          ? 0.64
-          : 0.09
-        : 0.46;
+          ? 0.76
+          : 0.28
+        : 0.48;
 
     ctx.save();
 
@@ -7771,7 +7771,8 @@ function render3DIsometricSandboxScene(
     });
 
     ctx.save();
-    ctx.globalAlpha = item.inSpotlight ? 1.0 : 0.25;
+    // Keep unselected node captions & fallback models clearly readable (0.72 instead of vanishing at 0.25)
+    ctx.globalAlpha = item.inSpotlight ? 1.0 : 0.72;
 
     if (!gpuNodesRendered) {
       drawSkeuomorphicLowPolyNodeModel(
@@ -7802,10 +7803,10 @@ function render3DIsometricSandboxScene(
 
 /**
  * 3D Peripheral Environmental Diorama Props rendered on the corners/edges of each territory island:
- * - `maquette` (宇宙星轨 Deep Cosmos): Deep-Space Radio Telescope Dish + Floating Asteroid/Crystal Cluster
- * - `glass` (天空浮岛 Celestial Sky): 3D Volumetric Cloud Cushions + Sacred Wind Bonsai + Floating Sky Lantern
- * - `tabletop` (赛博夜城 Cyber Metropolis): Peripheral Neon Micro-Skyscrapers + Holo-Billboard + Helipad `H`
- * - `terrain` (纪念碑绿洲 Monument Oasis): Stepped Sandstone Ziggurat Pyramid + Oasis Palm & Turquoise Basin
+ * - `maquette` (宇宙星轨 Deep Cosmos): Deep-Space Radio Telescope Dish + Floating Astral Crystal Cluster
+ * - `glass` (天空浮岛 Celestial Sky): 3D Twilight Cloud Cushions + Sacred Wind Bonsai + Floating Sky Lantern
+ * - `tabletop` (赛博夜城 Cyber Metropolis): Peripheral Neon Micro-Skyscrapers + Holo-Billboard + Square Helipad `H`
+ * - `terrain` (纪念碑绿洲 Monument Oasis): Stepped Sandstone Ziggurat Pyramid + Oasis Palm & Diamond Basin
  */
 function drawTerritorySceneProps3D(
   ctx: CanvasRenderingContext2D,
@@ -7818,7 +7819,7 @@ function drawTerritorySceneProps3D(
   focusAlpha: number,
   animTick: number,
 ) {
-  const propAlpha = 0.52 + focusAlpha * 0.42;
+  const propAlpha = 0.56 + focusAlpha * 0.36;
   ctx.save();
   ctx.globalAlpha = propAlpha;
 
@@ -7830,20 +7831,18 @@ function drawTerritorySceneProps3D(
   const seY = maxY - 32;
 
   if (theme === "glass") {
-    // ── 天空浮岛 (Celestial Sky Sanctuary): Puffy 3D Cloud Clusters, Wind Bonsai & Floating Lantern ──
+    // ── 天空浮岛 (Celestial Sky Sanctuary): Twilight Celadon Cloud Clusters, Wind Bonsai & Floating Lantern ──
     const drawCloudCluster = (wx: number, wy: number, wz: number, scale: number) => {
       const c0 = rig.projectPoint(wx, wy, wz);
       const cL = rig.projectPoint(wx - 12 * scale, wy + 4 * scale, wz - 2);
       const cR = rig.projectPoint(wx + 13 * scale, wy - 3 * scale, wz - 1);
-      // Warm underside tint
-      ctx.fillStyle = "rgba(186, 230, 253, 0.45)";
+      ctx.fillStyle = "rgba(56, 128, 148, 0.42)";
       ctx.beginPath();
       ctx.arc(c0.x, c0.y + 3 * scale, 10 * scale, 0, Math.PI * 2);
       ctx.arc(cL.x, cL.y + 2 * scale, 7.5 * scale, 0, Math.PI * 2);
       ctx.arc(cR.x, cR.y + 2 * scale, 8 * scale, 0, Math.PI * 2);
       ctx.fill();
-      // Sunlit alabaster cloud puffs
-      ctx.fillStyle = "rgba(248, 250, 252, 0.88)";
+      ctx.fillStyle = "rgba(165, 205, 215, 0.72)";
       ctx.beginPath();
       ctx.arc(c0.x, c0.y, 10.5 * scale, 0, Math.PI * 2);
       ctx.arc(cL.x, cL.y, 7.8 * scale, 0, Math.PI * 2);
@@ -7858,10 +7857,6 @@ function drawTerritorySceneProps3D(
 
     // Floating Golden Sky Lantern above NE cloud
     const lanternPt = rig.projectPoint(neX - 6, neY - 4, 22 + bob1 * 1.4);
-    ctx.fillStyle = "rgba(251, 191, 36, 0.28)";
-    ctx.beginPath();
-    ctx.arc(lanternPt.x, lanternPt.y, 8, 0, Math.PI * 2);
-    ctx.fill();
     ctx.fillStyle = "#FDE68A";
     ctx.strokeStyle = "#D97706";
     ctx.lineWidth = 0.9;
@@ -7880,19 +7875,18 @@ function drawTerritorySceneProps3D(
     ctx.moveTo(bBase.x, bBase.y);
     ctx.quadraticCurveTo(bBase.x - 3, (bBase.y + bTrunk.y) * 0.5, bTrunk.x, bTrunk.y);
     ctx.stroke();
-    ctx.fillStyle = "#10B981";
+    ctx.fillStyle = "#0D9488";
     ctx.beginPath();
     ctx.ellipse(bCanopy1.x, bCanopy1.y, 11, 5.5, 0, 0, Math.PI * 2);
     ctx.ellipse(bCanopy2.x, bCanopy2.y, 8.5, 4.5, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = "#6EE7B7";
+    ctx.fillStyle = "#2DD4BF";
     ctx.beginPath();
     ctx.ellipse(bCanopy1.x - 1, bCanopy1.y - 1.5, 7.5, 3.2, 0, 0, Math.PI * 2);
     ctx.fill();
   } else if (theme === "tabletop") {
-    // ── 赛博夜城 (Cyber Metropolis): Peripheral Micro-Skyscraper, Holo-Billboard & Rooftop Helipad `H` ──
+    // ── 赛博夜城 (Cyber Metropolis): Peripheral Micro-Skyscraper, Holo-Billboard & Square Helipad `H` ──
     const drawMiniTower = (wx: number, wy: number, halfW: number, height: number, neonColor: string) => {
-      const b0 = rig.projectPoint(wx - halfW, wy - halfW, 0);
       const b1 = rig.projectPoint(wx + halfW, wy - halfW, 0);
       const b2 = rig.projectPoint(wx + halfW, wy + halfW, 0);
       const b3 = rig.projectPoint(wx - halfW, wy + halfW, 0);
@@ -7948,22 +7942,20 @@ function drawTerritorySceneProps3D(
     ctx.fill();
     ctx.stroke();
 
-    // Cyber Helipad `H` on SW Plaza Corner
-    draw3DOrbitalRing(
-      ctx,
-      rig,
-      swX,
-      swY,
-      0.6,
-      14,
-      0.0,
-      0.0,
-      animTick * 0.8,
-      "rgba(6, 182, 212, 0.55)",
-      1.1,
-      2,
-      "#22D3EE",
-    );
+    // Square Chamfered Cyber Helipad `H` on SW Plaza Corner (zero circular rings)
+    const hp0 = rig.projectPoint(swX - 11, swY - 11, 0.6);
+    const hp1 = rig.projectPoint(swX + 11, swY - 11, 0.6);
+    const hp2 = rig.projectPoint(swX + 11, swY + 11, 0.6);
+    const hp3 = rig.projectPoint(swX - 11, swY + 11, 0.6);
+    ctx.strokeStyle = "rgba(6, 182, 212, 0.55)";
+    ctx.lineWidth = 1.0;
+    ctx.beginPath();
+    ctx.moveTo(hp0.x, hp0.y);
+    ctx.lineTo(hp1.x, hp1.y);
+    ctx.lineTo(hp2.x, hp2.y);
+    ctx.lineTo(hp3.x, hp3.y);
+    ctx.closePath();
+    ctx.stroke();
     const hCenter = rig.projectPoint(swX, swY, 0.8);
     ctx.fillStyle = "rgba(6, 182, 212, 0.75)";
     ctx.font = `700 8px "JetBrains Mono", monospace`;
@@ -7971,7 +7963,7 @@ function drawTerritorySceneProps3D(
     ctx.fillText("H", hCenter.x, hCenter.y + 3);
     ctx.textAlign = "start";
   } else if (theme === "terrain") {
-    // ── 纪念碑绿洲 (Monument Oasis): Stepped Sandstone Ziggurat + Oasis Palm & Turquoise Basin ──
+    // ── 纪念碑绿洲 (Monument Oasis): Stepped Sandstone Ziggurat + Oasis Palm & Diamond Basin ──
     const drawStepTier = (wx: number, wy: number, r: number, z0: number, z1: number, color: string) => {
       const p0 = rig.projectPoint(wx - r, wy + r, z0);
       const p1 = rig.projectPoint(wx + r, wy + r, z0);
@@ -7986,32 +7978,35 @@ function drawTerritorySceneProps3D(
       ctx.closePath();
       ctx.fill();
     };
-    drawStepTier(neX, neY, 12, 0, 5, "#C26D53");
-    drawStepTier(neX, neY, 8.5, 5, 10, "#DC8665");
-    drawStepTier(neX, neY, 5, 10, 15, "#F3B391");
+    drawStepTier(neX, neY, 12, 0, 5, "#8A4A3A");
+    drawStepTier(neX, neY, 8.5, 5, 10, "#A85D48");
+    drawStepTier(neX, neY, 5, 10, 15, "#C4745C");
     const sunOrb = rig.projectPoint(neX, neY, 21 + Math.sin(animTick * 1.5) * 2);
     ctx.fillStyle = "#FBBF24";
     ctx.beginPath();
-    ctx.arc(sunOrb.x, sunOrb.y, 3.2, 0, Math.PI * 2);
+    ctx.arc(sunOrb.x, sunOrb.y, 3.0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Oasis Turquoise Pool & Palm Tree on SW Courtyard Corner
-    draw3DOrbitalRing(
-      ctx,
-      rig,
-      swX,
-      swY,
-      0.5,
-      11,
-      0.0,
-      0.0,
-      0.0,
-      "rgba(45, 212, 191, 0.7)",
-      1.5,
-    );
+    // Diamond-shaped Oasis Turquoise Basin & Palm Tree on SW Courtyard Corner (zero circular rings)
+    const bp0 = rig.projectPoint(swX, swY - 10, 0.5);
+    const bp1 = rig.projectPoint(swX + 10, swY, 0.5);
+    const bp2 = rig.projectPoint(swX, swY + 10, 0.5);
+    const bp3 = rig.projectPoint(swX - 10, swY, 0.5);
+    ctx.fillStyle = "rgba(20, 184, 166, 0.25)";
+    ctx.strokeStyle = "rgba(45, 212, 191, 0.65)";
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.moveTo(bp0.x, bp0.y);
+    ctx.lineTo(bp1.x, bp1.y);
+    ctx.lineTo(bp2.x, bp2.y);
+    ctx.lineTo(bp3.x, bp3.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
     const palmBase = rig.projectPoint(swX + 5, swY - 3, 0.5);
     const palmTop = rig.projectPoint(swX + 8, swY - 5, 16);
-    ctx.strokeStyle = "#9A5B42";
+    ctx.strokeStyle = "#8C523A";
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(palmBase.x, palmBase.y);
@@ -8033,7 +8028,7 @@ function drawTerritorySceneProps3D(
     }
   } else {
     // ── 宇宙星轨 (Deep Cosmos / Astral Orrery — Default `maquette`):
-    //    Deep-Space Radio Dish Array + Floating Astral Asteroid/Crystal Cluster ──
+    //    Deep-Space Radio Dish Array + Floating Astral Crystal Cluster ──
     const dishBase = rig.projectPoint(neX, neY, 0);
     const dishMount = rig.projectPoint(neX, neY, 10);
     const dishTip = rig.projectPoint(neX - 5, neY - 4, 19);
@@ -8046,7 +8041,7 @@ function drawTerritorySceneProps3D(
     ctx.stroke();
 
     // Parabolic Dish Bowl
-    ctx.fillStyle = "#E2E8F0";
+    ctx.fillStyle = "#475569";
     ctx.strokeStyle = "#38BDF8";
     ctx.lineWidth = 1.1;
     ctx.beginPath();
@@ -8064,23 +8059,8 @@ function drawTerritorySceneProps3D(
     ctx.arc(dishTip.x, dishTip.y, 2.3, 0, Math.PI * 2);
     ctx.fill();
 
-    // SW Corner: Levitating Astral Asteroid & Golden Orrery Ring
+    // SW Corner: Levitating Astral Crystal Cluster (zero circular rings)
     const floatZ = 10 + Math.sin(animTick * 1.6 + minX * 0.02) * 3;
-    draw3DOrbitalRing(
-      ctx,
-      rig,
-      swX,
-      swY,
-      floatZ,
-      13,
-      0.28,
-      -0.22,
-      animTick * 0.9,
-      "rgba(251, 191, 36, 0.55)",
-      1.0,
-      2,
-      "#38BDF8",
-    );
     const ast1 = rig.projectPoint(swX, swY, floatZ + 2);
     const ast2 = rig.projectPoint(swX - 9, swY + 5, floatZ - 2);
     const ast3 = rig.projectPoint(swX + 8, swY - 4, floatZ + 4);
@@ -8092,10 +8072,10 @@ function drawTerritorySceneProps3D(
     ctx.lineTo(ast1.x - 5, ast1.y);
     ctx.closePath();
     ctx.fill();
-    ctx.fillStyle = "#94A3B8";
+    ctx.fillStyle = "#FBBF24";
     ctx.beginPath();
-    ctx.arc(ast2.x, ast2.y, 2.8, 0, Math.PI * 2);
-    ctx.arc(ast3.x, ast3.y, 2.2, 0, Math.PI * 2);
+    ctx.arc(ast2.x, ast2.y, 2.5, 0, Math.PI * 2);
+    ctx.arc(ast3.x, ast3.y, 2.0, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -8291,8 +8271,8 @@ function drawLowPolySandboxIsland(
   const maxXClamped = minX + localW;
   const maxYClamped = minY + localH;
   const isPrinciple = info.kind === "principle";
-  const slabThickness = 20;
-  const basePlateAlpha = 0.46 + focusAlpha * 0.48;
+  const slabThickness = 10;
+  const basePlateAlpha = 0.22 + focusAlpha * 0.28;
 
   const perim3D = buildRoundedRectPerimeter3D(minX, minY, maxXClamped, maxYClamped, 18, 6);
   const topRing = perim3D.map((p) => rig.projectPoint(p.x, p.y, 0));

@@ -131,6 +131,7 @@ vec3 acesFilm(vec3 x) {
 
 // Crisp world-space starfield / dust motes locked to 3D floor coordinates (zero blur)
 vec3 evalCrispWorldStars(vec2 worldP, float cellSize, float density, float time, vec3 tintA, vec3 tintB) {
+  float px = max(fwidth(worldP.x), 0.5);
   vec2 gv = fract(worldP / cellSize) - 0.5;
   vec2 id = floor(worldP / cellSize);
   vec2 rnd = hash22(id);
@@ -139,7 +140,6 @@ vec3 evalCrispWorldStars(vec2 worldP, float cellSize, float density, float time,
   vec2 offset = (rnd - 0.5) * 0.68;
   vec2 d = (gv - offset) * cellSize;
   float r = length(d);
-  float px = max(fwidth(worldP.x), 0.5);
 
   float core = 1.0 - smoothstep(px * 0.6, px * 2.0, r);
   float glow = exp(-r / max(px * 3.2, 1.0)) * 0.28;
@@ -158,7 +158,7 @@ vec3 evalBackdropForTheme(
 ) {
   vec3 col = vec3(0.03, 0.04, 0.08);
   vec3 horizonCol = vec3(0.015, 0.022, 0.048);
-  float gridFade = (1.0 - horizonMix * 0.85) * smoothstep(-6.0, 26.0, dArchipelago);
+  float gridFade = 1.0 - horizonMix * 0.85;
 
   if (theme == 0) {
     // ── THEME 0: DEEP COSMOS (宇宙星轨 · Anodized Star-Chart Table + Linear Grid Telemetry Pulses) ──
@@ -186,16 +186,10 @@ vec3 evalBackdropForTheme(
     float pulseX = aaLine(tileDist.y, 0.0) * pow(0.5 + 0.5 * sin(wPos.x * 0.012 - u_time * 1.8 + tileId.y * 1.7), 10.0);
     float pulseY = aaLine(tileDist.x, 0.0) * pow(0.5 + 0.5 * cos(wPos.y * 0.012 - u_time * 1.5 + tileId.x * 2.1), 10.0);
 
-    col += vec3(0.16, 0.42, 0.72) * minorGrid * 0.028 * gridFade;
-    col += vec3(0.22, 0.58, 0.92) * majorGrid * 0.062 * gridFade;
-    col += vec3(0.52, 0.84, 1.0) * crossMask * 0.22 * crossBreathe * gridFade;
-    col += vec3(0.38, 0.82, 1.0) * (pulseX + pulseY) * 0.20 * gridFade;
-
-    // Tight stepped architectural plinth collar (0..14px around each island, no circular rings)
-    if (u_slabCount > 0 && dArchipelago > -6.0 && dArchipelago < 24.0) {
-      float collarShelf = 1.0 - aaStep(14.0, max(0.0, dArchipelago));
-      col = mix(col, vec3(0.048, 0.072, 0.145), collarShelf * 0.82);
-    }
+    col += vec3(0.16, 0.42, 0.72) * minorGrid * 0.026 * gridFade;
+    col += vec3(0.22, 0.58, 0.92) * majorGrid * 0.056 * gridFade;
+    col += vec3(0.52, 0.84, 1.0) * crossMask * 0.20 * crossBreathe * gridFade;
+    col += vec3(0.38, 0.82, 1.0) * (pulseX + pulseY) * 0.18 * gridFade;
 
     // Crisp pinpoint starlight
     col += evalCrispWorldStars(
@@ -205,44 +199,38 @@ vec3 evalBackdropForTheme(
       u_time,
       vec3(0.52, 0.82, 1.0),
       vec3(1.0, 0.82, 0.48)
-    ) * smoothstep(4.0, 42.0, dArchipelago) * 0.68;
+    ) * 0.65;
   } else if (theme == 1) {
     // ── THEME 1: CELESTIAL SKY (天空浮岛 · Calibrated Twilight Cloud-Sea Terraces & Breeze Filaments) ──
-    col = vec3(0.032, 0.062, 0.124);
-    horizonCol = vec3(0.022, 0.044, 0.092);
+    col = vec3(0.032, 0.066, 0.118);
+    horizonCol = vec3(0.020, 0.044, 0.084);
 
     // Sculpted 3D Topographic Cloud-Sea Terraces in eye-friendly twilight cerulean-slate (zero blinding glare)
     float waveHarmonic = sin(wPos.x * 0.0055 + u_time * 0.16) * 16.0 + cos(wPos.y * 0.0055 - u_time * 0.13) * 16.0;
     float field = (u_slabCount > 0) ? (dSmoothArch + waveHarmonic) : ((wPos.x + wPos.y) * 0.35 + waveHarmonic);
-    float stepPitch = 64.0;
+    float stepPitch = 72.0;
     float terraceIdx = clamp(floor(field / stepPitch), 0.0, 8.0);
     float terraceFract = fract(field / stepPitch);
     float contourDist = min(terraceFract, 1.0 - terraceFract) * stepPitch;
     float contourLine = aaLine(contourDist, 0.42);
-    float terraceLipShadow = exp(-terraceFract * 6.0) * 0.16;
+    float terraceLipShadow = exp(-terraceFract * 6.0) * 0.14;
 
-    vec3 cloudShelfNear = vec3(0.056, 0.104, 0.184);
-    vec3 cloudShelfFar = vec3(0.024, 0.046, 0.092);
+    vec3 cloudShelfNear = vec3(0.052, 0.106, 0.172);
+    vec3 cloudShelfFar = vec3(0.024, 0.048, 0.088);
     vec3 shelfCol = mix(cloudShelfNear, cloudShelfFar, terraceIdx / 8.0);
     shelfCol *= (1.0 - terraceLipShadow);
-    col = mix(col, shelfCol, 0.78 * (1.0 - horizonMix * 0.6));
+    col = mix(col, shelfCol, 0.72 * (1.0 - horizonMix * 0.6));
 
     // Delicate twilight celadon-gold contour rims
     float contourFade = (1.0 - terraceIdx / 9.0) * (1.0 - horizonMix * 0.8);
-    col += mix(vec3(0.28, 0.68, 0.64), vec3(0.78, 0.66, 0.42), 0.4) * contourLine * 0.14 * contourFade;
+    col += mix(vec3(0.28, 0.68, 0.64), vec3(0.78, 0.66, 0.42), 0.4) * contourLine * 0.12 * contourFade;
 
-    // Linear diagonal wind-breeze filaments drifting across the sky basin (replaces circular wind rings)
+    // Linear diagonal wind-breeze filaments drifting across the sky basin
     float windCoordY = (wPos.y - wPos.x * 0.42);
-    float windLane = abs(fract(windCoordY / 150.0 + 0.5) - 0.5) * 150.0;
+    float windLane = abs(fract(windCoordY / 160.0 + 0.5) - 0.5) * 160.0;
     float windLine = aaLine(windLane, 0.35);
-    float windPacket = pow(0.5 + 0.5 * sin((wPos.x + wPos.y * 0.42) * 0.009 - u_time * 1.4 + floor(windCoordY / 150.0) * 2.3), 8.0);
-    col += vec3(0.38, 0.78, 0.72) * windLine * windPacket * 0.18 * gridFade;
-
-    // Tight twilight foundation collar (0..14px around each island)
-    if (u_slabCount > 0 && dArchipelago > -6.0 && dArchipelago < 24.0) {
-      float pierCollar = 1.0 - aaStep(14.0, max(0.0, dArchipelago));
-      col = mix(col, vec3(0.072, 0.118, 0.195), pierCollar * 0.75);
-    }
+    float windPacket = pow(0.5 + 0.5 * sin((wPos.x + wPos.y * 0.42) * 0.009 - u_time * 1.4 + floor(windCoordY / 160.0) * 2.3), 8.0);
+    col += vec3(0.38, 0.78, 0.72) * windLine * windPacket * 0.16 * gridFade;
 
     // Subtle twilight luminous motes
     col += evalCrispWorldStars(
@@ -252,11 +240,11 @@ vec3 evalBackdropForTheme(
       u_time,
       vec3(0.38, 0.84, 0.76),
       vec3(0.92, 0.78, 0.48)
-    ) * smoothstep(6.0, 48.0, dArchipelago) * 0.52;
+    ) * 0.50;
   } else if (theme == 2) {
     // ── THEME 2: CYBER METROPOLIS (赛博夜城 · Precision-Milled Dark-Obsidian Motherboard & Bus Packets) ──
-    col = vec3(0.020, 0.026, 0.054);
-    horizonCol = vec3(0.012, 0.016, 0.036);
+    col = vec3(0.020, 0.024, 0.052);
+    horizonCol = vec3(0.012, 0.014, 0.034);
 
     float platePitch = 128.0;
     vec2 plateCell = floor(wPos / platePitch + 0.5);
@@ -268,29 +256,21 @@ vec3 evalBackdropForTheme(
     float subSeam = max(aaLine(subDist.x, 0.0), aaLine(subDist.y, 0.0));
 
     float plateHash = hash21(plateCell);
-    col += vec3(0.010, 0.016, 0.032) * step(0.55, plateHash) * (1.0 - horizonMix);
+    col += vec3(0.008, 0.014, 0.028) * step(0.55, plateHash) * (1.0 - horizonMix);
 
-    // Orthogonal neon data packets gliding along X/Y motherboard buses (replaces perimeter rings)
+    // Orthogonal neon data packets gliding along X/Y motherboard buses
     float packetX = aaLine(plateDist.y, 0.0) * pow(0.5 + 0.5 * sin(wPos.x * 0.016 - u_time * 2.6 + plateCell.y * 1.9), 12.0);
     float packetY = aaLine(plateDist.x, 0.0) * pow(0.5 + 0.5 * cos(wPos.y * 0.016 - u_time * 2.2 + plateCell.x * 2.7), 12.0);
     float viaBreathe = (1.0 - smoothstep(1.5, 2.8, length(plateDist))) * (0.5 + 0.5 * sin(u_time * 2.4 + plateHash * 6.283));
 
-    col += vec3(0.0, 0.74, 0.92) * subSeam * 0.026 * gridFade;
-    col += vec3(0.0, 0.86, 1.0) * plateSeam * 0.068 * gridFade;
-    col += vec3(0.0, 0.95, 1.0) * packetX * 0.28 * gridFade;
-    col += vec3(0.95, 0.22, 0.62) * (packetY * 0.24 + viaBreathe * 0.32) * gridFade;
-
-    // Sunken 16px dark-chrome hazard moat around each island (no concentric outer rings)
-    if (u_slabCount > 0 && dArchipelago > -6.0 && dArchipelago < 24.0) {
-      float moatZone = 1.0 - aaStep(16.0, max(0.0, dArchipelago));
-      col = mix(col, vec3(0.010, 0.014, 0.028), moatZone * 0.90);
-      float moatTicks = aaLine(abs(fract((wPos.x + wPos.y) / 14.0) - 0.5) * 14.0, 0.38) * moatZone;
-      col += vec3(0.0, 0.80, 0.96) * moatTicks * 0.14;
-    }
+    col += vec3(0.0, 0.74, 0.92) * subSeam * 0.024 * gridFade;
+    col += vec3(0.0, 0.86, 1.0) * plateSeam * 0.062 * gridFade;
+    col += vec3(0.0, 0.95, 1.0) * packetX * 0.25 * gridFade;
+    col += vec3(0.95, 0.22, 0.62) * (packetY * 0.22 + viaBreathe * 0.28) * gridFade;
   } else {
     // ── THEME 3: MONUMENT OASIS (纪念碑绿洲 · Calibrated Nocturnal Oasis Basin & Shimmering Stone Joints) ──
-    col = vec3(0.022, 0.064, 0.092);
-    horizonCol = vec3(0.016, 0.032, 0.056);
+    col = vec3(0.022, 0.062, 0.088);
+    horizonCol = vec3(0.015, 0.032, 0.054);
 
     float stonePitch = 144.0;
     vec2 stoneCell = floor(wPos / stonePitch + 0.5);
@@ -298,17 +278,11 @@ vec3 evalBackdropForTheme(
     float stoneJoint = max(aaLine(stoneDist.x, 0.0), aaLine(stoneDist.y, 0.0));
     float diagJoint = aaLine(abs(stoneDist.x + stoneDist.y - 32.0), 0.35) * step(stoneDist.x + stoneDist.y, 36.0);
 
-    // Gentle directional water-caustic shimmer gliding across submerged stone joints (replaces circular ripples)
+    // Gentle directional water-caustic shimmer gliding across submerged stone joints
     float causticWave = 0.5 + 0.5 * sin((wPos.x * 0.011 + wPos.y * 0.009) - u_time * 1.2 + hash21(stoneCell) * 3.14);
     float causticGlint = pow(causticWave, 4.0);
 
-    col += vec3(0.14, 0.48, 0.52) * (stoneJoint * (0.055 + causticGlint * 0.08) + diagJoint * 0.09) * gridFade;
-
-    // Tight submerged sandstone foundation step (0..14px around each island, zero concentric ripple rings)
-    if (u_slabCount > 0 && dArchipelago > -6.0 && dArchipelago < 24.0) {
-      float submergedStep = 1.0 - aaStep(14.0, max(0.0, dArchipelago));
-      col = mix(col, vec3(0.095, 0.115, 0.135), submergedStep * 0.72);
-    }
+    col += vec3(0.14, 0.48, 0.52) * (stoneJoint * (0.052 + causticGlint * 0.07) + diagJoint * 0.08) * gridFade;
 
     // Subtle drifting warm golden oasis dust motes
     col += evalCrispWorldStars(
@@ -318,12 +292,12 @@ vec3 evalBackdropForTheme(
       u_time,
       vec3(0.96, 0.76, 0.36),
       vec3(0.28, 0.84, 0.78)
-    ) * smoothstep(6.0, 48.0, dArchipelago) * 0.55;
+    ) * 0.52;
   }
 
-  // Physical Island Contact Ambient Occlusion & Drop Shadow on the World Floor
+  // Gentle, understated contact shadow under islands so territory blocks blend softly into the floor
   if (u_slabCount > 0) {
-    float islandAO = exp(-max(0.0, dArchipelago) / 26.0) * 0.45;
+    float islandAO = exp(-max(0.0, dArchipelago) / 22.0) * 0.14;
     col *= (1.0 - islandAO);
   }
 
@@ -384,7 +358,9 @@ void main() {
 `;
 
 // ============================================================================
-// PASS 1: ARCHITECTURAL 3D TERRITORY ISLANDS + INLAID NODE SOCKETS + CORNER PROPS
+// PASS 1: SEMI-TRANSLUCENT ARCHITECTURAL 3D TERRITORY ISLANDS
+// - Lightweight, low-opacity by default (0.24..0.52 alpha) so territory blocks
+//   never overpower the 3D scene or nodes; brightens smoothly on hover/focus.
 // ============================================================================
 
 const SLAB_VERTEX_SHADER = `#version 300 es
@@ -419,15 +395,15 @@ vec2 projectWorldToCanvas(vec3 w) {
 }
 
 void main() {
-  float pad = 72.0;
-  vec3 c0 = vec3(a_bounds.x - pad, a_bounds.y - pad, -26.0);
-  vec3 c1 = vec3(a_bounds.z + pad, a_bounds.y - pad, -26.0);
-  vec3 c2 = vec3(a_bounds.z + pad, a_bounds.w + pad, -26.0);
-  vec3 c3 = vec3(a_bounds.x - pad, a_bounds.w + pad, -26.0);
-  vec3 c4 = vec3(a_bounds.x - pad, a_bounds.y - pad, 30.0);
-  vec3 c5 = vec3(a_bounds.z + pad, a_bounds.y - pad, 30.0);
-  vec3 c6 = vec3(a_bounds.z + pad, a_bounds.w + pad, 30.0);
-  vec3 c7 = vec3(a_bounds.x - pad, a_bounds.w + pad, 30.0);
+  float pad = 54.0;
+  vec3 c0 = vec3(a_bounds.x - pad, a_bounds.y - pad, -22.0);
+  vec3 c1 = vec3(a_bounds.z + pad, a_bounds.y - pad, -22.0);
+  vec3 c2 = vec3(a_bounds.z + pad, a_bounds.w + pad, -22.0);
+  vec3 c3 = vec3(a_bounds.x - pad, a_bounds.w + pad, -22.0);
+  vec3 c4 = vec3(a_bounds.x - pad, a_bounds.y - pad, 16.0);
+  vec3 c5 = vec3(a_bounds.z + pad, a_bounds.y - pad, 16.0);
+  vec3 c6 = vec3(a_bounds.z + pad, a_bounds.w + pad, 16.0);
+  vec3 c7 = vec3(a_bounds.x - pad, a_bounds.w + pad, 16.0);
 
   vec2 p0 = projectWorldToCanvas(c0);
   vec2 p1 = projectWorldToCanvas(c1);
@@ -495,120 +471,9 @@ vec2 gradRoundBox2D(vec2 p, vec2 b, float r) {
   return sign(p) * g;
 }
 
-// 1-pixel hardware-derivative anti-aliased line (razor-sharp at any zoom)
 float aaLine(float dist, float halfWidthWorld) {
   float fw = max(fwidth(dist), 1e-3);
   return 1.0 - smoothstep(halfWidthWorld - fw * 0.65, halfWidthWorld + fw * 0.65, abs(dist));
-}
-
-float sdSphere(vec3 p, float s) {
-  return length(p) - s;
-}
-
-float sdRoundBox3D(vec3 p, vec3 b, float r) {
-  vec3 q = abs(p) - b + vec3(r);
-  return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - r;
-}
-
-float sdCappedCylinder(vec3 p, float r, float h) {
-  vec2 d = abs(vec2(length(p.xy), p.z)) - vec2(r, h);
-  return min(max(d.x, d.y), 0.0) + length(max(d, 0.0));
-}
-
-float opSmoothUnion(float d1, float d2, float k) {
-  float h = clamp(0.5 + 0.5 * (d2 - d1) / max(k, 0.0001), 0.0, 1.0);
-  return mix(d2, d1, h) - k * h * (1.0 - h);
-}
-
-// GPU SDF Peripheral 3D Corner Architecture on each island
-vec2 mapCornerProps(vec3 p, vec2 center, vec2 halfSize, int theme, float time) {
-  vec2 neCorner = center + vec2(halfSize.x - 32.0, -halfSize.y + 30.0);
-  vec2 swCorner = center + vec2(-halfSize.x + 32.0, halfSize.y - 30.0);
-
-  vec3 pNE = p - vec3(neCorner, 0.0);
-  vec3 pSW = p - vec3(swCorner, 0.0);
-  float bob = sin(time * 1.8 + center.x * 0.01) * 1.5;
-
-  if (theme == 1) {
-    // Celestial Sky: Sculpted twilight cloud bank + levitating golden sky lantern
-    float cNE = opSmoothUnion(
-      sdSphere((pNE - vec3(0.0, 0.0, 4.2)) * vec3(1.0, 1.0, 1.4), 10.5),
-      opSmoothUnion(
-        sdSphere(pNE - vec3(-7.5, 2.5, 3.6), 6.5),
-        sdSphere(pNE - vec3(7.5, -2.0, 3.8), 6.8),
-        2.8
-      ),
-      2.8
-    );
-    float cSW = opSmoothUnion(
-      sdSphere((pSW - vec3(0.0, 0.0, 3.8)) * vec3(1.0, 1.0, 1.4), 9.0),
-      sdSphere(pSW - vec3(6.5, -2.5, 3.2), 6.2),
-      2.6
-    );
-    float dClouds = min(cNE, cSW);
-    float dLantern = sdRoundBox3D(pNE - vec3(0.0, 0.0, 16.5 + bob), vec3(3.2, 3.2, 4.2), 1.2);
-    return (dLantern < dClouds) ? vec2(dLantern, 2.0) : vec2(dClouds, 1.0);
-  } else if (theme == 2) {
-    // Cyber Metropolis: Brutalist twin micro-skyscrapers on NE + data pylon on SW
-    float t1 = sdRoundBox3D(pNE - vec3(0.0, 0.0, 10.5), vec3(6.2, 6.2, 10.5), 1.0);
-    float t2 = sdRoundBox3D(pNE - vec3(-10.5, 3.5, 7.0), vec3(4.8, 4.8, 7.0), 0.8);
-    float beacon = sdSphere(pNE - vec3(0.0, 0.0, 23.5 + bob * 0.5), 2.2);
-    float swPylon = sdCappedCylinder(pSW - vec3(0.0, 0.0, 6.0), 3.4, 6.0);
-    float dStruct = min(min(t1, t2), swPylon);
-    return (beacon < dStruct) ? vec2(beacon, 2.0) : vec2(dStruct, 1.0);
-  } else if (theme == 3) {
-    // Monument Oasis: 3-tier stepped sandstone ziggurat on NE + sun orb + SW sanctuary pillar
-    float z1 = sdRoundBox3D(pNE - vec3(0.0, 0.0, 2.4), vec3(9.8, 9.8, 2.4), 1.0);
-    float z2 = sdRoundBox3D(pNE - vec3(0.0, 0.0, 6.2), vec3(6.8, 6.8, 2.0), 0.9);
-    float z3 = sdRoundBox3D(pNE - vec3(0.0, 0.0, 9.6), vec3(3.8, 3.8, 1.8), 0.8);
-    float swCol = sdRoundBox3D(pSW - vec3(0.0, 0.0, 5.5), vec3(4.2, 4.2, 5.5), 1.0);
-    float dZigg = min(min(z1, min(z2, z3)), swCol);
-    float sunOrb = sdSphere(pNE - vec3(0.0, 0.0, 15.5 + bob), 3.0);
-    return (sunOrb < dZigg) ? vec2(sunOrb, 2.0) : vec2(dZigg, 1.0);
-  } else {
-    // Deep Cosmos: NE telemetry dish pedestal & orb + SW levitating astral crystal
-    float baseNE = sdCappedCylinder(pNE - vec3(0.0, 0.0, 3.6), 7.0, 3.6);
-    float orbNE = sdSphere(pNE - vec3(0.0, 0.0, 12.5 + bob), 3.8);
-    float baseSW = sdCappedCylinder(pSW - vec3(0.0, 0.0, 2.4), 6.0, 2.4);
-    float orbSW = sdSphere(pSW - vec3(0.0, 0.0, 9.8 - bob), 3.2);
-    float dBase = min(baseNE, baseSW);
-    float dOrb = min(orbNE, orbSW);
-    return (dOrb < dBase) ? vec2(dOrb, 2.0) : vec2(dBase, 1.0);
-  }
-}
-
-vec3 calcPropNormal(vec3 p, vec2 center, vec2 halfSize, int theme, float time) {
-  const vec2 e = vec2(0.22, -0.22);
-  return normalize(
-    e.xyy * mapCornerProps(p + e.xyy, center, halfSize, theme, time).x +
-    e.yyx * mapCornerProps(p + e.yyx, center, halfSize, theme, time).x +
-    e.yxy * mapCornerProps(p + e.yxy, center, halfSize, theme, time).x +
-    e.xxx * mapCornerProps(p + e.xxx, center, halfSize, theme, time).x
-  );
-}
-
-float distributionGGX(vec3 N, vec3 H, float roughness) {
-  float a = roughness * roughness;
-  float a2 = a * a;
-  float NdotH = max(dot(N, H), 0.0);
-  float NdotH2 = NdotH * NdotH;
-  float denom = (NdotH2 * (a2 - 1.0) + 1.0);
-  return a2 / max(3.14159265 * denom * denom, 0.0001);
-}
-
-float geometrySchlickGGX(float NdotV, float roughness) {
-  float r = (roughness + 1.0);
-  float k = (r * r) / 8.0;
-  return NdotV / max(NdotV * (1.0 - k) + k, 0.0001);
-}
-
-float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
-  return geometrySchlickGGX(max(dot(N, V), 0.0), roughness) *
-         geometrySchlickGGX(max(dot(N, L), 0.0), roughness);
-}
-
-vec3 fresnelSchlick(float cosTheta, vec3 F0) {
-  return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
 }
 
 vec3 acesFilm(vec3 x) {
@@ -620,208 +485,66 @@ vec3 acesFilm(vec3 x) {
   return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
-vec4 shadeCornerProps(vec3 pPlane, vec3 raySlope, vec2 center, vec2 halfSize, int theme, float time, vec3 V) {
-  float slopeZ = abs(raySlope.z) > 1e-4 ? raySlope.z : -1e-4;
-  float t0 = (28.0 - pPlane.z) / slopeZ;
-  float t1 = (0.0 - pPlane.z) / slopeZ;
-  float tStart = min(t0, t1);
-  float tEnd = max(t0, t1);
-  float rayLen = length(raySlope);
-  vec3 rd = raySlope / max(rayLen, 1e-4);
-  vec3 ro = pPlane + raySlope * tStart;
-  float maxDist = (tEnd - tStart) * rayLen;
-
-  vec2 neCorner = center + vec2(halfSize.x - 32.0, -halfSize.y + 30.0);
-  vec2 swCorner = center + vec2(-halfSize.x + 32.0, halfSize.y - 30.0);
-  vec3 pMid = pPlane + raySlope * (0.5 * (tStart + tEnd));
-  if (min(length(pMid.xy - neCorner), length(pMid.xy - swCorner)) > 36.0) {
-    return vec4(0.0);
-  }
-
-  float t = 0.0;
-  float matId = 0.0;
-  bool hit = false;
-  for (int i = 0; i < 24; i++) {
-    vec3 p = ro + rd * t;
-    vec2 res = mapCornerProps(p, center, halfSize, theme, time);
-    if (res.x < 0.25) {
-      hit = true;
-      matId = res.y;
-      break;
-    }
-    t += res.x;
-    if (t > maxDist) break;
-  }
-  if (!hit) return vec4(0.0);
-
-  vec3 pHit = ro + rd * t;
-  vec3 N = calcPropNormal(pHit, center, halfSize, theme, time);
-  vec3 L = normalize(vec3(-0.48, -0.58, 0.66));
-  float diff = max(dot(N, L), 0.0);
-  float rim = pow(1.0 - max(dot(N, V), 0.0), 2.5);
-
-  vec3 baseCol = vec3(0.4);
-  vec3 emissive = vec3(0.0);
-  if (theme == 1) {
-    baseCol = (matId > 1.5) ? vec3(0.92, 0.76, 0.38) : vec3(0.32, 0.42, 0.56);
-    if (matId > 1.5) emissive = vec3(0.92, 0.68, 0.22) * 0.55;
-  } else if (theme == 2) {
-    baseCol = (matId > 1.5) ? vec3(0.0, 0.95, 1.0) : vec3(0.11, 0.14, 0.24);
-    if (matId > 1.5) emissive = vec3(0.0, 0.90, 1.0) * 0.85;
-    else {
-      float winBand = smoothstep(0.3, 0.7, sin(pHit.z * 2.2));
-      emissive = vec3(0.0, 0.82, 1.0) * winBand * 0.28 + vec3(0.95, 0.22, 0.62) * rim * 0.35;
-    }
-  } else if (theme == 3) {
-    baseCol = (matId > 1.5) ? vec3(0.92, 0.74, 0.32) : vec3(0.42, 0.29, 0.26);
-    if (matId > 1.5) emissive = vec3(0.92, 0.68, 0.24) * 0.58;
-  } else {
-    baseCol = (matId > 1.5) ? vec3(0.38, 0.84, 1.0) : vec3(0.18, 0.24, 0.38);
-    if (matId > 1.5) emissive = vec3(0.28, 0.78, 1.0) * 0.68;
-  }
-
-  vec3 col = baseCol * (0.38 + diff * 0.62) + vec3(0.65, 0.78, 0.95) * rim * 0.18 + emissive;
-  return vec4(col, 1.0);
-}
-
 vec4 evalSlabForTheme(
   int theme,
-  vec3 pPlane,
-  vec3 raySlope,
   vec3 pTop,
-  vec3 pBot,
   vec2 center,
-  vec2 halfSize,
   float dTop,
   float topMask,
-  float midMask,
   float sideMask,
   float slabMask,
   float shadowAlpha,
   float isPrinciple,
   float focusAlpha,
-  float nodePadWell,
   float nodeAO,
-  vec3 N,
-  vec3 V,
-  vec3 Lkey,
-  vec3 Lrim,
-  vec3 Hkey
+  float seam,
+  float fiducialCross,
+  float cellBreathe,
+  float outerChamfer,
+  float perimFlow
 ) {
   vec3 topAlbedo;
-  vec3 midTrimAlbedo;
   vec3 sideChassisAlbedo;
   vec3 rimHighlightCol;
-  vec3 skyZenithCol;
-  vec3 groundBounceCol;
-  float roughness = 0.42;
-  float metallic = 0.12;
 
   if (theme == 1) {
-    // ── THEME 1: CELESTIAL SKY (天空浮岛 · Calibrated Twilight Sanctuary Slate + Bronze/Jade Trim) ──
-    topAlbedo = isPrinciple > 0.5 ? vec3(0.132, 0.172, 0.252) : vec3(0.105, 0.152, 0.232);
-    midTrimAlbedo = vec3(0.46, 0.37, 0.22);
-    sideChassisAlbedo = vec3(0.058, 0.088, 0.142);
-    rimHighlightCol = isPrinciple > 0.5 ? vec3(0.88, 0.72, 0.32) : vec3(0.20, 0.78, 0.64);
-    skyZenithCol = vec3(0.36, 0.52, 0.72);
-    groundBounceCol = vec3(0.14, 0.26, 0.42);
-    roughness = 0.38;
-    metallic = 0.18;
+    // ── THEME 1: CELESTIAL SKY (天空浮岛 · Misty Celadon-Jade Terrace + Champagne Gold Trim) ──
+    topAlbedo = isPrinciple > 0.5 ? vec3(0.12, 0.21, 0.25) : vec3(0.09, 0.17, 0.22);
+    sideChassisAlbedo = vec3(0.06, 0.11, 0.15);
+    rimHighlightCol = isPrinciple > 0.5 ? vec3(0.92, 0.76, 0.36) : vec3(0.24, 0.82, 0.68);
   } else if (theme == 2) {
-    // ── THEME 2: CYBER METROPOLIS (赛博夜城 · Matte Carbon-Obsidian Megastructure + Neon Cyan/Magenta Trim) ──
-    topAlbedo = isPrinciple > 0.5 ? vec3(0.11, 0.09, 0.18) : vec3(0.075, 0.095, 0.155);
-    midTrimAlbedo = isPrinciple > 0.5 ? vec3(0.92, 0.22, 0.62) : vec3(0.04, 0.78, 0.94);
-    sideChassisAlbedo = vec3(0.04, 0.05, 0.09);
-    rimHighlightCol = isPrinciple > 0.5 ? vec3(0.95, 0.28, 0.68) : vec3(0.02, 0.90, 1.0);
-    skyZenithCol = vec3(0.18, 0.42, 0.75);
-    groundBounceCol = vec3(0.35, 0.08, 0.38);
-    roughness = 0.24;
-    metallic = 0.58;
+    // ── THEME 2: CYBER METROPOLIS (赛博夜城 · Carbon-Violet Plinth + Neon Cyan/Magenta Trim) ──
+    topAlbedo = isPrinciple > 0.5 ? vec3(0.11, 0.07, 0.18) : vec3(0.06, 0.08, 0.15);
+    sideChassisAlbedo = vec3(0.035, 0.045, 0.085);
+    rimHighlightCol = isPrinciple > 0.5 ? vec3(0.95, 0.25, 0.68) : vec3(0.04, 0.88, 1.0);
   } else if (theme == 3) {
-    // ── THEME 3: MONUMENT OASIS (纪念碑绿洲 · Calibrated Dusk Canyon-Terracotta + Oasis Jade Trim) ──
-    topAlbedo = isPrinciple > 0.5 ? vec3(0.192, 0.138, 0.132) : vec3(0.165, 0.118, 0.136);
-    midTrimAlbedo = vec3(0.12, 0.44, 0.42);
-    sideChassisAlbedo = vec3(0.088, 0.062, 0.076);
-    rimHighlightCol = isPrinciple > 0.5 ? vec3(0.90, 0.68, 0.24) : vec3(0.16, 0.76, 0.68);
-    skyZenithCol = vec3(0.48, 0.38, 0.34);
-    groundBounceCol = vec3(0.10, 0.34, 0.38);
-    roughness = 0.52;
-    metallic = 0.12;
+    // ── THEME 3: MONUMENT OASIS (纪念碑绿洲 · Warm Dusk Sandstone-Terracotta + Oasis Jade Trim) ──
+    topAlbedo = isPrinciple > 0.5 ? vec3(0.24, 0.15, 0.13) : vec3(0.20, 0.13, 0.12);
+    sideChassisAlbedo = vec3(0.11, 0.07, 0.07);
+    rimHighlightCol = isPrinciple > 0.5 ? vec3(0.94, 0.72, 0.28) : vec3(0.18, 0.80, 0.72);
   } else {
-    // ── THEME 0: DEEP COSMOS (宇宙星轨 · Anodized Starlight Slate Deck + Brass/Cyan Trim) ──
-    topAlbedo = isPrinciple > 0.5 ? vec3(0.14, 0.15, 0.24) : vec3(0.10, 0.13, 0.22);
-    midTrimAlbedo = isPrinciple > 0.5 ? vec3(0.88, 0.68, 0.28) : vec3(0.22, 0.68, 0.96);
-    sideChassisAlbedo = vec3(0.055, 0.075, 0.135);
-    rimHighlightCol = isPrinciple > 0.5 ? vec3(0.98, 0.78, 0.32) : vec3(0.32, 0.78, 1.0);
-    skyZenithCol = vec3(0.38, 0.62, 0.96);
-    groundBounceCol = vec3(0.14, 0.22, 0.42);
-    roughness = 0.28;
-    metallic = 0.46;
+    // ── THEME 0: DEEP COSMOS (宇宙星轨 · Anodized Starlight Indigo Plinth + Brass/Cyan Trim) ──
+    topAlbedo = isPrinciple > 0.5 ? vec3(0.12, 0.13, 0.23) : vec3(0.075, 0.105, 0.195);
+    sideChassisAlbedo = vec3(0.045, 0.065, 0.125);
+    rimHighlightCol = isPrinciple > 0.5 ? vec3(0.96, 0.78, 0.32) : vec3(0.32, 0.78, 1.0);
   }
 
-  // ── Razor-Sharp 1px fwidth() Architectural Tilework + Non-Circular Micro-Animations ──
-  // 1. Subtle architectural tile grid + asynchronous breathing intersection micro-fiducials (zero circular halos!)
-  float tilePitch = (theme == 2) ? 44.0 : 56.0;
-  vec2 tileCell = floor(pTop.xy / tilePitch + 0.5);
-  vec2 tileDist = abs(fract(pTop.xy / tilePitch + 0.5) - 0.5) * tilePitch;
-  float seam = max(aaLine(tileDist.x, 0.0), aaLine(tileDist.y, 0.0));
+  // Whisper-quiet internal grid & asynchronous breathing '+' micro-fiducials
+  topAlbedo += rimHighlightCol * (seam * 0.024 + fiducialCross * 0.12 * cellBreathe);
+  topAlbedo *= (1.0 - nodeAO * topMask);
 
-  // Tiny '+' fiducial at tile intersections that gently breathes asynchronously
-  float cellHash = hash21(tileCell + vec2(float(theme) * 13.0));
-  float cellBreathe = pow(0.5 + 0.5 * sin(u_time * 1.5 + cellHash * 6.28318), 3.0);
-  float fiducialCross = max(
-    aaLine(tileDist.x, 0.0) * (1.0 - smoothstep(2.5, 3.8, tileDist.y)),
-    aaLine(tileDist.y, 0.0) * (1.0 - smoothstep(2.5, 3.8, tileDist.x))
-  );
+  vec3 slabColor = topAlbedo * topMask + mix(sideChassisAlbedo, rimHighlightCol, 0.22 + perimFlow * 0.18) * sideMask;
+  slabColor += rimHighlightCol * outerChamfer * (0.32 + focusAlpha * 0.38 + perimFlow * 0.28);
 
-  // Recessed rectangular inner border groove (-10px from outer slab edge)
-  float innerGroove = aaLine(dTop + 10.0, 0.42);
+  // Understated semi-translucent opacity so territory blocks never overpower the 3D scene
+  float deckAlpha = (0.22 + focusAlpha * 0.26) * topMask;
+  float edgeAlpha = (0.42 + focusAlpha * 0.32) * sideMask;
+  float borderAlpha = outerChamfer * (0.26 + focusAlpha * 0.34);
+  float bodyAlpha = clamp(deckAlpha + edgeAlpha + borderAlpha, 0.0, 0.78);
 
-  topAlbedo += rimHighlightCol * (seam * 0.045 + fiducialCross * 0.18 * cellBreathe + innerGroove * 0.16);
-  // Subtle darkening inside the recessed rounded-square node mounting pad (zero glowing circles)
-  topAlbedo = mix(topAlbedo, topAlbedo * 0.74, nodePadWell * 0.65);
-
-  vec3 baseAlbedo = topAlbedo * topMask + midTrimAlbedo * midMask + sideChassisAlbedo * sideMask;
-  vec3 F0 = mix(vec3(0.04), baseAlbedo, metallic);
-
-  float NDF = distributionGGX(N, Hkey, roughness);
-  float G = geometrySmith(N, V, Lkey, roughness);
-  vec3 F = fresnelSchlick(max(dot(Hkey, V), 0.0), F0);
-  vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
-  float NdotL = max(dot(N, Lkey), 0.0);
-  vec3 specular = (NDF * G * F) / max(4.0 * max(dot(N, V), 0.0) * NdotL, 0.001);
-
-  float hemiWeight = 0.5 + 0.5 * N.z;
-  vec3 ambientGI = mix(groundBounceCol, skyZenithCol, hemiWeight) * baseAlbedo * 0.46;
-  float rimNdotL = max(dot(N, Lrim), 0.0);
-  vec3 rimLight = rimHighlightCol * rimNdotL * 0.20 * (1.0 - topMask * 0.65);
-
-  float chassisFlutes = smoothstep(0.2, 0.8, sin((pBot.x + pBot.y) * 0.22)) * sideMask * 0.05;
-
-  vec3 slabColor = ambientGI + (kD * baseAlbedo / 3.14159265 + specular * 1.25) * NdotL * 1.32 + rimLight + chassisFlutes;
-  slabColor *= (1.0 - nodeAO * topMask);
-
-  // 2. Perimeter Border Traveling Light-Flow along the rounded-rect outer bevel & mid-trim band
-  vec2 localXY = pTop.xy - center;
-  float perimAngle = atan(localXY.y, localXY.x);
-  float perimFlow = pow(0.5 + 0.5 * sin(perimAngle * 2.0 - u_time * 1.15 + center.x * 0.005), 5.0);
-  float outerChamfer = aaLine(dTop + 1.0, 0.52) * topMask;
-
-  slabColor += rimHighlightCol * outerChamfer * (0.28 + focusAlpha * 0.36 + perimFlow * 0.32);
-  slabColor += midTrimAlbedo * midMask * (0.18 + focusAlpha * 0.24 + perimFlow * 0.22);
-
-  // Raymarch 3D Corner Props
-  vec4 propHit = shadeCornerProps(pPlane, raySlope, center, halfSize, theme, u_time, V);
-  slabColor = mix(slabColor, propHit.rgb, propHit.a);
-
-  vec3 shadowTint = (theme == 1)
-    ? vec3(0.015, 0.032, 0.068)
-    : (theme == 3)
-      ? vec3(0.012, 0.042, 0.058)
-      : vec3(0.008, 0.014, 0.036);
-
-  float finalAlpha = clamp(max(slabMask, propHit.a) + shadowAlpha, 0.0, 1.0);
-  vec3 finalRgb = mix(shadowTint, slabColor, clamp(max(slabMask, propHit.a) / max(finalAlpha, 1e-4), 0.0, 1.0));
+  vec3 shadowTint = vec3(0.008, 0.014, 0.032);
+  float finalAlpha = clamp(bodyAlpha + shadowAlpha, 0.0, 0.82);
+  vec3 finalRgb = mix(shadowTint, slabColor, clamp(bodyAlpha / max(finalAlpha, 1e-4), 0.0, 1.0));
   return vec4(finalRgb, finalAlpha);
 }
 
@@ -836,32 +559,29 @@ void main() {
   vec3 raySlope = u_depthAxis + u_perspK * (uv.x * u_rightAxis + uv.y * u_screenDownAxis);
   float slopeZ = abs(raySlope.z) > 1e-4 ? raySlope.z : -1e-4;
 
+  // Sleek 9px bevelled architectural plinth instead of a heavy 22px slab
   vec3 pTop = pPlane + raySlope * ((0.0 - pPlane.z) / slopeZ);
-  vec3 pMid = pPlane + raySlope * ((-7.0 - pPlane.z) / slopeZ);
-  vec3 pBot = pPlane + raySlope * ((-18.0 - pPlane.z) / slopeZ);
-  vec3 pShadow = pPlane + raySlope * ((-22.0 - pPlane.z) / slopeZ);
+  vec3 pBot = pPlane + raySlope * ((-9.0 - pPlane.z) / slopeZ);
+  vec3 pShadow = pPlane + raySlope * ((-16.0 - pPlane.z) / slopeZ);
 
   float cornerR = 18.0;
   float dTop = sdRoundBox2D(pTop.xy - center, halfSize, cornerR);
-  float dMid = sdRoundBox2D(pMid.xy - center, halfSize + vec2(3.5), cornerR + 2.5);
-  float dBot = sdRoundBox2D(pBot.xy - center, halfSize + vec2(7.0), cornerR + 5.0);
-  float dShadow = sdRoundBox2D(pShadow.xy - center - vec2(8.0, 12.0), halfSize + vec2(8.0), cornerR + 8.0);
+  float dBot = sdRoundBox2D(pBot.xy - center, halfSize + vec2(4.0), cornerR + 3.0);
+  float dShadow = sdRoundBox2D(pShadow.xy - center - vec2(5.0, 8.0), halfSize + vec2(5.0), cornerR + 6.0);
 
   float fwTop = clamp(fwidth(dTop), 0.5, 2.5);
   float fwBot = clamp(fwidth(dBot), 0.5, 2.5);
   float topMask = 1.0 - smoothstep(-fwTop * 0.5, fwTop * 0.5, dTop);
-  float midMask = (1.0 - smoothstep(-fwTop * 0.5, fwTop * 0.5, dMid)) * (1.0 - topMask);
-  float sideMask = (1.0 - smoothstep(-fwBot * 0.5, fwBot * 0.5, dBot)) * (1.0 - topMask) * (1.0 - midMask);
-  float slabMask = clamp(topMask + midMask + sideMask, 0.0, 1.0);
+  float sideMask = (1.0 - smoothstep(-fwBot * 0.5, fwBot * 0.5, dBot)) * (1.0 - topMask);
+  float slabMask = clamp(topMask + sideMask, 0.0, 1.0);
 
-  float shadowAlpha = (1.0 - smoothstep(-6.0, 34.0, dShadow)) * (0.42 + focusAlpha * 0.14) * (1.0 - slabMask);
+  float shadowAlpha = (1.0 - smoothstep(-4.0, 22.0, dShadow)) * (0.12 + focusAlpha * 0.10) * (1.0 - slabMask);
   if (slabMask < 0.003 && shadowAlpha < 0.003) {
     discard;
   }
 
-  // Subtle recessed rounded-square chamfer pad & soft contact AO under each 3D node (zero circular halos/rings)
+  // Soft contact AO under each 3D node
   float nodeAO = 0.0;
-  float nodePadWell = 0.0;
   for (int i = 0; i < 96; i++) {
     if (i >= u_nodeCount) break;
     vec3 np = u_nodePosType[i].xyz;
@@ -872,39 +592,38 @@ void main() {
       continue;
     }
     float lift = max(0.0, np.z);
-    vec2 rawDelta = pTop.xy - np.xy;
-    float dPad = sdRoundBox2D(rawDelta, vec2(13.5), 4.0);
-    nodePadWell = max(nodePadWell, 1.0 - smoothstep(-0.5, 1.0, dPad));
-
-    vec2 shadowCenter = np.xy + vec2(3.0 + lift * 0.2, 4.5 + lift * 0.28);
+    vec2 shadowCenter = np.xy + vec2(2.5 + lift * 0.2, 3.8 + lift * 0.25);
     float distS = length(pTop.xy - shadowCenter);
-    float shadowRadius = 18.0 + lift * 0.4;
+    float shadowRadius = 16.0 + lift * 0.35;
     float softPenumbra = exp(- (distS * distS) / (2.0 * shadowRadius * shadowRadius * 0.36));
-    nodeAO = max(nodeAO, clamp(softPenumbra * 0.38, 0.0, 0.55));
+    nodeAO = max(nodeAO, clamp(softPenumbra * 0.28, 0.0, 0.42));
   }
 
-  vec2 g2 = gradRoundBox2D(pTop.xy - center, halfSize, cornerR);
-  float bevelFactor = smoothstep(-5.5, 0.0, dTop);
-  vec3 topNormal = normalize(vec3(g2 * bevelFactor * 0.58, 1.0));
-  vec3 sideNormal = normalize(vec3(g2, 0.18));
-  vec3 N = normalize(mix(sideNormal, topNormal, topMask + midMask * 0.35));
+  float tilePitch = 56.0;
+  vec2 tileCell = floor(pTop.xy / tilePitch + 0.5);
+  vec2 tileDist = abs(fract(pTop.xy / tilePitch + 0.5) - 0.5) * tilePitch;
+  float seam = max(aaLine(tileDist.x, 0.0), aaLine(tileDist.y, 0.0));
+  float cellHash = hash21(tileCell);
+  float cellBreathe = pow(0.5 + 0.5 * sin(u_time * 1.5 + cellHash * 6.28318), 3.0);
+  float fiducialCross = max(
+    aaLine(tileDist.x, 0.0) * (1.0 - smoothstep(2.5, 3.8, tileDist.y)),
+    aaLine(tileDist.y, 0.0) * (1.0 - smoothstep(2.5, 3.8, tileDist.x))
+  );
 
-  vec3 V = normalize(-u_depthAxis);
-  vec3 Lkey = normalize(vec3(-0.48, -0.58, 0.66));
-  vec3 Lrim = normalize(vec3(0.62, 0.48, 0.62));
-  vec3 Hkey = normalize(V + Lkey);
+  vec2 localXY = pTop.xy - center;
+  float perimAngle = atan(localXY.y, localXY.x);
+  float perimFlow = pow(0.5 + 0.5 * sin(perimAngle * 2.0 - u_time * 1.15 + center.x * 0.005), 5.0);
+  float outerChamfer = aaLine(dTop + 0.8, 0.55) * topMask;
 
   vec4 curOut = evalSlabForTheme(
-    u_themeCode, pPlane, raySlope, pTop, pBot, center, halfSize,
-    dTop, topMask, midMask, sideMask, slabMask, shadowAlpha,
-    isPrinciple, focusAlpha, nodePadWell, nodeAO, N, V, Lkey, Lrim, Hkey
+    u_themeCode, pTop, center, dTop, topMask, sideMask, slabMask, shadowAlpha,
+    isPrinciple, focusAlpha, nodeAO, seam, fiducialCross, cellBreathe, outerChamfer, perimFlow
   );
 
   if (u_themeMix < 0.999 && u_prevThemeCode != u_themeCode) {
     vec4 prevOut = evalSlabForTheme(
-      u_prevThemeCode, pPlane, raySlope, pTop, pBot, center, halfSize,
-      dTop, topMask, midMask, sideMask, slabMask, shadowAlpha,
-      isPrinciple, focusAlpha, nodePadWell, nodeAO, N, V, Lkey, Lrim, Hkey
+      u_prevThemeCode, pTop, center, dTop, topMask, sideMask, slabMask, shadowAlpha,
+      isPrinciple, focusAlpha, nodeAO, seam, fiducialCross, cellBreathe, outerChamfer, perimFlow
     );
     float radialNorm = clamp(length(pTop.xy - u_lookAt.xy) / 1800.0, 0.0, 1.0);
     float localMix = smoothstep(0.0, 1.0, clamp(u_themeMix * 1.28 - radialNorm * 0.28, 0.0, 1.0));
@@ -916,7 +635,11 @@ void main() {
 `;
 
 // ============================================================================
-// PASS 2: 3D NODE SCULPTURES (COOK-TORRANCE GGX PBR + SUBSURFACE SCATTERING)
+// PASS 2: 3D NODE SCULPTURES (4 DISTINCT THEME MODEL FAMILIES + PBR + MORPH)
+// - Theme 0 (Deep Cosmos): Armillary Orreries, Star Crystals & Observatory Domes
+// - Theme 1 (Celestial Sky): Billowing 3D Cloud Cushions, Pagoda Eaves & Moon-Gates
+// - Theme 2 (Cyber Metropolis): Louvered Mainframes, Holo-Cubes & Twin Skyscrapers
+// - Theme 3 (Monument Oasis): Tapered Obelisks, Totem Cairns, Ziggurats & Desert Arches
 // ============================================================================
 
 const NODE_VERTEX_SHADER = `#version 300 es
@@ -954,10 +677,10 @@ vec2 projectWorldToCanvas(vec3 w) {
 
 void main() {
   vec3 basePos = a_posType.xyz;
-  float rx = 38.0;
-  float ry = 38.0;
+  float rx = 40.0;
+  float ry = 40.0;
   float zMin = -4.0;
-  float zMax = 56.0;
+  float zMax = 58.0;
 
   vec3 c0 = basePos + vec3(-rx, -ry, zMin);
   vec3 c1 = basePos + vec3( rx, -ry, zMin);
@@ -1051,98 +774,288 @@ mat2 rot2D(float a) {
   return mat2(c, -s, s, c);
 }
 
-// Returns vec2(signedDistance, materialPartId: 1.0 = body, 2.0 = luminous accent)
-vec2 mapSculpture(vec3 p, int theme, int arch, float time, float phase) {
-  float kSmooth = (theme == 1) ? 1.6 : (theme == 2) ? 2.2 : 0.75;
-  float bob = sin(time * 2.2 + phase) * 1.4;
+// Billowing 4-lobe 3D cloud cushion pedestal for Theme 1 (Celestial Sky)
+float sdCloudCushion(vec3 p) {
+  float c0 = sdSphere((p - vec3(0.0, 0.0, 4.0)) * vec3(1.0, 1.0, 1.45), 9.6);
+  float c1 = sdSphere(p - vec3(6.8, 2.2, 3.2), 6.2);
+  float c2 = sdSphere(p - vec3(-6.4, 2.8, 3.0), 6.0);
+  float c3 = sdSphere(p - vec3(0.4, -6.4, 3.0), 5.8);
+  return opSmoothUnion(opSmoothUnion(c0, c1, 2.6), opSmoothUnion(c2, c3, 2.6), 2.6);
+}
 
-  // Chamfered square mounting plinth at Z = 0..1.6 that sits inside the island's recessed square pad (zero circular base ring)
-  float basePlinthPad = sdRoundBox(p - vec3(0.0, 0.0, 1.2), vec3(12.2, 12.2, 1.2), 3.2);
-
-  float dBody = 1e5;
+// Theme 0: Deep Cosmos (宇宙星轨 — Armillary Orreries, Star Crystals & Observatory Domes)
+vec2 mapSculptureCosmos(vec3 p, int arch, float time, float phase, float bob) {
+  float plinth = sdCappedCylinder(p - vec3(0.0, 0.0, 2.2), 11.8, 2.2);
+  float dBody = plinth;
   float dAccent = 1e5;
 
   if (arch == 0) {
-    // FACT: Astrolabe / Sanctuary / Holo / Sundial Pillar + Levitating Core + Orbiting Gimbal
-    float basePlinth = sdCappedCylinder(p - vec3(0.0, 0.0, 4.0), 11.8, 3.0);
-    float colShaft = sdCappedCylinder(p - vec3(0.0, 0.0, 13.0), 7.8, 8.0);
-    dBody = opSmoothUnion(basePlinthPad, opSmoothUnion(basePlinth, colShaft, kSmooth), 0.8);
-
-    vec3 pOrb = p - vec3(0.0, 0.0, 27.5 + bob);
-    float orb = sdSphere(pOrb, 6.2);
-    vec3 pRing = pOrb;
-    pRing.xz = rot2D(0.42) * pRing.xz;
-    pRing.xy = rot2D(time * 0.9 + phase) * pRing.xy;
-    float orbitRing = sdTorus(pRing, vec2(10.2, 0.82));
-    dAccent = min(orb, orbitRing);
+    // Dual-Gimbal Armillary Sphere Orrery (双环浑天仪)
+    float stem = sdCappedCylinder(p - vec3(0.0, 0.0, 9.5), 4.6, 6.5);
+    dBody = opSmoothUnion(plinth, stem, 0.8);
+    vec3 pCenter = p - vec3(0.0, 0.0, 23.5 + bob);
+    float core = sdSphere(pCenter, 5.2);
+    vec3 r1 = pCenter;
+    r1.xy = rot2D(time * 0.85 + phase) * r1.xy;
+    r1.xz = rot2D(0.55) * r1.xz;
+    vec3 r2 = pCenter;
+    r2.xy = rot2D(-time * 0.65 - phase) * r2.xy;
+    r2.yz = rot2D(-0.55) * r2.yz;
+    float rings = min(sdTorus(r1, vec2(10.8, 0.9)), sdTorus(r2, vec2(8.6, 0.8)));
+    dBody = min(dBody, rings);
+    dAccent = core;
   } else if (arch == 1) {
-    // NOTE / HYPOTHESIS: Levitating Octahedral Crystal / Wind Spire
-    float basePed = sdCappedCylinder(p - vec3(0.0, 0.0, 3.6), 11.0, 2.6);
-    dBody = opSmoothUnion(basePlinthPad, basePed, 0.8);
-
+    // Astral Bipyramid Star-Crystal & Equatorial Halo
+    float baseCone = sdCappedCylinder(p - vec3(0.0, 0.0, 5.0), 8.2, 2.8);
+    dBody = opSmoothUnion(plinth, baseCone, 0.8);
     vec3 pGem = p - vec3(0.0, 0.0, 20.5 + bob * 1.2);
-    pGem.xy = rot2D(time * 0.55 + phase) * pGem.xy;
-    float gem = sdOctahedron(pGem * vec3(1.0, 1.0, 0.78), 13.8);
-    dBody = opSmoothUnion(dBody, gem, kSmooth * 0.5);
-
-    float core = sdSphere(p - vec3(0.0, 0.0, 20.5 + bob * 1.2), 5.2);
-    float midCollar = sdRoundBox(p - vec3(0.0, 0.0, 7.2), vec3(9.2, 9.2, 0.8), 2.0);
-    dAccent = min(core, midCollar);
+    pGem.xy = rot2D(time * 0.6 + phase) * pGem.xy;
+    float gem = sdOctahedron(pGem * vec3(1.0, 1.0, 0.72), 12.6);
+    dBody = min(dBody, gem);
+    float eqRing = sdTorus(p - vec3(0.0, 0.0, 20.5 + bob * 1.2), vec2(11.6, 0.85));
+    float core = sdSphere(p - vec3(0.0, 0.0, 20.5 + bob * 1.2), 4.6);
+    dAccent = min(eqRing, core);
   } else if (arch == 2) {
-    // DECISION / CONCLUSION: Stepped Citadel Tower + Levitating Sovereign Crown Beacon
-    float t1 = sdRoundBox(p - vec3(0.0, 0.0, 5.2), vec3(11.6, 11.6, 4.2), 2.4);
-    float t2 = sdRoundBox(p - vec3(0.0, 0.0, 13.5), vec3(8.6, 8.6, 5.2), 2.0);
-    float t3 = sdRoundBox(p - vec3(0.0, 0.0, 21.5), vec3(5.8, 5.8, 3.8), 1.5);
-    dBody = opSmoothUnion(basePlinthPad, opSmoothUnion(opSmoothUnion(t1, t2, kSmooth), t3, kSmooth), 0.8);
-
-    vec3 pCrown = p - vec3(0.0, 0.0, 30.5 + bob * 0.8);
-    pCrown.xy = rot2D(time * 0.7 + phase) * pCrown.xy;
-    float crownCore = sdOctahedron(pCrown, 5.4);
-    float waistCollar = sdRoundBox(p - vec3(0.0, 0.0, 9.5), vec3(10.4, 10.4, 0.9), 1.2);
-    dAccent = min(crownCore, waistCollar);
-  } else if (arch == 3) {
-    // PRINCIPLE: Grand Sanctuary Rotunda + Levitating Celestial Star
-    float base1 = sdCappedCylinder(p - vec3(0.0, 0.0, 3.6), 13.2, 2.6);
-    float base2 = sdCappedCylinder(p - vec3(0.0, 0.0, 8.5), 11.0, 3.0);
+    // Deep-Space Observatory Dome & Radio Spire (天文台穹顶与信标塔)
+    float drum = sdCappedCylinder(p - vec3(0.0, 0.0, 8.5), 10.2, 6.2);
     float dome = sdSphere(p - vec3(0.0, 0.0, 14.5), 10.0);
-    dBody = opSmoothUnion(basePlinthPad, opSmoothUnion(opSmoothUnion(base1, base2, kSmooth), dome, kSmooth * 1.1), 0.8);
-
-    vec3 pStar = p - vec3(0.0, 0.0, 28.5 + bob);
-    pStar.xy = rot2D(time * 0.65 + phase) * pStar.xy;
-    float starCore = sdOctahedron(pStar, 6.2);
-    float domeCollar = sdTorus(p - vec3(0.0, 0.0, 11.2), vec2(10.2, 0.85));
-    dAccent = min(starCore, domeCollar);
+    float spire = sdCappedCylinder(p - vec3(5.2, 0.0, 21.0), 1.4, 9.5);
+    dBody = opSmoothUnion(plinth, opSmoothUnion(drum, dome, 0.6), 0.6);
+    dBody = min(dBody, spire);
+    float beacon = sdSphere(p - vec3(5.2, 0.0, 32.5 + bob * 0.6), 2.8);
+    float waistRing = sdTorus(p - vec3(0.0, 0.0, 14.2), vec2(10.6, 0.85));
+    dAccent = min(beacon, waistRing);
+  } else if (arch == 3) {
+    // Grand Triple-Ring Planetarium (三环星象圣殿)
+    float dial = sdCappedCylinder(p - vec3(0.0, 0.0, 5.2), 12.6, 3.0);
+    vec3 pC = p - vec3(0.0, 0.0, 22.0 + bob);
+    vec3 a1 = pC; a1.xz = rot2D(time * 0.5 + phase) * a1.xz;
+    vec3 a2 = pC; a2.yz = rot2D(-time * 0.6 + phase) * a2.yz;
+    float cage = min(sdTorus(a1, vec2(12.2, 1.0)), sdTorus(a2, vec2(9.8, 0.9)));
+    dBody = min(opSmoothUnion(plinth, dial, 0.8), cage);
+    vec3 pStar = pC;
+    pStar.xy = rot2D(time * 0.8) * pStar.xy;
+    dAccent = min(sdOctahedron(pStar, 6.8), sdTorus(p - vec3(0.0, 0.0, 8.2), vec2(11.4, 0.85)));
   } else {
-    // FALSIFIED: Fractured Split Relic Monolith + Fault-Line Core
-    float base = sdCappedCylinder(p - vec3(0.0, 0.0, 3.4), 11.5, 2.4);
-    vec3 pShard = p - vec3(0.0, 0.0, 14.0);
-    pShard.xz = rot2D(0.24) * pShard.xz;
-    float box = sdRoundBox(pShard, vec3(7.6, 7.6, 10.5), 1.5);
-    float cleft = abs(pShard.x * 0.82 + pShard.z * 0.44 - 1.2) - 1.55;
-    float fractured = max(box, -cleft);
-    dBody = opSmoothUnion(basePlinthPad, opSmoothUnion(base, fractured, 0.8), 0.8);
-    dAccent = sdSphere(p - vec3(0.5, 0.0, 13.5), 4.2);
+    // Cleaved Asteroid Monolith
+    vec3 pShard = p - vec3(0.0, 0.0, 14.5);
+    pShard.xz = rot2D(0.28) * pShard.xz;
+    float rock = sdOctahedron(pShard * vec3(1.0, 1.0, 0.75), 13.5);
+    float cleft = abs(pShard.x * 0.8 + pShard.z * 0.45 - 1.0) - 1.5;
+    dBody = opSmoothUnion(plinth, max(rock, -cleft), 0.7);
+    dAccent = sdSphere(p - vec3(0.4, 0.0, 14.0), 4.2);
   }
-
   return (dAccent < dBody) ? vec2(dAccent, 2.0) : vec2(dBody, 1.0);
 }
 
-vec3 calcNormal(vec3 p, int theme, int arch, float time, float phase) {
+// Theme 1: Celestial Sky (天空浮岛 — Billowing 3D Cloud Cushions, Flying-Eave Pagodas & Moon-Gates)
+vec2 mapSculptureSky(vec3 p, int arch, float time, float phase, float bob) {
+  float cloudBase = sdCloudCushion(p);
+  float dBody = cloudBase;
+  float dAccent = 1e5;
+
+  if (arch == 0) {
+    // Sky Lantern Pagoda on Billowing Cloud (云端天灯阁)
+    float coreShaft = sdRoundBox(p - vec3(0.0, 0.0, 14.0), vec3(5.6, 5.6, 6.5), 1.4);
+    float roofEave = sdRoundBox(p - vec3(0.0, 0.0, 21.5), vec3(11.4, 11.4, 1.2), 1.0);
+    float roofCap = sdOctahedron((p - vec3(0.0, 0.0, 24.5)) * vec3(0.75, 0.75, 1.3), 7.2);
+    dBody = opSmoothUnion(cloudBase, min(coreShaft, opSmoothUnion(roofEave, roofCap, 1.2)), 1.6);
+    float lanternHeart = sdSphere(p - vec3(0.0, 0.0, 14.5), 6.2);
+    float finial = sdSphere(p - vec3(0.0, 0.0, 29.5 + bob), 3.0);
+    dAccent = min(lanternHeart, finial);
+  } else if (arch == 1) {
+    // Twisted Wind-Chime Spire & Orbiting Jade Pearls (御风螺旋晶柱)
+    vec3 pTwist = p - vec3(0.0, 0.0, 18.5 + bob);
+    pTwist.xy = rot2D(pTwist.z * 0.12 + time * 0.6 + phase) * pTwist.xy;
+    float spire = sdRoundBox(pTwist, vec3(4.5, 4.5, 10.5), 1.6);
+    dBody = opSmoothUnion(cloudBase, spire, 1.8);
+    float ang = time * 1.1 + phase;
+    vec2 orbitOff = vec2(cos(ang), sin(ang)) * 9.6;
+    float pearl1 = sdSphere(p - vec3(orbitOff, 17.5 + bob), 2.8);
+    float pearl2 = sdSphere(p - vec3(-orbitOff, 21.5 - bob), 2.5);
+    float topGem = sdOctahedron(p - vec3(0.0, 0.0, 32.0 + bob), 4.2);
+    dAccent = min(topGem, min(pearl1, pearl2));
+  } else if (arch == 2) {
+    // Three-Tier Flying-Eave Sanctuary Pagoda (三层飞檐天阙)
+    float core = sdRoundBox(p - vec3(0.0, 0.0, 16.0), vec3(5.8, 5.8, 9.5), 1.0);
+    float eave1 = sdRoundBox(p - vec3(0.0, 0.0, 10.5), vec3(12.2, 12.2, 1.1), 0.9);
+    float eave2 = sdRoundBox(p - vec3(0.0, 0.0, 17.5), vec3(9.8, 9.8, 1.0), 0.8);
+    float eave3 = sdRoundBox(p - vec3(0.0, 0.0, 24.5), vec3(7.4, 7.4, 0.9), 0.7);
+    dBody = opSmoothUnion(cloudBase, min(core, min(eave1, min(eave2, eave3))), 1.4);
+    float sunPearl = sdSphere(p - vec3(0.0, 0.0, 31.0 + bob), 3.8);
+    float eaveGlow = sdRoundBox(p - vec3(0.0, 0.0, 14.0), vec3(6.8, 6.8, 0.8), 0.6);
+    dAccent = min(sunPearl, eaveGlow);
+  } else if (arch == 3) {
+    // Celestial Vertical Moon-Gate Archway on Cloud (云端月洞圣拱门)
+    vec3 pGate = p - vec3(0.0, 0.0, 18.5);
+    float moonArch = sdTorus(pGate.xzy, vec2(10.5, 2.1));
+    dBody = opSmoothUnion(cloudBase, moonArch, 1.8);
+    vec3 pSun = p - vec3(0.0, 0.0, 18.5 + bob);
+    pSun.xy = rot2D(time * 0.7 + phase) * pSun.xy;
+    dAccent = sdOctahedron(pSun, 5.6);
+  } else {
+    // Weathered Sky Pillar on Dispersed Cloud
+    vec3 pCol = p - vec3(0.0, 0.0, 13.0);
+    pCol.xz = rot2D(0.32) * pCol.xz;
+    float brokenCol = sdCappedCylinder(pCol, 5.2, 7.5);
+    dBody = opSmoothUnion(cloudBase, brokenCol, 1.6);
+    dAccent = sdSphere(p - vec3(2.0, 0.0, 16.0), 3.6);
+  }
+  return (dAccent < dBody) ? vec2(dAccent, 2.0) : vec2(dBody, 1.0);
+}
+
+// Theme 2: Cyber Metropolis (赛博夜城 — Louvered Mainframes, Holo-Cubes & Twin Skyscrapers)
+vec2 mapSculptureCyber(vec3 p, int arch, float time, float phase, float bob) {
+  float pad = sdRoundBox(p - vec3(0.0, 0.0, 1.6), vec3(12.2, 12.2, 1.6), 1.0);
+  float dBody = pad;
+  float dAccent = 1e5;
+
+  if (arch == 0) {
+    // Louvered Blade-Server Mainframe Tower (赛博超算刀片塔)
+    float tower = sdRoundBox(p - vec3(0.0, 0.0, 14.5), vec3(7.2, 7.2, 11.5), 0.8);
+    float louvres = sin(p.z * 2.4) * 0.55;
+    dBody = min(pad, tower + louvres * step(5.0, p.z) * step(p.z, 24.0));
+    vec3 pCube = p - vec3(0.0, 0.0, 31.0 + bob);
+    pCube.xy = rot2D(time * 0.9 + phase) * pCube.xy;
+    float holoCube = sdRoundBox(pCube, vec3(3.6, 3.6, 3.6), 0.5);
+    float neonCore = sdRoundBox(p - vec3(0.0, 0.0, 14.5), vec3(7.6, 1.4, 9.5), 0.3);
+    dAccent = min(holoCube, neonCore);
+  } else if (arch == 1) {
+    // Holo-Projector Emitter & Tilted Spinning Data Cube (全息旋转数据魔方)
+    float emitter = sdRoundBox(p - vec3(0.0, 0.0, 4.5), vec3(9.4, 9.4, 2.0), 0.8);
+    dBody = min(pad, emitter);
+    vec3 pCube = p - vec3(0.0, 0.0, 20.5 + bob * 1.2);
+    pCube.xy = rot2D(time * 0.8 + phase) * pCube.xy;
+    pCube.xz = rot2D(0.68) * pCube.xz;
+    pCube.yz = rot2D(0.62) * pCube.yz;
+    float outerCube = sdRoundBox(pCube, vec3(6.6, 6.6, 6.6), 0.8);
+    dBody = min(dBody, outerCube);
+    float innerCore = sdOctahedron(p - vec3(0.0, 0.0, 20.5 + bob * 1.2), 6.2);
+    float emitterRing = sdRoundBox(p - vec3(0.0, 0.0, 6.8), vec3(6.8, 6.8, 0.6), 0.4);
+    dAccent = min(innerCore, emitterRing);
+  } else if (arch == 2) {
+    // Twin Asymmetric Megacorp Skyscrapers + Elevated Skybridge (双子赛博摩天楼与天桥)
+    float towerL = sdRoundBox(p - vec3(-5.2, 0.0, 15.5), vec3(4.0, 5.4, 13.0), 0.7);
+    float towerR = sdRoundBox(p - vec3(5.2, 0.0, 11.0), vec3(4.0, 5.4, 8.5), 0.7);
+    float bridge = sdRoundBox(p - vec3(0.0, 0.0, 15.0), vec3(5.6, 2.6, 1.8), 0.4);
+    dBody = min(pad, min(min(towerL, towerR), bridge));
+    float mast = sdCappedCylinder(p - vec3(-5.2, 0.0, 31.5), 0.9, 4.5);
+    float bridgeNeon = sdRoundBox(p - vec3(0.0, 0.0, 15.0), vec3(5.8, 3.0, 0.65), 0.2);
+    float roofCap = sdRoundBox(p - vec3(5.2, 0.0, 20.2), vec3(3.2, 4.4, 0.8), 0.3);
+    dAccent = min(mast, min(bridgeNeon, roofCap));
+  } else if (arch == 3) {
+    // Four-Pylon AI Fusion Core Citadel (四柱AI聚变核心塔)
+    vec3 q = vec3(abs(p.x) - 6.8, abs(p.y) - 6.8, p.z - 14.0);
+    float pylons = sdRoundBox(q, vec3(2.2, 2.2, 11.5), 0.6);
+    float topFrame = sdRoundBox(p - vec3(0.0, 0.0, 25.5), vec3(9.2, 9.2, 1.4), 0.8);
+    float frameHole = sdRoundBox(p - vec3(0.0, 0.0, 25.5), vec3(5.4, 5.4, 2.5), 0.4);
+    dBody = min(pad, min(pylons, max(topFrame, -frameHole)));
+    float aiCore = sdSphere(p - vec3(0.0, 0.0, 15.5 + bob), 5.6);
+    float topBeacon = sdOctahedron(p - vec3(0.0, 0.0, 31.5 + bob), 4.2);
+    dAccent = min(aiCore, topBeacon);
+  } else {
+    // Glitch-Sliced Displaced Cyber Monolith (故障错位方尖碑)
+    float sliceShift = (p.z > 10.0 && p.z < 18.0) ? 3.2 : ((p.z >= 18.0) ? -2.2 : 0.0);
+    float glitchBox = sdRoundBox(p - vec3(sliceShift, 0.0, 14.0), vec3(6.8, 6.8, 10.5), 0.7);
+    dBody = min(pad, glitchBox);
+    dAccent = sdRoundBox(p - vec3(0.0, 0.0, 14.0), vec3(4.2, 7.4, 2.2), 0.4);
+  }
+  return (dAccent < dBody) ? vec2(dAccent, 2.0) : vec2(dBody, 1.0);
+}
+
+// Theme 3: Monument Oasis (纪念碑绿洲 — Tapered Obelisks, Totem Cairns, Ziggurats & Sacred Arches)
+vec2 mapSculptureOasis(vec3 p, int arch, float time, float phase, float bob) {
+  float plinth = sdRoundBox(p - vec3(0.0, 0.0, 1.8), vec3(12.6, 12.6, 1.8), 0.8);
+  float dBody = plinth;
+  float dAccent = 1e5;
+
+  if (arch == 0) {
+    // Tapered Monument Survey Obelisk & Pyramidion (纪念碑方尖碑)
+    float hNorm = clamp((p.z - 3.0) / 24.0, 0.0, 1.0);
+    float halfW = mix(6.4, 3.0, hNorm);
+    float shaft = sdRoundBox(p - vec3(0.0, 0.0, 15.0), vec3(halfW, halfW, 11.5), 0.5);
+    float cap = sdOctahedron((p - vec3(0.0, 0.0, 26.5)) * vec3(1.0, 1.0, 0.85), 4.6);
+    dBody = min(plinth, min(shaft, cap));
+    float sunOrb = sdSphere(p - vec3(0.0, 0.0, 33.0 + bob), 3.4);
+    float band = sdRoundBox(p - vec3(0.0, 0.0, 8.0), vec3(6.2, 6.2, 0.75), 0.3);
+    dAccent = min(sunOrb, band);
+  } else if (arch == 1) {
+    // Balanced Desert Totem Stone Cairn (绿洲四层叠石图腾)
+    float s1 = sdRoundBox(p - vec3(0.0, 0.0, 5.5), vec3(8.8, 8.8, 2.4), 2.0);
+    float s2 = sdRoundBox(p - vec3(1.0, -0.6, 11.0), vec3(6.8, 6.8, 2.2), 1.8);
+    float s3 = sdRoundBox(p - vec3(-0.8, 0.8, 16.0), vec3(5.0, 5.0, 2.0), 1.6);
+    dBody = min(plinth, min(s1, min(s2, s3)));
+    vec3 pTop = p - vec3(0.0, 0.0, 24.0 + bob);
+    pTop.xy = rot2D(time * 0.6 + phase) * pTop.xy;
+    dAccent = sdOctahedron(pTop, 5.2);
+  } else if (arch == 2) {
+    // Four-Tier Stepped Mesoamerican Ziggurat Pyramid (四层阶梯太阳金字塔)
+    float t1 = sdRoundBox(p - vec3(0.0, 0.0, 5.0), vec3(11.4, 11.4, 2.2), 0.6);
+    float t2 = sdRoundBox(p - vec3(0.0, 0.0, 9.8), vec3(8.8, 8.8, 2.2), 0.6);
+    float t3 = sdRoundBox(p - vec3(0.0, 0.0, 14.6), vec3(6.2, 6.2, 2.2), 0.6);
+    float t4 = sdRoundBox(p - vec3(0.0, 0.0, 19.2), vec3(3.8, 3.8, 2.0), 0.5);
+    float stairs = sdRoundBox(p - vec3(0.0, 6.0, 9.5), vec3(2.4, 5.8, 6.2), 0.3);
+    dBody = min(plinth, min(min(min(t1, t2), min(t3, t4)), stairs));
+    vec3 pSun = p - vec3(0.0, 0.0, 27.5 + bob);
+    pSun.xy = rot2D(time * 0.75 + phase) * pSun.xy;
+    dAccent = sdOctahedron(pSun, 5.0);
+  } else if (arch == 3) {
+    // Monument Valley Twin-Pillar Sacred Archway & Portal Sun (纪念碑双柱圣拱门)
+    vec3 qCol = vec3(abs(p.x) - 6.6, p.y, p.z - 13.0);
+    float pillars = sdRoundBox(qCol, vec3(2.4, 3.4, 10.5), 0.6);
+    float lintel1 = sdRoundBox(p - vec3(0.0, 0.0, 24.5), vec3(10.4, 4.0, 2.0), 0.6);
+    float lintel2 = sdRoundBox(p - vec3(0.0, 0.0, 27.5), vec3(7.0, 3.2, 1.4), 0.5);
+    dBody = min(plinth, min(pillars, min(lintel1, lintel2)));
+    float portalSun = sdSphere(p - vec3(0.0, 0.0, 14.5 + bob), 4.6);
+    dAccent = portalSun;
+  } else {
+    // Toppled Desert Obelisk Ruin (断折方尖碑遗迹)
+    vec3 pLean = p - vec3(1.5, 0.0, 12.5);
+    pLean.xz = rot2D(0.42) * pLean.xz;
+    float brokenShaft = sdRoundBox(pLean, vec3(4.8, 4.8, 9.5), 0.6);
+    dBody = min(plinth, brokenShaft);
+    dAccent = sdSphere(p - vec3(-3.5, 0.0, 7.5), 3.8);
+  }
+  return (dAccent < dBody) ? vec2(dAccent, 2.0) : vec2(dBody, 1.0);
+}
+
+vec2 mapSculptureForTheme(vec3 p, int theme, int arch, float time, float phase) {
+  float bob = sin(time * 2.2 + phase) * 1.4;
+  if (theme == 1) return mapSculptureSky(p, arch, time, phase, bob);
+  if (theme == 2) return mapSculptureCyber(p, arch, time, phase, bob);
+  if (theme == 3) return mapSculptureOasis(p, arch, time, phase, bob);
+  return mapSculptureCosmos(p, arch, time, phase, bob);
+}
+
+// Evaluates current theme sculpture and smoothly morphs SDF geometry during theme transitions
+vec2 mapSculpture(vec3 p, int arch, float time, float phase) {
+  vec2 cur = mapSculptureForTheme(p, u_themeCode, arch, time, phase);
+  if (u_themeMix < 0.999 && u_prevThemeCode != u_themeCode) {
+    vec2 prev = mapSculptureForTheme(p, u_prevThemeCode, arch, time, phase);
+    float m = smoothstep(0.0, 1.0, u_themeMix);
+    float d = mix(prev.x, cur.x, m);
+    float mat = (m < 0.5) ? prev.y : cur.y;
+    return vec2(d, mat);
+  }
+  return cur;
+}
+
+vec3 calcNormal(vec3 p, int arch, float time, float phase) {
   const vec2 e = vec2(0.18, -0.18);
   return normalize(
-    e.xyy * mapSculpture(p + e.xyy, theme, arch, time, phase).x +
-    e.yyx * mapSculpture(p + e.yyx, theme, arch, time, phase).x +
-    e.yxy * mapSculpture(p + e.yxy, theme, arch, time, phase).x +
-    e.xxx * mapSculpture(p + e.xxx, theme, arch, time, phase).x
+    e.xyy * mapSculpture(p + e.xyy, arch, time, phase).x +
+    e.yyx * mapSculpture(p + e.yyx, arch, time, phase).x +
+    e.yxy * mapSculpture(p + e.yxy, arch, time, phase).x +
+    e.xxx * mapSculpture(p + e.xxx, arch, time, phase).x
   );
 }
 
-float calcSoftAO(vec3 pos, vec3 nor, int theme, int arch, float time, float phase) {
+float calcSoftAO(vec3 pos, vec3 nor, int arch, float time, float phase) {
   float occ = 0.0;
   float sca = 1.0;
   for (int i = 0; i < 4; i++) {
     float h = 1.2 + 3.2 * float(i) / 3.0;
-    float d = mapSculpture(pos + h * nor, theme, arch, time, phase).x;
+    float d = mapSculpture(pos + h * nor, arch, time, phase).x;
     occ += (h - d) * sca;
     sca *= 0.65;
   }
@@ -1193,34 +1106,34 @@ void getThemeNodeMaterials(
   out float sssStrength
 ) {
   if (theme == 1) {
-    // ── THEME 1: CELESTIAL SKY (Calibrated Twilight Celadon-Slate Ceramic & Jade) ──
-    bodyAlbedo = isEmphasized ? vec3(0.38, 0.48, 0.62) : vec3(0.28, 0.36, 0.48);
-    skyColor = vec3(0.45, 0.64, 0.85);
-    groundColor = vec3(0.16, 0.28, 0.44);
+    // ── THEME 1: CELESTIAL SKY (Soft Alabaster-Celadon Cloud & Jade Ceramic — distinct yet glare-free) ──
+    bodyAlbedo = isEmphasized ? vec3(0.52, 0.64, 0.68) : vec3(0.40, 0.52, 0.58);
+    skyColor = vec3(0.52, 0.72, 0.88);
+    groundColor = vec3(0.18, 0.34, 0.46);
     roughness = 0.28;
-    metallic = 0.18;
-    sssStrength = 0.28;
+    metallic = 0.14;
+    sssStrength = 0.32;
   } else if (theme == 2) {
-    // ── THEME 2: CYBER METROPOLIS (Brushed Gunmetal Chrome & Neon Core) ──
-    bodyAlbedo = isEmphasized ? vec3(0.18, 0.22, 0.34) : vec3(0.11, 0.14, 0.24);
-    skyColor = vec3(0.18, 0.52, 0.92);
-    groundColor = vec3(0.38, 0.08, 0.42);
+    // ── THEME 2: CYBER METROPOLIS (Brushed Dark Gunmetal Chrome & Neon Core) ──
+    bodyAlbedo = isEmphasized ? vec3(0.20, 0.25, 0.38) : vec3(0.12, 0.15, 0.26);
+    skyColor = vec3(0.18, 0.56, 0.96);
+    groundColor = vec3(0.42, 0.08, 0.45);
     roughness = 0.18;
     metallic = 0.68;
     sssStrength = 0.28;
   } else if (theme == 3) {
-    // ── THEME 3: MONUMENT OASIS (Calibrated Dusk Terracotta-Bronze & Turquoise/Gold) ──
-    bodyAlbedo = isEmphasized ? vec3(0.48, 0.35, 0.31) : vec3(0.36, 0.26, 0.24);
-    skyColor = vec3(0.62, 0.48, 0.38);
-    groundColor = vec3(0.12, 0.38, 0.42);
-    roughness = 0.46;
-    metallic = 0.14;
-    sssStrength = 0.22;
+    // ── THEME 3: MONUMENT OASIS (Warm Carved Sandstone-Terracotta & Turquoise/Gold) ──
+    bodyAlbedo = isEmphasized ? vec3(0.62, 0.43, 0.34) : vec3(0.50, 0.34, 0.27);
+    skyColor = vec3(0.72, 0.56, 0.42);
+    groundColor = vec3(0.14, 0.44, 0.48);
+    roughness = 0.44;
+    metallic = 0.12;
+    sssStrength = 0.24;
   } else {
-    // ── THEME 0: DEEP COSMOS (Anodized Starlight Titanium & Brass/Cyan Orrery) ──
-    bodyAlbedo = isEmphasized ? vec3(0.24, 0.30, 0.46) : vec3(0.16, 0.20, 0.34);
-    skyColor = vec3(0.42, 0.68, 1.0);
-    groundColor = vec3(0.12, 0.18, 0.36);
+    // ── THEME 0: DEEP COSMOS (Anodized Starlight Titanium-Blue & Brass/Cyan Orrery) ──
+    bodyAlbedo = isEmphasized ? vec3(0.28, 0.36, 0.54) : vec3(0.19, 0.25, 0.42);
+    skyColor = vec3(0.44, 0.70, 1.0);
+    groundColor = vec3(0.14, 0.20, 0.38);
     roughness = 0.22;
     metallic = 0.54;
     sssStrength = 0.24;
@@ -1258,7 +1171,7 @@ void main() {
 
   for (int i = 0; i < 40; i++) {
     vec3 p = ro + rd * t;
-    vec2 res = mapSculpture(p, u_themeCode, arch, u_time, animPhase);
+    vec2 res = mapSculpture(p, arch, u_time, animPhase);
     minDist = min(minDist, res.x);
     if (res.x < 0.16) {
       hit = true;
@@ -1275,12 +1188,12 @@ void main() {
   }
 
   vec3 pHit = ro + rd * t;
-  vec3 N = calcNormal(pHit, u_themeCode, arch, u_time, animPhase);
+  vec3 N = calcNormal(pHit, arch, u_time, animPhase);
   vec3 V = normalize(-rd);
   vec3 Lkey = normalize(vec3(-0.48, -0.58, 0.66));
   vec3 Lrim = normalize(vec3(0.65, 0.52, 0.55));
   vec3 Hkey = normalize(V + Lkey);
-  float ao = calcSoftAO(pHit, N, u_themeCode, arch, u_time, animPhase);
+  float ao = calcSoftAO(pHit, N, arch, u_time, animPhase);
 
   vec3 bodyAlbedo;
   vec3 skyColor;
@@ -1341,9 +1254,11 @@ void main() {
     : statusCol * smoothstep(10.0, 0.0, pHit.z) * 0.14;
 
   vec3 color = ambientGI + (kD * albedo / 3.14159265 + specular * 1.40) * NdotL * 1.42 * ao + sssCol + rimLight + emissive;
+  // Keep unselected nodes clearly visible in 3D space (gentle 78% brightness instead of vanishing)
+  color *= (0.55 + 0.45 * inSpotlight);
   color = acesFilm(color);
 
-  float alpha = (hit ? 1.0 : edgeAA) * inSpotlight;
+  float alpha = (hit ? 1.0 : edgeAA) * clamp(0.38 + 0.62 * inSpotlight, 0.0, 1.0);
   fragColor = vec4(color, alpha);
 }
 `;
@@ -1722,7 +1637,7 @@ export class KeystoneSdfStudioRenderer {
       this.nodeInstanceData[off + 5] = n.statusRgb[1];
       this.nodeInstanceData[off + 6] = n.statusRgb[2];
       this.nodeInstanceData[off + 7] = n.isFocused || n.isHovered ? 1.0 : 0.0;
-      this.nodeInstanceData[off + 8] = n.inSpotlight ? 1.0 : 0.25;
+      this.nodeInstanceData[off + 8] = n.inSpotlight ? 1.0 : 0.65;
       this.nodeInstanceData[off + 9] = n.animPhase;
     }
 

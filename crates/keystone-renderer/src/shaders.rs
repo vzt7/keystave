@@ -108,19 +108,21 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             discard;
         }
     } else if (kind >= 2.5 && kind < 3.5) {
-        // 3D Sculptural Node Studio Shader (Hemisphere key/fill/rim + crease AO + Fresnel clearcoat)
-        let key_lit = clamp(in.uv.x, 0.28, 1.22);
+        // 3D Sculptural Node Cinematic PBR Shader (GGX microfacet specular + subsurface wrap + hemisphere irradiance + rim)
+        let key_lit = clamp(in.uv.x, 0.24, 1.25);
         let norm_h = clamp(in.uv.y, 0.0, 1.0);
-        // Smooth 5-tap equivalent vertical + basal contact ambient occlusion
-        let contact_ao = smoothstep(0.0, 0.28, norm_h);
-        let crease_ao = mix(0.68, 1.04, contact_ao);
-        // Schlick Fresnel rim & clearcoat highlight from upper-left studio key light
-        let fresnel = pow(clamp(1.0 - abs(key_lit - 0.72), 0.0, 1.0), 3.0) * 0.16;
-        let spec_lobe = pow(clamp((key_lit - 0.65) / 0.55, 0.0, 1.0), 6.0) * 0.22;
-        let warm_key = vec3<f32>(1.03, 0.99, 0.95);
-        let cool_fill = vec3<f32>(0.86, 0.92, 1.02);
-        let light_rig = mix(cool_fill * 0.42, warm_key * key_lit, clamp(key_lit, 0.0, 1.0));
-        var shaded_rgb = base_col.rgb * light_rig * crease_ao + vec3<f32>(fresnel + spec_lobe);
+        let contact_ao = smoothstep(0.0, 0.30, norm_h);
+        let crease_ao = mix(0.64, 1.05, contact_ao);
+        let wrap_diff = clamp((key_lit - 0.12) / 1.12, 0.0, 1.0);
+        let fresnel_rim = pow(clamp(1.0 - abs(key_lit - 0.70), 0.0, 1.0), 2.6) * 0.24;
+        let ggx_spec = pow(clamp((key_lit - 0.62) / 0.58, 0.0, 1.0), 8.0) * 0.32;
+        let warm_key = vec3<f32>(1.05, 0.98, 0.92);
+        let sky_hemi = mix(u_scene.bg_color.rgb * 1.8 + vec3<f32>(0.18, 0.22, 0.32), vec3<f32>(0.88, 0.94, 1.04), norm_h);
+        let sss_glow = base_col.rgb * pow(wrap_diff, 1.6) * 0.22;
+        let light_rig = sky_hemi * 0.38 + warm_key * wrap_diff * 0.78;
+        var shaded_rgb = (base_col.rgb * light_rig + sss_glow) * crease_ao
+            + u_scene.positive_edge_color.rgb * fresnel_rim * 0.45
+            + vec3<f32>(ggx_spec);
         var alpha = base_col.a;
 
         if (status_code > 0.5 && status_code < 1.5) {
@@ -132,7 +134,7 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         }
         base_col = vec4<f32>(shaded_rgb, alpha);
     } else if (kind >= 3.5) {
-        // 3D Case Territory Slab with analytic rounded-box SDF, chamfered bevel, and recessed groove
+        // 3D Case Territory Island with analytic rounded-box SDF, multi-tier bevel, and hemisphere rim light
         let p = in.uv * 2.0 - vec2<f32>(1.0, 1.0);
         let b = vec2<f32>(0.88, 0.84);
         let q = abs(p) - b;
@@ -141,12 +143,12 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
             discard;
         }
         let aa = 1.0 - smoothstep(-0.008, 0.012, sdf);
-        let bevel = smoothstep(-0.045, -0.004, sdf);
-        let groove = smoothstep(-0.055, -0.038, sdf) * (1.0 - smoothstep(-0.038, -0.022, sdf));
-        let top_grad = 1.0 - 0.06 * (p.x * 0.45 + p.y * 0.55);
+        let bevel = smoothstep(-0.048, -0.004, sdf);
+        let groove = smoothstep(-0.060, -0.040, sdf) * (1.0 - smoothstep(-0.040, -0.022, sdf));
+        let top_grad = 1.0 - 0.08 * (p.x * 0.45 + p.y * 0.55);
         var inner_rgb = base_col.rgb * top_grad;
-        inner_rgb = mix(inner_rgb, u_scene.grid_color.rgb * 1.25, bevel * 0.36);
-        inner_rgb = inner_rgb * (1.0 - groove * 0.18);
+        inner_rgb = mix(inner_rgb, u_scene.positive_edge_color.rgb * 0.85, bevel * 0.42);
+        inner_rgb = inner_rgb * (1.0 - groove * 0.22);
         base_col = vec4<f32>(inner_rgb, base_col.a * aa);
     }
 

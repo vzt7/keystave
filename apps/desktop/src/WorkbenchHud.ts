@@ -146,7 +146,16 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
     </aside>
 
     <div class="unified-main-stage" data-active-stage="canvas" data-preview-layout="full-bleed">
-      <section class="obsidian-graph-pane wgpu-viewport-host" data-fps-budget="120fps" data-drift-error="${snapshot.latest_frame.max_anchor_drift_error}" data-world-sim="${worldProfile}" data-2d-ux="workflow-ports" data-3d-ux="isometric-lowpoly-sandbox" data-3d-theme-models="maquette,glass,tabletop,terrain" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-zoom-text-jitter="none" data-layout-algorithms="dag_layered,chronological,radial_hub,compact_matrix" data-edge-ux="soft-spline-camera-reactive" data-3d-territory-padding="spacious" data-bottom-left-card="removed" data-territory-ux="faded-focus-reactive-tilted-ground" data-node-drag="free-autosave" data-hover-ux="single-node-lift-only" data-select-ux="causal-chain-highlight" data-source-provenance="optional-citation-links">
+      <section class="obsidian-graph-pane wgpu-viewport-host" id="obsidian-graph-pane" data-fps-budget="120fps" data-drift-error="${snapshot.latest_frame.max_anchor_drift_error}" data-world-sim="${worldProfile}" data-2d-ux="workflow-ports" data-3d-ux="isometric-lowpoly-sandbox" data-3d-theme-models="maquette,glass,tabletop,terrain" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-zoom-text-jitter="none" data-layout-algorithms="dag_layered,chronological,radial_hub,compact_matrix" data-edge-ux="soft-spline-camera-reactive" data-3d-territory-padding="spacious" data-bottom-left-card="removed" data-territory-ux="faded-focus-reactive-tilted-ground" data-node-drag="free-autosave" data-hover-ux="single-node-lift-only" data-select-ux="causal-chain-highlight" data-source-provenance="optional-citation-links" data-canvas-scope="project" data-file-scope-behavior="dim-and-disable-other-docs">
+        <div class="pane-tab-bar">
+          <div class="pane-tab-group">
+            <button type="button" class="ks-btn" id="scope-toggle-btn" data-canvas-scope="project">
+              <span id="scope-toggle-label" data-i18n="canvas.allDocs">全部文档</span>
+              <span class="scope-doc-count" id="scope-doc-count">${snapshot.vault_files.length}</span>
+            </button>
+            <button type="button" class="ks-btn" id="toggle-project-overview-btn"><span data-i18n="canvas.overview">项目总览</span></button>
+          </div>
+        </div>
         <div class="wgpu-telemetry-pill">
           wgpu ${(snapshot.latest_frame.frame_time_micros / 1000).toFixed(2)}ms · ${snapshot.latest_frame.node_count} nodes · ${snapshot.latest_frame.edge_count} edges
         </div>

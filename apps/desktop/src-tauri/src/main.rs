@@ -1754,6 +1754,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     white-space: nowrap;
     flex-shrink: 0;
   }
+  #scope-toggle-btn[data-canvas-scope="file"] .scope-doc-count {
+    background: rgba(217, 119, 87, 0.16);
+    color: #f3b89f;
+    border-color: rgba(217, 119, 87, 0.36);
+  }
 
   /* ── Item 1: Unified Hover-Droplist + Click-Cycle Toolbar Buttons (Layout & 2D/3D/Viewport) ── */
   .ks-toolbar-dropdown {
@@ -6540,15 +6545,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     <div class="unified-main-stage" id="unified-main-stage" data-stage-mode="canvas" data-drawer-state="peek">
 
       <!-- Layer A: Full-Bleed Spatial Canvas (2D Workflow UX ⇄ 3D Isometric Low-Poly Sandbox) -->
-      <section class="obsidian-graph-pane" id="obsidian-graph-pane" data-3d-theme-models="maquette,glass,tabletop,terrain" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none">
+      <section class="obsidian-graph-pane" id="obsidian-graph-pane" data-3d-theme-models="maquette,glass,tabletop,terrain" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-canvas-scope="project" data-file-scope-behavior="dim-and-disable-other-docs">
         <div class="pane-tab-bar">
           <div class="pane-tab-group">
-            <button class="ks-btn active" id="scope-btn-project">
+            <button type="button" class="ks-btn" id="scope-toggle-btn" data-canvas-scope="project" title="点击切换：全部文档 / 当前文档（置灰其他文档且不可选）">
               <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layers_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 8.5 12 14l10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/><path d="m2 17.5 10 5.5 10-5.5"/></svg>
-              <span data-i18n="canvas.allDocs">全部文档</span>
-              <span class="scope-doc-count">4 Docs</span>
+              <span id="scope-toggle-label" data-i18n="canvas.allDocs">全部文档</span>
+              <span class="scope-doc-count" id="scope-doc-count">4</span>
             </button>
-            <button class="ks-btn" id="scope-btn-file"><span data-i18n="canvas.currentDoc">当前文档</span></button>
             <button class="ks-btn" id="toggle-project-overview-btn"><span data-i18n="canvas.overview">项目总览</span></button>
           </div>
           <div class="pane-tab-group">

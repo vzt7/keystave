@@ -6372,7 +6372,8 @@ function startDioramaAndBoardLoop() {
     ctx!.save();
     ctx!.scale(dpr, dpr);
 
-    const theme = SNAP?.active_theme_id ?? "maquette";
+    const rawTheme = SNAP?.active_theme_id ?? "maquette";
+    const { activeTheme: theme } = stepThemeTransition(rawTheme, dt);
 
     // 1. Screen-Space Ambient Canvas Backdrop
     drawScreenBackdrop(ctx!, w, h, theme, activeViewMode, animTick);
@@ -6408,6 +6409,49 @@ function startDioramaAndBoardLoop() {
   }
 
   requestAnimationFrame(renderFrame);
+}
+
+let themeTransitionFrom = "maquette";
+let themeTransitionTo = "maquette";
+let themeTransitionMix = 1.0;
+
+function stepThemeTransition(
+  targetTheme: string,
+  dt: number,
+): { prevTheme: string; activeTheme: string; mix: number } {
+  if (targetTheme !== themeTransitionTo) {
+    themeTransitionFrom = themeTransitionMix < 0.5 ? themeTransitionFrom : themeTransitionTo;
+    themeTransitionTo = targetTheme;
+    themeTransitionMix = 0.0;
+  }
+  if (themeTransitionMix < 1.0) {
+    const safeDt = Number.isFinite(dt) ? Math.min(0.08, Math.max(0.008, dt)) : 0.016;
+    themeTransitionMix = Math.min(1.0, themeTransitionMix + safeDt * 2.25);
+  }
+  return {
+    prevTheme: themeTransitionFrom,
+    activeTheme: themeTransitionTo,
+    mix: themeTransitionMix,
+  };
+}
+
+function lerpHexColor(hexA: string, hexB: string, t: number): string {
+  if (t >= 0.999 || hexA === hexB) return hexB;
+  if (t <= 0.001) return hexA;
+  const smoothT = t * t * (3 - 2 * t);
+  const a = hexA.replace("#", "").trim();
+  const b = hexB.replace("#", "").trim();
+  if (a.length !== 6 || b.length !== 6) return hexB;
+  const rA = parseInt(a.slice(0, 2), 16);
+  const gA = parseInt(a.slice(2, 4), 16);
+  const bA = parseInt(a.slice(4, 6), 16);
+  const rB = parseInt(b.slice(0, 2), 16);
+  const gB = parseInt(b.slice(2, 4), 16);
+  const bB = parseInt(b.slice(4, 6), 16);
+  const r = Math.round(rA + (rB - rA) * smoothT);
+  const g = Math.round(gA + (gB - gA) * smoothT);
+  const bl = Math.round(bA + (bB - bA) * smoothT);
+  return `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${bl.toString(16).padStart(2, "0")}`;
 }
 
 let activeSandboxLookAtX = 620;
@@ -6478,6 +6522,16 @@ export function unprojectSandboxScreenDeltaToGround(
   return rig.unprojectDeltaToGround(dxWorld, dyWorld);
 }
 
+function getThemeFallbackBgHex(theme: string): string {
+  return theme === "glass"
+    ? "#081020"
+    : theme === "tabletop"
+      ? "#050710"
+      : theme === "terrain"
+        ? "#06141D"
+        : "#060915";
+}
+
 function drawScreenBackdrop(
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -6518,14 +6572,11 @@ function drawScreenBackdrop(
     return;
   }
 
-  ctx.fillStyle =
-    theme === "glass"
-      ? "#0B1628"
-      : theme === "tabletop"
-        ? "#060812"
-        : theme === "terrain"
-          ? "#0A2229"
-          : "#060915";
+  ctx.fillStyle = lerpHexColor(
+    getThemeFallbackBgHex(themeTransitionFrom),
+    getThemeFallbackBgHex(theme),
+    themeTransitionMix,
+  );
   ctx.fillRect(0, 0, w, h);
 
   if (!SNAP || !SNAP.scene) {
@@ -6538,6 +6589,8 @@ function drawScreenBackdrop(
       panY,
       zoom,
       theme,
+      prevTheme: themeTransitionFrom,
+      themeMix: themeTransitionMix,
       rig: activeSandboxCameraRig,
       animTick,
       slabs: [],
@@ -7387,7 +7440,11 @@ function render3DIsometricSandboxScene(
             : archetype === "falsified_relic"
               ? 4
               : 0;
-    const accentHex = statusAccentColor(item.effectiveStatus, item.node.branch_id, theme);
+    const accentHex = lerpHexColor(
+      statusAccentColor(item.effectiveStatus, item.node.branch_id, themeTransitionFrom),
+      statusAccentColor(item.effectiveStatus, item.node.branch_id, theme),
+      themeTransitionMix,
+    );
     return {
       wx: item.wx,
       wy: item.wy,
@@ -7411,6 +7468,8 @@ function render3DIsometricSandboxScene(
     panY,
     zoom,
     theme,
+    prevTheme: themeTransitionFrom,
+    themeMix: themeTransitionMix,
     rig,
     animTick,
     slabs: sdfSlabs,
@@ -7422,7 +7481,7 @@ function render3DIsometricSandboxScene(
     sharedSdfStudioRenderer.renderBackdropPass(ctx, sdfScene);
   }
 
-  // ── Layer 1: GPU Per-Pixel SDF Raymarched Multi-Tiered Territory Islands + Inlaid Node Sockets + 3D Corner Props ──
+  // ── Layer 1: GPU Per-Pixel SDF Raymarched Multi-Tiered Territory Islands + 3D Corner Props ──
   const gpuSlabsRendered = sharedSdfStudioRenderer.renderSlabsPass(ctx, sdfScene);
   for (const t of preparedTerritories) {
     const clampedMaxX = Math.max(t.smoothBnd.minX + 220, t.smoothBnd.maxX);
@@ -7467,7 +7526,31 @@ function render3DIsometricSandboxScene(
     }
   }
 
-  // ── Layer 2: Integrated 3D Architectural Conduit System (底层嵌入导槽 + 竖向立柱 + 护套能量拱桥) ──
+  // ── Layer 2: Shadowless 3D Causal Light-Threads (无地面投影 · 纯净悬空流光能量弧) ──
+  const resolveEdgePipeColorForTheme = (
+    th: string,
+    isNeg: boolean,
+    isWhatIf: boolean,
+    isCrossDoc: boolean,
+  ): string => {
+    if (isNeg) {
+      return th === "terrain" ? "#FB7185" : th === "tabletop" ? "#F43F5E" : "#F87171";
+    }
+    if (isWhatIf) {
+      return th === "tabletop" ? "#E879F9" : "#A78BFA";
+    }
+    if (isCrossDoc) {
+      return "#FBBF24";
+    }
+    return th === "glass"
+      ? "#10B981"
+      : th === "tabletop"
+        ? "#06B6D4"
+        : th === "terrain"
+          ? "#F59E0B"
+          : "#38BDF8";
+  };
+
   let edgeIdx = 0;
   for (const e of SNAP.scene.edges) {
     edgeIdx++;
@@ -7485,107 +7568,28 @@ function render3DIsometricSandboxScene(
       selectedCleanId !== null && (sClean === selectedCleanId || tClean === selectedCleanId);
     const inSpot = !spotlightSet || (spotlightSet.has(sClean) && spotlightSet.has(tClean));
 
-    // Harmonized World-Scene edge color palette (`maquette` Cosmos, `glass` Sky, `tabletop` Cyber, `terrain` Oasis)
-    const pipeColor = isNeg
-      ? theme === "terrain"
-        ? "#FB7185"
-        : theme === "tabletop"
-          ? "#F43F5E"
-          : "#F87171"
-      : isWhatIf
-        ? theme === "tabletop"
-          ? "#E879F9"
-          : "#A78BFA"
-        : isCrossDoc
-          ? "#FBBF24"
-          : theme === "glass"
-            ? "#10B981" // Celestial Sky: serene jade-emerald sanctuary stream
-            : theme === "tabletop"
-              ? "#06B6D4" // Cyber Metropolis: electric neon cyan data-bus
-              : theme === "terrain"
-                ? "#F59E0B" // Monument Oasis: sacred sun-gold aqueduct thread
-                : "#38BDF8"; // Deep Cosmos (`maquette`): astral starlight cyan-blue orbit
-
-    const casingColor =
-      theme === "glass"
-        ? "rgba(30, 58, 95, 0.55)"
-        : theme === "terrain"
-          ? "rgba(68, 42, 34, 0.58)"
-          : "rgba(7, 11, 22, 0.72)";
+    const pipeColor = lerpHexColor(
+      resolveEdgePipeColorForTheme(themeTransitionFrom, isNeg, isWhatIf, isCrossDoc),
+      resolveEdgePipeColorForTheme(theme, isNeg, isWhatIf, isCrossDoc),
+      themeTransitionMix,
+    );
 
     // Steady, world-locked edge opacity & constant-velocity particle phase (zero flicker or phase drift on zoom/pan)
     const edgeAlpha = isDirectSelected
-      ? 0.96
+      ? 0.94
       : selectedCleanId !== null
         ? inSpot
-          ? 0.68
-          : 0.11
-        : 0.52;
+          ? 0.64
+          : 0.09
+        : 0.46;
 
     ctx.save();
 
-    // 2A. Deck-Level Inlaid Ground Conduit Track & Socket Rings (Z = 0)
-    // Physically embeds the causal route into the territory island floor between source & target sockets!
-    const deckSpline = computeLayoutAwareSoftSpline(
-      s.tileX,
-      s.tileY,
-      tNode.tileX,
-      tNode.tileY,
-      activeLayoutAlgo,
-      0,
-    );
-
-    ctx.globalAlpha = edgeAlpha * (isCrossDoc ? 0.28 : 0.46);
-    ctx.strokeStyle = casingColor;
-    ctx.lineWidth = isDirectSelected ? 3.2 : 2.2;
-    ctx.beginPath();
-    ctx.moveTo(s.tileX, s.tileY);
-    ctx.bezierCurveTo(
-      deckSpline.c1x,
-      deckSpline.c1y,
-      deckSpline.c2x,
-      deckSpline.c2y,
-      tNode.tileX,
-      tNode.tileY,
-    );
-    ctx.stroke();
-
-    ctx.globalAlpha = edgeAlpha * (isCrossDoc ? 0.24 : 0.38);
-    ctx.strokeStyle = pipeColor;
-    ctx.lineWidth = isDirectSelected ? 1.25 : 0.85;
-    if (isCrossDoc) {
-      ctx.setLineDash([4, 4]);
-    }
-    ctx.beginPath();
-    ctx.moveTo(s.tileX, s.tileY);
-    ctx.bezierCurveTo(
-      deckSpline.c1x,
-      deckSpline.c1y,
-      deckSpline.c2x,
-      deckSpline.c2y,
-      tNode.tileX,
-      tNode.tileY,
-    );
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    // 2B. Vertical 3D Pylon Risers connecting Deck Sockets (tileX, tileY) to Sculpture Crowns (roofX, roofY)
+    // Pure Elevated 3D Arch Spline between Sculpture Crowns (roofX, roofY) — Zero Ground Projection!
     const startX = s.roofX;
     const startY = s.roofY;
     const endX = tNode.roofX;
     const endY = tNode.roofY;
-
-    ctx.globalAlpha = edgeAlpha * 0.42;
-    ctx.strokeStyle = pipeColor;
-    ctx.lineWidth = isDirectSelected ? 1.35 : 0.95;
-    ctx.beginPath();
-    ctx.moveTo(s.tileX, s.tileY);
-    ctx.lineTo(startX, startY);
-    ctx.moveTo(tNode.tileX, tNode.tileY);
-    ctx.lineTo(endX, endY);
-    ctx.stroke();
-
-    // 2C. Elevated 3D Cased Structural Arch between Sculpture Crowns (roofX, roofY)
     const archH = isCrossDoc ? 34 : 18;
     const roofSpline = computeLayoutAwareSoftSpline(
       startX,
@@ -7596,25 +7600,10 @@ function render3DIsometricSandboxScene(
       archH,
     );
 
-    // Pass 1: Architectural Outer Conduit Casing + Soft Optical Halo
-    ctx.globalAlpha = edgeAlpha * 0.55;
-    ctx.strokeStyle = casingColor;
-    ctx.lineWidth = isDirectSelected ? 4.4 : isCrossDoc ? 3.4 : 2.8;
-    ctx.beginPath();
-    ctx.moveTo(startX, startY);
-    ctx.bezierCurveTo(
-      roofSpline.c1x,
-      roofSpline.c1y,
-      roofSpline.c2x,
-      roofSpline.c2y,
-      endX,
-      endY,
-    );
-    ctx.stroke();
-
-    ctx.globalAlpha = edgeAlpha * (theme === "terrain" ? 0.20 : 0.26);
+    // Pass 1: Soft Optical Bloom Halo (zero dark shadow under-stroke)
+    ctx.globalAlpha = edgeAlpha * 0.22;
     ctx.strokeStyle = pipeColor;
-    ctx.lineWidth = isDirectSelected ? 5.6 : isCrossDoc ? 4.0 : 3.0;
+    ctx.lineWidth = isDirectSelected ? 4.8 : isCrossDoc ? 3.4 : 2.5;
     ctx.beginPath();
     ctx.moveTo(startX, startY);
     ctx.bezierCurveTo(
@@ -7630,7 +7619,7 @@ function render3DIsometricSandboxScene(
     // Pass 2: Crisp Luminous Core Energy Filament
     ctx.globalAlpha = edgeAlpha;
     ctx.strokeStyle = pipeColor;
-    ctx.lineWidth = isDirectSelected ? 2.1 : isCrossDoc ? 1.6 : 1.25;
+    ctx.lineWidth = isDirectSelected ? 2.0 : isCrossDoc ? 1.5 : 1.15;
     if (isNeg) {
       ctx.setLineDash([6, 4]);
       ctx.lineDashOffset = -(animTick * 22);
@@ -7652,27 +7641,13 @@ function render3DIsometricSandboxScene(
     ctx.setLineDash([]);
     ctx.lineDashOffset = 0;
 
-    // Pass 3: Precision Dual-Ring 3D Emitter/Receiver Collars & Directional Chevron
+    // Pass 3: Theme-Coordinated 3D Emitter/Receiver Terminals & Directional Chevron
     if (isDirectSelected || (inSpot && edgeAlpha > 0.24)) {
-      const collarR = isDirectSelected ? 3.6 : 2.7;
-      ctx.globalAlpha = edgeAlpha * 0.85;
-      ctx.fillStyle = "#090D18";
-      ctx.strokeStyle = pipeColor;
-      ctx.lineWidth = 1.15;
-      ctx.beginPath();
-      ctx.arc(startX, startY, collarR, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(endX, endY, collarR, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
       ctx.globalAlpha = edgeAlpha;
-      ctx.fillStyle = theme === "tabletop" ? "#E879F9" : "#FAF9F5";
+      ctx.fillStyle = pipeColor;
       ctx.beginPath();
-      ctx.arc(startX, startY, isDirectSelected ? 1.7 : 1.25, 0, Math.PI * 2);
-      ctx.arc(endX, endY, isDirectSelected ? 1.7 : 1.25, 0, Math.PI * 2);
+      ctx.arc(startX, startY, isDirectSelected ? 2.3 : 1.7, 0, Math.PI * 2);
+      ctx.arc(endX, endY, isDirectSelected ? 2.3 : 1.7, 0, Math.PI * 2);
       ctx.fill();
 
       const pNear = evalCubicBezier(
@@ -7698,9 +7673,9 @@ function render3DIsometricSandboxScene(
         0.78,
       );
       const tangAngle = Math.atan2(pNear.y - pPrev.y, pNear.x - pPrev.x);
-      const chevLen = isDirectSelected ? 5.4 : 4.2;
+      const chevLen = isDirectSelected ? 5.2 : 4.0;
       ctx.strokeStyle = pipeColor;
-      ctx.lineWidth = isDirectSelected ? 1.6 : 1.2;
+      ctx.lineWidth = isDirectSelected ? 1.5 : 1.15;
       ctx.beginPath();
       ctx.moveTo(
         pNear.x - Math.cos(tangAngle - 0.48) * chevLen,
@@ -8344,16 +8319,31 @@ function drawLowPolySandboxIsland(
   ctx.fill();
   ctx.restore();
 
-  const wallBaseHex =
-    theme === "glass"
-      ? "#94A3B8"
-      : theme === "tabletop"
+  const resolveWallHex = (t: string) =>
+    t === "glass"
+      ? "#152338"
+      : t === "tabletop"
         ? "#0F172A"
-        : theme === "terrain"
-          ? "#9A4E40"
+        : t === "terrain"
+          ? "#24191E"
           : isPrinciple
             ? "#1E1B4B"
             : "#0F172A";
+  const resolveDeckHex = (t: string) =>
+    t === "glass"
+      ? "#1B273A"
+      : t === "tabletop"
+        ? "#0B1120"
+        : t === "terrain"
+          ? "#2A1F24"
+          : isPrinciple
+            ? "#161B36"
+            : "#10172E";
+
+  const wallBaseHex =
+    themeTransitionMix < 0.999 && themeTransitionFrom !== theme
+      ? lerpHexColor(resolveWallHex(themeTransitionFrom), resolveWallHex(theme), themeTransitionMix)
+      : resolveWallHex(theme);
 
   ctx.save();
   ctx.globalAlpha = basePlateAlpha * 0.94;
@@ -8384,15 +8374,9 @@ function drawLowPolySandboxIsland(
   ctx.save();
   ctx.globalAlpha = basePlateAlpha;
   ctx.fillStyle =
-    theme === "glass"
-      ? "#D6E8E0"
-      : theme === "tabletop"
-        ? "#0B1120"
-        : theme === "terrain"
-          ? "#C87A65"
-          : isPrinciple
-            ? "#161B36"
-            : "#10172E";
+    themeTransitionMix < 0.999 && themeTransitionFrom !== theme
+      ? lerpHexColor(resolveDeckHex(themeTransitionFrom), resolveDeckHex(theme), themeTransitionMix)
+      : resolveDeckHex(theme);
   traceProjectedRing(topRing);
   ctx.fill();
   ctx.strokeStyle = `rgba(255, 255, 255, ${(0.09 + focusAlpha * 0.22).toFixed(3)})`;

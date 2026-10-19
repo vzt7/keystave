@@ -6412,7 +6412,6 @@ function startDioramaAndBoardLoop() {
 
 let activeSandboxLookAtX = 620;
 let activeSandboxLookAtY = 320;
-const SANDBOX_GRID_STEP = 76;
 let activeSandboxCameraRig = new KeystoneCameraRig3D({
   yaw: cameraYaw,
   pitch: cameraPitch,
@@ -6511,310 +6510,39 @@ function drawScreenBackdrop(
     return;
   }
 
-  // In native Tauri v2 + wgpu mode, clear the canvas so the 120fps Metal wgpu studio surface shines through!
+  // In 3D mode, render the Full-Screen GPU Volumetric Environment & Cinematic Skybox Pass
+  // (Zero 2D wireframe grid lines that clash with natural/cinematic worlds!)
   if (nativeWgpuUnderlay) {
     ctx.clearRect(0, 0, w, h);
-  } else {
-    ctx.save();
-    // 1. Harmonious World-Scene Skybox Base Fill & Atmospheric Glows (100% pitch/tilt stable)
-    if (theme === "glass") {
-      // 天空浮岛 (Celestial Sky Sanctuary): Deep twilight-azure sky + warm golden-hour cloud glow
-      ctx.fillStyle = "#0B1628";
-      ctx.fillRect(0, 0, w, h);
-
-      const sunGlow = ctx.createRadialGradient(
-        w * 0.72,
-        h * 0.18,
-        10,
-        w * 0.72,
-        h * 0.18,
-        Math.max(w, h) * 0.65,
-      );
-      sunGlow.addColorStop(0, "rgba(251, 191, 36, 0.13)");
-      sunGlow.addColorStop(0.45, "rgba(56, 189, 248, 0.09)");
-      sunGlow.addColorStop(1, "rgba(11, 22, 40, 0.0)");
-      ctx.fillStyle = sunGlow;
-      ctx.fillRect(0, 0, w, h);
-
-      // Soft drifting distant cloud wisps (parallax-locked to panX/panY with gentle wind drift)
-      const cloudBands = [
-        { x: 0.18, y: 0.14, rx: 140, ry: 26, alpha: 0.045, speed: 4.5 },
-        { x: 0.56, y: 0.10, rx: 185, ry: 32, alpha: 0.04, speed: 3.2 },
-        { x: 0.84, y: 0.22, rx: 155, ry: 28, alpha: 0.05, speed: 5.1 },
-        { x: 0.28, y: 0.86, rx: 190, ry: 34, alpha: 0.035, speed: 3.8 },
-      ];
-      for (const cb of cloudBands) {
-        const cx =
-          (((cb.x * w + panX * 0.05 + animTick * cb.speed) % (w + 320)) + (w + 320)) %
-            (w + 320) -
-          160;
-        const cy = cb.y * h + Math.sin(animTick * 0.35 + cb.x * 6) * 4;
-        ctx.fillStyle = `rgba(224, 242, 254, ${cb.alpha})`;
-        ctx.beginPath();
-        ctx.ellipse(cx, cy, cb.rx, cb.ry, 0, 0, Math.PI * 2);
-        ctx.ellipse(cx - cb.rx * 0.42, cy + 5, cb.rx * 0.65, cb.ry * 0.8, 0, 0, Math.PI * 2);
-        ctx.ellipse(cx + cb.rx * 0.45, cy + 4, cb.rx * 0.6, cb.ry * 0.75, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else if (theme === "tabletop") {
-      // 赛博夜城 (Cyber Metropolis): Midnight obsidian-violet sky + dual cyan/magenta neon smog + distant skyline
-      ctx.fillStyle = "#060611";
-      ctx.fillRect(0, 0, w, h);
-
-      const cyanBloom = ctx.createRadialGradient(
-        w * 0.25,
-        h * 0.22,
-        12,
-        w * 0.25,
-        h * 0.22,
-        Math.max(w, h) * 0.58,
-      );
-      cyanBloom.addColorStop(0, "rgba(6, 182, 212, 0.13)");
-      cyanBloom.addColorStop(1, "rgba(6, 6, 17, 0.0)");
-      ctx.fillStyle = cyanBloom;
-      ctx.fillRect(0, 0, w, h);
-
-      const magBloom = ctx.createRadialGradient(
-        w * 0.78,
-        h * 0.72,
-        12,
-        w * 0.78,
-        h * 0.72,
-        Math.max(w, h) * 0.58,
-      );
-      magBloom.addColorStop(0, "rgba(217, 70, 239, 0.11)");
-      magBloom.addColorStop(1, "rgba(6, 6, 17, 0.0)");
-      ctx.fillStyle = magBloom;
-      ctx.fillRect(0, 0, w, h);
-
-      // Subtle distant procedural cyberpunk city skyline along the top-background horizon
-      const skylineBaseY = 74;
-      ctx.fillStyle = "rgba(12, 14, 30, 0.55)";
-      const towerCount = Math.min(36, Math.ceil(w / 48));
-      for (let i = 0; i < towerCount; i++) {
-        const seed = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
-        const frac = seed - Math.floor(seed);
-        const tw = 22 + Math.floor(frac * 24);
-        const th = 16 + Math.floor(((frac * 17) % 1) * 42);
-        const tx = i * 48 + ((panX * 0.03) % 48);
-        ctx.fillRect(tx, skylineBaseY - th, tw, th);
-        if (i % 3 === 0) {
-          ctx.fillStyle = i % 6 === 0 ? "rgba(6, 182, 212, 0.28)" : "rgba(217, 70, 239, 0.24)";
-          ctx.fillRect(tx + 3, skylineBaseY - th + 3, tw - 6, 1.5);
-          ctx.fillStyle = "rgba(12, 14, 30, 0.55)";
-        }
-      }
-    } else if (theme === "terrain") {
-      // 纪念碑绿洲 (Monument Oasis): Twilight plum-indigo vault + terracotta-rose horizon + sacred constellations
-      ctx.fillStyle = "#120D1D";
-      ctx.fillRect(0, 0, w, h);
-
-      const oasisGlow = ctx.createRadialGradient(
-        w * 0.5,
-        h * 0.2,
-        10,
-        w * 0.5,
-        h * 0.2,
-        Math.max(w, h) * 0.68,
-      );
-      oasisGlow.addColorStop(0, "rgba(244, 114, 182, 0.11)");
-      oasisGlow.addColorStop(0.5, "rgba(251, 146, 60, 0.08)");
-      oasisGlow.addColorStop(1, "rgba(18, 13, 29, 0.0)");
-      ctx.fillStyle = oasisGlow;
-      ctx.fillRect(0, 0, w, h);
-
-      // Sacred geometric constellation lines & stars in upper twilight sky
-      ctx.strokeStyle = "rgba(251, 191, 36, 0.11)";
-      ctx.fillStyle = "rgba(253, 230, 138, 0.45)";
-      ctx.lineWidth = 0.8;
-      const constPts = [
-        [0.14, 0.12],
-        [0.21, 0.08],
-        [0.27, 0.14],
-        [0.33, 0.10],
-        [0.72, 0.11],
-        [0.79, 0.07],
-        [0.85, 0.13],
-      ];
-      ctx.beginPath();
-      for (let i = 0; i < constPts.length; i++) {
-        const px = constPts[i][0] * w + panX * 0.02;
-        const py = constPts[i][1] * h + panY * 0.02;
-        if (i === 0 || i === 4) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      }
-      ctx.stroke();
-      for (const [cx, cy] of constPts) {
-        const px = cx * w + panX * 0.02;
-        const py = cy * h + panY * 0.02;
-        ctx.beginPath();
-        ctx.arc(px, py, 1.8, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    } else {
-      // 宇宙星轨 (Deep Cosmos / Astral Orrery — Default `maquette`):
-      // Deep astral obsidian-indigo void + nebula clouds + twinkling starfield + ecliptic rings
-      ctx.fillStyle = "#060915";
-      ctx.fillRect(0, 0, w, h);
-
-      const nebula1 = ctx.createRadialGradient(
-        w * 0.28,
-        h * 0.26,
-        10,
-        w * 0.28,
-        h * 0.26,
-        Math.max(w, h) * 0.56,
-      );
-      nebula1.addColorStop(0, "rgba(79, 70, 229, 0.15)");
-      nebula1.addColorStop(0.55, "rgba(14, 165, 233, 0.08)");
-      nebula1.addColorStop(1, "rgba(6, 9, 21, 0.0)");
-      ctx.fillStyle = nebula1;
-      ctx.fillRect(0, 0, w, h);
-
-      const nebula2 = ctx.createRadialGradient(
-        w * 0.76,
-        h * 0.68,
-        10,
-        w * 0.76,
-        h * 0.68,
-        Math.max(w, h) * 0.52,
-      );
-      nebula2.addColorStop(0, "rgba(56, 189, 248, 0.11)");
-      nebula2.addColorStop(0.6, "rgba(168, 85, 247, 0.06)");
-      nebula2.addColorStop(1, "rgba(6, 9, 21, 0.0)");
-      ctx.fillStyle = nebula2;
-      ctx.fillRect(0, 0, w, h);
-
-      // Deterministic 45-star deep-space starfield (zero tilt-angle flicker)
-      for (let i = 0; i < 45; i++) {
-        const s1 = Math.sin(i * 91.7 + 13.1) * 43758.5453;
-        const s2 = Math.cos(i * 47.3 + 29.7) * 28411.9132;
-        const fx = s1 - Math.floor(s1);
-        const fy = s2 - Math.floor(s2);
-        const sx = (((fx * w + panX * 0.03) % w) + w) % w;
-        const sy = (((fy * h + panY * 0.03) % h) + h) % h;
-        const twinkle = 0.28 + 0.42 * (0.5 + 0.5 * Math.sin(animTick * 1.4 + i * 2.1));
-        const r = i % 7 === 0 ? 1.6 : 1.0;
-        ctx.fillStyle =
-          i % 5 === 0
-            ? `rgba(125, 211, 252, ${twinkle.toFixed(3)})`
-            : i % 9 === 0
-              ? `rgba(253, 224, 71, ${twinkle.toFixed(3)})`
-              : `rgba(241, 245, 249, ${twinkle.toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(sx, sy, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-    ctx.restore();
+    return;
   }
 
-  // True 4x4 Perspective-Blended 3D Ground Grid projected through `activeSandboxCameraRig`
-  if (SANDBOX_GRID_STEP * zoom >= 12) {
-    const rig = activeSandboxCameraRig;
-    const centerWorldX = (w * 0.5 - panX) / zoom;
-    const centerWorldY = (h * 0.5 - panY) / zoom;
-    const focusGround = rig.unprojectPointToGround(centerWorldX, centerWorldY);
+  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  const gpuBackdropOk = sharedSdfStudioRenderer.renderBackdropPass(ctx, {
+    pixelWidth: ctx.canvas.width || Math.round(w * dpr),
+    pixelHeight: ctx.canvas.height || Math.round(h * dpr),
+    dpr,
+    panX,
+    panY,
+    zoom,
+    theme,
+    rig: activeSandboxCameraRig,
+    animTick,
+    slabs: [],
+    nodes: [],
+  });
 
-    const gridStep = zoom < 0.32 ? SANDBOX_GRID_STEP * 2 : SANDBOX_GRID_STEP;
-    const halfSpan = Math.min(2600, Math.ceil(1500 / Math.max(0.35, zoom)));
-    const startGx = Math.floor((focusGround.wx - halfSpan) / gridStep) * gridStep;
-    const endGx = Math.ceil((focusGround.wx + halfSpan) / gridStep) * gridStep;
-    const startGy = Math.floor((focusGround.wy - halfSpan) / gridStep) * gridStep;
-    const endGy = Math.ceil((focusGround.wy + halfSpan) / gridStep) * gridStep;
-
-    const perspStrength = 1.0 - rig.orthoBlend;
-    const toScreenSafe = (gx: number, gy: number) => {
-      const dx = gx - rig.lookAtX;
-      const dy = gy - rig.lookAtY;
-      const camDepth = dx * rig.depthAxis[0] + dy * rig.depthAxis[1];
-      const wClip = 1.0 + (perspStrength * camDepth) / rig.focalDistance;
-      if (wClip < 0.48 || wClip > 2.05) return null;
-      const p = rig.projectPoint(gx, gy, 0);
-      return {
-        x: panX + p.x * zoom,
-        y: panY + p.y * zoom,
-      };
-    };
-
-    ctx.save();
-    ctx.strokeStyle =
+  if (!gpuBackdropOk) {
+    // Headless / non-WebGL2 fallback
+    ctx.fillStyle =
       theme === "glass"
-        ? "rgba(186, 230, 253, 0.05)"
+        ? "#0B1628"
         : theme === "tabletop"
-          ? "rgba(6, 182, 212, 0.065)"
+          ? "#060611"
           : theme === "terrain"
-            ? "rgba(251, 191, 36, 0.055)"
-            : "rgba(56, 189, 248, 0.055)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-
-    // Step strictly along world-aligned multiples of `segStep` so vertices never shift when startGx/startGy changes
-    const segStep = gridStep * 2;
-    const segStartGx = Math.floor(startGx / segStep) * segStep;
-    const segEndGx = Math.ceil(endGx / segStep) * segStep;
-    const segStartGy = Math.floor(startGy / segStep) * segStep;
-    const segEndGy = Math.ceil(endGy / segStep) * segStep;
-
-    for (let gx = startGx; gx <= endGx; gx += gridStep) {
-      let penDown = false;
-      for (let gy = segStartGy; gy <= segEndGy; gy += segStep) {
-        const pt = toScreenSafe(gx, gy);
-        if (!pt) {
-          penDown = false;
-          continue;
-        }
-        if (!penDown) {
-          ctx.moveTo(pt.x, pt.y);
-          penDown = true;
-        } else {
-          ctx.lineTo(pt.x, pt.y);
-        }
-      }
-    }
-    for (let gy = startGy; gy <= endGy; gy += gridStep) {
-      let penDown = false;
-      for (let gx = segStartGx; gx <= segEndGx; gx += segStep) {
-        const pt = toScreenSafe(gx, gy);
-        if (!pt) {
-          penDown = false;
-          continue;
-        }
-        if (!penDown) {
-          ctx.moveTo(pt.x, pt.y);
-          penDown = true;
-        } else {
-          ctx.lineTo(pt.x, pt.y);
-        }
-      }
-    }
-    ctx.stroke();
-
-    // World-locked survey crosshairs (`+`) for Cosmos (`maquette`) and Monument Oasis (`terrain`)
-    if (theme === "terrain" || theme === "maquette") {
-      const majorStep = SANDBOX_GRID_STEP * 4;
-      const mStartX = Math.floor(startGx / majorStep) * majorStep;
-      const mStartY = Math.floor(startGy / majorStep) * majorStep;
-      const crossAlpha = Math.max(0.04, Math.min(0.20, (zoom - 0.15) * 0.42));
-      ctx.strokeStyle =
-        theme === "terrain"
-          ? `rgba(251, 191, 36, ${crossAlpha.toFixed(3)})`
-          : `rgba(56, 189, 248, ${crossAlpha.toFixed(3)})`;
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      for (let gx = mStartX; gx <= endGx; gx += majorStep) {
-        for (let gy = mStartY; gy <= endGy; gy += majorStep) {
-          const pt = toScreenSafe(gx, gy);
-          if (!pt) continue;
-          ctx.moveTo(pt.x - 4, pt.y);
-          ctx.lineTo(pt.x + 4, pt.y);
-          ctx.moveTo(pt.x, pt.y - 4);
-          ctx.lineTo(pt.x, pt.y + 4);
-        }
-      }
-      ctx.stroke();
-    }
-    ctx.restore();
+            ? "#120D1D"
+            : "#060915";
+    ctx.fillRect(0, 0, w, h);
   }
 }
 
@@ -7689,7 +7417,7 @@ function render3DIsometricSandboxScene(
     nodes: sdfNodes,
   };
 
-  // ── Layer 1: GPU Per-Pixel SDF Raymarched Bevelled Territory Slabs + Soft Contact Shadows + Peripheral 3D Diorama Props ──
+  // ── Layer 1: GPU Per-Pixel SDF Raymarched Multi-Tiered Territory Islands + Soft Contact Shadows + GPU 3D Peripheral Props ──
   const gpuSlabsRendered = sharedSdfStudioRenderer.renderSlabsPass(ctx, sdfScene);
   for (const t of preparedTerritories) {
     const clampedMaxX = Math.max(t.smoothBnd.minX + 220, t.smoothBnd.maxX);
@@ -7708,6 +7436,17 @@ function render3DIsometricSandboxScene(
         t.focusAlpha,
         animTick,
       );
+      drawTerritorySceneProps3D(
+        ctx,
+        theme,
+        t.smoothBnd.minX,
+        t.smoothBnd.minY,
+        clampedMaxX,
+        clampedMaxY,
+        rig,
+        t.focusAlpha,
+        animTick,
+      );
     } else {
       drawMinimalTerritoryCaption3D(
         ctx,
@@ -7721,18 +7460,6 @@ function render3DIsometricSandboxScene(
         t.focusAlpha,
       );
     }
-    // Render theme-specific 3D peripheral environmental diorama props on the island margins
-    drawTerritorySceneProps3D(
-      ctx,
-      theme,
-      t.smoothBnd.minX,
-      t.smoothBnd.minY,
-      clampedMaxX,
-      clampedMaxY,
-      rig,
-      t.focusAlpha,
-      animTick,
-    );
   }
 
   // ── Layer 2: Shadowless Theme-Coordinated 3D Causal Light-Threads (无地面阴影 · 立体流光能量轨) ──
@@ -8343,23 +8070,23 @@ function drawMinimalTerritoryCaption3D(
 
   ctx.save();
   ctx.transform(tx, ty, bx, by, pOrigin.x, pOrigin.y);
-  ctx.globalAlpha = 0.52 + focusAlpha * 0.46;
+  ctx.globalAlpha = 0.68 + focusAlpha * 0.32;
+  ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
+  ctx.shadowBlur = 4;
 
   ctx.fillStyle = dotColor;
   ctx.beginPath();
   ctx.arc(4, 13, 2.6, 0, Math.PI * 2);
   ctx.fill();
 
-  // Warm dark ink on light alabaster/sandstone slabs (`glass` & `terrain`), crisp starlight white on dark slabs (`maquette` & `tabletop`)
-  const isLightSlab = theme === "glass" || theme === "terrain";
-  ctx.fillStyle = isLightSlab ? "#1E293B" : "#F4F4F6";
+  ctx.fillStyle = "#FAF9F5";
   ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   const maxTitleW = Math.max(60, hdrW - 64);
   const fittedTitle = truncateTextToWidth(ctx, info.title, maxTitleW);
   ctx.fillText(fittedTitle, 13, 17);
 
   const titleW = ctx.measureText(fittedTitle).width;
-  ctx.fillStyle = isLightSlab ? "rgba(51, 65, 85, 0.78)" : "rgba(161, 161, 170, 0.78)";
+  ctx.fillStyle = "rgba(226, 232, 240, 0.82)";
   ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(`· ${nodeCount}`, 19 + titleW, 16.5);
 

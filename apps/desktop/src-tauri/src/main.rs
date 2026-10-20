@@ -186,7 +186,10 @@ fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
                         links: vec![],
                         falsifies: vec![],
                         supersedes: vec![],
-                        sources: vec![],
+                        sources: vec![
+                            "sources/2026-06-17-w-meeting.md#L6-L9 \"6月17日线上对齐与出资约定\""
+                                .to_string(),
+                        ],
                     },
                     UpsertNodeInput {
                         id: "f-102".to_string(),
@@ -1976,9 +1979,15 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     width: 100%;
     height: 100%;
     display: block;
-    cursor: grab;
+    cursor: default;
   }
-  #bitemporal-graph-canvas:active { cursor: grabbing; }
+  #bitemporal-graph-canvas:active,
+  #bitemporal-graph-canvas[data-dragging="true"],
+  body.ks-canvas-dragging,
+  body.ks-canvas-dragging * {
+    cursor: grabbing !important;
+    user-select: none !important;
+  }
 
   /* ── Pure Document Content Container Drawer & Full-Bleed Preview Stage (.obsidian-editor-pane) ── */
   .obsidian-editor-pane {

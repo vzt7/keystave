@@ -23,6 +23,7 @@ export {
   formatTimelineItemSummary,
   resolveTimelineTickIndexFromRatio,
   computeTimelinePlayheadLeftPct,
+  stepNodeTemporalTransition,
   stepRightDrawerToggleState,
   toggleRightDrawer,
   computeDrawerSegSliderStyle,
@@ -37,6 +38,7 @@ export {
   type ProjectOverviewOpenState,
   type BottomDockOpenState,
   type BottomDockOpenAction,
+  type NodeTemporalTransitionState,
   type DrawerSegButtonMetric,
   type LinkedSourceChipSpec,
 } from "./browserEntry.ts";

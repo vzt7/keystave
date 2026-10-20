@@ -204,9 +204,13 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes("2026-06-20"));
   assert.ok(html.includes("cmd-k-dump-bar"));
 
-  // 1. Unified Preview ⇄ Canvas stage toggle & pure fixed-width Document Container drawer
+  // 1. Unified 3-Tab Stage Toggle (Spatial Canvas ⇄ Document Preview ⇄ AI Assistant) & pure fixed-width Document Container drawer
   assert.ok(html.includes('data-stage-toggle="canvas"'));
   assert.ok(html.includes('data-stage-toggle="preview"'));
+  assert.ok(html.includes('data-stage-toggle="agent"'));
+  assert.ok(html.includes('data-mgc="mgc_cube_line"'));
+  assert.ok(html.includes('data-mgc="mgc_document_2_line"'));
+  assert.ok(html.includes('data-mgc="mgc_bot_line"'));
   assert.ok(html.includes("canvas-doc-drawer"));
   assert.ok(html.includes('data-drawer-state="peek"'));
   assert.ok(html.includes('data-expand-trigger="hover-plus-click"'));

@@ -8,8 +8,8 @@
 
 1. **Topbar (`.obsidian-topbar`)**:
    - Left: `#project-select`, `#new-project-btn`.
-   - Center: Stage toggle (`#stage-toggle-canvas` vs `#stage-toggle-preview` / `Cmd+\`), active document label (`#active-tab-filename` showing `<active_project_id>/<rel_path>`).
-   - Right: `#cmd-k-trigger-btn` (`Cmd+K`), `#undo-last-btn`.
+   - Center: Unified 3-Tab Stage Segmented Toggle (`#stage-mode-segmented` with `.stage-seg-slider` and `data-active-stage-tab="canvas" | "preview" | "agent"`): `#stage-toggle-canvas` (`空间画布`, 3D Isometric Cube `mgc_cube_line`), `#stage-toggle-preview` (`文档预览` / `Cmd+\`, Document `mgc_document_2_line`), and `#open-cmdk-btn` (`AI 助理` / `Cmd+K`, AI Assistant Bot `mgc_bot_line`), plus `#save-status-badge`.
+   - Right: `#branch-select`, `#top-undo-btn`.
 2. **Far-Left Icon Ribbon (`#obsidian-ribbon`, `38px`) & Left Sidebar (`#obsidian-sidebar`, `180px–420px`, default `248px`)**:
    - `[data-ribbon-tab="docs" | "entities" | "mutations"]` switches 3 mutually exclusive full-height panels:
      - `#sidebar-panel-docs`: Header buttons `#new-source-btn` (`+ 随写`) and `#new-case-btn` (`+ 卷宗`), plus collapsible trees for `cases/*.md`, `sources/*.md`, and `principles/*.md`. Items display `<active_project_id>/<rel_path>` in `.tree-path` and show full title on hover via `#ks-sidebar-tooltip`.

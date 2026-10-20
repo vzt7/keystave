@@ -66,9 +66,11 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
   <header class="hud-top-bar">
     <div class="hud-top-left">
       <span class="vault-badge">${Icons.vault} <strong>${snapshot.vault_name}</strong> · ${snapshot.active_mode}</span>
-      <div class="stage-mode-toggle" role="tablist" aria-label="Workspace Stage Mode">
-        <button class="stage-toggle-btn active" data-stage-toggle="canvas">Spatial Canvas</button>
-        <button class="stage-toggle-btn" data-stage-toggle="preview">Document Preview</button>
+      <div class="stage-mode-toggle stage-mode-segmented" id="stage-mode-segmented" role="tablist" aria-label="Workspace Stage Mode" data-active-stage-tab="canvas">
+        <span class="stage-seg-slider" aria-hidden="true"></span>
+        <button class="stage-toggle-btn stage-seg-btn active" id="stage-toggle-canvas" data-stage="canvas" data-stage-toggle="canvas">${Icons.spatialCube} <span>Spatial Canvas</span></button>
+        <button class="stage-toggle-btn stage-seg-btn" id="stage-toggle-preview" data-stage="preview" data-stage-toggle="preview">${Icons.fileText} <span>Document Preview</span></button>
+        <button class="stage-toggle-btn stage-seg-btn" id="open-cmdk-btn" data-stage="agent" data-stage-toggle="agent" data-byok-ready="${snapshot.byok?.byok_configured ? "true" : "false"}">${Icons.robot} <span>AI Assistant</span></button>
       </div>
     </div>
     <div class="hud-top-right">
@@ -193,7 +195,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <div class="drawer-view-seg" role="tablist">
             <span class="drawer-seg-slider" aria-hidden="true"></span>
             <button type="button" class="drawer-seg-btn active" data-right-view-btn="doc">${Icons.fileText} Document</button>
-            <button type="button" class="drawer-seg-btn" data-right-view-btn="agent" data-byok-ready="${snapshot.byok?.byok_configured ? "true" : "false"}">${Icons.sparkles} Agent</button>
+            <button type="button" class="drawer-seg-btn" data-right-view-btn="agent" data-byok-ready="${snapshot.byok?.byok_configured ? "true" : "false"}">${Icons.robot} Agent</button>
           </div>
         </header>
         <div class="drawer-view drawer-view-doc">

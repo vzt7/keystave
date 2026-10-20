@@ -5336,7 +5336,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     white-space: nowrap;
     z-index: 26;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-    transition: right 0.28s var(--ease-spring), border-color 0.16s ease;
+    transition: right 0.28s var(--ease-spring), transform 0.24s var(--ease-spring), border-color 0.16s ease;
+  }
+  .obsidian-graph-pane[data-bottom-dock-open="true"] .canvas-zoom-hud {
+    transform: translate3d(0, -52px, 0);
   }
   .canvas-hud-sep {
     width: 1px;
@@ -5485,47 +5488,171 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex-shrink: 0;
   }
 
-  /* ── Item 2: Single-Row Authoritative Chronograph Bi-Temporal Timeline (.aeon-scrubber-dock) ──
-   * STRICTLY ZERO GRADIENTS. Pure solid surfaces, 1px hairline borders, Vernier ruler ticks,
-   * solid caliper playhead needle, and discrete logic-analyzer event blocks in a sleek 52px bar.
+  /* ── Item 2: Two-Layer Authoritative Chronograph Bottom Dock (.aeon-scrubber-dock) ──
+   * STRICTLY ZERO GRADIENTS & ZERO LEFT-BORDER HIGHLIGHTS.
+   * Layer 1 (36px header): Left-side flat tiled feature tabs (.aeon-dock-tabs) + right-side feature summary (.aeon-dock-summary).
+   * Layer 2 (slide-up expandable content): Expands upward on hover into #aeon-scrubber-dock, auto-closes on mouse leave when unclicked,
+   * stays open & pinned on any click inside #aeon-scrubber-dock, and closes on click outside #aeon-scrubber-dock or Esc.
    */
   .aeon-scrubber-dock {
     position: relative;
-    height: 52px;
+    height: 36px;
+    flex: 0 0 36px;
+    background: #08080B;
+    z-index: 30;
+    user-select: none;
+  }
+  .aeon-dock-sheet {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
     background: #08080B;
     border-top: 1px solid var(--border-hairline);
-    padding: 6px 12px;
+    display: flex;
+    flex-direction: column;
+    transition: border-color 0.18s ease, box-shadow 0.22s ease;
+  }
+  .aeon-scrubber-dock[data-dock-open="true"] .aeon-dock-sheet {
+    border-top-color: var(--border-subtle);
+    box-shadow: 0 -14px 34px rgba(0, 0, 0, 0.62);
+  }
+  .aeon-scrubber-dock[data-dock-pinned="true"] .aeon-dock-sheet {
+    border-top-color: var(--border-strong);
+  }
+  .aeon-dock-layer-header {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 12px;
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 10px;
-    flex-shrink: 0;
-    z-index: 28;
-    user-select: none;
+    justify-content: space-between;
+    gap: 12px;
+    background: #08080B;
+    box-sizing: border-box;
   }
-  .aeon-scrubber-top {
-    display: contents;
+  .aeon-dock-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: nowrap;
+    min-width: 0;
+    max-width: 55%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
   }
-  .aeon-scrubber-left, .aeon-scrubber-center, .aeon-scrubber-right {
+  .aeon-dock-tabs::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+  .aeon-dock-tab-btn {
+    flex: 0 0 auto;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  }
+  .aeon-dock-tab-btn:hover {
+    background: #121218;
+    color: var(--text-primary);
+  }
+  .aeon-dock-tab-btn.active {
+    background: #14141C;
+    border-color: var(--border-subtle);
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  .aeon-dock-tab-btn.active .ks-svg-icon {
+    color: #10B981;
+  }
+  .aeon-dock-summary {
+    margin-left: auto;
     display: flex;
     align-items: center;
-    gap: 6px;
-    flex-shrink: 0;
-    white-space: nowrap;
+    justify-content: flex-end;
+    gap: 8px;
     min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
   }
-  .aeon-scrubber-left {
-    order: 1;
-  }
-  .aeon-scrubber-center {
-    order: 2;
-  }
-  .aeon-scrubber-right {
-    order: 4;
-  }
-  .aeon-scrubber-title,
-  .tl-active-summary-badge {
+  .aeon-dock-summary[data-has-summary="false"] {
     display: none !important;
+  }
+  .aeon-dock-summary-slot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    min-width: 0;
+    max-width: 100%;
+  }
+  .aeon-dock-summary-slot[hidden] {
+    display: none !important;
+  }
+  .tl-active-summary-badge {
+    display: inline-flex;
+    align-items: center;
+    font-family: var(--font-sans);
+    font-size: var(--fs-2xs);
+    color: var(--text-secondary);
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: #101015;
+    border: 1px solid var(--border-hairline);
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex-shrink: 1;
+  }
+  .aeon-dock-layer-content {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    pointer-events: none;
+    border-top: 1px solid transparent;
+    background: #08080B;
+    transition: grid-template-rows 0.24s var(--ease-spring), opacity 0.18s ease, border-color 0.18s ease;
+  }
+  .aeon-scrubber-dock[data-dock-open="true"] .aeon-dock-layer-content {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    pointer-events: auto;
+    border-top-color: var(--border-hairline);
+  }
+  .aeon-dock-layer-content-inner {
+    min-height: 0;
+    overflow: hidden;
+    transform: translate3d(0, 8px, 0);
+    transition: transform 0.24s var(--ease-spring);
+  }
+  .aeon-scrubber-dock[data-dock-open="true"] .aeon-dock-layer-content-inner {
+    transform: translate3d(0, 0, 0);
+  }
+  .aeon-dock-panel {
+    display: none;
+    align-items: center;
+    gap: 10px;
+    padding: 7px 12px;
+    height: 52px;
+    box-sizing: border-box;
+  }
+  .aeon-dock-panel.active {
+    display: flex;
   }
   .timeline-transport-group {
     display: inline-flex;
@@ -5568,13 +5695,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-width: 104px;
+    min-width: 96px;
+    height: 22px;
     justify-content: center;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     color: var(--text-primary);
     font-weight: 600;
-    padding: 3px 8px;
+    padding: 0 8px;
     border-radius: 5px;
     background: #111117;
     border: 1px solid var(--border-hairline);
@@ -5625,7 +5753,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
   /* Recessed Chronograph Vernier Ruler Well (Zero Gradients!) */
   .kinetic-track-wrap {
-    order: 3;
     flex: 1;
     min-width: 180px;
     position: relative;
@@ -6949,52 +7076,61 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           </div>
         </div>
 
-        <!-- Item 2: Authoritative Zero-Gradient Chronograph Bi-Temporal Timeline Dock -->
-        <div class="aeon-scrubber-dock" id="aeon-scrubber-dock">
-          <div class="timeline-hover-popover" id="timeline-hover-popover"></div>
-          <div class="aeon-scrubber-top">
-            <div class="aeon-scrubber-left">
-              <span class="aeon-scrubber-title">
-                <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_time_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
-                <span data-i18n="timeline.title">双时态时间轴</span>
-              </span>
-              <div class="timeline-transport-group">
-                <button class="tl-transport-btn" id="timeline-prev-btn" title="Step to Previous Event">
-                  <svg class="ks-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5"/></svg>
+        <!-- Item 2: Two-Layer Authoritative Zero-Gradient Chronograph Bottom Dock -->
+        <div class="aeon-scrubber-dock" id="aeon-scrubber-dock" data-timeline-gradients="none" data-timeline-layout="two-layer-bottom-dock" data-bottom-dock-layout="two-layer-expandable" data-dock-open="false" data-dock-pinned="false" data-active-dock-tab="timeline" data-dock-hover-expand="slide-up" data-dock-leave-close="true" data-dock-inside-click="keep-open-pin" data-dock-outside-click="close">
+          <div class="aeon-dock-sheet">
+            <div class="timeline-hover-popover" id="timeline-hover-popover"></div>
+            <div class="aeon-dock-layer-header" id="bottom-dock-header" data-dock-layer="1">
+              <div class="aeon-dock-tabs" id="bottom-dock-tabs" role="tablist" aria-label="Bottom Dock Features" data-overflow-x="scroll-hidden">
+                <button type="button" class="aeon-dock-tab-btn active" id="bottom-dock-tab-timeline" role="tab" aria-selected="true" data-bottom-dock-tab="timeline">
+                  <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_time_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+                  <span data-i18n="timeline.tabTitle">时间轴</span>
                 </button>
-                <button class="tl-transport-btn" id="timeline-play-btn" title="Auto-Replay Bi-Temporal Evolution">
-                  <svg class="ks-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-                  <span data-i18n="timeline.play">播放</span>
-                </button>
-                <button class="tl-transport-btn" id="timeline-next-btn" title="Step to Next Event">
-                  <svg class="ks-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></svg>
-                </button>
-                <button class="tl-transport-btn" id="timeline-speed-btn" title="Toggle Playback Speed">1.0×</button>
+              </div>
+
+              <div class="aeon-dock-summary" id="bottom-dock-summary" data-has-summary="true">
+                <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="timeline">
+                  <span id="time-scrubber-label" title="Click to snap back to LIVE">
+                    <i class="tl-led"></i>
+                    <span id="time-scrubber-text">LIVE · HEAD</span>
+                  </span>
+                  <span class="tl-active-summary-badge" id="timeline-active-summary">当前全局认知截面</span>
+                  <div class="timeline-metrics-strip" id="timeline-metrics-strip"></div>
+                </div>
               </div>
             </div>
 
-            <div class="aeon-scrubber-center">
-              <span id="time-scrubber-label" title="Click to snap back to LIVE">
-                <i class="tl-led"></i>
-                <span id="time-scrubber-text">LIVE · HEAD</span>
-              </span>
-              <span class="tl-active-summary-badge" id="timeline-active-summary">当前全局认知截面</span>
-            </div>
+            <!-- Layer 2: Slide-Up Feature Content (Expands on Hover, Auto-Closes on Mouse Leave, Click Inside Pins, Click Outside Closes) -->
+            <div class="aeon-dock-layer-content" id="bottom-dock-content-drawer" data-dock-layer="2">
+              <div class="aeon-dock-layer-content-inner">
+                <div class="aeon-dock-panel active" id="bottom-dock-panel-timeline" role="tabpanel" data-bottom-dock-panel="timeline">
+                  <div class="timeline-transport-group">
+                    <button type="button" class="tl-transport-btn" id="timeline-prev-btn" data-timeline-action="step-prev" title="Step to Previous Event">
+                      <svg class="ks-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5"/></svg>
+                    </button>
+                    <button type="button" class="tl-transport-btn" id="timeline-play-btn" data-timeline-action="play-toggle" title="Auto-Replay Bi-Temporal Evolution">
+                      <svg class="ks-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                      <span data-i18n="timeline.play">播放</span>
+                    </button>
+                    <button type="button" class="tl-transport-btn" id="timeline-next-btn" data-timeline-action="step-next" title="Step to Next Event">
+                      <svg class="ks-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></svg>
+                    </button>
+                    <button type="button" class="tl-transport-btn" id="timeline-speed-btn" title="Toggle Playback Speed">1.0×</button>
+                  </div>
 
-            <div class="aeon-scrubber-right">
-              <div class="timeline-metrics-strip" id="timeline-metrics-strip"></div>
+                  <!-- Recessed Solid Vernier Ruler & Discrete Event Track -->
+                  <div class="kinetic-track-wrap" id="kinetic-track-wrap">
+                    <div class="kinetic-track-rail">
+                      <div class="kinetic-track-fill" id="kinetic-track-fill"></div>
+                    </div>
+                    <div class="kinetic-track-ghost" id="kinetic-track-ghost"></div>
+                    <div class="kinetic-thumb-beacon" id="kinetic-thumb-beacon"></div>
+                    <input type="range" id="time-scrubber-input" min="0" max="5" step="1" value="5" />
+                    <div class="aeon-timeline-ticks" id="aeon-timeline-ticks"></div>
+                  </div>
+                </div>
+              </div>
             </div>
-          </div>
-
-          <!-- Recessed Solid Vernier Ruler & Discrete Event Track -->
-          <div class="kinetic-track-wrap" id="kinetic-track-wrap">
-            <div class="kinetic-track-rail">
-              <div class="kinetic-track-fill" id="kinetic-track-fill"></div>
-            </div>
-            <div class="kinetic-track-ghost" id="kinetic-track-ghost"></div>
-            <div class="kinetic-thumb-beacon" id="kinetic-thumb-beacon"></div>
-            <input type="range" id="time-scrubber-input" min="0" max="5" step="1" value="5" />
-            <div class="aeon-timeline-ticks" id="aeon-timeline-ticks"></div>
           </div>
         </div>
       </section>

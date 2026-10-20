@@ -180,14 +180,50 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <button type="button" class="canvas-help-btn" id="canvas-help-btn" aria-label="Canvas Legend and Shortcuts">?</button>
           <div class="canvas-help-popover" id="canvas-help-popover" role="dialog"></div>
         </div>
-        <div class="time-travel-scrubber kinetic-timeline-dock" data-scrubber="${scrubberLabel}" data-timeline-gradients="none" data-timeline-layout="single-row-chronograph">
-          <div class="timeline-transport">
-            <button data-timeline-action="step-prev" title="Previous Event">|&lt;</button>
-            <button data-timeline-action="play-toggle" title="Play Bi-Temporal Evolution">Play</button>
-            <button data-timeline-action="step-next" title="Next Event">&gt;|</button>
+        <div class="aeon-scrubber-dock time-travel-scrubber kinetic-timeline-dock" id="aeon-scrubber-dock" data-scrubber="${scrubberLabel}" data-timeline-gradients="none" data-timeline-layout="two-layer-bottom-dock" data-bottom-dock-layout="two-layer-expandable" data-dock-open="false" data-dock-pinned="false" data-active-dock-tab="timeline" data-dock-hover-expand="slide-up" data-dock-leave-close="true" data-dock-inside-click="keep-open-pin" data-dock-outside-click="close">
+          <div class="aeon-dock-sheet">
+            <div class="aeon-dock-layer-header" id="bottom-dock-header" data-dock-layer="1">
+              <div class="aeon-dock-tabs" id="bottom-dock-tabs" role="tablist" aria-label="Bottom Dock Features" data-overflow-x="scroll-hidden">
+                <button type="button" class="aeon-dock-tab-btn active" id="bottom-dock-tab-timeline" role="tab" aria-selected="true" data-bottom-dock-tab="timeline">
+                  <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_time_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+                  <span data-i18n="timeline.tabTitle">时间轴</span>
+                </button>
+              </div>
+              <div class="aeon-dock-summary" id="bottom-dock-summary" data-has-summary="true">
+                <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="timeline">
+                  <span id="time-scrubber-label" title="Click to snap back to LIVE">
+                    <i class="tl-led"></i>
+                    <span id="time-scrubber-text">Time-Travel Scrubber: <strong>${scrubberLabel}</strong></span>
+                  </span>
+                  <span class="tl-active-summary-badge" id="timeline-active-summary">当前全局认知截面</span>
+                  <div class="timeline-metrics-strip" id="timeline-metrics-strip">
+                    (Visible: ${snapshot.latest_frame.active_visible_nodes_at_scrubber}, Restored: ${snapshot.latest_frame.restored_falsified_nodes_at_scrubber})
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="aeon-dock-layer-content" id="bottom-dock-content-drawer" data-dock-layer="2">
+              <div class="aeon-dock-layer-content-inner">
+                <div class="aeon-dock-panel active" id="bottom-dock-panel-timeline" role="tabpanel" data-bottom-dock-panel="timeline">
+                  <div class="timeline-transport timeline-transport-group">
+                    <button type="button" class="tl-transport-btn" id="timeline-prev-btn" data-timeline-action="step-prev" title="Previous Event">|&lt;</button>
+                    <button type="button" class="tl-transport-btn" id="timeline-play-btn" data-timeline-action="play-toggle" title="Play Bi-Temporal Evolution">Play</button>
+                    <button type="button" class="tl-transport-btn" id="timeline-next-btn" data-timeline-action="step-next" title="Next Event">&gt;|</button>
+                    <button type="button" class="tl-transport-btn" id="timeline-speed-btn" title="Toggle Playback Speed">1.0×</button>
+                  </div>
+                  <div class="kinetic-track-wrap" id="kinetic-track-wrap">
+                    <div class="kinetic-track-rail">
+                      <div class="kinetic-track-fill" id="kinetic-track-fill"></div>
+                    </div>
+                    <div class="kinetic-track-ghost" id="kinetic-track-ghost"></div>
+                    <div class="kinetic-thumb-beacon" id="kinetic-thumb-beacon"></div>
+                    <input type="range" id="time-scrubber-input" min="0" max="5" step="1" value="5" />
+                    <div class="aeon-timeline-ticks" id="aeon-timeline-ticks"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
-          <span>Time-Travel Scrubber: <strong>${scrubberLabel}</strong>
-          (Visible: ${snapshot.latest_frame.active_visible_nodes_at_scrubber}, Restored: ${snapshot.latest_frame.restored_falsified_nodes_at_scrubber})</span>
         </div>
       </section>
 

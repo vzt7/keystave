@@ -995,13 +995,21 @@ export function resetCustomDraggedPositions(announce = true) {
 // Camera-motion energy [0.0 .. 1.0] for 3D camera-reactive edge & particle reveal/fade micro-animation
 let cameraMotionEnergy = 0.0;
 
-// ── Item 5: Strictly Separate Selected Node (`focusedNodeId`) from Hovered Node (`hoveredNodeId`) ──
-// - Hovering (`hoveredNodeId`) ONLY floats & highlights that single node itself!
-// - Selecting (`focusedNodeId`) highlights the full causal chain (`spotlightSet`)!
+// ── Item 5: Strictly Separate Single-Node Selection vs Shift+Click Causal Chain Selection ──
+// - Hovering (`hoveredNodeId`) ONLY floats & previews that single node.
+// - Normal Click (`focusedNodeId`, `focusedChainMode = false`) ONLY highlights that single node,
+//   its direct incident edges/particles, and smoothly expands its full information card.
+// - `Shift + Click` (`focusedNodeId`, `focusedChainMode = true`) highlights the full connected causal chain (`spotlightSet`)!
 let focusedNodeId: string | null = null;
+let focusedChainMode = false;
 let hoveredNodeId: string | null = null;
 let hoveredTerritoryId: string | null = null;
 const nodeHoverLiftMap = new Map<string, number>();
+const nodeSpotlightMixMap = new Map<string, number>();
+const nodeEmphasisMixMap = new Map<string, number>();
+const nodeInfoExpandMap = new Map<string, number>();
+const edgeHighlightMixMap = new Map<string, number>();
+const edgeParticleMixMap = new Map<string, number>();
 const territoryFocusAlphaMap = new Map<string, number>();
 
 // Memoized CJK text wrapping cache in logical world units -> 100% eliminates zoom text jitter!
@@ -1841,8 +1849,10 @@ export async function selectNodeOnCanvas(
   fileLineNumber: number,
   nodeId: string,
   expandImmediately = false,
+  chainMode = false,
 ) {
   focusedNodeId = nodeId.replace(/^#/, "");
+  focusedChainMode = chainMode;
 
   if (SNAP) {
     const targetFile = findVaultFileForCaseId(caseId);
@@ -5991,6 +6001,34 @@ function computeConnectedSubgraph(seedNodeId: string | null): Set<string> | null
   return connected;
 }
 
+/**
+ * Active spotlight set:
+ * - Normal click (`chainMode = false`): ONLY the selected node itself (`Set([cleanSeed])`)!
+ * - `Shift + Click` (`chainMode = true`): Full upstream + downstream causal chain (`computeConnectedSubgraph`).
+ */
+function computeActiveSpotlightSet(
+  seedNodeId: string | null,
+  chainMode = focusedChainMode,
+): Set<string> | null {
+  if (!seedNodeId || !SNAP) return null;
+  const cleanSeed = seedNodeId.replace(/^#/, "");
+  if (!chainMode) {
+    return new Set<string>([cleanSeed]);
+  }
+  return computeConnectedSubgraph(cleanSeed);
+}
+
+function computeNodeDegreeStats(cleanId: string): { inDeg: number; outDeg: number; total: number } {
+  if (!SNAP) return { inDeg: 0, outDeg: 0, total: 0 };
+  let inDeg = 0;
+  let outDeg = 0;
+  for (const e of SNAP.scene.edges) {
+    if (e.source_id.replace(/^#/, "") === cleanId) outDeg++;
+    if (e.target_id.replace(/^#/, "") === cleanId) inDeg++;
+  }
+  return { inDeg, outDeg, total: inDeg + outDeg };
+}
+
 // Rail widths mirror the CSS tuck offsets (`.obsidian-editor-pane[data-drawer-state]`):
 // closed 18px / peek 76px / expanded = the live dragged `--drawer-w` width.
 function getVisibleCanvasCenterX(rectWidth: number): number {
@@ -6059,6 +6097,15 @@ function startDioramaAndBoardLoop() {
   let dragMoved = false;
   let dragStartX = 0;
   let dragStartY = 0;
+  let orbitDownClientX = 0;
+  let orbitDownClientY = 0;
+  let orbitPivotLock: {
+    wx: number;
+    wy: number;
+    wz: number;
+    anchorScreenX: number;
+    anchorScreenY: number;
+  } | null = null;
 
   // Item 4: Free Node Dragging State (works in both 2D and 2.5D/3D modes & auto-saves to localStorage)
   let draggingNode: {
@@ -6083,8 +6130,11 @@ function startDioramaAndBoardLoop() {
     if (e.button === 2 || e.shiftKey) {
       isOrbitDragging = true;
       dragMoved = false;
+      orbitDownClientX = e.clientX;
+      orbitDownClientY = e.clientY;
       dragStartX = e.clientX;
       dragStartY = e.clientY;
+      orbitPivotLock = null;
       return;
     }
 
@@ -6127,15 +6177,23 @@ function startDioramaAndBoardLoop() {
   window.addEventListener("mousemove", (e) => {
     const rect = canvas.getBoundingClientRect();
 
-    // Item 4: Active Free Node Dragging (1:1 cursor tracking in both 2D and 2.5D/3D)
+    // Item 4: Active Free Node Dragging (1:1 cursor tracking in both 2D and 2.5D/3D; Shift locks dominant axis)
     if (draggingNode) {
-      const dxScreen = e.clientX - draggingNode.startClientX;
-      const dyScreen = e.clientY - draggingNode.startClientY;
+      let dxScreen = e.clientX - draggingNode.startClientX;
+      let dyScreen = e.clientY - draggingNode.startClientY;
       if (Math.hypot(dxScreen, dyScreen) > 4) {
         draggingNode.moved = true;
         dragMoved = true;
       }
       if (draggingNode.moved) {
+        if (e.shiftKey) {
+          // Best practice: holding Shift while dragging a node constrains movement to horizontal or vertical axis
+          if (Math.abs(dxScreen) >= Math.abs(dyScreen)) {
+            dyScreen = 0;
+          } else {
+            dxScreen = 0;
+          }
+        }
         const px = dxScreen / zoom;
         const py = dyScreen / zoom;
         let dWx = px;
@@ -6161,16 +6219,94 @@ function startDioramaAndBoardLoop() {
     }
 
     if (isOrbitDragging) {
+      const totalDist = Math.hypot(e.clientX - orbitDownClientX, e.clientY - orbitDownClientY);
+      // 5px deadzone from initial mousedown so `Shift + Click` on a node is never swallowed by micro-tremor
+      if (!dragMoved && totalDist <= 5) {
+        return;
+      }
+      if (!dragMoved) {
+        dragMoved = true;
+        dragStartX = e.clientX;
+        dragStartY = e.clientY;
+        // Lock 3D orbit pivot at start of gesture: prioritize selected node if visible, else viewport center
+        if (activeViewMode === "3d") {
+          const visCenterX = getVisibleCanvasCenterX(rect.width);
+          const visCenterY = rect.height * 0.48;
+          let lockedToSelected = false;
+          if (focusedNodeId) {
+            const cleanFocus = focusedNodeId.replace(/^#/, "");
+            const focusBox = renderedNodeHitBoxes.find((b) => b.node_id === cleanFocus);
+            if (focusBox) {
+              const proj = activeSandboxCameraRig.projectPoint(
+                focusBox.nodeWx,
+                focusBox.nodeWy,
+                0,
+              );
+              const sx = proj.x * zoom + panX;
+              const sy = proj.y * zoom + panY;
+              if (sx >= 40 && sx <= rect.width - 40 && sy >= 40 && sy <= rect.height - 40) {
+                orbitPivotLock = {
+                  wx: focusBox.nodeWx,
+                  wy: focusBox.nodeWy,
+                  wz: 0,
+                  anchorScreenX: sx,
+                  anchorScreenY: sy,
+                };
+                lockedToSelected = true;
+              }
+            }
+          }
+          if (!lockedToSelected) {
+            const centerCanvasX = (visCenterX - panX) / zoom;
+            const centerCanvasY = (visCenterY - panY) / zoom;
+            const gPt = activeSandboxCameraRig.unprojectPointToGround(
+              centerCanvasX,
+              centerCanvasY,
+            );
+            orbitPivotLock = {
+              wx: gPt.wx,
+              wy: gPt.wy,
+              wz: 0,
+              anchorScreenX: visCenterX,
+              anchorScreenY: visCenterY,
+            };
+          }
+        }
+      }
+
       const dx = e.clientX - dragStartX;
       const dy = e.clientY - dragStartY;
-      if (Math.abs(dx) > 2 || Math.abs(dy) > 2) {
-        dragMoved = true;
-      }
-      targetCameraYaw += dx * 0.0052;
-      targetCameraPitch = Math.max(0.38, Math.min(0.95, targetCameraPitch + dy * 0.0038));
-      cameraMotionEnergy = Math.min(1.0, cameraMotionEnergy + Math.hypot(dx, dy) * 0.032);
       dragStartX = e.clientX;
       dragStartY = e.clientY;
+      canvas.style.cursor = "grabbing";
+
+      if (activeViewMode === "2d" && e.shiftKey && e.button === 0) {
+        // In 2D workflow mode, Shift + Left Drag pans locked to the dominant orthogonal axis
+        const totalDx = Math.abs(e.clientX - orbitDownClientX);
+        const totalDy = Math.abs(e.clientY - orbitDownClientY);
+        if (totalDx >= totalDy) {
+          panX += dx;
+          targetPanX = panX;
+        } else {
+          panY += dy;
+          targetPanY = panY;
+        }
+        panVelX = 0;
+        panVelY = 0;
+        cameraMotionEnergy = Math.min(1.0, cameraMotionEnergy + Math.hypot(dx, dy) * 0.025);
+        return;
+      }
+
+      // Direct Turntable Manipulation (Three.js OrbitControls / Blender / Sketchfab convention):
+      // - Horizontal (`-dx`): front/near side of the 3D turntable moves WITH the cursor (right drag -> front moves right).
+      // - Vertical (`+dy` in elevation radians): uniform angular tilt speed across the entire [22°..72°] elevation range.
+      targetCameraYaw -= dx * 0.0055;
+      const minElev = Math.asin(0.38);
+      const maxElev = Math.asin(0.95);
+      const curElev = Math.asin(Math.max(0.38, Math.min(0.95, targetCameraPitch)));
+      const nextElev = Math.max(minElev, Math.min(maxElev, curElev + dy * 0.0046));
+      targetCameraPitch = Math.sin(nextElev);
+      cameraMotionEnergy = Math.min(1.0, cameraMotionEnergy + Math.hypot(dx, dy) * 0.032);
       return;
     }
 
@@ -6254,11 +6390,14 @@ function startDioramaAndBoardLoop() {
       draggingNode = null;
       canvas.style.cursor = hoveredNodeId ? "grab" : "default";
     }
-    if (isOrbitDragging && dragMoved) {
-      void callIpc("set_camera_orbit", {
-        yaw: targetCameraYaw,
-        pitch: targetCameraPitch,
-      });
+    if (isOrbitDragging) {
+      if (dragMoved) {
+        void callIpc("set_camera_orbit", {
+          yaw: targetCameraYaw,
+          pitch: targetCameraPitch,
+        });
+      }
+      canvas.style.cursor = hoveredNodeId ? "grab" : "default";
     }
     isDragging = false;
     isOrbitDragging = false;
@@ -6327,13 +6466,20 @@ function startDioramaAndBoardLoop() {
         worldMouseY >= b.wy &&
         worldMouseY <= b.wy + b.wh
       ) {
-        // Item 5: Clicking a node selects it (`focusedNodeId`) and highlights its causal chain
+        // Normal Click (`!e.shiftKey`) -> ONLY highlights the clicked node itself (`focusedChainMode = false`)
+        // and smoothly expands its complete multi-line info card + direct incident edges/particles.
+        // `Shift + Click` (`e.shiftKey`) -> Highlights the full connected causal chain (`focusedChainMode = true`).
+        const isShiftChain = Boolean(e.shiftKey);
         focusedNodeId = b.node_id;
+        focusedChainMode = isShiftChain;
         cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.52);
-        void selectNodeOnCanvas(b.case_id, b.line_number, b.node_id, false);
+        void selectNodeOnCanvas(b.case_id, b.line_number, b.node_id, false, isShiftChain);
         renderAgentContextBar();
         if (rightPanelView === "doc") {
-          showToast(`#${b.node_id} · L${b.line_number}`, "NODE");
+          showToast(
+            isShiftChain ? `#${b.node_id} · L${b.line_number} · CHAIN` : `#${b.node_id} · L${b.line_number}`,
+            isShiftChain ? "CHAIN" : "NODE",
+          );
         }
         return;
       }
@@ -6357,10 +6503,10 @@ function startDioramaAndBoardLoop() {
       }
     }
 
-    // Clicking empty canvas space clears node selection (`focusedNodeId = null`) so chain highlight
-    // resets, and dismisses a floating (non full-bleed) drawer back to its `peek` rail. Node and
-    // territory hits above intentionally keep the drawer open: those clicks mean "show me this doc".
+    // Clicking empty canvas space clears node selection (`focusedNodeId = null`, `focusedChainMode = false`)
+    // so highlight smoothly transitions back to neutral, and dismisses an expanded drawer back to `peek`.
     focusedNodeId = null;
+    focusedChainMode = false;
     if (activeStageMode === "canvas" && canvasDrawerState === "expanded") {
       setCanvasDrawerState("peek");
     }
@@ -6436,7 +6582,7 @@ function startDioramaAndBoardLoop() {
       }
     }
 
-    // Step camera orbit yaw/pitch and keep the 3D ground point at `(visCenterX, visCenterY)` locked in-place during orbit
+    // Step camera orbit yaw/pitch and keep the locked 3D pivot (selected node or viewport center) anchored at 0.00px drift
     const prevYaw = cameraYaw;
     const prevPitch = cameraPitch;
     const orbitAlpha = 1 - Math.exp(-10.5 * dt);
@@ -6452,24 +6598,43 @@ function startDioramaAndBoardLoop() {
       aspectRatio: w / Math.max(1, h),
     });
 
-    if (
-      activeViewMode === "3d" &&
-      (Math.abs(cameraYaw - prevYaw) > 1e-6 || Math.abs(cameraPitch - prevPitch) > 1e-6)
+    const isOrbitMoving =
+      Math.abs(cameraYaw - prevYaw) > 1e-6 || Math.abs(cameraPitch - prevPitch) > 1e-6;
+    if (activeViewMode === "3d" && isOrbitMoving) {
+      if (orbitPivotLock) {
+        const nextProj = nextRig.projectPoint(
+          orbitPivotLock.wx,
+          orbitPivotLock.wy,
+          orbitPivotLock.wz,
+        );
+        panX = orbitPivotLock.anchorScreenX - nextProj.x * zoom;
+        panY = orbitPivotLock.anchorScreenY - nextProj.y * zoom;
+        targetPanX = panX;
+        targetPanY = panY;
+        panVelX = 0;
+        panVelY = 0;
+      } else {
+        const centerCanvasX = (visCenterX - panX) / zoom;
+        const centerCanvasY = (visCenterY - panY) / zoom;
+        const groundFocus = activeSandboxCameraRig.unprojectPointToGround(
+          centerCanvasX,
+          centerCanvasY,
+        );
+        const prevProj = activeSandboxCameraRig.projectPoint(groundFocus.wx, groundFocus.wy, 0);
+        const nextProj = nextRig.projectPoint(groundFocus.wx, groundFocus.wy, 0);
+        const dxScreen = (nextProj.x - prevProj.x) * zoom;
+        const dyScreen = (nextProj.y - prevProj.y) * zoom;
+        panX -= dxScreen;
+        panY -= dyScreen;
+        targetPanX -= dxScreen;
+        targetPanY -= dyScreen;
+      }
+    } else if (
+      !isOrbitDragging &&
+      Math.abs(targetCameraYaw - cameraYaw) < 1e-4 &&
+      Math.abs(targetCameraPitch - cameraPitch) < 1e-4
     ) {
-      const centerCanvasX = (visCenterX - panX) / zoom;
-      const centerCanvasY = (visCenterY - panY) / zoom;
-      const groundFocus = activeSandboxCameraRig.unprojectPointToGround(
-        centerCanvasX,
-        centerCanvasY,
-      );
-      const prevProj = activeSandboxCameraRig.projectPoint(groundFocus.wx, groundFocus.wy, 0);
-      const nextProj = nextRig.projectPoint(groundFocus.wx, groundFocus.wy, 0);
-      const dxScreen = (nextProj.x - prevProj.x) * zoom;
-      const dyScreen = (nextProj.y - prevProj.y) * zoom;
-      panX -= dxScreen;
-      panY -= dyScreen;
-      targetPanX -= dxScreen;
-      targetPanY -= dyScreen;
+      orbitPivotLock = null;
     }
     activeSandboxCameraRig = nextRig;
 
@@ -6757,6 +6922,7 @@ function render2DWorkflowScene(
         ).isSelectable
       ) {
         focusedNodeId = null;
+        focusedChainMode = false;
       }
     }
     if (hoveredNodeId) {
@@ -6784,10 +6950,10 @@ function render2DWorkflowScene(
     }
   }
 
-  // Item 5: ONLY `focusedNodeId` (selected node) activates causal chain highlighting (`spotlightSet`)!
-  // Hovering a node (`hoveredNodeId`) only lifts that single node itself without chain highlighting!
+  // Normal Click (`focusedChainMode = false`) ONLY highlights the clicked node itself!
+  // `Shift + Click` (`focusedChainMode = true`) highlights the full connected causal chain (`spotlightSet`)!
   const selectedCleanId = focusedNodeId ? focusedNodeId.replace(/^#/, "") : null;
-  const spotlightSet = computeConnectedSubgraph(selectedCleanId);
+  const spotlightSet = computeActiveSpotlightSet(selectedCleanId, focusedChainMode);
   const padCfg = getTerritoryPaddingConfig("2d");
 
   const CARD_W = 228;
@@ -6807,6 +6973,9 @@ function render2DWorkflowScene(
       node: NodeSpatialLayout;
       effectiveStatus: string;
       inSpotlight: boolean;
+      spotMix: number;
+      emphMix: number;
+      expandMix: number;
       hoverLift: number;
       isActiveDoc: boolean;
       isOtherDoc: boolean;
@@ -6927,6 +7096,21 @@ function render2DWorkflowScene(
     }
 
     const inSpotlight = !isOtherDoc && (!spotlightSet || spotlightSet.has(cleanId));
+    const prevSpotMix = nodeSpotlightMixMap.get(`2d::${cleanId}`) ?? 1.0;
+    const targetSpotMix = isOtherDoc ? 0.0 : inSpotlight ? 1.0 : 0.0;
+    const nextSpotMix = prevSpotMix + (targetSpotMix - prevSpotMix) * 0.20;
+    nodeSpotlightMixMap.set(`2d::${cleanId}`, nextSpotMix);
+
+    const prevEmphMix = nodeEmphasisMixMap.get(`2d::${cleanId}`) ?? 0.0;
+    const targetEmphMix = isSelected ? 1.0 : isHovered ? 0.85 : focusedChainMode && inSpotlight && selectedCleanId !== null ? 0.55 : 0.0;
+    const nextEmphMix = prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
+    nodeEmphasisMixMap.set(`2d::${cleanId}`, nextEmphMix);
+
+    const prevExpandMix = nodeInfoExpandMap.get(`2d::${cleanId}`) ?? 0.0;
+    const targetExpandMix = isSelected || isHovered ? 1.0 : 0.0;
+    const nextExpandMix = prevExpandMix + (targetExpandMix - prevExpandMix) * 0.20;
+    nodeInfoExpandMap.set(`2d::${cleanId}`, nextExpandMix);
+
     const entry = {
       nodeWx: baseCardX,
       nodeWy: baseCardY,
@@ -6939,6 +7123,9 @@ function render2DWorkflowScene(
       node: n,
       effectiveStatus,
       inSpotlight,
+      spotMix: nextSpotMix,
+      emphMix: nextEmphMix,
+      expandMix: nextExpandMix,
       hoverLift: nextLift,
       isActiveDoc: scopeInfo.isActiveDoc,
       isOtherDoc,
@@ -7079,7 +7266,7 @@ function render2DWorkflowScene(
   }
   renderedTerritoryHitBoxes = nextTerritoryBoxes;
 
-  // 2. Render Soft Layout-Aware Port-to-Port Workflow Splines (Selection-Only Chain Focus Hierarchy)
+  // 2. Render Soft Layout-Aware Port-to-Port Workflow Splines (Smooth Transition for Single-Node vs Shift+Click Chain)
   for (const e of SNAP.scene.edges) {
     const sClean = e.source_id.replace(/^#/, "");
     const tClean = e.target_id.replace(/^#/, "");
@@ -7093,14 +7280,56 @@ function render2DWorkflowScene(
     const isNeg = e.polarity === "negative" || e.polarity === "-";
     const isWhatIf = e.branch_id !== "main";
     const isCrossDoc = s.node.case_id !== tNode.node.case_id;
-    // Item 5: Only highlight edges when a node is SELECTED (`selectedCleanId`), not on hover!
     const isDirectSelected =
       !touchesOtherDoc &&
       selectedCleanId !== null &&
       (sClean === selectedCleanId || tClean === selectedCleanId);
-    const inSpot =
+    const isDirectHovered =
       !touchesOtherDoc &&
-      (!spotlightSet || (spotlightSet.has(sClean) && spotlightSet.has(tClean)));
+      hoveredNodeId !== null &&
+      (sClean === hoveredNodeId || tClean === hoveredNodeId);
+    const inChainSpot =
+      !touchesOtherDoc &&
+      focusedChainMode &&
+      spotlightSet !== null &&
+      spotlightSet.has(sClean) &&
+      spotlightSet.has(tClean);
+
+    // Smooth per-frame interpolation for edge brightness (`edgeHighlightMixMap`) and particle intensity (`edgeParticleMixMap`)
+    const edgeKey = `2d::${sClean}->${tClean}::${e.branch_id}`;
+    const targetHighlight = touchesOtherDoc
+      ? 0.0
+      : selectedCleanId !== null
+        ? isDirectSelected
+          ? 1.0
+          : inChainSpot
+            ? 0.72
+            : 0.0
+        : isDirectHovered
+          ? 0.65
+          : 0.32;
+    const prevHighlight = edgeHighlightMixMap.get(edgeKey) ?? targetHighlight;
+    const smoothHighlight = prevHighlight + (targetHighlight - prevHighlight) * 0.20;
+    edgeHighlightMixMap.set(edgeKey, smoothHighlight);
+
+    const targetParticle = touchesOtherDoc
+      ? 0.0
+      : selectedCleanId !== null
+        ? isDirectSelected
+          ? 1.0
+          : inChainSpot && activeEdgeIntensity !== "minimal"
+            ? 0.78
+            : 0.0
+        : isDirectHovered
+          ? 0.68
+          : activeEdgeIntensity === "full"
+            ? 0.50
+            : activeEdgeIntensity === "minimal"
+              ? 0.0
+              : 0.34;
+    const prevParticle = edgeParticleMixMap.get(edgeKey) ?? targetParticle;
+    const smoothParticle = prevParticle + (targetParticle - prevParticle) * 0.18;
+    edgeParticleMixMap.set(edgeKey, smoothParticle);
 
     const wireColor = touchesOtherDoc
       ? "#52525B"
@@ -7130,19 +7359,13 @@ function render2DWorkflowScene(
       ? bothOtherDoc
         ? 0.14
         : 0.22
-      : isDirectSelected
-        ? 0.94
-        : selectedCleanId !== null
-          ? inSpot
-            ? 0.72
-            : 0.28
-          : 0.45;
+      : 0.26 + smoothHighlight * 0.68;
 
     ctx.save();
     ctx.globalAlpha = edgeAlpha;
 
     ctx.strokeStyle = wireColor;
-    ctx.lineWidth = isDirectSelected ? 2.1 : isCrossDoc ? 1.55 : 1.25;
+    ctx.lineWidth = 1.2 + smoothHighlight * 0.95 + (isCrossDoc ? 0.25 : 0);
     if (isNeg) {
       ctx.setLineDash([5, 4]);
     }
@@ -7152,34 +7375,24 @@ function render2DWorkflowScene(
     ctx.stroke();
     ctx.setLineDash([]);
 
-    const showParticle =
-      !touchesOtherDoc &&
-      (activeEdgeIntensity === "full"
-        ? inSpot
-        : activeEdgeIntensity === "minimal"
-          ? isDirectSelected
-          : inSpot);
-
-    if (showParticle) {
-      const particleAlpha = isDirectSelected
-        ? 0.95
-        : activeEdgeIntensity === "full"
-          ? 0.72
-          : 0.58;
-      const tPulse = (animTick * (isDirectSelected ? 0.32 : 0.22)) % 1.0;
+    if (smoothParticle > 0.03) {
+      const particleAlpha = Math.min(0.96, smoothParticle * 0.96);
+      const tPulse = (animTick * (0.20 + smoothHighlight * 0.12)) % 1.0;
       const p = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, tPulse);
       ctx.save();
       ctx.globalAlpha = particleAlpha;
       ctx.fillStyle = "#F4F4F6";
       ctx.beginPath();
-      ctx.arc(p.x, p.y, isDirectSelected ? 3.1 : 2.2, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, 2.0 + smoothHighlight * 1.15, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
 
-    if (isDirectSelected || (selectedCleanId !== null && inSpot && isCrossDoc)) {
+    if (smoothHighlight > 0.52) {
       const mid = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.5);
       const relLabel = isNeg ? `! ${e.relation}` : e.relation;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1.0, (smoothHighlight - 0.52) * 2.1);
       ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
       const tw = ctx.measureText(relLabel).width + 10;
       ctx.fillStyle = "#0D0D12";
@@ -7191,29 +7404,43 @@ function render2DWorkflowScene(
 
       ctx.fillStyle = isNeg ? "#FDA4AF" : "#E4E4E7";
       ctx.fillText(relLabel, mid.x - tw * 0.5 + 5, mid.y + 3);
+      ctx.restore();
     }
     ctx.restore();
   }
 
-  // 3. Render 2D Workflow Node Cards with Left Input Port (○) & Right Output Port (●)
+  // 3. Render 2D Workflow Node Cards with Smooth Full-Info Expansion & Top-Layer Focus Ordering
   const nextHitBoxes: WorldNodeHitBox[] = [];
-  for (const [key, item] of nodeWorkflowCoords.entries()) {
-    if (
-      item.node.branch_id === "main" &&
-      key === item.node.node_id.replace(/^#/, "") &&
-      nodeWorkflowCoords.has(`${key}::main`)
-    ) {
-      continue;
-    }
+  const orderedWorkflowEntries = Array.from(nodeWorkflowCoords.entries())
+    .filter(
+      ([key, item]) =>
+        !(
+          item.node.branch_id === "main" &&
+          key === item.node.node_id.replace(/^#/, "") &&
+          nodeWorkflowCoords.has(`${key}::main`)
+        ),
+    )
+    .sort((a, b) => a[1].expandMix - b[1].expandMix);
 
+  for (const [, item] of orderedWorkflowEntries) {
     const cleanId = item.node.node_id.replace(/^#/, "");
     const isOtherDoc = item.isOtherDoc;
     const isSelected = !isOtherDoc && selectedCleanId === cleanId;
     const isHovered = !isOtherDoc && hoveredNodeId === cleanId;
-    const isEmphasized = isSelected || isHovered;
+    const isEmphasized = isSelected || isHovered || item.emphMix > 0.35;
     const accent = isOtherDoc
       ? "#52525B"
       : statusAccentColor(item.effectiveStatus, item.node.branch_id);
+
+    const smoothExpand = item.expandMix * item.expandMix * (3 - 2 * item.expandMix);
+    ctx.font = `450 11.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    const expandedW = 276;
+    const fullLines = wrapCjkTextCached(ctx, item.node.content, expandedW - 22, 6);
+    const expandedH = Math.max(CARD_H + 14, 44 + fullLines.length * 15 + 22);
+    const drawW = CARD_W + (expandedW - CARD_W) * smoothExpand;
+    const drawH = CARD_H + (expandedH - CARD_H) * smoothExpand;
+    const drawX = item.wx - (drawW - CARD_W) * 0.5;
+    const drawY = item.wy;
 
     nextHitBoxes.push({
       node_id: cleanId,
@@ -7222,24 +7449,23 @@ function render2DWorkflowScene(
       line_number: item.node.line_number,
       nodeWx: item.nodeWx,
       nodeWy: item.nodeWy,
-      wx: item.wx,
-      wy: item.wy,
-      ww: CARD_W,
-      wh: CARD_H,
+      wx: drawX,
+      wy: drawY,
+      ww: drawW,
+      wh: drawH,
       isActiveDoc: item.isActiveDoc,
       isSelectable: item.isSelectable,
     });
 
     ctx.save();
-    // In `file` scope, other documents' nodes are visually grayed out (0.28 alpha);
-    // otherwise dimming only happens when a node is SELECTED (`selectedCleanId !== null`).
-    ctx.globalAlpha = isOtherDoc ? 0.28 : item.inSpotlight ? 1.0 : 0.68;
+    // Smooth spotlight alpha transition: 0.68 at context rest -> 1.0 when in spotlight
+    ctx.globalAlpha = isOtherDoc ? 0.28 : 0.68 + item.spotMix * 0.32;
 
     // Subtle elevation drop shadow when a single node is hovered or selected
-    if (!isOtherDoc && item.hoverLift > 0.4) {
+    if (!isOtherDoc && (item.hoverLift > 0.4 || smoothExpand > 0.05)) {
       ctx.save();
-      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.65, item.hoverLift * 0.09).toFixed(3)})`;
-      drawRoundedRect(ctx, item.wx + 2, item.wy + item.hoverLift + 4, CARD_W, CARD_H, 7);
+      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.72, item.hoverLift * 0.08 + smoothExpand * 0.28).toFixed(3)})`;
+      drawRoundedRect(ctx, drawX + 2, drawY + item.hoverLift + 4, drawW, drawH, 7);
       ctx.fill();
       ctx.restore();
     }
@@ -7248,67 +7474,92 @@ function render2DWorkflowScene(
     ctx.fillStyle = isOtherDoc ? "#0E0E13" : isEmphasized ? "#181824" : "#12121A";
     ctx.strokeStyle = isOtherDoc
       ? "rgba(255, 255, 255, 0.06)"
-      : isEmphasized
+      : item.emphMix > 0.15
         ? accent
         : "rgba(255, 255, 255, 0.13)";
-    ctx.lineWidth = isEmphasized ? 1.8 : 1;
-    drawRoundedRect(ctx, item.wx, item.wy, CARD_W, CARD_H, 7);
+    ctx.lineWidth = 1 + item.emphMix * 0.9;
+    drawRoundedRect(ctx, drawX, drawY, drawW, drawH, 7);
     ctx.fill();
     ctx.stroke();
 
+    ctx.save();
+    drawRoundedRect(ctx, drawX, drawY, drawW, drawH, 7);
+    ctx.clip();
+
     // Top Workflow Node Category Band
     ctx.fillStyle = isOtherDoc ? "#13131A" : "#191924";
-    drawRoundedRect(ctx, item.wx + 1, item.wy + 1, CARD_W - 2, 22, 6);
+    drawRoundedRect(ctx, drawX + 1, drawY + 1, drawW - 2, 22, 6);
     ctx.fill();
 
-    // Category Color Dot + Type + #ID
+    // Category Color Dot + #ID + Type + Layer + Date
     ctx.fillStyle = accent;
     ctx.beginPath();
-    ctx.arc(item.wx + 11, item.wy + 12, 3.5, 0, Math.PI * 2);
+    ctx.arc(drawX + 11, drawY + 12, 3.5, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = isOtherDoc ? "#71717A" : "#F4F4F6";
     ctx.font = `600 10.5px "JetBrains Mono", "SF Mono", monospace`;
-    ctx.fillText(`#${cleanId}`, item.wx + 19, item.wy + 15.5);
+    ctx.fillText(`#${cleanId}`, drawX + 19, drawY + 15.5);
 
     ctx.fillStyle = isOtherDoc ? "#52525B" : "#A1A1AA";
     ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
-    ctx.fillText(item.node.node_type.toUpperCase(), item.wx + 66, item.wy + 15.5);
+    const typeAndLayer =
+      smoothExpand > 0.35
+        ? `${item.node.node_type.toUpperCase()} · L${item.node.layer}`
+        : item.node.node_type.toUpperCase();
+    ctx.fillText(typeAndLayer, drawX + 66, drawY + 15.5);
 
-    if (item.node.event_time) {
-      ctx.fillStyle = "#71717A";
-      ctx.fillText(item.node.event_time.slice(5), item.wx + CARD_W - 42, item.wy + 15.5);
+    const dateLabel =
+      smoothExpand > 0.35
+        ? item.node.event_time || item.node.recorded_at
+        : item.node.event_time
+          ? item.node.event_time.slice(5)
+          : "";
+    if (dateLabel) {
+      ctx.fillStyle = "#94A3B8";
+      const dw = ctx.measureText(dateLabel).width;
+      ctx.fillText(dateLabel, drawX + drawW - dw - 8, drawY + 15.5);
     }
 
-    // Pre-wrapped 2-Line Body Text (Cached in logical units -> zero zoom jitter!)
+    // Body Text: Smoothly transition from 2-line preview to complete multi-line content
     ctx.fillStyle =
       isOtherDoc || item.effectiveStatus === "falsified" ? "#71717A" : "#E4E4E7";
     ctx.font = `450 11.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-    const lines = wrapCjkTextCached(ctx, item.node.content, CARD_W - 22, 2);
-    lines.forEach((ln, idx) => {
-      const ly = item.wy + 38 + idx * 14.5;
-      ctx.fillText(ln, item.wx + 11, ly);
+    const displayLines =
+      smoothExpand > 0.15
+        ? fullLines
+        : wrapCjkTextCached(ctx, item.node.content, CARD_W - 22, 2);
+    displayLines.forEach((ln, idx) => {
+      const ly = drawY + 38 + idx * 14.8;
+      if (ly < drawY + drawH - 18) {
+        ctx.fillText(ln, drawX + 11, ly);
+      }
     });
 
-    // Footer Status, @source Provenance Indicator & Line Number
+    // Footer Status, Case/Degree Metadata, @source Provenance Indicator & Line Number
     ctx.fillStyle = accent;
     ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
-    ctx.fillText(item.effectiveStatus.toUpperCase(), item.wx + 11, item.wy + CARD_H - 6);
+    const statusFooter =
+      smoothExpand > 0.45
+        ? `${item.effectiveStatus.toUpperCase()} · ${computeNodeDegreeStats(cleanId).total}E`
+        : item.effectiveStatus.toUpperCase();
+    ctx.fillText(statusFooter, drawX + 11, drawY + drawH - 6);
 
     const srcCount = item.node.sources?.length ?? 0;
     if (srcCount > 0) {
       const srcTag = srcCount > 1 ? `SRC×${srcCount}` : "SRC";
       ctx.fillStyle = isOtherDoc ? "rgba(113, 113, 122, 0.14)" : "rgba(129, 140, 248, 0.16)";
-      drawRoundedRect(ctx, item.wx + CARD_W - 68, item.wy + CARD_H - 16, 34, 13, 3);
+      drawRoundedRect(ctx, drawX + drawW - 68, drawY + drawH - 16, 34, 13, 3);
       ctx.fill();
       ctx.fillStyle = isOtherDoc ? "#71717A" : "#A5B4FC";
       ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
-      ctx.fillText(srcTag, item.wx + CARD_W - 63, item.wy + CARD_H - 6.5);
+      ctx.fillText(srcTag, drawX + drawW - 63, drawY + drawH - 6.5);
     }
 
     ctx.fillStyle = "#71717A";
     ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
-    ctx.fillText(`L${item.node.line_number}`, item.wx + CARD_W - 28, item.wy + CARD_H - 6);
+    ctx.fillText(`L${item.node.line_number}`, drawX + drawW - 28, drawY + drawH - 6);
+    ctx.restore();
 
     // Left Input Port Handle (○)
     ctx.fillStyle = "#09090C";
@@ -7374,6 +7625,7 @@ function render3DIsometricSandboxScene(
         ).isSelectable
       ) {
         focusedNodeId = null;
+        focusedChainMode = false;
       }
     }
     if (hoveredNodeId) {
@@ -7401,10 +7653,10 @@ function render3DIsometricSandboxScene(
     }
   }
 
-  // Item 5: ONLY `focusedNodeId` (selected node) activates causal chain highlighting (`spotlightSet`)!
-  // Hovering a node (`hoveredNodeId`) only lifts that single 3D model itself!
+  // Normal Click (`focusedChainMode = false`) ONLY highlights the clicked node itself!
+  // `Shift + Click` (`focusedChainMode = true`) highlights the full connected causal chain (`spotlightSet`)!
   const selectedCleanId = focusedNodeId ? focusedNodeId.replace(/^#/, "") : null;
-  const spotlightSet = computeConnectedSubgraph(selectedCleanId);
+  const spotlightSet = computeActiveSpotlightSet(selectedCleanId, focusedChainMode);
   const padCfg = getTerritoryPaddingConfig("3d");
 
   const isoProject = (wx: number, wy: number, wz: number) => rig.projectPoint(wx, wy, wz);
@@ -7425,6 +7677,9 @@ function render3DIsometricSandboxScene(
       node: NodeSpatialLayout;
       effectiveStatus: string;
       inSpotlight: boolean;
+      spotMix: number;
+      emphMix: number;
+      expandMix: number;
       isActiveDoc: boolean;
       isSelectable: boolean;
     }
@@ -7546,6 +7801,34 @@ function render3DIsometricSandboxScene(
     }
 
     const inSpotlight = !spotlightSet || spotlightSet.has(cleanId);
+    const isHighlightedEntity =
+      docScopeState.isSelectable &&
+      Boolean(SNAP?.highlighted_entity && n.content.includes(SNAP.highlighted_entity));
+
+    const prevSpotMix = nodeSpotlightMixMap.get(`3d::${cleanId}`) ?? 1.0;
+    const targetSpotMix = !docScopeState.isSelectable ? 0.0 : inSpotlight ? 1.0 : 0.0;
+    const nextSpotMix = prevSpotMix + (targetSpotMix - prevSpotMix) * 0.20;
+    nodeSpotlightMixMap.set(`3d::${cleanId}`, nextSpotMix);
+
+    const prevEmphMix = nodeEmphasisMixMap.get(`3d::${cleanId}`) ?? 0.0;
+    const targetEmphMix = isSelected
+      ? 1.0
+      : isHovered
+        ? 0.88
+        : isHighlightedEntity
+          ? 0.82
+          : focusedChainMode && inSpotlight && selectedCleanId !== null
+            ? 0.58
+            : 0.0;
+    const nextEmphMix = prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
+    nodeEmphasisMixMap.set(`3d::${cleanId}`, nextEmphMix);
+
+    const prevExpandMix = nodeInfoExpandMap.get(`3d::${cleanId}`) ?? 0.0;
+    const targetExpandMix =
+      docScopeState.isSelectable && (isSelected || isHovered || isHighlightedEntity) ? 1.0 : 0.0;
+    const nextExpandMix = prevExpandMix + (targetExpandMix - prevExpandMix) * 0.20;
+    nodeInfoExpandMap.set(`3d::${cleanId}`, nextExpandMix);
+
     const entry = {
       wx,
       wy,
@@ -7560,6 +7843,9 @@ function render3DIsometricSandboxScene(
       node: n,
       effectiveStatus,
       inSpotlight,
+      spotMix: nextSpotMix,
+      emphMix: nextEmphMix,
+      expandMix: nextExpandMix,
       isActiveDoc: docScopeState.isActiveDoc,
       isSelectable: docScopeState.isSelectable,
     };
@@ -7737,6 +8023,8 @@ function render3DIsometricSandboxScene(
       isHovered: item.isSelectable && hoveredNodeId === cleanId,
       isStale: item.effectiveStatus === "stale",
       inSpotlight: item.isSelectable ? item.inSpotlight : false,
+      emphasisMix: item.isSelectable ? item.emphMix : 0.0,
+      spotlightMix: item.isSelectable ? item.spotMix : 0.0,
       isDimmed: isOtherDoc,
       animPhase: computeNodeAnimPhase(cleanId),
     };
@@ -7851,14 +8139,56 @@ function render3DIsometricSandboxScene(
     const isCrossDoc = s.node.case_id !== tNode.node.case_id;
     const isEdgeOutsideActiveFile =
       canvasScope === "file" && (!s.isSelectable || !tNode.isSelectable);
-    // Item 5: Only highlight edges when a node is SELECTED (`selectedCleanId`), NOT on hover!
     const isDirectSelected =
       !isEdgeOutsideActiveFile &&
       selectedCleanId !== null &&
       (sClean === selectedCleanId || tClean === selectedCleanId);
-    const inSpot =
+    const isDirectHovered =
       !isEdgeOutsideActiveFile &&
-      (!spotlightSet || (spotlightSet.has(sClean) && spotlightSet.has(tClean)));
+      hoveredNodeId !== null &&
+      (sClean === hoveredNodeId || tClean === hoveredNodeId);
+    const inChainSpot =
+      !isEdgeOutsideActiveFile &&
+      focusedChainMode &&
+      spotlightSet !== null &&
+      spotlightSet.has(sClean) &&
+      spotlightSet.has(tClean);
+
+    // Smooth per-frame transition for 3D edge brightness (`edgeHighlightMixMap`) and comet particles (`edgeParticleMixMap`)
+    const edgeKey = `3d::${sClean}->${tClean}::${e.branch_id}`;
+    const targetHighlight = isEdgeOutsideActiveFile
+      ? 0.0
+      : selectedCleanId !== null
+        ? isDirectSelected
+          ? 1.0
+          : inChainSpot
+            ? 0.74
+            : 0.0
+        : isDirectHovered
+          ? 0.66
+          : 0.34;
+    const prevHighlight = edgeHighlightMixMap.get(edgeKey) ?? targetHighlight;
+    const smoothHighlight = prevHighlight + (targetHighlight - prevHighlight) * 0.20;
+    edgeHighlightMixMap.set(edgeKey, smoothHighlight);
+
+    const targetParticle = isEdgeOutsideActiveFile
+      ? 0.0
+      : selectedCleanId !== null
+        ? isDirectSelected
+          ? 1.0
+          : inChainSpot && activeEdgeIntensity !== "minimal"
+            ? 0.80
+            : 0.0
+        : isDirectHovered
+          ? 0.70
+          : activeEdgeIntensity === "full"
+            ? 0.54
+            : activeEdgeIntensity === "minimal"
+              ? 0.0
+              : 0.36;
+    const prevParticle = edgeParticleMixMap.get(edgeKey) ?? targetParticle;
+    const smoothParticle = prevParticle + (targetParticle - prevParticle) * 0.18;
+    edgeParticleMixMap.set(edgeKey, smoothParticle);
 
     const pipeColor = isEdgeOutsideActiveFile
       ? "#52525B"
@@ -7868,16 +8198,10 @@ function render3DIsometricSandboxScene(
           themeTransitionMix,
         );
 
-    // Keep unselected edges clearly visible as structural context; dim edges outside active file in `file` scope
+    // Keep unselected edges clearly visible as structural context; smoothly brighten incident/chain edges
     const edgeAlpha = isEdgeOutsideActiveFile
       ? 0.14
-      : isDirectSelected
-        ? 0.96
-        : selectedCleanId !== null
-          ? inSpot
-            ? 0.76
-            : 0.28
-          : 0.48;
+      : 0.26 + smoothHighlight * 0.70;
 
     ctx.save();
 
@@ -7897,9 +8221,9 @@ function render3DIsometricSandboxScene(
     );
 
     // Pass 1: Soft Optical Bloom Halo (zero dark shadow under-stroke)
-    ctx.globalAlpha = edgeAlpha * 0.22;
+    ctx.globalAlpha = edgeAlpha * (0.18 + smoothHighlight * 0.10);
     ctx.strokeStyle = pipeColor;
-    ctx.lineWidth = isDirectSelected ? 4.8 : isCrossDoc ? 3.4 : 2.5;
+    ctx.lineWidth = 2.4 + smoothHighlight * 2.5 + (isCrossDoc ? 0.6 : 0);
     ctx.beginPath();
     ctx.moveTo(startX, startY);
     ctx.bezierCurveTo(
@@ -7915,7 +8239,7 @@ function render3DIsometricSandboxScene(
     // Pass 2: Crisp Luminous Core Energy Filament
     ctx.globalAlpha = edgeAlpha;
     ctx.strokeStyle = pipeColor;
-    ctx.lineWidth = isDirectSelected ? 2.0 : isCrossDoc ? 1.5 : 1.15;
+    ctx.lineWidth = 1.15 + smoothHighlight * 0.90 + (isCrossDoc ? 0.25 : 0);
     if (isNeg) {
       ctx.setLineDash([6, 4]);
       ctx.lineDashOffset = -(animTick * 22);
@@ -7937,13 +8261,14 @@ function render3DIsometricSandboxScene(
     ctx.setLineDash([]);
     ctx.lineDashOffset = 0;
 
-    // Pass 3: Theme-Coordinated 3D Emitter/Receiver Terminals & Directional Chevron
-    if (isDirectSelected || (inSpot && edgeAlpha > 0.24)) {
+    // Pass 3: Theme-Coordinated 3D Emitter/Receiver Terminals, Relation Badge & Directional Chevron
+    if (smoothHighlight > 0.20) {
       ctx.globalAlpha = edgeAlpha;
       ctx.fillStyle = pipeColor;
+      const termR = 1.6 + smoothHighlight * 0.75;
       ctx.beginPath();
-      ctx.arc(startX, startY, isDirectSelected ? 2.3 : 1.7, 0, Math.PI * 2);
-      ctx.arc(endX, endY, isDirectSelected ? 2.3 : 1.7, 0, Math.PI * 2);
+      ctx.arc(startX, startY, termR, 0, Math.PI * 2);
+      ctx.arc(endX, endY, termR, 0, Math.PI * 2);
       ctx.fill();
 
       const pNear = evalCubicBezier(
@@ -7969,9 +8294,9 @@ function render3DIsometricSandboxScene(
         0.78,
       );
       const tangAngle = Math.atan2(pNear.y - pPrev.y, pNear.x - pPrev.x);
-      const chevLen = isDirectSelected ? 5.2 : 4.0;
+      const chevLen = 3.8 + smoothHighlight * 1.5;
       ctx.strokeStyle = pipeColor;
-      ctx.lineWidth = isDirectSelected ? 1.5 : 1.15;
+      ctx.lineWidth = 1.1 + smoothHighlight * 0.45;
       ctx.beginPath();
       ctx.moveTo(
         pNear.x - Math.cos(tangAngle - 0.48) * chevLen,
@@ -7983,70 +8308,89 @@ function render3DIsometricSandboxScene(
         pNear.y - Math.sin(tangAngle + 0.48) * chevLen,
       );
       ctx.stroke();
+
+      if (smoothHighlight > 0.56) {
+        const mid = evalCubicBezier(
+          startX,
+          startY,
+          roofSpline.c1x,
+          roofSpline.c1y,
+          roofSpline.c2x,
+          roofSpline.c2y,
+          endX,
+          endY,
+          0.5,
+        );
+        const relLabel = isNeg ? `! ${e.relation}` : e.relation;
+        ctx.save();
+        ctx.globalAlpha = Math.min(0.95, (smoothHighlight - 0.56) * 2.2);
+        ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+        const tw = ctx.measureText(relLabel).width + 10;
+        ctx.fillStyle = "rgba(10, 14, 26, 0.90)";
+        ctx.strokeStyle = pipeColor;
+        ctx.lineWidth = 0.95;
+        drawRoundedRect(ctx, mid.x - tw * 0.5, mid.y - 7, tw, 14, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = isNeg ? "#FDA4AF" : "#F1F5F9";
+        ctx.fillText(relLabel, mid.x - tw * 0.5 + 5, mid.y + 2.8);
+        ctx.restore();
+      }
     }
 
-    // Pass 4: Graduated Multi-Sample Comet Pulse Stream (流光脉冲微动效 — constant speed & steady alpha)
-    const shouldEmitParticle =
-      activeEdgeIntensity === "full"
-        ? inSpot
-        : activeEdgeIntensity === "minimal"
-          ? isDirectSelected
-          : inSpot;
+    // Pass 4: Graduated Multi-Sample Comet Pulse Stream (smoothly fades in/out via `smoothParticle`)
+    if (smoothParticle > 0.03) {
+      const particleAlpha = Math.min(0.96, smoothParticle * 0.96);
+      const speed = 0.19 + smoothHighlight * 0.13;
+      const headPhase = (animTick * speed + edgeIdx * 0.19) % 1.0;
 
-    if (shouldEmitParticle) {
-      const particleAlpha = isDirectSelected
-        ? 0.96
-        : activeEdgeIntensity === "full"
-          ? 0.78
-          : 0.62;
+      const trailOffsets = [0, 0.026, 0.052];
+      trailOffsets.forEach((off, tIdx) => {
+        const pPhase = (headPhase - off + 1.0) % 1.0;
+        const orb = evalCubicBezier(
+          startX,
+          startY,
+          roofSpline.c1x,
+          roofSpline.c1y,
+          roofSpline.c2x,
+          roofSpline.c2y,
+          endX,
+          endY,
+          pPhase,
+        );
+        const falloff = tIdx === 0 ? 1.0 : tIdx === 1 ? 0.52 : 0.24;
+        const rCore = (1.75 + smoothHighlight * 0.80) * (1 - tIdx * 0.24);
 
-      if (particleAlpha > 0.04) {
-        const speed = isDirectSelected ? 0.32 : 0.20;
-        const headPhase = (animTick * speed + edgeIdx * 0.19) % 1.0;
-
-        const trailOffsets = [0, 0.026, 0.052];
-        trailOffsets.forEach((off, tIdx) => {
-          const pPhase = (headPhase - off + 1.0) % 1.0;
-          const orb = evalCubicBezier(
-            startX,
-            startY,
-            roofSpline.c1x,
-            roofSpline.c1y,
-            roofSpline.c2x,
-            roofSpline.c2y,
-            endX,
-            endY,
-            pPhase,
-          );
-          const falloff = tIdx === 0 ? 1.0 : tIdx === 1 ? 0.52 : 0.24;
-          const rCore = (isDirectSelected ? 2.5 : 1.8) * (1 - tIdx * 0.24);
-
-          ctx.save();
-          if (tIdx === 0) {
-            ctx.globalAlpha = particleAlpha * 0.32;
-            ctx.fillStyle = pipeColor;
-            ctx.beginPath();
-            ctx.arc(orb.x, orb.y, isDirectSelected ? 5.2 : 3.8, 0, Math.PI * 2);
-            ctx.fill();
-          }
-          ctx.globalAlpha = particleAlpha * falloff;
-          ctx.fillStyle = tIdx === 0 ? "#FAF9F5" : pipeColor;
+        ctx.save();
+        if (tIdx === 0) {
+          ctx.globalAlpha = particleAlpha * 0.32;
+          ctx.fillStyle = pipeColor;
           ctx.beginPath();
-          ctx.arc(orb.x, orb.y, rCore, 0, Math.PI * 2);
+          ctx.arc(orb.x, orb.y, 3.6 + smoothHighlight * 1.6, 0, Math.PI * 2);
           ctx.fill();
-          ctx.restore();
-        });
-      }
+        }
+        ctx.globalAlpha = particleAlpha * falloff;
+        ctx.fillStyle = tIdx === 0 ? "#FAF9F5" : pipeColor;
+        ctx.beginPath();
+        ctx.arc(orb.x, orb.y, rCore, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      });
     }
 
     ctx.restore();
   }
 
-  // ── Layer 3: GPU Per-Pixel SDF Raymarched 3D Sculptures + De-Noised Minimalist Captions ──
+  // ── Layer 3: GPU Per-Pixel SDF Raymarched 3D Sculptures + Smoothly Expanding Full-Info Captions ──
   const gpuNodesRendered = sharedSdfStudioRenderer.renderNodesPass(ctx, sdfScene);
   const nextHitBoxes: WorldNodeHitBox[] = [];
 
-  for (const [, item] of sortedModels) {
+  // Order caption pass so expanded/selected/hovered cards draw on top of rest pills
+  const captionModels = [...sortedModels].sort(
+    (a, b) => a[1].expandMix - b[1].expandMix || b[1].depth - a[1].depth,
+  );
+
+  for (const [, item] of captionModels) {
     const cleanId = item.node.node_id.replace(/^#/, "");
     const isOtherDoc = !item.isSelectable;
     const isEmphasized =
@@ -8055,6 +8399,10 @@ function render3DIsometricSandboxScene(
       !isOtherDoc &&
       Boolean(SNAP.highlighted_entity && item.node.content.includes(SNAP.highlighted_entity));
 
+    const smoothExpand = item.expandMix * item.expandMix * (3 - 2 * item.expandMix);
+    const hitW = 156 + smoothExpand * 96;
+    const hitH = 102 + smoothExpand * 68;
+
     nextHitBoxes.push({
       node_id: cleanId,
       branch_id: item.node.branch_id,
@@ -8062,17 +8410,17 @@ function render3DIsometricSandboxScene(
       line_number: item.node.line_number,
       nodeWx: item.wx,
       nodeWy: item.wy,
-      wx: item.topX - 78,
+      wx: item.topX - hitW * 0.5,
       wy: item.topY - 62,
-      ww: 156,
-      wh: 102,
+      ww: hitW,
+      wh: hitH,
       isActiveDoc: item.isActiveDoc,
       isSelectable: item.isSelectable,
     });
 
     ctx.save();
-    // Keep unselected node captions & fallback models clearly readable; dim other documents in `file` scope
-    ctx.globalAlpha = isOtherDoc ? 0.32 : item.inSpotlight ? 1.0 : 0.72;
+    // Smooth spotlight alpha transition: 0.72 at context rest -> 1.0 when in spotlight
+    ctx.globalAlpha = isOtherDoc ? 0.32 : 0.72 + item.spotMix * 0.28;
 
     if (!gpuNodesRendered) {
       drawSkeuomorphicLowPolyNodeModel(
@@ -8455,8 +8803,10 @@ function drawMinimalTerritoryCaption3D(
 
 /**
  * De-noised floating micro-caption below a 3D node sculpture (Scheme 3):
- * - At rest: ultra-clean pill capsule with status dot + concise 1-line title (no heavy multi-row box).
- * - On hover/focus: expands smoothly into a museum plaque with `#id · TYPE · @date` and summary.
+ * - At rest (`expandMix -> 0.0`): ultra-clean pill capsule with status dot + concise 1-line title.
+ * - On hover/focus (`expandMix -> 1.0`): smoothly expands & cross-fades into a complete multi-line
+ *   inspection card displaying `#id · TYPE · L<layer> · @date`, full wrapped `content` (no truncation),
+ *   `STATUS` badge, connected edge count, `@source` citations, and `case_id · L<line>`.
  */
 function drawNodeSandboxCaption3D(
   ctx: CanvasRenderingContext2D,
@@ -8466,6 +8816,7 @@ function drawNodeSandboxCaption3D(
     topY: number;
     node: NodeSpatialLayout;
     effectiveStatus: string;
+    expandMix?: number;
   },
   cleanId: string,
   isFocused: boolean,
@@ -8477,15 +8828,20 @@ function drawNodeSandboxCaption3D(
     : statusAccentColor(item.effectiveStatus, item.node.branch_id, theme);
   const bx = item.topX;
   const by = item.topY;
-  const isExpanded = !isDimmed && (isFocused || isHighlightedEntity);
+  const rawExpand = isDimmed
+    ? 0.0
+    : (item.expandMix ?? (isFocused || isHighlightedEntity ? 1.0 : 0.0));
+  const smoothExpand = rawExpand * rawExpand * (3 - 2 * rawExpand);
 
-  if (!isExpanded) {
+  // Measure rest pill dimensions
+  ctx.font = `500 10.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  const shortLine = wrapCjkTextCached(ctx, item.node.content, 108, 1)[0] ?? `#${cleanId}`;
+  const textW = Math.min(108, ctx.measureText(shortLine).width);
+  const pillW = Math.max(58, textW + 24);
+  const pillH = 21;
+
+  if (smoothExpand <= 0.01) {
     // Whisper-quiet floating museum pill at rest
-    ctx.font = `500 10.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-    const shortLine = wrapCjkTextCached(ctx, item.node.content, 108, 1)[0] ?? `#${cleanId}`;
-    const textW = Math.min(108, ctx.measureText(shortLine).width);
-    const pillW = Math.max(58, textW + 24);
-    const pillH = 21;
     const pillX = bx - pillW * 0.5;
     const pillY = by + 13;
 
@@ -8522,49 +8878,133 @@ function drawNodeSandboxCaption3D(
     return;
   }
 
-  // Expanded museum inspection plaque when hovered or focused
-  const plateW = 166;
-  const plateH = 34;
-  const plateX = bx - plateW * 0.5;
-  const plateY = by + 13;
+  // Measure full expanded multi-line card dimensions (up to 6 wrapped lines -> complete content!)
+  const plateTargetW = 248;
+  ctx.font = `450 11px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  const fullLines = wrapCjkTextCached(ctx, item.node.content, plateTargetW - 20, 6);
+  const lineH = 14.5;
+  const plateTargetH = Math.max(66, 26 + fullLines.length * lineH + 22);
+
+  // Smoothly interpolate card box & corner radius from compact rest pill to full inspection card
+  const curW = pillW + (plateTargetW - pillW) * smoothExpand;
+  const curH = pillH + (plateTargetH - pillH) * smoothExpand;
+  const curR = 10.5 + (7.0 - 10.5) * smoothExpand;
+  const curX = bx - curW * 0.5;
+  const curY = by + 13;
+
+  ctx.save();
+  // Soft elevation shadow beneath expanding inspection plaque
+  ctx.fillStyle = `rgba(0, 0, 0, ${(0.18 + smoothExpand * 0.38).toFixed(3)})`;
+  drawRoundedRect(ctx, curX + 1.5, curY + 3.5, curW, curH, curR);
+  ctx.fill();
 
   ctx.fillStyle =
     theme === "glass"
-      ? "rgba(15, 28, 46, 0.95)"
+      ? `rgba(14, 26, 44, ${(0.80 + smoothExpand * 0.16).toFixed(3)})`
       : theme === "tabletop"
-        ? "rgba(9, 12, 26, 0.96)"
+        ? `rgba(9, 12, 26, ${(0.84 + smoothExpand * 0.13).toFixed(3)})`
         : theme === "terrain"
-          ? "rgba(28, 19, 38, 0.95)"
-          : "rgba(10, 15, 32, 0.95)";
-  ctx.strokeStyle = accent;
-  ctx.lineWidth = 1.25;
-  drawRoundedRect(ctx, plateX, plateY, plateW, plateH, 6);
+          ? `rgba(26, 18, 36, ${(0.82 + smoothExpand * 0.14).toFixed(3)})`
+          : `rgba(10, 15, 32, ${(0.82 + smoothExpand * 0.15).toFixed(3)})`;
+  ctx.strokeStyle = smoothExpand > 0.25 ? accent : "rgba(255, 255, 255, 0.18)";
+  ctx.lineWidth = 0.85 + smoothExpand * 0.55;
+  drawRoundedRect(ctx, curX, curY, curW, curH, curR);
   ctx.fill();
   ctx.stroke();
 
-  ctx.fillStyle = accent;
-  ctx.beginPath();
-  ctx.arc(plateX + 8.5, plateY + 10.5, 2.8, 0, Math.PI * 2);
-  ctx.fill();
+  // Clip inner contents during smooth 0 -> 1 expansion / 1 -> 0 collapse
+  drawRoundedRect(ctx, curX, curY, curW, curH, curR);
+  ctx.clip();
 
-  ctx.fillStyle = "#FAF9F5";
-  ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
-  ctx.fillText(`#${cleanId}`, plateX + 15, plateY + 13.5);
-
-  ctx.fillStyle = "#94A3B8";
-  ctx.font = `500 8.5px "JetBrains Mono", "SF Mono", monospace`;
-  ctx.fillText(item.node.node_type.toUpperCase(), plateX + 54, plateY + 13.5);
-
-  if (item.node.event_time) {
-    ctx.fillStyle = "#94A3B8";
-    ctx.font = `500 8.5px "JetBrains Mono", "SF Mono", monospace`;
-    ctx.fillText(item.node.event_time.slice(5), plateX + plateW - 35, plateY + 13.5);
+  // Cross-fade out rest pill text during early expansion
+  if (smoothExpand < 0.45) {
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - smoothExpand * 2.3);
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(curX + 9, curY + 10.5, 2.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(248, 250, 252, 0.92)";
+    ctx.font = `500 10.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    ctx.fillText(shortLine, curX + 16, curY + 14.2);
+    ctx.restore();
   }
 
-  ctx.fillStyle = "#F8FAFC";
-  ctx.font = `500 10.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-  const oneLine = wrapCjkTextCached(ctx, item.node.content, plateW - 16, 1)[0] ?? "";
-  ctx.fillText(oneLine, plateX + 8.5, plateY + 27.2);
+  // Cross-fade in full multi-line node inspection content
+  if (smoothExpand > 0.15) {
+    const contentAlpha = Math.min(1.0, (smoothExpand - 0.15) / 0.85);
+    ctx.save();
+    ctx.globalAlpha = contentAlpha;
+
+    // 1) Top Header Band: Status Dot + #id + TYPE · L<layer> + @event_time
+    ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
+    ctx.fillRect(curX, curY, curW, 21);
+
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(curX + 10, curY + 10.8, 3.0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#FAF9F5";
+    ctx.font = `600 9.8px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.fillText(`#${cleanId}`, curX + 17, curY + 14.2);
+
+    const idW = ctx.measureText(`#${cleanId}`).width;
+    ctx.fillStyle = "#94A3B8";
+    ctx.font = `500 8.8px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.fillText(
+      `${item.node.node_type.toUpperCase()} · L${item.node.layer}`,
+      curX + 23 + idW,
+      curY + 14.2,
+    );
+
+    const dateStr = item.node.event_time || item.node.recorded_at || "";
+    if (dateStr) {
+      const dw = ctx.measureText(dateStr).width;
+      ctx.fillStyle = "#94A3B8";
+      ctx.fillText(dateStr, curX + curW - dw - 9, curY + 14.2);
+    }
+
+    // 2) Full Multi-Line Wrapped Body Content (No 1-line truncation!)
+    ctx.fillStyle = item.effectiveStatus === "falsified" ? "#94A3B8" : "#F8FAFC";
+    ctx.font = `450 11px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    fullLines.forEach((ln, idx) => {
+      const ly = curY + 35.5 + idx * lineH;
+      ctx.fillText(ln, curX + 10, ly);
+    });
+
+    // 3) Bottom Metadata Footer: STATUS · Edge Degree · @source Citations · Case & Line
+    const footY = curY + plateTargetH - 6.5;
+    const deg = computeNodeDegreeStats(cleanId);
+    ctx.fillStyle = accent;
+    ctx.font = `600 8.8px "JetBrains Mono", "SF Mono", monospace`;
+    const statusText = `${item.effectiveStatus.toUpperCase()} · ${deg.total}E`;
+    ctx.fillText(statusText, curX + 10, footY);
+
+    const srcCount = item.node.sources?.length ?? 0;
+    let rightOffset = curX + curW - 9;
+    const locLabel = `${item.node.case_id.slice(0, 14)} · L${item.node.line_number}`;
+    ctx.font = `500 8.5px "JetBrains Mono", "SF Mono", monospace`;
+    const locW = ctx.measureText(locLabel).width;
+    ctx.fillStyle = "#94A3B8";
+    ctx.fillText(locLabel, rightOffset - locW, footY);
+    rightOffset -= locW + 6;
+
+    if (srcCount > 0) {
+      const srcTag = srcCount > 1 ? `SRC×${srcCount}` : "SRC";
+      ctx.font = `600 8px "JetBrains Mono", "SF Mono", monospace`;
+      const stW = ctx.measureText(srcTag).width + 8;
+      ctx.fillStyle = "rgba(129, 140, 248, 0.20)";
+      drawRoundedRect(ctx, rightOffset - stW, footY - 9.5, stW, 12, 3);
+      ctx.fill();
+      ctx.fillStyle = "#A5B4FC";
+      ctx.fillText(srcTag, rightOffset - stW + 4, footY - 0.5);
+    }
+
+    ctx.restore();
+  }
+
+  ctx.restore();
 }
 
 /**

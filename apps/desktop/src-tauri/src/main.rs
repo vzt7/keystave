@@ -968,23 +968,48 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .brand-pill svg { color: #A1A1AA; }
 
-  /* ── Primary Segmented Toggle: Preview ⇄ Spatial Canvas ── */
+  /* ── Primary 3-Tab Segmented Toggle: Spatial Canvas ⇄ Document Preview ⇄ AI Assistant ── */
   .stage-mode-segmented {
-    display: inline-flex;
+    position: relative;
+    display: inline-grid;
+    grid-template-columns: repeat(3, 1fr);
     align-items: center;
-    background: #050507;
-    border: 1px solid var(--border-hairline);
+    background: #0d0d0c;
+    border: 1px solid #262522;
     border-radius: 7px;
     padding: 2px;
-    gap: 2px;
+    gap: 0;
     flex-shrink: 0;
     white-space: nowrap;
   }
+  .stage-seg-slider {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    left: 2px;
+    width: calc((100% - 4px) / 3);
+    border-radius: 5px;
+    background: #1c1b19;
+    border: 1px solid #363430;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48);
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+    z-index: 0;
+  }
+  .stage-mode-segmented[data-active-stage-tab="preview"] .stage-seg-slider {
+    transform: translate3d(100%, 0, 0);
+  }
+  .stage-mode-segmented[data-active-stage-tab="agent"] .stage-seg-slider {
+    transform: translate3d(200%, 0, 0);
+  }
   .stage-seg-btn {
+    position: relative;
+    z-index: 1;
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 6px;
-    padding: 4px 11px;
+    padding: 4px 12px;
     border-radius: 5px;
     border: 1px solid transparent;
     background: transparent;
@@ -995,27 +1020,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     cursor: pointer;
     white-space: nowrap;
     flex-shrink: 0;
-    transition: all 0.18s var(--ease-spring);
+    transition: color 0.18s ease;
   }
   .stage-seg-btn:hover {
     color: var(--text-secondary);
   }
   .stage-seg-btn.active {
-    background: #17171F;
     color: var(--text-primary);
-    border-color: rgba(255, 255, 255, 0.12);
     font-weight: 600;
-  }
-  .stage-seg-btn .seg-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--text-faint);
-    flex-shrink: 0;
-    transition: background 0.18s ease;
-  }
-  .stage-seg-btn.active .seg-dot {
-    background: #E4E4E7;
   }
 
   .ks-btn, select.ks-select {
@@ -3991,10 +4003,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .drawer-seg-btn[data-right-view-btn="agent"][data-byok-ready="false"] {
     color: #6c6a64;
   }
-  #open-cmdk-btn[data-byok-ready="false"] {
-    color: #a09d96;
-    border-color: #262522;
-    background: #141413;
+  #open-cmdk-btn:not(.active)[data-byok-ready="false"] {
+    color: #6c6a64;
   }
   #agent-panel-view[data-byok-ready="false"][data-agent-subview="chat"] > .ap-context-bar,
   #agent-panel-view[data-byok-ready="false"][data-agent-subview="chat"] > #agent-chat-feed,
@@ -6666,16 +6676,21 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       </button>
     </div>
 
-    <!-- Center Segmented Toggle: Integrates Document Preview & Spatial Canvas -->
+    <!-- Center Segmented Toggle: Integrates Spatial Canvas, Document Preview & AI Assistant -->
     <div class="topbar-center">
-      <div class="stage-mode-segmented" role="tablist" aria-label="Workspace Stage Mode">
-        <button class="stage-seg-btn active" id="stage-toggle-canvas" data-stage="canvas">
-          <span class="seg-dot"></span>
+      <div class="stage-mode-segmented" id="stage-mode-segmented" role="tablist" aria-label="Workspace Stage Mode" data-active-stage-tab="canvas">
+        <span class="stage-seg-slider" aria-hidden="true"></span>
+        <button class="stage-seg-btn active" id="stage-toggle-canvas" data-stage="canvas" data-stage-toggle="canvas" title="空间画布 (Spatial Canvas)">
+          <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_cube_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/></svg>
           <span data-i18n="top.stageCanvas">空间画布</span>
         </button>
-        <button class="stage-seg-btn" id="stage-toggle-preview" data-stage="preview">
-          <span class="seg-dot"></span>
+        <button class="stage-seg-btn" id="stage-toggle-preview" data-stage="preview" data-stage-toggle="preview" title="文档预览 (⌘\)">
+          <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>
           <span data-i18n="top.stagePreview">文档预览</span>
+        </button>
+        <button class="stage-seg-btn" id="open-cmdk-btn" data-stage="agent" data-stage-toggle="agent" data-byok-ready="false" title="AI 助理 (⌘J / ⌘K)">
+          <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="12" x="4" y="8" rx="3"/><path d="M12 4v4"/><path d="M9 4h6"/><circle cx="9.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><path d="M2 14h2"/><path d="M20 14h2"/></svg>
+          <span data-i18n="top.aiWeave">AI 助理</span>
         </button>
       </div>
       <span id="save-status-badge" class="save-badge" data-i18n="top.synced" title="Local Markdown ⇄ SQLite WAL (<5ms Sync)">已同步</span>
@@ -6696,11 +6711,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       <button class="ks-btn" id="top-undo-btn" title="Undo Last Mutation">
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_back_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
         <span data-i18n="top.undo">撤销</span>
-      </button>
-      <button class="ks-btn cmdk-trigger" id="open-cmdk-btn" title="唤起 AI 助理 (⌘J / ⌘K)">
-        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_sparkles_2_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3 11.8 8.2 17 10 11.8 11.8 10 17 8.2 11.8 3 10 8.2 8.2 10 3Z"/><path d="M18.5 14 19.4 16.6 22 17.5 19.4 18.4 18.5 21 17.6 18.4 15 17.5 17.6 16.6 18.5 14Z"/></svg>
-        <span data-i18n="top.aiWeave">AI 助理</span>
-        <span class="kbd-hint">⌘K</span>
       </button>
     </div>
   </header>
@@ -7018,7 +7028,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           <div class="drawer-view-seg" role="tablist" aria-label="Right panel view">
             <span class="drawer-seg-slider" aria-hidden="true"></span>
             <button type="button" class="drawer-seg-btn active" data-right-view-btn="doc"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span data-i18n="panel.doc">文档</span></button>
-            <button type="button" class="drawer-seg-btn" data-right-view-btn="agent" data-byok-ready="false"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_sparkles_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m10 3 1.8 4.7L16.5 9.5l-4.7 1.8L10 16l-1.8-4.7L3.5 9.5l4.7-1.8L10 3Z"/><path d="m18 14 .9 2.1L21 17l-2.1.9L18 20l-.9-2.1L15 17l2.1-.9L18 14Z"/></svg><span data-i18n="panel.agent">助理</span></button>
+            <button type="button" class="drawer-seg-btn" data-right-view-btn="agent" data-byok-ready="false"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="12" x="4" y="8" rx="3"/><path d="M12 4v4"/><path d="M9 4h6"/><circle cx="9.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><path d="M2 14h2"/><path d="M20 14h2"/></svg><span data-i18n="panel.agent">助理</span></button>
           </div>
           <div class="drawer-head-actions" data-for="doc">
             <button type="button" class="dh-icon-btn" id="toggle-raw-yaml-btn" title="YAML Frontmatter"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_code_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></button>

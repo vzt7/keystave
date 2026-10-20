@@ -3385,8 +3385,24 @@ export function setRightPanelView(view: RightPanelView) {
 }
 
 function syncStageToggleButtons() {
-  document.getElementById("stage-toggle-canvas")?.classList.toggle("active", activeStageMode === "canvas");
-  document.getElementById("stage-toggle-preview")?.classList.toggle("active", activeStageMode === "preview");
+  const activeStageTab: "canvas" | "preview" | "agent" =
+    activeStageMode === "preview"
+      ? rightPanelView === "agent"
+        ? "agent"
+        : "preview"
+      : "canvas";
+  document
+    .getElementById("stage-mode-segmented")
+    ?.setAttribute("data-active-stage-tab", activeStageTab);
+  document
+    .getElementById("stage-toggle-canvas")
+    ?.classList.toggle("active", activeStageTab === "canvas");
+  document
+    .getElementById("stage-toggle-preview")
+    ?.classList.toggle("active", activeStageTab === "preview");
+  document
+    .getElementById("open-cmdk-btn")
+    ?.classList.toggle("active", activeStageTab === "agent");
   document.querySelectorAll<HTMLElement>(".ribbon-icon[data-sidebar-tab]").forEach((tabEl) => {
     const tabId = tabEl.dataset.sidebarTab as SidebarTabId | undefined;
     tabEl.classList.toggle("active", sidebarPinnedOpen && tabId === activeSidebarTab);
@@ -10411,7 +10427,7 @@ if (typeof window !== "undefined") {
     };
   }
 
-  // Unified Stage Mode Toggle (Spatial Canvas ⇄ Document Preview)
+  // Unified 3-Tab Stage Mode Toggle (Spatial Canvas ⇄ Document Preview ⇄ AI Assistant)
   const stageBtnCanvas = document.getElementById("stage-toggle-canvas");
   const stageBtnPreview = document.getElementById("stage-toggle-preview");
   if (stageBtnCanvas) {
@@ -10421,6 +10437,7 @@ if (typeof window !== "undefined") {
   }
   if (stageBtnPreview) {
     stageBtnPreview.onclick = () => {
+      setRightPanelView("doc");
       setStageMode("preview");
     };
   }
@@ -10903,7 +10920,15 @@ if (typeof window !== "undefined") {
 
   const openCmdKBtn = document.getElementById("open-cmdk-btn");
   if (openCmdKBtn) {
-    openCmdKBtn.onclick = () => toggleAgentPanel();
+    openCmdKBtn.onclick = () => {
+      if (activeStageMode === "preview" && rightPanelView === "agent") {
+        setStageMode("canvas");
+      } else {
+        setRightPanelView("agent");
+        setStageMode("preview");
+        setAgentSubView("chat");
+      }
+    };
   }
   initAgentPanelInteractions();
 

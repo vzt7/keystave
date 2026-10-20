@@ -1204,19 +1204,118 @@ export function resetCustomDraggedPositions(announce = true) {
 // Camera-motion energy [0.0 .. 1.0] for 3D camera-reactive edge & particle reveal/fade micro-animation
 let cameraMotionEnergy = 0.0;
 
-// ── Item 5: Strictly Separate Single-Node Selection vs Shift+Click Causal Chain Selection ──
+// ── Item 5: Single-Node Selection vs Shift+Click Multi-Selection & Detail Card Pinning ──
 // - Hovering (`hoveredNodeId`) floats & previews that single node's expanded detail card; moving the pointer away
-//   automatically closes the detail card unless pinned via `Shift + Click`.
-// - Normal Click (`focusedNodeId`, `focusedChainMode = false`) ONLY highlights that single node and its direct
-//   incident edges/particles without permanently pinning the expanded detail card after hover leaves.
-// - `Shift + Click` (`focusedNodeId`, `focusedChainMode = true`) highlights the full connected causal chain (`spotlightSet`)
-//   AND pins the node's expanded detail card open (`常驻`)!
+//   automatically closes the detail card unless the node was pinned via `Shift + Click`.
+// - Normal Click (`!shiftKey`) selects ONLY that single node (`selectedNodeIds = {id}`) and its direct incident
+//   edges/particles without permanently pinning the expanded detail card after hover leaves (`pinnedDetailNodeIds = {}`).
+// - `Shift + Click` (`shiftKey`) performs Multi-Selection (`多选`): adds/toggles the clicked node in `selectedNodeIds`
+//   AND pins all selected nodes' expanded detail cards open (`pinnedDetailNodeIds`), NEVER lighting up unselected nodes!
 let focusedNodeId: string | null = null;
 let focusedChainMode = false;
+const selectedNodeIds = new Set<string>();
+const pinnedDetailNodeIds = new Set<string>();
 let hoveredNodeId: string | null = null;
 let hoveredTerritoryId: string | null = null;
 let hoveredTerritoryHeaderId: string | null = null;
 let hoveredSourceChipKey: string | null = null;
+
+export interface CanvasNodeSelectionState {
+  selectedNodeIds: string[];
+  pinnedDetailNodeIds: string[];
+  focusedNodeId: string | null;
+}
+
+/**
+ * Pure state machine for Normal Click vs `Shift + Click` multi-selection on the spatial canvas:
+ * - Normal Click (`isShiftClick = false`):
+ *   - Replaces selection with ONLY the clicked node (`selectedNodeIds = [cleanId]`).
+ *   - Clears `pinnedDetailNodeIds = []` so the detail card auto-closes when pointer hover leaves.
+ * - `Shift + Click` (`isShiftClick = true` — Multi-Select & Pin Detail Card `常驻`):
+ *   - If `cleanId` is already selected AND already pinned, toggles it off (removes from `selectedNodeIds` and `pinnedDetailNodeIds`).
+ *   - Otherwise, adds `cleanId` to `selectedNodeIds` (preserving any already-selected nodes for multi-selection)
+ *     and pins all currently selected nodes in `pinnedDetailNodeIds` so their expanded detail cards remain open (`常驻`).
+ *   - Never runs whole-graph BFS (`computeConnectedSubgraph`) — only explicitly selected nodes in `selectedNodeIds` are highlighted.
+ */
+export function applyCanvasNodeSelection(
+  prev: CanvasNodeSelectionState,
+  clickedNodeId: string | null,
+  isShiftClick: boolean,
+): CanvasNodeSelectionState {
+  if (!clickedNodeId) {
+    return {
+      selectedNodeIds: [],
+      pinnedDetailNodeIds: [],
+      focusedNodeId: null,
+    };
+  }
+  const cleanId = clickedNodeId.replace(/^#/, "");
+  if (!isShiftClick) {
+    return {
+      selectedNodeIds: [cleanId],
+      pinnedDetailNodeIds: [],
+      focusedNodeId: cleanId,
+    };
+  }
+
+  const nextSelected = new Set(prev.selectedNodeIds.map((id) => id.replace(/^#/, "")));
+  const nextPinned = new Set(prev.pinnedDetailNodeIds.map((id) => id.replace(/^#/, "")));
+
+  if (nextSelected.has(cleanId) && nextPinned.has(cleanId)) {
+    nextSelected.delete(cleanId);
+    nextPinned.delete(cleanId);
+    const remaining = Array.from(nextSelected);
+    return {
+      selectedNodeIds: remaining,
+      pinnedDetailNodeIds: Array.from(nextPinned),
+      focusedNodeId: remaining.length > 0 ? remaining[remaining.length - 1] : null,
+    };
+  }
+
+  nextSelected.add(cleanId);
+  for (const id of nextSelected) {
+    nextPinned.add(id);
+  }
+  return {
+    selectedNodeIds: Array.from(nextSelected),
+    pinnedDetailNodeIds: Array.from(nextPinned),
+    focusedNodeId: cleanId,
+  };
+}
+
+function getCurrentCanvasSelectionState(): CanvasNodeSelectionState {
+  return {
+    selectedNodeIds: Array.from(selectedNodeIds),
+    pinnedDetailNodeIds: Array.from(pinnedDetailNodeIds),
+    focusedNodeId,
+  };
+}
+
+function syncCanvasSelectionState(next: CanvasNodeSelectionState) {
+  selectedNodeIds.clear();
+  for (const id of next.selectedNodeIds) {
+    selectedNodeIds.add(id.replace(/^#/, ""));
+  }
+  pinnedDetailNodeIds.clear();
+  for (const id of next.pinnedDetailNodeIds) {
+    pinnedDetailNodeIds.add(id.replace(/^#/, ""));
+  }
+  focusedNodeId = next.focusedNodeId ? next.focusedNodeId.replace(/^#/, "") : null;
+  focusedChainMode = pinnedDetailNodeIds.size > 0;
+}
+
+function setSingleCanvasNodeSelection(nodeId: string | null, pinDetail = false) {
+  if (!nodeId) {
+    syncCanvasSelectionState({ selectedNodeIds: [], pinnedDetailNodeIds: [], focusedNodeId: null });
+    return;
+  }
+  const cleanId = nodeId.replace(/^#/, "");
+  syncCanvasSelectionState({
+    selectedNodeIds: [cleanId],
+    pinnedDetailNodeIds: pinDetail ? [cleanId] : [],
+    focusedNodeId: cleanId,
+  });
+}
 const nodeHoverLiftMap = new Map<string, number>();
 const nodeSpotlightMixMap = new Map<string, number>();
 const nodeEmphasisMixMap = new Map<string, number>();
@@ -1926,19 +2025,28 @@ function renderSourceAndProvenanceBar(parsedProps?: Record<string, string | stri
   }
 
   // Viewing a structured `cases/*.md` or `principles/*.md` document:
-  // Show clickable `@source` provenance chips for the focused node (or all nodes in this case)
+  // Show clickable `@source` provenance chips for the selected/focused node(s) (or all nodes in this case)
   const activeCaseStem = SNAP.active_file_path
     .replace(/^cases\//, "")
     .replace(/^principles\//, "")
     .replace(/\.md$/, "");
-  const focusedNode = focusedNodeId ? findSnapNode(focusedNodeId) : undefined;
+  const activeSelIds =
+    selectedNodeIds.size > 0
+      ? Array.from(selectedNodeIds)
+      : focusedNodeId
+        ? [cleanNodeIdOf(focusedNodeId)]
+        : [];
   const citationEntries: Array<{ nodeId: string; raw: string }> = [];
 
-  if (focusedNode && (focusedNode.sources?.length ?? 0) > 0) {
-    for (const src of focusedNode.sources ?? []) {
-      citationEntries.push({ nodeId: cleanNodeIdOf(focusedNode.node_id), raw: src });
+  for (const selId of activeSelIds) {
+    const selNode = findSnapNode(selId);
+    if (selNode && (selNode.sources?.length ?? 0) > 0) {
+      for (const src of selNode.sources ?? []) {
+        citationEntries.push({ nodeId: cleanNodeIdOf(selNode.node_id), raw: src });
+      }
     }
-  } else {
+  }
+  if (citationEntries.length === 0) {
     for (const n of SNAP.scene.nodes) {
       if (n.branch_id === "main" && n.case_id === activeCaseStem && (n.sources?.length ?? 0) > 0) {
         for (const src of n.sources ?? []) {
@@ -2169,9 +2277,15 @@ export async function selectNodeOnCanvas(
   nodeId: string,
   expandImmediately = false,
   chainMode = false,
+  preserveMultiSelect = false,
 ) {
-  focusedNodeId = nodeId.replace(/^#/, "");
-  focusedChainMode = chainMode;
+  const cleanId = nodeId.replace(/^#/, "");
+  if (preserveMultiSelect) {
+    focusedNodeId = cleanId;
+    focusedChainMode = pinnedDetailNodeIds.size > 0;
+  } else {
+    setSingleCanvasNodeSelection(cleanId, chainMode);
+  }
 
   if (SNAP) {
     const targetFile = findVaultFileForCaseId(caseId);
@@ -3976,13 +4090,22 @@ function syncAgentProjectScope() {
 function computeAgentContextItems(): AgentContextItem[] {
   if (!SNAP) return [];
   const items: AgentContextItem[] = [];
-  const nodeId = agentFollowCanvas ? focusedNodeId : agentLockedNodeId;
-  if (nodeId) {
+  const activeNodeIds = agentFollowCanvas
+    ? selectedNodeIds.size > 0
+      ? Array.from(selectedNodeIds)
+      : focusedNodeId
+        ? [cleanNodeIdOf(focusedNodeId)]
+        : []
+    : agentLockedNodeId
+      ? [cleanNodeIdOf(agentLockedNodeId)]
+      : [];
+  for (const rawId of activeNodeIds) {
+    const cleanId = cleanNodeIdOf(rawId);
     items.push({
-      key: `node:${nodeId}`,
+      key: `node:${cleanId}`,
       kind: "node",
-      value: cleanNodeIdOf(nodeId),
-      label: `#${cleanNodeIdOf(nodeId)}`,
+      value: cleanId,
+      label: `#${cleanId}`,
       removable: true,
     });
   }
@@ -6659,47 +6782,21 @@ function computeLayoutAwareSoftSpline(
   };
 }
 
-function computeConnectedSubgraph(seedNodeId: string | null): Set<string> | null {
-  if (!seedNodeId || !SNAP) return null;
-  const cleanSeed = seedNodeId.replace(/^#/, "");
-  const connected = new Set<string>([cleanSeed]);
-
-  let changed = true;
-  let guard = 0;
-  while (changed && guard < 12) {
-    changed = false;
-    guard++;
-    for (const e of SNAP.scene.edges) {
-      const s = e.source_id.replace(/^#/, "");
-      const tNode = e.target_id.replace(/^#/, "");
-      if (connected.has(s) && !connected.has(tNode)) {
-        connected.add(tNode);
-        changed = true;
-      }
-      if (connected.has(tNode) && !connected.has(s)) {
-        connected.add(s);
-        changed = true;
-      }
-    }
-  }
-  return connected;
-}
-
 /**
  * Active spotlight set:
- * - Normal click (`chainMode = false`): ONLY the selected node itself (`Set([cleanSeed])`)!
- * - `Shift + Click` (`chainMode = true`): Full upstream + downstream causal chain (`computeConnectedSubgraph`).
+ * Returns ONLY the explicitly selected nodes (`selectedNodeIds`, or `[seedNodeId]` if passed).
+ * Never runs a whole-graph BFS so `Shift + Click` multi-selection never lights up unselected nodes across the graph!
  */
 function computeActiveSpotlightSet(
-  seedNodeId: string | null,
-  chainMode = focusedChainMode,
+  seedNodeId: string | null = focusedNodeId,
 ): Set<string> | null {
-  if (!seedNodeId || !SNAP) return null;
-  const cleanSeed = seedNodeId.replace(/^#/, "");
-  if (!chainMode) {
-    return new Set<string>([cleanSeed]);
+  if (!SNAP) return null;
+  if (selectedNodeIds.size > 0) {
+    return new Set<string>(selectedNodeIds);
   }
-  return computeConnectedSubgraph(cleanSeed);
+  if (!seedNodeId) return null;
+  const cleanSeed = seedNodeId.replace(/^#/, "");
+  return new Set<string>([cleanSeed]);
 }
 
 function computeNodeDegreeStats(cleanId: string): { inDeg: number; outDeg: number; total: number } {
@@ -7709,20 +7806,34 @@ function startDioramaAndBoardLoop() {
         worldMouseY >= b.wy &&
         worldMouseY <= b.wy + b.wh
       ) {
-        // Normal Click (`!e.shiftKey`) -> ONLY highlights the clicked node itself (`focusedChainMode = false`)
-        // without permanently pinning its detail card once hover leaves.
-        // `Shift + Click` (`e.shiftKey`) -> Highlights the full connected causal chain (`focusedChainMode = true`)
-        // AND pins the node's expanded detail card open (`常驻`).
-        const isShiftChain = Boolean(e.shiftKey);
-        focusedNodeId = b.node_id;
-        focusedChainMode = isShiftChain;
+        // Normal Click (`!e.shiftKey`) -> Selects ONLY the clicked node (`selectedNodeIds = [b.node_id]`),
+        // without permanently pinning its detail card once hover leaves (`pinnedDetailNodeIds = []`).
+        // `Shift + Click` (`e.shiftKey`) -> Multi-Select (`多选`): toggles/adds `b.node_id` in `selectedNodeIds`
+        // AND pins all selected nodes' expanded detail cards open (`pinnedDetailNodeIds`), NEVER lighting up unselected nodes!
+        const isShiftClick = Boolean(e.shiftKey);
+        const nextSel = applyCanvasNodeSelection(
+          getCurrentCanvasSelectionState(),
+          b.node_id,
+          isShiftClick,
+        );
+        syncCanvasSelectionState(nextSel);
         cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.52);
-        void selectNodeOnCanvas(b.case_id, b.line_number, b.node_id, false, isShiftChain);
+        if (nextSel.focusedNodeId === b.node_id.replace(/^#/, "")) {
+          void selectNodeOnCanvas(b.case_id, b.line_number, b.node_id, false, isShiftClick, true);
+        } else {
+          renderSourceAndProvenanceBar();
+          updateFloatingNodeInspector();
+        }
         renderAgentContextBar();
         if (rightPanelView === "doc") {
+          const count = selectedNodeIds.size;
           showToast(
-            isShiftChain ? `#${b.node_id} · L${b.line_number} · CHAIN` : `#${b.node_id} · L${b.line_number}`,
-            isShiftChain ? "CHAIN" : "NODE",
+            count > 1
+              ? `${count} NODES · #${Array.from(selectedNodeIds).join(", #")}`
+              : isShiftClick
+                ? `#${b.node_id} · L${b.line_number} · PINNED`
+                : `#${b.node_id} · L${b.line_number}`,
+            count > 1 ? "MULTI" : "NODE",
           );
         }
         return;
@@ -7747,10 +7858,9 @@ function startDioramaAndBoardLoop() {
       }
     }
 
-    // Clicking empty canvas space clears node selection (`focusedNodeId = null`, `focusedChainMode = false`)
+    // Clicking empty canvas space clears node selection (`selectedNodeIds`, `pinnedDetailNodeIds`, `focusedNodeId`)
     // so highlight smoothly transitions back to neutral without collapsing the content-area right drawer.
-    focusedNodeId = null;
-    focusedChainMode = false;
+    setSingleCanvasNodeSelection(null);
     renderAgentContextBar();
     renderSourceAndProvenanceBar();
   });
@@ -8142,6 +8252,23 @@ function render2DWorkflowScene(
     );
 
   if (canvasScope === "file") {
+    for (const selId of Array.from(selectedNodeIds)) {
+      const sNode = SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === selId);
+      if (
+        sNode &&
+        !evaluateCanvasDocScopeItem(
+          canvasScope,
+          sNode.case_id,
+          undefined,
+          SNAP.active_file_path,
+          SNAP.vault_files,
+          sourceReturnBreadcrumb?.caseId,
+        ).isSelectable
+      ) {
+        selectedNodeIds.delete(selId);
+        pinnedDetailNodeIds.delete(selId);
+      }
+    }
     if (focusedNodeId) {
       const cleanFocus = focusedNodeId.replace(/^#/, "");
       const fNode = SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === cleanFocus);
@@ -8156,8 +8283,9 @@ function render2DWorkflowScene(
           sourceReturnBreadcrumb?.caseId,
         ).isSelectable
       ) {
-        focusedNodeId = null;
-        focusedChainMode = false;
+        const remaining = Array.from(selectedNodeIds);
+        focusedNodeId = remaining.length > 0 ? remaining[remaining.length - 1] : null;
+        focusedChainMode = pinnedDetailNodeIds.size > 0;
       }
     }
     if (hoveredNodeId) {
@@ -8185,10 +8313,14 @@ function render2DWorkflowScene(
     }
   }
 
-  // Normal Click (`focusedChainMode = false`) ONLY highlights the clicked node itself!
-  // `Shift + Click` (`focusedChainMode = true`) highlights the full connected causal chain (`spotlightSet`)!
+  // Normal Click (`!shiftKey`) selects ONLY the clicked node (`selectedNodeIds = {id}`, unpinned detail card).
+  // `Shift + Click` (`shiftKey`) performs Multi-Selection (`多选`): adds/toggles nodes in `selectedNodeIds`
+  // and pins their expanded detail cards open (`pinnedDetailNodeIds`), NEVER lighting up unselected nodes!
   const selectedCleanId = focusedNodeId ? focusedNodeId.replace(/^#/, "") : null;
-  const spotlightSet = computeActiveSpotlightSet(selectedCleanId, focusedChainMode);
+  const hasSelection = selectedNodeIds.size > 0 || selectedCleanId !== null;
+  const isNodeSelected = (cleanId: string) =>
+    selectedNodeIds.has(cleanId) || cleanId === selectedCleanId;
+  const spotlightSet = computeActiveSpotlightSet(selectedCleanId);
   const padCfg = getTerritoryPaddingConfig("2d");
 
   const CARD_W = 228;
@@ -8313,7 +8445,8 @@ function render2DWorkflowScene(
     const entranceLift = (1.0 - smoothPresence) * 9.0;
 
     const isHovered = !isOtherDoc && isReachedAtScrubber && cleanId === hoveredNodeId;
-    const isSelected = !isOtherDoc && isReachedAtScrubber && cleanId === selectedCleanId;
+    const isSelected = !isOtherDoc && isReachedAtScrubber && isNodeSelected(cleanId);
+    const isShiftPinned = !isOtherDoc && isReachedAtScrubber && pinnedDetailNodeIds.has(cleanId);
 
     // Item 5: Single-node hover lift animation (only the hovered node itself floats upward!)
     const curLift = nodeHoverLiftMap.get(`2d::${cleanId}`) ?? 0;
@@ -8366,13 +8499,7 @@ function render2DWorkflowScene(
     nodeSpotlightMixMap.set(`2d::${cleanId}`, nextSpotMix);
 
     const prevEmphMix = nodeEmphasisMixMap.get(`2d::${cleanId}`) ?? 0.0;
-    const baseTargetEmph = isSelected
-      ? 1.0
-      : isHovered
-        ? 0.85
-        : focusedChainMode && inSpotlight && selectedCleanId !== null
-          ? 0.55
-          : 0.0;
+    const baseTargetEmph = isSelected ? 1.0 : isHovered ? 0.85 : 0.0;
     const targetEmphMix = Math.max(baseTargetEmph, isOtherDoc ? 0.0 : temporalState.pulse * 0.72);
     const nextEmphMix = prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
     nodeEmphasisMixMap.set(`2d::${cleanId}`, nextEmphMix);
@@ -8382,7 +8509,7 @@ function render2DWorkflowScene(
       isSelectable: scopeInfo.isSelectable,
       isHovered,
       isSelected,
-      isShiftPinned: focusedChainMode,
+      isShiftPinned,
     })
       ? 1.0
       : 0.0;
@@ -8561,20 +8688,15 @@ function render2DWorkflowScene(
     const isNeg = e.polarity === "negative" || e.polarity === "-";
     const isWhatIf = e.branch_id !== "main";
     const isCrossDoc = s.node.case_id !== tNode.node.case_id;
+    const isSourceSelected = isNodeSelected(sClean);
+    const isTargetSelected = isNodeSelected(tClean);
+    const isBothSelected = !touchesOtherDoc && hasSelection && isSourceSelected && isTargetSelected;
     const isDirectSelected =
-      !touchesOtherDoc &&
-      selectedCleanId !== null &&
-      (sClean === selectedCleanId || tClean === selectedCleanId);
+      !touchesOtherDoc && hasSelection && (isSourceSelected || isTargetSelected);
     const isDirectHovered =
       !touchesOtherDoc &&
       hoveredNodeId !== null &&
       (sClean === hoveredNodeId || tClean === hoveredNodeId);
-    const inChainSpot =
-      !touchesOtherDoc &&
-      focusedChainMode &&
-      spotlightSet !== null &&
-      spotlightSet.has(sClean) &&
-      spotlightSet.has(tClean);
 
     // Smooth per-frame interpolation for edge brightness (`edgeHighlightMixMap`) and particle intensity (`edgeParticleMixMap`)
     const edgeTemporalPresence = Math.min(s.temporalPresence, tNode.temporalPresence);
@@ -8582,11 +8704,13 @@ function render2DWorkflowScene(
     const edgeKey = `2d::${sClean}->${tClean}::${e.branch_id}`;
     const baseTargetHighlight = touchesOtherDoc
       ? 0.0
-      : selectedCleanId !== null
-        ? isDirectSelected
-          ? 1.0
-          : inChainSpot
-            ? 0.72
+      : hasSelection
+        ? isBothSelected || selectedNodeIds.size <= 1
+          ? isDirectSelected
+            ? 1.0
+            : 0.0
+          : isDirectSelected
+            ? 0.88
             : 0.0
         : isDirectHovered
           ? 0.65
@@ -8600,11 +8724,13 @@ function render2DWorkflowScene(
 
     const baseTargetParticle = touchesOtherDoc
       ? 0.0
-      : selectedCleanId !== null
-        ? isDirectSelected
-          ? 1.0
-          : inChainSpot && activeEdgeIntensity !== "minimal"
-            ? 0.78
+      : hasSelection
+        ? isBothSelected || selectedNodeIds.size <= 1
+          ? isDirectSelected
+            ? 1.0
+            : 0.0
+          : isDirectSelected && activeEdgeIntensity !== "minimal"
+            ? 0.90
             : 0.0
         : isDirectHovered
           ? 0.68
@@ -8716,7 +8842,7 @@ function render2DWorkflowScene(
   for (const [, item] of orderedWorkflowEntries) {
     const cleanId = item.node.node_id.replace(/^#/, "");
     const isOtherDoc = item.isOtherDoc;
-    const isSelected = !isOtherDoc && selectedCleanId === cleanId;
+    const isSelected = !isOtherDoc && isNodeSelected(cleanId);
     const isHovered = !isOtherDoc && hoveredNodeId === cleanId;
     const isEmphasized = isSelected || isHovered || item.emphMix > 0.35;
     const accent = isOtherDoc ? "#52525B" : item.smoothAccent;
@@ -8959,6 +9085,23 @@ function render3DIsometricSandboxScene(
     );
 
   if (canvasScope === "file") {
+    for (const selId of Array.from(selectedNodeIds)) {
+      const sNode = SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === selId);
+      if (
+        sNode &&
+        !evaluateCanvasDocScopeItem(
+          canvasScope,
+          sNode.case_id,
+          undefined,
+          SNAP.active_file_path,
+          SNAP.vault_files,
+          sourceReturnBreadcrumb?.caseId,
+        ).isSelectable
+      ) {
+        selectedNodeIds.delete(selId);
+        pinnedDetailNodeIds.delete(selId);
+      }
+    }
     if (focusedNodeId) {
       const cleanFocus = focusedNodeId.replace(/^#/, "");
       const fNode = SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === cleanFocus);
@@ -8973,8 +9116,9 @@ function render3DIsometricSandboxScene(
           sourceReturnBreadcrumb?.caseId,
         ).isSelectable
       ) {
-        focusedNodeId = null;
-        focusedChainMode = false;
+        const remaining = Array.from(selectedNodeIds);
+        focusedNodeId = remaining.length > 0 ? remaining[remaining.length - 1] : null;
+        focusedChainMode = pinnedDetailNodeIds.size > 0;
       }
     }
     if (hoveredNodeId) {
@@ -9002,10 +9146,14 @@ function render3DIsometricSandboxScene(
     }
   }
 
-  // Normal Click (`focusedChainMode = false`) ONLY highlights the clicked node itself!
-  // `Shift + Click` (`focusedChainMode = true`) highlights the full connected causal chain (`spotlightSet`)!
+  // Normal Click (`!shiftKey`) selects ONLY the clicked node (`selectedNodeIds = {id}`, unpinned detail card).
+  // `Shift + Click` (`shiftKey`) performs Multi-Selection (`多选`): adds/toggles nodes in `selectedNodeIds`
+  // and pins their expanded detail cards open (`pinnedDetailNodeIds`), NEVER lighting up unselected nodes!
   const selectedCleanId = focusedNodeId ? focusedNodeId.replace(/^#/, "") : null;
-  const spotlightSet = computeActiveSpotlightSet(selectedCleanId, focusedChainMode);
+  const hasSelection = selectedNodeIds.size > 0 || selectedCleanId !== null;
+  const isNodeSelected = (cleanId: string) =>
+    selectedNodeIds.has(cleanId) || cleanId === selectedCleanId;
+  const spotlightSet = computeActiveSpotlightSet(selectedCleanId);
   const padCfg = getTerritoryPaddingConfig("3d");
 
   const isoProject = (wx: number, wy: number, wz: number) => rig.projectPoint(wx, wy, wz);
@@ -9133,7 +9281,9 @@ function render3DIsometricSandboxScene(
 
     const isHovered = docScopeState.isSelectable && isReachedAtScrubber && cleanId === hoveredNodeId;
     const isSelected =
-      docScopeState.isSelectable && isReachedAtScrubber && cleanId === selectedCleanId;
+      docScopeState.isSelectable && isReachedAtScrubber && isNodeSelected(cleanId);
+    const isShiftPinned =
+      docScopeState.isSelectable && isReachedAtScrubber && pinnedDetailNodeIds.has(cleanId);
 
     // Item 5: Hovering a single node lifts ONLY that node (`+14px`); selecting lifts `+7px`
     const curLift = nodeHoverLiftMap.get(cleanId) ?? 0;
@@ -9200,9 +9350,7 @@ function render3DIsometricSandboxScene(
         ? 0.88
         : isHighlightedEntity
           ? 0.82
-          : focusedChainMode && inSpotlight && selectedCleanId !== null
-            ? 0.58
-            : 0.0;
+          : 0.0;
     const targetEmphMix = Math.max(
       baseTargetEmph,
       docScopeState.isSelectable ? temporalState.pulse * 0.76 : 0.0,
@@ -9216,7 +9364,7 @@ function render3DIsometricSandboxScene(
         isSelectable: docScopeState.isSelectable,
         isHovered,
         isSelected,
-        isShiftPinned: focusedChainMode,
+        isShiftPinned,
       }) || isHighlightedEntity
         ? 1.0
         : 0.0;
@@ -9410,7 +9558,7 @@ function render3DIsometricSandboxScene(
       wz: item.wz,
       archetypeCode,
       statusRgb: hexToRgb01(accentHex),
-      isFocused: item.isSelectable && selectedCleanId === cleanId,
+      isFocused: item.isSelectable && isNodeSelected(cleanId),
       isHovered: item.isSelectable && hoveredNodeId === cleanId,
       isStale: item.effectiveStatus === "stale",
       inSpotlight: item.isSelectable ? item.inSpotlight : false,
@@ -9532,30 +9680,28 @@ function render3DIsometricSandboxScene(
     const isCrossDoc = s.node.case_id !== tNode.node.case_id;
     const isEdgeOutsideActiveFile =
       canvasScope === "file" && (!s.isSelectable || !tNode.isSelectable);
+    const isSourceSelected = isNodeSelected(sClean);
+    const isTargetSelected = isNodeSelected(tClean);
+    const isBothSelected =
+      !isEdgeOutsideActiveFile && hasSelection && isSourceSelected && isTargetSelected;
     const isDirectSelected =
-      !isEdgeOutsideActiveFile &&
-      selectedCleanId !== null &&
-      (sClean === selectedCleanId || tClean === selectedCleanId);
+      !isEdgeOutsideActiveFile && hasSelection && (isSourceSelected || isTargetSelected);
     const isDirectHovered =
       !isEdgeOutsideActiveFile &&
       hoveredNodeId !== null &&
       (sClean === hoveredNodeId || tClean === hoveredNodeId);
-    const inChainSpot =
-      !isEdgeOutsideActiveFile &&
-      focusedChainMode &&
-      spotlightSet !== null &&
-      spotlightSet.has(sClean) &&
-      spotlightSet.has(tClean);
 
     // Smooth per-frame transition for 3D edge brightness (`edgeHighlightMixMap`) and comet particles (`edgeParticleMixMap`)
     const edgeKey = `3d::${sClean}->${tClean}::${e.branch_id}`;
     const baseTargetHighlight = isEdgeOutsideActiveFile
       ? 0.0
-      : selectedCleanId !== null
-        ? isDirectSelected
-          ? 1.0
-          : inChainSpot
-            ? 0.74
+      : hasSelection
+        ? isBothSelected || selectedNodeIds.size <= 1
+          ? isDirectSelected
+            ? 1.0
+            : 0.0
+          : isDirectSelected
+            ? 0.88
             : 0.0
         : isDirectHovered
           ? 0.66
@@ -9569,11 +9715,13 @@ function render3DIsometricSandboxScene(
 
     const baseTargetParticle = isEdgeOutsideActiveFile
       ? 0.0
-      : selectedCleanId !== null
-        ? isDirectSelected
-          ? 1.0
-          : inChainSpot && activeEdgeIntensity !== "minimal"
-            ? 0.80
+      : hasSelection
+        ? isBothSelected || selectedNodeIds.size <= 1
+          ? isDirectSelected
+            ? 1.0
+            : 0.0
+          : isDirectSelected && activeEdgeIntensity !== "minimal"
+            ? 0.90
             : 0.0
         : isDirectHovered
           ? 0.70
@@ -9793,7 +9941,7 @@ function render3DIsometricSandboxScene(
     const cleanId = item.node.node_id.replace(/^#/, "");
     const isOtherDoc = !item.isSelectable;
     const isEmphasized =
-      !isOtherDoc && (selectedCleanId === cleanId || hoveredNodeId === cleanId || item.temporalPulse > 0.28);
+      !isOtherDoc && (isNodeSelected(cleanId) || hoveredNodeId === cleanId || item.temporalPulse > 0.28);
     const isHighlightedEntity =
       !isOtherDoc &&
       Boolean(SNAP.highlighted_entity && item.node.content.includes(SNAP.highlighted_entity));
@@ -12264,6 +12412,14 @@ if (typeof window !== "undefined") {
       }
       if (activeStageMode === "canvas" && canvasDrawerState === "expanded") {
         setCanvasDrawerState("closed");
+        return;
+      }
+      if (selectedNodeIds.size > 0 || focusedNodeId !== null) {
+        syncCanvasSelectionState(
+          applyCanvasNodeSelection(getCurrentCanvasSelectionState(), null, false),
+        );
+        renderSourceAndProvenanceBar();
+        renderAgentContextBar();
       }
     }
   });

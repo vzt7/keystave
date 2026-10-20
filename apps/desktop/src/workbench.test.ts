@@ -1210,6 +1210,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     computeTimelinePlayheadLeftPct,
     stepNodeTemporalTransition,
     shouldExpandNodeDetailCard,
+    applyCanvasNodeSelection,
     resolveCanvasCursorStyle,
     resolveNodeLinkedSources,
   } = await import("./index.ts");
@@ -1319,6 +1320,53 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     }),
     true,
   );
+  // (b2) Shift+Click Multi-Selection (`applyCanvasNodeSelection`):
+  //      - Normal click (`shiftKey = false`) selects ONLY the clicked node (`selectedNodeIds: ["n-101"]`) and leaves `pinnedDetailNodeIds: []`
+  let selState = applyCanvasNodeSelection(
+    { focusedNodeId: null, selectedNodeIds: [], pinnedDetailNodeIds: [] },
+    "#n-101",
+    false,
+  );
+  assert.deepEqual(selState, {
+    focusedNodeId: "n-101",
+    selectedNodeIds: ["n-101"],
+    pinnedDetailNodeIds: [],
+  });
+  //      - Shift+Click (`shiftKey = true`) on a second node (`#n-102`) preserves `#n-101`, adds `#n-102`, and pins both detail cards open without lighting up unselected nodes
+  selState = applyCanvasNodeSelection(selState, "#n-102", true);
+  assert.deepEqual(selState, {
+    focusedNodeId: "n-102",
+    selectedNodeIds: ["n-101", "n-102"],
+    pinnedDetailNodeIds: ["n-101", "n-102"],
+  });
+  //      - Shift+Click on a third node (`#d-103`) accumulates into the multi-selection set
+  selState = applyCanvasNodeSelection(selState, "d-103", true);
+  assert.deepEqual(selState, {
+    focusedNodeId: "d-103",
+    selectedNodeIds: ["n-101", "n-102", "d-103"],
+    pinnedDetailNodeIds: ["n-101", "n-102", "d-103"],
+  });
+  //      - Shift+Click on an already pinned/selected node (`#n-102`) toggles (deselects & unpins) that node
+  selState = applyCanvasNodeSelection(selState, "#n-102", true);
+  assert.deepEqual(selState, {
+    focusedNodeId: "d-103",
+    selectedNodeIds: ["n-101", "d-103"],
+    pinnedDetailNodeIds: ["n-101", "d-103"],
+  });
+  //      - Subsequent normal click (`shiftKey = false`) on `#e-201` replaces the multi-selection with single unpinned selection
+  selState = applyCanvasNodeSelection(selState, "#e-201", false);
+  assert.deepEqual(selState, {
+    focusedNodeId: "e-201",
+    selectedNodeIds: ["e-201"],
+    pinnedDetailNodeIds: [],
+  });
+  //      - Clicking empty canvas (`null`) clears all selection and pins
+  selState = applyCanvasNodeSelection(selState, null, false);
+  assert.deepEqual(selState, {
+    focusedNodeId: null,
+    selectedNodeIds: [],
+    pinnedDetailNodeIds: [],
+  });
   // (c) Linked @source extraction from `node.sources` and inline `@source:` tokens
   const linkedSources = resolveNodeLinkedSources({
     sources: [

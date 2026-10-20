@@ -149,10 +149,18 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       <section class="obsidian-graph-pane wgpu-viewport-host" id="obsidian-graph-pane" data-fps-budget="120fps" data-drift-error="${snapshot.latest_frame.max_anchor_drift_error}" data-world-sim="${worldProfile}" data-2d-ux="workflow-ports" data-3d-ux="isometric-lowpoly-sandbox" data-3d-theme-models="maquette,glass,tabletop,terrain" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-zoom-text-jitter="none" data-layout-algorithms="dag_layered,chronological,radial_hub,compact_matrix" data-edge-ux="soft-spline-camera-reactive" data-3d-territory-padding="spacious" data-bottom-left-card="removed" data-territory-ux="faded-focus-reactive-tilted-ground" data-node-drag="free-autosave" data-hover-ux="single-node-lift-only" data-select-ux="causal-chain-highlight" data-source-provenance="optional-citation-links" data-canvas-scope="project" data-file-scope-behavior="dim-and-disable-other-docs">
         <div class="pane-tab-bar">
           <div class="pane-tab-group">
-            <button type="button" class="ks-btn" id="scope-toggle-btn" data-canvas-scope="project">
-              <span id="scope-toggle-label" data-i18n="canvas.allDocs">全部文档</span>
-              <span class="scope-doc-count" id="scope-doc-count">${snapshot.vault_files.length}</span>
-            </button>
+            <div class="ks-toolbar-dropdown" id="scope-dropdown-wrap" data-hover-droplist="true" data-click-action="toggle-scope">
+              <button type="button" class="ks-toolbar-trigger-btn" id="scope-toggle-btn" data-canvas-scope="project">
+                <span id="scope-toggle-label" data-i18n="canvas.allDocs">全部文档</span>
+                <span class="scope-doc-count" id="scope-doc-count">${snapshot.vault_files.length}</span>
+                <span class="ks-trigger-chevron">▾</span>
+              </button>
+              <div class="ks-toolbar-droplist ks-droplist-left" id="scope-droplist-menu" role="menu">
+                <div class="ks-droplist-header" data-i18n="canvas.scopeHeader">文档视野范围 (Document Scope)</div>
+                <button type="button" class="ks-droplist-item active" data-scope-opt="project">全部文档</button>
+                <button type="button" class="ks-droplist-item" data-scope-opt="file">当前文档</button>
+              </div>
+            </div>
             <button type="button" class="ks-btn" id="toggle-project-overview-btn"><span data-i18n="canvas.overview">项目总览</span></button>
           </div>
         </div>

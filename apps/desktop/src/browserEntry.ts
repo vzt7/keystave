@@ -303,6 +303,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "sidebar.mutations": "变更历史",
     "sidebar.settings": "偏好设置",
     "sidebar.ready": "就绪",
+    "canvas.scopeHeader": "文档视野范围 (Document Scope)",
     "canvas.allDocs": "全部文档",
     "canvas.currentDoc": "当前文档",
     "canvas.overview": "项目总览",
@@ -574,6 +575,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "sidebar.mutations": "Mutation Log",
     "sidebar.settings": "Settings",
     "sidebar.ready": "Ready",
+    "canvas.scopeHeader": "Document Scope",
     "canvas.allDocs": "All Docs",
     "canvas.currentDoc": "Current Doc",
     "canvas.overview": "Overview",
@@ -2256,27 +2258,32 @@ function renderProjectOverviewDrawer() {
       const staleCount = docNodes.filter((n) => n.status === "stale").length;
       const falsifiedCount = docNodes.filter((n) => n.status === "falsified").length;
       const isCurrent = vf.rel_path === SNAP!.active_file_path;
+      const isDimmedDoc = canvasScope === "file" && !isCurrent;
       const badgeLabel =
         vf.kind === "principle"
           ? "PRINCIPLES"
           : vf.kind === "source"
             ? "SOURCE NOTE"
             : "CASE DOC";
+      const totalLabel = isSource ? `${citedCount} Refs` : `${docNodes.length} Nodes`;
 
-      return `<div class="proj-doc-card ${isCurrent ? "active" : ""}" data-rel-path="${escapeHtml(vf.rel_path)}" data-case-id="${escapeHtml(vf.id)}" data-doc-kind="${escapeHtml(vf.kind)}">
+      return `<div class="proj-doc-card ${isCurrent ? "active" : ""} ${isDimmedDoc ? "is-dimmed-doc" : ""}" data-rel-path="${escapeHtml(vf.rel_path)}" data-case-id="${escapeHtml(vf.id)}" data-doc-kind="${escapeHtml(vf.kind)}">
         <div class="proj-doc-card-top">
           <span class="proj-doc-kind-badge ${vf.kind}">${badgeLabel}</span>
           <span class="proj-doc-path">${escapeHtml(`${SNAP!.active_project_id}/${vf.rel_path}`)}</span>
         </div>
-        <div class="proj-doc-title">${escapeHtml(vf.title)}</div>
+        <div class="proj-doc-title" title="${escapeHtml(vf.title)}">${escapeHtml(vf.title)}</div>
         <div class="proj-doc-stats">
-          ${
-            isSource
-              ? `<span class="stat-pill indigo"><i></i>${citedCount} Refs</span>`
-              : `<span class="stat-pill emerald"><i></i>${activeCount}</span>
-                 ${staleCount > 0 ? `<span class="stat-pill amber"><i></i>${staleCount}</span>` : ""}
-                 ${falsifiedCount > 0 ? `<span class="stat-pill rose"><i></i>${falsifiedCount}</span>` : ""}`
-          }
+          <span class="proj-doc-stats-pills">
+            ${
+              isSource
+                ? `<span class="stat-pill indigo"><i></i>${citedCount} Refs</span>`
+                : `<span class="stat-pill emerald"><i></i>${activeCount}</span>
+                   ${staleCount > 0 ? `<span class="stat-pill amber"><i></i>${staleCount}</span>` : ""}
+                   ${falsifiedCount > 0 ? `<span class="stat-pill rose"><i></i>${falsifiedCount}</span>` : ""}`
+            }
+          </span>
+          <span class="proj-doc-total-tag">${totalLabel}</span>
         </div>
       </div>`;
     })
@@ -2356,6 +2363,40 @@ function getThemeI18nKey(themeId: string): string {
 }
 
 function syncUnifiedToolbarDropdownUi() {
+  // 0. Sync Document Scope Toggle Button & Droplist (`#scope-dropdown-wrap`)
+  const scopeToggleBtn = document.getElementById("scope-toggle-btn");
+  if (scopeToggleBtn) {
+    scopeToggleBtn.classList.toggle("active", canvasScope === "file");
+    scopeToggleBtn.setAttribute("data-canvas-scope", canvasScope);
+    const labelSpan = document.getElementById("scope-toggle-label");
+    if (labelSpan) {
+      const i18nKey = canvasScope === "file" ? "canvas.currentDoc" : "canvas.allDocs";
+      labelSpan.setAttribute("data-i18n", i18nKey);
+      labelSpan.textContent = t(i18nKey);
+    }
+    const totalDocs = SNAP?.vault_files.length ?? 4;
+    const countSpan = scopeToggleBtn.querySelector(".scope-doc-count");
+    if (countSpan) {
+      countSpan.textContent = canvasScope === "file" ? `1/${totalDocs}` : `${totalDocs}`;
+    }
+    const projOptTag = document.getElementById("scope-opt-project-tag");
+    if (projOptTag) {
+      projOptTag.textContent = `${totalDocs} Docs`;
+    }
+    const fileOptTag = document.getElementById("scope-opt-file-tag");
+    if (fileOptTag) {
+      fileOptTag.textContent = `1/${totalDocs}`;
+    }
+  }
+  const scopeMenuEl = document.getElementById("scope-droplist-menu");
+  if (scopeMenuEl) {
+    scopeMenuEl.querySelectorAll<HTMLElement>("[data-scope-opt]").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.scopeOpt === canvasScope);
+    });
+    const activeScopeItem = scopeMenuEl.querySelector<HTMLElement>(".ks-droplist-item.active");
+    snapMenuHoverPillToItem(scopeMenuEl, activeScopeItem);
+  }
+
   // 1. Sync Layout Button & Droplist
   const layoutLabelEl = document.getElementById("layout-trigger-label");
   if (layoutLabelEl) {
@@ -9674,23 +9715,38 @@ if (typeof window !== "undefined") {
     };
   }
 
-  // Canvas Scope Toggle Button (`全部文档` ⇄ `当前文档`: dims & disables other documents in place)
+  // Canvas Scope Toggle + Hover Droplist Select (`全部文档` ⇄ `当前文档`: dims & disables other documents in place)
+  const applyCanvasDocScope = (nextScope: CanvasDocScopeMode) => {
+    canvasScope = nextScope;
+    if (canvasScope === "file") {
+      hoveredNodeId = null;
+      hoveredTerritoryId = null;
+    }
+    cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.38);
+    syncWorkspaceUi();
+    showToast(
+      canvasScope === "file" ? t("canvas.currentDoc") : t("canvas.allDocs"),
+      "SCOPE",
+    );
+  };
   const scopeToggleBtn = document.getElementById("scope-toggle-btn");
   if (scopeToggleBtn) {
-    scopeToggleBtn.onclick = () => {
-      canvasScope = toggleCanvasDocScope(canvasScope);
-      if (canvasScope === "file") {
-        hoveredNodeId = null;
-        hoveredTerritoryId = null;
-      }
-      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.38);
-      syncWorkspaceUi();
-      showToast(
-        canvasScope === "file" ? t("canvas.currentDoc") : t("canvas.allDocs"),
-        "SCOPE",
-      );
+    scopeToggleBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      applyCanvasDocScope(toggleCanvasDocScope(canvasScope));
     };
   }
+  document
+    .querySelectorAll<HTMLButtonElement>("#scope-droplist-menu [data-scope-opt]")
+    .forEach((btn) => {
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        const opt = btn.getAttribute("data-scope-opt");
+        if (opt === "project" || opt === "file") {
+          applyCanvasDocScope(opt);
+        }
+      };
+    });
 
   const overviewBtn = document.getElementById("toggle-project-overview-btn");
   if (overviewBtn) {

@@ -1316,6 +1316,121 @@ function setSingleCanvasNodeSelection(nodeId: string | null, pinDetail = false) 
     focusedNodeId: cleanId,
   });
 }
+
+export interface EdgeEndpointFadeProfile {
+  startAlpha: number;
+  midAlpha: number;
+  endAlpha: number;
+  sourceParticleWeight: number;
+  targetParticleWeight: number;
+  fadesTowardSource: boolean;
+  fadesTowardTarget: boolean;
+}
+
+/**
+ * Computes endpoint-aware alpha & particle fade profile along an edge (`t = 0` source -> `t = 1` target).
+ * - When an edge connects a highlighted node to an unhighlighted node, the highlight effect smoothly
+ *   fades out (`淡出`) along the edge toward the unhighlighted endpoint (`unhighlightedAlpha`), and comet
+ *   particles dissolve (`0.0`) before reaching the unhighlighted endpoint.
+ * - When both endpoints are highlighted (e.g. `Shift + Click` multi-selection or hover on the second endpoint),
+ *   both ends stay at full `peakAlpha`.
+ * - When neither endpoint is highlighted, the edge stays uniform at `peakAlpha`.
+ */
+export function computeEdgeEndpointFadeProfile(params: {
+  sourceEmphMix: number;
+  targetEmphMix: number;
+  peakAlpha: number;
+  unhighlightedAlpha?: number;
+  temporalPresence?: number;
+}): EdgeEndpointFadeProfile {
+  const sW = Math.max(0, Math.min(1, params.sourceEmphMix));
+  const tW = Math.max(0, Math.min(1, params.targetEmphMix));
+  const presence = Math.max(0, Math.min(1, params.temporalPresence ?? 1.0));
+  const peak = Math.max(0, Math.min(1, params.peakAlpha));
+  const floor = Math.min(peak, Math.max(0, Math.min(1, params.unhighlightedAlpha ?? 0.14)));
+
+  const activeSpan = Math.max(sW, tW);
+  const startRaw = peak - (peak - floor) * (activeSpan - sW);
+  const endRaw = peak - (peak - floor) * (activeSpan - tW);
+  const startAlpha = startRaw * presence;
+  const endAlpha = endRaw * presence;
+  const midAlpha = (startAlpha * 0.5 + endAlpha * 0.5) * (1 - 0.12 * Math.abs(sW - tW));
+
+  const sourceParticleWeight = activeSpan > 0.05 ? sW / activeSpan : 1.0;
+  const targetParticleWeight = activeSpan > 0.05 ? tW / activeSpan : 1.0;
+
+  return {
+    startAlpha,
+    midAlpha,
+    endAlpha,
+    sourceParticleWeight,
+    targetParticleWeight,
+    fadesTowardSource: tW > sW + 0.2,
+    fadesTowardTarget: sW > tW + 0.2,
+  };
+}
+
+export function sampleEdgeFadeAlphaAtT(profile: EdgeEndpointFadeProfile, t: number): number {
+  const clampedT = Math.max(0, Math.min(1, t));
+  if (clampedT <= 0.5) {
+    const u = clampedT * 2;
+    const smoothU = u * u * (3 - 2 * u);
+    return profile.startAlpha + (profile.midAlpha - profile.startAlpha) * smoothU;
+  }
+  const u = (clampedT - 0.5) * 2;
+  const smoothU = u * u * (3 - 2 * u);
+  return profile.midAlpha + (profile.endAlpha - profile.midAlpha) * smoothU;
+}
+
+export function sampleEdgeParticleWeightAtT(profile: EdgeEndpointFadeProfile, t: number): number {
+  const clampedT = Math.max(0, Math.min(1, t));
+  const smoothT = clampedT * clampedT * (3 - 2 * clampedT);
+  return (
+    profile.sourceParticleWeight +
+    (profile.targetParticleWeight - profile.sourceParticleWeight) * smoothT
+  );
+}
+
+export function hexToRgba(hex: string, alpha: number): string {
+  const clampedAlpha = Math.max(0, Math.min(1, Number.isFinite(alpha) ? alpha : 1));
+  const clean = hex.replace("#", "").trim();
+  if (clean.length === 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
+      return `rgba(${r}, ${g}, ${b}, ${clampedAlpha.toFixed(3)})`;
+    }
+  }
+  return hex;
+}
+
+function createEdgeGradientOrColor(
+  ctx: CanvasRenderingContext2D,
+  startX: number,
+  startY: number,
+  endX: number,
+  endY: number,
+  colorHex: string,
+  profile: EdgeEndpointFadeProfile,
+  alphaScale = 1.0,
+): string | CanvasGradient {
+  const a0 = profile.startAlpha * alphaScale;
+  const aMid = profile.midAlpha * alphaScale;
+  const a1 = profile.endAlpha * alphaScale;
+  if (
+    typeof ctx.createLinearGradient !== "function" ||
+    Math.abs(a0 - a1) < 0.012 ||
+    Math.hypot(endX - startX, endY - startY) < 1
+  ) {
+    return hexToRgba(colorHex, (a0 + a1) * 0.5);
+  }
+  const grad = ctx.createLinearGradient(startX, startY, endX, endY);
+  grad.addColorStop(0.0, hexToRgba(colorHex, a0));
+  grad.addColorStop(0.5, hexToRgba(colorHex, aMid));
+  grad.addColorStop(1.0, hexToRgba(colorHex, a1));
+  return grad;
+}
 const nodeHoverLiftMap = new Map<string, number>();
 const nodeSpotlightMixMap = new Map<string, number>();
 const nodeEmphasisMixMap = new Map<string, number>();
@@ -8493,13 +8608,22 @@ function render2DWorkflowScene(
     }
 
     const inSpotlight = !isOtherDoc && (!spotlightSet || spotlightSet.has(cleanId));
+    const isHighlightedEntity =
+      !isOtherDoc &&
+      Boolean(SNAP?.highlighted_entity && n.content.includes(SNAP.highlighted_entity));
     const prevSpotMix = nodeSpotlightMixMap.get(`2d::${cleanId}`) ?? 1.0;
     const targetSpotMix = isOtherDoc ? 0.0 : inSpotlight ? 1.0 : 0.0;
     const nextSpotMix = prevSpotMix + (targetSpotMix - prevSpotMix) * 0.20;
     nodeSpotlightMixMap.set(`2d::${cleanId}`, nextSpotMix);
 
     const prevEmphMix = nodeEmphasisMixMap.get(`2d::${cleanId}`) ?? 0.0;
-    const baseTargetEmph = isSelected ? 1.0 : isHovered ? 0.85 : 0.0;
+    const baseTargetEmph = isSelected
+      ? 1.0
+      : isHovered
+        ? 0.85
+        : isHighlightedEntity
+          ? 0.80
+          : 0.0;
     const targetEmphMix = Math.max(baseTargetEmph, isOtherDoc ? 0.0 : temporalState.pulse * 0.72);
     const nextEmphMix = prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
     nodeEmphasisMixMap.set(`2d::${cleanId}`, nextEmphMix);
@@ -8770,17 +8894,33 @@ function render2DWorkflowScene(
       0,
     );
 
-    const edgeAlpha =
-      (touchesOtherDoc
-        ? bothOtherDoc
-          ? 0.14
-          : 0.22
-        : 0.26 + smoothHighlight * 0.68) * edgeTemporalPresence;
+    const peakEdgeAlpha = touchesOtherDoc
+      ? bothOtherDoc
+        ? 0.14
+        : 0.22
+      : 0.26 + smoothHighlight * 0.68;
+    const unhighlightedEdgeAlpha = touchesOtherDoc ? 0.12 : hasSelection ? 0.14 : 0.22;
+    const fadeProfile = computeEdgeEndpointFadeProfile({
+      sourceEmphMix: s.emphMix,
+      targetEmphMix: tNode.emphMix,
+      peakAlpha: peakEdgeAlpha,
+      unhighlightedAlpha: unhighlightedEdgeAlpha,
+      temporalPresence: edgeTemporalPresence,
+    });
 
     ctx.save();
-    ctx.globalAlpha = edgeAlpha;
+    ctx.globalAlpha = 1.0;
 
-    ctx.strokeStyle = wireColor;
+    ctx.strokeStyle = createEdgeGradientOrColor(
+      ctx,
+      sx,
+      sy,
+      tx,
+      ty,
+      wireColor,
+      fadeProfile,
+      1.0,
+    );
     ctx.lineWidth = 1.2 + smoothHighlight * 0.95 + (isCrossDoc ? 0.25 : 0);
     if (isNeg) {
       ctx.setLineDash([5, 4]);
@@ -8792,23 +8932,36 @@ function render2DWorkflowScene(
     ctx.setLineDash([]);
 
     if (smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
-      const particleAlpha = Math.min(0.96, smoothParticle * 0.96) * edgeTemporalPresence;
       const tPulse = (animTick * (0.20 + smoothHighlight * 0.12)) % 1.0;
-      const p = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, tPulse);
-      ctx.save();
-      ctx.globalAlpha = particleAlpha;
-      ctx.fillStyle = "#F4F4F6";
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 2.0 + smoothHighlight * 1.15, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+      const pWeight = sampleEdgeParticleWeightAtT(fadeProfile, tPulse);
+      const particleAlpha =
+        Math.min(0.96, smoothParticle * 0.96) * edgeTemporalPresence * pWeight;
+      if (particleAlpha > 0.02) {
+        const p = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, tPulse);
+        ctx.save();
+        ctx.globalAlpha = particleAlpha;
+        ctx.fillStyle = "#F4F4F6";
+        ctx.beginPath();
+        ctx.arc(
+          p.x,
+          p.y,
+          (2.0 + smoothHighlight * 1.15) * (0.65 + 0.35 * pWeight),
+          0,
+          Math.PI * 2,
+        );
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
     if (smoothHighlight > 0.52 && edgeTemporalPresence > 0.15) {
       const mid = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.5);
       const relLabel = isNeg ? `! ${e.relation}` : e.relation;
+      const midWeight =
+        fadeProfile.fadesTowardSource || fadeProfile.fadesTowardTarget ? 0.72 : 1.0;
       ctx.save();
-      ctx.globalAlpha = Math.min(1.0, (smoothHighlight - 0.52) * 2.1) * edgeTemporalPresence;
+      ctx.globalAlpha =
+        Math.min(1.0, (smoothHighlight - 0.52) * 2.1) * edgeTemporalPresence * midWeight;
       ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
       const tw = ctx.measureText(relLabel).width + 10;
       ctx.fillStyle = "#0D0D12";
@@ -9745,9 +9898,20 @@ function render3DIsometricSandboxScene(
           themeTransitionMix,
         );
 
-    // Keep unselected edges clearly visible as structural context; smoothly brighten incident/chain edges
-    const edgeAlpha =
-      (isEdgeOutsideActiveFile ? 0.14 : 0.26 + smoothHighlight * 0.70) * edgeTemporalPresence;
+    // Keep unselected edges clearly visible as structural context; fade out highlight toward unhighlighted endpoint
+    const peakEdgeAlpha = isEdgeOutsideActiveFile ? 0.14 : 0.26 + smoothHighlight * 0.70;
+    const unhighlightedEdgeAlpha = isEdgeOutsideActiveFile
+      ? 0.12
+      : hasSelection
+        ? 0.14
+        : 0.22;
+    const fadeProfile = computeEdgeEndpointFadeProfile({
+      sourceEmphMix: s.emphMix,
+      targetEmphMix: tNode.emphMix,
+      peakAlpha: peakEdgeAlpha,
+      unhighlightedAlpha: unhighlightedEdgeAlpha,
+      temporalPresence: edgeTemporalPresence,
+    });
 
     ctx.save();
 
@@ -9766,9 +9930,18 @@ function render3DIsometricSandboxScene(
       archH,
     );
 
-    // Pass 1: Soft Optical Bloom Halo (zero dark shadow under-stroke)
-    ctx.globalAlpha = edgeAlpha * (0.18 + smoothHighlight * 0.10);
-    ctx.strokeStyle = pipeColor;
+    // Pass 1: Soft Optical Bloom Halo (fades out toward unhighlighted endpoint)
+    ctx.globalAlpha = 1.0;
+    ctx.strokeStyle = createEdgeGradientOrColor(
+      ctx,
+      startX,
+      startY,
+      endX,
+      endY,
+      pipeColor,
+      fadeProfile,
+      0.18 + smoothHighlight * 0.10,
+    );
     ctx.lineWidth = 2.4 + smoothHighlight * 2.5 + (isCrossDoc ? 0.6 : 0);
     ctx.beginPath();
     ctx.moveTo(startX, startY);
@@ -9782,9 +9955,18 @@ function render3DIsometricSandboxScene(
     );
     ctx.stroke();
 
-    // Pass 2: Crisp Luminous Core Energy Filament
-    ctx.globalAlpha = edgeAlpha;
-    ctx.strokeStyle = pipeColor;
+    // Pass 2: Crisp Luminous Core Energy Filament (fades out toward unhighlighted endpoint)
+    ctx.globalAlpha = 1.0;
+    ctx.strokeStyle = createEdgeGradientOrColor(
+      ctx,
+      startX,
+      startY,
+      endX,
+      endY,
+      pipeColor,
+      fadeProfile,
+      1.0,
+    );
     ctx.lineWidth = 1.15 + smoothHighlight * 0.90 + (isCrossDoc ? 0.25 : 0);
     if (isNeg) {
       ctx.setLineDash([6, 4]);
@@ -9809,11 +9991,15 @@ function render3DIsometricSandboxScene(
 
     // Pass 3: Theme-Coordinated 3D Emitter/Receiver Terminals, Relation Badge & Directional Chevron
     if (smoothHighlight > 0.20 && edgeTemporalPresence > 0.1) {
-      ctx.globalAlpha = edgeAlpha;
       ctx.fillStyle = pipeColor;
       const termR = 1.6 + smoothHighlight * 0.75;
+      ctx.globalAlpha = fadeProfile.startAlpha;
       ctx.beginPath();
       ctx.arc(startX, startY, termR, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.globalAlpha = fadeProfile.endAlpha;
+      ctx.beginPath();
       ctx.arc(endX, endY, termR, 0, Math.PI * 2);
       ctx.fill();
 
@@ -9841,6 +10027,7 @@ function render3DIsometricSandboxScene(
       );
       const tangAngle = Math.atan2(pNear.y - pPrev.y, pNear.x - pPrev.x);
       const chevLen = 3.8 + smoothHighlight * 1.5;
+      ctx.globalAlpha = sampleEdgeFadeAlphaAtT(fadeProfile, 0.82);
       ctx.strokeStyle = pipeColor;
       ctx.lineWidth = 1.1 + smoothHighlight * 0.45;
       ctx.beginPath();
@@ -9868,8 +10055,11 @@ function render3DIsometricSandboxScene(
           0.5,
         );
         const relLabel = isNeg ? `! ${e.relation}` : e.relation;
+        const midWeight =
+          fadeProfile.fadesTowardSource || fadeProfile.fadesTowardTarget ? 0.72 : 1.0;
         ctx.save();
-        ctx.globalAlpha = Math.min(0.95, (smoothHighlight - 0.56) * 2.2) * edgeTemporalPresence;
+        ctx.globalAlpha =
+          Math.min(0.95, (smoothHighlight - 0.56) * 2.2) * edgeTemporalPresence * midWeight;
         ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
         const tw = ctx.measureText(relLabel).width + 10;
         ctx.fillStyle = "rgba(10, 14, 26, 0.90)";
@@ -9884,7 +10074,7 @@ function render3DIsometricSandboxScene(
       }
     }
 
-    // Pass 4: Graduated Multi-Sample Comet Pulse Stream (smoothly fades in/out via `smoothParticle`)
+    // Pass 4: Graduated Multi-Sample Comet Pulse Stream (smoothly fades out toward unhighlighted endpoint)
     if (smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
       const particleAlpha = Math.min(0.96, smoothParticle * 0.96) * edgeTemporalPresence;
       const speed = 0.19 + smoothHighlight * 0.13;
@@ -9893,6 +10083,9 @@ function render3DIsometricSandboxScene(
       const trailOffsets = [0, 0.026, 0.052];
       trailOffsets.forEach((off, tIdx) => {
         const pPhase = (headPhase - off + 1.0) % 1.0;
+        const pWeight = sampleEdgeParticleWeightAtT(fadeProfile, pPhase);
+        const weightedParticleAlpha = particleAlpha * pWeight;
+        if (weightedParticleAlpha <= 0.02) return;
         const orb = evalCubicBezier(
           startX,
           startY,
@@ -9905,17 +10098,24 @@ function render3DIsometricSandboxScene(
           pPhase,
         );
         const falloff = tIdx === 0 ? 1.0 : tIdx === 1 ? 0.52 : 0.24;
-        const rCore = (1.75 + smoothHighlight * 0.80) * (1 - tIdx * 0.24);
+        const rCore =
+          (1.75 + smoothHighlight * 0.80) * (1 - tIdx * 0.24) * (0.65 + 0.35 * pWeight);
 
         ctx.save();
         if (tIdx === 0) {
-          ctx.globalAlpha = particleAlpha * 0.32;
+          ctx.globalAlpha = weightedParticleAlpha * 0.32;
           ctx.fillStyle = pipeColor;
           ctx.beginPath();
-          ctx.arc(orb.x, orb.y, 3.6 + smoothHighlight * 1.6, 0, Math.PI * 2);
+          ctx.arc(
+            orb.x,
+            orb.y,
+            (3.6 + smoothHighlight * 1.6) * (0.65 + 0.35 * pWeight),
+            0,
+            Math.PI * 2,
+          );
           ctx.fill();
         }
-        ctx.globalAlpha = particleAlpha * falloff;
+        ctx.globalAlpha = weightedParticleAlpha * falloff;
         ctx.fillStyle = tIdx === 0 ? "#FAF9F5" : pipeColor;
         ctx.beginPath();
         ctx.arc(orb.x, orb.y, rCore, 0, Math.PI * 2);

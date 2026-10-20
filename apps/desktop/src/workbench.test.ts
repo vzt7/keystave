@@ -1211,6 +1211,9 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     stepNodeTemporalTransition,
     shouldExpandNodeDetailCard,
     applyCanvasNodeSelection,
+    computeEdgeEndpointFadeProfile,
+    sampleEdgeFadeAlphaAtT,
+    sampleEdgeParticleWeightAtT,
     resolveCanvasCursorStyle,
     resolveNodeLinkedSources,
   } = await import("./index.ts");
@@ -1367,6 +1370,55 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     selectedNodeIds: [],
     pinnedDetailNodeIds: [],
   });
+
+  // (b3) Endpoint-Aware Edge Highlight Fade-Out (`computeEdgeEndpointFadeProfile`):
+  //      - When source node is highlighted (`sourceEmphMix = 1.0`) and target node is unhighlighted (`targetEmphMix = 0.0`),
+  //        the edge highlight is full at source (`startAlpha = 0.94`) and smoothly fades out toward target (`endAlpha = 0.14`),
+  //        and comet particle weight dissolves from `1.0` at source to `0.0` at target.
+  const fadeOutToTarget = computeEdgeEndpointFadeProfile({
+    sourceEmphMix: 1.0,
+    targetEmphMix: 0.0,
+    peakAlpha: 0.94,
+    unhighlightedAlpha: 0.14,
+  });
+  assert.equal(fadeOutToTarget.fadesTowardTarget, true);
+  assert.equal(fadeOutToTarget.fadesTowardSource, false);
+  assert.ok(Math.abs(fadeOutToTarget.startAlpha - 0.94) < 1e-6);
+  assert.ok(Math.abs(fadeOutToTarget.endAlpha - 0.14) < 1e-6);
+  assert.ok(fadeOutToTarget.midAlpha > fadeOutToTarget.endAlpha && fadeOutToTarget.midAlpha < fadeOutToTarget.startAlpha);
+  assert.equal(sampleEdgeParticleWeightAtT(fadeOutToTarget, 0.0), 1.0);
+  assert.equal(sampleEdgeParticleWeightAtT(fadeOutToTarget, 1.0), 0.0);
+  assert.ok(sampleEdgeFadeAlphaAtT(fadeOutToTarget, 0.82) < fadeOutToTarget.midAlpha);
+
+  //      - When target node is highlighted (`targetEmphMix = 1.0`) and source node is unhighlighted (`sourceEmphMix = 0.0`),
+  //        the edge fades out toward source (`startAlpha = 0.14`) and is full at target (`endAlpha = 0.94`).
+  const fadeOutToSource = computeEdgeEndpointFadeProfile({
+    sourceEmphMix: 0.0,
+    targetEmphMix: 1.0,
+    peakAlpha: 0.94,
+    unhighlightedAlpha: 0.14,
+  });
+  assert.equal(fadeOutToSource.fadesTowardSource, true);
+  assert.equal(fadeOutToSource.fadesTowardTarget, false);
+  assert.ok(Math.abs(fadeOutToSource.startAlpha - 0.14) < 1e-6);
+  assert.ok(Math.abs(fadeOutToSource.endAlpha - 0.94) < 1e-6);
+  assert.equal(sampleEdgeParticleWeightAtT(fadeOutToSource, 0.0), 0.0);
+  assert.equal(sampleEdgeParticleWeightAtT(fadeOutToSource, 1.0), 1.0);
+
+  //      - When BOTH connected endpoints are highlighted (`sourceEmphMix = 1.0`, `targetEmphMix = 1.0`),
+  //        the entire edge remains fully highlighted end-to-end with zero fade-out.
+  const bothHighlighted = computeEdgeEndpointFadeProfile({
+    sourceEmphMix: 1.0,
+    targetEmphMix: 1.0,
+    peakAlpha: 0.96,
+    unhighlightedAlpha: 0.14,
+  });
+  assert.equal(bothHighlighted.fadesTowardSource, false);
+  assert.equal(bothHighlighted.fadesTowardTarget, false);
+  assert.ok(Math.abs(bothHighlighted.startAlpha - 0.96) < 1e-6);
+  assert.ok(Math.abs(bothHighlighted.midAlpha - 0.96) < 1e-6);
+  assert.ok(Math.abs(bothHighlighted.endAlpha - 0.96) < 1e-6);
+  assert.equal(sampleEdgeParticleWeightAtT(bothHighlighted, 0.5), 1.0);
   // (c) Linked @source extraction from `node.sources` and inline `@source:` tokens
   const linkedSources = resolveNodeLinkedSources({
     sources: [

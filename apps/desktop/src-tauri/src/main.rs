@@ -822,8 +822,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     --bg-elevated: #17171E;
     --bg-hover: rgba(255, 255, 255, 0.048);
     --bg-active: rgba(255, 255, 255, 0.085);
-    --border-hairline: rgba(255, 255, 255, 0.068);
-    --border-strong: rgba(255, 255, 255, 0.14);
+    --border-hairline: rgba(255, 255, 255, 0.055);
+    --border-subtle: rgba(255, 255, 255, 0.055);
+    --border-strong: rgba(255, 255, 255, 0.12);
     --border-specular: rgba(255, 255, 255, 0.09);
     --accent-indigo: #6366F1;
     --accent-indigo-soft: rgba(99, 102, 241, 0.18);
@@ -5339,7 +5340,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: right 0.28s var(--ease-spring), transform 0.24s var(--ease-spring), border-color 0.16s ease;
   }
   .obsidian-graph-pane[data-bottom-dock-open="true"] .canvas-zoom-hud {
-    transform: translate3d(0, -52px, 0);
+    transform: translate3d(0, -68px, 0);
   }
   .canvas-hud-sep {
     width: 1px;
@@ -5490,7 +5491,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
   /* ── Item 2: Two-Layer Authoritative Chronograph Bottom Dock (.aeon-scrubber-dock) ──
    * STRICTLY ZERO GRADIENTS & ZERO LEFT-BORDER HIGHLIGHTS.
-   * Layer 1 (36px header): Left-side flat tiled feature tabs (.aeon-dock-tabs) + right-side feature summary (.aeon-dock-summary).
+   * Layer 1 (36px header): Left-side flat tiled feature tabs (.aeon-dock-tabs) + Center live preview (.aeon-dock-preview) + Right-side feature summary (.aeon-dock-summary).
    * Layer 2 (slide-up expandable content): Expands upward on hover into #aeon-scrubber-dock, auto-closes on mouse leave when unclicked,
    * stays open & pinned on any click inside #aeon-scrubber-dock, and closes on click outside #aeon-scrubber-dock or Esc.
    */
@@ -5508,17 +5509,15 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     right: 0;
     bottom: 0;
     background: #08080B;
-    border-top: 1px solid var(--border-hairline);
+    border-top: 1px solid rgba(255, 255, 255, 0.046);
     display: flex;
     flex-direction: column;
     transition: border-color 0.18s ease, box-shadow 0.22s ease;
   }
-  .aeon-scrubber-dock[data-dock-open="true"] .aeon-dock-sheet {
-    border-top-color: var(--border-subtle);
-    box-shadow: 0 -14px 34px rgba(0, 0, 0, 0.62);
-  }
+  .aeon-scrubber-dock[data-dock-open="true"] .aeon-dock-sheet,
   .aeon-scrubber-dock[data-dock-pinned="true"] .aeon-dock-sheet {
-    border-top-color: var(--border-strong);
+    border-top-color: rgba(255, 255, 255, 0.062);
+    box-shadow: 0 -14px 34px rgba(0, 0, 0, 0.62);
   }
   .aeon-dock-layer-header {
     height: 36px;
@@ -5528,7 +5527,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    gap: 10px;
     background: #08080B;
     box-sizing: border-box;
   }
@@ -5538,7 +5537,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 4px;
     flex-wrap: nowrap;
     min-width: 0;
-    max-width: 55%;
+    flex: 0 0 auto;
+    max-width: 32%;
     overflow-x: auto;
     scrollbar-width: none;
     -ms-overflow-style: none;
@@ -5571,22 +5571,146 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: var(--text-primary);
   }
   .aeon-dock-tab-btn.active {
-    background: #14141C;
-    border-color: var(--border-subtle);
+    background: #121218;
+    border-color: rgba(255, 255, 255, 0.052);
     color: var(--text-primary);
     font-weight: 600;
   }
   .aeon-dock-tab-btn.active .ks-svg-icon {
     color: #10B981;
   }
+  /* Center Preview Area in Layer 1 — Utilizes the middle width between Left Tabs and Right Summary */
+  .aeon-dock-preview {
+    flex: 1 1 0%;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 0 6px;
+    overflow: hidden;
+  }
+  .aeon-dock-preview[data-has-preview="false"] {
+    display: none !important;
+  }
+  .aeon-dock-preview-slot {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-width: 0;
+    width: 100%;
+    overflow: hidden;
+  }
+  .aeon-dock-preview-slot[hidden] {
+    display: none !important;
+  }
+  .aeon-preview-steps {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex-shrink: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    max-width: 52%;
+  }
+  .aeon-preview-steps::-webkit-scrollbar {
+    display: none;
+  }
+  .aeon-preview-step {
+    appearance: none;
+    background: #0D0D12;
+    border: 1px solid rgba(255, 255, 255, 0.042);
+    border-radius: 4px;
+    padding: 1.5px 6px;
+    height: 20px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-muted);
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  }
+  .aeon-preview-step:hover {
+    background: #14141C;
+    color: var(--text-primary);
+  }
+  .aeon-preview-step.passed {
+    color: var(--text-secondary);
+  }
+  .aeon-preview-step.active {
+    background: #15151E;
+    border-color: rgba(245, 158, 11, 0.32);
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+  .aeon-preview-step-dot {
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: #52525B;
+    flex-shrink: 0;
+  }
+  .aeon-preview-step.passed .aeon-preview-step-dot {
+    background: #10B981;
+  }
+  .aeon-preview-step.active .aeon-preview-step-dot {
+    background: #F59E0B;
+  }
+  .aeon-preview-sep {
+    width: 1px;
+    height: 12px;
+    background: rgba(255, 255, 255, 0.055);
+    flex-shrink: 0;
+  }
+  .tl-active-summary-badge {
+    display: inline-flex;
+    align-items: center;
+    font-family: var(--font-sans);
+    font-size: var(--fs-2xs);
+    color: var(--text-secondary);
+    padding: 2px 8px;
+    border-radius: 4px;
+    background: #0E0E13;
+    border: 1px solid rgba(255, 255, 255, 0.042);
+    min-width: 0;
+    flex: 0 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .aeon-dock-preview[data-preview-state="hover"] .tl-active-summary-badge {
+    color: var(--text-primary);
+    background: #13131B;
+  }
+  .aeon-preview-nodes {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    overflow: hidden;
+  }
+  .aeon-preview-node-chip {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-secondary);
+    background: #0D0D12;
+    border: 1px solid rgba(255, 255, 255, 0.042);
+    border-radius: 4px;
+    padding: 1px 5.5px;
+    white-space: nowrap;
+  }
   .aeon-dock-summary {
-    margin-left: auto;
     display: flex;
     align-items: center;
     justify-content: flex-end;
-    gap: 8px;
+    gap: 6px;
     min-width: 0;
-    flex: 1 1 auto;
+    flex: 0 0 auto;
     overflow: hidden;
   }
   .aeon-dock-summary[data-has-summary="false"] {
@@ -5596,28 +5720,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     justify-content: flex-end;
-    gap: 8px;
+    gap: 6px;
     min-width: 0;
     max-width: 100%;
   }
   .aeon-dock-summary-slot[hidden] {
     display: none !important;
-  }
-  .tl-active-summary-badge {
-    display: inline-flex;
-    align-items: center;
-    font-family: var(--font-sans);
-    font-size: var(--fs-2xs);
-    color: var(--text-secondary);
-    padding: 2px 7px;
-    border-radius: 4px;
-    background: #101015;
-    border: 1px solid var(--border-hairline);
-    max-width: 240px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    flex-shrink: 1;
   }
   .aeon-dock-layer-content {
     display: grid;
@@ -5632,7 +5740,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     grid-template-rows: 1fr;
     opacity: 1;
     pointer-events: auto;
-    border-top-color: var(--border-hairline);
+    border-top-color: rgba(255, 255, 255, 0.042);
   }
   .aeon-dock-layer-content-inner {
     min-height: 0;
@@ -5647,8 +5755,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: none;
     align-items: center;
     gap: 10px;
-    padding: 7px 12px;
-    height: 52px;
+    padding: 8px 12px;
+    min-height: 68px;
+    height: auto;
     box-sizing: border-box;
   }
   .aeon-dock-panel.active {
@@ -5658,7 +5767,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     background: #0D0D12;
-    border: 1px solid var(--border-hairline);
+    border: 1px solid rgba(255, 255, 255, 0.046);
     border-radius: 5px;
     padding: 1px;
     gap: 1px;
@@ -5688,14 +5797,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .tl-transport-btn.playing {
     background: #271E0B;
     color: #FCD34D;
-    border-color: #D97706;
+    border-color: rgba(217, 119, 6, 0.45);
   }
 
   #time-scrubber-label {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-width: 96px;
+    min-width: 92px;
     height: 22px;
     justify-content: center;
     font-family: var(--font-mono);
@@ -5704,8 +5813,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-weight: 600;
     padding: 0 8px;
     border-radius: 5px;
-    background: #111117;
-    border: 1px solid var(--border-hairline);
+    background: #0E0E14;
+    border: 1px solid rgba(255, 255, 255, 0.046);
     cursor: pointer;
     white-space: nowrap;
     flex-shrink: 0;
@@ -5720,7 +5829,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   #time-scrubber-label.historical {
     background: #231B0A;
-    border-color: #D97706;
+    border-color: rgba(217, 119, 6, 0.45);
     color: #FCD34D;
   }
   #time-scrubber-label.historical .tl-led {
@@ -5739,31 +5848,37 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .tl-metric-pill {
     padding: 2px 6.5px;
     border-radius: 4px;
-    background: #141413;
-    border: 1px solid #262522;
+    background: #111113;
+    border: 1px solid rgba(255, 255, 255, 0.044);
     color: var(--text-secondary);
     white-space: nowrap;
     flex-shrink: 0;
   }
   .tl-metric-pill.restored-active {
-    background: #1c1b19;
-    border-color: #363430;
+    background: #191816;
+    border-color: rgba(255, 255, 255, 0.075);
     color: #faf9f5;
   }
 
-  /* Recessed Chronograph Vernier Ruler Well (Zero Gradients!) */
+  /* Recessed Chronograph Vernier Ruler Well (Zero Gradients & Restrained Hairline Border!) */
   .kinetic-track-wrap {
     flex: 1;
     min-width: 180px;
     position: relative;
-    height: 38px;
+    min-height: 52px;
+    height: auto;
     background: #050507;
-    border: 1px solid rgba(255, 255, 255, 0.085);
+    border: 1px solid rgba(255, 255, 255, 0.048);
     border-radius: 6px;
-    overflow: hidden;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
+    justify-content: stretch;
+  }
+  .kinetic-track-wrap::-webkit-scrollbar {
+    display: none;
   }
   .kinetic-track-rail {
     position: absolute;
@@ -5771,18 +5886,18 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     right: 0;
     top: 0;
     height: 2px;
-    background: #181820;
+    background: #121218;
     pointer-events: none;
     z-index: 3;
   }
   .kinetic-track-fill {
     height: 100%;
     width: 100%;
-    background: #E4E4E7;
+    background: rgba(16, 185, 129, 0.42);
     transition: width 0.2s var(--ease-spring), background-color 0.2s ease;
   }
   .kinetic-track-wrap.historical .kinetic-track-fill {
-    background: #F59E0B;
+    background: rgba(245, 158, 11, 0.55);
   }
 
   .kinetic-track-ghost {
@@ -5790,7 +5905,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     top: 0;
     bottom: 0;
     width: 1px;
-    background: rgba(255, 255, 255, 0.36);
+    background: rgba(255, 255, 255, 0.26);
     pointer-events: none;
     opacity: 0;
     z-index: 6;
@@ -5811,14 +5926,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     margin: 0;
   }
 
-  /* Authoritative NLE Caliper Playhead Needle (Solid Pentagon Head + 2px Vertical Line) */
+  /* Authoritative NLE Caliper Playhead Needle (Solid Pentagon Head + 1.5px Vertical Line) */
   .kinetic-thumb-beacon {
     position: absolute;
     top: 0;
     bottom: 0;
     left: 100%;
-    width: 2px;
-    background: #F4F4F6;
+    width: 1.5px;
+    background: rgba(244, 244, 246, 0.65);
     transform: translateX(-50%);
     pointer-events: none;
     transition: left 0.2s var(--ease-spring), background-color 0.18s ease;
@@ -5830,9 +5945,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     top: 0;
     left: 50%;
     transform: translateX(-50%);
-    width: 11px;
-    height: 9px;
-    background: #F4F4F6;
+    width: 9px;
+    height: 7px;
+    background: #D4D4D8;
     clip-path: polygon(0% 0%, 100% 0%, 100% 58%, 50% 100%, 0% 58%);
   }
   .kinetic-track-wrap.historical .kinetic-thumb-beacon,
@@ -5840,11 +5955,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #F59E0B;
   }
 
-  /* Vernier Tick Columns & Discrete Solid Event Blocks inside Ruler Well */
+  /* Vernier Tick Columns & Complete Non-Truncated Event Blocks inside Ruler Well */
   .aeon-timeline-ticks {
     position: relative;
     display: grid;
-    height: 100%;
+    min-height: 50px;
+    height: auto;
     width: 100%;
     z-index: 5;
   }
@@ -5852,14 +5968,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     position: relative;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
-    padding: 5px 8px 4px 8px;
+    justify-content: flex-start;
+    gap: 3px;
+    padding: 6px 9px 6px 9px;
     cursor: pointer;
-    border-right: 1px solid rgba(255, 255, 255, 0.05);
+    border-right: 1px solid rgba(255, 255, 255, 0.038);
     background: transparent;
     transition: background-color 0.14s ease;
     min-width: 0;
-    overflow: hidden;
   }
   .aeon-tick-item:last-child {
     border-right: none;
@@ -5871,14 +5987,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #09090D;
   }
   .aeon-tick-item.active {
-    background: #15151E;
+    background: #14141D;
   }
   .aeon-vernier-subticks {
     position: absolute;
     top: 2px;
     left: 0;
     right: 0;
-    height: 5px;
+    height: 4px;
     display: flex;
     justify-content: space-between;
     padding: 0 2px;
@@ -5886,19 +6002,20 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .aeon-vernier-subticks i {
     width: 1px;
-    height: 3px;
-    background: rgba(255, 255, 255, 0.08);
+    height: 2.5px;
+    background: rgba(255, 255, 255, 0.055);
   }
   .aeon-vernier-subticks i:first-child {
-    height: 5px;
-    background: rgba(255, 255, 255, 0.22);
+    height: 4px;
+    background: rgba(255, 255, 255, 0.14);
   }
   .aeon-tick-top-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    margin-top: 3px;
+    margin-top: 1px;
+    line-height: 1.2;
     white-space: nowrap;
   }
   .aeon-tick-date-group {
@@ -5924,6 +6041,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     font-weight: 600;
+    line-height: 1.2;
     color: var(--text-secondary);
     white-space: nowrap;
   }
@@ -5945,10 +6063,13 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .density-bar.falsified { background: #F43F5E; }
   .aeon-tick-sub {
     font-size: var(--fs-2xs);
+    line-height: 1.32;
     color: var(--text-muted);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+    overflow: visible;
+    text-overflow: clip;
     max-width: 100%;
   }
   .aeon-tick-item.active .aeon-tick-sub {
@@ -7077,7 +7198,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         </div>
 
         <!-- Item 2: Two-Layer Authoritative Zero-Gradient Chronograph Bottom Dock -->
-        <div class="aeon-scrubber-dock" id="aeon-scrubber-dock" data-timeline-gradients="none" data-timeline-layout="two-layer-bottom-dock" data-bottom-dock-layout="two-layer-expandable" data-dock-open="false" data-dock-pinned="false" data-active-dock-tab="timeline" data-dock-hover-expand="slide-up" data-dock-leave-close="true" data-dock-inside-click="keep-open-pin" data-dock-outside-click="close">
+        <div class="aeon-scrubber-dock" id="aeon-scrubber-dock" data-timeline-gradients="none" data-timeline-layout="two-layer-bottom-dock" data-bottom-dock-layout="two-layer-expandable" data-dock-open="false" data-dock-pinned="false" data-active-dock-tab="timeline" data-dock-hover-expand="slide-up" data-dock-leave-close="true" data-dock-inside-click="keep-open-pin" data-dock-outside-click="close" data-dock-center="preview" data-timeline-item-truncation="none">
           <div class="aeon-dock-sheet">
             <div class="timeline-hover-popover" id="timeline-hover-popover"></div>
             <div class="aeon-dock-layer-header" id="bottom-dock-header" data-dock-layer="1">
@@ -7088,13 +7209,21 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 </button>
               </div>
 
+              <div class="aeon-dock-preview" id="bottom-dock-preview" data-dock-zone="center-preview" data-preview-state="active">
+                <div class="aeon-dock-preview-slot" data-bottom-dock-preview-for="timeline">
+                  <div class="aeon-preview-steps" id="timeline-preview-steps" role="group" aria-label="Timeline Keyframe Steps"></div>
+                  <span class="aeon-preview-sep" aria-hidden="true"></span>
+                  <span class="tl-active-summary-badge" id="timeline-active-summary">当前全局认知截面</span>
+                  <div class="aeon-preview-nodes" id="timeline-preview-nodes"></div>
+                </div>
+              </div>
+
               <div class="aeon-dock-summary" id="bottom-dock-summary" data-has-summary="true">
                 <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="timeline">
                   <span id="time-scrubber-label" title="Click to snap back to LIVE">
                     <i class="tl-led"></i>
                     <span id="time-scrubber-text">LIVE · HEAD</span>
                   </span>
-                  <span class="tl-active-summary-badge" id="timeline-active-summary">当前全局认知截面</span>
                   <div class="timeline-metrics-strip" id="timeline-metrics-strip"></div>
                 </div>
               </div>

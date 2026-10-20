@@ -1029,6 +1029,20 @@ export function setActiveBottomDockTab(tabId: string) {
       const isMatch = panel.getAttribute("data-bottom-dock-panel") === normalizedTab;
       panel.classList.toggle("active", isMatch);
     });
+  const previewContainer = document.getElementById("bottom-dock-preview");
+  if (previewContainer) {
+    let matchedHasPreview = false;
+    previewContainer
+      .querySelectorAll<HTMLElement>("[data-bottom-dock-preview-for]")
+      .forEach((slot) => {
+        const isMatch = slot.getAttribute("data-bottom-dock-preview-for") === normalizedTab;
+        slot.hidden = !isMatch;
+        if (isMatch && (slot.textContent || "").trim().length > 0) {
+          matchedHasPreview = true;
+        }
+      });
+    previewContainer.setAttribute("data-has-preview", matchedHasPreview ? "true" : "false");
+  }
   const summaryContainer = document.getElementById("bottom-dock-summary");
   if (summaryContainer) {
     let matchedHasContent = false;
@@ -2163,6 +2177,15 @@ function findVaultFileForCaseId(caseId: string): VaultFileEntry | undefined {
 
 // ── Item 2: Authoritative Zero-Gradient Chronograph Bi-Temporal Timeline ──
 
+export function formatTimelineItemSummary(rawContent: string, fallbackSummary: string): string {
+  const cleaned = (rawContent || "")
+    .replace(/^[-*]\s*\[[a-z_]+:#[a-z0-9_-]+\]\s*/i, "")
+    .replace(/@(?:time|entity|source):[^\s,;]+/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned || fallbackSummary;
+}
+
 function computeDynamicTimelinePoints(): TimelineKeyframePoint[] {
   const dateMap = new Map<
     string,
@@ -2242,7 +2265,7 @@ function computeDynamicTimelinePoints(): TimelineKeyframePoint[] {
     const shortLabel = d.length >= 10 ? d.slice(5, 10) : d;
     const summary =
       summaries[d] ||
-      (info.firstContent ? info.firstContent.slice(0, 14) : t("timeline.liveSummary"));
+      formatTimelineItemSummary(info.firstContent, t("timeline.liveSummary"));
     return {
       date: d,
       label: shortLabel,
@@ -2298,6 +2321,43 @@ function applyScrubberIndex(idx: number, announceToast = false) {
   }
 }
 
+function syncTimelineCenterPreview(
+  previewIdx: number,
+  activeIdx: number,
+  isHoverPreview = false,
+) {
+  const previewWrap = document.getElementById("bottom-dock-preview");
+  const stepsEl = document.getElementById("timeline-preview-steps");
+  const summaryEl = document.getElementById("timeline-active-summary");
+  const nodesEl = document.getElementById("timeline-preview-nodes");
+  const pt = timelinePoints[previewIdx] ?? timelinePoints[activeIdx];
+
+  if (previewWrap) {
+    previewWrap.setAttribute("data-preview-state", isHoverPreview ? "hover" : "active");
+  }
+  if (summaryEl && pt) {
+    summaryEl.textContent = pt.date
+      ? `${pt.label} · ${pt.summary}`
+      : pt.summary;
+    summaryEl.title = pt.summary;
+  }
+  if (nodesEl && pt) {
+    const visibleChips = pt.nodeIds.filter((id) => id !== "ALL").slice(0, 4);
+    nodesEl.innerHTML = visibleChips
+      .map((id) => `<span class="aeon-preview-node-chip">${escapeHtml(id)}</span>`)
+      .join("");
+  }
+  if (stepsEl) {
+    stepsEl
+      .querySelectorAll<HTMLElement>(".aeon-preview-step")
+      .forEach((stepBtn) => {
+        const idx = Number(stepBtn.dataset.previewIdx ?? -1);
+        stepBtn.classList.toggle("active", idx === previewIdx);
+        stepBtn.classList.toggle("passed", idx <= activeIdx);
+      });
+  }
+}
+
 function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
   // Position caliper needle at the center of the active tick cell
   const cellCenterPct =
@@ -2307,7 +2367,6 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
   const wrapEl = document.getElementById("kinetic-track-wrap");
   const labelEl = document.getElementById("time-scrubber-label");
   const textEl = document.getElementById("time-scrubber-text");
-  const summaryEl = document.getElementById("timeline-active-summary");
 
   const pt = timelinePoints[activeIdx];
   const isHistorical = Boolean(pt && pt.date !== null);
@@ -2319,9 +2378,7 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
   if (textEl) {
     textEl.textContent = pt?.date ? `${t("timeline.slicePrefix")}${pt.date}` : t("timeline.liveHead");
   }
-  if (summaryEl && pt) {
-    summaryEl.textContent = pt.summary;
-  }
+  syncTimelineCenterPreview(activeIdx, activeIdx, false);
 }
 
 function renderAeonTimelineRuler(activeScrubberDate: string | null) {
@@ -2341,6 +2398,33 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
     slider.max = String(Math.max(1, timelinePoints.length - 1));
     slider.value = String(activeIdx);
   }
+
+  const stepsEl = document.getElementById("timeline-preview-steps");
+  if (stepsEl) {
+    stepsEl.innerHTML = timelinePoints
+      .map((pt, idx) => {
+        const isSelected = idx === activeIdx;
+        const isPassed = idx <= activeIdx;
+        return `<button type="button" class="aeon-preview-step ${isSelected ? "active" : ""} ${isPassed ? "passed" : ""}" data-preview-idx="${idx}" title="${escapeHtml(pt.summary)}"><i class="aeon-preview-step-dot"></i><span>${escapeHtml(pt.label)}</span></button>`;
+      })
+      .join("");
+    stepsEl.querySelectorAll<HTMLButtonElement>(".aeon-preview-step").forEach((btn) => {
+      const idx = Number(btn.dataset.previewIdx ?? timelinePoints.length - 1);
+      btn.onclick = () => {
+        stopTimelinePlayback();
+        applyScrubberIndex(idx, true);
+      };
+      btn.onmouseenter = () => {
+        syncTimelineCenterPreview(idx, activeIdx, true);
+      };
+      btn.onmouseleave = () => {
+        const curSlider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
+        const curActive = curSlider ? Number(curSlider.value) : activeIdx;
+        syncTimelineCenterPreview(curActive, curActive, false);
+      };
+    });
+  }
+
   updateKineticTrackVisuals(activeIdx, timelinePoints.length);
 
   const metricsEl = document.getElementById("timeline-metrics-strip");
@@ -2355,7 +2439,7 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
     `;
   }
 
-  rulerEl.style.gridTemplateColumns = `repeat(${timelinePoints.length}, minmax(0, 1fr))`;
+  rulerEl.style.gridTemplateColumns = `repeat(${timelinePoints.length}, minmax(112px, 1fr))`;
 
   rulerEl.innerHTML = timelinePoints
     .map((pt, idx) => {
@@ -2366,7 +2450,7 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
       const dH = Math.min(8, 2 + pt.decisionCount * 2);
       const xH = pt.falsifiedCount > 0 ? Math.min(8, 3 + pt.falsifiedCount * 2) : 0;
 
-      return `<div class="aeon-tick-item ${isSelected ? "active" : ""} ${isPassed ? "passed" : ""}" data-tick-idx="${idx}">
+      return `<div class="aeon-tick-item ${isSelected ? "active" : ""} ${isPassed ? "passed" : ""}" data-tick-idx="${idx}" title="${escapeHtml(pt.summary)}">
         <div class="aeon-vernier-subticks"><i></i><i></i><i></i><i></i><i></i></div>
         <div class="aeon-tick-top-row">
           <div class="aeon-tick-date-group">
@@ -2397,6 +2481,7 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
     };
 
     el.onmouseenter = () => {
+      syncTimelineCenterPreview(idx, activeIdx, true);
       if (!popoverEl || !pt) return;
       const chips = pt.nodeIds
         .slice(0, 6)
@@ -2421,6 +2506,9 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
     };
 
     el.onmouseleave = () => {
+      const curSlider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
+      const curActive = curSlider ? Number(curSlider.value) : activeIdx;
+      syncTimelineCenterPreview(curActive, curActive, false);
       popoverEl?.classList.remove("visible");
     };
   });

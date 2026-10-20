@@ -2272,7 +2272,7 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
             currentRawFrontmatterBlock,
             update.state.doc.toString(),
           );
-          setSaveStatus(t("top.editing"));
+          setSaveStatus(t("top.editing"), "editing");
           if (saveDebounceTimer) {
             clearTimeout(saveDebounceTimer);
           }
@@ -2312,17 +2312,25 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
 }
 
 async function saveMarkdownNow(relPath: string, fullMarkdownContent: string) {
-  setSaveStatus(t("top.syncing"));
+  setSaveStatus(t("top.syncing"), "syncing");
   const t0 = performance.now();
   lastLoadedFullContent = fullMarkdownContent;
   await callIpc("save_markdown_file", { rel_path: relPath, content: fullMarkdownContent });
   const elapsed = (performance.now() - t0).toFixed(1);
-  setSaveStatus(`${t("top.synced")} · ${elapsed}ms`);
+  setSaveStatus(`${t("top.synced")} · ${elapsed}ms`, "synced");
 }
 
-function setSaveStatus(text: string) {
-  const el = document.getElementById("save-status-badge");
-  if (el) el.textContent = text;
+function setSaveStatus(text: string, state: "synced" | "syncing" | "editing" = "synced") {
+  const badgeEl = document.getElementById("save-status-badge");
+  if (badgeEl) {
+    badgeEl.setAttribute("data-sync-state", state);
+  }
+  const textEl = document.getElementById("save-status-text");
+  if (textEl) {
+    textEl.textContent = text;
+  } else if (badgeEl) {
+    badgeEl.textContent = text;
+  }
 }
 
 function renderObsidianPropertiesPanel(fullMarkdown: string) {
@@ -4056,12 +4064,8 @@ export function setRightPanelView(view: RightPanelView) {
 }
 
 function syncStageToggleButtons() {
-  const activeStageTab: "canvas" | "preview" | "agent" =
-    activeStageMode === "preview"
-      ? rightPanelView === "agent"
-        ? "agent"
-        : "preview"
-      : "canvas";
+  const activeStageTab: "canvas" | "preview" =
+    activeStageMode === "preview" ? "preview" : "canvas";
   document
     .getElementById("stage-mode-segmented")
     ?.setAttribute("data-active-stage-tab", activeStageTab);
@@ -4071,9 +4075,6 @@ function syncStageToggleButtons() {
   document
     .getElementById("stage-toggle-preview")
     ?.classList.toggle("active", activeStageTab === "preview");
-  document
-    .getElementById("open-cmdk-btn")
-    ?.classList.toggle("active", activeStageTab === "agent");
   document.querySelectorAll<HTMLElement>(".ribbon-icon[data-sidebar-tab]").forEach((tabEl) => {
     const tabId = tabEl.dataset.sidebarTab as SidebarTabId | undefined;
     tabEl.classList.toggle("active", sidebarPinnedOpen && tabId === activeSidebarTab);

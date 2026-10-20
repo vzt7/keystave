@@ -285,6 +285,15 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('data-sidebar-collapsed-hover="out-of-flow-overlay"'));
   assert.ok(html.includes('data-sidebar-tabs="docs,entities,mutations"'));
   assert.ok(html.includes('id="canvas-help-btn"'));
+  // Reset-view control is an icon-only, borderless HUD button (no `.ks-btn` / text label).
+  assert.ok(html.includes('id="canvas-fit-btn"'));
+  assert.ok(html.includes('data-hud-btn="icon-borderless"'));
+  assert.ok(html.includes('data-i18n-title="canvas.resetView"'));
+  assert.equal(
+    html.includes('<span data-i18n="canvas.resetView">'),
+    false,
+    "fit-view control must be icon-only, not a text button",
+  );
   assert.ok(html.includes('id="canvas-help-popover"'));
   assert.ok(html.includes('data-timeline-layout="single-row-chronograph"'));
   assert.ok(html.includes('id="agent-panel-view"'));
@@ -1038,4 +1047,28 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     isDimmedOtherDoc: true,
     isSelectable: false,
   });
+
+  // 5. Project Overview (`#project-overview-drawer`) floats over the canvas, supports hover-open + auto-collapse on mouse-leave (plus click-pin), and cards expand visually in-place without layout shift
+  assert.ok(hudHtml.includes('id="toggle-project-overview-btn"'));
+  assert.ok(hudHtml.includes('data-hover-expand="true"'));
+  assert.ok(hudHtml.includes('data-overview-layout="floating-overlay"'));
+  assert.ok(hudHtml.includes('data-hover-auto-collapse="true"'));
+  assert.ok(hudHtml.includes('data-card-hover="in-place-visual-expand"'));
+
+  const { stepProjectOverviewOpenState } = await import("./index.ts");
+  let ovState = { hoverOpen: false, pinnedByClick: false, isOpen: false };
+  ovState = stepProjectOverviewOpenState(ovState, "hover_enter");
+  assert.deepEqual(ovState, { hoverOpen: true, pinnedByClick: false, isOpen: true });
+
+  // Moving pointer out when not pinned automatically collapses the floating overview
+  ovState = stepProjectOverviewOpenState(ovState, "hover_leave_timeout");
+  assert.deepEqual(ovState, { hoverOpen: false, pinnedByClick: false, isOpen: false });
+
+  // Clicking pins the overview open so pointer leaving does not collapse it until clicked again or dismissed
+  ovState = stepProjectOverviewOpenState(ovState, "click_toggle");
+  assert.deepEqual(ovState, { hoverOpen: true, pinnedByClick: true, isOpen: true });
+  ovState = stepProjectOverviewOpenState(ovState, "hover_leave_timeout");
+  assert.deepEqual(ovState, { hoverOpen: false, pinnedByClick: true, isOpen: true });
+  ovState = stepProjectOverviewOpenState(ovState, "click_toggle");
+  assert.deepEqual(ovState, { hoverOpen: false, pinnedByClick: false, isOpen: false });
 });

@@ -746,6 +746,13 @@ export function applyLanguage(lang: LangCode) {
     }
   });
 
+  document.querySelectorAll<HTMLElement>("[data-i18n-title]").forEach((el) => {
+    const key = el.getAttribute("data-i18n-title");
+    if (key) {
+      el.title = t(key);
+    }
+  });
+
   const langSelect = document.getElementById("lang-select") as HTMLSelectElement | null;
   if (langSelect) {
     langSelect.value = lang;
@@ -10499,13 +10506,58 @@ if (typeof window !== "undefined") {
     });
 
   const overviewBtn = document.getElementById("toggle-project-overview-btn");
+  const overviewDrawerEl = document.getElementById("project-overview-drawer");
+  const clearOverviewHoverCloseTimer = () => {
+    if (overviewHoverCloseTimer) {
+      clearTimeout(overviewHoverCloseTimer);
+      overviewHoverCloseTimer = null;
+    }
+  };
+  const scheduleOverviewHoverClose = () => {
+    clearOverviewHoverCloseTimer();
+    overviewHoverCloseTimer = setTimeout(() => {
+      overviewHoverCloseTimer = null;
+      applyProjectOverviewState("hover_leave_timeout");
+    }, 130);
+  };
   if (overviewBtn) {
-    overviewBtn.onclick = () => {
-      showProjectOverviewDrawer = !showProjectOverviewDrawer;
-      overviewBtn.classList.toggle("active", showProjectOverviewDrawer);
-      renderProjectOverviewDrawer();
+    overviewBtn.addEventListener("mouseenter", () => {
+      clearOverviewHoverCloseTimer();
+      applyProjectOverviewState("hover_enter");
+    });
+    overviewBtn.addEventListener("mouseleave", () => {
+      scheduleOverviewHoverClose();
+    });
+    overviewBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      clearOverviewHoverCloseTimer();
+      applyProjectOverviewState("click_toggle");
     };
   }
+  if (overviewDrawerEl) {
+    overviewDrawerEl.addEventListener("mouseenter", () => {
+      clearOverviewHoverCloseTimer();
+      applyProjectOverviewState("hover_enter");
+    });
+    overviewDrawerEl.addEventListener("mouseleave", () => {
+      scheduleOverviewHoverClose();
+    });
+    overviewDrawerEl.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+    });
+  }
+  document.addEventListener("mousedown", (ev) => {
+    if (!showProjectOverviewDrawer) return;
+    const target = ev.target as Node | null;
+    if (
+      target &&
+      (overviewBtn?.contains(target) || overviewDrawerEl?.contains(target))
+    ) {
+      return;
+    }
+    clearOverviewHoverCloseTimer();
+    applyProjectOverviewState("dismiss");
+  });
 
   const toggleYamlBtn = document.getElementById("toggle-raw-yaml-btn");
   if (toggleYamlBtn) {
@@ -10931,6 +10983,10 @@ if (typeof window !== "undefined") {
       }
     } else if (ev.key === "Escape") {
       hideSidebarHoverTooltip();
+      if (showProjectOverviewDrawer) {
+        applyProjectOverviewState("dismiss");
+        return;
+      }
       if (canvasHelpPopover?.classList.contains("open")) {
         canvasHelpPopover.classList.remove("open");
         canvasHelpBtn?.classList.remove("active");

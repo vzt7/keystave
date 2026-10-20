@@ -161,14 +161,21 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
                 <button type="button" class="ks-droplist-item" data-scope-opt="file">当前文档</button>
               </div>
             </div>
-            <button type="button" class="ks-btn" id="toggle-project-overview-btn"><span data-i18n="canvas.overview">项目总览</span></button>
+            <button type="button" class="ks-toolbar-trigger-btn" id="toggle-project-overview-btn" data-overview-open="false" data-overview-pinned="false" data-hover-expand="true">
+              <span data-i18n="canvas.overview">项目总览</span>
+              <span class="ks-trigger-chevron">▾</span>
+            </button>
           </div>
         </div>
+        <div class="project-overview-drawer" id="project-overview-drawer" data-overview-layout="floating-overlay" data-hover-auto-collapse="true" data-card-hover="in-place-visual-expand"></div>
         <div class="wgpu-telemetry-pill">
           wgpu ${(snapshot.latest_frame.frame_time_micros / 1000).toFixed(2)}ms · ${snapshot.latest_frame.node_count} nodes · ${snapshot.latest_frame.edge_count} edges
         </div>
         <div class="canvas-zoom-hud" id="canvas-zoom-hud">
           <span id="canvas-zoom-label">92%</span>
+          <button type="button" class="canvas-hud-icon-btn" id="canvas-fit-btn" data-hud-btn="icon-borderless" data-i18n-title="canvas.resetView" title="重置视角" aria-label="Reset canvas view to 92%">
+            <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_scan_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H6a2 2 0 0 0-2 2v3"/><path d="M15 4h3a2 2 0 0 1 2 2v3"/><path d="M9 20H6a2 2 0 0 1-2-2v-3"/><path d="M15 20h3a2 2 0 0 0 2-2v-3"/></svg>
+          </button>
           <button type="button" class="canvas-help-btn" id="canvas-help-btn" aria-label="Canvas Legend and Shortcuts">?</button>
           <div class="canvas-help-popover" id="canvas-help-popover" role="dialog"></div>
         </div>

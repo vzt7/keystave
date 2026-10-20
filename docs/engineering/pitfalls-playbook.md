@@ -86,3 +86,12 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   - Replace iterative slab sphere tracing in `SLAB_FRAGMENT_SHADER` ([`sdfStudioRenderer.ts`](../../apps/desktop/src/sdfStudioRenderer.ts)) with **100% analytical ray-plane intersection** (`pTop` at `Z = 0`, `pBot` at `Z = -18`, `pFloor` at `Z = -24`, and linear root interpolation `frac = dTop / (dTop - dBot)` for the extruded side skirt).
   - Center the 3D ground grid on `unprojectPointToGround(centerWorldX, centerWorldY)` with a bounded `halfSpan`, step strictly along multiples of `segStep`, and cull any vertex outside `wClip ∈ [0.48, 2.05]` via `toScreenSafe`.
 
+### [PIT-17] Off-center scene position when clicking `#canvas-fit-btn` after panning far away
+- **Cause**:
+  1. `stepCriticallyDampedZoomSpring` in [`cameraRig3d.ts`](../../apps/desktop/src/cameraRig3d.ts) pivoted `targetPanX / targetPanY` around the last wheel cursor position `(anchorScreenX, anchorScreenY)` whenever `zoom !== targetZoom`, scaling the reset `targetPanX / targetPanY` away from the center as `zoom` animated back to `0.92`.
+  2. When `cameraYaw / cameraPitch` animated back to `(-0.14, 0.72)` while `panX / panY` was still far away, `renderFrame`'s `isOrbitMoving` block unprojected `(visCenterX - panX) / zoom` thousands of units away in empty space and subtracted a large orbit swing `dxScreen, dyScreen` from `targetPanX, targetPanY`.
+  3. Hardcoding `targetPanX = 54; targetPanY = 38;` ignored actual `<canvas>` dimensions and scene bounds, and unbounded `clampExpandedCardBoxInWorld` pulled selected node cards across the world when panned far away.
+- **Fix**:
+  - Set `pivotAroundAnchor = false` (`zoomPivotAroundCursor = false`) and `isCameraResettingOrbit = true` during programmatic camera reset/centering (`resetCameraViewAndFit`, `centerCameraOnTerritory`, `centerCameraOnNode`), compute `targetPanX / targetPanY` from `computeSceneTargetWorldBounds`, and bound `clampExpandedCardBoxInWorld` world shift to `±0.52 * worldCardW/H`.
+
+

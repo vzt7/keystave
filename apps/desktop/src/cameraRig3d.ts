@@ -923,6 +923,14 @@ export interface ZoomDampingSpringState {
   panVelY: number;
   anchorScreenX: number;
   anchorScreenY: number;
+  /**
+   * When `true` (default, used for wheel/pinch zoom), `panX/panY` and `targetPanX/targetPanY`
+   * pivot around `(anchorScreenX, anchorScreenY)` by `zoomRatio` so the world point under the
+   * cursor stays fixed. When `false` (used for camera reset/fit or programmatic centering),
+   * `targetPanX/targetPanY` already represent the exact destination at `targetZoom` and must
+   * not be shifted by `zoomRatio`.
+   */
+  pivotAroundAnchor?: boolean;
 }
 
 /**
@@ -975,14 +983,15 @@ export function applyWheelZoomImpulse(
   state.targetZoom = Math.exp(nextLogTarget);
   state.anchorScreenX = anchorScreenX;
   state.anchorScreenY = anchorScreenY;
+  state.pivotAroundAnchor = true;
   return state.targetZoom;
 }
 
 /**
  * Advances both the logarithmic zoom (`ln(zoom)`) and pan (`panX, panY`) using exact analytical
  * second-order critically-damped springs ($\zeta = 1.0$), while pivoting `panX/panY` by the exact
- * per-frame scale ratio around `(anchorScreenX, anchorScreenY)` so the world point under the cursor
- * never drifts by even a fraction of a pixel during damping!
+ * per-frame scale ratio around `(anchorScreenX, anchorScreenY)` when `pivotAroundAnchor !== false`
+ * so the world point under the cursor never drifts during wheel/pinch zoom.
  */
 export function stepCriticallyDampedZoomSpring(
   state: ZoomDampingSpringState,
@@ -1015,8 +1024,10 @@ export function stepCriticallyDampedZoomSpring(
   const isZooming = Math.abs(zoomRatio - 1.0) > 1e-5;
 
   // 2. Pivot `panX / panY` and `targetPanX / targetPanY` around `(anchorScreenX, anchorScreenY)`
-  //    by the exact `zoomRatio` of this frame -> 0.000px cursor anchor drift!
-  if (Math.abs(zoomRatio - 1.0) > 1e-9) {
+  //    by the exact `zoomRatio` of this frame when wheel/pinch zooming -> 0.000px cursor anchor drift!
+  //    Skip when `pivotAroundAnchor === false` (camera reset/fit or programmatic centering) so
+  //    `targetPanX / targetPanY` are never shifted away from the destination center.
+  if (state.pivotAroundAnchor !== false && Math.abs(zoomRatio - 1.0) > 1e-9) {
     const ax = state.anchorScreenX;
     const ay = state.anchorScreenY;
     state.panX = ax - (ax - state.panX) * zoomRatio;

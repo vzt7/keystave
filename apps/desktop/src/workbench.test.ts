@@ -1124,4 +1124,58 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     translateXPx: 138,
   });
   assert.equal(computeDrawerSegSliderStyle(4, fourTabMetrics), null);
+
+  // 8. Reset Zoom / Fit View (`resetCameraViewAndFit` & `pivotAroundAnchor: false`) centers the scene
+  //    without cursor-anchor zoom drift even after panning thousands of pixels away.
+  const {
+    stepCriticallyDampedZoomSpring,
+    clampExpandedCardBoxInWorld,
+    computeSceneTargetWorldBounds,
+    resetCameraViewAndFit,
+  } = await import("./index.ts");
+
+  const bounds = computeSceneTargetWorldBounds("3d", -0.14, 0.72, 1280 / 800);
+  const fitTarget = resetCameraViewAndFit(true, 1280, 800);
+  assert.equal(fitTarget.targetZoom, 0.92);
+  assert.equal(fitTarget.targetPanX, Math.round(640 - bounds.centerX * 0.92));
+  assert.equal(fitTarget.targetPanY, Math.round(400 - bounds.centerY * 0.92));
+
+  const springState = {
+    zoom: 0.22,
+    targetZoom: fitTarget.targetZoom,
+    logZoomVelocity: 0,
+    panX: -14000,
+    panY: 9600,
+    targetPanX: fitTarget.targetPanX,
+    targetPanY: fitTarget.targetPanY,
+    panVelX: 0,
+    panVelY: 0,
+    anchorScreenX: 1180,
+    anchorScreenY: 740,
+    pivotAroundAnchor: false,
+  };
+  for (let i = 0; i < 180; i++) {
+    stepCriticallyDampedZoomSpring(springState, 1 / 60, 14.5, 16.0);
+  }
+  assert.ok(Math.abs(springState.zoom - 0.92) < 1e-4);
+  assert.equal(springState.targetPanX, fitTarget.targetPanX);
+  assert.equal(springState.targetPanY, fitTarget.targetPanY);
+  assert.ok(Math.abs(springState.panX - fitTarget.targetPanX) < 0.01);
+  assert.ok(Math.abs(springState.panY - fitTarget.targetPanY) < 0.01);
+
+  // Bounded card clamping: panning far away (`-15000, 9000`) never detaches an expanded node detail card from its node
+  const clampedFar = clampExpandedCardBoxInWorld(
+    420,
+    260,
+    300,
+    220,
+    1.0,
+    1280,
+    800,
+    -15000,
+    9000,
+    0.92,
+  );
+  assert.ok(Math.abs(clampedFar.centerX - 420) <= 300 * 0.52 + 1e-6);
+  assert.ok(Math.abs(clampedFar.topY - 260) <= 220 * 0.52 + 1e-6);
 });

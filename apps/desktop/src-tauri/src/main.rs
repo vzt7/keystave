@@ -1809,14 +1809,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border: 1px solid #262522;
   }
   .ks-trigger-chevron {
-    font-size: var(--fs-2xs);
-    color: var(--text-muted);
-    margin-left: 1px;
-    transition: transform 0.16s var(--ease-spring);
-  }
-  .ks-toolbar-dropdown:hover .ks-trigger-chevron {
-    transform: rotate(180deg);
-    color: var(--text-primary);
+    display: none;
   }
   .ks-toolbar-droplist {
     position: absolute;
@@ -5059,27 +5052,32 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .proj-doc-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
-    gap: 10px;
-    padding-bottom: 6px;
+    grid-template-columns: repeat(auto-fill, minmax(238px, 1fr));
+    gap: 12px;
+    padding-bottom: 8px;
     position: relative;
   }
-  /* Fixed-footprint slot in grid so hovering/expanding a card never shifts layout */
+  /* Fixed-footprint slot in grid so hovering/expanding a card never shifts layout or overlaps neighbors */
   .proj-doc-card-slot {
     position: relative;
-    height: 86px;
+    height: 94px;
     min-width: 0;
+    cursor: pointer;
     z-index: 1;
+    transition: z-index 0.18s linear;
   }
   .proj-doc-card-slot:hover {
-    z-index: 45;
+    z-index: 60;
+    transition: z-index 0s;
   }
   .proj-doc-card {
     position: absolute;
     top: 0;
     left: 0;
     right: 0;
-    min-height: 86px;
+    height: 94px;
+    max-height: 94px;
+    overflow: hidden;
     background: #141413;
     border: 1px solid #262522;
     border-radius: 8px;
@@ -5087,30 +5085,32 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: flex;
     flex-direction: column;
     justify-content: flex-start;
-    gap: 5px;
-    cursor: pointer;
+    gap: 0;
+    pointer-events: none;
     z-index: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    transform: translate3d(0, 0, 0);
     transform-origin: top center;
     box-shadow:
       0 18px 42px rgba(0, 0, 0, 0),
       0 4px 14px rgba(0, 0, 0, 0);
     transition:
-      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      max-height 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
       border-color 0.18s ease,
       background 0.18s ease,
       box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1),
       opacity 0.18s ease;
   }
-  .proj-doc-card-slot:hover .proj-doc-card,
-  .proj-doc-card:hover {
-    z-index: 45;
-    transform: translate3d(0, -4px, 0) scale(1.022);
-    border-color: rgba(250, 249, 245, 0.26);
+  .proj-doc-card-slot:hover .proj-doc-card {
+    height: auto;
+    max-height: 256px;
+    z-index: 60;
+    transform: translate3d(0, -3px, 0);
+    border-color: rgba(250, 249, 245, 0.28);
     background: #1c1b19;
     box-shadow:
-      0 18px 42px rgba(0, 0, 0, 0.86),
-      0 4px 14px rgba(0, 0, 0, 0.56);
+      0 20px 44px rgba(0, 0, 0, 0.9),
+      0 4px 14px rgba(0, 0, 0, 0.62);
   }
   .proj-doc-card.active {
     border-color: rgba(250, 249, 245, 0.24);
@@ -5119,8 +5119,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .proj-doc-card.is-dimmed-doc {
     opacity: 0.56;
   }
-  .proj-doc-card-slot:hover .proj-doc-card.is-dimmed-doc,
-  .proj-doc-card.is-dimmed-doc:hover {
+  .proj-doc-card-slot:hover .proj-doc-card.is-dimmed-doc {
     opacity: 0.98;
   }
   .proj-doc-card-top {
@@ -5128,8 +5127,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     justify-content: space-between;
     align-items: center;
     gap: 6px;
-    margin-bottom: 2px;
+    height: 20px;
+    margin-bottom: 5px;
     white-space: nowrap;
+    flex-shrink: 0;
   }
   .proj-doc-kind-badge {
     display: inline-flex;
@@ -5178,26 +5179,30 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-size: var(--fs-sm);
     font-weight: 600;
     color: var(--text-primary);
-    margin-bottom: 2px;
+    line-height: 18px;
+    min-height: 18px;
+    margin-bottom: 6px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    flex-shrink: 0;
   }
-  .proj-doc-card-slot:hover .proj-doc-title,
-  .proj-doc-card:hover .proj-doc-title {
+  .proj-doc-card-slot:hover .proj-doc-title {
     white-space: normal;
-    line-height: 1.36;
+    line-height: 1.38;
   }
   .proj-doc-stats {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    height: 23px;
     padding-top: 6px;
     border-top: 1px solid rgba(255, 255, 255, 0.045);
     font-size: var(--fs-2xs);
     font-family: var(--font-mono);
     white-space: nowrap;
+    flex-shrink: 0;
   }
   .proj-doc-stats-pills {
     display: inline-flex;
@@ -5216,15 +5221,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     opacity: 0;
     margin-top: 0;
     transition:
-      grid-template-rows 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 0.18s ease,
-      margin-top 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      grid-template-rows 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.16s ease,
+      margin-top 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .proj-doc-card-slot:hover .proj-doc-expand-drawer,
-  .proj-doc-card:hover .proj-doc-expand-drawer {
+  .proj-doc-card-slot:hover .proj-doc-expand-drawer {
     grid-template-rows: 1fr;
     opacity: 1;
-    margin-top: 6px;
+    margin-top: 7px;
   }
   .proj-doc-expand-inner {
     min-height: 0;
@@ -5232,8 +5236,15 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: flex;
     flex-direction: column;
     gap: 5px;
+    padding-top: 0;
+    border-top: 0px solid rgba(255, 255, 255, 0);
+    transition:
+      padding-top 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.18s ease;
+  }
+  .proj-doc-card-slot:hover .proj-doc-expand-inner {
     padding-top: 7px;
-    border-top: 1px solid rgba(255, 255, 255, 0.06);
+    border-top: 1px solid rgba(255, 255, 255, 0.07);
   }
   .proj-doc-node-preview {
     display: flex;
@@ -6777,7 +6788,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layers_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 8.5 12 14l10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/><path d="m2 17.5 10 5.5 10-5.5"/></svg>
                 <span id="scope-toggle-label" data-i18n="canvas.allDocs">全部文档</span>
                 <span class="scope-doc-count" id="scope-doc-count">4</span>
-                <span class="ks-trigger-chevron">▾</span>
               </button>
               <div class="ks-toolbar-droplist ks-droplist-left" id="scope-droplist-menu" role="menu">
                 <div class="ks-droplist-header" data-i18n="canvas.scopeHeader">文档视野范围 (Document Scope)</div>
@@ -6793,7 +6803,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             </div>
             <button type="button" class="ks-toolbar-trigger-btn" id="toggle-project-overview-btn" data-overview-open="false" data-overview-pinned="false" data-hover-expand="true" title="悬浮展开项目总览 · 点击固定/收起">
               <span data-i18n="canvas.overview">项目总览</span>
-              <span class="ks-trigger-chevron">▾</span>
             </button>
           </div>
           <div class="pane-tab-group">
@@ -6802,7 +6811,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
               <button type="button" class="ks-toolbar-trigger-btn" id="layout-cycle-btn" title="Click to cycle layout algorithm · Hover to open droplist">
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layout_grid_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3.5" y="3.5" rx="1.5"/><rect width="7" height="7" x="13.5" y="3.5" rx="1.5"/><rect width="7" height="7" x="13.5" y="13.5" rx="1.5"/><rect width="7" height="7" x="3.5" y="13.5" rx="1.5"/></svg>
                 <span id="layout-trigger-label" data-i18n="layout.dag">布局: 因果分层 (DAG)</span>
-                <span class="ks-trigger-chevron">▾</span>
               </button>
               <div class="ks-toolbar-droplist" id="layout-droplist-menu" role="menu">
                 <div class="ks-droplist-header" data-i18n="settings.layoutLabel">空间布局算法 (Spatial Layout)</div>
@@ -6836,7 +6844,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layers_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 8.5 12 14l10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/></svg>
                 <span id="view-mode-trigger-label" data-i18n="canvas.mode3d">3D 模拟沙盘</span>
                 <span class="ks-trigger-badge" id="view-mode-angle-badge">2.5D Iso</span>
-                <span class="ks-trigger-chevron">▾</span>
               </button>
               <div class="ks-toolbar-droplist" id="view-mode-droplist-menu" role="menu">
                 <div class="ks-droplist-header" data-i18n="view.menuHeader">维度与沙盘视角 (View &amp; Angle)</div>
@@ -6869,7 +6876,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
               <button type="button" class="ks-toolbar-trigger-btn" id="theme-cycle-btn" title="Click to cycle canvas theme · Hover to select theme style">
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_palette_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
                 <span id="theme-trigger-label" data-i18n="theme.maquette">宇宙星轨（默认）</span>
-                <span class="ks-trigger-chevron">▾</span>
               </button>
               <div class="ks-toolbar-droplist" id="theme-droplist-menu" role="menu">
                 <div class="ks-droplist-header" data-i18n="settings.themeLabel">画布主题风格</div>

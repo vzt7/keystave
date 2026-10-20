@@ -153,7 +153,6 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
               <button type="button" class="ks-toolbar-trigger-btn" id="scope-toggle-btn" data-canvas-scope="project">
                 <span id="scope-toggle-label" data-i18n="canvas.allDocs">全部文档</span>
                 <span class="scope-doc-count" id="scope-doc-count">${snapshot.vault_files.length}</span>
-                <span class="ks-trigger-chevron">▾</span>
               </button>
               <div class="ks-toolbar-droplist ks-droplist-left" id="scope-droplist-menu" role="menu">
                 <div class="ks-droplist-header" data-i18n="canvas.scopeHeader">文档视野范围 (Document Scope)</div>
@@ -163,7 +162,6 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
             </div>
             <button type="button" class="ks-toolbar-trigger-btn" id="toggle-project-overview-btn" data-overview-open="false" data-overview-pinned="false" data-hover-expand="true">
               <span data-i18n="canvas.overview">项目总览</span>
-              <span class="ks-trigger-chevron">▾</span>
             </button>
           </div>
         </div>

@@ -1216,6 +1216,9 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     stepNodeTemporalTransition,
     shouldExpandNodeDetailCard,
     applyCanvasNodeSelection,
+    applyTerritoryDragDelta,
+    hitTestTerritoryHeaderBox,
+    getCustomTerritoryOffsetKey,
     computeEdgeEndpointFadeProfile,
     sampleEdgeFadeAlphaAtT,
     sampleEdgeParticleWeightAtT,
@@ -1474,6 +1477,29 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
       isDraggingCanvas: false,
       isOrbitDragging: false,
       isDraggingNode: false,
+      isDraggingTerritory: true,
+      isHoveringSourceChip: false,
+      isHoveringTerritoryHeader: true,
+      isHoveringNode: false,
+    }),
+    "grabbing",
+  );
+  assert.equal(
+    resolveCanvasCursorStyle({
+      isDraggingCanvas: false,
+      isOrbitDragging: false,
+      isDraggingNode: false,
+      isHoveringSourceChip: false,
+      isHoveringTerritoryHeader: true,
+      isHoveringNode: false,
+    }),
+    "grab",
+  );
+  assert.equal(
+    resolveCanvasCursorStyle({
+      isDraggingCanvas: false,
+      isOrbitDragging: false,
+      isDraggingNode: false,
       isHoveringSourceChip: true,
       isHoveringNode: true,
     }),
@@ -1489,4 +1515,67 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     }),
     "grab",
   );
+
+  // (e) Territory Title Header Hit-Testing & Whole-Territory Rigid Dragging (`hitTestTerritoryHeaderBox`, `applyTerritoryDragDelta`):
+  //     - In 2D mode, hits inside the top 46px header band and misses below the header band
+  const sampleTerrBox2d = {
+    isSelectable: true,
+    wx: 100,
+    wy: 200,
+    ww: 480,
+    wh: 260,
+    headerWx: 100,
+    headerWy: 200,
+    headerWw: 480,
+    headerWh: 46,
+  };
+  assert.equal(hitTestTerritoryHeaderBox(sampleTerrBox2d, 240, 224, "2d"), true);
+  assert.equal(hitTestTerritoryHeaderBox(sampleTerrBox2d, 240, 310, "2d"), false);
+  assert.equal(
+    hitTestTerritoryHeaderBox({ ...sampleTerrBox2d, isSelectable: false }, 240, 224, "2d"),
+    false,
+  );
+  //     - In 3D mode, hits the ground-plane title strip (`groundMinY .. groundMinY + 56`)
+  const sampleTerrBox3d = {
+    ...sampleTerrBox2d,
+    groundMinX: 300,
+    groundMinY: 120,
+    groundMaxX: 840,
+    groundMaxY: 460,
+  };
+  assert.equal(
+    hitTestTerritoryHeaderBox(sampleTerrBox3d, 0, 0, "3d", { wx: 520, wy: 148 }),
+    true,
+  );
+  assert.equal(
+    hitTestTerritoryHeaderBox(sampleTerrBox3d, 0, 0, "3d", { wx: 520, wy: 240 }),
+    false,
+  );
+  //     - Dragging a territory by `(dWx, dWy)` translates both the territory origin offset AND any custom-dragged nodes inside it
+  const terrOffsets = new Map<string, { dx: number; dy: number }>();
+  const customNodes = new Map<string, { wx: number; wy: number }>();
+  const dragRes = applyTerritoryDragDelta(
+    {
+      caseId: "2025-w-partnership",
+      mode: "2d",
+      startOffsetDx: 20,
+      startOffsetDy: -10,
+      startCustomNodes: [
+        { customKey: "proj::dag_layered::2d::n-101::main", startWx: 340, startWy: 180 },
+      ],
+    },
+    125.4,
+    -64.8,
+    terrOffsets,
+    customNodes,
+  );
+  assert.deepEqual(dragRes, { nextOffsetDx: 145, nextOffsetDy: -75 });
+  assert.deepEqual(terrOffsets.get(getCustomTerritoryOffsetKey("2025-w-partnership", "2d")), {
+    dx: 145,
+    dy: -75,
+  });
+  assert.deepEqual(customNodes.get("proj::dag_layered::2d::n-101::main"), {
+    wx: 465,
+    wy: 115,
+  });
 });

@@ -1148,19 +1148,31 @@ const animatedTerritoryBoundsMap = new Map<
   { minX: number; minY: number; maxX: number; maxY: number }
 >();
 
-// ── Item 4: Free Node Dragging + Automatic Persistence of Custom Layout Positions ──
+// ── Item 4: Free Node & Territory Dragging + Automatic Persistence of Custom Layout Positions ──
 const CUSTOM_POS_STORAGE_KEY = "keystone_custom_node_positions_v1";
+const CUSTOM_TERRITORY_OFFSET_STORAGE_KEY = "keystone_custom_territory_offsets_v1";
 const customNodePosMap = new Map<string, { wx: number; wy: number }>();
+const customTerritoryOffsetMap = new Map<string, { dx: number; dy: number }>();
 
 function loadCustomNodePositionsFromStorage() {
   try {
     if (typeof window === "undefined" || !window.localStorage) return;
     const raw = window.localStorage.getItem(CUSTOM_POS_STORAGE_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw) as Record<string, { wx: number; wy: number }>;
-    for (const [k, v] of Object.entries(parsed)) {
-      if (v && typeof v.wx === "number" && typeof v.wy === "number") {
-        customNodePosMap.set(k, { wx: v.wx, wy: v.wy });
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, { wx: number; wy: number }>;
+      for (const [k, v] of Object.entries(parsed)) {
+        if (v && typeof v.wx === "number" && typeof v.wy === "number") {
+          customNodePosMap.set(k, { wx: v.wx, wy: v.wy });
+        }
+      }
+    }
+    const rawTerr = window.localStorage.getItem(CUSTOM_TERRITORY_OFFSET_STORAGE_KEY);
+    if (rawTerr) {
+      const parsedTerr = JSON.parse(rawTerr) as Record<string, { dx: number; dy: number }>;
+      for (const [k, v] of Object.entries(parsedTerr)) {
+        if (v && typeof v.dx === "number" && typeof v.dy === "number") {
+          customTerritoryOffsetMap.set(k, { dx: v.dx, dy: v.dy });
+        }
       }
     }
   } catch {
@@ -1176,14 +1188,127 @@ function saveCustomNodePositionsToStorage() {
       obj[k] = v;
     }
     window.localStorage.setItem(CUSTOM_POS_STORAGE_KEY, JSON.stringify(obj));
+
+    const terrObj: Record<string, { dx: number; dy: number }> = {};
+    for (const [k, v] of customTerritoryOffsetMap.entries()) {
+      terrObj[k] = v;
+    }
+    window.localStorage.setItem(CUSTOM_TERRITORY_OFFSET_STORAGE_KEY, JSON.stringify(terrObj));
   } catch {
     // Ignore storage write errors
   }
 }
 
-function getCustomNodePosKey(cleanNodeId: string, branchId: string, mode: "2d" | "3d"): string {
+export function getCustomNodePosKey(
+  cleanNodeId: string,
+  branchId: string,
+  mode: "2d" | "3d",
+): string {
   const projId = SNAP?.active_project_id ?? "default";
   return `${projId}::${activeLayoutAlgo}::${mode}::${cleanNodeId}::${branchId}`;
+}
+
+export function getCustomTerritoryOffsetKey(caseId: string, mode: "2d" | "3d"): string {
+  const projId = SNAP?.active_project_id ?? "default";
+  return `${projId}::${activeLayoutAlgo}::${mode}::${caseId}`;
+}
+
+export interface TerritoryDragSnapshot {
+  caseId: string;
+  mode: "2d" | "3d";
+  startOffsetDx: number;
+  startOffsetDy: number;
+  startCustomNodes: Array<{
+    customKey: string;
+    startWx: number;
+    startWy: number;
+  }>;
+}
+
+/**
+ * Applies a world-space drag delta `(dWx, dWy)` to a territory's origin offset (`customTerritoryOffsetMap`)
+ * AND to any nodes inside that territory that already have custom dragged positions (`customNodePosMap`),
+ * so dragging a territory's title bar moves the entire territory and every node inside it as a cohesive unit.
+ */
+export function applyTerritoryDragDelta(
+  snapshot: TerritoryDragSnapshot,
+  dWx: number,
+  dWy: number,
+  territoryOffsetMap: Map<string, { dx: number; dy: number }> = customTerritoryOffsetMap,
+  nodePosMap: Map<string, { wx: number; wy: number }> = customNodePosMap,
+): { nextOffsetDx: number; nextOffsetDy: number } {
+  const roundedDx = Math.round(dWx);
+  const roundedDy = Math.round(dWy);
+  const nextOffsetDx = snapshot.startOffsetDx + roundedDx;
+  const nextOffsetDy = snapshot.startOffsetDy + roundedDy;
+  const territoryKey = getCustomTerritoryOffsetKey(snapshot.caseId, snapshot.mode);
+  territoryOffsetMap.set(territoryKey, {
+    dx: nextOffsetDx,
+    dy: nextOffsetDy,
+  });
+  for (const item of snapshot.startCustomNodes) {
+    nodePosMap.set(item.customKey, {
+      wx: item.startWx + roundedDx,
+      wy: item.startWy + roundedDy,
+    });
+  }
+  return { nextOffsetDx, nextOffsetDy };
+}
+
+/**
+ * Hit-tests whether a cursor position hits a territory's draggable title header bar:
+ * - In `2D` mode: checks the top header strip (`headerWx .. headerWx + headerWw`, `headerWy .. headerWy + headerWh`).
+ * - In `3D` mode: checks the unprojected ground-plane top strip (`groundMinX .. groundMaxX`, `groundMinY .. groundMinY + 56`)
+ *   when ground coordinates are available, with fallback to the projected header bounding box.
+ */
+export function hitTestTerritoryHeaderBox(
+  box: {
+    isSelectable: boolean;
+    wx: number;
+    wy: number;
+    ww: number;
+    wh: number;
+    headerWx?: number;
+    headerWy?: number;
+    headerWw?: number;
+    headerWh?: number;
+    groundMinX?: number;
+    groundMinY?: number;
+    groundMaxX?: number;
+    groundMaxY?: number;
+  },
+  worldMouseX: number,
+  worldMouseY: number,
+  mode: "2d" | "3d" = "2d",
+  groundPt?: { wx: number; wy: number } | null,
+): boolean {
+  if (!box.isSelectable) return false;
+  if (
+    mode === "3d" &&
+    groundPt &&
+    typeof box.groundMinX === "number" &&
+    typeof box.groundMinY === "number" &&
+    typeof box.groundMaxX === "number" &&
+    typeof box.groundMaxY === "number"
+  ) {
+    const headerBandDepth = 56;
+    return (
+      groundPt.wx >= box.groundMinX - 8 &&
+      groundPt.wx <= box.groundMaxX + 8 &&
+      groundPt.wy >= box.groundMinY - 10 &&
+      groundPt.wy <= Math.min(box.groundMaxY, box.groundMinY + headerBandDepth)
+    );
+  }
+  const hx = box.headerWx ?? box.wx;
+  const hy = box.headerWy ?? box.wy;
+  const hw = box.headerWw ?? box.ww;
+  const hh = box.headerWh ?? 46;
+  return (
+    worldMouseX >= hx &&
+    worldMouseX <= hx + hw &&
+    worldMouseY >= hy &&
+    worldMouseY <= hy + hh
+  );
 }
 
 export function resetCustomDraggedPositions(announce = true) {
@@ -1192,6 +1317,11 @@ export function resetCustomDraggedPositions(announce = true) {
   for (const key of Array.from(customNodePosMap.keys())) {
     if (key.startsWith(prefix)) {
       customNodePosMap.delete(key);
+    }
+  }
+  for (const key of Array.from(customTerritoryOffsetMap.keys())) {
+    if (key.startsWith(prefix)) {
+      customTerritoryOffsetMap.delete(key);
     }
   }
   saveCustomNodePositionsToStorage();
@@ -1505,6 +1635,14 @@ interface WorldTerritoryHitBox {
   wy: number;
   ww: number;
   wh: number;
+  headerWx: number;
+  headerWy: number;
+  headerWw: number;
+  headerWh: number;
+  groundMinX?: number;
+  groundMinY?: number;
+  groundMaxX?: number;
+  groundMaxY?: number;
   isActiveDoc: boolean;
   isSelectable: boolean;
 }
@@ -6722,13 +6860,14 @@ function computeProjectTerritories(mode: "2d" | "3d" = activeViewMode): Map<stri
       originY = row * gapY;
     }
 
+    const customOffset = customTerritoryOffsetMap.get(getCustomTerritoryOffsetKey(vf.id, mode));
     map.set(vf.id, {
       case_id: vf.id,
       rel_path: vf.rel_path,
       title: vf.title,
       kind: vf.kind,
-      originX,
-      originY,
+      originX: originX + (customOffset?.dx ?? 0),
+      originY: originY + (customOffset?.dy ?? 0),
     });
   });
 
@@ -6826,9 +6965,10 @@ function getInterpolatedTerritoryBounds(
   targetMinY: number,
   targetMaxX: number,
   targetMaxY: number,
+  instantSnap = false,
 ): { minX: number; minY: number; maxX: number; maxY: number } {
   const prev = animatedTerritoryBoundsMap.get(key);
-  if (!prev) {
+  if (!prev || instantSnap) {
     const init = {
       minX: targetMinX,
       minY: targetMinY,
@@ -6945,26 +7085,32 @@ export function shouldExpandNodeDetailCard(params: {
 
 /**
  * Resolves the active CSS cursor for the spatial canvas:
- * - Immediately turns into `"grabbing"` as soon as any canvas pan, 3D orbit, or node drag starts (`mousedown`)
+ * - Immediately turns into `"grabbing"` as soon as any canvas pan, 3D orbit, node drag, or territory drag starts (`mousedown`)
  *   and remains `"grabbing"` throughout the entire drag gesture (`mousemove`).
- * - Shows `"pointer"` when hovering a clickable `@source` citation pill or territory header.
- * - Shows `"grab"` when hovering a draggable/selectable node, and `"default"` on idle canvas background.
+ * - Shows `"pointer"` when hovering a clickable `@source` citation pill.
+ * - Shows `"grab"` when hovering a draggable/selectable node or a draggable territory title header bar, and `"default"` on idle canvas background.
  */
 export function resolveCanvasCursorStyle(state: {
   isDraggingCanvas: boolean;
   isOrbitDragging: boolean;
   isDraggingNode: boolean;
+  isDraggingTerritory?: boolean;
   isHoveringSourceChip: boolean;
   isHoveringTerritoryHeader?: boolean;
   isHoveringNode: boolean;
 }): "grabbing" | "pointer" | "grab" | "default" {
-  if (state.isDraggingCanvas || state.isOrbitDragging || state.isDraggingNode) {
+  if (
+    state.isDraggingCanvas ||
+    state.isOrbitDragging ||
+    state.isDraggingNode ||
+    state.isDraggingTerritory
+  ) {
     return "grabbing";
   }
-  if (state.isHoveringSourceChip || state.isHoveringTerritoryHeader) {
+  if (state.isHoveringSourceChip) {
     return "pointer";
   }
-  if (state.isHoveringNode) {
+  if (state.isHoveringNode || state.isHoveringTerritoryHeader) {
     return "grab";
   }
   return "default";
@@ -7481,7 +7627,7 @@ function startDioramaAndBoardLoop() {
   let orbitDownClientX = 0;
   let orbitDownClientY = 0;
 
-  // Item 4: Free Node Dragging State (works in both 2D and 2.5D/3D modes & auto-saves to localStorage)
+  // Item 4: Free Node & Territory Dragging State (works in both 2D and 2.5D/3D modes & auto-saves to localStorage)
   let draggingNode: {
     nodeId: string;
     branchId: string;
@@ -7493,6 +7639,64 @@ function startDioramaAndBoardLoop() {
     startNodeWy: number;
     moved: boolean;
   } | null = null;
+
+  let draggingTerritory: {
+    caseId: string;
+    relPath: string;
+    title: string;
+    startClientX: number;
+    startClientY: number;
+    snapshot: TerritoryDragSnapshot;
+    moved: boolean;
+  } | null = null;
+
+  const collectTerritoryCustomNodeSnapshot = (
+    caseId: string,
+    mode: "2d" | "3d",
+  ): TerritoryDragSnapshot => {
+    const territoryKey = getCustomTerritoryOffsetKey(caseId, mode);
+    const curTerr = customTerritoryOffsetMap.get(territoryKey) ?? { dx: 0, dy: 0 };
+    const startCustomNodes: Array<{ customKey: string; startWx: number; startWy: number }> = [];
+    if (SNAP && SNAP.scene) {
+      for (const n of SNAP.scene.nodes) {
+        if (n.case_id !== caseId) continue;
+        const cleanId = n.node_id.replace(/^#/, "");
+        const customKey = getCustomNodePosKey(cleanId, n.branch_id, mode);
+        const existingPos = customNodePosMap.get(customKey);
+        if (existingPos) {
+          startCustomNodes.push({
+            customKey,
+            startWx: existingPos.wx,
+            startWy: existingPos.wy,
+          });
+        }
+      }
+    }
+    return {
+      caseId,
+      mode,
+      startOffsetDx: curTerr.dx,
+      startOffsetDy: curTerr.dy,
+      startCustomNodes,
+    };
+  };
+
+  const hitTestTerritoryHeader = (
+    worldX: number,
+    worldY: number,
+  ): WorldTerritoryHitBox | null => {
+    const groundPt =
+      activeViewMode === "3d"
+        ? activeSandboxCameraRig.unprojectPointToGround(worldX, worldY)
+        : null;
+    for (let i = renderedTerritoryHitBoxes.length - 1; i >= 0; i--) {
+      const tb = renderedTerritoryHitBoxes[i];
+      if (hitTestTerritoryHeaderBox(tb, worldX, worldY, activeViewMode, groundPt)) {
+        return tb;
+      }
+    }
+    return null;
+  };
 
   const hitTestSourceChip = (
     worldX: number,
@@ -7513,11 +7717,13 @@ function startDioramaAndBoardLoop() {
   };
 
   const syncCanvasCursor = () => {
-    const isAnyDrag = isDragging || isOrbitDragging || Boolean(draggingNode);
+    const isAnyDrag =
+      isDragging || isOrbitDragging || Boolean(draggingNode) || Boolean(draggingTerritory);
     const cursorStyle = resolveCanvasCursorStyle({
       isDraggingCanvas: isDragging,
       isOrbitDragging,
       isDraggingNode: Boolean(draggingNode),
+      isDraggingTerritory: Boolean(draggingTerritory),
       isHoveringSourceChip: hoveredSourceChipKey !== null,
       isHoveringTerritoryHeader: hoveredTerritoryHeaderId !== null,
       isHoveringNode: hoveredNodeId !== null,
@@ -7587,6 +7793,23 @@ function startDioramaAndBoardLoop() {
           return;
         }
       }
+
+      // Check if pointer pressed down on a territory's title header bar to drag the entire territory
+      const hitTerrHeader = hitTestTerritoryHeader(worldMouseX, worldMouseY);
+      if (hitTerrHeader) {
+        draggingTerritory = {
+          caseId: hitTerrHeader.case_id,
+          relPath: hitTerrHeader.rel_path,
+          title: hitTerrHeader.title,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          snapshot: collectTerritoryCustomNodeSnapshot(hitTerrHeader.case_id, activeViewMode),
+          moved: false,
+        };
+        dragMoved = false;
+        syncCanvasCursor();
+        return;
+      }
     }
 
     isDragging = true;
@@ -7598,6 +7821,38 @@ function startDioramaAndBoardLoop() {
 
   window.addEventListener("mousemove", (e) => {
     const rect = canvas.getBoundingClientRect();
+
+    // Active Territory Header Dragging (moves the entire document territory and all nodes inside it)
+    if (draggingTerritory) {
+      syncCanvasCursor();
+      let dxScreen = e.clientX - draggingTerritory.startClientX;
+      let dyScreen = e.clientY - draggingTerritory.startClientY;
+      if (Math.hypot(dxScreen, dyScreen) > 4) {
+        draggingTerritory.moved = true;
+        dragMoved = true;
+      }
+      if (draggingTerritory.moved) {
+        if (e.shiftKey) {
+          if (Math.abs(dxScreen) >= Math.abs(dyScreen)) {
+            dyScreen = 0;
+          } else {
+            dxScreen = 0;
+          }
+        }
+        const px = dxScreen / zoom;
+        const py = dyScreen / zoom;
+        let dWx = px;
+        let dWy = py;
+        if (activeViewMode === "3d") {
+          const unprojected = unprojectSandboxScreenDeltaToGround(px, py);
+          dWx = unprojected.dWx;
+          dWy = unprojected.dWy;
+        }
+        applyTerritoryDragDelta(draggingTerritory.snapshot, dWx, dWy);
+        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.35);
+      }
+      return;
+    }
 
     // Item 4: Active Free Node Dragging (1:1 cursor tracking in both 2D and 2.5D/3D; Shift locks dominant axis)
     if (draggingNode) {
@@ -7792,20 +8047,23 @@ function startDioramaAndBoardLoop() {
     // Track hovered document territory so its faded background & header highlight smoothly on focus
     let foundTerritory: string | null = null;
     let foundTerritoryHeader: string | null = null;
-    for (let i = renderedTerritoryHitBoxes.length - 1; i >= 0; i--) {
-      const tb = renderedTerritoryHitBoxes[i];
-      if (!tb.isSelectable) continue;
-      if (
-        worldMouseX >= tb.wx &&
-        worldMouseX <= tb.wx + tb.ww &&
-        worldMouseY >= tb.wy &&
-        worldMouseY <= tb.wy + tb.wh
-      ) {
-        foundTerritory = tb.case_id;
-        if (worldMouseY <= tb.wy + 46) {
-          foundTerritoryHeader = tb.case_id;
+    const hitHeaderTb = foundHover ? null : hitTestTerritoryHeader(worldMouseX, worldMouseY);
+    if (hitHeaderTb) {
+      foundTerritory = hitHeaderTb.case_id;
+      foundTerritoryHeader = hitHeaderTb.case_id;
+    } else {
+      for (let i = renderedTerritoryHitBoxes.length - 1; i >= 0; i--) {
+        const tb = renderedTerritoryHitBoxes[i];
+        if (!tb.isSelectable) continue;
+        if (
+          worldMouseX >= tb.wx &&
+          worldMouseX <= tb.wx + tb.ww &&
+          worldMouseY >= tb.wy &&
+          worldMouseY <= tb.wy + tb.wh
+        ) {
+          foundTerritory = tb.case_id;
+          break;
         }
-        break;
       }
     }
     hoveredTerritoryId = foundTerritory;
@@ -7814,7 +8072,7 @@ function startDioramaAndBoardLoop() {
   });
 
   canvas.addEventListener("mouseleave", () => {
-    if (!isDragging && !isOrbitDragging && !draggingNode) {
+    if (!isDragging && !isOrbitDragging && !draggingNode && !draggingTerritory) {
       hoveredNodeId = null;
       hoveredTerritoryId = null;
       hoveredTerritoryHeaderId = null;
@@ -7824,6 +8082,12 @@ function startDioramaAndBoardLoop() {
   });
 
   window.addEventListener("mouseup", () => {
+    if (draggingTerritory) {
+      if (draggingTerritory.moved) {
+        saveCustomNodePositionsToStorage();
+      }
+      draggingTerritory = null;
+    }
     if (draggingNode) {
       if (draggingNode.moved) {
         saveCustomNodePositionsToStorage();
@@ -7842,6 +8106,7 @@ function startDioramaAndBoardLoop() {
   });
 
   window.addEventListener("blur", () => {
+    draggingTerritory = null;
     draggingNode = null;
     isDragging = false;
     isOrbitDragging = false;
@@ -7956,22 +8221,15 @@ function startDioramaAndBoardLoop() {
       }
     }
 
-    for (const tb of renderedTerritoryHitBoxes) {
-      if (!tb.isSelectable) continue;
-      if (
-        worldMouseX >= tb.wx &&
-        worldMouseX <= tb.wx + tb.ww &&
-        worldMouseY >= tb.wy &&
-        worldMouseY <= tb.wy + 46
-      ) {
-        centerCameraOnTerritory(tb.case_id);
-        void callIpc("open_markdown_file", { rel_path: tb.rel_path });
-        if (canvasDrawerState !== "expanded") {
-          setCanvasDrawerState("expanded");
-        }
-        showToast(tb.title, "DOCUMENT");
-        return;
+    const clickedTerritoryHeader = hitTestTerritoryHeader(worldMouseX, worldMouseY);
+    if (clickedTerritoryHeader) {
+      centerCameraOnTerritory(clickedTerritoryHeader.case_id);
+      void callIpc("open_markdown_file", { rel_path: clickedTerritoryHeader.rel_path });
+      if (canvasDrawerState !== "expanded") {
+        setCanvasDrawerState("expanded");
       }
+      showToast(clickedTerritoryHeader.title, "DOCUMENT");
+      return;
     }
 
     // Clicking empty canvas space clears node selection (`selectedNodeIds`, `pinnedDetailNodeIds`, `focusedNodeId`)
@@ -8138,9 +8396,25 @@ function startDioramaAndBoardLoop() {
 
     if (SNAP && SNAP.scene) {
       if (activeViewMode === "2d") {
-        render2DWorkflowScene(ctx!, theme, animTick, draggingNode?.nodeId ?? null, w, h);
+        render2DWorkflowScene(
+          ctx!,
+          theme,
+          animTick,
+          draggingNode?.nodeId ?? null,
+          w,
+          h,
+          draggingTerritory?.caseId ?? null,
+        );
       } else {
-        render3DIsometricSandboxScene(ctx!, theme, animTick, w, h, draggingNode?.nodeId ?? null);
+        render3DIsometricSandboxScene(
+          ctx!,
+          theme,
+          animTick,
+          w,
+          h,
+          draggingNode?.nodeId ?? null,
+          draggingTerritory?.caseId ?? null,
+        );
       }
     }
 
@@ -8352,6 +8626,7 @@ function render2DWorkflowScene(
   activelyDraggedNodeId: string | null = null,
   viewportW = 1280,
   viewportH = 800,
+  activelyDraggedTerritoryId: string | null = null,
 ) {
   if (!SNAP) return;
   const scrubDate = SNAP.scrubber_timestamp;
@@ -8582,7 +8857,8 @@ function render2DWorkflowScene(
     );
     const targetCardX = customPos ? customPos.wx : tinfo.originX + offset.dx;
     const targetCardY = customPos ? customPos.wy : tinfo.originY + offset.dy;
-    const isBeingDragged = activelyDraggedNodeId === cleanId;
+    const isBeingDragged =
+      activelyDraggedNodeId === cleanId || activelyDraggedTerritoryId === territoryKey;
     const smoothPos = getInterpolatedNodeWorldPos(
       `2d::${cleanId}::${n.branch_id}`,
       targetCardX,
@@ -8689,6 +8965,7 @@ function render2DWorkflowScene(
       bnd.minY,
       bnd.maxX,
       bnd.maxY,
+      activelyDraggedTerritoryId === tid || Boolean(activelyDraggedNodeId),
     );
     const gx = smoothBnd.minX;
     const gy = smoothBnd.minY;
@@ -8708,6 +8985,7 @@ function render2DWorkflowScene(
       !isOtherDoc &&
       (bnd.hasFocusedOrHoveredNode ||
         hoveredTerritoryId === tid ||
+        activelyDraggedTerritoryId === tid ||
         (hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused));
 
     const prevFocus = territoryFocusAlphaMap.get(`2d::${tid}`) ?? 0.15;
@@ -8723,6 +9001,10 @@ function render2DWorkflowScene(
       wy: gy,
       ww: gw,
       wh: gh,
+      headerWx: gx,
+      headerWy: gy,
+      headerWw: gw,
+      headerWh: 46,
       isActiveDoc,
       isSelectable: scopeInfo.isSelectable,
     });
@@ -8750,12 +9032,21 @@ function render2DWorkflowScene(
     const hdrY = gy + 8;
     const hdrW = Math.max(80, gw - 16);
     const hdrH = 26;
+    const isHeaderActive =
+      !isOtherDoc && (hoveredTerritoryHeaderId === tid || activelyDraggedTerritoryId === tid);
 
     ctx.fillStyle = isOtherDoc
       ? "rgba(18, 19, 25, 0.12)"
-      : `rgba(22, 23, 33, ${(0.18 + focusAlpha * 0.42).toFixed(3)})`;
+      : isHeaderActive
+        ? "rgba(38, 40, 58, 0.72)"
+        : `rgba(22, 23, 33, ${(0.18 + focusAlpha * 0.42).toFixed(3)})`;
     drawRoundedRect(ctx, hdrX, hdrY, hdrW, hdrH, 6);
     ctx.fill();
+    if (isHeaderActive) {
+      ctx.strokeStyle = isPrinciple ? "rgba(245, 158, 11, 0.38)" : "rgba(255, 255, 255, 0.20)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
 
     const contentAlpha = isOtherDoc ? 0.24 : 0.42 + focusAlpha * 0.52;
     ctx.save();
@@ -9222,6 +9513,7 @@ function render3DIsometricSandboxScene(
   viewportW = 1280,
   viewportH = 800,
   activelyDraggedNodeId: string | null = null,
+  activelyDraggedTerritoryId: string | null = null,
 ) {
   if (!SNAP) return;
   const scrubDate = SNAP.scrubber_timestamp;
@@ -9457,7 +9749,8 @@ function render3DIsometricSandboxScene(
     );
     const targetWx = customPos ? customPos.wx : tinfo.originX + offset.dx;
     const targetWy = customPos ? customPos.wy : tinfo.originY + offset.dy;
-    const isBeingDragged = activelyDraggedNodeId === cleanId;
+    const isBeingDragged =
+      activelyDraggedNodeId === cleanId || activelyDraggedTerritoryId === territoryKey;
     const smoothPos = getInterpolatedNodeWorldPos(
       `3d::${cleanId}::${n.branch_id}`,
       targetWx,
@@ -9591,17 +9884,29 @@ function render3DIsometricSandboxScene(
       bnd.minY,
       bnd.maxX,
       bnd.maxY,
+      activelyDraggedTerritoryId === tid || Boolean(activelyDraggedNodeId),
     );
+    const clampedMaxX = Math.max(smoothBnd.minX + 220, smoothBnd.maxX);
+    const clampedMaxY = Math.max(smoothBnd.minY + 160, smoothBnd.maxY);
 
     const pNW = isoProject(smoothBnd.minX, smoothBnd.minY, 0);
-    const pNE = isoProject(smoothBnd.maxX, smoothBnd.minY, 0);
-    const pSE = isoProject(smoothBnd.maxX, smoothBnd.maxY, 0);
-    const pSW = isoProject(smoothBnd.minX, smoothBnd.maxY, 0);
+    const pNE = isoProject(clampedMaxX, smoothBnd.minY, 0);
+    const pSE = isoProject(clampedMaxX, clampedMaxY, 0);
+    const pSW = isoProject(smoothBnd.minX, clampedMaxY, 0);
 
     const boxWx = Math.min(pNW.x, pNE.x, pSE.x, pSW.x);
     const boxWy = Math.min(pNW.y, pNE.y, pSE.y, pSW.y);
     const boxWw = Math.max(pNW.x, pNE.x, pSE.x, pSW.x) - boxWx;
     const boxWh = Math.max(pNW.y, pNE.y, pSE.y, pSW.y) - boxWy;
+
+    const hNW = isoProject(smoothBnd.minX, smoothBnd.minY, 0.5);
+    const hNE = isoProject(clampedMaxX, smoothBnd.minY, 0.5);
+    const hSE = isoProject(clampedMaxX, smoothBnd.minY + 54, 0.5);
+    const hSW = isoProject(smoothBnd.minX, smoothBnd.minY + 54, 0.5);
+    const headerWx = Math.min(hNW.x, hNE.x, hSE.x, hSW.x);
+    const headerWy = Math.min(hNW.y, hNE.y, hSE.y, hSW.y);
+    const headerWw = Math.max(hNW.x, hNE.x, hSE.x, hSW.x) - headerWx;
+    const headerWh = Math.max(26, Math.max(hNW.y, hNE.y, hSE.y, hSW.y) - headerWy);
 
     const docScopeState = getTerritoryScope(bnd.info);
     const isActiveDoc = docScopeState.isActiveDoc;
@@ -9616,13 +9921,21 @@ function render3DIsometricSandboxScene(
       wy: boxWy,
       ww: boxWw,
       wh: boxWh,
+      headerWx,
+      headerWy,
+      headerWw,
+      headerWh,
+      groundMinX: smoothBnd.minX,
+      groundMinY: smoothBnd.minY,
+      groundMaxX: clampedMaxX,
+      groundMaxY: clampedMaxY,
       isActiveDoc,
       isSelectable: isTerritorySelectable,
     });
 
     const centerPt = isoProject(
-      (smoothBnd.minX + smoothBnd.maxX) * 0.5,
-      (smoothBnd.minY + smoothBnd.maxY) * 0.5,
+      (smoothBnd.minX + clampedMaxX) * 0.5,
+      (smoothBnd.minY + clampedMaxY) * 0.5,
       0,
     );
     const centerDist = Math.hypot(
@@ -9634,6 +9947,7 @@ function render3DIsometricSandboxScene(
       !isOtherDocDimmed &&
       (bnd.hasFocusedOrHoveredNode ||
         hoveredTerritoryId === tid ||
+        activelyDraggedTerritoryId === tid ||
         (hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused));
 
     const prevFocus = territoryFocusAlphaMap.get(`3d::${tid}`) ?? 0.15;
@@ -10555,9 +10869,10 @@ function drawMinimalTerritoryCaption3D(
             ? "#FBBF24"
             : "#38BDF8";
 
+  const isHeaderHovered = !isDimmed && hoveredTerritoryHeaderId === info.case_id;
   ctx.save();
   ctx.transform(tx, ty, bx, by, pOrigin.x, pOrigin.y);
-  ctx.globalAlpha = isDimmed ? 0.28 : 0.68 + focusAlpha * 0.32;
+  ctx.globalAlpha = isDimmed ? 0.28 : isHeaderHovered ? 1.0 : 0.68 + focusAlpha * 0.32;
   ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
   ctx.shadowBlur = 4;
 
@@ -10566,13 +10881,24 @@ function drawMinimalTerritoryCaption3D(
   ctx.arc(4, 13, 2.6, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = isDimmed ? "#71717A" : "#FAF9F5";
+  ctx.fillStyle = isDimmed ? "#71717A" : isHeaderHovered ? "#FFFFFF" : "#FAF9F5";
   ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   const maxTitleW = Math.max(60, hdrW - 64);
   const fittedTitle = truncateTextToWidth(ctx, info.title, maxTitleW);
   ctx.fillText(fittedTitle, 13, 17);
 
   const titleW = ctx.measureText(fittedTitle).width;
+  if (isHeaderHovered) {
+    ctx.save();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+    ctx.lineWidth = 0.85;
+    drawRoundedRect(ctx, -4, 1.5, titleW + 62, 23, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
   ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.65)" : "rgba(226, 232, 240, 0.82)";
   ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(`· ${nodeCount}`, 19 + titleW, 16.5);

@@ -33,6 +33,10 @@ export {
   resetCameraViewAndFit,
   shouldExpandNodeDetailCard,
   applyCanvasNodeSelection,
+  applyTerritoryDragDelta,
+  hitTestTerritoryHeaderBox,
+  getCustomTerritoryOffsetKey,
+  getCustomNodePosKey,
   computeEdgeEndpointFadeProfile,
   sampleEdgeFadeAlphaAtT,
   sampleEdgeParticleWeightAtT,
@@ -47,6 +51,7 @@ export {
   type DrawerSegButtonMetric,
   type LinkedSourceChipSpec,
   type CanvasNodeSelectionState,
+  type TerritoryDragSnapshot,
   type EdgeEndpointFadeProfile,
 } from "./browserEntry.ts";
 

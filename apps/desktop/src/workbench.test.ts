@@ -293,15 +293,12 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('data-sidebar-collapsed-hover="out-of-flow-overlay"'));
   assert.ok(html.includes('data-sidebar-tabs="docs,entities,mutations"'));
   assert.ok(html.includes('id="canvas-help-btn"'));
-  // Reset-view control is an icon-only, borderless HUD button (no `.ks-btn` / text label).
-  assert.ok(html.includes('id="canvas-fit-btn"'));
-  assert.ok(html.includes('data-hud-btn="icon-borderless"'));
+  // Reset-view lives on the zoom readout itself: no separate icon button, no text button.
+  assert.ok(html.includes('class="canvas-zoom-readout" id="canvas-zoom-label"'));
+  assert.ok(html.includes('data-hud-action="reset-view"'));
   assert.ok(html.includes('data-i18n-title="canvas.resetView"'));
-  assert.equal(
-    html.includes('<span data-i18n="canvas.resetView">'),
-    false,
-    "fit-view control must be icon-only, not a text button",
-  );
+  assert.equal(html.includes('id="canvas-fit-btn"'), false, "the reset control is the zoom value");
+  assert.equal(html.includes("canvas-hud-icon-btn"), false, "separate HUD icon button was removed");
   assert.ok(html.includes('id="canvas-help-popover"'));
   assert.ok(html.includes('data-timeline-layout="two-layer-bottom-dock"'));
   assert.ok(html.includes('data-bottom-dock-layout="two-layer-expandable"'));

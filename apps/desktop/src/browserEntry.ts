@@ -861,6 +861,77 @@ let modeMorph = 1.0; // Smooth 0.0 (2D Workflow UX) <-> 1.0 (3D Low-Poly Sandbox
 export type CanvasDocScopeMode = "project" | "file";
 let canvasScope: CanvasDocScopeMode = "project";
 let showProjectOverviewDrawer = false;
+let overviewHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
+let lastOverviewRenderSignature = "";
+
+export interface ProjectOverviewOpenState {
+  hoverOpen: boolean;
+  pinnedByClick: boolean;
+  isOpen: boolean;
+}
+
+let projectOverviewState: ProjectOverviewOpenState = {
+  hoverOpen: false,
+  pinnedByClick: false,
+  isOpen: false,
+};
+
+export function stepProjectOverviewOpenState(
+  prev: ProjectOverviewOpenState,
+  action: "hover_enter" | "hover_leave_timeout" | "click_toggle" | "dismiss",
+): ProjectOverviewOpenState {
+  if (action === "hover_enter") {
+    return {
+      hoverOpen: true,
+      pinnedByClick: prev.pinnedByClick,
+      isOpen: true,
+    };
+  }
+  if (action === "hover_leave_timeout") {
+    const nextPinned = prev.pinnedByClick;
+    return {
+      hoverOpen: false,
+      pinnedByClick: nextPinned,
+      isOpen: nextPinned,
+    };
+  }
+  if (action === "click_toggle") {
+    if (prev.pinnedByClick) {
+      return {
+        hoverOpen: false,
+        pinnedByClick: false,
+        isOpen: false,
+      };
+    }
+    return {
+      hoverOpen: true,
+      pinnedByClick: true,
+      isOpen: true,
+    };
+  }
+  return {
+    hoverOpen: false,
+    pinnedByClick: false,
+    isOpen: false,
+  };
+}
+
+function applyProjectOverviewState(
+  action: "hover_enter" | "hover_leave_timeout" | "click_toggle" | "dismiss",
+) {
+  projectOverviewState = stepProjectOverviewOpenState(projectOverviewState, action);
+  showProjectOverviewDrawer = projectOverviewState.isOpen;
+  const overviewBtn = document.getElementById("toggle-project-overview-btn");
+  if (overviewBtn) {
+    overviewBtn.classList.toggle("active", showProjectOverviewDrawer);
+    overviewBtn.setAttribute("data-overview-open", showProjectOverviewDrawer ? "true" : "false");
+    overviewBtn.setAttribute(
+      "data-overview-pinned",
+      projectOverviewState.pinnedByClick ? "true" : "false",
+    );
+  }
+  renderProjectOverviewDrawer();
+}
 
 export function toggleCanvasDocScope(current: CanvasDocScopeMode): CanvasDocScopeMode {
   return current === "project" ? "file" : "project";
@@ -2226,11 +2297,39 @@ function stopTimelinePlayback() {
   updatePlayButtonUi();
 }
 
-function renderProjectOverviewDrawer() {
+function renderProjectOverviewDrawer(forceRebuild = false) {
   const drawerEl = document.getElementById("project-overview-drawer");
   if (!drawerEl || !SNAP) return;
 
   drawerEl.classList.toggle("open", showProjectOverviewDrawer);
+  drawerEl.setAttribute("data-overview-open", showProjectOverviewDrawer ? "true" : "false");
+  drawerEl.setAttribute(
+    "data-open-source",
+    projectOverviewState.pinnedByClick
+      ? "pinned"
+      : projectOverviewState.hoverOpen
+        ? "hover"
+        : "closed",
+  );
+
+  const overviewSig = [
+    SNAP.active_project_id,
+    SNAP.active_file_path,
+    canvasScope,
+    currentLang,
+    SNAP.vault_files.map((f) => `${f.id}:${f.rel_path}:${f.title}`).join("|"),
+    SNAP.overview.active_nodes,
+    SNAP.overview.stale_nodes,
+    SNAP.overview.falsified_nodes,
+    SNAP.scene.nodes.length,
+    SNAP.scene.edges.length,
+  ].join("::");
+
+  if (!forceRebuild && overviewSig === lastOverviewRenderSignature && drawerEl.childElementCount > 0) {
+    return;
+  }
+  lastOverviewRenderSignature = overviewSig;
+
   const activeProj =
     SNAP.projects.find((p) => p.project_id === SNAP?.active_project_id) ?? SNAP.projects[0];
 
@@ -2257,13 +2356,14 @@ function renderProjectOverviewDrawer() {
               n.branch_id === "main" &&
               (n.case_id === vf.id || (vf.kind === "principle" && n.layer === 5)),
           );
-      const citedCount = isSource
+      const citedNodes = isSource
         ? SNAP!.scene.nodes.filter(
             (n) =>
               n.branch_id === "main" &&
               (n.sources ?? []).some((s) => s.includes(vf.rel_path) || s.includes(vf.id)),
-          ).length
-        : 0;
+          )
+        : [];
+      const citedCount = citedNodes.length;
       const activeCount = docNodes.filter((n) => n.status === "active").length;
       const staleCount = docNodes.filter((n) => n.status === "stale").length;
       const falsifiedCount = docNodes.filter((n) => n.status === "falsified").length;
@@ -2277,23 +2377,88 @@ function renderProjectOverviewDrawer() {
             : "CASE DOC";
       const totalLabel = isSource ? `${citedCount} Refs` : `${docNodes.length} Nodes`;
 
-      return `<div class="proj-doc-card ${isCurrent ? "active" : ""} ${isDimmedDoc ? "is-dimmed-doc" : ""}" data-rel-path="${escapeHtml(vf.rel_path)}" data-case-id="${escapeHtml(vf.id)}" data-doc-kind="${escapeHtml(vf.kind)}">
-        <div class="proj-doc-card-top">
-          <span class="proj-doc-kind-badge ${vf.kind}">${badgeLabel}</span>
-          <span class="proj-doc-path">${escapeHtml(`${SNAP!.active_project_id}/${vf.rel_path}`)}</span>
-        </div>
-        <div class="proj-doc-title" title="${escapeHtml(vf.title)}">${escapeHtml(vf.title)}</div>
-        <div class="proj-doc-stats">
-          <span class="proj-doc-stats-pills">
-            ${
-              isSource
-                ? `<span class="stat-pill indigo"><i></i>${citedCount} Refs</span>`
-                : `<span class="stat-pill emerald"><i></i>${activeCount}</span>
-                   ${staleCount > 0 ? `<span class="stat-pill amber"><i></i>${staleCount}</span>` : ""}
-                   ${falsifiedCount > 0 ? `<span class="stat-pill rose"><i></i>${falsifiedCount}</span>` : ""}`
-            }
-          </span>
-          <span class="proj-doc-total-tag">${totalLabel}</span>
+      const previewNodes = isSource ? citedNodes.slice(0, 3) : docNodes.slice(0, 3);
+      const previewRowsHtml =
+        previewNodes.length > 0
+          ? previewNodes
+              .map((pn) => {
+                const cleanPid = pn.node_id.replace(/^#/, "");
+                const dotCls = isSource
+                  ? "source"
+                  : pn.status === "falsified"
+                    ? "falsified"
+                    : pn.status === "stale"
+                      ? "stale"
+                      : "active";
+                return `<div class="proj-doc-node-preview">
+                  <i class="proj-doc-node-dot ${dotCls}"></i>
+                  <span class="proj-doc-node-id">#${escapeHtml(cleanPid)}</span>
+                  <span class="proj-doc-node-text">${escapeHtml(pn.content)}</span>
+                </div>`;
+              })
+              .join("")
+          : `<div class="proj-doc-node-preview">
+              <i class="proj-doc-node-dot ${isSource ? "source" : "active"}"></i>
+              <span class="proj-doc-node-text">${
+                isSource
+                  ? currentLang === "zh"
+                    ? "自由随写手稿 · 可提炼节点入卷"
+                    : "Free-writing source manuscript"
+                  : currentLang === "zh"
+                    ? "暂无因果节点 · 点击进入编辑"
+                    : "No causal nodes yet · Click to edit"
+              }</span>
+            </div>`;
+
+      const moreCount = isSource
+        ? Math.max(0, citedCount - previewNodes.length)
+        : Math.max(0, docNodes.length - previewNodes.length);
+      const footerLeftText =
+        moreCount > 0
+          ? currentLang === "zh"
+            ? `另有 +${moreCount} 个节点`
+            : `+${moreCount} more nodes`
+          : isSource
+            ? "SOURCE TIER"
+            : vf.kind === "principle"
+              ? "LAYER 5 · PRINCIPLE"
+              : "CASE TERRITORY";
+      const footerCtaText = isSource
+        ? currentLang === "zh"
+          ? "打开手稿 →"
+          : "Open Note →"
+        : currentLang === "zh"
+          ? "定位领地 →"
+          : "Locate →";
+
+      return `<div class="proj-doc-card-slot">
+        <div class="proj-doc-card ${isCurrent ? "active" : ""} ${isDimmedDoc ? "is-dimmed-doc" : ""}" data-rel-path="${escapeHtml(vf.rel_path)}" data-case-id="${escapeHtml(vf.id)}" data-doc-kind="${escapeHtml(vf.kind)}">
+          <div class="proj-doc-card-top">
+            <span class="proj-doc-kind-badge ${vf.kind}">${badgeLabel}</span>
+            <span class="proj-doc-path">${escapeHtml(`${SNAP!.active_project_id}/${vf.rel_path}`)}</span>
+          </div>
+          <div class="proj-doc-title" title="${escapeHtml(vf.title)}">${escapeHtml(vf.title)}</div>
+          <div class="proj-doc-stats">
+            <span class="proj-doc-stats-pills">
+              ${
+                isSource
+                  ? `<span class="stat-pill indigo"><i></i>${citedCount} Refs</span>`
+                  : `<span class="stat-pill emerald"><i></i>${activeCount}</span>
+                     ${staleCount > 0 ? `<span class="stat-pill amber"><i></i>${staleCount}</span>` : ""}
+                     ${falsifiedCount > 0 ? `<span class="stat-pill rose"><i></i>${falsifiedCount}</span>` : ""}`
+              }
+            </span>
+            <span class="proj-doc-total-tag">${totalLabel}</span>
+          </div>
+          <div class="proj-doc-expand-drawer" aria-hidden="true">
+            <div class="proj-doc-expand-inner">
+              ${previewRowsHtml}
+              <div class="proj-doc-expand-footer">
+                <span>${escapeHtml(footerLeftText)}</span>
+                <span class="proj-doc-expand-cta">${escapeHtml(footerCtaText)}</span>
+              </div>
+            </div>
+          </div>
         </div>
       </div>`;
     })
@@ -2339,6 +2504,11 @@ function renderProjectOverviewDrawer() {
       const relPath = card.dataset.relPath;
       const caseId = card.dataset.caseId;
       const docKind = card.dataset.docKind;
+      if (overviewHoverCloseTimer) {
+        clearTimeout(overviewHoverCloseTimer);
+        overviewHoverCloseTimer = null;
+      }
+      applyProjectOverviewState("dismiss");
       if (caseId && docKind !== "source") {
         centerCameraOnTerritory(caseId);
       }
@@ -6029,6 +6199,65 @@ function computeNodeDegreeStats(cleanId: string): { inDeg: number; outDeg: numbe
   return { inDeg, outDeg, total: inDeg + outDeg };
 }
 
+/**
+ * Computes a zoom-compensated local world-space scale factor for an expanding node detail card:
+ * - At rest (`smoothExpand = 0`): returns `1.0` (standard world-space scale).
+ * - When expanded (`smoothExpand -> 1.0`): compensates `1 / zoom` so the card's effective
+ *   on-screen scale (`zoom * localScale`) always lands in the high-legibility range `[1.08 .. 1.24]`,
+ *   whether the canvas is zoomed out to 10% overview or zoomed in to 200%.
+ */
+function computeAdaptiveDetailCardScale(currentZoom: number, smoothExpand: number): number {
+  if (smoothExpand <= 0.001) return 1.0;
+  const safeZoom = Math.max(0.1, currentZoom);
+  const targetScreenScale = Math.max(1.08, Math.min(1.24, 1.14 * Math.pow(safeZoom, 0.08)));
+  const fullDetailWorldScale = targetScreenScale / safeZoom;
+  return 1.0 + (fullDetailWorldScale - 1.0) * smoothExpand;
+}
+
+/**
+ * Keeps an expanded node detail card inside the visible canvas viewport (clear of top toolbar,
+ * right document drawer, and bottom timeline scrubber dock) when scaled up at low zoom levels.
+ */
+function clampExpandedCardBoxInWorld(
+  anchorCenterX: number,
+  anchorTopY: number,
+  worldCardW: number,
+  worldCardH: number,
+  smoothExpand: number,
+  viewportW = 1280,
+  viewportH = 800,
+): { centerX: number; topY: number } {
+  if (smoothExpand <= 0.01) {
+    return { centerX: anchorCenterX, topY: anchorTopY };
+  }
+  const safeZoom = Math.max(0.1, zoom);
+  const occludedRight = activeStageMode === "canvas" ? canvasDrawerVisibleWidth() : 0;
+  const minScreenX = 16;
+  const maxScreenX = Math.max(minScreenX + 260, viewportW - occludedRight - 16);
+  const minScreenY = 52;
+  const maxScreenY = Math.max(minScreenY + 180, viewportH - 88);
+
+  const minWorldX = (minScreenX - panX) / safeZoom;
+  const maxWorldX = (maxScreenX - panX) / safeZoom;
+  const minWorldY = (minScreenY - panY) / safeZoom;
+  const maxWorldY = (maxScreenY - panY) / safeZoom;
+
+  const halfW = worldCardW * 0.5;
+  const targetCenterX =
+    maxWorldX - minWorldX > worldCardW
+      ? Math.max(minWorldX + halfW, Math.min(maxWorldX - halfW, anchorCenterX))
+      : (minWorldX + maxWorldX) * 0.5;
+  const targetTopY =
+    maxWorldY - minWorldY > worldCardH
+      ? Math.max(minWorldY, Math.min(maxWorldY - worldCardH, anchorTopY))
+      : minWorldY;
+
+  return {
+    centerX: anchorCenterX + (targetCenterX - anchorCenterX) * smoothExpand,
+    topY: anchorTopY + (targetTopY - anchorTopY) * smoothExpand,
+  };
+}
+
 // Rail widths mirror the CSS tuck offsets (`.obsidian-editor-pane[data-drawer-state]`):
 // closed 18px / peek 76px / expanded = the live dragged `--drawer-w` width.
 function getVisibleCanvasCenterX(rectWidth: number): number {
@@ -7433,14 +7662,34 @@ function render2DWorkflowScene(
       : statusAccentColor(item.effectiveStatus, item.node.branch_id);
 
     const smoothExpand = item.expandMix * item.expandMix * (3 - 2 * item.expandMix);
-    ctx.font = `450 11.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-    const expandedW = 276;
-    const fullLines = wrapCjkTextCached(ctx, item.node.content, expandedW - 22, 6);
-    const expandedH = Math.max(CARD_H + 14, 44 + fullLines.length * 15 + 22);
+    const localScale = computeAdaptiveDetailCardScale(zoom, smoothExpand);
+    ctx.font = `450 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    const expandedW = 288;
+    const fullLines = wrapCjkTextCached(ctx, item.node.content, expandedW - 24, 6);
+    const expandedH = Math.max(CARD_H + 18, 48 + fullLines.length * 16.5 + 24);
     const drawW = CARD_W + (expandedW - CARD_W) * smoothExpand;
     const drawH = CARD_H + (expandedH - CARD_H) * smoothExpand;
-    const drawX = item.wx - (drawW - CARD_W) * 0.5;
-    const drawY = item.wy;
+
+    const baseCenterX = item.wx + CARD_W * 0.5;
+    const baseTopY = item.wy;
+    const worldCardW = drawW * localScale;
+    const worldCardH = drawH * localScale;
+    const clampedBox = clampExpandedCardBoxInWorld(
+      baseCenterX,
+      baseTopY - (worldCardH - CARD_H) * 0.35 * smoothExpand,
+      worldCardW,
+      worldCardH,
+      smoothExpand,
+      viewportW,
+      viewportH,
+    );
+    const worldBoxX = clampedBox.centerX - worldCardW * 0.5;
+    const worldBoxY = clampedBox.topY;
+
+    const hitMinX = Math.min(item.wx, worldBoxX);
+    const hitMinY = Math.min(item.wy, worldBoxY);
+    const hitMaxX = Math.max(item.wx + CARD_W, worldBoxX + worldCardW);
+    const hitMaxY = Math.max(item.wy + CARD_H, worldBoxY + worldCardH);
 
     nextHitBoxes.push({
       node_id: cleanId,
@@ -7449,10 +7698,10 @@ function render2DWorkflowScene(
       line_number: item.node.line_number,
       nodeWx: item.nodeWx,
       nodeWy: item.nodeWy,
-      wx: drawX,
-      wy: drawY,
-      ww: drawW,
-      wh: drawH,
+      wx: hitMinX,
+      wy: hitMinY,
+      ww: hitMaxX - hitMinX,
+      wh: hitMaxY - hitMinY,
       isActiveDoc: item.isActiveDoc,
       isSelectable: item.isSelectable,
     });
@@ -7461,11 +7710,32 @@ function render2DWorkflowScene(
     // Smooth spotlight alpha transition: 0.68 at context rest -> 1.0 when in spotlight
     ctx.globalAlpha = isOtherDoc ? 0.28 : 0.68 + item.spotMix * 0.32;
 
+    // Left Input Port Handle (○) & Right Output Port Handle (●) anchored to workflow spline ports
+    ctx.fillStyle = "#09090C";
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.arc(item.inPortX, item.inPortY, 4.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(item.outPortX, item.outPortY, 4.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Apply zoom-matched local scale so expanded detail card is always clear and legible at any zoom level
+    ctx.save();
+    ctx.translate(clampedBox.centerX, clampedBox.topY);
+    ctx.scale(localScale, localScale);
+    const drawX = -drawW * 0.5;
+    const drawY = 0;
+
     // Subtle elevation drop shadow when a single node is hovered or selected
     if (!isOtherDoc && (item.hoverLift > 0.4 || smoothExpand > 0.05)) {
       ctx.save();
-      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.72, item.hoverLift * 0.08 + smoothExpand * 0.28).toFixed(3)})`;
-      drawRoundedRect(ctx, drawX + 2, drawY + item.hoverLift + 4, drawW, drawH, 7);
+      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.76, item.hoverLift * 0.08 + smoothExpand * 0.34).toFixed(3)})`;
+      drawRoundedRect(ctx, drawX + 2, drawY + 5, drawW, drawH, 7.5);
       ctx.fill();
       ctx.restore();
     }
@@ -7478,36 +7748,38 @@ function render2DWorkflowScene(
         ? accent
         : "rgba(255, 255, 255, 0.13)";
     ctx.lineWidth = 1 + item.emphMix * 0.9;
-    drawRoundedRect(ctx, drawX, drawY, drawW, drawH, 7);
+    drawRoundedRect(ctx, drawX, drawY, drawW, drawH, 7.5);
     ctx.fill();
     ctx.stroke();
 
     ctx.save();
-    drawRoundedRect(ctx, drawX, drawY, drawW, drawH, 7);
+    drawRoundedRect(ctx, drawX, drawY, drawW, drawH, 7.5);
     ctx.clip();
 
     // Top Workflow Node Category Band
+    const hdrH = 22 + smoothExpand * 3;
     ctx.fillStyle = isOtherDoc ? "#13131A" : "#191924";
-    drawRoundedRect(ctx, drawX + 1, drawY + 1, drawW - 2, 22, 6);
+    drawRoundedRect(ctx, drawX + 1, drawY + 1, drawW - 2, hdrH, 6.5);
     ctx.fill();
 
     // Category Color Dot + #ID + Type + Layer + Date
     ctx.fillStyle = accent;
     ctx.beginPath();
-    ctx.arc(drawX + 11, drawY + 12, 3.5, 0, Math.PI * 2);
+    ctx.arc(drawX + 11.5, drawY + hdrH * 0.5 + 0.5, 3.6, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = isOtherDoc ? "#71717A" : "#F4F4F6";
-    ctx.font = `600 10.5px "JetBrains Mono", "SF Mono", monospace`;
-    ctx.fillText(`#${cleanId}`, drawX + 19, drawY + 15.5);
+    ctx.fillStyle = isOtherDoc ? "#71717A" : "#FAF9F5";
+    ctx.font = `600 10.8px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.fillText(`#${cleanId}`, drawX + 20, drawY + 16);
 
-    ctx.fillStyle = isOtherDoc ? "#52525B" : "#A1A1AA";
-    ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
+    const idTextW = ctx.measureText(`#${cleanId}`).width;
+    ctx.fillStyle = isOtherDoc ? "#52525B" : "#CBD5E1";
+    ctx.font = `500 9.8px "JetBrains Mono", "SF Mono", monospace`;
     const typeAndLayer =
       smoothExpand > 0.35
         ? `${item.node.node_type.toUpperCase()} · L${item.node.layer}`
         : item.node.node_type.toUpperCase();
-    ctx.fillText(typeAndLayer, drawX + 66, drawY + 15.5);
+    ctx.fillText(typeAndLayer, drawX + 26 + idTextW, drawY + 16);
 
     const dateLabel =
       smoothExpand > 0.35
@@ -7518,64 +7790,53 @@ function render2DWorkflowScene(
     if (dateLabel) {
       ctx.fillStyle = "#94A3B8";
       const dw = ctx.measureText(dateLabel).width;
-      ctx.fillText(dateLabel, drawX + drawW - dw - 8, drawY + 15.5);
+      ctx.fillText(dateLabel, drawX + drawW - dw - 9, drawY + 16);
     }
 
     // Body Text: Smoothly transition from 2-line preview to complete multi-line content
     ctx.fillStyle =
-      isOtherDoc || item.effectiveStatus === "falsified" ? "#71717A" : "#E4E4E7";
-    ctx.font = `450 11.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+      isOtherDoc || item.effectiveStatus === "falsified" ? "#71717A" : "#F8FAFC";
+    ctx.font =
+      smoothExpand > 0.25
+        ? `450 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`
+        : `450 11.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
     const displayLines =
       smoothExpand > 0.15
         ? fullLines
         : wrapCjkTextCached(ctx, item.node.content, CARD_W - 22, 2);
+    const bodyLineH = 14.8 + smoothExpand * 1.7;
     displayLines.forEach((ln, idx) => {
-      const ly = drawY + 38 + idx * 14.8;
-      if (ly < drawY + drawH - 18) {
-        ctx.fillText(ln, drawX + 11, ly);
+      const ly = drawY + 39 + smoothExpand * 2 + idx * bodyLineH;
+      if (ly < drawY + drawH - 19) {
+        ctx.fillText(ln, drawX + 12, ly);
       }
     });
 
     // Footer Status, Case/Degree Metadata, @source Provenance Indicator & Line Number
     ctx.fillStyle = accent;
-    ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.font = `600 9.8px "JetBrains Mono", "SF Mono", monospace`;
     const statusFooter =
       smoothExpand > 0.45
         ? `${item.effectiveStatus.toUpperCase()} · ${computeNodeDegreeStats(cleanId).total}E`
         : item.effectiveStatus.toUpperCase();
-    ctx.fillText(statusFooter, drawX + 11, drawY + drawH - 6);
+    ctx.fillText(statusFooter, drawX + 12, drawY + drawH - 6.5);
 
     const srcCount = item.node.sources?.length ?? 0;
     if (srcCount > 0) {
       const srcTag = srcCount > 1 ? `SRC×${srcCount}` : "SRC";
-      ctx.fillStyle = isOtherDoc ? "rgba(113, 113, 122, 0.14)" : "rgba(129, 140, 248, 0.16)";
-      drawRoundedRect(ctx, drawX + drawW - 68, drawY + drawH - 16, 34, 13, 3);
+      ctx.fillStyle = isOtherDoc ? "rgba(113, 113, 122, 0.14)" : "rgba(129, 140, 248, 0.18)";
+      drawRoundedRect(ctx, drawX + drawW - 72, drawY + drawH - 17, 36, 13.5, 3);
       ctx.fill();
       ctx.fillStyle = isOtherDoc ? "#71717A" : "#A5B4FC";
-      ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
-      ctx.fillText(srcTag, drawX + drawW - 63, drawY + drawH - 6.5);
+      ctx.font = `600 8.8px "JetBrains Mono", "SF Mono", monospace`;
+      ctx.fillText(srcTag, drawX + drawW - 67, drawY + drawH - 7);
     }
 
-    ctx.fillStyle = "#71717A";
-    ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
-    ctx.fillText(`L${item.node.line_number}`, drawX + drawW - 28, drawY + drawH - 6);
+    ctx.fillStyle = "#94A3B8";
+    ctx.font = `600 9.8px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.fillText(`L${item.node.line_number}`, drawX + drawW - 30, drawY + drawH - 6.5);
     ctx.restore();
-
-    // Left Input Port Handle (○)
-    ctx.fillStyle = "#09090C";
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.arc(item.inPortX, item.inPortY, 4.8, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    // Right Output Port Handle (●)
-    ctx.fillStyle = accent;
-    ctx.beginPath();
-    ctx.arc(item.outPortX, item.outPortY, 4.8, 0, Math.PI * 2);
-    ctx.fill();
-
+    ctx.restore();
     ctx.restore();
   }
   renderedNodeHitBoxes = nextHitBoxes;
@@ -8400,8 +8661,22 @@ function render3DIsometricSandboxScene(
       Boolean(SNAP.highlighted_entity && item.node.content.includes(SNAP.highlighted_entity));
 
     const smoothExpand = item.expandMix * item.expandMix * (3 - 2 * item.expandMix);
-    const hitW = 156 + smoothExpand * 96;
-    const hitH = 102 + smoothExpand * 68;
+    const localScale = computeAdaptiveDetailCardScale(zoom, smoothExpand);
+    const estCardW = (132 + (288 - 132) * smoothExpand) * localScale;
+    const estCardH = (21 + (138 - 21) * smoothExpand) * localScale;
+    const clampedCard = clampExpandedCardBoxInWorld(
+      item.topX,
+      item.topY + 13,
+      estCardW,
+      estCardH,
+      smoothExpand,
+      viewportW,
+      viewportH,
+    );
+    const hitMinX = Math.min(item.topX - 78, clampedCard.centerX - estCardW * 0.5);
+    const hitMaxX = Math.max(item.topX + 78, clampedCard.centerX + estCardW * 0.5);
+    const hitMinY = Math.min(item.topY - 62, clampedCard.topY);
+    const hitMaxY = Math.max(item.topY + 40, clampedCard.topY + estCardH);
 
     nextHitBoxes.push({
       node_id: cleanId,
@@ -8410,10 +8685,10 @@ function render3DIsometricSandboxScene(
       line_number: item.node.line_number,
       nodeWx: item.wx,
       nodeWy: item.wy,
-      wx: item.topX - hitW * 0.5,
-      wy: item.topY - 62,
-      ww: hitW,
-      wh: hitH,
+      wx: hitMinX,
+      wy: hitMinY,
+      ww: hitMaxX - hitMinX,
+      wh: hitMaxY - hitMinY,
       isActiveDoc: item.isActiveDoc,
       isSelectable: item.isSelectable,
     });
@@ -8443,6 +8718,8 @@ function render3DIsometricSandboxScene(
         isEmphasized,
         isHighlightedEntity,
         isOtherDoc,
+        viewportW,
+        viewportH,
       );
     }
 
@@ -8804,9 +9081,10 @@ function drawMinimalTerritoryCaption3D(
 /**
  * De-noised floating micro-caption below a 3D node sculpture (Scheme 3):
  * - At rest (`expandMix -> 0.0`): ultra-clean pill capsule with status dot + concise 1-line title.
- * - On hover/focus (`expandMix -> 1.0`): smoothly expands & cross-fades into a complete multi-line
- *   inspection card displaying `#id · TYPE · L<layer> · @date`, full wrapped `content` (no truncation),
- *   `STATUS` badge, connected edge count, `@source` citations, and `case_id · L<line>`.
+ * - On hover/focus (`expandMix -> 1.0`): smoothly expands & cross-fades into a zoom-compensated
+ *   inspection card (`computeAdaptiveDetailCardScale`) displaying `#id · TYPE · L<layer> · @date`,
+ *   full wrapped `content` (no truncation), `STATUS` badge, connected edge count, `@source` citations,
+ *   and `case_id · L<line>`, guaranteed to be clearly readable at any canvas zoom level.
  */
 function drawNodeSandboxCaption3D(
   ctx: CanvasRenderingContext2D,
@@ -8822,6 +9100,8 @@ function drawNodeSandboxCaption3D(
   isFocused: boolean,
   isHighlightedEntity: boolean,
   isDimmed = false,
+  viewportW = 1280,
+  viewportH = 800,
 ) {
   const accent = isDimmed
     ? "#52525B"
@@ -8878,35 +9158,65 @@ function drawNodeSandboxCaption3D(
     return;
   }
 
-  // Measure full expanded multi-line card dimensions (up to 6 wrapped lines -> complete content!)
-  const plateTargetW = 248;
-  ctx.font = `450 11px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-  const fullLines = wrapCjkTextCached(ctx, item.node.content, plateTargetW - 20, 6);
-  const lineH = 14.5;
-  const plateTargetH = Math.max(66, 26 + fullLines.length * lineH + 22);
+  // Measure full expanded multi-line card dimensions in fixed logical units (zero reflow jitter!)
+  const plateTargetW = 288;
+  ctx.font = `450 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  const fullLines = wrapCjkTextCached(ctx, item.node.content, plateTargetW - 24, 6);
+  const lineH = 16.5;
+  const plateTargetH = Math.max(76, 30 + fullLines.length * lineH + 26);
 
   // Smoothly interpolate card box & corner radius from compact rest pill to full inspection card
   const curW = pillW + (plateTargetW - pillW) * smoothExpand;
   const curH = pillH + (plateTargetH - pillH) * smoothExpand;
-  const curR = 10.5 + (7.0 - 10.5) * smoothExpand;
-  const curX = bx - curW * 0.5;
-  const curY = by + 13;
+  const curR = 10.5 + (8.0 - 10.5) * smoothExpand;
+
+  // Apply zoom-compensating local scale & viewport clamping so expanded details are always crisp
+  const localScale = computeAdaptiveDetailCardScale(zoom, smoothExpand);
+  const worldCardW = curW * localScale;
+  const worldCardH = curH * localScale;
+  const clamped = clampExpandedCardBoxInWorld(
+    bx,
+    by + 13,
+    worldCardW,
+    worldCardH,
+    smoothExpand,
+    viewportW,
+    viewportH,
+  );
+
+  // Subtle leader tether from 3D sculpture plinth to expanded detail plaque
+  if (smoothExpand > 0.08) {
+    ctx.save();
+    ctx.strokeStyle = accent;
+    ctx.globalAlpha = smoothExpand * 0.48;
+    ctx.lineWidth = Math.max(1, 1.15 / Math.max(0.35, zoom));
+    ctx.beginPath();
+    ctx.moveTo(bx, by + 6);
+    ctx.lineTo(clamped.centerX, clamped.topY);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   ctx.save();
+  ctx.translate(clamped.centerX, clamped.topY);
+  ctx.scale(localScale, localScale);
+  const curX = -curW * 0.5;
+  const curY = 0;
+
   // Soft elevation shadow beneath expanding inspection plaque
-  ctx.fillStyle = `rgba(0, 0, 0, ${(0.18 + smoothExpand * 0.38).toFixed(3)})`;
-  drawRoundedRect(ctx, curX + 1.5, curY + 3.5, curW, curH, curR);
+  ctx.fillStyle = `rgba(0, 0, 0, ${(0.20 + smoothExpand * 0.42).toFixed(3)})`;
+  drawRoundedRect(ctx, curX + 1.5, curY + 4.0, curW, curH, curR);
   ctx.fill();
 
   ctx.fillStyle =
     theme === "glass"
-      ? `rgba(14, 26, 44, ${(0.80 + smoothExpand * 0.16).toFixed(3)})`
+      ? `rgba(14, 26, 44, ${(0.82 + smoothExpand * 0.15).toFixed(3)})`
       : theme === "tabletop"
-        ? `rgba(9, 12, 26, ${(0.84 + smoothExpand * 0.13).toFixed(3)})`
+        ? `rgba(9, 12, 26, ${(0.85 + smoothExpand * 0.13).toFixed(3)})`
         : theme === "terrain"
-          ? `rgba(26, 18, 36, ${(0.82 + smoothExpand * 0.14).toFixed(3)})`
-          : `rgba(10, 15, 32, ${(0.82 + smoothExpand * 0.15).toFixed(3)})`;
-  ctx.strokeStyle = smoothExpand > 0.25 ? accent : "rgba(255, 255, 255, 0.18)";
+          ? `rgba(26, 18, 36, ${(0.84 + smoothExpand * 0.13).toFixed(3)})`
+          : `rgba(10, 15, 32, ${(0.84 + smoothExpand * 0.14).toFixed(3)})`;
+  ctx.strokeStyle = smoothExpand > 0.2 ? accent : "rgba(255, 255, 255, 0.18)";
   ctx.lineWidth = 0.85 + smoothExpand * 0.55;
   drawRoundedRect(ctx, curX, curY, curW, curH, curR);
   ctx.fill();
@@ -8937,54 +9247,54 @@ function drawNodeSandboxCaption3D(
     ctx.globalAlpha = contentAlpha;
 
     // 1) Top Header Band: Status Dot + #id + TYPE · L<layer> + @event_time
-    ctx.fillStyle = "rgba(255, 255, 255, 0.04)";
-    ctx.fillRect(curX, curY, curW, 21);
+    ctx.fillStyle = "rgba(255, 255, 255, 0.045)";
+    ctx.fillRect(curX, curY, curW, 24);
 
     ctx.fillStyle = accent;
     ctx.beginPath();
-    ctx.arc(curX + 10, curY + 10.8, 3.0, 0, Math.PI * 2);
+    ctx.arc(curX + 11, curY + 12, 3.2, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = "#FAF9F5";
-    ctx.font = `600 9.8px "JetBrains Mono", "SF Mono", monospace`;
-    ctx.fillText(`#${cleanId}`, curX + 17, curY + 14.2);
+    ctx.font = `600 10.5px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.fillText(`#${cleanId}`, curX + 19, curY + 15.8);
 
     const idW = ctx.measureText(`#${cleanId}`).width;
     ctx.fillStyle = "#94A3B8";
-    ctx.font = `500 8.8px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
     ctx.fillText(
       `${item.node.node_type.toUpperCase()} · L${item.node.layer}`,
-      curX + 23 + idW,
-      curY + 14.2,
+      curX + 25 + idW,
+      curY + 15.8,
     );
 
     const dateStr = item.node.event_time || item.node.recorded_at || "";
     if (dateStr) {
       const dw = ctx.measureText(dateStr).width;
       ctx.fillStyle = "#94A3B8";
-      ctx.fillText(dateStr, curX + curW - dw - 9, curY + 14.2);
+      ctx.fillText(dateStr, curX + curW - dw - 11, curY + 15.8);
     }
 
     // 2) Full Multi-Line Wrapped Body Content (No 1-line truncation!)
     ctx.fillStyle = item.effectiveStatus === "falsified" ? "#94A3B8" : "#F8FAFC";
-    ctx.font = `450 11px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    ctx.font = `450 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
     fullLines.forEach((ln, idx) => {
-      const ly = curY + 35.5 + idx * lineH;
-      ctx.fillText(ln, curX + 10, ly);
+      const ly = curY + 40 + idx * lineH;
+      ctx.fillText(ln, curX + 12, ly);
     });
 
     // 3) Bottom Metadata Footer: STATUS · Edge Degree · @source Citations · Case & Line
-    const footY = curY + plateTargetH - 6.5;
+    const footY = curY + plateTargetH - 8;
     const deg = computeNodeDegreeStats(cleanId);
     ctx.fillStyle = accent;
-    ctx.font = `600 8.8px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
     const statusText = `${item.effectiveStatus.toUpperCase()} · ${deg.total}E`;
-    ctx.fillText(statusText, curX + 10, footY);
+    ctx.fillText(statusText, curX + 12, footY);
 
     const srcCount = item.node.sources?.length ?? 0;
-    let rightOffset = curX + curW - 9;
-    const locLabel = `${item.node.case_id.slice(0, 14)} · L${item.node.line_number}`;
-    ctx.font = `500 8.5px "JetBrains Mono", "SF Mono", monospace`;
+    let rightOffset = curX + curW - 11;
+    const locLabel = `${item.node.case_id.slice(0, 16)} · L${item.node.line_number}`;
+    ctx.font = `500 9.2px "JetBrains Mono", "SF Mono", monospace`;
     const locW = ctx.measureText(locLabel).width;
     ctx.fillStyle = "#94A3B8";
     ctx.fillText(locLabel, rightOffset - locW, footY);
@@ -8992,13 +9302,13 @@ function drawNodeSandboxCaption3D(
 
     if (srcCount > 0) {
       const srcTag = srcCount > 1 ? `SRC×${srcCount}` : "SRC";
-      ctx.font = `600 8px "JetBrains Mono", "SF Mono", monospace`;
-      const stW = ctx.measureText(srcTag).width + 8;
-      ctx.fillStyle = "rgba(129, 140, 248, 0.20)";
-      drawRoundedRect(ctx, rightOffset - stW, footY - 9.5, stW, 12, 3);
+      ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+      const stW = ctx.measureText(srcTag).width + 9;
+      ctx.fillStyle = "rgba(129, 140, 248, 0.22)";
+      drawRoundedRect(ctx, rightOffset - stW, footY - 10, stW, 13, 3.5);
       ctx.fill();
       ctx.fillStyle = "#A5B4FC";
-      ctx.fillText(srcTag, rightOffset - stW + 4, footY - 0.5);
+      ctx.fillText(srcTag, rightOffset - stW + 4.5, footY - 0.5);
     }
 
     ctx.restore();

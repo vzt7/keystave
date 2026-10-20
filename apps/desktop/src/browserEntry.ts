@@ -762,6 +762,7 @@ export function applyLanguage(lang: LangCode) {
   syncSettingsSummaryPill();
   syncUnifiedToolbarDropdownUi();
   syncWorkspaceUi();
+  syncDrawerViewSegSlider(false);
 }
 
 function syncSettingsSummaryPill() {
@@ -3402,7 +3403,72 @@ function findSnapNode(id: string): NodeSpatialLayout | undefined {
   return SNAP?.scene.nodes.find((n) => cleanNodeIdOf(n.node_id) === clean);
 }
 
-// ── Right Container View Switching (文档 | 助理) & Focus Mode ──
+// ── Right Container View Switching (文档 | 助理 | Multi-Button Horizontal Overflow) & Focus Mode ──
+
+export interface DrawerSegButtonMetric {
+  offsetLeft: number;
+  offsetWidth: number;
+}
+
+export function computeDrawerSegSliderStyle(
+  activeIndex: number,
+  buttonMetrics: ReadonlyArray<DrawerSegButtonMetric>,
+): { widthPx: number; translateXPx: number } | null {
+  if (activeIndex < 0 || activeIndex >= buttonMetrics.length) {
+    return null;
+  }
+  const metric = buttonMetrics[activeIndex];
+  if (!metric || metric.offsetWidth <= 0) {
+    return null;
+  }
+  return {
+    widthPx: Math.round(metric.offsetWidth),
+    translateXPx: Math.round(metric.offsetLeft),
+  };
+}
+
+export function syncDrawerViewSegSlider(scrollActiveIntoView = false) {
+  if (typeof document === "undefined") return;
+  const segEl =
+    document.getElementById("drawer-view-seg") ??
+    document.querySelector<HTMLElement>(".drawer-view-seg");
+  if (!segEl) return;
+  const buttons = Array.from(segEl.querySelectorAll<HTMLElement>(".drawer-seg-btn"));
+  if (buttons.length === 0) return;
+
+  let activeIdx = buttons.findIndex((b) => b.classList.contains("active"));
+  if (activeIdx < 0) {
+    activeIdx = 0;
+  }
+  const style = computeDrawerSegSliderStyle(
+    activeIdx,
+    buttons.map((b) => ({
+      offsetLeft: b.offsetLeft,
+      offsetWidth: b.offsetWidth,
+    })),
+  );
+  if (style) {
+    segEl.style.setProperty("--seg-slider-w", `${style.widthPx}px`);
+    segEl.style.setProperty("--seg-slider-x", `${style.translateXPx}px`);
+  }
+
+  const activeBtn = buttons[activeIdx];
+  if (scrollActiveIntoView && activeBtn && segEl.scrollWidth > segEl.clientWidth) {
+    const btnLeft = activeBtn.offsetLeft;
+    const btnRight = btnLeft + activeBtn.offsetWidth;
+    const viewLeft = segEl.scrollLeft;
+    const viewRight = viewLeft + segEl.clientWidth;
+    const pad = 6;
+    if (btnLeft - pad < viewLeft) {
+      segEl.scrollLeft = Math.max(0, btnLeft - pad);
+    } else if (btnRight + pad > viewRight) {
+      segEl.scrollLeft = Math.min(
+        segEl.scrollWidth - segEl.clientWidth,
+        btnRight - segEl.clientWidth + pad,
+      );
+    }
+  }
+}
 
 export function setRightPanelView(view: RightPanelView) {
   rightPanelView = view;
@@ -3411,6 +3477,7 @@ export function setRightPanelView(view: RightPanelView) {
   document.querySelectorAll<HTMLElement>("[data-right-view-btn]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.rightViewBtn === view);
   });
+  syncDrawerViewSegSlider(true);
   syncStageToggleButtons();
   saveRightDrawerStateToStorage();
   if (view === "agent") {
@@ -5451,23 +5518,68 @@ function openSettingsModalAtTab(tab: SettingsModalTabId) {
 }
 
 function initAgentPanelInteractions() {
-  document.querySelectorAll<HTMLElement>("[data-right-view-btn]").forEach((btn) => {
-    btn.addEventListener("click", (ev) => {
-      ev.stopPropagation();
-      const view = (btn.dataset.rightViewBtn as RightPanelView) || "doc";
-      setRightPanelView(view);
+  const drawerViewSegEl =
+    document.getElementById("drawer-view-seg") ??
+    document.querySelector<HTMLElement>(".drawer-view-seg");
+
+  const handleRightViewBtnActivate = (btn: HTMLElement) => {
+    const viewAttr = btn.dataset.rightViewBtn;
+    if (viewAttr === "doc" || viewAttr === "agent") {
+      setRightPanelView(viewAttr);
       if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
         setCanvasDrawerState("expanded");
       }
       if (
-        view === "agent" &&
+        viewAttr === "agent" &&
         SNAP?.byok?.byok_configured &&
         (activeStageMode === "preview" || canvasDrawerState === "expanded")
       ) {
         requestAnimationFrame(() => getAgentComposerInput()?.focus());
       }
+    } else {
+      drawerViewSegEl
+        ?.querySelectorAll<HTMLElement>(".drawer-seg-btn")
+        .forEach((b) => b.classList.toggle("active", b === btn));
+      syncDrawerViewSegSlider(true);
+    }
+  };
+
+  if (drawerViewSegEl) {
+    drawerViewSegEl.addEventListener("click", (ev) => {
+      const btn = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".drawer-seg-btn");
+      if (!btn || !drawerViewSegEl.contains(btn)) return;
+      ev.stopPropagation();
+      handleRightViewBtnActivate(btn);
     });
-  });
+    drawerViewSegEl.addEventListener(
+      "wheel",
+      (ev) => {
+        if (drawerViewSegEl.scrollWidth <= drawerViewSegEl.clientWidth) return;
+        const delta = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
+        if (delta !== 0) {
+          ev.preventDefault();
+          drawerViewSegEl.scrollLeft += delta;
+        }
+      },
+      { passive: false },
+    );
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(() => syncDrawerViewSegSlider(false));
+      ro.observe(drawerViewSegEl);
+    }
+    if (typeof MutationObserver !== "undefined") {
+      const mo = new MutationObserver(() => syncDrawerViewSegSlider(false));
+      mo.observe(drawerViewSegEl, { childList: true, subtree: true, characterData: true });
+    }
+    requestAnimationFrame(() => syncDrawerViewSegSlider(false));
+  } else {
+    document.querySelectorAll<HTMLElement>("[data-right-view-btn]").forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        handleRightViewBtnActivate(btn);
+      });
+    });
+  }
   document.querySelectorAll<HTMLElement>("[data-agent-subview-btn]").forEach((btn) => {
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();

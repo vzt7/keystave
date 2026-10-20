@@ -19,7 +19,10 @@ export {
   stepProjectOverviewOpenState,
   stepRightDrawerToggleState,
   toggleRightDrawer,
+  computeDrawerSegSliderStyle,
+  syncDrawerViewSegSlider,
   type CanvasDocScopeMode,
   type ProjectOverviewOpenState,
+  type DrawerSegButtonMetric,
 } from "./browserEntry.ts";
 

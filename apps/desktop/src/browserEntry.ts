@@ -2384,7 +2384,7 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
             : "CASE DOC";
       const totalLabel = isSource ? `${citedCount} Refs` : `${docNodes.length} Nodes`;
 
-      const previewNodes = isSource ? citedNodes.slice(0, 3) : docNodes.slice(0, 3);
+      const previewNodes = isSource ? citedNodes.slice(0, 2) : docNodes.slice(0, 2);
       const previewRowsHtml =
         previewNodes.length > 0
           ? previewNodes
@@ -2506,8 +2506,10 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
     <div class="proj-doc-grid">${docCardsHtml}</div>
   `;
 
-  drawerEl.querySelectorAll<HTMLElement>(".proj-doc-card").forEach((card) => {
-    card.onclick = () => {
+  drawerEl.querySelectorAll<HTMLElement>(".proj-doc-card-slot").forEach((slot) => {
+    const card = slot.querySelector<HTMLElement>(".proj-doc-card");
+    if (!card) return;
+    const handleActivate = () => {
       const relPath = card.dataset.relPath;
       const caseId = card.dataset.caseId;
       const docKind = card.dataset.docKind;
@@ -2528,6 +2530,8 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
         showToast(`${SNAP?.active_project_id ?? "project"}/${relPath}`, docKind === "source" ? "SOURCE" : "DOCUMENT");
       }
     };
+    slot.onclick = handleActivate;
+    card.onclick = handleActivate;
   });
 }
 

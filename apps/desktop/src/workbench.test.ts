@@ -1054,6 +1054,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.ok(hudHtml.includes('data-overview-layout="floating-overlay"'));
   assert.ok(hudHtml.includes('data-hover-auto-collapse="true"'));
   assert.ok(hudHtml.includes('data-card-hover="in-place-visual-expand"'));
+  assert.equal(hudHtml.includes("ks-trigger-chevron"), false);
 
   const { stepProjectOverviewOpenState } = await import("./index.ts");
   let ovState = { hoverOpen: false, pinnedByClick: false, isOpen: false };

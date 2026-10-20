@@ -120,6 +120,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <button data-ipc="set_visual_theme" data-theme="terrain">Terrain</button>
       </div>
       <button class="undo-top-btn" data-ipc="undo_last_mutation">${Icons.undo} Undo</button>
+      <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" aria-expanded="true" title="收起/展开右侧面板 (Toggle Right Drawer)">${Icons.rightSidebar}</button>
     </div>
   </header>
 
@@ -147,7 +148,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       </section>
     </aside>
 
-    <div class="unified-main-stage" data-active-stage="canvas" data-preview-layout="full-bleed">
+    <div class="unified-main-stage" data-active-stage="canvas" data-drawer-state="expanded" data-drawer-layout="real-width-content-drawer" data-preview-layout="full-bleed">
       <section class="obsidian-graph-pane wgpu-viewport-host" id="obsidian-graph-pane" data-fps-budget="120fps" data-drift-error="${snapshot.latest_frame.max_anchor_drift_error}" data-world-sim="${worldProfile}" data-2d-ux="workflow-ports" data-3d-ux="isometric-lowpoly-sandbox" data-3d-theme-models="maquette,glass,tabletop,terrain" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-zoom-text-jitter="none" data-layout-algorithms="dag_layered,chronological,radial_hub,compact_matrix" data-edge-ux="soft-spline-camera-reactive" data-3d-territory-padding="spacious" data-bottom-left-card="removed" data-territory-ux="faded-focus-reactive-tilted-ground" data-node-drag="free-autosave" data-hover-ux="single-node-lift-only" data-select-ux="causal-chain-highlight" data-source-provenance="optional-citation-links" data-canvas-scope="project" data-file-scope-behavior="dim-and-disable-other-docs">
         <div class="pane-tab-bar">
           <div class="pane-tab-group">
@@ -190,7 +191,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         </div>
       </section>
 
-      <section class="obsidian-editor-pane canvas-doc-drawer" data-drawer-state="peek" data-expand-trigger="hover-plus-click" data-drawer-container="pure-doc-drag-width" data-drawer-border="faded-unhovered" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click" data-drawer-state-memory="preserved" data-view-switch="gpu-translate3d-crossfade" data-preview-bleed="100%" data-right-view="doc" data-agent-workbench="true" data-external-agent-bridge="true">
+      <section class="obsidian-editor-pane canvas-doc-drawer" data-drawer-state="expanded" data-drawer-layout="real-width-content-drawer" data-expand-trigger="hover-plus-click" data-drawer-container="pure-doc-drag-width" data-drawer-border="faded-unhovered" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click" data-drawer-state-memory="preserved" data-view-switch="gpu-translate3d-crossfade" data-preview-bleed="100%" data-right-view="doc" data-agent-workbench="true" data-external-agent-bridge="true">
         <header class="drawer-head">
           <div class="drawer-view-seg" role="tablist">
             <span class="drawer-seg-slider" aria-hidden="true"></span>

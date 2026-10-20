@@ -204,15 +204,19 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes("2026-06-20"));
   assert.ok(html.includes("cmd-k-dump-bar"));
 
-  // 1. Unified 3-Tab Stage Toggle (Spatial Canvas ⇄ Document Preview ⇄ AI Assistant) & pure fixed-width Document Container drawer
+  // 1. Unified 3-Tab Stage Toggle (Spatial Canvas ⇄ Document Preview ⇄ AI Assistant), persistent top-right drawer toggle button, & real-width Content Container drawer
   assert.ok(html.includes('data-stage-toggle="canvas"'));
   assert.ok(html.includes('data-stage-toggle="preview"'));
   assert.ok(html.includes('data-stage-toggle="agent"'));
   assert.ok(html.includes('data-mgc="mgc_cube_line"'));
   assert.ok(html.includes('data-mgc="mgc_document_2_line"'));
   assert.ok(html.includes('data-mgc="mgc_bot_line"'));
+  assert.ok(html.includes('id="toggle-right-drawer-btn"'));
+  assert.ok(html.includes('data-drawer-open="true"'));
+  assert.ok(html.includes('data-mgc="mgc_layout_right_line"'));
   assert.ok(html.includes("canvas-doc-drawer"));
-  assert.ok(html.includes('data-drawer-state="peek"'));
+  assert.ok(html.includes('data-drawer-state="expanded"'));
+  assert.ok(html.includes('data-drawer-layout="real-width-content-drawer"'));
   assert.ok(html.includes('data-expand-trigger="hover-plus-click"'));
   assert.ok(html.includes('data-drawer-container="pure-doc-drag-width"'));
   assert.ok(html.includes('data-drawer-resizable="300-920"'));
@@ -1076,4 +1080,22 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.deepEqual(ovState, { hoverOpen: false, pinnedByClick: true, isOpen: true });
   ovState = stepProjectOverviewOpenState(ovState, "click_toggle");
   assert.deepEqual(ovState, { hoverOpen: false, pinnedByClick: false, isOpen: false });
+
+  // 6. Top-right persistent drawer toggle (`#toggle-right-drawer-btn`) collapses/expands the real-width right content drawer
+  const { stepRightDrawerToggleState } = await import("./index.ts");
+  assert.deepEqual(stepRightDrawerToggleState("canvas", "expanded"), {
+    stageMode: "canvas",
+    drawerState: "closed",
+    isOpen: false,
+  });
+  assert.deepEqual(stepRightDrawerToggleState("canvas", "closed"), {
+    stageMode: "canvas",
+    drawerState: "expanded",
+    isOpen: true,
+  });
+  assert.deepEqual(stepRightDrawerToggleState("preview", "expanded"), {
+    stageMode: "canvas",
+    drawerState: "closed",
+    isOpen: false,
+  });
 });

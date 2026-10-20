@@ -20,6 +20,7 @@ export {
   stepBottomDockOpenState,
   resolveBottomDockTabSummary,
   setActiveBottomDockTab,
+  formatTimelineItemSummary,
   stepRightDrawerToggleState,
   toggleRightDrawer,
   computeDrawerSegSliderStyle,

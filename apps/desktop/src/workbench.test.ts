@@ -310,6 +310,13 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('id="bottom-dock-tabs"'));
   assert.ok(html.includes('id="bottom-dock-tab-timeline"'));
   assert.ok(html.includes('data-bottom-dock-tab="timeline"'));
+  assert.ok(html.includes('id="bottom-dock-preview"'));
+  assert.ok(html.includes('data-dock-zone="center-preview"'));
+  assert.ok(html.includes('data-bottom-dock-preview-for="timeline"'));
+  assert.ok(html.includes('id="timeline-preview-steps"'));
+  assert.ok(html.includes('id="timeline-preview-nodes"'));
+  assert.ok(html.includes('data-dock-center="preview"'));
+  assert.ok(html.includes('data-timeline-item-truncation="none"'));
   assert.ok(html.includes('id="bottom-dock-summary"'));
   assert.ok(html.includes('data-bottom-dock-summary-for="timeline"'));
   assert.ok(html.includes('id="bottom-dock-content-drawer"'));
@@ -1195,10 +1202,14 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.ok(Math.abs(clampedFar.topY - 260) <= 220 * 0.52 + 1e-6);
 
   // 9. Two-Layer Bottom Dock (`#aeon-scrubber-dock`):
-  //    - Layer 1: Left-side flat tiled feature tabs (`#bottom-dock-tabs`) + right-side feature summary (`#bottom-dock-summary`, hidden when absent)
+  //    - Layer 1: Left-side flat tiled feature tabs (`#bottom-dock-tabs`) + Center live preview (`#bottom-dock-preview`) + Right-side feature summary (`#bottom-dock-summary`, hidden when absent)
   //    - Layer 2: Slide-up feature content (`#bottom-dock-content-drawer`) that expands on hover, auto-closes on mouse leave when unclicked,
-  //      pins open without closing on inside click, and closes on outside click or Escape.
-  const { stepBottomDockOpenState, resolveBottomDockTabSummary } = await import("./index.ts");
+  //      pins open without closing on inside click, closes on outside click or Escape, and displays full non-truncated timeline item summaries.
+  const {
+    stepBottomDockOpenState,
+    resolveBottomDockTabSummary,
+    formatTimelineItemSummary,
+  } = await import("./index.ts");
   let dockState = { hoverOpen: false, pinnedByClick: false, isOpen: false };
 
   // Hovering into bottom dock expands Layer 2 upward
@@ -1242,4 +1253,11 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
       summaryText: "",
     },
   );
+
+  // Full non-truncated timeline item summary (no 14-char hard slice)
+  const fullSummary = formatTimelineItemSummary(
+    "- [decision:#d-305] @time:2026-06-28 立即冻结算力二期预付款并启动第三方穿行审计",
+    "默认截面摘要",
+  );
+  assert.equal(fullSummary, "立即冻结算力二期预付款并启动第三方穿行审计");
 });

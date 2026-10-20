@@ -180,7 +180,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <button type="button" class="canvas-help-btn" id="canvas-help-btn" aria-label="Canvas Legend and Shortcuts">?</button>
           <div class="canvas-help-popover" id="canvas-help-popover" role="dialog"></div>
         </div>
-        <div class="aeon-scrubber-dock time-travel-scrubber kinetic-timeline-dock" id="aeon-scrubber-dock" data-scrubber="${scrubberLabel}" data-timeline-gradients="none" data-timeline-layout="two-layer-bottom-dock" data-bottom-dock-layout="two-layer-expandable" data-dock-open="false" data-dock-pinned="false" data-active-dock-tab="timeline" data-dock-hover-expand="slide-up" data-dock-leave-close="true" data-dock-inside-click="keep-open-pin" data-dock-outside-click="close">
+        <div class="aeon-scrubber-dock time-travel-scrubber kinetic-timeline-dock" id="aeon-scrubber-dock" data-scrubber="${scrubberLabel}" data-timeline-gradients="none" data-timeline-layout="two-layer-bottom-dock" data-bottom-dock-layout="two-layer-expandable" data-dock-open="false" data-dock-pinned="false" data-active-dock-tab="timeline" data-dock-hover-expand="slide-up" data-dock-leave-close="true" data-dock-inside-click="keep-open-pin" data-dock-outside-click="close" data-dock-center="preview" data-timeline-item-truncation="none">
           <div class="aeon-dock-sheet">
             <div class="aeon-dock-layer-header" id="bottom-dock-header" data-dock-layer="1">
               <div class="aeon-dock-tabs" id="bottom-dock-tabs" role="tablist" aria-label="Bottom Dock Features" data-overflow-x="scroll-hidden">
@@ -189,13 +189,20 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
                   <span data-i18n="timeline.tabTitle">时间轴</span>
                 </button>
               </div>
+              <div class="aeon-dock-preview" id="bottom-dock-preview" data-dock-zone="center-preview" data-preview-state="active">
+                <div class="aeon-dock-preview-slot" data-bottom-dock-preview-for="timeline">
+                  <div class="aeon-preview-steps" id="timeline-preview-steps" role="group" aria-label="Timeline Keyframe Steps"></div>
+                  <span class="aeon-preview-sep" aria-hidden="true"></span>
+                  <span class="tl-active-summary-badge" id="timeline-active-summary">当前全局认知截面</span>
+                  <div class="aeon-preview-nodes" id="timeline-preview-nodes"></div>
+                </div>
+              </div>
               <div class="aeon-dock-summary" id="bottom-dock-summary" data-has-summary="true">
                 <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="timeline">
                   <span id="time-scrubber-label" title="Click to snap back to LIVE">
                     <i class="tl-led"></i>
                     <span id="time-scrubber-text">Time-Travel Scrubber: <strong>${scrubberLabel}</strong></span>
                   </span>
-                  <span class="tl-active-summary-badge" id="timeline-active-summary">当前全局认知截面</span>
                   <div class="timeline-metrics-strip" id="timeline-metrics-strip">
                     (Visible: ${snapshot.latest_frame.active_visible_nodes_at_scrubber}, Restored: ${snapshot.latest_frame.restored_falsified_nodes_at_scrubber})
                   </div>

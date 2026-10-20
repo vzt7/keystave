@@ -972,11 +972,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .brand-pill svg { color: #A1A1AA; }
 
-  /* ── Primary 3-Tab Segmented Toggle: Spatial Canvas ⇄ Document Preview ⇄ AI Assistant ── */
+  /* ── Primary 2-Tab Segmented Toggle: Spatial Canvas ⇄ Document Preview ── */
   .stage-mode-segmented {
     position: relative;
     display: inline-grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(2, 1fr);
     align-items: center;
     background: #0d0d0c;
     border: 1px solid #262522;
@@ -991,7 +991,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     top: 2px;
     bottom: 2px;
     left: 2px;
-    width: calc((100% - 4px) / 3);
+    width: calc((100% - 4px) / 2);
     border-radius: 5px;
     background: #1c1b19;
     border: 1px solid #363430;
@@ -1002,9 +1002,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .stage-mode-segmented[data-active-stage-tab="preview"] .stage-seg-slider {
     transform: translate3d(100%, 0, 0);
-  }
-  .stage-mode-segmented[data-active-stage-tab="agent"] .stage-seg-slider {
-    transform: translate3d(200%, 0, 0);
   }
   .stage-seg-btn {
     position: relative;
@@ -1108,23 +1105,27 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: #a09d96;
     font-size: var(--fs-2xs);
     font-family: var(--font-mono);
-    padding: 2.5px 7px;
-    border-radius: 4px;
+    padding: 3.5px 8px;
+    border-radius: 6px;
     background: #141413;
-    border: 1px solid #262522;
-    max-width: 156px;
+    border: 1px solid var(--border-hairline);
+    max-width: 168px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
     flex-shrink: 0;
   }
-  .save-badge::before {
-    content: "";
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: #10b981;
-    flex-shrink: 0;
+  .save-badge .save-status-icon {
+    color: #10b981;
+    vertical-align: -1.5px;
+    transition: color 0.16s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .save-badge[data-sync-state="editing"] .save-status-icon,
+  .save-badge[data-sync-state="syncing"] .save-status-icon {
+    color: #f59e0b;
+  }
+  .save-badge[data-sync-state="syncing"] .save-status-icon {
+    transform: rotate(90deg);
   }
   .cursor-link-indicator,
   .topbar-right #theme-select {
@@ -6818,9 +6819,13 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_add_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
         <span data-i18n="top.newProject" style="display:none">+ 新建项目</span>
       </button>
+      <span id="save-status-badge" class="save-badge" data-sync-state="synced" title="Local Markdown ⇄ SQLite WAL (<5ms Sync)">
+        <svg class="ks-svg-icon mgc-icon save-status-icon" data-mgc="mgc_refresh_2_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+        <span id="save-status-text" data-i18n="top.synced">已同步</span>
+      </span>
     </div>
 
-    <!-- Center Segmented Toggle: Integrates Spatial Canvas, Document Preview & AI Assistant -->
+    <!-- Center Segmented Toggle: Integrates Spatial Canvas & Document Preview -->
     <div class="topbar-center">
       <div class="stage-mode-segmented" id="stage-mode-segmented" role="tablist" aria-label="Workspace Stage Mode" data-active-stage-tab="canvas">
         <span class="stage-seg-slider" aria-hidden="true"></span>
@@ -6832,12 +6837,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>
           <span data-i18n="top.stagePreview">文档预览</span>
         </button>
-        <button class="stage-seg-btn" id="open-cmdk-btn" data-stage="agent" data-stage-toggle="agent" data-byok-ready="false" title="AI 助理 (⌘J / ⌘K)">
-          <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="12" x="4" y="8" rx="3"/><path d="M12 4v4"/><path d="M9 4h6"/><circle cx="9.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><path d="M2 14h2"/><path d="M20 14h2"/></svg>
-          <span data-i18n="top.aiWeave">AI 助理</span>
-        </button>
       </div>
-      <span id="save-status-badge" class="save-badge" data-i18n="top.synced" title="Local Markdown ⇄ SQLite WAL (<5ms Sync)">已同步</span>
     </div>
 
     <div class="topbar-right">

@@ -204,13 +204,18 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes("2026-06-20"));
   assert.ok(html.includes("cmd-k-dump-bar"));
 
-  // 1. Unified 3-Tab Stage Toggle (Spatial Canvas ⇄ Document Preview ⇄ AI Assistant), persistent top-right drawer toggle button, & real-width Content Container drawer
+  // 1. Unified 2-Tab Stage Toggle (Spatial Canvas ⇄ Document Preview without AI Assistant tab), left-side sync status chip with MingCute sync icon next to project selector, persistent top-right drawer toggle button, & real-width Content Container drawer
   assert.ok(html.includes('data-stage-toggle="canvas"'));
   assert.ok(html.includes('data-stage-toggle="preview"'));
-  assert.ok(html.includes('data-stage-toggle="agent"'));
+  assert.equal(html.includes('data-stage-toggle="agent"'), false);
+  assert.equal(html.includes('id="open-cmdk-btn"'), false);
+  assert.ok(html.includes('id="save-status-badge"'));
+  assert.ok(html.includes('id="save-status-text"'));
+  assert.ok(html.includes('data-sync-state="synced"'));
+  assert.ok(html.includes('data-mgc="mgc_refresh_2_line"'));
+  assert.ok(html.indexOf('id="save-status-badge"') < html.indexOf('id="stage-mode-segmented"'));
   assert.ok(html.includes('data-mgc="mgc_cube_line"'));
   assert.ok(html.includes('data-mgc="mgc_document_2_line"'));
-  assert.ok(html.includes('data-mgc="mgc_bot_line"'));
   assert.ok(html.includes('id="toggle-right-drawer-btn"'));
   assert.ok(html.includes('data-drawer-open="true"'));
   assert.ok(html.includes('data-mgc="mgc_layout_right_line"'));

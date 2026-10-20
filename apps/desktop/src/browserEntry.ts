@@ -1212,14 +1212,18 @@ export function resetCustomDraggedPositions(announce = true) {
 let cameraMotionEnergy = 0.0;
 
 // ── Item 5: Strictly Separate Single-Node Selection vs Shift+Click Causal Chain Selection ──
-// - Hovering (`hoveredNodeId`) ONLY floats & previews that single node.
-// - Normal Click (`focusedNodeId`, `focusedChainMode = false`) ONLY highlights that single node,
-//   its direct incident edges/particles, and smoothly expands its full information card.
-// - `Shift + Click` (`focusedNodeId`, `focusedChainMode = true`) highlights the full connected causal chain (`spotlightSet`)!
+// - Hovering (`hoveredNodeId`) floats & previews that single node's expanded detail card; moving the pointer away
+//   automatically closes the detail card unless pinned via `Shift + Click`.
+// - Normal Click (`focusedNodeId`, `focusedChainMode = false`) ONLY highlights that single node and its direct
+//   incident edges/particles without permanently pinning the expanded detail card after hover leaves.
+// - `Shift + Click` (`focusedNodeId`, `focusedChainMode = true`) highlights the full connected causal chain (`spotlightSet`)
+//   AND pins the node's expanded detail card open (`常驻`)!
 let focusedNodeId: string | null = null;
 let focusedChainMode = false;
 let hoveredNodeId: string | null = null;
 let hoveredTerritoryId: string | null = null;
+let hoveredTerritoryHeaderId: string | null = null;
+let hoveredSourceChipKey: string | null = null;
 const nodeHoverLiftMap = new Map<string, number>();
 const nodeSpotlightMixMap = new Map<string, number>();
 const nodeEmphasisMixMap = new Map<string, number>();
@@ -1273,6 +1277,19 @@ interface WorldNodeHitBox {
   isSelectable: boolean;
 }
 
+export interface WorldSourceChipHitBox {
+  key: string;
+  node_id: string;
+  case_id: string;
+  raw_source: string;
+  rel_path: string;
+  label: string;
+  wx: number;
+  wy: number;
+  ww: number;
+  wh: number;
+}
+
 interface WorldTerritoryHitBox {
   case_id: string;
   rel_path: string;
@@ -1286,6 +1303,7 @@ interface WorldTerritoryHitBox {
 }
 
 let renderedNodeHitBoxes: WorldNodeHitBox[] = [];
+let renderedSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
 let renderedTerritoryHitBoxes: WorldTerritoryHitBox[] = [];
 let gimbalHitRect = { x: 0, y: 0, r: 30 };
 
@@ -1644,6 +1662,14 @@ let sourceReturnBreadcrumb: {
   lineNumber: number;
 } | null = null;
 
+export interface LinkedSourceChipSpec {
+  raw: string;
+  relPath: string;
+  startLine: number | null;
+  endLine: number | null;
+  label: string;
+}
+
 export function parseSourceCitationSpec(raw: string): {
   relPath: string;
   startLine: number | null;
@@ -1679,9 +1705,43 @@ export function parseSourceCitationSpec(raw: string): {
   return { relPath, startLine, endLine, label };
 }
 
+export function resolveNodeLinkedSources(node: {
+  sources?: string[];
+  content?: string;
+}): LinkedSourceChipSpec[] {
+  const rawList: string[] = [];
+  if (Array.isArray(node.sources)) {
+    for (const s of node.sources) {
+      const trimmed = (s || "").trim();
+      if (trimmed && !rawList.includes(trimmed)) {
+        rawList.push(trimmed);
+      }
+    }
+  }
+  if (typeof node.content === "string" && node.content.includes("@source:")) {
+    const inlineMatches = node.content.matchAll(
+      /@source:\s*(sources\/[^\s,;)]+(?:\s+"[^"]+")?)/gi,
+    );
+    for (const m of inlineMatches) {
+      const candidate = (m[1] || "").trim();
+      if (candidate && !rawList.includes(candidate)) {
+        rawList.push(candidate);
+      }
+    }
+  }
+  return rawList.map((raw) => ({
+    raw,
+    ...parseSourceCitationSpec(raw),
+  }));
+}
+
 export async function openSourceCitation(rawSourceRef: string, originNodeId?: string) {
-  if (!SNAP) return;
   const spec = parseSourceCitationSpec(rawSourceRef);
+  setRightPanelView("doc");
+  if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
+    setCanvasDrawerState("expanded");
+  }
+  if (!SNAP) return;
   const currentNodeId = originNodeId ? cleanNodeIdOf(originNodeId) : focusedNodeId;
   const currentNode = currentNodeId ? findSnapNode(currentNodeId) : undefined;
 
@@ -6687,6 +6747,141 @@ function computeNodeDegreeStats(cleanId: string): { inDeg: number; outDeg: numbe
 }
 
 /**
+ * Determines whether a node's full detail card should be expanded on the canvas:
+ * - Hovering a node (`isHovered = true`) expands its detail card; moving the pointer away (`isHovered = false`)
+ *   automatically closes it unless the node was pinned via `Shift + Click`.
+ * - Normal click (`isSelected = true`, `isShiftPinned = false`) does NOT pin the detail card open once hover leaves.
+ * - `Shift + Click` (`isSelected = true`, `isShiftPinned = true`) pins the detail card open (`常驻`) until dismissed.
+ */
+export function shouldExpandNodeDetailCard(params: {
+  isSelectable: boolean;
+  isHovered: boolean;
+  isSelected: boolean;
+  isShiftPinned: boolean;
+}): boolean {
+  if (!params.isSelectable) return false;
+  return params.isHovered || (params.isSelected && params.isShiftPinned);
+}
+
+/**
+ * Resolves the active CSS cursor for the spatial canvas:
+ * - Immediately turns into `"grabbing"` as soon as any canvas pan, 3D orbit, or node drag starts (`mousedown`)
+ *   and remains `"grabbing"` throughout the entire drag gesture (`mousemove`).
+ * - Shows `"pointer"` when hovering a clickable `@source` citation pill or territory header.
+ * - Shows `"grab"` when hovering a draggable/selectable node, and `"default"` on idle canvas background.
+ */
+export function resolveCanvasCursorStyle(state: {
+  isDraggingCanvas: boolean;
+  isOrbitDragging: boolean;
+  isDraggingNode: boolean;
+  isHoveringSourceChip: boolean;
+  isHoveringTerritoryHeader?: boolean;
+  isHoveringNode: boolean;
+}): "grabbing" | "pointer" | "grab" | "default" {
+  if (state.isDraggingCanvas || state.isOrbitDragging || state.isDraggingNode) {
+    return "grabbing";
+  }
+  if (state.isHoveringSourceChip || state.isHoveringTerritoryHeader) {
+    return "pointer";
+  }
+  if (state.isHoveringNode) {
+    return "grab";
+  }
+  return "default";
+}
+
+function computeLinkedSourcesBlockHeight(sourceCount: number): number {
+  const visibleCount = Math.min(3, Math.max(0, sourceCount));
+  return visibleCount > 0 ? visibleCount * 22 + 4 : 0;
+}
+
+function drawExpandedCardLinkedSources(
+  ctx: CanvasRenderingContext2D,
+  cleanId: string,
+  caseId: string,
+  linkedSources: LinkedSourceChipSpec[],
+  cardLocalX: number,
+  startLocalY: number,
+  cardLocalW: number,
+  worldAnchorCenterX: number,
+  worldAnchorTopY: number,
+  localScale: number,
+  smoothExpand: number,
+  isSelectable: boolean,
+  targetHitBoxes: WorldSourceChipHitBox[],
+) {
+  const visibleSources = linkedSources.slice(0, 3);
+  if (visibleSources.length === 0) return;
+
+  const chipX = cardLocalX + 10;
+  const chipW = cardLocalW - 20;
+  const chipH = 19;
+  const chipStepY = 22;
+  const ctaText = currentLang === "zh" ? "预览 ↗" : "Open ↗";
+
+  visibleSources.forEach((spec, idx) => {
+    const chipY = startLocalY + idx * chipStepY;
+    const chipKey = `${cleanId}::${spec.raw}`;
+    const isChipHovered = isSelectable && hoveredSourceChipKey === chipKey;
+
+    if (isSelectable && smoothExpand > 0.45) {
+      targetHitBoxes.push({
+        key: chipKey,
+        node_id: cleanId,
+        case_id: caseId,
+        raw_source: spec.raw,
+        rel_path: spec.relPath,
+        label: spec.label,
+        wx: worldAnchorCenterX + chipX * localScale,
+        wy: worldAnchorTopY + chipY * localScale,
+        ww: chipW * localScale,
+        wh: chipH * localScale,
+      });
+    }
+
+    ctx.save();
+    ctx.fillStyle = isChipHovered
+      ? "rgba(99, 102, 241, 0.30)"
+      : "rgba(99, 102, 241, 0.14)";
+    ctx.strokeStyle = isChipHovered
+      ? "#818CF8"
+      : "rgba(129, 140, 248, 0.34)";
+    ctx.lineWidth = isChipHovered ? 1.15 : 0.9;
+    drawRoundedRect(ctx, chipX, chipY, chipW, chipH, 4.5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Circular status dot (Editorial Obsidian 4-sided border + dot)
+    ctx.fillStyle = isChipHovered ? "#C7D2FE" : "#818CF8";
+    ctx.beginPath();
+    ctx.arc(chipX + 7.5, chipY + chipH * 0.5, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // `@source` badge tag
+    ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.fillStyle = isChipHovered ? "#E0E7FF" : "#A5B4FC";
+    const tagText = "SOURCE";
+    ctx.fillText(tagText, chipX + 14, chipY + 12.8);
+    const tagW = ctx.measureText(tagText).width;
+
+    // Right CTA ("预览 ↗" / "Open ↗")
+    ctx.font = `600 8.8px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    const ctaW = ctx.measureText(ctaText).width;
+    ctx.fillStyle = isChipHovered ? "#FFFFFF" : "#A5B4FC";
+    ctx.fillText(ctaText, chipX + chipW - ctaW - 7, chipY + 12.8);
+
+    // Source label (truncated to fit cleanly between SOURCE tag and right CTA)
+    const labelStartX = chipX + 19 + tagW;
+    const maxLabelW = Math.max(30, chipX + chipW - ctaW - 13 - labelStartX);
+    ctx.font = `500 10.2px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    ctx.fillStyle = isChipHovered ? "#FFFFFF" : "#F1F5F9";
+    const fittedLabel = truncateTextToWidth(ctx, spec.label, maxLabelW);
+    ctx.fillText(fittedLabel, labelStartX, chipY + 13);
+    ctx.restore();
+  });
+}
+
+/**
  * Computes a zoom-compensated local world-space scale factor for an expanding node detail card:
  * - At rest (`smoothExpand = 0`): returns `1.0` (standard world-space scale).
  * - When expanded (`smoothExpand -> 1.0`): compensates `1 / zoom` so the card's effective
@@ -7119,12 +7314,59 @@ function startDioramaAndBoardLoop() {
     moved: boolean;
   } | null = null;
 
+  const hitTestSourceChip = (
+    worldX: number,
+    worldY: number,
+  ): WorldSourceChipHitBox | null => {
+    for (let i = renderedSourceChipHitBoxes.length - 1; i >= 0; i--) {
+      const chip = renderedSourceChipHitBoxes[i];
+      if (
+        worldX >= chip.wx &&
+        worldX <= chip.wx + chip.ww &&
+        worldY >= chip.wy &&
+        worldY <= chip.wy + chip.wh
+      ) {
+        return chip;
+      }
+    }
+    return null;
+  };
+
+  const syncCanvasCursor = () => {
+    const isAnyDrag = isDragging || isOrbitDragging || Boolean(draggingNode);
+    const cursorStyle = resolveCanvasCursorStyle({
+      isDraggingCanvas: isDragging,
+      isOrbitDragging,
+      isDraggingNode: Boolean(draggingNode),
+      isHoveringSourceChip: hoveredSourceChipKey !== null,
+      isHoveringTerritoryHeader: hoveredTerritoryHeaderId !== null,
+      isHoveringNode: hoveredNodeId !== null,
+    });
+    canvas.style.cursor = cursorStyle;
+    if (isAnyDrag) {
+      canvas.setAttribute("data-dragging", "true");
+      document.body.classList.add("ks-canvas-dragging");
+    } else {
+      canvas.removeAttribute("data-dragging");
+      document.body.classList.remove("ks-canvas-dragging");
+    }
+  };
+
   canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 
   canvas.addEventListener("mousedown", (e) => {
     const rect = canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
+    const worldMouseX = (mx - panX) / zoom;
+    const worldMouseY = (my - panY) / zoom;
+
+    // Clicking a linked `@source` pill inside an expanded node card should act as a direct button click
+    if (e.button === 0 && !e.shiftKey && hitTestSourceChip(worldMouseX, worldMouseY)) {
+      dragMoved = false;
+      syncCanvasCursor();
+      return;
+    }
 
     if (e.button === 2 || e.shiftKey) {
       isOrbitDragging = true;
@@ -7134,13 +7376,12 @@ function startDioramaAndBoardLoop() {
       dragStartX = e.clientX;
       dragStartY = e.clientY;
       orbitPivotLock = null;
+      syncCanvasCursor();
       return;
     }
 
     // Check if pointer pressed down on a node for free node dragging (Item 4)
     if (e.button === 0) {
-      const worldMouseX = (mx - panX) / zoom;
-      const worldMouseY = (my - panY) / zoom;
       for (let i = renderedNodeHitBoxes.length - 1; i >= 0; i--) {
         const b = renderedNodeHitBoxes[i];
         if (!b.isSelectable) continue;
@@ -7162,6 +7403,7 @@ function startDioramaAndBoardLoop() {
             moved: false,
           };
           dragMoved = false;
+          syncCanvasCursor();
           return;
         }
       }
@@ -7171,6 +7413,7 @@ function startDioramaAndBoardLoop() {
     dragMoved = false;
     dragStartX = e.clientX;
     dragStartY = e.clientY;
+    syncCanvasCursor();
   });
 
   window.addEventListener("mousemove", (e) => {
@@ -7178,6 +7421,7 @@ function startDioramaAndBoardLoop() {
 
     // Item 4: Active Free Node Dragging (1:1 cursor tracking in both 2D and 2.5D/3D; Shift locks dominant axis)
     if (draggingNode) {
+      syncCanvasCursor();
       let dxScreen = e.clientX - draggingNode.startClientX;
       let dyScreen = e.clientY - draggingNode.startClientY;
       if (Math.hypot(dxScreen, dyScreen) > 4) {
@@ -7212,12 +7456,12 @@ function startDioramaAndBoardLoop() {
         );
         customNodePosMap.set(customKey, { wx: nextWx, wy: nextWy });
         cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.35);
-        canvas.style.cursor = "grabbing";
       }
       return;
     }
 
     if (isOrbitDragging) {
+      syncCanvasCursor();
       const totalDist = Math.hypot(e.clientX - orbitDownClientX, e.clientY - orbitDownClientY);
       // 5px deadzone from initial mousedown so `Shift + Click` on a node is never swallowed by micro-tremor
       if (!dragMoved && totalDist <= 5) {
@@ -7277,7 +7521,6 @@ function startDioramaAndBoardLoop() {
       const dy = e.clientY - dragStartY;
       dragStartX = e.clientX;
       dragStartY = e.clientY;
-      canvas.style.cursor = "grabbing";
 
       if (activeViewMode === "2d" && e.shiftKey && e.button === 0) {
         // In 2D workflow mode, Shift + Left Drag pans locked to the dominant orthogonal axis
@@ -7310,6 +7553,7 @@ function startDioramaAndBoardLoop() {
     }
 
     if (isDragging) {
+      syncCanvasCursor();
       const dx = e.clientX - dragStartX;
       const dy = e.clientY - dragStartY;
       if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
@@ -7344,27 +7588,30 @@ function startDioramaAndBoardLoop() {
     const worldMouseX = (mx - panX) / zoom;
     const worldMouseY = (my - panY) / zoom;
 
-    let foundHover: string | null = null;
-    for (let i = renderedNodeHitBoxes.length - 1; i >= 0; i--) {
-      const b = renderedNodeHitBoxes[i];
-      if (!b.isSelectable) continue;
-      if (
-        worldMouseX >= b.wx &&
-        worldMouseX <= b.wx + b.ww &&
-        worldMouseY >= b.wy &&
-        worldMouseY <= b.wy + b.wh
-      ) {
-        foundHover = b.node_id;
-        break;
+    const hitChip = hitTestSourceChip(worldMouseX, worldMouseY);
+    hoveredSourceChipKey = hitChip ? hitChip.key : null;
+
+    let foundHover: string | null = hitChip ? hitChip.node_id : null;
+    if (!foundHover) {
+      for (let i = renderedNodeHitBoxes.length - 1; i >= 0; i--) {
+        const b = renderedNodeHitBoxes[i];
+        if (!b.isSelectable) continue;
+        if (
+          worldMouseX >= b.wx &&
+          worldMouseX <= b.wx + b.ww &&
+          worldMouseY >= b.wy &&
+          worldMouseY <= b.wy + b.wh
+        ) {
+          foundHover = b.node_id;
+          break;
+        }
       }
     }
-    if (foundHover !== hoveredNodeId) {
-      hoveredNodeId = foundHover;
-      canvas.style.cursor = foundHover ? "grab" : "default";
-    }
+    hoveredNodeId = foundHover;
 
     // Track hovered document territory so its faded background & header highlight smoothly on focus
     let foundTerritory: string | null = null;
+    let foundTerritoryHeader: string | null = null;
     for (let i = renderedTerritoryHitBoxes.length - 1; i >= 0; i--) {
       const tb = renderedTerritoryHitBoxes[i];
       if (!tb.isSelectable) continue;
@@ -7375,10 +7622,25 @@ function startDioramaAndBoardLoop() {
         worldMouseY <= tb.wy + tb.wh
       ) {
         foundTerritory = tb.case_id;
+        if (worldMouseY <= tb.wy + 46) {
+          foundTerritoryHeader = tb.case_id;
+        }
         break;
       }
     }
     hoveredTerritoryId = foundTerritory;
+    hoveredTerritoryHeaderId = foundTerritoryHeader;
+    syncCanvasCursor();
+  });
+
+  canvas.addEventListener("mouseleave", () => {
+    if (!isDragging && !isOrbitDragging && !draggingNode) {
+      hoveredNodeId = null;
+      hoveredTerritoryId = null;
+      hoveredTerritoryHeaderId = null;
+      hoveredSourceChipKey = null;
+      syncCanvasCursor();
+    }
   });
 
   window.addEventListener("mouseup", () => {
@@ -7387,19 +7649,23 @@ function startDioramaAndBoardLoop() {
         saveCustomNodePositionsToStorage();
       }
       draggingNode = null;
-      canvas.style.cursor = hoveredNodeId ? "grab" : "default";
     }
-    if (isOrbitDragging) {
-      if (dragMoved) {
-        void callIpc("set_camera_orbit", {
-          yaw: targetCameraYaw,
-          pitch: targetCameraPitch,
-        });
-      }
-      canvas.style.cursor = hoveredNodeId ? "grab" : "default";
+    if (isOrbitDragging && dragMoved) {
+      void callIpc("set_camera_orbit", {
+        yaw: targetCameraYaw,
+        pitch: targetCameraPitch,
+      });
     }
     isDragging = false;
     isOrbitDragging = false;
+    syncCanvasCursor();
+  });
+
+  window.addEventListener("blur", () => {
+    draggingNode = null;
+    isDragging = false;
+    isOrbitDragging = false;
+    syncCanvasCursor();
   });
 
   // Zoom around mouse cursor position with continuous logarithmic impulse & critically-damped spring
@@ -7459,6 +7725,14 @@ function startDioramaAndBoardLoop() {
     const worldMouseX = (mx - panX) / zoom;
     const worldMouseY = (my - panY) / zoom;
 
+    // 1. Clicking a linked `@source` pill inside an expanded node card opens the source doc in the right drawer
+    const hitChip = hitTestSourceChip(worldMouseX, worldMouseY);
+    if (hitChip) {
+      e.stopPropagation();
+      void openSourceCitation(hitChip.raw_source, hitChip.node_id);
+      return;
+    }
+
     for (let i = renderedNodeHitBoxes.length - 1; i >= 0; i--) {
       const b = renderedNodeHitBoxes[i];
       if (!b.isSelectable) continue;
@@ -7469,8 +7743,9 @@ function startDioramaAndBoardLoop() {
         worldMouseY <= b.wy + b.wh
       ) {
         // Normal Click (`!e.shiftKey`) -> ONLY highlights the clicked node itself (`focusedChainMode = false`)
-        // and smoothly expands its complete multi-line info card + direct incident edges/particles.
-        // `Shift + Click` (`e.shiftKey`) -> Highlights the full connected causal chain (`focusedChainMode = true`).
+        // without permanently pinning its detail card once hover leaves.
+        // `Shift + Click` (`e.shiftKey`) -> Highlights the full connected causal chain (`focusedChainMode = true`)
+        // AND pins the node's expanded detail card open (`常驻`).
         const isShiftChain = Boolean(e.shiftKey);
         focusedNodeId = b.node_id;
         focusedChainMode = isShiftChain;
@@ -8116,7 +8391,14 @@ function render2DWorkflowScene(
     nodeEmphasisMixMap.set(`2d::${cleanId}`, nextEmphMix);
 
     const prevExpandMix = nodeInfoExpandMap.get(`2d::${cleanId}`) ?? 0.0;
-    const targetExpandMix = isSelected || isHovered ? 1.0 : 0.0;
+    const targetExpandMix = shouldExpandNodeDetailCard({
+      isSelectable: scopeInfo.isSelectable,
+      isHovered,
+      isSelected,
+      isShiftPinned: focusedChainMode,
+    })
+      ? 1.0
+      : 0.0;
     const nextExpandMix = prevExpandMix + (targetExpandMix - prevExpandMix) * 0.20;
     nodeInfoExpandMap.set(`2d::${cleanId}`, nextExpandMix);
 
@@ -8420,6 +8702,7 @@ function render2DWorkflowScene(
 
   // 3. Render 2D Workflow Node Cards with Smooth Full-Info Expansion & Top-Layer Focus Ordering
   const nextHitBoxes: WorldNodeHitBox[] = [];
+  const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
   const orderedWorkflowEntries = Array.from(nodeWorkflowCoords.entries())
     .filter(
       ([key, item]) =>
@@ -8446,7 +8729,9 @@ function render2DWorkflowScene(
     ctx.font = `450 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
     const expandedW = 288;
     const fullLines = wrapCjkTextCached(ctx, item.node.content, expandedW - 24, 6);
-    const expandedH = Math.max(CARD_H + 18, 48 + fullLines.length * 16.5 + 24);
+    const linkedSources = resolveNodeLinkedSources(item.node);
+    const sourcesBlockH = computeLinkedSourcesBlockHeight(linkedSources.length);
+    const expandedH = Math.max(CARD_H + 18, 48 + fullLines.length * 16.5 + sourcesBlockH + 24);
     const drawW = CARD_W + (expandedW - CARD_W) * smoothExpand;
     const drawH = CARD_H + (expandedH - CARD_H) * smoothExpand;
 
@@ -8592,6 +8877,29 @@ function render2DWorkflowScene(
       }
     });
 
+    // Clickable @source citation pills inside expanded detail card
+    if (smoothExpand > 0.25 && linkedSources.length > 0) {
+      const sourcesTopY = drawY + 36 + fullLines.length * bodyLineH;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1.0, (smoothExpand - 0.25) / 0.75);
+      drawExpandedCardLinkedSources(
+        ctx,
+        cleanId,
+        item.node.case_id,
+        linkedSources,
+        drawX,
+        sourcesTopY,
+        drawW,
+        clampedBox.centerX,
+        clampedBox.topY,
+        localScale,
+        smoothExpand,
+        item.isSelectable,
+        nextSourceChipHitBoxes,
+      );
+      ctx.restore();
+    }
+
     // Footer Status, Case/Degree Metadata, @source Provenance Indicator & Line Number
     ctx.fillStyle = accent;
     ctx.font = `600 9.8px "JetBrains Mono", "SF Mono", monospace`;
@@ -8601,7 +8909,7 @@ function render2DWorkflowScene(
         : item.effectiveStatus.toUpperCase();
     ctx.fillText(statusFooter, drawX + 12, drawY + drawH - 6.5);
 
-    const srcCount = item.node.sources?.length ?? 0;
+    const srcCount = linkedSources.length;
     if (srcCount > 0) {
       const srcTag = srcCount > 1 ? `SRC×${srcCount}` : "SRC";
       ctx.fillStyle = isOtherDoc ? "rgba(113, 113, 122, 0.14)" : "rgba(129, 140, 248, 0.18)";
@@ -8620,6 +8928,7 @@ function render2DWorkflowScene(
     ctx.restore();
   }
   renderedNodeHitBoxes = nextHitBoxes;
+  renderedSourceChipHitBoxes = nextSourceChipHitBoxes;
 }
 
 // ============================================================================
@@ -8866,7 +9175,14 @@ function render3DIsometricSandboxScene(
 
     const prevExpandMix = nodeInfoExpandMap.get(`3d::${cleanId}`) ?? 0.0;
     const targetExpandMix =
-      docScopeState.isSelectable && (isSelected || isHovered || isHighlightedEntity) ? 1.0 : 0.0;
+      shouldExpandNodeDetailCard({
+        isSelectable: docScopeState.isSelectable,
+        isHovered,
+        isSelected,
+        isShiftPinned: focusedChainMode,
+      }) || isHighlightedEntity
+        ? 1.0
+        : 0.0;
     const nextExpandMix = prevExpandMix + (targetExpandMix - prevExpandMix) * 0.20;
     nodeInfoExpandMap.set(`3d::${cleanId}`, nextExpandMix);
 
@@ -9425,6 +9741,7 @@ function render3DIsometricSandboxScene(
   // ── Layer 3: GPU Per-Pixel SDF Raymarched 3D Sculptures + Smoothly Expanding Full-Info Captions ──
   const gpuNodesRendered = sharedSdfStudioRenderer.renderNodesPass(ctx, sdfScene);
   const nextHitBoxes: WorldNodeHitBox[] = [];
+  const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
 
   // Order caption pass so expanded/selected/hovered cards draw on top of rest pills
   const captionModels = [...sortedModels].sort(
@@ -9442,8 +9759,16 @@ function render3DIsometricSandboxScene(
 
     const smoothExpand = item.expandMix * item.expandMix * (3 - 2 * item.expandMix);
     const localScale = computeAdaptiveDetailCardScale(zoom, smoothExpand);
+    ctx.font = `450 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    const estFullLines = wrapCjkTextCached(ctx, item.node.content, 288 - 24, 6);
+    const estLinkedSources = resolveNodeLinkedSources(item.node);
+    const estSourcesBlockH = computeLinkedSourcesBlockHeight(estLinkedSources.length);
+    const estPlateTargetH = Math.max(
+      76,
+      30 + estFullLines.length * 16.5 + estSourcesBlockH + 26,
+    );
     const estCardW = (132 + (288 - 132) * smoothExpand) * localScale;
-    const estCardH = (21 + (138 - 21) * smoothExpand) * localScale;
+    const estCardH = (21 + (estPlateTargetH - 21) * smoothExpand) * localScale;
     const clampedCard = clampExpandedCardBoxInWorld(
       item.topX,
       item.topY + 13,
@@ -9488,6 +9813,9 @@ function render3DIsometricSandboxScene(
         isHighlightedEntity,
         animTick,
         isOtherDoc,
+        viewportW,
+        viewportH,
+        nextSourceChipHitBoxes,
       );
     } else {
       drawNodeSandboxCaption3D(
@@ -9500,12 +9828,14 @@ function render3DIsometricSandboxScene(
         isOtherDoc,
         viewportW,
         viewportH,
+        nextSourceChipHitBoxes,
       );
     }
 
     ctx.restore();
   }
   renderedNodeHitBoxes = nextHitBoxes;
+  renderedSourceChipHitBoxes = nextSourceChipHitBoxes;
 }
 
 /**
@@ -9882,6 +10212,7 @@ function drawNodeSandboxCaption3D(
   isDimmed = false,
   viewportW = 1280,
   viewportH = 800,
+  targetSourceChipHitBoxes: WorldSourceChipHitBox[] = [],
 ) {
   const accent = isDimmed
     ? "#52525B"
@@ -9942,8 +10273,10 @@ function drawNodeSandboxCaption3D(
   const plateTargetW = 288;
   ctx.font = `450 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   const fullLines = wrapCjkTextCached(ctx, item.node.content, plateTargetW - 24, 6);
+  const linkedSources = resolveNodeLinkedSources(item.node);
+  const sourcesBlockH = computeLinkedSourcesBlockHeight(linkedSources.length);
   const lineH = 16.5;
-  const plateTargetH = Math.max(76, 30 + fullLines.length * lineH + 26);
+  const plateTargetH = Math.max(76, 30 + fullLines.length * lineH + sourcesBlockH + 26);
 
   // Smoothly interpolate card box & corner radius from compact rest pill to full inspection card
   const curW = pillW + (plateTargetW - pillW) * smoothExpand;
@@ -10063,6 +10396,26 @@ function drawNodeSandboxCaption3D(
       ctx.fillText(ln, curX + 12, ly);
     });
 
+    // 2.5) Clickable @source Citation Pills (click to open in Document Preview right drawer)
+    if (smoothExpand > 0.25 && linkedSources.length > 0) {
+      const sourcesTopY = curY + 34 + fullLines.length * lineH;
+      drawExpandedCardLinkedSources(
+        ctx,
+        cleanId,
+        item.node.case_id,
+        linkedSources,
+        curX,
+        sourcesTopY,
+        curW,
+        clamped.centerX,
+        clamped.topY,
+        localScale,
+        smoothExpand,
+        !isDimmed,
+        targetSourceChipHitBoxes,
+      );
+    }
+
     // 3) Bottom Metadata Footer: STATUS · Edge Degree · @source Citations · Case & Line
     const footY = curY + plateTargetH - 8;
     const deg = computeNodeDegreeStats(cleanId);
@@ -10071,7 +10424,7 @@ function drawNodeSandboxCaption3D(
     const statusText = `${item.effectiveStatus.toUpperCase()} · ${deg.total}E`;
     ctx.fillText(statusText, curX + 12, footY);
 
-    const srcCount = item.node.sources?.length ?? 0;
+    const srcCount = linkedSources.length;
     let rightOffset = curX + curW - 11;
     const locLabel = `${item.node.case_id.slice(0, 16)} · L${item.node.line_number}`;
     ctx.font = `500 9.2px "JetBrains Mono", "SF Mono", monospace`;
@@ -10257,12 +10610,16 @@ function drawSkeuomorphicLowPolyNodeModel(
     topY: number;
     node: NodeSpatialLayout;
     effectiveStatus: string;
+    expandMix?: number;
   },
   cleanId: string,
   isFocused: boolean,
   isHighlightedEntity: boolean,
   animTick: number,
   isDimmed = false,
+  viewportW = 1280,
+  viewportH = 800,
+  targetSourceChipHitBoxes: WorldSourceChipHitBox[] = [],
 ) {
   const { wx, wy, wz } = item;
   const phase = computeNodeAnimPhase(cleanId);
@@ -10313,6 +10670,9 @@ function drawSkeuomorphicLowPolyNodeModel(
     isFocused,
     isHighlightedEntity,
     isDimmed,
+    viewportW,
+    viewportH,
+    targetSourceChipHitBoxes,
   );
 }
 
@@ -10533,6 +10893,7 @@ function initPureDocumentDrawerInteractions() {
       dragStartClientX = ev.clientX;
       dragStartWidth = canvasDrawerVisibleWidth();
       editorPane.setAttribute("data-drawer-resizing", "true");
+      document.body.classList.add("ks-drawer-resizing");
     });
 
     window.addEventListener("mousemove", (ev) => {
@@ -10692,6 +11053,7 @@ function initLeftSidebarAndRibbonInteractions() {
       startClientX = ev.clientX;
       startWidth = sidebarEl.getBoundingClientRect().width || sidebarWidthPx;
       workspaceEl.setAttribute("data-sidebar-resizing", "true");
+      document.body.classList.add("ks-drawer-resizing");
     });
 
     resizeHandleEl.addEventListener("dblclick", (ev) => {
@@ -10711,6 +11073,7 @@ function initLeftSidebarAndRibbonInteractions() {
       if (!isResizingSidebar) return;
       isResizingSidebar = false;
       workspaceEl.removeAttribute("data-sidebar-resizing");
+      document.body.classList.remove("ks-drawer-resizing");
       saveSidebarStateToStorage();
       requestAnimationFrame(() => editorView?.requestMeasure());
       if (!sidebarPinnedOpen) {

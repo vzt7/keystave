@@ -1209,6 +1209,9 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     formatTimelineItemSummary,
     resolveTimelineTickIndexFromRatio,
     computeTimelinePlayheadLeftPct,
+    shouldExpandNodeDetailCard,
+    resolveCanvasCursorStyle,
+    resolveNodeLinkedSources,
   } = await import("./index.ts");
   let dockState = { hoverOpen: false, pinnedByClick: false, isOpen: false };
 
@@ -1269,4 +1272,100 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(resolveTimelineTickIndexFromRatio(0.95, 6), 5);
   assert.ok(Math.abs(computeTimelinePlayheadLeftPct(0, 6) - (0.5 / 6) * 100) < 1e-6);
   assert.equal(computeTimelinePlayheadLeftPct(2, 6, 200, 100, 600), 41.66666666666667);
+
+  // 10. Normal Click vs Shift+Click Detail Card Persistence, Linked @source Extraction & Drag Cursor State:
+  // (a) Hover expands detail card; normal click (`isShiftPinned = false`) does NOT pin detail card once hover leaves
+  assert.equal(
+    shouldExpandNodeDetailCard({
+      isSelectable: true,
+      isHovered: true,
+      isSelected: false,
+      isShiftPinned: false,
+    }),
+    true,
+  );
+  assert.equal(
+    shouldExpandNodeDetailCard({
+      isSelectable: true,
+      isHovered: false,
+      isSelected: true,
+      isShiftPinned: false,
+    }),
+    false,
+  );
+  // (b) Shift+Click (`isShiftPinned = true`) pins detail card open even after hover leaves
+  assert.equal(
+    shouldExpandNodeDetailCard({
+      isSelectable: true,
+      isHovered: false,
+      isSelected: true,
+      isShiftPinned: true,
+    }),
+    true,
+  );
+  // (c) Linked @source extraction from `node.sources` and inline `@source:` tokens
+  const linkedSources = resolveNodeLinkedSources({
+    sources: [
+      'sources/2026-06-26-due-diligence-raw.md#L6-L9 "第三方资信穿透核查底稿"',
+    ],
+    content: "尽调发现资质造假 @source:sources/2026-06-17-w-meeting.md#L6-L10",
+  });
+  assert.equal(linkedSources.length, 2);
+  assert.equal(linkedSources[0].relPath, "sources/2026-06-26-due-diligence-raw.md");
+  assert.equal(linkedSources[0].startLine, 6);
+  assert.equal(linkedSources[0].endLine, 9);
+  assert.equal(linkedSources[0].label, "第三方资信穿透核查底稿 · L6-9");
+  assert.equal(linkedSources[1].relPath, "sources/2026-06-17-w-meeting.md");
+
+  // (d) Dragging cursor immediately resolves to `"grabbing"` on drag start and during drag
+  assert.equal(
+    resolveCanvasCursorStyle({
+      isDraggingCanvas: true,
+      isOrbitDragging: false,
+      isDraggingNode: false,
+      isHoveringSourceChip: false,
+      isHoveringNode: false,
+    }),
+    "grabbing",
+  );
+  assert.equal(
+    resolveCanvasCursorStyle({
+      isDraggingCanvas: false,
+      isOrbitDragging: true,
+      isDraggingNode: false,
+      isHoveringSourceChip: false,
+      isHoveringNode: false,
+    }),
+    "grabbing",
+  );
+  assert.equal(
+    resolveCanvasCursorStyle({
+      isDraggingCanvas: false,
+      isOrbitDragging: false,
+      isDraggingNode: true,
+      isHoveringSourceChip: true,
+      isHoveringNode: true,
+    }),
+    "grabbing",
+  );
+  assert.equal(
+    resolveCanvasCursorStyle({
+      isDraggingCanvas: false,
+      isOrbitDragging: false,
+      isDraggingNode: false,
+      isHoveringSourceChip: true,
+      isHoveringNode: true,
+    }),
+    "pointer",
+  );
+  assert.equal(
+    resolveCanvasCursorStyle({
+      isDraggingCanvas: false,
+      isOrbitDragging: false,
+      isDraggingNode: false,
+      isHoveringSourceChip: false,
+      isHoveringNode: true,
+    }),
+    "grab",
+  );
 });

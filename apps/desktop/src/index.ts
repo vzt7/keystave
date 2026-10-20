@@ -30,10 +30,14 @@ export {
   clampExpandedCardBoxInWorld,
   computeSceneTargetWorldBounds,
   resetCameraViewAndFit,
+  shouldExpandNodeDetailCard,
+  resolveCanvasCursorStyle,
+  resolveNodeLinkedSources,
   type CanvasDocScopeMode,
   type ProjectOverviewOpenState,
   type BottomDockOpenState,
   type BottomDockOpenAction,
   type DrawerSegButtonMetric,
+  type LinkedSourceChipSpec,
 } from "./browserEntry.ts";
 

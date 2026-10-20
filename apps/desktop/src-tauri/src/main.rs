@@ -2545,7 +2545,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 3px;
   }
 
-  /* ── Docked Right-Container View Switcher (文档 | 助理) & Agent Panel (#agent-panel-view) ── */
+  /* ── Docked Right-Container View Switcher (文档 | 助理 | Multi-Tab Horizontal Scroll) & Agent Panel (#agent-panel-view) ── */
   .drawer-head {
     height: 38px;
     padding: 0 10px 0 14px;
@@ -2557,6 +2557,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 8px;
     flex-shrink: 0;
     min-width: 0;
+    overflow: hidden;
   }
   .ks-right-drawer-toggle-btn {
     padding: 4.5px 7px;
@@ -2576,32 +2577,47 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .drawer-view-seg {
     position: relative;
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+    display: inline-flex;
+    flex-wrap: nowrap;
     align-items: center;
     background: #050507;
     border: 1px solid var(--border-hairline);
     border-radius: 7px;
     padding: 2px;
-    gap: 0;
-    flex-shrink: 0;
+    gap: 2px;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    scroll-behavior: smooth;
+  }
+  .drawer-view-seg::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
   }
   .drawer-seg-slider {
     position: absolute;
     top: 2px;
     bottom: 2px;
-    left: 2px;
-    width: calc(50% - 2px);
+    left: 0;
+    width: var(--seg-slider-w, calc(50% - 3px));
+    transform: translate3d(var(--seg-slider-x, 2px), 0, 0);
     border-radius: 5px;
     background: #171722;
     border: 1px solid rgba(255, 255, 255, 0.13);
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48);
-    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    transition:
+      transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
     pointer-events: none;
     z-index: 0;
   }
   .obsidian-editor-pane[data-right-view="agent"] .drawer-seg-slider {
-    transform: translateX(100%);
+    transform: translate3d(var(--seg-slider-x, calc(100% + 4px)), 0, 0);
   }
   .drawer-seg-btn {
     position: relative;
@@ -2620,6 +2636,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
+    flex: 0 0 auto;
+    flex-shrink: 0;
     transition: color 0.18s ease;
   }
   .drawer-seg-btn:hover {
@@ -6986,24 +7004,16 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       <section class="obsidian-editor-pane canvas-doc-drawer" id="obsidian-editor-pane" data-drawer-state="expanded" data-drawer-layout="real-width-content-drawer" data-expand-trigger="hover-plus-click" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click" data-right-view="doc">
         <div class="drawer-edge-grip" role="separator" aria-orientation="vertical"></div>
         <header class="drawer-head">
-          <div class="drawer-view-seg" role="tablist" aria-label="Right panel view">
+          <div class="drawer-view-seg" id="drawer-view-seg" role="tablist" aria-label="Right panel view" data-overflow-x="scroll-hidden">
             <span class="drawer-seg-slider" aria-hidden="true"></span>
             <button type="button" class="drawer-seg-btn active" data-right-view-btn="doc"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span data-i18n="panel.doc">文档</span></button>
             <button type="button" class="drawer-seg-btn" data-right-view-btn="agent" data-byok-ready="false"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="12" x="4" y="8" rx="3"/><path d="M12 4v4"/><path d="M9 4h6"/><circle cx="9.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><path d="M2 14h2"/><path d="M20 14h2"/></svg><span data-i18n="panel.agent">助理</span></button>
-          </div>
-          <div class="drawer-head-actions" data-for="doc">
-            <button type="button" class="dh-icon-btn" id="toggle-raw-yaml-btn" title="YAML Frontmatter"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_code_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg></button>
-            <button type="button" class="dh-icon-btn" id="drawer-full-preview-btn" title="Full Document Preview (⌘\)"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_fullscreen_2_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg></button>
-            <button type="button" class="dh-icon-btn" id="drawer-collapse-peek-btn" title="Collapse"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_arrow_to_right_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 4v16"/><path d="M4 12h12"/><path d="m11 7 5 5-5 5"/></svg></button>
           </div>
           <div class="drawer-head-actions" data-for="agent">
             <div class="ap-subview-seg" role="tablist">
               <button type="button" class="active" data-agent-subview-btn="chat"><span data-i18n="agent.chat">对话</span></button>
               <button type="button" data-agent-subview-btn="activity"><span data-i18n="agent.activity">活动</span><span class="ap-unread" id="agent-activity-unread"></span></button>
             </div>
-            <button type="button" class="dh-icon-btn" id="agent-new-thread-btn" title="New chat"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_add_circle_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8"/><path d="M8 12h8"/></svg></button>
-            <button type="button" class="dh-icon-btn" id="agent-focus-mode-btn" title="Focus mode"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_fullscreen_2_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg></button>
-            <button type="button" class="dh-icon-btn" id="agent-collapse-btn" title="Collapse (⌘J)"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_arrow_to_right_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 4v16"/><path d="M4 12h12"/><path d="m11 7 5 5-5 5"/></svg></button>
           </div>
         </header>
 

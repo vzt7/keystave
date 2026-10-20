@@ -193,7 +193,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
 
       <section class="obsidian-editor-pane canvas-doc-drawer" data-drawer-state="expanded" data-drawer-layout="real-width-content-drawer" data-expand-trigger="hover-plus-click" data-drawer-container="pure-doc-drag-width" data-drawer-border="faded-unhovered" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click" data-drawer-state-memory="preserved" data-view-switch="gpu-translate3d-crossfade" data-preview-bleed="100%" data-right-view="doc" data-agent-workbench="true" data-external-agent-bridge="true">
         <header class="drawer-head">
-          <div class="drawer-view-seg" role="tablist">
+          <div class="drawer-view-seg" id="drawer-view-seg" role="tablist" data-overflow-x="scroll-hidden">
             <span class="drawer-seg-slider" aria-hidden="true"></span>
             <button type="button" class="drawer-seg-btn active" data-right-view-btn="doc">${Icons.fileText} Document</button>
             <button type="button" class="drawer-seg-btn" data-right-view-btn="agent" data-byok-ready="${snapshot.byok?.byok_configured ? "true" : "false"}">${Icons.robot} Agent</button>

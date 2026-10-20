@@ -1082,7 +1082,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.deepEqual(ovState, { hoverOpen: false, pinnedByClick: false, isOpen: false });
 
   // 6. Top-right persistent drawer toggle (`#toggle-right-drawer-btn`) collapses/expands the real-width right content drawer
-  const { stepRightDrawerToggleState } = await import("./index.ts");
+  const { stepRightDrawerToggleState, computeDrawerSegSliderStyle } = await import("./index.ts");
   assert.deepEqual(stepRightDrawerToggleState("canvas", "expanded"), {
     stageMode: "canvas",
     drawerState: "closed",
@@ -1098,4 +1098,30 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     drawerState: "closed",
     isOpen: false,
   });
+
+  // 7. Drawer header (`#drawer-view-seg`) has no right-side 3-icon action buttons and supports N-button horizontal overflow with hidden scrollbar
+  assert.ok(hudHtml.includes('id="drawer-view-seg"'));
+  assert.ok(hudHtml.includes('data-overflow-x="scroll-hidden"'));
+  assert.equal(hudHtml.includes('id="toggle-raw-yaml-btn"'), false);
+  assert.equal(hudHtml.includes('id="drawer-full-preview-btn"'), false);
+  assert.equal(hudHtml.includes('id="drawer-collapse-peek-btn"'), false);
+  assert.equal(hudHtml.includes('id="agent-new-thread-btn"'), false);
+  assert.equal(hudHtml.includes('id="agent-focus-mode-btn"'), false);
+  assert.equal(hudHtml.includes('id="agent-collapse-btn"'), false);
+
+  const fourTabMetrics = [
+    { offsetLeft: 2, offsetWidth: 64 },
+    { offsetLeft: 68, offsetWidth: 68 },
+    { offsetLeft: 138, offsetWidth: 82 },
+    { offsetLeft: 222, offsetWidth: 74 },
+  ];
+  assert.deepEqual(computeDrawerSegSliderStyle(0, fourTabMetrics), {
+    widthPx: 64,
+    translateXPx: 2,
+  });
+  assert.deepEqual(computeDrawerSegSliderStyle(2, fourTabMetrics), {
+    widthPx: 82,
+    translateXPx: 138,
+  });
+  assert.equal(computeDrawerSegSliderStyle(4, fourTabMetrics), null);
 });

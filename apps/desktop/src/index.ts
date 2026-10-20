@@ -32,6 +32,7 @@ export {
   computeSceneTargetWorldBounds,
   resetCameraViewAndFit,
   shouldExpandNodeDetailCard,
+  applyCanvasNodeSelection,
   resolveCanvasCursorStyle,
   resolveNodeLinkedSources,
   type CanvasDocScopeMode,
@@ -41,5 +42,6 @@ export {
   type NodeTemporalTransitionState,
   type DrawerSegButtonMetric,
   type LinkedSourceChipSpec,
+  type CanvasNodeSelectionState,
 } from "./browserEntry.ts";
 

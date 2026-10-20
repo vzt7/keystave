@@ -856,13 +856,20 @@ let sidebarHoverOpen = false;
 let isResizingSidebar = false;
 let activeSidebarTab: SidebarTabId = "docs";
 
-// ── Authoritative Zero-Gradient Chronograph Timeline State ──
+// ── Authoritative Zero-Gradient Chronograph Timeline State & Smooth Temporal Morph ──
 let timelinePoints: TimelineKeyframePoint[] = [];
 let timelinePlaying = false;
 let timelinePlaybackSpeed = 1.0;
 let timelinePlayTimer: ReturnType<typeof setInterval> | null = null;
-let temporalWaveAlpha = 0.0;
-let temporalWaveRadius = 0.0;
+let lastFrameDt = 1 / 60;
+
+export interface NodeTemporalTransitionState {
+  presence: number;
+  pulse: number;
+  accentHex: string;
+}
+
+const nodeTemporalStateMap = new Map<string, NodeTemporalTransitionState>();
 
 // ── 3D Isometric Low-Poly Sandbox vs. 2D Workflow UX + Unified View Presets ──
 let activeViewMode: "2d" | "3d" = "3d";
@@ -1029,20 +1036,6 @@ export function setActiveBottomDockTab(tabId: string) {
       const isMatch = panel.getAttribute("data-bottom-dock-panel") === normalizedTab;
       panel.classList.toggle("active", isMatch);
     });
-  const previewContainer = document.getElementById("bottom-dock-preview");
-  if (previewContainer) {
-    let matchedHasPreview = false;
-    previewContainer
-      .querySelectorAll<HTMLElement>("[data-bottom-dock-preview-for]")
-      .forEach((slot) => {
-        const isMatch = slot.getAttribute("data-bottom-dock-preview-for") === normalizedTab;
-        slot.hidden = !isMatch;
-        if (isMatch && (slot.textContent || "").trim().length > 0) {
-          matchedHasPreview = true;
-        }
-      });
-    previewContainer.setAttribute("data-has-preview", matchedHasPreview ? "true" : "false");
-  }
   const summaryContainer = document.getElementById("bottom-dock-summary");
   if (summaryContainer) {
     let matchedHasContent = false;
@@ -2353,9 +2346,70 @@ function computeDynamicTimelinePoints(): TimelineKeyframePoint[] {
   return points;
 }
 
-function triggerTemporalWave() {
-  temporalWaveAlpha = 0.85;
-  temporalWaveRadius = 24;
+export function stepNodeTemporalTransition(
+  prev: NodeTemporalTransitionState | undefined,
+  targetVisible: boolean,
+  targetAccentHex: string,
+  dt = 1 / 60,
+): NodeTemporalTransitionState {
+  const targetPresence = targetVisible ? 1.0 : 0.0;
+  if (!prev) {
+    return {
+      presence: targetPresence,
+      pulse: 0.0,
+      accentHex: targetAccentHex,
+    };
+  }
+  const safeDt = Math.max(0.001, Math.min(0.08, Number.isFinite(dt) ? dt : 1 / 60));
+  const alpha = Math.min(1.0, 1.0 - Math.exp(-13.5 * safeDt));
+  const nextPresence = prev.presence + (targetPresence - prev.presence) * alpha;
+  const snappedPresence =
+    Math.abs(targetPresence - nextPresence) < 0.003 ? targetPresence : nextPresence;
+  const nextPulse = prev.pulse > 0.004 ? prev.pulse * Math.exp(-2.8 * safeDt) : 0.0;
+  const nextAccentHex =
+    prev.accentHex.toLowerCase() === targetAccentHex.toLowerCase()
+      ? targetAccentHex
+      : lerpHexColor(prev.accentHex, targetAccentHex, Math.min(1.0, alpha * 1.15));
+  return {
+    presence: snappedPresence,
+    pulse: nextPulse,
+    accentHex: nextAccentHex,
+  };
+}
+
+function triggerSmoothTemporalSliceTransition(pt: TimelineKeyframePoint | undefined) {
+  cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.45);
+  if (!SNAP?.scene?.nodes) return;
+  const sliceIds = new Set(
+    (pt?.nodeIds ?? [])
+      .filter((id) => id !== "ALL")
+      .map((id) => id.replace(/^#/, "")),
+  );
+  const targetDate = pt?.date ?? null;
+  for (const n of SNAP.scene.nodes) {
+    const cleanId = n.node_id.replace(/^#/, "");
+    const key = `${cleanId}::${n.branch_id}`;
+    const isDirectSliceEvent =
+      sliceIds.has(cleanId) ||
+      (targetDate !== null &&
+        (n.event_time === targetDate ||
+          n.recorded_at.slice(0, 10) === targetDate ||
+          (n.invalidated_at && n.invalidated_at.slice(0, 10) === targetDate)));
+    const existing = nodeTemporalStateMap.get(key);
+    if (existing) {
+      if (isDirectSliceEvent) {
+        existing.pulse = 1.0;
+      } else if (targetDate === null && existing.presence < 0.95) {
+        existing.pulse = 0.85;
+      }
+    } else if (isDirectSliceEvent) {
+      nodeTemporalStateMap.set(key, {
+        presence: 0.0,
+        pulse: 1.0,
+        accentHex: statusAccentColor(n.status, n.branch_id),
+      });
+    }
+  }
 }
 
 function applyScrubberIndex(idx: number, announceToast = false) {
@@ -2370,7 +2424,7 @@ function applyScrubberIndex(idx: number, announceToast = false) {
   }
 
   updateKineticTrackVisuals(clampedIdx, timelinePoints.length);
-  triggerTemporalWave();
+  triggerSmoothTemporalSliceTransition(pt);
   void callIpc("set_scrubber_timestamp", { timestamp: pt?.date ?? null });
 
   if (announceToast) {
@@ -2381,8 +2435,6 @@ function applyScrubberIndex(idx: number, announceToast = false) {
   }
 }
 
-let hoveredTimelineTickIdx: number | null = null;
-let lastTimelineStepsSignature = "";
 let lastTimelineRulerSignature = "";
 
 export function resolveTimelineTickIndexFromRatio(
@@ -2416,47 +2468,6 @@ export function computeTimelinePlayheadLeftPct(
   return ((clampedIdx + 0.5) / totalCount) * 100;
 }
 
-function syncTimelineCenterPreview(
-  previewIdx: number,
-  activeIdx: number,
-  isHoverPreview = false,
-) {
-  const previewWrap = document.getElementById("bottom-dock-preview");
-  const stepsEl = document.getElementById("timeline-preview-steps");
-  const summaryEl = document.getElementById("timeline-active-summary");
-  const nodesEl = document.getElementById("timeline-preview-nodes");
-  const pt = timelinePoints[previewIdx] ?? timelinePoints[activeIdx];
-
-  if (previewWrap) {
-    previewWrap.setAttribute("data-preview-state", isHoverPreview ? "hover" : "active");
-  }
-  if (summaryEl && pt) {
-    const nextSummary = pt.date ? `${pt.label} · ${pt.summary}` : pt.summary;
-    if (summaryEl.textContent !== nextSummary) {
-      summaryEl.textContent = nextSummary;
-    }
-    summaryEl.title = pt.summary;
-  }
-  if (nodesEl && pt) {
-    const visibleChips = pt.nodeIds.filter((id) => id !== "ALL").slice(0, 4);
-    const nextNodesHtml = visibleChips
-      .map((id) => `<span class="aeon-preview-node-chip">${escapeHtml(id)}</span>`)
-      .join("");
-    if (nodesEl.innerHTML !== nextNodesHtml) {
-      nodesEl.innerHTML = nextNodesHtml;
-    }
-  }
-  if (stepsEl) {
-    stepsEl
-      .querySelectorAll<HTMLElement>(".aeon-preview-step")
-      .forEach((stepBtn) => {
-        const idx = Number(stepBtn.dataset.previewIdx ?? -1);
-        stepBtn.classList.toggle("active", idx === previewIdx);
-        stepBtn.classList.toggle("passed", idx <= activeIdx);
-      });
-  }
-}
-
 function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
   const fillEl = document.getElementById("kinetic-track-fill");
   const thumbEl = document.getElementById("kinetic-thumb-beacon");
@@ -2464,6 +2475,7 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
   const rulerEl = document.getElementById("aeon-timeline-ticks");
   const labelEl = document.getElementById("time-scrubber-label");
   const textEl = document.getElementById("time-scrubber-text");
+  const summaryEl = document.getElementById("timeline-active-summary");
 
   let activeTickEl: HTMLElement | null = null;
   if (rulerEl) {
@@ -2497,13 +2509,12 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
   if (textEl) {
     textEl.textContent = pt?.date ? `${t("timeline.slicePrefix")}${pt.date}` : t("timeline.liveHead");
   }
-  const previewIdx =
-    hoveredTimelineTickIdx !== null &&
-    hoveredTimelineTickIdx >= 0 &&
-    hoveredTimelineTickIdx < totalCount
-      ? hoveredTimelineTickIdx
-      : activeIdx;
-  syncTimelineCenterPreview(previewIdx, activeIdx, hoveredTimelineTickIdx !== null);
+  if (summaryEl && pt) {
+    if (summaryEl.textContent !== pt.summary) {
+      summaryEl.textContent = pt.summary;
+    }
+    summaryEl.title = pt.summary;
+  }
 }
 
 function renderAeonTimelineRuler(activeScrubberDate: string | null) {
@@ -2522,41 +2533,6 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
   if (slider) {
     slider.max = String(Math.max(1, timelinePoints.length - 1));
     slider.value = String(activeIdx);
-  }
-
-  const stepsSignature = timelinePoints
-    .map((pt) => `${pt.date ?? "LIVE"}:${pt.label}:${pt.summary}`)
-    .join("|");
-
-  const stepsEl = document.getElementById("timeline-preview-steps");
-  if (stepsEl && lastTimelineStepsSignature !== stepsSignature) {
-    lastTimelineStepsSignature = stepsSignature;
-    stepsEl.innerHTML = timelinePoints
-      .map((pt, idx) => {
-        const isSelected = idx === activeIdx;
-        const isPassed = idx <= activeIdx;
-        return `<button type="button" class="aeon-preview-step ${isSelected ? "active" : ""} ${isPassed ? "passed" : ""}" data-preview-idx="${idx}" title="${escapeHtml(pt.summary)}"><i class="aeon-preview-step-dot"></i><span>${escapeHtml(pt.label)}</span></button>`;
-      })
-      .join("");
-    stepsEl.querySelectorAll<HTMLButtonElement>(".aeon-preview-step").forEach((btn) => {
-      const idx = Number(btn.dataset.previewIdx ?? timelinePoints.length - 1);
-      btn.onclick = () => {
-        stopTimelinePlayback();
-        applyScrubberIndex(idx, true);
-      };
-      btn.onmouseenter = () => {
-        hoveredTimelineTickIdx = idx;
-        const curSlider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
-        const curActive = curSlider ? Number(curSlider.value) : activeIdx;
-        syncTimelineCenterPreview(idx, curActive, true);
-      };
-      btn.onmouseleave = () => {
-        hoveredTimelineTickIdx = null;
-        const curSlider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
-        const curActive = curSlider ? Number(curSlider.value) : activeIdx;
-        syncTimelineCenterPreview(curActive, curActive, false);
-      };
-    });
   }
 
   const metricsEl = document.getElementById("timeline-metrics-strip");
@@ -2622,10 +2598,6 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
       };
 
       el.onmouseenter = () => {
-        hoveredTimelineTickIdx = idx;
-        const curSlider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
-        const curActive = curSlider ? Number(curSlider.value) : activeIdx;
-        syncTimelineCenterPreview(idx, curActive, true);
         if (!popoverEl || !pt) return;
         const chips = pt.nodeIds
           .slice(0, 6)
@@ -2650,10 +2622,6 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
       };
 
       el.onmouseleave = () => {
-        hoveredTimelineTickIdx = null;
-        const curSlider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
-        const curActive = curSlider ? Number(curSlider.value) : activeIdx;
-        syncTimelineCenterPreview(curActive, curActive, false);
         popoverEl?.classList.remove("visible");
       };
     });
@@ -2666,10 +2634,10 @@ function updatePlayButtonUi() {
   const playBtn = document.getElementById("timeline-play-btn");
   if (!playBtn) return;
   if (timelinePlaying) {
-    playBtn.innerHTML = `<svg class="ks-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg><span>${escapeHtml(t("timeline.pause"))}</span>`;
+    playBtn.innerHTML = `<svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg><span>${escapeHtml(t("timeline.pause"))}</span>`;
     playBtn.classList.add("playing");
   } else {
-    playBtn.innerHTML = `<svg class="ks-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>${escapeHtml(t("timeline.play"))}</span>`;
+    playBtn.innerHTML = `<svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg><span>${escapeHtml(t("timeline.play"))}</span>`;
     playBtn.classList.remove("playing");
   }
 }
@@ -4806,7 +4774,7 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
       applyScrubberIndex(idx, true);
     } else {
       await callIpc("set_scrubber_timestamp", { timestamp: targetDate });
-      triggerTemporalWave();
+      triggerSmoothTemporalSliceTransition(undefined);
       showToast(targetDate ? `${t("timeline.slicePrefix")}${targetDate}` : t("timeline.liveHead"), "TIMELINE");
     }
     renderAgentContextBar();
@@ -5361,7 +5329,6 @@ function detectExternalAgentMutationAndFollow() {
   }
   showToast(latest.summary, latest.source_channel.replace(/^mcp:/, "").toUpperCase());
   if (autoFollowExternalAgent) {
-    triggerTemporalWave();
     cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.9);
     const nodeMatch = latest.summary.match(/#([a-z0-9-]+)/i);
     if (nodeMatch) {
@@ -7927,11 +7894,7 @@ function startDioramaAndBoardLoop() {
     if (Math.abs(targetMorph - modeMorph) < 0.002) {
       modeMorph = targetMorph;
     }
-
-    if (temporalWaveAlpha > 0.01) {
-      temporalWaveRadius += 26;
-      temporalWaveAlpha *= 0.92;
-    }
+    lastFrameDt = dt;
 
     ctx!.save();
     ctx!.scale(dpr, dpr);
@@ -7956,18 +7919,6 @@ function startDioramaAndBoardLoop() {
     }
 
     ctx!.restore();
-
-    // 3. Screen-Space Temporal Ripple
-    if (temporalWaveAlpha > 0.02) {
-      ctx!.save();
-      ctx!.strokeStyle = `rgba(245, 158, 11, ${temporalWaveAlpha * 0.45})`;
-      ctx!.lineWidth = 2;
-      ctx!.beginPath();
-      ctx!.arc(w * 0.44, h * 0.5, temporalWaveRadius, 0, Math.PI * 2);
-      ctx!.stroke();
-      ctx!.restore();
-    }
-
     ctx!.restore();
     requestAnimationFrame(renderFrame);
   }
@@ -8256,6 +8207,9 @@ function render2DWorkflowScene(
       outPortY: number;
       node: NodeSpatialLayout;
       effectiveStatus: string;
+      smoothAccent: string;
+      temporalPresence: number;
+      temporalPulse: number;
       inSpotlight: boolean;
       spotMix: number;
       emphMix: number;
@@ -8294,11 +8248,12 @@ function render2DWorkflowScene(
     });
   }
 
-  const visibleNodes: Array<{ n: NodeSpatialLayout; territoryKey: string }> = [];
+  const mappedNodes: Array<{
+    n: NodeSpatialLayout;
+    territoryKey: string;
+    isReachedAtScrubber: boolean;
+  }> = [];
   for (const n of SNAP.scene.nodes) {
-    if (scrubDate && n.event_time && n.event_time > scrubDate && n.recorded_at > scrubDate) {
-      continue;
-    }
     let territoryKey = n.case_id;
     if (!territories.has(territoryKey)) {
       const matched = Array.from(territories.values()).find(
@@ -8311,11 +8266,17 @@ function render2DWorkflowScene(
       }
     }
     if (!territories.has(territoryKey)) continue;
-    visibleNodes.push({ n, territoryKey });
+    const isReachedAtScrubber = !(
+      scrubDate &&
+      n.event_time &&
+      n.event_time > scrubDate &&
+      n.recorded_at > scrubDate
+    );
+    mappedNodes.push({ n, territoryKey, isReachedAtScrubber });
     territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);
   }
 
-  visibleNodes.forEach(({ n, territoryKey }, globalIdx) => {
+  mappedNodes.forEach(({ n, territoryKey, isReachedAtScrubber }, globalIdx) => {
     const tinfo = territories.get(territoryKey)!;
     const scopeInfo = getTerritoryScope(tinfo);
     const isOtherDoc = scopeInfo.isDimmedOtherDoc;
@@ -8334,8 +8295,25 @@ function render2DWorkflowScene(
     }
 
     const cleanId = n.node_id.replace(/^#/, "");
-    const isHovered = !isOtherDoc && cleanId === hoveredNodeId;
-    const isSelected = !isOtherDoc && cleanId === selectedCleanId;
+    const targetAccentHex = statusAccentColor(effectiveStatus, n.branch_id);
+    const temporalKey = `${cleanId}::${n.branch_id}`;
+    const temporalState = stepNodeTemporalTransition(
+      nodeTemporalStateMap.get(temporalKey),
+      isReachedAtScrubber,
+      targetAccentHex,
+      lastFrameDt,
+    );
+    nodeTemporalStateMap.set(temporalKey, temporalState);
+    if (temporalState.presence < 0.012 && !isReachedAtScrubber) {
+      return;
+    }
+    const smoothPresence =
+      temporalState.presence * temporalState.presence * (3 - 2 * temporalState.presence);
+    const slicePulseLift = Math.sin(temporalState.pulse * Math.PI) * 4.5;
+    const entranceLift = (1.0 - smoothPresence) * 9.0;
+
+    const isHovered = !isOtherDoc && isReachedAtScrubber && cleanId === hoveredNodeId;
+    const isSelected = !isOtherDoc && isReachedAtScrubber && cleanId === selectedCleanId;
 
     // Item 5: Single-node hover lift animation (only the hovered node itself floats upward!)
     const curLift = nodeHoverLiftMap.get(`2d::${cleanId}`) ?? 0;
@@ -8365,12 +8343,14 @@ function render2DWorkflowScene(
     const baseCardX = smoothPos.wx;
     const baseCardY = smoothPos.wy;
     const cardX = baseCardX;
-    const cardY = baseCardY - nextLift;
+    const cardY = baseCardY - nextLift - slicePulseLift + entranceLift;
 
     const bnd = territoryBounds.get(territoryKey);
     if (bnd) {
-      bnd.nodeCount++;
-      if (isHovered || isSelected) {
+      if (isReachedAtScrubber) {
+        bnd.nodeCount++;
+      }
+      if (isHovered || isSelected || temporalState.pulse > 0.25) {
         bnd.hasFocusedOrHoveredNode = true;
       }
       bnd.minX = Math.min(bnd.minX, baseCardX - padCfg.padX);
@@ -8386,7 +8366,14 @@ function render2DWorkflowScene(
     nodeSpotlightMixMap.set(`2d::${cleanId}`, nextSpotMix);
 
     const prevEmphMix = nodeEmphasisMixMap.get(`2d::${cleanId}`) ?? 0.0;
-    const targetEmphMix = isSelected ? 1.0 : isHovered ? 0.85 : focusedChainMode && inSpotlight && selectedCleanId !== null ? 0.55 : 0.0;
+    const baseTargetEmph = isSelected
+      ? 1.0
+      : isHovered
+        ? 0.85
+        : focusedChainMode && inSpotlight && selectedCleanId !== null
+          ? 0.55
+          : 0.0;
+    const targetEmphMix = Math.max(baseTargetEmph, isOtherDoc ? 0.0 : temporalState.pulse * 0.72);
     const nextEmphMix = prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
     nodeEmphasisMixMap.set(`2d::${cleanId}`, nextEmphMix);
 
@@ -8413,14 +8400,17 @@ function render2DWorkflowScene(
       outPortY: cardY + CARD_H * 0.5,
       node: n,
       effectiveStatus,
+      smoothAccent: temporalState.accentHex,
+      temporalPresence: smoothPresence,
+      temporalPulse: temporalState.pulse,
       inSpotlight,
       spotMix: nextSpotMix,
       emphMix: nextEmphMix,
       expandMix: nextExpandMix,
-      hoverLift: nextLift,
+      hoverLift: nextLift + slicePulseLift,
       isActiveDoc: scopeInfo.isActiveDoc,
       isOtherDoc,
-      isSelectable: scopeInfo.isSelectable,
+      isSelectable: scopeInfo.isSelectable && smoothPresence > 0.45,
     };
 
     nodeWorkflowCoords.set(`${cleanId}::${n.branch_id}`, entry);
@@ -8587,8 +8577,10 @@ function render2DWorkflowScene(
       spotlightSet.has(tClean);
 
     // Smooth per-frame interpolation for edge brightness (`edgeHighlightMixMap`) and particle intensity (`edgeParticleMixMap`)
+    const edgeTemporalPresence = Math.min(s.temporalPresence, tNode.temporalPresence);
+    const edgeSlicePulse = Math.max(s.temporalPulse, tNode.temporalPulse);
     const edgeKey = `2d::${sClean}->${tClean}::${e.branch_id}`;
-    const targetHighlight = touchesOtherDoc
+    const baseTargetHighlight = touchesOtherDoc
       ? 0.0
       : selectedCleanId !== null
         ? isDirectSelected
@@ -8599,11 +8591,14 @@ function render2DWorkflowScene(
         : isDirectHovered
           ? 0.65
           : 0.32;
+    const targetHighlight = touchesOtherDoc
+      ? 0.0
+      : Math.max(baseTargetHighlight, edgeSlicePulse * 0.72);
     const prevHighlight = edgeHighlightMixMap.get(edgeKey) ?? targetHighlight;
     const smoothHighlight = prevHighlight + (targetHighlight - prevHighlight) * 0.20;
     edgeHighlightMixMap.set(edgeKey, smoothHighlight);
 
-    const targetParticle = touchesOtherDoc
+    const baseTargetParticle = touchesOtherDoc
       ? 0.0
       : selectedCleanId !== null
         ? isDirectSelected
@@ -8618,6 +8613,9 @@ function render2DWorkflowScene(
             : activeEdgeIntensity === "minimal"
               ? 0.0
               : 0.34;
+    const targetParticle = touchesOtherDoc
+      ? 0.0
+      : Math.max(baseTargetParticle, edgeSlicePulse * 0.85);
     const prevParticle = edgeParticleMixMap.get(edgeKey) ?? targetParticle;
     const smoothParticle = prevParticle + (targetParticle - prevParticle) * 0.18;
     edgeParticleMixMap.set(edgeKey, smoothParticle);
@@ -8646,11 +8644,12 @@ function render2DWorkflowScene(
       0,
     );
 
-    const edgeAlpha = touchesOtherDoc
-      ? bothOtherDoc
-        ? 0.14
-        : 0.22
-      : 0.26 + smoothHighlight * 0.68;
+    const edgeAlpha =
+      (touchesOtherDoc
+        ? bothOtherDoc
+          ? 0.14
+          : 0.22
+        : 0.26 + smoothHighlight * 0.68) * edgeTemporalPresence;
 
     ctx.save();
     ctx.globalAlpha = edgeAlpha;
@@ -8666,8 +8665,8 @@ function render2DWorkflowScene(
     ctx.stroke();
     ctx.setLineDash([]);
 
-    if (smoothParticle > 0.03) {
-      const particleAlpha = Math.min(0.96, smoothParticle * 0.96);
+    if (smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
+      const particleAlpha = Math.min(0.96, smoothParticle * 0.96) * edgeTemporalPresence;
       const tPulse = (animTick * (0.20 + smoothHighlight * 0.12)) % 1.0;
       const p = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, tPulse);
       ctx.save();
@@ -8679,11 +8678,11 @@ function render2DWorkflowScene(
       ctx.restore();
     }
 
-    if (smoothHighlight > 0.52) {
+    if (smoothHighlight > 0.52 && edgeTemporalPresence > 0.15) {
       const mid = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.5);
       const relLabel = isNeg ? `! ${e.relation}` : e.relation;
       ctx.save();
-      ctx.globalAlpha = Math.min(1.0, (smoothHighlight - 0.52) * 2.1);
+      ctx.globalAlpha = Math.min(1.0, (smoothHighlight - 0.52) * 2.1) * edgeTemporalPresence;
       ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
       const tw = ctx.measureText(relLabel).width + 10;
       ctx.fillStyle = "#0D0D12";
@@ -8720,9 +8719,7 @@ function render2DWorkflowScene(
     const isSelected = !isOtherDoc && selectedCleanId === cleanId;
     const isHovered = !isOtherDoc && hoveredNodeId === cleanId;
     const isEmphasized = isSelected || isHovered || item.emphMix > 0.35;
-    const accent = isOtherDoc
-      ? "#52525B"
-      : statusAccentColor(item.effectiveStatus, item.node.branch_id);
+    const accent = isOtherDoc ? "#52525B" : item.smoothAccent;
 
     const smoothExpand = item.expandMix * item.expandMix * (3 - 2 * item.expandMix);
     const localScale = computeAdaptiveDetailCardScale(zoom, smoothExpand);
@@ -8756,24 +8753,26 @@ function render2DWorkflowScene(
     const hitMaxX = Math.max(item.wx + CARD_W, worldBoxX + worldCardW);
     const hitMaxY = Math.max(item.wy + CARD_H, worldBoxY + worldCardH);
 
-    nextHitBoxes.push({
-      node_id: cleanId,
-      branch_id: item.node.branch_id,
-      case_id: item.node.case_id,
-      line_number: item.node.line_number,
-      nodeWx: item.nodeWx,
-      nodeWy: item.nodeWy,
-      wx: hitMinX,
-      wy: hitMinY,
-      ww: hitMaxX - hitMinX,
-      wh: hitMaxY - hitMinY,
-      isActiveDoc: item.isActiveDoc,
-      isSelectable: item.isSelectable,
-    });
+    if (item.temporalPresence > 0.45) {
+      nextHitBoxes.push({
+        node_id: cleanId,
+        branch_id: item.node.branch_id,
+        case_id: item.node.case_id,
+        line_number: item.node.line_number,
+        nodeWx: item.nodeWx,
+        nodeWy: item.nodeWy,
+        wx: hitMinX,
+        wy: hitMinY,
+        ww: hitMaxX - hitMinX,
+        wh: hitMaxY - hitMinY,
+        isActiveDoc: item.isActiveDoc,
+        isSelectable: item.isSelectable,
+      });
+    }
 
     ctx.save();
-    // Smooth spotlight alpha transition: 0.68 at context rest -> 1.0 when in spotlight
-    ctx.globalAlpha = isOtherDoc ? 0.28 : 0.68 + item.spotMix * 0.32;
+    // Smooth spotlight & temporal presence alpha transition
+    ctx.globalAlpha = (isOtherDoc ? 0.28 : 0.68 + item.spotMix * 0.32) * item.temporalPresence;
 
     // Left Input Port Handle (○) & Right Output Port Handle (●) anchored to workflow spline ports
     ctx.fillStyle = "#09090C";
@@ -9026,6 +9025,9 @@ function render3DIsometricSandboxScene(
       roofY: number;
       node: NodeSpatialLayout;
       effectiveStatus: string;
+      smoothAccent: string;
+      temporalPresence: number;
+      temporalPulse: number;
       inSpotlight: boolean;
       spotMix: number;
       emphMix: number;
@@ -9062,11 +9064,12 @@ function render3DIsometricSandboxScene(
     });
   }
 
-  const visibleNodes: Array<{ n: NodeSpatialLayout; territoryKey: string }> = [];
+  const mappedNodes: Array<{
+    n: NodeSpatialLayout;
+    territoryKey: string;
+    isReachedAtScrubber: boolean;
+  }> = [];
   for (const n of SNAP.scene.nodes) {
-    if (scrubDate && n.event_time && n.event_time > scrubDate && n.recorded_at > scrubDate) {
-      continue;
-    }
     let territoryKey = n.case_id;
     if (!territories.has(territoryKey)) {
       const matched = Array.from(territories.values()).find(
@@ -9079,11 +9082,17 @@ function render3DIsometricSandboxScene(
       }
     }
     if (!territories.has(territoryKey)) continue;
-    visibleNodes.push({ n, territoryKey });
+    const isReachedAtScrubber = !(
+      scrubDate &&
+      n.event_time &&
+      n.event_time > scrubDate &&
+      n.recorded_at > scrubDate
+    );
+    mappedNodes.push({ n, territoryKey, isReachedAtScrubber });
     territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);
   }
 
-  visibleNodes.forEach(({ n, territoryKey }, globalIdx) => {
+  mappedNodes.forEach(({ n, territoryKey, isReachedAtScrubber }, globalIdx) => {
     const tinfo = territories.get(territoryKey)!;
     const localIdx = territoryCounter.get(territoryKey) ?? 0;
     territoryCounter.set(territoryKey, localIdx + 1);
@@ -9101,8 +9110,30 @@ function render3DIsometricSandboxScene(
 
     const docScopeState = getTerritoryScope(tinfo);
     const cleanId = n.node_id.replace(/^#/, "");
-    const isHovered = docScopeState.isSelectable && cleanId === hoveredNodeId;
-    const isSelected = docScopeState.isSelectable && cleanId === selectedCleanId;
+    const targetAccentHex = lerpHexColor(
+      statusAccentColor(effectiveStatus, n.branch_id, themeTransitionFrom),
+      statusAccentColor(effectiveStatus, n.branch_id, theme),
+      themeTransitionMix,
+    );
+    const temporalKey = `${cleanId}::${n.branch_id}`;
+    const temporalState = stepNodeTemporalTransition(
+      nodeTemporalStateMap.get(temporalKey),
+      isReachedAtScrubber,
+      targetAccentHex,
+      lastFrameDt,
+    );
+    nodeTemporalStateMap.set(temporalKey, temporalState);
+    if (temporalState.presence < 0.012 && !isReachedAtScrubber) {
+      return;
+    }
+    const smoothPresence =
+      temporalState.presence * temporalState.presence * (3 - 2 * temporalState.presence);
+    const slicePulseLift = Math.sin(temporalState.pulse * Math.PI) * 9.5;
+    const entranceLift = (1.0 - smoothPresence) * -14.0;
+
+    const isHovered = docScopeState.isSelectable && isReachedAtScrubber && cleanId === hoveredNodeId;
+    const isSelected =
+      docScopeState.isSelectable && isReachedAtScrubber && cleanId === selectedCleanId;
 
     // Item 5: Hovering a single node lifts ONLY that node (`+14px`); selecting lifts `+7px`
     const curLift = nodeHoverLiftMap.get(cleanId) ?? 0;
@@ -9131,7 +9162,7 @@ function render3DIsometricSandboxScene(
     );
     const wx = smoothPos.wx;
     const wy = smoothPos.wy;
-    const wz = nextLift;
+    const wz = nextLift + slicePulseLift + entranceLift;
 
     const tilePt = isoProject(wx, wy, 0);
     const topPt = isoProject(wx, wy, wz);
@@ -9140,8 +9171,10 @@ function render3DIsometricSandboxScene(
     // Expand 3D document territory boundary with generous redundant padding around every 3D model & nameplate
     const bnd = territoryBounds.get(territoryKey);
     if (bnd) {
-      bnd.nodeCount++;
-      if (isHovered || isSelected) {
+      if (isReachedAtScrubber) {
+        bnd.nodeCount++;
+      }
+      if (isHovered || isSelected || temporalState.pulse > 0.25) {
         bnd.hasFocusedOrHoveredNode = true;
       }
       bnd.minX = Math.min(bnd.minX, wx - 84 - padCfg.padX);
@@ -9161,7 +9194,7 @@ function render3DIsometricSandboxScene(
     nodeSpotlightMixMap.set(`3d::${cleanId}`, nextSpotMix);
 
     const prevEmphMix = nodeEmphasisMixMap.get(`3d::${cleanId}`) ?? 0.0;
-    const targetEmphMix = isSelected
+    const baseTargetEmph = isSelected
       ? 1.0
       : isHovered
         ? 0.88
@@ -9170,6 +9203,10 @@ function render3DIsometricSandboxScene(
           : focusedChainMode && inSpotlight && selectedCleanId !== null
             ? 0.58
             : 0.0;
+    const targetEmphMix = Math.max(
+      baseTargetEmph,
+      docScopeState.isSelectable ? temporalState.pulse * 0.76 : 0.0,
+    );
     const nextEmphMix = prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
     nodeEmphasisMixMap.set(`3d::${cleanId}`, nextEmphMix);
 
@@ -9199,12 +9236,15 @@ function render3DIsometricSandboxScene(
       roofY: roofPt.y,
       node: n,
       effectiveStatus,
+      smoothAccent: temporalState.accentHex,
+      temporalPresence: smoothPresence,
+      temporalPulse: temporalState.pulse,
       inSpotlight,
       spotMix: nextSpotMix,
       emphMix: nextEmphMix,
       expandMix: nextExpandMix,
       isActiveDoc: docScopeState.isActiveDoc,
-      isSelectable: docScopeState.isSelectable,
+      isSelectable: docScopeState.isSelectable && smoothPresence > 0.45,
     };
 
     sandboxNodes.set(`${cleanId}::${n.branch_id}`, entry);
@@ -9363,13 +9403,7 @@ function render3DIsometricSandboxScene(
             : archetype === "falsified_relic"
               ? 4
               : 0;
-    const accentHex = isOtherDoc
-      ? "#52525B"
-      : lerpHexColor(
-          statusAccentColor(item.effectiveStatus, item.node.branch_id, themeTransitionFrom),
-          statusAccentColor(item.effectiveStatus, item.node.branch_id, theme),
-          themeTransitionMix,
-        );
+    const accentHex = isOtherDoc ? "#52525B" : item.smoothAccent;
     return {
       wx: item.wx,
       wy: item.wy,
@@ -9380,9 +9414,9 @@ function render3DIsometricSandboxScene(
       isHovered: item.isSelectable && hoveredNodeId === cleanId,
       isStale: item.effectiveStatus === "stale",
       inSpotlight: item.isSelectable ? item.inSpotlight : false,
-      emphasisMix: item.isSelectable ? item.emphMix : 0.0,
-      spotlightMix: item.isSelectable ? item.spotMix : 0.0,
-      isDimmed: isOtherDoc,
+      emphasisMix: item.isSelectable ? item.emphMix * item.temporalPresence : 0.0,
+      spotlightMix: item.isSelectable ? item.spotMix * item.temporalPresence : 0.0,
+      isDimmed: isOtherDoc || item.temporalPresence < 0.35,
       animPhase: computeNodeAnimPhase(cleanId),
     };
   });
@@ -9491,6 +9525,8 @@ function render3DIsometricSandboxScene(
     const tNode = sandboxNodes.get(`${tClean}::${e.branch_id}`) ?? sandboxNodes.get(tClean);
     if (!s || !tNode) continue;
 
+    const edgeTemporalPresence = Math.min(s.temporalPresence, tNode.temporalPresence);
+    const edgeSlicePulse = Math.max(s.temporalPulse, tNode.temporalPulse);
     const isNeg = e.polarity === "negative" || e.polarity === "-";
     const isWhatIf = e.branch_id !== "main";
     const isCrossDoc = s.node.case_id !== tNode.node.case_id;
@@ -9513,7 +9549,7 @@ function render3DIsometricSandboxScene(
 
     // Smooth per-frame transition for 3D edge brightness (`edgeHighlightMixMap`) and comet particles (`edgeParticleMixMap`)
     const edgeKey = `3d::${sClean}->${tClean}::${e.branch_id}`;
-    const targetHighlight = isEdgeOutsideActiveFile
+    const baseTargetHighlight = isEdgeOutsideActiveFile
       ? 0.0
       : selectedCleanId !== null
         ? isDirectSelected
@@ -9524,11 +9560,14 @@ function render3DIsometricSandboxScene(
         : isDirectHovered
           ? 0.66
           : 0.34;
+    const targetHighlight = isEdgeOutsideActiveFile
+      ? 0.0
+      : Math.max(baseTargetHighlight, edgeSlicePulse * 0.75);
     const prevHighlight = edgeHighlightMixMap.get(edgeKey) ?? targetHighlight;
     const smoothHighlight = prevHighlight + (targetHighlight - prevHighlight) * 0.20;
     edgeHighlightMixMap.set(edgeKey, smoothHighlight);
 
-    const targetParticle = isEdgeOutsideActiveFile
+    const baseTargetParticle = isEdgeOutsideActiveFile
       ? 0.0
       : selectedCleanId !== null
         ? isDirectSelected
@@ -9543,6 +9582,9 @@ function render3DIsometricSandboxScene(
             : activeEdgeIntensity === "minimal"
               ? 0.0
               : 0.36;
+    const targetParticle = isEdgeOutsideActiveFile
+      ? 0.0
+      : Math.max(baseTargetParticle, edgeSlicePulse * 0.88);
     const prevParticle = edgeParticleMixMap.get(edgeKey) ?? targetParticle;
     const smoothParticle = prevParticle + (targetParticle - prevParticle) * 0.18;
     edgeParticleMixMap.set(edgeKey, smoothParticle);
@@ -9556,9 +9598,8 @@ function render3DIsometricSandboxScene(
         );
 
     // Keep unselected edges clearly visible as structural context; smoothly brighten incident/chain edges
-    const edgeAlpha = isEdgeOutsideActiveFile
-      ? 0.14
-      : 0.26 + smoothHighlight * 0.70;
+    const edgeAlpha =
+      (isEdgeOutsideActiveFile ? 0.14 : 0.26 + smoothHighlight * 0.70) * edgeTemporalPresence;
 
     ctx.save();
 
@@ -9619,7 +9660,7 @@ function render3DIsometricSandboxScene(
     ctx.lineDashOffset = 0;
 
     // Pass 3: Theme-Coordinated 3D Emitter/Receiver Terminals, Relation Badge & Directional Chevron
-    if (smoothHighlight > 0.20) {
+    if (smoothHighlight > 0.20 && edgeTemporalPresence > 0.1) {
       ctx.globalAlpha = edgeAlpha;
       ctx.fillStyle = pipeColor;
       const termR = 1.6 + smoothHighlight * 0.75;
@@ -9680,7 +9721,7 @@ function render3DIsometricSandboxScene(
         );
         const relLabel = isNeg ? `! ${e.relation}` : e.relation;
         ctx.save();
-        ctx.globalAlpha = Math.min(0.95, (smoothHighlight - 0.56) * 2.2);
+        ctx.globalAlpha = Math.min(0.95, (smoothHighlight - 0.56) * 2.2) * edgeTemporalPresence;
         ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
         const tw = ctx.measureText(relLabel).width + 10;
         ctx.fillStyle = "rgba(10, 14, 26, 0.90)";
@@ -9696,8 +9737,8 @@ function render3DIsometricSandboxScene(
     }
 
     // Pass 4: Graduated Multi-Sample Comet Pulse Stream (smoothly fades in/out via `smoothParticle`)
-    if (smoothParticle > 0.03) {
-      const particleAlpha = Math.min(0.96, smoothParticle * 0.96);
+    if (smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
+      const particleAlpha = Math.min(0.96, smoothParticle * 0.96) * edgeTemporalPresence;
       const speed = 0.19 + smoothHighlight * 0.13;
       const headPhase = (animTick * speed + edgeIdx * 0.19) % 1.0;
 
@@ -9752,7 +9793,7 @@ function render3DIsometricSandboxScene(
     const cleanId = item.node.node_id.replace(/^#/, "");
     const isOtherDoc = !item.isSelectable;
     const isEmphasized =
-      !isOtherDoc && (selectedCleanId === cleanId || hoveredNodeId === cleanId);
+      !isOtherDoc && (selectedCleanId === cleanId || hoveredNodeId === cleanId || item.temporalPulse > 0.28);
     const isHighlightedEntity =
       !isOtherDoc &&
       Boolean(SNAP.highlighted_entity && item.node.content.includes(SNAP.highlighted_entity));
@@ -9783,24 +9824,26 @@ function render3DIsometricSandboxScene(
     const hitMinY = Math.min(item.topY - 62, clampedCard.topY);
     const hitMaxY = Math.max(item.topY + 40, clampedCard.topY + estCardH);
 
-    nextHitBoxes.push({
-      node_id: cleanId,
-      branch_id: item.node.branch_id,
-      case_id: item.node.case_id,
-      line_number: item.node.line_number,
-      nodeWx: item.wx,
-      nodeWy: item.wy,
-      wx: hitMinX,
-      wy: hitMinY,
-      ww: hitMaxX - hitMinX,
-      wh: hitMaxY - hitMinY,
-      isActiveDoc: item.isActiveDoc,
-      isSelectable: item.isSelectable,
-    });
+    if (item.temporalPresence > 0.45) {
+      nextHitBoxes.push({
+        node_id: cleanId,
+        branch_id: item.node.branch_id,
+        case_id: item.node.case_id,
+        line_number: item.node.line_number,
+        nodeWx: item.wx,
+        nodeWy: item.wy,
+        wx: hitMinX,
+        wy: hitMinY,
+        ww: hitMaxX - hitMinX,
+        wh: hitMaxY - hitMinY,
+        isActiveDoc: item.isActiveDoc,
+        isSelectable: item.isSelectable,
+      });
+    }
 
     ctx.save();
-    // Smooth spotlight alpha transition: 0.72 at context rest -> 1.0 when in spotlight
-    ctx.globalAlpha = isOtherDoc ? 0.32 : 0.72 + item.spotMix * 0.28;
+    // Smooth spotlight & temporal presence alpha transition
+    ctx.globalAlpha = (isOtherDoc ? 0.32 : 0.72 + item.spotMix * 0.28) * item.temporalPresence;
 
     if (!gpuNodesRendered) {
       drawSkeuomorphicLowPolyNodeModel(

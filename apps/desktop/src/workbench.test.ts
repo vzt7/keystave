@@ -307,16 +307,15 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('id="bottom-dock-tabs"'));
   assert.ok(html.includes('id="bottom-dock-tab-timeline"'));
   assert.ok(html.includes('data-bottom-dock-tab="timeline"'));
-  assert.ok(html.includes('id="bottom-dock-preview"'));
-  assert.ok(html.includes('data-dock-zone="center-preview"'));
-  assert.ok(html.includes('data-bottom-dock-preview-for="timeline"'));
-  assert.ok(html.includes('id="timeline-preview-steps"'));
-  assert.ok(html.includes('id="timeline-preview-nodes"'));
-  assert.ok(html.includes('data-dock-center="preview"'));
+  assert.equal(html.includes('id="bottom-dock-preview"'), false, "timeline layer 1 middle content is removed");
+  assert.equal(html.includes('id="timeline-preview-steps"'), false, "timeline layer 1 middle steps are removed");
+  assert.equal(html.includes('id="timeline-preview-nodes"'), false, "timeline layer 1 middle nodes are removed");
   assert.ok(html.includes('data-timeline-item-truncation="none"'));
   assert.ok(html.includes('data-timeline-item-max-lines="2"'));
+  assert.ok(html.includes('data-temporal-transition="smooth-node-morph"'));
   assert.ok(html.includes('id="bottom-dock-summary"'));
   assert.ok(html.includes('data-bottom-dock-summary-for="timeline"'));
+  assert.ok(html.includes('id="timeline-active-summary"'));
   assert.ok(html.includes('id="bottom-dock-content-drawer"'));
   assert.ok(html.includes('id="bottom-dock-panel-timeline"'));
   assert.ok(html.includes('data-bottom-dock-panel="timeline"'));
@@ -1209,6 +1208,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     formatTimelineItemSummary,
     resolveTimelineTickIndexFromRatio,
     computeTimelinePlayheadLeftPct,
+    stepNodeTemporalTransition,
     shouldExpandNodeDetailCard,
     resolveCanvasCursorStyle,
     resolveNodeLinkedSources,
@@ -1272,6 +1272,22 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(resolveTimelineTickIndexFromRatio(0.95, 6), 5);
   assert.ok(Math.abs(computeTimelinePlayheadLeftPct(0, 6) - (0.5 / 6) * 100) < 1e-6);
   assert.equal(computeTimelinePlayheadLeftPct(2, 6, 200, 100, 600), 41.66666666666667);
+
+  // Smooth per-node temporal transition (`stepNodeTemporalTransition`):
+  // - Initial frame snaps directly to target visibility (`1.0` or `0.0`) without startup flicker
+  const tInit = stepNodeTemporalTransition(undefined, true, "#10b981", 1 / 60);
+  assert.deepEqual(tInit, { presence: 1.0, pulse: 0.0, accentHex: "#10b981" });
+  // - Scrubbing backward to before a node's creation smoothly interpolates `presence` toward `0.0` (never hard-pops in 1 frame)
+  const tFadeStep = stepNodeTemporalTransition(
+    { presence: 1.0, pulse: 1.0, accentHex: "#10b981" },
+    false,
+    "#f43f5e",
+    1 / 60,
+  );
+  assert.ok(tFadeStep.presence > 0.7 && tFadeStep.presence < 0.9, "presence smoothly fades out");
+  assert.ok(tFadeStep.pulse > 0.9 && tFadeStep.pulse < 1.0, "slice pulse smoothly decays");
+  assert.notEqual(tFadeStep.accentHex, "#10b981", "status accent color smoothly morphs");
+  assert.notEqual(tFadeStep.accentHex, "#f43f5e", "status accent color does not snap in 1 frame");
 
   // 10. Normal Click vs Shift+Click Detail Card Persistence, Linked @source Extraction & Drag Cursor State:
   // (a) Hover expands detail card; normal click (`isShiftPinned = false`) does NOT pin detail card once hover leaves

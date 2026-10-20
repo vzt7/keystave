@@ -5542,7 +5542,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex-wrap: nowrap;
     min-width: 0;
     flex: 0 0 auto;
-    max-width: 32%;
+    max-width: 40%;
     overflow-x: auto;
     scrollbar-width: none;
     -ms-overflow-style: none;
@@ -5583,137 +5583,22 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .aeon-dock-tab-btn.active .ks-svg-icon {
     color: #10B981;
   }
-  /* Center Preview Area in Layer 1 — Utilizes the middle width between Left Tabs and Right Summary
-   * Left-anchored (`justify-content: flex-start`) with fixed-weight step pills and a flex-filling
-   * summary badge (`flex: 1 1 0%`) so hover/scrub updates never shift or jitter child elements.
-   */
-  .aeon-dock-preview {
-    flex: 1 1 0%;
-    min-width: 0;
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 8px;
-    padding: 0 6px;
-    overflow: hidden;
-  }
-  .aeon-dock-preview[data-has-preview="false"] {
-    display: none !important;
-  }
-  .aeon-dock-preview-slot {
-    display: flex;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 8px;
-    min-width: 0;
-    width: 100%;
-    overflow: hidden;
-  }
-  .aeon-dock-preview-slot[hidden] {
-    display: none !important;
-  }
-  .aeon-preview-steps {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    flex: 0 0 auto;
-    overflow-x: auto;
-    scrollbar-width: none;
-    max-width: 48%;
-  }
-  .aeon-preview-steps::-webkit-scrollbar {
-    display: none;
-  }
-  .aeon-preview-step {
-    appearance: none;
-    background: #0D0D12;
-    border: 1px solid rgba(255, 255, 255, 0.042);
-    border-radius: 4px;
-    padding: 1.5px 6px;
-    height: 20px;
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    font-family: var(--font-mono);
-    font-size: 10.5px;
-    font-weight: 500;
-    font-variant-numeric: tabular-nums;
-    color: var(--text-muted);
-    cursor: pointer;
-    white-space: nowrap;
-    flex-shrink: 0;
-    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
-  }
-  .aeon-preview-step:hover {
-    background: #14141C;
-    color: var(--text-primary);
-  }
-  .aeon-preview-step.passed {
-    color: var(--text-secondary);
-  }
-  .aeon-preview-step.active {
-    background: #15151E;
-    border-color: rgba(245, 158, 11, 0.32);
-    color: var(--text-primary);
-    font-weight: 500;
-  }
-  .aeon-preview-step-dot {
-    width: 4.5px;
-    height: 4.5px;
-    border-radius: 50%;
-    background: #52525B;
-    flex-shrink: 0;
-  }
-  .aeon-preview-step.passed .aeon-preview-step-dot {
-    background: #10B981;
-  }
-  .aeon-preview-step.active .aeon-preview-step-dot {
-    background: #F59E0B;
-  }
-  .aeon-preview-sep {
-    width: 1px;
-    height: 12px;
-    background: rgba(255, 255, 255, 0.055);
-    flex-shrink: 0;
-  }
   .tl-active-summary-badge {
     display: inline-flex;
     align-items: center;
     font-family: var(--font-sans);
     font-size: var(--fs-2xs);
     color: var(--text-secondary);
-    padding: 2px 8px;
-    height: 20px;
-    border-radius: 4px;
+    padding: 0 8px;
+    height: 22px;
+    border-radius: 5px;
     background: #0E0E13;
     border: 1px solid rgba(255, 255, 255, 0.042);
     min-width: 0;
-    flex: 1 1 0%;
+    max-width: 280px;
+    flex: 0 1 auto;
     overflow: hidden;
     text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .aeon-dock-preview[data-preview-state="hover"] .tl-active-summary-badge {
-    color: var(--text-primary);
-    background: #13131B;
-  }
-  .aeon-preview-nodes {
-    display: inline-flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 4px;
-    flex: 0 0 auto;
-    min-width: 0;
-    overflow: hidden;
-  }
-  .aeon-preview-node-chip {
-    font-family: var(--font-mono);
-    font-size: 10.5px;
-    color: var(--text-secondary);
-    background: #0D0D12;
-    border: 1px solid rgba(255, 255, 255, 0.042);
-    border-radius: 4px;
-    padding: 1px 5.5px;
     white-space: nowrap;
   }
   .aeon-dock-summary {
@@ -5722,7 +5607,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     justify-content: flex-end;
     gap: 6px;
     min-width: 0;
-    flex: 0 0 auto;
+    flex: 1 1 auto;
     overflow: hidden;
   }
   .aeon-dock-summary[data-has-summary="false"] {
@@ -5778,30 +5663,47 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .timeline-transport-group {
     display: inline-flex;
-    align-items: center;
+    align-items: stretch;
+    height: 52px;
+    min-height: 52px;
+    max-height: 52px;
+    box-sizing: border-box;
     background: #0D0D12;
-    border: 1px solid rgba(255, 255, 255, 0.046);
-    border-radius: 5px;
-    padding: 1px;
-    gap: 1px;
+    border: 1px solid rgba(255, 255, 255, 0.048);
+    border-radius: 6px;
+    padding: 4px;
+    gap: 3px;
     flex-shrink: 0;
   }
   .tl-transport-btn {
     background: transparent;
     border: 1px solid transparent;
     color: var(--text-secondary);
-    padding: 3px 7px;
-    border-radius: 4px;
-    font-size: var(--fs-2xs);
+    height: 100%;
+    min-width: 34px;
+    padding: 0 10px;
+    border-radius: 4.5px;
+    font-size: var(--fs-xs);
+    font-weight: 500;
     font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 4px;
+    gap: 5px;
     white-space: nowrap;
     flex-shrink: 0;
+    box-sizing: border-box;
     transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  }
+  #timeline-play-btn {
+    padding: 0 13px;
+    font-family: var(--font-sans);
+    font-weight: 600;
+  }
+  #timeline-speed-btn {
+    min-width: 44px;
   }
   .tl-transport-btn:hover {
     background: #171720;
@@ -7213,7 +7115,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         </div>
 
         <!-- Item 2: Two-Layer Authoritative Zero-Gradient Chronograph Bottom Dock -->
-        <div class="aeon-scrubber-dock" id="aeon-scrubber-dock" data-timeline-gradients="none" data-timeline-layout="two-layer-bottom-dock" data-bottom-dock-layout="two-layer-expandable" data-dock-open="false" data-dock-pinned="false" data-active-dock-tab="timeline" data-dock-hover-expand="slide-up" data-dock-leave-close="true" data-dock-inside-click="keep-open-pin" data-dock-outside-click="close" data-dock-center="preview" data-timeline-item-truncation="none" data-timeline-item-max-lines="2">
+        <div class="aeon-scrubber-dock" id="aeon-scrubber-dock" data-timeline-gradients="none" data-timeline-layout="two-layer-bottom-dock" data-bottom-dock-layout="two-layer-expandable" data-dock-open="false" data-dock-pinned="false" data-active-dock-tab="timeline" data-dock-hover-expand="slide-up" data-dock-leave-close="true" data-dock-inside-click="keep-open-pin" data-dock-outside-click="close" data-timeline-item-truncation="none" data-timeline-item-max-lines="2" data-temporal-transition="smooth-node-morph">
           <div class="aeon-dock-sheet">
             <div class="timeline-hover-popover" id="timeline-hover-popover"></div>
             <div class="aeon-dock-layer-header" id="bottom-dock-header" data-dock-layer="1">
@@ -7224,21 +7126,13 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 </button>
               </div>
 
-              <div class="aeon-dock-preview" id="bottom-dock-preview" data-dock-zone="center-preview" data-preview-state="active">
-                <div class="aeon-dock-preview-slot" data-bottom-dock-preview-for="timeline">
-                  <div class="aeon-preview-steps" id="timeline-preview-steps" role="group" aria-label="Timeline Keyframe Steps"></div>
-                  <span class="aeon-preview-sep" aria-hidden="true"></span>
-                  <span class="tl-active-summary-badge" id="timeline-active-summary">当前全局认知截面</span>
-                  <div class="aeon-preview-nodes" id="timeline-preview-nodes"></div>
-                </div>
-              </div>
-
               <div class="aeon-dock-summary" id="bottom-dock-summary" data-has-summary="true">
                 <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="timeline">
                   <span id="time-scrubber-label" title="Click to snap back to LIVE">
                     <i class="tl-led"></i>
                     <span id="time-scrubber-text">LIVE · HEAD</span>
                   </span>
+                  <span class="tl-active-summary-badge" id="timeline-active-summary">当前全局认知截面</span>
                   <div class="timeline-metrics-strip" id="timeline-metrics-strip"></div>
                 </div>
               </div>
@@ -7250,14 +7144,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 <div class="aeon-dock-panel active" id="bottom-dock-panel-timeline" role="tabpanel" data-bottom-dock-panel="timeline">
                   <div class="timeline-transport-group">
                     <button type="button" class="tl-transport-btn" id="timeline-prev-btn" data-timeline-action="step-prev" title="Step to Previous Event">
-                      <svg class="ks-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5"/></svg>
+                      <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5"/></svg>
                     </button>
                     <button type="button" class="tl-transport-btn" id="timeline-play-btn" data-timeline-action="play-toggle" title="Auto-Replay Bi-Temporal Evolution">
-                      <svg class="ks-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+                      <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>
                       <span data-i18n="timeline.play">播放</span>
                     </button>
                     <button type="button" class="tl-transport-btn" id="timeline-next-btn" data-timeline-action="step-next" title="Step to Next Event">
-                      <svg class="ks-svg-icon" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></svg>
+                      <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></svg>
                     </button>
                     <button type="button" class="tl-transport-btn" id="timeline-speed-btn" title="Toggle Playback Speed">1.0×</button>
                   </div>

@@ -406,6 +406,8 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 
 **`button-icon-close`** (`.ks-modal-close-btn`) — `28px × 28px` borderless icon button in the top-right corner of modals carrying a `15px` `×` SVG stroke icon. Replaces boxed `"Esc"` text buttons.
 
+**`button-icon-hud`** (`.canvas-hud-icon-btn`) — `22px × 22px` borderless HUD icon button for canvas controls (`#canvas-fit-btn`, fit view) carrying a `13.5px` corner-bracket SVG. **No border in any state** (rest, hover, active); hover paints only a `rgba(255, 255, 255, 0.07)` fill and lifts the glyph to `{colors.on-dark}`, `:focus-visible` draws a `1px` outline. Tooltips for icon-only controls are localized via `data-i18n-title`.
+
 ### Modals & Dialogs
 
 **`modal-card`** (`.ks-modal-card`) — Floating dialog container over a blurred scrim (`.ks-modal-backdrop`). Background `{colors.surface-dark-elevated}`, `1px` border in `{colors.hairline}`, rounded `{rounded.xl}` (`14px`), padding `20px 22px`. Header (`.ks-modal-header`) pairs `.ks-modal-title` (`{typography.title-md}`) and a single-line `.ks-modal-subtitle` (`{typography.body-sm}`) on the left with `{component.button-icon-close}` on the right.

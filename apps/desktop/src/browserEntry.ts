@@ -1106,6 +1106,15 @@ let targetZoom = 0.92;
 let logZoomVelocity = 0;
 let zoomAnchorScreenX = 640;
 let zoomAnchorScreenY = 400;
+let zoomPivotAroundCursor = true;
+let isCameraResettingOrbit = false;
+let orbitPivotLock: {
+  wx: number;
+  wy: number;
+  wz: number;
+  anchorScreenX: number;
+  anchorScreenY: number;
+} | null = null;
 
 let cameraYaw = -0.14;
 let targetCameraYaw = -0.14;
@@ -2595,6 +2604,7 @@ function getThemeI18nKey(themeId: string): string {
 }
 
 function syncUnifiedToolbarDropdownUi() {
+  if (typeof document === "undefined") return;
   // 0. Sync Document Scope Toggle Button & Droplist (`#scope-dropdown-wrap`)
   const scopeToggleBtn = document.getElementById("scope-toggle-btn");
   if (scopeToggleBtn) {
@@ -6393,10 +6403,11 @@ function computeAdaptiveDetailCardScale(currentZoom: number, smoothExpand: numbe
 }
 
 /**
- * Keeps an expanded node detail card inside the visible canvas viewport (clear of top toolbar,
- * right document drawer, and bottom timeline scrubber dock) when scaled up at low zoom levels.
+ * Keeps an expanded node detail card inside the visible canvas viewport when the node is near the
+ * screen edge, while bounding the maximum nudge offset so a selected node's card never detaches or
+ * stretches across the world when the user pans the scene far away.
  */
-function clampExpandedCardBoxInWorld(
+export function clampExpandedCardBoxInWorld(
   anchorCenterX: number,
   anchorTopY: number,
   worldCardW: number,
@@ -6404,35 +6415,44 @@ function clampExpandedCardBoxInWorld(
   smoothExpand: number,
   viewportW = 1280,
   viewportH = 800,
+  overridePanX = panX,
+  overridePanY = panY,
+  overrideZoom = zoom,
 ): { centerX: number; topY: number } {
   if (smoothExpand <= 0.01) {
     return { centerX: anchorCenterX, topY: anchorTopY };
   }
-  const safeZoom = Math.max(0.1, zoom);
-  const occludedRight = activeStageMode === "canvas" ? canvasDrawerVisibleWidth() : 0;
-  const minScreenX = 16;
-  const maxScreenX = Math.max(minScreenX + 260, viewportW - occludedRight - 16);
-  const minScreenY = 52;
-  const maxScreenY = Math.max(minScreenY + 180, viewportH - 88);
+  const safeZoom = Math.max(0.1, overrideZoom);
+  // `<canvas>` sits inside `.obsidian-graph-pane`, which already excludes `.obsidian-editor-pane` width.
+  const minScreenX = 14;
+  const maxScreenX = Math.max(minScreenX + 260, viewportW - 14);
+  const minScreenY = 14;
+  const maxScreenY = Math.max(minScreenY + 160, viewportH - 44);
 
-  const minWorldX = (minScreenX - panX) / safeZoom;
-  const maxWorldX = (maxScreenX - panX) / safeZoom;
-  const minWorldY = (minScreenY - panY) / safeZoom;
-  const maxWorldY = (maxScreenY - panY) / safeZoom;
+  const minWorldX = (minScreenX - overridePanX) / safeZoom;
+  const maxWorldX = (maxScreenX - overridePanX) / safeZoom;
+  const minWorldY = (minScreenY - overridePanY) / safeZoom;
+  const maxWorldY = (maxScreenY - overridePanY) / safeZoom;
 
   const halfW = worldCardW * 0.5;
-  const targetCenterX =
+  const clampedCenterX =
     maxWorldX - minWorldX > worldCardW
       ? Math.max(minWorldX + halfW, Math.min(maxWorldX - halfW, anchorCenterX))
       : (minWorldX + maxWorldX) * 0.5;
-  const targetTopY =
+  const clampedTopY =
     maxWorldY - minWorldY > worldCardH
       ? Math.max(minWorldY, Math.min(maxWorldY - worldCardH, anchorTopY))
       : minWorldY;
 
+  // Bound the maximum world-space shift so panning the scene far away never pulls a card away from its node
+  const maxShiftX = worldCardW * 0.52;
+  const maxShiftY = worldCardH * 0.52;
+  const dx = Math.max(-maxShiftX, Math.min(maxShiftX, clampedCenterX - anchorCenterX));
+  const dy = Math.max(-maxShiftY, Math.min(maxShiftY, clampedTopY - anchorTopY));
+
   return {
-    centerX: anchorCenterX + (targetCenterX - anchorCenterX) * smoothExpand,
-    topY: anchorTopY + (targetTopY - anchorTopY) * smoothExpand,
+    centerX: anchorCenterX + dx * smoothExpand,
+    topY: anchorTopY + dy * smoothExpand,
   };
 }
 
@@ -6442,6 +6462,255 @@ function getVisibleCanvasCenterX(rectWidth: number): number {
   return rectWidth * 0.5;
 }
 
+/**
+ * Computes the deterministic world-space bounding box and geometric center of the scene
+ * at the specified `mode` (`"2d"` or `"3d"`) and target 3D camera angles (`targetYaw, targetPitch`).
+ * Uses target layout coordinates directly (never affected by in-flight pan, zoom, or old orbit state).
+ */
+export function computeSceneTargetWorldBounds(
+  mode: "2d" | "3d" = activeViewMode,
+  targetYaw = targetCameraYaw,
+  targetPitch = targetCameraPitch,
+  aspectRatio = 16 / 9,
+): { minX: number; minY: number; maxX: number; maxY: number; centerX: number; centerY: number } {
+  if (!SNAP || !SNAP.scene) {
+    return { minX: 0, minY: 0, maxX: 1240, maxY: 640, centerX: 620, centerY: 320 };
+  }
+
+  const scrubDate = SNAP.scrubber_timestamp;
+  const territories = computeProjectTerritories(mode);
+  if (territories.size === 0) {
+    return { minX: 0, minY: 0, maxX: 1240, maxY: 640, centerX: 620, centerY: 320 };
+  }
+
+  const padCfg = getTerritoryPaddingConfig(mode);
+  const territoryTotals = new Map<string, number>();
+  const territoryCounter = new Map<string, number>();
+  const territoryBounds = new Map<
+    string,
+    { minX: number; minY: number; maxX: number; maxY: number; info: TerritoryLayoutInfo }
+  >();
+
+  for (const [tid, tinfo] of territories.entries()) {
+    territoryBounds.set(tid, {
+      minX: Number.POSITIVE_INFINITY,
+      minY: Number.POSITIVE_INFINITY,
+      maxX: Number.NEGATIVE_INFINITY,
+      maxY: Number.NEGATIVE_INFINITY,
+      info: tinfo,
+    });
+  }
+
+  const visibleNodes: Array<{ n: NodeSpatialLayout; territoryKey: string }> = [];
+  for (const n of SNAP.scene.nodes) {
+    if (scrubDate && n.event_time && n.event_time > scrubDate && n.recorded_at > scrubDate) {
+      continue;
+    }
+    let territoryKey = n.case_id;
+    if (!territories.has(territoryKey)) {
+      const matched = Array.from(territories.values()).find(
+        (tItem) =>
+          tItem.case_id === n.case_id ||
+          (tItem.kind === "principle" && (n.layer === 5 || n.node_type === "principle")),
+      );
+      if (matched) {
+        territoryKey = matched.case_id;
+      }
+    }
+    if (!territories.has(territoryKey)) continue;
+    visibleNodes.push({ n, territoryKey });
+    territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);
+  }
+
+  const CARD_W = 228;
+  const CARD_H = 82;
+  visibleNodes.forEach(({ n, territoryKey }, globalIdx) => {
+    const tinfo = territories.get(territoryKey)!;
+    const localIdx = territoryCounter.get(territoryKey) ?? 0;
+    territoryCounter.set(territoryKey, localIdx + 1);
+    const totalInTerritory = territoryTotals.get(territoryKey) ?? 1;
+    const cleanId = n.node_id.replace(/^#/, "");
+    const customKey = getCustomNodePosKey(cleanId, n.branch_id, mode);
+    const customPos = customNodePosMap.get(customKey);
+    const offset = computeTargetNodeOffsetInTerritory(
+      n,
+      localIdx,
+      totalInTerritory,
+      globalIdx,
+      mode,
+    );
+    const wx = customPos ? customPos.wx : tinfo.originX + offset.dx;
+    const wy = customPos ? customPos.wy : tinfo.originY + offset.dy;
+    const bnd = territoryBounds.get(territoryKey);
+    if (!bnd) return;
+    if (mode === "2d") {
+      bnd.minX = Math.min(bnd.minX, wx - padCfg.padX);
+      bnd.minY = Math.min(bnd.minY, wy - padCfg.padTop);
+      bnd.maxX = Math.max(bnd.maxX, wx + CARD_W + padCfg.padX);
+      bnd.maxY = Math.max(bnd.maxY, wy + CARD_H + padCfg.padBottom);
+    } else {
+      bnd.minX = Math.min(bnd.minX, wx - 84 - padCfg.padX);
+      bnd.minY = Math.min(bnd.minY, wy - 56 - padCfg.padTop);
+      bnd.maxX = Math.max(bnd.maxX, wx + 84 + padCfg.padX);
+      bnd.maxY = Math.max(bnd.maxY, wy + 52 + padCfg.padBottom);
+    }
+  });
+
+  const allBnds = Array.from(territoryBounds.values()).map((bnd) => {
+    if (!Number.isFinite(bnd.minX)) {
+      return {
+        minX: bnd.info.originX,
+        minY: bnd.info.originY,
+        maxX: bnd.info.originX + (mode === "3d" ? 640 : 540),
+        maxY: bnd.info.originY + (mode === "3d" ? 360 : 260),
+        info: bnd.info,
+      };
+    }
+    return {
+      minX: bnd.minX,
+      minY: bnd.minY,
+      maxX: Math.max(bnd.minX + (mode === "3d" ? 220 : 280), bnd.maxX),
+      maxY: Math.max(bnd.minY + (mode === "3d" ? 160 : 180), bnd.maxY),
+      info: bnd.info,
+    };
+  });
+
+  // In `file` ("当前文档") scope, center on the active selectable document territory
+  const activeScopedBnds =
+    canvasScope === "file"
+      ? allBnds.filter(
+          (b) =>
+            evaluateCanvasDocScopeItem(
+              canvasScope,
+              b.info.case_id,
+              b.info.rel_path,
+              SNAP!.active_file_path,
+              SNAP!.vault_files,
+              sourceReturnBreadcrumb?.caseId,
+            ).isSelectable,
+        )
+      : allBnds;
+  const targetBnds = activeScopedBnds.length > 0 ? activeScopedBnds : allBnds;
+
+  let sceneMinX = Number.POSITIVE_INFINITY;
+  let sceneMinY = Number.POSITIVE_INFINITY;
+  let sceneMaxX = Number.NEGATIVE_INFINITY;
+  let sceneMaxY = Number.NEGATIVE_INFINITY;
+
+  if (mode === "2d") {
+    for (const b of targetBnds) {
+      sceneMinX = Math.min(sceneMinX, b.minX);
+      sceneMinY = Math.min(sceneMinY, b.minY);
+      sceneMaxX = Math.max(sceneMaxX, b.maxX);
+      sceneMaxY = Math.max(sceneMaxY, b.maxY);
+    }
+  } else {
+    const targetRig = new KeystoneCameraRig3D({
+      yaw: targetYaw,
+      pitch: targetPitch,
+      lookAtX: activeSandboxLookAtX,
+      lookAtY: activeSandboxLookAtY,
+      orthoBlend: 0.42,
+      aspectRatio,
+    });
+    for (const b of targetBnds) {
+      const corners = [
+        targetRig.projectPoint(b.minX, b.minY, 0),
+        targetRig.projectPoint(b.maxX, b.minY, 0),
+        targetRig.projectPoint(b.maxX, b.maxY, 0),
+        targetRig.projectPoint(b.minX, b.maxY, 0),
+      ];
+      for (const pt of corners) {
+        sceneMinX = Math.min(sceneMinX, pt.x);
+        sceneMinY = Math.min(sceneMinY, pt.y);
+        sceneMaxX = Math.max(sceneMaxX, pt.x);
+        sceneMaxY = Math.max(sceneMaxY, pt.y);
+      }
+    }
+  }
+
+  if (!Number.isFinite(sceneMinX)) {
+    return { minX: 0, minY: 0, maxX: 1240, maxY: 640, centerX: 620, centerY: 320 };
+  }
+
+  return {
+    minX: sceneMinX,
+    minY: sceneMinY,
+    maxX: sceneMaxX,
+    maxY: sceneMaxY,
+    centerX: (sceneMinX + sceneMaxX) * 0.5,
+    centerY: (sceneMinY + sceneMaxY) * 0.5,
+  };
+}
+
+/**
+ * Resets zoom (`92%`), 3D camera orbit (`yaw = -0.14, pitch = 0.72`), and accurately centers
+ * the scene's true bounding box inside the visible canvas viewport without cursor-anchor or
+ * orbit-pivot drift, even if the scene was dragged thousands of pixels away.
+ */
+export function resetCameraViewAndFit(
+  resetOrbit = true,
+  overrideViewportW?: number,
+  overrideViewportH?: number,
+): { targetPanX: number; targetPanY: number; targetZoom: number } {
+  targetZoom = 0.92;
+  if (resetOrbit && activeViewMode === "3d") {
+    activeViewPreset = "3d_iso";
+    targetCameraYaw = -0.14;
+    targetCameraPitch = 0.72;
+    syncUnifiedToolbarDropdownUi();
+  }
+
+  // Disable cursor-anchor zoom pivoting and orbit-delta pan shifting during camera reset
+  zoomPivotAroundCursor = false;
+  isCameraResettingOrbit = true;
+  orbitPivotLock = null;
+  panVelX = 0;
+  panVelY = 0;
+  logZoomVelocity = 0;
+
+  const canvas =
+    typeof document !== "undefined"
+      ? (document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null)
+      : null;
+  const rect = canvas?.getBoundingClientRect();
+  const vw = overrideViewportW ?? rect?.width ?? 0;
+  const vh = overrideViewportH ?? rect?.height ?? 0;
+
+  if (vw > 0 && vh > 0) {
+    const bounds = computeSceneTargetWorldBounds(
+      activeViewMode,
+      targetCameraYaw,
+      targetCameraPitch,
+      vw / Math.max(1, vh),
+    );
+    const visCenterX = getVisibleCanvasCenterX(vw);
+    const visCenterY = vh * 0.5;
+    targetPanX = Math.round(visCenterX - bounds.centerX * targetZoom);
+    targetPanY = Math.round(visCenterY - bounds.centerY * targetZoom);
+
+    // If the user dragged the scene very far away into empty space, clamp the starting glide
+    // radius so the scene immediately enters the viewport and settles smoothly into the center.
+    const dist = Math.hypot(panX - targetPanX, panY - targetPanY);
+    const maxGlide = Math.max(540, Math.hypot(vw, vh) * 0.58);
+    if (dist > maxGlide) {
+      const scale = maxGlide / dist;
+      panX = targetPanX + (panX - targetPanX) * scale;
+      panY = targetPanY + (panY - targetPanY) * scale;
+    }
+  } else {
+    targetPanX = 54;
+    targetPanY = 38;
+  }
+
+  cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.65);
+  if (typeof document !== "undefined") {
+    const zoomLabel = document.getElementById("canvas-zoom-label");
+    if (zoomLabel) zoomLabel.textContent = "92%";
+  }
+  return { targetPanX, targetPanY, targetZoom };
+}
+
 function centerCameraOnTerritory(caseId: string) {
   const box = renderedTerritoryHitBoxes.find((b) => b.case_id === caseId);
   const canvas = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null;
@@ -6449,8 +6718,20 @@ function centerCameraOnTerritory(caseId: string) {
   const rect = canvas.getBoundingClientRect();
   const worldCenterX = box.wx + box.ww * 0.5;
   const worldCenterY = box.wy + box.wh * 0.5;
-  targetPanX = getVisibleCanvasCenterX(rect.width) - worldCenterX * zoom;
-  targetPanY = rect.height * 0.48 - worldCenterY * zoom;
+  zoomPivotAroundCursor = false;
+  isCameraResettingOrbit = true;
+  orbitPivotLock = null;
+  panVelX = 0;
+  panVelY = 0;
+  targetPanX = getVisibleCanvasCenterX(rect.width) - worldCenterX * targetZoom;
+  targetPanY = rect.height * 0.48 - worldCenterY * targetZoom;
+  const dist = Math.hypot(panX - targetPanX, panY - targetPanY);
+  const maxGlide = Math.max(540, Math.hypot(rect.width, rect.height) * 0.58);
+  if (dist > maxGlide) {
+    const scale = maxGlide / dist;
+    panX = targetPanX + (panX - targetPanX) * scale;
+    panY = targetPanY + (panY - targetPanY) * scale;
+  }
 }
 
 function centerCameraOnNode(nodeId: string) {
@@ -6459,10 +6740,30 @@ function centerCameraOnNode(nodeId: string) {
   const canvas = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null;
   if (!box || !canvas) return;
   const rect = canvas.getBoundingClientRect();
-  const worldCenterX = box.wx + box.ww * 0.5;
-  const worldCenterY = box.wy + box.wh * 0.5;
-  targetPanX = getVisibleCanvasCenterX(rect.width) - worldCenterX * zoom;
-  targetPanY = rect.height * 0.48 - worldCenterY * zoom;
+  let worldCenterX = box.wx + box.ww * 0.5;
+  let worldCenterY = box.wy + box.wh * 0.5;
+  if (activeViewMode === "2d") {
+    worldCenterX = box.nodeWx + 114;
+    worldCenterY = box.nodeWy + 41;
+  } else {
+    const pt = activeSandboxCameraRig.projectPoint(box.nodeWx, box.nodeWy, 0);
+    worldCenterX = pt.x;
+    worldCenterY = pt.y;
+  }
+  zoomPivotAroundCursor = false;
+  isCameraResettingOrbit = true;
+  orbitPivotLock = null;
+  panVelX = 0;
+  panVelY = 0;
+  targetPanX = getVisibleCanvasCenterX(rect.width) - worldCenterX * targetZoom;
+  targetPanY = rect.height * 0.48 - worldCenterY * targetZoom;
+  const dist = Math.hypot(panX - targetPanX, panY - targetPanY);
+  const maxGlide = Math.max(540, Math.hypot(rect.width, rect.height) * 0.58);
+  if (dist > maxGlide) {
+    const scale = maxGlide / dist;
+    panX = targetPanX + (panX - targetPanX) * scale;
+    panY = targetPanY + (panY - targetPanY) * scale;
+  }
 }
 
 function truncateTextToWidth(
@@ -6505,13 +6806,6 @@ function startDioramaAndBoardLoop() {
   let dragStartY = 0;
   let orbitDownClientX = 0;
   let orbitDownClientY = 0;
-  let orbitPivotLock: {
-    wx: number;
-    wy: number;
-    wz: number;
-    anchorScreenX: number;
-    anchorScreenY: number;
-  } | null = null;
 
   // Item 4: Free Node Dragging State (works in both 2D and 2.5D/3D modes & auto-saves to localStorage)
   let draggingNode: {
@@ -6820,6 +7114,8 @@ function startDioramaAndBoardLoop() {
 
       zoomAnchorScreenX = mx;
       zoomAnchorScreenY = my;
+      zoomPivotAroundCursor = true;
+      isCameraResettingOrbit = false;
       const springState: ZoomDampingSpringState = {
         zoom,
         targetZoom,
@@ -6832,6 +7128,7 @@ function startDioramaAndBoardLoop() {
         panVelY,
         anchorScreenX: zoomAnchorScreenX,
         anchorScreenY: zoomAnchorScreenY,
+        pivotAroundAnchor: true,
       };
       targetZoom = applyWheelZoomImpulse(
         springState,
@@ -6967,6 +7264,7 @@ function startDioramaAndBoardLoop() {
       panVelY,
       anchorScreenX: zoomAnchorScreenX,
       anchorScreenY: zoomAnchorScreenY,
+      pivotAroundAnchor: zoomPivotAroundCursor,
     };
     const { isZooming } = stepCriticallyDampedZoomSpring(springState, dt, 14.5, 16.0);
     zoom = springState.zoom;
@@ -7003,7 +7301,7 @@ function startDioramaAndBoardLoop() {
 
     const isOrbitMoving =
       Math.abs(cameraYaw - prevYaw) > 1e-6 || Math.abs(cameraPitch - prevPitch) > 1e-6;
-    if (activeViewMode === "3d" && isOrbitMoving) {
+    if (activeViewMode === "3d" && isOrbitMoving && !isCameraResettingOrbit) {
       if (orbitPivotLock) {
         const nextProj = nextRig.projectPoint(
           orbitPivotLock.wx,
@@ -7019,12 +7317,20 @@ function startDioramaAndBoardLoop() {
       } else {
         const centerCanvasX = (visCenterX - panX) / zoom;
         const centerCanvasY = (visCenterY - panY) / zoom;
-        const groundFocus = activeSandboxCameraRig.unprojectPointToGround(
+        const rawGround = activeSandboxCameraRig.unprojectPointToGround(
           centerCanvasX,
           centerCanvasY,
         );
-        const prevProj = activeSandboxCameraRig.projectPoint(groundFocus.wx, groundFocus.wy, 0);
-        const nextProj = nextRig.projectPoint(groundFocus.wx, groundFocus.wy, 0);
+        const clampedWx = Math.max(
+          activeSandboxLookAtX - 1400,
+          Math.min(activeSandboxLookAtX + 1400, rawGround.wx),
+        );
+        const clampedWy = Math.max(
+          activeSandboxLookAtY - 1400,
+          Math.min(activeSandboxLookAtY + 1400, rawGround.wy),
+        );
+        const prevProj = activeSandboxCameraRig.projectPoint(clampedWx, clampedWy, 0);
+        const nextProj = nextRig.projectPoint(clampedWx, clampedWy, 0);
         const dxScreen = (nextProj.x - prevProj.x) * zoom;
         const dyScreen = (nextProj.y - prevProj.y) * zoom;
         panX -= dxScreen;
@@ -7038,6 +7344,7 @@ function startDioramaAndBoardLoop() {
       Math.abs(targetCameraPitch - cameraPitch) < 1e-4
     ) {
       orbitPivotLock = null;
+      isCameraResettingOrbit = false;
     }
     activeSandboxCameraRig = nextRig;
 
@@ -10583,8 +10890,7 @@ if (typeof window !== "undefined") {
       const pid = projSelect.value;
       stopTimelinePlayback();
       await callIpc("switch_project", { project_id: pid });
-      targetPanX = 54;
-      targetPanY = 38;
+      resetCameraViewAndFit(true);
       const proj = SNAP?.projects.find((p) => p.project_id === pid);
       showToast(proj?.name ?? pid, "PROJECT");
     };
@@ -10621,8 +10927,7 @@ if (typeof window !== "undefined") {
 
       createProjModal.classList.remove("open");
       await callIpc("create_project", { project_id, name, mode, description });
-      targetPanX = 54;
-      targetPanY = 38;
+      resetCameraViewAndFit(true);
       showToast(name, "NEW PROJECT");
     };
   }
@@ -10729,14 +11034,7 @@ if (typeof window !== "undefined") {
   const fitViewBtn = document.getElementById("canvas-fit-btn");
   if (fitViewBtn) {
     fitViewBtn.onclick = () => {
-      targetPanX = 54;
-      targetPanY = 38;
-      targetZoom = 0.92;
-      targetCameraYaw = -0.14;
-      targetCameraPitch = 0.72;
-      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.65);
-      const zoomLabel = document.getElementById("canvas-zoom-label");
-      if (zoomLabel) zoomLabel.textContent = "92%";
+      resetCameraViewAndFit(true);
     };
   }
 

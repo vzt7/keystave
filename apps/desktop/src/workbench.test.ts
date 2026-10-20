@@ -314,6 +314,7 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('id="timeline-preview-nodes"'));
   assert.ok(html.includes('data-dock-center="preview"'));
   assert.ok(html.includes('data-timeline-item-truncation="none"'));
+  assert.ok(html.includes('data-timeline-item-max-lines="2"'));
   assert.ok(html.includes('id="bottom-dock-summary"'));
   assert.ok(html.includes('data-bottom-dock-summary-for="timeline"'));
   assert.ok(html.includes('id="bottom-dock-content-drawer"'));
@@ -1206,6 +1207,8 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     stepBottomDockOpenState,
     resolveBottomDockTabSummary,
     formatTimelineItemSummary,
+    resolveTimelineTickIndexFromRatio,
+    computeTimelinePlayheadLeftPct,
   } = await import("./index.ts");
   let dockState = { hoverOpen: false, pinnedByClick: false, isOpen: false };
 
@@ -1257,4 +1260,13 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     "默认截面摘要",
   );
   assert.equal(fullSummary, "立即冻结算力二期预付款并启动第三方穿行审计");
+
+  // Playhead cursor alignment: clicking anywhere inside column i (`[i/N, (i+1)/N)`) resolves to index i
+  // (never off-by-one from `Math.round(ratio * (N - 1))`) and centers the vertical playhead on that cell.
+  assert.equal(resolveTimelineTickIndexFromRatio(0.12, 6), 0);
+  assert.equal(resolveTimelineTickIndexFromRatio(0.31, 6), 1);
+  assert.equal(resolveTimelineTickIndexFromRatio(0.69, 6), 4);
+  assert.equal(resolveTimelineTickIndexFromRatio(0.95, 6), 5);
+  assert.ok(Math.abs(computeTimelinePlayheadLeftPct(0, 6) - (0.5 / 6) * 100) < 1e-6);
+  assert.equal(computeTimelinePlayheadLeftPct(2, 6, 200, 100, 600), 41.66666666666667);
 });

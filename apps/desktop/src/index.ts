@@ -21,6 +21,8 @@ export {
   resolveBottomDockTabSummary,
   setActiveBottomDockTab,
   formatTimelineItemSummary,
+  resolveTimelineTickIndexFromRatio,
+  computeTimelinePlayheadLeftPct,
   stepRightDrawerToggleState,
   toggleRightDrawer,
   computeDrawerSegSliderStyle,

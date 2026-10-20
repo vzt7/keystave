@@ -5574,13 +5574,16 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .aeon-dock-tab-btn.active .ks-svg-icon {
     color: #10B981;
   }
-  /* Center Preview Area in Layer 1 — Utilizes the middle width between Left Tabs and Right Summary */
+  /* Center Preview Area in Layer 1 — Utilizes the middle width between Left Tabs and Right Summary
+   * Left-anchored (`justify-content: flex-start`) with fixed-weight step pills and a flex-filling
+   * summary badge (`flex: 1 1 0%`) so hover/scrub updates never shift or jitter child elements.
+   */
   .aeon-dock-preview {
     flex: 1 1 0%;
     min-width: 0;
     display: flex;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-start;
     gap: 8px;
     padding: 0 6px;
     overflow: hidden;
@@ -5591,7 +5594,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .aeon-dock-preview-slot {
     display: flex;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-start;
     gap: 8px;
     min-width: 0;
     width: 100%;
@@ -5604,10 +5607,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 3px;
-    flex-shrink: 0;
+    flex: 0 0 auto;
     overflow-x: auto;
     scrollbar-width: none;
-    max-width: 52%;
+    max-width: 48%;
   }
   .aeon-preview-steps::-webkit-scrollbar {
     display: none;
@@ -5624,6 +5627,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 4px;
     font-family: var(--font-mono);
     font-size: 10.5px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
     color: var(--text-muted);
     cursor: pointer;
     white-space: nowrap;
@@ -5641,7 +5646,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #15151E;
     border-color: rgba(245, 158, 11, 0.32);
     color: var(--text-primary);
-    font-weight: 600;
+    font-weight: 500;
   }
   .aeon-preview-step-dot {
     width: 4.5px;
@@ -5669,11 +5674,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-size: var(--fs-2xs);
     color: var(--text-secondary);
     padding: 2px 8px;
+    height: 20px;
     border-radius: 4px;
     background: #0E0E13;
     border: 1px solid rgba(255, 255, 255, 0.042);
     min-width: 0;
-    flex: 0 1 auto;
+    flex: 1 1 0%;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -5685,8 +5691,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .aeon-preview-nodes {
     display: inline-flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 4px;
-    flex-shrink: 0;
+    flex: 0 0 auto;
+    min-width: 0;
     overflow: hidden;
   }
   .aeon-preview-node-chip {
@@ -5750,9 +5758,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: none;
     align-items: center;
     gap: 10px;
-    padding: 8px 12px;
-    min-height: 68px;
-    height: auto;
+    padding: 7px 12px;
+    height: 66px;
+    min-height: 66px;
+    max-height: 66px;
     box-sizing: border-box;
   }
   .aeon-dock-panel.active {
@@ -5855,25 +5864,21 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: #faf9f5;
   }
 
-  /* Recessed Chronograph Vernier Ruler Well (Zero Gradients & Restrained Hairline Border!) */
+  /* Recessed Chronograph Vernier Ruler Well (Zero Gradients, Fixed 52px Height, Equal 1fr Columns) */
   .kinetic-track-wrap {
     flex: 1;
     min-width: 180px;
     position: relative;
+    height: 52px;
     min-height: 52px;
-    height: auto;
+    max-height: 52px;
     background: #050507;
     border: 1px solid rgba(255, 255, 255, 0.048);
     border-radius: 6px;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     justify-content: stretch;
-  }
-  .kinetic-track-wrap::-webkit-scrollbar {
-    display: none;
   }
   .kinetic-track-rail {
     position: absolute;
@@ -5916,8 +5921,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     width: 100%;
     height: 100%;
     opacity: 0;
-    cursor: ew-resize;
-    z-index: 8;
+    pointer-events: none;
+    z-index: 1;
     margin: 0;
   }
 
@@ -5950,12 +5955,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #F59E0B;
   }
 
-  /* Vernier Tick Columns & Complete Non-Truncated Event Blocks inside Ruler Well */
+  /* Vernier Tick Columns & 2-Line Clamped Event Blocks inside Ruler Well */
   .aeon-timeline-ticks {
     position: relative;
     display: grid;
-    min-height: 50px;
-    height: auto;
+    height: 100%;
     width: 100%;
     z-index: 5;
   }
@@ -5964,13 +5968,16 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: flex;
     flex-direction: column;
     justify-content: flex-start;
-    gap: 3px;
-    padding: 6px 9px 6px 9px;
+    gap: 2px;
+    height: 100%;
+    padding: 4px 8px 3px 8px;
     cursor: pointer;
     border-right: 1px solid rgba(255, 255, 255, 0.038);
     background: transparent;
     transition: background-color 0.14s ease;
     min-width: 0;
+    overflow: hidden;
+    box-sizing: border-box;
   }
   .aeon-tick-item:last-child {
     border-right: none;
@@ -6010,8 +6017,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     justify-content: space-between;
     gap: 6px;
     margin-top: 1px;
-    line-height: 1.2;
+    height: 13px;
+    line-height: 1.15;
     white-space: nowrap;
+    flex-shrink: 0;
   }
   .aeon-tick-date-group {
     display: inline-flex;
@@ -6036,7 +6045,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     font-weight: 600;
-    line-height: 1.2;
+    line-height: 1.15;
     color: var(--text-secondary);
     white-space: nowrap;
   }
@@ -6058,13 +6067,18 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .density-bar.falsified { background: #F43F5E; }
   .aeon-tick-sub {
     font-size: var(--fs-2xs);
-    line-height: 1.32;
+    line-height: 1.24;
+    max-height: 27.5px;
     color: var(--text-muted);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
     white-space: normal;
     word-break: break-word;
     overflow-wrap: anywhere;
-    overflow: visible;
-    text-overflow: clip;
+    overflow: hidden;
+    text-overflow: ellipsis;
     max-width: 100%;
   }
   .aeon-tick-item.active .aeon-tick-sub {
@@ -7190,7 +7204,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         </div>
 
         <!-- Item 2: Two-Layer Authoritative Zero-Gradient Chronograph Bottom Dock -->
-        <div class="aeon-scrubber-dock" id="aeon-scrubber-dock" data-timeline-gradients="none" data-timeline-layout="two-layer-bottom-dock" data-bottom-dock-layout="two-layer-expandable" data-dock-open="false" data-dock-pinned="false" data-active-dock-tab="timeline" data-dock-hover-expand="slide-up" data-dock-leave-close="true" data-dock-inside-click="keep-open-pin" data-dock-outside-click="close" data-dock-center="preview" data-timeline-item-truncation="none">
+        <div class="aeon-scrubber-dock" id="aeon-scrubber-dock" data-timeline-gradients="none" data-timeline-layout="two-layer-bottom-dock" data-bottom-dock-layout="two-layer-expandable" data-dock-open="false" data-dock-pinned="false" data-active-dock-tab="timeline" data-dock-hover-expand="slide-up" data-dock-leave-close="true" data-dock-inside-click="keep-open-pin" data-dock-outside-click="close" data-dock-center="preview" data-timeline-item-truncation="none" data-timeline-item-max-lines="2">
           <div class="aeon-dock-sheet">
             <div class="timeline-hover-popover" id="timeline-hover-popover"></div>
             <div class="aeon-dock-layer-header" id="bottom-dock-header" data-dock-layer="1">

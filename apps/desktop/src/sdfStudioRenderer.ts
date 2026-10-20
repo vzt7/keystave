@@ -21,6 +21,8 @@ export interface SdfNodeSculptureInput {
   isHovered: boolean;
   isStale: boolean;
   inSpotlight: boolean;
+  emphasisMix?: number;
+  spotlightMix?: number;
   isDimmed?: boolean;
   animPhase: number;
 }
@@ -1107,7 +1109,7 @@ vec3 acesFilm(vec3 x) {
 
 void getThemeNodeMaterials(
   int theme,
-  bool isEmphasized,
+  float emphasisMix,
   out vec3 bodyAlbedo,
   out vec3 skyColor,
   out vec3 groundColor,
@@ -1115,9 +1117,10 @@ void getThemeNodeMaterials(
   out float metallic,
   out float sssStrength
 ) {
+  float em = clamp(emphasisMix, 0.0, 1.0);
   if (theme == 1) {
     // ── THEME 1: CELESTIAL SKY (Soft Alabaster-Celadon Cloud & Jade Ceramic — distinct yet glare-free) ──
-    bodyAlbedo = isEmphasized ? vec3(0.52, 0.64, 0.68) : vec3(0.40, 0.52, 0.58);
+    bodyAlbedo = mix(vec3(0.40, 0.52, 0.58), vec3(0.54, 0.66, 0.70), em);
     skyColor = vec3(0.52, 0.72, 0.88);
     groundColor = vec3(0.18, 0.34, 0.46);
     roughness = 0.28;
@@ -1125,7 +1128,7 @@ void getThemeNodeMaterials(
     sssStrength = 0.32;
   } else if (theme == 2) {
     // ── THEME 2: CYBER METROPOLIS (Brushed Dark Gunmetal Chrome & Neon Core) ──
-    bodyAlbedo = isEmphasized ? vec3(0.20, 0.25, 0.38) : vec3(0.12, 0.15, 0.26);
+    bodyAlbedo = mix(vec3(0.12, 0.15, 0.26), vec3(0.22, 0.27, 0.40), em);
     skyColor = vec3(0.18, 0.56, 0.96);
     groundColor = vec3(0.42, 0.08, 0.45);
     roughness = 0.18;
@@ -1133,7 +1136,7 @@ void getThemeNodeMaterials(
     sssStrength = 0.28;
   } else if (theme == 3) {
     // ── THEME 3: MONUMENT OASIS (Warm Carved Sandstone-Terracotta & Turquoise/Gold) ──
-    bodyAlbedo = isEmphasized ? vec3(0.62, 0.43, 0.34) : vec3(0.50, 0.34, 0.27);
+    bodyAlbedo = mix(vec3(0.50, 0.34, 0.27), vec3(0.64, 0.45, 0.36), em);
     skyColor = vec3(0.72, 0.56, 0.42);
     groundColor = vec3(0.14, 0.44, 0.48);
     roughness = 0.44;
@@ -1141,7 +1144,7 @@ void getThemeNodeMaterials(
     sssStrength = 0.24;
   } else {
     // ── THEME 0: DEEP COSMOS (Anodized Starlight Titanium-Blue & Brass/Cyan Orrery) ──
-    bodyAlbedo = isEmphasized ? vec3(0.28, 0.36, 0.54) : vec3(0.19, 0.25, 0.42);
+    bodyAlbedo = mix(vec3(0.19, 0.25, 0.42), vec3(0.30, 0.38, 0.56), em);
     skyColor = vec3(0.44, 0.70, 1.0);
     groundColor = vec3(0.14, 0.20, 0.38);
     roughness = 0.22;
@@ -1154,8 +1157,7 @@ void main() {
   vec3 nodeBase = v_posType.xyz;
   int arch = int(v_posType.w + 0.5);
   vec3 statusCol = v_colorFocus.rgb;
-  float focusFlags = v_colorFocus.w;
-  bool isEmphasized = focusFlags > 0.5;
+  float emphasisMix = clamp(v_colorFocus.w, 0.0, 1.0);
   float rawSpotlight = v_extra.x;
   bool isDimmedDoc = rawSpotlight < -0.01;
   float inSpotlight = max(0.0, rawSpotlight);
@@ -1215,7 +1217,7 @@ void main() {
   float metallic;
   float sssStrength;
   getThemeNodeMaterials(
-    u_themeCode, isEmphasized,
+    u_themeCode, emphasisMix,
     bodyAlbedo, skyColor, groundColor, roughness, metallic, sssStrength
   );
 
@@ -1223,7 +1225,7 @@ void main() {
     vec3 pBody, pSky, pGround;
     float pRough, pMetal, pSss;
     getThemeNodeMaterials(
-      u_prevThemeCode, isEmphasized,
+      u_prevThemeCode, emphasisMix,
       pBody, pSky, pGround, pRough, pMetal, pSss
     );
     float smoothM = smoothstep(0.0, 1.0, u_themeMix);
@@ -1258,13 +1260,13 @@ void main() {
   vec3 sssCol = statusCol * wrapNdotL * sssStrength * (isAccentPart ? 0.85 : 0.40);
 
   float fresnelRim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-  vec3 rimLight = mix(vec3(0.92, 0.95, 1.0), statusCol, 0.55) * fresnelRim * (0.40 + (isEmphasized ? 0.40 : 0.0));
+  vec3 rimLight = mix(vec3(0.92, 0.95, 1.0), statusCol, 0.55) * fresnelRim * (0.40 + 0.44 * emphasisMix);
   float backLight = max(dot(N, Lrim), 0.0);
   rimLight += statusCol * backLight * 0.22 * ao;
 
   vec3 emissive = isAccentPart
-    ? statusCol * (0.58 + (isEmphasized ? 0.38 : 0.0) + 0.14 * sin(effTime * 3.0 + animPhase))
-    : statusCol * smoothstep(10.0, 0.0, pHit.z) * 0.14;
+    ? statusCol * (0.58 + 0.42 * emphasisMix + 0.14 * sin(effTime * 3.0 + animPhase))
+    : statusCol * smoothstep(10.0, 0.0, pHit.z) * (0.14 + 0.12 * emphasisMix);
 
   vec3 color = ambientGI + (kD * albedo / 3.14159265 + specular * 1.40) * NdotL * 1.42 * ao + sssCol + rimLight + emissive;
   if (isDimmedDoc) {
@@ -1654,8 +1656,11 @@ export class KeystoneSdfStudioRenderer {
       this.nodeInstanceData[off + 4] = n.statusRgb[0];
       this.nodeInstanceData[off + 5] = n.statusRgb[1];
       this.nodeInstanceData[off + 6] = n.statusRgb[2];
-      this.nodeInstanceData[off + 7] = n.isFocused || n.isHovered ? 1.0 : 0.0;
-      this.nodeInstanceData[off + 8] = n.isDimmed ? -1.0 : n.inSpotlight ? 1.0 : 0.65;
+      this.nodeInstanceData[off + 7] =
+        n.emphasisMix !== undefined ? n.emphasisMix : n.isFocused || n.isHovered ? 1.0 : 0.0;
+      const spotVal =
+        n.spotlightMix !== undefined ? 0.65 + 0.35 * n.spotlightMix : n.inSpotlight ? 1.0 : 0.65;
+      this.nodeInstanceData[off + 8] = n.isDimmed ? -1.0 : spotVal;
       this.nodeInstanceData[off + 9] = n.animPhase;
     }
 

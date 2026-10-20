@@ -303,7 +303,22 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
     "fit-view control must be icon-only, not a text button",
   );
   assert.ok(html.includes('id="canvas-help-popover"'));
-  assert.ok(html.includes('data-timeline-layout="single-row-chronograph"'));
+  assert.ok(html.includes('data-timeline-layout="two-layer-bottom-dock"'));
+  assert.ok(html.includes('data-bottom-dock-layout="two-layer-expandable"'));
+  assert.ok(html.includes('data-dock-layer="1"'));
+  assert.ok(html.includes('data-dock-layer="2"'));
+  assert.ok(html.includes('id="bottom-dock-tabs"'));
+  assert.ok(html.includes('id="bottom-dock-tab-timeline"'));
+  assert.ok(html.includes('data-bottom-dock-tab="timeline"'));
+  assert.ok(html.includes('id="bottom-dock-summary"'));
+  assert.ok(html.includes('data-bottom-dock-summary-for="timeline"'));
+  assert.ok(html.includes('id="bottom-dock-content-drawer"'));
+  assert.ok(html.includes('id="bottom-dock-panel-timeline"'));
+  assert.ok(html.includes('data-bottom-dock-panel="timeline"'));
+  assert.ok(html.includes('data-dock-hover-expand="slide-up"'));
+  assert.ok(html.includes('data-dock-leave-close="true"'));
+  assert.ok(html.includes('data-dock-inside-click="keep-open-pin"'));
+  assert.ok(html.includes('data-dock-outside-click="close"'));
   assert.ok(html.includes('id="agent-panel-view"'));
   assert.ok(html.includes('id="agent-context-bar"'));
   assert.ok(html.includes('id="agent-composer-input"'));
@@ -1178,4 +1193,53 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   );
   assert.ok(Math.abs(clampedFar.centerX - 420) <= 300 * 0.52 + 1e-6);
   assert.ok(Math.abs(clampedFar.topY - 260) <= 220 * 0.52 + 1e-6);
+
+  // 9. Two-Layer Bottom Dock (`#aeon-scrubber-dock`):
+  //    - Layer 1: Left-side flat tiled feature tabs (`#bottom-dock-tabs`) + right-side feature summary (`#bottom-dock-summary`, hidden when absent)
+  //    - Layer 2: Slide-up feature content (`#bottom-dock-content-drawer`) that expands on hover, auto-closes on mouse leave when unclicked,
+  //      pins open without closing on inside click, and closes on outside click or Escape.
+  const { stepBottomDockOpenState, resolveBottomDockTabSummary } = await import("./index.ts");
+  let dockState = { hoverOpen: false, pinnedByClick: false, isOpen: false };
+
+  // Hovering into bottom dock expands Layer 2 upward
+  dockState = stepBottomDockOpenState(dockState, "hover_enter");
+  assert.deepEqual(dockState, { hoverOpen: true, pinnedByClick: false, isOpen: true });
+
+  // Leaving bottom dock without clicking inside auto-closes Layer 2
+  dockState = stepBottomDockOpenState(dockState, "hover_leave_timeout");
+  assert.deepEqual(dockState, { hoverOpen: false, pinnedByClick: false, isOpen: false });
+
+  // Hovering and clicking inside bottom dock keeps it open (never closes on inside click) and pins it against mouse-leave auto-close
+  dockState = stepBottomDockOpenState(dockState, "hover_enter");
+  dockState = stepBottomDockOpenState(dockState, "click_inside");
+  assert.deepEqual(dockState, { hoverOpen: true, pinnedByClick: true, isOpen: true });
+  dockState = stepBottomDockOpenState(dockState, "click_inside");
+  assert.deepEqual(dockState, { hoverOpen: true, pinnedByClick: true, isOpen: true });
+  dockState = stepBottomDockOpenState(dockState, "hover_leave_timeout");
+  assert.deepEqual(dockState, { hoverOpen: false, pinnedByClick: true, isOpen: true });
+
+  // Clicking outside bottom dock closes Layer 2 and clears the pin
+  dockState = stepBottomDockOpenState(dockState, "click_outside");
+  assert.deepEqual(dockState, { hoverOpen: false, pinnedByClick: false, isOpen: false });
+
+  assert.deepEqual(
+    resolveBottomDockTabSummary("timeline", {
+      timeline: "LIVE · HEAD · 当前全局认知截面",
+      emptyTab: "   ",
+    }),
+    {
+      hasSummary: true,
+      summaryText: "LIVE · HEAD · 当前全局认知截面",
+    },
+  );
+  assert.deepEqual(
+    resolveBottomDockTabSummary("emptyTab", {
+      timeline: "LIVE · HEAD · 当前全局认知截面",
+      emptyTab: "   ",
+    }),
+    {
+      hasSummary: false,
+      summaryText: "",
+    },
+  );
 });

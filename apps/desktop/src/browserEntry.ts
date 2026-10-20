@@ -331,6 +331,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "help.scEsc": "关闭弹窗 / 退回微露抽屉",
     "help.clickAway": "点击画布空白处收起抽屉",
     "timeline.title": "双时态时间轴",
+    "timeline.tabTitle": "时间轴",
     "timeline.play": "播放",
     "timeline.pause": "暂停",
     "timeline.liveHead": "实时 · LIVE",
@@ -589,6 +590,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "legend.hint3d": "· Drag nodes to save position · Click to highlight chain · Shift+Drag to orbit",
     "legend.hint2d": "· Drag nodes to save position · Click to highlight chain & open Doc",
     "timeline.title": "Bi-Temporal Timeline",
+    "timeline.tabTitle": "Timeline",
     "timeline.play": "Play",
     "timeline.pause": "Pause",
     "timeline.liveHead": "LIVE · HEAD",
@@ -939,6 +941,127 @@ function applyProjectOverviewState(
     );
   }
   renderProjectOverviewDrawer();
+}
+
+export interface BottomDockOpenState {
+  hoverOpen: boolean;
+  pinnedByClick: boolean;
+  isOpen: boolean;
+}
+
+export type BottomDockOpenAction =
+  | "hover_enter"
+  | "hover_leave_timeout"
+  | "click_inside"
+  | "click_outside"
+  | "dismiss";
+
+let bottomDockOpenState: BottomDockOpenState = {
+  hoverOpen: false,
+  pinnedByClick: false,
+  isOpen: false,
+};
+let bottomDockHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
+let activeBottomDockTab = "timeline";
+
+export function stepBottomDockOpenState(
+  prev: BottomDockOpenState,
+  action: BottomDockOpenAction,
+): BottomDockOpenState {
+  if (action === "hover_enter") {
+    return {
+      hoverOpen: true,
+      pinnedByClick: prev.pinnedByClick,
+      isOpen: true,
+    };
+  }
+  if (action === "hover_leave_timeout") {
+    const nextPinned = prev.pinnedByClick;
+    return {
+      hoverOpen: false,
+      pinnedByClick: nextPinned,
+      isOpen: nextPinned,
+    };
+  }
+  if (action === "click_inside") {
+    return {
+      hoverOpen: prev.hoverOpen,
+      pinnedByClick: true,
+      isOpen: true,
+    };
+  }
+  return {
+    hoverOpen: false,
+    pinnedByClick: false,
+    isOpen: false,
+  };
+}
+
+export function resolveBottomDockTabSummary(
+  activeTabId: string,
+  summaries: Record<string, string | null | undefined>,
+): { hasSummary: boolean; summaryText: string } {
+  const raw = summaries[activeTabId];
+  const summaryText = typeof raw === "string" ? raw.trim() : "";
+  return {
+    hasSummary: summaryText.length > 0,
+    summaryText,
+  };
+}
+
+export function setActiveBottomDockTab(tabId: string) {
+  const normalizedTab = (tabId || "timeline").trim() || "timeline";
+  activeBottomDockTab = normalizedTab;
+  const dockEl = document.getElementById("aeon-scrubber-dock");
+  if (dockEl) {
+    dockEl.setAttribute("data-active-dock-tab", normalizedTab);
+  }
+  document
+    .querySelectorAll<HTMLElement>("#bottom-dock-tabs [data-bottom-dock-tab]")
+    .forEach((btn) => {
+      const isMatch = btn.getAttribute("data-bottom-dock-tab") === normalizedTab;
+      btn.classList.toggle("active", isMatch);
+      btn.setAttribute("aria-selected", isMatch ? "true" : "false");
+    });
+  document
+    .querySelectorAll<HTMLElement>("#bottom-dock-content-drawer [data-bottom-dock-panel]")
+    .forEach((panel) => {
+      const isMatch = panel.getAttribute("data-bottom-dock-panel") === normalizedTab;
+      panel.classList.toggle("active", isMatch);
+    });
+  const summaryContainer = document.getElementById("bottom-dock-summary");
+  if (summaryContainer) {
+    let matchedHasContent = false;
+    summaryContainer
+      .querySelectorAll<HTMLElement>("[data-bottom-dock-summary-for]")
+      .forEach((slot) => {
+        const isMatch = slot.getAttribute("data-bottom-dock-summary-for") === normalizedTab;
+        slot.hidden = !isMatch;
+        if (isMatch && (slot.textContent || "").trim().length > 0) {
+          matchedHasContent = true;
+        }
+      });
+    summaryContainer.setAttribute("data-has-summary", matchedHasContent ? "true" : "false");
+  }
+}
+
+function applyBottomDockOpenState(action: BottomDockOpenAction) {
+  bottomDockOpenState = stepBottomDockOpenState(bottomDockOpenState, action);
+  const dockEl = document.getElementById("aeon-scrubber-dock");
+  if (dockEl) {
+    dockEl.setAttribute("data-dock-open", bottomDockOpenState.isOpen ? "true" : "false");
+    dockEl.setAttribute(
+      "data-dock-pinned",
+      bottomDockOpenState.pinnedByClick ? "true" : "false",
+    );
+  }
+  const graphPane = document.getElementById("obsidian-graph-pane");
+  if (graphPane) {
+    graphPane.setAttribute("data-bottom-dock-open", bottomDockOpenState.isOpen ? "true" : "false");
+  }
+  if (!bottomDockOpenState.isOpen) {
+    document.getElementById("timeline-hover-popover")?.classList.remove("visible");
+  }
 }
 
 export function toggleCanvasDocScope(current: CanvasDocScopeMode): CanvasDocScopeMode {
@@ -11364,7 +11487,71 @@ if (typeof window !== "undefined") {
   }
   initAgentPanelInteractions();
 
-  // Authoritative Zero-Gradient Chronograph Timeline Controls
+  // Authoritative Two-Layer Chronograph Bottom Dock & Timeline Controls
+  const aeonDockEl = document.getElementById("aeon-scrubber-dock");
+  const bottomDockTabsEl = document.getElementById("bottom-dock-tabs");
+  const clearBottomDockHoverCloseTimer = () => {
+    if (bottomDockHoverCloseTimer) {
+      clearTimeout(bottomDockHoverCloseTimer);
+      bottomDockHoverCloseTimer = null;
+    }
+  };
+  const scheduleBottomDockHoverClose = () => {
+    clearBottomDockHoverCloseTimer();
+    bottomDockHoverCloseTimer = setTimeout(() => {
+      bottomDockHoverCloseTimer = null;
+      applyBottomDockOpenState("hover_leave_timeout");
+    }, 130);
+  };
+  if (aeonDockEl) {
+    aeonDockEl.addEventListener("mouseenter", () => {
+      clearBottomDockHoverCloseTimer();
+      applyBottomDockOpenState("hover_enter");
+    });
+    aeonDockEl.addEventListener("mouseleave", () => {
+      scheduleBottomDockHoverClose();
+    });
+    aeonDockEl.addEventListener("mousedown", () => {
+      clearBottomDockHoverCloseTimer();
+      applyBottomDockOpenState("click_inside");
+    });
+    aeonDockEl.addEventListener("click", () => {
+      clearBottomDockHoverCloseTimer();
+      applyBottomDockOpenState("click_inside");
+    });
+  }
+  if (bottomDockTabsEl) {
+    bottomDockTabsEl.addEventListener(
+      "wheel",
+      (ev) => {
+        if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+          bottomDockTabsEl.scrollLeft += ev.deltaY;
+        }
+      },
+      { passive: true },
+    );
+    bottomDockTabsEl
+      .querySelectorAll<HTMLButtonElement>("[data-bottom-dock-tab]")
+      .forEach((tabBtn) => {
+        tabBtn.addEventListener("click", () => {
+          const tabId = tabBtn.getAttribute("data-bottom-dock-tab") || "timeline";
+          setActiveBottomDockTab(tabId);
+          clearBottomDockHoverCloseTimer();
+          applyBottomDockOpenState("click_inside");
+        });
+      });
+  }
+  document.addEventListener("mousedown", (ev) => {
+    if (!bottomDockOpenState.isOpen && !bottomDockOpenState.pinnedByClick) return;
+    const target = ev.target as Node | null;
+    if (target && aeonDockEl?.contains(target)) {
+      return;
+    }
+    clearBottomDockHoverCloseTimer();
+    applyBottomDockOpenState("click_outside");
+  });
+  setActiveBottomDockTab(activeBottomDockTab);
+
   const scrubber = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
   const scrubberLabel = document.getElementById("time-scrubber-label");
   const trackWrap = document.getElementById("kinetic-track-wrap");
@@ -11446,6 +11633,11 @@ if (typeof window !== "undefined") {
       hideSidebarHoverTooltip();
       if (showProjectOverviewDrawer) {
         applyProjectOverviewState("dismiss");
+        return;
+      }
+      if (bottomDockOpenState.isOpen) {
+        clearBottomDockHoverCloseTimer();
+        applyBottomDockOpenState("dismiss");
         return;
       }
       if (canvasHelpPopover?.classList.contains("open")) {

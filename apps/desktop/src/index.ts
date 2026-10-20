@@ -17,6 +17,9 @@ export {
   resolveActiveCanvasDocMatch,
   evaluateCanvasDocScopeItem,
   stepProjectOverviewOpenState,
+  stepBottomDockOpenState,
+  resolveBottomDockTabSummary,
+  setActiveBottomDockTab,
   stepRightDrawerToggleState,
   toggleRightDrawer,
   computeDrawerSegSliderStyle,
@@ -26,6 +29,8 @@ export {
   resetCameraViewAndFit,
   type CanvasDocScopeMode,
   type ProjectOverviewOpenState,
+  type BottomDockOpenState,
+  type BottomDockOpenAction,
   type DrawerSegButtonMetric,
 } from "./browserEntry.ts";
 

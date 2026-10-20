@@ -11242,9 +11242,11 @@ if (typeof window !== "undefined") {
     };
   }
 
-  const fitViewBtn = document.getElementById("canvas-fit-btn");
-  if (fitViewBtn) {
-    fitViewBtn.onclick = () => {
+  // The zoom percentage doubles as the "reset view" control (no separate icon button).
+  const zoomReadoutBtn = document.getElementById("canvas-zoom-label");
+  if (zoomReadoutBtn) {
+    zoomReadoutBtn.onclick = (ev) => {
+      ev.stopPropagation();
       resetCameraViewAndFit(true);
     };
   }

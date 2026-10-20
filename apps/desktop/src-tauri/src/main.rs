@@ -5349,32 +5349,27 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     margin: 0 1px;
     flex-shrink: 0;
   }
-  /* Icon-only HUD control (fit view). Intentionally borderless in every state — hover paints a
-   * soft fill only — and 22x22 so it stays aligned with `.canvas-help-btn`. */
-  .canvas-hud-icon-btn {
-    width: 22px;
-    height: 22px;
+  /* The zoom percentage IS the reset-view control: a bare value rendered as a button — no border,
+   * no fill, inherited mono metrics — so the HUD stays a single quiet readout. */
+  .canvas-zoom-readout {
     padding: 0;
     border: 0;
-    border-radius: 5px;
     background: transparent;
-    color: var(--text-muted);
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
+    color: inherit;
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    border-radius: 4px;
     cursor: pointer;
-    transition: background 0.14s ease, color 0.14s ease;
+    transition: color 0.14s ease;
   }
-  .canvas-hud-icon-btn:hover {
-    background: rgba(255, 255, 255, 0.07);
+  .canvas-zoom-readout:hover,
+  .canvas-zoom-readout:active {
     color: var(--text-primary);
   }
-  .canvas-hud-icon-btn:active {
-    background: var(--bg-active);
-  }
-  .canvas-hud-icon-btn:focus-visible {
+  .canvas-zoom-readout:focus-visible {
     outline: 1px solid var(--border-strong);
-    outline-offset: 1px;
+    outline-offset: 2px;
   }
   .canvas-help-btn {
     width: 22px;
@@ -7153,10 +7148,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           </div>
 
           <div class="canvas-zoom-hud" id="canvas-zoom-hud">
-            <span id="canvas-zoom-label">92%</span>
-            <button type="button" class="canvas-hud-icon-btn" id="canvas-fit-btn" data-hud-btn="icon-borderless" data-i18n-title="canvas.resetView" title="重置视角" aria-label="Reset canvas view to 92%">
-              <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_refresh_1_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.6v5.8h5.8"/><path d="M3.6 15.2a9 9 0 1 0 2-9.5L3 8.4"/></svg>
-            </button>
+            <button type="button" class="canvas-zoom-readout" id="canvas-zoom-label" data-hud-action="reset-view" data-i18n-title="canvas.resetView" title="重置视角" aria-label="Reset canvas view to 92%">92%</button>
             <span class="canvas-hud-sep" aria-hidden="true"></span>
             <button type="button" class="canvas-help-btn" id="canvas-help-btn" title="图例、操作提示与快捷键 (?)" aria-label="Canvas Legend and Shortcuts">
               <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_question_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.3a2.7 2.7 0 1 1 3.9 2.4c-.8.4-1.3 1-1.3 1.8v.3"/><circle cx="12" cy="17" r="0.9" fill="currentColor" stroke="none"/></svg>

@@ -173,10 +173,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           wgpu ${(snapshot.latest_frame.frame_time_micros / 1000).toFixed(2)}ms · ${snapshot.latest_frame.node_count} nodes · ${snapshot.latest_frame.edge_count} edges
         </div>
         <div class="canvas-zoom-hud" id="canvas-zoom-hud">
-          <span id="canvas-zoom-label">92%</span>
-          <button type="button" class="canvas-hud-icon-btn" id="canvas-fit-btn" data-hud-btn="icon-borderless" data-i18n-title="canvas.resetView" title="重置视角" aria-label="Reset canvas view to 92%">
-            <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_refresh_1_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 2.6v5.8h5.8"/><path d="M3.6 15.2a9 9 0 1 0 2-9.5L3 8.4"/></svg>
-          </button>
+          <button type="button" class="canvas-zoom-readout" id="canvas-zoom-label" data-hud-action="reset-view" data-i18n-title="canvas.resetView" title="重置视角" aria-label="Reset canvas view to 92%">92%</button>
           <button type="button" class="canvas-help-btn" id="canvas-help-btn" aria-label="Canvas Legend and Shortcuts">?</button>
           <div class="canvas-help-popover" id="canvas-help-popover" role="dialog"></div>
         </div>

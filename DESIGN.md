@@ -406,7 +406,7 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 
 **`button-icon-close`** (`.ks-modal-close-btn`) — `28px × 28px` borderless icon button in the top-right corner of modals carrying a `15px` `×` SVG stroke icon. Replaces boxed `"Esc"` text buttons.
 
-**`button-icon-hud`** (`.canvas-hud-icon-btn`) — `22px × 22px` borderless HUD icon button for canvas controls (`#canvas-fit-btn`, fit view) carrying a `13.5px` counter-clockwise reset-arrow SVG (`reset view`, not a fullscreen/fit glyph). **No border in any state** (rest, hover, active); hover paints only a `rgba(255, 255, 255, 0.07)` fill and lifts the glyph to `{colors.on-dark}`, `:focus-visible` draws a `1px` outline. Tooltips for icon-only controls are localized via `data-i18n-title`.
+**`zoom-readout`** (`#canvas-zoom-label` / `.canvas-zoom-readout`) — the zoom percentage rendered as a **value-as-button**: no border, no fill, inherited `{typography.code}` metrics with `font-variant-numeric: tabular-nums`, so the HUD stays a single quiet readout. Hover lifts only the glyph colour to `{colors.on-dark}` (no background, no border), `:focus-visible` draws a `1px` outline, and clicking resets the camera view to `92%` (`data-hud-action="reset-view"`). Replaces the former standalone reset icon button — there is **no** separate reset glyph in the HUD.
 
 ### Modals & Dialogs
 

@@ -4925,31 +4925,59 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
   }
 
-  /* Collapsible Project Panorama Overview Drawer */
+  /* Collapsible Out-of-Flow Floating Project Panorama Overview Drawer (Zero Layout Height) */
+  #toggle-project-overview-btn.active {
+    background: #1c1b19;
+    border-color: #363430;
+    color: #faf9f5;
+  }
+  #toggle-project-overview-btn.active .ks-trigger-chevron {
+    transform: rotate(180deg);
+    color: var(--text-primary);
+  }
   .project-overview-drawer {
-    background: #0d0d0c;
-    border-bottom: 1px solid transparent;
-    padding: 0 16px;
-    max-height: 0;
+    position: absolute;
+    top: 38px;
+    left: 0;
+    right: 0;
+    background: rgba(13, 13, 12, 0.96);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid #262522;
+    padding: 14px 16px 20px 16px;
     opacity: 0;
-    overflow: hidden;
+    visibility: hidden;
+    pointer-events: none;
+    transform: translate3d(0, -8px, 0) scale(0.992);
+    transform-origin: top center;
+    box-shadow:
+      0 24px 56px rgba(0, 0, 0, 0),
+      inset 0 -1px 0 rgba(255, 255, 255, 0);
     transition:
-      max-height 0.28s var(--ease-spring),
-      opacity 0.22s ease,
-      padding 0.22s ease,
-      border-color 0.22s ease;
-    flex-shrink: 0;
-    z-index: 22;
+      opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0.22s ease;
+    overflow: visible;
+    z-index: 60;
+  }
+  .project-overview-drawer::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: -8px;
+    height: 8px;
+    pointer-events: auto;
   }
   .project-overview-drawer.open {
-    max-height: min(440px, 56vh);
     opacity: 1;
-    border-bottom-color: #262522;
-    padding: 14px 16px 20px 16px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+    visibility: visible;
+    pointer-events: auto;
+    transform: translate3d(0, 0, 0) scale(1);
+    box-shadow:
+      0 24px 56px rgba(0, 0, 0, 0.78),
+      inset 0 -1px 0 rgba(255, 255, 255, 0.05);
   }
   .proj-overview-header {
     display: flex;
@@ -5031,26 +5059,58 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .proj-doc-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(226px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
     gap: 10px;
     padding-bottom: 6px;
+    position: relative;
+  }
+  /* Fixed-footprint slot in grid so hovering/expanding a card never shifts layout */
+  .proj-doc-card-slot {
+    position: relative;
+    height: 86px;
+    min-width: 0;
+    z-index: 1;
+  }
+  .proj-doc-card-slot:hover {
+    z-index: 45;
   }
   .proj-doc-card {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    min-height: 86px;
     background: #141413;
     border: 1px solid #262522;
     border-radius: 8px;
     padding: 10px 12px;
     display: flex;
     flex-direction: column;
-    justify-content: space-between;
+    justify-content: flex-start;
     gap: 5px;
     cursor: pointer;
-    transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease, opacity 0.15s ease;
+    z-index: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    transform-origin: top center;
+    box-shadow:
+      0 18px 42px rgba(0, 0, 0, 0),
+      0 4px 14px rgba(0, 0, 0, 0);
+    transition:
+      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.18s ease,
+      background 0.18s ease,
+      box-shadow 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.18s ease;
   }
+  .proj-doc-card-slot:hover .proj-doc-card,
   .proj-doc-card:hover {
-    transform: translateY(-1px);
-    border-color: #363430;
+    z-index: 45;
+    transform: translate3d(0, -4px, 0) scale(1.022);
+    border-color: rgba(250, 249, 245, 0.26);
     background: #1c1b19;
+    box-shadow:
+      0 18px 42px rgba(0, 0, 0, 0.86),
+      0 4px 14px rgba(0, 0, 0, 0.56);
   }
   .proj-doc-card.active {
     border-color: rgba(250, 249, 245, 0.24);
@@ -5059,8 +5119,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .proj-doc-card.is-dimmed-doc {
     opacity: 0.56;
   }
+  .proj-doc-card-slot:hover .proj-doc-card.is-dimmed-doc,
   .proj-doc-card.is-dimmed-doc:hover {
-    opacity: 0.94;
+    opacity: 0.98;
   }
   .proj-doc-card-top {
     display: flex;
@@ -5122,6 +5183,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .proj-doc-card-slot:hover .proj-doc-title,
+  .proj-doc-card:hover .proj-doc-title {
+    white-space: normal;
+    line-height: 1.36;
+  }
   .proj-doc-stats {
     display: flex;
     align-items: center;
@@ -5142,6 +5208,92 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: var(--text-faint);
     font-size: var(--fs-2xs);
     font-family: var(--font-mono);
+  }
+  /* Visual In-Place Hover Expansion Drawer inside .proj-doc-card (0fr -> 1fr GPU-friendly collapse) */
+  .proj-doc-expand-drawer {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    margin-top: 0;
+    transition:
+      grid-template-rows 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.18s ease,
+      margin-top 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .proj-doc-card-slot:hover .proj-doc-expand-drawer,
+  .proj-doc-card:hover .proj-doc-expand-drawer {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    margin-top: 6px;
+  }
+  .proj-doc-expand-inner {
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding-top: 7px;
+    border-top: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .proj-doc-node-preview {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-2xs);
+    color: var(--text-secondary);
+    line-height: 1.35;
+    min-width: 0;
+  }
+  .proj-doc-node-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background: #10b981;
+  }
+  .proj-doc-node-dot.stale { background: #f59e0b; }
+  .proj-doc-node-dot.falsified { background: #f43f5e; }
+  .proj-doc-node-dot.source { background: #818cf8; }
+  .proj-doc-node-id {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: #d4d2ca;
+    background: #121211;
+    border: 1px solid #262522;
+    border-radius: 3px;
+    padding: 0 4.5px;
+    flex-shrink: 0;
+  }
+  .proj-doc-node-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--text-muted);
+    min-width: 0;
+    flex: 1;
+  }
+  .proj-doc-expand-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 4px;
+    font-size: 10.5px;
+    font-family: var(--font-mono);
+    color: #a09d96;
+  }
+  .proj-doc-expand-cta {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    color: #faf9f5;
+    font-family: var(--font-sans);
+    font-weight: 500;
+    transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .proj-doc-card-slot:hover .proj-doc-expand-cta,
+  .proj-doc-card:hover .proj-doc-expand-cta {
+    transform: translateX(2px);
   }
   .stat-pill {
     display: inline-flex;
@@ -5195,6 +5347,33 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: var(--border-hairline);
     margin: 0 1px;
     flex-shrink: 0;
+  }
+  /* Icon-only HUD control (fit view). Intentionally borderless in every state — hover paints a
+   * soft fill only — and 22x22 so it stays aligned with `.canvas-help-btn`. */
+  .canvas-hud-icon-btn {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+  .canvas-hud-icon-btn:hover {
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--text-primary);
+  }
+  .canvas-hud-icon-btn:active {
+    background: var(--bg-active);
+  }
+  .canvas-hud-icon-btn:focus-visible {
+    outline: 1px solid var(--border-strong);
+    outline-offset: 1px;
   }
   .canvas-help-btn {
     width: 22px;
@@ -6612,7 +6791,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 </button>
               </div>
             </div>
-            <button class="ks-btn" id="toggle-project-overview-btn"><span data-i18n="canvas.overview">项目总览</span></button>
+            <button type="button" class="ks-toolbar-trigger-btn" id="toggle-project-overview-btn" data-overview-open="false" data-overview-pinned="false" data-hover-expand="true" title="悬浮展开项目总览 · 点击固定/收起">
+              <span data-i18n="canvas.overview">项目总览</span>
+              <span class="ks-trigger-chevron">▾</span>
+            </button>
           </div>
           <div class="pane-tab-group">
             <!-- Item 1A: Unified Spatial Layout Button (Click to cycle layout, Hover for Droplist + Reset Custom Dragged Positions) -->
@@ -6712,8 +6894,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           </div>
         </div>
 
-        <!-- Collapsible Project Panorama Overview Drawer -->
-        <div class="project-overview-drawer" id="project-overview-drawer"></div>
+        <!-- Collapsible Out-of-Flow Floating Project Panorama Overview Drawer -->
+        <div class="project-overview-drawer" id="project-overview-drawer" data-overview-layout="floating-overlay" data-hover-auto-collapse="true" data-card-hover="in-place-visual-expand"></div>
 
         <div class="graph-canvas-wrap">
           <canvas id="bitemporal-graph-canvas"></canvas>
@@ -6729,7 +6911,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
           <div class="canvas-zoom-hud" id="canvas-zoom-hud">
             <span id="canvas-zoom-label">92%</span>
-            <button class="ks-btn" id="canvas-fit-btn" style="padding:1px 6px;font-size:var(--fs-2xs)"><span data-i18n="canvas.resetView">重置视角</span></button>
+            <button type="button" class="canvas-hud-icon-btn" id="canvas-fit-btn" data-hud-btn="icon-borderless" data-i18n-title="canvas.resetView" title="重置视角" aria-label="Reset canvas view to 92%">
+              <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_scan_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H6a2 2 0 0 0-2 2v3"/><path d="M15 4h3a2 2 0 0 1 2 2v3"/><path d="M9 20H6a2 2 0 0 1-2-2v-3"/><path d="M15 20h3a2 2 0 0 0 2-2v-3"/></svg>
+            </button>
             <span class="canvas-hud-sep" aria-hidden="true"></span>
             <button type="button" class="canvas-help-btn" id="canvas-help-btn" title="图例、操作提示与快捷键 (?)" aria-label="Canvas Legend and Shortcuts">
               <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_question_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9.4 9.3a2.7 2.7 0 1 1 3.9 2.4c-.8.4-1.3 1-1.3 1.8v.3"/><circle cx="12" cy="17" r="0.9" fill="currentColor" stroke="none"/></svg>

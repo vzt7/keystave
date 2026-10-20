@@ -16,6 +16,8 @@ export {
   toggleCanvasDocScope,
   resolveActiveCanvasDocMatch,
   evaluateCanvasDocScopeItem,
+  stepProjectOverviewOpenState,
   type CanvasDocScopeMode,
+  type ProjectOverviewOpenState,
 } from "./browserEntry.ts";
 

@@ -94,13 +94,17 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 - **Fix**:
   - Set `pivotAroundAnchor = false` (`zoomPivotAroundCursor = false`) and `isCameraResettingOrbit = true` during programmatic camera reset/centering (`resetCameraViewAndFit`, `centerCameraOnTerritory`, `centerCameraOnNode`), compute `targetPanX / targetPanY` from `computeSceneTargetWorldBounds`, and bound `clampExpandedCardBoxInWorld` world shift to `±0.52 * worldCardW/H`.
 
-### [PIT-18] Undefined `var(--border-subtle)` falling back to bright white `currentColor` & timeline tick vertical/horizontal truncation
+### [PIT-18] Undefined `var(--border-subtle)` falling back to bright white `currentColor`, timeline playhead offset, and 2-line height clamp
 - **Cause**:
   1. Referencing `border-color: var(--border-subtle)` when `--border-subtle` is omitted from `:root` triggers CSS Invalid-At-Computed-Value-Time (IACVT), resolving `border-color` to its initial value `currentColor` (`#F4F4F6` bright white). Combined with `#E4E4E7` on `.kinetic-track-fill`, the bottom dock borders appeared glaringly bright.
-  2. Giving `.kinetic-track-wrap` a fixed `height: 38px; overflow: hidden;` while `.aeon-tick-item` stacked two `line-height: 1.5` rows (`45px` total) clipped the lower half of Chinese characters, and `.slice(0, 14)` + `white-space: nowrap; text-overflow: ellipsis;` cut off item labels horizontally.
+  2. Centering `.aeon-dock-preview-slot` (`justify-content: center`) with `flex: 0 1 auto` on `#timeline-active-summary` and `font-weight: 600` on `.aeon-preview-step.active` shifted step pills horizontally whenever hovered summary text or node chip counts changed.
+  3. Placing `<input type="range" id="time-scrubber-input">` at `z-index: 8` over `.aeon-timeline-ticks` (`z-index: 5`) intercepted clicks and mapped pointer `ratio` via `Math.round(ratio * (N - 1))` instead of `Math.floor(ratio * N)`, offsetting the vertical playhead cursor from the clicked cell; and `minmax(112px, 1fr)` made grid columns wider than `100%` of `.kinetic-track-wrap`.
+  4. Allowing `.aeon-tick-sub` to wrap to arbitrary lines with `height: auto` pushed up the height of `.kinetic-track-wrap` when node summaries were long.
 - **Fix**:
   - Define `--border-subtle: rgba(255, 255, 255, 0.055);` in `:root`, keep `.aeon-dock-sheet` and inner pills at `rgba(255, 255, 255, 0.042–0.062)`, and use a restrained `rgba(16, 185, 129, 0.42)` on `.kinetic-track-fill`.
-  - Use `min-height: 52px; height: auto;` on `.kinetic-track-wrap`, `repeat(N, minmax(112px, 1fr))` on `.aeon-timeline-ticks`, `white-space: normal; line-height: 1.32; overflow: visible;` on `.aeon-tick-sub`, and `formatTimelineItemSummary` (no `.slice(0, 14)`).
+  - Anchor `.aeon-dock-preview-slot` to `justify-content: flex-start` with `flex: 1 1 0%` on `#timeline-active-summary`, constant `font-weight: 500` on `.aeon-preview-step`, and signature-cached DOM updates (`lastTimelineStepsSignature`, `lastTimelineRulerSignature`).
+  - Use `repeat(N, minmax(0, 1fr))` on `.aeon-timeline-ticks`, `pointer-events: none` on `#time-scrubber-input`, and `resolveTimelineTickIndexFromRatio` (`Math.floor(ratio * N)`) + `computeTimelinePlayheadLeftPct` on `#kinetic-track-wrap`.
+  - Lock `.kinetic-track-wrap` to `height: 52px; overflow: hidden;` and clamp `.aeon-tick-sub` to at most 2 lines with ellipsis (`display: -webkit-box; -webkit-line-clamp: 2; line-height: 1.24; max-height: 27.5px; overflow: hidden; text-overflow: ellipsis;`).
 
 
 

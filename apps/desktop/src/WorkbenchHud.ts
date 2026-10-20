@@ -177,7 +177,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <button type="button" class="canvas-help-btn" id="canvas-help-btn" aria-label="Canvas Legend and Shortcuts">?</button>
           <div class="canvas-help-popover" id="canvas-help-popover" role="dialog"></div>
         </div>
-        <div class="aeon-scrubber-dock time-travel-scrubber kinetic-timeline-dock" id="aeon-scrubber-dock" data-scrubber="${scrubberLabel}" data-timeline-gradients="none" data-timeline-layout="two-layer-bottom-dock" data-bottom-dock-layout="two-layer-expandable" data-dock-open="false" data-dock-pinned="false" data-active-dock-tab="timeline" data-dock-hover-expand="slide-up" data-dock-leave-close="true" data-dock-inside-click="keep-open-pin" data-dock-outside-click="close" data-dock-center="preview" data-timeline-item-truncation="none">
+        <div class="aeon-scrubber-dock time-travel-scrubber kinetic-timeline-dock" id="aeon-scrubber-dock" data-scrubber="${scrubberLabel}" data-timeline-gradients="none" data-timeline-layout="two-layer-bottom-dock" data-bottom-dock-layout="two-layer-expandable" data-dock-open="false" data-dock-pinned="false" data-active-dock-tab="timeline" data-dock-hover-expand="slide-up" data-dock-leave-close="true" data-dock-inside-click="keep-open-pin" data-dock-outside-click="close" data-dock-center="preview" data-timeline-item-truncation="none" data-timeline-item-max-lines="2">
           <div class="aeon-dock-sheet">
             <div class="aeon-dock-layer-header" id="bottom-dock-header" data-dock-layer="1">
               <div class="aeon-dock-tabs" id="bottom-dock-tabs" role="tablist" aria-label="Bottom Dock Features" data-overflow-x="scroll-hidden">

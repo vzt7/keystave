@@ -2321,6 +2321,41 @@ function applyScrubberIndex(idx: number, announceToast = false) {
   }
 }
 
+let hoveredTimelineTickIdx: number | null = null;
+let lastTimelineStepsSignature = "";
+let lastTimelineRulerSignature = "";
+
+export function resolveTimelineTickIndexFromRatio(
+  ratio: number,
+  totalCount: number,
+): number {
+  if (totalCount <= 1) return 0;
+  const clamped = Math.max(0, Math.min(0.999999, Number.isFinite(ratio) ? ratio : 0));
+  return Math.max(0, Math.min(totalCount - 1, Math.floor(clamped * totalCount)));
+}
+
+export function computeTimelinePlayheadLeftPct(
+  activeIdx: number,
+  totalCount: number,
+  tickOffsetLeft?: number,
+  tickOffsetWidth?: number,
+  trackClientWidth?: number,
+): number {
+  if (totalCount <= 0) return 100;
+  const clampedIdx = Math.max(0, Math.min(totalCount - 1, activeIdx));
+  if (
+    typeof tickOffsetLeft === "number" &&
+    typeof tickOffsetWidth === "number" &&
+    typeof trackClientWidth === "number" &&
+    tickOffsetWidth > 0 &&
+    trackClientWidth > 0
+  ) {
+    const centerPx = tickOffsetLeft + tickOffsetWidth * 0.5;
+    return Math.max(0, Math.min(100, (centerPx / trackClientWidth) * 100));
+  }
+  return ((clampedIdx + 0.5) / totalCount) * 100;
+}
+
 function syncTimelineCenterPreview(
   previewIdx: number,
   activeIdx: number,
@@ -2336,16 +2371,20 @@ function syncTimelineCenterPreview(
     previewWrap.setAttribute("data-preview-state", isHoverPreview ? "hover" : "active");
   }
   if (summaryEl && pt) {
-    summaryEl.textContent = pt.date
-      ? `${pt.label} · ${pt.summary}`
-      : pt.summary;
+    const nextSummary = pt.date ? `${pt.label} · ${pt.summary}` : pt.summary;
+    if (summaryEl.textContent !== nextSummary) {
+      summaryEl.textContent = nextSummary;
+    }
     summaryEl.title = pt.summary;
   }
   if (nodesEl && pt) {
     const visibleChips = pt.nodeIds.filter((id) => id !== "ALL").slice(0, 4);
-    nodesEl.innerHTML = visibleChips
+    const nextNodesHtml = visibleChips
       .map((id) => `<span class="aeon-preview-node-chip">${escapeHtml(id)}</span>`)
       .join("");
+    if (nodesEl.innerHTML !== nextNodesHtml) {
+      nodesEl.innerHTML = nextNodesHtml;
+    }
   }
   if (stepsEl) {
     stepsEl
@@ -2359,14 +2398,34 @@ function syncTimelineCenterPreview(
 }
 
 function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
-  // Position caliper needle at the center of the active tick cell
-  const cellCenterPct =
-    totalCount > 0 ? ((activeIdx + 0.5) / totalCount) * 100 : 100;
   const fillEl = document.getElementById("kinetic-track-fill");
   const thumbEl = document.getElementById("kinetic-thumb-beacon");
   const wrapEl = document.getElementById("kinetic-track-wrap");
+  const rulerEl = document.getElementById("aeon-timeline-ticks");
   const labelEl = document.getElementById("time-scrubber-label");
   const textEl = document.getElementById("time-scrubber-text");
+
+  let activeTickEl: HTMLElement | null = null;
+  if (rulerEl) {
+    rulerEl.querySelectorAll<HTMLElement>(".aeon-tick-item").forEach((tickEl) => {
+      const idx = Number(tickEl.dataset.tickIdx ?? -1);
+      const isSelected = idx === activeIdx;
+      const isPassed = idx <= activeIdx;
+      tickEl.classList.toggle("active", isSelected);
+      tickEl.classList.toggle("passed", isPassed);
+      if (isSelected) {
+        activeTickEl = tickEl;
+      }
+    });
+  }
+
+  const cellCenterPct = computeTimelinePlayheadLeftPct(
+    activeIdx,
+    totalCount,
+    (activeTickEl as HTMLElement | null)?.offsetLeft,
+    (activeTickEl as HTMLElement | null)?.offsetWidth,
+    wrapEl?.clientWidth,
+  );
 
   const pt = timelinePoints[activeIdx];
   const isHistorical = Boolean(pt && pt.date !== null);
@@ -2378,7 +2437,13 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
   if (textEl) {
     textEl.textContent = pt?.date ? `${t("timeline.slicePrefix")}${pt.date}` : t("timeline.liveHead");
   }
-  syncTimelineCenterPreview(activeIdx, activeIdx, false);
+  const previewIdx =
+    hoveredTimelineTickIdx !== null &&
+    hoveredTimelineTickIdx >= 0 &&
+    hoveredTimelineTickIdx < totalCount
+      ? hoveredTimelineTickIdx
+      : activeIdx;
+  syncTimelineCenterPreview(previewIdx, activeIdx, hoveredTimelineTickIdx !== null);
 }
 
 function renderAeonTimelineRuler(activeScrubberDate: string | null) {
@@ -2399,8 +2464,13 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
     slider.value = String(activeIdx);
   }
 
+  const stepsSignature = timelinePoints
+    .map((pt) => `${pt.date ?? "LIVE"}:${pt.label}:${pt.summary}`)
+    .join("|");
+
   const stepsEl = document.getElementById("timeline-preview-steps");
-  if (stepsEl) {
+  if (stepsEl && lastTimelineStepsSignature !== stepsSignature) {
+    lastTimelineStepsSignature = stepsSignature;
     stepsEl.innerHTML = timelinePoints
       .map((pt, idx) => {
         const isSelected = idx === activeIdx;
@@ -2415,17 +2485,19 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
         applyScrubberIndex(idx, true);
       };
       btn.onmouseenter = () => {
-        syncTimelineCenterPreview(idx, activeIdx, true);
+        hoveredTimelineTickIdx = idx;
+        const curSlider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
+        const curActive = curSlider ? Number(curSlider.value) : activeIdx;
+        syncTimelineCenterPreview(idx, curActive, true);
       };
       btn.onmouseleave = () => {
+        hoveredTimelineTickIdx = null;
         const curSlider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
         const curActive = curSlider ? Number(curSlider.value) : activeIdx;
         syncTimelineCenterPreview(curActive, curActive, false);
       };
     });
   }
-
-  updateKineticTrackVisuals(activeIdx, timelinePoints.length);
 
   const metricsEl = document.getElementById("timeline-metrics-strip");
   if (metricsEl && SNAP) {
@@ -2439,79 +2511,95 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
     `;
   }
 
-  rulerEl.style.gridTemplateColumns = `repeat(${timelinePoints.length}, minmax(112px, 1fr))`;
+  const rulerSignature = timelinePoints
+    .map(
+      (pt) =>
+        `${pt.date ?? "LIVE"}:${pt.label}:${pt.summary}:${pt.factCount}:${pt.noteCount}:${pt.decisionCount}:${pt.falsifiedCount}:${pt.nodeIds.join(",")}`,
+    )
+    .join("|");
 
-  rulerEl.innerHTML = timelinePoints
-    .map((pt, idx) => {
-      const isSelected = idx === activeIdx;
-      const isPassed = idx <= activeIdx;
-      const fH = Math.min(8, 2 + pt.factCount * 2);
-      const nH = Math.min(8, 2 + pt.noteCount * 2);
-      const dH = Math.min(8, 2 + pt.decisionCount * 2);
-      const xH = pt.falsifiedCount > 0 ? Math.min(8, 3 + pt.falsifiedCount * 2) : 0;
+  rulerEl.style.gridTemplateColumns = `repeat(${timelinePoints.length}, minmax(0, 1fr))`;
 
-      return `<div class="aeon-tick-item ${isSelected ? "active" : ""} ${isPassed ? "passed" : ""}" data-tick-idx="${idx}" title="${escapeHtml(pt.summary)}">
-        <div class="aeon-vernier-subticks"><i></i><i></i><i></i><i></i><i></i></div>
-        <div class="aeon-tick-top-row">
-          <div class="aeon-tick-date-group">
-            <div class="aeon-tick-pip"></div>
-            <div class="aeon-tick-date">${escapeHtml(pt.label)}</div>
+  if (lastTimelineRulerSignature !== rulerSignature) {
+    lastTimelineRulerSignature = rulerSignature;
+    rulerEl.innerHTML = timelinePoints
+      .map((pt, idx) => {
+        const isSelected = idx === activeIdx;
+        const isPassed = idx <= activeIdx;
+        const fH = Math.min(8, 2 + pt.factCount * 2);
+        const nH = Math.min(8, 2 + pt.noteCount * 2);
+        const dH = Math.min(8, 2 + pt.decisionCount * 2);
+        const xH = pt.falsifiedCount > 0 ? Math.min(8, 3 + pt.falsifiedCount * 2) : 0;
+
+        return `<div class="aeon-tick-item ${isSelected ? "active" : ""} ${isPassed ? "passed" : ""}" data-tick-idx="${idx}" title="${escapeHtml(pt.summary)}">
+          <div class="aeon-vernier-subticks"><i></i><i></i><i></i><i></i><i></i></div>
+          <div class="aeon-tick-top-row">
+            <div class="aeon-tick-date-group">
+              <div class="aeon-tick-pip"></div>
+              <div class="aeon-tick-date">${escapeHtml(pt.label)}</div>
+            </div>
+            <div class="aeon-tick-density">
+              <span class="density-bar fact" style="height:${fH}px"></span>
+              <span class="density-bar note" style="height:${nH}px"></span>
+              <span class="density-bar decision" style="height:${dH}px"></span>
+              ${xH > 0 ? `<span class="density-bar falsified" style="height:${xH}px"></span>` : ""}
+            </div>
           </div>
-          <div class="aeon-tick-density">
-            <span class="density-bar fact" style="height:${fH}px"></span>
-            <span class="density-bar note" style="height:${nH}px"></span>
-            <span class="density-bar decision" style="height:${dH}px"></span>
-            ${xH > 0 ? `<span class="density-bar falsified" style="height:${xH}px"></span>` : ""}
+          <div class="aeon-tick-sub">${escapeHtml(pt.summary)}</div>
+        </div>`;
+      })
+      .join("");
+
+    const popoverEl = document.getElementById("timeline-hover-popover");
+
+    rulerEl.querySelectorAll<HTMLElement>(".aeon-tick-item").forEach((el) => {
+      const idx = Number(el.dataset.tickIdx ?? timelinePoints.length - 1);
+      const pt = timelinePoints[idx];
+
+      el.onclick = () => {
+        stopTimelinePlayback();
+        applyScrubberIndex(idx, true);
+      };
+
+      el.onmouseenter = () => {
+        hoveredTimelineTickIdx = idx;
+        const curSlider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
+        const curActive = curSlider ? Number(curSlider.value) : activeIdx;
+        syncTimelineCenterPreview(idx, curActive, true);
+        if (!popoverEl || !pt) return;
+        const chips = pt.nodeIds
+          .slice(0, 6)
+          .map((id) => `<span class="tl-pop-node-chip">${escapeHtml(id)}</span>`)
+          .join("");
+        popoverEl.innerHTML = `
+          <div class="tl-pop-header">
+            <strong>${escapeHtml(pt.date ?? t("timeline.liveHead"))}</strong>
+            <span>${pt.factCount}F · ${pt.noteCount}N · ${pt.decisionCount}D${pt.falsifiedCount > 0 ? ` · ${pt.falsifiedCount}X` : ""}</span>
           </div>
-        </div>
-        <div class="aeon-tick-sub">${escapeHtml(pt.summary)}</div>
-      </div>`;
-    })
-    .join("");
+          <div class="tl-pop-summary">${escapeHtml(pt.summary)}</div>
+          <div class="tl-pop-nodes">${chips}</div>
+        `;
+        const dockRect = document.getElementById("aeon-scrubber-dock")?.getBoundingClientRect();
+        const itemRect = el.getBoundingClientRect();
+        if (dockRect) {
+          const centerX = itemRect.left - dockRect.left + itemRect.width * 0.5;
+          const clampedX = Math.max(140, Math.min(dockRect.width - 140, centerX));
+          popoverEl.style.left = `${clampedX}px`;
+        }
+        popoverEl.classList.add("visible");
+      };
 
-  const popoverEl = document.getElementById("timeline-hover-popover");
+      el.onmouseleave = () => {
+        hoveredTimelineTickIdx = null;
+        const curSlider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
+        const curActive = curSlider ? Number(curSlider.value) : activeIdx;
+        syncTimelineCenterPreview(curActive, curActive, false);
+        popoverEl?.classList.remove("visible");
+      };
+    });
+  }
 
-  rulerEl.querySelectorAll<HTMLElement>(".aeon-tick-item").forEach((el) => {
-    const idx = Number(el.dataset.tickIdx ?? timelinePoints.length - 1);
-    const pt = timelinePoints[idx];
-
-    el.onclick = () => {
-      stopTimelinePlayback();
-      applyScrubberIndex(idx, true);
-    };
-
-    el.onmouseenter = () => {
-      syncTimelineCenterPreview(idx, activeIdx, true);
-      if (!popoverEl || !pt) return;
-      const chips = pt.nodeIds
-        .slice(0, 6)
-        .map((id) => `<span class="tl-pop-node-chip">${escapeHtml(id)}</span>`)
-        .join("");
-      popoverEl.innerHTML = `
-        <div class="tl-pop-header">
-          <strong>${escapeHtml(pt.date ?? t("timeline.liveHead"))}</strong>
-          <span>${pt.factCount}F · ${pt.noteCount}N · ${pt.decisionCount}D${pt.falsifiedCount > 0 ? ` · ${pt.falsifiedCount}X` : ""}</span>
-        </div>
-        <div class="tl-pop-summary">${escapeHtml(pt.summary)}</div>
-        <div class="tl-pop-nodes">${chips}</div>
-      `;
-      const dockRect = document.getElementById("aeon-scrubber-dock")?.getBoundingClientRect();
-      const itemRect = el.getBoundingClientRect();
-      if (dockRect) {
-        const centerX = itemRect.left - dockRect.left + itemRect.width * 0.5;
-        const clampedX = Math.max(140, Math.min(dockRect.width - 140, centerX));
-        popoverEl.style.left = `${clampedX}px`;
-      }
-      popoverEl.classList.add("visible");
-    };
-
-    el.onmouseleave = () => {
-      const curSlider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
-      const curActive = curSlider ? Number(curSlider.value) : activeIdx;
-      syncTimelineCenterPreview(curActive, curActive, false);
-      popoverEl?.classList.remove("visible");
-    };
-  });
+  updateKineticTrackVisuals(activeIdx, timelinePoints.length);
 }
 
 function updatePlayButtonUi() {
@@ -11664,11 +11752,36 @@ if (typeof window !== "undefined") {
       applyScrubberIndex(timelinePoints.length - 1, true);
     };
   }
-  if (trackWrap && trackGhost) {
+  let isScrubbingTimelineTrack = false;
+  const scrubTrackAtClientX = (clientX: number, announceToast: boolean) => {
+    if (!trackWrap || timelinePoints.length === 0) return;
+    const r = trackWrap.getBoundingClientRect();
+    if (r.width <= 0) return;
+    const idx = resolveTimelineTickIndexFromRatio(
+      (clientX - r.left) / r.width,
+      timelinePoints.length,
+    );
+    stopTimelinePlayback();
+    applyScrubberIndex(idx, announceToast);
+  };
+  if (trackWrap) {
+    trackWrap.addEventListener("mousedown", (ev) => {
+      if (ev.button !== 0) return;
+      isScrubbingTimelineTrack = true;
+      scrubTrackAtClientX(ev.clientX, false);
+    });
     trackWrap.addEventListener("mousemove", (ev) => {
       const r = trackWrap.getBoundingClientRect();
-      const pct = Math.max(0, Math.min(100, ((ev.clientX - r.left) / r.width) * 100));
-      trackGhost.style.left = `${pct}%`;
+      if (trackGhost && r.width > 0) {
+        const pct = Math.max(0, Math.min(100, ((ev.clientX - r.left) / r.width) * 100));
+        trackGhost.style.left = `${pct}%`;
+      }
+      if (isScrubbingTimelineTrack) {
+        scrubTrackAtClientX(ev.clientX, false);
+      }
+    });
+    window.addEventListener("mouseup", () => {
+      isScrubbingTimelineTrack = false;
     });
   }
   if (prevBtn) {

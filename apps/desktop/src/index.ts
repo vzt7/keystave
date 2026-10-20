@@ -33,6 +33,10 @@ export {
   resetCameraViewAndFit,
   shouldExpandNodeDetailCard,
   applyCanvasNodeSelection,
+  computeEdgeEndpointFadeProfile,
+  sampleEdgeFadeAlphaAtT,
+  sampleEdgeParticleWeightAtT,
+  hexToRgba,
   resolveCanvasCursorStyle,
   resolveNodeLinkedSources,
   type CanvasDocScopeMode,
@@ -43,5 +47,6 @@ export {
   type DrawerSegButtonMetric,
   type LinkedSourceChipSpec,
   type CanvasNodeSelectionState,
+  type EdgeEndpointFadeProfile,
 } from "./browserEntry.ts";
 

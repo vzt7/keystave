@@ -820,10 +820,10 @@ let currentFrontmatterLineCount = 0;
 let showRawYamlDrawer = false;
 let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
-// ── Unified Stage Mode ("canvas" ⇄ "preview") & Pure Document Container Drawer ──
+// ── Unified Stage Mode ("canvas" ⇄ "preview") & Real-Width Content Container Drawer ──
 let activeStageMode: "canvas" | "preview" = "canvas";
-let canvasDrawerState: "closed" | "peek" | "expanded" = "peek";
-const RIGHT_DRAWER_STORAGE_KEY = "keystone_right_drawer_state_v1";
+let canvasDrawerState: "closed" | "peek" | "expanded" = "expanded";
+const RIGHT_DRAWER_STORAGE_KEY = "keystone_right_drawer_state_v2";
 
 // ── Right Document Container width drag (`--drawer-w`, mirrored by `data-drawer-resizable` in the
 //    served markup). Pulling a rail past `DRAWER_EXPAND_AT` expands the drawer live; dragging an
@@ -1247,10 +1247,51 @@ function saveRightDrawerStateToStorage() {
   }
 }
 
-/** Visible strip width of the document drawer for the current state. */
+/** Visible width of the content-area right drawer for the current state. */
 function canvasDrawerVisibleWidth(state: "closed" | "peek" | "expanded" = canvasDrawerState): number {
-  if (state === "expanded") return canvasDrawerWidth;
-  return state === "peek" ? DRAWER_RAIL_PEEK_WIDTH : DRAWER_RAIL_CLOSED_WIDTH;
+  return state === "expanded" ? canvasDrawerWidth : 0;
+}
+
+export function stepRightDrawerToggleState(
+  stageMode: "canvas" | "preview",
+  drawerState: "closed" | "peek" | "expanded",
+): {
+  stageMode: "canvas" | "preview";
+  drawerState: "closed" | "expanded";
+  isOpen: boolean;
+} {
+  const currentlyOpen = stageMode === "preview" || drawerState === "expanded";
+  if (currentlyOpen) {
+    return {
+      stageMode: "canvas",
+      drawerState: "closed",
+      isOpen: false,
+    };
+  }
+  return {
+    stageMode: "canvas",
+    drawerState: "expanded",
+    isOpen: true,
+  };
+}
+
+function syncRightDrawerToggleBtn() {
+  if (typeof document === "undefined") return;
+  const isOpen = activeStageMode === "preview" || canvasDrawerState === "expanded";
+  const btn = document.getElementById("toggle-right-drawer-btn");
+  if (btn) {
+    btn.classList.toggle("active", isOpen);
+    btn.setAttribute("data-drawer-open", isOpen ? "true" : "false");
+    btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+  }
+}
+
+export function toggleRightDrawer() {
+  const next = stepRightDrawerToggleState(activeStageMode, canvasDrawerState);
+  if (activeStageMode !== next.stageMode) {
+    setStageMode(next.stageMode);
+  }
+  setCanvasDrawerState(next.drawerState);
 }
 
 /** Upper bound for a dragged width: never swallow more than 72% of the stage. */
@@ -1281,8 +1322,10 @@ function loadRightDrawerStateFromStorage() {
     if (typeof parsed.drawerWidth === "number" && Number.isFinite(parsed.drawerWidth)) {
       applyCanvasDrawerWidth(parsed.drawerWidth);
     }
-    if (parsed.drawerState === "closed" || parsed.drawerState === "peek" || parsed.drawerState === "expanded") {
-      setCanvasDrawerState(parsed.drawerState);
+    if (parsed.drawerState === "closed" || parsed.drawerState === "peek") {
+      setCanvasDrawerState("closed");
+    } else if (parsed.drawerState === "expanded") {
+      setCanvasDrawerState("expanded");
     }
     if (parsed.rightView === "doc" || parsed.rightView === "agent") {
       setRightPanelView(parsed.rightView);
@@ -1421,9 +1464,6 @@ export function setStageMode(mode: "canvas" | "preview") {
       }
     });
   } else {
-    if (canvasDrawerState === "closed") {
-      setCanvasDrawerState("peek");
-    }
     requestAnimationFrame(() => {
       editorView?.requestMeasure();
     });
@@ -1443,6 +1483,7 @@ export function setCanvasDrawerState(state: "closed" | "peek" | "expanded") {
   if (stageEl) {
     stageEl.setAttribute("data-drawer-state", state);
   }
+  syncRightDrawerToggleBtn();
   saveRightDrawerStateToStorage();
   requestAnimationFrame(() => {
     editorView?.requestMeasure();
@@ -1941,12 +1982,8 @@ export async function selectNodeOnCanvas(
 
   jumpToEditorLine(fileLineNumber, nodeId, expandImmediately);
   renderSourceAndProvenanceBar();
-  if (activeStageMode === "canvas") {
-    if (expandImmediately) {
-      setCanvasDrawerState("expanded");
-    } else if (canvasDrawerState !== "expanded") {
-      setCanvasDrawerState("peek");
-    }
+  if (activeStageMode === "canvas" && expandImmediately) {
+    setCanvasDrawerState("expanded");
   }
   updateFloatingNodeInspector();
 }
@@ -2524,8 +2561,11 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
       if (relPath) {
         sourceReturnBreadcrumb = null;
         void callIpc("open_markdown_file", { rel_path: relPath });
-        if (activeStageMode === "canvas" && canvasDrawerState === "closed") {
-          setCanvasDrawerState("peek");
+        if (docKind === "source") {
+          setRightPanelView("doc");
+        }
+        if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
+          setCanvasDrawerState("expanded");
         }
         showToast(`${SNAP?.active_project_id ?? "project"}/${relPath}`, docKind === "source" ? "SOURCE" : "DOCUMENT");
       }
@@ -2859,11 +2899,9 @@ function syncWorkspaceUi() {
           void callIpc("open_markdown_file", { rel_path: p });
           if (kind === "source") {
             setRightPanelView("doc");
-            if (activeStageMode === "canvas") {
-              setCanvasDrawerState("expanded");
-            }
-          } else if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
-            setCanvasDrawerState("peek");
+          }
+          if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
+            setCanvasDrawerState("expanded");
           }
         }
       };
@@ -3412,6 +3450,7 @@ function syncStageToggleButtons() {
     ?.classList.toggle("active", activeStageMode === "preview" && rightPanelView === "doc");
   const focusBtn = document.getElementById("agent-focus-mode-btn");
   focusBtn?.classList.toggle("active", activeStageMode === "preview" && rightPanelView === "agent");
+  syncRightDrawerToggleBtn();
 }
 
 function isAgentPanelVisible(): boolean {
@@ -3445,7 +3484,7 @@ export function toggleAgentPanel() {
     if (activeStageMode === "preview") {
       setStageMode("canvas");
     }
-    setCanvasDrawerState("peek");
+    setCanvasDrawerState("closed");
   } else {
     openAgentPanel();
   }
@@ -5417,8 +5456,8 @@ function initAgentPanelInteractions() {
       ev.stopPropagation();
       const view = (btn.dataset.rightViewBtn as RightPanelView) || "doc";
       setRightPanelView(view);
-      if (activeStageMode === "canvas" && canvasDrawerState === "closed") {
-        setCanvasDrawerState("peek");
+      if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
+        setCanvasDrawerState("expanded");
       }
       if (
         view === "agent" &&
@@ -5468,7 +5507,7 @@ function initAgentPanelInteractions() {
   document.getElementById("agent-collapse-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     if (activeStageMode === "preview") setStageMode("canvas");
-    setCanvasDrawerState("peek");
+    setCanvasDrawerState("closed");
   });
 
   document.getElementById("agent-context-bar")?.addEventListener("click", (ev) => onAgentContextBarClick(ev));
@@ -6285,11 +6324,10 @@ function clampExpandedCardBoxInWorld(
   };
 }
 
-// Rail widths mirror the CSS tuck offsets (`.obsidian-editor-pane[data-drawer-state]`):
-// closed 18px / peek 76px / expanded = the live dragged `--drawer-w` width.
+// Because `.obsidian-graph-pane` and `.obsidian-editor-pane` are flex siblings inside
+// `#unified-main-stage`, `<canvas>` already has the exact visible width (`rectWidth`).
 function getVisibleCanvasCenterX(rectWidth: number): number {
-  const occluded = activeStageMode === "canvas" ? canvasDrawerVisibleWidth() : 0;
-  return Math.max(rectWidth * 0.3, (rectWidth - occluded) * 0.5);
+  return rectWidth * 0.5;
 }
 
 function centerCameraOnTerritory(caseId: string) {
@@ -6752,7 +6790,7 @@ function startDioramaAndBoardLoop() {
         centerCameraOnTerritory(tb.case_id);
         void callIpc("open_markdown_file", { rel_path: tb.rel_path });
         if (canvasDrawerState !== "expanded") {
-          setCanvasDrawerState("peek");
+          setCanvasDrawerState("expanded");
         }
         showToast(tb.title, "DOCUMENT");
         return;
@@ -6760,12 +6798,9 @@ function startDioramaAndBoardLoop() {
     }
 
     // Clicking empty canvas space clears node selection (`focusedNodeId = null`, `focusedChainMode = false`)
-    // so highlight smoothly transitions back to neutral, and dismisses an expanded drawer back to `peek`.
+    // so highlight smoothly transitions back to neutral without collapsing the content-area right drawer.
     focusedNodeId = null;
     focusedChainMode = false;
-    if (activeStageMode === "canvas" && canvasDrawerState === "expanded") {
-      setCanvasDrawerState("peek");
-    }
     renderAgentContextBar();
     renderSourceAndProvenanceBar();
   });
@@ -9569,8 +9604,8 @@ function drawSandboxGimbalCompass(
   h: number,
   theme: string,
 ) {
-  // Keep clear of the rail / dragged drawer (peek rail 76px, see `.canvas-zoom-hud { right: 84px }`).
-  const rightSafeMargin = canvasDrawerState === "expanded" ? canvasDrawerWidth + 12 : 88;
+  // `<canvas>` sits inside `.obsidian-graph-pane`, which already excludes the right drawer width.
+  const rightSafeMargin = 16;
   const gx = w - rightSafeMargin - 32;
   const gy = 48;
   const gr = 24;
@@ -9723,63 +9758,51 @@ function escapeHtml(s: string): string {
     .replace(/"/g, "&quot;");
 }
 
-// ── Item 1: Pure Document Container Drawer Interactions ──
+// ── Item 1: Real-Width Content Container Drawer & Persistent Top-Right Toggle Interactions ──
 function initPureDocumentDrawerInteractions() {
   const editorPane = document.getElementById("obsidian-editor-pane");
   const gripEl = editorPane?.querySelector<HTMLElement>(".drawer-edge-grip") ?? null;
   const collapsePeekBtn = document.getElementById("drawer-collapse-peek-btn");
   const fullPreviewBtn = document.getElementById("drawer-full-preview-btn");
+  const topRightToggleBtn = document.getElementById("toggle-right-drawer-btn");
+
+  if (topRightToggleBtn) {
+    topRightToggleBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      toggleRightDrawer();
+    };
+  }
 
   if (editorPane) {
-    // `false` while a width drag is in flight: the trailing click must not re-expand the drawer.
+    // `false` while a width drag is in flight: the trailing click must not toggle the drawer.
     let suppressDrawerClick = false;
 
-    editorPane.addEventListener("mouseenter", () => {
-      if (activeStageMode === "canvas" && canvasDrawerState === "peek") {
-        editorPane.setAttribute("data-drawer-hover", "true");
-      }
-    });
-    editorPane.addEventListener("mouseleave", () => {
-      if (activeStageMode === "canvas" && canvasDrawerState === "peek") {
-        editorPane.removeAttribute("data-drawer-hover");
-      }
-    });
-
-    // Rail clicks (76px / 18px) expand the container; a click on the expanded container's left
-    // drag grip collapses it back to the `peek` rail (same target as `Esc` and the canvas click-away).
+    // A click on the expanded container's left drag grip collapses it to `closed`.
     editorPane.addEventListener("click", (ev) => {
       if (suppressDrawerClick) {
         suppressDrawerClick = false;
         return;
       }
       if (activeStageMode !== "canvas") return;
-      if (canvasDrawerState === "closed") {
-        ev.stopPropagation();
-        setCanvasDrawerState("peek");
-        return;
-      }
-      if (canvasDrawerState === "peek") {
+      if (canvasDrawerState !== "expanded") {
         ev.stopPropagation();
         setCanvasDrawerState("expanded");
         return;
       }
       if (ev.clientX - editorPane.getBoundingClientRect().left <= DRAWER_GRIP_HIT_ZONE) {
         ev.stopPropagation();
-        setCanvasDrawerState("peek");
+        setCanvasDrawerState("closed");
       }
     });
 
-    // ── Drag-resizable width (300-920px) with live rail snapping ──
-    // Grabbing the left 8px grip resizes an expanded drawer; the whole `closed` / `peek` rail is a
-    // pull handle. Crossing the thresholds swaps state live, so the snap is visible while dragging.
+    // ── Drag-resizable width (300-920px) with live collapse snapping ──
     let dragStartClientX = 0;
     let dragStartWidth = 0;
     let dragMoved = false;
 
     const hitDrawerResizeZone = (clientX: number): boolean => {
       if (activeStageMode !== "canvas") return false;
-      // Rails are pure handles: any point of the visible strip can be pulled open.
-      if (canvasDrawerState !== "expanded") return true;
+      if (canvasDrawerState !== "expanded") return false;
       return clientX - editorPane.getBoundingClientRect().left <= DRAWER_GRIP_HIT_ZONE;
     };
 
@@ -9807,8 +9830,7 @@ function initPureDocumentDrawerInteractions() {
         if (canvasDrawerState !== "expanded") setCanvasDrawerState("expanded");
         applyCanvasDrawerWidth(nextWidth);
       } else {
-        const railState = nextWidth <= DRAWER_TUCK_AT ? "closed" : "peek";
-        if (canvasDrawerState !== railState) setCanvasDrawerState(railState);
+        if (canvasDrawerState !== "closed") setCanvasDrawerState("closed");
       }
     });
 
@@ -9840,7 +9862,7 @@ function initPureDocumentDrawerInteractions() {
       if (activeStageMode === "preview") {
         setStageMode("canvas");
       }
-      setCanvasDrawerState("peek");
+      setCanvasDrawerState("closed");
     };
   }
 
@@ -9849,7 +9871,7 @@ function initPureDocumentDrawerInteractions() {
       ev.stopPropagation();
       if (activeStageMode === "preview") {
         setStageMode("canvas");
-        if (canvasDrawerState === "closed") {
+        if (canvasDrawerState !== "expanded") {
           setCanvasDrawerState("expanded");
         }
       } else {
@@ -10896,8 +10918,8 @@ if (typeof window !== "undefined") {
       } else {
         await callIpc("create_markdown_file", { case_id: slug, title });
         setRightPanelView("doc");
-        if (activeStageMode === "canvas" && canvasDrawerState === "closed") {
-          setCanvasDrawerState("peek");
+        if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
+          setCanvasDrawerState("expanded");
         }
         showToast(`${projId}/cases/${slug}.md`, "NEW DOC");
       }
@@ -11030,7 +11052,7 @@ if (typeof window !== "undefined") {
         return;
       }
       if (activeStageMode === "canvas" && canvasDrawerState === "expanded") {
-        setCanvasDrawerState("peek");
+        setCanvasDrawerState("closed");
       }
     }
   });

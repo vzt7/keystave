@@ -1702,7 +1702,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 8px;
   }
 
-  /* ── Column 2: Unified Main Stage (Integrates Canvas & Preview via Toggle + Pure Doc Drawer) ── */
+  /* ── Column 2: Unified Main Stage (Flex Row: Spatial Canvas + Real-Width Content Drawer / Full-Bleed Preview) ── */
   .unified-main-stage {
     position: relative;
     flex: 1 1 0%;
@@ -1713,13 +1713,16 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     overflow: hidden;
     background: var(--bg-pane);
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
+    align-items: stretch;
   }
 
   /* ── Spatial Canvas Stage (.obsidian-graph-pane) ── */
   .obsidian-graph-pane {
-    position: absolute;
-    inset: 0;
+    position: relative;
+    flex: 1 1 0%;
+    min-width: 0;
+    height: 100%;
     display: flex;
     flex-direction: column;
     background: #070709;
@@ -1727,8 +1730,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: opacity 0.24s var(--ease-spring);
   }
   .unified-main-stage[data-stage-mode="preview"] .obsidian-graph-pane {
+    flex: 0 0 0px;
+    width: 0;
+    min-width: 0;
     opacity: 0;
     pointer-events: none;
+    overflow: hidden;
     z-index: 0;
   }
 
@@ -2038,62 +2045,46 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     padding-left: 14px !important;
   }
 
-  /* Mode B: Right-Side Floating Drawer Container (when in "canvas" stage mode)
-   * Positioned with 8px breathing room below top `.pane-tab-bar` (38px -> top: 46px)
-   * and 8px breathing room above bottom compact `.aeon-scrubber-dock` (52px -> bottom: 60px)
-   * so top, bottom, and left borders are never occluded by sibling containers.
-   * Unhovered border remains subtly faded; highlights cleanly on hover.
-   * Un-expanded rails tuck further right (closed 18px / peek 76px) and ghost down through
-   * `opacity`, so the resting handle melts into the canvas instead of floating above it.
-   * The drop shadow is hover / expanded gated: the resting declaration keeps the very same
-   * 4-shadow structure (2 drop + 2 inset) with fully transparent colors, because
-   * `box-shadow: none` cannot interpolate against a list that mixes `inset` shadows and the
-   * reveal would snap instead of gliding.
-   * Outer width is user-draggable through `--drawer-w` (written on `#unified-main-stage` by the
-   * drag handler; 560px is merely the default). Rail offsets are `calc(100% - Npx)`, so they stay
-   * pixel-exact at any dragged width, and `width` is deliberately never transitioned — the
-   * document only re-wraps while the pointer is actually dragging, never during rail animation.
+  /* Mode B: Right-Side Content-Area Drawer Container (when in "canvas" stage mode)
+   * Occupies real layout width (`--drawer-w`, default 560px, drag-resizable 300-920px) as a
+   * full-height flex sibling of `.obsidian-graph-pane`. When collapsed (`closed` / `peek`),
+   * shrinks to 0px width so `.obsidian-graph-pane` expands to 100% of the stage width, while
+   * `.drawer-full-body` and `.drawer-head` maintain `min-width: var(--drawer-w, 560px)` so inner
+   * text never re-wraps during the collapse/expand transition.
    */
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane {
-    position: absolute;
-    top: 46px;
-    right: 0;
-    bottom: 60px;
+    position: relative;
+    height: 100%;
     width: var(--drawer-w, 560px);
+    flex: 0 0 var(--drawer-w, 560px);
+    min-width: 0;
     z-index: 35;
-    border-left: 1px solid rgba(255, 255, 255, 0.05);
-    border-top: 1px solid rgba(255, 255, 255, 0.045);
-    border-bottom: 1px solid rgba(255, 255, 255, 0.045);
-    border-top-left-radius: 10px;
-    border-bottom-left-radius: 10px;
-    box-shadow:
-      -20px 0 48px rgba(0, 0, 0, 0),
-      0 10px 30px rgba(0, 0, 0, 0),
-      inset 0 1px 0 rgba(255, 255, 255, 0.028),
-      inset 0 -1px 0 rgba(255, 255, 255, 0.022);
+    border-left: 1px solid var(--border-hairline);
+    border-top: none;
+    border-bottom: none;
+    border-radius: 0;
+    box-shadow: none;
     transition:
-      transform 0.28s var(--ease-spring),
+      width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      flex-basis 0.24s cubic-bezier(0.22, 1, 0.36, 1),
       border-color 0.2s ease,
-      box-shadow 0.26s ease,
-      opacity 0.3s ease;
+      opacity 0.2s ease;
+  }
+  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-resizing="true"] {
+    transition: none !important;
   }
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane:hover,
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-hover="true"] {
-    border-left-color: rgba(255, 255, 255, 0.16);
-    border-top-color: rgba(255, 255, 255, 0.14);
-    border-bottom-color: rgba(255, 255, 255, 0.14);
+    border-left-color: rgba(255, 255, 255, 0.14);
   }
+  .unified-main-stage[data-stage-mode="canvas"] .drawer-head,
   .unified-main-stage[data-stage-mode="canvas"] .drawer-full-body {
     width: var(--drawer-w, 560px);
     min-width: var(--drawer-w, 560px);
     max-width: var(--drawer-w, 560px);
   }
 
-  /* Left Edge Width-Drag Grip (8px hit zone) inside the Document Container.
-   * The visible 2px rail surfaces (faded) only while the drawer is click-expanded; hovering the
-   * grip itself — or actively dragging the width — reveals it fully. In `closed` / `peek` the
-   * grip stays invisible but keeps its `col-resize` hit zone, so a rail can be pulled open.
-   */
+  /* Left Edge Width-Drag Grip (8px hit zone) inside the Document Container. */
   .drawer-edge-grip {
     position: absolute;
     top: 0;
@@ -2120,9 +2111,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       height 0.18s var(--ease-spring);
   }
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="expanded"] .drawer-edge-grip::after {
-    opacity: 0.28;
+    opacity: 0.22;
   }
-  /* The reveal rules must out-specify the faded `expanded` rule above them. */
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="expanded"] .drawer-edge-grip:hover::after,
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-resizing="true"] .drawer-edge-grip::after {
     opacity: 1;
@@ -2135,61 +2125,20 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     user-select: none !important;
   }
 
-  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="closed"] {
-    transform: translateX(calc(100% - 18px));
-    opacity: 0.42;
-    cursor: pointer;
-  }
-  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="closed"]:hover {
-    transform: translateX(calc(100% - 96px));
-    opacity: 1;
-    border-color: rgba(255, 255, 255, 0.16);
-    box-shadow:
-      -20px 0 52px rgba(0, 0, 0, 0.72),
-      0 10px 30px rgba(0, 0, 0, 0.56),
-      inset 0 1px 0 rgba(255, 255, 255, 0.06),
-      inset 0 -1px 0 rgba(255, 255, 255, 0.04);
-  }
-
+  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="closed"],
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="peek"] {
-    transform: translateX(calc(100% - 76px));
-    opacity: 0.6;
-    cursor: pointer;
-  }
-
-  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="peek"]:hover,
-  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="peek"][data-drawer-hover="true"] {
-    transform: translateX(calc(100% - 280px));
-    opacity: 1;
-    border-left-color: rgba(255, 255, 255, 0.16);
-    border-top-color: rgba(255, 255, 255, 0.14);
-    border-bottom-color: rgba(255, 255, 255, 0.14);
-    box-shadow:
-      -26px 0 64px rgba(0, 0, 0, 0.84),
-      0 10px 32px rgba(0, 0, 0, 0.7),
-      inset 0 1px 0 rgba(255, 255, 255, 0.07),
-      inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+    width: 0px !important;
+    flex: 0 0 0px !important;
+    border-left-width: 0px;
+    opacity: 0;
+    pointer-events: none;
   }
 
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="expanded"] {
-    transform: translateX(0);
+    width: var(--drawer-w, 560px);
+    flex: 0 0 var(--drawer-w, 560px);
     opacity: 1;
     cursor: default;
-    box-shadow:
-      -28px 0 70px rgba(0, 0, 0, 0.82),
-      0 12px 34px rgba(0, 0, 0, 0.68),
-      inset 0 1px 0 rgba(255, 255, 255, 0.03),
-      inset 0 -1px 0 rgba(255, 255, 255, 0.025);
-  }
-  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="expanded"]:hover {
-    border-left-color: rgba(255, 255, 255, 0.16);
-    border-top-color: rgba(255, 255, 255, 0.14);
-    border-bottom-color: rgba(255, 255, 255, 0.14);
-    box-shadow:
-      -32px 0 76px rgba(0, 0, 0, 0.88),
-      0 12px 36px rgba(0, 0, 0, 0.74),
-      inset 0 1px 0 rgba(255, 255, 255, 0.07),
-      inset 0 -1px 0 rgba(255, 255, 255, 0.05);
   }
 
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-state="closed"] .drawer-full-body,
@@ -2598,9 +2547,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
   /* ── Docked Right-Container View Switcher (文档 | 助理) & Agent Panel (#agent-panel-view) ── */
   .drawer-head {
-    height: 40px;
+    height: 38px;
     padding: 0 10px 0 14px;
-    background: #09090D;
+    background: #0B0B0E;
     border-bottom: 1px solid var(--border-hairline);
     display: flex;
     align-items: center;
@@ -2608,6 +2557,22 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 8px;
     flex-shrink: 0;
     min-width: 0;
+  }
+  .ks-right-drawer-toggle-btn {
+    padding: 4.5px 7px;
+    color: var(--text-muted);
+  }
+  .ks-right-drawer-toggle-btn .drawer-toggle-chevron {
+    transform-origin: 10px 12px;
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ks-right-drawer-toggle-btn[data-drawer-open="false"] .drawer-toggle-chevron {
+    transform: rotate(180deg);
+  }
+  .ks-right-drawer-toggle-btn.active {
+    background: #1c1b19;
+    border-color: #363430;
+    color: #faf9f5;
   }
   .drawer-view-seg {
     position: relative;
@@ -5339,7 +5304,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .canvas-zoom-hud {
     position: absolute;
     bottom: 10px;
-    right: 84px;
+    right: 14px;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -5354,13 +5319,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     z-index: 26;
     box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
     transition: right 0.28s var(--ease-spring), border-color 0.16s ease;
-  }
-  .unified-main-stage[data-stage-mode="canvas"][data-drawer-state="expanded"] .canvas-zoom-hud {
-    /* `--drawer-w` lives on the stage, so the HUD tracks any dragged drawer width. */
-    right: calc(var(--drawer-w, 560px) + 12px);
-  }
-  .unified-main-stage[data-stage-mode="canvas"][data-drawer-state="closed"] .canvas-zoom-hud {
-    right: 14px;
   }
   .canvas-hud-sep {
     width: 1px;
@@ -6712,6 +6670,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_back_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
         <span data-i18n="top.undo">撤销</span>
       </button>
+      <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" aria-expanded="true" title="收起/展开右侧面板 (Toggle Right Drawer)">
+        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layout_right_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2.5"/><line x1="15" x2="15" y1="3" y2="21"/><path class="drawer-toggle-chevron" d="m9 10 2 2-2 2"/></svg>
+      </button>
     </div>
   </header>
 
@@ -6786,8 +6747,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       </button>
     </aside>
 
-    <!-- Unified Main Stage: Integrates Spatial Canvas + Pure Document Container Drawer / Full-Bleed Preview -->
-    <div class="unified-main-stage" id="unified-main-stage" data-stage-mode="canvas" data-drawer-state="peek">
+    <!-- Unified Main Stage: Integrates Spatial Canvas + Real-Width Content Drawer / Full-Bleed Preview -->
+    <div class="unified-main-stage" id="unified-main-stage" data-stage-mode="canvas" data-drawer-state="expanded" data-drawer-layout="real-width-content-drawer">
 
       <!-- Layer A: Full-Bleed Spatial Canvas (2D Workflow UX ⇄ 3D Isometric Low-Poly Sandbox) -->
       <section class="obsidian-graph-pane" id="obsidian-graph-pane" data-3d-theme-models="maquette,glass,tabletop,terrain" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-canvas-scope="project" data-file-scope-behavior="dim-and-disable-other-docs">
@@ -7020,9 +6981,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         </div>
       </section>
 
-      <!-- Layer B: Right Container (drag-resizable 300-920px in Canvas mode, default 560px; full-bleed in Preview / Agent Focus mode).
+      <!-- Layer B: Right Content-Area Drawer (occupies real width 300-920px in Canvas mode, default 560px; full-bleed in Preview / Agent Focus mode).
            Hosts two views behind one segmented switch: 文档 (pure document container) | 助理 (docked Agent panel). -->
-      <section class="obsidian-editor-pane canvas-doc-drawer" id="obsidian-editor-pane" data-drawer-state="peek" data-expand-trigger="hover-plus-click" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click" data-right-view="doc">
+      <section class="obsidian-editor-pane canvas-doc-drawer" id="obsidian-editor-pane" data-drawer-state="expanded" data-drawer-layout="real-width-content-drawer" data-expand-trigger="hover-plus-click" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click" data-right-view="doc">
         <div class="drawer-edge-grip" role="separator" aria-orientation="vertical"></div>
         <header class="drawer-head">
           <div class="drawer-view-seg" role="tablist" aria-label="Right panel view">

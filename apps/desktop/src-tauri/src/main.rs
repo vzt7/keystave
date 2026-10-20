@@ -1843,6 +1843,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       visibility 0.16s ease;
     z-index: 110;
   }
+  .ks-toolbar-droplist.ks-droplist-left {
+    left: 0;
+    right: auto;
+  }
   .ks-toolbar-dropdown:hover .ks-toolbar-droplist,
   .ks-toolbar-dropdown.open .ks-toolbar-droplist {
     opacity: 1;
@@ -4924,32 +4928,44 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   /* Collapsible Project Panorama Overview Drawer */
   .project-overview-drawer {
     background: #0d0d0c;
-    border-bottom: 1px solid #262522;
-    padding: 0 14px;
+    border-bottom: 1px solid transparent;
+    padding: 0 16px;
     max-height: 0;
     opacity: 0;
     overflow: hidden;
-    transition: max-height 0.28s var(--ease-spring), opacity 0.22s ease, padding 0.22s ease;
+    transition:
+      max-height 0.28s var(--ease-spring),
+      opacity 0.22s ease,
+      padding 0.22s ease,
+      border-color 0.22s ease;
     flex-shrink: 0;
     z-index: 22;
   }
   .project-overview-drawer.open {
-    max-height: 250px;
+    max-height: min(440px, 56vh);
     opacity: 1;
-    padding: 12px 14px;
+    border-bottom-color: #262522;
+    padding: 14px 16px 20px 16px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
   }
   .proj-overview-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 14px;
-    margin-bottom: 10px;
+    flex-wrap: wrap;
+    gap: 12px 16px;
+    padding-bottom: 12px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   }
   .proj-overview-title-row {
     display: flex;
     align-items: center;
     gap: 8px;
-    margin-bottom: 3px;
+    margin-bottom: 4px;
     white-space: nowrap;
   }
   .proj-overview-title-row h3 {
@@ -4962,7 +4978,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .proj-mode-tag {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    padding: 1px 6.5px;
+    padding: 1.5px 7px;
     border-radius: 4px;
     background: #141413;
     color: #a09d96;
@@ -4973,25 +4989,29 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .proj-overview-desc {
     font-size: var(--fs-xs);
     color: var(--text-muted);
+    line-height: 1.45;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .proj-kpi-strip {
     display: flex;
-    align-items: center;
+    align-items: stretch;
     gap: 8px;
     flex-shrink: 0;
+    flex-wrap: wrap;
   }
   .proj-kpi-box {
     background: #141413;
     border: 1px solid #262522;
-    border-radius: 6px;
-    padding: 5px 10px;
+    border-radius: 7px;
+    padding: 6px 12px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    min-width: 72px;
+    justify-content: center;
+    gap: 1.5px;
+    min-width: 74px;
     white-space: nowrap;
   }
   .proj-kpi-box .kpi-val {
@@ -5011,16 +5031,21 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .proj-doc-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-    gap: 8px;
+    grid-template-columns: repeat(auto-fill, minmax(226px, 1fr));
+    gap: 10px;
+    padding-bottom: 6px;
   }
   .proj-doc-card {
     background: #141413;
     border: 1px solid #262522;
-    border-radius: 6px;
-    padding: 8px 10px;
+    border-radius: 8px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 5px;
     cursor: pointer;
-    transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+    transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease, opacity 0.15s ease;
   }
   .proj-doc-card:hover {
     transform: translateY(-1px);
@@ -5028,15 +5053,21 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #1c1b19;
   }
   .proj-doc-card.active {
-    border-color: #363430;
+    border-color: rgba(250, 249, 245, 0.24);
     background: #1c1b19;
+  }
+  .proj-doc-card.is-dimmed-doc {
+    opacity: 0.56;
+  }
+  .proj-doc-card.is-dimmed-doc:hover {
+    opacity: 0.94;
   }
   .proj-doc-card-top {
     display: flex;
     justify-content: space-between;
     align-items: center;
     gap: 6px;
-    margin-bottom: 4px;
+    margin-bottom: 2px;
     white-space: nowrap;
   }
   .proj-doc-kind-badge {
@@ -5086,17 +5117,31 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-size: var(--fs-sm);
     font-weight: 600;
     color: var(--text-primary);
-    margin-bottom: 6px;
+    margin-bottom: 2px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .proj-doc-stats {
     display: flex;
+    align-items: center;
+    justify-content: space-between;
     gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.045);
     font-size: var(--fs-2xs);
     font-family: var(--font-mono);
     white-space: nowrap;
+  }
+  .proj-doc-stats-pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .proj-doc-total-tag {
+    color: var(--text-faint);
+    font-size: var(--fs-2xs);
+    font-family: var(--font-mono);
   }
   .stat-pill {
     display: inline-flex;
@@ -6548,11 +6593,25 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       <section class="obsidian-graph-pane" id="obsidian-graph-pane" data-3d-theme-models="maquette,glass,tabletop,terrain" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-canvas-scope="project" data-file-scope-behavior="dim-and-disable-other-docs">
         <div class="pane-tab-bar">
           <div class="pane-tab-group">
-            <button type="button" class="ks-btn" id="scope-toggle-btn" data-canvas-scope="project" title="点击切换：全部文档 / 当前文档（置灰其他文档且不可选）">
-              <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layers_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 8.5 12 14l10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/><path d="m2 17.5 10 5.5 10-5.5"/></svg>
-              <span id="scope-toggle-label" data-i18n="canvas.allDocs">全部文档</span>
-              <span class="scope-doc-count" id="scope-doc-count">4</span>
-            </button>
+            <div class="ks-toolbar-dropdown" id="scope-dropdown-wrap" data-hover-droplist="true" data-click-action="toggle-scope">
+              <button type="button" class="ks-toolbar-trigger-btn" id="scope-toggle-btn" data-canvas-scope="project" title="点击切换范围 · 悬浮展开选择菜单">
+                <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layers_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 8.5 12 14l10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/><path d="m2 17.5 10 5.5 10-5.5"/></svg>
+                <span id="scope-toggle-label" data-i18n="canvas.allDocs">全部文档</span>
+                <span class="scope-doc-count" id="scope-doc-count">4</span>
+                <span class="ks-trigger-chevron">▾</span>
+              </button>
+              <div class="ks-toolbar-droplist ks-droplist-left" id="scope-droplist-menu" role="menu">
+                <div class="ks-droplist-header" data-i18n="canvas.scopeHeader">文档视野范围 (Document Scope)</div>
+                <button type="button" class="ks-droplist-item active" data-scope-opt="project">
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="canvas.allDocs">全部文档</span></span>
+                  <span class="ks-droplist-tag" id="scope-opt-project-tag">4 Docs</span>
+                </button>
+                <button type="button" class="ks-droplist-item" data-scope-opt="file">
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="canvas.currentDoc">当前文档</span></span>
+                  <span class="ks-droplist-tag" id="scope-opt-file-tag">1/4</span>
+                </button>
+              </div>
+            </div>
             <button class="ks-btn" id="toggle-project-overview-btn"><span data-i18n="canvas.overview">项目总览</span></button>
           </div>
           <div class="pane-tab-group">

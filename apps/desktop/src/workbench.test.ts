@@ -963,12 +963,16 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(toggleCanvasDocScope("project"), "file");
   assert.equal(toggleCanvasDocScope("file"), "project");
 
-  // 2. HUD renders unified #scope-toggle-btn and removes legacy dual buttons
+  // 2. HUD renders unified #scope-dropdown-wrap (toggle + hover-droplist select) and removes legacy dual buttons
   const client = new KeystoneWorkbenchIpcClient();
   const snap = client.getSnapshot();
   const hudHtml = renderWorkbenchHudHtml(snap);
+  assert.ok(hudHtml.includes('id="scope-dropdown-wrap"'));
   assert.ok(hudHtml.includes('id="scope-toggle-btn"'));
   assert.ok(hudHtml.includes('id="scope-toggle-label"'));
+  assert.ok(hudHtml.includes('id="scope-droplist-menu"'));
+  assert.ok(hudHtml.includes('data-scope-opt="project"'));
+  assert.ok(hudHtml.includes('data-scope-opt="file"'));
   assert.ok(hudHtml.includes('data-file-scope-behavior="dim-and-disable-other-docs"'));
   assert.equal(hudHtml.includes('id="scope-btn-project"'), false);
   assert.equal(hudHtml.includes('id="scope-btn-file"'), false);

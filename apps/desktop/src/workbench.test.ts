@@ -279,7 +279,9 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('data-click-action="cycle-theme"'));
   assert.ok(html.includes('data-3d-node-meshes="prebuilt-indexed-polyhedra"'));
   assert.equal(html.includes('id="settings-theme-select"'), false);
-  assert.ok(html.includes('id="reset-dragged-positions-btn"'));
+  // Standalone `#reset-dragged-positions-btn` is removed; clicking an already-selected layout option resets positions
+  assert.equal(html.includes('id="reset-dragged-positions-btn"'), false);
+  assert.ok(html.includes('data-active-reclick="reset-positions"'));
   assert.equal(html.includes("canvas-node-inspector"), false);
   assert.ok(html.includes('data-bottom-left-card="removed"'));
   assert.ok(html.includes('data-territory-ux="faded-focus-reactive-tilted-ground"'));
@@ -1328,6 +1330,8 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     applyTerritoryDragDelta,
     hitTestTerritoryHeaderBox,
     computeTerritoryCaptionLayout3D,
+    computeProjectSpatialLayout,
+    setSpatialLayoutAlgorithm,
     KeystoneCameraRig3D,
     getCustomTerritoryOffsetKey,
     computeSceneNodeWeights,
@@ -1852,6 +1856,196 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   });
   assert.ok(idleHubToLeafProfile.startAlpha > idleHubToLeafProfile.endAlpha);
   assert.equal(idleHubToLeafProfile.fadesTowardTarget, true);
+
+  // (g) Multi-Algorithm Non-Overlapping Spatial Layout (`computeProjectSpatialLayout`) & Re-Click Reset (`setSpatialLayoutAlgorithm`):
+  //     - Re-clicking the already-selected layout resets custom dragged positions (`switched: false, resetPositions: true`)
+  //     - Clicking a different layout switches layouts (`switched: true, resetPositions: false`)
+  const switchToChrono = setSpatialLayoutAlgorithm("chronological", false);
+  assert.deepEqual(switchToChrono, {
+    switched: true,
+    resetPositions: false,
+    activeAlgo: "chronological",
+  });
+  const reclickChrono = setSpatialLayoutAlgorithm("chronological", false);
+  assert.deepEqual(reclickChrono, {
+    switched: false,
+    resetPositions: true,
+    activeAlgo: "chronological",
+  });
+  const switchBackDag = setSpatialLayoutAlgorithm("dag_layered", false);
+  assert.deepEqual(switchBackDag, {
+    switched: true,
+    resetPositions: false,
+    activeAlgo: "dag_layered",
+  });
+
+  //     - Across all 4 layout algorithms (`dag_layered`, `chronological`, `radial_hub`, `compact_matrix`) and both `2d` and `3d`:
+  //       zero intra-territory node overlaps and zero inter-territory island overlaps, even for same-tier nodes
+  //       (`decision` + `outcome`, multiple `principle` nodes, narrative `canon`/`scene`/`foreshadow`, and dense 16-node cases)
+  const layoutTestFiles = [
+    { id: "case-pricing", rel_path: "cases/case-pricing.md", title: "Pricing Reset", kind: "case" as const, node_count: 9 },
+    { id: "case-lore", rel_path: "cases/case-lore.md", title: "Orion Lore", kind: "case" as const, node_count: 6 },
+    { id: "case-dense", rel_path: "cases/case-dense.md", title: "Stress Batch", kind: "case" as const, node_count: 16 },
+    { id: "prin-core", rel_path: "principles/core.md", title: "Core Principles", kind: "principle" as const, node_count: 3 },
+    { id: "prin-arch", rel_path: "principles/arch.md", title: "Arch Principles", kind: "principle" as const, node_count: 3 },
+  ];
+  const makeNode = (
+    id: string,
+    caseId: string,
+    nodeType: string,
+    layer: number,
+    idx: number,
+  ) => ({
+    node_id: `#${id}`,
+    branch_id: "main",
+    case_id: caseId,
+    track: "Core",
+    layer,
+    node_type: nodeType,
+    status: "active",
+    mesh_shape: "octahedron",
+    event_time: `2026-01-${String((idx % 28) + 1).padStart(2, "0")}`,
+    recorded_at: `2026-01-${String((idx % 28) + 1).padStart(2, "0")}`,
+    invalidated_at: null,
+    content: `Node ${id}`,
+    line_number: idx + 1,
+    sources: [],
+    pos_2d: { x: 0, y: 0, z: 0 },
+    pos_2_5d: { x: 0, y: 0, z: 0 },
+    pos_3d: { x: 0, y: 0, z: 0 },
+  });
+  const layoutTestNodes = [
+    // `case-pricing`: multiple facts, notes, decisions, and outcome that previously collided at `Math.floor(localIdx / 2)`
+    makeNode("f-101", "case-pricing", "fact", 1, 0),
+    makeNode("i-201", "case-pricing", "idea", 3, 1),
+    makeNode("n-301", "case-pricing", "note", 2, 2),
+    makeNode("d-401", "case-pricing", "decision", 4, 3),
+    makeNode("f-102", "case-pricing", "fact", 1, 4),
+    makeNode("n-302", "case-pricing", "note", 2, 5),
+    makeNode("d-402", "case-pricing", "decision", 4, 6),
+    makeNode("o-501", "case-pricing", "outcome", 5, 7),
+    // `case-lore`: narrative node types (`canon`, `scene`, `foreshadow`, `world_lore`, `draft`, `payoff`)
+    makeNode("c-801", "case-lore", "canon", 1, 0),
+    makeNode("s-901", "case-lore", "scene", 4, 1),
+    makeNode("fo-701", "case-lore", "foreshadow", 2, 2),
+    makeNode("l-801", "case-lore", "world_lore", 2, 3),
+    makeNode("dr-701", "case-lore", "draft", 3, 4),
+    makeNode("po-801", "case-lore", "payoff", 5, 5),
+    // `case-dense`: 16 nodes across 4 cycles of fact/note/decision/outcome
+    ...Array.from({ length: 16 }, (_, idx) => {
+      const types = ["fact", "note", "decision", "outcome"];
+      const layers = [1, 2, 4, 5];
+      return makeNode(`s-${idx}`, "case-dense", types[idx % 4], layers[idx % 4], idx);
+    }),
+    // Two `principle` territories, each with 3 `principle` nodes
+    makeNode("prin-101", "prin-core", "principle", 5, 0),
+    makeNode("prin-102", "prin-core", "principle", 5, 1),
+    makeNode("prin-103", "prin-core", "principle", 5, 2),
+    makeNode("prin-201", "prin-arch", "principle", 5, 0),
+    makeNode("prin-202", "prin-arch", "principle", 5, 1),
+    makeNode("prin-203", "prin-arch", "principle", 5, 2),
+  ];
+  const layoutTestEdges = [
+    {
+      source_id: "#f-101",
+      target_id: "#n-301",
+      branch_id: "main",
+      polarity: "positive",
+      relation: "causes",
+      curve_2d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_2_5d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_3d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+    },
+    {
+      source_id: "#n-301",
+      target_id: "#d-401",
+      branch_id: "main",
+      polarity: "positive",
+      relation: "causes",
+      curve_2d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_2_5d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_3d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+    },
+    {
+      source_id: "#d-401",
+      target_id: "#o-501",
+      branch_id: "main",
+      polarity: "positive",
+      relation: "causes",
+      curve_2d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_2_5d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_3d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+    },
+  ];
+
+  const allAlgos = ["dag_layered", "chronological", "radial_hub", "compact_matrix"] as const;
+  for (const algo of allAlgos) {
+    for (const mode of ["2d", "3d"] as const) {
+      const res = computeProjectSpatialLayout({
+        mode,
+        algo,
+        vaultFiles: layoutTestFiles,
+        sceneNodes: layoutTestNodes,
+        sceneEdges: layoutTestEdges,
+        paddingPreset: "spacious",
+        activeBranchId: "main",
+        includeAllWhatIfBranches: false,
+        territoryOffsetMap: new Map(),
+        projectId: "test-proj",
+      });
+
+      const minGapX = mode === "3d" ? 230 : 265;
+      const minGapY = mode === "3d" ? 140 : 108;
+
+      // 1. Check zero intra-territory node overlap
+      for (const vf of layoutTestFiles) {
+        const nodesInVf = layoutTestNodes.filter((n) => n.case_id === vf.id);
+        for (let i = 0; i < nodesInVf.length; i++) {
+          for (let j = i + 1; j < nodesInVf.length; j++) {
+            const kA = `${nodesInVf[i].node_id.replace(/^#/, "")}::main`;
+            const kB = `${nodesInVf[j].node_id.replace(/^#/, "")}::main`;
+            const pA = res.nodeOffsets.get(kA)!;
+            const pB = res.nodeOffsets.get(kB)!;
+            assert.ok(pA && pB, `Missing node offset in ${algo} (${mode})`);
+            const sepX = Math.abs(pA.dx - pB.dx);
+            const sepY = Math.abs(pA.dy - pB.dy);
+            assert.ok(
+              sepX >= minGapX || sepY >= minGapY,
+              `Node overlap in ${algo} (${mode}) inside ${vf.id}: ${kA} (${pA.dx},${pA.dy}) vs ${kB} (${pB.dx},${pB.dy})`,
+            );
+          }
+        }
+      }
+
+      // 2. Check zero inter-territory island AABB overlap
+      const terrRects = layoutTestFiles.map((vf) => {
+        const tInfo = res.territories.get(vf.id)!;
+        const bnd = res.territoryBounds.get(vf.id)!;
+        return {
+          id: vf.id,
+          minX: tInfo.originX + bnd.localMinX,
+          minY: tInfo.originY + bnd.localMinY,
+          maxX: tInfo.originX + bnd.localMaxX,
+          maxY: tInfo.originY + bnd.localMaxY,
+        };
+      });
+      for (let i = 0; i < terrRects.length; i++) {
+        for (let j = i + 1; j < terrRects.length; j++) {
+          const A = terrRects[i];
+          const B = terrRects[j];
+          const separated =
+            A.maxX + 40 <= B.minX ||
+            B.maxX + 40 <= A.minX ||
+            A.maxY + 40 <= B.minY ||
+            B.maxY + 40 <= A.minY;
+          assert.ok(
+            separated,
+            `Territory overlap in ${algo} (${mode}): ${A.id} [${A.minX}..${A.maxX}, ${A.minY}..${A.maxY}] vs ${B.id} [${B.minX}..${B.maxX}, ${B.minY}..${B.maxY}]`,
+          );
+        }
+      }
+    }
+  }
 });
 
 test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch Lifecycle", async () => {

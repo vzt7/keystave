@@ -7417,34 +7417,29 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             </button>
           </div>
           <div class="pane-tab-group">
-            <!-- Item 1A: Unified Spatial Layout Button (Click to cycle layout, Hover for Droplist + Reset Custom Dragged Positions) -->
-            <div class="ks-toolbar-dropdown" id="layout-dropdown-wrap">
+            <!-- Item 1A: Unified Spatial Layout Button (Click to cycle layout, Hover for Droplist; clicking active layout resets custom positions) -->
+            <div class="ks-toolbar-dropdown" id="layout-dropdown-wrap" data-active-reclick="reset-positions">
               <button type="button" class="ks-toolbar-trigger-btn" id="layout-cycle-btn" title="Click to cycle layout algorithm · Hover to open droplist">
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layout_grid_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3.5" y="3.5" rx="1.5"/><rect width="7" height="7" x="13.5" y="3.5" rx="1.5"/><rect width="7" height="7" x="13.5" y="13.5" rx="1.5"/><rect width="7" height="7" x="3.5" y="13.5" rx="1.5"/></svg>
                 <span id="layout-trigger-label" data-i18n="layout.dag">布局: 因果分层 (DAG)</span>
               </button>
-              <div class="ks-toolbar-droplist" id="layout-droplist-menu" role="menu">
+              <div class="ks-toolbar-droplist" id="layout-droplist-menu" role="menu" data-active-reclick="reset-positions">
                 <div class="ks-droplist-header" data-i18n="settings.layoutLabel">空间布局算法 (Spatial Layout)</div>
-                <button type="button" class="ks-droplist-item active" data-layout-opt="dag_layered">
+                <button type="button" class="ks-droplist-item active" data-layout-opt="dag_layered" data-reclick-action="reset-positions">
                   <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.dag">布局: 因果分层 (DAG)</span></span>
                   <span class="ks-droplist-tag">DAG</span>
                 </button>
-                <button type="button" class="ks-droplist-item" data-layout-opt="chronological">
+                <button type="button" class="ks-droplist-item" data-layout-opt="chronological" data-reclick-action="switch-layout">
                   <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.chrono">布局: 时序星轨 (Timeline)</span></span>
                   <span class="ks-droplist-tag">TIME</span>
                 </button>
-                <button type="button" class="ks-droplist-item" data-layout-opt="radial_hub">
+                <button type="button" class="ks-droplist-item" data-layout-opt="radial_hub" data-reclick-action="switch-layout">
                   <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.radial">布局: 中心辐射 (Radial Hub)</span></span>
                   <span class="ks-droplist-tag">HUB</span>
                 </button>
-                <button type="button" class="ks-droplist-item" data-layout-opt="compact_matrix">
+                <button type="button" class="ks-droplist-item" data-layout-opt="compact_matrix" data-reclick-action="switch-layout">
                   <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.matrix">布局: 领地矩阵 (Matrix)</span></span>
                   <span class="ks-droplist-tag">GRID</span>
-                </button>
-                <div class="ks-droplist-divider"></div>
-                <button type="button" class="ks-droplist-item" id="reset-dragged-positions-btn">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot" style="background:#F59E0B"></i><span data-i18n="layout.resetCustom">重置自由拖拽位置</span></span>
-                  <span class="ks-droplist-tag">RESET</span>
                 </button>
               </div>
             </div>

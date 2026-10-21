@@ -4423,7 +4423,7 @@ function syncUnifiedToolbarDropdownUi() {
     snapMenuHoverPillToItem(scopeMenuEl, activeScopeItem);
   }
 
-  // 1. Sync Layout Button & Droplist
+  // 1. Sync Layout Button & Droplist (clicking an already-active layout resets custom positions)
   const layoutLabelEl = document.getElementById("layout-trigger-label");
   if (layoutLabelEl) {
     const key = getLayoutI18nKey(activeLayoutAlgo);
@@ -4433,7 +4433,10 @@ function syncUnifiedToolbarDropdownUi() {
   document
     .querySelectorAll<HTMLElement>("#layout-droplist-menu [data-layout-opt]")
     .forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.layoutOpt === activeLayoutAlgo);
+      const isActive = btn.dataset.layoutOpt === activeLayoutAlgo;
+      btn.classList.toggle("active", isActive);
+      btn.setAttribute("data-reclick-action", isActive ? "reset-positions" : "switch-layout");
+      btn.title = isActive ? t("layout.resetCustom") : "";
     });
 
   // 2. Sync External Canvas Theme Button & Droplist (`#theme-dropdown-wrap`)
@@ -7879,7 +7882,7 @@ function initAgentPanelInteractions() {
 
 // ── Item 4 & Item 5: Multi-Algorithm Spatial Layout Engine & Generous 3D Padding ──
 
-interface TerritoryLayoutInfo {
+export interface TerritoryLayoutInfo {
   case_id: string;
   rel_path: string;
   title: string;
@@ -7888,101 +7891,816 @@ interface TerritoryLayoutInfo {
   originY: number;
 }
 
-function getTerritoryPaddingConfig(mode: "2d" | "3d") {
+export interface TerritoryIntrinsicBounds {
+  localMinX: number;
+  localMinY: number;
+  localMaxX: number;
+  localMaxY: number;
+  width: number;
+  height: number;
+}
+
+export interface ProjectSpatialLayoutResult {
+  territories: Map<string, TerritoryLayoutInfo>;
+  nodeOffsets: Map<string, { dx: number; dy: number }>;
+  territoryBounds: Map<string, TerritoryIntrinsicBounds>;
+}
+
+function getTerritoryPaddingConfig(
+  mode: "2d" | "3d",
+  paddingPreset: "compact" | "standard" | "spacious" = activeTerritoryPadding,
+) {
   if (mode === "2d") {
     return { padX: 36, padTop: 58, padBottom: 32 };
   }
   // Item 5: Generous boundary redundancy for 3D document islands so models never look crowded
-  if (activeTerritoryPadding === "compact") {
+  if (paddingPreset === "compact") {
     return { padX: 66, padTop: 76, padBottom: 60 };
   }
-  if (activeTerritoryPadding === "standard") {
+  if (paddingPreset === "standard") {
     return { padX: 86, padTop: 88, padBottom: 72 };
   }
   return { padX: 108, padTop: 102, padBottom: 88 };
 }
 
-export function setSpatialLayoutAlgorithm(algo: LayoutAlgorithmId, announce = true) {
+export function setSpatialLayoutAlgorithm(
+  algo: LayoutAlgorithmId,
+  announce = true,
+): { switched: boolean; resetPositions: boolean; activeAlgo: LayoutAlgorithmId } {
+  const isReclickActive = algo === activeLayoutAlgo;
   activeLayoutAlgo = algo;
-  const settingsLayoutSelect = document.getElementById(
-    "settings-layout-select",
-  ) as HTMLSelectElement | null;
-  if (settingsLayoutSelect) settingsLayoutSelect.value = algo;
+  if (typeof document !== "undefined") {
+    const settingsLayoutSelect = document.getElementById(
+      "settings-layout-select",
+    ) as HTMLSelectElement | null;
+    if (settingsLayoutSelect) settingsLayoutSelect.value = algo;
+  }
+
+  // Clicking the already-selected layout option resets custom dragged node/territory positions
+  if (isReclickActive) {
+    resetCustomDraggedPositions(announce);
+    if (typeof document !== "undefined") {
+      syncSettingsSummaryPill();
+      syncUnifiedToolbarDropdownUi();
+      syncWorkspaceUi();
+    }
+    return { switched: false, resetPositions: true, activeAlgo: activeLayoutAlgo };
+  }
 
   // Trigger a gentle camera motion pulse so edges shimmer during layout transition
   cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.75);
-  syncSettingsSummaryPill();
-  syncUnifiedToolbarDropdownUi();
-  syncWorkspaceUi();
-  if (announce) {
-    showToast(t(getLayoutI18nKey(algo)), "LAYOUT");
+  if (typeof document !== "undefined") {
+    syncSettingsSummaryPill();
+    syncUnifiedToolbarDropdownUi();
+    syncWorkspaceUi();
+    if (announce) {
+      showToast(t(getLayoutI18nKey(algo)), "LAYOUT");
+    }
+  }
+  return { switched: true, resetPositions: false, activeAlgo: activeLayoutAlgo };
+}
+
+function resolveSemanticCausalTier(n: NodeSpatialLayout): number {
+  const nt = (n.node_type || "").toLowerCase();
+  if (nt === "fact" || nt === "canon" || nt === "incident" || nt === "metric" || n.layer === 1) {
+    return 0;
+  }
+  if (
+    nt === "note" ||
+    nt === "hypothesis" ||
+    nt === "clue" ||
+    nt === "foreshadow" ||
+    nt === "world_lore" ||
+    nt === "idea" ||
+    nt === "workaround" ||
+    nt === "draft" ||
+    n.layer === 2 ||
+    n.layer === 3
+  ) {
+    return 1;
+  }
+  if (nt === "decision" || nt === "scene" || nt === "adr" || nt === "guideline" || n.layer === 4) {
+    return 2;
+  }
+  if (
+    nt === "outcome" ||
+    nt === "principle" ||
+    nt === "payoff" ||
+    nt === "theme" ||
+    nt === "invariant" ||
+    n.layer >= 5
+  ) {
+    return 3;
+  }
+  return 1;
+}
+
+function enforceMinNodeSeparation(
+  coords: Array<{ key: string; dx: number; dy: number; pinOrder: number }>,
+  minGapX: number,
+  minGapY: number,
+  baseStartX: number,
+  baseStartY: number,
+) {
+  if (coords.length <= 1) return;
+  for (let pass = 0; pass < 10; pass++) {
+    let movedAny = false;
+    for (let i = 0; i < coords.length; i++) {
+      for (let j = i + 1; j < coords.length; j++) {
+        const a = coords[i];
+        const b = coords[j];
+        const diffX = b.dx - a.dx;
+        const diffY = b.dy - a.dy;
+        const absX = Math.abs(diffX);
+        const absY = Math.abs(diffY);
+        if (absX < minGapX && absY < minGapY) {
+          const penX = minGapX - absX;
+          const penY = minGapY - absY;
+          // Push the later node (`b`) along the axis requiring smaller normalized shift
+          if (penX / minGapX <= penY / minGapY) {
+            const signX = diffX >= 0 ? 1 : -1;
+            b.dx = Math.round(b.dx + signX * (penX + 4));
+          } else {
+            const signY = diffY >= 0 ? 1 : -1;
+            b.dy = Math.round(b.dy + signY * (penY + 4));
+          }
+          movedAny = true;
+        }
+      }
+    }
+    if (!movedAny) break;
+  }
+
+  let minDx = Number.POSITIVE_INFINITY;
+  let minDy = Number.POSITIVE_INFINITY;
+  for (const c of coords) {
+    minDx = Math.min(minDx, c.dx);
+    minDy = Math.min(minDy, c.dy);
+  }
+  if (Number.isFinite(minDx) && Number.isFinite(minDy)) {
+    const shiftX = minDx < baseStartX ? baseStartX - minDx : 0;
+    const shiftY = minDy < baseStartY ? baseStartY - minDy : 0;
+    if (shiftX !== 0 || shiftY !== 0) {
+      for (const c of coords) {
+        c.dx = Math.round(c.dx + shiftX);
+        c.dy = Math.round(c.dy + shiftY);
+      }
+    }
   }
 }
 
-function computeProjectTerritories(mode: "2d" | "3d" = activeViewMode): Map<string, TerritoryLayoutInfo> {
-  const map = new Map<string, TerritoryLayoutInfo>();
-  if (!SNAP) return map;
-
-  // All canvas-eligible documents remain in place across both `project` and `file` scopes;
-  // in `file` (Current Doc) scope, non-active documents are visually grayed out and unselectable rather than hidden.
-  const files = SNAP.vault_files.filter((f) => f.kind !== "source");
+function computeTerritoryNodeOffsets(
+  nodesInTerr: NodeSpatialLayout[],
+  sceneEdges: EdgeCurveLayout[],
+  algo: LayoutAlgorithmId,
+  mode: "2d" | "3d",
+): Map<string, { dx: number; dy: number }> {
+  const result = new Map<string, { dx: number; dy: number }>();
+  if (nodesInTerr.length === 0) return result;
 
   const is3d = mode === "3d";
-  const gapX = is3d ? 860 : 690;
-  const gapY = is3d ? 530 : 410;
+  const baseStartX = is3d ? 148 : 38;
+  const baseStartY = is3d ? 118 : 58;
+  const minGapX = is3d ? 236 : 272;
+  const minGapY = is3d ? 148 : 112;
 
-  files.forEach((vf, idx) => {
-    let originX = 0;
-    let originY = 0;
+  const nodeKey = (n: NodeSpatialLayout) => `${n.node_id.replace(/^#/, "")}::${n.branch_id}`;
+  const cleanIdOf = (n: NodeSpatialLayout) => n.node_id.replace(/^#/, "");
 
-    if (activeLayoutAlgo === "dag_layered") {
-      // Causal Layered DAG: Case territories arranged left-to-right by progression; Principles anchored on the right/bottom governance tier
-      if (vf.kind === "principle") {
-        originX = gapX * 1.15;
-        originY = Math.max(1, Math.floor((files.length - 1) / 2)) * gapY * 0.92;
-      } else {
-        const col = idx % 2;
-        const row = Math.floor(idx / 2);
-        originX = col * gapX;
-        originY = row * gapY;
+  // Build intra-territory adjacency & degree maps
+  const inTerritoryIds = new Set<string>(nodesInTerr.map(cleanIdOf));
+  const incomingInTerr = new Map<string, string[]>();
+  const degreeMap = new Map<string, number>();
+  for (const id of inTerritoryIds) {
+    incomingInTerr.set(id, []);
+    degreeMap.set(id, 0);
+  }
+  for (const e of sceneEdges) {
+    const s = e.source_id.replace(/^#/, "");
+    const tId = e.target_id.replace(/^#/, "");
+    if (degreeMap.has(s)) degreeMap.set(s, (degreeMap.get(s) ?? 0) + 1);
+    if (degreeMap.has(tId)) degreeMap.set(tId, (degreeMap.get(tId) ?? 0) + 1);
+    if (s !== tId && inTerritoryIds.has(s) && inTerritoryIds.has(tId)) {
+      const arr = incomingInTerr.get(tId)!;
+      if (!arr.includes(s)) arr.push(s);
+    }
+  }
+
+  const placedCoords: Array<{ key: string; dx: number; dy: number; pinOrder: number }> = [];
+
+  if (algo === "dag_layered") {
+    // 1. Semantic causal tier (0..3) refined by intra-territory directed edges
+    const tierByCleanId = new Map<string, number>();
+    for (const n of nodesInTerr) {
+      tierByCleanId.set(cleanIdOf(n), resolveSemanticCausalTier(n));
+    }
+    for (let pass = 0; pass < 3; pass++) {
+      for (const n of nodesInTerr) {
+        const cid = cleanIdOf(n);
+        const curTier = tierByCleanId.get(cid) ?? 1;
+        const parents = incomingInTerr.get(cid) ?? [];
+        for (const pId of parents) {
+          const pTier = tierByCleanId.get(pId) ?? 0;
+          if (curTier <= pTier && pTier < 3) {
+            tierByCleanId.set(cid, Math.min(3, pTier + 1));
+          }
+        }
       }
-    } else if (activeLayoutAlgo === "chronological") {
-      // Chronological Timeline Stream: Each document forms a horizontal temporal track swimlane
-      originX = (idx % 2) * (is3d ? 380 : 280);
-      originY = idx * (is3d ? 390 : 310);
-    } else if (activeLayoutAlgo === "radial_hub") {
-      // Radial Hub-and-Spoke: Primary / Principle doc at central hub, satellite cases radiating outward
-      if (idx === 0) {
-        originX = is3d ? 440 : 380;
-        originY = is3d ? 280 : 240;
-      } else {
-        const satelliteCount = Math.max(1, files.length - 1);
-        const angle = ((idx - 1) / satelliteCount) * Math.PI * 2 - Math.PI * 0.35;
-        const radiusX = is3d ? 660 : 540;
-        const radiusY = is3d ? 440 : 360;
-        originX = (is3d ? 440 : 380) + Math.cos(angle) * radiusX;
-        originY = (is3d ? 280 : 240) + Math.sin(angle) * radiusY;
-      }
-    } else {
-      // Compact Matrix Grid: Balanced 2-column spacious territory islands
-      const col = idx % 2;
-      const row = Math.floor(idx / 2);
-      originX = col * gapX;
-      originY = row * gapY;
     }
 
-    const customOffset = customTerritoryOffsetMap.get(getCustomTerritoryOffsetKey(vf.id, mode));
-    map.set(vf.id, {
-      case_id: vf.id,
-      rel_path: vf.rel_path,
-      title: vf.title,
-      kind: vf.kind,
-      originX: originX + (customOffset?.dx ?? 0),
-      originY: originY + (customOffset?.dy ?? 0),
+    // 2. Group nodes by compressed causal column
+    const rawCols = new Map<number, Array<{ n: NodeSpatialLayout; docIdx: number }>>();
+    nodesInTerr.forEach((n, docIdx) => {
+      const tVal = tierByCleanId.get(cleanIdOf(n)) ?? 1;
+      const list = rawCols.get(tVal) ?? [];
+      list.push({ n, docIdx });
+      rawCols.set(tVal, list);
     });
-  });
+    const sortedTiers = Array.from(rawCols.keys()).sort((a, b) => a - b);
 
-  return map;
+    // Max rows per column before splitting into an adjacent sub-column so columns stay balanced
+    const maxRowsPerCol =
+      sortedTiers.length === 1 && nodesInTerr.length >= 3
+        ? 2
+        : nodesInTerr.length <= 9
+          ? 3
+          : nodesInTerr.length <= 20
+            ? 4
+            : 5;
+
+    const finalColumns: Array<Array<{ n: NodeSpatialLayout; docIdx: number }>> = [];
+    const assignedPosForBarycenter = new Map<string, { col: number; row: number }>();
+
+    for (const tVal of sortedTiers) {
+      const group = rawCols.get(tVal)!;
+      // Order within column: main branch first, then barycenter of upstream neighbors, then document order
+      group.sort((a, b) => {
+        const branchCmp = (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
+        if (branchCmp !== 0) return branchCmp;
+        const parentsA = (incomingInTerr.get(cleanIdOf(a.n)) ?? [])
+          .map((pid) => assignedPosForBarycenter.get(pid)?.row)
+          .filter((r): r is number => typeof r === "number");
+        const parentsB = (incomingInTerr.get(cleanIdOf(b.n)) ?? [])
+          .map((pid) => assignedPosForBarycenter.get(pid)?.row)
+          .filter((r): r is number => typeof r === "number");
+        if (parentsA.length > 0 && parentsB.length > 0) {
+          const avgA = parentsA.reduce((s, v) => s + v, 0) / parentsA.length;
+          const avgB = parentsB.reduce((s, v) => s + v, 0) / parentsB.length;
+          if (Math.abs(avgA - avgB) > 0.05) return avgA - avgB;
+        }
+        return a.docIdx - b.docIdx;
+      });
+
+      for (let start = 0; start < group.length; start += maxRowsPerCol) {
+        const subCol = group.slice(start, start + maxRowsPerCol);
+        const colIdx = finalColumns.length;
+        subCol.forEach((item, rIdx) => {
+          assignedPosForBarycenter.set(cleanIdOf(item.n), { col: colIdx, row: rIdx });
+        });
+        finalColumns.push(subCol);
+      }
+    }
+
+    const stepX = is3d ? 264 : 286;
+    const stepY = is3d ? 162 : 122;
+    const maxRows = Math.max(1, ...finalColumns.map((col) => col.length));
+
+    finalColumns.forEach((colItems, colIdx) => {
+      const centerOffY = ((maxRows - colItems.length) * stepY) * 0.5;
+      const staggerY = (colIdx % 2) * (is3d ? 20 : 16);
+      colItems.forEach((item, rowInCol) => {
+        const dx = Math.round(baseStartX + colIdx * stepX);
+        const dy = Math.round(baseStartY + centerOffY + rowInCol * stepY + staggerY);
+        placedCoords.push({
+          key: nodeKey(item.n),
+          dx,
+          dy,
+          pinOrder: colIdx * 100 + rowInCol,
+        });
+      });
+    });
+  } else if (algo === "chronological") {
+    // Strictly ordered chronological stream wrapped into clean multi-band horizontal swimlanes
+    const sorted = nodesInTerr
+      .map((n, docIdx) => ({ n, docIdx }))
+      .sort((a, b) => {
+        const branchCmp = (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
+        if (branchCmp !== 0) return branchCmp;
+        const etA = a.n.event_time ?? "9999-99-99";
+        const etB = b.n.event_time ?? "9999-99-99";
+        if (etA !== etB) return etA.localeCompare(etB);
+        if (a.n.recorded_at !== b.n.recorded_at) {
+          return a.n.recorded_at.localeCompare(b.n.recorded_at);
+        }
+        return a.docIdx - b.docIdx;
+      });
+
+    const maxColsPerBand = sorted.length <= 6 ? Math.max(1, sorted.length) : 5;
+    const stepX = is3d ? 264 : 286;
+    const waveY = is3d ? 86 : 68;
+    const bandStepY = is3d ? 268 : 206;
+
+    sorted.forEach((item, rank) => {
+      const bandIdx = Math.floor(rank / maxColsPerBand);
+      const colInBand = rank % maxColsPerBand;
+      const dx = Math.round(baseStartX + colInBand * stepX);
+      const dy = Math.round(baseStartY + bandIdx * bandStepY + (colInBand % 2) * waveY);
+      placedCoords.push({
+        key: nodeKey(item.n),
+        dx,
+        dy,
+        pinOrder: rank,
+      });
+    });
+  } else if (algo === "radial_hub") {
+    // Entity Gravity Hub: Primary high-degree hub node at center, satellite nodes on concentric adaptive rings
+    const sorted = nodesInTerr
+      .map((n, docIdx) => ({
+        n,
+        docIdx,
+        deg: degreeMap.get(cleanIdOf(n)) ?? 0,
+      }))
+      .sort((a, b) => {
+        const branchCmp = (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
+        if (branchCmp !== 0) return branchCmp;
+        if (b.deg !== a.deg) return b.deg - a.deg;
+        if (b.n.layer !== a.n.layer) return b.n.layer - a.n.layer;
+        return a.docIdx - b.docIdx;
+      });
+
+    if (sorted.length === 1) {
+      placedCoords.push({
+        key: nodeKey(sorted[0].n),
+        dx: baseStartX + (is3d ? 110 : 80),
+        dy: baseStartY + (is3d ? 70 : 50),
+        pinOrder: 0,
+      });
+    } else {
+      // Place hub at origin (0, 0) initially; we normalize to (baseStartX, baseStartY) after ring layout
+      placedCoords.push({
+        key: nodeKey(sorted[0].n),
+        dx: 0,
+        dy: 0,
+        pinOrder: 0,
+      });
+
+      const satellites = sorted.slice(1);
+      let cursor = 0;
+      let ringIdx = 1;
+      while (cursor < satellites.length) {
+        const ringCap = 6 + (ringIdx - 1) * 4;
+        const ringSlice = satellites.slice(cursor, cursor + ringCap);
+        cursor += ringSlice.length;
+        const count = ringSlice.length;
+        const ringScale = Math.max(ringIdx, count / 4.0);
+        const rx = Math.round((is3d ? 256 : 292) * 1.12 * ringScale);
+        const ry = Math.round((is3d ? 164 : 126) * 1.28 * ringScale);
+
+        ringSlice.forEach((item, idxOnRing) => {
+          const baseAngle =
+            count === 1
+              ? 0
+              : count === 2
+                ? idxOnRing * Math.PI
+                : (idxOnRing / count) * Math.PI * 2 -
+                  Math.PI * 0.5 +
+                  (ringIdx % 2 === 0 ? Math.PI / count : 0);
+          placedCoords.push({
+            key: nodeKey(item.n),
+            dx: Math.round(Math.cos(baseAngle) * rx),
+            dy: Math.round(Math.sin(baseAngle) * ry),
+            pinOrder: ringIdx * 100 + idxOnRing + 1,
+          });
+        });
+        ringIdx++;
+      }
+
+      // Normalize radial coordinates so top-left starts cleanly at (baseStartX, baseStartY)
+      let minDx = Number.POSITIVE_INFINITY;
+      let minDy = Number.POSITIVE_INFINITY;
+      for (const c of placedCoords) {
+        minDx = Math.min(minDx, c.dx);
+        minDy = Math.min(minDy, c.dy);
+      }
+      for (const c of placedCoords) {
+        c.dx = Math.round(c.dx - minDx + baseStartX);
+        c.dy = Math.round(c.dy - minDy + baseStartY);
+      }
+    }
+  } else {
+    // `compact_matrix`: Balanced multi-column matrix grid
+    const sorted = nodesInTerr
+      .map((n, docIdx) => ({ n, docIdx }))
+      .sort((a, b) => {
+        const branchCmp = (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
+        if (branchCmp !== 0) return branchCmp;
+        return a.docIdx - b.docIdx;
+      });
+    const cols =
+      sorted.length <= 1 ? 1 : sorted.length <= 6 ? 2 : sorted.length <= 15 ? 3 : 4;
+    const stepX = is3d ? 286 : 288;
+    const stepY = is3d ? 160 : 120;
+    sorted.forEach((item, rank) => {
+      const col = rank % cols;
+      const row = Math.floor(rank / cols);
+      placedCoords.push({
+        key: nodeKey(item.n),
+        dx: Math.round(baseStartX + col * stepX),
+        dy: Math.round(baseStartY + row * stepY),
+        pinOrder: rank,
+      });
+    });
+  }
+
+  // Final deterministic separation pass so zero nodes ever overlap in any layout
+  enforceMinNodeSeparation(placedCoords, minGapX, minGapY, baseStartX, baseStartY);
+
+  for (const c of placedCoords) {
+    result.set(c.key, { dx: c.dx, dy: c.dy });
+  }
+  return result;
+}
+
+function computeTerritoryIntrinsicBounds(
+  offsets: Array<{ dx: number; dy: number }>,
+  mode: "2d" | "3d",
+  paddingPreset: "compact" | "standard" | "spacious",
+): TerritoryIntrinsicBounds {
+  const padCfg = getTerritoryPaddingConfig(mode, paddingPreset);
+  const CARD_W = 228;
+  const CARD_H = 82;
+  if (offsets.length === 0) {
+    const w = mode === "3d" ? 640 : 540;
+    const h = mode === "3d" ? 360 : 260;
+    return { localMinX: 0, localMinY: 0, localMaxX: w, localMaxY: h, width: w, height: h };
+  }
+
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+
+  for (const pt of offsets) {
+    if (mode === "2d") {
+      minX = Math.min(minX, pt.dx - padCfg.padX);
+      minY = Math.min(minY, pt.dy - padCfg.padTop);
+      maxX = Math.max(maxX, pt.dx + CARD_W + padCfg.padX);
+      maxY = Math.max(maxY, pt.dy + CARD_H + padCfg.padBottom);
+    } else {
+      minX = Math.min(minX, pt.dx - 84 - padCfg.padX);
+      minY = Math.min(minY, pt.dy - 56 - padCfg.padTop);
+      maxX = Math.max(maxX, pt.dx + 84 + padCfg.padX);
+      maxY = Math.max(maxY, pt.dy + 52 + padCfg.padBottom);
+    }
+  }
+
+  const clampedMaxX = Math.max(minX + (mode === "3d" ? 220 : 280), maxX);
+  const clampedMaxY = Math.max(minY + (mode === "3d" ? 160 : 180), maxY);
+  return {
+    localMinX: minX,
+    localMinY: minY,
+    localMaxX: clampedMaxX,
+    localMaxY: clampedMaxY,
+    width: clampedMaxX - minX,
+    height: clampedMaxY - minY,
+  };
+}
+
+function enforceTerritoryAABBNonOverlap(
+  items: Array<{
+    id: string;
+    originX: number;
+    originY: number;
+    bounds: TerritoryIntrinsicBounds;
+  }>,
+  interGapX: number,
+  interGapY: number,
+) {
+  if (items.length <= 1) return;
+  for (let pass = 0; pass < 12; pass++) {
+    let movedAny = false;
+    for (let i = 0; i < items.length; i++) {
+      for (let j = i + 1; j < items.length; j++) {
+        const a = items[i];
+        const b = items[j];
+        const aMinX = a.originX + a.bounds.localMinX;
+        const aMaxX = a.originX + a.bounds.localMaxX;
+        const aMinY = a.originY + a.bounds.localMinY;
+        const aMaxY = a.originY + a.bounds.localMaxY;
+
+        const bMinX = b.originX + b.bounds.localMinX;
+        const bMaxX = b.originX + b.bounds.localMaxX;
+        const bMinY = b.originY + b.bounds.localMinY;
+        const bMaxY = b.originY + b.bounds.localMaxY;
+
+        const penRight = aMaxX + interGapX - bMinX;
+        const penLeft = bMaxX + interGapX - aMinX;
+        const penDown = aMaxY + interGapY - bMinY;
+        const penUp = bMaxY + interGapY - aMinY;
+
+        if (penRight > 0 && penLeft > 0 && penDown > 0 && penUp > 0) {
+          const aCenterX = (aMinX + aMaxX) * 0.5;
+          const bCenterX = (bMinX + bMaxX) * 0.5;
+          const aCenterY = (aMinY + aMaxY) * 0.5;
+          const bCenterY = (bMinY + bMaxY) * 0.5;
+          const shiftX = bCenterX >= aCenterX ? penRight : -penLeft;
+          const shiftY = bCenterY >= aCenterY ? penDown : -penUp;
+
+          if (Math.abs(shiftX) <= Math.abs(shiftY)) {
+            b.originX = Math.round(b.originX + shiftX);
+          } else {
+            b.originY = Math.round(b.originY + shiftY);
+          }
+          movedAny = true;
+        }
+      }
+    }
+    if (!movedAny) break;
+  }
+}
+
+/**
+ * Unified, deterministic multi-algorithm spatial layout solver (`dag_layered`, `chronological`,
+ * `radial_hub`, `compact_matrix`) for both `2d` and `3d` modes:
+ * 1. Solves intra-territory node offsets (`nodeOffsets`) with full awareness of sibling nodes,
+ *    causal edges, semantic layers, and minimum AABB clearance (zero node-on-node overlap).
+ * 2. Computes each territory's exact intrinsic bounding box (`territoryBounds`) from its nodes + padding.
+ * 3. Positions territory islands (`territories`) using their true dimensions and an AABB separation
+ *    pass so no two territories ever overlap in any layout mode.
+ */
+export function computeProjectSpatialLayout(options?: {
+  mode?: "2d" | "3d";
+  algo?: LayoutAlgorithmId;
+  vaultFiles?: VaultFileEntry[];
+  sceneNodes?: NodeSpatialLayout[];
+  sceneEdges?: EdgeCurveLayout[];
+  paddingPreset?: "compact" | "standard" | "spacious";
+  activeBranchId?: string;
+  includeAllWhatIfBranches?: boolean;
+  territoryOffsetMap?: Map<string, { dx: number; dy: number }>;
+  projectId?: string;
+}): ProjectSpatialLayoutResult {
+  const mode = options?.mode ?? activeViewMode;
+  const algo = options?.algo ?? activeLayoutAlgo;
+  const vaultFiles = options?.vaultFiles ?? SNAP?.vault_files ?? [];
+  const sceneNodes = options?.sceneNodes ?? SNAP?.scene?.nodes ?? [];
+  const sceneEdges = options?.sceneEdges ?? SNAP?.scene?.edges ?? [];
+  const paddingPreset = options?.paddingPreset ?? activeTerritoryPadding;
+  const activeBranchId = options?.activeBranchId ?? SNAP?.active_branch_id ?? "main";
+  const includeAllWhatIfBranches = options?.includeAllWhatIfBranches ?? showAllWhatIfBranches;
+  const territoryOffsetMap = options?.territoryOffsetMap ?? customTerritoryOffsetMap;
+  const projectId = options?.projectId ?? SNAP?.active_project_id ?? "default";
+
+  const territories = new Map<string, TerritoryLayoutInfo>();
+  const nodeOffsets = new Map<string, { dx: number; dy: number }>();
+  const territoryBounds = new Map<string, TerritoryIntrinsicBounds>();
+
+  const files = vaultFiles.filter((f) => f.kind !== "source");
+  if (files.length === 0) {
+    return { territories, nodeOffsets, territoryBounds };
+  }
+
+  const fileById = new Map<string, VaultFileEntry>();
+  const nodesByTerritory = new Map<string, NodeSpatialLayout[]>();
+  for (const vf of files) {
+    fileById.set(vf.id, vf);
+    nodesByTerritory.set(vf.id, []);
+  }
+
+  for (const n of sceneNodes) {
+    if (!shouldShowNodeInBranchView(n.branch_id, activeBranchId, includeAllWhatIfBranches)) {
+      continue;
+    }
+    let territoryKey = n.case_id;
+    if (!fileById.has(territoryKey)) {
+      const matched = files.find(
+        (tItem) =>
+          tItem.id === n.case_id ||
+          (tItem.kind === "principle" && (n.layer === 5 || n.node_type === "principle")),
+      );
+      if (matched) {
+        territoryKey = matched.id;
+      }
+    }
+    if (!nodesByTerritory.has(territoryKey)) continue;
+    nodesByTerritory.get(territoryKey)!.push(n);
+  }
+
+  // 1. Solve intra-territory node positions and intrinsic bounding box for each territory
+  for (const vf of files) {
+    const terrNodes = nodesByTerritory.get(vf.id) ?? [];
+    const terrNodeMap = computeTerritoryNodeOffsets(terrNodes, sceneEdges, algo, mode);
+    for (const [k, pos] of terrNodeMap.entries()) {
+      nodeOffsets.set(k, pos);
+    }
+    const intrinsic = computeTerritoryIntrinsicBounds(
+      Array.from(terrNodeMap.values()),
+      mode,
+      paddingPreset,
+    );
+    territoryBounds.set(vf.id, intrinsic);
+  }
+
+  // 2. Solve inter-territory origins using actual territory widths & heights
+  const is3d = mode === "3d";
+  const interGapX = is3d ? 136 : 104;
+  const interGapY = is3d ? 124 : 92;
+  const placedTerritories: Array<{
+    vf: VaultFileEntry;
+    id: string;
+    originX: number;
+    originY: number;
+    bounds: TerritoryIntrinsicBounds;
+  }> = [];
+
+  if (algo === "dag_layered") {
+    const caseFiles = files.filter((f) => f.kind !== "principle");
+    const principleFiles = files.filter((f) => f.kind === "principle");
+
+    const caseCols = Math.min(2, Math.max(1, caseFiles.length));
+    const caseRows = Math.max(1, Math.ceil(caseFiles.length / caseCols));
+    const colWidths = new Array<number>(caseCols).fill(0);
+    const rowHeights = new Array<number>(caseRows).fill(0);
+
+    caseFiles.forEach((vf, idx) => {
+      const col = idx % caseCols;
+      const row = Math.floor(idx / caseCols);
+      const bnd = territoryBounds.get(vf.id)!;
+      colWidths[col] = Math.max(colWidths[col], bnd.width);
+      rowHeights[row] = Math.max(rowHeights[row], bnd.height);
+    });
+
+    const colLeftX = new Array<number>(caseCols).fill(0);
+    for (let c = 1; c < caseCols; c++) {
+      colLeftX[c] = colLeftX[c - 1] + colWidths[c - 1] + interGapX;
+    }
+    const rowTopY = new Array<number>(caseRows).fill(0);
+    for (let r = 1; r < caseRows; r++) {
+      rowTopY[r] = rowTopY[r - 1] + rowHeights[r - 1] + interGapY;
+    }
+
+    caseFiles.forEach((vf, idx) => {
+      const col = idx % caseCols;
+      const row = Math.floor(idx / caseCols);
+      const bnd = territoryBounds.get(vf.id)!;
+      placedTerritories.push({
+        vf,
+        id: vf.id,
+        originX: Math.round(colLeftX[col] - bnd.localMinX),
+        originY: Math.round(rowTopY[row] - bnd.localMinY),
+        bounds: bnd,
+      });
+    });
+
+    if (principleFiles.length > 0) {
+      const totalCaseW =
+        caseFiles.length > 0
+          ? colLeftX[caseCols - 1] + colWidths[caseCols - 1]
+          : 0;
+      const totalCaseH =
+        caseFiles.length > 0
+          ? rowTopY[caseRows - 1] + rowHeights[caseRows - 1]
+          : 0;
+      const govLeftX =
+        caseFiles.length > 0 ? totalCaseW + Math.round(interGapX * 1.15) : 0;
+      const totalGovH =
+        principleFiles.reduce((acc, pf) => acc + territoryBounds.get(pf.id)!.height, 0) +
+        Math.max(0, principleFiles.length - 1) * interGapY;
+      let curGovTopY = Math.max(0, Math.round((totalCaseH - totalGovH) * 0.5));
+
+      for (const pf of principleFiles) {
+        const bnd = territoryBounds.get(pf.id)!;
+        placedTerritories.push({
+          vf: pf,
+          id: pf.id,
+          originX: Math.round(govLeftX - bnd.localMinX),
+          originY: Math.round(curGovTopY - bnd.localMinY),
+          bounds: bnd,
+        });
+        curGovTopY += bnd.height + interGapY;
+      }
+    }
+  } else if (algo === "chronological") {
+    let curTopY = 0;
+    files.forEach((vf, idx) => {
+      const bnd = territoryBounds.get(vf.id)!;
+      const indentX = (idx % 2) * (is3d ? 220 : 160);
+      placedTerritories.push({
+        vf,
+        id: vf.id,
+        originX: Math.round(indentX - bnd.localMinX),
+        originY: Math.round(curTopY - bnd.localMinY),
+        bounds: bnd,
+      });
+      curTopY += bnd.height + interGapY;
+    });
+  } else if (algo === "radial_hub") {
+    const hubCenterX = is3d ? 480 : 420;
+    const hubCenterY = is3d ? 320 : 260;
+    const hubVf = files[0];
+    const hubBnd = territoryBounds.get(hubVf.id)!;
+    placedTerritories.push({
+      vf: hubVf,
+      id: hubVf.id,
+      originX: Math.round(hubCenterX - (hubBnd.localMinX + hubBnd.width * 0.5)),
+      originY: Math.round(hubCenterY - (hubBnd.localMinY + hubBnd.height * 0.5)),
+      bounds: hubBnd,
+    });
+
+    const satellites = files.slice(1);
+    if (satellites.length > 0) {
+      let maxSatW = 0;
+      let maxSatH = 0;
+      for (const sat of satellites) {
+        const sb = territoryBounds.get(sat.id)!;
+        maxSatW = Math.max(maxSatW, sb.width);
+        maxSatH = Math.max(maxSatH, sb.height);
+      }
+      const satCount = satellites.length;
+      const ringScale = Math.max(1, satCount / 3.8);
+      const radiusX = Math.max(
+        (hubBnd.width * 0.5 + maxSatW * 0.5 + interGapX) * 1.15,
+        (maxSatW + interGapX) * 0.72 * ringScale,
+      );
+      const radiusY = Math.max(
+        (hubBnd.height * 0.5 + maxSatH * 0.5 + interGapY) * 1.15,
+        (maxSatH + interGapY) * 0.72 * ringScale,
+      );
+
+      satellites.forEach((satVf, sIdx) => {
+        const sb = territoryBounds.get(satVf.id)!;
+        const angle = (sIdx / satCount) * Math.PI * 2 - Math.PI * 0.35;
+        const cx = hubCenterX + Math.cos(angle) * radiusX;
+        const cy = hubCenterY + Math.sin(angle) * radiusY;
+        placedTerritories.push({
+          vf: satVf,
+          id: satVf.id,
+          originX: Math.round(cx - (sb.localMinX + sb.width * 0.5)),
+          originY: Math.round(cy - (sb.localMinY + sb.height * 0.5)),
+          bounds: sb,
+        });
+      });
+    }
+  } else {
+    // `compact_matrix`: Dynamic column-width & row-height 2-column matrix
+    const gridCols = Math.min(2, Math.max(1, files.length));
+    const gridRows = Math.max(1, Math.ceil(files.length / gridCols));
+    const colWidths = new Array<number>(gridCols).fill(0);
+    const rowHeights = new Array<number>(gridRows).fill(0);
+
+    files.forEach((vf, idx) => {
+      const col = idx % gridCols;
+      const row = Math.floor(idx / gridCols);
+      const bnd = territoryBounds.get(vf.id)!;
+      colWidths[col] = Math.max(colWidths[col], bnd.width);
+      rowHeights[row] = Math.max(rowHeights[row], bnd.height);
+    });
+
+    const colLeftX = new Array<number>(gridCols).fill(0);
+    for (let c = 1; c < gridCols; c++) {
+      colLeftX[c] = colLeftX[c - 1] + colWidths[c - 1] + interGapX;
+    }
+    const rowTopY = new Array<number>(gridRows).fill(0);
+    for (let r = 1; r < gridRows; r++) {
+      rowTopY[r] = rowTopY[r - 1] + rowHeights[r - 1] + interGapY;
+    }
+
+    files.forEach((vf, idx) => {
+      const col = idx % gridCols;
+      const row = Math.floor(idx / gridCols);
+      const bnd = territoryBounds.get(vf.id)!;
+      placedTerritories.push({
+        vf,
+        id: vf.id,
+        originX: Math.round(colLeftX[col] - bnd.localMinX),
+        originY: Math.round(rowTopY[row] - bnd.localMinY),
+        bounds: bnd,
+      });
+    });
+  }
+
+  // Guarantee zero canonical territory-to-territory overlap across all layout algorithms
+  enforceTerritoryAABBNonOverlap(placedTerritories, interGapX, interGapY);
+
+  for (const item of placedTerritories) {
+    const customKey = `${projectId}::${algo}::${mode}::${item.vf.id}`;
+    const customOffset = territoryOffsetMap.get(customKey);
+    territories.set(item.vf.id, {
+      case_id: item.vf.id,
+      rel_path: item.vf.rel_path,
+      title: item.vf.title,
+      kind: item.vf.kind,
+      originX: item.originX + (customOffset?.dx ?? 0),
+      originY: item.originY + (customOffset?.dy ?? 0),
+    });
+  }
+
+  return { territories, nodeOffsets, territoryBounds };
+}
+
+function computeProjectTerritories(mode: "2d" | "3d" = activeViewMode): Map<string, TerritoryLayoutInfo> {
+  if (!SNAP) return new Map<string, TerritoryLayoutInfo>();
+  return computeProjectSpatialLayout({ mode }).territories;
 }
 
 /**
@@ -7993,63 +8711,32 @@ function computeTargetNodeOffsetInTerritory(
   n: NodeSpatialLayout,
   localIdx: number,
   totalInTerritory: number,
-  globalChronoRank: number,
+  _globalChronoRank: number,
   mode: "2d" | "3d",
+  precomputedOffsets?: Map<string, { dx: number; dy: number }>,
 ): { dx: number; dy: number } {
-  const is3d = mode === "3d";
-  const branchOffY = n.branch_id === "main" ? 0 : is3d ? 132 : 112;
-  const branchOffX = n.branch_id === "main" ? 0 : is3d ? 28 : 14;
-
-  if (activeLayoutAlgo === "dag_layered") {
-    // Group by Causal Layer: Fact (col 0) -> Note/Idea (col 1) -> Decision/Principle (col 2)
-    const layerCol =
-      n.node_type === "fact"
-        ? 0
-        : n.node_type === "decision" || n.node_type === "outcome" || n.node_type === "principle"
-          ? 2
-          : 1;
-    const rowInLayer = Math.floor(localIdx / 2);
-    const stepX = is3d ? 235 : 248;
-    const stepY = is3d ? 148 : 118;
-    return {
-      dx: (is3d ? 140 : 36) + layerCol * stepX + branchOffX,
-      dy: (is3d ? 115 : 58) + rowInLayer * stepY + (layerCol % 2) * 22 + branchOffY,
-    };
+  const cleanId = n.node_id.replace(/^#/, "");
+  const lookupKey = `${cleanId}::${n.branch_id}`;
+  const hit = precomputedOffsets?.get(lookupKey);
+  if (hit) {
+    return hit;
   }
-
-  if (activeLayoutAlgo === "chronological") {
-    // Strictly horizontal progression by chronological rank inside the swimlane
-    const stepX = is3d ? 255 : 262;
-    const laneWaveY = (localIdx % 2) * (is3d ? 92 : 76);
-    const colIndex = Math.min(localIdx, globalChronoRank);
-    return {
-      dx: (is3d ? 150 : 38) + colIndex * stepX + branchOffX,
-      dy: (is3d ? 115 : 58) + laneWaveY + branchOffY,
-    };
-  }
-
-  if (activeLayoutAlgo === "radial_hub") {
-    // Nodes orbit around the territory's center in a radial arc
-    if (totalInTerritory <= 1) {
-      return { dx: is3d ? 240 : 140, dy: is3d ? 150 : 95 };
+  if (SNAP) {
+    const layoutHit = computeProjectSpatialLayout({ mode }).nodeOffsets.get(lookupKey);
+    if (layoutHit) {
+      return layoutHit;
     }
-    const angle = (localIdx / Math.max(1, totalInTerritory)) * Math.PI * 1.45 - Math.PI * 0.55;
-    const rx = is3d ? 185 : 165;
-    const ry = is3d ? 118 : 96;
-    return {
-      dx: (is3d ? 275 : 195) + Math.cos(angle) * rx + branchOffX,
-      dy: (is3d ? 175 : 125) + Math.sin(angle) * ry + branchOffY,
-    };
   }
 
-  // Default `compact_matrix`: Spacious 2-column grid
-  const col = localIdx % 2;
-  const row = Math.floor(localIdx / 2);
-  const stepX = is3d ? 305 : 284;
-  const stepY = is3d ? 154 : 118;
+  const is3d = mode === "3d";
+  const cols = totalInTerritory <= 1 ? 1 : totalInTerritory <= 6 ? 2 : 3;
+  const col = localIdx % cols;
+  const row = Math.floor(localIdx / cols);
+  const stepX = is3d ? 286 : 288;
+  const stepY = is3d ? 160 : 120;
   return {
-    dx: (is3d ? 155 : 34) + col * stepX + branchOffX,
-    dy: (is3d ? 118 : 58) + row * stepY + branchOffY,
+    dx: (is3d ? 148 : 38) + col * stepX,
+    dy: (is3d ? 118 : 58) + row * stepY,
   };
 }
 
@@ -8059,10 +8746,11 @@ function getInterpolatedNodeWorldPos(
   targetWy: number,
   instantSnap = false,
 ): { wx: number; wy: number } {
-  const prev = animatedNodePosMap.get(key);
+  const scopedKey = `${SNAP?.active_project_id ?? "default"}::${key}`;
+  const prev = animatedNodePosMap.get(scopedKey);
   if (!prev || instantSnap) {
     const init = { wx: targetWx, wy: targetWy };
-    animatedNodePosMap.set(key, init);
+    animatedNodePosMap.set(scopedKey, init);
     return init;
   }
   prev.wx += (targetWx - prev.wx) * 0.18;
@@ -8078,7 +8766,8 @@ function getInterpolatedTerritoryBounds(
   targetMaxY: number,
   instantSnap = false,
 ): { minX: number; minY: number; maxX: number; maxY: number } {
-  const prev = animatedTerritoryBoundsMap.get(key);
+  const scopedKey = `${SNAP?.active_project_id ?? "default"}::${key}`;
+  const prev = animatedTerritoryBoundsMap.get(scopedKey);
   if (!prev || instantSnap) {
     const init = {
       minX: targetMinX,
@@ -8086,7 +8775,7 @@ function getInterpolatedTerritoryBounds(
       maxX: targetMaxX,
       maxY: targetMaxY,
     };
-    animatedTerritoryBoundsMap.set(key, init);
+    animatedTerritoryBoundsMap.set(scopedKey, init);
     return init;
   }
   prev.minX += (targetMinX - prev.minX) * 0.18;
@@ -8513,7 +9202,8 @@ export function computeSceneTargetWorldBounds(
   }
 
   const scrubDate = SNAP.scrubber_timestamp;
-  const territories = computeProjectTerritories(mode);
+  const spatialLayout = computeProjectSpatialLayout({ mode });
+  const territories = spatialLayout.territories;
   if (territories.size === 0) {
     return { minX: 0, minY: 0, maxX: 1240, maxY: 640, centerX: 620, centerY: 320 };
   }
@@ -8582,6 +9272,7 @@ export function computeSceneTargetWorldBounds(
       totalInTerritory,
       globalIdx,
       mode,
+      spatialLayout.nodeOffsets,
     );
     const wx = customPos ? customPos.wx : tinfo.originX + offset.dx;
     const wy = customPos ? customPos.wy : tinfo.originY + offset.dy;
@@ -9953,7 +10644,8 @@ function render2DWorkflowScene(
 ) {
   if (!SNAP) return;
   const scrubDate = SNAP.scrubber_timestamp;
-  const territories = computeProjectTerritories("2d");
+  const spatialLayout2d = computeProjectSpatialLayout({ mode: "2d" });
+  const territories = spatialLayout2d.territories;
 
   const getTerritoryScope = (tinfo: TerritoryLayoutInfo) =>
     evaluateCanvasDocScopeItem(
@@ -10198,6 +10890,7 @@ function render2DWorkflowScene(
       totalInTerritory,
       globalIdx,
       "2d",
+      spatialLayout2d.nodeOffsets,
     );
     const targetCardX = customPos ? customPos.wx : tinfo.originX + offset.dx;
     const targetCardY = customPos ? customPos.wy : tinfo.originY + offset.dy;
@@ -10948,7 +11641,8 @@ function render3DIsometricSandboxScene(
 ) {
   if (!SNAP) return;
   const scrubDate = SNAP.scrubber_timestamp;
-  const territories = computeProjectTerritories("3d");
+  const spatialLayout3d = computeProjectSpatialLayout({ mode: "3d" });
+  const territories = spatialLayout3d.territories;
   const rig = activeSandboxCameraRig;
 
   const getTerritoryScope = (tinfo: TerritoryLayoutInfo) =>
@@ -11196,6 +11890,7 @@ function render3DIsometricSandboxScene(
       totalInTerritory,
       globalIdx,
       "3d",
+      spatialLayout3d.nodeOffsets,
     );
     const targetWx = customPos ? customPos.wx : tinfo.originX + offset.dx;
     const targetWy = customPos ? customPos.wy : tinfo.originY + offset.dy;
@@ -13963,14 +14658,6 @@ if (typeof window !== "undefined") {
         }
       };
     });
-
-  const resetDraggedBtn = document.getElementById("reset-dragged-positions-btn");
-  if (resetDraggedBtn) {
-    resetDraggedBtn.onclick = (ev) => {
-      ev.stopPropagation();
-      resetCustomDraggedPositions(true);
-    };
-  }
 
   // Settings Modal Layout Select
   const settingsLayoutSelect = document.getElementById(

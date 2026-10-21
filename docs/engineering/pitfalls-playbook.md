@@ -114,6 +114,15 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   - Solve the exact perspective ray-plane intersection in `KeystoneCameraRig3D.unprojectPointToGround(cx, cy, targetZ)` ([`cameraRig3d.ts`](../../apps/desktop/src/cameraRig3d.ts)) and compute 3D drag deltas from `unprojectPointToGround(curWorld) - unprojectPointToGround(startWorld)`.
   - Share `computeTerritoryCaptionLayout3D` between `drawMinimalTerritoryCaption3D` and `WorldTerritoryHitBox` ([`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts)), invert the 2×2 affine transform `(tx, ty, bx, by)` in `hitTestTerritoryHeaderBox`, and bound 3D node rest hitboxes to actual sculpture + caption bounds (`Math.min(roofY, topY - 26 * scale3d) - 6`).
 
+### [PIT-20] Intra-territory node collisions (`Math.floor(localIdx / 2)`) and fixed-gap territory overlaps across layout algorithms
+- **Cause**:
+  1. Computing `rowInLayer = Math.floor(localIdx / 2)` per node in isolation inside `dag_layered` assigns the exact same `(layerCol, rowInLayer)` to any pair of consecutive nodes `(2k, 2k+1)` that map to the same causal column (e.g., `decision` + `outcome`, multiple `principle` nodes, or domain-mode types like `canon`/`scene`/`foreshadow` and `metric`/`hypothesis`).
+  2. Fixed small arc radii (`rx = 165..185, ry = 96..118`) in `radial_hub` and raw `branchOffY = 112` offsets in `compact_matrix` / `chronological` cause 2D workflow cards (`228×82`) and 3D sculptures to overlap when territories contain 4+ nodes.
+  3. Computing territory `(originX, originY)` from hardcoded `gapX / gapY` constants before measuring actual node bounds causes wide 3–4 column DAG territories, tall multi-row territories, multiple `principle` files, and `radial_hub` satellites to overlap adjacent territories.
+- **Fix**:
+  - Solve both tiers together in `computeProjectSpatialLayout` ([`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts)): first compute intra-territory node offsets with per-column sequential row indexing, barycenter ordering, adaptive ring/band sizing, and `enforceMinNodeSeparation`; then compute each territory's exact intrinsic bounds (`computeTerritoryIntrinsicBounds`) and place territory origins using dynamic column widths, row heights, and `enforceTerritoryAABBNonOverlap`.
+
+
 
 
 

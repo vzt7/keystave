@@ -1354,6 +1354,8 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     hitTestTerritoryHeaderBox,
     computeTerritoryCaptionLayout3D,
     computeProjectSpatialLayout,
+    doesCubicBezierIntersectCardBox2D,
+    computeObstacleAware2DSpline,
     setSpatialLayoutAlgorithm,
     applyViewPreset,
     cycleViewPresetOrMode,
@@ -2203,6 +2205,178 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(trSettled.progress, 1.0);
   assert.equal(trSettled.toScale, 1.0);
   assert.equal(trSettled.cloudVeilAlpha, 0.0);
+
+  // (k) Bi-Directional Crossing Minimization & 2D Obstacle-Avoiding Bezier Spline (`computeObstacleAware2DSpline`):
+  //     1) Bi-directional barycenter + transpose untangles crossed edges (`#f-top -> #h-top` & `#f-bot -> #h-bot` when `#h-bot` is listed before `#h-top`)
+  const crossedNodes = [
+    makeNode("f-top", "case-pricing", "fact", 1, 0),
+    makeNode("f-bot", "case-pricing", "fact", 1, 1),
+    makeNode("h-bot", "case-pricing", "hypothesis", 2, 2),
+    makeNode("h-top", "case-pricing", "hypothesis", 2, 3),
+  ];
+  const crossedEdges = [
+    {
+      source_id: "#f-top",
+      target_id: "#h-top",
+      branch_id: "main",
+      polarity: "positive",
+      relation: "causes",
+      curve_2d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_2_5d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_3d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+    },
+    {
+      source_id: "#f-bot",
+      target_id: "#h-bot",
+      branch_id: "main",
+      polarity: "positive",
+      relation: "causes",
+      curve_2d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_2_5d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_3d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+    },
+  ];
+  const untangledLayout = computeProjectSpatialLayout({
+    mode: "2d",
+    algo: "dag_layered",
+    vaultFiles: [layoutTestFiles[0]],
+    sceneNodes: crossedNodes,
+    sceneEdges: crossedEdges,
+  });
+  const posFTop = untangledLayout.nodeOffsets.get("f-top::main")!;
+  const posFBot = untangledLayout.nodeOffsets.get("f-bot::main")!;
+  const posHTop = untangledLayout.nodeOffsets.get("h-top::main")!;
+  const posHBot = untangledLayout.nodeOffsets.get("h-bot::main")!;
+  // Both edges must be parallel in Y (same sign of dy ordering), never crossing!
+  assert.ok(
+    (posFTop.dy - posFBot.dy) * (posHTop.dy - posHBot.dy) > 0,
+    "Bi-directional barycenter & transpose eliminates X-crossing between columns",
+  );
+
+  //     2) Skip-column horizontal edge with an intermediate 2D card `mid-card` directly on the straight path:
+  //        `computeObstacleAware2DSpline` arches around `mid-card` so it never passes behind the card!
+  const cardA = { id: "card-a", x: 38, y: 100, w: 228, h: 82 };
+  const cardMid = { id: "card-mid", x: 324, y: 100, w: 228, h: 82 };
+  const cardC = { id: "card-c", x: 610, y: 100, w: 228, h: 82 };
+  const sxSkip = cardA.x + cardA.w;
+  const sySkip = cardA.y + cardA.h * 0.5;
+  const txSkip = cardC.x;
+  const tySkip = cardC.y + cardC.h * 0.5;
+
+  // Verify that a naive flat spline WOULD slice straight through `cardMid`
+  assert.equal(
+    doesCubicBezierIntersectCardBox2D(
+      {
+        sx: sxSkip,
+        sy: sySkip,
+        c1x: sxSkip + 120,
+        c1y: sySkip,
+        c2x: txSkip - 120,
+        c2y: tySkip,
+        tx: txSkip,
+        ty: tySkip,
+      },
+      cardMid,
+      false,
+    ),
+    true,
+  );
+
+  // Verify that `computeObstacleAware2DSpline` deflects around `cardMid` with zero card intersection
+  const deflectedSkip = computeObstacleAware2DSpline({
+    sourceId: "card-a",
+    targetId: "card-c",
+    sx: sxSkip,
+    sy: sySkip,
+    tx: txSkip,
+    ty: tySkip,
+    algo: "dag_layered",
+    obstacles: [cardA, cardMid, cardC],
+  });
+  assert.equal(
+    doesCubicBezierIntersectCardBox2D(
+      { sx: sxSkip, sy: sySkip, ...deflectedSkip, tx: txSkip, ty: tySkip },
+      cardMid,
+      false,
+    ),
+    false,
+    "Deflected skip-column spline must not pass behind intermediate cardMid",
+  );
+
+  //     3) Same-column vertical edge (`cardTop -> cardBottom` at identical X) routes through the inter-row corridor
+  //        without slicing through `cardTop` or `cardBottom`
+  const cardTop = { id: "card-top", x: 100, y: 60, w: 228, h: 82 };
+  const cardBottom = { id: "card-bottom", x: 100, y: 182, w: 228, h: 82 };
+  const sxVert = cardTop.x + cardTop.w;
+  const syVert = cardTop.y + cardTop.h * 0.5;
+  const txVert = cardBottom.x;
+  const tyVert = cardBottom.y + cardBottom.h * 0.5;
+  const vertSpline = computeObstacleAware2DSpline({
+    sourceId: "card-top",
+    targetId: "card-bottom",
+    sx: sxVert,
+    sy: syVert,
+    tx: txVert,
+    ty: tyVert,
+    algo: "dag_layered",
+    obstacles: [cardTop, cardBottom],
+  });
+  assert.ok(vertSpline.c1x > sxVert, "Output tangent must exit right of outPort, never folding back");
+  assert.ok(vertSpline.c2x < txVert, "Input tangent must enter left of inPort, never folding back");
+  assert.equal(
+    doesCubicBezierIntersectCardBox2D(
+      { sx: sxVert, sy: syVert, ...vertSpline, tx: txVert, ty: tyVert },
+      cardTop,
+      true,
+    ),
+    false,
+    "Same-column spline must not slice through source cardTop",
+  );
+  assert.equal(
+    doesCubicBezierIntersectCardBox2D(
+      { sx: sxVert, sy: syVert, ...vertSpline, tx: txVert, ty: tyVert },
+      cardBottom,
+      true,
+    ),
+    false,
+    "Same-column spline must not slice through target cardBottom",
+  );
+
+  //     4) Backward right-to-left edge on the same row (`cardRight -> cardLeft`) arches around the outer corridor
+  const cardRight = { id: "card-right", x: 386, y: 100, w: 228, h: 82 };
+  const cardLeft = { id: "card-left", x: 100, y: 100, w: 228, h: 82 };
+  const sxBack = cardRight.x + cardRight.w;
+  const syBack = cardRight.y + cardRight.h * 0.5;
+  const txBack = cardLeft.x;
+  const tyBack = cardLeft.y + cardLeft.h * 0.5;
+  const backSpline = computeObstacleAware2DSpline({
+    sourceId: "card-right",
+    targetId: "card-left",
+    sx: sxBack,
+    sy: syBack,
+    tx: txBack,
+    ty: tyBack,
+    algo: "dag_layered",
+    obstacles: [cardRight, cardLeft],
+  });
+  assert.equal(
+    doesCubicBezierIntersectCardBox2D(
+      { sx: sxBack, sy: syBack, ...backSpline, tx: txBack, ty: tyBack },
+      cardRight,
+      true,
+    ),
+    false,
+    "Backward spline must arch around source cardRight without slicing through it",
+  );
+  assert.equal(
+    doesCubicBezierIntersectCardBox2D(
+      { sx: sxBack, sy: syBack, ...backSpline, tx: txBack, ty: tyBack },
+      cardLeft,
+      true,
+    ),
+    false,
+    "Backward spline must arch around target cardLeft without slicing through it",
+  );
 
   // Restore default state for subsequent tests
   applyPersistedCanvasViewportState({

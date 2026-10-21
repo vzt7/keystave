@@ -86,16 +86,15 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           ${dimButton("3d", "3D Sandbox")}
         </div>
       </div>
-      <div class="ks-toolbar-dropdown layout-dropdown" id="layout-dropdown-wrap" data-hover-droplist="true" data-click-action="cycle-layout">
+      <div class="ks-toolbar-dropdown layout-dropdown" id="layout-dropdown-wrap" data-hover-droplist="true" data-click-action="cycle-layout" data-active-reclick="reset-positions">
         <button type="button" class="ks-toolbar-trigger-btn" id="layout-cycle-btn" data-layout-switcher="true">
           <span>DAG Causal Layers</span>
         </button>
-        <div class="ks-toolbar-droplist" id="layout-droplist-menu" role="menu">
-          <button type="button" class="ks-droplist-item active" data-layout-opt="dag_layered">DAG Causal Layers</button>
-          <button type="button" class="ks-droplist-item" data-layout-opt="chronological">Chronological Stream</button>
-          <button type="button" class="ks-droplist-item" data-layout-opt="radial_hub">Entity Gravity Hub</button>
-          <button type="button" class="ks-droplist-item" data-layout-opt="compact_matrix">Compact Matrix Grid</button>
-          <button type="button" class="ks-droplist-item" id="reset-dragged-positions-btn">Reset Custom Dragged Positions</button>
+        <div class="ks-toolbar-droplist" id="layout-droplist-menu" role="menu" data-active-reclick="reset-positions">
+          <button type="button" class="ks-droplist-item active" data-layout-opt="dag_layered" data-reclick-action="reset-positions">DAG Causal Layers</button>
+          <button type="button" class="ks-droplist-item" data-layout-opt="chronological" data-reclick-action="switch-layout">Chronological Stream</button>
+          <button type="button" class="ks-droplist-item" data-layout-opt="radial_hub" data-reclick-action="switch-layout">Entity Gravity Hub</button>
+          <button type="button" class="ks-droplist-item" data-layout-opt="compact_matrix" data-reclick-action="switch-layout">Compact Matrix Grid</button>
         </div>
       </div>
       <div class="ks-toolbar-dropdown theme-dropdown" id="theme-dropdown-wrap" data-hover-droplist="true" data-click-action="cycle-theme">

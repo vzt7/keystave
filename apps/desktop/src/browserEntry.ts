@@ -14760,6 +14760,14 @@ function initPureDocumentDrawerInteractions() {
       requestAnimationFrame(() => editorView?.requestMeasure());
     });
 
+    // Highlight the left border only when hovering directly over the 8px left border / drag grip zone.
+    gripEl?.addEventListener("mouseenter", () => {
+      editorPane.setAttribute("data-grip-hover", "true");
+    });
+    gripEl?.addEventListener("mouseleave", () => {
+      editorPane.removeAttribute("data-grip-hover");
+    });
+
     // Double-clicking the grip restores the default 560px container (mirrors the left sidebar handle).
     gripEl?.addEventListener("dblclick", (ev) => {
       ev.preventDefault();

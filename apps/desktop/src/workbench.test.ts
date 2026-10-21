@@ -6,10 +6,13 @@ import {
   CARD_SLOT_WIDTH,
   KeystonePiAgentRuntime,
   KeystoneWorkbenchIpcClient,
+  computeMarkdownLineDiff,
   extractNodeIdAtCursorLine,
   rasterizeNodeCardToRgba8,
   reassembleMarkdownFrontmatterAndBody,
   renderWorkbenchHudHtml,
+  resolveMutationBeforeAfterMarkdown,
+  resolveWhatIfBranchesByPivot,
   scanKeystoneLineTokens,
   splitMarkdownFrontmatterAndBody,
 } from "./index.ts";
@@ -1579,3 +1582,107 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     wy: 115,
   });
 });
+
+test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch Lifecycle", async () => {
+  const client = new KeystoneWorkbenchIpcClient();
+  const html = renderWorkbenchHudHtml(client.getSnapshot());
+
+  // 1. Topbar no longer contains `#branch-select` or `#top-undo-btn` / `.undo-top-btn`
+  assert.equal(html.includes('id="branch-select"'), false);
+  assert.equal(html.includes('id="top-undo-btn"'), false);
+  assert.equal(html.includes("undo-top-btn"), false);
+
+  // 2. Bottom Dock has `what-if` tab (`#bottom-dock-tab-whatif`), summary strip (`[data-bottom-dock-summary-for="what-if"]`),
+  //    and Layer 2 branch comparison panel (`#bottom-dock-panel-whatif`)
+  assert.ok(html.includes('id="bottom-dock-tab-whatif"'));
+  assert.ok(html.includes('data-bottom-dock-tab="what-if"'));
+  assert.ok(html.includes('data-bottom-dock-summary-for="what-if"'));
+  assert.ok(html.includes('id="bottom-dock-panel-whatif"'));
+  assert.ok(html.includes('data-bottom-dock-panel="what-if"'));
+  assert.ok(html.includes('id="whatif-main-branch-btn"'));
+  assert.ok(html.includes('id="whatif-branches-track"'));
+  assert.ok(html.includes('id="whatif-new-branch-btn"'));
+  assert.ok(html.includes('id="create-whatif-modal"'));
+
+  // 3. Right Document Drawer includes `#doc-mutation-diff-panel` with `#diff-revert-mutation-btn` and `#diff-close-btn`
+  assert.ok(html.includes('id="doc-mutation-diff-panel"'));
+  assert.ok(html.includes('id="diff-revert-mutation-btn"'));
+  assert.ok(html.includes('id="diff-close-btn"'));
+  assert.ok(html.includes('id="doc-mutation-diff-body"'));
+
+  // 4. `computeMarkdownLineDiff` & `resolveMutationBeforeAfterMarkdown` compute exact line diffs
+  const beforeMd = [
+    "---",
+    "case_id: 2025-w-partnership",
+    "---",
+    "- [fact] #f-101 @2026-06-17 @W女士 签署合作意向书",
+  ].join("\n");
+  const afterMd = [
+    "---",
+    "case_id: 2025-w-partnership",
+    "---",
+    "- [fact] #f-101 @2026-06-17 @W女士 签署合作意向书（补充共管条款）",
+    "- [decision] #d-102 @2026-06-18 启动共管账户核验",
+  ].join("\n");
+  const diffRes = computeMarkdownLineDiff(beforeMd, afterMd);
+  assert.equal(diffRes.removedCount, 1);
+  assert.equal(diffRes.addedCount, 2);
+  assert.ok(diffRes.lines.some((l) => l.kind === "del" && l.text.includes("#f-101")));
+  assert.ok(diffRes.lines.some((l) => l.kind === "add" && l.text.includes("#d-102")));
+
+  const resolvedPair = resolveMutationBeforeAfterMarkdown(
+    "mut-2",
+    [
+      {
+        mutation_id: "mut-3",
+        case_id: "2025-w-partnership",
+        file_path: "cases/2025-w-partnership.md",
+        source_channel: "codemirror-live",
+        created_at: "2026-06-19",
+        summary: "Write #3",
+        previous_markdown: afterMd,
+      },
+      {
+        mutation_id: "mut-2",
+        case_id: "2025-w-partnership",
+        file_path: "cases/2025-w-partnership.md",
+        source_channel: "mcp:claude-code",
+        created_at: "2026-06-18",
+        summary: "Write #2 (#d-102)",
+        previous_markdown: beforeMd,
+      },
+    ],
+    "cases/2025-w-partnership.md",
+    "# Latest content\n",
+  );
+  assert.equal(resolvedPair.beforeMarkdown, beforeMd);
+  assert.equal(resolvedPair.afterMarkdown, afterMd);
+
+  // 5. `resolveWhatIfBranchesByPivot` & IPC lifecycle (`createWhatIfBranch` -> `promoteWhatIfBranch` / `discardWhatIfBranch`)
+  await client.createWhatIfBranch(
+    "escrow-guard",
+    "#f-101",
+    "假设引入第三方共管账户",
+    "首期风险敞口下降 80%",
+  );
+  const afterCreate = client.getSnapshot();
+  assert.equal(afterCreate.active_branch_id, "what-if/escrow-guard");
+  const pivotMap = resolveWhatIfBranchesByPivot(
+    afterCreate.what_if_branches,
+    afterCreate.what_if_details,
+  );
+  assert.ok((pivotMap.byPivotNodeId.get("f-101") ?? []).some((d) => d.branch_id === "what-if/escrow-guard"));
+
+  // Promote `what-if/escrow-guard` into mainline `.md`
+  await client.promoteWhatIfBranch("what-if/escrow-guard");
+  assert.equal(client.getSnapshot().active_branch_id, "main");
+  assert.equal(client.getSnapshot().what_if_branches.includes("what-if/escrow-guard"), false);
+  assert.ok(client.getSnapshot().active_file_content.includes("假设引入第三方共管账户"));
+  assert.ok(client.getSnapshot().recent_mutations[0].summary.includes("what-if/escrow-guard"));
+
+  // Discard `what-if/accept-offer`
+  assert.ok(client.getSnapshot().what_if_branches.includes("what-if/accept-offer"));
+  await client.discardWhatIfBranch("what-if/accept-offer");
+  assert.equal(client.getSnapshot().what_if_branches.includes("what-if/accept-offer"), false);
+});
+

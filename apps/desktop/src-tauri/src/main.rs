@@ -1557,6 +1557,37 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: flex;
     flex-direction: column;
     gap: 4px;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease;
+  }
+  .mutation-card:hover {
+    background: #1c1b19;
+    border-color: #363430;
+  }
+  .mutation-card.active-diff {
+    background: #1e1d1a;
+    border-color: rgba(250, 249, 245, 0.28);
+  }
+  .mut-diff-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: #d4d2ca;
+    background: #1c1b19;
+    border: 1px solid #262522;
+    border-radius: 4px;
+    padding: 1px 5.5px;
+    flex-shrink: 0;
+  }
+  .mut-diff-badge::before {
+    content: "";
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: #38bdf8;
+    flex-shrink: 0;
   }
   .mut-summary {
     color: var(--text-secondary);
@@ -2309,6 +2340,154 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     white-space: pre-wrap;
   }
   .obs-raw-yaml-pre.open { display: block; }
+
+  /* ── Document Drawer Mutation Diff View (#doc-mutation-diff-panel) — Zero Left-Border Highlights ── */
+  .drawer-view-doc[data-diff-open="true"] > #obsidian-doc-header,
+  .drawer-view-doc[data-diff-open="true"] > #cm6-editor-host {
+    display: none !important;
+  }
+  .doc-mutation-diff-panel {
+    display: none;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+    background: var(--bg-drawer);
+    overflow: hidden;
+  }
+  .drawer-view-doc[data-diff-open="true"] > .doc-mutation-diff-panel {
+    display: flex !important;
+  }
+  .doc-diff-header {
+    padding: 12px 14px;
+    background: #0d0d10;
+    border-bottom: 1px solid #262522;
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+  }
+  .doc-diff-title-col {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    flex: 1;
+  }
+  .doc-diff-badge-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .doc-diff-mode-pill,
+  .doc-diff-channel-pill,
+  .doc-diff-stats-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    padding: 1.5px 6.5px;
+    border-radius: 4px;
+    background: #141413;
+    border: 1px solid #262522;
+    color: #d4d2ca;
+    white-space: nowrap;
+  }
+  .doc-diff-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #38bdf8;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .diff-stat-add {
+    color: #34d399;
+    font-weight: 600;
+  }
+  .diff-stat-del {
+    color: #fb7185;
+    font-weight: 600;
+  }
+  .doc-diff-summary {
+    font-size: var(--fs-sm);
+    font-weight: 600;
+    color: #faf9f5;
+    line-height: 1.38;
+    word-break: break-word;
+  }
+  .doc-diff-meta {
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    color: var(--text-muted);
+  }
+  .doc-diff-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .doc-diff-revert-btn {
+    background: #241917;
+    border-color: rgba(244, 63, 94, 0.34);
+    color: #fda4af;
+  }
+  .doc-diff-revert-btn:hover {
+    background: #311d1b;
+    border-color: rgba(244, 63, 94, 0.55);
+    color: #ffe4e6;
+  }
+  .doc-diff-body {
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: 8px 0 28px 0;
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    line-height: 1.65;
+  }
+  .diff-line {
+    display: grid;
+    grid-template-columns: 36px 36px 20px minmax(0, 1fr);
+    align-items: baseline;
+    padding: 1px 12px 1px 8px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--text-secondary);
+  }
+  .diff-line.diff-line-add {
+    background: rgba(16, 185, 129, 0.11);
+    color: #d1fae5;
+  }
+  .diff-line.diff-line-del {
+    background: rgba(244, 63, 94, 0.11);
+    color: #ffe4e6;
+  }
+  .diff-ln {
+    font-size: 10.5px;
+    color: #6c6a64;
+    text-align: right;
+    padding-right: 8px;
+    user-select: none;
+    font-variant-numeric: tabular-nums;
+  }
+  .diff-sign {
+    font-weight: 700;
+    text-align: center;
+    user-select: none;
+  }
+  .diff-line-add .diff-sign {
+    color: #34d399;
+  }
+  .diff-line-del .diff-sign {
+    color: #fb7185;
+  }
+  .diff-text {
+    min-width: 0;
+  }
 
   /* CodeMirror 6 Body Host */
   #cm6-editor-host {
@@ -6050,6 +6229,203 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     white-space: nowrap;
   }
 
+  /* ── Counterfactual What-If Bottom Dock Panel (#bottom-dock-panel-whatif) — Zero Gradients, Zero Left-Border ── */
+  #bottom-dock-tab-whatif.active .ks-svg-icon {
+    color: #38BDF8;
+  }
+  .whatif-tab-count {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 0 5px;
+    height: 15px;
+    line-height: 15px;
+    border-radius: 4px;
+    background: #14141C;
+    border: 1px solid rgba(56, 189, 248, 0.25);
+    color: #7DD3FC;
+  }
+  .whatif-active-branch-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 5px;
+    background: #0E0E14;
+    border: 1px solid rgba(255, 255, 255, 0.046);
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    color: var(--text-primary);
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .whatif-active-branch-pill .wi-led {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #10B981;
+    flex-shrink: 0;
+  }
+  .whatif-active-branch-pill.is-whatif {
+    background: #0C1924;
+    border-color: rgba(56, 189, 248, 0.42);
+    color: #BAE6FD;
+  }
+  .whatif-active-branch-pill.is-whatif .wi-led {
+    background: #38BDF8;
+  }
+  .wi-branch-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .wi-branch-dot.main { background: #10B981; }
+  .wi-branch-dot.whatif { background: #38BDF8; }
+  .whatif-transport-group .tl-transport-btn.active {
+    background: #14141D;
+    border-color: rgba(255, 255, 255, 0.08);
+    color: #FAF9F5;
+  }
+  .whatif-new-btn {
+    color: #7DD3FC;
+  }
+  .whatif-new-btn:hover {
+    background: #0E1D2A;
+    border-color: rgba(56, 189, 248, 0.36);
+    color: #E0F2FE;
+  }
+  .whatif-branches-well {
+    flex: 1;
+    min-width: 180px;
+    height: 52px;
+    min-height: 52px;
+    max-height: 52px;
+    background: #050507;
+    border: 1px solid rgba(255, 255, 255, 0.048);
+    border-radius: 6px;
+    overflow-x: auto;
+    overflow-y: hidden;
+    display: flex;
+    align-items: stretch;
+    scrollbar-width: none;
+  }
+  .whatif-branches-well::-webkit-scrollbar {
+    display: none;
+  }
+  .whatif-branches-track {
+    display: flex;
+    align-items: stretch;
+    gap: 0;
+    min-width: 100%;
+    height: 100%;
+  }
+  .whatif-branch-card {
+    flex: 1 0 260px;
+    max-width: 420px;
+    height: 100%;
+    padding: 5px 10px;
+    border-right: 1px solid rgba(255, 255, 255, 0.042);
+    background: transparent;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 2px;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: background-color 0.14s ease;
+  }
+  .whatif-branch-card:hover {
+    background: #101016;
+  }
+  .whatif-branch-card.active {
+    background: #0C1822;
+  }
+  .wi-card-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    white-space: nowrap;
+  }
+  .wi-card-title-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .wi-card-branch-id {
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    color: #BAE6FD;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .wi-card-pivot-pill {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 0 5px;
+    border-radius: 3.5px;
+    background: #121218;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    color: #A1A1AA;
+    flex-shrink: 0;
+  }
+  .wi-card-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .wi-card-action-btn {
+    font-family: var(--font-sans);
+    font-size: 10px;
+    font-weight: 500;
+    padding: 1px 6px;
+    border-radius: 3.5px;
+    background: #14141A;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+  }
+  .wi-card-action-btn.promote:hover {
+    background: #0D261D;
+    border-color: rgba(16, 185, 129, 0.42);
+    color: #6EE7B7;
+  }
+  .wi-card-action-btn.discard:hover {
+    background: #281318;
+    border-color: rgba(244, 63, 94, 0.42);
+    color: #FDA4AF;
+  }
+  .wi-card-hypothesis {
+    font-size: var(--fs-2xs);
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    line-height: 1.3;
+  }
+  .whatif-branch-card.active .wi-card-hypothesis {
+    color: var(--text-secondary);
+  }
+  .whatif-empty-hint {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 0 14px;
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
+  }
+
   /* ── Editorial Obsidian Dialogs & Modals (DESIGN.md) ── */
   .ks-sidebar-action-group {
     display: inline-flex;
@@ -6838,20 +7214,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
     <div class="topbar-right">
       <span id="cursor-node-indicator" class="cursor-link-indicator">#f-101</span>
-      <select class="ks-select" id="branch-select" title="Switch Counterfactual Branch">
-        <option value="main">main</option>
-        <option value="what-if/accept-offer">what-if/accept-offer</option>
-      </select>
       <select class="ks-select" id="theme-select" title="Switch Sandbox World Theme">
         <option value="maquette" data-i18n="theme.maquette">宇宙星轨（默认）</option>
         <option value="glass" data-i18n="theme.glass">天空浮岛</option>
         <option value="tabletop" data-i18n="theme.tabletop">赛博夜城</option>
         <option value="terrain" data-i18n="theme.terrain">纪念碑绿洲</option>
       </select>
-      <button class="ks-btn" id="top-undo-btn" title="Undo Last Mutation">
-        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_back_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
-        <span data-i18n="top.undo">撤销</span>
-      </button>
       <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" aria-expanded="true" title="收起/展开右侧面板 (Toggle Right Drawer)">
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layout_right_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2.5"/><line x1="15" x2="15" y1="3" y2="21"/><path class="drawer-toggle-chevron" d="m9 10 2 2-2 2"/></svg>
       </button>
@@ -7120,6 +7488,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                   <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_time_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
                   <span data-i18n="timeline.tabTitle">时间轴</span>
                 </button>
+                <button type="button" class="aeon-dock-tab-btn" id="bottom-dock-tab-whatif" role="tab" aria-selected="false" data-bottom-dock-tab="what-if">
+                  <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_git_branch_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7"/><path d="M8.5 18H12a4 4 0 0 0 4-4v-3.5"/></svg>
+                  <span data-i18n="whatif.tabTitle">平行推演</span>
+                  <span class="whatif-tab-count" id="whatif-tab-count-pill">1</span>
+                </button>
               </div>
 
               <div class="aeon-dock-summary" id="bottom-dock-summary" data-has-summary="true">
@@ -7130,6 +7503,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                   </span>
                   <span class="tl-active-summary-badge" id="timeline-active-summary">当前全局认知截面</span>
                   <div class="timeline-metrics-strip" id="timeline-metrics-strip"></div>
+                </div>
+                <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="what-if" hidden>
+                  <span class="whatif-active-branch-pill" id="whatif-active-branch-pill" title="Click to switch back to main branch">
+                    <i class="wi-led"></i>
+                    <span id="whatif-active-branch-text">main · 现实主线</span>
+                  </span>
+                  <span class="tl-active-summary-badge" id="whatif-active-summary">从关键节点分叉验证反事实假设</span>
+                  <div class="timeline-metrics-strip" id="whatif-metrics-strip"></div>
                 </div>
               </div>
             </div>
@@ -7163,6 +7544,22 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                     <div class="aeon-timeline-ticks" id="aeon-timeline-ticks"></div>
                   </div>
                 </div>
+
+                <div class="aeon-dock-panel" id="bottom-dock-panel-whatif" role="tabpanel" data-bottom-dock-panel="what-if">
+                  <div class="timeline-transport-group whatif-transport-group">
+                    <button type="button" class="tl-transport-btn active" id="whatif-main-branch-btn" data-whatif-action="switch-main" title="Switch to Reality Mainline (main)">
+                      <i class="wi-branch-dot main"></i>
+                      <span data-i18n="whatif.mainline">现实主线 (main)</span>
+                    </button>
+                    <button type="button" class="tl-transport-btn whatif-new-btn" id="whatif-new-branch-btn" data-whatif-action="open-create-modal" title="Fork Counterfactual What-If Branch from Pivot Node">
+                      <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_git_branch_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7"/><path d="M8.5 18H12a4 4 0 0 0 4-4v-3.5"/></svg>
+                      <span data-i18n="whatif.newBranch">+ 新建推演</span>
+                    </button>
+                  </div>
+                  <div class="whatif-branches-well" id="whatif-branches-well">
+                    <div class="whatif-branches-track" id="whatif-branches-track"></div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -7189,7 +7586,30 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
         <div class="drawer-full-body">
           <!-- View A: Pure Document Container -->
-          <div class="drawer-view drawer-view-doc">
+          <div class="drawer-view drawer-view-doc" data-diff-open="false">
+            <div class="doc-mutation-diff-panel" id="doc-mutation-diff-panel" data-mutation-diff-view="true" hidden>
+              <div class="doc-diff-header">
+                <div class="doc-diff-title-col">
+                  <div class="doc-diff-badge-row">
+                    <span class="doc-diff-mode-pill"><i class="doc-diff-dot"></i><span data-i18n="diff.badge">变更对比 (Diff)</span></span>
+                    <span class="doc-diff-channel-pill" id="diff-mut-channel">mcp-cc</span>
+                    <span class="doc-diff-stats-pill" id="diff-mut-stats"></span>
+                  </div>
+                  <div class="doc-diff-summary" id="diff-mut-title"></div>
+                  <div class="doc-diff-meta" id="diff-mut-meta"></div>
+                </div>
+                <div class="doc-diff-actions">
+                  <button type="button" class="ks-btn doc-diff-revert-btn" id="diff-revert-mutation-btn" data-ipc="undo_last_mutation">
+                    <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_back_2_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/></svg>
+                    <span data-i18n="diff.revertBtn">还原到此变更前</span>
+                  </button>
+                  <button type="button" class="ks-btn doc-diff-close-btn" id="diff-close-btn">
+                    <span data-i18n="diff.exitBtn">返回编辑</span>
+                  </button>
+                </div>
+              </div>
+              <div class="doc-diff-body" id="doc-mutation-diff-body"></div>
+            </div>
             <div class="obsidian-doc-header" id="obsidian-doc-header">
               <div class="doc-path-line"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span id="active-tab-filename">cases/2025-w-partnership.md</span></div>
               <div class="doc-title-row">
@@ -7683,6 +8103,47 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       <div class="ks-modal-footer">
         <button type="button" class="ks-modal-cancel-btn" id="cancel-doc-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
         <button type="submit" class="ks-modal-submit-btn" id="submit-doc-modal-btn"><span id="submit-doc-modal-label">创建卷宗</span></button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Contextual Counterfactual What-If Creation Modal (#create-whatif-modal) -->
+  <div class="ks-modal-backdrop" id="create-whatif-modal" data-whatif-dialog="true">
+    <form class="ks-modal-card" id="create-whatif-form">
+      <div class="ks-modal-header">
+        <div class="ks-modal-title-group">
+          <span class="ks-modal-title" data-i18n="whatif.modalTitle">新建平行沙盒推演 (What-If)</span>
+          <span class="ks-modal-subtitle" data-i18n="whatif.modalSubtitle">基于选定分叉锚点在 SQLite 沙盒中推演反事实假设，零污染主线 Markdown 文件；验证通过后可一键转正合入</span>
+        </div>
+        <button type="button" class="ks-modal-close-btn" id="close-whatif-modal-btn" title="Close (Esc)" aria-label="Close">
+          <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <label class="ks-form-field">
+        <span data-i18n="whatif.pivotLabel">分叉锚点节点 (Pivot Node)</span>
+        <select id="whatif-pivot-select"></select>
+      </label>
+      <label class="ks-form-field">
+        <span class="ks-form-field-head">
+          <span data-i18n="whatif.slugLabel">平行分支标识</span>
+          <span class="ks-path-preview-pill" id="whatif-branch-preview">what-if/escrow-guard</span>
+        </span>
+        <div class="ks-input-affix-wrap">
+          <span class="ks-input-prefix">what-if/</span>
+          <input type="text" id="whatif-slug-input" placeholder="escrow-guard" value="escrow-guard" required />
+        </div>
+      </label>
+      <label class="ks-form-field">
+        <span data-i18n="whatif.hypothesisLabel">反事实假设 (Counterfactual Hypothesis)</span>
+        <input type="text" id="whatif-hypothesis-input" placeholder="例如：假说：在签署合作意向书时要求设立三方共管账户与分期止损红线" required />
+      </label>
+      <label class="ks-form-field">
+        <span data-i18n="whatif.decisionLabel">平行推演行动 / 结论 (Counterfactual Decision)</span>
+        <textarea id="whatif-decision-input" rows="2" placeholder="例如：决策：首期仅释放 15% 资金，违约敞口降低 85% 且随时可无损熔断"></textarea>
+      </label>
+      <div class="ks-modal-footer">
+        <button type="button" class="ks-modal-cancel-btn" id="cancel-whatif-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
+        <button type="submit" class="ks-modal-submit-btn" id="submit-whatif-modal-btn"><span data-i18n="whatif.submitBtn">创建并进入平行推演</span></button>
       </div>
     </form>
   </div>

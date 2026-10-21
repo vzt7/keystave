@@ -188,6 +188,19 @@ pub struct MutationRecord {
     pub after_hash: String,
     pub undone: bool,
     pub created_at: String,
+    #[serde(default)]
+    pub previous_markdown: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WhatIfBranchDetail {
+    pub branch_id: String,
+    pub parent_branch_id: String,
+    pub pivot_node_id: String,
+    pub case_id: String,
+    pub title: String,
+    pub hypothesis: String,
+    pub node_count: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -202,6 +215,8 @@ pub struct OverviewResponse {
     pub cases: Vec<RelatedCaseSummary>,
     pub top_entities: Vec<EntityStat>,
     pub branches: Vec<String>,
+    #[serde(default)]
+    pub what_if_details: Vec<WhatIfBranchDetail>,
     pub recent_mutations: Vec<MutationRecord>,
 }
 
@@ -1429,9 +1444,39 @@ impl GraphDb {
             .query_map([], |row| row.get(0))?
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
+        let mut wi_stmt = self.conn.prepare(
+            r#"
+            SELECT b.branch_id,
+                   b.parent_branch_id,
+                   COALESCE(b.pivot_node_id, '#f-101'),
+                   COALESCE((SELECT n.case_id FROM nodes n WHERE n.branch_id = b.branch_id LIMIT 1), ''),
+                   b.title,
+                   COALESCE(b.hypothesis, ''),
+                   (SELECT COUNT(*) FROM nodes n WHERE n.branch_id = b.branch_id AND NOT EXISTS (
+                       SELECT 1 FROM nodes m WHERE m.branch_id = 'main' AND m.id = n.id
+                   ))
+            FROM branches b
+            WHERE b.branch_id != 'main'
+            ORDER BY b.branch_id
+            "#,
+        )?;
+        let what_if_details: Vec<WhatIfBranchDetail> = wi_stmt
+            .query_map([], |row| {
+                Ok(WhatIfBranchDetail {
+                    branch_id: row.get(0)?,
+                    parent_branch_id: row.get(1)?,
+                    pivot_node_id: row.get(2)?,
+                    case_id: row.get(3)?,
+                    title: row.get(4)?,
+                    hypothesis: row.get(5)?,
+                    node_count: row.get(6)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+
         let mut mut_stmt = self.conn.prepare(
             r#"
-            SELECT mutation_id, case_id, file_path, source_channel, summary, after_hash, undone, created_at
+            SELECT mutation_id, case_id, file_path, source_channel, summary, after_hash, undone, created_at, COALESCE(previous_markdown, '')
             FROM mutation_log
             ORDER BY rowid DESC
             LIMIT 10
@@ -1448,6 +1493,7 @@ impl GraphDb {
                     after_hash: row.get(5)?,
                     undone: row.get::<_, i64>(6)? != 0,
                     created_at: row.get(7)?,
+                    previous_markdown: row.get(8)?,
                 })
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -1463,6 +1509,7 @@ impl GraphDb {
             cases,
             top_entities,
             branches,
+            what_if_details,
             recent_mutations,
         })
     }
@@ -1498,6 +1545,38 @@ impl GraphDb {
     }
 
     pub fn pop_latest_undoable_mutation(&self) -> Result<Option<(String, String, String, String)>> {
+        self.pop_undoable_mutation_by_id(None)
+    }
+
+    pub fn pop_undoable_mutation_by_id(
+        &self,
+        mutation_id: Option<&str>,
+    ) -> Result<Option<(String, String, String, String)>> {
+        if let Some(target_id) = mutation_id.filter(|s| !s.trim().is_empty()) {
+            let row = self
+                .conn
+                .query_row(
+                    r#"
+                    SELECT mutation_id, case_id, file_path, previous_markdown
+                    FROM mutation_log
+                    WHERE mutation_id = ?1 AND undone = 0
+                    LIMIT 1
+                    "#,
+                    params![target_id],
+                    |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            r.get::<_, String>(1)?,
+                            r.get::<_, String>(2)?,
+                            r.get::<_, String>(3)?,
+                        ))
+                    },
+                )
+                .optional()?;
+            if row.is_some() {
+                return Ok(row);
+            }
+        }
         let row = self
             .conn
             .query_row(

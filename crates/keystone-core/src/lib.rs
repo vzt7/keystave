@@ -18,7 +18,8 @@ pub use error::{KeystoneError, Result};
 pub use graph::{
     BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint, GraphDb,
     InvalidateRequest, InvalidateResponse, MatchedPrinciple, MutationRecord, OverviewResponse,
-    RecallRequest, RecallResponse, RecalledEdge, RecalledNode, RelatedCaseSummary, MAIN_BRANCH,
+    RecallRequest, RecallResponse, RecalledEdge, RecalledNode, RelatedCaseSummary,
+    WhatIfBranchDetail, MAIN_BRANCH,
 };
 pub use layout::{
     CubicBezier3D, EdgeCurveLayout, EntityThreadRibbon, NodeSpatialLayout, SceneLayout, Vec3,

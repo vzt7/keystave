@@ -33,9 +33,22 @@ export interface CaseDrawerItem {
 export interface RecentMutationItem {
   mutation_id: string;
   case_id: string;
+  file_path?: string;
   source_channel: string;
   created_at: string;
   summary: string;
+  previous_markdown?: string;
+  undone?: boolean;
+}
+
+export interface WhatIfBranchDetail {
+  branch_id: string;
+  parent_branch_id: string;
+  pivot_node_id: string;
+  case_id: string;
+  title: string;
+  hypothesis: string;
+  node_count: number;
 }
 
 export interface ByokRouterConfig {
@@ -66,6 +79,7 @@ export interface WorkbenchHudSnapshot {
   active_branch_id: string;
   show_what_if_overlay: boolean;
   what_if_branches: string[];
+  what_if_details?: WhatIfBranchDetail[];
   scrubber_timestamp: string | null;
   highlighted_entity: string | null;
   active_file_path: string;

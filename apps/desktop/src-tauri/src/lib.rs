@@ -244,6 +244,28 @@ impl TauriHostBridge {
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "promote_what_if_branch" => {
+                let branch_id = payload
+                    .get("branch_id")
+                    .or_else(|| payload.get("branch_slug"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("what-if/accept-offer");
+                let case_id = payload
+                    .get("case_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let snap = wb.promote_what_if_branch(branch_id, case_id)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "discard_what_if_branch" => {
+                let branch_id = payload
+                    .get("branch_id")
+                    .or_else(|| payload.get("branch_slug"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("what-if/accept-offer");
+                let snap = wb.discard_what_if_branch(branch_id)?;
+                Ok(serde_json::to_value(snap)?)
+            }
             "simulate_external_agent_trigger" => {
                 let agent_source = payload
                     .get("agent_source")
@@ -548,6 +570,7 @@ mod tests {
                 "create_what_if_branch",
                 json!({
                     "branch_slug": "milestone-escrow",
+                    "pivot_node_id": "#f-101",
                     "title": "平行推演：里程碑分期共管",
                     "hypothesis": "假设首期仅释放 15% 启动金并绑定交付验收",
                     "decision_content": "风险敞口降低 85%，且可随时无损替换供应商"
@@ -555,6 +578,53 @@ mod tests {
             )
             .expect("ipc 14 create_what_if_branch");
         assert_eq!(r14["active_branch_id"], "what-if/milestone-escrow");
+        assert!(r14["overview"]["what_if_details"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["branch_id"] == "what-if/milestone-escrow"));
+
+        // Promote `what-if/milestone-escrow` into real `.md` file
+        let r14b = bridge
+            .dispatch_ipc_command(
+                "promote_what_if_branch",
+                json!({ "branch_id": "what-if/milestone-escrow" }),
+            )
+            .expect("ipc 14b promote_what_if_branch");
+        assert_eq!(r14b["active_branch_id"], "main");
+        assert!(r14b["overview"]["recent_mutations"]
+            .as_array()
+            .unwrap()
+            .first()
+            .and_then(|m| m["previous_markdown"].as_str())
+            .map(|s| !s.is_empty())
+            .unwrap_or(false));
+
+        // Create and discard a temporary what-if branch
+        let _ = bridge
+            .dispatch_ipc_command(
+                "create_what_if_branch",
+                json!({
+                    "branch_slug": "temp-sandbox",
+                    "pivot_node_id": "#f-101",
+                    "title": "临时推演",
+                    "hypothesis": "测试丢弃分支",
+                    "decision_content": "将被丢弃"
+                }),
+            )
+            .expect("create temp what-if");
+        let r14c = bridge
+            .dispatch_ipc_command(
+                "discard_what_if_branch",
+                json!({ "branch_id": "what-if/temp-sandbox" }),
+            )
+            .expect("ipc 14c discard_what_if_branch");
+        assert_eq!(r14c["active_branch_id"], "main");
+        assert!(!r14c["overview"]["branches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b.as_str() == Some("what-if/temp-sandbox")));
 
         let r15 = bridge
             .dispatch_ipc_command(

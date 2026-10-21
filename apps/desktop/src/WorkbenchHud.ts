@@ -34,7 +34,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
   const recentWritesHtml = snapshot.recent_mutations
     .map(
       (m) => `
-      <li class="mutation-item" data-mutation-id="${m.mutation_id}">
+      <li class="mutation-item mutation-card" data-mutation-id="${m.mutation_id}" data-mutation-case="${m.case_id}" data-action="open-mutation-diff">
         <span>${m.summary} (${m.source_channel})</span>
         <button data-ipc="undo_last_mutation" data-mutation-id="${m.mutation_id}">${Icons.undo} Undo This Write</button>
       </li>`,
@@ -119,7 +119,6 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <button data-ipc="set_visual_theme" data-theme="tabletop">Tabletop</button>
         <button data-ipc="set_visual_theme" data-theme="terrain">Terrain</button>
       </div>
-      <button class="undo-top-btn" data-ipc="undo_last_mutation">${Icons.undo} Undo</button>
       <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" aria-expanded="true" title="收起/展开右侧面板 (Toggle Right Drawer)">${Icons.rightSidebar}</button>
     </div>
   </header>
@@ -185,6 +184,11 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
                   <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_time_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
                   <span data-i18n="timeline.tabTitle">时间轴</span>
                 </button>
+                <button type="button" class="aeon-dock-tab-btn" id="bottom-dock-tab-whatif" role="tab" aria-selected="false" data-bottom-dock-tab="what-if">
+                  <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_git_branch_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7"/><path d="M8.5 18H12a4 4 0 0 0 4-4v-3.5"/></svg>
+                  <span data-i18n="whatif.tabTitle">平行推演</span>
+                  <span class="whatif-tab-count" id="whatif-tab-count-pill">${snapshot.what_if_branches.length}</span>
+                </button>
               </div>
               <div class="aeon-dock-summary" id="bottom-dock-summary" data-has-summary="true">
                 <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="timeline">
@@ -196,6 +200,14 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
                   <div class="timeline-metrics-strip" id="timeline-metrics-strip">
                     (Visible: ${snapshot.latest_frame.active_visible_nodes_at_scrubber}, Restored: ${snapshot.latest_frame.restored_falsified_nodes_at_scrubber})
                   </div>
+                </div>
+                <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="what-if" hidden>
+                  <span class="whatif-active-branch-pill" id="whatif-active-branch-pill" title="Click to switch back to main branch">
+                    <i class="wi-led"></i>
+                    <span id="whatif-active-branch-text">${snapshot.active_branch_id === "main" ? "main · 现实主线" : snapshot.active_branch_id}</span>
+                  </span>
+                  <span class="tl-active-summary-badge" id="whatif-active-summary">从关键节点分叉验证反事实假设</span>
+                  <div class="timeline-metrics-strip" id="whatif-metrics-strip"></div>
                 </div>
               </div>
             </div>
@@ -218,6 +230,20 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
                     <div class="aeon-timeline-ticks" id="aeon-timeline-ticks"></div>
                   </div>
                 </div>
+                <div class="aeon-dock-panel" id="bottom-dock-panel-whatif" role="tabpanel" data-bottom-dock-panel="what-if">
+                  <div class="timeline-transport-group whatif-transport-group">
+                    <button type="button" class="tl-transport-btn active" id="whatif-main-branch-btn" data-whatif-action="switch-main" title="Switch to Reality Mainline (main)">
+                      <i class="wi-branch-dot main"></i>
+                      <span data-i18n="whatif.mainline">现实主线 (main)</span>
+                    </button>
+                    <button type="button" class="tl-transport-btn whatif-new-btn" id="whatif-new-branch-btn" data-whatif-action="open-create-modal" title="Fork Counterfactual What-If Branch from Pivot Node">
+                      <span data-i18n="whatif.newBranch">+ 新建推演</span>
+                    </button>
+                  </div>
+                  <div class="whatif-branches-well" id="whatif-branches-well">
+                    <div class="whatif-branches-track" id="whatif-branches-track"></div>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -232,7 +258,29 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
             <button type="button" class="drawer-seg-btn" data-right-view-btn="agent" data-byok-ready="${snapshot.byok?.byok_configured ? "true" : "false"}">${Icons.robot} Agent</button>
           </div>
         </header>
-        <div class="drawer-view drawer-view-doc">
+        <div class="drawer-view drawer-view-doc" data-diff-open="false">
+          <div class="doc-mutation-diff-panel" id="doc-mutation-diff-panel" data-mutation-diff-view="true" hidden>
+            <div class="doc-diff-header">
+              <div class="doc-diff-title-col">
+                <div class="doc-diff-badge-row">
+                  <span class="doc-diff-mode-pill"><i class="doc-diff-dot"></i><span data-i18n="diff.badge">变更对比 (Diff)</span></span>
+                  <span class="doc-diff-channel-pill" id="diff-mut-channel">mcp-cc</span>
+                  <span class="doc-diff-stats-pill" id="diff-mut-stats"></span>
+                </div>
+                <div class="doc-diff-summary" id="diff-mut-title"></div>
+                <div class="doc-diff-meta" id="diff-mut-meta"></div>
+              </div>
+              <div class="doc-diff-actions">
+                <button type="button" class="ks-btn doc-diff-revert-btn" id="diff-revert-mutation-btn" data-ipc="undo_last_mutation">
+                  <span data-i18n="diff.revertBtn">还原到此变更前</span>
+                </button>
+                <button type="button" class="ks-btn doc-diff-close-btn" id="diff-close-btn">
+                  <span data-i18n="diff.exitBtn">返回编辑</span>
+                </button>
+              </div>
+            </div>
+            <div class="doc-diff-body" id="doc-mutation-diff-body"></div>
+          </div>
           <div class="editor-tab-bar">
             <span class="active-tab">${Icons.fileText} ${snapshot.active_file_path}</span>
             <button type="button" data-ipc="extract_from_source_to_case" id="extract-source-to-case-btn">Extract to Case</button>
@@ -315,6 +363,26 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       <div class="ks-modal-footer">
         <button type="button" class="ks-modal-cancel-btn" data-slot="button" id="cancel-doc-modal-btn">Cancel</button>
         <button type="submit" class="ks-modal-submit-btn" data-slot="button" id="submit-doc-modal-btn">Create</button>
+      </div>
+    </form>
+  </div>
+  <div class="ks-modal-backdrop" id="create-whatif-modal" data-whatif-dialog="true">
+    <form class="ks-modal-card" id="create-whatif-form">
+      <div class="ks-modal-header">
+        <div class="ks-modal-title-group">
+          <span class="ks-modal-title" data-i18n="whatif.modalTitle">新建平行沙盒推演 (What-If)</span>
+          <span class="ks-modal-subtitle" data-i18n="whatif.modalSubtitle">基于选定分叉锚点在 SQLite 沙盒中推演反事实假设，零污染主线 Markdown 文件；验证通过后可一键转正合入</span>
+        </div>
+        <button type="button" class="ks-modal-close-btn" id="close-whatif-modal-btn" aria-label="Close"></button>
+      </div>
+      <select id="whatif-pivot-select"></select>
+      <span id="whatif-branch-preview">what-if/escrow-guard</span>
+      <input type="text" id="whatif-slug-input" value="escrow-guard" />
+      <input type="text" id="whatif-hypothesis-input" />
+      <textarea id="whatif-decision-input" rows="2"></textarea>
+      <div class="ks-modal-footer">
+        <button type="button" class="ks-modal-cancel-btn" id="cancel-whatif-modal-btn">Cancel</button>
+        <button type="submit" class="ks-modal-submit-btn" id="submit-whatif-modal-btn">Create What-If</button>
       </div>
     </form>
   </div>

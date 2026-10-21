@@ -123,6 +123,7 @@ export class KeystoneWorkbenchIpcClient {
     }
     const targetCase = case_id ?? this.state.cases[0]?.case_id ?? "2026-sample-decision";
     const mutationId = `mut-${Date.now()}`;
+    const prevMd = this.state.active_file_content;
     const newNodeLine = `- [decision] #d-${this.state.latest_frame.node_count + 100} @2026-10-15 ${raw_text}`;
     this.state = {
       ...this.state,
@@ -131,9 +132,12 @@ export class KeystoneWorkbenchIpcClient {
         {
           mutation_id: mutationId,
           case_id: targetCase,
+          file_path: this.state.active_file_path,
           source_channel: "gui-cmd-k",
           created_at: new Date().toISOString(),
           summary: raw_text,
+          previous_markdown: prevMd,
+          undone: false,
         },
         ...this.state.recent_mutations,
       ],
@@ -187,10 +191,28 @@ export class KeystoneWorkbenchIpcClient {
     if (this.invokeFn) {
       await this.invokeFn("save_markdown_file", { rel_path, content });
     }
+    const prevMd = this.state.active_file_content;
+    const isChanged = prevMd !== content;
+    const slug = rel_path.replace(/^(cases|sources|principles)\//, "").replace(/\.md$/, "");
     this.state = {
       ...this.state,
       active_file_path: rel_path,
       active_file_content: content,
+      recent_mutations: isChanged
+        ? [
+            {
+              mutation_id: `mut-edit-${Date.now()}`,
+              case_id: slug,
+              file_path: rel_path,
+              source_channel: "editor-cm6",
+              created_at: new Date().toISOString(),
+              summary: `save ${rel_path}`,
+              previous_markdown: prevMd,
+              undone: false,
+            },
+            ...this.state.recent_mutations,
+          ]
+        : this.state.recent_mutations,
     };
     return this.state;
   }
@@ -250,15 +272,85 @@ export class KeystoneWorkbenchIpcClient {
     const branches = this.state.what_if_branches.includes(branchId)
       ? this.state.what_if_branches
       : [...this.state.what_if_branches, branchId];
+    const cleanPivot = pivot_node_id.replace(/^#/, "");
+    const existingDetails = (this.state.what_if_details ?? []).filter(
+      (d) => d.branch_id !== branchId,
+    );
+    const nextDetail = {
+      branch_id: branchId,
+      parent_branch_id: "main",
+      pivot_node_id: cleanPivot,
+      case_id: this.state.cases[0]?.case_id ?? "2025-w-partnership",
+      title: branch_slug.replace(/^what-if\//, ""),
+      hypothesis: hypothesis_text,
+      node_count: 2,
+    };
     this.state = {
       ...this.state,
       active_branch_id: branchId,
       show_what_if_overlay: true,
       what_if_branches: branches,
+      what_if_details: [...existingDetails, nextDetail],
       latest_frame: {
         ...this.state.latest_frame,
         node_count: this.state.latest_frame.node_count + 2,
       },
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 11b: `promote_what_if_branch({ branch_id, case_id? })`
+   */
+  public async promoteWhatIfBranch(
+    branch_id: string,
+    case_id?: string,
+  ): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("promote_what_if_branch", { branch_id, case_id });
+    }
+    const prevMd = this.state.active_file_content;
+    const detail = (this.state.what_if_details ?? []).find((d) => d.branch_id === branch_id);
+    const targetCase = case_id ?? detail?.case_id ?? this.state.cases[0]?.case_id ?? "2025-w-partnership";
+    const promotedLines = detail
+      ? `\n- [note] #n-wi-${Date.now().toString().slice(-3)} @2026-06-20 ${detail.hypothesis}\n  <- causes: #${detail.pivot_node_id}\n`
+      : `\n- [decision] #d-wi-${Date.now().toString().slice(-3)} @2026-06-20 Promoted ${branch_id}\n`;
+    this.state = {
+      ...this.state,
+      active_branch_id: "main",
+      what_if_branches: this.state.what_if_branches.filter((b) => b !== branch_id),
+      what_if_details: (this.state.what_if_details ?? []).filter((d) => d.branch_id !== branch_id),
+      active_file_content: `${this.state.active_file_content.trimEnd()}${promotedLines}`,
+      recent_mutations: [
+        {
+          mutation_id: `mut-promote-${Date.now()}`,
+          case_id: targetCase,
+          file_path: `cases/${targetCase}.md`,
+          source_channel: "what-if:promote",
+          created_at: new Date().toISOString(),
+          summary: `promote ${branch_id}`,
+          previous_markdown: prevMd,
+          undone: false,
+        },
+        ...this.state.recent_mutations,
+      ],
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 11c: `discard_what_if_branch({ branch_id })`
+   */
+  public async discardWhatIfBranch(branch_id: string): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("discard_what_if_branch", { branch_id });
+    }
+    this.state = {
+      ...this.state,
+      active_branch_id:
+        this.state.active_branch_id === branch_id ? "main" : this.state.active_branch_id,
+      what_if_branches: this.state.what_if_branches.filter((b) => b !== branch_id),
+      what_if_details: (this.state.what_if_details ?? []).filter((d) => d.branch_id !== branch_id),
     };
     return this.state;
   }
@@ -548,6 +640,17 @@ export function createDefaultHudSnapshot(): WorkbenchHudSnapshot {
     active_branch_id: "main",
     show_what_if_overlay: true,
     what_if_branches: ["what-if/accept-offer"],
+    what_if_details: [
+      {
+        branch_id: "what-if/accept-offer",
+        parent_branch_id: "main",
+        pivot_node_id: "f-101",
+        case_id: "2025-w-partnership",
+        title: "强制托管反事实推演",
+        hypothesis: "假说：在签署合作意向书时强制要求三方银行共管账户与书面止损红线",
+        node_count: 2,
+      },
+    ],
     scrubber_timestamp: null,
     highlighted_entity: null,
     active_file_path: "cases/2025-w-partnership.md",
@@ -609,9 +712,29 @@ status: active
       {
         mutation_id: "mut-001",
         case_id: "2025-w-partnership",
+        file_path: "cases/2025-w-partnership.md",
         source_channel: "mcp-cc",
         created_at: "2026-10-15T09:00:00Z",
         summary: "+2 nodes (cc)",
+        previous_markdown: `---
+case_id: 2025-w-partnership
+title: "2025 W 合伙立项与止损复盘"
+mode: decision_os
+track: Core-Business
+tags: [partnership, postmortem]
+status: active
+---
+
+# 2025 W 合伙立项与止损复盘
+
+## 立项与尽调脉络
+- [fact] #f-101 @2026-06-17 @W女士 @老张 与 @W女士 签署合作意向书
+  -> links: #prin-001
+  - @source: sources/2026-06-17-w-meeting.md#L6-L10 "6月17日晚间语音通话随记"
+- [note] #n-301 @2026-06-18 @W女士 假说：可跳过书面止损协议先行垫资
+  <- causes: #f-101
+`,
+        undone: false,
       },
     ],
     latest_frame: {

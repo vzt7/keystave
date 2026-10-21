@@ -252,12 +252,9 @@ impl WorkbenchController {
     }
 
     /// IPC 7: `undo_last_mutation({ mutation_id?: string })`
-    pub fn undo_last_mutation(
-        &mut self,
-        _mutation_id: Option<String>,
-    ) -> Result<UndoRefreshResult> {
+    pub fn undo_last_mutation(&mut self, mutation_id: Option<String>) -> Result<UndoRefreshResult> {
         let start = Instant::now();
-        let undo = self.vault.undo()?;
+        let undo = self.vault.undo_mutation(mutation_id.as_deref())?;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
         let frame = self
             .renderer
@@ -284,10 +281,32 @@ impl WorkbenchController {
     ) -> Result<WorkbenchHudSnapshot> {
         validate_safe_rel_path(rel_path)?;
         let abs_path = self.vault.root().join(rel_path);
+        let previous_md = if abs_path.exists() {
+            fs::read_to_string(&abs_path).ok()
+        } else {
+            None
+        };
         if let Some(parent) = abs_path.parent() {
             fs::create_dir_all(parent)?;
         }
         fs::write(&abs_path, content.as_bytes())?;
+        if let Some(prev) = previous_md.filter(|p| p != content) {
+            let case_id = Path::new(rel_path)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("doc");
+            let mut_id = format!("mut-edit-{}-{}", case_id, content.len());
+            let summary = format!("Edited {rel_path}");
+            let _ = self.vault.db().record_mutation(
+                &mut_id,
+                case_id,
+                rel_path,
+                "editor-cm6",
+                &summary,
+                &prev,
+                &format!("len-{}", content.len()),
+            );
+        }
         self.active_file_path = rel_path.to_string();
         self.vault.sync_file(&abs_path)?;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
@@ -588,6 +607,65 @@ impl WorkbenchController {
 
         self.active_branch_id = branch_id;
         self.show_what_if_overlay = true;
+        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.snapshot_state()
+    }
+
+    /// IPC 14B: Promotes a `what-if/<slug>` sandbox branch into the mainline `.md` file and returns to `main`.
+    pub fn promote_what_if_branch(
+        &mut self,
+        branch_id: &str,
+        case_id: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let normalized_branch = if branch_id.starts_with("what-if/") || branch_id == "main" {
+            branch_id.to_string()
+        } else {
+            format!("what-if/{}", sanitize_slug(branch_id, "agent-plan"))
+        };
+        let target_case = case_id
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                self.current_scene
+                    .nodes
+                    .iter()
+                    .find(|n| n.branch_id == normalized_branch)
+                    .map(|n| n.case_id.clone())
+            })
+            .unwrap_or_else(|| {
+                if self.active_file_path.starts_with("cases/") {
+                    Path::new(&self.active_file_path)
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("2025-w-partnership")
+                        .to_string()
+                } else {
+                    "2025-w-partnership".to_string()
+                }
+            });
+
+        let upsert = self.vault.promote_what_if_branch(
+            &normalized_branch,
+            &target_case,
+            "what-if-promote",
+        )?;
+        self.active_file_path = upsert.file_path;
+        self.active_branch_id = "main".to_string();
+        self.show_what_if_overlay = true;
+        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.snapshot_state()
+    }
+
+    /// IPC 14C: Discards a `what-if/<slug>` sandbox branch from SQLite without modifying mainline `.md` files.
+    pub fn discard_what_if_branch(&mut self, branch_id: &str) -> Result<WorkbenchHudSnapshot> {
+        let normalized_branch = if branch_id.starts_with("what-if/") || branch_id == "main" {
+            branch_id.to_string()
+        } else {
+            format!("what-if/{}", sanitize_slug(branch_id, "agent-plan"))
+        };
+        self.vault.discard_what_if_branch(&normalized_branch)?;
+        if self.active_branch_id == normalized_branch {
+            self.active_branch_id = "main".to_string();
+        }
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
         self.snapshot_state()
     }

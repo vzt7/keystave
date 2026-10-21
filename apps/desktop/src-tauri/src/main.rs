@@ -2797,16 +2797,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     opacity: 1;
     transform: scale(1);
   }
-  .ks-right-drawer-toggle-btn.active {
-    background: #1c1b19;
-    border-color: #363430;
-    color: #faf9f5;
-  }
-  .ks-right-drawer-toggle-btn[data-drawer-mode="temporary"].active {
-    color: #7dd3fc;
-    border-color: rgba(56, 189, 248, 0.38);
-  }
+  .ks-right-drawer-toggle-btn.active,
+  .ks-right-drawer-toggle-btn[data-drawer-mode="temporary"].active,
   .ks-right-drawer-toggle-btn[data-drawer-mode="pinned"].active {
+    background: #1c1b19;
     color: #faf9f5;
     border-color: rgba(250, 249, 245, 0.24);
   }

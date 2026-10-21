@@ -195,6 +195,13 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "top.aiWeave": "AI 助理",
     "top.stageCanvas": "空间画布",
     "top.stagePreview": "文档预览",
+    "top.drawerClosed": "展开",
+    "top.drawerTemp": "临时",
+    "top.drawerPinned": "固定",
+    "top.drawerTipClosed": "悬浮预览右侧面板 · 点击切换为临时展开",
+    "top.drawerTipHover": "悬浮预览中（移出自动关闭 · 点击面板内部保持展开 · 点击按钮切换为临时展开）",
+    "top.drawerTipTemp": "当前：临时展开（点击外部区域自动关闭 · 再次点击按钮切换为固定展开）",
+    "top.drawerTipPinned": "当前：固定展开（需手动点击此按钮关闭）",
     "top.synced": "已同步",
     "top.editing": "编辑中...",
     "top.syncing": "同步中...",
@@ -487,6 +494,13 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "top.aiWeave": "AI Copilot",
     "top.stageCanvas": "Spatial Canvas",
     "top.stagePreview": "Doc Preview",
+    "top.drawerClosed": "Open",
+    "top.drawerTemp": "Temp",
+    "top.drawerPinned": "Pinned",
+    "top.drawerTipClosed": "Hover to preview right drawer · Click for Temporary Expand",
+    "top.drawerTipHover": "Hover preview (leave to close · click inside to keep open · click button for Temporary Expand)",
+    "top.drawerTipTemp": "Mode: Temporary Expand (click outside to auto-close · click button to Pin)",
+    "top.drawerTipPinned": "Mode: Pinned Expand (click button manually to close)",
     "top.synced": "Synced",
     "top.editing": "Editing...",
     "top.syncing": "Syncing...",
@@ -838,6 +852,7 @@ export function applyLanguage(lang: LangCode) {
   updateLegendHintText();
   syncSettingsSummaryPill();
   syncUnifiedToolbarDropdownUi();
+  syncRightDrawerToggleBtn();
   syncWorkspaceUi();
   syncDrawerViewSegSlider(false);
 }
@@ -899,8 +914,42 @@ let showRawYamlDrawer = false;
 let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 
 // ── Unified Stage Mode ("canvas" ⇄ "preview") & Real-Width Content Container Drawer ──
+export type RightDrawerExpandMode = "temporary" | "pinned";
+
+export interface RightDrawerOpenState {
+  stageMode: "canvas" | "preview";
+  drawerState: "closed" | "expanded";
+  isOpen: boolean;
+  expandMode: RightDrawerExpandMode;
+  lastExpandMode: RightDrawerExpandMode;
+  hoverOpen: boolean;
+  hoverClickedInside: boolean;
+}
+
+export type RightDrawerOpenAction =
+  | "hover_enter"
+  | "hover_leave_timeout"
+  | "click_inside"
+  | "click_outside"
+  | "click_toggle_btn"
+  | "expand_from_other"
+  | "set_temporary"
+  | "set_pinned"
+  | "close";
+
 let activeStageMode: "canvas" | "preview" = "canvas";
 let canvasDrawerState: "closed" | "peek" | "expanded" = "expanded";
+let rightDrawerState: RightDrawerOpenState = {
+  stageMode: "canvas",
+  drawerState: "expanded",
+  isOpen: true,
+  expandMode: "pinned",
+  lastExpandMode: "pinned",
+  hoverOpen: false,
+  hoverClickedInside: false,
+};
+let rightDrawerHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
+let suppressRightDrawerHoverUntilLeave = false;
 const RIGHT_DRAWER_STORAGE_KEY = "keystone_right_drawer_state_v2";
 
 // ── Right Document Container width drag (`--drawer-w`, mirrored by `data-drawer-resizable` in the
@@ -1850,46 +1899,313 @@ function canvasDrawerVisibleWidth(state: "closed" | "peek" | "expanded" = canvas
   return state === "expanded" ? canvasDrawerWidth : 0;
 }
 
+/**
+ * Pure state machine for the Right Drawer (`#obsidian-editor-pane`) & Top-Right Toggle (`#toggle-right-drawer-btn`):
+ * 1. Hovering `#toggle-right-drawer-btn` when closed (`hover_enter`) opens the drawer in hover-preview (`hoverOpen = true, hoverClickedInside = false`).
+ *    Leaving both the button and the drawer (`hover_leave_timeout`) auto-closes it unless the user clicked inside (`click_inside`).
+ *    Clicking inside the drawer while hover-previewing (`click_inside`) keeps it open in `lastExpandMode` so mouse-leave no longer closes it.
+ * 2. Clicking `#toggle-right-drawer-btn` (`click_toggle_btn`) cycles sequentially:
+ *    `收起 (closed) → 临时展开 (temporary) → 固定展开 (pinned) → 收起 (closed)`.
+ * 3. In `临时展开` (`temporary`), clicking outside (`click_outside`), pressing `Esc`, or clicking the left grip auto-closes the drawer.
+ *    In `固定展开` (`pinned`), clicking outside does NOT close the drawer; the user must manually click `#toggle-right-drawer-btn` to close it.
+ * 4. Expanding from any other trigger (`expand_from_other`: clicking a doc, node `@source` chip, mutation Diff card, `Cmd+K`/`Cmd+J`, etc.)
+ *    restores the remembered `lastExpandMode` (`"temporary"` or `"pinned"`).
+ */
+export function stepRightDrawerState(
+  prev: RightDrawerOpenState,
+  action: RightDrawerOpenAction,
+): RightDrawerOpenState {
+  if (action === "hover_enter") {
+    if (prev.stageMode === "preview" || prev.drawerState === "expanded") {
+      return {
+        ...prev,
+        isOpen: true,
+      };
+    }
+    return {
+      ...prev,
+      stageMode: "canvas",
+      drawerState: "expanded",
+      isOpen: true,
+      expandMode: "temporary",
+      hoverOpen: true,
+      hoverClickedInside: false,
+    };
+  }
+
+  if (action === "hover_leave_timeout") {
+    if (prev.hoverOpen && !prev.hoverClickedInside) {
+      return {
+        ...prev,
+        stageMode: "canvas",
+        drawerState: "closed",
+        isOpen: false,
+        hoverOpen: false,
+        hoverClickedInside: false,
+      };
+    }
+    return {
+      ...prev,
+      hoverOpen: false,
+    };
+  }
+
+  if (action === "click_inside") {
+    if (prev.hoverOpen) {
+      return {
+        ...prev,
+        stageMode: "canvas",
+        drawerState: "expanded",
+        isOpen: true,
+        expandMode: prev.lastExpandMode,
+        hoverOpen: false,
+        hoverClickedInside: true,
+      };
+    }
+    return prev;
+  }
+
+  if (action === "click_outside") {
+    if (prev.stageMode === "preview" || prev.drawerState !== "expanded") {
+      return prev;
+    }
+    if (prev.expandMode === "temporary" || prev.hoverOpen) {
+      return {
+        ...prev,
+        stageMode: "canvas",
+        drawerState: "closed",
+        isOpen: false,
+        hoverOpen: false,
+        hoverClickedInside: false,
+      };
+    }
+    return prev;
+  }
+
+  if (action === "expand_from_other") {
+    return {
+      ...prev,
+      stageMode: prev.stageMode === "preview" ? "preview" : "canvas",
+      drawerState: "expanded",
+      isOpen: true,
+      expandMode: prev.lastExpandMode,
+      hoverOpen: false,
+      hoverClickedInside: false,
+    };
+  }
+
+  if (action === "set_temporary") {
+    return {
+      ...prev,
+      stageMode: "canvas",
+      drawerState: "expanded",
+      isOpen: true,
+      expandMode: "temporary",
+      lastExpandMode: "temporary",
+      hoverOpen: false,
+      hoverClickedInside: false,
+    };
+  }
+
+  if (action === "set_pinned") {
+    return {
+      ...prev,
+      stageMode: "canvas",
+      drawerState: "expanded",
+      isOpen: true,
+      expandMode: "pinned",
+      lastExpandMode: "pinned",
+      hoverOpen: false,
+      hoverClickedInside: false,
+    };
+  }
+
+  if (action === "close") {
+    return {
+      ...prev,
+      stageMode: "canvas",
+      drawerState: "closed",
+      isOpen: false,
+      hoverOpen: false,
+      hoverClickedInside: false,
+    };
+  }
+
+  // `click_toggle_btn`: cycle `closed (or unclicked hover preview) -> temporary -> pinned -> closed`
+  if (prev.stageMode === "preview") {
+    return {
+      ...prev,
+      stageMode: "canvas",
+      drawerState: "closed",
+      isOpen: false,
+      hoverOpen: false,
+      hoverClickedInside: false,
+    };
+  }
+
+  const isClosedOrUnclickedHover =
+    prev.drawerState !== "expanded" || (prev.hoverOpen && !prev.hoverClickedInside);
+  if (isClosedOrUnclickedHover) {
+    return {
+      ...prev,
+      stageMode: "canvas",
+      drawerState: "expanded",
+      isOpen: true,
+      expandMode: "temporary",
+      lastExpandMode: "temporary",
+      hoverOpen: false,
+      hoverClickedInside: false,
+    };
+  }
+
+  if (prev.expandMode === "temporary") {
+    return {
+      ...prev,
+      stageMode: "canvas",
+      drawerState: "expanded",
+      isOpen: true,
+      expandMode: "pinned",
+      lastExpandMode: "pinned",
+      hoverOpen: false,
+      hoverClickedInside: false,
+    };
+  }
+
+  return {
+    ...prev,
+    stageMode: "canvas",
+    drawerState: "closed",
+    isOpen: false,
+    hoverOpen: false,
+    hoverClickedInside: false,
+  };
+}
+
 export function stepRightDrawerToggleState(
   stageMode: "canvas" | "preview",
   drawerState: "closed" | "peek" | "expanded",
+  expandMode: RightDrawerExpandMode = "pinned",
+  hoverOpen = false,
+  hoverClickedInside = false,
 ): {
   stageMode: "canvas" | "preview";
   drawerState: "closed" | "expanded";
   isOpen: boolean;
+  expandMode: RightDrawerExpandMode;
+  lastExpandMode: RightDrawerExpandMode;
 } {
-  const currentlyOpen = stageMode === "preview" || drawerState === "expanded";
-  if (currentlyOpen) {
-    return {
-      stageMode: "canvas",
-      drawerState: "closed",
-      isOpen: false,
-    };
-  }
+  const normalizedDrawerState: "closed" | "expanded" =
+    drawerState === "expanded" ? "expanded" : "closed";
+  const next = stepRightDrawerState(
+    {
+      stageMode,
+      drawerState: normalizedDrawerState,
+      isOpen: stageMode === "preview" || normalizedDrawerState === "expanded",
+      expandMode,
+      lastExpandMode: expandMode,
+      hoverOpen,
+      hoverClickedInside,
+    },
+    "click_toggle_btn",
+  );
   return {
-    stageMode: "canvas",
-    drawerState: "expanded",
-    isOpen: true,
+    stageMode: next.stageMode,
+    drawerState: next.drawerState,
+    isOpen: next.isOpen,
+    expandMode: next.expandMode,
+    lastExpandMode: next.lastExpandMode,
   };
 }
 
 function syncRightDrawerToggleBtn() {
   if (typeof document === "undefined") return;
   const isOpen = activeStageMode === "preview" || canvasDrawerState === "expanded";
+  const modeAttr = !isOpen
+    ? "closed"
+    : rightDrawerState.expandMode === "temporary"
+      ? "temporary"
+      : "pinned";
   const btn = document.getElementById("toggle-right-drawer-btn");
   if (btn) {
     btn.classList.toggle("active", isOpen);
     btn.setAttribute("data-drawer-open", isOpen ? "true" : "false");
+    btn.setAttribute("data-drawer-mode", modeAttr);
+    btn.setAttribute("data-drawer-hover", rightDrawerState.hoverOpen ? "true" : "false");
+    btn.setAttribute("data-last-expand-mode", rightDrawerState.lastExpandMode);
     btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
+
+    const labelEl = document.getElementById("right-drawer-mode-label");
+    if (labelEl) {
+      const i18nKey = !isOpen
+        ? "top.drawerClosed"
+        : rightDrawerState.expandMode === "temporary"
+          ? "top.drawerTemp"
+          : "top.drawerPinned";
+      labelEl.setAttribute("data-i18n", i18nKey);
+      labelEl.textContent = t(i18nKey);
+    }
+
+    const tipKey = !isOpen
+      ? "top.drawerTipClosed"
+      : rightDrawerState.hoverOpen
+        ? "top.drawerTipHover"
+        : rightDrawerState.expandMode === "temporary"
+          ? "top.drawerTipTemp"
+          : "top.drawerTipPinned";
+    btn.title = t(tipKey);
   }
 }
 
-export function toggleRightDrawer() {
-  const next = stepRightDrawerToggleState(activeStageMode, canvasDrawerState);
-  if (activeStageMode !== next.stageMode) {
-    setStageMode(next.stageMode);
+function applyRightDrawerState(action: RightDrawerOpenAction, persist = true) {
+  rightDrawerState = stepRightDrawerState(
+    {
+      ...rightDrawerState,
+      stageMode: activeStageMode,
+      drawerState: canvasDrawerState === "expanded" ? "expanded" : "closed",
+      isOpen: activeStageMode === "preview" || canvasDrawerState === "expanded",
+    },
+    action,
+  );
+  if (activeStageMode !== rightDrawerState.stageMode) {
+    activeStageMode = rightDrawerState.stageMode;
+    const stageEl = document.getElementById("unified-main-stage");
+    if (stageEl) {
+      stageEl.setAttribute("data-stage-mode", activeStageMode);
+    }
+    syncStageToggleButtons();
   }
-  setCanvasDrawerState(next.drawerState);
+  canvasDrawerState = rightDrawerState.drawerState;
+  const editorPane = document.getElementById("obsidian-editor-pane");
+  if (editorPane) {
+    editorPane.setAttribute("data-drawer-state", canvasDrawerState);
+    editorPane.setAttribute("data-drawer-expand-mode", rightDrawerState.expandMode);
+    if (rightDrawerState.hoverOpen) {
+      editorPane.setAttribute("data-drawer-hover", "true");
+    } else {
+      editorPane.removeAttribute("data-drawer-hover");
+    }
+  }
+  const stageEl = document.getElementById("unified-main-stage");
+  if (stageEl) {
+    stageEl.setAttribute("data-drawer-state", canvasDrawerState);
+    stageEl.setAttribute("data-drawer-expand-mode", rightDrawerState.expandMode);
+  }
+  syncRightDrawerToggleBtn();
+  if (persist) {
+    saveRightDrawerStateToStorage();
+  }
+  requestAnimationFrame(() => {
+    editorView?.requestMeasure();
+  });
+}
+
+export function toggleRightDrawer() {
+  if (rightDrawerHoverCloseTimer) {
+    clearTimeout(rightDrawerHoverCloseTimer);
+    rightDrawerHoverCloseTimer = null;
+  }
+  applyRightDrawerState("click_toggle_btn");
+  suppressRightDrawerHoverUntilLeave = !rightDrawerState.isOpen;
 }
 
 /** Upper bound for a dragged width: never swallow more than 72% of the stage. */
@@ -1914,11 +2230,22 @@ function loadRightDrawerStateFromStorage() {
     const parsed = JSON.parse(raw) as {
       stageMode?: "canvas" | "preview";
       drawerState?: "closed" | "peek" | "expanded";
+      expandMode?: RightDrawerExpandMode;
+      lastExpandMode?: RightDrawerExpandMode;
       rightView?: RightPanelView;
       drawerWidth?: number;
     };
     if (typeof parsed.drawerWidth === "number" && Number.isFinite(parsed.drawerWidth)) {
       applyCanvasDrawerWidth(parsed.drawerWidth);
+    }
+    if (parsed.lastExpandMode === "temporary" || parsed.lastExpandMode === "pinned") {
+      rightDrawerState.lastExpandMode = parsed.lastExpandMode;
+    }
+    if (parsed.expandMode === "temporary" || parsed.expandMode === "pinned") {
+      rightDrawerState.expandMode = parsed.expandMode;
+      if (!parsed.lastExpandMode) {
+        rightDrawerState.lastExpandMode = parsed.expandMode;
+      }
     }
     if (parsed.drawerState === "closed" || parsed.drawerState === "peek") {
       setCanvasDrawerState("closed");
@@ -2068,24 +2395,17 @@ export function setStageMode(mode: "canvas" | "preview") {
   }
 }
 
-export function setCanvasDrawerState(state: "closed" | "peek" | "expanded") {
-  canvasDrawerState = state;
-  const editorPane = document.getElementById("obsidian-editor-pane");
-  if (editorPane) {
-    editorPane.setAttribute("data-drawer-state", state);
-    if (state !== "peek") {
-      editorPane.removeAttribute("data-drawer-hover");
-    }
+export function setCanvasDrawerState(
+  state: "closed" | "peek" | "expanded",
+  expandAction?: RightDrawerOpenAction,
+) {
+  if (rightDrawerHoverCloseTimer) {
+    clearTimeout(rightDrawerHoverCloseTimer);
+    rightDrawerHoverCloseTimer = null;
   }
-  const stageEl = document.getElementById("unified-main-stage");
-  if (stageEl) {
-    stageEl.setAttribute("data-drawer-state", state);
-  }
-  syncRightDrawerToggleBtn();
-  saveRightDrawerStateToStorage();
-  requestAnimationFrame(() => {
-    editorView?.requestMeasure();
-  });
+  const resolvedAction: RightDrawerOpenAction =
+    expandAction ?? (state === "expanded" ? "expand_from_other" : "close");
+  applyRightDrawerState(resolvedAction);
 }
 
 let sourceReturnBreadcrumb: {
@@ -12391,7 +12711,34 @@ function initPureDocumentDrawerInteractions() {
   const fullPreviewBtn = document.getElementById("drawer-full-preview-btn");
   const topRightToggleBtn = document.getElementById("toggle-right-drawer-btn");
 
+  const clearRightDrawerHoverCloseTimer = () => {
+    if (rightDrawerHoverCloseTimer) {
+      clearTimeout(rightDrawerHoverCloseTimer);
+      rightDrawerHoverCloseTimer = null;
+    }
+  };
+
+  const scheduleRightDrawerHoverClose = () => {
+    clearRightDrawerHoverCloseTimer();
+    if (!rightDrawerState.hoverOpen || rightDrawerState.hoverClickedInside) return;
+    rightDrawerHoverCloseTimer = setTimeout(() => {
+      rightDrawerHoverCloseTimer = null;
+      applyRightDrawerState("hover_leave_timeout");
+    }, 150);
+  };
+
   if (topRightToggleBtn) {
+    topRightToggleBtn.addEventListener("mouseenter", () => {
+      clearRightDrawerHoverCloseTimer();
+      if (suppressRightDrawerHoverUntilLeave) return;
+      if (activeStageMode === "canvas" && canvasDrawerState === "closed") {
+        applyRightDrawerState("hover_enter", false);
+      }
+    });
+    topRightToggleBtn.addEventListener("mouseleave", () => {
+      suppressRightDrawerHoverUntilLeave = false;
+      scheduleRightDrawerHoverClose();
+    });
     topRightToggleBtn.onclick = (ev) => {
       ev.stopPropagation();
       toggleRightDrawer();
@@ -12402,7 +12749,38 @@ function initPureDocumentDrawerInteractions() {
     // `false` while a width drag is in flight: the trailing click must not toggle the drawer.
     let suppressDrawerClick = false;
 
-    // A click on the expanded container's left drag grip collapses it to `closed`.
+    editorPane.addEventListener("mouseenter", () => {
+      clearRightDrawerHoverCloseTimer();
+    });
+    editorPane.addEventListener("mouseleave", () => {
+      scheduleRightDrawerHoverClose();
+    });
+
+    // Capture-phase inside click/mousedown: when the drawer is hover-shown, clicking anywhere inside
+    // `#obsidian-editor-pane` locks it open in `lastExpandMode` so mouse-leave no longer closes it.
+    editorPane.addEventListener(
+      "mousedown",
+      () => {
+        clearRightDrawerHoverCloseTimer();
+        if (rightDrawerState.hoverOpen) {
+          applyRightDrawerState("click_inside");
+        }
+      },
+      true,
+    );
+    editorPane.addEventListener(
+      "click",
+      () => {
+        clearRightDrawerHoverCloseTimer();
+        if (rightDrawerState.hoverOpen) {
+          applyRightDrawerState("click_inside");
+        }
+      },
+      true,
+    );
+
+    // A click on the expanded container's left drag grip collapses it to `closed` only in `temporary` mode
+    // (in `pinned` mode, closing requires manually clicking `#toggle-right-drawer-btn`).
     editorPane.addEventListener("click", (ev) => {
       if (suppressDrawerClick) {
         suppressDrawerClick = false;
@@ -12414,7 +12792,10 @@ function initPureDocumentDrawerInteractions() {
         setCanvasDrawerState("expanded");
         return;
       }
-      if (ev.clientX - editorPane.getBoundingClientRect().left <= DRAWER_GRIP_HIT_ZONE) {
+      if (
+        rightDrawerState.expandMode === "temporary" &&
+        ev.clientX - editorPane.getBoundingClientRect().left <= DRAWER_GRIP_HIT_ZONE
+      ) {
         ev.stopPropagation();
         setCanvasDrawerState("closed");
       }
@@ -12455,8 +12836,10 @@ function initPureDocumentDrawerInteractions() {
       if (staysExpanded) {
         if (canvasDrawerState !== "expanded") setCanvasDrawerState("expanded");
         applyCanvasDrawerWidth(nextWidth);
-      } else {
+      } else if (rightDrawerState.expandMode === "temporary") {
         if (canvasDrawerState !== "closed") setCanvasDrawerState("closed");
+      } else {
+        applyCanvasDrawerWidth(DRAWER_MIN_WIDTH);
       }
     });
 
@@ -12481,6 +12864,33 @@ function initPureDocumentDrawerInteractions() {
       requestAnimationFrame(() => editorView?.requestMeasure());
     });
   }
+
+  // Outside-click dismissal for `temporary` expand mode (or unpinned hover preview):
+  // Clicking outside `#obsidian-editor-pane` and `#toggle-right-drawer-btn` automatically closes the drawer
+  // when in `temporary` mode, while `pinned` mode requires manually clicking `#toggle-right-drawer-btn`.
+  document.addEventListener(
+    "mousedown",
+    (ev) => {
+      if (activeStageMode !== "canvas" || canvasDrawerState !== "expanded") return;
+      if (rightDrawerState.expandMode !== "temporary" && !rightDrawerState.hoverOpen) return;
+      const target = ev.target as HTMLElement | null;
+      if (!target) return;
+      if (editorPane?.contains(target) || topRightToggleBtn?.contains(target)) return;
+      if (
+        target.closest("#ks-custom-select-portal") ||
+        target.closest(".ks-modal-backdrop") ||
+        target.closest("#stage-toggle-preview") ||
+        target.closest("#vault-file-list .tree-item") ||
+        target.closest("#sidebar-mutation-list .mutation-card:not(.mut-undo-btn)") ||
+        target.closest(".proj-doc-card-slot")
+      ) {
+        return;
+      }
+      clearRightDrawerHoverCloseTimer();
+      applyRightDrawerState("click_outside");
+    },
+    true,
+  );
 
   if (collapsePeekBtn) {
     collapsePeekBtn.onclick = (ev) => {
@@ -13917,7 +14327,11 @@ if (typeof window !== "undefined") {
         setCanvasDrawerState("expanded");
         return;
       }
-      if (activeStageMode === "canvas" && canvasDrawerState === "expanded") {
+      if (
+        activeStageMode === "canvas" &&
+        canvasDrawerState === "expanded" &&
+        (rightDrawerState.hoverOpen || rightDrawerState.expandMode === "temporary")
+      ) {
         setCanvasDrawerState("closed");
         return;
       }

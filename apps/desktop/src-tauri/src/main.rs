@@ -2746,8 +2746,42 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     overflow: hidden;
   }
   .ks-right-drawer-toggle-btn {
-    padding: 4.5px 7px;
+    position: relative;
+    padding: 4px 8px;
+    gap: 5px;
     color: var(--text-muted);
+  }
+  .ks-right-drawer-toggle-btn::after {
+    content: "";
+    position: absolute;
+    left: -10px;
+    right: -10px;
+    top: 100%;
+    height: 10px;
+    pointer-events: auto;
+  }
+  .ks-right-drawer-toggle-btn .drawer-mode-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--text-faint);
+    flex-shrink: 0;
+    transition: background-color 0.18s ease, box-shadow 0.18s ease;
+  }
+  .ks-right-drawer-toggle-btn[data-drawer-mode="temporary"] .drawer-mode-dot {
+    background: #38bdf8;
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+  }
+  .ks-right-drawer-toggle-btn[data-drawer-mode="pinned"] .drawer-mode-dot {
+    background: #10b981;
+    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.18);
+  }
+  .ks-right-drawer-toggle-btn .drawer-mode-label {
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 1;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
   }
   .ks-right-drawer-toggle-btn .drawer-toggle-chevron {
     transform-origin: 10px 12px;
@@ -2760,6 +2794,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #1c1b19;
     border-color: #363430;
     color: #faf9f5;
+  }
+  .ks-right-drawer-toggle-btn[data-drawer-mode="temporary"].active {
+    border-color: rgba(56, 189, 248, 0.36);
+  }
+  .ks-right-drawer-toggle-btn[data-drawer-mode="pinned"].active {
+    border-color: rgba(16, 185, 129, 0.36);
   }
   .drawer-view-seg {
     position: relative;
@@ -7231,7 +7271,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <option value="tabletop" data-i18n="theme.tabletop">赛博夜城</option>
         <option value="terrain" data-i18n="theme.terrain">纪念碑绿洲</option>
       </select>
-      <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" aria-expanded="true" title="收起/展开右侧面板 (Toggle Right Drawer)">
+      <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" data-drawer-mode="pinned" data-drawer-hover="false" data-last-expand-mode="pinned" aria-expanded="true" title="右侧面板：固定展开（点击收起面板 · 临时展开时点击外部自动关闭）">
+        <i class="drawer-mode-dot" data-slot="badge-dot" aria-hidden="true"></i>
+        <span class="drawer-mode-label" id="right-drawer-mode-label" data-i18n="top.drawerPinned">固定</span>
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layout_right_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2.5"/><line x1="15" x2="15" y1="3" y2="21"/><path class="drawer-toggle-chevron" d="m9 10 2 2-2 2"/></svg>
       </button>
     </div>
@@ -7583,7 +7625,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
       <!-- Layer B: Right Content-Area Drawer (occupies real width 300-920px in Canvas mode, default 560px; full-bleed in Preview / Agent Focus mode).
            Hosts two views behind one segmented switch: 文档 (pure document container) | 助理 (docked Agent panel). -->
-      <section class="obsidian-editor-pane canvas-doc-drawer" id="obsidian-editor-pane" data-drawer-state="expanded" data-drawer-layout="real-width-content-drawer" data-expand-trigger="hover-plus-click" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click" data-right-view="doc">
+      <section class="obsidian-editor-pane canvas-doc-drawer" id="obsidian-editor-pane" data-drawer-state="expanded" data-drawer-expand-mode="pinned" data-drawer-cycle="temporary-pinned-closed" data-drawer-layout="real-width-content-drawer" data-expand-trigger="hover-plus-click" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click" data-right-view="doc">
         <div class="drawer-edge-grip" role="separator" aria-orientation="vertical"></div>
         <header class="drawer-head">
           <div class="drawer-view-seg" id="drawer-view-seg" role="tablist" aria-label="Right panel view" data-overflow-x="scroll-hidden">

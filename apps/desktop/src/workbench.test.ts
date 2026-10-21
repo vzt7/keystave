@@ -1322,6 +1322,8 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     applyTerritoryDragDelta,
     hitTestTerritoryHeaderBox,
     getCustomTerritoryOffsetKey,
+    computeSceneNodeWeights,
+    computeEdgeWeightSalience,
     computeEdgeEndpointFadeProfile,
     sampleEdgeFadeAlphaAtT,
     sampleEdgeParticleWeightAtT,
@@ -1681,6 +1683,67 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     wx: 465,
     wy: 115,
   });
+
+  // (f) Node Structural Weight (`computeSceneNodeWeights`) & Edge Salience (`computeEdgeWeightSalience`):
+  //     - Evaluates 1-hop degree (65%), 2-hop neighborhood relational density (25%), and semantic/cross-doc bonus (10%)
+  //     - Log-damps weights into `[0 .. 1]`, scaling 2D cards (`0.95 .. 1.10`) and 3D sculptures (`0.88 .. 1.35`)
+  const weightSampleNodes = [
+    { node_id: "#d-hub-a", case_id: "case-a", node_type: "decision", sources: ["sources/a.md#L1-L4"] },
+    { node_id: "#p-hub-b", case_id: "case-b", node_type: "principle" },
+    { node_id: "#n-bridge", case_id: "case-a", node_type: "note" },
+    { node_id: "#n-isolated-pair", case_id: "case-c", node_type: "note" },
+    { node_id: "#f-leaf-1", case_id: "case-a", node_type: "fact" },
+    { node_id: "#f-leaf-2", case_id: "case-a", node_type: "fact" },
+    { node_id: "#f-leaf-3", case_id: "case-b", node_type: "fact" },
+    { node_id: "#f-leaf-4", case_id: "case-c", node_type: "fact" },
+    { node_id: "#f-leaf-5", case_id: "case-c", node_type: "fact" },
+  ];
+  const weightSampleEdges = [
+    { source_id: "#f-leaf-1", target_id: "#d-hub-a", polarity: "positive" },
+    { source_id: "#f-leaf-2", target_id: "#d-hub-a", polarity: "positive" },
+    { source_id: "#d-hub-a", target_id: "#n-bridge", polarity: "positive" },
+    { source_id: "#n-bridge", target_id: "#p-hub-b", polarity: "positive" },
+    { source_id: "#d-hub-a", target_id: "#p-hub-b", polarity: "positive" },
+    { source_id: "#f-leaf-3", target_id: "#p-hub-b", polarity: "positive" },
+    // `#n-isolated-pair` also has 2 edges, but only to degree-1 leaves (`#f-leaf-4`, `#f-leaf-5`)
+    { source_id: "#f-leaf-4", target_id: "#n-isolated-pair", polarity: "positive" },
+    { source_id: "#f-leaf-5", target_id: "#n-isolated-pair", polarity: "positive" },
+  ];
+  const weightMap = computeSceneNodeWeights(weightSampleNodes, weightSampleEdges);
+  const wHubA = weightMap.get("d-hub-a")!;
+  const wHubB = weightMap.get("p-hub-b")!;
+  const wBridge = weightMap.get("n-bridge")!;
+  const wIsoPair = weightMap.get("n-isolated-pair")!;
+  const wLeaf1 = weightMap.get("f-leaf-1")!;
+
+  assert.ok(wHubA.weight > wLeaf1.weight);
+  assert.ok(wHubA.scale3d > 1.2 && wLeaf1.scale3d < 1.05);
+  assert.ok(wHubA.scale2d > wLeaf1.scale2d);
+  // `#n-bridge` (degree 2, connected to two hubs + cross-doc) outweighs `#n-isolated-pair` (degree 2, connected only to leaves)
+  assert.equal(wBridge.totalDeg, 2);
+  assert.equal(wIsoPair.totalDeg, 2);
+  assert.ok(wBridge.twoHopNeighborScore > wIsoPair.twoHopNeighborScore);
+  assert.ok(wBridge.weight > wIsoPair.weight);
+
+  //     - Edge connecting two hubs (`Hub-to-Hub` Arterial Backbone) has much stronger width & idle boost than `Leaf-to-Leaf`
+  const backboneSalience = computeEdgeWeightSalience(wHubA.weight, wHubB.weight);
+  const leafBranchSalience = computeEdgeWeightSalience(wHubA.weight, wLeaf1.weight);
+  const minorEdgeSalience = computeEdgeWeightSalience(wLeaf1.weight, wIsoPair.weight);
+  assert.ok(backboneSalience.backboneWeight > leafBranchSalience.backboneWeight);
+  assert.ok(backboneSalience.widthBoost3d > leafBranchSalience.widthBoost3d);
+  assert.ok(leafBranchSalience.hubTouchWeight > minorEdgeSalience.hubTouchWeight);
+
+  //     - Idle `Hub-to-Leaf` edge tapers from the hub root (`startAlpha > endAlpha`) so large hubs radiate without hairball clutter
+  const idleHubToLeafProfile = computeEdgeEndpointFadeProfile({
+    sourceEmphMix: 0,
+    targetEmphMix: 0,
+    peakAlpha: 0.48,
+    unhighlightedAlpha: 0.18,
+    sourceNodeWeight: 0.95,
+    targetNodeWeight: 0.12,
+  });
+  assert.ok(idleHubToLeafProfile.startAlpha > idleHubToLeafProfile.endAlpha);
+  assert.equal(idleHubToLeafProfile.fadesTowardTarget, true);
 });
 
 test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch Lifecycle", async () => {

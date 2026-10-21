@@ -23,6 +23,7 @@ export interface SdfNodeSculptureInput {
   inSpotlight: boolean;
   emphasisMix?: number;
   spotlightMix?: number;
+  sculptureScale?: number;
   isDimmed?: boolean;
   animPhase: number;
 }
@@ -660,7 +661,7 @@ precision highp float;
 layout(location = 0) in vec2 a_corner;
 layout(location = 1) in vec4 a_posType;    // wx, wy, wz, archetypeCode
 layout(location = 2) in vec4 a_colorFocus; // r, g, b, focusFlags
-layout(location = 3) in vec2 a_extra;      // inSpotlight, animPhase
+layout(location = 3) in vec3 a_extra;      // inSpotlight, animPhase, sculptureScale
 
 uniform vec2 u_viewport;
 uniform float u_dpr;
@@ -675,7 +676,7 @@ uniform float u_perspK;
 out vec2 v_canvasWorld;
 flat out vec4 v_posType;
 flat out vec4 v_colorFocus;
-flat out vec2 v_extra;
+flat out vec3 v_extra;
 
 vec2 projectWorldToCanvas(vec3 w) {
   vec3 d = w - u_lookAt;
@@ -689,10 +690,11 @@ vec2 projectWorldToCanvas(vec3 w) {
 
 void main() {
   vec3 basePos = a_posType.xyz;
-  float rx = 40.0;
-  float ry = 40.0;
-  float zMin = -4.0;
-  float zMax = 58.0;
+  float nodeScale = clamp(a_extra.z > 0.1 ? a_extra.z : 1.0, 0.75, 1.55);
+  float rx = 40.0 * nodeScale;
+  float ry = 40.0 * nodeScale;
+  float zMin = -4.0 * nodeScale;
+  float zMax = 58.0 * nodeScale;
 
   vec3 c0 = basePos + vec3(-rx, -ry, zMin);
   vec3 c1 = basePos + vec3( rx, -ry, zMin);
@@ -737,7 +739,7 @@ precision highp float;
 in vec2 v_canvasWorld;
 flat in vec4 v_posType;
 flat in vec4 v_colorFocus;
-flat in vec2 v_extra;
+flat in vec3 v_extra;
 
 uniform vec3 u_lookAt;
 uniform vec3 u_rightAxis;
@@ -1162,6 +1164,8 @@ void main() {
   bool isDimmedDoc = rawSpotlight < -0.01;
   float inSpotlight = max(0.0, rawSpotlight);
   float animPhase = v_extra.y;
+  float nodeScale = clamp(v_extra.z > 0.1 ? v_extra.z : 1.0, 0.75, 1.55);
+  float invScale = 1.0 / nodeScale;
   float effTime = isDimmedDoc ? 0.0 : u_time;
 
   vec2 uv = v_canvasWorld - u_lookAt.xy;
@@ -1169,8 +1173,8 @@ void main() {
   vec3 raySlope = u_depthAxis + u_perspK * (uv.x * u_rightAxis + uv.y * u_screenDownAxis);
 
   float slopeZ = abs(raySlope.z) > 1e-4 ? raySlope.z : -1e-4;
-  float t0 = (nodeBase.z + 52.0 - pPlane.z) / slopeZ;
-  float t1 = (nodeBase.z - 4.0 - pPlane.z) / slopeZ;
+  float t0 = (nodeBase.z + 52.0 * nodeScale - pPlane.z) / slopeZ;
+  float t1 = (nodeBase.z - 4.0 * nodeScale - pPlane.z) / slopeZ;
   float tStart = min(t0, t1);
   float tEnd = max(t0, t1);
 
@@ -1186,14 +1190,15 @@ void main() {
 
   for (int i = 0; i < 40; i++) {
     vec3 p = ro + rd * t;
-    vec2 res = mapSculpture(p, arch, effTime, animPhase);
-    minDist = min(minDist, res.x);
-    if (res.x < 0.16) {
+    vec2 res = mapSculpture(p * invScale, arch, effTime, animPhase);
+    float scaledDist = res.x * nodeScale;
+    minDist = min(minDist, scaledDist);
+    if (scaledDist < 0.16) {
       hit = true;
       hitMat = res.y;
       break;
     }
-    t += res.x;
+    t += scaledDist;
     if (t > maxDist) break;
   }
 
@@ -1203,12 +1208,13 @@ void main() {
   }
 
   vec3 pHit = ro + rd * t;
-  vec3 N = calcNormal(pHit, arch, effTime, animPhase);
+  vec3 pLocal = pHit * invScale;
+  vec3 N = calcNormal(pLocal, arch, effTime, animPhase);
   vec3 V = normalize(-rd);
   vec3 Lkey = normalize(vec3(-0.48, -0.58, 0.66));
   vec3 Lrim = normalize(vec3(0.65, 0.52, 0.55));
   vec3 Hkey = normalize(V + Lkey);
-  float ao = calcSoftAO(pHit, N, arch, effTime, animPhase);
+  float ao = calcSoftAO(pLocal, N, arch, effTime, animPhase);
 
   vec3 bodyAlbedo;
   vec3 skyColor;
@@ -1302,7 +1308,7 @@ export class KeystoneSdfStudioRenderer {
   private nodeInstanceBuffer: WebGLBuffer | null = null;
 
   private slabInstanceData = new Float32Array(64 * 6);
-  private nodeInstanceData = new Float32Array(256 * 10);
+  private nodeInstanceData = new Float32Array(256 * 11);
   private slabBoundsUniformData = new Float32Array(16 * 4);
   private slabMetaUniformData = new Float32Array(16 * 2);
   private nodePosUniformData = new Float32Array(96 * 4);
@@ -1382,13 +1388,13 @@ export class KeystoneSdfStudioRenderer {
         gl.bindBuffer(gl.ARRAY_BUFFER, nInstBuf);
         gl.bufferData(gl.ARRAY_BUFFER, this.nodeInstanceData.byteLength, gl.DYNAMIC_DRAW);
         gl.enableVertexAttribArray(1);
-        gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 40, 0);
+        gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 44, 0);
         gl.vertexAttribDivisor(1, 1);
         gl.enableVertexAttribArray(2);
-        gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 40, 16);
+        gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 44, 16);
         gl.vertexAttribDivisor(2, 1);
         gl.enableVertexAttribArray(3);
-        gl.vertexAttribPointer(3, 2, gl.FLOAT, false, 40, 32);
+        gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 44, 32);
         gl.vertexAttribDivisor(3, 1);
 
         this.nodeVao = nVao;
@@ -1648,7 +1654,7 @@ export class KeystoneSdfStudioRenderer {
     const nodeCount = Math.min(scene.nodes.length, 256);
     for (let i = 0; i < nodeCount; i++) {
       const n = scene.nodes[i]!;
-      const off = i * 10;
+      const off = i * 11;
       this.nodeInstanceData[off + 0] = n.wx;
       this.nodeInstanceData[off + 1] = n.wy;
       this.nodeInstanceData[off + 2] = n.wz;
@@ -1662,6 +1668,7 @@ export class KeystoneSdfStudioRenderer {
         n.spotlightMix !== undefined ? 0.65 + 0.35 * n.spotlightMix : n.inSpotlight ? 1.0 : 0.65;
       this.nodeInstanceData[off + 8] = n.isDimmed ? -1.0 : spotVal;
       this.nodeInstanceData[off + 9] = n.animPhase;
+      this.nodeInstanceData[off + 10] = n.sculptureScale ?? 1.0;
     }
 
     gl.viewport(0, 0, scene.pixelWidth, scene.pixelHeight);
@@ -1675,7 +1682,7 @@ export class KeystoneSdfStudioRenderer {
 
     gl.bindVertexArray(this.nodeVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.nodeInstanceBuffer);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.nodeInstanceData.subarray(0, nodeCount * 10));
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.nodeInstanceData.subarray(0, nodeCount * 11));
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
     gl.bindVertexArray(null);
 

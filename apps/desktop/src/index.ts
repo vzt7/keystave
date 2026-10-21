@@ -39,6 +39,8 @@ export {
   hitTestTerritoryHeaderBox,
   getCustomTerritoryOffsetKey,
   getCustomNodePosKey,
+  computeSceneNodeWeights,
+  computeEdgeWeightSalience,
   computeEdgeEndpointFadeProfile,
   sampleEdgeFadeAlphaAtT,
   sampleEdgeParticleWeightAtT,
@@ -57,6 +59,8 @@ export {
   type LinkedSourceChipSpec,
   type CanvasNodeSelectionState,
   type TerritoryDragSnapshot,
+  type NodeStructuralWeightProfile,
+  type EdgeWeightSalienceProfile,
   type EdgeEndpointFadeProfile,
 } from "./browserEntry.ts";
 

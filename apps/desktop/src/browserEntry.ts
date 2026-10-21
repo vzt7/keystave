@@ -2361,6 +2361,9 @@ async function callIpc(
   command: string,
   payload: Record<string, unknown> = {},
 ): Promise<RuntimeSnapshot> {
+  if (typeof window === "undefined") {
+    return SNAP as unknown as RuntimeSnapshot;
+  }
   const tauriInvoke = getTauriInvoke();
   if (tauriInvoke) {
     const data = (await tauriInvoke("dispatch_ipc", { command, payload })) as RuntimeSnapshot;

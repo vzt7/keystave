@@ -47,3 +47,9 @@
 
 ### 2.5 Homologous `box-shadow` Interpolation
 - Containers that fade shadows in/out (such as `#obsidian-editor-pane`) must keep the exact same 4-shadow structure (2 outer + 2 `inset`) across rest and active states, setting outer shadow `rgba` alpha to `0` at rest. Never transition from/to `box-shadow: none`.
+
+### 2.6 2D ⇄ 3D Stage Depth Zoom-Through & Crossfade (`stepViewDimensionTransition`)
+- Switching between `2D` (`2d_workflow`) and `3D` (`3d_iso`, `3d_low`, `3d_west`, `3d_top`) executes a `300ms` direction-aware depth zoom-through transition (`evaluateViewDimensionTransitionMetrics`, `stepViewDimensionTransition`, `computeZoomThroughLayerTransform` in [`apps/desktop/src/browserEntry.ts`](../../apps/desktop/src/browserEntry.ts)):
+  - **2D → 3D (Diving into 3D Diorama)**: Outgoing 2D layer recedes (`fromScale: 1.0 -> 0.925`) while incoming 3D diorama descends into place (`toScale: 1.075 -> 1.0`, with a subtle `cameraPitch` settle).
+  - **3D → 2D (Ascending to 2D Blueprint)**: Outgoing 3D layer expands (`fromScale: 1.0 -> 1.075`) while incoming 2D blueprint rises into place (`toScale: 0.925 -> 1.0`).
+  - **Offscreen Energy-Conserving Crossfade**: Incoming scene is composited via a full-resolution offscreen buffer with `toAlpha = smoothstep(0, 1, p)` (`fromAlpha + toAlpha === 1.0` at all times, preventing internal x-ray transparency artifacts) and a subtle radial cloud veil (`cloudVeilAlpha = sin(π * p) * 0.14`) at peak crossfade. Mid-flight reversal mirrors `progress` (`1 - p`) without snapping.

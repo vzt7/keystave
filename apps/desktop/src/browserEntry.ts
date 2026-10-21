@@ -997,10 +997,129 @@ export interface NodeTemporalTransitionState {
 
 const nodeTemporalStateMap = new Map<string, NodeTemporalTransitionState>();
 
-// ── 3D Isometric Low-Poly Sandbox vs. 2D Workflow UX + Unified View Presets ──
+// ── 3D Isometric Low-Poly Sandbox vs. 2D Workflow UX + Unified View Presets & Stage Zoom-Through Transition ──
 let activeViewMode: "2d" | "3d" = "3d";
 let activeViewPreset: ViewPresetId = "3d_iso";
 let modeMorph = 1.0; // Smooth 0.0 (2D Workflow UX) <-> 1.0 (3D Low-Poly Sandbox)
+
+export interface ViewDimensionTransitionState {
+  fromMode: "2d" | "3d";
+  toMode: "2d" | "3d";
+  /** Normalized transition progress in `[0.0 .. 1.0]` (`1.0` = settled) */
+  progress: number;
+  isTransitioning: boolean;
+  /** Outgoing layer depth scale around viewport center (`2D->3D` recedes `1.0 -> 0.925`; `3D->2D` expands `1.0 -> 1.075`) */
+  fromScale: number;
+  /** Incoming layer depth scale around viewport center (`2D->3D` descends `1.075 -> 1.0`; `3D->2D` rises `0.925 -> 1.0`) */
+  toScale: number;
+  /** Outgoing layer opacity `[1.0 -> 0.0]` */
+  fromAlpha: number;
+  /** Incoming layer opacity `[0.0 -> 1.0]` */
+  toAlpha: number;
+  /** Mid-transition atmospheric cloud/depth sheen intensity `[0.0 -> 0.14 -> 0.0]` (`sin(π * p)`) */
+  cloudVeilAlpha: number;
+}
+
+export function evaluateViewDimensionTransitionMetrics(
+  fromMode: "2d" | "3d",
+  toMode: "2d" | "3d",
+  rawProgress: number,
+): ViewDimensionTransitionState {
+  const progress = Math.max(0, Math.min(1, Number.isFinite(rawProgress) ? rawProgress : 1));
+  if (fromMode === toMode || progress >= 0.999) {
+    return {
+      fromMode: toMode,
+      toMode,
+      progress: 1.0,
+      isTransitioning: false,
+      fromScale: 1.0,
+      toScale: 1.0,
+      fromAlpha: 0.0,
+      toAlpha: 1.0,
+      cloudVeilAlpha: 0.0,
+    };
+  }
+  const easeOut = 1 - Math.pow(1 - progress, 3);
+  const smoothP = progress * progress * (3 - 2 * progress);
+  const depthDelta = 0.075;
+  // 2D -> 3D dives downward into the 3D diorama (`2D: 1.0 -> 0.925`, `3D: 1.075 -> 1.0`).
+  // 3D -> 2D ascends upward to the 2D workflow blueprint (`3D: 1.0 -> 1.075`, `2D: 0.925 -> 1.0`).
+  const fromScale =
+    toMode === "3d" ? 1.0 - depthDelta * easeOut : 1.0 + depthDelta * easeOut;
+  const toScale =
+    toMode === "3d"
+      ? 1.0 + depthDelta - depthDelta * easeOut
+      : 1.0 - depthDelta + depthDelta * easeOut;
+  const toAlpha = smoothP;
+  const fromAlpha = 1.0 - toAlpha;
+  const cloudVeilAlpha = Math.sin(progress * Math.PI) * 0.14;
+  return {
+    fromMode,
+    toMode,
+    progress,
+    isTransitioning: true,
+    fromScale,
+    toScale,
+    fromAlpha,
+    toAlpha,
+    cloudVeilAlpha,
+  };
+}
+
+export function stepViewDimensionTransition(
+  prev: ViewDimensionTransitionState,
+  targetMode: "2d" | "3d",
+  dt: number,
+  durationSec = 0.3,
+): ViewDimensionTransitionState {
+  const safeDuration = Math.max(0.08, durationSec);
+  const safeDt = Number.isFinite(dt) ? Math.min(1.0, Math.max(0.0, dt)) : 0;
+  if (targetMode !== prev.toMode) {
+    if (prev.isTransitioning && prev.fromMode === targetMode) {
+      // Mid-flight reversal (`2D->3D` reversed to `3D->2D` mid-transition): mirror progress `1 - p`
+      const reversedStart = Math.max(0, Math.min(1, 1.0 - prev.progress));
+      const nextP = Math.min(1.0, reversedStart + safeDt / safeDuration);
+      return evaluateViewDimensionTransitionMetrics(prev.toMode, targetMode, nextP);
+    }
+    const nextP = Math.min(1.0, safeDt / safeDuration);
+    return evaluateViewDimensionTransitionMetrics(prev.toMode, targetMode, nextP);
+  }
+  if (!prev.isTransitioning || prev.progress >= 0.999) {
+    return evaluateViewDimensionTransitionMetrics(targetMode, targetMode, 1.0);
+  }
+  const stepDt = safeDt > 0 ? safeDt : 1 / 60;
+  const nextP = Math.min(1.0, prev.progress + stepDt / safeDuration);
+  return evaluateViewDimensionTransitionMetrics(prev.fromMode, prev.toMode, nextP);
+}
+
+export function computeZoomThroughLayerTransform(
+  basePanX: number,
+  basePanY: number,
+  baseZoom: number,
+  anchorScreenX: number,
+  anchorScreenY: number,
+  layerScale: number,
+): { panX: number; panY: number; zoom: number } {
+  const s = Number.isFinite(layerScale) && layerScale > 0 ? layerScale : 1.0;
+  return {
+    panX: anchorScreenX - (anchorScreenX - basePanX) * s,
+    panY: anchorScreenY - (anchorScreenY - basePanY) * s,
+    zoom: baseZoom * s,
+  };
+}
+
+let viewDimTransitionState: ViewDimensionTransitionState =
+  evaluateViewDimensionTransitionMetrics("3d", "3d", 1.0);
+let transitionOutgoingPanX = 54;
+let transitionOutgoingPanY = 38;
+let transitionOutgoingZoom = 0.92;
+let transitionOutgoingRig: KeystoneCameraRig3D | null = null;
+let offscreenTransitionCanvas: HTMLCanvasElement | null = null;
+let offscreenTransitionCtx: CanvasRenderingContext2D | null = null;
+
+export function getCurrentViewDimensionTransitionState(): ViewDimensionTransitionState {
+  return { ...viewDimTransitionState };
+}
 export type CanvasDocScopeMode = "project" | "file";
 let canvasScope: CanvasDocScopeMode = "project";
 let showProjectOverviewDrawer = false;
@@ -2084,7 +2203,15 @@ export function applyPersistedCanvasViewportState(
   if (state.viewMode === "2d" || state.viewMode === "3d") {
     activeViewMode = state.viewMode;
     modeMorph = activeViewMode === "3d" ? 1.0 : 0.0;
+    viewDimTransitionState = evaluateViewDimensionTransitionMetrics(
+      activeViewMode,
+      activeViewMode,
+      1.0,
+    );
   }
+  transitionOutgoingPanX = panX;
+  transitionOutgoingPanY = panY;
+  transitionOutgoingZoom = zoom;
   if (
     state.viewPreset === "2d_workflow" ||
     state.viewPreset === "3d_iso" ||
@@ -4813,6 +4940,7 @@ export function cycleVisualTheme() {
 
 
 export function applyViewPreset(preset: ViewPresetId, announce = true) {
+  const prevMode = activeViewMode;
   activeViewPreset = preset;
   if (preset === "2d_workflow") {
     activeViewMode = "2d";
@@ -4838,6 +4966,78 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
       void callIpc("set_viewport_dimension", { dimension: "3d" });
     }
   }
+
+  // Trigger Option C Stage Depth Zoom-Through & Crossfade Transition (`景深缩放穿云过渡`) when switching 2D ⇄ 3D
+  if (prevMode !== activeViewMode) {
+    transitionOutgoingPanX = panX;
+    transitionOutgoingPanY = panY;
+    transitionOutgoingZoom = zoom;
+    transitionOutgoingRig = activeSandboxCameraRig;
+
+    if (activeViewMode === "3d") {
+      // Enter 3D directly at target azimuth with a subtle vertical depth settle
+      cameraYaw = targetCameraYaw;
+      cameraPitch = Math.min(0.9, targetCameraPitch + 0.06);
+      activeSandboxCameraRig = new KeystoneCameraRig3D({
+        yaw: cameraYaw,
+        pitch: cameraPitch,
+        lookAtX: activeSandboxLookAtX,
+        lookAtY: activeSandboxLookAtY,
+        orthoBlend: 0.42,
+      });
+    }
+
+    // Re-anchor pan so the relative scene focus at the viewport center stays locked across 2D ⇄ 3D
+    if (SNAP && SNAP.scene) {
+      const canvasEl =
+        typeof document !== "undefined"
+          ? (document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null)
+          : null;
+      const rect = canvasEl?.getBoundingClientRect();
+      const vw = rect && rect.width > 80 ? rect.width : 1280;
+      const vh = rect && rect.height > 80 ? rect.height : 800;
+      const visCenterX = getVisibleCanvasCenterX(vw);
+      const visCenterY = vh * 0.48;
+      const aspect = vw / Math.max(1, vh);
+      const prevBounds = computeSceneTargetWorldBounds(
+        prevMode,
+        cameraYaw,
+        cameraPitch,
+        aspect,
+      );
+      const nextBounds = computeSceneTargetWorldBounds(
+        activeViewMode,
+        targetCameraYaw,
+        targetCameraPitch,
+        aspect,
+      );
+      const prevSpanX = Math.max(240, prevBounds.maxX - prevBounds.minX);
+      const prevSpanY = Math.max(200, prevBounds.maxY - prevBounds.minY);
+      const nextSpanX = Math.max(240, nextBounds.maxX - nextBounds.minX);
+      const nextSpanY = Math.max(200, nextBounds.maxY - nextBounds.minY);
+      const prevFocusWx = (visCenterX - targetPanX) / targetZoom;
+      const prevFocusWy = (visCenterY - targetPanY) / targetZoom;
+      const relX = (prevFocusWx - prevBounds.centerX) / prevSpanX;
+      const relY = (prevFocusWy - prevBounds.centerY) / prevSpanY;
+      const nextFocusWx = nextBounds.centerX + relX * nextSpanX;
+      const nextFocusWy = nextBounds.centerY + relY * nextSpanY;
+      targetPanX = visCenterX - nextFocusWx * targetZoom;
+      targetPanY = visCenterY - nextFocusWy * targetZoom;
+      panX = targetPanX;
+      panY = targetPanY;
+      panVelX = 0;
+      panVelY = 0;
+    }
+
+    viewDimTransitionState = stepViewDimensionTransition(
+      viewDimTransitionState,
+      activeViewMode,
+      0.0,
+      0.3,
+    );
+    modeMorph = activeViewMode === "3d" ? viewDimTransitionState.toAlpha : 1.0 - viewDimTransitionState.toAlpha;
+  }
+
   cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.78);
   saveCanvasViewportStateToStorage();
   syncUnifiedToolbarDropdownUi();
@@ -10710,53 +10910,175 @@ function startDioramaAndBoardLoop() {
     }
     activeSandboxCameraRig = nextRig;
 
-    const targetMorph = activeViewMode === "3d" ? 1.0 : 0.0;
-    modeMorph += (targetMorph - modeMorph) * (1 - Math.exp(-11.0 * dt));
-    if (Math.abs(targetMorph - modeMorph) < 0.002) {
-      modeMorph = targetMorph;
-    }
+    viewDimTransitionState = stepViewDimensionTransition(
+      viewDimTransitionState,
+      activeViewMode,
+      dt,
+      0.3,
+    );
+    modeMorph =
+      activeViewMode === "3d"
+        ? viewDimTransitionState.toAlpha
+        : 1.0 - viewDimTransitionState.toAlpha;
     lastFrameDt = dt;
-
-    ctx!.save();
-    ctx!.scale(dpr, dpr);
 
     const rawTheme = SNAP?.active_theme_id ?? "maquette";
     const { activeTheme: theme } = stepThemeTransition(rawTheme, dt);
 
-    // 1. Screen-Space Ambient Canvas Backdrop
-    drawScreenBackdrop(ctx!, w, h, theme, activeViewMode, animTick);
+    const renderModeLayerToCtx = (
+      targetCtx: CanvasRenderingContext2D,
+      mode: "2d" | "3d",
+      layerPanX: number,
+      layerPanY: number,
+      layerZoom: number,
+      layerRig: KeystoneCameraRig3D,
+    ) => {
+      const savedPanX = panX;
+      const savedPanY = panY;
+      const savedZoom = zoom;
+      const savedRig = activeSandboxCameraRig;
+      panX = layerPanX;
+      panY = layerPanY;
+      zoom = layerZoom;
+      activeSandboxCameraRig = layerRig;
+      try {
+        targetCtx.save();
+        targetCtx.scale(dpr, dpr);
+        drawScreenBackdrop(targetCtx, w, h, theme, mode, animTick);
+        targetCtx.save();
+        targetCtx.translate(layerPanX, layerPanY);
+        targetCtx.scale(layerZoom, layerZoom);
+        if (SNAP && SNAP.scene) {
+          if (mode === "2d") {
+            render2DWorkflowScene(
+              targetCtx,
+              theme,
+              animTick,
+              draggingNode?.nodeId ?? null,
+              w,
+              h,
+              draggingTerritory?.caseId ?? null,
+            );
+          } else {
+            render3DIsometricSandboxScene(
+              targetCtx,
+              theme,
+              animTick,
+              w,
+              h,
+              draggingNode?.nodeId ?? null,
+              draggingTerritory?.caseId ?? null,
+            );
+          }
+        }
+        targetCtx.restore();
+        targetCtx.restore();
+      } finally {
+        panX = savedPanX;
+        panY = savedPanY;
+        zoom = savedZoom;
+        activeSandboxCameraRig = savedRig;
+      }
+    };
 
-    // 2. Unified World-Space Affine Transform (Eliminates all font-size rounding & text jitter during zoom!)
-    ctx!.save();
-    ctx!.translate(panX, panY);
-    ctx!.scale(zoom, zoom);
+    if (
+      viewDimTransitionState.isTransitioning &&
+      viewDimTransitionState.fromMode !== viewDimTransitionState.toMode
+    ) {
+      // Option C: Stage Depth Zoom-Through & Crossfade Transition (`景深缩放穿云过渡`)
+      const outXf = computeZoomThroughLayerTransform(
+        transitionOutgoingPanX,
+        transitionOutgoingPanY,
+        transitionOutgoingZoom,
+        visCenterX,
+        visCenterY,
+        viewDimTransitionState.fromScale,
+      );
+      const inXf = computeZoomThroughLayerTransform(
+        panX,
+        panY,
+        zoom,
+        visCenterX,
+        visCenterY,
+        viewDimTransitionState.toScale,
+      );
 
-    if (SNAP && SNAP.scene) {
-      if (activeViewMode === "2d") {
-        render2DWorkflowScene(
-          ctx!,
-          theme,
-          animTick,
-          draggingNode?.nodeId ?? null,
-          w,
-          h,
-          draggingTerritory?.caseId ?? null,
+      // 1. Render receding/ascending outgoing dimension layer onto main canvas
+      renderModeLayerToCtx(
+        ctx!,
+        viewDimTransitionState.fromMode,
+        outXf.panX,
+        outXf.panY,
+        outXf.zoom,
+        transitionOutgoingRig ?? activeSandboxCameraRig,
+      );
+
+      // 2. Render incoming dimension layer onto offscreen buffer and cross-dissolve on top
+      if (!offscreenTransitionCanvas && typeof document !== "undefined") {
+        offscreenTransitionCanvas = document.createElement("canvas");
+        offscreenTransitionCtx = offscreenTransitionCanvas.getContext("2d");
+      }
+      if (offscreenTransitionCanvas && offscreenTransitionCtx) {
+        const pxW = canvas!.width || Math.round(w * dpr);
+        const pxH = canvas!.height || Math.round(h * dpr);
+        if (
+          offscreenTransitionCanvas.width !== pxW ||
+          offscreenTransitionCanvas.height !== pxH
+        ) {
+          offscreenTransitionCanvas.width = pxW;
+          offscreenTransitionCanvas.height = pxH;
+        }
+        offscreenTransitionCtx.setTransform(1, 0, 0, 1, 0, 0);
+        offscreenTransitionCtx.clearRect(0, 0, pxW, pxH);
+        renderModeLayerToCtx(
+          offscreenTransitionCtx,
+          viewDimTransitionState.toMode,
+          inXf.panX,
+          inXf.panY,
+          inXf.zoom,
+          activeSandboxCameraRig,
         );
+
+        ctx!.save();
+        ctx!.setTransform(1, 0, 0, 1, 0, 0);
+        ctx!.globalAlpha = viewDimTransitionState.toAlpha;
+        ctx!.drawImage(offscreenTransitionCanvas, 0, 0);
+        ctx!.restore();
       } else {
-        render3DIsometricSandboxScene(
+        renderModeLayerToCtx(
           ctx!,
-          theme,
-          animTick,
-          w,
-          h,
-          draggingNode?.nodeId ?? null,
-          draggingTerritory?.caseId ?? null,
+          viewDimTransitionState.toMode,
+          inXf.panX,
+          inXf.panY,
+          inXf.zoom,
+          activeSandboxCameraRig,
         );
       }
-    }
 
-    ctx!.restore();
-    ctx!.restore();
+      // 3. Subtle radial atmospheric cloud/depth sheen (`穿云景深雾化光晕`) at peak zoom-through
+      if (viewDimTransitionState.cloudVeilAlpha > 0.005) {
+        ctx!.save();
+        ctx!.scale(dpr, dpr);
+        const veilR = Math.hypot(w, h) * 0.62;
+        const grad = ctx!.createRadialGradient(
+          visCenterX,
+          visCenterY,
+          veilR * 0.08,
+          visCenterX,
+          visCenterY,
+          veilR,
+        );
+        const veilA = viewDimTransitionState.cloudVeilAlpha;
+        grad.addColorStop(0.0, `rgba(129, 140, 248, ${(veilA * 0.45).toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(56, 189, 248, ${(veilA * 0.22).toFixed(3)})`);
+        grad.addColorStop(1.0, `rgba(9, 11, 18, ${(veilA * 0.85).toFixed(3)})`);
+        ctx!.fillStyle = grad;
+        ctx!.fillRect(0, 0, w, h);
+        ctx!.restore();
+      }
+    } else {
+      renderModeLayerToCtx(ctx!, activeViewMode, panX, panY, zoom, activeSandboxCameraRig);
+    }
     requestAnimationFrame(renderFrame);
   }
 

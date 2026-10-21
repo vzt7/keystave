@@ -7310,7 +7310,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <option value="tabletop" data-i18n="theme.tabletop">赛博夜城</option>
         <option value="terrain" data-i18n="theme.terrain">纪念碑绿洲</option>
       </select>
-      <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" data-drawer-mode="pinned" data-drawer-hover="false" data-last-expand-mode="pinned" aria-expanded="true" title="右侧面板：固定展开（点击收起面板 · 临时展开时点击外部自动关闭）">
+      <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" data-drawer-mode="temporary" data-drawer-hover="false" data-last-expand-mode="temporary" aria-expanded="true" title="临时展开">
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layout_right_line" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2.5"/><g class="drawer-icon-glyph drawer-icon-closed"><line x1="15" x2="15" y1="3" y2="21"/><path class="drawer-toggle-chevron" d="m10.5 9.5-2.5 2.5 2.5 2.5"/></g><g class="drawer-icon-glyph drawer-icon-temporary"><rect x="13.2" y="5.8" width="5.3" height="12.4" rx="1.3" fill="currentColor" fill-opacity="0.18"/><path d="m7.2 9.5 2.5 2.5-2.5 2.5"/></g><g class="drawer-icon-glyph drawer-icon-pinned"><path d="M15 3h3.5A2.5 2.5 0 0 1 21 5.5v13a2.5 2.5 0 0 1-2.5 2.5H15V3Z" fill="currentColor" fill-opacity="0.28" stroke="none"/><line x1="15" x2="15" y1="3" y2="21"/><path d="M7.2 8.5h3.6M7.8 8.5v2.8l-1.3 1.7h5l-1.3-1.7V8.5M9 13v3.8"/></g></svg>
       </button>
     </div>
@@ -7657,7 +7657,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
       <!-- Layer B: Right Content-Area Drawer (occupies real width 300-920px in Canvas mode, default 560px; full-bleed in Preview / Agent Focus mode).
            Hosts two views behind one segmented switch: 文档 (pure document container) | 助理 (docked Agent panel). -->
-      <section class="obsidian-editor-pane canvas-doc-drawer" id="obsidian-editor-pane" data-drawer-state="expanded" data-drawer-expand-mode="pinned" data-drawer-cycle="temporary-pinned-closed" data-drawer-layout="real-width-content-drawer" data-expand-trigger="hover-plus-click" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click" data-right-view="doc">
+      <section class="obsidian-editor-pane canvas-doc-drawer" id="obsidian-editor-pane" data-drawer-state="expanded" data-drawer-expand-mode="temporary" data-drawer-cycle="temporary-pinned-closed" data-drawer-layout="real-width-content-drawer" data-expand-trigger="hover-plus-click" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click" data-right-view="doc">
         <div class="drawer-edge-grip" role="separator" aria-orientation="vertical"></div>
         <header class="drawer-head">
           <div class="drawer-view-seg" id="drawer-view-seg" role="tablist" aria-label="Right panel view" data-overflow-x="scroll-hidden">

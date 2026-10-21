@@ -1117,19 +1117,26 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   //    - Supports hover preview when closed + auto-close on mouse leave (unless clicked inside during hover)
   //    - Cycles sequentially through `临时展开 (temporary) → 固定展开 (pinned) → 收起 (closed)`
   //    - Auto-closes on outside click in `temporary` mode, stays open on outside click in `pinned` mode
-  //    - Remembers `lastExpandMode` when expanded from other triggers (`expand_from_other`)
-  assert.ok(hudHtml.includes('data-drawer-mode="pinned"'));
-  assert.ok(hudHtml.includes('data-last-expand-mode="pinned"'));
+  //    - Defaults to `temporary` when expanded from non-manual-toggle-button triggers (`expandRightDrawer` / `expand_from_other`) unless `"pinned"` is explicitly declared
+  assert.ok(hudHtml.includes('data-drawer-mode="temporary"'));
+  assert.ok(hudHtml.includes('data-last-expand-mode="temporary"'));
   assert.ok(hudHtml.includes("drawer-icon-closed"));
   assert.ok(hudHtml.includes("drawer-icon-temporary"));
   assert.ok(hudHtml.includes("drawer-icon-pinned"));
   assert.ok(hudHtml.includes('id="ks-right-drawer-tooltip"'));
   assert.equal(hudHtml.includes('id="right-drawer-mode-label"'), false);
-  assert.ok(hudHtml.includes('data-drawer-expand-mode="pinned"'));
+  assert.ok(hudHtml.includes('data-drawer-expand-mode="temporary"'));
   assert.ok(hudHtml.includes('data-drawer-cycle="temporary-pinned-closed"'));
 
-  const { stepRightDrawerState, stepRightDrawerToggleState, computeDrawerSegSliderStyle } =
-    await import("./index.ts");
+  const {
+    stepRightDrawerState,
+    stepRightDrawerToggleState,
+    expandRightDrawer,
+    closeRightDrawer,
+    computeDrawerSegSliderStyle,
+  } = await import("./index.ts");
+  assert.equal(typeof expandRightDrawer, "function");
+  assert.equal(typeof closeRightDrawer, "function");
   assert.deepEqual(stepRightDrawerToggleState("canvas", "expanded"), {
     stageMode: "canvas",
     drawerState: "closed",
@@ -1180,27 +1187,21 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(rState.drawerState, "closed");
   assert.equal(rState.hoverOpen, false);
 
-  // (b) Hovering and clicking inside `#obsidian-editor-pane` locks the drawer open in `lastExpandMode` ("pinned") so mouse leave does not close it
+  // (b) Hovering and clicking inside `#obsidian-editor-pane` locks the drawer open in `temporary` mode by default so mouse leave does not close it, and outside click closes it
   rState = stepRightDrawerState(rState, "hover_enter");
   rState = stepRightDrawerState(rState, "click_inside");
   assert.equal(rState.isOpen, true);
   assert.equal(rState.hoverOpen, false);
   assert.equal(rState.hoverClickedInside, true);
-  assert.equal(rState.expandMode, "pinned");
+  assert.equal(rState.expandMode, "temporary");
   rState = stepRightDrawerState(rState, "hover_leave_timeout");
   assert.equal(rState.isOpen, true);
   assert.equal(rState.drawerState, "expanded");
-
-  // (c) In `pinned` mode, clicking outside does NOT close the drawer; clicking `#toggle-right-drawer-btn` closes it
   rState = stepRightDrawerState(rState, "click_outside");
-  assert.equal(rState.isOpen, true);
-  assert.equal(rState.drawerState, "expanded");
-  rState = stepRightDrawerState(rState, "click_toggle_btn");
   assert.equal(rState.isOpen, false);
   assert.equal(rState.drawerState, "closed");
-  assert.equal(rState.lastExpandMode, "pinned");
 
-  // (d) 3-step sequential cycle on `#toggle-right-drawer-btn`: `closed -> temporary -> pinned -> closed`
+  // (c) 3-step sequential cycle on `#toggle-right-drawer-btn`: `closed -> temporary -> pinned -> closed`
   //     (even if `hover_enter` just fired as the pointer entered the button before clicking)
   rState = stepRightDrawerState(rState, "hover_enter");
   rState = stepRightDrawerState(rState, "click_toggle_btn");
@@ -1209,30 +1210,48 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(rState.lastExpandMode, "temporary");
   assert.equal(rState.hoverOpen, false);
 
-  // In `temporary` mode, clicking outside auto-closes the drawer while preserving `lastExpandMode = "temporary"`
-  rState = stepRightDrawerState(rState, "click_outside");
-  assert.equal(rState.isOpen, false);
-  assert.equal(rState.drawerState, "closed");
-  assert.equal(rState.lastExpandMode, "temporary");
-
-  // Expanding from another trigger (`expand_from_other`, e.g. clicking a doc or node) remembers `lastExpandMode = "temporary"`
-  rState = stepRightDrawerState(rState, "expand_from_other");
-  assert.equal(rState.isOpen, true);
-  assert.equal(rState.expandMode, "temporary");
-  assert.equal(rState.lastExpandMode, "temporary");
-
   // Clicking `#toggle-right-drawer-btn` while in `temporary` mode switches to `pinned` (`固定展开`)
   rState = stepRightDrawerState(rState, "click_toggle_btn");
   assert.equal(rState.isOpen, true);
   assert.equal(rState.expandMode, "pinned");
   assert.equal(rState.lastExpandMode, "pinned");
 
-  // Closing from `pinned` via `#toggle-right-drawer-btn` and then expanding from another trigger remembers `lastExpandMode = "pinned"`
+  // In `pinned` mode, clicking outside does NOT close the drawer; clicking `#toggle-right-drawer-btn` closes it
+  rState = stepRightDrawerState(rState, "click_outside");
+  assert.equal(rState.isOpen, true);
+  assert.equal(rState.drawerState, "expanded");
   rState = stepRightDrawerState(rState, "click_toggle_btn");
   assert.equal(rState.isOpen, false);
+  assert.equal(rState.drawerState, "closed");
+
+  // (d) Expanding from any non-manual-toggle-button trigger (`expand_from_other`) defaults to `"temporary"` even after closing from `"pinned"`
   rState = stepRightDrawerState(rState, "expand_from_other");
   assert.equal(rState.isOpen, true);
+  assert.equal(rState.expandMode, "temporary");
+  assert.equal(rState.lastExpandMode, "temporary");
+
+  // In `temporary` mode, clicking outside auto-closes the drawer
+  rState = stepRightDrawerState(rState, "click_outside");
+  assert.equal(rState.isOpen, false);
+  assert.equal(rState.drawerState, "closed");
+
+  // Unless `"pinned"` is explicitly declared (`stepRightDrawerState(rState, "expand_from_other", "pinned")` / `expandRightDrawer({ mode: "pinned" })`)
+  rState = stepRightDrawerState(rState, "expand_from_other", "pinned");
+  assert.equal(rState.isOpen, true);
   assert.equal(rState.expandMode, "pinned");
+  assert.equal(rState.lastExpandMode, "pinned");
+
+  // Unified imperative helpers (`expandRightDrawer` / `closeRightDrawer`)
+  const closedViaHelper = closeRightDrawer({ persist: false });
+  assert.equal(closedViaHelper.isOpen, false);
+  assert.equal(closedViaHelper.drawerState, "closed");
+  const defaultExpandedViaHelper = expandRightDrawer({ persist: false });
+  assert.equal(defaultExpandedViaHelper.isOpen, true);
+  assert.equal(defaultExpandedViaHelper.expandMode, "temporary");
+  closeRightDrawer({ persist: false });
+  const pinnedExpandedViaHelper = expandRightDrawer({ mode: "pinned", persist: false });
+  assert.equal(pinnedExpandedViaHelper.isOpen, true);
+  assert.equal(pinnedExpandedViaHelper.expandMode, "pinned");
 
   // 7. Drawer header (`#drawer-view-seg`) has no right-side 3-icon action buttons and supports N-button horizontal overflow with hidden scrollbar
   assert.ok(hudHtml.includes('id="drawer-view-seg"'));
@@ -1332,6 +1351,9 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     computeTerritoryCaptionLayout3D,
     computeProjectSpatialLayout,
     setSpatialLayoutAlgorithm,
+    applyViewPreset,
+    cycleViewPresetOrMode,
+    VIEW_PRESET_CYCLE_ORDER,
     getCurrentSettledCanvasViewportState,
     applyPersistedCanvasViewportState,
     saveCanvasViewportStateToStorage,
@@ -2097,6 +2119,34 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(restoredProjA.viewPreset, "3d_low");
   assert.equal(restoredProjA.layoutAlgo, "radial_hub");
   assert.equal(loadCanvasViewportStateFromStorage("proj-orion-lore")?.zoom, 0.68);
+
+  // (i) View Preset Cycle Order (`cycleViewPresetOrMode`):
+  //     - Cycles strictly in the top-to-bottom droplist order: `2d_workflow -> 3d_iso -> 3d_low -> 3d_west -> 3d_top -> 2d_workflow`
+  assert.deepEqual(VIEW_PRESET_CYCLE_ORDER, [
+    "2d_workflow",
+    "3d_iso",
+    "3d_low",
+    "3d_west",
+    "3d_top",
+  ]);
+  const droplistPresetMatches = Array.from(
+    hudHtml.matchAll(/data-view-preset="([^"]+)"/g),
+    (m) => m[1],
+  );
+  assert.deepEqual(droplistPresetMatches, [
+    "2d_workflow",
+    "3d_iso",
+    "3d_low",
+    "3d_west",
+    "3d_top",
+  ]);
+  applyViewPreset("2d_workflow", false);
+  assert.equal(getCurrentSettledCanvasViewportState().viewPreset, "2d_workflow");
+  assert.equal(cycleViewPresetOrMode(), "3d_iso");
+  assert.equal(cycleViewPresetOrMode(), "3d_low");
+  assert.equal(cycleViewPresetOrMode(), "3d_west");
+  assert.equal(cycleViewPresetOrMode(), "3d_top");
+  assert.equal(cycleViewPresetOrMode(), "2d_workflow");
 
   // Restore default state for subsequent tests
   applyPersistedCanvasViewportState({

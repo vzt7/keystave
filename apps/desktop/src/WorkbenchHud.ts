@@ -9,9 +9,9 @@ import type { WorkbenchHudSnapshot } from "./types.ts";
  * - Heptabase Card Whiteboard + Aeon Precision Timeline Ruler on the right split pane
  */
 export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
-  const dimButton = (dim: "2d" | "2.5d" | "3d", label: string) => {
+  const dimButton = (dim: "2d" | "2.5d" | "3d", label: string, preset: string) => {
     const isActive = snapshot.active_dimension === dim;
-    return `<button data-ipc="set_viewport_dimension" data-dimension="${dim}" class="dim-btn ${isActive ? "active" : ""}">${label}</button>`;
+    return `<button data-ipc="set_viewport_dimension" data-dimension="${dim}" data-view-preset="${preset}" class="dim-btn ${isActive ? "active" : ""}">${label}</button>`;
   };
 
   const fileListHtml = snapshot.vault_files
@@ -81,9 +81,11 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <span>${snapshot.active_dimension === "2d" ? "2D Workflow" : "2.5D Iso"}</span>
         </button>
         <div class="ks-toolbar-droplist" id="view-mode-droplist-menu" role="menu">
-          ${dimButton("2d", "2D Workflow")}
-          ${dimButton("2.5d", "2.5D Iso Sandbox")}
-          ${dimButton("3d", "3D Sandbox")}
+          ${dimButton("2d", "2D Workflow", "2d_workflow")}
+          ${dimButton("2.5d", "2.5D Iso Sandbox", "3d_iso")}
+          ${dimButton("3d", "3D Sandbox", "3d_low")}
+          <button type="button" class="ks-droplist-item" data-view-preset="3d_west">3D West Corridor</button>
+          <button type="button" class="ks-droplist-item" data-view-preset="3d_top">3D Top Overview</button>
         </div>
       </div>
       <div class="ks-toolbar-dropdown layout-dropdown" id="layout-dropdown-wrap" data-hover-droplist="true" data-click-action="cycle-layout" data-active-reclick="reset-positions">
@@ -120,7 +122,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <button data-ipc="set_visual_theme" data-theme="tabletop">Tabletop</button>
         <button data-ipc="set_visual_theme" data-theme="terrain">Terrain</button>
       </div>
-      <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" data-drawer-mode="pinned" data-drawer-hover="false" data-last-expand-mode="pinned" aria-expanded="true" title="右侧面板：固定展开（点击收起面板 · 临时展开时点击外部自动关闭）">${Icons.rightSidebar}</button>
+      <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" data-drawer-mode="temporary" data-drawer-hover="false" data-last-expand-mode="temporary" aria-expanded="true" title="临时展开">${Icons.rightSidebar}</button>
     </div>
   </header>
 
@@ -255,7 +257,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         </div>
       </section>
 
-      <section class="obsidian-editor-pane canvas-doc-drawer" data-drawer-state="expanded" data-drawer-expand-mode="pinned" data-drawer-cycle="temporary-pinned-closed" data-drawer-layout="real-width-content-drawer" data-expand-trigger="hover-plus-click" data-drawer-container="pure-doc-drag-width" data-drawer-border="faded-unhovered" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click" data-drawer-state-memory="preserved" data-view-switch="gpu-translate3d-crossfade" data-preview-bleed="100%" data-right-view="doc" data-agent-workbench="true" data-external-agent-bridge="true">
+      <section class="obsidian-editor-pane canvas-doc-drawer" data-drawer-state="expanded" data-drawer-expand-mode="temporary" data-drawer-cycle="temporary-pinned-closed" data-drawer-layout="real-width-content-drawer" data-expand-trigger="hover-plus-click" data-drawer-container="pure-doc-drag-width" data-drawer-border="faded-unhovered" data-drawer-rest="tucked-ghosted" data-drawer-shadow="hover-or-expanded-only" data-drawer-resizable="300-920" data-drawer-resize-snap="expand@360,collapse@300,tuck@48" data-drawer-grip="faded-expanded-hover-reveal" data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click" data-drawer-state-memory="preserved" data-view-switch="gpu-translate3d-crossfade" data-preview-bleed="100%" data-right-view="doc" data-agent-workbench="true" data-external-agent-bridge="true">
         <header class="drawer-head">
           <div class="drawer-view-seg" id="drawer-view-seg" role="tablist" data-overflow-x="scroll-hidden">
             <span class="drawer-seg-slider" aria-hidden="true"></span>

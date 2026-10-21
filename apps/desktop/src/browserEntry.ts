@@ -858,6 +858,7 @@ export function applyLanguage(lang: LangCode) {
 }
 
 function syncSettingsSummaryPill() {
+  if (typeof document === "undefined") return;
   const pill = document.getElementById("sidebar-settings-summary-pill");
   if (!pill) return;
   const langLabel = currentLang === "zh" ? "中文" : "EN";
@@ -866,6 +867,7 @@ function syncSettingsSummaryPill() {
 }
 
 function updateLegendHintText() {
+  if (typeof document === "undefined") return;
   const hintEl = document.querySelector<HTMLElement>('[data-i18n^="legend.hint"]');
   if (hintEl) {
     const key = activeViewMode === "3d" ? "legend.hint3d" : "legend.hint2d";
@@ -943,8 +945,8 @@ let rightDrawerState: RightDrawerOpenState = {
   stageMode: "canvas",
   drawerState: "expanded",
   isOpen: true,
-  expandMode: "pinned",
-  lastExpandMode: "pinned",
+  expandMode: "temporary",
+  lastExpandMode: "temporary",
   hoverOpen: false,
   hoverClickedInside: false,
 };
@@ -2316,6 +2318,7 @@ export function showSidebarHoverTooltip(
 }
 
 export function hideSidebarHoverTooltip() {
+  if (typeof document === "undefined") return;
   const tipEl = document.getElementById("ks-sidebar-tooltip");
   if (tipEl) {
     tipEl.classList.remove("visible");
@@ -2323,6 +2326,7 @@ export function hideSidebarHoverTooltip() {
 }
 
 export function showToast(message: string, badge = "KEYSTONE") {
+  if (typeof document === "undefined") return;
   const container = document.getElementById("ks-toast-container");
   if (!container) return;
   const toast = document.createElement("div");
@@ -2424,17 +2428,18 @@ function canvasDrawerVisibleWidth(state: "closed" | "peek" | "expanded" = canvas
  * Pure state machine for the Right Drawer (`#obsidian-editor-pane`) & Top-Right Toggle (`#toggle-right-drawer-btn`):
  * 1. Hovering `#toggle-right-drawer-btn` when closed (`hover_enter`) opens the drawer in hover-preview (`hoverOpen = true, hoverClickedInside = false`).
  *    Leaving both the button and the drawer (`hover_leave_timeout`) auto-closes it unless the user clicked inside (`click_inside`).
- *    Clicking inside the drawer while hover-previewing (`click_inside`) keeps it open in `lastExpandMode` so mouse-leave no longer closes it.
+ *    Clicking inside the drawer while hover-previewing (`click_inside`) keeps it open in `"temporary"` mode (unless `explicitMode === "pinned"` is declared) so mouse-leave no longer closes it.
  * 2. Clicking `#toggle-right-drawer-btn` (`click_toggle_btn`) cycles sequentially:
  *    `收起 (closed) → 临时展开 (temporary) → 固定展开 (pinned) → 收起 (closed)`.
  * 3. In `临时展开` (`temporary`), clicking outside (`click_outside`), pressing `Esc`, or clicking the left grip auto-closes the drawer.
  *    In `固定展开` (`pinned`), clicking outside does NOT close the drawer; the user must manually click `#toggle-right-drawer-btn` to close it.
- * 4. Expanding from any other trigger (`expand_from_other`: clicking a doc, node `@source` chip, mutation Diff card, `Cmd+K`/`Cmd+J`, etc.)
- *    restores the remembered `lastExpandMode` (`"temporary"` or `"pinned"`).
+ * 4. Expanding from any non-manual-toggle-button trigger (`expand_from_other` via unified `expandRightDrawer(options)`)
+ *    defaults to `"temporary"` (`临时展开`) unless `explicitMode === "pinned"` (`{ mode: "pinned" }`) is explicitly declared.
  */
 export function stepRightDrawerState(
   prev: RightDrawerOpenState,
   action: RightDrawerOpenAction,
+  explicitMode?: RightDrawerExpandMode,
 ): RightDrawerOpenState {
   if (action === "hover_enter") {
     if (prev.stageMode === "preview" || prev.drawerState === "expanded") {
@@ -2473,12 +2478,14 @@ export function stepRightDrawerState(
 
   if (action === "click_inside") {
     if (prev.hoverOpen) {
+      const nextMode: RightDrawerExpandMode = explicitMode ?? "temporary";
       return {
         ...prev,
         stageMode: "canvas",
         drawerState: "expanded",
         isOpen: true,
-        expandMode: prev.lastExpandMode,
+        expandMode: nextMode,
+        lastExpandMode: nextMode,
         hoverOpen: false,
         hoverClickedInside: true,
       };
@@ -2504,12 +2511,16 @@ export function stepRightDrawerState(
   }
 
   if (action === "expand_from_other") {
+    const nextMode: RightDrawerExpandMode =
+      explicitMode ??
+      (prev.drawerState === "expanded" && !prev.hoverOpen ? prev.expandMode : "temporary");
     return {
       ...prev,
       stageMode: prev.stageMode === "preview" ? "preview" : "canvas",
       drawerState: "expanded",
       isOpen: true,
-      expandMode: prev.lastExpandMode,
+      expandMode: nextMode,
+      lastExpandMode: nextMode,
       hoverOpen: false,
       hoverClickedInside: false,
     };
@@ -2721,7 +2732,11 @@ function syncRightDrawerToggleBtn() {
   }
 }
 
-function applyRightDrawerState(action: RightDrawerOpenAction, persist = true) {
+function applyRightDrawerState(
+  action: RightDrawerOpenAction,
+  persist = true,
+  explicitMode?: RightDrawerExpandMode,
+): RightDrawerOpenState {
   rightDrawerState = stepRightDrawerState(
     {
       ...rightDrawerState,
@@ -2730,38 +2745,94 @@ function applyRightDrawerState(action: RightDrawerOpenAction, persist = true) {
       isOpen: activeStageMode === "preview" || canvasDrawerState === "expanded",
     },
     action,
+    explicitMode,
   );
   if (activeStageMode !== rightDrawerState.stageMode) {
     activeStageMode = rightDrawerState.stageMode;
-    const stageEl = document.getElementById("unified-main-stage");
-    if (stageEl) {
-      stageEl.setAttribute("data-stage-mode", activeStageMode);
+    if (typeof document !== "undefined") {
+      const stageEl = document.getElementById("unified-main-stage");
+      if (stageEl) {
+        stageEl.setAttribute("data-stage-mode", activeStageMode);
+      }
+      syncStageToggleButtons();
     }
-    syncStageToggleButtons();
   }
   canvasDrawerState = rightDrawerState.drawerState;
-  const editorPane = document.getElementById("obsidian-editor-pane");
-  if (editorPane) {
-    editorPane.setAttribute("data-drawer-state", canvasDrawerState);
-    editorPane.setAttribute("data-drawer-expand-mode", rightDrawerState.expandMode);
-    if (rightDrawerState.hoverOpen) {
-      editorPane.setAttribute("data-drawer-hover", "true");
-    } else {
-      editorPane.removeAttribute("data-drawer-hover");
+  if (typeof document !== "undefined") {
+    const editorPane = document.getElementById("obsidian-editor-pane");
+    if (editorPane) {
+      editorPane.setAttribute("data-drawer-state", canvasDrawerState);
+      editorPane.setAttribute("data-drawer-expand-mode", rightDrawerState.expandMode);
+      if (rightDrawerState.hoverOpen) {
+        editorPane.setAttribute("data-drawer-hover", "true");
+      } else {
+        editorPane.removeAttribute("data-drawer-hover");
+      }
     }
+    const stageEl = document.getElementById("unified-main-stage");
+    if (stageEl) {
+      stageEl.setAttribute("data-drawer-state", canvasDrawerState);
+      stageEl.setAttribute("data-drawer-expand-mode", rightDrawerState.expandMode);
+    }
+    syncRightDrawerToggleBtn();
   }
-  const stageEl = document.getElementById("unified-main-stage");
-  if (stageEl) {
-    stageEl.setAttribute("data-drawer-state", canvasDrawerState);
-    stageEl.setAttribute("data-drawer-expand-mode", rightDrawerState.expandMode);
-  }
-  syncRightDrawerToggleBtn();
   if (persist) {
     saveRightDrawerStateToStorage();
   }
-  requestAnimationFrame(() => {
-    editorView?.requestMeasure();
-  });
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      editorView?.requestMeasure();
+    });
+  }
+  return rightDrawerState;
+}
+
+export interface RightDrawerExpandOptions {
+  /**
+   * Expand mode for the drawer.
+   * Defaults to `"temporary"` for all non-manual-toggle-button expansions unless `"pinned"` is explicitly declared.
+   */
+  mode?: RightDrawerExpandMode;
+  /** Optional right panel view (`"doc"` | `"agent"`) to switch to before expanding. */
+  view?: RightPanelView;
+  /** If true, exits full-bleed `"preview"` mode back to `"canvas"` mode before expanding the drawer. */
+  exitPreviewToCanvas?: boolean;
+  /** Whether to persist state to localStorage (default `true`). */
+  persist?: boolean;
+}
+
+/**
+ * Unified entry point for all non-manual-toggle-button right drawer expansions.
+ * Defaults to `"temporary"` (`临时展开`) unless `{ mode: "pinned" }` is explicitly specified.
+ */
+export function expandRightDrawer(options: RightDrawerExpandOptions = {}): RightDrawerOpenState {
+  if (rightDrawerHoverCloseTimer) {
+    clearTimeout(rightDrawerHoverCloseTimer);
+    rightDrawerHoverCloseTimer = null;
+  }
+  if (options.view) {
+    setRightPanelView(options.view);
+  }
+  if (options.exitPreviewToCanvas && activeStageMode === "preview") {
+    setStageMode("canvas");
+  }
+  if (activeStageMode === "canvas" || options.mode) {
+    return applyRightDrawerState("expand_from_other", options.persist ?? true, options.mode);
+  }
+  return rightDrawerState;
+}
+
+export function closeRightDrawer(
+  options: { exitPreviewToCanvas?: boolean; persist?: boolean } = {},
+): RightDrawerOpenState {
+  if (rightDrawerHoverCloseTimer) {
+    clearTimeout(rightDrawerHoverCloseTimer);
+    rightDrawerHoverCloseTimer = null;
+  }
+  if (options.exitPreviewToCanvas && activeStageMode === "preview") {
+    setStageMode("canvas");
+  }
+  return applyRightDrawerState("close", options.persist ?? true);
 }
 
 export function toggleRightDrawer() {
@@ -2813,9 +2884,12 @@ function loadRightDrawerStateFromStorage() {
       }
     }
     if (parsed.drawerState === "closed" || parsed.drawerState === "peek") {
-      setCanvasDrawerState("closed");
+      closeRightDrawer({ persist: false });
     } else if (parsed.drawerState === "expanded") {
-      setCanvasDrawerState("expanded");
+      expandRightDrawer({
+        mode: parsed.expandMode === "pinned" ? "pinned" : "temporary",
+        persist: false,
+      });
     }
     if (parsed.rightView === "doc" || parsed.rightView === "agent") {
       setRightPanelView(parsed.rightView);
@@ -2963,14 +3037,21 @@ export function setStageMode(mode: "canvas" | "preview") {
 export function setCanvasDrawerState(
   state: "closed" | "peek" | "expanded",
   expandAction?: RightDrawerOpenAction,
+  explicitMode?: RightDrawerExpandMode,
 ) {
-  if (rightDrawerHoverCloseTimer) {
-    clearTimeout(rightDrawerHoverCloseTimer);
-    rightDrawerHoverCloseTimer = null;
+  if (expandAction) {
+    if (rightDrawerHoverCloseTimer) {
+      clearTimeout(rightDrawerHoverCloseTimer);
+      rightDrawerHoverCloseTimer = null;
+    }
+    applyRightDrawerState(expandAction, true, explicitMode);
+    return;
   }
-  const resolvedAction: RightDrawerOpenAction =
-    expandAction ?? (state === "expanded" ? "expand_from_other" : "close");
-  applyRightDrawerState(resolvedAction);
+  if (state === "expanded") {
+    expandRightDrawer({ mode: explicitMode });
+  } else {
+    closeRightDrawer();
+  }
 }
 
 let sourceReturnBreadcrumb: {
@@ -3055,10 +3136,7 @@ export function resolveNodeLinkedSources(node: {
 
 export async function openSourceCitation(rawSourceRef: string, originNodeId?: string) {
   const spec = parseSourceCitationSpec(rawSourceRef);
-  setRightPanelView("doc");
-  if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
-    setCanvasDrawerState("expanded");
-  }
+  expandRightDrawer({ view: "doc" });
   if (!SNAP) return;
   const currentNodeId = originNodeId ? cleanNodeIdOf(originNodeId) : focusedNodeId;
   const currentNode = currentNodeId ? findSnapNode(currentNodeId) : undefined;
@@ -3080,10 +3158,7 @@ export async function openSourceCitation(rawSourceRef: string, originNodeId?: st
   }
 
   await callIpc("open_markdown_file", { rel_path: spec.relPath });
-  setRightPanelView("doc");
-  if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
-    setCanvasDrawerState("expanded");
-  }
+  expandRightDrawer({ view: "doc" });
 
   if (spec.startLine !== null && editorView) {
     const doc = editorView.state.doc;
@@ -3531,8 +3606,8 @@ export async function selectNodeOnCanvas(
 
   jumpToEditorLine(fileLineNumber, nodeId, expandImmediately);
   renderSourceAndProvenanceBar();
-  if (activeStageMode === "canvas" && expandImmediately) {
-    setCanvasDrawerState("expanded");
+  if (expandImmediately) {
+    expandRightDrawer();
   }
   updateFloatingNodeInspector();
 }
@@ -4122,10 +4197,7 @@ export async function openMutationDiffInDrawer(mutationId: string) {
       card.classList.toggle("active-diff", card.dataset.mutId === mutationId);
     });
 
-  setRightPanelView("doc");
-  if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
-    setCanvasDrawerState("expanded");
-  }
+  expandRightDrawer({ view: "doc" });
 
   // Focus the canvas camera on the mutated node or territory
   const nodeMatch = mut.summary.match(/#([a-z]+-\d+)/i);
@@ -4591,12 +4663,7 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
       if (relPath) {
         sourceReturnBreadcrumb = null;
         void callIpc("open_markdown_file", { rel_path: relPath });
-        if (docKind === "source") {
-          setRightPanelView("doc");
-        }
-        if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
-          setCanvasDrawerState("expanded");
-        }
+        expandRightDrawer(docKind === "source" ? { view: "doc" } : {});
         showToast(`${SNAP?.active_project_id ?? "project"}/${relPath}`, docKind === "source" ? "SOURCE" : "DOCUMENT");
       }
     };
@@ -4746,7 +4813,9 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
   activeViewPreset = preset;
   if (preset === "2d_workflow") {
     activeViewMode = "2d";
-    void callIpc("set_viewport_dimension", { dimension: "2d" });
+    if (typeof document !== "undefined") {
+      void callIpc("set_viewport_dimension", { dimension: "2d" });
+    }
   } else {
     activeViewMode = "3d";
     if (preset === "3d_iso") {
@@ -4762,7 +4831,9 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
       targetCameraYaw = 0.0;
       targetCameraPitch = 0.88;
     }
-    void callIpc("set_viewport_dimension", { dimension: "3d" });
+    if (typeof document !== "undefined") {
+      void callIpc("set_viewport_dimension", { dimension: "3d" });
+    }
   }
   cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.78);
   saveCanvasViewportStateToStorage();
@@ -4782,11 +4853,36 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
   }
 }
 
-export function cycleViewPresetOrMode() {
-  const order: ViewPresetId[] = ["3d_iso", "2d_workflow", "3d_low", "3d_west", "3d_top"];
+export const VIEW_PRESET_CYCLE_ORDER: readonly ViewPresetId[] = [
+  "2d_workflow",
+  "3d_iso",
+  "3d_low",
+  "3d_west",
+  "3d_top",
+];
+
+export function cycleViewPresetOrMode(): ViewPresetId {
+  const domOrder =
+    typeof document !== "undefined"
+      ? Array.from(
+          document.querySelectorAll<HTMLElement>("#view-mode-droplist-menu [data-view-preset]"),
+        )
+          .map((el) => el.getAttribute("data-view-preset") as ViewPresetId | null)
+          .filter(
+            (v): v is ViewPresetId =>
+              v === "2d_workflow" ||
+              v === "3d_iso" ||
+              v === "3d_low" ||
+              v === "3d_west" ||
+              v === "3d_top",
+          )
+      : [];
+  const order: readonly ViewPresetId[] =
+    domOrder.length >= 2 ? domOrder : VIEW_PRESET_CYCLE_ORDER;
   const idx = order.indexOf(activeViewPreset);
   const nextPreset = order[(idx + 1) % order.length];
   applyViewPreset(nextPreset, true);
+  return nextPreset;
 }
 
 export function cycleSpatialLayoutAlgorithm() {
@@ -4933,12 +5029,7 @@ function syncWorkspaceUi() {
         if (p) {
           sourceReturnBreadcrumb = null;
           void callIpc("open_markdown_file", { rel_path: p });
-          if (kind === "source") {
-            setRightPanelView("doc");
-          }
-          if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
-            setCanvasDrawerState("expanded");
-          }
+          expandRightDrawer(kind === "source" ? { view: "doc" } : {});
         }
       };
 
@@ -5583,11 +5674,10 @@ function isAgentPanelVisible(): boolean {
   );
 }
 
-export function openAgentPanel(opts: { prefill?: string; subView?: AgentPanelSubView } = {}) {
-  setRightPanelView("agent");
-  if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
-    setCanvasDrawerState("expanded");
-  }
+export function openAgentPanel(
+  opts: { prefill?: string; subView?: AgentPanelSubView; mode?: RightDrawerExpandMode } = {},
+) {
+  expandRightDrawer({ view: "agent", mode: opts.mode });
   setAgentSubView(opts.subView ?? "chat");
   requestAnimationFrame(() => {
     const input = getAgentComposerInput();
@@ -5604,10 +5694,7 @@ export function openAgentPanel(opts: { prefill?: string; subView?: AgentPanelSub
 
 export function toggleAgentPanel() {
   if (isAgentPanelVisible()) {
-    if (activeStageMode === "preview") {
-      setStageMode("canvas");
-    }
-    setCanvasDrawerState("closed");
+    closeRightDrawer({ exitPreviewToCanvas: true });
   } else {
     openAgentPanel();
   }
@@ -5615,10 +5702,7 @@ export function toggleAgentPanel() {
 
 export function toggleAgentFocusMode() {
   if (activeStageMode === "preview") {
-    setStageMode("canvas");
-    if (canvasDrawerState === "closed") {
-      setCanvasDrawerState("expanded");
-    }
+    expandRightDrawer({ exitPreviewToCanvas: true });
   } else {
     setRightPanelView("agent");
     setStageMode("preview");
@@ -5653,8 +5737,7 @@ function focusNodeFromAgent(nodeId: string) {
   const cleanId = cleanNodeIdOf(nodeId);
   const nodeObj = findSnapNode(cleanId);
   if (activeStageMode === "preview") {
-    setStageMode("canvas");
-    setCanvasDrawerState("expanded");
+    expandRightDrawer({ exitPreviewToCanvas: true });
   }
   focusedNodeId = cleanId;
   centerCameraOnNode(cleanId);
@@ -5667,8 +5750,7 @@ function focusNodeFromAgent(nodeId: string) {
 
 function ensureCanvasStageForAgentAction() {
   if (activeStageMode === "preview") {
-    setStageMode("canvas");
-    setCanvasDrawerState("expanded");
+    expandRightDrawer({ exitPreviewToCanvas: true });
   }
 }
 
@@ -6527,8 +6609,7 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
     await callIpc("open_markdown_file", { rel_path: val });
     const vf = SNAP?.vault_files.find((f) => f.rel_path === val);
     if (vf && vf.kind !== "source") centerCameraOnTerritory(vf.id);
-    setRightPanelView("doc");
-    if (activeStageMode === "canvas") setCanvasDrawerState("expanded");
+    expandRightDrawer({ view: "doc" });
     return;
   }
   if (kind === "exec_weave") {
@@ -7589,10 +7670,7 @@ function initAgentPanelInteractions() {
   const handleRightViewBtnActivate = (btn: HTMLElement) => {
     const viewAttr = btn.dataset.rightViewBtn;
     if (viewAttr === "doc" || viewAttr === "agent") {
-      setRightPanelView(viewAttr);
-      if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
-        setCanvasDrawerState("expanded");
-      }
+      expandRightDrawer({ view: viewAttr });
       if (
         viewAttr === "agent" &&
         SNAP?.byok?.byok_configured &&
@@ -7682,8 +7760,7 @@ function initAgentPanelInteractions() {
   });
   document.getElementById("agent-collapse-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    if (activeStageMode === "preview") setStageMode("canvas");
-    setCanvasDrawerState("closed");
+    closeRightDrawer({ exitPreviewToCanvas: true });
   });
 
   document.getElementById("agent-context-bar")?.addEventListener("click", (ev) => onAgentContextBarClick(ev));
@@ -10484,9 +10561,7 @@ function startDioramaAndBoardLoop() {
     if (clickedTerritoryHeader) {
       // Do not center or pan the camera on territory title click so zoomed viewports never lose context
       void callIpc("open_markdown_file", { rel_path: clickedTerritoryHeader.rel_path });
-      if (canvasDrawerState !== "expanded") {
-        setCanvasDrawerState("expanded");
-      }
+      expandRightDrawer();
       showToast(clickedTerritoryHeader.title, "DOCUMENT");
       return;
     }
@@ -14294,7 +14369,7 @@ function initPureDocumentDrawerInteractions() {
       if (activeStageMode !== "canvas") return;
       if (canvasDrawerState !== "expanded") {
         ev.stopPropagation();
-        setCanvasDrawerState("expanded");
+        expandRightDrawer();
         return;
       }
       if (
@@ -14302,7 +14377,7 @@ function initPureDocumentDrawerInteractions() {
         ev.clientX - editorPane.getBoundingClientRect().left <= DRAWER_GRIP_HIT_ZONE
       ) {
         ev.stopPropagation();
-        setCanvasDrawerState("closed");
+        closeRightDrawer();
       }
     });
 
@@ -14339,10 +14414,10 @@ function initPureDocumentDrawerInteractions() {
       const staysExpanded =
         canvasDrawerState === "expanded" ? nextWidth >= DRAWER_MIN_WIDTH : nextWidth >= DRAWER_EXPAND_AT;
       if (staysExpanded) {
-        if (canvasDrawerState !== "expanded") setCanvasDrawerState("expanded");
+        if (canvasDrawerState !== "expanded") expandRightDrawer();
         applyCanvasDrawerWidth(nextWidth);
       } else if (rightDrawerState.expandMode === "temporary") {
-        if (canvasDrawerState !== "closed") setCanvasDrawerState("closed");
+        if (canvasDrawerState !== "closed") closeRightDrawer();
       } else {
         applyCanvasDrawerWidth(DRAWER_MIN_WIDTH);
       }
@@ -14400,10 +14475,7 @@ function initPureDocumentDrawerInteractions() {
   if (collapsePeekBtn) {
     collapsePeekBtn.onclick = (ev) => {
       ev.stopPropagation();
-      if (activeStageMode === "preview") {
-        setStageMode("canvas");
-      }
-      setCanvasDrawerState("closed");
+      closeRightDrawer({ exitPreviewToCanvas: true });
     };
   }
 
@@ -14411,10 +14483,7 @@ function initPureDocumentDrawerInteractions() {
     fullPreviewBtn.onclick = (ev) => {
       ev.stopPropagation();
       if (activeStageMode === "preview") {
-        setStageMode("canvas");
-        if (canvasDrawerState !== "expanded") {
-          setCanvasDrawerState("expanded");
-        }
+        expandRightDrawer({ exitPreviewToCanvas: true });
       } else {
         setRightPanelView("doc");
         setStageMode("preview");
@@ -15602,17 +15671,11 @@ if (typeof window !== "undefined") {
           body_markdown: rawBody && rawBody.length > 0 ? `## ${dateStr} 原始记录\n\n${rawBody}\n` : undefined,
           linked_case_id: linkedCaseId,
         });
-        setRightPanelView("doc");
-        if (activeStageMode === "canvas") {
-          setCanvasDrawerState("expanded");
-        }
+        expandRightDrawer({ view: "doc" });
         showToast(`${projId}/sources/${slug}.md`, "SOURCE");
       } else {
         await callIpc("create_markdown_file", { case_id: slug, title });
-        setRightPanelView("doc");
-        if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
-          setCanvasDrawerState("expanded");
-        }
+        expandRightDrawer({ view: "doc" });
         showToast(`${projId}/cases/${slug}.md`, "NEW DOC");
       }
     };
@@ -15833,8 +15896,7 @@ if (typeof window !== "undefined") {
         return;
       }
       if (activeStageMode === "preview" && rightPanelView === "agent") {
-        setStageMode("canvas");
-        setCanvasDrawerState("expanded");
+        expandRightDrawer({ exitPreviewToCanvas: true });
         return;
       }
       if (
@@ -15842,7 +15904,7 @@ if (typeof window !== "undefined") {
         canvasDrawerState === "expanded" &&
         (rightDrawerState.hoverOpen || rightDrawerState.expandMode === "temporary")
       ) {
-        setCanvasDrawerState("closed");
+        closeRightDrawer();
         return;
       }
       if (selectedNodeIds.size > 0 || focusedNodeId !== null) {

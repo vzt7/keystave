@@ -236,6 +236,10 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
                       <i class="wi-branch-dot main"></i>
                       <span data-i18n="whatif.mainline">现实主线 (main)</span>
                     </button>
+                    <button type="button" class="tl-transport-btn whatif-show-all-btn" id="whatif-show-all-toggle-btn" data-whatif-action="toggle-show-all" data-show-all="false" aria-pressed="false" title="Overlay all parallel What-If branches on the canvas">
+                      <i class="wi-branch-dot whatif"></i>
+                      <span data-i18n="whatif.showAllBranches">显示全部平行分支</span>
+                    </button>
                     <button type="button" class="tl-transport-btn whatif-new-btn" id="whatif-new-branch-btn" data-whatif-action="open-create-modal" title="Fork Counterfactual What-If Branch from Pivot Node">
                       <span data-i18n="whatif.newBranch">+ 新建推演</span>
                     </button>

@@ -253,3 +253,25 @@ export function resolveWhatIfBranchesByPivot(
 
   return { details, byPivotNodeId };
 }
+
+/**
+ * Evaluates whether a node with `nodeBranchId` should be visible on the spatial canvas:
+ * - `main` branch nodes are always visible (they form the factual baseline).
+ * - When `showAllWhatIfBranches === true`: all `what-if/*` branch nodes are visible.
+ * - When `showAllWhatIfBranches === false`:
+ *   - If `activeBranchId === "main"`: all `what-if/*` nodes are hidden (only `[⑂ N]` pivot badges appear on `main` nodes).
+ *   - If `activeBranchId === "what-if/<slug>"`: only that specific `what-if/<slug>` branch's nodes are visible alongside `main`.
+ */
+export function shouldShowNodeInBranchView(
+  nodeBranchId: string | undefined,
+  activeBranchId: string | undefined,
+  showAllWhatIfBranches: boolean,
+): boolean {
+  const b = !nodeBranchId || nodeBranchId.trim() === "" ? "main" : nodeBranchId;
+  if (b === "main") return true;
+  if (showAllWhatIfBranches) return true;
+  const active = !activeBranchId || activeBranchId.trim() === "" ? "main" : activeBranchId;
+  if (active === "main") return false;
+  return b === active;
+}
+

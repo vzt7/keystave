@@ -6285,11 +6285,22 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex-shrink: 0;
   }
   .wi-branch-dot.main { background: #10B981; }
-  .wi-branch-dot.whatif { background: #38BDF8; }
+  .wi-branch-dot.whatif { background: #38BDF8; opacity: 0.45; transition: opacity 0.16s ease, transform 0.16s ease; }
   .whatif-transport-group .tl-transport-btn.active {
     background: #14141D;
     border-color: rgba(255, 255, 255, 0.08);
     color: #FAF9F5;
+  }
+  .whatif-show-all-btn.active,
+  .whatif-show-all-btn[data-show-all="true"] {
+    background: #0C1924 !important;
+    border-color: rgba(56, 189, 248, 0.42) !important;
+    color: #BAE6FD !important;
+  }
+  .whatif-show-all-btn.active .wi-branch-dot.whatif,
+  .whatif-show-all-btn[data-show-all="true"] .wi-branch-dot.whatif {
+    opacity: 1;
+    transform: scale(1.15);
   }
   .whatif-new-btn {
     color: #7DD3FC;
@@ -7550,6 +7561,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                     <button type="button" class="tl-transport-btn active" id="whatif-main-branch-btn" data-whatif-action="switch-main" title="Switch to Reality Mainline (main)">
                       <i class="wi-branch-dot main"></i>
                       <span data-i18n="whatif.mainline">现实主线 (main)</span>
+                    </button>
+                    <button type="button" class="tl-transport-btn whatif-show-all-btn" id="whatif-show-all-toggle-btn" data-whatif-action="toggle-show-all" data-show-all="false" aria-pressed="false" title="Overlay all parallel What-If branches on the canvas">
+                      <i class="wi-branch-dot whatif"></i>
+                      <span data-i18n="whatif.showAllBranches">显示全部平行分支</span>
                     </button>
                     <button type="button" class="tl-transport-btn whatif-new-btn" id="whatif-new-branch-btn" data-whatif-action="open-create-modal" title="Fork Counterfactual What-If Branch from Pivot Node">
                       <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_git_branch_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7"/><path d="M8.5 18H12a4 4 0 0 0 4-4v-3.5"/></svg>

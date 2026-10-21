@@ -194,7 +194,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "top.newProject": "+ 新建项目",
     "top.aiWeave": "AI 助理",
     "top.stageCanvas": "空间画布",
-    "top.stagePreview": "文档预览",
+    "top.stagePreview": "文档编辑",
     "top.drawerClosed": "展开",
     "top.drawerTemp": "临时",
     "top.drawerPinned": "固定",
@@ -342,7 +342,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "help.panZoom": "平移画布 / 无抖动缩放",
     "help.shortcutsTitle": "全局快捷键",
     "help.scAgent": "唤起 / 收起右侧 AI 助理",
-    "help.scStage": "切换空间画布 / 文档预览",
+    "help.scStage": "切换空间画布 / 文档编辑",
     "help.scDim": "切换 2D / 2.5D / 3D 视角",
     "help.scEsc": "关闭弹窗 / 退回微露抽屉",
     "help.clickAway": "点击画布空白处收起抽屉",
@@ -493,7 +493,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "top.newProject": "+ Project",
     "top.aiWeave": "AI Copilot",
     "top.stageCanvas": "Spatial Canvas",
-    "top.stagePreview": "Doc Preview",
+    "top.stagePreview": "Doc Editor",
     "top.drawerClosed": "Open",
     "top.drawerTemp": "Temp",
     "top.drawerPinned": "Pinned",
@@ -514,7 +514,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "help.panZoom": "Pan canvas / Jitter-free zoom",
     "help.shortcutsTitle": "Keyboard Shortcuts",
     "help.scAgent": "Toggle right AI Copilot",
-    "help.scStage": "Switch Canvas / Doc Preview",
+    "help.scStage": "Switch Canvas / Doc Editor",
     "help.scDim": "Switch 2D / 2.5D / 3D mode",
     "help.scEsc": "Close dialog / Peek drawer",
     "help.clickAway": "Click empty canvas to dismiss drawer",
@@ -3357,14 +3357,14 @@ export async function extractActiveSourceToCase(overrideCaseId?: string) {
     }
   }
 
-  setSaveStatus(t("top.syncing"));
+  setSaveStatus(t("top.syncing"), "syncing");
   const snap = await callIpc("extract_from_source_to_case", {
     source_path: sourcePath,
     case_id: targetCaseId,
     raw_excerpt: rawExcerpt,
     line_range: lineRange,
   });
-  setSaveStatus(t("top.synced"));
+  setSaveStatus(t("top.synced"), "synced");
 
   const latestMut = snap.overview.recent_mutations[0];
   const nodeMatch = latestMut?.summary.match(/#([a-z0-9-]+)/i);
@@ -3636,10 +3636,34 @@ async function saveMarkdownNow(relPath: string, fullMarkdownContent: string) {
   setSaveStatus(`${t("top.synced")} · ${elapsed}ms`, "synced");
 }
 
-function setSaveStatus(text: string, state: "synced" | "syncing" | "editing" = "synced") {
+let saveSpinStopTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function setSaveStatus(text: string, state?: "synced" | "syncing" | "editing") {
+  const resolvedState: "synced" | "syncing" | "editing" =
+    state ??
+    (text === t("top.syncing") || text.toLowerCase().includes("syncing") || text.includes("同步中")
+      ? "syncing"
+      : text === t("top.editing") || text.toLowerCase().includes("editing") || text.includes("编辑中")
+        ? "editing"
+        : "synced");
   const badgeEl = document.getElementById("save-status-badge");
   if (badgeEl) {
-    badgeEl.setAttribute("data-sync-state", state);
+    badgeEl.setAttribute("data-sync-state", resolvedState);
+    if (resolvedState === "syncing" || resolvedState === "editing") {
+      if (saveSpinStopTimer) {
+        clearTimeout(saveSpinStopTimer);
+        saveSpinStopTimer = null;
+      }
+      badgeEl.setAttribute("data-sync-spinning", "true");
+    } else if (badgeEl.getAttribute("data-sync-spinning") === "true") {
+      if (saveSpinStopTimer) {
+        clearTimeout(saveSpinStopTimer);
+      }
+      saveSpinStopTimer = setTimeout(() => {
+        badgeEl.removeAttribute("data-sync-spinning");
+        saveSpinStopTimer = null;
+      }, 650);
+    }
   }
   const textEl = document.getElementById("save-status-text");
   if (textEl) {
@@ -5666,9 +5690,9 @@ const piAgentRuntime = new KeystonePiAgentRuntime({
     };
   },
   executeUpsert: async (rawText: string) => {
-    setSaveStatus(t("top.syncing"));
+    setSaveStatus(t("top.syncing"), "syncing");
     const snap = await callIpc("submit_cmd_k_dump", { raw_text: rawText.trim() });
-    setSaveStatus(t("top.synced"));
+    setSaveStatus(t("top.synced"), "synced");
     const latestMut = snap.overview.recent_mutations[0];
     const nodeMatch = latestMut?.summary.match(/#([a-z]+-\d+)/i);
     const newNodeId = nodeMatch ? nodeMatch[1] : "d-new";
@@ -7150,14 +7174,14 @@ async function answerAgentQuestion(question: string) {
 async function executeWhatIfBranch(msg: AgentChatMessage) {
   const b = msg.card?.branch;
   if (!b || !msg.card) return;
-  setSaveStatus(t("top.syncing"));
+  setSaveStatus(t("top.syncing"), "syncing");
   await callIpc("create_what_if_branch", {
     branch_slug: b.slug,
     pivot_node_id: b.pivot,
     hypothesis_text: b.hypothesis,
     decision_text: b.decision,
   });
-  setSaveStatus(t("top.synced"));
+  setSaveStatus(t("top.synced"), "synced");
   const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
   if (branchSelect) branchSelect.value = b.slug;
   if (SNAP) {
@@ -7172,13 +7196,13 @@ async function executeWhatIfBranch(msg: AgentChatMessage) {
 
 async function executeDistillPrincipleWrite(title: string, content: string, linkedNodes: string[]) {
   if (!content.trim()) return;
-  setSaveStatus(t("top.syncing"));
+  setSaveStatus(t("top.syncing"), "syncing");
   const snap = await callIpc("distill_principle", {
     title: title.trim(),
     content: content.trim(),
     linked_nodes: linkedNodes,
   });
-  setSaveStatus(t("top.synced"));
+  setSaveStatus(t("top.synced"), "synced");
 
   const latestMut = snap.overview.recent_mutations[0];
   const prinMatch = latestMut?.summary.match(/#(prin-\d+)/);
@@ -7353,7 +7377,7 @@ function detectExternalAgentMutationAndFollow() {
 }
 
 export async function triggerSimulatedExternalAgent(simKind: string) {
-  setSaveStatus(t("top.syncing"));
+  setSaveStatus(t("top.syncing"), "syncing");
   const map: Record<string, { agent_name: string; action_kind: string }> = {
     claude_code: { agent_name: "claude-code", action_kind: "upsert" },
     cursor: { agent_name: "cursor", action_kind: "invalidate" },
@@ -7361,7 +7385,7 @@ export async function triggerSimulatedExternalAgent(simKind: string) {
   };
   const payload = map[simKind] ?? map.claude_code;
   await callIpc("simulate_external_agent_trigger", payload);
-  setSaveStatus(t("top.synced"));
+  setSaveStatus(t("top.synced"), "synced");
 }
 
 function renderAgentPanel() {

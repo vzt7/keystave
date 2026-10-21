@@ -975,32 +975,30 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .brand-pill {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
     font-family: var(--font-display);
-    font-weight: 600;
-    font-size: var(--fs-sm);
-    letter-spacing: -0.01em;
+    font-weight: 700;
+    font-size: 13.5px;
+    letter-spacing: -0.02em;
     color: var(--text-primary);
-    padding: 4px 10px;
-    border-radius: 6px;
-    background: #101015;
-    border: 1px solid var(--border-hairline);
+    padding: 2px 6px 2px 2px;
+    background: transparent;
+    border: none;
     white-space: nowrap;
     flex-shrink: 0;
+    user-select: none;
   }
-  .brand-pill svg { color: #A1A1AA; }
 
-  /* ── Primary 2-Tab Segmented Toggle: Spatial Canvas ⇄ Document Preview ── */
+  /* ── Primary 2-Tab Segmented Toggle: Spatial Canvas ⇄ Document Editor (Borderless Ghost Tabs) ── */
   .stage-mode-segmented {
     position: relative;
     display: inline-grid;
     grid-template-columns: repeat(2, 1fr);
     align-items: center;
-    background: #0d0d0c;
-    border: 1px solid #262522;
+    background: transparent;
+    border: none;
     border-radius: 7px;
     padding: 2px;
-    gap: 0;
+    gap: 2px;
     flex-shrink: 0;
     white-space: nowrap;
   }
@@ -1012,8 +1010,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     width: calc((100% - 4px) / 2);
     border-radius: 5px;
     background: #1c1b19;
-    border: 1px solid #363430;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48);
+    border: 1px solid transparent;
+    box-shadow: none;
     transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
     pointer-events: none;
     z-index: 0;
@@ -1039,9 +1037,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     cursor: pointer;
     white-space: nowrap;
     flex-shrink: 0;
-    transition: color 0.18s ease;
+    transition: background 0.16s ease, color 0.18s ease;
   }
-  .stage-seg-btn:hover {
+  .stage-seg-btn:hover:not(.active) {
+    background: rgba(255, 255, 255, 0.04);
     color: var(--text-secondary);
   }
   .stage-seg-btn.active {
@@ -1085,6 +1084,17 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: var(--text-primary);
     border-color: var(--border-strong);
   }
+  .obsidian-topbar .ks-btn,
+  .obsidian-topbar select.ks-select {
+    background-color: transparent;
+    border-color: transparent;
+  }
+  .obsidian-topbar .ks-btn:hover,
+  .obsidian-topbar select.ks-select:hover {
+    background-color: #1c1b19;
+    color: var(--text-primary);
+    border-color: transparent;
+  }
   .ks-btn:active {
     transform: scale(0.98);
   }
@@ -1093,6 +1103,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: var(--text-primary);
     border-color: rgba(255, 255, 255, 0.2);
     font-weight: 600;
+  }
+  .obsidian-topbar .ks-btn.active {
+    background: #1c1b19;
+    color: #faf9f5;
+    border-color: transparent;
   }
   .ks-btn.cmdk-trigger {
     background: #1c1b19;
@@ -1116,6 +1131,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     white-space: nowrap;
     flex-shrink: 0;
   }
+  @keyframes ksSyncSpin {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
+  }
   .save-badge {
     display: inline-flex;
     align-items: center;
@@ -1125,8 +1148,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-family: var(--font-mono);
     padding: 3.5px 8px;
     border-radius: 6px;
-    background: #141413;
-    border: 1px solid var(--border-hairline);
+    background: transparent;
+    border: 1px solid transparent;
     max-width: 168px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1136,10 +1159,18 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .save-badge .save-status-icon {
     color: currentColor;
     vertical-align: -1.5px;
-    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+    flex-shrink: 0;
+    transform-origin: 50% 50%;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), color 0.18s ease;
   }
-  .save-badge[data-sync-state="syncing"] .save-status-icon {
-    transform: rotate(90deg);
+  .save-badge[data-sync-state="editing"] .save-status-icon {
+    color: #f59e0b;
+    animation: ksSyncSpin 1.35s linear infinite;
+  }
+  .save-badge[data-sync-state="syncing"] .save-status-icon,
+  .save-badge[data-sync-spinning="true"] .save-status-icon {
+    color: #faf9f5;
+    animation: ksSyncSpin 0.65s linear infinite;
   }
   .cursor-link-indicator,
   .topbar-right #theme-select {
@@ -1819,17 +1850,17 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 4px;
     background: #1c1b19;
     color: #d4d2ca;
-    border: 1px solid #262522;
+    border: 1px solid transparent;
     white-space: nowrap;
     flex-shrink: 0;
   }
   #scope-toggle-btn[data-canvas-scope="file"] .scope-doc-count {
     background: rgba(217, 119, 87, 0.16);
     color: #f3b89f;
-    border-color: rgba(217, 119, 87, 0.36);
+    border-color: transparent;
   }
 
-  /* ── Item 1: Unified Hover-Droplist + Click-Cycle Toolbar Buttons (Layout & 2D/3D/Viewport) ── */
+  /* ── Item 1: Unified Hover-Droplist + Click-Cycle Toolbar Buttons (Ghost Buttons) ── */
   .ks-toolbar-dropdown {
     position: relative;
     display: inline-flex;
@@ -1848,9 +1879,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    background: #141413;
-    color: var(--text-primary);
-    border: 1px solid #262522;
+    background: transparent;
+    color: var(--text-secondary);
+    border: 1px solid transparent;
     padding: 4.5px 10px;
     border-radius: 6px;
     font-size: var(--fs-xs);
@@ -1858,12 +1889,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
-    transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
   }
   .ks-toolbar-dropdown:hover .ks-toolbar-trigger-btn,
-  .ks-toolbar-trigger-btn:hover {
+  .ks-toolbar-trigger-btn:hover,
+  .ks-toolbar-trigger-btn[data-overview-open="true"] {
     background: #1c1b19;
-    border-color: #363430;
+    color: var(--text-primary);
+    border-color: transparent;
   }
   .ks-toolbar-trigger-btn:active {
     transform: scale(0.98);
@@ -1875,7 +1908,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 4px;
     background: #1c1b19;
     color: #a09d96;
-    border: 1px solid #262522;
+    border: 1px solid transparent;
   }
   .ks-trigger-chevron {
     display: none;
@@ -2767,7 +2800,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-right-drawer-toggle-btn {
     position: relative;
     padding: 4.5px 7px;
+    background: transparent;
+    border-color: transparent;
     color: var(--text-muted);
+  }
+  .ks-right-drawer-toggle-btn:hover {
+    background: #1c1b19;
+    color: var(--text-primary);
+    border-color: transparent;
   }
   .ks-right-drawer-toggle-btn::after {
     content: "";
@@ -2802,7 +2842,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-right-drawer-toggle-btn[data-drawer-mode="pinned"].active {
     background: #1c1b19;
     color: #faf9f5;
-    border-color: rgba(250, 249, 245, 0.24);
+    border-color: transparent;
   }
   .ks-right-drawer-tooltip {
     position: fixed;
@@ -2840,8 +2880,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     flex-wrap: nowrap;
     align-items: center;
-    background: #050507;
-    border: 1px solid var(--border-hairline);
+    background: transparent;
+    border: none;
     border-radius: 7px;
     padding: 2px;
     gap: 2px;
@@ -2867,9 +2907,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     width: var(--seg-slider-w, calc(50% - 3px));
     transform: translate3d(var(--seg-slider-x, 2px), 0, 0);
     border-radius: 5px;
-    background: #171722;
-    border: 1px solid rgba(255, 255, 255, 0.13);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48);
+    background: #1c1b19;
+    border: 1px solid transparent;
+    box-shadow: none;
     transition:
       transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
       width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
@@ -2898,9 +2938,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     white-space: nowrap;
     flex: 0 0 auto;
     flex-shrink: 0;
-    transition: color 0.18s ease;
+    transition: background 0.16s ease, color 0.18s ease;
   }
-  .drawer-seg-btn:hover {
+  .drawer-seg-btn:hover:not(.active) {
+    background: rgba(255, 255, 255, 0.04);
     color: var(--text-secondary);
   }
   .drawer-seg-btn.active {
@@ -2946,15 +2987,15 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: all 0.14s ease;
   }
   .dh-icon-btn:hover {
-    background: #171721;
+    background: #1c1b19;
     color: var(--text-primary);
-    border-color: var(--border-hairline);
+    border-color: transparent;
   }
   .ap-subview-seg {
     display: inline-flex;
     align-items: center;
-    background: #0E0E14;
-    border: 1px solid var(--border-hairline);
+    background: transparent;
+    border: none;
     border-radius: 5px;
     padding: 1.5px;
     gap: 2px;
@@ -2964,9 +3005,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 2px 8px;
-    border-radius: 4px;
-    border: none;
+    padding: 3px 8px;
+    border-radius: 5px;
+    border: 1px solid transparent;
     background: transparent;
     color: var(--text-muted);
     font-family: var(--font-sans);
@@ -2976,11 +3017,13 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     white-space: nowrap;
     transition: all 0.14s ease;
   }
-  .ap-subview-seg > button:hover {
+  .ap-subview-seg > button:hover:not(.active) {
+    background: rgba(255, 255, 255, 0.04);
     color: var(--text-secondary);
   }
   .ap-subview-seg > button.active {
-    background: #242320;
+    background: #1c1b19;
+    border-color: transparent;
     color: var(--text-primary);
     font-weight: 600;
   }
@@ -3240,9 +3283,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     align-items: center;
     gap: 5px;
     padding: 2.5px 7.5px;
-    border-radius: 4px;
-    border: 1px solid #262522;
-    background: #141413;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
     color: #a09d96;
     font-family: var(--font-sans);
     font-size: var(--fs-2xs);
@@ -3254,11 +3297,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ap-follow-toggle:hover {
     color: #faf9f5;
     background: #1c1b19;
-    border-color: #363430;
+    border-color: transparent;
   }
   .ap-follow-toggle.active {
     color: #faf9f5;
-    border-color: #363430;
+    border-color: transparent;
     background: #1c1b19;
   }
   .ap-follow-toggle.active > svg {
@@ -6846,6 +6889,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-size: var(--fs-xs);
     gap: 8px;
   }
+  .topbar-left .ks-custom-select.ks-cs-inline .ks-custom-select-btn {
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
   .ks-settings-row .ks-custom-select .ks-custom-select-btn {
     background: #060608;
     border: 1px solid #1e1e26;
@@ -6871,6 +6919,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-color: #30303d;
     color: #f4f4f8;
     box-shadow: 0 0 0 3px rgba(244, 244, 248, 0.06);
+  }
+  .topbar-left .ks-custom-select.ks-cs-inline .ks-custom-select-btn:hover,
+  .topbar-left .ks-custom-select.ks-cs-inline.open .ks-custom-select-btn,
+  .topbar-left .ks-custom-select.ks-cs-inline .ks-custom-select-btn:focus-visible {
+    background: #1c1b19;
+    border-color: transparent;
+    color: var(--text-primary);
+    box-shadow: none;
   }
   .ks-cs-label {
     flex: 1;
@@ -7267,10 +7323,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   <!-- Restrained High-End Top Bar with Unified Stage Toggle -->
   <header class="obsidian-topbar" data-topbar-layout="in-flow-grid-centered">
     <div class="topbar-left">
-      <span class="brand-pill">
-        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layers_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 8.5 12 14l10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/><path d="m2 17.5 10 5.5 10-5.5"/></svg>
-        <span>Keystone</span>
-      </span>
+      <span class="brand-pill brand-logo-text" id="brand-logo">Keystave</span>
       <select class="ks-select" id="project-select" title="Switch Active Project"></select>
       <button class="ks-btn" id="new-project-btn" title="创建新项目 (Create New Project)" style="padding:4px 7px">
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_add_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
@@ -7282,7 +7335,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       </span>
     </div>
 
-    <!-- Center Segmented Toggle: Integrates Spatial Canvas & Document Preview -->
+    <!-- Center Segmented Toggle: Integrates Spatial Canvas & Document Editor -->
     <div class="topbar-center">
       <div class="stage-mode-segmented" id="stage-mode-segmented" role="tablist" aria-label="Workspace Stage Mode" data-active-stage-tab="canvas">
         <span class="stage-seg-slider" aria-hidden="true"></span>
@@ -7290,9 +7343,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_cube_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.29 7 12 12 20.71 7"/><line x1="12" x2="12" y1="22" y2="12"/></svg>
           <span data-i18n="top.stageCanvas">空间画布</span>
         </button>
-        <button class="stage-seg-btn" id="stage-toggle-preview" data-stage="preview" data-stage-toggle="preview" title="文档预览 (⌘\)">
+        <button class="stage-seg-btn" id="stage-toggle-preview" data-stage="preview" data-stage-toggle="preview" title="文档编辑 (⌘\)">
           <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>
-          <span data-i18n="top.stagePreview">文档预览</span>
+          <span data-i18n="top.stagePreview">文档编辑</span>
         </button>
       </div>
     </div>
@@ -7548,7 +7601,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 <div class="chp-title"><span data-i18n="help.shortcutsTitle">全局快捷键</span><span>Shortcuts</span></div>
                 <div class="chp-rows">
                   <div class="chp-row"><span data-i18n="help.scAgent">唤起 / 收起右侧 AI 助理</span><span class="chp-kbd">⌘J / ⌘K</span></div>
-                  <div class="chp-row"><span data-i18n="help.scStage">切换空间画布 / 文档预览</span><span class="chp-kbd">⌘\</span></div>
+                  <div class="chp-row"><span data-i18n="help.scStage">切换空间画布 / 文档编辑</span><span class="chp-kbd">⌘\</span></div>
                   <div class="chp-row"><span data-i18n="help.scDim">切换 2D / 2.5D / 3D 视角</span><span class="chp-kbd">1 / 2 / 3</span></div>
                   <div class="chp-row"><span data-i18n="help.scEsc">关闭弹窗 / 退回微露抽屉</span><span class="chp-kbd">Esc</span></div>
                   <div class="chp-row"><span data-i18n="help.clickAway">点击画布空白处收起抽屉</span><span class="chp-kbd">Click</span></div>

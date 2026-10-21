@@ -208,14 +208,18 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes("2026-06-20"));
   assert.ok(html.includes("cmd-k-dump-bar"));
 
-  // 1. Unified 2-Tab Stage Toggle (Spatial Canvas ⇄ Document Preview without AI Assistant tab), left-side sync status chip with MingCute sync icon next to project selector, persistent top-right drawer toggle button, & real-width Content Container drawer
+  // 1. Unified 2-Tab Stage Toggle (Spatial Canvas ⇄ Document Editor without AI Assistant tab), brand logo placeholder `Keystave`, left-side sync status chip with spinning MingCute sync icon next to project selector, persistent top-right drawer toggle button, & real-width Content Container drawer
+  assert.ok(html.includes('id="brand-logo"'));
+  assert.ok(html.includes("Keystave"));
   assert.ok(html.includes('data-stage-toggle="canvas"'));
   assert.ok(html.includes('data-stage-toggle="preview"'));
+  assert.ok(html.includes('<span data-i18n="top.stagePreview">文档编辑</span>'));
   assert.equal(html.includes('data-stage-toggle="agent"'), false);
   assert.equal(html.includes('id="open-cmdk-btn"'), false);
   assert.ok(html.includes('id="save-status-badge"'));
   assert.ok(html.includes('id="save-status-text"'));
   assert.ok(html.includes('data-sync-state="synced"'));
+  assert.ok(html.includes("save-status-icon"));
   assert.ok(html.includes('data-mgc="mgc_refresh_2_line"'));
   assert.ok(html.includes('data-topbar-layout="in-flow-grid-centered"'));
   assert.ok(html.includes("topbar-center"));

@@ -65,14 +65,15 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
 <div class="keystone-obsidian-ide" data-ui-library="shadcn-editorial-obsidian" data-zero-left-border-highlight="true" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}" data-stage-mode="canvas" data-world-profile="${worldProfile}" data-epistemic-funnel="sources-cases-principles" data-i18n-support="zh-CN,en-US">
   <header class="hud-top-bar obsidian-topbar" data-topbar-layout="in-flow-grid-centered">
     <div class="hud-top-left topbar-left">
+      <span class="brand-pill brand-logo-text" id="brand-logo">Keystave</span>
       <span class="vault-badge">${Icons.vault} <strong>${snapshot.vault_name}</strong> · ${snapshot.active_mode}</span>
       <span id="save-status-badge" class="save-badge" data-sync-state="synced" title="Local Markdown ⇄ SQLite WAL (<5ms Sync)">${Icons.sync} <span id="save-status-text" data-i18n="top.synced">已同步</span></span>
     </div>
     <div class="hud-top-center topbar-center">
       <div class="stage-mode-toggle stage-mode-segmented" id="stage-mode-segmented" role="tablist" aria-label="Workspace Stage Mode" data-active-stage-tab="canvas">
         <span class="stage-seg-slider" aria-hidden="true"></span>
-        <button class="stage-toggle-btn stage-seg-btn active" id="stage-toggle-canvas" data-stage="canvas" data-stage-toggle="canvas">${Icons.spatialCube} <span>Spatial Canvas</span></button>
-        <button class="stage-toggle-btn stage-seg-btn" id="stage-toggle-preview" data-stage="preview" data-stage-toggle="preview">${Icons.fileText} <span>Document Preview</span></button>
+        <button class="stage-toggle-btn stage-seg-btn active" id="stage-toggle-canvas" data-stage="canvas" data-stage-toggle="canvas">${Icons.spatialCube} <span data-i18n="top.stageCanvas">空间画布</span></button>
+        <button class="stage-toggle-btn stage-seg-btn" id="stage-toggle-preview" data-stage="preview" data-stage-toggle="preview">${Icons.fileText} <span data-i18n="top.stagePreview">文档编辑</span></button>
       </div>
     </div>
     <div class="hud-top-right topbar-right">

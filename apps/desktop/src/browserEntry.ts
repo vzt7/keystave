@@ -1572,6 +1572,211 @@ function setSingleCanvasNodeSelection(nodeId: string | null, pinDetail = false) 
   });
 }
 
+export interface NodeStructuralWeightProfile {
+  cleanId: string;
+  inDeg: number;
+  outDeg: number;
+  totalDeg: number;
+  twoHopNeighborScore: number;
+  crossDocEdgeCount: number;
+  rawScore: number;
+  /** Log-damped normalized centrality weight in `[0.0 .. 1.0]` */
+  weight: number;
+  /** 2D workflow card scale factor in `[0.95 .. 1.10]` */
+  scale2d: number;
+  /** 3D SDF sculpture & pedestal scale factor in `[0.88 .. 1.35]` */
+  scale3d: number;
+}
+
+export interface EdgeWeightSalienceProfile {
+  /** Geometric mean of endpoint weights (`sqrt(wS * wT)`): high when connecting two large hubs (Arterial Backbone) */
+  backboneWeight: number;
+  /** Max of endpoint weights (`max(wS, wT)`): high when touching at least one large hub */
+  hubTouchWeight: number;
+  /** Idle highlight boost in `[0.0 .. 0.28]` for unselected backbone/hub edges */
+  idleHighlightBoost: number;
+  /** Additional stroke width in `2D` (`px`) */
+  widthBoost2d: number;
+  /** Additional core stroke width in `3D` (`px`) */
+  widthBoost3d: number;
+}
+
+/**
+ * Evaluates structural centrality & neighborhood weight (`W_i in [0.0 .. 1.0]`) for every node in the scene:
+ * 1. **1-Hop Weighted Degree (65%)**: Active positive edges (`1.0`), negative/falsified edges (`0.45`), plus `+0.5` cross-document bridge bonus.
+ * 2. **2-Hop Neighborhood Density (25%)**: Sum of incident degrees of direct 1-hop neighbors (`0.35 * sum(deg(j))`), rewarding nodes embedded in dense relational clusters or bridging hubs.
+ * 3. **Epistemic & Provenance Bonus (10%)**: Semantic weight for `principle` / `decision` / `outcome` nodes, `@source` citations, and `what-if/*` pivot branches.
+ * 4. **Logarithmic Sub-Linear Saturation (`ln(1 + S_i) / ln(1 + S_ref)`)**: Prevents power-law super-hubs from exploding in size or overlapping neighboring cards.
+ */
+export function computeSceneNodeWeights(
+  nodes: Array<{
+    node_id: string;
+    case_id?: string;
+    node_type?: string;
+    content?: string;
+    sources?: string[];
+  }>,
+  edges: Array<{
+    source_id: string;
+    target_id: string;
+    polarity?: string;
+  }>,
+  pivotBranchCountByNode?: ReadonlyMap<string, number>,
+): Map<string, NodeStructuralWeightProfile> {
+  const nodeCaseMap = new Map<string, string>();
+  const adjMap = new Map<string, Set<string>>();
+  const inDegMap = new Map<string, number>();
+  const outDegMap = new Map<string, number>();
+  const weightedDegMap = new Map<string, number>();
+  const crossDocMap = new Map<string, number>();
+
+  for (const n of nodes) {
+    const cleanId = n.node_id.replace(/^#/, "");
+    if (n.case_id) {
+      nodeCaseMap.set(cleanId, n.case_id);
+    }
+    if (!adjMap.has(cleanId)) {
+      adjMap.set(cleanId, new Set<string>());
+    }
+  }
+
+  for (const e of edges) {
+    const u = e.source_id.replace(/^#/, "");
+    const v = e.target_id.replace(/^#/, "");
+    if (!u || !v || u === v) continue;
+
+    outDegMap.set(u, (outDegMap.get(u) ?? 0) + 1);
+    inDegMap.set(v, (inDegMap.get(v) ?? 0) + 1);
+
+    if (!adjMap.has(u)) adjMap.set(u, new Set<string>());
+    if (!adjMap.has(v)) adjMap.set(v, new Set<string>());
+    adjMap.get(u)!.add(v);
+    adjMap.get(v)!.add(u);
+
+    const isNeg = e.polarity === "negative" || e.polarity === "-";
+    const baseEdgeW = isNeg ? 0.45 : 1.0;
+    const uCase = nodeCaseMap.get(u);
+    const vCase = nodeCaseMap.get(v);
+    const isCrossDoc = Boolean(uCase && vCase && uCase !== vCase);
+    const crossBonus = isCrossDoc ? 0.5 : 0.0;
+    if (isCrossDoc) {
+      crossDocMap.set(u, (crossDocMap.get(u) ?? 0) + 1);
+      crossDocMap.set(v, (crossDocMap.get(v) ?? 0) + 1);
+    }
+
+    weightedDegMap.set(u, (weightedDegMap.get(u) ?? 0) + baseEdgeW + crossBonus);
+    weightedDegMap.set(v, (weightedDegMap.get(v) ?? 0) + baseEdgeW + crossBonus);
+  }
+
+  const rawEntries: Array<{
+    cleanId: string;
+    inDeg: number;
+    outDeg: number;
+    totalDeg: number;
+    twoHopNeighborScore: number;
+    crossDocEdgeCount: number;
+    rawScore: number;
+  }> = [];
+
+  let maxRawScore = 3.2;
+
+  for (const n of nodes) {
+    const cleanId = n.node_id.replace(/^#/, "");
+    const inDeg = inDegMap.get(cleanId) ?? 0;
+    const outDeg = outDegMap.get(cleanId) ?? 0;
+    const totalDeg = inDeg + outDeg;
+    const degScore = weightedDegMap.get(cleanId) ?? 0;
+
+    // 2-hop neighborhood relational density: sum of (neighbor degree - 1) across direct neighbors.
+    // Damped when `totalDeg <= 1` so a degree-1 leaf hanging off a major hub stays leaf-sized instead of inflating.
+    const neighbors = adjMap.get(cleanId);
+    let neighborDegSum = 0;
+    if (neighbors) {
+      for (const nb of neighbors) {
+        const nbDeg = (inDegMap.get(nb) ?? 0) + (outDegMap.get(nb) ?? 0);
+        neighborDegSum += Math.max(0, nbDeg - 1);
+      }
+    }
+    const twoHopDamping = totalDeg <= 1 ? 0.15 : 1.0;
+    const twoHopNeighborScore = neighborDegSum * 0.35 * twoHopDamping;
+
+    // Semantic & provenance bonus
+    const nType = (n.node_type ?? "").toLowerCase();
+    const typeBonus =
+      nType === "principle"
+        ? 0.85
+        : nType === "decision" || nType === "outcome"
+          ? 0.45
+          : nType === "hypothesis"
+            ? 0.25
+            : 0.0;
+    const sourceCount =
+      (Array.isArray(n.sources) ? n.sources.length : 0) +
+      (n.content && n.content.includes("@source:") ? 1 : 0);
+    const sourceBonus = Math.min(0.7, sourceCount * 0.35);
+    const pivotCount = pivotBranchCountByNode?.get(cleanId) ?? 0;
+    const pivotBonus = pivotCount > 0 ? Math.min(0.6, 0.35 + pivotCount * 0.15) : 0.0;
+    const semanticScore = typeBonus + sourceBonus + pivotBonus;
+
+    const effectiveDegScore = Math.max(0, degScore - 0.45);
+    const rawScore = 0.65 * effectiveDegScore + 0.25 * twoHopNeighborScore + 0.10 * semanticScore;
+    if (rawScore > maxRawScore) {
+      maxRawScore = rawScore;
+    }
+
+    rawEntries.push({
+      cleanId,
+      inDeg,
+      outDeg,
+      totalDeg,
+      twoHopNeighborScore,
+      crossDocEdgeCount: crossDocMap.get(cleanId) ?? 0,
+      rawScore,
+    });
+  }
+
+  const denom = Math.log(1 + maxRawScore);
+  const result = new Map<string, NodeStructuralWeightProfile>();
+  for (const item of rawEntries) {
+    const weight =
+      denom > 1e-6 ? Math.max(0, Math.min(1, Math.log(1 + item.rawScore) / denom)) : 0;
+    result.set(item.cleanId, {
+      ...item,
+      weight,
+      scale2d: Number((0.95 + 0.15 * weight).toFixed(4)),
+      scale3d: Number((0.88 + 0.47 * weight).toFixed(4)),
+    });
+  }
+  return result;
+}
+
+/**
+ * Computes structural salience of an edge based on the weights (`[0.0 .. 1.0]`) of its two endpoints:
+ * - **Hub-to-Hub Arterial Backbone (`backboneWeight = sqrt(wS * wT)`)**: Both endpoints are high-weight hubs;
+ *   receives strong line-width and idle brightness reinforcement.
+ * - **Hub-to-Leaf Branch (`hubTouchWeight = max(wS, wT)`)**: Only one endpoint is a large hub;
+ *   receives a modest root boost while tapering toward the leaf in `computeEdgeEndpointFadeProfile`.
+ */
+export function computeEdgeWeightSalience(
+  sourceWeight: number,
+  targetWeight: number,
+): EdgeWeightSalienceProfile {
+  const wS = Math.max(0, Math.min(1, Number.isFinite(sourceWeight) ? sourceWeight : 0));
+  const wT = Math.max(0, Math.min(1, Number.isFinite(targetWeight) ? targetWeight : 0));
+  const backboneWeight = Math.sqrt(wS * wT);
+  const hubTouchWeight = Math.max(wS, wT);
+  const idleHighlightBoost = backboneWeight * 0.22 + (hubTouchWeight - backboneWeight) * 0.06;
+  const widthBoost2d = backboneWeight * 0.80 + hubTouchWeight * 0.22;
+  const widthBoost3d = backboneWeight * 0.90 + hubTouchWeight * 0.25;
+  return {
+    backboneWeight,
+    hubTouchWeight,
+    idleHighlightBoost,
+    widthBoost2d,
+    widthBoost3d,
+  };
+}
+
 export interface EdgeEndpointFadeProfile {
   startAlpha: number;
   midAlpha: number;
@@ -1589,7 +1794,11 @@ export interface EdgeEndpointFadeProfile {
  *   particles dissolve (`0.0`) before reaching the unhighlighted endpoint.
  * - When both endpoints are highlighted (e.g. `Shift + Click` multi-selection or hover on the second endpoint),
  *   both ends stay at full `peakAlpha`.
- * - When neither endpoint is highlighted, the edge stays uniform at `peakAlpha`.
+ * - When neither endpoint is interactively highlighted (`activeSpan <= 0.05`) and optional node weights
+ *   (`sourceNodeWeight`, `targetNodeWeight`) are provided:
+ *   - **Hub-to-Hub Backbone (`wS` & `wT` both high)**: stays bright end-to-end.
+ *   - **Hub-to-Leaf Branch (`|wS - wT| > 0.15`)**: brightens at the large hub's root and gently tapers toward
+ *     the low-weight leaf so large hubs radiate energy without creating a cluttered "spiderweb hairball".
  */
 export function computeEdgeEndpointFadeProfile(params: {
   sourceEmphMix: number;
@@ -1597,6 +1806,8 @@ export function computeEdgeEndpointFadeProfile(params: {
   peakAlpha: number;
   unhighlightedAlpha?: number;
   temporalPresence?: number;
+  sourceNodeWeight?: number;
+  targetNodeWeight?: number;
 }): EdgeEndpointFadeProfile {
   const sW = Math.max(0, Math.min(1, params.sourceEmphMix));
   const tW = Math.max(0, Math.min(1, params.targetEmphMix));
@@ -1604,9 +1815,35 @@ export function computeEdgeEndpointFadeProfile(params: {
   const peak = Math.max(0, Math.min(1, params.peakAlpha));
   const floor = Math.min(peak, Math.max(0, Math.min(1, params.unhighlightedAlpha ?? 0.14)));
 
+  const hasStructuralWeights =
+    params.sourceNodeWeight !== undefined || params.targetNodeWeight !== undefined;
+  const nodeWS = Math.max(0, Math.min(1, params.sourceNodeWeight ?? 0));
+  const nodeWT = Math.max(0, Math.min(1, params.targetNodeWeight ?? 0));
+
   const activeSpan = Math.max(sW, tW);
-  const startRaw = peak - (peak - floor) * (activeSpan - sW);
-  const endRaw = peak - (peak - floor) * (activeSpan - tW);
+  if (activeSpan <= 0.05 && hasStructuralWeights) {
+    const wMax = Math.max(nodeWS, nodeWT);
+    const sTaper = 1.0 - 0.36 * Math.max(0, wMax - nodeWS);
+    const tTaper = 1.0 - 0.36 * Math.max(0, wMax - nodeWT);
+    const startAlpha = Math.max(floor, peak * sTaper) * presence;
+    const endAlpha = Math.max(floor, peak * tTaper) * presence;
+    const midAlpha = (startAlpha * 0.5 + endAlpha * 0.5) * (1 - 0.08 * Math.abs(nodeWS - nodeWT));
+    return {
+      startAlpha,
+      midAlpha,
+      endAlpha,
+      sourceParticleWeight: 0.72 + 0.28 * sTaper,
+      targetParticleWeight: 0.72 + 0.28 * tTaper,
+      fadesTowardSource: nodeWT > nodeWS + 0.25,
+      fadesTowardTarget: nodeWS > nodeWT + 0.25,
+    };
+  }
+
+  const sFloor = hasStructuralWeights ? Math.min(peak, floor + nodeWS * 0.08) : floor;
+  const tFloor = hasStructuralWeights ? Math.min(peak, floor + nodeWT * 0.08) : floor;
+
+  const startRaw = peak - (peak - sFloor) * (activeSpan - sW);
+  const endRaw = peak - (peak - tFloor) * (activeSpan - tW);
   const startAlpha = startRaw * presence;
   const endAlpha = endRaw * presence;
   const midAlpha = (startAlpha * 0.5 + endAlpha * 0.5) * (1 - 0.12 * Math.abs(sW - tW));
@@ -1885,6 +2122,8 @@ function saveRightDrawerStateToStorage() {
       JSON.stringify({
         stageMode: activeStageMode,
         drawerState: canvasDrawerState,
+        expandMode: rightDrawerState.expandMode,
+        lastExpandMode: rightDrawerState.lastExpandMode,
         rightView: rightPanelView,
         drawerWidth: canvasDrawerWidth,
       }),
@@ -9676,6 +9915,7 @@ function render2DWorkflowScene(
 
   const CARD_W = 228;
   const CARD_H = 82;
+  const nodeWeightsMap = computeSceneNodeWeights(SNAP.scene.nodes, SNAP.scene.edges);
 
   const nodeWorkflowCoords = new Map<
     string,
@@ -9684,6 +9924,10 @@ function render2DWorkflowScene(
       nodeWy: number;
       wx: number;
       wy: number;
+      restCardW: number;
+      restCardH: number;
+      nodeWeight: number;
+      scale2d: number;
       inPortX: number;
       inPortY: number;
       outPortX: number;
@@ -9893,14 +10137,25 @@ function render2DWorkflowScene(
     const nextExpandMix = prevExpandMix + (targetExpandMix - prevExpandMix) * 0.20;
     nodeInfoExpandMap.set(`2d::${cleanId}`, nextExpandMix);
 
+    const weightProfile = nodeWeightsMap.get(cleanId);
+    const nodeWeight = weightProfile?.weight ?? 0;
+    const scale2d = weightProfile?.scale2d ?? 1.0;
+    const restCardW = Math.round(CARD_W * scale2d);
+    const restCardH = Math.round(CARD_H * (0.97 + 0.08 * nodeWeight));
+    const restOffsetX = (CARD_W - restCardW) * 0.5;
+
     const entry = {
       nodeWx: baseCardX,
       nodeWy: baseCardY,
       wx: cardX,
       wy: cardY,
-      inPortX: cardX,
+      restCardW,
+      restCardH,
+      nodeWeight,
+      scale2d,
+      inPortX: cardX + restOffsetX,
       inPortY: cardY + CARD_H * 0.5,
-      outPortX: cardX + CARD_W,
+      outPortX: cardX + restOffsetX + restCardW,
       outPortY: cardY + CARD_H * 0.5,
       node: n,
       effectiveStatus,
@@ -10101,6 +10356,7 @@ function render2DWorkflowScene(
     // Smooth per-frame interpolation for edge brightness (`edgeHighlightMixMap`) and particle intensity (`edgeParticleMixMap`)
     const edgeTemporalPresence = Math.min(s.temporalPresence, tNode.temporalPresence);
     const edgeSlicePulse = Math.max(s.temporalPulse, tNode.temporalPulse);
+    const edgeSalience = computeEdgeWeightSalience(s.nodeWeight, tNode.nodeWeight);
     const edgeKey = `2d::${sClean}->${tClean}::${e.branch_id}`;
     const baseTargetHighlight = touchesOtherDoc
       ? 0.0
@@ -10113,8 +10369,8 @@ function render2DWorkflowScene(
             ? 0.88
             : 0.0
         : isDirectHovered
-          ? 0.65
-          : 0.32;
+          ? 0.65 + edgeSalience.backboneWeight * 0.14
+          : 0.30 + edgeSalience.idleHighlightBoost;
     const targetHighlight = touchesOtherDoc
       ? 0.0
       : Math.max(baseTargetHighlight, edgeSlicePulse * 0.72);
@@ -10135,10 +10391,10 @@ function render2DWorkflowScene(
         : isDirectHovered
           ? 0.68
           : activeEdgeIntensity === "full"
-            ? 0.50
+            ? 0.50 + edgeSalience.backboneWeight * 0.14
             : activeEdgeIntensity === "minimal"
               ? 0.0
-              : 0.34;
+              : 0.32 + edgeSalience.backboneWeight * 0.16;
     const targetParticle = touchesOtherDoc
       ? 0.0
       : Math.max(baseTargetParticle, edgeSlicePulse * 0.85);
@@ -10182,6 +10438,8 @@ function render2DWorkflowScene(
       peakAlpha: peakEdgeAlpha,
       unhighlightedAlpha: unhighlightedEdgeAlpha,
       temporalPresence: edgeTemporalPresence,
+      sourceNodeWeight: s.nodeWeight,
+      targetNodeWeight: tNode.nodeWeight,
     });
 
     ctx.save();
@@ -10197,7 +10455,8 @@ function render2DWorkflowScene(
       fadeProfile,
       1.0,
     );
-    ctx.lineWidth = 1.2 + smoothHighlight * 0.95 + (isCrossDoc ? 0.25 : 0);
+    ctx.lineWidth =
+      1.15 + edgeSalience.widthBoost2d + smoothHighlight * 0.95 + (isCrossDoc ? 0.25 : 0);
     if (isNeg) {
       ctx.setLineDash([5, 4]);
     }
@@ -10296,16 +10555,16 @@ function render2DWorkflowScene(
       CARD_H + 18,
       48 + fullLines.length * 16.5 + sourcesBlockH + whatIfBlockH + 24,
     );
-    const drawW = CARD_W + (expandedW - CARD_W) * smoothExpand;
-    const drawH = CARD_H + (expandedH - CARD_H) * smoothExpand;
+    const drawW = item.restCardW + (expandedW - item.restCardW) * smoothExpand;
+    const drawH = item.restCardH + (expandedH - item.restCardH) * smoothExpand;
 
     const baseCenterX = item.wx + CARD_W * 0.5;
-    const baseTopY = item.wy;
+    const baseTopY = item.wy + (CARD_H - item.restCardH) * 0.5 * (1 - smoothExpand);
     const worldCardW = drawW * localScale;
     const worldCardH = drawH * localScale;
     const clampedBox = clampExpandedCardBoxInWorld(
       baseCenterX,
-      baseTopY - (worldCardH - CARD_H) * 0.35 * smoothExpand,
+      baseTopY - (worldCardH - item.restCardH) * 0.35 * smoothExpand,
       worldCardW,
       worldCardH,
       smoothExpand,
@@ -10342,17 +10601,18 @@ function render2DWorkflowScene(
     ctx.globalAlpha = (isOtherDoc ? 0.28 : 0.68 + item.spotMix * 0.32) * item.temporalPresence;
 
     // Left Input Port Handle (○) & Right Output Port Handle (●) anchored to workflow spline ports
+    const portR = 4.2 + item.nodeWeight * 1.5;
     ctx.fillStyle = "#09090C";
     ctx.strokeStyle = accent;
-    ctx.lineWidth = 1.8;
+    ctx.lineWidth = 1.6 + item.nodeWeight * 0.5;
     ctx.beginPath();
-    ctx.arc(item.inPortX, item.inPortY, 4.8, 0, Math.PI * 2);
+    ctx.arc(item.inPortX, item.inPortY, portR, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = accent;
     ctx.beginPath();
-    ctx.arc(item.outPortX, item.outPortY, 4.8, 0, Math.PI * 2);
+    ctx.arc(item.outPortX, item.outPortY, portR, 0, Math.PI * 2);
     ctx.fill();
 
     // Apply zoom-matched local scale so expanded detail card is always clear and legible at any zoom level
@@ -10363,9 +10623,9 @@ function render2DWorkflowScene(
     const drawY = 0;
 
     // Subtle elevation drop shadow when a single node is hovered or selected
-    if (!isOtherDoc && (item.hoverLift > 0.4 || smoothExpand > 0.05)) {
+    if (!isOtherDoc && (item.hoverLift > 0.4 || smoothExpand > 0.05 || item.nodeWeight > 0.55)) {
       ctx.save();
-      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.76, item.hoverLift * 0.08 + smoothExpand * 0.34).toFixed(3)})`;
+      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.76, item.hoverLift * 0.08 + smoothExpand * 0.34 + item.nodeWeight * 0.16).toFixed(3)})`;
       drawRoundedRect(ctx, drawX + 2, drawY + 5, drawW, drawH, 7.5);
       ctx.fill();
       ctx.restore();
@@ -10377,8 +10637,10 @@ function render2DWorkflowScene(
       ? "rgba(255, 255, 255, 0.06)"
       : item.emphMix > 0.15
         ? accent
-        : "rgba(255, 255, 255, 0.13)";
-    ctx.lineWidth = 1 + item.emphMix * 0.9;
+        : item.nodeWeight > 0.55
+          ? hexToRgba(accent, 0.28 + item.nodeWeight * 0.28)
+          : `rgba(255, 255, 255, ${(0.11 + item.nodeWeight * 0.14).toFixed(3)})`;
+    ctx.lineWidth = 1 + item.nodeWeight * 0.42 + item.emphMix * 0.9;
     drawRoundedRect(ctx, drawX, drawY, drawW, drawH, 7.5);
     ctx.fill();
     ctx.stroke();
@@ -10396,7 +10658,7 @@ function render2DWorkflowScene(
     // Category Color Dot + #ID + Type + Layer + Date
     ctx.fillStyle = accent;
     ctx.beginPath();
-    ctx.arc(drawX + 11.5, drawY + hdrH * 0.5 + 0.5, 3.6, 0, Math.PI * 2);
+    ctx.arc(drawX + 11.5, drawY + hdrH * 0.5 + 0.5, 3.3 + item.nodeWeight * 1.1, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = isOtherDoc ? "#71717A" : "#FAF9F5";
@@ -10648,6 +10910,7 @@ function render3DIsometricSandboxScene(
   const padCfg = getTerritoryPaddingConfig("3d");
 
   const isoProject = (wx: number, wy: number, wz: number) => rig.projectPoint(wx, wy, wz);
+  const nodeWeightsMap = computeSceneNodeWeights(SNAP.scene.nodes, SNAP.scene.edges);
 
   const sandboxNodes = new Map<
     string,
@@ -10655,6 +10918,8 @@ function render3DIsometricSandboxScene(
       wx: number;
       wy: number;
       wz: number;
+      nodeWeight: number;
+      scale3d: number;
       depth: number;
       tileX: number;
       tileY: number;
@@ -10822,9 +11087,13 @@ function render3DIsometricSandboxScene(
     const wy = smoothPos.wy;
     const wz = nextLift + slicePulseLift + entranceLift;
 
+    const weightProfile = nodeWeightsMap.get(cleanId);
+    const nodeWeight = weightProfile?.weight ?? 0;
+    const scale3d = weightProfile?.scale3d ?? 1.0;
+
     const tilePt = isoProject(wx, wy, 0);
     const topPt = isoProject(wx, wy, wz);
-    const roofPt = isoProject(wx, wy, wz + 32);
+    const roofPt = isoProject(wx, wy, wz + 32 * scale3d);
 
     // Expand 3D document territory boundary with generous redundant padding around every 3D model & nameplate
     const bnd = territoryBounds.get(territoryKey);
@@ -10883,6 +11152,8 @@ function render3DIsometricSandboxScene(
       wx,
       wy,
       wz,
+      nodeWeight,
+      scale3d,
       depth: topPt.depth,
       tileX: tilePt.x,
       tileY: tilePt.y,
@@ -11091,8 +11362,11 @@ function render3DIsometricSandboxScene(
       isHovered: item.isSelectable && hoveredNodeId === cleanId,
       isStale: item.effectiveStatus === "stale",
       inSpotlight: item.isSelectable ? item.inSpotlight : false,
-      emphasisMix: item.isSelectable ? item.emphMix * item.temporalPresence : 0.0,
+      emphasisMix: item.isSelectable
+        ? Math.max(item.emphMix, item.nodeWeight * 0.36) * item.temporalPresence
+        : 0.0,
       spotlightMix: item.isSelectable ? item.spotMix * item.temporalPresence : 0.0,
+      sculptureScale: item.scale3d,
       isDimmed: isOtherDoc || item.temporalPresence < 0.35,
       animPhase: computeNodeAnimPhase(cleanId),
     };
@@ -11229,6 +11503,7 @@ function render3DIsometricSandboxScene(
       (sClean === hoveredNodeId || tClean === hoveredNodeId);
 
     // Smooth per-frame transition for 3D edge brightness (`edgeHighlightMixMap`) and comet particles (`edgeParticleMixMap`)
+    const edgeSalience = computeEdgeWeightSalience(s.nodeWeight, tNode.nodeWeight);
     const edgeKey = `3d::${sClean}->${tClean}::${e.branch_id}`;
     const baseTargetHighlight = isEdgeOutsideActiveFile
       ? 0.0
@@ -11241,8 +11516,8 @@ function render3DIsometricSandboxScene(
             ? 0.88
             : 0.0
         : isDirectHovered
-          ? 0.66
-          : 0.34;
+          ? 0.66 + edgeSalience.backboneWeight * 0.14
+          : 0.32 + edgeSalience.idleHighlightBoost;
     const targetHighlight = isEdgeOutsideActiveFile
       ? 0.0
       : Math.max(baseTargetHighlight, edgeSlicePulse * 0.75);
@@ -11263,10 +11538,10 @@ function render3DIsometricSandboxScene(
         : isDirectHovered
           ? 0.70
           : activeEdgeIntensity === "full"
-            ? 0.54
+            ? 0.54 + edgeSalience.backboneWeight * 0.14
             : activeEdgeIntensity === "minimal"
               ? 0.0
-              : 0.36;
+              : 0.34 + edgeSalience.backboneWeight * 0.16;
     const targetParticle = isEdgeOutsideActiveFile
       ? 0.0
       : Math.max(baseTargetParticle, edgeSlicePulse * 0.88);
@@ -11295,6 +11570,8 @@ function render3DIsometricSandboxScene(
       peakAlpha: peakEdgeAlpha,
       unhighlightedAlpha: unhighlightedEdgeAlpha,
       temporalPresence: edgeTemporalPresence,
+      sourceNodeWeight: s.nodeWeight,
+      targetNodeWeight: tNode.nodeWeight,
     });
 
     ctx.save();
@@ -11304,7 +11581,7 @@ function render3DIsometricSandboxScene(
     const startY = s.roofY;
     const endX = tNode.roofX;
     const endY = tNode.roofY;
-    const archH = isCrossDoc ? 34 : 18;
+    const archH = isCrossDoc ? 34 : 18 + edgeSalience.backboneWeight * 8;
     const roofSpline = computeLayoutAwareSoftSpline(
       startX,
       startY,
@@ -11326,7 +11603,8 @@ function render3DIsometricSandboxScene(
       fadeProfile,
       0.18 + smoothHighlight * 0.10,
     );
-    ctx.lineWidth = 2.4 + smoothHighlight * 2.5 + (isCrossDoc ? 0.6 : 0);
+    ctx.lineWidth =
+      2.3 + edgeSalience.widthBoost3d * 1.6 + smoothHighlight * 2.5 + (isCrossDoc ? 0.6 : 0);
     ctx.beginPath();
     ctx.moveTo(startX, startY);
     ctx.bezierCurveTo(
@@ -11351,7 +11629,8 @@ function render3DIsometricSandboxScene(
       fadeProfile,
       1.0,
     );
-    ctx.lineWidth = 1.15 + smoothHighlight * 0.90 + (isCrossDoc ? 0.25 : 0);
+    ctx.lineWidth =
+      1.1 + edgeSalience.widthBoost3d + smoothHighlight * 0.90 + (isCrossDoc ? 0.25 : 0);
     if (isNeg) {
       ctx.setLineDash([6, 4]);
       ctx.lineDashOffset = -(animTick * 22);
@@ -12006,6 +12285,7 @@ function drawNodeSandboxCaption3D(
     node: NodeSpatialLayout;
     effectiveStatus: string;
     expandMix?: number;
+    nodeWeight?: number;
   },
   cleanId: string,
   isFocused: boolean,
@@ -12022,54 +12302,58 @@ function drawNodeSandboxCaption3D(
     : statusAccentColor(item.effectiveStatus, item.node.branch_id, theme);
   const bx = item.topX;
   const by = item.topY;
+  const nodeW = Math.max(0, Math.min(1, item.nodeWeight ?? 0));
   const rawExpand = isDimmed
     ? 0.0
     : (item.expandMix ?? (isFocused || isHighlightedEntity ? 1.0 : 0.0));
   const smoothExpand = rawExpand * rawExpand * (3 - 2 * rawExpand);
 
   // Measure rest pill dimensions
-  ctx.font = `500 10.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-  const shortLine = wrapCjkTextCached(ctx, item.node.content, 108, 1)[0] ?? `#${cleanId}`;
-  const textW = Math.min(108, ctx.measureText(shortLine).width);
+  const maxRestTextW = Math.round(104 + nodeW * 24);
+  ctx.font = `${nodeW > 0.55 ? 600 : 500} ${(10.3 + nodeW * 0.8).toFixed(1)}px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  const shortLine = wrapCjkTextCached(ctx, item.node.content, maxRestTextW, 1)[0] ?? `#${cleanId}`;
+  const textW = Math.min(maxRestTextW, ctx.measureText(shortLine).width);
   const wiBadgeExtraW = pivotBranches.length > 0 ? 32 : 0;
   const pillW = Math.max(58, textW + 24 + wiBadgeExtraW);
-  const pillH = 21;
+  const pillH = Math.round(20.5 + nodeW * 2.0);
 
   if (smoothExpand <= 0.01) {
-    // Whisper-quiet floating museum pill at rest
+    // Whisper-quiet floating museum pill at rest (weighted by structural centrality)
     const pillX = bx - pillW * 0.5;
     const pillY = by + 13;
 
     ctx.fillStyle = isDimmed
       ? "rgba(12, 12, 16, 0.68)"
       : theme === "glass"
-        ? "rgba(15, 28, 46, 0.80)"
+        ? "rgba(15, 28, 46, 0.82)"
         : theme === "tabletop"
-          ? "rgba(9, 11, 24, 0.84)"
+          ? "rgba(9, 11, 24, 0.86)"
           : theme === "terrain"
-            ? "rgba(28, 19, 38, 0.82)"
-            : "rgba(10, 15, 32, 0.82)";
+            ? "rgba(28, 19, 38, 0.84)"
+            : "rgba(10, 15, 32, 0.84)";
     ctx.strokeStyle = isDimmed
       ? "rgba(113, 113, 122, 0.14)"
-      : theme === "tabletop"
-        ? "rgba(6, 182, 212, 0.22)"
-        : "rgba(255, 255, 255, 0.10)";
-    ctx.lineWidth = 0.85;
-    drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 10.5);
+      : nodeW > 0.55
+        ? hexToRgba(accent, 0.26 + nodeW * 0.26)
+        : theme === "tabletop"
+          ? "rgba(6, 182, 212, 0.22)"
+          : `rgba(255, 255, 255, ${(0.09 + nodeW * 0.12).toFixed(3)})`;
+    ctx.lineWidth = 0.82 + nodeW * 0.45;
+    drawRoundedRect(ctx, pillX, pillY, pillW, pillH, pillH * 0.5);
     ctx.fill();
     ctx.stroke();
 
     ctx.fillStyle = accent;
     ctx.beginPath();
-    ctx.arc(pillX + 9, pillY + pillH * 0.5, 2.6, 0, Math.PI * 2);
+    ctx.arc(pillX + 9, pillY + pillH * 0.5, 2.4 + nodeW * 1.35, 0, Math.PI * 2);
     ctx.fill();
 
     ctx.fillStyle = isDimmed
       ? "#71717A"
       : item.effectiveStatus === "falsified"
         ? "#94A3B8"
-        : "rgba(248, 250, 252, 0.92)";
-    ctx.fillText(shortLine, pillX + 16, pillY + 14.2);
+        : `rgba(248, 250, 252, ${(0.84 + nodeW * 0.16).toFixed(3)})`;
+    ctx.fillText(shortLine, pillX + 16, pillY + pillH * 0.68);
 
     if (pivotBranches.length > 0) {
       const wiX = pillX + pillW - 31;

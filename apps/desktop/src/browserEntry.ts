@@ -8834,7 +8834,7 @@ function startDioramaAndBoardLoop() {
 
     const clickedTerritoryHeader = hitTestTerritoryHeader(worldMouseX, worldMouseY);
     if (clickedTerritoryHeader) {
-      centerCameraOnTerritory(clickedTerritoryHeader.case_id);
+      // Do not center or pan the camera on territory title click so zoomed viewports never lose context
       void callIpc("open_markdown_file", { rel_path: clickedTerritoryHeader.rel_path });
       if (canvasDrawerState !== "expanded") {
         setCanvasDrawerState("expanded");

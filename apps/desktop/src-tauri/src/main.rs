@@ -926,14 +926,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex-shrink: 0;
   }
 
-  /* ── Restrained Luxury Top Command Bar (Strict Overflow Protection) ── */
+  /* ── Restrained Luxury Top Command Bar (Strict Overflow Protection + Symmetric In-Flow Centering) ── */
   .obsidian-topbar {
     height: 44px;
     background: #08080A;
     border-bottom: 1px solid var(--border-hairline);
-    display: flex;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
     align-items: center;
-    justify-content: space-between;
     gap: 10px;
     padding: 0 12px;
     font-size: var(--fs-xs);
@@ -951,8 +951,26 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     align-items: center;
     gap: 6px;
     min-width: 0;
-    flex-shrink: 0;
     white-space: nowrap;
+  }
+  .topbar-left {
+    justify-self: stretch;
+    justify-content: flex-start;
+    overflow: hidden;
+  }
+  .topbar-left .ks-custom-select.ks-cs-inline,
+  .topbar-left select.ks-select {
+    flex: 0 1 auto;
+    min-width: 72px;
+  }
+  .topbar-center {
+    justify-self: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .topbar-right {
+    justify-self: stretch;
+    justify-content: flex-end;
   }
   .brand-pill {
     display: inline-flex;
@@ -7294,7 +7312,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 </head>
 <body>
   <!-- Restrained High-End Top Bar with Unified Stage Toggle -->
-  <header class="obsidian-topbar">
+  <header class="obsidian-topbar" data-topbar-layout="in-flow-grid-centered">
     <div class="topbar-left">
       <span class="brand-pill">
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layers_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 8.5 12 14l10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/><path d="m2 17.5 10 5.5 10-5.5"/></svg>

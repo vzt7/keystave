@@ -217,6 +217,8 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('id="save-status-text"'));
   assert.ok(html.includes('data-sync-state="synced"'));
   assert.ok(html.includes('data-mgc="mgc_refresh_2_line"'));
+  assert.ok(html.includes('data-topbar-layout="in-flow-grid-centered"'));
+  assert.ok(html.includes("topbar-center"));
   assert.ok(html.indexOf('id="save-status-badge"') < html.indexOf('id="stage-mode-segmented"'));
   assert.ok(html.includes('data-mgc="mgc_cube_line"'));
   assert.ok(html.includes('data-mgc="mgc_document_2_line"'));

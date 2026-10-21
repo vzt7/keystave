@@ -106,5 +106,14 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   - Use `repeat(N, minmax(0, 1fr))` on `.aeon-timeline-ticks`, `pointer-events: none` on `#time-scrubber-input`, and `resolveTimelineTickIndexFromRatio` (`Math.floor(ratio * N)`) + `computeTimelinePlayheadLeftPct` on `#kinetic-track-wrap`.
   - Lock `.kinetic-track-wrap` to `height: 52px; overflow: hidden;` and clamp `.aeon-tick-sub` to at most 2 lines with ellipsis (`display: -webkit-box; -webkit-line-clamp: 2; line-height: 1.24; max-height: 27.5px; overflow: hidden; text-overflow: ellipsis;`).
 
+### [PIT-19] 3D territory title header drag hit-zone offset across zoom and world positions
+- **Cause**:
+  1. `KeystoneCameraRig3D.projectPoint` applies perspective foreshortening (`wClip = clamp(1 + perspK * camDepth, 0.42, 2.2)`), whereas an orthographic `unprojectDeltaToGround(cx - lookAtX, cy - lookAtY)` assumes `wClip = 1.0`, shifting unprojected ground coordinates by `(1/wClip - 1) * (pos - lookAt)` (`50px–180px` on screen when zoomed) for territories away from `lookAt`.
+  2. `drawMinimalTerritoryCaption3D` renders the 3D title pill via a 2D canvas affine matrix `ctx.transform(tx, ty, bx, by, originX, originY)` at `Z = 0.5`; hit-testing a separate ground strip instead of inverting that affine matrix drifts from the rendered pill, and oversized top-row 3D node rest hitboxes (`topY - 62`) intrude into the title bar above.
+- **Fix**:
+  - Solve the exact perspective ray-plane intersection in `KeystoneCameraRig3D.unprojectPointToGround(cx, cy, targetZ)` ([`cameraRig3d.ts`](../../apps/desktop/src/cameraRig3d.ts)) and compute 3D drag deltas from `unprojectPointToGround(curWorld) - unprojectPointToGround(startWorld)`.
+  - Share `computeTerritoryCaptionLayout3D` between `drawMinimalTerritoryCaption3D` and `WorldTerritoryHitBox` ([`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts)), invert the 2×2 affine transform `(tx, ty, bx, by)` in `hitTestTerritoryHeaderBox`, and bound 3D node rest hitboxes to actual sculpture + caption bounds (`Math.min(roofY, topY - 26 * scale3d) - 6`).
+
+
 
 

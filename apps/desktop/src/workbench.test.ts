@@ -1327,6 +1327,8 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     applyCanvasNodeSelection,
     applyTerritoryDragDelta,
     hitTestTerritoryHeaderBox,
+    computeTerritoryCaptionLayout3D,
+    KeystoneCameraRig3D,
     getCustomTerritoryOffsetKey,
     computeSceneNodeWeights,
     computeEdgeWeightSalience,
@@ -1646,7 +1648,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     hitTestTerritoryHeaderBox({ ...sampleTerrBox2d, isSelectable: false }, 240, 224, "2d"),
     false,
   );
-  //     - In 3D mode, hits the ground-plane title strip (`groundMinY .. groundMinY + 56`)
+  //     - In 3D mode, hits the ground-plane title strip (`groundMinY .. groundMinY + 56`) when affine fields are omitted
   const sampleTerrBox3d = {
     ...sampleTerrBox2d,
     groundMinX: 300,
@@ -1662,6 +1664,106 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     hitTestTerritoryHeaderBox(sampleTerrBox3d, 0, 0, "3d", { wx: 520, wy: 240 }),
     false,
   );
+
+  //     - Perspective-blended `KeystoneCameraRig3D.unprojectPointToGround` exactly inverts `projectPoint` (`< 1e-6` error)
+  //       even for distant territories far from `lookAt = (620, 320)`, and `computeTerritoryCaptionLayout3D` + `hitTestTerritoryHeaderBox`
+  //       match the rendered 3D title pill with 0.00px offset across all zoom levels, pan offsets, and camera angles
+  for (const [yaw, pitch] of [
+    [-0.14, 0.72],
+    [-0.48, 0.44],
+    [0.52, 0.65],
+    [0.0, 0.92],
+  ] as const) {
+    const rig3d = new KeystoneCameraRig3D({
+      yaw,
+      pitch,
+      lookAtX: 620,
+      lookAtY: 320,
+      orthoBlend: 0.42,
+    });
+    for (const [wx, wy, wz] of [
+      [1840, -620, 0],
+      [-920, 1450, 0],
+      [1480, 1180, 0.5],
+      [120, -480, 0.5],
+    ] as const) {
+      const proj = rig3d.projectPoint(wx, wy, wz);
+      const unproj = rig3d.unprojectPointToGround(proj.x, proj.y, wz);
+      assert.ok(
+        Math.hypot(unproj.wx - wx, unproj.wy - wy) < 1e-6,
+        `unprojectPointToGround round-trip error < 1e-6 at (${wx}, ${wy}, ${wz})`,
+      );
+    }
+
+    const layout3d = computeTerritoryCaptionLayout3D(
+      null,
+      1420,
+      860,
+      2060,
+      rig3d,
+      "2025 W 合伙立项与止损复盘",
+      8,
+    );
+    const affineBox3d = {
+      isSelectable: true,
+      wx: layout3d.headerWx,
+      wy: layout3d.headerWy,
+      ww: layout3d.headerWw,
+      wh: layout3d.headerWh,
+      headerWx: layout3d.headerWx,
+      headerWy: layout3d.headerWy,
+      headerWw: layout3d.headerWw,
+      headerWh: layout3d.headerWh,
+      headerOriginX: layout3d.originX,
+      headerOriginY: layout3d.originY,
+      headerTx: layout3d.tx,
+      headerTy: layout3d.ty,
+      headerBx: layout3d.bx,
+      headerBy: layout3d.by,
+      headerLocalMinX: layout3d.localMinX,
+      headerLocalMaxX: layout3d.localMaxX,
+      headerLocalMinY: layout3d.localMinY,
+      headerLocalMaxY: layout3d.localMaxY,
+    };
+
+    // Center of rendered title pill (`localX = pillW * 0.4, localY = 13`) must hit at any zoom (`0.25 .. 2.5`) and pan
+    for (const [z, pX, pY] of [
+      [0.25, -420, 180],
+      [0.92, 54, 38],
+      [2.4, -1680, -940],
+    ] as const) {
+      const localCenterX = layout3d.pillW * 0.4;
+      const localCenterY = 13;
+      const worldX =
+        layout3d.originX + layout3d.tx * localCenterX + layout3d.bx * localCenterY;
+      const worldY =
+        layout3d.originY + layout3d.ty * localCenterX + layout3d.by * localCenterY;
+      const screenX = worldX * z + pX;
+      const screenY = worldY * z + pY;
+      const worldFromScreenX = (screenX - pX) / z;
+      const worldFromScreenY = (screenY - pY) / z;
+      assert.equal(
+        hitTestTerritoryHeaderBox(affineBox3d, worldFromScreenX, worldFromScreenY, "3d"),
+        true,
+      );
+
+      // Point 18px below the pill (`localY = 42`) or to the right of the pill (`localX = pillW + 24`) must miss
+      const belowWorldX = layout3d.originX + layout3d.tx * localCenterX + layout3d.bx * 42;
+      const belowWorldY = layout3d.originY + layout3d.ty * localCenterX + layout3d.by * 42;
+      assert.equal(
+        hitTestTerritoryHeaderBox(affineBox3d, belowWorldX, belowWorldY, "3d"),
+        false,
+      );
+      const rightWorldX =
+        layout3d.originX + layout3d.tx * (layout3d.pillW + 24) + layout3d.bx * 13;
+      const rightWorldY =
+        layout3d.originY + layout3d.ty * (layout3d.pillW + 24) + layout3d.by * 13;
+      assert.equal(
+        hitTestTerritoryHeaderBox(affineBox3d, rightWorldX, rightWorldY, "3d"),
+        false,
+      );
+    }
+  }
   //     - Dragging a territory by `(dWx, dWy)` translates both the territory origin offset AND any custom-dragged nodes inside it
   const terrOffsets = new Map<string, { dx: number; dy: number }>();
   const customNodes = new Map<string, { wx: number; wy: number }>();

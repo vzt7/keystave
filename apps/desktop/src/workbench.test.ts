@@ -1354,6 +1354,10 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     applyViewPreset,
     cycleViewPresetOrMode,
     VIEW_PRESET_CYCLE_ORDER,
+    evaluateViewDimensionTransitionMetrics,
+    stepViewDimensionTransition,
+    computeZoomThroughLayerTransform,
+    getCurrentViewDimensionTransitionState,
     getCurrentSettledCanvasViewportState,
     applyPersistedCanvasViewportState,
     saveCanvasViewportStateToStorage,
@@ -2147,6 +2151,54 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(cycleViewPresetOrMode(), "3d_west");
   assert.equal(cycleViewPresetOrMode(), "3d_top");
   assert.equal(cycleViewPresetOrMode(), "2d_workflow");
+
+  // (j) Option C Stage Depth Zoom-Through & Crossfade Transition (`stepViewDimensionTransition`, `computeZoomThroughLayerTransform`):
+  //     - Switching `2d_workflow -> 3d_iso` starts a `2d -> 3d` zoom-through transition where 2D recedes (`fromScale: 1.0 -> 0.925`) and 3D descends (`toScale: 1.075 -> 1.0`)
+  const trStart2dTo3d = getCurrentViewDimensionTransitionState();
+  assert.equal(trStart2dTo3d.toMode, "2d");
+  applyViewPreset("3d_iso", false);
+  let trState = getCurrentViewDimensionTransitionState();
+  assert.equal(trState.fromMode, "2d");
+  assert.equal(trState.toMode, "3d");
+  assert.equal(trState.isTransitioning, true);
+  assert.equal(trState.progress, 0);
+  assert.equal(trState.fromScale, 1.0);
+  assert.ok(Math.abs(trState.toScale - 1.075) < 1e-6);
+
+  // Mid-transition (`progress = 0.5`): energy-conserving cross-dissolve (`fromAlpha + toAlpha === 1.0`), active cloud veil, receding 2D & descending 3D
+  const trMid2dTo3d = evaluateViewDimensionTransitionMetrics("2d", "3d", 0.5);
+  assert.equal(trMid2dTo3d.isTransitioning, true);
+  assert.ok(trMid2dTo3d.fromScale < 1.0 && trMid2dTo3d.fromScale > 0.925);
+  assert.ok(trMid2dTo3d.toScale < 1.075 && trMid2dTo3d.toScale > 1.0);
+  assert.ok(Math.abs(trMid2dTo3d.fromAlpha + trMid2dTo3d.toAlpha - 1.0) < 1e-6);
+  assert.ok(trMid2dTo3d.cloudVeilAlpha > 0.1);
+
+  // Mid-flight reversal (`3d -> 2d` triggered at `progress = 0.4` mirrors progress to `0.6` without snapping)
+  const trReversed = stepViewDimensionTransition(
+    evaluateViewDimensionTransitionMetrics("2d", "3d", 0.4),
+    "2d",
+    0,
+    0.3,
+  );
+  assert.equal(trReversed.fromMode, "3d");
+  assert.equal(trReversed.toMode, "2d");
+  assert.ok(Math.abs(trReversed.progress - 0.6) < 1e-6);
+  assert.ok(trReversed.fromScale > 1.0);
+  assert.ok(trReversed.toScale < 1.0);
+
+  // Viewport-center zoom-through transform keeps the anchor point invariant at `0.00px` drift
+  const xf = computeZoomThroughLayerTransform(-240, 120, 1.2, 640, 400, 1.05);
+  const worldAtAnchorX = (640 - -240) / 1.2;
+  const worldAtAnchorY = (400 - 120) / 1.2;
+  assert.ok(Math.abs(worldAtAnchorX * xf.zoom + xf.panX - 640) < 1e-6);
+  assert.ok(Math.abs(worldAtAnchorY * xf.zoom + xf.panY - 400) < 1e-6);
+
+  // Stepping to completion settles `isTransitioning = false`, `fromScale = 1.0`, `toScale = 1.0`, `cloudVeilAlpha = 0.0`
+  const trSettled = stepViewDimensionTransition(trMid2dTo3d, "3d", 0.2, 0.3);
+  assert.equal(trSettled.isTransitioning, false);
+  assert.equal(trSettled.progress, 1.0);
+  assert.equal(trSettled.toScale, 1.0);
+  assert.equal(trSettled.cloudVeilAlpha, 0.0);
 
   // Restore default state for subsequent tests
   applyPersistedCanvasViewportState({

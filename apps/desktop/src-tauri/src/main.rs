@@ -2747,8 +2747,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .ks-right-drawer-toggle-btn {
     position: relative;
-    padding: 4px 8px;
-    gap: 5px;
+    padding: 4.5px 7px;
     color: var(--text-muted);
   }
   .ks-right-drawer-toggle-btn::after {
@@ -2760,35 +2759,24 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     height: 10px;
     pointer-events: auto;
   }
-  .ks-right-drawer-toggle-btn .drawer-mode-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--text-faint);
-    flex-shrink: 0;
-    transition: background-color 0.18s ease, box-shadow 0.18s ease;
+  .ks-right-drawer-toggle-btn .drawer-icon-glyph {
+    opacity: 0;
+    transform: scale(0.92);
+    transform-origin: 12px 12px;
+    transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1), transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   }
-  .ks-right-drawer-toggle-btn[data-drawer-mode="temporary"] .drawer-mode-dot {
-    background: #38bdf8;
-    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+  .ks-right-drawer-toggle-btn[data-drawer-mode="closed"] .drawer-icon-closed,
+  .ks-right-drawer-toggle-btn:not([data-drawer-mode]) .drawer-icon-closed {
+    opacity: 1;
+    transform: scale(1);
   }
-  .ks-right-drawer-toggle-btn[data-drawer-mode="pinned"] .drawer-mode-dot {
-    background: #10b981;
-    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.18);
+  .ks-right-drawer-toggle-btn[data-drawer-mode="temporary"] .drawer-icon-temporary {
+    opacity: 1;
+    transform: scale(1);
   }
-  .ks-right-drawer-toggle-btn .drawer-mode-label {
-    font-size: 11px;
-    font-weight: 500;
-    line-height: 1;
-    letter-spacing: 0.01em;
-    white-space: nowrap;
-  }
-  .ks-right-drawer-toggle-btn .drawer-toggle-chevron {
-    transform-origin: 10px 12px;
-    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .ks-right-drawer-toggle-btn[data-drawer-open="false"] .drawer-toggle-chevron {
-    transform: rotate(180deg);
+  .ks-right-drawer-toggle-btn[data-drawer-mode="pinned"] .drawer-icon-pinned {
+    opacity: 1;
+    transform: scale(1);
   }
   .ks-right-drawer-toggle-btn.active {
     background: #1c1b19;
@@ -2796,10 +2784,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: #faf9f5;
   }
   .ks-right-drawer-toggle-btn[data-drawer-mode="temporary"].active {
-    border-color: rgba(56, 189, 248, 0.36);
+    color: #7dd3fc;
+    border-color: rgba(56, 189, 248, 0.38);
   }
   .ks-right-drawer-toggle-btn[data-drawer-mode="pinned"].active {
-    border-color: rgba(16, 185, 129, 0.36);
+    color: #faf9f5;
+    border-color: rgba(250, 249, 245, 0.24);
   }
   .drawer-view-seg {
     position: relative;
@@ -7272,9 +7262,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <option value="terrain" data-i18n="theme.terrain">纪念碑绿洲</option>
       </select>
       <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" data-drawer-mode="pinned" data-drawer-hover="false" data-last-expand-mode="pinned" aria-expanded="true" title="右侧面板：固定展开（点击收起面板 · 临时展开时点击外部自动关闭）">
-        <i class="drawer-mode-dot" data-slot="badge-dot" aria-hidden="true"></i>
-        <span class="drawer-mode-label" id="right-drawer-mode-label" data-i18n="top.drawerPinned">固定</span>
-        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layout_right_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2.5"/><line x1="15" x2="15" y1="3" y2="21"/><path class="drawer-toggle-chevron" d="m9 10 2 2-2 2"/></svg>
+        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layout_right_line" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2.5"/><g class="drawer-icon-glyph drawer-icon-closed"><line x1="15" x2="15" y1="3" y2="21"/><path class="drawer-toggle-chevron" d="m10.5 9.5-2.5 2.5 2.5 2.5"/></g><g class="drawer-icon-glyph drawer-icon-temporary"><rect x="13.2" y="5.8" width="5.3" height="12.4" rx="1.3" fill="currentColor" fill-opacity="0.18"/><path d="m7.2 9.5 2.5 2.5-2.5 2.5"/></g><g class="drawer-icon-glyph drawer-icon-pinned"><path d="M15 3h3.5A2.5 2.5 0 0 1 21 5.5v13a2.5 2.5 0 0 1-2.5 2.5H15V3Z" fill="currentColor" fill-opacity="0.28" stroke="none"/><line x1="15" x2="15" y1="3" y2="21"/><path d="M7.2 8.5h3.6M7.8 8.5v2.8l-1.3 1.7h5l-1.3-1.7V8.5M9 13v3.8"/></g></svg>
       </button>
     </div>
   </header>

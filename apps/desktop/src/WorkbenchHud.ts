@@ -119,7 +119,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <button data-ipc="set_visual_theme" data-theme="tabletop">Tabletop</button>
         <button data-ipc="set_visual_theme" data-theme="terrain">Terrain</button>
       </div>
-      <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" data-drawer-mode="pinned" data-drawer-hover="false" data-last-expand-mode="pinned" aria-expanded="true" title="右侧面板：固定展开（点击收起面板 · 临时展开时点击外部自动关闭）"><i class="drawer-mode-dot" data-slot="badge-dot" aria-hidden="true"></i><span class="drawer-mode-label" id="right-drawer-mode-label" data-i18n="top.drawerPinned">固定</span>${Icons.rightSidebar}</button>
+      <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" data-drawer-mode="pinned" data-drawer-hover="false" data-last-expand-mode="pinned" aria-expanded="true" title="右侧面板：固定展开（点击收起面板 · 临时展开时点击外部自动关闭）">${Icons.rightSidebar}</button>
     </div>
   </header>
 

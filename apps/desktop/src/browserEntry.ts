@@ -2373,17 +2373,6 @@ function syncRightDrawerToggleBtn() {
     btn.setAttribute("data-last-expand-mode", rightDrawerState.lastExpandMode);
     btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
 
-    const labelEl = document.getElementById("right-drawer-mode-label");
-    if (labelEl) {
-      const i18nKey = !isOpen
-        ? "top.drawerClosed"
-        : rightDrawerState.expandMode === "temporary"
-          ? "top.drawerTemp"
-          : "top.drawerPinned";
-      labelEl.setAttribute("data-i18n", i18nKey);
-      labelEl.textContent = t(i18nKey);
-    }
-
     const tipKey = !isOpen
       ? "top.drawerTipClosed"
       : rightDrawerState.hoverOpen

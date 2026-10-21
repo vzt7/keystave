@@ -1116,7 +1116,10 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   //    - Remembers `lastExpandMode` when expanded from other triggers (`expand_from_other`)
   assert.ok(hudHtml.includes('data-drawer-mode="pinned"'));
   assert.ok(hudHtml.includes('data-last-expand-mode="pinned"'));
-  assert.ok(hudHtml.includes('id="right-drawer-mode-label"'));
+  assert.ok(hudHtml.includes("drawer-icon-closed"));
+  assert.ok(hudHtml.includes("drawer-icon-temporary"));
+  assert.ok(hudHtml.includes("drawer-icon-pinned"));
+  assert.equal(hudHtml.includes('id="right-drawer-mode-label"'), false);
   assert.ok(hudHtml.includes('data-drawer-expand-mode="pinned"'));
   assert.ok(hudHtml.includes('data-drawer-cycle="temporary-pinned-closed"'));
 

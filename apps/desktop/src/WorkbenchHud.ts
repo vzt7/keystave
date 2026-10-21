@@ -337,6 +337,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
   </main>
 
   <div class="ks-sidebar-tooltip" id="ks-sidebar-tooltip" role="tooltip"></div>
+  <div class="ks-right-drawer-tooltip" id="ks-right-drawer-tooltip" role="tooltip"></div>
   <div class="ks-modal-backdrop" id="create-doc-modal" data-unified-doc-dialog="case,source" data-design-system="editorial-obsidian" data-doc-modal-kind="case">
     <form class="ks-modal-card" id="create-doc-form" data-slot="dialog-content">
       <div class="ks-modal-header">

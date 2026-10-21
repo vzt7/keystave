@@ -48,6 +48,7 @@ import {
   computeMarkdownLineDiff,
   resolveMutationBeforeAfterMarkdown,
   resolveWhatIfBranchesByPivot,
+  shouldShowNodeInBranchView,
 } from "./diffAndWhatIf.ts";
 import type { WhatIfBranchDetail } from "./types.ts";
 
@@ -455,6 +456,10 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "whatif.activeModeLabel": "当前模式",
     "whatif.modeMain": "主干真实落盘",
     "whatif.modeSandbox": "沙盒隔离",
+    "whatif.modeOverlayAll": "全部平行分支叠加",
+    "whatif.showAllBranches": "显示全部平行分支",
+    "whatif.showAllOnToast": "已在画布叠加显示全部平行推演分支",
+    "whatif.showAllOffToast": "已按当前所选分支过滤画布推演节点",
     "whatif.newBranch": "+ 新建推演",
     "whatif.mainDesc": "真实写入 cases/*.md",
     "whatif.promoteBtn": "转正合入 .md",
@@ -743,6 +748,10 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "whatif.activeModeLabel": "MODE",
     "whatif.modeMain": "MAINLINE .MD",
     "whatif.modeSandbox": "SANDBOX ONLY",
+    "whatif.modeOverlayAll": "ALL BRANCHES OVERLAY",
+    "whatif.showAllBranches": "Show All Branches",
+    "whatif.showAllOnToast": "Overlaying all parallel What-If branches on canvas",
+    "whatif.showAllOffToast": "Filtering canvas What-If nodes by active branch",
     "whatif.newBranch": "+ New What-If",
     "whatif.mainDesc": "Writes to cases/*.md",
     "whatif.promoteBtn": "Promote to .md",
@@ -3256,6 +3265,7 @@ function getResolvedWhatIfDetails(): WhatIfBranchDetail[] {
 }
 
 let lastWhatIfDockSignature = "";
+let showAllWhatIfBranches = false;
 
 function renderWhatIfBottomDock(forceRebuild = false) {
   if (!SNAP) return;
@@ -3275,7 +3285,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
   const metricsEl = document.getElementById("whatif-metrics-strip");
 
   if (branchPillEl) {
-    branchPillEl.classList.toggle("is-whatif", isOnWhatIf);
+    branchPillEl.classList.toggle("is-whatif", isOnWhatIf || showAllWhatIfBranches);
   }
   if (branchTextEl) {
     branchTextEl.textContent = isOnWhatIf ? activeBranch : t("whatif.mainBranch");
@@ -3288,10 +3298,14 @@ function renderWhatIfBottomDock(forceRebuild = false) {
     summaryEl.title = sumText;
   }
   if (metricsEl) {
-    const modeLabel = isOnWhatIf ? t("whatif.modeSandbox") : t("whatif.modeMain");
+    const modeLabel = showAllWhatIfBranches
+      ? t("whatif.modeOverlayAll")
+      : isOnWhatIf
+        ? t("whatif.modeSandbox")
+        : t("whatif.modeMain");
     metricsEl.innerHTML = `
       <span class="tl-metric-pill">${escapeHtml(t("whatif.branchesLabel"))} <strong>${details.length}</strong></span>
-      <span class="tl-metric-pill ${isOnWhatIf ? "restored-active" : ""}">${escapeHtml(t("whatif.activeModeLabel"))} <strong>${escapeHtml(modeLabel)}</strong></span>
+      <span class="tl-metric-pill ${isOnWhatIf || showAllWhatIfBranches ? "restored-active" : ""}">${escapeHtml(t("whatif.activeModeLabel"))} <strong>${escapeHtml(modeLabel)}</strong></span>
     `;
   }
 
@@ -3300,10 +3314,16 @@ function renderWhatIfBottomDock(forceRebuild = false) {
   }
 
   const mainBtn = document.getElementById("whatif-main-branch-btn");
+  const showAllBtn = document.getElementById("whatif-show-all-toggle-btn");
   const mainNodeCountEl = document.getElementById("whatif-main-node-count");
   const mainNodesCount = SNAP.scene.nodes.filter((n) => n.branch_id === "main").length;
   if (mainBtn) {
     mainBtn.classList.toggle("active", !isOnWhatIf);
+  }
+  if (showAllBtn) {
+    showAllBtn.classList.toggle("active", showAllWhatIfBranches);
+    showAllBtn.setAttribute("data-show-all", showAllWhatIfBranches ? "true" : "false");
+    showAllBtn.setAttribute("aria-pressed", showAllWhatIfBranches ? "true" : "false");
   }
   if (mainNodeCountEl) {
     mainNodeCountEl.textContent = `${mainNodesCount}N`;
@@ -3312,7 +3332,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
   const trackEl = document.getElementById("whatif-branches-track");
   if (!trackEl) return;
 
-  const sig = `${SNAP.active_project_id}|${activeBranch}|${currentLang}|${mainNodesCount}|${details
+  const sig = `${SNAP.active_project_id}|${activeBranch}|${showAllWhatIfBranches}|${currentLang}|${mainNodesCount}|${details
     .map((d) => `${d.branch_id}:${d.pivot_node_id}:${d.node_count}:${d.title}:${d.hypothesis}`)
     .join("||")}`;
 
@@ -7869,6 +7889,15 @@ export function computeSceneTargetWorldBounds(
 
   const visibleNodes: Array<{ n: NodeSpatialLayout; territoryKey: string }> = [];
   for (const n of SNAP.scene.nodes) {
+    if (
+      !shouldShowNodeInBranchView(
+        n.branch_id,
+        SNAP.active_branch_id,
+        showAllWhatIfBranches,
+      )
+    ) {
+      continue;
+    }
     if (scrubDate && n.event_time && n.event_time > scrubDate && n.recorded_at > scrubDate) {
       continue;
     }
@@ -9400,22 +9429,38 @@ function render2DWorkflowScene(
       }
     }
     if (!territories.has(territoryKey)) continue;
-    const isReachedAtScrubber = !(
-      scrubDate &&
-      n.event_time &&
-      n.event_time > scrubDate &&
-      n.recorded_at > scrubDate
+    const isBranchVisible = shouldShowNodeInBranchView(
+      n.branch_id,
+      SNAP.active_branch_id,
+      showAllWhatIfBranches,
     );
+    const isReachedAtScrubber =
+      isBranchVisible &&
+      !(
+        scrubDate &&
+        n.event_time &&
+        n.event_time > scrubDate &&
+        n.recorded_at > scrubDate
+      );
     mappedNodes.push({ n, territoryKey, isReachedAtScrubber });
-    territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);
+    if (isBranchVisible) {
+      territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);
+    }
   }
 
   mappedNodes.forEach(({ n, territoryKey, isReachedAtScrubber }, globalIdx) => {
     const tinfo = territories.get(territoryKey)!;
     const scopeInfo = getTerritoryScope(tinfo);
     const isOtherDoc = scopeInfo.isDimmedOtherDoc;
+    const isBranchVisible = shouldShowNodeInBranchView(
+      n.branch_id,
+      SNAP?.active_branch_id,
+      showAllWhatIfBranches,
+    );
     const localIdx = territoryCounter.get(territoryKey) ?? 0;
-    territoryCounter.set(territoryKey, localIdx + 1);
+    if (isBranchVisible) {
+      territoryCounter.set(territoryKey, localIdx + 1);
+    }
     const totalInTerritory = territoryTotals.get(territoryKey) ?? 1;
 
     let effectiveStatus = n.status;
@@ -9705,6 +9750,14 @@ function render2DWorkflowScene(
   for (const e of SNAP.scene.edges) {
     const sClean = e.source_id.replace(/^#/, "");
     const tClean = e.target_id.replace(/^#/, "");
+    if (
+      e.branch_id !== "main" &&
+      !shouldShowNodeInBranchView(e.branch_id, SNAP.active_branch_id, showAllWhatIfBranches) &&
+      !nodeWorkflowCoords.has(`${sClean}::${e.branch_id}`) &&
+      !nodeWorkflowCoords.has(`${tClean}::${e.branch_id}`)
+    ) {
+      continue;
+    }
     const s = nodeWorkflowCoords.get(`${sClean}::${e.branch_id}`) ?? nodeWorkflowCoords.get(sClean);
     const tNode =
       nodeWorkflowCoords.get(`${tClean}::${e.branch_id}`) ?? nodeWorkflowCoords.get(tClean);
@@ -10348,20 +10401,36 @@ function render3DIsometricSandboxScene(
       }
     }
     if (!territories.has(territoryKey)) continue;
-    const isReachedAtScrubber = !(
-      scrubDate &&
-      n.event_time &&
-      n.event_time > scrubDate &&
-      n.recorded_at > scrubDate
+    const isBranchVisible = shouldShowNodeInBranchView(
+      n.branch_id,
+      SNAP.active_branch_id,
+      showAllWhatIfBranches,
     );
+    const isReachedAtScrubber =
+      isBranchVisible &&
+      !(
+        scrubDate &&
+        n.event_time &&
+        n.event_time > scrubDate &&
+        n.recorded_at > scrubDate
+      );
     mappedNodes.push({ n, territoryKey, isReachedAtScrubber });
-    territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);
+    if (isBranchVisible) {
+      territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);
+    }
   }
 
   mappedNodes.forEach(({ n, territoryKey, isReachedAtScrubber }, globalIdx) => {
     const tinfo = territories.get(territoryKey)!;
+    const isBranchVisible = shouldShowNodeInBranchView(
+      n.branch_id,
+      SNAP?.active_branch_id,
+      showAllWhatIfBranches,
+    );
     const localIdx = territoryCounter.get(territoryKey) ?? 0;
-    territoryCounter.set(territoryKey, localIdx + 1);
+    if (isBranchVisible) {
+      territoryCounter.set(territoryKey, localIdx + 1);
+    }
     const totalInTerritory = territoryTotals.get(territoryKey) ?? 1;
 
     let effectiveStatus = n.status;
@@ -10809,6 +10878,14 @@ function render3DIsometricSandboxScene(
     edgeIdx++;
     const sClean = e.source_id.replace(/^#/, "");
     const tClean = e.target_id.replace(/^#/, "");
+    if (
+      e.branch_id !== "main" &&
+      !shouldShowNodeInBranchView(e.branch_id, SNAP.active_branch_id, showAllWhatIfBranches) &&
+      !sandboxNodes.has(`${sClean}::${e.branch_id}`) &&
+      !sandboxNodes.has(`${tClean}::${e.branch_id}`)
+    ) {
+      continue;
+    }
     const s = sandboxNodes.get(`${sClean}::${e.branch_id}`) ?? sandboxNodes.get(sClean);
     const tNode = sandboxNodes.get(`${tClean}::${e.branch_id}`) ?? sandboxNodes.get(tClean);
     if (!s || !tNode) continue;
@@ -13235,6 +13312,9 @@ if (typeof window !== "undefined") {
   const whatifMainBtn = document.getElementById(
     "whatif-main-branch-btn",
   ) as HTMLButtonElement | null;
+  const whatifShowAllBtn = document.getElementById(
+    "whatif-show-all-toggle-btn",
+  ) as HTMLButtonElement | null;
   const whatifActivePill = document.getElementById(
     "whatif-active-branch-pill",
   ) as HTMLButtonElement | null;
@@ -13245,11 +13325,37 @@ if (typeof window !== "undefined") {
   if (whatifMainBtn) {
     whatifMainBtn.onclick = async (ev) => {
       ev.stopPropagation();
+      showAllWhatIfBranches = false;
       await callIpc("set_active_branch", {
         branch_id: "main",
         compare_with_main: true,
       });
+      renderWhatIfBottomDock(true);
       showToast(t("whatif.switchedMainToast"), "MAIN");
+    };
+  }
+  if (whatifShowAllBtn) {
+    whatifShowAllBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      showAllWhatIfBranches = !showAllWhatIfBranches;
+      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.55);
+      if (SNAP?.scene?.nodes) {
+        for (const n of SNAP.scene.nodes) {
+          if (n.branch_id !== "main") {
+            const cleanId = n.node_id.replace(/^#/, "");
+            const key = `${cleanId}::${n.branch_id}`;
+            const cur = nodeTemporalStateMap.get(key);
+            if (cur) {
+              cur.pulse = 0.9;
+            }
+          }
+        }
+      }
+      renderWhatIfBottomDock(true);
+      showToast(
+        showAllWhatIfBranches ? t("whatif.showAllOnToast") : t("whatif.showAllOffToast"),
+        "WHAT-IF",
+      );
     };
   }
   if (whatifActivePill) {

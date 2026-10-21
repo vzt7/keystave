@@ -14,6 +14,7 @@ import {
   resolveMutationBeforeAfterMarkdown,
   resolveWhatIfBranchesByPivot,
   scanKeystoneLineTokens,
+  shouldShowNodeInBranchView,
   splitMarkdownFrontmatterAndBody,
 } from "./index.ts";
 
@@ -1600,9 +1601,23 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
   assert.ok(html.includes('id="bottom-dock-panel-whatif"'));
   assert.ok(html.includes('data-bottom-dock-panel="what-if"'));
   assert.ok(html.includes('id="whatif-main-branch-btn"'));
+  assert.ok(html.includes('id="whatif-show-all-toggle-btn"'));
+  assert.ok(html.includes('data-whatif-action="toggle-show-all"'));
   assert.ok(html.includes('id="whatif-branches-track"'));
   assert.ok(html.includes('id="whatif-new-branch-btn"'));
   assert.ok(html.includes('id="create-whatif-modal"'));
+
+  // 2.5 Branch node visibility rules (`shouldShowNodeInBranchView`):
+  //     - On `main` with `showAllWhatIfBranches = false`: only `main` nodes are shown (`what-if/*` nodes hidden)
+  assert.equal(shouldShowNodeInBranchView("main", "main", false), true);
+  assert.equal(shouldShowNodeInBranchView("what-if/accept-offer", "main", false), false);
+  //     - On `what-if/accept-offer` with `showAllWhatIfBranches = false`: `main` + `what-if/accept-offer` shown, other branches hidden
+  assert.equal(shouldShowNodeInBranchView("main", "what-if/accept-offer", false), true);
+  assert.equal(shouldShowNodeInBranchView("what-if/accept-offer", "what-if/accept-offer", false), true);
+  assert.equal(shouldShowNodeInBranchView("what-if/other-plan", "what-if/accept-offer", false), false);
+  //     - With `showAllWhatIfBranches = true` (`#whatif-show-all-toggle-btn` active): all `what-if/*` branches shown even on `main`
+  assert.equal(shouldShowNodeInBranchView("what-if/accept-offer", "main", true), true);
+  assert.equal(shouldShowNodeInBranchView("what-if/other-plan", "main", true), true);
 
   // 3. Right Document Drawer includes `#doc-mutation-diff-panel` with `#diff-revert-mutation-btn` and `#diff-close-btn`
   assert.ok(html.includes('id="doc-mutation-diff-panel"'));

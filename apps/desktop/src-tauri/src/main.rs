@@ -1116,13 +1116,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex-shrink: 0;
   }
   .save-badge .save-status-icon {
-    color: #10b981;
+    color: currentColor;
     vertical-align: -1.5px;
-    transition: color 0.16s ease, transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-  .save-badge[data-sync-state="editing"] .save-status-icon,
-  .save-badge[data-sync-state="syncing"] .save-status-icon {
-    color: #f59e0b;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .save-badge[data-sync-state="syncing"] .save-status-icon {
     transform: rotate(90deg);

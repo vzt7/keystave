@@ -2129,8 +2129,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-resizing="true"] {
     transition: none !important;
   }
-  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane:hover,
-  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-hover="true"] {
+  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane:has(> .drawer-edge-grip:hover),
+  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-grip-hover="true"],
+  .unified-main-stage[data-stage-mode="canvas"] .obsidian-editor-pane[data-drawer-resizing="true"] {
     border-left-color: rgba(255, 255, 255, 0.14);
   }
   .unified-main-stage[data-stage-mode="canvas"] .drawer-head,

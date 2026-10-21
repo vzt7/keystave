@@ -1109,23 +1109,122 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   ovState = stepProjectOverviewOpenState(ovState, "click_toggle");
   assert.deepEqual(ovState, { hoverOpen: false, pinnedByClick: false, isOpen: false });
 
-  // 6. Top-right persistent drawer toggle (`#toggle-right-drawer-btn`) collapses/expands the real-width right content drawer
-  const { stepRightDrawerToggleState, computeDrawerSegSliderStyle } = await import("./index.ts");
+  // 6. Top-right persistent drawer toggle (`#toggle-right-drawer-btn`):
+  //    - Supports hover preview when closed + auto-close on mouse leave (unless clicked inside during hover)
+  //    - Cycles sequentially through `临时展开 (temporary) → 固定展开 (pinned) → 收起 (closed)`
+  //    - Auto-closes on outside click in `temporary` mode, stays open on outside click in `pinned` mode
+  //    - Remembers `lastExpandMode` when expanded from other triggers (`expand_from_other`)
+  assert.ok(hudHtml.includes('data-drawer-mode="pinned"'));
+  assert.ok(hudHtml.includes('data-last-expand-mode="pinned"'));
+  assert.ok(hudHtml.includes('id="right-drawer-mode-label"'));
+  assert.ok(hudHtml.includes('data-drawer-expand-mode="pinned"'));
+  assert.ok(hudHtml.includes('data-drawer-cycle="temporary-pinned-closed"'));
+
+  const { stepRightDrawerState, stepRightDrawerToggleState, computeDrawerSegSliderStyle } =
+    await import("./index.ts");
   assert.deepEqual(stepRightDrawerToggleState("canvas", "expanded"), {
     stageMode: "canvas",
     drawerState: "closed",
     isOpen: false,
+    expandMode: "pinned",
+    lastExpandMode: "pinned",
   });
   assert.deepEqual(stepRightDrawerToggleState("canvas", "closed"), {
     stageMode: "canvas",
     drawerState: "expanded",
     isOpen: true,
+    expandMode: "temporary",
+    lastExpandMode: "temporary",
+  });
+  assert.deepEqual(stepRightDrawerToggleState("canvas", "expanded", "temporary"), {
+    stageMode: "canvas",
+    drawerState: "expanded",
+    isOpen: true,
+    expandMode: "pinned",
+    lastExpandMode: "pinned",
   });
   assert.deepEqual(stepRightDrawerToggleState("preview", "expanded"), {
     stageMode: "canvas",
     drawerState: "closed",
     isOpen: false,
+    expandMode: "pinned",
+    lastExpandMode: "pinned",
   });
+
+  // Full state machine lifecycle verification (`stepRightDrawerState`)
+  let rState: import("./index.ts").RightDrawerOpenState = {
+    stageMode: "canvas",
+    drawerState: "closed",
+    isOpen: false,
+    expandMode: "pinned",
+    lastExpandMode: "pinned",
+    hoverOpen: false,
+    hoverClickedInside: false,
+  };
+
+  // (a) Hovering `#toggle-right-drawer-btn` when closed opens hover preview; leaving without clicking inside auto-closes
+  rState = stepRightDrawerState(rState, "hover_enter");
+  assert.equal(rState.isOpen, true);
+  assert.equal(rState.hoverOpen, true);
+  assert.equal(rState.hoverClickedInside, false);
+  rState = stepRightDrawerState(rState, "hover_leave_timeout");
+  assert.equal(rState.isOpen, false);
+  assert.equal(rState.drawerState, "closed");
+  assert.equal(rState.hoverOpen, false);
+
+  // (b) Hovering and clicking inside `#obsidian-editor-pane` locks the drawer open in `lastExpandMode` ("pinned") so mouse leave does not close it
+  rState = stepRightDrawerState(rState, "hover_enter");
+  rState = stepRightDrawerState(rState, "click_inside");
+  assert.equal(rState.isOpen, true);
+  assert.equal(rState.hoverOpen, false);
+  assert.equal(rState.hoverClickedInside, true);
+  assert.equal(rState.expandMode, "pinned");
+  rState = stepRightDrawerState(rState, "hover_leave_timeout");
+  assert.equal(rState.isOpen, true);
+  assert.equal(rState.drawerState, "expanded");
+
+  // (c) In `pinned` mode, clicking outside does NOT close the drawer; clicking `#toggle-right-drawer-btn` closes it
+  rState = stepRightDrawerState(rState, "click_outside");
+  assert.equal(rState.isOpen, true);
+  assert.equal(rState.drawerState, "expanded");
+  rState = stepRightDrawerState(rState, "click_toggle_btn");
+  assert.equal(rState.isOpen, false);
+  assert.equal(rState.drawerState, "closed");
+  assert.equal(rState.lastExpandMode, "pinned");
+
+  // (d) 3-step sequential cycle on `#toggle-right-drawer-btn`: `closed -> temporary -> pinned -> closed`
+  //     (even if `hover_enter` just fired as the pointer entered the button before clicking)
+  rState = stepRightDrawerState(rState, "hover_enter");
+  rState = stepRightDrawerState(rState, "click_toggle_btn");
+  assert.equal(rState.isOpen, true);
+  assert.equal(rState.expandMode, "temporary");
+  assert.equal(rState.lastExpandMode, "temporary");
+  assert.equal(rState.hoverOpen, false);
+
+  // In `temporary` mode, clicking outside auto-closes the drawer while preserving `lastExpandMode = "temporary"`
+  rState = stepRightDrawerState(rState, "click_outside");
+  assert.equal(rState.isOpen, false);
+  assert.equal(rState.drawerState, "closed");
+  assert.equal(rState.lastExpandMode, "temporary");
+
+  // Expanding from another trigger (`expand_from_other`, e.g. clicking a doc or node) remembers `lastExpandMode = "temporary"`
+  rState = stepRightDrawerState(rState, "expand_from_other");
+  assert.equal(rState.isOpen, true);
+  assert.equal(rState.expandMode, "temporary");
+  assert.equal(rState.lastExpandMode, "temporary");
+
+  // Clicking `#toggle-right-drawer-btn` while in `temporary` mode switches to `pinned` (`固定展开`)
+  rState = stepRightDrawerState(rState, "click_toggle_btn");
+  assert.equal(rState.isOpen, true);
+  assert.equal(rState.expandMode, "pinned");
+  assert.equal(rState.lastExpandMode, "pinned");
+
+  // Closing from `pinned` via `#toggle-right-drawer-btn` and then expanding from another trigger remembers `lastExpandMode = "pinned"`
+  rState = stepRightDrawerState(rState, "click_toggle_btn");
+  assert.equal(rState.isOpen, false);
+  rState = stepRightDrawerState(rState, "expand_from_other");
+  assert.equal(rState.isOpen, true);
+  assert.equal(rState.expandMode, "pinned");
 
   // 7. Drawer header (`#drawer-view-seg`) has no right-side 3-icon action buttons and supports N-button horizontal overflow with hidden scrollbar
   assert.ok(hudHtml.includes('id="drawer-view-seg"'));

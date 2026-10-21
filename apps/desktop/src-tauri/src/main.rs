@@ -2791,6 +2791,79 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: #faf9f5;
     border-color: rgba(250, 249, 245, 0.24);
   }
+  .ks-right-drawer-tooltip {
+    position: fixed;
+    top: 42px;
+    right: 12px;
+    max-width: 288px;
+    min-width: 204px;
+    background: #141413;
+    border: 1px solid #262522;
+    box-shadow:
+      0 16px 42px rgba(0, 0, 0, 0.84),
+      inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    border-radius: 8px;
+    padding: 8px 11px;
+    z-index: 220;
+    pointer-events: none;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-4px) scale(0.98);
+    transition:
+      opacity 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0.14s ease;
+  }
+  .ks-right-drawer-tooltip.visible {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0) scale(1);
+  }
+  .ks-rd-tip-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+  .ks-rd-tip-state {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: #faf9f5;
+  }
+  .ks-rd-tip-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--text-faint);
+    flex-shrink: 0;
+  }
+  .ks-right-drawer-tooltip[data-tip-mode="temporary"] .ks-rd-tip-dot {
+    background: #38bdf8;
+    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+  }
+  .ks-right-drawer-tooltip[data-tip-mode="pinned"] .ks-rd-tip-dot {
+    background: #10b981;
+    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.18);
+  }
+  .ks-rd-tip-next {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: #d4d2ca;
+    background: #1c1b19;
+    border: 1px solid #262522;
+    border-radius: 4px;
+    padding: 1px 5.5px;
+    white-space: nowrap;
+  }
+  .ks-rd-tip-desc {
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--text-muted);
+  }
   .drawer-view-seg {
     position: relative;
     display: inline-flex;
@@ -7744,6 +7817,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
   <!-- Item 1: Instant Floating Sidebar Hover Tooltip for Full Titles -->
   <div class="ks-sidebar-tooltip" id="ks-sidebar-tooltip" role="tooltip"></div>
+  <div class="ks-right-drawer-tooltip" id="ks-right-drawer-tooltip" role="tooltip"></div>
 
   <!-- Item 3: Large Preferences Modal (Tab 1: 通用 · Tab 2: MCP 接入 (推荐) · Tab 3: 内置模型 (BYOK)) -->
   <div class="ks-modal-backdrop" id="ks-settings-modal" data-slot="dialog" data-settings-size="large" data-ui-library="shadcn-editorial-obsidian" data-zero-left-border-highlight="true" data-active-settings-tab="workspace" data-byok-scope-view="global">

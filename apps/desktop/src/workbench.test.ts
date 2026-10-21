@@ -1119,6 +1119,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.ok(hudHtml.includes("drawer-icon-closed"));
   assert.ok(hudHtml.includes("drawer-icon-temporary"));
   assert.ok(hudHtml.includes("drawer-icon-pinned"));
+  assert.ok(hudHtml.includes('id="ks-right-drawer-tooltip"'));
   assert.equal(hudHtml.includes('id="right-drawer-mode-label"'), false);
   assert.ok(hudHtml.includes('data-drawer-expand-mode="pinned"'));
   assert.ok(hudHtml.includes('data-drawer-cycle="temporary-pinned-closed"'));

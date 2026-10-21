@@ -2366,52 +2366,28 @@ function renderRightDrawerToggleTooltip() {
   const isZh = currentLang === "zh";
 
   let tipMode: "closed" | "temporary" | "pinned" = "closed";
-  let stateTitle = "";
-  let nextAction = "";
-  let descText = "";
+  let stateLabel = "";
 
   if (!isOpen) {
     tipMode = "closed";
-    stateTitle = isZh ? "右侧面板：已收起" : "Right Drawer: Closed";
-    nextAction = isZh ? "点击 → 临时展开" : "Click → Temp";
-    descText = isZh
-      ? "悬停即可预览右侧面板，点击切换为临时展开"
-      : "Hover to preview drawer, click for temporary expand";
+    stateLabel = isZh ? "已收起" : "Closed";
   } else if (rightDrawerState.hoverOpen && !rightDrawerState.hoverClickedInside) {
     tipMode = "temporary";
-    stateTitle = isZh ? "右侧面板：悬浮预览" : "Right Drawer: Hover Preview";
-    nextAction = isZh ? "点击 → 临时展开" : "Click → Temp";
-    descText = isZh
-      ? "鼠标移出自动关闭 · 点击面板内部保持展开"
-      : "Leave to auto-close · Click inside drawer to keep open";
+    stateLabel = isZh ? "悬浮预览" : "Hover Preview";
   } else if (rightDrawerState.expandMode === "temporary") {
     tipMode = "temporary";
-    stateTitle = isZh ? "右侧面板：临时展开" : "Right Drawer: Temporary";
-    nextAction = isZh ? "点击 → 固定展开" : "Click → Pin";
-    descText = isZh
-      ? "点击面板外部区域自动关闭 · 再次点击按钮切换为固定展开"
-      : "Click outside to auto-close · Click button again to pin";
+    stateLabel = isZh ? "临时展开" : "Temporary";
   } else {
     tipMode = "pinned";
-    stateTitle = isZh ? "右侧面板：固定展开" : "Right Drawer: Pinned";
-    nextAction = isZh ? "点击 → 收起面板" : "Click → Close";
-    descText = isZh
-      ? "已固定驻留，点击外部不会关闭，需手动点击此按钮收起"
-      : "Pinned open; click this button manually to close";
+    stateLabel = isZh ? "固定展开" : "Pinned";
   }
 
   tipEl.setAttribute("data-tip-mode", tipMode);
-  tipEl.innerHTML = `
-    <div class="ks-rd-tip-head">
-      <span class="ks-rd-tip-state"><i class="ks-rd-tip-dot" data-slot="badge-dot"></i><span>${escapeHtml(stateTitle)}</span></span>
-      <span class="ks-rd-tip-next">${escapeHtml(nextAction)}</span>
-    </div>
-    <div class="ks-rd-tip-desc">${escapeHtml(descText)}</div>
-  `;
+  tipEl.textContent = stateLabel;
 
   const rect = btn.getBoundingClientRect();
   if (rect.width > 0 && rect.height > 0 && typeof window !== "undefined") {
-    tipEl.style.top = `${Math.round(rect.bottom + 7)}px`;
+    tipEl.style.top = `${Math.round(rect.bottom + 6)}px`;
     tipEl.style.right = `${Math.max(8, Math.round(window.innerWidth - rect.right))}px`;
   }
 }

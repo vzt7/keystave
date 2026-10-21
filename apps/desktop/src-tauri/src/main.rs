@@ -2813,20 +2813,23 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     position: fixed;
     top: 42px;
     right: 12px;
-    max-width: 288px;
-    min-width: 204px;
+    width: max-content;
     background: #141413;
     border: 1px solid #262522;
     box-shadow:
-      0 16px 42px rgba(0, 0, 0, 0.84),
+      0 10px 28px rgba(0, 0, 0, 0.78),
       inset 0 1px 0 rgba(255, 255, 255, 0.05);
-    border-radius: 8px;
-    padding: 8px 11px;
+    border-radius: 6px;
+    padding: 4px 8.5px;
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    color: #faf9f5;
+    white-space: nowrap;
     z-index: 220;
     pointer-events: none;
     opacity: 0;
     visibility: hidden;
-    transform: translateY(-4px) scale(0.98);
+    transform: translateY(-3px) scale(0.98);
     transition:
       opacity 0.14s cubic-bezier(0.22, 1, 0.36, 1),
       transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
@@ -2836,51 +2839,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     opacity: 1;
     visibility: visible;
     transform: translateY(0) scale(1);
-  }
-  .ks-rd-tip-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    margin-bottom: 4px;
-  }
-  .ks-rd-tip-state {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: var(--fs-xs);
-    font-weight: 600;
-    color: #faf9f5;
-  }
-  .ks-rd-tip-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: var(--text-faint);
-    flex-shrink: 0;
-  }
-  .ks-right-drawer-tooltip[data-tip-mode="temporary"] .ks-rd-tip-dot {
-    background: #38bdf8;
-    box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
-  }
-  .ks-right-drawer-tooltip[data-tip-mode="pinned"] .ks-rd-tip-dot {
-    background: #10b981;
-    box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.18);
-  }
-  .ks-rd-tip-next {
-    font-family: var(--font-mono);
-    font-size: 10px;
-    color: #d4d2ca;
-    background: #1c1b19;
-    border: 1px solid #262522;
-    border-radius: 4px;
-    padding: 1px 5.5px;
-    white-space: nowrap;
-  }
-  .ks-rd-tip-desc {
-    font-size: 11px;
-    line-height: 1.4;
-    color: var(--text-muted);
   }
   .drawer-view-seg {
     position: relative;

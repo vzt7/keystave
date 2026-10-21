@@ -292,13 +292,35 @@ export class KeystoneCameraRig3D {
   }
 
   /**
-   * Unprojects an absolute 2D canvas coordinate `(cx, cy)` to its exact `(wx, wy)` ground point at `Z = 0`.
+   * Unprojects an absolute 2D world-canvas coordinate `(cx, cy)` to its exact `(wx, wy)` point
+   * on the horizontal plane `Z = targetZ` (`0` by default), inverting the perspective-blended
+   * projection in `projectPoint` (`wClip = clamp(1 + perspK * camDepth, 0.42, 2.2)`).
    */
-  unprojectPointToGround(cx: number, cy: number): { wx: number; wy: number } {
-    const { dWx, dWy } = this.unprojectDeltaToGround(cx - this.lookAtX, cy - this.lookAtY);
+  unprojectPointToGround(cx: number, cy: number, targetZ = 0): { wx: number; wy: number } {
+    const uvX = cx - this.lookAtX;
+    const uvY = cy - this.lookAtY;
+    const offX = uvX * this.rightAxis[0] + uvY * this.screenDownAxis[0];
+    const offY = uvX * this.rightAxis[1] + uvY * this.screenDownAxis[1];
+    const offZ = uvX * this.rightAxis[2] + uvY * this.screenDownAxis[2];
+
+    const perspK = (1.0 - this.orthoBlend) / this.focalDistance;
+    const dzTarget = targetZ - this.lookAtZ;
+    const denom = this.depthAxis[2] + perspK * offZ;
+    const safeDenom =
+      Math.abs(denom) > 1e-6 ? denom : denom >= 0 ? 1e-6 : -1e-6;
+    const rawCamDepth = (dzTarget - offZ) / safeDenom;
+    const clampedWClip = Math.max(0.42, Math.min(2.2, 1.0 + perspK * rawCamDepth));
+    const safeDepthZ =
+      Math.abs(this.depthAxis[2]) > 1e-6
+        ? this.depthAxis[2]
+        : this.depthAxis[2] >= 0
+          ? 1e-6
+          : -1e-6;
+    const camDepth = (dzTarget - clampedWClip * offZ) / safeDepthZ;
+
     return {
-      wx: this.lookAtX + dWx,
-      wy: this.lookAtY + dWy,
+      wx: this.lookAtX + clampedWClip * offX + camDepth * this.depthAxis[0],
+      wy: this.lookAtY + clampedWClip * offY + camDepth * this.depthAxis[1],
     };
   }
 }

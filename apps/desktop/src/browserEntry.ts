@@ -1381,9 +1381,13 @@ export function applyTerritoryDragDelta(
 
 /**
  * Hit-tests whether a cursor position hits a territory's draggable title header bar:
+ * - In `3D` mode: when the exact 2D affine frame of `drawMinimalTerritoryCaption3D` is present
+ *   (`headerOriginX`, `headerOriginY`, `headerTx`, `headerTy`, `headerBx`, `headerBy`), inverts the
+ *   2×2 affine transform on `(worldMouseX, worldMouseY)` so the hit zone matches the rendered title pill
+ *   with 0.00px offset across all zoom levels, pan offsets, territory world positions, and 3D camera angles.
+ *   Falls back to the unprojected ground-plane top strip (`groundMinX .. groundMaxX`, `groundMinY .. groundMinY + 56`)
+ *   when affine frame fields are omitted.
  * - In `2D` mode: checks the top header strip (`headerWx .. headerWx + headerWw`, `headerWy .. headerWy + headerWh`).
- * - In `3D` mode: checks the unprojected ground-plane top strip (`groundMinX .. groundMaxX`, `groundMinY .. groundMinY + 56`)
- *   when ground coordinates are available, with fallback to the projected header bounding box.
  */
 export function hitTestTerritoryHeaderBox(
   box: {
@@ -1396,6 +1400,16 @@ export function hitTestTerritoryHeaderBox(
     headerWy?: number;
     headerWw?: number;
     headerWh?: number;
+    headerOriginX?: number;
+    headerOriginY?: number;
+    headerTx?: number;
+    headerTy?: number;
+    headerBx?: number;
+    headerBy?: number;
+    headerLocalMinX?: number;
+    headerLocalMaxX?: number;
+    headerLocalMinY?: number;
+    headerLocalMaxY?: number;
     groundMinX?: number;
     groundMinY?: number;
     groundMaxX?: number;
@@ -1407,6 +1421,28 @@ export function hitTestTerritoryHeaderBox(
   groundPt?: { wx: number; wy: number } | null,
 ): boolean {
   if (!box.isSelectable) return false;
+  if (
+    mode === "3d" &&
+    typeof box.headerOriginX === "number" &&
+    typeof box.headerOriginY === "number" &&
+    typeof box.headerTx === "number" &&
+    typeof box.headerTy === "number" &&
+    typeof box.headerBx === "number" &&
+    typeof box.headerBy === "number"
+  ) {
+    const det = box.headerTx * box.headerBy - box.headerBx * box.headerTy;
+    if (Math.abs(det) > 1e-6) {
+      const dx = worldMouseX - box.headerOriginX;
+      const dy = worldMouseY - box.headerOriginY;
+      const localX = (dx * box.headerBy - box.headerBx * dy) / det;
+      const localY = (box.headerTx * dy - box.headerTy * dx) / det;
+      const minX = box.headerLocalMinX ?? -7;
+      const maxX = box.headerLocalMaxX ?? 180;
+      const minY = box.headerLocalMinY ?? -2;
+      const maxY = box.headerLocalMaxY ?? 26.5;
+      return localX >= minX && localX <= maxX && localY >= minY && localY <= maxY;
+    }
+  }
   if (
     mode === "3d" &&
     groundPt &&
@@ -2012,6 +2048,16 @@ interface WorldTerritoryHitBox {
   headerWy: number;
   headerWw: number;
   headerWh: number;
+  headerOriginX?: number;
+  headerOriginY?: number;
+  headerTx?: number;
+  headerTy?: number;
+  headerBx?: number;
+  headerBy?: number;
+  headerLocalMinX?: number;
+  headerLocalMaxX?: number;
+  headerLocalMinY?: number;
+  headerLocalMaxY?: number;
   groundMinX?: number;
   groundMinY?: number;
   groundMaxX?: number;
@@ -8836,8 +8882,20 @@ function startDioramaAndBoardLoop() {
     const curTerr = customTerritoryOffsetMap.get(territoryKey) ?? { dx: 0, dy: 0 };
     const startCustomNodes: Array<{ customKey: string; startWx: number; startWy: number }> = [];
     if (SNAP && SNAP.scene) {
+      const territories = computeProjectTerritories(mode);
       for (const n of SNAP.scene.nodes) {
-        if (n.case_id !== caseId) continue;
+        let nodeTerritoryId = n.case_id;
+        if (!territories.has(nodeTerritoryId)) {
+          const matched = Array.from(territories.values()).find(
+            (tItem) =>
+              tItem.case_id === n.case_id ||
+              (tItem.kind === "principle" && (n.layer === 5 || n.node_type === "principle")),
+          );
+          if (matched) {
+            nodeTerritoryId = matched.case_id;
+          }
+        }
+        if (nodeTerritoryId !== caseId) continue;
         const cleanId = n.node_id.replace(/^#/, "");
         const customKey = getCustomNodePosKey(cleanId, n.branch_id, mode);
         const existingPos = customNodePosMap.get(customKey);
@@ -9044,9 +9102,20 @@ function startDioramaAndBoardLoop() {
         let dWx = px;
         let dWy = py;
         if (activeViewMode === "3d") {
-          const unprojected = unprojectSandboxScreenDeltaToGround(px, py);
-          dWx = unprojected.dWx;
-          dWy = unprojected.dWy;
+          const startWorldX = (draggingTerritory.startClientX - rect.left - panX) / zoom;
+          const startWorldY = (draggingTerritory.startClientY - rect.top - panY) / zoom;
+          const startGround = activeSandboxCameraRig.unprojectPointToGround(
+            startWorldX,
+            startWorldY,
+            0.5,
+          );
+          const curGround = activeSandboxCameraRig.unprojectPointToGround(
+            startWorldX + px,
+            startWorldY + py,
+            0.5,
+          );
+          dWx = curGround.wx - startGround.wx;
+          dWy = curGround.wy - startGround.wy;
         }
         applyTerritoryDragDelta(draggingTerritory.snapshot, dWx, dWy);
         cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.35);
@@ -9077,10 +9146,21 @@ function startDioramaAndBoardLoop() {
         let dWx = px;
         let dWy = py;
         if (activeViewMode === "3d") {
-          // Invert the exact 3D orthographic ground projection matrix so the 3D node slides 1:1 under cursor
-          const unprojected = unprojectSandboxScreenDeltaToGround(px, py);
-          dWx = unprojected.dWx;
-          dWy = unprojected.dWy;
+          // Invert the exact 3D perspective-blended ground projection so the 3D node slides 1:1 under cursor
+          const startWorldX = (draggingNode.startClientX - rect.left - panX) / zoom;
+          const startWorldY = (draggingNode.startClientY - rect.top - panY) / zoom;
+          const startGround = activeSandboxCameraRig.unprojectPointToGround(
+            startWorldX,
+            startWorldY,
+            0,
+          );
+          const curGround = activeSandboxCameraRig.unprojectPointToGround(
+            startWorldX + px,
+            startWorldY + py,
+            0,
+          );
+          dWx = curGround.wx - startGround.wx;
+          dWy = curGround.wy - startGround.wy;
         }
         const nextWx = Math.round(draggingNode.startNodeWx + dWx);
         const nextWy = Math.round(draggingNode.startNodeWy + dWy);
@@ -10276,10 +10356,10 @@ function render2DWorkflowScene(
       wy: gy,
       ww: gw,
       wh: gh,
-      headerWx: gx,
-      headerWy: gy,
-      headerWw: gw,
-      headerWh: 46,
+      headerWx: gx + 6,
+      headerWy: gy + 6,
+      headerWw: Math.max(80, gw - 12),
+      headerWh: 30,
       isActiveDoc,
       isSelectable: scopeInfo.isSelectable,
     });
@@ -11245,6 +11325,15 @@ function render3DIsometricSandboxScene(
     focusAlpha: number;
     centerDepth: number;
     isDimmed: boolean;
+    isActiveDoc: boolean;
+    isSelectable: boolean;
+    boxWx: number;
+    boxWy: number;
+    boxWw: number;
+    boxWh: number;
+    clampedMaxX: number;
+    clampedMaxY: number;
+    captionLayout: TerritoryCaptionLayout3D;
   }> = [];
 
   for (const [tid, bnd] of territoryBounds.entries()) {
@@ -11275,39 +11364,20 @@ function render3DIsometricSandboxScene(
     const boxWw = Math.max(pNW.x, pNE.x, pSE.x, pSW.x) - boxWx;
     const boxWh = Math.max(pNW.y, pNE.y, pSE.y, pSW.y) - boxWy;
 
-    const hNW = isoProject(smoothBnd.minX, smoothBnd.minY, 0.5);
-    const hNE = isoProject(clampedMaxX, smoothBnd.minY, 0.5);
-    const hSE = isoProject(clampedMaxX, smoothBnd.minY + 54, 0.5);
-    const hSW = isoProject(smoothBnd.minX, smoothBnd.minY + 54, 0.5);
-    const headerWx = Math.min(hNW.x, hNE.x, hSE.x, hSW.x);
-    const headerWy = Math.min(hNW.y, hNE.y, hSE.y, hSW.y);
-    const headerWw = Math.max(hNW.x, hNE.x, hSE.x, hSW.x) - headerWx;
-    const headerWh = Math.max(26, Math.max(hNW.y, hNE.y, hSE.y, hSW.y) - headerWy);
+    const captionLayout = computeTerritoryCaptionLayout3D(
+      ctx,
+      smoothBnd.minX,
+      smoothBnd.minY,
+      clampedMaxX,
+      rig,
+      bnd.info.title,
+      bnd.nodeCount,
+    );
 
     const docScopeState = getTerritoryScope(bnd.info);
     const isActiveDoc = docScopeState.isActiveDoc;
     const isTerritorySelectable = docScopeState.isSelectable;
     const isOtherDocDimmed = docScopeState.isDimmedOtherDoc;
-
-    nextTerritoryBoxes.push({
-      case_id: bnd.info.case_id,
-      rel_path: bnd.info.rel_path,
-      title: bnd.info.title,
-      wx: boxWx,
-      wy: boxWy,
-      ww: boxWw,
-      wh: boxWh,
-      headerWx,
-      headerWy,
-      headerWw,
-      headerWh,
-      groundMinX: smoothBnd.minX,
-      groundMinY: smoothBnd.minY,
-      groundMaxX: clampedMaxX,
-      groundMaxY: clampedMaxY,
-      isActiveDoc,
-      isSelectable: isTerritorySelectable,
-    });
 
     const centerPt = isoProject(
       (smoothBnd.minX + clampedMaxX) * 0.5,
@@ -11338,11 +11408,51 @@ function render3DIsometricSandboxScene(
       focusAlpha,
       centerDepth: centerPt.depth,
       isDimmed: isOtherDocDimmed,
+      isActiveDoc,
+      isSelectable: isTerritorySelectable,
+      boxWx,
+      boxWy,
+      boxWw,
+      boxWh,
+      clampedMaxX,
+      clampedMaxY,
+      captionLayout,
     });
   }
 
   // Sort territory islands back-to-front by 3D camera depth (`b.centerDepth - a.centerDepth`)
   preparedTerritories.sort((a, b) => b.centerDepth - a.centerDepth);
+  for (const t of preparedTerritories) {
+    nextTerritoryBoxes.push({
+      case_id: t.bnd.info.case_id,
+      rel_path: t.bnd.info.rel_path,
+      title: t.bnd.info.title,
+      wx: t.boxWx,
+      wy: t.boxWy,
+      ww: t.boxWw,
+      wh: t.boxWh,
+      headerWx: t.captionLayout.headerWx,
+      headerWy: t.captionLayout.headerWy,
+      headerWw: t.captionLayout.headerWw,
+      headerWh: t.captionLayout.headerWh,
+      headerOriginX: t.captionLayout.originX,
+      headerOriginY: t.captionLayout.originY,
+      headerTx: t.captionLayout.tx,
+      headerTy: t.captionLayout.ty,
+      headerBx: t.captionLayout.bx,
+      headerBy: t.captionLayout.by,
+      headerLocalMinX: t.captionLayout.localMinX,
+      headerLocalMaxX: t.captionLayout.localMaxX,
+      headerLocalMinY: t.captionLayout.localMinY,
+      headerLocalMaxY: t.captionLayout.localMaxY,
+      groundMinX: t.smoothBnd.minX,
+      groundMinY: t.smoothBnd.minY,
+      groundMaxX: t.clampedMaxX,
+      groundMaxY: t.clampedMaxY,
+      isActiveDoc: t.isActiveDoc,
+      isSelectable: t.isSelectable,
+    });
+  }
   renderedTerritoryHitBoxes = nextTerritoryBoxes;
 
   // Prepare sorted 3D node models and GPU SDF input descriptors
@@ -11441,8 +11551,9 @@ function render3DIsometricSandboxScene(
   // ── Layer 1: GPU Per-Pixel SDF Raymarched Multi-Tiered Territory Islands + 3D Corner Props ──
   const gpuSlabsRendered = sharedSdfStudioRenderer.renderSlabsPass(ctx, sdfScene);
   for (const t of preparedTerritories) {
-    const clampedMaxX = Math.max(t.smoothBnd.minX + 220, t.smoothBnd.maxX);
-    const clampedMaxY = Math.max(t.smoothBnd.minY + 160, t.smoothBnd.maxY);
+    const clampedMaxX = t.clampedMaxX;
+    const clampedMaxY = t.clampedMaxY;
+    const isBeingDragged = activelyDraggedTerritoryId === t.bnd.info.case_id;
     if (!gpuSlabsRendered) {
       drawLowPolySandboxIsland(
         ctx,
@@ -11457,6 +11568,7 @@ function render3DIsometricSandboxScene(
         t.focusAlpha,
         animTick,
         t.isDimmed,
+        isBeingDragged,
       );
     } else {
       drawMinimalTerritoryCaption3D(
@@ -11470,6 +11582,7 @@ function render3DIsometricSandboxScene(
         t.bnd.nodeCount,
         t.focusAlpha,
         t.isDimmed,
+        isBeingDragged,
       );
     }
     drawTerritorySceneProps3D(
@@ -11883,10 +11996,12 @@ function render3DIsometricSandboxScene(
       viewportW,
       viewportH,
     );
-    const hitMinX = Math.min(item.topX - 78, clampedCard.centerX - estCardW * 0.5);
-    const hitMaxX = Math.max(item.topX + 78, clampedCard.centerX + estCardW * 0.5);
-    const hitMinY = Math.min(item.topY - 62, clampedCard.topY);
-    const hitMaxY = Math.max(item.topY + 40, clampedCard.topY + estCardH);
+    const sculptureHalfW = 28 * item.scale3d;
+    const sculptureTopY = Math.min(item.roofY, item.topY - 26 * item.scale3d) - 6;
+    const hitMinX = Math.min(item.topX - sculptureHalfW, clampedCard.centerX - estCardW * 0.5);
+    const hitMaxX = Math.max(item.topX + sculptureHalfW, clampedCard.centerX + estCardW * 0.5);
+    const hitMinY = Math.min(sculptureTopY, clampedCard.topY);
+    const hitMaxY = Math.max(item.topY + 36, clampedCard.topY + estCardH);
 
     if (item.temporalPresence > 0.45) {
       nextHitBoxes.push({
@@ -12232,6 +12347,127 @@ function drawTerritorySceneProps3D(
   ctx.restore();
 }
 
+export interface TerritoryCaptionLayout3D {
+  hdrMinX: number;
+  hdrMinY: number;
+  hdrW: number;
+  hdrH: number;
+  maxTitleW: number;
+  fittedTitle: string;
+  titleW: number;
+  badgeText: string;
+  badgeW: number;
+  pillW: number;
+  originX: number;
+  originY: number;
+  tx: number;
+  ty: number;
+  bx: number;
+  by: number;
+  localMinX: number;
+  localMaxX: number;
+  localMinY: number;
+  localMaxY: number;
+  headerWx: number;
+  headerWy: number;
+  headerWw: number;
+  headerWh: number;
+}
+
+/**
+ * Computes the exact 2D canvas affine basis `(originX, originY, tx, ty, bx, by)` and local pill
+ * bounds `[localMinX .. localMaxX] × [localMinY .. localMaxY]` used by `drawMinimalTerritoryCaption3D`
+ * and `hitTestTerritoryHeaderBox` so rendering and pointer hit-testing share a single 0.00px-drift frame.
+ */
+export function computeTerritoryCaptionLayout3D(
+  ctx: CanvasRenderingContext2D | null,
+  minX: number,
+  minY: number,
+  maxX: number,
+  rig: KeystoneCameraRig3D,
+  title: string,
+  nodeCount: number,
+): TerritoryCaptionLayout3D {
+  const localW = Math.max(220, maxX - minX);
+  const hdrMinX = minX + 22;
+  const hdrMinY = minY + 16;
+  const hdrW = Math.max(120, localW - 44);
+  const hdrH = 26;
+  const maxTitleW = Math.max(60, hdrW - 64);
+
+  let fittedTitle = title;
+  let titleW = Math.min(maxTitleW, Math.max(24, title.length * 9));
+  const badgeText = `· ${nodeCount}`;
+  let badgeW = Math.max(18, badgeText.length * 6.2);
+
+  if (ctx) {
+    ctx.save();
+    ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    fittedTitle = truncateTextToWidth(ctx, title, maxTitleW);
+    titleW = ctx.measureText(fittedTitle).width;
+    ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
+    badgeW = ctx.measureText(badgeText).width;
+    ctx.restore();
+  }
+
+  const pillW = Math.min(hdrW + 8, Math.max(64, Math.ceil(19 + titleW + badgeW + 12)));
+  const basisSpanX = Math.max(80, Math.min(hdrW, pillW));
+
+  const pOrigin = rig.projectPoint(hdrMinX, hdrMinY, 0.5);
+  const pRight = rig.projectPoint(hdrMinX + basisSpanX, hdrMinY, 0.5);
+  const pDown = rig.projectPoint(hdrMinX, hdrMinY + hdrH, 0.5);
+  const tx = (pRight.x - pOrigin.x) / basisSpanX;
+  const ty = (pRight.y - pOrigin.y) / basisSpanX;
+  const bx = (pDown.x - pOrigin.x) / hdrH;
+  const by = (pDown.y - pOrigin.y) / hdrH;
+
+  const localMinX = -7;
+  const localMaxX = -4 + pillW + 3;
+  const localMinY = -2;
+  const localMaxY = 26.5;
+
+  const c0x = pOrigin.x + tx * localMinX + bx * localMinY;
+  const c0y = pOrigin.y + ty * localMinX + by * localMinY;
+  const c1x = pOrigin.x + tx * localMaxX + bx * localMinY;
+  const c1y = pOrigin.y + ty * localMaxX + by * localMinY;
+  const c2x = pOrigin.x + tx * localMaxX + bx * localMaxY;
+  const c2y = pOrigin.y + ty * localMaxX + by * localMaxY;
+  const c3x = pOrigin.x + tx * localMinX + bx * localMaxY;
+  const c3y = pOrigin.y + ty * localMinX + by * localMaxY;
+
+  const headerWx = Math.min(c0x, c1x, c2x, c3x);
+  const headerWy = Math.min(c0y, c1y, c2y, c3y);
+  const headerWw = Math.max(c0x, c1x, c2x, c3x) - headerWx;
+  const headerWh = Math.max(24, Math.max(c0y, c1y, c2y, c3y) - headerWy);
+
+  return {
+    hdrMinX,
+    hdrMinY,
+    hdrW,
+    hdrH,
+    maxTitleW,
+    fittedTitle,
+    titleW,
+    badgeText,
+    badgeW,
+    pillW,
+    originX: pOrigin.x,
+    originY: pOrigin.y,
+    tx,
+    ty,
+    bx,
+    by,
+    localMinX,
+    localMaxX,
+    localMinY,
+    localMaxY,
+    headerWx,
+    headerWy,
+    headerWw,
+    headerWh,
+  };
+}
+
 /**
  * Minimalist frameless architectural engraving on the top-left of a 3D territory slab (Scheme 3).
  * Replaces bulky boxed header bars with whisper-quiet museum typography projected onto the slab plane.
@@ -12247,20 +12483,17 @@ function drawMinimalTerritoryCaption3D(
   nodeCount: number,
   focusAlpha: number,
   isDimmed = false,
+  isBeingDragged = false,
 ) {
-  const localW = Math.max(220, maxX - minX);
-  const hdrMinX = minX + 22;
-  const hdrMinY = minY + 16;
-  const hdrW = Math.max(120, localW - 44);
-  const hdrH = 26;
-
-  const pOrigin = rig.projectPoint(hdrMinX, hdrMinY, 0.5);
-  const pRight = rig.projectPoint(hdrMinX + hdrW, hdrMinY, 0.5);
-  const pDown = rig.projectPoint(hdrMinX, hdrMinY + hdrH, 0.5);
-  const tx = (pRight.x - pOrigin.x) / hdrW;
-  const ty = (pRight.y - pOrigin.y) / hdrW;
-  const bx = (pDown.x - pOrigin.x) / hdrH;
-  const by = (pDown.y - pOrigin.y) / hdrH;
+  const layout = computeTerritoryCaptionLayout3D(
+    ctx,
+    minX,
+    minY,
+    maxX,
+    rig,
+    info.title,
+    nodeCount,
+  );
 
   const isPrinciple = info.kind === "principle";
   const dotColor = isDimmed
@@ -12275,10 +12508,24 @@ function drawMinimalTerritoryCaption3D(
             ? "#FBBF24"
             : "#38BDF8";
 
-  const isHeaderHovered = !isDimmed && hoveredTerritoryHeaderId === info.case_id;
+  const isHeaderHovered =
+    !isDimmed && (hoveredTerritoryHeaderId === info.case_id || isBeingDragged);
   ctx.save();
-  ctx.transform(tx, ty, bx, by, pOrigin.x, pOrigin.y);
+  ctx.transform(layout.tx, layout.ty, layout.bx, layout.by, layout.originX, layout.originY);
   ctx.globalAlpha = isDimmed ? 0.28 : isHeaderHovered ? 1.0 : 0.68 + focusAlpha * 0.32;
+
+  if (isHeaderHovered) {
+    ctx.save();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
+    ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
+    ctx.lineWidth = 0.85;
+    drawRoundedRect(ctx, -4, 1.5, layout.pillW, 23, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
   ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
   ctx.shadowBlur = 4;
 
@@ -12289,25 +12536,11 @@ function drawMinimalTerritoryCaption3D(
 
   ctx.fillStyle = isDimmed ? "#71717A" : isHeaderHovered ? "#FFFFFF" : "#FAF9F5";
   ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-  const maxTitleW = Math.max(60, hdrW - 64);
-  const fittedTitle = truncateTextToWidth(ctx, info.title, maxTitleW);
-  ctx.fillText(fittedTitle, 13, 17);
+  ctx.fillText(layout.fittedTitle, 13, 17);
 
-  const titleW = ctx.measureText(fittedTitle).width;
-  if (isHeaderHovered) {
-    ctx.save();
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
-    ctx.lineWidth = 0.85;
-    drawRoundedRect(ctx, -4, 1.5, titleW + 62, 23, 5);
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  }
   ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.65)" : "rgba(226, 232, 240, 0.82)";
   ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
-  ctx.fillText(`· ${nodeCount}`, 19 + titleW, 16.5);
+  ctx.fillText(layout.badgeText, 19 + layout.titleW, 16.5);
 
   ctx.restore();
 }
@@ -12657,6 +12890,7 @@ function drawLowPolySandboxIsland(
   focusAlpha: number,
   animTick: number,
   isDimmed = false,
+  isBeingDragged = false,
 ) {
   const localW = Math.max(220, maxX - minX);
   const localH = Math.max(160, maxY - minY);
@@ -12769,6 +13003,7 @@ function drawLowPolySandboxIsland(
     nodeCount,
     focusAlpha,
     isDimmed,
+    isBeingDragged,
   );
 
   void animTick;

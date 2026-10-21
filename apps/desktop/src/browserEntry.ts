@@ -44,6 +44,12 @@ import {
   type SdfTerritorySlabInput,
   sharedSdfStudioRenderer,
 } from "./sdfStudioRenderer.ts";
+import {
+  computeMarkdownLineDiff,
+  resolveMutationBeforeAfterMarkdown,
+  resolveWhatIfBranchesByPivot,
+} from "./diffAndWhatIf.ts";
+import type { WhatIfBranchDetail } from "./types.ts";
 
 
 interface Vec3 {
@@ -137,12 +143,14 @@ interface RuntimeSnapshot {
     total_edges: number;
     total_principles: number;
     branches: string[];
+    what_if_details?: WhatIfBranchDetail[];
     recent_mutations: Array<{
       mutation_id: string;
       case_id: string;
       file_path: string;
       source_channel: string;
       summary: string;
+      previous_markdown?: string;
       undone: boolean;
       created_at: string;
     }>;
@@ -439,6 +447,35 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "ov.stale": "待复核",
     "ov.falsified": "已证伪",
     "ov.crossLinks": "跨卷因果",
+    "whatif.tabTitle": "平行推演",
+    "whatif.mainBranch": "主干 · main",
+    "whatif.mainSummary": "主干基准认知 (真实 .md 案卷)",
+    "whatif.branchSummaryPrefix": "沙盒推演 · ",
+    "whatif.branchesLabel": "平行分支",
+    "whatif.activeModeLabel": "当前模式",
+    "whatif.modeMain": "主干真实落盘",
+    "whatif.modeSandbox": "沙盒隔离",
+    "whatif.newBranch": "+ 新建推演",
+    "whatif.mainDesc": "真实写入 cases/*.md",
+    "whatif.promoteBtn": "转正合入 .md",
+    "whatif.discardBtn": "丢弃",
+    "whatif.promotedToast": "已将平行推演分支转正合入主干案卷",
+    "whatif.discardedToast": "已丢弃沙盒推演分支",
+    "whatif.canvasChipExisting": "平行推演",
+    "whatif.canvasChipCreate": "平行推演",
+    "whatif.canvasChipCtaSwitch": "切换推演 ↗",
+    "whatif.canvasChipCtaCreate": "在此分叉 +",
+    "whatif.canvasChipCtaMain": "回到主干 ↗",
+    "diff.badge": "变更对比 · DIFF",
+    "diff.revertBtn": "还原到此变更前 (Undo)",
+    "diff.closeBtn": "返回编辑",
+    "modal.whatifTitle": "新建平行推演分支 (What-If Sandbox)",
+    "modal.whatifHint": "反事实推演仅保存在 SQLite 隔离沙盒中，100% 不会污染你的真实 Markdown 案卷；推演满意后可一键「转正合入 .md」。",
+    "modal.whatifPivotLabel": "推演分叉锚点 (Pivot Node)",
+    "modal.whatifSlugLabel": "分支标识 (Branch Slug)",
+    "modal.whatifHypoLabel": "反事实假设 (Counterfactual Hypothesis)",
+    "modal.whatifDecisionLabel": "推演替代决策 / 行动 (Counterfactual Decision)",
+    "modal.whatifCreateBtn": "创建并进入平行推演",
   },
   en: {
     "top.newProject": "+ Project",
@@ -698,6 +735,35 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "ov.stale": "Stale Nodes",
     "ov.falsified": "Falsified",
     "ov.crossLinks": "Cross-Doc Links",
+    "whatif.tabTitle": "What-If",
+    "whatif.mainBranch": "Mainline · main",
+    "whatif.mainSummary": "Mainline Baseline (.md Cases)",
+    "whatif.branchSummaryPrefix": "Sandbox · ",
+    "whatif.branchesLabel": "BRANCHES",
+    "whatif.activeModeLabel": "MODE",
+    "whatif.modeMain": "MAINLINE .MD",
+    "whatif.modeSandbox": "SANDBOX ONLY",
+    "whatif.newBranch": "+ New What-If",
+    "whatif.mainDesc": "Writes to cases/*.md",
+    "whatif.promoteBtn": "Promote to .md",
+    "whatif.discardBtn": "Discard",
+    "whatif.promotedToast": "Promoted What-If branch into mainline .md",
+    "whatif.discardedToast": "Discarded What-If sandbox branch",
+    "whatif.canvasChipExisting": "WHAT-IF",
+    "whatif.canvasChipCreate": "WHAT-IF",
+    "whatif.canvasChipCtaSwitch": "Switch ↗",
+    "whatif.canvasChipCtaCreate": "Branch +",
+    "whatif.canvasChipCtaMain": "Back to main ↗",
+    "diff.badge": "MUTATION DIFF",
+    "diff.revertBtn": "Revert to Before (Undo)",
+    "diff.closeBtn": "Back to Editor",
+    "modal.whatifTitle": "Create What-If Counterfactual Branch",
+    "modal.whatifHint": "Counterfactual branches live in an isolated SQLite sandbox without touching your real Markdown files until promoted.",
+    "modal.whatifPivotLabel": "Counterfactual Pivot Node",
+    "modal.whatifSlugLabel": "Branch Slug",
+    "modal.whatifHypoLabel": "Counterfactual Hypothesis",
+    "modal.whatifDecisionLabel": "Counterfactual Decision / Action",
+    "modal.whatifCreateBtn": "Create & Enter Sandbox",
   },
 };
 
@@ -1349,6 +1415,7 @@ let hoveredNodeId: string | null = null;
 let hoveredTerritoryId: string | null = null;
 let hoveredTerritoryHeaderId: string | null = null;
 let hoveredSourceChipKey: string | null = null;
+let hoveredWhatIfChipKey: string | null = null;
 
 export interface CanvasNodeSelectionState {
   selectedNodeIds: string[];
@@ -1627,6 +1694,17 @@ export interface WorldSourceChipHitBox {
   wh: number;
 }
 
+export interface WorldWhatIfChipHitBox {
+  key: string;
+  node_id: string;
+  branch_id: string;
+  action: "switch-branch" | "switch-main" | "create-branch";
+  wx: number;
+  wy: number;
+  ww: number;
+  wh: number;
+}
+
 interface WorldTerritoryHitBox {
   case_id: string;
   rel_path: string;
@@ -1649,6 +1727,7 @@ interface WorldTerritoryHitBox {
 
 let renderedNodeHitBoxes: WorldNodeHitBox[] = [];
 let renderedSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
+let renderedWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
 let renderedTerritoryHitBoxes: WorldTerritoryHitBox[] = [];
 let gimbalHitRect = { x: 0, y: 0, r: 30 };
 
@@ -2540,6 +2619,7 @@ export async function selectNodeOnCanvas(
   chainMode = false,
   preserveMultiSelect = false,
 ) {
+  closeMutationDiffInDrawer();
   const cleanId = nodeId.replace(/^#/, "");
   if (preserveMultiSelect) {
     focusedNodeId = cleanId;
@@ -3051,6 +3131,339 @@ function stopTimelinePlayback() {
     timelinePlayTimer = null;
   }
   updatePlayButtonUi();
+}
+
+// ── Mutation History Diff View in Right Document Drawer & Bottom Dock What-If Sandbox ──
+
+let activeDiffMutationId: string | null = null;
+const fileContentByRelPathCache = new Map<string, string>();
+
+export function closeMutationDiffInDrawer() {
+  activeDiffMutationId = null;
+  const docViewEl = document.querySelector<HTMLElement>(".drawer-view-doc");
+  if (docViewEl) {
+    docViewEl.setAttribute("data-diff-open", "false");
+  }
+  document
+    .querySelectorAll<HTMLElement>("#sidebar-mutation-list .mutation-card")
+    .forEach((card) => card.classList.remove("active-diff"));
+}
+
+export async function openMutationDiffInDrawer(mutationId: string) {
+  if (!SNAP) return;
+  let recentMuts = SNAP.overview.recent_mutations ?? [];
+  let mut = recentMuts.find((m) => m.mutation_id === mutationId);
+  if (!mut) return;
+
+  if (mut.file_path && mut.file_path !== SNAP.active_file_path) {
+    await callIpc("open_markdown_file", { rel_path: mut.file_path });
+    recentMuts = SNAP.overview.recent_mutations ?? [];
+    mut = recentMuts.find((m) => m.mutation_id === mutationId) ?? mut;
+  }
+
+  activeDiffMutationId = mutationId;
+  const currentFileMarkdown =
+    (mut.file_path ? fileContentByRelPathCache.get(mut.file_path) : undefined) ??
+    SNAP.active_file_content ??
+    "";
+  const { beforeMarkdown, afterMarkdown } = resolveMutationBeforeAfterMarkdown(
+    mutationId,
+    recentMuts,
+    mut.file_path || SNAP.active_file_path,
+    currentFileMarkdown,
+  );
+  const diff = computeMarkdownLineDiff(beforeMarkdown, afterMarkdown);
+
+  const docViewEl = document.querySelector<HTMLElement>(".drawer-view-doc");
+  if (docViewEl) {
+    docViewEl.setAttribute("data-diff-open", "true");
+  }
+
+  const titleEl = document.getElementById("diff-mut-title");
+  if (titleEl) {
+    titleEl.textContent = mut.summary;
+    titleEl.title = mut.summary;
+  }
+  const metaEl = document.getElementById("diff-mut-meta");
+  if (metaEl) {
+    const projId = SNAP.active_project_id || "proj-2025-venture";
+    metaEl.textContent = `${projId}/${mut.file_path} · ${mut.source_channel} · ${mut.created_at}`;
+  }
+  const statsEl = document.getElementById("diff-mut-stats");
+  if (statsEl) {
+    statsEl.textContent = `+${diff.addedCount} / -${diff.removedCount}`;
+  }
+
+  const bodyEl = document.getElementById("doc-mutation-diff-body");
+  if (bodyEl) {
+    bodyEl.innerHTML = diff.lines
+      .map((ln) => {
+        const cls =
+          ln.kind === "add"
+            ? "diff-line-add"
+            : ln.kind === "del"
+              ? "diff-line-del"
+              : "diff-line-ctx";
+        const sign = ln.kind === "add" ? "+" : ln.kind === "del" ? "-" : " ";
+        return `<div class="diff-line ${cls}">
+          <span class="diff-line-num">${ln.oldLine ?? ""}</span>
+          <span class="diff-line-num">${ln.newLine ?? ""}</span>
+          <span class="diff-line-sign">${sign}</span>
+          <span class="diff-line-text">${escapeHtml(ln.text || " ")}</span>
+        </div>`;
+      })
+      .join("");
+
+    requestAnimationFrame(() => {
+      const firstChanged = bodyEl.querySelector<HTMLElement>(".diff-line-add, .diff-line-del");
+      if (firstChanged) {
+        firstChanged.scrollIntoView({ block: "center" });
+      }
+    });
+  }
+
+  document
+    .querySelectorAll<HTMLElement>("#sidebar-mutation-list .mutation-card")
+    .forEach((card) => {
+      card.classList.toggle("active-diff", card.dataset.mutId === mutationId);
+    });
+
+  setRightPanelView("doc");
+  if (activeStageMode === "canvas" && canvasDrawerState !== "expanded") {
+    setCanvasDrawerState("expanded");
+  }
+
+  // Focus the canvas camera on the mutated node or territory
+  const nodeMatch = mut.summary.match(/#([a-z]+-\d+)/i);
+  if (nodeMatch) {
+    const cleanId = nodeMatch[1].replace(/^#/, "");
+    setSingleCanvasNodeSelection(cleanId, false);
+    centerCameraOnNode(cleanId);
+    cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.72);
+  } else if (mut.case_id) {
+    centerCameraOnTerritory(mut.case_id);
+    cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.55);
+  }
+}
+
+function getResolvedWhatIfDetails(): WhatIfBranchDetail[] {
+  if (!SNAP) return [];
+  return resolveWhatIfBranchesByPivot(
+    SNAP.overview.branches ?? [],
+    SNAP.overview.what_if_details,
+    SNAP.scene.nodes,
+  ).details;
+}
+
+let lastWhatIfDockSignature = "";
+
+function renderWhatIfBottomDock(forceRebuild = false) {
+  if (!SNAP) return;
+  const details = getResolvedWhatIfDetails();
+  const activeBranch = SNAP.active_branch_id || "main";
+  const isOnWhatIf = activeBranch !== "main";
+  const activeDetail = details.find((d) => d.branch_id === activeBranch);
+
+  const countPill = document.getElementById("whatif-tab-count-pill");
+  if (countPill) {
+    countPill.textContent = String(details.length);
+  }
+
+  const branchPillEl = document.getElementById("whatif-active-branch-pill");
+  const branchTextEl = document.getElementById("whatif-active-branch-text");
+  const summaryEl = document.getElementById("whatif-active-summary");
+  const metricsEl = document.getElementById("whatif-metrics-strip");
+
+  if (branchPillEl) {
+    branchPillEl.classList.toggle("is-whatif", isOnWhatIf);
+  }
+  if (branchTextEl) {
+    branchTextEl.textContent = isOnWhatIf ? activeBranch : t("whatif.mainBranch");
+  }
+  if (summaryEl) {
+    const sumText = isOnWhatIf
+      ? activeDetail?.hypothesis || `${t("whatif.branchSummaryPrefix")}${activeBranch}`
+      : t("whatif.mainSummary");
+    summaryEl.textContent = sumText;
+    summaryEl.title = sumText;
+  }
+  if (metricsEl) {
+    const modeLabel = isOnWhatIf ? t("whatif.modeSandbox") : t("whatif.modeMain");
+    metricsEl.innerHTML = `
+      <span class="tl-metric-pill">${escapeHtml(t("whatif.branchesLabel"))} <strong>${details.length}</strong></span>
+      <span class="tl-metric-pill ${isOnWhatIf ? "restored-active" : ""}">${escapeHtml(t("whatif.activeModeLabel"))} <strong>${escapeHtml(modeLabel)}</strong></span>
+    `;
+  }
+
+  if (activeBottomDockTab === "what-if") {
+    document.getElementById("bottom-dock-summary")?.setAttribute("data-has-summary", "true");
+  }
+
+  const mainBtn = document.getElementById("whatif-main-branch-btn");
+  const mainNodeCountEl = document.getElementById("whatif-main-node-count");
+  const mainNodesCount = SNAP.scene.nodes.filter((n) => n.branch_id === "main").length;
+  if (mainBtn) {
+    mainBtn.classList.toggle("active", !isOnWhatIf);
+  }
+  if (mainNodeCountEl) {
+    mainNodeCountEl.textContent = `${mainNodesCount}N`;
+  }
+
+  const trackEl = document.getElementById("whatif-branches-track");
+  if (!trackEl) return;
+
+  const sig = `${SNAP.active_project_id}|${activeBranch}|${currentLang}|${mainNodesCount}|${details
+    .map((d) => `${d.branch_id}:${d.pivot_node_id}:${d.node_count}:${d.title}:${d.hypothesis}`)
+    .join("||")}`;
+
+  if (!forceRebuild && sig === lastWhatIfDockSignature) {
+    return;
+  }
+  lastWhatIfDockSignature = sig;
+
+  if (details.length === 0) {
+    trackEl.innerHTML = `
+      <div class="whatif-branch-card" data-whatif-open-create="true">
+        <div class="whatif-card-top">
+          <div class="whatif-card-title-row">
+            <span class="whatif-card-dot"></span>
+            <span class="whatif-card-name">${escapeHtml(t("whatif.newBranch"))}</span>
+          </div>
+          <span class="whatif-card-pivot-tag">SANDBOX</span>
+        </div>
+        <div class="whatif-card-hypo">${escapeHtml(t("modal.whatifHint"))}</div>
+      </div>
+    `;
+    trackEl
+      .querySelector<HTMLElement>("[data-whatif-open-create]")
+      ?.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openCreateWhatIfModal(focusedNodeId ?? undefined);
+      });
+    return;
+  }
+
+  trackEl.innerHTML = details
+    .map((d) => {
+      const isActive = d.branch_id === activeBranch;
+      const cleanPivot = `#${d.pivot_node_id.replace(/^#/, "")}`;
+      const bodyText = d.hypothesis || d.title || d.branch_id;
+      return `<div class="whatif-branch-card ${isActive ? "active" : ""}" data-whatif-branch="${escapeHtml(d.branch_id)}" data-whatif-pivot="${escapeHtml(cleanPivot)}">
+        <div class="whatif-card-top">
+          <div class="whatif-card-title-row">
+            <span class="whatif-card-dot"></span>
+            <span class="whatif-card-name" title="${escapeHtml(d.branch_id)}">${escapeHtml(d.branch_id)}</span>
+          </div>
+          <span class="whatif-card-pivot-tag" title="Pivot ${escapeHtml(cleanPivot)}">${Icons.gitBranch}<span>${escapeHtml(cleanPivot)} · ${d.node_count}N</span></span>
+        </div>
+        <div class="whatif-card-hypo" title="${escapeHtml(bodyText)}">${escapeHtml(bodyText)}</div>
+        <div class="whatif-card-footer">
+          <button type="button" class="whatif-action-btn promote" data-whatif-promote="${escapeHtml(d.branch_id)}">
+            ${Icons.check}<span>${escapeHtml(t("whatif.promoteBtn"))}</span>
+          </button>
+          <button type="button" class="whatif-action-btn discard" data-whatif-discard="${escapeHtml(d.branch_id)}">
+            ${Icons.close}<span>${escapeHtml(t("whatif.discardBtn"))}</span>
+          </button>
+        </div>
+      </div>`;
+    })
+    .join("");
+
+  trackEl.querySelectorAll<HTMLElement>("[data-whatif-promote]").forEach((btn) => {
+    btn.onclick = async (ev) => {
+      ev.stopPropagation();
+      const bid = btn.dataset.whatifPromote;
+      if (!bid) return;
+      await callIpc("promote_what_if_branch", { branch_id: bid });
+      showToast(`${bid} · ${t("whatif.promotedToast")}`, "PROMOTED");
+    };
+  });
+
+  trackEl.querySelectorAll<HTMLElement>("[data-whatif-discard]").forEach((btn) => {
+    btn.onclick = async (ev) => {
+      ev.stopPropagation();
+      const bid = btn.dataset.whatifDiscard;
+      if (!bid) return;
+      await callIpc("discard_what_if_branch", { branch_id: bid });
+      showToast(`${bid} · ${t("whatif.discardedToast")}`, "DISCARDED");
+    };
+  });
+
+  trackEl.querySelectorAll<HTMLElement>(".whatif-branch-card[data-whatif-branch]").forEach((card) => {
+    card.onclick = async (ev) => {
+      ev.stopPropagation();
+      const bid = card.dataset.whatifBranch;
+      const pivotId = card.dataset.whatifPivot;
+      if (!bid) return;
+      await callIpc("set_active_branch", {
+        branch_id: bid,
+        compare_with_main: true,
+      });
+      if (pivotId) {
+        const cleanPivot = pivotId.replace(/^#/, "");
+        setSingleCanvasNodeSelection(cleanPivot, false);
+        centerCameraOnNode(cleanPivot);
+        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.72);
+      }
+      showToast(`${t("whatif.branchSummaryPrefix")}${bid}`, "WHAT-IF");
+    };
+  });
+}
+
+export function openCreateWhatIfModal(defaultPivotNodeId?: string) {
+  const modal = document.getElementById("create-whatif-modal");
+  if (!modal || !SNAP) return;
+  closeActiveCustomSelect();
+
+  const pivotSelect = document.getElementById("whatif-pivot-select") as HTMLSelectElement | null;
+  const slugInput = document.getElementById("whatif-slug-input") as HTMLInputElement | null;
+  const previewEl = document.getElementById("whatif-branch-preview");
+  const hypoInput = document.getElementById("whatif-hypothesis-input") as HTMLInputElement | null;
+  const decInput = document.getElementById("whatif-decision-input") as HTMLInputElement | null;
+
+  const mainNodes = SNAP.scene.nodes.filter((n) => n.branch_id === "main");
+  const targetCleanPivot = (defaultPivotNodeId || focusedNodeId || mainNodes[0]?.node_id || "f-101")
+    .replace(/^#/, "");
+
+  if (pivotSelect) {
+    pivotSelect.innerHTML = mainNodes
+      .map((n) => {
+        const cid = n.node_id.replace(/^#/, "");
+        const selected = cid === targetCleanPivot ? "selected" : "";
+        const shortText = n.content.length > 42 ? `${n.content.slice(0, 42)}…` : n.content;
+        return `<option value="#${escapeHtml(cid)}" ${selected}>#${escapeHtml(cid)} · ${escapeHtml(shortText)}</option>`;
+      })
+      .join("");
+    upgradeSelectToCustomSelect(pivotSelect);
+    refreshAllCustomSelects();
+  }
+
+  const nextIdx = (getResolvedWhatIfDetails().length || 0) + 1;
+  const defaultSlug = `plan-${targetCleanPivot}-${nextIdx}`;
+  if (slugInput) {
+    slugInput.value = defaultSlug;
+  }
+  if (previewEl) {
+    previewEl.textContent = `what-if/${defaultSlug}`;
+  }
+  if (hypoInput && !hypoInput.value.trim()) {
+    hypoInput.value =
+      currentLang === "zh"
+        ? `假设在 #${targetCleanPivot} 节点采取保守验证与双轨备份方案`
+        : `Assume a conservative dual-track validation at #${targetCleanPivot}`;
+  }
+  if (decInput && !decInput.value.trim()) {
+    decInput.value =
+      currentLang === "zh"
+        ? "分阶段签署里程碑协议并保留退路条款"
+        : "Sign staged milestone contract with fallback clause";
+  }
+
+  modal.classList.add("open");
+  requestAnimationFrame(() => {
+    hypoInput?.focus();
+    hypoInput?.select();
+  });
 }
 
 function renderProjectOverviewDrawer(forceRebuild = false) {
@@ -3601,6 +4014,7 @@ function syncWorkspaceUi() {
     fileListEl.querySelectorAll<HTMLElement>(".tree-item").forEach((el) => {
       el.onclick = () => {
         hideSidebarHoverTooltip();
+        closeMutationDiffInDrawer();
         const p = el.dataset.relPath;
         const cid = el.dataset.caseId;
         const kind = el.dataset.docKind;
@@ -3647,6 +4061,10 @@ function syncWorkspaceUi() {
   const tabTitleEl = document.getElementById("active-tab-filename");
   if (tabTitleEl) {
     tabTitleEl.textContent = `${SNAP.active_project_id}/${SNAP.active_file_path}`;
+  }
+
+  if (SNAP.active_file_path && typeof SNAP.active_file_content === "string") {
+    fileContentByRelPathCache.set(SNAP.active_file_path, SNAP.active_file_content);
   }
 
   if (
@@ -3803,6 +4221,7 @@ function syncWorkspaceUi() {
   }
 
   renderAeonTimelineRuler(SNAP.scrubber_timestamp);
+  renderWhatIfBottomDock();
   renderProjectOverviewDrawer();
 
   // Dedicated Mutation History List in `[data-tab-panel="mutations"]`
@@ -3811,6 +4230,12 @@ function syncWorkspaceUi() {
   const mutList = document.getElementById("sidebar-mutation-list");
 
   const recentMuts = SNAP.overview.recent_mutations ?? [];
+  if (
+    activeDiffMutationId &&
+    !recentMuts.some((m) => m.mutation_id === activeDiffMutationId)
+  ) {
+    closeMutationDiffInDrawer();
+  }
   if (mutCountPill) {
     mutCountPill.textContent = String(recentMuts.length);
   }
@@ -3820,22 +4245,39 @@ function syncWorkspaceUi() {
   }
 
   if (mutList) {
+    const diffHintLabel = currentLang === "zh" ? "点击对比 Diff" : "View Diff";
     mutList.innerHTML = recentMuts
       .map(
-        (m) => `<li class="mutation-card">
+        (m) => `<li class="mutation-card ${m.mutation_id === activeDiffMutationId ? "active-diff" : ""}" data-mut-id="${escapeHtml(m.mutation_id)}">
           <div class="mut-summary" title="${escapeHtml(m.summary)}">${escapeHtml(m.summary)}</div>
-          <div class="mut-file-line">${escapeHtml(m.file_path)}</div>
+          <div class="mut-file-line">
+            <span>${escapeHtml(m.file_path)}</span>
+            <span class="mut-diff-hint">${Icons.code}<span>${escapeHtml(diffHintLabel)}</span></span>
+          </div>
           <div class="mut-meta">
             <span>${escapeHtml(m.source_channel)}</span>
-            <button class="mut-undo-btn" data-mut-id="${escapeHtml(m.mutation_id)}">${Icons.undo} ${escapeHtml(t("top.undo"))}</button>
+            <button type="button" class="mut-undo-btn" data-mut-id="${escapeHtml(m.mutation_id)}">${Icons.undo} ${escapeHtml(t("top.undo"))}</button>
           </div>
         </li>`,
       )
       .join("");
+    mutList.querySelectorAll<HTMLElement>(".mutation-card").forEach((card) => {
+      card.onclick = (ev) => {
+        if ((ev.target as HTMLElement | null)?.closest(".mut-undo-btn")) return;
+        const mutId = card.dataset.mutId;
+        if (mutId) {
+          void openMutationDiffInDrawer(mutId);
+        }
+      };
+    });
     mutList.querySelectorAll<HTMLElement>(".mut-undo-btn").forEach((btn) => {
       btn.onclick = async (ev) => {
         ev.stopPropagation();
-        await callIpc("undo_last_mutation", { mutation_id: btn.dataset.mutId });
+        const mutId = btn.dataset.mutId;
+        if (mutId && mutId === activeDiffMutationId) {
+          closeMutationDiffInDrawer();
+        }
+        await callIpc("undo_last_mutation", { mutation_id: mutId });
         showToast(t("top.undo"), "UNDO");
       };
     });
@@ -7207,6 +7649,110 @@ function drawExpandedCardLinkedSources(
   });
 }
 
+function drawExpandedCardWhatIfChip(
+  ctx: CanvasRenderingContext2D,
+  cleanId: string,
+  nodeBranchId: string,
+  pivotBranches: WhatIfBranchDetail[],
+  cardLocalX: number,
+  startLocalY: number,
+  cardLocalW: number,
+  worldAnchorCenterX: number,
+  worldAnchorTopY: number,
+  localScale: number,
+  smoothExpand: number,
+  isSelectable: boolean,
+  targetHitBoxes: WorldWhatIfChipHitBox[],
+) {
+  const chipX = cardLocalX + 10;
+  const chipY = startLocalY;
+  const chipW = cardLocalW - 20;
+  const chipH = 19;
+
+  const isNodeOnWhatIf = nodeBranchId !== "main";
+  const hasPivotBranches = pivotBranches.length > 0;
+  const primaryBranch = pivotBranches[0];
+  const action: WorldWhatIfChipHitBox["action"] = isNodeOnWhatIf
+    ? "switch-main"
+    : hasPivotBranches
+      ? "switch-branch"
+      : "create-branch";
+  const targetBranchId = isNodeOnWhatIf
+    ? "main"
+    : hasPivotBranches
+      ? primaryBranch.branch_id
+      : `what-if/plan-${cleanId}`;
+  const chipKey = `whatif::${cleanId}::${targetBranchId}`;
+  const isChipHovered = isSelectable && hoveredWhatIfChipKey === chipKey;
+
+  if (isSelectable && smoothExpand > 0.45) {
+    targetHitBoxes.push({
+      key: chipKey,
+      node_id: cleanId,
+      branch_id: targetBranchId,
+      action,
+      wx: worldAnchorCenterX + chipX * localScale,
+      wy: worldAnchorTopY + chipY * localScale,
+      ww: chipW * localScale,
+      wh: chipH * localScale,
+    });
+  }
+
+  ctx.save();
+  ctx.fillStyle = isChipHovered
+    ? "rgba(56, 189, 248, 0.28)"
+    : hasPivotBranches || isNodeOnWhatIf
+      ? "rgba(56, 189, 248, 0.14)"
+      : "rgba(56, 189, 248, 0.08)";
+  ctx.strokeStyle = isChipHovered
+    ? "#38BDF8"
+    : hasPivotBranches || isNodeOnWhatIf
+      ? "rgba(56, 189, 248, 0.36)"
+      : "rgba(56, 189, 248, 0.22)";
+  ctx.lineWidth = isChipHovered ? 1.15 : 0.9;
+  drawRoundedRect(ctx, chipX, chipY, chipW, chipH, 4.5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Circular status dot (Editorial Obsidian 4-sided border + dot)
+  ctx.fillStyle = isChipHovered ? "#BAE6FD" : "#38BDF8";
+  ctx.beginPath();
+  ctx.arc(chipX + 7.5, chipY + chipH * 0.5, 2.3, 0, Math.PI * 2);
+  ctx.fill();
+
+  // `WHAT-IF` badge tag
+  ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+  ctx.fillStyle = isChipHovered ? "#E0F2FE" : "#7DD3FC";
+  const tagText = hasPivotBranches && pivotBranches.length > 1 ? `WHAT-IF×${pivotBranches.length}` : "WHAT-IF";
+  ctx.fillText(tagText, chipX + 14, chipY + 12.8);
+  const tagW = ctx.measureText(tagText).width;
+
+  const ctaText = isNodeOnWhatIf
+    ? t("whatif.canvasChipCtaMain")
+    : hasPivotBranches
+      ? t("whatif.canvasChipCtaSwitch")
+      : t("whatif.canvasChipCtaCreate");
+  ctx.font = `600 8.8px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  const ctaW = ctx.measureText(ctaText).width;
+  ctx.fillStyle = isChipHovered ? "#FFFFFF" : "#7DD3FC";
+  ctx.fillText(ctaText, chipX + chipW - ctaW - 7, chipY + 12.8);
+
+  const labelText = isNodeOnWhatIf
+    ? nodeBranchId
+    : hasPivotBranches
+      ? `${primaryBranch.branch_id} · ${primaryBranch.hypothesis}`
+      : currentLang === "zh"
+        ? `从 #${cleanId} 发起反事实推演`
+        : `Branch counterfactual from #${cleanId}`;
+  const labelStartX = chipX + 19 + tagW;
+  const maxLabelW = Math.max(30, chipX + chipW - ctaW - 13 - labelStartX);
+  ctx.font = `500 10.2px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  ctx.fillStyle = isChipHovered ? "#FFFFFF" : "#F1F5F9";
+  const fittedLabel = truncateTextToWidth(ctx, labelText, maxLabelW);
+  ctx.fillText(fittedLabel, labelStartX, chipY + 13);
+  ctx.restore();
+}
+
 /**
  * Computes a zoom-compensated local world-space scale factor for an expanding node detail card:
  * - At rest (`smoothExpand = 0`): returns `1.0` (standard world-space scale).
@@ -7716,6 +8262,24 @@ function startDioramaAndBoardLoop() {
     return null;
   };
 
+  const hitTestWhatIfChip = (
+    worldX: number,
+    worldY: number,
+  ): WorldWhatIfChipHitBox | null => {
+    for (let i = renderedWhatIfChipHitBoxes.length - 1; i >= 0; i--) {
+      const chip = renderedWhatIfChipHitBoxes[i];
+      if (
+        worldX >= chip.wx &&
+        worldX <= chip.wx + chip.ww &&
+        worldY >= chip.wy &&
+        worldY <= chip.wy + chip.wh
+      ) {
+        return chip;
+      }
+    }
+    return null;
+  };
+
   const syncCanvasCursor = () => {
     const isAnyDrag =
       isDragging || isOrbitDragging || Boolean(draggingNode) || Boolean(draggingTerritory);
@@ -7724,7 +8288,7 @@ function startDioramaAndBoardLoop() {
       isOrbitDragging,
       isDraggingNode: Boolean(draggingNode),
       isDraggingTerritory: Boolean(draggingTerritory),
-      isHoveringSourceChip: hoveredSourceChipKey !== null,
+      isHoveringSourceChip: hoveredSourceChipKey !== null || hoveredWhatIfChipKey !== null,
       isHoveringTerritoryHeader: hoveredTerritoryHeaderId !== null,
       isHoveringNode: hoveredNodeId !== null,
     });
@@ -7747,8 +8311,12 @@ function startDioramaAndBoardLoop() {
     const worldMouseX = (mx - panX) / zoom;
     const worldMouseY = (my - panY) / zoom;
 
-    // Clicking a linked `@source` pill inside an expanded node card should act as a direct button click
-    if (e.button === 0 && !e.shiftKey && hitTestSourceChip(worldMouseX, worldMouseY)) {
+    // Clicking a linked `@source` pill or `what-if` pill inside an expanded node card acts as a direct button click
+    if (
+      e.button === 0 &&
+      !e.shiftKey &&
+      (hitTestSourceChip(worldMouseX, worldMouseY) || hitTestWhatIfChip(worldMouseX, worldMouseY))
+    ) {
       dragMoved = false;
       syncCanvasCursor();
       return;
@@ -8026,7 +8594,14 @@ function startDioramaAndBoardLoop() {
     const hitChip = hitTestSourceChip(worldMouseX, worldMouseY);
     hoveredSourceChipKey = hitChip ? hitChip.key : null;
 
-    let foundHover: string | null = hitChip ? hitChip.node_id : null;
+    const hitWhatIf = hitChip ? null : hitTestWhatIfChip(worldMouseX, worldMouseY);
+    hoveredWhatIfChipKey = hitWhatIf ? hitWhatIf.key : null;
+
+    let foundHover: string | null = hitChip
+      ? hitChip.node_id
+      : hitWhatIf
+        ? hitWhatIf.node_id
+        : null;
     if (!foundHover) {
       for (let i = renderedNodeHitBoxes.length - 1; i >= 0; i--) {
         const b = renderedNodeHitBoxes[i];
@@ -8077,6 +8652,7 @@ function startDioramaAndBoardLoop() {
       hoveredTerritoryId = null;
       hoveredTerritoryHeaderId = null;
       hoveredSourceChipKey = null;
+      hoveredWhatIfChipKey = null;
       syncCanvasCursor();
     }
   });
@@ -8175,6 +8751,41 @@ function startDioramaAndBoardLoop() {
     if (hitChip) {
       e.stopPropagation();
       void openSourceCitation(hitChip.raw_source, hitChip.node_id);
+      return;
+    }
+
+    // 1.5 Clicking a `what-if` badge or expanded What-If action chip switches branch / opens bottom dock or modal
+    const hitWhatIf = hitTestWhatIfChip(worldMouseX, worldMouseY);
+    if (hitWhatIf) {
+      e.stopPropagation();
+      if (hitWhatIf.action === "create-branch") {
+        setActiveBottomDockTab("what-if");
+        applyBottomDockOpenState("click_inside");
+        openCreateWhatIfModal(hitWhatIf.node_id);
+      } else if (hitWhatIf.action === "switch-main") {
+        setActiveBottomDockTab("what-if");
+        applyBottomDockOpenState("click_inside");
+        void callIpc("set_active_branch", {
+          branch_id: "main",
+          compare_with_main: true,
+        });
+        showToast(t("whatif.mainBranch"), "WHAT-IF");
+      } else {
+        setActiveBottomDockTab("what-if");
+        applyBottomDockOpenState("click_inside");
+        const nextBranch =
+          SNAP?.active_branch_id === hitWhatIf.branch_id ? "main" : hitWhatIf.branch_id;
+        void callIpc("set_active_branch", {
+          branch_id: nextBranch,
+          compare_with_main: true,
+        });
+        showToast(
+          nextBranch === "main"
+            ? t("whatif.mainBranch")
+            : `${t("whatif.branchSummaryPrefix")}${nextBranch}`,
+          "WHAT-IF",
+        );
+      }
       return;
     }
 
@@ -9273,6 +9884,12 @@ function render2DWorkflowScene(
   // 3. Render 2D Workflow Node Cards with Smooth Full-Info Expansion & Top-Layer Focus Ordering
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
+  const nextWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
+  const whatIfByPivotMap = resolveWhatIfBranchesByPivot(
+    SNAP.overview.branches ?? [],
+    SNAP.overview.what_if_details,
+    SNAP.scene.nodes,
+  ).byPivotNodeId;
   const orderedWorkflowEntries = Array.from(nodeWorkflowCoords.entries())
     .filter(
       ([key, item]) =>
@@ -9286,6 +9903,8 @@ function render2DWorkflowScene(
 
   for (const [, item] of orderedWorkflowEntries) {
     const cleanId = item.node.node_id.replace(/^#/, "");
+    const pivotBranches =
+      item.node.branch_id === "main" ? (whatIfByPivotMap.get(cleanId) ?? []) : [];
     const isOtherDoc = item.isOtherDoc;
     const isSelected = !isOtherDoc && isNodeSelected(cleanId);
     const isHovered = !isOtherDoc && hoveredNodeId === cleanId;
@@ -9299,7 +9918,11 @@ function render2DWorkflowScene(
     const fullLines = wrapCjkTextCached(ctx, item.node.content, expandedW - 24, 6);
     const linkedSources = resolveNodeLinkedSources(item.node);
     const sourcesBlockH = computeLinkedSourcesBlockHeight(linkedSources.length);
-    const expandedH = Math.max(CARD_H + 18, 48 + fullLines.length * 16.5 + sourcesBlockH + 24);
+    const whatIfBlockH = 24;
+    const expandedH = Math.max(
+      CARD_H + 18,
+      48 + fullLines.length * 16.5 + sourcesBlockH + whatIfBlockH + 24,
+    );
     const drawW = CARD_W + (expandedW - CARD_W) * smoothExpand;
     const drawH = CARD_H + (expandedH - CARD_H) * smoothExpand;
 
@@ -9448,8 +10071,8 @@ function render2DWorkflowScene(
     });
 
     // Clickable @source citation pills inside expanded detail card
+    const sourcesTopY = drawY + 36 + fullLines.length * bodyLineH;
     if (smoothExpand > 0.25 && linkedSources.length > 0) {
-      const sourcesTopY = drawY + 36 + fullLines.length * bodyLineH;
       ctx.save();
       ctx.globalAlpha = Math.min(1.0, (smoothExpand - 0.25) / 0.75);
       drawExpandedCardLinkedSources(
@@ -9470,6 +10093,29 @@ function render2DWorkflowScene(
       ctx.restore();
     }
 
+    // Clickable What-If counterfactual action chip inside expanded detail card
+    if (smoothExpand > 0.25) {
+      const whatIfTopY = sourcesTopY + sourcesBlockH;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1.0, (smoothExpand - 0.25) / 0.75);
+      drawExpandedCardWhatIfChip(
+        ctx,
+        cleanId,
+        item.node.branch_id,
+        pivotBranches,
+        drawX,
+        whatIfTopY,
+        drawW,
+        clampedBox.centerX,
+        clampedBox.topY,
+        localScale,
+        smoothExpand,
+        item.isSelectable,
+        nextWhatIfChipHitBoxes,
+      );
+      ctx.restore();
+    }
+
     // Footer Status, Case/Degree Metadata, @source Provenance Indicator & Line Number
     ctx.fillStyle = accent;
     ctx.font = `600 9.8px "JetBrains Mono", "SF Mono", monospace`;
@@ -9479,15 +10125,40 @@ function render2DWorkflowScene(
         : item.effectiveStatus.toUpperCase();
     ctx.fillText(statusFooter, drawX + 12, drawY + drawH - 6.5);
 
+    let footerRightTagX = drawX + drawW - 36;
     const srcCount = linkedSources.length;
     if (srcCount > 0) {
       const srcTag = srcCount > 1 ? `SRC×${srcCount}` : "SRC";
+      footerRightTagX -= 38;
       ctx.fillStyle = isOtherDoc ? "rgba(113, 113, 122, 0.14)" : "rgba(129, 140, 248, 0.18)";
-      drawRoundedRect(ctx, drawX + drawW - 72, drawY + drawH - 17, 36, 13.5, 3);
+      drawRoundedRect(ctx, footerRightTagX, drawY + drawH - 17, 36, 13.5, 3);
       ctx.fill();
       ctx.fillStyle = isOtherDoc ? "#71717A" : "#A5B4FC";
       ctx.font = `600 8.8px "JetBrains Mono", "SF Mono", monospace`;
-      ctx.fillText(srcTag, drawX + drawW - 67, drawY + drawH - 7);
+      ctx.fillText(srcTag, footerRightTagX + 5, drawY + drawH - 7);
+    }
+
+    if (pivotBranches.length > 0) {
+      const wiTag = `⑂ ${pivotBranches.length}`;
+      footerRightTagX -= 32;
+      ctx.fillStyle = isOtherDoc ? "rgba(113, 113, 122, 0.14)" : "rgba(56, 189, 248, 0.18)";
+      drawRoundedRect(ctx, footerRightTagX, drawY + drawH - 17, 29, 13.5, 3);
+      ctx.fill();
+      ctx.fillStyle = isOtherDoc ? "#71717A" : "#7DD3FC";
+      ctx.font = `600 8.8px "JetBrains Mono", "SF Mono", monospace`;
+      ctx.fillText(wiTag, footerRightTagX + 5, drawY + drawH - 7);
+      if (item.isSelectable && smoothExpand <= 0.45) {
+        nextWhatIfChipHitBoxes.push({
+          key: `whatif-badge-2d::${cleanId}`,
+          node_id: cleanId,
+          branch_id: pivotBranches[0].branch_id,
+          action: "switch-branch",
+          wx: clampedBox.centerX + footerRightTagX * localScale,
+          wy: clampedBox.topY + (drawY + drawH - 17) * localScale,
+          ww: 29 * localScale,
+          wh: 13.5 * localScale,
+        });
+      }
     }
 
     ctx.fillStyle = "#94A3B8";
@@ -9499,6 +10170,7 @@ function render2DWorkflowScene(
   }
   renderedNodeHitBoxes = nextHitBoxes;
   renderedSourceChipHitBoxes = nextSourceChipHitBoxes;
+  renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;
 }
 
 // ============================================================================
@@ -10446,6 +11118,12 @@ function render3DIsometricSandboxScene(
   const gpuNodesRendered = sharedSdfStudioRenderer.renderNodesPass(ctx, sdfScene);
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
+  const nextWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
+  const whatIfByPivotMap = resolveWhatIfBranchesByPivot(
+    SNAP.overview.branches ?? [],
+    SNAP.overview.what_if_details,
+    SNAP.scene.nodes,
+  ).byPivotNodeId;
 
   // Order caption pass so expanded/selected/hovered cards draw on top of rest pills
   const captionModels = [...sortedModels].sort(
@@ -10454,6 +11132,8 @@ function render3DIsometricSandboxScene(
 
   for (const [, item] of captionModels) {
     const cleanId = item.node.node_id.replace(/^#/, "");
+    const pivotBranches =
+      item.node.branch_id === "main" ? (whatIfByPivotMap.get(cleanId) ?? []) : [];
     const isOtherDoc = !item.isSelectable;
     const isEmphasized =
       !isOtherDoc && (isNodeSelected(cleanId) || hoveredNodeId === cleanId || item.temporalPulse > 0.28);
@@ -10467,9 +11147,10 @@ function render3DIsometricSandboxScene(
     const estFullLines = wrapCjkTextCached(ctx, item.node.content, 288 - 24, 6);
     const estLinkedSources = resolveNodeLinkedSources(item.node);
     const estSourcesBlockH = computeLinkedSourcesBlockHeight(estLinkedSources.length);
+    const estWhatIfBlockH = 24;
     const estPlateTargetH = Math.max(
       76,
-      30 + estFullLines.length * 16.5 + estSourcesBlockH + 26,
+      30 + estFullLines.length * 16.5 + estSourcesBlockH + estWhatIfBlockH + 26,
     );
     const estCardW = (132 + (288 - 132) * smoothExpand) * localScale;
     const estCardH = (21 + (estPlateTargetH - 21) * smoothExpand) * localScale;
@@ -10522,6 +11203,8 @@ function render3DIsometricSandboxScene(
         viewportW,
         viewportH,
         nextSourceChipHitBoxes,
+        pivotBranches,
+        nextWhatIfChipHitBoxes,
       );
     } else {
       drawNodeSandboxCaption3D(
@@ -10535,6 +11218,8 @@ function render3DIsometricSandboxScene(
         viewportW,
         viewportH,
         nextSourceChipHitBoxes,
+        pivotBranches,
+        nextWhatIfChipHitBoxes,
       );
     }
 
@@ -10542,6 +11227,7 @@ function render3DIsometricSandboxScene(
   }
   renderedNodeHitBoxes = nextHitBoxes;
   renderedSourceChipHitBoxes = nextSourceChipHitBoxes;
+  renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;
 }
 
 /**
@@ -10931,6 +11617,8 @@ function drawNodeSandboxCaption3D(
   viewportW = 1280,
   viewportH = 800,
   targetSourceChipHitBoxes: WorldSourceChipHitBox[] = [],
+  pivotBranches: WhatIfBranchDetail[] = [],
+  targetWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [],
 ) {
   const accent = isDimmed
     ? "#52525B"
@@ -10946,7 +11634,8 @@ function drawNodeSandboxCaption3D(
   ctx.font = `500 10.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   const shortLine = wrapCjkTextCached(ctx, item.node.content, 108, 1)[0] ?? `#${cleanId}`;
   const textW = Math.min(108, ctx.measureText(shortLine).width);
-  const pillW = Math.max(58, textW + 24);
+  const wiBadgeExtraW = pivotBranches.length > 0 ? 32 : 0;
+  const pillW = Math.max(58, textW + 24 + wiBadgeExtraW);
   const pillH = 21;
 
   if (smoothExpand <= 0.01) {
@@ -10984,6 +11673,29 @@ function drawNodeSandboxCaption3D(
         ? "#94A3B8"
         : "rgba(248, 250, 252, 0.92)";
     ctx.fillText(shortLine, pillX + 16, pillY + 14.2);
+
+    if (pivotBranches.length > 0) {
+      const wiX = pillX + pillW - 31;
+      const wiY = pillY + 4;
+      ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.16)" : "rgba(56, 189, 248, 0.22)";
+      drawRoundedRect(ctx, wiX, wiY, 26, 13, 4);
+      ctx.fill();
+      ctx.fillStyle = isDimmed ? "#71717A" : "#7DD3FC";
+      ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+      ctx.fillText(`⑂ ${pivotBranches.length}`, wiX + 4, wiY + 9.5);
+      if (!isDimmed) {
+        targetWhatIfChipHitBoxes.push({
+          key: `whatif-pill-3d::${cleanId}`,
+          node_id: cleanId,
+          branch_id: pivotBranches[0].branch_id,
+          action: "switch-branch",
+          wx: wiX,
+          wy: wiY,
+          ww: 26,
+          wh: 13,
+        });
+      }
+    }
     return;
   }
 
@@ -10993,8 +11705,12 @@ function drawNodeSandboxCaption3D(
   const fullLines = wrapCjkTextCached(ctx, item.node.content, plateTargetW - 24, 6);
   const linkedSources = resolveNodeLinkedSources(item.node);
   const sourcesBlockH = computeLinkedSourcesBlockHeight(linkedSources.length);
+  const whatIfBlockH = 24;
   const lineH = 16.5;
-  const plateTargetH = Math.max(76, 30 + fullLines.length * lineH + sourcesBlockH + 26);
+  const plateTargetH = Math.max(
+    76,
+    30 + fullLines.length * lineH + sourcesBlockH + whatIfBlockH + 26,
+  );
 
   // Smoothly interpolate card box & corner radius from compact rest pill to full inspection card
   const curW = pillW + (plateTargetW - pillW) * smoothExpand;
@@ -11115,8 +11831,8 @@ function drawNodeSandboxCaption3D(
     });
 
     // 2.5) Clickable @source Citation Pills (click to open in Document Preview right drawer)
+    const sourcesTopY = curY + 34 + fullLines.length * lineH;
     if (smoothExpand > 0.25 && linkedSources.length > 0) {
-      const sourcesTopY = curY + 34 + fullLines.length * lineH;
       drawExpandedCardLinkedSources(
         ctx,
         cleanId,
@@ -11131,6 +11847,26 @@ function drawNodeSandboxCaption3D(
         smoothExpand,
         !isDimmed,
         targetSourceChipHitBoxes,
+      );
+    }
+
+    // 2.6) Clickable What-If Counterfactual Action Chip
+    if (smoothExpand > 0.25) {
+      const whatIfTopY = sourcesTopY + sourcesBlockH;
+      drawExpandedCardWhatIfChip(
+        ctx,
+        cleanId,
+        item.node.branch_id,
+        pivotBranches,
+        curX,
+        whatIfTopY,
+        curW,
+        clamped.centerX,
+        clamped.topY,
+        localScale,
+        smoothExpand,
+        !isDimmed,
+        targetWhatIfChipHitBoxes,
       );
     }
 
@@ -11160,6 +11896,18 @@ function drawNodeSandboxCaption3D(
       ctx.fill();
       ctx.fillStyle = "#A5B4FC";
       ctx.fillText(srcTag, rightOffset - stW + 4.5, footY - 0.5);
+      rightOffset -= stW + 5;
+    }
+
+    if (pivotBranches.length > 0) {
+      const wiTag = `⑂ ${pivotBranches.length}`;
+      ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+      const wtW = ctx.measureText(wiTag).width + 9;
+      ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+      drawRoundedRect(ctx, rightOffset - wtW, footY - 10, wtW, 13, 3.5);
+      ctx.fill();
+      ctx.fillStyle = "#7DD3FC";
+      ctx.fillText(wiTag, rightOffset - wtW + 4.5, footY - 0.5);
     }
 
     ctx.restore();
@@ -11338,6 +12086,8 @@ function drawSkeuomorphicLowPolyNodeModel(
   viewportW = 1280,
   viewportH = 800,
   targetSourceChipHitBoxes: WorldSourceChipHitBox[] = [],
+  pivotBranches: WhatIfBranchDetail[] = [],
+  targetWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [],
 ) {
   const { wx, wy, wz } = item;
   const phase = computeNodeAnimPhase(cleanId);
@@ -11391,6 +12141,8 @@ function drawSkeuomorphicLowPolyNodeModel(
     viewportW,
     viewportH,
     targetSourceChipHitBoxes,
+    pivotBranches,
+    targetWhatIfChipHitBoxes,
   );
 }
 
@@ -12041,7 +12793,7 @@ function initCustomSelectsAndMenuHoverTransitions() {
   // 2. Progressively enhance visible <select> elements with Editorial Obsidian custom select + portal
   const selectIds = [
     "project-select",
-    "branch-select",
+    "whatif-pivot-select",
     "new-proj-mode",
     "new-doc-linked-case",
     "lang-select",
@@ -12441,16 +13193,6 @@ if (typeof window !== "undefined") {
     });
   }
 
-  const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
-  if (branchSelect) {
-    branchSelect.onchange = () => {
-      void callIpc("set_active_branch", {
-        branch_id: branchSelect.value,
-        compare_with_main: true,
-      });
-    };
-  }
-
   const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
   const settingsThemeSelect = document.getElementById(
     "settings-theme-select",
@@ -12468,11 +13210,143 @@ if (typeof window !== "undefined") {
     };
   }
 
-  const undoBtn = document.getElementById("top-undo-btn");
-  if (undoBtn) {
-    undoBtn.onclick = async () => {
-      await callIpc("undo_last_mutation", {});
-      showToast(t("top.undo"), "UNDO");
+  // Mutation History Diff Panel Actions (`#diff-revert-mutation-btn` & `#diff-close-btn`)
+  const diffRevertBtn = document.getElementById(
+    "diff-revert-mutation-btn",
+  ) as HTMLButtonElement | null;
+  const diffCloseBtn = document.getElementById("diff-close-btn") as HTMLButtonElement | null;
+  if (diffRevertBtn) {
+    diffRevertBtn.onclick = async (ev) => {
+      ev.stopPropagation();
+      const mutId = activeDiffMutationId;
+      closeMutationDiffInDrawer();
+      await callIpc("undo_last_mutation", mutId ? { mutation_id: mutId } : {});
+      showToast(t("diff.revertedToast"), "UNDO");
+    };
+  }
+  if (diffCloseBtn) {
+    diffCloseBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      closeMutationDiffInDrawer();
+    };
+  }
+
+  // Bottom Dock What-If Parallel Sandbox Controls & Create What-If Modal
+  const whatifMainBtn = document.getElementById(
+    "whatif-main-branch-btn",
+  ) as HTMLButtonElement | null;
+  const whatifActivePill = document.getElementById(
+    "whatif-active-branch-pill",
+  ) as HTMLButtonElement | null;
+  const whatifNewBranchBtn = document.getElementById(
+    "whatif-new-branch-btn",
+  ) as HTMLButtonElement | null;
+
+  if (whatifMainBtn) {
+    whatifMainBtn.onclick = async (ev) => {
+      ev.stopPropagation();
+      await callIpc("set_active_branch", {
+        branch_id: "main",
+        compare_with_main: true,
+      });
+      showToast(t("whatif.switchedMainToast"), "MAIN");
+    };
+  }
+  if (whatifActivePill) {
+    whatifActivePill.onclick = async (ev) => {
+      ev.stopPropagation();
+      if (SNAP && SNAP.active_branch_id !== "main") {
+        await callIpc("set_active_branch", {
+          branch_id: "main",
+          compare_with_main: true,
+        });
+        showToast(t("whatif.switchedMainToast"), "MAIN");
+      }
+    };
+  }
+  if (whatifNewBranchBtn) {
+    whatifNewBranchBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      openCreateWhatIfModal();
+    };
+  }
+
+  const createWhatIfModal = document.getElementById("create-whatif-modal");
+  const createWhatIfForm = document.getElementById(
+    "create-whatif-form",
+  ) as HTMLFormElement | null;
+  const whatifSlugInput = document.getElementById(
+    "whatif-slug-input",
+  ) as HTMLInputElement | null;
+  const whatifPivotSelect = document.getElementById(
+    "whatif-pivot-select",
+  ) as HTMLSelectElement | null;
+  const whatifHypothesisInput = document.getElementById(
+    "whatif-hypothesis-input",
+  ) as HTMLTextAreaElement | null;
+  const whatifDecisionInput = document.getElementById(
+    "whatif-decision-input",
+  ) as HTMLInputElement | null;
+  const whatifBranchPreview = document.getElementById("whatif-branch-preview");
+
+  whatifSlugInput?.addEventListener("input", () => {
+    const cleaned = whatifSlugInput.value
+      .trim()
+      .toLowerCase()
+      .replace(/^what-if\//i, "")
+      .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    if (whatifBranchPreview) {
+      whatifBranchPreview.textContent = `what-if/${cleaned || "counterfactual-1"}`;
+    }
+  });
+
+  document.getElementById("close-whatif-modal-btn")?.addEventListener("click", () => {
+    closeActiveCustomSelect();
+    createWhatIfModal?.classList.remove("open");
+  });
+  document.getElementById("cancel-whatif-modal-btn")?.addEventListener("click", () => {
+    closeActiveCustomSelect();
+    createWhatIfModal?.classList.remove("open");
+  });
+
+  if (createWhatIfForm && createWhatIfModal) {
+    createWhatIfForm.onsubmit = async (ev) => {
+      ev.preventDefault();
+      closeActiveCustomSelect();
+      const rawSlug = whatifSlugInput?.value.trim() || "counterfactual-1";
+      const slug =
+        rawSlug
+          .toLowerCase()
+          .replace(/^what-if\//i, "")
+          .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, "-")
+          .replace(/^-+|-+$/g, "") || "counterfactual-1";
+      const pivotNodeId =
+        whatifPivotSelect?.value ||
+        focusedNodeId ||
+        SNAP?.scene.nodes[0]?.node_id ||
+        "f-101";
+      const hypothesis =
+        whatifHypothesisInput?.value.trim() ||
+        (currentLang === "zh"
+          ? `围绕 [${pivotNodeId}] 的反事实推演假设`
+          : `Counterfactual hypothesis anchored on [${pivotNodeId}]`);
+      const decisionContent =
+        whatifDecisionInput?.value.trim() ||
+        (currentLang === "zh"
+          ? "分阶段签署里程碑协议并保留退路条款"
+          : "Sign staged milestone contract with fallback clause");
+
+      createWhatIfModal.classList.remove("open");
+      await callIpc("create_what_if_branch", {
+        branch_slug: slug,
+        pivot_node_id: pivotNodeId,
+        title: slug,
+        hypothesis,
+        decision_content: decisionContent,
+      });
+      setActiveBottomDockTab("what-if");
+      showToast(`${t("whatif.createdToast")}: what-if/${slug}`, "WHAT-IF");
     };
   }
 

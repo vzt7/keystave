@@ -597,8 +597,13 @@ impl Vault {
 
     /// Reverts the most recent `mutation_log` entry byte-for-byte on disk and re-synchronizes SQLite.
     pub fn undo(&mut self) -> Result<UndoResponse> {
+        self.undo_mutation(None)
+    }
+
+    /// Reverts a specific `mutation_id` (or the latest undoable mutation when `None`) byte-for-byte on disk.
+    pub fn undo_mutation(&mut self, mutation_id: Option<&str>) -> Result<UndoResponse> {
         let Some((mutation_id, case_id, rel_file_path, previous_markdown)) =
-            self.db.pop_latest_undoable_mutation()?
+            self.db.pop_undoable_mutation_by_id(mutation_id)?
         else {
             return Err(KeystoneError::NothingToUndo);
         };
@@ -812,6 +817,34 @@ impl Vault {
         )?;
 
         Ok(upsert_res)
+    }
+
+    /// Discards a `what-if/<slug>` sandbox branch from SQLite without modifying mainline `.md` files.
+    pub fn discard_what_if_branch(&mut self, branch_id: &str) -> Result<()> {
+        if branch_id == MAIN_BRANCH || branch_id.trim().is_empty() {
+            return Ok(());
+        }
+        self.db.connection().execute(
+            "DELETE FROM nodes WHERE branch_id = ?1",
+            rusqlite::params![branch_id],
+        )?;
+        self.db.connection().execute(
+            "DELETE FROM edges WHERE branch_id = ?1",
+            rusqlite::params![branch_id],
+        )?;
+        self.db.connection().execute(
+            "DELETE FROM node_entities WHERE branch_id = ?1",
+            rusqlite::params![branch_id],
+        )?;
+        self.db.connection().execute(
+            "DELETE FROM nodes_fts WHERE branch_id = ?1",
+            rusqlite::params![branch_id],
+        )?;
+        self.db.connection().execute(
+            "DELETE FROM branches WHERE branch_id = ?1",
+            rusqlite::params![branch_id],
+        )?;
+        Ok(())
     }
 
     /// Computes deterministic 2D / 2.5D / 3D coordinates, Cubic Bézier curves, and `@Entity` thread ribbons

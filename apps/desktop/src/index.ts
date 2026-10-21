@@ -11,6 +11,7 @@ export * from "./cameraRig3d.ts";
 export * from "./meshes3d.ts";
 export * from "./sdfStudioRenderer.ts";
 export * from "./shadcnPrimitives.ts";
+export * from "./diffAndWhatIf.ts";
 export { getCatalogModelsForProvider, type CatalogModelEntry } from "./piAiBrowserShim.ts";
 export {
   toggleCanvasDocScope,

@@ -1332,6 +1332,11 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     computeTerritoryCaptionLayout3D,
     computeProjectSpatialLayout,
     setSpatialLayoutAlgorithm,
+    getCurrentSettledCanvasViewportState,
+    applyPersistedCanvasViewportState,
+    saveCanvasViewportStateToStorage,
+    loadCanvasViewportStateFromStorage,
+    restoreOrFitProjectCanvasViewport,
     KeystoneCameraRig3D,
     getCustomTerritoryOffsetKey,
     computeSceneNodeWeights,
@@ -2046,6 +2051,64 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
       }
     }
   }
+
+  // (h) Canvas Zoom & Position Persistence (`saveCanvasViewportStateToStorage`, `loadCanvasViewportStateFromStorage`, `restoreOrFitProjectCanvasViewport`):
+  //     - Remembers `panX`, `panY`, `zoom`, `cameraYaw`, `cameraPitch`, `viewMode`, `viewPreset`, and `layoutAlgo` per project and restores automatically
+  applyPersistedCanvasViewportState({
+    panX: -348.5,
+    panY: 192.25,
+    zoom: 1.42,
+    cameraYaw: 0.18,
+    cameraPitch: 0.64,
+    viewMode: "3d",
+    viewPreset: "3d_low",
+    layoutAlgo: "radial_hub",
+  });
+  const savedProjA = saveCanvasViewportStateToStorage("proj-atlas-growth");
+  assert.equal(savedProjA.panX, -348.5);
+  assert.equal(savedProjA.panY, 192.25);
+  assert.equal(savedProjA.zoom, 1.42);
+  assert.equal(savedProjA.cameraYaw, 0.18);
+  assert.equal(savedProjA.cameraPitch, 0.64);
+  assert.equal(savedProjA.viewMode, "3d");
+  assert.equal(savedProjA.viewPreset, "3d_low");
+  assert.equal(savedProjA.layoutAlgo, "radial_hub");
+
+  // Switch to another project with its own distinct zoom and pan
+  applyPersistedCanvasViewportState({
+    panX: 210,
+    panY: -85,
+    zoom: 0.68,
+    cameraYaw: -0.14,
+    cameraPitch: 0.72,
+    viewMode: "2d",
+    viewPreset: "2d_workflow",
+    layoutAlgo: "dag_layered",
+  });
+  saveCanvasViewportStateToStorage("proj-orion-lore");
+  assert.equal(getCurrentSettledCanvasViewportState().zoom, 0.68);
+  assert.equal(getCurrentSettledCanvasViewportState().panX, 210);
+
+  // Restoring `proj-atlas-growth` brings back its exact remembered zoom (142%) and position (-348.5, 192.25)
+  const restoredProjA = restoreOrFitProjectCanvasViewport("proj-atlas-growth");
+  assert.equal(restoredProjA.panX, -348.5);
+  assert.equal(restoredProjA.panY, 192.25);
+  assert.equal(restoredProjA.zoom, 1.42);
+  assert.equal(restoredProjA.viewPreset, "3d_low");
+  assert.equal(restoredProjA.layoutAlgo, "radial_hub");
+  assert.equal(loadCanvasViewportStateFromStorage("proj-orion-lore")?.zoom, 0.68);
+
+  // Restore default state for subsequent tests
+  applyPersistedCanvasViewportState({
+    panX: 54,
+    panY: 38,
+    zoom: 0.92,
+    cameraYaw: -0.14,
+    cameraPitch: 0.72,
+    viewMode: "3d",
+    viewPreset: "3d_iso",
+    layoutAlgo: "dag_layered",
+  });
 });
 
 test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch Lifecycle", async () => {

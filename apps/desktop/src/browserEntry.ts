@@ -1997,6 +1997,224 @@ let targetCameraYaw = -0.14;
 let cameraPitch = 0.72;
 let targetCameraPitch = 0.72;
 
+// ── Canvas Camera Viewport Persistence (`panX`, `panY`, `zoom`, 3D Orbit, View Mode & Layout) ──
+const CANVAS_VIEWPORT_STORAGE_KEY = "keystone_canvas_viewport_state_v1";
+
+export interface CanvasViewportPersistedState {
+  panX: number;
+  panY: number;
+  zoom: number;
+  cameraYaw: number;
+  cameraPitch: number;
+  viewMode: "2d" | "3d";
+  viewPreset: ViewPresetId;
+  layoutAlgo: LayoutAlgorithmId;
+}
+
+const persistedProjectViewportMap = new Map<string, CanvasViewportPersistedState>();
+let lastRestoredViewportProjectId: string | null = null;
+
+/**
+ * Computes the exact settled camera state `(panX, panY, zoom, cameraYaw, cameraPitch, viewMode, viewPreset, layoutAlgo)`.
+ * When a cursor-anchored wheel/pinch zoom spring is in flight (`zoomPivotAroundCursor && zoom !== targetZoom`),
+ * solves the exact telescoping limit `anchor - (anchor - targetPan) * (targetZoom / zoom)` so saving mid-scroll
+ * persists the exact final destination at `targetZoom` with 0.00px drift.
+ */
+export function getCurrentSettledCanvasViewportState(): CanvasViewportPersistedState {
+  const safeZoom = Math.max(0.1, Math.min(2.1, Number.isFinite(targetZoom) ? targetZoom : 0.92));
+  let settledPanX = Number.isFinite(targetPanX) ? targetPanX : 54;
+  let settledPanY = Number.isFinite(targetPanY) ? targetPanY : 38;
+  if (
+    zoomPivotAroundCursor &&
+    Number.isFinite(zoom) &&
+    zoom > 1e-4 &&
+    Math.abs(safeZoom - zoom) > 1e-6
+  ) {
+    const ratio = safeZoom / zoom;
+    settledPanX = zoomAnchorScreenX - (zoomAnchorScreenX - settledPanX) * ratio;
+    settledPanY = zoomAnchorScreenY - (zoomAnchorScreenY - settledPanY) * ratio;
+  }
+  const safePitch = Math.max(
+    0.38,
+    Math.min(0.95, Number.isFinite(targetCameraPitch) ? targetCameraPitch : 0.72),
+  );
+  const safeYaw = Number.isFinite(targetCameraYaw) ? targetCameraYaw : -0.14;
+  return {
+    panX: Math.round(settledPanX * 100) / 100,
+    panY: Math.round(settledPanY * 100) / 100,
+    zoom: Math.round(safeZoom * 10000) / 10000,
+    cameraYaw: Math.round(safeYaw * 10000) / 10000,
+    cameraPitch: Math.round(safePitch * 10000) / 10000,
+    viewMode: activeViewMode,
+    viewPreset: activeViewPreset,
+    layoutAlgo: activeLayoutAlgo,
+  };
+}
+
+export function applyPersistedCanvasViewportState(
+  state: Partial<CanvasViewportPersistedState>,
+): CanvasViewportPersistedState {
+  if (typeof state.panX === "number" && Number.isFinite(state.panX)) {
+    panX = state.panX;
+    targetPanX = state.panX;
+    panVelX = 0;
+  }
+  if (typeof state.panY === "number" && Number.isFinite(state.panY)) {
+    panY = state.panY;
+    targetPanY = state.panY;
+    panVelY = 0;
+  }
+  if (typeof state.zoom === "number" && Number.isFinite(state.zoom)) {
+    const clampedZoom = Math.max(0.1, Math.min(2.1, state.zoom));
+    zoom = clampedZoom;
+    targetZoom = clampedZoom;
+    logZoomVelocity = 0;
+  }
+  if (typeof state.cameraYaw === "number" && Number.isFinite(state.cameraYaw)) {
+    cameraYaw = state.cameraYaw;
+    targetCameraYaw = state.cameraYaw;
+  }
+  if (typeof state.cameraPitch === "number" && Number.isFinite(state.cameraPitch)) {
+    const clampedPitch = Math.max(0.38, Math.min(0.95, state.cameraPitch));
+    cameraPitch = clampedPitch;
+    targetCameraPitch = clampedPitch;
+  }
+  if (state.viewMode === "2d" || state.viewMode === "3d") {
+    activeViewMode = state.viewMode;
+    modeMorph = activeViewMode === "3d" ? 1.0 : 0.0;
+  }
+  if (
+    state.viewPreset === "2d_workflow" ||
+    state.viewPreset === "3d_iso" ||
+    state.viewPreset === "3d_low" ||
+    state.viewPreset === "3d_west" ||
+    state.viewPreset === "3d_top"
+  ) {
+    activeViewPreset = state.viewPreset;
+  }
+  if (
+    state.layoutAlgo === "dag_layered" ||
+    state.layoutAlgo === "chronological" ||
+    state.layoutAlgo === "radial_hub" ||
+    state.layoutAlgo === "compact_matrix"
+  ) {
+    activeLayoutAlgo = state.layoutAlgo;
+  }
+  orbitPivotLock = null;
+  isCameraResettingOrbit = false;
+  activeSandboxCameraRig = new KeystoneCameraRig3D({
+    yaw: cameraYaw,
+    pitch: cameraPitch,
+    lookAtX: activeSandboxLookAtX,
+    lookAtY: activeSandboxLookAtY,
+    orthoBlend: 0.42,
+    aspectRatio: 16 / 9,
+  });
+
+  if (typeof document !== "undefined") {
+    const zoomLabel = document.getElementById("canvas-zoom-label");
+    if (zoomLabel) {
+      zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+    }
+    const settingsLayoutSelect = document.getElementById(
+      "settings-layout-select",
+    ) as HTMLSelectElement | null;
+    if (settingsLayoutSelect) {
+      settingsLayoutSelect.value = activeLayoutAlgo;
+    }
+    syncUnifiedToolbarDropdownUi();
+  }
+  return getCurrentSettledCanvasViewportState();
+}
+
+export function saveCanvasViewportStateToStorage(projectId?: string): CanvasViewportPersistedState {
+  const state = getCurrentSettledCanvasViewportState();
+  const projId = projectId ?? SNAP?.active_project_id ?? lastRestoredViewportProjectId ?? "default";
+  persistedProjectViewportMap.set(projId, state);
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      const byProjectObj: Record<string, CanvasViewportPersistedState> = {};
+      for (const [k, v] of persistedProjectViewportMap.entries()) {
+        byProjectObj[k] = v;
+      }
+      window.localStorage.setItem(
+        CANVAS_VIEWPORT_STORAGE_KEY,
+        JSON.stringify({
+          lastActive: state,
+          byProject: byProjectObj,
+        }),
+      );
+    }
+  } catch {
+    // Ignore storage write errors in restricted/headless environments
+  }
+  return state;
+}
+
+export function loadCanvasViewportStateFromStorage(
+  projectId?: string,
+): CanvasViewportPersistedState | null {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      const raw = window.localStorage.getItem(CANVAS_VIEWPORT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          lastActive?: Partial<CanvasViewportPersistedState>;
+          byProject?: Record<string, Partial<CanvasViewportPersistedState>>;
+        };
+        if (parsed.byProject && typeof parsed.byProject === "object") {
+          for (const [k, v] of Object.entries(parsed.byProject)) {
+            if (v && typeof v.panX === "number" && typeof v.panY === "number" && typeof v.zoom === "number") {
+              persistedProjectViewportMap.set(k, {
+                panX: v.panX,
+                panY: v.panY,
+                zoom: v.zoom,
+                cameraYaw: typeof v.cameraYaw === "number" ? v.cameraYaw : -0.14,
+                cameraPitch: typeof v.cameraPitch === "number" ? v.cameraPitch : 0.72,
+                viewMode: v.viewMode === "2d" ? "2d" : "3d",
+                viewPreset: v.viewPreset ?? "3d_iso",
+                layoutAlgo: v.layoutAlgo ?? "dag_layered",
+              });
+            }
+          }
+        }
+        const targetId = projectId ?? SNAP?.active_project_id;
+        if (targetId && persistedProjectViewportMap.has(targetId)) {
+          lastRestoredViewportProjectId = targetId;
+          return applyPersistedCanvasViewportState(persistedProjectViewportMap.get(targetId)!);
+        }
+        if (!targetId && parsed.lastActive && typeof parsed.lastActive.zoom === "number") {
+          return applyPersistedCanvasViewportState(parsed.lastActive);
+        }
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  const fallbackId = projectId ?? SNAP?.active_project_id;
+  if (fallbackId && persistedProjectViewportMap.has(fallbackId)) {
+    lastRestoredViewportProjectId = fallbackId;
+    return applyPersistedCanvasViewportState(persistedProjectViewportMap.get(fallbackId)!);
+  }
+  return null;
+}
+
+export function restoreOrFitProjectCanvasViewport(projectId: string): CanvasViewportPersistedState {
+  const existing =
+    persistedProjectViewportMap.get(projectId) ?? loadCanvasViewportStateFromStorage(projectId);
+  if (existing) {
+    lastRestoredViewportProjectId = projectId;
+    return applyPersistedCanvasViewportState(existing);
+  }
+  lastRestoredViewportProjectId = projectId;
+  resetCameraViewAndFit(true);
+  // Snap immediately on first project visit so saved state reflects the centered fit
+  panX = targetPanX;
+  panY = targetPanY;
+  zoom = targetZoom;
+  return saveCanvasViewportStateToStorage(projectId);
+}
+
 interface WorldNodeHitBox {
   node_id: string;
   branch_id: string;
@@ -2143,6 +2361,15 @@ async function callIpc(
   if (tauriInvoke) {
     const data = (await tauriInvoke("dispatch_ipc", { command, payload })) as RuntimeSnapshot;
     SNAP = data;
+    if (data.active_project_id && lastRestoredViewportProjectId !== data.active_project_id) {
+      if (persistedProjectViewportMap.has(data.active_project_id)) {
+        lastRestoredViewportProjectId = data.active_project_id;
+        applyPersistedCanvasViewportState(persistedProjectViewportMap.get(data.active_project_id)!);
+      } else {
+        lastRestoredViewportProjectId = data.active_project_id;
+        saveCanvasViewportStateToStorage(data.active_project_id);
+      }
+    }
     syncWorkspaceUi();
     return data;
   }
@@ -2154,6 +2381,15 @@ async function callIpc(
   });
   const data = (await res.json()) as RuntimeSnapshot;
   SNAP = data;
+  if (data.active_project_id && lastRestoredViewportProjectId !== data.active_project_id) {
+    if (persistedProjectViewportMap.has(data.active_project_id)) {
+      lastRestoredViewportProjectId = data.active_project_id;
+      applyPersistedCanvasViewportState(persistedProjectViewportMap.get(data.active_project_id)!);
+    } else {
+      lastRestoredViewportProjectId = data.active_project_id;
+      saveCanvasViewportStateToStorage(data.active_project_id);
+    }
+  }
   syncWorkspaceUi();
   return data;
 }
@@ -4529,6 +4765,7 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
     void callIpc("set_viewport_dimension", { dimension: "3d" });
   }
   cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.78);
+  saveCanvasViewportStateToStorage();
   syncUnifiedToolbarDropdownUi();
   updateLegendHintText();
   syncWorkspaceUi();
@@ -7949,6 +8186,7 @@ export function setSpatialLayoutAlgorithm(
 
   // Trigger a gentle camera motion pulse so edges shimmer during layout transition
   cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.75);
+  saveCanvasViewportStateToStorage();
   if (typeof document !== "undefined") {
     syncSettingsSummaryPill();
     syncUnifiedToolbarDropdownUi();
@@ -9443,6 +9681,7 @@ export function resetCameraViewAndFit(
     const zoomLabel = document.getElementById("canvas-zoom-label");
     if (zoomLabel) zoomLabel.textContent = "92%";
   }
+  saveCanvasViewportStateToStorage();
   return { targetPanX, targetPanY, targetZoom };
 }
 
@@ -9467,6 +9706,7 @@ function centerCameraOnTerritory(caseId: string) {
     panX = targetPanX + (panX - targetPanX) * scale;
     panY = targetPanY + (panY - targetPanY) * scale;
   }
+  saveCanvasViewportStateToStorage();
 }
 
 function centerCameraOnNode(nodeId: string) {
@@ -9499,6 +9739,7 @@ function centerCameraOnNode(nodeId: string) {
     panX = targetPanX + (panX - targetPanX) * scale;
     panY = targetPanY + (panY - targetPanY) * scale;
   }
+  saveCanvasViewportStateToStorage();
 }
 
 function truncateTextToWidth(
@@ -10073,6 +10314,9 @@ function startDioramaAndBoardLoop() {
       }
       draggingNode = null;
     }
+    if ((isDragging || isOrbitDragging) && dragMoved) {
+      saveCanvasViewportStateToStorage();
+    }
     if (isOrbitDragging && dragMoved) {
       void callIpc("set_camera_orbit", {
         yaw: targetCameraYaw,
@@ -10131,6 +10375,7 @@ function startDioramaAndBoardLoop() {
         1.0,
         cameraMotionEnergy + Math.min(0.28, Math.abs(e.deltaY) * 0.006),
       );
+      saveCanvasViewportStateToStorage();
 
       const zoomLabel = document.getElementById("canvas-zoom-label");
       if (zoomLabel) {
@@ -14576,8 +14821,17 @@ if (typeof window !== "undefined") {
   window.addEventListener("DOMContentLoaded", () => {
     registerPiWebUiCustomElements();
     loadCustomNodePositionsFromStorage();
+    loadCanvasViewportStateFromStorage();
     loadSidebarStateFromStorage();
     setActiveSidebarTab(activeSidebarTab, false);
+    window.addEventListener("beforeunload", () => {
+      saveCanvasViewportStateToStorage();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") {
+        saveCanvasViewportStateToStorage();
+      }
+    });
 
   const cmMount = document.getElementById("cm6-editor-host");
   if (cmMount) {
@@ -14758,10 +15012,14 @@ if (typeof window !== "undefined") {
   const projSelect = document.getElementById("project-select") as HTMLSelectElement | null;
   if (projSelect) {
     projSelect.onchange = async () => {
+      const prevProjId = SNAP?.active_project_id;
+      if (prevProjId) {
+        saveCanvasViewportStateToStorage(prevProjId);
+      }
       const pid = projSelect.value;
       stopTimelinePlayback();
       await callIpc("switch_project", { project_id: pid });
-      resetCameraViewAndFit(true);
+      restoreOrFitProjectCanvasViewport(pid);
       const proj = SNAP?.projects.find((p) => p.project_id === pid);
       showToast(proj?.name ?? pid, "PROJECT");
     };

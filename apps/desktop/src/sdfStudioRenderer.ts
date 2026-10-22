@@ -349,8 +349,7 @@ void main() {
   vec3 col = evalBackdropForTheme(u_themeCode, wPos, dArchipelago, dSmoothArch, horizonMix);
   if (u_themeMix < 0.999 && u_prevThemeCode != u_themeCode) {
     vec3 prevCol = evalBackdropForTheme(u_prevThemeCode, wPos, dArchipelago, dSmoothArch, horizonMix);
-    float radialNorm = clamp(radialDist / 1800.0, 0.0, 1.0);
-    float localMix = smoothstep(0.0, 1.0, clamp(u_themeMix * 1.28 - radialNorm * 0.28, 0.0, 1.0));
+    float localMix = smoothstep(0.0, 1.0, clamp(u_themeMix, 0.0, 1.0));
     col = mix(prevCol, col, localMix);
   }
 
@@ -632,8 +631,7 @@ void main() {
       u_prevThemeCode, pTop, center, dTop, topMask, sideMask, slabMask, shadowAlpha,
       isPrinciple, focusAlpha, nodeAO, seam, fiducialCross, cellBreathe, outerChamfer, perimFlow
     );
-    float radialNorm = clamp(length(pTop.xy - u_lookAt.xy) / 1800.0, 0.0, 1.0);
-    float localMix = smoothstep(0.0, 1.0, clamp(u_themeMix * 1.28 - radialNorm * 0.28, 0.0, 1.0));
+    float localMix = smoothstep(0.0, 1.0, clamp(u_themeMix, 0.0, 1.0));
     curOut = mix(prevOut, curOut, localMix);
   }
 
@@ -1041,17 +1039,9 @@ vec2 mapSculptureForTheme(vec3 p, int theme, int arch, float time, float phase) 
   return mapSculptureCosmos(p, arch, time, phase, bob);
 }
 
-// Evaluates current theme sculpture and smoothly morphs SDF geometry during theme transitions
+// Evaluates exact theme sculpture SDF without non-eikonal cross-theme distance warping or material snapping
 vec2 mapSculpture(vec3 p, int arch, float time, float phase) {
-  vec2 cur = mapSculptureForTheme(p, u_themeCode, arch, time, phase);
-  if (u_themeMix < 0.999 && u_prevThemeCode != u_themeCode) {
-    vec2 prev = mapSculptureForTheme(p, u_prevThemeCode, arch, time, phase);
-    float m = smoothstep(0.0, 1.0, u_themeMix);
-    float d = mix(prev.x, cur.x, m);
-    float mat = (m < 0.5) ? prev.y : cur.y;
-    return vec2(d, mat);
-  }
-  return cur;
+  return mapSculptureForTheme(p, u_themeCode, arch, time, phase);
 }
 
 vec3 calcNormal(vec3 p, int arch, float time, float phase) {
@@ -1672,17 +1662,62 @@ export class KeystoneSdfStudioRenderer {
     }
 
     gl.viewport(0, 0, scene.pixelWidth, scene.pixelHeight);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
     gl.useProgram(this.nodeProgram);
-    this.bindCameraUniforms(gl, this.nodeProgram, scene);
-
     gl.bindVertexArray(this.nodeVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.nodeInstanceBuffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.nodeInstanceData.subarray(0, nodeCount * 11));
+
+    const rawMix = scene.themeMix !== undefined ? Math.max(0, Math.min(1, scene.themeMix)) : 1.0;
+    const isTransitioningTheme =
+      rawMix < 0.999 && Boolean(scene.prevTheme) && scene.prevTheme !== scene.theme;
+
+    if (isTransitioningTheme && scene.prevTheme) {
+      const smoothMix = rawMix * rawMix * (3 - 2 * rawMix);
+      if (smoothMix < 0.995) {
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        this.bindCameraUniforms(gl, this.nodeProgram, {
+          ...scene,
+          theme: scene.prevTheme,
+          prevTheme: scene.prevTheme,
+          themeMix: 1.0,
+        });
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
+
+        targetCtx.save();
+        targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+        targetCtx.globalAlpha = 1.0 - smoothMix;
+        targetCtx.drawImage(this.canvas, 0, 0);
+        targetCtx.restore();
+      }
+
+      if (smoothMix > 0.005) {
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        this.bindCameraUniforms(gl, this.nodeProgram, {
+          ...scene,
+          theme: scene.theme,
+          prevTheme: scene.theme,
+          themeMix: 1.0,
+        });
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
+
+        targetCtx.save();
+        targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+        targetCtx.globalAlpha = smoothMix;
+        targetCtx.drawImage(this.canvas, 0, 0);
+        targetCtx.restore();
+      }
+      gl.bindVertexArray(null);
+      return true;
+    }
+
+    gl.clearColor(0, 0, 0, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    this.bindCameraUniforms(gl, this.nodeProgram, scene);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
     gl.bindVertexArray(null);
 

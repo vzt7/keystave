@@ -1889,7 +1889,19 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
-    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  #layout-cycle-btn {
+    min-width: 196px;
+    justify-content: flex-start;
+  }
+  #view-mode-cycle-btn {
+    min-width: 174px;
+    justify-content: flex-start;
+  }
+  #theme-cycle-btn {
+    min-width: 138px;
+    justify-content: flex-start;
   }
   .ks-toolbar-dropdown:hover .ks-toolbar-trigger-btn,
   .ks-toolbar-trigger-btn:hover,
@@ -1897,9 +1909,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #1c1b19;
     color: var(--text-primary);
     border-color: transparent;
-  }
-  .ks-toolbar-trigger-btn:active {
-    transform: scale(0.98);
   }
   .ks-trigger-badge {
     font-family: var(--font-mono);

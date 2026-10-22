@@ -189,7 +189,7 @@ export type ViewPresetId = "2d_workflow" | "3d_iso" | "3d_low" | "3d_west" | "3d
 export type EdgeIntensityMode = "focus_reactive" | "minimal" | "full";
 export type TerritoryPaddingMode = "spacious" | "standard" | "compact";
 
-const I18N: Record<LangCode, Record<string, string>> = {
+export const I18N: Record<LangCode, Record<string, string>> = {
   zh: {
     "top.newProject": "+ 新建项目",
     "top.aiWeave": "AI 助理",
@@ -210,9 +210,9 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "theme.glass": "天空浮岛",
     "theme.tabletop": "赛博夜城",
     "theme.terrain": "纪念碑绿洲",
-    "layout.dag": "按因果层级排列（推荐）",
+    "layout.dag": "按逻辑层级排列（推荐）",
     "layout.chrono": "按时间先后排列",
-    "layout.radial": "按核心主体聚合",
+    "layout.radial": "按核心主题聚合",
     "layout.matrix": "紧凑网格平铺",
     "layout.resetCustom": "重置自由拖拽位置",
     "layout.short.dag_layered": "分层",
@@ -220,14 +220,14 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "layout.short.radial_hub": "聚合",
     "layout.short.compact_matrix": "网格",
     "view.menuHeader": "画布视图与视角",
-    "view.opt2d": "2D 平面流程图",
-    "view.opt3dIso": "3D 沙盘 · 标准等轴视角",
-    "view.opt3dLow": "3D 沙盘 · 低角度平视",
-    "view.opt3dWest": "3D 沙盘 · 侧向纵深视角",
-    "view.opt3dTop": "3D 沙盘 · 全局俯视",
+    "view.opt2d": "2D 平面视图",
+    "view.opt3dIso": "3D 视图 · 标准等轴视角",
+    "view.opt3dLow": "3D 视图 · 低角度平视",
+    "view.opt3dWest": "3D 视图 · 侧向纵深视角",
+    "view.opt3dTop": "3D 视图 · 全局俯视",
     "cmdk.title": "AI 助理",
     "cmdk.placeholder":
-      "输入自然语言（例如：2026-06-28 和 @老张 复盘后决定启动二期审计，由 #f-102 触发）...",
+      "输入自然语言（例如：2026-06-28 和 @老张 复盘后决定启动二期方案，由 #f-102 触发）...",
     "cmdk.submit": "发送 / 执行",
     "panel.doc": "文档",
     "panel.agent": "助理",
@@ -237,7 +237,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.focusMode": "专注模式",
     "agent.collapse": "收起",
     "agent.ctxSlice": "截面",
-    "agent.addContext": "添加上下文（@ 引用节点、实体或案卷）",
+    "agent.addContext": "添加上下文（@ 引用节点、对象或文档）",
     "agent.followCanvas": "跟随画布",
     "agent.followCanvasTip": "开启后，画布中选中的节点会自动成为对话上下文",
     "agent.composerPlaceholder": "问点什么，或直接描述发生的事…",
@@ -247,35 +247,35 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.hintToggle": "点击切换：讨论 / 写入",
     "agent.slashBtn": "命令",
     "agent.mentionBtn": "引用",
-    "agent.modelLocal": "内置模型",
+    "agent.modelLocal": "未开启内置模型",
     "agent.send": "发送",
     "agent.popSlash": "命令",
     "agent.popMention": "引用到上下文",
-    "agent.mentionEntity": "实体",
+    "agent.mentionEntity": "关联对象",
     "agent.mentionEmpty": "无匹配项",
     "agent.emptyTitle": "想先了解这个项目的什么？",
-    "agent.emptyTip": "输入 / 使用命令，@ 引用节点；描述一件已发生的事会直接织入当前案卷。",
+    "agent.emptyTip": "输入 / 使用命令，@ 引用节点或文档；直接输入进展可自动记录到当前文档。",
     "agent.suggestStale": "{n} 个节点待复核，诊断原因",
-    "agent.suggestSummary": "总结这个项目的因果主线",
-    "agent.suggestWhatIf": "如果 {id} 当初换一种决定会怎样？",
-    "agent.suggestDistill": "从已证伪的假说中沉淀一条原则",
-    "agent.suggestEntity": "追踪 @{e} 的跨案卷轨迹",
+    "agent.suggestSummary": "梳理当前项目的核心脉络",
+    "agent.suggestWhatIf": "如果从 {id} 换一种方案会怎样？",
+    "agent.suggestDistill": "从现有进展中提炼可复用的经验原则",
+    "agent.suggestEntity": "梳理 @{e} 在各文档中的相关脉络",
     "agent.traceSummary": "召回 {n} 个节点 · {p} 条原则",
     "agent.traceWrite": "写入 {id}",
     "agent.cardWritten": "已写入",
     "agent.undo": "撤销",
     "agent.undone": "已撤销",
-    "agent.cardBranch": "What-If 分支提案",
+    "agent.cardBranch": "平行推演方案建议",
     "agent.createBranch": "创建并切换",
     "agent.created": "已创建",
-    "agent.viewOnCanvas": "在画布观察",
-    "agent.backToMain": "回到 main",
-    "agent.mainUntouched": "仅在沙盒中推演，主干 .md 不会被修改",
+    "agent.viewOnCanvas": "在画布查看",
+    "agent.backToMain": "回到主线",
+    "agent.mainUntouched": "独立试算推演，不会改动主线文档",
     "agent.cardDraft": "原则草案",
     "agent.draftTitle": "标题",
-    "agent.draftContent": "原则正文与触发条件",
-    "agent.draftSources": "来源节点",
-    "agent.draftWrite": "写入原则库",
+    "agent.draftContent": "原则正文与适用条件",
+    "agent.draftSources": "关联节点",
+    "agent.draftWrite": "保存到原则库",
     "agent.draftEmpty": "原则正文不能为空",
     "agent.unknownCommand": "没有这个命令，可以试试：",
     "agent.weaveNeedsText": "请在 /织入 后面写上要记录的内容。",
@@ -288,16 +288,17 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.copyCmd": "复制配置",
     "agent.copied": "已复制到剪贴板",
     "agent.testTrigger": "测试触发",
-    "agent.cmd.summary.desc": "总结项目因果主线",
-    "agent.cmd.stale.desc": "诊断证伪与待复核链路",
-    "agent.cmd.entity.desc": "追踪 @实体 跨案卷轨迹",
-    "agent.cmd.whatif.desc": "推演反事实平行分支",
-    "agent.cmd.distill.desc": "起草并沉淀原则",
-    "agent.cmd.weave.desc": "把一段描述写入当前案卷",
-    "agent.cmd.extract.desc": "从随写/来源手稿提炼结构化节点入卷",
-    "agent.saveToSource": "落档为来源随写",
+    "agent.cmd.summary.desc": "梳理当前项目的核心脉络",
+    "agent.cmd.stale.desc": "排查待复核节点与受影响链路",
+    "agent.cmd.entity.desc": "追踪指定对象在各文档中的脉络",
+    "agent.cmd.whatif.desc": "新建平行推演方案",
+    "agent.cmd.distill.desc": "提炼并保存经验原则",
+    "agent.cmd.weave.desc": "将一段内容整理写入当前文档",
+    "agent.cmd.extract.desc": "从随写素材中提炼节点并加入文档",
+    "agent.saveToSource": "保存为随写素材",
+    "source.savedToast": "已保存到随写文档",
     "settings.mcpSection": "连接你正在使用的 AI 工具（推荐）",
-    "settings.mcpDesc": "无需在应用内重复填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目案卷。",
+    "settings.mcpDesc": "无需在应用内重复填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目文档。",
     "settings.mcpHintClaude": "在终端运行以下命令完成连接",
     "settings.mcpHintCursor": "粘贴到 Cursor 或 Windsurf 的 mcp.json 配置文件中",
     "settings.mcpHintCodex": "在终端启动 Codex CLI 时附加此参数",
@@ -305,48 +306,49 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.followDesc": "当外部 AI 工具新增或修改节点时，画布自动平滑聚焦到最新改动位置",
     "settings.followOn": "开启",
     "settings.followOff": "关闭",
-    "sidebar.docs": "项目案卷",
-    "sidebar.newDoc": "+ 案卷",
+    "sidebar.docs": "项目文档",
+    "sidebar.newDoc": "+ 文档",
     "sidebar.newSource": "+ 随写",
-    "sidebar.groupCases": "结构化卷宗 · CASES",
-    "sidebar.groupSources": "随写与来源 · SOURCES",
-    "sidebar.groupPrinciples": "经验原则 · PRINCIPLES",
-    "doc.sourceBadge": "随写与事实来源 · 自由落笔（不进入画布沙盘）",
-    "doc.extractToCase": "提炼入卷",
-    "doc.returnToCase": "返回卷宗",
+    "sidebar.groupCases": "核心文档",
+    "sidebar.groupSources": "随写与素材",
+    "sidebar.groupPrinciples": "经验与原则",
+    "doc.sourceBadge": "随写与素材 · 自由记录（不在画布中展开）",
+    "doc.extractToCase": "提炼为节点",
+    "doc.returnToCase": "返回文档",
     "doc.sourceCitations": "引用来源",
-    "sidebar.entities": "实体脉络",
+    "sidebar.entities": "关联对象",
     "sidebar.mutations": "变更历史",
     "sidebar.settings": "偏好设置",
     "sidebar.ready": "就绪",
-    "canvas.scopeHeader": "文档视野范围 (Document Scope)",
+    "canvas.scopeHeader": "显示范围",
     "canvas.allDocs": "全部文档",
     "canvas.currentDoc": "当前文档",
     "canvas.overview": "项目总览",
     "canvas.mode2d": "2D 视图",
     "canvas.mode3d": "3D 视图",
     "canvas.resetView": "重置视角",
-    "legend.active": "有效 (Active)",
-    "legend.stale": "待复核 (Stale)",
-    "legend.falsified": "已证伪 (Falsified)",
-    "legend.whatIf": "平行分支 (What-If)",
-    "legend.hint3d": "· 拖拽节点自动保存布局 · 选中高亮因果链 · Shift+拖拽旋转沙盘",
-    "legend.hint2d": "· 拖拽节点自动保存布局 · 选中高亮因果链 · 点击定位文档",
+    "legend.active": "有效",
+    "legend.stale": "待复核",
+    "legend.falsified": "已证伪",
+    "legend.whatIf": "平行推演",
+    "legend.hint": "· 拖拽节点自动保存布局 · 点击高亮关联链路 · Shift+拖拽旋转视角",
+    "legend.hint3d": "· 拖拽节点自动保存布局 · 点击高亮关联链路 · Shift+拖拽旋转视角",
+    "legend.hint2d": "· 拖拽节点自动保存布局 · 点击高亮关联链路并定位文档",
     "help.legendTitle": "节点状态与分支图例",
     "help.controlsTitle": "画布交互指南",
-    "help.clickNode": "高亮因果链路并定位文档",
+    "help.clickNode": "高亮关联链路并定位文档",
     "help.clickNodeKey": "点击节点",
     "help.dragNode": "微调节点位置并自动保存",
     "help.dragNodeKey": "拖拽节点",
-    "help.rotate3d": "3D 沙盘自由旋转视角",
-    "help.panZoom": "平移画布 / 无抖动缩放",
+    "help.rotate3d": "3D 视图自由旋转视角",
+    "help.panZoom": "平移画布 / 缩放视图",
     "help.shortcutsTitle": "全局快捷键",
     "help.scAgent": "唤起 / 收起右侧 AI 助理",
     "help.scStage": "切换空间画布 / 文档编辑",
     "help.scDim": "切换 2D / 2.5D / 3D 视角",
-    "help.scEsc": "关闭弹窗 / 退回微露抽屉",
-    "help.clickAway": "点击画布空白处收起抽屉",
-    "timeline.title": "双时态时间轴",
+    "help.scEsc": "关闭弹窗 / 收起临时面板",
+    "help.clickAway": "点击画布空白处收起面板",
+    "timeline.title": "演进时间轴",
     "timeline.tabTitle": "时间轴",
     "timeline.play": "播放",
     "timeline.pause": "暂停",
@@ -362,23 +364,27 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "timeline.unitItems": "项",
     "drawer.fullView": "全屏预览",
     "drawer.collapse": "收起",
-    "modal.newProjTitle": "创建多案卷因果项目",
+    "modal.newProjTitle": "新建项目",
+    "modal.newProjSubtitle": "创建独立的项目空间，统一管理文档、脉络图与推演方案",
     "modal.projId": "项目标识",
     "modal.projName": "项目名称",
-    "modal.projMode": "领域模式",
-    "modal.projDesc": "项目摘要",
+    "modal.projMode": "适用场景",
+    "modal.projDesc": "项目简介",
+    "mode.decisionOs": "综合推演与决策规划（默认）",
+    "mode.narrativeEngine": "多线叙事与内容创作",
+    "mode.adrArchitect": "技术架构与方案演进",
     "modal.createBtn": "创建并进入项目",
     "modal.cancelBtn": "取消",
-    "modal.newDocTitle": "新建案卷与随写文档",
-    "modal.kindCaseTab": "结构化卷宗",
-    "modal.kindSourceTab": "自由随写与来源",
-    "modal.caseHint": "自动解析双时态因果节点，并在 2D/3D 沙盘中渲染为独立领地",
-    "modal.sourceHint": "100% 自由落笔手稿，不进入画布沙盘，供卷宗通过 @source 引用与提炼",
+    "modal.newDocTitle": "新建文档或随写",
+    "modal.kindCaseTab": "结构化文档",
+    "modal.kindSourceTab": "随写与素材",
+    "modal.caseHint": "自动提取关键节点与关联，并在画布中生成可视化脉络图",
+    "modal.sourceHint": "自由记录想法、纪要或原始素材，不直接显示在画布上，可随时提炼引用",
     "modal.docTitleLabel": "文档标题",
-    "modal.docSlugLabel": "文件落盘路径",
-    "modal.docLinkedCaseLabel": "关联目标卷宗",
-    "modal.docSourceBodyLabel": "初始随写或原始事实记录（可选）",
-    "modal.createCaseBtn": "创建卷宗",
+    "modal.docSlugLabel": "保存路径",
+    "modal.docLinkedCaseLabel": "关联文档",
+    "modal.docSourceBodyLabel": "初始内容（可选）",
+    "modal.createCaseBtn": "创建文档",
     "modal.createSourceBtn": "创建随写",
     "settings.modalTitle": "偏好设置",
     "settings.modalSubtitle": "管理界面外观、画布视图、MCP 外部 AI 工具接入（推荐）与内置对话模型",
@@ -392,11 +398,11 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.langLabel": "界面语言",
     "settings.langDesc": "切换应用菜单、时间轴与操作提示的显示语言",
     "settings.layoutLabel": "默认排布方式",
-    "settings.layoutDesc": "选择画布中事件、假设与决策卡片的自动排列方式",
+    "settings.layoutDesc": "选择画布中卡片与节点的自动排列方式",
     "settings.themeLabel": "画布主题风格",
     "settings.themeDesc": "切换画布与 3D 视图的整体配色和视觉风格",
     "settings.edgeIntensityLabel": "连线高亮方式",
-    "settings.edgeIntensityDesc": "控制节点之间因果连线在日常浏览时的显示强度",
+    "settings.edgeIntensityDesc": "控制节点之间关联连线在日常浏览时的显示强度",
     "settings.edgeFocusReactive": "智能高亮关键连线（推荐）",
     "settings.edgeMinimal": "仅显示当前选中连线",
     "settings.edgeFull": "始终显示全部连线",
@@ -409,7 +415,9 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.hijackTitle": "连接你常用的 AI 工具，或开启内置对话模型",
     "agent.hijackDesc": "推荐将 Claude Code、Cursor 或 Codex CLI 通过 MCP 直接连接到当前项目，无需重复配置密钥；也可以开启内置模型在右侧直接对话。",
     "agent.hijackMcpHeader": "推荐方式 · 一键复制 MCP 连接配置",
+    "agent.hijackOpenMcp": "查看 MCP 接入指南",
     "agent.hijackOpenMcpBtn": "查看 MCP 接入指南",
+    "agent.hijackFallbackHint": "如果你没有使用外部 AI 工具，也可以配置内置模型在右侧直接对话。",
     "agent.hijackOpenByokBtn": "配置内置模型 (BYOK) →",
     "settings.byokSection": "内置对话模型 (BYOK)",
     "settings.byokDesc": "当你不使用外部 MCP 工具时，可配置自己的 API Key 或本地模型，在应用右侧「助理」面板中直接对话",
@@ -419,6 +427,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.byokEnabledOn": "已开启",
     "settings.byokEffectiveCaption": "内置模型状态",
     "settings.byokScopeGlobal": "全局默认配置",
+    "settings.byokScopeGlobalTag": "所有项目通用",
     "settings.byokScopeProject": "当前项目配置",
     "settings.byokPolicyRowLabel": "当前项目模型设置",
     "settings.byokPolicyRowDesc": "选择沿用全局默认配置，或为当前项目单独指定服务商与模型",
@@ -454,11 +463,11 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.byokSavedGlobal": "已保存全局模型设置",
     "settings.byokSavedProject": "已保存当前项目模型设置",
     "settings.byokSavedInherit": "当前项目已恢复使用全局默认设置",
-    "ov.docs": "案卷数",
+    "ov.docs": "文档数",
     "ov.active": "有效节点",
     "ov.stale": "待复核",
     "ov.falsified": "已证伪",
-    "ov.crossLinks": "跨卷因果",
+    "ov.crossLinks": "跨文档关联",
     "whatif.tabTitle": "平行推演",
     "whatif.mainline": "主线",
     "whatif.mainBranch": "主线",
@@ -497,9 +506,11 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "whatif.hypothesisLabel": "假设前提（如果当时…）",
     "whatif.decisionLabel": "推演行动或预期结论",
     "whatif.submitBtn": "创建并开始推演",
-    "diff.badge": "变更对比 · DIFF",
-    "diff.revertBtn": "还原到此变更前 (Undo)",
+    "diff.badge": "变更对比",
+    "diff.revertBtn": "还原到此变更前",
     "diff.closeBtn": "返回编辑",
+    "diff.exitBtn": "返回编辑",
+    "diff.revertedToast": "已还原到此变更前状态",
     "modal.whatifTitle": "新建假设推演",
     "modal.whatifHint": "自由推演「如果换一种决定会怎样」，不会改动主线文档；推演满意后可一键「合入主线」。",
     "modal.whatifPivotLabel": "分叉起点节点",
@@ -529,37 +540,37 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "help.clickNodeKey": "Click Node",
     "help.dragNode": "Fine-tune position (auto-saved)",
     "help.dragNodeKey": "Drag Node",
-    "help.rotate3d": "Orbit 3D sandbox camera",
-    "help.panZoom": "Pan canvas / Jitter-free zoom",
+    "help.rotate3d": "Orbit 3D camera",
+    "help.panZoom": "Pan canvas / Smooth zoom",
     "help.shortcutsTitle": "Keyboard Shortcuts",
     "help.scAgent": "Toggle right AI Copilot",
     "help.scStage": "Switch Canvas / Doc Editor",
     "help.scDim": "Switch 2D / 2.5D / 3D mode",
-    "help.scEsc": "Close dialog / Peek drawer",
-    "help.clickAway": "Click empty canvas to dismiss drawer",
+    "help.scEsc": "Close dialog / Dismiss panel",
+    "help.clickAway": "Click empty canvas to dismiss panel",
     "top.undo": "Undo",
     "theme.maquette": "Deep Cosmos (Default)",
     "theme.glass": "Celestial Sky Island",
     "theme.tabletop": "Cyber Metropolis",
     "theme.terrain": "Monument Oasis",
-    "layout.dag": "Causal Hierarchy (Recommended)",
-    "layout.chrono": "Chronological Timeline",
-    "layout.radial": "Entity Hub",
+    "layout.dag": "Logical Hierarchy (Recommended)",
+    "layout.chrono": "Chronological Order",
+    "layout.radial": "Topic Hub",
     "layout.matrix": "Compact Grid",
     "layout.resetCustom": "Reset Custom Drag Positions",
     "layout.short.dag_layered": "Hierarchy",
     "layout.short.chronological": "Timeline",
     "layout.short.radial_hub": "Hub",
     "layout.short.compact_matrix": "Grid",
-    "view.menuHeader": "Canvas View & Camera Angle",
-    "view.opt2d": "2D Workflow Canvas",
-    "view.opt3dIso": "3D Sandbox · Standard Isometric",
-    "view.opt3dLow": "3D Sandbox · Low Angle",
-    "view.opt3dWest": "3D Sandbox · Side Corridor",
-    "view.opt3dTop": "3D Sandbox · Top Overview",
+    "view.menuHeader": "Canvas View & Angle",
+    "view.opt2d": "2D Canvas View",
+    "view.opt3dIso": "3D View · Isometric",
+    "view.opt3dLow": "3D View · Low Angle",
+    "view.opt3dWest": "3D View · Side Angle",
+    "view.opt3dTop": "3D View · Top Overview",
     "cmdk.title": "AI Copilot",
     "cmdk.placeholder":
-      "Describe an event or decision (e.g. 2026-06-28 Decided with @Zhang to launch phase-2 audit, caused by #f-102)...",
+      "Describe an event or decision (e.g. 2026-06-28 Decided with @Zhang to launch phase-2 plan, triggered by #f-102)...",
     "cmdk.submit": "Send / Run",
     "panel.doc": "Doc",
     "panel.agent": "Copilot",
@@ -569,7 +580,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.focusMode": "Focus mode",
     "agent.collapse": "Collapse",
     "agent.ctxSlice": "Slice",
-    "agent.addContext": "Add context (@ node, entity or doc)",
+    "agent.addContext": "Add context (@ node, entity, or doc)",
     "agent.followCanvas": "Follow canvas",
     "agent.followCanvasTip": "When on, the node selected on the canvas becomes chat context",
     "agent.composerPlaceholder": "Ask anything, or describe what happened…",
@@ -579,34 +590,34 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.hintToggle": "Click to switch: discuss / write",
     "agent.slashBtn": "Commands",
     "agent.mentionBtn": "Mention",
-    "agent.modelLocal": "Built-in Model",
+    "agent.modelLocal": "Built-in Model Off",
     "agent.send": "Send",
     "agent.popSlash": "Commands",
     "agent.popMention": "Add to context",
     "agent.mentionEntity": "Entity",
     "agent.mentionEmpty": "No matches",
     "agent.emptyTitle": "What would you like to explore?",
-    "agent.emptyTip": "Type / for commands, @ to mention. Describing something that happened weaves it into the current doc.",
-    "agent.suggestStale": "{n} stale nodes — diagnose why",
-    "agent.suggestSummary": "Summarize the causal storyline",
-    "agent.suggestWhatIf": "What if {id} had gone differently?",
-    "agent.suggestDistill": "Distill a principle from falsified hypotheses",
-    "agent.suggestEntity": "Trace @{e} across docs",
+    "agent.emptyTip": "Type / for commands, @ to mention. Describing new progress records it into the current doc.",
+    "agent.suggestStale": "{n} nodes need review — diagnose why",
+    "agent.suggestSummary": "Summarize the core storyline",
+    "agent.suggestWhatIf": "What if we took a different path at {id}?",
+    "agent.suggestDistill": "Distill reusable principles from current progress",
+    "agent.suggestEntity": "Trace @{e} across documents",
     "agent.traceSummary": "Recalled {n} nodes · {p} principles",
     "agent.traceWrite": "Wrote {id}",
     "agent.cardWritten": "Written to",
     "agent.undo": "Undo",
     "agent.undone": "Undone",
-    "agent.cardBranch": "What-If proposal",
+    "agent.cardBranch": "What-If Scenario Proposal",
     "agent.createBranch": "Create & switch",
     "agent.created": "created",
     "agent.viewOnCanvas": "View on canvas",
-    "agent.backToMain": "Back to main",
-    "agent.mainUntouched": "Sandbox only — main .md files stay untouched",
+    "agent.backToMain": "Back to Mainline",
+    "agent.mainUntouched": "Simulated independently — mainline documents stay untouched",
     "agent.cardDraft": "Principle draft",
     "agent.draftTitle": "Title",
-    "agent.draftContent": "Statement & trigger conditions",
-    "agent.draftSources": "Source nodes",
+    "agent.draftContent": "Statement & applicable conditions",
+    "agent.draftSources": "Related nodes",
     "agent.draftWrite": "Save principle",
     "agent.draftEmpty": "Statement cannot be empty",
     "agent.unknownCommand": "Unknown command. Try:",
@@ -620,16 +631,17 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.copyCmd": "Copy config",
     "agent.copied": "Copied to clipboard",
     "agent.testTrigger": "Test",
-    "agent.cmd.summary.desc": "Summarize the causal storyline",
-    "agent.cmd.stale.desc": "Diagnose falsified & stale chains",
-    "agent.cmd.entity.desc": "Trace @entities across docs",
-    "agent.cmd.whatif.desc": "Simulate a counterfactual branch",
+    "agent.cmd.summary.desc": "Summarize the core storyline",
+    "agent.cmd.stale.desc": "Inspect nodes needing review",
+    "agent.cmd.entity.desc": "Trace @entities across documents",
+    "agent.cmd.whatif.desc": "Create a parallel What-If scenario",
     "agent.cmd.distill.desc": "Draft and save a principle",
-    "agent.cmd.weave.desc": "Write a description into the current doc",
-    "agent.cmd.extract.desc": "Extract structured node from source note into case",
-    "agent.saveToSource": "Save to Sources",
+    "agent.cmd.weave.desc": "Record a new item into the current doc",
+    "agent.cmd.extract.desc": "Extract a structured node from a note",
+    "agent.saveToSource": "Save as Note",
+    "source.savedToast": "Saved to source note",
     "settings.mcpSection": "Connect Your Existing AI Tools (Recommended)",
-    "settings.mcpDesc": "No in-app API key needed. Copy the command or config below so your external AI assistant can read and update project cases directly.",
+    "settings.mcpDesc": "No in-app API key needed. Copy the command or config below so your external AI assistant can read and update project documents directly.",
     "settings.mcpHintClaude": "Run this command in your terminal to connect",
     "settings.mcpHintCursor": "Paste into your Cursor or Windsurf mcp.json file",
     "settings.mcpHintCodex": "Pass this flag when launching Codex CLI",
@@ -637,18 +649,18 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.followDesc": "Automatically pan the canvas camera to nodes added or updated by external AI tools",
     "settings.followOn": "On",
     "settings.followOff": "Off",
-    "sidebar.docs": "Project Docs",
-    "sidebar.newDoc": "+ Case",
-    "sidebar.newSource": "+ Source",
-    "sidebar.groupCases": "STRUCTURED CASES",
-    "sidebar.groupSources": "RAW SOURCES & NOTES",
+    "sidebar.docs": "Documents",
+    "sidebar.newDoc": "+ Document",
+    "sidebar.newSource": "+ Note",
+    "sidebar.groupCases": "CORE DOCUMENTS",
+    "sidebar.groupSources": "NOTES & SOURCES",
     "sidebar.groupPrinciples": "PRINCIPLES",
-    "doc.sourceBadge": "Raw Source & Free-Writing · Unextracted (Off-Canvas)",
-    "doc.extractToCase": "Extract to Case",
-    "doc.returnToCase": "Back to Case",
-    "doc.sourceCitations": "Provenance Sources",
-    "sidebar.entities": "Entity Threads",
-    "sidebar.mutations": "Mutation Log",
+    "doc.sourceBadge": "Notes & Sources · Free-form writing (excluded from canvas)",
+    "doc.extractToCase": "Extract to Document",
+    "doc.returnToCase": "Back to Document",
+    "doc.sourceCitations": "Cited Sources",
+    "sidebar.entities": "Entities",
+    "sidebar.mutations": "History",
     "sidebar.settings": "Settings",
     "sidebar.ready": "Ready",
     "canvas.scopeHeader": "Document Scope",
@@ -659,12 +671,13 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "canvas.mode3d": "3D View",
     "canvas.resetView": "Reset View",
     "legend.active": "Active",
-    "legend.stale": "Stale",
+    "legend.stale": "Needs Review",
     "legend.falsified": "Falsified",
-    "legend.whatIf": "What-If Branch",
+    "legend.whatIf": "What-If",
+    "legend.hint": "· Drag nodes to save position · Click to highlight chain · Shift+Drag to orbit",
     "legend.hint3d": "· Drag nodes to save position · Click to highlight chain · Shift+Drag to orbit",
     "legend.hint2d": "· Drag nodes to save position · Click to highlight chain & open Doc",
-    "timeline.title": "Bi-Temporal Timeline",
+    "timeline.title": "Timeline",
     "timeline.tabTitle": "Timeline",
     "timeline.play": "Play",
     "timeline.pause": "Pause",
@@ -680,24 +693,28 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "timeline.unitItems": "",
     "drawer.fullView": "Full View",
     "drawer.collapse": "Collapse",
-    "modal.newProjTitle": "Create Multi-Document Project",
-    "modal.projId": "Project Slug",
+    "modal.newProjTitle": "New Project",
+    "modal.newProjSubtitle": "Create an isolated workspace for documents, graphs, and scenarios",
+    "modal.projId": "Project ID",
     "modal.projName": "Project Name",
-    "modal.projMode": "Domain Mode",
+    "modal.projMode": "Template Mode",
     "modal.projDesc": "Project Summary",
+    "mode.decisionOs": "Planning & Decision Analysis (Default)",
+    "mode.narrativeEngine": "Narrative & Worldbuilding",
+    "mode.adrArchitect": "System Architecture & Engineering",
     "modal.createBtn": "Create & Open Project",
     "modal.cancelBtn": "Cancel",
-    "modal.newDocTitle": "Create Case or Source Document",
-    "modal.kindCaseTab": "Structured Case",
-    "modal.kindSourceTab": "Free-Form Source",
-    "modal.caseHint": "Parsed into bi-temporal causal nodes and rendered as a 2D/3D territory island",
-    "modal.sourceHint": "100% free-writing manuscript (off-canvas), cited and extracted into cases via @source",
+    "modal.newDocTitle": "New Document or Note",
+    "modal.kindCaseTab": "Structured Document",
+    "modal.kindSourceTab": "Free-Form Note",
+    "modal.caseHint": "Automatically maps key nodes and connections onto the interactive canvas",
+    "modal.sourceHint": "Jot down raw notes, ideas, or excerpts freely without cluttering the canvas",
     "modal.docTitleLabel": "Document Title",
     "modal.docSlugLabel": "File Path",
-    "modal.docLinkedCaseLabel": "Linked Target Case",
-    "modal.docSourceBodyLabel": "Initial Raw Notes / Excerpt (Optional)",
-    "modal.createCaseBtn": "Create Case",
-    "modal.createSourceBtn": "Create Source",
+    "modal.docLinkedCaseLabel": "Linked Document",
+    "modal.docSourceBodyLabel": "Initial Notes (Optional)",
+    "modal.createCaseBtn": "Create Document",
+    "modal.createSourceBtn": "Create Note",
     "settings.modalTitle": "Preferences",
     "settings.modalSubtitle": "Customize appearance, canvas layout, MCP AI integrations (Recommended), and built-in models",
     "settings.tabWorkspace": "General",
@@ -710,11 +727,11 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.langLabel": "Interface Language",
     "settings.langDesc": "Choose the display language for menus, timeline, and interface labels",
     "settings.layoutLabel": "Default Node Layout",
-    "settings.layoutDesc": "Choose how events, hypotheses, and decisions are automatically arranged on the canvas",
+    "settings.layoutDesc": "Choose how cards and nodes are automatically arranged on the canvas",
     "settings.themeLabel": "Canvas Theme",
     "settings.themeDesc": "Choose the color palette and visual style for the canvas and 3D views",
     "settings.edgeIntensityLabel": "Connection Line Visibility",
-    "settings.edgeIntensityDesc": "Control how prominently causal links are displayed while browsing the canvas",
+    "settings.edgeIntensityDesc": "Control how prominently links are displayed while browsing the canvas",
     "settings.edgeFocusReactive": "Smart Highlight (Recommended)",
     "settings.edgeMinimal": "Selected Node Only",
     "settings.edgeFull": "Always Show All Lines",
@@ -727,7 +744,9 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "agent.hijackTitle": "Connect Your AI Tools via MCP, or Enable a Built-in Model",
     "agent.hijackDesc": "We recommend connecting Claude Code, Cursor, or Codex CLI directly to this project via MCP without managing extra API keys. You can also enable a built-in model for in-app chat.",
     "agent.hijackMcpHeader": "RECOMMENDED · 1-CLICK COPY MCP CONFIG",
+    "agent.hijackOpenMcp": "View MCP Setup Guide",
     "agent.hijackOpenMcpBtn": "View MCP Setup Guide",
+    "agent.hijackFallbackHint": "Not using an external AI tool? Configure a built-in model to chat directly in the right panel.",
     "agent.hijackOpenByokBtn": "Configure Built-in Model (BYOK) →",
     "settings.byokSection": "Built-in AI Model (BYOK)",
     "settings.byokDesc": "Use your own API key or local model for in-app chat when not using external MCP tools",
@@ -737,6 +756,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.byokEnabledOn": "Enabled",
     "settings.byokEffectiveCaption": "MODEL STATUS",
     "settings.byokScopeGlobal": "Global Default",
+    "settings.byokScopeGlobalTag": "All Projects",
     "settings.byokScopeProject": "Current Project",
     "settings.byokPolicyRowLabel": "Project Model Preference",
     "settings.byokPolicyRowDesc": "Use the global default model or configure a dedicated model for this project",
@@ -774,7 +794,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "settings.byokSavedInherit": "Project reverted to global default settings",
     "ov.docs": "Documents",
     "ov.active": "Active Nodes",
-    "ov.stale": "Stale Nodes",
+    "ov.stale": "Needs Review",
     "ov.falsified": "Falsified",
     "ov.crossLinks": "Cross-Doc Links",
     "whatif.tabTitle": "What-If",
@@ -815,9 +835,11 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "whatif.hypothesisLabel": "Hypothesis (What if…)",
     "whatif.decisionLabel": "Alternative Action or Outcome",
     "whatif.submitBtn": "Create & Simulate",
-    "diff.badge": "MUTATION DIFF",
-    "diff.revertBtn": "Revert to Before (Undo)",
+    "diff.badge": "Changes",
+    "diff.revertBtn": "Revert to Before",
     "diff.closeBtn": "Back to Editor",
+    "diff.exitBtn": "Back to Editor",
+    "diff.revertedToast": "Reverted to state before this change",
     "modal.whatifTitle": "New What-If Scenario",
     "modal.whatifHint": "Explore counterfactual scenarios safely without touching mainline documents until you merge them.",
     "modal.whatifPivotLabel": "Starting Node",
@@ -834,26 +856,26 @@ function t(key: string): string {
 
 const TIMELINE_SUMMARIES_I18N: Record<LangCode, Record<string, string>> = {
   zh: {
-    "2026-06-17": "初始事实与立项基线",
-    "2026-06-18": "核心假说与反事实推演",
-    "2026-06-19": "关键行动与资源锁定",
-    "2026-06-20": "跨卷下游传导触发",
-    "2026-06-25": "平行分支阶段交割",
-    "2026-06-26": "铁证证伪与级联污染",
-    "2026-06-27": "紧急止损与转租交割",
-    "2026-06-28": "架构/回款闭环定型",
-    "2026-06-30": "全局制度颁布与复盘",
+    "2026-06-17": "初始背景与基线记录",
+    "2026-06-18": "关键假设与方案提出",
+    "2026-06-19": "核心决策与资源投入",
+    "2026-06-20": "关联事项推进",
+    "2026-06-25": "阶段性结果确认",
+    "2026-06-26": "关键假设推翻与影响排查",
+    "2026-06-27": "应对措施与调整方案",
+    "2026-06-28": "方案优化与结果确认",
+    "2026-06-30": "复盘总结与经验沉淀",
   },
   en: {
-    "2026-06-17": "Initial Fact & Baseline",
-    "2026-06-18": "Core Hypothesis & What-If",
-    "2026-06-19": "Resource Lock Decision",
-    "2026-06-20": "Cross-Doc Cascade Trigger",
-    "2026-06-25": "Counterfactual Outcome",
-    "2026-06-26": "Falsification & Stale Cascade",
-    "2026-06-27": "Emergency Stop-Loss",
-    "2026-06-28": "Architecture Finalization",
-    "2026-06-30": "Governance Policy Issued",
+    "2026-06-17": "Initial Context & Baseline",
+    "2026-06-18": "Core Hypothesis & Proposal",
+    "2026-06-19": "Key Decision & Commitment",
+    "2026-06-20": "Downstream Follow-Through",
+    "2026-06-25": "Milestone Outcome",
+    "2026-06-26": "Hypothesis Invalidated & Review",
+    "2026-06-27": "Response & Adjustment Plan",
+    "2026-06-28": "Solution Finalized",
+    "2026-06-30": "Retrospective & Takeaways",
   },
 };
 
@@ -864,21 +886,30 @@ export function applyLanguage(lang: LangCode) {
   document.querySelectorAll<HTMLElement>("[data-i18n]").forEach((el) => {
     const key = el.getAttribute("data-i18n");
     if (key) {
-      el.textContent = t(key);
+      const resolved = I18N[currentLang][key] ?? I18N.zh[key];
+      if (resolved !== undefined) {
+        el.textContent = resolved;
+      }
     }
   });
 
   document.querySelectorAll<HTMLInputElement>("[data-i18n-placeholder]").forEach((el) => {
     const key = el.getAttribute("data-i18n-placeholder");
     if (key) {
-      el.placeholder = t(key);
+      const resolved = I18N[currentLang][key] ?? I18N.zh[key];
+      if (resolved !== undefined) {
+        el.placeholder = resolved;
+      }
     }
   });
 
   document.querySelectorAll<HTMLElement>("[data-i18n-title]").forEach((el) => {
     const key = el.getAttribute("data-i18n-title");
     if (key) {
-      el.title = t(key);
+      const resolved = I18N[currentLang][key] ?? I18N.zh[key];
+      if (resolved !== undefined) {
+        el.title = resolved;
+      }
     }
   });
 
@@ -891,7 +922,9 @@ export function applyLanguage(lang: LangCode) {
   syncSettingsSummaryPill();
   syncUnifiedToolbarDropdownUi();
   syncRightDrawerToggleBtn();
+  syncByokSettingsAndRuntimeUi(false);
   syncWorkspaceUi();
+  refreshAllCustomSelects();
   syncDrawerViewSegSlider(false);
   syncBottomDockTabSlider(false);
 }
@@ -4248,12 +4281,16 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
         if (!popoverEl || !pt) return;
         const chips = pt.nodeIds
           .slice(0, 6)
-          .map((id) => `<span class="tl-pop-node-chip">${escapeHtml(id)}</span>`)
+          .map((id) => {
+            const label =
+              id === "ALL" ? (currentLang === "zh" ? "当前全部节点" : "All current nodes") : id;
+            return `<span class="tl-pop-node-chip">${escapeHtml(label)}</span>`;
+          })
           .join("");
         const countMeta =
           currentLang === "zh"
-            ? `事实 ${pt.factCount} · 推演 ${pt.noteCount} · 决策 ${pt.decisionCount}${pt.falsifiedCount > 0 ? ` · 证伪 ${pt.falsifiedCount}` : ""}`
-            : `${pt.factCount} Facts · ${pt.noteCount} Notes · ${pt.decisionCount} Decisions${pt.falsifiedCount > 0 ? ` · ${pt.falsifiedCount} Falsified` : ""}`;
+            ? `事实 ${pt.factCount} · 推演 ${pt.noteCount} · 决策 ${pt.decisionCount}${pt.falsifiedCount > 0 ? ` · 已失效 ${pt.falsifiedCount}` : ""}`
+            : `${pt.factCount} Facts · ${pt.noteCount} Notes · ${pt.decisionCount} Decisions${pt.falsifiedCount > 0 ? ` · ${pt.falsifiedCount} Invalidated` : ""}`;
         popoverEl.innerHTML = `
           <div class="tl-pop-header">
             <strong>${escapeHtml(pt.date ?? t("timeline.liveHead"))}</strong>
@@ -4785,11 +4822,23 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
       const isDimmedDoc = canvasScope === "file" && !isCurrent;
       const badgeLabel =
         vf.kind === "principle"
-          ? "PRINCIPLES"
+          ? currentLang === "zh"
+            ? "复盘原则"
+            : "PRINCIPLES"
           : vf.kind === "source"
-            ? "SOURCE NOTE"
-            : "CASE DOC";
-      const totalLabel = isSource ? `${citedCount} Refs` : `${docNodes.length} Nodes`;
+            ? currentLang === "zh"
+              ? "来源随写"
+              : "SOURCE NOTE"
+            : currentLang === "zh"
+              ? "核心文档"
+              : "DOCUMENT";
+      const totalLabel = isSource
+        ? currentLang === "zh"
+          ? `${citedCount} 引用`
+          : `${citedCount} Refs`
+        : currentLang === "zh"
+          ? `${docNodes.length} 节点`
+          : `${docNodes.length} Nodes`;
 
       const previewNodes = isSource ? citedNodes.slice(0, 2) : docNodes.slice(0, 2);
       const previewRowsHtml =
@@ -4816,11 +4865,11 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
               <span class="proj-doc-node-text">${
                 isSource
                   ? currentLang === "zh"
-                    ? "自由随写手稿 · 可提炼节点入卷"
-                    : "Free-writing source manuscript"
+                    ? "自由随写手稿 · 可提炼为节点"
+                    : "Free-writing source note"
                   : currentLang === "zh"
-                    ? "暂无因果节点 · 点击进入编辑"
-                    : "No causal nodes yet · Click to edit"
+                    ? "暂无节点 · 点击进入编辑"
+                    : "No nodes yet · Click to edit"
               }</span>
             </div>`;
 
@@ -4833,16 +4882,22 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
             ? `另有 +${moreCount} 个节点`
             : `+${moreCount} more nodes`
           : isSource
-            ? "SOURCE TIER"
+            ? currentLang === "zh"
+              ? "自由随写与参考资料"
+              : "SOURCE NOTE"
             : vf.kind === "principle"
-              ? "LAYER 5 · PRINCIPLE"
-              : "CASE TERRITORY";
+              ? currentLang === "zh"
+                ? "经验与原则沉淀"
+                : "PRINCIPLE"
+              : currentLang === "zh"
+                ? "文档节点分组"
+                : "DOCUMENT";
       const footerCtaText = isSource
         ? currentLang === "zh"
-          ? "打开手稿 →"
+          ? "打开随写 →"
           : "Open Note →"
         : currentLang === "zh"
-          ? "定位领地 →"
+          ? "定位至画布 →"
           : "Locate →";
 
       return `<div class="proj-doc-card-slot">
@@ -4878,11 +4933,19 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
     })
     .join("");
 
+  const rawProjMode = activeProj?.mode ?? "decision_os";
+  const projModeLabel =
+    rawProjMode === "narrative_engine"
+      ? t("mode.narrativeEngine")
+      : rawProjMode === "adr_architect"
+        ? t("mode.adrArchitect")
+        : t("mode.decisionOs");
+
   drawerEl.innerHTML = `
     <div class="proj-overview-header">
       <div style="min-width:0">
         <div class="proj-overview-title-row">
-          <span class="proj-mode-tag">${escapeHtml(activeProj?.mode ?? "decision_os")}</span>
+          <span class="proj-mode-tag">${escapeHtml(projModeLabel)}</span>
           <h3>${escapeHtml(activeProj?.name ?? "Project Panorama")}</h3>
         </div>
         <p class="proj-overview-desc">${escapeHtml(activeProj?.description ?? "")}</p>
@@ -5353,9 +5416,11 @@ function syncWorkspaceUi() {
       const countBadge = isSource ? `@${citedCount}` : `${docNodes.length}`;
       const statsText = isSource
         ? currentLang === "zh"
-          ? `自由随写与事实来源 · 被卷宗引用 ${citedCount} 次（不进入画布沙盘）`
-          : `Free-form Source Manuscript · Cited by ${citedCount} case nodes`
-        : `${activeCount} Active · ${staleCount} Stale · ${falsifiedCount} Falsified`;
+          ? `自由随写与参考资料 · 被文档引用 ${citedCount} 次（不直接显示在画布）`
+          : `Free-form Source Note · Cited by ${citedCount} nodes`
+        : currentLang === "zh"
+          ? `${activeCount} 有效 · ${staleCount} 待复核 · ${falsifiedCount} 已失效`
+          : `${activeCount} Active · ${staleCount} Stale · ${falsifiedCount} Falsified`;
 
       return `<li class="tree-item kind-${escapeHtml(f.kind)} ${isActive ? "active" : ""}" title="${escapeHtml(f.title)} (${escapeHtml(scopedPath)})" data-rel-path="${escapeHtml(f.rel_path)}" data-scoped-path="${escapeHtml(scopedPath)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${escapeHtml(statsText)}">
         <span class="tree-icon">${iconSvg}</span>
@@ -5419,10 +5484,16 @@ function syncWorkspaceUi() {
         const rawKind = el.dataset.docKind;
         const kind =
           rawKind === "principle"
-            ? "PRINCIPLES"
+            ? currentLang === "zh"
+              ? "复盘原则"
+              : "PRINCIPLES"
             : rawKind === "source"
-              ? "SOURCE MANUSCRIPT"
-              : "CASE DOC";
+              ? currentLang === "zh"
+                ? "来源随写"
+                : "SOURCE NOTE"
+              : currentLang === "zh"
+                ? "核心文档"
+                : "DOCUMENT";
         const stats = el.dataset.nodeStats ?? "";
         showSidebarHoverTooltip(el, {
           badge: kind,
@@ -5511,8 +5582,8 @@ function syncWorkspaceUi() {
         const caseSet = new Set(refNodes.map((n) => n.case_id));
         const subText =
           currentLang === "zh"
-            ? `${Math.max(1, caseSet.size)} 卷宗 · ${activeCnt} 有效${falsifiedCnt > 0 ? ` · ${falsifiedCnt} 已证伪` : ""}`
-            : `${Math.max(1, caseSet.size)} Cases · ${activeCnt} Active${falsifiedCnt > 0 ? ` · ${falsifiedCnt} Falsified` : ""}`;
+            ? `${Math.max(1, caseSet.size)} 篇文档 · ${activeCnt} 有效${falsifiedCnt > 0 ? ` · ${falsifiedCnt} 已失效` : ""}`
+            : `${Math.max(1, caseSet.size)} Docs · ${activeCnt} Active${falsifiedCnt > 0 ? ` · ${falsifiedCnt} Falsified` : ""}`;
         return `<button class="entity-chip ${active ? "active" : ""}" title="@${escapeHtml(name)} (${refCount} nodes)" data-entity="${escapeHtml(name)}" data-ref-count="${refCount}">
           <div class="entity-chip-top">
             <span class="entity-chip-name">${Icons.user}<span>@${escapeHtml(name)}</span></span>
@@ -5534,13 +5605,13 @@ function syncWorkspaceUi() {
         const name = btn.dataset.entity ?? "";
         const cnt = btn.dataset.refCount ?? "1";
         showSidebarHoverTooltip(btn, {
-          badge: "ENTITY THREAD",
-          rightMeta: `${cnt} Nodes`,
+          badge: currentLang === "zh" ? "关联实体" : "ENTITY THREAD",
+          rightMeta: currentLang === "zh" ? `${cnt} 节点` : `${cnt} Nodes`,
           title: `@${name}`,
           subMeta:
             currentLang === "zh"
-              ? `点击高亮 @${name} 关联的全部跨案卷因果节点`
-              : `Click to filter all causal nodes involving @${name}`,
+              ? `点击高亮 @${name} 关联的全部跨文档节点`
+              : `Click to filter all nodes involving @${name}`,
         });
       };
       btn.onmouseleave = () => {
@@ -7065,8 +7136,8 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
       role: "agent",
       htmlBody:
         currentLang === "zh"
-          ? `<p>已将本次探讨落档至随写与事实来源层 <code>${escapeHtml(relPath)}</code>。您可随时在其中自由补充，并将核心结论提炼入卷宗。</p>`
-          : `<p>Archived this discussion as a free-form source manuscript at <code>${escapeHtml(relPath)}</code>.</p>`,
+          ? `<p>已将本次探讨保存至来源随写 <code>${escapeHtml(relPath)}</code>。您可随时在其中自由补充，并将核心结论提炼为节点。</p>`
+          : `<p>Archived this discussion as a free-form source note at <code>${escapeHtml(relPath)}</code>.</p>`,
       followUps: [
         {
           kind: "open_doc",
@@ -7210,7 +7281,7 @@ export async function runAgentQuickSkill(skillId: string) {
       role: "agent",
       htmlBody:
         currentLang === "zh"
-          ? `<p>已从来源随写 <code>${escapeHtml(sourceFile.rel_path)}</code> 提炼结构化节点 <code>#${escapeHtml(extractedId)}</code> 并织入卷宗 <code>cases/${escapeHtml(targetCase?.id ?? "w-supply-crisis")}.md</code>，自动挂载 <code>@source</code> 溯源引用。</p>`
+          ? `<p>已从来源随写 <code>${escapeHtml(sourceFile.rel_path)}</code> 提炼结构化节点 <code>#${escapeHtml(extractedId)}</code> 并写入文档 <code>cases/${escapeHtml(targetCase?.id ?? "w-supply-crisis")}.md</code>，自动挂载 <code>@source</code> 溯源引用。</p>`
           : `<p>Distilled node <code>#${escapeHtml(extractedId)}</code> from <code>${escapeHtml(sourceFile.rel_path)}</code> into <code>cases/${escapeHtml(targetCase?.id ?? "w-supply-crisis")}.md</code> with <code>@source</code> provenance.</p>`,
       card: {
         kind: "write",
@@ -11043,8 +11114,8 @@ function drawExpandedCardWhatIfChip(
     : hasPivotBranches
       ? `${primaryBranch.branch_id} · ${primaryBranch.hypothesis}`
       : currentLang === "zh"
-        ? `从 #${cleanId} 发起反事实推演`
-        : `Branch counterfactual from #${cleanId}`;
+        ? `从 #${cleanId} 新建平行推演`
+        : `New What-If from #${cleanId}`;
   const labelStartX = chipX + 19 + tagW;
   const maxLabelW = Math.max(30, chipX + chipW - ctaW - 13 - labelStartX);
   ctx.font = `500 10.2px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
@@ -17354,8 +17425,8 @@ if (typeof window !== "undefined") {
       const hypothesis =
         whatifHypothesisInput?.value.trim() ||
         (currentLang === "zh"
-          ? `围绕 [${pivotNodeId}] 的反事实推演假设`
-          : `Counterfactual hypothesis anchored on [${pivotNodeId}]`);
+          ? `围绕 [${pivotNodeId}] 的平行推演假设`
+          : `What-If hypothesis anchored on [${pivotNodeId}]`);
       const decisionContent =
         whatifDecisionInput?.value.trim() ||
         (currentLang === "zh"

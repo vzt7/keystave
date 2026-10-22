@@ -275,3 +275,83 @@ export function shouldShowNodeInBranchView(
   return b === active;
 }
 
+export interface WhatIfViewState {
+  activeBranchId: string;
+  showAllBranches: boolean;
+}
+
+export type WhatIfViewAction =
+  | { type: "switch_main" }
+  | { type: "toggle_show_all" }
+  | { type: "select_branch"; branchId: string }
+  | { type: "click_status_pill" };
+
+export interface WhatIfViewStepResult extends WhatIfViewState {
+  changed: boolean;
+  resolvedMode: "main" | "compare-all" | "branch";
+}
+
+/**
+ * Pure state machine for the What-If Bottom Dock view modes (`主线` | `同屏对比全部方案` | `指定推演分支`):
+ * - Ensures `showAllBranches` (`同屏对比全部方案`) and a specific `what-if/*` branch (`指定推演分支`)
+ *   are mutually exclusive so switching to a specific branch always clears `showAllBranches`,
+ *   and clicking the Layer-1 status pill (`#whatif-active-branch-pill`) from either `指定推演分支`
+ *   or `同屏对比全部方案` always returns cleanly to `主线` (`activeBranchId = "main"`, `showAllBranches = false`).
+ */
+export function stepWhatIfViewState(
+  prev: WhatIfViewState,
+  action: WhatIfViewAction,
+): WhatIfViewStepResult {
+  const prevBranch = !prev.activeBranchId || prev.activeBranchId.trim() === "" ? "main" : prev.activeBranchId;
+  const prevShowAll = Boolean(prev.showAllBranches);
+
+  if (action.type === "switch_main") {
+    return {
+      activeBranchId: "main",
+      showAllBranches: false,
+      changed: prevBranch !== "main" || prevShowAll,
+      resolvedMode: "main",
+    };
+  }
+
+  if (action.type === "toggle_show_all") {
+    const nextShowAll = !prevShowAll;
+    return {
+      activeBranchId: "main",
+      showAllBranches: nextShowAll,
+      changed: true,
+      resolvedMode: nextShowAll ? "compare-all" : "main",
+    };
+  }
+
+  if (action.type === "select_branch") {
+    const targetBranch =
+      !action.branchId || action.branchId.trim() === "" ? "main" : action.branchId.trim();
+    const isMain = targetBranch === "main";
+    return {
+      activeBranchId: targetBranch,
+      showAllBranches: false,
+      changed: prevBranch !== targetBranch || prevShowAll,
+      resolvedMode: isMain ? "main" : "branch",
+    };
+  }
+
+  // `click_status_pill`: returns to mainline from either a specific branch or compare-all mode
+  if (prevBranch !== "main" || prevShowAll) {
+    return {
+      activeBranchId: "main",
+      showAllBranches: false,
+      changed: true,
+      resolvedMode: "main",
+    };
+  }
+
+  return {
+    activeBranchId: "main",
+    showAllBranches: false,
+    changed: false,
+    resolvedMode: "main",
+  };
+}
+
+

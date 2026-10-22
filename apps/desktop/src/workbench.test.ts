@@ -16,6 +16,7 @@ import {
   scanKeystoneLineTokens,
   shouldShowNodeInBranchView,
   splitMarkdownFrontmatterAndBody,
+  stepWhatIfViewState,
 } from "./index.ts";
 
 test("Obsidian 1.5+ Properties parser splits YAML frontmatter and reassembles losslessly", () => {
@@ -2643,6 +2644,49 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
   //     - With `showAllWhatIfBranches = true` (`#whatif-show-all-toggle-btn` active): all `what-if/*` branches shown even on `main`
   assert.equal(shouldShowNodeInBranchView("what-if/accept-offer", "main", true), true);
   assert.equal(shouldShowNodeInBranchView("what-if/other-plan", "main", true), true);
+
+  // 2.6 What-If view state machine (`stepWhatIfViewState`):
+  //     Regression test: Mainline -> Compare All Schemes -> Specific Branch -> Click Layer-1 Status Pill
+  //     must return cleanly to Mainline (`activeBranchId = "main"`, `showAllBranches = false`, `resolvedMode = "main"`),
+  //     never leaving `showAllBranches = true` stale in the background.
+  const s0 = { activeBranchId: "main", showAllBranches: false };
+  const s1 = stepWhatIfViewState(s0, { type: "toggle_show_all" });
+  assert.deepEqual(s1, {
+    activeBranchId: "main",
+    showAllBranches: true,
+    changed: true,
+    resolvedMode: "compare-all",
+  });
+  const s2 = stepWhatIfViewState(s1, { type: "select_branch", branchId: "what-if/accept-offer" });
+  assert.deepEqual(s2, {
+    activeBranchId: "what-if/accept-offer",
+    showAllBranches: false,
+    changed: true,
+    resolvedMode: "branch",
+  });
+  const s3 = stepWhatIfViewState(s2, { type: "click_status_pill" });
+  assert.deepEqual(s3, {
+    activeBranchId: "main",
+    showAllBranches: false,
+    changed: true,
+    resolvedMode: "main",
+  });
+  // Clicking the Layer-1 status pill directly from Compare All Schemes also returns to Mainline:
+  const sCompareToMain = stepWhatIfViewState(s1, { type: "click_status_pill" });
+  assert.deepEqual(sCompareToMain, {
+    activeBranchId: "main",
+    showAllBranches: false,
+    changed: true,
+    resolvedMode: "main",
+  });
+  // Clicking Compare All Schemes while on a specific branch resets `activeBranchId` to `"main"` and enters `"compare-all"`:
+  const sBranchToCompare = stepWhatIfViewState(s2, { type: "toggle_show_all" });
+  assert.deepEqual(sBranchToCompare, {
+    activeBranchId: "main",
+    showAllBranches: true,
+    changed: true,
+    resolvedMode: "compare-all",
+  });
 
   // 3. Right Document Drawer includes `#doc-mutation-diff-panel` with `#diff-revert-mutation-btn` and `#diff-close-btn`
   assert.ok(html.includes('id="doc-mutation-diff-panel"'));

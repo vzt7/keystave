@@ -51,7 +51,21 @@ import {
   resolveMutationBeforeAfterMarkdown,
   resolveWhatIfBranchesByPivot,
   shouldShowNodeInBranchView,
+  stepWhatIfViewState,
+  type WhatIfViewAction,
+  type WhatIfViewState,
+  type WhatIfViewStepResult,
 } from "./diffAndWhatIf.ts";
+export {
+  computeMarkdownLineDiff,
+  resolveMutationBeforeAfterMarkdown,
+  resolveWhatIfBranchesByPivot,
+  shouldShowNodeInBranchView,
+  stepWhatIfViewState,
+  type WhatIfViewAction,
+  type WhatIfViewState,
+  type WhatIfViewStepResult,
+};
 import type { WhatIfBranchDetail } from "./types.ts";
 
 
@@ -4519,7 +4533,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
   if (!SNAP) return;
   const details = getResolvedWhatIfDetails();
   const activeBranch = SNAP.active_branch_id || "main";
-  const isOnWhatIf = activeBranch !== "main";
+  const isOnWhatIf = activeBranch !== "main" && !showAllWhatIfBranches;
   const activeDetail = details.find((d) => d.branch_id === activeBranch);
   const friendlyActiveName = formatWhatIfFriendlyName(activeBranch, activeDetail?.title);
 
@@ -4539,12 +4553,11 @@ function renderWhatIfBottomDock(forceRebuild = false) {
 
   if (branchPillEl) {
     branchPillEl.classList.toggle("is-whatif", isOnWhatIf || showAllWhatIfBranches);
-    branchPillEl.title = isOnWhatIf
-      ? currentLang === "zh"
-        ? "点击返回主线"
-        : "Click to return to mainline"
-      : showAllWhatIfBranches
-        ? t("whatif.overlayAllSummary")
+    branchPillEl.title =
+      isOnWhatIf || showAllWhatIfBranches
+        ? currentLang === "zh"
+          ? "点击返回主线"
+          : "Click to return to mainline"
         : t("whatif.mainSummary");
   }
   if (branchTextEl) {
@@ -4592,7 +4605,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
   const mainNodeCountEl = document.getElementById("whatif-main-node-count");
   const mainNodesCount = SNAP.scene.nodes.filter((n) => n.branch_id === "main").length;
   if (mainBtn) {
-    mainBtn.classList.toggle("active", !isOnWhatIf);
+    mainBtn.classList.toggle("active", !isOnWhatIf && !showAllWhatIfBranches);
   }
   if (showAllBtn) {
     showAllBtn.classList.toggle("active", showAllWhatIfBranches);
@@ -4640,7 +4653,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
 
   trackEl.innerHTML = details
     .map((d) => {
-      const isActive = d.branch_id === activeBranch;
+      const isActive = !showAllWhatIfBranches && d.branch_id === activeBranch;
       const cleanPivot = `#${d.pivot_node_id.replace(/^#/, "")}`;
       const friendlyTitle = formatWhatIfFriendlyName(d.branch_id, d.title);
       const pivotMeta =
@@ -4674,7 +4687,9 @@ function renderWhatIfBottomDock(forceRebuild = false) {
       ev.stopPropagation();
       const bid = btn.dataset.whatifPromote;
       if (!bid) return;
+      showAllWhatIfBranches = false;
       await callIpc("promote_what_if_branch", { branch_id: bid });
+      renderWhatIfBottomDock(true);
       showToast(`${bid} · ${t("whatif.promotedToast")}`, "PROMOTED");
     };
   });
@@ -4685,6 +4700,10 @@ function renderWhatIfBottomDock(forceRebuild = false) {
       const bid = btn.dataset.whatifDiscard;
       if (!bid) return;
       await callIpc("discard_what_if_branch", { branch_id: bid });
+      if (getResolvedWhatIfDetails().length === 0) {
+        showAllWhatIfBranches = false;
+      }
+      renderWhatIfBottomDock(true);
       showToast(`${bid} · ${t("whatif.discardedToast")}`, "DISCARDED");
     };
   });
@@ -4695,10 +4714,16 @@ function renderWhatIfBottomDock(forceRebuild = false) {
       const bid = card.dataset.whatifBranch;
       const pivotId = card.dataset.whatifPivot;
       if (!bid) return;
+      const next = stepWhatIfViewState(
+        { activeBranchId: SNAP?.active_branch_id || "main", showAllBranches: showAllWhatIfBranches },
+        { type: "select_branch", branchId: bid },
+      );
+      showAllWhatIfBranches = next.showAllBranches;
       await callIpc("set_active_branch", {
-        branch_id: bid,
+        branch_id: next.activeBranchId,
         compare_with_main: true,
       });
+      renderWhatIfBottomDock(true);
       if (pivotId) {
         const cleanPivot = pivotId.replace(/^#/, "");
         setSingleCanvasNodeSelection(cleanPivot, false);
@@ -5956,12 +5981,14 @@ const piAgentRuntime = new KeystonePiAgentRuntime({
     const slug = params.branch_slug.startsWith("what-if/")
       ? params.branch_slug
       : `what-if/${params.branch_slug}`;
+    showAllWhatIfBranches = false;
     await callIpc("create_what_if_branch", {
       branch_slug: slug,
       pivot_node_id: params.pivot_node_id,
       hypothesis_text: params.hypothesis,
       decision_text: params.decision_content,
     });
+    renderWhatIfBottomDock(true);
     return {
       branch_id: slug,
       pivot_node_id: params.pivot_node_id,
@@ -7108,7 +7135,9 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
   }
   if (kind === "switch_branch") {
     ensureCanvasStageForAgentAction();
+    showAllWhatIfBranches = false;
     await callIpc("set_active_branch", { branch_id: val, compare_with_main: true });
+    renderWhatIfBottomDock(true);
     const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
     if (branchSelect) branchSelect.value = val;
     showToast(val, "BRANCH");
@@ -12212,20 +12241,26 @@ function startDioramaAndBoardLoop() {
       } else if (hitWhatIf.action === "switch-main") {
         setActiveBottomDockTab("what-if");
         applyBottomDockOpenState("click_inside");
+        showAllWhatIfBranches = false;
         void callIpc("set_active_branch", {
           branch_id: "main",
           compare_with_main: true,
         });
+        renderWhatIfBottomDock(true);
         showToast(t("whatif.mainBranch"), "WHAT-IF");
       } else {
         setActiveBottomDockTab("what-if");
         applyBottomDockOpenState("click_inside");
         const nextBranch =
-          SNAP?.active_branch_id === hitWhatIf.branch_id ? "main" : hitWhatIf.branch_id;
+          !showAllWhatIfBranches && SNAP?.active_branch_id === hitWhatIf.branch_id
+            ? "main"
+            : hitWhatIf.branch_id;
+        showAllWhatIfBranches = false;
         void callIpc("set_active_branch", {
           branch_id: nextBranch,
           compare_with_main: true,
         });
+        renderWhatIfBottomDock(true);
         showToast(
           nextBranch === "main"
             ? t("whatif.mainBranch")
@@ -17111,6 +17146,7 @@ if (typeof window !== "undefined") {
       }
       const pid = projSelect.value;
       stopTimelinePlayback();
+      showAllWhatIfBranches = false;
       await callIpc("switch_project", { project_id: pid });
       restoreOrFitProjectCanvasViewport(pid);
       const proj = SNAP?.projects.find((p) => p.project_id === pid);
@@ -17148,6 +17184,7 @@ if (typeof window !== "undefined") {
         descInput?.value.trim() || "Multi-document bi-temporal causal project";
 
       createProjModal.classList.remove("open");
+      showAllWhatIfBranches = false;
       await callIpc("create_project", { project_id, name, mode, description });
       resetCameraViewAndFit(true);
       showToast(name, "NEW PROJECT");
@@ -17338,9 +17375,13 @@ if (typeof window !== "undefined") {
   if (whatifMainBtn) {
     whatifMainBtn.onclick = async (ev) => {
       ev.stopPropagation();
-      showAllWhatIfBranches = false;
+      const next = stepWhatIfViewState(
+        { activeBranchId: SNAP?.active_branch_id || "main", showAllBranches: showAllWhatIfBranches },
+        { type: "switch_main" },
+      );
+      showAllWhatIfBranches = next.showAllBranches;
       await callIpc("set_active_branch", {
-        branch_id: "main",
+        branch_id: next.activeBranchId,
         compare_with_main: true,
       });
       renderWhatIfBottomDock(true);
@@ -17348,9 +17389,14 @@ if (typeof window !== "undefined") {
     };
   }
   if (whatifShowAllBtn) {
-    whatifShowAllBtn.onclick = (ev) => {
+    whatifShowAllBtn.onclick = async (ev) => {
       ev.stopPropagation();
-      showAllWhatIfBranches = !showAllWhatIfBranches;
+      const prevBranch = SNAP?.active_branch_id || "main";
+      const next = stepWhatIfViewState(
+        { activeBranchId: prevBranch, showAllBranches: showAllWhatIfBranches },
+        { type: "toggle_show_all" },
+      );
+      showAllWhatIfBranches = next.showAllBranches;
       cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.55);
       if (SNAP?.scene?.nodes) {
         for (const n of SNAP.scene.nodes) {
@@ -17364,6 +17410,12 @@ if (typeof window !== "undefined") {
           }
         }
       }
+      if (prevBranch !== next.activeBranchId) {
+        await callIpc("set_active_branch", {
+          branch_id: next.activeBranchId,
+          compare_with_main: true,
+        });
+      }
       renderWhatIfBottomDock(true);
       showToast(
         showAllWhatIfBranches ? t("whatif.showAllOnToast") : t("whatif.showAllOffToast"),
@@ -17374,13 +17426,21 @@ if (typeof window !== "undefined") {
   if (whatifActivePill) {
     whatifActivePill.onclick = async (ev) => {
       ev.stopPropagation();
-      if (SNAP && SNAP.active_branch_id !== "main") {
+      const prevBranch = SNAP?.active_branch_id || "main";
+      const next = stepWhatIfViewState(
+        { activeBranchId: prevBranch, showAllBranches: showAllWhatIfBranches },
+        { type: "click_status_pill" },
+      );
+      if (!next.changed) return;
+      showAllWhatIfBranches = next.showAllBranches;
+      if (prevBranch !== next.activeBranchId) {
         await callIpc("set_active_branch", {
-          branch_id: "main",
+          branch_id: next.activeBranchId,
           compare_with_main: true,
         });
-        showToast(t("whatif.switchedMainToast"), "MAIN");
       }
+      renderWhatIfBottomDock(true);
+      showToast(t("whatif.switchedMainToast"), "MAIN");
     };
   }
   if (whatifNewBranchBtn) {
@@ -17457,6 +17517,7 @@ if (typeof window !== "undefined") {
           : "Sign staged milestone contract with fallback clause");
 
       createWhatIfModal.classList.remove("open");
+      showAllWhatIfBranches = false;
       await callIpc("create_what_if_branch", {
         branch_slug: slug,
         pivot_node_id: pivotNodeId,
@@ -17465,6 +17526,7 @@ if (typeof window !== "undefined") {
         decision_content: decisionContent,
       });
       setActiveBottomDockTab("what-if");
+      renderWhatIfBottomDock(true);
       showToast(`${t("whatif.createdToast")}: what-if/${slug}`, "WHAT-IF");
     };
   }

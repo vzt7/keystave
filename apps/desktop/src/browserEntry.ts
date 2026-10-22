@@ -2529,9 +2529,20 @@ async function callIpc(
   if (typeof window === "undefined") {
     return SNAP as unknown as RuntimeSnapshot;
   }
+  const isLightweightViewportOrThemeCmd =
+    command === "set_visual_theme" ||
+    command === "set_viewport_dimension" ||
+    command === "set_camera_orbit";
+
   const tauriInvoke = getTauriInvoke();
   if (tauriInvoke) {
     const data = (await tauriInvoke("dispatch_ipc", { command, payload })) as RuntimeSnapshot;
+    if (isLightweightViewportOrThemeCmd && SNAP) {
+      if (data?.latest_frame) {
+        SNAP.latest_frame = data.latest_frame;
+      }
+      return SNAP;
+    }
     SNAP = data;
     if (data.active_project_id && lastRestoredViewportProjectId !== data.active_project_id) {
       if (persistedProjectViewportMap.has(data.active_project_id)) {
@@ -2552,6 +2563,12 @@ async function callIpc(
     body: JSON.stringify({ command, payload }),
   });
   const data = (await res.json()) as RuntimeSnapshot;
+  if (isLightweightViewportOrThemeCmd && SNAP) {
+    if (data?.latest_frame) {
+      SNAP.latest_frame = data.latest_frame;
+    }
+    return SNAP;
+  }
   SNAP = data;
   if (data.active_project_id && lastRestoredViewportProjectId !== data.active_project_id) {
     if (persistedProjectViewportMap.has(data.active_project_id)) {
@@ -4937,6 +4954,15 @@ function getThemeI18nKey(themeId: string): string {
 
 function syncUnifiedToolbarDropdownUi() {
   if (typeof document === "undefined") return;
+  const syncMenuHoverPillIfIdle = (menuEl: HTMLElement | null) => {
+    if (!menuEl) return;
+    const isHovered = typeof menuEl.matches === "function" && menuEl.matches(":hover");
+    if (!isHovered) {
+      const activeItem = menuEl.querySelector<HTMLElement>(".ks-droplist-item.active");
+      snapMenuHoverPillToItem(menuEl, activeItem);
+    }
+  };
+
   // 0. Sync Document Scope Toggle Button & Droplist (`#scope-dropdown-wrap`)
   const scopeToggleBtn = document.getElementById("scope-toggle-btn");
   if (scopeToggleBtn) {
@@ -4967,41 +4993,56 @@ function syncUnifiedToolbarDropdownUi() {
     scopeMenuEl.querySelectorAll<HTMLElement>("[data-scope-opt]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.scopeOpt === canvasScope);
     });
-    const activeScopeItem = scopeMenuEl.querySelector<HTMLElement>(".ks-droplist-item.active");
-    snapMenuHoverPillToItem(scopeMenuEl, activeScopeItem);
+    syncMenuHoverPillIfIdle(scopeMenuEl);
   }
 
   // 1. Sync Layout Button & Droplist (clicking an already-active layout resets custom positions)
+  const layoutBtnEl = document.getElementById("layout-cycle-btn");
+  if (layoutBtnEl && !layoutBtnEl.style.minWidth) {
+    layoutBtnEl.style.minWidth = "196px";
+  }
   const layoutLabelEl = document.getElementById("layout-trigger-label");
   if (layoutLabelEl) {
     const key = getLayoutI18nKey(activeLayoutAlgo);
     layoutLabelEl.setAttribute("data-i18n", key);
     layoutLabelEl.textContent = t(key);
   }
-  document
-    .querySelectorAll<HTMLElement>("#layout-droplist-menu [data-layout-opt]")
-    .forEach((btn) => {
+  const layoutMenuEl = document.getElementById("layout-droplist-menu");
+  if (layoutMenuEl) {
+    layoutMenuEl.querySelectorAll<HTMLElement>("[data-layout-opt]").forEach((btn) => {
       const isActive = btn.dataset.layoutOpt === activeLayoutAlgo;
       btn.classList.toggle("active", isActive);
       btn.setAttribute("data-reclick-action", isActive ? "reset-positions" : "switch-layout");
       btn.title = isActive ? t("layout.resetCustom") : "";
     });
+    syncMenuHoverPillIfIdle(layoutMenuEl);
+  }
 
   // 2. Sync External Canvas Theme Button & Droplist (`#theme-dropdown-wrap`)
   const activeThemeId = SNAP?.active_theme_id || "maquette";
+  const themeBtnEl = document.getElementById("theme-cycle-btn");
+  if (themeBtnEl && !themeBtnEl.style.minWidth) {
+    themeBtnEl.style.minWidth = "138px";
+  }
   const themeLabelEl = document.getElementById("theme-trigger-label");
   if (themeLabelEl) {
     const themeKey = getThemeI18nKey(activeThemeId);
     themeLabelEl.setAttribute("data-i18n", themeKey);
     themeLabelEl.textContent = t(themeKey);
   }
-  document
-    .querySelectorAll<HTMLElement>("#theme-droplist-menu [data-theme-opt]")
-    .forEach((btn) => {
+  const themeMenuEl = document.getElementById("theme-droplist-menu");
+  if (themeMenuEl) {
+    themeMenuEl.querySelectorAll<HTMLElement>("[data-theme-opt]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.themeOpt === activeThemeId);
     });
+    syncMenuHoverPillIfIdle(themeMenuEl);
+  }
 
   // 3. Sync 2D/3D/View Button & Droplist
+  const viewBtnEl = document.getElementById("view-mode-cycle-btn");
+  if (viewBtnEl && !viewBtnEl.style.minWidth) {
+    viewBtnEl.style.minWidth = "174px";
+  }
   const viewLabelEl = document.getElementById("view-mode-trigger-label");
   const viewBadgeEl = document.getElementById("view-mode-angle-badge");
   if (viewLabelEl) {
@@ -5019,11 +5060,13 @@ function syncUnifiedToolbarDropdownUi() {
     };
     viewBadgeEl.textContent = badgeMap[activeViewPreset] ?? "2.5D Iso";
   }
-  document
-    .querySelectorAll<HTMLElement>("#view-mode-droplist-menu [data-view-preset]")
-    .forEach((btn) => {
+  const viewMenuEl = document.getElementById("view-mode-droplist-menu");
+  if (viewMenuEl) {
+    viewMenuEl.querySelectorAll<HTMLElement>("[data-view-preset]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.viewPreset === activeViewPreset);
     });
+    syncMenuHoverPillIfIdle(viewMenuEl);
+  }
 }
 
 export function applyVisualTheme(themeId: string, announce = true) {
@@ -5036,10 +5079,21 @@ export function applyVisualTheme(themeId: string, announce = true) {
   if (SNAP) {
     SNAP.active_theme_id = themeId;
   }
-  cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.65);
+  if (typeof document !== "undefined") {
+    const ideRoot = document.querySelector<HTMLElement>(".keystone-obsidian-ide");
+    if (ideRoot) {
+      ideRoot.setAttribute("data-theme", themeId);
+      ideRoot.setAttribute("data-world-profile", themeId);
+    }
+    const graphPane = document.getElementById("obsidian-graph-pane");
+    if (graphPane) {
+      graphPane.setAttribute("data-world-sim", themeId);
+    }
+  }
   void callIpc("set_visual_theme", { theme_id: themeId });
   syncUnifiedToolbarDropdownUi();
   syncSettingsSummaryPill();
+  refreshAllCustomSelects();
   if (announce) {
     showToast(t(getThemeI18nKey(themeId)), "THEME");
   }
@@ -5155,9 +5209,10 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
 
   cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.78);
   saveCanvasViewportStateToStorage();
+  syncSettingsSummaryPill();
   syncUnifiedToolbarDropdownUi();
   updateLegendHintText();
-  syncWorkspaceUi();
+  refreshAllCustomSelects();
 
   if (announce) {
     const labelMap: Record<ViewPresetId, string> = {
@@ -8574,7 +8629,7 @@ export function setSpatialLayoutAlgorithm(
     if (typeof document !== "undefined") {
       syncSettingsSummaryPill();
       syncUnifiedToolbarDropdownUi();
-      syncWorkspaceUi();
+      refreshAllCustomSelects();
     }
     return { switched: false, resetPositions: true, activeAlgo: activeLayoutAlgo };
   }
@@ -8585,7 +8640,7 @@ export function setSpatialLayoutAlgorithm(
   if (typeof document !== "undefined") {
     syncSettingsSummaryPill();
     syncUnifiedToolbarDropdownUi();
-    syncWorkspaceUi();
+    refreshAllCustomSelects();
     if (announce) {
       showToast(t(getLayoutI18nKey(algo)), "LAYOUT");
     }
@@ -8702,75 +8757,26 @@ export interface AdaptiveEdgePortPair2D {
 }
 
 /**
- * Resolves the optimal facing port sides (`"left" | "right" | "top" | "bottom"`) and world coordinates
- * between two 2D node cards based on their relative geometry and the active layout algorithm:
- * - In `dag_layered`, preserves left-to-right (`right -> left`) whenever target is to the right, switching to
- *   `bottom -> top` / `top -> bottom` when stacked in the same column, or `left -> right` when dragged left.
- * - In `radial_hub`, `chronological`, and `compact_matrix`, connects the directly facing card edges
- *   (`right -> left`, `left -> right`, `bottom -> top`, or `top -> bottom`) so spoke, serpentine, and grid
- *   connections never wrap backward around their own endpoint cards.
+ * Resolves the canonical 2D workflow card port pair (`sourceSide: "right" -> targetSide: "left"`):
+ * - All 2D workflow node cards are wide horizontal plates (`228px × 82px`) with a dedicated Left Input
+ *   terminal (`○`) and Right Output terminal (`●`).
+ * - Keeping `right -> left` across all 4 layout algorithms (`dag_layered`, `chronological`, `radial_hub`,
+ *   `compact_matrix`) guarantees zero port-jumping during layout morphs, zero pin-cushion clutter on top/bottom
+ *   card borders, and allows `TIME`, `HUB`, and `GRID` to preserve clean Left -> Right causal flow while
+ *   `computeObstacleAware2DSpline` routes inter-row connections smoothly through horizontal inter-row corridors.
  */
 export function resolveAdaptive2DEdgePorts(
   sourceBox: { x: number; y: number; w: number; h: number },
   targetBox: { x: number; y: number; w: number; h: number },
-  algo: LayoutAlgorithmId = "dag_layered",
+  _algo: LayoutAlgorithmId = "dag_layered",
 ): AdaptiveEdgePortPair2D {
-  const sCx = sourceBox.x + sourceBox.w * 0.5;
-  const sCy = sourceBox.y + sourceBox.h * 0.5;
-  const tCx = targetBox.x + targetBox.w * 0.5;
-  const tCy = targetBox.y + targetBox.h * 0.5;
-  const dx = tCx - sCx;
-  const dy = tCy - sCy;
-
-  const portPoint = (box: { x: number; y: number; w: number; h: number }, side: PortSide2D) => {
-    if (side === "left") return { x: box.x, y: box.y + box.h * 0.5 };
-    if (side === "right") return { x: box.x + box.w, y: box.y + box.h * 0.5 };
-    if (side === "top") return { x: box.x + box.w * 0.5, y: box.y };
-    return { x: box.x + box.w * 0.5, y: box.y + box.h };
-  };
-
-  let sourceSide: PortSide2D = "right";
-  let targetSide: PortSide2D = "left";
-
-  const horizOverlap =
-    Math.min(sourceBox.x + sourceBox.w, targetBox.x + targetBox.w) -
-    Math.max(sourceBox.x, targetBox.x);
-  const isVerticallyDominant =
-    horizOverlap > -24 || Math.abs(dx) < sourceBox.w * 0.58;
-
-  if (algo === "dag_layered") {
-    if (dx >= sourceBox.w * 0.55) {
-      sourceSide = "right";
-      targetSide = "left";
-    } else if (isVerticallyDominant && Math.abs(dy) >= sourceBox.h * 0.65) {
-      sourceSide = dy >= 0 ? "bottom" : "top";
-      targetSide = dy >= 0 ? "top" : "bottom";
-    } else if (dx <= -sourceBox.w * 0.55) {
-      sourceSide = "left";
-      targetSide = "right";
-    }
-  } else {
-    if (isVerticallyDominant && Math.abs(dy) >= sourceBox.h * 0.65) {
-      sourceSide = dy >= 0 ? "bottom" : "top";
-      targetSide = dy >= 0 ? "top" : "bottom";
-    } else if (dx >= 0) {
-      sourceSide = "right";
-      targetSide = "left";
-    } else {
-      sourceSide = "left";
-      targetSide = "right";
-    }
-  }
-
-  const sPt = portPoint(sourceBox, sourceSide);
-  const tPt = portPoint(targetBox, targetSide);
   return {
-    sourceSide,
-    targetSide,
-    sx: sPt.x,
-    sy: sPt.y,
-    tx: tPt.x,
-    ty: tPt.y,
+    sourceSide: "right",
+    targetSide: "left",
+    sx: sourceBox.x + sourceBox.w,
+    sy: sourceBox.y + sourceBox.h * 0.5,
+    tx: targetBox.x,
+    ty: targetBox.y + targetBox.h * 0.5,
   };
 }
 
@@ -8813,26 +8819,20 @@ function evaluateIntraTerritoryLayoutCost(
       x2 = pT.dx;
       y2 = pT.dy;
     } else {
-      const ports = resolveAdaptive2DEdgePorts(
-        { x: pS.dx, y: pS.dy, w: cardW, h: cardH },
-        { x: pT.dx, y: pT.dy, w: cardW, h: cardH },
-        algo,
-      );
-      x1 = ports.sx;
-      y1 = ports.sy;
-      x2 = ports.tx;
-      y2 = ports.ty;
+      x1 = pS.dx + cardW;
+      y1 = pS.dy + cardH * 0.5;
+      x2 = pT.dx;
+      y2 = pT.dy + cardH * 0.5;
     }
     segments.push({ s: e.s, t: e.t, x1, y1, x2, y2 });
 
     const dy = Math.abs(pT.dy - pS.dy);
     const dx = Math.abs(pT.dx - pS.dx);
-    if (algo === "dag_layered") {
-      const backwardPenalty = pS.dx > pT.dx + 12 ? 360 : pS.dx >= pT.dx - 12 ? 120 : 0;
-      spanCost += dy + dx * 0.18 + backwardPenalty;
-    } else {
-      spanCost += Math.hypot(x2 - x1, y2 - y1) * 0.55 + (dy + dx) * 0.25;
-    }
+    const backwardWeight = algo === "dag_layered" || algo === "chronological" ? 420 : 280;
+    const sameColWeight = algo === "dag_layered" ? 110 : 45;
+    const backwardPenalty =
+      pS.dx > pT.dx + 12 ? backwardWeight : pS.dx >= pT.dx - 12 ? sameColWeight : 0;
+    spanCost += dy * 0.9 + dx * 0.22 + backwardPenalty;
 
     for (const [otherId, pO] of coordByCleanId.entries()) {
       if (otherId === e.s || otherId === e.t) continue;
@@ -9150,11 +9150,14 @@ function computeTerritoryNodeOffsets(
       });
     });
   } else if (algo === "chronological") {
-    // Serpentine (Boustrophedon) Chronological Stream:
-    // - Even horizontal time bands flow Left -> Right (`col = 0 .. M-1`)
-    // - Odd horizontal time bands flow Right -> Left (`col = M-1 .. 0`) so band wraps step straight down (`dx = 0`)
-    //   instead of slashing 1,150px backward across the entire territory!
-    // - Replaces harsh 68px sawtooth bouncing with a gentle semantic causal tier micro-step (`0..36px`).
+    // Left -> Right Chronological Time Columns (`TIME`):
+    // - Never reverses odd rows right-to-left (which would force Left-Input / Right-Output 2D cards into backward loops).
+    // - For small territories (`<= 5` nodes): places nodes in a single Left -> Right chronological stream (`col = 0 .. N-1`)
+    //   with vertical `Y` stepped by semantic causal tier + alternating wave (`>= 54px` vertical separation between consecutive
+    //   columns) so skip-edges (`col 0 -> col 2`) pass cleanly above/below intermediate cards.
+    // - For larger territories (`> 5` nodes): partitions chronological nodes into Left -> Right Time Window Columns
+    //   (`col = Math.floor(rank / rowsPerCol)`), stacking events within each time window vertically (`row = rank % rowsPerCol`)
+    //   and aligning rows by barycenter so every cross-window edge flows strictly Left -> Right!
     const sorted = nodesInTerr
       .map((n, docIdx) => ({ n, docIdx }))
       .sort((a, b) => {
@@ -9169,32 +9172,72 @@ function computeTerritoryNodeOffsets(
         return a.docIdx - b.docIdx;
       });
 
-    const maxColsPerBand = sorted.length <= 4 ? Math.max(1, sorted.length) : 4;
-    const stepX = is3d ? 268 : 288;
-    const tierStepY = is3d ? 18 : 13;
-    const bandStepY = is3d ? 218 : 164;
-
-    sorted.forEach((item, rank) => {
-      const bandIdx = Math.floor(rank / maxColsPerBand);
-      const posInBand = rank % maxColsPerBand;
-      const colInBand =
-        bandIdx % 2 === 0 ? posInBand : Math.max(0, maxColsPerBand - 1 - posInBand);
-      const tier = resolveSemanticCausalTier(item.n);
-      const dx = Math.round(baseStartX + colInBand * stepX);
-      const dy = Math.round(baseStartY + bandIdx * bandStepY + tier * tierStepY);
-      placedCoords.push({
-        key: nodeKey(item.n),
-        cleanId: cleanIdOf(item.n),
-        branchId: item.n.branch_id,
-        colGroup: bandIdx,
-        dx,
-        dy,
-        pinOrder: rank,
+    if (sorted.length <= 5) {
+      const stepX = is3d ? 268 : 288;
+      const tierStepY = is3d ? 44 : 38;
+      const waveStepY = is3d ? 38 : 34;
+      sorted.forEach((item, rank) => {
+        const tier = resolveSemanticCausalTier(item.n);
+        const wave = (rank % 2 === 0 ? 0 : 1) * waveStepY + (rank % 3 === 2 ? -18 : 0);
+        const dx = Math.round(baseStartX + rank * stepX);
+        const dy = Math.round(baseStartY + tier * tierStepY + wave);
+        placedCoords.push({
+          key: nodeKey(item.n),
+          cleanId: cleanIdOf(item.n),
+          branchId: item.n.branch_id,
+          colGroup: rank,
+          dx,
+          dy,
+          pinOrder: rank,
+        });
       });
-    });
+    } else {
+      const numCols = Math.min(5, Math.max(3, Math.ceil(Math.sqrt(sorted.length * 1.6))));
+      const rowsPerCol = Math.max(2, Math.ceil(sorted.length / numCols));
+      const timeColumns: Array<Array<{ n: NodeSpatialLayout; docIdx: number; chronoRank: number }>> = [];
+      for (let start = 0; start < sorted.length; start += rowsPerCol) {
+        const slice = sorted.slice(start, start + rowsPerCol).map((it, idx) => ({
+          ...it,
+          chronoRank: start + idx,
+        }));
+        // Ensure any intra-column parent sits above its intra-column child
+        slice.sort((a, b) => {
+          const idA = cleanIdOf(a.n);
+          const idB = cleanIdOf(b.n);
+          if ((incomingInTerr.get(idB) ?? []).includes(idA)) return -1;
+          if ((incomingInTerr.get(idA) ?? []).includes(idB)) return 1;
+          return a.chronoRank - b.chronoRank;
+        });
+        timeColumns.push(slice);
+      }
+
+      const stepX = is3d ? 268 : 288;
+      const stepY = is3d ? 164 : 134;
+      const maxRows = Math.max(1, ...timeColumns.map((c) => c.length));
+
+      timeColumns.forEach((colItems, colIdx) => {
+        const centerOffY = ((maxRows - colItems.length) * stepY) * 0.5;
+        const staggerY = (colIdx % 2) * (is3d ? 24 : 20);
+        colItems.forEach((item, rowInCol) => {
+          placedCoords.push({
+            key: nodeKey(item.n),
+            cleanId: cleanIdOf(item.n),
+            branchId: item.n.branch_id,
+            colGroup: colIdx,
+            dx: Math.round(baseStartX + colIdx * stepX),
+            dy: Math.round(baseStartY + centerOffY + rowInCol * stepY + staggerY),
+            pinOrder: item.chronoRank,
+          });
+        });
+      });
+    }
   } else if (algo === "radial_hub") {
-    // Entity Gravity Hub: Primary high-degree hub node at center, satellite nodes clustered by neighbor connectivity
-    // on symmetry-preserving elliptical rings whose radii satisfy `minGapX / minGapY` by construction.
+    // Polarized Causal Hub-and-Spoke (`HUB`):
+    // - Places the highest-degree/salience Hub node (`degreeSorted[0]`) at the central focal origin `(0, 0)`.
+    // - Partitions satellite nodes into a Left Upstream Radial Arc (`dx < 0`) and Right Downstream Radial Arc (`dx > 0`)
+    //   based on causal direction relative to the hub:
+    //   - Upstream causes/inputs (`sat -> hub`) sit on the Left Arc so their `right -> left` splines flow straight into the hub's left input port.
+    //   - Downstream effects/actions (`hub -> sat`) sit on the Right Arc so `hub -> sat` spokes fan out cleanly from the hub's right output port without ever wrapping backward across the hub card!
     const degreeSorted = nodesInTerr
       .map((n, docIdx) => ({
         n,
@@ -9220,17 +9263,23 @@ function computeTerritoryNodeOffsets(
         pinOrder: 0,
       });
     } else {
+      const hubItem = degreeSorted[0];
+      const hubId = cleanIdOf(hubItem.n);
+      const hubTier = resolveSemanticCausalTier(hubItem.n);
+      const hubParents = new Set(incomingInTerr.get(hubId) ?? []);
+      const hubChildren = new Set(outgoingInTerr.get(hubId) ?? []);
+
       placedCoords.push({
-        key: nodeKey(degreeSorted[0].n),
-        cleanId: cleanIdOf(degreeSorted[0].n),
-        branchId: degreeSorted[0].n.branch_id,
+        key: nodeKey(hubItem.n),
+        cleanId: hubId,
+        branchId: hubItem.n.branch_id,
         colGroup: 0,
         dx: 0,
         dy: 0,
         pinOrder: 0,
       });
 
-      // Cluster satellites by neighbor walk so connected satellites sit adjacent on the ring
+      // Cluster satellites by neighbor walk so connected satellites sit adjacent on their radial arc
       const rawSatellites = degreeSorted.slice(1);
       const satByCleanId = new Map(rawSatellites.map((item) => [cleanIdOf(item.n), item]));
       const visitedSatIds = new Set<string>();
@@ -9259,64 +9308,94 @@ function computeTerritoryNodeOffsets(
         }
       }
 
-      let cursor = 0;
-      let ringIdx = 1;
-      while (cursor < satellites.length) {
-        const ringCap = 6 + (ringIdx - 1) * 4;
-        const ringSlice = satellites.slice(cursor, cursor + ringCap);
-        cursor += ringSlice.length;
-        const count = ringSlice.length;
+      const upstreamSats: typeof satellites = [];
+      const downstreamSats: typeof satellites = [];
 
-        // Symmetry-preserving radii: guarantee adjacent satellites and center hub clear `minGapX / minGapY`
-        // without post-hoc collision pushing distorting the ring!
-        const densityScale = Math.max(1.0, count / 4.2);
-        const rx = Math.round(
-          (is3d ? 296 : 336) * (0.92 + (ringIdx - 1) * 0.78) * densityScale,
-        );
-        const ry = Math.round(
-          (is3d ? 204 : 168) * (0.92 + (ringIdx - 1) * 0.78) * densityScale,
-        );
-
-        ringSlice.forEach((item, idxOnRing) => {
-          let baseAngle: number;
-          if (count === 1) {
-            baseAngle = 0;
-          } else if (count === 2) {
-            // Balanced opposite diagonal angles (`-22°` and `+158°`) so hub sits cleanly between them
-            baseAngle = idxOnRing === 0 ? -Math.PI * 0.12 : Math.PI * 0.88;
-          } else if (count === 3) {
-            // Symmetric Y-star (`-30°`, `+90°`, `-150°`)
-            const yStarAngles = [-Math.PI / 6, Math.PI / 2, (-5 * Math.PI) / 6];
-            baseAngle = yStarAngles[idxOnRing]!;
-          } else if (count === 4) {
-            // X-quadrant star (`-135°, -45°, +45°, +135°`) so zero satellites share X or Y with the hub
-            const quadAngles = [
-              -Math.PI * 0.75,
-              -Math.PI * 0.25,
-              Math.PI * 0.25,
-              Math.PI * 0.75,
-            ];
-            baseAngle = quadAngles[idxOnRing]!;
-          } else {
-            // Straddle the vertical axis (`-Math.PI/2 + Math.PI/count`) so top/bottom pairs are horizontally symmetric
-            baseAngle =
-              (idxOnRing / count) * Math.PI * 2 -
-              Math.PI * 0.5 +
-              Math.PI / count +
-              ((ringIdx - 1) % 2) * (Math.PI / count) * 0.5;
-          }
-          placedCoords.push({
-            key: nodeKey(item.n),
-            cleanId: cleanIdOf(item.n),
-            branchId: item.n.branch_id,
-            colGroup: ringIdx,
-            dx: Math.round(Math.cos(baseAngle) * rx),
-            dy: Math.round(Math.sin(baseAngle) * ry),
-            pinOrder: ringIdx * 100 + idxOnRing + 1,
-          });
-        });
-        ringIdx++;
+      for (const sat of satellites) {
+        const sid = cleanIdOf(sat.n);
+        const sTier = resolveSemanticCausalTier(sat.n);
+        const isParentOfHub = hubParents.has(sid) && !hubChildren.has(sid);
+        const isChildOfHub = hubChildren.has(sid);
+        if (isParentOfHub) {
+          upstreamSats.push(sat);
+        } else if (isChildOfHub) {
+          downstreamSats.push(sat);
+        } else if (sTier < hubTier) {
+          upstreamSats.push(sat);
+        } else if (sTier > hubTier) {
+          downstreamSats.push(sat);
+        } else if (upstreamSats.length < downstreamSats.length) {
+          upstreamSats.push(sat);
+        } else {
+          downstreamSats.push(sat);
+        }
       }
+
+      // If all satellites fell on the right side and none are direct children of the hub (`hub -> sat`),
+      // balance the earliest satellites onto the Left Arc so the hub sits in the middle.
+      if (
+        upstreamSats.length === 0 &&
+        downstreamSats.length >= 2 &&
+        downstreamSats.every((s) => !hubChildren.has(cleanIdOf(s.n)))
+      ) {
+        const moveCount = Math.floor(downstreamSats.length / 2);
+        upstreamSats.push(...downstreamSats.splice(0, moveCount));
+      }
+
+      const placeArc = (
+        arcNodes: typeof satellites,
+        sideSign: -1 | 1,
+        baseOrderOffset: number,
+      ) => {
+        if (arcNodes.length === 0) return;
+        // Sort within arc so any intra-arc parent sits above its intra-arc child
+        const arcMemberIds = new Set(arcNodes.map((a) => cleanIdOf(a.n)));
+        arcNodes.sort((a, b) => {
+          const idA = cleanIdOf(a.n);
+          const idB = cleanIdOf(b.n);
+          if ((incomingInTerr.get(idB) ?? []).includes(idA)) return -1;
+          if ((incomingInTerr.get(idA) ?? []).includes(idB)) return 1;
+          const inA = (incomingInTerr.get(idA) ?? []).filter((p) => arcMemberIds.has(p)).length;
+          const inB = (incomingInTerr.get(idB) ?? []).filter((p) => arcMemberIds.has(p)).length;
+          if (inA !== inB) return inA - inB;
+          return a.docIdx - b.docIdx;
+        });
+
+        let cursor = 0;
+        let ringIdx = 1;
+        while (cursor < arcNodes.length) {
+          const arcCap = 4 + (ringIdx - 1) * 2;
+          const slice = arcNodes.slice(cursor, cursor + arcCap);
+          cursor += slice.length;
+          const count = slice.length;
+
+          const baseRx = (is3d ? 286 : 324) + (ringIdx - 1) * (is3d ? 262 : 296);
+          const stepY = is3d ? 162 : 128;
+          const halfSpan = (count - 1) * 0.5;
+
+          slice.forEach((item, idxInArc) => {
+            const normIdx = count <= 1 ? 0 : (idxInArc - halfSpan) / Math.max(1, halfSpan);
+            const curvePullX =
+              count <= 1 ? 0 : Math.round((1 - normIdx * normIdx) * (is3d ? 38 : 34));
+            const staggerY = count === 1 ? (ringIdx % 2 === 1 ? -18 : 18) : 0;
+            const dx = sideSign * (baseRx + curvePullX);
+            const dy = Math.round((idxInArc - halfSpan) * stepY + staggerY);
+            placedCoords.push({
+              key: nodeKey(item.n),
+              cleanId: cleanIdOf(item.n),
+              branchId: item.n.branch_id,
+              colGroup: sideSign * ringIdx,
+              dx,
+              dy,
+              pinOrder: baseOrderOffset + ringIdx * 100 + idxInArc + 1,
+            });
+          });
+          ringIdx++;
+        }
+      };
+
+      placeArc(upstreamSats, -1, 100);
+      placeArc(downstreamSats, 1, 500);
 
       // Normalize radial coordinates so top-left starts cleanly at (baseStartX, baseStartY)
       let minDx = Number.POSITIVE_INFINITY;
@@ -9331,8 +9410,11 @@ function computeTerritoryNodeOffsets(
       }
     }
   } else {
-    // `compact_matrix` (GRID): Topology-Ordered Boustrophedon (Snake) Architectural Matrix
-    // 1. Order nodes by causal chain walk (roots -> children) so connected nodes sit in adjacent grid cells
+    // `compact_matrix` (`GRID`): Left -> Right, Top -> Bottom Corridor Matrix
+    // - Never reverses odd rows right-to-left (preserving canonical Left -> Right card flow within every row).
+    // - Orders nodes within each row so any intra-row edge `u -> v` has `col(u) < col(v)`.
+    // - Uses generous inter-row vertical spacing (`stepY = 138` in 2D -> `56px` empty horizontal corridor between `82px`-tall cards)
+    //   and subtle column stagger so inter-row connections glide cleanly through the horizontal corridor between rows.
     const docOrdered = nodesInTerr
       .map((n, docIdx) => ({
         n,
@@ -9343,8 +9425,8 @@ function computeTerritoryNodeOffsets(
       .sort((a, b) => {
         const branchCmp = (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
         if (branchCmp !== 0) return branchCmp;
-        if (a.inDeg !== b.inDeg) return a.inDeg - b.inDeg;
         if (a.tier !== b.tier) return a.tier - b.tier;
+        if (a.inDeg !== b.inDeg) return a.inDeg - b.inDeg;
         return a.docIdx - b.docIdx;
       });
 
@@ -9381,29 +9463,43 @@ function computeTerritoryNodeOffsets(
 
     const cols =
       topoWalked.length <= 1 ? 1 : topoWalked.length <= 4 ? 2 : topoWalked.length <= 12 ? 3 : 4;
-    const stepX = is3d ? 252 : 280;
-    const stepY = is3d ? 154 : 116;
+    const stepX = is3d ? 256 : 284;
+    const stepY = is3d ? 168 : 138;
 
-    // 2. Boustrophedon (Snake) cell mapping: Even rows Left -> Right, Odd rows Right -> Left
-    //    so every sequential step in a chain is an orthogonal grid neighbor!
-    topoWalked.forEach((item, rank) => {
-      const row = Math.floor(rank / cols);
-      const posInRow = rank % cols;
-      const col = row % 2 === 0 ? posInRow : Math.max(0, cols - 1 - posInRow);
-      placedCoords.push({
-        key: nodeKey(item.n),
-        cleanId: cleanIdOf(item.n),
-        branchId: item.n.branch_id,
-        colGroup: 0,
-        dx: Math.round(baseStartX + col * stepX),
-        dy: Math.round(baseStartY + row * stepY),
-        pinOrder: rank,
+    for (let rowStart = 0; rowStart < topoWalked.length; rowStart += cols) {
+      const rowIdx = Math.floor(rowStart / cols);
+      const rowSlice = topoWalked.slice(rowStart, rowStart + cols);
+      const rowMemberIds = new Set(rowSlice.map((it) => cleanIdOf(it.n)));
+      // Ensure intra-row edges always point Left -> Right (`col(u) < col(v)`)
+      rowSlice.sort((a, b) => {
+        const idA = cleanIdOf(a.n);
+        const idB = cleanIdOf(b.n);
+        if ((incomingInTerr.get(idB) ?? []).includes(idA)) return -1;
+        if ((incomingInTerr.get(idA) ?? []).includes(idB)) return 1;
+        const inA = (incomingInTerr.get(idA) ?? []).filter((p) => rowMemberIds.has(p)).length;
+        const inB = (incomingInTerr.get(idB) ?? []).filter((p) => rowMemberIds.has(p)).length;
+        if (inA !== inB) return inA - inB;
+        if (a.tier !== b.tier) return a.tier - b.tier;
+        return a.docIdx - b.docIdx;
       });
-    });
+
+      rowSlice.forEach((item, colIdx) => {
+        const staggerY = (colIdx % 2) * (is3d ? 18 : 14);
+        placedCoords.push({
+          key: nodeKey(item.n),
+          cleanId: cleanIdOf(item.n),
+          branchId: item.n.branch_id,
+          colGroup: rowIdx + 1,
+          dx: Math.round(baseStartX + colIdx * stepX),
+          dy: Math.round(baseStartY + rowIdx * stepY + staggerY),
+          pinOrder: rowStart + colIdx,
+        });
+      });
+    }
   }
 
-  // 4. Local Transpose & Slot-Swap Crossing/Occlusion Minimization Pass (for DAG columns, Radial rings, and Matrix grid)
-  if (algo !== "chronological" && intraEdges.length > 0 && placedCoords.length >= 3) {
+  // 4. Local Transpose & Slot-Swap Crossing/Occlusion Minimization Pass (for DAG columns, Time columns, Radial arcs, and Matrix rows)
+  if (intraEdges.length > 0 && placedCoords.length >= 3) {
     const coordByCleanId = new Map<string, { dx: number; dy: number }>();
     for (const c of placedCoords) {
       coordByCleanId.set(c.cleanId, { dx: c.dx, dy: c.dy });
@@ -9416,7 +9512,7 @@ function computeTerritoryNodeOffsets(
         for (let j = i + 1; j < placedCoords.length; j++) {
           const a = placedCoords[i];
           const b = placedCoords[j];
-          // Preserve column/ring assignment and main vs what-if branch grouping
+          // Preserve column/arc/row assignment and main vs what-if branch grouping
           if (a.colGroup !== b.colGroup) continue;
           if ((a.branchId === "main") !== (b.branchId === "main")) continue;
 
@@ -9455,7 +9551,7 @@ function computeTerritoryNodeOffsets(
 
     // 5. Skip-Layer Corridor Nudge: if a long edge still passes directly over an intermediate node,
     // test nudging that intermediate node vertically out of the edge's line of sight
-    if (bestEval.occlusions > 0 && algo === "dag_layered") {
+    if (bestEval.occlusions > 0) {
       const nudgeCandidates = is3d ? [-74, 74] : [-58, 58];
       for (const item of placedCoords) {
         const origDy = item.dy;
@@ -9590,6 +9686,26 @@ function enforceTerritoryAABBNonOverlap(
   }
 }
 
+interface CanonicalSpatialLayoutCacheEntry {
+  vaultFilesRef: VaultFileEntry[];
+  sceneNodesRef: NodeSpatialLayout[];
+  sceneEdgesRef: EdgeCurveLayout[];
+  nodeCount: number;
+  edgeCount: number;
+  fileCount: number;
+  placedTerritories: Array<{
+    vf: VaultFileEntry;
+    id: string;
+    originX: number;
+    originY: number;
+    bounds: TerritoryIntrinsicBounds;
+  }>;
+  nodeOffsets: Map<string, { dx: number; dy: number }>;
+  territoryBounds: Map<string, TerritoryIntrinsicBounds>;
+}
+
+const canonicalSpatialLayoutCache = new Map<string, CanonicalSpatialLayoutCacheEntry>();
+
 /**
  * Unified, deterministic multi-algorithm spatial layout solver (`dag_layered`, `chronological`,
  * `radial_hub`, `compact_matrix`) for both `2d` and `3d` modes:
@@ -9598,6 +9714,8 @@ function enforceTerritoryAABBNonOverlap(
  * 2. Computes each territory's exact intrinsic bounding box (`territoryBounds`) from its nodes + padding.
  * 3. Positions territory islands (`territories`) using their true dimensions and an AABB separation
  *    pass so no two territories ever overlap in any layout mode.
+ * 4. Memoizes canonical layout results by `(projectId, mode, algo, paddingPreset, activeBranchId, includeAllWhatIfBranches)`
+ *    so 60–120fps render frames are O(1) cache hits when scene topology is unchanged.
  */
 export function computeProjectSpatialLayout(options?: {
   mode?: "2d" | "3d";
@@ -9623,13 +9741,48 @@ export function computeProjectSpatialLayout(options?: {
   const projectId = options?.projectId ?? SNAP?.active_project_id ?? "default";
 
   const territories = new Map<string, TerritoryLayoutInfo>();
-  const nodeOffsets = new Map<string, { dx: number; dy: number }>();
-  const territoryBounds = new Map<string, TerritoryIntrinsicBounds>();
 
   const files = vaultFiles.filter((f) => f.kind !== "source");
   if (files.length === 0) {
-    return { territories, nodeOffsets, territoryBounds };
+    return {
+      territories,
+      nodeOffsets: new Map<string, { dx: number; dy: number }>(),
+      territoryBounds: new Map<string, TerritoryIntrinsicBounds>(),
+    };
   }
+
+  const cacheKey = `${projectId}::${mode}::${algo}::${paddingPreset}::${activeBranchId}::${includeAllWhatIfBranches ? 1 : 0}`;
+  const cached = canonicalSpatialLayoutCache.get(cacheKey);
+  if (
+    cached &&
+    cached.vaultFilesRef === vaultFiles &&
+    cached.sceneNodesRef === sceneNodes &&
+    cached.sceneEdgesRef === sceneEdges &&
+    cached.fileCount === files.length &&
+    cached.nodeCount === sceneNodes.length &&
+    cached.edgeCount === sceneEdges.length
+  ) {
+    for (const item of cached.placedTerritories) {
+      const customKey = `${projectId}::${algo}::${mode}::${item.vf.id}`;
+      const customOffset = territoryOffsetMap.get(customKey);
+      territories.set(item.vf.id, {
+        case_id: item.vf.id,
+        rel_path: item.vf.rel_path,
+        title: item.vf.title,
+        kind: item.vf.kind,
+        originX: item.originX + (customOffset?.dx ?? 0),
+        originY: item.originY + (customOffset?.dy ?? 0),
+      });
+    }
+    return {
+      territories,
+      nodeOffsets: cached.nodeOffsets,
+      territoryBounds: cached.territoryBounds,
+    };
+  }
+
+  const nodeOffsets = new Map<string, { dx: number; dy: number }>();
+  const territoryBounds = new Map<string, TerritoryIntrinsicBounds>();
 
   const fileById = new Map<string, VaultFileEntry>();
   const nodesByTerritory = new Map<string, NodeSpatialLayout[]>();
@@ -9773,25 +9926,19 @@ export function computeProjectSpatialLayout(options?: {
       return files.indexOf(a) - files.indexOf(b);
     });
 
-    // 2-column Serpentine (Boustrophedon) Timeline Stream so multi-document timelines keep a balanced widescreen aspect ratio
+    // Left -> Right, Top -> Bottom Chronological Territory Stream (never reversing odd rows)
     const timeCols = Math.min(2, Math.max(1, chronoOrderedFiles.length));
     const timeRows = Math.max(1, Math.ceil(chronoOrderedFiles.length / timeCols));
     const colWidths = new Array<number>(timeCols).fill(0);
     const rowHeights = new Array<number>(timeRows).fill(0);
     const stepStaggerY = timeCols > 1 ? (is3d ? 46 : 36) : 0;
 
-    const resolveTimeCell = (idx: number): { col: number; row: number; posInRow: number } => {
-      const row = Math.floor(idx / timeCols);
-      const posInRow = idx % timeCols;
-      const col = row % 2 === 0 ? posInRow : timeCols - 1 - posInRow;
-      return { col, row, posInRow };
-    };
-
     chronoOrderedFiles.forEach((vf, idx) => {
-      const { col, row, posInRow } = resolveTimeCell(idx);
+      const col = idx % timeCols;
+      const row = Math.floor(idx / timeCols);
       const bnd = territoryBounds.get(vf.id)!;
       colWidths[col] = Math.max(colWidths[col], bnd.width);
-      rowHeights[row] = Math.max(rowHeights[row], bnd.height + posInRow * stepStaggerY);
+      rowHeights[row] = Math.max(rowHeights[row], bnd.height + col * stepStaggerY);
     });
 
     const colLeftX = new Array<number>(timeCols).fill(0);
@@ -9804,13 +9951,14 @@ export function computeProjectSpatialLayout(options?: {
     }
 
     chronoOrderedFiles.forEach((vf, idx) => {
-      const { col, row, posInRow } = resolveTimeCell(idx);
+      const col = idx % timeCols;
+      const row = Math.floor(idx / timeCols);
       const bnd = territoryBounds.get(vf.id)!;
       placedTerritories.push({
         vf,
         id: vf.id,
         originX: Math.round(colLeftX[col] - bnd.localMinX),
-        originY: Math.round(rowTopY[row] + posInRow * stepStaggerY - bnd.localMinY),
+        originY: Math.round(rowTopY[row] + col * stepStaggerY - bnd.localMinY),
         bounds: bnd,
       });
     });
@@ -9826,7 +9974,13 @@ export function computeProjectSpatialLayout(options?: {
       }
     }
     const crossTerrDegree = new Map<string, number>();
-    for (const vf of files) crossTerrDegree.set(vf.id, 0);
+    const outToHub = new Map<string, number>();
+    const inFromHub = new Map<string, number>();
+    for (const vf of files) {
+      crossTerrDegree.set(vf.id, 0);
+      outToHub.set(vf.id, 0);
+      inFromHub.set(vf.id, 0);
+    }
     for (const e of sceneEdges) {
       const sT = nodeToTerr.get(e.source_id.replace(/^#/, ""));
       const tT = nodeToTerr.get(e.target_id.replace(/^#/, ""));
@@ -9858,68 +10012,75 @@ export function computeProjectSpatialLayout(options?: {
       bounds: hubBnd,
     });
 
+    for (const e of sceneEdges) {
+      const sT = nodeToTerr.get(e.source_id.replace(/^#/, ""));
+      const tT = nodeToTerr.get(e.target_id.replace(/^#/, ""));
+      if (sT && tT && sT !== tT) {
+        if (tT === hubVf.id) outToHub.set(sT, (outToHub.get(sT) ?? 0) + 1);
+        if (sT === hubVf.id) inFromHub.set(tT, (inFromHub.get(tT) ?? 0) + 1);
+      }
+    }
+
     const satellites = sortedByHubSalience.slice(1);
     if (satellites.length > 0) {
-      let maxSatW = 0;
-      let maxSatH = 0;
-      for (const sat of satellites) {
-        const sb = territoryBounds.get(sat.id)!;
-        maxSatW = Math.max(maxSatW, sb.width);
-        maxSatH = Math.max(maxSatH, sb.height);
-      }
-      const satCount = satellites.length;
-      const minAngleSin =
-        satCount <= 1 ? 1 : Math.sin(Math.PI / Math.min(8, Math.max(2, satCount)));
-      const radiusX = Math.max(
-        (hubBnd.width * 0.5 + maxSatW * 0.5 + interGapX) * 1.12,
-        ((maxSatW + interGapX) * 0.58) / Math.max(0.38, minAngleSin),
-      );
-      const radiusY = Math.max(
-        (hubBnd.height * 0.5 + maxSatH * 0.5 + interGapY) * 1.12,
-        ((maxSatH + interGapY) * 0.58) / Math.max(0.38, minAngleSin),
-      );
-
-      satellites.forEach((satVf, sIdx) => {
-        const sb = territoryBounds.get(satVf.id)!;
-        let angle: number;
-        if (satCount === 1) {
-          angle = 0;
-        } else if (satCount === 2) {
-          angle = sIdx === 0 ? -Math.PI * 0.18 : Math.PI * 0.82;
-        } else if (satCount === 3) {
-          angle = -Math.PI / 6 + (sIdx * Math.PI * 2) / 3;
-        } else if (satCount === 4) {
-          angle = -Math.PI * 0.75 + (sIdx * Math.PI) / 2;
+      // Polarize satellite territories into Left Arc (upstream / feeding into hub) and Right Arc (downstream / principles)
+      const leftSats: VaultFileEntry[] = [];
+      const rightSats: VaultFileEntry[] = [];
+      satellites.forEach((satVf) => {
+        if (satVf.kind === "principle") {
+          rightSats.push(satVf);
+        } else if ((outToHub.get(satVf.id) ?? 0) > (inFromHub.get(satVf.id) ?? 0)) {
+          leftSats.push(satVf);
+        } else if ((inFromHub.get(satVf.id) ?? 0) > (outToHub.get(satVf.id) ?? 0)) {
+          rightSats.push(satVf);
+        } else if (leftSats.length < rightSats.length) {
+          leftSats.push(satVf);
         } else {
-          angle = -Math.PI * 0.5 + Math.PI / satCount + (sIdx * Math.PI * 2) / satCount;
+          rightSats.push(satVf);
         }
-        const cx = hubCenterX + Math.cos(angle) * radiusX;
-        const cy = hubCenterY + Math.sin(angle) * radiusY;
-        placedTerritories.push({
-          vf: satVf,
-          id: satVf.id,
-          originX: Math.round(cx - (sb.localMinX + sb.width * 0.5)),
-          originY: Math.round(cy - (sb.localMinY + sb.height * 0.5)),
-          bounds: sb,
-        });
       });
+
+      const placeSatelliteArc = (list: VaultFileEntry[], sideSign: -1 | 1) => {
+        if (list.length === 0) return;
+        const maxArcW = Math.max(...list.map((v) => territoryBounds.get(v.id)!.width));
+        const totalArcH =
+          list.reduce((acc, v) => acc + territoryBounds.get(v.id)!.height, 0) +
+          Math.max(0, list.length - 1) * interGapY;
+        const baseArcCenterX =
+          hubCenterX + sideSign * (hubBnd.width * 0.5 + maxArcW * 0.5 + interGapX * 1.15);
+        let curTopY = hubCenterY - totalArcH * 0.5;
+
+        list.forEach((satVf, idx) => {
+          const sb = territoryBounds.get(satVf.id)!;
+          const normIdx =
+            list.length <= 1 ? 0 : (idx - (list.length - 1) * 0.5) / ((list.length - 1) * 0.5);
+          const curveBowX = list.length <= 1 ? 0 : Math.round((1 - normIdx * normIdx) * 44);
+          const cx = baseArcCenterX + sideSign * curveBowX;
+          const cy = curTopY + sb.height * 0.5;
+          placedTerritories.push({
+            vf: satVf,
+            id: satVf.id,
+            originX: Math.round(cx - (sb.localMinX + sb.width * 0.5)),
+            originY: Math.round(cy - (sb.localMinY + sb.height * 0.5)),
+            bounds: sb,
+          });
+          curTopY += sb.height + interGapY;
+        });
+      };
+
+      placeSatelliteArc(leftSats, -1);
+      placeSatelliteArc(rightSats, 1);
     }
   } else {
-    // `compact_matrix`: Boustrophedon (Snake) Bento Matrix with balanced column centering
+    // `compact_matrix`: Left -> Right, Top -> Bottom Bento Matrix with balanced column centering
     const gridCols = files.length <= 1 ? 1 : files.length <= 5 ? 2 : 3;
     const gridRows = Math.max(1, Math.ceil(files.length / gridCols));
     const colWidths = new Array<number>(gridCols).fill(0);
     const rowHeights = new Array<number>(gridRows).fill(0);
 
-    const resolveGridCell = (idx: number): { col: number; row: number } => {
-      const row = Math.floor(idx / gridCols);
-      const posInRow = idx % gridCols;
-      const col = row % 2 === 0 ? posInRow : gridCols - 1 - posInRow;
-      return { col, row };
-    };
-
     files.forEach((vf, idx) => {
-      const { col, row } = resolveGridCell(idx);
+      const col = idx % gridCols;
+      const row = Math.floor(idx / gridCols);
       const bnd = territoryBounds.get(vf.id)!;
       colWidths[col] = Math.max(colWidths[col], bnd.width);
       rowHeights[row] = Math.max(rowHeights[row], bnd.height);
@@ -9935,7 +10096,8 @@ export function computeProjectSpatialLayout(options?: {
     }
 
     files.forEach((vf, idx) => {
-      const { col, row } = resolveGridCell(idx);
+      const col = idx % gridCols;
+      const row = Math.floor(idx / gridCols);
       const bnd = territoryBounds.get(vf.id)!;
       const cellCenterOffsetX = Math.max(0, Math.round((colWidths[col] - bnd.width) * 0.5));
       placedTerritories.push({
@@ -9950,6 +10112,18 @@ export function computeProjectSpatialLayout(options?: {
 
   // Guarantee zero canonical territory-to-territory overlap across all layout algorithms
   enforceTerritoryAABBNonOverlap(placedTerritories, interGapX, interGapY);
+
+  canonicalSpatialLayoutCache.set(cacheKey, {
+    vaultFilesRef: vaultFiles,
+    sceneNodesRef: sceneNodes,
+    sceneEdgesRef: sceneEdges,
+    nodeCount: sceneNodes.length,
+    edgeCount: sceneEdges.length,
+    fileCount: files.length,
+    placedTerritories,
+    nodeOffsets,
+    territoryBounds,
+  });
 
   for (const item of placedTerritories) {
     const customKey = `${projectId}::${algo}::${mode}::${item.vf.id}`;
@@ -10330,65 +10504,37 @@ export function computeObstacleAware2DSpline(params: {
   const { sx, sy, tx, ty } = params;
   const algo = params.algo ?? "dag_layered";
   const sourceSide: PortSide2D = params.sourceSide ?? "right";
-  const targetSide: PortSide2D = params.targetSide ?? "left";
   const outFan = params.outFanOffsetY ?? 0;
   const inFan = params.inFanOffsetY ?? 0;
   const dx = tx - sx;
   const dy = ty - sy;
-  const dist = Math.hypot(dx, dy);
-  const isVerticalPortPair =
-    (sourceSide === "bottom" || sourceSide === "top") &&
-    (targetSide === "top" || targetSide === "bottom");
 
   let baseC1x: number;
   let baseC1y: number;
   let baseC2x: number;
   let baseC2y: number;
 
-  if (isVerticalPortPair) {
-    const vOutSign = sourceSide === "bottom" ? 1 : -1;
-    const vInSign = targetSide === "top" ? -1 : 1;
-    const vTension = Math.max(46, Math.min(176, Math.abs(dy) * 0.44 + Math.abs(dx) * 0.08));
-    baseC1x = sx + dx * 0.16 + outFan;
-    baseC1y = sy + vOutSign * vTension;
-    baseC2x = tx - dx * 0.16 + inFan;
-    baseC2y = ty + vInSign * vTension;
-  } else if (sourceSide === "left" && targetSide === "right") {
-    if (dx <= -28) {
-      const tension = Math.max(48, Math.min(216, Math.abs(dx) * 0.42 + dist * 0.08));
-      baseC1x = sx - tension;
-      baseC2x = tx + tension;
-      baseC1y = sy + dy * 0.12 + outFan;
-      baseC2y = ty - dy * 0.12 + inFan;
-    } else {
-      const outReach = Math.max(66, Math.min(116, 62 + Math.max(0, dx) * 0.06));
-      baseC1x = sx - outReach;
-      baseC2x = tx + outReach;
-      const vSign = dy >= 0 ? 1 : -1;
-      const vPull = Math.max(84, Math.min(156, Math.abs(dy) * 0.72));
-      baseC1y = sy + vSign * vPull + outFan * 0.4;
-      baseC2y = ty - vSign * vPull + inFan * 0.4;
-    }
-  } else if (dx >= 28) {
+  if (dx >= 24) {
     const raw = computeLayoutAwareSoftSpline(sx, sy, tx, ty, algo, 0);
     baseC1x = Math.max(sx + 44, raw.c1x);
     baseC2x = Math.min(tx - 44, raw.c2x);
     baseC1y = raw.c1y + outFan;
     baseC2y = raw.c2y + inFan;
   } else {
-    // Same-column vertical or backward right-to-left connection:
-    // Always exit `outPort` to the right and enter `inPort` from the left so tangents never pierce the cards
-    const outReach = Math.max(66, Math.min(116, 62 + Math.max(0, -dx) * 0.06));
+    // Inter-row / same-column / step-back connection:
+    // Exit `outPort` to the right (`c1x > sx`), glide through the horizontal corridor `corridorY = (sy + ty) * 0.5`
+    // between rows, and enter `inPort` from the left (`c2x < tx`) so tangents never pierce either card.
+    const outReach = Math.max(64, Math.min(108, 60 + Math.max(0, -dx) * 0.055));
     baseC1x = sx + outReach;
     baseC2x = tx - outReach;
-    if (Math.abs(dy) >= 92) {
+    if (Math.abs(dy) >= 72) {
       const vSign = dy >= 0 ? 1 : -1;
-      const vPull = Math.max(84, Math.min(156, Math.abs(dy) * 0.72));
-      baseC1y = sy + vSign * vPull + outFan * 0.4;
-      baseC2y = ty - vSign * vPull + inFan * 0.4;
+      const vPull = Math.max(82, Math.min(148, Math.abs(dy) * 0.70));
+      baseC1y = sy + vSign * vPull + outFan * 0.35;
+      baseC2y = ty - vSign * vPull + inFan * 0.35;
     } else {
       const archDir = dy < -4 ? -1 : dy > 4 ? 1 : -1;
-      const archMag = 118;
+      const archMag = 104;
       baseC1y = sy + archDir * archMag;
       baseC2y = ty + archDir * archMag;
     }
@@ -10482,44 +10628,7 @@ export function computeObstacleAware2DSpline(params: {
 
   const candidates: Array<{ c1x: number; c1y: number; c2x: number; c2y: number }> = [];
 
-  if (isVerticalPortPair) {
-    // Vertical port pair (`bottom <-> top`): deflect horizontally into left/right inter-card corridors
-    const spanMinY = Math.min(sy, ty) - 60;
-    const spanMaxY = Math.max(sy, ty) + 60;
-    for (const ob of otherBoxes) {
-      if (ob.y + ob.h < spanMinY || ob.y > spanMaxY) continue;
-      const obCenterY = ob.y + ob.h * 0.5;
-      const rawT = Math.abs(dy) > 24 ? (obCenterY - sy) / dy : 0.5;
-      const tOb = Math.max(0.20, Math.min(0.80, rawT));
-      const basePt = evalCubicBezier(sx, sy, baseC1x, baseC1y, baseC2x, baseC2y, tx, ty, tOb);
-      const basisSum = Math.max(0.32, 3 * tOb * (1 - tOb));
-
-      const targetLeftX = ob.x - 24;
-      const targetRightX = ob.x + ob.w + 24;
-      const shiftLeft = ((targetLeftX - basePt.x) / basisSum) * 1.24;
-      const shiftRight = ((targetRightX - basePt.x) / basisSum) * 1.24;
-
-      for (const shiftX of [shiftLeft, shiftRight]) {
-        candidates.push({
-          c1x: baseC1x + shiftX,
-          c1y: baseC1y,
-          c2x: baseC2x + shiftX,
-          c2y: baseC2y,
-        });
-      }
-    }
-    const hOffsets = [-64, 64, -108, 108, -156, 156, -210, 210, -268, 268, -330, 330];
-    for (const dX of hOffsets) {
-      candidates.push({
-        c1x: baseC1x + dX,
-        c1y: baseC1y,
-        c2x: baseC2x + dX,
-        c2y: baseC2y,
-      });
-    }
-  }
-
-  // 1. Obstacle-targeted top & bottom clearance arches
+  // 1. Obstacle-targeted top & bottom clearance arches (bounded to [-196, +196] to prevent extreme loops)
   const spanMinX = Math.min(sx, tx) - 80;
   const spanMaxX = Math.max(sx, tx) + 80;
   for (const ob of otherBoxes) {
@@ -10530,10 +10639,10 @@ export function computeObstacleAware2DSpline(params: {
     const basePt = evalCubicBezier(sx, sy, baseC1x, baseC1y, baseC2x, baseC2y, tx, ty, tOb);
     const basisSum = Math.max(0.32, 3 * tOb * (1 - tOb));
 
-    const targetTopY = ob.y - 22;
-    const targetBotY = ob.y + ob.h + 22;
-    const shiftUp = ((targetTopY - basePt.y) / basisSum) * 1.24;
-    const shiftDown = ((targetBotY - basePt.y) / basisSum) * 1.24;
+    const targetTopY = ob.y - 20;
+    const targetBotY = ob.y + ob.h + 20;
+    const shiftUp = Math.max(-196, Math.min(196, ((targetTopY - basePt.y) / basisSum) * 1.22));
+    const shiftDown = Math.max(-196, Math.min(196, ((targetBotY - basePt.y) / basisSum) * 1.22));
 
     for (const shift of [shiftUp, shiftDown]) {
       candidates.push({
@@ -10543,8 +10652,8 @@ export function computeObstacleAware2DSpline(params: {
         c2y: baseC2y + shift,
       });
       // Obstacle-biased asymmetric arch (stronger lift near the closer endpoint)
-      const w1 = 1.28 - 0.56 * tOb;
-      const w2 = 0.72 + 0.56 * tOb;
+      const w1 = 1.24 - 0.48 * tOb;
+      const w2 = 0.76 + 0.48 * tOb;
       candidates.push({
         c1x: baseC1x,
         c1y: baseC1y + shift * w1,
@@ -10554,8 +10663,8 @@ export function computeObstacleAware2DSpline(params: {
     }
   }
 
-  // 2. Symmetric vertical arch ladder
-  const archOffsets = [-56, 56, -88, 88, -122, 122, -160, 160, -204, 204, -256, 256, -320, 320];
+  // 2. Bounded symmetric vertical arch ladder
+  const archOffsets = [-52, 52, -84, 84, -118, 118, -154, 154, -188, 188];
   for (const dY of archOffsets) {
     candidates.push({
       c1x: baseC1x,
@@ -10565,12 +10674,12 @@ export function computeObstacleAware2DSpline(params: {
     });
   }
 
-  // 3. Corridor S-curves and outer envelope arches for backward / same-column edges
-  if (!isVerticalPortPair && ((sourceSide === "right" && dx < 40) || (sourceSide === "left" && dx > -40))) {
+  // 3. Corridor S-curves and outer envelope arches for inter-row / same-column edges
+  if (dx < 40) {
     const outDir = sourceSide === "left" ? -1 : 1;
     const vSign = dy >= 0 ? 1 : -1;
-    for (const reach of [76, 108]) {
-      for (const pull of [94, 130, 170]) {
+    for (const reach of [72, 98]) {
+      for (const pull of [88, 118, 148]) {
         candidates.push({
           c1x: sx + outDir * reach,
           c1y: sy + vSign * pull,
@@ -10583,7 +10692,7 @@ export function computeObstacleAware2DSpline(params: {
         sBox ? sBox.y + sBox.h : sy + 41,
         tBox ? tBox.y + tBox.h : ty + 41,
       );
-      for (const margin of [52, 92, 140, 196]) {
+      for (const margin of [48, 84, 124]) {
         candidates.push({
           c1x: sx + outDir * reach,
           c1y: envTopY - margin,
@@ -13074,12 +13183,8 @@ function render2DWorkflowScene(
     }
   }
 
-  // Precompute adaptive 4-sided edge port pairs and per-port tangent fan-out offsets
+  // Precompute canonical Left-Input / Right-Output edge port pairs and per-port tangent fan-out offsets
   const resolvedPortPairByEdge = new Map<string, AdaptiveEdgePortPair2D>();
-  const activeExtraPortsByNode = new Map<
-    string,
-    Array<{ x: number; y: number; kind: "in" | "out"; side: PortSide2D }>
-  >();
   const outgoingEdgesByNodePort = new Map<string, Array<{ edgeId: string; sortCoord: number }>>();
   const incomingEdgesByNodePort = new Map<string, Array<{ edgeId: string; sortCoord: number }>>();
 
@@ -13116,37 +13221,14 @@ function render2DWorkflowScene(
     const portPair = resolveAdaptive2DEdgePorts(sBox, tBox, activeLayoutAlgo);
     resolvedPortPairByEdge.set(edgeId, portPair);
 
-    if (portPair.sourceSide !== "right") {
-      const list = activeExtraPortsByNode.get(sClean) ?? [];
-      if (!list.some((p) => p.kind === "out" && p.side === portPair.sourceSide)) {
-        list.push({ x: portPair.sx, y: portPair.sy, kind: "out", side: portPair.sourceSide });
-        activeExtraPortsByNode.set(sClean, list);
-      }
-    }
-    if (portPair.targetSide !== "left") {
-      const list = activeExtraPortsByNode.get(tClean) ?? [];
-      if (!list.some((p) => p.kind === "in" && p.side === portPair.targetSide)) {
-        list.push({ x: portPair.tx, y: portPair.ty, kind: "in", side: portPair.targetSide });
-        activeExtraPortsByNode.set(tClean, list);
-      }
-    }
-
     const outKey = `${sClean}::${portPair.sourceSide}`;
-    const outSort =
-      portPair.sourceSide === "top" || portPair.sourceSide === "bottom"
-        ? portPair.tx
-        : portPair.ty;
     const outList = outgoingEdgesByNodePort.get(outKey) ?? [];
-    outList.push({ edgeId, sortCoord: outSort });
+    outList.push({ edgeId, sortCoord: portPair.ty });
     outgoingEdgesByNodePort.set(outKey, outList);
 
     const inKey = `${tClean}::${portPair.targetSide}`;
-    const inSort =
-      portPair.targetSide === "top" || portPair.targetSide === "bottom"
-        ? portPair.sx
-        : portPair.sy;
     const inList = incomingEdgesByNodePort.get(inKey) ?? [];
-    inList.push({ edgeId, sortCoord: inSort });
+    inList.push({ edgeId, sortCoord: portPair.sy });
     incomingEdgesByNodePort.set(inKey, inList);
   }
 
@@ -13476,27 +13558,6 @@ function render2DWorkflowScene(
     ctx.beginPath();
     ctx.arc(item.outPortX, item.outPortY, portR, 0, Math.PI * 2);
     ctx.fill();
-
-    // Render any active adaptive top/bottom/reversed port terminals used by HUB / TIME / GRID edges
-    const extraPorts = activeExtraPortsByNode.get(cleanId);
-    if (extraPorts && extraPorts.length > 0) {
-      for (const ep of extraPorts) {
-        if (ep.kind === "in") {
-          ctx.fillStyle = "#09090C";
-          ctx.strokeStyle = accent;
-          ctx.lineWidth = 1.5 + item.nodeWeight * 0.4;
-          ctx.beginPath();
-          ctx.arc(ep.x, ep.y, portR * 0.92, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-        } else {
-          ctx.fillStyle = accent;
-          ctx.beginPath();
-          ctx.arc(ep.x, ep.y, portR * 0.92, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    }
 
     // Apply zoom-matched local scale so expanded detail card is always clear and legible at any zoom level
     ctx.save();
@@ -14346,18 +14407,57 @@ function render3DIsometricSandboxScene(
         isBeingDragged,
       );
     }
-    drawTerritorySceneProps3D(
-      ctx,
-      theme,
-      t.smoothBnd.minX,
-      t.smoothBnd.minY,
-      clampedMaxX,
-      clampedMaxY,
-      rig,
-      t.focusAlpha,
-      animTick,
-      t.isDimmed,
-    );
+    if (themeTransitionMix < 0.999 && themeTransitionFrom !== theme) {
+      const smoothMix =
+        themeTransitionMix * themeTransitionMix * (3.0 - 2.0 * themeTransitionMix);
+      if (1.0 - smoothMix > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = 1.0 - smoothMix;
+        drawTerritorySceneProps3D(
+          ctx,
+          themeTransitionFrom,
+          t.smoothBnd.minX,
+          t.smoothBnd.minY,
+          clampedMaxX,
+          clampedMaxY,
+          rig,
+          t.focusAlpha,
+          animTick,
+          t.isDimmed,
+        );
+        ctx.restore();
+      }
+      if (smoothMix > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = smoothMix;
+        drawTerritorySceneProps3D(
+          ctx,
+          theme,
+          t.smoothBnd.minX,
+          t.smoothBnd.minY,
+          clampedMaxX,
+          clampedMaxY,
+          rig,
+          t.focusAlpha,
+          animTick,
+          t.isDimmed,
+        );
+        ctx.restore();
+      }
+    } else {
+      drawTerritorySceneProps3D(
+        ctx,
+        theme,
+        t.smoothBnd.minX,
+        t.smoothBnd.minY,
+        clampedMaxX,
+        clampedMaxY,
+        rig,
+        t.focusAlpha,
+        animTick,
+        t.isDimmed,
+      );
+    }
   }
 
   // ── Layer 2: Shadowless 3D Causal Light-Threads (无地面投影 · 纯净悬空流光能量弧) ──
@@ -14865,7 +14965,7 @@ function drawTerritorySceneProps3D(
 ) {
   const propAlpha = isDimmed ? 0.14 : 0.56 + focusAlpha * 0.36;
   ctx.save();
-  ctx.globalAlpha = propAlpha;
+  ctx.globalAlpha *= propAlpha;
 
   const neX = maxX - 34;
   const neY = minY + 30;
@@ -15275,17 +15375,25 @@ function drawMinimalTerritoryCaption3D(
   );
 
   const isPrinciple = info.kind === "principle";
+  const resolveTerritoryDotColor = (th: string): string =>
+    th === "glass"
+      ? "#10B981"
+      : th === "tabletop"
+        ? "#06B6D4"
+        : th === "terrain"
+          ? "#FBBF24"
+          : "#38BDF8";
   const dotColor = isDimmed
     ? "#52525B"
     : isPrinciple
       ? "#FBBF24"
-      : theme === "glass"
-        ? "#10B981"
-        : theme === "tabletop"
-          ? "#06B6D4"
-          : theme === "terrain"
-            ? "#FBBF24"
-            : "#38BDF8";
+      : themeTransitionMix < 0.999 && themeTransitionFrom !== theme
+        ? lerpHexColor(
+            resolveTerritoryDotColor(themeTransitionFrom),
+            resolveTerritoryDotColor(theme),
+            themeTransitionMix,
+          )
+        : resolveTerritoryDotColor(theme);
 
   const isHeaderHovered =
     !isDimmed && (hoveredTerritoryHeaderId === info.case_id || isBeingDragged);
@@ -15340,6 +15448,7 @@ function drawNodeSandboxCaption3D(
     topY: number;
     node: NodeSpatialLayout;
     effectiveStatus: string;
+    smoothAccent?: string;
     expandMix?: number;
     nodeWeight?: number;
   },
@@ -15355,7 +15464,7 @@ function drawNodeSandboxCaption3D(
 ) {
   const accent = isDimmed
     ? "#52525B"
-    : statusAccentColor(item.effectiveStatus, item.node.branch_id, theme);
+    : (item.smoothAccent ?? statusAccentColor(item.effectiveStatus, item.node.branch_id, theme));
   const bx = item.topX;
   const by = item.topY;
   const nodeW = Math.max(0, Math.min(1, item.nodeWeight ?? 0));

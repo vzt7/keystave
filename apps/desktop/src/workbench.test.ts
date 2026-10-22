@@ -2380,64 +2380,75 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     "Backward spline must arch around target cardLeft without slicing through it",
   );
 
-  // (l) HUB / TIME / GRID 2D & 3D Layout, Adaptive 4-Sided Port Routing & 3D Elevated Arch Spline:
-  //     1) Adaptive 4-sided 2D port selection (`resolveAdaptive2DEdgePorts`):
-  //        - Selects facing ports (`left -> right`, `bottom -> top`, `top -> bottom`, `right -> left`) in `radial_hub`, `chronological`, and `compact_matrix`
+  // (l) HUB / TIME / GRID 2D & 3D Layout, Canonical Port Routing & 3D Elevated Arch Spline:
+  //     1) Canonical Left-Input / Right-Output 2D port terminals (`resolveAdaptive2DEdgePorts`):
+  //        - Preserves `sourceSide: "right"` and `targetSide: "left"` across all 4 layout algorithms so port endpoints never jump when switching layouts
   const hubBox = { id: "hub", x: 400, y: 260, w: 228, h: 82 };
   const satLeft = { id: "sat-left", x: 80, y: 260, w: 228, h: 82 };
-  const satBottom = { id: "sat-bot", x: 400, y: 440, w: 228, h: 82 };
-  const satTop = { id: "sat-top", x: 400, y: 80, w: 228, h: 82 };
   const satRight = { id: "sat-right", x: 740, y: 260, w: 228, h: 82 };
 
-  const portLeft = resolveAdaptive2DEdgePorts(hubBox, satLeft, "radial_hub");
-  assert.equal(portLeft.sourceSide, "left");
-  assert.equal(portLeft.targetSide, "right");
-  assert.equal(portLeft.sx, hubBox.x);
-  assert.equal(portLeft.tx, satLeft.x + satLeft.w);
+  for (const algo of allAlgos) {
+    const portToRight = resolveAdaptive2DEdgePorts(hubBox, satRight, algo);
+    assert.equal(portToRight.sourceSide, "right");
+    assert.equal(portToRight.targetSide, "left");
+    assert.equal(portToRight.sx, hubBox.x + hubBox.w);
+    assert.equal(portToRight.tx, satRight.x);
 
-  const portBot = resolveAdaptive2DEdgePorts(hubBox, satBottom, "radial_hub");
-  assert.equal(portBot.sourceSide, "bottom");
-  assert.equal(portBot.targetSide, "top");
+    const portFromLeft = resolveAdaptive2DEdgePorts(satLeft, hubBox, algo);
+    assert.equal(portFromLeft.sourceSide, "right");
+    assert.equal(portFromLeft.targetSide, "left");
+    assert.equal(portFromLeft.sx, satLeft.x + satLeft.w);
+    assert.equal(portFromLeft.tx, hubBox.x);
+  }
 
-  const portTop = resolveAdaptive2DEdgePorts(hubBox, satTop, "radial_hub");
-  assert.equal(portTop.sourceSide, "top");
-  assert.equal(portTop.targetSide, "bottom");
-
-  const portRight = resolveAdaptive2DEdgePorts(hubBox, satRight, "radial_hub");
-  assert.equal(portRight.sourceSide, "right");
-  assert.equal(portRight.targetSide, "left");
-
-  //     2) Vertical port pair (`bottom -> top`) with an intermediate blocker card deflects horizontally around the blocker
-  const vTopCard = { id: "v-top", x: 300, y: 40, w: 228, h: 82 };
-  const vMidBlocker = { id: "v-mid", x: 300, y: 180, w: 228, h: 82 };
-  const vBotCard = { id: "v-bot", x: 300, y: 320, w: 228, h: 82 };
-  const vPorts = resolveAdaptive2DEdgePorts(vTopCard, vBotCard, "compact_matrix");
-  assert.equal(vPorts.sourceSide, "bottom");
-  assert.equal(vPorts.targetSide, "top");
-  const deflectedVert = computeObstacleAware2DSpline({
-    sourceId: "v-top",
-    targetId: "v-bot",
-    sx: vPorts.sx,
-    sy: vPorts.sy,
-    tx: vPorts.tx,
-    ty: vPorts.ty,
+  //     2) Inter-row Corridor S-Curve (`computeObstacleAware2DSpline` for row-wrap / same-column connections)
+  //        routes cleanly through the horizontal corridor between rows without intersecting either endpoint card
+  const row0RightCard = { id: "r0-right", x: 606, y: 58, w: 228, h: 82 };
+  const row1LeftCard = { id: "r1-left", x: 38, y: 196, w: 228, h: 82 };
+  const rowWrapPorts = resolveAdaptive2DEdgePorts(row0RightCard, row1LeftCard, "compact_matrix");
+  const rowWrapSpline = computeObstacleAware2DSpline({
+    sourceId: "r0-right",
+    targetId: "r1-left",
+    sx: rowWrapPorts.sx,
+    sy: rowWrapPorts.sy,
+    tx: rowWrapPorts.tx,
+    ty: rowWrapPorts.ty,
     algo: "compact_matrix",
-    sourceSide: vPorts.sourceSide,
-    targetSide: vPorts.targetSide,
-    obstacles: [vTopCard, vMidBlocker, vBotCard],
+    obstacles: [row0RightCard, row1LeftCard],
   });
   assert.equal(
     doesCubicBezierIntersectCardBox2D(
-      { sx: vPorts.sx, sy: vPorts.sy, ...deflectedVert, tx: vPorts.tx, ty: vPorts.ty },
-      vMidBlocker,
-      false,
+      {
+        sx: rowWrapPorts.sx,
+        sy: rowWrapPorts.sy,
+        ...rowWrapSpline,
+        tx: rowWrapPorts.tx,
+        ty: rowWrapPorts.ty,
+      },
+      row0RightCard,
+      true,
     ),
     false,
-    "Vertical port spline must deflect horizontally around intermediate vMidBlocker card",
+    "Row-wrap corridor S-curve must not slice through source row0RightCard",
+  );
+  assert.equal(
+    doesCubicBezierIntersectCardBox2D(
+      {
+        sx: rowWrapPorts.sx,
+        sy: rowWrapPorts.sy,
+        ...rowWrapSpline,
+        tx: rowWrapPorts.tx,
+        ty: rowWrapPorts.ty,
+      },
+      row1LeftCard,
+      true,
+    ),
+    false,
+    "Row-wrap corridor S-curve must not slice through target row1LeftCard",
   );
 
-  //     3) `chronological` (`TIME`) Serpentine (Boustrophedon) stream:
-  //        Band 0 flows Left -> Right (`idx 0..3`) and wraps directly down at the right margin (`idx 3 -> idx 4`) without a >1,000px carriage-return jump
+  //     3) `chronological` (`TIME`) Left -> Right Chronological Time Columns:
+  //        Time windows advance strictly Left -> Right (`dx(t-0) <= dx(t-3) <= dx(t-7)`) without reversing odd rows backwards
   const timeStreamNodes = Array.from({ length: 8 }, (_, idx) =>
     makeNode(`t-${idx}`, "case-pricing", idx % 2 === 0 ? "fact" : "decision", (idx % 4) + 1, idx),
   );
@@ -2450,33 +2461,61 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   });
   const pT0 = timeLayout2d.nodeOffsets.get("t-0::main")!;
   const pT3 = timeLayout2d.nodeOffsets.get("t-3::main")!;
-  const pT4 = timeLayout2d.nodeOffsets.get("t-4::main")!;
   const pT7 = timeLayout2d.nodeOffsets.get("t-7::main")!;
-  assert.ok(pT3.dx > pT0.dx + 800, "Band 0 advances Left -> Right");
-  assert.ok(
-    Math.abs(pT4.dx - pT3.dx) <= 40 && pT4.dy > pT3.dy + 120,
-    "Band 0 -> Band 1 transition steps directly down at the right margin without a carriage-return slash",
-  );
-  assert.ok(pT7.dx < pT4.dx - 800, "Band 1 flows Right -> Left in serpentine boustrophedon order");
+  assert.ok(pT3.dx >= pT0.dx, "Chronological time columns advance Left -> Right from early to mid events");
+  assert.ok(pT7.dx > pT3.dx, "Chronological time columns advance Left -> Right from mid to latest events");
 
-  //     4) `radial_hub` (`HUB`) preserves 4-quadrant symmetry around the central hub in both 2D and 3D
+  //     4) `radial_hub` (`HUB`) Polarized Causal Hub-and-Spoke:
+  //        Upstream causes (`sat-in-* -> hub-center`) sit on the Left Arc (`dx < pHub.dx`) and downstream effects (`hub-center -> sat-out-*`) sit on the Right Arc (`dx > pHub.dx`)
   const hub5Nodes = [
-    makeNode("hub-center", "case-pricing", "decision", 4, 0),
-    makeNode("sat-1", "case-pricing", "fact", 1, 1),
-    makeNode("sat-2", "case-pricing", "fact", 1, 2),
-    makeNode("sat-3", "case-pricing", "note", 2, 3),
-    makeNode("sat-4", "case-pricing", "outcome", 5, 4),
+    makeNode("hub-center", "case-pricing", "decision", 3, 0),
+    makeNode("sat-in-1", "case-pricing", "fact", 1, 1),
+    makeNode("sat-in-2", "case-pricing", "fact", 1, 2),
+    makeNode("sat-out-1", "case-pricing", "decision", 4, 3),
+    makeNode("sat-out-2", "case-pricing", "outcome", 5, 4),
   ];
-  const hub5Edges = ["sat-1", "sat-2", "sat-3", "sat-4"].map((sid) => ({
-    source_id: "#hub-center",
-    target_id: `#${sid}`,
-    branch_id: "main",
-    polarity: "positive",
-    relation: "causes",
-    curve_2d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
-    curve_2_5d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
-    curve_3d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
-  }));
+  const hub5Edges = [
+    {
+      source_id: "#sat-in-1",
+      target_id: "#hub-center",
+      branch_id: "main",
+      polarity: "positive",
+      relation: "causes",
+      curve_2d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_2_5d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_3d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+    },
+    {
+      source_id: "#sat-in-2",
+      target_id: "#hub-center",
+      branch_id: "main",
+      polarity: "positive",
+      relation: "supports",
+      curve_2d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_2_5d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_3d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+    },
+    {
+      source_id: "#hub-center",
+      target_id: "#sat-out-1",
+      branch_id: "main",
+      polarity: "positive",
+      relation: "causes",
+      curve_2d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_2_5d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_3d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+    },
+    {
+      source_id: "#hub-center",
+      target_id: "#sat-out-2",
+      branch_id: "main",
+      polarity: "positive",
+      relation: "causes",
+      curve_2d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_2_5d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+      curve_3d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+    },
+  ];
   const hubLayout2d = computeProjectSpatialLayout({
     mode: "2d",
     algo: "radial_hub",
@@ -2485,14 +2524,12 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     sceneEdges: hub5Edges,
   });
   const pHub = hubLayout2d.nodeOffsets.get("hub-center::main")!;
-  const satCoords = ["sat-1", "sat-2", "sat-3", "sat-4"].map(
-    (sid) => hubLayout2d.nodeOffsets.get(`${sid}::main`)!,
-  );
-  // Verify 1 satellite in each of the 4 quadrants around `pHub`
-  assert.equal(satCoords.filter((p) => p.dx < pHub.dx && p.dy < pHub.dy).length, 1);
-  assert.equal(satCoords.filter((p) => p.dx > pHub.dx && p.dy < pHub.dy).length, 1);
-  assert.equal(satCoords.filter((p) => p.dx > pHub.dx && p.dy > pHub.dy).length, 1);
-  assert.equal(satCoords.filter((p) => p.dx < pHub.dx && p.dy > pHub.dy).length, 1);
+  const pIn1 = hubLayout2d.nodeOffsets.get("sat-in-1::main")!;
+  const pIn2 = hubLayout2d.nodeOffsets.get("sat-in-2::main")!;
+  const pOut1 = hubLayout2d.nodeOffsets.get("sat-out-1::main")!;
+  const pOut2 = hubLayout2d.nodeOffsets.get("sat-out-2::main")!;
+  assert.ok(pIn1.dx < pHub.dx && pIn2.dx < pHub.dx, "Upstream causes sit on the Left Arc of the hub");
+  assert.ok(pOut1.dx > pHub.dx && pOut2.dx > pHub.dx, "Downstream effects sit on the Right Arc of the hub");
 
   //     5) `compute3DElevatedArchSpline` always lifts upward in screen Y across all 4 layouts (including `radial_hub`)
   //        and vaults higher (`archLiftZ`) when an intermediate 3D sculpture lies on the ground chord

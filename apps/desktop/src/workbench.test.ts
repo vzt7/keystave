@@ -1354,8 +1354,10 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     hitTestTerritoryHeaderBox,
     computeTerritoryCaptionLayout3D,
     computeProjectSpatialLayout,
+    resolveAdaptive2DEdgePorts,
     doesCubicBezierIntersectCardBox2D,
     computeObstacleAware2DSpline,
+    compute3DElevatedArchSpline,
     setSpatialLayoutAlgorithm,
     applyViewPreset,
     cycleViewPresetOrMode,
@@ -2376,6 +2378,180 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     ),
     false,
     "Backward spline must arch around target cardLeft without slicing through it",
+  );
+
+  // (l) HUB / TIME / GRID 2D & 3D Layout, Adaptive 4-Sided Port Routing & 3D Elevated Arch Spline:
+  //     1) Adaptive 4-sided 2D port selection (`resolveAdaptive2DEdgePorts`):
+  //        - Selects facing ports (`left -> right`, `bottom -> top`, `top -> bottom`, `right -> left`) in `radial_hub`, `chronological`, and `compact_matrix`
+  const hubBox = { id: "hub", x: 400, y: 260, w: 228, h: 82 };
+  const satLeft = { id: "sat-left", x: 80, y: 260, w: 228, h: 82 };
+  const satBottom = { id: "sat-bot", x: 400, y: 440, w: 228, h: 82 };
+  const satTop = { id: "sat-top", x: 400, y: 80, w: 228, h: 82 };
+  const satRight = { id: "sat-right", x: 740, y: 260, w: 228, h: 82 };
+
+  const portLeft = resolveAdaptive2DEdgePorts(hubBox, satLeft, "radial_hub");
+  assert.equal(portLeft.sourceSide, "left");
+  assert.equal(portLeft.targetSide, "right");
+  assert.equal(portLeft.sx, hubBox.x);
+  assert.equal(portLeft.tx, satLeft.x + satLeft.w);
+
+  const portBot = resolveAdaptive2DEdgePorts(hubBox, satBottom, "radial_hub");
+  assert.equal(portBot.sourceSide, "bottom");
+  assert.equal(portBot.targetSide, "top");
+
+  const portTop = resolveAdaptive2DEdgePorts(hubBox, satTop, "radial_hub");
+  assert.equal(portTop.sourceSide, "top");
+  assert.equal(portTop.targetSide, "bottom");
+
+  const portRight = resolveAdaptive2DEdgePorts(hubBox, satRight, "radial_hub");
+  assert.equal(portRight.sourceSide, "right");
+  assert.equal(portRight.targetSide, "left");
+
+  //     2) Vertical port pair (`bottom -> top`) with an intermediate blocker card deflects horizontally around the blocker
+  const vTopCard = { id: "v-top", x: 300, y: 40, w: 228, h: 82 };
+  const vMidBlocker = { id: "v-mid", x: 300, y: 180, w: 228, h: 82 };
+  const vBotCard = { id: "v-bot", x: 300, y: 320, w: 228, h: 82 };
+  const vPorts = resolveAdaptive2DEdgePorts(vTopCard, vBotCard, "compact_matrix");
+  assert.equal(vPorts.sourceSide, "bottom");
+  assert.equal(vPorts.targetSide, "top");
+  const deflectedVert = computeObstacleAware2DSpline({
+    sourceId: "v-top",
+    targetId: "v-bot",
+    sx: vPorts.sx,
+    sy: vPorts.sy,
+    tx: vPorts.tx,
+    ty: vPorts.ty,
+    algo: "compact_matrix",
+    sourceSide: vPorts.sourceSide,
+    targetSide: vPorts.targetSide,
+    obstacles: [vTopCard, vMidBlocker, vBotCard],
+  });
+  assert.equal(
+    doesCubicBezierIntersectCardBox2D(
+      { sx: vPorts.sx, sy: vPorts.sy, ...deflectedVert, tx: vPorts.tx, ty: vPorts.ty },
+      vMidBlocker,
+      false,
+    ),
+    false,
+    "Vertical port spline must deflect horizontally around intermediate vMidBlocker card",
+  );
+
+  //     3) `chronological` (`TIME`) Serpentine (Boustrophedon) stream:
+  //        Band 0 flows Left -> Right (`idx 0..3`) and wraps directly down at the right margin (`idx 3 -> idx 4`) without a >1,000px carriage-return jump
+  const timeStreamNodes = Array.from({ length: 8 }, (_, idx) =>
+    makeNode(`t-${idx}`, "case-pricing", idx % 2 === 0 ? "fact" : "decision", (idx % 4) + 1, idx),
+  );
+  const timeLayout2d = computeProjectSpatialLayout({
+    mode: "2d",
+    algo: "chronological",
+    vaultFiles: [layoutTestFiles[0]],
+    sceneNodes: timeStreamNodes,
+    sceneEdges: [],
+  });
+  const pT0 = timeLayout2d.nodeOffsets.get("t-0::main")!;
+  const pT3 = timeLayout2d.nodeOffsets.get("t-3::main")!;
+  const pT4 = timeLayout2d.nodeOffsets.get("t-4::main")!;
+  const pT7 = timeLayout2d.nodeOffsets.get("t-7::main")!;
+  assert.ok(pT3.dx > pT0.dx + 800, "Band 0 advances Left -> Right");
+  assert.ok(
+    Math.abs(pT4.dx - pT3.dx) <= 40 && pT4.dy > pT3.dy + 120,
+    "Band 0 -> Band 1 transition steps directly down at the right margin without a carriage-return slash",
+  );
+  assert.ok(pT7.dx < pT4.dx - 800, "Band 1 flows Right -> Left in serpentine boustrophedon order");
+
+  //     4) `radial_hub` (`HUB`) preserves 4-quadrant symmetry around the central hub in both 2D and 3D
+  const hub5Nodes = [
+    makeNode("hub-center", "case-pricing", "decision", 4, 0),
+    makeNode("sat-1", "case-pricing", "fact", 1, 1),
+    makeNode("sat-2", "case-pricing", "fact", 1, 2),
+    makeNode("sat-3", "case-pricing", "note", 2, 3),
+    makeNode("sat-4", "case-pricing", "outcome", 5, 4),
+  ];
+  const hub5Edges = ["sat-1", "sat-2", "sat-3", "sat-4"].map((sid) => ({
+    source_id: "#hub-center",
+    target_id: `#${sid}`,
+    branch_id: "main",
+    polarity: "positive",
+    relation: "causes",
+    curve_2d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+    curve_2_5d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+    curve_3d: { p0: { x: 0, y: 0, z: 0 }, p1: { x: 0, y: 0, z: 0 }, p2: { x: 0, y: 0, z: 0 }, p3: { x: 0, y: 0, z: 0 } },
+  }));
+  const hubLayout2d = computeProjectSpatialLayout({
+    mode: "2d",
+    algo: "radial_hub",
+    vaultFiles: [layoutTestFiles[0]],
+    sceneNodes: hub5Nodes,
+    sceneEdges: hub5Edges,
+  });
+  const pHub = hubLayout2d.nodeOffsets.get("hub-center::main")!;
+  const satCoords = ["sat-1", "sat-2", "sat-3", "sat-4"].map(
+    (sid) => hubLayout2d.nodeOffsets.get(`${sid}::main`)!,
+  );
+  // Verify 1 satellite in each of the 4 quadrants around `pHub`
+  assert.equal(satCoords.filter((p) => p.dx < pHub.dx && p.dy < pHub.dy).length, 1);
+  assert.equal(satCoords.filter((p) => p.dx > pHub.dx && p.dy < pHub.dy).length, 1);
+  assert.equal(satCoords.filter((p) => p.dx > pHub.dx && p.dy > pHub.dy).length, 1);
+  assert.equal(satCoords.filter((p) => p.dx < pHub.dx && p.dy > pHub.dy).length, 1);
+
+  //     5) `compute3DElevatedArchSpline` always lifts upward in screen Y across all 4 layouts (including `radial_hub`)
+  //        and vaults higher (`archLiftZ`) when an intermediate 3D sculpture lies on the ground chord
+  const rigArch3d = new KeystoneCameraRig3D({
+    yaw: -0.14,
+    pitch: 0.72,
+    lookAtX: 480,
+    lookAtY: 320,
+    orthoBlend: 0.42,
+  });
+  for (const algo of allAlgos) {
+    const clearArch = compute3DElevatedArchSpline({
+      sourceId: "n-a",
+      targetId: "n-b",
+      sWx: 200,
+      sWy: 300,
+      sWz: 0,
+      tWx: 760,
+      tWy: 300,
+      tWz: 0,
+      algo,
+      projectPoint: (wx, wy, wz) => rigArch3d.projectPoint(wx, wy, wz),
+    });
+    const chordY1 = clearArch.startY + (clearArch.endY - clearArch.startY) * 0.33;
+    const chordY2 = clearArch.startY + (clearArch.endY - clearArch.startY) * 0.67;
+    assert.ok(
+      clearArch.c1y < chordY1 && clearArch.c2y < chordY2,
+      `3D arch in ${algo} must always lift upward in screen Y (never dipping into the floor slab)`,
+    );
+  }
+  const unobstructedArch3d = compute3DElevatedArchSpline({
+    sourceId: "n-a",
+    targetId: "n-b",
+    sWx: 200,
+    sWy: 300,
+    sWz: 0,
+    tWx: 760,
+    tWy: 300,
+    tWz: 0,
+    algo: "radial_hub",
+    obstacles3d: [],
+    projectPoint: (wx, wy, wz) => rigArch3d.projectPoint(wx, wy, wz),
+  });
+  const obstructedArch3d = compute3DElevatedArchSpline({
+    sourceId: "n-a",
+    targetId: "n-b",
+    sWx: 200,
+    sWy: 300,
+    sWz: 0,
+    tWx: 760,
+    tWy: 300,
+    tWz: 0,
+    algo: "radial_hub",
+    obstacles3d: [{ id: "n-mid", wx: 480, wy: 300, wz: 14, scale3d: 1.25 }],
+    projectPoint: (wx, wy, wz) => rigArch3d.projectPoint(wx, wy, wz),
+  });
+  assert.ok(
+    obstructedArch3d.archLiftZ > unobstructedArch3d.archLiftZ + 15,
+    "Intermediate 3D sculpture on chord boosts 3D arch elevation to vault cleanly over the sculpture crown",
   );
 
   // Restore default state for subsequent tests

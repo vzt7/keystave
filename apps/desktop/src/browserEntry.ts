@@ -350,12 +350,16 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "timeline.tabTitle": "时间轴",
     "timeline.play": "播放",
     "timeline.pause": "暂停",
-    "timeline.liveHead": "实时 · LIVE",
-    "timeline.slicePrefix": "回溯 · ",
-    "timeline.liveSummary": "当前全局认知截面",
-    "timeline.vis": "可见",
-    "timeline.restored": "回溯恢复",
+    "timeline.liveHead": "最新状态",
+    "timeline.liveTick": "最新",
+    "timeline.slicePrefix": "历史回看 · ",
+    "timeline.liveSummary": "展示当前全部进展与结论",
+    "timeline.tipLive": "当前处于最新状态",
+    "timeline.tipHistorical": "正在查看历史状态 · 点击回到最新状态",
+    "timeline.vis": "展示",
+    "timeline.restored": "当时仍有效",
     "timeline.falsified": "已证伪",
+    "timeline.unitItems": "项",
     "drawer.fullView": "全屏预览",
     "drawer.collapse": "收起",
     "modal.newProjTitle": "创建多案卷因果项目",
@@ -456,38 +460,53 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "ov.falsified": "已证伪",
     "ov.crossLinks": "跨卷因果",
     "whatif.tabTitle": "平行推演",
-    "whatif.mainBranch": "主干 · main",
-    "whatif.mainSummary": "主干基准认知 (真实 .md 案卷)",
-    "whatif.branchSummaryPrefix": "沙盒推演 · ",
-    "whatif.branchesLabel": "平行分支",
-    "whatif.activeModeLabel": "当前模式",
-    "whatif.modeMain": "主干真实落盘",
-    "whatif.modeSandbox": "沙盒隔离",
-    "whatif.modeOverlayAll": "全部平行分支叠加",
-    "whatif.showAllBranches": "显示全部平行分支",
-    "whatif.showAllOnToast": "已在画布叠加显示全部平行推演分支",
-    "whatif.showAllOffToast": "已按当前所选分支过滤画布推演节点",
+    "whatif.mainline": "现实主线",
+    "whatif.mainBranch": "现实主线",
+    "whatif.comparingAllBranch": "全方案对比中",
+    "whatif.simulatingPrefix": "推演中 · ",
+    "whatif.mainSummary": "展示真实进展，可随时对比或新建假设推演",
+    "whatif.overlayAllSummary": "正在同屏对比真实进展与全部假设方案",
+    "whatif.hypothesisPrefix": "假设：",
+    "whatif.branchSummaryPrefix": "推演方案 · ",
+    "whatif.branchesLabel": "推演方案",
+    "whatif.noBranches": "暂无推演方案",
+    "whatif.activeModeLabel": "状态",
+    "whatif.modeMain": "正式记录 · 实时保存",
+    "whatif.modeSandbox": "独立试算 · 不改动原文档",
+    "whatif.modeOverlayAll": "同屏对比全部方案",
+    "whatif.showAllBranches": "同屏对比全部方案",
+    "whatif.showAllOnToast": "已在画布同屏对比全部假设推演方案",
+    "whatif.showAllOffToast": "已恢复仅显示当前所选方案",
+    "whatif.switchedMainToast": "已回到现实主线",
+    "whatif.createdToast": "已创建假设推演方案",
     "whatif.newBranch": "+ 新建推演",
-    "whatif.mainDesc": "真实写入 cases/*.md",
-    "whatif.promoteBtn": "转正合入 .md",
-    "whatif.discardBtn": "丢弃",
-    "whatif.promotedToast": "已将平行推演分支转正合入主干案卷",
-    "whatif.discardedToast": "已丢弃沙盒推演分支",
+    "whatif.mainDesc": "正式记录（实时保存）",
+    "whatif.promoteBtn": "采纳为正式记录",
+    "whatif.discardBtn": "放弃方案",
+    "whatif.promotedToast": "已采纳该推演方案并写入正式文档",
+    "whatif.discardedToast": "已放弃该推演方案",
     "whatif.canvasChipExisting": "平行推演",
     "whatif.canvasChipCreate": "平行推演",
     "whatif.canvasChipCtaSwitch": "切换推演 ↗",
     "whatif.canvasChipCtaCreate": "在此分叉 +",
-    "whatif.canvasChipCtaMain": "回到主干 ↗",
+    "whatif.canvasChipCtaMain": "回到主线 ↗",
+    "whatif.modalTitle": "新建假设推演",
+    "whatif.modalSubtitle": "从指定节点出发推演「如果当初换一种做法会怎样」，推演过程不会改动原文档，满意后可随时采纳为正式记录",
+    "whatif.pivotLabel": "分叉起点节点",
+    "whatif.slugLabel": "推演方案标识",
+    "whatif.hypothesisLabel": "假设前提（如果当时…）",
+    "whatif.decisionLabel": "推演行动或预期结论",
+    "whatif.submitBtn": "创建并开始推演",
     "diff.badge": "变更对比 · DIFF",
     "diff.revertBtn": "还原到此变更前 (Undo)",
     "diff.closeBtn": "返回编辑",
-    "modal.whatifTitle": "新建平行推演分支 (What-If Sandbox)",
-    "modal.whatifHint": "反事实推演仅保存在 SQLite 隔离沙盒中，100% 不会污染你的真实 Markdown 案卷；推演满意后可一键「转正合入 .md」。",
-    "modal.whatifPivotLabel": "推演分叉锚点 (Pivot Node)",
-    "modal.whatifSlugLabel": "分支标识 (Branch Slug)",
-    "modal.whatifHypoLabel": "反事实假设 (Counterfactual Hypothesis)",
-    "modal.whatifDecisionLabel": "推演替代决策 / 行动 (Counterfactual Decision)",
-    "modal.whatifCreateBtn": "创建并进入平行推演",
+    "modal.whatifTitle": "新建假设推演",
+    "modal.whatifHint": "自由推演「如果换一种决定会怎样」，不会改动正式文档；推演满意后可一键「采纳为正式记录」。",
+    "modal.whatifPivotLabel": "分叉起点节点",
+    "modal.whatifSlugLabel": "推演方案标识",
+    "modal.whatifHypoLabel": "假设前提（如果当时…）",
+    "modal.whatifDecisionLabel": "推演行动或预期结论",
+    "modal.whatifCreateBtn": "创建并开始推演",
   },
   en: {
     "top.newProject": "+ Project",
@@ -649,12 +668,16 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "timeline.tabTitle": "Timeline",
     "timeline.play": "Play",
     "timeline.pause": "Pause",
-    "timeline.liveHead": "LIVE · HEAD",
-    "timeline.slicePrefix": "SLICE · ",
-    "timeline.liveSummary": "Current Cognitive State",
-    "timeline.vis": "VIS",
-    "timeline.restored": "RESTORED",
-    "timeline.falsified": "FALSIFIED",
+    "timeline.liveHead": "Latest",
+    "timeline.liveTick": "Latest",
+    "timeline.slicePrefix": "Viewing · ",
+    "timeline.liveSummary": "Showing all current progress & conclusions",
+    "timeline.tipLive": "Viewing latest state",
+    "timeline.tipHistorical": "Viewing historical state · Click to return to latest",
+    "timeline.vis": "Showing",
+    "timeline.restored": "Valid then",
+    "timeline.falsified": "Falsified",
+    "timeline.unitItems": "",
     "drawer.fullView": "Full View",
     "drawer.collapse": "Collapse",
     "modal.newProjTitle": "Create Multi-Document Project",
@@ -755,38 +778,53 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "ov.falsified": "Falsified",
     "ov.crossLinks": "Cross-Doc Links",
     "whatif.tabTitle": "What-If",
-    "whatif.mainBranch": "Mainline · main",
-    "whatif.mainSummary": "Mainline Baseline (.md Cases)",
-    "whatif.branchSummaryPrefix": "Sandbox · ",
-    "whatif.branchesLabel": "BRANCHES",
-    "whatif.activeModeLabel": "MODE",
-    "whatif.modeMain": "MAINLINE .MD",
-    "whatif.modeSandbox": "SANDBOX ONLY",
-    "whatif.modeOverlayAll": "ALL BRANCHES OVERLAY",
-    "whatif.showAllBranches": "Show All Branches",
-    "whatif.showAllOnToast": "Overlaying all parallel What-If branches on canvas",
-    "whatif.showAllOffToast": "Filtering canvas What-If nodes by active branch",
+    "whatif.mainline": "Mainline",
+    "whatif.mainBranch": "Mainline",
+    "whatif.comparingAllBranch": "Comparing All",
+    "whatif.simulatingPrefix": "Simulating · ",
+    "whatif.mainSummary": "Showing real progress · Compare or create What-If scenarios anytime",
+    "whatif.overlayAllSummary": "Comparing real progress with all What-If scenarios",
+    "whatif.hypothesisPrefix": "Hypothesis: ",
+    "whatif.branchSummaryPrefix": "Scenario · ",
+    "whatif.branchesLabel": "Scenarios",
+    "whatif.noBranches": "No scenarios yet",
+    "whatif.activeModeLabel": "Status",
+    "whatif.modeMain": "Live Record · Auto-saved",
+    "whatif.modeSandbox": "Safe Trial · Docs Untouched",
+    "whatif.modeOverlayAll": "Comparing All Scenarios",
+    "whatif.showAllBranches": "Compare All Scenarios",
+    "whatif.showAllOnToast": "Comparing all What-If scenarios on canvas",
+    "whatif.showAllOffToast": "Showing only the selected scenario",
+    "whatif.switchedMainToast": "Returned to reality mainline",
+    "whatif.createdToast": "Created What-If scenario",
     "whatif.newBranch": "+ New What-If",
-    "whatif.mainDesc": "Writes to cases/*.md",
-    "whatif.promoteBtn": "Promote to .md",
+    "whatif.mainDesc": "Live record (auto-saved)",
+    "whatif.promoteBtn": "Adopt into Record",
     "whatif.discardBtn": "Discard",
-    "whatif.promotedToast": "Promoted What-If branch into mainline .md",
-    "whatif.discardedToast": "Discarded What-If sandbox branch",
+    "whatif.promotedToast": "Adopted What-If scenario into live document",
+    "whatif.discardedToast": "Discarded What-If scenario",
     "whatif.canvasChipExisting": "WHAT-IF",
     "whatif.canvasChipCreate": "WHAT-IF",
     "whatif.canvasChipCtaSwitch": "Switch ↗",
     "whatif.canvasChipCtaCreate": "Branch +",
-    "whatif.canvasChipCtaMain": "Back to main ↗",
+    "whatif.canvasChipCtaMain": "Mainline ↗",
+    "whatif.modalTitle": "New What-If Scenario",
+    "whatif.modalSubtitle": "Explore 'what if we made a different decision' from any node without altering your live documents until you adopt it",
+    "whatif.pivotLabel": "Starting Node",
+    "whatif.slugLabel": "Scenario ID",
+    "whatif.hypothesisLabel": "Hypothesis (What if…)",
+    "whatif.decisionLabel": "Alternative Action or Outcome",
+    "whatif.submitBtn": "Create & Simulate",
     "diff.badge": "MUTATION DIFF",
     "diff.revertBtn": "Revert to Before (Undo)",
     "diff.closeBtn": "Back to Editor",
-    "modal.whatifTitle": "Create What-If Counterfactual Branch",
-    "modal.whatifHint": "Counterfactual branches live in an isolated SQLite sandbox without touching your real Markdown files until promoted.",
-    "modal.whatifPivotLabel": "Counterfactual Pivot Node",
-    "modal.whatifSlugLabel": "Branch Slug",
-    "modal.whatifHypoLabel": "Counterfactual Hypothesis",
-    "modal.whatifDecisionLabel": "Counterfactual Decision / Action",
-    "modal.whatifCreateBtn": "Create & Enter Sandbox",
+    "modal.whatifTitle": "New What-If Scenario",
+    "modal.whatifHint": "Explore counterfactual scenarios safely without touching your live documents until you adopt them.",
+    "modal.whatifPivotLabel": "Starting Node",
+    "modal.whatifSlugLabel": "Scenario ID",
+    "modal.whatifHypoLabel": "Hypothesis (What if…)",
+    "modal.whatifDecisionLabel": "Alternative Action or Outcome",
+    "modal.whatifCreateBtn": "Create & Simulate",
   },
 };
 
@@ -3912,7 +3950,7 @@ function computeDynamicTimelinePoints(): TimelineKeyframePoint[] {
   const totalNodes = SNAP?.scene?.nodes?.length ?? 0;
   points.push({
     date: null,
-    label: "LIVE",
+    label: t("timeline.liveTick"),
     summary: t("timeline.liveSummary"),
     factCount: Math.max(1, Math.round(totalNodes * 0.4)),
     noteCount: Math.max(1, Math.round(totalNodes * 0.3)),
@@ -4083,7 +4121,10 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
   if (fillEl) fillEl.style.width = `${cellCenterPct}%`;
   if (thumbEl) thumbEl.style.left = `${cellCenterPct}%`;
   if (wrapEl) wrapEl.classList.toggle("historical", isHistorical);
-  if (labelEl) labelEl.classList.toggle("historical", isHistorical);
+  if (labelEl) {
+    labelEl.classList.toggle("historical", isHistorical);
+    labelEl.title = isHistorical ? t("timeline.tipHistorical") : t("timeline.tipLive");
+  }
   if (textEl) {
     textEl.textContent = pt?.date ? `${t("timeline.slicePrefix")}${pt.date}` : t("timeline.liveHead");
   }
@@ -4118,10 +4159,19 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
     const vis = SNAP.latest_frame.active_visible_nodes_at_scrubber;
     const res = SNAP.latest_frame.restored_falsified_nodes_at_scrubber;
     const fal = SNAP.overview.falsified_nodes;
+    const unitSuffix = t("timeline.unitItems") ? ` ${escapeHtml(t("timeline.unitItems"))}` : "";
+    const restoredPillHtml =
+      res > 0
+        ? `<span class="tl-metric-pill restored-active">${escapeHtml(t("timeline.restored"))} <strong>${res}</strong>${unitSuffix}</span>`
+        : "";
+    const falsifiedPillHtml =
+      fal > 0
+        ? `<span class="tl-metric-pill">${escapeHtml(t("timeline.falsified"))} <strong>${fal}</strong>${unitSuffix}</span>`
+        : "";
     metricsEl.innerHTML = `
-      <span class="tl-metric-pill">${escapeHtml(t("timeline.vis"))} <strong>${vis}</strong></span>
-      <span class="tl-metric-pill ${res > 0 ? "restored-active" : ""}">${escapeHtml(t("timeline.restored"))} <strong>+${res}</strong></span>
-      <span class="tl-metric-pill">${escapeHtml(t("timeline.falsified"))} <strong>${fal}</strong></span>
+      <span class="tl-metric-pill">${escapeHtml(t("timeline.vis"))} <strong>${vis}</strong>${unitSuffix}</span>
+      ${restoredPillHtml}
+      ${falsifiedPillHtml}
     `;
   }
 
@@ -4181,10 +4231,14 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
           .slice(0, 6)
           .map((id) => `<span class="tl-pop-node-chip">${escapeHtml(id)}</span>`)
           .join("");
+        const countMeta =
+          currentLang === "zh"
+            ? `事实 ${pt.factCount} · 推演 ${pt.noteCount} · 决策 ${pt.decisionCount}${pt.falsifiedCount > 0 ? ` · 证伪 ${pt.falsifiedCount}` : ""}`
+            : `${pt.factCount} Facts · ${pt.noteCount} Notes · ${pt.decisionCount} Decisions${pt.falsifiedCount > 0 ? ` · ${pt.falsifiedCount} Falsified` : ""}`;
         popoverEl.innerHTML = `
           <div class="tl-pop-header">
             <strong>${escapeHtml(pt.date ?? t("timeline.liveHead"))}</strong>
-            <span>${pt.factCount}F · ${pt.noteCount}N · ${pt.decisionCount}D${pt.falsifiedCount > 0 ? ` · ${pt.falsifiedCount}X` : ""}</span>
+            <span>${escapeHtml(countMeta)}</span>
           </div>
           <div class="tl-pop-summary">${escapeHtml(pt.summary)}</div>
           <div class="tl-pop-nodes">${chips}</div>
@@ -4378,12 +4432,22 @@ function getResolvedWhatIfDetails(): WhatIfBranchDetail[] {
 let lastWhatIfDockSignature = "";
 let showAllWhatIfBranches = false;
 
+function formatWhatIfFriendlyName(branchId: string, title?: string): string {
+  const raw = (title || branchId || "").trim();
+  const stripped = raw
+    .replace(/^what-if\//i, "")
+    .replace(/^平行推演[：:\s·-]*/i, "")
+    .trim();
+  return stripped || branchId.replace(/^what-if\//i, "");
+}
+
 function renderWhatIfBottomDock(forceRebuild = false) {
   if (!SNAP) return;
   const details = getResolvedWhatIfDetails();
   const activeBranch = SNAP.active_branch_id || "main";
   const isOnWhatIf = activeBranch !== "main";
   const activeDetail = details.find((d) => d.branch_id === activeBranch);
+  const friendlyActiveName = formatWhatIfFriendlyName(activeBranch, activeDetail?.title);
 
   const countPill = document.getElementById("whatif-tab-count-pill");
   if (countPill) {
@@ -4397,26 +4461,47 @@ function renderWhatIfBottomDock(forceRebuild = false) {
 
   if (branchPillEl) {
     branchPillEl.classList.toggle("is-whatif", isOnWhatIf || showAllWhatIfBranches);
+    branchPillEl.title = isOnWhatIf
+      ? currentLang === "zh"
+        ? "点击返回现实主线"
+        : "Click to return to mainline"
+      : showAllWhatIfBranches
+        ? t("whatif.overlayAllSummary")
+        : t("whatif.mainSummary");
   }
   if (branchTextEl) {
-    branchTextEl.textContent = isOnWhatIf ? activeBranch : t("whatif.mainBranch");
+    branchTextEl.textContent = isOnWhatIf
+      ? `${t("whatif.simulatingPrefix")}${friendlyActiveName}`
+      : showAllWhatIfBranches
+        ? t("whatif.comparingAllBranch")
+        : t("whatif.mainBranch");
   }
   if (summaryEl) {
     const sumText = isOnWhatIf
-      ? activeDetail?.hypothesis || `${t("whatif.branchSummaryPrefix")}${activeBranch}`
-      : t("whatif.mainSummary");
+      ? activeDetail?.hypothesis
+        ? `${t("whatif.hypothesisPrefix")}${activeDetail.hypothesis}`
+        : `${t("whatif.branchSummaryPrefix")}${friendlyActiveName}`
+      : showAllWhatIfBranches
+        ? t("whatif.overlayAllSummary")
+        : t("whatif.mainSummary");
     summaryEl.textContent = sumText;
     summaryEl.title = sumText;
   }
   if (metricsEl) {
+    const branchCountHtml =
+      details.length > 0
+        ? currentLang === "zh"
+          ? `<span class="tl-metric-pill">共 <strong>${details.length}</strong> 个${escapeHtml(t("whatif.branchesLabel"))}</span>`
+          : `<span class="tl-metric-pill"><strong>${details.length}</strong> ${escapeHtml(t("whatif.branchesLabel"))}</span>`
+        : `<span class="tl-metric-pill">${escapeHtml(t("whatif.noBranches"))}</span>`;
     const modeLabel = showAllWhatIfBranches
       ? t("whatif.modeOverlayAll")
       : isOnWhatIf
         ? t("whatif.modeSandbox")
         : t("whatif.modeMain");
     metricsEl.innerHTML = `
-      <span class="tl-metric-pill">${escapeHtml(t("whatif.branchesLabel"))} <strong>${details.length}</strong></span>
-      <span class="tl-metric-pill ${isOnWhatIf || showAllWhatIfBranches ? "restored-active" : ""}">${escapeHtml(t("whatif.activeModeLabel"))} <strong>${escapeHtml(modeLabel)}</strong></span>
+      ${branchCountHtml}
+      <span class="tl-metric-pill ${isOnWhatIf || showAllWhatIfBranches ? "restored-active" : ""}"><strong>${escapeHtml(modeLabel)}</strong></span>
     `;
   }
 
@@ -4453,6 +4538,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
   lastWhatIfDockSignature = sig;
 
   if (details.length === 0) {
+    const safeTrialLabel = currentLang === "zh" ? "安全试算" : "SAFE TRIAL";
     trackEl.innerHTML = `
       <div class="whatif-branch-card" data-whatif-open-create="true">
         <div class="whatif-card-top">
@@ -4460,7 +4546,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
             <span class="whatif-card-dot"></span>
             <span class="whatif-card-name">${escapeHtml(t("whatif.newBranch"))}</span>
           </div>
-          <span class="whatif-card-pivot-tag">SANDBOX</span>
+          <span class="whatif-card-pivot-tag">${escapeHtml(safeTrialLabel)}</span>
         </div>
         <div class="whatif-card-hypo">${escapeHtml(t("modal.whatifHint"))}</div>
       </div>
@@ -4478,14 +4564,19 @@ function renderWhatIfBottomDock(forceRebuild = false) {
     .map((d) => {
       const isActive = d.branch_id === activeBranch;
       const cleanPivot = `#${d.pivot_node_id.replace(/^#/, "")}`;
-      const bodyText = d.hypothesis || d.title || d.branch_id;
+      const friendlyTitle = formatWhatIfFriendlyName(d.branch_id, d.title);
+      const pivotMeta =
+        currentLang === "zh"
+          ? `自 ${cleanPivot} 分叉 · ${d.node_count} 项`
+          : `From ${cleanPivot} · ${d.node_count}`;
+      const bodyText = d.hypothesis || d.title || friendlyTitle;
       return `<div class="whatif-branch-card ${isActive ? "active" : ""}" data-whatif-branch="${escapeHtml(d.branch_id)}" data-whatif-pivot="${escapeHtml(cleanPivot)}">
         <div class="whatif-card-top">
           <div class="whatif-card-title-row">
             <span class="whatif-card-dot"></span>
-            <span class="whatif-card-name" title="${escapeHtml(d.branch_id)}">${escapeHtml(d.branch_id)}</span>
+            <span class="whatif-card-name" title="${escapeHtml(d.branch_id)}">${escapeHtml(friendlyTitle)}</span>
           </div>
-          <span class="whatif-card-pivot-tag" title="Pivot ${escapeHtml(cleanPivot)}">${Icons.gitBranch}<span>${escapeHtml(cleanPivot)} · ${d.node_count}N</span></span>
+          <span class="whatif-card-pivot-tag" title="${escapeHtml(pivotMeta)}">${Icons.gitBranch}<span>${escapeHtml(pivotMeta)}</span></span>
         </div>
         <div class="whatif-card-hypo" title="${escapeHtml(bodyText)}">${escapeHtml(bodyText)}</div>
         <div class="whatif-card-footer">

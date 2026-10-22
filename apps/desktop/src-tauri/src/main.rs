@@ -7630,19 +7630,19 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
               <div class="aeon-dock-summary" id="bottom-dock-summary" data-has-summary="true">
                 <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="timeline">
-                  <span id="time-scrubber-label" title="Click to snap back to LIVE">
+                  <span id="time-scrubber-label" title="当前处于最新状态">
                     <i class="tl-led"></i>
-                    <span id="time-scrubber-text">LIVE · HEAD</span>
+                    <span id="time-scrubber-text">最新状态</span>
                   </span>
-                  <span class="tl-active-summary-badge" id="timeline-active-summary">当前全局认知截面</span>
+                  <span class="tl-active-summary-badge" id="timeline-active-summary">展示当前全部进展与结论</span>
                   <div class="timeline-metrics-strip" id="timeline-metrics-strip"></div>
                 </div>
                 <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="what-if" hidden>
-                  <span class="whatif-active-branch-pill" id="whatif-active-branch-pill" title="Click to switch back to main branch">
+                  <span class="whatif-active-branch-pill" id="whatif-active-branch-pill" title="点击返回现实主线">
                     <i class="wi-led"></i>
-                    <span id="whatif-active-branch-text">main · 现实主线</span>
+                    <span id="whatif-active-branch-text">现实主线</span>
                   </span>
-                  <span class="tl-active-summary-badge" id="whatif-active-summary">从关键节点分叉验证反事实假设</span>
+                  <span class="tl-active-summary-badge" id="whatif-active-summary">展示真实进展，可随时对比或新建假设推演</span>
                   <div class="timeline-metrics-strip" id="whatif-metrics-strip"></div>
                 </div>
               </div>
@@ -7653,17 +7653,17 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
               <div class="aeon-dock-layer-content-inner">
                 <div class="aeon-dock-panel active" id="bottom-dock-panel-timeline" role="tabpanel" data-bottom-dock-panel="timeline">
                   <div class="timeline-transport-group">
-                    <button type="button" class="tl-transport-btn" id="timeline-prev-btn" data-timeline-action="step-prev" title="Step to Previous Event">
+                    <button type="button" class="tl-transport-btn" id="timeline-prev-btn" data-timeline-action="step-prev" title="上一时间节点">
                       <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" x2="5" y1="19" y2="5"/></svg>
                     </button>
-                    <button type="button" class="tl-transport-btn" id="timeline-play-btn" data-timeline-action="play-toggle" title="Auto-Replay Bi-Temporal Evolution">
+                    <button type="button" class="tl-transport-btn" id="timeline-play-btn" data-timeline-action="play-toggle" title="自动回放时间演进">
                       <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="6 4 20 12 6 20 6 4"/></svg>
                       <span data-i18n="timeline.play">播放</span>
                     </button>
-                    <button type="button" class="tl-transport-btn" id="timeline-next-btn" data-timeline-action="step-next" title="Step to Next Event">
+                    <button type="button" class="tl-transport-btn" id="timeline-next-btn" data-timeline-action="step-next" title="下一时间节点">
                       <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></svg>
                     </button>
-                    <button type="button" class="tl-transport-btn" id="timeline-speed-btn" title="Toggle Playback Speed">1.0×</button>
+                    <button type="button" class="tl-transport-btn" id="timeline-speed-btn" title="切换回放倍速">1.0×</button>
                   </div>
 
                   <!-- Recessed Solid Vernier Ruler & Discrete Event Track -->
@@ -7680,15 +7680,15 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
                 <div class="aeon-dock-panel" id="bottom-dock-panel-whatif" role="tabpanel" data-bottom-dock-panel="what-if">
                   <div class="timeline-transport-group whatif-transport-group">
-                    <button type="button" class="tl-transport-btn active" id="whatif-main-branch-btn" data-whatif-action="switch-main" title="Switch to Reality Mainline (main)">
+                    <button type="button" class="tl-transport-btn active" id="whatif-main-branch-btn" data-whatif-action="switch-main" title="返回现实主线">
                       <i class="wi-branch-dot main"></i>
-                      <span data-i18n="whatif.mainline">现实主线 (main)</span>
+                      <span data-i18n="whatif.mainline">现实主线</span>
                     </button>
-                    <button type="button" class="tl-transport-btn whatif-show-all-btn" id="whatif-show-all-toggle-btn" data-whatif-action="toggle-show-all" data-show-all="false" aria-pressed="false" title="Overlay all parallel What-If branches on the canvas">
+                    <button type="button" class="tl-transport-btn whatif-show-all-btn" id="whatif-show-all-toggle-btn" data-whatif-action="toggle-show-all" data-show-all="false" aria-pressed="false" title="在画布同屏对比全部推演方案">
                       <i class="wi-branch-dot whatif"></i>
-                      <span data-i18n="whatif.showAllBranches">显示全部平行分支</span>
+                      <span data-i18n="whatif.showAllBranches">同屏对比全部方案</span>
                     </button>
-                    <button type="button" class="tl-transport-btn whatif-new-btn" id="whatif-new-branch-btn" data-whatif-action="open-create-modal" title="Fork Counterfactual What-If Branch from Pivot Node">
+                    <button type="button" class="tl-transport-btn whatif-new-btn" id="whatif-new-branch-btn" data-whatif-action="open-create-modal" title="从指定节点新建假设推演方案">
                       <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_git_branch_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="8" r="2.5"/><path d="M6 8.5v7"/><path d="M8.5 18H12a4 4 0 0 0 4-4v-3.5"/></svg>
                       <span data-i18n="whatif.newBranch">+ 新建推演</span>
                     </button>
@@ -8250,20 +8250,20 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     <form class="ks-modal-card" id="create-whatif-form">
       <div class="ks-modal-header">
         <div class="ks-modal-title-group">
-          <span class="ks-modal-title" data-i18n="whatif.modalTitle">新建平行沙盒推演 (What-If)</span>
-          <span class="ks-modal-subtitle" data-i18n="whatif.modalSubtitle">基于选定分叉锚点在 SQLite 沙盒中推演反事实假设，零污染主线 Markdown 文件；验证通过后可一键转正合入</span>
+          <span class="ks-modal-title" data-i18n="whatif.modalTitle">新建假设推演</span>
+          <span class="ks-modal-subtitle" data-i18n="whatif.modalSubtitle">从指定节点出发推演「如果当初换一种做法会怎样」，推演过程不会改动原文档，满意后可随时采纳为正式记录</span>
         </div>
         <button type="button" class="ks-modal-close-btn" id="close-whatif-modal-btn" title="Close (Esc)" aria-label="Close">
           <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
       </div>
       <label class="ks-form-field">
-        <span data-i18n="whatif.pivotLabel">分叉锚点节点 (Pivot Node)</span>
+        <span data-i18n="whatif.pivotLabel">分叉起点节点</span>
         <select id="whatif-pivot-select"></select>
       </label>
       <label class="ks-form-field">
         <span class="ks-form-field-head">
-          <span data-i18n="whatif.slugLabel">平行分支标识</span>
+          <span data-i18n="whatif.slugLabel">推演方案标识</span>
           <span class="ks-path-preview-pill" id="whatif-branch-preview">what-if/escrow-guard</span>
         </span>
         <div class="ks-input-affix-wrap">
@@ -8272,16 +8272,16 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         </div>
       </label>
       <label class="ks-form-field">
-        <span data-i18n="whatif.hypothesisLabel">反事实假设 (Counterfactual Hypothesis)</span>
-        <input type="text" id="whatif-hypothesis-input" placeholder="例如：假说：在签署合作意向书时要求设立三方共管账户与分期止损红线" required />
+        <span data-i18n="whatif.hypothesisLabel">假设前提（如果当时…）</span>
+        <input type="text" id="whatif-hypothesis-input" placeholder="例如：在签署合作意向书时要求设立三方共管账户与分期止损红线" required />
       </label>
       <label class="ks-form-field">
-        <span data-i18n="whatif.decisionLabel">平行推演行动 / 结论 (Counterfactual Decision)</span>
-        <textarea id="whatif-decision-input" rows="2" placeholder="例如：决策：首期仅释放 15% 资金，违约敞口降低 85% 且随时可无损熔断"></textarea>
+        <span data-i18n="whatif.decisionLabel">推演行动或预期结论</span>
+        <textarea id="whatif-decision-input" rows="2" placeholder="例如：首期仅释放 15% 资金，违约敞口降低 85% 且随时可无损熔断"></textarea>
       </label>
       <div class="ks-modal-footer">
         <button type="button" class="ks-modal-cancel-btn" id="cancel-whatif-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
-        <button type="submit" class="ks-modal-submit-btn" id="submit-whatif-modal-btn"><span data-i18n="whatif.submitBtn">创建并进入平行推演</span></button>
+        <button type="submit" class="ks-modal-submit-btn" id="submit-whatif-modal-btn"><span data-i18n="whatif.submitBtn">创建并开始推演</span></button>
       </div>
     </form>
   </div>

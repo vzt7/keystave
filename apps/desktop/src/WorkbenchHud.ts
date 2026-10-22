@@ -196,22 +196,26 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
               </div>
               <div class="aeon-dock-summary" id="bottom-dock-summary" data-has-summary="true">
                 <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="timeline">
-                  <span id="time-scrubber-label" title="Click to snap back to LIVE">
+                  <span id="time-scrubber-label" title="点击回到最新状态 (Time-Travel Scrubber)">
                     <i class="tl-led"></i>
-                    <span id="time-scrubber-text">Time-Travel Scrubber: <strong>${scrubberLabel}</strong></span>
+                    <span id="time-scrubber-text">${scrubberLabel === "LIVE" ? "最新状态" : `历史回看 · ${scrubberLabel}`}</span>
                   </span>
-                  <span class="tl-active-summary-badge" id="timeline-active-summary">当前全局认知截面</span>
+                  <span class="tl-active-summary-badge" id="timeline-active-summary">展示当前全部进展与结论</span>
                   <div class="timeline-metrics-strip" id="timeline-metrics-strip">
-                    (Visible: ${snapshot.latest_frame.active_visible_nodes_at_scrubber}, Restored: ${snapshot.latest_frame.restored_falsified_nodes_at_scrubber})
+                    <span class="tl-metric-pill">展示 <strong>${snapshot.latest_frame.active_visible_nodes_at_scrubber}</strong> 项</span>
+                    ${snapshot.latest_frame.restored_falsified_nodes_at_scrubber > 0 ? `<span class="tl-metric-pill restored-active">当时仍有效 <strong>${snapshot.latest_frame.restored_falsified_nodes_at_scrubber}</strong> 项</span>` : ""}
                   </div>
                 </div>
                 <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="what-if" hidden>
-                  <span class="whatif-active-branch-pill" id="whatif-active-branch-pill" title="Click to switch back to main branch">
+                  <span class="whatif-active-branch-pill" id="whatif-active-branch-pill" title="点击返回现实主线">
                     <i class="wi-led"></i>
-                    <span id="whatif-active-branch-text">${snapshot.active_branch_id === "main" ? "main · 现实主线" : snapshot.active_branch_id}</span>
+                    <span id="whatif-active-branch-text">${snapshot.active_branch_id === "main" ? "现实主线" : `推演中 · ${snapshot.active_branch_id.replace(/^what-if\//, "")}`}</span>
                   </span>
-                  <span class="tl-active-summary-badge" id="whatif-active-summary">从关键节点分叉验证反事实假设</span>
-                  <div class="timeline-metrics-strip" id="whatif-metrics-strip"></div>
+                  <span class="tl-active-summary-badge" id="whatif-active-summary">展示真实进展，可随时对比或新建假设推演</span>
+                  <div class="timeline-metrics-strip" id="whatif-metrics-strip">
+                    <span class="tl-metric-pill">${snapshot.what_if_branches.length > 0 ? `共 <strong>${snapshot.what_if_branches.length}</strong> 个推演方案` : "暂无推演方案"}</span>
+                    <span class="tl-metric-pill ${snapshot.active_branch_id !== "main" ? "restored-active" : ""}"><strong>${snapshot.active_branch_id === "main" ? "正式记录 · 实时保存" : "独立试算 · 不改动原文档"}</strong></span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -219,10 +223,10 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
               <div class="aeon-dock-layer-content-inner">
                 <div class="aeon-dock-panel active" id="bottom-dock-panel-timeline" role="tabpanel" data-bottom-dock-panel="timeline">
                   <div class="timeline-transport timeline-transport-group">
-                    <button type="button" class="tl-transport-btn" id="timeline-prev-btn" data-timeline-action="step-prev" title="Previous Event">|&lt;</button>
-                    <button type="button" class="tl-transport-btn" id="timeline-play-btn" data-timeline-action="play-toggle" title="Play Bi-Temporal Evolution">Play</button>
-                    <button type="button" class="tl-transport-btn" id="timeline-next-btn" data-timeline-action="step-next" title="Next Event">&gt;|</button>
-                    <button type="button" class="tl-transport-btn" id="timeline-speed-btn" title="Toggle Playback Speed">1.0×</button>
+                    <button type="button" class="tl-transport-btn" id="timeline-prev-btn" data-timeline-action="step-prev" title="上一时间节点">|&lt;</button>
+                    <button type="button" class="tl-transport-btn" id="timeline-play-btn" data-timeline-action="play-toggle" title="自动回放时间演进">Play</button>
+                    <button type="button" class="tl-transport-btn" id="timeline-next-btn" data-timeline-action="step-next" title="下一时间节点">&gt;|</button>
+                    <button type="button" class="tl-transport-btn" id="timeline-speed-btn" title="切换回放倍速">1.0×</button>
                   </div>
                   <div class="kinetic-track-wrap" id="kinetic-track-wrap">
                     <div class="kinetic-track-rail">
@@ -236,15 +240,15 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
                 </div>
                 <div class="aeon-dock-panel" id="bottom-dock-panel-whatif" role="tabpanel" data-bottom-dock-panel="what-if">
                   <div class="timeline-transport-group whatif-transport-group">
-                    <button type="button" class="tl-transport-btn active" id="whatif-main-branch-btn" data-whatif-action="switch-main" title="Switch to Reality Mainline (main)">
+                    <button type="button" class="tl-transport-btn active" id="whatif-main-branch-btn" data-whatif-action="switch-main" title="返回现实主线">
                       <i class="wi-branch-dot main"></i>
-                      <span data-i18n="whatif.mainline">现实主线 (main)</span>
+                      <span data-i18n="whatif.mainline">现实主线</span>
                     </button>
-                    <button type="button" class="tl-transport-btn whatif-show-all-btn" id="whatif-show-all-toggle-btn" data-whatif-action="toggle-show-all" data-show-all="false" aria-pressed="false" title="Overlay all parallel What-If branches on the canvas">
+                    <button type="button" class="tl-transport-btn whatif-show-all-btn" id="whatif-show-all-toggle-btn" data-whatif-action="toggle-show-all" data-show-all="false" aria-pressed="false" title="在画布同屏对比全部推演方案">
                       <i class="wi-branch-dot whatif"></i>
-                      <span data-i18n="whatif.showAllBranches">显示全部平行分支</span>
+                      <span data-i18n="whatif.showAllBranches">同屏对比全部方案</span>
                     </button>
-                    <button type="button" class="tl-transport-btn whatif-new-btn" id="whatif-new-branch-btn" data-whatif-action="open-create-modal" title="Fork Counterfactual What-If Branch from Pivot Node">
+                    <button type="button" class="tl-transport-btn whatif-new-btn" id="whatif-new-branch-btn" data-whatif-action="open-create-modal" title="从指定节点新建假设推演方案">
                       <span data-i18n="whatif.newBranch">+ 新建推演</span>
                     </button>
                   </div>
@@ -379,8 +383,8 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
     <form class="ks-modal-card" id="create-whatif-form">
       <div class="ks-modal-header">
         <div class="ks-modal-title-group">
-          <span class="ks-modal-title" data-i18n="whatif.modalTitle">新建平行沙盒推演 (What-If)</span>
-          <span class="ks-modal-subtitle" data-i18n="whatif.modalSubtitle">基于选定分叉锚点在 SQLite 沙盒中推演反事实假设，零污染主线 Markdown 文件；验证通过后可一键转正合入</span>
+          <span class="ks-modal-title" data-i18n="whatif.modalTitle">新建假设推演</span>
+          <span class="ks-modal-subtitle" data-i18n="whatif.modalSubtitle">从指定节点出发推演「如果当初换一种做法会怎样」，推演过程不会改动原文档，满意后可随时采纳为正式记录</span>
         </div>
         <button type="button" class="ks-modal-close-btn" id="close-whatif-modal-btn" aria-label="Close"></button>
       </div>

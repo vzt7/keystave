@@ -2581,6 +2581,9 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
   assert.ok(html.includes('id="bottom-dock-tab-whatif"'));
   assert.ok(html.includes('data-bottom-dock-tab="what-if"'));
   assert.ok(html.includes('data-bottom-dock-summary-for="what-if"'));
+  assert.ok(html.includes("展示当前全部进展与结论"));
+  assert.ok(html.includes("展示真实进展，可随时对比或新建假设推演"));
+  assert.ok(html.includes("正式记录 · 实时保存"));
   assert.ok(html.includes('id="bottom-dock-panel-whatif"'));
   assert.ok(html.includes('data-bottom-dock-panel="what-if"'));
   assert.ok(html.includes('id="whatif-main-branch-btn"'));

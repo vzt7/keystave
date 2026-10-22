@@ -460,30 +460,30 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "ov.falsified": "已证伪",
     "ov.crossLinks": "跨卷因果",
     "whatif.tabTitle": "平行推演",
-    "whatif.mainline": "现实主线",
-    "whatif.mainBranch": "现实主线",
+    "whatif.mainline": "主线",
+    "whatif.mainBranch": "主线",
     "whatif.comparingAllBranch": "全方案对比中",
     "whatif.simulatingPrefix": "推演中 · ",
-    "whatif.mainSummary": "展示真实进展，可随时对比或新建假设推演",
-    "whatif.overlayAllSummary": "正在同屏对比真实进展与全部假设方案",
+    "whatif.mainSummary": "当前处于主线视图，可随时对比或新建平行方案",
+    "whatif.overlayAllSummary": "正在同屏对比主线与全部平行方案",
     "whatif.hypothesisPrefix": "假设：",
     "whatif.branchSummaryPrefix": "推演方案 · ",
     "whatif.branchesLabel": "推演方案",
     "whatif.noBranches": "暂无推演方案",
     "whatif.activeModeLabel": "状态",
-    "whatif.modeMain": "正式记录 · 实时保存",
+    "whatif.modeMain": "主线内容 · 实时保存",
     "whatif.modeSandbox": "独立试算 · 不改动原文档",
     "whatif.modeOverlayAll": "同屏对比全部方案",
     "whatif.showAllBranches": "同屏对比全部方案",
     "whatif.showAllOnToast": "已在画布同屏对比全部假设推演方案",
     "whatif.showAllOffToast": "已恢复仅显示当前所选方案",
-    "whatif.switchedMainToast": "已回到现实主线",
+    "whatif.switchedMainToast": "已回到主线",
     "whatif.createdToast": "已创建假设推演方案",
     "whatif.newBranch": "+ 新建推演",
-    "whatif.mainDesc": "正式记录（实时保存）",
-    "whatif.promoteBtn": "采纳为正式记录",
+    "whatif.mainDesc": "主线内容（实时保存）",
+    "whatif.promoteBtn": "合入主线",
     "whatif.discardBtn": "放弃方案",
-    "whatif.promotedToast": "已采纳该推演方案并写入正式文档",
+    "whatif.promotedToast": "已将该推演方案合入主线",
     "whatif.discardedToast": "已放弃该推演方案",
     "whatif.canvasChipExisting": "平行推演",
     "whatif.canvasChipCreate": "平行推演",
@@ -491,7 +491,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "whatif.canvasChipCtaCreate": "在此分叉 +",
     "whatif.canvasChipCtaMain": "回到主线 ↗",
     "whatif.modalTitle": "新建假设推演",
-    "whatif.modalSubtitle": "从指定节点出发推演「如果当初换一种做法会怎样」，推演过程不会改动原文档，满意后可随时采纳为正式记录",
+    "whatif.modalSubtitle": "从指定节点出发推演「如果当初换一种做法会怎样」，推演过程不会改动原文档，满意后可随时合入主线",
     "whatif.pivotLabel": "分叉起点节点",
     "whatif.slugLabel": "推演方案标识",
     "whatif.hypothesisLabel": "假设前提（如果当时…）",
@@ -501,7 +501,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "diff.revertBtn": "还原到此变更前 (Undo)",
     "diff.closeBtn": "返回编辑",
     "modal.whatifTitle": "新建假设推演",
-    "modal.whatifHint": "自由推演「如果换一种决定会怎样」，不会改动正式文档；推演满意后可一键「采纳为正式记录」。",
+    "modal.whatifHint": "自由推演「如果换一种决定会怎样」，不会改动主线文档；推演满意后可一键「合入主线」。",
     "modal.whatifPivotLabel": "分叉起点节点",
     "modal.whatifSlugLabel": "推演方案标识",
     "modal.whatifHypoLabel": "假设前提（如果当时…）",
@@ -782,26 +782,26 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "whatif.mainBranch": "Mainline",
     "whatif.comparingAllBranch": "Comparing All",
     "whatif.simulatingPrefix": "Simulating · ",
-    "whatif.mainSummary": "Showing real progress · Compare or create What-If scenarios anytime",
-    "whatif.overlayAllSummary": "Comparing real progress with all What-If scenarios",
+    "whatif.mainSummary": "Viewing mainline · Compare or create parallel scenarios anytime",
+    "whatif.overlayAllSummary": "Comparing mainline with all parallel scenarios",
     "whatif.hypothesisPrefix": "Hypothesis: ",
     "whatif.branchSummaryPrefix": "Scenario · ",
     "whatif.branchesLabel": "Scenarios",
     "whatif.noBranches": "No scenarios yet",
     "whatif.activeModeLabel": "Status",
-    "whatif.modeMain": "Live Record · Auto-saved",
+    "whatif.modeMain": "Mainline · Auto-saved",
     "whatif.modeSandbox": "Safe Trial · Docs Untouched",
     "whatif.modeOverlayAll": "Comparing All Scenarios",
     "whatif.showAllBranches": "Compare All Scenarios",
     "whatif.showAllOnToast": "Comparing all What-If scenarios on canvas",
     "whatif.showAllOffToast": "Showing only the selected scenario",
-    "whatif.switchedMainToast": "Returned to reality mainline",
+    "whatif.switchedMainToast": "Returned to mainline",
     "whatif.createdToast": "Created What-If scenario",
     "whatif.newBranch": "+ New What-If",
-    "whatif.mainDesc": "Live record (auto-saved)",
-    "whatif.promoteBtn": "Adopt into Record",
+    "whatif.mainDesc": "Mainline (auto-saved)",
+    "whatif.promoteBtn": "Merge into Mainline",
     "whatif.discardBtn": "Discard",
-    "whatif.promotedToast": "Adopted What-If scenario into live document",
+    "whatif.promotedToast": "Merged scenario into mainline",
     "whatif.discardedToast": "Discarded What-If scenario",
     "whatif.canvasChipExisting": "WHAT-IF",
     "whatif.canvasChipCreate": "WHAT-IF",
@@ -809,7 +809,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "whatif.canvasChipCtaCreate": "Branch +",
     "whatif.canvasChipCtaMain": "Mainline ↗",
     "whatif.modalTitle": "New What-If Scenario",
-    "whatif.modalSubtitle": "Explore 'what if we made a different decision' from any node without altering your live documents until you adopt it",
+    "whatif.modalSubtitle": "Explore 'what if we made a different decision' from any node without altering mainline documents until you merge it",
     "whatif.pivotLabel": "Starting Node",
     "whatif.slugLabel": "Scenario ID",
     "whatif.hypothesisLabel": "Hypothesis (What if…)",
@@ -819,7 +819,7 @@ const I18N: Record<LangCode, Record<string, string>> = {
     "diff.revertBtn": "Revert to Before (Undo)",
     "diff.closeBtn": "Back to Editor",
     "modal.whatifTitle": "New What-If Scenario",
-    "modal.whatifHint": "Explore counterfactual scenarios safely without touching your live documents until you adopt them.",
+    "modal.whatifHint": "Explore counterfactual scenarios safely without touching mainline documents until you merge them.",
     "modal.whatifPivotLabel": "Starting Node",
     "modal.whatifSlugLabel": "Scenario ID",
     "modal.whatifHypoLabel": "Hypothesis (What if…)",
@@ -893,6 +893,7 @@ export function applyLanguage(lang: LangCode) {
   syncRightDrawerToggleBtn();
   syncWorkspaceUi();
   syncDrawerViewSegSlider(false);
+  syncBottomDockTabSlider(false);
 }
 
 function syncSettingsSummaryPill() {
@@ -1313,6 +1314,7 @@ export function setActiveBottomDockTab(tabId: string) {
       btn.classList.toggle("active", isMatch);
       btn.setAttribute("aria-selected", isMatch ? "true" : "false");
     });
+  syncBottomDockTabSlider(true);
   document
     .querySelectorAll<HTMLElement>("#bottom-dock-content-drawer [data-bottom-dock-panel]")
     .forEach((panel) => {
@@ -4468,7 +4470,11 @@ function renderWhatIfBottomDock(forceRebuild = false) {
 
   const countPill = document.getElementById("whatif-tab-count-pill");
   if (countPill) {
-    countPill.textContent = String(details.length);
+    const nextCountText = String(details.length);
+    if (countPill.textContent !== nextCountText) {
+      countPill.textContent = nextCountText;
+      syncBottomDockTabSlider(false);
+    }
   }
 
   const branchPillEl = document.getElementById("whatif-active-branch-pill");
@@ -4480,7 +4486,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
     branchPillEl.classList.toggle("is-whatif", isOnWhatIf || showAllWhatIfBranches);
     branchPillEl.title = isOnWhatIf
       ? currentLang === "zh"
-        ? "点击返回现实主线"
+        ? "点击返回主线"
         : "Click to return to mainline"
       : showAllWhatIfBranches
         ? t("whatif.overlayAllSummary")
@@ -5992,6 +5998,49 @@ export function syncDrawerViewSegSlider(scrollActiveIntoView = false) {
       segEl.scrollLeft = Math.min(
         segEl.scrollWidth - segEl.clientWidth,
         btnRight - segEl.clientWidth + pad,
+      );
+    }
+  }
+}
+
+export function syncBottomDockTabSlider(scrollActiveIntoView = false) {
+  if (typeof document === "undefined") return;
+  const tabsEl =
+    document.getElementById("bottom-dock-tabs") ??
+    document.querySelector<HTMLElement>(".aeon-dock-tabs");
+  if (!tabsEl) return;
+  const buttons = Array.from(tabsEl.querySelectorAll<HTMLElement>(".aeon-dock-tab-btn"));
+  if (buttons.length === 0) return;
+
+  let activeIdx = buttons.findIndex((b) => b.classList.contains("active"));
+  if (activeIdx < 0) {
+    activeIdx = 0;
+  }
+  const style = computeDrawerSegSliderStyle(
+    activeIdx,
+    buttons.map((b) => ({
+      offsetLeft: b.offsetLeft,
+      offsetWidth: b.offsetWidth,
+    })),
+  );
+  if (style) {
+    tabsEl.style.setProperty("--dock-slider-w", `${style.widthPx}px`);
+    tabsEl.style.setProperty("--dock-slider-x", `${style.translateXPx}px`);
+  }
+
+  const activeBtn = buttons[activeIdx];
+  if (scrollActiveIntoView && activeBtn && tabsEl.scrollWidth > tabsEl.clientWidth) {
+    const btnLeft = activeBtn.offsetLeft;
+    const btnRight = btnLeft + activeBtn.offsetWidth;
+    const viewLeft = tabsEl.scrollLeft;
+    const viewRight = viewLeft + tabsEl.clientWidth;
+    const pad = 6;
+    if (btnLeft - pad < viewLeft) {
+      tabsEl.scrollLeft = Math.max(0, btnLeft - pad);
+    } else if (btnRight + pad > viewRight) {
+      tabsEl.scrollLeft = Math.min(
+        tabsEl.scrollWidth - tabsEl.clientWidth,
+        btnRight - tabsEl.clientWidth + pad,
       );
     }
   }
@@ -17643,6 +17692,25 @@ if (typeof window !== "undefined") {
           applyBottomDockOpenState("click_inside");
         });
       });
+    if (typeof ResizeObserver !== "undefined") {
+      const dockTabsRo = new ResizeObserver(() => {
+        syncBottomDockTabSlider(false);
+      });
+      dockTabsRo.observe(bottomDockTabsEl);
+      bottomDockTabsEl.querySelectorAll<HTMLElement>(".aeon-dock-tab-btn").forEach((btn) => {
+        dockTabsRo.observe(btn);
+      });
+    }
+    if (typeof MutationObserver !== "undefined") {
+      const dockTabsMo = new MutationObserver(() => {
+        syncBottomDockTabSlider(false);
+      });
+      dockTabsMo.observe(bottomDockTabsEl, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
+    }
   }
   document.addEventListener("mousedown", (ev) => {
     if (!bottomDockOpenState.isOpen && !bottomDockOpenState.pinnedByClick) return;

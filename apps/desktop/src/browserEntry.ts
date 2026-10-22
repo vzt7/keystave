@@ -5,6 +5,8 @@ import {
   Decoration,
   type DecorationSet,
   EditorView,
+  drawSelection,
+  dropCursor,
   highlightActiveLine,
   keymap,
   lineNumbers,
@@ -206,13 +208,13 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "top.editing": "编辑中...",
     "top.syncing": "同步中...",
     "top.undo": "撤销",
-    "theme.maquette": "宇宙星轨（默认）",
+    "theme.maquette": "宇宙星轨",
     "theme.glass": "天空浮岛",
     "theme.tabletop": "赛博夜城",
     "theme.terrain": "纪念碑绿洲",
-    "layout.dag": "按逻辑层级排列（推荐）",
-    "layout.chrono": "按时间先后排列",
-    "layout.radial": "按核心主题聚合",
+    "layout.dag": "逻辑层级排列",
+    "layout.chrono": "时间先后排列",
+    "layout.radial": "核心主题聚合",
     "layout.matrix": "紧凑网格平铺",
     "layout.resetCustom": "重置自由拖拽位置",
     "layout.short.dag_layered": "分层",
@@ -370,7 +372,7 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "modal.projName": "项目名称",
     "modal.projMode": "适用场景",
     "modal.projDesc": "项目简介",
-    "mode.decisionOs": "综合推演与决策规划（默认）",
+    "mode.decisionOs": "综合推演与决策规划",
     "mode.narrativeEngine": "多线叙事与内容创作",
     "mode.adrArchitect": "技术架构与方案演进",
     "modal.createBtn": "创建并进入项目",
@@ -403,12 +405,12 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "settings.themeDesc": "切换画布与 3D 视图的整体配色和视觉风格",
     "settings.edgeIntensityLabel": "连线高亮方式",
     "settings.edgeIntensityDesc": "控制节点之间关联连线在日常浏览时的显示强度",
-    "settings.edgeFocusReactive": "智能高亮关键连线（推荐）",
+    "settings.edgeFocusReactive": "智能高亮关键连线",
     "settings.edgeMinimal": "仅显示当前选中连线",
     "settings.edgeFull": "始终显示全部连线",
     "settings.paddingLabel": "分组区域留白",
     "settings.paddingDesc": "调整不同文档分组在画布上的间距，避免卡片显得拥挤",
-    "settings.padSpacious": "宽松（推荐）",
+    "settings.padSpacious": "宽松",
     "settings.padStandard": "适中",
     "settings.padCompact": "紧凑",
     "agent.hijackBadge": "推荐使用 MCP 连接外部 AI · 内置模型尚未开启",
@@ -549,11 +551,11 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "help.scEsc": "Close dialog / Dismiss panel",
     "help.clickAway": "Click empty canvas to dismiss panel",
     "top.undo": "Undo",
-    "theme.maquette": "Deep Cosmos (Default)",
-    "theme.glass": "Celestial Sky Island",
+    "theme.maquette": "Deep Cosmos",
+    "theme.glass": "Celestial Sky",
     "theme.tabletop": "Cyber Metropolis",
     "theme.terrain": "Monument Oasis",
-    "layout.dag": "Logical Hierarchy (Recommended)",
+    "layout.dag": "Logical Hierarchy",
     "layout.chrono": "Chronological Order",
     "layout.radial": "Topic Hub",
     "layout.matrix": "Compact Grid",
@@ -699,7 +701,7 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "modal.projName": "Project Name",
     "modal.projMode": "Template Mode",
     "modal.projDesc": "Project Summary",
-    "mode.decisionOs": "Planning & Decision Analysis (Default)",
+    "mode.decisionOs": "Planning & Decision Analysis",
     "mode.narrativeEngine": "Narrative & Worldbuilding",
     "mode.adrArchitect": "System Architecture & Engineering",
     "modal.createBtn": "Create & Open Project",
@@ -732,12 +734,12 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "settings.themeDesc": "Choose the color palette and visual style for the canvas and 3D views",
     "settings.edgeIntensityLabel": "Connection Line Visibility",
     "settings.edgeIntensityDesc": "Control how prominently links are displayed while browsing the canvas",
-    "settings.edgeFocusReactive": "Smart Highlight (Recommended)",
+    "settings.edgeFocusReactive": "Smart Highlight",
     "settings.edgeMinimal": "Selected Node Only",
     "settings.edgeFull": "Always Show All Lines",
     "settings.paddingLabel": "Document Group Spacing",
     "settings.paddingDesc": "Adjust the breathing room around document groups on the canvas",
-    "settings.padSpacious": "Spacious (Recommended)",
+    "settings.padSpacious": "Spacious",
     "settings.padStandard": "Standard",
     "settings.padCompact": "Compact",
     "agent.hijackBadge": "MCP Recommended · Built-in Model Not Enabled",
@@ -3621,6 +3623,8 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
       lineNumbers({
         formatNumber: (lineNo) => String(lineNo + currentFrontmatterLineCount),
       }),
+      drawSelection({ cursorBlinkRate: 530 }),
+      dropCursor(),
       highlightActiveLine(),
       history(),
       markdown(),
@@ -3694,6 +3698,20 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
   editorView = new EditorView({
     state: startState,
     parent: mountEl,
+  });
+
+  mountEl.addEventListener("mousedown", (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (!target || !editorView) return;
+    // Clicking in empty padding/host space below `.cm-content` focuses the editor at document end
+    if (target === mountEl || target.classList.contains("cm-scroller") || target.classList.contains("cm-editor")) {
+      requestAnimationFrame(() => {
+        if (!editorView) return;
+        const endPos = editorView.state.doc.length;
+        editorView.dispatch({ selection: { anchor: endPos, head: endPos } });
+        editorView.focus();
+      });
+    }
   });
 
   mountEl.addEventListener("click", (ev) => {
@@ -4797,7 +4815,12 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
     }
   }
 
-  const docCardsHtml = SNAP.vault_files
+  const orderedVaultFiles = [...SNAP.vault_files].sort((a, b) => {
+    const rank = (k: string) => (k === "case" ? 0 : k === "principle" ? 1 : 2);
+    return rank(a.kind) - rank(b.kind);
+  });
+
+  const docCardsHtml = orderedVaultFiles
     .map((vf) => {
       const isSource = vf.kind === "source";
       const docNodes = isSource
@@ -5067,8 +5090,8 @@ function syncUnifiedToolbarDropdownUi() {
 
   // 1. Sync Layout Button & Droplist (clicking an already-active layout resets custom positions)
   const layoutBtnEl = document.getElementById("layout-cycle-btn");
-  if (layoutBtnEl && !layoutBtnEl.style.minWidth) {
-    layoutBtnEl.style.minWidth = "196px";
+  if (layoutBtnEl) {
+    layoutBtnEl.style.removeProperty("min-width");
   }
   const layoutLabelEl = document.getElementById("layout-trigger-label");
   if (layoutLabelEl) {
@@ -5090,8 +5113,8 @@ function syncUnifiedToolbarDropdownUi() {
   // 2. Sync External Canvas Theme Button & Droplist (`#theme-dropdown-wrap`)
   const activeThemeId = SNAP?.active_theme_id || "maquette";
   const themeBtnEl = document.getElementById("theme-cycle-btn");
-  if (themeBtnEl && !themeBtnEl.style.minWidth) {
-    themeBtnEl.style.minWidth = "138px";
+  if (themeBtnEl) {
+    themeBtnEl.style.removeProperty("min-width");
   }
   const themeLabelEl = document.getElementById("theme-trigger-label");
   if (themeLabelEl) {
@@ -5109,8 +5132,8 @@ function syncUnifiedToolbarDropdownUi() {
 
   // 3. Sync 2D/3D/View Button & Droplist
   const viewBtnEl = document.getElementById("view-mode-cycle-btn");
-  if (viewBtnEl && !viewBtnEl.style.minWidth) {
-    viewBtnEl.style.minWidth = "174px";
+  if (viewBtnEl) {
+    viewBtnEl.style.removeProperty("min-width");
   }
   const viewLabelEl = document.getElementById("view-mode-trigger-label");
   const viewBadgeEl = document.getElementById("view-mode-angle-badge");
@@ -5445,16 +5468,16 @@ function syncWorkspaceUi() {
         ...caseFiles.map(renderFileItem),
       );
     }
-    if (sourceFiles.length > 0) {
-      groupsHtml.push(
-        `<li class="tree-group-header source-tier"><span>${escapeHtml(t("sidebar.groupSources"))}</span><span class="tree-group-count">${sourceFiles.length}</span></li>`,
-        ...sourceFiles.map(renderFileItem),
-      );
-    }
     if (principleFiles.length > 0) {
       groupsHtml.push(
         `<li class="tree-group-header principle-tier"><span>${escapeHtml(t("sidebar.groupPrinciples"))}</span><span class="tree-group-count">${principleFiles.length}</span></li>`,
         ...principleFiles.map(renderFileItem),
+      );
+    }
+    if (sourceFiles.length > 0) {
+      groupsHtml.push(
+        `<li class="tree-group-header source-tier"><span>${escapeHtml(t("sidebar.groupSources"))}</span><span class="tree-group-count">${sourceFiles.length}</span></li>`,
+        ...sourceFiles.map(renderFileItem),
       );
     }
 

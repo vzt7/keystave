@@ -2775,6 +2775,35 @@ test("i18n dictionary covers every data-i18n* attribute and t()/tf() key without
       `Expected user-facing zh copy not to contain narrow/internal term "${forbidden}"`,
     );
   }
+
+  // Toolbar labels for layout and theme are concise without parenthetical (默认)/(推荐) suffixes
+  assert.equal(I18N.zh["theme.maquette"], "宇宙星轨");
+  assert.equal(I18N.zh["layout.dag"], "逻辑层级排列");
+  assert.equal(I18N.zh["layout.chrono"], "时间先后排列");
+  assert.equal(I18N.zh["layout.radial"], "核心主题聚合");
+  assert.equal(I18N.zh["layout.matrix"], "紧凑网格平铺");
+  assert.equal(I18N.en["theme.maquette"], "Deep Cosmos");
+  assert.equal(I18N.en["layout.dag"], "Logical Hierarchy");
+
+  // Bottom-left settings button in ribbon uses gear icon (mgc_settings_1_line)
+  assert.ok(
+    mainRs.includes('id="ribbon-settings-btn"') &&
+      mainRs.includes('data-mgc="mgc_settings_1_line"'),
+  );
+
+  // CodeMirror 6 editor enables drawSelection blinking caret and text cursor styling
+  assert.ok(browserTs.includes("drawSelection({ cursorBlinkRate: 530 })"));
+  assert.ok(mainRs.includes("caret-color: #FAF9F5 !important;"));
+  assert.ok(mainRs.includes("cursor: text !important;"));
+
+  // Sidebar document groups order: cases -> principles -> sources
+  const casesIdx = browserTs.indexOf('t("sidebar.groupCases")');
+  const principlesIdx = browserTs.indexOf('t("sidebar.groupPrinciples")');
+  const sourcesIdx = browserTs.indexOf('t("sidebar.groupSources")');
+  assert.ok(
+    casesIdx > 0 && principlesIdx > casesIdx && sourcesIdx > principlesIdx,
+    "Expected sidebar document groups to be ordered: cases -> principles -> sources",
+  );
 });
 
 

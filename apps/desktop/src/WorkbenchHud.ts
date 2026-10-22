@@ -14,7 +14,12 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
     return `<button data-ipc="set_viewport_dimension" data-dimension="${dim}" data-view-preset="${preset}" class="dim-btn ${isActive ? "active" : ""}">${label}</button>`;
   };
 
-  const fileListHtml = snapshot.vault_files
+  const orderedFiles = [...snapshot.vault_files].sort((a, b) => {
+    const rank = (k: string) => (k === "case" ? 0 : k === "principle" ? 1 : 2);
+    return rank(a.kind) - rank(b.kind);
+  });
+
+  const fileListHtml = orderedFiles
     .map(
       (f) => `
       <li class="vault-file-item ${f.rel_path === snapshot.active_file_path ? "active" : ""}" data-ipc="open_markdown_file" data-rel-path="${f.rel_path}" data-file-kind="${f.kind}" data-tooltip-title="${f.rel_path}" title="${f.rel_path}">
@@ -102,10 +107,10 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       </div>
       <div class="ks-toolbar-dropdown theme-dropdown" id="theme-dropdown-wrap" data-hover-droplist="true" data-click-action="cycle-theme">
         <button type="button" class="ks-toolbar-trigger-btn" id="theme-cycle-btn" data-theme-switcher="true">
-          <span id="theme-trigger-label">宇宙星轨（默认）</span>
+          <span id="theme-trigger-label">宇宙星轨</span>
         </button>
         <div class="ks-toolbar-droplist" id="theme-droplist-menu" role="menu">
-          <button type="button" class="ks-droplist-item active" data-theme-opt="maquette">宇宙星轨（默认）</button>
+          <button type="button" class="ks-droplist-item active" data-theme-opt="maquette">宇宙星轨</button>
           <button type="button" class="ks-droplist-item" data-theme-opt="glass">天空浮岛</button>
           <button type="button" class="ks-droplist-item" data-theme-opt="tabletop">赛博夜城</button>
           <button type="button" class="ks-droplist-item" data-theme-opt="terrain">纪念碑绿洲</button>
@@ -424,9 +429,9 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <div class="ks-settings-group-title" data-i18n="settings.groupSandbox">画布与视图偏好</div>
         <div class="ks-settings-row">
           <select id="settings-layout-select">
-            <option value="dag_layered">按因果层级排列（推荐）</option>
-            <option value="chronological">按时间先后排列</option>
-            <option value="radial_hub">按核心主体聚合</option>
+            <option value="dag_layered">逻辑层级排列</option>
+            <option value="chronological">时间先后排列</option>
+            <option value="radial_hub">核心主题聚合</option>
             <option value="compact_matrix">紧凑网格平铺</option>
           </select>
         </div>

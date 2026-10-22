@@ -2726,3 +2726,55 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
   assert.equal(client.getSnapshot().what_if_branches.includes("what-if/accept-offer"), false);
 });
 
+test("i18n dictionary covers every data-i18n* attribute and t()/tf() key without raw key fallback or narrow jargon", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const { I18N } = await import("./browserEntry.ts");
+
+  const srcDir = path.dirname(new URL(import.meta.url).pathname);
+  const mainRs = fs.readFileSync(path.resolve(srcDir, "../src-tauri/src/main.rs"), "utf8");
+  const hudTs = fs.readFileSync(path.resolve(srcDir, "./WorkbenchHud.ts"), "utf8");
+  const browserTs = fs.readFileSync(path.resolve(srcDir, "./browserEntry.ts"), "utf8");
+
+  const requiredKeys = new Set<string>();
+  const attrRegex = /data-i18n(?:-placeholder|-title)?="([^"]+)"/g;
+  for (const content of [mainRs, hudTs, browserTs]) {
+    let m: RegExpExecArray | null;
+    while ((m = attrRegex.exec(content)) !== null) {
+      requiredKeys.add(m[1]);
+    }
+  }
+
+  const callRegex = /\btf?\(\s*"([a-zA-Z0-9_.]+)"/g;
+  {
+    let m: RegExpExecArray | null;
+    while ((m = callRegex.exec(browserTs)) !== null) {
+      requiredKeys.add(m[1]);
+    }
+  }
+
+  assert.ok(requiredKeys.size >= 140, `Expected >= 140 i18n keys, found ${requiredKeys.size}`);
+
+  for (const key of requiredKeys) {
+    assert.ok(
+      typeof I18N.zh[key] === "string" && I18N.zh[key] !== key && I18N.zh[key].trim().length > 0,
+      `Missing or raw-key zh translation for "${key}"`,
+    );
+    assert.ok(
+      typeof I18N.en[key] === "string" && I18N.en[key] !== key,
+      `Missing or raw-key en translation for "${key}"`,
+    );
+  }
+
+  // Ensure narrow scenario-specific or internal system terms are not in user-facing zh copy
+  const allZhCopy = Object.values(I18N.zh).join("\n");
+  for (const forbidden of ["现实主线", "反事实", "双时态", "项目案卷", "主干 .md"]) {
+    assert.equal(
+      allZhCopy.includes(forbidden),
+      false,
+      `Expected user-facing zh copy not to contain narrow/internal term "${forbidden}"`,
+    );
+  }
+});
+
+

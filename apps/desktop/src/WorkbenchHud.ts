@@ -161,7 +161,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
                 <span class="scope-doc-count" id="scope-doc-count">${snapshot.vault_files.length}</span>
               </button>
               <div class="ks-toolbar-droplist ks-droplist-left" id="scope-droplist-menu" role="menu">
-                <div class="ks-droplist-header" data-i18n="canvas.scopeHeader">文档视野范围 (Document Scope)</div>
+                <div class="ks-droplist-header" data-i18n="canvas.scopeHeader">显示范围</div>
                 <button type="button" class="ks-droplist-item active" data-scope-opt="project">全部文档</button>
                 <button type="button" class="ks-droplist-item" data-scope-opt="file">当前文档</button>
               </div>
@@ -314,18 +314,19 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <div class="ap-byok-hijack" id="agent-byok-hijack-view" data-byok-hijack-view="mcp-first-onboarding">
             <div class="ap-hijack-sheet">
               <div class="ap-hijack-badge-row">
-                <span class="ap-hijack-status-tag" id="agent-hijack-status-tag">内置 BYOK 未启用 · 优先走 MCP</span>
-                <button type="button" class="ks-btn" id="agent-hijack-open-mcp-btn">MCP 协同设置</button>
+                <span class="ap-hijack-status-tag" id="agent-hijack-status-tag" data-i18n="agent.hijackBadge">内置对话模型未开启 · 推荐使用外部 AI 工具</span>
+                <button type="button" class="ks-btn" id="agent-hijack-open-mcp-btn"><span data-i18n="agent.hijackOpenMcp">MCP 接入设置</span></button>
               </div>
-              <div class="ap-hijack-title">优先通过 MCP 接入外部主力 Agent</div>
-              <div class="ap-hijack-desc">Keystone 推荐将 Claude Code、Cursor 或 Codex CLI 通过 stdio MCP 接入本地因果库；内置助理仅作为 BYOK 兜底方案。</div>
+              <div class="ap-hijack-title" data-i18n="agent.hijackTitle">连接你常用的 AI 工具，或开启内置对话模型</div>
+              <div class="ap-hijack-desc" data-i18n="agent.hijackDesc">推荐将 Claude Code、Cursor 或 Codex CLI 通过 MCP 直接连接到当前项目，无需重复配置密钥；也可以开启内置模型在右侧直接对话。</div>
               <div class="ap-hijack-mcp-list">
                 <button type="button" class="ks-btn" data-copy-mcp="claude_code">Claude Code</button>
                 <button type="button" class="ks-btn" data-copy-mcp="cursor">Cursor</button>
                 <button type="button" class="ks-btn" data-copy-mcp="codex">Codex CLI</button>
               </div>
               <div class="ap-hijack-fallback-bar">
-                <button type="button" class="ks-btn cmdk-trigger" id="agent-hijack-open-byok-btn">配置内置 BYOK 兜底 →</button>
+                <span class="ap-hijack-fallback-label" data-i18n="agent.hijackFallbackHint">如果你没有使用外部 AI 工具，也可以配置内置模型在右侧直接对话。</span>
+                <button type="button" class="ks-btn cmdk-trigger" id="agent-hijack-open-byok-btn"><span data-i18n="agent.hijackOpenByokBtn">配置内置模型 (BYOK) →</span></button>
               </div>
             </div>
           </div>
@@ -434,7 +435,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
     <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="mcp" hidden>
       <div class="ks-mcp-intro">
         <span class="ks-mcp-intro-title" data-i18n="settings.mcpSection">连接你正在使用的 AI 工具（推荐）</span>
-        <span class="ks-mcp-intro-desc" data-i18n="settings.mcpDesc">无需在应用内填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目案卷。</span>
+        <span class="ks-mcp-intro-desc" data-i18n="settings.mcpDesc">无需在应用内重复填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目文档。</span>
       </div>
       <div class="ks-settings-row">
         <select id="settings-follow-select">

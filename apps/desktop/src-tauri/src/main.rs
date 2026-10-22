@@ -7412,10 +7412,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   <main class="obsidian-workspace" id="obsidian-workspace" data-sidebar-state="pinned" data-sidebar-hover="false">
     <!-- Far-Left MingCute Monochrome SVG Icon Ribbon (Dedicated Sidebar Panel Switcher) -->
     <nav class="obsidian-ribbon" id="obsidian-ribbon">
-      <div class="ribbon-icon active" id="ribbon-docs-btn" data-sidebar-tab="docs" title="项目案卷 (点击切换 / 再次点击收起侧栏 · 收起时悬停预览)">
+      <div class="ribbon-icon active" id="ribbon-docs-btn" data-sidebar-tab="docs" title="项目文档 (点击切换 / 再次点击收起侧栏 · 收起时悬停预览)">
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_folder_2_line" width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h3.8a2 2 0 0 1 1.6.8l1.2 1.6a1 1 0 0 0 .8.4h5.6A2.5 2.5 0 0 1 21 9.3v8.2a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z"/></svg>
       </div>
-      <div class="ribbon-icon" id="ribbon-entities-btn" data-sidebar-tab="entities" title="实体脉络 (点击切换 / 再次点击收起侧栏 · 收起时悬停预览)">
+      <div class="ribbon-icon" id="ribbon-entities-btn" data-sidebar-tab="entities" title="关联实体 (点击切换 / 再次点击收起侧栏 · 收起时悬停预览)">
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_group_line" width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7.5" r="3.2"/><path d="M3 19.5c0-3 2.7-5.2 6-5.2s6 2.2 6 5.2"/><circle cx="17" cy="8.5" r="2.5"/><path d="M16.5 14.5c2.5.3 4.5 2.1 4.5 4.8"/></svg>
       </div>
       <div class="ribbon-icon" id="ribbon-mutations-btn" data-sidebar-tab="mutations" title="变更历史 (点击切换 / 再次点击收起侧栏 · 收起时悬停预览)">
@@ -7436,12 +7436,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <div class="sidebar-section-header">
           <span class="sidebar-header-label">
             <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_folder_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h3.8a2 2 0 0 1 1.6.8l1.2 1.6a1 1 0 0 0 .8.4h5.6A2.5 2.5 0 0 1 21 9.3v8.2a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z"/></svg>
-            <span data-i18n="sidebar.docs">项目案卷</span>
+            <span data-i18n="sidebar.docs">项目文档</span>
             <span class="sidebar-count-pill" id="sidebar-doc-count-pill">4</span>
           </span>
           <span class="ks-sidebar-action-group">
-            <button type="button" class="ks-sidebar-action-btn" id="new-source-btn" title="新建自由随写或事实来源 (sources/*.md)"><i class="ks-sidebar-action-dot source"></i><span data-i18n="sidebar.newSource">+ 随写</span></button>
-            <button type="button" class="ks-sidebar-action-btn" id="new-case-btn" title="新建结构化卷宗 (cases/*.md)"><i class="ks-sidebar-action-dot case"></i><span data-i18n="sidebar.newDoc">+ 卷宗</span></button>
+            <button type="button" class="ks-sidebar-action-btn" id="new-source-btn" title="新建自由随写或参考资料 (sources/*.md)"><i class="ks-sidebar-action-dot source"></i><span data-i18n="sidebar.newSource">+ 随写</span></button>
+            <button type="button" class="ks-sidebar-action-btn" id="new-case-btn" title="新建结构化文档 (cases/*.md)"><i class="ks-sidebar-action-dot case"></i><span data-i18n="sidebar.newDoc">+ 文档</span></button>
           </span>
         </div>
         <ul id="vault-file-list"></ul>
@@ -7452,7 +7452,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <div class="sidebar-section-header">
           <span class="sidebar-header-label">
             <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_group_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7.5" r="3.2"/><path d="M3 19.5c0-3 2.7-5.2 6-5.2s6 2.2 6 5.2"/><circle cx="17" cy="8.5" r="2.5"/><path d="M16.5 14.5c2.5.3 4.5 2.1 4.5 4.8"/></svg>
-            <span data-i18n="sidebar.entities">实体脉络</span>
+            <span data-i18n="sidebar.entities">关联实体</span>
             <span class="sidebar-count-pill" id="sidebar-entity-count-pill">0</span>
           </span>
           <button type="button" class="ks-btn" id="clear-entity-filter-btn" style="display:none;padding:2px 6px;font-size:var(--fs-2xs)">All</button>
@@ -7493,7 +7493,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 <span class="scope-doc-count" id="scope-doc-count">4</span>
               </button>
               <div class="ks-toolbar-droplist ks-droplist-left" id="scope-droplist-menu" role="menu">
-                <div class="ks-droplist-header" data-i18n="canvas.scopeHeader">文档视野范围 (Document Scope)</div>
+                <div class="ks-droplist-header" data-i18n="canvas.scopeHeader">显示范围</div>
                 <button type="button" class="ks-droplist-item active" data-scope-opt="project">
                   <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="canvas.allDocs">全部文档</span></span>
                   <span class="ks-droplist-tag" id="scope-opt-project-tag">4 Docs</span>
@@ -7513,24 +7513,24 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             <div class="ks-toolbar-dropdown" id="layout-dropdown-wrap" data-active-reclick="reset-positions">
               <button type="button" class="ks-toolbar-trigger-btn" id="layout-cycle-btn" title="Click to cycle layout algorithm · Hover to open droplist">
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layout_grid_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3.5" y="3.5" rx="1.5"/><rect width="7" height="7" x="13.5" y="3.5" rx="1.5"/><rect width="7" height="7" x="13.5" y="13.5" rx="1.5"/><rect width="7" height="7" x="3.5" y="13.5" rx="1.5"/></svg>
-                <span id="layout-trigger-label" data-i18n="layout.dag">布局: 因果分层 (DAG)</span>
+                <span id="layout-trigger-label" data-i18n="layout.dag">按逻辑层级排列（推荐）</span>
               </button>
               <div class="ks-toolbar-droplist" id="layout-droplist-menu" role="menu" data-active-reclick="reset-positions">
-                <div class="ks-droplist-header" data-i18n="settings.layoutLabel">空间布局算法 (Spatial Layout)</div>
+                <div class="ks-droplist-header" data-i18n="settings.layoutLabel">默认排布方式</div>
                 <button type="button" class="ks-droplist-item active" data-layout-opt="dag_layered" data-reclick-action="reset-positions">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.dag">布局: 因果分层 (DAG)</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.dag">按逻辑层级排列（推荐）</span></span>
                   <span class="ks-droplist-tag">DAG</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-layout-opt="chronological" data-reclick-action="switch-layout">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.chrono">布局: 时序星轨 (Timeline)</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.chrono">按时间先后排列</span></span>
                   <span class="ks-droplist-tag">TIME</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-layout-opt="radial_hub" data-reclick-action="switch-layout">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.radial">布局: 中心辐射 (Radial Hub)</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.radial">按核心主体聚合</span></span>
                   <span class="ks-droplist-tag">HUB</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-layout-opt="compact_matrix" data-reclick-action="switch-layout">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.matrix">布局: 领地矩阵 (Matrix)</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.matrix">紧凑网格平铺</span></span>
                   <span class="ks-droplist-tag">GRID</span>
                 </button>
               </div>
@@ -7540,30 +7540,30 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             <div class="ks-toolbar-dropdown" id="view-mode-dropdown-wrap">
               <button type="button" class="ks-toolbar-trigger-btn" id="view-mode-cycle-btn" title="Click to switch 2D/3D/View · Hover to choose mode or camera angle">
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layers_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 8.5 12 14l10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/></svg>
-                <span id="view-mode-trigger-label" data-i18n="canvas.mode3d">3D 模拟沙盘</span>
+                <span id="view-mode-trigger-label" data-i18n="canvas.mode3d">立体视图</span>
                 <span class="ks-trigger-badge" id="view-mode-angle-badge">2.5D Iso</span>
               </button>
               <div class="ks-toolbar-droplist" id="view-mode-droplist-menu" role="menu">
-                <div class="ks-droplist-header" data-i18n="view.menuHeader">维度与沙盘视角 (View &amp; Angle)</div>
+                <div class="ks-droplist-header" data-i18n="view.menuHeader">视图模式与观察角度</div>
                 <button type="button" class="ks-droplist-item" data-view-preset="2d_workflow">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt2d">2D 端口工作流 (Workflow)</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt2d">平面流程图 (2D)</span></span>
                   <span class="ks-droplist-tag">2D</span>
                 </button>
                 <div class="ks-droplist-divider"></div>
                 <button type="button" class="ks-droplist-item active" data-view-preset="3d_iso">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dIso">3D 沙盘 · 标准等轴测</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dIso">立体视图 · 标准视角</span></span>
                   <span class="ks-droplist-tag">2.5D Iso</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-view-preset="3d_low">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dLow">3D 沙盘 · 低仰角战术视角</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dLow">立体视图 · 平视近景</span></span>
                   <span class="ks-droplist-tag">Low 33°</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-view-preset="3d_west">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dWest">3D 沙盘 · 西侧纵深走廊</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dWest">立体视图 · 侧面纵览</span></span>
                   <span class="ks-droplist-tag">West -18°</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-view-preset="3d_top">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dTop">3D 沙盘 · 高空全局鸟瞰</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="view.opt3dTop">立体视图 · 全局俯视</span></span>
                   <span class="ks-droplist-tag">Top 50°</span>
                 </button>
               </div>
@@ -7606,11 +7606,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           <div id="wgpu-telemetry-bar">Initializing Sandbox Engine...</div>
 
           <div class="graph-legend-bar" id="graph-legend-bar">
-            <span><i class="legend-dot" style="background:#10B981"></i><span data-i18n="legend.active">有效 (Active)</span></span>
-            <span><i class="legend-dot" style="background:#F59E0B"></i><span data-i18n="legend.stale">待复核 (Stale)</span></span>
-            <span><i class="legend-dot" style="background:#F43F5E"></i><span data-i18n="legend.falsified">已证伪 (Falsified)</span></span>
-            <span><i class="legend-dot" style="background:#38BDF8"></i><span data-i18n="legend.whatIf">平行分支 (What-If)</span></span>
-            <span style="color:var(--text-faint)" data-i18n="legend.hint">· 点击模型定位文档 · Shift+拖拽旋转沙盘</span>
+            <span><i class="legend-dot" style="background:#10B981"></i><span data-i18n="legend.active">当前有效</span></span>
+            <span><i class="legend-dot" style="background:#F59E0B"></i><span data-i18n="legend.stale">待重新确认</span></span>
+            <span><i class="legend-dot" style="background:#F43F5E"></i><span data-i18n="legend.falsified">已推翻 / 失效</span></span>
+            <span><i class="legend-dot" style="background:#38BDF8"></i><span data-i18n="legend.whatIf">平行推演方案</span></span>
+            <span style="color:var(--text-faint)" data-i18n="legend.hint">· 点击节点定位文档 · 按住 Shift 拖拽旋转视角</span>
           </div>
 
           <div class="canvas-zoom-hud" id="canvas-zoom-hud">
@@ -7622,22 +7622,22 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
             <div class="canvas-help-popover" id="canvas-help-popover" role="dialog" aria-label="Canvas Legend and Shortcuts">
               <div class="chp-section">
-                <div class="chp-title"><span data-i18n="help.legendTitle">节点状态与分支图例</span><span>Legend</span></div>
+                <div class="chp-title"><span data-i18n="help.legendTitle">节点状态与图例</span><span>Legend</span></div>
                 <div class="chp-legend-grid">
-                  <span class="chp-legend-item"><i class="legend-dot" style="background:#10B981"></i><span data-i18n="legend.active">有效 (Active)</span></span>
-                  <span class="chp-legend-item"><i class="legend-dot" style="background:#F59E0B"></i><span data-i18n="legend.stale">待复核 (Stale)</span></span>
-                  <span class="chp-legend-item"><i class="legend-dot" style="background:#F43F5E"></i><span data-i18n="legend.falsified">已证伪 (Falsified)</span></span>
-                  <span class="chp-legend-item"><i class="legend-dot" style="background:#38BDF8"></i><span data-i18n="legend.whatIf">平行分支 (What-If)</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot" style="background:#10B981"></i><span data-i18n="legend.active">当前有效</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot" style="background:#F59E0B"></i><span data-i18n="legend.stale">待重新确认</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot" style="background:#F43F5E"></i><span data-i18n="legend.falsified">已推翻 / 失效</span></span>
+                  <span class="chp-legend-item"><i class="legend-dot" style="background:#38BDF8"></i><span data-i18n="legend.whatIf">平行推演方案</span></span>
                 </div>
               </div>
 
               <div class="chp-section">
                 <div class="chp-title"><span data-i18n="help.controlsTitle">画布交互指南</span><span>Controls</span></div>
                 <div class="chp-rows">
-                  <div class="chp-row"><span data-i18n="help.clickNode">高亮因果链路并定位文档</span><span class="chp-kbd" data-i18n="help.clickNodeKey">点击节点</span></div>
-                  <div class="chp-row"><span data-i18n="help.dragNode">微调节点位置并自动保存</span><span class="chp-kbd" data-i18n="help.dragNodeKey">拖拽节点</span></div>
-                  <div class="chp-row"><span data-i18n="help.rotate3d">3D 沙盘自由旋转视角</span><span class="chp-kbd">Shift + Drag</span></div>
-                  <div class="chp-row"><span data-i18n="help.panZoom">平移画布 / 无抖动缩放</span><span class="chp-kbd">Drag / Wheel</span></div>
+                  <div class="chp-row"><span data-i18n="help.clickNode">高亮关联链路并定位到文档</span><span class="chp-kbd" data-i18n="help.clickNodeKey">点击节点</span></div>
+                  <div class="chp-row"><span data-i18n="help.dragNode">调整节点位置并自动保存</span><span class="chp-kbd" data-i18n="help.dragNodeKey">拖拽节点</span></div>
+                  <div class="chp-row"><span data-i18n="help.rotate3d">立体视图下自由旋转视角</span><span class="chp-kbd">Shift + Drag</span></div>
+                  <div class="chp-row"><span data-i18n="help.panZoom">平移画布 / 缩放画布</span><span class="chp-kbd">Drag / Wheel</span></div>
                 </div>
               </div>
 
@@ -7813,8 +7813,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             <div class="ap-byok-hijack" id="agent-byok-hijack-view" data-byok-hijack-view="mcp-first-onboarding">
               <div class="ap-hijack-sheet">
                 <div class="ap-hijack-badge-row">
-                  <span class="ap-hijack-status-tag" id="agent-hijack-status-tag" data-i18n="agent.hijackBadge">内置 BYOK 未启用 · 优先走 MCP</span>
-                  <button type="button" class="ks-btn" id="agent-hijack-open-mcp-btn"><span data-i18n="agent.hijackOpenMcp">MCP 协同设置</span></button>
+                  <span class="ap-hijack-status-tag" id="agent-hijack-status-tag" data-i18n="agent.hijackBadge">内置对话模型未开启 · 推荐使用外部 AI 工具</span>
+                  <button type="button" class="ks-btn" id="agent-hijack-open-mcp-btn"><span data-i18n="agent.hijackOpenMcp">MCP 接入设置</span></button>
                 </div>
                 <div class="ap-hijack-title" data-i18n="agent.hijackTitle">连接你常用的 AI 工具，或开启内置对话模型</div>
                 <div class="ap-hijack-desc" data-i18n="agent.hijackDesc">推荐将 Claude Code、Cursor 或 Codex CLI 通过 MCP 直接连接到当前项目，无需重复配置密钥；也可以开启内置模型在右侧直接对话。</div>
@@ -7975,7 +7975,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="mcp" hidden>
           <div class="ks-mcp-intro">
             <span class="ks-mcp-intro-title" data-i18n="settings.mcpSection">连接你正在使用的 AI 工具（推荐）</span>
-            <span class="ks-mcp-intro-desc" data-i18n="settings.mcpDesc">无需在应用内重复填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目案卷。</span>
+            <span class="ks-mcp-intro-desc" data-i18n="settings.mcpDesc">无需在应用内重复填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目文档。</span>
           </div>
           <div class="ks-mcp-row">
             <div class="ks-mcp-row-head">
@@ -8052,7 +8052,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 <svg class="ks-svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M12 3a14.5 14.5 0 0 0 0 18"/><path d="M12 3a14.5 14.5 0 0 1 0 18"/></svg>
                 <span data-i18n="settings.byokScopeGlobal">全局默认配置</span>
               </span>
-              <span class="ks-byok-scope-tab-tag is-global">所有项目通用</span>
+              <span class="ks-byok-scope-tab-tag is-global" data-i18n="settings.byokScopeGlobalTag">所有项目通用</span>
               <span class="ks-byok-scope-tab-meta" id="byok-scope-global-summary"></span>
             </button>
 
@@ -8194,8 +8194,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     <form class="ks-modal-card" id="create-project-form">
       <div class="ks-modal-header">
         <div class="ks-modal-title-group">
-          <span class="ks-modal-title" data-i18n="modal.newProjTitle">创建多案卷因果项目</span>
-          <span class="ks-modal-subtitle">初始化独立的双时态 Markdown 案卷仓与 SQLite 派生图谱</span>
+          <span class="ks-modal-title" data-i18n="modal.newProjTitle">新建项目</span>
+          <span class="ks-modal-subtitle" data-i18n="modal.newProjSubtitle">创建独立的项目空间，管理文档、时间演进与平行推演</span>
         </div>
         <button type="button" class="ks-modal-close-btn" id="close-project-modal-btn" title="Close (Esc)" aria-label="Close">
           <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
@@ -8210,16 +8210,16 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <input type="text" id="new-proj-id" placeholder="e.g. proj-2026-expansion" value="proj-2026-expansion" required />
       </label>
       <label class="ks-form-field">
-        <span data-i18n="modal.projMode">领域模式</span>
+        <span data-i18n="modal.projMode">使用场景模板</span>
         <select id="new-proj-mode">
-          <option value="decision_os">decision_os (商业决策与风控复盘 · Plaster Maquette)</option>
-          <option value="narrative_engine">narrative_engine (多线小说叙事设定 · Frosted Glass)</option>
-          <option value="adr_architect">adr_architect (分布式系统架构演进 · Topographic Relief)</option>
+          <option value="decision_os" data-i18n="mode.decisionOs">决策与研究推演（商业分析 / 课题论证 / 复盘）</option>
+          <option value="narrative_engine" data-i18n="mode.narrativeEngine">多线叙事与设定（故事大纲 / 世界观 / 剧本）</option>
+          <option value="adr_architect" data-i18n="mode.adrArchitect">技术架构演进（系统设计 / 方案对比 / 故障复盘）</option>
         </select>
       </label>
       <label class="ks-form-field">
-        <span data-i18n="modal.projDesc">项目摘要</span>
-        <input type="text" id="new-proj-desc" placeholder="跨案卷因果推演与原则沉淀" value="跨案卷因果推演与原则沉淀" />
+        <span data-i18n="modal.projDesc">项目简介</span>
+        <input type="text" id="new-proj-desc" placeholder="例如：核心方案推演、关键假设验证与经验沉淀" value="核心方案推演、关键假设验证与经验沉淀" />
       </label>
       <div class="ks-modal-footer">
         <button type="button" class="ks-modal-cancel-btn" id="cancel-project-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
@@ -8233,8 +8233,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     <form class="ks-modal-card" id="create-doc-form">
       <div class="ks-modal-header">
         <div class="ks-modal-title-group">
-          <span class="ks-modal-title" id="create-doc-modal-title" data-i18n="modal.newDocTitle">新建案卷与随写文档</span>
-          <span class="ks-modal-subtitle" id="create-doc-kind-hint">自动解析双时态因果节点，并在 2D/3D 沙盘中渲染为独立领地</span>
+          <span class="ks-modal-title" id="create-doc-modal-title" data-i18n="modal.newDocTitle">新建文档</span>
+          <span class="ks-modal-subtitle" id="create-doc-kind-hint" data-i18n="modal.caseHint">自动提取关键节点与关联，并在画布中生成可视化脉络图</span>
         </div>
         <button type="button" class="ks-modal-close-btn" id="close-doc-modal-btn" title="Close (Esc)" aria-label="Close">
           <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
@@ -8245,22 +8245,22 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <span class="ks-doc-kind-slider" aria-hidden="true"></span>
         <button type="button" class="ks-doc-kind-tab active" data-doc-kind-tab="case">
           <i class="kind-dot"></i>
-          <span data-i18n="modal.kindCaseTab">结构化卷宗</span>
+          <span data-i18n="modal.kindCaseTab">结构化文档</span>
         </button>
         <button type="button" class="ks-doc-kind-tab" data-doc-kind-tab="source">
           <i class="kind-dot"></i>
-          <span data-i18n="modal.kindSourceTab">自由随写与来源</span>
+          <span data-i18n="modal.kindSourceTab">自由随写与资料</span>
         </button>
       </div>
 
       <label class="ks-form-field">
         <span data-i18n="modal.docTitleLabel">文档标题</span>
-        <input type="text" id="new-doc-title" placeholder="例如：2026 Q4 供应链穿透与风控推演" required />
+        <input type="text" id="new-doc-title" placeholder="例如：2026 Q4 核心方案推演与风险评估" required />
       </label>
 
       <label class="ks-form-field">
         <span class="ks-form-field-head">
-          <span data-i18n="modal.docSlugLabel">文件落盘路径</span>
+          <span data-i18n="modal.docSlugLabel">保存路径</span>
           <span class="ks-path-preview-pill" id="new-doc-path-preview">proj-2025-venture/cases/2026-q4-strategy.md</span>
         </span>
         <div class="ks-input-affix-wrap">
@@ -8273,11 +8273,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       <div class="ks-doc-source-collapse" id="new-doc-source-fields">
         <div class="ks-doc-source-collapse-inner">
           <label class="ks-form-field">
-            <span data-i18n="modal.docLinkedCaseLabel">关联目标卷宗</span>
+            <span data-i18n="modal.docLinkedCaseLabel">关联目标文档</span>
             <select id="new-doc-linked-case"></select>
           </label>
           <label class="ks-form-field">
-            <span data-i18n="modal.docSourceBodyLabel">初始随写或原始事实记录（可选）</span>
+            <span data-i18n="modal.docSourceBodyLabel">初始随写或原始记录（可选）</span>
             <textarea id="new-doc-body" rows="3" placeholder="直接在此随手记录会议纪要、访谈原话或未提炼的想法…"></textarea>
           </label>
         </div>
@@ -8285,7 +8285,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
       <div class="ks-modal-footer">
         <button type="button" class="ks-modal-cancel-btn" id="cancel-doc-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
-        <button type="submit" class="ks-modal-submit-btn" id="submit-doc-modal-btn"><span id="submit-doc-modal-label">创建卷宗</span></button>
+        <button type="submit" class="ks-modal-submit-btn" id="submit-doc-modal-btn"><span id="submit-doc-modal-label" data-i18n="modal.createCaseBtn">创建文档</span></button>
       </div>
     </form>
   </div>

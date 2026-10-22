@@ -8599,10 +8599,95 @@ export function segmentIntersectsCardBox2D(
   return t0 <= t1;
 }
 
+export type PortSide2D = "left" | "right" | "top" | "bottom";
+
+export interface AdaptiveEdgePortPair2D {
+  sourceSide: PortSide2D;
+  targetSide: PortSide2D;
+  sx: number;
+  sy: number;
+  tx: number;
+  ty: number;
+}
+
+/**
+ * Resolves the optimal facing port sides (`"left" | "right" | "top" | "bottom"`) and world coordinates
+ * between two 2D node cards based on their relative geometry and the active layout algorithm:
+ * - In `dag_layered`, preserves left-to-right (`right -> left`) whenever target is to the right, switching to
+ *   `bottom -> top` / `top -> bottom` when stacked in the same column, or `left -> right` when dragged left.
+ * - In `radial_hub`, `chronological`, and `compact_matrix`, connects the directly facing card edges
+ *   (`right -> left`, `left -> right`, `bottom -> top`, or `top -> bottom`) so spoke, serpentine, and grid
+ *   connections never wrap backward around their own endpoint cards.
+ */
+export function resolveAdaptive2DEdgePorts(
+  sourceBox: { x: number; y: number; w: number; h: number },
+  targetBox: { x: number; y: number; w: number; h: number },
+  algo: LayoutAlgorithmId = "dag_layered",
+): AdaptiveEdgePortPair2D {
+  const sCx = sourceBox.x + sourceBox.w * 0.5;
+  const sCy = sourceBox.y + sourceBox.h * 0.5;
+  const tCx = targetBox.x + targetBox.w * 0.5;
+  const tCy = targetBox.y + targetBox.h * 0.5;
+  const dx = tCx - sCx;
+  const dy = tCy - sCy;
+
+  const portPoint = (box: { x: number; y: number; w: number; h: number }, side: PortSide2D) => {
+    if (side === "left") return { x: box.x, y: box.y + box.h * 0.5 };
+    if (side === "right") return { x: box.x + box.w, y: box.y + box.h * 0.5 };
+    if (side === "top") return { x: box.x + box.w * 0.5, y: box.y };
+    return { x: box.x + box.w * 0.5, y: box.y + box.h };
+  };
+
+  let sourceSide: PortSide2D = "right";
+  let targetSide: PortSide2D = "left";
+
+  const horizOverlap =
+    Math.min(sourceBox.x + sourceBox.w, targetBox.x + targetBox.w) -
+    Math.max(sourceBox.x, targetBox.x);
+  const isVerticallyDominant =
+    horizOverlap > -24 || Math.abs(dx) < sourceBox.w * 0.58;
+
+  if (algo === "dag_layered") {
+    if (dx >= sourceBox.w * 0.55) {
+      sourceSide = "right";
+      targetSide = "left";
+    } else if (isVerticallyDominant && Math.abs(dy) >= sourceBox.h * 0.65) {
+      sourceSide = dy >= 0 ? "bottom" : "top";
+      targetSide = dy >= 0 ? "top" : "bottom";
+    } else if (dx <= -sourceBox.w * 0.55) {
+      sourceSide = "left";
+      targetSide = "right";
+    }
+  } else {
+    if (isVerticallyDominant && Math.abs(dy) >= sourceBox.h * 0.65) {
+      sourceSide = dy >= 0 ? "bottom" : "top";
+      targetSide = dy >= 0 ? "top" : "bottom";
+    } else if (dx >= 0) {
+      sourceSide = "right";
+      targetSide = "left";
+    } else {
+      sourceSide = "left";
+      targetSide = "right";
+    }
+  }
+
+  const sPt = portPoint(sourceBox, sourceSide);
+  const tPt = portPoint(targetBox, targetSide);
+  return {
+    sourceSide,
+    targetSide,
+    sx: sPt.x,
+    sy: sPt.y,
+    tx: tPt.x,
+    ty: tPt.y,
+  };
+}
+
 function evaluateIntraTerritoryLayoutCost(
   coordByCleanId: ReadonlyMap<string, { dx: number; dy: number }>,
   intraEdges: ReadonlyArray<{ s: string; t: string }>,
   mode: "2d" | "3d",
+  algo: LayoutAlgorithmId = "dag_layered",
 ): { crossings: number; occlusions: number; spanCost: number; totalScore: number } {
   const is3d = mode === "3d";
   const cardW = is3d ? 168 : 228;
@@ -8627,16 +8712,36 @@ function evaluateIntraTerritoryLayoutCost(
     const pT = coordByCleanId.get(e.t);
     if (!pS || !pT) continue;
 
-    const x1 = is3d ? pS.dx : pS.dx + cardW;
-    const y1 = is3d ? pS.dy : pS.dy + cardH * 0.5;
-    const x2 = is3d ? pT.dx : pT.dx;
-    const y2 = is3d ? pT.dy : pT.dy + cardH * 0.5;
+    let x1: number;
+    let y1: number;
+    let x2: number;
+    let y2: number;
+    if (is3d) {
+      x1 = pS.dx;
+      y1 = pS.dy;
+      x2 = pT.dx;
+      y2 = pT.dy;
+    } else {
+      const ports = resolveAdaptive2DEdgePorts(
+        { x: pS.dx, y: pS.dy, w: cardW, h: cardH },
+        { x: pT.dx, y: pT.dy, w: cardW, h: cardH },
+        algo,
+      );
+      x1 = ports.sx;
+      y1 = ports.sy;
+      x2 = ports.tx;
+      y2 = ports.ty;
+    }
     segments.push({ s: e.s, t: e.t, x1, y1, x2, y2 });
 
     const dy = Math.abs(pT.dy - pS.dy);
     const dx = Math.abs(pT.dx - pS.dx);
-    const backwardPenalty = pS.dx > pT.dx + 12 ? 360 : pS.dx >= pT.dx - 12 ? 120 : 0;
-    spanCost += dy + dx * 0.18 + backwardPenalty;
+    if (algo === "dag_layered") {
+      const backwardPenalty = pS.dx > pT.dx + 12 ? 360 : pS.dx >= pT.dx - 12 ? 120 : 0;
+      spanCost += dy + dx * 0.18 + backwardPenalty;
+    } else {
+      spanCost += Math.hypot(x2 - x1, y2 - y1) * 0.55 + (dy + dx) * 0.25;
+    }
 
     for (const [otherId, pO] of coordByCleanId.entries()) {
       if (otherId === e.s || otherId === e.t) continue;
@@ -8954,7 +9059,11 @@ function computeTerritoryNodeOffsets(
       });
     });
   } else if (algo === "chronological") {
-    // Strictly ordered chronological stream wrapped into clean multi-band horizontal swimlanes
+    // Serpentine (Boustrophedon) Chronological Stream:
+    // - Even horizontal time bands flow Left -> Right (`col = 0 .. M-1`)
+    // - Odd horizontal time bands flow Right -> Left (`col = M-1 .. 0`) so band wraps step straight down (`dx = 0`)
+    //   instead of slashing 1,150px backward across the entire territory!
+    // - Replaces harsh 68px sawtooth bouncing with a gentle semantic causal tier micro-step (`0..36px`).
     const sorted = nodesInTerr
       .map((n, docIdx) => ({ n, docIdx }))
       .sort((a, b) => {
@@ -8969,16 +9078,19 @@ function computeTerritoryNodeOffsets(
         return a.docIdx - b.docIdx;
       });
 
-    const maxColsPerBand = sorted.length <= 6 ? Math.max(1, sorted.length) : 5;
-    const stepX = is3d ? 264 : 286;
-    const waveY = is3d ? 86 : 68;
-    const bandStepY = is3d ? 268 : 206;
+    const maxColsPerBand = sorted.length <= 4 ? Math.max(1, sorted.length) : 4;
+    const stepX = is3d ? 268 : 288;
+    const tierStepY = is3d ? 18 : 13;
+    const bandStepY = is3d ? 218 : 164;
 
     sorted.forEach((item, rank) => {
       const bandIdx = Math.floor(rank / maxColsPerBand);
-      const colInBand = rank % maxColsPerBand;
+      const posInBand = rank % maxColsPerBand;
+      const colInBand =
+        bandIdx % 2 === 0 ? posInBand : Math.max(0, maxColsPerBand - 1 - posInBand);
+      const tier = resolveSemanticCausalTier(item.n);
       const dx = Math.round(baseStartX + colInBand * stepX);
-      const dy = Math.round(baseStartY + bandIdx * bandStepY + (colInBand % 2) * waveY);
+      const dy = Math.round(baseStartY + bandIdx * bandStepY + tier * tierStepY);
       placedCoords.push({
         key: nodeKey(item.n),
         cleanId: cleanIdOf(item.n),
@@ -8990,7 +9102,8 @@ function computeTerritoryNodeOffsets(
       });
     });
   } else if (algo === "radial_hub") {
-    // Entity Gravity Hub: Primary high-degree hub node at center, satellite nodes clustered by neighbor connectivity on concentric rings
+    // Entity Gravity Hub: Primary high-degree hub node at center, satellite nodes clustered by neighbor connectivity
+    // on symmetry-preserving elliptical rings whose radii satisfy `minGapX / minGapY` by construction.
     const degreeSorted = nodesInTerr
       .map((n, docIdx) => ({
         n,
@@ -9062,19 +9175,45 @@ function computeTerritoryNodeOffsets(
         const ringSlice = satellites.slice(cursor, cursor + ringCap);
         cursor += ringSlice.length;
         const count = ringSlice.length;
-        const ringScale = Math.max(ringIdx, count / 4.0);
-        const rx = Math.round((is3d ? 256 : 292) * 1.12 * ringScale);
-        const ry = Math.round((is3d ? 164 : 126) * 1.28 * ringScale);
+
+        // Symmetry-preserving radii: guarantee adjacent satellites and center hub clear `minGapX / minGapY`
+        // without post-hoc collision pushing distorting the ring!
+        const densityScale = Math.max(1.0, count / 4.2);
+        const rx = Math.round(
+          (is3d ? 296 : 336) * (0.92 + (ringIdx - 1) * 0.78) * densityScale,
+        );
+        const ry = Math.round(
+          (is3d ? 204 : 168) * (0.92 + (ringIdx - 1) * 0.78) * densityScale,
+        );
 
         ringSlice.forEach((item, idxOnRing) => {
-          const baseAngle =
-            count === 1
-              ? 0
-              : count === 2
-                ? idxOnRing * Math.PI
-                : (idxOnRing / count) * Math.PI * 2 -
-                  Math.PI * 0.5 +
-                  (ringIdx % 2 === 0 ? Math.PI / count : 0);
+          let baseAngle: number;
+          if (count === 1) {
+            baseAngle = 0;
+          } else if (count === 2) {
+            // Balanced opposite diagonal angles (`-22°` and `+158°`) so hub sits cleanly between them
+            baseAngle = idxOnRing === 0 ? -Math.PI * 0.12 : Math.PI * 0.88;
+          } else if (count === 3) {
+            // Symmetric Y-star (`-30°`, `+90°`, `-150°`)
+            const yStarAngles = [-Math.PI / 6, Math.PI / 2, (-5 * Math.PI) / 6];
+            baseAngle = yStarAngles[idxOnRing]!;
+          } else if (count === 4) {
+            // X-quadrant star (`-135°, -45°, +45°, +135°`) so zero satellites share X or Y with the hub
+            const quadAngles = [
+              -Math.PI * 0.75,
+              -Math.PI * 0.25,
+              Math.PI * 0.25,
+              Math.PI * 0.75,
+            ];
+            baseAngle = quadAngles[idxOnRing]!;
+          } else {
+            // Straddle the vertical axis (`-Math.PI/2 + Math.PI/count`) so top/bottom pairs are horizontally symmetric
+            baseAngle =
+              (idxOnRing / count) * Math.PI * 2 -
+              Math.PI * 0.5 +
+              Math.PI / count +
+              ((ringIdx - 1) % 2) * (Math.PI / count) * 0.5;
+          }
           placedCoords.push({
             key: nodeKey(item.n),
             cleanId: cleanIdOf(item.n),
@@ -9101,21 +9240,65 @@ function computeTerritoryNodeOffsets(
       }
     }
   } else {
-    // `compact_matrix`: Balanced multi-column matrix grid
-    const sorted = nodesInTerr
-      .map((n, docIdx) => ({ n, docIdx }))
+    // `compact_matrix` (GRID): Topology-Ordered Boustrophedon (Snake) Architectural Matrix
+    // 1. Order nodes by causal chain walk (roots -> children) so connected nodes sit in adjacent grid cells
+    const docOrdered = nodesInTerr
+      .map((n, docIdx) => ({
+        n,
+        docIdx,
+        inDeg: (incomingInTerr.get(cleanIdOf(n)) ?? []).length,
+        tier: resolveSemanticCausalTier(n),
+      }))
       .sort((a, b) => {
         const branchCmp = (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
         if (branchCmp !== 0) return branchCmp;
+        if (a.inDeg !== b.inDeg) return a.inDeg - b.inDeg;
+        if (a.tier !== b.tier) return a.tier - b.tier;
         return a.docIdx - b.docIdx;
       });
+
+    const nodeByCleanId = new Map(docOrdered.map((item) => [cleanIdOf(item.n), item]));
+    const visitedGridIds = new Set<string>();
+    const topoWalked: typeof docOrdered = [];
+
+    for (const seed of docOrdered) {
+      const seedId = cleanIdOf(seed.n);
+      if (visitedGridIds.has(seedId)) continue;
+      const queue = [seed];
+      visitedGridIds.add(seedId);
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        topoWalked.push(cur);
+        const curId = cleanIdOf(cur.n);
+        const nextIds = [
+          ...(outgoingInTerr.get(curId) ?? []),
+          ...(neighborsInTerr.get(curId) ?? []),
+        ];
+        for (const nbId of nextIds) {
+          const nbItem = nodeByCleanId.get(nbId);
+          if (
+            nbItem &&
+            !visitedGridIds.has(nbId) &&
+            (nbItem.n.branch_id === "main") === (cur.n.branch_id === "main")
+          ) {
+            visitedGridIds.add(nbId);
+            queue.push(nbItem);
+          }
+        }
+      }
+    }
+
     const cols =
-      sorted.length <= 1 ? 1 : sorted.length <= 6 ? 2 : sorted.length <= 15 ? 3 : 4;
-    const stepX = is3d ? 286 : 288;
-    const stepY = is3d ? 160 : 120;
-    sorted.forEach((item, rank) => {
-      const col = rank % cols;
+      topoWalked.length <= 1 ? 1 : topoWalked.length <= 4 ? 2 : topoWalked.length <= 12 ? 3 : 4;
+    const stepX = is3d ? 252 : 280;
+    const stepY = is3d ? 154 : 116;
+
+    // 2. Boustrophedon (Snake) cell mapping: Even rows Left -> Right, Odd rows Right -> Left
+    //    so every sequential step in a chain is an orthogonal grid neighbor!
+    topoWalked.forEach((item, rank) => {
       const row = Math.floor(rank / cols);
+      const posInRow = rank % cols;
+      const col = row % 2 === 0 ? posInRow : Math.max(0, cols - 1 - posInRow);
       placedCoords.push({
         key: nodeKey(item.n),
         cleanId: cleanIdOf(item.n),
@@ -9134,9 +9317,9 @@ function computeTerritoryNodeOffsets(
     for (const c of placedCoords) {
       coordByCleanId.set(c.cleanId, { dx: c.dx, dy: c.dy });
     }
-    let bestEval = evaluateIntraTerritoryLayoutCost(coordByCleanId, intraEdges, mode);
+    let bestEval = evaluateIntraTerritoryLayoutCost(coordByCleanId, intraEdges, mode, algo);
 
-    for (let pass = 0; pass < 3 && bestEval.totalScore > 0; pass++) {
+    for (let pass = 0; pass < 4 && bestEval.totalScore > 0; pass++) {
       let improved = false;
       for (let i = 0; i < placedCoords.length; i++) {
         for (let j = i + 1; j < placedCoords.length; j++) {
@@ -9156,7 +9339,12 @@ function computeTerritoryNodeOffsets(
           coordByCleanId.set(a.cleanId, { dx: a.dx, dy: a.dy });
           coordByCleanId.set(b.cleanId, { dx: b.dx, dy: b.dy });
 
-          const candEval = evaluateIntraTerritoryLayoutCost(coordByCleanId, intraEdges, mode);
+          const candEval = evaluateIntraTerritoryLayoutCost(
+            coordByCleanId,
+            intraEdges,
+            mode,
+            algo,
+          );
           if (candEval.totalScore < bestEval.totalScore) {
             bestEval = candEval;
             improved = true;
@@ -9183,7 +9371,12 @@ function computeTerritoryNodeOffsets(
         for (const deltaY of nudgeCandidates) {
           item.dy = origDy + deltaY;
           coordByCleanId.set(item.cleanId, { dx: item.dx, dy: item.dy });
-          const candEval = evaluateIntraTerritoryLayoutCost(coordByCleanId, intraEdges, mode);
+          const candEval = evaluateIntraTerritoryLayoutCost(
+            coordByCleanId,
+            intraEdges,
+            mode,
+            algo,
+          );
           if (
             candEval.occlusions < bestEval.occlusions &&
             candEval.crossings <= bestEval.crossings
@@ -9468,23 +9661,103 @@ export function computeProjectSpatialLayout(options?: {
       }
     }
   } else if (algo === "chronological") {
-    let curTopY = 0;
-    files.forEach((vf, idx) => {
+    // Sort territories by earliest node timestamp (cases first in chronological order, principles next)
+    const chronoOrderedFiles = [...files].sort((a, b) => {
+      if (a.kind !== b.kind) {
+        return a.kind === "principle" ? 1 : -1;
+      }
+      const nodesA = nodesByTerritory.get(a.id) ?? [];
+      const nodesB = nodesByTerritory.get(b.id) ?? [];
+      const earliestOf = (list: NodeSpatialLayout[]): string => {
+        let minT = "9999-99-99";
+        for (const n of list) {
+          const t = (n.event_time || n.recorded_at || "9999-99-99").trim();
+          if (t && t < minT) minT = t;
+        }
+        return minT;
+      };
+      const tA = earliestOf(nodesA);
+      const tB = earliestOf(nodesB);
+      if (tA !== tB) return tA.localeCompare(tB);
+      return files.indexOf(a) - files.indexOf(b);
+    });
+
+    // 2-column Serpentine (Boustrophedon) Timeline Stream so multi-document timelines keep a balanced widescreen aspect ratio
+    const timeCols = Math.min(2, Math.max(1, chronoOrderedFiles.length));
+    const timeRows = Math.max(1, Math.ceil(chronoOrderedFiles.length / timeCols));
+    const colWidths = new Array<number>(timeCols).fill(0);
+    const rowHeights = new Array<number>(timeRows).fill(0);
+    const stepStaggerY = timeCols > 1 ? (is3d ? 46 : 36) : 0;
+
+    const resolveTimeCell = (idx: number): { col: number; row: number; posInRow: number } => {
+      const row = Math.floor(idx / timeCols);
+      const posInRow = idx % timeCols;
+      const col = row % 2 === 0 ? posInRow : timeCols - 1 - posInRow;
+      return { col, row, posInRow };
+    };
+
+    chronoOrderedFiles.forEach((vf, idx) => {
+      const { col, row, posInRow } = resolveTimeCell(idx);
       const bnd = territoryBounds.get(vf.id)!;
-      const indentX = (idx % 2) * (is3d ? 220 : 160);
+      colWidths[col] = Math.max(colWidths[col], bnd.width);
+      rowHeights[row] = Math.max(rowHeights[row], bnd.height + posInRow * stepStaggerY);
+    });
+
+    const colLeftX = new Array<number>(timeCols).fill(0);
+    for (let c = 1; c < timeCols; c++) {
+      colLeftX[c] = colLeftX[c - 1] + colWidths[c - 1] + interGapX;
+    }
+    const rowTopY = new Array<number>(timeRows).fill(0);
+    for (let r = 1; r < timeRows; r++) {
+      rowTopY[r] = rowTopY[r - 1] + rowHeights[r - 1] + interGapY;
+    }
+
+    chronoOrderedFiles.forEach((vf, idx) => {
+      const { col, row, posInRow } = resolveTimeCell(idx);
+      const bnd = territoryBounds.get(vf.id)!;
       placedTerritories.push({
         vf,
         id: vf.id,
-        originX: Math.round(indentX - bnd.localMinX),
-        originY: Math.round(curTopY - bnd.localMinY),
+        originX: Math.round(colLeftX[col] - bnd.localMinX),
+        originY: Math.round(rowTopY[row] + posInRow * stepStaggerY - bnd.localMinY),
         bounds: bnd,
       });
-      curTopY += bnd.height + interGapY;
     });
   } else if (algo === "radial_hub") {
     const hubCenterX = is3d ? 480 : 420;
     const hubCenterY = is3d ? 320 : 260;
-    const hubVf = files[0];
+
+    // Pick the highest-salience Case territory (node count + cross-territory edge degree) as the central hub
+    const nodeToTerr = new Map<string, string>();
+    for (const vf of files) {
+      for (const n of nodesByTerritory.get(vf.id) ?? []) {
+        nodeToTerr.set(n.node_id.replace(/^#/, ""), vf.id);
+      }
+    }
+    const crossTerrDegree = new Map<string, number>();
+    for (const vf of files) crossTerrDegree.set(vf.id, 0);
+    for (const e of sceneEdges) {
+      const sT = nodeToTerr.get(e.source_id.replace(/^#/, ""));
+      const tT = nodeToTerr.get(e.target_id.replace(/^#/, ""));
+      if (sT && tT && sT !== tT) {
+        crossTerrDegree.set(sT, (crossTerrDegree.get(sT) ?? 0) + 1);
+        crossTerrDegree.set(tT, (crossTerrDegree.get(tT) ?? 0) + 1);
+      }
+    }
+
+    const sortedByHubSalience = [...files].sort((a, b) => {
+      const aIsCase = a.kind !== "principle" ? 1 : 0;
+      const bIsCase = b.kind !== "principle" ? 1 : 0;
+      if (aIsCase !== bIsCase) return bIsCase - aIsCase;
+      const scoreA =
+        (nodesByTerritory.get(a.id)?.length ?? 0) * 2 + (crossTerrDegree.get(a.id) ?? 0) * 3;
+      const scoreB =
+        (nodesByTerritory.get(b.id)?.length ?? 0) * 2 + (crossTerrDegree.get(b.id) ?? 0) * 3;
+      if (scoreA !== scoreB) return scoreB - scoreA;
+      return files.indexOf(a) - files.indexOf(b);
+    });
+
+    const hubVf = sortedByHubSalience[0];
     const hubBnd = territoryBounds.get(hubVf.id)!;
     placedTerritories.push({
       vf: hubVf,
@@ -9494,7 +9767,7 @@ export function computeProjectSpatialLayout(options?: {
       bounds: hubBnd,
     });
 
-    const satellites = files.slice(1);
+    const satellites = sortedByHubSalience.slice(1);
     if (satellites.length > 0) {
       let maxSatW = 0;
       let maxSatH = 0;
@@ -9504,19 +9777,31 @@ export function computeProjectSpatialLayout(options?: {
         maxSatH = Math.max(maxSatH, sb.height);
       }
       const satCount = satellites.length;
-      const ringScale = Math.max(1, satCount / 3.8);
+      const minAngleSin =
+        satCount <= 1 ? 1 : Math.sin(Math.PI / Math.min(8, Math.max(2, satCount)));
       const radiusX = Math.max(
-        (hubBnd.width * 0.5 + maxSatW * 0.5 + interGapX) * 1.15,
-        (maxSatW + interGapX) * 0.72 * ringScale,
+        (hubBnd.width * 0.5 + maxSatW * 0.5 + interGapX) * 1.12,
+        ((maxSatW + interGapX) * 0.58) / Math.max(0.38, minAngleSin),
       );
       const radiusY = Math.max(
-        (hubBnd.height * 0.5 + maxSatH * 0.5 + interGapY) * 1.15,
-        (maxSatH + interGapY) * 0.72 * ringScale,
+        (hubBnd.height * 0.5 + maxSatH * 0.5 + interGapY) * 1.12,
+        ((maxSatH + interGapY) * 0.58) / Math.max(0.38, minAngleSin),
       );
 
       satellites.forEach((satVf, sIdx) => {
         const sb = territoryBounds.get(satVf.id)!;
-        const angle = (sIdx / satCount) * Math.PI * 2 - Math.PI * 0.35;
+        let angle: number;
+        if (satCount === 1) {
+          angle = 0;
+        } else if (satCount === 2) {
+          angle = sIdx === 0 ? -Math.PI * 0.18 : Math.PI * 0.82;
+        } else if (satCount === 3) {
+          angle = -Math.PI / 6 + (sIdx * Math.PI * 2) / 3;
+        } else if (satCount === 4) {
+          angle = -Math.PI * 0.75 + (sIdx * Math.PI) / 2;
+        } else {
+          angle = -Math.PI * 0.5 + Math.PI / satCount + (sIdx * Math.PI * 2) / satCount;
+        }
         const cx = hubCenterX + Math.cos(angle) * radiusX;
         const cy = hubCenterY + Math.sin(angle) * radiusY;
         placedTerritories.push({
@@ -9529,15 +9814,21 @@ export function computeProjectSpatialLayout(options?: {
       });
     }
   } else {
-    // `compact_matrix`: Dynamic column-width & row-height 2-column matrix
-    const gridCols = Math.min(2, Math.max(1, files.length));
+    // `compact_matrix`: Boustrophedon (Snake) Bento Matrix with balanced column centering
+    const gridCols = files.length <= 1 ? 1 : files.length <= 5 ? 2 : 3;
     const gridRows = Math.max(1, Math.ceil(files.length / gridCols));
     const colWidths = new Array<number>(gridCols).fill(0);
     const rowHeights = new Array<number>(gridRows).fill(0);
 
-    files.forEach((vf, idx) => {
-      const col = idx % gridCols;
+    const resolveGridCell = (idx: number): { col: number; row: number } => {
       const row = Math.floor(idx / gridCols);
+      const posInRow = idx % gridCols;
+      const col = row % 2 === 0 ? posInRow : gridCols - 1 - posInRow;
+      return { col, row };
+    };
+
+    files.forEach((vf, idx) => {
+      const { col, row } = resolveGridCell(idx);
       const bnd = territoryBounds.get(vf.id)!;
       colWidths[col] = Math.max(colWidths[col], bnd.width);
       rowHeights[row] = Math.max(rowHeights[row], bnd.height);
@@ -9553,13 +9844,13 @@ export function computeProjectSpatialLayout(options?: {
     }
 
     files.forEach((vf, idx) => {
-      const col = idx % gridCols;
-      const row = Math.floor(idx / gridCols);
+      const { col, row } = resolveGridCell(idx);
       const bnd = territoryBounds.get(vf.id)!;
+      const cellCenterOffsetX = Math.max(0, Math.round((colWidths[col] - bnd.width) * 0.5));
       placedTerritories.push({
         vf,
         id: vf.id,
-        originX: Math.round(colLeftX[col] - bnd.localMinX),
+        originX: Math.round(colLeftX[col] + cellCenterOffsetX - bnd.localMinX),
         originY: Math.round(rowTopY[row] - bnd.localMinY),
         bounds: bnd,
       });
@@ -9689,16 +9980,16 @@ function computeLayoutAwareSoftSpline(
   const dist = Math.hypot(dx, dy);
 
   if (algo === "radial_hub") {
-    // Organic radial arc curving gently outward
+    // Organic radial arc that always lifts upward in screen Y (never dipping into the 3D floor slab)
     const midX = (sx + tx) * 0.5;
     const midY = (sy + ty) * 0.5;
-    const perpX = -dy * 0.18;
-    const perpY = dx * 0.18 - verticalArchLift;
+    const perpX = -dy * 0.14;
+    const upwardBowY = -Math.abs(dx) * 0.10 - verticalArchLift;
     return {
       c1x: (sx + midX) * 0.5 + perpX * 0.7,
-      c1y: (sy + midY) * 0.5 + perpY * 0.7,
+      c1y: (sy + midY) * 0.5 + upwardBowY * 0.78,
       c2x: (tx + midX) * 0.5 + perpX * 0.7,
-      c2y: (ty + midY) * 0.5 + perpY * 0.7,
+      c2y: (ty + midY) * 0.5 + upwardBowY * 0.78,
     };
   }
 
@@ -9722,6 +10013,124 @@ function computeLayoutAwareSoftSpline(
     c1y: sy + vDir * vTension - verticalArchLift * 0.6,
     c2x: tx - dx * 0.18,
     c2y: ty - vDir * vTension - verticalArchLift * 0.6,
+  };
+}
+
+export interface SculptureObstacle3D {
+  id: string;
+  wx: number;
+  wy: number;
+  wz: number;
+  scale3d?: number;
+}
+
+/**
+ * Computes a perspective-correct 3D elevated arch spline between two 3D node sculpture crowns:
+ * - Constructs control points in 3D world space `(wx, wy, wz + archLiftZ)` and projects them through
+ *   the active 3D camera rig so arches rotate and foreshorten naturally across all camera yaw/pitch angles
+ *   and across all 4 layout algorithms (`dag_layered`, `chronological`, `radial_hub`, `compact_matrix`).
+ * - Automatically detects intermediate 3D sculptures underneath the ground chord and boosts both `+Z` arch
+ *   elevation and lateral ground clearance so 3D light-threads vault cleanly over intermediate sculptures.
+ */
+export function compute3DElevatedArchSpline(params: {
+  sourceId: string;
+  targetId: string;
+  sWx: number;
+  sWy: number;
+  sWz: number;
+  sScale3d?: number;
+  tWx: number;
+  tWy: number;
+  tWz: number;
+  tScale3d?: number;
+  algo: LayoutAlgorithmId;
+  isCrossDoc?: boolean;
+  backboneWeight?: number;
+  obstacles3d?: ReadonlyArray<SculptureObstacle3D>;
+  projectPoint: (wx: number, wy: number, wz: number) => { x: number; y: number };
+}): {
+  startX: number;
+  startY: number;
+  c1x: number;
+  c1y: number;
+  c2x: number;
+  c2y: number;
+  endX: number;
+  endY: number;
+  archLiftZ: number;
+} {
+  const sScale = params.sScale3d ?? 1.0;
+  const tScale = params.tScale3d ?? 1.0;
+  const sCrownWz = params.sWz + 32 * sScale;
+  const tCrownWz = params.tWz + 32 * tScale;
+
+  const startPt = params.projectPoint(params.sWx, params.sWy, sCrownWz);
+  const endPt = params.projectPoint(params.tWx, params.tWy, tCrownWz);
+
+  const dWx = params.tWx - params.sWx;
+  const dWy = params.tWy - params.sWy;
+  const worldDist = Math.hypot(dWx, dWy);
+  const nx = worldDist > 1e-3 ? -dWy / worldDist : 0;
+  const ny = worldDist > 1e-3 ? dWx / worldDist : -1;
+
+  let archLiftZ =
+    (params.isCrossDoc ? 56 : 28 + (params.backboneWeight ?? 0) * 14) +
+    Math.min(54, worldDist * 0.068);
+  let lateralShift =
+    params.algo === "radial_hub" ? Math.min(36, worldDist * 0.075) : 0;
+
+  if (params.obstacles3d && params.obstacles3d.length > 0 && worldDist > 24) {
+    for (const ob of params.obstacles3d) {
+      if (ob.id === params.sourceId || ob.id === params.targetId) continue;
+      const tProj =
+        ((ob.wx - params.sWx) * dWx + (ob.wy - params.sWy) * dWy) / (worldDist * worldDist);
+      if (tProj < 0.10 || tProj > 0.90) continue;
+      const cx = params.sWx + dWx * tProj;
+      const cy = params.sWy + dWy * tProj;
+      const perpDist = Math.hypot(ob.wx - cx, ob.wy - cy);
+      const obScale = ob.scale3d ?? 1.0;
+      const clearRadius = 82 * obScale;
+      if (perpDist < clearRadius) {
+        const obCrownWz = ob.wz + 42 * obScale;
+        const chordWz = sCrownWz + (tCrownWz - sCrownWz) * tProj;
+        const proximityFactor = 1 - (perpDist / clearRadius) * 0.45;
+        const neededLift =
+          Math.max(archLiftZ, Math.max(0, obCrownWz - chordWz) + 36) + 28 * proximityFactor;
+        archLiftZ = Math.max(archLiftZ, neededLift);
+        const signedSide = (ob.wx - cx) * nx + (ob.wy - cy) * ny;
+        const pushDir = signedSide > 0 ? -1 : 1;
+        const pushMag = (clearRadius - perpDist) * 0.58;
+        if (Math.abs(pushMag) > Math.abs(lateralShift)) {
+          lateralShift = pushDir * pushMag;
+        }
+      }
+    }
+  }
+
+  const c1Wx = params.sWx + dWx * 0.33 + nx * lateralShift;
+  const c1Wy = params.sWy + dWy * 0.33 + ny * lateralShift;
+  const c1Wz = sCrownWz + (tCrownWz - sCrownWz) * 0.33 + archLiftZ;
+
+  const c2Wx = params.sWx + dWx * 0.67 + nx * lateralShift;
+  const c2Wy = params.sWy + dWy * 0.67 + ny * lateralShift;
+  const c2Wz = sCrownWz + (tCrownWz - sCrownWz) * 0.67 + archLiftZ;
+
+  const c1Pt = params.projectPoint(c1Wx, c1Wy, c1Wz);
+  const c2Pt = params.projectPoint(c2Wx, c2Wy, c2Wz);
+
+  const chordY1 = startPt.y + (endPt.y - startPt.y) * 0.33;
+  const chordY2 = startPt.y + (endPt.y - startPt.y) * 0.67;
+
+  return {
+    startX: startPt.x,
+    startY: startPt.y,
+    c1x: c1Pt.x,
+    c1y: Math.min(c1Pt.y, chordY1 - 12),
+    c2x: c2Pt.x,
+    c2y: Math.min(c2Pt.y, chordY2 - 12),
+    endX: endPt.x,
+    endY: endPt.y,
+    archLiftZ,
   };
 }
 
@@ -9819,6 +10228,8 @@ export function computeObstacleAware2DSpline(params: {
   tx: number;
   ty: number;
   algo?: LayoutAlgorithmId;
+  sourceSide?: PortSide2D;
+  targetSide?: PortSide2D;
   obstacles?: ReadonlyArray<CardObstacleBox2D>;
   sourceBox?: CardObstacleBox2D;
   targetBox?: CardObstacleBox2D;
@@ -9827,17 +10238,47 @@ export function computeObstacleAware2DSpline(params: {
 }): { c1x: number; c1y: number; c2x: number; c2y: number } {
   const { sx, sy, tx, ty } = params;
   const algo = params.algo ?? "dag_layered";
+  const sourceSide: PortSide2D = params.sourceSide ?? "right";
+  const targetSide: PortSide2D = params.targetSide ?? "left";
   const outFan = params.outFanOffsetY ?? 0;
   const inFan = params.inFanOffsetY ?? 0;
   const dx = tx - sx;
   const dy = ty - sy;
+  const dist = Math.hypot(dx, dy);
+  const isVerticalPortPair =
+    (sourceSide === "bottom" || sourceSide === "top") &&
+    (targetSide === "top" || targetSide === "bottom");
 
   let baseC1x: number;
   let baseC1y: number;
   let baseC2x: number;
   let baseC2y: number;
 
-  if (dx >= 28) {
+  if (isVerticalPortPair) {
+    const vOutSign = sourceSide === "bottom" ? 1 : -1;
+    const vInSign = targetSide === "top" ? -1 : 1;
+    const vTension = Math.max(46, Math.min(176, Math.abs(dy) * 0.44 + Math.abs(dx) * 0.08));
+    baseC1x = sx + dx * 0.16 + outFan;
+    baseC1y = sy + vOutSign * vTension;
+    baseC2x = tx - dx * 0.16 + inFan;
+    baseC2y = ty + vInSign * vTension;
+  } else if (sourceSide === "left" && targetSide === "right") {
+    if (dx <= -28) {
+      const tension = Math.max(48, Math.min(216, Math.abs(dx) * 0.42 + dist * 0.08));
+      baseC1x = sx - tension;
+      baseC2x = tx + tension;
+      baseC1y = sy + dy * 0.12 + outFan;
+      baseC2y = ty - dy * 0.12 + inFan;
+    } else {
+      const outReach = Math.max(66, Math.min(116, 62 + Math.max(0, dx) * 0.06));
+      baseC1x = sx - outReach;
+      baseC2x = tx + outReach;
+      const vSign = dy >= 0 ? 1 : -1;
+      const vPull = Math.max(84, Math.min(156, Math.abs(dy) * 0.72));
+      baseC1y = sy + vSign * vPull + outFan * 0.4;
+      baseC2y = ty - vSign * vPull + inFan * 0.4;
+    }
+  } else if (dx >= 28) {
     const raw = computeLayoutAwareSoftSpline(sx, sy, tx, ty, algo, 0);
     baseC1x = Math.max(sx + 44, raw.c1x);
     baseC2x = Math.min(tx - 44, raw.c2x);
@@ -9950,6 +10391,43 @@ export function computeObstacleAware2DSpline(params: {
 
   const candidates: Array<{ c1x: number; c1y: number; c2x: number; c2y: number }> = [];
 
+  if (isVerticalPortPair) {
+    // Vertical port pair (`bottom <-> top`): deflect horizontally into left/right inter-card corridors
+    const spanMinY = Math.min(sy, ty) - 60;
+    const spanMaxY = Math.max(sy, ty) + 60;
+    for (const ob of otherBoxes) {
+      if (ob.y + ob.h < spanMinY || ob.y > spanMaxY) continue;
+      const obCenterY = ob.y + ob.h * 0.5;
+      const rawT = Math.abs(dy) > 24 ? (obCenterY - sy) / dy : 0.5;
+      const tOb = Math.max(0.20, Math.min(0.80, rawT));
+      const basePt = evalCubicBezier(sx, sy, baseC1x, baseC1y, baseC2x, baseC2y, tx, ty, tOb);
+      const basisSum = Math.max(0.32, 3 * tOb * (1 - tOb));
+
+      const targetLeftX = ob.x - 24;
+      const targetRightX = ob.x + ob.w + 24;
+      const shiftLeft = ((targetLeftX - basePt.x) / basisSum) * 1.24;
+      const shiftRight = ((targetRightX - basePt.x) / basisSum) * 1.24;
+
+      for (const shiftX of [shiftLeft, shiftRight]) {
+        candidates.push({
+          c1x: baseC1x + shiftX,
+          c1y: baseC1y,
+          c2x: baseC2x + shiftX,
+          c2y: baseC2y,
+        });
+      }
+    }
+    const hOffsets = [-64, 64, -108, 108, -156, 156, -210, 210, -268, 268, -330, 330];
+    for (const dX of hOffsets) {
+      candidates.push({
+        c1x: baseC1x + dX,
+        c1y: baseC1y,
+        c2x: baseC2x + dX,
+        c2y: baseC2y,
+      });
+    }
+  }
+
   // 1. Obstacle-targeted top & bottom clearance arches
   const spanMinX = Math.min(sx, tx) - 80;
   const spanMaxX = Math.max(sx, tx) + 80;
@@ -9997,14 +10475,15 @@ export function computeObstacleAware2DSpline(params: {
   }
 
   // 3. Corridor S-curves and outer envelope arches for backward / same-column edges
-  if (dx < 40) {
+  if (!isVerticalPortPair && ((sourceSide === "right" && dx < 40) || (sourceSide === "left" && dx > -40))) {
+    const outDir = sourceSide === "left" ? -1 : 1;
     const vSign = dy >= 0 ? 1 : -1;
     for (const reach of [76, 108]) {
       for (const pull of [94, 130, 170]) {
         candidates.push({
-          c1x: sx + reach,
+          c1x: sx + outDir * reach,
           c1y: sy + vSign * pull,
-          c2x: tx - reach,
+          c2x: tx - outDir * reach,
           c2y: ty - vSign * pull,
         });
       }
@@ -10015,15 +10494,15 @@ export function computeObstacleAware2DSpline(params: {
       );
       for (const margin of [52, 92, 140, 196]) {
         candidates.push({
-          c1x: sx + reach,
+          c1x: sx + outDir * reach,
           c1y: envTopY - margin,
-          c2x: tx - reach,
+          c2x: tx - outDir * reach,
           c2y: envTopY - margin,
         });
         candidates.push({
-          c1x: sx + reach,
+          c1x: sx + outDir * reach,
           c1y: envBotY + margin,
-          c2x: tx - reach,
+          c2x: tx - outDir * reach,
           c2y: envBotY + margin,
         });
       }
@@ -12482,6 +12961,7 @@ function render2DWorkflowScene(
 
   // 2. Render Obstacle-Aware & Port-Fanned 2D Workflow Splines (Zero Card Body Pass-Through)
   const sceneCardObstacles2D: CardObstacleBox2D[] = [];
+  const cardObstacleByCleanId = new Map<string, CardObstacleBox2D>();
   const seenObstacleKeys = new Set<string>();
   for (const [, item] of nodeWorkflowCoords.entries()) {
     const cleanId = item.node.node_id.replace(/^#/, "");
@@ -12490,18 +12970,28 @@ function render2DWorkflowScene(
     seenObstacleKeys.add(dedupKey);
     const restOffsetX = (CARD_W - item.restCardW) * 0.5;
     const restOffsetY = (CARD_H - item.restCardH) * 0.5;
-    sceneCardObstacles2D.push({
+    const box: CardObstacleBox2D = {
       id: cleanId,
       x: item.wx + restOffsetX,
       y: item.wy + restOffsetY,
       w: item.restCardW,
       h: item.restCardH,
-    });
+    };
+    sceneCardObstacles2D.push(box);
+    if (!cardObstacleByCleanId.has(cleanId) || item.node.branch_id === "main") {
+      cardObstacleByCleanId.set(cleanId, box);
+    }
   }
 
-  // Precompute per-port tangent fan-out offsets so multiple edges leaving/entering the same port fan out in target Y order
-  const outgoingEdgesByNode = new Map<string, Array<{ edgeId: string; targetY: number }>>();
-  const incomingEdgesByNode = new Map<string, Array<{ edgeId: string; sourceY: number }>>();
+  // Precompute adaptive 4-sided edge port pairs and per-port tangent fan-out offsets
+  const resolvedPortPairByEdge = new Map<string, AdaptiveEdgePortPair2D>();
+  const activeExtraPortsByNode = new Map<
+    string,
+    Array<{ x: number; y: number; kind: "in" | "out"; side: PortSide2D }>
+  >();
+  const outgoingEdgesByNodePort = new Map<string, Array<{ edgeId: string; sortCoord: number }>>();
+  const incomingEdgesByNodePort = new Map<string, Array<{ edgeId: string; sortCoord: number }>>();
+
   for (const e of SNAP.scene.edges) {
     const sClean = e.source_id.replace(/^#/, "");
     const tClean = e.target_id.replace(/^#/, "");
@@ -12518,27 +13008,70 @@ function render2DWorkflowScene(
       nodeWorkflowCoords.get(`${tClean}::${e.branch_id}`) ?? nodeWorkflowCoords.get(tClean);
     if (!s || !tNode) continue;
     const edgeId = `${sClean}->${tClean}::${e.branch_id}`;
-    const outList = outgoingEdgesByNode.get(sClean) ?? [];
-    outList.push({ edgeId, targetY: tNode.inPortY });
-    outgoingEdgesByNode.set(sClean, outList);
-    const inList = incomingEdgesByNode.get(tClean) ?? [];
-    inList.push({ edgeId, sourceY: s.outPortY });
-    incomingEdgesByNode.set(tClean, inList);
+    const sBox = cardObstacleByCleanId.get(sClean) ?? {
+      id: sClean,
+      x: s.wx + (CARD_W - s.restCardW) * 0.5,
+      y: s.wy + (CARD_H - s.restCardH) * 0.5,
+      w: s.restCardW,
+      h: s.restCardH,
+    };
+    const tBox = cardObstacleByCleanId.get(tClean) ?? {
+      id: tClean,
+      x: tNode.wx + (CARD_W - tNode.restCardW) * 0.5,
+      y: tNode.wy + (CARD_H - tNode.restCardH) * 0.5,
+      w: tNode.restCardW,
+      h: tNode.restCardH,
+    };
+    const portPair = resolveAdaptive2DEdgePorts(sBox, tBox, activeLayoutAlgo);
+    resolvedPortPairByEdge.set(edgeId, portPair);
+
+    if (portPair.sourceSide !== "right") {
+      const list = activeExtraPortsByNode.get(sClean) ?? [];
+      if (!list.some((p) => p.kind === "out" && p.side === portPair.sourceSide)) {
+        list.push({ x: portPair.sx, y: portPair.sy, kind: "out", side: portPair.sourceSide });
+        activeExtraPortsByNode.set(sClean, list);
+      }
+    }
+    if (portPair.targetSide !== "left") {
+      const list = activeExtraPortsByNode.get(tClean) ?? [];
+      if (!list.some((p) => p.kind === "in" && p.side === portPair.targetSide)) {
+        list.push({ x: portPair.tx, y: portPair.ty, kind: "in", side: portPair.targetSide });
+        activeExtraPortsByNode.set(tClean, list);
+      }
+    }
+
+    const outKey = `${sClean}::${portPair.sourceSide}`;
+    const outSort =
+      portPair.sourceSide === "top" || portPair.sourceSide === "bottom"
+        ? portPair.tx
+        : portPair.ty;
+    const outList = outgoingEdgesByNodePort.get(outKey) ?? [];
+    outList.push({ edgeId, sortCoord: outSort });
+    outgoingEdgesByNodePort.set(outKey, outList);
+
+    const inKey = `${tClean}::${portPair.targetSide}`;
+    const inSort =
+      portPair.targetSide === "top" || portPair.targetSide === "bottom"
+        ? portPair.sx
+        : portPair.sy;
+    const inList = incomingEdgesByNodePort.get(inKey) ?? [];
+    inList.push({ edgeId, sortCoord: inSort });
+    incomingEdgesByNodePort.set(inKey, inList);
   }
 
   const outFanOffsetMap = new Map<string, number>();
-  for (const [, list] of outgoingEdgesByNode.entries()) {
+  for (const [, list] of outgoingEdgesByNodePort.entries()) {
     if (list.length <= 1) continue;
-    list.sort((a, b) => a.targetY - b.targetY);
+    list.sort((a, b) => a.sortCoord - b.sortCoord);
     list.forEach((item, idx) => {
       const rankOffset = idx - (list.length - 1) * 0.5;
       outFanOffsetMap.set(item.edgeId, Math.max(-22, Math.min(22, rankOffset * 12)));
     });
   }
   const inFanOffsetMap = new Map<string, number>();
-  for (const [, list] of incomingEdgesByNode.entries()) {
+  for (const [, list] of incomingEdgesByNodePort.entries()) {
     if (list.length <= 1) continue;
-    list.sort((a, b) => a.sourceY - b.sourceY);
+    list.sort((a, b) => a.sortCoord - b.sortCoord);
     list.forEach((item, idx) => {
       const rankOffset = idx - (list.length - 1) * 0.5;
       inFanOffsetMap.set(item.edgeId, Math.max(-22, Math.min(22, rankOffset * 12)));
@@ -12635,12 +13168,13 @@ function render2DWorkflowScene(
             ? "#F59E0B"
             : "#6366F1";
 
-    const sx = s.outPortX;
-    const sy = s.outPortY;
-    const tx = tNode.inPortX;
-    const ty = tNode.inPortY;
-
     const fanEdgeId = `${sClean}->${tClean}::${e.branch_id}`;
+    const portPair = resolvedPortPairByEdge.get(fanEdgeId);
+    const sx = portPair ? portPair.sx : s.outPortX;
+    const sy = portPair ? portPair.sy : s.outPortY;
+    const tx = portPair ? portPair.tx : tNode.inPortX;
+    const ty = portPair ? portPair.ty : tNode.inPortY;
+
     const targetCtrl = computeObstacleAware2DSpline({
       sourceId: sClean,
       targetId: tClean,
@@ -12649,6 +13183,8 @@ function render2DWorkflowScene(
       tx,
       ty,
       algo: activeLayoutAlgo,
+      sourceSide: portPair?.sourceSide ?? "right",
+      targetSide: portPair?.targetSide ?? "left",
       obstacles: sceneCardObstacles2D,
       outFanOffsetY: outFanOffsetMap.get(fanEdgeId) ?? 0,
       inFanOffsetY: inFanOffsetMap.get(fanEdgeId) ?? 0,
@@ -12849,6 +13385,27 @@ function render2DWorkflowScene(
     ctx.beginPath();
     ctx.arc(item.outPortX, item.outPortY, portR, 0, Math.PI * 2);
     ctx.fill();
+
+    // Render any active adaptive top/bottom/reversed port terminals used by HUB / TIME / GRID edges
+    const extraPorts = activeExtraPortsByNode.get(cleanId);
+    if (extraPorts && extraPorts.length > 0) {
+      for (const ep of extraPorts) {
+        if (ep.kind === "in") {
+          ctx.fillStyle = "#09090C";
+          ctx.strokeStyle = accent;
+          ctx.lineWidth = 1.5 + item.nodeWeight * 0.4;
+          ctx.beginPath();
+          ctx.arc(ep.x, ep.y, portR * 0.92, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = accent;
+          ctx.beginPath();
+          ctx.arc(ep.x, ep.y, portR * 0.92, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
 
     // Apply zoom-matched local scale so expanded detail card is always clear and legible at any zoom level
     ctx.save();
@@ -13737,6 +14294,16 @@ function render3DIsometricSandboxScene(
           : "#38BDF8";
   };
 
+  const sceneSculptureObstacles3D: SculptureObstacle3D[] = sortedModels
+    .filter(([, item]) => item.temporalPresence >= 0.15)
+    .map(([, item]) => ({
+      id: item.node.node_id.replace(/^#/, ""),
+      wx: item.wx,
+      wy: item.wy,
+      wz: item.wz,
+      scale3d: item.scale3d,
+    }));
+
   let edgeIdx = 0;
   for (const e of SNAP.scene.edges) {
     edgeIdx++;
@@ -13846,20 +14413,28 @@ function render3DIsometricSandboxScene(
 
     ctx.save();
 
-    // Pure Elevated 3D Arch Spline between Sculpture Crowns (roofX, roofY) — Zero Ground Projection!
+    // Pure Elevated 3D World-Space Arch Spline between Sculpture Crowns (roofX, roofY) — Zero Ground Projection & Zero Intermediate Sculpture Pierce!
     const startX = s.roofX;
     const startY = s.roofY;
     const endX = tNode.roofX;
     const endY = tNode.roofY;
-    const archH = isCrossDoc ? 34 : 18 + edgeSalience.backboneWeight * 8;
-    const roofSpline = computeLayoutAwareSoftSpline(
-      startX,
-      startY,
-      endX,
-      endY,
-      activeLayoutAlgo,
-      archH,
-    );
+    const roofSpline = compute3DElevatedArchSpline({
+      sourceId: sClean,
+      targetId: tClean,
+      sWx: s.wx,
+      sWy: s.wy,
+      sWz: s.wz,
+      sScale3d: s.scale3d,
+      tWx: tNode.wx,
+      tWy: tNode.wy,
+      tWz: tNode.wz,
+      tScale3d: tNode.scale3d,
+      algo: activeLayoutAlgo,
+      isCrossDoc,
+      backboneWeight: edgeSalience.backboneWeight,
+      obstacles3d: sceneSculptureObstacles3D,
+      projectPoint: (wx, wy, wz) => isoProject(wx, wy, wz),
+    });
 
     // Pass 1: Soft Optical Bloom Halo (fades out toward unhighlighted endpoint)
     ctx.globalAlpha = 1.0;

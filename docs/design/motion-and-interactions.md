@@ -17,9 +17,10 @@
 
 ## 2. Interaction Recipes
 
-### 2.1 Segmented Tab Slider & Field Collapse (`#create-doc-modal`)
-- **Tab slider (`.ks-doc-kind-slider`)**:
-  - Positioned inside `.ks-doc-kind-switch` (`width: calc(50% - 3px)`).
+### 2.1 Segmented Tab Slider & Field Collapse (`#create-doc-modal`, `#drawer-view-seg`, `#bottom-dock-tabs`)
+- **Tab sliders (`.ks-doc-kind-slider`, `.drawer-seg-slider`, `.aeon-dock-tab-slider`)**:
+  - Positioned inside `.ks-doc-kind-switch`, `.drawer-view-seg`, and `.aeon-dock-tabs` (`#bottom-dock-tabs`, using solid `#121218` with zero CSS gradients inside `#aeon-scrubber-dock`).
+  - Dynamic button-metric sliders (`syncDrawerViewSegSlider` and `syncBottomDockTabSlider` via `computeDrawerSegSliderStyle`) measure the active tab button's `offsetLeft` and `offsetWidth` and glide horizontally via `transform: translate3d(var(--*-slider-x, 0px), 0, 0)` and `width: var(--*-slider-w)` (`0.24s cubic-bezier(0.22, 1, 0.36, 1)`), while active `.aeon-dock-summary-slot` and `.aeon-dock-panel` enter with `@keyframes ksDockHorizontalSwitchIn`.
   - Toggling `[data-active-kind="source"]` on `.ks-doc-kind-switch` translates `.ks-doc-kind-slider` via `transform: translate3d(100%, 0, 0)` (`0.26s cubic-bezier(0.22, 1, 0.36, 1)`).
   - Tier identity is indicated only by a `6px` dot (`.kind-dot.case` `#10b981`, `.kind-dot.source` `#818cf8`), never by colored tab borders.
 - **Collapsible field (`.ks-doc-source-collapse`)**:

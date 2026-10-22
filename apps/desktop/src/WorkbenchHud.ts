@@ -184,6 +184,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <div class="aeon-dock-sheet">
             <div class="aeon-dock-layer-header" id="bottom-dock-header" data-dock-layer="1">
               <div class="aeon-dock-tabs" id="bottom-dock-tabs" role="tablist" aria-label="Bottom Dock Features" data-overflow-x="scroll-hidden">
+                <span class="aeon-dock-tab-slider" aria-hidden="true"></span>
                 <button type="button" class="aeon-dock-tab-btn active" id="bottom-dock-tab-timeline" role="tab" aria-selected="true" data-bottom-dock-tab="timeline">
                   <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_time_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
                   <span data-i18n="timeline.tabTitle">时间轴</span>
@@ -207,14 +208,14 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
                   </div>
                 </div>
                 <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="what-if" hidden>
-                  <span class="whatif-active-branch-pill" id="whatif-active-branch-pill" title="点击返回现实主线">
+                  <span class="whatif-active-branch-pill" id="whatif-active-branch-pill" title="点击返回主线">
                     <i class="wi-led"></i>
-                    <span id="whatif-active-branch-text">${snapshot.active_branch_id === "main" ? "现实主线" : `推演中 · ${snapshot.active_branch_id.replace(/^what-if\//, "")}`}</span>
+                    <span id="whatif-active-branch-text">${snapshot.active_branch_id === "main" ? "主线" : `推演中 · ${snapshot.active_branch_id.replace(/^what-if\//, "")}`}</span>
                   </span>
-                  <span class="tl-active-summary-badge" id="whatif-active-summary">展示真实进展，可随时对比或新建假设推演</span>
+                  <span class="tl-active-summary-badge" id="whatif-active-summary">当前处于主线视图，可随时对比或新建平行方案</span>
                   <div class="timeline-metrics-strip" id="whatif-metrics-strip">
                     <span class="tl-metric-pill">${snapshot.what_if_branches.length > 0 ? `共 <strong>${snapshot.what_if_branches.length}</strong> 个推演方案` : "暂无推演方案"}</span>
-                    <span class="tl-metric-pill ${snapshot.active_branch_id !== "main" ? "restored-active" : ""}"><strong>${snapshot.active_branch_id === "main" ? "正式记录 · 实时保存" : "独立试算 · 不改动原文档"}</strong></span>
+                    <span class="tl-metric-pill ${snapshot.active_branch_id !== "main" ? "restored-active" : ""}"><strong>${snapshot.active_branch_id === "main" ? "主线内容 · 实时保存" : "独立试算 · 不改动原文档"}</strong></span>
                   </div>
                 </div>
               </div>
@@ -240,9 +241,9 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
                 </div>
                 <div class="aeon-dock-panel" id="bottom-dock-panel-whatif" role="tabpanel" data-bottom-dock-panel="what-if">
                   <div class="timeline-transport-group whatif-transport-group">
-                    <button type="button" class="tl-transport-btn active" id="whatif-main-branch-btn" data-whatif-action="switch-main" title="返回现实主线">
+                    <button type="button" class="tl-transport-btn active" id="whatif-main-branch-btn" data-whatif-action="switch-main" title="返回主线">
                       <i class="wi-branch-dot main"></i>
-                      <span data-i18n="whatif.mainline">现实主线</span>
+                      <span data-i18n="whatif.mainline">主线</span>
                     </button>
                     <button type="button" class="tl-transport-btn whatif-show-all-btn" id="whatif-show-all-toggle-btn" data-whatif-action="toggle-show-all" data-show-all="false" aria-pressed="false" title="在画布同屏对比全部推演方案">
                       <i class="wi-branch-dot whatif"></i>
@@ -384,7 +385,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       <div class="ks-modal-header">
         <div class="ks-modal-title-group">
           <span class="ks-modal-title" data-i18n="whatif.modalTitle">新建假设推演</span>
-          <span class="ks-modal-subtitle" data-i18n="whatif.modalSubtitle">从指定节点出发推演「如果当初换一种做法会怎样」，推演过程不会改动原文档，满意后可随时采纳为正式记录</span>
+          <span class="ks-modal-subtitle" data-i18n="whatif.modalSubtitle">从指定节点出发推演「如果当初换一种做法会怎样」，推演过程不会改动原文档，满意后可随时合入主线</span>
         </div>
         <button type="button" class="ks-modal-close-btn" id="close-whatif-modal-btn" aria-label="Close"></button>
       </div>

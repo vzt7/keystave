@@ -5838,6 +5838,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     box-sizing: border-box;
   }
   .aeon-dock-tabs {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -5854,7 +5855,29 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     width: 0;
     height: 0;
   }
+  .aeon-dock-tab-slider {
+    position: absolute;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: var(--dock-slider-w, calc(50% - 2px));
+    border-radius: 5px;
+    background: #121218;
+    border: 1px solid rgba(255, 255, 255, 0.052);
+    transform: translate3d(var(--dock-slider-x, 0px), 0, 0);
+    transition:
+      transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+    z-index: 0;
+    box-sizing: border-box;
+  }
+  .aeon-scrubber-dock[data-active-dock-tab="what-if"] .aeon-dock-tab-slider {
+    transform: translate3d(var(--dock-slider-x, calc(100% + 4px)), 0, 0);
+  }
   .aeon-dock-tab-btn {
+    position: relative;
+    z-index: 1;
     flex: 0 0 auto;
     height: 24px;
     padding: 0 9px;
@@ -5873,17 +5896,27 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
   }
   .aeon-dock-tab-btn:hover {
-    background: #121218;
+    background: rgba(18, 18, 24, 0.65);
     color: var(--text-primary);
   }
   .aeon-dock-tab-btn.active {
-    background: #121218;
-    border-color: rgba(255, 255, 255, 0.052);
+    background: transparent;
+    border-color: transparent;
     color: var(--text-primary);
     font-weight: 600;
   }
   .aeon-dock-tab-btn.active .ks-svg-icon {
     color: #10B981;
+  }
+  @keyframes ksDockHorizontalSwitchIn {
+    from {
+      opacity: 0;
+      transform: translate3d(6px, 0, 0);
+    }
+    to {
+      opacity: 1;
+      transform: translate3d(0, 0, 0);
+    }
   }
   .tl-active-summary-badge {
     display: inline-flex;
@@ -5922,6 +5955,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 6px;
     min-width: 0;
     max-width: 100%;
+    animation: ksDockHorizontalSwitchIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .aeon-dock-summary-slot[hidden] {
     display: none !important;
@@ -5962,6 +5996,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .aeon-dock-panel.active {
     display: flex;
+    animation: ksDockHorizontalSwitchIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .timeline-transport-group {
     display: inline-flex;
@@ -7626,6 +7661,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             <div class="timeline-hover-popover" id="timeline-hover-popover"></div>
             <div class="aeon-dock-layer-header" id="bottom-dock-header" data-dock-layer="1">
               <div class="aeon-dock-tabs" id="bottom-dock-tabs" role="tablist" aria-label="Bottom Dock Features" data-overflow-x="scroll-hidden">
+                <span class="aeon-dock-tab-slider" aria-hidden="true"></span>
                 <button type="button" class="aeon-dock-tab-btn active" id="bottom-dock-tab-timeline" role="tab" aria-selected="true" data-bottom-dock-tab="timeline">
                   <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_time_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
                   <span data-i18n="timeline.tabTitle">时间轴</span>
@@ -7647,11 +7683,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                   <div class="timeline-metrics-strip" id="timeline-metrics-strip"></div>
                 </div>
                 <div class="aeon-dock-summary-slot" data-bottom-dock-summary-for="what-if" hidden>
-                  <span class="whatif-active-branch-pill" id="whatif-active-branch-pill" title="点击返回现实主线">
+                  <span class="whatif-active-branch-pill" id="whatif-active-branch-pill" title="点击返回主线">
                     <i class="wi-led"></i>
-                    <span id="whatif-active-branch-text">现实主线</span>
+                    <span id="whatif-active-branch-text">主线</span>
                   </span>
-                  <span class="tl-active-summary-badge" id="whatif-active-summary">展示真实进展，可随时对比或新建假设推演</span>
+                  <span class="tl-active-summary-badge" id="whatif-active-summary">当前处于主线视图，可随时对比或新建平行方案</span>
                   <div class="timeline-metrics-strip" id="whatif-metrics-strip"></div>
                 </div>
               </div>
@@ -7689,9 +7725,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
                 <div class="aeon-dock-panel" id="bottom-dock-panel-whatif" role="tabpanel" data-bottom-dock-panel="what-if">
                   <div class="timeline-transport-group whatif-transport-group">
-                    <button type="button" class="tl-transport-btn active" id="whatif-main-branch-btn" data-whatif-action="switch-main" title="返回现实主线">
+                    <button type="button" class="tl-transport-btn active" id="whatif-main-branch-btn" data-whatif-action="switch-main" title="返回主线">
                       <i class="wi-branch-dot main"></i>
-                      <span data-i18n="whatif.mainline">现实主线</span>
+                      <span data-i18n="whatif.mainline">主线</span>
                     </button>
                     <button type="button" class="tl-transport-btn whatif-show-all-btn" id="whatif-show-all-toggle-btn" data-whatif-action="toggle-show-all" data-show-all="false" aria-pressed="false" title="在画布同屏对比全部推演方案">
                       <i class="wi-branch-dot whatif"></i>
@@ -8260,7 +8296,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       <div class="ks-modal-header">
         <div class="ks-modal-title-group">
           <span class="ks-modal-title" data-i18n="whatif.modalTitle">新建假设推演</span>
-          <span class="ks-modal-subtitle" data-i18n="whatif.modalSubtitle">从指定节点出发推演「如果当初换一种做法会怎样」，推演过程不会改动原文档，满意后可随时采纳为正式记录</span>
+          <span class="ks-modal-subtitle" data-i18n="whatif.modalSubtitle">从指定节点出发推演「如果当初换一种做法会怎样」，推演过程不会改动原文档，满意后可随时合入主线</span>
         </div>
         <button type="button" class="ks-modal-close-btn" id="close-whatif-modal-btn" title="Close (Esc)" aria-label="Close">
           <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>

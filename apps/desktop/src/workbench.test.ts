@@ -2613,14 +2613,16 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
   assert.equal(html.includes('id="top-undo-btn"'), false);
   assert.equal(html.includes("undo-top-btn"), false);
 
-  // 2. Bottom Dock has `what-if` tab (`#bottom-dock-tab-whatif`), summary strip (`[data-bottom-dock-summary-for="what-if"]`),
-  //    and Layer 2 branch comparison panel (`#bottom-dock-panel-whatif`)
+  // 2. Bottom Dock has `what-if` tab (`#bottom-dock-tab-whatif`), horizontal tab slider (`.aeon-dock-tab-slider`),
+  //    summary strip (`[data-bottom-dock-summary-for="what-if"]`), and Layer 2 branch comparison panel (`#bottom-dock-panel-whatif`)
+  assert.ok(html.includes('class="aeon-dock-tab-slider"'));
   assert.ok(html.includes('id="bottom-dock-tab-whatif"'));
   assert.ok(html.includes('data-bottom-dock-tab="what-if"'));
   assert.ok(html.includes('data-bottom-dock-summary-for="what-if"'));
   assert.ok(html.includes("展示当前全部进展与结论"));
-  assert.ok(html.includes("展示真实进展，可随时对比或新建假设推演"));
-  assert.ok(html.includes("正式记录 · 实时保存"));
+  assert.ok(html.includes("当前处于主线视图，可随时对比或新建平行方案"));
+  assert.ok(html.includes("主线内容 · 实时保存"));
+  assert.equal(html.includes("现实主线"), false);
   assert.ok(html.includes('id="bottom-dock-panel-whatif"'));
   assert.ok(html.includes('data-bottom-dock-panel="what-if"'));
   assert.ok(html.includes('id="whatif-main-branch-btn"'));

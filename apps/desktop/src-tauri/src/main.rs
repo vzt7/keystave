@@ -1891,17 +1891,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     white-space: nowrap;
     transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
   }
-  #layout-cycle-btn {
-    min-width: 196px;
-    justify-content: flex-start;
-  }
-  #view-mode-cycle-btn {
-    min-width: 174px;
-    justify-content: flex-start;
-  }
+  #layout-cycle-btn,
+  #view-mode-cycle-btn,
   #theme-cycle-btn {
-    min-width: 138px;
-    justify-content: flex-start;
+    justify-content: center;
   }
   .ks-toolbar-dropdown:hover .ks-toolbar-trigger-btn,
   .ks-toolbar-trigger-btn:hover,
@@ -2556,14 +2549,32 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     min-height: 0;
     overflow: auto;
     font-size: var(--fs-sm);
+    cursor: text;
   }
-  .cm-editor { height: 100%; background: transparent !important; color: var(--text-primary) !important; }
+  .cm-editor {
+    height: 100%;
+    background: transparent !important;
+    color: var(--text-primary) !important;
+    cursor: text;
+  }
+  .cm-editor.cm-focused {
+    outline: none !important;
+  }
   .cm-scroller {
     font-family: var(--font-mono) !important;
     line-height: 1.74 !important;
     /* No left padding: the gutter must sit flush against the container's left edge, otherwise the
      * scroller keeps a see-through strip where scrolled lines show up beside the line numbers. */
     padding: 10px 14px 36px 0;
+    cursor: text;
+  }
+  .cm-content {
+    min-height: 100%;
+    cursor: text !important;
+    caret-color: #FAF9F5 !important;
+  }
+  .cm-line {
+    cursor: text;
   }
   /* CodeMirror keeps `.cm-gutters` at `position: sticky; left: 0; z-index: 200` while the scroller
    * scrolls horizontally. A transparent gutter therefore lets long lines slide *through* the line
@@ -2575,9 +2586,21 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: #52525B !important;
     font-size: var(--fs-2xs);
     padding-right: 6px;
+    cursor: default !important;
   }
-  .cm-activeLine { background: rgba(255, 255, 255, 0.035) !important; }
-  .cm-cursor { border-left: 1.5px solid #E4E4E7 !important; }
+  .cm-activeLine { background: rgba(255, 255, 255, 0.038) !important; }
+  .cm-selectionBackground,
+  .cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+    background: rgba(99, 102, 241, 0.24) !important;
+  }
+  .cm-cursorLayer {
+    pointer-events: none;
+  }
+  .cm-cursor,
+  .cm-dropCursor {
+    border-left: 2px solid #FAF9F5 !important;
+    margin-left: -1px;
+  }
   .cm-ks-indented-edge-line {
     border-left: 1px dashed rgba(255, 255, 255, 0.1);
     margin-left: 6px;
@@ -7397,7 +7420,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     <div class="topbar-right">
       <span id="cursor-node-indicator" class="cursor-link-indicator">#f-101</span>
       <select class="ks-select" id="theme-select" title="Switch Sandbox World Theme">
-        <option value="maquette" data-i18n="theme.maquette">宇宙星轨（默认）</option>
+        <option value="maquette" data-i18n="theme.maquette">宇宙星轨</option>
         <option value="glass" data-i18n="theme.glass">天空浮岛</option>
         <option value="tabletop" data-i18n="theme.tabletop">赛博夜城</option>
         <option value="terrain" data-i18n="theme.terrain">纪念碑绿洲</option>
@@ -7423,7 +7446,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       </div>
       <div style="margin-top:auto"></div>
       <div class="ribbon-icon" id="ribbon-settings-btn" title="偏好设置 (Preferences & Language Settings)" onclick="document.getElementById('sidebar-settings-btn').click()">
-        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_settings_3_line" width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><line x1="4" x2="10" y1="6" y2="6"/><line x1="14" x2="20" y1="6" y2="6"/><circle cx="12" cy="6" r="2"/><line x1="4" x2="8" y1="12" y2="12"/><line x1="12" x2="20" y1="12" y2="12"/><circle cx="10" cy="12" r="2"/><line x1="4" x2="14" y1="18" y2="18"/><line x1="18" x2="20" y1="18" y2="18"/><circle cx="16" cy="18" r="2"/></svg>
+        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_settings_1_line" width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
       </div>
     </nav>
 
@@ -7513,20 +7536,20 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             <div class="ks-toolbar-dropdown" id="layout-dropdown-wrap" data-active-reclick="reset-positions">
               <button type="button" class="ks-toolbar-trigger-btn" id="layout-cycle-btn" title="Click to cycle layout algorithm · Hover to open droplist">
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layout_grid_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3.5" y="3.5" rx="1.5"/><rect width="7" height="7" x="13.5" y="3.5" rx="1.5"/><rect width="7" height="7" x="13.5" y="13.5" rx="1.5"/><rect width="7" height="7" x="3.5" y="13.5" rx="1.5"/></svg>
-                <span id="layout-trigger-label" data-i18n="layout.dag">按逻辑层级排列（推荐）</span>
+                <span id="layout-trigger-label" data-i18n="layout.dag">逻辑层级排列</span>
               </button>
               <div class="ks-toolbar-droplist" id="layout-droplist-menu" role="menu" data-active-reclick="reset-positions">
                 <div class="ks-droplist-header" data-i18n="settings.layoutLabel">默认排布方式</div>
                 <button type="button" class="ks-droplist-item active" data-layout-opt="dag_layered" data-reclick-action="reset-positions">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.dag">按逻辑层级排列（推荐）</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.dag">逻辑层级排列</span></span>
                   <span class="ks-droplist-tag">DAG</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-layout-opt="chronological" data-reclick-action="switch-layout">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.chrono">按时间先后排列</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.chrono">时间先后排列</span></span>
                   <span class="ks-droplist-tag">TIME</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-layout-opt="radial_hub" data-reclick-action="switch-layout">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.radial">按核心主体聚合</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="layout.radial">核心主题聚合</span></span>
                   <span class="ks-droplist-tag">HUB</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-layout-opt="compact_matrix" data-reclick-action="switch-layout">
@@ -7573,12 +7596,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             <div class="ks-toolbar-dropdown" id="theme-dropdown-wrap" data-hover-droplist="true" data-click-action="cycle-theme">
               <button type="button" class="ks-toolbar-trigger-btn" id="theme-cycle-btn" title="Click to cycle canvas theme · Hover to select theme style">
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_palette_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
-                <span id="theme-trigger-label" data-i18n="theme.maquette">宇宙星轨（默认）</span>
+                <span id="theme-trigger-label" data-i18n="theme.maquette">宇宙星轨</span>
               </button>
               <div class="ks-toolbar-droplist" id="theme-droplist-menu" role="menu">
                 <div class="ks-droplist-header" data-i18n="settings.themeLabel">画布主题风格</div>
                 <button type="button" class="ks-droplist-item active" data-theme-opt="maquette">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.maquette">宇宙星轨（默认）</span></span>
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.maquette">宇宙星轨</span></span>
                   <span class="ks-droplist-tag">COSMOS</span>
                 </button>
                 <button type="button" class="ks-droplist-item" data-theme-opt="glass">
@@ -7940,9 +7963,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 <span class="ks-settings-desc" data-i18n="settings.layoutDesc">选择画布中事件、假设与决策卡片的自动排列方式</span>
               </div>
               <select id="settings-layout-select">
-                <option value="dag_layered" data-i18n="layout.dag">按因果层级排列（推荐）</option>
-                <option value="chronological" data-i18n="layout.chrono">按时间先后排列</option>
-                <option value="radial_hub" data-i18n="layout.radial">按核心主体聚合</option>
+                <option value="dag_layered" data-i18n="layout.dag">逻辑层级排列</option>
+                <option value="chronological" data-i18n="layout.chrono">时间先后排列</option>
+                <option value="radial_hub" data-i18n="layout.radial">核心主题聚合</option>
                 <option value="compact_matrix" data-i18n="layout.matrix">紧凑网格平铺</option>
               </select>
             </div>
@@ -7952,7 +7975,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 <span class="ks-settings-desc" data-i18n="settings.edgeIntensityDesc">控制节点之间因果连线在日常浏览时的显示强度</span>
               </div>
               <select id="settings-edge-intensity-select">
-                <option value="focus_reactive" data-i18n="settings.edgeFocusReactive">智能高亮关键连线（推荐）</option>
+                <option value="focus_reactive" data-i18n="settings.edgeFocusReactive">智能高亮关键连线</option>
                 <option value="minimal" data-i18n="settings.edgeMinimal">仅显示当前选中连线</option>
                 <option value="full" data-i18n="settings.edgeFull">始终显示全部连线</option>
               </select>
@@ -7963,7 +7986,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 <span class="ks-settings-desc" data-i18n="settings.paddingDesc">调整不同文档分组在画布上的间距，避免卡片显得拥挤</span>
               </div>
               <select id="settings-territory-padding-select">
-                <option value="spacious" data-i18n="settings.padSpacious">宽松（推荐）</option>
+                <option value="spacious" data-i18n="settings.padSpacious">宽松</option>
                 <option value="standard" data-i18n="settings.padStandard">适中</option>
                 <option value="compact" data-i18n="settings.padCompact">紧凑</option>
               </select>

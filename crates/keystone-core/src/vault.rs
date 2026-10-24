@@ -600,42 +600,62 @@ impl Vault {
         self.undo_mutation(None)
     }
 
-    /// Reverts a specific `mutation_id` (or the latest undoable mutation when `None`) byte-for-byte on disk.
+    /// Reverts a specific `mutation_id` (or the latest undoable mutation when `None`) byte-for-byte on disk,
+    /// and restores any associated `what-if/*` counterfactual branch snapshot in SQLite (`what-if:promote` / `what-if:discard`).
     pub fn undo_mutation(&mut self, mutation_id: Option<&str>) -> Result<UndoResponse> {
-        let Some((mutation_id, case_id, rel_file_path, previous_markdown)) =
-            self.db.pop_undoable_mutation_by_id(mutation_id)?
+        let Some((
+            mutation_id,
+            case_id,
+            rel_file_path,
+            previous_markdown,
+            source_channel,
+            what_if_snapshot_json,
+        )) = self.db.pop_undoable_mutation_full(mutation_id)?
         else {
             return Err(KeystoneError::NothingToUndo);
         };
 
-        let target_path = self.root.join(&rel_file_path);
-        if previous_markdown.is_empty() {
-            if target_path.exists() {
-                fs::remove_file(&target_path)?;
+        let is_what_if_discard =
+            source_channel == "what-if:discard" || source_channel == "what-if-discard";
+
+        if !is_what_if_discard {
+            let target_path = self.root.join(&rel_file_path);
+            if previous_markdown.is_empty() {
+                if target_path.exists() {
+                    fs::remove_file(&target_path)?;
+                }
+                self.db.connection().execute(
+                    "DELETE FROM cases WHERE case_id = ?1",
+                    rusqlite::params![case_id],
+                )?;
+                self.db.connection().execute(
+                    "DELETE FROM nodes WHERE case_id = ?1 AND branch_id = 'main'",
+                    rusqlite::params![case_id],
+                )?;
+                self.db.connection().execute(
+                    "DELETE FROM edges WHERE case_id = ?1 AND branch_id = 'main'",
+                    rusqlite::params![case_id],
+                )?;
+                self.db.connection().execute(
+                    "DELETE FROM node_entities WHERE case_id = ?1 AND branch_id = 'main'",
+                    rusqlite::params![case_id],
+                )?;
+                self.db.connection().execute(
+                    "DELETE FROM nodes_fts WHERE case_id = ?1 AND branch_id = 'main'",
+                    rusqlite::params![case_id],
+                )?;
+            } else {
+                atomic_write_string(&target_path, &previous_markdown)?;
+                self.sync_file(&target_path)?;
             }
-            self.db.connection().execute(
-                "DELETE FROM cases WHERE case_id = ?1",
-                rusqlite::params![case_id],
-            )?;
-            self.db.connection().execute(
-                "DELETE FROM nodes WHERE case_id = ?1 AND branch_id = 'main'",
-                rusqlite::params![case_id],
-            )?;
-            self.db.connection().execute(
-                "DELETE FROM edges WHERE case_id = ?1 AND branch_id = 'main'",
-                rusqlite::params![case_id],
-            )?;
-            self.db.connection().execute(
-                "DELETE FROM node_entities WHERE case_id = ?1 AND branch_id = 'main'",
-                rusqlite::params![case_id],
-            )?;
-            self.db.connection().execute(
-                "DELETE FROM nodes_fts WHERE case_id = ?1 AND branch_id = 'main'",
-                rusqlite::params![case_id],
-            )?;
-        } else {
-            atomic_write_string(&target_path, &previous_markdown)?;
-            self.sync_file(&target_path)?;
+        }
+
+        if !what_if_snapshot_json.trim().is_empty() {
+            if let Ok(snap_req) =
+                serde_json::from_str::<BranchWhatIfRequest>(&what_if_snapshot_json)
+            {
+                let _ = self.branch_what_if(&snap_req)?;
+            }
         }
 
         self.db.mark_mutation_undone(&mutation_id)?;
@@ -657,14 +677,47 @@ impl Vault {
         self.db.branch_what_if(req, &mode_schema)
     }
 
-    /// Promotes a `what-if/<slug>` sandbox branch into the `main` timeline `.md` file for `case_id`.
-    /// Extracts counterfactual nodes that were added on `branch_id` and weaves them into `cases/<case_id>.md`.
-    pub fn promote_what_if_branch(
-        &mut self,
+    fn extract_what_if_counterfactual_nodes(
+        &self,
         branch_id: &str,
-        case_id: &str,
-        source_channel: &str,
-    ) -> Result<UpsertCaseResponse> {
+        case_id_filter: Option<&str>,
+    ) -> Result<(String, Vec<UpsertNodeInput>)> {
+        let resolved_case_id = if let Some(cid) = case_id_filter.filter(|s| !s.trim().is_empty()) {
+            cid.to_string()
+        } else {
+            self.db
+                .connection()
+                .query_row(
+                    r#"
+                    SELECT n.case_id
+                    FROM nodes n
+                    WHERE n.branch_id = ?1
+                      AND NOT EXISTS (
+                          SELECT 1 FROM nodes m
+                          WHERE m.branch_id = 'main' AND m.id = n.id
+                      )
+                    LIMIT 1
+                    "#,
+                    rusqlite::params![branch_id],
+                    |r| r.get::<_, String>(0),
+                )
+                .or_else(|_| {
+                    self.db.connection().query_row(
+                        "SELECT case_id FROM nodes WHERE branch_id = ?1 LIMIT 1",
+                        rusqlite::params![branch_id],
+                        |r| r.get::<_, String>(0),
+                    )
+                })
+                .or_else(|_| {
+                    self.db.connection().query_row(
+                        "SELECT case_id FROM cases ORDER BY case_id LIMIT 1",
+                        [],
+                        |r| r.get::<_, String>(0),
+                    )
+                })
+                .unwrap_or_else(|_| "2025-w-partnership".to_string())
+        };
+
         let mut stmt = self.db.connection().prepare(
             r#"
             SELECT n.id, n.node_type, n.event_time, n.is_folded, n.recorded_at, n.invalidated_at, n.content, COALESCE(n.sources_json, '[]')
@@ -680,7 +733,7 @@ impl Vault {
         )?;
 
         let rows = stmt
-            .query_map(rusqlite::params![branch_id, case_id], |r| {
+            .query_map(rusqlite::params![branch_id, &resolved_case_id], |r| {
                 Ok((
                     r.get::<_, String>(0)?,
                     r.get::<_, String>(1)?,
@@ -695,7 +748,7 @@ impl Vault {
             .collect::<std::result::Result<Vec<_>, _>>()?;
         drop(stmt);
 
-        let mut nodes_to_promote = Vec::new();
+        let mut extracted_nodes = Vec::new();
         for (
             id,
             node_type,
@@ -761,7 +814,7 @@ impl Vault {
                 }
             }
 
-            nodes_to_promote.push(UpsertNodeInput {
+            extracted_nodes.push(UpsertNodeInput {
                 id,
                 node_type,
                 event_time,
@@ -784,6 +837,74 @@ impl Vault {
             });
         }
 
+        Ok((resolved_case_id, extracted_nodes))
+    }
+
+    fn snapshot_what_if_branch(
+        &self,
+        branch_id: &str,
+        fallback_case_id: Option<&str>,
+    ) -> Result<Option<BranchWhatIfRequest>> {
+        if branch_id == MAIN_BRANCH || branch_id.trim().is_empty() {
+            return Ok(None);
+        }
+        let branch_meta = self.db.connection().query_row(
+            "SELECT parent_branch_id, COALESCE(pivot_node_id, ''), title, COALESCE(hypothesis, '') FROM branches WHERE branch_id = ?1",
+            rusqlite::params![branch_id],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                ))
+            },
+        );
+        let (case_id, nodes) =
+            self.extract_what_if_counterfactual_nodes(branch_id, fallback_case_id)?;
+
+        match branch_meta {
+            Ok((parent_branch_id, pivot_node_id, title, hypothesis)) => {
+                Ok(Some(BranchWhatIfRequest {
+                    branch_id: branch_id.to_string(),
+                    parent_branch_id,
+                    pivot_node_id,
+                    case_id,
+                    title,
+                    hypothesis,
+                    nodes,
+                }))
+            }
+            Err(_) if !nodes.is_empty() => Ok(Some(BranchWhatIfRequest {
+                branch_id: branch_id.to_string(),
+                parent_branch_id: MAIN_BRANCH.to_string(),
+                pivot_node_id: nodes[0]
+                    .causes
+                    .first()
+                    .map(|c| c.trim_start_matches('#').to_string())
+                    .unwrap_or_else(|| "f-101".to_string()),
+                case_id,
+                title: branch_id.trim_start_matches("what-if/").to_string(),
+                hypothesis: nodes[0].content.clone(),
+                nodes,
+            })),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// Promotes a `what-if/<slug>` sandbox branch into the `main` timeline `.md` file for `case_id`.
+    /// Extracts counterfactual nodes that were added on `branch_id` and weaves them into `cases/<case_id>.md`,
+    /// while snapshotting the `what-if/<slug>` branch into `mutation_log` so `undo_mutation` restores both.
+    pub fn promote_what_if_branch(
+        &mut self,
+        branch_id: &str,
+        case_id: &str,
+        source_channel: &str,
+    ) -> Result<UpsertCaseResponse> {
+        let snapshot = self.snapshot_what_if_branch(branch_id, Some(case_id))?;
+        let (_, nodes_to_promote) =
+            self.extract_what_if_counterfactual_nodes(branch_id, Some(case_id))?;
+
         let upsert_res = self.upsert(
             &UpsertCaseRequest {
                 case_id: case_id.to_string(),
@@ -794,6 +915,19 @@ impl Vault {
             },
             source_channel,
         )?;
+
+        if let Some(snap) = snapshot {
+            if let Ok(snap_json) = serde_json::to_string(&snap) {
+                let summary = format!(
+                    "promote {} ({}) -> {}.md",
+                    snap.branch_id, snap.title, case_id
+                );
+                let _ = self.db.connection().execute(
+                    "UPDATE mutation_log SET what_if_snapshot_json = ?1, summary = ?2 WHERE mutation_id = ?3",
+                    rusqlite::params![snap_json, summary, upsert_res.mutation_id],
+                );
+            }
+        }
 
         self.db.connection().execute(
             "DELETE FROM nodes WHERE branch_id = ?1",
@@ -819,11 +953,43 @@ impl Vault {
         Ok(upsert_res)
     }
 
-    /// Discards a `what-if/<slug>` sandbox branch from SQLite without modifying mainline `.md` files.
+    /// Discards a `what-if/<slug>` sandbox branch from SQLite without modifying mainline `.md` files,
+    /// while recording an undoable `what-if:discard` entry in `mutation_log` so `undo_mutation` can restore it.
     pub fn discard_what_if_branch(&mut self, branch_id: &str) -> Result<()> {
         if branch_id == MAIN_BRANCH || branch_id.trim().is_empty() {
             return Ok(());
         }
+        if let Some(snap) = self.snapshot_what_if_branch(branch_id, None)? {
+            let mut preview_lines = vec![
+                format!("## {} ({})", snap.branch_id, snap.title),
+                format!(
+                    "> pivot: #{} | hypothesis: {}",
+                    snap.pivot_node_id, snap.hypothesis
+                ),
+                String::new(),
+            ];
+            for input in &snap.nodes {
+                let ast_node = input.clone().into_ast_node(false, None);
+                preview_lines.extend(ast_node.to_markdown_lines());
+            }
+            let preview_md = format!("{}\n", preview_lines.join("\n"));
+            let snap_json = serde_json::to_string(&snap)?;
+            let mutation_id = format!("mut-{}", &Uuid::new_v4().simple().to_string()[..12]);
+            let rel_path = format!("cases/{}.md", snap.case_id);
+            let summary = format!("discard {} ({})", snap.branch_id, snap.title);
+            let after_hash = blake3::hash(snap.branch_id.as_bytes()).to_hex().to_string();
+            self.db.record_mutation_with_what_if(
+                &mutation_id,
+                &snap.case_id,
+                &rel_path,
+                "what-if:discard",
+                &summary,
+                &preview_md,
+                &after_hash,
+                &snap_json,
+            )?;
+        }
+
         self.db.connection().execute(
             "DELETE FROM nodes WHERE branch_id = ?1",
             rusqlite::params![branch_id],

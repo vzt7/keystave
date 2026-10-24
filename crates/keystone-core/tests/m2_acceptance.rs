@@ -337,11 +337,14 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
         })
         .unwrap();
 
+    let md_before_promote =
+        fs::read_to_string(tmp.path().join("cases/2026-m2-bitemporal.md")).unwrap();
+
     let promoted = vault
         .promote_what_if_branch(
             "what-if/cancel-server-order",
             "2026-m2-bitemporal",
-            "gui_cmd_k",
+            "what-if:promote",
         )
         .unwrap();
     assert_eq!(promoted.upserted_node_ids, vec!["D-stop-loss"]);
@@ -350,6 +353,73 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
         fs::read_to_string(tmp.path().join("cases/2026-m2-bitemporal.md")).unwrap();
     assert!(md_after_promote.contains("- [decision] #D-stop-loss @2026-06-26 @老张"));
     assert!(md_after_promote.contains("  - ! supersedes: #B"));
+    assert!(
+        !vault
+            .overview()
+            .unwrap()
+            .branches
+            .contains(&"what-if/cancel-server-order".to_string()),
+        "Promoted what-if branch is removed from sandbox after merge"
+    );
+
+    // Undo the Promote mutation: reverts mainline `.md` AND restores the `what-if/cancel-server-order` branch
+    vault.undo_mutation(Some(&promoted.mutation_id)).unwrap();
+    let md_after_undo_promote =
+        fs::read_to_string(tmp.path().join("cases/2026-m2-bitemporal.md")).unwrap();
+    assert_eq!(md_after_undo_promote, md_before_promote);
+    assert!(
+        vault
+            .overview()
+            .unwrap()
+            .branches
+            .contains(&"what-if/cancel-server-order".to_string()),
+        "Undo of promote restores the what-if branch in SQLite"
+    );
+    let recalled_restored = vault
+        .recall(&RecallRequest {
+            case_ids: vec!["2026-m2-bitemporal".to_string()],
+            branch_id: "what-if/cancel-server-order".to_string(),
+            ..Default::default()
+        })
+        .unwrap();
+    assert!(
+        recalled_restored
+            .nodes
+            .iter()
+            .any(|n| n.id == "D-stop-loss" && n.branch_id == "what-if/cancel-server-order"),
+        "Restored what-if branch retains counterfactual node D-stop-loss"
+    );
+
+    // Discard the what-if branch: records an undoable `what-if:discard` mutation without modifying mainline `.md`
+    vault
+        .discard_what_if_branch("what-if/cancel-server-order")
+        .unwrap();
+    let ov_after_discard = vault.overview().unwrap();
+    let discard_mut = &ov_after_discard.recent_mutations[0];
+    assert_eq!(discard_mut.source_channel, "what-if:discard");
+    let md_after_discard =
+        fs::read_to_string(tmp.path().join("cases/2026-m2-bitemporal.md")).unwrap();
+    assert_eq!(md_after_discard, md_before_promote);
+    assert!(
+        !ov_after_discard
+            .branches
+            .contains(&"what-if/cancel-server-order".to_string()),
+        "Discarded what-if branch is removed from SQLite"
+    );
+
+    // Undo the Discard mutation: restores `what-if/cancel-server-order` without touching mainline `.md`
+    vault.undo_mutation(Some(&discard_mut.mutation_id)).unwrap();
+    let md_after_undo_discard =
+        fs::read_to_string(tmp.path().join("cases/2026-m2-bitemporal.md")).unwrap();
+    assert_eq!(md_after_undo_discard, md_before_promote);
+    assert!(
+        vault
+            .overview()
+            .unwrap()
+            .branches
+            .contains(&"what-if/cancel-server-order".to_string()),
+        "Undo of discard restores the what-if branch in SQLite"
+    );
 }
 
 #[test]

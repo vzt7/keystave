@@ -255,6 +255,7 @@ impl WorkbenchController {
     pub fn undo_last_mutation(&mut self, mutation_id: Option<String>) -> Result<UndoRefreshResult> {
         let start = Instant::now();
         let undo = self.vault.undo_mutation(mutation_id.as_deref())?;
+        self.show_what_if_overlay = true;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
         let frame = self
             .renderer
@@ -646,7 +647,7 @@ impl WorkbenchController {
         let upsert = self.vault.promote_what_if_branch(
             &normalized_branch,
             &target_case,
-            "what-if-promote",
+            "what-if:promote",
         )?;
         self.active_file_path = upsert.file_path;
         self.active_branch_id = "main".to_string();

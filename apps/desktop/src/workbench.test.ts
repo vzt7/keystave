@@ -3004,4 +3004,160 @@ test("i18n dictionary covers every data-i18n* attribute and t()/tf() key without
   );
 });
 
+test("What-If swimlane title drag, promote/discard confirmation popover, and undo compatibility", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const {
+    applySwimlaneDragDelta,
+    createInitialWhatIfConfirmPopoverState,
+    resolveCanvasCursorStyle,
+    resolveMutationBeforeAfterMarkdown,
+    stepWhatIfConfirmPopoverState,
+  } = await import("./browserEntry.ts");
+
+  // 1. Swimlane header drag snapshot & delta updates all counterfactual nodes in the swimlane
+  const customMap = new Map<string, { wx: number; wy: number }>();
+  const dragRes = applySwimlaneDragDelta(
+    {
+      caseId: "2025-w-partnership",
+      branchId: "what-if/escrow-guard",
+      mode: "2d",
+      nodes: [
+        { cleanId: "h-901", customKey: "2d::h-901::what-if/escrow-guard", startWx: 120, startWy: 240 },
+        { cleanId: "d-902", customKey: "2d::d-902::what-if/escrow-guard", startWx: 408, startWy: 240 },
+      ],
+    },
+    64.4,
+    -32.2,
+    customMap,
+  );
+  assert.equal(dragRes.movedCount, 2);
+  assert.deepEqual(customMap.get("2d::h-901::what-if/escrow-guard"), { wx: 184, wy: 208 });
+  assert.deepEqual(customMap.get("2d::d-902::what-if/escrow-guard"), { wx: 472, wy: 208 });
+
+  // Cursor feedback for swimlane header hover ("grab") and active drag ("grabbing")
+  assert.equal(
+    resolveCanvasCursorStyle({
+      isDraggingCanvas: false,
+      isOrbitDragging: false,
+      isDraggingNode: false,
+      isDraggingSwimlane: false,
+      isHoveringSourceChip: false,
+      isHoveringSwimlaneHeader: true,
+      isHoveringNode: false,
+    }),
+    "grab",
+  );
+  assert.equal(
+    resolveCanvasCursorStyle({
+      isDraggingCanvas: false,
+      isOrbitDragging: false,
+      isDraggingNode: false,
+      isDraggingSwimlane: true,
+      isHoveringSourceChip: false,
+      isHoveringSwimlaneHeader: true,
+      isHoveringNode: false,
+    }),
+    "grabbing",
+  );
+
+  // 2. Promote / Discard secondary confirmation popover state machine
+  let popState = createInitialWhatIfConfirmPopoverState();
+  assert.equal(popState.isOpen, false);
+
+  popState = stepWhatIfConfirmPopoverState(popState, {
+    type: "open",
+    action: "promote",
+    branchId: "what-if/escrow-guard",
+  });
+  assert.equal(popState.isOpen, true);
+  assert.equal(popState.action, "promote");
+  assert.equal(popState.branchId, "what-if/escrow-guard");
+
+  // Triggering the opposite action on the same branch switches the popover in-place
+  popState = stepWhatIfConfirmPopoverState(popState, {
+    type: "open",
+    action: "discard",
+    branchId: "what-if/escrow-guard",
+  });
+  assert.equal(popState.isOpen, true);
+  assert.equal(popState.action, "discard");
+  assert.equal(popState.branchId, "what-if/escrow-guard");
+
+  // Clicking the same trigger button again toggles it closed
+  popState = stepWhatIfConfirmPopoverState(popState, {
+    type: "open",
+    action: "discard",
+    branchId: "what-if/escrow-guard",
+  });
+  assert.equal(popState.isOpen, false);
+
+  // Re-open and cancel
+  popState = stepWhatIfConfirmPopoverState(popState, {
+    type: "open",
+    action: "promote",
+    branchId: "what-if/escrow-guard",
+  });
+  assert.equal(popState.isOpen, true);
+  popState = stepWhatIfConfirmPopoverState(popState, { type: "cancel" });
+  assert.equal(popState.isOpen, false);
+
+  // 3. IPC Promote & Discard Undo Compatibility + Diff view compatibility for `what-if:discard`
+  const client = new KeystoneWorkbenchIpcClient();
+  let snap = await client.createWhatIfBranch(
+    "undo-check",
+    "#f-101",
+    "验证合入与放弃均可从变更历史撤销恢复",
+    "分阶段托管资金并设置里程碑验收",
+  );
+  assert.ok(snap.what_if_branches.includes("what-if/undo-check"));
+  const mdBefore = snap.active_file_content;
+
+  // Promote -> Undo restores both `.md` content and `what-if/undo-check` branch
+  snap = await client.promoteWhatIfBranch("what-if/undo-check");
+  assert.equal(snap.what_if_branches.includes("what-if/undo-check"), false);
+  assert.notEqual(snap.active_file_content, mdBefore);
+  const promoteMut = snap.recent_mutations[0];
+  assert.equal(promoteMut.source_channel, "what-if:promote");
+
+  snap = await client.undoLastMutation(promoteMut.mutation_id);
+  assert.equal(snap.active_file_content, mdBefore);
+  assert.equal(
+    snap.what_if_branches.includes("what-if/undo-check"),
+    true,
+    "Undoing promote restores the what-if branch",
+  );
+
+  // Discard -> records `what-if:discard` mutation -> Diff resolves discarded nodes -> Undo restores branch
+  snap = await client.discardWhatIfBranch("what-if/undo-check");
+  assert.equal(snap.what_if_branches.includes("what-if/undo-check"), false);
+  assert.equal(snap.active_file_content, mdBefore);
+  const discardMut = snap.recent_mutations[0];
+  assert.equal(discardMut.source_channel, "what-if:discard");
+
+  const diffPreview = resolveMutationBeforeAfterMarkdown(
+    discardMut.mutation_id,
+    snap.recent_mutations,
+    snap.active_file_path,
+    snap.active_file_content,
+  );
+  assert.ok(diffPreview.beforeMarkdown.includes("what-if/undo-check"));
+  assert.equal(diffPreview.afterMarkdown, "");
+
+  snap = await client.undoLastMutation(discardMut.mutation_id);
+  assert.equal(
+    snap.what_if_branches.includes("what-if/undo-check"),
+    true,
+    "Undoing discard restores the what-if branch",
+  );
+
+  // 4. Verify `#whatif-confirm-popover` is synced in both WorkbenchHud.ts and main.rs
+  const srcDir = path.dirname(new URL(import.meta.url).pathname);
+  const mainRs = fs.readFileSync(path.resolve(srcDir, "../src-tauri/src/main.rs"), "utf8");
+  const hudTs = fs.readFileSync(path.resolve(srcDir, "./WorkbenchHud.ts"), "utf8");
+  assert.ok(mainRs.includes('id="whatif-confirm-popover"'));
+  assert.ok(hudTs.includes('id="whatif-confirm-popover"'));
+});
+
+
 

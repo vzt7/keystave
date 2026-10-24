@@ -141,11 +141,27 @@ export function resolveMutationBeforeAfterMarkdown(
         : `cases/${target.case_id}.md`;
 
   const beforeMarkdown = target.previous_markdown ?? "";
+  const isTargetDiscard =
+    target.source_channel === "what-if:discard" || target.source_channel === "what-if-discard";
+  if (isTargetDiscard) {
+    return {
+      mutation: target,
+      targetFilePath,
+      beforeMarkdown,
+      afterMarkdown: "",
+    };
+  }
 
   // Search from idx - 1 down to 0 for the immediately subsequent mutation on the same file/case
   let afterMarkdown = currentFileContent;
   for (let j = idx - 1; j >= 0; j--) {
     const newer = mutations[j];
+    if (
+      newer.source_channel === "what-if:discard" ||
+      newer.source_channel === "what-if-discard"
+    ) {
+      continue;
+    }
     const newerPath =
       newer.file_path && newer.file_path.trim().length > 0
         ? newer.file_path
@@ -905,5 +921,110 @@ export function computeWhatIfSwimlaneOffsets(params: {
   return { nodeOffsets, swimlanes };
 }
 
+export interface SwimlaneDragSnapshot {
+  caseId: string;
+  branchId: string;
+  mode: "2d" | "3d";
+  nodes: Array<{
+    cleanId: string;
+    customKey: string;
+    startWx: number;
+    startWy: number;
+  }>;
+}
 
+/**
+ * Applies a world-space drag delta `(dWx, dWy)` to all nodes inside a counterfactual What-If swimlane
+ * (`snapshot.nodes`) so dragging a swimlane's header bar moves the entire swimlane and its nodes in lockstep.
+ */
+export function applySwimlaneDragDelta(
+  snapshot: SwimlaneDragSnapshot,
+  dWx: number,
+  dWy: number,
+  nodePosMap: Map<string, { wx: number; wy: number }>,
+): { movedCount: number; roundedDx: number; roundedDy: number } {
+  const roundedDx = Math.round(dWx);
+  const roundedDy = Math.round(dWy);
+  for (const item of snapshot.nodes) {
+    nodePosMap.set(item.customKey, {
+      wx: item.startWx + roundedDx,
+      wy: item.startWy + roundedDy,
+    });
+  }
+  return {
+    movedCount: snapshot.nodes.length,
+    roundedDx,
+    roundedDy,
+  };
+}
 
+export type WhatIfConfirmActionKind = "promote" | "discard";
+
+export interface WhatIfConfirmPopoverState {
+  isOpen: boolean;
+  action: WhatIfConfirmActionKind | null;
+  branchId: string | null;
+  caseId: string | null;
+  friendlyName: string;
+  pivotNodeId: string;
+  nodeCount: number;
+}
+
+export type WhatIfConfirmPopoverAction =
+  | {
+      type: "open";
+      action: WhatIfConfirmActionKind;
+      branchId: string;
+      caseId?: string | null;
+      friendlyName?: string;
+      pivotNodeId?: string;
+      nodeCount?: number;
+    }
+  | { type: "cancel" }
+  | { type: "confirm" }
+  | { type: "dismiss" };
+
+export function createInitialWhatIfConfirmPopoverState(): WhatIfConfirmPopoverState {
+  return {
+    isOpen: false,
+    action: null,
+    branchId: null,
+    caseId: null,
+    friendlyName: "",
+    pivotNodeId: "",
+    nodeCount: 0,
+  };
+}
+
+/**
+ * Pure state machine for the Bottom Dock What-If Promote / Discard Secondary Confirmation Popover:
+ * - Clicking `.whatif-action-btn.promote` or `.whatif-action-btn.discard` opens the popover anchored above the button.
+ * - Clicking the same button again while its popover is already open toggles it closed.
+ * - Clicking the opposite action button or another branch card's button switches the popover to the new target.
+ * - `cancel`, `confirm`, and `dismiss` (outside click or `Escape`) close the popover cleanly.
+ */
+export function stepWhatIfConfirmPopoverState(
+  prev: WhatIfConfirmPopoverState,
+  event: WhatIfConfirmPopoverAction,
+): WhatIfConfirmPopoverState {
+  if (event.type === "open") {
+    const cleanBranch = (event.branchId || "").trim();
+    if (!cleanBranch || cleanBranch === "main") {
+      return createInitialWhatIfConfirmPopoverState();
+    }
+    if (prev.isOpen && prev.action === event.action && prev.branchId === cleanBranch) {
+      return createInitialWhatIfConfirmPopoverState();
+    }
+    return {
+      isOpen: true,
+      action: event.action,
+      branchId: cleanBranch,
+      caseId: event.caseId ?? null,
+      friendlyName:
+        (event.friendlyName || "").trim() || cleanBranch.replace(/^what-if\//i, ""),
+      pivotNodeId: (event.pivotNodeId || "").trim().replace(/^#/, ""),
+      nodeCount: Math.max(1, event.nodeCount ?? 1),
+    };
+  }
+  return createInitialWhatIfConfirmPopoverState();
+}

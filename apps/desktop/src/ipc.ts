@@ -1,6 +1,7 @@
 import type {
   ViewportDimension,
   VisualThemeId,
+  WhatIfBranchDetail,
   WorkbenchHudSnapshot,
 } from "./types.ts";
 
@@ -14,6 +15,10 @@ export type TauriInvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => 
 export class KeystoneWorkbenchIpcClient {
   private invokeFn: TauriInvokeFn | null;
   private state: WorkbenchHudSnapshot;
+  private whatIfSnapshots = new Map<
+    string,
+    { detail: WhatIfBranchDetail; activeFileContentBefore?: string }
+  >();
 
   constructor(invokeFn?: TauriInvokeFn, initialState?: WorkbenchHudSnapshot) {
     this.invokeFn = invokeFn ?? null;
@@ -156,15 +161,54 @@ export class KeystoneWorkbenchIpcClient {
     if (this.invokeFn) {
       await this.invokeFn("undo_last_mutation", { mutation_id });
     }
+    const targetMut = mutation_id
+      ? this.state.recent_mutations.find((m) => m.mutation_id === mutation_id)
+      : this.state.recent_mutations[0];
     const remaining = mutation_id
       ? this.state.recent_mutations.filter((m) => m.mutation_id !== mutation_id)
       : this.state.recent_mutations.slice(1);
+
+    let nextFileContent = this.state.active_file_content;
+    if (
+      targetMut &&
+      targetMut.source_channel !== "what-if:discard" &&
+      targetMut.source_channel !== "what-if-discard" &&
+      typeof targetMut.previous_markdown === "string" &&
+      targetMut.previous_markdown.length > 0
+    ) {
+      nextFileContent = targetMut.previous_markdown;
+    }
+
+    let nextBranches = this.state.what_if_branches;
+    let nextDetails = this.state.what_if_details ?? [];
+    if (targetMut) {
+      const wiSnap = this.whatIfSnapshots.get(targetMut.mutation_id);
+      if (wiSnap) {
+        if (!nextBranches.includes(wiSnap.detail.branch_id)) {
+          nextBranches = [...nextBranches, wiSnap.detail.branch_id];
+        }
+        nextDetails = [
+          ...nextDetails.filter((d) => d.branch_id !== wiSnap.detail.branch_id),
+          wiSnap.detail,
+        ];
+      }
+    }
+
+    const isDiscardUndo =
+      targetMut?.source_channel === "what-if:discard" ||
+      targetMut?.source_channel === "what-if-discard";
+
     this.state = {
       ...this.state,
+      active_file_content: nextFileContent,
+      what_if_branches: nextBranches,
+      what_if_details: nextDetails,
       recent_mutations: remaining,
       latest_frame: {
         ...this.state.latest_frame,
-        node_count: Math.max(0, this.state.latest_frame.node_count - 1),
+        node_count: isDiscardUndo
+          ? this.state.latest_frame.node_count + 2
+          : Math.max(0, this.state.latest_frame.node_count - 1),
       },
     };
     return this.state;
@@ -310,10 +354,27 @@ export class KeystoneWorkbenchIpcClient {
       await this.invokeFn("promote_what_if_branch", { branch_id, case_id });
     }
     const prevMd = this.state.active_file_content;
-    const detail = (this.state.what_if_details ?? []).find((d) => d.branch_id === branch_id);
-    const targetCase = case_id ?? detail?.case_id ?? this.state.cases[0]?.case_id ?? "2025-w-partnership";
-    const promotedLines = detail
-      ? `\n- [note] #n-wi-${Date.now().toString().slice(-3)} @2026-06-20 ${detail.hypothesis}\n  <- causes: #${detail.pivot_node_id}\n`
+    const existingDetail = (this.state.what_if_details ?? []).find(
+      (d) => d.branch_id === branch_id,
+    );
+    const targetCase =
+      case_id ?? existingDetail?.case_id ?? this.state.cases[0]?.case_id ?? "2025-w-partnership";
+    const snapDetail: WhatIfBranchDetail = existingDetail ?? {
+      branch_id,
+      parent_branch_id: "main",
+      pivot_node_id: "f-101",
+      case_id: targetCase,
+      title: branch_id.replace(/^what-if\//, ""),
+      hypothesis: `Counterfactual hypothesis (${branch_id})`,
+      node_count: 2,
+    };
+    const mutationId = `mut-promote-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    this.whatIfSnapshots.set(mutationId, {
+      detail: snapDetail,
+      activeFileContentBefore: prevMd,
+    });
+    const promotedLines = existingDetail
+      ? `\n- [note] #n-wi-${Date.now().toString().slice(-3)} @2026-06-20 ${existingDetail.hypothesis}\n  <- causes: #${existingDetail.pivot_node_id}\n`
       : `\n- [decision] #d-wi-${Date.now().toString().slice(-3)} @2026-06-20 Promoted ${branch_id}\n`;
     this.state = {
       ...this.state,
@@ -323,7 +384,7 @@ export class KeystoneWorkbenchIpcClient {
       active_file_content: `${this.state.active_file_content.trimEnd()}${promotedLines}`,
       recent_mutations: [
         {
-          mutation_id: `mut-promote-${Date.now()}`,
+          mutation_id: mutationId,
           case_id: targetCase,
           file_path: `cases/${targetCase}.md`,
           source_channel: "what-if:promote",
@@ -345,12 +406,45 @@ export class KeystoneWorkbenchIpcClient {
     if (this.invokeFn) {
       await this.invokeFn("discard_what_if_branch", { branch_id });
     }
+    const existingDetail = (this.state.what_if_details ?? []).find(
+      (d) => d.branch_id === branch_id,
+    );
+    const targetCase =
+      existingDetail?.case_id ?? this.state.cases[0]?.case_id ?? "2025-w-partnership";
+    const snapDetail: WhatIfBranchDetail = existingDetail ?? {
+      branch_id,
+      parent_branch_id: "main",
+      pivot_node_id: "f-101",
+      case_id: targetCase,
+      title: branch_id.replace(/^what-if\//, ""),
+      hypothesis: `Counterfactual hypothesis (${branch_id})`,
+      node_count: 2,
+    };
+    const mutationId = `mut-discard-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    this.whatIfSnapshots.set(mutationId, {
+      detail: snapDetail,
+    });
+    const previewMd = `## ${branch_id} (${snapDetail.title})\n> pivot: #${snapDetail.pivot_node_id} | hypothesis: ${snapDetail.hypothesis}\n\n- [decision] #d-wi-1 ${snapDetail.hypothesis}\n  <- causes: #${snapDetail.pivot_node_id}\n`;
+
     this.state = {
       ...this.state,
       active_branch_id:
         this.state.active_branch_id === branch_id ? "main" : this.state.active_branch_id,
       what_if_branches: this.state.what_if_branches.filter((b) => b !== branch_id),
       what_if_details: (this.state.what_if_details ?? []).filter((d) => d.branch_id !== branch_id),
+      recent_mutations: [
+        {
+          mutation_id: mutationId,
+          case_id: targetCase,
+          file_path: `cases/${targetCase}.md`,
+          source_channel: "what-if:discard",
+          created_at: new Date().toISOString(),
+          summary: `discard ${branch_id} (${snapDetail.title})`,
+          previous_markdown: previewMd,
+          undone: false,
+        },
+        ...this.state.recent_mutations,
+      ],
     };
     return this.state;
   }

@@ -47,38 +47,52 @@ import {
   sharedSdfStudioRenderer,
 } from "./sdfStudioRenderer.ts";
 import {
+  applySwimlaneDragDelta,
   type BranchFocusContext,
   computeMarkdownLineDiff,
   computeNodeBranchFocusProfile,
   computeWhatIfSwimlaneOffsets,
+  createInitialWhatIfConfirmPopoverState,
   type NodeBranchFocusProfile,
   resolveMutationBeforeAfterMarkdown,
   resolveWhatIfBranchesByPivot,
   resolveWhatIfBranchVisualToken,
   shouldShowNodeInBranchView,
+  stepWhatIfConfirmPopoverState,
   stepWhatIfViewState,
+  type SwimlaneDragSnapshot,
   WHAT_IF_BRANCH_PALETTES,
   type WhatIfBranchPaletteSpec,
   type WhatIfBranchVisualToken,
+  type WhatIfConfirmActionKind,
+  type WhatIfConfirmPopoverAction,
+  type WhatIfConfirmPopoverState,
   type WhatIfSwimlaneBandLayout,
   type WhatIfViewAction,
   type WhatIfViewState,
   type WhatIfViewStepResult,
 } from "./diffAndWhatIf.ts";
 export {
+  applySwimlaneDragDelta,
   type BranchFocusContext,
   computeMarkdownLineDiff,
   computeNodeBranchFocusProfile,
   computeWhatIfSwimlaneOffsets,
+  createInitialWhatIfConfirmPopoverState,
   type NodeBranchFocusProfile,
   resolveMutationBeforeAfterMarkdown,
   resolveWhatIfBranchesByPivot,
   resolveWhatIfBranchVisualToken,
   shouldShowNodeInBranchView,
+  stepWhatIfConfirmPopoverState,
   stepWhatIfViewState,
+  type SwimlaneDragSnapshot,
   WHAT_IF_BRANCH_PALETTES,
   type WhatIfBranchPaletteSpec,
   type WhatIfBranchVisualToken,
+  type WhatIfConfirmActionKind,
+  type WhatIfConfirmPopoverAction,
+  type WhatIfConfirmPopoverState,
   type WhatIfSwimlaneBandLayout,
   type WhatIfViewAction,
   type WhatIfViewState,
@@ -1388,6 +1402,9 @@ export function setActiveBottomDockTab(tabId: string) {
       const isMatch = panel.getAttribute("data-bottom-dock-panel") === normalizedTab;
       panel.classList.toggle("active", isMatch);
     });
+  if (normalizedTab !== "what-if" && whatIfConfirmPopoverState.isOpen) {
+    closeWhatIfConfirmPopover("dismiss");
+  }
   const summaryContainer = document.getElementById("bottom-dock-summary");
   if (summaryContainer) {
     let matchedHasContent = false;
@@ -1406,6 +1423,9 @@ export function setActiveBottomDockTab(tabId: string) {
 
 function applyBottomDockOpenState(action: BottomDockOpenAction) {
   bottomDockOpenState = stepBottomDockOpenState(bottomDockOpenState, action);
+  if (!bottomDockOpenState.isOpen && whatIfConfirmPopoverState.isOpen) {
+    closeWhatIfConfirmPopover("dismiss");
+  }
   const dockEl = document.getElementById("aeon-scrubber-dock");
   if (dockEl) {
     dockEl.setAttribute("data-dock-open", bottomDockOpenState.isOpen ? "true" : "false");
@@ -1736,6 +1756,7 @@ const pinnedDetailNodeIds = new Set<string>();
 let hoveredNodeId: string | null = null;
 let hoveredTerritoryId: string | null = null;
 let hoveredTerritoryHeaderId: string | null = null;
+let hoveredSwimlaneHeaderKey: string | null = null;
 let hoveredSourceChipKey: string | null = null;
 let hoveredWhatIfChipKey: string | null = null;
 
@@ -2490,6 +2511,17 @@ export interface WorldWhatIfChipHitBox {
   wh: number;
 }
 
+export interface WorldSwimlaneHeaderHitBox {
+  key: string;
+  case_id: string;
+  branch_id: string;
+  pivot_node_id: string;
+  wx: number;
+  wy: number;
+  ww: number;
+  wh: number;
+}
+
 interface WorldTerritoryHitBox {
   case_id: string;
   rel_path: string;
@@ -2523,6 +2555,7 @@ interface WorldTerritoryHitBox {
 let renderedNodeHitBoxes: WorldNodeHitBox[] = [];
 let renderedSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
 let renderedWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
+let renderedSwimlaneHeaderHitBoxes: WorldSwimlaneHeaderHitBox[] = [];
 let renderedTerritoryHitBoxes: WorldTerritoryHitBox[] = [];
 let gimbalHitRect = { x: 0, y: 0, r: 30 };
 
@@ -4538,6 +4571,164 @@ function getResolvedWhatIfDetails(): WhatIfBranchDetail[] {
 let lastWhatIfDockSignature = "";
 let showAllWhatIfBranches = false;
 let hoveredWhatIfBranchId: string | null = null;
+let whatIfConfirmPopoverState: WhatIfConfirmPopoverState = createInitialWhatIfConfirmPopoverState();
+
+function closeWhatIfConfirmPopover(reason: "cancel" | "dismiss" = "dismiss") {
+  whatIfConfirmPopoverState = stepWhatIfConfirmPopoverState(whatIfConfirmPopoverState, {
+    type: reason,
+  });
+  syncWhatIfConfirmPopoverDom(null);
+}
+
+function syncWhatIfConfirmPopoverDom(anchorBtn?: HTMLElement | null) {
+  const popEl = document.getElementById("whatif-confirm-popover");
+  document
+    .querySelectorAll<HTMLElement>("[data-whatif-promote], [data-whatif-discard]")
+    .forEach((btn) => {
+      const bid = btn.dataset.whatifPromote ?? btn.dataset.whatifDiscard ?? "";
+      const kind: WhatIfConfirmActionKind = btn.dataset.whatifPromote ? "promote" : "discard";
+      const isMatch =
+        whatIfConfirmPopoverState.isOpen &&
+        whatIfConfirmPopoverState.action === kind &&
+        whatIfConfirmPopoverState.branchId === bid;
+      btn.toggleAttribute("data-confirm-active", isMatch);
+      btn.setAttribute("aria-expanded", isMatch ? "true" : "false");
+    });
+
+  if (!popEl) return;
+  if (
+    !whatIfConfirmPopoverState.isOpen ||
+    !whatIfConfirmPopoverState.action ||
+    !whatIfConfirmPopoverState.branchId
+  ) {
+    popEl.classList.remove("visible");
+    popEl.setAttribute("data-confirm-action", "");
+    popEl.hidden = true;
+    popEl.innerHTML = "";
+    return;
+  }
+
+  const branchId = whatIfConfirmPopoverState.branchId;
+  const actionKind = whatIfConfirmPopoverState.action;
+  const details = getResolvedWhatIfDetails();
+  const detail = details.find((item) => item.branch_id === branchId);
+  if (!detail) {
+    whatIfConfirmPopoverState = createInitialWhatIfConfirmPopoverState();
+    popEl.classList.remove("visible");
+    popEl.setAttribute("data-confirm-action", "");
+    popEl.hidden = true;
+    popEl.innerHTML = "";
+    return;
+  }
+
+  const token = getWhatIfBranchVisualToken(branchId);
+  const friendlyTitle = formatWhatIfFriendlyName(branchId, detail.title);
+  const isPromote = actionKind === "promote";
+  const badgeText = isPromote
+    ? currentLang === "zh"
+      ? "合入主线确认"
+      : "PROMOTE TO MAIN"
+    : currentLang === "zh"
+      ? "放弃分支确认"
+      : "DISCARD SANDBOX";
+  const titleText = isPromote
+    ? currentLang === "zh"
+      ? `确认将「${friendlyTitle}」合入主线？`
+      : `Merge "${friendlyTitle}" into Mainline?`
+    : currentLang === "zh"
+      ? `确认放弃推演分支「${friendlyTitle}」？`
+      : `Discard branch "${friendlyTitle}"?`;
+  const descText = isPromote
+    ? currentLang === "zh"
+      ? `将把 ${detail.node_count} 个推演节点合入主线文档，后续可在左侧「变更历史」一键撤销并恢复该推演分支。`
+      : `Merges ${detail.node_count} counterfactual nodes into mainline Markdown. Undoable anytime from Mutation History.`
+    : currentLang === "zh"
+      ? `将移除该沙盒推演分支（不修改主线文档），后续可在左侧「变更历史」一键撤销恢复。`
+      : `Removes this sandbox branch without touching mainline docs. Undoable anytime from Mutation History.`;
+  const cancelLabel = currentLang === "zh" ? "取消" : "Cancel";
+  const confirmLabel = isPromote
+    ? currentLang === "zh"
+      ? "确认合入"
+      : "Confirm Merge"
+    : currentLang === "zh"
+      ? "确认放弃"
+      : "Confirm Discard";
+
+  popEl.hidden = false;
+  popEl.setAttribute("data-confirm-action", actionKind);
+  popEl.setAttribute("data-confirm-branch", branchId);
+  popEl.style.setProperty("--wi-pop-accent", isPromote ? "#10B981" : "#F43F5E");
+  popEl.style.setProperty("--wi-branch-accent", token.accentHex);
+  popEl.innerHTML = `
+    <div class="whatif-confirm-top">
+      <span class="whatif-confirm-badge ${isPromote ? "promote" : "discard"}">
+        <i class="whatif-confirm-dot"></i>
+        <span>${escapeHtml(badgeText)}</span>
+      </span>
+      <span class="whatif-confirm-branch-tag" style="color:${token.textHex};border-color:${token.badgeBorder};background:${token.badgeBg}">
+        ${Icons.gitBranch}<span>${escapeHtml(friendlyTitle)}</span>
+      </span>
+    </div>
+    <div class="whatif-confirm-title">${escapeHtml(titleText)}</div>
+    <div class="whatif-confirm-desc">${escapeHtml(descText)}</div>
+    <div class="whatif-confirm-actions">
+      <button type="button" class="whatif-confirm-btn cancel" id="whatif-confirm-cancel-btn">${escapeHtml(cancelLabel)}</button>
+      <button type="button" class="whatif-confirm-btn ${isPromote ? "promote" : "discard"}" id="whatif-confirm-submit-btn">
+        ${isPromote ? Icons.check : Icons.close}<span>${escapeHtml(confirmLabel)}</span>
+      </button>
+    </div>
+  `;
+
+  const resolvedAnchor =
+    anchorBtn ??
+    document.querySelector<HTMLElement>(
+      isPromote
+        ? `[data-whatif-promote="${CSS.escape(branchId)}"]`
+        : `[data-whatif-discard="${CSS.escape(branchId)}"]`,
+    );
+  const dockEl = document.getElementById("aeon-scrubber-dock");
+  if (dockEl && resolvedAnchor) {
+    const dockRect = dockEl.getBoundingClientRect();
+    const btnRect = resolvedAnchor.getBoundingClientRect();
+    if (dockRect.width > 0 && btnRect.width > 0) {
+      const centerX = btnRect.left - dockRect.left + btnRect.width * 0.5;
+      const clampedX = Math.max(158, Math.min(dockRect.width - 158, centerX));
+      popEl.style.left = `${Math.round(clampedX)}px`;
+    }
+  }
+  popEl.classList.add("visible");
+
+  popEl.querySelector<HTMLButtonElement>("#whatif-confirm-cancel-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    closeWhatIfConfirmPopover("cancel");
+  });
+
+  popEl.querySelector<HTMLButtonElement>("#whatif-confirm-submit-btn")?.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    const targetBranch = whatIfConfirmPopoverState.branchId;
+    const targetAction = whatIfConfirmPopoverState.action;
+    whatIfConfirmPopoverState = stepWhatIfConfirmPopoverState(whatIfConfirmPopoverState, {
+      type: "confirm",
+    });
+    syncWhatIfConfirmPopoverDom(null);
+    if (!targetBranch || !targetAction) return;
+    if (targetAction === "promote") {
+      hoveredWhatIfBranchId = null;
+      showAllWhatIfBranches = false;
+      await callIpc("promote_what_if_branch", { branch_id: targetBranch });
+      renderWhatIfBottomDock(true);
+      showToast(`${targetBranch} · ${t("whatif.promotedToast")}`, "PROMOTED");
+    } else {
+      if (hoveredWhatIfBranchId === targetBranch) hoveredWhatIfBranchId = null;
+      await callIpc("discard_what_if_branch", { branch_id: targetBranch });
+      if (getResolvedWhatIfDetails().length === 0) {
+        showAllWhatIfBranches = false;
+      }
+      renderWhatIfBottomDock(true);
+      showToast(`${targetBranch} · ${t("whatif.discardedToast")}`, "DISCARDED");
+    }
+  });
+}
 
 function getOrderedWhatIfBranchIds(): string[] {
   if (!SNAP) return [];
@@ -4734,6 +4925,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
         ev.stopPropagation();
         openCreateWhatIfModal(focusedNodeId ?? undefined);
       });
+    syncWhatIfConfirmPopoverDom(null);
     return;
   }
 
@@ -4771,32 +4963,34 @@ function renderWhatIfBottomDock(forceRebuild = false) {
     .join("");
 
   trackEl.querySelectorAll<HTMLElement>("[data-whatif-promote]").forEach((btn) => {
-    btn.onclick = async (ev) => {
+    btn.onclick = (ev) => {
       ev.stopPropagation();
       const bid = btn.dataset.whatifPromote;
       if (!bid) return;
-      hoveredWhatIfBranchId = null;
-      showAllWhatIfBranches = false;
-      await callIpc("promote_what_if_branch", { branch_id: bid });
-      renderWhatIfBottomDock(true);
-      showToast(`${bid} · ${t("whatif.promotedToast")}`, "PROMOTED");
+      whatIfConfirmPopoverState = stepWhatIfConfirmPopoverState(whatIfConfirmPopoverState, {
+        type: "open",
+        action: "promote",
+        branchId: bid,
+      });
+      syncWhatIfConfirmPopoverDom(btn);
     };
   });
 
   trackEl.querySelectorAll<HTMLElement>("[data-whatif-discard]").forEach((btn) => {
-    btn.onclick = async (ev) => {
+    btn.onclick = (ev) => {
       ev.stopPropagation();
       const bid = btn.dataset.whatifDiscard;
       if (!bid) return;
-      if (hoveredWhatIfBranchId === bid) hoveredWhatIfBranchId = null;
-      await callIpc("discard_what_if_branch", { branch_id: bid });
-      if (getResolvedWhatIfDetails().length === 0) {
-        showAllWhatIfBranches = false;
-      }
-      renderWhatIfBottomDock(true);
-      showToast(`${bid} · ${t("whatif.discardedToast")}`, "DISCARDED");
+      whatIfConfirmPopoverState = stepWhatIfConfirmPopoverState(whatIfConfirmPopoverState, {
+        type: "open",
+        action: "discard",
+        branchId: bid,
+      });
+      syncWhatIfConfirmPopoverDom(btn);
     };
   });
+
+  syncWhatIfConfirmPopoverDom(null);
 
   trackEl.querySelectorAll<HTMLElement>(".whatif-branch-card[data-whatif-branch]").forEach((card) => {
     card.addEventListener("mouseenter", () => {
@@ -5880,6 +6074,7 @@ function syncWorkspaceUi() {
           closeMutationDiffInDrawer();
         }
         await callIpc("undo_last_mutation", { mutation_id: mutId });
+        renderWhatIfBottomDock(true);
         showToast(t("top.undo"), "UNDO");
       };
     });
@@ -11089,22 +11284,25 @@ export function resolveCanvasCursorStyle(state: {
   isOrbitDragging: boolean;
   isDraggingNode: boolean;
   isDraggingTerritory?: boolean;
+  isDraggingSwimlane?: boolean;
   isHoveringSourceChip: boolean;
   isHoveringTerritoryHeader?: boolean;
+  isHoveringSwimlaneHeader?: boolean;
   isHoveringNode: boolean;
 }): "grabbing" | "pointer" | "grab" | "default" {
   if (
     state.isDraggingCanvas ||
     state.isOrbitDragging ||
     state.isDraggingNode ||
-    state.isDraggingTerritory
+    state.isDraggingTerritory ||
+    state.isDraggingSwimlane
   ) {
     return "grabbing";
   }
   if (state.isHoveringSourceChip) {
     return "pointer";
   }
-  if (state.isHoveringNode || state.isHoveringTerritoryHeader) {
+  if (state.isHoveringNode || state.isHoveringTerritoryHeader || state.isHoveringSwimlaneHeader) {
     return "grab";
   }
   return "default";
@@ -11773,6 +11971,137 @@ function startDioramaAndBoardLoop() {
     moved: boolean;
   } | null = null;
 
+  let draggingSwimlane: {
+    key: string;
+    caseId: string;
+    branchId: string;
+    pivotNodeId: string;
+    startClientX: number;
+    startClientY: number;
+    snapshot: SwimlaneDragSnapshot;
+    moved: boolean;
+  } | null = null;
+
+  const collectSwimlaneDragSnapshot = (
+    caseId: string,
+    branchId: string,
+    mode: "2d" | "3d",
+  ): SwimlaneDragSnapshot => {
+    const nodes: Array<{
+      cleanId: string;
+      customKey: string;
+      startWx: number;
+      startWy: number;
+    }> = [];
+    if (SNAP && SNAP.scene) {
+      const spatialLayout = computeProjectSpatialLayout({ mode });
+      const territories = spatialLayout.territories;
+      const territoryTotals = new Map<string, number>();
+      const territoryCounter = new Map<string, number>();
+      const mapped: Array<{
+        n: NodeSpatialLayout;
+        territoryKey: string;
+        isBranchVisible: boolean;
+      }> = [];
+      for (const n of SNAP.scene.nodes) {
+        let territoryKey = n.case_id;
+        if (!territories.has(territoryKey)) {
+          const matched = Array.from(territories.values()).find(
+            (tItem) =>
+              tItem.case_id === n.case_id ||
+              (tItem.kind === "principle" && (n.layer === 5 || n.node_type === "principle")),
+          );
+          if (matched) {
+            territoryKey = matched.case_id;
+          }
+        }
+        if (!territories.has(territoryKey)) continue;
+        const isBranchVisible = shouldShowNodeInBranchView(
+          n.branch_id,
+          SNAP.active_branch_id,
+          showAllWhatIfBranches,
+        );
+        mapped.push({ n, territoryKey, isBranchVisible });
+        if (isBranchVisible) {
+          territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);
+        }
+      }
+
+      mapped.forEach(({ n, territoryKey, isBranchVisible }, globalIdx) => {
+        const localIdx = territoryCounter.get(territoryKey) ?? 0;
+        if (isBranchVisible) {
+          territoryCounter.set(territoryKey, localIdx + 1);
+        }
+        if (territoryKey !== caseId || n.branch_id !== branchId) return;
+        const tinfo = territories.get(territoryKey);
+        if (!tinfo) return;
+        const cleanId = n.node_id.replace(/^#/, "");
+        const customKey = getCustomNodePosKey(cleanId, n.branch_id, mode);
+        const existingCustom = customNodePosMap.get(customKey);
+        if (existingCustom) {
+          nodes.push({
+            cleanId,
+            customKey,
+            startWx: existingCustom.wx,
+            startWy: existingCustom.wy,
+          });
+          return;
+        }
+        const hitBox = renderedNodeHitBoxes.find(
+          (b) => b.node_id === cleanId && b.branch_id === n.branch_id,
+        );
+        if (hitBox) {
+          nodes.push({
+            cleanId,
+            customKey,
+            startWx: Math.round(hitBox.nodeWx),
+            startWy: Math.round(hitBox.nodeWy),
+          });
+          return;
+        }
+        const totalInTerritory = territoryTotals.get(territoryKey) ?? 1;
+        const offset = computeTargetNodeOffsetInTerritory(
+          n,
+          localIdx,
+          totalInTerritory,
+          globalIdx,
+          mode,
+          spatialLayout.nodeOffsets,
+        );
+        nodes.push({
+          cleanId,
+          customKey,
+          startWx: Math.round(tinfo.originX + offset.dx),
+          startWy: Math.round(tinfo.originY + offset.dy),
+        });
+      });
+    }
+    return {
+      caseId,
+      branchId,
+      mode,
+      nodes,
+    };
+  };
+
+  const hitTestSwimlaneHeader = (
+    worldX: number,
+    worldY: number,
+  ): WorldSwimlaneHeaderHitBox | null => {
+    for (let i = renderedSwimlaneHeaderHitBoxes.length - 1; i >= 0; i--) {
+      const sh = renderedSwimlaneHeaderHitBoxes[i];
+      if (
+        worldX >= sh.wx &&
+        worldX <= sh.wx + sh.ww &&
+        worldY >= sh.wy &&
+        worldY <= sh.wy + sh.wh
+      ) {
+        return sh;
+      }
+    }
+    return null;
+  };
+
   const collectTerritoryCustomNodeSnapshot = (
     caseId: string,
     mode: "2d" | "3d",
@@ -11871,14 +12200,20 @@ function startDioramaAndBoardLoop() {
 
   const syncCanvasCursor = () => {
     const isAnyDrag =
-      isDragging || isOrbitDragging || Boolean(draggingNode) || Boolean(draggingTerritory);
+      isDragging ||
+      isOrbitDragging ||
+      Boolean(draggingNode) ||
+      Boolean(draggingTerritory) ||
+      Boolean(draggingSwimlane);
     const cursorStyle = resolveCanvasCursorStyle({
       isDraggingCanvas: isDragging,
       isOrbitDragging,
       isDraggingNode: Boolean(draggingNode),
       isDraggingTerritory: Boolean(draggingTerritory),
+      isDraggingSwimlane: Boolean(draggingSwimlane),
       isHoveringSourceChip: hoveredSourceChipKey !== null || hoveredWhatIfChipKey !== null,
       isHoveringTerritoryHeader: hoveredTerritoryHeaderId !== null,
+      isHoveringSwimlaneHeader: hoveredSwimlaneHeaderKey !== null,
       isHoveringNode: hoveredNodeId !== null,
     });
     canvas.style.cursor = cursorStyle;
@@ -11951,6 +12286,28 @@ function startDioramaAndBoardLoop() {
         }
       }
 
+      // Check if pointer pressed down on a What-If swimlane's title header bar to drag all counterfactual nodes in that swimlane
+      const hitSwimlaneHdr = hitTestSwimlaneHeader(worldMouseX, worldMouseY);
+      if (hitSwimlaneHdr) {
+        draggingSwimlane = {
+          key: hitSwimlaneHdr.key,
+          caseId: hitSwimlaneHdr.case_id,
+          branchId: hitSwimlaneHdr.branch_id,
+          pivotNodeId: hitSwimlaneHdr.pivot_node_id,
+          startClientX: e.clientX,
+          startClientY: e.clientY,
+          snapshot: collectSwimlaneDragSnapshot(
+            hitSwimlaneHdr.case_id,
+            hitSwimlaneHdr.branch_id,
+            activeViewMode,
+          ),
+          moved: false,
+        };
+        dragMoved = false;
+        syncCanvasCursor();
+        return;
+      }
+
       // Check if pointer pressed down on a territory's title header bar to drag the entire territory
       const hitTerrHeader = hitTestTerritoryHeader(worldMouseX, worldMouseY);
       if (hitTerrHeader) {
@@ -11978,6 +12335,49 @@ function startDioramaAndBoardLoop() {
 
   window.addEventListener("mousemove", (e) => {
     const rect = canvas.getBoundingClientRect();
+
+    // Active What-If Swimlane Header Dragging (moves all counterfactual nodes in the swimlane together)
+    if (draggingSwimlane) {
+      syncCanvasCursor();
+      let dxScreen = e.clientX - draggingSwimlane.startClientX;
+      let dyScreen = e.clientY - draggingSwimlane.startClientY;
+      if (Math.hypot(dxScreen, dyScreen) > 4) {
+        draggingSwimlane.moved = true;
+        dragMoved = true;
+      }
+      if (draggingSwimlane.moved) {
+        if (e.shiftKey) {
+          if (Math.abs(dxScreen) >= Math.abs(dyScreen)) {
+            dyScreen = 0;
+          } else {
+            dxScreen = 0;
+          }
+        }
+        const px = dxScreen / zoom;
+        const py = dyScreen / zoom;
+        let dWx = px;
+        let dWy = py;
+        if (activeViewMode === "3d") {
+          const startWorldX = (draggingSwimlane.startClientX - rect.left - panX) / zoom;
+          const startWorldY = (draggingSwimlane.startClientY - rect.top - panY) / zoom;
+          const startGround = activeSandboxCameraRig.unprojectPointToGround(
+            startWorldX,
+            startWorldY,
+            1.2,
+          );
+          const curGround = activeSandboxCameraRig.unprojectPointToGround(
+            startWorldX + px,
+            startWorldY + py,
+            1.2,
+          );
+          dWx = curGround.wx - startGround.wx;
+          dWy = curGround.wy - startGround.wy;
+        }
+        applySwimlaneDragDelta(draggingSwimlane.snapshot, dWx, dWy, customNodePosMap);
+        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.35);
+      }
+      return;
+    }
 
     // Active Territory Header Dragging (moves the entire document territory and all nodes inside it)
     if (draggingTerritory) {
@@ -12230,11 +12630,17 @@ function startDioramaAndBoardLoop() {
     }
     hoveredNodeId = foundHover;
 
-    // Track hovered document territory so its faded background & header highlight smoothly on focus
+    // Track hovered swimlane header and document territory so their background & header highlight smoothly on focus
+    const hitSwimlaneHdr = foundHover ? null : hitTestSwimlaneHeader(worldMouseX, worldMouseY);
+    hoveredSwimlaneHeaderKey = hitSwimlaneHdr ? hitSwimlaneHdr.key : null;
+
     let foundTerritory: string | null = null;
     let foundTerritoryHeader: string | null = null;
-    const hitHeaderTb = foundHover ? null : hitTestTerritoryHeader(worldMouseX, worldMouseY);
-    if (hitHeaderTb) {
+    const hitHeaderTb =
+      foundHover || hitSwimlaneHdr ? null : hitTestTerritoryHeader(worldMouseX, worldMouseY);
+    if (hitSwimlaneHdr) {
+      foundTerritory = hitSwimlaneHdr.case_id;
+    } else if (hitHeaderTb) {
       foundTerritory = hitHeaderTb.case_id;
       foundTerritoryHeader = hitHeaderTb.case_id;
     } else {
@@ -12258,10 +12664,17 @@ function startDioramaAndBoardLoop() {
   });
 
   canvas.addEventListener("mouseleave", () => {
-    if (!isDragging && !isOrbitDragging && !draggingNode && !draggingTerritory) {
+    if (
+      !isDragging &&
+      !isOrbitDragging &&
+      !draggingNode &&
+      !draggingTerritory &&
+      !draggingSwimlane
+    ) {
       hoveredNodeId = null;
       hoveredTerritoryId = null;
       hoveredTerritoryHeaderId = null;
+      hoveredSwimlaneHeaderKey = null;
       hoveredSourceChipKey = null;
       hoveredWhatIfChipKey = null;
       syncCanvasCursor();
@@ -12269,6 +12682,12 @@ function startDioramaAndBoardLoop() {
   });
 
   window.addEventListener("mouseup", () => {
+    if (draggingSwimlane) {
+      if (draggingSwimlane.moved) {
+        saveCustomNodePositionsToStorage();
+      }
+      draggingSwimlane = null;
+    }
     if (draggingTerritory) {
       if (draggingTerritory.moved) {
         saveCustomNodePositionsToStorage();
@@ -12296,6 +12715,7 @@ function startDioramaAndBoardLoop() {
   });
 
   window.addEventListener("blur", () => {
+    draggingSwimlane = null;
     draggingTerritory = null;
     draggingNode = null;
     isDragging = false;
@@ -12451,6 +12871,30 @@ function startDioramaAndBoardLoop() {
         }
         return;
       }
+    }
+
+    const clickedSwimlaneHeader = hitTestSwimlaneHeader(worldMouseX, worldMouseY);
+    if (clickedSwimlaneHeader) {
+      e.stopPropagation();
+      setActiveBottomDockTab("what-if");
+      applyBottomDockOpenState("click_inside");
+      const nextBranch =
+        !showAllWhatIfBranches && SNAP?.active_branch_id === clickedSwimlaneHeader.branch_id
+          ? "main"
+          : clickedSwimlaneHeader.branch_id;
+      showAllWhatIfBranches = false;
+      void callIpc("set_active_branch", {
+        branch_id: nextBranch,
+        compare_with_main: true,
+      });
+      renderWhatIfBottomDock(true);
+      showToast(
+        nextBranch === "main"
+          ? t("whatif.mainBranch")
+          : `${t("whatif.branchSummaryPrefix")}${nextBranch}`,
+        "WHAT-IF",
+      );
+      return;
     }
 
     const clickedTerritoryHeader = hitTestTerritoryHeader(worldMouseX, worldMouseY);
@@ -12650,7 +13094,7 @@ function startDioramaAndBoardLoop() {
               draggingNode?.nodeId ?? null,
               w,
               h,
-              draggingTerritory?.caseId ?? null,
+              draggingTerritory?.caseId ?? draggingSwimlane?.caseId ?? null,
             );
           } else {
             render3DIsometricSandboxScene(
@@ -12660,7 +13104,7 @@ function startDioramaAndBoardLoop() {
               w,
               h,
               draggingNode?.nodeId ?? null,
-              draggingTerritory?.caseId ?? null,
+              draggingTerritory?.caseId ?? draggingSwimlane?.caseId ?? null,
             );
           }
         }
@@ -13372,6 +13816,7 @@ function render2DWorkflowScene(
   // 1. Render 2D Document Territory Ranges (Item 3: Faded by default, Highlighted on Focus, Zero Header Overflow)
   const nextTerritoryBoxes: WorldTerritoryHitBox[] = [];
   const nextWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
+  const nextSwimlaneHeaderHitBoxes: WorldSwimlaneHeaderHitBox[] = [];
   for (const [tid, bnd] of territoryBounds.entries()) {
     if (!Number.isFinite(bnd.minX)) {
       bnd.minX = bnd.info.originX;
@@ -13514,9 +13959,11 @@ function render2DWorkflowScene(
         if (!Number.isFinite(laneBnd.minX)) continue;
         const wiToken = getWhatIfBranchVisualToken(branchId);
         const wiDetail = whatIfDetailsByBranch.get(branchId);
+        const laneHeaderKey = `whatif-lane-2d::${tid}::${branchId}`;
         const isLaneHovered =
           hoveredWhatIfBranchId === branchId ||
-          hoveredWhatIfChipKey === `whatif-lane-2d::${tid}::${branchId}`;
+          hoveredSwimlaneHeaderKey === laneHeaderKey ||
+          hoveredWhatIfChipKey === laneHeaderKey;
         const laneFocusProfile = computeNodeBranchFocusProfile("", branchId, branchFocusCtx);
 
         const lx = Math.max(gx + 8, laneBnd.minX - 14);
@@ -13569,15 +14016,15 @@ function render2DWorkflowScene(
         );
 
         if (scopeInfo.isSelectable) {
-          nextWhatIfChipHitBoxes.push({
-            key: `whatif-lane-2d::${tid}::${branchId}`,
-            node_id: wiDetail?.pivot_node_id?.replace(/^#/, "") || "",
+          nextSwimlaneHeaderHitBoxes.push({
+            key: laneHeaderKey,
+            case_id: tid,
             branch_id: branchId,
-            action: "switch-branch",
-            wx: pillX,
-            wy: pillY,
-            ww: pillW,
-            wh: pillH,
+            pivot_node_id: wiDetail?.pivot_node_id?.replace(/^#/, "") || "",
+            wx: lx + 4,
+            wy: ly + 2,
+            ww: Math.max(pillW + 8, lw - 8),
+            wh: 24,
           });
         }
 
@@ -14294,6 +14741,7 @@ function render2DWorkflowScene(
   renderedNodeHitBoxes = nextHitBoxes;
   renderedSourceChipHitBoxes = nextSourceChipHitBoxes;
   renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;
+  renderedSwimlaneHeaderHitBoxes = nextSwimlaneHeaderHitBoxes;
 }
 
 // ============================================================================
@@ -14950,6 +15398,7 @@ function render3DIsometricSandboxScene(
 
   // ── Layer 1: GPU Per-Pixel SDF Raymarched Multi-Tiered Territory Islands + 3D Corner Props ──
   const nextWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
+  const nextSwimlaneHeaderHitBoxes: WorldSwimlaneHeaderHitBox[] = [];
   const gpuSlabsRendered = sharedSdfStudioRenderer.renderSlabsPass(ctx, sdfScene);
   for (const t of preparedTerritories) {
     const clampedMaxX = t.clampedMaxX;
@@ -15046,9 +15495,11 @@ function render3DIsometricSandboxScene(
         const wiToken = getWhatIfBranchVisualToken(branchId);
         const wiDetail = whatIfDetailsByBranch3d.get(branchId);
         const laneFocusProfile = computeNodeBranchFocusProfile("", branchId, branchFocusCtx3d);
+        const laneHeaderKey3d = `whatif-lane-3d::${t.tid}::${branchId}`;
         const isLaneHovered =
           hoveredWhatIfBranchId === branchId ||
-          hoveredWhatIfChipKey === `whatif-lane-3d::${t.tid}::${branchId}`;
+          hoveredSwimlaneHeaderKey === laneHeaderKey3d ||
+          hoveredWhatIfChipKey === laneHeaderKey3d;
 
         const lx0 = Math.max(t.smoothBnd.minX + 18, laneBnd.minX);
         const ly0 = Math.max(t.smoothBnd.minY + 36, laneBnd.minY);
@@ -15109,15 +15560,15 @@ function render3DIsometricSandboxScene(
         );
 
         if (t.isSelectable) {
-          nextWhatIfChipHitBoxes.push({
-            key: `whatif-lane-3d::${t.tid}::${branchId}`,
-            node_id: wiDetail?.pivot_node_id?.replace(/^#/, "") || "",
+          nextSwimlaneHeaderHitBoxes.push({
+            key: laneHeaderKey3d,
+            case_id: t.tid,
             branch_id: branchId,
-            action: "switch-branch",
-            wx: pillX,
-            wy: pillY,
-            ww: pillW,
-            wh: pillH,
+            pivot_node_id: wiDetail?.pivot_node_id?.replace(/^#/, "") || "",
+            wx: pillX - 2,
+            wy: pillY - 2,
+            ww: pillW + 4,
+            wh: pillH + 4,
           });
         }
         ctx.restore();
@@ -15667,6 +16118,7 @@ function render3DIsometricSandboxScene(
   renderedNodeHitBoxes = nextHitBoxes;
   renderedSourceChipHitBoxes = nextSourceChipHitBoxes;
   renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;
+  renderedSwimlaneHeaderHitBoxes = nextSwimlaneHeaderHitBoxes;
 }
 
 /**
@@ -17942,6 +18394,7 @@ if (typeof window !== "undefined") {
       const mutId = activeDiffMutationId;
       closeMutationDiffInDrawer();
       await callIpc("undo_last_mutation", mutId ? { mutation_id: mutId } : {});
+      renderWhatIfBottomDock(true);
       showToast(t("diff.revertedToast"), "UNDO");
     };
   }
@@ -18463,8 +18916,15 @@ if (typeof window !== "undefined") {
     }
   }
   document.addEventListener("mousedown", (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (whatIfConfirmPopoverState.isOpen) {
+      const popEl = document.getElementById("whatif-confirm-popover");
+      const clickedTrigger = target?.closest("[data-whatif-promote], [data-whatif-discard]");
+      if (target && !popEl?.contains(target) && !clickedTrigger) {
+        closeWhatIfConfirmPopover("dismiss");
+      }
+    }
     if (!bottomDockOpenState.isOpen && !bottomDockOpenState.pinnedByClick) return;
-    const target = ev.target as Node | null;
     if (target && aeonDockEl?.contains(target)) {
       return;
     }
@@ -18577,6 +19037,10 @@ if (typeof window !== "undefined") {
       }
     } else if (ev.key === "Escape") {
       hideSidebarHoverTooltip();
+      if (whatIfConfirmPopoverState.isOpen) {
+        closeWhatIfConfirmPopover("dismiss");
+        return;
+      }
       if (showProjectOverviewDrawer) {
         applyProjectOverviewState("dismiss");
         return;

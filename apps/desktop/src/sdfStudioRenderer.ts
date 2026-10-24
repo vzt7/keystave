@@ -163,7 +163,12 @@ vec3 evalBackdropForTheme(
 ) {
   vec3 col = vec3(0.03, 0.04, 0.08);
   vec3 horizonCol = vec3(0.015, 0.022, 0.048);
-  float gridFade = 1.0 - horizonMix * 0.85;
+  // Intra-Island Clear Zone (方案 B · 岛内净空区):
+  // Completely suppresses background grids, contour rings, and moving light streams inside and
+  // immediately around document islands (dArchipelago <= -10), smoothly revealing environmental
+  // textures and animations only in the outer periphery (dArchipelago >= 108).
+  float islandClearMask = (u_slabCount > 0) ? smoothstep(-10.0, 108.0, dArchipelago) : 1.0;
+  float gridFade = (1.0 - horizonMix * 0.85) * islandClearMask;
 
   if (theme == 0) {
     // ── THEME 0: DEEP COSMOS (宇宙星轨 · Anodized Star-Chart Table + Linear Grid Telemetry Pulses) ──
@@ -196,7 +201,7 @@ vec3 evalBackdropForTheme(
     col += vec3(0.52, 0.84, 1.0) * crossMask * 0.20 * crossBreathe * gridFade;
     col += vec3(0.38, 0.82, 1.0) * (pulseX + pulseY) * 0.18 * gridFade;
 
-    // Crisp pinpoint starlight
+    // Crisp pinpoint starlight (suppressed inside island clear zone)
     col += evalCrispWorldStars(
       wPos,
       190.0,
@@ -204,40 +209,40 @@ vec3 evalBackdropForTheme(
       u_time,
       vec3(0.52, 0.82, 1.0),
       vec3(1.0, 0.82, 0.48)
-    ) * 0.65;
+    ) * 0.65 * islandClearMask;
   } else if (theme == 1) {
     // ── THEME 1: CELESTIAL SKY (天空浮岛 · Calibrated Twilight Cloud-Sea Terraces & Breeze Filaments) ──
-    col = vec3(0.032, 0.066, 0.118);
-    horizonCol = vec3(0.020, 0.044, 0.084);
+    col = vec3(0.024, 0.048, 0.088);
+    horizonCol = vec3(0.016, 0.034, 0.068);
 
-    // Sculpted 3D Topographic Cloud-Sea Terraces in eye-friendly twilight cerulean-slate (zero blinding glare)
+    // Sculpted 3D Topographic Cloud-Sea Terraces appear only outside the Intra-Island Clear Zone (islandClearMask)
     float waveHarmonic = sin(wPos.x * 0.0055 + u_time * 0.16) * 16.0 + cos(wPos.y * 0.0055 - u_time * 0.13) * 16.0;
-    float field = (u_slabCount > 0) ? (dSmoothArch + waveHarmonic) : ((wPos.x + wPos.y) * 0.35 + waveHarmonic);
-    float stepPitch = 72.0;
+    float field = (u_slabCount > 0) ? (max(0.0, dSmoothArch) + waveHarmonic) : ((wPos.x + wPos.y) * 0.35 + waveHarmonic);
+    float stepPitch = 84.0;
     float terraceIdx = clamp(floor(field / stepPitch), 0.0, 8.0);
     float terraceFract = fract(field / stepPitch);
     float contourDist = min(terraceFract, 1.0 - terraceFract) * stepPitch;
-    float contourLine = aaLine(contourDist, 0.42);
-    float terraceLipShadow = exp(-terraceFract * 6.0) * 0.14;
+    float contourLine = aaLine(contourDist, 0.38);
+    float terraceLipShadow = exp(-terraceFract * 6.0) * 0.12;
 
-    vec3 cloudShelfNear = vec3(0.052, 0.106, 0.172);
-    vec3 cloudShelfFar = vec3(0.024, 0.048, 0.088);
+    vec3 cloudShelfNear = vec3(0.042, 0.086, 0.142);
+    vec3 cloudShelfFar = vec3(0.020, 0.040, 0.076);
     vec3 shelfCol = mix(cloudShelfNear, cloudShelfFar, terraceIdx / 8.0);
     shelfCol *= (1.0 - terraceLipShadow);
-    col = mix(col, shelfCol, 0.72 * (1.0 - horizonMix * 0.6));
+    col = mix(col, shelfCol, 0.68 * (1.0 - horizonMix * 0.6) * islandClearMask);
 
-    // Delicate twilight celadon-gold contour rims
-    float contourFade = (1.0 - terraceIdx / 9.0) * (1.0 - horizonMix * 0.8);
-    col += mix(vec3(0.28, 0.68, 0.64), vec3(0.78, 0.66, 0.42), 0.4) * contourLine * 0.12 * contourFade;
+    // Delicate twilight celadon-gold contour rims in outer sky basin only
+    float contourFade = (1.0 - terraceIdx / 9.0) * (1.0 - horizonMix * 0.8) * islandClearMask;
+    col += mix(vec3(0.28, 0.68, 0.64), vec3(0.78, 0.66, 0.42), 0.4) * contourLine * 0.095 * contourFade;
 
-    // Linear diagonal wind-breeze filaments drifting across the sky basin
+    // Linear diagonal wind-breeze filaments drifting across the outer sky basin (gridFade includes islandClearMask)
     float windCoordY = (wPos.y - wPos.x * 0.42);
-    float windLane = abs(fract(windCoordY / 160.0 + 0.5) - 0.5) * 160.0;
-    float windLine = aaLine(windLane, 0.35);
-    float windPacket = pow(0.5 + 0.5 * sin((wPos.x + wPos.y * 0.42) * 0.009 - u_time * 1.4 + floor(windCoordY / 160.0) * 2.3), 8.0);
-    col += vec3(0.38, 0.78, 0.72) * windLine * windPacket * 0.16 * gridFade;
+    float windLane = abs(fract(windCoordY / 176.0 + 0.5) - 0.5) * 176.0;
+    float windLine = aaLine(windLane, 0.32);
+    float windPacket = pow(0.5 + 0.5 * sin((wPos.x + wPos.y * 0.42) * 0.009 - u_time * 1.4 + floor(windCoordY / 176.0) * 2.3), 8.0);
+    col += vec3(0.38, 0.78, 0.72) * windLine * windPacket * 0.13 * gridFade;
 
-    // Subtle twilight luminous motes
+    // Subtle twilight luminous motes in outer periphery only
     col += evalCrispWorldStars(
       wPos + vec2(u_time * 6.0, -u_time * 3.0),
       210.0,
@@ -245,33 +250,33 @@ vec3 evalBackdropForTheme(
       u_time,
       vec3(0.38, 0.84, 0.76),
       vec3(0.92, 0.78, 0.48)
-    ) * 0.50;
+    ) * 0.45 * islandClearMask;
   } else if (theme == 2) {
     // ── THEME 2: CYBER METROPOLIS (赛博夜城 · Precision-Milled Dark-Obsidian Motherboard & Bus Packets) ──
-    col = vec3(0.020, 0.024, 0.052);
-    horizonCol = vec3(0.012, 0.014, 0.034);
+    col = vec3(0.018, 0.022, 0.046);
+    horizonCol = vec3(0.010, 0.012, 0.030);
 
-    float platePitch = 128.0;
+    float platePitch = 136.0;
     vec2 plateCell = floor(wPos / platePitch + 0.5);
     vec2 plateDist = abs(fract(wPos / platePitch + 0.5) - 0.5) * platePitch;
     float plateSeam = max(aaLine(plateDist.x, 0.0), aaLine(plateDist.y, 0.0));
 
-    float subPitch = 32.0;
+    float subPitch = 34.0;
     vec2 subDist = abs(fract(wPos / subPitch + 0.5) - 0.5) * subPitch;
     float subSeam = max(aaLine(subDist.x, 0.0), aaLine(subDist.y, 0.0));
 
     float plateHash = hash21(plateCell);
-    col += vec3(0.008, 0.014, 0.028) * step(0.55, plateHash) * (1.0 - horizonMix);
+    col += vec3(0.007, 0.012, 0.024) * step(0.55, plateHash) * (1.0 - horizonMix) * islandClearMask;
 
-    // Orthogonal neon data packets gliding along X/Y motherboard buses
-    float packetX = aaLine(plateDist.y, 0.0) * pow(0.5 + 0.5 * sin(wPos.x * 0.016 - u_time * 2.6 + plateCell.y * 1.9), 12.0);
-    float packetY = aaLine(plateDist.x, 0.0) * pow(0.5 + 0.5 * cos(wPos.y * 0.016 - u_time * 2.2 + plateCell.x * 2.7), 12.0);
-    float viaBreathe = (1.0 - smoothstep(1.5, 2.8, length(plateDist))) * (0.5 + 0.5 * sin(u_time * 2.4 + plateHash * 6.283));
+    // Orthogonal neon data packets gliding along outer X/Y motherboard buses only (gridFade includes islandClearMask)
+    float packetX = aaLine(plateDist.y, 0.0) * pow(0.5 + 0.5 * sin(wPos.x * 0.016 - u_time * 2.4 + plateCell.y * 1.9), 12.0);
+    float packetY = aaLine(plateDist.x, 0.0) * pow(0.5 + 0.5 * cos(wPos.y * 0.016 - u_time * 2.0 + plateCell.x * 2.7), 12.0);
+    float viaBreathe = (1.0 - smoothstep(1.5, 2.8, length(plateDist))) * (0.5 + 0.5 * sin(u_time * 2.2 + plateHash * 6.283));
 
-    col += vec3(0.0, 0.74, 0.92) * subSeam * 0.024 * gridFade;
-    col += vec3(0.0, 0.86, 1.0) * plateSeam * 0.062 * gridFade;
-    col += vec3(0.0, 0.95, 1.0) * packetX * 0.25 * gridFade;
-    col += vec3(0.95, 0.22, 0.62) * (packetY * 0.22 + viaBreathe * 0.28) * gridFade;
+    col += vec3(0.0, 0.72, 0.90) * subSeam * 0.016 * gridFade;
+    col += vec3(0.0, 0.84, 1.0) * plateSeam * 0.046 * gridFade;
+    col += vec3(0.0, 0.92, 1.0) * packetX * 0.19 * gridFade;
+    col += vec3(0.92, 0.22, 0.60) * (packetY * 0.17 + viaBreathe * 0.20) * gridFade;
   } else {
     // ── THEME 3: MONUMENT OASIS (纪念碑绿洲 · Calibrated Nocturnal Oasis Basin & Shimmering Stone Joints) ──
     col = vec3(0.022, 0.062, 0.088);
@@ -297,12 +302,12 @@ vec3 evalBackdropForTheme(
       u_time,
       vec3(0.96, 0.76, 0.36),
       vec3(0.28, 0.84, 0.78)
-    ) * 0.52;
+    ) * 0.52 * islandClearMask;
   }
 
   // Gentle, understated contact shadow under islands so territory blocks blend softly into the floor
   if (u_slabCount > 0) {
-    float islandAO = exp(-max(0.0, dArchipelago) / 22.0) * 0.14;
+    float islandAO = exp(-max(0.0, dArchipelago) / 26.0) * 0.16;
     col *= (1.0 - islandAO);
   }
 
@@ -320,11 +325,13 @@ void main() {
   vec3 raySlope = u_depthAxis + u_perspK * (uvCam.x * u_rightAxis + uvCam.y * u_screenDownAxis);
   float slopeZ = abs(raySlope.z) > 1e-4 ? raySlope.z : -1e-4;
 
-  // Intersect ray with the Unified 3D World Stage Plane at Z = -22.0
+  // Intersect ray with both the Unified 3D World Stage Plane (Z = -22.0) and the Island Top Deck Plane (Z = 0.0)
+  // so the Intra-Island Clear Zone covers both the screen-space island deck and its floor projection with 0 parallax leak.
   vec3 pFloor = pPlane + raySlope * ((-22.0 - pPlane.z) / slopeZ);
+  vec3 pTopDeck = pPlane + raySlope * ((0.0 - pPlane.z) / slopeZ);
   vec2 wPos = pFloor.xy;
 
-  // Evaluate exact signed distance to the Territory Island Archipelago on the Z = -22 plane
+  // Evaluate exact signed distance to the Territory Island Archipelago
   float dArchipelago = 1e5;
   float dSmoothArch = 1e5;
 
@@ -333,7 +340,9 @@ void main() {
     vec4 sb = u_slabBounds[i];
     vec2 sc = 0.5 * (sb.xy + sb.zw);
     vec2 sh = max(vec2(110.0, 80.0), 0.5 * (sb.zw - sb.xy));
-    float d = sdRoundBox2D(wPos - sc, sh, 18.0);
+    float dFloor = sdRoundBox2D(wPos - sc, sh, 18.0);
+    float dTop = sdRoundBox2D(pTopDeck.xy - sc, sh, 18.0);
+    float d = min(dFloor, dTop);
     dSmoothArch = (i == 0) ? d : opSmoothUnion(dSmoothArch, d, 54.0);
     if (d < dArchipelago) {
       dArchipelago = d;
@@ -512,14 +521,14 @@ vec4 evalSlabForTheme(
   vec3 rimHighlightCol;
 
   if (theme == 1) {
-    // ── THEME 1: CELESTIAL SKY (天空浮岛 · Misty Celadon-Jade Terrace + Champagne Gold Trim) ──
-    topAlbedo = isPrinciple > 0.5 ? vec3(0.12, 0.21, 0.25) : vec3(0.09, 0.17, 0.22);
-    sideChassisAlbedo = vec3(0.06, 0.11, 0.15);
+    // ── THEME 1: CELESTIAL SKY (天空浮岛 · Deep Twilight Slate-Jade Sanctuary + Champagne Gold Trim) ──
+    topAlbedo = isPrinciple > 0.5 ? vec3(0.068, 0.114, 0.162) : vec3(0.048, 0.088, 0.138);
+    sideChassisAlbedo = vec3(0.036, 0.070, 0.112);
     rimHighlightCol = isPrinciple > 0.5 ? vec3(0.92, 0.76, 0.36) : vec3(0.24, 0.82, 0.68);
   } else if (theme == 2) {
-    // ── THEME 2: CYBER METROPOLIS (赛博夜城 · Carbon-Violet Plinth + Neon Cyan/Magenta Trim) ──
-    topAlbedo = isPrinciple > 0.5 ? vec3(0.11, 0.07, 0.18) : vec3(0.06, 0.08, 0.15);
-    sideChassisAlbedo = vec3(0.035, 0.045, 0.085);
+    // ── THEME 2: CYBER METROPOLIS (赛博夜城 · Matte Obsidian-Carbon Plinth + Neon Cyan/Magenta Trim) ──
+    topAlbedo = isPrinciple > 0.5 ? vec3(0.068, 0.046, 0.118) : vec3(0.038, 0.048, 0.094);
+    sideChassisAlbedo = vec3(0.024, 0.032, 0.068);
     rimHighlightCol = isPrinciple > 0.5 ? vec3(0.95, 0.25, 0.68) : vec3(0.04, 0.88, 1.0);
   } else if (theme == 3) {
     // ── THEME 3: MONUMENT OASIS (纪念碑绿洲 · Warm Dusk Sandstone-Terracotta + Oasis Jade Trim) ──
@@ -533,18 +542,20 @@ vec4 evalSlabForTheme(
     rimHighlightCol = isPrinciple > 0.5 ? vec3(0.96, 0.78, 0.32) : vec3(0.32, 0.78, 1.0);
   }
 
-  // Whisper-quiet internal grid & asynchronous breathing '+' micro-fiducials
-  topAlbedo += rimHighlightCol * (seam * 0.024 + fiducialCross * 0.12 * cellBreathe);
+  // Keep internal slab deck ultra-quiet in Celestial Sky & Cyber Metropolis so nodes/edges stay crystal-clear
+  float internalPatternWeight = (theme == 1 || theme == 2) ? 0.28 : 0.85;
+  topAlbedo += rimHighlightCol * (seam * 0.016 + fiducialCross * 0.08 * cellBreathe) * internalPatternWeight;
   topAlbedo *= (1.0 - nodeAO * topMask);
 
   vec3 slabColor = topAlbedo * topMask + mix(sideChassisAlbedo, rimHighlightCol, 0.22 + perimFlow * 0.18) * sideMask;
-  slabColor += rimHighlightCol * outerChamfer * (0.32 + focusAlpha * 0.38 + perimFlow * 0.28);
+  slabColor += rimHighlightCol * outerChamfer * (0.34 + focusAlpha * 0.38 + perimFlow * 0.26);
 
-  // Understated semi-translucent opacity so territory blocks never overpower the 3D scene
-  float deckAlpha = (0.22 + focusAlpha * 0.26) * topMask;
-  float edgeAlpha = (0.42 + focusAlpha * 0.32) * sideMask;
-  float borderAlpha = outerChamfer * (0.26 + focusAlpha * 0.34);
-  float bodyAlpha = clamp(deckAlpha + edgeAlpha + borderAlpha, 0.0, 0.78);
+  // Clean, supportive island deck opacity (stronger matte backing in Sky & Cyber so islands form a clear reading stage)
+  float baseDeckOpacity = (theme == 1 || theme == 2) ? 0.44 : 0.24;
+  float deckAlpha = (baseDeckOpacity + focusAlpha * 0.26) * topMask;
+  float edgeAlpha = (0.46 + focusAlpha * 0.32) * sideMask;
+  float borderAlpha = outerChamfer * (0.30 + focusAlpha * 0.34);
+  float bodyAlpha = clamp(deckAlpha + edgeAlpha + borderAlpha, 0.0, 0.84);
 
   vec3 shadowTint = vec3(0.008, 0.014, 0.032);
   float finalAlpha = clamp(bodyAlpha + shadowAlpha, 0.0, 0.82);
@@ -1111,21 +1122,21 @@ void getThemeNodeMaterials(
 ) {
   float em = clamp(emphasisMix, 0.0, 1.0);
   if (theme == 1) {
-    // ── THEME 1: CELESTIAL SKY (Soft Alabaster-Celadon Cloud & Jade Ceramic — distinct yet glare-free) ──
-    bodyAlbedo = mix(vec3(0.40, 0.52, 0.58), vec3(0.54, 0.66, 0.70), em);
-    skyColor = vec3(0.52, 0.72, 0.88);
-    groundColor = vec3(0.18, 0.34, 0.46);
-    roughness = 0.28;
+    // ── THEME 1: CELESTIAL SKY (Luminous Alabaster-Celadon Cloud & Jade Ceramic — high figure-ground contrast) ──
+    bodyAlbedo = mix(vec3(0.46, 0.58, 0.64), vec3(0.60, 0.72, 0.76), em);
+    skyColor = vec3(0.58, 0.78, 0.92);
+    groundColor = vec3(0.20, 0.38, 0.50);
+    roughness = 0.26;
     metallic = 0.14;
-    sssStrength = 0.32;
+    sssStrength = 0.34;
   } else if (theme == 2) {
-    // ── THEME 2: CYBER METROPOLIS (Brushed Dark Gunmetal Chrome & Neon Core) ──
-    bodyAlbedo = mix(vec3(0.12, 0.15, 0.26), vec3(0.22, 0.27, 0.40), em);
-    skyColor = vec3(0.18, 0.56, 0.96);
-    groundColor = vec3(0.42, 0.08, 0.45);
-    roughness = 0.18;
-    metallic = 0.68;
-    sssStrength = 0.28;
+    // ── THEME 2: CYBER METROPOLIS (Brushed Silver-Titanium Gunmetal & Neon Core — crisp silhouette against dark slab) ──
+    bodyAlbedo = mix(vec3(0.22, 0.27, 0.42), vec3(0.34, 0.41, 0.58), em);
+    skyColor = vec3(0.26, 0.68, 1.0);
+    groundColor = vec3(0.46, 0.12, 0.50);
+    roughness = 0.22;
+    metallic = 0.46;
+    sssStrength = 0.30;
   } else if (theme == 3) {
     // ── THEME 3: MONUMENT OASIS (Warm Carved Sandstone-Terracotta & Turquoise/Gold) ──
     bodyAlbedo = mix(vec3(0.50, 0.34, 0.27), vec3(0.64, 0.45, 0.36), em);

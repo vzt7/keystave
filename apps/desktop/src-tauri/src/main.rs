@@ -6637,6 +6637,154 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-size: var(--fs-xs);
     color: var(--text-muted);
   }
+  .whatif-action-btn[data-confirm-active] {
+    border-color: var(--wi-branch-accent, #818cf8);
+    box-shadow: 0 0 0 1px rgba(129, 140, 248, 0.28);
+  }
+  .whatif-confirm-popover {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 50%;
+    transform: translateX(-50%) translateY(4px);
+    width: 312px;
+    background: #0b0b10;
+    border: 1px solid #262522;
+    border-radius: 10px;
+    padding: 11px 12px;
+    box-shadow: 0 18px 38px rgba(0, 0, 0, 0.86);
+    opacity: 0;
+    pointer-events: none;
+    transition:
+      opacity 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: 48;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .whatif-confirm-popover.visible {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateX(-50%) translateY(0);
+  }
+  .whatif-confirm-popover[data-confirm-action="promote"] {
+    border-color: rgba(16, 185, 129, 0.36);
+  }
+  .whatif-confirm-popover[data-confirm-action="discard"] {
+    border-color: rgba(244, 63, 94, 0.36);
+  }
+  .whatif-confirm-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .whatif-confirm-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 600;
+    letter-spacing: 0.2px;
+  }
+  .whatif-confirm-badge.promote {
+    background: rgba(16, 185, 129, 0.12);
+    border-color: rgba(16, 185, 129, 0.32);
+    color: #34d399;
+  }
+  .whatif-confirm-badge.discard {
+    background: rgba(244, 63, 94, 0.12);
+    border-color: rgba(244, 63, 94, 0.32);
+    color: #fb7185;
+  }
+  .whatif-confirm-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: currentColor;
+    flex-shrink: 0;
+  }
+  .whatif-confirm-branch-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1.5px 6px;
+    border-radius: 4.5px;
+    border: 1px solid rgba(129, 140, 248, 0.35);
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 600;
+    max-width: 148px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .whatif-confirm-title {
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: #faf9f5;
+    line-height: 1.35;
+  }
+  .whatif-confirm-desc {
+    font-size: var(--fs-2xs);
+    color: var(--text-secondary);
+    line-height: 1.45;
+  }
+  .whatif-confirm-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-top: 2px;
+  }
+  .whatif-confirm-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 5px;
+    border: 1px solid #262522;
+    background: #141413;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: 10.5px;
+    font-weight: 600;
+    cursor: pointer;
+    transition:
+      background 0.14s ease,
+      border-color 0.14s ease,
+      color 0.14s ease;
+  }
+  .whatif-confirm-btn.cancel:hover {
+    background: #1c1b19;
+    border-color: #363430;
+    color: #faf9f5;
+  }
+  .whatif-confirm-btn.promote {
+    background: rgba(16, 185, 129, 0.16);
+    border-color: rgba(16, 185, 129, 0.38);
+    color: #34d399;
+  }
+  .whatif-confirm-btn.promote:hover {
+    background: rgba(16, 185, 129, 0.25);
+    border-color: rgba(52, 211, 153, 0.55);
+    color: #ecfdf5;
+  }
+  .whatif-confirm-btn.discard {
+    background: rgba(244, 63, 94, 0.16);
+    border-color: rgba(244, 63, 94, 0.38);
+    color: #fb7185;
+  }
+  .whatif-confirm-btn.discard:hover {
+    background: rgba(244, 63, 94, 0.25);
+    border-color: rgba(251, 113, 133, 0.55);
+    color: #fff1f2;
+  }
 
   /* ── Editorial Obsidian Dialogs & Modals (DESIGN.md) ── */
   .ks-sidebar-action-group {
@@ -7699,6 +7847,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <div class="aeon-scrubber-dock" id="aeon-scrubber-dock" data-timeline-gradients="none" data-timeline-layout="two-layer-bottom-dock" data-bottom-dock-layout="two-layer-expandable" data-dock-open="false" data-dock-pinned="false" data-active-dock-tab="timeline" data-dock-hover-expand="slide-up" data-dock-leave-close="true" data-dock-inside-click="keep-open-pin" data-dock-outside-click="close" data-timeline-item-truncation="none" data-timeline-item-max-lines="2" data-temporal-transition="smooth-node-morph">
           <div class="aeon-dock-sheet">
             <div class="timeline-hover-popover" id="timeline-hover-popover"></div>
+            <div class="whatif-confirm-popover" id="whatif-confirm-popover" role="dialog" aria-modal="false" data-confirm-action="" hidden></div>
             <div class="aeon-dock-layer-header" id="bottom-dock-header" data-dock-layer="1">
               <div class="aeon-dock-tabs" id="bottom-dock-tabs" role="tablist" aria-label="Bottom Dock Features" data-overflow-x="scroll-hidden">
                 <span class="aeon-dock-tab-slider" aria-hidden="true"></span>

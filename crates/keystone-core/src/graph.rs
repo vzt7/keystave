@@ -365,6 +365,7 @@ impl GraphDb {
                 summary TEXT NOT NULL,
                 previous_markdown TEXT NOT NULL,
                 after_hash TEXT NOT NULL,
+                what_if_snapshot_json TEXT NOT NULL DEFAULT '',
                 undone INTEGER NOT NULL DEFAULT 0,
                 created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
@@ -372,6 +373,10 @@ impl GraphDb {
         )?;
         let _ = self.conn.execute(
             "ALTER TABLE nodes ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
+        let _ = self.conn.execute(
+            "ALTER TABLE mutation_log ADD COLUMN what_if_snapshot_json TEXT NOT NULL DEFAULT ''",
             [],
         );
         Ok(())
@@ -1525,11 +1530,35 @@ impl GraphDb {
         previous_markdown: &str,
         after_hash: &str,
     ) -> Result<()> {
+        self.record_mutation_with_what_if(
+            mutation_id,
+            case_id,
+            rel_file_path,
+            source_channel,
+            summary,
+            previous_markdown,
+            after_hash,
+            "",
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn record_mutation_with_what_if(
+        &self,
+        mutation_id: &str,
+        case_id: &str,
+        rel_file_path: &str,
+        source_channel: &str,
+        summary: &str,
+        previous_markdown: &str,
+        after_hash: &str,
+        what_if_snapshot_json: &str,
+    ) -> Result<()> {
         self.conn.execute(
             r#"
             INSERT INTO mutation_log (
-                mutation_id, case_id, file_path, source_channel, summary, previous_markdown, after_hash, undone
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0)
+                mutation_id, case_id, file_path, source_channel, summary, previous_markdown, after_hash, what_if_snapshot_json, undone
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 0)
             "#,
             params![
                 mutation_id,
@@ -1538,7 +1567,8 @@ impl GraphDb {
                 source_channel,
                 summary,
                 previous_markdown,
-                after_hash
+                after_hash,
+                what_if_snapshot_json
             ],
         )?;
         Ok(())
@@ -1552,12 +1582,22 @@ impl GraphDb {
         &self,
         mutation_id: Option<&str>,
     ) -> Result<Option<(String, String, String, String)>> {
+        Ok(self
+            .pop_undoable_mutation_full(mutation_id)?
+            .map(|(mid, cid, fpath, prev_md, _, _)| (mid, cid, fpath, prev_md)))
+    }
+
+    #[allow(clippy::type_complexity)]
+    pub fn pop_undoable_mutation_full(
+        &self,
+        mutation_id: Option<&str>,
+    ) -> Result<Option<(String, String, String, String, String, String)>> {
         if let Some(target_id) = mutation_id.filter(|s| !s.trim().is_empty()) {
             let row = self
                 .conn
                 .query_row(
                     r#"
-                    SELECT mutation_id, case_id, file_path, previous_markdown
+                    SELECT mutation_id, case_id, file_path, previous_markdown, source_channel, COALESCE(what_if_snapshot_json, '')
                     FROM mutation_log
                     WHERE mutation_id = ?1 AND undone = 0
                     LIMIT 1
@@ -1569,6 +1609,8 @@ impl GraphDb {
                             r.get::<_, String>(1)?,
                             r.get::<_, String>(2)?,
                             r.get::<_, String>(3)?,
+                            r.get::<_, String>(4)?,
+                            r.get::<_, String>(5)?,
                         ))
                     },
                 )
@@ -1581,7 +1623,7 @@ impl GraphDb {
             .conn
             .query_row(
                 r#"
-                SELECT mutation_id, case_id, file_path, previous_markdown
+                SELECT mutation_id, case_id, file_path, previous_markdown, source_channel, COALESCE(what_if_snapshot_json, '')
                 FROM mutation_log
                 WHERE undone = 0
                 ORDER BY rowid DESC
@@ -1594,6 +1636,8 @@ impl GraphDb {
                         r.get::<_, String>(1)?,
                         r.get::<_, String>(2)?,
                         r.get::<_, String>(3)?,
+                        r.get::<_, String>(4)?,
+                        r.get::<_, String>(5)?,
                     ))
                 },
             )

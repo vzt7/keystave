@@ -6454,12 +6454,12 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex-shrink: 0;
   }
   .whatif-active-branch-pill.is-whatif {
-    background: #0C1924;
-    border-color: rgba(56, 189, 248, 0.42);
-    color: #BAE6FD;
+    background: var(--wi-active-bg, #190F28);
+    border-color: var(--wi-active-border, rgba(168, 85, 247, 0.56));
+    color: var(--wi-active-text, #D8B4FE);
   }
   .whatif-active-branch-pill.is-whatif .wi-led {
-    background: #38BDF8;
+    background: var(--wi-active-accent, #A855F7);
   }
   .wi-branch-dot {
     width: 6px;
@@ -6532,14 +6532,15 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 2px;
     cursor: pointer;
     box-sizing: border-box;
-    transition: background-color 0.14s ease;
+    transition: background-color 0.14s ease, border-color 0.14s ease;
   }
   .whatif-branch-card:hover {
-    background: #101016;
+    background: var(--wi-branch-bg, #12101B);
   }
   .whatif-branch-card.active {
-    background: #0C1822;
+    background: var(--wi-branch-bg, #161024);
   }
+  .whatif-card-top,
   .wi-card-top {
     display: flex;
     align-items: center;
@@ -6547,6 +6548,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     gap: 6px;
     white-space: nowrap;
   }
+  .whatif-card-title-row,
   .wi-card-title-group {
     display: inline-flex;
     align-items: center;
@@ -6554,14 +6556,23 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     min-width: 0;
     overflow: hidden;
   }
+  .whatif-card-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--wi-branch-accent, #A855F7);
+    flex-shrink: 0;
+  }
+  .whatif-card-name,
   .wi-card-branch-id {
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
     font-weight: 600;
-    color: #BAE6FD;
+    color: var(--wi-branch-text, #D8B4FE);
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .whatif-card-pivot-tag,
   .wi-card-pivot-pill {
     font-family: var(--font-mono);
     font-size: 10px;
@@ -6572,12 +6583,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: #A1A1AA;
     flex-shrink: 0;
   }
+  .whatif-card-footer,
   .wi-card-actions {
     display: inline-flex;
     align-items: center;
     gap: 4px;
     flex-shrink: 0;
   }
+  .whatif-action-btn,
   .wi-card-action-btn {
     font-family: var(--font-sans);
     font-size: 10px;
@@ -6590,16 +6603,19 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     cursor: pointer;
     transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
   }
+  .whatif-action-btn.promote:hover,
   .wi-card-action-btn.promote:hover {
     background: #0D261D;
     border-color: rgba(16, 185, 129, 0.42);
     color: #6EE7B7;
   }
+  .whatif-action-btn.discard:hover,
   .wi-card-action-btn.discard:hover {
     background: #281318;
     border-color: rgba(244, 63, 94, 0.42);
     color: #FDA4AF;
   }
+  .whatif-card-hypo,
   .wi-card-hypothesis {
     font-size: var(--fs-2xs);
     color: var(--text-muted);
@@ -6608,6 +6624,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     text-overflow: ellipsis;
     line-height: 1.3;
   }
+  .whatif-branch-card.active .whatif-card-hypo,
   .whatif-branch-card.active .wi-card-hypothesis {
     color: var(--text-secondary);
   }

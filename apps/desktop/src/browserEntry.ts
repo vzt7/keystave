@@ -47,21 +47,39 @@ import {
   sharedSdfStudioRenderer,
 } from "./sdfStudioRenderer.ts";
 import {
+  type BranchFocusContext,
   computeMarkdownLineDiff,
+  computeNodeBranchFocusProfile,
+  computeWhatIfSwimlaneOffsets,
+  type NodeBranchFocusProfile,
   resolveMutationBeforeAfterMarkdown,
   resolveWhatIfBranchesByPivot,
+  resolveWhatIfBranchVisualToken,
   shouldShowNodeInBranchView,
   stepWhatIfViewState,
+  WHAT_IF_BRANCH_PALETTES,
+  type WhatIfBranchPaletteSpec,
+  type WhatIfBranchVisualToken,
+  type WhatIfSwimlaneBandLayout,
   type WhatIfViewAction,
   type WhatIfViewState,
   type WhatIfViewStepResult,
 } from "./diffAndWhatIf.ts";
 export {
+  type BranchFocusContext,
   computeMarkdownLineDiff,
+  computeNodeBranchFocusProfile,
+  computeWhatIfSwimlaneOffsets,
+  type NodeBranchFocusProfile,
   resolveMutationBeforeAfterMarkdown,
   resolveWhatIfBranchesByPivot,
+  resolveWhatIfBranchVisualToken,
   shouldShowNodeInBranchView,
   stepWhatIfViewState,
+  WHAT_IF_BRANCH_PALETTES,
+  type WhatIfBranchPaletteSpec,
+  type WhatIfBranchVisualToken,
+  type WhatIfSwimlaneBandLayout,
   type WhatIfViewAction,
   type WhatIfViewState,
   type WhatIfViewStepResult,
@@ -4519,6 +4537,47 @@ function getResolvedWhatIfDetails(): WhatIfBranchDetail[] {
 
 let lastWhatIfDockSignature = "";
 let showAllWhatIfBranches = false;
+let hoveredWhatIfBranchId: string | null = null;
+
+function getOrderedWhatIfBranchIds(): string[] {
+  if (!SNAP) return [];
+  const raw = SNAP.overview?.branches ?? [];
+  const list: string[] = [];
+  for (const b of raw) {
+    if (b && b !== "main" && !list.includes(b)) list.push(b);
+  }
+  for (const d of SNAP.overview?.what_if_details ?? []) {
+    if (d?.branch_id && d.branch_id !== "main" && !list.includes(d.branch_id)) {
+      list.push(d.branch_id);
+    }
+  }
+  for (const n of SNAP.scene?.nodes ?? []) {
+    if (n.branch_id && n.branch_id !== "main" && !list.includes(n.branch_id)) {
+      list.push(n.branch_id);
+    }
+  }
+  return list;
+}
+
+function getWhatIfBranchVisualToken(branchId: string | undefined): WhatIfBranchVisualToken {
+  return resolveWhatIfBranchVisualToken(branchId, getOrderedWhatIfBranchIds());
+}
+
+function buildBranchFocusContext(): BranchFocusContext {
+  const details = getResolvedWhatIfDetails();
+  const pivotMap = new Map<string, string>();
+  for (const d of details) {
+    if (d.branch_id && d.pivot_node_id) {
+      pivotMap.set(d.branch_id, d.pivot_node_id.replace(/^#/, ""));
+    }
+  }
+  return {
+    activeBranchId: SNAP?.active_branch_id || "main",
+    showAllWhatIfBranches,
+    hoveredBranchId: hoveredWhatIfBranchId,
+    pivotNodeIdsByBranch: pivotMap,
+  };
+}
 
 function formatWhatIfFriendlyName(branchId: string, title?: string): string {
   const raw = (title || branchId || "").trim();
@@ -4553,6 +4612,18 @@ function renderWhatIfBottomDock(forceRebuild = false) {
 
   if (branchPillEl) {
     branchPillEl.classList.toggle("is-whatif", isOnWhatIf || showAllWhatIfBranches);
+    if (isOnWhatIf) {
+      const activeToken = getWhatIfBranchVisualToken(activeBranch);
+      branchPillEl.style.setProperty("--wi-active-accent", activeToken.accentHex);
+      branchPillEl.style.setProperty("--wi-active-text", activeToken.textHex);
+      branchPillEl.style.setProperty("--wi-active-border", activeToken.badgeBorder);
+      branchPillEl.style.setProperty("--wi-active-bg", activeToken.badgeBg);
+    } else {
+      branchPillEl.style.removeProperty("--wi-active-accent");
+      branchPillEl.style.removeProperty("--wi-active-text");
+      branchPillEl.style.removeProperty("--wi-active-border");
+      branchPillEl.style.removeProperty("--wi-active-bg");
+    }
     branchPillEl.title =
       isOnWhatIf || showAllWhatIfBranches
         ? currentLang === "zh"
@@ -4606,6 +4677,21 @@ function renderWhatIfBottomDock(forceRebuild = false) {
   const mainNodesCount = SNAP.scene.nodes.filter((n) => n.branch_id === "main").length;
   if (mainBtn) {
     mainBtn.classList.toggle("active", !isOnWhatIf && !showAllWhatIfBranches);
+    if (!mainBtn.dataset.hoverBound) {
+      mainBtn.dataset.hoverBound = "true";
+      mainBtn.addEventListener("mouseenter", () => {
+        if (showAllWhatIfBranches || SNAP?.active_branch_id !== "main") {
+          hoveredWhatIfBranchId = "main";
+          cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.25);
+        }
+      });
+      mainBtn.addEventListener("mouseleave", () => {
+        if (hoveredWhatIfBranchId === "main") {
+          hoveredWhatIfBranchId = null;
+          cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.25);
+        }
+      });
+    }
   }
   if (showAllBtn) {
     showAllBtn.classList.toggle("active", showAllWhatIfBranches);
@@ -4654,6 +4740,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
   trackEl.innerHTML = details
     .map((d) => {
       const isActive = !showAllWhatIfBranches && d.branch_id === activeBranch;
+      const token = getWhatIfBranchVisualToken(d.branch_id);
       const cleanPivot = `#${d.pivot_node_id.replace(/^#/, "")}`;
       const friendlyTitle = formatWhatIfFriendlyName(d.branch_id, d.title);
       const pivotMeta =
@@ -4661,11 +4748,12 @@ function renderWhatIfBottomDock(forceRebuild = false) {
           ? `自 ${cleanPivot} 分叉 · ${d.node_count} 项`
           : `From ${cleanPivot} · ${d.node_count}`;
       const bodyText = d.hypothesis || d.title || friendlyTitle;
-      return `<div class="whatif-branch-card ${isActive ? "active" : ""}" data-whatif-branch="${escapeHtml(d.branch_id)}" data-whatif-pivot="${escapeHtml(cleanPivot)}">
+      const cardStyle = `--wi-branch-accent:${token.accentHex};--wi-branch-text:${token.textHex};--wi-branch-bg:${token.badgeBg};--wi-branch-border:${token.badgeBorder};`;
+      return `<div class="whatif-branch-card ${isActive ? "active" : ""}" style="${cardStyle}" data-whatif-branch="${escapeHtml(d.branch_id)}" data-whatif-pivot="${escapeHtml(cleanPivot)}">
         <div class="whatif-card-top">
           <div class="whatif-card-title-row">
-            <span class="whatif-card-dot"></span>
-            <span class="whatif-card-name" title="${escapeHtml(d.branch_id)}">${escapeHtml(friendlyTitle)}</span>
+            <span class="whatif-card-dot" style="background:${token.accentHex}"></span>
+            <span class="whatif-card-name" style="color:${token.textHex}" title="${escapeHtml(d.branch_id)}">${escapeHtml(friendlyTitle)}</span>
           </div>
           <span class="whatif-card-pivot-tag" title="${escapeHtml(pivotMeta)}">${Icons.gitBranch}<span>${escapeHtml(pivotMeta)}</span></span>
         </div>
@@ -4687,6 +4775,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
       ev.stopPropagation();
       const bid = btn.dataset.whatifPromote;
       if (!bid) return;
+      hoveredWhatIfBranchId = null;
       showAllWhatIfBranches = false;
       await callIpc("promote_what_if_branch", { branch_id: bid });
       renderWhatIfBottomDock(true);
@@ -4699,6 +4788,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
       ev.stopPropagation();
       const bid = btn.dataset.whatifDiscard;
       if (!bid) return;
+      if (hoveredWhatIfBranchId === bid) hoveredWhatIfBranchId = null;
       await callIpc("discard_what_if_branch", { branch_id: bid });
       if (getResolvedWhatIfDetails().length === 0) {
         showAllWhatIfBranches = false;
@@ -4709,6 +4799,20 @@ function renderWhatIfBottomDock(forceRebuild = false) {
   });
 
   trackEl.querySelectorAll<HTMLElement>(".whatif-branch-card[data-whatif-branch]").forEach((card) => {
+    card.addEventListener("mouseenter", () => {
+      const bid = card.dataset.whatifBranch;
+      if (bid) {
+        hoveredWhatIfBranchId = bid;
+        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.25);
+      }
+    });
+    card.addEventListener("mouseleave", () => {
+      const bid = card.dataset.whatifBranch;
+      if (bid && hoveredWhatIfBranchId === bid) {
+        hoveredWhatIfBranchId = null;
+        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.25);
+      }
+    });
     card.onclick = async (ev) => {
       ev.stopPropagation();
       const bid = card.dataset.whatifBranch;
@@ -9101,6 +9205,30 @@ function computeTerritoryNodeOffsets(
   const result = new Map<string, { dx: number; dy: number }>();
   if (nodesInTerr.length === 0) return result;
 
+  // Partition Mainline (`main`) baseline nodes from Counterfactual (`what-if/*`) nodes:
+  // - Mainline nodes are solved independently at the top of the territory so toggling branches never shifts mainline layout.
+  // - Counterfactual branches are placed into dedicated Parallel Swimlanes directly beneath the mainline baseline.
+  const mainNodes = nodesInTerr.filter((n) => !n.branch_id || n.branch_id === "main");
+  const whatIfNodes = nodesInTerr.filter((n) => Boolean(n.branch_id && n.branch_id !== "main"));
+  if (whatIfNodes.length > 0 && mainNodes.length > 0) {
+    const mainEdges = sceneEdges.filter((e) => !e.branch_id || e.branch_id === "main");
+    const mainOffsets = computeTerritoryNodeOffsets(mainNodes, mainEdges, algo, mode);
+    const swimlaneRes = computeWhatIfSwimlaneOffsets({
+      mainOffsets,
+      whatIfNodes,
+      edges: sceneEdges,
+      mode,
+      orderedBranchIds: getOrderedWhatIfBranchIds(),
+    });
+    for (const [k, pos] of mainOffsets.entries()) {
+      result.set(k, pos);
+    }
+    for (const [k, pos] of swimlaneRes.nodeOffsets.entries()) {
+      result.set(k, pos);
+    }
+    return result;
+  }
+
   const is3d = mode === "3d";
   const baseStartX = is3d ? 148 : 38;
   const baseStartY = is3d ? 118 : 58;
@@ -11106,6 +11234,12 @@ function drawExpandedCardWhatIfChip(
     : hasPivotBranches
       ? primaryBranch.branch_id
       : `what-if/plan-${cleanId}`;
+  const visualBranchId = isNodeOnWhatIf
+    ? nodeBranchId
+    : hasPivotBranches
+      ? primaryBranch.branch_id
+      : `what-if/plan-${cleanId}`;
+  const wiToken = getWhatIfBranchVisualToken(visualBranchId);
   const chipKey = `whatif::${cleanId}::${targetBranchId}`;
   const isChipHovered = isSelectable && hoveredWhatIfChipKey === chipKey;
 
@@ -11124,30 +11258,35 @@ function drawExpandedCardWhatIfChip(
 
   ctx.save();
   ctx.fillStyle = isChipHovered
-    ? "rgba(56, 189, 248, 0.28)"
+    ? hexToRgba(wiToken.accentHex, 0.28)
     : hasPivotBranches || isNodeOnWhatIf
-      ? "rgba(56, 189, 248, 0.14)"
-      : "rgba(56, 189, 248, 0.08)";
+      ? wiToken.badgeBg
+      : hexToRgba(wiToken.accentHex, 0.08);
   ctx.strokeStyle = isChipHovered
-    ? "#38BDF8"
+    ? wiToken.accentHex
     : hasPivotBranches || isNodeOnWhatIf
-      ? "rgba(56, 189, 248, 0.36)"
-      : "rgba(56, 189, 248, 0.22)";
+      ? wiToken.badgeBorder
+      : hexToRgba(wiToken.accentHex, 0.24);
   ctx.lineWidth = isChipHovered ? 1.15 : 0.9;
   drawRoundedRect(ctx, chipX, chipY, chipW, chipH, 4.5);
   ctx.fill();
   ctx.stroke();
 
   // Circular status dot (Editorial Obsidian 4-sided border + dot)
-  ctx.fillStyle = isChipHovered ? "#BAE6FD" : "#38BDF8";
+  ctx.fillStyle = isChipHovered ? wiToken.textHex : wiToken.accentHex;
   ctx.beginPath();
   ctx.arc(chipX + 7.5, chipY + chipH * 0.5, 2.3, 0, Math.PI * 2);
   ctx.fill();
 
   // `WHAT-IF` badge tag
   ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
-  ctx.fillStyle = isChipHovered ? "#E0F2FE" : "#7DD3FC";
-  const tagText = hasPivotBranches && pivotBranches.length > 1 ? `WHAT-IF×${pivotBranches.length}` : "WHAT-IF";
+  ctx.fillStyle = isChipHovered ? "#FFFFFF" : wiToken.textHex;
+  const tagText =
+    hasPivotBranches && pivotBranches.length > 1
+      ? `WHAT-IF×${pivotBranches.length}`
+      : isNodeOnWhatIf
+        ? wiToken.badgeText
+        : "WHAT-IF";
   ctx.fillText(tagText, chipX + 14, chipY + 12.8);
   const tagW = ctx.measureText(tagText).width;
 
@@ -11158,7 +11297,7 @@ function drawExpandedCardWhatIfChip(
       : t("whatif.canvasChipCtaCreate");
   ctx.font = `600 8.8px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   const ctaW = ctx.measureText(ctaText).width;
-  ctx.fillStyle = isChipHovered ? "#FFFFFF" : "#7DD3FC";
+  ctx.fillStyle = isChipHovered ? "#FFFFFF" : wiToken.textHex;
   ctx.fillText(ctaText, chipX + chipW - ctaW - 7, chipY + 12.8);
 
   const labelText = isNodeOnWhatIf
@@ -12952,6 +13091,7 @@ function render2DWorkflowScene(
       smoothAccent: string;
       temporalPresence: number;
       temporalPulse: number;
+      branchFocus: NodeBranchFocusProfile;
       inSpotlight: boolean;
       spotMix: number;
       emphMix: number;
@@ -13027,6 +13167,15 @@ function render2DWorkflowScene(
     }
   }
 
+  const branchFocusCtx = buildBranchFocusContext();
+  const whatIfDetailsByBranch = new Map(
+    getResolvedWhatIfDetails().map((d) => [d.branch_id, d]),
+  );
+  const territoryWhatIfLanes = new Map<
+    string,
+    Map<string, { minX: number; minY: number; maxX: number; maxY: number; count: number }>
+  >();
+
   mappedNodes.forEach(({ n, territoryKey, isReachedAtScrubber }, globalIdx) => {
     const tinfo = territories.get(territoryKey)!;
     const scopeInfo = getTerritoryScope(tinfo);
@@ -13053,6 +13202,7 @@ function render2DWorkflowScene(
     }
 
     const cleanId = n.node_id.replace(/^#/, "");
+    const branchFocus = computeNodeBranchFocusProfile(cleanId, n.branch_id, branchFocusCtx);
     const targetAccentHex = statusAccentColor(effectiveStatus, n.branch_id);
     const temporalKey = `${cleanId}::${n.branch_id}`;
     const temporalState = stepNodeTemporalTransition(
@@ -13075,10 +13225,10 @@ function render2DWorkflowScene(
     const isShiftPinned = !isOtherDoc && isReachedAtScrubber && pinnedDetailNodeIds.has(cleanId);
 
     // Item 5: Single-node hover lift animation (only the hovered node itself floats upward!)
-    const curLift = nodeHoverLiftMap.get(`2d::${cleanId}`) ?? 0;
+    const curLift = nodeHoverLiftMap.get(`2d::${cleanId}::${n.branch_id}`) ?? 0;
     const targetLift = isHovered ? 6.5 : isSelected ? 3.0 : 0;
     const nextLift = curLift + (targetLift - curLift) * 0.24;
-    nodeHoverLiftMap.set(`2d::${cleanId}`, nextLift);
+    nodeHoverLiftMap.set(`2d::${cleanId}::${n.branch_id}`, nextLift);
 
     // Item 4: Check custom dragged node position first; otherwise use layout algorithm position
     const customKey = getCustomNodePosKey(cleanId, n.branch_id, "2d");
@@ -13120,28 +13270,49 @@ function render2DWorkflowScene(
       bnd.maxY = Math.max(bnd.maxY, baseCardY + CARD_H + padCfg.padBottom);
     }
 
+    if (n.branch_id && n.branch_id !== "main" && isReachedAtScrubber) {
+      let byBranch = territoryWhatIfLanes.get(territoryKey);
+      if (!byBranch) {
+        byBranch = new Map();
+        territoryWhatIfLanes.set(territoryKey, byBranch);
+      }
+      const laneBnd = byBranch.get(n.branch_id) ?? {
+        minX: Number.POSITIVE_INFINITY,
+        minY: Number.POSITIVE_INFINITY,
+        maxX: Number.NEGATIVE_INFINITY,
+        maxY: Number.NEGATIVE_INFINITY,
+        count: 0,
+      };
+      laneBnd.minX = Math.min(laneBnd.minX, baseCardX);
+      laneBnd.minY = Math.min(laneBnd.minY, baseCardY);
+      laneBnd.maxX = Math.max(laneBnd.maxX, baseCardX + CARD_W);
+      laneBnd.maxY = Math.max(laneBnd.maxY, baseCardY + CARD_H);
+      laneBnd.count++;
+      byBranch.set(n.branch_id, laneBnd);
+    }
+
     const inSpotlight = !isOtherDoc && (!spotlightSet || spotlightSet.has(cleanId));
     const isHighlightedEntity =
       !isOtherDoc &&
       Boolean(SNAP?.highlighted_entity && n.content.includes(SNAP.highlighted_entity));
-    const prevSpotMix = nodeSpotlightMixMap.get(`2d::${cleanId}`) ?? 1.0;
+    const prevSpotMix = nodeSpotlightMixMap.get(`2d::${cleanId}::${n.branch_id}`) ?? 1.0;
     const targetSpotMix = isOtherDoc ? 0.0 : inSpotlight ? 1.0 : 0.0;
     const nextSpotMix = prevSpotMix + (targetSpotMix - prevSpotMix) * 0.20;
-    nodeSpotlightMixMap.set(`2d::${cleanId}`, nextSpotMix);
+    nodeSpotlightMixMap.set(`2d::${cleanId}::${n.branch_id}`, nextSpotMix);
 
-    const prevEmphMix = nodeEmphasisMixMap.get(`2d::${cleanId}`) ?? 0.0;
+    const prevEmphMix = nodeEmphasisMixMap.get(`2d::${cleanId}::${n.branch_id}`) ?? 0.0;
     const baseTargetEmph = isSelected
       ? 1.0
       : isHovered
         ? 0.85
         : isHighlightedEntity
           ? 0.80
-          : 0.0;
+          : branchFocus.emphasisBoost;
     const targetEmphMix = Math.max(baseTargetEmph, isOtherDoc ? 0.0 : temporalState.pulse * 0.72);
     const nextEmphMix = prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
-    nodeEmphasisMixMap.set(`2d::${cleanId}`, nextEmphMix);
+    nodeEmphasisMixMap.set(`2d::${cleanId}::${n.branch_id}`, nextEmphMix);
 
-    const prevExpandMix = nodeInfoExpandMap.get(`2d::${cleanId}`) ?? 0.0;
+    const prevExpandMix = nodeInfoExpandMap.get(`2d::${cleanId}::${n.branch_id}`) ?? 0.0;
     const targetExpandMix = shouldExpandNodeDetailCard({
       isSelectable: scopeInfo.isSelectable,
       isHovered,
@@ -13151,7 +13322,7 @@ function render2DWorkflowScene(
       ? 1.0
       : 0.0;
     const nextExpandMix = prevExpandMix + (targetExpandMix - prevExpandMix) * 0.20;
-    nodeInfoExpandMap.set(`2d::${cleanId}`, nextExpandMix);
+    nodeInfoExpandMap.set(`2d::${cleanId}::${n.branch_id}`, nextExpandMix);
 
     const weightProfile = nodeWeightsMap.get(cleanId);
     const nodeWeight = weightProfile?.weight ?? 0;
@@ -13178,6 +13349,7 @@ function render2DWorkflowScene(
       smoothAccent: temporalState.accentHex,
       temporalPresence: smoothPresence,
       temporalPulse: temporalState.pulse,
+      branchFocus,
       inSpotlight,
       spotMix: nextSpotMix,
       emphMix: nextEmphMix,
@@ -13199,6 +13371,7 @@ function render2DWorkflowScene(
 
   // 1. Render 2D Document Territory Ranges (Item 3: Faded by default, Highlighted on Focus, Zero Header Overflow)
   const nextTerritoryBoxes: WorldTerritoryHitBox[] = [];
+  const nextWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
   for (const [tid, bnd] of territoryBounds.entries()) {
     if (!Number.isFinite(bnd.minX)) {
       bnd.minX = bnd.info.originX;
@@ -13333,6 +13506,97 @@ function render2DWorkflowScene(
     ctx.fillText(fittedTitle, titleStartX, hdrY + 16.8);
 
     ctx.restore();
+
+    // 4) Counterfactual Parallel Swimlane Sub-Zones (`what-if/*`) inside 2D Territory
+    const lanesForTerr = territoryWhatIfLanes.get(tid);
+    if (lanesForTerr && lanesForTerr.size > 0) {
+      for (const [branchId, laneBnd] of lanesForTerr.entries()) {
+        if (!Number.isFinite(laneBnd.minX)) continue;
+        const wiToken = getWhatIfBranchVisualToken(branchId);
+        const wiDetail = whatIfDetailsByBranch.get(branchId);
+        const isLaneHovered =
+          hoveredWhatIfBranchId === branchId ||
+          hoveredWhatIfChipKey === `whatif-lane-2d::${tid}::${branchId}`;
+        const laneFocusProfile = computeNodeBranchFocusProfile("", branchId, branchFocusCtx);
+
+        const lx = Math.max(gx + 8, laneBnd.minX - 14);
+        const ly = Math.max(gy + 40, laneBnd.minY - 28);
+        const lw = Math.min(gx + gw - 8 - lx, Math.max(236, laneBnd.maxX - laneBnd.minX + 28));
+        const lh = Math.min(gy + gh - 8 - ly, Math.max(114, laneBnd.maxY - laneBnd.minY + 40));
+
+        ctx.save();
+        ctx.globalAlpha = (isOtherDoc ? 0.25 : 0.88) * laneFocusProfile.alphaMultiplier;
+        ctx.fillStyle = isOtherDoc ? "rgba(18, 18, 26, 0.22)" : wiToken.laneFill;
+        ctx.strokeStyle = isOtherDoc
+          ? "rgba(148, 163, 184, 0.14)"
+          : isLaneHovered
+            ? wiToken.accentHex
+            : wiToken.laneBorder;
+        ctx.lineWidth = isLaneHovered ? 1.45 : 1.15;
+        ctx.setLineDash([7, 4]);
+        drawRoundedRect(ctx, lx, ly, lw, lh, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Swimlane Header Pill (`● ⑂ <friendlyTitle>`) + Hypothesis Summary
+        const friendlyName = formatWhatIfFriendlyName(branchId, wiDetail?.title);
+        const laneBadgeLabel = `⑂ ${friendlyName}`;
+        ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
+        const pillTextW = ctx.measureText(laneBadgeLabel).width;
+        const pillW = Math.min(lw - 16, pillTextW + 22);
+        const pillX = lx + 8;
+        const pillY = ly + 5;
+        const pillH = 17;
+
+        ctx.fillStyle = isLaneHovered ? hexToRgba(wiToken.accentHex, 0.30) : wiToken.badgeBg;
+        ctx.strokeStyle = isLaneHovered ? wiToken.accentHex : wiToken.badgeBorder;
+        ctx.lineWidth = 0.95;
+        drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 4.5);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = wiToken.accentHex;
+        ctx.beginPath();
+        ctx.arc(pillX + 7.5, pillY + pillH * 0.5, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = isLaneHovered ? "#FFFFFF" : wiToken.textHex;
+        ctx.fillText(
+          truncateTextToWidth(ctx, laneBadgeLabel, pillW - 16),
+          pillX + 13.5,
+          pillY + 12,
+        );
+
+        if (scopeInfo.isSelectable) {
+          nextWhatIfChipHitBoxes.push({
+            key: `whatif-lane-2d::${tid}::${branchId}`,
+            node_id: wiDetail?.pivot_node_id?.replace(/^#/, "") || "",
+            branch_id: branchId,
+            action: "switch-branch",
+            wx: pillX,
+            wy: pillY,
+            ww: pillW,
+            wh: pillH,
+          });
+        }
+
+        const pivotClean = wiDetail?.pivot_node_id?.replace(/^#/, "");
+        const laneMeta =
+          currentLang === "zh"
+            ? `${pivotClean ? `自 #${pivotClean} 分叉` : "平行推演"}${wiDetail?.hypothesis ? ` · ${wiDetail.hypothesis}` : ""}`
+            : `${pivotClean ? `Forked from #${pivotClean}` : "What-If"}${wiDetail?.hypothesis ? ` · ${wiDetail.hypothesis}` : ""}`;
+        const metaStartX = pillX + pillW + 8;
+        const maxMetaW = lx + lw - 10 - metaStartX;
+        if (maxMetaW > 36) {
+          ctx.font = `450 10px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+          ctx.fillStyle = "rgba(203, 213, 225, 0.78)";
+          ctx.fillText(truncateTextToWidth(ctx, laneMeta, maxMetaW), metaStartX, pillY + 12.2);
+        }
+        ctx.restore();
+      }
+    }
+
     ctx.restore();
   }
   renderedTerritoryHitBoxes = nextTerritoryBoxes;
@@ -13449,6 +13713,7 @@ function render2DWorkflowScene(
     const bothOtherDoc = s.isOtherDoc && tNode.isOtherDoc;
     const isNeg = e.polarity === "negative" || e.polarity === "-";
     const isWhatIf = e.branch_id !== "main";
+    const wiEdgeToken = isWhatIf ? getWhatIfBranchVisualToken(e.branch_id) : null;
     const isCrossDoc = s.node.case_id !== tNode.node.case_id;
     const isSourceSelected = isNodeSelected(sClean);
     const isTargetSelected = isNodeSelected(tClean);
@@ -13461,7 +13726,12 @@ function render2DWorkflowScene(
       (sClean === hoveredNodeId || tClean === hoveredNodeId);
 
     // Smooth per-frame interpolation for edge brightness (`edgeHighlightMixMap`) and particle intensity (`edgeParticleMixMap`)
-    const edgeTemporalPresence = Math.min(s.temporalPresence, tNode.temporalPresence);
+    const edgeBranchAlpha = Math.min(
+      s.branchFocus.alphaMultiplier,
+      tNode.branchFocus.alphaMultiplier,
+    );
+    const edgeTemporalPresence =
+      Math.min(s.temporalPresence, tNode.temporalPresence) * edgeBranchAlpha;
     const edgeSlicePulse = Math.max(s.temporalPulse, tNode.temporalPulse);
     const edgeSalience = computeEdgeWeightSalience(s.nodeWeight, tNode.nodeWeight);
     const edgeKey = `2d::${sClean}->${tClean}::${e.branch_id}`;
@@ -13477,7 +13747,7 @@ function render2DWorkflowScene(
             : 0.0
         : isDirectHovered
           ? 0.65 + edgeSalience.backboneWeight * 0.14
-          : 0.30 + edgeSalience.idleHighlightBoost;
+          : 0.30 + edgeSalience.idleHighlightBoost + (isWhatIf ? 0.12 : 0);
     const targetHighlight = touchesOtherDoc
       ? 0.0
       : Math.max(baseTargetHighlight, edgeSlicePulse * 0.72);
@@ -13513,8 +13783,8 @@ function render2DWorkflowScene(
       ? "#52525B"
       : isNeg
         ? "#F43F5E"
-        : isWhatIf
-          ? "#38BDF8"
+        : wiEdgeToken
+          ? wiEdgeToken.accentHex
           : isCrossDoc
             ? "#F59E0B"
             : "#6366F1";
@@ -13578,15 +13848,35 @@ function render2DWorkflowScene(
       1.0,
     );
     ctx.lineWidth =
-      1.15 + edgeSalience.widthBoost2d + smoothHighlight * 0.95 + (isCrossDoc ? 0.25 : 0);
+      1.15 +
+      edgeSalience.widthBoost2d +
+      smoothHighlight * 0.95 +
+      (isCrossDoc ? 0.25 : 0) +
+      (isWhatIf ? 0.2 : 0);
     if (isNeg) {
       ctx.setLineDash([5, 4]);
+    } else if (wiEdgeToken) {
+      ctx.setLineDash(wiEdgeToken.edgeDashPattern);
+      ctx.lineDashOffset = -(animTick * 18);
     }
     ctx.beginPath();
     ctx.moveTo(sx, sy);
     ctx.bezierCurveTo(c1x, c1y, c2x, c2y, tx, ty);
     ctx.stroke();
     ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
+
+    // Fork Origin Ring (`◎`) when a counterfactual edge diverges from a mainline pivot card
+    if (wiEdgeToken && s.node.branch_id === "main" && edgeTemporalPresence > 0.15) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.95, fadeProfile.startAlpha * 1.25);
+      ctx.strokeStyle = wireColor;
+      ctx.lineWidth = 1.35;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 6.2, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     if (smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
       const tPulse = (animTick * (0.20 + smoothHighlight * 0.12)) % 1.0;
@@ -13597,7 +13887,7 @@ function render2DWorkflowScene(
         const p = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, tPulse);
         ctx.save();
         ctx.globalAlpha = particleAlpha;
-        ctx.fillStyle = "#F4F4F6";
+        ctx.fillStyle = wiEdgeToken ? wiEdgeToken.textHex : "#F4F4F6";
         ctx.beginPath();
         ctx.arc(
           p.x,
@@ -13613,7 +13903,11 @@ function render2DWorkflowScene(
 
     if (smoothHighlight > 0.52 && edgeTemporalPresence > 0.15) {
       const mid = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.5);
-      const relLabel = isNeg ? `! ${e.relation}` : e.relation;
+      const relLabel = isNeg
+        ? `! ${e.relation}`
+        : wiEdgeToken
+          ? `⑂ ${e.relation}`
+          : e.relation;
       const midWeight =
         fadeProfile.fadesTowardSource || fadeProfile.fadesTowardTarget ? 0.72 : 1.0;
       ctx.save();
@@ -13628,7 +13922,7 @@ function render2DWorkflowScene(
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = isNeg ? "#FDA4AF" : "#E4E4E7";
+      ctx.fillStyle = isNeg ? "#FDA4AF" : wiEdgeToken ? wiEdgeToken.textHex : "#E4E4E7";
       ctx.fillText(relLabel, mid.x - tw * 0.5 + 5, mid.y + 3);
       ctx.restore();
     }
@@ -13638,7 +13932,6 @@ function render2DWorkflowScene(
   // 3. Render 2D Workflow Node Cards with Smooth Full-Info Expansion & Top-Layer Focus Ordering
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
-  const nextWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
   const whatIfByPivotMap = resolveWhatIfBranchesByPivot(
     SNAP.overview.branches ?? [],
     SNAP.overview.what_if_details,
@@ -13657,6 +13950,7 @@ function render2DWorkflowScene(
 
   for (const [, item] of orderedWorkflowEntries) {
     const cleanId = item.node.node_id.replace(/^#/, "");
+    const nodeBranchToken = getWhatIfBranchVisualToken(item.node.branch_id);
     const pivotBranches =
       item.node.branch_id === "main" ? (whatIfByPivotMap.get(cleanId) ?? []) : [];
     const isOtherDoc = item.isOtherDoc;
@@ -13719,8 +14013,11 @@ function render2DWorkflowScene(
     }
 
     ctx.save();
-    // Smooth spotlight & temporal presence alpha transition
-    ctx.globalAlpha = (isOtherDoc ? 0.28 : 0.68 + item.spotMix * 0.32) * item.temporalPresence;
+    // Smooth spotlight, counterfactual branch focus & temporal presence alpha transition
+    ctx.globalAlpha =
+      (isOtherDoc ? 0.28 : 0.68 + item.spotMix * 0.32) *
+      item.temporalPresence *
+      item.branchFocus.alphaMultiplier;
 
     // Left Input Port Handle (○) & Right Output Port Handle (●) anchored to workflow spline ports
     const portR = 4.2 + item.nodeWeight * 1.5;
@@ -13753,19 +14050,40 @@ function render2DWorkflowScene(
       ctx.restore();
     }
 
-    // Workflow Card Body
-    ctx.fillStyle = isOtherDoc ? "#0E0E13" : isEmphasized ? "#181824" : "#12121A";
-    ctx.strokeStyle = isOtherDoc
-      ? "rgba(255, 255, 255, 0.06)"
-      : item.emphMix > 0.15
-        ? accent
-        : item.nodeWeight > 0.55
-          ? hexToRgba(accent, 0.28 + item.nodeWeight * 0.28)
-          : `rgba(255, 255, 255, ${(0.11 + item.nodeWeight * 0.14).toFixed(3)})`;
-    ctx.lineWidth = 1 + item.nodeWeight * 0.42 + item.emphMix * 0.9;
+    // Workflow Card Body (Mainline solid dark vs Counterfactual tinted surface + dashed sandbox border)
+    ctx.fillStyle = isOtherDoc
+      ? "#0E0E13"
+      : nodeBranchToken.isWhatIf
+        ? nodeBranchToken.cardSurfaceTint
+        : isEmphasized
+          ? "#181824"
+          : "#12121A";
     drawRoundedRect(ctx, drawX, drawY, drawW, drawH, 7.5);
     ctx.fill();
-    ctx.stroke();
+
+    if (nodeBranchToken.isWhatIf && !isOtherDoc) {
+      // Subtle solid base rim + high-contrast dashed sandbox perimeter
+      ctx.strokeStyle = "rgba(255, 255, 255, 0.09)";
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      ctx.save();
+      ctx.setLineDash(nodeBranchToken.dashPattern2d);
+      ctx.strokeStyle = hexToRgba(nodeBranchToken.accentHex, 0.68 + item.emphMix * 0.32);
+      ctx.lineWidth = 1.35 + item.emphMix * 0.85;
+      drawRoundedRect(ctx, drawX, drawY, drawW, drawH, 7.5);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      ctx.strokeStyle = isOtherDoc
+        ? "rgba(255, 255, 255, 0.06)"
+        : item.emphMix > 0.15
+          ? accent
+          : item.nodeWeight > 0.55
+            ? hexToRgba(accent, 0.28 + item.nodeWeight * 0.28)
+            : `rgba(255, 255, 255, ${(0.11 + item.nodeWeight * 0.14).toFixed(3)})`;
+      ctx.lineWidth = 1 + item.nodeWeight * 0.42 + item.emphMix * 0.9;
+      ctx.stroke();
+    }
 
     ctx.save();
     drawRoundedRect(ctx, drawX, drawY, drawW, drawH, 7.5);
@@ -13773,7 +14091,11 @@ function render2DWorkflowScene(
 
     // Top Workflow Node Category Band
     const hdrH = 22 + smoothExpand * 3;
-    ctx.fillStyle = isOtherDoc ? "#13131A" : "#191924";
+    ctx.fillStyle = isOtherDoc
+      ? "#13131A"
+      : nodeBranchToken.isWhatIf
+        ? nodeBranchToken.cardHeaderTint
+        : "#191924";
     drawRoundedRect(ctx, drawX + 1, drawY + 1, drawW - 2, hdrH, 6.5);
     ctx.fill();
 
@@ -13788,7 +14110,11 @@ function render2DWorkflowScene(
     ctx.fillText(`#${cleanId}`, drawX + 20, drawY + 16);
 
     const idTextW = ctx.measureText(`#${cleanId}`).width;
-    ctx.fillStyle = isOtherDoc ? "#52525B" : "#CBD5E1";
+    ctx.fillStyle = isOtherDoc
+      ? "#52525B"
+      : nodeBranchToken.isWhatIf
+        ? nodeBranchToken.textHex
+        : "#CBD5E1";
     ctx.font = `500 9.8px "JetBrains Mono", "SF Mono", monospace`;
     const typeAndLayer =
       smoothExpand > 0.35
@@ -13895,13 +14221,53 @@ function render2DWorkflowScene(
       ctx.fillText(srcTag, footerRightTagX + 5, drawY + drawH - 7);
     }
 
-    if (pivotBranches.length > 0) {
+    // Permanent Branch Identity Pill on Counterfactual Nodes (`⑂ <shortLabel>`) OR Pivot Count Badge (`⑂ N`) on Mainline Pivot Nodes
+    if (nodeBranchToken.isWhatIf) {
+      ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+      const wiLabel = nodeBranchToken.badgeText;
+      const pillW = Math.min(92, Math.max(38, ctx.measureText(wiLabel).width + 17));
+      footerRightTagX -= pillW + 4;
+      ctx.fillStyle = isOtherDoc ? "rgba(113, 113, 122, 0.14)" : nodeBranchToken.badgeBg;
+      ctx.strokeStyle = isOtherDoc ? "rgba(113, 113, 122, 0.25)" : nodeBranchToken.badgeBorder;
+      ctx.lineWidth = 0.85;
+      drawRoundedRect(ctx, footerRightTagX, drawY + drawH - 17, pillW, 13.5, 3.5);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = isOtherDoc ? "#71717A" : nodeBranchToken.accentHex;
+      ctx.beginPath();
+      ctx.arc(footerRightTagX + 6, drawY + drawH - 10.2, 2.0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = isOtherDoc ? "#71717A" : nodeBranchToken.textHex;
+      ctx.fillText(
+        truncateTextToWidth(ctx, wiLabel, pillW - 12),
+        footerRightTagX + 10.5,
+        drawY + drawH - 7,
+      );
+      if (item.isSelectable && smoothExpand <= 0.45) {
+        nextWhatIfChipHitBoxes.push({
+          key: `whatif-node-badge-2d::${cleanId}::${item.node.branch_id}`,
+          node_id: cleanId,
+          branch_id: item.node.branch_id,
+          action: "switch-branch",
+          wx: clampedBox.centerX + footerRightTagX * localScale,
+          wy: clampedBox.topY + (drawY + drawH - 17) * localScale,
+          ww: pillW * localScale,
+          wh: 13.5 * localScale,
+        });
+      }
+    } else if (pivotBranches.length > 0) {
+      const primaryPivotToken = getWhatIfBranchVisualToken(pivotBranches[0].branch_id);
       const wiTag = `⑂ ${pivotBranches.length}`;
       footerRightTagX -= 32;
-      ctx.fillStyle = isOtherDoc ? "rgba(113, 113, 122, 0.14)" : "rgba(56, 189, 248, 0.18)";
-      drawRoundedRect(ctx, footerRightTagX, drawY + drawH - 17, 29, 13.5, 3);
+      ctx.fillStyle = isOtherDoc ? "rgba(113, 113, 122, 0.14)" : primaryPivotToken.badgeBg;
+      ctx.strokeStyle = isOtherDoc ? "rgba(113, 113, 122, 0.25)" : primaryPivotToken.badgeBorder;
+      ctx.lineWidth = 0.85;
+      drawRoundedRect(ctx, footerRightTagX, drawY + drawH - 17, 29, 13.5, 3.5);
       ctx.fill();
-      ctx.fillStyle = isOtherDoc ? "#71717A" : "#7DD3FC";
+      ctx.stroke();
+      ctx.fillStyle = isOtherDoc ? "#71717A" : primaryPivotToken.textHex;
       ctx.font = `600 8.8px "JetBrains Mono", "SF Mono", monospace`;
       ctx.fillText(wiTag, footerRightTagX + 5, drawY + drawH - 7);
       if (item.isSelectable && smoothExpand <= 0.45) {
@@ -14055,6 +14421,7 @@ function render3DIsometricSandboxScene(
       smoothAccent: string;
       temporalPresence: number;
       temporalPulse: number;
+      branchFocus: NodeBranchFocusProfile;
       inSpotlight: boolean;
       spotMix: number;
       emphMix: number;
@@ -14128,6 +14495,15 @@ function render3DIsometricSandboxScene(
     }
   }
 
+  const branchFocusCtx3d = buildBranchFocusContext();
+  const whatIfDetailsByBranch3d = new Map(
+    getResolvedWhatIfDetails().map((d) => [d.branch_id, d]),
+  );
+  const territoryWhatIfLanes3d = new Map<
+    string,
+    Map<string, { minX: number; minY: number; maxX: number; maxY: number; count: number }>
+  >();
+
   mappedNodes.forEach(({ n, territoryKey, isReachedAtScrubber }, globalIdx) => {
     const tinfo = territories.get(territoryKey)!;
     const isBranchVisible = shouldShowNodeInBranchView(
@@ -14153,6 +14529,7 @@ function render3DIsometricSandboxScene(
 
     const docScopeState = getTerritoryScope(tinfo);
     const cleanId = n.node_id.replace(/^#/, "");
+    const branchFocus = computeNodeBranchFocusProfile(cleanId, n.branch_id, branchFocusCtx3d);
     const targetAccentHex = lerpHexColor(
       statusAccentColor(effectiveStatus, n.branch_id, themeTransitionFrom),
       statusAccentColor(effectiveStatus, n.branch_id, theme),
@@ -14181,10 +14558,10 @@ function render3DIsometricSandboxScene(
       docScopeState.isSelectable && isReachedAtScrubber && pinnedDetailNodeIds.has(cleanId);
 
     // Item 5: Hovering a single node lifts ONLY that node (`+14px`); selecting lifts `+7px`
-    const curLift = nodeHoverLiftMap.get(cleanId) ?? 0;
+    const curLift = nodeHoverLiftMap.get(`${cleanId}::${n.branch_id}`) ?? 0;
     const targetLift = isHovered ? 14 : isSelected ? 7 : 0;
     const nextLift = curLift + (targetLift - curLift) * 0.22;
-    nodeHoverLiftMap.set(cleanId, nextLift);
+    nodeHoverLiftMap.set(`${cleanId}::${n.branch_id}`, nextLift);
 
     // Item 4: Check custom dragged node position first; otherwise use layout algorithm position
     const customKey = getCustomNodePosKey(cleanId, n.branch_id, "3d");
@@ -14234,32 +14611,53 @@ function render3DIsometricSandboxScene(
       bnd.maxY = Math.max(bnd.maxY, wy + 52 + padCfg.padBottom);
     }
 
+    if (n.branch_id && n.branch_id !== "main" && isReachedAtScrubber) {
+      let byBranch = territoryWhatIfLanes3d.get(territoryKey);
+      if (!byBranch) {
+        byBranch = new Map();
+        territoryWhatIfLanes3d.set(territoryKey, byBranch);
+      }
+      const laneBnd = byBranch.get(n.branch_id) ?? {
+        minX: Number.POSITIVE_INFINITY,
+        minY: Number.POSITIVE_INFINITY,
+        maxX: Number.NEGATIVE_INFINITY,
+        maxY: Number.NEGATIVE_INFINITY,
+        count: 0,
+      };
+      laneBnd.minX = Math.min(laneBnd.minX, wx - 72);
+      laneBnd.minY = Math.min(laneBnd.minY, wy - 48);
+      laneBnd.maxX = Math.max(laneBnd.maxX, wx + 72);
+      laneBnd.maxY = Math.max(laneBnd.maxY, wy + 48);
+      laneBnd.count++;
+      byBranch.set(n.branch_id, laneBnd);
+    }
+
     const inSpotlight = !spotlightSet || spotlightSet.has(cleanId);
     const isHighlightedEntity =
       docScopeState.isSelectable &&
       Boolean(SNAP?.highlighted_entity && n.content.includes(SNAP.highlighted_entity));
 
-    const prevSpotMix = nodeSpotlightMixMap.get(`3d::${cleanId}`) ?? 1.0;
+    const prevSpotMix = nodeSpotlightMixMap.get(`3d::${cleanId}::${n.branch_id}`) ?? 1.0;
     const targetSpotMix = !docScopeState.isSelectable ? 0.0 : inSpotlight ? 1.0 : 0.0;
     const nextSpotMix = prevSpotMix + (targetSpotMix - prevSpotMix) * 0.20;
-    nodeSpotlightMixMap.set(`3d::${cleanId}`, nextSpotMix);
+    nodeSpotlightMixMap.set(`3d::${cleanId}::${n.branch_id}`, nextSpotMix);
 
-    const prevEmphMix = nodeEmphasisMixMap.get(`3d::${cleanId}`) ?? 0.0;
+    const prevEmphMix = nodeEmphasisMixMap.get(`3d::${cleanId}::${n.branch_id}`) ?? 0.0;
     const baseTargetEmph = isSelected
       ? 1.0
       : isHovered
         ? 0.88
         : isHighlightedEntity
           ? 0.82
-          : 0.0;
+          : branchFocus.emphasisBoost;
     const targetEmphMix = Math.max(
       baseTargetEmph,
       docScopeState.isSelectable ? temporalState.pulse * 0.76 : 0.0,
     );
     const nextEmphMix = prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
-    nodeEmphasisMixMap.set(`3d::${cleanId}`, nextEmphMix);
+    nodeEmphasisMixMap.set(`3d::${cleanId}::${n.branch_id}`, nextEmphMix);
 
-    const prevExpandMix = nodeInfoExpandMap.get(`3d::${cleanId}`) ?? 0.0;
+    const prevExpandMix = nodeInfoExpandMap.get(`3d::${cleanId}::${n.branch_id}`) ?? 0.0;
     const targetExpandMix =
       shouldExpandNodeDetailCard({
         isSelectable: docScopeState.isSelectable,
@@ -14270,7 +14668,7 @@ function render3DIsometricSandboxScene(
         ? 1.0
         : 0.0;
     const nextExpandMix = prevExpandMix + (targetExpandMix - prevExpandMix) * 0.20;
-    nodeInfoExpandMap.set(`3d::${cleanId}`, nextExpandMix);
+    nodeInfoExpandMap.set(`3d::${cleanId}::${n.branch_id}`, nextExpandMix);
 
     const entry = {
       wx,
@@ -14290,6 +14688,7 @@ function render3DIsometricSandboxScene(
       smoothAccent: temporalState.accentHex,
       temporalPresence: smoothPresence,
       temporalPulse: temporalState.pulse,
+      branchFocus,
       inSpotlight,
       spotMix: nextSpotMix,
       emphMix: nextEmphMix,
@@ -14490,6 +14889,7 @@ function render3DIsometricSandboxScene(
   const sdfNodes: SdfNodeSculptureInput[] = sortedModels.map(([, item]) => {
     const cleanId = item.node.node_id.replace(/^#/, "");
     const isOtherDoc = !item.isSelectable;
+    const branchAlpha = item.branchFocus.alphaMultiplier;
     const archetype = selectNodeMeshArchetype(
       item.node.node_type,
       item.effectiveStatus,
@@ -14515,13 +14915,13 @@ function render3DIsometricSandboxScene(
       isFocused: item.isSelectable && isNodeSelected(cleanId),
       isHovered: item.isSelectable && hoveredNodeId === cleanId,
       isStale: item.effectiveStatus === "stale",
-      inSpotlight: item.isSelectable ? item.inSpotlight : false,
+      inSpotlight: item.isSelectable ? item.inSpotlight && branchAlpha >= 0.55 : false,
       emphasisMix: item.isSelectable
-        ? Math.max(item.emphMix, item.nodeWeight * 0.36) * item.temporalPresence
+        ? Math.max(item.emphMix, item.nodeWeight * 0.36) * item.temporalPresence * branchAlpha
         : 0.0,
-      spotlightMix: item.isSelectable ? item.spotMix * item.temporalPresence : 0.0,
+      spotlightMix: item.isSelectable ? item.spotMix * item.temporalPresence * branchAlpha : 0.0,
       sculptureScale: item.scale3d,
-      isDimmed: isOtherDoc || item.temporalPresence < 0.35,
+      isDimmed: isOtherDoc || item.temporalPresence < 0.35 || item.branchFocus.isDimmedContext,
       animPhase: computeNodeAnimPhase(cleanId),
     };
   });
@@ -14549,6 +14949,7 @@ function render3DIsometricSandboxScene(
   }
 
   // ── Layer 1: GPU Per-Pixel SDF Raymarched Multi-Tiered Territory Islands + 3D Corner Props ──
+  const nextWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
   const gpuSlabsRendered = sharedSdfStudioRenderer.renderSlabsPass(ctx, sdfScene);
   for (const t of preparedTerritories) {
     const clampedMaxX = t.clampedMaxX;
@@ -14636,6 +15037,124 @@ function render3DIsometricSandboxScene(
         t.isDimmed,
       );
     }
+
+    // ── Layer 1.5: 3D Counterfactual Parallel Swimlane Zones (`what-if/*`) on Territory Slab Deck ──
+    const lanes3d = territoryWhatIfLanes3d.get(t.tid);
+    if (lanes3d && lanes3d.size > 0) {
+      for (const [branchId, laneBnd] of lanes3d.entries()) {
+        if (!Number.isFinite(laneBnd.minX)) continue;
+        const wiToken = getWhatIfBranchVisualToken(branchId);
+        const wiDetail = whatIfDetailsByBranch3d.get(branchId);
+        const laneFocusProfile = computeNodeBranchFocusProfile("", branchId, branchFocusCtx3d);
+        const isLaneHovered =
+          hoveredWhatIfBranchId === branchId ||
+          hoveredWhatIfChipKey === `whatif-lane-3d::${t.tid}::${branchId}`;
+
+        const lx0 = Math.max(t.smoothBnd.minX + 18, laneBnd.minX);
+        const ly0 = Math.max(t.smoothBnd.minY + 36, laneBnd.minY);
+        const lx1 = Math.min(clampedMaxX - 18, Math.max(lx0 + 180, laneBnd.maxX));
+        const ly1 = Math.min(clampedMaxY - 18, Math.max(ly0 + 96, laneBnd.maxY));
+
+        const p0 = isoProject(lx0, ly0, 1.2);
+        const p1 = isoProject(lx1, ly0, 1.2);
+        const p2 = isoProject(lx1, ly1, 1.2);
+        const p3 = isoProject(lx0, ly1, 1.2);
+
+        ctx.save();
+        ctx.globalAlpha = (t.isDimmed ? 0.22 : 0.88) * laneFocusProfile.alphaMultiplier;
+        ctx.fillStyle = t.isDimmed ? "rgba(18, 18, 26, 0.22)" : wiToken.laneFill;
+        ctx.strokeStyle = t.isDimmed
+          ? "rgba(148, 163, 184, 0.14)"
+          : isLaneHovered
+            ? wiToken.accentHex
+            : wiToken.laneBorder;
+        ctx.lineWidth = isLaneHovered ? 1.45 : 1.15;
+        ctx.setLineDash([7, 4]);
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.lineTo(p3.x, p3.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Floating 3D Swimlane Header Pill at NW corner `p0`
+        const friendlyName = formatWhatIfFriendlyName(branchId, wiDetail?.title);
+        const laneBadgeLabel = `⑂ ${friendlyName}`;
+        ctx.font = `600 9.2px "JetBrains Mono", "SF Mono", monospace`;
+        const pillW = Math.min(186, Math.max(54, ctx.measureText(laneBadgeLabel).width + 22));
+        const pillH = 16.5;
+        const pillX = p0.x + 6;
+        const pillY = p0.y - 8;
+
+        ctx.fillStyle = isLaneHovered ? hexToRgba(wiToken.accentHex, 0.32) : wiToken.badgeBg;
+        ctx.strokeStyle = isLaneHovered ? wiToken.accentHex : wiToken.badgeBorder;
+        ctx.lineWidth = 0.95;
+        drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 4.5);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = wiToken.accentHex;
+        ctx.beginPath();
+        ctx.arc(pillX + 7.5, pillY + pillH * 0.5, 2.3, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = isLaneHovered ? "#FFFFFF" : wiToken.textHex;
+        ctx.fillText(
+          truncateTextToWidth(ctx, laneBadgeLabel, pillW - 15),
+          pillX + 13.5,
+          pillY + 11.5,
+        );
+
+        if (t.isSelectable) {
+          nextWhatIfChipHitBoxes.push({
+            key: `whatif-lane-3d::${t.tid}::${branchId}`,
+            node_id: wiDetail?.pivot_node_id?.replace(/^#/, "") || "",
+            branch_id: branchId,
+            action: "switch-branch",
+            wx: pillX,
+            wy: pillY,
+            ww: pillW,
+            wh: pillH,
+          });
+        }
+        ctx.restore();
+      }
+    }
+  }
+
+  // Draw Dashed 3D Counterfactual Plinth Ring on slab floor beneath `what-if/*` sculptures
+  for (const [, item] of sortedModels) {
+    if (!item.node.branch_id || item.node.branch_id === "main" || item.temporalPresence < 0.15) {
+      continue;
+    }
+    const wiToken = getWhatIfBranchVisualToken(item.node.branch_id);
+    const rWorld = 30 * item.scale3d;
+    ctx.save();
+    ctx.globalAlpha =
+      (item.isSelectable ? 0.68 + item.emphMix * 0.30 : 0.22) *
+      item.temporalPresence *
+      item.branchFocus.alphaMultiplier;
+    ctx.strokeStyle = wiToken.accentHex;
+    ctx.lineWidth = 1.25 + item.emphMix * 0.55;
+    ctx.setLineDash([5, 3.5]);
+    ctx.beginPath();
+    for (let sIdx = 0; sIdx <= 24; sIdx++) {
+      const ang = (sIdx / 24) * Math.PI * 2;
+      const pt = isoProject(
+        item.wx + Math.cos(ang) * rWorld,
+        item.wy + Math.sin(ang) * rWorld,
+        1.5,
+      );
+      if (sIdx === 0) ctx.moveTo(pt.x, pt.y);
+      else ctx.lineTo(pt.x, pt.y);
+    }
+    ctx.closePath();
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
   }
 
   // ── Layer 2: Shadowless 3D Causal Light-Threads (无地面投影 · 纯净悬空流光能量弧) ──
@@ -14644,12 +15163,13 @@ function render3DIsometricSandboxScene(
     isNeg: boolean,
     isWhatIf: boolean,
     isCrossDoc: boolean,
+    branchId: string,
   ): string => {
     if (isNeg) {
       return th === "terrain" ? "#FB7185" : th === "tabletop" ? "#F43F5E" : "#F87171";
     }
     if (isWhatIf) {
-      return th === "tabletop" ? "#E879F9" : "#A78BFA";
+      return getWhatIfBranchVisualToken(branchId).accentHex;
     }
     if (isCrossDoc) {
       return "#FBBF24";
@@ -14690,10 +15210,16 @@ function render3DIsometricSandboxScene(
     const tNode = sandboxNodes.get(`${tClean}::${e.branch_id}`) ?? sandboxNodes.get(tClean);
     if (!s || !tNode) continue;
 
-    const edgeTemporalPresence = Math.min(s.temporalPresence, tNode.temporalPresence);
+    const edgeBranchAlpha = Math.min(
+      s.branchFocus.alphaMultiplier,
+      tNode.branchFocus.alphaMultiplier,
+    );
+    const edgeTemporalPresence =
+      Math.min(s.temporalPresence, tNode.temporalPresence) * edgeBranchAlpha;
     const edgeSlicePulse = Math.max(s.temporalPulse, tNode.temporalPulse);
     const isNeg = e.polarity === "negative" || e.polarity === "-";
     const isWhatIf = e.branch_id !== "main";
+    const wiEdgeToken = isWhatIf ? getWhatIfBranchVisualToken(e.branch_id) : null;
     const isCrossDoc = s.node.case_id !== tNode.node.case_id;
     const isEdgeOutsideActiveFile =
       canvasScope === "file" && (!s.isSelectable || !tNode.isSelectable);
@@ -14723,7 +15249,7 @@ function render3DIsometricSandboxScene(
             : 0.0
         : isDirectHovered
           ? 0.66 + edgeSalience.backboneWeight * 0.14
-          : 0.32 + edgeSalience.idleHighlightBoost;
+          : 0.32 + edgeSalience.idleHighlightBoost + (isWhatIf ? 0.12 : 0);
     const targetHighlight = isEdgeOutsideActiveFile
       ? 0.0
       : Math.max(baseTargetHighlight, edgeSlicePulse * 0.75);
@@ -14758,8 +15284,8 @@ function render3DIsometricSandboxScene(
     const pipeColor = isEdgeOutsideActiveFile
       ? "#52525B"
       : lerpHexColor(
-          resolveEdgePipeColorForTheme(themeTransitionFrom, isNeg, isWhatIf, isCrossDoc),
-          resolveEdgePipeColorForTheme(theme, isNeg, isWhatIf, isCrossDoc),
+          resolveEdgePipeColorForTheme(themeTransitionFrom, isNeg, isWhatIf, isCrossDoc, e.branch_id),
+          resolveEdgePipeColorForTheme(theme, isNeg, isWhatIf, isCrossDoc, e.branch_id),
           themeTransitionMix,
         );
 
@@ -14848,6 +15374,9 @@ function render3DIsometricSandboxScene(
     if (isNeg) {
       ctx.setLineDash([6, 4]);
       ctx.lineDashOffset = -(animTick * 22);
+    } else if (wiEdgeToken) {
+      ctx.setLineDash(wiEdgeToken.edgeDashPattern);
+      ctx.lineDashOffset = -(animTick * 18);
     } else if (theme === "terrain") {
       ctx.setLineDash([8, 3.5]);
       ctx.lineDashOffset = -(animTick * 12);
@@ -14865,6 +15394,18 @@ function render3DIsometricSandboxScene(
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.lineDashOffset = 0;
+
+    // Fork Origin Ring (`◎`) on mainline pivot sculpture crown when a counterfactual edge diverges
+    if (wiEdgeToken && s.node.branch_id === "main" && edgeTemporalPresence > 0.15) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.95, fadeProfile.startAlpha * 1.25);
+      ctx.strokeStyle = pipeColor;
+      ctx.lineWidth = 1.35;
+      ctx.beginPath();
+      ctx.arc(startX, startY, 5.8, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Pass 3: Theme-Coordinated 3D Emitter/Receiver Terminals, Relation Badge & Directional Chevron
     if (smoothHighlight > 0.20 && edgeTemporalPresence > 0.1) {
@@ -14931,7 +15472,11 @@ function render3DIsometricSandboxScene(
           endY,
           0.5,
         );
-        const relLabel = isNeg ? `! ${e.relation}` : e.relation;
+        const relLabel = isNeg
+          ? `! ${e.relation}`
+          : wiEdgeToken
+            ? `⑂ ${e.relation}`
+            : e.relation;
         const midWeight =
           fadeProfile.fadesTowardSource || fadeProfile.fadesTowardTarget ? 0.72 : 1.0;
         ctx.save();
@@ -14945,7 +15490,7 @@ function render3DIsometricSandboxScene(
         drawRoundedRect(ctx, mid.x - tw * 0.5, mid.y - 7, tw, 14, 4);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = isNeg ? "#FDA4AF" : "#F1F5F9";
+        ctx.fillStyle = isNeg ? "#FDA4AF" : wiEdgeToken ? wiEdgeToken.textHex : "#F1F5F9";
         ctx.fillText(relLabel, mid.x - tw * 0.5 + 5, mid.y + 2.8);
         ctx.restore();
       }
@@ -15008,7 +15553,6 @@ function render3DIsometricSandboxScene(
   const gpuNodesRendered = sharedSdfStudioRenderer.renderNodesPass(ctx, sdfScene);
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
-  const nextWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
   const whatIfByPivotMap = resolveWhatIfBranchesByPivot(
     SNAP.overview.branches ?? [],
     SNAP.overview.what_if_details,
@@ -15078,8 +15622,11 @@ function render3DIsometricSandboxScene(
     }
 
     ctx.save();
-    // Smooth spotlight & temporal presence alpha transition
-    ctx.globalAlpha = (isOtherDoc ? 0.32 : 0.72 + item.spotMix * 0.28) * item.temporalPresence;
+    // Smooth spotlight, counterfactual branch focus & temporal presence alpha transition
+    ctx.globalAlpha =
+      (isOtherDoc ? 0.32 : 0.72 + item.spotMix * 0.28) *
+      item.temporalPresence *
+      item.branchFocus.alphaMultiplier;
 
     if (!gpuNodesRendered) {
       drawSkeuomorphicLowPolyNodeModel(
@@ -15651,12 +16198,16 @@ function drawNodeSandboxCaption3D(
     : (item.expandMix ?? (isFocused || isHighlightedEntity ? 1.0 : 0.0));
   const smoothExpand = rawExpand * rawExpand * (3 - 2 * rawExpand);
 
+  const isWhatIfNode = item.node.branch_id !== "main";
+  const wiToken = isWhatIfNode ? getWhatIfBranchVisualToken(item.node.branch_id) : null;
+  const wiSelfBadgeText = wiToken ? `⑂ ${wiToken.shortLabel.slice(0, 8)}` : "";
+
   // Measure rest pill dimensions
   const maxRestTextW = Math.round(104 + nodeW * 24);
   ctx.font = `${nodeW > 0.55 ? 600 : 500} ${(10.3 + nodeW * 0.8).toFixed(1)}px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   const shortLine = wrapCjkTextCached(ctx, item.node.content, maxRestTextW, 1)[0] ?? `#${cleanId}`;
   const textW = Math.min(maxRestTextW, ctx.measureText(shortLine).width);
-  const wiBadgeExtraW = pivotBranches.length > 0 ? 32 : 0;
+  const wiBadgeExtraW = isWhatIfNode ? 52 : pivotBranches.length > 0 ? 32 : 0;
   const pillW = Math.max(58, textW + 24 + wiBadgeExtraW);
   const pillH = Math.round(20.5 + nodeW * 2.0);
 
@@ -15676,15 +16227,26 @@ function drawNodeSandboxCaption3D(
             : "rgba(10, 15, 32, 0.84)";
     ctx.strokeStyle = isDimmed
       ? "rgba(113, 113, 122, 0.14)"
-      : nodeW > 0.55
-        ? hexToRgba(accent, 0.26 + nodeW * 0.26)
-        : theme === "tabletop"
-          ? "rgba(6, 182, 212, 0.22)"
-          : `rgba(255, 255, 255, ${(0.09 + nodeW * 0.12).toFixed(3)})`;
-    ctx.lineWidth = 0.82 + nodeW * 0.45;
+      : isWhatIfNode && wiToken
+        ? wiToken.badgeBorder
+        : nodeW > 0.55
+          ? hexToRgba(accent, 0.26 + nodeW * 0.26)
+          : theme === "tabletop"
+            ? "rgba(6, 182, 212, 0.22)"
+            : `rgba(255, 255, 255, ${(0.09 + nodeW * 0.12).toFixed(3)})`;
+    ctx.lineWidth = isWhatIfNode ? 1.15 : 0.82 + nodeW * 0.45;
     drawRoundedRect(ctx, pillX, pillY, pillW, pillH, pillH * 0.5);
     ctx.fill();
-    ctx.stroke();
+    if (!isDimmed && isWhatIfNode && wiToken) {
+      ctx.fillStyle = wiToken.laneFill;
+      ctx.fill();
+      ctx.save();
+      ctx.setLineDash([4.5, 2.5]);
+      ctx.stroke();
+      ctx.restore();
+    } else {
+      ctx.stroke();
+    }
 
     ctx.fillStyle = accent;
     ctx.beginPath();
@@ -15698,13 +16260,24 @@ function drawNodeSandboxCaption3D(
         : `rgba(248, 250, 252, ${(0.84 + nodeW * 0.16).toFixed(3)})`;
     ctx.fillText(shortLine, pillX + 16, pillY + pillH * 0.68);
 
-    if (pivotBranches.length > 0) {
+    if (isWhatIfNode && wiToken) {
+      const wiW = 46;
+      const wiX = pillX + pillW - wiW - 5;
+      const wiY = pillY + (pillH - 13) * 0.5;
+      ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.16)" : wiToken.badgeBg;
+      drawRoundedRect(ctx, wiX, wiY, wiW, 13, 4);
+      ctx.fill();
+      ctx.fillStyle = isDimmed ? "#71717A" : wiToken.textHex;
+      ctx.font = `600 8px "JetBrains Mono", "SF Mono", monospace`;
+      ctx.fillText(wiSelfBadgeText, wiX + 3.5, wiY + 9.5);
+    } else if (pivotBranches.length > 0) {
+      const firstToken = getWhatIfBranchVisualToken(pivotBranches[0].branch_id);
       const wiX = pillX + pillW - 31;
-      const wiY = pillY + 4;
-      ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.16)" : "rgba(56, 189, 248, 0.22)";
+      const wiY = pillY + (pillH - 13) * 0.5;
+      ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.16)" : firstToken.badgeBg;
       drawRoundedRect(ctx, wiX, wiY, 26, 13, 4);
       ctx.fill();
-      ctx.fillStyle = isDimmed ? "#71717A" : "#7DD3FC";
+      ctx.fillStyle = isDimmed ? "#71717A" : firstToken.textHex;
       ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
       ctx.fillText(`⑂ ${pivotBranches.length}`, wiX + 4, wiY + 9.5);
       if (!isDimmed) {
@@ -15787,11 +16360,21 @@ function drawNodeSandboxCaption3D(
         : theme === "terrain"
           ? `rgba(26, 18, 36, ${(0.84 + smoothExpand * 0.13).toFixed(3)})`
           : `rgba(10, 15, 32, ${(0.84 + smoothExpand * 0.14).toFixed(3)})`;
-  ctx.strokeStyle = smoothExpand > 0.2 ? accent : "rgba(255, 255, 255, 0.18)";
+  ctx.strokeStyle =
+    smoothExpand > 0.2 ? accent : isWhatIfNode && wiToken ? wiToken.badgeBorder : "rgba(255, 255, 255, 0.18)";
   ctx.lineWidth = 0.85 + smoothExpand * 0.55;
   drawRoundedRect(ctx, curX, curY, curW, curH, curR);
   ctx.fill();
-  ctx.stroke();
+  if (isWhatIfNode && wiToken) {
+    ctx.fillStyle = wiToken.laneFill;
+    ctx.fill();
+    ctx.save();
+    ctx.setLineDash([6, 3.5]);
+    ctx.stroke();
+    ctx.restore();
+  } else {
+    ctx.stroke();
+  }
 
   // Clip inner contents during smooth 0 -> 1 expansion / 1 -> 0 collapse
   drawRoundedRect(ctx, curX, curY, curW, curH, curR);
@@ -15923,14 +16506,25 @@ function drawNodeSandboxCaption3D(
       rightOffset -= stW + 5;
     }
 
-    if (pivotBranches.length > 0) {
+    if (isWhatIfNode && wiToken) {
+      const wiSelfTag = `⑂ ${wiToken.shortLabel}`;
+      ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+      const wtW = ctx.measureText(wiSelfTag).width + 9;
+      ctx.fillStyle = wiToken.badgeBg;
+      drawRoundedRect(ctx, rightOffset - wtW, footY - 10, wtW, 13, 3.5);
+      ctx.fill();
+      ctx.fillStyle = wiToken.textHex;
+      ctx.fillText(wiSelfTag, rightOffset - wtW + 4.5, footY - 0.5);
+      rightOffset -= wtW + 5;
+    } else if (pivotBranches.length > 0) {
+      const firstToken = getWhatIfBranchVisualToken(pivotBranches[0].branch_id);
       const wiTag = `⑂ ${pivotBranches.length}`;
       ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
       const wtW = ctx.measureText(wiTag).width + 9;
-      ctx.fillStyle = "rgba(56, 189, 248, 0.22)";
+      ctx.fillStyle = firstToken.badgeBg;
       drawRoundedRect(ctx, rightOffset - wtW, footY - 10, wtW, 13, 3.5);
       ctx.fill();
-      ctx.fillStyle = "#7DD3FC";
+      ctx.fillStyle = firstToken.textHex;
       ctx.fillText(wiTag, rightOffset - wtW + 4.5, footY - 0.5);
     }
 
@@ -16240,7 +16834,7 @@ function drawSandboxGimbalCompass(
 function statusAccentColor(status: string, branchId: string, theme = "maquette"): string {
   if (status === "falsified") return "#F43F5E";
   if (status === "stale") return "#F59E0B";
-  if (branchId !== "main") return theme === "tabletop" ? "#E879F9" : "#38BDF8";
+  if (branchId && branchId !== "main") return getWhatIfBranchVisualToken(branchId).accentHex;
   if (theme === "maquette") return "#38BDF8"; // Deep Cosmos: Astral Cyan-Blue
   if (theme === "tabletop") return "#06B6D4"; // Cyber Metropolis: Electric Neon Cyan
   if (theme === "terrain") return "#14B8A6"; // Monument Oasis: Oasis Turquoise-Jade

@@ -16929,9 +16929,9 @@ function drawNodeSandboxCaption3D(
     ctx.fillStyle = isDimmed
       ? "rgba(12, 12, 16, 0.68)"
       : theme === "glass"
-        ? "rgba(15, 28, 46, 0.82)"
+        ? "rgba(10, 20, 35, 0.90)"
         : theme === "tabletop"
-          ? "rgba(9, 11, 24, 0.86)"
+          ? "rgba(7, 10, 22, 0.92)"
           : theme === "terrain"
             ? "rgba(28, 19, 38, 0.84)"
             : "rgba(10, 15, 32, 0.84)";
@@ -16940,10 +16940,12 @@ function drawNodeSandboxCaption3D(
       : isWhatIfNode && wiToken
         ? wiToken.badgeBorder
         : nodeW > 0.55
-          ? hexToRgba(accent, 0.26 + nodeW * 0.26)
+          ? hexToRgba(accent, 0.28 + nodeW * 0.26)
           : theme === "tabletop"
-            ? "rgba(6, 182, 212, 0.22)"
-            : `rgba(255, 255, 255, ${(0.09 + nodeW * 0.12).toFixed(3)})`;
+            ? "rgba(6, 182, 212, 0.26)"
+            : theme === "glass"
+              ? "rgba(16, 185, 129, 0.22)"
+              : `rgba(255, 255, 255, ${(0.09 + nodeW * 0.12).toFixed(3)})`;
     ctx.lineWidth = isWhatIfNode ? 1.15 : 0.82 + nodeW * 0.45;
     drawRoundedRect(ctx, pillX, pillY, pillW, pillH, pillH * 0.5);
     ctx.fill();

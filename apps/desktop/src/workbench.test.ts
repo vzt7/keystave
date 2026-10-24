@@ -1363,7 +1363,9 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     resolveAdaptive2DEdgePorts,
     doesCubicBezierIntersectCardBox2D,
     computeObstacleAware2DSpline,
+    stepEdgeSplineOffsets2D,
     compute3DElevatedArchSpline,
+    stepEdgeSplineOffsets3D,
     setSpatialLayoutAlgorithm,
     applyViewPreset,
     cycleViewPresetOrMode,
@@ -2595,6 +2597,195 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.ok(
     obstructedArch3d.archLiftZ > unobstructedArch3d.archLiftZ + 15,
     "Intermediate 3D sculpture on chord boosts 3D arch elevation to vault cleanly over the sculpture crown",
+  );
+
+  //     6) Continuous 2D & 3D Edge Spline Transitions during Drag & Layout Changes (Zero 1-Frame Flashing / Flipping):
+  //        (i) 2D base spline continuity across `dx = 24` and `|dy| = 72`: moving target by 1px never jumps control points by > 6px
+  for (let dxSweep = -12; dxSweep <= 64; dxSweep += 1) {
+    const cur = computeObstacleAware2DSpline({
+      sourceId: "s",
+      targetId: "t",
+      sx: 200,
+      sy: 200,
+      tx: 200 + dxSweep,
+      ty: 215,
+      algo: "dag_layered",
+      obstacles: [],
+    });
+    const next = computeObstacleAware2DSpline({
+      sourceId: "s",
+      targetId: "t",
+      sx: 200,
+      sy: 200,
+      tx: 200 + dxSweep + 1,
+      ty: 215,
+      algo: "dag_layered",
+      obstacles: [],
+    });
+    const maxStep = Math.max(
+      Math.hypot(next.c1x - cur.c1x, next.c1y - cur.c1y),
+      Math.hypot(next.c2x - cur.c2x, next.c2y - cur.c2y),
+    );
+    assert.ok(
+      maxStep < 6.0,
+      `2D base spline must transition smoothly across dx=${dxSweep}..${dxSweep + 1} (got step=${maxStep})`,
+    );
+  }
+  for (let dySweep = 32; dySweep <= 102; dySweep += 1) {
+    const cur = computeObstacleAware2DSpline({
+      sourceId: "s",
+      targetId: "t",
+      sx: 200,
+      sy: 200,
+      tx: 160,
+      ty: 200 + dySweep,
+      algo: "compact_matrix",
+      obstacles: [],
+    });
+    const next = computeObstacleAware2DSpline({
+      sourceId: "s",
+      targetId: "t",
+      sx: 200,
+      sy: 200,
+      tx: 160,
+      ty: 200 + dySweep + 1,
+      algo: "compact_matrix",
+      obstacles: [],
+    });
+    const maxStep = Math.max(
+      Math.hypot(next.c1x - cur.c1x, next.c1y - cur.c1y),
+      Math.hypot(next.c2x - cur.c2x, next.c2y - cur.c2y),
+    );
+    assert.ok(
+      maxStep < 7.5,
+      `2D step-back spline must blend smoothly across dy=${dySweep}..${dySweep + 1} (got step=${maxStep})`,
+    );
+  }
+
+  //        (ii) 2D obstacle-avoidance hysteresis (`prevOffsets`) prevents top-arch <-> bottom-arch flipping when a card crosses the chord centerline,
+  //             and `stepEdgeSplineOffsets2D` keeps rigid translations 100% lag-free while rate-limiting sudden arch deflections
+  const initArch = computeObstacleAware2DSpline({
+    sourceId: "card-a",
+    targetId: "card-c",
+    sx: sxSkip,
+    sy: sySkip,
+    tx: txSkip,
+    ty: tySkip,
+    algo: "dag_layered",
+    obstacles: [cardA, { ...cardMid, y: 102 }, cardC],
+  });
+  let state2d = stepEdgeSplineOffsets2D(
+    undefined,
+    { sx: sxSkip, sy: sySkip, tx: txSkip, ty: tySkip },
+    initArch,
+    1 / 60,
+  );
+  const initialArchSign = Math.sign(state2d.dC1y);
+  assert.notEqual(initialArchSign, 0, "Obstacle spline establishes a clear arch direction");
+
+  // Nudge obstacle card across the chord centerline (`y = 98` vs `y = 102`) — hysteresis must keep the arch on the same side!
+  const nudgedArch = computeObstacleAware2DSpline({
+    sourceId: "card-a",
+    targetId: "card-c",
+    sx: sxSkip,
+    sy: sySkip,
+    tx: txSkip,
+    ty: tySkip,
+    algo: "dag_layered",
+    obstacles: [cardA, { ...cardMid, y: 98 }, cardC],
+    prevOffsets: state2d,
+  });
+  assert.equal(
+    Math.sign(nudgedArch.c1y - sySkip),
+    initialArchSign,
+    "Hysteresis (`prevOffsets`) prevents 2D obstacle arch from flipping between top and bottom on centerline nudge",
+  );
+
+  // Rigid translation of endpoints + obstacles (e.g. territory or swimlane drag) has 0.00px lag on control points
+  const rigidDx = 85;
+  const rigidDy = -45;
+  const rigidStepped = stepEdgeSplineOffsets2D(
+    state2d,
+    {
+      sx: sxSkip + rigidDx,
+      sy: sySkip + rigidDy,
+      tx: txSkip + rigidDx,
+      ty: tySkip + rigidDy,
+    },
+    {
+      c1x: state2d.c1x + rigidDx,
+      c1y: state2d.c1y + rigidDy,
+      c2x: state2d.c2x + rigidDx,
+      c2y: state2d.c2y + rigidDy,
+    },
+    1 / 60,
+  );
+  assert.ok(
+    Math.abs(rigidStepped.c1x - (state2d.c1x + rigidDx)) < 1e-6 &&
+      Math.abs(rigidStepped.c1y - (state2d.c1y + rigidDy)) < 1e-6,
+    "Endpoint-relative offset cache moves rigidly with dragged cards at 0.00px lag",
+  );
+
+  // Sudden large target deflection (`+140px`) is smoothly rate-limited per 60fps frame (`<= 9px/frame`)
+  const suddenDeflectStep = stepEdgeSplineOffsets2D(
+    { dC1x: 100, dC1y: 0, dC2x: -100, dC2y: 0 },
+    { sx: sxSkip, sy: sySkip, tx: txSkip, ty: tySkip },
+    { c1x: sxSkip + 100, c1y: sySkip - 140, c2x: txSkip - 100, c2y: tySkip - 140 },
+    1 / 60,
+  );
+  assert.ok(
+    Math.abs(suddenDeflectStep.dC1y) > 4 && Math.abs(suddenDeflectStep.dC1y) < 9.5,
+    `Sudden 140px deflection is smoothly damped on frame 1 (got dC1y=${suddenDeflectStep.dC1y})`,
+  );
+
+  //        (iii) 3D elevated arch spline has C1-continuous obstacle entry (`tProj`, `perpDist`) and smooth centerline crossing (`signedSide = 0`)
+  let prevArchSample = compute3DElevatedArchSpline({
+    sourceId: "n-a",
+    targetId: "n-b",
+    sWx: 200,
+    sWy: 300,
+    sWz: 0,
+    tWx: 760,
+    tWy: 300,
+    tWz: 0,
+    algo: "dag_layered",
+    obstacles3d: [{ id: "n-mid", wx: 480, wy: 200, wz: 10, scale3d: 1.0 }],
+    projectPoint: (wx, wy, wz) => rigArch3d.projectPoint(wx, wy, wz),
+  });
+  for (let wyOb = 202; wyOb <= 398; wyOb += 2) {
+    const curArchSample = compute3DElevatedArchSpline({
+      sourceId: "n-a",
+      targetId: "n-b",
+      sWx: 200,
+      sWy: 300,
+      sWz: 0,
+      tWx: 760,
+      tWy: 300,
+      tWz: 0,
+      algo: "dag_layered",
+      obstacles3d: [{ id: "n-mid", wx: 480, wy: wyOb, wz: 10, scale3d: 1.0 }],
+      projectPoint: (wx, wy, wz) => rigArch3d.projectPoint(wx, wy, wz),
+    });
+    const liftJump = Math.abs(curArchSample.archLiftZ - prevArchSample.archLiftZ);
+    const latJump = Math.abs(curArchSample.lateralShift - prevArchSample.lateralShift);
+    assert.ok(
+      liftJump < 4.5 && latJump < 7.5,
+      `3D obstacle arch must vary continuously across wy=${wyOb} (liftJump=${liftJump}, latJump=${latJump})`,
+    );
+    prevArchSample = curArchSample;
+  }
+  const stepped3d = stepEdgeSplineOffsets3D(
+    { archLiftZ: 40, lateralShift: 0 },
+    { archLiftZ: 120, lateralShift: -42 },
+    1 / 60,
+  );
+  assert.ok(
+    stepped3d.archLiftZ > 42 && stepped3d.archLiftZ < 48,
+    `stepEdgeSplineOffsets3D smoothly damps 3D arch lift (got ${stepped3d.archLiftZ})`,
+  );
+  assert.ok(
+    stepped3d.lateralShift < -2 && stepped3d.lateralShift > -7,
+    `stepEdgeSplineOffsets3D smoothly damps 3D lateral shift (got ${stepped3d.lateralShift})`,
   );
 
   // Restore default state for subsequent tests

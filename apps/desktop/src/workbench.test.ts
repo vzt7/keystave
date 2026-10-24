@@ -7,16 +7,21 @@ import {
   KeystonePiAgentRuntime,
   KeystoneWorkbenchIpcClient,
   computeMarkdownLineDiff,
+  computeNodeBranchFocusProfile,
+  computeProjectSpatialLayout,
+  computeWhatIfSwimlaneOffsets,
   extractNodeIdAtCursorLine,
   rasterizeNodeCardToRgba8,
   reassembleMarkdownFrontmatterAndBody,
   renderWorkbenchHudHtml,
   resolveMutationBeforeAfterMarkdown,
   resolveWhatIfBranchesByPivot,
+  resolveWhatIfBranchVisualToken,
   scanKeystoneLineTokens,
   shouldShowNodeInBranchView,
   splitMarkdownFrontmatterAndBody,
   stepWhatIfViewState,
+  WHAT_IF_BRANCH_PALETTES,
 } from "./index.ts";
 
 test("Obsidian 1.5+ Properties parser splits YAML frontmatter and reassembles losslessly", () => {
@@ -2768,6 +2773,155 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
   assert.ok(client.getSnapshot().what_if_branches.includes("what-if/accept-offer"));
   await client.discardWhatIfBranch("what-if/accept-offer");
   assert.equal(client.getSnapshot().what_if_branches.includes("what-if/accept-offer"), false);
+
+  // 6. 3-Layer What-If Counterfactual Branch & Mainline Distinction Architecture:
+  //    (a) Visual Encoding Layer (`resolveWhatIfBranchVisualToken` & `WHAT_IF_BRANCH_PALETTES`):
+  //        - Zero color collision with any mainline theme primary (`#38BDF8`, `#06B6D4`, `#14B8A6`, `#10B981`)
+  const mainlinePrimarySet = new Set(["#38BDF8", "#06B6D4", "#14B8A6", "#10B981"]);
+  for (const spec of WHAT_IF_BRANCH_PALETTES) {
+    assert.equal(
+      mainlinePrimarySet.has(spec.accentHex.toUpperCase()),
+      false,
+      `What-If palette ${spec.id} (${spec.accentHex}) must never collide with mainline theme colors`,
+    );
+  }
+  const orderedBranches = ["what-if/escrow-guard", "what-if/accept-offer", "what-if/abort-deal"];
+  const tok0 = resolveWhatIfBranchVisualToken("what-if/escrow-guard", orderedBranches);
+  const tok1 = resolveWhatIfBranchVisualToken("what-if/accept-offer", orderedBranches);
+  const tok2 = resolveWhatIfBranchVisualToken("what-if/abort-deal", orderedBranches);
+  assert.equal(tok0.shortLabel, "escrow-guard");
+  assert.equal(tok0.accentHex, "#A855F7"); // Electric Violet
+  assert.equal(tok1.accentHex, "#F59E0B"); // Warm Amber
+  assert.equal(tok2.accentHex, "#EC4899"); // Rose Magenta
+  assert.notEqual(tok0.accentHex, tok1.accentHex);
+  assert.notEqual(tok1.accentHex, tok2.accentHex);
+
+  //    (b) Interactive Focus & Spotlight Layer (`computeNodeBranchFocusProfile`):
+  //        - Single-branch view (`activeBranchId = "what-if/escrow-guard"`, `showAllWhatIfBranches = false`) keeps
+  //          active branch nodes (`1.0`) and their mainline pivot (`#f-101` -> `1.0`) crisp while softening
+  //          unrelated mainline background nodes (`0.66`).
+  const singleBranchFocusCtx = {
+    activeBranchId: "what-if/escrow-guard",
+    showAllWhatIfBranches: false,
+    hoveredBranchId: null,
+    pivotNodeIdsByBranch: new Map([
+      ["what-if/escrow-guard", "f-101"],
+      ["what-if/accept-offer", "d-102"],
+    ]),
+  };
+  const focusActiveBranchNode = computeNodeBranchFocusProfile(
+    "h-901",
+    "what-if/escrow-guard",
+    singleBranchFocusCtx,
+  );
+  assert.equal(focusActiveBranchNode.alphaMultiplier, 1.0);
+  const focusPivotMainNode = computeNodeBranchFocusProfile(
+    "f-101",
+    "main",
+    singleBranchFocusCtx,
+  );
+  assert.equal(focusPivotMainNode.alphaMultiplier, 1.0);
+  assert.equal(focusPivotMainNode.isFocusedPivot, true);
+  const focusUnrelatedMainNode = computeNodeBranchFocusProfile(
+    "f-205",
+    "main",
+    singleBranchFocusCtx,
+  );
+  assert.equal(focusUnrelatedMainNode.alphaMultiplier, 0.66);
+
+  //        - Bottom Dock Hover Spotlight (`hoveredBranchId = "what-if/accept-offer"`) highlights the hovered
+  //          branch (`1.0`) + its mainline pivot (`#d-102` -> `1.0`) and dims other branches (`0.22`) and
+  //          unrelated mainline nodes (`0.46`).
+  const hoverBranchCtx = {
+    ...singleBranchFocusCtx,
+    showAllWhatIfBranches: true,
+    hoveredBranchId: "what-if/accept-offer",
+  };
+  assert.equal(
+    computeNodeBranchFocusProfile("h-902", "what-if/accept-offer", hoverBranchCtx).alphaMultiplier,
+    1.0,
+  );
+  assert.equal(
+    computeNodeBranchFocusProfile("d-102", "main", hoverBranchCtx).alphaMultiplier,
+    1.0,
+  );
+  assert.equal(
+    computeNodeBranchFocusProfile("h-901", "what-if/escrow-guard", hoverBranchCtx).alphaMultiplier,
+    0.22,
+  );
+  assert.equal(
+    computeNodeBranchFocusProfile("f-205", "main", hoverBranchCtx).alphaMultiplier,
+    0.46,
+  );
+
+  //        - Hovering the `main` button (`hoveredBranchId = "main"`) spotlights all mainline nodes (`1.0`)
+  //          and dims counterfactual branches (`0.24`).
+  const hoverMainCtx = {
+    ...singleBranchFocusCtx,
+    showAllWhatIfBranches: true,
+    hoveredBranchId: "main",
+  };
+  assert.equal(
+    computeNodeBranchFocusProfile("f-205", "main", hoverMainCtx).alphaMultiplier,
+    1.0,
+  );
+  assert.equal(
+    computeNodeBranchFocusProfile("h-901", "what-if/escrow-guard", hoverMainCtx).alphaMultiplier,
+    0.24,
+  );
+
+  //    (c) Spatial Swimlane Layer (`computeWhatIfSwimlaneOffsets`):
+  //        - Preserves 100% invariant mainline `(dx, dy)` offsets and places each counterfactual branch
+  //          into a dedicated horizontal swimlane strictly below `main`.
+  const mainOffsets = new Map<string, { dx: number; dy: number }>([
+    ["f-101::main", { dx: 38, dy: 58 }],
+    ["d-102::main", { dx: 326, dy: 58 }],
+  ]);
+  const swimlaneRes = computeWhatIfSwimlaneOffsets({
+    mainOffsets,
+    whatIfNodes: [
+      {
+        node_id: "#wi-201",
+        branch_id: "what-if/escrow-guard",
+        event_time: "2026-06-18",
+        layer: 3,
+      },
+      {
+        node_id: "#wi-202",
+        branch_id: "what-if/escrow-guard",
+        event_time: "2026-06-25",
+        layer: 4,
+      },
+      {
+        node_id: "#wi-301",
+        branch_id: "what-if/accept-offer",
+        event_time: "2026-06-26",
+        layer: 4,
+      },
+    ],
+    edges: [
+      { source_id: "#f-101", target_id: "#wi-201", branch_id: "what-if/escrow-guard" },
+      { source_id: "#wi-201", target_id: "#wi-202", branch_id: "what-if/escrow-guard" },
+      { source_id: "#d-102", target_id: "#wi-301", branch_id: "what-if/accept-offer" },
+    ],
+    mode: "2d",
+    orderedBranchIds: ["what-if/escrow-guard", "what-if/accept-offer"],
+  });
+  assert.equal(swimlaneRes.swimlanes.length, 2);
+  const [band0, band1] = swimlaneRes.swimlanes;
+  assert.equal(band0.branchId, "what-if/escrow-guard");
+  assert.equal(band0.pivotNodeId, "f-101");
+  assert.equal(band1.branchId, "what-if/accept-offer");
+  assert.equal(band1.pivotNodeId, "d-102");
+  assert.ok(band0.localMinY > 58, "First What-If swimlane sits strictly below mainline nodes");
+  assert.ok(
+    band1.localMinY > band0.localMaxY,
+    "Second What-If swimlane stacks strictly below first swimlane",
+  );
+  // Intra-branch DAG nodes flow Left -> Right (`wi-202` is strictly right of `wi-201`)
+  const wi201Pos = swimlaneRes.nodeOffsets.get("wi-201::what-if/escrow-guard")!;
+  const wi202Pos = swimlaneRes.nodeOffsets.get("wi-202::what-if/escrow-guard")!;
+  assert.ok(wi202Pos.dx > wi201Pos.dx, "Downstream node in swimlane flows Left -> Right");
 });
 
 test("i18n dictionary covers every data-i18n* attribute and t()/tf() key without raw key fallback or narrow jargon", async () => {

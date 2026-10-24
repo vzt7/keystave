@@ -14,6 +14,7 @@
  */
 
 import { type KeystoneCameraRig3D, type ProjectedVertex3D } from "./cameraRig3d.ts";
+import { resolveWhatIfBranchVisualToken } from "./diffAndWhatIf.ts";
 
 export type MeshMaterialSlot = "plinth" | "body" | "crown" | "core";
 
@@ -970,8 +971,9 @@ export function resolveMeshMaterialPalette(
     accentHex = "#F59E0B";
     coreHex = "#FBBF24";
   } else if (isWhatIf) {
-    accentHex = "#818CF8";
-    coreHex = "#C4B5FD";
+    const wiToken = resolveWhatIfBranchVisualToken(branchId);
+    accentHex = wiToken.accentHex;
+    coreHex = wiToken.textHex;
   } else if (archetype === "note_prism_gem") {
     accentHex = "#0EA5E9";
     coreHex = "#7DD3FC";

@@ -354,4 +354,556 @@ export function stepWhatIfViewState(
   };
 }
 
+// ============================================================================
+// COUNTERFACTUAL (`what-if/*`) VISUAL IDENTITY, SWIMLANE LAYOUT & FOCUS ENGINE
+// ============================================================================
+
+export interface WhatIfBranchPaletteSpec {
+  id: string;
+  accentHex: string;
+  textHex: string;
+  badgeBg: string;
+  badgeBorder: string;
+  laneFill: string;
+  laneBorder: string;
+  cardSurfaceTint: string;
+  cardHeaderTint: string;
+}
+
+/**
+ * Curated Editorial Obsidian counterfactual branch palettes.
+ * Intentionally distinct from mainline baseline accents (`#38BDF8`, `#06B6D4`, `#14B8A6`, `#10B981`)
+ * and negative falsification (`#F43F5E`), ensuring zero color collision with `main`.
+ */
+export const WHAT_IF_BRANCH_PALETTES: readonly WhatIfBranchPaletteSpec[] = [
+  {
+    id: "violet",
+    accentHex: "#A855F7",
+    textHex: "#E9D5FF",
+    badgeBg: "rgba(168, 85, 247, 0.20)",
+    badgeBorder: "rgba(168, 85, 247, 0.48)",
+    laneFill: "rgba(168, 85, 247, 0.055)",
+    laneBorder: "rgba(168, 85, 247, 0.34)",
+    cardSurfaceTint: "#161124",
+    cardHeaderTint: "#1F1633",
+  },
+  {
+    id: "amber",
+    accentHex: "#F59E0B",
+    textHex: "#FDE68A",
+    badgeBg: "rgba(245, 158, 11, 0.20)",
+    badgeBorder: "rgba(245, 158, 11, 0.48)",
+    laneFill: "rgba(245, 158, 11, 0.055)",
+    laneBorder: "rgba(245, 158, 11, 0.34)",
+    cardSurfaceTint: "#1E160E",
+    cardHeaderTint: "#291E12",
+  },
+  {
+    id: "magenta",
+    accentHex: "#EC4899",
+    textHex: "#FBCFE8",
+    badgeBg: "rgba(236, 72, 153, 0.20)",
+    badgeBorder: "rgba(236, 72, 153, 0.48)",
+    laneFill: "rgba(236, 72, 153, 0.055)",
+    laneBorder: "rgba(236, 72, 153, 0.34)",
+    cardSurfaceTint: "#21111C",
+    cardHeaderTint: "#2D1626",
+  },
+  {
+    id: "lime",
+    accentHex: "#84CC16",
+    textHex: "#ECFCCB",
+    badgeBg: "rgba(132, 204, 22, 0.20)",
+    badgeBorder: "rgba(132, 204, 22, 0.48)",
+    laneFill: "rgba(132, 204, 22, 0.055)",
+    laneBorder: "rgba(132, 204, 22, 0.34)",
+    cardSurfaceTint: "#141D10",
+    cardHeaderTint: "#1B2814",
+  },
+  {
+    id: "indigo",
+    accentHex: "#818CF8",
+    textHex: "#E0E7FF",
+    badgeBg: "rgba(129, 140, 248, 0.20)",
+    badgeBorder: "rgba(129, 140, 248, 0.48)",
+    laneFill: "rgba(129, 140, 248, 0.055)",
+    laneBorder: "rgba(129, 140, 248, 0.34)",
+    cardSurfaceTint: "#121526",
+    cardHeaderTint: "#181C34",
+  },
+  {
+    id: "coral",
+    accentHex: "#FB923C",
+    textHex: "#FFEDD5",
+    badgeBg: "rgba(251, 146, 60, 0.20)",
+    badgeBorder: "rgba(251, 146, 60, 0.48)",
+    laneFill: "rgba(251, 146, 60, 0.055)",
+    laneBorder: "rgba(251, 146, 60, 0.34)",
+    cardSurfaceTint: "#211510",
+    cardHeaderTint: "#2E1C14",
+  },
+];
+
+export interface WhatIfBranchVisualToken extends WhatIfBranchPaletteSpec {
+  branchId: string;
+  isWhatIf: boolean;
+  paletteIndex: number;
+  shortLabel: string;
+  badgeText: string;
+  dashPattern2d: [number, number];
+  edgeDashPattern: [number, number];
+}
+
+function hashBranchString(raw: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < raw.length; i++) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h >>> 0);
+}
+
+/**
+ * Resolves a deterministic visual identity token for any branch (`"main"` or `"what-if/<slug>"`).
+ * - When `orderedBranchIds` is provided, assigns palettes sequentially (`0, 1, 2...`) so active
+ *   branches in a project are guaranteed zero color collision.
+ * - Falls back to FNV-1a hash of `branchId` when `orderedBranchIds` is omitted.
+ */
+export function resolveWhatIfBranchVisualToken(
+  branchId: string | undefined,
+  orderedBranchIds?: ReadonlyArray<string>,
+): WhatIfBranchVisualToken {
+  const cleanBranch = !branchId || branchId.trim() === "" ? "main" : branchId.trim();
+  if (cleanBranch === "main") {
+    return {
+      id: "mainline",
+      branchId: "main",
+      isWhatIf: false,
+      paletteIndex: -1,
+      shortLabel: "MAIN",
+      badgeText: "MAIN",
+      accentHex: "#38BDF8",
+      textHex: "#E0F2FE",
+      badgeBg: "rgba(56, 189, 248, 0.16)",
+      badgeBorder: "rgba(56, 189, 248, 0.36)",
+      laneFill: "rgba(56, 189, 248, 0.03)",
+      laneBorder: "rgba(56, 189, 248, 0.18)",
+      cardSurfaceTint: "#12121A",
+      cardHeaderTint: "#191924",
+      dashPattern2d: [0, 0],
+      edgeDashPattern: [0, 0],
+    };
+  }
+
+  let paletteIndex = -1;
+  if (orderedBranchIds && orderedBranchIds.length > 0) {
+    const nonMain = orderedBranchIds
+      .map((b) => b.trim())
+      .filter((b, idx, arr) => b.length > 0 && b !== "main" && arr.indexOf(b) === idx);
+    const foundIdx = nonMain.indexOf(cleanBranch);
+    if (foundIdx >= 0) {
+      paletteIndex = foundIdx % WHAT_IF_BRANCH_PALETTES.length;
+    }
+  }
+  if (paletteIndex < 0) {
+    paletteIndex = hashBranchString(cleanBranch) % WHAT_IF_BRANCH_PALETTES.length;
+  }
+
+  const palette = WHAT_IF_BRANCH_PALETTES[paletteIndex];
+  const rawSlug = cleanBranch.replace(/^what-if\//i, "").trim() || cleanBranch;
+  const shortLabel = rawSlug.length > 13 ? `${rawSlug.slice(0, 12)}…` : rawSlug;
+
+  return {
+    ...palette,
+    branchId: cleanBranch,
+    isWhatIf: true,
+    paletteIndex,
+    shortLabel,
+    badgeText: `⑂ ${shortLabel}`,
+    dashPattern2d: [6, 3.5],
+    edgeDashPattern: [8, 4],
+  };
+}
+
+export interface BranchFocusContext {
+  activeBranchId: string;
+  showAllWhatIfBranches: boolean;
+  hoveredBranchId: string | null;
+  /** Maps `what-if/<slug>` -> clean mainline `pivot_node_id` (without `#`) */
+  pivotNodeIdsByBranch: ReadonlyMap<string, string>;
+}
+
+export interface NodeBranchFocusProfile {
+  /** Multiplicative alpha factor (`0.20 .. 1.0`) applied to canvas node/edge presence */
+  alphaMultiplier: number;
+  /** Additional emphasis boost (`0.0 .. 0.55`) when a branch is actively spotlighted */
+  emphasisBoost: number;
+  /** True when this mainline node is the direct fork origin of the focused/hovered branch */
+  isFocusedPivot: boolean;
+  /** True when this node is de-emphasized as baseline reference context */
+  isDimmedContext: boolean;
+}
+
+/**
+ * Computes per-node spotlight alpha and emphasis boost when viewing or hovering counterfactual branches:
+ * 1. When hovering a branch card in the Bottom Dock (`hoveredBranchId !== null`), spotlights that branch
+ *    + its mainline pivot node (`1.0`) and dims unrelated branches (`0.22`) and non-pivot mainline nodes (`0.46`).
+ * 2. When actively simulating a single `what-if/<slug>` branch (`activeBranchId !== "main"` and `!showAllWhatIfBranches`),
+ *    keeps the counterfactual nodes + mainline pivot node at `1.0` full intensity while softening unrelated mainline
+ *    nodes to `0.66` so the counterfactual trajectory stands out clearly against the factual baseline.
+ */
+export function computeNodeBranchFocusProfile(
+  cleanNodeId: string,
+  nodeBranchId: string | undefined,
+  ctx: BranchFocusContext,
+): NodeBranchFocusProfile {
+  const b = !nodeBranchId || nodeBranchId.trim() === "" ? "main" : nodeBranchId.trim();
+  const cleanId = cleanNodeId.replace(/^#/, "");
+  const activeBranch =
+    !ctx.activeBranchId || ctx.activeBranchId.trim() === "" ? "main" : ctx.activeBranchId.trim();
+
+  if (ctx.hoveredBranchId !== null && ctx.hoveredBranchId.trim() !== "") {
+    const hovered = ctx.hoveredBranchId.trim();
+    if (hovered === "main") {
+      if (b === "main") {
+        return {
+          alphaMultiplier: 1.0,
+          emphasisBoost: 0.28,
+          isFocusedPivot: false,
+          isDimmedContext: false,
+        };
+      }
+      return {
+        alphaMultiplier: 0.24,
+        emphasisBoost: 0.0,
+        isFocusedPivot: false,
+        isDimmedContext: true,
+      };
+    }
+
+    const pivotForHovered = ctx.pivotNodeIdsByBranch.get(hovered)?.replace(/^#/, "");
+    if (b === hovered) {
+      return {
+        alphaMultiplier: 1.0,
+        emphasisBoost: 0.52,
+        isFocusedPivot: false,
+        isDimmedContext: false,
+      };
+    }
+    if (b === "main" && pivotForHovered === cleanId) {
+      return {
+        alphaMultiplier: 1.0,
+        emphasisBoost: 0.42,
+        isFocusedPivot: true,
+        isDimmedContext: false,
+      };
+    }
+    if (b === "main") {
+      return {
+        alphaMultiplier: 0.46,
+        emphasisBoost: 0.0,
+        isFocusedPivot: false,
+        isDimmedContext: true,
+      };
+    }
+    return {
+      alphaMultiplier: 0.22,
+      emphasisBoost: 0.0,
+      isFocusedPivot: false,
+      isDimmedContext: true,
+    };
+  }
+
+  if (activeBranch !== "main" && !ctx.showAllWhatIfBranches) {
+    const pivotForActive = ctx.pivotNodeIdsByBranch.get(activeBranch)?.replace(/^#/, "");
+    if (b === activeBranch) {
+      return {
+        alphaMultiplier: 1.0,
+        emphasisBoost: 0.28,
+        isFocusedPivot: false,
+        isDimmedContext: false,
+      };
+    }
+    if (b === "main" && pivotForActive === cleanId) {
+      return {
+        alphaMultiplier: 1.0,
+        emphasisBoost: 0.24,
+        isFocusedPivot: true,
+        isDimmedContext: false,
+      };
+    }
+    return {
+      alphaMultiplier: 0.66,
+      emphasisBoost: 0.0,
+      isFocusedPivot: false,
+      isDimmedContext: true,
+    };
+  }
+
+  return {
+    alphaMultiplier: 1.0,
+    emphasisBoost: b !== "main" ? 0.16 : 0.0,
+    isFocusedPivot: false,
+    isDimmedContext: false,
+  };
+}
+
+export interface WhatIfSwimlaneNodeInput {
+  node_id: string;
+  branch_id: string;
+  event_time?: string | null;
+  recorded_at?: string;
+  layer?: number;
+  causes?: string[];
+  supports?: string[];
+  depends_on?: string[];
+  falsifies?: string[];
+  supersedes?: string[];
+}
+
+export interface WhatIfSwimlaneEdgeInput {
+  source_id: string;
+  target_id: string;
+  branch_id: string;
+}
+
+export interface WhatIfSwimlaneBandLayout {
+  branchId: string;
+  pivotNodeId: string | null;
+  laneIndex: number;
+  localMinX: number;
+  localMinY: number;
+  localMaxX: number;
+  localMaxY: number;
+  nodeKeys: string[];
+}
+
+/**
+ * Places counterfactual (`what-if/*`) nodes into dedicated horizontal Parallel Swimlanes
+ * directly beneath the territory's `main` baseline nodes:
+ * - Preserves 100% invariant `main` node positions (`mainOffsets`) so toggling branches never shifts mainline nodes.
+ * - Separates each `what-if/<slug>` branch into its own horizontal lane (`laneIndex = 0, 1, ...`)
+ *   anchored horizontally near its mainline `pivotNodeId` and flowing strictly Left -> Right.
+ */
+export function computeWhatIfSwimlaneOffsets(params: {
+  mainOffsets: ReadonlyMap<string, { dx: number; dy: number }>;
+  whatIfNodes: ReadonlyArray<WhatIfSwimlaneNodeInput>;
+  edges: ReadonlyArray<WhatIfSwimlaneEdgeInput>;
+  mode: "2d" | "3d";
+  orderedBranchIds?: ReadonlyArray<string>;
+}): {
+  nodeOffsets: Map<string, { dx: number; dy: number }>;
+  swimlanes: WhatIfSwimlaneBandLayout[];
+} {
+  const { mainOffsets, whatIfNodes, edges, mode, orderedBranchIds } = params;
+  const nodeOffsets = new Map<string, { dx: number; dy: number }>();
+  const swimlanes: WhatIfSwimlaneBandLayout[] = [];
+
+  if (whatIfNodes.length === 0) {
+    return { nodeOffsets, swimlanes };
+  }
+
+  const is3d = mode === "3d";
+  const baseStartX = is3d ? 148 : 38;
+  const baseStartY = is3d ? 118 : 58;
+  const stepX = is3d ? 268 : 288;
+  const rowStepY = is3d ? 156 : 120;
+  const laneGapFromMain = is3d ? 186 : 152;
+  const interLaneGap = is3d ? 182 : 148;
+
+  let mainMinX = Number.POSITIVE_INFINITY;
+  let mainMaxX = Number.NEGATIVE_INFINITY;
+  let mainMaxY = Number.NEGATIVE_INFINITY;
+  const mainPosByCleanId = new Map<string, { dx: number; dy: number }>();
+
+  for (const [k, pos] of mainOffsets.entries()) {
+    const cleanId = k.split("::")[0].replace(/^#/, "");
+    mainPosByCleanId.set(cleanId, pos);
+    mainMinX = Math.min(mainMinX, pos.dx);
+    mainMaxX = Math.max(mainMaxX, pos.dx);
+    mainMaxY = Math.max(mainMaxY, pos.dy);
+  }
+
+  if (!Number.isFinite(mainMinX)) {
+    mainMinX = baseStartX;
+    mainMaxX = baseStartX;
+  }
+  const firstLaneStartY = Number.isFinite(mainMaxY) ? mainMaxY + laneGapFromMain : baseStartY;
+
+  // Group counterfactual nodes by branch_id in deterministic order
+  const nodesByBranch = new Map<string, WhatIfSwimlaneNodeInput[]>();
+  for (const n of whatIfNodes) {
+    const bid = !n.branch_id || n.branch_id.trim() === "" ? "main" : n.branch_id.trim();
+    if (bid === "main") continue;
+    const list = nodesByBranch.get(bid) ?? [];
+    list.push(n);
+    nodesByBranch.set(bid, list);
+  }
+
+  const branchOrder = Array.from(nodesByBranch.keys()).sort((a, b) => {
+    if (orderedBranchIds && orderedBranchIds.length > 0) {
+      const idxA = orderedBranchIds.indexOf(a);
+      const idxB = orderedBranchIds.indexOf(b);
+      if (idxA >= 0 && idxB >= 0 && idxA !== idxB) return idxA - idxB;
+      if (idxA >= 0) return -1;
+      if (idxB >= 0) return 1;
+    }
+    return a.localeCompare(b);
+  });
+
+  let currentLaneY = firstLaneStartY;
+
+  branchOrder.forEach((branchId, laneIndex) => {
+    const branchNodes = nodesByBranch.get(branchId) ?? [];
+    if (branchNodes.length === 0) return;
+
+    const branchCleanIds = new Set(branchNodes.map((n) => n.node_id.replace(/^#/, "")));
+    let pivotNodeId: string | null = null;
+
+    // 1. Detect mainline pivot node connected to this branch
+    for (const e of edges) {
+      const sClean = e.source_id.replace(/^#/, "");
+      const tClean = e.target_id.replace(/^#/, "");
+      if (branchCleanIds.has(tClean) && mainPosByCleanId.has(sClean)) {
+        pivotNodeId = sClean;
+        break;
+      }
+      if (branchCleanIds.has(sClean) && mainPosByCleanId.has(tClean)) {
+        pivotNodeId = tClean;
+        break;
+      }
+    }
+    if (!pivotNodeId) {
+      for (const bn of branchNodes) {
+        const refs = [
+          ...(bn.depends_on ?? []),
+          ...(bn.causes ?? []),
+          ...(bn.supports ?? []),
+          ...(bn.falsifies ?? []),
+          ...(bn.supersedes ?? []),
+        ];
+        const found = refs
+          .map((r) => r.replace(/^#/, ""))
+          .find((rClean) => mainPosByCleanId.has(rClean));
+        if (found) {
+          pivotNodeId = found;
+          break;
+        }
+      }
+    }
+
+    // 2. Build intra-branch DAG depth so branch nodes flow strictly Left -> Right
+    const incoming = new Map<string, string[]>();
+    for (const bn of branchNodes) {
+      incoming.set(bn.node_id.replace(/^#/, ""), []);
+    }
+    for (const e of edges) {
+      const sClean = e.source_id.replace(/^#/, "");
+      const tClean = e.target_id.replace(/^#/, "");
+      if (sClean !== tClean && branchCleanIds.has(sClean) && branchCleanIds.has(tClean)) {
+        const list = incoming.get(tClean)!;
+        if (!list.includes(sClean)) list.push(sClean);
+      }
+    }
+
+    const depthMemo = new Map<string, number>();
+    const visiting = new Set<string>();
+    const computeDepth = (cid: string): number => {
+      if (depthMemo.has(cid)) return depthMemo.get(cid)!;
+      if (visiting.has(cid)) return 0;
+      visiting.add(cid);
+      let d = 0;
+      for (const p of incoming.get(cid) ?? []) {
+        d = Math.max(d, computeDepth(p) + 1);
+      }
+      visiting.delete(cid);
+      depthMemo.set(cid, d);
+      return d;
+    };
+
+    const sortedBranchNodes = branchNodes
+      .map((n, idx) => ({
+        n,
+        cleanId: n.node_id.replace(/^#/, ""),
+        depth: computeDepth(n.node_id.replace(/^#/, "")),
+        idx,
+      }))
+      .sort((a, b) => {
+        if (a.depth !== b.depth) return a.depth - b.depth;
+        const etA = a.n.event_time ?? "9999-99-99";
+        const etB = b.n.event_time ?? "9999-99-99";
+        if (etA !== etB) return etA.localeCompare(etB);
+        if ((a.n.layer ?? 3) !== (b.n.layer ?? 3)) return (a.n.layer ?? 3) - (b.n.layer ?? 3);
+        return a.idx - b.idx;
+      });
+
+    // Partition into columns (max 2 rows per column so each swimlane stays a clean horizontal ribbon)
+    const maxRowsPerLaneCol = 2;
+    const colsByDepth = new Map<number, typeof sortedBranchNodes>();
+    for (const item of sortedBranchNodes) {
+      const list = colsByDepth.get(item.depth) ?? [];
+      list.push(item);
+      colsByDepth.set(item.depth, list);
+    }
+    const laneColumns: Array<typeof sortedBranchNodes> = [];
+    for (const dVal of Array.from(colsByDepth.keys()).sort((a, b) => a - b)) {
+      const group = colsByDepth.get(dVal)!;
+      for (let start = 0; start < group.length; start += maxRowsPerLaneCol) {
+        laneColumns.push(group.slice(start, start + maxRowsPerLaneCol));
+      }
+    }
+
+    const pivotPos = pivotNodeId ? mainPosByCleanId.get(pivotNodeId) : undefined;
+    const rawStartX = pivotPos
+      ? Math.max(
+          baseStartX,
+          Math.min(
+            mainMaxX,
+            Math.round(pivotPos.dx + (mainMaxX > mainMinX ? stepX * 0.18 : 0)),
+          ),
+        )
+      : baseStartX;
+
+    let laneMinX = Number.POSITIVE_INFINITY;
+    let laneMinY = Number.POSITIVE_INFINITY;
+    let laneMaxX = Number.NEGATIVE_INFINITY;
+    let laneMaxY = Number.NEGATIVE_INFINITY;
+    const nodeKeys: string[] = [];
+
+    laneColumns.forEach((colItems, colIdx) => {
+      colItems.forEach((item, rowIdx) => {
+        const dx = Math.round(rawStartX + colIdx * stepX);
+        const dy = Math.round(currentLaneY + rowIdx * rowStepY);
+        const key = `${item.cleanId}::${branchId}`;
+        nodeOffsets.set(key, { dx, dy });
+        nodeKeys.push(key);
+        laneMinX = Math.min(laneMinX, dx);
+        laneMinY = Math.min(laneMinY, dy);
+        laneMaxX = Math.max(laneMaxX, dx + (is3d ? 168 : 228));
+        laneMaxY = Math.max(laneMaxY, dy + (is3d ? 108 : 82));
+      });
+    });
+
+    swimlanes.push({
+      branchId,
+      pivotNodeId,
+      laneIndex,
+      localMinX: laneMinX,
+      localMinY: laneMinY,
+      localMaxX: laneMaxX,
+      localMaxY: laneMaxY,
+      nodeKeys,
+    });
+
+    const maxPlacedDy = laneColumns.reduce(
+      (acc, col) => Math.max(acc, currentLaneY + Math.max(0, col.length - 1) * rowStepY),
+      currentLaneY,
+    );
+    currentLaneY = maxPlacedDy + interLaneGap;
+  });
+
+  return { nodeOffsets, swimlanes };
+}
+
+
 

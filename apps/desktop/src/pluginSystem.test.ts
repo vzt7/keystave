@@ -168,6 +168,8 @@ test("KeystonePluginHost registers core and official plugins with slot mapping",
   // Check node decorators evaluation
   const decs = host.evaluateNodeDecorators(nodeB);
   assert.ok(decs.length > 0, "Decorators should evaluate on falsified node");
+  assert.ok(Boolean(decs[0].badgeText), "Decorator should include badgeText for 2D/3D canvas rendering");
+  assert.strictEqual(decs[0].colorHex, "#F43F5E", "Falsified risk decorator should use crimson #F43F5E");
 
   // Check dynamic editor token rules
   const rules = host.getDynamicEditorTokenRules();

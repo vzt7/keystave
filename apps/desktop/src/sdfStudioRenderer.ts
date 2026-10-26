@@ -1122,37 +1122,37 @@ void getThemeNodeMaterials(
 ) {
   float em = clamp(emphasisMix, 0.0, 1.0);
   if (theme == 1) {
-    // ── THEME 1: CELESTIAL SKY (Luminous Alabaster-Celadon Cloud & Jade Ceramic — high figure-ground contrast) ──
-    bodyAlbedo = mix(vec3(0.46, 0.58, 0.64), vec3(0.60, 0.72, 0.76), em);
-    skyColor = vec3(0.58, 0.78, 0.92);
-    groundColor = vec3(0.20, 0.38, 0.50);
+    // ── THEME 1: CELESTIAL SKY (Celadon-Emerald Jade Ceramic — unified with #10B981 nodes & edges) ──
+    bodyAlbedo = mix(vec3(0.32, 0.56, 0.50), vec3(0.46, 0.72, 0.64), em);
+    skyColor = vec3(0.48, 0.84, 0.74);
+    groundColor = vec3(0.14, 0.36, 0.34);
     roughness = 0.26;
     metallic = 0.14;
     sssStrength = 0.34;
   } else if (theme == 2) {
-    // ── THEME 2: CYBER METROPOLIS (Brushed Silver-Titanium Gunmetal & Neon Core — crisp silhouette against dark slab) ──
-    bodyAlbedo = mix(vec3(0.22, 0.27, 0.42), vec3(0.34, 0.41, 0.58), em);
-    skyColor = vec3(0.26, 0.68, 1.0);
-    groundColor = vec3(0.46, 0.12, 0.50);
+    // ── THEME 2: CYBER METROPOLIS (Electric Cyan-Anodized Titanium — unified with #06B6D4 nodes & edges) ──
+    bodyAlbedo = mix(vec3(0.14, 0.34, 0.44), vec3(0.22, 0.48, 0.60), em);
+    skyColor = vec3(0.20, 0.78, 0.96);
+    groundColor = vec3(0.08, 0.24, 0.36);
     roughness = 0.22;
     metallic = 0.46;
     sssStrength = 0.30;
   } else if (theme == 3) {
-    // ── THEME 3: MONUMENT OASIS (Warm Carved Sandstone-Terracotta & Turquoise/Gold) ──
-    bodyAlbedo = mix(vec3(0.50, 0.34, 0.27), vec3(0.64, 0.45, 0.36), em);
-    skyColor = vec3(0.72, 0.56, 0.42);
-    groundColor = vec3(0.14, 0.44, 0.48);
-    roughness = 0.44;
-    metallic = 0.12;
-    sssStrength = 0.24;
+    // ── THEME 3: MONUMENT OASIS (Oasis Turquoise-Jade & Patinated Stone — unified with #14B8A6 nodes & edges) ──
+    bodyAlbedo = mix(vec3(0.22, 0.44, 0.42), vec3(0.32, 0.58, 0.55), em);
+    skyColor = vec3(0.38, 0.76, 0.72);
+    groundColor = vec3(0.14, 0.34, 0.32);
+    roughness = 0.36;
+    metallic = 0.16;
+    sssStrength = 0.28;
   } else {
-    // ── THEME 0: DEEP COSMOS (Anodized Starlight Titanium-Blue & Brass/Cyan Orrery) ──
-    bodyAlbedo = mix(vec3(0.19, 0.25, 0.42), vec3(0.30, 0.38, 0.56), em);
-    skyColor = vec3(0.44, 0.70, 1.0);
-    groundColor = vec3(0.14, 0.20, 0.38);
+    // ── THEME 0: DEEP COSMOS (Astral Cyan-Titanium Orrery — unified with #38BDF8 nodes & edges) ──
+    bodyAlbedo = mix(vec3(0.16, 0.30, 0.48), vec3(0.26, 0.44, 0.64), em);
+    skyColor = vec3(0.36, 0.74, 1.0);
+    groundColor = vec3(0.10, 0.22, 0.38);
     roughness = 0.22;
-    metallic = 0.54;
-    sssStrength = 0.24;
+    metallic = 0.50;
+    sssStrength = 0.26;
   }
 }
 
@@ -1243,6 +1243,10 @@ void main() {
     metallic = mix(pMetal, metallic, smoothM);
     sssStrength = mix(pSss, sssStrength, smoothM);
   }
+
+  // Harmonize sculpture body albedo with the node's live status/theme accent color so 3D node body,
+  // glowing core, caption badge dot, and connected causal edges always share one visual identity
+  bodyAlbedo = mix(bodyAlbedo, statusCol * (0.54 + 0.16 * emphasisMix), 0.38);
 
   bool isAccentPart = hitMat > 1.5;
   vec3 albedo = isAccentPart ? mix(statusCol, vec3(1.0), 0.16) : bodyAlbedo;

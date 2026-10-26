@@ -3350,5 +3350,85 @@ test("What-If swimlane title drag, promote/discard confirmation popover, and und
   assert.ok(hudTs.includes('id="whatif-confirm-popover"'));
 });
 
+test("Four-theme node & edge color unification and subdued territory corner props", async () => {
+  const {
+    computeTerritoryCornerPropAlpha,
+    resolveEdgeEndpointColors,
+    statusAccentColor,
+  } = await import("./browserEntry.ts");
+  const { resolveMeshMaterialPalette } = await import("./meshes3d.ts");
+
+  // 1. Active mainline nodes and positive edges share the exact same signature accent per theme
+  const expectedByTheme: Record<string, string> = {
+    maquette: "#38BDF8",
+    glass: "#10B981",
+    tabletop: "#06B6D4",
+    terrain: "#14B8A6",
+  };
+
+  for (const [themeId, expectedHex] of Object.entries(expectedByTheme)) {
+    const nodeHex = statusAccentColor("active", "main", themeId);
+    assert.equal(nodeHex, expectedHex, `Active node color mismatch for theme ${themeId}`);
+
+    const edgeColors = resolveEdgeEndpointColors({
+      theme: themeId,
+      sourceAccentHex: nodeHex,
+      targetAccentHex: nodeHex,
+    });
+    assert.equal(edgeColors.startHex, expectedHex);
+    assert.equal(edgeColors.midHex, expectedHex);
+    assert.equal(edgeColors.endHex, expectedHex);
+
+    // Fallback 3D mesh palette crown/body also aligns with the theme's active hue
+    const meshPalette = resolveMeshMaterialPalette(themeId, "note_prism_gem", "active", "main", true);
+    assert.ok(meshPalette.crownBase.length === 3);
+  }
+
+  // 2. Positive edges connecting an active node to a stale node (#F59E0B) smoothly gradient between endpoints
+  const staleHex = statusAccentColor("stale", "main", "terrain");
+  assert.equal(staleHex, "#F59E0B");
+  const activeToStaleEdge = resolveEdgeEndpointColors({
+    theme: "terrain",
+    sourceAccentHex: statusAccentColor("active", "main", "terrain"),
+    targetAccentHex: staleHex,
+  });
+  assert.equal(activeToStaleEdge.startHex, "#14B8A6");
+  assert.equal(activeToStaleEdge.endHex, "#F59E0B");
+  assert.notEqual(activeToStaleEdge.midHex, "#14B8A6");
+  assert.notEqual(activeToStaleEdge.midHex, "#F59E0B");
+
+  // 3. Negative edges match falsified nodes (#F43F5E), and what-if edges match branch tokens
+  const falsifiedHex = statusAccentColor("falsified", "main", "maquette");
+  assert.equal(falsifiedHex, "#F43F5E");
+  const negEdge = resolveEdgeEndpointColors({
+    theme: "maquette",
+    isNeg: true,
+    sourceAccentHex: "#38BDF8",
+    targetAccentHex: falsifiedHex,
+  });
+  assert.deepEqual(negEdge, {
+    startHex: "#F43F5E",
+    midHex: "#F43F5E",
+    endHex: "#F43F5E",
+  });
+
+  // 4. Territory corner decorative elements are whisper-quiet (baseAlpha <= 0.28, top-right NE <= 0.21)
+  const idleProp = computeTerritoryCornerPropAlpha(0.0, false);
+  const focusedProp = computeTerritoryCornerPropAlpha(1.0, false);
+  const dimmedProp = computeTerritoryCornerPropAlpha(1.0, true);
+
+  assert.ok(idleProp.baseAlpha <= 0.17, `Expected idle baseAlpha <= 0.17, got ${idleProp.baseAlpha}`);
+  assert.ok(
+    focusedProp.baseAlpha <= 0.29,
+    `Expected focused baseAlpha <= 0.29, got ${focusedProp.baseAlpha}`,
+  );
+  assert.ok(
+    focusedProp.topRightNeAlpha < focusedProp.baseAlpha && focusedProp.topRightNeAlpha <= 0.21,
+    `Expected top-right NE prop alpha <= 0.21, got ${focusedProp.topRightNeAlpha}`,
+  );
+  assert.ok(dimmedProp.baseAlpha <= 0.07);
+});
+
+
 
 

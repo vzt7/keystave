@@ -960,12 +960,26 @@ export function resolveMeshMaterialPalette(
 ): ThemeMeshMaterialPalette {
   const isWhatIf = branchId !== "main";
 
-  // Single status/archetype accent identity
-  let accentHex = "#10B981"; // Fact emerald
-  let coreHex = "#34D399";
+  // Unified theme-aware active node & edge accent identity (`maquette` #38BDF8, `glass` #10B981, `tabletop` #06B6D4, `terrain` #14B8A6)
+  let accentHex =
+    theme === "glass"
+      ? "#10B981"
+      : theme === "tabletop"
+        ? "#06B6D4"
+        : theme === "terrain"
+          ? "#14B8A6"
+          : "#38BDF8";
+  let coreHex =
+    theme === "glass"
+      ? "#34D399"
+      : theme === "tabletop"
+        ? "#22D3EE"
+        : theme === "terrain"
+          ? "#2DD4BF"
+          : "#7DD3FC";
 
   if (effectiveStatus === "falsified" || archetype === "falsified_relic") {
-    accentHex = "#E14D43";
+    accentHex = "#F43F5E";
     coreHex = "#FB7185";
   } else if (effectiveStatus === "stale") {
     accentHex = "#F59E0B";
@@ -974,15 +988,6 @@ export function resolveMeshMaterialPalette(
     const wiToken = resolveWhatIfBranchVisualToken(branchId);
     accentHex = wiToken.accentHex;
     coreHex = wiToken.textHex;
-  } else if (archetype === "note_prism_gem") {
-    accentHex = "#0EA5E9";
-    coreHex = "#7DD3FC";
-  } else if (archetype === "decision_citadel") {
-    accentHex = "#6366F1";
-    coreHex = "#A5B4FC";
-  } else if (archetype === "principle_sanctuary") {
-    accentHex = "#D4AF37";
-    coreHex = "#FDE68A";
   }
 
   // Theme B: `glass` (Frosted Translucent Glass + Glowing Inner Core)

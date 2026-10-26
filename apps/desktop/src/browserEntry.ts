@@ -2182,30 +2182,90 @@ export function hexToRgba(hex: string, alpha: number): string {
   return hex;
 }
 
+export interface EdgeEndpointColorPair {
+  startHex: string;
+  midHex: string;
+  endHex: string;
+}
+
+export interface ResolveEdgeEndpointColorsInput {
+  theme: string;
+  prevTheme?: string;
+  themeMix?: number;
+  isDimmed?: boolean;
+  isNeg?: boolean;
+  isWhatIf?: boolean;
+  branchId?: string;
+  sourceAccentHex?: string;
+  targetAccentHex?: string;
+}
+
+/**
+ * Resolves unified endpoint & midpoint colors for causal edges in both 2D and 3D modes so
+ * edges and their connected nodes always share a coherent visual identity across all 4 themes:
+ * - Dimmed (outside active file scope): `#52525B`
+ * - Negative (`! falsifies` / `! supersedes`): `#F43F5E` (matches falsified node `#F43F5E`)
+ * - Counterfactual (`what-if/*`): branch palette `accentHex` (matches what-if node `accentHex`)
+ * - Positive mainline edges: smooth gradient from source node's live `smoothAccent` (`startHex`)
+ *   to target node's live `smoothAccent` (`endHex`), defaulting to the active theme's node accent
+ *   (`maquette` `#38BDF8`, `glass` `#10B981`, `tabletop` `#06B6D4`, `terrain` `#14B8A6`).
+ */
+export function resolveEdgeEndpointColors(
+  input: ResolveEdgeEndpointColorsInput,
+): EdgeEndpointColorPair {
+  if (input.isDimmed) {
+    return { startHex: "#52525B", midHex: "#52525B", endHex: "#52525B" };
+  }
+  if (input.isNeg) {
+    return { startHex: "#F43F5E", midHex: "#F43F5E", endHex: "#F43F5E" };
+  }
+  if (input.isWhatIf) {
+    const wiHex = getWhatIfBranchVisualToken(input.branchId ?? "what-if/default").accentHex;
+    return { startHex: wiHex, midHex: wiHex, endHex: wiHex };
+  }
+  const mix = input.themeMix ?? 1.0;
+  const fromTheme = input.prevTheme ?? input.theme;
+  const themeDefaultHex =
+    mix < 0.999 && fromTheme !== input.theme
+      ? lerpHexColor(
+          statusAccentColor("active", "main", fromTheme),
+          statusAccentColor("active", "main", input.theme),
+          mix,
+        )
+      : statusAccentColor("active", "main", input.theme);
+  const startHex = input.sourceAccentHex || themeDefaultHex;
+  const endHex = input.targetAccentHex || themeDefaultHex;
+  const midHex = startHex === endHex ? startHex : lerpHexColor(startHex, endHex, 0.5);
+  return { startHex, midHex, endHex };
+}
+
 function createEdgeGradientOrColor(
   ctx: CanvasRenderingContext2D,
   startX: number,
   startY: number,
   endX: number,
   endY: number,
-  colorHex: string,
+  colors: string | EdgeEndpointColorPair,
   profile: EdgeEndpointFadeProfile,
   alphaScale = 1.0,
 ): string | CanvasGradient {
+  const startHex = typeof colors === "string" ? colors : colors.startHex;
+  const midHex = typeof colors === "string" ? colors : colors.midHex;
+  const endHex = typeof colors === "string" ? colors : colors.endHex;
   const a0 = profile.startAlpha * alphaScale;
   const aMid = profile.midAlpha * alphaScale;
   const a1 = profile.endAlpha * alphaScale;
   if (
     typeof ctx.createLinearGradient !== "function" ||
-    Math.abs(a0 - a1) < 0.012 ||
+    (Math.abs(a0 - a1) < 0.012 && startHex === endHex) ||
     Math.hypot(endX - startX, endY - startY) < 1
   ) {
-    return hexToRgba(colorHex, (a0 + a1) * 0.5);
+    return hexToRgba(midHex, (a0 + a1) * 0.5);
   }
   const grad = ctx.createLinearGradient(startX, startY, endX, endY);
-  grad.addColorStop(0.0, hexToRgba(colorHex, a0));
-  grad.addColorStop(0.5, hexToRgba(colorHex, aMid));
-  grad.addColorStop(1.0, hexToRgba(colorHex, a1));
+  grad.addColorStop(0.0, hexToRgba(startHex, a0));
+  grad.addColorStop(0.5, hexToRgba(midHex, aMid));
+  grad.addColorStop(1.0, hexToRgba(endHex, a1));
   return grad;
 }
 const nodeHoverLiftMap = new Map<string, number>();
@@ -5451,6 +5511,14 @@ function syncUnifiedToolbarDropdownUi() {
       btn.classList.toggle("active", btn.dataset.themeOpt === activeThemeId);
     });
     syncMenuHoverPillIfIdle(themeMenuEl);
+  }
+  if (typeof document !== "undefined") {
+    const activeThemeHex = statusAccentColor("active", "main", activeThemeId);
+    document
+      .querySelectorAll<HTMLElement>("#graph-legend-bar .dot.emerald, #canvas-help-popover .dot.emerald")
+      .forEach((dotEl) => {
+        dotEl.style.backgroundColor = activeThemeHex;
+      });
   }
 
   // 3. Sync 2D/3D/View Button & Droplist
@@ -13658,7 +13726,7 @@ function drawScreenBackdrop(
 
 function render2DWorkflowScene(
   ctx: CanvasRenderingContext2D,
-  _theme: string,
+  theme: string,
   animTick: number,
   activelyDraggedNodeId: string | null = null,
   viewportW = 1280,
@@ -13888,7 +13956,14 @@ function render2DWorkflowScene(
 
     const cleanId = n.node_id.replace(/^#/, "");
     const branchFocus = computeNodeBranchFocusProfile(cleanId, n.branch_id, branchFocusCtx);
-    const targetAccentHex = statusAccentColor(effectiveStatus, n.branch_id);
+    const targetAccentHex =
+      themeTransitionMix < 0.999 && themeTransitionFrom !== theme
+        ? lerpHexColor(
+            statusAccentColor(effectiveStatus, n.branch_id, themeTransitionFrom),
+            statusAccentColor(effectiveStatus, n.branch_id, theme),
+            themeTransitionMix,
+          )
+        : statusAccentColor(effectiveStatus, n.branch_id, theme);
     const temporalKey = `${cleanId}::${n.branch_id}`;
     const temporalState = stepNodeTemporalTransition(
       nodeTemporalStateMap.get(temporalKey),
@@ -14467,15 +14542,18 @@ function render2DWorkflowScene(
     const smoothParticle = prevParticle + (targetParticle - prevParticle) * 0.18;
     edgeParticleMixMap.set(edgeKey, smoothParticle);
 
-    const wireColor = touchesOtherDoc
-      ? "#52525B"
-      : isNeg
-        ? "#F43F5E"
-        : wiEdgeToken
-          ? wiEdgeToken.accentHex
-          : isCrossDoc
-            ? "#F59E0B"
-            : "#6366F1";
+    const edgeColors = resolveEdgeEndpointColors({
+      theme,
+      prevTheme: themeTransitionFrom,
+      themeMix: themeTransitionMix,
+      isDimmed: touchesOtherDoc,
+      isNeg,
+      isWhatIf,
+      branchId: e.branch_id,
+      sourceAccentHex: s.smoothAccent,
+      targetAccentHex: tNode.smoothAccent,
+    });
+    const wireColor = edgeColors.midHex;
 
     const fanEdgeId = `${sClean}->${tClean}::${e.branch_id}`;
     const portPair = resolvedPortPairByEdge.get(fanEdgeId);
@@ -14540,7 +14618,7 @@ function render2DWorkflowScene(
       sy,
       tx,
       ty,
-      wireColor,
+      edgeColors,
       fadeProfile,
       1.0,
     );
@@ -14567,7 +14645,7 @@ function render2DWorkflowScene(
     if (wiEdgeToken && s.node.branch_id === "main" && edgeTemporalPresence > 0.15) {
       ctx.save();
       ctx.globalAlpha = Math.min(0.95, fadeProfile.startAlpha * 1.25);
-      ctx.strokeStyle = wireColor;
+      ctx.strokeStyle = edgeColors.startHex;
       ctx.lineWidth = 1.35;
       ctx.beginPath();
       ctx.arc(sx, sy, 6.2, 0, Math.PI * 2);
@@ -14582,9 +14660,16 @@ function render2DWorkflowScene(
         Math.min(0.96, smoothParticle * 0.96) * edgeTemporalPresence * pWeight;
       if (particleAlpha > 0.02) {
         const p = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, tPulse);
+        const pulseTint = wiEdgeToken
+          ? wiEdgeToken.textHex
+          : lerpHexColor(
+              lerpHexColor(edgeColors.startHex, edgeColors.endHex, tPulse),
+              "#F8FAFC",
+              0.45,
+            );
         ctx.save();
         ctx.globalAlpha = particleAlpha;
-        ctx.fillStyle = wiEdgeToken ? wiEdgeToken.textHex : "#F4F4F6";
+        ctx.fillStyle = pulseTint;
         ctx.beginPath();
         ctx.arc(
           p.x,
@@ -15859,31 +15944,6 @@ function render3DIsometricSandboxScene(
   }
 
   // ── Layer 2: Shadowless 3D Causal Light-Threads (无地面投影 · 纯净悬空流光能量弧) ──
-  const resolveEdgePipeColorForTheme = (
-    th: string,
-    isNeg: boolean,
-    isWhatIf: boolean,
-    isCrossDoc: boolean,
-    branchId: string,
-  ): string => {
-    if (isNeg) {
-      return th === "terrain" ? "#FB7185" : th === "tabletop" ? "#F43F5E" : "#F87171";
-    }
-    if (isWhatIf) {
-      return getWhatIfBranchVisualToken(branchId).accentHex;
-    }
-    if (isCrossDoc) {
-      return "#FBBF24";
-    }
-    return th === "glass"
-      ? "#10B981"
-      : th === "tabletop"
-        ? "#06B6D4"
-        : th === "terrain"
-          ? "#F59E0B"
-          : "#38BDF8";
-  };
-
   const sceneSculptureObstacles3D: SculptureObstacle3D[] = sortedModels
     .filter(([, item]) => item.temporalPresence >= 0.15)
     .map(([, item]) => ({
@@ -15982,13 +16042,18 @@ function render3DIsometricSandboxScene(
     const smoothParticle = prevParticle + (targetParticle - prevParticle) * 0.18;
     edgeParticleMixMap.set(edgeKey, smoothParticle);
 
-    const pipeColor = isEdgeOutsideActiveFile
-      ? "#52525B"
-      : lerpHexColor(
-          resolveEdgePipeColorForTheme(themeTransitionFrom, isNeg, isWhatIf, isCrossDoc, e.branch_id),
-          resolveEdgePipeColorForTheme(theme, isNeg, isWhatIf, isCrossDoc, e.branch_id),
-          themeTransitionMix,
-        );
+    const edgeColors = resolveEdgeEndpointColors({
+      theme,
+      prevTheme: themeTransitionFrom,
+      themeMix: themeTransitionMix,
+      isDimmed: isEdgeOutsideActiveFile,
+      isNeg,
+      isWhatIf,
+      branchId: e.branch_id,
+      sourceAccentHex: s.smoothAccent,
+      targetAccentHex: tNode.smoothAccent,
+    });
+    const pipeColor = edgeColors.midHex;
 
     // Keep unselected edges clearly visible as structural context; fade out highlight toward unhighlighted endpoint
     const peakEdgeAlpha = isEdgeOutsideActiveFile ? 0.14 : 0.26 + smoothHighlight * 0.70;
@@ -16048,7 +16113,7 @@ function render3DIsometricSandboxScene(
       startY,
       endX,
       endY,
-      pipeColor,
+      edgeColors,
       fadeProfile,
       0.18 + smoothHighlight * 0.10,
     );
@@ -16074,7 +16139,7 @@ function render3DIsometricSandboxScene(
       startY,
       endX,
       endY,
-      pipeColor,
+      edgeColors,
       fadeProfile,
       1.0,
     );
@@ -16086,9 +16151,6 @@ function render3DIsometricSandboxScene(
     } else if (wiEdgeToken) {
       ctx.setLineDash(wiEdgeToken.edgeDashPattern);
       ctx.lineDashOffset = -(animTick * 18);
-    } else if (theme === "terrain") {
-      ctx.setLineDash([8, 3.5]);
-      ctx.lineDashOffset = -(animTick * 12);
     }
     ctx.beginPath();
     ctx.moveTo(startX, startY);
@@ -16108,7 +16170,7 @@ function render3DIsometricSandboxScene(
     if (wiEdgeToken && s.node.branch_id === "main" && edgeTemporalPresence > 0.15) {
       ctx.save();
       ctx.globalAlpha = Math.min(0.95, fadeProfile.startAlpha * 1.25);
-      ctx.strokeStyle = pipeColor;
+      ctx.strokeStyle = edgeColors.startHex;
       ctx.lineWidth = 1.35;
       ctx.beginPath();
       ctx.arc(startX, startY, 5.8, 0, Math.PI * 2);
@@ -16118,13 +16180,14 @@ function render3DIsometricSandboxScene(
 
     // Pass 3: Theme-Coordinated 3D Emitter/Receiver Terminals, Relation Badge & Directional Chevron
     if (smoothHighlight > 0.20 && edgeTemporalPresence > 0.1) {
-      ctx.fillStyle = pipeColor;
       const termR = 1.6 + smoothHighlight * 0.75;
+      ctx.fillStyle = edgeColors.startHex;
       ctx.globalAlpha = fadeProfile.startAlpha;
       ctx.beginPath();
       ctx.arc(startX, startY, termR, 0, Math.PI * 2);
       ctx.fill();
 
+      ctx.fillStyle = edgeColors.endHex;
       ctx.globalAlpha = fadeProfile.endAlpha;
       ctx.beginPath();
       ctx.arc(endX, endY, termR, 0, Math.PI * 2);
@@ -16155,7 +16218,7 @@ function render3DIsometricSandboxScene(
       const tangAngle = Math.atan2(pNear.y - pPrev.y, pNear.x - pPrev.x);
       const chevLen = 3.8 + smoothHighlight * 1.5;
       ctx.globalAlpha = sampleEdgeFadeAlphaAtT(fadeProfile, 0.82);
-      ctx.strokeStyle = pipeColor;
+      ctx.strokeStyle = edgeColors.endHex;
       ctx.lineWidth = 1.1 + smoothHighlight * 0.45;
       ctx.beginPath();
       ctx.moveTo(
@@ -16228,6 +16291,7 @@ function render3DIsometricSandboxScene(
           endY,
           pPhase,
         );
+        const sampleColor = lerpHexColor(edgeColors.startHex, edgeColors.endHex, pPhase);
         const falloff = tIdx === 0 ? 1.0 : tIdx === 1 ? 0.52 : 0.24;
         const rCore =
           (1.75 + smoothHighlight * 0.80) * (1 - tIdx * 0.24) * (0.65 + 0.35 * pWeight);
@@ -16235,7 +16299,7 @@ function render3DIsometricSandboxScene(
         ctx.save();
         if (tIdx === 0) {
           ctx.globalAlpha = weightedParticleAlpha * 0.32;
-          ctx.fillStyle = pipeColor;
+          ctx.fillStyle = sampleColor;
           ctx.beginPath();
           ctx.arc(
             orb.x,
@@ -16247,7 +16311,7 @@ function render3DIsometricSandboxScene(
           ctx.fill();
         }
         ctx.globalAlpha = weightedParticleAlpha * falloff;
-        ctx.fillStyle = tIdx === 0 ? "#FAF9F5" : pipeColor;
+        ctx.fillStyle = tIdx === 0 ? "#FAF9F5" : sampleColor;
         ctx.beginPath();
         ctx.arc(orb.x, orb.y, rCore, 0, Math.PI * 2);
         ctx.fill();
@@ -16380,12 +16444,26 @@ function render3DIsometricSandboxScene(
 }
 
 /**
- * 3D Peripheral Environmental Diorama Props rendered on the corners/edges of each territory island:
- * - `maquette` (宇宙星轨 Deep Cosmos): Deep-Space Radio Telescope Dish + Floating Astral Crystal Cluster
- * - `glass` (天空浮岛 Celestial Sky): 3D Twilight Cloud Cushions + Sacred Wind Bonsai + Floating Sky Lantern
- * - `tabletop` (赛博夜城 Cyber Metropolis): Peripheral Neon Micro-Skyscrapers + Holo-Billboard + Square Helipad `H`
- * - `terrain` (纪念碑绿洲 Monument Oasis): Stepped Sandstone Ziggurat Pyramid + Oasis Palm & Diamond Basin
+ * Subtle, low-relief (`Z = 0..6`) peripheral architectural watermarks rendered on the corners
+ * of each territory island (`propAlpha = 0.16..0.28`, with an extra `0.72` attenuation on the
+ * top-right `NE` corner so decorative elements never compete with or resemble interactive 3D nodes):
+ * - `maquette` (宇宙星轨 Deep Cosmos): Low ground-level Astrolabe Calibration Dial + Muted Slate Shards
+ * - `glass` (天空浮岛 Celestial Sky): Whisper-faint Mist Cushion Wisp + Low Celadon Terrace Shrub
+ * - `tabletop` (赛博夜城 Cyber Metropolis): Ground-level Chamfered Cyber Hatch Pad + SW Helipad `H`
+ * - `terrain` (纪念碑绿洲 Monument Oasis): Sunken 2-Step Sandstone Courtyard Plinth + SW Oasis Basin
  */
+export function computeTerritoryCornerPropAlpha(focusAlpha: number, isDimmed = false): {
+  baseAlpha: number;
+  topRightNeAlpha: number;
+} {
+  const clampedFocus = Math.max(0, Math.min(1, Number.isFinite(focusAlpha) ? focusAlpha : 0));
+  const baseAlpha = isDimmed ? 0.06 : 0.16 + clampedFocus * 0.12;
+  return {
+    baseAlpha,
+    topRightNeAlpha: baseAlpha * 0.72,
+  };
+}
+
 function drawTerritorySceneProps3D(
   ctx: CanvasRenderingContext2D,
   theme: string,
@@ -16398,7 +16476,7 @@ function drawTerritorySceneProps3D(
   animTick: number,
   isDimmed = false,
 ) {
-  const propAlpha = isDimmed ? 0.14 : 0.56 + focusAlpha * 0.36;
+  const { baseAlpha: propAlpha } = computeTerritoryCornerPropAlpha(focusAlpha, isDimmed);
   ctx.save();
   ctx.globalAlpha *= propAlpha;
 
@@ -16410,124 +16488,87 @@ function drawTerritorySceneProps3D(
   const seY = maxY - 32;
 
   if (theme === "glass") {
-    // ── 天空浮岛 (Celestial Sky Sanctuary): Twilight Celadon Cloud Clusters, Wind Bonsai & Floating Lantern ──
+    // ── 天空浮岛 (Celestial Sky Sanctuary): Whisper-faint Mist Wisp & Low Terrace Bonsai (zero bright floating lantern) ──
     const drawCloudCluster = (wx: number, wy: number, wz: number, scale: number) => {
       const c0 = rig.projectPoint(wx, wy, wz);
-      const cL = rig.projectPoint(wx - 12 * scale, wy + 4 * scale, wz - 2);
-      const cR = rig.projectPoint(wx + 13 * scale, wy - 3 * scale, wz - 1);
-      ctx.fillStyle = "rgba(56, 128, 148, 0.42)";
+      const cL = rig.projectPoint(wx - 10 * scale, wy + 3 * scale, wz - 1);
+      const cR = rig.projectPoint(wx + 11 * scale, wy - 2.5 * scale, wz - 0.5);
+      ctx.fillStyle = "rgba(42, 98, 116, 0.34)";
       ctx.beginPath();
-      ctx.arc(c0.x, c0.y + 3 * scale, 10 * scale, 0, Math.PI * 2);
-      ctx.arc(cL.x, cL.y + 2 * scale, 7.5 * scale, 0, Math.PI * 2);
-      ctx.arc(cR.x, cR.y + 2 * scale, 8 * scale, 0, Math.PI * 2);
+      ctx.arc(c0.x, c0.y + 2 * scale, 8.5 * scale, 0, Math.PI * 2);
+      ctx.arc(cL.x, cL.y + 1.5 * scale, 6.4 * scale, 0, Math.PI * 2);
+      ctx.arc(cR.x, cR.y + 1.5 * scale, 6.8 * scale, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = "rgba(165, 205, 215, 0.72)";
+      ctx.fillStyle = "rgba(136, 184, 196, 0.46)";
       ctx.beginPath();
-      ctx.arc(c0.x, c0.y, 10.5 * scale, 0, Math.PI * 2);
-      ctx.arc(cL.x, cL.y, 7.8 * scale, 0, Math.PI * 2);
-      ctx.arc(cR.x, cR.y, 8.2 * scale, 0, Math.PI * 2);
+      ctx.arc(c0.x, c0.y, 8.8 * scale, 0, Math.PI * 2);
+      ctx.arc(cL.x, cL.y, 6.6 * scale, 0, Math.PI * 2);
+      ctx.arc(cR.x, cR.y, 7.0 * scale, 0, Math.PI * 2);
       ctx.fill();
     };
 
-    const bob1 = Math.sin(animTick * 1.3 + minX * 0.01) * 3.5;
-    const bob2 = Math.cos(animTick * 1.1 + minY * 0.01) * 3.5;
-    drawCloudCluster(neX, neY, 6 + bob1, 1.0);
-    drawCloudCluster(swX, swY, 4 + bob2, 0.85);
+    const bob1 = Math.sin(animTick * 0.9 + minX * 0.01) * 1.5;
+    const bob2 = Math.cos(animTick * 0.8 + minY * 0.01) * 1.5;
+    ctx.save();
+    ctx.globalAlpha *= 0.72;
+    drawCloudCluster(neX, neY, 2 + bob1, 0.72);
+    ctx.restore();
+    drawCloudCluster(swX, swY, 2 + bob2, 0.76);
 
-    // Floating Golden Sky Lantern above NE cloud
-    const lanternPt = rig.projectPoint(neX - 6, neY - 4, 22 + bob1 * 1.4);
-    ctx.fillStyle = "#FDE68A";
-    ctx.strokeStyle = "#D97706";
-    ctx.lineWidth = 0.9;
-    drawRoundedRect(ctx, lanternPt.x - 3.2, lanternPt.y - 4.5, 6.4, 9, 2.5);
-    ctx.fill();
-    ctx.stroke();
-
-    // Sacred Wind Bonsai Pine on SE terrace corner
+    // Low Celadon Bonsai Shrub on SE terrace corner (capped at Z <= 8)
     const bBase = rig.projectPoint(seX, seY, 0);
-    const bTrunk = rig.projectPoint(seX + 3, seY - 2, 12);
-    const bCanopy1 = rig.projectPoint(seX + 5, seY - 3, 15);
-    const bCanopy2 = rig.projectPoint(seX - 4, seY + 2, 11);
-    ctx.strokeStyle = "#785A46";
-    ctx.lineWidth = 2.2;
+    const bTrunk = rig.projectPoint(seX + 2, seY - 1.5, 6);
+    const bCanopy1 = rig.projectPoint(seX + 3.5, seY - 2, 8);
+    const bCanopy2 = rig.projectPoint(seX - 3, seY + 1.5, 6);
+    ctx.strokeStyle = "rgba(108, 84, 68, 0.65)";
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(bBase.x, bBase.y);
-    ctx.quadraticCurveTo(bBase.x - 3, (bBase.y + bTrunk.y) * 0.5, bTrunk.x, bTrunk.y);
+    ctx.quadraticCurveTo(bBase.x - 2, (bBase.y + bTrunk.y) * 0.5, bTrunk.x, bTrunk.y);
     ctx.stroke();
-    ctx.fillStyle = "#0D9488";
+    ctx.fillStyle = "rgba(16, 148, 120, 0.55)";
     ctx.beginPath();
-    ctx.ellipse(bCanopy1.x, bCanopy1.y, 11, 5.5, 0, 0, Math.PI * 2);
-    ctx.ellipse(bCanopy2.x, bCanopy2.y, 8.5, 4.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#2DD4BF";
-    ctx.beginPath();
-    ctx.ellipse(bCanopy1.x - 1, bCanopy1.y - 1.5, 7.5, 3.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(bCanopy1.x, bCanopy1.y, 8.5, 4.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(bCanopy2.x, bCanopy2.y, 6.8, 3.4, 0, 0, Math.PI * 2);
     ctx.fill();
   } else if (theme === "tabletop") {
-    // ── 赛博夜城 (Cyber Metropolis): Peripheral Micro-Skyscraper, Holo-Billboard & Square Helipad `H` ──
-    const drawMiniTower = (wx: number, wy: number, halfW: number, height: number, neonColor: string) => {
-      const b1 = rig.projectPoint(wx + halfW, wy - halfW, 0);
-      const b2 = rig.projectPoint(wx + halfW, wy + halfW, 0);
-      const b3 = rig.projectPoint(wx - halfW, wy + halfW, 0);
-      const t0 = rig.projectPoint(wx - halfW, wy - halfW, height);
-      const t1 = rig.projectPoint(wx + halfW, wy - halfW, height);
-      const t2 = rig.projectPoint(wx + halfW, wy + halfW, height);
-      const t3 = rig.projectPoint(wx - halfW, wy + halfW, height);
-
-      ctx.fillStyle = "#0F172A";
-      ctx.strokeStyle = neonColor;
-      ctx.lineWidth = 0.85;
-      ctx.beginPath();
-      ctx.moveTo(b3.x, b3.y);
-      ctx.lineTo(b2.x, b2.y);
-      ctx.lineTo(t2.x, t2.y);
-      ctx.lineTo(t3.x, t3.y);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = "#1E293B";
-      ctx.beginPath();
-      ctx.moveTo(b1.x, b1.y);
-      ctx.lineTo(b2.x, b2.y);
-      ctx.lineTo(t2.x, t2.y);
-      ctx.lineTo(t1.x, t1.y);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = "#090D1A";
-      ctx.beginPath();
-      ctx.moveTo(t0.x, t0.y);
-      ctx.lineTo(t1.x, t1.y);
-      ctx.lineTo(t2.x, t2.y);
-      ctx.lineTo(t3.x, t3.y);
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-    };
-
-    drawMiniTower(neX, neY, 9, 26, "rgba(6, 182, 212, 0.7)");
-    drawMiniTower(neX - 18, neY + 8, 7, 17, "rgba(217, 70, 239, 0.65)");
-
-    // Floating Holographic Billboard above NE mini-towers
-    const holoZ = 33 + Math.sin(animTick * 2.0) * 1.5;
-    const hL = rig.projectPoint(neX - 16, neY, holoZ);
-    const hR = rig.projectPoint(neX + 6, neY, holoZ);
-    ctx.fillStyle = "rgba(6, 182, 212, 0.16)";
-    ctx.strokeStyle = "#22D3EE";
-    ctx.lineWidth = 1;
-    drawRoundedRect(ctx, Math.min(hL.x, hR.x), hL.y - 8, Math.max(18, Math.abs(hR.x - hL.x)), 10, 2);
+    // ── 赛博夜城 (Cyber Metropolis): Ground-level Chamfered Cyber Hatch Pad (NE) & SW Helipad `H` (zero tall NE towers/billboards) ──
+    ctx.save();
+    ctx.globalAlpha *= 0.72;
+    const padR = 9.5;
+    const ne0 = rig.projectPoint(neX - padR, neY - padR, 0.8);
+    const ne1 = rig.projectPoint(neX + padR, neY - padR, 0.8);
+    const ne2 = rig.projectPoint(neX + padR, neY + padR, 0.8);
+    const ne3 = rig.projectPoint(neX - padR, neY + padR, 0.8);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
+    ctx.strokeStyle = "rgba(6, 182, 212, 0.42)";
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(ne0.x, ne0.y);
+    ctx.lineTo(ne1.x, ne1.y);
+    ctx.lineTo(ne2.x, ne2.y);
+    ctx.lineTo(ne3.x, ne3.y);
+    ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Square Chamfered Cyber Helipad `H` on SW Plaza Corner (zero circular rings)
-    const hp0 = rig.projectPoint(swX - 11, swY - 11, 0.6);
-    const hp1 = rig.projectPoint(swX + 11, swY - 11, 0.6);
-    const hp2 = rig.projectPoint(swX + 11, swY + 11, 0.6);
-    const hp3 = rig.projectPoint(swX - 11, swY + 11, 0.6);
-    ctx.strokeStyle = "rgba(6, 182, 212, 0.55)";
-    ctx.lineWidth = 1.0;
+    const ventL = rig.projectPoint(neX - 5, neY, 1.2);
+    const ventR = rig.projectPoint(neX + 5, neY, 1.2);
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(ventL.x, ventL.y);
+    ctx.lineTo(ventR.x, ventR.y);
+    ctx.stroke();
+    ctx.restore();
+
+    // Square Chamfered Cyber Helipad `H` on SW Plaza Corner
+    const hp0 = rig.projectPoint(swX - 10, swY - 10, 0.6);
+    const hp1 = rig.projectPoint(swX + 10, swY - 10, 0.6);
+    const hp2 = rig.projectPoint(swX + 10, swY + 10, 0.6);
+    const hp3 = rig.projectPoint(swX - 10, swY + 10, 0.6);
+    ctx.strokeStyle = "rgba(6, 182, 212, 0.45)";
+    ctx.lineWidth = 0.9;
     ctx.beginPath();
     ctx.moveTo(hp0.x, hp0.y);
     ctx.lineTo(hp1.x, hp1.y);
@@ -16536,13 +16577,13 @@ function drawTerritorySceneProps3D(
     ctx.closePath();
     ctx.stroke();
     const hCenter = rig.projectPoint(swX, swY, 0.8);
-    ctx.fillStyle = "rgba(6, 182, 212, 0.75)";
-    ctx.font = `700 8px "JetBrains Mono", monospace`;
+    ctx.fillStyle = "rgba(6, 182, 212, 0.58)";
+    ctx.font = `700 7.5px "JetBrains Mono", monospace`;
     ctx.textAlign = "center";
-    ctx.fillText("H", hCenter.x, hCenter.y + 3);
+    ctx.fillText("H", hCenter.x, hCenter.y + 2.8);
     ctx.textAlign = "start";
   } else if (theme === "terrain") {
-    // ── 纪念碑绿洲 (Monument Oasis): Stepped Sandstone Ziggurat + Oasis Palm & Diamond Basin ──
+    // ── 纪念碑绿洲 (Monument Oasis): Low 2-Step Sunken Sandstone Courtyard Plinth (NE) + SW Oasis Basin (zero tall pyramid/sun-orb) ──
     const drawStepTier = (wx: number, wy: number, r: number, z0: number, z1: number, color: string) => {
       const p0 = rig.projectPoint(wx - r, wy + r, z0);
       const p1 = rig.projectPoint(wx + r, wy + r, z0);
@@ -16557,23 +16598,20 @@ function drawTerritorySceneProps3D(
       ctx.closePath();
       ctx.fill();
     };
-    drawStepTier(neX, neY, 12, 0, 5, "#8A4A3A");
-    drawStepTier(neX, neY, 8.5, 5, 10, "#A85D48");
-    drawStepTier(neX, neY, 5, 10, 15, "#C4745C");
-    const sunOrb = rig.projectPoint(neX, neY, 21 + Math.sin(animTick * 1.5) * 2);
-    ctx.fillStyle = "#FBBF24";
-    ctx.beginPath();
-    ctx.arc(sunOrb.x, sunOrb.y, 3.0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.save();
+    ctx.globalAlpha *= 0.72;
+    drawStepTier(neX, neY, 10, 0, 2.2, "rgba(110, 66, 54, 0.62)");
+    drawStepTier(neX, neY, 6.2, 2.2, 4.2, "rgba(133, 82, 67, 0.68)");
+    ctx.restore();
 
-    // Diamond-shaped Oasis Turquoise Basin & Palm Tree on SW Courtyard Corner (zero circular rings)
-    const bp0 = rig.projectPoint(swX, swY - 10, 0.5);
-    const bp1 = rig.projectPoint(swX + 10, swY, 0.5);
-    const bp2 = rig.projectPoint(swX, swY + 10, 0.5);
-    const bp3 = rig.projectPoint(swX - 10, swY, 0.5);
-    ctx.fillStyle = "rgba(20, 184, 166, 0.25)";
-    ctx.strokeStyle = "rgba(45, 212, 191, 0.65)";
-    ctx.lineWidth = 1.1;
+    // Diamond-shaped Oasis Turquoise Basin & Low Palm Shrub on SW Courtyard Corner
+    const bp0 = rig.projectPoint(swX, swY - 9, 0.5);
+    const bp1 = rig.projectPoint(swX + 9, swY, 0.5);
+    const bp2 = rig.projectPoint(swX, swY + 9, 0.5);
+    const bp3 = rig.projectPoint(swX - 9, swY, 0.5);
+    ctx.fillStyle = "rgba(20, 184, 166, 0.22)";
+    ctx.strokeStyle = "rgba(45, 212, 191, 0.50)";
+    ctx.lineWidth = 0.95;
     ctx.beginPath();
     ctx.moveTo(bp0.x, bp0.y);
     ctx.lineTo(bp1.x, bp1.y);
@@ -16583,23 +16621,23 @@ function drawTerritorySceneProps3D(
     ctx.fill();
     ctx.stroke();
 
-    const palmBase = rig.projectPoint(swX + 5, swY - 3, 0.5);
-    const palmTop = rig.projectPoint(swX + 8, swY - 5, 16);
-    ctx.strokeStyle = "#8C523A";
-    ctx.lineWidth = 2;
+    const palmBase = rig.projectPoint(swX + 4, swY - 2.5, 0.5);
+    const palmTop = rig.projectPoint(swX + 6, swY - 3.5, 9.5);
+    ctx.strokeStyle = "rgba(124, 76, 56, 0.68)";
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(palmBase.x, palmBase.y);
-    ctx.quadraticCurveTo(palmBase.x + 4, (palmBase.y + palmTop.y) * 0.5, palmTop.x, palmTop.y);
+    ctx.quadraticCurveTo(palmBase.x + 3, (palmBase.y + palmTop.y) * 0.5, palmTop.x, palmTop.y);
     ctx.stroke();
-    ctx.fillStyle = "#14B8A6";
-    for (const ang of [-2.4, -1.2, 0, 1.1, 2.3]) {
+    ctx.fillStyle = "rgba(20, 184, 166, 0.62)";
+    for (const ang of [-2.3, -1.1, 0.1, 1.2, 2.3]) {
       ctx.beginPath();
       ctx.ellipse(
-        palmTop.x + Math.cos(ang) * 6,
-        palmTop.y + Math.sin(ang) * 3,
-        6,
-        2.2,
-        ang * 0.4,
+        palmTop.x + Math.cos(ang) * 4.8,
+        palmTop.y + Math.sin(ang) * 2.4,
+        4.8,
+        1.8,
+        ang * 0.35,
         0,
         Math.PI * 2,
       );
@@ -16607,54 +16645,38 @@ function drawTerritorySceneProps3D(
     }
   } else {
     // ── 宇宙星轨 (Deep Cosmos / Astral Orrery — Default `maquette`):
-    //    Deep-Space Radio Dish Array + Floating Astral Crystal Cluster ──
-    const dishBase = rig.projectPoint(neX, neY, 0);
-    const dishMount = rig.projectPoint(neX, neY, 10);
-    const dishTip = rig.projectPoint(neX - 5, neY - 4, 19);
-    ctx.strokeStyle = "#94A3B8";
-    ctx.lineWidth = 1.6;
+    //    Low Ground-Level Astrolabe Calibration Dial (NE) + Muted Slate Shards (SW) (zero tall dish spire or bright orb) ──
+    ctx.save();
+    ctx.globalAlpha *= 0.72;
+    const dialCenter = rig.projectPoint(neX, neY, 1.2);
+    const dialAxisA = rig.projectPoint(neX - 8, neY, 1.2);
+    const dialAxisB = rig.projectPoint(neX + 8, neY, 1.2);
+    ctx.fillStyle = "rgba(30, 41, 59, 0.58)";
+    ctx.strokeStyle = "rgba(100, 116, 139, 0.52)";
+    ctx.lineWidth = 0.9;
     ctx.beginPath();
-    ctx.moveTo(dishBase.x - 5, dishBase.y + 3);
-    ctx.lineTo(dishMount.x, dishMount.y);
-    ctx.lineTo(dishBase.x + 5, dishBase.y + 3);
-    ctx.stroke();
-
-    // Parabolic Dish Bowl
-    ctx.fillStyle = "#475569";
-    ctx.strokeStyle = "#38BDF8";
-    ctx.lineWidth = 1.1;
-    ctx.beginPath();
-    ctx.ellipse(dishMount.x, dishMount.y - 2, 10, 5.5, -0.35, 0, Math.PI * 2);
+    ctx.ellipse(dialCenter.x, dialCenter.y, 8.5, 4.6, -0.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    // Receiver needle & pulsing cyan starlight beacon
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.38)";
+    ctx.lineWidth = 0.75;
     ctx.beginPath();
-    ctx.moveTo(dishMount.x, dishMount.y - 2);
-    ctx.lineTo(dishTip.x, dishTip.y);
+    ctx.moveTo(dialAxisA.x, dialAxisA.y);
+    ctx.lineTo(dialAxisB.x, dialAxisB.y);
     ctx.stroke();
-    ctx.fillStyle = "#38BDF8";
-    ctx.beginPath();
-    ctx.arc(dishTip.x, dishTip.y, 2.3, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.restore();
 
-    // SW Corner: Levitating Astral Crystal Cluster (zero circular rings)
-    const floatZ = 10 + Math.sin(animTick * 1.6 + minX * 0.02) * 3;
-    const ast1 = rig.projectPoint(swX, swY, floatZ + 2);
-    const ast2 = rig.projectPoint(swX - 9, swY + 5, floatZ - 2);
-    const ast3 = rig.projectPoint(swX + 8, swY - 4, floatZ + 4);
-    ctx.fillStyle = "#38BDF8";
+    // SW Corner: Low Muted Astral Slate Shard (capped at Z <= 6, no yellow dots)
+    const floatZ = 4.5 + Math.sin(animTick * 1.1 + minX * 0.02) * 1.2;
+    const ast1 = rig.projectPoint(swX, swY, floatZ);
+    ctx.fillStyle = "rgba(56, 189, 248, 0.48)";
     ctx.beginPath();
-    ctx.moveTo(ast1.x, ast1.y - 6);
-    ctx.lineTo(ast1.x + 5, ast1.y);
-    ctx.lineTo(ast1.x, ast1.y + 6);
-    ctx.lineTo(ast1.x - 5, ast1.y);
+    ctx.moveTo(ast1.x, ast1.y - 4.5);
+    ctx.lineTo(ast1.x + 3.8, ast1.y);
+    ctx.lineTo(ast1.x, ast1.y + 4.5);
+    ctx.lineTo(ast1.x - 3.8, ast1.y);
     ctx.closePath();
-    ctx.fill();
-    ctx.fillStyle = "#FBBF24";
-    ctx.beginPath();
-    ctx.arc(ast2.x, ast2.y, 2.5, 0, Math.PI * 2);
-    ctx.arc(ast3.x, ast3.y, 2.0, 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -16811,13 +16833,7 @@ function drawMinimalTerritoryCaption3D(
 
   const isPrinciple = info.kind === "principle";
   const resolveTerritoryDotColor = (th: string): string =>
-    th === "glass"
-      ? "#10B981"
-      : th === "tabletop"
-        ? "#06B6D4"
-        : th === "terrain"
-          ? "#FBBF24"
-          : "#38BDF8";
+    statusAccentColor("active", "main", th);
   const dotColor = isDimmed
     ? "#52525B"
     : isPrinciple
@@ -17543,7 +17559,7 @@ function drawSandboxGimbalCompass(
   ctx.restore();
 }
 
-function statusAccentColor(status: string, branchId: string, theme = "maquette"): string {
+export function statusAccentColor(status: string, branchId: string, theme = "maquette"): string {
   if (status === "falsified") return "#F43F5E";
   if (status === "stale") return "#F59E0B";
   if (branchId && branchId !== "main") return getWhatIfBranchVisualToken(branchId).accentHex;

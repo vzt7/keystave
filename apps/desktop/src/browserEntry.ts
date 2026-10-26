@@ -5233,6 +5233,7 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
     SNAP.overview.falsified_nodes,
     SNAP.scene.nodes.length,
     SNAP.scene.edges.length,
+    pluginHost?.overviewKpis.size ?? 0,
   ].join("::");
 
   if (!forceRebuild && overviewSig === lastOverviewRenderSignature && drawerEl.childElementCount > 0) {
@@ -5405,6 +5406,24 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
         ? t("mode.adrArchitect")
         : t("mode.decisionOs");
 
+  const pluginKpis = pluginHost ? pluginHost.evaluateOverviewKpis() : [];
+  const pluginKpisHtml = pluginKpis
+    .map((item) => {
+      const toneCls =
+        item.tone === "active"
+          ? "emerald"
+          : item.tone === "warning"
+            ? "amber"
+            : item.tone === "danger"
+              ? "rose"
+              : "indigo";
+      return `<div class="proj-kpi-box ${toneCls}" data-plugin-kpi-id="${escapeHtml(item.id)}" style="${item.onClick ? "cursor:pointer;" : ""}" title="${escapeHtml(item.subtext ?? item.label)}">
+          <span class="kpi-val">${escapeHtml(item.value)}</span>
+          <span class="kpi-lbl">${escapeHtml(item.label)}</span>
+        </div>`;
+    })
+    .join("");
+
   drawerEl.innerHTML = `
     <div class="proj-overview-header">
       <div style="min-width:0">
@@ -5435,10 +5454,23 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
           <span class="kpi-val">${crossDocEdges}</span>
           <span class="kpi-lbl">${escapeHtml(t("ov.crossLinks"))}</span>
         </div>
+        ${pluginKpisHtml}
       </div>
     </div>
     <div class="proj-doc-grid">${docCardsHtml}</div>
   `;
+
+  drawerEl.querySelectorAll<HTMLElement>("[data-plugin-kpi-id]").forEach((kpiBox) => {
+    const kpiId = kpiBox.dataset.pluginKpiId;
+    const matched = pluginKpis.find((item) => item.id === kpiId);
+    if (matched?.onClick) {
+      kpiBox.onclick = (ev) => {
+        ev.stopPropagation();
+        applyProjectOverviewState("dismiss");
+        matched.onClick?.();
+      };
+    }
+  });
 
   drawerEl.querySelectorAll<HTMLElement>(".proj-doc-card-slot").forEach((slot) => {
     const card = slot.querySelector<HTMLElement>(".proj-doc-card");
@@ -7217,7 +7249,7 @@ async function submitAgentPrompt(rawText: string, override: AgentIntent | null =
     const token = tokenWithSlash.slice(1).toLowerCase();
     const remainder = rest.join(" ").trim();
 
-    // Check plugin-registered slash commands
+    // Check plugin-registered slash commands and agent tools
     if (pluginHost) {
       for (const [cmdKey, entry] of pluginHost.slashCommands.entries()) {
         const cleanKey = cmdKey.replace(/^\//, "").toLowerCase();
@@ -7234,6 +7266,34 @@ async function submitAgentPrompt(rawText: string, override: AgentIntent | null =
               htmlBody: `<p style="color:#F43F5E;">Plugin command error: ${escapeHtml(String(err))}</p>`,
             });
           }
+          return;
+        }
+      }
+
+      if (token === "tool" && rest.length > 0) {
+        const [toolName, ...toolRest] = rest;
+        const toolArg = toolRest.join(" ").trim();
+        const toolResult = await pluginHost.executeAgentTool(toolName, {
+          node_id: toolArg,
+          query: toolArg,
+        });
+        if (toolResult.executed) {
+          pushAgentMessage({
+            role: "agent",
+            htmlBody: `<div class="plugin-agent-response">${String(toolResult.output ?? "")}</div>`,
+          });
+          return;
+        }
+      } else if (pluginHost.agentTools.has(token)) {
+        const toolResult = await pluginHost.executeAgentTool(token, {
+          node_id: remainder,
+          query: remainder,
+        });
+        if (toolResult.executed) {
+          pushAgentMessage({
+            role: "agent",
+            htmlBody: `<div class="plugin-agent-response">${String(toolResult.output ?? "")}</div>`,
+          });
           return;
         }
       }
@@ -8586,6 +8646,10 @@ export function initKeystonePluginSystem(): KeystonePluginHost {
       if (pluginHost) {
         pluginHost.syncDynamicDomSlots();
         setDynamicEditorTokenRules(pluginHost.getDynamicEditorTokenRules());
+        syncDrawerViewSegSlider(false);
+        syncBottomDockTabSlider(false);
+        syncStageToggleButtons();
+        renderProjectOverviewDrawer(true);
         renderSettingsPluginsManager();
         cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.5);
       }
@@ -9988,6 +10052,28 @@ function computeTerritoryNodeOffsets(
 
   const nodeKey = (n: NodeSpatialLayout) => `${n.node_id.replace(/^#/, "")}::${n.branch_id}`;
   const cleanIdOf = (n: NodeSpatialLayout) => n.node_id.replace(/^#/, "");
+
+  if (pluginHost) {
+    const customOffsets = pluginHost.evaluateLayoutOffsets(String(algo), {
+      nodes: nodesInTerr,
+      edges: sceneEdges,
+      mode,
+    });
+    if (customOffsets) {
+      for (const n of nodesInTerr) {
+        const cleanId = cleanIdOf(n);
+        const key = nodeKey(n);
+        const pos =
+          customOffsets.get(key) ?? customOffsets.get(cleanId) ?? customOffsets.get(n.node_id);
+        if (pos) {
+          result.set(key, { dx: Math.round(pos.dx), dy: Math.round(pos.dy) });
+        }
+      }
+      if (result.size > 0) {
+        return result;
+      }
+    }
+  }
 
   // Build intra-territory adjacency, outgoing/incoming lists & degree maps
   const inTerritoryIds = new Set<string>(nodesInTerr.map(cleanIdOf));
@@ -18656,41 +18742,57 @@ function initLeftSidebarAndRibbonInteractions() {
     }, 110);
   };
 
-  // 1. Dedicated 3-Tab Sidebar Switcher (`docs` | `entities` | `mutations`):
-  //    - Clicking a different tab switches `#obsidian-sidebar` to that full-height panel and pins open;
-  //    - Repeat-clicking the currently `.active` tab toggles `.active` off and collapses `#obsidian-sidebar`;
-  //    - Hovering any tab while collapsed previews that tab's panel out-of-flow (`data-sidebar-hover="true"`).
-  if (ribbonEl) {
-    ribbonEl.querySelectorAll<HTMLElement>(".ribbon-icon[data-sidebar-tab]").forEach((tabEl) => {
-      const tabId = tabEl.dataset.sidebarTab as SidebarTabId | undefined;
+  // 1. Dedicated Multi-Tab Sidebar Switcher (`docs` | `entities` | `mutations` | dynamic plugin tabs):
+  //    - Uses event delegation on `#obsidian-ribbon` so dynamically mounted plugin ribbon buttons
+  //      automatically inherit repeat-click collapse and collapsed hover-preview (`data-sidebar-hover="true"`).
+  if (ribbonEl && ribbonEl.dataset.delegationBound !== "true") {
+    ribbonEl.dataset.delegationBound = "true";
+
+    ribbonEl.addEventListener("click", (ev) => {
+      const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>(
+        ".ribbon-icon[data-sidebar-tab]",
+      );
+      if (!target) return;
+      const tabId = target.dataset.sidebarTab as SidebarTabId | undefined;
       if (!tabId) return;
+      ev.stopPropagation();
+      if (sidebarPinnedOpen && activeSidebarTab === tabId) {
+        setSidebarPinnedState(false);
+        suppressHoverUntilLeave = true;
+        setSidebarHoverState(false);
+      } else {
+        setActiveSidebarTab(tabId, true);
+        setSidebarPinnedState(true);
+      }
+    });
 
-      tabEl.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        if (sidebarPinnedOpen && activeSidebarTab === tabId) {
-          setSidebarPinnedState(false);
-          suppressHoverUntilLeave = true;
-          setSidebarHoverState(false);
-        } else {
-          setActiveSidebarTab(tabId, true);
-          setSidebarPinnedState(true);
-        }
-      });
+    ribbonEl.addEventListener("mouseover", (ev) => {
+      const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>(
+        ".ribbon-icon[data-sidebar-tab]",
+      );
+      if (!target) return;
+      const related = (ev as MouseEvent).relatedTarget as Node | null;
+      if (related && target.contains(related)) return;
+      const tabId = target.dataset.sidebarTab as SidebarTabId | undefined;
+      if (!tabId) return;
+      clearHoverHideTimer();
+      if (!sidebarPinnedOpen && !suppressHoverUntilLeave) {
+        setActiveSidebarTab(tabId, false);
+        setSidebarHoverState(true);
+      }
+    });
 
-      tabEl.addEventListener("mouseenter", () => {
-        clearHoverHideTimer();
-        if (!sidebarPinnedOpen && !suppressHoverUntilLeave) {
-          setActiveSidebarTab(tabId, false);
-          setSidebarHoverState(true);
-        }
-      });
-
-      tabEl.addEventListener("mouseleave", () => {
-        suppressHoverUntilLeave = false;
-        if (!sidebarPinnedOpen) {
-          scheduleHoverHide();
-        }
-      });
+    ribbonEl.addEventListener("mouseout", (ev) => {
+      const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>(
+        ".ribbon-icon[data-sidebar-tab]",
+      );
+      if (!target) return;
+      const related = (ev as MouseEvent).relatedTarget as Node | null;
+      if (related && target.contains(related)) return;
+      suppressHoverUntilLeave = false;
+      if (!sidebarPinnedOpen) {
+        scheduleHoverHide();
+      }
     });
   }
 

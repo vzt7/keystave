@@ -1323,7 +1323,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   .obsidian-sidebar[data-sidebar-tab="docs"] > .sidebar-tab-panel[data-tab-panel="docs"],
   .obsidian-sidebar[data-sidebar-tab="entities"] > .sidebar-tab-panel[data-tab-panel="entities"],
-  .obsidian-sidebar[data-sidebar-tab="mutations"] > .sidebar-tab-panel[data-tab-panel="mutations"] {
+  .obsidian-sidebar[data-sidebar-tab="mutations"] > .sidebar-tab-panel[data-tab-panel="mutations"],
+  .obsidian-sidebar > .sidebar-tab-panel.ks-plugin-sidebar-panel:not([hidden]),
+  .obsidian-left-sidebar > .sidebar-tab-panel.ks-plugin-sidebar-panel:not([hidden]) {
     display: flex !important;
     animation: ksSidebarPanelIn 0.16s cubic-bezier(0.22, 1, 0.36, 1);
   }
@@ -7580,14 +7582,20 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-block;
     flex-shrink: 0;
   }
-  .ks-plugin-status-dot[data-level="critical"] {
+  .ks-plugin-status-dot[data-level="critical"],
+  .ks-plugin-status-dot.error {
     background: #f43f5e;
   }
-  .ks-plugin-status-dot[data-level="warning"] {
+  .ks-plugin-status-dot[data-level="warning"],
+  .ks-plugin-status-dot.standby {
     background: #f59e0b;
   }
-  .ks-plugin-status-dot[data-level="healthy"] {
+  .ks-plugin-status-dot[data-level="healthy"],
+  .ks-plugin-status-dot.active {
     background: #10b981;
+  }
+  .ks-plugin-status-dot.disabled {
+    background: #57534e;
   }
   .ks-plugin-sidebar-search-wrap {
     padding: 6px 10px 4px 10px;
@@ -7960,6 +7968,23 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border: 1px solid #262522;
     background: #0d0d0c;
     color: #78756e;
+  }
+  .ks-plugin-card-error {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 5px 8px;
+    border-radius: 5px;
+    border: 1px solid rgba(244, 63, 94, 0.38);
+    background: rgba(244, 63, 94, 0.08);
+    color: #fda4af;
+  }
+  .ks-plugin-card-standby {
+    font-size: 11px;
+    padding: 5px 8px;
+    border-radius: 5px;
+    border: 1px solid rgba(245, 158, 11, 0.34);
+    background: rgba(245, 158, 11, 0.08);
+    color: #fcd34d;
   }
 </style>
 </head>
@@ -8359,6 +8384,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             <button type="button" class="drawer-seg-btn active" data-right-view-btn="doc"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span data-i18n="panel.doc">文档</span></button>
             <button type="button" class="drawer-seg-btn" data-right-view-btn="agent" data-byok-ready="false"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="12" x="4" y="8" rx="3"/><path d="M12 4v4"/><path d="M9 4h6"/><circle cx="9.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><circle cx="14.5" cy="13.5" r="1.15" fill="currentColor" stroke="none"/><path d="M2 14h2"/><path d="M20 14h2"/></svg><span data-i18n="panel.agent">助理</span></button>
           </div>
+          <div class="drawer-head-actions active" data-for="doc"></div>
           <div class="drawer-head-actions" data-for="agent">
             <div class="ap-subview-seg" role="tablist">
               <button type="button" class="active" data-agent-subview-btn="chat"><span data-i18n="agent.chat">对话</span></button>

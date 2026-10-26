@@ -23,6 +23,7 @@ export interface KeystoneTokenMatch {
     | "source_ref";
   label: string;
   subkind?: string;
+  colorHex?: string;
   raw: string;
 }
 
@@ -32,6 +33,7 @@ export interface CustomKeystoneTokenRule {
   kind: KeystoneTokenMatch["kind"] | (string & {});
   formatLabel: (m: RegExpExecArray) => string;
   getSubkind?: (m: RegExpExecArray) => string;
+  colorHex?: string;
 }
 
 let dynamicEditorTokenRules: CustomKeystoneTokenRule[] = [];
@@ -60,6 +62,7 @@ export function scanKeystoneLineTokens(
     kind: KeystoneTokenMatch["kind"];
     formatLabel: (m: RegExpExecArray) => string;
     getSubkind?: (m: RegExpExecArray) => string;
+    colorHex?: string;
   }> = [
     ...extraRules.map((r) => ({
       regex: new RegExp(
@@ -69,6 +72,7 @@ export function scanKeystoneLineTokens(
       kind: (r.kind as KeystoneTokenMatch["kind"]) || "status_stale",
       formatLabel: r.formatLabel,
       getSubkind: r.getSubkind,
+      colorHex: r.colorHex,
     })),
     {
       regex: /\[(fact|note|idea|decision|outcome|principle|action|claim|evidence|question)\]/gi,
@@ -139,6 +143,7 @@ export function scanKeystoneLineTokens(
           kind: rule.kind,
           label: rule.formatLabel(m),
           subkind: rule.getSubkind ? rule.getSubkind(m) : undefined,
+          colorHex: rule.colorHex,
           raw: m[0],
         });
       }
@@ -182,6 +187,7 @@ class KeystonePillWidget extends WidgetType {
     return (
       this.token.kind === other.token.kind &&
       this.token.label === other.token.label &&
+      this.token.colorHex === other.token.colorHex &&
       this.token.raw === other.token.raw
     );
   }
@@ -200,6 +206,11 @@ class KeystonePillWidget extends WidgetType {
     if (this.token.subkind) {
       span.dataset.subkind = this.token.subkind;
     }
+    if (this.token.colorHex) {
+      span.dataset.colorHex = this.token.colorHex;
+      span.style.color = this.token.colorHex;
+      span.style.borderColor = `${this.token.colorHex}55`;
+    }
     return span;
   }
 
@@ -209,6 +220,7 @@ class KeystonePillWidget extends WidgetType {
 }
 
 export const setLivePreviewEffect = StateEffect.define<boolean>();
+export const refreshDynamicTokensEffect = StateEffect.define<number>();
 export const highlightNewlyWovenLinesEffect = StateEffect.define<number[]>();
 
 export const newlyWovenLinesField = StateField.define<DecorationSet>({
@@ -269,7 +281,11 @@ export function createKeystoneLivePreviewExtension(options?: {
           update.docChanged ||
           update.viewportChanged ||
           update.selectionSet ||
-          update.transactions.some((t) => t.effects.some((e) => e.is(setLivePreviewEffect)))
+          update.transactions.some((t) =>
+            t.effects.some(
+              (e) => e.is(setLivePreviewEffect) || e.is(refreshDynamicTokensEffect),
+            ),
+          )
         ) {
           this.decorations = this.buildDecorations(update.view);
         }

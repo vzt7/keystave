@@ -4,12 +4,17 @@ import {
   type PluginHostEnvironment,
   KeystonePluginHost,
   createBuiltinCorePlugins,
+  createDemoUrlCausalHeatmapPlugin,
   createRiskRadarExtensionPlugin,
   defineKeystonePlugin,
   escapePluginHtml,
   evaluateSceneNodeDegrees,
   evaluateSceneRiskAssessments,
 } from "./pluginSystem.ts";
+import {
+  scanKeystoneLineTokens,
+  setDynamicEditorTokenRules,
+} from "./codemirrorKeystonePlugin.ts";
 import type { NodeSpatialLayout, WorkbenchSnapshot } from "./types.ts";
 
 function createMockSnapshot(): WorkbenchSnapshot {
@@ -466,3 +471,187 @@ test("escapePluginHtml sanitizes script tags and attribute quotes", () => {
     "&lt;img src=x onerror=&quot;alert(&#39;xss&#39;)&quot;&gt; &amp; &lt;script&gt;evil()&lt;/script&gt;",
   );
 });
+
+test("15th extension slot (command) executes by ID and keyboard shortcut, and Risk Radar registers toggle-spotlight command", async () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  const host = new KeystonePluginHost(env);
+
+  await host.registerPlugin(createRiskRadarExtensionPlugin(), {
+    forceEnable: true,
+    trustTier: "official",
+  });
+
+  assert.ok(
+    host.commands.has("ext.risk-radar.toggle-spotlight"),
+    "Risk Radar must register ext.risk-radar.toggle-spotlight command",
+  );
+  assert.strictEqual(env.getSpotlight(), null);
+
+  // Execute via executeCommand
+  const executed = await host.executeCommand("ext.risk-radar.toggle-spotlight");
+  assert.strictEqual(executed, true);
+  assert.deepStrictEqual(
+    Array.from(env.getSpotlight() ?? []),
+    ["node-beta"],
+    "Executing toggle-spotlight must spotlight high-risk node-beta",
+  );
+
+  // Execute via keyboard shortcut Alt+Shift+R
+  const shortcutMatched = host.matchAndExecuteShortcut({
+    key: "r",
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: true,
+    altKey: true,
+  });
+  assert.strictEqual(shortcutMatched, true);
+  assert.strictEqual(
+    env.getSpotlight(),
+    null,
+    "Second invocation via Alt+Shift+R must clear Risk Radar spotlight",
+  );
+});
+
+test("canvas.overlay under-nodes renders causal heatmap auras in 2D and 3D using unified projectPoint", async () => {
+  const snap = createMockSnapshot();
+  // Ensure node-alpha has degree >= 2 for causal heatmap threshold
+  snap.scene!.edges.push({
+    branch_id: "main",
+    source_id: "#node-beta",
+    target_id: "#node-alpha",
+    relation: "supports",
+    polarity: "positive",
+  });
+  const env = createMockEnvironment(snap);
+  const host = new KeystonePluginHost(env);
+  await host.setThirdPartyEnabled(true);
+
+  await host.registerPlugin(createDemoUrlCausalHeatmapPlugin("keystone://plugins/causal-heatmap.js"), {
+    forceEnable: true,
+    trustTier: "third-party",
+  });
+
+  const drawnArcs: Array<{ x: number; y: number; r: number }> = [];
+  const mockCtx = {
+    save() {},
+    restore() {},
+    beginPath() {},
+    arc(x: number, y: number, r: number) {
+      drawnArcs.push({ x, y, r });
+    },
+    fill() {},
+    stroke() {},
+    setLineDash() {},
+    createRadialGradient() {
+      return { addColorStop() {} };
+    },
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+  } as unknown as CanvasRenderingContext2D;
+
+  const nodePositions = new Map<string, { wx: number; wy: number; wz: number }>([
+    ["node-alpha", { wx: 100, wy: 200, wz: 0 }],
+    ["node-beta", { wx: 300, wy: 200, wz: 0 }],
+  ]);
+
+  // 2D mode: projectPoint returns world coordinates (wx, wy) directly
+  host.drawCanvasOverlays("under-nodes", {
+    ctx: mockCtx,
+    mode: "2d",
+    zoom: 1,
+    panX: 0,
+    panY: 0,
+    animTick: 0,
+    snapshot: snap,
+    nodePositions,
+    projectPoint: (wx, wy) => ({ x: wx, y: wy }),
+  });
+
+  assert.ok(drawnArcs.length >= 1, "under-nodes overlay must draw heatmap aura ring arcs in 2D");
+  assert.strictEqual(drawnArcs[0].x, 100 + 114, "2D center X must be wx + 114 via projectPoint");
+  assert.strictEqual(drawnArcs[0].y, 200 + 41, "2D center Y must be wy + 41 via projectPoint");
+});
+
+test("EditorTokenRuleExtension colorHex propagates into scanKeystoneLineTokens and Risk Radar @risk(...) token", async () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  const host = new KeystonePluginHost(env);
+
+  await host.registerPlugin(createRiskRadarExtensionPlugin(), {
+    forceEnable: true,
+    trustTier: "official",
+  });
+
+  const rules = Array.from(host.editorTokenRules.values());
+  assert.strictEqual(rules.length, 1);
+  assert.strictEqual(rules[0].ext.colorHex, "#F59E0B");
+
+  setDynamicEditorTokenRules(
+    rules.map((r) => ({
+      id: r.ext.id,
+      regex: r.ext.regex,
+      kind: r.ext.kind,
+      formatLabel: r.ext.formatLabel,
+      colorHex: r.ext.colorHex,
+    })),
+  );
+
+  const tokens = scanKeystoneLineTokens("- [decision] #node-beta @risk(critical) Revert pricing", 0);
+  const customTok = tokens.find((t) => t.label === "RISK · CRITICAL");
+  assert.ok(customTok, "Must match @risk(critical) custom plugin token");
+  assert.strictEqual(customTok?.colorHex, "#F59E0B", "Custom token must carry colorHex from plugin rule");
+
+  setDynamicEditorTokenRules([]);
+});
+
+test("Bridge events (onNodeHover, onTerritoryClick, onCameraDimensionChange, onTemporalChange) and reloadPlugin error capture", async () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  const host = new KeystonePluginHost(env);
+
+  const receivedEvents: string[] = [];
+  let shouldThrowOnReload = false;
+
+  await host.registerPlugin(
+    defineKeystonePlugin({
+      manifest: {
+        id: "ext.event-listener-test",
+        name: "Event Listener Test",
+        version: "1.0.0",
+        description: "Verifies bridge event emitters and reload error capture",
+        author: "QA",
+        slots: [],
+      },
+      activate(ctx) {
+        if (shouldThrowOnReload) {
+          throw new Error("Simulated reload failure");
+        }
+        ctx.canvas.onNodeHover((node) => receivedEvents.push(`hover:${node?.node_id ?? "null"}`));
+        ctx.canvas.onTerritoryClick((t) => receivedEvents.push(`territory:${t.caseId}`));
+        ctx.canvas.onCameraDimensionChange((dim) => receivedEvents.push(`dim:${dim}`));
+        ctx.canvas.onTemporalChange((ts) => receivedEvents.push(`temporal:${ts}`));
+      },
+    }),
+  );
+
+  host.emitNodeHover(snap.scene!.nodes[0]);
+  host.emitTerritoryClick({ caseId: "case-alpha", relPath: "cases/case-alpha.md" });
+  host.emitCameraDimensionChange("3d");
+  host.emitTemporalChange("2026-03-05");
+
+  assert.deepStrictEqual(receivedEvents, [
+    "hover:#node-alpha",
+    "territory:case-alpha",
+    "dim:3d",
+    "temporal:2026-03-05",
+  ]);
+
+  // Simulate an error during reloadPlugin and verify record.error is captured cleanly without crashing
+  shouldThrowOnReload = true;
+  await host.reloadPlugin("ext.event-listener-test");
+  const rec = host.getPlugin("ext.event-listener-test");
+  assert.ok(rec?.error?.includes("Simulated reload failure"), "reloadPlugin must capture activation error on record");
+});
+

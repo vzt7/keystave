@@ -96,25 +96,26 @@ Plugins register capabilities against formal slot contracts via `PluginContext` 
 
 | Slot Kind | Target Container | Contract & Registration Method |
 | :--- | :--- | :--- |
-| `sidebar.tab` | `#obsidian-ribbon` & `#obsidian-sidebar` | `ctx.registerSidebarTab(ext)`: Registers a dedicated full-height panel with optional header actions, search/filter bar, and event-delegated ribbon hover-preview / repeat-click collapse parity. |
-| `sidebar.headerAction` | `#obsidian-sidebar .sidebar-head-actions` | `ctx.registerSidebarHeaderAction(ext)`: Mounts custom action buttons in the target sidebar tab header. |
-| `bottomDock.tab` | `#aeon-scrubber-dock` | `ctx.registerBottomDockTab(ext)`: Layer 1 summary pill + Layer 2 (`66px`) interactive tool sheet (`data-active-dock-tab` fallback on unmount). |
-| `rightDrawer.tab` | `#obsidian-editor-pane` | `ctx.registerRightDrawerTab(ext)`: Full-height body view (`.drawer-view`) with header actions and automatic `.drawer-seg-slider` recalculation. |
-| `editor.headerAction` | `#obsidian-editor-pane .drawer-head-actions[data-for="doc"]` | `ctx.registerDocHeaderAction(ext)`: Mounts custom document action buttons in the Markdown editor header. |
+| `sidebar.tab` | `#obsidian-ribbon` & `#obsidian-sidebar` | `ctx.registerSidebarTab(ext)`: Registers a dedicated full-height panel (`.sidebar-tab-panel.ks-plugin-sidebar-panel`) with `.sidebar-head.sidebar-section-header`, optional header actions, search/filter bar, and event-delegated ribbon hover-preview / repeat-click collapse parity. |
+| `sidebar.headerAction` | `#obsidian-sidebar [data-tab-panel="<tabId>"]` | `ctx.registerSidebarHeaderAction(ext)`: Mounts custom action buttons in the target sidebar tab header (`ext.targetTabId`, lazily creating `.ks-sidebar-action-group` if absent). |
+| `bottomDock.tab` | `#aeon-scrubber-dock` | `ctx.registerBottomDockTab(ext)`: Layer 1 `.aeon-dock-summary-slot` + Layer 2 (`66px`) interactive tool sheet mounted inside `.aeon-dock-layer-content-inner` (preserving single-child `0fr -> 1fr` CSS Grid collapse). |
+| `rightDrawer.tab` | `#obsidian-editor-pane` | `ctx.registerRightDrawerTab(ext)`: Full-height body view (`.drawer-view`) with header actions, `onOpen`/`onClose` lifecycle callbacks, and automatic `.drawer-seg-slider` recalculation. |
+| `editor.headerAction` | `#obsidian-editor-pane .drawer-head-actions[data-for="doc"]` | `ctx.registerDocHeaderAction(ext)`: Mounts custom document action buttons in the Markdown editor header (lazily creating `.drawer-head-actions[data-for="doc"]` if absent). |
 | `canvas.cardChip` | 2D / 3D Expanded Inspection Card | `ctx.registerCardActionChip(ext)`: Clickable action chip inside expanded cards (`drawExpandedCardPluginChips`, memoized per snapshot). |
 | `canvas.decorator` | Canvas Node Surface | `ctx.registerCanvasDecorator(ext)`: Evaluates dynamic status badges and outer glowing rings (`evaluateNodeDecorators`, memoized per snapshot). |
-| `canvas.overlay` | 2D / 3D Canvas Scene Pass | `ctx.registerCanvasOverlay(ext)`: Renders custom background or foreground vector/SDF visuals (`under-nodes` / `over-nodes`). |
+| `canvas.overlay` | 2D / 3D Canvas Scene Pass | `ctx.registerCanvasOverlay(ext)`: Renders custom background or foreground vector visuals (`under-nodes` / `over-nodes`) with unified `projectPoint(wx, wy, wz)` coordinates across 2D and 3D. |
 | `canvas.layout` | `#layout-droplist-menu` & `computeTerritoryNodeOffsets` | `ctx.registerLayoutAlgorithm(ext)`: Registers custom 2D/3D spatial layout algorithms (`evaluateLayoutOffsets`). |
 | `canvas.toolbar` | Canvas Top Toolbar | `ctx.registerCanvasToolbarItem(ext)`: Tool dropdown entries and quick-trigger actions. |
 | `overview.kpi` | `#project-overview-drawer .proj-kpi-strip` | `ctx.registerOverviewKpi(ext)`: Evaluates and renders interactive KPI cards inside the Project Panorama drawer (`evaluateOverviewKpis`). |
-| `editor.tokenRule` | CodeMirror 6 Live-Preview | `ctx.registerEditorTokenRule(ext)`: Custom token regex (e.g. `@risk(...)`) dynamically styled as pill widgets. |
+| `editor.tokenRule` | CodeMirror 6 Live-Preview | `ctx.registerEditorTokenRule(ext)`: Custom token regex (e.g. `@risk(...)`) dynamically styled as pill widgets (`colorHex` + `refreshDynamicTokensEffect` immediate view dispatch). |
 | `agent.slashCommand` | AI Copilot Composer | `ctx.registerSlashCommand(ext)`: Custom slash command (e.g. `/risk`) with auto-complete in chat feed. |
 | `agent.tool` | AI Copilot Runtime | `ctx.registerAgentTool(ext)`: Custom callable agent tool (e.g. `audit_causal_risk`, invocable via `/tool <name>` or `/<name>`). |
+| `command` | Global Shortcuts & `/cmd <id>` | `ctx.registerCommand(ext)`: Registers global workbench commands (`executeCommand`, `matchAndExecuteShortcut` keyboard binding, and `/cmd <id>` in Copilot). |
 
 ### 2. Performance, Isolation & Lifecycle Guarantees
 
 - **Snapshot-Level Memoization (`evaluateSceneRiskAssessments`, `evaluateSceneNodeDegrees`, `evaluateNodeDecorators`, `evaluateCardActionChips`)**: Keyed by `computeSnapshotCacheSignature(snap, lang)` and `pluginRegistryVersion` so 120fps 2D/3D canvas render loops perform $O(1)$ cache hits instead of $O(N^2)$ per-frame graph traversals.
-- **Decoupled Slot Mounting vs. Dirty-Checked Panel Refresh (`syncDynamicDomSlots` vs. `refreshActiveDynamicPanels`)**: `syncDynamicDomSlots()` mounts DOM containers once and updates lightweight badges/titles, while `refreshActiveDynamicPanels()` checks `computeDynamicPanelRenderSignature` and only re-renders currently visible panels when the snapshot or selection changes, invoking any returned cleanup function (`panelTeardowns`) before re-rendering or unmounting.
+- **Decoupled Slot Mounting vs. Dirty-Checked Panel Refresh (`syncDynamicDomSlots`, `refreshActiveDynamicPanels`, `ctx.ui.refreshPanels()`)**: `syncDynamicDomSlots()` mounts DOM containers once and updates lightweight badges/titles, while `refreshActiveDynamicPanels()` checks `computeDynamicPanelRenderSignature` and only re-renders currently visible panels when the snapshot or selection changes (or when forced via `ctx.ui.refreshPanels()` on local plugin state toggles), invoking any returned cleanup function (`panelTeardowns`) before re-rendering or unmounting.
 - **Multi-Plugin Spotlight Ownership Isolation (`spotlightOwnerPluginId`)**: Tracks which plugin currently owns the canvas spotlight so deactivating or clearing spotlight in one plugin never wipes another active plugin's spotlight.
 - **Sanitized HTML Rendering (`escapePluginHtml`)**: All dynamic node contents, titles, subtitles, badges, and reasons rendered into plugin DOM panels are HTML-escaped.
 

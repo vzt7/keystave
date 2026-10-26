@@ -26,11 +26,33 @@ export interface KeystoneTokenMatch {
   raw: string;
 }
 
+export interface CustomKeystoneTokenRule {
+  id: string;
+  regex: RegExp;
+  kind: KeystoneTokenMatch["kind"] | (string & {});
+  formatLabel: (m: RegExpExecArray) => string;
+  getSubkind?: (m: RegExpExecArray) => string;
+}
+
+let dynamicEditorTokenRules: CustomKeystoneTokenRule[] = [];
+
+export function setDynamicEditorTokenRules(rules: CustomKeystoneTokenRule[]): void {
+  dynamicEditorTokenRules = [...rules];
+}
+
+export function getDynamicEditorTokenRules(): readonly CustomKeystoneTokenRule[] {
+  return dynamicEditorTokenRules;
+}
+
 /**
  * Pure tokenizer for Keystone Bi-Temporal Markdown lines (Obsidian Minimal / Linear style — zero emojis).
  * Used both by the CodeMirror 6 Live-Preview `ViewPlugin` and by headless unit tests.
  */
-export function scanKeystoneLineTokens(lineText: string, lineStartOffset = 0): KeystoneTokenMatch[] {
+export function scanKeystoneLineTokens(
+  lineText: string,
+  lineStartOffset = 0,
+  extraRules: readonly CustomKeystoneTokenRule[] = dynamicEditorTokenRules,
+): KeystoneTokenMatch[] {
   const matches: KeystoneTokenMatch[] = [];
 
   const rules: Array<{
@@ -39,6 +61,15 @@ export function scanKeystoneLineTokens(lineText: string, lineStartOffset = 0): K
     formatLabel: (m: RegExpExecArray) => string;
     getSubkind?: (m: RegExpExecArray) => string;
   }> = [
+    ...extraRules.map((r) => ({
+      regex: new RegExp(
+        r.regex.source,
+        r.regex.flags.includes("g") ? r.regex.flags : `${r.regex.flags}g`,
+      ),
+      kind: (r.kind as KeystoneTokenMatch["kind"]) || "status_stale",
+      formatLabel: r.formatLabel,
+      getSubkind: r.getSubkind,
+    })),
     {
       regex: /\[(fact|note|idea|decision|outcome|principle|action|claim|evidence|question)\]/gi,
       kind: "node_type",

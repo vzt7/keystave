@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test ./src/workbench.test.ts",
+    "test": "node --test ./src/workbench.test.ts ./src/pluginSystem.test.ts",
     "build": "esbuild ./src/browserEntry.ts --bundle --format=iife --target=es2022 --alias:@mariozechner/pi-ai=./src/piAiBrowserShim.ts --outfile=./dist/workbench-bundle.js",
     "dev": "pnpm run build && cargo run --manifest-path ./src-tauri/Cargo.toml -- --vault ../../demo-vault --port 1420",
     "tauri": "pnpm run build && cargo run --manifest-path ./src-tauri/Cargo.toml -- --vault ../../demo-vault --port 1420"

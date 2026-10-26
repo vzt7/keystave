@@ -126,3 +126,74 @@ export function renderShadcnBadgeHtml(opts: {
   const extraAttrs = opts.attrs ? ` ${opts.attrs.trim()}` : "";
   return `<span class="${classes}" data-slot="badge" data-tone="${opts.tone ?? "neutral"}"${extraAttrs}>${dotHtml}${opts.labelHtml}</span>`;
 }
+
+/**
+ * Renders a `shadcn/ui` Button (`data-slot="button"`).
+ */
+export function renderShadcnButtonHtml(opts: {
+  labelHtml: string;
+  variant?: ShadcnButtonVariant;
+  size?: ShadcnButtonSize;
+  className?: string;
+  attrs?: string;
+}): string {
+  const classes = shadcnButtonVariants({
+    variant: opts.variant,
+    size: opts.size,
+    className: opts.className,
+  });
+  const extraAttrs = opts.attrs ? ` ${opts.attrs.trim()}` : "";
+  return `<button type="button" class="${classes}" data-slot="button"${extraAttrs}>${opts.labelHtml}</button>`;
+}
+
+/**
+ * Renders a `shadcn/ui` Card container (`data-slot="card"`) with uniform 4-sided 1px border.
+ */
+export function renderShadcnCardHtml(opts: {
+  contentHtml: string;
+  titleHtml?: string;
+  footerHtml?: string;
+  className?: string;
+  attrs?: string;
+}): string {
+  const head = opts.titleHtml
+    ? `<div class="ks-ui-card-header" data-slot="card-header">${opts.titleHtml}</div>`
+    : "";
+  const foot = opts.footerHtml
+    ? `<div class="ks-ui-card-footer" data-slot="card-footer">${opts.footerHtml}</div>`
+    : "";
+  const extraAttrs = opts.attrs ? ` ${opts.attrs.trim()}` : "";
+  return `<div class="${cn("ks-ui-card", opts.className)}" data-slot="card"${extraAttrs}>${head}<div class="ks-ui-card-content" data-slot="card-content">${opts.contentHtml}</div>${foot}</div>`;
+}
+
+/**
+ * Renders a `shadcn/ui` text input (`data-slot="input"`).
+ */
+export function renderShadcnInputHtml(opts: {
+  value?: string;
+  placeholder?: string;
+  type?: string;
+  className?: string;
+  attrs?: string;
+}): string {
+  const type = opts.type ?? "text";
+  const valAttr = opts.value !== undefined ? ` value="${opts.value.replace(/"/g, "&quot;")}"` : "";
+  const phAttr = opts.placeholder ? ` placeholder="${opts.placeholder.replace(/"/g, "&quot;")}"` : "";
+  const extraAttrs = opts.attrs ? ` ${opts.attrs.trim()}` : "";
+  return `<input type="${type}" class="${cn("ks-input", "ks-ui-input", opts.className)}" data-slot="input"${valAttr}${phAttr}${extraAttrs} />`;
+}
+
+/**
+ * Renders a `shadcn/ui` switch toggle (`data-slot="switch"`).
+ */
+export function renderShadcnSwitchHtml(opts: {
+  checked?: boolean;
+  labelHtml?: string;
+  className?: string;
+  attrs?: string;
+}): string {
+  const checked = Boolean(opts.checked);
+  const label = opts.labelHtml ? `<span class="ks-toggle-label">${opts.labelHtml}</span>` : "";
+  const extraAttrs = opts.attrs ? ` ${opts.attrs.trim()}` : "";
+  return `<button type="button" class="${cn("ks-byok-enable-toggle-btn", "ks-ui-switch", checked && "active is-enabled", opts.className)}" data-slot="switch" aria-pressed="${checked ? "true" : "false"}"${extraAttrs}><span class="ks-toggle-track"><span class="ks-toggle-thumb"></span></span>${label}</button>`;
+}

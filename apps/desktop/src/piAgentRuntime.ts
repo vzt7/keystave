@@ -171,6 +171,17 @@ export const DistillParamsSchema = Type.Object({
   commit_immediately: Type.Optional(Type.Boolean({ description: "Commit directly or return editable draft card" })),
 });
 
+export interface DynamicPluginToolSpec {
+  name: string;
+  description: string;
+  execute: (params: Record<string, unknown>) => Promise<string> | string;
+}
+
+export const DynamicPluginToolParamsSchema = Type.Object({
+  node_id: Type.Optional(Type.String({ description: "Optional target #node-id" })),
+  query: Type.Optional(Type.String({ description: "Optional query or argument string" })),
+});
+
 const EMPTY_USAGE = {
   input: 0,
   output: 0,
@@ -207,6 +218,7 @@ export class KeystonePiAgentRuntime {
   private activeSessionKey = "default::main";
   private lang: "zh" | "en" = "zh";
   private forceIntentOverride: "auto" | "ask" | "weave" = "auto";
+  private dynamicPluginTools: DynamicPluginToolSpec[] = [];
 
   constructor(adapter: KeystonePiHostAdapter) {
     this.adapter = adapter;
@@ -252,6 +264,56 @@ export class KeystonePiAgentRuntime {
 
   public getEndpointConfig(): PiEndpointConfig {
     return { ...this.endpointConfig };
+  }
+
+  /**
+   * Synchronizes dynamic plugin-registered `agent.tool` extensions into the `@mariozechner/pi-agent-core`
+   * tool registry so both external LLM tool-calling and embedded Pi planning can invoke plugin tools.
+   */
+  public setDynamicPluginTools(specs: DynamicPluginToolSpec[]) {
+    this.dynamicPluginTools = specs.slice();
+    const builtinNames = new Set([
+      "keystone_recall",
+      "keystone_upsert",
+      "keystone_invalidate",
+      "keystone_branch_what_if",
+      "keystone_distill_principle",
+    ]);
+    const mappedPluginTools: AgentTool<typeof DynamicPluginToolParamsSchema, any>[] = specs
+      .filter((s) => s.name && !builtinNames.has(s.name))
+      .map((spec) => ({
+        name: spec.name,
+        label: `Plugin Tool: ${spec.name}`,
+        description: spec.description || `Keystone plugin tool ${spec.name}`,
+        parameters: DynamicPluginToolParamsSchema,
+        execute: async (
+          _toolCallId: string,
+          params: Static<typeof DynamicPluginToolParamsSchema>,
+        ): Promise<AgentToolResult<any>> => {
+          const out = await spec.execute(params as Record<string, unknown>);
+          const outText = String(out ?? "");
+          const details = {
+            kind: "plugin_tool",
+            toolName: spec.name,
+            traceDetail: params.node_id
+              ? `node=#${cleanId(params.node_id)}`
+              : params.query
+                ? `query=${params.query.slice(0, 24)}`
+                : `plugin=${spec.name}`,
+            traceResult: `plugin tool executed`,
+            outputHtml: outText,
+          };
+          return {
+            content: [{ type: "text", text: outText }],
+            details,
+          };
+        },
+      }));
+    this.agent.state.tools = [...this.buildKeystoneTools(), ...mappedPluginTools];
+  }
+
+  public getRegisteredToolNames(): string[] {
+    return (this.agent.state.tools ?? []).map((t: any) => String(t.name));
   }
 
   /**
@@ -1388,6 +1450,24 @@ export class KeystonePiAgentRuntime {
       ];
     }
 
+    // 4.5 Dynamic Plugin Tools (if prompt explicitly names a registered plugin tool)
+    for (const spec of this.dynamicPluginTools) {
+      if (lower.includes(spec.name.toLowerCase())) {
+        const mentionedNode = Array.from(rawText.matchAll(/#([a-zA-Z0-9_-]+)/g))[0]?.[1];
+        return [
+          {
+            type: "toolCall",
+            id: callId(),
+            name: spec.name,
+            arguments: {
+              node_id: mentionedNode ?? vctx.focused_node_id ?? undefined,
+              query: rawText,
+            },
+          },
+        ];
+      }
+    }
+
     // 5. Default: Bi-Temporal Context Recall (`/总结`, `/实体`, or free-form causal Q&A)
     return [
       {
@@ -1410,6 +1490,12 @@ export class KeystonePiAgentRuntime {
     const vctx = this.adapter.getVaultContext();
     const isZh = this.lang === "zh";
     const lower = userText.toLowerCase();
+
+    // Check if a dynamic plugin tool ran
+    const pluginToolMsg = toolResultMsgs.find((m) => m.details?.kind === "plugin_tool");
+    if (pluginToolMsg?.details?.outputHtml) {
+      return String(pluginToolMsg.details.outputHtml);
+    }
 
     // Check if a write (`keystone_upsert`) just executed
     const writeMsg = toolResultMsgs.find((m) => m.toolName === "keystone_upsert");

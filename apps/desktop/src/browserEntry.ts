@@ -22,6 +22,7 @@ import {
   KeystonePluginHost,
   createBuiltinCorePlugins,
   createRiskRadarExtensionPlugin,
+  formatPluginAgentMarkdownToHtml,
   resolveLocalizedText,
 } from "./pluginSystem.ts";
 import {
@@ -244,7 +245,12 @@ interface TimelineKeyframePoint {
 type LangCode = "zh" | "en";
 let currentLang: LangCode = "zh";
 
-export type LayoutAlgorithmId = "dag_layered" | "chronological" | "radial_hub" | "compact_matrix";
+export type LayoutAlgorithmId =
+  | "dag_layered"
+  | "chronological"
+  | "radial_hub"
+  | "compact_matrix"
+  | (string & {});
 export type ViewPresetId = "2d_workflow" | "3d_iso" | "3d_low" | "3d_west" | "3d_top";
 export type EdgeIntensityMode = "focus_reactive" | "minimal" | "full";
 export type TerritoryPaddingMode = "spacious" | "standard" | "compact";
@@ -2455,10 +2461,12 @@ export function applyPersistedCanvasViewportState(
     activeViewPreset = state.viewPreset;
   }
   if (
-    state.layoutAlgo === "dag_layered" ||
-    state.layoutAlgo === "chronological" ||
-    state.layoutAlgo === "radial_hub" ||
-    state.layoutAlgo === "compact_matrix"
+    state.layoutAlgo &&
+    (state.layoutAlgo === "dag_layered" ||
+      state.layoutAlgo === "chronological" ||
+      state.layoutAlgo === "radial_hub" ||
+      state.layoutAlgo === "compact_matrix" ||
+      Boolean(pluginHost?.layoutAlgorithms.has(state.layoutAlgo)))
   ) {
     activeLayoutAlgo = state.layoutAlgo;
   }
@@ -5516,11 +5524,42 @@ function updateFloatingNodeInspector() {
   // Bottom-left card preview removed per user optimization #2 (redundant with right-side Document Drawer)
 }
 
+function isBuiltinLayoutAlgo(algo: string): boolean {
+  return (
+    algo === "dag_layered" ||
+    algo === "chronological" ||
+    algo === "radial_hub" ||
+    algo === "compact_matrix"
+  );
+}
+
 function getLayoutI18nKey(algo: LayoutAlgorithmId): string {
   if (algo === "dag_layered") return "layout.dag";
   if (algo === "chronological") return "layout.chrono";
   if (algo === "radial_hub") return "layout.radial";
   return "layout.matrix";
+}
+
+export function getLayoutDisplayLabel(algo: LayoutAlgorithmId): string {
+  if (isBuiltinLayoutAlgo(algo)) {
+    return t(getLayoutI18nKey(algo));
+  }
+  const pluginExt = pluginHost?.layoutAlgorithms.get(algo)?.ext;
+  if (pluginExt) {
+    return resolveLocalizedText(pluginExt.label, currentLang);
+  }
+  return algo;
+}
+
+function getLayoutShortBadge(algo: LayoutAlgorithmId): string {
+  if (isBuiltinLayoutAlgo(algo)) {
+    return t(`layout.short.${algo}`).toUpperCase();
+  }
+  const pluginExt = pluginHost?.layoutAlgorithms.get(algo)?.ext;
+  if (pluginExt) {
+    return resolveLocalizedText(pluginExt.label, currentLang).toUpperCase();
+  }
+  return algo.toUpperCase();
 }
 
 function getThemeI18nKey(themeId: string): string {
@@ -5581,9 +5620,14 @@ function syncUnifiedToolbarDropdownUi() {
   }
   const layoutLabelEl = document.getElementById("layout-trigger-label");
   if (layoutLabelEl) {
-    const key = getLayoutI18nKey(activeLayoutAlgo);
-    layoutLabelEl.setAttribute("data-i18n", key);
-    layoutLabelEl.textContent = t(key);
+    if (isBuiltinLayoutAlgo(activeLayoutAlgo)) {
+      const key = getLayoutI18nKey(activeLayoutAlgo);
+      layoutLabelEl.setAttribute("data-i18n", key);
+      layoutLabelEl.textContent = t(key);
+    } else {
+      layoutLabelEl.removeAttribute("data-i18n");
+      layoutLabelEl.textContent = getLayoutDisplayLabel(activeLayoutAlgo);
+    }
   }
   const layoutMenuEl = document.getElementById("layout-droplist-menu");
   if (layoutMenuEl) {
@@ -5845,16 +5889,22 @@ export function cycleViewPresetOrMode(): ViewPresetId {
   return nextPreset;
 }
 
-export function cycleSpatialLayoutAlgorithm() {
-  const order: LayoutAlgorithmId[] = [
+export function cycleSpatialLayoutAlgorithm(): LayoutAlgorithmId {
+  const builtinOrder: LayoutAlgorithmId[] = [
     "dag_layered",
     "chronological",
     "radial_hub",
     "compact_matrix",
   ];
+  const pluginOrder = pluginHost ? Array.from(pluginHost.layoutAlgorithms.keys()) : [];
+  const order: LayoutAlgorithmId[] = [
+    ...builtinOrder,
+    ...pluginOrder.filter((id) => !builtinOrder.includes(id)),
+  ];
   const idx = order.indexOf(activeLayoutAlgo);
   const nextAlgo = order[(idx + 1) % order.length];
   setSpatialLayoutAlgorithm(nextAlgo, true);
+  return nextAlgo;
 }
 
 function syncWorkspaceUi() {
@@ -6176,7 +6226,7 @@ function syncWorkspaceUi() {
           : SNAP.active_theme_id === "terrain"
             ? "TERRAIN"
             : "MAQUETTE";
-    const algoBadge = t(`layout.short.${activeLayoutAlgo}`).toUpperCase();
+    const algoBadge = getLayoutShortBadge(activeLayoutAlgo);
     const modeTag =
       activeViewMode === "3d"
         ? `2.5D SANDBOX // ${worldTitle} · ${algoBadge}`
@@ -6674,6 +6724,7 @@ export function setRightPanelView(view: RightPanelView) {
 }
 
 function syncStageToggleButtons() {
+  if (typeof document === "undefined") return;
   const activeStageTab: "canvas" | "preview" =
     activeStageMode === "preview" ? "preview" : "canvas";
   document
@@ -7305,7 +7356,7 @@ async function submitAgentPrompt(rawText: string, override: AgentIntent | null =
             const out = await entry.ext.execute(remainder, SNAP);
             pushAgentMessage({
               role: "agent",
-              htmlBody: `<div class="plugin-agent-response">${out}</div>`,
+              htmlBody: `<div class="plugin-agent-response">${formatPluginAgentMarkdownToHtml(out)}</div>`,
             });
           } catch (err) {
             pushAgentMessage({
@@ -7327,7 +7378,7 @@ async function submitAgentPrompt(rawText: string, override: AgentIntent | null =
         if (toolResult.executed) {
           pushAgentMessage({
             role: "agent",
-            htmlBody: `<div class="plugin-agent-response">${String(toolResult.output ?? "")}</div>`,
+            htmlBody: `<div class="plugin-agent-response">${formatPluginAgentMarkdownToHtml(toolResult.output)}</div>`,
           });
           return;
         }
@@ -7339,7 +7390,7 @@ async function submitAgentPrompt(rawText: string, override: AgentIntent | null =
         if (toolResult.executed) {
           pushAgentMessage({
             role: "agent",
-            htmlBody: `<div class="plugin-agent-response">${String(toolResult.output ?? "")}</div>`,
+            htmlBody: `<div class="plugin-agent-response">${formatPluginAgentMarkdownToHtml(toolResult.output)}</div>`,
           });
           return;
         }
@@ -8613,11 +8664,50 @@ export function initSettingsPluginsInteractions() {
   });
 }
 
+export function getNodeTemporalPulseState(
+  nodeId: string,
+  branchId?: string,
+): { presence: number; pulse: number; accentHex: string } | undefined {
+  const clean = cleanNodeIdOf(nodeId);
+  if (branchId) {
+    return nodeTemporalStateMap.get(`${clean}::${branchId}`);
+  }
+  const activeBranch = SNAP?.active_branch_id || "main";
+  return (
+    nodeTemporalStateMap.get(`${clean}::${activeBranch}`) ??
+    nodeTemporalStateMap.get(`${clean}::main`) ??
+    nodeTemporalStateMap.get(clean)
+  );
+}
+
+function syncPluginAgentToolsToPiRuntime() {
+  if (!pluginHost) return;
+  const lang = currentLang === "en" ? "en" : "zh";
+  const specs = Array.from(pluginHost.agentTools.values()).map(({ ext }) => ({
+    name: ext.name,
+    description: resolveLocalizedText(ext.description, lang),
+    execute: async (params: Record<string, unknown>) => {
+      const res = await pluginHost!.executeAgentTool(ext.name, params);
+      return formatPluginAgentMarkdownToHtml(res.output);
+    },
+  }));
+  piAgentRuntime.setDynamicPluginTools(specs);
+}
+
 export function initKeystonePluginSystem(): KeystonePluginHost {
   if (pluginHost) return pluginHost;
 
   const env: PluginHostEnvironment = {
     getSnapshot: () => SNAP ?? ({} as RuntimeSnapshot),
+    getLiveActiveFileContent: () => {
+      if (editorView) {
+        return reassembleMarkdownFrontmatterAndBody(
+          currentRawFrontmatterBlock,
+          editorView.state.doc.toString(),
+        );
+      }
+      return SNAP?.active_file_content ?? "";
+    },
     getLang: () => (currentLang === "en" ? "en" : "zh"),
     getSelectedNodeIds: () => Array.from(selectedNodeIds),
     getHoveredNodeId: () => hoveredNodeId,
@@ -8674,12 +8764,26 @@ export function initKeystonePluginSystem(): KeystonePluginHost {
       });
     },
     pulseNodes: (nodeIds, colorHex) => {
+      const activeBranch = SNAP?.active_branch_id || "main";
       for (const nid of nodeIds) {
         const clean = cleanNodeIdOf(nid);
-        const cur = nodeTemporalStateMap.get(clean);
-        if (cur) {
-          cur.pulse = 1.0;
-          if (colorHex) cur.accentHex = colorHex;
+        let matched = false;
+        const prefix = `${clean}::`;
+        for (const [k, cur] of nodeTemporalStateMap.entries()) {
+          if (k === clean || k.startsWith(prefix)) {
+            cur.pulse = 1.0;
+            if (colorHex) cur.accentHex = colorHex;
+            matched = true;
+          }
+        }
+        if (!matched) {
+          const node = SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === clean);
+          const branchId = node?.branch_id || activeBranch;
+          nodeTemporalStateMap.set(`${clean}::${branchId}`, {
+            presence: 1.0,
+            pulse: 1.0,
+            accentHex: colorHex ?? statusAccentColor(node?.status ?? "active", branchId),
+          });
         }
       }
       cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.65);
@@ -8765,16 +8869,27 @@ export function initKeystonePluginSystem(): KeystonePluginHost {
     },
     onSlotsChanged: () => {
       if (pluginHost) {
+        canonicalSpatialLayoutCache.clear();
+        if (
+          !isBuiltinLayoutAlgo(activeLayoutAlgo) &&
+          !pluginHost.layoutAlgorithms.has(activeLayoutAlgo)
+        ) {
+          setSpatialLayoutAlgorithm("dag_layered", false);
+        }
         pluginHost.syncDynamicDomSlots();
+        syncUnifiedToolbarDropdownUi();
+        syncPluginAgentToolsToPiRuntime();
         setDynamicEditorTokenRules(pluginHost.getDynamicEditorTokenRules());
         if (editorView) {
           editorView.dispatch({ effects: refreshDynamicTokensEffect.of(Date.now()) });
         }
-        syncDrawerViewSegSlider(false);
-        syncBottomDockTabSlider(false);
-        syncStageToggleButtons();
-        renderProjectOverviewDrawer(true);
-        renderSettingsPluginsManager();
+        if (typeof document !== "undefined") {
+          syncDrawerViewSegSlider(false);
+          syncBottomDockTabSlider(false);
+          syncStageToggleButtons();
+          renderProjectOverviewDrawer(true);
+          renderSettingsPluginsManager();
+        }
         cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.5);
       }
     },
@@ -8789,7 +8904,8 @@ export function initKeystonePluginSystem(): KeystonePluginHost {
   // Register official extension plugins
   host.registerBuiltinPlugin(createRiskRadarExtensionPlugin());
 
-  // Hook dynamic editor tokens
+  // Hook dynamic editor tokens and Pi Agent tools
+  syncPluginAgentToolsToPiRuntime();
   setDynamicEditorTokenRules(host.getDynamicEditorTokenRules());
   if (editorView) {
     editorView.dispatch({ effects: refreshDynamicTokensEffect.of(Date.now()) });
@@ -8798,11 +8914,15 @@ export function initKeystonePluginSystem(): KeystonePluginHost {
   // Restore persisted third-party plugins asynchronously
   void host.restorePersistedThirdPartyPlugins().then(() => {
     host.syncDynamicDomSlots();
+    syncUnifiedToolbarDropdownUi();
+    syncPluginAgentToolsToPiRuntime();
     setDynamicEditorTokenRules(host.getDynamicEditorTokenRules());
     if (editorView) {
       editorView.dispatch({ effects: refreshDynamicTokensEffect.of(Date.now()) });
     }
-    renderSettingsPluginsManager();
+    if (typeof document !== "undefined") {
+      renderSettingsPluginsManager();
+    }
   });
 
   return host;
@@ -9863,7 +9983,7 @@ export function setSpatialLayoutAlgorithm(
     syncUnifiedToolbarDropdownUi();
     refreshAllCustomSelects();
     if (announce) {
-      showToast(t(getLayoutI18nKey(algo)), "LAYOUT");
+      showToast(getLayoutDisplayLabel(algo), "LAYOUT");
     }
   }
   return { switched: true, resetPositions: false, activeAlgo: activeLayoutAlgo };
@@ -19896,10 +20016,17 @@ if (typeof window !== "undefined") {
   const closeAllKsModals = (): boolean => {
     closeActiveCustomSelect();
     let closedAny = false;
-    document.querySelectorAll<HTMLElement>(".ks-modal-backdrop.open").forEach((m) => {
-      m.classList.remove("open");
-      closedAny = true;
-    });
+    document
+      .querySelectorAll<HTMLElement & { _cleanupModal?: () => void }>(".ks-modal-backdrop.open")
+      .forEach((m) => {
+        if (m.dataset.pluginModal === "true") {
+          m._cleanupModal?.();
+          m.remove();
+        } else {
+          m.classList.remove("open");
+        }
+        closedAny = true;
+      });
     return closedAny;
   };
 

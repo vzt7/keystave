@@ -10,7 +10,16 @@ import {
   escapePluginHtml,
   evaluateSceneNodeDegrees,
   evaluateSceneRiskAssessments,
+  formatPluginAgentMarkdownToHtml,
 } from "./pluginSystem.ts";
+import { KeystonePiAgentRuntime } from "./piAgentRuntime.ts";
+import {
+  cycleSpatialLayoutAlgorithm,
+  getLayoutDisplayLabel,
+  getNodeTemporalPulseState,
+  initKeystonePluginSystem,
+  setSpatialLayoutAlgorithm,
+} from "./browserEntry.ts";
 import {
   scanKeystoneLineTokens,
   setDynamicEditorTokenRules,
@@ -654,4 +663,511 @@ test("Bridge events (onNodeHover, onTerritoryClick, onCameraDimensionChange, onT
   const rec = host.getPlugin("ext.event-listener-test");
   assert.ok(rec?.error?.includes("Simulated reload failure"), "reloadPlugin must capture activation error on record");
 });
+
+test("Round 3.1 & 3.2: CanvasBridge.pulseNodes composite key resolution and custom canvas.layout label/cycle/fallback", async () => {
+  const host = initKeystonePluginSystem();
+
+  // Register a custom plugin that pulses a node and registers a custom layout algorithm
+  await host.registerPlugin(
+    defineKeystonePlugin({
+      manifest: {
+        id: "ext.round3-canvas-test",
+        name: "Round 3 Canvas Test",
+        version: "1.0.0",
+        description: "Tests pulseNodes composite keys and custom layout lifecycle",
+        author: "QA",
+        slots: ["canvas.layout", "command"],
+      },
+      activate(ctx) {
+        ctx.registerLayoutAlgorithm({
+          id: "custom_spiral_ring",
+          label: { zh: "螺旋环布局", en: "Spiral Ring" },
+          computeNodeOffsets: ({ nodes }) => {
+            const m = new Map<string, { dx: number; dy: number }>();
+            nodes.forEach((n, idx) => {
+              m.set(n.node_id.replace(/^#/, ""), { dx: idx * 120, dy: idx * 80 });
+            });
+            return m;
+          },
+        });
+        ctx.registerCommand({
+          id: "ext.round3.pulse",
+          title: "Pulse Node Alpha",
+          run: () => {
+            ctx.canvas.pulseNodes(["#node-alpha"], "#38BDF8");
+          },
+        });
+      },
+    }),
+  );
+
+  // 1. Verify pulseNodes populates nodeTemporalStateMap with composite branch key
+  host.executeCommand("ext.round3.pulse");
+  const pulseState = getNodeTemporalPulseState("#node-alpha");
+  assert.ok(pulseState, "pulseNodes must populate or update composite key in nodeTemporalStateMap");
+  assert.strictEqual(pulseState?.pulse, 1.0);
+  assert.strictEqual(pulseState?.accentHex, "#38BDF8");
+
+  // 2. Verify custom layout display label & cycling
+  setSpatialLayoutAlgorithm("custom_spiral_ring", false);
+  const label = getLayoutDisplayLabel("custom_spiral_ring");
+  assert.ok(
+    label === "螺旋环布局" || label === "Spiral Ring",
+    `Expected localized plugin layout label, got: ${label}`,
+  );
+
+  setSpatialLayoutAlgorithm("compact_matrix", false);
+  const cycled = cycleSpatialLayoutAlgorithm();
+  assert.strictEqual(
+    cycled,
+    "custom_spiral_ring",
+    "cycleSpatialLayoutAlgorithm must include registered plugin layout algorithms after compact_matrix",
+  );
+
+  // 3. Disabling/uninstalling the plugin while its layout is active must fall back to 'dag_layered'
+  await host.uninstallPlugin("ext.round3-canvas-test");
+  const nextAfterFallback = cycleSpatialLayoutAlgorithm();
+  assert.strictEqual(
+    nextAfterFallback,
+    "chronological",
+    "After uninstalling active custom layout plugin, layout must fall back to dag_layered (so cycling next yields chronological)",
+  );
+  setSpatialLayoutAlgorithm("dag_layered", false);
+});
+
+test("Round 3.3: EditorBridge.getActiveFile reads live unsaved content via getLiveActiveFileContent", async () => {
+  const snap = createMockSnapshot();
+  snap.active_file_content = "# Stale Snapshot Content\n";
+  let liveBufferContent = "---\ncase_id: case-alpha\n---\n# Live Unsaved Buffer Content\n";
+  const env = createMockEnvironment(snap);
+  env.getLiveActiveFileContent = () => liveBufferContent;
+
+  const host = new KeystonePluginHost(env);
+  let capturedFromBridge = "";
+
+  await host.registerPlugin(
+    defineKeystonePlugin({
+      manifest: {
+        id: "ext.live-editor-test",
+        name: "Live Editor Test",
+        version: "1.0.0",
+        description: "Verifies live editor buffer read during debounce window",
+        author: "QA",
+        slots: ["command"],
+      },
+      activate(ctx) {
+        ctx.registerCommand({
+          id: "ext.live-editor.read",
+          title: "Read Active File",
+          run: () => {
+            capturedFromBridge = ctx.editor.getActiveFile().content;
+          },
+        });
+      },
+    }),
+  );
+
+  host.executeCommand("ext.live-editor.read");
+  assert.strictEqual(
+    capturedFromBridge,
+    liveBufferContent,
+    "ctx.editor.getActiveFile() must return live unsaved buffer content instead of stale snapshot content",
+  );
+});
+
+test("Round 3.4: Plugin agent.tool bridges to KeystonePiAgentRuntime and formatPluginAgentMarkdownToHtml formats #node-id & escapes XSS", async () => {
+  const formatted = formatPluginAgentMarkdownToHtml(
+    "### Audit <script>alert(1)</script>\n- **#node-alpha** (`RISK 82`): Stale cascade from #node-beta",
+  );
+  assert.ok(!formatted.includes("<script>"), "Raw HTML tags in plugin markdown must be escaped");
+  assert.ok(formatted.includes("<h4>Audit &lt;script&gt;alert(1)&lt;/script&gt;</h4>"));
+  assert.ok(
+    formatted.includes("<code>#node-alpha</code>") && formatted.includes("<code>#node-beta</code>"),
+    "Standalone #node-id tokens must be wrapped in <code>#node-id</code> for linkifyAgentRefs",
+  );
+
+  const runtime = new KeystonePiAgentRuntime({
+    getVaultContext: () => ({
+      project_id: "proj-mock",
+      project_name: "Mock Project",
+      project_mode: "general",
+      active_file_path: "cases/case-alpha.md",
+      active_branch_id: "main",
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      focused_node_id: "node-alpha",
+      pinned_node_ids: [],
+      nodes: [],
+      edges: [],
+    }),
+    executeUpsert: async () => ({
+      node_id: "n-1",
+      node_type: "note",
+      file_path: "cases/case-alpha.md",
+      markdown_line: "- [note] #n-1 test",
+    }),
+  });
+
+  runtime.setDynamicPluginTools([
+    {
+      name: "audit_causal_risk",
+      description: "Audits causal fragility",
+      execute: async (params) =>
+        formatPluginAgentMarkdownToHtml(`### Risk Report for #${params.node_id ?? "all"}`),
+    },
+  ]);
+
+  assert.ok(
+    runtime.getRegisteredToolNames().includes("audit_causal_risk"),
+    "KeystonePiAgentRuntime must include dynamically registered plugin tools",
+  );
+
+  const turnRes = await runtime.runPrompt("Please run audit_causal_risk on #node-beta");
+  assert.ok(
+    turnRes.traces.some((t) => t.tool === "audit_causal_risk"),
+    "Embedded Pi planner must invoke dynamic plugin tool when referenced",
+  );
+  assert.ok(
+    turnRes.assistantMarkdown.includes("<code>#node-beta</code>"),
+    "Synthesized markdown must include formatted plugin tool output",
+  );
+});
+
+test("Round 3.5 & 3.6: DOM slots i18n update, deterministic tab order sorting, and openPluginCustomModal security & Esc dismissal", async () => {
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+
+  class MockElement {
+    tagName: string;
+    id = "";
+    className = "";
+    title = "";
+    type = "";
+    hidden = false;
+    placeholder = "";
+    textContent = "";
+    private _innerHTML = "";
+    dataset: Record<string, string> = {};
+    attributes = new Map<string, string>();
+    children: MockElement[] = [];
+    parentElement: MockElement | null = null;
+    listeners = new Map<string, Array<(ev?: any) => void>>();
+    classList = {
+      classes: new Set<string>(),
+      add: (...cls: string[]) => cls.forEach((c) => this.classList.classes.add(c)),
+      remove: (...cls: string[]) => cls.forEach((c) => this.classList.classes.delete(c)),
+      toggle: (cls: string, force?: boolean) => {
+        const next = force !== undefined ? force : !this.classList.classes.has(cls);
+        if (next) this.classList.classes.add(cls);
+        else this.classList.classes.delete(cls);
+        return next;
+      },
+      contains: (cls: string) => this.classList.classes.has(cls),
+    };
+
+    constructor(tagName: string) {
+      this.tagName = tagName.toUpperCase();
+    }
+
+    get innerHTML(): string {
+      return this._innerHTML;
+    }
+
+    set innerHTML(val: string) {
+      this._innerHTML = val;
+      if (val === "") {
+        this.children = [];
+      }
+    }
+
+    get childElementCount(): number {
+      return this.children.length;
+    }
+
+    setAttribute(k: string, v: string) {
+      this.attributes.set(k, v);
+    }
+
+    getAttribute(k: string): string | null {
+      return this.attributes.get(k) ?? null;
+    }
+
+    appendChild(child: MockElement) {
+      if (child.parentElement) {
+        child.parentElement.children = child.parentElement.children.filter((c) => c !== child);
+      }
+      child.parentElement = this;
+      this.children.push(child);
+      return child;
+    }
+
+    insertBefore(child: MockElement, ref: MockElement | null) {
+      if (child.parentElement) {
+        child.parentElement.children = child.parentElement.children.filter((c) => c !== child);
+      }
+      child.parentElement = this;
+      const idx = ref ? this.children.indexOf(ref) : -1;
+      if (idx >= 0) {
+        this.children.splice(idx, 0, child);
+      } else {
+        this.children.push(child);
+      }
+      return child;
+    }
+
+    remove() {
+      if (this.parentElement) {
+        this.parentElement.children = this.parentElement.children.filter((c) => c !== this);
+        this.parentElement = null;
+      }
+    }
+
+    addEventListener(ev: string, cb: (e?: any) => void) {
+      const arr = this.listeners.get(ev) ?? [];
+      arr.push(cb);
+      this.listeners.set(ev, arr);
+    }
+
+    querySelector(sel: string): MockElement | null {
+      return this.querySelectorAll(sel)[0] ?? null;
+    }
+
+    querySelectorAll(sel: string): MockElement[] {
+      const results: MockElement[] = [];
+      const visit = (el: MockElement) => {
+        for (const c of el.children) {
+          if (matchesSelector(c, sel)) results.push(c);
+          visit(c);
+        }
+      };
+      visit(this);
+      return results;
+    }
+  }
+
+  function matchesSelector(el: MockElement, sel: string): boolean {
+    if (sel.includes(",")) {
+      return sel.split(",").some((s) => matchesSelector(el, s.trim()));
+    }
+    const idMatch = sel.match(/^#([a-zA-Z0-9_-]+)$/);
+    if (idMatch) return el.id === idMatch[1];
+    const dataRibbon = sel.match(/\[data-ribbon-tab="([^"]+)"\]/);
+    if (dataRibbon) return el.dataset.ribbonTab === dataRibbon[1];
+    const dataSidebar = sel.match(/\[data-sidebar-tab="([^"]+)"\]/);
+    if (dataSidebar) return el.dataset.sidebarTab === dataSidebar[1];
+    const dataPanel = sel.match(/\.sidebar-tab-panel\[data-tab-panel="([^"]+)"\]/);
+    if (dataPanel) return el.dataset.tabPanel === dataPanel[1];
+    const dataAction = sel.match(/button\[data-plugin-action-id="([^"]+)"\]/);
+    if (dataAction) return el.dataset.pluginActionId === dataAction[1];
+    if (sel === "[data-plugin-modal-close]") {
+      return el.dataset.pluginModalClose === "true";
+    }
+    return false;
+  }
+
+  const root = new MockElement("div");
+  const body = new MockElement("body");
+  root.appendChild(body);
+  const ribbon = new MockElement("nav");
+  ribbon.id = "obsidian-ribbon";
+  const sidebar = new MockElement("aside");
+  sidebar.id = "obsidian-sidebar";
+  sidebar.setAttribute("data-sidebar-tab", "tab-order-50");
+  body.appendChild(ribbon);
+  body.appendChild(sidebar);
+
+  const docListeners = new Map<string, Set<(ev?: any) => void>>();
+  (globalThis as Record<string, unknown>).document = {
+    body,
+    createElement: (tag: string) => new MockElement(tag),
+    getElementById: (id: string) => {
+      const all = root.querySelectorAll(`#${id}`);
+      return all[0] ?? null;
+    },
+    querySelector: (sel: string) => root.querySelector(sel),
+    querySelectorAll: (sel: string) => root.querySelectorAll(sel),
+    addEventListener: (ev: string, cb: (e?: any) => void) => {
+      if (!docListeners.has(ev)) docListeners.set(ev, new Set());
+      docListeners.get(ev)!.add(cb);
+    },
+    removeEventListener: (ev: string, cb: (e?: any) => void) => {
+      docListeners.get(ev)?.delete(cb);
+    },
+  };
+
+  try {
+    const snap = createMockSnapshot();
+    let currentLang: "zh" | "en" = "zh";
+    const env = createMockEnvironment(snap);
+    env.getLang = () => currentLang;
+    const host = new KeystonePluginHost(env);
+
+    // Register order=60 first, then order=25 second -> verify ribbon buttons are sorted [25, 60]
+    await host.registerPlugin(
+      defineKeystonePlugin({
+        manifest: {
+          id: "ext.order-60",
+          name: "Order 60",
+          version: "1.0.0",
+          description: "Order 60",
+          author: "QA",
+          slots: ["sidebar.tab", "command"],
+        },
+        activate(ctx) {
+          ctx.registerSidebarTab({
+            id: "tab-order-60",
+            title: { zh: "面板六十", en: "Panel 60" },
+            icon: "layers",
+            order: 60,
+            headerActions: [
+              {
+                id: "act-1",
+                label: { zh: "刷新动作", en: "Refresh Action" },
+                onClick: () => {},
+              },
+            ],
+            render: () => {},
+          });
+          ctx.registerCommand({
+            id: "ext.open-modal-xss",
+            title: "Open Modal",
+            run: () => {
+              ctx.ui.openModal({
+                id: "test-plugin-modal",
+                title: 'Modal <img src=x onerror=alert(1)>',
+                subtitle: "Sub <script>evil()</script>",
+                bodyHtml: '<p onclick="evil()">Body</p><script>evil()</script>',
+                confirmText: "OK <b>1</b>",
+                cancelText: "No <i>2</i>",
+                onConfirm: () => true,
+              });
+            },
+          });
+        },
+      }),
+    );
+
+    await host.registerPlugin(
+      defineKeystonePlugin({
+        manifest: {
+          id: "ext.order-25",
+          name: "Order 25",
+          version: "1.0.0",
+          description: "Order 25",
+          author: "QA",
+          slots: ["sidebar.tab"],
+        },
+        activate(ctx) {
+          ctx.registerSidebarTab({
+            id: "tab-order-25",
+            title: { zh: "面板二五", en: "Panel 25" },
+            icon: "sparkles",
+            order: 25,
+            render: () => {},
+          });
+        },
+      }),
+    );
+
+    const ribbonTabIds = ribbon.children.map((c) => c.dataset.ribbonTab);
+    assert.deepStrictEqual(
+      ribbonTabIds,
+      ["tab-order-25", "tab-order-60"],
+      "Ribbon buttons must be sorted by `order` even when lower-order plugin is registered later",
+    );
+
+    // Verify header action label updates when switching language zh -> en
+    const panel60 = sidebar.querySelector('.sidebar-tab-panel[data-tab-panel="tab-order-60"]')!;
+    const actionsWrap = new MockElement("div");
+    actionsWrap.id = "sidebar-plugin-actions-tab-order-60";
+    panel60.appendChild(actionsWrap);
+    host.syncDynamicDomSlots();
+    assert.ok(actionsWrap.children[0].innerHTML.includes("刷新动作"));
+
+    currentLang = "en";
+    host.syncDynamicDomSlots();
+    assert.ok(
+      actionsWrap.children[0].innerHTML.includes("Refresh Action"),
+      "Existing sidebar headerAction button label must update on language switch to English",
+    );
+
+    // Verify openModal XSS escaping, .open class, and Escape key dismissal
+    host.executeCommand("ext.open-modal-xss");
+    const modalEl = body.children.find((c) => c.id === "test-plugin-modal");
+    assert.ok(modalEl, "Plugin modal must be appended to document.body");
+    assert.ok(modalEl!.classList.contains("open"), "Plugin modal backdrop must have .open class");
+    assert.ok(
+      !modalEl!.innerHTML.includes("<script>") &&
+        !modalEl!.innerHTML.includes("<img") &&
+        !modalEl!.innerHTML.includes("onclick="),
+      "Plugin modal title, subtitle, and bodyHtml must strip/escape XSS payloads",
+    );
+    assert.ok(
+      modalEl!.innerHTML.includes("&lt;img src=x onerror=alert(1)&gt;"),
+      "Modal title HTML must be escaped",
+    );
+
+    // Dispatch Escape keydown on document -> modal must be removed and listener cleaned up
+    for (const listener of docListeners.get("keydown") ?? []) {
+      listener({ key: "Escape", stopPropagation() {} });
+    }
+    assert.strictEqual(
+      body.children.find((c) => c.id === "test-plugin-modal"),
+      undefined,
+      "Pressing Escape must close and remove the plugin modal from DOM",
+    );
+  } finally {
+    (globalThis as Record<string, unknown>).document = prevDoc;
+  }
+});
+
+test("Round 3.7: Risk Radar plugin resets closure state on deactivate and resyncs spotlight ownership", async () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  const host = new KeystonePluginHost(env);
+
+  await host.registerPlugin(createRiskRadarExtensionPlugin(), {
+    forceEnable: true,
+    trustTier: "official",
+  });
+
+  const toolbarExt = host.canvasToolbarItems.get("ext.risk-radar.toolbar")?.ext;
+  assert.ok(toolbarExt, "Risk Radar toolbar item must be registered");
+  assert.strictEqual(toolbarExt?.active?.(), false);
+
+  // Click toolbar button to activate Risk Radar spotlight
+  toolbarExt!.onClick();
+  assert.strictEqual(toolbarExt?.active?.(), true);
+  assert.strictEqual(host.getSpotlightOwnerPluginId(), "ext.risk-radar");
+
+  // Another plugin steals the spotlight
+  await host.registerPlugin(
+    defineKeystonePlugin({
+      manifest: {
+        id: "ext.spotlight-stealer",
+        name: "Spotlight Stealer",
+        version: "1.0.0",
+        description: "Steals spotlight",
+        author: "QA",
+        slots: ["command"],
+      },
+      activate(ctx) {
+        ctx.registerCommand({
+          id: "ext.steal-spot",
+          title: "Steal",
+          run: () => ctx.canvas.setSpotlight(["node-alpha"]),
+        });
+      },
+    }),
+  );
+  host.executeCommand("ext.steal-spot");
+  assert.strictEqual(host.getSpotlightOwnerPluginId(), "ext.spotlight-stealer");
+
+  // Risk Radar's active() check must immediately recognize it no longer owns the spotlight
+  assert.strictEqual(
+    toolbarExt?.active?.(),
+    false,
+    "Risk Radar toolbar active() must return false when another plugin steals spotlight ownership",
+  );
+});
+
 

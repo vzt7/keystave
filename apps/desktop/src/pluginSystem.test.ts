@@ -5,6 +5,10 @@ import {
   KeystonePluginHost,
   createBuiltinCorePlugins,
   createRiskRadarExtensionPlugin,
+  defineKeystonePlugin,
+  escapePluginHtml,
+  evaluateSceneNodeDegrees,
+  evaluateSceneRiskAssessments,
 } from "./pluginSystem.ts";
 import type { NodeSpatialLayout, WorkbenchSnapshot } from "./types.ts";
 
@@ -210,6 +214,255 @@ test("KeystonePluginHost enforces security gating on third-party URL plugins", a
   for (const p of createBuiltinCorePlugins()) {
     await host.registerPlugin(p, { forceEnable: true, trustTier: "builtin" });
   }
-  const uninstalled = await host.uninstallPlugin("builtin.core.vault-views");
+  const uninstalled = await host.uninstallPlugin("builtin.docs");
   assert.strictEqual(uninstalled, false, "Built-in plugins cannot be uninstalled");
+});
+
+test("Preset URL routing distinguishes evidence-matrix vs causal-heatmap and supports ESM/CJS cachedSource", async () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  const host = new KeystonePluginHost(env);
+  await host.setThirdPartyEnabled(true);
+
+  const evidenceRec = await host.loadPluginFromUrl("keystone://plugins/evidence-matrix.js");
+  assert.strictEqual(
+    evidenceRec.definition.manifest.id,
+    "thirdparty.evidence-matrix",
+    "keystone://plugins/evidence-matrix.js must load thirdparty.evidence-matrix, not causal-heatmap",
+  );
+  assert.ok(
+    host.sidebarTabs.has("evidence-matrix"),
+    "Evidence Matrix sidebar tab must be registered",
+  );
+
+  const heatmapRec = await host.loadPluginFromUrl("keystone://plugins/causal-heatmap.js");
+  assert.strictEqual(
+    heatmapRec.definition.manifest.id,
+    "thirdparty.causal-heatmap",
+    "keystone://plugins/causal-heatmap.js must load thirdparty.causal-heatmap",
+  );
+  assert.ok(
+    host.rightDrawerTabs.has("causal-heatmap"),
+    "Causal Heatmap right drawer tab must be registered",
+  );
+
+  // Test CommonJS (`module.exports = ...`) third-party source evaluation & cachedSource preservation
+  const cjsSource = `
+    const helperTag = "CJS_OK";
+    module.exports = {
+      manifest: {
+        id: "thirdparty.custom-cjs",
+        name: "Custom CJS Plugin",
+        version: "1.0.0",
+        description: "Test CJS plugin",
+        author: "QA",
+        slots: ["agent.tool"]
+      },
+      activate(ctx) {
+        ctx.registerAgentTool({
+          name: "cjs_echo",
+          description: "Echoes helper tag",
+          execute: (params) => helperTag + ":" + String(params.msg ?? "")
+        });
+      }
+    };
+  `;
+  const cjsRec = await host.loadPluginFromUrl("https://example.com/custom-cjs.js", {
+    cachedSource: cjsSource,
+  });
+  assert.strictEqual(cjsRec.definition.manifest.id, "thirdparty.custom-cjs");
+  assert.strictEqual(cjsRec.cachedSource, cjsSource, "cachedSource must be preserved on record");
+  const echoOut = await host.executeAgentTool("cjs_echo", { msg: "hello" });
+  assert.strictEqual(echoOut.executed, true);
+  assert.strictEqual(echoOut.output, "CJS_OK:hello");
+});
+
+test("Snapshot-level memoization caches risk assessments, node degrees, decorators, and card chips", async () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  const host = new KeystonePluginHost(env);
+  await host.registerPlugin(createRiskRadarExtensionPlugin(), {
+    forceEnable: true,
+    trustTier: "official",
+  });
+
+  // 1. evaluateSceneRiskAssessments & evaluateSceneNodeDegrees return identical Map references on unchanged snapshot
+  const riskMap1 = evaluateSceneRiskAssessments(snap, "zh");
+  const riskMap2 = evaluateSceneRiskAssessments(snap, "zh");
+  assert.strictEqual(riskMap1, riskMap2, "Risk assessment map should be memoized for identical snapshot");
+
+  const degMap1 = evaluateSceneNodeDegrees(snap);
+  const degMap2 = evaluateSceneNodeDegrees(snap);
+  assert.strictEqual(degMap1, degMap2, "Node degree map should be memoized for identical snapshot");
+
+  // 2. evaluateNodeDecorators & evaluateCardActionChips return cached arrays per node
+  const nodeB = snap.scene!.nodes[1];
+  const dec1 = host.evaluateNodeDecorators(nodeB);
+  const dec2 = host.evaluateNodeDecorators(nodeB);
+  assert.strictEqual(dec1, dec2, "Decorator evaluation should hit per-snapshot cache");
+
+  const chips1 = host.evaluateCardActionChips(nodeB);
+  const chips2 = host.evaluateCardActionChips(nodeB);
+  assert.strictEqual(chips1, chips2, "Card chip evaluation should hit per-snapshot cache");
+
+  // 3. Mutating snapshot status invalidates memoized caches
+  nodeB.status = "active";
+  const riskMap3 = evaluateSceneRiskAssessments(snap, "zh");
+  assert.notStrictEqual(riskMap3, riskMap1, "Risk assessment map must recompute when node status changes");
+  const dec3 = host.evaluateNodeDecorators(nodeB);
+  assert.notStrictEqual(dec3, dec1, "Decorator cache must invalidate when snapshot signature changes");
+});
+
+test("All 5 newly wired extension slots (overview.kpi, doc.headerAction, sidebar.headerAction, agent.tool, canvas.layout) evaluate end-to-end", async () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  const host = new KeystonePluginHost(env);
+  await host.registerPlugin(createRiskRadarExtensionPlugin(), {
+    forceEnable: true,
+    trustTier: "official",
+  });
+
+  // 1. overview.kpi
+  const kpis = host.evaluateOverviewKpis();
+  assert.strictEqual(kpis.length, 1);
+  assert.strictEqual(kpis[0].id, "ext.risk-radar.kpi");
+  assert.strictEqual(kpis[0].value, "50%");
+
+  // 2. doc.headerAction & sidebar.headerAction
+  assert.ok(
+    host.docHeaderActions.has("ext.risk-radar.doc-action"),
+    "Risk Radar must register doc.headerAction",
+  );
+  assert.ok(
+    host.sidebarHeaderActions.has("ext.risk-radar.sidebar-action"),
+    "Risk Radar must register sidebar.headerAction",
+  );
+
+  // 3. agent.tool
+  assert.ok(host.agentTools.has("audit_causal_risk"), "Risk Radar must register audit_causal_risk agent tool");
+  const toolReport = await host.executeAgentTool("audit_causal_risk", { node_id: "node-beta" });
+  assert.ok(
+    toolReport.executed && String(toolReport.output).includes("node-beta"),
+    "Agent tool must return node risk report",
+  );
+
+  // 4. canvas.layout
+  await host.registerPlugin(
+    defineKeystonePlugin({
+      manifest: {
+        id: "ext.custom-spiral-layout",
+        name: "Spiral Layout",
+        version: "1.0.0",
+        description: "Test custom layout slot",
+        author: "Keystave",
+        slots: ["canvas.layout"],
+      },
+      activate(ctx) {
+        ctx.registerLayoutAlgorithm({
+          id: "spiral_test",
+          label: "Spiral",
+          computeNodeOffsets: ({ nodes }) => {
+            const m = new Map<string, { dx: number; dy: number }>();
+            nodes.forEach((n, idx) => {
+              m.set(n.node_id.replace(/^#/, ""), { dx: idx * 150 + 40, dy: idx * 90 + 60 });
+            });
+            return m;
+          },
+        });
+      },
+    }),
+  );
+
+  const offsets = host.evaluateLayoutOffsets("spiral_test", {
+    nodes: snap.scene!.nodes,
+    edges: snap.scene!.edges,
+    mode: "2d",
+  });
+  assert.ok(offsets, "Custom canvas.layout algorithm must evaluate offsets");
+  assert.deepStrictEqual(offsets?.get("node-alpha"), { dx: 40, dy: 60 });
+  assert.deepStrictEqual(offsets?.get("node-beta"), { dx: 190, dy: 150 });
+});
+
+test("Multi-plugin spotlight ownership isolation and panel teardown lifecycle", async () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  const host = new KeystonePluginHost(env);
+
+  let pluginATeardownCalls = 0;
+
+  await host.registerPlugin(
+    defineKeystonePlugin({
+      manifest: {
+        id: "ext.plugin-a",
+        name: "Plugin A",
+        version: "1.0.0",
+        description: "Spotlight owner A",
+        author: "QA",
+        slots: ["rightDrawer.tab"],
+      },
+      activate(ctx) {
+        ctx.canvas.setSpotlight(["node-alpha"]);
+        ctx.registerRightDrawerTab({
+          id: "tab-a",
+          title: "Tab A",
+          icon: "alertTriangle",
+          renderView: () => {
+            return () => {
+              pluginATeardownCalls++;
+            };
+          },
+        });
+      },
+    }),
+  );
+
+  await host.registerPlugin(
+    defineKeystonePlugin({
+      manifest: {
+        id: "ext.plugin-b",
+        name: "Plugin B",
+        version: "1.0.0",
+        description: "Non-owner B",
+        author: "QA",
+        slots: [],
+      },
+      activate(ctx) {
+        // Plugin B tries to clear spotlight without owning it
+        ctx.canvas.setSpotlight(null);
+      },
+    }),
+  );
+
+  // Plugin A's spotlight must remain intact even after Plugin B calls setSpotlight(null) or deactivates
+  assert.deepStrictEqual(
+    Array.from(env.getSpotlight() ?? []),
+    ["node-alpha"],
+    "Plugin B must not overwrite or clear Plugin A's active spotlight",
+  );
+  await host.setPluginEnabled("ext.plugin-b", false);
+  assert.deepStrictEqual(
+    Array.from(env.getSpotlight() ?? []),
+    ["node-alpha"],
+    "Deactivating Plugin B must not clear Plugin A's spotlight",
+  );
+
+  // Deactivating Plugin A (the owner) must clear its spotlight
+  await host.setPluginEnabled("ext.plugin-a", false);
+  assert.strictEqual(
+    env.getSpotlight(),
+    null,
+    "Deactivating the spotlight owner plugin must clear the spotlight",
+  );
+  assert.strictEqual(pluginATeardownCalls, 0);
+});
+
+test("escapePluginHtml sanitizes script tags and attribute quotes", () => {
+  const malicious = `<img src=x onerror="alert('xss')"> & <script>evil()</script>`;
+  const escaped = escapePluginHtml(malicious);
+  assert.ok(!escaped.includes("<script>"), "Must escape <script> tag");
+  assert.ok(!escaped.includes("<img"), "Must escape <img tag");
+  assert.strictEqual(
+    escaped,
+    "&lt;img src=x onerror=&quot;alert(&#39;xss&#39;)&quot;&gt; &amp; &lt;script&gt;evil()&lt;/script&gt;",
+  );
 });

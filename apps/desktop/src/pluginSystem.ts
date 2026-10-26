@@ -338,8 +338,11 @@ export interface AgentSlashCommandExtension {
 
 export interface AgentToolExtension {
   name: string;
-  description: string;
-  execute: (params: Record<string, unknown>, snapshot: WorkbenchSnapshot) => Promise<unknown>;
+  description: string | { zh: string; en: string };
+  execute: (
+    params: Record<string, unknown>,
+    snapshot: WorkbenchSnapshot,
+  ) => Promise<unknown> | unknown;
 }
 
 export interface CommandExtension {
@@ -508,7 +511,47 @@ export interface InstalledPluginRecord {
   active: boolean;
   trustTier: PluginTrustTier;
   sourceUrl?: string;
+  cachedSource?: string;
   error?: string | null;
+}
+
+export function escapePluginHtml(raw: unknown): string {
+  const s = String(raw ?? "");
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+export function computeSnapshotCacheSignature(
+  snap: WorkbenchSnapshot | null | undefined,
+  lang: "zh" | "en" = "zh",
+): string {
+  if (!snap) return `empty|${lang}`;
+  const nodes = snap.scene?.nodes ?? [];
+  const edges = snap.scene?.edges ?? [];
+  const firstNode = nodes[0];
+  const lastNode = nodes[nodes.length - 1];
+  const mutCount = snap.overview?.recent_mutations?.length ?? 0;
+  const latestMutId = snap.overview?.recent_mutations?.[0]?.mutation_id ?? "";
+  return [
+    snap.active_project_id ?? "",
+    snap.active_branch_id ?? "main",
+    snap.scrubber_timestamp ?? "LIVE",
+    snap.active_file_path ?? "",
+    lang,
+    nodes.length,
+    edges.length,
+    snap.overview?.active_nodes ?? 0,
+    snap.overview?.stale_nodes ?? 0,
+    snap.overview?.falsified_nodes ?? 0,
+    mutCount,
+    latestMutId,
+    firstNode ? `${firstNode.node_id}:${firstNode.status}` : "",
+    lastNode ? `${lastNode.node_id}:${lastNode.status}` : "",
+  ].join("|");
 }
 
 export function resolveLocalizedText(
@@ -624,9 +667,52 @@ export class KeystonePluginHost {
   // Filter queries per dynamic sidebar tab
   private sidebarFilterQueries = new Map<string, string>();
 
+  // Multi-plugin spotlight ownership isolation & panel render lifecycle
+  private spotlightOwnerPluginId: string | null = null;
+  private panelTeardowns = new Map<string, () => void>();
+  private lastRenderedPanelSignatures = new Map<string, string>();
+  private pluginRegistryVersion = 0;
+
+  // Frame-level / snapshot-level memoization caches for 120fps canvas loop
+  private decoratorEvalCacheSig = "";
+  private decoratorEvalCache = new Map<string, CanvasNodeDecoratorResult[]>();
+  private cardChipEvalCacheSig = "";
+  private cardChipEvalCache = new Map<string, CanvasCardActionChipResult[]>();
+
   constructor(env: PluginHostEnvironment) {
     this.env = env;
     this.loadPersistedStateHeader();
+  }
+
+  /** Returns the pluginId that currently owns the canvas spotlight (if any) */
+  getSpotlightOwnerPluginId(): string | null {
+    return this.spotlightOwnerPluginId;
+  }
+
+  private runAndClearPanelTeardown(panelKey: string): void {
+    const teardown = this.panelTeardowns.get(panelKey);
+    if (teardown) {
+      this.panelTeardowns.delete(panelKey);
+      try {
+        teardown();
+      } catch (err) {
+        console.warn(`[KeystonePluginHost] Panel teardown error for '${panelKey}':`, err);
+      }
+    }
+    this.lastRenderedPanelSignatures.delete(panelKey);
+  }
+
+  private invokePanelRenderWithTeardown(
+    panelKey: string,
+    signature: string,
+    renderFn: () => void | (() => void),
+  ): void {
+    this.runAndClearPanelTeardown(panelKey);
+    const cleanup = renderFn();
+    if (typeof cleanup === "function") {
+      this.panelTeardowns.set(panelKey, cleanup);
+    }
+    this.lastRenderedPanelSignatures.set(panelKey, signature);
   }
 
   private loadPersistedStateHeader(): PersistedPluginRegistryState {
@@ -674,7 +760,7 @@ export class KeystonePluginHost {
             description: resolveLocalizedText(rec.definition.manifest.description, "zh"),
             author: rec.definition.manifest.author,
             slots: rec.definition.manifest.slots,
-            cachedSource: existing?.cachedSource,
+            cachedSource: rec.cachedSource ?? existing?.cachedSource,
             installedAt: existing?.installedAt ?? new Date().toISOString().slice(0, 10),
           });
         }
@@ -734,7 +820,11 @@ export class KeystonePluginHost {
   }
 
   private notifyRegistryChanged(): void {
+    this.pluginRegistryVersion++;
+    this.decoratorEvalCache.clear();
+    this.cardChipEvalCache.clear();
     this.syncDynamicDomSlots();
+    this.refreshActiveDynamicPanels(true);
     this.env.onSlotsChanged?.();
     for (const cb of this.registryChangeListeners) {
       try {
@@ -763,6 +853,7 @@ export class KeystonePluginHost {
     options?: {
       trustTier?: PluginTrustTier;
       sourceUrl?: string;
+      cachedSource?: string;
       forceEnable?: boolean;
     },
   ): Promise<InstalledPluginRecord> {
@@ -781,16 +872,19 @@ export class KeystonePluginHost {
           ? true
           : (persisted.enabledMap[id] ?? defaultEnabled);
 
-    if (this.plugins.has(id)) {
+    const prevRecord = this.plugins.get(id);
+    if (prevRecord) {
       await this.deactivatePlugin(id);
     }
 
+    const existingUrlMeta = persisted.installedThirdPartyUrls.find((item) => item.id === id);
     const record: InstalledPluginRecord = {
       definition,
       enabled,
       active: false,
       trustTier,
       sourceUrl: options?.sourceUrl ?? definition.manifest.sourceUrl,
+      cachedSource: options?.cachedSource ?? prevRecord?.cachedSource ?? existingUrlMeta?.cachedSource,
       error: null,
     };
     this.plugins.set(id, record);
@@ -897,8 +991,11 @@ export class KeystonePluginHost {
     const rec = this.plugins.get(pluginId);
     if (!rec) return;
 
-    // Clear spotlight if this plugin was holding one
-    this.env.setSpotlight(null);
+    // Only clear canvas spotlight if this specific plugin was the owner holding it
+    if (this.spotlightOwnerPluginId === pluginId) {
+      this.spotlightOwnerPluginId = null;
+      this.env.setSpotlight(null);
+    }
 
     const store = this.activeDisposables.get(pluginId);
     if (store) {
@@ -930,13 +1027,17 @@ export class KeystonePluginHost {
       pulseNodes: (nodeIds, colorHex) => host.env.pulseNodes(nodeIds, colorHex),
       setSpotlight: (nodeIds) => {
         if (!nodeIds) {
-          host.env.setSpotlight(null);
+          if (host.spotlightOwnerPluginId === null || host.spotlightOwnerPluginId === pluginId) {
+            host.spotlightOwnerPluginId = null;
+            host.env.setSpotlight(null);
+          }
           return;
         }
         const cleanSet = new Set<string>();
         for (const id of nodeIds) {
           cleanSet.add(id.replace(/^#/, ""));
         }
+        host.spotlightOwnerPluginId = pluginId;
         host.env.setSpotlight(cleanSet);
       },
       getSpotlight: () => host.env.getSpotlight(),
@@ -1209,13 +1310,22 @@ export class KeystonePluginHost {
   }
 
   // ============================================================================
-  // 6. Canvas Decorator, Card Action Chip & Overlay Evaluation
+  // 6. Canvas Decorator, Card Action Chip, Overview KPI, Layout & Agent Tool Evaluation
   // ============================================================================
 
   evaluateNodeDecorators(node: NodeSpatialLayout): CanvasNodeDecoratorResult[] {
     if (this.canvasDecorators.size === 0) return [];
     const snap = this.env.getSnapshot();
     const lang = this.env.getLang();
+    const sig = `${this.pluginRegistryVersion}|${computeSnapshotCacheSignature(snap, lang)}`;
+    if (this.decoratorEvalCacheSig !== sig) {
+      this.decoratorEvalCacheSig = sig;
+      this.decoratorEvalCache.clear();
+    }
+    const cacheKey = `${node.node_id}|${node.branch_id ?? "main"}|${node.status}`;
+    const cached = this.decoratorEvalCache.get(cacheKey);
+    if (cached) return cached;
+
     const results: CanvasNodeDecoratorResult[] = [];
     for (const { ext } of this.canvasDecorators.values()) {
       try {
@@ -1225,6 +1335,7 @@ export class KeystonePluginHost {
         // Ignore faulty decorator
       }
     }
+    this.decoratorEvalCache.set(cacheKey, results);
     return results;
   }
 
@@ -1232,6 +1343,15 @@ export class KeystonePluginHost {
     if (this.cardActionChips.size === 0) return [];
     const snap = this.env.getSnapshot();
     const lang = this.env.getLang();
+    const sig = `${this.pluginRegistryVersion}|${computeSnapshotCacheSignature(snap, lang)}`;
+    if (this.cardChipEvalCacheSig !== sig) {
+      this.cardChipEvalCacheSig = sig;
+      this.cardChipEvalCache.clear();
+    }
+    const cacheKey = `${node.node_id}|${node.branch_id ?? "main"}|${node.status}`;
+    const cached = this.cardChipEvalCache.get(cacheKey);
+    if (cached) return cached;
+
     const results: CanvasCardActionChipResult[] = [];
     for (const { ext } of this.cardActionChips.values()) {
       try {
@@ -1241,7 +1361,71 @@ export class KeystonePluginHost {
         // Ignore faulty card chip
       }
     }
+    this.cardChipEvalCache.set(cacheKey, results);
     return results;
+  }
+
+  evaluateOverviewKpis(): Array<{
+    id: string;
+    label: string;
+    value: string;
+    subtext?: string;
+    tone: "default" | "active" | "warning" | "danger";
+    onClick?: () => void;
+  }> {
+    if (this.overviewKpis.size === 0) return [];
+    const snap = this.env.getSnapshot();
+    const lang = this.env.getLang();
+    const results: Array<{
+      id: string;
+      label: string;
+      value: string;
+      subtext?: string;
+      tone: "default" | "active" | "warning" | "danger";
+      onClick?: () => void;
+    }> = [];
+    for (const { ext } of this.overviewKpis.values()) {
+      try {
+        const evaluated = ext.evaluate(snap, lang);
+        if (evaluated) {
+          results.push({
+            id: ext.id,
+            label: resolveLocalizedText(ext.label, lang),
+            value: evaluated.value,
+            subtext: evaluated.subtext,
+            tone: evaluated.tone ?? "default",
+            onClick: evaluated.onClick,
+          });
+        }
+      } catch {
+        // Ignore faulty KPI evaluator
+      }
+    }
+    return results;
+  }
+
+  evaluateLayoutOffsets(
+    algoId: string,
+    params: { nodes: NodeSpatialLayout[]; edges: SceneEdge[]; mode: "2d" | "3d" },
+  ): Map<string, { dx: number; dy: number }> | null {
+    const entry = this.layoutAlgorithms.get(algoId);
+    if (!entry) return null;
+    try {
+      return entry.ext.computeNodeOffsets(params);
+    } catch {
+      return null;
+    }
+  }
+
+  async executeAgentTool(
+    toolName: string,
+    params: Record<string, unknown> = {},
+  ): Promise<{ executed: boolean; output: unknown }> {
+    const entry = this.agentTools.get(toolName);
+    if (!entry) return { executed: false, output: null };
+    const snap = this.env.getSnapshot();
+    const out = await entry.ext.execute(params, snap);
+    return { executed: true, output: out };
   }
 
   drawCanvasOverlays(layer: "under-nodes" | "over-nodes", params: CanvasOverlayDrawParams): void {
@@ -1262,69 +1446,114 @@ export class KeystonePluginHost {
   // 7. Dynamic DOM Slot Synchronization (Left Sidebar, Bottom Dock, Right Drawer, Toolbar)
   // ============================================================================
 
+  private computeDynamicPanelRenderSignature(snap: WorkbenchSnapshot, lang: "zh" | "en"): string {
+    const selectedSig = this.env.getSelectedNodeIds().join(",");
+    return `${this.pluginRegistryVersion}|${computeSnapshotCacheSignature(snap, lang)}|sel:${selectedSig}`;
+  }
+
   syncDynamicDomSlots(): void {
     if (typeof document === "undefined") return;
     const lang = this.env.getLang();
     const snap = this.env.getSnapshot();
 
     this.syncSidebarDomSlots(lang, snap);
+    this.syncSidebarHeaderActionsDomSlots(lang);
     this.syncBottomDockDomSlots(lang, snap);
     this.syncRightDrawerDomSlots(lang, snap);
+    this.syncDocHeaderActionsDomSlots(lang);
     this.syncCanvasToolbarDomSlots(lang);
+    this.syncCanvasLayoutDomSlots(lang);
   }
 
-  refreshActiveDynamicPanels(): void {
+  refreshActiveDynamicPanels(force = false): void {
     if (typeof document === "undefined") return;
     const lang = this.env.getLang();
     const snap = this.env.getSnapshot();
+    const baseSig = this.computeDynamicPanelRenderSignature(snap, lang);
 
-    // 1. Refresh dynamic sidebar panels
+    const activeSidebarAttr =
+      document.getElementById("obsidian-sidebar")?.getAttribute("data-sidebar-tab") ?? "docs";
+    const activeDockAttr =
+      document.getElementById("aeon-scrubber-dock")?.getAttribute("data-active-dock-tab") ??
+      document.getElementById("aeon-scrubber-dock")?.getAttribute("data-active-bottom-tab") ??
+      "timeline";
+    const activeDrawerAttr =
+      document.getElementById("obsidian-editor-pane")?.getAttribute("data-right-view") ?? "doc";
+
+    // 1. Refresh dynamic sidebar panels (lazy render: only when visible or never rendered yet)
     for (const { ext } of this.sidebarTabs.values()) {
       if (ext.isStaticDom) continue;
       const bodyEl = document.getElementById(`sidebar-plugin-body-${ext.id}`);
       if (bodyEl && ext.render) {
-        this.renderDynamicSidebarPanelBody(ext, bodyEl, snap, lang);
+        const panelKey = `sidebar:${ext.id}`;
+        const filterQ = this.sidebarFilterQueries.get(ext.id) ?? "";
+        const sig = `${baseSig}|q:${filterQ}`;
+        const isVisible = activeSidebarAttr === ext.id || !bodyEl.closest("[hidden]");
+        const neverRendered = !this.lastRenderedPanelSignatures.has(panelKey);
+        if ((force || this.lastRenderedPanelSignatures.get(panelKey) !== sig) && (isVisible || neverRendered)) {
+          this.renderDynamicSidebarPanelBody(ext, bodyEl, snap, lang, sig);
+        }
       }
     }
 
     // 2. Refresh dynamic bottom dock summaries & panels
     for (const { ext } of this.bottomDockTabs.values()) {
       if (ext.isStaticDom) continue;
-      const summaryEl = document.querySelector<HTMLElement>(
-        `[data-bottom-dock-summary-for="${ext.id}"]`,
-      );
-      if (summaryEl && ext.resolveSummary) {
-        const sumData = ext.resolveSummary(snap, lang);
-        this.populateBottomDockSummaryEl(summaryEl, ext.id, sumData);
-      }
       const badgeEl = document.getElementById(`bottom-dock-badge-${ext.id}`);
       if (badgeEl && ext.badgeCount) {
         const count = ext.badgeCount(snap);
-        badgeEl.textContent = count !== null && count !== undefined ? String(count) : "";
+        const nextText = count !== null && count !== undefined ? String(count) : "";
+        if (badgeEl.textContent !== nextText) badgeEl.textContent = nextText;
         badgeEl.hidden = count === null || count === undefined || count === 0 || count === "0";
       }
-      const panelEl = document.querySelector<HTMLElement>(
-        `[data-bottom-dock-panel="${ext.id}"]`,
-      );
-      if (panelEl && ext.renderPanel) {
-        ext.renderPanel(panelEl, snap, lang);
+
+      const panelKey = `dock:${ext.id}`;
+      const isVisible = activeDockAttr === ext.id;
+      const neverRendered = !this.lastRenderedPanelSignatures.has(panelKey);
+      if ((force || this.lastRenderedPanelSignatures.get(panelKey) !== baseSig) && (isVisible || neverRendered)) {
+        const summaryEl = document.querySelector<HTMLElement>(
+          `[data-bottom-dock-summary-for="${ext.id}"]`,
+        );
+        if (summaryEl && ext.resolveSummary) {
+          const sumData = ext.resolveSummary(snap, lang);
+          this.populateBottomDockSummaryEl(summaryEl, ext.id, sumData);
+        }
+        const panelEl = document.querySelector<HTMLElement>(
+          `[data-bottom-dock-panel="${ext.id}"]`,
+        );
+        if (panelEl && ext.renderPanel) {
+          this.invokePanelRenderWithTeardown(panelKey, baseSig, () =>
+            ext.renderPanel!(panelEl, snap, lang),
+          );
+        } else {
+          this.lastRenderedPanelSignatures.set(panelKey, baseSig);
+        }
       }
     }
 
     // 3. Refresh dynamic right drawer views & headers
     for (const { ext } of this.rightDrawerTabs.values()) {
       if (ext.isStaticDom) continue;
-      const headEl = document.querySelector<HTMLElement>(
-        `.drawer-head-actions[data-for="${ext.id}"]`,
-      );
-      if (headEl && ext.renderHeaderActions) {
-        ext.renderHeaderActions(headEl, snap, lang);
-      }
-      const viewEl = document.querySelector<HTMLElement>(
-        `.drawer-view[data-drawer-view="${ext.id}"]`,
-      );
-      if (viewEl && ext.renderView) {
-        ext.renderView(viewEl, snap, lang);
+      const panelKey = `drawer:${ext.id}`;
+      const isVisible = activeDrawerAttr === ext.id;
+      const neverRendered = !this.lastRenderedPanelSignatures.has(panelKey);
+      if ((force || this.lastRenderedPanelSignatures.get(panelKey) !== baseSig) && (isVisible || neverRendered)) {
+        const headEl = document.querySelector<HTMLElement>(
+          `.drawer-head-actions[data-for="${ext.id}"]`,
+        );
+        if (headEl && ext.renderHeaderActions) {
+          ext.renderHeaderActions(headEl, snap, lang);
+        }
+        const viewEl = document.querySelector<HTMLElement>(
+          `.drawer-view[data-drawer-view="${ext.id}"]`,
+        );
+        if (viewEl && ext.renderView) {
+          this.invokePanelRenderWithTeardown(panelKey, baseSig, () =>
+            ext.renderView!(viewEl, snap, lang),
+          );
+        } else {
+          this.lastRenderedPanelSignatures.set(panelKey, baseSig);
+        }
       }
     }
 
@@ -1358,6 +1587,7 @@ export class KeystonePluginHost {
         btn.dataset.sidebarTab = ext.id;
         btn.dataset.pluginId = pluginId;
         btn.addEventListener("click", (e) => {
+          if (ribbonEl.dataset.delegationBound === "true") return;
           e.stopPropagation();
           this.env.activateSidebarTab(ext.id);
         });
@@ -1367,30 +1597,33 @@ export class KeystonePluginHost {
           ribbonEl.appendChild(btn);
         }
       }
-      btn.title = titleText;
-      btn.innerHTML = resolvePluginIconSvg(ext.icon);
+      if (btn.title !== titleText) btn.title = titleText;
+      const iconHtml = resolvePluginIconSvg(ext.icon);
+      if (btn.innerHTML !== iconHtml) btn.innerHTML = iconHtml;
 
       // 2. Full-height independent `<section class="sidebar-tab-panel" data-tab-panel="<id>">`
       let panel = sidebarEl.querySelector<HTMLElement>(
         `.sidebar-tab-panel[data-tab-panel="${ext.id}"]`,
       );
+      let isNewPanel = false;
       if (!panel) {
+        isNewPanel = true;
         panel = document.createElement("section");
         panel.className = "sidebar-tab-panel ks-plugin-sidebar-panel";
         panel.id = `sidebar-panel-${ext.id}`;
         panel.dataset.tabPanel = ext.id;
         panel.dataset.pluginId = pluginId;
-        panel.hidden = true;
+        panel.hidden = sidebarEl.getAttribute("data-sidebar-tab") !== ext.id;
 
         const searchHtml = ext.searchable
           ? `<div class="ks-plugin-sidebar-search-wrap">
-              <input type="text" class="ks-input ks-plugin-sidebar-search" id="sidebar-plugin-search-${ext.id}" placeholder="${resolveLocalizedText(ext.searchPlaceholder, lang) || (lang === "zh" ? "筛选列表项..." : "Filter items...")}" />
+              <input type="text" class="ks-input ks-plugin-sidebar-search" id="sidebar-plugin-search-${ext.id}" placeholder="${escapePluginHtml(resolveLocalizedText(ext.searchPlaceholder, lang) || (lang === "zh" ? "筛选列表项..." : "Filter items..."))}" />
             </div>`
           : "";
 
         panel.innerHTML = `
           <div class="sidebar-head">
-            <span id="sidebar-plugin-title-${ext.id}">${titleText}</span>
+            <span id="sidebar-plugin-title-${ext.id}">${escapePluginHtml(titleText)}</span>
             <div class="sidebar-head-actions" id="sidebar-plugin-actions-${ext.id}"></div>
           </div>
           ${searchHtml}
@@ -1406,38 +1639,48 @@ export class KeystonePluginHost {
             this.sidebarFilterQueries.set(ext.id, searchInput.value.trim());
             const bodyEl = document.getElementById(`sidebar-plugin-body-${ext.id}`);
             if (bodyEl) {
-              this.renderDynamicSidebarPanelBody(ext, bodyEl, this.env.getSnapshot(), this.env.getLang());
+              this.renderDynamicSidebarPanelBody(
+                ext,
+                bodyEl,
+                this.env.getSnapshot(),
+                this.env.getLang(),
+              );
             }
           });
         }
       } else {
         const titleSpan = panel.querySelector<HTMLElement>(`#sidebar-plugin-title-${ext.id}`);
-        if (titleSpan) titleSpan.textContent = titleText;
+        if (titleSpan && titleSpan.textContent !== titleText) titleSpan.textContent = titleText;
       }
 
       // Header actions
       const actionsWrap = panel.querySelector<HTMLElement>(`#sidebar-plugin-actions-${ext.id}`);
       if (actionsWrap) {
-        actionsWrap.innerHTML = "";
-        for (const act of ext.headerActions ?? []) {
-          const actBtn = document.createElement("button");
-          actBtn.type = "button";
-          actBtn.className = "ks-btn";
-          actBtn.dataset.pluginActionId = act.id;
-          const actLabel = resolveLocalizedText(act.label, lang);
-          actBtn.title = actLabel;
-          actBtn.innerHTML = `${act.icon ? `<span class="ks-icon">${resolvePluginIconSvg(act.icon)}</span>` : ""}<span>${actLabel}</span>`;
-          actBtn.addEventListener("click", (e) => {
-            e.stopPropagation();
-            act.onClick();
-          });
-          actionsWrap.appendChild(actBtn);
+        const expectedActionsCount = (ext.headerActions ?? []).length;
+        if (isNewPanel || actionsWrap.childElementCount !== expectedActionsCount) {
+          actionsWrap.innerHTML = "";
+          for (const act of ext.headerActions ?? []) {
+            const actBtn = document.createElement("button");
+            actBtn.type = "button";
+            actBtn.className = "ks-btn";
+            actBtn.dataset.pluginActionId = act.id;
+            const actLabel = resolveLocalizedText(act.label, lang);
+            actBtn.title = actLabel;
+            actBtn.innerHTML = `${act.icon ? `<span class="ks-icon">${resolvePluginIconSvg(act.icon)}</span>` : ""}<span>${escapePluginHtml(actLabel)}</span>`;
+            actBtn.addEventListener("click", (e) => {
+              e.stopPropagation();
+              act.onClick();
+            });
+            actionsWrap.appendChild(actBtn);
+          }
         }
       }
 
-      const bodyEl = panel.querySelector<HTMLElement>(`#sidebar-plugin-body-${ext.id}`);
-      if (bodyEl) {
-        this.renderDynamicSidebarPanelBody(ext, bodyEl, snap, lang);
+      if (isNewPanel) {
+        const bodyEl = panel.querySelector<HTMLElement>(`#sidebar-plugin-body-${ext.id}`);
+        if (bodyEl) {
+          this.renderDynamicSidebarPanelBody(ext, bodyEl, snap, lang);
+        }
       }
     }
   }
@@ -1447,9 +1690,13 @@ export class KeystonePluginHost {
     bodyEl: HTMLElement,
     snap: WorkbenchSnapshot,
     lang: "zh" | "en",
+    signature?: string,
   ): void {
     if (!ext.render) return;
     const filterQuery = (this.sidebarFilterQueries.get(ext.id) ?? "").toLowerCase();
+    const panelKey = `sidebar:${ext.id}`;
+    const resolvedSig =
+      signature ?? `${this.computeDynamicPanelRenderSignature(snap, lang)}|q:${filterQuery}`;
 
     const renderGroupedList = (groups: SidebarListGroupSpec[], emptyMessage?: string) => {
       bodyEl.innerHTML = "";
@@ -1472,8 +1719,8 @@ export class KeystonePluginHost {
         groupSec.className = "tree-group ks-plugin-tree-group";
         groupSec.innerHTML = `
           <div class="tree-group-head">
-            <span class="tree-group-label">${group.title}</span>
-            <span class="tree-group-count">${group.count ?? filteredItems.length}</span>
+            <span class="tree-group-label">${escapePluginHtml(group.title)}</span>
+            <span class="tree-group-count">${escapePluginHtml(group.count ?? filteredItems.length)}</span>
           </div>
         `;
 
@@ -1504,17 +1751,17 @@ export class KeystonePluginHost {
             <div class="entity-card-top">
               <span class="ks-plugin-item-title-wrap">
                 <span class="ks-plugin-status-dot" data-slot="badge-dot" style="background:${dotColor};"></span>
-                <span class="entity-name">${item.title}</span>
+                <span class="entity-name">${escapePluginHtml(item.title)}</span>
               </span>
               ${
                 item.badgeText
-                  ? `<span class="entity-count-pill">${item.badgeText}</span>`
+                  ? `<span class="entity-count-pill">${escapePluginHtml(item.badgeText)}</span>`
                   : item.metaRight
-                    ? `<span class="entity-count-pill">${item.metaRight}</span>`
+                    ? `<span class="entity-count-pill">${escapePluginHtml(item.metaRight)}</span>`
                     : ""
               }
             </div>
-            ${item.subtitle ? `<div class="entity-cases">${item.subtitle}</div>` : ""}
+            ${item.subtitle ? `<div class="entity-cases">${escapePluginHtml(item.subtitle)}</div>` : ""}
           `;
 
           // Hover linkage -> Canvas pulse / spotlight preview
@@ -1553,31 +1800,36 @@ export class KeystonePluginHost {
       }
 
       if (totalRendered === 0) {
-        bodyEl.innerHTML = `<div class="ks-plugin-empty-state">${
-          emptyMessage || (lang === "zh" ? "暂无匹配项" : "No matching items")
-        }</div>`;
+        bodyEl.innerHTML = `<div class="ks-plugin-empty-state">${escapePluginHtml(
+          emptyMessage || (lang === "zh" ? "暂无匹配项" : "No matching items"),
+        )}</div>`;
       }
     };
 
     try {
-      ext.render({
-        snapshot: snap,
-        lang,
-        filterQuery,
-        container: bodyEl,
-        renderGroupedList,
-      });
+      this.invokePanelRenderWithTeardown(panelKey, resolvedSig, () =>
+        ext.render!({
+          snapshot: snap,
+          lang,
+          filterQuery,
+          container: bodyEl,
+          renderGroupedList,
+        }),
+      );
     } catch (err) {
       console.warn(`[KeystonePluginHost] Error rendering sidebar tab '${ext.id}':`, err);
     }
   }
 
   private unmountDynamicSidebarTabDom(tabId: string): void {
+    this.runAndClearPanelTeardown(`sidebar:${tabId}`);
     if (typeof document === "undefined") return;
+    const sidebarEl = document.getElementById("obsidian-sidebar");
     const btn = document.querySelector<HTMLElement>(
       `#obsidian-ribbon [data-ribbon-tab="${tabId}"], #obsidian-ribbon [data-sidebar-tab="${tabId}"]`,
     );
-    const wasActive = btn?.classList.contains("active");
+    const wasActive =
+      btn?.classList.contains("active") || sidebarEl?.getAttribute("data-sidebar-tab") === tabId;
     btn?.remove();
     const panel = document.querySelector<HTMLElement>(
       `#obsidian-sidebar .sidebar-tab-panel[data-tab-panel="${tabId}"]`,
@@ -1585,6 +1837,44 @@ export class KeystonePluginHost {
     panel?.remove();
     if (wasActive) {
       this.env.activateSidebarTab("docs");
+    }
+  }
+
+  private syncSidebarHeaderActionsDomSlots(lang: "zh" | "en"): void {
+    const docsHeadActions = document.querySelector<HTMLElement>(
+      '#obsidian-sidebar .sidebar-tab-panel[data-tab-panel="docs"] .sidebar-head-actions',
+    );
+    if (!docsHeadActions) return;
+
+    const existingBtns = docsHeadActions.querySelectorAll<HTMLButtonElement>(
+      ".ks-plugin-sidebar-hdr-btn",
+    );
+    const activeIds = new Set(this.sidebarHeaderActions.keys());
+    existingBtns.forEach((b) => {
+      if (!b.dataset.sidebarHdrActionId || !activeIds.has(b.dataset.sidebarHdrActionId)) {
+        b.remove();
+      }
+    });
+
+    for (const { pluginId, ext } of this.sidebarHeaderActions.values()) {
+      let btn = docsHeadActions.querySelector<HTMLButtonElement>(
+        `.ks-plugin-sidebar-hdr-btn[data-sidebar-hdr-action-id="${ext.id}"]`,
+      );
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ks-btn ks-plugin-sidebar-hdr-btn";
+        btn.dataset.sidebarHdrActionId = ext.id;
+        btn.dataset.pluginId = pluginId;
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          ext.onClick();
+        });
+        docsHeadActions.appendChild(btn);
+      }
+      const labelText = resolveLocalizedText(ext.label, lang);
+      btn.title = labelText;
+      btn.innerHTML = `${ext.icon ? `<span class="ks-icon">${resolvePluginIconSvg(ext.icon)}</span>` : ""}<span>${escapePluginHtml(labelText)}</span>`;
     }
   }
 
@@ -1626,15 +1916,17 @@ export class KeystonePluginHost {
         badgeVal !== null && badgeVal !== undefined && badgeVal !== 0 && badgeVal !== "0";
       tabBtn.innerHTML = `
         <span class="ks-icon">${resolvePluginIconSvg(ext.icon)}</span>
-        <span>${titleText}</span>
-        <span class="aeon-dock-tab-badge" id="bottom-dock-badge-${ext.id}" ${showBadge ? "" : "hidden"}>${showBadge ? badgeVal : ""}</span>
+        <span>${escapePluginHtml(titleText)}</span>
+        <span class="aeon-dock-tab-badge" id="bottom-dock-badge-${ext.id}" ${showBadge ? "" : "hidden"}>${showBadge ? escapePluginHtml(badgeVal) : ""}</span>
       `;
 
       // 2. Layer 1 Right Summary Container
       let sumItem = summaryWrapEl.querySelector<HTMLElement>(
         `[data-bottom-dock-summary-for="${ext.id}"]`,
       );
+      let isNewSum = false;
       if (!sumItem) {
+        isNewSum = true;
         sumItem = document.createElement("div");
         sumItem.className = "aeon-dock-summary-item ks-plugin-dock-summary";
         sumItem.dataset.bottomDockSummaryFor = ext.id;
@@ -1642,7 +1934,7 @@ export class KeystonePluginHost {
         sumItem.hidden = true;
         summaryWrapEl.appendChild(sumItem);
       }
-      if (ext.resolveSummary) {
+      if (isNewSum && ext.resolveSummary) {
         this.populateBottomDockSummaryEl(sumItem, ext.id, ext.resolveSummary(snap, lang));
       }
 
@@ -1659,9 +1951,12 @@ export class KeystonePluginHost {
         panelEl.setAttribute("role", "tabpanel");
         panelEl.hidden = true;
         drawerEl.appendChild(panelEl);
-      }
-      if (ext.renderPanel) {
-        ext.renderPanel(panelEl, snap, lang);
+        if (ext.renderPanel) {
+          const baseSig = this.computeDynamicPanelRenderSignature(snap, lang);
+          this.invokePanelRenderWithTeardown(`dock:${ext.id}`, baseSig, () =>
+            ext.renderPanel!(panelEl!, snap, lang),
+          );
+        }
       }
     }
   }
@@ -1678,20 +1973,23 @@ export class KeystonePluginHost {
     const metricsHtml = (data.metrics ?? [])
       .map(
         (m, idx) =>
-          `${idx > 0 ? '<span class="tl-metric-sep">·</span>' : ""}<span class="tl-metric-chip">${m}</span>`,
+          `${idx > 0 ? '<span class="tl-metric-sep">·</span>' : ""}<span class="tl-metric-chip">${escapePluginHtml(m)}</span>`,
       )
       .join("");
     el.innerHTML = `
-      <span class="aeon-date-pill" id="plugin-dock-pill-${tabId}">${data.pillText}</span>
-      <span class="aeon-event-summary" id="plugin-dock-summary-text-${tabId}">${data.summaryText}</span>
+      <span class="aeon-date-pill" id="plugin-dock-pill-${tabId}">${escapePluginHtml(data.pillText)}</span>
+      <span class="aeon-event-summary" id="plugin-dock-summary-text-${tabId}">${escapePluginHtml(data.summaryText)}</span>
       ${metricsHtml ? `<div class="timeline-metrics-strip">${metricsHtml}</div>` : ""}
     `;
   }
 
   private unmountDynamicBottomDockTabDom(tabId: string): void {
+    this.runAndClearPanelTeardown(`dock:${tabId}`);
     if (typeof document === "undefined") return;
     const dockEl = document.getElementById("aeon-scrubber-dock");
-    const wasActive = dockEl?.getAttribute("data-active-bottom-tab") === tabId;
+    const wasActive =
+      dockEl?.getAttribute("data-active-dock-tab") === tabId ||
+      dockEl?.getAttribute("data-active-bottom-tab") === tabId;
     document
       .querySelector<HTMLElement>(`#bottom-dock-tabs [data-bottom-dock-tab="${tabId}"]`)
       ?.remove();
@@ -1739,7 +2037,7 @@ export class KeystonePluginHost {
         segEl.appendChild(segBtn);
       }
       segBtn.title = ext.shortcut ? `${titleText} (${ext.shortcut})` : titleText;
-      segBtn.innerHTML = `<span class="ks-icon">${resolvePluginIconSvg(ext.icon)}</span><span>${titleText}</span>`;
+      segBtn.innerHTML = `<span class="ks-icon">${resolvePluginIconSvg(ext.icon)}</span><span>${escapePluginHtml(titleText)}</span>`;
 
       // 2. Contextual Header Actions container
       let actionsEl = headEl.querySelector<HTMLElement>(
@@ -1751,9 +2049,9 @@ export class KeystonePluginHost {
         actionsEl.dataset.for = ext.id;
         actionsEl.dataset.pluginId = pluginId;
         headEl.appendChild(actionsEl);
-      }
-      if (ext.renderHeaderActions) {
-        ext.renderHeaderActions(actionsEl, snap, lang);
+        if (ext.renderHeaderActions) {
+          ext.renderHeaderActions(actionsEl, snap, lang);
+        }
       }
 
       // 3. Full-height Drawer View container
@@ -1767,14 +2065,18 @@ export class KeystonePluginHost {
         viewEl.dataset.drawerView = ext.id;
         viewEl.dataset.pluginId = pluginId;
         bodyEl.appendChild(viewEl);
-      }
-      if (ext.renderView) {
-        ext.renderView(viewEl, snap, lang);
+        if (ext.renderView) {
+          const baseSig = this.computeDynamicPanelRenderSignature(snap, lang);
+          this.invokePanelRenderWithTeardown(`drawer:${ext.id}`, baseSig, () =>
+            ext.renderView!(viewEl!, snap, lang),
+          );
+        }
       }
     }
   }
 
   private unmountDynamicRightDrawerTabDom(tabId: string): void {
+    this.runAndClearPanelTeardown(`drawer:${tabId}`);
     if (typeof document === "undefined") return;
     const paneEl = document.getElementById("obsidian-editor-pane");
     const wasActive = paneEl?.getAttribute("data-right-view") === tabId;
@@ -1789,6 +2091,80 @@ export class KeystonePluginHost {
       ?.remove();
     if (wasActive) {
       this.env.activateRightDrawerTab("doc");
+    }
+  }
+
+  private syncDocHeaderActionsDomSlots(lang: "zh" | "en"): void {
+    const docActionsBar = document.querySelector<HTMLElement>(
+      '#obsidian-editor-pane .drawer-head-actions[data-for="doc"]',
+    );
+    if (!docActionsBar) return;
+
+    const existingBtns = docActionsBar.querySelectorAll<HTMLButtonElement>(
+      ".ks-plugin-doc-hdr-btn",
+    );
+    const activeIds = new Set(this.docHeaderActions.keys());
+    existingBtns.forEach((b) => {
+      if (!b.dataset.docHdrActionId || !activeIds.has(b.dataset.docHdrActionId)) {
+        b.remove();
+      }
+    });
+
+    for (const { pluginId, ext } of this.docHeaderActions.values()) {
+      let btn = docActionsBar.querySelector<HTMLButtonElement>(
+        `.ks-plugin-doc-hdr-btn[data-doc-hdr-action-id="${ext.id}"]`,
+      );
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ks-btn ks-plugin-doc-hdr-btn";
+        btn.dataset.docHdrActionId = ext.id;
+        btn.dataset.pluginId = pluginId;
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const snap = this.env.getSnapshot();
+          ext.onClick(snap.active_file_path ?? "", snap.active_file_content ?? "");
+        });
+        docActionsBar.insertBefore(btn, docActionsBar.firstChild);
+      }
+      const labelText = resolveLocalizedText(ext.label, lang);
+      btn.title = labelText;
+      btn.innerHTML = `${ext.icon ? `<span class="ks-icon">${resolvePluginIconSvg(ext.icon)}</span>` : ""}<span>${escapePluginHtml(labelText)}</span>`;
+    }
+  }
+
+  private syncCanvasLayoutDomSlots(lang: "zh" | "en"): void {
+    const layoutMenu = document.getElementById("layout-droplist-menu");
+    if (!layoutMenu) return;
+
+    const existingBtns = layoutMenu.querySelectorAll<HTMLButtonElement>(
+      ".ks-plugin-layout-opt-btn",
+    );
+    const activeIds = new Set(this.layoutAlgorithms.keys());
+    existingBtns.forEach((b) => {
+      if (!b.dataset.layoutOpt || !activeIds.has(b.dataset.layoutOpt)) {
+        b.remove();
+      }
+    });
+
+    for (const { pluginId, ext } of this.layoutAlgorithms.values()) {
+      let btn = layoutMenu.querySelector<HTMLButtonElement>(
+        `.ks-plugin-layout-opt-btn[data-layout-opt="${ext.id}"]`,
+      );
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ks-droplist-item ks-plugin-layout-opt-btn";
+        btn.dataset.layoutOpt = ext.id;
+        btn.dataset.pluginId = pluginId;
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.env.setLayoutAlgorithm(ext.id);
+        });
+        layoutMenu.appendChild(btn);
+      }
+      const labelText = resolveLocalizedText(ext.label, lang);
+      btn.innerHTML = `<span class="ks-icon">${Icons.layers}</span><span>${escapePluginHtml(labelText)}</span>`;
     }
   }
 
@@ -1926,22 +2302,11 @@ export class KeystonePluginHost {
     // Expose SDK on `globalThis` so remote UMD/IIFE or ESM scripts can access `KeystonePluginSDK`
     this.exposeGlobalPluginSdk();
 
-    let definition: KeystonePluginDefinition | null = null;
+    let definition: KeystonePluginDefinition | null =
+      this.resolvePresetUrlPluginDefinition(trimmedUrl);
     let sourceCodeToCache: string | undefined = options?.cachedSource;
 
-    // 1. Built-in demo/preset URLs (`https://plugins.keystave.dev/...` or `keystone://demo/...`)
-    if (
-      trimmedUrl.startsWith("keystone://") ||
-      trimmedUrl.includes("plugins.keystave.dev/causal-heatmap") ||
-      trimmedUrl.includes("causal-heatmap-plugin.js")
-    ) {
-      definition = createDemoUrlCausalHeatmapPlugin(trimmedUrl);
-    } else if (
-      trimmedUrl.includes("plugins.keystave.dev/evidence-matrix") ||
-      trimmedUrl.includes("evidence-matrix-plugin.js")
-    ) {
-      definition = createDemoUrlEvidenceMatrixPlugin(trimmedUrl);
-    } else {
+    if (!definition) {
       // 2. Fetch or dynamic import from HTTP(S) / localhost / data / blob URL
       try {
         if (!sourceCodeToCache && typeof fetch === "function") {
@@ -2004,24 +2369,30 @@ export class KeystonePluginHost {
     const record = await this.registerPlugin(definition, {
       trustTier: "third-party",
       sourceUrl: trimmedUrl,
+      cachedSource: sourceCodeToCache,
       forceEnable: options?.forceEnable ?? true,
     });
 
-    // Persist cached source code so third-party URL plugins can restore offline on reload
-    if (sourceCodeToCache && typeof localStorage !== "undefined") {
-      try {
-        const state = this.loadPersistedStateHeader();
-        const entry = state.installedThirdPartyUrls.find((i) => i.id === definition!.manifest.id);
-        if (entry) {
-          entry.cachedSource = sourceCodeToCache;
-          localStorage.setItem(PLUGIN_REGISTRY_STORAGE_KEY, JSON.stringify(state));
-        }
-      } catch {
-        // Ignore storage quota errors
-      }
-    }
-
     return record;
+  }
+
+  private resolvePresetUrlPluginDefinition(trimmedUrl: string): KeystonePluginDefinition | null {
+    const lower = trimmedUrl.toLowerCase();
+    if (
+      lower.includes("evidence-matrix") ||
+      lower === "keystone://plugins/evidence-matrix.js" ||
+      lower === "keystone://demo/evidence-matrix"
+    ) {
+      return createDemoUrlEvidenceMatrixPlugin(trimmedUrl);
+    }
+    if (
+      lower.includes("causal-heatmap") ||
+      lower === "keystone://plugins/causal-heatmap.js" ||
+      lower === "keystone://demo/causal-heatmap"
+    ) {
+      return createDemoUrlCausalHeatmapPlugin(trimmedUrl);
+    }
+    return null;
   }
 
   private async evaluatePluginSourceCode(
@@ -2049,19 +2420,32 @@ export class KeystonePluginHost {
       },
     };
 
-    // Transform simple ESM `export default` into a returnable expression if needed
+    const cjsModule: { exports: Record<string, unknown> | KeystonePluginDefinition } = {
+      exports: {},
+    };
+
+    // Transform simple ESM `export default` or `export const plugin =` into CommonJS assignment
+    // so multi-statement ESM bundles and CommonJS scripts both work cleanly.
     const normalizedCode = sourceCode
-      .replace(/^\s*export\s+default\s+/m, "return ")
-      .replace(/^\s*export\s+const\s+plugin\s*=\s*/m, "return ");
+      .replace(/^\s*export\s+default\s+/gm, "module.exports.default = ")
+      .replace(/^\s*export\s+(?:const|let|var)\s+plugin\s*=\s*/gm, "module.exports.plugin = ");
 
     const fn = new Function(
       "KeystonePluginSDK",
       "defineKeystonePlugin",
       "Icons",
+      "module",
+      "exports",
       `"use strict";\n${normalizedCode}\n//# sourceURL=${sourceUrl}`,
     );
-    const returned = fn(sdk, sdk.defineKeystonePlugin, Icons);
-    const resolved = (returned ?? capturedPlugin) as KeystonePluginDefinition | null;
+    const returned = fn(sdk, sdk.defineKeystonePlugin, Icons, cjsModule, cjsModule.exports);
+    const expObj = cjsModule.exports as Record<string, unknown>;
+    const cjsResolved =
+      typeof expObj?.activate === "function" && expObj?.manifest
+        ? (expObj as unknown as KeystonePluginDefinition)
+        : ((expObj?.default ?? expObj?.plugin ?? null) as KeystonePluginDefinition | null);
+
+    const resolved = (returned ?? capturedPlugin ?? cjsResolved) as KeystonePluginDefinition | null;
     if (!resolved) {
       throw new Error("Plugin script did not return or register a plugin definition");
     }
@@ -2095,25 +2479,12 @@ export class KeystonePluginHost {
     for (const item of state.installedThirdPartyUrls) {
       if (this.plugins.has(item.id)) continue;
       try {
-        if (
-          item.url.startsWith("keystone://") ||
-          item.url.includes("plugins.keystave.dev/causal-heatmap") ||
-          item.url.includes("causal-heatmap-plugin.js")
-        ) {
-          const def = createDemoUrlCausalHeatmapPlugin(item.url);
-          await this.registerPlugin(def, {
+        const presetDef = this.resolvePresetUrlPluginDefinition(item.url);
+        if (presetDef) {
+          await this.registerPlugin(presetDef, {
             trustTier: "third-party",
             sourceUrl: item.url,
-            forceEnable: state.enabledMap[item.id] ?? true,
-          });
-        } else if (
-          item.url.includes("plugins.keystave.dev/evidence-matrix") ||
-          item.url.includes("evidence-matrix-plugin.js")
-        ) {
-          const def = createDemoUrlEvidenceMatrixPlugin(item.url);
-          await this.registerPlugin(def, {
-            trustTier: "third-party",
-            sourceUrl: item.url,
+            cachedSource: item.cachedSource,
             forceEnable: state.enabledMap[item.id] ?? true,
           });
         } else if (item.cachedSource) {
@@ -2123,6 +2494,7 @@ export class KeystonePluginHost {
           await this.registerPlugin(def, {
             trustTier: "third-party",
             sourceUrl: item.url,
+            cachedSource: item.cachedSource,
             forceEnable: state.enabledMap[item.id] ?? true,
           });
         }
@@ -2331,10 +2703,39 @@ export interface NodeRiskAssessment {
   hasSourceCitation: boolean;
 }
 
+let memoizedRiskSignature = "";
+let memoizedRiskLang: "zh" | "en" | null = null;
+let memoizedRiskMap: Map<string, NodeRiskAssessment> | null = null;
+
+let memoizedDegreeSignature = "";
+let memoizedDegreeMap: Map<string, number> | null = null;
+
+export function evaluateSceneNodeDegrees(snap: WorkbenchSnapshot): Map<string, number> {
+  const sig = computeSnapshotCacheSignature(snap);
+  if (memoizedDegreeMap && memoizedDegreeSignature === sig) {
+    return memoizedDegreeMap;
+  }
+  const degMap = new Map<string, number>();
+  for (const e of snap.scene?.edges ?? []) {
+    const u = e.source_id.replace(/^#/, "");
+    const v = e.target_id.replace(/^#/, "");
+    degMap.set(u, (degMap.get(u) ?? 0) + 1);
+    degMap.set(v, (degMap.get(v) ?? 0) + 1);
+  }
+  memoizedDegreeSignature = sig;
+  memoizedDegreeMap = degMap;
+  return degMap;
+}
+
 export function evaluateSceneRiskAssessments(
   snap: WorkbenchSnapshot,
   lang: "zh" | "en",
 ): Map<string, NodeRiskAssessment> {
+  const sig = computeSnapshotCacheSignature(snap, lang);
+  if (memoizedRiskMap && memoizedRiskSignature === sig && memoizedRiskLang === lang) {
+    return memoizedRiskMap;
+  }
+
   const result = new Map<string, NodeRiskAssessment>();
   const nodes = snap.scene?.nodes ?? [];
   const edges = snap.scene?.edges ?? [];
@@ -2429,6 +2830,9 @@ export function evaluateSceneRiskAssessments(
     });
   }
 
+  memoizedRiskSignature = sig;
+  memoizedRiskLang = lang;
+  memoizedRiskMap = result;
   return result;
 }
 
@@ -2450,14 +2854,17 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
       trustTier: "official",
       slots: [
         "sidebar.tab",
+        "sidebar.headerAction",
         "bottomDock.tab",
         "rightDrawer.tab",
+        "editor.headerAction",
         "canvas.decorator",
         "canvas.cardChip",
         "canvas.toolbar",
         "overview.kpi",
         "editor.tokenRule",
         "agent.slashCommand",
+        "agent.tool",
       ],
       defaultEnabled: true,
     },
@@ -2630,7 +3037,7 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
             ],
           };
         },
-        renderPanel: (container, snap, lang) => {
+        renderPanel: (container, _snap, lang) => {
           const filters: Array<{
             id: typeof activeRiskFilter;
             zh: string;
@@ -2711,20 +3118,20 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
           ? `
             <div class="ks-plugin-audit-card" data-slot="card">
               <div class="ks-plugin-audit-head">
-                <span class="ks-plugin-audit-node-id">#${focusedAssessment.cleanId}</span>
+                <span class="ks-plugin-audit-node-id">#${escapePluginHtml(focusedAssessment.cleanId)}</span>
                 <span class="ks-plugin-audit-score" data-level="${focusedAssessment.level}">
                   <span class="ks-plugin-status-dot" data-slot="badge-dot"></span>
                   RISK ${focusedAssessment.riskScore}/100
                 </span>
               </div>
-              <div class="ks-plugin-audit-content">${focusedAssessment.node.content}</div>
+              <div class="ks-plugin-audit-content">${escapePluginHtml(focusedAssessment.node.content)}</div>
               <div class="ks-plugin-audit-reasons">
                 ${
                   focusedAssessment.reasons.length > 0
                     ? focusedAssessment.reasons
                         .map(
                           (r) =>
-                            `<div class="ks-plugin-reason-row"><span class="ks-plugin-status-dot" data-slot="badge-dot"></span><span>${r}</span></div>`,
+                            `<div class="ks-plugin-reason-row"><span class="ks-plugin-status-dot" data-slot="badge-dot"></span><span>${escapePluginHtml(r)}</span></div>`,
                         )
                         .join("")
                     : `<div class="ks-plugin-reason-row"><span>${lang === "zh" ? "该节点结构健康，证据链完整。" : "Node is structurally healthy."}</span></div>`
@@ -2738,15 +3145,15 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
                 <span>${lang === "zh" ? "证据引用" : "Citations"}: ${focusedAssessment.hasSourceCitation ? "OK" : "Missing"}</span>
               </div>
               <div class="ks-plugin-audit-cta-row">
-                <button type="button" class="ks-btn" data-audit-spotlight-node="${focusedAssessment.cleanId}">
+                <button type="button" class="ks-btn" data-audit-spotlight-node="${escapePluginHtml(focusedAssessment.cleanId)}">
                   <span class="ks-icon">${Icons.target}</span>
                   <span>${lang === "zh" ? "聚光下游影响链" : "Spotlight Blast Radius"}</span>
                 </button>
-                <button type="button" class="ks-btn" data-audit-jump-doc="${focusedAssessment.cleanId}">
+                <button type="button" class="ks-btn" data-audit-jump-doc="${escapePluginHtml(focusedAssessment.cleanId)}">
                   <span class="ks-icon">${Icons.fileText}</span>
                   <span>${lang === "zh" ? "跳转原文行" : "Jump to Markdown"}</span>
                 </button>
-                <button type="button" class="ks-btn" data-audit-ask-ai="${focusedAssessment.cleanId}">
+                <button type="button" class="ks-btn" data-audit-ask-ai="${escapePluginHtml(focusedAssessment.cleanId)}">
                   <span class="ks-icon">${Icons.sparkles}</span>
                   <span>${lang === "zh" ? "AI 修复建议" : "Ask AI Copilot"}</span>
                 </button>
@@ -2785,16 +3192,16 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
                 .slice(0, 12)
                 .map(
                   (item) => `
-                <div class="ks-plugin-rank-item" data-rank-node="${item.cleanId}">
+                <div class="ks-plugin-rank-item" data-rank-node="${escapePluginHtml(item.cleanId)}">
                   <div class="ks-plugin-rank-top">
                     <span class="ks-plugin-rank-id">
                       <span class="ks-plugin-status-dot" data-slot="badge-dot" data-level="${item.level}"></span>
-                      #${item.cleanId}
+                      #${escapePluginHtml(item.cleanId)}
                     </span>
                     <span class="ks-plugin-rank-badge" data-level="${item.level}">RISK ${item.riskScore} · ${item.downstreamIds.length}E</span>
                   </div>
-                  <div class="ks-plugin-rank-desc">${item.node.content}</div>
-                  ${item.reasons[0] ? `<div class="ks-plugin-rank-reason">${item.reasons[0]}</div>` : ""}
+                  <div class="ks-plugin-rank-desc">${escapePluginHtml(item.node.content)}</div>
+                  ${item.reasons[0] ? `<div class="ks-plugin-rank-reason">${escapePluginHtml(item.reasons[0])}</div>` : ""}
                 </div>
               `,
                 )
@@ -3003,45 +3410,80 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
         formatLabel: (m) => `RISK · ${m[1].toUpperCase()}`,
       });
 
-      // 9. AI Copilot `/risk` Slash Command
+      // 9. Document Header Action (`ext.risk-radar.doc-action`)
+      ctx.registerDocHeaderAction({
+        id: "ext.risk-radar.doc-action",
+        label: { zh: "审计当前卷宗", en: "Audit Doc" },
+        icon: "alertTriangle",
+        onClick: () => {
+          ctx.ui.activateRightDrawerTab("risk-radar", "temporary");
+        },
+      });
+
+      // 10. Sidebar Header Action (`ext.risk-radar.sidebar-action`)
+      ctx.registerSidebarHeaderAction({
+        id: "ext.risk-radar.sidebar-action",
+        targetTabId: "docs",
+        label: { zh: "风险扫描", en: "Risk Scan" },
+        icon: "alertTriangle",
+        onClick: () => {
+          ctx.ui.activateSidebarTab("risk-radar");
+        },
+      });
+
+      // 11. AI Copilot `/risk` Slash Command & `audit_causal_risk` Tool
+      const runRiskAuditReport = (args: string, snap: WorkbenchSnapshot): string => {
+        const lang = ctx.getLang();
+        const assessments = evaluateSceneRiskAssessments(snap, lang);
+        const targetId = args.trim().replace(/^#/, "");
+        if (targetId && assessments.has(targetId)) {
+          const a = assessments.get(targetId)!;
+          ctx.canvas.focusNode(targetId, { select: true, pinDetailCard: true });
+          ctx.canvas.setSpotlight([targetId, ...a.downstreamIds]);
+          return lang === "zh"
+            ? `### 节点 #${targetId} 因果风险审计报告\n- **风险评分**: ${a.riskScore}/100 (${a.level.toUpperCase()})\n- **诊断原因**: ${a.reasons.join("；") || "无异常"}\n- **下游波及半径**: ${a.downstreamIds.length > 0 ? a.downstreamIds.map((id) => `#${id}`).join(", ") : "无下游依赖"}`
+            : `### Node #${targetId} Causal Risk Audit\n- **Risk Score**: ${a.riskScore}/100 (${a.level.toUpperCase()})\n- **Diagnostics**: ${a.reasons.join("; ") || "Healthy"}\n- **Downstream Blast Radius**: ${a.downstreamIds.length}`;
+        }
+        const topRisks = Array.from(assessments.values())
+          .filter((a) => a.level !== "healthy")
+          .sort((a, b) => b.riskScore - a.riskScore)
+          .slice(0, 5);
+        if (topRisks.length === 0) {
+          return lang === "zh"
+            ? "当前项目所有因果节点状态健康，未检测到高危或 Stale 受牵连链路。"
+            : "All causal nodes in the active project are healthy.";
+        }
+        return (
+          (lang === "zh"
+            ? "### 全图高风险因果节点扫描结果\n"
+            : "### Project Causal Risk Scan\n") +
+          topRisks
+            .map(
+              (a) =>
+                `- **#${a.cleanId}** (\`RISK ${a.riskScore}\`): ${a.reasons.join(" / ")} (波及下游 ${a.downstreamIds.length} 项)`,
+            )
+            .join("\n")
+        );
+      };
+
       ctx.registerSlashCommand({
         command: "/risk",
         description: {
           zh: "扫描当前项目因果脆弱度、受牵连 (Stale) 链路与缺证据决策",
           en: "Audit causal fragility, stale cascades, and unverified decisions",
         },
-        execute: (args, snap) => {
-          const lang = ctx.getLang();
-          const assessments = evaluateSceneRiskAssessments(snap, lang);
-          const targetId = args.trim().replace(/^#/, "");
-          if (targetId && assessments.has(targetId)) {
-            const a = assessments.get(targetId)!;
-            ctx.canvas.focusNode(targetId, { select: true, pinDetailCard: true });
-            ctx.canvas.setSpotlight([targetId, ...a.downstreamIds]);
-            return lang === "zh"
-              ? `### 节点 #${targetId} 因果风险审计报告\n- **风险评分**: ${a.riskScore}/100 (${a.level.toUpperCase()})\n- **诊断原因**: ${a.reasons.join("；") || "无异常"}\n- **下游波及半径**: ${a.downstreamIds.length > 0 ? a.downstreamIds.map((id) => `#${id}`).join(", ") : "无下游依赖"}`
-              : `### Node #${targetId} Causal Risk Audit\n- **Risk Score**: ${a.riskScore}/100 (${a.level.toUpperCase()})\n- **Diagnostics**: ${a.reasons.join("; ") || "Healthy"}\n- **Downstream Blast Radius**: ${a.downstreamIds.length}`;
-          }
-          const topRisks = Array.from(assessments.values())
-            .filter((a) => a.level !== "healthy")
-            .sort((a, b) => b.riskScore - a.riskScore)
-            .slice(0, 5);
-          if (topRisks.length === 0) {
-            return lang === "zh"
-              ? "当前项目所有因果节点状态健康，未检测到高危或 Stale 受牵连链路。"
-              : "All causal nodes in the active project are healthy.";
-          }
-          return (
-            (lang === "zh"
-              ? "### 全图高风险因果节点扫描结果\n"
-              : "### Project Causal Risk Scan\n") +
-            topRisks
-              .map(
-                (a) =>
-                  `- **#${a.cleanId}** (\`RISK ${a.riskScore}\`): ${a.reasons.join(" / ")} (波及下游 ${a.downstreamIds.length} 项)`,
-              )
-              .join("\n")
-          );
+        execute: (args, snap) => runRiskAuditReport(args, snap),
+      });
+
+      ctx.registerAgentTool({
+        name: "audit_causal_risk",
+        description: {
+          zh: "扫描并返回当前活跃项目或指定节点的因果脆弱度、受牵连 (Stale) 节点与下游冲击域。",
+          en: "Audits causal fragility, stale cascades, and downstream blast radius for the active project or a specific node.",
+        },
+        execute: (params, snap) => {
+          const nodeId = typeof params.node_id === "string" ? params.node_id : "";
+          return runRiskAuditReport(nodeId, snap);
         },
       });
     },
@@ -3081,13 +3523,7 @@ export function createDemoUrlCausalHeatmapPlugin(sourceUrl: string): KeystonePlu
         layer: "under-nodes",
         draw: ({ ctx: c, nodePositions, projectPoint, mode, snapshot }) => {
           if (!heatmapEnabled) return;
-          const degMap = new Map<string, number>();
-          for (const e of snapshot.scene?.edges ?? []) {
-            const u = e.source_id.replace(/^#/, "");
-            const v = e.target_id.replace(/^#/, "");
-            degMap.set(u, (degMap.get(u) ?? 0) + 1);
-            degMap.set(v, (degMap.get(v) ?? 0) + 1);
-          }
+          const degMap = evaluateSceneNodeDegrees(snapshot);
 
           for (const [cleanId, pos] of nodePositions.entries()) {
             const deg = degMap.get(cleanId) ?? 0;
@@ -3135,13 +3571,7 @@ export function createDemoUrlCausalHeatmapPlugin(sourceUrl: string): KeystonePlu
         icon: "sparkles",
         order: 60,
         renderView: (container, snap, lang) => {
-          const degMap = new Map<string, number>();
-          for (const e of snap.scene?.edges ?? []) {
-            const u = e.source_id.replace(/^#/, "");
-            const v = e.target_id.replace(/^#/, "");
-            degMap.set(u, (degMap.get(u) ?? 0) + 1);
-            degMap.set(v, (degMap.get(v) ?? 0) + 1);
-          }
+          const degMap = evaluateSceneNodeDegrees(snap);
           const nodes = snap.scene?.nodes ?? [];
           const rows = nodes
             .map((n: NodeSpatialLayout) => ({
@@ -3163,15 +3593,15 @@ export function createDemoUrlCausalHeatmapPlugin(sourceUrl: string): KeystonePlu
                   .slice(0, 15)
                   .map(
                     (r: { cleanId: string; deg: number; node: NodeSpatialLayout }) => `
-                  <div class="ks-plugin-rank-item" data-heatmap-node="${r.cleanId}">
+                  <div class="ks-plugin-rank-item" data-heatmap-node="${escapePluginHtml(r.cleanId)}">
                     <div class="ks-plugin-rank-top">
                       <span class="ks-plugin-rank-id">
                         <span class="ks-plugin-status-dot" data-slot="badge-dot" data-level="${r.deg >= 3 ? "warning" : "healthy"}"></span>
-                        #${r.cleanId}
+                        #${escapePluginHtml(r.cleanId)}
                       </span>
                       <span class="ks-plugin-rank-badge">${r.deg} CONNECTIONS</span>
                     </div>
-                    <div class="ks-plugin-rank-desc">${r.node.content}</div>
+                    <div class="ks-plugin-rank-desc">${escapePluginHtml(r.node.content)}</div>
                   </div>
                 `,
                   )

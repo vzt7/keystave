@@ -92,39 +92,49 @@ To support custom analytical capabilities, domain metrics, and external integrat
 
 ### 1. Extension Slots & Registration API
 
-Plugins register capabilities against formal slot contracts via `PluginContext`:
+Plugins register capabilities against formal slot contracts via `PluginContext` (all automatically tracked in `ctx.subscriptions` for deterministic teardown):
 
 | Slot Kind | Target Container | Contract & Registration Method |
 | :--- | :--- | :--- |
-| `sidebar.tab` | `#obsidian-ribbon` & `#obsidian-sidebar` | `ctx.registerSidebarTab(ext)`: Registers a dedicated full-height panel with optional header actions and search/filter bar. |
-| `bottomDock.tab` | `#aeon-scrubber-dock` | `ctx.registerBottomDockTab(ext)`: Layer 1 summary pill + Layer 2 (`66px`) interactive tool sheet. |
-| `rightDrawer.tab` | `#obsidian-editor-pane` | `ctx.registerRightDrawerTab(ext)`: Full-height body view (`.drawer-view`) with header actions. |
-| `canvas.cardChip` | 2D / 3D Expanded Inspection Card | `ctx.registerCardActionChip(ext)`: Clickable action chip inside expanded cards (`drawExpandedCardPluginChips`). |
-| `canvas.decorator` | Canvas Node Surface | `ctx.registerCanvasDecorator(ext)`: Evaluates dynamic status badges and outer glowing rings (`evaluateNodeDecorators`). |
+| `sidebar.tab` | `#obsidian-ribbon` & `#obsidian-sidebar` | `ctx.registerSidebarTab(ext)`: Registers a dedicated full-height panel with optional header actions, search/filter bar, and event-delegated ribbon hover-preview / repeat-click collapse parity. |
+| `sidebar.headerAction` | `#obsidian-sidebar .sidebar-head-actions` | `ctx.registerSidebarHeaderAction(ext)`: Mounts custom action buttons in the target sidebar tab header. |
+| `bottomDock.tab` | `#aeon-scrubber-dock` | `ctx.registerBottomDockTab(ext)`: Layer 1 summary pill + Layer 2 (`66px`) interactive tool sheet (`data-active-dock-tab` fallback on unmount). |
+| `rightDrawer.tab` | `#obsidian-editor-pane` | `ctx.registerRightDrawerTab(ext)`: Full-height body view (`.drawer-view`) with header actions and automatic `.drawer-seg-slider` recalculation. |
+| `editor.headerAction` | `#obsidian-editor-pane .drawer-head-actions[data-for="doc"]` | `ctx.registerDocHeaderAction(ext)`: Mounts custom document action buttons in the Markdown editor header. |
+| `canvas.cardChip` | 2D / 3D Expanded Inspection Card | `ctx.registerCardActionChip(ext)`: Clickable action chip inside expanded cards (`drawExpandedCardPluginChips`, memoized per snapshot). |
+| `canvas.decorator` | Canvas Node Surface | `ctx.registerCanvasDecorator(ext)`: Evaluates dynamic status badges and outer glowing rings (`evaluateNodeDecorators`, memoized per snapshot). |
 | `canvas.overlay` | 2D / 3D Canvas Scene Pass | `ctx.registerCanvasOverlay(ext)`: Renders custom background or foreground vector/SDF visuals (`under-nodes` / `over-nodes`). |
+| `canvas.layout` | `#layout-droplist-menu` & `computeTerritoryNodeOffsets` | `ctx.registerLayoutAlgorithm(ext)`: Registers custom 2D/3D spatial layout algorithms (`evaluateLayoutOffsets`). |
+| `canvas.toolbar` | Canvas Top Toolbar | `ctx.registerCanvasToolbarItem(ext)`: Tool dropdown entries and quick-trigger actions. |
+| `overview.kpi` | `#project-overview-drawer .proj-kpi-strip` | `ctx.registerOverviewKpi(ext)`: Evaluates and renders interactive KPI cards inside the Project Panorama drawer (`evaluateOverviewKpis`). |
 | `editor.tokenRule` | CodeMirror 6 Live-Preview | `ctx.registerEditorTokenRule(ext)`: Custom token regex (e.g. `@risk(...)`) dynamically styled as pill widgets. |
 | `agent.slashCommand` | AI Copilot Composer | `ctx.registerSlashCommand(ext)`: Custom slash command (e.g. `/risk`) with auto-complete in chat feed. |
-| `canvas.toolbar` | Canvas Top Toolbar | `ctx.registerCanvasToolbarItem(ext)`: Tool dropdown entries and quick-trigger actions. |
+| `agent.tool` | AI Copilot Runtime | `ctx.registerAgentTool(ext)`: Custom callable agent tool (e.g. `audit_causal_risk`, invocable via `/tool <name>` or `/<name>`). |
 
-### 2. Built-in Core Plugins & Official Extensions
+### 2. Performance, Isolation & Lifecycle Guarantees
 
-1. **`builtin.core.vault-views`**: Encapsulates standard `docs`, `entities`, `mutations` panels and `doc`, `agent` drawer views.
-2. **`builtin.timeline-whatif`**: Encapsulates Chronograph Scrubber and What-If Parallel Branch bottom dock tabs.
-3. **`builtin.audit-trail`**: Node inspection provenance chip and citation tracking.
-4. **`ext.risk-radar` (Official Extension)**:
+- **Snapshot-Level Memoization (`evaluateSceneRiskAssessments`, `evaluateSceneNodeDegrees`, `evaluateNodeDecorators`, `evaluateCardActionChips`)**: Keyed by `computeSnapshotCacheSignature(snap, lang)` and `pluginRegistryVersion` so 120fps 2D/3D canvas render loops perform $O(1)$ cache hits instead of $O(N^2)$ per-frame graph traversals.
+- **Decoupled Slot Mounting vs. Dirty-Checked Panel Refresh (`syncDynamicDomSlots` vs. `refreshActiveDynamicPanels`)**: `syncDynamicDomSlots()` mounts DOM containers once and updates lightweight badges/titles, while `refreshActiveDynamicPanels()` checks `computeDynamicPanelRenderSignature` and only re-renders currently visible panels when the snapshot or selection changes, invoking any returned cleanup function (`panelTeardowns`) before re-rendering or unmounting.
+- **Multi-Plugin Spotlight Ownership Isolation (`spotlightOwnerPluginId`)**: Tracks which plugin currently owns the canvas spotlight so deactivating or clearing spotlight in one plugin never wipes another active plugin's spotlight.
+- **Sanitized HTML Rendering (`escapePluginHtml`)**: All dynamic node contents, titles, subtitles, badges, and reasons rendered into plugin DOM panels are HTML-escaped.
+
+### 3. Built-in Core Plugins & Official Extensions
+
+1. **Built-in Core Plugins (`builtin.docs`, `builtin.entities`, `builtin.mutations`, `builtin.timeline`, `builtin.what-if`, `builtin.doc-editor`, `builtin.agent-copilot`)**: Encapsulate the core 3-tab left sidebar, 2-tab bottom dock, and 2-tab right drawer views (`isStaticDom: true`, cannot be uninstalled).
+2. **`ext.risk-radar` (Official Extension)**:
    - Evaluates cascade blast radius, ungrounded hypothesis risk, and falsified dependency exposure.
-   - Provides `risk-radar` sidebar tab, `risk-radar` drawer audit report, `RISK` action chip on cards, `@risk(...)` editor syntax token, and `/risk` slash command in AI Copilot.
+   - Provides `risk-radar` sidebar tab, `risk-radar` bottom dock spotlight bar, `risk-radar` drawer audit report, `overview.kpi` health score card, `editor.headerAction` & `sidebar.headerAction` quick triggers, `RISK` action chip & decorator on canvas nodes, `@risk(...)` editor syntax token, `/risk` slash command, and `audit_causal_risk` agent tool.
 
-### 3. Third-Party Plugin Security & Preferences Manager
+### 4. Third-Party Plugin Security & Preferences Manager
 
 - **Master Security Gate**: `isThirdPartyEnabled` defaults to `false`. Dynamic loading of remote JavaScript plugins (`loadPluginFromUrl`) is blocked until explicitly unlocked by the user in Settings.
 - **Trust Tiers**:
   - `builtin`: Core platform plugins; cannot be uninstalled.
   - `official`: Verified first-party extensions.
-  - `third-party`: Dynamically fetched scripts from URL endpoints; can be toggled, reloaded, or uninstalled at any time.
+  - `third-party`: Dynamically fetched scripts from URL endpoints (supporting ESM `export default`, `export const plugin`, CommonJS `module.exports`, and `KeystonePluginSDK` globals, with atomic `cachedSource` offline persistence); can be toggled, reloaded, or uninstalled at any time.
 - **Settings Manager (`#settings-pane-plugins`)**:
   - Unified toggle switch for third-party scripts.
-  - URL input with 1-click loading and sample presets (`causal-heatmap-plugin.js`, `evidence-matrix-plugin.js`).
+  - URL input with 1-click loading and sample presets (`keystone://plugins/causal-heatmap.js`, `keystone://plugins/evidence-matrix.js`).
   - Installed plugin cards displaying trust badge, declared slots, author, version, enable/disable toggle, reload, and uninstall actions.
   - Strictly follows Editorial Obsidian styling: zero left-border indicators, monochrome SVG stroke icons, uniform 4-sided `1px solid #262522` borders with `4.5px–5px` status indicator dots (`shadcnPrimitives.ts`).
 

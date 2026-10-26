@@ -67,7 +67,7 @@ export interface ByokConfigSnapshot {
   project_override_enabled: boolean;
   project_config: ByokRouterConfig;
   effective_config: ByokRouterConfig;
-  byok_configured: boolean;
+  byok_configured?: boolean;
   api_key_env_present: boolean;
 }
 
@@ -109,4 +109,83 @@ export interface RasterizedCardBitmap {
   height: number;
   rgba8: Uint8ClampedArray;
   glyph_pixel_count: number;
+}
+
+export interface NodeSpatialLayout {
+  node_id: string;
+  branch_id: string;
+  case_id: string;
+  track: string;
+  layer: number;
+  node_type: string;
+  status: string;
+  mesh_shape: string;
+  event_time: string | null;
+  recorded_at: string;
+  invalidated_at: string | null;
+  content: string;
+  line_number: number;
+  sources?: string[];
+  pos_2d: { x: number; y: number; z: number };
+  pos_2_5d: { x: number; y: number; z: number };
+  pos_3d: { x: number; y: number; z: number };
+}
+
+export interface SceneEdge {
+  source_id: string;
+  target_id: string;
+  branch_id: string;
+  polarity: string;
+  relation: string;
+}
+
+export interface MutationRecord {
+  mutation_id: string;
+  case_id: string;
+  file_path: string;
+  source_channel: string;
+  summary: string;
+  previous_markdown?: string;
+  undone: boolean;
+  created_at: string;
+}
+
+export interface WorkbenchSnapshot {
+  active_project_id?: string;
+  projects?: Array<{
+    project_id: string;
+    name: string;
+    mode: string;
+    description: string;
+    case_count: number;
+    node_count: number;
+    edge_count: number;
+  }>;
+  active_dimension?: "2d" | "2.5d" | "3d";
+  active_theme_id?: string;
+  active_branch_id?: string;
+  show_what_if_overlay?: boolean;
+  scrubber_timestamp?: string | null;
+  highlighted_entity?: string | null;
+  active_file_path?: string;
+  active_file_content?: string;
+  vault_files?: VaultFileEntry[];
+  entity_names?: string[];
+  overview?: {
+    total_cases?: number;
+    active_nodes?: number;
+    falsified_nodes?: number;
+    stale_nodes?: number;
+    total_edges?: number;
+    total_principles?: number;
+    branches?: string[];
+    what_if_details?: WhatIfBranchDetail[];
+    recent_mutations?: MutationRecord[];
+  };
+  scene?: {
+    nodes: NodeSpatialLayout[];
+    edges: SceneEdge[];
+  };
+  latest_frame?: Record<string, unknown>;
+  byok?: ByokConfigSnapshot;
 }

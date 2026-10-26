@@ -3004,6 +3004,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .obsidian-editor-pane[data-right-view="agent"] .drawer-head-actions[data-for="agent"] {
     display: inline-flex;
   }
+  .drawer-head-actions.active {
+    display: inline-flex;
+  }
   .dh-icon-btn {
     width: 26px;
     height: 26px;
@@ -3120,6 +3123,20 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     z-index: 1;
   }
   .obsidian-editor-pane[data-right-view="agent"] .drawer-view-agent {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    pointer-events: auto;
+    z-index: 2;
+  }
+  .obsidian-editor-pane:not([data-right-view="doc"]):not([data-right-view="agent"]) .drawer-view-doc,
+  .obsidian-editor-pane:not([data-right-view="doc"]):not([data-right-view="agent"]) .drawer-view-agent,
+  .drawer-view-plugin {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0);
+    pointer-events: none;
+    z-index: 1;
+  }
+  .drawer-view-plugin.active-drawer-view {
     opacity: 1;
     transform: translate3d(0, 0, 0);
     pointer-events: auto;
@@ -4478,7 +4495,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-settings-nav-track {
     position: relative;
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     align-items: center;
     background: #060608;
     border: 1px solid #1c1c23;
@@ -4491,7 +4508,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     top: 3px;
     bottom: 3px;
     left: 3px;
-    width: calc((100% - 6px) / 3);
+    width: calc((100% - 6px) / 4);
     border-radius: 6px;
     background: #14141a;
     border: 1px solid #282833;
@@ -4505,6 +4522,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   #ks-settings-modal[data-active-settings-tab="byok"] .ks-settings-nav-slider {
     transform: translate3d(200%, 0, 0);
+  }
+  #ks-settings-modal[data-active-settings-tab="plugins"] .ks-settings-nav-slider {
+    transform: translate3d(300%, 0, 0);
   }
   .ks-settings-nav-btn {
     position: relative;
@@ -4564,7 +4584,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   }
   #ks-settings-modal[data-active-settings-tab="workspace"] .ks-settings-pane[data-settings-pane="workspace"],
   #ks-settings-modal[data-active-settings-tab="mcp"] .ks-settings-pane[data-settings-pane="mcp"],
-  #ks-settings-modal[data-active-settings-tab="byok"] .ks-settings-pane[data-settings-pane="byok"] {
+  #ks-settings-modal[data-active-settings-tab="byok"] .ks-settings-pane[data-settings-pane="byok"],
+  #ks-settings-modal[data-active-settings-tab="plugins"] .ks-settings-pane[data-settings-pane="plugins"] {
     display: flex !important;
   }
   .ks-settings-group {
@@ -7549,6 +7570,397 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     white-space: nowrap;
     flex-shrink: 0;
   }
+
+  /* ── Plugin-First Architecture Slots & Settings Manager (Editorial Obsidian) ── */
+  .ks-plugin-status-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #38bdf8;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .ks-plugin-status-dot[data-level="critical"] {
+    background: #f43f5e;
+  }
+  .ks-plugin-status-dot[data-level="warning"] {
+    background: #f59e0b;
+  }
+  .ks-plugin-status-dot[data-level="healthy"] {
+    background: #10b981;
+  }
+  .ks-plugin-sidebar-search-wrap {
+    padding: 6px 10px 4px 10px;
+  }
+  .ks-plugin-sidebar-search {
+    width: 100%;
+    font-size: var(--fs-xs);
+    padding: 5px 8px;
+  }
+  .ks-plugin-item-title-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .ks-plugin-empty-state {
+    padding: 20px 14px;
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
+    text-align: center;
+  }
+  .ks-plugin-dock-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    height: 52px;
+    padding: 0 12px;
+  }
+  .ks-plugin-dock-filter-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .ks-plugin-dock-filter-group .ks-btn {
+    border: 1px solid #262522;
+    background: #141413;
+  }
+  .ks-plugin-dock-filter-group .ks-btn.active {
+    border-color: #3d3b36;
+    background: #1c1b19;
+    color: #faf9f5;
+  }
+  .ks-plugin-drawer-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px 16px 24px 16px;
+    overflow-y: auto;
+    height: 100%;
+  }
+  .ks-plugin-kpi-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+  }
+  .ks-plugin-kpi-box {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 9px 11px;
+    background: #141413;
+    border: 1px solid #262522;
+    border-radius: 6px;
+  }
+  .ks-plugin-kpi-label {
+    font-size: var(--fs-2xs);
+    color: var(--text-muted);
+  }
+  .ks-plugin-kpi-val {
+    font-family: var(--font-mono);
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+  .ks-plugin-kpi-val[data-tone="danger"] {
+    color: #f43f5e;
+  }
+  .ks-plugin-kpi-val[data-tone="warning"] {
+    color: #f59e0b;
+  }
+  .ks-plugin-section-title {
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-top: 4px;
+  }
+  .ks-plugin-audit-card {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    background: #141413;
+    border: 1px solid #262522;
+    border-radius: 6px;
+  }
+  .ks-plugin-audit-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ks-plugin-audit-node-id {
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: #faf9f5;
+  }
+  .ks-plugin-audit-score {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    padding: 2px 7px;
+    border-radius: 4px;
+    border: 1px solid #262522;
+    background: #0d0d0c;
+    color: #faf9f5;
+  }
+  .ks-plugin-audit-content {
+    font-size: var(--fs-sm);
+    color: var(--text-primary);
+    line-height: 1.5;
+  }
+  .ks-plugin-audit-reasons {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .ks-plugin-reason-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--fs-xs);
+    color: var(--text-secondary);
+  }
+  .ks-plugin-audit-metrics {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    color: var(--text-muted);
+  }
+  .ks-plugin-audit-cta-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-top: 2px;
+  }
+  .ks-plugin-audit-cta-row .ks-btn {
+    border: 1px solid #262522;
+    background: #1c1b19;
+  }
+  .ks-plugin-audit-empty {
+    padding: 14px;
+    border: 1px solid #262522;
+    border-radius: 6px;
+    background: #141413;
+    font-size: var(--fs-xs);
+    color: var(--text-muted);
+  }
+  .ks-plugin-ranking-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .ks-plugin-rank-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 9px 11px;
+    background: #141413;
+    border: 1px solid #262522;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: border-color 0.14s ease, background 0.14s ease;
+  }
+  .ks-plugin-rank-item:hover {
+    background: #1c1b19;
+    border-color: #3d3b36;
+  }
+  .ks-plugin-rank-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ks-plugin-rank-id {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-mono);
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: #faf9f5;
+  }
+  .ks-plugin-rank-badge {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 1.5px 6px;
+    border-radius: 4px;
+    border: 1px solid #262522;
+    background: #0d0d0c;
+    color: var(--text-secondary);
+  }
+  .ks-plugin-rank-desc {
+    font-size: var(--fs-xs);
+    color: var(--text-primary);
+  }
+  .ks-plugin-rank-reason {
+    font-size: var(--fs-2xs);
+    color: var(--text-muted);
+  }
+  .ks-plugins-master-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 12px 14px;
+    border: 1px solid #262522;
+    border-radius: 8px;
+    background: #141413;
+    margin-bottom: 12px;
+  }
+  .ks-plugins-master-info {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .ks-plugins-master-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #faf9f5;
+  }
+  .ks-plugins-master-desc {
+    font-size: 12px;
+    color: #a8a49c;
+  }
+  .ks-plugins-master-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .ks-plugins-url-loader-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    border: 1px solid #262522;
+    border-radius: 8px;
+    background: #141413;
+    margin-bottom: 14px;
+    transition: opacity 0.16s ease;
+  }
+  .ks-plugins-url-loader-bar[data-third-party-ready="false"] {
+    opacity: 0.48;
+  }
+  .ks-plugins-url-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .ks-plugins-url-row input {
+    flex: 1 1 auto;
+    background: #0d0d0c;
+    border: 1px solid #262522;
+    border-radius: 6px;
+    padding: 7px 10px;
+    color: #faf9f5;
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+  .ks-plugins-preset-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .ks-plugins-preset-label {
+    font-size: 11px;
+    color: #78756e;
+  }
+  .ks-plugin-preset-url-btn {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 2px 8px;
+    border: 1px solid #262522;
+    background: #0d0d0c;
+  }
+  .ks-plugins-registry-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .ks-plugin-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 11px 14px;
+    border: 1px solid #262522;
+    border-radius: 8px;
+    background: #141413;
+  }
+  .ks-plugin-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .ks-plugin-card-title-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .ks-plugin-card-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: #faf9f5;
+  }
+  .ks-plugin-card-id {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #78756e;
+  }
+  .ks-plugin-tier-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    padding: 1.5px 6px;
+    border-radius: 4px;
+    border: 1px solid #262522;
+    background: #0d0d0c;
+    color: #a8a49c;
+  }
+  .ks-plugin-card-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .ks-plugin-card-desc {
+    font-size: 12px;
+    color: #a8a49c;
+    line-height: 1.45;
+  }
+  .ks-plugin-card-slots {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+    margin-top: 2px;
+  }
+  .ks-plugin-slot-pill {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid #262522;
+    background: #0d0d0c;
+    color: #78756e;
+  }
 </style>
 </head>
 <body>
@@ -7597,7 +8009,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   </header>
 
   <!-- Main 3-Column Unified Workspace -->
-  <main class="obsidian-workspace" id="obsidian-workspace" data-sidebar-state="pinned" data-sidebar-hover="false">
+  <main class="obsidian-workspace" id="obsidian-workspace" data-plugin-architecture="plugin-first-microkernel" data-plugin-slots="sidebar,bottom-dock,right-drawer,canvas,editor,agent,toolbar,overview" data-sidebar-state="pinned" data-sidebar-hover="false">
     <!-- Far-Left MingCute Monochrome SVG Icon Ribbon (Dedicated Sidebar Panel Switcher) -->
     <nav class="obsidian-ribbon" id="obsidian-ribbon">
       <div class="ribbon-icon active" id="ribbon-docs-btn" data-sidebar-tab="docs" title="项目文档 (点击切换 / 再次点击收起侧栏 · 收起时悬停预览)">
@@ -8101,6 +8513,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_bot_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4"/><circle cx="9" cy="13" r="1.2" fill="currentColor"/><circle cx="15" cy="13" r="1.2" fill="currentColor"/><path d="M9 17h6"/></svg>
             <span data-i18n="settings.tabByok">内置模型 (BYOK)</span>
           </button>
+          <button type="button" class="ks-settings-nav-btn" data-slot="tabs-trigger" data-settings-tab="plugins">
+            <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_sparkles_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.8a2 2 0 0 0 1.3 1.3L21 12l-5.8 1.9a2 2 0 0 0-1.3 1.3L12 21l-1.9-5.8a2 2 0 0 0-1.3-1.3L3 12l5.8-1.9a2 2 0 0 0 1.3-1.3L12 3Z"/></svg>
+            <span data-i18n="settings.tabPlugins">插件扩展</span>
+          </button>
         </div>
       </div>
 
@@ -8373,6 +8789,38 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             </span>
             <button type="button" class="ks-btn cmdk-trigger" id="settings-byok-save-btn"><span id="settings-byok-save-label" data-i18n="settings.byokSaveBtn">保存设置</span></button>
           </div>
+        </div>
+
+        <!-- Pane 4: Plugin-First Extensions & URL Third-Party Loader -->
+        <div class="ks-settings-pane ks-settings-section" id="settings-plugins-section" data-slot="tabs-content" data-settings-pane="plugins" data-plugin-manager="url-loader-and-registry" hidden>
+          <div class="ks-byok-effective-strip ks-plugins-master-strip" id="plugins-third-party-master-strip">
+            <div class="ks-plugins-master-info">
+              <span class="ks-plugins-master-title" data-i18n="settings.pluginsThirdPartyTitle">允许加载第三方插件</span>
+              <span class="ks-plugins-master-desc" data-i18n="settings.pluginsThirdPartyDesc">开启后可从指定 URL 链接动态加载并挂载第三方扩展插件（支持左侧栏、底部栏、右侧抽屉与画布联动）。</span>
+            </div>
+            <div class="ks-plugins-master-actions">
+              <span class="ks-byok-scope-badge" data-slot="badge" id="plugins-third-party-status-badge"><span class="ks-badge-dot" data-slot="badge-dot"></span><span id="plugins-third-party-status-text">已关闭</span></span>
+              <button type="button" class="ks-byok-enable-toggle-btn" data-slot="switch" id="plugins-third-party-toggle-btn" aria-pressed="false">
+                <span class="ks-toggle-track"><span class="ks-toggle-thumb"></span></span>
+                <span id="plugins-third-party-toggle-label" data-i18n="settings.pluginsEnableThirdParty">开启第三方加载</span>
+              </button>
+              <input type="checkbox" id="settings-plugins-third-party-checkbox" class="ks-sr-only" tabindex="-1" aria-hidden="true" />
+            </div>
+          </div>
+
+          <div class="ks-plugins-url-loader-bar" id="plugins-url-loader-bar" data-third-party-ready="false">
+            <div class="ks-plugins-url-row">
+              <input type="url" class="ks-input" id="plugin-install-url-input" data-slot="input" placeholder="https://plugins.keystave.dev/causal-heatmap-plugin.js" />
+              <button type="button" class="ks-btn cmdk-trigger" id="plugin-install-url-btn" data-slot="button"><span data-i18n="settings.pluginsInstallFromUrl">从链接加载</span></button>
+            </div>
+            <div class="ks-plugins-preset-row">
+              <span class="ks-plugins-preset-label" data-i18n="settings.pluginsQuickPresets">快速填入示例链接：</span>
+              <button type="button" class="ks-btn ks-plugin-preset-url-btn" data-preset-plugin-url="https://plugins.keystave.dev/causal-heatmap-plugin.js">causal-heatmap-plugin.js</button>
+              <button type="button" class="ks-btn ks-plugin-preset-url-btn" data-preset-plugin-url="https://plugins.keystave.dev/evidence-matrix-plugin.js">evidence-matrix-plugin.js</button>
+            </div>
+          </div>
+
+          <div class="ks-plugins-registry-list" id="settings-plugins-list"></div>
         </div>
       </div>
     </div>

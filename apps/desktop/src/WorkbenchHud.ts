@@ -67,7 +67,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           : "maquette";
 
   return `
-<div class="keystone-obsidian-ide" data-ui-library="shadcn-editorial-obsidian" data-zero-left-border-highlight="true" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}" data-stage-mode="canvas" data-world-profile="${worldProfile}" data-epistemic-funnel="sources-cases-principles" data-i18n-support="zh-CN,en-US">
+<div class="keystone-obsidian-ide" data-ui-library="shadcn-editorial-obsidian" data-zero-left-border-highlight="true" data-plugin-architecture="plugin-first-microkernel" data-plugin-slots="sidebar,bottom-dock,right-drawer,canvas,editor,agent,toolbar,overview" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}" data-stage-mode="canvas" data-world-profile="${worldProfile}" data-epistemic-funnel="sources-cases-principles" data-i18n-support="zh-CN,en-US">
   <header class="hud-top-bar obsidian-topbar" data-topbar-layout="in-flow-grid-centered">
     <div class="hud-top-left topbar-left">
       <span class="brand-pill brand-logo-text" id="brand-logo">Keystave</span>
@@ -415,6 +415,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <button type="button" class="ks-settings-nav-btn active" data-slot="tabs-trigger" data-settings-tab="workspace"><span data-i18n="settings.tabWorkspace">通用</span></button>
         <button type="button" class="ks-settings-nav-btn" data-slot="tabs-trigger" data-settings-tab="mcp"><span data-i18n="settings.tabMcp">MCP 接入 (推荐)</span></button>
         <button type="button" class="ks-settings-nav-btn" data-slot="tabs-trigger" data-settings-tab="byok"><span data-i18n="settings.tabByok">内置模型 (BYOK)</span></button>
+        <button type="button" class="ks-settings-nav-btn" data-slot="tabs-trigger" data-settings-tab="plugins"><span data-i18n="settings.tabPlugins">插件扩展</span></button>
       </div>
     </div>
     <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="workspace">
@@ -492,6 +493,34 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <input type="hidden" id="settings-byok-keyenv-input" value="" />
       </div>
       <button type="button" id="settings-byok-save-btn" data-slot="button"><span id="settings-byok-save-label">保存设置</span></button>
+    </div>
+    <div class="ks-settings-pane ks-settings-section" id="settings-plugins-section" data-slot="tabs-content" data-settings-pane="plugins" data-plugin-manager="url-loader-and-registry" hidden>
+      <div class="ks-byok-effective-strip ks-plugins-master-strip" id="plugins-third-party-master-strip">
+        <div class="ks-plugins-master-info">
+          <span class="ks-plugins-master-title" data-i18n="settings.pluginsThirdPartyTitle">允许加载第三方插件</span>
+          <span class="ks-plugins-master-desc" data-i18n="settings.pluginsThirdPartyDesc">开启后可从指定 URL 链接动态加载并挂载第三方扩展插件（支持左侧栏、底部栏、右侧抽屉与画布联动）。</span>
+        </div>
+        <div class="ks-plugins-master-actions">
+          <span class="ks-byok-scope-badge" data-slot="badge" id="plugins-third-party-status-badge"><span class="ks-badge-dot" data-slot="badge-dot"></span><span id="plugins-third-party-status-text">已关闭</span></span>
+          <button type="button" class="ks-byok-enable-toggle-btn" data-slot="switch" id="plugins-third-party-toggle-btn" aria-pressed="false">
+            <span class="ks-toggle-track"><span class="ks-toggle-thumb"></span></span>
+            <span id="plugins-third-party-toggle-label" data-i18n="settings.pluginsEnableThirdParty">开启第三方加载</span>
+          </button>
+          <input type="checkbox" id="settings-plugins-third-party-checkbox" class="ks-sr-only" />
+        </div>
+      </div>
+      <div class="ks-plugins-url-loader-bar" id="plugins-url-loader-bar" data-third-party-ready="false">
+        <div class="ks-plugins-url-row">
+          <input type="url" class="ks-input" id="plugin-install-url-input" data-slot="input" placeholder="https://plugins.keystave.dev/causal-heatmap-plugin.js" />
+          <button type="button" class="ks-btn ks-btn-primary" id="plugin-install-url-btn" data-slot="button"><span data-i18n="settings.pluginsInstallFromUrl">从链接加载</span></button>
+        </div>
+        <div class="ks-plugins-preset-row">
+          <span class="ks-plugins-preset-label" data-i18n="settings.pluginsQuickPresets">快速填入示例链接：</span>
+          <button type="button" class="ks-btn ks-plugin-preset-url-btn" data-preset-plugin-url="https://plugins.keystave.dev/causal-heatmap-plugin.js">causal-heatmap-plugin.js</button>
+          <button type="button" class="ks-btn ks-plugin-preset-url-btn" data-preset-plugin-url="https://plugins.keystave.dev/evidence-matrix-plugin.js">evidence-matrix-plugin.js</button>
+        </div>
+      </div>
+      <div class="ks-plugins-registry-list" id="settings-plugins-list"></div>
     </div>
   </div>
 </div>`.trim();

@@ -11,7 +11,18 @@ import {
   keymap,
   lineNumbers,
 } from "@codemirror/view";
-import { createKeystoneLivePreviewExtension } from "./codemirrorKeystonePlugin.ts";
+import {
+  createKeystoneLivePreviewExtension,
+  setDynamicEditorTokenRules,
+} from "./codemirrorKeystonePlugin.ts";
+import {
+  type CanvasCardActionChipResult,
+  type PluginHostEnvironment,
+  KeystonePluginHost,
+  createBuiltinCorePlugins,
+  createRiskRadarExtensionPlugin,
+  resolveLocalizedText,
+} from "./pluginSystem.ts";
 import {
   reassembleMarkdownFrontmatterAndBody,
   splitMarkdownFrontmatterAndBody,
@@ -439,6 +450,12 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "settings.tabWorkspace": "通用",
     "settings.tabMcp": "MCP 接入 (推荐)",
     "settings.tabByok": "内置模型 (BYOK)",
+    "settings.tabPlugins": "插件扩展",
+    "settings.pluginsThirdPartyTitle": "插件扩展架构与第三方插件加载",
+    "settings.pluginsThirdPartyDesc": "基于微内核槽位架构，支持扩展左侧栏、底部栏、右侧抽屉、画布联动、编辑器语法及 AI 技能；开启开关后可从指定 URL 动态加载第三方插件",
+    "settings.pluginsEnableThirdParty": "允许加载第三方插件",
+    "settings.pluginsInstallFromUrl": "从链接加载并安装",
+    "settings.pluginsQuickPresets": "官方示例链接：",
     "settings.groupGeneral": "外观与语言",
     "settings.groupGeneralDesc": "调整应用界面语言与画布整体主题",
     "settings.groupSandbox": "画布与视图偏好",
@@ -768,6 +785,12 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "settings.tabWorkspace": "General",
     "settings.tabMcp": "MCP Integration (Recommended)",
     "settings.tabByok": "Built-in Model (BYOK)",
+    "settings.tabPlugins": "Plugins",
+    "settings.pluginsThirdPartyTitle": "Plugin-First Architecture & Third-Party Extensions",
+    "settings.pluginsThirdPartyDesc": "Extend left sidebar, bottom dock, right drawer, canvas linkage, editor tokens, and AI tools; enable the toggle to dynamically load plugins from any URL",
+    "settings.pluginsEnableThirdParty": "Allow Third-Party Plugins",
+    "settings.pluginsInstallFromUrl": "Load & Install from URL",
+    "settings.pluginsQuickPresets": "Sample URLs:",
     "settings.groupGeneral": "Appearance & Language",
     "settings.groupGeneralDesc": "Customize interface language and overall canvas theme",
     "settings.groupSandbox": "Canvas & View Defaults",
@@ -972,6 +995,9 @@ export function applyLanguage(lang: LangCode) {
   syncRightDrawerToggleBtn();
   syncByokSettingsAndRuntimeUi(false);
   syncWorkspaceUi();
+  pluginHost?.syncDynamicDomSlots();
+  pluginHost?.refreshActiveDynamicPanels();
+  renderSettingsPluginsManager();
   refreshAllCustomSelects();
   syncDrawerViewSegSlider(false);
   syncBottomDockTabSlider(false);
@@ -1091,7 +1117,12 @@ let canvasDrawerWidth = DRAWER_DEFAULT_WIDTH;
 let isResizingDrawer = false;
 
 // ── Resizable & Collapsible Left Document Sidebar (`#obsidian-sidebar` & `#obsidian-ribbon`) ──
-export type SidebarTabId = "docs" | "entities" | "mutations";
+export type SidebarTabId = "docs" | "entities" | "mutations" | (string & {});
+let pluginHost: KeystonePluginHost | null = null;
+let pluginSpotlightSet: Set<string> | null = null;
+export function getKeystonePluginHost(): KeystonePluginHost | null {
+  return pluginHost;
+}
 const SIDEBAR_STORAGE_KEY = "keystone_left_sidebar_state_v1";
 const SIDEBAR_MIN_WIDTH = 180;
 const SIDEBAR_MAX_WIDTH = 420;
@@ -1419,6 +1450,8 @@ export function setActiveBottomDockTab(tabId: string) {
       });
     summaryContainer.setAttribute("data-has-summary", matchedHasContent ? "true" : "false");
   }
+  pluginHost?.bottomDockTabs.get(normalizedTab)?.ext.onOpen?.();
+  pluginHost?.refreshActiveDynamicPanels();
 }
 
 function applyBottomDockOpenState(action: BottomDockOpenAction) {
@@ -1759,6 +1792,7 @@ let hoveredTerritoryHeaderId: string | null = null;
 let hoveredSwimlaneHeaderKey: string | null = null;
 let hoveredSourceChipKey: string | null = null;
 let hoveredWhatIfChipKey: string | null = null;
+let hoveredPluginChipKey: string | null = null;
 
 export interface CanvasNodeSelectionState {
   selectedNodeIds: string[];
@@ -1842,6 +1876,13 @@ function syncCanvasSelectionState(next: CanvasNodeSelectionState) {
   }
   focusedNodeId = next.focusedNodeId ? next.focusedNodeId.replace(/^#/, "") : null;
   focusedChainMode = pinnedDetailNodeIds.size > 0;
+  if (pluginHost) {
+    const selNode = focusedNodeId
+      ? (SNAP?.scene.nodes.find((n) => n.node_id.replace(/^#/, "") === focusedNodeId) ?? null)
+      : null;
+    pluginHost.emitNodeSelect(Array.from(selectedNodeIds), selNode);
+    pluginHost.refreshActiveDynamicPanels();
+  }
 }
 
 function setSingleCanvasNodeSelection(nodeId: string | null, pinDetail = false) {
@@ -2571,6 +2612,17 @@ export interface WorldWhatIfChipHitBox {
   wh: number;
 }
 
+export interface WorldPluginChipHitBox {
+  key: string;
+  chip_id: string;
+  node_id: string;
+  wx: number;
+  wy: number;
+  ww: number;
+  wh: number;
+  onActivate: () => void | Promise<void>;
+}
+
 export interface WorldSwimlaneHeaderHitBox {
   key: string;
   case_id: string;
@@ -2615,6 +2667,7 @@ interface WorldTerritoryHitBox {
 let renderedNodeHitBoxes: WorldNodeHitBox[] = [];
 let renderedSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
 let renderedWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
+let renderedPluginChipHitBoxes: WorldPluginChipHitBox[] = [];
 let renderedSwimlaneHeaderHitBoxes: WorldSwimlaneHeaderHitBox[] = [];
 let renderedTerritoryHitBoxes: WorldTerritoryHitBox[] = [];
 let gimbalHitRect = { x: 0, y: 0, r: 30 };
@@ -2716,6 +2769,7 @@ async function callIpc(
       }
     }
     syncWorkspaceUi();
+    pluginHost?.emitGraphChange(data);
     return data;
   }
 
@@ -2742,6 +2796,7 @@ async function callIpc(
     }
   }
   syncWorkspaceUi();
+  pluginHost?.emitGraphChange(data);
   return data;
 }
 
@@ -3238,7 +3293,7 @@ function loadRightDrawerStateFromStorage() {
         persist: false,
       });
     }
-    if (parsed.rightView === "doc" || parsed.rightView === "agent") {
+    if (parsed.rightView) {
       setRightPanelView(parsed.rightView);
     }
     if (parsed.stageMode === "canvas" || parsed.stageMode === "preview") {
@@ -3278,11 +3333,7 @@ function loadSidebarStateFromStorage() {
     if (typeof parsed.widthPx === "number" && Number.isFinite(parsed.widthPx)) {
       setSidebarWidth(parsed.widthPx, false);
     }
-    if (
-      parsed.activeTab === "docs" ||
-      parsed.activeTab === "entities" ||
-      parsed.activeTab === "mutations"
-    ) {
+    if (parsed.activeTab) {
       setActiveSidebarTab(parsed.activeTab, false);
     }
     if (typeof parsed.pinnedOpen === "boolean") {
@@ -3303,6 +3354,8 @@ export function setActiveSidebarTab(tab: SidebarTabId, persist = true) {
       panel.hidden = !isMatch;
     });
   }
+  pluginHost?.sidebarTabs.get(tab)?.ext.onOpen?.();
+  pluginHost?.refreshActiveDynamicPanels();
   syncStageToggleButtons();
   if (persist) {
     saveSidebarStateToStorage();
@@ -6150,6 +6203,8 @@ function syncWorkspaceUi() {
 
   detectExternalAgentMutationAndFollow();
   syncAgentWorkbenchUi();
+  pluginHost?.syncDynamicDomSlots();
+  pluginHost?.refreshActiveDynamicPanels();
 }
 
 // ── Keystone AI Agent Panel (Docked in the Right Container: 文档 | 助理) ──
@@ -6163,7 +6218,7 @@ function syncWorkspaceUi() {
 // - Agent messages = collapsible tool trace + linked body + result card + ≤3 follow-ups.
 // - External MCP writes go to the "Activity" sub-view (never interrupt the chat); MCP config lives in Settings.
 
-export type RightPanelView = "doc" | "agent";
+export type RightPanelView = "doc" | "agent" | (string & {});
 export type AgentPanelSubView = "chat" | "activity";
 type AgentIntent = "ask" | "weave";
 
@@ -6541,6 +6596,14 @@ export function setRightPanelView(view: RightPanelView) {
   document.querySelectorAll<HTMLElement>("[data-right-view-btn]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.rightViewBtn === view);
   });
+  document.querySelectorAll<HTMLElement>(".drawer-view[data-drawer-view]").forEach((viewEl) => {
+    viewEl.classList.toggle("active-drawer-view", viewEl.dataset.drawerView === view);
+  });
+  document.querySelectorAll<HTMLElement>(".drawer-head-actions[data-for]").forEach((bar) => {
+    bar.classList.toggle("active", bar.dataset.for === view);
+  });
+  pluginHost?.rightDrawerTabs.get(view)?.ext.onOpen?.();
+  pluginHost?.refreshActiveDynamicPanels();
   syncDrawerViewSegSlider(true);
   syncStageToggleButtons();
   saveRightDrawerStateToStorage();
@@ -6548,7 +6611,7 @@ export function setRightPanelView(view: RightPanelView) {
     agentFeedSignature = "";
     agentContextSignature = "";
     renderAgentPanel();
-  } else {
+  } else if (view === "doc") {
     requestAnimationFrame(() => editorView?.requestMeasure());
   }
 }
@@ -6934,7 +6997,7 @@ function onAgentComposerInput() {
 
 function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
   const q = query.toLowerCase();
-  return AGENT_SLASH_COMMANDS.filter(
+  const builtins: AgentPopoverItem[] = AGENT_SLASH_COMMANDS.filter(
     (c) => !q || c.aliases.some((a) => a.toLowerCase().startsWith(q)),
   ).map((c) => ({
     key: `slash:${c.id}`,
@@ -6957,6 +7020,35 @@ function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
       void submitAgentPrompt(`/${slashToken(c)}`);
     },
   }));
+
+  const pluginItems: AgentPopoverItem[] = [];
+  if (pluginHost) {
+    for (const [cmdKey, entry] of pluginHost.slashCommands.entries()) {
+      const cleanKey = cmdKey.replace(/^\//, "");
+      if (!q || cleanKey.toLowerCase().startsWith(q)) {
+        const desc =
+          typeof entry.ext.description === "object"
+            ? (currentLang === "zh" ? entry.ext.description.zh : entry.ext.description.en)
+            : entry.ext.description;
+        pluginItems.push({
+          key: `slash:plugin:${cleanKey}`,
+          icon: Icons.zap,
+          label: `/${cleanKey}`,
+          desc,
+          apply: () => {
+            const input = getAgentComposerInput();
+            if (!input) return;
+            input.value = `/${cleanKey} `;
+            input.focus();
+            onAgentComposerInput();
+            closeAgentPopover();
+          },
+        });
+      }
+    }
+  }
+
+  return [...builtins, ...pluginItems];
 }
 
 function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
@@ -7115,8 +7207,32 @@ async function submitAgentPrompt(rawText: string, override: AgentIntent | null =
 
   if (trimmed.startsWith("/")) {
     const [tokenWithSlash, ...rest] = trimmed.split(/\s+/);
-    const cmd = findSlashCommand(tokenWithSlash.slice(1));
+    const token = tokenWithSlash.slice(1).toLowerCase();
     const remainder = rest.join(" ").trim();
+
+    // Check plugin-registered slash commands
+    if (pluginHost) {
+      for (const [cmdKey, entry] of pluginHost.slashCommands.entries()) {
+        const cleanKey = cmdKey.replace(/^\//, "").toLowerCase();
+        if (cleanKey === token) {
+          try {
+            const out = await entry.ext.execute(remainder, SNAP);
+            pushAgentMessage({
+              role: "agent",
+              htmlBody: `<div class="plugin-agent-response">${out}</div>`,
+            });
+          } catch (err) {
+            pushAgentMessage({
+              role: "agent",
+              htmlBody: `<p style="color:#F43F5E;">Plugin command error: ${escapeHtml(String(err))}</p>`,
+            });
+          }
+          return;
+        }
+      }
+    }
+
+    const cmd = findSlashCommand(token);
     if (!cmd) {
       pushAgentMessage({
         role: "agent",
@@ -8081,7 +8197,7 @@ function renderAgentPanel() {
   syncAgentUnreadBadge();
 }
 
-export type SettingsModalTabId = "workspace" | "byok" | "mcp";
+export type SettingsModalTabId = "workspace" | "byok" | "mcp" | "plugins";
 export type ByokScopeViewId = "global" | "project";
 export type ByokProjectPolicyId = "inherit" | "custom";
 
@@ -8119,6 +8235,359 @@ function setActiveSettingsTab(tab: SettingsModalTabId) {
   document.querySelectorAll<HTMLElement>(".ks-settings-pane[data-settings-pane]").forEach((pane) => {
     pane.hidden = pane.dataset.settingsPane !== tab;
   });
+  if (tab === "plugins") {
+    renderSettingsPluginsManager();
+  }
+}
+
+export function renderSettingsPluginsManager() {
+  if (!pluginHost) return;
+  const listEl = document.getElementById("plugins-installed-list") || document.getElementById("settings-plugins-list");
+  const toggleBtn = document.getElementById("plugins-third-party-toggle-btn");
+  const toggleLabel = document.getElementById("plugins-third-party-toggle-label");
+  const statusBadge = document.getElementById("plugins-third-party-status-badge");
+  const statusText = document.getElementById("plugins-third-party-status-text");
+  const urlLoaderBar = document.getElementById("plugins-url-loader-bar");
+  const tpEnabled = pluginHost.isThirdPartyEnabled();
+
+  if (toggleBtn) {
+    toggleBtn.classList.toggle("active", tpEnabled);
+    toggleBtn.classList.toggle("is-enabled", tpEnabled);
+    toggleBtn.setAttribute("aria-pressed", tpEnabled ? "true" : "false");
+  }
+  if (toggleLabel) {
+    toggleLabel.textContent = tpEnabled
+      ? currentLang === "zh"
+        ? "已开启第三方插件加载"
+        : "Third-party plugins allowed"
+      : currentLang === "zh"
+        ? "未开启第三方插件加载"
+        : "Third-party plugins disabled";
+  }
+  if (statusBadge) {
+    statusBadge.classList.toggle("is-active", tpEnabled);
+  }
+  if (statusText) {
+    statusText.textContent = tpEnabled
+      ? currentLang === "zh" ? "已开启" : "Active"
+      : currentLang === "zh" ? "已关闭" : "Disabled";
+  }
+  if (urlLoaderBar) {
+    urlLoaderBar.setAttribute("data-third-party-ready", tpEnabled ? "true" : "false");
+  }
+
+  if (!listEl) return;
+  const plugins = pluginHost.getInstalledPlugins();
+  const zh = currentLang === "zh";
+
+  listEl.innerHTML = plugins
+    .map((record) => {
+      const def = record.definition.manifest;
+      const isEnabled = record.enabled;
+      const isBuiltin = record.trustTier === "builtin";
+      const isOfficial = record.trustTier === "official";
+      const isUrlPlugin = Boolean(record.sourceUrl);
+      const name = resolveLocalizedText(def.name, currentLang === "en" ? "en" : "zh");
+      const desc = resolveLocalizedText(def.description, currentLang === "en" ? "en" : "zh");
+
+      const typeBadge = isBuiltin
+        ? `<span class="plugin-type-badge builtin">${zh ? "内置核心" : "BUILTIN"}</span>`
+        : isOfficial
+          ? `<span class="plugin-type-badge official">${zh ? "官方扩展" : "OFFICIAL"}</span>`
+          : `<span class="plugin-type-badge third-party">${zh ? "第三方 URL" : "EXTERNAL"}</span>`;
+
+      const slots = (def.slots ?? []).map((s) => `<span class="plugin-slot-pill">${escapeHtml(s)}</span>`).join("");
+      const authorText = def.author ? ` · ${escapeHtml(def.author)}` : "";
+      const verText = def.version ? `v${escapeHtml(def.version)}` : "";
+
+      const toggleActionHtml = `<button type="button" class="plugin-ctrl-btn ${isEnabled ? "active" : ""}" data-plugin-toggle="${escapeHtml(def.id)}" title="${isEnabled ? (zh ? "停用此插件" : "Disable plugin") : (zh ? "启用此插件" : "Enable plugin")}">
+        ${isEnabled ? (zh ? "已启用" : "Enabled") : (zh ? "已停用" : "Disabled")}
+      </button>`;
+
+      const reloadBtnHtml = isUrlPlugin
+        ? `<button type="button" class="plugin-ctrl-btn" data-plugin-reload="${escapeHtml(def.id)}" title="${zh ? "从链接重新拉取加载" : "Reload from URL"}">
+            ${zh ? "重新拉取" : "Reload"}
+          </button>`
+        : "";
+
+      const uninstallBtnHtml = isUrlPlugin || (!isBuiltin && !isOfficial)
+        ? `<button type="button" class="plugin-ctrl-btn danger" data-plugin-uninstall="${escapeHtml(def.id)}" title="${zh ? "卸载此插件" : "Uninstall"}">
+            ${zh ? "卸载" : "Remove"}
+          </button>`
+        : "";
+
+      return `<div class="plugin-item-card ${isEnabled ? "is-active" : "is-disabled"}" data-plugin-id="${escapeHtml(def.id)}">
+        <div class="plugin-item-top">
+          <div class="plugin-item-title-row">
+            <span class="plugin-status-dot ${isEnabled ? "active" : "disabled"}"></span>
+            <span class="plugin-name">${escapeHtml(name)}</span>
+            <span class="plugin-meta">${escapeHtml(verText)}${authorText}</span>
+            ${typeBadge}
+          </div>
+          <div class="plugin-item-actions">
+            ${toggleActionHtml}
+            ${reloadBtnHtml}
+            ${uninstallBtnHtml}
+          </div>
+        </div>
+        <div class="plugin-desc">${escapeHtml(desc)}</div>
+        ${slots ? `<div class="plugin-slots-row">${slots}</div>` : ""}
+      </div>`;
+    })
+    .join("");
+
+  listEl.querySelectorAll<HTMLElement>("[data-plugin-toggle]").forEach((btn) => {
+    btn.onclick = async (ev) => {
+      ev.stopPropagation();
+      const pid = btn.dataset.pluginToggle;
+      if (!pid || !pluginHost) return;
+      const rec = pluginHost.getPlugin(pid);
+      if (!rec) return;
+      await pluginHost.setPluginEnabled(pid, !rec.enabled);
+      renderSettingsPluginsManager();
+      showToast(
+        !rec.enabled
+          ? (zh ? `已启用插件 ${pid}` : `Plugin ${pid} enabled`)
+          : (zh ? `已停用插件 ${pid}` : `Plugin ${pid} disabled`),
+        "PLUGIN",
+      );
+    };
+  });
+
+  listEl.querySelectorAll<HTMLElement>("[data-plugin-reload]").forEach((btn) => {
+    btn.onclick = async (ev) => {
+      ev.stopPropagation();
+      const pid = btn.dataset.pluginReload;
+      if (!pid || !pluginHost) return;
+      showToast(zh ? `正在重新拉取插件...` : `Reloading plugin...`, "PLUGIN");
+      const ok = await pluginHost.reloadPlugin(pid);
+      renderSettingsPluginsManager();
+      if (ok) {
+        showToast(zh ? `插件重新拉取成功: ${pid}` : `Plugin reloaded: ${pid}`, "PLUGIN");
+      } else {
+        showToast(zh ? `重新拉取失败` : `Failed to reload plugin`, "ERROR");
+      }
+    };
+  });
+
+  listEl.querySelectorAll<HTMLElement>("[data-plugin-uninstall]").forEach((btn) => {
+    btn.onclick = async (ev) => {
+      ev.stopPropagation();
+      const pid = btn.dataset.pluginUninstall;
+      if (!pid || !pluginHost) return;
+      await pluginHost.uninstallPlugin(pid);
+      renderSettingsPluginsManager();
+      showToast(zh ? `已卸载插件 ${pid}` : `Uninstalled ${pid}`, "PLUGIN");
+    };
+  });
+}
+
+export function initSettingsPluginsInteractions() {
+  const toggleBtn = document.getElementById("plugins-third-party-toggle-btn");
+  if (toggleBtn) {
+    toggleBtn.addEventListener("click", async () => {
+      if (!pluginHost) return;
+      const next = !pluginHost.isThirdPartyEnabled();
+      await pluginHost.setThirdPartyEnabled(next);
+      renderSettingsPluginsManager();
+      showToast(
+        next
+          ? (currentLang === "zh" ? "已允许第三方插件加载" : "Third-party plugins allowed")
+          : (currentLang === "zh" ? "已禁用第三方插件加载" : "Third-party plugins disabled"),
+        "PLUGIN",
+      );
+    });
+  }
+
+  const installBtn = document.getElementById("plugin-install-url-btn");
+  const installInput = document.getElementById("plugin-install-url-input") as HTMLInputElement | null;
+  if (installBtn && installInput) {
+    installBtn.addEventListener("click", async () => {
+      if (!pluginHost) return;
+      const url = installInput.value.trim();
+      if (!url) {
+        showToast(currentLang === "zh" ? "请输入插件脚本 URL" : "Please enter plugin script URL", "ERROR");
+        return;
+      }
+      installBtn.setAttribute("disabled", "true");
+      showToast(currentLang === "zh" ? `正在拉取并挂载插件: ${url}` : `Fetching & mounting plugin: ${url}`, "PLUGIN");
+      try {
+        const record = await pluginHost.loadPluginFromUrl(url);
+        installBtn.removeAttribute("disabled");
+        installInput.value = "";
+        renderSettingsPluginsManager();
+        showToast(
+          currentLang === "zh"
+            ? `第三方插件安装成功: ${record.definition.manifest.id}`
+            : `Plugin installed successfully: ${record.definition.manifest.id}`,
+          "PLUGIN",
+        );
+      } catch (err) {
+        installBtn.removeAttribute("disabled");
+        renderSettingsPluginsManager();
+        showToast(String(err instanceof Error ? err.message : err), "ERROR");
+      }
+    });
+  }
+
+  document.querySelectorAll<HTMLElement>("[data-preset-plugin-url]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const url = btn.dataset.presetPluginUrl;
+      if (url && installInput) {
+        installInput.value = url;
+        installInput.focus();
+      }
+    });
+  });
+}
+
+export function initKeystonePluginSystem(): KeystonePluginHost {
+  if (pluginHost) return pluginHost;
+
+  const env: PluginHostEnvironment = {
+    getSnapshot: () => SNAP ?? ({} as RuntimeSnapshot),
+    getLang: () => (currentLang === "en" ? "en" : "zh"),
+    getSelectedNodeIds: () => Array.from(selectedNodeIds),
+    getHoveredNodeId: () => hoveredNodeId,
+    getViewportState: () => ({
+      mode: activeViewMode === "3d" ? "3d" : "2d",
+      zoom,
+      panX,
+      panY,
+      layoutAlgo: activeLayoutAlgo,
+      themeId: SNAP?.active_theme_id ?? "maquette",
+    }),
+    focusNode: (nodeId, options) => {
+      const cleanId = cleanNodeIdOf(nodeId);
+      if (options?.select !== false) {
+        selectedNodeIds.clear();
+        selectedNodeIds.add(cleanId);
+        if (options?.pinDetailCard) {
+          pinnedDetailNodeIds.clear();
+          pinnedDetailNodeIds.add(cleanId);
+        }
+        syncCanvasSelectionState({
+          selectedNodeIds: Array.from(selectedNodeIds),
+          pinnedDetailNodeIds: Array.from(pinnedDetailNodeIds),
+          focusedNodeId: cleanId,
+        });
+      }
+      centerCameraOnNode(cleanId);
+      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.85);
+      if (options?.openDoc) {
+        const node = SNAP?.scene.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId);
+        if (node?.case_id) {
+          void callIpc("open_markdown_file", { rel_path: `cases/${node.case_id}.md` });
+          expandRightDrawer({ view: "doc" });
+        }
+      }
+    },
+    focusTerritory: (caseId) => {
+      centerCameraOnTerritory(caseId);
+      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.85);
+    },
+    selectNodes: (nodeIds, options) => {
+      selectedNodeIds.clear();
+      for (const nid of nodeIds) {
+        selectedNodeIds.add(cleanNodeIdOf(nid));
+      }
+      if (options?.pinDetailCard && nodeIds.length === 1) {
+        pinnedDetailNodeIds.clear();
+        pinnedDetailNodeIds.add(cleanNodeIdOf(nodeIds[0]));
+      }
+      syncCanvasSelectionState({
+        selectedNodeIds: Array.from(selectedNodeIds),
+        pinnedDetailNodeIds: Array.from(pinnedDetailNodeIds),
+        focusedNodeId: nodeIds[0] ? cleanNodeIdOf(nodeIds[0]) : null,
+      });
+    },
+    pulseNodes: (nodeIds, colorHex) => {
+      for (const nid of nodeIds) {
+        const clean = cleanNodeIdOf(nid);
+        const cur = nodeTemporalStateMap.get(clean);
+        if (cur) {
+          cur.pulse = 1.0;
+          if (colorHex) cur.accentHex = colorHex;
+        }
+      }
+      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.65);
+    },
+    setSpotlight: (nodeIds) => {
+      pluginSpotlightSet = nodeIds ? new Set(Array.from(nodeIds).map(cleanNodeIdOf)) : null;
+      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.5);
+    },
+    getSpotlight: () => pluginSpotlightSet,
+    setViewportDimension: (dim) => {
+      if (dim === "2d") {
+        applyViewPreset("2d_workflow", true);
+      } else {
+        applyViewPreset("3d_iso", true);
+      }
+    },
+    setLayoutAlgorithm: (algoId) => {
+      setSpatialLayoutAlgorithm(algoId as LayoutAlgorithmId, true);
+    },
+    openFile: async (relPath) => {
+      await callIpc("open_markdown_file", { rel_path: relPath });
+      expandRightDrawer({ view: "doc" });
+    },
+    scrollToNode: (nodeId) => {
+      centerCameraOnNode(cleanNodeIdOf(nodeId));
+      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.7);
+    },
+    openCopilotWithPrompt: (prompt) => {
+      setRightPanelView("agent");
+      expandRightDrawer({ view: "agent" });
+      const inp = getAgentComposerInput();
+      if (inp) {
+        inp.value = prompt;
+        inp.focus();
+        onAgentComposerInput();
+      }
+    },
+    showToast: (message, badge) => {
+      showToast(message, badge ?? "PLUGIN");
+    },
+    activateSidebarTab: (tabId) => {
+      setActiveSidebarTab(tabId as SidebarTabId, true);
+    },
+    activateBottomDockTab: (tabId) => {
+      setActiveBottomDockTab(tabId);
+    },
+    activateRightDrawerTab: (tabId) => {
+      setRightPanelView(tabId as RightPanelView);
+      expandRightDrawer({ view: tabId as RightPanelView });
+    },
+    onSlotsChanged: () => {
+      if (pluginHost) {
+        pluginHost.syncDynamicDomSlots();
+        setDynamicEditorTokenRules(pluginHost.getDynamicEditorTokenRules());
+        renderSettingsPluginsManager();
+        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.5);
+      }
+    },
+  };
+
+  const host = new KeystonePluginHost(env);
+  pluginHost = host;
+  host.exposeGlobalPluginSdk();
+
+  // Register builtin core plugins
+  createBuiltinCorePlugins().forEach((p) => host.registerBuiltinPlugin(p));
+  // Register official extension plugins
+  host.registerBuiltinPlugin(createRiskRadarExtensionPlugin());
+
+  // Hook dynamic editor tokens
+  setDynamicEditorTokenRules(host.getDynamicEditorTokenRules());
+
+  // Restore persisted third-party plugins asynchronously
+  void host.restorePersistedThirdPartyPlugins().then(() => {
+    host.syncDynamicDomSlots();
+    setDynamicEditorTokenRules(host.getDynamicEditorTokenRules());
+    renderSettingsPluginsManager();
+  });
+
+  return host;
 }
 
 function syncByokEnableToggleUi() {
@@ -8581,7 +9050,7 @@ function initAgentPanelInteractions() {
 
   const handleRightViewBtnActivate = (btn: HTMLElement) => {
     const viewAttr = btn.dataset.rightViewBtn;
-    if (viewAttr === "doc" || viewAttr === "agent") {
+    if (viewAttr) {
       expandRightDrawer({ view: viewAttr });
       if (
         viewAttr === "agent" &&
@@ -8590,11 +9059,6 @@ function initAgentPanelInteractions() {
       ) {
         requestAnimationFrame(() => getAgentComposerInput()?.focus());
       }
-    } else {
-      drawerViewSegEl
-        ?.querySelectorAll<HTMLElement>(".drawer-seg-btn")
-        .forEach((b) => b.classList.toggle("active", b === btn));
-      syncDrawerViewSegSlider(true);
     }
   };
 
@@ -11544,6 +12008,9 @@ export function computeObstacleAware2DSpline(params: {
 function computeActiveSpotlightSet(
   seedNodeId: string | null = focusedNodeId,
 ): Set<string> | null {
+  if (pluginSpotlightSet !== null) {
+    return new Set<string>(pluginSpotlightSet);
+  }
   if (!SNAP) return null;
   if (selectedNodeIds.size > 0) {
     return new Set<string>(selectedNodeIds);
@@ -11821,6 +12288,99 @@ function drawExpandedCardWhatIfChip(
   const fittedLabel = truncateTextToWidth(ctx, labelText, maxLabelW);
   ctx.fillText(fittedLabel, labelStartX, chipY + 13);
   ctx.restore();
+}
+
+function computePluginChipsBlockHeight(chipCount: number): number {
+  return chipCount > 0 ? chipCount * 22 + 2 : 0;
+}
+
+function drawExpandedCardPluginChips(
+  ctx: CanvasRenderingContext2D,
+  node: NodeSpatialLayout,
+  cardLocalX: number,
+  startLocalY: number,
+  cardLocalW: number,
+  worldAnchorCenterX: number,
+  worldAnchorTopY: number,
+  localScale: number,
+  smoothExpand: number,
+  isSelectable: boolean,
+  targetHitBoxes: WorldPluginChipHitBox[],
+): number {
+  if (!pluginHost) return 0;
+  const chips = pluginHost.evaluateCardActionChips(node);
+  if (chips.length === 0) return 0;
+
+  const chipX = cardLocalX + 10;
+  const chipW = cardLocalW - 20;
+  const chipH = 19;
+  const chipStepY = 22;
+  const cleanId = node.node_id.replace(/^#/, "");
+
+  chips.forEach((c, idx) => {
+    const chipY = startLocalY + idx * chipStepY;
+    const chipKey = `plugin-chip::${cleanId}::${c.key}`;
+    const isChipHovered = isSelectable && hoveredPluginChipKey === chipKey;
+
+    if (isSelectable && smoothExpand > 0.45) {
+      targetHitBoxes.push({
+        key: chipKey,
+        chip_id: c.key,
+        node_id: cleanId,
+        wx: worldAnchorCenterX + chipX * localScale,
+        wy: worldAnchorTopY + chipY * localScale,
+        ww: chipW * localScale,
+        wh: chipH * localScale,
+        onActivate: () => c.onClick(node),
+      });
+    }
+
+    ctx.save();
+    const bgRgba = isChipHovered
+      ? hexToRgba(c.accentHex, 0.32)
+      : hexToRgba(c.accentHex, 0.12);
+    const borderRgba = isChipHovered
+      ? c.accentHex
+      : hexToRgba(c.accentHex, 0.36);
+
+    ctx.fillStyle = bgRgba;
+    ctx.strokeStyle = borderRgba;
+    ctx.lineWidth = isChipHovered ? 1.15 : 0.9;
+    drawRoundedRect(ctx, chipX, chipY, chipW, chipH, 4.5);
+    ctx.fill();
+    ctx.stroke();
+
+    // Circular status dot
+    ctx.fillStyle = isChipHovered ? "#FFFFFF" : c.accentHex;
+    ctx.beginPath();
+    ctx.arc(chipX + 7.5, chipY + chipH * 0.5, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Tag / Badge
+    const tagText = c.tag ?? "ACTION";
+    ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.fillStyle = isChipHovered ? "#FFFFFF" : c.accentHex;
+    ctx.fillText(tagText, chipX + 14, chipY + 12.8);
+    const tagW = ctx.measureText(tagText).width;
+
+    // Right CTA
+    const ctaText = c.ctaText ?? "↗";
+    ctx.font = `600 8.8px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    const ctaW = ctx.measureText(ctaText).width;
+    ctx.fillStyle = isChipHovered ? "#FFFFFF" : c.accentHex;
+    ctx.fillText(ctaText, chipX + chipW - ctaW - 7, chipY + 12.8);
+
+    // Label
+    const labelStartX = chipX + 19 + tagW;
+    const maxLabelW = Math.max(30, chipX + chipW - ctaW - 13 - labelStartX);
+    ctx.font = `500 10.2px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    ctx.fillStyle = isChipHovered ? "#FFFFFF" : "#F1F5F9";
+    const fittedLabel = truncateTextToWidth(ctx, c.label, maxLabelW);
+    ctx.fillText(fittedLabel, labelStartX, chipY + 13);
+    ctx.restore();
+  });
+
+  return chips.length * chipStepY;
 }
 
 /**
@@ -12507,6 +13067,24 @@ function startDioramaAndBoardLoop() {
     return null;
   };
 
+  const hitTestPluginChip = (
+    worldX: number,
+    worldY: number,
+  ): WorldPluginChipHitBox | null => {
+    for (let i = renderedPluginChipHitBoxes.length - 1; i >= 0; i--) {
+      const chip = renderedPluginChipHitBoxes[i];
+      if (
+        worldX >= chip.wx &&
+        worldX <= chip.wx + chip.ww &&
+        worldY >= chip.wy &&
+        worldY <= chip.wy + chip.wh
+      ) {
+        return chip;
+      }
+    }
+    return null;
+  };
+
   const syncCanvasCursor = () => {
     const isAnyDrag =
       isDragging ||
@@ -12520,7 +13098,10 @@ function startDioramaAndBoardLoop() {
       isDraggingNode: Boolean(draggingNode),
       isDraggingTerritory: Boolean(draggingTerritory),
       isDraggingSwimlane: Boolean(draggingSwimlane),
-      isHoveringSourceChip: hoveredSourceChipKey !== null || hoveredWhatIfChipKey !== null,
+      isHoveringSourceChip:
+        hoveredSourceChipKey !== null ||
+        hoveredWhatIfChipKey !== null ||
+        hoveredPluginChipKey !== null,
       isHoveringTerritoryHeader: hoveredTerritoryHeaderId !== null,
       isHoveringSwimlaneHeader: hoveredSwimlaneHeaderKey !== null,
       isHoveringNode: hoveredNodeId !== null,
@@ -12548,7 +13129,9 @@ function startDioramaAndBoardLoop() {
     if (
       e.button === 0 &&
       !e.shiftKey &&
-      (hitTestSourceChip(worldMouseX, worldMouseY) || hitTestWhatIfChip(worldMouseX, worldMouseY))
+      (hitTestSourceChip(worldMouseX, worldMouseY) ||
+        hitTestWhatIfChip(worldMouseX, worldMouseY) ||
+        hitTestPluginChip(worldMouseX, worldMouseY))
     ) {
       dragMoved = false;
       syncCanvasCursor();
@@ -12917,11 +13500,16 @@ function startDioramaAndBoardLoop() {
     const hitWhatIf = hitChip ? null : hitTestWhatIfChip(worldMouseX, worldMouseY);
     hoveredWhatIfChipKey = hitWhatIf ? hitWhatIf.key : null;
 
+    const hitPlugin = hitChip || hitWhatIf ? null : hitTestPluginChip(worldMouseX, worldMouseY);
+    hoveredPluginChipKey = hitPlugin ? hitPlugin.key : null;
+
     let foundHover: string | null = hitChip
       ? hitChip.node_id
       : hitWhatIf
         ? hitWhatIf.node_id
-        : null;
+        : hitPlugin
+          ? hitPlugin.node_id
+          : null;
     if (!foundHover) {
       for (let i = renderedNodeHitBoxes.length - 1; i >= 0; i--) {
         const b = renderedNodeHitBoxes[i];
@@ -12986,6 +13574,7 @@ function startDioramaAndBoardLoop() {
       hoveredSwimlaneHeaderKey = null;
       hoveredSourceChipKey = null;
       hoveredWhatIfChipKey = null;
+      hoveredPluginChipKey = null;
       syncCanvasCursor();
     }
   });
@@ -13136,6 +13725,14 @@ function startDioramaAndBoardLoop() {
           "WHAT-IF",
         );
       }
+      return;
+    }
+
+    // 1.6 Clicking a plugin action chip on an expanded node card invokes the plugin's action
+    const hitPlugin = hitTestPluginChip(worldMouseX, worldMouseY);
+    if (hitPlugin) {
+      e.stopPropagation();
+      void hitPlugin.onActivate();
       return;
     }
 
@@ -14132,6 +14729,7 @@ function render2DWorkflowScene(
   // 1. Render 2D Document Territory Ranges (Item 3: Faded by default, Highlighted on Focus, Zero Header Overflow)
   const nextTerritoryBoxes: WorldTerritoryHitBox[] = [];
   const nextWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
+  const nextPluginChipHitBoxes: WorldPluginChipHitBox[] = [];
   const nextSwimlaneHeaderHitBoxes: WorldSwimlaneHeaderHitBox[] = [];
   for (const [tid, bnd] of territoryBounds.entries()) {
     if (!Number.isFinite(bnd.minX)) {
@@ -14749,9 +15347,11 @@ function render2DWorkflowScene(
     const linkedSources = resolveNodeLinkedSources(item.node);
     const sourcesBlockH = computeLinkedSourcesBlockHeight(linkedSources.length);
     const whatIfBlockH = 24;
+    const pluginChips = pluginHost?.evaluateCardActionChips(item.node) ?? [];
+    const pluginChipsH = computePluginChipsBlockHeight(pluginChips.length);
     const expandedH = Math.max(
       CARD_H + 18,
-      48 + fullLines.length * 16.5 + sourcesBlockH + whatIfBlockH + 24,
+      48 + fullLines.length * 16.5 + sourcesBlockH + whatIfBlockH + pluginChipsH + 24,
     );
     const drawW = item.restCardW + (expandedW - item.restCardW) * smoothExpand;
     const drawH = item.restCardH + (expandedH - item.restCardH) * smoothExpand;
@@ -14979,6 +15579,54 @@ function render2DWorkflowScene(
         nextWhatIfChipHitBoxes,
       );
       ctx.restore();
+
+      const pluginChipsTopY = whatIfTopY + whatIfBlockH;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1.0, (smoothExpand - 0.25) / 0.75);
+      drawExpandedCardPluginChips(
+        ctx,
+        item.node,
+        drawX,
+        pluginChipsTopY,
+        drawW,
+        clampedBox.centerX,
+        clampedBox.topY,
+        localScale,
+        smoothExpand,
+        item.isSelectable,
+        nextPluginChipHitBoxes,
+      );
+      ctx.restore();
+    }
+
+    const nodeDecorators2d = pluginHost?.evaluateNodeDecorators(item.node) ?? [];
+    for (const dec of nodeDecorators2d) {
+      if (dec.badge) {
+        ctx.save();
+        ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+        const bText = dec.badge.text;
+        const bW = ctx.measureText(bText).width + 12;
+        const bX = drawX + drawW - bW - 44;
+        const bY = drawY + 3.5;
+        ctx.fillStyle = hexToRgba(dec.badge.accentHex ?? accent, 0.24);
+        ctx.strokeStyle = dec.badge.accentHex ?? accent;
+        ctx.lineWidth = 0.85;
+        drawRoundedRect(ctx, bX, bY, bW, 15, 3.5);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = dec.badge.accentHex ?? "#FAF9F5";
+        ctx.fillText(bText, bX + 6, bY + 11);
+        ctx.restore();
+      }
+      if (dec.ring) {
+        ctx.save();
+        ctx.strokeStyle = dec.ring.colorHex ?? accent;
+        ctx.lineWidth = dec.ring.width ?? 1.5;
+        if (dec.ring.dashed) ctx.setLineDash([4, 3]);
+        drawRoundedRect(ctx, drawX - 3, drawY - 3, drawW + 6, drawH + 6, 9.5);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     // Footer Status, Case/Degree Metadata, @source Provenance Indicator & Line Number
@@ -15076,7 +15724,24 @@ function render2DWorkflowScene(
   renderedNodeHitBoxes = nextHitBoxes;
   renderedSourceChipHitBoxes = nextSourceChipHitBoxes;
   renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;
+  renderedPluginChipHitBoxes = nextPluginChipHitBoxes;
   renderedSwimlaneHeaderHitBoxes = nextSwimlaneHeaderHitBoxes;
+
+  const nodePos2d = new Map<string, { wx: number; wy: number; wz: number }>();
+  for (const [nid, item] of orderedWorkflowEntries) {
+    nodePos2d.set(nid, { wx: item.wx, wy: item.wy, wz: 0 });
+  }
+  pluginHost?.drawCanvasOverlays("over-nodes", {
+    ctx,
+    mode: "2d",
+    zoom,
+    panX,
+    panY,
+    animTick: performance.now() * 0.001,
+    snapshot: SNAP,
+    nodePositions: nodePos2d,
+    projectPoint: (wx, wy) => ({ x: wx * zoom + panX, y: wy * zoom + panY }),
+  });
 }
 
 // ============================================================================
@@ -15733,6 +16398,7 @@ function render3DIsometricSandboxScene(
 
   // ── Layer 1: GPU Per-Pixel SDF Raymarched Multi-Tiered Territory Islands + 3D Corner Props ──
   const nextWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
+  const nextPluginChipHitBoxes: WorldPluginChipHitBox[] = [];
   const nextSwimlaneHeaderHitBoxes: WorldSwimlaneHeaderHitBox[] = [];
   const gpuSlabsRendered = sharedSdfStudioRenderer.renderSlabsPass(ctx, sdfScene);
   for (const t of preparedTerritories) {
@@ -16355,9 +17021,11 @@ function render3DIsometricSandboxScene(
     const estLinkedSources = resolveNodeLinkedSources(item.node);
     const estSourcesBlockH = computeLinkedSourcesBlockHeight(estLinkedSources.length);
     const estWhatIfBlockH = 24;
+    const estPluginChips = pluginHost?.evaluateCardActionChips(item.node) ?? [];
+    const estPluginChipsH = computePluginChipsBlockHeight(estPluginChips.length);
     const estPlateTargetH = Math.max(
       76,
-      30 + estFullLines.length * 16.5 + estSourcesBlockH + estWhatIfBlockH + 26,
+      30 + estFullLines.length * 16.5 + estSourcesBlockH + estWhatIfBlockH + estPluginChipsH + 26,
     );
     const estCardW = (132 + (288 - 132) * smoothExpand) * localScale;
     const estCardH = (21 + (estPlateTargetH - 21) * smoothExpand) * localScale;
@@ -16417,6 +17085,7 @@ function render3DIsometricSandboxScene(
         nextSourceChipHitBoxes,
         pivotBranches,
         nextWhatIfChipHitBoxes,
+        nextPluginChipHitBoxes,
       );
     } else {
       drawNodeSandboxCaption3D(
@@ -16432,6 +17101,7 @@ function render3DIsometricSandboxScene(
         nextSourceChipHitBoxes,
         pivotBranches,
         nextWhatIfChipHitBoxes,
+        nextPluginChipHitBoxes,
       );
     }
 
@@ -16440,7 +17110,24 @@ function render3DIsometricSandboxScene(
   renderedNodeHitBoxes = nextHitBoxes;
   renderedSourceChipHitBoxes = nextSourceChipHitBoxes;
   renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;
+  renderedPluginChipHitBoxes = nextPluginChipHitBoxes;
   renderedSwimlaneHeaderHitBoxes = nextSwimlaneHeaderHitBoxes;
+
+  const nodePos3d = new Map<string, { wx: number; wy: number; wz: number }>();
+  for (const [nid, item] of captionModels) {
+    nodePos3d.set(nid, { wx: item.wx, wy: item.wy, wz: item.wz });
+  }
+  pluginHost?.drawCanvasOverlays("over-nodes", {
+    ctx,
+    mode: "3d",
+    zoom,
+    panX,
+    panY,
+    animTick,
+    snapshot: SNAP,
+    nodePositions: nodePos3d,
+    projectPoint: (wx, wy, wz = 0) => rig.projectPoint(wx, wy, wz),
+  });
 }
 
 /**
@@ -16912,6 +17599,7 @@ function drawNodeSandboxCaption3D(
   targetSourceChipHitBoxes: WorldSourceChipHitBox[] = [],
   pivotBranches: WhatIfBranchDetail[] = [],
   targetWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [],
+  targetPluginChipHitBoxes: WorldPluginChipHitBox[] = [],
 ) {
   const accent = isDimmed
     ? "#52525B"
@@ -17031,10 +17719,12 @@ function drawNodeSandboxCaption3D(
   const linkedSources = resolveNodeLinkedSources(item.node);
   const sourcesBlockH = computeLinkedSourcesBlockHeight(linkedSources.length);
   const whatIfBlockH = 24;
+  const pluginChips = pluginHost?.evaluateCardActionChips(item.node) ?? [];
+  const pluginChipsH = computePluginChipsBlockHeight(pluginChips.length);
   const lineH = 16.5;
   const plateTargetH = Math.max(
     76,
-    30 + fullLines.length * lineH + sourcesBlockH + whatIfBlockH + 26,
+    30 + fullLines.length * lineH + sourcesBlockH + whatIfBlockH + pluginChipsH + 26,
   );
 
   // Smoothly interpolate card box & corner radius from compact rest pill to full inspection card
@@ -17203,6 +17893,24 @@ function drawNodeSandboxCaption3D(
         !isDimmed,
         targetWhatIfChipHitBoxes,
       );
+
+      const pluginChipsTopY = whatIfTopY + whatIfBlockH;
+      ctx.save();
+      ctx.globalAlpha = Math.min(1.0, (smoothExpand - 0.25) / 0.75);
+      drawExpandedCardPluginChips(
+        ctx,
+        item.node,
+        curX,
+        pluginChipsTopY,
+        curW,
+        clamped.centerX,
+        clamped.topY,
+        localScale,
+        smoothExpand,
+        !isDimmed,
+        targetPluginChipHitBoxes,
+      );
+      ctx.restore();
     }
 
     // 3) Bottom Metadata Footer: STATUS · Edge Degree · @source Citations · Case & Line
@@ -17254,6 +17962,26 @@ function drawNodeSandboxCaption3D(
       ctx.fill();
       ctx.fillStyle = firstToken.textHex;
       ctx.fillText(wiTag, rightOffset - wtW + 4.5, footY - 0.5);
+      rightOffset -= wtW + 5;
+    }
+
+    const nodeDecorators3d = pluginHost?.evaluateNodeDecorators(item.node) ?? [];
+    for (const dec of nodeDecorators3d) {
+      if (dec.badge) {
+        ctx.save();
+        ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+        const bText = dec.badge.text;
+        const bW = ctx.measureText(bText).width + 9;
+        ctx.fillStyle = dec.badge.bgColor ?? "rgba(168, 85, 247, 0.22)";
+        drawRoundedRect(ctx, rightOffset - bW, footY - 10, bW, 13, 3.5);
+        ctx.fill();
+        ctx.strokeStyle = dec.badge.borderColor ?? "rgba(168, 85, 247, 0.4)";
+        ctx.stroke();
+        ctx.fillStyle = dec.badge.color ?? "#C084FC";
+        ctx.fillText(bText, rightOffset - bW + 4.5, footY - 0.5);
+        rightOffset -= bW + 5;
+        ctx.restore();
+      }
     }
 
     ctx.restore();
@@ -17436,6 +18164,7 @@ function drawSkeuomorphicLowPolyNodeModel(
   targetSourceChipHitBoxes: WorldSourceChipHitBox[] = [],
   pivotBranches: WhatIfBranchDetail[] = [],
   targetWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [],
+  targetPluginChipHitBoxes: WorldPluginChipHitBox[] = [],
 ) {
   const { wx, wy, wz } = item;
   const phase = computeNodeAnimPhase(cleanId);
@@ -17491,6 +18220,7 @@ function drawSkeuomorphicLowPolyNodeModel(
     targetSourceChipHitBoxes,
     pivotBranches,
     targetWhatIfChipHitBoxes,
+    targetPluginChipHitBoxes,
   );
 }
 
@@ -18291,6 +19021,8 @@ if (typeof window !== "undefined") {
   initPureDocumentDrawerInteractions();
   initLeftSidebarAndRibbonInteractions();
   initCustomSelectsAndMenuHoverTransitions();
+  initKeystonePluginSystem();
+  initSettingsPluginsInteractions();
   loadRightDrawerStateFromStorage();
 
   // A narrower window can shrink the drag ceiling below the stored width — re-clamp on resize.
@@ -18307,6 +19039,9 @@ if (typeof window !== "undefined") {
     sidebarSettingsBtn.onclick = () => {
       hideSidebarHoverTooltip();
       syncByokSettingsAndRuntimeUi(true);
+      if (activeSettingsTab === "plugins") {
+        renderSettingsPluginsManager();
+      }
       settingsModal.classList.add("open");
     };
   }

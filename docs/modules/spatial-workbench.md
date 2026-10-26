@@ -83,3 +83,48 @@
          2. **Spatial Swimlane Layer & Draggable Swimlane Headers (`computeWhatIfSwimlaneOffsets`, `swimlaneBands`, `renderedSwimlaneHeaderHitBoxes`, `applySwimlaneDragDelta`)**: `computeTerritoryNodeOffsets` solves `main` baseline nodes independently so mainline `(x, y)` coordinates remain 100% invariant when creating, switching, or comparing `what-if/*` branches. Each counterfactual branch is placed in a dedicated horizontal **Parallel Swimlane** strictly below the `main` zone, enclosed by a rendered dashed swimlane container (`⑂ <方案标题> · 自 #<pivot> 分叉`) in both 2D and 3D. Dragging any swimlane's header bar (`draggingSwimlane`) moves all counterfactual nodes in that `(caseId, branchId)` swimlane together 1:1 with the cursor (`"grab"` on hover, `"grabbing"` while dragging, persisted via `saveCustomNodePositionsToStorage`), while clicking the swimlane header without dragging toggles/focuses that `what-if/<slug>` branch.
          3. **Interactive Focus & Spotlight Layer (`computeNodeBranchFocusProfile`, `hoveredWhatIfBranchId`)**: When inspecting a single `what-if/<slug>` branch (`showAllBranches = false`), unrelated mainline nodes are gently softened (`0.66` alpha) while the active branch and its mainline pivot stay at `1.0`. Hovering any `.whatif-branch-card` or `#whatif-main-branch-btn` in the Bottom Dock spotlights that branch + its pivot node (`1.0` alpha) while dimming other branches (`0.20` alpha) and unrelated mainline nodes (`0.24` alpha).
        - **Silky Per-Node & Per-Edge Temporal Morph (`stepNodeTemporalTransition`, `triggerSmoothTemporalSliceTransition`, `nodeTemporalStateMap`)**: No screen-space background ripple or ring is drawn when switching time points. Instead, node layout slots (`localIdx`, `totalInTerritory`) remain stable across scrubbing while each node smoothly interpolates its temporal `presence` (`0.0 <-> 1.0` exponential damping + vertical entrance/settle glide), smoothly cross-fades its status accent color (`active` ⇄ `falsified` via `lerpHexColor`), and applies a damped elevation lift (`pulse`) + connected causal spline comet flow on nodes active in the selected time slice.
+
+---
+
+## 2. Plugin-First Microkernel Architecture (`pluginSystem.ts` & Slot System)
+
+To support custom analytical capabilities, domain metrics, and external integrations without modifying Keystone core, the workbench implements a microkernel **Plugin-First Slot Architecture**:
+
+### 1. Extension Slots & Registration API
+
+Plugins register capabilities against formal slot contracts via `PluginContext`:
+
+| Slot Kind | Target Container | Contract & Registration Method |
+| :--- | :--- | :--- |
+| `sidebar.tab` | `#obsidian-ribbon` & `#obsidian-sidebar` | `ctx.registerSidebarTab(ext)`: Registers a dedicated full-height panel with optional header actions and search/filter bar. |
+| `bottomDock.tab` | `#aeon-scrubber-dock` | `ctx.registerBottomDockTab(ext)`: Layer 1 summary pill + Layer 2 (`66px`) interactive tool sheet. |
+| `rightDrawer.tab` | `#obsidian-editor-pane` | `ctx.registerRightDrawerTab(ext)`: Full-height body view (`.drawer-view`) with header actions. |
+| `canvas.cardChip` | 2D / 3D Expanded Inspection Card | `ctx.registerCardActionChip(ext)`: Clickable action chip inside expanded cards (`drawExpandedCardPluginChips`). |
+| `canvas.decorator` | Canvas Node Surface | `ctx.registerCanvasDecorator(ext)`: Evaluates dynamic status badges and outer glowing rings (`evaluateNodeDecorators`). |
+| `canvas.overlay` | 2D / 3D Canvas Scene Pass | `ctx.registerCanvasOverlay(ext)`: Renders custom background or foreground vector/SDF visuals (`under-nodes` / `over-nodes`). |
+| `editor.tokenRule` | CodeMirror 6 Live-Preview | `ctx.registerEditorTokenRule(ext)`: Custom token regex (e.g. `@risk(...)`) dynamically styled as pill widgets. |
+| `agent.slashCommand` | AI Copilot Composer | `ctx.registerSlashCommand(ext)`: Custom slash command (e.g. `/risk`) with auto-complete in chat feed. |
+| `canvas.toolbar` | Canvas Top Toolbar | `ctx.registerCanvasToolbarItem(ext)`: Tool dropdown entries and quick-trigger actions. |
+
+### 2. Built-in Core Plugins & Official Extensions
+
+1. **`builtin.core.vault-views`**: Encapsulates standard `docs`, `entities`, `mutations` panels and `doc`, `agent` drawer views.
+2. **`builtin.timeline-whatif`**: Encapsulates Chronograph Scrubber and What-If Parallel Branch bottom dock tabs.
+3. **`builtin.audit-trail`**: Node inspection provenance chip and citation tracking.
+4. **`ext.risk-radar` (Official Extension)**:
+   - Evaluates cascade blast radius, ungrounded hypothesis risk, and falsified dependency exposure.
+   - Provides `risk-radar` sidebar tab, `risk-radar` drawer audit report, `RISK` action chip on cards, `@risk(...)` editor syntax token, and `/risk` slash command in AI Copilot.
+
+### 3. Third-Party Plugin Security & Preferences Manager
+
+- **Master Security Gate**: `isThirdPartyEnabled` defaults to `false`. Dynamic loading of remote JavaScript plugins (`loadPluginFromUrl`) is blocked until explicitly unlocked by the user in Settings.
+- **Trust Tiers**:
+  - `builtin`: Core platform plugins; cannot be uninstalled.
+  - `official`: Verified first-party extensions.
+  - `third-party`: Dynamically fetched scripts from URL endpoints; can be toggled, reloaded, or uninstalled at any time.
+- **Settings Manager (`#settings-pane-plugins`)**:
+  - Unified toggle switch for third-party scripts.
+  - URL input with 1-click loading and sample presets (`causal-heatmap-plugin.js`, `evidence-matrix-plugin.js`).
+  - Installed plugin cards displaying trust badge, declared slots, author, version, enable/disable toggle, reload, and uninstall actions.
+  - Strictly follows Editorial Obsidian styling: zero left-border indicators, monochrome SVG stroke icons, uniform 4-sided `1px solid #262522` borders with `4.5px–5px` status indicator dots (`shadcnPrimitives.ts`).
+

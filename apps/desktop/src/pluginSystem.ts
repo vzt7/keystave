@@ -204,6 +204,7 @@ export interface RightDrawerTabExtension {
   renderHeaderActions?: (container: HTMLElement, snapshot: WorkbenchSnapshot, lang: "zh" | "en") => void;
   /** Main full-height body view rendered inside `.drawer-view[data-drawer-view="<id>"]` */
   renderView?: (container: HTMLElement, snapshot: WorkbenchSnapshot, lang: "zh" | "en") => void | (() => void);
+  onActivate?: () => void;
   onOpen?: () => void;
   onClose?: () => void;
 }
@@ -747,7 +748,6 @@ export class KeystonePluginHost {
   /** Registers a builtin/official core plugin definition synchronously */
   registerBuiltinPlugin(def: KeystonePluginDefinition): void {
     void this.registerPlugin(def, {
-      forceEnable: def.manifest.defaultEnabled ?? true,
       trustTier: def.manifest.trustTier ?? (def.manifest.id.startsWith("builtin.") ? "builtin" : "official"),
     });
   }
@@ -1357,6 +1357,10 @@ export class KeystonePluginHost {
         btn.dataset.ribbonTab = ext.id;
         btn.dataset.sidebarTab = ext.id;
         btn.dataset.pluginId = pluginId;
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.env.activateSidebarTab(ext.id);
+        });
         if (spacerEl) {
           ribbonEl.insertBefore(btn, spacerEl);
         } else {
@@ -1611,6 +1615,10 @@ export class KeystonePluginHost {
         tabBtn.dataset.pluginId = pluginId;
         tabBtn.setAttribute("role", "tab");
         tabBtn.setAttribute("aria-selected", "false");
+        tabBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.env.activateBottomDockTab(ext.id, true);
+        });
         tabsEl.appendChild(tabBtn);
       }
       const badgeVal = ext.badgeCount ? ext.badgeCount(snap) : null;
@@ -1724,6 +1732,10 @@ export class KeystonePluginHost {
         segBtn.className = "drawer-seg-btn ks-plugin-drawer-seg-btn";
         segBtn.dataset.rightViewBtn = ext.id;
         segBtn.dataset.pluginId = pluginId;
+        segBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          this.env.activateRightDrawerTab(ext.id);
+        });
         segEl.appendChild(segBtn);
       }
       segBtn.title = ext.shortcut ? `${titleText} (${ext.shortcut})` : titleText;

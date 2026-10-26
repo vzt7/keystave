@@ -1432,6 +1432,7 @@ export function setActiveBottomDockTab(tabId: string) {
     .forEach((panel) => {
       const isMatch = panel.getAttribute("data-bottom-dock-panel") === normalizedTab;
       panel.classList.toggle("active", isMatch);
+      panel.hidden = !isMatch;
     });
   if (normalizedTab !== "what-if" && whatIfConfirmPopoverState.isOpen) {
     closeWhatIfConfirmPopover("dismiss");
@@ -1450,7 +1451,9 @@ export function setActiveBottomDockTab(tabId: string) {
       });
     summaryContainer.setAttribute("data-has-summary", matchedHasContent ? "true" : "false");
   }
-  pluginHost?.bottomDockTabs.get(normalizedTab)?.ext.onOpen?.();
+  const dockExt = pluginHost?.bottomDockTabs.get(normalizedTab)?.ext;
+  dockExt?.onOpen?.();
+  dockExt?.onActivate?.();
   pluginHost?.refreshActiveDynamicPanels();
 }
 
@@ -3354,7 +3357,9 @@ export function setActiveSidebarTab(tab: SidebarTabId, persist = true) {
       panel.hidden = !isMatch;
     });
   }
-  pluginHost?.sidebarTabs.get(tab)?.ext.onOpen?.();
+  const sbExt = pluginHost?.sidebarTabs.get(tab)?.ext;
+  sbExt?.onOpen?.();
+  sbExt?.onActivate?.();
   pluginHost?.refreshActiveDynamicPanels();
   syncStageToggleButtons();
   if (persist) {
@@ -6602,7 +6607,9 @@ export function setRightPanelView(view: RightPanelView) {
   document.querySelectorAll<HTMLElement>(".drawer-head-actions[data-for]").forEach((bar) => {
     bar.classList.toggle("active", bar.dataset.for === view);
   });
-  pluginHost?.rightDrawerTabs.get(view)?.ext.onOpen?.();
+  const rwExt = pluginHost?.rightDrawerTabs.get(view)?.ext;
+  rwExt?.onOpen?.();
+  rwExt?.onActivate?.();
   pluginHost?.refreshActiveDynamicPanels();
   syncDrawerViewSegSlider(true);
   syncStageToggleButtons();
@@ -8291,47 +8298,49 @@ export function renderSettingsPluginsManager() {
       const desc = resolveLocalizedText(def.description, currentLang === "en" ? "en" : "zh");
 
       const typeBadge = isBuiltin
-        ? `<span class="plugin-type-badge builtin">${zh ? "内置核心" : "BUILTIN"}</span>`
+        ? `<span class="ks-plugin-tier-badge plugin-type-badge builtin">${zh ? "内置核心" : "BUILTIN"}</span>`
         : isOfficial
-          ? `<span class="plugin-type-badge official">${zh ? "官方扩展" : "OFFICIAL"}</span>`
-          : `<span class="plugin-type-badge third-party">${zh ? "第三方 URL" : "EXTERNAL"}</span>`;
+          ? `<span class="ks-plugin-tier-badge plugin-type-badge official">${zh ? "官方扩展" : "OFFICIAL"}</span>`
+          : `<span class="ks-plugin-tier-badge plugin-type-badge third-party">${zh ? "第三方 URL" : "EXTERNAL"}</span>`;
 
-      const slots = (def.slots ?? []).map((s) => `<span class="plugin-slot-pill">${escapeHtml(s)}</span>`).join("");
+      const slots = (def.slots ?? [])
+        .map((s) => `<span class="ks-plugin-slot-pill plugin-slot-pill">${escapeHtml(s)}</span>`)
+        .join("");
       const authorText = def.author ? ` · ${escapeHtml(def.author)}` : "";
       const verText = def.version ? `v${escapeHtml(def.version)}` : "";
 
-      const toggleActionHtml = `<button type="button" class="plugin-ctrl-btn ${isEnabled ? "active" : ""}" data-plugin-toggle="${escapeHtml(def.id)}" title="${isEnabled ? (zh ? "停用此插件" : "Disable plugin") : (zh ? "启用此插件" : "Enable plugin")}">
+      const toggleActionHtml = `<button type="button" class="ks-btn plugin-ctrl-btn ${isEnabled ? "active" : ""}" data-plugin-toggle="${escapeHtml(def.id)}" title="${isEnabled ? (zh ? "停用此插件" : "Disable plugin") : (zh ? "启用此插件" : "Enable plugin")}">
         ${isEnabled ? (zh ? "已启用" : "Enabled") : (zh ? "已停用" : "Disabled")}
       </button>`;
 
       const reloadBtnHtml = isUrlPlugin
-        ? `<button type="button" class="plugin-ctrl-btn" data-plugin-reload="${escapeHtml(def.id)}" title="${zh ? "从链接重新拉取加载" : "Reload from URL"}">
+        ? `<button type="button" class="ks-btn plugin-ctrl-btn" data-plugin-reload="${escapeHtml(def.id)}" title="${zh ? "从链接重新拉取加载" : "Reload from URL"}">
             ${zh ? "重新拉取" : "Reload"}
           </button>`
         : "";
 
       const uninstallBtnHtml = isUrlPlugin || (!isBuiltin && !isOfficial)
-        ? `<button type="button" class="plugin-ctrl-btn danger" data-plugin-uninstall="${escapeHtml(def.id)}" title="${zh ? "卸载此插件" : "Uninstall"}">
+        ? `<button type="button" class="ks-btn plugin-ctrl-btn danger" data-plugin-uninstall="${escapeHtml(def.id)}" title="${zh ? "卸载此插件" : "Uninstall"}">
             ${zh ? "卸载" : "Remove"}
           </button>`
         : "";
 
-      return `<div class="plugin-item-card ${isEnabled ? "is-active" : "is-disabled"}" data-plugin-id="${escapeHtml(def.id)}">
-        <div class="plugin-item-top">
-          <div class="plugin-item-title-row">
-            <span class="plugin-status-dot ${isEnabled ? "active" : "disabled"}"></span>
-            <span class="plugin-name">${escapeHtml(name)}</span>
-            <span class="plugin-meta">${escapeHtml(verText)}${authorText}</span>
+      return `<div class="ks-plugin-card plugin-item-card ${isEnabled ? "is-active" : "is-disabled"}" data-plugin-id="${escapeHtml(def.id)}" data-enabled="${isEnabled ? "true" : "false"}">
+        <div class="ks-plugin-card-head plugin-item-top">
+          <div class="ks-plugin-card-title-row plugin-item-title-row">
+            <span class="ks-plugin-status-dot plugin-status-dot ${isEnabled ? "active" : "disabled"}" data-slot="badge-dot"></span>
+            <span class="ks-plugin-card-name plugin-name">${escapeHtml(name)}</span>
+            <span class="ks-plugin-card-id plugin-meta">${escapeHtml(verText)}${authorText}</span>
             ${typeBadge}
           </div>
-          <div class="plugin-item-actions">
+          <div class="ks-plugin-card-actions plugin-item-actions">
             ${toggleActionHtml}
             ${reloadBtnHtml}
             ${uninstallBtnHtml}
           </div>
         </div>
-        <div class="plugin-desc">${escapeHtml(desc)}</div>
-        ${slots ? `<div class="plugin-slots-row">${slots}</div>` : ""}
+        <div class="ks-plugin-card-desc plugin-desc">${escapeHtml(desc)}</div>
+        ${slots ? `<div class="ks-plugin-card-slots plugin-slots-row">${slots}</div>` : ""}
       </div>`;
     })
     .join("");
@@ -8550,9 +8559,24 @@ export function initKeystonePluginSystem(): KeystonePluginHost {
     },
     activateSidebarTab: (tabId) => {
       setActiveSidebarTab(tabId as SidebarTabId, true);
+      setSidebarPinnedState(true);
     },
-    activateBottomDockTab: (tabId) => {
+    activateBottomDockTab: (tabId, expandLayer2) => {
       setActiveBottomDockTab(tabId);
+      if (expandLayer2) {
+        const aeonDockEl = document.getElementById("aeon-scrubber-dock");
+        bottomDockOpenState = stepBottomDockOpenState(bottomDockOpenState, "click_inside");
+        if (aeonDockEl) {
+          aeonDockEl.setAttribute(
+            "data-dock-open",
+            bottomDockOpenState.isOpen ? "true" : "false",
+          );
+          aeonDockEl.setAttribute(
+            "data-dock-pinned",
+            bottomDockOpenState.pinnedByClick ? "true" : "false",
+          );
+        }
+      }
     },
     activateRightDrawerTab: (tabId) => {
       setRightPanelView(tabId as RightPanelView);
@@ -15601,28 +15625,29 @@ function render2DWorkflowScene(
 
     const nodeDecorators2d = pluginHost?.evaluateNodeDecorators(item.node) ?? [];
     for (const dec of nodeDecorators2d) {
-      if (dec.badge) {
+      const badgeText = dec.badgeText ?? dec.badge?.text;
+      const badgeAccent = dec.colorHex ?? dec.badge?.accentHex ?? accent;
+      if (badgeText) {
         ctx.save();
         ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
-        const bText = dec.badge.text;
-        const bW = ctx.measureText(bText).width + 12;
+        const bW = ctx.measureText(badgeText).width + 12;
         const bX = drawX + drawW - bW - 44;
         const bY = drawY + 3.5;
-        ctx.fillStyle = hexToRgba(dec.badge.accentHex ?? accent, 0.24);
-        ctx.strokeStyle = dec.badge.accentHex ?? accent;
+        ctx.fillStyle = hexToRgba(badgeAccent, 0.24);
+        ctx.strokeStyle = badgeAccent;
         ctx.lineWidth = 0.85;
         drawRoundedRect(ctx, bX, bY, bW, 15, 3.5);
         ctx.fill();
         ctx.stroke();
-        ctx.fillStyle = dec.badge.accentHex ?? "#FAF9F5";
-        ctx.fillText(bText, bX + 6, bY + 11);
+        ctx.fillStyle = dec.colorHex ?? dec.badge?.accentHex ?? "#FAF9F5";
+        ctx.fillText(badgeText, bX + 6, bY + 11);
         ctx.restore();
       }
-      if (dec.ring) {
+      if (dec.ringPulse || dec.ring) {
         ctx.save();
-        ctx.strokeStyle = dec.ring.colorHex ?? accent;
-        ctx.lineWidth = dec.ring.width ?? 1.5;
-        if (dec.ring.dashed) ctx.setLineDash([4, 3]);
+        ctx.strokeStyle = dec.ring?.colorHex ?? dec.colorHex ?? accent;
+        ctx.lineWidth = dec.ring?.width ?? 1.5;
+        if (dec.ring?.dashed ?? dec.ringPulse) ctx.setLineDash([4, 3]);
         drawRoundedRect(ctx, drawX - 3, drawY - 3, drawW + 6, drawH + 6, 9.5);
         ctx.stroke();
         ctx.restore();
@@ -17967,18 +17992,19 @@ function drawNodeSandboxCaption3D(
 
     const nodeDecorators3d = pluginHost?.evaluateNodeDecorators(item.node) ?? [];
     for (const dec of nodeDecorators3d) {
-      if (dec.badge) {
+      const badgeText = dec.badgeText ?? dec.badge?.text;
+      const badgeAccent = dec.colorHex ?? dec.badge?.color ?? dec.badge?.accentHex ?? "#C084FC";
+      if (badgeText) {
         ctx.save();
         ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
-        const bText = dec.badge.text;
-        const bW = ctx.measureText(bText).width + 9;
-        ctx.fillStyle = dec.badge.bgColor ?? "rgba(168, 85, 247, 0.22)";
+        const bW = ctx.measureText(badgeText).width + 9;
+        ctx.fillStyle = dec.badge?.bgColor ?? hexToRgba(badgeAccent, 0.22);
         drawRoundedRect(ctx, rightOffset - bW, footY - 10, bW, 13, 3.5);
         ctx.fill();
-        ctx.strokeStyle = dec.badge.borderColor ?? "rgba(168, 85, 247, 0.4)";
+        ctx.strokeStyle = dec.badge?.borderColor ?? hexToRgba(badgeAccent, 0.42);
         ctx.stroke();
-        ctx.fillStyle = dec.badge.color ?? "#C084FC";
-        ctx.fillText(bText, rightOffset - bW + 4.5, footY - 0.5);
+        ctx.fillStyle = badgeAccent;
+        ctx.fillText(badgeText, rightOffset - bW + 4.5, footY - 0.5);
         rightOffset -= bW + 5;
         ctx.restore();
       }

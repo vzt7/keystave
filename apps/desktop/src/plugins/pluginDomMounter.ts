@@ -21,19 +21,23 @@ export class PluginDomMounter {
   private env: PluginHostEnvironment;
   private slots: PluginSlotRegistry;
   private getRegistryVersion: () => number;
+  private onPluginError?: (pluginId: string, slotName: string, err: unknown) => void;
 
   private sidebarFilterQueries = new Map<string, string>();
   private panelTeardowns = new Map<string, () => void>();
   private lastRenderedPanelSignatures = new Map<string, string>();
+  private activeModalClosers = new Map<string, Set<() => void>>();
 
   constructor(
     env: PluginHostEnvironment,
     slots: PluginSlotRegistry,
     getRegistryVersion: () => number,
+    onPluginError?: (pluginId: string, slotName: string, err: unknown) => void,
   ) {
     this.env = env;
     this.slots = slots;
     this.getRegistryVersion = getRegistryVersion;
+    this.onPluginError = onPluginError;
   }
 
   private getActiveFileLiveContent(snap: WorkbenchSnapshot): string {
@@ -104,33 +108,37 @@ export class PluginDomMounter {
       document.getElementById("obsidian-editor-pane")?.getAttribute("data-right-view") ?? "doc";
 
     // 1. Refresh dynamic sidebar panels (lazy render: only when visible or never rendered yet)
-    for (const { ext } of this.slots.sidebarTabs.values()) {
+    for (const { pluginId, ext } of this.slots.sidebarTabs.values()) {
       if (ext.isStaticDom) continue;
       const bodyEl = document.getElementById(`sidebar-plugin-body-${ext.id}`);
       if (bodyEl && ext.render) {
         const panelKey = `sidebar:${ext.id}`;
         const filterQ = this.sidebarFilterQueries.get(ext.id) ?? "";
         const sig = `${baseSig}|q:${filterQ}`;
-        const isVisible = activeSidebarAttr === ext.id || !bodyEl.closest("[hidden]");
+        const isVisible = activeSidebarAttr === ext.id || !bodyEl.closest?.("[hidden]");
         const neverRendered = !this.lastRenderedPanelSignatures.has(panelKey);
         if (
           (force || this.lastRenderedPanelSignatures.get(panelKey) !== sig) &&
           (isVisible || neverRendered)
         ) {
-          this.renderDynamicSidebarPanelBody(ext, bodyEl, snap, lang, sig);
+          this.renderDynamicSidebarPanelBody(ext, bodyEl, snap, lang, sig, pluginId);
         }
       }
     }
 
     // 2. Refresh dynamic bottom dock summaries & panels
-    for (const { ext } of this.slots.bottomDockTabs.values()) {
+    for (const { pluginId, ext } of this.slots.bottomDockTabs.values()) {
       if (ext.isStaticDom) continue;
       const badgeEl = document.getElementById(`bottom-dock-badge-${ext.id}`);
       if (badgeEl && ext.badgeCount) {
-        const count = ext.badgeCount(snap);
-        const nextText = count !== null && count !== undefined ? String(count) : "";
-        if (badgeEl.textContent !== nextText) badgeEl.textContent = nextText;
-        badgeEl.hidden = count === null || count === undefined || count === 0 || count === "0";
+        try {
+          const count = ext.badgeCount(snap);
+          const nextText = count !== null && count !== undefined ? String(count) : "";
+          if (badgeEl.textContent !== nextText) badgeEl.textContent = nextText;
+          badgeEl.hidden = count === null || count === undefined || count === 0 || count === "0";
+        } catch (err) {
+          this.onPluginError?.(pluginId, "bottomDock.tab", err);
+        }
       }
 
       const panelKey = `dock:${ext.id}`;
@@ -140,28 +148,32 @@ export class PluginDomMounter {
         (force || this.lastRenderedPanelSignatures.get(panelKey) !== baseSig) &&
         (isVisible || neverRendered)
       ) {
-        const summaryEl = document.querySelector<HTMLElement>(
-          `[data-bottom-dock-summary-for="${ext.id}"]`,
-        );
-        if (summaryEl && ext.resolveSummary) {
-          const sumData = ext.resolveSummary(snap, lang);
-          this.populateBottomDockSummaryEl(summaryEl, ext.id, sumData);
-        }
-        const panelEl = document.querySelector<HTMLElement>(
-          `[data-bottom-dock-panel="${ext.id}"]`,
-        );
-        if (panelEl && ext.renderPanel) {
-          this.invokePanelRenderWithTeardown(panelKey, baseSig, () =>
-            ext.renderPanel!(panelEl, snap, lang),
+        try {
+          const summaryEl = document.querySelector<HTMLElement>(
+            `[data-bottom-dock-summary-for="${ext.id}"]`,
           );
-        } else {
-          this.lastRenderedPanelSignatures.set(panelKey, baseSig);
+          if (summaryEl && ext.resolveSummary) {
+            const sumData = ext.resolveSummary(snap, lang);
+            this.populateBottomDockSummaryEl(summaryEl, ext.id, sumData);
+          }
+          const panelEl = document.querySelector<HTMLElement>(
+            `[data-bottom-dock-panel="${ext.id}"]`,
+          );
+          if (panelEl && ext.renderPanel) {
+            this.invokePanelRenderWithTeardown(panelKey, baseSig, () =>
+              ext.renderPanel!(panelEl, snap, lang),
+            );
+          } else {
+            this.lastRenderedPanelSignatures.set(panelKey, baseSig);
+          }
+        } catch (err) {
+          this.onPluginError?.(pluginId, "bottomDock.tab", err);
         }
       }
     }
 
     // 3. Refresh dynamic right drawer views & headers
-    for (const { ext } of this.slots.rightDrawerTabs.values()) {
+    for (const { pluginId, ext } of this.slots.rightDrawerTabs.values()) {
       if (ext.isStaticDom) continue;
       const panelKey = `drawer:${ext.id}`;
       const isVisible = activeDrawerAttr === ext.id;
@@ -170,21 +182,25 @@ export class PluginDomMounter {
         (force || this.lastRenderedPanelSignatures.get(panelKey) !== baseSig) &&
         (isVisible || neverRendered)
       ) {
-        const headEl = document.querySelector<HTMLElement>(
-          `.drawer-head-actions[data-for="${ext.id}"]`,
-        );
-        if (headEl && ext.renderHeaderActions) {
-          ext.renderHeaderActions(headEl, snap, lang);
-        }
-        const viewEl = document.querySelector<HTMLElement>(
-          `.drawer-view[data-drawer-view="${ext.id}"]`,
-        );
-        if (viewEl && ext.renderView) {
-          this.invokePanelRenderWithTeardown(panelKey, baseSig, () =>
-            ext.renderView!(viewEl, snap, lang),
+        try {
+          const headEl = document.querySelector<HTMLElement>(
+            `.drawer-head-actions[data-for="${ext.id}"]`,
           );
-        } else {
-          this.lastRenderedPanelSignatures.set(panelKey, baseSig);
+          if (headEl && ext.renderHeaderActions) {
+            ext.renderHeaderActions(headEl, snap, lang);
+          }
+          const viewEl = document.querySelector<HTMLElement>(
+            `.drawer-view[data-drawer-view="${ext.id}"]`,
+          );
+          if (viewEl && ext.renderView) {
+            this.invokePanelRenderWithTeardown(panelKey, baseSig, () =>
+              ext.renderView!(viewEl, snap, lang),
+            );
+          } else {
+            this.lastRenderedPanelSignatures.set(panelKey, baseSig);
+          }
+        } catch (err) {
+          this.onPluginError?.(pluginId, "rightDrawer.tab", err);
         }
       }
     }
@@ -374,6 +390,7 @@ export class PluginDomMounter {
     snap: WorkbenchSnapshot,
     lang: "zh" | "en",
     signature?: string,
+    pluginId?: string,
   ): void {
     if (!ext.render) return;
     const filterQuery = (this.sidebarFilterQueries.get(ext.id) ?? "").toLowerCase();
@@ -499,6 +516,10 @@ export class PluginDomMounter {
         }),
       );
     } catch (err) {
+      const ownerId = pluginId ?? this.slots.sidebarTabs.get(ext.id)?.pluginId;
+      if (ownerId) {
+        this.onPluginError?.(ownerId, "sidebar.tab", err);
+      }
       console.warn(`[KeystonePluginHost] Error rendering sidebar tab '${ext.id}':`, err);
     }
   }
@@ -1041,13 +1062,22 @@ export class PluginDomMounter {
       }
     };
 
-    const closeModal = () => {
-      document.removeEventListener("keydown", onEscKeyDown);
-      backdrop.remove();
-    };
-    backdrop._cleanupModal = () => {
-      document.removeEventListener("keydown", onEscKeyDown);
-    };
+        const closeModal = () => {
+          document.removeEventListener("keydown", onEscKeyDown);
+          this.activeModalClosers.get(pluginId)?.delete(closeModal);
+          backdrop.remove();
+        };
+        backdrop._cleanupModal = () => {
+          document.removeEventListener("keydown", onEscKeyDown);
+          this.activeModalClosers.get(pluginId)?.delete(closeModal);
+        };
+
+        let closers = this.activeModalClosers.get(pluginId);
+        if (!closers) {
+          closers = new Set();
+          this.activeModalClosers.set(pluginId, closers);
+        }
+        closers.add(closeModal);
 
     document.addEventListener("keydown", onEscKeyDown);
     backdrop.querySelectorAll("[data-plugin-modal-close]").forEach((el) => {
@@ -1068,5 +1098,18 @@ export class PluginDomMounter {
     }
 
     document.body.appendChild(backdrop);
+  }
+
+  closePluginModals(pluginId: string): void {
+    const closers = this.activeModalClosers.get(pluginId);
+    if (!closers) return;
+    for (const close of Array.from(closers)) {
+      try {
+        close();
+      } catch {
+        // Ignore modal cleanup errors
+      }
+    }
+    this.activeModalClosers.delete(pluginId);
   }
 }

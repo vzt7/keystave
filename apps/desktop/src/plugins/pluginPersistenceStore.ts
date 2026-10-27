@@ -96,8 +96,15 @@ export class PluginPersistenceStore {
     }
   }
 
-  createScopedStorage(pluginId: string): PluginScopedStorage {
+  createScopedStorage(pluginId: string, store?: DisposableStore): PluginScopedStorage {
     const storagePrefix = `keystone_plugin_kv::${pluginId}::`;
+    const assertActive = (op: string) => {
+      if (store?.disposed) {
+        throw new Error(
+          `[Context Disposed] Plugin '${pluginId}' attempted storage.${op} after its context was disposed`,
+        );
+      }
+    };
     return {
       get<T>(key: string, fallback: T): T {
         try {
@@ -109,6 +116,7 @@ export class PluginPersistenceStore {
         }
       },
       set<T>(key: string, value: T): void {
+        assertActive("set");
         try {
           if (typeof localStorage !== "undefined") {
             localStorage.setItem(storagePrefix + key, JSON.stringify(value));
@@ -118,6 +126,7 @@ export class PluginPersistenceStore {
         }
       },
       remove(key: string): void {
+        assertActive("remove");
         try {
           if (typeof localStorage !== "undefined") {
             localStorage.removeItem(storagePrefix + key);
@@ -235,11 +244,67 @@ export class PluginPersistenceStore {
     return out;
   }
 
+  resetPluginSettings(
+    pluginId: string,
+    manifest: KeystonePluginManifest | undefined,
+    key?: string,
+    onMutated?: () => void,
+  ): Record<string, unknown> {
+    const schema = manifest?.settingsSchema ?? [];
+    const targetFields = key ? schema.filter((f) => f.key === key) : schema;
+
+    try {
+      if (typeof localStorage !== "undefined") {
+        const settingPrefix = `keystone_plugin_kv::${pluginId}::setting::`;
+        if (key) {
+          localStorage.removeItem(settingPrefix + key);
+        } else {
+          for (const field of targetFields) {
+            localStorage.removeItem(settingPrefix + field.key);
+          }
+          const extraKeys: string[] = [];
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && k.startsWith(settingPrefix)) {
+              extraKeys.push(k);
+            }
+          }
+          for (const k of extraKeys) {
+            localStorage.removeItem(k);
+          }
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
+    clearRiskAssessmentMemoCache();
+    onMutated?.();
+
+    const listeners = this.settingListeners.get(pluginId);
+    if (listeners) {
+      for (const field of targetFields) {
+        for (const cb of listeners) {
+          try {
+            cb(field.key, field.default);
+          } catch (err) {
+            console.warn(`[KeystonePluginHost] settings.onChange error in '${pluginId}':`, err);
+          }
+        }
+      }
+    }
+
+    return this.getPluginSettings(pluginId, manifest);
+  }
+
   onSettingChange(
     pluginId: string,
     store: DisposableStore,
     cb: (key: string, value: unknown) => void,
   ): Disposable {
+    if (store.disposed) {
+      return { dispose: () => {} };
+    }
     let set = this.settingListeners.get(pluginId);
     if (!set) {
       set = new Set();

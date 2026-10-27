@@ -27,7 +27,7 @@ import type {
 // 1. Generic Schema-Driven Slot Registry & Service Registry (`PluginSlotRegistry`)
 // ============================================================================
 
-export type SlotEntry<T> = { pluginId: string; ext: T };
+export type SlotEntry<T> = { pluginId: string; ext: T; store?: DisposableStore };
 
 const PROTECTED_STATIC_SLOT_KINDS = new Set<PluginSlotKind>([
   "sidebar.tab",
@@ -52,7 +52,10 @@ export class PluginSlotRegistry {
   readonly slashCommands = new Map<string, SlotEntry<AgentSlashCommandExtension>>();
   readonly commands = new Map<string, SlotEntry<CommandExtension>>();
 
-  readonly services = new Map<string, { pluginId: string; implementation: unknown }>();
+  readonly services = new Map<
+    string,
+    { pluginId: string; implementation: unknown; store?: DisposableStore }
+  >();
 
   getSlotMap<K extends PluginSlotKind>(slot: K): Map<string, SlotEntry<PluginSlotTypeMap[K]>> {
     switch (slot) {
@@ -98,6 +101,12 @@ export class PluginSlotRegistry {
     onDispose?: (key: string) => void,
   ): Disposable {
     const pluginId = manifest.id;
+    if (store.disposed) {
+      throw new Error(
+        `[Context Disposed] Plugin '${pluginId}' attempted to register '${slot}' (${key}) after its context was disposed`,
+      );
+    }
+
     const isBuiltinPlugin =
       manifest.trustTier === "builtin" || pluginId.startsWith("builtin.");
     const map = this.getSlotMap(slot);
@@ -125,9 +134,10 @@ export class PluginSlotRegistry {
       );
     }
 
-    map.set(key, { pluginId, ext });
+    map.set(key, { pluginId, ext, store });
     return store.addFn(() => {
-      if (map.get(key)?.pluginId === pluginId) {
+      const cur = map.get(key);
+      if (cur && cur.pluginId === pluginId && (!cur.store || cur.store === store)) {
         map.delete(key);
         onDispose?.(key);
       }
@@ -140,15 +150,21 @@ export class PluginSlotRegistry {
     serviceId: string,
     implementation: T,
   ): Disposable {
+    if (store.disposed) {
+      throw new Error(
+        `[Context Disposed] Plugin '${pluginId}' attempted to register service '${serviceId}' after its context was disposed`,
+      );
+    }
     const existing = this.services.get(serviceId);
     if (existing && existing.pluginId !== pluginId) {
       throw new Error(
         `[Service Collision] Service '${serviceId}' is already registered by active plugin '${existing.pluginId}'`,
       );
     }
-    this.services.set(serviceId, { pluginId, implementation });
+    this.services.set(serviceId, { pluginId, implementation, store });
     return store.addFn(() => {
-      if (this.services.get(serviceId)?.pluginId === pluginId) {
+      const cur = this.services.get(serviceId);
+      if (cur && cur.pluginId === pluginId && (!cur.store || cur.store === store)) {
         this.services.delete(serviceId);
       }
     });
@@ -181,6 +197,9 @@ export class PluginEventBus {
     cb: (payload: PluginEventMap[K]) => void,
     store?: DisposableStore,
   ): Disposable {
+    if (store?.disposed) {
+      return { dispose: () => {} };
+    }
     let set = this.listeners.get(event);
     if (!set) {
       set = new Set();

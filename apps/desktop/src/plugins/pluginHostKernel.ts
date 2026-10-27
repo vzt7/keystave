@@ -116,10 +116,16 @@ export class KeystonePluginHost {
   private pluginHookErrorCounts = new Map<string, number>();
   static readonly MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK = 3;
   static readonly DEFAULT_ACTIVATION_TIMEOUT_MS = 5000;
+  static readonly DEFAULT_HOOK_TIMEOUT_MS = 5000;
 
   constructor(env: PluginHostEnvironment) {
     this.env = env;
-    this.domMounter = new PluginDomMounter(env, this.slots, () => this.pluginRegistryVersion);
+    this.domMounter = new PluginDomMounter(
+      env,
+      this.slots,
+      () => this.pluginRegistryVersion,
+      (pluginId, slotName, err) => this.recordPluginHookError(pluginId, slotName, err),
+    );
     const persisted = this.persistence.loadPersistedState();
     this.thirdPartyEnabled = persisted.thirdPartyEnabled;
   }
@@ -170,6 +176,22 @@ export class KeystonePluginHost {
     return this.persistence.getPluginSettings(pluginId, rec?.definition.manifest);
   }
 
+  resetPluginSettings(pluginId: string, key?: string): Record<string, unknown> {
+    const rec = this.plugins.get(pluginId);
+    return this.persistence.resetPluginSettings(
+      pluginId,
+      rec?.definition.manifest,
+      key,
+      () => {
+        this.pluginRegistryVersion++;
+        this.decoratorEvalCache.clear();
+        this.cardChipEvalCache.clear();
+        this.refreshActiveDynamicPanels(true);
+        this.env.onSlotsChanged?.();
+      },
+    );
+  }
+
   getService<T = unknown>(serviceId: string): T | undefined {
     return this.slots.getService<T>(serviceId);
   }
@@ -183,6 +205,11 @@ export class KeystonePluginHost {
       rec.error = `[Circuit Breaker] Fault in ${slotName}: ${msg}`;
       rec.state = "circuit-broken";
       if (rec.trustTier !== "builtin") {
+        if (this.spotlightOwnerPluginId === pluginId) {
+          this.spotlightOwnerPluginId = null;
+          this.env.setSpotlight(null);
+        }
+        this.domMounter.closePluginModals(pluginId);
         const store = this.activeDisposables.get(pluginId);
         if (store) {
           store.dispose();
@@ -394,9 +421,38 @@ export class KeystonePluginHost {
     return record;
   }
 
-  /** Batch-registers multiple builtin/official plugins and notifies the host once */
+  /** Batch-registers multiple builtin/official plugins in topological dependency order and notifies the host once */
   registerBuiltinPlugins(defs: KeystonePluginDefinition[]): void {
+    const byId = new Map<string, KeystonePluginDefinition>();
+    for (const d of defs) byId.set(d.manifest.id, d);
+
+    const visited = new Set<string>();
+    const sorted: KeystonePluginDefinition[] = [];
+    const visit = (def: KeystonePluginDefinition, stack: Set<string>) => {
+      const id = def.manifest.id;
+      if (visited.has(id)) return;
+      if (stack.has(id)) {
+        sorted.push(def);
+        visited.add(id);
+        return;
+      }
+      stack.add(id);
+      for (const depId of def.manifest.dependencies ?? []) {
+        const depDef = byId.get(depId);
+        if (depDef && !visited.has(depId)) {
+          visit(depDef, stack);
+        }
+      }
+      stack.delete(id);
+      visited.add(id);
+      sorted.push(def);
+    };
+
     for (const def of defs) {
+      visit(def, new Set());
+    }
+
+    for (const def of sorted) {
       this.registerBuiltinPlugin(def, { silent: true });
     }
     this.savePersistedState();
@@ -496,6 +552,7 @@ export class KeystonePluginHost {
         await this.loadPluginFromUrl(rec.sourceUrl, {
           forceEnable: rec.enabled,
           cachedSource: rec.cachedSource,
+          forceRefetch: true,
         });
         return true;
       } catch (err) {
@@ -559,21 +616,60 @@ export class KeystonePluginHost {
       );
       rec.active = true;
       rec.state = "active";
+      await this.activateReadyStandbyDependents(visitingDeps);
     } catch (err) {
       rec.error = err instanceof Error ? err.message : String(err);
       rec.active = false;
       rec.state = "error";
+      this.domMounter.closePluginModals(pluginId);
       store.dispose();
       this.activeDisposables.delete(pluginId);
       console.error(`[KeystonePluginHost] Failed to activate plugin '${pluginId}':`, err);
     }
   }
 
-  private async deactivatePlugin(pluginId: string): Promise<void> {
-    return this.enqueueLifecycleTask(pluginId, () => this.deactivatePluginInternal(pluginId));
+  /**
+   * Automatically cascade-activates any enabled plugins in `"standby"` whose declared
+   * `manifest.dependencies` have all become active.
+   */
+  private async activateReadyStandbyDependents(visitingDeps: Set<string>): Promise<void> {
+    for (const [otherId, otherRec] of this.plugins.entries()) {
+      if (
+        !otherRec.enabled ||
+        otherRec.active ||
+        otherRec.state !== "standby" ||
+        visitingDeps.has(otherId)
+      ) {
+        continue;
+      }
+      if (otherRec.trustTier === "third-party" && !this.thirdPartyEnabled) {
+        continue;
+      }
+      const deps = otherRec.definition.manifest.dependencies ?? [];
+      if (deps.length === 0) continue;
+      const allDepsActive = deps.every((depId) => {
+        const depRec = this.plugins.get(depId);
+        return Boolean(depRec?.enabled && depRec?.active);
+      });
+      if (allDepsActive) {
+        await this.activatePluginInternal(otherId, new Set(visitingDeps));
+      }
+    }
   }
 
-  private async deactivatePluginInternal(pluginId: string): Promise<void> {
+  private async deactivatePlugin(pluginId: string): Promise<void> {
+    return this.enqueueLifecycleTask(pluginId, () =>
+      this.deactivatePluginInternal(pluginId, new Set()),
+    );
+  }
+
+  private async deactivatePluginInternal(
+    pluginId: string,
+    visiting = new Set<string>(),
+  ): Promise<void> {
+    if (visiting.has(pluginId)) return;
+    visiting.add(pluginId);
+
     const rec = this.plugins.get(pluginId);
     if (!rec) return;
 
@@ -584,7 +680,7 @@ export class KeystonePluginHost {
         otherRec.active &&
         otherRec.definition.manifest.dependencies?.includes(pluginId)
       ) {
-        await this.deactivatePluginInternal(otherId);
+        await this.deactivatePluginInternal(otherId, visiting);
       }
     }
 
@@ -594,6 +690,7 @@ export class KeystonePluginHost {
       this.spotlightOwnerPluginId = null;
       this.env.setSpotlight(null);
     }
+    this.domMounter.closePluginModals(pluginId);
 
     const store = this.activeDisposables.get(pluginId);
     if (store) {
@@ -616,15 +713,36 @@ export class KeystonePluginHost {
     const pluginId = manifest.id;
     const host = this;
 
+    const assertActiveContext = (actionName: string) => {
+      if (store.disposed) {
+        throw new Error(
+          `[Context Disposed] Plugin '${pluginId}' attempted '${actionName}' after its context was disposed`,
+        );
+      }
+    };
+
     const canvasBridge: CanvasBridge = {
       getSelectedNodeIds: () => host.env.getSelectedNodeIds(),
       getHoveredNodeId: () => host.env.getHoveredNodeId(),
       getViewportState: () => host.env.getViewportState(),
-      focusNode: (nodeId, options) => host.env.focusNode(nodeId, options),
-      focusTerritory: (caseId) => host.env.focusTerritory(caseId),
-      selectNodes: (nodeIds, options) => host.env.selectNodes(nodeIds, options),
-      pulseNodes: (nodeIds, colorHex) => host.env.pulseNodes(nodeIds, colorHex),
+      focusNode: (nodeId, options) => {
+        assertActiveContext("canvas.focusNode");
+        host.env.focusNode(nodeId, options);
+      },
+      focusTerritory: (caseId) => {
+        assertActiveContext("canvas.focusTerritory");
+        host.env.focusTerritory(caseId);
+      },
+      selectNodes: (nodeIds, options) => {
+        assertActiveContext("canvas.selectNodes");
+        host.env.selectNodes(nodeIds, options);
+      },
+      pulseNodes: (nodeIds, colorHex) => {
+        assertActiveContext("canvas.pulseNodes");
+        host.env.pulseNodes(nodeIds, colorHex);
+      },
       setSpotlight: (nodeIds) => {
+        assertActiveContext("canvas.setSpotlight");
         if (!nodeIds) {
           if (host.spotlightOwnerPluginId === null || host.spotlightOwnerPluginId === pluginId) {
             host.spotlightOwnerPluginId = null;
@@ -641,9 +759,17 @@ export class KeystonePluginHost {
       },
       getSpotlight: () => host.env.getSpotlight(),
       isSpotlightOwner: () =>
-        host.spotlightOwnerPluginId === pluginId && host.env.getSpotlight() !== null,
-      setViewportDimension: (mode) => host.env.setViewportDimension(mode),
-      setLayoutAlgorithm: (algoId) => host.env.setLayoutAlgorithm(algoId),
+        !store.disposed &&
+        host.spotlightOwnerPluginId === pluginId &&
+        host.env.getSpotlight() !== null,
+      setViewportDimension: (mode) => {
+        assertActiveContext("canvas.setViewportDimension");
+        host.env.setViewportDimension(mode);
+      },
+      setLayoutAlgorithm: (algoId) => {
+        assertActiveContext("canvas.setLayoutAlgorithm");
+        host.env.setLayoutAlgorithm(algoId);
+      },
       onNodeSelect: (cb) => host.events.on("nodeSelect", cb, store),
       onNodeHover: (cb) => host.events.on("nodeHover", cb, store),
       onTerritoryClick: (cb) => host.events.on("territoryClick", cb, store),
@@ -653,6 +779,7 @@ export class KeystonePluginHost {
     };
 
     const assertEditorWriteCapability = (actionName: string) => {
+      assertActiveContext(`editor.${actionName}`);
       if (
         manifest.trustTier === "third-party" &&
         !manifest.slots.some(
@@ -680,8 +807,14 @@ export class KeystonePluginHost {
           content,
         };
       },
-      openFile: (relPath, options) => host.env.openFile(relPath, options),
-      scrollToNode: (nodeId) => host.env.scrollToNode(nodeId),
+      openFile: (relPath, options) => {
+        assertActiveContext("editor.openFile");
+        return host.env.openFile(relPath, options);
+      },
+      scrollToNode: (nodeId) => {
+        assertActiveContext("editor.scrollToNode");
+        host.env.scrollToNode(nodeId);
+      },
       replaceActiveFileBody: (newBodyOrFullMarkdown) => {
         assertEditorWriteCapability("mutate active file");
         return host.env.replaceActiveFileBody
@@ -695,7 +828,10 @@ export class KeystonePluginHost {
     };
 
     const agentBridge: AgentBridge = {
-      openCopilotWithPrompt: (prompt) => host.env.openCopilotWithPrompt(prompt),
+      openCopilotWithPrompt: (prompt) => {
+        assertActiveContext("agent.openCopilotWithPrompt");
+        host.env.openCopilotWithPrompt(prompt);
+      },
     };
 
     const vaultBridge = createVaultBridge(
@@ -704,13 +840,26 @@ export class KeystonePluginHost {
     );
 
     const uiFactory: UiPrimitiveFactory = {
-      showToast: (message, badge) => host.env.showToast(message, badge),
-      openModal: (options) => host.domMounter.openPluginCustomModal(pluginId, options),
-      activateSidebarTab: (tabId) => host.env.activateSidebarTab(tabId),
-      activateBottomDockTab: (tabId, expandLayer2) =>
-        host.env.activateBottomDockTab(tabId, expandLayer2),
-      activateRightDrawerTab: (tabId, expandMode) =>
-        host.env.activateRightDrawerTab(tabId, expandMode),
+      showToast: (message, badge) => {
+        assertActiveContext("ui.showToast");
+        host.env.showToast(message, badge);
+      },
+      openModal: (options) => {
+        assertActiveContext("ui.openModal");
+        host.domMounter.openPluginCustomModal(pluginId, options);
+      },
+      activateSidebarTab: (tabId) => {
+        assertActiveContext("ui.activateSidebarTab");
+        host.env.activateSidebarTab(tabId);
+      },
+      activateBottomDockTab: (tabId, expandLayer2) => {
+        assertActiveContext("ui.activateBottomDockTab");
+        host.env.activateBottomDockTab(tabId, expandLayer2);
+      },
+      activateRightDrawerTab: (tabId, expandMode) => {
+        assertActiveContext("ui.activateRightDrawerTab");
+        host.env.activateRightDrawerTab(tabId, expandMode);
+      },
       refreshPanels: () => host.refreshActiveDynamicPanels(true),
       renderIcon: (icon) => resolvePluginIconSvg(icon),
       primitives: {
@@ -722,13 +871,18 @@ export class KeystonePluginHost {
       },
     };
 
-    const scopedStorage = host.persistence.createScopedStorage(pluginId);
+    const scopedStorage = host.persistence.createScopedStorage(pluginId, store);
 
     const settingsBridge: PluginSettingsBridge = {
       get: <T = unknown>(key: string, fallback?: T): T =>
         host.getPluginSetting<T>(pluginId, key, fallback),
       set: <T = unknown>(key: string, value: T): void => {
+        assertActiveContext("settings.set");
         host.setPluginSetting<T>(pluginId, key, value);
+      },
+      reset: (key?: string): void => {
+        assertActiveContext("settings.reset");
+        host.resetPluginSettings(pluginId, key);
       },
       getAll: () => host.getPluginSettings(pluginId),
       onChange: (cb) => host.persistence.onSettingChange(pluginId, store, cb),
@@ -942,12 +1096,57 @@ export class KeystonePluginHost {
   async executeAgentTool(
     toolName: string,
     params: Record<string, unknown> = {},
-  ): Promise<{ executed: boolean; output: unknown }> {
+    timeoutMs = KeystonePluginHost.DEFAULT_HOOK_TIMEOUT_MS,
+  ): Promise<{ executed: boolean; pluginId?: string; output: unknown; error?: string }> {
     const entry = this.slots.agentTools.get(toolName);
     if (!entry) return { executed: false, output: null };
     const snap = this.env.getSnapshot();
-    const out = await entry.ext.execute(params, snap);
-    return { executed: true, output: out };
+    try {
+      const out = await runWithTimeout(
+        entry.ext.execute(params, snap),
+        timeoutMs,
+        `[Tool Timeout] Agent tool '${toolName}' in '${entry.pluginId}' exceeded ${timeoutMs}ms`,
+      );
+      this.pluginHookErrorCounts.delete(entry.pluginId);
+      return { executed: true, pluginId: entry.pluginId, output: out };
+    } catch (err) {
+      this.recordPluginHookError(entry.pluginId, "agent.tool", err);
+      const msg = err instanceof Error ? err.message : String(err);
+      return { executed: true, pluginId: entry.pluginId, output: null, error: msg };
+    }
+  }
+
+  async executeSlashCommand(
+    command: string,
+    args = "",
+    timeoutMs = KeystonePluginHost.DEFAULT_HOOK_TIMEOUT_MS,
+  ): Promise<{ executed: boolean; pluginId?: string; output: unknown; error?: string }> {
+    const cleanTarget = command.trim().replace(/^\//, "").toLowerCase();
+    if (!cleanTarget) return { executed: false, output: null };
+
+    let matchedEntry: { pluginId: string; ext: { command: string; execute: (a: string, s: WorkbenchSnapshot) => string | Promise<string> } } | null = null;
+    for (const [cmdKey, entry] of this.slots.slashCommands.entries()) {
+      if (cmdKey.replace(/^\//, "").toLowerCase() === cleanTarget) {
+        matchedEntry = entry;
+        break;
+      }
+    }
+    if (!matchedEntry) return { executed: false, output: null };
+
+    const snap = this.env.getSnapshot();
+    try {
+      const out = await runWithTimeout(
+        matchedEntry.ext.execute(args, snap),
+        timeoutMs,
+        `[SlashCommand Timeout] Command '/${cleanTarget}' in '${matchedEntry.pluginId}' exceeded ${timeoutMs}ms`,
+      );
+      this.pluginHookErrorCounts.delete(matchedEntry.pluginId);
+      return { executed: true, pluginId: matchedEntry.pluginId, output: out };
+    } catch (err) {
+      this.recordPluginHookError(matchedEntry.pluginId, "agent.slashCommand", err);
+      const msg = err instanceof Error ? err.message : String(err);
+      return { executed: true, pluginId: matchedEntry.pluginId, output: null, error: msg };
+    }
   }
 
   executeCommand(commandId: string): boolean {
@@ -955,8 +1154,10 @@ export class KeystonePluginHost {
     if (!entry) return false;
     try {
       entry.ext.run();
+      this.pluginHookErrorCounts.delete(entry.pluginId);
       return true;
     } catch (err) {
+      this.recordPluginHookError(entry.pluginId, "command", err);
       console.warn(`[KeystonePluginHost] Error running command '${commandId}':`, err);
       return false;
     }
@@ -1033,12 +1234,14 @@ export class KeystonePluginHost {
       evSigs.add([...evMods, k].join("+"));
     }
 
-    for (const { ext } of this.slots.commands.values()) {
+    for (const { pluginId, ext } of this.slots.commands.values()) {
       if (ext.shortcut && evSigs.has(normalizeShortcut(ext.shortcut))) {
         try {
           ext.run();
+          this.pluginHookErrorCounts.delete(pluginId);
           return true;
         } catch (err) {
+          this.recordPluginHookError(pluginId, "command", err);
           console.warn(`[KeystonePluginHost] Error running shortcut command '${ext.id}':`, err);
           return false;
         }
@@ -1083,7 +1286,7 @@ export class KeystonePluginHost {
 
   async loadPluginFromUrl(
     rawUrl: string,
-    options?: { forceEnable?: boolean; cachedSource?: string },
+    options?: { forceEnable?: boolean; cachedSource?: string; forceRefetch?: boolean },
   ): Promise<InstalledPluginRecord> {
     const trimmedUrl = rawUrl.trim();
     if (!trimmedUrl) {
@@ -1106,6 +1309,7 @@ export class KeystonePluginHost {
       trimmedUrl,
       this.env.getLang(),
       options?.cachedSource,
+      options?.forceRefetch ?? false,
     );
 
     return this.registerPlugin(definition, {

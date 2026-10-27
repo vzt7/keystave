@@ -3,6 +3,8 @@ import test from "node:test";
 import {
   type PluginHostEnvironment,
   KeystonePluginHost,
+  computeSnapshotCacheSignature,
+  computeSnapshotStructuralHash,
   createBuiltinCorePlugins,
   createDemoUrlCausalHeatmapPlugin,
   createRiskRadarExtensionPlugin,
@@ -1919,6 +1921,321 @@ test("Round 6.2: ESM import/named-export transpiler, activationTimeoutMs guard, 
     "Hung async activate(ctx) must fail cleanly with [Activation Timeout]",
   );
 });
+
+test("Round 7.1: Full-graph FNV-1a structural checksum invalidates caches on middle-node status/content/source or edge polarity mutations", async () => {
+  const snap = createMockSnapshot();
+  // Insert a 3rd node so `snap.scene.nodes[1]` (#node-beta) is strictly a middle node (neither first nor last)
+  snap.scene!.nodes.push({
+    node_id: "#node-gamma",
+    branch_id: "main",
+    case_id: "case-alpha",
+    track: "strategy",
+    layer: 5,
+    node_type: "outcome",
+    status: "active",
+    mesh_shape: "octahedron",
+    event_time: "2026-03-04",
+    recorded_at: "2026-03-04T10:00:00Z",
+    invalidated_at: null,
+    content: "Final outcome gamma",
+    line_number: 24,
+    sources: ["sources/interview-1.md#L10-L15"],
+    pos_2d: { x: 400, y: 100, z: 0 },
+    pos_2_5d: { x: 400, y: 100, z: 0 },
+    pos_3d: { x: 400, y: 100, z: 0 },
+  });
+
+  const env = createMockEnvironment(snap);
+  const host = new KeystonePluginHost(env);
+  await host.registerPlugin(createRiskRadarExtensionPlugin(), {
+    forceEnable: true,
+    trustTier: "official",
+  });
+
+  const hash1 = computeSnapshotStructuralHash(snap);
+  const sig1 = computeSnapshotCacheSignature(snap, "zh");
+  const idx1 = getOrBuildVaultGraphIndex(snap);
+  const risk1 = evaluateSceneRiskAssessments(snap, "zh");
+  const middleNode = snap.scene!.nodes[1]; // #node-beta
+
+  // 1. Mutate ONLY the middle node's `@source` citations (keeping node count, firstNode, lastNode, and overview counts identical)
+  middleNode.sources = ["sources/interview-1.md#L1-L5"];
+  const hash2 = computeSnapshotStructuralHash(snap);
+  const sig2 = computeSnapshotCacheSignature(snap, "zh");
+  assert.notStrictEqual(hash2, hash1, "Structural hash must change when middle node sources change");
+  assert.notStrictEqual(sig2, sig1, "Snapshot cache signature must change when middle node sources change");
+
+  const risk2 = evaluateSceneRiskAssessments(snap, "zh");
+  assert.notStrictEqual(risk2, risk1, "Risk assessment cache must recompute when middle node sources change");
+  assert.strictEqual(
+    risk2.get("node-beta")?.hasSourceCitation,
+    true,
+    "Recomputed risk assessment for middle node #node-beta must reflect new @source citation",
+  );
+
+  // 2. Mutate an edge's polarity (keeping edge count and endpoints identical)
+  snap.scene!.edges[0].polarity = "negative";
+  const idx2 = getOrBuildVaultGraphIndex(snap);
+  assert.notStrictEqual(idx2, idx1, "VaultGraphIndex must rebuild when an edge polarity changes");
+});
+
+test("Round 7.2: Disposed-context quarantine prevents timed-out or deactivated async zombie continuations from mutating host state", async () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  const host = new KeystonePluginHost(env);
+  await host.setThirdPartyEnabled(true);
+
+  let capturedZombieCtx: any = null;
+
+  const zombieRec = await host.registerPlugin(
+    defineKeystonePlugin({
+      manifest: {
+        id: "thirdparty.zombie-async",
+        name: "Zombie Async Plugin",
+        version: "1.0.0",
+        description: "Captures ctx and attempts mutations after timeout disposal",
+        trustTier: "third-party",
+        slots: ["command", "editor.headerAction"],
+        activationTimeoutMs: 20,
+      },
+      async activate(ctx) {
+        capturedZombieCtx = ctx;
+        await new Promise((resolve) => {
+          const t = setTimeout(resolve, 250);
+          (t as unknown as { unref?: () => void }).unref?.();
+        });
+      },
+    }),
+    { trustTier: "third-party" },
+  );
+
+  assert.strictEqual(zombieRec.active, false);
+  assert.strictEqual(zombieRec.state, "error");
+  assert.ok(capturedZombieCtx, "Zombie plugin should have captured ctx before timing out");
+  assert.strictEqual(
+    capturedZombieCtx.subscriptions.disposed,
+    true,
+    "Timed-out plugin's DisposableStore must be marked disposed",
+  );
+
+  // Attempting late slot/service registration or bridge mutations on the disposed context must throw [Context Disposed]
+  assert.throws(
+    () => {
+      capturedZombieCtx.registerCommand({
+        id: "thirdparty.zombie.late-cmd",
+        title: "Late Command",
+        run: () => {},
+      });
+    },
+    /\[Context Disposed\]/,
+    "Late slot registration on a disposed context must throw [Context Disposed]",
+  );
+  assert.strictEqual(
+    host.commands.has("thirdparty.zombie.late-cmd"),
+    false,
+    "Disposed context must never pollute host slot registry",
+  );
+
+  assert.throws(
+    () => {
+      capturedZombieCtx.registerService("zombie.svc", { ok: true });
+    },
+    /\[Context Disposed\]/,
+    "Late service registration on a disposed context must throw [Context Disposed]",
+  );
+
+  assert.throws(
+    () => {
+      capturedZombieCtx.canvas.setSpotlight(["#node-alpha"]);
+    },
+    /\[Context Disposed\]/,
+    "Late canvas.setSpotlight on a disposed context must throw [Context Disposed]",
+  );
+  assert.strictEqual(env.getSpotlight(), null, "Spotlight must remain untouched by zombie context");
+
+  assert.throws(
+    () => {
+      capturedZombieCtx.editor.replaceActiveFileBody("# Hijacked\n");
+    },
+    /\[Context Disposed\]/,
+    "Late editor write on a disposed context must throw [Context Disposed]",
+  );
+
+  assert.throws(
+    () => {
+      capturedZombieCtx.storage.set("leak", "val");
+    },
+    /\[Context Disposed\]/,
+    "Late storage.set on a disposed context must throw [Context Disposed]",
+  );
+});
+
+test("Round 7.3: Bi-directional dependency DAG automatically cascade-reactivates standby dependents and topologically sorts registerBuiltinPlugins", async () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  const host = new KeystonePluginHost(env);
+
+  // 1. Pass [Consumer, Provider] in reverse order to registerBuiltinPlugins -> topological sort must activate Provider first, then Consumer
+  const consumerBuiltin = defineKeystonePlugin({
+    manifest: {
+      id: "ext.topo-consumer",
+      name: "Topo Consumer",
+      version: "1.0.0",
+      description: "Depends on ext.topo-provider",
+      slots: ["command"],
+      dependencies: ["ext.topo-provider"],
+    },
+    activate(ctx) {
+      const api = ctx.getService<{ tag: string }>("topo.service");
+      if (!api) throw new Error("Missing topo.service during activation");
+      ctx.registerCommand({
+        id: "ext.topo-consumer.ping",
+        title: api.tag,
+        run: () => {},
+      });
+    },
+  });
+
+  const providerBuiltin = defineKeystonePlugin({
+    manifest: {
+      id: "ext.topo-provider",
+      name: "Topo Provider",
+      version: "1.0.0",
+      description: "Provides topo.service",
+      slots: [],
+    },
+    activate(ctx) {
+      ctx.registerService("topo.service", { tag: "TOPO_READY" });
+    },
+  });
+
+  host.registerBuiltinPlugins([consumerBuiltin, providerBuiltin]);
+  assert.strictEqual(host.getPlugin("ext.topo-provider")?.active, true);
+  assert.strictEqual(
+    host.getPlugin("ext.topo-consumer")?.active,
+    true,
+    "registerBuiltinPlugins must topologically sort definitions so out-of-order dependents activate cleanly",
+  );
+  assert.strictEqual(host.commands.get("ext.topo-consumer.ping")?.ext.title, "TOPO_READY");
+
+  // 2. Disable Provider -> Consumer transitions to 'standby' (enabled=true, active=false)
+  await host.setPluginEnabled("ext.topo-provider", false);
+  assert.strictEqual(host.getPlugin("ext.topo-provider")?.state, "disabled");
+  assert.strictEqual(host.getPlugin("ext.topo-consumer")?.enabled, true);
+  assert.strictEqual(host.getPlugin("ext.topo-consumer")?.active, false);
+  assert.strictEqual(host.getPlugin("ext.topo-consumer")?.state, "standby");
+  assert.strictEqual(host.commands.has("ext.topo-consumer.ping"), false);
+
+  // 3. Re-enable Provider -> Consumer must automatically cascade-reactivate from 'standby' to 'active'!
+  await host.setPluginEnabled("ext.topo-provider", true);
+  assert.strictEqual(host.getPlugin("ext.topo-provider")?.state, "active");
+  assert.strictEqual(
+    host.getPlugin("ext.topo-consumer")?.active,
+    true,
+    "Re-enabling a dependency provider must automatically cascade-reactivate enabled standby dependents",
+  );
+  assert.strictEqual(host.getPlugin("ext.topo-consumer")?.state, "active");
+  assert.strictEqual(host.commands.get("ext.topo-consumer.ping")?.ext.title, "TOPO_READY");
+});
+
+test("Round 7.4: Host-managed executeSlashCommand, async tool/command fault circuit breaker, and resetPluginSettings", async () => {
+  const prevStorage = (globalThis as Record<string, unknown>).localStorage;
+  const mockStore = new Map<string, string>();
+  (globalThis as Record<string, unknown>).localStorage = {
+    get length() {
+      return mockStore.size;
+    },
+    key(idx: number) {
+      return Array.from(mockStore.keys())[idx] ?? null;
+    },
+    getItem(k: string) {
+      return mockStore.get(k) ?? null;
+    },
+    setItem(k: string, v: string) {
+      mockStore.set(k, String(v));
+    },
+    removeItem(k: string) {
+      mockStore.delete(k);
+    },
+  };
+
+  try {
+    const snap = createMockSnapshot();
+    const env = createMockEnvironment(snap);
+    const host = new KeystonePluginHost(env);
+    await host.registerPlugin(createRiskRadarExtensionPlugin(), {
+      forceEnable: true,
+      trustTier: "official",
+    });
+
+    // 1. Verify host.executeSlashCommand("/risk", "node-beta")
+    const slashRes = await host.executeSlashCommand("/risk", "node-beta");
+    assert.strictEqual(slashRes.executed, true);
+    assert.strictEqual(slashRes.pluginId, "ext.risk-radar");
+    assert.ok(
+      String(slashRes.output).includes("node-beta"),
+      "executeSlashCommand must execute registered /risk command and return markdown report",
+    );
+
+    // 2. Verify setPluginSetting + resetPluginSettings restores schema defaults
+    host.setPluginSetting("ext.risk-radar", "criticalThreshold", 85);
+    host.setPluginSetting("ext.risk-radar", "hubMinDownstream", 6);
+    assert.strictEqual(host.getPluginSetting("ext.risk-radar", "criticalThreshold"), 85);
+    assert.strictEqual(host.getPluginSetting("ext.risk-radar", "hubMinDownstream"), 6);
+
+    const resetAll = host.resetPluginSettings("ext.risk-radar");
+    assert.strictEqual(
+      resetAll.criticalThreshold,
+      60,
+      "resetPluginSettings must restore criticalThreshold to schema default (60)",
+    );
+    assert.strictEqual(
+      resetAll.hubMinDownstream,
+      2,
+      "resetPluginSettings must restore hubMinDownstream to schema default (2)",
+    );
+
+    // 3. Verify faulty async slash command trips circuit breaker after 3 consecutive errors
+    await host.registerPlugin(
+      defineKeystonePlugin({
+        manifest: {
+          id: "ext.faulty-slash",
+          name: "Faulty Slash Plugin",
+          version: "1.0.0",
+          description: "Throws in slash command",
+          slots: ["agent.slashCommand"],
+        },
+        activate(ctx) {
+          ctx.registerSlashCommand({
+            command: "/crash",
+            description: "Always throws",
+            execute: async () => {
+              throw new Error("Slash boom");
+            },
+          });
+        },
+      }),
+    );
+
+    for (let i = 0; i < KeystonePluginHost.MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK; i++) {
+      const r = await host.executeSlashCommand("/crash", "");
+      assert.strictEqual(r.executed, true);
+      assert.ok(r.error?.includes("Slash boom"));
+    }
+
+    const brokenSlashPlugin = host.getPlugin("ext.faulty-slash");
+    assert.strictEqual(brokenSlashPlugin?.active, false);
+    assert.strictEqual(
+      brokenSlashPlugin?.state,
+      "circuit-broken",
+      "3 consecutive slash command faults must trip the circuit breaker and unmount the command",
+    );
+    assert.strictEqual(host.slashCommands.has("/crash"), false);
+  } finally {
+    (globalThis as Record<string, unknown>).localStorage = prevStorage;
+  }
+});
+
 
 
 

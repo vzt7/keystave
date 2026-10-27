@@ -158,6 +158,7 @@ export async function resolveOrFetchPluginFromUrl(
   trimmedUrl: string,
   lang: "zh" | "en",
   cachedSource?: string,
+  forceRefetch = false,
 ): Promise<{ definition: KeystonePluginDefinition; sourceCodeToCache?: string }> {
   exposeGlobalPluginSdk();
 
@@ -166,36 +167,47 @@ export async function resolveOrFetchPluginFromUrl(
 
   if (!definition) {
     try {
-      if (!sourceCodeToCache && typeof fetch === "function") {
-        const resp = await fetch(trimmedUrl, { cache: "no-store" });
-        if (!resp.ok) {
-          throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
-        }
-        const contentType = resp.headers.get("content-type") ?? "";
-        const text = await resp.text();
-
-        if (trimmedUrl.endsWith(".json") || contentType.includes("application/json")) {
-          const manifestJson = JSON.parse(text) as KeystonePluginManifest & {
-            main?: string;
-            entry?: string;
-          };
-          const entryRel = manifestJson.main ?? manifestJson.entry;
-          if (entryRel) {
-            const resolvedEntryUrl = new URL(entryRel, trimmedUrl).toString();
-            const entryResp = await fetch(resolvedEntryUrl, { cache: "no-store" });
-            if (!entryResp.ok) {
-              throw new Error(`Failed to fetch plugin entry: HTTP ${entryResp.status}`);
-            }
-            sourceCodeToCache = await entryResp.text();
-            definition = await evaluatePluginSourceCode(
-              sourceCodeToCache,
-              resolvedEntryUrl,
-              manifestJson,
-            );
+      const shouldAttemptFetch =
+        (!sourceCodeToCache || forceRefetch) && typeof fetch === "function";
+      if (shouldAttemptFetch) {
+        try {
+          const resp = await fetch(trimmedUrl, { cache: "no-store" });
+          if (!resp.ok) {
+            throw new Error(`HTTP ${resp.status} ${resp.statusText}`);
           }
-        } else {
-          sourceCodeToCache = text;
-          definition = await evaluatePluginSourceCode(sourceCodeToCache, trimmedUrl);
+          const contentType = resp.headers.get("content-type") ?? "";
+          const text = await resp.text();
+
+          if (trimmedUrl.endsWith(".json") || contentType.includes("application/json")) {
+            const manifestJson = JSON.parse(text) as KeystonePluginManifest & {
+              main?: string;
+              entry?: string;
+            };
+            const entryRel = manifestJson.main ?? manifestJson.entry;
+            if (entryRel) {
+              const resolvedEntryUrl = new URL(entryRel, trimmedUrl).toString();
+              const entryResp = await fetch(resolvedEntryUrl, { cache: "no-store" });
+              if (!entryResp.ok) {
+                throw new Error(`Failed to fetch plugin entry: HTTP ${entryResp.status}`);
+              }
+              sourceCodeToCache = await entryResp.text();
+              definition = await evaluatePluginSourceCode(
+                sourceCodeToCache,
+                resolvedEntryUrl,
+                manifestJson,
+              );
+            }
+          } else {
+            sourceCodeToCache = text;
+            definition = await evaluatePluginSourceCode(sourceCodeToCache, trimmedUrl);
+          }
+        } catch (networkErr) {
+          if (cachedSource) {
+            sourceCodeToCache = cachedSource;
+            definition = await evaluatePluginSourceCode(cachedSource, trimmedUrl);
+          } else {
+            throw networkErr;
+          }
         }
       } else if (sourceCodeToCache) {
         definition = await evaluatePluginSourceCode(sourceCodeToCache, trimmedUrl);

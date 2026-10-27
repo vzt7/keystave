@@ -407,6 +407,26 @@ impl TauriHostBridge {
                 let snap = wb.enter_lightweight_mcp_mode()?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "set_close_to_tray_enabled" => {
+                let enabled = payload
+                    .get("enabled")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(true);
+                let snap = wb.set_close_to_tray_enabled(enabled)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "set_active_project_mode" => {
+                let mode = payload
+                    .get("mode")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("decision_os");
+                let snap = wb.set_active_project_mode(mode)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "rebuild_active_vault_index" => {
+                let snap = wb.rebuild_active_vault_index()?;
+                Ok(serde_json::to_value(snap)?)
+            }
             "dispatch_builtin_mcp_rpc" => {
                 let agent_name = payload
                     .get("agent_name")
@@ -864,6 +884,8 @@ mod tests {
             .expect("ipc 24 wake_workbench_from_tray");
         assert_eq!(r24["system_tray"]["runtime_mode"], "workbench");
         assert_eq!(r24["system_tray"]["window_visible"], true);
+        assert_eq!(r24["system_tray"]["desktop_shell_released"], false);
+        assert_eq!(r24["system_tray"]["close_to_tray_enabled"], true);
         assert_eq!(r24["system_tray"]["gpu_rendering_suspended"], false);
         assert_eq!(
             r24["system_tray"]["builtin_mcp_http_endpoint"],

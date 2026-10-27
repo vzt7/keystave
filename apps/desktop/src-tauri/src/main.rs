@@ -1,9 +1,9 @@
-use std::borrow::Cow;
 use std::env;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -13,22 +13,53 @@ use keystone_core::{
 };
 use keystone_desktop_tauri::TauriHostBridge;
 use serde_json::{json, Value};
+#[cfg(target_os = "macos")]
+use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS, EventLoopWindowTargetExtMacOS};
 use tao::{
     dpi::LogicalSize,
-    event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoop},
+    event::{Event, StartCause, WindowEvent},
+    event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget},
     window::WindowBuilder,
 };
-use wry::{
-    http::{
-        header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_TYPE},
-        Response as WryHttpResponse,
-    },
-    WebViewBuilder,
+use tray_icon::{
+    menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
+    Icon as TrayRgbaIcon, TrayIcon, TrayIconBuilder, TrayIconEvent,
 };
+use wry::WebViewBuilder;
 
 const WORKBENCH_BUNDLE_JS: &str = include_str!("../../dist/workbench-bundle.js");
 const DEFAULT_WORKBENCH_PORT: u16 = 4319;
+
+#[derive(Debug, Clone)]
+enum DesktopShellEvent {
+    TrayMenu(MenuEvent),
+    #[allow(dead_code)]
+    TrayIcon(TrayIconEvent),
+    ReleaseDesktopToTray,
+    WakeDesktopWindow {
+        open_mcp_settings: bool,
+    },
+    RefreshTrayStatus,
+}
+
+struct DesktopWindowShell {
+    // Declared before `window` so `webview` is dropped and removed from superview before `NSWindow` closes.
+    webview: wry::WebView,
+    window: tao::window::Window,
+}
+
+static SHELL_EVENT_PROXY: OnceLock<Mutex<Option<EventLoopProxy<DesktopShellEvent>>>> =
+    OnceLock::new();
+
+fn notify_desktop_shell(event: DesktopShellEvent) {
+    if let Some(lock) = SHELL_EVENT_PROXY.get() {
+        if let Ok(guard) = lock.lock() {
+            if let Some(proxy) = guard.as_ref() {
+                let _ = proxy.send_event(event);
+            }
+        }
+    }
+}
 
 fn main() -> Result<()> {
     let args: Vec<String> = env::args().collect();
@@ -118,7 +149,7 @@ fn main() -> Result<()> {
         run_http_accept_loop(listener, http_bridge);
     });
 
-    launch_native_desktop_window(&addr, bridge)
+    launch_native_desktop_window(&addr, bridge, start_lightweight)
 }
 
 fn bind_non_conflicting_listener(preferred_port: u16) -> Result<(TcpListener, u16)> {
@@ -142,38 +173,26 @@ fn run_http_accept_loop(listener: TcpListener, bridge: Arc<TauriHostBridge>) {
     }
 }
 
-fn launch_native_desktop_window(addr: &str, bridge: Arc<TauriHostBridge>) -> Result<()> {
-    let event_loop = EventLoop::new();
+fn build_desktop_window_shell(
+    window_target: &EventLoopWindowTarget<DesktopShellEvent>,
+    addr: &str,
+    open_mcp_settings: bool,
+) -> Result<DesktopWindowShell> {
     let window = WindowBuilder::new()
         .with_title("Keystone — Bi-Temporal Case Vault & 120fps wgpu Workbench")
         .with_inner_size(LogicalSize::new(1440.0, 900.0))
         .with_min_inner_size(LogicalSize::new(960.0, 600.0))
-        .build(&event_loop)
+        .build(window_target)
         .map_err(|e| anyhow::anyhow!("Failed to create native window: {e}"))?;
 
-    let protocol_bridge = Arc::clone(&bridge);
-    let url = format!("http://{addr}/");
+    let url = if open_mcp_settings {
+        format!("http://{addr}/?openSettings=mcp")
+    } else {
+        format!("http://{addr}/")
+    };
     let builder = WebViewBuilder::new()
         .with_background_color((8, 8, 10, 255))
         .with_devtools(true)
-        .with_custom_protocol("keystone".into(), move |_webview_id, request| {
-            let method = request.method().as_str();
-            let path = request.uri().path();
-            let (status, content_type, body) =
-                dispatch_workbench_request(method, path, request.body(), &protocol_bridge);
-            WryHttpResponse::builder()
-                .status(status)
-                .header(CONTENT_TYPE, content_type)
-                .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")
-                .header(CACHE_CONTROL, "no-store")
-                .body(Cow::Owned(body))
-                .unwrap_or_else(|_| {
-                    WryHttpResponse::builder()
-                        .status(500)
-                        .body(Cow::Borrowed(&b"Internal Server Error"[..]))
-                        .unwrap()
-                })
-        })
         .with_url(&url);
 
     #[cfg(any(
@@ -182,7 +201,7 @@ fn launch_native_desktop_window(addr: &str, bridge: Arc<TauriHostBridge>) -> Res
         target_os = "ios",
         target_os = "android"
     ))]
-    let _webview = builder
+    let webview = builder
         .build(&window)
         .map_err(|e| anyhow::anyhow!("Failed to build native WebView: {e}"))?;
 
@@ -192,7 +211,7 @@ fn launch_native_desktop_window(addr: &str, bridge: Arc<TauriHostBridge>) -> Res
         target_os = "ios",
         target_os = "android"
     )))]
-    let _webview = {
+    let webview = {
         use tao::platform::unix::WindowExtUnix;
         use wry::WebViewBuilderExtUnix;
         let vbox = window
@@ -203,15 +222,773 @@ fn launch_native_desktop_window(addr: &str, bridge: Arc<TauriHostBridge>) -> Res
             .map_err(|e| anyhow::anyhow!("Failed to build GTK WebView: {e}"))?
     };
 
-    event_loop.run(move |event, _, control_flow| {
+    Ok(DesktopWindowShell { webview, window })
+}
+
+fn sd_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let pax = px - ax;
+    let pay = py - ay;
+    let bax = bx - ax;
+    let bay = by - ay;
+    let denom = (bax * bax + bay * bay).max(1e-5);
+    let h = ((pax * bax + pay * bay) / denom).clamp(0.0, 1.0);
+    let dx = pax - bax * h;
+    let dy = pay - bay * h;
+    (dx * dx + dy * dy).sqrt()
+}
+
+fn build_keystone_tray_icon(is_lightweight: bool) -> Result<TrayRgbaIcon> {
+    let size: u32 = 36;
+    let mut rgba = vec![0u8; (size * size * 4) as usize];
+
+    // Hexagon / Keystone shield vertices around (18, 18)
+    let hex: [(f32, f32); 6] = [
+        (18.0, 3.2),
+        (31.0, 10.2),
+        (31.0, 25.8),
+        (18.0, 32.8),
+        (5.0, 25.8),
+        (5.0, 10.2),
+    ];
+    // Causal graph node centers
+    let n_top = (18.0f32, 11.2f32);
+    let n_left = (11.8f32, 22.8f32);
+    let n_right = (24.2f32, 22.8f32);
+
+    for y in 0..size {
+        for x in 0..size {
+            let px = x as f32 + 0.5;
+            let py = y as f32 + 0.5;
+
+            // Outer hexagonal frame distance
+            let mut d_hex = f32::MAX;
+            for i in 0..6 {
+                let (ax, ay) = hex[i];
+                let (bx, by) = hex[(i + 1) % 6];
+                d_hex = d_hex.min(sd_segment(px, py, ax, ay, bx, by));
+            }
+            let a_hex = (1.35 - d_hex).clamp(0.0, 1.0);
+
+            // Directed causal edges inside the hexagon
+            let d_edge_1 = sd_segment(px, py, n_top.0, n_top.1, n_left.0, n_left.1);
+            let d_edge_2 = sd_segment(px, py, n_top.0, n_top.1, n_right.0, n_right.1);
+            let d_edge_3 = sd_segment(px, py, n_left.0, n_left.1, n_right.0, n_right.1);
+            let d_edges = d_edge_1.min(d_edge_2).min(d_edge_3);
+            let a_edges = (1.05 - d_edges).clamp(0.0, 1.0) * 0.88;
+
+            // 3 Causal nodes (filled circles)
+            let d_n1 = ((px - n_top.0).powi(2) + (py - n_top.1).powi(2)).sqrt() - 2.75;
+            let d_n2 = ((px - n_left.0).powi(2) + (py - n_left.1).powi(2)).sqrt() - 2.45;
+            let d_n3 = ((px - n_right.0).powi(2) + (py - n_right.1).powi(2)).sqrt() - 2.45;
+            let a_nodes = (0.75 - d_n1.min(d_n2).min(d_n3)).clamp(0.0, 1.0);
+
+            // Lightweight pure-MCP indicator dot in top-right corner
+            let a_badge = if is_lightweight {
+                let d_badge = ((px - 29.8).powi(2) + (py - 6.2).powi(2)).sqrt() - 3.1;
+                (0.75 - d_badge).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+
+            let alpha = a_hex.max(a_edges).max(a_nodes).max(a_badge);
+            let a_u8 = (alpha * 255.0).round() as u8;
+            let idx = ((y * size + x) * 4) as usize;
+            #[cfg(target_os = "macos")]
+            {
+                // macOS template icons use black RGB + alpha channel for automatic Dark/Light Menu Bar tinting.
+                rgba[idx] = 0;
+                rgba[idx + 1] = 0;
+                rgba[idx + 2] = 0;
+                rgba[idx + 3] = a_u8;
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                rgba[idx] = 56;
+                rgba[idx + 1] = 189;
+                rgba[idx + 2] = 248;
+                rgba[idx + 3] = a_u8;
+            }
+        }
+    }
+
+    TrayRgbaIcon::from_rgba(rgba, size, size)
+        .map_err(|e| anyhow::anyhow!("Failed to build tray RGBA icon: {e}"))
+}
+
+fn copy_text_to_system_clipboard(text: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(mut child) = Command::new("pbcopy").stdin(Stdio::piped()).spawn() {
+            if let Some(stdin) = child.stdin.as_mut() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            let _ = child.wait();
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = text;
+    }
+}
+
+fn build_tray_context_menu(snap: &Value, desktop_mounted: bool) -> Result<(Menu, String, String)> {
+    let active_project_id = snap
+        .get("active_project_id")
+        .and_then(|v| v.as_str())
+        .unwrap_or("proj-2025-venture");
+    let projects = snap
+        .get("projects")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let active_project_name = projects
+        .iter()
+        .find(|p| p.get("project_id").and_then(|v| v.as_str()) == Some(active_project_id))
+        .and_then(|p| p.get("name").and_then(|v| v.as_str()))
+        .unwrap_or(active_project_id);
+    let active_domain_mode = projects
+        .iter()
+        .find(|p| p.get("project_id").and_then(|v| v.as_str()) == Some(active_project_id))
+        .and_then(|p| p.get("mode").and_then(|v| v.as_str()))
+        .unwrap_or("decision_os");
+
+    let nodes = snap
+        .get("scene")
+        .and_then(|s| s.get("nodes"))
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut active_cnt = 0usize;
+    let mut stale_cnt = 0usize;
+    let mut falsified_cnt = 0usize;
+    for n in &nodes {
+        if n.get("branch_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("main")
+            != "main"
+        {
+            continue;
+        }
+        match n.get("status").and_then(|v| v.as_str()).unwrap_or("active") {
+            "stale" => stale_cnt += 1,
+            "falsified" => falsified_cnt += 1,
+            _ => active_cnt += 1,
+        }
+    }
+
+    let tray_snap = snap
+        .get("system_tray")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let mcp_calls = tray_snap
+        .get("mcp_call_count")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+    let last_tool = tray_snap
+        .get("last_mcp_tool")
+        .and_then(|v| v.as_str())
+        .unwrap_or("暂无调用");
+    let last_agent = tray_snap
+        .get("last_mcp_agent")
+        .and_then(|v| v.as_str())
+        .unwrap_or("-");
+    let http_endpoint = tray_snap
+        .get("builtin_mcp_http_endpoint")
+        .and_then(|v| v.as_str())
+        .unwrap_or("http://127.0.0.1:4319/api/mcp");
+    let close_to_tray = tray_snap
+        .get("close_to_tray_enabled")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
+
+    let mode_status_line = if desktop_mounted {
+        "● 运行状态：完整桌面工作台 (Desktop 窗口已挂载)"
+    } else {
+        "● 运行状态：轻量纯 MCP 后台 (Desktop 窗口已释放)"
+    };
+
+    let menu = Menu::new();
+
+    // 1. Live Status Header
+    let hdr_item = MenuItem::with_id(
+        "tray_hdr_title",
+        "Keystone 外置认识论法庭 · 内置 MCP 服务",
+        false,
+        None,
+    );
+    let status_item = MenuItem::with_id("tray_hdr_mode", mode_status_line, false, None);
+    let proj_item = MenuItem::with_id(
+        "tray_hdr_project",
+        format!("当前托管项目：{active_project_name} ({active_project_id})"),
+        false,
+        None,
+    );
+    let metrics_item = MenuItem::with_id(
+        "tray_hdr_metrics",
+        format!("法庭节点：{active_cnt} 有效 · {stale_cnt} 待重验(stale) · {falsified_cnt} 已证伪"),
+        false,
+        None,
+    );
+    let mcp_stats_item = MenuItem::with_id(
+        "tray_hdr_mcp",
+        format!("MCP 调用：累计 {mcp_calls} 次 · 最近：{last_tool} ({last_agent})"),
+        false,
+        None,
+    );
+    let endpoint_item = MenuItem::with_id(
+        "tray_hdr_endpoint",
+        format!("HTTP 端点：{http_endpoint}"),
+        false,
+        None,
+    );
+    let _ = menu.append(&hdr_item);
+    let _ = menu.append(&status_item);
+    let _ = menu.append(&proj_item);
+    let _ = menu.append(&metrics_item);
+    let _ = menu.append(&mcp_stats_item);
+    let _ = menu.append(&endpoint_item);
+    let _ = menu.append(&PredefinedMenuItem::separator());
+
+    // 2. Wake / Release Mode Controls
+    let primary_toggle_label = if desktop_mounted {
+        "切换为轻量后台模式 (释放 Desktop 窗口 · 仅驻留 MCP)"
+    } else {
+        "唤起完整桌面工作台 (重新挂载 Desktop 窗口与画布)"
+    };
+    let primary_toggle_item = MenuItem::with_id(
+        "tray_wake_or_release_toggle",
+        primary_toggle_label,
+        true,
+        None,
+    );
+    let mode_workbench_check = CheckMenuItem::with_id(
+        "tray_mode_workbench",
+        "完整桌面工作台模式 (WebView + 3D 画布)",
+        true,
+        desktop_mounted,
+        None,
+    );
+    let mode_lightweight_check = CheckMenuItem::with_id(
+        "tray_mode_lightweight",
+        "轻量纯 MCP 后台模式 (已释放 Desktop 资源)",
+        true,
+        !desktop_mounted,
+        None,
+    );
+    let _ = menu.append(&primary_toggle_item);
+    let _ = menu.append(&mode_workbench_check);
+    let _ = menu.append(&mode_lightweight_check);
+    let _ = menu.append(&PredefinedMenuItem::separator());
+
+    // 3. Project Switcher & Domain Mode Submenus + Basic Config
+    let project_submenu = Submenu::new("切换当前托管项目 (Active Project)", true);
+    for proj in &projects {
+        if let Some(pid) = proj.get("project_id").and_then(|v| v.as_str()) {
+            let pname = proj.get("name").and_then(|v| v.as_str()).unwrap_or(pid);
+            let pnodes = proj.get("node_count").and_then(|v| v.as_u64()).unwrap_or(0);
+            let item = CheckMenuItem::with_id(
+                format!("tray_proj:{pid}"),
+                format!("{pname} ({pid}) · {pnodes} 节点"),
+                true,
+                pid == active_project_id,
+                None,
+            );
+            let _ = project_submenu.append(&item);
+        }
+    }
+    let _ = menu.append(&project_submenu);
+
+    let domain_submenu = Submenu::new("切换认识论领域模式 (Domain Mode)", true);
+    let domains = [
+        ("decision_os", "商业决策与风控 (decision_os)"),
+        ("adr_architect", "架构决策与演进 (adr_architect)"),
+        ("root_cause", "故障根因与复盘 (root_cause)"),
+    ];
+    for (d_id, d_label) in domains {
+        let item = CheckMenuItem::with_id(
+            format!("tray_domain:{d_id}"),
+            d_label,
+            true,
+            active_domain_mode == d_id,
+            None,
+        );
+        let _ = domain_submenu.append(&item);
+    }
+    let _ = menu.append(&domain_submenu);
+
+    let close_to_tray_item = CheckMenuItem::with_id(
+        "tray_opt_close_to_tray",
+        "关闭窗口 (×) 时释放至托盘轻量后台 (不退出 MCP)",
+        true,
+        close_to_tray,
+        None,
+    );
+    let _ = menu.append(&close_to_tray_item);
+    let _ = menu.append(&PredefinedMenuItem::separator());
+
+    // 4. MCP Quick Management & Court Actions
+    let copy_stdio_item = MenuItem::with_id(
+        "tray_copy_stdio_json",
+        "复制 Claude / Cursor Stdio MCP 配置 JSON",
+        true,
+        None,
+    );
+    let copy_http_item = MenuItem::with_id(
+        "tray_copy_http_url",
+        "复制本地 HTTP MCP 端点地址",
+        true,
+        None,
+    );
+    let test_mcp_item = MenuItem::with_id(
+        "tray_test_mcp_upsert",
+        "发送内置 MCP 写入自检 (keystone_upsert)",
+        true,
+        None,
+    );
+    let undo_item = MenuItem::with_id(
+        "tray_undo_last",
+        "撤销最近一次案卷 / MCP 变更 (Undo)",
+        true,
+        None,
+    );
+    let rebuild_item = MenuItem::with_id(
+        "tray_rebuild_index",
+        "重建当前项目 SQLite 派生索引 (Rebuild)",
+        true,
+        None,
+    );
+    let open_settings_item = MenuItem::with_id(
+        "tray_open_mcp_settings",
+        "打开桌面端 MCP 与模型设置...",
+        true,
+        None,
+    );
+    let _ = menu.append(&copy_stdio_item);
+    let _ = menu.append(&copy_http_item);
+    let _ = menu.append(&test_mcp_item);
+    let _ = menu.append(&undo_item);
+    let _ = menu.append(&rebuild_item);
+    let _ = menu.append(&open_settings_item);
+    let _ = menu.append(&PredefinedMenuItem::separator());
+
+    // 5. Quit
+    let quit_item = MenuItem::with_id("tray_quit_app", "彻底退出 Keystone (Quit)", true, None);
+    let _ = menu.append(&quit_item);
+
+    let tray_title = if desktop_mounted {
+        if mcp_calls > 0 {
+            format!("KS·{mcp_calls}")
+        } else {
+            "KS".to_string()
+        }
+    } else if mcp_calls > 0 {
+        format!("MCP·{mcp_calls}")
+    } else {
+        "MCP".to_string()
+    };
+
+    let tray_tooltip = format!(
+        "Keystone 认识论法庭 | {} | 项目: {} ({} 有效 / {} 待重验) | {}",
+        if desktop_mounted {
+            "完整桌面模式"
+        } else {
+            "轻量纯 MCP 后台模式 (桌面已释放)"
+        },
+        active_project_name,
+        active_cnt,
+        stale_cnt,
+        http_endpoint
+    );
+
+    Ok((menu, tray_title, tray_tooltip))
+}
+
+fn build_or_refresh_native_system_tray(
+    tray_slot: &mut Option<TrayIcon>,
+    bridge: &TauriHostBridge,
+    desktop_mounted: bool,
+) {
+    let snap = bridge
+        .dispatch_ipc_command("snapshot_state", json!({}))
+        .unwrap_or_else(|_| json!({}));
+    let Ok((menu, tray_title, tray_tooltip)) = build_tray_context_menu(&snap, desktop_mounted)
+    else {
+        return;
+    };
+    let Ok(icon) = build_keystone_tray_icon(!desktop_mounted) else {
+        return;
+    };
+
+    if let Some(tray) = tray_slot.as_ref() {
+        let _ = tray.set_icon_with_as_template(Some(icon), true);
+        tray.set_menu(Some(Box::new(menu)));
+        tray.set_title(Some(&tray_title));
+        let _ = tray.set_tooltip(Some(&tray_tooltip));
+        let _ = tray.set_visible(true);
+    } else {
+        match TrayIconBuilder::new()
+            .with_id("keystone-epistemic-court-tray")
+            .with_icon(icon)
+            .with_icon_as_template(true)
+            .with_title(&tray_title)
+            .with_tooltip(&tray_tooltip)
+            .with_menu(Box::new(menu))
+            .with_menu_on_left_click(true)
+            .with_menu_on_right_click(true)
+            .build()
+        {
+            Ok(built) => {
+                println!(
+                    "[Keystone System Tray] Native OS Menu Bar icon active ({tray_title}) — {tray_tooltip}"
+                );
+                *tray_slot = Some(built);
+            }
+            Err(err) => {
+                eprintln!("[Keystone System Tray] Failed to build OS tray icon: {err}");
+            }
+        }
+    }
+}
+
+fn release_desktop_window_to_tray(
+    active_shell: &mut Option<DesktopWindowShell>,
+    window_target: &EventLoopWindowTarget<DesktopShellEvent>,
+    bridge: &TauriHostBridge,
+    tray_slot: &mut Option<TrayIcon>,
+) {
+    let _ = bridge.dispatch_ipc_command("enter_lightweight_mcp_mode", json!({}));
+    if let Some(shell) = active_shell.take() {
+        let _ = shell.webview.load_url("about:blank");
+        shell.window.set_visible(false);
+        drop(shell);
+        println!(
+            "[Keystone System Tray] Released Desktop Window & WKWebView resources; running in Lightweight Headless MCP Mode."
+        );
+    }
+    #[cfg(target_os = "macos")]
+    {
+        window_target.set_activation_policy_at_runtime(ActivationPolicy::Accessory);
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = window_target;
+    }
+    build_or_refresh_native_system_tray(tray_slot, bridge, false);
+}
+
+fn wake_or_mount_desktop_window(
+    active_shell: &mut Option<DesktopWindowShell>,
+    window_target: &EventLoopWindowTarget<DesktopShellEvent>,
+    addr: &str,
+    bridge: &TauriHostBridge,
+    tray_slot: &mut Option<TrayIcon>,
+    open_mcp_settings: bool,
+) {
+    let _ = bridge.dispatch_ipc_command("wake_workbench_from_tray", json!({}));
+    #[cfg(target_os = "macos")]
+    {
+        window_target.set_activation_policy_at_runtime(ActivationPolicy::Regular);
+        window_target.show_application();
+    }
+    if active_shell.is_none() {
+        match build_desktop_window_shell(window_target, addr, open_mcp_settings) {
+            Ok(shell) => {
+                shell.window.set_visible(true);
+                shell.window.set_focus();
+                *active_shell = Some(shell);
+                println!(
+                    "[Keystone System Tray] Remounted Full Desktop Workbench Window & WebView."
+                );
+            }
+            Err(err) => {
+                eprintln!("[Keystone System Tray] Failed to remount Desktop window: {err}");
+            }
+        }
+    } else if let Some(shell) = active_shell.as_ref() {
+        shell.window.set_visible(true);
+        shell.window.set_focus();
+        if open_mcp_settings {
+            let _ = shell.webview.evaluate_script(
+                "window.__ksOpenMcpSettingsFromTray && window.__ksOpenMcpSettingsFromTray();",
+            );
+        } else {
+            let _ = shell
+                .webview
+                .evaluate_script("window.__ksSyncStateFromTray && window.__ksSyncStateFromTray();");
+        }
+    }
+    build_or_refresh_native_system_tray(tray_slot, bridge, active_shell.is_some());
+}
+
+fn sync_mounted_webview_if_present(active_shell: &Option<DesktopWindowShell>) {
+    if let Some(shell) = active_shell.as_ref() {
+        let _ = shell
+            .webview
+            .evaluate_script("window.__ksSyncStateFromTray && window.__ksSyncStateFromTray();");
+    }
+}
+
+fn handle_native_tray_menu_event(
+    menu_id: &str,
+    active_shell: &mut Option<DesktopWindowShell>,
+    window_target: &EventLoopWindowTarget<DesktopShellEvent>,
+    addr: &str,
+    bridge: &TauriHostBridge,
+    tray_slot: &mut Option<TrayIcon>,
+    control_flow: &mut ControlFlow,
+) {
+    match menu_id {
+        "tray_wake_or_release_toggle" => {
+            if active_shell.is_some() {
+                release_desktop_window_to_tray(active_shell, window_target, bridge, tray_slot);
+            } else {
+                wake_or_mount_desktop_window(
+                    active_shell,
+                    window_target,
+                    addr,
+                    bridge,
+                    tray_slot,
+                    false,
+                );
+            }
+        }
+        "tray_mode_workbench" => {
+            wake_or_mount_desktop_window(
+                active_shell,
+                window_target,
+                addr,
+                bridge,
+                tray_slot,
+                false,
+            );
+        }
+        "tray_mode_lightweight" => {
+            release_desktop_window_to_tray(active_shell, window_target, bridge, tray_slot);
+        }
+        "tray_opt_close_to_tray" => {
+            let current = bridge
+                .dispatch_ipc_command("snapshot_state", json!({}))
+                .ok()
+                .and_then(|s| s["system_tray"]["close_to_tray_enabled"].as_bool())
+                .unwrap_or(true);
+            let _ = bridge
+                .dispatch_ipc_command("set_close_to_tray_enabled", json!({ "enabled": !current }));
+            build_or_refresh_native_system_tray(tray_slot, bridge, active_shell.is_some());
+            sync_mounted_webview_if_present(active_shell);
+        }
+        "tray_copy_stdio_json" => {
+            if let Ok(snap) = bridge.dispatch_ipc_command("snapshot_state", json!({})) {
+                let cmd_str = snap["system_tray"]["builtin_mcp_stdio_cmd"]
+                    .as_str()
+                    .unwrap_or("keystone-desktop-tauri --mcp --vault ./demo-vault");
+                let config_json = format!(
+                    "{{\n  \"mcpServers\": {{\n    \"keystone\": {{\n      \"command\": \"keystone-desktop-tauri\",\n      \"args\": [\"--mcp\", \"--vault\", \"./demo-vault\"],\n      \"cli_shorthand\": {}\n    }}\n  }}\n}}",
+                    serde_json::to_string(cmd_str).unwrap_or_else(|_| "\"keystone-desktop-tauri --mcp\"".to_string())
+                );
+                copy_text_to_system_clipboard(&config_json);
+            }
+        }
+        "tray_copy_http_url" => {
+            if let Ok(snap) = bridge.dispatch_ipc_command("snapshot_state", json!({})) {
+                if let Some(url) = snap["system_tray"]["builtin_mcp_http_endpoint"].as_str() {
+                    copy_text_to_system_clipboard(url);
+                }
+            }
+        }
+        "tray_test_mcp_upsert" => {
+            let case_id = bridge
+                .dispatch_ipc_command("snapshot_state", json!({}))
+                .ok()
+                .and_then(|s| {
+                    s["overview"]["cases"]
+                        .as_array()
+                        .and_then(|arr| arr.first())
+                        .and_then(|c| c["case_id"].as_str().map(|x| x.to_string()))
+                })
+                .unwrap_or_else(|| "2025-w-partnership".to_string());
+            let node_id = format!(
+                "f-tray-{}",
+                (std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs() % 10000)
+                    .unwrap_or(101))
+            );
+            let _ = bridge.dispatch_ipc_command(
+                "dispatch_builtin_mcp_rpc",
+                json!({
+                    "agent_name": "mcp:os-system-tray",
+                    "rpc": {
+                        "jsonrpc": "2.0",
+                        "id": 901,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "keystone_upsert",
+                            "arguments": {
+                                "case_id": case_id,
+                                "section_heading": "System Tray Headless MCP Verification",
+                                "nodes": [
+                                    {
+                                        "id": node_id,
+                                        "node_type": "fact",
+                                        "event_time": "2026-07-15",
+                                        "entities": ["SystemTray"],
+                                        "content": "通过操作系统托盘菜单触发的内置 Headless MCP 写入自检事实节点"
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }),
+            );
+            build_or_refresh_native_system_tray(tray_slot, bridge, active_shell.is_some());
+            sync_mounted_webview_if_present(active_shell);
+        }
+        "tray_undo_last" => {
+            let _ = bridge.dispatch_ipc_command("undo_last_mutation", json!({}));
+            build_or_refresh_native_system_tray(tray_slot, bridge, active_shell.is_some());
+            sync_mounted_webview_if_present(active_shell);
+        }
+        "tray_rebuild_index" => {
+            let _ = bridge.dispatch_ipc_command("rebuild_active_vault_index", json!({}));
+            build_or_refresh_native_system_tray(tray_slot, bridge, active_shell.is_some());
+            sync_mounted_webview_if_present(active_shell);
+        }
+        "tray_open_mcp_settings" => {
+            wake_or_mount_desktop_window(
+                active_shell,
+                window_target,
+                addr,
+                bridge,
+                tray_slot,
+                true,
+            );
+        }
+        "tray_quit_app" => {
+            *control_flow = ControlFlow::Exit;
+        }
+        other if other.starts_with("tray_proj:") => {
+            let pid = &other["tray_proj:".len()..];
+            let _ = bridge.dispatch_ipc_command("switch_project", json!({ "project_id": pid }));
+            build_or_refresh_native_system_tray(tray_slot, bridge, active_shell.is_some());
+            sync_mounted_webview_if_present(active_shell);
+        }
+        other if other.starts_with("tray_domain:") => {
+            let mode = &other["tray_domain:".len()..];
+            let _ = bridge.dispatch_ipc_command("set_active_project_mode", json!({ "mode": mode }));
+            build_or_refresh_native_system_tray(tray_slot, bridge, active_shell.is_some());
+            sync_mounted_webview_if_present(active_shell);
+        }
+        _ => {}
+    }
+}
+
+fn launch_native_desktop_window(
+    addr: &str,
+    bridge: Arc<TauriHostBridge>,
+    start_lightweight: bool,
+) -> Result<()> {
+    #[allow(unused_mut)]
+    let mut event_loop: EventLoop<DesktopShellEvent> = EventLoopBuilder::with_user_event().build();
+    #[cfg(target_os = "macos")]
+    if start_lightweight {
+        event_loop.set_activation_policy(ActivationPolicy::Accessory);
+    }
+
+    let proxy = event_loop.create_proxy();
+    *SHELL_EVENT_PROXY
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap() = Some(proxy.clone());
+
+    let menu_proxy = proxy.clone();
+    MenuEvent::set_event_handler(Some(move |event| {
+        let _ = menu_proxy.send_event(DesktopShellEvent::TrayMenu(event));
+    }));
+
+    let icon_proxy = proxy;
+    TrayIconEvent::set_event_handler(Some(move |event| {
+        let _ = icon_proxy.send_event(DesktopShellEvent::TrayIcon(event));
+    }));
+
+    let mut active_shell: Option<DesktopWindowShell> = if start_lightweight {
+        None
+    } else {
+        Some(build_desktop_window_shell(&event_loop, addr, false)?)
+    };
+    let mut tray_icon: Option<TrayIcon> = None;
+    let owned_addr = addr.to_string();
+
+    event_loop.run(move |event, window_target, control_flow| {
         *control_flow = ControlFlow::Wait;
 
-        if let Event::WindowEvent {
-            event: WindowEvent::CloseRequested,
-            ..
-        } = event
-        {
-            *control_flow = ControlFlow::Exit;
+        match event {
+            Event::NewEvents(StartCause::Init) => {
+                build_or_refresh_native_system_tray(
+                    &mut tray_icon,
+                    &bridge,
+                    active_shell.is_some(),
+                );
+            }
+            Event::WindowEvent {
+                event: WindowEvent::CloseRequested,
+                ..
+            } => {
+                let close_to_tray = bridge
+                    .dispatch_ipc_command("snapshot_state", json!({}))
+                    .ok()
+                    .and_then(|s| s["system_tray"]["close_to_tray_enabled"].as_bool())
+                    .unwrap_or(true);
+                if close_to_tray {
+                    release_desktop_window_to_tray(
+                        &mut active_shell,
+                        window_target,
+                        &bridge,
+                        &mut tray_icon,
+                    );
+                } else {
+                    *control_flow = ControlFlow::Exit;
+                }
+            }
+            Event::UserEvent(shell_event) => match shell_event {
+                DesktopShellEvent::ReleaseDesktopToTray => {
+                    release_desktop_window_to_tray(
+                        &mut active_shell,
+                        window_target,
+                        &bridge,
+                        &mut tray_icon,
+                    );
+                }
+                DesktopShellEvent::WakeDesktopWindow { open_mcp_settings } => {
+                    wake_or_mount_desktop_window(
+                        &mut active_shell,
+                        window_target,
+                        &owned_addr,
+                        &bridge,
+                        &mut tray_icon,
+                        open_mcp_settings,
+                    );
+                }
+                DesktopShellEvent::RefreshTrayStatus => {
+                    build_or_refresh_native_system_tray(
+                        &mut tray_icon,
+                        &bridge,
+                        active_shell.is_some(),
+                    );
+                }
+                DesktopShellEvent::TrayMenu(menu_event) => {
+                    handle_native_tray_menu_event(
+                        menu_event.id().0.as_str(),
+                        &mut active_shell,
+                        window_target,
+                        &owned_addr,
+                        &bridge,
+                        &mut tray_icon,
+                        control_flow,
+                    );
+                }
+                DesktopShellEvent::TrayIcon(_) => {}
+            },
+            _ => {}
         }
     });
 }
@@ -916,6 +1693,7 @@ fn dispatch_workbench_request(
                 }),
             )
             .unwrap_or_else(|e| json!({ "error": e.to_string() }));
+        notify_desktop_shell(DesktopShellEvent::RefreshTrayStatus);
         let rpc_response = res.get("rpc_response").cloned().unwrap_or(res);
         let resp_body = serde_json::to_vec(&rpc_response).unwrap_or_default();
         return (200, "application/json; charset=utf-8", resp_body);
@@ -929,7 +1707,36 @@ fn dispatch_workbench_request(
             .unwrap_or("snapshot_state");
         let payload = parsed.get("payload").cloned().unwrap_or_else(|| json!({}));
 
-        let _ = bridge.dispatch_ipc_command(cmd, payload);
+        let _ = bridge.dispatch_ipc_command(cmd, payload.clone());
+        match cmd {
+            "enter_lightweight_mcp_mode" => {
+                notify_desktop_shell(DesktopShellEvent::ReleaseDesktopToTray);
+            }
+            "wake_workbench_from_tray" => {
+                notify_desktop_shell(DesktopShellEvent::WakeDesktopWindow {
+                    open_mcp_settings: false,
+                });
+            }
+            "set_app_runtime_mode" => {
+                let mode = payload
+                    .get("mode")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("workbench");
+                if mode.eq_ignore_ascii_case("headless_mcp")
+                    || mode.eq_ignore_ascii_case("lightweight")
+                {
+                    notify_desktop_shell(DesktopShellEvent::ReleaseDesktopToTray);
+                } else {
+                    notify_desktop_shell(DesktopShellEvent::WakeDesktopWindow {
+                        open_mcp_settings: false,
+                    });
+                }
+            }
+            "snapshot_state" => {}
+            _ => {
+                notify_desktop_shell(DesktopShellEvent::RefreshTrayStatus);
+            }
+        }
         let snap = bridge
             .dispatch_ipc_command("snapshot_state", json!({}))
             .unwrap_or_else(|_| json!({}));

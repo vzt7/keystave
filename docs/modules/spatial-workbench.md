@@ -164,3 +164,21 @@ Plugins register capabilities against formal slot contracts via `PluginContext` 
   - Installed plugin cards displaying trust badge, declared slots, author, version, enable/disable toggle, reload, and uninstall actions.
   - Strictly follows Editorial Obsidian styling: zero left-border indicators, monochrome SVG stroke icons, uniform 4-sided `1px solid #262522` borders with `4.5px–5px` status indicator dots (`shadcnPrimitives.ts`).
 
+---
+
+## 9. Native OS System Tray (`tray-icon` + `muda`) & True Desktop Shell Release
+
+Implementation: [`apps/desktop/src-tauri/src/main.rs`](../../apps/desktop/src-tauri/src/main.rs), [`crates/keystone-renderer/src/workbench.rs`](../../crates/keystone-renderer/src/workbench.rs), [`apps/desktop/src/WorkbenchHud.ts`](../../apps/desktop/src/WorkbenchHud.ts), and [`apps/desktop/src/browserEntry.ts`](../../apps/desktop/src/browserEntry.ts).
+
+1. **Always-Present Native OS System Tray Icon**:
+   - The desktop host mounts a real OS System Tray icon (`NSStatusItem` on macOS Menu Bar via `tray-icon 0.25` and `muda`) at application startup and keeps it visible in **both** Full Desktop Workbench mode (`workbench`) and Lightweight Background MCP mode (`headless_mcp`).
+   - Renders a procedural `@2x` Retina template icon (`build_keystone_tray_icon`) with a live `KS` / `KS·MCP` title and dynamic native context menu (`build_tray_context_menu`).
+2. **True Desktop Window & WebView Resource Release (`Option<DesktopWindowShell>`)**:
+   - Switching to Lightweight Background Mode (`enter_lightweight_mcp_mode` / `set_app_runtime_mode("headless_mcp")`) or clicking the native window close (`×`) button when `close_to_tray_enabled = true` calls `release_desktop_window_to_tray`, which **completely drops `wry::WebView` (`WKWebView`) and `tao::window::Window` (`NSWindow`)** (`desktop_shell = None`, `desktop_shell_released = true`) and switches macOS `ActivationPolicy` to `Accessory` (hiding the Dock icon).
+   - While the Desktop shell is released, only the lightweight Rust host, SQLite/Markdown Vault engine, built-in HTTP/Stdio MCP server, and OS System Tray icon remain resident in memory.
+   - Selecting "唤起完整桌面工作台 (挂载窗口与 3D)" or "打开桌面端 MCP 与模型设置..." in the OS System Tray menu invokes `wake_or_mount_desktop_window`, restoring `ActivationPolicy::Regular` and dynamically rebuilding `DesktopWindowShell` against the live `WorkbenchController` state.
+3. **OS System Tray Management Capabilities**:
+   - Live status items: runtime mode (`完整桌面已挂载` vs. `轻量纯 MCP · 已释放 Desktop`), active project & domain mode, epistemic court node metrics (`有效` / `待重审 stale` / `已证伪 falsified`), MCP call counter + last tool/agent, and HTTP/Stdio endpoints.
+   - Interactive controls: 1-click switch between Full Desktop and Lightweight Background MCP (`释放 Desktop 窗口`), close-to-tray (`×`) policy check item, project switcher submenu (`切换当前托管项目`), epistemic domain mode submenu (`切换认识论领域模式`: `decision_os`, `adr_architect`, `root_cause`), clipboard copy for Stdio MCP JSON (`pbcopy`) and HTTP MCP URL, test MCP write (`keystone_upsert`), undo last mutation (`mutation_log`), SQLite index rebuild (`ks rebuild`), open MCP/BYOK settings modal, and quit application.
+
+

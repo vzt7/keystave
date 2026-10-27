@@ -442,24 +442,44 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "modal.newProjSubtitle": "创建独立的项目空间，统一管理文档、脉络图与推演方案",
     "modal.projId": "项目标识",
     "modal.projName": "项目名称",
-    "modal.projMode": "适用场景",
+    "modal.projMode": "适用场景（按主题分类选择思维脉络，通用场景支持混用全部标签与自由衍生）",
     "modal.projDesc": "项目简介",
-    "mode.decisionOs": "人生与自我成长",
-    "mode.decisionOsDesc": "重大抉择复盘、情绪觉察、突破自我设限与沉淀人生心法",
-    "mode.decisionOsEntity": "@人物/阶段",
-    "mode.decisionOsHint": "已选「人生与自我成长」：使用 [经历] → [觉察] → [闪念] → [抉择] → [心法] 组织脉络（同时兼容 [fact] / [decision] 等英文标签）",
-    "mode.kinshipChronicle": "关系与家族纪事",
-    "mode.kinshipDesc": "伴侣挚友羁绊演进、重要约定与心结化解、家族世代往事与家风传承",
-    "mode.kinshipEntity": "@家人/挚友",
-    "mode.kinshipHint": "已选「关系与家族纪事」：使用 [往事] → [心结] → [轶事] → [转折] → [家风] 梳理人际与家族脉络（同时兼容英文标签）",
-    "mode.knowledgeInquiry": "读书与思想漫游",
-    "mode.inquiryDesc": "原典摘录与见闻联结、旧观念证伪迭代、跨书思辨与底层通识构建",
-    "mode.inquiryEntity": "@著作/命题",
-    "mode.inquiryHint": "已选「读书与思想漫游」：使用 [摘录] → [思辨] → [存疑] → [新解] → [通识] 记录阅读与认知迭代（同时兼容英文标签）",
-    "mode.narrativeEngine": "故事与世界观",
-    "mode.narrativeDesc": "小说传记与剧本大纲、人物命运交织、暗线伏笔埋设与平行结局推演",
-    "mode.narrativeEntity": "@角色/地点",
-    "mode.narrativeHint": "已选「故事与世界观」：使用 [设定] → [伏笔] → [脑洞] → [名场面] → [法则] 编织故事脉络（同时兼容英文标签）",
+    "mode.tabUniversal": "通用全景",
+    "mode.tabHumanistic": "修身与识人",
+    "mode.tabStrategy": "筹划与求真",
+    "mode.tabCreative": "思想与叙事",
+    "mode.universalCore": "全维通用 · 个人万象记录",
+    "mode.universalDesc": "不设限的个人主库，记录自身遇到的所有事件、思考与决定；支持混用全部专项标签，或直接写 [自定义词] 衍生任意新场景",
+    "mode.universalEntity": "@人物/地点/领域 · 支持自定义标签",
+    "mode.universalHint": "已选「全维通用 · 个人万象记录」：默认使用 [记录] → [剖析] → [灵感] → [定夺] → [准则]，同时支持混用所有专项标签或自由输入 [自定义词] #编号",
+    "mode.decisionOs": "知行破局 · 习惯与心智重塑",
+    "mode.decisionOsDesc": "攻克自身弱点、改掉坏习惯、刻意练习某项能力，走“抓痛点→找盲区→做小步实验→内化习惯”的破局闭环",
+    "mode.decisionOsEntity": "@习惯/技能/触发点",
+    "mode.decisionOsHint": "已选「知行破局 · 习惯与心智重塑」：使用 [痛点] → [盲区] → [实验] → [验证] → [内化] 打造知行闭环（兼容 [经历]/[觉察] 与英文标签）",
+    "mode.relationshipBond": "观人于微 · 关系经营与识人",
+    "mode.relationshipDesc": "通过长期的言行细节看清品性底色，在伴侣、挚友、重要合作者之间把控交往分寸与边界",
+    "mode.relationshipEntity": "@人物/圈层/阶段",
+    "mode.relationshipHint": "已选「观人于微 · 关系经营与识人」：使用 [言行] → [底色] → [磨合] → [分寸] → [识人经] 洞察人性并经营长期关系",
+    "mode.kinshipChronicle": "家族寻根 · 口述史与人物立传",
+    "mode.kinshipDesc": "抢救式记录长辈口述历史、老照片史料、考证家族疑云、梳理几代人迁徙与命运脉络",
+    "mode.kinshipEntity": "@家人/辈分/故地",
+    "mode.kinshipHint": "已选「家族寻根 · 口述史与人物立传」：使用 [口述] → [渊源] → [疑云] → [考证] → [家训] 梳理家族记忆与世代家风",
+    "mode.ventureDecision": "筹划博弈 · 商业与财富操盘",
+    "mode.ventureDesc": "专为创业立项、商业谈判、资产配置/投资交易与重大利益博弈设计，盯住局势筹码、变数与止损纪律",
+    "mode.ventureEntity": "@项目/标的/对手方",
+    "mode.ventureHint": "已选「筹划博弈 · 商业与财富操盘」：使用 [局势] → [推演] → [变数] → [拍板] → [纪律] 进行利益博弈与操盘复盘",
+    "mode.researchInquiry": "抽丝剥茧 · 深度背调与求真",
+    "mode.researchDesc": "如侦探般做深度调查与求真（寻医问药、买房移居背调、行业尽调、复杂事件查清真相），用新线索排雷证伪",
+    "mode.researchEntity": "@主体/信源/维度",
+    "mode.researchHint": "已选「抽丝剥茧 · 深度背调与求真」：使用 [线索] → [推论] → [疑点] → [定论] → [模型] 交叉验证一手事实与排雷证伪",
+    "mode.knowledgeInquiry": "格物致知 · 读书与思想碰撞",
+    "mode.inquiryDesc": "经典精读、哲学/历史思辨、跨书观点交锋与个人通识思维模型构建",
+    "mode.inquiryEntity": "@著作/命题/作者",
+    "mode.inquiryHint": "已选「格物致知 · 读书与思想碰撞」：使用 [摘录] → [思辨] → [存疑] → [新解] → [通识] 记录阅读与认知迭代",
+    "mode.narrativeEngine": "造物叙事 · 故事与世界观构建",
+    "mode.narrativeDesc": "长篇小说、剧本大纲、多线人物命运交织与跨章节草蛇灰线伏笔回收",
+    "mode.narrativeEntity": "@角色/阵营/地点",
+    "mode.narrativeHint": "已选「造物叙事 · 故事与世界观构建」：使用 [设定] → [伏笔] → [脑洞] → [名场面] → [法则] 编织故事脉络",
     "mode.adrArchitect": "技术架构与方案演进",
     "modal.createBtn": "创建并进入项目",
     "modal.cancelBtn": "取消",
@@ -836,21 +856,41 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "modal.projName": "Project Name",
     "modal.projMode": "Scenario Mode",
     "modal.projDesc": "Project Summary",
-    "mode.decisionOs": "Life & Inner Growth",
-    "mode.decisionOsDesc": "Review major life decisions, emotional awareness, and inner principles",
-    "mode.decisionOsEntity": "@People/Stage",
-    "mode.decisionOsHint": "Selected Life & Inner Growth: Organizes nodes as [经历] → [觉察] → [闪念] → [抉择] → [心法] (compatible with English tags)",
-    "mode.kinshipChronicle": "Relationships & Family Chronicle",
-    "mode.kinshipDesc": "Track close relationships, shared promises, family history, and heritage",
-    "mode.kinshipEntity": "@Family/Friends",
-    "mode.kinshipHint": "Selected Relationships & Family: Uses [往事] → [心结] → [轶事] → [转折] → [家风] (compatible with English tags)",
+    "mode.tabUniversal": "Universal",
+    "mode.tabHumanistic": "Self & People",
+    "mode.tabStrategy": "Strategy & Truth",
+    "mode.tabCreative": "Ideas & Story",
+    "mode.universalCore": "Universal Core · Life Panorama",
+    "mode.universalDesc": "All-in-one personal vault for any life event, reflection, or decision; freely mix preset tags or invent custom [Tags]",
+    "mode.universalEntity": "@Person/Place/Domain · Custom Tags",
+    "mode.universalHint": "Selected Universal Core: Uses [记录] → [剖析] → [灵感] → [定夺] → [准则], and supports mixing all preset tags or custom [Tag] #id",
+    "mode.decisionOs": "Self Mastery · Habit & Mindset Breakthrough",
+    "mode.decisionOsDesc": "Overcome blind spots and reshape habits via Pain Point → Blind Spot → Experiment → Validation → Internalization",
+    "mode.decisionOsEntity": "@Habit/Skill/Trigger",
+    "mode.decisionOsHint": "Selected Self Mastery: Organizes nodes as [痛点] → [盲区] → [实验] → [验证] → [内化] (compatible with English tags)",
+    "mode.relationshipBond": "Relationship & People Insight",
+    "mode.relationshipDesc": "Observe words and deeds over time to discern character, navigate friction, and set healthy boundaries",
+    "mode.relationshipEntity": "@Person/Circle/Stage",
+    "mode.relationshipHint": "Selected Relationship Insight: Uses [言行] → [底色] → [磨合] → [分寸] → [识人经] to build lasting trust",
+    "mode.kinshipChronicle": "Family Chronicle & Oral History",
+    "mode.kinshipDesc": "Preserve elders' oral histories, verify family lore, and trace multi-generation lineage and heritage",
+    "mode.kinshipEntity": "@Family/Generation/Place",
+    "mode.kinshipHint": "Selected Family Chronicle: Uses [口述] → [渊源] → [疑云] → [考证] → [家训] (compatible with English tags)",
+    "mode.ventureDecision": "Venture & Wealth Strategy",
+    "mode.ventureDesc": "Navigate business deals, capital allocation, and high-stakes negotiations with clear risk boundaries",
+    "mode.ventureEntity": "@Project/Asset/Counterparty",
+    "mode.ventureHint": "Selected Venture Strategy: Uses [局势] → [推演] → [变数] → [拍板] → [纪律] for high-stakes decisions",
+    "mode.researchInquiry": "Deep Investigation & Due Diligence",
+    "mode.researchDesc": "Investigate complex cases, medical/city due diligence, or industry research by cross-checking hard clues",
+    "mode.researchEntity": "@Subject/Source/Dimension",
+    "mode.researchHint": "Selected Deep Investigation: Uses [线索] → [推论] → [疑点] → [定论] → [模型] to falsify noise and find truth",
     "mode.knowledgeInquiry": "Reading & Philosophical Inquiry",
-    "mode.inquiryDesc": "Connect reading excerpts, falsify outdated beliefs, and distill core wisdom",
-    "mode.inquiryEntity": "@Book/Concept",
+    "mode.inquiryDesc": "Connect reading excerpts, falsify outdated beliefs, and distill cross-book mental models",
+    "mode.inquiryEntity": "@Book/Thesis/Author",
     "mode.inquiryHint": "Selected Reading & Inquiry: Uses [摘录] → [思辨] → [存疑] → [新解] → [通识] (compatible with English tags)",
-    "mode.narrativeEngine": "Story & Worldbuilding",
-    "mode.narrativeDesc": "Weave multi-thread stories, character arcs, foreshadowing, and world lore",
-    "mode.narrativeEntity": "@Character/Place",
+    "mode.narrativeEngine": "Story & Worldbuilding Engine",
+    "mode.narrativeDesc": "Weave multi-thread stories, character arcs, foreshadowing clues, and world lore",
+    "mode.narrativeEntity": "@Character/Faction/Place",
     "mode.narrativeHint": "Selected Story & Worldbuilding: Uses [设定] → [伏笔] → [脑洞] → [名场面] → [法则] (compatible with English tags)",
     "mode.adrArchitect": "System Architecture & Engineering",
     "modal.createBtn": "Create & Open Project",
@@ -5725,15 +5765,23 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
 
   const rawProjMode = activeProj?.mode ?? "decision_os";
   const projModeLabel =
-    rawProjMode === "kinship_chronicle"
-      ? t("mode.kinshipChronicle")
-      : rawProjMode === "knowledge_inquiry"
-        ? t("mode.knowledgeInquiry")
-        : rawProjMode === "narrative_engine"
-          ? t("mode.narrativeEngine")
-          : rawProjMode === "adr_architect"
-            ? t("mode.adrArchitect")
-            : t("mode.decisionOs");
+    rawProjMode === "universal_core"
+      ? t("mode.universalCore")
+      : rawProjMode === "relationship_bond"
+        ? t("mode.relationshipBond")
+        : rawProjMode === "kinship_chronicle"
+          ? t("mode.kinshipChronicle")
+          : rawProjMode === "venture_decision"
+            ? t("mode.ventureDecision")
+            : rawProjMode === "research_inquiry"
+              ? t("mode.researchInquiry")
+              : rawProjMode === "knowledge_inquiry"
+                ? t("mode.knowledgeInquiry")
+                : rawProjMode === "narrative_engine"
+                  ? t("mode.narrativeEngine")
+                  : rawProjMode === "adr_architect"
+                    ? t("mode.adrArchitect")
+                    : t("mode.decisionOs");
 
   const pluginKpis = pluginHost ? pluginHost.evaluateOverviewKpis() : [];
   const pluginKpisHtml = pluginKpis
@@ -20335,8 +20383,20 @@ function renderAndOpenCustomSelectPortal(inst: CustomSelectInstance) {
   snapMenuHoverPillToItem(sharedSelectPortalEl, selectedBtn);
 }
 
+export type ProjectThemeTabId = "universal" | "humanistic" | "strategy" | "creative";
+
 export interface HumanisticProjectModePreset {
-  modeId: "decision_os" | "kinship_chronicle" | "knowledge_inquiry" | "narrative_engine";
+  modeId:
+    | "universal_core"
+    | "decision_os"
+    | "self_mastery"
+    | "relationship_bond"
+    | "kinship_chronicle"
+    | "venture_decision"
+    | "research_inquiry"
+    | "knowledge_inquiry"
+    | "narrative_engine";
+  themeTab: ProjectThemeTabId;
   titleKey: string;
   descKey: string;
   entityScopeKey: string;
@@ -20351,33 +20411,92 @@ export interface HumanisticProjectModePreset {
 
 export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = [
   {
+    modeId: "universal_core",
+    themeTab: "universal",
+    titleKey: "mode.universalCore",
+    descKey: "mode.universalDesc",
+    entityScopeKey: "mode.universalEntity",
+    hintKey: "mode.universalHint",
+    tagsZh: ["记录", "剖析", "灵感", "定夺", "准则"],
+    sampleNameZh: "2026 个人万象主库与人生复盘",
+    sampleNameEn: "2026 Personal Panorama & Life Vault",
+    sampleSlug: "proj-2026-life-panorama",
+    sampleDescZh: "不设限记录个人经历的所有重要事件、思考、关系与决策，沉淀长期经验准则",
+    sampleDescEn: "Record any life event, reflection, relationship, or decision into a unified personal vault",
+  },
+  {
     modeId: "decision_os",
+    themeTab: "humanistic",
     titleKey: "mode.decisionOs",
     descKey: "mode.decisionOsDesc",
     entityScopeKey: "mode.decisionOsEntity",
     hintKey: "mode.decisionOsHint",
-    tagsZh: ["经历", "觉察", "闪念", "抉择", "心法"],
-    sampleNameZh: "2026 人生转折与内在成长纪实",
-    sampleNameEn: "2026 Life Transition & Inner Growth",
-    sampleSlug: "proj-2026-life-growth",
-    sampleDescZh: "记录重要人生经历、内心觉察与关键抉择，沉淀长期受用的人生心法",
-    sampleDescEn: "Chronicle key life experiences, inner reflections, and choices into enduring wisdom",
+    tagsZh: ["痛点", "盲区", "实验", "验证", "内化"],
+    sampleNameZh: "2026 知行破局与心智习惯重塑",
+    sampleNameEn: "2026 Habit & Mindset Breakthrough",
+    sampleSlug: "proj-2026-self-mastery",
+    sampleDescZh: "捕捉反复出现的行为卡点与认知盲区，通过最小破局实验完成知行内化",
+    sampleDescEn: "Overcome behavioral blind spots through micro-experiments and habit internalization",
+  },
+  {
+    modeId: "relationship_bond",
+    themeTab: "humanistic",
+    titleKey: "mode.relationshipBond",
+    descKey: "mode.relationshipDesc",
+    entityScopeKey: "mode.relationshipEntity",
+    hintKey: "mode.relationshipHint",
+    tagsZh: ["言行", "底色", "磨合", "分寸", "识人经"],
+    sampleNameZh: "核心人际观察与亲密关系经营",
+    sampleNameEn: "Core Relationships & People Insight",
+    sampleSlug: "proj-relationship-trust",
+    sampleDescZh: "通过具体言行细节看清品性底色，把控伴侣、挚友与重要合作者的交往边界与默契",
+    sampleDescEn: "Discern character through deeds and words to cultivate healthy boundaries and deep trust",
   },
   {
     modeId: "kinship_chronicle",
+    themeTab: "humanistic",
     titleKey: "mode.kinshipChronicle",
     descKey: "mode.kinshipDesc",
     entityScopeKey: "mode.kinshipEntity",
     hintKey: "mode.kinshipHint",
-    tagsZh: ["往事", "心结", "轶事", "转折", "家风"],
-    sampleNameZh: "三代家族记忆与亲密关系脉络",
-    sampleNameEn: "Three-Generation Family & Kinship Chronicle",
+    tagsZh: ["口述", "渊源", "疑云", "考证", "家训"],
+    sampleNameZh: "三代家族口述史与世系寻根",
+    sampleNameEn: "Three-Generation Family Oral Chronicle",
     sampleSlug: "proj-family-chronicle",
-    sampleDescZh: "梳理家族长辈往事、亲密关系心结与关系转折，传承温暖家风与相处共识",
-    sampleDescEn: "Trace family memories, relationship knots, and turning points across generations",
+    sampleDescZh: "抢救式记录长辈口述往事、核实家族迁徙疑云，传承世代门风与家训",
+    sampleDescEn: "Preserve elders' oral histories, verify family lore, and pass down multi-generation heritage",
+  },
+  {
+    modeId: "venture_decision",
+    themeTab: "strategy",
+    titleKey: "mode.ventureDecision",
+    descKey: "mode.ventureDesc",
+    entityScopeKey: "mode.ventureEntity",
+    hintKey: "mode.ventureHint",
+    tagsZh: ["局势", "推演", "变数", "拍板", "纪律"],
+    sampleNameZh: "2026 商业合作与资产配置操盘",
+    sampleNameEn: "2026 Venture & Capital Strategy",
+    sampleSlug: "proj-2026-venture-strategy",
+    sampleDescZh: "盘点客观局势与筹码，推演利弊赔率与潜在变数，严守拍板止损纪律",
+    sampleDescEn: "Assess market signals, game out risks and odds, and enforce strict execution discipline",
+  },
+  {
+    modeId: "research_inquiry",
+    themeTab: "strategy",
+    titleKey: "mode.researchInquiry",
+    descKey: "mode.researchDesc",
+    entityScopeKey: "mode.researchEntity",
+    hintKey: "mode.researchHint",
+    tagsZh: ["线索", "推论", "疑点", "定论", "模型"],
+    sampleNameZh: "深度背调与抽丝剥茧求真档案",
+    sampleNameEn: "Deep Due Diligence & Investigation",
+    sampleSlug: "proj-deep-investigation",
+    sampleDescZh: "汇总一手访谈与实证线索，交叉排查逻辑疑点，用硬核证据链得出可靠定论",
+    sampleDescEn: "Cross-check primary clues, expose anomalies, and establish verified conclusions",
   },
   {
     modeId: "knowledge_inquiry",
+    themeTab: "creative",
     titleKey: "mode.knowledgeInquiry",
     descKey: "mode.inquiryDesc",
     entityScopeKey: "mode.inquiryEntity",
@@ -20386,11 +20505,12 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     sampleNameZh: "人文经典精读与认知演进漫游",
     sampleNameEn: "Philosophical Reading & Cognitive Evolution",
     sampleSlug: "proj-reading-inquiry",
-    sampleDescZh: "追踪跨书目阅读摘录、存疑思辨与观念重构，看清自己的认知如何一步步演进",
+    sampleDescZh: "追踪跨书目阅读摘录、存疑思辨与观念重构，沉淀跨学科底层通识模型",
     sampleDescEn: "Map book excerpts, philosophical doubts, and shifting mental models over time",
   },
   {
     modeId: "narrative_engine",
+    themeTab: "creative",
     titleKey: "mode.narrativeEngine",
     descKey: "mode.narrativeDesc",
     entityScopeKey: "mode.narrativeEntity",
@@ -20406,15 +20526,55 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
 
 let createProjFieldsManuallyEdited = false;
 
+export function switchCreateProjectThemeTab(
+  tabId: ProjectThemeTabId,
+  selectFirstInTab = true,
+): ProjectThemeTabId {
+  const validTab: ProjectThemeTabId =
+    tabId === "humanistic" || tabId === "strategy" || tabId === "creative" ? tabId : "universal";
+  if (typeof document === "undefined") {
+    return validTab;
+  }
+
+  const modalEl = document.getElementById("create-project-modal");
+  modalEl?.setAttribute("data-active-theme-tab", validTab);
+
+  document
+    .querySelectorAll<HTMLElement>("#new-proj-theme-tabs [data-proj-theme-tab]")
+    .forEach((btn) => {
+      const isMatch = btn.dataset.projThemeTab === validTab;
+      btn.classList.toggle("active", isMatch);
+      btn.setAttribute("aria-selected", isMatch ? "true" : "false");
+    });
+
+  document
+    .querySelectorAll<HTMLElement>("#new-proj-mode-cards [data-proj-mode-card]")
+    .forEach((cardEl) => {
+      const group = cardEl.dataset.projThemeGroup || "universal";
+      cardEl.hidden = group !== validTab;
+    });
+
+  if (selectFirstInTab) {
+    const firstInTab = HUMANISTIC_PROJECT_MODES.find((m) => m.themeTab === validTab);
+    if (firstInTab) {
+      applyCreateProjectModeSelection(firstInTab.modeId, true);
+    }
+  }
+  return validTab;
+}
+
 export function applyCreateProjectModeSelection(
   modeId: string,
   updateSampleInputs = false,
 ): HumanisticProjectModePreset {
+  const normalizedId = modeId === "self_mastery" ? "decision_os" : modeId;
   const preset =
-    HUMANISTIC_PROJECT_MODES.find((m) => m.modeId === modeId) ?? HUMANISTIC_PROJECT_MODES[0];
+    HUMANISTIC_PROJECT_MODES.find((m) => m.modeId === normalizedId) ?? HUMANISTIC_PROJECT_MODES[0];
   if (typeof document === "undefined") {
     return preset;
   }
+
+  switchCreateProjectThemeTab(preset.themeTab, false);
 
   const modeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
   if (modeSelect && modeSelect.value !== preset.modeId) {
@@ -20777,22 +20937,31 @@ if (typeof window !== "undefined") {
   });
 
   document
+    .querySelectorAll<HTMLElement>("#new-proj-theme-tabs [data-proj-theme-tab]")
+    .forEach((tabBtn) => {
+      tabBtn.addEventListener("click", () => {
+        const tabId = (tabBtn.dataset.projThemeTab || "universal") as ProjectThemeTabId;
+        switchCreateProjectThemeTab(tabId, true);
+      });
+    });
+
+  document
     .querySelectorAll<HTMLElement>("#new-proj-mode-cards [data-proj-mode-card]")
     .forEach((cardEl) => {
       cardEl.addEventListener("click", () => {
-        const modeId = cardEl.dataset.projModeCard || "decision_os";
+        const modeId = cardEl.dataset.projModeCard || "universal_core";
         applyCreateProjectModeSelection(modeId, true);
       });
     });
 
   newProjModeSelect?.addEventListener("change", () => {
-    applyCreateProjectModeSelection(newProjModeSelect.value || "decision_os", true);
+    applyCreateProjectModeSelection(newProjModeSelect.value || "universal_core", true);
   });
 
   if (newProjBtn && createProjModal) {
     newProjBtn.onclick = () => {
       createProjFieldsManuallyEdited = false;
-      const curMode = newProjModeSelect?.value || "decision_os";
+      const curMode = newProjModeSelect?.value || "universal_core";
       applyCreateProjectModeSelection(curMode, true);
       createProjModal.classList.add("open");
       newProjNameInput?.focus();
@@ -20811,7 +20980,7 @@ if (typeof window !== "undefined") {
 
       const project_id = idInput?.value.trim() || `proj-${Date.now()}`;
       const name = nameInput?.value.trim() || "New Keystone Project";
-      const mode = modeSelect?.value || "decision_os";
+      const mode = modeSelect?.value || "universal_core";
       const description =
         descInput?.value.trim() || "Multi-document bi-temporal causal project";
 

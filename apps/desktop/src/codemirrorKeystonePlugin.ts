@@ -64,13 +64,43 @@ export function resolveChineseNodeTypeLabel(
   if (/[\u4e00-\u9fa5]/.test(clean)) {
     return clean;
   }
-  if (modeId === "kinship_chronicle") {
-    if (lower === "fact" || lower === "event" || lower === "trigger") return "往事";
-    if (lower === "note" || lower === "bond" || lower === "reflection") return "心结";
-    if (lower === "idea" || lower === "memory" || lower === "draft") return "轶事";
-    if (lower === "decision" || lower === "turning_point" || lower === "action") return "转折";
-    if (lower === "outcome") return "约定";
-    if (lower === "principle" || lower === "heritage") return "家风";
+  if (modeId === "universal_core") {
+    if (lower === "fact" || lower === "event" || lower === "trigger") return "记录";
+    if (lower === "note" || lower === "reflection" || lower === "analysis") return "剖析";
+    if (lower === "idea" || lower === "impulse" || lower === "draft") return "灵感";
+    if (lower === "decision" || lower === "outcome" || lower === "action") return "定夺";
+    if (lower === "principle" || lower === "mindset") return "准则";
+  } else if (modeId === "decision_os" || modeId === "self_mastery") {
+    if (lower === "fact" || lower === "trigger") return "痛点";
+    if (lower === "note" || lower === "reflection") return "盲区";
+    if (lower === "idea" || lower === "impulse" || lower === "practice") return "实验";
+    if (lower === "decision" || lower === "outcome") return "验证";
+    if (lower === "principle" || lower === "mindset") return "内化";
+  } else if (modeId === "relationship_bond") {
+    if (lower === "fact" || lower === "event") return "言行";
+    if (lower === "note" || lower === "bond") return "底色";
+    if (lower === "idea" || lower === "memory") return "磨合";
+    if (lower === "decision" || lower === "outcome" || lower === "turning_point") return "分寸";
+    if (lower === "principle" || lower === "heritage") return "识人经";
+  } else if (modeId === "kinship_chronicle") {
+    if (lower === "fact" || lower === "event" || lower === "trigger") return "口述";
+    if (lower === "note" || lower === "bond" || lower === "reflection") return "渊源";
+    if (lower === "idea" || lower === "memory" || lower === "draft") return "疑云";
+    if (lower === "decision" || lower === "turning_point" || lower === "action") return "考证";
+    if (lower === "outcome") return "传承";
+    if (lower === "principle" || lower === "heritage") return "家训";
+  } else if (modeId === "venture_decision") {
+    if (lower === "fact" || lower === "metric" || lower === "event") return "局势";
+    if (lower === "note" || lower === "hypothesis") return "推演";
+    if (lower === "idea" || lower === "workaround") return "变数";
+    if (lower === "decision" || lower === "outcome" || lower === "action") return "拍板";
+    if (lower === "principle" || lower === "guideline") return "纪律";
+  } else if (modeId === "research_inquiry") {
+    if (lower === "fact" || lower === "evidence" || lower === "excerpt") return "线索";
+    if (lower === "note" || lower === "claim" || lower === "hypothesis") return "推论";
+    if (lower === "idea" || lower === "question") return "疑点";
+    if (lower === "decision" || lower === "conclusion" || lower === "outcome") return "定论";
+    if (lower === "principle" || lower === "framework") return "模型";
   } else if (modeId === "knowledge_inquiry") {
     if (lower === "fact" || lower === "excerpt" || lower === "evidence") return "摘录";
     if (lower === "note" || lower === "insight" || lower === "claim") return "思辨";
@@ -147,6 +177,188 @@ export function resolveChineseNodeTypeLabel(
   }
 }
 
+export function classifyNodeTagSubkind(rawTag: string): string {
+  const raw = rawTag.trim().toLowerCase();
+  if (
+    [
+      "记录",
+      "痛点",
+      "症结",
+      "言行",
+      "口述",
+      "史料",
+      "局势",
+      "情报",
+      "信号",
+      "线索",
+      "实证",
+      "证据",
+      "经历",
+      "事实",
+      "往事",
+      "交集",
+      "摘录",
+      "见闻",
+      "设定",
+      "正史",
+      "fact",
+      "canon",
+      "event",
+      "excerpt",
+      "evidence",
+      "trigger",
+      "metric",
+      "incident",
+    ].includes(raw)
+  ) {
+    return "fact";
+  }
+  if (
+    [
+      "剖析",
+      "盲区",
+      "归因",
+      "底色",
+      "诉求",
+      "渊源",
+      "世系",
+      "推演",
+      "博弈",
+      "逻辑",
+      "推论",
+      "机制",
+      "假说",
+      "觉察",
+      "思考",
+      "心结",
+      "体悟",
+      "思辨",
+      "洞见",
+      "伏笔",
+      "暗线",
+      "note",
+      "reflection",
+      "bond",
+      "insight",
+      "claim",
+      "foreshadow",
+      "thread",
+      "hypothesis",
+    ].includes(raw)
+  ) {
+    return "note";
+  }
+  if (
+    [
+      "灵感",
+      "实验",
+      "尝试",
+      "磨合",
+      "试探",
+      "疑云",
+      "变数",
+      "风险",
+      "设想",
+      "疑点",
+      "盲点",
+      "猜想",
+      "闪念",
+      "纠结",
+      "轶事",
+      "未言",
+      "存疑",
+      "脑洞",
+      "废案",
+      "idea",
+      "impulse",
+      "memory",
+      "question",
+      "draft",
+      "workaround",
+    ].includes(raw)
+  ) {
+    return "idea";
+  }
+  if (
+    [
+      "定夺",
+      "验证",
+      "复盘",
+      "分寸",
+      "边界",
+      "默契",
+      "考证",
+      "拍板",
+      "操作",
+      "决策",
+      "定论",
+      "真相",
+      "结论",
+      "抉择",
+      "决定",
+      "转折",
+      "约定",
+      "新解",
+      "名场面",
+      "decision",
+      "action",
+      "turning_point",
+      "synthesis",
+      "conclusion",
+      "scene",
+      "practice",
+      "milestone",
+    ].includes(raw)
+  ) {
+    return "decision";
+  }
+  if (["蜕变", "结果", "回收", "outcome", "payoff"].includes(raw)) {
+    return "outcome";
+  }
+  if (
+    [
+      "准则",
+      "内化",
+      "识人经",
+      "家训",
+      "纪律",
+      "铁律",
+      "模型",
+      "定律",
+      "心法",
+      "原则",
+      "家风",
+      "相处之道",
+      "通识",
+      "母题",
+      "法则",
+      "人物小传",
+      "principle",
+      "mindset",
+      "heritage",
+      "wisdom",
+      "framework",
+      "world_lore",
+      "guideline",
+    ].includes(raw)
+  ) {
+    return "principle";
+  }
+  if (/(准则|心法|原则|家训|家风|纪律|铁律|法则|之道|经|模型|通识|定律)/.test(raw)) {
+    return "principle";
+  }
+  if (/(定夺|抉择|决定|拍板|定论|验证|考证|分寸|边界|转折|突破|蜕变|结果|方案|操作|行动)/.test(raw)) {
+    return "decision";
+  }
+  if (/(灵感|闪念|实验|尝试|试探|磨合|疑云|疑点|变数|风险|存疑|脑洞|猜想|梦境)/.test(raw)) {
+    return "idea";
+  }
+  if (/(剖析|归因|盲区|底色|渊源|推演|博弈|推论|机制|思辨|觉察|思考|心结|伏笔|暗线)/.test(raw)) {
+    return "note";
+  }
+  return "fact";
+}
+
 /**
  * Pure tokenizer for Keystone Bi-Temporal Markdown lines (Obsidian Minimal / Linear style — zero emojis).
  * Used both by the CodeMirror 6 Live-Preview `ViewPlugin` and by headless unit tests.
@@ -177,98 +389,17 @@ export function scanKeystoneLineTokens(
     })),
     {
       regex:
-        /\[(经历|事实|觉察|思考|闪念|纠结|抉择|蜕变|决定|结果|心法|原则|往事|交集|心结|体悟|轶事|未言|转折|约定|家风|相处之道|摘录|见闻|思辨|洞见|存疑|灵感|新解|定论|通识|母题|设定|正史|伏笔|暗线|脑洞|废案|名场面|回收|法则|人物小传|fact|note|idea|decision|outcome|principle|action|claim|evidence|question|canon|foreshadow|thread|draft|scene|payoff|world_lore|event|bond|memory|turning_point|heritage|excerpt|insight|synthesis|wisdom|trigger|reflection|impulse|practice|mindset)\]/gi,
+        /\[(记录|剖析|灵感|定夺|准则|痛点|症结|盲区|归因|实验|尝试|验证|复盘|内化|言行|底色|诉求|磨合|试探|信号|分寸|边界|默契|识人经|口述|史料|渊源|世系|疑云|考证|家训|局势|情报|推演|博弈|逻辑|变数|风险|设想|拍板|操作|决策|纪律|铁律|线索|实证|证据|推论|机制|假说|疑点|盲点|猜想|定论|真相|结论|模型|定律|经历|事实|觉察|思考|闪念|纠结|抉择|蜕变|决定|结果|心法|原则|往事|交集|心结|体悟|轶事|未言|转折|约定|家风|相处之道|摘录|见闻|思辨|洞见|存疑|新解|通识|母题|设定|正史|伏笔|暗线|脑洞|废案|名场面|回收|法则|人物小传|fact|note|idea|decision|outcome|principle|action|claim|evidence|question|canon|foreshadow|thread|draft|scene|payoff|world_lore|event|bond|memory|turning_point|heritage|excerpt|insight|synthesis|wisdom|trigger|reflection|impulse|practice|mindset)\]/gi,
       kind: "node_type",
       formatLabel: (m) => resolveChineseNodeTypeLabel(m[1]),
-      getSubkind: (m) => {
-        const raw = m[1].toLowerCase();
-        if (
-          raw === "经历" ||
-          raw === "事实" ||
-          raw === "往事" ||
-          raw === "交集" ||
-          raw === "摘录" ||
-          raw === "见闻" ||
-          raw === "设定" ||
-          raw === "正史" ||
-          raw === "canon" ||
-          raw === "event" ||
-          raw === "excerpt" ||
-          raw === "evidence" ||
-          raw === "trigger"
-        ) {
-          return "fact";
-        }
-        if (
-          raw === "觉察" ||
-          raw === "思考" ||
-          raw === "心结" ||
-          raw === "体悟" ||
-          raw === "思辨" ||
-          raw === "洞见" ||
-          raw === "伏笔" ||
-          raw === "暗线" ||
-          raw === "reflection" ||
-          raw === "bond" ||
-          raw === "insight" ||
-          raw === "claim" ||
-          raw === "foreshadow" ||
-          raw === "thread"
-        ) {
-          return "note";
-        }
-        if (
-          raw === "闪念" ||
-          raw === "纠结" ||
-          raw === "轶事" ||
-          raw === "未言" ||
-          raw === "存疑" ||
-          raw === "灵感" ||
-          raw === "脑洞" ||
-          raw === "废案" ||
-          raw === "impulse" ||
-          raw === "memory" ||
-          raw === "question" ||
-          raw === "draft"
-        ) {
-          return "idea";
-        }
-        if (
-          raw === "抉择" ||
-          raw === "决定" ||
-          raw === "转折" ||
-          raw === "约定" ||
-          raw === "新解" ||
-          raw === "定论" ||
-          raw === "名场面" ||
-          raw === "turning_point" ||
-          raw === "synthesis" ||
-          raw === "scene" ||
-          raw === "practice"
-        ) {
-          return "decision";
-        }
-        if (raw === "蜕变" || raw === "结果" || raw === "回收" || raw === "payoff") {
-          return "outcome";
-        }
-        if (
-          raw === "心法" ||
-          raw === "原则" ||
-          raw === "家风" ||
-          raw === "相处之道" ||
-          raw === "通识" ||
-          raw === "母题" ||
-          raw === "法则" ||
-          raw === "人物小传" ||
-          raw === "mindset" ||
-          raw === "heritage" ||
-          raw === "wisdom" ||
-          raw === "world_lore"
-        ) {
-          return "principle";
-        }
-        return raw;
-      },
+      getSubkind: (m) => classifyNodeTagSubkind(m[1]),
+    },
+    {
+      // Support any custom user-defined node tag `[自定义词]` when followed by `#node-id`
+      regex: /\[([\u4e00-\u9fa5a-zA-Z0-9_-]{1,12})\](?=\s+#[a-zA-Z0-9_-]+)/g,
+      kind: "node_type",
+      formatLabel: (m) => resolveChineseNodeTypeLabel(m[1]),
+      getSubkind: (m) => classifyNodeTagSubkind(m[1]),
     },
     {
       regex: /\(falsified(?:\s+@([0-9]{4}-[0-9]{2}-[0-9]{2}))?\)/g,

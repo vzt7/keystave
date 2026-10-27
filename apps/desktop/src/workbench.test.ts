@@ -3604,10 +3604,19 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     'id="settings-tray-badge-mode-select"',
     'id="settings-tray-menu-status-select"',
     'id="create-project-modal"',
+    'id="new-proj-theme-tabs"',
+    'data-proj-theme-tab="universal"',
+    'data-proj-theme-tab="humanistic"',
+    'data-proj-theme-tab="strategy"',
+    'data-proj-theme-tab="creative"',
     'id="new-proj-mode-cards"',
     'id="new-proj-mode-hint-bar"',
+    'data-proj-mode-card="universal_core"',
     'data-proj-mode-card="decision_os"',
+    'data-proj-mode-card="relationship_bond"',
     'data-proj-mode-card="kinship_chronicle"',
+    'data-proj-mode-card="venture_decision"',
+    'data-proj-mode-card="research_inquiry"',
     'data-proj-mode-card="knowledge_inquiry"',
     'data-proj-mode-card="narrative_engine"',
   ]) {
@@ -3616,38 +3625,93 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   }
 });
 
-test("Humanistic Domain Scenarios: 4 scenario cards, Chinese semantic tags, and CodeMirror Live-Preview pill mapping", () => {
-  // 1. Verify the 4 humanistic scenarios and their 5-layer Chinese semantic tag chains
-  assert.equal(HUMANISTIC_PROJECT_MODES.length, 4);
+test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 8 scenario cards, sharp Chinese semantic tags, and custom tag derivation", () => {
+  // 1. Verify the 8 scenarios across 4 theme tabs and their sharp 5-layer Chinese semantic tag chains
+  assert.equal(HUMANISTIC_PROJECT_MODES.length, 8);
   assert.deepEqual(
     HUMANISTIC_PROJECT_MODES.map((m) => m.modeId),
-    ["decision_os", "kinship_chronicle", "knowledge_inquiry", "narrative_engine"],
+    [
+      "universal_core",
+      "decision_os",
+      "relationship_bond",
+      "kinship_chronicle",
+      "venture_decision",
+      "research_inquiry",
+      "knowledge_inquiry",
+      "narrative_engine",
+    ],
   );
-  assert.deepEqual(HUMANISTIC_PROJECT_MODES[0].tagsZh, ["经历", "觉察", "闪念", "抉择", "心法"]);
-  assert.deepEqual(HUMANISTIC_PROJECT_MODES[1].tagsZh, ["往事", "心结", "轶事", "转折", "家风"]);
-  assert.deepEqual(HUMANISTIC_PROJECT_MODES[2].tagsZh, ["摘录", "思辨", "存疑", "新解", "通识"]);
-  assert.deepEqual(HUMANISTIC_PROJECT_MODES[3].tagsZh, ["设定", "伏笔", "脑洞", "名场面", "法则"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[0].tagsZh, ["记录", "剖析", "灵感", "定夺", "准则"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[1].tagsZh, ["痛点", "盲区", "实验", "验证", "内化"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[2].tagsZh, ["言行", "底色", "磨合", "分寸", "识人经"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[3].tagsZh, ["口述", "渊源", "疑云", "考证", "家训"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[4].tagsZh, ["局势", "推演", "变数", "拍板", "纪律"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[5].tagsZh, ["线索", "推论", "疑点", "定论", "模型"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[6].tagsZh, ["摘录", "思辨", "存疑", "新解", "通识"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[7].tagsZh, ["设定", "伏笔", "脑洞", "名场面", "法则"]);
 
-  // 2. Verify applyCreateProjectModeSelection returns the matched humanistic preset
+  // 2. Verify applyCreateProjectModeSelection returns the matched preset and supports self_mastery alias
+  const universalPreset = applyCreateProjectModeSelection("universal_core", false);
+  assert.equal(universalPreset.modeId, "universal_core");
+  assert.equal(universalPreset.themeTab, "universal");
+  assert.equal(universalPreset.sampleSlug, "proj-2026-life-panorama");
+
+  const selfMasteryPreset = applyCreateProjectModeSelection("self_mastery", false);
+  assert.equal(selfMasteryPreset.modeId, "decision_os");
+  assert.equal(selfMasteryPreset.themeTab, "humanistic");
+
+  const bondPreset = applyCreateProjectModeSelection("relationship_bond", false);
+  assert.equal(bondPreset.modeId, "relationship_bond");
+  assert.equal(bondPreset.themeTab, "humanistic");
+
   const kinshipPreset = applyCreateProjectModeSelection("kinship_chronicle", false);
   assert.equal(kinshipPreset.modeId, "kinship_chronicle");
   assert.equal(kinshipPreset.sampleSlug, "proj-family-chronicle");
 
+  const venturePreset = applyCreateProjectModeSelection("venture_decision", false);
+  assert.equal(venturePreset.modeId, "venture_decision");
+  assert.equal(venturePreset.themeTab, "strategy");
+
+  const researchPreset = applyCreateProjectModeSelection("research_inquiry", false);
+  assert.equal(researchPreset.modeId, "research_inquiry");
+  assert.equal(researchPreset.themeTab, "strategy");
+
   const inquiryPreset = applyCreateProjectModeSelection("knowledge_inquiry", false);
   assert.equal(inquiryPreset.modeId, "knowledge_inquiry");
-  assert.equal(inquiryPreset.sampleSlug, "proj-reading-inquiry");
+  assert.equal(inquiryPreset.themeTab, "creative");
 
   // 3. Verify resolveChineseNodeTypeLabel maps both Chinese and English tags per scenario
-  assert.equal(resolveChineseNodeTypeLabel("fact", "decision_os"), "经历");
-  assert.equal(resolveChineseNodeTypeLabel("note", "decision_os"), "觉察");
-  assert.equal(resolveChineseNodeTypeLabel("idea", "decision_os"), "闪念");
-  assert.equal(resolveChineseNodeTypeLabel("decision", "decision_os"), "抉择");
-  assert.equal(resolveChineseNodeTypeLabel("principle", "decision_os"), "心法");
+  assert.equal(resolveChineseNodeTypeLabel("fact", "universal_core"), "记录");
+  assert.equal(resolveChineseNodeTypeLabel("note", "universal_core"), "剖析");
+  assert.equal(resolveChineseNodeTypeLabel("idea", "universal_core"), "灵感");
+  assert.equal(resolveChineseNodeTypeLabel("decision", "universal_core"), "定夺");
+  assert.equal(resolveChineseNodeTypeLabel("principle", "universal_core"), "准则");
 
-  assert.equal(resolveChineseNodeTypeLabel("fact", "kinship_chronicle"), "往事");
-  assert.equal(resolveChineseNodeTypeLabel("note", "kinship_chronicle"), "心结");
-  assert.equal(resolveChineseNodeTypeLabel("decision", "kinship_chronicle"), "转折");
-  assert.equal(resolveChineseNodeTypeLabel("principle", "kinship_chronicle"), "家风");
+  assert.equal(resolveChineseNodeTypeLabel("fact", "decision_os"), "痛点");
+  assert.equal(resolveChineseNodeTypeLabel("note", "decision_os"), "盲区");
+  assert.equal(resolveChineseNodeTypeLabel("idea", "decision_os"), "实验");
+  assert.equal(resolveChineseNodeTypeLabel("decision", "decision_os"), "验证");
+  assert.equal(resolveChineseNodeTypeLabel("principle", "decision_os"), "内化");
+
+  assert.equal(resolveChineseNodeTypeLabel("fact", "relationship_bond"), "言行");
+  assert.equal(resolveChineseNodeTypeLabel("note", "relationship_bond"), "底色");
+  assert.equal(resolveChineseNodeTypeLabel("decision", "relationship_bond"), "分寸");
+  assert.equal(resolveChineseNodeTypeLabel("principle", "relationship_bond"), "识人经");
+
+  assert.equal(resolveChineseNodeTypeLabel("fact", "kinship_chronicle"), "口述");
+  assert.equal(resolveChineseNodeTypeLabel("note", "kinship_chronicle"), "渊源");
+  assert.equal(resolveChineseNodeTypeLabel("decision", "kinship_chronicle"), "考证");
+  assert.equal(resolveChineseNodeTypeLabel("principle", "kinship_chronicle"), "家训");
+
+  assert.equal(resolveChineseNodeTypeLabel("fact", "venture_decision"), "局势");
+  assert.equal(resolveChineseNodeTypeLabel("note", "venture_decision"), "推演");
+  assert.equal(resolveChineseNodeTypeLabel("decision", "venture_decision"), "拍板");
+  assert.equal(resolveChineseNodeTypeLabel("principle", "venture_decision"), "纪律");
+
+  assert.equal(resolveChineseNodeTypeLabel("fact", "research_inquiry"), "线索");
+  assert.equal(resolveChineseNodeTypeLabel("note", "research_inquiry"), "推论");
+  assert.equal(resolveChineseNodeTypeLabel("decision", "research_inquiry"), "定论");
+  assert.equal(resolveChineseNodeTypeLabel("principle", "research_inquiry"), "模型");
 
   assert.equal(resolveChineseNodeTypeLabel("fact", "knowledge_inquiry"), "摘录");
   assert.equal(resolveChineseNodeTypeLabel("note", "knowledge_inquiry"), "思辨");
@@ -3659,30 +3723,39 @@ test("Humanistic Domain Scenarios: 4 scenario cards, Chinese semantic tags, and 
   assert.equal(resolveChineseNodeTypeLabel("scene", "narrative_engine"), "名场面");
   assert.equal(resolveChineseNodeTypeLabel("theme", "narrative_engine"), "法则");
 
-  // Direct Chinese tags are preserved verbatim
-  assert.equal(resolveChineseNodeTypeLabel("往事", "decision_os"), "往事");
-  assert.equal(resolveChineseNodeTypeLabel("思辨", "decision_os"), "思辨");
-  assert.equal(resolveChineseNodeTypeLabel("名场面", "decision_os"), "名场面");
+  // Direct Chinese tags and custom tags are preserved verbatim
+  assert.equal(resolveChineseNodeTypeLabel("口述", "universal_core"), "口述");
+  assert.equal(resolveChineseNodeTypeLabel("体检", "universal_core"), "体检");
 
-  // 4. Verify CodeMirror 6 Live-Preview scanner tokenizes Chinese semantic node declarations and cursor extraction
+  // 4. Verify CodeMirror 6 Live-Preview scanner tokenizes both built-in Chinese tags and arbitrary custom [自定义词] tags
   setActiveEditorDomainMode("kinship_chronicle");
-  const cnTokens = scanKeystoneLineTokens("- [往事] #f-201 @2026-06-18 @外婆 老屋夏夜的长谈", 0);
+  const cnTokens = scanKeystoneLineTokens("- [口述] #f-201 @2026-06-18 @外婆 老屋夏夜的长谈", 0);
   const nodeTypeTok = cnTokens.find((t) => t.kind === "node_type");
-  assert.ok(nodeTypeTok, "Chinese semantic tag [往事] must be tokenized as node_type");
-  assert.equal(nodeTypeTok?.label, "往事");
+  assert.ok(nodeTypeTok, "Chinese semantic tag [口述] must be tokenized as node_type");
+  assert.equal(nodeTypeTok?.label, "口述");
   assert.equal(nodeTypeTok?.subkind, "fact");
 
-  const enMappedTokens = scanKeystoneLineTokens("- [decision] #d-202 @2026-06-20 @母亲 主动解开多年误会", 0);
+  const customTokens = scanKeystoneLineTokens("- [体检] #body-01 @2026-07-01 @自己 年度体检指标复盘", 0);
+  const customTok = customTokens.find((t) => t.kind === "node_type");
+  assert.ok(customTok, "Custom tag [体检] followed by #id must be tokenized as node_type");
+  assert.equal(customTok?.label, "体检");
+
+  const customPrincipleTokens = scanKeystoneLineTokens("- [养生铁律] #rule-01 晚上11点前必须入睡", 0);
+  const customPrincipleTok = customPrincipleTokens.find((t) => t.kind === "node_type");
+  assert.equal(customPrincipleTok?.label, "养生铁律");
+  assert.equal(customPrincipleTok?.subkind, "principle");
+
+  const enMappedTokens = scanKeystoneLineTokens("- [decision] #d-202 @2026-06-20 @母亲 核实族谱迁徙年份", 0);
   const enMappedTok = enMappedTokens.find((t) => t.kind === "node_type");
-  assert.equal(enMappedTok?.label, "转折");
+  assert.equal(enMappedTok?.label, "考证");
   assert.equal(enMappedTok?.subkind, "decision");
-  setActiveEditorDomainMode("decision_os");
+  setActiveEditorDomainMode("universal_core");
 
   const cnDoc = [
-    "# 家族纪事",
-    "- [往事] #f-201 @2026-06-18 @外婆 老屋夏夜的长谈",
+    "# 个人万象与家族纪事",
+    "- [口述] #f-201 @2026-06-18 @外婆 老屋夏夜的长谈",
     "  -> causes: #d-202",
-    "- [转折] #d-202 @2026-06-20 @母亲 主动解开多年误会",
+    "- [体检] #d-202 @2026-06-20 @自己 体检指标复查",
   ].join("\n");
   assert.equal(extractNodeIdAtCursorLine(cnDoc, 2), "#f-201");
   assert.equal(extractNodeIdAtCursorLine(cnDoc, 3), "#f-201");

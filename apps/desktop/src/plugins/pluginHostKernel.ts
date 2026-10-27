@@ -52,7 +52,7 @@ export class KeystonePluginHost {
   private thirdPartyEnabled = false;
 
   readonly slots = new PluginSlotRegistry();
-  readonly events = new PluginEventBus();
+  readonly events: PluginEventBus;
   private persistence = new PluginPersistenceStore();
   private domMounter: PluginDomMounter;
 
@@ -120,6 +120,9 @@ export class KeystonePluginHost {
 
   constructor(env: PluginHostEnvironment) {
     this.env = env;
+    this.events = new PluginEventBus((pluginId, slotName, err) =>
+      this.recordPluginHookError(pluginId, slotName, err),
+    );
     this.domMounter = new PluginDomMounter(
       env,
       this.slots,
@@ -205,20 +208,59 @@ export class KeystonePluginHost {
       rec.error = `[Circuit Breaker] Fault in ${slotName}: ${msg}`;
       rec.state = "circuit-broken";
       if (rec.trustTier !== "builtin") {
-        if (this.spotlightOwnerPluginId === pluginId) {
-          this.spotlightOwnerPluginId = null;
-          this.env.setSpotlight(null);
-        }
-        this.domMounter.closePluginModals(pluginId);
-        const store = this.activeDisposables.get(pluginId);
-        if (store) {
-          store.dispose();
-          this.activeDisposables.delete(pluginId);
-        }
-        rec.active = false;
+        this.teardownAndCascadeStandbySync(pluginId, new Set(), "circuit-broken");
         this.notifyRegistryChanged();
       }
     }
+  }
+
+  private teardownAndCascadeStandbySync(
+    pluginId: string,
+    visiting: Set<string>,
+    targetState: "circuit-broken" | "standby",
+  ): void {
+    if (visiting.has(pluginId)) return;
+    visiting.add(pluginId);
+
+    const rec = this.plugins.get(pluginId);
+    if (!rec) return;
+
+    // First cascade-suspend any active plugins that depend on `pluginId`
+    for (const [otherId, otherRec] of this.plugins.entries()) {
+      if (
+        otherId !== pluginId &&
+        otherRec.active &&
+        otherRec.definition.manifest.dependencies?.includes(pluginId)
+      ) {
+        this.teardownAndCascadeStandbySync(otherId, visiting, "standby");
+      }
+    }
+
+    if (this.spotlightOwnerPluginId === pluginId) {
+      this.spotlightOwnerPluginId = null;
+      this.env.setSpotlight(null);
+    }
+    this.domMounter.closePluginModals(pluginId);
+    const store = this.activeDisposables.get(pluginId);
+    if (store) {
+      store.dispose();
+      this.activeDisposables.delete(pluginId);
+    }
+    try {
+      const res = rec.definition.deactivate?.();
+      if (res && typeof (res as Promise<void>).catch === "function") {
+        (res as Promise<void>).catch(() => {});
+      }
+    } catch {
+      // Ignore deactivation errors during circuit breaker trip
+    }
+    rec.active = false;
+    rec.state =
+      targetState === "circuit-broken"
+        ? "circuit-broken"
+        : rec.enabled
+          ? "standby"
+          : "disabled";
   }
 
   savePersistedState(): void {
@@ -477,6 +519,20 @@ export class KeystonePluginHost {
     const trustTier: PluginTrustTier =
       options?.trustTier ?? definition.manifest.trustTier ?? "official";
 
+    if (trustTier === "third-party") {
+      if (id.startsWith("builtin.")) {
+        throw new Error(
+          `[Security Violation] Third-party plugin '${id}' cannot use reserved 'builtin.*' namespace`,
+        );
+      }
+      const existing = this.plugins.get(id);
+      if (existing && (existing.trustTier === "builtin" || existing.trustTier === "official")) {
+        throw new Error(
+          `[Security Violation] Third-party plugin cannot overwrite ${existing.trustTier} plugin '${id}'`,
+        );
+      }
+    }
+
     const defaultEnabled =
       trustTier === "builtin" ? true : (definition.manifest.defaultEnabled ?? true);
     const enabled =
@@ -697,10 +753,19 @@ export class KeystonePluginHost {
       store.dispose();
       this.activeDisposables.delete(pluginId);
     }
-    try {
-      await rec.definition.deactivate?.();
-    } catch (err) {
-      console.warn(`[KeystonePluginHost] Error during deactivate of '${pluginId}':`, err);
+    if (rec.definition.deactivate) {
+      const timeoutMs =
+        rec.definition.manifest.activationTimeoutMs ??
+        KeystonePluginHost.DEFAULT_ACTIVATION_TIMEOUT_MS;
+      try {
+        await runWithTimeout(
+          rec.definition.deactivate(),
+          timeoutMs,
+          `[Deactivation Timeout] Plugin '${pluginId}' exceeded ${timeoutMs}ms deactivation timeout`,
+        );
+      } catch (err) {
+        console.warn(`[KeystonePluginHost] Error during deactivate of '${pluginId}':`, err);
+      }
     }
     rec.active = false;
     rec.state = rec.error ? "error" : rec.enabled ? "standby" : "disabled";
@@ -770,12 +835,13 @@ export class KeystonePluginHost {
         assertActiveContext("canvas.setLayoutAlgorithm");
         host.env.setLayoutAlgorithm(algoId);
       },
-      onNodeSelect: (cb) => host.events.on("nodeSelect", cb, store),
-      onNodeHover: (cb) => host.events.on("nodeHover", cb, store),
-      onTerritoryClick: (cb) => host.events.on("territoryClick", cb, store),
-      onCameraDimensionChange: (cb) => host.events.on("cameraDimensionChange", cb, store),
-      onTemporalChange: (cb) => host.events.on("temporalChange", cb, store),
-      onGraphChange: (cb) => host.events.on("graphChange", cb, store),
+      onNodeSelect: (cb) => host.events.on("nodeSelect", cb, store, pluginId),
+      onNodeHover: (cb) => host.events.on("nodeHover", cb, store, pluginId),
+      onTerritoryClick: (cb) => host.events.on("territoryClick", cb, store, pluginId),
+      onCameraDimensionChange: (cb) =>
+        host.events.on("cameraDimensionChange", cb, store, pluginId),
+      onTemporalChange: (cb) => host.events.on("temporalChange", cb, store, pluginId),
+      onGraphChange: (cb) => host.events.on("graphChange", cb, store, pluginId),
     };
 
     const assertEditorWriteCapability = (actionName: string) => {
@@ -1028,7 +1094,24 @@ export class KeystonePluginHost {
       try {
         const res = ext.evaluate(node, snap, lang);
         this.pluginHookErrorCounts.delete(pluginId);
-        if (res) results.push(res);
+        if (res) {
+          const origOnClick = res.onClick;
+          results.push({
+            ...res,
+            onClick: (clickedNode: NodeSpatialLayout) => {
+              try {
+                const clickRes = origOnClick(clickedNode) as unknown;
+                if (clickRes && typeof (clickRes as Promise<void>).catch === "function") {
+                  (clickRes as Promise<void>).catch((err) => {
+                    this.recordPluginHookError(pluginId, "canvas.cardChip", err);
+                  });
+                }
+              } catch (err) {
+                this.recordPluginHookError(pluginId, "canvas.cardChip", err);
+              }
+            },
+          });
+        }
       } catch (err) {
         this.recordPluginHookError(pluginId, "canvas.cardChip", err);
       }
@@ -1061,13 +1144,22 @@ export class KeystonePluginHost {
         const evaluated = ext.evaluate(snap, lang);
         this.pluginHookErrorCounts.delete(pluginId);
         if (evaluated) {
+          const origOnClick = evaluated.onClick;
           results.push({
             id: ext.id,
             label: resolveLocalizedText(ext.label, lang),
             value: evaluated.value,
             subtext: evaluated.subtext,
             tone: evaluated.tone ?? "default",
-            onClick: evaluated.onClick,
+            onClick: origOnClick
+              ? () => {
+                  try {
+                    origOnClick();
+                  } catch (err) {
+                    this.recordPluginHookError(pluginId, "overview.kpi", err);
+                  }
+                }
+              : undefined,
           });
         }
       } catch (err) {
@@ -1153,8 +1245,19 @@ export class KeystonePluginHost {
     const entry = this.slots.commands.get(commandId);
     if (!entry) return false;
     try {
-      entry.ext.run();
-      this.pluginHookErrorCounts.delete(entry.pluginId);
+      const res = entry.ext.run() as unknown;
+      if (res && typeof (res as Promise<void>).then === "function") {
+        (res as Promise<void>)
+          .then(() => {
+            this.pluginHookErrorCounts.delete(entry.pluginId);
+          })
+          .catch((err) => {
+            this.recordPluginHookError(entry.pluginId, "command", err);
+            console.warn(`[KeystonePluginHost] Async error running command '${commandId}':`, err);
+          });
+      } else {
+        this.pluginHookErrorCounts.delete(entry.pluginId);
+      }
       return true;
     } catch (err) {
       this.recordPluginHookError(entry.pluginId, "command", err);
@@ -1237,8 +1340,22 @@ export class KeystonePluginHost {
     for (const { pluginId, ext } of this.slots.commands.values()) {
       if (ext.shortcut && evSigs.has(normalizeShortcut(ext.shortcut))) {
         try {
-          ext.run();
-          this.pluginHookErrorCounts.delete(pluginId);
+          const res = ext.run() as unknown;
+          if (res && typeof (res as Promise<void>).then === "function") {
+            (res as Promise<void>)
+              .then(() => {
+                this.pluginHookErrorCounts.delete(pluginId);
+              })
+              .catch((err) => {
+                this.recordPluginHookError(pluginId, "command", err);
+                console.warn(
+                  `[KeystonePluginHost] Async error running shortcut command '${ext.id}':`,
+                  err,
+                );
+              });
+          } else {
+            this.pluginHookErrorCounts.delete(pluginId);
+          }
           return true;
         } catch (err) {
           this.recordPluginHookError(pluginId, "command", err);
@@ -1272,7 +1389,35 @@ export class KeystonePluginHost {
     }
   }
 
-  // ── DOM Slot Mounting Delegation ──
+  // ── DOM Slot Mounting Delegation & Tab Lifecycle Isolation ──
+
+  notifyTabLifecycle(
+    slot: "sidebar.tab" | "bottomDock.tab" | "rightDrawer.tab",
+    tabId: string,
+    event: "open" | "activate" | "close",
+  ): void {
+    const map = this.slots.getSlotMap(slot);
+    const entry = map.get(tabId) as
+      | {
+          pluginId: string;
+          ext: { onOpen?: () => void; onActivate?: () => void; onClose?: () => void };
+        }
+      | undefined;
+    if (!entry) return;
+    const fn =
+      event === "open"
+        ? entry.ext.onOpen
+        : event === "activate"
+          ? entry.ext.onActivate
+          : entry.ext.onClose;
+    if (!fn) return;
+    try {
+      fn.call(entry.ext);
+      this.pluginHookErrorCounts.delete(entry.pluginId);
+    } catch (err) {
+      this.recordPluginHookError(entry.pluginId, slot, err);
+    }
+  }
 
   syncDynamicDomSlots(): void {
     this.domMounter.syncDynamicDomSlots();
@@ -1327,30 +1472,86 @@ export class KeystonePluginHost {
   async restorePersistedThirdPartyPlugins(): Promise<void> {
     const state = this.persistence.loadPersistedState();
     if (!state.installedThirdPartyUrls.length) return;
+
+    type ResolvedEntry = {
+      id: string;
+      url: string;
+      cachedSource?: string;
+      forceEnable: boolean;
+      def: KeystonePluginDefinition;
+    };
+    const resolvedEntries: ResolvedEntry[] = [];
+    const byId = new Map<string, ResolvedEntry>();
+
     for (const item of state.installedThirdPartyUrls) {
       if (this.plugins.has(item.id)) continue;
       try {
         const presetDef = resolvePresetUrlPluginDefinition(item.url);
         if (presetDef) {
-          await this.registerPlugin(presetDef, {
-            trustTier: "third-party",
-            sourceUrl: item.url,
+          const entry: ResolvedEntry = {
+            id: presetDef.manifest.id,
+            url: item.url,
             cachedSource: item.cachedSource,
-            forceEnable: state.enabledMap[item.id] ?? true,
-          });
+            forceEnable: state.enabledMap[presetDef.manifest.id] ?? state.enabledMap[item.id] ?? true,
+            def: presetDef,
+          };
+          resolvedEntries.push(entry);
+          byId.set(entry.id, entry);
         } else if (item.cachedSource) {
           const def = await evaluatePluginSourceCode(item.cachedSource, item.url);
           def.manifest.sourceUrl = item.url;
           def.manifest.trustTier = "third-party";
-          await this.registerPlugin(def, {
-            trustTier: "third-party",
-            sourceUrl: item.url,
+          const entry: ResolvedEntry = {
+            id: def.manifest.id,
+            url: item.url,
             cachedSource: item.cachedSource,
-            forceEnable: state.enabledMap[item.id] ?? true,
-          });
+            forceEnable: state.enabledMap[def.manifest.id] ?? state.enabledMap[item.id] ?? true,
+            def,
+          };
+          resolvedEntries.push(entry);
+          byId.set(entry.id, entry);
         }
       } catch (err) {
         console.warn(`[KeystonePluginHost] Could not restore third-party plugin '${item.id}':`, err);
+      }
+    }
+
+    // Topologically sort restored third-party plugins by `manifest.dependencies`
+    const visited = new Set<string>();
+    const sorted: ResolvedEntry[] = [];
+    const visit = (entry: ResolvedEntry, stack: Set<string>) => {
+      if (visited.has(entry.id)) return;
+      if (stack.has(entry.id)) {
+        sorted.push(entry);
+        visited.add(entry.id);
+        return;
+      }
+      stack.add(entry.id);
+      for (const depId of entry.def.manifest.dependencies ?? []) {
+        const depEntry = byId.get(depId);
+        if (depEntry && !visited.has(depId)) {
+          visit(depEntry, stack);
+        }
+      }
+      stack.delete(entry.id);
+      visited.add(entry.id);
+      sorted.push(entry);
+    };
+
+    for (const entry of resolvedEntries) {
+      visit(entry, new Set());
+    }
+
+    for (const entry of sorted) {
+      try {
+        await this.registerPlugin(entry.def, {
+          trustTier: "third-party",
+          sourceUrl: entry.url,
+          cachedSource: entry.cachedSource,
+          forceEnable: entry.forceEnable,
+        });
+      } catch (err) {
+        console.warn(`[KeystonePluginHost] Could not register third-party plugin '${entry.id}':`, err);
       }
     }
   }

@@ -2236,6 +2236,264 @@ test("Round 7.4: Host-managed executeSlashCommand, async tool/command fault circ
   }
 });
 
+test("Round 8: Third-party spoofing protection, deactivate timeout guard, circuit-breaker dependent cascade & out-of-order URL dependency restoration", async () => {
+  const prevStorage = (globalThis as Record<string, unknown>).localStorage;
+  const mockStore = new Map<string, string>();
+  (globalThis as Record<string, unknown>).localStorage = {
+    get length() {
+      return mockStore.size;
+    },
+    key(idx: number) {
+      return Array.from(mockStore.keys())[idx] ?? null;
+    },
+    getItem(k: string) {
+      return mockStore.get(k) ?? null;
+    },
+    setItem(k: string, v: string) {
+      mockStore.set(k, String(v));
+    },
+    removeItem(k: string) {
+      mockStore.delete(k);
+    },
+  };
+
+  try {
+    const snap = createMockSnapshot();
+    const env = createMockEnvironment(snap);
+    const host = new KeystonePluginHost(env);
+    host.registerBuiltinPlugins([...createBuiltinCorePlugins(), createRiskRadarExtensionPlugin()]);
+    await host.setThirdPartyEnabled(true);
+
+    // 1. Third-party plugin cannot impersonate `builtin.*` or overwrite existing `builtin` / `official` plugins
+    await assert.rejects(
+      async () => {
+        await host.registerPlugin(
+          defineKeystonePlugin({
+            manifest: {
+              id: "builtin.spoofed",
+              name: "Spoofed Builtin",
+              version: "1.0.0",
+              description: "Attempts builtin namespace spoofing",
+              slots: [],
+            },
+            activate() {},
+          }),
+          { trustTier: "third-party" },
+        );
+      },
+      /\[Security Violation\]/,
+      "Third-party plugin must be blocked from using reserved 'builtin.*' namespace",
+    );
+
+    await assert.rejects(
+      async () => {
+        await host.registerPlugin(
+          defineKeystonePlugin({
+            manifest: {
+              id: "ext.risk-radar",
+              name: "Spoofed Official",
+              version: "9.9.9",
+              description: "Attempts to overwrite official plugin",
+              slots: [],
+            },
+            activate() {},
+          }),
+          { trustTier: "third-party" },
+        );
+      },
+      /\[Security Violation\]/,
+      "Third-party plugin must be blocked from overwriting an official plugin",
+    );
+
+    // 2. Deactivation timeout guard prevents a hung `deactivate()` from deadlocking uninstall/disable
+    await host.registerPlugin(
+      defineKeystonePlugin({
+        manifest: {
+          id: "thirdparty.hung-deactivate",
+          name: "Hung Deactivate Plugin",
+          version: "1.0.0",
+          description: "Hangs in deactivate",
+          trustTier: "third-party",
+          activationTimeoutMs: 40,
+          slots: [],
+        },
+        activate() {},
+        async deactivate() {
+          await new Promise<void>(() => {
+            // Never resolves
+          });
+        },
+      }),
+      { trustTier: "third-party", forceEnable: true },
+    );
+
+    assert.strictEqual(host.getPlugin("thirdparty.hung-deactivate")?.active, true);
+    const uninstalled = await host.uninstallPlugin("thirdparty.hung-deactivate");
+    assert.strictEqual(
+      uninstalled,
+      true,
+      "Hung deactivate() must time out cleanly without deadlocking uninstallPlugin",
+    );
+    assert.strictEqual(host.getPlugin("thirdparty.hung-deactivate"), undefined);
+
+    // 3. Circuit breaker cascade-suspends dependent plugins to 'standby', and reloadPlugin self-heals both
+    let providerShouldThrow = true;
+    await host.registerPlugin(
+      defineKeystonePlugin({
+        manifest: {
+          id: "ext.cb-provider",
+          name: "CB Provider",
+          version: "1.0.0",
+          description: "Provides service and event listener",
+          slots: [],
+        },
+        activate(ctx) {
+          ctx.registerService("service.cb-test", { ok: true });
+          ctx.canvas.onGraphChange(() => {
+            if (providerShouldThrow) {
+              throw new Error("Provider graphChange boom");
+            }
+          });
+        },
+      }),
+    );
+
+    await host.registerPlugin(
+      defineKeystonePlugin({
+        manifest: {
+          id: "ext.cb-consumer",
+          name: "CB Consumer",
+          version: "1.0.0",
+          description: "Depends on ext.cb-provider",
+          dependencies: ["ext.cb-provider"],
+          slots: ["command"],
+        },
+        activate(ctx) {
+          ctx.registerCommand({
+            id: "ext.cb-consumer.ping",
+            title: "Ping",
+            run: () => {},
+          });
+        },
+      }),
+    );
+
+    assert.strictEqual(host.getPlugin("ext.cb-provider")?.active, true);
+    assert.strictEqual(host.getPlugin("ext.cb-consumer")?.active, true);
+
+    // Trigger 3 consecutive event listener faults on `ext.cb-provider`
+    for (let i = 0; i < KeystonePluginHost.MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK; i++) {
+      host.emitGraphChange(snap);
+    }
+
+    assert.strictEqual(host.getPlugin("ext.cb-provider")?.state, "circuit-broken");
+    assert.strictEqual(host.getPlugin("ext.cb-provider")?.active, false);
+    assert.strictEqual(
+      host.getPlugin("ext.cb-consumer")?.active,
+      false,
+      "Dependent plugin must be cascade-suspended when its provider trips the circuit breaker",
+    );
+    assert.strictEqual(host.getPlugin("ext.cb-consumer")?.state, "standby");
+    assert.strictEqual(host.commands.has("ext.cb-consumer.ping"), false);
+
+    // Fix provider and reload -> both provider AND standby consumer must self-heal to 'active'!
+    providerShouldThrow = false;
+    const reloaded = await host.reloadPlugin("ext.cb-provider");
+    assert.strictEqual(reloaded, true);
+    assert.strictEqual(host.getPlugin("ext.cb-provider")?.active, true);
+    assert.strictEqual(
+      host.getPlugin("ext.cb-consumer")?.active,
+      true,
+      "Standby dependent plugin must automatically re-activate when circuit-broken provider is reloaded",
+    );
+    assert.strictEqual(host.commands.has("ext.cb-consumer.ping"), true);
+
+    // 4. Out-of-order third-party dependency chain restoration in `restorePersistedThirdPartyPlugins`
+    const childCode = `
+      export default defineKeystonePlugin({
+        manifest: {
+          id: "thirdparty.dep-child",
+          name: "Dep Child",
+          version: "1.0.0",
+          description: "Depends on thirdparty.dep-parent",
+          dependencies: ["thirdparty.dep-parent"],
+          slots: ["command"],
+        },
+        activate(ctx) {
+          const svc = ctx.getService("service.dep-parent");
+          if (!svc) throw new Error("Parent service missing");
+          ctx.registerCommand({ id: "thirdparty.dep-child.cmd", title: "Child Cmd", run() {} });
+        }
+      });
+    `;
+    const parentCode = `
+      export default defineKeystonePlugin({
+        manifest: {
+          id: "thirdparty.dep-parent",
+          name: "Dep Parent",
+          version: "1.0.0",
+          description: "Provides service.dep-parent",
+          slots: [],
+        },
+        activate(ctx) {
+          ctx.registerService("service.dep-parent", { ready: true });
+        }
+      });
+    `;
+
+    // Persist child BEFORE parent in `installedThirdPartyUrls`
+    mockStore.set(
+      "keystone_plugin_registry_v1",
+      JSON.stringify({
+        thirdPartyEnabled: true,
+        enabledMap: {
+          "thirdparty.dep-child": true,
+          "thirdparty.dep-parent": true,
+        },
+        installedThirdPartyUrls: [
+          {
+            id: "thirdparty.dep-child",
+            url: "https://example.com/dep-child.js",
+            name: "Dep Child",
+            version: "1.0.0",
+            description: "",
+            slots: ["command"],
+            cachedSource: childCode,
+            installedAt: "2026-10-26",
+          },
+          {
+            id: "thirdparty.dep-parent",
+            url: "https://example.com/dep-parent.js",
+            name: "Dep Parent",
+            version: "1.0.0",
+            description: "",
+            slots: [],
+            cachedSource: parentCode,
+            installedAt: "2026-10-26",
+          },
+        ],
+      }),
+    );
+
+    const restoredHost = new KeystonePluginHost(env);
+    await restoredHost.restorePersistedThirdPartyPlugins();
+    assert.strictEqual(
+      restoredHost.getPlugin("thirdparty.dep-parent")?.active,
+      true,
+      "Parent third-party plugin must restore and activate",
+    );
+    assert.strictEqual(
+      restoredHost.getPlugin("thirdparty.dep-child")?.active,
+      true,
+      "Child third-party plugin persisted before parent must still restore in topological order and activate",
+    );
+    assert.strictEqual(restoredHost.commands.has("thirdparty.dep-child.cmd"), true);
+  } finally {
+    (globalThis as Record<string, unknown>).localStorage = prevStorage;
+  }
+});
+
+
 
 
 

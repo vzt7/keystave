@@ -190,12 +190,21 @@ export interface PluginEventMap {
 }
 
 export class PluginEventBus {
-  private listeners = new Map<keyof PluginEventMap, Set<(payload: unknown) => void>>();
+  private listeners = new Map<
+    keyof PluginEventMap,
+    Set<{ cb: (payload: unknown) => void; pluginId?: string }>
+  >();
+  private onPluginError?: (pluginId: string, slotName: string, err: unknown) => void;
+
+  constructor(onPluginError?: (pluginId: string, slotName: string, err: unknown) => void) {
+    this.onPluginError = onPluginError;
+  }
 
   on<K extends keyof PluginEventMap>(
     event: K,
     cb: (payload: PluginEventMap[K]) => void,
     store?: DisposableStore,
+    pluginId?: string,
   ): Disposable {
     if (store?.disposed) {
       return { dispose: () => {} };
@@ -205,11 +214,11 @@ export class PluginEventBus {
       set = new Set();
       this.listeners.set(event, set);
     }
-    const wrapped = cb as (payload: unknown) => void;
-    set.add(wrapped);
+    const entry = { cb: cb as (payload: unknown) => void, pluginId };
+    set.add(entry);
     const disp: Disposable = {
       dispose: () => {
-        this.listeners.get(event)?.delete(wrapped);
+        this.listeners.get(event)?.delete(entry);
       },
     };
     return store ? store.add(disp) : disp;
@@ -218,10 +227,21 @@ export class PluginEventBus {
   emit<K extends keyof PluginEventMap>(event: K, payload: PluginEventMap[K]): void {
     const set = this.listeners.get(event);
     if (!set) return;
-    for (const cb of set) {
+    for (const entry of Array.from(set)) {
       try {
-        cb(payload);
+        const res = entry.cb(payload) as unknown;
+        if (res && typeof (res as Promise<unknown>).catch === "function") {
+          (res as Promise<unknown>).catch((err) => {
+            if (entry.pluginId) {
+              this.onPluginError?.(entry.pluginId, `event.${String(event)}`, err);
+            }
+            console.warn(`[KeystonePluginHost] Async ${String(event)} listener error:`, err);
+          });
+        }
       } catch (err) {
+        if (entry.pluginId) {
+          this.onPluginError?.(entry.pluginId, `event.${String(event)}`, err);
+        }
         console.warn(`[KeystonePluginHost] ${String(event)} listener error:`, err);
       }
     }

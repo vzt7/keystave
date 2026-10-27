@@ -1428,6 +1428,7 @@ export function resolveBottomDockTabSummary(
 }
 
 export function setActiveBottomDockTab(tabId: string) {
+  const prevTab = activeBottomDockTab;
   const normalizedTab = (tabId || "timeline").trim() || "timeline";
   activeBottomDockTab = normalizedTab;
   const dockEl = document.getElementById("aeon-scrubber-dock");
@@ -1466,9 +1467,11 @@ export function setActiveBottomDockTab(tabId: string) {
       });
     summaryContainer.setAttribute("data-has-summary", matchedHasContent ? "true" : "false");
   }
-  const dockExt = pluginHost?.bottomDockTabs.get(normalizedTab)?.ext;
-  dockExt?.onOpen?.();
-  dockExt?.onActivate?.();
+  if (prevTab !== normalizedTab) {
+    pluginHost?.notifyTabLifecycle("bottomDock.tab", prevTab, "close");
+  }
+  pluginHost?.notifyTabLifecycle("bottomDock.tab", normalizedTab, "open");
+  pluginHost?.notifyTabLifecycle("bottomDock.tab", normalizedTab, "activate");
   pluginHost?.refreshActiveDynamicPanels();
 }
 
@@ -3269,7 +3272,7 @@ export function closeRightDrawer(
   const prevOpen = rightDrawerState.isOpen;
   const nextState = applyRightDrawerState("close", options.persist ?? true);
   if (prevOpen && !nextState.isOpen) {
-    pluginHost?.rightDrawerTabs.get(rightPanelView)?.ext.onClose?.();
+    pluginHost?.notifyTabLifecycle("rightDrawer.tab", rightPanelView, "close");
   }
   return nextState;
 }
@@ -3382,6 +3385,7 @@ function loadSidebarStateFromStorage() {
 }
 
 export function setActiveSidebarTab(tab: SidebarTabId, persist = true) {
+  const prevTab = activeSidebarTab;
   activeSidebarTab = tab;
   const sidebarEl = document.getElementById("obsidian-sidebar");
   if (sidebarEl) {
@@ -3391,9 +3395,11 @@ export function setActiveSidebarTab(tab: SidebarTabId, persist = true) {
       panel.hidden = !isMatch;
     });
   }
-  const sbExt = pluginHost?.sidebarTabs.get(tab)?.ext;
-  sbExt?.onOpen?.();
-  sbExt?.onActivate?.();
+  if (prevTab !== tab) {
+    pluginHost?.notifyTabLifecycle("sidebar.tab", prevTab, "close");
+  }
+  pluginHost?.notifyTabLifecycle("sidebar.tab", tab, "open");
+  pluginHost?.notifyTabLifecycle("sidebar.tab", tab, "activate");
   pluginHost?.refreshActiveDynamicPanels();
   syncStageToggleButtons();
   if (persist) {
@@ -6720,11 +6726,10 @@ export function setRightPanelView(view: RightPanelView) {
     bar.classList.toggle("active", bar.dataset.for === view);
   });
   if (prevView !== view) {
-    pluginHost?.rightDrawerTabs.get(prevView)?.ext.onClose?.();
+    pluginHost?.notifyTabLifecycle("rightDrawer.tab", prevView, "close");
   }
-  const rwExt = pluginHost?.rightDrawerTabs.get(view)?.ext;
-  rwExt?.onOpen?.();
-  rwExt?.onActivate?.();
+  pluginHost?.notifyTabLifecycle("rightDrawer.tab", view, "open");
+  pluginHost?.notifyTabLifecycle("rightDrawer.tab", view, "activate");
   pluginHost?.refreshActiveDynamicPanels();
   syncDrawerViewSegSlider(true);
   syncStageToggleButtons();

@@ -65,6 +65,25 @@ export class PluginDomMounter {
     this.lastRenderedPanelSignatures.delete(panelKey);
   }
 
+  private invokeSafeCallback(
+    pluginId: string | undefined,
+    slotName: string,
+    fn: () => unknown,
+  ): void {
+    try {
+      const res = fn();
+      if (res && typeof (res as Promise<unknown>).catch === "function") {
+        (res as Promise<unknown>).catch((err) => {
+          if (pluginId) this.onPluginError?.(pluginId, slotName, err);
+          console.warn(`[KeystonePluginHost] Async error in ${slotName} (${pluginId}):`, err);
+        });
+      }
+    } catch (err) {
+      if (pluginId) this.onPluginError?.(pluginId, slotName, err);
+      console.warn(`[KeystonePluginHost] Error in ${slotName} (${pluginId}):`, err);
+    }
+  }
+
   private invokePanelRenderWithTeardown(
     panelKey: string,
     signature: string,
@@ -356,7 +375,7 @@ export class PluginDomMounter {
             actBtn.innerHTML = `${act.icon ? `<span class="ks-icon">${resolvePluginIconSvg(act.icon)}</span>` : ""}<span>${escapePluginHtml(actLabel)}</span>`;
             actBtn.addEventListener("click", (e) => {
               e.stopPropagation();
-              act.onClick();
+              this.invokeSafeCallback(pluginId, "sidebar.tab", () => act.onClick());
               this.refreshActiveDynamicPanels(true);
             });
             actionsWrap.appendChild(actBtn);
@@ -476,7 +495,8 @@ export class PluginDomMounter {
 
           card.addEventListener("click", () => {
             if (item.onClick) {
-              item.onClick();
+              const ownerId = pluginId ?? this.slots.sidebarTabs.get(ext.id)?.pluginId;
+              this.invokeSafeCallback(ownerId, "sidebar.tab", () => item.onClick!());
               return;
             }
             if (item.canvasLink?.nodeId) {
@@ -526,6 +546,7 @@ export class PluginDomMounter {
 
   unmountDynamicSidebarTabDom(tabId: string): void {
     this.runAndClearPanelTeardown(`sidebar:${tabId}`);
+    this.sidebarFilterQueries.delete(tabId);
     if (typeof document === "undefined") return;
     const sidebarEl = document.getElementById("obsidian-sidebar");
     const btn = document.querySelector<HTMLElement>(
@@ -598,7 +619,7 @@ export class PluginDomMounter {
         btn.dataset.pluginId = pluginId;
         btn.addEventListener("click", (e) => {
           e.stopPropagation();
-          ext.onClick();
+          this.invokeSafeCallback(pluginId, "sidebar.headerAction", () => ext.onClick());
         });
         actionsHost.appendChild(btn);
       }
@@ -648,7 +669,14 @@ export class PluginDomMounter {
         });
       }
       this.insertTabButtonByOrder(tabsEl, tabBtn, orderVal);
-      const badgeVal = ext.badgeCount ? ext.badgeCount(snap) : null;
+      let badgeVal: string | number | null | undefined = null;
+      if (ext.badgeCount) {
+        try {
+          badgeVal = ext.badgeCount(snap);
+        } catch (err) {
+          this.onPluginError?.(pluginId, "bottomDock.tab", err);
+        }
+      }
       const showBadge =
         badgeVal !== null && badgeVal !== undefined && badgeVal !== 0 && badgeVal !== "0";
       tabBtn.innerHTML = `
@@ -671,7 +699,11 @@ export class PluginDomMounter {
         summaryWrapEl.appendChild(sumItem);
       }
       if (isNewSum && ext.resolveSummary) {
-        this.populateBottomDockSummaryEl(sumItem, ext.id, ext.resolveSummary(snap, lang));
+        try {
+          this.populateBottomDockSummaryEl(sumItem, ext.id, ext.resolveSummary(snap, lang));
+        } catch (err) {
+          this.onPluginError?.(pluginId, "bottomDock.tab", err);
+        }
       }
 
       let panelEl = innerDrawerEl.querySelector<HTMLElement>(
@@ -688,9 +720,13 @@ export class PluginDomMounter {
         innerDrawerEl.appendChild(panelEl);
         if (ext.renderPanel) {
           const baseSig = this.computeDynamicPanelRenderSignature(snap, lang);
-          this.invokePanelRenderWithTeardown(`dock:${ext.id}`, baseSig, () =>
-            ext.renderPanel!(panelEl!, snap, lang),
-          );
+          try {
+            this.invokePanelRenderWithTeardown(`dock:${ext.id}`, baseSig, () =>
+              ext.renderPanel!(panelEl!, snap, lang),
+            );
+          } catch (err) {
+            this.onPluginError?.(pluginId, "bottomDock.tab", err);
+          }
         }
       }
     }
@@ -790,7 +826,11 @@ export class PluginDomMounter {
         actionsEl.dataset.pluginId = pluginId;
         headEl.appendChild(actionsEl);
         if (ext.renderHeaderActions) {
-          ext.renderHeaderActions(actionsEl, snap, lang);
+          try {
+            ext.renderHeaderActions(actionsEl, snap, lang);
+          } catch (err) {
+            this.onPluginError?.(pluginId, "rightDrawer.tab", err);
+          }
         }
       }
 
@@ -806,9 +846,13 @@ export class PluginDomMounter {
         bodyEl.appendChild(viewEl);
         if (ext.renderView) {
           const baseSig = this.computeDynamicPanelRenderSignature(snap, lang);
-          this.invokePanelRenderWithTeardown(`drawer:${ext.id}`, baseSig, () =>
-            ext.renderView!(viewEl!, snap, lang),
-          );
+          try {
+            this.invokePanelRenderWithTeardown(`drawer:${ext.id}`, baseSig, () =>
+              ext.renderView!(viewEl!, snap, lang),
+            );
+          } catch (err) {
+            this.onPluginError?.(pluginId, "rightDrawer.tab", err);
+          }
         }
       }
     }
@@ -873,7 +917,9 @@ export class PluginDomMounter {
         btn.addEventListener("click", (e) => {
           e.stopPropagation();
           const snap = this.env.getSnapshot();
-          ext.onClick(snap.active_file_path ?? "", this.getActiveFileLiveContent(snap));
+          this.invokeSafeCallback(pluginId, "editor.headerAction", () =>
+            ext.onClick(snap.active_file_path ?? "", this.getActiveFileLiveContent(snap)),
+          );
         });
         docActionsBar.insertBefore(btn, docActionsBar.firstChild);
       }
@@ -979,13 +1025,20 @@ export class PluginDomMounter {
         btn.dataset.pluginId = pluginId;
         btn.addEventListener("click", (e) => {
           e.stopPropagation();
-          ext.onClick();
+          this.invokeSafeCallback(pluginId, "canvas.toolbar", () => ext.onClick());
           this.syncCanvasToolbarDomSlots(this.env.getLang());
         });
         toolbarRight.insertBefore(btn, toolbarRight.firstChild);
       }
       const labelText = resolveLocalizedText(ext.label, lang);
-      const isActive = ext.active ? ext.active() : false;
+      let isActive = false;
+      if (ext.active) {
+        try {
+          isActive = Boolean(ext.active());
+        } catch (err) {
+          this.onPluginError?.(pluginId, "canvas.toolbar", err);
+        }
+      }
       btn.classList.toggle("active", isActive);
       btn.dataset.active = isActive ? "true" : "false";
       btn.title = labelText;
@@ -1090,9 +1143,13 @@ export class PluginDomMounter {
     const confirmBtn = backdrop.querySelector<HTMLButtonElement>("[data-plugin-modal-confirm]");
     if (confirmBtn && options.onConfirm) {
       confirmBtn.addEventListener("click", async () => {
-        const shouldClose = await options.onConfirm!(backdrop);
-        if (shouldClose !== false) {
-          closeModal();
+        try {
+          const shouldClose = await options.onConfirm!(backdrop);
+          if (shouldClose !== false) {
+            closeModal();
+          }
+        } catch (err) {
+          this.onPluginError?.(pluginId, "ui.modal", err);
         }
       });
     }

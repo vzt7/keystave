@@ -8577,6 +8577,48 @@ export function renderSettingsPluginsManager() {
           ? `<div class="ks-plugin-card-standby" data-plugin-standby="${escapeHtml(def.id)}">${zh ? "已配置启用 · 需开启上方「允许加载第三方插件」总开关后挂载" : "Enabled · Turn on 'Allow Third-Party Plugins' above to activate"}</div>`
           : "";
 
+      const settingsSchema = def.settingsSchema ?? [];
+      const settingsHtml =
+        record.active && settingsSchema.length > 0 && pluginHost
+          ? `<div class="ks-plugin-card-settings" data-plugin-settings-for="${escapeHtml(def.id)}">
+              ${settingsSchema
+                .map((field) => {
+                  const fLabel = resolveLocalizedText(
+                    field.label,
+                    currentLang === "en" ? "en" : "zh",
+                  );
+                  const curVal = pluginHost!.getPluginSetting(def.id, field.key, field.default);
+                  if (field.type === "boolean") {
+                    const checked = Boolean(curVal);
+                    return `<label class="ks-plugin-setting-item">
+                      <span>${escapeHtml(fLabel)}</span>
+                      <input type="checkbox" data-plugin-setting-plugin="${escapeHtml(def.id)}" data-plugin-setting-key="${escapeHtml(field.key)}" data-plugin-setting-type="boolean" ${checked ? "checked" : ""} />
+                    </label>`;
+                  }
+                  if (field.type === "select" && field.options) {
+                    const optsHtml = field.options
+                      .map((o) => {
+                        const oLabel = resolveLocalizedText(
+                          o.label,
+                          currentLang === "en" ? "en" : "zh",
+                        );
+                        return `<option value="${escapeHtml(o.value)}" ${String(curVal) === o.value ? "selected" : ""}>${escapeHtml(oLabel)}</option>`;
+                      })
+                      .join("");
+                    return `<label class="ks-plugin-setting-item">
+                      <span>${escapeHtml(fLabel)}</span>
+                      <select class="ks-input" data-plugin-setting-plugin="${escapeHtml(def.id)}" data-plugin-setting-key="${escapeHtml(field.key)}" data-plugin-setting-type="select">${optsHtml}</select>
+                    </label>`;
+                  }
+                  return `<label class="ks-plugin-setting-item">
+                    <span>${escapeHtml(fLabel)}</span>
+                    <input type="number" class="ks-input" style="width:68px;padding:2px 6px;" data-plugin-setting-plugin="${escapeHtml(def.id)}" data-plugin-setting-key="${escapeHtml(field.key)}" data-plugin-setting-type="number" value="${escapeHtml(String(curVal ?? field.default))}" ${typeof field.min === "number" ? `min="${field.min}"` : ""} ${typeof field.max === "number" ? `max="${field.max}"` : ""} ${typeof field.step === "number" ? `step="${field.step}"` : ""} />
+                  </label>`;
+                })
+                .join("")}
+            </div>`
+          : "";
+
       return `<div class="ks-plugin-card plugin-item-card ${record.active ? "is-active" : "is-disabled"}" data-plugin-id="${escapeHtml(def.id)}" data-enabled="${isEnabled ? "true" : "false"}" data-active="${record.active ? "true" : "false"}">
         <div class="ks-plugin-card-head plugin-item-top">
           <div class="ks-plugin-card-title-row plugin-item-title-row">
@@ -8593,6 +8635,7 @@ export function renderSettingsPluginsManager() {
         </div>
         <div class="ks-plugin-card-desc plugin-desc">${escapeHtml(desc)}</div>
         ${errorBannerHtml}
+        ${settingsHtml}
         ${slots ? `<div class="ks-plugin-card-slots plugin-slots-row">${slots}</div>` : ""}
       </div>`;
     })
@@ -8652,6 +8695,27 @@ export function renderSettingsPluginsManager() {
       showToast(zh ? `已卸载插件 ${pid}` : `Uninstalled ${pid}`, "PLUGIN");
     };
   });
+
+  listEl
+    .querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-plugin-setting-plugin]")
+    .forEach((inp) => {
+      inp.onchange = () => {
+        const pid = inp.dataset.pluginSettingPlugin;
+        const key = inp.dataset.pluginSettingKey;
+        const typ = inp.dataset.pluginSettingType;
+        if (!pid || !key || !pluginHost) return;
+        const rawVal =
+          typ === "boolean"
+            ? (inp as HTMLInputElement).checked
+            : typ === "number"
+              ? Number(inp.value)
+              : inp.value;
+        const saved = pluginHost.setPluginSetting(pid, key, rawVal);
+        if (typ === "number") {
+          inp.value = String(saved);
+        }
+      };
+    });
 }
 
 export function initSettingsPluginsInteractions() {

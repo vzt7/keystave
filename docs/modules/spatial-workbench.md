@@ -86,13 +86,17 @@
 
 ---
 
-## 2. Plugin-First Microkernel Architecture (`pluginSystem.ts` & Slot System)
+## 2. Plugin-First Microkernel Architecture (`pluginSystem.ts` & `src/plugins/*`)
 
-To support custom analytical capabilities, domain metrics, and external integrations without modifying Keystone core, the workbench implements a microkernel **Plugin-First Slot Architecture**:
+To support custom analytical capabilities, domain metrics, and external integrations without modifying Keystone core, the workbench implements a modular microkernel **Plugin-First Slot Architecture** separated into:
+- [`apps/desktop/src/pluginSystem.ts`](../../apps/desktop/src/pluginSystem.ts): Microkernel Host (`KeystonePluginHost`), SDK Contracts (`PluginContext`, `VaultBridge`, `PluginSettingsBridge`, `CanvasBridge`, `EditorBridge`, `AgentBridge`, `UiBridge`), capability enforcement, and DOM slot mounters.
+- [`apps/desktop/src/plugins/builtinCorePlugins.ts`](../../apps/desktop/src/plugins/builtinCorePlugins.ts): Built-in core domain plugins (`createBuiltinCorePlugins`) and protected static core slot ID registry (`BUILTIN_STATIC_SLOT_IDS`).
+- [`apps/desktop/src/plugins/riskRadarPlugin.ts`](../../apps/desktop/src/plugins/riskRadarPlugin.ts): Official Causal Risk Radar & Epistemic Audit extension (`createRiskRadarExtensionPlugin`, `evaluateSceneRiskAssessments`, `evaluateSceneNodeDegrees`).
+- [`apps/desktop/src/plugins/presetUrlPlugins.ts`](../../apps/desktop/src/plugins/presetUrlPlugins.ts): Sample URL extensions (`createDemoUrlCausalHeatmapPlugin`, `createDemoUrlEvidenceMatrixPlugin`, `resolvePresetUrlPluginDefinition`).
 
-### 1. Extension Slots & Registration API
+### 1. Extension Slots, Domain Bridges & Registration API
 
-Plugins register capabilities against formal slot contracts via `PluginContext` (all automatically tracked in `ctx.subscriptions` for deterministic teardown):
+Plugins register capabilities against formal slot contracts via `PluginContext` (all automatically tracked in `ctx.subscriptions` for deterministic ownership-checked teardown) and interact with the workbench through 7 typed domain bridges (`ctx.vault`, `ctx.settings`, `ctx.canvas`, `ctx.editor`, `ctx.agent`, `ctx.ui`, `ctx.storage`):
 
 | Slot Kind | Target Container | Contract & Registration Method |
 | :--- | :--- | :--- |
@@ -112,13 +116,20 @@ Plugins register capabilities against formal slot contracts via `PluginContext` 
 | `agent.tool` | AI Copilot Runtime (`KeystonePiAgentRuntime`) | `ctx.registerAgentTool(ext)`: Custom callable agent tool (e.g. `audit_causal_risk`), dynamically bridged into `@mariozechner/pi-agent-core` (`setDynamicPluginTools`), auto-discovered in `/` autocomplete (`buildSlashPopoverItems`), and invocable via natural language, `/tool <name>`, or `/<name>`. |
 | `command` | Global Shortcuts & `/cmd <id>` | `ctx.registerCommand(ext)`: Registers global workbench commands (`executeCommand`, `matchAndExecuteShortcut` keyboard binding with macOS `Option`/`Alt` `ev.code` normalization and error isolation, and `/cmd <id>` in Copilot). |
 
-### 2. Performance, Isolation & Lifecycle Guarantees
+- **`VaultBridge` (`ctx.vault`)**: Provides indexed O(1)/O(V+E) domain graph and file queries (`getNode`, `getNodes(filter)`, `getEdges(nodeId)`, `getUpstreamIds(nodeId)`, `getDownstreamIds(nodeId)`, `searchNodes(query)`, `listFiles(kind)`, `getRiskAssessment(nodeId)`) so plugins never need to manually normalize `#node-id` prefixes or traverse raw `snap.scene.edges`.
+- **Declarative `settingsSchema` & `PluginSettingsBridge` (`ctx.settings`)**: Plugins declare typed configuration fields (`boolean`, `number` with `min`/`max`/`step` clamping, `select`, `string`) in `manifest.settingsSchema`. The host automatically persists values in `ctx.storage`, triggers reactive `ctx.settings.onChange` callbacks, invalidates decorator/risk memo caches (`clearRiskAssessmentMemoCache`), and renders interactive settings controls directly inside each plugin's card in `#settings-pane-plugins`.
 
+### 2. Performance, Capability Enforcement & Lifecycle Guarantees
+
+- **Manifest Slot Capability Enforcement & Core Slot ID Protection (`assertSlotCapabilityAndOwnership`, `BUILTIN_STATIC_SLOT_IDS`)**:
+  - Third-party plugins attempting to register a slot kind not declared in `manifest.slots` (or attempting to mutate editor buffers via `ctx.editor.replaceActiveFileBody` / `insertTextAtCursor` without declaring a write-capable slot) fail immediately with `[Capability Denied]`.
+  - Non-builtin plugins are strictly blocked from overwriting core static workbench slot IDs (`docs`, `entities`, `mutations`, `timeline`, `what-if`, `doc`, `agent`) with `[Protected Slot ID]`, and cross-plugin slot ID collisions are rejected with `[Slot ID Collision]`. All slot disposal callbacks verify `existing.pluginId === pluginId` so a failed or deactivated plugin never tears down another plugin's active slot.
+- **120fps Runtime Fault Circuit Breaker (`recordPluginHookError`, `MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK = 3`)**: Tracks consecutive runtime exceptions thrown by non-builtin plugins inside high-frequency render/evaluation hooks (`evaluateNodeDecorators`, `evaluateCardActionChips`, `evaluateOverviewKpis`, `evaluateLayoutOffsets`, `drawCanvasOverlays`). After 3 consecutive failures, the host automatically trips the circuit breaker, deactivates the faulty plugin, disposes its subscriptions, and surfaces `[Circuit Breaker] Auto-disabled after 3 runtime errors: ...` on the plugin card in Settings.
 - **Synchronous Core Boot Batching (`registerBuiltinPlugins`)**: Built-in and official plugins with synchronous `activate(ctx)` hooks activate immediately without microtask deferral and batch their startup `savePersistedState()` and `notifyRegistryChanged()` notifications into a single pass.
-- **Snapshot-Level Memoization (`evaluateSceneRiskAssessments`, `evaluateSceneNodeDegrees`, `evaluateNodeDecorators`, `evaluateCardActionChips`)**: Keyed by `computeSnapshotCacheSignature(snap, lang)` and `pluginRegistryVersion` (`getRegistryVersion()`) so 120fps 2D/3D canvas render loops perform $O(1)$ cache hits instead of $O(N^2)$ per-frame graph traversals.
+- **Snapshot-Level Memoization (`evaluateSceneRiskAssessments`, `evaluateSceneNodeDegrees`, `evaluateNodeDecorators`, `evaluateCardActionChips`)**: Keyed by `computeSnapshotCacheSignature(snap, lang)`, `pluginRegistryVersion` (`getRegistryVersion()`), and live `RiskEvaluationThresholds` so 120fps 2D/3D canvas render loops perform $O(1)$ cache hits instead of $O(N^2)$ per-frame graph traversals.
 - **Decoupled Slot Mounting vs. Dirty-Checked Panel Refresh (`syncDynamicDomSlots`, `refreshActiveDynamicPanels`, `ctx.ui.refreshPanels()`)**: `syncDynamicDomSlots()` mounts DOM containers in deterministic `ext.order` sequence (`insertTabButtonByOrder` / `data-tab-order`) and updates localized titles, search placeholders, and header action labels across `zh` ⇄ `en`, while `refreshActiveDynamicPanels()` checks `computeDynamicPanelRenderSignature` and only re-renders currently visible panels when the snapshot or selection changes, invoking any returned cleanup function (`panelTeardowns`) before re-rendering or unmounting.
 - **Multi-Plugin Spotlight Ownership Isolation (`spotlightOwnerPluginId` & `isSpotlightOwner`)**: Tracks which plugin currently owns the canvas spotlight so deactivating or clearing spotlight in one plugin never wipes another active plugin's spotlight, and plugins automatically resync their toolbar toggle state if spotlight ownership changes.
-- **Sanitized HTML & Modal Rendering (`escapePluginHtml`, `sanitizePluginHtmlFragment`, `formatPluginAgentMarkdownToHtml`)**: All dynamic node contents, titles, subtitles, badges, modal dialogs (`ctx.ui.openModal` with `.open` class and `Escape` dismissal), and agent markdown responses rendered into plugin DOM panels are HTML-escaped and sanitized against XSS.
+- **Sanitized HTML, Modal Rendering & Uninstall Storage GC (`escapePluginHtml`, `sanitizePluginHtmlFragment`, `formatPluginAgentMarkdownToHtml`, `purgePluginStorage`)**: All dynamic node contents, titles, subtitles, badges, modal dialogs (`ctx.ui.openModal` with `.open` class and `Escape` dismissal), and agent markdown responses rendered into plugin DOM panels are HTML-escaped and sanitized against XSS. Uninstalling a plugin (`uninstallPlugin`) automatically garbage-collects all `keystone_plugin_kv::${pluginId}::*` entries from `localStorage`.
 
 ### 3. Built-in Core Plugins & Official Extensions
 

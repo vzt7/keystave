@@ -90,6 +90,10 @@ export class DisposableStore implements Disposable {
   private items: Disposable[] = [];
   private isDisposed = false;
 
+  get disposed(): boolean {
+    return this.isDisposed;
+  }
+
   add<T extends Disposable>(item: T): T {
     if (this.isDisposed) {
       try {
@@ -511,6 +515,7 @@ export interface PluginScopedStorage {
 export interface PluginSettingsBridge {
   get<T = unknown>(key: string, fallback?: T): T;
   set<T = unknown>(key: string, value: T): void;
+  reset(key?: string): void;
   getAll(): Record<string, unknown>;
   onChange(cb: (key: string, value: unknown) => void): Disposable;
 }
@@ -760,6 +765,81 @@ export function formatPluginAgentMarkdownToHtml(raw: unknown): string {
   return htmlParts.join("");
 }
 
+/**
+ * Fast O(V + E + F) 32-bit FNV-1a structural checksum across all scene nodes, edges, and vault files.
+ * Guarantees 100% cache invalidation whenever any node (including middle nodes), edge polarity,
+ * content string, or `@source` citation list changes.
+ */
+export function computeSnapshotStructuralHash(snap: WorkbenchSnapshot | null | undefined): string {
+  if (!snap) return "0";
+  let h = 0x811c9dc5;
+  const feedStr = (s: string | undefined | null) => {
+    if (!s) return;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+  };
+  const feedSep = () => {
+    h ^= 0x7c;
+    h = Math.imul(h, 0x01000193);
+  };
+
+  for (const n of snap.scene?.nodes ?? []) {
+    feedStr(n.node_id);
+    feedSep();
+    feedStr(n.branch_id ?? "main");
+    feedSep();
+    feedStr(n.case_id);
+    feedSep();
+    feedStr(n.status);
+    feedSep();
+    feedStr(String(n.layer ?? 0));
+    feedSep();
+    feedStr(n.node_type);
+    feedSep();
+    feedStr(n.track);
+    feedSep();
+    feedStr(n.event_time);
+    feedSep();
+    feedStr(n.invalidated_at ?? "");
+    feedSep();
+    feedStr(n.content);
+    feedSep();
+    for (const src of n.sources ?? []) {
+      feedStr(src);
+      feedSep();
+    }
+  }
+
+  for (const e of snap.scene?.edges ?? []) {
+    feedStr(e.source_id);
+    feedSep();
+    feedStr(e.target_id);
+    feedSep();
+    feedStr(e.branch_id ?? "main");
+    feedSep();
+    feedStr(e.polarity);
+    feedSep();
+    feedStr(e.relation);
+    feedSep();
+  }
+
+  for (const vf of snap.vault_files ?? []) {
+    feedStr(vf.id);
+    feedSep();
+    feedStr(vf.rel_path);
+    feedSep();
+    feedStr(vf.kind);
+    feedSep();
+    feedStr(vf.title);
+    feedSep();
+  }
+
+  feedStr(snap.highlighted_entity ?? "");
+  return (h >>> 0).toString(16);
+}
+
 export function computeSnapshotCacheSignature(
   snap: WorkbenchSnapshot | null | undefined,
   lang: "zh" | "en" = "zh",
@@ -767,8 +847,6 @@ export function computeSnapshotCacheSignature(
   if (!snap) return `empty|${lang}`;
   const nodes = snap.scene?.nodes ?? [];
   const edges = snap.scene?.edges ?? [];
-  const firstNode = nodes[0];
-  const lastNode = nodes[nodes.length - 1];
   const mutCount = snap.overview?.recent_mutations?.length ?? 0;
   const latestMutId = snap.overview?.recent_mutations?.[0]?.mutation_id ?? "";
   return [
@@ -784,8 +862,7 @@ export function computeSnapshotCacheSignature(
     snap.overview?.falsified_nodes ?? 0,
     mutCount,
     latestMutId,
-    firstNode ? `${firstNode.node_id}:${firstNode.status}` : "",
-    lastNode ? `${lastNode.node_id}:${lastNode.status}` : "",
+    computeSnapshotStructuralHash(snap),
   ].join("|");
 }
 

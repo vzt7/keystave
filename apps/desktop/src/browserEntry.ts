@@ -7398,23 +7398,20 @@ async function submitAgentPrompt(rawText: string, override: AgentIntent | null =
 
     // Check plugin-registered slash commands and agent tools
     if (pluginHost) {
-      for (const [cmdKey, entry] of pluginHost.slashCommands.entries()) {
-        const cleanKey = cmdKey.replace(/^\//, "").toLowerCase();
-        if (cleanKey === token) {
-          try {
-            const out = await entry.ext.execute(remainder, SNAP);
-            pushAgentMessage({
-              role: "agent",
-              htmlBody: `<div class="plugin-agent-response">${formatPluginAgentMarkdownToHtml(out)}</div>`,
-            });
-          } catch (err) {
-            pushAgentMessage({
-              role: "agent",
-              htmlBody: `<p style="color:#F43F5E;">Plugin command error: ${escapeHtml(String(err))}</p>`,
-            });
-          }
-          return;
+      const slashRes = await pluginHost.executeSlashCommand(token, remainder);
+      if (slashRes.executed) {
+        if (slashRes.error) {
+          pushAgentMessage({
+            role: "agent",
+            htmlBody: `<p style="color:#F43F5E;">Plugin command error: ${escapeHtml(slashRes.error)}</p>`,
+          });
+        } else {
+          pushAgentMessage({
+            role: "agent",
+            htmlBody: `<div class="plugin-agent-response">${formatPluginAgentMarkdownToHtml(slashRes.output)}</div>`,
+          });
         }
+        return;
       }
 
       if (token === "tool" && rest.length > 0) {
@@ -7427,7 +7424,9 @@ async function submitAgentPrompt(rawText: string, override: AgentIntent | null =
         if (toolResult.executed) {
           pushAgentMessage({
             role: "agent",
-            htmlBody: `<div class="plugin-agent-response">${formatPluginAgentMarkdownToHtml(toolResult.output)}</div>`,
+            htmlBody: toolResult.error
+              ? `<p style="color:#F43F5E;">Plugin tool error: ${escapeHtml(toolResult.error)}</p>`
+              : `<div class="plugin-agent-response">${formatPluginAgentMarkdownToHtml(toolResult.output)}</div>`,
           });
           return;
         }
@@ -7439,7 +7438,9 @@ async function submitAgentPrompt(rawText: string, override: AgentIntent | null =
         if (toolResult.executed) {
           pushAgentMessage({
             role: "agent",
-            htmlBody: `<div class="plugin-agent-response">${formatPluginAgentMarkdownToHtml(toolResult.output)}</div>`,
+            htmlBody: toolResult.error
+              ? `<p style="color:#F43F5E;">Plugin tool error: ${escapeHtml(toolResult.error)}</p>`
+              : `<div class="plugin-agent-response">${formatPluginAgentMarkdownToHtml(toolResult.output)}</div>`,
           });
           return;
         }
@@ -8532,6 +8533,12 @@ export function renderSettingsPluginsManager() {
       const slots = (def.slots ?? [])
         .map((s) => `<span class="ks-plugin-slot-pill plugin-slot-pill">${escapeHtml(s)}</span>`)
         .join("");
+      const depsHtml = (def.dependencies ?? [])
+        .map(
+          (depId) =>
+            `<span class="ks-plugin-slot-pill plugin-dep-pill" data-plugin-dep="${escapeHtml(depId)}">${zh ? "依赖" : "dep"}: ${escapeHtml(depId)}</span>`,
+        )
+        .join("");
       const authorText = def.author ? ` · ${escapeHtml(def.author)}` : "";
       const verText = def.version ? `v${escapeHtml(def.version)}` : "";
 
@@ -8543,9 +8550,11 @@ export function renderSettingsPluginsManager() {
             ${isEnabled ? (zh ? "已启用" : "Enabled") : (zh ? "已停用" : "Disabled")}
           </button>`;
 
-      const reloadBtnHtml = isUrlPlugin
-        ? `<button type="button" class="ks-btn plugin-ctrl-btn" data-plugin-reload="${escapeHtml(def.id)}" title="${zh ? "从链接重新拉取加载" : "Reload from URL"}">
-            ${zh ? "重新拉取" : "Reload"}
+      const canReloadOrRetry =
+        isUrlPlugin || record.state === "circuit-broken" || record.state === "error";
+      const reloadBtnHtml = canReloadOrRetry
+        ? `<button type="button" class="ks-btn plugin-ctrl-btn" data-plugin-reload="${escapeHtml(def.id)}" title="${isUrlPlugin ? (zh ? "从链接重新拉取加载" : "Reload from URL") : (zh ? "重新激活插件" : "Retry activation")}">
+            ${isUrlPlugin ? (zh ? "重新拉取" : "Reload") : (zh ? "重载恢复" : "Retry")}
           </button>`
         : "";
 
@@ -8626,6 +8635,7 @@ export function renderSettingsPluginsManager() {
                   </label>`;
                 })
                 .join("")}
+              <button type="button" class="ks-btn plugin-ctrl-btn" data-plugin-settings-reset="${escapeHtml(def.id)}" title="${zh ? "恢复此插件默认参数" : "Reset plugin settings to defaults"}">${zh ? "恢复默认" : "Reset"}</button>
             </div>`
           : "";
 
@@ -8646,7 +8656,7 @@ export function renderSettingsPluginsManager() {
         <div class="ks-plugin-card-desc plugin-desc">${escapeHtml(desc)}</div>
         ${errorBannerHtml}
         ${settingsHtml}
-        ${slots ? `<div class="ks-plugin-card-slots plugin-slots-row">${slots}</div>` : ""}
+        ${slots || depsHtml ? `<div class="ks-plugin-card-slots plugin-slots-row">${depsHtml}${slots}</div>` : ""}
       </div>`;
     })
     .join("");
@@ -8726,6 +8736,20 @@ export function renderSettingsPluginsManager() {
         }
       };
     });
+
+  listEl.querySelectorAll<HTMLElement>("[data-plugin-settings-reset]").forEach((btn) => {
+    btn.onclick = (ev) => {
+      ev.stopPropagation();
+      const pid = btn.dataset.pluginSettingsReset;
+      if (!pid || !pluginHost) return;
+      pluginHost.resetPluginSettings(pid);
+      renderSettingsPluginsManager();
+      showToast(
+        zh ? `已恢复插件 ${pid} 默认设置` : `Reset ${pid} settings to defaults`,
+        "PLUGIN",
+      );
+    };
+  });
 }
 
 export function initSettingsPluginsInteractions() {

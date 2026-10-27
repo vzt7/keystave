@@ -69,6 +69,9 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
   const runtimeMode = snapshot.system_tray?.runtime_mode ?? "workbench";
   const isLightweightMcp = runtimeMode === "headless_mcp";
   const mcpCalls = snapshot.system_tray?.mcp_call_count ?? 1;
+  const mcpScope = snapshot.system_tray?.mcp_project_scope ?? "all";
+  const trayBadgeMode = snapshot.system_tray?.tray_icon_status_mode ?? "none";
+  const trayShowMenuStatus = Boolean(snapshot.system_tray?.tray_menu_show_status);
 
   return `
 <div class="keystone-obsidian-ide" data-ui-library="shadcn-editorial-obsidian" data-zero-left-border-highlight="true" data-plugin-architecture="plugin-first-microkernel" data-plugin-slots="sidebar,bottom-dock,right-drawer,canvas,editor,agent,toolbar,overview" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}" data-stage-mode="canvas" data-app-runtime-mode="${runtimeMode}" data-system-tray="builtin-headless-mcp" data-world-profile="${worldProfile}" data-epistemic-funnel="sources-cases-principles" data-i18n-support="zh-CN,en-US">
@@ -132,64 +135,69 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <button data-ipc="set_visual_theme" data-theme="tabletop">Tabletop</button>
         <button data-ipc="set_visual_theme" data-theme="terrain">Terrain</button>
       </div>
-      <div class="ks-system-tray-wrap" id="ks-system-tray-wrap" data-tray-open="false" data-runtime-mode="${runtimeMode}">
+      <div class="ks-system-tray-wrap" id="ks-system-tray-wrap" data-tray-open="false" data-runtime-mode="${runtimeMode}" data-mcp-scope="${mcpScope}" data-tray-badge-mode="${trayBadgeMode}" data-tray-show-status="${trayShowMenuStatus ? "true" : "false"}">
         <button type="button" class="ks-btn ks-system-tray-btn ${isLightweightMcp ? "is-lightweight" : ""}" id="ks-system-tray-btn" data-tray-trigger="true" aria-expanded="false" aria-label="System Tray and Headless MCP Control">
           <i class="ks-tray-status-dot" data-slot="badge-dot"></i>
           <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_plug_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5"/><path d="M15 3v5"/><path d="M6 8h12v4a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Z"/><path d="M12 18v3"/></svg>
           <span id="ks-tray-mode-label" data-i18n="tray.modeWorkbench">${isLightweightMcp ? "轻量 MCP" : "MCP 托盘"}</span>
-          <span class="ks-tray-call-pill" id="ks-tray-call-pill">${mcpCalls}</span>
+          <span class="ks-tray-call-pill" id="ks-tray-call-pill" ${trayBadgeMode === "none" ? "hidden" : ""}>${mcpCalls}</span>
         </button>
         <div class="ks-system-tray-popover" id="ks-system-tray-popover" role="dialog" aria-label="System Tray Management Menu" data-system-tray-menu="true">
-          <div class="ks-tray-pop-header">
-            <div class="ks-tray-pop-title-col">
-              <span class="ks-tray-pop-title" data-i18n="tray.menuTitle">系统托盘 · 内置 MCP 服务</span>
-              <span class="ks-tray-pop-sub" id="tray-endpoint-label">${snapshot.system_tray?.builtin_mcp_http_endpoint ?? "http://127.0.0.1:4319/api/mcp"}</span>
-            </div>
-            <span class="ks-tray-daemon-badge" id="tray-daemon-status-badge" data-slot="badge">
-              <i class="ks-tray-status-dot" data-slot="badge-dot"></i>
-              <span id="tray-daemon-status-text" data-i18n="tray.daemonActive">${isLightweightMcp ? "后台纯 MCP" : "MCP 运行中"}</span>
-            </span>
-          </div>
           <button type="button" class="ks-tray-primary-mode-btn" id="tray-toggle-runtime-mode-btn" data-ipc="${isLightweightMcp ? "wake_workbench_from_tray" : "enter_lightweight_mcp_mode"}">
             <div class="ks-tray-mode-btn-top">
               <i class="ks-tray-status-dot"></i>
               <span id="tray-runtime-mode-btn-label" data-i18n="tray.switchToLightweight">${isLightweightMcp ? "唤起完整工作台" : "切换为轻量后台模式 (纯 MCP)"}</span>
             </div>
-            <span class="ks-tray-mode-btn-sub" id="tray-runtime-mode-btn-sub" data-i18n="tray.switchToLightweightSub">${isLightweightMcp ? "恢复空间画布与文档编辑器，同步后台最新变更" : "最小化工作台并暂停 3D 渲染，仅保留后台 MCP 服务"}</span>
+            <span class="ks-tray-mode-btn-sub" id="tray-runtime-mode-btn-sub" data-i18n="tray.switchToLightweightSub">${isLightweightMcp ? "恢复空间画布与文档编辑器，同步后台最新变更" : "释放桌面窗口与 3D 渲染资源，仅保留后台 MCP 服务"}</span>
           </button>
           <div class="ks-tray-section">
-            <span class="ks-tray-section-label" data-i18n="tray.activeProjectLabel">当前托管项目</span>
-            <select id="tray-project-select" data-ipc="switch_project">
-              <option value="${snapshot.vault_name}">${snapshot.vault_name}</option>
+            <span class="ks-tray-section-label" data-i18n="tray.activeProjectLabel">托管项目范围</span>
+            <select id="tray-project-select" data-ipc="set_mcp_project_scope">
+              <option value="all" ${mcpScope === "all" ? "selected" : ""} data-i18n="tray.scopeAll">全部项目 (默认 · Agent 自选)</option>
+              <option value="${snapshot.vault_name}" ${mcpScope === snapshot.vault_name ? "selected" : ""}>${snapshot.vault_name}</option>
             </select>
           </div>
-          <div class="ks-tray-metrics-grid" id="tray-court-metrics">
-            <div class="ks-tray-metric-cell">
-              <span class="ks-tray-metric-val" id="tray-metric-active">${snapshot.latest_frame.active_visible_nodes_at_scrubber}</span>
-              <span class="ks-tray-metric-key" data-i18n="legend.active">当前有效</span>
+          <div class="ks-tray-status-block" id="tray-status-block" ${trayShowMenuStatus ? "" : "hidden"}>
+            <div class="ks-tray-pop-header">
+              <div class="ks-tray-pop-title-col">
+                <span class="ks-tray-pop-title" data-i18n="tray.menuTitle">系统托盘 · 内置 MCP 服务</span>
+                <span class="ks-tray-pop-sub" id="tray-endpoint-label">${snapshot.system_tray?.builtin_mcp_http_endpoint ?? "http://127.0.0.1:4319/api/mcp"}</span>
+              </div>
+              <span class="ks-tray-daemon-badge" id="tray-daemon-status-badge" data-slot="badge">
+                <i class="ks-tray-status-dot" data-slot="badge-dot"></i>
+                <span id="tray-daemon-status-text" data-i18n="tray.daemonActive">${isLightweightMcp ? "后台纯 MCP" : "MCP 运行中"}</span>
+              </span>
             </div>
-            <div class="ks-tray-metric-cell">
-              <span class="ks-tray-metric-val is-amber" id="tray-metric-stale">0</span>
-              <span class="ks-tray-metric-key" data-i18n="legend.stale">待重新确认</span>
+            <div class="ks-tray-metrics-grid" id="tray-court-metrics">
+              <div class="ks-tray-metric-cell">
+                <span class="ks-tray-metric-val" id="tray-metric-active">${snapshot.latest_frame.active_visible_nodes_at_scrubber}</span>
+                <span class="ks-tray-metric-key" data-i18n="legend.active">当前有效</span>
+              </div>
+              <div class="ks-tray-metric-cell">
+                <span class="ks-tray-metric-val is-amber" id="tray-metric-stale">0</span>
+                <span class="ks-tray-metric-key" data-i18n="legend.stale">待重新确认</span>
+              </div>
+              <div class="ks-tray-metric-cell">
+                <span class="ks-tray-metric-val is-rose" id="tray-metric-falsified">0</span>
+                <span class="ks-tray-metric-key" data-i18n="legend.falsified">已推翻 / 失效</span>
+              </div>
+              <div class="ks-tray-metric-cell">
+                <span class="ks-tray-metric-val is-indigo" id="tray-metric-mcp-calls">${mcpCalls}</span>
+                <span class="ks-tray-metric-key" data-i18n="tray.mcpCallsLabel">MCP 调用</span>
+              </div>
             </div>
-            <div class="ks-tray-metric-cell">
-              <span class="ks-tray-metric-val is-rose" id="tray-metric-falsified">0</span>
-              <span class="ks-tray-metric-key" data-i18n="legend.falsified">已推翻 / 失效</span>
+            <div class="ks-tray-last-call" id="tray-last-mcp-call">
+              <span data-i18n="tray.lastCallPrefix">最近调用：</span>
+              <code id="tray-last-mcp-call-code">${snapshot.system_tray?.last_mcp_agent ?? "mcp-cc"} · ${snapshot.system_tray?.last_mcp_tool ?? "keystone_upsert"}</code>
             </div>
-            <div class="ks-tray-metric-cell">
-              <span class="ks-tray-metric-val is-indigo" id="tray-metric-mcp-calls">${mcpCalls}</span>
-              <span class="ks-tray-metric-key" data-i18n="tray.mcpCallsLabel">MCP 调用</span>
+            <div class="ks-tray-actions-grid">
+              <button type="button" class="ks-btn" id="tray-test-mcp-btn" data-ipc="dispatch_builtin_mcp_rpc"><span data-i18n="tray.testMcpCall">模拟外部 Agent 写入</span></button>
+              <button type="button" class="ks-btn" id="tray-undo-mcp-btn" data-ipc="undo_last_mutation"><span data-i18n="tray.undoLastWrite">撤回最近一次 MCP 写入</span></button>
             </div>
-          </div>
-          <div class="ks-tray-last-call" id="tray-last-mcp-call">
-            <span data-i18n="tray.lastCallPrefix">最近调用：</span>
-            <code id="tray-last-mcp-call-code">${snapshot.system_tray?.last_mcp_agent ?? "mcp-cc"} · ${snapshot.system_tray?.last_mcp_tool ?? "keystone_upsert"}</code>
           </div>
           <div class="ks-tray-actions-grid">
-            <button type="button" class="ks-btn" id="tray-test-mcp-btn" data-ipc="dispatch_builtin_mcp_rpc"><span data-i18n="tray.testMcpCall">模拟外部 Agent 写入</span></button>
-            <button type="button" class="ks-btn" id="tray-copy-mcp-btn"><span data-i18n="tray.copyMcpCmd">复制内置 MCP 命令</span></button>
-            <button type="button" class="ks-btn" id="tray-undo-mcp-btn" data-ipc="undo_last_mutation"><span data-i18n="tray.undoLastWrite">撤回最近一次 MCP 写入</span></button>
-            <button type="button" class="ks-btn" id="tray-open-mcp-settings-btn"><span data-i18n="tray.openMcpSettings">MCP 接入设置</span></button>
+            <button type="button" class="ks-btn" id="tray-copy-mcp-btn"><span data-i18n="tray.copyMcpCmd">复制 MCP 接入配置</span></button>
+            <button type="button" class="ks-btn" id="tray-open-mcp-settings-btn"><span data-i18n="tray.openMcpSettings">打开设置...</span></button>
           </div>
         </div>
       </div>
@@ -543,11 +551,47 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       <div class="ks-byok-effective-strip ks-mcp-runtime-strip" id="settings-mcp-runtime-strip">
         <div class="ks-mcp-runtime-info">
           <span class="ks-mcp-runtime-title" data-i18n="settings.mcpBuiltinTitle">内置 Headless MCP 服务与系统托盘轻量模式</span>
-          <span class="ks-mcp-runtime-desc" data-i18n="settings.mcpBuiltinDesc">桌面端已内置完整 Headless MCP 引擎，可一键切换至后台轻量模式常驻系统托盘运行（挂起 3D 渲染，仅保留纯 MCP 服务）。</span>
+          <span class="ks-mcp-runtime-desc" data-i18n="settings.mcpBuiltinDesc">桌面端已内置完整 Headless MCP 引擎，可一键切换至后台轻量模式常驻系统托盘运行（释放桌面窗口与 3D 渲染资源，仅保留纯 MCP 服务）。</span>
         </div>
         <button type="button" class="ks-btn" id="settings-enter-lightweight-btn" data-ipc="enter_lightweight_mcp_mode">
           <span data-i18n="tray.switchToLightweight">切换为轻量后台模式 (纯 MCP)</span>
         </button>
+      </div>
+      <div class="ks-settings-group" id="settings-tray-config-group">
+        <div class="ks-settings-group-title" data-i18n="settings.trayGroupTitle">系统托盘与项目托管配置</div>
+        <div class="ks-settings-row">
+          <div class="ks-settings-label-col">
+            <span class="ks-settings-title" data-i18n="settings.mcpScopeLabel">MCP 托管项目范围</span>
+            <span class="ks-settings-desc" data-i18n="settings.mcpScopeDesc">默认托管全部项目（允许外部 Agent 自主选择目标项目），也可固定锁定到单个项目</span>
+          </div>
+          <select id="settings-mcp-scope-select" data-ipc="set_mcp_project_scope">
+            <option value="all" ${mcpScope === "all" ? "selected" : ""} data-i18n="tray.scopeAll">全部项目 (默认 · Agent 自选)</option>
+            <option value="${snapshot.vault_name}" ${mcpScope === snapshot.vault_name ? "selected" : ""}>${snapshot.vault_name}</option>
+          </select>
+        </div>
+        <div class="ks-settings-row">
+          <div class="ks-settings-label-col">
+            <span class="ks-settings-title" data-i18n="settings.trayBadgeModeLabel">托盘图标自定义状态显示</span>
+            <span class="ks-settings-desc" data-i18n="settings.trayBadgeModeDesc">自定义系统托盘图标旁显示的状态徽标（默认仅显示干净图标，不显示状态文字）</span>
+          </div>
+          <select id="settings-tray-badge-mode-select">
+            <option value="none" ${trayBadgeMode === "none" ? "selected" : ""} data-i18n="settings.trayBadgeNone">不显示状态文字 (仅图标 · 默认)</option>
+            <option value="mode" ${trayBadgeMode === "mode" ? "selected" : ""} data-i18n="settings.trayBadgeMode">显示运行形态 (桌面 / MCP)</option>
+            <option value="mcp_calls" ${trayBadgeMode === "mcp_calls" ? "selected" : ""} data-i18n="settings.trayBadgeCalls">显示 MCP 调用次数 (MCP·N)</option>
+            <option value="stale_nodes" ${trayBadgeMode === "stale_nodes" ? "selected" : ""} data-i18n="settings.trayBadgeStale">显示待重验节点提醒 (!N)</option>
+            <option value="project" ${trayBadgeMode === "project" ? "selected" : ""} data-i18n="settings.trayBadgeProject">显示当前托管项目简称</option>
+          </select>
+        </div>
+        <div class="ks-settings-row">
+          <div class="ks-settings-label-col">
+            <span class="ks-settings-title" data-i18n="settings.trayMenuStatusLabel">托盘菜单顶部状态行</span>
+            <span class="ks-settings-desc" data-i18n="settings.trayMenuStatusDesc">是否在系统托盘下拉菜单顶部额外展示运行状态与认识论法庭节点统计</span>
+          </div>
+          <select id="settings-tray-menu-status-select">
+            <option value="off" ${trayShowMenuStatus ? "" : "selected"} data-i18n="settings.trayMenuStatusOff">隐藏状态行 (极简菜单 · 默认)</option>
+            <option value="on" ${trayShowMenuStatus ? "selected" : ""} data-i18n="settings.trayMenuStatusOn">显示运行与节点状态摘要</option>
+          </select>
+        </div>
       </div>
       <div class="ks-mcp-intro">
         <span class="ks-mcp-intro-title" data-i18n="settings.mcpSection">连接你正在使用的 AI 工具（推荐）</span>

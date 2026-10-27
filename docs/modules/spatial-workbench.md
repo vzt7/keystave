@@ -177,8 +177,15 @@ Implementation: [`apps/desktop/src-tauri/src/main.rs`](../../apps/desktop/src-ta
    - Switching to Lightweight Background Mode (`enter_lightweight_mcp_mode` / `set_app_runtime_mode("headless_mcp")`) or clicking the native window close (`×`) button when `close_to_tray_enabled = true` calls `release_desktop_window_to_tray`, which **completely drops `wry::WebView` (`WKWebView`) and `tao::window::Window` (`NSWindow`)** (`desktop_shell = None`, `desktop_shell_released = true`) and switches macOS `ActivationPolicy` to `Accessory` (hiding the Dock icon).
    - While the Desktop shell is released, only the lightweight Rust host, SQLite/Markdown Vault engine, built-in HTTP/Stdio MCP server, and OS System Tray icon remain resident in memory.
    - Selecting "唤起完整桌面工作台 (挂载窗口与 3D)" or "打开桌面端 MCP 与模型设置..." in the OS System Tray menu invokes `wake_or_mount_desktop_window`, restoring `ActivationPolicy::Regular` and dynamically rebuilding `DesktopWindowShell` against the live `WorkbenchController` state.
-3. **OS System Tray Management Capabilities**:
-   - Live status items: runtime mode (`完整桌面已挂载` vs. `轻量纯 MCP · 已释放 Desktop`), active project & domain mode, epistemic court node metrics (`有效` / `待重审 stale` / `已证伪 falsified`), MCP call counter + last tool/agent, and HTTP/Stdio endpoints.
-   - Interactive controls: 1-click switch between Full Desktop and Lightweight Background MCP (`释放 Desktop 窗口`), close-to-tray (`×`) policy check item, project switcher submenu (`切换当前托管项目`), epistemic domain mode submenu (`切换认识论领域模式`: `decision_os`, `adr_architect`, `root_cause`), clipboard copy for Stdio MCP JSON (`pbcopy`) and HTTP MCP URL, test MCP write (`keystone_upsert`), undo last mutation (`mutation_log`), SQLite index rebuild (`ks rebuild`), open MCP/BYOK settings modal, and quit application.
+3. **Minimal 5-Item OS System Tray Menu & Customizable Status Display**:
+   - **Minimal Default Menu (5 Core Items)**:
+     1. `切换为轻量模式 (释放桌面)` ⇄ `唤起桌面工作台` (1-click toggle between Full Desktop and Lightweight Background MCP).
+     2. `托管项目: 全部项目 (Agent 自选) ▸` submenu: Defaults to `mcp_project_scope = "all"` (allowing external Agents to inspect `available_projects` in `keystone_overview` and pass `project_id` to any MCP tool), or pins MCP hosting to a single `<project_id>`.
+     3. `复制 MCP 接入配置` (copies Stdio MCP JSON to system clipboard).
+     4. `打开设置...` (wakes window if needed and opens `#ks-settings-modal` on the `MCP 接入` tab).
+     5. `退出 Keystone` (terminates the background process).
+   - **Customizable Tray Status Display (`#settings-tray-config-group`)**:
+     - By default, no status text is shown next to the tray icon (`tray_icon_status_mode = "none"`) and no status rows appear in the tray menu (`tray_menu_show_status = false`).
+     - In Settings (`MCP 接入` -> `系统托盘与 MCP 托管配置`), users can customize `tray_icon_status_mode` (`none` / `mode` / `mcp_calls` / `stale_nodes` / `project`) and `tray_menu_show_status` (`off` / `on`), persisted in `.keystone/tray-config.json`.
 
 

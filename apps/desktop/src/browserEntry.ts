@@ -30,7 +30,11 @@ import {
   splitMarkdownFrontmatterAndBody,
 } from "./frontmatterParser.ts";
 import { Icons } from "./icons.ts";
-import type { AppRuntimeMode, SystemTrayStatusSnapshot } from "./types.ts";
+import type {
+  AppRuntimeMode,
+  SystemTrayStatusSnapshot,
+  TrayIconStatusMode,
+} from "./types.ts";
 import { getCatalogModelsForProvider } from "./piAiBrowserShim.ts";
 import { KeystonePiAgentRuntime, type PiProviderKind } from "./piAgentRuntime.ts";
 import {
@@ -601,18 +605,19 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "tray.switchToLightweightSub": "销毁并释放 Desktop 窗口与 WebView 资源，仅在系统托盘驻留后台 MCP 服务",
     "tray.wakeWorkbench": "唤起完整桌面工作台",
     "tray.wakeWorkbenchSub": "重新挂载 Desktop 空间画布与文档编辑器，同步后台最新变更",
-    "tray.activeProjectLabel": "当前托管项目",
+    "tray.activeProjectLabel": "托管项目范围",
+    "tray.scopeAll": "全部项目 (默认 · Agent 自选)",
     "tray.mcpCallsLabel": "MCP 调用",
     "tray.lastCallPrefix": "最近调用：",
     "tray.testMcpCall": "模拟外部 Agent 写入",
-    "tray.copyMcpCmd": "复制内置 MCP 命令",
+    "tray.copyMcpCmd": "复制 MCP 接入配置",
     "tray.undoLastWrite": "撤回最近一次 MCP 写入",
-    "tray.openMcpSettings": "MCP 接入设置",
+    "tray.openMcpSettings": "打开设置...",
     "tray.lwBadge": "轻量后台模式 · Desktop 窗口已释放至系统托盘",
     "tray.lwGpuSuspended": "Desktop 已释放 · 仅保留 MCP 内核",
     "tray.lwTitle": "桌面窗口与 WebView 已释放，系统托盘与内置 MCP 服务持续在线",
     "tray.lwDesc":
-      "当前已释放完整桌面 GUI 资源，仅运行轻量级 Headless MCP 内核与系统托盘图标。你可随时通过右上角系统托盘图标切换托管项目、领域模式、查看法庭指标，或一键重新挂载唤起完整桌面工作台。",
+      "当前已释放完整桌面 GUI 资源，仅运行轻量级 Headless MCP 内核与系统托盘图标。你可随时通过右上角系统托盘图标切换托管项目范围，或一键重新挂载唤起完整桌面工作台。",
     "tray.lwStdioLabel": "内置 Headless MCP 命令",
     "tray.enteredLightweightToast": "已释放桌面窗口并转入系统托盘轻量后台模式（纯 MCP）",
     "tray.wokeWorkbenchToast": "已从系统托盘重新挂载并唤起完整桌面工作台",
@@ -620,6 +625,20 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "settings.mcpBuiltinTitle": "内置 Headless MCP 服务与系统托盘轻量模式",
     "settings.mcpBuiltinDesc":
       "桌面端常驻系统托盘图标并内置完整 Headless MCP 引擎；切换至轻量模式或关闭窗口时将彻底释放 Desktop 窗口与 WebView 资源，仅保留后台 MCP 服务。",
+    "settings.trayGroupTitle": "系统托盘与 MCP 托管配置",
+    "settings.mcpScopeLabel": "MCP 托管项目范围",
+    "settings.mcpScopeDesc": "默认允许外部 Agent 自主选择任意项目，也可锁定仅托管单个指定项目",
+    "settings.trayBadgeModeLabel": "托盘图标旁状态显示",
+    "settings.trayBadgeModeDesc": "自定义系统托盘图标旁附加显示的状态文字（默认仅显示图标）",
+    "settings.trayBadgeNone": "不显示状态 (仅图标)",
+    "settings.trayBadgeMode": "显示运行模式 (桌面 / MCP)",
+    "settings.trayBadgeCalls": "显示 MCP 调用计数",
+    "settings.trayBadgeStale": "显示待复核 (Stale) 节点数",
+    "settings.trayBadgeProject": "显示当前托管项目名",
+    "settings.trayMenuStatusLabel": "托盘菜单内显示状态摘要",
+    "settings.trayMenuStatusDesc": "开启后在托盘右键菜单顶部额外显示当前运行模式与法庭指标",
+    "settings.trayMenuStatusOff": "关闭 (保持极简菜单)",
+    "settings.trayMenuStatusOn": "开启 (在菜单顶部显示状态)",
   },
   en: {
     "top.newProject": "+ Project",
@@ -965,18 +984,19 @@ export const I18N: Record<LangCode, Record<string, string>> = {
       "Destroy & release Desktop Window and WebView resources, keeping OS System Tray & MCP active",
     "tray.wakeWorkbench": "Wake Full Desktop Workbench",
     "tray.wakeWorkbenchSub": "Remount spatial canvas & editor window with latest background updates",
-    "tray.activeProjectLabel": "Active Managed Project",
+    "tray.activeProjectLabel": "Hosted Project Scope",
+    "tray.scopeAll": "All Projects (Default · Agent Chooses)",
     "tray.mcpCallsLabel": "MCP Calls",
     "tray.lastCallPrefix": "Last call: ",
     "tray.testMcpCall": "Test External Agent Write",
-    "tray.copyMcpCmd": "Copy Built-in MCP Command",
+    "tray.copyMcpCmd": "Copy MCP Config",
     "tray.undoLastWrite": "Undo Last MCP Write",
-    "tray.openMcpSettings": "MCP Settings",
+    "tray.openMcpSettings": "Open Settings...",
     "tray.lwBadge": "Lightweight Background Mode · Desktop Released to System Tray",
     "tray.lwGpuSuspended": "Desktop Released · MCP Kernel Only",
     "tray.lwTitle": "Desktop Window & WebView Released · OS System Tray & MCP Online",
     "tray.lwDesc":
-      "Desktop GUI resources are released, running only the lightweight Headless MCP kernel and OS System Tray icon. Use the system tray menu to switch projects/modes, inspect court metrics, or remount the full desktop workbench anytime.",
+      "Desktop GUI resources are released, running only the lightweight Headless MCP kernel and OS System Tray icon. Use the system tray menu to switch hosted project scope or remount the full desktop workbench anytime.",
     "tray.lwStdioLabel": "Built-in Headless MCP Command",
     "tray.enteredLightweightToast": "Released Desktop Window and switched to System Tray Lightweight MCP Mode",
     "tray.wokeWorkbenchToast": "Remounted and woke Full Desktop Workbench from System Tray",
@@ -984,6 +1004,23 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "settings.mcpBuiltinTitle": "Built-in Headless MCP & System Tray Lightweight Mode",
     "settings.mcpBuiltinDesc":
       "Desktop app displays a persistent OS system tray icon and embeds a Headless MCP server; switching to lightweight mode releases the entire Desktop window & WebView.",
+    "settings.trayGroupTitle": "System Tray & MCP Hosting",
+    "settings.mcpScopeLabel": "MCP Hosted Project Scope",
+    "settings.mcpScopeDesc":
+      "Allow external Agents to choose any project by default, or lock to a single specified project",
+    "settings.trayBadgeModeLabel": "Tray Icon Status Display",
+    "settings.trayBadgeModeDesc":
+      "Customize status text displayed next to the system tray icon (icon only by default)",
+    "settings.trayBadgeNone": "Hidden (Icon Only)",
+    "settings.trayBadgeMode": "Runtime Mode (Desktop / MCP)",
+    "settings.trayBadgeCalls": "MCP Call Count",
+    "settings.trayBadgeStale": "Stale Node Count",
+    "settings.trayBadgeProject": "Hosted Project Name",
+    "settings.trayMenuStatusLabel": "Show Status Summary in Tray Menu",
+    "settings.trayMenuStatusDesc":
+      "Show runtime mode and court metrics at the top of the tray menu when enabled",
+    "settings.trayMenuStatusOff": "Off (Keep Minimal Menu)",
+    "settings.trayMenuStatusOn": "On (Show Status in Menu Header)",
   },
 };
 
@@ -2833,6 +2870,9 @@ export interface SystemTrayRuntimeUiState {
   gpuRenderingSuspended: boolean;
   workbenchWindowVisible: boolean;
   activeProjectId: string;
+  mcpProjectScope: string;
+  trayIconStatusMode: TrayIconStatusMode;
+  trayMenuShowStatus: boolean;
   mcpCallCount: number;
   lastMcpTool: string | null;
   lastMcpAgent: string | null;
@@ -2846,6 +2886,12 @@ export type SystemTrayRuntimeAction =
   | { type: "wake_workbench" }
   | { type: "set_close_to_tray"; enabled: boolean }
   | { type: "switch_project"; projectId: string }
+  | { type: "set_mcp_project_scope"; scope: string }
+  | {
+      type: "configure_tray_display";
+      iconStatusMode?: TrayIconStatusMode;
+      menuShowStatus?: boolean;
+    }
   | { type: "record_mcp_call"; tool: string; agent: string }
   | { type: "sync_from_snapshot"; tray: SystemTrayStatusSnapshot };
 
@@ -2862,6 +2908,9 @@ export function createInitialSystemTrayRuntimeState(
     gpuRenderingSuspended: isLightweight,
     workbenchWindowVisible: !isLightweight,
     activeProjectId,
+    mcpProjectScope: "all",
+    trayIconStatusMode: "none",
+    trayMenuShowStatus: false,
     mcpCallCount: 1,
     lastMcpTool: "keystone_upsert",
     lastMcpAgent: "mcp-cc",
@@ -2907,6 +2956,23 @@ export function stepSystemTrayRuntimeState(
         ...prev,
         activeProjectId: action.projectId,
       };
+    case "set_mcp_project_scope": {
+      const cleanScope = (action.scope || "all").trim() || "all";
+      return {
+        ...prev,
+        mcpProjectScope: cleanScope,
+        activeProjectId: cleanScope === "all" ? prev.activeProjectId : cleanScope,
+      };
+    }
+    case "configure_tray_display":
+      return {
+        ...prev,
+        trayIconStatusMode: action.iconStatusMode ?? prev.trayIconStatusMode,
+        trayMenuShowStatus:
+          typeof action.menuShowStatus === "boolean"
+            ? action.menuShowStatus
+            : prev.trayMenuShowStatus,
+      };
     case "record_mcp_call":
       return {
         ...prev,
@@ -2923,6 +2989,12 @@ export function stepSystemTrayRuntimeState(
         closeToTrayEnabled: action.tray.close_to_tray_enabled ?? prev.closeToTrayEnabled,
         gpuRenderingSuspended: action.tray.gpu_rendering_suspended ?? isLw,
         workbenchWindowVisible: action.tray.window_visible ?? !isLw,
+        mcpProjectScope: action.tray.mcp_project_scope ?? prev.mcpProjectScope,
+        trayIconStatusMode: action.tray.tray_icon_status_mode ?? prev.trayIconStatusMode,
+        trayMenuShowStatus:
+          typeof action.tray.tray_menu_show_status === "boolean"
+            ? action.tray.tray_menu_show_status
+            : prev.trayMenuShowStatus,
         mcpCallCount: action.tray.mcp_call_count ?? prev.mcpCallCount,
         lastMcpTool: action.tray.last_mcp_tool ?? prev.lastMcpTool,
         lastMcpAgent: action.tray.last_mcp_agent ?? prev.lastMcpAgent,
@@ -6521,6 +6593,11 @@ function syncSystemTrayAndLightweightUi() {
   }
   const isLightweight = systemTrayUiState.runtimeMode === "headless_mcp";
   const mcpCalls = SNAP.system_tray?.mcp_call_count ?? systemTrayUiState.mcpCallCount;
+  const mcpScope = SNAP.system_tray?.mcp_project_scope ?? systemTrayUiState.mcpProjectScope ?? "all";
+  const iconStatusMode =
+    SNAP.system_tray?.tray_icon_status_mode ?? systemTrayUiState.trayIconStatusMode ?? "none";
+  const menuShowStatus =
+    SNAP.system_tray?.tray_menu_show_status ?? systemTrayUiState.trayMenuShowStatus ?? false;
   const lastAgent = SNAP.system_tray?.last_mcp_agent ?? systemTrayUiState.lastMcpAgent ?? "mcp-cc";
   const lastTool =
     SNAP.system_tray?.last_mcp_tool ?? systemTrayUiState.lastMcpTool ?? "keystone_upsert";
@@ -6540,6 +6617,9 @@ function syncSystemTrayAndLightweightUi() {
   if (trayWrap) {
     trayWrap.setAttribute("data-tray-open", systemTrayUiState.trayMenuOpen ? "true" : "false");
     trayWrap.setAttribute("data-runtime-mode", systemTrayUiState.runtimeMode);
+    trayWrap.setAttribute("data-mcp-scope", mcpScope);
+    trayWrap.setAttribute("data-tray-badge-mode", iconStatusMode);
+    trayWrap.setAttribute("data-tray-show-status", menuShowStatus ? "true" : "false");
   }
   const trayBtn = document.getElementById("ks-system-tray-btn");
   if (trayBtn) {
@@ -6559,7 +6639,32 @@ function syncSystemTrayAndLightweightUi() {
   }
   const callPill = document.getElementById("ks-tray-call-pill");
   if (callPill) {
-    callPill.textContent = String(mcpCalls);
+    if (iconStatusMode === "none") {
+      callPill.hidden = true;
+      callPill.textContent = String(mcpCalls);
+    } else if (iconStatusMode === "mode") {
+      callPill.hidden = false;
+      callPill.textContent = isLightweight ? "MCP" : currentLang === "zh" ? "桌面" : "GUI";
+    } else if (iconStatusMode === "stale_nodes") {
+      const staleCount = SNAP.overview?.stale_nodes ?? 0;
+      callPill.hidden = false;
+      callPill.textContent = staleCount > 0 ? `!${staleCount}` : "OK";
+    } else if (iconStatusMode === "project") {
+      callPill.hidden = false;
+      if (mcpScope === "all") {
+        callPill.textContent = currentLang === "zh" ? "全部" : "ALL";
+      } else {
+        const proj = SNAP.projects?.find((p) => p.project_id === mcpScope);
+        callPill.textContent = (proj?.name ?? mcpScope).slice(0, 6);
+      }
+    } else {
+      callPill.hidden = false;
+      callPill.textContent = String(mcpCalls);
+    }
+  }
+  const trayStatusBlock = document.getElementById("tray-status-block");
+  if (trayStatusBlock) {
+    trayStatusBlock.hidden = !menuShowStatus;
   }
   const endpointEl = document.getElementById("tray-endpoint-label");
   if (endpointEl) {
@@ -6592,14 +6697,39 @@ function syncSystemTrayAndLightweightUi() {
     modeBtnSub.textContent = t(key);
   }
 
+  const scopeOptionsHtml = SNAP.projects
+    ? [
+        `<option value="all" ${mcpScope === "all" ? "selected" : ""} data-i18n="tray.scopeAll">${escapeHtml(t("tray.scopeAll"))}</option>`,
+        ...SNAP.projects.map(
+          (p) =>
+            `<option value="${escapeHtml(p.project_id)}" ${p.project_id === mcpScope ? "selected" : ""}>${escapeHtml(p.name)} (${p.case_count})</option>`,
+        ),
+      ].join("")
+    : "";
+
   const trayProjSelect = document.getElementById("tray-project-select") as HTMLSelectElement | null;
-  if (trayProjSelect && SNAP.projects) {
-    trayProjSelect.innerHTML = SNAP.projects
-      .map(
-        (p) =>
-          `<option value="${escapeHtml(p.project_id)}" ${p.project_id === SNAP?.active_project_id ? "selected" : ""}>${escapeHtml(p.name)} (${p.case_count})</option>`,
-      )
-      .join("");
+  if (trayProjSelect && scopeOptionsHtml) {
+    trayProjSelect.innerHTML = scopeOptionsHtml;
+  }
+  const settingsMcpScopeSelect = document.getElementById(
+    "settings-mcp-scope-select",
+  ) as HTMLSelectElement | null;
+  if (settingsMcpScopeSelect && scopeOptionsHtml) {
+    settingsMcpScopeSelect.innerHTML = scopeOptionsHtml;
+  }
+  const settingsTrayBadgeModeSelect = document.getElementById(
+    "settings-tray-badge-mode-select",
+  ) as HTMLSelectElement | null;
+  if (settingsTrayBadgeModeSelect) {
+    settingsTrayBadgeModeSelect.value = iconStatusMode;
+  }
+  const settingsTrayMenuStatusSelect = document.getElementById(
+    "settings-tray-menu-status-select",
+  ) as HTMLSelectElement | null;
+  if (settingsTrayMenuStatusSelect) {
+    settingsTrayMenuStatusSelect.value = menuShowStatus ? "on" : "off";
+  }
+  if (SNAP.projects) {
     refreshAllCustomSelects();
   }
 
@@ -6632,6 +6762,15 @@ function initSystemTrayAndLightweightInteractions() {
   const trayBtn = document.getElementById("ks-system-tray-btn");
   const modeToggleBtn = document.getElementById("tray-toggle-runtime-mode-btn");
   const trayProjSelect = document.getElementById("tray-project-select") as HTMLSelectElement | null;
+  const settingsMcpScopeSelect = document.getElementById(
+    "settings-mcp-scope-select",
+  ) as HTMLSelectElement | null;
+  const settingsTrayBadgeModeSelect = document.getElementById(
+    "settings-tray-badge-mode-select",
+  ) as HTMLSelectElement | null;
+  const settingsTrayMenuStatusSelect = document.getElementById(
+    "settings-tray-menu-status-select",
+  ) as HTMLSelectElement | null;
   const trayTestMcpBtn = document.getElementById("tray-test-mcp-btn");
   const trayCopyMcpBtn = document.getElementById("tray-copy-mcp-btn");
   const trayUndoMcpBtn = document.getElementById("tray-undo-mcp-btn");
@@ -6704,16 +6843,56 @@ function initSystemTrayAndLightweightInteractions() {
     };
   }
 
+  const handleSetMcpProjectScope = async (scope: string) => {
+    const cleanScope = (scope || "all").trim() || "all";
+    systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+      type: "set_mcp_project_scope",
+      scope: cleanScope,
+    });
+    await callIpc("set_mcp_project_scope", { scope: cleanScope });
+    syncSystemTrayAndLightweightUi();
+    if (cleanScope === "all") {
+      showToast(t("tray.scopeAll"), "MCP · SCOPE");
+    } else {
+      const proj = SNAP?.projects.find((p) => p.project_id === cleanScope);
+      showToast(proj?.name ?? cleanScope, "MCP · PINNED");
+    }
+  };
+
   if (trayProjSelect) {
-    trayProjSelect.onchange = async () => {
-      const pid = trayProjSelect.value;
+    trayProjSelect.onchange = () => {
+      void handleSetMcpProjectScope(trayProjSelect.value);
+    };
+  }
+  if (settingsMcpScopeSelect) {
+    settingsMcpScopeSelect.onchange = () => {
+      void handleSetMcpProjectScope(settingsMcpScopeSelect.value);
+    };
+  }
+  if (settingsTrayBadgeModeSelect) {
+    settingsTrayBadgeModeSelect.onchange = async () => {
+      const mode = (settingsTrayBadgeModeSelect.value || "none") as TrayIconStatusMode;
       systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
-        type: "switch_project",
-        projectId: pid,
+        type: "configure_tray_display",
+        iconStatusMode: mode,
       });
-      await callIpc("switch_project", { project_id: pid });
-      const proj = SNAP?.projects.find((p) => p.project_id === pid);
-      showToast(proj?.name ?? pid, "TRAY · PROJECT");
+      await callIpc("configure_system_tray_display", {
+        icon_status_mode: mode,
+      });
+      syncSystemTrayAndLightweightUi();
+    };
+  }
+  if (settingsTrayMenuStatusSelect) {
+    settingsTrayMenuStatusSelect.onchange = async () => {
+      const showStatus = settingsTrayMenuStatusSelect.value === "on";
+      systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+        type: "configure_tray_display",
+        menuShowStatus: showStatus,
+      });
+      await callIpc("configure_system_tray_display", {
+        menu_show_status: showStatus,
+      });
+      syncSystemTrayAndLightweightUi();
     };
   }
 

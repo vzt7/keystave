@@ -72,6 +72,7 @@ export interface ByokConfigSnapshot {
 }
 
 export type AppRuntimeMode = "workbench" | "headless_mcp";
+export type TrayIconStatusMode = "none" | "mode" | "mcp_calls" | "stale_nodes" | "project";
 
 export interface SystemTrayStatusSnapshot {
   tray_icon_visible: boolean;
@@ -79,6 +80,9 @@ export interface SystemTrayStatusSnapshot {
   window_visible: boolean;
   desktop_shell_released?: boolean;
   close_to_tray_enabled?: boolean;
+  mcp_project_scope?: string;
+  tray_icon_status_mode?: TrayIconStatusMode;
+  tray_menu_show_status?: boolean;
   gpu_rendering_suspended: boolean;
   builtin_mcp_active: boolean;
   builtin_mcp_stdio_cmd: string;

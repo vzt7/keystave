@@ -262,6 +262,7 @@ pub fn mcp_tool_definitions() -> Value {
             "inputSchema": {
                 "type": "object",
                 "properties": {
+                    "project_id": { "type": "string", "description": "Optional target project ID when MCP project scope is 'all' (defaults to active or pinned project)" },
                     "query": { "type": "string", "description": "Search keywords or topic phrase (FTS5 + substring match)" },
                     "entities": { "type": "array", "items": { "type": "string" }, "description": "Optional @entity names to recall cross-case trajectories, e.g. ['老张', 'W女士']" },
                     "case_ids": { "type": "array", "items": { "type": "string" }, "description": "Optional filter by case IDs" },
@@ -279,6 +280,7 @@ pub fn mcp_tool_definitions() -> Value {
                 "type": "object",
                 "required": ["case_id", "nodes"],
                 "properties": {
+                    "project_id": { "type": "string", "description": "Optional target project ID when MCP project scope is 'all' (defaults to active or pinned project)" },
                     "case_id": { "type": "string", "description": "Target case ID (creates cases/<case_id>.md if missing)" },
                     "case_meta": {
                         "type": "object",
@@ -324,6 +326,7 @@ pub fn mcp_tool_definitions() -> Value {
                 "type": "object",
                 "required": ["case_id", "target_node_id"],
                 "properties": {
+                    "project_id": { "type": "string", "description": "Optional target project ID when MCP project scope is 'all' (defaults to active or pinned project)" },
                     "case_id": { "type": "string" },
                     "branch_id": { "type": "string", "default": "main" },
                     "target_node_id": { "type": "string", "description": "ID of the node being falsified (e.g. #n-301)" },
@@ -339,6 +342,7 @@ pub fn mcp_tool_definitions() -> Value {
                 "type": "object",
                 "required": ["branch_id", "pivot_node_id", "case_id", "title"],
                 "properties": {
+                    "project_id": { "type": "string", "description": "Optional target project ID when MCP project scope is 'all' (defaults to active or pinned project)" },
                     "branch_id": { "type": "string", "description": "Branch slug, e.g. 'what-if/accept-offer'" },
                     "parent_branch_id": { "type": "string", "default": "main" },
                     "pivot_node_id": { "type": "string" },
@@ -351,10 +355,12 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "keystone_overview",
-            "description": "Return global Vault overview including cases, tracks, top @entities, active/falsified/stale node counts, and recent mutations.",
+            "description": "Return global Vault overview including available projects (when scope is 'all'), cases, tracks, top @entities, active/falsified/stale node counts, and recent mutations.",
             "inputSchema": {
                 "type": "object",
-                "properties": {}
+                "properties": {
+                    "project_id": { "type": "string", "description": "Optional target project ID when MCP project scope is 'all'" }
+                }
             }
         }
     ])

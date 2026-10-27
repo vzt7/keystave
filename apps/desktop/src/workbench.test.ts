@@ -3562,10 +3562,10 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.equal(snap.system_tray?.last_mcp_tool, "keystone_upsert");
   assert.ok((snap.system_tray?.mcp_call_count ?? 0) >= 2);
 
-  // Render HUD in lightweight mode and verify lightweight stage is visible while tray stays mounted
+  // Render HUD in lightweight mode and verify lightweight stage is visible while top bar has no redundant tray button
   const lwHtml = renderWorkbenchHudHtml(snap);
   assert.ok(lwHtml.includes('data-app-runtime-mode="headless_mcp"'));
-  assert.ok(lwHtml.includes('id="ks-system-tray-wrap"'));
+  assert.ok(!lwHtml.includes('id="ks-system-tray-btn"'));
   assert.ok(lwHtml.includes('id="ks-lightweight-mcp-hud"'));
   assert.ok(lwHtml.includes('id="lightweight-wake-workbench-btn"'));
 
@@ -3588,14 +3588,9 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.ok(mainRs.includes("TrayIconBuilder::new()"), "main.rs must mount a real OS system tray icon via tray_icon");
   assert.ok(mainRs.includes("release_desktop_window_to_tray"), "main.rs must release Window + WebView resources in lightweight mode");
   assert.ok(mainRs.includes("wake_or_mount_desktop_window"), "main.rs must remount Window + WebView when waking from system tray");
+  assert.ok(!mainRs.includes('id="ks-system-tray-btn"'), "main.rs topbar must not include redundant in-window tray button");
+  assert.ok(!hudTs.includes('id="ks-system-tray-btn"'), "WorkbenchHud.ts topbar must not include redundant in-window tray button");
   for (const requiredId of [
-    'id="ks-system-tray-wrap"',
-    'id="ks-system-tray-btn"',
-    'id="ks-system-tray-popover"',
-    'id="tray-toggle-runtime-mode-btn"',
-    'id="tray-project-select"',
-    'id="tray-status-block"',
-    'id="tray-test-mcp-btn"',
     'id="ks-lightweight-mcp-hud"',
     'id="lightweight-wake-workbench-btn"',
     'id="settings-mcp-runtime-strip"',

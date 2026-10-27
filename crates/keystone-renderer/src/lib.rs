@@ -15,7 +15,8 @@ pub use renderer::{
 };
 pub use theme::VisualTheme;
 pub use workbench::{
-    write_project_meta_json, ByokConfigSnapshot, CmdKDumpResult, LiveGrowthTelemetry,
-    ProjectSummary, ThemeSwitchTelemetry, UndoRefreshResult, VaultFileEntry, WorkbenchController,
+    write_project_meta_json, AppRuntimeMode, BuiltinMcpDispatchResult, ByokConfigSnapshot,
+    CmdKDumpResult, LiveGrowthTelemetry, ProjectSummary, SystemTrayStatusSnapshot,
+    ThemeSwitchTelemetry, UndoRefreshResult, VaultFileEntry, WorkbenchController,
     WorkbenchHudSnapshot,
 };

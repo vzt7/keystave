@@ -1,8 +1,9 @@
 # Protocols & IPC Specification
 
-## 1. External MCP Tools (`ks mcp` over stdio JSON-RPC)
+## 1. External & Built-in Headless MCP Tools (`ks mcp`, `keystone-desktop-tauri --mcp`, and `POST /api/mcp`)
 
-Implementation: [`crates/ks/src/main.rs`](../../crates/ks/src/main.rs) and [`crates/keystone-core/src/graph.rs`](../../crates/keystone-core/src/graph.rs).
+Implementation: [`crates/keystone-core/src/mcp.rs`](../../crates/keystone-core/src/mcp.rs), [`crates/ks/src/main.rs`](../../crates/ks/src/main.rs), and [`apps/desktop/src-tauri/src/main.rs`](../../apps/desktop/src-tauri/src/main.rs).
+The headless MCP JSON-RPC 2.0 dispatcher lives in `keystone-core` and is shared across both the CLI (`ks mcp`) and the Desktop application (`keystone-desktop-tauri --mcp` over stdio, `POST /api/mcp` over HTTP, and `dispatch_builtin_mcp_rpc` over IPC).
 
 | Tool | Required Args | Optional Args | Behavior & Output |
 | :--- | :--- | :--- | :--- |
@@ -40,6 +41,10 @@ All `rel_path` arguments are relative to the active project's Vault root (`cases
 | `discard_what_if_branch` | `{ branch_id: string }` | Deletes a `what-if/*` sandbox branch from SQLite (`branches`, `nodes`, `edges`) without touching `.md` files |
 | `simulate_external_agent_trigger` | `{ agent_name: string, action_kind: string }` | Simulates external MCP write/invalidate/branch event |
 | `configure_byok_provider` | `{ scope?: 'global' \| 'project', enabled?: boolean, override_global?: boolean, provider: string, model: string, models?: string[], base_url: string, api_key?: string, api_key_env?: string }` | Writes app-wide default BYOK fallback config to gitignored `<primary_root>/.keystone/config.toml` (`scope = 'global'`) or optional per-project override to `<project_root>/.keystone/config.toml` (`scope = 'project'`, `override_global = true`), updating `byok_configured` |
+| `set_app_runtime_mode` | `{ mode: 'workbench' \| 'headless_mcp' }` | Switches the desktop application between Full Workbench Mode (`workbench`) and Lightweight Background Mode (`headless_mcp`, suspending 2D/3D GPU rendering while keeping built-in MCP active) |
+| `enter_lightweight_mcp_mode` | `{}` | Enters Lightweight Background Mode (`runtime_mode = 'headless_mcp'`, `gpu_rendering_suspended = true`, `workbench_window_visible = false`) and minimizes to the System Tray |
+| `wake_workbench_from_tray` | `{}` | Wakes and restores the Full Workbench (`runtime_mode = 'workbench'`, `gpu_rendering_suspended = false`, `workbench_window_visible = true`) from the System Tray |
+| `dispatch_builtin_mcp_rpc` | `{ agent_name?: string, rpc: JsonRpcRequest }` | Executes a JSON-RPC 2.0 MCP request (`initialize`, `tools/list`, `tools/call`) directly against the active project Vault via `keystone_core::handle_rpc_value`, updates `system_tray` telemetry (`mcp_call_count`, `last_mcp_tool`, `last_mcp_agent`), and returns `{ snapshot, rpc_response }` |
 | `undo_last_mutation` | `{ mutation_id?: string }` | Restores `previous_markdown` from `mutation_log` (either the latest undoable mutation or a specific `mutation_id` selected from the Mutation Diff view) |
 
 ---

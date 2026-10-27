@@ -3429,6 +3429,118 @@ test("Four-theme node & edge color unification and subdued territory corner prop
   assert.ok(dimmedProp.baseAlpha <= 0.07);
 });
 
+test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), and System Tray Management & Wake Menu", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const {
+    createInitialSystemTrayRuntimeState,
+    stepSystemTrayRuntimeState,
+  } = await import("./index.ts");
+
+  // 1. Verify System Tray & Lightweight Mode state machine transitions
+  let trayState = createInitialSystemTrayRuntimeState("workbench", "proj-2025-venture");
+  assert.equal(trayState.runtimeMode, "workbench");
+  assert.equal(trayState.gpuRenderingSuspended, false);
+  assert.equal(trayState.workbenchWindowVisible, true);
+  assert.equal(trayState.trayMenuOpen, false);
+
+  trayState = stepSystemTrayRuntimeState(trayState, { type: "toggle_tray_menu" });
+  assert.equal(trayState.trayMenuOpen, true);
+
+  trayState = stepSystemTrayRuntimeState(trayState, { type: "enter_lightweight_mcp" });
+  assert.equal(trayState.runtimeMode, "headless_mcp");
+  assert.equal(trayState.gpuRenderingSuspended, true);
+  assert.equal(trayState.workbenchWindowVisible, false);
+  assert.equal(trayState.trayMenuOpen, false);
+
+  trayState = stepSystemTrayRuntimeState(trayState, {
+    type: "record_mcp_call",
+    tool: "keystone_invalidate",
+    agent: "mcp:claude-code",
+  });
+  assert.equal(trayState.mcpCallCount, 2);
+  assert.equal(trayState.lastMcpTool, "keystone_invalidate");
+  assert.equal(trayState.lastMcpAgent, "mcp:claude-code");
+
+  trayState = stepSystemTrayRuntimeState(trayState, {
+    type: "switch_project",
+    projectId: "proj-chronos-novel",
+  });
+  assert.equal(trayState.activeProjectId, "proj-chronos-novel");
+
+  trayState = stepSystemTrayRuntimeState(trayState, { type: "wake_workbench" });
+  assert.equal(trayState.runtimeMode, "workbench");
+  assert.equal(trayState.gpuRenderingSuspended, false);
+  assert.equal(trayState.workbenchWindowVisible, true);
+
+  // 2. Verify KeystoneWorkbenchIpcClient lightweight mode & built-in MCP JSON-RPC dispatch
+  const client = new KeystoneWorkbenchIpcClient();
+  let snap = await client.enterLightweightMcpMode();
+  assert.equal(snap.system_tray?.runtime_mode, "headless_mcp");
+  assert.equal(snap.system_tray?.gpu_rendering_suspended, true);
+  assert.equal(snap.system_tray?.window_visible, false);
+  assert.equal(snap.latest_frame.frame_time_micros, 0);
+
+  const rpcRes = await client.dispatchBuiltinMcpRpc({
+    agent_name: "mcp:tray-test",
+    rpc: {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "keystone_upsert",
+        arguments: {
+          case_id: "w-supply-crisis",
+          nodes: [{ id: "f-tray-01", node_type: "fact", content: "Background MCP write" }],
+        },
+      },
+    },
+  });
+  snap = rpcRes.snapshot;
+  assert.equal(snap.system_tray?.last_mcp_agent, "mcp:tray-test");
+  assert.equal(snap.system_tray?.last_mcp_tool, "keystone_upsert");
+  assert.ok((snap.system_tray?.mcp_call_count ?? 0) >= 2);
+
+  // Render HUD in lightweight mode and verify lightweight stage is visible while tray stays mounted
+  const lwHtml = renderWorkbenchHudHtml(snap);
+  assert.ok(lwHtml.includes('data-app-runtime-mode="headless_mcp"'));
+  assert.ok(lwHtml.includes('id="ks-system-tray-wrap"'));
+  assert.ok(lwHtml.includes('id="ks-lightweight-mcp-hud"'));
+  assert.ok(lwHtml.includes('id="lightweight-wake-workbench-btn"'));
+
+  // Wake full workbench from tray
+  snap = await client.wakeWorkbenchFromTray();
+  assert.equal(snap.system_tray?.runtime_mode, "workbench");
+  assert.equal(snap.system_tray?.gpu_rendering_suspended, false);
+  assert.equal(snap.system_tray?.window_visible, true);
+  assert.ok(snap.latest_frame.frame_time_micros > 0);
+
+  const wbHtml = renderWorkbenchHudHtml(snap);
+  assert.ok(wbHtml.includes('data-app-runtime-mode="workbench"'));
+  assert.ok(wbHtml.includes('id="settings-mcp-runtime-strip"'));
+
+  // 3. Verify dual HUD sync between WorkbenchHud.ts and main.rs
+  const srcDir = path.dirname(new URL(import.meta.url).pathname);
+  const mainRs = fs.readFileSync(path.resolve(srcDir, "../src-tauri/src/main.rs"), "utf8");
+  const hudTs = fs.readFileSync(path.resolve(srcDir, "./WorkbenchHud.ts"), "utf8");
+  for (const requiredId of [
+    'id="ks-system-tray-wrap"',
+    'id="ks-system-tray-btn"',
+    'id="ks-system-tray-popover"',
+    'id="tray-toggle-runtime-mode-btn"',
+    'id="tray-project-select"',
+    'id="tray-test-mcp-btn"',
+    'id="ks-lightweight-mcp-hud"',
+    'id="lightweight-wake-workbench-btn"',
+    'id="settings-mcp-runtime-strip"',
+    'id="settings-enter-lightweight-btn"',
+  ]) {
+    assert.ok(mainRs.includes(requiredId), `main.rs missing ${requiredId}`);
+    assert.ok(hudTs.includes(requiredId), `WorkbenchHud.ts missing ${requiredId}`);
+  }
+});
+
+
 
 
 

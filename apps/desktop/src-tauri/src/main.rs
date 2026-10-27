@@ -19,6 +19,8 @@ fn main() -> Result<()> {
     let mut vault_path = PathBuf::from("./demo-vault");
     let mut port: u16 = 1420;
     let mut run_once = false;
+    let mut run_stdio_mcp = false;
+    let mut start_lightweight = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -35,6 +37,14 @@ fn main() -> Result<()> {
                 run_once = true;
                 i += 1;
             }
+            "--mcp" => {
+                run_stdio_mcp = true;
+                i += 1;
+            }
+            "--lightweight" | "--headless-mcp" => {
+                start_lightweight = true;
+                i += 1;
+            }
             _ => {
                 i += 1;
             }
@@ -42,7 +52,15 @@ fn main() -> Result<()> {
     }
 
     ensure_rich_demo_vault(&vault_path)?;
+
+    if run_stdio_mcp {
+        return keystone_core::run_mcp_stdio(&vault_path);
+    }
+
     let bridge = Arc::new(TauriHostBridge::open_or_init(&vault_path, 1440, 900)?);
+    if start_lightweight {
+        let _ = bridge.dispatch_ipc_command("enter_lightweight_mcp_mode", json!({}));
+    }
 
     if run_once {
         let summary = bridge.status_summary()?;
@@ -763,7 +781,30 @@ fn handle_http_connection(mut stream: TcpStream, bridge: &TauriHostBridge) -> Re
     let req_str = String::from_utf8_lossy(&buf[..n]);
     let first_line = req_str.lines().next().unwrap_or("");
 
-    if first_line.starts_with("POST /api/ipc") {
+    if first_line.starts_with("POST /api/mcp") {
+        let body_start = req_str
+            .find("\r\n\r\n")
+            .map(|idx| idx + 4)
+            .or_else(|| req_str.find("\n\n").map(|idx| idx + 2))
+            .unwrap_or(req_str.len());
+        let body = &req_str[body_start..];
+        let parsed: Value = serde_json::from_str(body).unwrap_or_else(|_| json!({}));
+        let res = bridge.dispatch_ipc_command(
+            "dispatch_builtin_mcp_rpc",
+            json!({
+                "agent_name": "mcp:http-client",
+                "rpc": parsed
+            }),
+        )?;
+        let rpc_response = res.get("rpc_response").cloned().unwrap_or(res);
+        let resp_body = serde_json::to_string(&rpc_response)?;
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\n\r\n{}",
+            resp_body.len(),
+            resp_body
+        );
+        stream.write_all(resp.as_bytes())?;
+    } else if first_line.starts_with("POST /api/ipc") {
         let body_start = req_str
             .find("\r\n\r\n")
             .map(|idx| idx + 4)
@@ -7986,6 +8027,353 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: rgba(245, 158, 11, 0.08);
     color: #fcd34d;
   }
+
+  /* ── Built-in Headless MCP System Tray & Lightweight Background Mode (`headless_mcp`) ── */
+  .ks-system-tray-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .ks-system-tray-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8.5px;
+    border: 1px solid #262522;
+    border-radius: 6px;
+    background: #141413;
+    color: var(--text-primary);
+    font-size: var(--fs-xs);
+    cursor: pointer;
+    transition: border-color 0.14s ease, background 0.14s ease;
+  }
+  .ks-system-tray-btn:hover,
+  .ks-system-tray-btn.active {
+    background: #1c1b19;
+    border-color: #3d3b36;
+  }
+  .ks-system-tray-btn.is-lightweight {
+    background: rgba(16, 185, 129, 0.11);
+    border-color: rgba(16, 185, 129, 0.36);
+    color: #ecfdf5;
+  }
+  .ks-tray-status-dot {
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #10b981;
+    flex-shrink: 0;
+  }
+  .ks-system-tray-btn.is-lightweight .ks-tray-status-dot {
+    background: #34d399;
+    box-shadow: 0 0 8px rgba(16, 185, 129, 0.72);
+  }
+  .ks-tray-call-pill {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid #262522;
+    background: #0d0d0c;
+    color: var(--text-secondary);
+  }
+  .ks-system-tray-popover {
+    position: absolute;
+    top: calc(100% + 7px);
+    right: 0;
+    width: 344px;
+    padding: 12px;
+    border: 1px solid #262522;
+    border-radius: 10px;
+    background: #141413;
+    box-shadow: 0 22px 54px rgba(0, 0, 0, 0.86);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-4px) scale(0.985);
+    pointer-events: none;
+    transition:
+      opacity 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0.16s ease;
+    z-index: 160;
+  }
+  .ks-system-tray-popover.open {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0) scale(1);
+    pointer-events: auto;
+  }
+  .ks-tray-pop-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ks-tray-pop-title-col {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .ks-tray-pop-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #faf9f5;
+  }
+  .ks-tray-pop-sub {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ks-tray-daemon-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    border: 1px solid rgba(16, 185, 129, 0.34);
+    background: rgba(16, 185, 129, 0.1);
+    color: #a7f3d0;
+    flex-shrink: 0;
+  }
+  .ks-tray-primary-mode-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    width: 100%;
+    padding: 9px 11px;
+    border: 1px solid #2d2b27;
+    border-radius: 7px;
+    background: #1c1b19;
+    color: #faf9f5;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.14s ease, background 0.14s ease;
+  }
+  .ks-tray-primary-mode-btn:hover {
+    background: #242320;
+    border-color: #46433d;
+  }
+  .ks-tray-primary-mode-btn.is-lightweight {
+    border-color: rgba(16, 185, 129, 0.42);
+    background: rgba(16, 185, 129, 0.12);
+  }
+  .ks-tray-mode-btn-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #faf9f5;
+  }
+  .ks-tray-mode-btn-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+    line-height: 1.38;
+  }
+  .ks-tray-section {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .ks-tray-section-label {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .ks-tray-metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+  }
+  .ks-tray-metric-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 6px 7px;
+    border: 1px solid #262522;
+    border-radius: 6px;
+    background: #0f0f0e;
+  }
+  .ks-tray-metric-val {
+    font-family: var(--font-mono);
+    font-size: 13px;
+    font-weight: 600;
+    color: #10b981;
+  }
+  .ks-tray-metric-val.is-amber {
+    color: #f59e0b;
+  }
+  .ks-tray-metric-val.is-rose {
+    color: #f43f5e;
+  }
+  .ks-tray-metric-val.is-indigo {
+    color: #818cf8;
+  }
+  .ks-tray-metric-key {
+    font-size: 10px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ks-tray-last-call {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 8px;
+    border: 1px solid #262522;
+    border-radius: 5px;
+    background: #0f0f0e;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+  .ks-tray-last-call code {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #faf9f5;
+  }
+  .ks-tray-actions-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px;
+  }
+  .ks-tray-actions-grid .ks-btn {
+    justify-content: center;
+    border: 1px solid #262522;
+    background: #1c1b19;
+    padding: 5.5px 8px;
+    font-size: 11px;
+  }
+  .ks-lightweight-mcp-hud {
+    position: absolute;
+    inset: 0;
+    z-index: 85;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 28px;
+    background: #0c0c0b;
+  }
+  .ks-lightweight-mcp-hud[hidden] {
+    display: none !important;
+  }
+  .ks-lw-card {
+    max-width: 620px;
+    width: 100%;
+    padding: 24px 26px;
+    border: 1px solid #262522;
+    border-radius: 12px;
+    background: #141413;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.82);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .ks-lw-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .ks-lw-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 5px;
+    border: 1px solid rgba(16, 185, 129, 0.36);
+    background: rgba(16, 185, 129, 0.11);
+    color: #a7f3d0;
+    font-family: var(--font-mono);
+    font-size: 11px;
+  }
+  .ks-lw-gpu-pill {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 5px;
+    border: 1px solid #262522;
+    background: #0f0f0e;
+    color: var(--text-secondary);
+  }
+  .ks-lw-title {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 600;
+    color: #faf9f5;
+    line-height: 1.4;
+  }
+  .ks-lw-desc {
+    margin: 0;
+    font-size: 13px;
+    color: #a8a49c;
+    line-height: 1.55;
+  }
+  .ks-lw-code-box {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+    border: 1px solid #262522;
+    border-radius: 7px;
+    background: #0f0f0e;
+  }
+  .ks-lw-code-label {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+  .ks-lw-code-box code {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: #faf9f5;
+    word-break: break-all;
+  }
+  .ks-lw-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 2px;
+  }
+  .ks-mcp-runtime-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 12px 14px;
+    border: 1px solid #262522;
+    border-radius: 8px;
+    background: #141413;
+    margin-bottom: 12px;
+  }
+  .ks-mcp-runtime-info {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .ks-mcp-runtime-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: #faf9f5;
+  }
+  .ks-mcp-runtime-desc {
+    font-size: 12px;
+    color: #a8a49c;
+    line-height: 1.45;
+  }
 </style>
 </head>
 <body>
@@ -8027,6 +8415,65 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <option value="tabletop" data-i18n="theme.tabletop">赛博夜城</option>
         <option value="terrain" data-i18n="theme.terrain">纪念碑绿洲</option>
       </select>
+      <div class="ks-system-tray-wrap" id="ks-system-tray-wrap" data-tray-open="false" data-runtime-mode="workbench">
+        <button type="button" class="ks-btn ks-system-tray-btn" id="ks-system-tray-btn" data-tray-trigger="true" aria-expanded="false" aria-label="System Tray and Headless MCP Control">
+          <i class="ks-tray-status-dot" data-slot="badge-dot"></i>
+          <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_plug_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5"/><path d="M15 3v5"/><path d="M6 8h12v4a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Z"/><path d="M12 18v3"/></svg>
+          <span id="ks-tray-mode-label" data-i18n="tray.modeWorkbench">MCP 托盘</span>
+          <span class="ks-tray-call-pill" id="ks-tray-call-pill">1</span>
+        </button>
+        <div class="ks-system-tray-popover" id="ks-system-tray-popover" role="dialog" aria-label="System Tray Management Menu" data-system-tray-menu="true">
+          <div class="ks-tray-pop-header">
+            <div class="ks-tray-pop-title-col">
+              <span class="ks-tray-pop-title" data-i18n="tray.menuTitle">系统托盘 · 内置 MCP 服务</span>
+              <span class="ks-tray-pop-sub" id="tray-endpoint-label">http://127.0.0.1:1420/api/mcp</span>
+            </div>
+            <span class="ks-tray-daemon-badge" id="tray-daemon-status-badge" data-slot="badge">
+              <i class="ks-tray-status-dot" data-slot="badge-dot"></i>
+              <span id="tray-daemon-status-text" data-i18n="tray.daemonActive">MCP 运行中</span>
+            </span>
+          </div>
+          <button type="button" class="ks-tray-primary-mode-btn" id="tray-toggle-runtime-mode-btn" data-ipc="enter_lightweight_mcp_mode">
+            <div class="ks-tray-mode-btn-top">
+              <i class="ks-tray-status-dot"></i>
+              <span id="tray-runtime-mode-btn-label" data-i18n="tray.switchToLightweight">切换为轻量后台模式 (纯 MCP)</span>
+            </div>
+            <span class="ks-tray-mode-btn-sub" id="tray-runtime-mode-btn-sub" data-i18n="tray.switchToLightweightSub">最小化工作台并暂停 3D 渲染，仅保留后台 MCP 服务</span>
+          </button>
+          <div class="ks-tray-section">
+            <span class="ks-tray-section-label" data-i18n="tray.activeProjectLabel">当前托管项目</span>
+            <select id="tray-project-select" data-ipc="switch_project"></select>
+          </div>
+          <div class="ks-tray-metrics-grid" id="tray-court-metrics">
+            <div class="ks-tray-metric-cell">
+              <span class="ks-tray-metric-val" id="tray-metric-active">3</span>
+              <span class="ks-tray-metric-key" data-i18n="legend.active">当前有效</span>
+            </div>
+            <div class="ks-tray-metric-cell">
+              <span class="ks-tray-metric-val is-amber" id="tray-metric-stale">1</span>
+              <span class="ks-tray-metric-key" data-i18n="legend.stale">待重新确认</span>
+            </div>
+            <div class="ks-tray-metric-cell">
+              <span class="ks-tray-metric-val is-rose" id="tray-metric-falsified">1</span>
+              <span class="ks-tray-metric-key" data-i18n="legend.falsified">已推翻 / 失效</span>
+            </div>
+            <div class="ks-tray-metric-cell">
+              <span class="ks-tray-metric-val is-indigo" id="tray-metric-mcp-calls">1</span>
+              <span class="ks-tray-metric-key" data-i18n="tray.mcpCallsLabel">MCP 调用</span>
+            </div>
+          </div>
+          <div class="ks-tray-last-call" id="tray-last-mcp-call">
+            <span data-i18n="tray.lastCallPrefix">最近调用：</span>
+            <code id="tray-last-mcp-call-code">mcp-cc · keystone_upsert</code>
+          </div>
+          <div class="ks-tray-actions-grid">
+            <button type="button" class="ks-btn" id="tray-test-mcp-btn" data-ipc="dispatch_builtin_mcp_rpc"><span data-i18n="tray.testMcpCall">模拟外部 Agent 写入</span></button>
+            <button type="button" class="ks-btn" id="tray-copy-mcp-btn"><span data-i18n="tray.copyMcpCmd">复制内置 MCP 命令</span></button>
+            <button type="button" class="ks-btn" id="tray-undo-mcp-btn" data-ipc="undo_last_mutation"><span data-i18n="tray.undoLastWrite">撤回最近一次 MCP 写入</span></button>
+            <button type="button" class="ks-btn" id="tray-open-mcp-settings-btn"><span data-i18n="tray.openMcpSettings">MCP 接入设置</span></button>
+          </div>
+        </div>
+      </div>
       <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" data-drawer-mode="temporary" data-drawer-hover="false" data-last-expand-mode="temporary" aria-expanded="true" title="临时展开">
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layout_right_line" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2.5"/><g class="drawer-icon-glyph drawer-icon-closed"><line x1="15" x2="15" y1="3" y2="21"/><path class="drawer-toggle-chevron" d="m10.5 9.5-2.5 2.5 2.5 2.5"/></g><g class="drawer-icon-glyph drawer-icon-temporary"><rect x="13.2" y="5.8" width="5.3" height="12.4" rx="1.3" fill="currentColor" fill-opacity="0.18"/><path d="m7.2 9.5 2.5 2.5-2.5 2.5"/></g><g class="drawer-icon-glyph drawer-icon-pinned"><path d="M15 3h3.5A2.5 2.5 0 0 1 21 5.5v13a2.5 2.5 0 0 1-2.5 2.5H15V3Z" fill="currentColor" fill-opacity="0.28" stroke="none"/><line x1="15" x2="15" y1="3" y2="21"/><path d="M7.2 8.5h3.6M7.8 8.5v2.8l-1.3 1.7h5l-1.3-1.7V8.5M9 13v3.8"/></g></svg>
       </button>
@@ -8106,6 +8553,37 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
     <!-- Unified Main Stage: Integrates Spatial Canvas + Real-Width Content Drawer / Full-Bleed Preview -->
     <div class="unified-main-stage" id="unified-main-stage" data-stage-mode="canvas" data-drawer-state="expanded" data-drawer-layout="real-width-content-drawer">
+      <section class="ks-lightweight-mcp-hud" id="ks-lightweight-mcp-hud" data-lightweight-mcp-stage="true" hidden>
+        <div class="ks-lw-card">
+          <div class="ks-lw-head">
+            <span class="ks-lw-badge" data-slot="badge">
+              <i class="ks-tray-status-dot" data-slot="badge-dot"></i>
+              <span data-i18n="tray.lwBadge">轻量后台模式 · 纯 Headless MCP 运行中</span>
+            </span>
+            <span class="ks-lw-gpu-pill" id="lightweight-gpu-pill" data-i18n="tray.lwGpuSuspended">3D 渲染已挂起 · GPU 0%</span>
+          </div>
+          <h2 class="ks-lw-title" data-i18n="tray.lwTitle">工作台已最小化驻留至系统托盘，内置 MCP 服务持续在线</h2>
+          <p class="ks-lw-desc" data-i18n="tray.lwDesc">当前仅运行轻量级 Headless MCP 引擎。外部 AI 工具（Claude Code / Cursor / Codex CLI）可随时检索、写入、证伪与回溯当前项目事实库，或点击下方按钮一键唤起完整工作台。</p>
+          <div class="ks-lw-code-box">
+            <span class="ks-lw-code-label" data-i18n="tray.lwStdioLabel">内置 Headless MCP 命令</span>
+            <code id="lightweight-mcp-stdio-code">keystone-desktop-tauri --mcp --vault "./my-universe"</code>
+          </div>
+          <div class="ks-lw-actions">
+            <button type="button" class="ks-btn cmdk-trigger" id="lightweight-wake-workbench-btn" data-ipc="wake_workbench_from_tray">
+              <span data-i18n="tray.wakeWorkbench">唤起完整工作台</span>
+            </button>
+            <button type="button" class="ks-btn" id="lightweight-test-mcp-btn" data-ipc="dispatch_builtin_mcp_rpc">
+              <span data-i18n="tray.testMcpCall">模拟外部 Agent 写入</span>
+            </button>
+            <button type="button" class="ks-btn" id="lightweight-copy-mcp-btn">
+              <span data-i18n="tray.copyMcpCmd">复制内置 MCP 命令</span>
+            </button>
+            <button type="button" class="ks-btn" id="lightweight-undo-btn" data-ipc="undo_last_mutation">
+              <span data-i18n="tray.undoLastWrite">撤回最近一次 MCP 写入</span>
+            </button>
+          </div>
+        </div>
+      </section>
 
       <!-- Layer A: Full-Bleed Spatial Canvas (2D Workflow UX ⇄ 3D Isometric Low-Poly Sandbox) -->
       <section class="obsidian-graph-pane" id="obsidian-graph-pane" data-3d-theme-models="maquette,glass,tabletop,terrain" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-canvas-scope="project" data-file-scope-behavior="dim-and-disable-other-docs">
@@ -8604,6 +9082,15 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
         <!-- Pane 2: External Agent Integrations (MCP - Recommended) -->
         <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="mcp" hidden>
+          <div class="ks-byok-effective-strip ks-mcp-runtime-strip" id="settings-mcp-runtime-strip">
+            <div class="ks-mcp-runtime-info">
+              <span class="ks-mcp-runtime-title" data-i18n="settings.mcpBuiltinTitle">内置 Headless MCP 服务与系统托盘轻量模式</span>
+              <span class="ks-mcp-runtime-desc" data-i18n="settings.mcpBuiltinDesc">桌面端已内置完整 Headless MCP 引擎，可一键切换至后台轻量模式常驻系统托盘运行（挂起 3D 渲染，仅保留纯 MCP 服务）。</span>
+            </div>
+            <button type="button" class="ks-btn" id="settings-enter-lightweight-btn" data-ipc="enter_lightweight_mcp_mode">
+              <span data-i18n="tray.switchToLightweight">切换为轻量后台模式 (纯 MCP)</span>
+            </button>
+          </div>
           <div class="ks-mcp-intro">
             <span class="ks-mcp-intro-title" data-i18n="settings.mcpSection">连接你正在使用的 AI 工具（推荐）</span>
             <span class="ks-mcp-intro-desc" data-i18n="settings.mcpDesc">无需在应用内重复填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目文档。</span>

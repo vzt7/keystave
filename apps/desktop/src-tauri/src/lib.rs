@@ -391,6 +391,34 @@ impl TauriHostBridge {
                     "active_theme_id": wb.renderer.theme.id,
                 }))
             }
+            "set_app_runtime_mode" => {
+                let mode = payload
+                    .get("mode")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("workbench");
+                let snap = wb.set_app_runtime_mode(mode)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "wake_workbench_from_tray" => {
+                let snap = wb.wake_workbench_from_tray()?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "enter_lightweight_mcp_mode" => {
+                let snap = wb.enter_lightweight_mcp_mode()?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "dispatch_builtin_mcp_rpc" => {
+                let agent_name = payload
+                    .get("agent_name")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let rpc_payload = payload
+                    .get("rpc")
+                    .cloned()
+                    .unwrap_or_else(|| payload.clone());
+                let res = wb.dispatch_builtin_mcp_rpc(rpc_payload, agent_name)?;
+                Ok(serde_json::to_value(res)?)
+            }
             "snapshot_state" => {
                 let snap = wb.snapshot_state()?;
                 Ok(serde_json::to_value(snap)?)
@@ -421,6 +449,9 @@ impl TauriHostBridge {
             "active_theme_id": snap.active_theme_id,
             "node_count": snap.latest_frame.node_count,
             "edge_count": snap.latest_frame.edge_count,
+            "runtime_mode": snap.system_tray.runtime_mode,
+            "gpu_rendering_suspended": snap.system_tray.gpu_rendering_suspended,
+            "builtin_mcp_active": snap.system_tray.builtin_mcp_active,
         }))
     }
 }
@@ -739,5 +770,96 @@ mod tests {
             .expect("ipc 21 switch_project keeps global default");
         assert_eq!(r21["byok"]["project_override_enabled"], false);
         assert_eq!(r21["byok"]["effective_config"]["model"], "gpt-4o-mini");
+
+        // 22. Switch into Lightweight Background Mode (`headless_mcp`) via System Tray IPC
+        let r22 = bridge
+            .dispatch_ipc_command("enter_lightweight_mcp_mode", json!({}))
+            .expect("ipc 22 enter_lightweight_mcp_mode");
+        assert_eq!(r22["system_tray"]["runtime_mode"], "headless_mcp");
+        assert_eq!(r22["system_tray"]["window_visible"], false);
+        assert_eq!(r22["system_tray"]["gpu_rendering_suspended"], true);
+        assert_eq!(r22["system_tray"]["builtin_mcp_active"], true);
+        assert_eq!(r22["latest_frame"]["frame_time_micros"], 0);
+
+        // 23. Dispatch Built-in Headless MCP JSON-RPC 2.0 while in Lightweight Background Mode
+        let r23_tools = bridge
+            .dispatch_ipc_command(
+                "dispatch_builtin_mcp_rpc",
+                json!({
+                    "agent_name": "mcp:claude-code",
+                    "rpc": {
+                        "jsonrpc": "2.0",
+                        "id": 101,
+                        "method": "tools/list",
+                        "params": {}
+                    }
+                }),
+            )
+            .expect("ipc 23 dispatch_builtin_mcp_rpc tools/list");
+        assert_eq!(r23_tools["rpc_response"]["id"], 101);
+        assert_eq!(
+            r23_tools["rpc_response"]["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .len(),
+            5
+        );
+        assert_eq!(r23_tools["snapshot"]["system_tray"]["mcp_call_count"], 1);
+
+        let r23_upsert = bridge
+            .dispatch_ipc_command(
+                "dispatch_builtin_mcp_rpc",
+                json!({
+                    "agent_name": "mcp:cursor",
+                    "rpc": {
+                        "jsonrpc": "2.0",
+                        "id": 102,
+                        "method": "tools/call",
+                        "params": {
+                            "name": "keystone_upsert",
+                            "arguments": {
+                                "case_id": "2025-w-partnership",
+                                "section_heading": "Headless Tray MCP Audit",
+                                "nodes": [
+                                    {
+                                        "id": "d-888",
+                                        "node_type": "decision",
+                                        "event_time": "2026-07-12",
+                                        "entities": ["老张"],
+                                        "content": "轻量后台 MCP 模式下由外部 Agent 直接写入的风控裁决节点"
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }),
+            )
+            .expect("ipc 23b dispatch_builtin_mcp_rpc keystone_upsert");
+        assert_eq!(
+            r23_upsert["rpc_response"]["result"]["isError"],
+            serde_json::Value::Bool(false)
+        );
+        assert_eq!(r23_upsert["snapshot"]["system_tray"]["mcp_call_count"], 2);
+        assert_eq!(
+            r23_upsert["snapshot"]["system_tray"]["last_mcp_tool"],
+            "keystone_upsert"
+        );
+        assert_eq!(
+            r23_upsert["snapshot"]["system_tray"]["last_mcp_agent"],
+            "mcp:cursor"
+        );
+
+        // 24. Wake Full Workbench from System Tray and verify GPU rendering resumes + new MCP node is present
+        let r24 = bridge
+            .dispatch_ipc_command("wake_workbench_from_tray", json!({}))
+            .expect("ipc 24 wake_workbench_from_tray");
+        assert_eq!(r24["system_tray"]["runtime_mode"], "workbench");
+        assert_eq!(r24["system_tray"]["window_visible"], true);
+        assert_eq!(r24["system_tray"]["gpu_rendering_suspended"], false);
+        assert!(r24["scene"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["node_id"].as_str().unwrap_or("").trim_start_matches('#') == "d-888"));
     }
 }

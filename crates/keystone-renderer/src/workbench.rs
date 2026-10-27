@@ -5,10 +5,11 @@ use std::time::Instant;
 
 use anyhow::{bail, Result};
 use keystone_core::{
-    BranchWhatIfRequest, InvalidateRequest, OverviewResponse, RouterSection, SceneLayout,
-    UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
+    handle_rpc_value, BranchWhatIfRequest, InvalidateRequest, OverviewResponse, RouterSection,
+    SceneLayout, UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::renderer::{FrameRenderTelemetry, KeystoneWgpuRenderer};
 use crate::theme::VisualTheme;
@@ -73,6 +74,51 @@ pub struct ByokConfigSnapshot {
     pub api_key_env_present: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppRuntimeMode {
+    Workbench,
+    HeadlessMcp,
+}
+
+impl AppRuntimeMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            AppRuntimeMode::Workbench => "workbench",
+            AppRuntimeMode::HeadlessMcp => "headless_mcp",
+        }
+    }
+
+    pub fn from_input(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "headless_mcp" | "headless" | "lightweight" | "lightweight_mcp" | "mcp_only" => {
+                AppRuntimeMode::HeadlessMcp
+            }
+            _ => AppRuntimeMode::Workbench,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SystemTrayStatusSnapshot {
+    pub tray_icon_visible: bool,
+    pub runtime_mode: AppRuntimeMode,
+    pub window_visible: bool,
+    pub gpu_rendering_suspended: bool,
+    pub builtin_mcp_active: bool,
+    pub builtin_mcp_stdio_cmd: String,
+    pub builtin_mcp_http_endpoint: String,
+    pub mcp_call_count: usize,
+    pub last_mcp_tool: Option<String>,
+    pub last_mcp_agent: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BuiltinMcpDispatchResult {
+    pub rpc_response: Value,
+    pub snapshot: WorkbenchHudSnapshot,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkbenchHudSnapshot {
     pub active_project_id: String,
@@ -91,6 +137,7 @@ pub struct WorkbenchHudSnapshot {
     pub latest_frame: FrameRenderTelemetry,
     pub scene: SceneLayout,
     pub byok: ByokConfigSnapshot,
+    pub system_tray: SystemTrayStatusSnapshot,
 }
 
 /// High-level Workbench Controller bridging `keystone_core::Vault` and `KeystoneWgpuRenderer`.
@@ -104,6 +151,11 @@ pub struct WorkbenchController {
     pub active_branch_id: String,
     pub show_what_if_overlay: bool,
     pub active_file_path: String,
+    pub runtime_mode: AppRuntimeMode,
+    pub mcp_call_count: usize,
+    pub last_mcp_tool: Option<String>,
+    pub last_mcp_agent: Option<String>,
+    pub last_rendered_frame: FrameRenderTelemetry,
 }
 
 impl WorkbenchController {
@@ -116,7 +168,7 @@ impl WorkbenchController {
 
         let show_what_if_overlay = true;
         let current_scene = vault.compute_layout(show_what_if_overlay, true)?;
-        renderer.render_frame(&current_scene, 0.0)?;
+        let last_rendered_frame = renderer.render_frame(&current_scene, 0.0)?;
 
         let default_file = list_markdown_files_in_vault(&vault)
             .first()
@@ -132,6 +184,11 @@ impl WorkbenchController {
             active_branch_id: "main".to_string(),
             show_what_if_overlay,
             active_file_path: default_file,
+            runtime_mode: AppRuntimeMode::Workbench,
+            mcp_call_count: 0,
+            last_mcp_tool: None,
+            last_mcp_agent: None,
+            last_rendered_frame,
         })
     }
 
@@ -1087,8 +1144,100 @@ impl WorkbenchController {
         self.snapshot_state()
     }
 
+    pub fn resolve_system_tray_snapshot(&self) -> SystemTrayStatusSnapshot {
+        let vault_path_str = self.vault.root().to_string_lossy();
+        let is_headless = self.runtime_mode == AppRuntimeMode::HeadlessMcp;
+        SystemTrayStatusSnapshot {
+            tray_icon_visible: true,
+            runtime_mode: self.runtime_mode,
+            window_visible: !is_headless,
+            gpu_rendering_suspended: is_headless,
+            builtin_mcp_active: true,
+            builtin_mcp_stdio_cmd: format!(
+                "keystone-desktop-tauri --mcp --vault \"{vault_path_str}\""
+            ),
+            builtin_mcp_http_endpoint: "http://127.0.0.1:4319/api/mcp".to_string(),
+            mcp_call_count: self.mcp_call_count,
+            last_mcp_tool: self.last_mcp_tool.clone(),
+            last_mcp_agent: self.last_mcp_agent.clone(),
+        }
+    }
+
+    /// IPC 19: Switches the Desktop Application between Full Workbench (`"workbench"`) and
+    /// Lightweight Background Mode (`"headless_mcp"`, Pure MCP with GPU suspended & System Tray active).
+    pub fn set_app_runtime_mode(&mut self, mode: &str) -> Result<WorkbenchHudSnapshot> {
+        let next_mode = AppRuntimeMode::from_input(mode);
+        let was_headless = self.runtime_mode == AppRuntimeMode::HeadlessMcp;
+        self.runtime_mode = next_mode;
+        if was_headless && next_mode == AppRuntimeMode::Workbench {
+            let _ = self.vault.sync_all();
+            self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        }
+        self.snapshot_state()
+    }
+
+    /// IPC 19B: Wakes the Full Workbench from the System Tray / Lightweight Background Mode.
+    pub fn wake_workbench_from_tray(&mut self) -> Result<WorkbenchHudSnapshot> {
+        self.set_app_runtime_mode("workbench")
+    }
+
+    /// IPC 19C: Switches the Desktop Application into Lightweight Background Mode (`headless_mcp`) from the System Tray.
+    pub fn enter_lightweight_mcp_mode(&mut self) -> Result<WorkbenchHudSnapshot> {
+        self.set_app_runtime_mode("headless_mcp")
+    }
+
+    /// IPC 20: Dispatches a built-in Headless MCP JSON-RPC 2.0 request (`initialize`, `ping`, `tools/list`, `tools/call`)
+    /// directly against the active project's Vault while updating System Tray telemetry and scene layout.
+    pub fn dispatch_builtin_mcp_rpc(
+        &mut self,
+        rpc_payload: Value,
+        agent_name: Option<String>,
+    ) -> Result<BuiltinMcpDispatchResult> {
+        let channel = agent_name
+            .clone()
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "mcp:desktop-headless".to_string());
+        let method = rpc_payload
+            .get("method")
+            .and_then(|v| v.as_str())
+            .unwrap_or("tools/call")
+            .to_string();
+        let tool_label = if method == "tools/call" {
+            rpc_payload
+                .get("params")
+                .and_then(|p| p.get("name"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("tools/call")
+                .to_string()
+        } else {
+            method.clone()
+        };
+
+        let resp = handle_rpc_value(&mut self.vault, &rpc_payload, &channel);
+        self.mcp_call_count += 1;
+        self.last_mcp_tool = Some(tool_label);
+        self.last_mcp_agent = Some(channel);
+        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        let snapshot = self.snapshot_state()?;
+
+        Ok(BuiltinMcpDispatchResult {
+            rpc_response: serde_json::to_value(resp)?,
+            snapshot,
+        })
+    }
+
     pub fn step_frame(&mut self, dt_seconds: f32) -> Result<FrameRenderTelemetry> {
-        self.renderer.render_frame(&self.current_scene, dt_seconds)
+        if self.runtime_mode == AppRuntimeMode::HeadlessMcp {
+            let mut suspended_frame = self.last_rendered_frame.clone();
+            suspended_frame.frame_time_micros = 0;
+            return Ok(suspended_frame);
+        }
+        let frame = self
+            .renderer
+            .render_frame(&self.current_scene, dt_seconds)?;
+        self.last_rendered_frame = frame.clone();
+        Ok(frame)
     }
 
     pub fn snapshot_state(&mut self) -> Result<WorkbenchHudSnapshot> {
@@ -1111,9 +1260,20 @@ impl WorkbenchController {
 
         let overview = self.vault.overview()?;
         let entity_names = self.current_scene.entity_ribbons.keys().cloned().collect();
-        let latest_frame = self.renderer.render_frame(&self.current_scene, 0.0)?;
+        let latest_frame = if self.runtime_mode == AppRuntimeMode::HeadlessMcp {
+            let mut suspended = self.last_rendered_frame.clone();
+            suspended.frame_time_micros = 0;
+            suspended.node_count = self.current_scene.nodes.len();
+            suspended.edge_count = self.current_scene.edges.len();
+            suspended
+        } else {
+            let frame = self.renderer.render_frame(&self.current_scene, 0.0)?;
+            self.last_rendered_frame = frame.clone();
+            frame
+        };
         let projects = list_projects_in_workspace(&self.primary_root, &overview);
         let byok = self.resolve_byok_snapshot();
+        let system_tray = self.resolve_system_tray_snapshot();
 
         Ok(WorkbenchHudSnapshot {
             active_project_id: self.active_project_id.clone(),
@@ -1132,6 +1292,7 @@ impl WorkbenchController {
             latest_frame,
             scene: self.current_scene.clone(),
             byok,
+            system_tray,
         })
     }
 }

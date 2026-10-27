@@ -71,6 +71,21 @@ export interface ByokConfigSnapshot {
   api_key_env_present: boolean;
 }
 
+export type AppRuntimeMode = "workbench" | "headless_mcp";
+
+export interface SystemTrayStatusSnapshot {
+  tray_icon_visible: boolean;
+  runtime_mode: AppRuntimeMode;
+  window_visible: boolean;
+  gpu_rendering_suspended: boolean;
+  builtin_mcp_active: boolean;
+  builtin_mcp_stdio_cmd: string;
+  builtin_mcp_http_endpoint: string;
+  mcp_call_count: number;
+  last_mcp_tool: string | null;
+  last_mcp_agent: string | null;
+}
+
 export interface WorkbenchHudSnapshot {
   vault_name: string;
   active_mode: string;
@@ -90,6 +105,7 @@ export interface WorkbenchHudSnapshot {
   recent_mutations: RecentMutationItem[];
   latest_frame: FrameRenderTelemetry;
   byok?: ByokConfigSnapshot;
+  system_tray?: SystemTrayStatusSnapshot;
 }
 
 export interface CardRasterizeInput {
@@ -188,4 +204,5 @@ export interface WorkbenchSnapshot {
   };
   latest_frame?: Record<string, unknown>;
   byok?: ByokConfigSnapshot;
+  system_tray?: SystemTrayStatusSnapshot;
 }

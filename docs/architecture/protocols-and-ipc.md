@@ -3,7 +3,7 @@
 ## 1. External & Built-in Headless MCP Tools (`ks mcp`, `keystone-desktop-tauri --mcp`, and `POST /api/mcp`)
 
 Implementation: [`crates/keystone-core/src/mcp.rs`](../../crates/keystone-core/src/mcp.rs), [`crates/ks/src/main.rs`](../../crates/ks/src/main.rs), and [`apps/desktop/src-tauri/src/main.rs`](../../apps/desktop/src-tauri/src/main.rs).
-The headless MCP JSON-RPC 2.0 dispatcher lives in `keystone-core` and is shared across both the CLI (`ks mcp`) and the Desktop application (`keystone-desktop-tauri --mcp` over stdio, `POST /api/mcp` over HTTP, and `dispatch_builtin_mcp_rpc` over IPC).
+The headless MCP JSON-RPC 2.0 dispatcher lives in `keystone-core` and is shared across both the CLI (`ks mcp`) and the Desktop application (`keystone-desktop-tauri --mcp` over stdio, `POST /api/mcp` over HTTP on default port `4319` with automatic port-conflict fallback via `bind_non_conflicting_listener`, and `dispatch_builtin_mcp_rpc` over IPC). Running `pnpm dev` (or `pnpm --filter @keystone/desktop dev`) launches the native desktop application window (`tao` + `wry` `1440×900` `WKWebView`) alongside the embedded local IPC/MCP HTTP bridge (`--headless-http` / `--no-window` runs in headless HTTP server mode).
 
 | Tool | Required Args | Optional Args | Behavior & Output |
 | :--- | :--- | :--- | :--- |

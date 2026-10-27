@@ -862,7 +862,7 @@ export function createDefaultSystemTraySnapshot(): SystemTrayStatusSnapshot {
     gpu_rendering_suspended: false,
     builtin_mcp_active: true,
     builtin_mcp_stdio_cmd: 'keystone-desktop-tauri --mcp --vault "./my-universe"',
-    builtin_mcp_http_endpoint: "http://127.0.0.1:1420/api/mcp",
+    builtin_mcp_http_endpoint: "http://127.0.0.1:4319/api/mcp",
     mcp_call_count: 1,
     last_mcp_tool: "keystone_upsert",
     last_mcp_agent: "mcp-cc",

@@ -143,7 +143,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <div class="ks-tray-pop-header">
             <div class="ks-tray-pop-title-col">
               <span class="ks-tray-pop-title" data-i18n="tray.menuTitle">系统托盘 · 内置 MCP 服务</span>
-              <span class="ks-tray-pop-sub" id="tray-endpoint-label">${snapshot.system_tray?.builtin_mcp_http_endpoint ?? "http://127.0.0.1:1420/api/mcp"}</span>
+              <span class="ks-tray-pop-sub" id="tray-endpoint-label">${snapshot.system_tray?.builtin_mcp_http_endpoint ?? "http://127.0.0.1:4319/api/mcp"}</span>
             </div>
             <span class="ks-tray-daemon-badge" id="tray-daemon-status-badge" data-slot="badge">
               <i class="ks-tray-status-dot" data-slot="badge-dot"></i>

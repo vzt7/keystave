@@ -438,6 +438,15 @@ impl TauriHostBridge {
         f(&mut wb)
     }
 
+    pub fn set_http_port(&self, port: u16) -> Result<()> {
+        let mut wb = self
+            .controller
+            .lock()
+            .map_err(|_| anyhow::anyhow!("WorkbenchController mutex poisoned"))?;
+        wb.http_port = port;
+        Ok(())
+    }
+
     pub fn status_summary(&self) -> Result<Value> {
         let mut wb = self
             .controller
@@ -856,10 +865,23 @@ mod tests {
         assert_eq!(r24["system_tray"]["runtime_mode"], "workbench");
         assert_eq!(r24["system_tray"]["window_visible"], true);
         assert_eq!(r24["system_tray"]["gpu_rendering_suspended"], false);
+        assert_eq!(
+            r24["system_tray"]["builtin_mcp_http_endpoint"],
+            "http://127.0.0.1:4319/api/mcp"
+        );
         assert!(r24["scene"]["nodes"]
             .as_array()
             .unwrap()
             .iter()
             .any(|n| n["node_id"].as_str().unwrap_or("").trim_start_matches('#') == "d-888"));
+
+        bridge.set_http_port(4325).expect("set_http_port");
+        let r25 = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .expect("snapshot after set_http_port");
+        assert_eq!(
+            r25["system_tray"]["builtin_mcp_http_endpoint"],
+            "http://127.0.0.1:4325/api/mcp"
+        );
     }
 }

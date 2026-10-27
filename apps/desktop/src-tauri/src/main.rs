@@ -1,8 +1,10 @@
+use std::borrow::Cow;
 use std::env;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use keystone_core::{
@@ -11,16 +13,31 @@ use keystone_core::{
 };
 use keystone_desktop_tauri::TauriHostBridge;
 use serde_json::{json, Value};
+use tao::{
+    dpi::LogicalSize,
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoop},
+    window::WindowBuilder,
+};
+use wry::{
+    http::{
+        header::{ACCESS_CONTROL_ALLOW_ORIGIN, CACHE_CONTROL, CONTENT_TYPE},
+        Response as WryHttpResponse,
+    },
+    WebViewBuilder,
+};
 
 const WORKBENCH_BUNDLE_JS: &str = include_str!("../../dist/workbench-bundle.js");
+const DEFAULT_WORKBENCH_PORT: u16 = 4319;
 
 fn main() -> Result<()> {
     let args: Vec<String> = env::args().collect();
     let mut vault_path = PathBuf::from("./demo-vault");
-    let mut port: u16 = 1420;
+    let mut port: u16 = DEFAULT_WORKBENCH_PORT;
     let mut run_once = false;
     let mut run_stdio_mcp = false;
     let mut start_lightweight = false;
+    let mut headless_http = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -30,7 +47,7 @@ fn main() -> Result<()> {
                 i += 2;
             }
             "--port" if i + 1 < args.len() => {
-                port = args[i + 1].parse().unwrap_or(1420);
+                port = args[i + 1].parse().unwrap_or(DEFAULT_WORKBENCH_PORT);
                 i += 2;
             }
             "--once" => {
@@ -43,6 +60,10 @@ fn main() -> Result<()> {
             }
             "--lightweight" | "--headless-mcp" => {
                 start_lightweight = true;
+                i += 1;
+            }
+            "--headless-http" | "--no-window" => {
+                headless_http = true;
                 i += 1;
             }
             _ => {
@@ -71,12 +92,14 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
-    let addr = format!("127.0.0.1:{port}");
-    let listener = TcpListener::bind(&addr)?;
+    let (listener, actual_port) = bind_non_conflicting_listener(port)?;
+    let _ = bridge.set_http_port(actual_port);
+    let addr = format!("127.0.0.1:{actual_port}");
     println!("╔══════════════════════════════════════════════════════════════════════════╗");
-    println!("║ Keystone — Obsidian Split IDE (CodeMirror 6 + 120fps wgpu Graph)         ║");
+    println!("║ Keystone — Native Desktop App (CodeMirror 6 + 120fps wgpu Graph)         ║");
     println!("╠══════════════════════════════════════════════════════════════════════════╣");
-    println!("║ • Workbench URL : http://{addr:<46} ║");
+    println!("║ • Native Window : Keystone Desktop (1440×900 WKWebView / Wry)            ║");
+    println!("║ • Local IPC/MCP : http://{addr:<46} ║");
     println!(
         "║ • Active Vault  : {:<54} ║",
         vault_path.display().to_string()
@@ -85,12 +108,112 @@ fn main() -> Result<()> {
     println!("║ • Graph Engine  : Pure Rust wgpu (2D/2.5D/3D + Time-Travel Scrubber)     ║");
     println!("╚══════════════════════════════════════════════════════════════════════════╝");
 
-    for stream in listener.incoming().flatten() {
-        let bridge_clone = Arc::clone(&bridge);
-        let _ = handle_http_connection(stream, &bridge_clone);
+    if headless_http {
+        run_http_accept_loop(listener, bridge);
+        return Ok(());
     }
 
-    Ok(())
+    let http_bridge = Arc::clone(&bridge);
+    std::thread::spawn(move || {
+        run_http_accept_loop(listener, http_bridge);
+    });
+
+    launch_native_desktop_window(&addr, bridge)
+}
+
+fn bind_non_conflicting_listener(preferred_port: u16) -> Result<(TcpListener, u16)> {
+    for candidate in preferred_port..=preferred_port.saturating_add(50) {
+        if let Ok(listener) = TcpListener::bind(("127.0.0.1", candidate)) {
+            let actual_port = listener.local_addr()?.port();
+            return Ok((listener, actual_port));
+        }
+    }
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    let actual_port = listener.local_addr()?.port();
+    Ok((listener, actual_port))
+}
+
+fn run_http_accept_loop(listener: TcpListener, bridge: Arc<TauriHostBridge>) {
+    for stream in listener.incoming().flatten() {
+        let bridge_clone = Arc::clone(&bridge);
+        std::thread::spawn(move || {
+            let _ = handle_http_connection(stream, &bridge_clone);
+        });
+    }
+}
+
+fn launch_native_desktop_window(addr: &str, bridge: Arc<TauriHostBridge>) -> Result<()> {
+    let event_loop = EventLoop::new();
+    let window = WindowBuilder::new()
+        .with_title("Keystone — Bi-Temporal Case Vault & 120fps wgpu Workbench")
+        .with_inner_size(LogicalSize::new(1440.0, 900.0))
+        .with_min_inner_size(LogicalSize::new(960.0, 600.0))
+        .build(&event_loop)
+        .map_err(|e| anyhow::anyhow!("Failed to create native window: {e}"))?;
+
+    let protocol_bridge = Arc::clone(&bridge);
+    let url = format!("http://{addr}/");
+    let builder = WebViewBuilder::new()
+        .with_background_color((8, 8, 10, 255))
+        .with_devtools(true)
+        .with_custom_protocol("keystone".into(), move |_webview_id, request| {
+            let method = request.method().as_str();
+            let path = request.uri().path();
+            let (status, content_type, body) =
+                dispatch_workbench_request(method, path, request.body(), &protocol_bridge);
+            WryHttpResponse::builder()
+                .status(status)
+                .header(CONTENT_TYPE, content_type)
+                .header(ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .header(CACHE_CONTROL, "no-store")
+                .body(Cow::Owned(body))
+                .unwrap_or_else(|_| {
+                    WryHttpResponse::builder()
+                        .status(500)
+                        .body(Cow::Borrowed(&b"Internal Server Error"[..]))
+                        .unwrap()
+                })
+        })
+        .with_url(&url);
+
+    #[cfg(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    ))]
+    let _webview = builder
+        .build(&window)
+        .map_err(|e| anyhow::anyhow!("Failed to build native WebView: {e}"))?;
+
+    #[cfg(not(any(
+        target_os = "windows",
+        target_os = "macos",
+        target_os = "ios",
+        target_os = "android"
+    )))]
+    let _webview = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        let vbox = window
+            .default_vbox()
+            .ok_or_else(|| anyhow::anyhow!("Missing GTK vbox"))?;
+        builder
+            .build_gtk(vbox)
+            .map_err(|e| anyhow::anyhow!("Failed to build GTK WebView: {e}"))?
+    };
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+
+        if let Event::WindowEvent {
+            event: WindowEvent::CloseRequested,
+            ..
+        } = event
+        {
+            *control_flow = ControlFlow::Exit;
+        }
+    });
 }
 
 fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
@@ -772,46 +895,34 @@ fn seed_adr_project(primary_root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn handle_http_connection(mut stream: TcpStream, bridge: &TauriHostBridge) -> Result<()> {
-    let mut buf = [0u8; 131072];
-    let n = stream.read(&mut buf)?;
-    if n == 0 {
-        return Ok(());
+fn dispatch_workbench_request(
+    method: &str,
+    path: &str,
+    body: &[u8],
+    bridge: &TauriHostBridge,
+) -> (u16, &'static str, Vec<u8>) {
+    if method.eq_ignore_ascii_case("OPTIONS") {
+        return (204, "text/plain; charset=utf-8", Vec::new());
     }
-    let req_str = String::from_utf8_lossy(&buf[..n]);
-    let first_line = req_str.lines().next().unwrap_or("");
 
-    if first_line.starts_with("POST /api/mcp") {
-        let body_start = req_str
-            .find("\r\n\r\n")
-            .map(|idx| idx + 4)
-            .or_else(|| req_str.find("\n\n").map(|idx| idx + 2))
-            .unwrap_or(req_str.len());
-        let body = &req_str[body_start..];
-        let parsed: Value = serde_json::from_str(body).unwrap_or_else(|_| json!({}));
-        let res = bridge.dispatch_ipc_command(
-            "dispatch_builtin_mcp_rpc",
-            json!({
-                "agent_name": "mcp:http-client",
-                "rpc": parsed
-            }),
-        )?;
+    if method.eq_ignore_ascii_case("POST") && path.starts_with("/api/mcp") {
+        let parsed: Value = serde_json::from_slice(body).unwrap_or_else(|_| json!({}));
+        let res = bridge
+            .dispatch_ipc_command(
+                "dispatch_builtin_mcp_rpc",
+                json!({
+                    "agent_name": "mcp:http-client",
+                    "rpc": parsed
+                }),
+            )
+            .unwrap_or_else(|e| json!({ "error": e.to_string() }));
         let rpc_response = res.get("rpc_response").cloned().unwrap_or(res);
-        let resp_body = serde_json::to_string(&rpc_response)?;
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\n\r\n{}",
-            resp_body.len(),
-            resp_body
-        );
-        stream.write_all(resp.as_bytes())?;
-    } else if first_line.starts_with("POST /api/ipc") {
-        let body_start = req_str
-            .find("\r\n\r\n")
-            .map(|idx| idx + 4)
-            .or_else(|| req_str.find("\n\n").map(|idx| idx + 2))
-            .unwrap_or(req_str.len());
-        let body = &req_str[body_start..];
-        let parsed: Value = serde_json::from_str(body).unwrap_or_else(|_| json!({}));
+        let resp_body = serde_json::to_vec(&rpc_response).unwrap_or_default();
+        return (200, "application/json; charset=utf-8", resp_body);
+    }
+
+    if method.eq_ignore_ascii_case("POST") && path.starts_with("/api/ipc") {
+        let parsed: Value = serde_json::from_slice(body).unwrap_or_else(|_| json!({}));
         let cmd = parsed
             .get("command")
             .and_then(|v| v.as_str())
@@ -819,29 +930,103 @@ fn handle_http_connection(mut stream: TcpStream, bridge: &TauriHostBridge) -> Re
         let payload = parsed.get("payload").cloned().unwrap_or_else(|| json!({}));
 
         let _ = bridge.dispatch_ipc_command(cmd, payload);
-        let snap = bridge.dispatch_ipc_command("snapshot_state", json!({}))?;
-        let resp_body = serde_json::to_string(&snap)?;
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\n\r\n{}",
-            resp_body.len(),
-            resp_body
+        let snap = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .unwrap_or_else(|_| json!({}));
+        let resp_body = serde_json::to_vec(&snap).unwrap_or_default();
+        return (200, "application/json; charset=utf-8", resp_body);
+    }
+
+    if path.starts_with("/workbench-bundle.js") {
+        return (
+            200,
+            "application/javascript; charset=utf-8",
+            WORKBENCH_BUNDLE_JS.as_bytes().to_vec(),
         );
-        stream.write_all(resp.as_bytes())?;
-    } else if first_line.starts_with("GET /workbench-bundle.js") {
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/javascript; charset=utf-8\r\nContent-Length: {}\r\n\r\n{}",
-            WORKBENCH_BUNDLE_JS.len(),
-            WORKBENCH_BUNDLE_JS
-        );
-        stream.write_all(resp.as_bytes())?;
-    } else {
-        let html = OBSIDIAN_SPLIT_IDE_HTML;
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\n\r\n{}",
-            html.len(),
-            html
-        );
-        stream.write_all(resp.as_bytes())?;
+    }
+
+    (
+        200,
+        "text/html; charset=utf-8",
+        OBSIDIAN_SPLIT_IDE_HTML.as_bytes().to_vec(),
+    )
+}
+
+fn read_http_request(stream: &mut TcpStream) -> Result<(String, Vec<u8>)> {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut buf = Vec::with_capacity(8192);
+    let mut chunk = [0u8; 8192];
+    let mut header_end: Option<usize> = None;
+    let mut content_length: usize = 0;
+
+    loop {
+        let n = match stream.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err)
+                if err.kind() == std::io::ErrorKind::WouldBlock
+                    || err.kind() == std::io::ErrorKind::TimedOut =>
+            {
+                break;
+            }
+            Err(err) => return Err(err.into()),
+        };
+        buf.extend_from_slice(&chunk[..n]);
+
+        if header_end.is_none() {
+            let found = buf
+                .windows(4)
+                .position(|w| w == b"\r\n\r\n")
+                .map(|idx| idx + 4)
+                .or_else(|| buf.windows(2).position(|w| w == b"\n\n").map(|idx| idx + 2));
+            if let Some(end) = found {
+                header_end = Some(end);
+                let header_str = String::from_utf8_lossy(&buf[..end]);
+                for line in header_str.lines() {
+                    if let Some((k, v)) = line.split_once(':') {
+                        if k.trim().eq_ignore_ascii_case("content-length") {
+                            content_length = v.trim().parse::<usize>().unwrap_or(0);
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(end) = header_end {
+            if buf.len() >= end + content_length {
+                break;
+            }
+        }
+    }
+
+    let Some(end) = header_end else {
+        return Ok((String::new(), Vec::new()));
+    };
+    let header_str = String::from_utf8_lossy(&buf[..end]);
+    let first_line = header_str.lines().next().unwrap_or("").to_string();
+    let body_end = (end + content_length).min(buf.len());
+    let body = buf[end..body_end].to_vec();
+    Ok((first_line, body))
+}
+
+fn handle_http_connection(mut stream: TcpStream, bridge: &TauriHostBridge) -> Result<()> {
+    let (first_line, body) = read_http_request(&mut stream)?;
+    if first_line.is_empty() {
+        return Ok(());
+    }
+    let mut parts = first_line.split_whitespace();
+    let method = parts.next().unwrap_or("GET");
+    let path = parts.next().unwrap_or("/");
+
+    let (status, content_type, resp_body) = dispatch_workbench_request(method, path, &body, bridge);
+    let status_text = if status == 204 { "No Content" } else { "OK" };
+    let header = format!(
+        "HTTP/1.1 {status} {status_text}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        resp_body.len()
+    );
+    stream.write_all(header.as_bytes())?;
+    if !resp_body.is_empty() {
+        stream.write_all(&resp_body)?;
     }
     Ok(())
 }
@@ -8426,7 +8611,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           <div class="ks-tray-pop-header">
             <div class="ks-tray-pop-title-col">
               <span class="ks-tray-pop-title" data-i18n="tray.menuTitle">系统托盘 · 内置 MCP 服务</span>
-              <span class="ks-tray-pop-sub" id="tray-endpoint-label">http://127.0.0.1:1420/api/mcp</span>
+              <span class="ks-tray-pop-sub" id="tray-endpoint-label">http://127.0.0.1:4319/api/mcp</span>
             </div>
             <span class="ks-tray-daemon-badge" id="tray-daemon-status-badge" data-slot="badge">
               <i class="ks-tray-status-dot" data-slot="badge-dot"></i>

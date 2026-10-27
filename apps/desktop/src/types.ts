@@ -77,6 +77,8 @@ export interface SystemTrayStatusSnapshot {
   tray_icon_visible: boolean;
   runtime_mode: AppRuntimeMode;
   window_visible: boolean;
+  desktop_shell_released?: boolean;
+  close_to_tray_enabled?: boolean;
   gpu_rendering_suspended: boolean;
   builtin_mcp_active: boolean;
   builtin_mcp_stdio_cmd: string;

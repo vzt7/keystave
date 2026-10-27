@@ -104,6 +104,8 @@ pub struct SystemTrayStatusSnapshot {
     pub tray_icon_visible: bool,
     pub runtime_mode: AppRuntimeMode,
     pub window_visible: bool,
+    pub desktop_shell_released: bool,
+    pub close_to_tray_enabled: bool,
     pub gpu_rendering_suspended: bool,
     pub builtin_mcp_active: bool,
     pub builtin_mcp_stdio_cmd: String,
@@ -152,6 +154,7 @@ pub struct WorkbenchController {
     pub show_what_if_overlay: bool,
     pub active_file_path: String,
     pub runtime_mode: AppRuntimeMode,
+    pub close_to_tray_enabled: bool,
     pub http_port: u16,
     pub mcp_call_count: usize,
     pub last_mcp_tool: Option<String>,
@@ -186,6 +189,7 @@ impl WorkbenchController {
             show_what_if_overlay,
             active_file_path: default_file,
             runtime_mode: AppRuntimeMode::Workbench,
+            close_to_tray_enabled: true,
             http_port: 4319,
             mcp_call_count: 0,
             last_mcp_tool: None,
@@ -1153,6 +1157,8 @@ impl WorkbenchController {
             tray_icon_visible: true,
             runtime_mode: self.runtime_mode,
             window_visible: !is_headless,
+            desktop_shell_released: is_headless,
+            close_to_tray_enabled: self.close_to_tray_enabled,
             gpu_rendering_suspended: is_headless,
             builtin_mcp_active: true,
             builtin_mcp_stdio_cmd: format!(
@@ -1166,7 +1172,7 @@ impl WorkbenchController {
     }
 
     /// IPC 19: Switches the Desktop Application between Full Workbench (`"workbench"`) and
-    /// Lightweight Background Mode (`"headless_mcp"`, Pure MCP with GPU suspended & System Tray active).
+    /// Lightweight Background Mode (`"headless_mcp"`, releasing Desktop Window & WebView while keeping System Tray & MCP active).
     pub fn set_app_runtime_mode(&mut self, mode: &str) -> Result<WorkbenchHudSnapshot> {
         let next_mode = AppRuntimeMode::from_input(mode);
         let was_headless = self.runtime_mode == AppRuntimeMode::HeadlessMcp;
@@ -1186,6 +1192,40 @@ impl WorkbenchController {
     /// IPC 19C: Switches the Desktop Application into Lightweight Background Mode (`headless_mcp`) from the System Tray.
     pub fn enter_lightweight_mcp_mode(&mut self) -> Result<WorkbenchHudSnapshot> {
         self.set_app_runtime_mode("headless_mcp")
+    }
+
+    /// IPC 19D: Configures whether closing the Desktop Window (`×`) releases it into the System Tray (`headless_mcp`) instead of quitting.
+    pub fn set_close_to_tray_enabled(&mut self, enabled: bool) -> Result<WorkbenchHudSnapshot> {
+        self.close_to_tray_enabled = enabled;
+        self.snapshot_state()
+    }
+
+    /// IPC 19E: Switches the active project's epistemic domain mode (`decision_os`, `adr_architect`, `root_cause`) from the System Tray.
+    pub fn set_active_project_mode(&mut self, mode: &str) -> Result<WorkbenchHudSnapshot> {
+        let valid_mode = match mode.trim() {
+            "decision_os" | "adr_architect" | "root_cause" => mode.trim(),
+            _ => "decision_os",
+        };
+        let meta = read_project_summary(
+            self.vault.root(),
+            &self.active_project_id,
+            &self.active_project_id,
+        );
+        let _ = write_project_meta_json(
+            self.vault.root(),
+            &self.active_project_id,
+            &meta.name,
+            valid_mode,
+            &meta.description,
+        );
+        self.snapshot_state()
+    }
+
+    /// IPC 19F: Rebuilds the active project's SQLite index from `.md` files (`ks rebuild` equivalent) from the System Tray.
+    pub fn rebuild_active_vault_index(&mut self) -> Result<WorkbenchHudSnapshot> {
+        let _ = self.vault.rebuild();
+        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.snapshot_state()
     }
 
     /// IPC 20: Dispatches a built-in Headless MCP JSON-RPC 2.0 request (`initialize`, `ping`, `tools/list`, `tools/call`)

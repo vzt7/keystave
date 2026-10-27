@@ -597,10 +597,10 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "tray.menuTitle": "系统托盘 · 内置 MCP 服务",
     "tray.daemonActive": "MCP 运行中",
     "tray.daemonLightweight": "后台纯 MCP",
-    "tray.switchToLightweight": "切换为轻量后台模式 (纯 MCP)",
-    "tray.switchToLightweightSub": "最小化工作台并暂停 3D 渲染，仅保留后台 MCP 服务",
-    "tray.wakeWorkbench": "唤起完整工作台",
-    "tray.wakeWorkbenchSub": "恢复空间画布与文档编辑器，同步后台最新变更",
+    "tray.switchToLightweight": "切换为轻量后台模式 (释放桌面窗口)",
+    "tray.switchToLightweightSub": "销毁并释放 Desktop 窗口与 WebView 资源，仅在系统托盘驻留后台 MCP 服务",
+    "tray.wakeWorkbench": "唤起完整桌面工作台",
+    "tray.wakeWorkbenchSub": "重新挂载 Desktop 空间画布与文档编辑器，同步后台最新变更",
     "tray.activeProjectLabel": "当前托管项目",
     "tray.mcpCallsLabel": "MCP 调用",
     "tray.lastCallPrefix": "最近调用：",
@@ -608,18 +608,18 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "tray.copyMcpCmd": "复制内置 MCP 命令",
     "tray.undoLastWrite": "撤回最近一次 MCP 写入",
     "tray.openMcpSettings": "MCP 接入设置",
-    "tray.lwBadge": "轻量后台模式 · 纯 Headless MCP 运行中",
-    "tray.lwGpuSuspended": "3D 渲染已挂起 · GPU 0%",
-    "tray.lwTitle": "工作台已最小化驻留至系统托盘，内置 MCP 服务持续在线",
+    "tray.lwBadge": "轻量后台模式 · Desktop 窗口已释放至系统托盘",
+    "tray.lwGpuSuspended": "Desktop 已释放 · 仅保留 MCP 内核",
+    "tray.lwTitle": "桌面窗口与 WebView 已释放，系统托盘与内置 MCP 服务持续在线",
     "tray.lwDesc":
-      "当前仅运行轻量级 Headless MCP 引擎。外部 AI 工具（Claude Code / Cursor / Codex CLI）可随时检索、写入、证伪与回溯当前项目事实库，或点击下方按钮一键唤起完整工作台。",
+      "当前已释放完整桌面 GUI 资源，仅运行轻量级 Headless MCP 内核与系统托盘图标。你可随时通过右上角系统托盘图标切换托管项目、领域模式、查看法庭指标，或一键重新挂载唤起完整桌面工作台。",
     "tray.lwStdioLabel": "内置 Headless MCP 命令",
-    "tray.enteredLightweightToast": "已切换为轻量后台模式（纯 MCP），3D 画布已挂起",
-    "tray.wokeWorkbenchToast": "已从系统托盘唤起完整工作台",
+    "tray.enteredLightweightToast": "已释放桌面窗口并转入系统托盘轻量后台模式（纯 MCP）",
+    "tray.wokeWorkbenchToast": "已从系统托盘重新挂载并唤起完整桌面工作台",
     "tray.mcpTestedToast": "已通过内置 Headless MCP 写入新事实",
     "settings.mcpBuiltinTitle": "内置 Headless MCP 服务与系统托盘轻量模式",
     "settings.mcpBuiltinDesc":
-      "桌面端已内置完整 Headless MCP 引擎，可一键切换至后台轻量模式常驻系统托盘运行（挂起 3D 渲染，仅保留纯 MCP 服务）。",
+      "桌面端常驻系统托盘图标并内置完整 Headless MCP 引擎；切换至轻量模式或关闭窗口时将彻底释放 Desktop 窗口与 WebView 资源，仅保留后台 MCP 服务。",
   },
   en: {
     "top.newProject": "+ Project",
@@ -960,11 +960,11 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "tray.menuTitle": "System Tray · Built-in MCP",
     "tray.daemonActive": "MCP Running",
     "tray.daemonLightweight": "Headless MCP",
-    "tray.switchToLightweight": "Switch to Lightweight Mode (MCP Only)",
+    "tray.switchToLightweight": "Switch to Lightweight Mode (Release Desktop)",
     "tray.switchToLightweightSub":
-      "Minimize workbench & suspend 3D rendering while keeping MCP active",
-    "tray.wakeWorkbench": "Wake Full Workbench",
-    "tray.wakeWorkbenchSub": "Restore spatial canvas & editor with latest background updates",
+      "Destroy & release Desktop Window and WebView resources, keeping OS System Tray & MCP active",
+    "tray.wakeWorkbench": "Wake Full Desktop Workbench",
+    "tray.wakeWorkbenchSub": "Remount spatial canvas & editor window with latest background updates",
     "tray.activeProjectLabel": "Active Managed Project",
     "tray.mcpCallsLabel": "MCP Calls",
     "tray.lastCallPrefix": "Last call: ",
@@ -972,18 +972,18 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "tray.copyMcpCmd": "Copy Built-in MCP Command",
     "tray.undoLastWrite": "Undo Last MCP Write",
     "tray.openMcpSettings": "MCP Settings",
-    "tray.lwBadge": "Lightweight Background Mode · Headless MCP Active",
-    "tray.lwGpuSuspended": "3D Rendering Suspended · GPU 0%",
-    "tray.lwTitle": "Workbench Minimized to System Tray · Built-in MCP Online",
+    "tray.lwBadge": "Lightweight Background Mode · Desktop Released to System Tray",
+    "tray.lwGpuSuspended": "Desktop Released · MCP Kernel Only",
+    "tray.lwTitle": "Desktop Window & WebView Released · OS System Tray & MCP Online",
     "tray.lwDesc":
-      "Running lightweight Headless MCP engine only. External AI tools (Claude Code / Cursor / Codex CLI) can query, write, falsify, and time-travel the active project court, or wake the full workbench anytime.",
+      "Desktop GUI resources are released, running only the lightweight Headless MCP kernel and OS System Tray icon. Use the system tray menu to switch projects/modes, inspect court metrics, or remount the full desktop workbench anytime.",
     "tray.lwStdioLabel": "Built-in Headless MCP Command",
-    "tray.enteredLightweightToast": "Switched to Lightweight Mode (Headless MCP)",
-    "tray.wokeWorkbenchToast": "Woke Full Workbench from System Tray",
+    "tray.enteredLightweightToast": "Released Desktop Window and switched to System Tray Lightweight MCP Mode",
+    "tray.wokeWorkbenchToast": "Remounted and woke Full Desktop Workbench from System Tray",
     "tray.mcpTestedToast": "Executed built-in Headless MCP write",
     "settings.mcpBuiltinTitle": "Built-in Headless MCP & System Tray Lightweight Mode",
     "settings.mcpBuiltinDesc":
-      "Desktop app embeds a full Headless MCP server that can run in lightweight background mode from the system tray with 3D rendering suspended.",
+      "Desktop app displays a persistent OS system tray icon and embeds a Headless MCP server; switching to lightweight mode releases the entire Desktop window & WebView.",
   },
 };
 
@@ -2828,6 +2828,8 @@ export function isNativeTauriWindow(): boolean {
 export interface SystemTrayRuntimeUiState {
   runtimeMode: AppRuntimeMode;
   trayMenuOpen: boolean;
+  desktopShellReleased: boolean;
+  closeToTrayEnabled: boolean;
   gpuRenderingSuspended: boolean;
   workbenchWindowVisible: boolean;
   activeProjectId: string;
@@ -2842,6 +2844,7 @@ export type SystemTrayRuntimeAction =
   | { type: "close_tray_menu" }
   | { type: "enter_lightweight_mcp" }
   | { type: "wake_workbench" }
+  | { type: "set_close_to_tray"; enabled: boolean }
   | { type: "switch_project"; projectId: string }
   | { type: "record_mcp_call"; tool: string; agent: string }
   | { type: "sync_from_snapshot"; tray: SystemTrayStatusSnapshot };
@@ -2854,6 +2857,8 @@ export function createInitialSystemTrayRuntimeState(
   return {
     runtimeMode,
     trayMenuOpen: false,
+    desktopShellReleased: isLightweight,
+    closeToTrayEnabled: true,
     gpuRenderingSuspended: isLightweight,
     workbenchWindowVisible: !isLightweight,
     activeProjectId,
@@ -2878,6 +2883,7 @@ export function stepSystemTrayRuntimeState(
       return {
         ...prev,
         runtimeMode: "headless_mcp",
+        desktopShellReleased: true,
         gpuRenderingSuspended: true,
         workbenchWindowVisible: false,
         trayMenuOpen: false,
@@ -2886,9 +2892,15 @@ export function stepSystemTrayRuntimeState(
       return {
         ...prev,
         runtimeMode: "workbench",
+        desktopShellReleased: false,
         gpuRenderingSuspended: false,
         workbenchWindowVisible: true,
         trayMenuOpen: false,
+      };
+    case "set_close_to_tray":
+      return {
+        ...prev,
+        closeToTrayEnabled: action.enabled,
       };
     case "switch_project":
       return {
@@ -2907,6 +2919,8 @@ export function stepSystemTrayRuntimeState(
       return {
         ...prev,
         runtimeMode: action.tray.runtime_mode,
+        desktopShellReleased: action.tray.desktop_shell_released ?? isLw,
+        closeToTrayEnabled: action.tray.close_to_tray_enabled ?? prev.closeToTrayEnabled,
         gpuRenderingSuspended: action.tray.gpu_rendering_suspended ?? isLw,
         workbenchWindowVisible: action.tray.window_visible ?? !isLw,
         mcpCallCount: action.tray.mcp_call_count ?? prev.mcpCallCount,
@@ -6811,6 +6825,24 @@ function initSystemTrayAndLightweightInteractions() {
       const settingsModal = document.getElementById("ks-settings-modal");
       settingsModal?.classList.add("open");
     };
+  }
+
+  // Expose native OS System Tray bridge callbacks so the Rust `tray-icon` host can
+  // immediately open the MCP settings tab or trigger a live state refresh when waking
+  // or remounting the Desktop Window/WebView shell.
+  if (typeof window !== "undefined") {
+    const winRecord = window as unknown as Record<string, unknown>;
+    winRecord.__ksOpenMcpSettingsFromTray = () => {
+      setActiveSettingsTab("mcp");
+      document.getElementById("ks-settings-modal")?.classList.add("open");
+    };
+    winRecord.__ksSyncStateFromTray = () => {
+      void callIpc("snapshot_state", {});
+    };
+    if (window.location.search.includes("openSettings=mcp")) {
+      setActiveSettingsTab("mcp");
+      document.getElementById("ks-settings-modal")?.classList.add("open");
+    }
   }
 
   document.addEventListener("mousedown", (ev) => {

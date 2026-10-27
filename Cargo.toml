@@ -31,6 +31,7 @@ tao = "0.37"
 tempfile = "3.12"
 thiserror = "1.0"
 toml = "0.8"
+tray-icon = "0.25"
 uuid = { version = "1.10", features = ["v4"] }
 wgpu = "24.0"
 wry = { version = "0.57", features = ["devtools"] }

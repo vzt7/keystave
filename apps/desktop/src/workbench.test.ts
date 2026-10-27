@@ -3451,6 +3451,7 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.equal(trayState.runtimeMode, "headless_mcp");
   assert.equal(trayState.gpuRenderingSuspended, true);
   assert.equal(trayState.workbenchWindowVisible, false);
+  assert.equal(trayState.desktopShellReleased, true);
   assert.equal(trayState.trayMenuOpen, false);
 
   trayState = stepSystemTrayRuntimeState(trayState, {
@@ -3472,6 +3473,7 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.equal(trayState.runtimeMode, "workbench");
   assert.equal(trayState.gpuRenderingSuspended, false);
   assert.equal(trayState.workbenchWindowVisible, true);
+  assert.equal(trayState.desktopShellReleased, false);
 
   // 2. Verify KeystoneWorkbenchIpcClient lightweight mode & built-in MCP JSON-RPC dispatch
   const client = new KeystoneWorkbenchIpcClient();
@@ -3479,7 +3481,19 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.equal(snap.system_tray?.runtime_mode, "headless_mcp");
   assert.equal(snap.system_tray?.gpu_rendering_suspended, true);
   assert.equal(snap.system_tray?.window_visible, false);
+  assert.equal(snap.system_tray?.desktop_shell_released, true);
+  assert.equal(snap.system_tray?.close_to_tray_enabled, true);
   assert.equal(snap.latest_frame.frame_time_micros, 0);
+
+  snap = await client.setCloseToTrayEnabled(false);
+  assert.equal(snap.system_tray?.close_to_tray_enabled, false);
+  snap = await client.setCloseToTrayEnabled(true);
+  assert.equal(snap.system_tray?.close_to_tray_enabled, true);
+
+  snap = await client.setActiveProjectMode("adr_architect");
+  assert.equal(snap.active_mode, "adr_architect");
+  snap = await client.setActiveProjectMode("decision_os");
+  assert.equal(snap.active_mode, "decision_os");
 
   const rpcRes = await client.dispatchBuiltinMcpRpc({
     agent_name: "mcp:tray-test",
@@ -3513,16 +3527,20 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.equal(snap.system_tray?.runtime_mode, "workbench");
   assert.equal(snap.system_tray?.gpu_rendering_suspended, false);
   assert.equal(snap.system_tray?.window_visible, true);
+  assert.equal(snap.system_tray?.desktop_shell_released, false);
   assert.ok(snap.latest_frame.frame_time_micros > 0);
 
   const wbHtml = renderWorkbenchHudHtml(snap);
   assert.ok(wbHtml.includes('data-app-runtime-mode="workbench"'));
   assert.ok(wbHtml.includes('id="settings-mcp-runtime-strip"'));
 
-  // 3. Verify dual HUD sync between WorkbenchHud.ts and main.rs
+  // 3. Verify dual HUD sync between WorkbenchHud.ts and main.rs + native OS tray-icon integration
   const srcDir = path.dirname(new URL(import.meta.url).pathname);
   const mainRs = fs.readFileSync(path.resolve(srcDir, "../src-tauri/src/main.rs"), "utf8");
   const hudTs = fs.readFileSync(path.resolve(srcDir, "./WorkbenchHud.ts"), "utf8");
+  assert.ok(mainRs.includes("TrayIconBuilder::new()"), "main.rs must mount a real OS system tray icon via tray_icon");
+  assert.ok(mainRs.includes("release_desktop_window_to_tray"), "main.rs must release Window + WebView resources in lightweight mode");
+  assert.ok(mainRs.includes("wake_or_mount_desktop_window"), "main.rs must remount Window + WebView when waking from system tray");
   for (const requiredId of [
     'id="ks-system-tray-wrap"',
     'id="ks-system-tray-btn"',

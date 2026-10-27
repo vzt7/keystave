@@ -720,6 +720,8 @@ export class KeystoneWorkbenchIpcClient {
         tray_icon_visible: true,
         runtime_mode: mode,
         window_visible: !isHeadless,
+        desktop_shell_released: isHeadless,
+        close_to_tray_enabled: prevTray.close_to_tray_enabled ?? true,
         gpu_rendering_suspended: isHeadless,
         builtin_mcp_active: true,
       },
@@ -745,6 +747,48 @@ export class KeystoneWorkbenchIpcClient {
       await this.invokeFn("wake_workbench_from_tray", {});
     }
     return this.setAppRuntimeMode("workbench");
+  }
+
+  /**
+   * IPC 16d: `set_close_to_tray_enabled({ enabled: boolean })`
+   */
+  public async setCloseToTrayEnabled(enabled: boolean): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("set_close_to_tray_enabled", { enabled });
+    }
+    const prevTray = this.state.system_tray ?? createDefaultSystemTraySnapshot();
+    this.state = {
+      ...this.state,
+      system_tray: {
+        ...prevTray,
+        close_to_tray_enabled: enabled,
+      },
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 16e: `set_active_project_mode({ mode: string })`
+   */
+  public async setActiveProjectMode(mode: string): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("set_active_project_mode", { mode });
+    }
+    this.state = {
+      ...this.state,
+      active_mode: mode,
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 16f: `rebuild_active_vault_index({})`
+   */
+  public async rebuildActiveVaultIndex(): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("rebuild_active_vault_index", {});
+    }
+    return this.state;
   }
 
   /**
@@ -859,6 +903,8 @@ export function createDefaultSystemTraySnapshot(): SystemTrayStatusSnapshot {
     tray_icon_visible: true,
     runtime_mode: "workbench",
     window_visible: true,
+    desktop_shell_released: false,
+    close_to_tray_enabled: true,
     gpu_rendering_suspended: false,
     builtin_mcp_active: true,
     builtin_mcp_stdio_cmd: 'keystone-desktop-tauri --mcp --vault "./my-universe"',

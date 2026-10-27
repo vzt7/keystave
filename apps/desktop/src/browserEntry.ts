@@ -8610,6 +8610,16 @@ export function renderSettingsPluginsManager() {
                       <select class="ks-input" data-plugin-setting-plugin="${escapeHtml(def.id)}" data-plugin-setting-key="${escapeHtml(field.key)}" data-plugin-setting-type="select">${optsHtml}</select>
                     </label>`;
                   }
+                  if (field.type === "string") {
+                    const ph = resolveLocalizedText(
+                      field.placeholder,
+                      currentLang === "en" ? "en" : "zh",
+                    );
+                    return `<label class="ks-plugin-setting-item">
+                      <span>${escapeHtml(fLabel)}</span>
+                      <input type="text" class="ks-input" style="width:128px;padding:2px 6px;" data-plugin-setting-plugin="${escapeHtml(def.id)}" data-plugin-setting-key="${escapeHtml(field.key)}" data-plugin-setting-type="string" value="${escapeHtml(String(curVal ?? field.default))}" ${ph ? `placeholder="${escapeHtml(ph)}"` : ""} />
+                    </label>`;
+                  }
                   return `<label class="ks-plugin-setting-item">
                     <span>${escapeHtml(fLabel)}</span>
                     <input type="number" class="ks-input" style="width:68px;padding:2px 6px;" data-plugin-setting-plugin="${escapeHtml(def.id)}" data-plugin-setting-key="${escapeHtml(field.key)}" data-plugin-setting-type="number" value="${escapeHtml(String(curVal ?? field.default))}" ${typeof field.min === "number" ? `min="${field.min}"` : ""} ${typeof field.max === "number" ? `max="${field.max}"` : ""} ${typeof field.step === "number" ? `step="${field.step}"` : ""} />
@@ -8619,7 +8629,7 @@ export function renderSettingsPluginsManager() {
             </div>`
           : "";
 
-      return `<div class="ks-plugin-card plugin-item-card ${record.active ? "is-active" : "is-disabled"}" data-plugin-id="${escapeHtml(def.id)}" data-enabled="${isEnabled ? "true" : "false"}" data-active="${record.active ? "true" : "false"}">
+      return `<div class="ks-plugin-card plugin-item-card ${record.active ? "is-active" : "is-disabled"}" data-plugin-id="${escapeHtml(def.id)}" data-enabled="${isEnabled ? "true" : "false"}" data-active="${record.active ? "true" : "false"}" data-lifecycle-state="${escapeHtml(record.state ?? "")}">
         <div class="ks-plugin-card-head plugin-item-top">
           <div class="ks-plugin-card-title-row plugin-item-title-row">
             <span class="ks-plugin-status-dot plugin-status-dot ${dotClass}" data-slot="badge-dot" ${dotLevel ? `data-level="${dotLevel}"` : ""}></span>

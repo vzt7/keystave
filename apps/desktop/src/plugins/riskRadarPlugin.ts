@@ -1,173 +1,26 @@
 import { Icons } from "../icons.ts";
+import type { WorkbenchSnapshot } from "../types.ts";
 import {
   type KeystonePluginDefinition,
+  type NodeRiskAssessment,
+  type RiskEvaluationThresholds,
   type SidebarListItemSpec,
-  computeSnapshotCacheSignature,
   defineKeystonePlugin,
   escapePluginHtml,
-} from "../pluginSystem.ts";
-import type { NodeSpatialLayout, WorkbenchSnapshot } from "../types.ts";
+} from "./pluginContracts.ts";
+import {
+  clearRiskAssessmentMemoCache,
+  evaluateSceneNodeDegrees,
+  evaluateSceneRiskAssessments,
+} from "./vaultGraphIndex.ts";
 
-export interface NodeRiskAssessment {
-  node: NodeSpatialLayout;
-  cleanId: string;
-  riskScore: number; // 0..100
-  level: "critical" | "warning" | "healthy";
-  reasons: string[];
-  downstreamIds: string[];
-  upstreamIds: string[];
-  hasSourceCitation: boolean;
-}
-
-export interface RiskEvaluationThresholds {
-  warningThreshold?: number;
-  criticalThreshold?: number;
-  hubMinDownstream?: number;
-}
-
-let memoizedRiskSignature = "";
-let memoizedRiskLang: "zh" | "en" | null = null;
-let memoizedRiskMap: Map<string, NodeRiskAssessment> | null = null;
-
-let memoizedDegreeSignature = "";
-let memoizedDegreeMap: Map<string, number> | null = null;
-
-export function clearRiskAssessmentMemoCache(): void {
-  memoizedRiskSignature = "";
-  memoizedRiskMap = null;
-  memoizedDegreeSignature = "";
-  memoizedDegreeMap = null;
-}
-
-export function evaluateSceneNodeDegrees(snap: WorkbenchSnapshot): Map<string, number> {
-  const sig = computeSnapshotCacheSignature(snap);
-  if (memoizedDegreeMap && memoizedDegreeSignature === sig) {
-    return memoizedDegreeMap;
-  }
-  const degMap = new Map<string, number>();
-  for (const e of snap.scene?.edges ?? []) {
-    const u = e.source_id.replace(/^#/, "");
-    const v = e.target_id.replace(/^#/, "");
-    degMap.set(u, (degMap.get(u) ?? 0) + 1);
-    degMap.set(v, (degMap.get(v) ?? 0) + 1);
-  }
-  memoizedDegreeSignature = sig;
-  memoizedDegreeMap = degMap;
-  return degMap;
-}
-
-export function evaluateSceneRiskAssessments(
-  snap: WorkbenchSnapshot,
-  lang: "zh" | "en",
-  thresholds?: RiskEvaluationThresholds,
-): Map<string, NodeRiskAssessment> {
-  const warnThresh = thresholds?.warningThreshold ?? 38;
-  const critThresh = thresholds?.criticalThreshold ?? 60;
-  const hubMin = thresholds?.hubMinDownstream ?? 2;
-  const sig = `${computeSnapshotCacheSignature(snap, lang)}|w:${warnThresh}|c:${critThresh}|h:${hubMin}`;
-  if (memoizedRiskMap && memoizedRiskSignature === sig && memoizedRiskLang === lang) {
-    return memoizedRiskMap;
-  }
-
-  const result = new Map<string, NodeRiskAssessment>();
-  const nodes = snap.scene?.nodes ?? [];
-  const edges = snap.scene?.edges ?? [];
-
-  const outMap = new Map<string, string[]>();
-  const inMap = new Map<string, string[]>();
-  for (const e of edges) {
-    const u = e.source_id.replace(/^#/, "");
-    const v = e.target_id.replace(/^#/, "");
-    if (!outMap.has(u)) outMap.set(u, []);
-    if (!inMap.has(v)) inMap.set(v, []);
-    outMap.get(u)!.push(v);
-    inMap.get(v)!.push(u);
-  }
-
-  // Compute transitive downstream impact set for each node
-  const computeDownstream = (startId: string): string[] => {
-    const visited = new Set<string>();
-    const queue = [...(outMap.get(startId) ?? [])];
-    while (queue.length > 0) {
-      const curr = queue.shift()!;
-      if (curr === startId || visited.has(curr)) continue;
-      visited.add(curr);
-      for (const next of outMap.get(curr) ?? []) {
-        if (!visited.has(next)) queue.push(next);
-      }
-    }
-    return Array.from(visited);
-  };
-
-  for (const n of nodes) {
-    const cleanId = n.node_id.replace(/^#/, "");
-    const downstreamIds = computeDownstream(cleanId);
-    const upstreamIds = inMap.get(cleanId) ?? [];
-    const hasSourceCitation =
-      (Array.isArray(n.sources) && n.sources.length > 0) ||
-      Boolean(n.content && n.content.includes("@source:"));
-
-    let score = 15;
-    const reasons: string[] = [];
-
-    if (n.status === "falsified") {
-      score += 55;
-      reasons.push(
-        lang === "zh"
-          ? "已证伪节点 (Falsified)，需核查下游依赖"
-          : "Falsified node; verify downstream dependencies",
-      );
-    } else if (n.status === "stale") {
-      score += 50;
-      reasons.push(
-        lang === "zh"
-          ? "受上游证伪波及 (Stale 待复核)"
-          : "Impacted by upstream falsification (Stale)",
-      );
-    }
-
-    if (
-      (n.node_type === "decision" || n.node_type === "principle" || n.node_type === "hypothesis") &&
-      !hasSourceCitation
-    ) {
-      score += 24;
-      reasons.push(
-        lang === "zh"
-          ? `关键${n.node_type === "decision" ? "决策" : "结论"}缺少 @source 原始证据引用`
-          : `Key ${n.node_type} lacks @source citation`,
-      );
-    }
-
-    if (downstreamIds.length >= hubMin) {
-      score += Math.min(28, downstreamIds.length * 8);
-      reasons.push(
-        lang === "zh"
-          ? `高扇出因果枢纽 (牵连下游 ${downstreamIds.length} 个节点)`
-          : `High fan-out hub (${downstreamIds.length} downstream nodes)`,
-      );
-    }
-
-    const clampedScore = Math.max(0, Math.min(100, score));
-    const level: NodeRiskAssessment["level"] =
-      clampedScore >= critThresh ? "critical" : clampedScore >= warnThresh ? "warning" : "healthy";
-
-    result.set(cleanId, {
-      node: n,
-      cleanId,
-      riskScore: clampedScore,
-      level,
-      reasons,
-      downstreamIds,
-      upstreamIds,
-      hasSourceCitation,
-    });
-  }
-
-  memoizedRiskSignature = sig;
-  memoizedRiskLang = lang;
-  memoizedRiskMap = result;
-  return result;
-}
+export {
+  clearRiskAssessmentMemoCache,
+  evaluateSceneNodeDegrees,
+  evaluateSceneRiskAssessments,
+  type NodeRiskAssessment,
+  type RiskEvaluationThresholds,
+};
 
 export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
   let activeRiskFilter: "all" | "stale" | "falsified" | "unverified" | "hubs" = "all";

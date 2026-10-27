@@ -1,0 +1,810 @@
+import { Icons, type IconName } from "../icons.ts";
+import {
+  renderShadcnBadgeHtml,
+  renderShadcnButtonHtml,
+  renderShadcnCardHtml,
+  renderShadcnInputHtml,
+  renderShadcnSwitchHtml,
+} from "../shadcnPrimitives.ts";
+import type {
+  NodeSpatialLayout,
+  SceneEdge,
+  VaultFileEntry,
+  WorkbenchSnapshot,
+} from "../types.ts";
+
+// ============================================================================
+// 1. Core Plugin-First Contracts & Extension Slot Types
+// ============================================================================
+
+export type PluginSlotKind =
+  | "sidebar.tab"
+  | "sidebar.headerAction"
+  | "bottomDock.tab"
+  | "rightDrawer.tab"
+  | "canvas.decorator"
+  | "canvas.cardChip"
+  | "canvas.overlay"
+  | "canvas.layout"
+  | "canvas.toolbar"
+  | "overview.kpi"
+  | "editor.tokenRule"
+  | "editor.headerAction"
+  | "agent.tool"
+  | "agent.slashCommand"
+  | "command";
+
+export type PluginTrustTier = "builtin" | "official" | "third-party";
+
+export type PluginLifecycleState =
+  | "installed"
+  | "activating"
+  | "active"
+  | "deactivating"
+  | "disabled"
+  | "standby"
+  | "error"
+  | "circuit-broken";
+
+export interface PluginSettingFieldSpec {
+  key: string;
+  label: string | { zh: string; en: string };
+  type: "boolean" | "number" | "select" | "string";
+  default: boolean | number | string;
+  min?: number;
+  max?: number;
+  step?: number;
+  placeholder?: string | { zh: string; en: string };
+  options?: Array<{ value: string; label: string | { zh: string; en: string } }>;
+}
+
+export interface KeystonePluginManifest {
+  /** Globally unique plugin ID (e.g. `builtin.docs`, `ext.risk-radar`, `com.acme.custom`) */
+  id: string;
+  /** Display name (supports localized string or `{ zh, en }`) */
+  name: string | { zh: string; en: string };
+  version: string;
+  description: string | { zh: string; en: string };
+  author?: string;
+  /** Source URL when loaded from a remote third-party endpoint */
+  sourceUrl?: string;
+  /** Trust tier (`builtin` core plugins cannot be uninstalled) */
+  trustTier?: PluginTrustTier;
+  /** Declared extension slots for UI transparency & capability enforcement */
+  slots: PluginSlotKind[];
+  /** Optional list of required plugin IDs that must be active before this plugin activates */
+  dependencies?: string[];
+  /** Optional declarative settings schema rendered in `#settings-pane-plugins` and accessed via `ctx.settings` */
+  settingsSchema?: PluginSettingFieldSpec[];
+  /** Optional activation timeout in milliseconds (defaults to 5000ms for third-party plugins) */
+  activationTimeoutMs?: number;
+  /** Whether enabled by default on first boot */
+  defaultEnabled?: boolean;
+}
+
+export interface Disposable {
+  dispose(): void;
+}
+
+export class DisposableStore implements Disposable {
+  private items: Disposable[] = [];
+  private isDisposed = false;
+
+  add<T extends Disposable>(item: T): T {
+    if (this.isDisposed) {
+      try {
+        item.dispose();
+      } catch {
+        // Ignore disposal errors on already-disposed store
+      }
+      return item;
+    }
+    this.items.push(item);
+    return item;
+  }
+
+  addFn(fn: () => void): Disposable {
+    return this.add({ dispose: fn });
+  }
+
+  dispose(): void {
+    if (this.isDisposed) return;
+    this.isDisposed = true;
+    const copy = this.items.splice(0, this.items.length);
+    for (let i = copy.length - 1; i >= 0; i--) {
+      try {
+        copy[i].dispose();
+      } catch (err) {
+        console.warn("[KeystonePluginHost] Disposable error:", err);
+      }
+    }
+  }
+}
+
+// ── 1.1 Left Sidebar Extension Contracts (`#obsidian-ribbon` + `#obsidian-sidebar`) ──
+
+export interface SidebarListItemSpec {
+  id: string;
+  title: string;
+  subtitle?: string;
+  metaRight?: string;
+  badgeText?: string;
+  statusDot?: "active" | "stale" | "falsified" | "info" | "neutral";
+  /** Declarative bidirectional canvas linkage */
+  canvasLink?: {
+    nodeId?: string;
+    territoryCaseId?: string;
+    relPath?: string;
+    entityName?: string;
+    highlightNodesOnHover?: string[];
+  };
+  onClick?: () => void;
+}
+
+export interface SidebarListGroupSpec {
+  id: string;
+  title: string;
+  count?: number;
+  items: SidebarListItemSpec[];
+}
+
+export interface SidebarPanelRenderContext {
+  snapshot: WorkbenchSnapshot;
+  lang: "zh" | "en";
+  filterQuery: string;
+  container: HTMLElement;
+  /** Helper to render declarative Editorial Obsidian grouped list cards */
+  renderGroupedList: (groups: SidebarListGroupSpec[], emptyMessage?: string) => void;
+}
+
+export interface SidebarHeaderActionSpec {
+  id: string;
+  targetTabId: string;
+  label: string | { zh: string; en: string };
+  icon?: IconName | string;
+  title?: string | { zh: string; en: string };
+  onClick: () => void;
+}
+
+export interface SidebarTabExtension {
+  /** Tab ID used in `data-ribbon-tab="<id>"` and `data-tab-panel="<id>"` */
+  id: string;
+  title: string | { zh: string; en: string };
+  icon: IconName | string;
+  order?: number;
+  /** Optional header action buttons inside `.sidebar-head` */
+  headerActions?: Array<{
+    id: string;
+    label: string | { zh: string; en: string };
+    icon?: IconName | string;
+    onClick: () => void;
+  }>;
+  /** If true, mounts a search/filter input bar at top of the panel */
+  searchable?: boolean;
+  searchPlaceholder?: string | { zh: string; en: string };
+  /** Built-in tabs that already have static HTML in `WorkbenchHud.ts` set `isStaticDom: true` */
+  isStaticDom?: boolean;
+  /** Called to render or refresh the panel contents */
+  render?: (ctx: SidebarPanelRenderContext) => void | (() => void);
+  onActivate?: () => void;
+  onOpen?: () => void;
+}
+
+// ── 1.2 Bottom Dock Extension Contracts (`#aeon-scrubber-dock`) ──
+
+export interface BottomDockSummaryData {
+  pillText: string;
+  pillTone?: "active" | "warning" | "danger" | "info" | "neutral";
+  summaryText: string;
+  metrics?: string[];
+}
+
+export interface BottomDockTabExtension {
+  /** Tab ID used in `data-bottom-dock-tab="<id>"`, `data-bottom-dock-summary-for="<id>"`, `data-bottom-dock-panel="<id>"` */
+  id: string;
+  title: string | { zh: string; en: string };
+  icon: IconName | string;
+  order?: number;
+  badgeCount?: (snapshot: WorkbenchSnapshot) => number | string | null;
+  /** Built-in tabs (`timeline`, `what-if`) with existing static DOM set `isStaticDom: true` */
+  isStaticDom?: boolean;
+  /** Layer 1 right-side compact status summary */
+  resolveSummary?: (snapshot: WorkbenchSnapshot, lang: "zh" | "en") => BottomDockSummaryData | null;
+  /** Layer 2 (`66px` height) interactive control bar mount */
+  renderPanel?: (
+    container: HTMLElement,
+    snapshot: WorkbenchSnapshot,
+    lang: "zh" | "en",
+  ) => void | (() => void);
+  onActivate?: () => void;
+  onOpen?: () => void;
+}
+
+// ── 1.3 Right Drawer Extension Contracts (`#obsidian-editor-pane`) ──
+
+export interface RightDrawerTabExtension {
+  /** View ID used in `data-right-view-btn="<id>"`, `data-for="<id>"`, `data-drawer-view="<id>"` */
+  id: string;
+  title: string | { zh: string; en: string };
+  icon: IconName | string;
+  order?: number;
+  shortcut?: string;
+  /** Built-in tabs (`doc`, `agent`) with existing static DOM set `isStaticDom: true` */
+  isStaticDom?: boolean;
+  /** Optional contextual action bar rendered inside `.drawer-head-actions[data-for="<id>"]` */
+  renderHeaderActions?: (
+    container: HTMLElement,
+    snapshot: WorkbenchSnapshot,
+    lang: "zh" | "en",
+  ) => void;
+  /** Main full-height body view rendered inside `.drawer-view[data-drawer-view="<id>"]` */
+  renderView?: (
+    container: HTMLElement,
+    snapshot: WorkbenchSnapshot,
+    lang: "zh" | "en",
+  ) => void | (() => void);
+  onActivate?: () => void;
+  onOpen?: () => void;
+  onClose?: () => void;
+}
+
+// ── 1.4 Canvas Linkage & Render Extensions (`CanvasBridge`) ──
+
+export interface CanvasNodeDecoratorResult {
+  /** Short pill text drawn on the node card / 3D floating micro-pill */
+  badgeText?: string;
+  /** Hex color (`#F59E0B`, `#F43F5E`, `#38BDF8`, `#A855F7`, etc.) */
+  colorHex: string;
+  /** Optional ring halo around the node in 2D/3D */
+  ringPulse?: boolean;
+  /** Optional tooltip / subtitle */
+  tooltip?: string;
+  /** Rich badge definition */
+  badge?: {
+    text: string;
+    accentHex?: string;
+    bgColor?: string;
+    borderColor?: string;
+    color?: string;
+  };
+  /** Rich outer ring definition */
+  ring?: {
+    colorHex?: string;
+    width?: number;
+    dashed?: boolean;
+  };
+}
+
+export interface CanvasNodeDecoratorExtension {
+  id: string;
+  evaluate: (
+    node: NodeSpatialLayout,
+    snapshot: WorkbenchSnapshot,
+    lang: "zh" | "en",
+  ) => CanvasNodeDecoratorResult | null;
+}
+
+export interface CanvasCardActionChipResult {
+  key: string;
+  tag: string;
+  label: string;
+  ctaText: string;
+  accentHex: string;
+  onClick: (node: NodeSpatialLayout) => void;
+}
+
+export interface CanvasCardActionChipExtension {
+  id: string;
+  evaluate: (
+    node: NodeSpatialLayout,
+    snapshot: WorkbenchSnapshot,
+    lang: "zh" | "en",
+  ) => CanvasCardActionChipResult | null;
+}
+
+export interface CanvasOverlayDrawParams {
+  ctx: CanvasRenderingContext2D;
+  mode: "2d" | "3d";
+  zoom: number;
+  panX: number;
+  panY: number;
+  animTick: number;
+  snapshot: WorkbenchSnapshot;
+  nodePositions: ReadonlyMap<string, { wx: number; wy: number; wz: number }>;
+  projectPoint: (wx: number, wy: number, wz?: number) => { x: number; y: number };
+}
+
+export interface CanvasOverlayExtension {
+  id: string;
+  layer: "under-nodes" | "over-nodes";
+  draw: (params: CanvasOverlayDrawParams) => void;
+}
+
+export interface CanvasLayoutExtension {
+  id: string;
+  label: string | { zh: string; en: string };
+  computeNodeOffsets: (params: {
+    nodes: NodeSpatialLayout[];
+    edges: SceneEdge[];
+    mode: "2d" | "3d";
+  }) => Map<string, { dx: number; dy: number }>;
+}
+
+export interface CanvasToolbarItemExtension {
+  id: string;
+  label: string | { zh: string; en: string };
+  icon?: IconName | string;
+  active?: () => boolean;
+  onClick: () => void;
+}
+
+// ── 1.5 Overview KPI, Editor, Agent & Command Extensions ──
+
+export interface OverviewKpiExtension {
+  id: string;
+  label: string | { zh: string; en: string };
+  evaluate: (
+    snapshot: WorkbenchSnapshot,
+    lang: "zh" | "en",
+  ) => {
+    value: string;
+    subtext?: string;
+    tone?: "default" | "active" | "warning" | "danger";
+    onClick?: () => void;
+  };
+}
+
+export interface EditorTokenRuleExtension {
+  id: string;
+  regex: RegExp;
+  kind: string;
+  formatLabel: (match: RegExpExecArray) => string;
+  colorHex?: string;
+}
+
+export interface DocHeaderActionExtension {
+  id: string;
+  label: string | { zh: string; en: string };
+  icon?: IconName | string;
+  onClick: (relPath: string, content: string) => void;
+}
+
+export interface AgentSlashCommandExtension {
+  command: string; // e.g. "/risk"
+  description: string | { zh: string; en: string };
+  execute: (args: string, snapshot: WorkbenchSnapshot) => Promise<string> | string;
+}
+
+export interface AgentToolExtension {
+  name: string;
+  description: string | { zh: string; en: string };
+  execute: (
+    params: Record<string, unknown>,
+    snapshot: WorkbenchSnapshot,
+  ) => Promise<unknown> | unknown;
+}
+
+export interface CommandExtension {
+  id: string;
+  title: string | { zh: string; en: string };
+  shortcut?: string;
+  run: () => void;
+}
+
+export interface PluginSlotTypeMap {
+  "sidebar.tab": SidebarTabExtension;
+  "sidebar.headerAction": SidebarHeaderActionSpec;
+  "bottomDock.tab": BottomDockTabExtension;
+  "rightDrawer.tab": RightDrawerTabExtension;
+  "canvas.decorator": CanvasNodeDecoratorExtension;
+  "canvas.cardChip": CanvasCardActionChipExtension;
+  "canvas.overlay": CanvasOverlayExtension;
+  "canvas.layout": CanvasLayoutExtension;
+  "canvas.toolbar": CanvasToolbarItemExtension;
+  "overview.kpi": OverviewKpiExtension;
+  "editor.tokenRule": EditorTokenRuleExtension;
+  "editor.headerAction": DocHeaderActionExtension;
+  "agent.tool": AgentToolExtension;
+  "agent.slashCommand": AgentSlashCommandExtension;
+  command: CommandExtension;
+}
+
+// ── 1.6 Risk Assessment & Graph Analytics Types ──
+
+export interface NodeRiskAssessment {
+  node: NodeSpatialLayout;
+  cleanId: string;
+  riskScore: number; // 0..100
+  level: "critical" | "warning" | "healthy";
+  reasons: string[];
+  downstreamIds: string[];
+  upstreamIds: string[];
+  hasSourceCitation: boolean;
+}
+
+export interface RiskEvaluationThresholds {
+  warningThreshold?: number;
+  criticalThreshold?: number;
+  hubMinDownstream?: number;
+}
+
+// ── 1.7 Bidirectional Bridges (`CanvasBridge`, `EditorBridge`, `AgentBridge`, `VaultBridge`, `UiPrimitiveFactory`) ──
+
+export interface CanvasBridge {
+  getSelectedNodeIds(): string[];
+  getHoveredNodeId(): string | null;
+  getViewportState(): {
+    mode: "2d" | "3d";
+    zoom: number;
+    panX: number;
+    panY: number;
+    layoutAlgo: string;
+    themeId: string;
+  };
+  focusNode(
+    nodeId: string,
+    options?: { select?: boolean; pinDetailCard?: boolean; openDoc?: boolean },
+  ): void;
+  focusTerritory(caseId: string): void;
+  selectNodes(nodeIds: string[], options?: { pinDetailCard?: boolean }): void;
+  pulseNodes(nodeIds: string[], colorHex?: string): void;
+  setSpotlight(nodeIds: Iterable<string> | null): void;
+  getSpotlight(): ReadonlySet<string> | null;
+  isSpotlightOwner?(): boolean;
+  setViewportDimension(mode: "2d" | "2.5d" | "3d"): void;
+  setLayoutAlgorithm(algoId: string): void;
+
+  // Reactive Canvas -> Plugin subscriptions
+  onNodeSelect(
+    cb: (event: { selectedNodeIds: string[]; focusedNode: NodeSpatialLayout | null }) => void,
+  ): Disposable;
+  onNodeHover(cb: (node: NodeSpatialLayout | null) => void): Disposable;
+  onTerritoryClick(cb: (territory: { caseId: string; relPath: string }) => void): Disposable;
+  onCameraDimensionChange(cb: (mode: "2d" | "3d") => void): Disposable;
+  onTemporalChange(cb: (scrubberTimestamp: string) => void): Disposable;
+  onGraphChange(cb: (snapshot: WorkbenchSnapshot) => void): Disposable;
+}
+
+export interface EditorBridge {
+  getActiveFile(): { relPath: string; content: string };
+  openFile(relPath: string, options?: { line?: number; expandDrawer?: boolean }): Promise<void>;
+  scrollToNode(nodeId: string): void;
+  replaceActiveFileBody(newBodyOrFullMarkdown: string): boolean;
+  insertTextAtCursor(text: string): boolean;
+}
+
+export interface AgentBridge {
+  openCopilotWithPrompt(prompt: string): void;
+}
+
+export interface UiPrimitiveFactory {
+  showToast(message: string, badge?: string): void;
+  openModal(options: {
+    id?: string;
+    title: string;
+    subtitle?: string;
+    bodyHtml: string;
+    confirmText?: string;
+    cancelText?: string;
+    onConfirm?: (modalEl: HTMLElement) => void | boolean | Promise<void | boolean>;
+  }): void;
+  activateSidebarTab(tabId: string): void;
+  activateBottomDockTab(tabId: string, expandLayer2?: boolean): void;
+  activateRightDrawerTab(tabId: string, expandMode?: "temporary" | "pinned"): void;
+  refreshPanels(): void;
+  renderIcon(icon: IconName | string): string;
+  primitives: {
+    renderBadgeHtml: typeof renderShadcnBadgeHtml;
+    renderButtonHtml: typeof renderShadcnButtonHtml;
+    renderCardHtml: typeof renderShadcnCardHtml;
+    renderInputHtml: typeof renderShadcnInputHtml;
+    renderSwitchHtml: typeof renderShadcnSwitchHtml;
+  };
+}
+
+export interface PluginScopedStorage {
+  get<T>(key: string, fallback: T): T;
+  set<T>(key: string, value: T): void;
+  remove(key: string): void;
+}
+
+export interface PluginSettingsBridge {
+  get<T = unknown>(key: string, fallback?: T): T;
+  set<T = unknown>(key: string, value: T): void;
+  getAll(): Record<string, unknown>;
+  onChange(cb: (key: string, value: unknown) => void): Disposable;
+}
+
+export interface VaultNodeFilter {
+  status?: NodeSpatialLayout["status"];
+  caseId?: string;
+  branchId?: string;
+  layer?: number;
+  nodeType?: string;
+  track?: string;
+  hasSources?: boolean;
+}
+
+export interface VaultBridge {
+  /** O(1) indexed lookup of a single node by ID (accepts with or without leading `#`) */
+  getNode(nodeId: string): NodeSpatialLayout | null;
+  /** Queries scene nodes with declarative multi-field filtering */
+  getNodes(filter?: VaultNodeFilter): NodeSpatialLayout[];
+  /** O(1) indexed lookup of scene edges (all edges or those connected to `nodeId`) */
+  getEdges(nodeId?: string): SceneEdge[];
+  /** O(1) indexed lookup of direct upstream parent node IDs (without leading `#`) */
+  getUpstreamIds(nodeId: string): string[];
+  /** O(1) indexed lookup of transitive downstream dependent node IDs (without leading `#`) */
+  getDownstreamIds(nodeId: string): string[];
+  /** O(1) indexed lookup of node degree (`in`, `out`, `total`) */
+  getNodeDegree(nodeId: string): { in: number; out: number; total: number };
+  /** Full-text substring filter across node ID, content, track, and sources */
+  searchNodes(query: string): NodeSpatialLayout[];
+  /** O(1) indexed Vault file listing (optionally filtered by tier `case` | `source` | `principle`) */
+  listFiles(kind?: VaultFileEntry["kind"]): VaultFileEntry[];
+  /** Evaluates causal risk assessment for a specific node */
+  getRiskAssessment(nodeId: string): NodeRiskAssessment | null;
+}
+
+export interface PluginContext {
+  readonly pluginId: string;
+  readonly manifest: KeystonePluginManifest;
+  readonly subscriptions: DisposableStore;
+  readonly canvas: CanvasBridge;
+  readonly editor: EditorBridge;
+  readonly agent: AgentBridge;
+  readonly vault: VaultBridge;
+  readonly ui: UiPrimitiveFactory;
+  readonly storage: PluginScopedStorage;
+  readonly settings: PluginSettingsBridge;
+
+  getSnapshot(): WorkbenchSnapshot;
+  getLang(): "zh" | "en";
+
+  // Inter-plugin typed service registry
+  registerService<T = unknown>(serviceId: string, implementation: T): Disposable;
+  getService<T = unknown>(serviceId: string): T | undefined;
+
+  // Registration APIs (all automatically tracked in `ctx.subscriptions`)
+  registerSidebarTab(ext: SidebarTabExtension): Disposable;
+  registerSidebarHeaderAction(ext: SidebarHeaderActionSpec): Disposable;
+  registerBottomDockTab(ext: BottomDockTabExtension): Disposable;
+  registerRightDrawerTab(ext: RightDrawerTabExtension): Disposable;
+  registerCanvasDecorator(ext: CanvasNodeDecoratorExtension): Disposable;
+  registerCardActionChip(ext: CanvasCardActionChipExtension): Disposable;
+  registerCanvasOverlay(ext: CanvasOverlayExtension): Disposable;
+  registerLayoutAlgorithm(ext: CanvasLayoutExtension): Disposable;
+  registerCanvasToolbarItem(ext: CanvasToolbarItemExtension): Disposable;
+  registerOverviewKpi(ext: OverviewKpiExtension): Disposable;
+  registerEditorTokenRule(ext: EditorTokenRuleExtension): Disposable;
+  registerDocHeaderAction(ext: DocHeaderActionExtension): Disposable;
+  registerAgentTool(ext: AgentToolExtension): Disposable;
+  registerSlashCommand(ext: AgentSlashCommandExtension): Disposable;
+  registerCommand(ext: CommandExtension): Disposable;
+}
+
+export interface KeystonePluginDefinition {
+  manifest: KeystonePluginManifest;
+  activate(ctx: PluginContext): void | Promise<void>;
+  deactivate?(): void | Promise<void>;
+}
+
+/** SDK helper for authoring built-in or third-party plugins */
+export function defineKeystonePlugin(def: KeystonePluginDefinition): KeystonePluginDefinition {
+  return def;
+}
+
+// ============================================================================
+// 2. Persisted Registry State & Installed Plugin Records
+// ============================================================================
+
+export const PLUGIN_REGISTRY_STORAGE_KEY = "keystone_plugin_registry_v1";
+
+export interface PersistedPluginRegistryState {
+  thirdPartyEnabled: boolean;
+  enabledMap: Record<string, boolean>;
+  installedThirdPartyUrls: Array<{
+    id: string;
+    url: string;
+    name: string;
+    version: string;
+    description: string;
+    author?: string;
+    slots: PluginSlotKind[];
+    cachedSource?: string;
+    installedAt: string;
+  }>;
+}
+
+export interface InstalledPluginRecord {
+  definition: KeystonePluginDefinition;
+  enabled: boolean;
+  active: boolean;
+  state: PluginLifecycleState;
+  trustTier: PluginTrustTier;
+  sourceUrl?: string;
+  cachedSource?: string;
+  error?: string | null;
+}
+
+// ============================================================================
+// 3. Host Environment Adapter Interface
+// ============================================================================
+
+export interface PluginHostEnvironment {
+  getSnapshot: () => WorkbenchSnapshot;
+  getLiveActiveFileContent?: () => string;
+  getLang: () => "zh" | "en";
+  getSelectedNodeIds: () => string[];
+  getHoveredNodeId: () => string | null;
+  getViewportState: () => {
+    mode: "2d" | "3d";
+    zoom: number;
+    panX: number;
+    panY: number;
+    layoutAlgo: string;
+    themeId: string;
+  };
+  focusNode: (
+    nodeId: string,
+    options?: { select?: boolean; pinDetailCard?: boolean; openDoc?: boolean },
+  ) => void;
+  focusTerritory: (caseId: string) => void;
+  selectNodes: (nodeIds: string[], options?: { pinDetailCard?: boolean }) => void;
+  pulseNodes: (nodeIds: string[], colorHex?: string) => void;
+  setSpotlight: (nodeIds: Set<string> | null) => void;
+  getSpotlight: () => ReadonlySet<string> | null;
+  setViewportDimension: (mode: "2d" | "2.5d" | "3d") => void;
+  setLayoutAlgorithm: (algoId: string) => void;
+  openFile: (relPath: string, options?: { line?: number; expandDrawer?: boolean }) => Promise<void>;
+  scrollToNode: (nodeId: string) => void;
+  replaceActiveFileBody?: (newBodyOrFullMarkdown: string) => boolean;
+  insertTextAtCursor?: (text: string) => boolean;
+  openCopilotWithPrompt: (prompt: string) => void;
+  showToast: (message: string, badge?: string) => void;
+  activateSidebarTab: (tabId: string) => void;
+  activateBottomDockTab: (tabId: string, expandLayer2?: boolean) => void;
+  activateRightDrawerTab: (tabId: string, expandMode?: "temporary" | "pinned") => void;
+  onSlotsChanged?: () => void;
+}
+
+// ============================================================================
+// 4. Pure Sanitization, Localization & Signature Utilities
+// ============================================================================
+
+export function escapePluginHtml(raw: unknown): string {
+  const s = String(raw ?? "");
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+/**
+ * Sanitizes an HTML fragment provided by a plugin (e.g. `openModal.bodyHtml`) by stripping
+ * `<script>`, `<iframe>`, `<object>`, `<embed>` blocks, inline event handler attributes (`on*=`),
+ * and `javascript:` / `vbscript:` URI schemes.
+ */
+export function sanitizePluginHtmlFragment(rawHtml: unknown): string {
+  const html = String(rawHtml ?? "");
+  return html
+    .replace(/<\s*(script|iframe|object|embed)\b[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, "")
+    .replace(/<\s*(script|iframe|object|embed)\b[^>]*\/?\s*>/gi, "")
+    .replace(/\s+on[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(
+      /(href|src|action)\s*=\s*(?:"\s*(?:javascript|vbscript):[^"]*"|'\s*(?:javascript|vbscript):[^']*')/gi,
+      '$1="#"',
+    );
+}
+
+/**
+ * Safely formats Markdown / plain-text output returned by plugin `agent.slashCommand` or `agent.tool`
+ * into HTML with `<code>#node-id</code>` tokens ready for `linkifyAgentRefs`, while escaping raw HTML tags.
+ */
+export function formatPluginAgentMarkdownToHtml(raw: unknown): string {
+  const text = String(raw ?? "").trim();
+  if (!text) return "";
+
+  const formatInline = (line: string): string => {
+    let escaped = escapePluginHtml(line);
+    escaped = escaped.replace(
+      /(^|[^a-zA-Z0-9_&`])#([a-zA-Z0-9_-]+)/g,
+      (_m, prefix: string, nodeId: string) => `${prefix}<code>#${nodeId}</code>`,
+    );
+    escaped = escaped.replace(/`([^`]+)`/g, (_m, code: string) => `<code>${code}</code>`);
+    escaped = escaped.replace(
+      /\*\*([^*]+)\*\*/g,
+      (_m, bold: string) => `<strong>${bold}</strong>`,
+    );
+    return escaped;
+  };
+
+  const lines = text.split(/\r?\n/);
+  const htmlParts: string[] = [];
+  let inList = false;
+
+  const closeListIfNeeded = () => {
+    if (inList) {
+      htmlParts.push("</ul>");
+      inList = false;
+    }
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      closeListIfNeeded();
+      continue;
+    }
+    const headingMatch = trimmed.match(/^#{1,4}\s+(.+)$/);
+    if (headingMatch) {
+      closeListIfNeeded();
+      htmlParts.push(`<h4>${formatInline(headingMatch[1])}</h4>`);
+      continue;
+    }
+    const bulletMatch = trimmed.match(/^[-*]\s+(.+)$/);
+    if (bulletMatch) {
+      if (!inList) {
+        htmlParts.push("<ul>");
+        inList = true;
+      }
+      htmlParts.push(`<li>${formatInline(bulletMatch[1])}</li>`);
+      continue;
+    }
+    closeListIfNeeded();
+    htmlParts.push(`<p>${formatInline(trimmed)}</p>`);
+  }
+  closeListIfNeeded();
+  return htmlParts.join("");
+}
+
+export function computeSnapshotCacheSignature(
+  snap: WorkbenchSnapshot | null | undefined,
+  lang: "zh" | "en" = "zh",
+): string {
+  if (!snap) return `empty|${lang}`;
+  const nodes = snap.scene?.nodes ?? [];
+  const edges = snap.scene?.edges ?? [];
+  const firstNode = nodes[0];
+  const lastNode = nodes[nodes.length - 1];
+  const mutCount = snap.overview?.recent_mutations?.length ?? 0;
+  const latestMutId = snap.overview?.recent_mutations?.[0]?.mutation_id ?? "";
+  return [
+    snap.active_project_id ?? "",
+    snap.active_branch_id ?? "main",
+    snap.scrubber_timestamp ?? "LIVE",
+    snap.active_file_path ?? "",
+    lang,
+    nodes.length,
+    edges.length,
+    snap.overview?.active_nodes ?? 0,
+    snap.overview?.stale_nodes ?? 0,
+    snap.overview?.falsified_nodes ?? 0,
+    mutCount,
+    latestMutId,
+    firstNode ? `${firstNode.node_id}:${firstNode.status}` : "",
+    lastNode ? `${lastNode.node_id}:${lastNode.status}` : "",
+  ].join("|");
+}
+
+export function resolveLocalizedText(
+  text: string | { zh: string; en: string } | undefined,
+  lang: "zh" | "en",
+): string {
+  if (!text) return "";
+  if (typeof text === "string") return text;
+  return lang === "zh" ? text.zh : text.en;
+}
+
+export function resolvePluginIconSvg(icon: IconName | string | undefined): string {
+  if (!icon) return Icons.sparkles;
+  if (icon in Icons) {
+    return (Icons as Record<string, string>)[icon] ?? Icons.sparkles;
+  }
+  if (icon.trim().startsWith("<svg")) {
+    return icon;
+  }
+  return Icons.sparkles;
+}

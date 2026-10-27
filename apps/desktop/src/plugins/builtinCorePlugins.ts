@@ -1,4 +1,4 @@
-import { type KeystonePluginDefinition, defineKeystonePlugin } from "../pluginSystem.ts";
+import { type KeystonePluginDefinition, defineKeystonePlugin } from "./pluginContracts.ts";
 
 export const BUILTIN_STATIC_SLOT_IDS = new Set([
   "docs",

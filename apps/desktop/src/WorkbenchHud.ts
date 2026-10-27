@@ -68,7 +68,6 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
 
   const runtimeMode = snapshot.system_tray?.runtime_mode ?? "workbench";
   const isLightweightMcp = runtimeMode === "headless_mcp";
-  const mcpCalls = snapshot.system_tray?.mcp_call_count ?? 1;
   const mcpScope = snapshot.system_tray?.mcp_project_scope ?? "all";
   const trayBadgeMode = snapshot.system_tray?.tray_icon_status_mode ?? "none";
   const trayShowMenuStatus = Boolean(snapshot.system_tray?.tray_menu_show_status);
@@ -134,72 +133,6 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <button data-ipc="set_visual_theme" data-theme="glass">Glass</button>
         <button data-ipc="set_visual_theme" data-theme="tabletop">Tabletop</button>
         <button data-ipc="set_visual_theme" data-theme="terrain">Terrain</button>
-      </div>
-      <div class="ks-system-tray-wrap" id="ks-system-tray-wrap" data-tray-open="false" data-runtime-mode="${runtimeMode}" data-mcp-scope="${mcpScope}" data-tray-badge-mode="${trayBadgeMode}" data-tray-show-status="${trayShowMenuStatus ? "true" : "false"}">
-        <button type="button" class="ks-btn ks-system-tray-btn ${isLightweightMcp ? "is-lightweight" : ""}" id="ks-system-tray-btn" data-tray-trigger="true" aria-expanded="false" aria-label="System Tray and Headless MCP Control">
-          <i class="ks-tray-status-dot" data-slot="badge-dot"></i>
-          <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_plug_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5"/><path d="M15 3v5"/><path d="M6 8h12v4a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Z"/><path d="M12 18v3"/></svg>
-          <span id="ks-tray-mode-label" data-i18n="tray.modeWorkbench">${isLightweightMcp ? "轻量 MCP" : "MCP 托盘"}</span>
-          <span class="ks-tray-call-pill" id="ks-tray-call-pill" ${trayBadgeMode === "none" ? "hidden" : ""}>${mcpCalls}</span>
-        </button>
-        <div class="ks-system-tray-popover" id="ks-system-tray-popover" role="dialog" aria-label="System Tray Management Menu" data-system-tray-menu="true">
-          <button type="button" class="ks-tray-primary-mode-btn" id="tray-toggle-runtime-mode-btn" data-ipc="${isLightweightMcp ? "wake_workbench_from_tray" : "enter_lightweight_mcp_mode"}">
-            <div class="ks-tray-mode-btn-top">
-              <i class="ks-tray-status-dot"></i>
-              <span id="tray-runtime-mode-btn-label" data-i18n="tray.switchToLightweight">${isLightweightMcp ? "唤起完整工作台" : "切换为轻量后台模式 (纯 MCP)"}</span>
-            </div>
-            <span class="ks-tray-mode-btn-sub" id="tray-runtime-mode-btn-sub" data-i18n="tray.switchToLightweightSub">${isLightweightMcp ? "恢复空间画布与文档编辑器，同步后台最新变更" : "释放桌面窗口与 3D 渲染资源，仅保留后台 MCP 服务"}</span>
-          </button>
-          <div class="ks-tray-section">
-            <span class="ks-tray-section-label" data-i18n="tray.activeProjectLabel">托管项目范围</span>
-            <select id="tray-project-select" data-ipc="set_mcp_project_scope">
-              <option value="all" ${mcpScope === "all" ? "selected" : ""} data-i18n="tray.scopeAll">全部项目 (默认 · Agent 自选)</option>
-              <option value="${snapshot.vault_name}" ${mcpScope === snapshot.vault_name ? "selected" : ""}>${snapshot.vault_name}</option>
-            </select>
-          </div>
-          <div class="ks-tray-status-block" id="tray-status-block" ${trayShowMenuStatus ? "" : "hidden"}>
-            <div class="ks-tray-pop-header">
-              <div class="ks-tray-pop-title-col">
-                <span class="ks-tray-pop-title" data-i18n="tray.menuTitle">系统托盘 · 内置 MCP 服务</span>
-                <span class="ks-tray-pop-sub" id="tray-endpoint-label">${snapshot.system_tray?.builtin_mcp_http_endpoint ?? "http://127.0.0.1:4319/api/mcp"}</span>
-              </div>
-              <span class="ks-tray-daemon-badge" id="tray-daemon-status-badge" data-slot="badge">
-                <i class="ks-tray-status-dot" data-slot="badge-dot"></i>
-                <span id="tray-daemon-status-text" data-i18n="tray.daemonActive">${isLightweightMcp ? "后台纯 MCP" : "MCP 运行中"}</span>
-              </span>
-            </div>
-            <div class="ks-tray-metrics-grid" id="tray-court-metrics">
-              <div class="ks-tray-metric-cell">
-                <span class="ks-tray-metric-val" id="tray-metric-active">${snapshot.latest_frame.active_visible_nodes_at_scrubber}</span>
-                <span class="ks-tray-metric-key" data-i18n="legend.active">当前有效</span>
-              </div>
-              <div class="ks-tray-metric-cell">
-                <span class="ks-tray-metric-val is-amber" id="tray-metric-stale">0</span>
-                <span class="ks-tray-metric-key" data-i18n="legend.stale">待重新确认</span>
-              </div>
-              <div class="ks-tray-metric-cell">
-                <span class="ks-tray-metric-val is-rose" id="tray-metric-falsified">0</span>
-                <span class="ks-tray-metric-key" data-i18n="legend.falsified">已推翻 / 失效</span>
-              </div>
-              <div class="ks-tray-metric-cell">
-                <span class="ks-tray-metric-val is-indigo" id="tray-metric-mcp-calls">${mcpCalls}</span>
-                <span class="ks-tray-metric-key" data-i18n="tray.mcpCallsLabel">MCP 调用</span>
-              </div>
-            </div>
-            <div class="ks-tray-last-call" id="tray-last-mcp-call">
-              <span data-i18n="tray.lastCallPrefix">最近调用：</span>
-              <code id="tray-last-mcp-call-code">${snapshot.system_tray?.last_mcp_agent ?? "mcp-cc"} · ${snapshot.system_tray?.last_mcp_tool ?? "keystone_upsert"}</code>
-            </div>
-            <div class="ks-tray-actions-grid">
-              <button type="button" class="ks-btn" id="tray-test-mcp-btn" data-ipc="dispatch_builtin_mcp_rpc"><span data-i18n="tray.testMcpCall">模拟外部 Agent 写入</span></button>
-              <button type="button" class="ks-btn" id="tray-undo-mcp-btn" data-ipc="undo_last_mutation"><span data-i18n="tray.undoLastWrite">撤回最近一次 MCP 写入</span></button>
-            </div>
-          </div>
-          <div class="ks-tray-actions-grid">
-            <button type="button" class="ks-btn" id="tray-copy-mcp-btn"><span data-i18n="tray.copyMcpCmd">复制 MCP 接入配置</span></button>
-            <button type="button" class="ks-btn" id="tray-open-mcp-settings-btn"><span data-i18n="tray.openMcpSettings">打开设置...</span></button>
-          </div>
-        </div>
       </div>
       <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" data-drawer-mode="temporary" data-drawer-hover="false" data-last-expand-mode="temporary" aria-expanded="true" title="临时展开">${Icons.rightSidebar}</button>
     </div>

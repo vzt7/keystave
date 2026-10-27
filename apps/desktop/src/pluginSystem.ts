@@ -1,5 +1,22 @@
 import { Icons, type IconName } from "./icons.ts";
 import {
+  BUILTIN_STATIC_SLOT_IDS,
+  createBuiltinCorePlugins,
+} from "./plugins/builtinCorePlugins.ts";
+import {
+  createDemoUrlCausalHeatmapPlugin,
+  createDemoUrlEvidenceMatrixPlugin,
+  resolvePresetUrlPluginDefinition,
+} from "./plugins/presetUrlPlugins.ts";
+import {
+  type NodeRiskAssessment,
+  type RiskEvaluationThresholds,
+  clearRiskAssessmentMemoCache,
+  createRiskRadarExtensionPlugin,
+  evaluateSceneNodeDegrees,
+  evaluateSceneRiskAssessments,
+} from "./plugins/riskRadarPlugin.ts";
+import {
   renderShadcnBadgeHtml,
   renderShadcnButtonHtml,
   renderShadcnCardHtml,
@@ -13,6 +30,19 @@ import type {
   VaultFileEntry,
   WorkbenchSnapshot,
 } from "./types.ts";
+
+export {
+  BUILTIN_STATIC_SLOT_IDS,
+  clearRiskAssessmentMemoCache,
+  createBuiltinCorePlugins,
+  createDemoUrlCausalHeatmapPlugin,
+  createDemoUrlEvidenceMatrixPlugin,
+  createRiskRadarExtensionPlugin,
+  evaluateSceneNodeDegrees,
+  evaluateSceneRiskAssessments,
+  type NodeRiskAssessment,
+  type RiskEvaluationThresholds,
+};
 
 // ============================================================================
 // 1. Core Plugin-First Contracts & Extension Slot Types
@@ -37,6 +67,17 @@ export type PluginSlotKind =
 
 export type PluginTrustTier = "builtin" | "official" | "third-party";
 
+export interface PluginSettingFieldSpec {
+  key: string;
+  label: string | { zh: string; en: string };
+  type: "boolean" | "number" | "select";
+  default: boolean | number | string;
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: Array<{ value: string; label: string | { zh: string; en: string } }>;
+}
+
 export interface KeystonePluginManifest {
   /** Globally unique plugin ID (e.g. `builtin.docs`, `ext.risk-radar`, `com.acme.custom`) */
   id: string;
@@ -49,8 +90,10 @@ export interface KeystonePluginManifest {
   sourceUrl?: string;
   /** Trust tier (`builtin` core plugins cannot be uninstalled) */
   trustTier?: PluginTrustTier;
-  /** Declared extension slots for UI transparency & permission inspection */
+  /** Declared extension slots for UI transparency & capability enforcement */
   slots: PluginSlotKind[];
+  /** Optional declarative settings schema rendered in `#settings-pane-plugins` and accessed via `ctx.settings` */
+  settingsSchema?: PluginSettingFieldSpec[];
   /** Whether enabled by default on first boot */
   defaultEnabled?: boolean;
 }
@@ -446,6 +489,36 @@ export interface PluginScopedStorage {
   remove(key: string): void;
 }
 
+export interface PluginSettingsBridge {
+  get<T = unknown>(key: string, fallback?: T): T;
+  set<T = unknown>(key: string, value: T): void;
+  getAll(): Record<string, unknown>;
+  onChange(cb: (key: string, value: unknown) => void): Disposable;
+}
+
+export interface VaultBridge {
+  /** Looks up a single node by ID (accepts with or without leading `#`) */
+  getNode(nodeId: string): NodeSpatialLayout | null;
+  /** Queries scene nodes with optional status, caseId, or branchId filtering */
+  getNodes(filter?: {
+    status?: NodeSpatialLayout["status"];
+    caseId?: string;
+    branchId?: string;
+  }): NodeSpatialLayout[];
+  /** Returns scene edges (all edges or those connected to `nodeId`) */
+  getEdges(nodeId?: string): SceneEdge[];
+  /** Returns direct upstream parent node IDs (without leading `#`) */
+  getUpstreamIds(nodeId: string): string[];
+  /** Returns transitive downstream dependent node IDs (without leading `#`) */
+  getDownstreamIds(nodeId: string): string[];
+  /** Full-text substring filter across node ID, content, entities, and sources */
+  searchNodes(query: string): NodeSpatialLayout[];
+  /** Lists Vault files in the active project (optionally filtered by tier `case` | `source` | `principle`) */
+  listFiles(kind?: VaultFileEntry["kind"]): VaultFileEntry[];
+  /** Evaluates causal risk assessment for a specific node */
+  getRiskAssessment(nodeId: string): NodeRiskAssessment | null;
+}
+
 export interface PluginContext {
   readonly pluginId: string;
   readonly manifest: KeystonePluginManifest;
@@ -453,8 +526,10 @@ export interface PluginContext {
   readonly canvas: CanvasBridge;
   readonly editor: EditorBridge;
   readonly agent: AgentBridge;
+  readonly vault: VaultBridge;
   readonly ui: UiPrimitiveFactory;
   readonly storage: PluginScopedStorage;
+  readonly settings: PluginSettingsBridge;
 
   getSnapshot(): WorkbenchSnapshot;
   getLang(): "zh" | "en";
@@ -765,6 +840,11 @@ export class KeystonePluginHost {
   private cardChipEvalCacheSig = "";
   private cardChipEvalCache = new Map<string, CanvasCardActionChipResult[]>();
 
+  // Runtime fault circuit breaker & declarative plugin settings listeners
+  private pluginHookErrorCounts = new Map<string, number>();
+  private pluginSettingListeners = new Map<string, Set<(key: string, value: unknown) => void>>();
+  static readonly MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK = 3;
+
   constructor(env: PluginHostEnvironment) {
     this.env = env;
     this.loadPersistedStateHeader();
@@ -773,6 +853,126 @@ export class KeystonePluginHost {
   /** Returns the pluginId that currently owns the canvas spotlight (if any) */
   getSpotlightOwnerPluginId(): string | null {
     return this.spotlightOwnerPluginId;
+  }
+
+  /** Reads a typed setting for `pluginId`, falling back to `manifest.settingsSchema` default */
+  getPluginSetting<T = unknown>(pluginId: string, key: string, fallback?: T): T {
+    const rec = this.plugins.get(pluginId);
+    const schemaField = rec?.definition.manifest.settingsSchema?.find((f) => f.key === key);
+    const defaultVal = (fallback !== undefined ? fallback : schemaField?.default) as T;
+    try {
+      if (typeof localStorage !== "undefined") {
+        const raw = localStorage.getItem(`keystone_plugin_kv::${pluginId}::setting::${key}`);
+        if (raw !== null) {
+          return JSON.parse(raw) as T;
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return defaultVal;
+  }
+
+  /** Updates a typed setting for `pluginId` (clamping `min`/`max` if defined in schema) and refreshes panels */
+  setPluginSetting<T = unknown>(pluginId: string, key: string, value: T): T {
+    const rec = this.plugins.get(pluginId);
+    const schemaField = rec?.definition.manifest.settingsSchema?.find((f) => f.key === key);
+    let normalizedValue: unknown = value;
+    if (schemaField?.type === "number") {
+      let num = Number(value);
+      if (!Number.isFinite(num)) num = Number(schemaField.default) || 0;
+      if (typeof schemaField.min === "number") num = Math.max(schemaField.min, num);
+      if (typeof schemaField.max === "number") num = Math.min(schemaField.max, num);
+      normalizedValue = num;
+    } else if (schemaField?.type === "boolean") {
+      normalizedValue = Boolean(value);
+    } else if (
+      schemaField?.type === "select" &&
+      schemaField.options &&
+      !schemaField.options.some((o) => o.value === String(value))
+    ) {
+      normalizedValue = schemaField.default;
+    }
+
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.setItem(
+          `keystone_plugin_kv::${pluginId}::setting::${key}`,
+          JSON.stringify(normalizedValue),
+        );
+      }
+    } catch {
+      // Ignore quota errors
+    }
+
+    clearRiskAssessmentMemoCache();
+    this.pluginRegistryVersion++;
+    this.decoratorEvalCache.clear();
+    this.cardChipEvalCache.clear();
+
+    const listeners = this.pluginSettingListeners.get(pluginId);
+    if (listeners) {
+      for (const cb of listeners) {
+        try {
+          cb(key, normalizedValue);
+        } catch (err) {
+          console.warn(`[KeystonePluginHost] settings.onChange error in '${pluginId}':`, err);
+        }
+      }
+    }
+    this.refreshActiveDynamicPanels(true);
+    this.env.onSlotsChanged?.();
+    return normalizedValue as T;
+  }
+
+  /** Returns all resolved settings for `pluginId` according to its `manifest.settingsSchema` */
+  getPluginSettings(pluginId: string): Record<string, unknown> {
+    const rec = this.plugins.get(pluginId);
+    const out: Record<string, unknown> = {};
+    for (const field of rec?.definition.manifest.settingsSchema ?? []) {
+      out[field.key] = this.getPluginSetting(pluginId, field.key, field.default);
+    }
+    return out;
+  }
+
+  /** Purges all `keystone_plugin_kv::${pluginId}::*` entries from `localStorage` upon uninstall */
+  private purgePluginStorage(pluginId: string): void {
+    try {
+      if (typeof localStorage === "undefined") return;
+      const prefix = `keystone_plugin_kv::${pluginId}::`;
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(prefix)) {
+          keysToRemove.push(k);
+        }
+      }
+      for (const k of keysToRemove) {
+        localStorage.removeItem(k);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  /** Records a runtime hook error and trips the circuit breaker if a plugin faults >= 3 times consecutively */
+  private recordPluginHookError(pluginId: string, slotName: string, err: unknown): void {
+    const count = (this.pluginHookErrorCounts.get(pluginId) ?? 0) + 1;
+    this.pluginHookErrorCounts.set(pluginId, count);
+    const msg = err instanceof Error ? err.message : String(err);
+    const rec = this.plugins.get(pluginId);
+    if (rec && count >= KeystonePluginHost.MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK) {
+      rec.error = `[Circuit Breaker] Fault in ${slotName}: ${msg}`;
+      if (rec.trustTier !== "builtin") {
+        const store = this.activeDisposables.get(pluginId);
+        if (store) {
+          store.dispose();
+          this.activeDisposables.delete(pluginId);
+        }
+        rec.active = false;
+        this.notifyRegistryChanged();
+      }
+    }
   }
 
   private runAndClearPanelTeardown(panelKey: string): void {
@@ -1128,6 +1328,9 @@ export class KeystonePluginHost {
     if (!rec || rec.trustTier === "builtin") return false;
     await this.deactivatePlugin(pluginId);
     this.plugins.delete(pluginId);
+    this.pluginHookErrorCounts.delete(pluginId);
+    this.pluginSettingListeners.delete(pluginId);
+    this.purgePluginStorage(pluginId);
 
     // Also remove from persisted third-party list
     try {
@@ -1262,16 +1465,117 @@ export class KeystonePluginHost {
       },
       openFile: (relPath, options) => host.env.openFile(relPath, options),
       scrollToNode: (nodeId) => host.env.scrollToNode(nodeId),
-      replaceActiveFileBody: (newBodyOrFullMarkdown) =>
-        host.env.replaceActiveFileBody
+      replaceActiveFileBody: (newBodyOrFullMarkdown) => {
+        if (
+          manifest.trustTier === "third-party" &&
+          !manifest.slots.some(
+            (s) =>
+              s === "editor.headerAction" ||
+              s === "command" ||
+              s === "agent.tool" ||
+              s === "agent.slashCommand",
+          )
+        ) {
+          throw new Error(
+            `[Capability Denied] Third-party plugin '${pluginId}' cannot mutate active file without declaring 'editor.headerAction', 'command', or 'agent.tool' in manifest.slots`,
+          );
+        }
+        return host.env.replaceActiveFileBody
           ? host.env.replaceActiveFileBody(newBodyOrFullMarkdown)
-          : false,
-      insertTextAtCursor: (text) =>
-        host.env.insertTextAtCursor ? host.env.insertTextAtCursor(text) : false,
+          : false;
+      },
+      insertTextAtCursor: (text) => {
+        if (
+          manifest.trustTier === "third-party" &&
+          !manifest.slots.some(
+            (s) =>
+              s === "editor.headerAction" ||
+              s === "command" ||
+              s === "agent.tool" ||
+              s === "agent.slashCommand",
+          )
+        ) {
+          throw new Error(
+            `[Capability Denied] Third-party plugin '${pluginId}' cannot insert text without declaring 'editor.headerAction', 'command', or 'agent.tool' in manifest.slots`,
+          );
+        }
+        return host.env.insertTextAtCursor ? host.env.insertTextAtCursor(text) : false;
+      },
     };
 
     const agentBridge: AgentBridge = {
       openCopilotWithPrompt: (prompt) => host.env.openCopilotWithPrompt(prompt),
+    };
+
+    const vaultBridge: VaultBridge = {
+      getNode: (nodeId) => {
+        const clean = nodeId.replace(/^#/, "");
+        const nodes = host.env.getSnapshot().scene?.nodes ?? [];
+        return nodes.find((n) => n.node_id.replace(/^#/, "") === clean) ?? null;
+      },
+      getNodes: (filter) => {
+        let nodes = host.env.getSnapshot().scene?.nodes ?? [];
+        if (filter?.status) {
+          nodes = nodes.filter((n) => n.status === filter.status);
+        }
+        if (filter?.caseId) {
+          nodes = nodes.filter((n) => n.case_id === filter.caseId);
+        }
+        if (filter?.branchId) {
+          nodes = nodes.filter((n) => (n.branch_id ?? "main") === filter.branchId);
+        }
+        return [...nodes];
+      },
+      getEdges: (nodeId) => {
+        const edges = host.env.getSnapshot().scene?.edges ?? [];
+        if (!nodeId) return [...edges];
+        const clean = nodeId.replace(/^#/, "");
+        return edges.filter(
+          (e) =>
+            e.source_id.replace(/^#/, "") === clean || e.target_id.replace(/^#/, "") === clean,
+        );
+      },
+      getUpstreamIds: (nodeId) => {
+        const clean = nodeId.replace(/^#/, "");
+        const edges = host.env.getSnapshot().scene?.edges ?? [];
+        const parents: string[] = [];
+        for (const e of edges) {
+          if (e.target_id.replace(/^#/, "") === clean) {
+            const src = e.source_id.replace(/^#/, "");
+            if (!parents.includes(src)) parents.push(src);
+          }
+        }
+        return parents;
+      },
+      getDownstreamIds: (nodeId) => {
+        const clean = nodeId.replace(/^#/, "");
+        const snap = host.env.getSnapshot();
+        const assessment = evaluateSceneRiskAssessments(snap, host.env.getLang()).get(clean);
+        if (assessment) return [...assessment.downstreamIds];
+        return [];
+      },
+      searchNodes: (query) => {
+        const q = query.trim().toLowerCase();
+        const nodes = host.env.getSnapshot().scene?.nodes ?? [];
+        if (!q) return [...nodes];
+        return nodes.filter(
+          (n) =>
+            n.node_id.toLowerCase().includes(q) ||
+            n.content.toLowerCase().includes(q) ||
+            n.track.toLowerCase().includes(q) ||
+            (n.sources ?? []).some((src: string) => src.toLowerCase().includes(q)),
+        );
+      },
+      listFiles: (kind) => {
+        const files = host.env.getSnapshot().vault_files ?? [];
+        if (!kind) return [...files];
+        return files.filter((f) => f.kind === kind);
+      },
+      getRiskAssessment: (nodeId) => {
+        const clean = nodeId.replace(/^#/, "");
+        const snap = host.env.getSnapshot();
+        return evaluateSceneRiskAssessments(snap, host.env.getLang()).get(clean) ?? null;
+      },
     };
 
     const uiFactory: UiPrimitiveFactory = {
@@ -1324,6 +1628,53 @@ export class KeystonePluginHost {
       },
     };
 
+    const settingsBridge: PluginSettingsBridge = {
+      get: <T = unknown>(key: string, fallback?: T): T =>
+        host.getPluginSetting<T>(pluginId, key, fallback),
+      set: <T = unknown>(key: string, value: T): void => {
+        host.setPluginSetting<T>(pluginId, key, value);
+      },
+      getAll: () => host.getPluginSettings(pluginId),
+      onChange: (cb) => {
+        let set = host.pluginSettingListeners.get(pluginId);
+        if (!set) {
+          set = new Set();
+          host.pluginSettingListeners.set(pluginId, set);
+        }
+        set.add(cb);
+        return store.addFn(() => {
+          host.pluginSettingListeners.get(pluginId)?.delete(cb);
+        });
+      },
+    };
+
+    const isBuiltinPlugin =
+      manifest.trustTier === "builtin" || pluginId.startsWith("builtin.");
+
+    const assertSlotCapabilityAndOwnership = <T>(
+      slot: PluginSlotKind,
+      map: Map<string, { pluginId: string; ext: T }>,
+      key: string,
+      checkProtectedStaticId = false,
+    ): void => {
+      if (manifest.trustTier === "third-party" && !manifest.slots.includes(slot)) {
+        throw new Error(
+          `[Capability Denied] Third-party plugin '${pluginId}' attempted to register undeclared slot '${slot}'`,
+        );
+      }
+      if (checkProtectedStaticId && !isBuiltinPlugin && BUILTIN_STATIC_SLOT_IDS.has(key)) {
+        throw new Error(
+          `[Protected Slot ID] Plugin '${pluginId}' cannot overwrite core workbench slot '${key}'`,
+        );
+      }
+      const existing = map.get(key);
+      if (existing && existing.pluginId !== pluginId) {
+        throw new Error(
+          `[Slot ID Collision] '${key}' in '${slot}' is already registered by active plugin '${existing.pluginId}'`,
+        );
+      }
+    };
+
     return {
       pluginId,
       manifest,
@@ -1331,103 +1682,154 @@ export class KeystonePluginHost {
       canvas: canvasBridge,
       editor: editorBridge,
       agent: agentBridge,
+      vault: vaultBridge,
       ui: uiFactory,
       storage: scopedStorage,
+      settings: settingsBridge,
       getSnapshot: () => host.env.getSnapshot(),
       getLang: () => host.env.getLang(),
 
       registerSidebarTab: (ext) => {
+        assertSlotCapabilityAndOwnership("sidebar.tab", host.sidebarTabs, ext.id, true);
         host.sidebarTabs.set(ext.id, { pluginId, ext });
         return store.addFn(() => {
-          host.sidebarTabs.delete(ext.id);
-          host.unmountDynamicSidebarTabDom(ext.id);
+          if (host.sidebarTabs.get(ext.id)?.pluginId === pluginId) {
+            host.sidebarTabs.delete(ext.id);
+            host.unmountDynamicSidebarTabDom(ext.id);
+          }
         });
       },
       registerSidebarHeaderAction: (ext) => {
+        assertSlotCapabilityAndOwnership(
+          "sidebar.headerAction",
+          host.sidebarHeaderActions,
+          ext.id,
+        );
         host.sidebarHeaderActions.set(ext.id, { pluginId, ext });
         return store.addFn(() => {
-          host.sidebarHeaderActions.delete(ext.id);
+          if (host.sidebarHeaderActions.get(ext.id)?.pluginId === pluginId) {
+            host.sidebarHeaderActions.delete(ext.id);
+          }
         });
       },
       registerBottomDockTab: (ext) => {
+        assertSlotCapabilityAndOwnership("bottomDock.tab", host.bottomDockTabs, ext.id, true);
         host.bottomDockTabs.set(ext.id, { pluginId, ext });
         return store.addFn(() => {
-          host.bottomDockTabs.delete(ext.id);
-          host.unmountDynamicBottomDockTabDom(ext.id);
+          if (host.bottomDockTabs.get(ext.id)?.pluginId === pluginId) {
+            host.bottomDockTabs.delete(ext.id);
+            host.unmountDynamicBottomDockTabDom(ext.id);
+          }
         });
       },
       registerRightDrawerTab: (ext) => {
+        assertSlotCapabilityAndOwnership("rightDrawer.tab", host.rightDrawerTabs, ext.id, true);
         host.rightDrawerTabs.set(ext.id, { pluginId, ext });
         return store.addFn(() => {
-          host.rightDrawerTabs.delete(ext.id);
-          host.unmountDynamicRightDrawerTabDom(ext.id);
+          if (host.rightDrawerTabs.get(ext.id)?.pluginId === pluginId) {
+            host.rightDrawerTabs.delete(ext.id);
+            host.unmountDynamicRightDrawerTabDom(ext.id);
+          }
         });
       },
       registerCanvasDecorator: (ext) => {
+        assertSlotCapabilityAndOwnership("canvas.decorator", host.canvasDecorators, ext.id);
         host.canvasDecorators.set(ext.id, { pluginId, ext });
         return store.addFn(() => {
-          host.canvasDecorators.delete(ext.id);
+          if (host.canvasDecorators.get(ext.id)?.pluginId === pluginId) {
+            host.canvasDecorators.delete(ext.id);
+          }
         });
       },
       registerCardActionChip: (ext) => {
+        assertSlotCapabilityAndOwnership("canvas.cardChip", host.cardActionChips, ext.id);
         host.cardActionChips.set(ext.id, { pluginId, ext });
         return store.addFn(() => {
-          host.cardActionChips.delete(ext.id);
+          if (host.cardActionChips.get(ext.id)?.pluginId === pluginId) {
+            host.cardActionChips.delete(ext.id);
+          }
         });
       },
       registerCanvasOverlay: (ext) => {
+        assertSlotCapabilityAndOwnership("canvas.overlay", host.canvasOverlays, ext.id);
         host.canvasOverlays.set(ext.id, { pluginId, ext });
         return store.addFn(() => {
-          host.canvasOverlays.delete(ext.id);
+          if (host.canvasOverlays.get(ext.id)?.pluginId === pluginId) {
+            host.canvasOverlays.delete(ext.id);
+          }
         });
       },
       registerLayoutAlgorithm: (ext) => {
+        assertSlotCapabilityAndOwnership("canvas.layout", host.layoutAlgorithms, ext.id);
         host.layoutAlgorithms.set(ext.id, { pluginId, ext });
         return store.addFn(() => {
-          host.layoutAlgorithms.delete(ext.id);
+          if (host.layoutAlgorithms.get(ext.id)?.pluginId === pluginId) {
+            host.layoutAlgorithms.delete(ext.id);
+          }
         });
       },
       registerCanvasToolbarItem: (ext) => {
+        assertSlotCapabilityAndOwnership("canvas.toolbar", host.canvasToolbarItems, ext.id);
         host.canvasToolbarItems.set(ext.id, { pluginId, ext });
         return store.addFn(() => {
-          host.canvasToolbarItems.delete(ext.id);
+          if (host.canvasToolbarItems.get(ext.id)?.pluginId === pluginId) {
+            host.canvasToolbarItems.delete(ext.id);
+          }
         });
       },
       registerOverviewKpi: (ext) => {
+        assertSlotCapabilityAndOwnership("overview.kpi", host.overviewKpis, ext.id);
         host.overviewKpis.set(ext.id, { pluginId, ext });
         return store.addFn(() => {
-          host.overviewKpis.delete(ext.id);
+          if (host.overviewKpis.get(ext.id)?.pluginId === pluginId) {
+            host.overviewKpis.delete(ext.id);
+          }
         });
       },
       registerEditorTokenRule: (ext) => {
+        assertSlotCapabilityAndOwnership("editor.tokenRule", host.editorTokenRules, ext.id);
         host.editorTokenRules.set(ext.id, { pluginId, ext });
         return store.addFn(() => {
-          host.editorTokenRules.delete(ext.id);
+          if (host.editorTokenRules.get(ext.id)?.pluginId === pluginId) {
+            host.editorTokenRules.delete(ext.id);
+          }
         });
       },
       registerDocHeaderAction: (ext) => {
+        assertSlotCapabilityAndOwnership("editor.headerAction", host.docHeaderActions, ext.id);
         host.docHeaderActions.set(ext.id, { pluginId, ext });
         return store.addFn(() => {
-          host.docHeaderActions.delete(ext.id);
+          if (host.docHeaderActions.get(ext.id)?.pluginId === pluginId) {
+            host.docHeaderActions.delete(ext.id);
+          }
         });
       },
       registerAgentTool: (ext) => {
+        assertSlotCapabilityAndOwnership("agent.tool", host.agentTools, ext.name);
         host.agentTools.set(ext.name, { pluginId, ext });
         return store.addFn(() => {
-          host.agentTools.delete(ext.name);
+          if (host.agentTools.get(ext.name)?.pluginId === pluginId) {
+            host.agentTools.delete(ext.name);
+          }
         });
       },
       registerSlashCommand: (ext) => {
         const cleanCmd = ext.command.startsWith("/") ? ext.command : `/${ext.command}`;
+        assertSlotCapabilityAndOwnership("agent.slashCommand", host.slashCommands, cleanCmd);
         host.slashCommands.set(cleanCmd, { pluginId, ext: { ...ext, command: cleanCmd } });
         return store.addFn(() => {
-          host.slashCommands.delete(cleanCmd);
+          if (host.slashCommands.get(cleanCmd)?.pluginId === pluginId) {
+            host.slashCommands.delete(cleanCmd);
+          }
         });
       },
       registerCommand: (ext) => {
+        assertSlotCapabilityAndOwnership("command", host.commands, ext.id);
         host.commands.set(ext.id, { pluginId, ext });
         return store.addFn(() => {
-          host.commands.delete(ext.id);
+          if (host.commands.get(ext.id)?.pluginId === pluginId) {
+            host.commands.delete(ext.id);
+          }
         });
       },
     };
@@ -1517,12 +1919,13 @@ export class KeystonePluginHost {
     if (cached) return cached;
 
     const results: CanvasNodeDecoratorResult[] = [];
-    for (const { ext } of this.canvasDecorators.values()) {
+    for (const { pluginId, ext } of Array.from(this.canvasDecorators.values())) {
       try {
         const res = ext.evaluate(node, snap, lang);
+        this.pluginHookErrorCounts.delete(pluginId);
         if (res) results.push(res);
-      } catch {
-        // Ignore faulty decorator
+      } catch (err) {
+        this.recordPluginHookError(pluginId, "canvas.decorator", err);
       }
     }
     this.decoratorEvalCache.set(cacheKey, results);
@@ -1543,12 +1946,13 @@ export class KeystonePluginHost {
     if (cached) return cached;
 
     const results: CanvasCardActionChipResult[] = [];
-    for (const { ext } of this.cardActionChips.values()) {
+    for (const { pluginId, ext } of Array.from(this.cardActionChips.values())) {
       try {
         const res = ext.evaluate(node, snap, lang);
+        this.pluginHookErrorCounts.delete(pluginId);
         if (res) results.push(res);
-      } catch {
-        // Ignore faulty card chip
+      } catch (err) {
+        this.recordPluginHookError(pluginId, "canvas.cardChip", err);
       }
     }
     this.cardChipEvalCache.set(cacheKey, results);
@@ -1574,9 +1978,10 @@ export class KeystonePluginHost {
       tone: "default" | "active" | "warning" | "danger";
       onClick?: () => void;
     }> = [];
-    for (const { ext } of this.overviewKpis.values()) {
+    for (const { pluginId, ext } of Array.from(this.overviewKpis.values())) {
       try {
         const evaluated = ext.evaluate(snap, lang);
+        this.pluginHookErrorCounts.delete(pluginId);
         if (evaluated) {
           results.push({
             id: ext.id,
@@ -1587,8 +1992,8 @@ export class KeystonePluginHost {
             onClick: evaluated.onClick,
           });
         }
-      } catch {
-        // Ignore faulty KPI evaluator
+      } catch (err) {
+        this.recordPluginHookError(pluginId, "overview.kpi", err);
       }
     }
     return results;
@@ -1601,8 +2006,11 @@ export class KeystonePluginHost {
     const entry = this.layoutAlgorithms.get(algoId);
     if (!entry) return null;
     try {
-      return entry.ext.computeNodeOffsets(params);
-    } catch {
+      const res = entry.ext.computeNodeOffsets(params);
+      this.pluginHookErrorCounts.delete(entry.pluginId);
+      return res;
+    } catch (err) {
+      this.recordPluginHookError(entry.pluginId, "canvas.layout", err);
       return null;
     }
   }
@@ -1723,14 +2131,16 @@ export class KeystonePluginHost {
 
   drawCanvasOverlays(layer: "under-nodes" | "over-nodes", params: CanvasOverlayDrawParams): void {
     if (this.canvasOverlays.size === 0) return;
-    for (const { ext } of this.canvasOverlays.values()) {
+    for (const { pluginId, ext } of Array.from(this.canvasOverlays.values())) {
       if (ext.layer !== layer) continue;
       try {
         params.ctx.save();
         ext.draw(params);
         params.ctx.restore();
-      } catch {
+        this.pluginHookErrorCounts.delete(pluginId);
+      } catch (err) {
         params.ctx.restore();
+        this.recordPluginHookError(pluginId, "canvas.overlay", err);
       }
     }
   }
@@ -2854,22 +3264,7 @@ export class KeystonePluginHost {
   }
 
   private resolvePresetUrlPluginDefinition(trimmedUrl: string): KeystonePluginDefinition | null {
-    const lower = trimmedUrl.toLowerCase();
-    if (
-      lower.includes("evidence-matrix") ||
-      lower === "keystone://plugins/evidence-matrix.js" ||
-      lower === "keystone://demo/evidence-matrix"
-    ) {
-      return createDemoUrlEvidenceMatrixPlugin(trimmedUrl);
-    }
-    if (
-      lower.includes("causal-heatmap") ||
-      lower === "keystone://plugins/causal-heatmap.js" ||
-      lower === "keystone://demo/causal-heatmap"
-    ) {
-      return createDemoUrlCausalHeatmapPlugin(trimmedUrl);
-    }
-    return null;
+    return resolvePresetUrlPluginDefinition(trimmedUrl);
   }
 
   private async evaluatePluginSourceCode(
@@ -2980,1223 +3375,4 @@ export class KeystonePluginHost {
       }
     }
   }
-}
-
-// ============================================================================
-// 10. Built-in Core Plugins (`builtin.*`) & Official Showcase Extension (`ext.risk-radar`)
-// ============================================================================
-
-export function createBuiltinCorePlugins(): KeystonePluginDefinition[] {
-  return [
-    defineKeystonePlugin({
-      manifest: {
-        id: "builtin.docs",
-        name: { zh: "库文件资源树", en: "Vault Documents Tree" },
-        version: "1.0.0",
-        description: {
-          zh: "提供左侧卷宗 (cases)、随写 (sources) 与原则 (principles) 三级目录树管理。",
-          en: "Provides the 3-tier cases, sources, and principles file tree in the left sidebar.",
-        },
-        author: "Keystave Core",
-        trustTier: "builtin",
-        slots: ["sidebar.tab", "sidebar.headerAction"],
-        defaultEnabled: true,
-      },
-      activate(ctx) {
-        ctx.registerSidebarTab({
-          id: "docs",
-          title: { zh: "库文件", en: "Vault Files" },
-          icon: "folder",
-          order: 10,
-          isStaticDom: true,
-        });
-      },
-    }),
-
-    defineKeystonePlugin({
-      manifest: {
-        id: "builtin.entities",
-        name: { zh: "跨案实体轨迹", en: "Entity Trajectory" },
-        version: "1.0.0",
-        description: {
-          zh: "汇总跨卷宗 @entity 实体引用，支持一键在画布上高亮实体演进轨迹。",
-          en: "Aggregates cross-case @entity references with 1-click canvas thread highlighting.",
-        },
-        author: "Keystave Core",
-        trustTier: "builtin",
-        slots: ["sidebar.tab"],
-        defaultEnabled: true,
-      },
-      activate(ctx) {
-        ctx.registerSidebarTab({
-          id: "entities",
-          title: { zh: "跨案实体", en: "Entities" },
-          icon: "users",
-          order: 20,
-          isStaticDom: true,
-        });
-      },
-    }),
-
-    defineKeystonePlugin({
-      manifest: {
-        id: "builtin.mutations",
-        name: { zh: "变更历史与無损回滚", en: "Mutation History & Diff" },
-        version: "1.0.0",
-        description: {
-          zh: "记录每一次 Markdown AST 与平行分支变更快照，提供行级 Diff 对比与字节级精确 Undo。",
-          en: "Tracks every Markdown AST & branch mutation with line-by-line Diff and byte-exact Undo.",
-        },
-        author: "Keystave Core",
-        trustTier: "builtin",
-        slots: ["sidebar.tab"],
-        defaultEnabled: true,
-      },
-      activate(ctx) {
-        ctx.registerSidebarTab({
-          id: "mutations",
-          title: { zh: "变更历史", en: "Mutation History" },
-          icon: "history",
-          order: 30,
-          isStaticDom: true,
-        });
-      },
-    }),
-
-    defineKeystonePlugin({
-      manifest: {
-        id: "builtin.timeline",
-        name: { zh: "双时态时间轴回溯", en: "Bi-Temporal Scrubber" },
-        version: "1.0.0",
-        description: {
-          zh: "底部双时态时间轴控制器，支持按事件时间回放因果演化并还原历史有效状态。",
-          en: "Bottom dock bi-temporal scrubber for replaying causal evolution across time slices.",
-        },
-        author: "Keystave Core",
-        trustTier: "builtin",
-        slots: ["bottomDock.tab"],
-        defaultEnabled: true,
-      },
-      activate(ctx) {
-        ctx.registerBottomDockTab({
-          id: "timeline",
-          title: { zh: "时间轴", en: "Timeline" },
-          icon: "clock",
-          order: 10,
-          isStaticDom: true,
-        });
-      },
-    }),
-
-    defineKeystonePlugin({
-      manifest: {
-        id: "builtin.what-if",
-        name: { zh: "平行推演沙盒 (What-If)", en: "Counterfactual What-If Sandbox" },
-        version: "1.0.0",
-        description: {
-          zh: "底部反事实平行推演分支管理与画布泳道对比，支持独立试算、一键合入主线或无损放弃。",
-          en: "Counterfactual branch manager and parallel swimlane comparator in the bottom dock.",
-        },
-        author: "Keystave Core",
-        trustTier: "builtin",
-        slots: ["bottomDock.tab", "canvas.cardChip"],
-        defaultEnabled: true,
-      },
-      activate(ctx) {
-        ctx.registerBottomDockTab({
-          id: "what-if",
-          title: { zh: "平行推演", en: "What-If" },
-          icon: "gitBranch",
-          order: 20,
-          isStaticDom: true,
-        });
-      },
-    }),
-
-    defineKeystonePlugin({
-      manifest: {
-        id: "builtin.doc-editor",
-        name: { zh: "双时态文档编辑器", en: "Bi-Temporal Markdown Editor" },
-        version: "1.0.0",
-        description: {
-          zh: "右侧 CodeMirror 6 实时预览编辑器，支持 Frontmatter 属性表与内联因果语法胶囊渲染。",
-          en: "Right drawer CodeMirror 6 Live-Preview editor with Frontmatter properties and AST pills.",
-        },
-        author: "Keystave Core",
-        trustTier: "builtin",
-        slots: ["rightDrawer.tab"],
-        defaultEnabled: true,
-      },
-      activate(ctx) {
-        ctx.registerRightDrawerTab({
-          id: "doc",
-          title: { zh: "文档内容", en: "Document" },
-          icon: "fileText",
-          order: 10,
-          isStaticDom: true,
-        });
-      },
-    }),
-
-    defineKeystonePlugin({
-      manifest: {
-        id: "builtin.agent-copilot",
-        name: { zh: "AI 助手与 MCP 枢纽", en: "AI Copilot & MCP Hub" },
-        version: "1.0.0",
-        description: {
-          zh: "右侧 AI 织网助手与外部 Agent (Claude Code / Cursor / Codex) MCP 实时协同面板。",
-          en: "Right drawer AI Copilot and external Agent MCP collaboration hub.",
-        },
-        author: "Keystave Core",
-        trustTier: "builtin",
-        slots: ["rightDrawer.tab"],
-        defaultEnabled: true,
-      },
-      activate(ctx) {
-        ctx.registerRightDrawerTab({
-          id: "agent",
-          title: { zh: "AI 助手", en: "AI Copilot" },
-          icon: "bot",
-          order: 20,
-          isStaticDom: true,
-        });
-      },
-    }),
-  ];
-}
-
-// ============================================================================
-// 11. Official Full-Featured Showcase Extension Plugin: `ext.risk-radar` (因果风险雷达)
-// ============================================================================
-
-export interface NodeRiskAssessment {
-  node: NodeSpatialLayout;
-  cleanId: string;
-  riskScore: number; // 0..100
-  level: "critical" | "warning" | "healthy";
-  reasons: string[];
-  downstreamIds: string[];
-  upstreamIds: string[];
-  hasSourceCitation: boolean;
-}
-
-let memoizedRiskSignature = "";
-let memoizedRiskLang: "zh" | "en" | null = null;
-let memoizedRiskMap: Map<string, NodeRiskAssessment> | null = null;
-
-let memoizedDegreeSignature = "";
-let memoizedDegreeMap: Map<string, number> | null = null;
-
-export function evaluateSceneNodeDegrees(snap: WorkbenchSnapshot): Map<string, number> {
-  const sig = computeSnapshotCacheSignature(snap);
-  if (memoizedDegreeMap && memoizedDegreeSignature === sig) {
-    return memoizedDegreeMap;
-  }
-  const degMap = new Map<string, number>();
-  for (const e of snap.scene?.edges ?? []) {
-    const u = e.source_id.replace(/^#/, "");
-    const v = e.target_id.replace(/^#/, "");
-    degMap.set(u, (degMap.get(u) ?? 0) + 1);
-    degMap.set(v, (degMap.get(v) ?? 0) + 1);
-  }
-  memoizedDegreeSignature = sig;
-  memoizedDegreeMap = degMap;
-  return degMap;
-}
-
-export function evaluateSceneRiskAssessments(
-  snap: WorkbenchSnapshot,
-  lang: "zh" | "en",
-): Map<string, NodeRiskAssessment> {
-  const sig = computeSnapshotCacheSignature(snap, lang);
-  if (memoizedRiskMap && memoizedRiskSignature === sig && memoizedRiskLang === lang) {
-    return memoizedRiskMap;
-  }
-
-  const result = new Map<string, NodeRiskAssessment>();
-  const nodes = snap.scene?.nodes ?? [];
-  const edges = snap.scene?.edges ?? [];
-
-  const outMap = new Map<string, string[]>();
-  const inMap = new Map<string, string[]>();
-  for (const e of edges) {
-    const u = e.source_id.replace(/^#/, "");
-    const v = e.target_id.replace(/^#/, "");
-    if (!outMap.has(u)) outMap.set(u, []);
-    if (!inMap.has(v)) inMap.set(v, []);
-    outMap.get(u)!.push(v);
-    inMap.get(v)!.push(u);
-  }
-
-  // Compute transitive downstream impact set for each node
-  const computeDownstream = (startId: string): string[] => {
-    const visited = new Set<string>();
-    const queue = [...(outMap.get(startId) ?? [])];
-    while (queue.length > 0) {
-      const curr = queue.shift()!;
-      if (curr === startId || visited.has(curr)) continue;
-      visited.add(curr);
-      for (const next of outMap.get(curr) ?? []) {
-        if (!visited.has(next)) queue.push(next);
-      }
-    }
-    return Array.from(visited);
-  };
-
-  for (const n of nodes) {
-    const cleanId = n.node_id.replace(/^#/, "");
-    const downstreamIds = computeDownstream(cleanId);
-    const upstreamIds = inMap.get(cleanId) ?? [];
-    const hasSourceCitation =
-      (Array.isArray(n.sources) && n.sources.length > 0) ||
-      Boolean(n.content && n.content.includes("@source:"));
-
-    let score = 15;
-    const reasons: string[] = [];
-
-    if (n.status === "falsified") {
-      score += 55;
-      reasons.push(
-        lang === "zh"
-          ? "已证伪节点 (Falsified)，需核查下游依赖"
-          : "Falsified node; verify downstream dependencies",
-      );
-    } else if (n.status === "stale") {
-      score += 50;
-      reasons.push(
-        lang === "zh"
-          ? "受上游证伪波及 (Stale 待复核)"
-          : "Impacted by upstream falsification (Stale)",
-      );
-    }
-
-    if (
-      (n.node_type === "decision" || n.node_type === "principle" || n.node_type === "hypothesis") &&
-      !hasSourceCitation
-    ) {
-      score += 24;
-      reasons.push(
-        lang === "zh"
-          ? `关键${n.node_type === "decision" ? "决策" : "结论"}缺少 @source 原始证据引用`
-          : `Key ${n.node_type} lacks @source citation`,
-      );
-    }
-
-    if (downstreamIds.length >= 2) {
-      score += Math.min(28, downstreamIds.length * 8);
-      reasons.push(
-        lang === "zh"
-          ? `高扇出因果枢纽 (牵连下游 ${downstreamIds.length} 个节点)`
-          : `High fan-out hub (${downstreamIds.length} downstream nodes)`,
-      );
-    }
-
-    const clampedScore = Math.max(0, Math.min(100, score));
-    const level: NodeRiskAssessment["level"] =
-      clampedScore >= 60 ? "critical" : clampedScore >= 38 ? "warning" : "healthy";
-
-    result.set(cleanId, {
-      node: n,
-      cleanId,
-      riskScore: clampedScore,
-      level,
-      reasons,
-      downstreamIds,
-      upstreamIds,
-      hasSourceCitation,
-    });
-  }
-
-  memoizedRiskSignature = sig;
-  memoizedRiskLang = lang;
-  memoizedRiskMap = result;
-  return result;
-}
-
-export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
-  let activeRiskFilter: "all" | "stale" | "falsified" | "unverified" | "hubs" = "all";
-  let showOnlyHighRiskInSidebar = false;
-  let radarSpotlightActive = false;
-
-  return defineKeystonePlugin({
-    manifest: {
-      id: "ext.risk-radar",
-      name: { zh: "因果风险雷达 (Risk Radar)", en: "Causal Risk Radar" },
-      version: "1.2.0",
-      description: {
-        zh: "全功能插件架构示范：自动扫描受牵连 (Stale)、已证伪 (Falsified)、无证据关键决策与单点脆弱枢纽，提供左侧风险列表、底部聚光灯控制台、右侧深度审计面板及画布徽章联动。",
-        en: "Full-featured plugin showcase: scans Stale cascades, Falsified roots, unverified decisions, and bottleneck hubs across Left Sidebar, Bottom Dock, Right Drawer, and 2D/3D Canvas.",
-      },
-      author: "Keystave Official",
-      trustTier: "official",
-      slots: [
-        "sidebar.tab",
-        "sidebar.headerAction",
-        "bottomDock.tab",
-        "rightDrawer.tab",
-        "editor.headerAction",
-        "canvas.decorator",
-        "canvas.cardChip",
-        "canvas.toolbar",
-        "overview.kpi",
-        "editor.tokenRule",
-        "agent.slashCommand",
-        "agent.tool",
-        "command",
-      ],
-      defaultEnabled: true,
-    },
-
-    activate(ctx) {
-      activeRiskFilter = "all";
-      showOnlyHighRiskInSidebar = false;
-      radarSpotlightActive = false;
-
-      const isRadarSpotlightCurrentlyActive = (): boolean => {
-        if (!radarSpotlightActive) return false;
-        if (ctx.canvas.isSpotlightOwner && !ctx.canvas.isSpotlightOwner()) {
-          radarSpotlightActive = false;
-          return false;
-        }
-        const currentSpot = ctx.canvas.getSpotlight();
-        if (!currentSpot || currentSpot.size === 0) {
-          radarSpotlightActive = false;
-          return false;
-        }
-        return true;
-      };
-
-      const applyRiskFilterSpotlight = (
-        mode: "all" | "stale" | "falsified" | "unverified" | "hubs",
-      ) => {
-        activeRiskFilter = mode;
-        const snap = ctx.getSnapshot();
-        const lang = ctx.getLang();
-        const assessments = evaluateSceneRiskAssessments(snap, lang);
-
-        if (mode === "all") {
-          radarSpotlightActive = false;
-          ctx.canvas.setSpotlight(null);
-          return;
-        }
-
-        const matchedIds: string[] = [];
-        for (const item of assessments.values()) {
-          if (mode === "stale" && item.node.status === "stale") {
-            matchedIds.push(item.cleanId);
-          } else if (mode === "falsified" && item.node.status === "falsified") {
-            matchedIds.push(item.cleanId, ...item.downstreamIds);
-          } else if (mode === "unverified" && !item.hasSourceCitation && item.riskScore >= 38) {
-            matchedIds.push(item.cleanId);
-          } else if (mode === "hubs" && item.downstreamIds.length >= 2) {
-            matchedIds.push(item.cleanId);
-          }
-        }
-
-        radarSpotlightActive = true;
-        ctx.canvas.setSpotlight(matchedIds);
-        if (matchedIds.length > 0) {
-          ctx.canvas.pulseNodes(matchedIds, "#F59E0B");
-        }
-      };
-
-      // 1. Left Sidebar Tab (`risk-radar`)
-      ctx.registerSidebarTab({
-        id: "risk-radar",
-        title: { zh: "风险雷达", en: "Risk Radar" },
-        icon: "alertTriangle",
-        order: 40,
-        searchable: true,
-        searchPlaceholder: { zh: "搜索风险节点或原因...", en: "Filter risk nodes..." },
-        headerActions: [
-          {
-            id: "toggle-high-risk-only",
-            label: { zh: "高危", en: "Critical" },
-            icon: "zap",
-            onClick: () => {
-              showOnlyHighRiskInSidebar = !showOnlyHighRiskInSidebar;
-              ctx.ui.showToast(
-                showOnlyHighRiskInSidebar
-                  ? ctx.getLang() === "zh"
-                    ? "仅显示高危节点 (Critical)"
-                    : "Showing critical risks only"
-                  : ctx.getLang() === "zh"
-                    ? "显示全部风险与枢纽节点"
-                    : "Showing all risk & hub nodes",
-                "RADAR",
-              );
-              ctx.canvas.setSpotlight(null);
-              ctx.ui.refreshPanels();
-            },
-          },
-        ],
-        render: ({ snapshot, lang, renderGroupedList }) => {
-          const assessments = Array.from(evaluateSceneRiskAssessments(snapshot, lang).values());
-          const criticalItems: SidebarListItemSpec[] = [];
-          const warningItems: SidebarListItemSpec[] = [];
-
-          for (const item of assessments.sort((a, b) => b.riskScore - a.riskScore)) {
-            if (item.level === "healthy") continue;
-            if (showOnlyHighRiskInSidebar && item.level !== "critical") continue;
-
-            const spec: SidebarListItemSpec = {
-              id: item.cleanId,
-              title: `#${item.cleanId} · ${item.node.content.slice(0, 28)}`,
-              subtitle:
-                item.reasons[0] ??
-                (lang === "zh" ? "存在潜在因果脆弱性" : "Potential causal fragility"),
-              badgeText: `RISK ${item.riskScore}`,
-              statusDot:
-                item.node.status === "falsified"
-                  ? "falsified"
-                  : item.node.status === "stale"
-                    ? "stale"
-                    : "info",
-              canvasLink: {
-                nodeId: item.cleanId,
-                highlightNodesOnHover: [item.cleanId, ...item.downstreamIds],
-              },
-              onClick: () => {
-                ctx.canvas.focusNode(item.cleanId, { select: true, pinDetailCard: true });
-                ctx.canvas.setSpotlight([item.cleanId, ...item.downstreamIds]);
-                radarSpotlightActive = true;
-                ctx.ui.activateRightDrawerTab("risk-radar", "temporary");
-              },
-            };
-
-            if (item.level === "critical") {
-              criticalItems.push(spec);
-            } else {
-              warningItems.push(spec);
-            }
-          }
-
-          renderGroupedList(
-            [
-              {
-                id: "critical",
-                title: lang === "zh" ? "高危阻断与受牵连节点" : "Critical & Stale Nodes",
-                items: criticalItems,
-              },
-              {
-                id: "warning",
-                title: lang === "zh" ? "待补强证据与高扇出枢纽" : "Unverified & Hub Bottlenecks",
-                items: warningItems,
-              },
-            ],
-            lang === "zh"
-              ? "当前图谱无高危或受牵连节点"
-              : "No critical or stale risk nodes detected",
-          );
-        },
-      });
-
-      // 2. Bottom Dock Tab (`risk-radar`)
-      ctx.registerBottomDockTab({
-        id: "risk-radar",
-        title: { zh: "风险聚光灯", en: "Risk Spotlight" },
-        icon: "alertTriangle",
-        order: 30,
-        badgeCount: (snap) => {
-          const assessments = evaluateSceneRiskAssessments(snap, "zh");
-          let count = 0;
-          for (const a of assessments.values()) {
-            if (a.level === "critical") count++;
-          }
-          return count > 0 ? count : null;
-        },
-        resolveSummary: (snap, lang) => {
-          const assessments = Array.from(evaluateSceneRiskAssessments(snap, lang).values());
-          const critCount = assessments.filter((a) => a.level === "critical").length;
-          const warnCount = assessments.filter((a) => a.level === "warning").length;
-          return {
-            pillText:
-              activeRiskFilter === "all"
-                ? lang === "zh"
-                  ? "全景扫描中"
-                  : "Scanning All"
-                : lang === "zh"
-                  ? `聚光过滤 · ${activeRiskFilter.toUpperCase()}`
-                  : `Spotlight · ${activeRiskFilter.toUpperCase()}`,
-            pillTone: critCount > 0 ? "warning" : "active",
-            summaryText:
-              lang === "zh"
-                ? `发现 ${critCount} 个高危节点，${warnCount} 个潜在脆弱点`
-                : `${critCount} critical nodes, ${warnCount} fragility warnings`,
-            metrics: [
-              lang === "zh" ? `高危 ${critCount}` : `Critical ${critCount}`,
-              lang === "zh" ? `关注 ${warnCount}` : `Warning ${warnCount}`,
-            ],
-          };
-        },
-        renderPanel: (container, _snap, lang) => {
-          const filters: Array<{
-            id: typeof activeRiskFilter;
-            zh: string;
-            en: string;
-          }> = [
-            { id: "all", zh: "全部节点 (重置聚光)", en: "All Nodes (Clear)" },
-            { id: "stale", zh: "聚光 Stale 受牵连链", en: "Spotlight Stale" },
-            { id: "falsified", zh: "聚光已证伪及冲击域", en: "Falsified & Blast Radius" },
-            { id: "unverified", zh: "聚光缺 @source 决策", en: "Unverified Decisions" },
-            { id: "hubs", zh: "聚光核心高扇出枢纽", en: "Bottleneck Hubs" },
-          ];
-
-          container.innerHTML = `
-            <div class="ks-plugin-dock-bar">
-              <div class="ks-plugin-dock-filter-group">
-                ${filters
-                  .map(
-                    (f) => `
-                  <button type="button" class="ks-btn ${activeRiskFilter === f.id ? "active" : ""}" data-risk-dock-filter="${f.id}">
-                    <span class="ks-plugin-status-dot" data-slot="badge-dot"></span>
-                    <span>${lang === "zh" ? f.zh : f.en}</span>
-                  </button>
-                `,
-                  )
-                  .join("")}
-              </div>
-              <div class="ks-plugin-dock-actions">
-                <button type="button" class="ks-btn" id="risk-dock-open-drawer-btn">
-                  <span class="ks-icon">${Icons.fileText}</span>
-                  <span>${lang === "zh" ? "打开审计报告" : "Open Audit Report"}</span>
-                </button>
-              </div>
-            </div>
-          `;
-
-          container
-            .querySelectorAll<HTMLButtonElement>("[data-risk-dock-filter]")
-            .forEach((btn) => {
-              btn.addEventListener("click", (e) => {
-                e.stopPropagation();
-                const mode = btn.dataset.riskDockFilter as typeof activeRiskFilter;
-                applyRiskFilterSpotlight(mode);
-                container
-                  .querySelectorAll<HTMLButtonElement>("[data-risk-dock-filter]")
-                  .forEach((b) =>
-                    b.classList.toggle("active", b.dataset.riskDockFilter === activeRiskFilter),
-                  );
-              });
-            });
-
-          container
-            .querySelector<HTMLButtonElement>("#risk-dock-open-drawer-btn")
-            ?.addEventListener("click", (e) => {
-              e.stopPropagation();
-              ctx.ui.activateRightDrawerTab("risk-radar", "temporary");
-            });
-        },
-      });
-
-      // 3. Right Drawer Tab (`risk-radar`)
-      const renderRiskDrawerBody = (
-        container: HTMLElement,
-        snap: WorkbenchSnapshot,
-        lang: "zh" | "en",
-      ) => {
-        const assessments = evaluateSceneRiskAssessments(snap, lang);
-        const selectedIds = ctx.canvas.getSelectedNodeIds();
-        const focusedCleanId = selectedIds[0]?.replace(/^#/, "") ?? null;
-        const focusedAssessment = focusedCleanId ? assessments.get(focusedCleanId) : null;
-
-        const allSorted = Array.from(assessments.values()).sort(
-          (a, b) => b.riskScore - a.riskScore,
-        );
-        const critCount = allSorted.filter((a) => a.level === "critical").length;
-        const warnCount = allSorted.filter((a) => a.level === "warning").length;
-
-        const focusedHtml = focusedAssessment
-          ? `
-            <div class="ks-plugin-audit-card" data-slot="card">
-              <div class="ks-plugin-audit-head">
-                <span class="ks-plugin-audit-node-id">#${escapePluginHtml(focusedAssessment.cleanId)}</span>
-                <span class="ks-plugin-audit-score" data-level="${focusedAssessment.level}">
-                  <span class="ks-plugin-status-dot" data-slot="badge-dot"></span>
-                  RISK ${focusedAssessment.riskScore}/100
-                </span>
-              </div>
-              <div class="ks-plugin-audit-content">${escapePluginHtml(focusedAssessment.node.content)}</div>
-              <div class="ks-plugin-audit-reasons">
-                ${
-                  focusedAssessment.reasons.length > 0
-                    ? focusedAssessment.reasons
-                        .map(
-                          (r) =>
-                            `<div class="ks-plugin-reason-row"><span class="ks-plugin-status-dot" data-slot="badge-dot"></span><span>${escapePluginHtml(r)}</span></div>`,
-                        )
-                        .join("")
-                    : `<div class="ks-plugin-reason-row"><span>${lang === "zh" ? "该节点结构健康，证据链完整。" : "Node is structurally healthy."}</span></div>`
-                }
-              </div>
-              <div class="ks-plugin-audit-metrics">
-                <span>${lang === "zh" ? "上游依赖" : "Upstream"}: ${focusedAssessment.upstreamIds.length}</span>
-                <span>·</span>
-                <span>${lang === "zh" ? "下游波及半径" : "Downstream Blast Radius"}: ${focusedAssessment.downstreamIds.length}</span>
-                <span>·</span>
-                <span>${lang === "zh" ? "证据引用" : "Citations"}: ${focusedAssessment.hasSourceCitation ? "OK" : "Missing"}</span>
-              </div>
-              <div class="ks-plugin-audit-cta-row">
-                <button type="button" class="ks-btn" data-audit-spotlight-node="${escapePluginHtml(focusedAssessment.cleanId)}">
-                  <span class="ks-icon">${Icons.target}</span>
-                  <span>${lang === "zh" ? "聚光下游影响链" : "Spotlight Blast Radius"}</span>
-                </button>
-                <button type="button" class="ks-btn" data-audit-jump-doc="${escapePluginHtml(focusedAssessment.cleanId)}">
-                  <span class="ks-icon">${Icons.fileText}</span>
-                  <span>${lang === "zh" ? "跳转原文行" : "Jump to Markdown"}</span>
-                </button>
-                <button type="button" class="ks-btn" data-audit-ask-ai="${escapePluginHtml(focusedAssessment.cleanId)}">
-                  <span class="ks-icon">${Icons.sparkles}</span>
-                  <span>${lang === "zh" ? "AI 修复建议" : "Ask AI Copilot"}</span>
-                </button>
-              </div>
-            </div>
-          `
-          : `
-            <div class="ks-plugin-audit-empty">
-              ${lang === "zh" ? "在画布上点击任意节点，即可在此实时检视其因果脆弱度与下游波及半径。" : "Click any node on the canvas to inspect its causal fragility and blast radius in real time."}
-            </div>
-          `;
-
-        container.innerHTML = `
-          <div class="ks-plugin-drawer-wrap">
-            <div class="ks-plugin-kpi-row">
-              <div class="ks-plugin-kpi-box">
-                <span class="ks-plugin-kpi-label">${lang === "zh" ? "高危节点 (Critical)" : "Critical Nodes"}</span>
-                <span class="ks-plugin-kpi-val" data-tone="danger">${critCount}</span>
-              </div>
-              <div class="ks-plugin-kpi-box">
-                <span class="ks-plugin-kpi-label">${lang === "zh" ? "脆弱/待补强 (Warning)" : "Warnings"}</span>
-                <span class="ks-plugin-kpi-val" data-tone="warning">${warnCount}</span>
-              </div>
-              <div class="ks-plugin-kpi-box">
-                <span class="ks-plugin-kpi-label">${lang === "zh" ? "总扫描节点" : "Total Scanned"}</span>
-                <span class="ks-plugin-kpi-val">${allSorted.length}</span>
-              </div>
-            </div>
-
-            <div class="ks-plugin-section-title">${lang === "zh" ? "当前选中节点深度审计" : "Selected Node Risk Audit"}</div>
-            ${focusedHtml}
-
-            <div class="ks-plugin-section-title">${lang === "zh" ? "全图高风险因果链路排行" : "Top Causal Risk Ranking"}</div>
-            <div class="ks-plugin-ranking-list">
-              ${allSorted
-                .slice(0, 12)
-                .map(
-                  (item) => `
-                <div class="ks-plugin-rank-item" data-rank-node="${escapePluginHtml(item.cleanId)}">
-                  <div class="ks-plugin-rank-top">
-                    <span class="ks-plugin-rank-id">
-                      <span class="ks-plugin-status-dot" data-slot="badge-dot" data-level="${item.level}"></span>
-                      #${escapePluginHtml(item.cleanId)}
-                    </span>
-                    <span class="ks-plugin-rank-badge" data-level="${item.level}">RISK ${item.riskScore} · ${item.downstreamIds.length}E</span>
-                  </div>
-                  <div class="ks-plugin-rank-desc">${escapePluginHtml(item.node.content)}</div>
-                  ${item.reasons[0] ? `<div class="ks-plugin-rank-reason">${escapePluginHtml(item.reasons[0])}</div>` : ""}
-                </div>
-              `,
-                )
-                .join("")}
-            </div>
-          </div>
-        `;
-
-        container
-          .querySelector<HTMLButtonElement>("[data-audit-spotlight-node]")
-          ?.addEventListener("click", () => {
-            if (!focusedAssessment) return;
-            const ids = [focusedAssessment.cleanId, ...focusedAssessment.downstreamIds];
-            ctx.canvas.setSpotlight(ids);
-            ctx.canvas.pulseNodes(ids, "#F59E0B");
-          });
-
-        container
-          .querySelector<HTMLButtonElement>("[data-audit-jump-doc]")
-          ?.addEventListener("click", () => {
-            if (!focusedAssessment) return;
-            ctx.ui.activateRightDrawerTab("doc", "temporary");
-            ctx.editor.scrollToNode(focusedAssessment.cleanId);
-          });
-
-        container
-          .querySelector<HTMLButtonElement>("[data-audit-ask-ai]")
-          ?.addEventListener("click", () => {
-            if (!focusedAssessment) return;
-            ctx.agent.openCopilotWithPrompt(
-              `/risk #${focusedAssessment.cleanId}`,
-            );
-          });
-
-        container.querySelectorAll<HTMLElement>("[data-rank-node]").forEach((row) => {
-          row.addEventListener("click", () => {
-            const nodeId = row.dataset.rankNode;
-            if (!nodeId) return;
-            ctx.canvas.focusNode(nodeId, { select: true, pinDetailCard: true });
-          });
-        });
-      };
-
-      ctx.registerRightDrawerTab({
-        id: "risk-radar",
-        title: { zh: "风险审计", en: "Risk Audit" },
-        icon: "alertTriangle",
-        order: 30,
-        renderHeaderActions: (container, _snap, lang) => {
-          container.innerHTML = `
-            <button type="button" class="ks-btn" id="risk-drawer-clear-spotlight-btn">
-              <span>${lang === "zh" ? "清除聚光" : "Clear Spotlight"}</span>
-            </button>
-          `;
-          container
-            .querySelector("#risk-drawer-clear-spotlight-btn")
-            ?.addEventListener("click", () => {
-              radarSpotlightActive = false;
-              activeRiskFilter = "all";
-              ctx.canvas.setSpotlight(null);
-            });
-        },
-        renderView: (container, snap, lang) => {
-          renderRiskDrawerBody(container, snap, lang);
-        },
-      });
-
-      // Re-render right drawer risk view whenever canvas node selection changes
-      ctx.canvas.onNodeSelect(() => {
-        const viewEl = document.querySelector<HTMLElement>(
-          '.drawer-view[data-drawer-view="risk-radar"]',
-        );
-        if (viewEl) {
-          renderRiskDrawerBody(viewEl, ctx.getSnapshot(), ctx.getLang());
-        }
-      });
-
-      // 4. Canvas Node Decorator (`ext.risk-radar.decorator`)
-      ctx.registerCanvasDecorator({
-        id: "ext.risk-radar.decorator",
-        evaluate: (node, snap, lang) => {
-          const cleanId = node.node_id.replace(/^#/, "");
-          const assessments = evaluateSceneRiskAssessments(snap, lang);
-          const item = assessments.get(cleanId);
-          if (!item || item.level === "healthy") return null;
-          if (item.level === "critical") {
-            return {
-              badgeText: `RISK ${item.riskScore}`,
-              colorHex: "#F43F5E",
-              ringPulse: true,
-              tooltip: item.reasons[0],
-            };
-          }
-          if (item.downstreamIds.length >= 2) {
-            return {
-              badgeText: `HUB · ${item.downstreamIds.length}E`,
-              colorHex: "#F59E0B",
-              ringPulse: false,
-              tooltip: item.reasons[0],
-            };
-          }
-          return null;
-        },
-      });
-
-      // 5. Expanded Node Card Action Chip (`ext.risk-radar.card-chip`)
-      ctx.registerCardActionChip({
-        id: "ext.risk-radar.card-chip",
-        evaluate: (node, snap, lang) => {
-          const cleanId = node.node_id.replace(/^#/, "");
-          const assessments = evaluateSceneRiskAssessments(snap, lang);
-          const item = assessments.get(cleanId);
-          if (!item) return null;
-          return {
-            key: `risk-chip::${cleanId}`,
-            tag: `RISK ${item.riskScore}`,
-            label:
-              item.reasons[0] ??
-              (lang === "zh"
-                ? `下游影响半径 ${item.downstreamIds.length} 项`
-                : `Blast radius: ${item.downstreamIds.length} nodes`),
-            ctaText: lang === "zh" ? "风险审计 ↗" : "Audit ↗",
-            accentHex:
-              item.level === "critical"
-                ? "#F43F5E"
-                : item.level === "warning"
-                  ? "#F59E0B"
-                  : "#38BDF8",
-            onClick: () => {
-              ctx.canvas.setSpotlight([cleanId, ...item.downstreamIds]);
-              radarSpotlightActive = true;
-              ctx.ui.activateRightDrawerTab("risk-radar", "temporary");
-            },
-          };
-        },
-      });
-
-      // 6. Canvas Top Toolbar Quick Spotlight Button (`ext.risk-radar.toolbar`)
-      ctx.registerCanvasToolbarItem({
-        id: "ext.risk-radar.toolbar",
-        label: { zh: "风险聚光", en: "Risk Radar" },
-        icon: "alertTriangle",
-        active: () => isRadarSpotlightCurrentlyActive(),
-        onClick: () => {
-          if (isRadarSpotlightCurrentlyActive()) {
-            radarSpotlightActive = false;
-            activeRiskFilter = "all";
-            ctx.canvas.setSpotlight(null);
-            ctx.ui.showToast(
-              ctx.getLang() === "zh" ? "已关闭风险雷达聚光" : "Risk Radar spotlight cleared",
-              "RADAR",
-            );
-          } else {
-            const snap = ctx.getSnapshot();
-            const assessments = evaluateSceneRiskAssessments(snap, ctx.getLang());
-            const highRiskIds = Array.from(assessments.values())
-              .filter((a) => a.level !== "healthy")
-              .map((a) => a.cleanId);
-            radarSpotlightActive = true;
-            ctx.canvas.setSpotlight(highRiskIds);
-            ctx.canvas.pulseNodes(highRiskIds, "#F43F5E");
-            ctx.ui.showToast(
-              ctx.getLang() === "zh"
-                ? `已聚光高亮 ${highRiskIds.length} 个风险与脆弱枢纽节点`
-                : `Spotlighted ${highRiskIds.length} risk & hub nodes`,
-              "RADAR",
-            );
-          }
-        },
-      });
-
-      // 7. Project Overview KPI Card (`ext.risk-radar.kpi`)
-      ctx.registerOverviewKpi({
-        id: "ext.risk-radar.kpi",
-        label: { zh: "图谱健康度", en: "Causal Health" },
-        evaluate: (snap, lang) => {
-          const assessments = Array.from(evaluateSceneRiskAssessments(snap, lang).values());
-          const crit = assessments.filter((a) => a.level === "critical").length;
-          const healthPct =
-            assessments.length > 0
-              ? Math.max(0, Math.round(100 - (crit / assessments.length) * 100))
-              : 100;
-          return {
-            value: `${healthPct}%`,
-            subtext:
-              crit > 0
-                ? lang === "zh"
-                  ? `${crit} 项高危待复核`
-                  : `${crit} critical`
-                : lang === "zh"
-                  ? "因果链稳健"
-                  : "Healthy",
-            tone: crit > 0 ? "warning" : "active",
-            onClick: () => {
-              ctx.ui.activateRightDrawerTab("risk-radar", "temporary");
-            },
-          };
-        },
-      });
-
-      // 8. Editor Inline Token Rule (`@risk(high|medium|low)`)
-      ctx.registerEditorTokenRule({
-        id: "ext.risk-radar.token",
-        regex: /@risk\((high|medium|low|critical)\)/gi,
-        kind: "status_stale",
-        colorHex: "#F59E0B",
-        formatLabel: (m) => `RISK · ${m[1].toUpperCase()}`,
-      });
-
-      // 9. Document Header Action (`ext.risk-radar.doc-action`)
-      ctx.registerDocHeaderAction({
-        id: "ext.risk-radar.doc-action",
-        label: { zh: "审计当前卷宗", en: "Audit Doc" },
-        icon: "alertTriangle",
-        onClick: () => {
-          ctx.ui.activateRightDrawerTab("risk-radar", "temporary");
-        },
-      });
-
-      // 10. Sidebar Header Action (`ext.risk-radar.sidebar-action`)
-      ctx.registerSidebarHeaderAction({
-        id: "ext.risk-radar.sidebar-action",
-        targetTabId: "docs",
-        label: { zh: "风险扫描", en: "Risk Scan" },
-        icon: "alertTriangle",
-        onClick: () => {
-          ctx.ui.activateSidebarTab("risk-radar");
-        },
-      });
-
-      // 11. AI Copilot `/risk` Slash Command, `audit_causal_risk` Tool & Global Command
-      const runRiskAuditReport = (args: string, snap: WorkbenchSnapshot): string => {
-        const lang = ctx.getLang();
-        const assessments = evaluateSceneRiskAssessments(snap, lang);
-        const targetId = args.trim().replace(/^#/, "");
-        if (targetId && assessments.has(targetId)) {
-          const a = assessments.get(targetId)!;
-          ctx.canvas.focusNode(targetId, { select: true, pinDetailCard: true });
-          ctx.canvas.setSpotlight([targetId, ...a.downstreamIds]);
-          return lang === "zh"
-            ? `### 节点 #${targetId} 因果风险审计报告\n- **风险评分**: ${a.riskScore}/100 (${a.level.toUpperCase()})\n- **诊断原因**: ${a.reasons.join("；") || "无异常"}\n- **下游波及半径**: ${a.downstreamIds.length > 0 ? a.downstreamIds.map((id) => `#${id}`).join(", ") : "无下游依赖"}`
-            : `### Node #${targetId} Causal Risk Audit\n- **Risk Score**: ${a.riskScore}/100 (${a.level.toUpperCase()})\n- **Diagnostics**: ${a.reasons.join("; ") || "Healthy"}\n- **Downstream Blast Radius**: ${a.downstreamIds.length}`;
-        }
-        const topRisks = Array.from(assessments.values())
-          .filter((a) => a.level !== "healthy")
-          .sort((a, b) => b.riskScore - a.riskScore)
-          .slice(0, 5);
-        if (topRisks.length === 0) {
-          return lang === "zh"
-            ? "当前项目所有因果节点状态健康，未检测到高危或 Stale 受牵连链路。"
-            : "All causal nodes in the active project are healthy.";
-        }
-        return (
-          (lang === "zh"
-            ? "### 全图高风险因果节点扫描结果\n"
-            : "### Project Causal Risk Scan\n") +
-          topRisks
-            .map(
-              (a) =>
-                `- **#${a.cleanId}** (\`RISK ${a.riskScore}\`): ${a.reasons.join(" / ")} (波及下游 ${a.downstreamIds.length} 项)`,
-            )
-            .join("\n")
-        );
-      };
-
-      ctx.registerSlashCommand({
-        command: "/risk",
-        description: {
-          zh: "扫描当前项目因果脆弱度、受牵连 (Stale) 链路与缺证据决策",
-          en: "Audit causal fragility, stale cascades, and unverified decisions",
-        },
-        execute: (args, snap) => runRiskAuditReport(args, snap),
-      });
-
-      ctx.registerAgentTool({
-        name: "audit_causal_risk",
-        description: {
-          zh: "扫描并返回当前活跃项目或指定节点的因果脆弱度、受牵连 (Stale) 节点与下游冲击域。",
-          en: "Audits causal fragility, stale cascades, and downstream blast radius for the active project or a specific node.",
-        },
-        execute: (params, snap) => {
-          const nodeId = typeof params.node_id === "string" ? params.node_id : "";
-          return runRiskAuditReport(nodeId, snap);
-        },
-      });
-
-      ctx.registerCommand({
-        id: "ext.risk-radar.toggle-spotlight",
-        title: { zh: "切换因果风险雷达聚光灯", en: "Toggle Causal Risk Radar Spotlight" },
-        shortcut: "Alt+Shift+R",
-        run: () => {
-          if (isRadarSpotlightCurrentlyActive()) {
-            applyRiskFilterSpotlight("all");
-          } else {
-            applyRiskFilterSpotlight("falsified");
-          }
-        },
-      });
-    },
-
-    deactivate() {
-      radarSpotlightActive = false;
-      showOnlyHighRiskInSidebar = false;
-      activeRiskFilter = "all";
-    },
-  });
-}
-
-// ============================================================================
-// 12. Built-in Third-Party URL Preset Plugins (For 1-Click URL Loading & Testing)
-// ============================================================================
-
-export function createDemoUrlCausalHeatmapPlugin(sourceUrl: string): KeystonePluginDefinition {
-  let heatmapEnabled = true;
-
-  return defineKeystonePlugin({
-    manifest: {
-      id: "thirdparty.causal-heatmap",
-      name: { zh: "因果密度热力叠层 (URL 插件)", en: "Causal Density Heatmap (URL Plugin)" },
-      version: "1.0.4",
-      description: {
-        zh: "通过远程 URL 动态加载的第三方插件示例：在 2D/3D 画布底层绘制高中心度枢纽节点的能量光晕，并在右侧新增「热力分布」分析面板。",
-        en: "Third-party URL plugin: renders a world-space causal density aura on the 2D/3D canvas and adds a Heatmap tab to the right drawer.",
-      },
-      author: "Community Labs (@keystave-contrib)",
-      sourceUrl,
-      trustTier: "third-party",
-      slots: ["rightDrawer.tab", "canvas.overlay", "canvas.toolbar"],
-      defaultEnabled: true,
-    },
-    activate(ctx) {
-      heatmapEnabled = true;
-      ctx.registerCanvasOverlay({
-        id: "thirdparty.causal-heatmap.overlay",
-        layer: "under-nodes",
-        draw: ({ ctx: c, nodePositions, projectPoint, mode, snapshot }) => {
-          if (!heatmapEnabled) return;
-          const degMap = evaluateSceneNodeDegrees(snapshot);
-
-          for (const [cleanId, pos] of nodePositions.entries()) {
-            const deg = degMap.get(cleanId) ?? 0;
-            if (deg < 2) continue;
-            const pt =
-              mode === "3d"
-                ? projectPoint(pos.wx, pos.wy, pos.wz)
-                : projectPoint(pos.wx + 114, pos.wy + 41, 0);
-            const radius = Math.min(140, 48 + deg * 18);
-            c.beginPath();
-            c.arc(pt.x, pt.y, radius, 0, Math.PI * 2);
-            c.strokeStyle =
-              deg >= 4 ? "rgba(245, 158, 11, 0.24)" : "rgba(56, 189, 248, 0.18)";
-            c.lineWidth = 1.4;
-            c.setLineDash([4, 4]);
-            c.stroke();
-            c.setLineDash([]);
-          }
-        },
-      });
-
-      ctx.registerCanvasToolbarItem({
-        id: "thirdparty.causal-heatmap.toggle",
-        label: { zh: "热力圈", en: "Heatmap" },
-        icon: "sparkles",
-        active: () => heatmapEnabled,
-        onClick: () => {
-          heatmapEnabled = !heatmapEnabled;
-          ctx.ui.showToast(
-            heatmapEnabled
-              ? ctx.getLang() === "zh"
-                ? "已开启画布因果密度热力圈"
-                : "Causal density rings enabled"
-              : ctx.getLang() === "zh"
-                ? "已隐藏画布因果密度热力圈"
-                : "Causal density rings hidden",
-            "PLUGIN",
-          );
-        },
-      });
-
-      ctx.registerRightDrawerTab({
-        id: "causal-heatmap",
-        title: { zh: "热力分布", en: "Heatmap" },
-        icon: "sparkles",
-        order: 60,
-        renderView: (container, snap, lang) => {
-          const degMap = evaluateSceneNodeDegrees(snap);
-          const nodes = snap.scene?.nodes ?? [];
-          const rows = nodes
-            .map((n: NodeSpatialLayout) => ({
-              node: n,
-              cleanId: n.node_id.replace(/^#/, ""),
-              deg: degMap.get(n.node_id.replace(/^#/, "")) ?? 0,
-            }))
-            .sort((a: { deg: number }, b: { deg: number }) => b.deg - a.deg);
-
-          container.innerHTML = `
-            <div class="ks-plugin-drawer-wrap">
-              <div class="ks-plugin-section-title">${
-                lang === "zh"
-                  ? "第三方 URL 插件：节点连接密度排行"
-                  : "Third-Party URL Plugin: Node Degree Density"
-              }</div>
-              <div class="ks-plugin-ranking-list">
-                ${rows
-                  .slice(0, 15)
-                  .map(
-                    (r: { cleanId: string; deg: number; node: NodeSpatialLayout }) => `
-                  <div class="ks-plugin-rank-item" data-heatmap-node="${escapePluginHtml(r.cleanId)}">
-                    <div class="ks-plugin-rank-top">
-                      <span class="ks-plugin-rank-id">
-                        <span class="ks-plugin-status-dot" data-slot="badge-dot" data-level="${r.deg >= 3 ? "warning" : "healthy"}"></span>
-                        #${escapePluginHtml(r.cleanId)}
-                      </span>
-                      <span class="ks-plugin-rank-badge">${r.deg} CONNECTIONS</span>
-                    </div>
-                    <div class="ks-plugin-rank-desc">${escapePluginHtml(r.node.content)}</div>
-                  </div>
-                `,
-                  )
-                  .join("")}
-              </div>
-            </div>
-          `;
-          container.querySelectorAll<HTMLElement>("[data-heatmap-node]").forEach((el) => {
-            el.addEventListener("click", () => {
-              const id = el.dataset.heatmapNode;
-              if (id) ctx.canvas.focusNode(id, { select: true, pinDetailCard: true });
-            });
-          });
-        },
-      });
-    },
-    deactivate() {
-      heatmapEnabled = true;
-    },
-  });
-}
-
-export function createDemoUrlEvidenceMatrixPlugin(sourceUrl: string): KeystonePluginDefinition {
-  return defineKeystonePlugin({
-    manifest: {
-      id: "thirdparty.evidence-matrix",
-      name: { zh: "证据溯源矩阵 (URL 插件)", en: "Evidence Provenance Matrix (URL Plugin)" },
-      version: "1.1.0",
-      description: {
-        zh: "通过远程 URL 加载的第三方插件：在左侧栏新增「证据矩阵」Tab，汇总全部 @source 引用与未绑定证据的孤立结论。",
-        en: "Third-party URL plugin: adds an Evidence Matrix tab in the left sidebar linking @source citations to canvas nodes.",
-      },
-      author: "Open Epistemics (@epistemic-dev)",
-      sourceUrl,
-      trustTier: "third-party",
-      slots: ["sidebar.tab"],
-      defaultEnabled: true,
-    },
-    activate(ctx) {
-      ctx.registerSidebarTab({
-        id: "evidence-matrix",
-        title: { zh: "证据矩阵", en: "Evidence Matrix" },
-        icon: "link",
-        order: 55,
-        searchable: true,
-        render: ({ snapshot, lang, renderGroupedList }) => {
-          const grounded: SidebarListItemSpec[] = [];
-          const ungrounded: SidebarListItemSpec[] = [];
-
-          for (const n of snapshot.scene?.nodes ?? []) {
-            const cleanId = n.node_id.replace(/^#/, "");
-            const sources = n.sources ?? [];
-            if (sources.length > 0 || n.content.includes("@source:")) {
-              grounded.push({
-                id: cleanId,
-                title: `#${cleanId} · ${n.content.slice(0, 26)}`,
-                subtitle: sources[0] ?? "@source cited",
-                badgeText: `${Math.max(1, sources.length)} SRC`,
-                statusDot: "active",
-                canvasLink: { nodeId: cleanId },
-              });
-            } else {
-              ungrounded.push({
-                id: cleanId,
-                title: `#${cleanId} · ${n.content.slice(0, 26)}`,
-                subtitle: lang === "zh" ? "缺少 @source 原始笔记引用" : "No @source citation linked",
-                badgeText: "UNGROUNDED",
-                statusDot: "stale",
-                canvasLink: { nodeId: cleanId },
-              });
-            }
-          }
-
-          renderGroupedList([
-            {
-              id: "grounded",
-              title: lang === "zh" ? "已绑定 @source 原始证据" : "Grounded with @source",
-              items: grounded,
-            },
-            {
-              id: "ungrounded",
-              title: lang === "zh" ? "待补充证据引用的节点" : "Nodes Missing Citations",
-              items: ungrounded,
-            },
-          ]);
-        },
-      });
-    },
-  });
 }

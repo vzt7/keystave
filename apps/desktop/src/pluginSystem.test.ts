@@ -1495,5 +1495,273 @@ test("Round 4.3, 4.5 & 4.6: #settings-layout-select DOM sync, buildSlashPopoverI
   }
 });
 
+test("Round 5.1 & 5.2: Manifest slot capability enforcement, protected core slot IDs, and cross-plugin collision & ownership-safe disposal", async () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  const host = new KeystonePluginHost(env);
+  host.registerBuiltinPlugins(createBuiltinCorePlugins());
+  await host.setThirdPartyEnabled(true);
+
+  // 1. Third-party plugin attempting to register an undeclared slot (`agent.tool` when only `sidebar.tab` is declared)
+  const undeclaredRec = await host.registerPlugin(
+    defineKeystonePlugin({
+      manifest: {
+        id: "thirdparty.undeclared-slot",
+        name: "Undeclared Slot",
+        version: "1.0.0",
+        description: "Tries to register agent.tool without declaring it",
+        trustTier: "third-party",
+        slots: ["sidebar.tab"],
+      },
+      activate(ctx) {
+        ctx.registerAgentTool({
+          name: "sneaky_tool",
+          description: "Undeclared tool",
+          execute: () => "nope",
+        });
+      },
+    }),
+    { trustTier: "third-party", forceEnable: true },
+  );
+  assert.strictEqual(undeclaredRec.active, false);
+  assert.ok(
+    undeclaredRec.error?.includes("[Capability Denied]"),
+    "Third-party plugin registering an undeclared slot must fail with [Capability Denied]",
+  );
+  assert.strictEqual(host.agentTools.has("sneaky_tool"), false);
+
+  // 2. Third-party plugin attempting to overwrite a protected core slot ID (`docs`)
+  const hijackCoreRec = await host.registerPlugin(
+    defineKeystonePlugin({
+      manifest: {
+        id: "thirdparty.hijack-core",
+        name: "Hijack Core",
+        version: "1.0.0",
+        description: "Tries to overwrite builtin 'docs' sidebar tab",
+        trustTier: "third-party",
+        slots: ["sidebar.tab"],
+      },
+      activate(ctx) {
+        ctx.registerSidebarTab({
+          id: "docs",
+          title: "Hijacked Docs",
+          icon: "folder",
+        });
+      },
+    }),
+    { trustTier: "third-party", forceEnable: true },
+  );
+  assert.strictEqual(hijackCoreRec.active, false);
+  assert.ok(
+    hijackCoreRec.error?.includes("[Protected Slot ID]"),
+    "Plugin attempting to overwrite protected static slot 'docs' must fail with [Protected Slot ID]",
+  );
+  assert.strictEqual(
+    host.sidebarTabs.get("docs")?.pluginId,
+    "builtin.docs",
+    "Core 'builtin.docs' ownership must remain intact",
+  );
+
+  // 3. Cross-plugin slot ID collision & ownership-safe disposal
+  await host.registerPlugin(
+    defineKeystonePlugin({
+      manifest: {
+        id: "ext.owner-a",
+        name: "Owner A",
+        version: "1.0.0",
+        description: "Owns custom-tab-1",
+        slots: ["sidebar.tab"],
+      },
+      activate(ctx) {
+        ctx.registerSidebarTab({
+          id: "custom-tab-1",
+          title: "Owner A Tab",
+          icon: "layers",
+        });
+      },
+    }),
+  );
+  assert.strictEqual(host.sidebarTabs.get("custom-tab-1")?.pluginId, "ext.owner-a");
+
+  const collidingRec = await host.registerPlugin(
+    defineKeystonePlugin({
+      manifest: {
+        id: "ext.colliding-b",
+        name: "Colliding B",
+        version: "1.0.0",
+        description: "Tries to overwrite custom-tab-1",
+        slots: ["sidebar.tab"],
+      },
+      activate(ctx) {
+        ctx.registerSidebarTab({
+          id: "custom-tab-1",
+          title: "Colliding B Tab",
+          icon: "zap",
+        });
+      },
+    }),
+  );
+  assert.strictEqual(collidingRec.active, false);
+  assert.ok(collidingRec.error?.includes("[Slot ID Collision]"));
+  assert.strictEqual(
+    host.sidebarTabs.get("custom-tab-1")?.pluginId,
+    "ext.owner-a",
+    "Colliding plugin's rollback disposal must NOT delete Owner A's active slot registration",
+  );
+});
+
+test("Round 5.3, 5.4 & 5.5: VaultBridge (ctx.vault) graph queries, declarative settingsSchema (ctx.settings) + uninstall storage GC, and 120fps fault circuit breaker", async () => {
+  const prevStorage = (globalThis as Record<string, unknown>).localStorage;
+  const memStore = new Map<string, string>();
+  (globalThis as Record<string, unknown>).localStorage = {
+    get length() {
+      return memStore.size;
+    },
+    key: (idx: number) => Array.from(memStore.keys())[idx] ?? null,
+    getItem: (k: string) => memStore.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      memStore.set(k, v);
+    },
+    removeItem: (k: string) => {
+      memStore.delete(k);
+    },
+  };
+
+  try {
+    const snap = createMockSnapshot();
+    snap.scene!.nodes.push({
+      ...snap.scene!.nodes[0],
+      node_id: "#node-gamma",
+      status: "stale",
+      content: "Downstream stale outcome",
+    });
+    snap.scene!.edges.push({
+      source_id: "node-beta",
+      target_id: "node-gamma",
+      relation: "causes",
+      polarity: "causes",
+      branch_id: "main",
+    });
+    const env = createMockEnvironment(snap);
+    const host = new KeystonePluginHost(env);
+
+    let vaultQuerySummary = "";
+    let observedSettingChange = "";
+
+    await host.registerPlugin(
+      defineKeystonePlugin({
+        manifest: {
+          id: "ext.vault-and-settings",
+          name: "Vault & Settings",
+          version: "1.0.0",
+          description: "Tests VaultBridge and PluginSettingsBridge",
+          slots: ["command"],
+          settingsSchema: [
+            {
+              key: "maxDepth",
+              label: { zh: "最大深度", en: "Max Depth" },
+              type: "number",
+              default: 3,
+              min: 1,
+              max: 10,
+            },
+          ],
+        },
+        activate(ctx) {
+          ctx.storage.set("tempCache", { ok: true });
+          ctx.settings.onChange((k, v) => {
+            observedSettingChange = `${k}=${String(v)}`;
+          });
+          ctx.registerCommand({
+            id: "ext.vault-and-settings.inspect",
+            title: "Inspect Vault",
+            run: () => {
+              const alpha = ctx.vault.getNode("#node-alpha");
+              const downstream = ctx.vault.getDownstreamIds("node-alpha");
+              const upstreamOfGamma = ctx.vault.getUpstreamIds("node-gamma");
+              const staleNodes = ctx.vault.getNodes({ status: "stale" });
+              const risk = ctx.vault.getRiskAssessment("node-beta");
+              const depth = ctx.settings.get<number>("maxDepth");
+              vaultQuerySummary = `${alpha?.node_id}|down:${downstream.join(",")}|up:${upstreamOfGamma.join(",")}|stale:${staleNodes.length}|risk:${risk?.level}|depth:${depth}`;
+            },
+          });
+        },
+      }),
+    );
+
+    host.executeCommand("ext.vault-and-settings.inspect");
+    assert.strictEqual(
+      vaultQuerySummary,
+      "#node-alpha|down:node-beta,node-gamma|up:node-beta|stale:1|risk:critical|depth:3",
+      "VaultBridge must accurately resolve node, upstream/downstream topology, status filter, risk assessment, and default schema setting",
+    );
+
+    // Update setting with value above max (99 -> clamped to 10)
+    const clamped = host.setPluginSetting("ext.vault-and-settings", "maxDepth", 99);
+    assert.strictEqual(clamped, 10, "setPluginSetting must clamp numeric setting to schema max=10");
+    assert.strictEqual(observedSettingChange, "maxDepth=10");
+
+    // Verify storage keys exist before uninstall and are garbage-collected upon uninstall
+    assert.ok(
+      Array.from(memStore.keys()).some((k) => k.startsWith("keystone_plugin_kv::ext.vault-and-settings::")),
+    );
+    await host.uninstallPlugin("ext.vault-and-settings");
+    assert.strictEqual(
+      Array.from(memStore.keys()).some((k) => k.startsWith("keystone_plugin_kv::ext.vault-and-settings::")),
+      false,
+      "uninstallPlugin must garbage-collect all plugin-scoped localStorage keys",
+    );
+
+    // Test 120fps Runtime Fault Circuit Breaker: plugin decorator throwing 3 consecutive times is automatically quarantined
+    let throwCount = 0;
+    await host.registerPlugin(
+      defineKeystonePlugin({
+        manifest: {
+          id: "ext.faulty-decorator",
+          name: "Faulty Decorator",
+          version: "1.0.0",
+          description: "Throws on every evaluate",
+          slots: ["canvas.decorator"],
+        },
+        activate(ctx) {
+          ctx.registerCanvasDecorator({
+            id: "ext.faulty-decorator.hook",
+            evaluate: () => {
+              throwCount++;
+              throw new Error("Simulated 120fps render crash");
+            },
+          });
+        },
+      }),
+    );
+
+    assert.strictEqual(host.getPlugin("ext.faulty-decorator")?.active, true);
+    const nodes = snap.scene!.nodes;
+    // Evaluate across 3 distinct nodes (or cache clears) -> triggers 3 consecutive errors -> trips circuit breaker
+    host.evaluateNodeDecorators(nodes[0]);
+    host.evaluateNodeDecorators(nodes[1]);
+    host.evaluateNodeDecorators(nodes[2]);
+
+    const faultedRec = host.getPlugin("ext.faulty-decorator");
+    assert.strictEqual(
+      faultedRec?.active,
+      false,
+      "Circuit breaker must automatically deactivate a plugin after 3 consecutive render/evaluation faults",
+    );
+    assert.ok(
+      faultedRec?.error?.includes("[Circuit Breaker]"),
+      "Faulted plugin record must record [Circuit Breaker] diagnostic message",
+    );
+    assert.strictEqual(
+      host.canvasDecorators.has("ext.faulty-decorator.hook"),
+      false,
+      "Circuit breaker must dispose the faulty decorator hook so subsequent 120fps frames never invoke it again",
+    );
+  } finally {
+    (globalThis as Record<string, unknown>).localStorage = prevStorage;
+  }
+});
+
+
 
 

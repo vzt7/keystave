@@ -8,6 +8,7 @@ import {
   KeystonePiAgentRuntime,
   KeystoneWorkbenchIpcClient,
   applyCreateProjectModeSelection,
+  buildProjectExportMarkdown,
   computeMarkdownLineDiff,
   computeNodeBranchFocusProfile,
   computeProjectSpatialLayout,
@@ -25,6 +26,7 @@ import {
   shouldShowNodeInBranchView,
   splitMarkdownFrontmatterAndBody,
   stepWhatIfViewState,
+  transformImportedMarkdownToProjectFiles,
   WHAT_IF_BRANCH_PALETTES,
 } from "./index.ts";
 
@@ -3605,12 +3607,17 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     'id="settings-tray-menu-status-select"',
     'id="create-project-modal"',
     'id="new-proj-theme-tabs"',
+    'ks-proj-theme-tab-icon',
+    'ks-proj-mode-icon',
     'data-proj-theme-tab="universal"',
     'data-proj-theme-tab="humanistic"',
     'data-proj-theme-tab="strategy"',
     'data-proj-theme-tab="creative"',
     'id="new-proj-mode-cards"',
-    'id="new-proj-mode-hint-bar"',
+    'id="new-proj-import-md-zone"',
+    'id="new-proj-import-md-input"',
+    'id="top-export-project-btn"',
+    'id="export-project-modal"',
     'data-proj-mode-card="universal_core"',
     'data-proj-mode-card="decision_os"',
     'data-proj-mode-card="relationship_bond"',
@@ -3623,6 +3630,8 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     assert.ok(mainRs.includes(requiredId), `main.rs missing ${requiredId}`);
     assert.ok(hudTs.includes(requiredId), `WorkbenchHud.ts missing ${requiredId}`);
   }
+  assert.equal(mainRs.includes('id="new-proj-mode-hint-bar"'), false);
+  assert.equal(hudTs.includes('id="new-proj-mode-hint-bar"'), false);
 });
 
 test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 8 scenario cards, sharp Chinese semantic tags, and custom tag derivation", () => {
@@ -3760,6 +3769,70 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 8 scenario cards, s
   assert.equal(extractNodeIdAtCursorLine(cnDoc, 2), "#f-201");
   assert.equal(extractNodeIdAtCursorLine(cnDoc, 3), "#f-201");
   assert.equal(extractNodeIdAtCursorLine(cnDoc, 4), "#d-202");
+
+  // 5. Verify arbitrary .md file import transformation (plain Markdown + native causal Markdown) and top-right export
+  const plainMd = [
+    "# 2026 年度个人读书与健康笔记",
+    "",
+    "- 每天坚持晨跑 5 公里后睡眠质量显著改善",
+    "- 深度阅读完《资治通鉴》卷一并整理人物关系图",
+    "- 决定建立每季度一次的全面复盘机制",
+  ].join("\n");
+  const importedPlain = transformImportedMarkdownToProjectFiles(
+    "2026-annual-notes.md",
+    plainMd,
+    "universal_core",
+  );
+  assert.equal(importedPlain.slug, "2026-annual-notes");
+  assert.equal(importedPlain.title, "2026 年度个人读书与健康笔记");
+  assert.equal(importedPlain.hasNativeNodes, false);
+  assert.equal(importedPlain.sourcePath, "sources/2026-annual-notes.md");
+  assert.equal(importedPlain.sourceContent, plainMd);
+  assert.equal(importedPlain.casePath, "cases/2026-annual-notes.md");
+  assert.ok(importedPlain.caseContent.includes("- [记录] #imp-101"));
+  assert.ok(importedPlain.caseContent.includes("- @source: sources/2026-annual-notes.md#L"));
+
+  const nativeMd = [
+    "# 商业谈判复盘",
+    "- [局势] #f-101 @2026-06-01 对方提出排他条款",
+    "- [拍板] #d-102 @2026-06-03 拒绝排他并保留退出权",
+  ].join("\n");
+  const importedNative = transformImportedMarkdownToProjectFiles(
+    "deal-review.md",
+    nativeMd,
+    "venture_decision",
+  );
+  assert.equal(importedNative.hasNativeNodes, true);
+  assert.equal(importedNative.sourcePath, null);
+  assert.equal(importedNative.casePath, "cases/deal-review.md");
+  assert.ok(importedNative.caseContent.includes("case_id: deal-review"));
+  assert.ok(importedNative.caseContent.includes("- [局势] #f-101"));
+
+  const exportedDoc = buildProjectExportMarkdown(
+    {
+      active_project_id: "proj-2026-life-panorama",
+      vault_name: "proj-2026-life-panorama",
+      active_file_path: "cases/2026-annual-notes.md",
+      active_file_content: importedPlain.caseContent,
+      vault_files: [{ rel_path: "cases/2026-annual-notes.md", kind: "case", node_count: 3 }],
+    } as never,
+    "active_doc",
+  );
+  assert.equal(exportedDoc.fileName, "2026-annual-notes.md");
+  assert.equal(exportedDoc.markdown, importedPlain.caseContent);
+
+  const exportedBundle = buildProjectExportMarkdown(
+    {
+      active_project_id: "proj-2026-life-panorama",
+      vault_name: "proj-2026-life-panorama",
+      active_file_path: "cases/2026-annual-notes.md",
+      active_file_content: importedPlain.caseContent,
+      vault_files: [{ rel_path: "cases/2026-annual-notes.md", kind: "case", node_count: 3 }],
+    } as never,
+    "project_bundle",
+  );
+  assert.equal(exportedBundle.fileName, "proj-2026-life-panorama-export.md");
+  assert.ok(exportedBundle.markdown.includes("project_id: proj-2026-life-panorama"));
 });
 
 

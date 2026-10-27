@@ -14,6 +14,8 @@ import {
 } from "./pluginSystem.ts";
 import { KeystonePiAgentRuntime } from "./piAgentRuntime.ts";
 import {
+  applyLanguage,
+  buildSlashPopoverItems,
   cycleSpatialLayoutAlgorithm,
   getLayoutDisplayLabel,
   getNodeTemporalPulseState,
@@ -1169,5 +1171,329 @@ test("Round 3.7: Risk Radar plugin resets closure state on deactivate and resync
     "Risk Radar toolbar active() must return false when another plugin steals spotlight ownership",
   );
 });
+
+test("Round 4.1 & 4.4: EditorBridge controlled write methods (replaceActiveFileBody & insertTextAtCursor) and synchronous registerBuiltinPlugins batching", async () => {
+  const snap = createMockSnapshot();
+  snap.active_file_path = "cases/case-alpha.md";
+  snap.active_file_content = "---\ntitle: Alpha Case\n---\n- [event] #node-alpha Initial event\n";
+
+  let liveBuffer = snap.active_file_content;
+  const env = createMockEnvironment(snap);
+  env.getLiveActiveFileContent = () => liveBuffer;
+  env.replaceActiveFileBody = (newBody) => {
+    liveBuffer = `---\ntitle: Alpha Case\n---\n${newBody}`;
+    snap.active_file_content = liveBuffer;
+    return true;
+  };
+  env.insertTextAtCursor = (text) => {
+    liveBuffer = `${liveBuffer}${liveBuffer.endsWith("\n") ? "" : "\n"}${text}`;
+    snap.active_file_content = liveBuffer;
+    return true;
+  };
+
+  let slotChangeCalls = 0;
+  env.onSlotsChanged = () => {
+    slotChangeCalls++;
+  };
+
+  const host = new KeystonePluginHost(env);
+
+  // Batch-register all builtin + official plugins synchronously
+  host.registerBuiltinPlugins([...createBuiltinCorePlugins(), createRiskRadarExtensionPlugin()]);
+
+  // 1. All 8 plugins must be active IMMEDIATELY and synchronously (without awaiting microtasks)
+  for (const rec of host.getInstalledPlugins()) {
+    assert.strictEqual(
+      rec.active,
+      true,
+      `Plugin '${rec.definition.manifest.id}' must be synchronously active immediately after registerBuiltinPlugins`,
+    );
+  }
+  assert.strictEqual(
+    slotChangeCalls,
+    1,
+    "registerBuiltinPlugins must batch notifications into a single onSlotsChanged call on startup",
+  );
+
+  // 2. Register an editor plugin that uses ctx.editor.replaceActiveFileBody & ctx.editor.insertTextAtCursor
+  let observedFileBefore = "";
+  let observedFileAfter = "";
+  host.registerBuiltinPlugin(
+    defineKeystonePlugin({
+      manifest: {
+        id: "ext.editor-writer",
+        name: "Editor Writer",
+        version: "1.0.0",
+        description: "Tests EditorBridge write APIs",
+        author: "QA",
+        slots: ["command"],
+      },
+      activate(ctx) {
+        ctx.registerCommand({
+          id: "ext.editor-writer.mutate",
+          title: "Mutate Active Doc",
+          run: () => {
+            observedFileBefore = ctx.editor.getActiveFile().content;
+            ctx.editor.replaceActiveFileBody("- [event] #node-alpha Rewritten event\n");
+            ctx.editor.insertTextAtCursor("- [decision] #node-beta Inserted via EditorBridge\n");
+            observedFileAfter = ctx.editor.getActiveFile().content;
+          },
+        });
+      },
+    }),
+  );
+
+  const executed = host.executeCommand("ext.editor-writer.mutate");
+  assert.strictEqual(executed, true);
+  assert.ok(observedFileBefore.includes("Initial event"));
+  assert.ok(
+    observedFileAfter.includes("title: Alpha Case") &&
+      observedFileAfter.includes("Rewritten event") &&
+      observedFileAfter.includes("#node-beta Inserted via EditorBridge"),
+    "ctx.editor.replaceActiveFileBody and insertTextAtCursor must preserve frontmatter and mutate live content",
+  );
+});
+
+test("Round 4.2: matchAndExecuteShortcut supports macOS Option/Alt key `ev.code` normalization and isolates throwing commands", () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  let activatedRightTab = "";
+  env.activateRightDrawerTab = (tabId) => {
+    activatedRightTab = tabId;
+  };
+  const host = new KeystonePluginHost(env);
+
+  let ranMacAltCmd = false;
+  host.registerBuiltinPlugins([
+    createRiskRadarExtensionPlugin(),
+    defineKeystonePlugin({
+      manifest: {
+        id: "ext.shortcut-guard",
+        name: "Shortcut Guard",
+        version: "1.0.0",
+        description: "Tests macOS Option key code fallback and error isolation",
+        author: "QA",
+        slots: ["command"],
+      },
+      activate(ctx) {
+        ctx.registerCommand({
+          id: "ext.shortcut-guard.mac-opt",
+          title: "Mac Option Test",
+          shortcut: "Alt+Shift+M",
+          run: () => {
+            ranMacAltCmd = true;
+          },
+        });
+        ctx.registerCommand({
+          id: "ext.shortcut-guard.thrower",
+          title: "Throwing Shortcut",
+          shortcut: "Mod+Shift+9",
+          run: () => {
+            throw new Error("Simulated shortcut failure");
+          },
+        });
+      },
+    }),
+  ]);
+
+  // On macOS, pressing Option+Shift+M produces ev.key = "Â" (or "˜") and ev.code = "KeyM"
+  const matchedMacOpt = host.matchAndExecuteShortcut({
+    key: "Â",
+    code: "KeyM",
+    altKey: true,
+    shiftKey: true,
+  });
+  assert.strictEqual(
+    matchedMacOpt,
+    true,
+    "matchAndExecuteShortcut must match Alt+Shift+M on macOS via ev.code='KeyM' even when ev.key is a special character",
+  );
+  assert.strictEqual(ranMacAltCmd, true);
+
+  // On macOS, pressing Option+Shift+R for Risk Radar produces ev.key = "‰" and ev.code = "KeyR"
+  const matchedRiskRadar = host.matchAndExecuteShortcut({
+    key: "‰",
+    code: "KeyR",
+    altKey: true,
+    shiftKey: true,
+  });
+  assert.strictEqual(
+    matchedRiskRadar,
+    true,
+    "Risk Radar's Alt+Shift+R shortcut must match on macOS via ev.code='KeyR'",
+  );
+  assert.strictEqual(host.getSpotlightOwnerPluginId(), "ext.risk-radar");
+
+  // Throwing command shortcut must be caught and return false without crashing caller
+  assert.doesNotThrow(() => {
+    const res = host.matchAndExecuteShortcut({
+      key: "(",
+      code: "Digit9",
+      metaKey: true,
+      shiftKey: true,
+    });
+    assert.strictEqual(res, false);
+  });
+});
+
+test("Round 4.3, 4.5 & 4.6: #settings-layout-select DOM sync, buildSlashPopoverItems agent.tool discovery, and applyLanguage tool description sync", async () => {
+  const prevDoc = (globalThis as Record<string, unknown>).document;
+
+  class SimpleOption {
+    tagName = "OPTION";
+    value = "";
+    textContent = "";
+    dataset: Record<string, string> = {};
+    parentElement: SimpleSelect | null = null;
+    remove() {
+      if (this.parentElement) {
+        this.parentElement.options = this.parentElement.options.filter((o) => o !== this);
+        this.parentElement = null;
+      }
+    }
+  }
+
+  class SimpleSelect {
+    id = "settings-layout-select";
+    value = "dag_layered";
+    options: SimpleOption[] = [];
+    appendChild(opt: SimpleOption) {
+      opt.parentElement = this;
+      this.options.push(opt);
+      return opt;
+    }
+    querySelectorAll(sel: string): SimpleOption[] {
+      if (sel === 'option[data-plugin-slot="true"]') {
+        return this.options.filter((o) => o.dataset.pluginSlot === "true");
+      }
+      const valMatch = sel.match(/option\[data-plugin-slot="true"\]\[value="([^"]+)"\]/);
+      if (valMatch) {
+        return this.options.filter(
+          (o) => o.dataset.pluginSlot === "true" && o.value === valMatch[1],
+        );
+      }
+      return [];
+    }
+    querySelector(sel: string): SimpleOption | null {
+      return this.querySelectorAll(sel)[0] ?? null;
+    }
+  }
+
+  const settingsLayoutSelect = new SimpleSelect();
+  const pillEl = { id: "sidebar-settings-summary-pill", textContent: "" };
+
+  (globalThis as Record<string, unknown>).document = {
+    documentElement: { lang: "zh-CN" },
+    createElement: (tag: string) => {
+      if (tag.toLowerCase() === "option") return new SimpleOption();
+      return {
+        tagName: tag.toUpperCase(),
+        dataset: {},
+        style: { removeProperty() {}, setProperty() {} },
+        classList: { add() {}, remove() {}, toggle() {}, contains: () => false },
+        setAttribute() {},
+        getAttribute: () => null,
+        removeAttribute() {},
+        addEventListener() {},
+        appendChild() {},
+        querySelector: () => null,
+        querySelectorAll: () => [],
+      };
+    },
+    getElementById: (id: string) => {
+      if (id === "settings-layout-select") return settingsLayoutSelect;
+      if (id === "sidebar-settings-summary-pill") return pillEl;
+      return null;
+    },
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  try {
+    const host = initKeystonePluginSystem();
+    const prevVersion = host.getRegistryVersion();
+
+    await host.registerPlugin(
+      defineKeystonePlugin({
+        manifest: {
+          id: "ext.round4-suite",
+          name: "Round 4 Suite",
+          version: "1.0.0",
+          description: "Tests layout select, agent tool slash discovery, and i18n sync",
+          author: "QA",
+          slots: ["canvas.layout", "agent.tool"],
+        },
+        activate(ctx) {
+          ctx.registerLayoutAlgorithm({
+            id: "plugin.helix",
+            label: { zh: "螺旋布局", en: "Helix Layout" },
+            computeNodeOffsets: ({ nodes }) => {
+              const m = new Map<string, { dx: number; dy: number }>();
+              nodes.forEach((n, idx) => m.set(n.node_id.replace(/^#/, ""), { dx: idx * 80, dy: idx * 60 }));
+              return m;
+            },
+          });
+          ctx.registerAgentTool({
+            name: "helix_Cluster_Audit",
+            description: { zh: "螺旋因果簇审计工具", en: "Helix causal cluster audit tool" },
+            execute: () => ({ status: "ok" }),
+          });
+        },
+      }),
+    );
+
+    assert.ok(
+      host.getRegistryVersion() > prevVersion,
+      "getRegistryVersion() must increment when a plugin is registered",
+    );
+
+    // 1. Verify #settings-layout-select received the dynamic <option data-plugin-slot="true">
+    const injectedOpt = settingsLayoutSelect.querySelector(
+      'option[data-plugin-slot="true"][value="plugin.helix"]',
+    );
+    assert.ok(
+      injectedOpt,
+      "#settings-layout-select must receive dynamic <option> for plugin layout algorithm",
+    );
+
+    // 2. Switch to plugin.helix and verify #sidebar-settings-summary-pill uses localized label (not layout.short.plugin.helix)
+    setSpatialLayoutAlgorithm("plugin.helix", false);
+    applyLanguage("zh");
+    assert.strictEqual(injectedOpt?.textContent, "螺旋布局");
+    assert.strictEqual(
+      pillEl.textContent,
+      "中文 · 螺旋布局",
+      "#sidebar-settings-summary-pill must display localized plugin layout label in Chinese",
+    );
+
+    applyLanguage("en");
+    assert.strictEqual(injectedOpt?.textContent, "Helix Layout");
+    assert.strictEqual(
+      pillEl.textContent,
+      "EN · Helix Layout",
+      "#sidebar-settings-summary-pill must display localized plugin layout label in English",
+    );
+
+    // 3. Verify buildSlashPopoverItems discovers `agent.tool` entries (and deduplicates `audit_causal_risk` which has `/risk` slash command, while exposing `helix_Cluster_Audit` as `/tool helix_Cluster_Audit`)
+    const slashItems = buildSlashPopoverItems("helix");
+    assert.ok(
+      slashItems.some((item) => item.label === "/tool helix_Cluster_Audit" && item.desc.includes("Helix causal cluster")),
+      "buildSlashPopoverItems must include plugin agent.tool entries for `/` autocomplete discovery",
+    );
+
+    await host.uninstallPlugin("ext.round4-suite");
+    assert.strictEqual(
+      settingsLayoutSelect.querySelector('option[data-plugin-slot="true"][value="plugin.helix"]'),
+      null,
+      "Uninstalling plugin must remove its <option> from #settings-layout-select",
+    );
+  } finally {
+    (globalThis as Record<string, unknown>).document = prevDoc;
+    applyLanguage("zh");
+  }
+});
+
 
 

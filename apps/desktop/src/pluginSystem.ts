@@ -403,6 +403,10 @@ export interface EditorBridge {
   getActiveFile(): { relPath: string; content: string };
   openFile(relPath: string, options?: { line?: number; expandDrawer?: boolean }): Promise<void>;
   scrollToNode(nodeId: string): void;
+  /** Replaces the active Markdown file body (preserving YAML frontmatter if `newContent` has no frontmatter) and triggers sync */
+  replaceActiveFileBody(newBodyOrFullMarkdown: string): boolean;
+  /** Inserts `text` at the current CodeMirror cursor/selection (or appends to the active file if headless/unmounted) */
+  insertTextAtCursor(text: string): boolean;
 }
 
 export interface AgentBridge {
@@ -684,6 +688,8 @@ export interface PluginHostEnvironment {
   setLayoutAlgorithm: (algoId: string) => void;
   openFile: (relPath: string, options?: { line?: number; expandDrawer?: boolean }) => Promise<void>;
   scrollToNode: (nodeId: string) => void;
+  replaceActiveFileBody?: (newBodyOrFullMarkdown: string) => boolean;
+  insertTextAtCursor?: (text: string) => boolean;
   openCopilotWithPrompt: (prompt: string) => void;
   showToast: (message: string, badge?: string) => void;
   activateSidebarTab: (tabId: string) => void;
@@ -915,11 +921,97 @@ export class KeystonePluginHost {
     }
   }
 
-  /** Registers a builtin/official core plugin definition synchronously */
-  registerBuiltinPlugin(def: KeystonePluginDefinition): void {
-    void this.registerPlugin(def, {
-      trustTier: def.manifest.trustTier ?? (def.manifest.id.startsWith("builtin.") ? "builtin" : "official"),
-    });
+  /** Returns the current monotonic registry version counter */
+  getRegistryVersion(): number {
+    return this.pluginRegistryVersion;
+  }
+
+  /** Registers a builtin/official core plugin definition synchronously when `activate` is synchronous */
+  registerBuiltinPlugin(
+    def: KeystonePluginDefinition,
+    options?: { silent?: boolean },
+  ): InstalledPluginRecord {
+    const id = def.manifest.id;
+    const persisted = this.loadPersistedStateHeader();
+    const trustTier: PluginTrustTier =
+      def.manifest.trustTier ?? (id.startsWith("builtin.") ? "builtin" : "official");
+    const defaultEnabled =
+      trustTier === "builtin" ? true : (def.manifest.defaultEnabled ?? true);
+    const enabled =
+      trustTier === "builtin" ? true : (persisted.enabledMap[id] ?? defaultEnabled);
+
+    const prevRecord = this.plugins.get(id);
+    if (prevRecord) {
+      const prevStore = this.activeDisposables.get(id);
+      if (prevStore) {
+        prevStore.dispose();
+        this.activeDisposables.delete(id);
+      }
+      try {
+        void prevRecord.definition.deactivate?.();
+      } catch {
+        // Ignore deactivation errors
+      }
+      prevRecord.active = false;
+    }
+
+    const record: InstalledPluginRecord = {
+      definition: def,
+      enabled,
+      active: false,
+      trustTier,
+      sourceUrl: def.manifest.sourceUrl,
+      error: null,
+    };
+    this.plugins.set(id, record);
+
+    const canActivate =
+      enabled && (trustTier !== "third-party" || this.thirdPartyEnabled);
+    if (canActivate) {
+      const store = new DisposableStore();
+      this.activeDisposables.set(id, store);
+      const ctx = this.createPluginContext(def.manifest, store);
+      try {
+        const res = def.activate(ctx);
+        if (res && typeof (res as Promise<void>).then === "function") {
+          (res as Promise<void>)
+            .then(() => {
+              record.active = true;
+              this.savePersistedState();
+              this.notifyRegistryChanged();
+            })
+            .catch((err) => {
+              record.error = err instanceof Error ? err.message : String(err);
+              record.active = false;
+              store.dispose();
+              this.activeDisposables.delete(id);
+              this.notifyRegistryChanged();
+            });
+        } else {
+          record.active = true;
+        }
+      } catch (err) {
+        record.error = err instanceof Error ? err.message : String(err);
+        record.active = false;
+        store.dispose();
+        this.activeDisposables.delete(id);
+      }
+    }
+
+    if (!options?.silent) {
+      this.savePersistedState();
+      this.notifyRegistryChanged();
+    }
+    return record;
+  }
+
+  /** Batch-registers multiple builtin/official plugins and notifies the host once */
+  registerBuiltinPlugins(defs: KeystonePluginDefinition[]): void {
+    for (const def of defs) {
+      this.registerBuiltinPlugin(def, { silent: true });
+    }
+    this.savePersistedState();
+    this.notifyRegistryChanged();
   }
 
   /** Gets active dynamic editor token rules across all registered and enabled plugins */
@@ -1170,6 +1262,12 @@ export class KeystonePluginHost {
       },
       openFile: (relPath, options) => host.env.openFile(relPath, options),
       scrollToNode: (nodeId) => host.env.scrollToNode(nodeId),
+      replaceActiveFileBody: (newBodyOrFullMarkdown) =>
+        host.env.replaceActiveFileBody
+          ? host.env.replaceActiveFileBody(newBodyOrFullMarkdown)
+          : false,
+      insertTextAtCursor: (text) =>
+        host.env.insertTextAtCursor ? host.env.insertTextAtCursor(text) : false,
     };
 
     const agentBridge: AgentBridge = {
@@ -1534,6 +1632,7 @@ export class KeystonePluginHost {
 
   matchAndExecuteShortcut(ev: {
     key: string;
+    code?: string;
     metaKey?: boolean;
     ctrlKey?: boolean;
     altKey?: boolean;
@@ -1562,21 +1661,59 @@ export class KeystonePluginHost {
       return [...mods, mainKey].join("+");
     };
 
+    const normalizeCodeToKey = (code?: string): string => {
+      if (!code) return "";
+      if (/^Key[A-Z]$/i.test(code)) return code.slice(3).toLowerCase();
+      if (/^Digit[0-9]$/i.test(code)) return code.slice(5);
+      const codeMap: Record<string, string> = {
+        Backslash: "\\",
+        Slash: "/",
+        Period: ".",
+        Comma: ",",
+        Minus: "-",
+        Equal: "=",
+        BracketLeft: "[",
+        BracketRight: "]",
+        Semicolon: ";",
+        Quote: "'",
+        Backquote: "`",
+        Space: "space",
+        Enter: "enter",
+        Escape: "escape",
+      };
+      return codeMap[code] ?? "";
+    };
+
     const evMods: string[] = [];
     if (ev.metaKey || ev.ctrlKey) evMods.push("mod");
     if (ev.altKey) evMods.push("alt");
     if (ev.shiftKey) evMods.push("shift");
     evMods.sort();
-    const evSig = [...evMods, (ev.key || "").toLowerCase()].join("+");
+
+    const candidateKeys = new Set<string>();
+    const rawKey = (ev.key || "").toLowerCase();
+    if (rawKey) candidateKeys.add(rawKey);
+    const codeKey = normalizeCodeToKey(ev.code);
+    if (codeKey) candidateKeys.add(codeKey);
+
+    const evSigs = new Set<string>();
+    for (const k of candidateKeys) {
+      evSigs.add([...evMods, k].join("+"));
+    }
 
     for (const { ext } of this.commands.values()) {
-      if (ext.shortcut && normalizeShortcut(ext.shortcut) === evSig) {
-        ext.run();
-        return true;
+      if (ext.shortcut && evSigs.has(normalizeShortcut(ext.shortcut))) {
+        try {
+          ext.run();
+          return true;
+        } catch (err) {
+          console.warn(`[KeystonePluginHost] Error running shortcut command '${ext.id}':`, err);
+          return false;
+        }
       }
     }
     for (const { ext } of this.rightDrawerTabs.values()) {
-      if (ext.shortcut && normalizeShortcut(ext.shortcut) === evSig) {
+      if (ext.shortcut && evSigs.has(normalizeShortcut(ext.shortcut))) {
         this.env.activateRightDrawerTab(ext.id);
         return true;
       }
@@ -2404,37 +2541,70 @@ export class KeystonePluginHost {
   }
 
   private syncCanvasLayoutDomSlots(lang: "zh" | "en"): void {
-    const layoutMenu = document.getElementById("layout-droplist-menu");
-    if (!layoutMenu) return;
-
-    const existingBtns = layoutMenu.querySelectorAll<HTMLButtonElement>(
-      ".ks-plugin-layout-opt-btn",
-    );
     const activeIds = new Set(this.layoutAlgorithms.keys());
-    existingBtns.forEach((b) => {
-      if (!b.dataset.layoutOpt || !activeIds.has(b.dataset.layoutOpt)) {
-        b.remove();
-      }
-    });
-
-    for (const { pluginId, ext } of this.layoutAlgorithms.values()) {
-      let btn = layoutMenu.querySelector<HTMLButtonElement>(
-        `.ks-plugin-layout-opt-btn[data-layout-opt="${ext.id}"]`,
+    const layoutMenu = document.getElementById("layout-droplist-menu");
+    if (layoutMenu) {
+      const existingBtns = layoutMenu.querySelectorAll<HTMLButtonElement>(
+        ".ks-plugin-layout-opt-btn",
       );
-      if (!btn) {
-        btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "ks-droplist-item ks-plugin-layout-opt-btn";
-        btn.dataset.layoutOpt = ext.id;
-        btn.dataset.pluginId = pluginId;
-        btn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          this.env.setLayoutAlgorithm(ext.id);
-        });
-        layoutMenu.appendChild(btn);
+      existingBtns.forEach((b) => {
+        if (!b.dataset.layoutOpt || !activeIds.has(b.dataset.layoutOpt)) {
+          b.remove();
+        }
+      });
+
+      for (const { pluginId, ext } of this.layoutAlgorithms.values()) {
+        let btn = layoutMenu.querySelector<HTMLButtonElement>(
+          `.ks-plugin-layout-opt-btn[data-layout-opt="${ext.id}"]`,
+        );
+        if (!btn) {
+          btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "ks-droplist-item ks-plugin-layout-opt-btn";
+          btn.dataset.layoutOpt = ext.id;
+          btn.dataset.pluginId = pluginId;
+          btn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            this.env.setLayoutAlgorithm(ext.id);
+          });
+          layoutMenu.appendChild(btn);
+        }
+        const labelText = resolveLocalizedText(ext.label, lang);
+        btn.innerHTML = `<span class="ks-icon">${Icons.layers}</span><span>${escapePluginHtml(labelText)}</span>`;
       }
-      const labelText = resolveLocalizedText(ext.label, lang);
-      btn.innerHTML = `<span class="ks-icon">${Icons.layers}</span><span>${escapePluginHtml(labelText)}</span>`;
+    }
+
+    const settingsLayoutSelect = document.getElementById(
+      "settings-layout-select",
+    ) as HTMLSelectElement | null;
+    if (settingsLayoutSelect) {
+      const existingOpts = settingsLayoutSelect.querySelectorAll<HTMLOptionElement>(
+        'option[data-plugin-slot="true"]',
+      );
+      existingOpts.forEach((opt) => {
+        if (!opt.value || !activeIds.has(opt.value)) {
+          opt.remove();
+        }
+      });
+
+      for (const { pluginId, ext } of this.layoutAlgorithms.values()) {
+        let opt = settingsLayoutSelect.querySelector<HTMLOptionElement>(
+          `option[data-plugin-slot="true"][value="${ext.id}"]`,
+        );
+        if (!opt) {
+          opt = document.createElement("option");
+          opt.value = ext.id;
+          opt.dataset.pluginSlot = "true";
+          opt.dataset.pluginId = pluginId;
+          settingsLayoutSelect.appendChild(opt);
+        }
+        opt.textContent = resolveLocalizedText(ext.label, lang);
+      }
+
+      const activeLayout = this.env.getViewportState().layoutAlgo;
+      if (activeLayout) {
+        settingsLayoutSelect.value = activeLayout;
+      }
     }
   }
 

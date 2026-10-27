@@ -959,6 +959,10 @@ const TIMELINE_SUMMARIES_I18N: Record<LangCode, Record<string, string>> = {
 
 export function applyLanguage(lang: LangCode) {
   currentLang = lang;
+  if (typeof document === "undefined") {
+    syncPluginAgentToolsToPiRuntime();
+    return;
+  }
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en-US";
 
   document.querySelectorAll<HTMLElement>("[data-i18n]").forEach((el) => {
@@ -1003,7 +1007,9 @@ export function applyLanguage(lang: LangCode) {
   syncByokSettingsAndRuntimeUi(false);
   syncWorkspaceUi();
   pluginHost?.syncDynamicDomSlots();
-  pluginHost?.refreshActiveDynamicPanels();
+  pluginHost?.refreshActiveDynamicPanels(true);
+  syncPluginAgentToolsToPiRuntime();
+  renderProjectOverviewDrawer(true);
   renderSettingsPluginsManager();
   refreshAllCustomSelects();
   syncDrawerViewSegSlider(false);
@@ -1015,7 +1021,9 @@ function syncSettingsSummaryPill() {
   const pill = document.getElementById("sidebar-settings-summary-pill");
   if (!pill) return;
   const langLabel = currentLang === "zh" ? "中文" : "EN";
-  const algoLabel = t(`layout.short.${activeLayoutAlgo}`);
+  const algoLabel = isBuiltinLayoutAlgo(activeLayoutAlgo)
+    ? t(`layout.short.${activeLayoutAlgo}`)
+    : getLayoutDisplayLabel(activeLayoutAlgo);
   pill.textContent = `${langLabel} · ${algoLabel}`;
 }
 
@@ -2411,6 +2419,8 @@ export function getCurrentSettledCanvasViewportState(): CanvasViewportPersistedS
   };
 }
 
+export let pendingPersistedPluginLayoutAlgo: string | null = null;
+
 export function applyPersistedCanvasViewportState(
   state: Partial<CanvasViewportPersistedState>,
 ): CanvasViewportPersistedState {
@@ -2460,15 +2470,19 @@ export function applyPersistedCanvasViewportState(
   ) {
     activeViewPreset = state.viewPreset;
   }
-  if (
-    state.layoutAlgo &&
-    (state.layoutAlgo === "dag_layered" ||
+  if (state.layoutAlgo) {
+    if (
+      state.layoutAlgo === "dag_layered" ||
       state.layoutAlgo === "chronological" ||
       state.layoutAlgo === "radial_hub" ||
       state.layoutAlgo === "compact_matrix" ||
-      Boolean(pluginHost?.layoutAlgorithms.has(state.layoutAlgo)))
-  ) {
-    activeLayoutAlgo = state.layoutAlgo;
+      Boolean(pluginHost?.layoutAlgorithms.has(state.layoutAlgo))
+    ) {
+      activeLayoutAlgo = state.layoutAlgo;
+      pendingPersistedPluginLayoutAlgo = null;
+    } else {
+      pendingPersistedPluginLayoutAlgo = state.layoutAlgo;
+    }
   }
   orbitPivotLock = null;
   isCameraResettingOrbit = false;
@@ -5255,6 +5269,7 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
     SNAP.scene.nodes.length,
     SNAP.scene.edges.length,
     pluginHost?.overviewKpis.size ?? 0,
+    pluginHost?.getRegistryVersion() ?? 0,
   ].join("::");
 
   if (!forceRebuild && overviewSig === lastOverviewRenderSignature && drawerEl.childElementCount > 0) {
@@ -7103,7 +7118,7 @@ function onAgentComposerInput() {
   closeAgentPopover();
 }
 
-function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
+export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
   const q = query.toLowerCase();
   const builtins: AgentPopoverItem[] = AGENT_SLASH_COMMANDS.filter(
     (c) => !q || c.aliases.some((a) => a.toLowerCase().startsWith(q)),
@@ -7131,8 +7146,12 @@ function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
 
   const pluginItems: AgentPopoverItem[] = [];
   if (pluginHost) {
+    const seenSlashKeys = new Set<string>(
+      builtins.map((b) => b.label.replace(/^\//, "").toLowerCase()),
+    );
     for (const [cmdKey, entry] of pluginHost.slashCommands.entries()) {
       const cleanKey = cmdKey.replace(/^\//, "");
+      seenSlashKeys.add(cleanKey.toLowerCase());
       if (!q || cleanKey.toLowerCase().startsWith(q)) {
         const desc =
           typeof entry.ext.description === "object"
@@ -7147,6 +7166,36 @@ function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
             const input = getAgentComposerInput();
             if (!input) return;
             input.value = `/${cleanKey} `;
+            input.focus();
+            onAgentComposerInput();
+            closeAgentPopover();
+          },
+        });
+      }
+    }
+    for (const [toolName, entry] of pluginHost.agentTools.entries()) {
+      const cleanTool = toolName.replace(/^\//, "");
+      if (seenSlashKeys.has(cleanTool.toLowerCase())) continue;
+      const desc =
+        typeof entry.ext.description === "object"
+          ? (currentLang === "zh" ? entry.ext.description.zh : entry.ext.description.en)
+          : entry.ext.description;
+      const label = `/tool ${cleanTool}`;
+      if (
+        !q ||
+        cleanTool.toLowerCase().includes(q) ||
+        "tool".startsWith(q) ||
+        desc.toLowerCase().includes(q)
+      ) {
+        pluginItems.push({
+          key: `slash:tool:${cleanTool}`,
+          icon: Icons.zap,
+          label,
+          desc,
+          apply: () => {
+            const input = getAgentComposerInput();
+            if (!input) return;
+            input.value = `${label} `;
             input.focus();
             onAgentComposerInput();
             closeAgentPopover();
@@ -8829,6 +8878,52 @@ export function initKeystonePluginSystem(): KeystonePluginHost {
         }
       }
     },
+    replaceActiveFileBody: (newBodyOrFullMarkdown) => {
+      if (!SNAP || !SNAP.active_file_path) return false;
+      const parsedNew = splitMarkdownFrontmatterAndBody(newBodyOrFullMarkdown);
+      let rawFm = currentRawFrontmatterBlock;
+      if (parsedNew.rawFrontmatterBlock) {
+        rawFm = parsedNew.rawFrontmatterBlock;
+        currentRawFrontmatterBlock = rawFm;
+      } else if (!rawFm && SNAP.active_file_content) {
+        rawFm = splitMarkdownFrontmatterAndBody(SNAP.active_file_content).rawFrontmatterBlock;
+        currentRawFrontmatterBlock = rawFm;
+      }
+      const bodyToApply = parsedNew.rawFrontmatterBlock
+        ? parsedNew.bodyMarkdown
+        : newBodyOrFullMarkdown;
+      const fullMd = reassembleMarkdownFrontmatterAndBody(rawFm, bodyToApply);
+      SNAP.active_file_content = fullMd;
+      if (editorView) {
+        editorView.dispatch({
+          changes: { from: 0, to: editorView.state.doc.length, insert: bodyToApply },
+        });
+      } else {
+        void saveMarkdownNow(SNAP.active_file_path, fullMd);
+      }
+      return true;
+    },
+    insertTextAtCursor: (text) => {
+      if (!SNAP || !SNAP.active_file_path || !text) return false;
+      if (editorView) {
+        const { from, to } = editorView.state.selection.main;
+        editorView.dispatch({
+          changes: { from, to, insert: text },
+          selection: { anchor: from + text.length },
+        });
+        SNAP.active_file_content = reassembleMarkdownFrontmatterAndBody(
+          currentRawFrontmatterBlock,
+          editorView.state.doc.toString(),
+        );
+        return true;
+      }
+      const existing = SNAP.active_file_content ?? "";
+      const sep = existing && !existing.endsWith("\n") && !text.startsWith("\n") ? "\n" : "";
+      const nextFull = `${existing}${sep}${text}`;
+      SNAP.active_file_content = nextFull;
+      void saveMarkdownNow(SNAP.active_file_path, nextFull);
+      return true;
+    },
     openCopilotWithPrompt: (prompt) => {
       setRightPanelView("agent");
       expandRightDrawer({ view: "agent" });
@@ -8871,12 +8966,19 @@ export function initKeystonePluginSystem(): KeystonePluginHost {
       if (pluginHost) {
         canonicalSpatialLayoutCache.clear();
         if (
+          pendingPersistedPluginLayoutAlgo &&
+          pluginHost.layoutAlgorithms.has(pendingPersistedPluginLayoutAlgo)
+        ) {
+          activeLayoutAlgo = pendingPersistedPluginLayoutAlgo;
+          pendingPersistedPluginLayoutAlgo = null;
+        } else if (
           !isBuiltinLayoutAlgo(activeLayoutAlgo) &&
           !pluginHost.layoutAlgorithms.has(activeLayoutAlgo)
         ) {
           setSpatialLayoutAlgorithm("dag_layered", false);
         }
         pluginHost.syncDynamicDomSlots();
+        syncSettingsSummaryPill();
         syncUnifiedToolbarDropdownUi();
         syncPluginAgentToolsToPiRuntime();
         setDynamicEditorTokenRules(pluginHost.getDynamicEditorTokenRules());
@@ -8884,6 +8986,7 @@ export function initKeystonePluginSystem(): KeystonePluginHost {
           editorView.dispatch({ effects: refreshDynamicTokensEffect.of(Date.now()) });
         }
         if (typeof document !== "undefined") {
+          refreshAllCustomSelects();
           syncDrawerViewSegSlider(false);
           syncBottomDockTabSlider(false);
           syncStageToggleButtons();
@@ -8899,10 +9002,8 @@ export function initKeystonePluginSystem(): KeystonePluginHost {
   pluginHost = host;
   host.exposeGlobalPluginSdk();
 
-  // Register builtin core plugins
-  createBuiltinCorePlugins().forEach((p) => host.registerBuiltinPlugin(p));
-  // Register official extension plugins
-  host.registerBuiltinPlugin(createRiskRadarExtensionPlugin());
+  // Batch-register builtin core plugins + official extension plugins synchronously
+  host.registerBuiltinPlugins([...createBuiltinCorePlugins(), createRiskRadarExtensionPlugin()]);
 
   // Hook dynamic editor tokens and Pi Agent tools
   syncPluginAgentToolsToPiRuntime();

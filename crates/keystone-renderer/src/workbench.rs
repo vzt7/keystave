@@ -414,16 +414,21 @@ impl WorkbenchController {
             &self.active_project_id,
         );
         let active_mode = match active_summary.mode.as_str() {
-            "kinship_chronicle" | "knowledge_inquiry" | "narrative_engine" | "adr_architect" => {
-                active_summary.mode.as_str()
-            }
+            "universal_core" | "self_mastery" | "relationship_bond" | "kinship_chronicle"
+            | "venture_decision" | "research_inquiry" | "knowledge_inquiry"
+            | "narrative_engine" | "adr_architect" => active_summary.mode.as_str(),
             _ => "decision_os",
         };
         let (track, first_tag, first_text) = match active_mode {
-            "kinship_chronicle" => ("Kinship-Lineage", "往事", "初始往事与重要交集记录"),
+            "universal_core" => ("Universal-Life", "记录", "初始客观事件与见闻记录"),
+            "self_mastery" => ("Self-Mastery", "痛点", "初始行为痛点与触发场景记录"),
+            "relationship_bond" => ("Trust-Network", "言行", "初始关键言行细节与相处记录"),
+            "kinship_chronicle" => ("Kinship-Lineage", "口述", "初始长辈口述往事与史料记录"),
+            "venture_decision" => ("Venture-Strategy", "局势", "初始市场局势与核心筹码记录"),
+            "research_inquiry" => ("Deep-Probe", "线索", "初始一手调查线索与实证记录"),
             "knowledge_inquiry" => ("Inquiry-Stream", "摘录", "初始原典摘录或见闻记录"),
             "narrative_engine" => ("Main-Storyline", "设定", "初始时代背景与正史设定记录"),
-            _ => ("Core-Track", "经历", "初始关键经历与事实记录"),
+            _ => ("Core-Track", "痛点", "初始关键痛点与经历记录"),
         };
         let template = format!(
             "---\ncase_id: {slug}\ntitle: \"{title}\"\nmode: {active_mode}\ntrack: {track}\ntags: [draft]\nstatus: active\n---\n\n# {title}\n\n## 核心脉络\n- [{first_tag}] #f-001 @2026-10-15 {first_text}\n"
@@ -480,9 +485,10 @@ impl WorkbenchController {
     ) -> Result<WorkbenchHudSnapshot> {
         let slug = sanitize_slug(project_id, "new-project");
         let valid_mode = match mode {
-            "decision_os" | "kinship_chronicle" | "knowledge_inquiry" | "narrative_engine"
-            | "adr_architect" => mode,
-            _ => "decision_os",
+            "universal_core" | "self_mastery" | "decision_os" | "relationship_bond"
+            | "kinship_chronicle" | "venture_decision" | "research_inquiry"
+            | "knowledge_inquiry" | "narrative_engine" | "adr_architect" => mode,
+            _ => "universal_core",
         };
         let target_root = self
             .primary_root
@@ -502,8 +508,20 @@ impl WorkbenchController {
         let starter_case = target_root.join("cases").join("01-kickoff.md");
         if !starter_case.exists() {
             let md = match valid_mode {
+                "universal_core" => format!(
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 万象事件脉络\"\nmode: {valid_mode}\ntrack: Universal-Life\ntags: [universal, life]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 万象事件脉络\n\n## 核心事件与因果复盘\n- [记录] #f-101 @2026-06-17 @自己 记录真实发生的客观事件、见闻或关键节点\n  -> links: #prin-001\n- [剖析] #n-102 @2026-06-18 @自己 归因剖析：梳理事件背后的深层原因与脉络连接\n  <- causes: #f-101\n- [定夺] #d-103 @2026-06-19 @自己 关键定夺：明确下一步行动方向并沉淀个人经验准则\n  <- causes: #n-102\n"
+                ),
+                "relationship_bond" => format!(
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 观人于微与关系经营\"\nmode: {valid_mode}\ntrack: Trust-Network\ntags: [relationship, trust]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 观人于微与关系经营\n\n## 言行细节与交往分寸\n- [言行] #f-101 @2026-06-17 @关键人物 记录对方在具体事项中的言行表现与履约细节\n  -> links: #prin-001\n- [底色] #n-102 @2026-06-18 @关键人物 品性底色：从言行细节洞察其真实诉求与性格边界\n  <- causes: #f-101\n- [分寸] #d-103 @2026-06-19 @关键人物 交往分寸：明确双方后续合作的信任边界与默契准则\n  <- causes: #n-102\n"
+                ),
                 "kinship_chronicle" => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 羁绊与岁月纪事\"\nmode: {valid_mode}\ntrack: Kinship-Lineage\ntags: [family, relationship]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 羁绊与岁月纪事\n\n## 重要往事与关系脉络\n- [往事] #f-101 @2026-06-17 @家人 记录一段难忘的共同经历或长辈口述往事\n  -> links: #prin-001\n- [心结] #n-102 @2026-06-18 @家人 关系体悟：看见彼此言行背后的善意与牵挂\n  <- causes: #f-101\n- [转折] #d-103 @2026-06-19 @家人 重要约定：坦诚沟通后达成新的默契与承诺\n  <- causes: #n-102\n"
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 家族口述与岁月立传\"\nmode: {valid_mode}\ntrack: Kinship-Lineage\ntags: [family, heritage]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 家族口述与岁月立传\n\n## 长辈口述与世系考证\n- [口述] #f-101 @2026-06-17 @长辈 记录长辈亲口讲述的家族旧事与老物件史料\n  -> links: #prin-001\n- [渊源] #n-102 @2026-06-18 @长辈 世系渊源：梳理家族迁徙脉络与人物关系来龙去脉\n  <- causes: #f-101\n- [考证] #d-103 @2026-06-19 @长辈 史实考证：交叉印证后确认家族关键历史转折点\n  <- causes: #n-102\n"
+                ),
+                "venture_decision" => format!(
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 筹划博弈与操盘推演\"\nmode: {valid_mode}\ntrack: Venture-Strategy\ntags: [venture, strategy]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 筹划博弈与操盘推演\n\n## 局势筹码与下注拍板\n- [局势] #f-101 @2026-06-17 @核心项目 盘点当前市场客观信号、对手方动态与自身筹码\n  -> links: #prin-001\n- [推演] #n-102 @2026-06-18 @核心项目 博弈推演：测算潜在赔率胜率与各方核心利益诉求\n  <- causes: #f-101\n- [拍板] #d-103 @2026-06-19 @核心项目 关键拍板：敲定资源投入上限与明确止损红线\n  <- causes: #n-102\n"
+                ),
+                "research_inquiry" => format!(
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 抽丝剥茧与深度求真\"\nmode: {valid_mode}\ntrack: Deep-Probe\ntags: [investigation, truth]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 抽丝剥茧与深度求真\n\n## 一手线索与交叉验证\n- [线索] #f-101 @2026-06-17 @核心主体 汇总一手访谈、实测数据与客观反常现象\n  -> links: #prin-001\n- [推论] #n-102 @2026-06-18 @核心主体 因果推论：顺着一手线索推导背后的真实运行机制\n  <- causes: #f-101\n- [定论] #d-103 @2026-06-19 @核心主体 核实定论：排除伪命题干扰后得出经得起检验的结论\n  <- causes: #n-102\n"
                 ),
                 "knowledge_inquiry" => format!(
                     "---\ncase_id: 01-kickoff\ntitle: \"{name} · 阅读与思辨札记\"\nmode: {valid_mode}\ntrack: Inquiry-Stream\ntags: [reading, philosophy]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 阅读与思辨札记\n\n## 原典摘录与认知迭代\n- [摘录] #f-101 @2026-06-17 @核心命题 记录触动思考的原典段落或现实见闻\n  -> links: #prin-001\n- [思辨] #n-102 @2026-06-18 @核心命题 跨书联结：将书中洞见与过往经验对照印证\n  <- causes: #f-101\n- [新解] #d-103 @2026-06-19 @核心命题 认知更新：修正旧有偏见并沉淀阶段性定论\n  <- causes: #n-102\n"
@@ -512,7 +530,7 @@ impl WorkbenchController {
                     "---\ncase_id: 01-kickoff\ntitle: \"{name} · 序章与命运脉络\"\nmode: {valid_mode}\ntrack: Main-Storyline\ntags: [story, worldbuilding]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 序章与命运脉络\n\n## 时代背景与暗线铺陈\n- [设定] #f-101 @2026-06-17 @主角 确立故事开篇的时代背景与核心人物处境\n  -> links: #prin-001\n- [伏笔] #n-102 @2026-06-18 @主角 埋下影响后续命运走向的关键悬念与暗线\n  <- causes: #f-101\n- [名场面] #d-103 @2026-06-19 @主角 第一幕高潮：主角做出无法回头的宿命抉择\n  <- causes: #n-102\n"
                 ),
                 _ => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 成长与抉择脉络\"\nmode: {valid_mode}\ntrack: Life-Growth\ntags: [growth, reflection]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 成长与抉择脉络\n\n## 关键境遇与内在觉察\n- [经历] #f-101 @2026-06-17 @自己 记录当下的真实处境与核心触发时刻\n  -> links: #prin-001\n- [觉察] #n-102 @2026-06-18 @自己 内在觉察：区分外界期待与自己内心真正看重的价值\n  <- causes: #f-101\n- [抉择] #d-103 @2026-06-19 @自己 关键抉择：迈出第一步行动并记录后续身心反馈\n  <- causes: #n-102\n"
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 知行破局与心智重塑\"\nmode: {valid_mode}\ntrack: Self-Mastery\ntags: [mastery, growth]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 知行破局与心智重塑\n\n## 痛点盲区与破局验证\n- [痛点] #f-101 @2026-06-17 @核心习惯 捕捉反复出现的行为卡点或情绪失控触发场景\n  -> links: #prin-001\n- [盲区] #n-102 @2026-06-18 @核心习惯 认知盲区：剖析逃避行为背后的底层恐惧与惯性假设\n  <- causes: #f-101\n- [验证] #d-103 @2026-06-19 @核心习惯 最小验证：执行微习惯破局实验并记录真实正反馈\n  <- causes: #n-102\n"
                 ),
             };
             fs::write(&starter_case, md.as_bytes())?;
@@ -1242,8 +1260,11 @@ impl WorkbenchController {
     /// IPC 19E: Switches the active project's epistemic domain mode (`decision_os`, `kinship_chronicle`, `knowledge_inquiry`, `narrative_engine`, `adr_architect`, `root_cause`) from the System Tray.
     pub fn set_active_project_mode(&mut self, mode: &str) -> Result<WorkbenchHudSnapshot> {
         let valid_mode = match mode.trim() {
-            "decision_os" | "kinship_chronicle" | "knowledge_inquiry" | "narrative_engine"
-            | "adr_architect" | "root_cause" => mode.trim(),
+            "universal_core" | "self_mastery" | "decision_os" | "relationship_bond"
+            | "kinship_chronicle" | "venture_decision" | "research_inquiry"
+            | "knowledge_inquiry" | "narrative_engine" | "adr_architect" | "root_cause" => {
+                mode.trim()
+            }
             _ => "decision_os",
         };
         let meta = read_project_summary(

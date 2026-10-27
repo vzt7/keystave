@@ -212,12 +212,32 @@ impl Vault {
         write_if_missing(&ks_dir.join("config.toml"), templates::DEFAULT_CONFIG_TOML)?;
 
         write_if_missing(
+            &modes_dir.join("universal_core.yml"),
+            templates::MODE_UNIVERSAL_CORE_YML,
+        )?;
+        write_if_missing(
+            &modes_dir.join("self_mastery.yml"),
+            templates::MODE_SELF_MASTERY_YML,
+        )?;
+        write_if_missing(
             &modes_dir.join("decision_os.yml"),
             templates::MODE_DECISION_OS_YML,
         )?;
         write_if_missing(
+            &modes_dir.join("relationship_bond.yml"),
+            templates::MODE_RELATIONSHIP_BOND_YML,
+        )?;
+        write_if_missing(
             &modes_dir.join("kinship_chronicle.yml"),
             templates::MODE_KINSHIP_CHRONICLE_YML,
+        )?;
+        write_if_missing(
+            &modes_dir.join("venture_decision.yml"),
+            templates::MODE_VENTURE_DECISION_YML,
+        )?;
+        write_if_missing(
+            &modes_dir.join("research_inquiry.yml"),
+            templates::MODE_RESEARCH_INQUIRY_YML,
         )?;
         write_if_missing(
             &modes_dir.join("knowledge_inquiry.yml"),

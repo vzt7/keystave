@@ -1,22 +1,25 @@
 # Module: Domain Mode Schemas (`.keystone/modes/*.yml`)
 
-## 1. Layer 1–5 Mapping Across Humanistic Scenarios
+## 1. 4-Theme × 8-Scenario Taxonomy & 5-Layer Mapping
 
-Keystone provides **4 humanistic & cognitive scenarios** in the UI (`#create-project-modal > #new-proj-mode-cards`), while retaining backward compatibility with legacy `adr_architect` schemas in `keystone-core`. Both **Chinese semantic tags** (recommended in Chinese UI & starter templates) and **English tags** map deterministically to the 5-layer causal DAG:
+Keystone organizes domain scenarios into **4 Theme Tabs** (`#new-proj-theme-tabs`: `universal`, `humanistic`, `strategy`, `creative`) and **8 Core Scenarios** (`#new-proj-mode-cards`), while retaining backward compatibility with legacy aliases (`self_mastery`, `adr_architect`).
 
-| Layer | `decision_os` (人生与自我成长) | `kinship_chronicle` (关系与家族纪事) | `knowledge_inquiry` (读书与思想漫游) | `narrative_engine` (故事与世界观) | Default Folded | Mesh Shape | Elevation |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Layer 1** | `经历`, `fact` | `往事`, `fact` | `摘录`, `fact` | `设定`, `canon`, `world_lore` | `false` | `sphere` | `0.0` |
-| **Layer 2** | `觉察`, `note`, `hypothesis` | `心结`, `note`, `hypothesis` | `思辨`, `note`, `hypothesis` | `伏笔`, `clue`, `foreshadow`, `thread` | `false` | `octahedron` | `1.0` |
-| **Layer 3** | `闪念`, `idea` | `轶事`, `idea` | `存疑`, `idea` | `脑洞`, `draft` | `true` | `capsule` | `-0.5` |
-| **Layer 4** | `抉择`, `结果`, `decision`, `outcome` | `转折`, `结果`, `decision`, `outcome` | `新解`, `结果`, `decision`, `outcome` | `名场面`, `回收`, `scene`, `payoff` | `false` | `monolith` | `2.0` |
-| **Layer 5** | `心法`, `principle` | `家风`, `principle` | `通识`, `principle` | `法则`, `theme`, `principle` | `false` | `hex_prism` | `3.0` |
+Both **Chinese semantic tags**, **English tags**, and **arbitrary user-defined custom `[自定义词]` tags** map deterministically to the 5-layer causal DAG:
 
-### `@实体` Scope per Scenario
-- `decision_os` (**人生与自我成长**): `@人物` / `@阶段`
-- `kinship_chronicle` (**关系与家族纪事**): `@家人` / `@挚友`
-- `knowledge_inquiry` (**读书与思想漫游**): `@著作` / `@学者` / `@命题`
-- `narrative_engine` (**故事与世界观**): `@角色` / `@阵营` / `@地点`
+| Theme Tab | Mode ID | Scenario Title | Layer 1 (`sphere`, `0.0`) | Layer 2 (`octahedron`, `1.0`) | Layer 3 (`capsule`, `-0.5`, folded) | Layer 4 (`monolith`, `2.0`) | Layer 5 (`hex_prism`, `3.0`) | `@实体` Scope |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Tab 1: 通用全景** (`universal`) | `universal_core` | **全维通用 · 个人万象记录** *(Default)* | `记录`, `事件`, `fact` | `剖析`, `洞察`, `note`, `hypothesis` | `灵感`, `待办`, `idea` | `定夺`, `结果`, `decision`, `outcome` | `准则`, `铁律`, `principle` | `@人物/地点/领域 · 支持自定义标签` |
+| **Tab 2: 修身与识人** (`humanistic`) | `decision_os` (`self_mastery`) | **知行破局 · 习惯与心智重塑** | `痛点`, `经历`, `fact` | `盲区`, `觉察`, `note`, `hypothesis` | `实验`, `闪念`, `idea` | `验证`, `抉择`, `结果`, `decision` | `内化`, `心法`, `principle` | `@习惯/技能/触发点` |
+| **Tab 2: 修身与识人** (`humanistic`) | `relationship_bond` | **观人于微 · 关系经营与识人** | `言行`, `相处`, `fact` | `底色`, `品性`, `note`, `hypothesis` | `磨合`, `试探`, `idea` | `分寸`, `深交`, `断联`, `decision` | `识人经`, `界限`, `principle` | `@人物/圈层/阶段` |
+| **Tab 2: 修身与识人** (`humanistic`) | `kinship_chronicle` | **家族寻根 · 口述史与人物立传** | `口述`, `往事`, `旧物`, `fact` | `渊源`, `心结`, `note`, `hypothesis` | `疑云`, `轶事`, `idea` | `考证`, `转折`, `传承`, `decision` | `家训`, `家风`, `principle` | `@家人/辈分/故地` |
+| **Tab 3: 筹划与求真** (`strategy`) | `venture_decision` | **筹划博弈 · 商业与财富操盘** | `局势`, `情报`, `fact` | `推演`, `赔率`, `note`, `hypothesis` | `变数`, `预案`, `idea` | `拍板`, `复盘`, `盈亏`, `decision` | `纪律`, `护城河`, `principle` | `@项目/标的/对手方` |
+| **Tab 3: 筹划与求真** (`strategy`) | `research_inquiry` | **抽丝剥茧 · 深度背调与求真** | `线索`, `实证`, `fact` | `推论`, `归因`, `note`, `hypothesis` | `疑点`, `反例`, `idea` | `定论`, `证伪`, `decision`, `outcome` | `模型`, `定律`, `principle` | `@主体/信源/维度` |
+| **Tab 4: 思想与叙事** (`creative`) | `knowledge_inquiry` | **格物致知 · 读书与思想碰撞** | `摘录`, `fact` | `思辨`, `note`, `hypothesis` | `存疑`, `idea` | `新解`, `结果`, `decision`, `outcome` | `通识`, `principle` | `@著作/命题/作者` |
+| **Tab 4: 思想与叙事** (`creative`) | `narrative_engine` | **造物叙事 · 故事与世界观构建** | `设定`, `canon`, `world_lore` | `伏笔`, `clue`, `foreshadow`, `thread` | `脑洞`, `draft` | `名场面`, `回收`, `scene`, `payoff` | `法则`, `theme`, `principle` | `@角色/阵营/地点` |
+
+### Cross-Scenario Mixing & Custom `[自定义词]` Tag Derivation
+1. **Cross-Scenario Tag Mixing**: Any node tag from any of the 8 built-in scenarios can be freely mixed inside a single document (`universal_core` includes all built-in tags natively, and `ModeSchema::resolve_node_type` falls back across all layers).
+2. **Arbitrary Custom Tag Derivation**: Users can write any custom `[自定义词]` followed by `#node-id` (e.g., `- [体检] #body-01`, `- [梦境] #dream-02`, `- [养生铁律] #rule-01`). `infer_custom_tag_layer` in `crates/keystone-core/src/mode.rs` and `classifyNodeTagSubkind` in `apps/desktop/src/codemirrorKeystonePlugin.ts` automatically infer the semantic layer (Layers 1–5) from suffix/keyword heuristics, defaulting to Layer 1 (`fact` / `sphere`) when no heuristic matches.
 
 ---
 
@@ -33,7 +36,7 @@ Each `.keystone/modes/<mode_id>.yml` file specifies:
 - `structuring_guide`: Prompt instructions used by `keystone_upsert` and built-in BYOK structuring.
 
 ### UI & Workbench Behavior
-1. **Scenario Card Selector (`#new-proj-mode-cards`)**: `#create-project-modal` renders a 2×2 card grid (`[data-proj-mode-card]`) displaying each scenario's description, `@实体` scope pill, and 5-layer Chinese tag chain preview (`[经历] → [觉察] → [闪念] → [抉择] → [心法]`, etc.), synced with `#new-proj-mode-hint-bar` and hidden `<select id="new-proj-mode" class="ks-sr-only">`.
+1. **Theme Tab Switcher & Scenario Card Selector (`#new-proj-theme-tabs` + `#new-proj-mode-cards`)**: `#create-project-modal` groups the 8 scenarios under 4 theme tabs (`通用全景` default, `修身与识人`, `筹划与求真`, `思想与叙事`). Each card displays the scenario's description, `@实体` scope pill, and 5-layer Chinese tag chain preview, synced with `#new-proj-mode-hint-bar` and hidden `<select id="new-proj-mode" class="ks-sr-only">`.
 2. **Starter Template Linkage**: `create_project` and `create_markdown_file` generate starter `cases/01-kickoff.md` and `cases/<slug>.md` using the project mode's Chinese semantic node tags.
-3. **Live-Preview & Canvas Tag Resolution**: `resolveChineseNodeTypeLabel` in `codemirrorKeystonePlugin.ts` renders Chinese semantic labels in both CodeMirror 6 pills and 2D/3D canvas node headers.
+3. **Live-Preview & Canvas Tag Resolution**: `resolveChineseNodeTypeLabel` and `scanKeystoneLineTokens` in `codemirrorKeystonePlugin.ts` render Chinese semantic labels (including custom `[自定义词]` tags) in both CodeMirror 6 pills and 2D/3D canvas node headers.
 4. **Visual Theme Decoupling**: Switching projects (`switch_project`) preserves the user's chosen 3D visual theme (`maquette`, `glass`, `tabletop`, `terrain`) rather than overriding it from the project's domain mode.

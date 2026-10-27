@@ -8430,6 +8430,159 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-modal-subtitle {
     transition: opacity 0.18s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   }
+  #create-project-modal .ks-modal-card {
+    width: min(680px, 94vw);
+  }
+  .ks-proj-mode-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .ks-proj-mode-card {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    padding: 10px 11px;
+    border-radius: 8px;
+    border: 1px solid #22222b;
+    background: #0c0c10;
+    color: #d4d4df;
+    text-align: left;
+    cursor: pointer;
+    transition:
+      background 0.16s ease,
+      border-color 0.16s ease,
+      box-shadow 0.16s ease,
+      transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ks-proj-mode-card:hover {
+    background: #121218;
+    border-color: #30303d;
+  }
+  .ks-proj-mode-card:active {
+    transform: scale(0.99);
+  }
+  .ks-proj-mode-card.active {
+    background: #15151d;
+    border-color: #46443e;
+    box-shadow:
+      0 6px 18px rgba(0, 0, 0, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  }
+  .ks-proj-mode-card-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+  }
+  .ks-proj-mode-title-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .ks-proj-mode-card .ks-badge-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #52525b;
+    flex-shrink: 0;
+    transition: background 0.16s ease, box-shadow 0.16s ease;
+  }
+  .ks-proj-mode-card.active .ks-badge-dot {
+    background: #10b981;
+    box-shadow: 0 0 7px rgba(16, 185, 129, 0.55);
+  }
+  .ks-proj-mode-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #f4f4f8;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ks-proj-mode-entity-pill {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #38bdf8;
+    background: rgba(56, 189, 248, 0.08);
+    border: 1px solid rgba(56, 189, 248, 0.22);
+    border-radius: 4px;
+    padding: 1px 5.5px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .ks-proj-mode-card-desc {
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: #9696a3;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+  .ks-mode-chain-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 3px;
+    margin-top: 2px;
+    padding-top: 6px;
+    border-top: 1px solid rgba(255, 255, 255, 0.05);
+  }
+  .ks-mode-tag-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid #262522;
+    background: #141413;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #d4d2ca;
+    line-height: 1.35;
+  }
+  .ks-mode-tag-pill::before {
+    content: "";
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: #a09d96;
+    flex-shrink: 0;
+  }
+  .ks-mode-tag-pill.l1::before {
+    background: #38bdf8;
+  }
+  .ks-mode-tag-pill.l2::before {
+    background: #f59e0b;
+  }
+  .ks-mode-tag-pill.l3::before {
+    background: #a78bfa;
+  }
+  .ks-mode-tag-pill.l4::before {
+    background: #10b981;
+  }
+  .ks-mode-tag-pill.l5::before {
+    background: #eab308;
+  }
+  .ks-mode-chain-arrow {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    color: #52525b;
+    user-select: none;
+  }
+  .ks-proj-mode-hint-bar {
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: #a09d96;
+    background: #0c0c10;
+    border: 1px solid #1e1e26;
+    border-radius: 6px;
+    padding: 7px 10px;
+  }
   .ks-modal-footer {
     display: flex;
     justify-content: flex-end;
@@ -10242,7 +10395,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   </div>
 
   <!-- Create New Project Modal -->
-  <div class="ks-modal-backdrop" id="create-project-modal">
+  <div class="ks-modal-backdrop" id="create-project-modal" data-project-mode-selector="humanistic-cards">
     <form class="ks-modal-card" id="create-project-form">
       <div class="ks-modal-header">
         <div class="ks-modal-title-group">
@@ -10253,25 +10406,116 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
       </div>
+      <div class="ks-form-field">
+        <span data-i18n="modal.projMode">适用场景（决定文档中的中文节点标签与因果脉络结构）</span>
+        <div class="ks-proj-mode-grid" id="new-proj-mode-cards" role="radiogroup" aria-label="适用场景">
+          <button type="button" class="ks-proj-mode-card active" role="radio" aria-checked="true" data-proj-mode-card="decision_os">
+            <div class="ks-proj-mode-card-head">
+              <span class="ks-proj-mode-title-wrap">
+                <span class="ks-badge-dot" data-slot="badge-dot"></span>
+                <span class="ks-proj-mode-title" data-i18n="mode.decisionOs">人生与自我成长</span>
+              </span>
+              <span class="ks-proj-mode-entity-pill" data-i18n="mode.decisionOsEntity">@人物/阶段</span>
+            </div>
+            <div class="ks-proj-mode-card-desc" data-i18n="mode.decisionOsDesc">记录人生重要经历、自我觉察、关键抉择与长期沉淀的人生心法</div>
+            <div class="ks-mode-chain-row" aria-label="5-layer semantic node tags">
+              <span class="ks-mode-tag-pill l1">经历</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l2">觉察</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l3">闪念</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l4">抉择</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l5">心法</span>
+            </div>
+          </button>
+
+          <button type="button" class="ks-proj-mode-card" role="radio" aria-checked="false" data-proj-mode-card="kinship_chronicle">
+            <div class="ks-proj-mode-card-head">
+              <span class="ks-proj-mode-title-wrap">
+                <span class="ks-badge-dot" data-slot="badge-dot"></span>
+                <span class="ks-proj-mode-title" data-i18n="mode.kinshipChronicle">关系与家族纪事</span>
+              </span>
+              <span class="ks-proj-mode-entity-pill" data-i18n="mode.kinshipEntity">@家人/挚友</span>
+            </div>
+            <div class="ks-proj-mode-card-desc" data-i18n="mode.kinshipDesc">梳理亲密关系脉络、家族长辈往事、代际传承与相处家风</div>
+            <div class="ks-mode-chain-row" aria-label="5-layer semantic node tags">
+              <span class="ks-mode-tag-pill l1">往事</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l2">心结</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l3">轶事</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l4">转折</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l5">家风</span>
+            </div>
+          </button>
+
+          <button type="button" class="ks-proj-mode-card" role="radio" aria-checked="false" data-proj-mode-card="knowledge_inquiry">
+            <div class="ks-proj-mode-card-head">
+              <span class="ks-proj-mode-title-wrap">
+                <span class="ks-badge-dot" data-slot="badge-dot"></span>
+                <span class="ks-proj-mode-title" data-i18n="mode.knowledgeInquiry">读书与思想漫游</span>
+              </span>
+              <span class="ks-proj-mode-entity-pill" data-i18n="mode.inquiryEntity">@著作/命题</span>
+            </div>
+            <div class="ks-proj-mode-card-desc" data-i18n="mode.inquiryDesc">追踪阅读摘录、哲学思辨、观念交锋与认知迭代演进</div>
+            <div class="ks-mode-chain-row" aria-label="5-layer semantic node tags">
+              <span class="ks-mode-tag-pill l1">摘录</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l2">思辨</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l3">存疑</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l4">新解</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l5">通识</span>
+            </div>
+          </button>
+
+          <button type="button" class="ks-proj-mode-card" role="radio" aria-checked="false" data-proj-mode-card="narrative_engine">
+            <div class="ks-proj-mode-card-head">
+              <span class="ks-proj-mode-title-wrap">
+                <span class="ks-badge-dot" data-slot="badge-dot"></span>
+                <span class="ks-proj-mode-title" data-i18n="mode.narrativeEngine">故事与世界观</span>
+              </span>
+              <span class="ks-proj-mode-entity-pill" data-i18n="mode.narrativeEntity">@角色/地点</span>
+            </div>
+            <div class="ks-proj-mode-card-desc" data-i18n="mode.narrativeDesc">编织小说剧本设定、悬念伏笔、名场面转折与世界底层法则</div>
+            <div class="ks-mode-chain-row" aria-label="5-layer semantic node tags">
+              <span class="ks-mode-tag-pill l1">设定</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l2">伏笔</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l3">脑洞</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l4">名场面</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l5">法则</span>
+            </div>
+          </button>
+        </div>
+        <div class="ks-proj-mode-hint-bar" id="new-proj-mode-hint-bar" data-i18n="mode.decisionOsHint">节点脉络：[经历] → [觉察] → [闪念] → [抉择] → [心法] · 创建后自动生成人生纪实起步模板</div>
+        <select id="new-proj-mode" class="ks-sr-only" tabindex="-1" aria-hidden="true">
+          <option value="decision_os" selected data-i18n="mode.decisionOs">人生与自我成长</option>
+          <option value="kinship_chronicle" data-i18n="mode.kinshipChronicle">关系与家族纪事</option>
+          <option value="knowledge_inquiry" data-i18n="mode.knowledgeInquiry">读书与思想漫游</option>
+          <option value="narrative_engine" data-i18n="mode.narrativeEngine">故事与世界观</option>
+        </select>
+      </div>
       <label class="ks-form-field">
         <span data-i18n="modal.projName">项目名称</span>
-        <input type="text" id="new-proj-name" placeholder="例如：2026 海外业务扩张与合规推演" value="2026 海外业务扩张与合规推演" required />
+        <input type="text" id="new-proj-name" placeholder="例如：2026 人生转折与内在成长纪实" value="2026 人生转折与内在成长纪实" required />
       </label>
       <label class="ks-form-field">
         <span data-i18n="modal.projId">项目标识</span>
-        <input type="text" id="new-proj-id" placeholder="e.g. proj-2026-expansion" value="proj-2026-expansion" required />
-      </label>
-      <label class="ks-form-field">
-        <span data-i18n="modal.projMode">使用场景模板</span>
-        <select id="new-proj-mode">
-          <option value="decision_os" data-i18n="mode.decisionOs">决策与研究推演（商业分析 / 课题论证 / 复盘）</option>
-          <option value="narrative_engine" data-i18n="mode.narrativeEngine">多线叙事与设定（故事大纲 / 世界观 / 剧本）</option>
-          <option value="adr_architect" data-i18n="mode.adrArchitect">技术架构演进（系统设计 / 方案对比 / 故障复盘）</option>
-        </select>
+        <input type="text" id="new-proj-id" placeholder="e.g. proj-2026-life-growth" value="proj-2026-life-growth" required />
       </label>
       <label class="ks-form-field">
         <span data-i18n="modal.projDesc">项目简介</span>
-        <input type="text" id="new-proj-desc" placeholder="例如：核心方案推演、关键假设验证与经验沉淀" value="核心方案推演、关键假设验证与经验沉淀" />
+        <input type="text" id="new-proj-desc" placeholder="例如：记录重要人生经历、内心觉察与关键抉择，沉淀长期受用的人生心法" value="记录重要人生经历、内心觉察与关键抉择，沉淀长期受用的人生心法" />
       </label>
       <div class="ks-modal-footer">
         <button type="button" class="ks-modal-cancel-btn" id="cancel-project-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>

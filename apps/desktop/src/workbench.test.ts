@@ -4,8 +4,10 @@ import test from "node:test";
 import {
   CARD_SLOT_HEIGHT,
   CARD_SLOT_WIDTH,
+  HUMANISTIC_PROJECT_MODES,
   KeystonePiAgentRuntime,
   KeystoneWorkbenchIpcClient,
+  applyCreateProjectModeSelection,
   computeMarkdownLineDiff,
   computeNodeBranchFocusProfile,
   computeProjectSpatialLayout,
@@ -14,10 +16,12 @@ import {
   rasterizeNodeCardToRgba8,
   reassembleMarkdownFrontmatterAndBody,
   renderWorkbenchHudHtml,
+  resolveChineseNodeTypeLabel,
   resolveMutationBeforeAfterMarkdown,
   resolveWhatIfBranchesByPivot,
   resolveWhatIfBranchVisualToken,
   scanKeystoneLineTokens,
+  setActiveEditorDomainMode,
   shouldShowNodeInBranchView,
   splitMarkdownFrontmatterAndBody,
   stepWhatIfViewState,
@@ -3599,10 +3603,90 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     'id="settings-mcp-scope-select"',
     'id="settings-tray-badge-mode-select"',
     'id="settings-tray-menu-status-select"',
+    'id="create-project-modal"',
+    'id="new-proj-mode-cards"',
+    'id="new-proj-mode-hint-bar"',
+    'data-proj-mode-card="decision_os"',
+    'data-proj-mode-card="kinship_chronicle"',
+    'data-proj-mode-card="knowledge_inquiry"',
+    'data-proj-mode-card="narrative_engine"',
   ]) {
     assert.ok(mainRs.includes(requiredId), `main.rs missing ${requiredId}`);
     assert.ok(hudTs.includes(requiredId), `WorkbenchHud.ts missing ${requiredId}`);
   }
+});
+
+test("Humanistic Domain Scenarios: 4 scenario cards, Chinese semantic tags, and CodeMirror Live-Preview pill mapping", () => {
+  // 1. Verify the 4 humanistic scenarios and their 5-layer Chinese semantic tag chains
+  assert.equal(HUMANISTIC_PROJECT_MODES.length, 4);
+  assert.deepEqual(
+    HUMANISTIC_PROJECT_MODES.map((m) => m.modeId),
+    ["decision_os", "kinship_chronicle", "knowledge_inquiry", "narrative_engine"],
+  );
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[0].tagsZh, ["经历", "觉察", "闪念", "抉择", "心法"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[1].tagsZh, ["往事", "心结", "轶事", "转折", "家风"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[2].tagsZh, ["摘录", "思辨", "存疑", "新解", "通识"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[3].tagsZh, ["设定", "伏笔", "脑洞", "名场面", "法则"]);
+
+  // 2. Verify applyCreateProjectModeSelection returns the matched humanistic preset
+  const kinshipPreset = applyCreateProjectModeSelection("kinship_chronicle", false);
+  assert.equal(kinshipPreset.modeId, "kinship_chronicle");
+  assert.equal(kinshipPreset.sampleSlug, "proj-family-chronicle");
+
+  const inquiryPreset = applyCreateProjectModeSelection("knowledge_inquiry", false);
+  assert.equal(inquiryPreset.modeId, "knowledge_inquiry");
+  assert.equal(inquiryPreset.sampleSlug, "proj-reading-inquiry");
+
+  // 3. Verify resolveChineseNodeTypeLabel maps both Chinese and English tags per scenario
+  assert.equal(resolveChineseNodeTypeLabel("fact", "decision_os"), "经历");
+  assert.equal(resolveChineseNodeTypeLabel("note", "decision_os"), "觉察");
+  assert.equal(resolveChineseNodeTypeLabel("idea", "decision_os"), "闪念");
+  assert.equal(resolveChineseNodeTypeLabel("decision", "decision_os"), "抉择");
+  assert.equal(resolveChineseNodeTypeLabel("principle", "decision_os"), "心法");
+
+  assert.equal(resolveChineseNodeTypeLabel("fact", "kinship_chronicle"), "往事");
+  assert.equal(resolveChineseNodeTypeLabel("note", "kinship_chronicle"), "心结");
+  assert.equal(resolveChineseNodeTypeLabel("decision", "kinship_chronicle"), "转折");
+  assert.equal(resolveChineseNodeTypeLabel("principle", "kinship_chronicle"), "家风");
+
+  assert.equal(resolveChineseNodeTypeLabel("fact", "knowledge_inquiry"), "摘录");
+  assert.equal(resolveChineseNodeTypeLabel("note", "knowledge_inquiry"), "思辨");
+  assert.equal(resolveChineseNodeTypeLabel("decision", "knowledge_inquiry"), "新解");
+  assert.equal(resolveChineseNodeTypeLabel("principle", "knowledge_inquiry"), "通识");
+
+  assert.equal(resolveChineseNodeTypeLabel("canon", "narrative_engine"), "设定");
+  assert.equal(resolveChineseNodeTypeLabel("clue", "narrative_engine"), "伏笔");
+  assert.equal(resolveChineseNodeTypeLabel("scene", "narrative_engine"), "名场面");
+  assert.equal(resolveChineseNodeTypeLabel("theme", "narrative_engine"), "法则");
+
+  // Direct Chinese tags are preserved verbatim
+  assert.equal(resolveChineseNodeTypeLabel("往事", "decision_os"), "往事");
+  assert.equal(resolveChineseNodeTypeLabel("思辨", "decision_os"), "思辨");
+  assert.equal(resolveChineseNodeTypeLabel("名场面", "decision_os"), "名场面");
+
+  // 4. Verify CodeMirror 6 Live-Preview scanner tokenizes Chinese semantic node declarations and cursor extraction
+  setActiveEditorDomainMode("kinship_chronicle");
+  const cnTokens = scanKeystoneLineTokens("- [往事] #f-201 @2026-06-18 @外婆 老屋夏夜的长谈", 0);
+  const nodeTypeTok = cnTokens.find((t) => t.kind === "node_type");
+  assert.ok(nodeTypeTok, "Chinese semantic tag [往事] must be tokenized as node_type");
+  assert.equal(nodeTypeTok?.label, "往事");
+  assert.equal(nodeTypeTok?.subkind, "fact");
+
+  const enMappedTokens = scanKeystoneLineTokens("- [decision] #d-202 @2026-06-20 @母亲 主动解开多年误会", 0);
+  const enMappedTok = enMappedTokens.find((t) => t.kind === "node_type");
+  assert.equal(enMappedTok?.label, "转折");
+  assert.equal(enMappedTok?.subkind, "decision");
+  setActiveEditorDomainMode("decision_os");
+
+  const cnDoc = [
+    "# 家族纪事",
+    "- [往事] #f-201 @2026-06-18 @外婆 老屋夏夜的长谈",
+    "  -> causes: #d-202",
+    "- [转折] #d-202 @2026-06-20 @母亲 主动解开多年误会",
+  ].join("\n");
+  assert.equal(extractNodeIdAtCursorLine(cnDoc, 2), "#f-201");
+  assert.equal(extractNodeIdAtCursorLine(cnDoc, 3), "#f-201");
+  assert.equal(extractNodeIdAtCursorLine(cnDoc, 4), "#d-202");
 });
 
 

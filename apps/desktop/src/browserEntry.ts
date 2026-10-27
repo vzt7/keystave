@@ -14,6 +14,8 @@ import {
 import {
   createKeystoneLivePreviewExtension,
   refreshDynamicTokensEffect,
+  resolveChineseNodeTypeLabel,
+  setActiveEditorDomainMode,
   setDynamicEditorTokenRules,
 } from "./codemirrorKeystonePlugin.ts";
 import {
@@ -442,8 +444,22 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "modal.projName": "项目名称",
     "modal.projMode": "适用场景",
     "modal.projDesc": "项目简介",
-    "mode.decisionOs": "综合推演与决策规划",
-    "mode.narrativeEngine": "多线叙事与内容创作",
+    "mode.decisionOs": "人生与自我成长",
+    "mode.decisionOsDesc": "重大抉择复盘、情绪觉察、突破自我设限与沉淀人生心法",
+    "mode.decisionOsEntity": "@人物/阶段",
+    "mode.decisionOsHint": "已选「人生与自我成长」：使用 [经历] → [觉察] → [闪念] → [抉择] → [心法] 组织脉络（同时兼容 [fact] / [decision] 等英文标签）",
+    "mode.kinshipChronicle": "关系与家族纪事",
+    "mode.kinshipDesc": "伴侣挚友羁绊演进、重要约定与心结化解、家族世代往事与家风传承",
+    "mode.kinshipEntity": "@家人/挚友",
+    "mode.kinshipHint": "已选「关系与家族纪事」：使用 [往事] → [心结] → [轶事] → [转折] → [家风] 梳理人际与家族脉络（同时兼容英文标签）",
+    "mode.knowledgeInquiry": "读书与思想漫游",
+    "mode.inquiryDesc": "原典摘录与见闻联结、旧观念证伪迭代、跨书思辨与底层通识构建",
+    "mode.inquiryEntity": "@著作/命题",
+    "mode.inquiryHint": "已选「读书与思想漫游」：使用 [摘录] → [思辨] → [存疑] → [新解] → [通识] 记录阅读与认知迭代（同时兼容英文标签）",
+    "mode.narrativeEngine": "故事与世界观",
+    "mode.narrativeDesc": "小说传记与剧本大纲、人物命运交织、暗线伏笔埋设与平行结局推演",
+    "mode.narrativeEntity": "@角色/地点",
+    "mode.narrativeHint": "已选「故事与世界观」：使用 [设定] → [伏笔] → [脑洞] → [名场面] → [法则] 编织故事脉络（同时兼容英文标签）",
     "mode.adrArchitect": "技术架构与方案演进",
     "modal.createBtn": "创建并进入项目",
     "modal.cancelBtn": "取消",
@@ -818,10 +834,24 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "modal.newProjSubtitle": "Create an isolated workspace for documents, graphs, and scenarios",
     "modal.projId": "Project ID",
     "modal.projName": "Project Name",
-    "modal.projMode": "Template Mode",
+    "modal.projMode": "Scenario Mode",
     "modal.projDesc": "Project Summary",
-    "mode.decisionOs": "Planning & Decision Analysis",
-    "mode.narrativeEngine": "Narrative & Worldbuilding",
+    "mode.decisionOs": "Life & Inner Growth",
+    "mode.decisionOsDesc": "Review major life decisions, emotional awareness, and inner principles",
+    "mode.decisionOsEntity": "@People/Stage",
+    "mode.decisionOsHint": "Selected Life & Inner Growth: Organizes nodes as [经历] → [觉察] → [闪念] → [抉择] → [心法] (compatible with English tags)",
+    "mode.kinshipChronicle": "Relationships & Family Chronicle",
+    "mode.kinshipDesc": "Track close relationships, shared promises, family history, and heritage",
+    "mode.kinshipEntity": "@Family/Friends",
+    "mode.kinshipHint": "Selected Relationships & Family: Uses [往事] → [心结] → [轶事] → [转折] → [家风] (compatible with English tags)",
+    "mode.knowledgeInquiry": "Reading & Philosophical Inquiry",
+    "mode.inquiryDesc": "Connect reading excerpts, falsify outdated beliefs, and distill core wisdom",
+    "mode.inquiryEntity": "@Book/Concept",
+    "mode.inquiryHint": "Selected Reading & Inquiry: Uses [摘录] → [思辨] → [存疑] → [新解] → [通识] (compatible with English tags)",
+    "mode.narrativeEngine": "Story & Worldbuilding",
+    "mode.narrativeDesc": "Weave multi-thread stories, character arcs, foreshadowing, and world lore",
+    "mode.narrativeEntity": "@Character/Place",
+    "mode.narrativeHint": "Selected Story & Worldbuilding: Uses [设定] → [伏笔] → [脑洞] → [名场面] → [法则] (compatible with English tags)",
     "mode.adrArchitect": "System Architecture & Engineering",
     "modal.createBtn": "Create & Open Project",
     "modal.cancelBtn": "Cancel",
@@ -5695,11 +5725,15 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
 
   const rawProjMode = activeProj?.mode ?? "decision_os";
   const projModeLabel =
-    rawProjMode === "narrative_engine"
-      ? t("mode.narrativeEngine")
-      : rawProjMode === "adr_architect"
-        ? t("mode.adrArchitect")
-        : t("mode.decisionOs");
+    rawProjMode === "kinship_chronicle"
+      ? t("mode.kinshipChronicle")
+      : rawProjMode === "knowledge_inquiry"
+        ? t("mode.knowledgeInquiry")
+        : rawProjMode === "narrative_engine"
+          ? t("mode.narrativeEngine")
+          : rawProjMode === "adr_architect"
+            ? t("mode.adrArchitect")
+            : t("mode.decisionOs");
 
   const pluginKpis = pluginHost ? pluginHost.evaluateOverviewKpis() : [];
   const pluginKpisHtml = pluginKpis
@@ -6183,6 +6217,10 @@ export function cycleSpatialLayoutAlgorithm(): LayoutAlgorithmId {
 
 function syncWorkspaceUi() {
   if (!SNAP) return;
+
+  const activeProjEntry =
+    SNAP.projects?.find((p) => p.project_id === SNAP?.active_project_id) ?? SNAP.projects?.[0];
+  setActiveEditorDomainMode(activeProjEntry?.mode ?? "decision_os");
 
   const projSelect = document.getElementById("project-select") as HTMLSelectElement | null;
   if (projSelect && SNAP.projects) {
@@ -10911,7 +10949,17 @@ export function setSpatialLayoutAlgorithm(
 
 function resolveSemanticCausalTier(n: NodeSpatialLayout): number {
   const nt = (n.node_type || "").toLowerCase();
-  if (nt === "fact" || nt === "canon" || nt === "incident" || nt === "metric" || n.layer === 1) {
+  if (
+    nt === "fact" ||
+    nt === "canon" ||
+    nt === "incident" ||
+    nt === "metric" ||
+    nt === "经历" ||
+    nt === "往事" ||
+    nt === "摘录" ||
+    nt === "设定" ||
+    n.layer === 1
+  ) {
     return 0;
   }
   if (
@@ -10923,12 +10971,30 @@ function resolveSemanticCausalTier(n: NodeSpatialLayout): number {
     nt === "idea" ||
     nt === "workaround" ||
     nt === "draft" ||
+    nt === "觉察" ||
+    nt === "心结" ||
+    nt === "思辨" ||
+    nt === "伏笔" ||
+    nt === "闪念" ||
+    nt === "轶事" ||
+    nt === "存疑" ||
+    nt === "脑洞" ||
     n.layer === 2 ||
     n.layer === 3
   ) {
     return 1;
   }
-  if (nt === "decision" || nt === "scene" || nt === "adr" || nt === "guideline" || n.layer === 4) {
+  if (
+    nt === "decision" ||
+    nt === "scene" ||
+    nt === "adr" ||
+    nt === "guideline" ||
+    nt === "抉择" ||
+    nt === "转折" ||
+    nt === "新解" ||
+    nt === "名场面" ||
+    n.layer === 4
+  ) {
     return 2;
   }
   if (
@@ -10937,6 +11003,11 @@ function resolveSemanticCausalTier(n: NodeSpatialLayout): number {
     nt === "payoff" ||
     nt === "theme" ||
     nt === "invariant" ||
+    nt === "心法" ||
+    nt === "家风" ||
+    nt === "通识" ||
+    nt === "法则" ||
+    nt === "结果" ||
     n.layer >= 5
   ) {
     return 3;
@@ -16817,11 +16888,17 @@ function render2DWorkflowScene(
       : nodeBranchToken.isWhatIf
         ? nodeBranchToken.textHex
         : "#CBD5E1";
-    ctx.font = `500 9.8px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.font = `500 9.8px "JetBrains Mono", "SF Mono", "PingFang SC", monospace`;
+    const activeProjMode2d =
+      SNAP?.projects.find((p) => p.project_id === SNAP?.active_project_id)?.mode ?? "decision_os";
+    const resolvedType2d =
+      currentLang === "zh"
+        ? resolveChineseNodeTypeLabel(item.node.node_type, activeProjMode2d)
+        : item.node.node_type.toUpperCase();
     const typeAndLayer =
       smoothExpand > 0.35
-        ? `${item.node.node_type.toUpperCase()} · L${item.node.layer}`
-        : item.node.node_type.toUpperCase();
+        ? `${resolvedType2d} · L${item.node.layer}`
+        : resolvedType2d;
     ctx.fillText(typeAndLayer, drawX + 26 + idTextW, drawY + 16);
 
     const dateLabel =
@@ -19164,9 +19241,15 @@ function drawNodeSandboxCaption3D(
 
     const idW = ctx.measureText(`#${cleanId}`).width;
     ctx.fillStyle = "#94A3B8";
-    ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", "PingFang SC", monospace`;
+    const activeProjMode3d =
+      SNAP?.projects.find((p) => p.project_id === SNAP?.active_project_id)?.mode ?? "decision_os";
+    const resolvedType3d =
+      currentLang === "zh"
+        ? resolveChineseNodeTypeLabel(item.node.node_type, activeProjMode3d)
+        : item.node.node_type.toUpperCase();
     ctx.fillText(
-      `${item.node.node_type.toUpperCase()} · L${item.node.layer}`,
+      `${resolvedType3d} · L${item.node.layer}`,
       curX + 25 + idW,
       curY + 15.8,
     );
@@ -20252,9 +20335,127 @@ function renderAndOpenCustomSelectPortal(inst: CustomSelectInstance) {
   snapMenuHoverPillToItem(sharedSelectPortalEl, selectedBtn);
 }
 
+export interface HumanisticProjectModePreset {
+  modeId: "decision_os" | "kinship_chronicle" | "knowledge_inquiry" | "narrative_engine";
+  titleKey: string;
+  descKey: string;
+  entityScopeKey: string;
+  hintKey: string;
+  tagsZh: readonly [string, string, string, string, string];
+  sampleNameZh: string;
+  sampleNameEn: string;
+  sampleSlug: string;
+  sampleDescZh: string;
+  sampleDescEn: string;
+}
+
+export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = [
+  {
+    modeId: "decision_os",
+    titleKey: "mode.decisionOs",
+    descKey: "mode.decisionOsDesc",
+    entityScopeKey: "mode.decisionOsEntity",
+    hintKey: "mode.decisionOsHint",
+    tagsZh: ["经历", "觉察", "闪念", "抉择", "心法"],
+    sampleNameZh: "2026 人生转折与内在成长纪实",
+    sampleNameEn: "2026 Life Transition & Inner Growth",
+    sampleSlug: "proj-2026-life-growth",
+    sampleDescZh: "记录重要人生经历、内心觉察与关键抉择，沉淀长期受用的人生心法",
+    sampleDescEn: "Chronicle key life experiences, inner reflections, and choices into enduring wisdom",
+  },
+  {
+    modeId: "kinship_chronicle",
+    titleKey: "mode.kinshipChronicle",
+    descKey: "mode.kinshipDesc",
+    entityScopeKey: "mode.kinshipEntity",
+    hintKey: "mode.kinshipHint",
+    tagsZh: ["往事", "心结", "轶事", "转折", "家风"],
+    sampleNameZh: "三代家族记忆与亲密关系脉络",
+    sampleNameEn: "Three-Generation Family & Kinship Chronicle",
+    sampleSlug: "proj-family-chronicle",
+    sampleDescZh: "梳理家族长辈往事、亲密关系心结与关系转折，传承温暖家风与相处共识",
+    sampleDescEn: "Trace family memories, relationship knots, and turning points across generations",
+  },
+  {
+    modeId: "knowledge_inquiry",
+    titleKey: "mode.knowledgeInquiry",
+    descKey: "mode.inquiryDesc",
+    entityScopeKey: "mode.inquiryEntity",
+    hintKey: "mode.inquiryHint",
+    tagsZh: ["摘录", "思辨", "存疑", "新解", "通识"],
+    sampleNameZh: "人文经典精读与认知演进漫游",
+    sampleNameEn: "Philosophical Reading & Cognitive Evolution",
+    sampleSlug: "proj-reading-inquiry",
+    sampleDescZh: "追踪跨书目阅读摘录、存疑思辨与观念重构，看清自己的认知如何一步步演进",
+    sampleDescEn: "Map book excerpts, philosophical doubts, and shifting mental models over time",
+  },
+  {
+    modeId: "narrative_engine",
+    titleKey: "mode.narrativeEngine",
+    descKey: "mode.narrativeDesc",
+    entityScopeKey: "mode.narrativeEntity",
+    hintKey: "mode.narrativeHint",
+    tagsZh: ["设定", "伏笔", "脑洞", "名场面", "法则"],
+    sampleNameZh: "奥瑞恩群星纪元：世界观与伏笔手账",
+    sampleNameEn: "Orion Chronicle: Worldbuilding & Story Engine",
+    sampleSlug: "proj-orion-story",
+    sampleDescZh: "编织角色命运、时代设定、草稿脑洞与伏笔回收，防止长篇叙事吃书与时间线穿帮",
+    sampleDescEn: "Weave character arcs, canon lore, foreshadowing, and climax scenes without continuity holes",
+  },
+];
+
+let createProjFieldsManuallyEdited = false;
+
+export function applyCreateProjectModeSelection(
+  modeId: string,
+  updateSampleInputs = false,
+): HumanisticProjectModePreset {
+  const preset =
+    HUMANISTIC_PROJECT_MODES.find((m) => m.modeId === modeId) ?? HUMANISTIC_PROJECT_MODES[0];
+  if (typeof document === "undefined") {
+    return preset;
+  }
+
+  const modeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
+  if (modeSelect && modeSelect.value !== preset.modeId) {
+    modeSelect.value = preset.modeId;
+  }
+
+  document
+    .querySelectorAll<HTMLElement>("#new-proj-mode-cards [data-proj-mode-card]")
+    .forEach((cardEl) => {
+      const isSelected = cardEl.dataset.projModeCard === preset.modeId;
+      cardEl.classList.toggle("active", isSelected);
+      cardEl.setAttribute("aria-checked", isSelected ? "true" : "false");
+    });
+
+  const hintBarEl = document.getElementById("new-proj-mode-hint-bar");
+  if (hintBarEl) {
+    hintBarEl.setAttribute("data-i18n", preset.hintKey);
+    hintBarEl.textContent = t(preset.hintKey);
+  }
+
+  if (updateSampleInputs && !createProjFieldsManuallyEdited) {
+    const nameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
+    const idInput = document.getElementById("new-proj-id") as HTMLInputElement | null;
+    const descInput = document.getElementById("new-proj-desc") as HTMLInputElement | null;
+    if (nameInput) {
+      nameInput.value = currentLang === "zh" ? preset.sampleNameZh : preset.sampleNameEn;
+    }
+    if (idInput) {
+      idInput.value = preset.sampleSlug;
+    }
+    if (descInput) {
+      descInput.value = currentLang === "zh" ? preset.sampleDescZh : preset.sampleDescEn;
+    }
+  }
+
+  return preset;
+}
+
 function upgradeSelectToCustomSelect(selectEl: HTMLSelectElement | null) {
   if (!selectEl || customSelectRegistry.has(selectEl)) return;
-  if (selectEl.style.display === "none") return;
+  if (selectEl.style.display === "none" || selectEl.classList.contains("ks-sr-only")) return;
 
   const wrapEl = document.createElement("div");
   wrapEl.className = `ks-custom-select${selectEl.classList.contains("ks-select") ? " ks-cs-inline" : ""}`;
@@ -20315,7 +20516,6 @@ function initCustomSelectsAndMenuHoverTransitions() {
     "project-select",
     "tray-project-select",
     "whatif-pivot-select",
-    "new-proj-mode",
     "new-doc-linked-case",
     "lang-select",
     "settings-theme-select",
@@ -20565,12 +20765,37 @@ if (typeof window !== "undefined") {
   const createProjModal = document.getElementById("create-project-modal");
   const closeProjModalBtn = document.getElementById("close-project-modal-btn");
   const createProjForm = document.getElementById("create-project-form") as HTMLFormElement | null;
+  const newProjNameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
+  const newProjIdInput = document.getElementById("new-proj-id") as HTMLInputElement | null;
+  const newProjDescInput = document.getElementById("new-proj-desc") as HTMLInputElement | null;
+  const newProjModeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
+
+  [newProjNameInput, newProjIdInput, newProjDescInput].forEach((inp) => {
+    inp?.addEventListener("input", () => {
+      createProjFieldsManuallyEdited = true;
+    });
+  });
+
+  document
+    .querySelectorAll<HTMLElement>("#new-proj-mode-cards [data-proj-mode-card]")
+    .forEach((cardEl) => {
+      cardEl.addEventListener("click", () => {
+        const modeId = cardEl.dataset.projModeCard || "decision_os";
+        applyCreateProjectModeSelection(modeId, true);
+      });
+    });
+
+  newProjModeSelect?.addEventListener("change", () => {
+    applyCreateProjectModeSelection(newProjModeSelect.value || "decision_os", true);
+  });
 
   if (newProjBtn && createProjModal) {
     newProjBtn.onclick = () => {
+      createProjFieldsManuallyEdited = false;
+      const curMode = newProjModeSelect?.value || "decision_os";
+      applyCreateProjectModeSelection(curMode, true);
       createProjModal.classList.add("open");
-      const nameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
-      nameInput?.focus();
+      newProjNameInput?.focus();
     };
   }
   if (closeProjModalBtn && createProjModal) {

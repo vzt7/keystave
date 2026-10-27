@@ -408,8 +408,25 @@ impl WorkbenchController {
         let slug = clean_slug.trim_matches('-');
         let slug = if slug.is_empty() { "new-case" } else { slug };
         let rel_path = format!("cases/{slug}.md");
+        let active_summary = read_project_summary(
+            self.vault.root(),
+            &self.active_project_id,
+            &self.active_project_id,
+        );
+        let active_mode = match active_summary.mode.as_str() {
+            "kinship_chronicle" | "knowledge_inquiry" | "narrative_engine" | "adr_architect" => {
+                active_summary.mode.as_str()
+            }
+            _ => "decision_os",
+        };
+        let (track, first_tag, first_text) = match active_mode {
+            "kinship_chronicle" => ("Kinship-Lineage", "往事", "初始往事与重要交集记录"),
+            "knowledge_inquiry" => ("Inquiry-Stream", "摘录", "初始原典摘录或见闻记录"),
+            "narrative_engine" => ("Main-Storyline", "设定", "初始时代背景与正史设定记录"),
+            _ => ("Core-Track", "经历", "初始关键经历与事实记录"),
+        };
         let template = format!(
-            "---\ncase_id: {slug}\ntitle: \"{title}\"\nmode: decision_os\ntrack: Core-Business\ntags: [draft]\nstatus: active\n---\n\n# {title}\n\n## 核心脉络\n- [fact] #f-001 @2026-10-15 初始背景事实记录\n"
+            "---\ncase_id: {slug}\ntitle: \"{title}\"\nmode: {active_mode}\ntrack: {track}\ntags: [draft]\nstatus: active\n---\n\n# {title}\n\n## 核心脉络\n- [{first_tag}] #f-001 @2026-10-15 {first_text}\n"
         );
         self.save_markdown_file(&rel_path, &template)
     }
@@ -438,13 +455,8 @@ impl WorkbenchController {
             .map(|f| f.rel_path.clone())
             .unwrap_or_else(|| "cases/initial-case.md".to_string());
 
-        let proj_summary = read_project_summary(&target_root, &clean_id, &clean_id);
-        let matched_theme_id = match proj_summary.mode.as_str() {
-            "narrative_engine" => "glass",
-            "adr_architect" => "terrain",
-            _ => "maquette",
-        };
-        if let Ok(theme) = VisualTheme::load_from_vault(next_vault.root(), matched_theme_id) {
+        let current_theme_id = self.renderer.theme.id.clone();
+        if let Ok(theme) = VisualTheme::load_from_vault(next_vault.root(), &current_theme_id) {
             self.renderer.apply_theme(theme);
         }
 
@@ -468,7 +480,8 @@ impl WorkbenchController {
     ) -> Result<WorkbenchHudSnapshot> {
         let slug = sanitize_slug(project_id, "new-project");
         let valid_mode = match mode {
-            "decision_os" | "narrative_engine" | "adr_architect" => mode,
+            "decision_os" | "kinship_chronicle" | "knowledge_inquiry" | "narrative_engine"
+            | "adr_architect" => mode,
             _ => "decision_os",
         };
         let target_root = self
@@ -485,12 +498,23 @@ impl WorkbenchController {
 
         write_project_meta_json(&target_root, &slug, name, valid_mode, description)?;
 
-        // Seed an initial Case if no custom case exists
+        // Seed a mode-matched initial Case if no custom case exists
         let starter_case = target_root.join("cases").join("01-kickoff.md");
         if !starter_case.exists() {
-            let md = format!(
-                "---\ncase_id: 01-kickoff\ntitle: \"{name} · 核心立项脉络\"\nmode: {valid_mode}\ntrack: Core-Track\ntags: [kickoff, project]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 核心立项脉络\n\n## 初始设定与因果推演\n- [fact] #f-101 @2026-06-17 @ProjectLead 项目启动与核心边界确立\n  -> links: #prin-001\n- [note] #n-102 @2026-06-18 @ProjectLead 关键假设：初期资源可支撑双线并行验证\n  <- causes: #f-101\n- [decision] #d-103 @2026-06-19 @ProjectLead 决策：锁定第一阶段里程碑并建立复盘基线\n  <- causes: #n-102\n"
-            );
+            let md = match valid_mode {
+                "kinship_chronicle" => format!(
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 羁绊与岁月纪事\"\nmode: {valid_mode}\ntrack: Kinship-Lineage\ntags: [family, relationship]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 羁绊与岁月纪事\n\n## 重要往事与关系脉络\n- [往事] #f-101 @2026-06-17 @家人 记录一段难忘的共同经历或长辈口述往事\n  -> links: #prin-001\n- [心结] #n-102 @2026-06-18 @家人 关系体悟：看见彼此言行背后的善意与牵挂\n  <- causes: #f-101\n- [转折] #d-103 @2026-06-19 @家人 重要约定：坦诚沟通后达成新的默契与承诺\n  <- causes: #n-102\n"
+                ),
+                "knowledge_inquiry" => format!(
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 阅读与思辨札记\"\nmode: {valid_mode}\ntrack: Inquiry-Stream\ntags: [reading, philosophy]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 阅读与思辨札记\n\n## 原典摘录与认知迭代\n- [摘录] #f-101 @2026-06-17 @核心命题 记录触动思考的原典段落或现实见闻\n  -> links: #prin-001\n- [思辨] #n-102 @2026-06-18 @核心命题 跨书联结：将书中洞见与过往经验对照印证\n  <- causes: #f-101\n- [新解] #d-103 @2026-06-19 @核心命题 认知更新：修正旧有偏见并沉淀阶段性定论\n  <- causes: #n-102\n"
+                ),
+                "narrative_engine" => format!(
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 序章与命运脉络\"\nmode: {valid_mode}\ntrack: Main-Storyline\ntags: [story, worldbuilding]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 序章与命运脉络\n\n## 时代背景与暗线铺陈\n- [设定] #f-101 @2026-06-17 @主角 确立故事开篇的时代背景与核心人物处境\n  -> links: #prin-001\n- [伏笔] #n-102 @2026-06-18 @主角 埋下影响后续命运走向的关键悬念与暗线\n  <- causes: #f-101\n- [名场面] #d-103 @2026-06-19 @主角 第一幕高潮：主角做出无法回头的宿命抉择\n  <- causes: #n-102\n"
+                ),
+                _ => format!(
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 成长与抉择脉络\"\nmode: {valid_mode}\ntrack: Life-Growth\ntags: [growth, reflection]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 成长与抉择脉络\n\n## 关键境遇与内在觉察\n- [经历] #f-101 @2026-06-17 @自己 记录当下的真实处境与核心触发时刻\n  -> links: #prin-001\n- [觉察] #n-102 @2026-06-18 @自己 内在觉察：区分外界期待与自己内心真正看重的价值\n  <- causes: #f-101\n- [抉择] #d-103 @2026-06-19 @自己 关键抉择：迈出第一步行动并记录后续身心反馈\n  <- causes: #n-102\n"
+                ),
+            };
             fs::write(&starter_case, md.as_bytes())?;
             let _ = vault.sync_file(&starter_case);
         }
@@ -1215,10 +1239,11 @@ impl WorkbenchController {
         self.snapshot_state()
     }
 
-    /// IPC 19E: Switches the active project's epistemic domain mode (`decision_os`, `adr_architect`, `root_cause`) from the System Tray.
+    /// IPC 19E: Switches the active project's epistemic domain mode (`decision_os`, `kinship_chronicle`, `knowledge_inquiry`, `narrative_engine`, `adr_architect`, `root_cause`) from the System Tray.
     pub fn set_active_project_mode(&mut self, mode: &str) -> Result<WorkbenchHudSnapshot> {
         let valid_mode = match mode.trim() {
-            "decision_os" | "adr_architect" | "root_cause" => mode.trim(),
+            "decision_os" | "kinship_chronicle" | "knowledge_inquiry" | "narrative_engine"
+            | "adr_architect" | "root_cause" => mode.trim(),
             _ => "decision_os",
         };
         let meta = read_project_summary(

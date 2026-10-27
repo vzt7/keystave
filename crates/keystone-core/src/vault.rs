@@ -216,6 +216,14 @@ impl Vault {
             templates::MODE_DECISION_OS_YML,
         )?;
         write_if_missing(
+            &modes_dir.join("kinship_chronicle.yml"),
+            templates::MODE_KINSHIP_CHRONICLE_YML,
+        )?;
+        write_if_missing(
+            &modes_dir.join("knowledge_inquiry.yml"),
+            templates::MODE_KNOWLEDGE_INQUIRY_YML,
+        )?;
+        write_if_missing(
             &modes_dir.join("narrative_engine.yml"),
             templates::MODE_NARRATIVE_ENGINE_YML,
         )?;

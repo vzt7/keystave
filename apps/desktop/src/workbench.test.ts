@@ -3469,6 +3469,32 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   });
   assert.equal(trayState.activeProjectId, "proj-chronos-novel");
 
+  // Default MCP project scope is "all" (agent can choose any project), and tray status display is hidden ("none" / false)
+  assert.equal(trayState.mcpProjectScope, "all");
+  assert.equal(trayState.trayIconStatusMode, "none");
+  assert.equal(trayState.trayMenuShowStatus, false);
+
+  trayState = stepSystemTrayRuntimeState(trayState, {
+    type: "set_mcp_project_scope",
+    scope: "proj-2025-venture",
+  });
+  assert.equal(trayState.mcpProjectScope, "proj-2025-venture");
+  assert.equal(trayState.activeProjectId, "proj-2025-venture");
+
+  trayState = stepSystemTrayRuntimeState(trayState, {
+    type: "set_mcp_project_scope",
+    scope: "all",
+  });
+  assert.equal(trayState.mcpProjectScope, "all");
+
+  trayState = stepSystemTrayRuntimeState(trayState, {
+    type: "configure_tray_display",
+    iconStatusMode: "mcp_calls",
+    menuShowStatus: true,
+  });
+  assert.equal(trayState.trayIconStatusMode, "mcp_calls");
+  assert.equal(trayState.trayMenuShowStatus, true);
+
   trayState = stepSystemTrayRuntimeState(trayState, { type: "wake_workbench" });
   assert.equal(trayState.runtimeMode, "workbench");
   assert.equal(trayState.gpuRenderingSuspended, false);
@@ -3483,7 +3509,28 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.equal(snap.system_tray?.window_visible, false);
   assert.equal(snap.system_tray?.desktop_shell_released, true);
   assert.equal(snap.system_tray?.close_to_tray_enabled, true);
+  assert.equal(snap.system_tray?.mcp_project_scope, "all");
+  assert.equal(snap.system_tray?.tray_icon_status_mode, "none");
+  assert.equal(snap.system_tray?.tray_menu_show_status, false);
   assert.equal(snap.latest_frame.frame_time_micros, 0);
+
+  snap = await client.setMcpProjectScope("proj-2025-venture");
+  assert.equal(snap.system_tray?.mcp_project_scope, "proj-2025-venture");
+  snap = await client.setMcpProjectScope("all");
+  assert.equal(snap.system_tray?.mcp_project_scope, "all");
+
+  snap = await client.configureSystemTrayDisplay({
+    icon_status_mode: "mode",
+    menu_show_status: true,
+  });
+  assert.equal(snap.system_tray?.tray_icon_status_mode, "mode");
+  assert.equal(snap.system_tray?.tray_menu_show_status, true);
+  snap = await client.configureSystemTrayDisplay({
+    icon_status_mode: "none",
+    menu_show_status: false,
+  });
+  assert.equal(snap.system_tray?.tray_icon_status_mode, "none");
+  assert.equal(snap.system_tray?.tray_menu_show_status, false);
 
   snap = await client.setCloseToTrayEnabled(false);
   assert.equal(snap.system_tray?.close_to_tray_enabled, false);
@@ -3547,11 +3594,16 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     'id="ks-system-tray-popover"',
     'id="tray-toggle-runtime-mode-btn"',
     'id="tray-project-select"',
+    'id="tray-status-block"',
     'id="tray-test-mcp-btn"',
     'id="ks-lightweight-mcp-hud"',
     'id="lightweight-wake-workbench-btn"',
     'id="settings-mcp-runtime-strip"',
     'id="settings-enter-lightweight-btn"',
+    'id="settings-tray-config-group"',
+    'id="settings-mcp-scope-select"',
+    'id="settings-tray-badge-mode-select"',
+    'id="settings-tray-menu-status-select"',
   ]) {
     assert.ok(mainRs.includes(requiredId), `main.rs missing ${requiredId}`);
     assert.ok(hudTs.includes(requiredId), `WorkbenchHud.ts missing ${requiredId}`);

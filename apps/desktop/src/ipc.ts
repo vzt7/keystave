@@ -1,6 +1,7 @@
 import type {
   AppRuntimeMode,
   SystemTrayStatusSnapshot,
+  TrayIconStatusMode,
   ViewportDimension,
   VisualThemeId,
   WhatIfBranchDetail,
@@ -792,6 +793,54 @@ export class KeystoneWorkbenchIpcClient {
   }
 
   /**
+   * IPC 16g: `set_mcp_project_scope({ scope: 'all' | '<project_id>' })`
+   */
+  public async setMcpProjectScope(scope: string): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("set_mcp_project_scope", { scope });
+    }
+    const normalized = scope.trim() || "all";
+    const prevTray = this.state.system_tray ?? createDefaultSystemTraySnapshot();
+    this.state = {
+      ...this.state,
+      vault_name: normalized === "all" ? this.state.vault_name : normalized,
+      system_tray: {
+        ...prevTray,
+        mcp_project_scope: normalized,
+      },
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 16h: `configure_system_tray_display({ icon_status_mode?, menu_show_status?, mcp_project_scope? })`
+   */
+  public async configureSystemTrayDisplay(params: {
+    icon_status_mode?: TrayIconStatusMode;
+    menu_show_status?: boolean;
+    mcp_project_scope?: string;
+  }): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("configure_system_tray_display", params);
+    }
+    const prevTray = this.state.system_tray ?? createDefaultSystemTraySnapshot();
+    const nextScope = params.mcp_project_scope?.trim() || prevTray.mcp_project_scope || "all";
+    this.state = {
+      ...this.state,
+      vault_name: nextScope === "all" ? this.state.vault_name : nextScope,
+      system_tray: {
+        ...prevTray,
+        mcp_project_scope: nextScope,
+        tray_icon_status_mode:
+          params.icon_status_mode ?? prevTray.tray_icon_status_mode ?? "none",
+        tray_menu_show_status:
+          params.menu_show_status ?? prevTray.tray_menu_show_status ?? false,
+      },
+    };
+    return this.state;
+  }
+
+  /**
    * IPC 17: `dispatch_builtin_mcp_rpc({ agent_name?, rpc })`
    */
   public async dispatchBuiltinMcpRpc(params: {
@@ -905,6 +954,9 @@ export function createDefaultSystemTraySnapshot(): SystemTrayStatusSnapshot {
     window_visible: true,
     desktop_shell_released: false,
     close_to_tray_enabled: true,
+    mcp_project_scope: "all",
+    tray_icon_status_mode: "none",
+    tray_menu_show_status: false,
     gpu_rendering_suspended: false,
     builtin_mcp_active: true,
     builtin_mcp_stdio_cmd: 'keystone-desktop-tauri --mcp --vault "./my-universe"',

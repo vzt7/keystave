@@ -106,6 +106,9 @@ pub struct SystemTrayStatusSnapshot {
     pub window_visible: bool,
     pub desktop_shell_released: bool,
     pub close_to_tray_enabled: bool,
+    pub mcp_project_scope: String,
+    pub tray_icon_status_mode: String,
+    pub tray_menu_show_status: bool,
     pub gpu_rendering_suspended: bool,
     pub builtin_mcp_active: bool,
     pub builtin_mcp_stdio_cmd: String,
@@ -155,6 +158,9 @@ pub struct WorkbenchController {
     pub active_file_path: String,
     pub runtime_mode: AppRuntimeMode,
     pub close_to_tray_enabled: bool,
+    pub mcp_project_scope: String,
+    pub tray_icon_status_mode: String,
+    pub tray_menu_show_status: bool,
     pub http_port: u16,
     pub mcp_call_count: usize,
     pub last_mcp_tool: Option<String>,
@@ -179,6 +185,9 @@ impl WorkbenchController {
             .map(|f| f.rel_path.clone())
             .unwrap_or_else(|| "cases/2025-w-partnership.md".to_string());
 
+        let (persisted_scope, persisted_icon_mode, persisted_menu_status) =
+            read_tray_config_json(&primary_root);
+
         Ok(Self {
             primary_root,
             active_project_id: "proj-2025-venture".to_string(),
@@ -190,6 +199,9 @@ impl WorkbenchController {
             active_file_path: default_file,
             runtime_mode: AppRuntimeMode::Workbench,
             close_to_tray_enabled: true,
+            mcp_project_scope: persisted_scope,
+            tray_icon_status_mode: persisted_icon_mode,
+            tray_menu_show_status: persisted_menu_status,
             http_port: 4319,
             mcp_call_count: 0,
             last_mcp_tool: None,
@@ -1159,6 +1171,9 @@ impl WorkbenchController {
             window_visible: !is_headless,
             desktop_shell_released: is_headless,
             close_to_tray_enabled: self.close_to_tray_enabled,
+            mcp_project_scope: self.mcp_project_scope.clone(),
+            tray_icon_status_mode: self.tray_icon_status_mode.clone(),
+            tray_menu_show_status: self.tray_menu_show_status,
             gpu_rendering_suspended: is_headless,
             builtin_mcp_active: true,
             builtin_mcp_stdio_cmd: format!(
@@ -1228,8 +1243,66 @@ impl WorkbenchController {
         self.snapshot_state()
     }
 
+    /// IPC 19G: Sets the MCP project hosting scope (`"all"` for Agent-chosen multi-project access, or `"<project_id>"` to pin to a single project).
+    pub fn set_mcp_project_scope(&mut self, scope: &str) -> Result<WorkbenchHudSnapshot> {
+        let trimmed = scope.trim();
+        if trimmed.is_empty() || trimmed == "all" {
+            self.mcp_project_scope = "all".to_string();
+        } else {
+            self.mcp_project_scope = trimmed.to_string();
+            if self.active_project_id != trimmed {
+                let _ = self.switch_project(trimmed);
+            }
+        }
+        let _ = write_tray_config_json(
+            &self.primary_root,
+            &self.mcp_project_scope,
+            &self.tray_icon_status_mode,
+            self.tray_menu_show_status,
+        );
+        self.snapshot_state()
+    }
+
+    /// IPC 19H: Configures System Tray icon badge mode (`"none" | "mode" | "mcp_calls" | "stale_nodes" | "project"`),
+    /// optional dropdown menu status rows (`menu_show_status`), and optional `mcp_project_scope`.
+    pub fn configure_system_tray_display(
+        &mut self,
+        icon_status_mode: Option<&str>,
+        menu_show_status: Option<bool>,
+        mcp_project_scope: Option<&str>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        if let Some(raw_mode) = icon_status_mode {
+            let valid = match raw_mode.trim() {
+                "none" | "mode" | "mcp_calls" | "stale_nodes" | "project" => raw_mode.trim(),
+                _ => "none",
+            };
+            self.tray_icon_status_mode = valid.to_string();
+        }
+        if let Some(show_status) = menu_show_status {
+            self.tray_menu_show_status = show_status;
+        }
+        if let Some(scope) = mcp_project_scope {
+            let trimmed = scope.trim();
+            if trimmed.is_empty() || trimmed == "all" {
+                self.mcp_project_scope = "all".to_string();
+            } else {
+                self.mcp_project_scope = trimmed.to_string();
+                if self.active_project_id != trimmed {
+                    let _ = self.switch_project(trimmed);
+                }
+            }
+        }
+        let _ = write_tray_config_json(
+            &self.primary_root,
+            &self.mcp_project_scope,
+            &self.tray_icon_status_mode,
+            self.tray_menu_show_status,
+        );
+        self.snapshot_state()
+    }
+
     /// IPC 20: Dispatches a built-in Headless MCP JSON-RPC 2.0 request (`initialize`, `ping`, `tools/list`, `tools/call`)
-    /// directly against the active project's Vault while updating System Tray telemetry and scene layout.
+    /// directly against the active or Agent-selected project's Vault while updating System Tray telemetry and scene layout.
     pub fn dispatch_builtin_mcp_rpc(
         &mut self,
         rpc_payload: Value,
@@ -1256,7 +1329,70 @@ impl WorkbenchController {
             method.clone()
         };
 
-        let resp = handle_rpc_value(&mut self.vault, &rpc_payload, &channel);
+        // Route project according to `mcp_project_scope`:
+        // - If `"all"` (default), allow the external Agent to pass `arguments.project_id` to select any project.
+        // - If pinned to a specific `<project_id>`, strictly enforce that project Vault.
+        if self.mcp_project_scope == "all" {
+            if method == "tools/call" {
+                if let Some(requested_pid) = rpc_payload
+                    .get("params")
+                    .and_then(|p| p.get("arguments"))
+                    .and_then(|a| a.get("project_id"))
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty() && *s != "all")
+                {
+                    if requested_pid != self.active_project_id {
+                        let _ = self.switch_project(requested_pid);
+                    }
+                }
+            }
+        } else if self.active_project_id != self.mcp_project_scope {
+            let pinned = self.mcp_project_scope.clone();
+            let _ = self.switch_project(&pinned);
+        }
+
+        let mut resp = handle_rpc_value(&mut self.vault, &rpc_payload, &channel);
+
+        // Enrich `keystone_overview` with `mcp_project_scope`, `active_project_id`, and `available_projects`
+        // so Agents can discover all projects when `mcp_project_scope == "all"`, or see only the pinned project.
+        if tool_label == "keystone_overview" {
+            if let Ok(ov) = self.vault.overview() {
+                let all_projects = list_projects_in_workspace(&self.primary_root, &ov);
+                let visible_projects: Vec<ProjectSummary> = if self.mcp_project_scope == "all" {
+                    all_projects
+                } else {
+                    all_projects
+                        .into_iter()
+                        .filter(|p| p.project_id == self.mcp_project_scope)
+                        .collect()
+                };
+                if let Some(result_obj) = resp.result.as_mut().and_then(|v| v.as_object_mut()) {
+                    if let Some(structured) = result_obj.get_mut("structuredContent") {
+                        if let Some(s_obj) = structured.as_object_mut() {
+                            s_obj.insert(
+                                "mcp_project_scope".to_string(),
+                                serde_json::json!(self.mcp_project_scope),
+                            );
+                            s_obj.insert(
+                                "active_project_id".to_string(),
+                                serde_json::json!(self.active_project_id),
+                            );
+                            s_obj.insert(
+                                "available_projects".to_string(),
+                                serde_json::to_value(&visible_projects).unwrap_or_default(),
+                            );
+                        }
+                        let pretty = serde_json::to_string_pretty(structured).unwrap_or_default();
+                        result_obj.insert(
+                            "content".to_string(),
+                            serde_json::json!([{ "type": "text", "text": pretty }]),
+                        );
+                    }
+                }
+            }
+        }
+
         self.mcp_call_count += 1;
         self.last_mcp_tool = Some(tool_label);
         self.last_mcp_agent = Some(channel);
@@ -1376,6 +1512,59 @@ pub fn write_project_meta_json(
     fs::write(
         ks_dir.join("project.json"),
         serde_json::to_string_pretty(&meta)?,
+    )?;
+    Ok(())
+}
+
+fn read_tray_config_json(primary_root: &Path) -> (String, String, bool) {
+    let cfg_path = primary_root.join(".keystone").join("tray-config.json");
+    if let Ok(raw) = fs::read_to_string(&cfg_path) {
+        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            let scope = val
+                .get("mcp_project_scope")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("all")
+                .to_string();
+            let icon_mode = val
+                .get("tray_icon_status_mode")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| {
+                    matches!(
+                        *s,
+                        "none" | "mode" | "mcp_calls" | "stale_nodes" | "project"
+                    )
+                })
+                .unwrap_or("none")
+                .to_string();
+            let menu_status = val
+                .get("tray_menu_show_status")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            return (scope, icon_mode, menu_status);
+        }
+    }
+    ("all".to_string(), "none".to_string(), false)
+}
+
+fn write_tray_config_json(
+    primary_root: &Path,
+    mcp_project_scope: &str,
+    tray_icon_status_mode: &str,
+    tray_menu_show_status: bool,
+) -> Result<()> {
+    let ks_dir = primary_root.join(".keystone");
+    fs::create_dir_all(&ks_dir)?;
+    let payload = serde_json::json!({
+        "mcp_project_scope": mcp_project_scope,
+        "tray_icon_status_mode": tray_icon_status_mode,
+        "tray_menu_show_status": tray_menu_show_status,
+    });
+    fs::write(
+        ks_dir.join("tray-config.json"),
+        serde_json::to_string_pretty(&payload)?,
     )?;
     Ok(())
 }

@@ -331,7 +331,10 @@ fn copy_text_to_system_clipboard(text: &str) {
     }
 }
 
-fn build_tray_context_menu(snap: &Value, desktop_mounted: bool) -> Result<(Menu, String, String)> {
+fn build_tray_context_menu(
+    snap: &Value,
+    desktop_mounted: bool,
+) -> Result<(Menu, Option<String>, String)> {
     let active_project_id = snap
         .get("active_project_id")
         .and_then(|v| v.as_str())
@@ -346,11 +349,6 @@ fn build_tray_context_menu(snap: &Value, desktop_mounted: bool) -> Result<(Menu,
         .find(|p| p.get("project_id").and_then(|v| v.as_str()) == Some(active_project_id))
         .and_then(|p| p.get("name").and_then(|v| v.as_str()))
         .unwrap_or(active_project_id);
-    let active_domain_mode = projects
-        .iter()
-        .find(|p| p.get("project_id").and_then(|v| v.as_str()) == Some(active_project_id))
-        .and_then(|p| p.get("mode").and_then(|v| v.as_str()))
-        .unwrap_or("decision_os");
 
     let nodes = snap
         .get("scene")
@@ -360,7 +358,6 @@ fn build_tray_context_menu(snap: &Value, desktop_mounted: bool) -> Result<(Menu,
         .unwrap_or_default();
     let mut active_cnt = 0usize;
     let mut stale_cnt = 0usize;
-    let mut falsified_cnt = 0usize;
     for n in &nodes {
         if n.get("branch_id")
             .and_then(|v| v.as_str())
@@ -371,7 +368,7 @@ fn build_tray_context_menu(snap: &Value, desktop_mounted: bool) -> Result<(Menu,
         }
         match n.get("status").and_then(|v| v.as_str()).unwrap_or("active") {
             "stale" => stale_cnt += 1,
-            "falsified" => falsified_cnt += 1,
+            "falsified" => {}
             _ => active_cnt += 1,
         }
     }
@@ -384,76 +381,64 @@ fn build_tray_context_menu(snap: &Value, desktop_mounted: bool) -> Result<(Menu,
         .get("mcp_call_count")
         .and_then(|v| v.as_u64())
         .unwrap_or(0);
-    let last_tool = tray_snap
-        .get("last_mcp_tool")
-        .and_then(|v| v.as_str())
-        .unwrap_or("暂无调用");
-    let last_agent = tray_snap
-        .get("last_mcp_agent")
-        .and_then(|v| v.as_str())
-        .unwrap_or("-");
     let http_endpoint = tray_snap
         .get("builtin_mcp_http_endpoint")
         .and_then(|v| v.as_str())
         .unwrap_or("http://127.0.0.1:4319/api/mcp");
-    let close_to_tray = tray_snap
-        .get("close_to_tray_enabled")
+    let mcp_project_scope = tray_snap
+        .get("mcp_project_scope")
+        .and_then(|v| v.as_str())
+        .unwrap_or("all");
+    let tray_icon_status_mode = tray_snap
+        .get("tray_icon_status_mode")
+        .and_then(|v| v.as_str())
+        .unwrap_or("none");
+    let tray_menu_show_status = tray_snap
+        .get("tray_menu_show_status")
         .and_then(|v| v.as_bool())
-        .unwrap_or(true);
+        .unwrap_or(false);
 
-    let mode_status_line = if desktop_mounted {
-        "● 运行状态：完整桌面工作台 (Desktop 窗口已挂载)"
+    let scope_display_label = if mcp_project_scope == "all" {
+        "全部项目 (Agent 自选)".to_string()
     } else {
-        "● 运行状态：轻量纯 MCP 后台 (Desktop 窗口已释放)"
+        let pinned_name = projects
+            .iter()
+            .find(|p| p.get("project_id").and_then(|v| v.as_str()) == Some(mcp_project_scope))
+            .and_then(|p| p.get("name").and_then(|v| v.as_str()))
+            .unwrap_or(mcp_project_scope);
+        format!("{pinned_name} (固定)")
     };
 
     let menu = Menu::new();
 
-    // 1. Live Status Header
-    let hdr_item = MenuItem::with_id(
-        "tray_hdr_title",
-        "Keystone 外置认识论法庭 · 内置 MCP 服务",
-        false,
-        None,
-    );
-    let status_item = MenuItem::with_id("tray_hdr_mode", mode_status_line, false, None);
-    let proj_item = MenuItem::with_id(
-        "tray_hdr_project",
-        format!("当前托管项目：{active_project_name} ({active_project_id})"),
-        false,
-        None,
-    );
-    let metrics_item = MenuItem::with_id(
-        "tray_hdr_metrics",
-        format!("法庭节点：{active_cnt} 有效 · {stale_cnt} 待重验(stale) · {falsified_cnt} 已证伪"),
-        false,
-        None,
-    );
-    let mcp_stats_item = MenuItem::with_id(
-        "tray_hdr_mcp",
-        format!("MCP 调用：累计 {mcp_calls} 次 · 最近：{last_tool} ({last_agent})"),
-        false,
-        None,
-    );
-    let endpoint_item = MenuItem::with_id(
-        "tray_hdr_endpoint",
-        format!("HTTP 端点：{http_endpoint}"),
-        false,
-        None,
-    );
-    let _ = menu.append(&hdr_item);
-    let _ = menu.append(&status_item);
-    let _ = menu.append(&proj_item);
-    let _ = menu.append(&metrics_item);
-    let _ = menu.append(&mcp_stats_item);
-    let _ = menu.append(&endpoint_item);
-    let _ = menu.append(&PredefinedMenuItem::separator());
+    // Optional status header (hidden by default; configurable in Settings)
+    if tray_menu_show_status {
+        let status_item = MenuItem::with_id(
+            "tray_hdr_mode",
+            if desktop_mounted {
+                format!("Keystone · 桌面模式 (MCP 调用 {mcp_calls} 次)")
+            } else {
+                format!("Keystone · 轻量模式 (桌面已释放 · MCP 调用 {mcp_calls} 次)")
+            },
+            false,
+            None,
+        );
+        let metrics_item = MenuItem::with_id(
+            "tray_hdr_metrics",
+            format!("托管: {scope_display_label} · {active_cnt} 有效 / {stale_cnt} 待重验"),
+            false,
+            None,
+        );
+        let _ = menu.append(&status_item);
+        let _ = menu.append(&metrics_item);
+        let _ = menu.append(&PredefinedMenuItem::separator());
+    }
 
-    // 2. Wake / Release Mode Controls
+    // 1. Wake / Release Mode Toggle
     let primary_toggle_label = if desktop_mounted {
-        "切换为轻量后台模式 (释放 Desktop 窗口 · 仅驻留 MCP)"
+        "切换为轻量模式 (释放桌面)"
     } else {
-        "唤起完整桌面工作台 (重新挂载 Desktop 窗口与画布)"
+        "唤起桌面工作台"
     };
     let primary_toggle_item = MenuItem::with_id(
         "tray_wake_or_release_toggle",
@@ -461,142 +446,75 @@ fn build_tray_context_menu(snap: &Value, desktop_mounted: bool) -> Result<(Menu,
         true,
         None,
     );
-    let mode_workbench_check = CheckMenuItem::with_id(
-        "tray_mode_workbench",
-        "完整桌面工作台模式 (WebView + 3D 画布)",
-        true,
-        desktop_mounted,
-        None,
-    );
-    let mode_lightweight_check = CheckMenuItem::with_id(
-        "tray_mode_lightweight",
-        "轻量纯 MCP 后台模式 (已释放 Desktop 资源)",
-        true,
-        !desktop_mounted,
-        None,
-    );
     let _ = menu.append(&primary_toggle_item);
-    let _ = menu.append(&mode_workbench_check);
-    let _ = menu.append(&mode_lightweight_check);
-    let _ = menu.append(&PredefinedMenuItem::separator());
 
-    // 3. Project Switcher & Domain Mode Submenus + Basic Config
-    let project_submenu = Submenu::new("切换当前托管项目 (Active Project)", true);
+    // 2. Hosted Project Scope Submenu (Default: All projects, or pin a specific project)
+    let project_submenu = Submenu::new(format!("托管项目: {scope_display_label}"), true);
+    let scope_all_item = CheckMenuItem::with_id(
+        "tray_scope:all",
+        "全部项目 (默认 · 允许 Agent 自主选择)",
+        true,
+        mcp_project_scope == "all",
+        None,
+    );
+    let _ = project_submenu.append(&scope_all_item);
+    let _ = project_submenu.append(&PredefinedMenuItem::separator());
     for proj in &projects {
         if let Some(pid) = proj.get("project_id").and_then(|v| v.as_str()) {
             let pname = proj.get("name").and_then(|v| v.as_str()).unwrap_or(pid);
-            let pnodes = proj.get("node_count").and_then(|v| v.as_u64()).unwrap_or(0);
             let item = CheckMenuItem::with_id(
-                format!("tray_proj:{pid}"),
-                format!("{pname} ({pid}) · {pnodes} 节点"),
+                format!("tray_scope:{pid}"),
+                format!("{pname} ({pid})"),
                 true,
-                pid == active_project_id,
+                mcp_project_scope == pid,
                 None,
             );
             let _ = project_submenu.append(&item);
         }
     }
     let _ = menu.append(&project_submenu);
-
-    let domain_submenu = Submenu::new("切换认识论领域模式 (Domain Mode)", true);
-    let domains = [
-        ("decision_os", "商业决策与风控 (decision_os)"),
-        ("adr_architect", "架构决策与演进 (adr_architect)"),
-        ("root_cause", "故障根因与复盘 (root_cause)"),
-    ];
-    for (d_id, d_label) in domains {
-        let item = CheckMenuItem::with_id(
-            format!("tray_domain:{d_id}"),
-            d_label,
-            true,
-            active_domain_mode == d_id,
-            None,
-        );
-        let _ = domain_submenu.append(&item);
-    }
-    let _ = menu.append(&domain_submenu);
-
-    let close_to_tray_item = CheckMenuItem::with_id(
-        "tray_opt_close_to_tray",
-        "关闭窗口 (×) 时释放至托盘轻量后台 (不退出 MCP)",
-        true,
-        close_to_tray,
-        None,
-    );
-    let _ = menu.append(&close_to_tray_item);
     let _ = menu.append(&PredefinedMenuItem::separator());
 
-    // 4. MCP Quick Management & Court Actions
-    let copy_stdio_item = MenuItem::with_id(
-        "tray_copy_stdio_json",
-        "复制 Claude / Cursor Stdio MCP 配置 JSON",
-        true,
-        None,
-    );
-    let copy_http_item = MenuItem::with_id(
-        "tray_copy_http_url",
-        "复制本地 HTTP MCP 端点地址",
-        true,
-        None,
-    );
-    let test_mcp_item = MenuItem::with_id(
-        "tray_test_mcp_upsert",
-        "发送内置 MCP 写入自检 (keystone_upsert)",
-        true,
-        None,
-    );
-    let undo_item = MenuItem::with_id(
-        "tray_undo_last",
-        "撤销最近一次案卷 / MCP 变更 (Undo)",
-        true,
-        None,
-    );
-    let rebuild_item = MenuItem::with_id(
-        "tray_rebuild_index",
-        "重建当前项目 SQLite 派生索引 (Rebuild)",
-        true,
-        None,
-    );
-    let open_settings_item = MenuItem::with_id(
-        "tray_open_mcp_settings",
-        "打开桌面端 MCP 与模型设置...",
-        true,
-        None,
-    );
+    // 3 & 4. Copy MCP Config & Open Settings
+    let copy_stdio_item =
+        MenuItem::with_id("tray_copy_stdio_json", "复制 MCP 接入配置", true, None);
+    let open_settings_item = MenuItem::with_id("tray_open_mcp_settings", "打开设置...", true, None);
     let _ = menu.append(&copy_stdio_item);
-    let _ = menu.append(&copy_http_item);
-    let _ = menu.append(&test_mcp_item);
-    let _ = menu.append(&undo_item);
-    let _ = menu.append(&rebuild_item);
     let _ = menu.append(&open_settings_item);
     let _ = menu.append(&PredefinedMenuItem::separator());
 
     // 5. Quit
-    let quit_item = MenuItem::with_id("tray_quit_app", "彻底退出 Keystone (Quit)", true, None);
+    let quit_item = MenuItem::with_id("tray_quit_app", "退出 Keystone", true, None);
     let _ = menu.append(&quit_item);
 
-    let tray_title = if desktop_mounted {
-        if mcp_calls > 0 {
-            format!("KS·{mcp_calls}")
+    let tray_title = match tray_icon_status_mode {
+        "mode" => Some(if desktop_mounted {
+            "桌面".to_string()
         } else {
-            "KS".to_string()
-        }
-    } else if mcp_calls > 0 {
-        format!("MCP·{mcp_calls}")
-    } else {
-        "MCP".to_string()
+            "MCP".to_string()
+        }),
+        "mcp_calls" => Some(format!("MCP·{mcp_calls}")),
+        "stale_nodes" => Some(if stale_cnt > 0 {
+            format!("!{stale_cnt}")
+        } else {
+            "OK".to_string()
+        }),
+        "project" => Some(if mcp_project_scope == "all" {
+            "全部".to_string()
+        } else {
+            active_project_name.chars().take(6).collect()
+        }),
+        _ => None,
     };
 
     let tray_tooltip = format!(
-        "Keystone 认识论法庭 | {} | 项目: {} ({} 有效 / {} 待重验) | {}",
+        "Keystone | {} | 托管: {} | {}",
         if desktop_mounted {
             "完整桌面模式"
         } else {
-            "轻量纯 MCP 后台模式 (桌面已释放)"
+            "轻量模式 (桌面已释放)"
         },
-        active_project_name,
-        active_cnt,
-        stale_cnt,
+        scope_display_label,
         http_endpoint
     );
 
@@ -622,25 +540,24 @@ fn build_or_refresh_native_system_tray(
     if let Some(tray) = tray_slot.as_ref() {
         let _ = tray.set_icon_with_as_template(Some(icon), true);
         tray.set_menu(Some(Box::new(menu)));
-        tray.set_title(Some(&tray_title));
+        tray.set_title(Some(tray_title.as_deref().unwrap_or("")));
         let _ = tray.set_tooltip(Some(&tray_tooltip));
         let _ = tray.set_visible(true);
     } else {
-        match TrayIconBuilder::new()
+        let mut builder = TrayIconBuilder::new()
             .with_id("keystone-epistemic-court-tray")
             .with_icon(icon)
             .with_icon_as_template(true)
-            .with_title(&tray_title)
             .with_tooltip(&tray_tooltip)
             .with_menu(Box::new(menu))
             .with_menu_on_left_click(true)
-            .with_menu_on_right_click(true)
-            .build()
-        {
+            .with_menu_on_right_click(true);
+        if let Some(ref title) = tray_title {
+            builder = builder.with_title(title);
+        }
+        match builder.build() {
             Ok(built) => {
-                println!(
-                    "[Keystone System Tray] Native OS Menu Bar icon active ({tray_title}) — {tray_tooltip}"
-                );
+                println!("[Keystone System Tray] Native OS Menu Bar icon active — {tray_tooltip}");
                 *tray_slot = Some(built);
             }
             Err(err) => {
@@ -865,6 +782,12 @@ fn handle_native_tray_menu_event(
         }
         "tray_quit_app" => {
             *control_flow = ControlFlow::Exit;
+        }
+        other if other.starts_with("tray_scope:") => {
+            let scope = &other["tray_scope:".len()..];
+            let _ = bridge.dispatch_ipc_command("set_mcp_project_scope", json!({ "scope": scope }));
+            build_or_refresh_native_system_tray(tray_slot, bridge, active_shell.is_some());
+            sync_mounted_webview_if_present(active_shell);
         }
         other if other.starts_with("tray_proj:") => {
             let pid = &other["tray_proj:".len()..];
@@ -9407,62 +9330,68 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         <option value="tabletop" data-i18n="theme.tabletop">赛博夜城</option>
         <option value="terrain" data-i18n="theme.terrain">纪念碑绿洲</option>
       </select>
-      <div class="ks-system-tray-wrap" id="ks-system-tray-wrap" data-tray-open="false" data-runtime-mode="workbench">
+      <div class="ks-system-tray-wrap" id="ks-system-tray-wrap" data-tray-open="false" data-runtime-mode="workbench" data-mcp-scope="all" data-tray-badge-mode="none" data-tray-show-status="false">
         <button type="button" class="ks-btn ks-system-tray-btn" id="ks-system-tray-btn" data-tray-trigger="true" aria-expanded="false" aria-label="System Tray and Headless MCP Control">
           <i class="ks-tray-status-dot" data-slot="badge-dot"></i>
           <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_plug_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5"/><path d="M15 3v5"/><path d="M6 8h12v4a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Z"/><path d="M12 18v3"/></svg>
           <span id="ks-tray-mode-label" data-i18n="tray.modeWorkbench">MCP 托盘</span>
-          <span class="ks-tray-call-pill" id="ks-tray-call-pill">1</span>
+          <span class="ks-tray-call-pill" id="ks-tray-call-pill" hidden>1</span>
         </button>
         <div class="ks-system-tray-popover" id="ks-system-tray-popover" role="dialog" aria-label="System Tray Management Menu" data-system-tray-menu="true">
-          <div class="ks-tray-pop-header">
-            <div class="ks-tray-pop-title-col">
-              <span class="ks-tray-pop-title" data-i18n="tray.menuTitle">系统托盘 · 内置 MCP 服务</span>
-              <span class="ks-tray-pop-sub" id="tray-endpoint-label">http://127.0.0.1:4319/api/mcp</span>
-            </div>
-            <span class="ks-tray-daemon-badge" id="tray-daemon-status-badge" data-slot="badge">
-              <i class="ks-tray-status-dot" data-slot="badge-dot"></i>
-              <span id="tray-daemon-status-text" data-i18n="tray.daemonActive">MCP 运行中</span>
-            </span>
-          </div>
           <button type="button" class="ks-tray-primary-mode-btn" id="tray-toggle-runtime-mode-btn" data-ipc="enter_lightweight_mcp_mode">
             <div class="ks-tray-mode-btn-top">
               <i class="ks-tray-status-dot"></i>
               <span id="tray-runtime-mode-btn-label" data-i18n="tray.switchToLightweight">切换为轻量后台模式 (纯 MCP)</span>
             </div>
-            <span class="ks-tray-mode-btn-sub" id="tray-runtime-mode-btn-sub" data-i18n="tray.switchToLightweightSub">最小化工作台并暂停 3D 渲染，仅保留后台 MCP 服务</span>
+            <span class="ks-tray-mode-btn-sub" id="tray-runtime-mode-btn-sub" data-i18n="tray.switchToLightweightSub">释放桌面窗口与 3D 渲染资源，仅保留后台 MCP 服务</span>
           </button>
           <div class="ks-tray-section">
-            <span class="ks-tray-section-label" data-i18n="tray.activeProjectLabel">当前托管项目</span>
-            <select id="tray-project-select" data-ipc="switch_project"></select>
+            <span class="ks-tray-section-label" data-i18n="tray.activeProjectLabel">托管项目范围</span>
+            <select id="tray-project-select" data-ipc="set_mcp_project_scope">
+              <option value="all" selected data-i18n="tray.scopeAll">全部项目 (默认 · Agent 自选)</option>
+            </select>
           </div>
-          <div class="ks-tray-metrics-grid" id="tray-court-metrics">
-            <div class="ks-tray-metric-cell">
-              <span class="ks-tray-metric-val" id="tray-metric-active">3</span>
-              <span class="ks-tray-metric-key" data-i18n="legend.active">当前有效</span>
+          <div class="ks-tray-status-block" id="tray-status-block" hidden>
+            <div class="ks-tray-pop-header">
+              <div class="ks-tray-pop-title-col">
+                <span class="ks-tray-pop-title" data-i18n="tray.menuTitle">系统托盘 · 内置 MCP 服务</span>
+                <span class="ks-tray-pop-sub" id="tray-endpoint-label">http://127.0.0.1:4319/api/mcp</span>
+              </div>
+              <span class="ks-tray-daemon-badge" id="tray-daemon-status-badge" data-slot="badge">
+                <i class="ks-tray-status-dot" data-slot="badge-dot"></i>
+                <span id="tray-daemon-status-text" data-i18n="tray.daemonActive">MCP 运行中</span>
+              </span>
             </div>
-            <div class="ks-tray-metric-cell">
-              <span class="ks-tray-metric-val is-amber" id="tray-metric-stale">1</span>
-              <span class="ks-tray-metric-key" data-i18n="legend.stale">待重新确认</span>
+            <div class="ks-tray-metrics-grid" id="tray-court-metrics">
+              <div class="ks-tray-metric-cell">
+                <span class="ks-tray-metric-val" id="tray-metric-active">3</span>
+                <span class="ks-tray-metric-key" data-i18n="legend.active">当前有效</span>
+              </div>
+              <div class="ks-tray-metric-cell">
+                <span class="ks-tray-metric-val is-amber" id="tray-metric-stale">1</span>
+                <span class="ks-tray-metric-key" data-i18n="legend.stale">待重新确认</span>
+              </div>
+              <div class="ks-tray-metric-cell">
+                <span class="ks-tray-metric-val is-rose" id="tray-metric-falsified">1</span>
+                <span class="ks-tray-metric-key" data-i18n="legend.falsified">已推翻 / 失效</span>
+              </div>
+              <div class="ks-tray-metric-cell">
+                <span class="ks-tray-metric-val is-indigo" id="tray-metric-mcp-calls">1</span>
+                <span class="ks-tray-metric-key" data-i18n="tray.mcpCallsLabel">MCP 调用</span>
+              </div>
             </div>
-            <div class="ks-tray-metric-cell">
-              <span class="ks-tray-metric-val is-rose" id="tray-metric-falsified">1</span>
-              <span class="ks-tray-metric-key" data-i18n="legend.falsified">已推翻 / 失效</span>
+            <div class="ks-tray-last-call" id="tray-last-mcp-call">
+              <span data-i18n="tray.lastCallPrefix">最近调用：</span>
+              <code id="tray-last-mcp-call-code">mcp-cc · keystone_upsert</code>
             </div>
-            <div class="ks-tray-metric-cell">
-              <span class="ks-tray-metric-val is-indigo" id="tray-metric-mcp-calls">1</span>
-              <span class="ks-tray-metric-key" data-i18n="tray.mcpCallsLabel">MCP 调用</span>
+            <div class="ks-tray-actions-grid">
+              <button type="button" class="ks-btn" id="tray-test-mcp-btn" data-ipc="dispatch_builtin_mcp_rpc"><span data-i18n="tray.testMcpCall">模拟外部 Agent 写入</span></button>
+              <button type="button" class="ks-btn" id="tray-undo-mcp-btn" data-ipc="undo_last_mutation"><span data-i18n="tray.undoLastWrite">撤回最近一次 MCP 写入</span></button>
             </div>
-          </div>
-          <div class="ks-tray-last-call" id="tray-last-mcp-call">
-            <span data-i18n="tray.lastCallPrefix">最近调用：</span>
-            <code id="tray-last-mcp-call-code">mcp-cc · keystone_upsert</code>
           </div>
           <div class="ks-tray-actions-grid">
-            <button type="button" class="ks-btn" id="tray-test-mcp-btn" data-ipc="dispatch_builtin_mcp_rpc"><span data-i18n="tray.testMcpCall">模拟外部 Agent 写入</span></button>
-            <button type="button" class="ks-btn" id="tray-copy-mcp-btn"><span data-i18n="tray.copyMcpCmd">复制内置 MCP 命令</span></button>
-            <button type="button" class="ks-btn" id="tray-undo-mcp-btn" data-ipc="undo_last_mutation"><span data-i18n="tray.undoLastWrite">撤回最近一次 MCP 写入</span></button>
-            <button type="button" class="ks-btn" id="tray-open-mcp-settings-btn"><span data-i18n="tray.openMcpSettings">MCP 接入设置</span></button>
+            <button type="button" class="ks-btn" id="tray-copy-mcp-btn"><span data-i18n="tray.copyMcpCmd">复制 MCP 接入配置</span></button>
+            <button type="button" class="ks-btn" id="tray-open-mcp-settings-btn"><span data-i18n="tray.openMcpSettings">打开设置...</span></button>
           </div>
         </div>
       </div>
@@ -10077,11 +10006,46 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           <div class="ks-byok-effective-strip ks-mcp-runtime-strip" id="settings-mcp-runtime-strip">
             <div class="ks-mcp-runtime-info">
               <span class="ks-mcp-runtime-title" data-i18n="settings.mcpBuiltinTitle">内置 Headless MCP 服务与系统托盘轻量模式</span>
-              <span class="ks-mcp-runtime-desc" data-i18n="settings.mcpBuiltinDesc">桌面端已内置完整 Headless MCP 引擎，可一键切换至后台轻量模式常驻系统托盘运行（挂起 3D 渲染，仅保留纯 MCP 服务）。</span>
+              <span class="ks-mcp-runtime-desc" data-i18n="settings.mcpBuiltinDesc">桌面端已内置完整 Headless MCP 引擎，可一键切换至后台轻量模式常驻系统托盘运行（释放桌面窗口与 3D 渲染资源，仅保留纯 MCP 服务）。</span>
             </div>
             <button type="button" class="ks-btn" id="settings-enter-lightweight-btn" data-ipc="enter_lightweight_mcp_mode">
               <span data-i18n="tray.switchToLightweight">切换为轻量后台模式 (纯 MCP)</span>
             </button>
+          </div>
+          <div class="ks-settings-group" id="settings-tray-config-group">
+            <div class="ks-settings-group-title" data-i18n="settings.trayGroupTitle">系统托盘与项目托管配置</div>
+            <div class="ks-settings-row">
+              <div class="ks-settings-label-col">
+                <span class="ks-settings-title" data-i18n="settings.mcpScopeLabel">MCP 托管项目范围</span>
+                <span class="ks-settings-desc" data-i18n="settings.mcpScopeDesc">默认托管全部项目（允许外部 Agent 自主选择目标项目），也可固定锁定到单个项目</span>
+              </div>
+              <select id="settings-mcp-scope-select" data-ipc="set_mcp_project_scope">
+                <option value="all" selected data-i18n="tray.scopeAll">全部项目 (默认 · Agent 自选)</option>
+              </select>
+            </div>
+            <div class="ks-settings-row">
+              <div class="ks-settings-label-col">
+                <span class="ks-settings-title" data-i18n="settings.trayBadgeModeLabel">托盘图标自定义状态显示</span>
+                <span class="ks-settings-desc" data-i18n="settings.trayBadgeModeDesc">自定义系统托盘图标旁显示的状态徽标（默认仅显示干净图标，不显示状态文字）</span>
+              </div>
+              <select id="settings-tray-badge-mode-select">
+                <option value="none" selected data-i18n="settings.trayBadgeNone">不显示状态文字 (仅图标 · 默认)</option>
+                <option value="mode" data-i18n="settings.trayBadgeMode">显示运行形态 (桌面 / MCP)</option>
+                <option value="mcp_calls" data-i18n="settings.trayBadgeCalls">显示 MCP 调用次数 (MCP·N)</option>
+                <option value="stale_nodes" data-i18n="settings.trayBadgeStale">显示待重验节点提醒 (!N)</option>
+                <option value="project" data-i18n="settings.trayBadgeProject">显示当前托管项目简称</option>
+              </select>
+            </div>
+            <div class="ks-settings-row">
+              <div class="ks-settings-label-col">
+                <span class="ks-settings-title" data-i18n="settings.trayMenuStatusLabel">托盘菜单顶部状态行</span>
+                <span class="ks-settings-desc" data-i18n="settings.trayMenuStatusDesc">是否在系统托盘下拉菜单顶部额外展示运行状态与认识论法庭节点统计</span>
+              </div>
+              <select id="settings-tray-menu-status-select">
+                <option value="off" selected data-i18n="settings.trayMenuStatusOff">隐藏状态行 (极简菜单 · 默认)</option>
+                <option value="on" data-i18n="settings.trayMenuStatusOn">显示运行与节点状态摘要</option>
+              </select>
+            </div>
           </div>
           <div class="ks-mcp-intro">
             <span class="ks-mcp-intro-title" data-i18n="settings.mcpSection">连接你正在使用的 AI 工具（推荐）</span>

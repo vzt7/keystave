@@ -427,6 +427,25 @@ impl TauriHostBridge {
                 let snap = wb.rebuild_active_vault_index()?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "set_mcp_project_scope" => {
+                let scope = payload
+                    .get("scope")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("all");
+                let snap = wb.set_mcp_project_scope(scope)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "configure_system_tray_display" => {
+                let icon_status_mode = payload.get("icon_status_mode").and_then(|v| v.as_str());
+                let menu_show_status = payload.get("menu_show_status").and_then(|v| v.as_bool());
+                let mcp_project_scope = payload.get("mcp_project_scope").and_then(|v| v.as_str());
+                let snap = wb.configure_system_tray_display(
+                    icon_status_mode,
+                    menu_show_status,
+                    mcp_project_scope,
+                )?;
+                Ok(serde_json::to_value(snap)?)
+            }
             "dispatch_builtin_mcp_rpc" => {
                 let agent_name = payload
                     .get("agent_name")
@@ -905,5 +924,22 @@ mod tests {
             r25["system_tray"]["builtin_mcp_http_endpoint"],
             "http://127.0.0.1:4325/api/mcp"
         );
+        assert_eq!(r25["system_tray"]["mcp_project_scope"], "all");
+        assert_eq!(r25["system_tray"]["tray_icon_status_mode"], "none");
+        assert_eq!(r25["system_tray"]["tray_menu_show_status"], false);
+
+        let r26 = bridge
+            .dispatch_ipc_command(
+                "configure_system_tray_display",
+                json!({
+                    "icon_status_mode": "mcp_calls",
+                    "menu_show_status": true,
+                    "mcp_project_scope": "all"
+                }),
+            )
+            .expect("configure_system_tray_display");
+        assert_eq!(r26["system_tray"]["tray_icon_status_mode"], "mcp_calls");
+        assert_eq!(r26["system_tray"]["tray_menu_show_status"], true);
+        assert_eq!(r26["system_tray"]["mcp_project_scope"], "all");
     }
 }

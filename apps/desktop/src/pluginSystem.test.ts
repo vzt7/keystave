@@ -8,9 +8,11 @@ import {
   createRiskRadarExtensionPlugin,
   defineKeystonePlugin,
   escapePluginHtml,
+  evaluatePluginSourceCode,
   evaluateSceneNodeDegrees,
   evaluateSceneRiskAssessments,
   formatPluginAgentMarkdownToHtml,
+  getOrBuildVaultGraphIndex,
 } from "./pluginSystem.ts";
 import { KeystonePiAgentRuntime } from "./piAgentRuntime.ts";
 import {
@@ -1757,10 +1759,167 @@ test("Round 5.3, 5.4 & 5.5: VaultBridge (ctx.vault) graph queries, declarative s
       false,
       "Circuit breaker must dispose the faulty decorator hook so subsequent 120fps frames never invoke it again",
     );
+    assert.strictEqual(
+      faultedRec?.state,
+      "circuit-broken",
+      "Faulted plugin record must transition to 'circuit-broken' lifecycle state",
+    );
   } finally {
     (globalThis as Record<string, unknown>).localStorage = prevStorage;
   }
 });
+
+test("Round 6.1: Inter-plugin dependency DAG (manifest.dependencies), cascade deactivation, and typed Service Registry (ctx.registerService / ctx.getService)", async () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  const host = new KeystonePluginHost(env);
+
+  let consumedServiceResult = 0;
+
+  // 1. Registering Consumer B before Provider A is installed must fail with [Missing Dependency]
+  const consumerDef = defineKeystonePlugin({
+    manifest: {
+      id: "ext.consumer-b",
+      name: "Consumer B",
+      version: "1.0.0",
+      description: "Depends on ext.provider-a",
+      slots: ["command"],
+      dependencies: ["ext.provider-a"],
+    },
+    activate(ctx) {
+      const svc = ctx.getService<{ compute: (x: number) => number }>("provider-a.calc");
+      if (!svc) {
+        throw new Error("Expected provider-a.calc service to be active");
+      }
+      ctx.registerCommand({
+        id: "ext.consumer-b.run",
+        title: "Run Consumer",
+        run: () => {
+          consumedServiceResult = svc.compute(21);
+        },
+      });
+    },
+  });
+
+  const recBeforeProvider = await host.registerPlugin(consumerDef);
+  assert.strictEqual(recBeforeProvider.active, false);
+  assert.strictEqual(recBeforeProvider.state, "error");
+  assert.ok(recBeforeProvider.error?.includes("[Missing Dependency]"));
+
+  // 2. Register Provider A (which registers 'provider-a.calc' service), then reload Consumer B
+  await host.registerPlugin(
+    defineKeystonePlugin({
+      manifest: {
+        id: "ext.provider-a",
+        name: "Provider A",
+        version: "1.0.0",
+        description: "Provides provider-a.calc service",
+        slots: [],
+      },
+      activate(ctx) {
+        ctx.registerService("provider-a.calc", {
+          compute: (x: number) => x * 2,
+        });
+      },
+    }),
+  );
+
+  assert.strictEqual(host.getPlugin("ext.provider-a")?.state, "active");
+  const reloadedOk = await host.reloadPlugin("ext.consumer-b");
+  assert.strictEqual(reloadedOk, true);
+  assert.strictEqual(host.getPlugin("ext.consumer-b")?.active, true);
+  assert.strictEqual(host.getPlugin("ext.consumer-b")?.state, "active");
+
+  assert.strictEqual(host.executeCommand("ext.consumer-b.run"), true);
+  assert.strictEqual(consumedServiceResult, 42);
+
+  // 3. Disabling Provider A must cascade-deactivate Consumer B and dispose its service
+  await host.setPluginEnabled("ext.provider-a", false);
+  assert.strictEqual(host.getPlugin("ext.provider-a")?.active, false);
+  assert.strictEqual(host.getPlugin("ext.provider-a")?.state, "disabled");
+  assert.strictEqual(
+    host.getPlugin("ext.consumer-b")?.active,
+    false,
+    "Disabling a dependency plugin must cascade-deactivate dependent plugins",
+  );
+  assert.strictEqual(host.getService("provider-a.calc"), undefined);
+});
+
+test("Round 6.2: ESM import/named-export transpiler, activationTimeoutMs guard, and O(1) VaultGraphIndex extended filters", async () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  const host = new KeystonePluginHost(env);
+  await host.setThirdPartyEnabled(true);
+
+  // 1. Evaluate a plugin written with standard ESM `import { ... } from "@keystone/plugin-sdk"` and named exports
+  const esmNamedSource = `
+    import { defineKeystonePlugin, Icons, escapePluginHtml } from "@keystone/plugin-sdk";
+    export const manifest = {
+      id: "thirdparty.esm-named",
+      name: "ESM Named Plugin",
+      version: "1.0.0",
+      description: "Uses standard ESM import and named exports",
+      slots: ["command"]
+    };
+    export function activate(ctx) {
+      const grounded = ctx.vault.getNodes({ layer: 1, hasSources: true });
+      const degA = ctx.vault.getNodeDegree("#node-alpha");
+      ctx.registerCommand({
+        id: "thirdparty.esm-named.check",
+        title: escapePluginHtml("Check:" + grounded.length + ":" + degA.total),
+        run: () => {}
+      });
+    }
+  `;
+
+  const parsedDef = await evaluatePluginSourceCode(
+    esmNamedSource,
+    "https://example.com/esm-named.js",
+  );
+  const esmRec = await host.registerPlugin(parsedDef, { trustTier: "third-party" });
+  assert.strictEqual(esmRec.active, true);
+  assert.strictEqual(esmRec.state, "active");
+  assert.strictEqual(
+    host.commands.get("thirdparty.esm-named.check")?.ext.title,
+    "Check:1:1",
+    "ESM named-export plugin must activate and query VaultGraphIndex extended filters (layer, hasSources, getNodeDegree)",
+  );
+
+  // Verify O(1) VaultGraphIndex memoization identity
+  const idx1 = getOrBuildVaultGraphIndex(snap);
+  const idx2 = getOrBuildVaultGraphIndex(snap);
+  assert.strictEqual(idx1, idx2, "VaultGraphIndex must return identical cached instance for unchanged snapshot");
+
+  // 2. Verify activationTimeoutMs prevents hung async activate(ctx) from deadlocking the host
+  const hungRec = await host.registerPlugin(
+    defineKeystonePlugin({
+      manifest: {
+        id: "thirdparty.hung-plugin",
+        name: "Hung Plugin",
+        version: "1.0.0",
+        description: "Never resolves activate()",
+        trustTier: "third-party",
+        slots: [],
+        activationTimeoutMs: 25,
+      },
+      async activate() {
+        await new Promise((resolve) => {
+          const t = setTimeout(resolve, 500);
+          (t as unknown as { unref?: () => void }).unref?.();
+        });
+      },
+    }),
+    { trustTier: "third-party" },
+  );
+
+  assert.strictEqual(hungRec.active, false);
+  assert.strictEqual(hungRec.state, "error");
+  assert.ok(
+    hungRec.error?.includes("[Activation Timeout]"),
+    "Hung async activate(ctx) must fail cleanly with [Activation Timeout]",
+  );
+});
+
 
 
 

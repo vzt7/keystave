@@ -1,11 +1,11 @@
+import type { NodeSpatialLayout } from "../types.ts";
 import {
   type KeystonePluginDefinition,
   type SidebarListItemSpec,
   defineKeystonePlugin,
   escapePluginHtml,
-} from "../pluginSystem.ts";
-import type { NodeSpatialLayout } from "../types.ts";
-import { evaluateSceneNodeDegrees } from "./riskRadarPlugin.ts";
+} from "./pluginContracts.ts";
+import { evaluateSceneNodeDegrees } from "./vaultGraphIndex.ts";
 
 export function createDemoUrlCausalHeatmapPlugin(sourceUrl: string): KeystonePluginDefinition {
   let heatmapEnabled = true;

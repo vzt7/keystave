@@ -134,6 +134,10 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <button data-ipc="set_visual_theme" data-theme="tabletop">Tabletop</button>
         <button data-ipc="set_visual_theme" data-theme="terrain">Terrain</button>
       </div>
+      <button type="button" class="ks-btn ks-top-export-btn" id="top-export-project-btn" data-action="open-export-modal" title="导出当前项目或文档 (Export)">
+        <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_download_2_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+        <span data-i18n="top.exportBtn">导出</span>
+      </button>
       <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" data-drawer-mode="temporary" data-drawer-hover="false" data-last-expand-mode="temporary" aria-expanded="true" title="临时展开">${Icons.rightSidebar}</button>
     </div>
   </header>
@@ -408,16 +412,28 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <span data-i18n="modal.projMode">适用场景（按主题分类选择思维脉络，通用场景支持混用全部标签与自由衍生）</span>
         <div class="ks-proj-theme-tabs" id="new-proj-theme-tabs" role="tablist" aria-label="适用场景主题分类">
           <span class="ks-proj-theme-slider" aria-hidden="true"></span>
-          <button type="button" class="ks-proj-theme-tab active" role="tab" aria-selected="true" data-proj-theme-tab="universal" data-i18n="mode.tabUniversal">通用全景</button>
-          <button type="button" class="ks-proj-theme-tab" role="tab" aria-selected="false" data-proj-theme-tab="humanistic" data-i18n="mode.tabHumanistic">修身与识人</button>
-          <button type="button" class="ks-proj-theme-tab" role="tab" aria-selected="false" data-proj-theme-tab="strategy" data-i18n="mode.tabStrategy">筹划与求真</button>
-          <button type="button" class="ks-proj-theme-tab" role="tab" aria-selected="false" data-proj-theme-tab="creative" data-i18n="mode.tabCreative">思想与叙事</button>
+          <button type="button" class="ks-proj-theme-tab active" role="tab" aria-selected="true" data-proj-theme-tab="universal">
+            <svg class="ks-svg-icon ks-proj-theme-tab-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+            <span data-i18n="mode.tabUniversal">通用全景</span>
+          </button>
+          <button type="button" class="ks-proj-theme-tab" role="tab" aria-selected="false" data-proj-theme-tab="humanistic">
+            <svg class="ks-svg-icon ks-proj-theme-tab-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7" r="3.5"/><path d="M2.5 20c0-3.2 2.9-5.5 6.5-5.5s6.5 2.3 6.5 5.5"/><circle cx="17" cy="8.5" r="2.8"/><path d="M16.5 14.8c2.6.4 4.5 2.2 4.5 5.2"/></svg>
+            <span data-i18n="mode.tabHumanistic">修身与识人</span>
+          </button>
+          <button type="button" class="ks-proj-theme-tab" role="tab" aria-selected="false" data-proj-theme-tab="strategy">
+            <svg class="ks-svg-icon ks-proj-theme-tab-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg>
+            <span data-i18n="mode.tabStrategy">筹划与求真</span>
+          </button>
+          <button type="button" class="ks-proj-theme-tab" role="tab" aria-selected="false" data-proj-theme-tab="creative">
+            <svg class="ks-svg-icon ks-proj-theme-tab-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            <span data-i18n="mode.tabCreative">思想与叙事</span>
+          </button>
         </div>
         <div class="ks-proj-mode-grid" id="new-proj-mode-cards" role="radiogroup" aria-label="适用场景">
           <button type="button" class="ks-proj-mode-card is-full-span active" role="radio" aria-checked="true" data-proj-mode-card="universal_core" data-proj-theme-group="universal">
             <div class="ks-proj-mode-card-head">
               <span class="ks-proj-mode-title-wrap">
-                <span class="ks-badge-dot" data-slot="badge-dot"></span>
+                <svg class="ks-svg-icon ks-proj-mode-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
                 <span class="ks-proj-mode-title" data-i18n="mode.universalCore">全维通用 · 个人万象记录</span>
               </span>
               <span class="ks-proj-mode-entity-pill" data-i18n="mode.universalEntity">@人物/地点/领域 · 支持自定义标签</span>
@@ -438,7 +454,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <button type="button" class="ks-proj-mode-card" role="radio" aria-checked="false" data-proj-mode-card="decision_os" data-proj-theme-group="humanistic" hidden>
             <div class="ks-proj-mode-card-head">
               <span class="ks-proj-mode-title-wrap">
-                <span class="ks-badge-dot" data-slot="badge-dot"></span>
+                <svg class="ks-svg-icon ks-proj-mode-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
                 <span class="ks-proj-mode-title" data-i18n="mode.decisionOs">知行破局 · 习惯与心智重塑</span>
               </span>
               <span class="ks-proj-mode-entity-pill" data-i18n="mode.decisionOsEntity">@习惯/技能/触发点</span>
@@ -459,7 +475,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <button type="button" class="ks-proj-mode-card" role="radio" aria-checked="false" data-proj-mode-card="relationship_bond" data-proj-theme-group="humanistic" hidden>
             <div class="ks-proj-mode-card-head">
               <span class="ks-proj-mode-title-wrap">
-                <span class="ks-badge-dot" data-slot="badge-dot"></span>
+                <svg class="ks-svg-icon ks-proj-mode-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7" r="3.5"/><path d="M2.5 20c0-3.2 2.9-5.5 6.5-5.5s6.5 2.3 6.5 5.5"/><circle cx="17" cy="8.5" r="2.8"/><path d="M16.5 14.8c2.6.4 4.5 2.2 4.5 5.2"/></svg>
                 <span class="ks-proj-mode-title" data-i18n="mode.relationshipBond">观人于微 · 关系经营与识人</span>
               </span>
               <span class="ks-proj-mode-entity-pill" data-i18n="mode.relationshipEntity">@人物/圈层/阶段</span>
@@ -480,7 +496,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <button type="button" class="ks-proj-mode-card is-full-span" role="radio" aria-checked="false" data-proj-mode-card="kinship_chronicle" data-proj-theme-group="humanistic" hidden>
             <div class="ks-proj-mode-card-head">
               <span class="ks-proj-mode-title-wrap">
-                <span class="ks-badge-dot" data-slot="badge-dot"></span>
+                <svg class="ks-svg-icon ks-proj-mode-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="M12 7.5v4.5"/><path d="M6 16.5v-2a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v2"/></svg>
                 <span class="ks-proj-mode-title" data-i18n="mode.kinshipChronicle">家族寻根 · 口述史与人物立传</span>
               </span>
               <span class="ks-proj-mode-entity-pill" data-i18n="mode.kinshipEntity">@家人/辈分/故地</span>
@@ -501,7 +517,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <button type="button" class="ks-proj-mode-card" role="radio" aria-checked="false" data-proj-mode-card="venture_decision" data-proj-theme-group="strategy" hidden>
             <div class="ks-proj-mode-card-head">
               <span class="ks-proj-mode-title-wrap">
-                <span class="ks-badge-dot" data-slot="badge-dot"></span>
+                <svg class="ks-svg-icon ks-proj-mode-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></svg>
                 <span class="ks-proj-mode-title" data-i18n="mode.ventureDecision">筹划博弈 · 商业与财富操盘</span>
               </span>
               <span class="ks-proj-mode-entity-pill" data-i18n="mode.ventureEntity">@项目/标的/对手方</span>
@@ -522,7 +538,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <button type="button" class="ks-proj-mode-card" role="radio" aria-checked="false" data-proj-mode-card="research_inquiry" data-proj-theme-group="strategy" hidden>
             <div class="ks-proj-mode-card-head">
               <span class="ks-proj-mode-title-wrap">
-                <span class="ks-badge-dot" data-slot="badge-dot"></span>
+                <svg class="ks-svg-icon ks-proj-mode-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.35-4.35"/><path d="M11 8v6"/><path d="M8 11h6"/></svg>
                 <span class="ks-proj-mode-title" data-i18n="mode.researchInquiry">抽丝剥茧 · 深度背调与求真</span>
               </span>
               <span class="ks-proj-mode-entity-pill" data-i18n="mode.researchEntity">@主体/信源/维度</span>
@@ -543,7 +559,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <button type="button" class="ks-proj-mode-card" role="radio" aria-checked="false" data-proj-mode-card="knowledge_inquiry" data-proj-theme-group="creative" hidden>
             <div class="ks-proj-mode-card-head">
               <span class="ks-proj-mode-title-wrap">
-                <span class="ks-badge-dot" data-slot="badge-dot"></span>
+                <svg class="ks-svg-icon ks-proj-mode-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
                 <span class="ks-proj-mode-title" data-i18n="mode.knowledgeInquiry">格物致知 · 读书与思想碰撞</span>
               </span>
               <span class="ks-proj-mode-entity-pill" data-i18n="mode.inquiryEntity">@著作/命题/作者</span>
@@ -564,7 +580,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <button type="button" class="ks-proj-mode-card" role="radio" aria-checked="false" data-proj-mode-card="narrative_engine" data-proj-theme-group="creative" hidden>
             <div class="ks-proj-mode-card-head">
               <span class="ks-proj-mode-title-wrap">
-                <span class="ks-badge-dot" data-slot="badge-dot"></span>
+                <svg class="ks-svg-icon ks-proj-mode-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z"/><line x1="16" x2="2" y1="8" y2="22"/><line x1="17.5" x2="9" y1="15" y2="15"/></svg>
                 <span class="ks-proj-mode-title" data-i18n="mode.narrativeEngine">造物叙事 · 故事与世界观构建</span>
               </span>
               <span class="ks-proj-mode-entity-pill" data-i18n="mode.narrativeEntity">@角色/阵营/地点</span>
@@ -583,7 +599,6 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
             </div>
           </button>
         </div>
-        <div class="ks-proj-mode-hint-bar" id="new-proj-mode-hint-bar" data-i18n="mode.universalHint">已选「全维通用 · 个人万象记录」：默认使用 [记录] → [剖析] → [灵感] → [定夺] → [准则]，同时支持混用所有专项标签或自由输入 [自定义词] #编号</div>
         <select id="new-proj-mode" class="ks-sr-only" tabindex="-1" aria-hidden="true">
           <option value="universal_core" selected data-i18n="mode.universalCore">全维通用 · 个人万象记录</option>
           <option value="decision_os" data-i18n="mode.decisionOs">知行破局 · 习惯与心智重塑</option>
@@ -596,6 +611,20 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <option value="narrative_engine" data-i18n="mode.narrativeEngine">造物叙事 · 故事与世界观构建</option>
         </select>
       </div>
+      <div class="ks-form-field" id="new-proj-import-md-field">
+        <span data-i18n="modal.projImportMdLabel">从本地 Markdown 导入（可选）</span>
+        <div class="ks-import-md-bar" id="new-proj-import-md-zone">
+          <input type="file" id="new-proj-import-md-input" class="ks-sr-only" accept=".md,.markdown,text/markdown,text/plain" multiple tabindex="-1" aria-hidden="true" />
+          <button type="button" class="ks-btn ks-import-md-btn" id="new-proj-import-md-btn">
+            <svg class="ks-svg-icon" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
+            <span data-i18n="modal.projImportMdBtn">从 .md 文件导入</span>
+          </button>
+          <span class="ks-import-md-status" id="new-proj-import-md-status" data-i18n="modal.projImportMdEmpty">可选：导入本地 .md 笔记作为初始项目文档</span>
+          <button type="button" class="ks-btn ks-import-md-clear-btn" id="new-proj-import-md-clear-btn" hidden>
+            <span data-i18n="modal.projImportMdClear">清除</span>
+          </button>
+        </div>
+      </div>
       <input type="text" id="new-proj-name" value="2026 个人万象主库与人生复盘" />
       <input type="text" id="new-proj-id" value="proj-2026-life-panorama" />
       <input type="text" id="new-proj-desc" value="不设限记录个人经历的所有重要事件、思考、关系与决策，沉淀长期经验准则" />
@@ -604,6 +633,43 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <button type="submit" class="ks-modal-submit-btn">创建并进入项目</button>
       </div>
     </form>
+  </div>
+  <div class="ks-modal-backdrop" id="export-project-modal" data-export-dialog="true">
+    <div class="ks-modal-card" id="export-project-card">
+      <div class="ks-modal-header">
+        <div class="ks-modal-title-group">
+          <span class="ks-modal-title" data-i18n="modal.exportTitle">导出项目与文档</span>
+          <span class="ks-modal-subtitle" data-i18n="modal.exportSubtitle">将当前项目的结构化文档、随写笔记与原则库导出为本地 Markdown 文件</span>
+        </div>
+        <button type="button" class="ks-modal-close-btn" id="close-export-modal-btn" aria-label="Close"></button>
+      </div>
+      <div class="ks-export-summary-strip" id="export-project-summary">${snapshot.vault_name} · ${snapshot.vault_files.length} Docs</div>
+      <div class="ks-export-scope-grid" id="export-scope-cards" role="radiogroup">
+        <button type="button" class="ks-proj-mode-card active" role="radio" aria-checked="true" data-export-scope="active_doc">
+          <div class="ks-proj-mode-card-head">
+            <span class="ks-proj-mode-title-wrap">
+              <svg class="ks-svg-icon ks-proj-mode-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/></svg>
+              <span class="ks-proj-mode-title" data-i18n="modal.exportActiveDoc">导出当前文档 (.md)</span>
+            </span>
+          </div>
+          <div class="ks-proj-mode-card-desc" data-i18n="modal.exportActiveDocDesc">原样导出当前正在编辑的 Markdown 文档及其完整属性与节点</div>
+        </button>
+        <button type="button" class="ks-proj-mode-card" role="radio" aria-checked="false" data-export-scope="project_bundle">
+          <div class="ks-proj-mode-card-head">
+            <span class="ks-proj-mode-title-wrap">
+              <svg class="ks-svg-icon ks-proj-mode-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+              <span class="ks-proj-mode-title" data-i18n="modal.exportAllDocs">导出当前项目全部文档合集 (.md)</span>
+            </span>
+          </div>
+          <div class="ks-proj-mode-card-desc" data-i18n="modal.exportAllDocsDesc">汇总导出当前项目下的核心文档、经验原则与关联随写归档</div>
+        </button>
+      </div>
+      <div class="ks-modal-footer">
+        <button type="button" class="ks-modal-cancel-btn" id="cancel-export-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
+        <button type="button" class="ks-btn" id="copy-export-markdown-btn"><span data-i18n="modal.exportCopyBtn">复制 Markdown</span></button>
+        <button type="button" class="ks-modal-submit-btn" id="confirm-export-project-btn"><span data-i18n="modal.exportConfirmBtn">导出 .md 文件</span></button>
+      </div>
+    </div>
   </div>
   <div class="ks-modal-backdrop" id="create-doc-modal" data-unified-doc-dialog="case,source" data-design-system="editorial-obsidian" data-doc-modal-kind="case">
     <form class="ks-modal-card" id="create-doc-form" data-slot="dialog-content">

@@ -279,6 +279,7 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "top.synced": "已同步",
     "top.editing": "编辑中...",
     "top.syncing": "同步中...",
+    "top.exportBtn": "导出",
     "top.undo": "撤销",
     "theme.maquette": "宇宙星轨",
     "theme.glass": "天空浮岛",
@@ -451,36 +452,43 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "mode.universalCore": "全维通用 · 个人万象记录",
     "mode.universalDesc": "不设限的个人主库，记录自身遇到的所有事件、思考与决定；支持混用全部专项标签，或直接写 [自定义词] 衍生任意新场景",
     "mode.universalEntity": "@人物/地点/领域 · 支持自定义标签",
-    "mode.universalHint": "已选「全维通用 · 个人万象记录」：默认使用 [记录] → [剖析] → [灵感] → [定夺] → [准则]，同时支持混用所有专项标签或自由输入 [自定义词] #编号",
     "mode.decisionOs": "知行破局 · 习惯与心智重塑",
     "mode.decisionOsDesc": "攻克自身弱点、改掉坏习惯、刻意练习某项能力，走“抓痛点→找盲区→做小步实验→内化习惯”的破局闭环",
     "mode.decisionOsEntity": "@习惯/技能/触发点",
-    "mode.decisionOsHint": "已选「知行破局 · 习惯与心智重塑」：使用 [痛点] → [盲区] → [实验] → [验证] → [内化] 打造知行闭环（兼容 [经历]/[觉察] 与英文标签）",
     "mode.relationshipBond": "观人于微 · 关系经营与识人",
     "mode.relationshipDesc": "通过长期的言行细节看清品性底色，在伴侣、挚友、重要合作者之间把控交往分寸与边界",
     "mode.relationshipEntity": "@人物/圈层/阶段",
-    "mode.relationshipHint": "已选「观人于微 · 关系经营与识人」：使用 [言行] → [底色] → [磨合] → [分寸] → [识人经] 洞察人性并经营长期关系",
     "mode.kinshipChronicle": "家族寻根 · 口述史与人物立传",
     "mode.kinshipDesc": "抢救式记录长辈口述历史、老照片史料、考证家族疑云、梳理几代人迁徙与命运脉络",
     "mode.kinshipEntity": "@家人/辈分/故地",
-    "mode.kinshipHint": "已选「家族寻根 · 口述史与人物立传」：使用 [口述] → [渊源] → [疑云] → [考证] → [家训] 梳理家族记忆与世代家风",
     "mode.ventureDecision": "筹划博弈 · 商业与财富操盘",
     "mode.ventureDesc": "专为创业立项、商业谈判、资产配置/投资交易与重大利益博弈设计，盯住局势筹码、变数与止损纪律",
     "mode.ventureEntity": "@项目/标的/对手方",
-    "mode.ventureHint": "已选「筹划博弈 · 商业与财富操盘」：使用 [局势] → [推演] → [变数] → [拍板] → [纪律] 进行利益博弈与操盘复盘",
     "mode.researchInquiry": "抽丝剥茧 · 深度背调与求真",
     "mode.researchDesc": "如侦探般做深度调查与求真（寻医问药、买房移居背调、行业尽调、复杂事件查清真相），用新线索排雷证伪",
     "mode.researchEntity": "@主体/信源/维度",
-    "mode.researchHint": "已选「抽丝剥茧 · 深度背调与求真」：使用 [线索] → [推论] → [疑点] → [定论] → [模型] 交叉验证一手事实与排雷证伪",
     "mode.knowledgeInquiry": "格物致知 · 读书与思想碰撞",
     "mode.inquiryDesc": "经典精读、哲学/历史思辨、跨书观点交锋与个人通识思维模型构建",
     "mode.inquiryEntity": "@著作/命题/作者",
-    "mode.inquiryHint": "已选「格物致知 · 读书与思想碰撞」：使用 [摘录] → [思辨] → [存疑] → [新解] → [通识] 记录阅读与认知迭代",
     "mode.narrativeEngine": "造物叙事 · 故事与世界观构建",
     "mode.narrativeDesc": "长篇小说、剧本大纲、多线人物命运交织与跨章节草蛇灰线伏笔回收",
     "mode.narrativeEntity": "@角色/阵营/地点",
-    "mode.narrativeHint": "已选「造物叙事 · 故事与世界观构建」：使用 [设定] → [伏笔] → [脑洞] → [名场面] → [法则] 编织故事脉络",
     "mode.adrArchitect": "技术架构与方案演进",
+    "modal.projImportMdLabel": "从本地 Markdown 导入（可选）",
+    "modal.projImportMdBtn": "从 .md 文件导入",
+    "modal.projImportMdEmpty": "可选：导入本地 .md 笔记作为初始项目文档",
+    "modal.projImportMdClear": "清除",
+    "modal.projImportMdReady": "已选择 {n} 个 Markdown 文件：{names}",
+    "modal.exportTitle": "导出项目与文档",
+    "modal.exportSubtitle": "将当前项目的结构化文档、随写笔记与原则库导出为本地 Markdown 文件",
+    "modal.exportActiveDoc": "导出当前文档 (.md)",
+    "modal.exportActiveDocDesc": "原样导出当前正在编辑的 Markdown 文档及其完整属性与节点",
+    "modal.exportAllDocs": "导出当前项目全部文档合集 (.md)",
+    "modal.exportAllDocsDesc": "汇总导出当前项目下的核心文档、经验原则与关联随写归档",
+    "modal.exportCopyBtn": "复制 Markdown",
+    "modal.exportConfirmBtn": "导出 .md 文件",
+    "modal.exportCopiedToast": "已复制导出 Markdown 内容到剪贴板",
+    "modal.exportDownloadedToast": "已导出 Markdown 文件",
     "modal.createBtn": "创建并进入项目",
     "modal.cancelBtn": "取消",
     "modal.newDocTitle": "新建文档或随写",
@@ -691,6 +699,7 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "top.synced": "Synced",
     "top.editing": "Editing...",
     "top.syncing": "Syncing...",
+    "top.exportBtn": "Export",
     "help.legendTitle": "Node & Branch Legend",
     "help.controlsTitle": "Canvas Controls",
     "help.clickNode": "Highlight chain & jump to doc",
@@ -863,36 +872,43 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "mode.universalCore": "Universal Core · Life Panorama",
     "mode.universalDesc": "All-in-one personal vault for any life event, reflection, or decision; freely mix preset tags or invent custom [Tags]",
     "mode.universalEntity": "@Person/Place/Domain · Custom Tags",
-    "mode.universalHint": "Selected Universal Core: Uses [记录] → [剖析] → [灵感] → [定夺] → [准则], and supports mixing all preset tags or custom [Tag] #id",
     "mode.decisionOs": "Self Mastery · Habit & Mindset Breakthrough",
     "mode.decisionOsDesc": "Overcome blind spots and reshape habits via Pain Point → Blind Spot → Experiment → Validation → Internalization",
     "mode.decisionOsEntity": "@Habit/Skill/Trigger",
-    "mode.decisionOsHint": "Selected Self Mastery: Organizes nodes as [痛点] → [盲区] → [实验] → [验证] → [内化] (compatible with English tags)",
     "mode.relationshipBond": "Relationship & People Insight",
     "mode.relationshipDesc": "Observe words and deeds over time to discern character, navigate friction, and set healthy boundaries",
     "mode.relationshipEntity": "@Person/Circle/Stage",
-    "mode.relationshipHint": "Selected Relationship Insight: Uses [言行] → [底色] → [磨合] → [分寸] → [识人经] to build lasting trust",
     "mode.kinshipChronicle": "Family Chronicle & Oral History",
     "mode.kinshipDesc": "Preserve elders' oral histories, verify family lore, and trace multi-generation lineage and heritage",
     "mode.kinshipEntity": "@Family/Generation/Place",
-    "mode.kinshipHint": "Selected Family Chronicle: Uses [口述] → [渊源] → [疑云] → [考证] → [家训] (compatible with English tags)",
     "mode.ventureDecision": "Venture & Wealth Strategy",
     "mode.ventureDesc": "Navigate business deals, capital allocation, and high-stakes negotiations with clear risk boundaries",
     "mode.ventureEntity": "@Project/Asset/Counterparty",
-    "mode.ventureHint": "Selected Venture Strategy: Uses [局势] → [推演] → [变数] → [拍板] → [纪律] for high-stakes decisions",
     "mode.researchInquiry": "Deep Investigation & Due Diligence",
     "mode.researchDesc": "Investigate complex cases, medical/city due diligence, or industry research by cross-checking hard clues",
     "mode.researchEntity": "@Subject/Source/Dimension",
-    "mode.researchHint": "Selected Deep Investigation: Uses [线索] → [推论] → [疑点] → [定论] → [模型] to falsify noise and find truth",
     "mode.knowledgeInquiry": "Reading & Philosophical Inquiry",
     "mode.inquiryDesc": "Connect reading excerpts, falsify outdated beliefs, and distill cross-book mental models",
     "mode.inquiryEntity": "@Book/Thesis/Author",
-    "mode.inquiryHint": "Selected Reading & Inquiry: Uses [摘录] → [思辨] → [存疑] → [新解] → [通识] (compatible with English tags)",
     "mode.narrativeEngine": "Story & Worldbuilding Engine",
     "mode.narrativeDesc": "Weave multi-thread stories, character arcs, foreshadowing clues, and world lore",
     "mode.narrativeEntity": "@Character/Faction/Place",
-    "mode.narrativeHint": "Selected Story & Worldbuilding: Uses [设定] → [伏笔] → [脑洞] → [名场面] → [法则] (compatible with English tags)",
     "mode.adrArchitect": "System Architecture & Engineering",
+    "modal.projImportMdLabel": "Import from Local Markdown (Optional)",
+    "modal.projImportMdBtn": "Import .md File",
+    "modal.projImportMdEmpty": "Optional: Import local .md notes as initial project documents",
+    "modal.projImportMdClear": "Clear",
+    "modal.projImportMdReady": "Selected {n} Markdown file(s): {names}",
+    "modal.exportTitle": "Export Project & Documents",
+    "modal.exportSubtitle": "Export structured documents, free-form notes, and principles as local Markdown files",
+    "modal.exportActiveDoc": "Export Current Document (.md)",
+    "modal.exportActiveDocDesc": "Export the currently open Markdown file with full metadata and nodes",
+    "modal.exportAllDocs": "Export Full Project Bundle (.md)",
+    "modal.exportAllDocsDesc": "Combine and export all documents, principles, and source notes in the active project",
+    "modal.exportCopyBtn": "Copy Markdown",
+    "modal.exportConfirmBtn": "Export .md File",
+    "modal.exportCopiedToast": "Copied exported Markdown to clipboard",
+    "modal.exportDownloadedToast": "Exported Markdown file",
     "modal.createBtn": "Create & Open Project",
     "modal.cancelBtn": "Cancel",
     "modal.newDocTitle": "New Document or Note",
@@ -20400,7 +20416,6 @@ export interface HumanisticProjectModePreset {
   titleKey: string;
   descKey: string;
   entityScopeKey: string;
-  hintKey: string;
   tagsZh: readonly [string, string, string, string, string];
   sampleNameZh: string;
   sampleNameEn: string;
@@ -20416,7 +20431,6 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     titleKey: "mode.universalCore",
     descKey: "mode.universalDesc",
     entityScopeKey: "mode.universalEntity",
-    hintKey: "mode.universalHint",
     tagsZh: ["记录", "剖析", "灵感", "定夺", "准则"],
     sampleNameZh: "2026 个人万象主库与人生复盘",
     sampleNameEn: "2026 Personal Panorama & Life Vault",
@@ -20430,7 +20444,6 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     titleKey: "mode.decisionOs",
     descKey: "mode.decisionOsDesc",
     entityScopeKey: "mode.decisionOsEntity",
-    hintKey: "mode.decisionOsHint",
     tagsZh: ["痛点", "盲区", "实验", "验证", "内化"],
     sampleNameZh: "2026 知行破局与心智习惯重塑",
     sampleNameEn: "2026 Habit & Mindset Breakthrough",
@@ -20444,7 +20457,6 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     titleKey: "mode.relationshipBond",
     descKey: "mode.relationshipDesc",
     entityScopeKey: "mode.relationshipEntity",
-    hintKey: "mode.relationshipHint",
     tagsZh: ["言行", "底色", "磨合", "分寸", "识人经"],
     sampleNameZh: "核心人际观察与亲密关系经营",
     sampleNameEn: "Core Relationships & People Insight",
@@ -20458,7 +20470,6 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     titleKey: "mode.kinshipChronicle",
     descKey: "mode.kinshipDesc",
     entityScopeKey: "mode.kinshipEntity",
-    hintKey: "mode.kinshipHint",
     tagsZh: ["口述", "渊源", "疑云", "考证", "家训"],
     sampleNameZh: "三代家族口述史与世系寻根",
     sampleNameEn: "Three-Generation Family Oral Chronicle",
@@ -20472,7 +20483,6 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     titleKey: "mode.ventureDecision",
     descKey: "mode.ventureDesc",
     entityScopeKey: "mode.ventureEntity",
-    hintKey: "mode.ventureHint",
     tagsZh: ["局势", "推演", "变数", "拍板", "纪律"],
     sampleNameZh: "2026 商业合作与资产配置操盘",
     sampleNameEn: "2026 Venture & Capital Strategy",
@@ -20486,7 +20496,6 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     titleKey: "mode.researchInquiry",
     descKey: "mode.researchDesc",
     entityScopeKey: "mode.researchEntity",
-    hintKey: "mode.researchHint",
     tagsZh: ["线索", "推论", "疑点", "定论", "模型"],
     sampleNameZh: "深度背调与抽丝剥茧求真档案",
     sampleNameEn: "Deep Due Diligence & Investigation",
@@ -20500,7 +20509,6 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     titleKey: "mode.knowledgeInquiry",
     descKey: "mode.inquiryDesc",
     entityScopeKey: "mode.inquiryEntity",
-    hintKey: "mode.inquiryHint",
     tagsZh: ["摘录", "思辨", "存疑", "新解", "通识"],
     sampleNameZh: "人文经典精读与认知演进漫游",
     sampleNameEn: "Philosophical Reading & Cognitive Evolution",
@@ -20514,7 +20522,6 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     titleKey: "mode.narrativeEngine",
     descKey: "mode.narrativeDesc",
     entityScopeKey: "mode.narrativeEntity",
-    hintKey: "mode.narrativeHint",
     tagsZh: ["设定", "伏笔", "脑洞", "名场面", "法则"],
     sampleNameZh: "奥瑞恩群星纪元：世界观与伏笔手账",
     sampleNameEn: "Orion Chronicle: Worldbuilding & Story Engine",
@@ -20525,6 +20532,202 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
 ];
 
 let createProjFieldsManuallyEdited = false;
+
+export interface ImportedMarkdownTransformResult {
+  slug: string;
+  title: string;
+  hasNativeNodes: boolean;
+  casePath: string;
+  caseContent: string;
+  sourcePath: string | null;
+  sourceContent: string | null;
+}
+
+export function transformImportedMarkdownToProjectFiles(
+  fileName: string,
+  rawContent: string,
+  modeId = "universal_core",
+): ImportedMarkdownTransformResult {
+  const stem = fileName.replace(/\.(md|markdown|txt)$/i, "").trim() || "imported-doc";
+  const slug =
+    stem
+      .toLowerCase()
+      .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "imported-doc";
+
+  const split = splitMarkdownFrontmatterAndBody(rawContent);
+  const firstHeadingMatch = split.bodyMarkdown.match(/^#\s+(.+)$/m);
+  const title =
+    (typeof split.properties.title === "string" && split.properties.title.trim()) ||
+    firstHeadingMatch?.[1]?.trim() ||
+    stem;
+
+  const hasNativeNodes = /^-\s*\[[^\]]+\]\s+#[a-zA-Z0-9_-]+/m.test(split.bodyMarkdown);
+  const casePath = `cases/${slug}.md`;
+
+  if (hasNativeNodes) {
+    const caseContent = split.rawFrontmatterBlock
+      ? rawContent
+      : [
+          "---",
+          `case_id: ${slug}`,
+          `title: "${title.replace(/"/g, '\\"')}"`,
+          `mode: ${modeId}`,
+          "status: active",
+          "---",
+          "",
+          rawContent.trim(),
+          "",
+        ].join("\n");
+    return {
+      slug,
+      title,
+      hasNativeNodes: true,
+      casePath,
+      caseContent,
+      sourcePath: null,
+      sourceContent: null,
+    };
+  }
+
+  // Arbitrary plain Markdown: preserve verbatim in sources/<slug>.md and synthesize structured starter nodes in cases/<slug>.md
+  const sourcePath = `sources/${slug}.md`;
+  const preset =
+    HUMANISTIC_PROJECT_MODES.find((m) => m.modeId === (modeId === "self_mastery" ? "decision_os" : modeId)) ??
+    HUMANISTIC_PROJECT_MODES[0];
+  const [l1Tag, l2Tag, , l4Tag] = preset.tagsZh;
+
+  const candidateLines = split.bodyMarkdown
+    .split(/\r?\n/)
+    .map((line, idx) => ({
+      text: line
+        .replace(/^[-*+]\s+/, "")
+        .replace(/^#+\s+/, "")
+        .replace(/^>\s+/, "")
+        .trim(),
+      lineNum: split.frontmatterLineCount + idx + 1,
+    }))
+    .filter((item) => item.text.length >= 4 && !item.text.startsWith("```") && !item.text.startsWith("---"))
+    .slice(0, 5);
+
+  const today = new Date().toISOString().slice(0, 10);
+  const nodeBlocks: string[] = [];
+  if (candidateLines.length === 0) {
+    nodeBlocks.push(
+      `- [${l1Tag}] #imp-101 @${today} 导入自《${title}》的初始记录`,
+      `  - @source: ${sourcePath}#L1-L1`,
+    );
+  } else {
+    candidateLines.forEach((item, idx) => {
+      const nodeId = `imp-${101 + idx}`;
+      const tag =
+        idx === 0
+          ? l1Tag
+          : idx === candidateLines.length - 1 && candidateLines.length >= 3
+            ? l4Tag
+            : l2Tag;
+      nodeBlocks.push(`- [${tag}] #${nodeId} @${today} ${item.text}`);
+      nodeBlocks.push(`  - @source: ${sourcePath}#L${item.lineNum}-L${item.lineNum}`);
+      if (idx > 0) {
+        nodeBlocks.push(`  <- causes: #imp-${100 + idx}`);
+      }
+    });
+  }
+
+  const caseContent = [
+    "---",
+    `case_id: ${slug}`,
+    `title: "${title.replace(/"/g, '\\"')}"`,
+    `mode: ${modeId}`,
+    "tags: [imported]",
+    "status: active",
+    `summary: "Imported from ${fileName.replace(/"/g, '\\"')}"`,
+    "---",
+    "",
+    `# ${title}`,
+    "",
+    ...nodeBlocks,
+    "",
+  ].join("\n");
+
+  return {
+    slug,
+    title,
+    hasNativeNodes: false,
+    casePath,
+    caseContent,
+    sourcePath,
+    sourceContent: rawContent,
+  };
+}
+
+export type ProjectExportScope = "active_doc" | "project_bundle";
+
+export interface ProjectExportSnapshotInput {
+  active_project_id?: string;
+  active_file_path?: string;
+  active_file_content?: string;
+  active_mode?: string;
+  projects?: Array<{
+    project_id: string;
+    name: string;
+    mode: string;
+  }>;
+  vault_files?: Array<{
+    rel_path: string;
+    kind: string;
+    title?: string;
+    node_count?: number;
+  }>;
+}
+
+export function buildProjectExportMarkdown(
+  snapshot: ProjectExportSnapshotInput | null,
+  scope: ProjectExportScope = "active_doc",
+): { fileName: string; markdown: string } {
+  const activeProjId = snapshot?.active_project_id || "keystone-project";
+  const activeFilePath = snapshot?.active_file_path || "cases/01-kickoff.md";
+  const activeContent = snapshot?.active_file_content || "";
+
+  if (scope === "active_doc") {
+    const baseName = activeFilePath.split("/").pop() || "document.md";
+    return {
+      fileName: baseName.endsWith(".md") ? baseName : `${baseName}.md`,
+      markdown: activeContent,
+    };
+  }
+
+  const activeProj = snapshot?.projects?.find((p) => p.project_id === activeProjId);
+  const projTitle = activeProj?.name || activeProjId;
+  const projMode = activeProj?.mode || snapshot?.active_mode || "universal_core";
+  const fileList = snapshot?.vault_files ?? [];
+
+  const sections: string[] = [
+    "---",
+    `project_id: ${activeProjId}`,
+    `project_name: "${projTitle.replace(/"/g, '\\"')}"`,
+    `mode: ${projMode}`,
+    `document_count: ${fileList.length}`,
+    "---",
+    "",
+    `# ${projTitle} (${activeProjId})`,
+    "",
+    "## 项目文档清单 (Document Inventory)",
+    ...fileList.map(
+      (f) => `- \`${f.rel_path}\` (${f.kind}${typeof f.node_count === "number" ? ` · ${f.node_count} nodes` : ""})`,
+    ),
+    "",
+    `## 当前活动文档：\`${activeFilePath}\``,
+    "",
+    activeContent.trim(),
+    "",
+  ];
+
+  return {
+    fileName: `${activeProjId}-export.md`,
+    markdown: sections.join("\n"),
+  };
+}
 
 export function switchCreateProjectThemeTab(
   tabId: ProjectThemeTabId,
@@ -20588,12 +20791,6 @@ export function applyCreateProjectModeSelection(
       cardEl.classList.toggle("active", isSelected);
       cardEl.setAttribute("aria-checked", isSelected ? "true" : "false");
     });
-
-  const hintBarEl = document.getElementById("new-proj-mode-hint-bar");
-  if (hintBarEl) {
-    hintBarEl.setAttribute("data-i18n", preset.hintKey);
-    hintBarEl.textContent = t(preset.hintKey);
-  }
 
   if (updateSampleInputs && !createProjFieldsManuallyEdited) {
     const nameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
@@ -20924,11 +21121,92 @@ if (typeof window !== "undefined") {
   const newProjBtn = document.getElementById("new-project-btn");
   const createProjModal = document.getElementById("create-project-modal");
   const closeProjModalBtn = document.getElementById("close-project-modal-btn");
+  const cancelProjModalBtn = document.getElementById("cancel-project-modal-btn");
   const createProjForm = document.getElementById("create-project-form") as HTMLFormElement | null;
   const newProjNameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
   const newProjIdInput = document.getElementById("new-proj-id") as HTMLInputElement | null;
   const newProjDescInput = document.getElementById("new-proj-desc") as HTMLInputElement | null;
   const newProjModeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
+  const importMdZone = document.getElementById("new-proj-import-md-zone");
+  const importMdInput = document.getElementById("new-proj-import-md-input") as HTMLInputElement | null;
+  const importMdBtn = document.getElementById("new-proj-import-md-btn");
+  const importMdStatus = document.getElementById("new-proj-import-md-status");
+  const importMdClearBtn = document.getElementById("new-proj-import-md-clear-btn") as HTMLButtonElement | null;
+
+  let pendingImportedMdFiles: Array<{ name: string; content: string }> = [];
+
+  const syncPendingImportedMdUi = () => {
+    if (!importMdStatus) return;
+    if (pendingImportedMdFiles.length === 0) {
+      importMdZone?.classList.remove("has-files");
+      importMdStatus.setAttribute("data-i18n", "modal.projImportMdEmpty");
+      importMdStatus.textContent = t("modal.projImportMdEmpty");
+      if (importMdClearBtn) importMdClearBtn.hidden = true;
+      if (importMdInput) importMdInput.value = "";
+      return;
+    }
+    importMdZone?.classList.add("has-files");
+    importMdStatus.removeAttribute("data-i18n");
+    const names = pendingImportedMdFiles.map((f) => f.name).join(", ");
+    importMdStatus.textContent = tf("modal.projImportMdReady", {
+      n: pendingImportedMdFiles.length,
+      names,
+    });
+    if (importMdClearBtn) importMdClearBtn.hidden = false;
+  };
+
+  const handleSelectedMdFiles = async (fileList: FileList | null | undefined) => {
+    if (!fileList || fileList.length === 0) return;
+    const loaded: Array<{ name: string; content: string }> = [];
+    for (const file of Array.from(fileList)) {
+      if (!/\.(md|markdown|txt)$/i.test(file.name) && file.type && !file.type.startsWith("text/")) {
+        continue;
+      }
+      const content = await file.text();
+      loaded.push({ name: file.name, content });
+    }
+    if (loaded.length === 0) return;
+    pendingImportedMdFiles = loaded;
+    syncPendingImportedMdUi();
+
+    if (!createProjFieldsManuallyEdited) {
+      const curMode = newProjModeSelect?.value || "universal_core";
+      const firstParsed = transformImportedMarkdownToProjectFiles(
+        loaded[0].name,
+        loaded[0].content,
+        curMode,
+      );
+      if (newProjNameInput) {
+        newProjNameInput.value = firstParsed.title;
+      }
+      if (newProjIdInput) {
+        newProjIdInput.value = `proj-${firstParsed.slug}`;
+      }
+    }
+  };
+
+  importMdBtn?.addEventListener("click", () => {
+    importMdInput?.click();
+  });
+  importMdInput?.addEventListener("change", () => {
+    void handleSelectedMdFiles(importMdInput.files);
+  });
+  importMdClearBtn?.addEventListener("click", () => {
+    pendingImportedMdFiles = [];
+    syncPendingImportedMdUi();
+  });
+  importMdZone?.addEventListener("dragover", (ev) => {
+    ev.preventDefault();
+    importMdZone.classList.add("drag-over");
+  });
+  importMdZone?.addEventListener("dragleave", () => {
+    importMdZone.classList.remove("drag-over");
+  });
+  importMdZone?.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    importMdZone.classList.remove("drag-over");
+    void handleSelectedMdFiles(ev.dataTransfer?.files);
+  });
 
   [newProjNameInput, newProjIdInput, newProjDescInput].forEach((inp) => {
     inp?.addEventListener("input", () => {
@@ -20961,6 +21239,8 @@ if (typeof window !== "undefined") {
   if (newProjBtn && createProjModal) {
     newProjBtn.onclick = () => {
       createProjFieldsManuallyEdited = false;
+      pendingImportedMdFiles = [];
+      syncPendingImportedMdUi();
       const curMode = newProjModeSelect?.value || "universal_core";
       applyCreateProjectModeSelection(curMode, true);
       createProjModal.classList.add("open");
@@ -20969,6 +21249,9 @@ if (typeof window !== "undefined") {
   }
   if (closeProjModalBtn && createProjModal) {
     closeProjModalBtn.onclick = () => createProjModal.classList.remove("open");
+  }
+  if (cancelProjModalBtn && createProjModal) {
+    cancelProjModalBtn.onclick = () => createProjModal.classList.remove("open");
   }
   if (createProjForm && createProjModal) {
     createProjForm.onsubmit = async (ev) => {
@@ -20984,13 +21267,115 @@ if (typeof window !== "undefined") {
       const description =
         descInput?.value.trim() || "Multi-document bi-temporal causal project";
 
+      const filesToImport = [...pendingImportedMdFiles];
+      pendingImportedMdFiles = [];
+      syncPendingImportedMdUi();
+
       createProjModal.classList.remove("open");
       showAllWhatIfBranches = false;
       await callIpc("create_project", { project_id, name, mode, description });
+
+      if (filesToImport.length > 0) {
+        let firstImportedCasePath: string | null = null;
+        for (const item of filesToImport) {
+          const transformed = transformImportedMarkdownToProjectFiles(item.name, item.content, mode);
+          if (transformed.sourcePath && transformed.sourceContent !== null) {
+            await callIpc("save_markdown_file", {
+              rel_path: transformed.sourcePath,
+              content: transformed.sourceContent,
+            });
+          }
+          await callIpc("save_markdown_file", {
+            rel_path: transformed.casePath,
+            content: transformed.caseContent,
+          });
+          if (!firstImportedCasePath) {
+            firstImportedCasePath = transformed.casePath;
+          }
+        }
+        if (firstImportedCasePath) {
+          await callIpc("open_markdown_file", { rel_path: firstImportedCasePath });
+        }
+      }
+
       resetCameraViewAndFit(true);
       showToast(name, "NEW PROJECT");
     };
   }
+
+  // Desktop Top-Right Export Button & Export Project Modal
+  const topExportBtn = document.getElementById("top-export-project-btn");
+  const exportProjModal = document.getElementById("export-project-modal");
+  const closeExportModalBtn = document.getElementById("close-export-modal-btn");
+  const cancelExportModalBtn = document.getElementById("cancel-export-modal-btn");
+  const copyExportMdBtn = document.getElementById("copy-export-markdown-btn");
+  const confirmExportBtn = document.getElementById("confirm-export-project-btn");
+  const exportSummaryEl = document.getElementById("export-project-summary");
+  let activeExportScope: ProjectExportScope = "active_doc";
+
+  const syncExportScopeCards = (scope: ProjectExportScope) => {
+    activeExportScope = scope;
+    document
+      .querySelectorAll<HTMLElement>("#export-scope-cards [data-export-scope]")
+      .forEach((cardEl) => {
+        const isMatch = cardEl.dataset.exportScope === scope;
+        cardEl.classList.toggle("active", isMatch);
+        cardEl.setAttribute("aria-checked", isMatch ? "true" : "false");
+      });
+  };
+
+  document
+    .querySelectorAll<HTMLElement>("#export-scope-cards [data-export-scope]")
+    .forEach((cardEl) => {
+      cardEl.addEventListener("click", () => {
+        const scope =
+          cardEl.dataset.exportScope === "project_bundle" ? "project_bundle" : "active_doc";
+        syncExportScopeCards(scope);
+      });
+    });
+
+  if (topExportBtn && exportProjModal) {
+    topExportBtn.onclick = () => {
+      const projId = SNAP?.active_project_id || "default";
+      const activeFile = SNAP?.active_file_path || "cases/01-kickoff.md";
+      const docCount = SNAP?.vault_files?.length ?? 1;
+      if (exportSummaryEl) {
+        exportSummaryEl.textContent = `${projId} · ${activeFile} (${docCount} Docs)`;
+      }
+      syncExportScopeCards(activeExportScope);
+      exportProjModal.classList.add("open");
+    };
+  }
+  closeExportModalBtn?.addEventListener("click", () => exportProjModal?.classList.remove("open"));
+  cancelExportModalBtn?.addEventListener("click", () => exportProjModal?.classList.remove("open"));
+
+  copyExportMdBtn?.addEventListener("click", async () => {
+    const exported = buildProjectExportMarkdown(SNAP, activeExportScope);
+    try {
+      await navigator.clipboard?.writeText(exported.markdown);
+    } catch {
+      // ignore clipboard permission fallback in headless tests
+    }
+    exportProjModal?.classList.remove("open");
+    showToast(t("modal.exportCopiedToast"), "EXPORT");
+  });
+
+  confirmExportBtn?.addEventListener("click", () => {
+    const exported = buildProjectExportMarkdown(SNAP, activeExportScope);
+    if (typeof document !== "undefined" && typeof Blob !== "undefined" && typeof URL !== "undefined") {
+      const blob = new Blob([exported.markdown], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = exported.fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+    }
+    exportProjModal?.classList.remove("open");
+    showToast(`${t("modal.exportDownloadedToast")}: ${exported.fileName}`, "EXPORT");
+  });
 
   // Canvas Scope Toggle + Hover Droplist Select (`全部文档` ⇄ `当前文档`: dims & disables other documents in place)
   const applyCanvasDocScope = (nextScope: CanvasDocScopeMode) => {

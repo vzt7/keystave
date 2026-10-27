@@ -395,6 +395,120 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
 
   <div class="ks-sidebar-tooltip" id="ks-sidebar-tooltip" role="tooltip"></div>
   <div class="ks-right-drawer-tooltip" id="ks-right-drawer-tooltip" role="tooltip"></div>
+  <div class="ks-modal-backdrop" id="create-project-modal" data-project-mode-selector="humanistic-cards">
+    <form class="ks-modal-card" id="create-project-form">
+      <div class="ks-modal-header">
+        <div class="ks-modal-title-group">
+          <span class="ks-modal-title" data-i18n="modal.newProjTitle">新建项目</span>
+          <span class="ks-modal-subtitle" data-i18n="modal.newProjSubtitle">创建独立的项目空间，管理文档、时间演进与平行推演</span>
+        </div>
+        <button type="button" class="ks-modal-close-btn" id="close-project-modal-btn" aria-label="Close"></button>
+      </div>
+      <div class="ks-form-field">
+        <span data-i18n="modal.projMode">适用场景（决定文档中的中文节点标签与因果脉络结构）</span>
+        <div class="ks-proj-mode-grid" id="new-proj-mode-cards" role="radiogroup" aria-label="适用场景">
+          <button type="button" class="ks-proj-mode-card active" role="radio" aria-checked="true" data-proj-mode-card="decision_os">
+            <div class="ks-proj-mode-card-head">
+              <span class="ks-proj-mode-title-wrap">
+                <span class="ks-badge-dot" data-slot="badge-dot"></span>
+                <span class="ks-proj-mode-title" data-i18n="mode.decisionOs">人生与自我成长</span>
+              </span>
+              <span class="ks-proj-mode-entity-pill" data-i18n="mode.decisionOsEntity">@人物/阶段</span>
+            </div>
+            <div class="ks-proj-mode-card-desc" data-i18n="mode.decisionOsDesc">记录人生重要经历、自我觉察、关键抉择与长期沉淀的人生心法</div>
+            <div class="ks-mode-chain-row">
+              <span class="ks-mode-tag-pill l1">经历</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l2">觉察</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l3">闪念</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l4">抉择</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l5">心法</span>
+            </div>
+          </button>
+          <button type="button" class="ks-proj-mode-card" role="radio" aria-checked="false" data-proj-mode-card="kinship_chronicle">
+            <div class="ks-proj-mode-card-head">
+              <span class="ks-proj-mode-title-wrap">
+                <span class="ks-badge-dot" data-slot="badge-dot"></span>
+                <span class="ks-proj-mode-title" data-i18n="mode.kinshipChronicle">关系与家族纪事</span>
+              </span>
+              <span class="ks-proj-mode-entity-pill" data-i18n="mode.kinshipEntity">@家人/挚友</span>
+            </div>
+            <div class="ks-proj-mode-card-desc" data-i18n="mode.kinshipDesc">梳理亲密关系脉络、家族长辈往事、代际传承与相处家风</div>
+            <div class="ks-mode-chain-row">
+              <span class="ks-mode-tag-pill l1">往事</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l2">心结</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l3">轶事</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l4">转折</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l5">家风</span>
+            </div>
+          </button>
+          <button type="button" class="ks-proj-mode-card" role="radio" aria-checked="false" data-proj-mode-card="knowledge_inquiry">
+            <div class="ks-proj-mode-card-head">
+              <span class="ks-proj-mode-title-wrap">
+                <span class="ks-badge-dot" data-slot="badge-dot"></span>
+                <span class="ks-proj-mode-title" data-i18n="mode.knowledgeInquiry">读书与思想漫游</span>
+              </span>
+              <span class="ks-proj-mode-entity-pill" data-i18n="mode.inquiryEntity">@著作/命题</span>
+            </div>
+            <div class="ks-proj-mode-card-desc" data-i18n="mode.inquiryDesc">追踪阅读摘录、哲学思辨、观念交锋与认知迭代演进</div>
+            <div class="ks-mode-chain-row">
+              <span class="ks-mode-tag-pill l1">摘录</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l2">思辨</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l3">存疑</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l4">新解</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l5">通识</span>
+            </div>
+          </button>
+          <button type="button" class="ks-proj-mode-card" role="radio" aria-checked="false" data-proj-mode-card="narrative_engine">
+            <div class="ks-proj-mode-card-head">
+              <span class="ks-proj-mode-title-wrap">
+                <span class="ks-badge-dot" data-slot="badge-dot"></span>
+                <span class="ks-proj-mode-title" data-i18n="mode.narrativeEngine">故事与世界观</span>
+              </span>
+              <span class="ks-proj-mode-entity-pill" data-i18n="mode.narrativeEntity">@角色/地点</span>
+            </div>
+            <div class="ks-proj-mode-card-desc" data-i18n="mode.narrativeDesc">编织小说剧本设定、悬念伏笔、名场面转折与世界底层法则</div>
+            <div class="ks-mode-chain-row">
+              <span class="ks-mode-tag-pill l1">设定</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l2">伏笔</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l3">脑洞</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l4">名场面</span>
+              <span class="ks-mode-chain-arrow">→</span>
+              <span class="ks-mode-tag-pill l5">法则</span>
+            </div>
+          </button>
+        </div>
+        <div class="ks-proj-mode-hint-bar" id="new-proj-mode-hint-bar" data-i18n="mode.decisionOsHint">节点脉络：[经历] → [觉察] → [闪念] → [抉择] → [心法] · 创建后自动生成人生纪实起步模板</div>
+        <select id="new-proj-mode" class="ks-sr-only" tabindex="-1" aria-hidden="true">
+          <option value="decision_os" selected data-i18n="mode.decisionOs">人生与自我成长</option>
+          <option value="kinship_chronicle" data-i18n="mode.kinshipChronicle">关系与家族纪事</option>
+          <option value="knowledge_inquiry" data-i18n="mode.knowledgeInquiry">读书与思想漫游</option>
+          <option value="narrative_engine" data-i18n="mode.narrativeEngine">故事与世界观</option>
+        </select>
+      </div>
+      <input type="text" id="new-proj-name" value="2026 人生转折与内在成长纪实" />
+      <input type="text" id="new-proj-id" value="proj-2026-life-growth" />
+      <input type="text" id="new-proj-desc" value="记录重要人生经历、内心觉察与关键抉择，沉淀长期受用的人生心法" />
+      <div class="ks-modal-footer">
+        <button type="button" class="ks-modal-cancel-btn" id="cancel-project-modal-btn">取消</button>
+        <button type="submit" class="ks-modal-submit-btn">创建并进入项目</button>
+      </div>
+    </form>
+  </div>
   <div class="ks-modal-backdrop" id="create-doc-modal" data-unified-doc-dialog="case,source" data-design-system="editorial-obsidian" data-doc-modal-kind="case">
     <form class="ks-modal-card" id="create-doc-form" data-slot="dialog-content">
       <div class="ks-modal-header">

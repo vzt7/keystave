@@ -427,16 +427,42 @@ fn test_m2_exit_gate_3_offline_ollama_and_three_builtin_modes() {
     let tmp = TempDir::new().unwrap();
     let mut vault = Vault::init(tmp.path()).unwrap();
 
-    // 1. Verify all 3 built-in Mode Schemas (`decision_os`, `narrative_engine`, `adr_architect`)
+    // 1. Verify all built-in Mode Schemas (`decision_os`, `kinship_chronicle`, `knowledge_inquiry`, `narrative_engine`, plus legacy `adr_architect`)
     let m_decision = ModeSchema::load_from_vault(tmp.path(), "decision_os").unwrap();
+    let m_kinship = ModeSchema::load_from_vault(tmp.path(), "kinship_chronicle").unwrap();
+    let m_inquiry = ModeSchema::load_from_vault(tmp.path(), "knowledge_inquiry").unwrap();
     let m_narrative = ModeSchema::load_from_vault(tmp.path(), "narrative_engine").unwrap();
     let m_adr = ModeSchema::load_from_vault(tmp.path(), "adr_architect").unwrap();
 
     assert_eq!(m_decision.resolve_node_type("fact"), (1, false));
+    assert_eq!(m_decision.resolve_node_type("经历"), (1, false));
+    assert_eq!(m_decision.resolve_node_type("觉察"), (2, false));
+    assert_eq!(m_decision.resolve_node_type("闪念"), (3, true));
+    assert_eq!(m_decision.resolve_node_type("抉择"), (4, false));
+    assert_eq!(m_decision.resolve_node_type("心法"), (5, false));
     assert_eq!(m_decision.resolve_node_type("idea"), (3, true));
+
+    assert_eq!(m_kinship.resolve_node_type("往事"), (1, false));
+    assert_eq!(m_kinship.resolve_node_type("心结"), (2, false));
+    assert_eq!(m_kinship.resolve_node_type("轶事"), (3, true));
+    assert_eq!(m_kinship.resolve_node_type("转折"), (4, false));
+    assert_eq!(m_kinship.resolve_node_type("家风"), (5, false));
+
+    assert_eq!(m_inquiry.resolve_node_type("摘录"), (1, false));
+    assert_eq!(m_inquiry.resolve_node_type("思辨"), (2, false));
+    assert_eq!(m_inquiry.resolve_node_type("存疑"), (3, true));
+    assert_eq!(m_inquiry.resolve_node_type("新解"), (4, false));
+    assert_eq!(m_inquiry.resolve_node_type("通识"), (5, false));
+
     assert_eq!(m_narrative.resolve_node_type("canon"), (1, false));
+    assert_eq!(m_narrative.resolve_node_type("设定"), (1, false));
+    assert_eq!(m_narrative.resolve_node_type("伏笔"), (2, false));
+    assert_eq!(m_narrative.resolve_node_type("脑洞"), (3, true));
+    assert_eq!(m_narrative.resolve_node_type("名场面"), (4, false));
+    assert_eq!(m_narrative.resolve_node_type("法则"), (5, false));
     assert_eq!(m_narrative.resolve_node_type("draft"), (3, true));
     assert_eq!(m_narrative.resolve_node_type("scene"), (4, false));
+
     assert_eq!(m_adr.resolve_node_type("incident"), (1, false));
     assert_eq!(m_adr.resolve_node_type("hypothesis"), (2, false));
     assert_eq!(m_adr.resolve_node_type("workaround"), (3, true));

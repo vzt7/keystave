@@ -207,30 +207,23 @@ impl StructurerRouter {
         let entity_re =
             Regex::new(r"@([^\s,，。；;！!？?()（）0-9][^\s,，。；;！!？?()（）]*)").unwrap();
 
-        let l1_type = mode_schema
-            .layers
-            .get(&1)
-            .and_then(|l| l.node_types.first())
-            .cloned()
-            .unwrap_or_else(|| "fact".to_string());
-        let l2_type = mode_schema
-            .layers
-            .get(&2)
-            .and_then(|l| l.node_types.first())
-            .cloned()
-            .unwrap_or_else(|| "note".to_string());
-        let l3_type = mode_schema
-            .layers
-            .get(&3)
-            .and_then(|l| l.node_types.first())
-            .cloned()
-            .unwrap_or_else(|| "idea".to_string());
-        let l4_type = mode_schema
-            .layers
-            .get(&4)
-            .and_then(|l| l.node_types.first())
-            .cloned()
-            .unwrap_or_else(|| "decision".to_string());
+        let pick_layer_tag = |layer: u8, fallback: &str| -> String {
+            mode_schema
+                .layers
+                .get(&layer)
+                .and_then(|l| {
+                    l.node_types
+                        .iter()
+                        .find(|t| t.is_ascii())
+                        .or_else(|| l.node_types.first())
+                })
+                .cloned()
+                .unwrap_or_else(|| fallback.to_string())
+        };
+        let l1_type = pick_layer_tag(1, "fact");
+        let l2_type = pick_layer_tag(2, "note");
+        let l3_type = pick_layer_tag(3, "idea");
+        let l4_type = pick_layer_tag(4, "decision");
 
         // Extract global entities mentioned anywhere in the raw text so clauses inherit context
         let global_entities: Vec<String> = entity_re
@@ -289,7 +282,11 @@ impl StructurerRouter {
                 l1_type.clone()
             };
 
-            let prefix = &node_type[..1.min(node_type.len())];
+            let prefix: String = node_type
+                .chars()
+                .find(|c| c.is_ascii_alphanumeric())
+                .map(|c| c.to_ascii_lowercase().to_string())
+                .unwrap_or_else(|| "n".to_string());
             let node_id = format!("{prefix}-auto-{:02}", idx + 1);
 
             let causes = if let Some(ref prev) = prev_node_id {

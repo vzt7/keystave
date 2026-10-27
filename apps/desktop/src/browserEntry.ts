@@ -6514,7 +6514,7 @@ function syncSystemTrayAndLightweightUi() {
     SNAP.system_tray?.builtin_mcp_stdio_cmd ??
     'keystone-desktop-tauri --mcp --vault "./my-universe"';
   const httpEndpoint =
-    SNAP.system_tray?.builtin_mcp_http_endpoint ?? "http://127.0.0.1:1420/api/mcp";
+    SNAP.system_tray?.builtin_mcp_http_endpoint ?? "http://127.0.0.1:4319/api/mcp";
 
   const ideRoot = document.querySelector<HTMLElement>(".keystone-obsidian-ide");
   if (ideRoot) {

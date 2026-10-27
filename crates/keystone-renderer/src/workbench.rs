@@ -152,6 +152,7 @@ pub struct WorkbenchController {
     pub show_what_if_overlay: bool,
     pub active_file_path: String,
     pub runtime_mode: AppRuntimeMode,
+    pub http_port: u16,
     pub mcp_call_count: usize,
     pub last_mcp_tool: Option<String>,
     pub last_mcp_agent: Option<String>,
@@ -185,6 +186,7 @@ impl WorkbenchController {
             show_what_if_overlay,
             active_file_path: default_file,
             runtime_mode: AppRuntimeMode::Workbench,
+            http_port: 4319,
             mcp_call_count: 0,
             last_mcp_tool: None,
             last_mcp_agent: None,
@@ -1156,7 +1158,7 @@ impl WorkbenchController {
             builtin_mcp_stdio_cmd: format!(
                 "keystone-desktop-tauri --mcp --vault \"{vault_path_str}\""
             ),
-            builtin_mcp_http_endpoint: "http://127.0.0.1:4319/api/mcp".to_string(),
+            builtin_mcp_http_endpoint: format!("http://127.0.0.1:{}/api/mcp", self.http_port),
             mcp_call_count: self.mcp_call_count,
             last_mcp_tool: self.last_mcp_tool.clone(),
             last_mcp_agent: self.last_mcp_agent.clone(),

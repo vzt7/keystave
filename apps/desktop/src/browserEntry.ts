@@ -30,6 +30,7 @@ import {
   splitMarkdownFrontmatterAndBody,
 } from "./frontmatterParser.ts";
 import { Icons } from "./icons.ts";
+import type { AppRuntimeMode, SystemTrayStatusSnapshot } from "./types.ts";
 import { getCatalogModelsForProvider } from "./piAiBrowserShim.ts";
 import { KeystonePiAgentRuntime, type PiProviderKind } from "./piAgentRuntime.ts";
 import {
@@ -189,6 +190,7 @@ interface RuntimeSnapshot {
   active_file_content: string;
   vault_files: VaultFileEntry[];
   entity_names: string[];
+  system_tray?: SystemTrayStatusSnapshot;
   byok?: {
     byok_configured?: boolean;
     global_config: RouterSectionSnapshot;
@@ -590,6 +592,34 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "modal.whatifHypoLabel": "假设前提（如果当时…）",
     "modal.whatifDecisionLabel": "推演行动或预期结论",
     "modal.whatifCreateBtn": "创建并开始推演",
+    "tray.modeWorkbench": "MCP 托盘",
+    "tray.modeLightweight": "轻量 MCP",
+    "tray.menuTitle": "系统托盘 · 内置 MCP 服务",
+    "tray.daemonActive": "MCP 运行中",
+    "tray.daemonLightweight": "后台纯 MCP",
+    "tray.switchToLightweight": "切换为轻量后台模式 (纯 MCP)",
+    "tray.switchToLightweightSub": "最小化工作台并暂停 3D 渲染，仅保留后台 MCP 服务",
+    "tray.wakeWorkbench": "唤起完整工作台",
+    "tray.wakeWorkbenchSub": "恢复空间画布与文档编辑器，同步后台最新变更",
+    "tray.activeProjectLabel": "当前托管项目",
+    "tray.mcpCallsLabel": "MCP 调用",
+    "tray.lastCallPrefix": "最近调用：",
+    "tray.testMcpCall": "模拟外部 Agent 写入",
+    "tray.copyMcpCmd": "复制内置 MCP 命令",
+    "tray.undoLastWrite": "撤回最近一次 MCP 写入",
+    "tray.openMcpSettings": "MCP 接入设置",
+    "tray.lwBadge": "轻量后台模式 · 纯 Headless MCP 运行中",
+    "tray.lwGpuSuspended": "3D 渲染已挂起 · GPU 0%",
+    "tray.lwTitle": "工作台已最小化驻留至系统托盘，内置 MCP 服务持续在线",
+    "tray.lwDesc":
+      "当前仅运行轻量级 Headless MCP 引擎。外部 AI 工具（Claude Code / Cursor / Codex CLI）可随时检索、写入、证伪与回溯当前项目事实库，或点击下方按钮一键唤起完整工作台。",
+    "tray.lwStdioLabel": "内置 Headless MCP 命令",
+    "tray.enteredLightweightToast": "已切换为轻量后台模式（纯 MCP），3D 画布已挂起",
+    "tray.wokeWorkbenchToast": "已从系统托盘唤起完整工作台",
+    "tray.mcpTestedToast": "已通过内置 Headless MCP 写入新事实",
+    "settings.mcpBuiltinTitle": "内置 Headless MCP 服务与系统托盘轻量模式",
+    "settings.mcpBuiltinDesc":
+      "桌面端已内置完整 Headless MCP 引擎，可一键切换至后台轻量模式常驻系统托盘运行（挂起 3D 渲染，仅保留纯 MCP 服务）。",
   },
   en: {
     "top.newProject": "+ Project",
@@ -925,6 +955,35 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "modal.whatifHypoLabel": "Hypothesis (What if…)",
     "modal.whatifDecisionLabel": "Alternative Action or Outcome",
     "modal.whatifCreateBtn": "Create & Simulate",
+    "tray.modeWorkbench": "MCP Tray",
+    "tray.modeLightweight": "Headless MCP",
+    "tray.menuTitle": "System Tray · Built-in MCP",
+    "tray.daemonActive": "MCP Running",
+    "tray.daemonLightweight": "Headless MCP",
+    "tray.switchToLightweight": "Switch to Lightweight Mode (MCP Only)",
+    "tray.switchToLightweightSub":
+      "Minimize workbench & suspend 3D rendering while keeping MCP active",
+    "tray.wakeWorkbench": "Wake Full Workbench",
+    "tray.wakeWorkbenchSub": "Restore spatial canvas & editor with latest background updates",
+    "tray.activeProjectLabel": "Active Managed Project",
+    "tray.mcpCallsLabel": "MCP Calls",
+    "tray.lastCallPrefix": "Last call: ",
+    "tray.testMcpCall": "Test External Agent Write",
+    "tray.copyMcpCmd": "Copy Built-in MCP Command",
+    "tray.undoLastWrite": "Undo Last MCP Write",
+    "tray.openMcpSettings": "MCP Settings",
+    "tray.lwBadge": "Lightweight Background Mode · Headless MCP Active",
+    "tray.lwGpuSuspended": "3D Rendering Suspended · GPU 0%",
+    "tray.lwTitle": "Workbench Minimized to System Tray · Built-in MCP Online",
+    "tray.lwDesc":
+      "Running lightweight Headless MCP engine only. External AI tools (Claude Code / Cursor / Codex CLI) can query, write, falsify, and time-travel the active project court, or wake the full workbench anytime.",
+    "tray.lwStdioLabel": "Built-in Headless MCP Command",
+    "tray.enteredLightweightToast": "Switched to Lightweight Mode (Headless MCP)",
+    "tray.wokeWorkbenchToast": "Woke Full Workbench from System Tray",
+    "tray.mcpTestedToast": "Executed built-in Headless MCP write",
+    "settings.mcpBuiltinTitle": "Built-in Headless MCP & System Tray Lightweight Mode",
+    "settings.mcpBuiltinDesc":
+      "Desktop app embeds a full Headless MCP server that can run in lightweight background mode from the system tray with 3D rendering suspended.",
   },
 };
 
@@ -2766,6 +2825,100 @@ export function isNativeTauriWindow(): boolean {
   return getTauriInvoke() !== null;
 }
 
+export interface SystemTrayRuntimeUiState {
+  runtimeMode: AppRuntimeMode;
+  trayMenuOpen: boolean;
+  gpuRenderingSuspended: boolean;
+  workbenchWindowVisible: boolean;
+  activeProjectId: string;
+  mcpCallCount: number;
+  lastMcpTool: string | null;
+  lastMcpAgent: string | null;
+}
+
+export type SystemTrayRuntimeAction =
+  | { type: "toggle_tray_menu" }
+  | { type: "open_tray_menu" }
+  | { type: "close_tray_menu" }
+  | { type: "enter_lightweight_mcp" }
+  | { type: "wake_workbench" }
+  | { type: "switch_project"; projectId: string }
+  | { type: "record_mcp_call"; tool: string; agent: string }
+  | { type: "sync_from_snapshot"; tray: SystemTrayStatusSnapshot };
+
+export function createInitialSystemTrayRuntimeState(
+  runtimeMode: AppRuntimeMode = "workbench",
+  activeProjectId = "proj-2025-venture",
+): SystemTrayRuntimeUiState {
+  const isLightweight = runtimeMode === "headless_mcp";
+  return {
+    runtimeMode,
+    trayMenuOpen: false,
+    gpuRenderingSuspended: isLightweight,
+    workbenchWindowVisible: !isLightweight,
+    activeProjectId,
+    mcpCallCount: 1,
+    lastMcpTool: "keystone_upsert",
+    lastMcpAgent: "mcp-cc",
+  };
+}
+
+export function stepSystemTrayRuntimeState(
+  prev: SystemTrayRuntimeUiState,
+  action: SystemTrayRuntimeAction,
+): SystemTrayRuntimeUiState {
+  switch (action.type) {
+    case "toggle_tray_menu":
+      return { ...prev, trayMenuOpen: !prev.trayMenuOpen };
+    case "open_tray_menu":
+      return { ...prev, trayMenuOpen: true };
+    case "close_tray_menu":
+      return { ...prev, trayMenuOpen: false };
+    case "enter_lightweight_mcp":
+      return {
+        ...prev,
+        runtimeMode: "headless_mcp",
+        gpuRenderingSuspended: true,
+        workbenchWindowVisible: false,
+        trayMenuOpen: false,
+      };
+    case "wake_workbench":
+      return {
+        ...prev,
+        runtimeMode: "workbench",
+        gpuRenderingSuspended: false,
+        workbenchWindowVisible: true,
+        trayMenuOpen: false,
+      };
+    case "switch_project":
+      return {
+        ...prev,
+        activeProjectId: action.projectId,
+      };
+    case "record_mcp_call":
+      return {
+        ...prev,
+        mcpCallCount: prev.mcpCallCount + 1,
+        lastMcpTool: action.tool,
+        lastMcpAgent: action.agent,
+      };
+    case "sync_from_snapshot": {
+      const isLw = action.tray.runtime_mode === "headless_mcp";
+      return {
+        ...prev,
+        runtimeMode: action.tray.runtime_mode,
+        gpuRenderingSuspended: action.tray.gpu_rendering_suspended ?? isLw,
+        workbenchWindowVisible: action.tray.window_visible ?? !isLw,
+        mcpCallCount: action.tray.mcp_call_count ?? prev.mcpCallCount,
+        lastMcpTool: action.tray.last_mcp_tool ?? prev.lastMcpTool,
+        lastMcpAgent: action.tray.last_mcp_agent ?? prev.lastMcpAgent,
+      };
+    }
+  }
+}
+
+let systemTrayUiState: SystemTrayRuntimeUiState = createInitialSystemTrayRuntimeState();
+
 async function callIpc(
   command: string,
   payload: Record<string, unknown> = {},
@@ -2778,9 +2931,22 @@ async function callIpc(
     command === "set_viewport_dimension" ||
     command === "set_camera_orbit";
 
+  const unwrapSnapshot = (raw: unknown): RuntimeSnapshot => {
+    if (
+      raw &&
+      typeof raw === "object" &&
+      "snapshot" in raw &&
+      (raw as { snapshot?: unknown }).snapshot
+    ) {
+      return (raw as { snapshot: RuntimeSnapshot }).snapshot;
+    }
+    return raw as RuntimeSnapshot;
+  };
+
   const tauriInvoke = getTauriInvoke();
   if (tauriInvoke) {
-    const data = (await tauriInvoke("dispatch_ipc", { command, payload })) as RuntimeSnapshot;
+    const rawData = await tauriInvoke("dispatch_ipc", { command, payload });
+    const data = unwrapSnapshot(rawData);
     if (isLightweightViewportOrThemeCmd && SNAP) {
       if (data?.latest_frame) {
         SNAP.latest_frame = data.latest_frame;
@@ -2810,7 +2976,8 @@ async function callIpc(
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ command, payload }),
   });
-  const data = (await res.json()) as RuntimeSnapshot;
+  const rawData = await res.json();
+  const data = unwrapSnapshot(rawData);
   if (isLightweightViewportOrThemeCmd && SNAP) {
     if (data?.latest_frame) {
       SNAP.latest_frame = data.latest_frame;
@@ -6324,9 +6491,338 @@ function syncWorkspaceUi() {
   }
 
   detectExternalAgentMutationAndFollow();
+  syncSystemTrayAndLightweightUi();
   syncAgentWorkbenchUi();
   pluginHost?.syncDynamicDomSlots();
   pluginHost?.refreshActiveDynamicPanels();
+}
+
+function syncSystemTrayAndLightweightUi() {
+  if (!SNAP) return;
+  if (SNAP.system_tray) {
+    systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+      type: "sync_from_snapshot",
+      tray: SNAP.system_tray,
+    });
+  }
+  const isLightweight = systemTrayUiState.runtimeMode === "headless_mcp";
+  const mcpCalls = SNAP.system_tray?.mcp_call_count ?? systemTrayUiState.mcpCallCount;
+  const lastAgent = SNAP.system_tray?.last_mcp_agent ?? systemTrayUiState.lastMcpAgent ?? "mcp-cc";
+  const lastTool =
+    SNAP.system_tray?.last_mcp_tool ?? systemTrayUiState.lastMcpTool ?? "keystone_upsert";
+  const stdioCmd =
+    SNAP.system_tray?.builtin_mcp_stdio_cmd ??
+    'keystone-desktop-tauri --mcp --vault "./my-universe"';
+  const httpEndpoint =
+    SNAP.system_tray?.builtin_mcp_http_endpoint ?? "http://127.0.0.1:1420/api/mcp";
+
+  const ideRoot = document.querySelector<HTMLElement>(".keystone-obsidian-ide");
+  if (ideRoot) {
+    ideRoot.setAttribute("data-app-runtime-mode", systemTrayUiState.runtimeMode);
+    ideRoot.setAttribute("data-system-tray", "builtin-headless-mcp");
+  }
+
+  const trayWrap = document.getElementById("ks-system-tray-wrap");
+  if (trayWrap) {
+    trayWrap.setAttribute("data-tray-open", systemTrayUiState.trayMenuOpen ? "true" : "false");
+    trayWrap.setAttribute("data-runtime-mode", systemTrayUiState.runtimeMode);
+  }
+  const trayBtn = document.getElementById("ks-system-tray-btn");
+  if (trayBtn) {
+    trayBtn.classList.toggle("is-lightweight", isLightweight);
+    trayBtn.classList.toggle("active", systemTrayUiState.trayMenuOpen);
+    trayBtn.setAttribute("aria-expanded", systemTrayUiState.trayMenuOpen ? "true" : "false");
+  }
+  const trayPopover = document.getElementById("ks-system-tray-popover");
+  if (trayPopover) {
+    trayPopover.classList.toggle("open", systemTrayUiState.trayMenuOpen);
+  }
+  const modeLabel = document.getElementById("ks-tray-mode-label");
+  if (modeLabel) {
+    const key = isLightweight ? "tray.modeLightweight" : "tray.modeWorkbench";
+    modeLabel.setAttribute("data-i18n", key);
+    modeLabel.textContent = t(key);
+  }
+  const callPill = document.getElementById("ks-tray-call-pill");
+  if (callPill) {
+    callPill.textContent = String(mcpCalls);
+  }
+  const endpointEl = document.getElementById("tray-endpoint-label");
+  if (endpointEl) {
+    endpointEl.textContent = httpEndpoint;
+  }
+  const daemonStatusText = document.getElementById("tray-daemon-status-text");
+  if (daemonStatusText) {
+    const key = isLightweight ? "tray.daemonLightweight" : "tray.daemonActive";
+    daemonStatusText.setAttribute("data-i18n", key);
+    daemonStatusText.textContent = t(key);
+  }
+  const modeToggleBtn = document.getElementById("tray-toggle-runtime-mode-btn");
+  if (modeToggleBtn) {
+    modeToggleBtn.setAttribute(
+      "data-ipc",
+      isLightweight ? "wake_workbench_from_tray" : "enter_lightweight_mcp_mode",
+    );
+    modeToggleBtn.classList.toggle("is-lightweight", isLightweight);
+  }
+  const modeBtnLabel = document.getElementById("tray-runtime-mode-btn-label");
+  if (modeBtnLabel) {
+    const key = isLightweight ? "tray.wakeWorkbench" : "tray.switchToLightweight";
+    modeBtnLabel.setAttribute("data-i18n", key);
+    modeBtnLabel.textContent = t(key);
+  }
+  const modeBtnSub = document.getElementById("tray-runtime-mode-btn-sub");
+  if (modeBtnSub) {
+    const key = isLightweight ? "tray.wakeWorkbenchSub" : "tray.switchToLightweightSub";
+    modeBtnSub.setAttribute("data-i18n", key);
+    modeBtnSub.textContent = t(key);
+  }
+
+  const trayProjSelect = document.getElementById("tray-project-select") as HTMLSelectElement | null;
+  if (trayProjSelect && SNAP.projects) {
+    trayProjSelect.innerHTML = SNAP.projects
+      .map(
+        (p) =>
+          `<option value="${escapeHtml(p.project_id)}" ${p.project_id === SNAP?.active_project_id ? "selected" : ""}>${escapeHtml(p.name)} (${p.case_count})</option>`,
+      )
+      .join("");
+    refreshAllCustomSelects();
+  }
+
+  const metricActive = document.getElementById("tray-metric-active");
+  if (metricActive) metricActive.textContent = String(SNAP.overview?.active_nodes ?? 0);
+  const metricStale = document.getElementById("tray-metric-stale");
+  if (metricStale) metricStale.textContent = String(SNAP.overview?.stale_nodes ?? 0);
+  const metricFalsified = document.getElementById("tray-metric-falsified");
+  if (metricFalsified) metricFalsified.textContent = String(SNAP.overview?.falsified_nodes ?? 0);
+  const metricCalls = document.getElementById("tray-metric-mcp-calls");
+  if (metricCalls) metricCalls.textContent = String(mcpCalls);
+
+  const lastCallCode = document.getElementById("tray-last-mcp-call-code");
+  if (lastCallCode) {
+    lastCallCode.textContent = `${lastAgent} · ${lastTool}`;
+  }
+
+  const lwHud = document.getElementById("ks-lightweight-mcp-hud");
+  if (lwHud) {
+    lwHud.hidden = !isLightweight;
+  }
+  const lwStdioCode = document.getElementById("lightweight-mcp-stdio-code");
+  if (lwStdioCode) {
+    lwStdioCode.textContent = stdioCmd;
+  }
+}
+
+function initSystemTrayAndLightweightInteractions() {
+  const trayWrap = document.getElementById("ks-system-tray-wrap");
+  const trayBtn = document.getElementById("ks-system-tray-btn");
+  const modeToggleBtn = document.getElementById("tray-toggle-runtime-mode-btn");
+  const trayProjSelect = document.getElementById("tray-project-select") as HTMLSelectElement | null;
+  const trayTestMcpBtn = document.getElementById("tray-test-mcp-btn");
+  const trayCopyMcpBtn = document.getElementById("tray-copy-mcp-btn");
+  const trayUndoMcpBtn = document.getElementById("tray-undo-mcp-btn");
+  const trayOpenSettingsBtn = document.getElementById("tray-open-mcp-settings-btn");
+
+  const lwWakeBtn = document.getElementById("lightweight-wake-workbench-btn");
+  const lwTestMcpBtn = document.getElementById("lightweight-test-mcp-btn");
+  const lwCopyMcpBtn = document.getElementById("lightweight-copy-mcp-btn");
+  const lwUndoBtn = document.getElementById("lightweight-undo-btn");
+  const settingsEnterLwBtn = document.getElementById("settings-enter-lightweight-btn");
+
+  if (trayBtn) {
+    trayBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+        type: "toggle_tray_menu",
+      });
+      syncSystemTrayAndLightweightUi();
+    };
+  }
+
+  const handleToggleRuntimeMode = async () => {
+    const isCurrentlyLightweight = systemTrayUiState.runtimeMode === "headless_mcp";
+    if (isCurrentlyLightweight) {
+      systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+        type: "wake_workbench",
+      });
+      await callIpc("wake_workbench_from_tray", {});
+      showToast(t("tray.wokeWorkbenchToast"), "WORKBENCH");
+    } else {
+      systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+        type: "enter_lightweight_mcp",
+      });
+      await callIpc("enter_lightweight_mcp_mode", {});
+      showToast(t("tray.enteredLightweightToast"), "HEADLESS MCP");
+    }
+    syncSystemTrayAndLightweightUi();
+  };
+
+  if (modeToggleBtn) {
+    modeToggleBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      void handleToggleRuntimeMode();
+    };
+  }
+  if (lwWakeBtn) {
+    lwWakeBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+        type: "wake_workbench",
+      });
+      void callIpc("wake_workbench_from_tray", {}).then(() => {
+        syncSystemTrayAndLightweightUi();
+        showToast(t("tray.wokeWorkbenchToast"), "WORKBENCH");
+      });
+    };
+  }
+  if (settingsEnterLwBtn) {
+    settingsEnterLwBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      const settingsModal = document.getElementById("ks-settings-modal");
+      settingsModal?.classList.remove("open");
+      systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+        type: "enter_lightweight_mcp",
+      });
+      void callIpc("enter_lightweight_mcp_mode", {}).then(() => {
+        syncSystemTrayAndLightweightUi();
+        showToast(t("tray.enteredLightweightToast"), "HEADLESS MCP");
+      });
+    };
+  }
+
+  if (trayProjSelect) {
+    trayProjSelect.onchange = async () => {
+      const pid = trayProjSelect.value;
+      systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+        type: "switch_project",
+        projectId: pid,
+      });
+      await callIpc("switch_project", { project_id: pid });
+      const proj = SNAP?.projects.find((p) => p.project_id === pid);
+      showToast(proj?.name ?? pid, "TRAY · PROJECT");
+    };
+  }
+
+  const executeBuiltinMcpWriteTest = async () => {
+    const activeCaseFile =
+      SNAP?.vault_files.find((f) => f.kind === "case") ?? SNAP?.vault_files[0];
+    const caseId = activeCaseFile?.id ?? "w-supply-crisis";
+    const nodeId = `f-tray-${Date.now().toString(36).slice(-4)}`;
+    systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+      type: "record_mcp_call",
+      tool: "keystone_upsert",
+      agent: "mcp:tray-agent",
+    });
+    await callIpc("dispatch_builtin_mcp_rpc", {
+      agent_name: "mcp:tray-agent",
+      rpc: {
+        jsonrpc: "2.0",
+        id: Date.now(),
+        method: "tools/call",
+        params: {
+          name: "keystone_upsert",
+          arguments: {
+            case_id: caseId,
+            title: activeCaseFile?.title ?? caseId,
+            nodes: [
+              {
+                id: nodeId,
+                node_type: "fact",
+                content:
+                  currentLang === "zh"
+                    ? `由内置 Headless MCP 写入的外部 Agent 事实节点 (${nodeId})`
+                    : `External Agent fact written via built-in Headless MCP (${nodeId})`,
+                event_time: new Date().toISOString().slice(0, 10),
+                entities: ["TrayAgent"],
+              },
+            ],
+            edges: [],
+          },
+        },
+      },
+    });
+    showToast(t("tray.mcpTestedToast"), "MCP · UPSERT");
+  };
+
+  if (trayTestMcpBtn) {
+    trayTestMcpBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      void executeBuiltinMcpWriteTest();
+    };
+  }
+  if (lwTestMcpBtn) {
+    lwTestMcpBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      void executeBuiltinMcpWriteTest();
+    };
+  }
+
+  const copyBuiltinMcpCommand = async () => {
+    const cmd =
+      SNAP?.system_tray?.builtin_mcp_stdio_cmd ??
+      'keystone-desktop-tauri --mcp --vault "./my-universe"';
+    try {
+      await navigator.clipboard?.writeText(cmd);
+    } catch {
+      // Clipboard may be unavailable in headless test environments
+    }
+    showToast(t("agent.copied"), "MCP");
+  };
+
+  if (trayCopyMcpBtn) {
+    trayCopyMcpBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      void copyBuiltinMcpCommand();
+    };
+  }
+  if (lwCopyMcpBtn) {
+    lwCopyMcpBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      void copyBuiltinMcpCommand();
+    };
+  }
+
+  const undoLastMcpMutation = async () => {
+    await callIpc("undo_last_mutation", {});
+    showToast(t("top.undo"), "UNDO");
+  };
+
+  if (trayUndoMcpBtn) {
+    trayUndoMcpBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      void undoLastMcpMutation();
+    };
+  }
+  if (lwUndoBtn) {
+    lwUndoBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      void undoLastMcpMutation();
+    };
+  }
+
+  if (trayOpenSettingsBtn) {
+    trayOpenSettingsBtn.onclick = (ev) => {
+      ev.stopPropagation();
+      systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+        type: "close_tray_menu",
+      });
+      syncSystemTrayAndLightweightUi();
+      setActiveSettingsTab("mcp");
+      const settingsModal = document.getElementById("ks-settings-modal");
+      settingsModal?.classList.add("open");
+    };
+  }
+
+  document.addEventListener("mousedown", (ev) => {
+    if (!systemTrayUiState.trayMenuOpen) return;
+    const target = ev.target as HTMLElement | null;
+    if (!target) return;
+    if (trayWrap?.contains(target) || target.closest("#ks-custom-select-portal")) return;
+    systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+      type: "close_tray_menu",
+    });
+    syncSystemTrayAndLightweightUi();
+  });
 }
 
 // ── Keystone AI Agent Panel (Docked in the Right Container: 文档 | 助理) ──
@@ -14403,6 +14899,11 @@ function startDioramaAndBoardLoop() {
   let lastFrameTimeMs = 0;
 
   function renderFrame(nowMs = performance.now()) {
+    if (systemTrayUiState.runtimeMode === "headless_mcp") {
+      lastFrameTimeMs = nowMs;
+      requestAnimationFrame(renderFrame);
+      return;
+    }
     const dt =
       lastFrameTimeMs > 0
         ? Math.max(0.004, Math.min(0.033, (nowMs - lastFrameTimeMs) * 0.001))
@@ -19592,6 +20093,7 @@ function initCustomSelectsAndMenuHoverTransitions() {
   // 2. Progressively enhance visible <select> elements with Editorial Obsidian custom select + portal
   const selectIds = [
     "project-select",
+    "tray-project-select",
     "whatif-pivot-select",
     "new-proj-mode",
     "new-doc-linked-case",
@@ -19648,6 +20150,7 @@ if (typeof window !== "undefined") {
   initPureDocumentDrawerInteractions();
   initLeftSidebarAndRibbonInteractions();
   initCustomSelectsAndMenuHoverTransitions();
+  initSystemTrayAndLightweightInteractions();
   initKeystonePluginSystem();
   initSettingsPluginsInteractions();
   loadRightDrawerStateFromStorage();
@@ -20686,6 +21189,13 @@ if (typeof window !== "undefined") {
       }
     } else if (ev.key === "Escape") {
       hideSidebarHoverTooltip();
+      if (systemTrayUiState.trayMenuOpen) {
+        systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+          type: "close_tray_menu",
+        });
+        syncSystemTrayAndLightweightUi();
+        return;
+      }
       if (whatIfConfirmPopoverState.isOpen) {
         closeWhatIfConfirmPopover("dismiss");
         return;

@@ -66,8 +66,12 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           ? "terrain"
           : "maquette";
 
+  const runtimeMode = snapshot.system_tray?.runtime_mode ?? "workbench";
+  const isLightweightMcp = runtimeMode === "headless_mcp";
+  const mcpCalls = snapshot.system_tray?.mcp_call_count ?? 1;
+
   return `
-<div class="keystone-obsidian-ide" data-ui-library="shadcn-editorial-obsidian" data-zero-left-border-highlight="true" data-plugin-architecture="plugin-first-microkernel" data-plugin-slots="sidebar,bottom-dock,right-drawer,canvas,editor,agent,toolbar,overview" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}" data-stage-mode="canvas" data-world-profile="${worldProfile}" data-epistemic-funnel="sources-cases-principles" data-i18n-support="zh-CN,en-US">
+<div class="keystone-obsidian-ide" data-ui-library="shadcn-editorial-obsidian" data-zero-left-border-highlight="true" data-plugin-architecture="plugin-first-microkernel" data-plugin-slots="sidebar,bottom-dock,right-drawer,canvas,editor,agent,toolbar,overview" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}" data-stage-mode="canvas" data-app-runtime-mode="${runtimeMode}" data-system-tray="builtin-headless-mcp" data-world-profile="${worldProfile}" data-epistemic-funnel="sources-cases-principles" data-i18n-support="zh-CN,en-US">
   <header class="hud-top-bar obsidian-topbar" data-topbar-layout="in-flow-grid-centered">
     <div class="hud-top-left topbar-left">
       <span class="brand-pill brand-logo-text" id="brand-logo">Keystave</span>
@@ -128,6 +132,67 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
         <button data-ipc="set_visual_theme" data-theme="tabletop">Tabletop</button>
         <button data-ipc="set_visual_theme" data-theme="terrain">Terrain</button>
       </div>
+      <div class="ks-system-tray-wrap" id="ks-system-tray-wrap" data-tray-open="false" data-runtime-mode="${runtimeMode}">
+        <button type="button" class="ks-btn ks-system-tray-btn ${isLightweightMcp ? "is-lightweight" : ""}" id="ks-system-tray-btn" data-tray-trigger="true" aria-expanded="false" aria-label="System Tray and Headless MCP Control">
+          <i class="ks-tray-status-dot" data-slot="badge-dot"></i>
+          <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_plug_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5"/><path d="M15 3v5"/><path d="M6 8h12v4a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Z"/><path d="M12 18v3"/></svg>
+          <span id="ks-tray-mode-label" data-i18n="tray.modeWorkbench">${isLightweightMcp ? "轻量 MCP" : "MCP 托盘"}</span>
+          <span class="ks-tray-call-pill" id="ks-tray-call-pill">${mcpCalls}</span>
+        </button>
+        <div class="ks-system-tray-popover" id="ks-system-tray-popover" role="dialog" aria-label="System Tray Management Menu" data-system-tray-menu="true">
+          <div class="ks-tray-pop-header">
+            <div class="ks-tray-pop-title-col">
+              <span class="ks-tray-pop-title" data-i18n="tray.menuTitle">系统托盘 · 内置 MCP 服务</span>
+              <span class="ks-tray-pop-sub" id="tray-endpoint-label">${snapshot.system_tray?.builtin_mcp_http_endpoint ?? "http://127.0.0.1:1420/api/mcp"}</span>
+            </div>
+            <span class="ks-tray-daemon-badge" id="tray-daemon-status-badge" data-slot="badge">
+              <i class="ks-tray-status-dot" data-slot="badge-dot"></i>
+              <span id="tray-daemon-status-text" data-i18n="tray.daemonActive">${isLightweightMcp ? "后台纯 MCP" : "MCP 运行中"}</span>
+            </span>
+          </div>
+          <button type="button" class="ks-tray-primary-mode-btn" id="tray-toggle-runtime-mode-btn" data-ipc="${isLightweightMcp ? "wake_workbench_from_tray" : "enter_lightweight_mcp_mode"}">
+            <div class="ks-tray-mode-btn-top">
+              <i class="ks-tray-status-dot"></i>
+              <span id="tray-runtime-mode-btn-label" data-i18n="tray.switchToLightweight">${isLightweightMcp ? "唤起完整工作台" : "切换为轻量后台模式 (纯 MCP)"}</span>
+            </div>
+            <span class="ks-tray-mode-btn-sub" id="tray-runtime-mode-btn-sub" data-i18n="tray.switchToLightweightSub">${isLightweightMcp ? "恢复空间画布与文档编辑器，同步后台最新变更" : "最小化工作台并暂停 3D 渲染，仅保留后台 MCP 服务"}</span>
+          </button>
+          <div class="ks-tray-section">
+            <span class="ks-tray-section-label" data-i18n="tray.activeProjectLabel">当前托管项目</span>
+            <select id="tray-project-select" data-ipc="switch_project">
+              <option value="${snapshot.vault_name}">${snapshot.vault_name}</option>
+            </select>
+          </div>
+          <div class="ks-tray-metrics-grid" id="tray-court-metrics">
+            <div class="ks-tray-metric-cell">
+              <span class="ks-tray-metric-val" id="tray-metric-active">${snapshot.latest_frame.active_visible_nodes_at_scrubber}</span>
+              <span class="ks-tray-metric-key" data-i18n="legend.active">当前有效</span>
+            </div>
+            <div class="ks-tray-metric-cell">
+              <span class="ks-tray-metric-val is-amber" id="tray-metric-stale">0</span>
+              <span class="ks-tray-metric-key" data-i18n="legend.stale">待重新确认</span>
+            </div>
+            <div class="ks-tray-metric-cell">
+              <span class="ks-tray-metric-val is-rose" id="tray-metric-falsified">0</span>
+              <span class="ks-tray-metric-key" data-i18n="legend.falsified">已推翻 / 失效</span>
+            </div>
+            <div class="ks-tray-metric-cell">
+              <span class="ks-tray-metric-val is-indigo" id="tray-metric-mcp-calls">${mcpCalls}</span>
+              <span class="ks-tray-metric-key" data-i18n="tray.mcpCallsLabel">MCP 调用</span>
+            </div>
+          </div>
+          <div class="ks-tray-last-call" id="tray-last-mcp-call">
+            <span data-i18n="tray.lastCallPrefix">最近调用：</span>
+            <code id="tray-last-mcp-call-code">${snapshot.system_tray?.last_mcp_agent ?? "mcp-cc"} · ${snapshot.system_tray?.last_mcp_tool ?? "keystone_upsert"}</code>
+          </div>
+          <div class="ks-tray-actions-grid">
+            <button type="button" class="ks-btn" id="tray-test-mcp-btn" data-ipc="dispatch_builtin_mcp_rpc"><span data-i18n="tray.testMcpCall">模拟外部 Agent 写入</span></button>
+            <button type="button" class="ks-btn" id="tray-copy-mcp-btn"><span data-i18n="tray.copyMcpCmd">复制内置 MCP 命令</span></button>
+            <button type="button" class="ks-btn" id="tray-undo-mcp-btn" data-ipc="undo_last_mutation"><span data-i18n="tray.undoLastWrite">撤回最近一次 MCP 写入</span></button>
+            <button type="button" class="ks-btn" id="tray-open-mcp-settings-btn"><span data-i18n="tray.openMcpSettings">MCP 接入设置</span></button>
+          </div>
+        </div>
+      </div>
       <button type="button" class="ks-btn ks-right-drawer-toggle-btn active" id="toggle-right-drawer-btn" data-drawer-open="true" data-drawer-mode="temporary" data-drawer-hover="false" data-last-expand-mode="temporary" aria-expanded="true" title="临时展开">${Icons.rightSidebar}</button>
     </div>
   </header>
@@ -157,6 +222,37 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
     </aside>
 
     <div class="unified-main-stage" data-active-stage="canvas" data-drawer-state="expanded" data-drawer-layout="real-width-content-drawer" data-preview-layout="full-bleed">
+      <section class="ks-lightweight-mcp-hud" id="ks-lightweight-mcp-hud" data-lightweight-mcp-stage="true" ${isLightweightMcp ? "" : "hidden"}>
+        <div class="ks-lw-card">
+          <div class="ks-lw-head">
+            <span class="ks-lw-badge" data-slot="badge">
+              <i class="ks-tray-status-dot" data-slot="badge-dot"></i>
+              <span data-i18n="tray.lwBadge">轻量后台模式 · 纯 Headless MCP 运行中</span>
+            </span>
+            <span class="ks-lw-gpu-pill" id="lightweight-gpu-pill" data-i18n="tray.lwGpuSuspended">3D 渲染已挂起 · GPU 0%</span>
+          </div>
+          <h2 class="ks-lw-title" data-i18n="tray.lwTitle">工作台已最小化驻留至系统托盘，内置 MCP 服务持续在线</h2>
+          <p class="ks-lw-desc" data-i18n="tray.lwDesc">当前仅运行轻量级 Headless MCP 引擎。外部 AI 工具（Claude Code / Cursor / Codex CLI）可随时检索、写入、证伪与回溯当前项目事实库，或点击下方按钮一键唤起完整工作台。</p>
+          <div class="ks-lw-code-box">
+            <span class="ks-lw-code-label" data-i18n="tray.lwStdioLabel">内置 Headless MCP 命令</span>
+            <code id="lightweight-mcp-stdio-code">${snapshot.system_tray?.builtin_mcp_stdio_cmd ?? 'keystone-desktop-tauri --mcp --vault "./my-universe"'}</code>
+          </div>
+          <div class="ks-lw-actions">
+            <button type="button" class="ks-btn cmdk-trigger" id="lightweight-wake-workbench-btn" data-ipc="wake_workbench_from_tray">
+              <span data-i18n="tray.wakeWorkbench">唤起完整工作台</span>
+            </button>
+            <button type="button" class="ks-btn" id="lightweight-test-mcp-btn" data-ipc="dispatch_builtin_mcp_rpc">
+              <span data-i18n="tray.testMcpCall">模拟外部 Agent 写入</span>
+            </button>
+            <button type="button" class="ks-btn" id="lightweight-copy-mcp-btn">
+              <span data-i18n="tray.copyMcpCmd">复制内置 MCP 命令</span>
+            </button>
+            <button type="button" class="ks-btn" id="lightweight-undo-btn" data-ipc="undo_last_mutation">
+              <span data-i18n="tray.undoLastWrite">撤回最近一次 MCP 写入</span>
+            </button>
+          </div>
+        </div>
+      </section>
       <section class="obsidian-graph-pane wgpu-viewport-host" id="obsidian-graph-pane" data-fps-budget="120fps" data-drift-error="${snapshot.latest_frame.max_anchor_drift_error}" data-world-sim="${worldProfile}" data-2d-ux="workflow-ports" data-3d-ux="isometric-lowpoly-sandbox" data-3d-theme-models="maquette,glass,tabletop,terrain" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-zoom-text-jitter="none" data-layout-algorithms="dag_layered,chronological,radial_hub,compact_matrix" data-edge-ux="soft-spline-camera-reactive" data-3d-territory-padding="spacious" data-bottom-left-card="removed" data-territory-ux="faded-focus-reactive-tilted-ground" data-node-drag="free-autosave" data-hover-ux="single-node-lift-only" data-select-ux="causal-chain-highlight" data-source-provenance="optional-citation-links" data-canvas-scope="project" data-file-scope-behavior="dim-and-disable-other-docs">
         <div class="pane-tab-bar">
           <div class="pane-tab-group">
@@ -444,6 +540,15 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       </div>
     </div>
     <div class="ks-settings-pane" data-slot="tabs-content" data-settings-pane="mcp" hidden>
+      <div class="ks-byok-effective-strip ks-mcp-runtime-strip" id="settings-mcp-runtime-strip">
+        <div class="ks-mcp-runtime-info">
+          <span class="ks-mcp-runtime-title" data-i18n="settings.mcpBuiltinTitle">内置 Headless MCP 服务与系统托盘轻量模式</span>
+          <span class="ks-mcp-runtime-desc" data-i18n="settings.mcpBuiltinDesc">桌面端已内置完整 Headless MCP 引擎，可一键切换至后台轻量模式常驻系统托盘运行（挂起 3D 渲染，仅保留纯 MCP 服务）。</span>
+        </div>
+        <button type="button" class="ks-btn" id="settings-enter-lightweight-btn" data-ipc="enter_lightweight_mcp_mode">
+          <span data-i18n="tray.switchToLightweight">切换为轻量后台模式 (纯 MCP)</span>
+        </button>
+      </div>
       <div class="ks-mcp-intro">
         <span class="ks-mcp-intro-title" data-i18n="settings.mcpSection">连接你正在使用的 AI 工具（推荐）</span>
         <span class="ks-mcp-intro-desc" data-i18n="settings.mcpDesc">无需在应用内重复填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目文档。</span>

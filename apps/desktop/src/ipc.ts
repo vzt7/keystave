@@ -1,4 +1,6 @@
 import type {
+  AppRuntimeMode,
+  SystemTrayStatusSnapshot,
   ViewportDimension,
   VisualThemeId,
   WhatIfBranchDetail,
@@ -699,6 +701,143 @@ export class KeystoneWorkbenchIpcClient {
   }
 
   /**
+   * IPC 16: `set_app_runtime_mode({ mode: 'workbench' | 'headless_mcp' })`
+   */
+  public async setAppRuntimeMode(mode: AppRuntimeMode): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("set_app_runtime_mode", { mode });
+    }
+    const prevTray = this.state.system_tray ?? createDefaultSystemTraySnapshot();
+    const isHeadless = mode === "headless_mcp";
+    this.state = {
+      ...this.state,
+      latest_frame: {
+        ...this.state.latest_frame,
+        frame_time_micros: isHeadless ? 0 : 1420,
+      },
+      system_tray: {
+        ...prevTray,
+        tray_icon_visible: true,
+        runtime_mode: mode,
+        window_visible: !isHeadless,
+        gpu_rendering_suspended: isHeadless,
+        builtin_mcp_active: true,
+      },
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 16b: `enter_lightweight_mcp_mode({})`
+   */
+  public async enterLightweightMcpMode(): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("enter_lightweight_mcp_mode", {});
+    }
+    return this.setAppRuntimeMode("headless_mcp");
+  }
+
+  /**
+   * IPC 16c: `wake_workbench_from_tray({})`
+   */
+  public async wakeWorkbenchFromTray(): Promise<WorkbenchHudSnapshot> {
+    if (this.invokeFn) {
+      await this.invokeFn("wake_workbench_from_tray", {});
+    }
+    return this.setAppRuntimeMode("workbench");
+  }
+
+  /**
+   * IPC 17: `dispatch_builtin_mcp_rpc({ agent_name?, rpc })`
+   */
+  public async dispatchBuiltinMcpRpc(params: {
+    agent_name?: string;
+    rpc: {
+      jsonrpc?: string;
+      id?: number | string;
+      method: string;
+      params?: Record<string, unknown>;
+    };
+  }): Promise<{ rpc_response: Record<string, unknown>; snapshot: WorkbenchHudSnapshot }> {
+    const channel = params.agent_name?.trim() || "mcp:desktop-headless";
+    if (this.invokeFn) {
+      await this.invokeFn("dispatch_builtin_mcp_rpc", params);
+    }
+    const prevTray = this.state.system_tray ?? createDefaultSystemTraySnapshot();
+    const method = params.rpc.method;
+    const toolName =
+      method === "tools/call"
+        ? String((params.rpc.params as { name?: string } | undefined)?.name ?? "tools/call")
+        : method;
+
+    let nextFileContent = this.state.active_file_content;
+    let nextMutations = this.state.recent_mutations;
+    let nextNodeCount = this.state.latest_frame.node_count;
+
+    if (method === "tools/call" && toolName === "keystone_upsert") {
+      const args = (params.rpc.params as { arguments?: Record<string, unknown> } | undefined)
+        ?.arguments;
+      const caseId = String(args?.case_id ?? this.state.cases[0]?.case_id ?? "2025-w-partnership");
+      const nodes = Array.isArray(args?.nodes)
+        ? (args?.nodes as Array<{ id?: string; node_type?: string; content?: string }>)
+        : [];
+      const firstNode = nodes[0] ?? {
+        id: `d-${nextNodeCount + 100}`,
+        node_type: "decision",
+        content: "Headless MCP upsert node",
+      };
+      const prevMd = this.state.active_file_content;
+      const cleanId = String(firstNode.id ?? `d-${nextNodeCount + 100}`).replace(/^#/, "");
+      const nodeType = String(firstNode.node_type ?? "decision");
+      const content = String(firstNode.content ?? "Headless MCP upsert node");
+      nextFileContent = `${prevMd.trimEnd()}\n- [${nodeType}] #${cleanId} @2026-07-12 ${content}\n`;
+      nextMutations = [
+        {
+          mutation_id: `mut-mcp-${Date.now()}`,
+          case_id: caseId,
+          file_path: `cases/${caseId}.md`,
+          source_channel: channel,
+          created_at: new Date().toISOString(),
+          summary: `Upserted #${cleanId}: ${content}`,
+          previous_markdown: prevMd,
+          undone: false,
+        },
+        ...this.state.recent_mutations,
+      ];
+      nextNodeCount += Math.max(1, nodes.length);
+    }
+
+    this.state = {
+      ...this.state,
+      active_file_content: nextFileContent,
+      recent_mutations: nextMutations,
+      latest_frame: {
+        ...this.state.latest_frame,
+        node_count: nextNodeCount,
+      },
+      system_tray: {
+        ...prevTray,
+        mcp_call_count: prevTray.mcp_call_count + 1,
+        last_mcp_tool: toolName,
+        last_mcp_agent: channel,
+      },
+    };
+
+    return {
+      rpc_response: {
+        jsonrpc: "2.0",
+        id: params.rpc.id ?? 1,
+        result: {
+          isError: false,
+          tool: toolName,
+          channel,
+        },
+      },
+      snapshot: this.state,
+    };
+  }
+
+  /**
    * Handles keyboard shortcuts `1` (2D Blueprint), `2` (2.5D Tactical Sandbox), `3` (3D Chronos Corridor).
    */
   public async handleViewportShortcut(key: string): Promise<WorkbenchHudSnapshot | null> {
@@ -713,6 +852,21 @@ export class KeystoneWorkbenchIpcClient {
     }
     return null;
   }
+}
+
+export function createDefaultSystemTraySnapshot(): SystemTrayStatusSnapshot {
+  return {
+    tray_icon_visible: true,
+    runtime_mode: "workbench",
+    window_visible: true,
+    gpu_rendering_suspended: false,
+    builtin_mcp_active: true,
+    builtin_mcp_stdio_cmd: 'keystone-desktop-tauri --mcp --vault "./my-universe"',
+    builtin_mcp_http_endpoint: "http://127.0.0.1:1420/api/mcp",
+    mcp_call_count: 1,
+    last_mcp_tool: "keystone_upsert",
+    last_mcp_agent: "mcp-cc",
+  };
 }
 
 export function createDefaultHudSnapshot(): WorkbenchHudSnapshot {
@@ -850,5 +1004,6 @@ status: active
       byok_configured: false,
       api_key_env_present: false,
     },
+    system_tray: createDefaultSystemTraySnapshot(),
   };
 }

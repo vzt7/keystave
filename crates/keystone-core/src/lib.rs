@@ -2,6 +2,7 @@ pub mod ast;
 pub mod error;
 pub mod graph;
 pub mod layout;
+pub mod mcp;
 pub mod mode;
 pub mod router;
 pub mod templates;
@@ -24,6 +25,11 @@ pub use graph::{
 pub use layout::{
     CubicBezier3D, EdgeCurveLayout, EntityThreadRibbon, NodeSpatialLayout, SceneLayout, Vec3,
     ViewportDimension,
+};
+pub use mcp::{
+    dispatch_tool_call, dispatch_tool_call_with_channel, handle_rpc_request,
+    handle_rpc_request_with_channel, handle_rpc_value, mcp_tool_definitions, run_mcp_stdio,
+    JsonRpcError, JsonRpcRequest, JsonRpcResponse,
 };
 pub use mode::{LayerConfig, ModeSchema};
 pub use router::{StructurerRouter, StructuringContext};

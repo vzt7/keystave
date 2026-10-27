@@ -6629,6 +6629,15 @@ function syncSystemTrayAndLightweightUi() {
   }
   const trayPopover = document.getElementById("ks-system-tray-popover");
   if (trayPopover) {
+    if (systemTrayUiState.trayMenuOpen && trayBtn) {
+      const rect = trayBtn.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const rightOffset = Math.max(12, window.innerWidth - rect.right);
+        const topOffset = Math.max(46, rect.bottom + 7);
+        trayPopover.style.top = `${Math.round(topOffset)}px`;
+        trayPopover.style.right = `${Math.round(rightOffset)}px`;
+      }
+    }
     trayPopover.classList.toggle("open", systemTrayUiState.trayMenuOpen);
   }
   const modeLabel = document.getElementById("ks-tray-mode-label");

@@ -8993,10 +8993,21 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #0d0d0c;
     color: var(--text-secondary);
   }
+  .ks-tray-call-pill[hidden] {
+    display: none !important;
+  }
+  .ks-tray-status-block {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .ks-tray-status-block[hidden] {
+    display: none !important;
+  }
   .ks-system-tray-popover {
-    position: absolute;
-    top: calc(100% + 7px);
-    right: 0;
+    position: fixed;
+    top: 48px;
+    right: 12px;
     width: 344px;
     padding: 12px;
     border: 1px solid #262522;
@@ -9014,7 +9025,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       opacity 0.16s cubic-bezier(0.22, 1, 0.36, 1),
       transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
       visibility 0.16s ease;
-    z-index: 160;
+    z-index: 620;
   }
   .ks-system-tray-popover.open {
     opacity: 1;

@@ -2493,6 +2493,180 @@ test("Round 8: Third-party spoofing protection, deactivate timeout guard, circui
   }
 });
 
+test("Risk Radar UX: sidebar structured cards & header active state, right-drawer inline accordion expansion, and bottom-dock spotlight filter differentiation", async () => {
+  const snap = createMockSnapshot();
+  snap.scene!.nodes.push({
+    ...snap.scene!.nodes[0],
+    node_id: "#node-gamma",
+    content: "Unverified decision node without source",
+    status: "active",
+    node_type: "decision",
+    sources: [],
+  });
+  const env = createMockEnvironment(snap);
+  const host = new KeystonePluginHost(env);
+  await host.registerPlugin(createRiskRadarExtensionPlugin(), {
+    forceEnable: true,
+    trustTier: "official",
+  });
+
+  // 1. Left Sidebar (`risk-radar`): header action `active()` toggle & rich structured item metadata
+  const sidebarEntry = host.sidebarTabs.get("risk-radar");
+  assert.ok(sidebarEntry, "Risk radar sidebar tab must be registered");
+  const sidebarExt = sidebarEntry.ext;
+  const highRiskAction = sidebarExt.headerActions?.[0];
+  assert.ok(highRiskAction, "Sidebar header action must be registered");
+  assert.strictEqual(highRiskAction.active?.(), false, "Initial filter toggle must be inactive");
+
+  let capturedGroups: Array<{ id: string; title: string; items: Array<{ subtitle?: string }> }> = [];
+  sidebarExt.render!({
+    container: {} as HTMLElement,
+    snapshot: snap,
+    lang: "zh",
+    filterQuery: "",
+    renderGroupedList: (groups) => {
+      capturedGroups = groups;
+    },
+  });
+  assert.ok(
+    (capturedGroups.find((g) => g.id === "warning")?.items.length ?? 0) > 0,
+    "Should include warning group items initially",
+  );
+  const firstRiskItem = capturedGroups[0].items[0];
+  assert.ok(
+    firstRiskItem.subtitle?.includes("·"),
+    "Sidebar risk item subtitle must include diagnostic reason + blast radius + citation status",
+  );
+
+  // Toggle 'Only High Risk' header action
+  highRiskAction.onClick();
+  assert.strictEqual(
+    highRiskAction.active?.(),
+    true,
+    "Header action active() must reflect active toggle",
+  );
+  sidebarExt.render!({
+    container: {} as HTMLElement,
+    snapshot: snap,
+    lang: "zh",
+    filterQuery: "",
+    renderGroupedList: (groups) => {
+      capturedGroups = groups;
+    },
+  });
+  assert.strictEqual(
+    capturedGroups.find((g) => g.id === "warning")?.items.length ?? 0,
+    0,
+    "Warning group items must be filtered out when Only High Risk is active",
+  );
+  highRiskAction.onClick();
+  assert.strictEqual(highRiskAction.active?.(), false);
+
+  // 2. Right Drawer (`risk-radar`): inline accordion expansion inside `.ks-plugin-rank-item`
+  const rightEntry = host.rightDrawerTabs.get("risk-radar");
+  assert.ok(rightEntry, "Risk radar right drawer tab must be registered");
+  const rightExt = rightEntry.ext;
+  let renderedDrawerHtml = "";
+  const mockDrawerContainer = {
+    set innerHTML(val: string) {
+      renderedDrawerHtml = val;
+    },
+    get innerHTML() {
+      return renderedDrawerHtml;
+    },
+    querySelectorAll() {
+      return [];
+    },
+  } as unknown as HTMLElement;
+
+  rightExt.renderView!(mockDrawerContainer, snap, "zh");
+  assert.ok(
+    renderedDrawerHtml.includes('class="ks-plugin-rank-item expanded"'),
+    "Right drawer must expand the active risk item inline inside .ks-plugin-rank-item",
+  );
+  assert.ok(
+    renderedDrawerHtml.includes("data-expanded-audit-for="),
+    "Expanded inline detail card must render inside the clicked ranking item",
+  );
+  assert.strictEqual(
+    renderedDrawerHtml.includes("当前选中节点深度审计"),
+    false,
+    "Separate top inspection card must be removed in favor of inline item expansion",
+  );
+
+  // 3. Bottom Dock (`risk-radar`): spotlight filter differentiation & decorator badge sync
+  const dockEntry = host.bottomDockTabs.get("risk-radar");
+  assert.ok(dockEntry, "Risk radar bottom dock tab must be registered");
+  const dockExt = dockEntry.ext;
+  let renderedDockHtml = "";
+  const filterClickHandlers = new Map<string, (ev: { stopPropagation: () => void }) => void>();
+  const mockDockContainer = {
+    set innerHTML(val: string) {
+      renderedDockHtml = val;
+    },
+    get innerHTML() {
+      return renderedDockHtml;
+    },
+    querySelector() {
+      return null;
+    },
+    querySelectorAll(selector: string) {
+      if (selector === "[data-risk-dock-filter]") {
+        return ["all", "stale", "falsified", "unverified", "hubs"].map((f) => ({
+          dataset: { riskDockFilter: f },
+          addEventListener: (_ev: string, fn: (ev: { stopPropagation: () => void }) => void) => {
+            filterClickHandlers.set(f, fn);
+          },
+        }));
+      }
+      return [];
+    },
+  } as unknown as HTMLElement;
+
+  dockExt.renderPanel!(mockDockContainer, snap, "zh");
+  assert.ok(
+    renderedDockHtml.includes("ks-risk-dock-well") &&
+      renderedDockHtml.includes("ks-risk-dock-node-card"),
+    "Bottom dock panel must render the matched-node preview well and node cards",
+  );
+
+  // Switch to 'falsified' filter (`#node-beta` is falsified & lacks @source citation)
+  filterClickHandlers.get("falsified")?.({ stopPropagation() {} });
+  const falsifiedSpotlight = env.getSpotlight();
+  assert.ok(falsifiedSpotlight, "Falsified filter must activate canvas spotlight");
+  assert.ok(
+    falsifiedSpotlight.has("node-beta"),
+    "Falsified node node-beta must be in spotlight set",
+  );
+
+  const falsifiedSummary = dockExt.resolveSummary?.(snap, "zh");
+  assert.ok(
+    falsifiedSummary?.pillText.includes("证伪") &&
+      falsifiedSummary?.summaryText.includes("#node-beta"),
+    "Bottom dock summary pill must reflect the active Falsified filter",
+  );
+
+  const betaNode = snap.scene!.nodes.find((n) => n.node_id === "#node-beta")!;
+  const decBadges = host.evaluateNodeDecorators(betaNode);
+  assert.ok(
+    decBadges.some((b) => b.badgeText?.startsWith("FALSIFIED ·")),
+    "Canvas node decorator must show filter-specific FALSIFIED badge when falsified filter is active",
+  );
+
+  // Switch to 'unverified' filter
+  filterClickHandlers.get("unverified")?.({ stopPropagation() {} });
+  const unvSpotlight = env.getSpotlight();
+  assert.ok(
+    unvSpotlight?.has("node-beta"),
+    "Unverified decision node node-beta must be in spotlight set",
+  );
+  const unvBadges = host.evaluateNodeDecorators(betaNode);
+  assert.ok(
+    unvBadges.some((b) => b.badgeText?.startsWith("NO @SRC ·")),
+    "Canvas node decorator must show NO @SRC badge when unverified filter is active",
+  );
+});
+
 
 
 

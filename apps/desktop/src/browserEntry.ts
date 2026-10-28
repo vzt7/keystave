@@ -16130,9 +16130,11 @@ function render2DWorkflowScene(
       ? 1.0
       : isHovered
         ? 0.85
-        : isHighlightedEntity
-          ? 0.80
-          : branchFocus.emphasisBoost;
+        : Boolean(spotlightSet) && inSpotlight
+          ? 0.86
+          : isHighlightedEntity
+            ? 0.80
+            : branchFocus.emphasisBoost;
     const targetEmphMix = Math.max(baseTargetEmph, isOtherDoc ? 0.0 : temporalState.pulse * 0.72);
     const nextEmphMix = prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
     nodeEmphasisMixMap.set(`2d::${cleanId}::${n.branch_id}`, nextEmphMix);
@@ -16884,7 +16886,7 @@ function render2DWorkflowScene(
     ctx.save();
     // Smooth spotlight, counterfactual branch focus & temporal presence alpha transition
     ctx.globalAlpha =
-      (isOtherDoc ? 0.28 : 0.68 + item.spotMix * 0.32) *
+      (isOtherDoc ? 0.28 : 0.18 + item.spotMix * 0.82) *
       item.temporalPresence *
       item.branchFocus.alphaMultiplier;
 
@@ -17585,9 +17587,11 @@ function render3DIsometricSandboxScene(
       ? 1.0
       : isHovered
         ? 0.88
-        : isHighlightedEntity
-          ? 0.82
-          : branchFocus.emphasisBoost;
+        : Boolean(spotlightSet) && inSpotlight
+          ? 0.86
+          : isHighlightedEntity
+            ? 0.82
+            : branchFocus.emphasisBoost;
     const targetEmphMix = Math.max(
       baseTargetEmph,
       docScopeState.isSelectable ? temporalState.pulse * 0.76 : 0.0,
@@ -17859,7 +17863,11 @@ function render3DIsometricSandboxScene(
         : 0.0,
       spotlightMix: item.isSelectable ? item.spotMix * item.temporalPresence * branchAlpha : 0.0,
       sculptureScale: item.scale3d,
-      isDimmed: isOtherDoc || item.temporalPresence < 0.35 || item.branchFocus.isDimmedContext,
+      isDimmed:
+        isOtherDoc ||
+        item.temporalPresence < 0.35 ||
+        item.branchFocus.isDimmedContext ||
+        (Boolean(spotlightSet) && !item.inSpotlight),
       animPhase: computeNodeAnimPhase(cleanId),
     };
   });
@@ -18517,7 +18525,11 @@ function render3DIsometricSandboxScene(
       item.node.branch_id === "main" ? (whatIfByPivotMap.get(cleanId) ?? []) : [];
     const isOtherDoc = !item.isSelectable;
     const isEmphasized =
-      !isOtherDoc && (isNodeSelected(cleanId) || hoveredNodeId === cleanId || item.temporalPulse > 0.28);
+      !isOtherDoc &&
+      (isNodeSelected(cleanId) ||
+        hoveredNodeId === cleanId ||
+        item.temporalPulse > 0.28 ||
+        (Boolean(spotlightSet) && item.inSpotlight));
     const isHighlightedEntity =
       !isOtherDoc &&
       Boolean(SNAP.highlighted_entity && item.node.content.includes(SNAP.highlighted_entity));
@@ -18573,7 +18585,7 @@ function render3DIsometricSandboxScene(
     ctx.save();
     // Smooth spotlight, counterfactual branch focus & temporal presence alpha transition
     ctx.globalAlpha =
-      (isOtherDoc ? 0.32 : 0.72 + item.spotMix * 0.28) *
+      (isOtherDoc ? 0.32 : 0.20 + item.spotMix * 0.80) *
       item.temporalPresence *
       item.branchFocus.alphaMultiplier;
 
@@ -20084,6 +20096,8 @@ function initPureDocumentDrawerInteractions() {
         target.closest("#stage-toggle-preview") ||
         target.closest("#vault-file-list .tree-item") ||
         target.closest("#sidebar-mutation-list .mutation-card:not(.mut-undo-btn)") ||
+        target.closest(".ks-plugin-list-card") ||
+        target.closest("#aeon-scrubber-dock") ||
         target.closest(".proj-doc-card-slot")
       ) {
         return;

@@ -129,6 +129,19 @@ export class PluginDomMounter {
     // 1. Refresh dynamic sidebar panels (lazy render: only when visible or never rendered yet)
     for (const { pluginId, ext } of this.slots.sidebarTabs.values()) {
       if (ext.isStaticDom) continue;
+      const actionsWrap = document.getElementById(`sidebar-plugin-actions-${ext.id}`);
+      if (actionsWrap) {
+        for (const act of ext.headerActions ?? []) {
+          const actBtn = actionsWrap.querySelector<HTMLButtonElement>(
+            `button[data-plugin-action-id="${act.id}"]`,
+          );
+          if (actBtn) {
+            const isActActive = Boolean(act.active?.());
+            actBtn.classList.toggle("active", isActActive);
+            actBtn.dataset.active = isActActive ? "true" : "false";
+          }
+        }
+      }
       const bodyEl = document.getElementById(`sidebar-plugin-body-${ext.id}`);
       if (bodyEl && ext.render) {
         const panelKey = `sidebar:${ext.id}`;
@@ -174,6 +187,15 @@ export class PluginDomMounter {
           if (summaryEl && ext.resolveSummary) {
             const sumData = ext.resolveSummary(snap, lang);
             this.populateBottomDockSummaryEl(summaryEl, ext.id, sumData);
+            if (isVisible) {
+              const summaryWrapEl = document.getElementById("bottom-dock-summary");
+              if (summaryWrapEl) {
+                summaryWrapEl.setAttribute(
+                  "data-has-summary",
+                  sumData && sumData.summaryText ? "true" : "false",
+                );
+              }
+            }
           }
           const panelEl = document.querySelector<HTMLElement>(
             `[data-bottom-dock-panel="${ext.id}"]`,
@@ -324,11 +346,15 @@ export class PluginDomMounter {
 
         panel.innerHTML = `
           <div class="sidebar-head sidebar-section-header">
-            <span class="sidebar-header-label" id="sidebar-plugin-title-${ext.id}">${escapePluginHtml(titleText)}</span>
+            <span class="sidebar-header-label">
+              <span class="ks-icon sidebar-header-icon" id="sidebar-plugin-icon-${ext.id}">${iconHtml}</span>
+              <span id="sidebar-plugin-title-${ext.id}">${escapePluginHtml(titleText)}</span>
+              <span class="sidebar-count-pill" id="sidebar-plugin-count-${ext.id}">0</span>
+            </span>
             <div class="sidebar-head-actions ks-sidebar-action-group" id="sidebar-plugin-actions-${ext.id}"></div>
           </div>
           ${searchHtml}
-          <div class="sidebar-tree ks-plugin-sidebar-body" id="sidebar-plugin-body-${ext.id}"></div>
+          <div class="sidebar-tree entity-chips-wrap ks-plugin-sidebar-body" id="sidebar-plugin-body-${ext.id}"></div>
         `;
         sidebarEl.appendChild(panel);
 
@@ -350,6 +376,8 @@ export class PluginDomMounter {
           });
         }
       } else {
+        const iconSpan = panel.querySelector<HTMLElement>(`#sidebar-plugin-icon-${ext.id}`);
+        if (iconSpan && iconSpan.innerHTML !== iconHtml) iconSpan.innerHTML = iconHtml;
         const titleSpan = panel.querySelector<HTMLElement>(`#sidebar-plugin-title-${ext.id}`);
         if (titleSpan && titleSpan.textContent !== titleText) titleSpan.textContent = titleText;
         const searchInput = panel.querySelector<HTMLInputElement>(
@@ -368,14 +396,19 @@ export class PluginDomMounter {
           for (const act of ext.headerActions ?? []) {
             const actBtn = document.createElement("button");
             actBtn.type = "button";
-            actBtn.className = "ks-btn";
+            const isActActive = Boolean(act.active?.());
+            actBtn.className = `ks-btn ks-sidebar-action-btn${isActActive ? " active" : ""}`;
             actBtn.dataset.pluginActionId = act.id;
+            actBtn.dataset.active = isActActive ? "true" : "false";
             const actLabel = resolveLocalizedText(act.label, lang);
             actBtn.title = actLabel;
             actBtn.innerHTML = `${act.icon ? `<span class="ks-icon">${resolvePluginIconSvg(act.icon)}</span>` : ""}<span>${escapePluginHtml(actLabel)}</span>`;
             actBtn.addEventListener("click", (e) => {
               e.stopPropagation();
               this.invokeSafeCallback(pluginId, "sidebar.tab", () => act.onClick());
+              const nextActive = Boolean(act.active?.());
+              actBtn.classList.toggle("active", nextActive);
+              actBtn.dataset.active = nextActive ? "true" : "false";
               this.refreshActiveDynamicPanels(true);
             });
             actionsWrap.appendChild(actBtn);
@@ -387,6 +420,9 @@ export class PluginDomMounter {
             );
             if (actBtn) {
               const actLabel = resolveLocalizedText(act.label, lang);
+              const isActActive = Boolean(act.active?.());
+              actBtn.classList.toggle("active", isActActive);
+              actBtn.dataset.active = isActActive ? "true" : "false";
               actBtn.title = actLabel;
               actBtn.innerHTML = `${act.icon ? `<span class="ks-icon">${resolvePluginIconSvg(act.icon)}</span>` : ""}<span>${escapePluginHtml(actLabel)}</span>`;
             }
@@ -416,6 +452,9 @@ export class PluginDomMounter {
     const panelKey = `sidebar:${ext.id}`;
     const resolvedSig =
       signature ?? `${this.computeDynamicPanelRenderSignature(snap, lang)}|q:${filterQuery}`;
+    const selectedIdsSet = new Set(
+      (this.env.getSelectedNodeIds() ?? []).map((id) => id.replace(/^#/, "")),
+    );
 
     const renderGroupedList = (groups: SidebarListGroupSpec[], emptyMessage?: string) => {
       bodyEl.innerHTML = "";
@@ -437,7 +476,7 @@ export class PluginDomMounter {
         const groupSec = document.createElement("div");
         groupSec.className = "tree-group ks-plugin-tree-group";
         groupSec.innerHTML = `
-          <div class="tree-group-head">
+          <div class="tree-group-header tree-group-head">
             <span class="tree-group-label">${escapePluginHtml(group.title)}</span>
             <span class="tree-group-count">${escapePluginHtml(group.count ?? filteredItems.length)}</span>
           </div>
@@ -448,13 +487,16 @@ export class PluginDomMounter {
 
         for (const item of filteredItems) {
           const card = document.createElement("div");
-          card.className = "entity-card ks-plugin-list-card";
+          const cleanNodeId = item.canvasLink?.nodeId?.replace(/^#/, "");
+          const isSelectedCard = Boolean(cleanNodeId && selectedIdsSet.has(cleanNodeId));
+          const dotTone = item.statusDot ?? "active";
+          card.className = `entity-chip entity-card ks-plugin-list-card${isSelectedCard ? " active" : ""}`;
           card.dataset.itemId = item.id;
-          if (item.canvasLink?.nodeId) {
-            card.dataset.nodeId = item.canvasLink.nodeId;
+          card.dataset.tone = dotTone;
+          if (cleanNodeId) {
+            card.dataset.nodeId = cleanNodeId;
           }
 
-          const dotTone = item.statusDot ?? "active";
           const dotColor =
             dotTone === "falsified"
               ? "#F43F5E"
@@ -466,21 +508,20 @@ export class PluginDomMounter {
                     ? "#78756E"
                     : "#10B981";
 
+          const rightBadge = item.badgeText || item.metaRight || "";
           card.innerHTML = `
-            <div class="entity-card-top">
-              <span class="ks-plugin-item-title-wrap">
-                <span class="ks-plugin-status-dot" data-slot="badge-dot" style="background:${dotColor};"></span>
+            <div class="entity-chip-top entity-card-top">
+              <span class="entity-chip-name ks-plugin-item-title-wrap">
+                <span class="ks-plugin-status-dot" data-slot="badge-dot" data-tone="${escapePluginHtml(dotTone)}" style="background:${dotColor};"></span>
                 <span class="entity-name">${escapePluginHtml(item.title)}</span>
               </span>
               ${
-                item.badgeText
-                  ? `<span class="entity-count-pill">${escapePluginHtml(item.badgeText)}</span>`
-                  : item.metaRight
-                    ? `<span class="entity-count-pill">${escapePluginHtml(item.metaRight)}</span>`
-                    : ""
+                rightBadge
+                  ? `<span class="entity-chip-count entity-count-pill" data-tone="${escapePluginHtml(dotTone)}">${escapePluginHtml(rightBadge)}</span>`
+                  : ""
               }
             </div>
-            ${item.subtitle ? `<div class="entity-cases">${escapePluginHtml(item.subtitle)}</div>` : ""}
+            ${item.subtitle ? `<div class="entity-chip-sub entity-cases">${escapePluginHtml(item.subtitle)}</div>` : ""}
           `;
 
           if (item.canvasLink) {
@@ -516,6 +557,11 @@ export class PluginDomMounter {
 
         groupSec.appendChild(listWrap);
         bodyEl.appendChild(groupSec);
+      }
+
+      const countPill = document.getElementById(`sidebar-plugin-count-${ext.id}`);
+      if (countPill) {
+        countPill.textContent = String(totalRendered);
       }
 
       if (totalRendered === 0) {
@@ -747,8 +793,9 @@ export class PluginDomMounter {
           `${idx > 0 ? '<span class="tl-metric-sep">·</span>' : ""}<span class="tl-metric-chip">${escapePluginHtml(m)}</span>`,
       )
       .join("");
+    const tone = data.pillTone ?? "neutral";
     el.innerHTML = `
-      <span class="aeon-date-pill" id="plugin-dock-pill-${tabId}">${escapePluginHtml(data.pillText)}</span>
+      <span class="aeon-date-pill ks-plugin-dock-pill" id="plugin-dock-pill-${tabId}" data-tone="${escapePluginHtml(tone)}">${escapePluginHtml(data.pillText)}</span>
       <span class="aeon-event-summary" id="plugin-dock-summary-text-${tabId}">${escapePluginHtml(data.summaryText)}</span>
       ${metricsHtml ? `<div class="timeline-metrics-strip">${metricsHtml}</div>` : ""}
     `;

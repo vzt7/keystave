@@ -791,15 +791,22 @@ export class PluginDomMounter {
       return;
     }
     const metricsHtml = (data.metrics ?? [])
-      .map(
-        (m, idx) =>
-          `${idx > 0 ? '<span class="tl-metric-sep">·</span>' : ""}<span class="tl-metric-chip">${escapePluginHtml(m)}</span>`,
-      )
+      .map((m) => {
+        const formatted = escapePluginHtml(m).replace(/(\d+)/g, "<strong>$1</strong>");
+        return `<span class="tl-metric-pill">${formatted}</span>`;
+      })
       .join("");
     const tone = data.pillTone ?? "neutral";
+    const summaryTrimmed = (data.summaryText ?? "").trim();
+    const summaryHtml = summaryTrimmed
+      ? `<span class="tl-active-summary-badge aeon-event-summary" id="plugin-dock-summary-text-${tabId}">${escapePluginHtml(summaryTrimmed)}</span>`
+      : "";
     el.innerHTML = `
-      <span class="aeon-date-pill ks-plugin-dock-pill" id="plugin-dock-pill-${tabId}" data-tone="${escapePluginHtml(tone)}">${escapePluginHtml(data.pillText)}</span>
-      <span class="aeon-event-summary" id="plugin-dock-summary-text-${tabId}">${escapePluginHtml(data.summaryText)}</span>
+      <span class="aeon-date-pill ks-plugin-dock-pill" id="plugin-dock-pill-${tabId}" data-tone="${escapePluginHtml(tone)}">
+        <i class="tl-led"></i>
+        <span class="ks-plugin-dock-pill-text">${escapePluginHtml(data.pillText)}</span>
+      </span>
+      ${summaryHtml}
       ${metricsHtml ? `<div class="timeline-metrics-strip">${metricsHtml}</div>` : ""}
     `;
   }

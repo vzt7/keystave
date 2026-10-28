@@ -1,3 +1,4 @@
+import { renderEntityGazeAvatarHtml } from "./entityAvatar.ts";
 import { splitMarkdownFrontmatterAndBody } from "./frontmatterParser.ts";
 import { Icons } from "./icons.ts";
 import type { WorkbenchHudSnapshot } from "./types.ts";
@@ -22,7 +23,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
   const fileListHtml = orderedFiles
     .map(
       (f) => `
-      <li class="vault-file-item ${f.rel_path === snapshot.active_file_path ? "active" : ""}" data-ipc="open_markdown_file" data-rel-path="${f.rel_path}" data-file-kind="${f.kind}" data-tooltip-title="${f.rel_path}" title="${f.rel_path}">
+      <li class="vault-file-item kind-${f.kind} ${f.rel_path === snapshot.active_file_path ? "active" : ""}" data-ipc="open_markdown_file" data-rel-path="${f.rel_path}" data-file-kind="${f.kind}" data-tooltip-title="${f.rel_path}" title="${f.rel_path}">
         <span class="file-icon">${f.kind === "principle" ? Icons.scale : f.kind === "source" ? Icons.sourceNote : Icons.fileText}</span>
         <span class="file-name">${f.rel_path}</span>
       </li>`,
@@ -33,6 +34,17 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
     .map(
       (name) =>
         `<option value="${name}" ${snapshot.highlighted_entity === name ? "selected" : ""}>@${name}</option>`,
+    )
+    .join("");
+
+  const entityChipsHtml = snapshot.entity_names
+    .map(
+      (name) => `
+      <button type="button" class="entity-chip ${snapshot.highlighted_entity === name ? "active" : ""}" data-entity="${name}">
+        <div class="entity-chip-top">
+          <span class="entity-chip-name">${renderEntityGazeAvatarHtml(name, 20)}<span>@${name}</span></span>
+        </div>
+      </button>`,
     )
     .join("");
 
@@ -159,7 +171,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       </section>
       <section class="sidebar-tab-panel sidebar-primary-entities" data-tab-panel="entities" hidden>
         <h3>ENTITY THREADS</h3>
-        <div class="entity-chips-wrap" id="sidebar-entity-list"></div>
+        <div class="entity-chips-wrap" id="sidebar-entity-list">${entityChipsHtml}</div>
       </section>
       <section class="sidebar-bottom-dock sidebar-tab-panel sidebar-primary-mutations" data-tab-panel="mutations" hidden>
         <h3>MUTATION LOG (${snapshot.recent_mutations.length})</h3>

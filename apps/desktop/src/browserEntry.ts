@@ -16580,51 +16580,64 @@ function render2DWorkflowScene(
       s.branchFocus.alphaMultiplier,
       tNode.branchFocus.alphaMultiplier,
     );
+    const hasActiveSpotlight = Boolean(spotlightSet);
+    const bothInSpotlight = s.inSpotlight && tNode.inSpotlight;
+    const edgeSpotMix = Math.min(s.spotMix, tNode.spotMix);
     const edgeTemporalPresence =
-      Math.min(s.temporalPresence, tNode.temporalPresence) * edgeBranchAlpha;
-    const edgeSlicePulse = Math.max(s.temporalPulse, tNode.temporalPulse);
+      Math.min(s.temporalPresence, tNode.temporalPresence) *
+      edgeBranchAlpha *
+      (0.14 + 0.86 * edgeSpotMix);
+    const edgeSlicePulse = Math.max(s.temporalPulse, tNode.temporalPulse) * edgeSpotMix;
     const edgeSalience = computeEdgeWeightSalience(s.nodeWeight, tNode.nodeWeight);
     const edgeKey = `2d::${sClean}->${tClean}::${e.branch_id}`;
-    const baseTargetHighlight = touchesOtherDoc
-      ? 0.0
-      : hasSelection
-        ? isBothSelected || selectedNodeIds.size <= 1
-          ? isDirectSelected
-            ? 1.0
-            : 0.0
-          : isDirectSelected
-            ? 0.88
-            : 0.0
-        : isDirectHovered
-          ? 0.65 + edgeSalience.backboneWeight * 0.14
-          : 0.30 + edgeSalience.idleHighlightBoost + (isWhatIf ? 0.12 : 0);
+    const baseTargetHighlight =
+      touchesOtherDoc || (hasActiveSpotlight && !bothInSpotlight)
+        ? 0.0
+        : hasSelection
+          ? isBothSelected || selectedNodeIds.size <= 1
+            ? isDirectSelected
+              ? 1.0
+              : 0.0
+            : isDirectSelected
+              ? 0.88
+              : 0.0
+          : hasActiveSpotlight && bothInSpotlight
+            ? 0.78 + edgeSalience.backboneWeight * 0.14
+            : isDirectHovered
+              ? 0.65 + edgeSalience.backboneWeight * 0.14
+              : 0.30 + edgeSalience.idleHighlightBoost + (isWhatIf ? 0.12 : 0);
     const targetHighlight = touchesOtherDoc
       ? 0.0
-      : Math.max(baseTargetHighlight, edgeSlicePulse * 0.72);
+      : Math.max(baseTargetHighlight, edgeSlicePulse * 0.72) * edgeSpotMix;
     const prevHighlight = edgeHighlightMixMap.get(edgeKey) ?? targetHighlight;
     const smoothHighlight = prevHighlight + (targetHighlight - prevHighlight) * 0.20;
     edgeHighlightMixMap.set(edgeKey, smoothHighlight);
 
-    const baseTargetParticle = touchesOtherDoc
-      ? 0.0
-      : hasSelection
-        ? isBothSelected || selectedNodeIds.size <= 1
-          ? isDirectSelected
-            ? 1.0
-            : 0.0
-          : isDirectSelected && activeEdgeIntensity !== "minimal"
-            ? 0.90
-            : 0.0
-        : isDirectHovered
-          ? 0.68
-          : activeEdgeIntensity === "full"
-            ? 0.50 + edgeSalience.backboneWeight * 0.14
-            : activeEdgeIntensity === "minimal"
+    const baseTargetParticle =
+      touchesOtherDoc || (hasActiveSpotlight && !bothInSpotlight)
+        ? 0.0
+        : hasSelection
+          ? isBothSelected || selectedNodeIds.size <= 1
+            ? isDirectSelected
+              ? 1.0
+              : 0.0
+            : isDirectSelected && activeEdgeIntensity !== "minimal"
+              ? 0.90
+              : 0.0
+          : hasActiveSpotlight && bothInSpotlight
+            ? activeEdgeIntensity === "minimal"
               ? 0.0
-              : 0.32 + edgeSalience.backboneWeight * 0.16;
+              : 0.82
+            : isDirectHovered
+              ? 0.68
+              : activeEdgeIntensity === "full"
+                ? 0.50 + edgeSalience.backboneWeight * 0.14
+                : activeEdgeIntensity === "minimal"
+                  ? 0.0
+                  : 0.32 + edgeSalience.backboneWeight * 0.16;
     const targetParticle = touchesOtherDoc
       ? 0.0
-      : Math.max(baseTargetParticle, edgeSlicePulse * 0.85);
+      : Math.max(baseTargetParticle, edgeSlicePulse * 0.85) * edgeSpotMix;
     const prevParticle = edgeParticleMixMap.get(edgeKey) ?? targetParticle;
     const smoothParticle = prevParticle + (targetParticle - prevParticle) * 0.18;
     edgeParticleMixMap.set(edgeKey, smoothParticle);
@@ -16687,8 +16700,8 @@ function render2DWorkflowScene(
       : 0.26 + smoothHighlight * 0.68;
     const unhighlightedEdgeAlpha = touchesOtherDoc ? 0.12 : hasSelection ? 0.14 : 0.22;
     const fadeProfile = computeEdgeEndpointFadeProfile({
-      sourceEmphMix: s.emphMix,
-      targetEmphMix: tNode.emphMix,
+      sourceEmphMix: s.emphMix * edgeSpotMix,
+      targetEmphMix: tNode.emphMix * edgeSpotMix,
       peakAlpha: peakEdgeAlpha,
       unhighlightedAlpha: unhighlightedEdgeAlpha,
       temporalPresence: edgeTemporalPresence,
@@ -18139,9 +18152,14 @@ function render3DIsometricSandboxScene(
       s.branchFocus.alphaMultiplier,
       tNode.branchFocus.alphaMultiplier,
     );
+    const hasActiveSpotlight = Boolean(spotlightSet);
+    const bothInSpotlight = s.inSpotlight && tNode.inSpotlight;
+    const edgeSpotMix = Math.min(s.spotMix, tNode.spotMix);
     const edgeTemporalPresence =
-      Math.min(s.temporalPresence, tNode.temporalPresence) * edgeBranchAlpha;
-    const edgeSlicePulse = Math.max(s.temporalPulse, tNode.temporalPulse);
+      Math.min(s.temporalPresence, tNode.temporalPresence) *
+      edgeBranchAlpha *
+      (0.14 + 0.86 * edgeSpotMix);
+    const edgeSlicePulse = Math.max(s.temporalPulse, tNode.temporalPulse) * edgeSpotMix;
     const isNeg = e.polarity === "negative" || e.polarity === "-";
     const isWhatIf = e.branch_id !== "main";
     const wiEdgeToken = isWhatIf ? getWhatIfBranchVisualToken(e.branch_id) : null;
@@ -18162,46 +18180,54 @@ function render3DIsometricSandboxScene(
     // Smooth per-frame transition for 3D edge brightness (`edgeHighlightMixMap`) and comet particles (`edgeParticleMixMap`)
     const edgeSalience = computeEdgeWeightSalience(s.nodeWeight, tNode.nodeWeight);
     const edgeKey = `3d::${sClean}->${tClean}::${e.branch_id}`;
-    const baseTargetHighlight = isEdgeOutsideActiveFile
-      ? 0.0
-      : hasSelection
-        ? isBothSelected || selectedNodeIds.size <= 1
-          ? isDirectSelected
-            ? 1.0
-            : 0.0
-          : isDirectSelected
-            ? 0.88
-            : 0.0
-        : isDirectHovered
-          ? 0.66 + edgeSalience.backboneWeight * 0.14
-          : 0.32 + edgeSalience.idleHighlightBoost + (isWhatIf ? 0.12 : 0);
+    const baseTargetHighlight =
+      isEdgeOutsideActiveFile || (hasActiveSpotlight && !bothInSpotlight)
+        ? 0.0
+        : hasSelection
+          ? isBothSelected || selectedNodeIds.size <= 1
+            ? isDirectSelected
+              ? 1.0
+              : 0.0
+            : isDirectSelected
+              ? 0.88
+              : 0.0
+          : hasActiveSpotlight && bothInSpotlight
+            ? 0.80 + edgeSalience.backboneWeight * 0.14
+            : isDirectHovered
+              ? 0.66 + edgeSalience.backboneWeight * 0.14
+              : 0.32 + edgeSalience.idleHighlightBoost + (isWhatIf ? 0.12 : 0);
     const targetHighlight = isEdgeOutsideActiveFile
       ? 0.0
-      : Math.max(baseTargetHighlight, edgeSlicePulse * 0.75);
+      : Math.max(baseTargetHighlight, edgeSlicePulse * 0.75) * edgeSpotMix;
     const prevHighlight = edgeHighlightMixMap.get(edgeKey) ?? targetHighlight;
     const smoothHighlight = prevHighlight + (targetHighlight - prevHighlight) * 0.20;
     edgeHighlightMixMap.set(edgeKey, smoothHighlight);
 
-    const baseTargetParticle = isEdgeOutsideActiveFile
-      ? 0.0
-      : hasSelection
-        ? isBothSelected || selectedNodeIds.size <= 1
-          ? isDirectSelected
-            ? 1.0
-            : 0.0
-          : isDirectSelected && activeEdgeIntensity !== "minimal"
-            ? 0.90
-            : 0.0
-        : isDirectHovered
-          ? 0.70
-          : activeEdgeIntensity === "full"
-            ? 0.54 + edgeSalience.backboneWeight * 0.14
-            : activeEdgeIntensity === "minimal"
+    const baseTargetParticle =
+      isEdgeOutsideActiveFile || (hasActiveSpotlight && !bothInSpotlight)
+        ? 0.0
+        : hasSelection
+          ? isBothSelected || selectedNodeIds.size <= 1
+            ? isDirectSelected
+              ? 1.0
+              : 0.0
+            : isDirectSelected && activeEdgeIntensity !== "minimal"
+              ? 0.90
+              : 0.0
+          : hasActiveSpotlight && bothInSpotlight
+            ? activeEdgeIntensity === "minimal"
               ? 0.0
-              : 0.34 + edgeSalience.backboneWeight * 0.16;
+              : 0.84
+            : isDirectHovered
+              ? 0.70
+              : activeEdgeIntensity === "full"
+                ? 0.54 + edgeSalience.backboneWeight * 0.14
+                : activeEdgeIntensity === "minimal"
+                  ? 0.0
+                  : 0.34 + edgeSalience.backboneWeight * 0.16;
     const targetParticle = isEdgeOutsideActiveFile
       ? 0.0
-      : Math.max(baseTargetParticle, edgeSlicePulse * 0.88);
+      : Math.max(baseTargetParticle, edgeSlicePulse * 0.88) * edgeSpotMix;
     const prevParticle = edgeParticleMixMap.get(edgeKey) ?? targetParticle;
     const smoothParticle = prevParticle + (targetParticle - prevParticle) * 0.18;
     edgeParticleMixMap.set(edgeKey, smoothParticle);
@@ -18227,8 +18253,8 @@ function render3DIsometricSandboxScene(
         ? 0.14
         : 0.22;
     const fadeProfile = computeEdgeEndpointFadeProfile({
-      sourceEmphMix: s.emphMix,
-      targetEmphMix: tNode.emphMix,
+      sourceEmphMix: s.emphMix * edgeSpotMix,
+      targetEmphMix: tNode.emphMix * edgeSpotMix,
       peakAlpha: peakEdgeAlpha,
       unhighlightedAlpha: unhighlightedEdgeAlpha,
       temporalPresence: edgeTemporalPresence,

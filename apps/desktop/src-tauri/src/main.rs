@@ -2175,14 +2175,24 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     position: relative;
     width: 30px;
     height: 30px;
+    padding: 0;
     border-radius: 6px;
     display: flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
+    background: transparent;
     color: var(--text-muted);
     border: 1px solid transparent;
+    appearance: none;
+    -webkit-appearance: none;
+    outline: none;
     transition: all 0.15s ease;
+  }
+  .ribbon-icon svg {
+    width: 15.5px;
+    height: 15.5px;
+    flex-shrink: 0;
   }
   .ribbon-icon:hover {
     background: var(--bg-hover);
@@ -8945,7 +8955,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #57534e;
   }
   .ks-plugin-sidebar-search-wrap {
-    padding: 8px 10px 4px 10px;
+    padding: 0 2px 6px 2px;
     flex-shrink: 0;
   }
   .ks-plugin-sidebar-search {
@@ -8967,7 +8977,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex: 1 1 0;
     min-height: 0;
     overflow-y: auto;
-    padding: 6px 10px 14px 10px;
+    padding: 2px 2px 10px 2px;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -9488,12 +9498,36 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .ks-plugin-rank-reason {
     font-size: var(--fs-2xs);
     color: var(--text-muted);
+    transition: opacity 0.16s ease;
+  }
+  .ks-plugin-rank-item.expanded .ks-plugin-rank-reason {
+    display: none;
+  }
+  .ks-plugin-rank-detail-collapse {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    margin-top: 0;
+    pointer-events: none;
+    transition:
+      grid-template-rows 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.18s ease,
+      margin-top 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ks-plugin-rank-item.expanded .ks-plugin-rank-detail-collapse {
+    grid-template-rows: 1fr;
+    opacity: 1;
+    margin-top: 6px;
+    pointer-events: auto;
+  }
+  .ks-plugin-rank-detail-inner {
+    min-height: 0;
+    overflow: hidden;
   }
   .ks-plugin-rank-detail {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    margin-top: 6px;
     padding-top: 9px;
     border-top: 1px solid #262522;
     cursor: default;

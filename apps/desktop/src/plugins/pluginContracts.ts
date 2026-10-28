@@ -181,6 +181,7 @@ export interface SidebarTabExtension {
     id: string;
     label: string | { zh: string; en: string };
     icon?: IconName | string;
+    active?: () => boolean;
     onClick: () => void;
   }>;
   /** If true, mounts a search/filter input bar at top of the panel */

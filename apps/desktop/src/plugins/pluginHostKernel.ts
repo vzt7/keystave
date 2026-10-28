@@ -808,6 +808,8 @@ export class KeystonePluginHost {
       },
       setSpotlight: (nodeIds) => {
         assertActiveContext("canvas.setSpotlight");
+        host.decoratorEvalCache.clear();
+        host.cardChipEvalCache.clear();
         if (!nodeIds) {
           if (host.spotlightOwnerPluginId === null || host.spotlightOwnerPluginId === pluginId) {
             host.spotlightOwnerPluginId = null;
@@ -1424,6 +1426,10 @@ export class KeystonePluginHost {
   }
 
   refreshActiveDynamicPanels(force = false): void {
+    if (force) {
+      this.decoratorEvalCache.clear();
+      this.cardChipEvalCache.clear();
+    }
     this.domMounter.refreshActiveDynamicPanels(force);
   }
 

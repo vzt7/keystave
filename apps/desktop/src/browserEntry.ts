@@ -474,21 +474,37 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "mode.narrativeDesc": "长篇小说、剧本大纲、多线人物命运交织与跨章节草蛇灰线伏笔回收",
     "mode.narrativeEntity": "@角色/阵营/地点",
     "mode.adrArchitect": "技术架构与方案演进",
-    "modal.projImportMdLabel": "从本地 Markdown 导入（可选）",
-    "modal.projImportMdBtn": "从 .md 文件导入",
-    "modal.projImportMdEmpty": "可选：导入本地 .md 笔记作为初始项目文档",
+    "modal.projImportMdLabel": "批量导入文件或目录（可选 · 支持多个 .md、文件夹及图片等附件兼容）",
+    "modal.projImportMdBtn": "选择多个文件",
+    "modal.projImportDirBtn": "选择目录导入",
+    "modal.projImportMdEmpty": "支持拖拽或选择多个 .md 文件 / 整个目录导入，应用内将使用 AI 自动转化为结构化卷宗（并兼容图片等非 MD 附件）",
     "modal.projImportMdClear": "清除",
-    "modal.projImportMdReady": "已选择 {n} 个 Markdown 文件：{names}",
-    "modal.exportTitle": "导出项目与文档",
-    "modal.exportSubtitle": "将当前项目的结构化文档、随写笔记与原则库导出为本地 Markdown 文件",
-    "modal.exportActiveDoc": "导出当前文档 (.md)",
-    "modal.exportActiveDocDesc": "原样导出当前正在编辑的 Markdown 文档及其完整属性与节点",
-    "modal.exportAllDocs": "导出当前项目全部文档合集 (.md)",
-    "modal.exportAllDocsDesc": "汇总导出当前项目下的核心文档、经验原则与关联随写归档",
-    "modal.exportCopyBtn": "复制 Markdown",
-    "modal.exportConfirmBtn": "导出 .md 文件",
-    "modal.exportCopiedToast": "已复制导出 Markdown 内容到剪贴板",
-    "modal.exportDownloadedToast": "已导出 Markdown 文件",
+    "modal.projImportMdReady": "已选择 {n} 个文件（含源文件与附件）：{names}",
+    "sidebar.aiConvert": "AI 转化",
+    "modal.aiConvertTitle": "AI 自动转化源文件",
+    "modal.aiConvertSubtitle": "将项目内的源文件 (sources/*.md) 与关联附件通过 AI 自动转化为结构化因果卷宗 (cases/*.md)",
+    "modal.aiConvertOverwriteHint": "检测到部分目标结构化卷宗已存在。继续转化将覆盖已有同名卷宗（覆盖前会自动记入变更历史，可随时一键撤回）。",
+    "modal.aiConvertAddFilesBtn": "+ 追加导入文件",
+    "modal.aiConvertAddDirBtn": "+ 追加导入目录",
+    "modal.aiConvertSkipBtn": "仅转化未生成文件",
+    "modal.aiConvertOverwriteBtn": "覆盖并重新 AI 转化",
+    "modal.aiConvertSuccessToast": "已完成 AI 自动转化并同步结构化卷宗",
+    "modal.aiConvertNoSourcesToast": "当前没有待转化的新增源文件",
+    "modal.exportTitle": "批量导出项目与源文件",
+    "modal.exportSubtitle": "支持仅导出原始源文件 (sources/*.md)，或连同结构化卷宗、经验准则与非 MD 附件资源一并多文件导出",
+    "modal.exportSourcesOnly": "仅导出源文件 (sources/*.md)",
+    "modal.exportSourcesOnlyDesc": "仅导出原始 Markdown 源文件，不包含 AI 衍生卷宗与图谱元数据，保持纯粹的原始笔记目录",
+    "modal.exportActiveDoc": "仅导出当前活动文档 (.md)",
+    "modal.exportActiveDocDesc": "单独导出当前编辑器正在打开的文档",
+    "modal.exportAllDocs": "整体导出项目包 (含源文件以外内容)",
+    "modal.exportAllDocsDesc": "按目录结构批量导出源文件 (sources/)、结构化因果卷宗 (cases/)、经验准则 (principles/) 及非 MD 附件资源",
+    "modal.exportOptSources": "包含源文件 (sources/*.md)",
+    "modal.exportOptDerived": "包含源文件以外的结构化内容 (cases/*.md · principles/*.md)",
+    "modal.exportOptAssets": "包含非 MD 附件与媒体资源 (assets/* · 图片/PDF等兼容)",
+    "modal.exportCopyBtn": "复制清单与内容",
+    "modal.exportConfirmBtn": "批量导出文件",
+    "modal.exportCopiedToast": "已复制导出清单与内容到剪贴板",
+    "modal.exportDownloadedToast": "已批量导出所选文件",
     "modal.createBtn": "创建并进入项目",
     "modal.cancelBtn": "取消",
     "modal.newDocTitle": "新建文档或随写",
@@ -894,21 +910,37 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "mode.narrativeDesc": "Weave multi-thread stories, character arcs, foreshadowing clues, and world lore",
     "mode.narrativeEntity": "@Character/Faction/Place",
     "mode.adrArchitect": "System Architecture & Engineering",
-    "modal.projImportMdLabel": "Import from Local Markdown (Optional)",
-    "modal.projImportMdBtn": "Import .md File",
-    "modal.projImportMdEmpty": "Optional: Import local .md notes as initial project documents",
+    "modal.projImportMdLabel": "Batch Import Files or Directory (Optional · Multi-.md, Folders & Non-MD Assets)",
+    "modal.projImportMdBtn": "Select Files",
+    "modal.projImportDirBtn": "Import Directory",
+    "modal.projImportMdEmpty": "Drop or select multiple .md files / folders; in-app AI automatically converts source notes into structured cases (with non-MD asset compatibility)",
     "modal.projImportMdClear": "Clear",
-    "modal.projImportMdReady": "Selected {n} Markdown file(s): {names}",
-    "modal.exportTitle": "Export Project & Documents",
-    "modal.exportSubtitle": "Export structured documents, free-form notes, and principles as local Markdown files",
-    "modal.exportActiveDoc": "Export Current Document (.md)",
-    "modal.exportActiveDocDesc": "Export the currently open Markdown file with full metadata and nodes",
-    "modal.exportAllDocs": "Export Full Project Bundle (.md)",
-    "modal.exportAllDocsDesc": "Combine and export all documents, principles, and source notes in the active project",
-    "modal.exportCopyBtn": "Copy Markdown",
-    "modal.exportConfirmBtn": "Export .md File",
-    "modal.exportCopiedToast": "Copied exported Markdown to clipboard",
-    "modal.exportDownloadedToast": "Exported Markdown file",
+    "modal.projImportMdReady": "Selected {n} file(s) (sources & assets): {names}",
+    "sidebar.aiConvert": "AI Convert",
+    "modal.aiConvertTitle": "AI Auto-Convert Source Files",
+    "modal.aiConvertSubtitle": "Automatically convert raw Markdown sources (sources/*.md) and linked attachments into structured causal cases (cases/*.md)",
+    "modal.aiConvertOverwriteHint": "Some target case files already exist. Continuing will overwrite existing cases (a snapshot is recorded in mutation history for 1-click Undo).",
+    "modal.aiConvertAddFilesBtn": "+ Import More Files",
+    "modal.aiConvertAddDirBtn": "+ Import Directory",
+    "modal.aiConvertSkipBtn": "Convert New Only",
+    "modal.aiConvertOverwriteBtn": "Overwrite & Re-Convert with AI",
+    "modal.aiConvertSuccessToast": "AI conversion complete and synced to structured cases",
+    "modal.aiConvertNoSourcesToast": "No new unconverted source files found",
+    "modal.exportTitle": "Batch Export Project & Source Files",
+    "modal.exportSubtitle": "Export raw source files only (sources/*.md), or export the full multi-file project package with structured cases, principles, and non-MD assets",
+    "modal.exportSourcesOnly": "Export Source Files Only (sources/*.md)",
+    "modal.exportSourcesOnlyDesc": "Export only raw Markdown source notes without AI-derived cases or graph metadata",
+    "modal.exportActiveDoc": "Export Active Document Only (.md)",
+    "modal.exportActiveDocDesc": "Export only the currently open Markdown document",
+    "modal.exportAllDocs": "Export Full Project Package (Includes Derived Content)",
+    "modal.exportAllDocsDesc": "Batch-export sources/, structured cases/, principles/, and non-MD asset attachments",
+    "modal.exportOptSources": "Include Source Files (sources/*.md)",
+    "modal.exportOptDerived": "Include Derived Structured Content (cases/*.md · principles/*.md)",
+    "modal.exportOptAssets": "Include Non-MD Attachments & Media Assets (assets/* · images/PDFs)",
+    "modal.exportCopyBtn": "Copy Manifest & Content",
+    "modal.exportConfirmBtn": "Batch Export Files",
+    "modal.exportCopiedToast": "Copied export manifest and content to clipboard",
+    "modal.exportDownloadedToast": "Batch-exported selected files",
     "modal.createBtn": "Create & Open Project",
     "modal.cancelBtn": "Cancel",
     "modal.newDocTitle": "New Document or Note",
@@ -20533,6 +20565,37 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
 
 let createProjFieldsManuallyEdited = false;
 
+export type ImportedFileCategory =
+  | "keystone_case"
+  | "keystone_principle"
+  | "raw_source_md"
+  | "asset_image"
+  | "asset_document"
+  | "asset_data"
+  | "asset_binary";
+
+export interface ProjectAssetDescriptor {
+  relPath: string;
+  originalName: string;
+  category: "asset_image" | "asset_document" | "asset_data" | "asset_binary";
+  mimeType: string;
+  byteSize: number;
+  dataRef?: string;
+}
+
+export interface ClassifiedImportFileInfo {
+  originalName: string;
+  relPath: string;
+  slug: string;
+  category: ImportedFileCategory;
+  isReadableMarkdown: boolean;
+  needsAiConversion: boolean;
+  targetRelPath: string;
+  caseRelPath: string | null;
+  mimeType: string;
+  byteSize: number;
+}
+
 export interface ImportedMarkdownTransformResult {
   slug: string;
   title: string;
@@ -20541,26 +20604,225 @@ export interface ImportedMarkdownTransformResult {
   caseContent: string;
   sourcePath: string | null;
   sourceContent: string | null;
+  aiConverted: boolean;
+  linkedAssetPaths: string[];
+}
+
+export interface BatchImportInputFile {
+  name: string;
+  webkitRelativePath?: string;
+  content?: string | null;
+  type?: string;
+  size?: number;
+  dataRef?: string;
+}
+
+export interface BatchProjectImportPlan {
+  inferredProjectName: string;
+  inferredProjectSlug: string;
+  sourceFiles: Array<{
+    relPath: string;
+    slug: string;
+    title: string;
+    content: string;
+  }>;
+  caseFiles: Array<{
+    relPath: string;
+    slug: string;
+    title: string;
+    content: string;
+    fromSourceRelPath: string | null;
+    aiConverted: boolean;
+    overwritesExisting: boolean;
+  }>;
+  principleFiles: Array<{
+    relPath: string;
+    slug: string;
+    title: string;
+    content: string;
+  }>;
+  assetFiles: ProjectAssetDescriptor[];
+  conflictCasePaths: string[];
+  conflictSourcePaths: string[];
+  requiresOverwriteConfirmation: boolean;
+}
+
+export interface AiConversionTargetItem {
+  sourceRelPath: string;
+  caseRelPath: string;
+  slug: string;
+  title: string;
+  sourceContent: string;
+  generatedCaseContent: string;
+  alreadyExists: boolean;
+}
+
+export interface AiConversionPlan {
+  modeId: string;
+  targets: AiConversionTargetItem[];
+  conflictCasePaths: string[];
+  newCasePaths: string[];
+  requiresOverwriteConfirmation: boolean;
+}
+
+const projectAssetRegistryByProject = new Map<string, ProjectAssetDescriptor[]>();
+const projectFileContentCacheByProject = new Map<string, Map<string, string>>();
+
+export function getProjectAssets(projectId: string): ProjectAssetDescriptor[] {
+  return projectAssetRegistryByProject.get(projectId) ?? [];
+}
+
+export function registerProjectAssets(projectId: string, assets: ProjectAssetDescriptor[]): void {
+  const existing = projectAssetRegistryByProject.get(projectId) ?? [];
+  const byPath = new Map<string, ProjectAssetDescriptor>();
+  for (const item of existing) {
+    byPath.set(item.relPath, item);
+  }
+  for (const item of assets) {
+    byPath.set(item.relPath, item);
+  }
+  projectAssetRegistryByProject.set(projectId, Array.from(byPath.values()));
+}
+
+export function cacheProjectFileContent(projectId: string, relPath: string, content: string): void {
+  let map = projectFileContentCacheByProject.get(projectId);
+  if (!map) {
+    map = new Map<string, string>();
+    projectFileContentCacheByProject.set(projectId, map);
+  }
+  map.set(relPath, content);
+}
+
+export function getCachedProjectFileContent(projectId: string, relPath: string): string | undefined {
+  return projectFileContentCacheByProject.get(projectId)?.get(relPath);
+}
+
+export function classifyImportedFile(
+  fileNameOrRelPath: string,
+  rawContent?: string | null,
+  mimeType = "",
+  byteSize = 0,
+): ClassifiedImportFileInfo {
+  const normalizedPath = fileNameOrRelPath.replace(/\\/g, "/").replace(/^\/+/, "");
+  const baseName = normalizedPath.split("/").pop() || "imported-file";
+  const extMatch = baseName.match(/\.([a-zA-Z0-9]+)$/);
+  const ext = extMatch ? extMatch[1].toLowerCase() : "";
+
+  const rawStem = baseName.replace(/\.[^.]+$/, "").trim() || "imported-doc";
+  const slug =
+    rawStem
+      .toLowerCase()
+      .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "imported-doc";
+
+  const isMarkdownOrText =
+    ext === "md" ||
+    ext === "markdown" ||
+    ext === "txt" ||
+    mimeType.startsWith("text/markdown") ||
+    (ext === "" && typeof rawContent === "string" && rawContent.length > 0);
+
+  if (isMarkdownOrText) {
+    const text = rawContent ?? "";
+    const split = splitMarkdownFrontmatterAndBody(text);
+    const kindProp = typeof split.properties.kind === "string" ? split.properties.kind.trim().toLowerCase() : "";
+    const hasNativeNodes = /^-\s*\[[^\]]+\]\s+#[a-zA-Z0-9_-]+/m.test(split.bodyMarkdown);
+
+    if (kindProp === "principle" || normalizedPath.startsWith("principles/")) {
+      return {
+        originalName: baseName,
+        relPath: normalizedPath,
+        slug,
+        category: "keystone_principle",
+        isReadableMarkdown: true,
+        needsAiConversion: false,
+        targetRelPath: `principles/${slug}.md`,
+        caseRelPath: null,
+        mimeType: mimeType || "text/markdown",
+        byteSize: byteSize || text.length,
+      };
+    }
+
+    if (hasNativeNodes || kindProp === "case") {
+      return {
+        originalName: baseName,
+        relPath: normalizedPath,
+        slug,
+        category: "keystone_case",
+        isReadableMarkdown: true,
+        needsAiConversion: false,
+        targetRelPath: `cases/${slug}.md`,
+        caseRelPath: `cases/${slug}.md`,
+        mimeType: mimeType || "text/markdown",
+        byteSize: byteSize || text.length,
+      };
+    }
+
+    return {
+      originalName: baseName,
+      relPath: normalizedPath,
+      slug,
+      category: "raw_source_md",
+      isReadableMarkdown: true,
+      needsAiConversion: true,
+      targetRelPath: `sources/${slug}.md`,
+      caseRelPath: `cases/${slug}.md`,
+      mimeType: mimeType || "text/markdown",
+      byteSize: byteSize || text.length,
+    };
+  }
+
+  // Non-MD / attachment asset compatibility (images, PDFs, structured data, or binary files)
+  const imageExts = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "bmp", "ico"]);
+  const docExts = new Set(["pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "epub"]);
+  const dataExts = new Set(["csv", "tsv", "json", "yaml", "yml", "toml", "xml"]);
+
+  let assetCategory: "asset_image" | "asset_document" | "asset_data" | "asset_binary" = "asset_binary";
+  let resolvedMime = mimeType || "application/octet-stream";
+
+  if (imageExts.has(ext) || mimeType.startsWith("image/")) {
+    assetCategory = "asset_image";
+    resolvedMime = mimeType || `image/${ext === "svg" ? "svg+xml" : ext || "png"}`;
+  } else if (docExts.has(ext) || mimeType === "application/pdf") {
+    assetCategory = "asset_document";
+    resolvedMime = mimeType || (ext === "pdf" ? "application/pdf" : "application/octet-stream");
+  } else if (dataExts.has(ext) || mimeType.startsWith("application/json") || mimeType.startsWith("text/csv")) {
+    assetCategory = "asset_data";
+    resolvedMime = mimeType || "application/json";
+  }
+
+  const safeAssetName = baseName.replace(/[^a-zA-Z0-9\u4e00-\u9fa5._-]+/g, "-");
+  return {
+    originalName: baseName,
+    relPath: normalizedPath,
+    slug,
+    category: assetCategory,
+    isReadableMarkdown: false,
+    needsAiConversion: false,
+    targetRelPath: `assets/${safeAssetName}`,
+    caseRelPath: null,
+    mimeType: resolvedMime,
+    byteSize,
+  };
 }
 
 export function transformImportedMarkdownToProjectFiles(
   fileName: string,
   rawContent: string,
   modeId = "universal_core",
+  linkedAssetPaths: string[] = [],
+  slugOverride?: string,
 ): ImportedMarkdownTransformResult {
-  const stem = fileName.replace(/\.(md|markdown|txt)$/i, "").trim() || "imported-doc";
-  const slug =
-    stem
-      .toLowerCase()
-      .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, "-")
-      .replace(/^-+|-+$/g, "") || "imported-doc";
+  const classified = classifyImportedFile(fileName, rawContent);
+  const slug = slugOverride || classified.slug;
 
   const split = splitMarkdownFrontmatterAndBody(rawContent);
   const firstHeadingMatch = split.bodyMarkdown.match(/^#\s+(.+)$/m);
+  const rawStem = fileName.replace(/\\/g, "/").split("/").pop()?.replace(/\.[^.]+$/, "").trim() || slug;
   const title =
     (typeof split.properties.title === "string" && split.properties.title.trim()) ||
     firstHeadingMatch?.[1]?.trim() ||
-    stem;
+    rawStem;
 
   const hasNativeNodes = /^-\s*\[[^\]]+\]\s+#[a-zA-Z0-9_-]+/m.test(split.bodyMarkdown);
   const casePath = `cases/${slug}.md`;
@@ -20587,15 +20849,33 @@ export function transformImportedMarkdownToProjectFiles(
       caseContent,
       sourcePath: null,
       sourceContent: null,
+      aiConverted: false,
+      linkedAssetPaths,
     };
   }
 
-  // Arbitrary plain Markdown: preserve verbatim in sources/<slug>.md and synthesize structured starter nodes in cases/<slug>.md
+  // Raw source Markdown: preserve verbatim in sources/<slug>.md and run AI semantic structuring into cases/<slug>.md
   const sourcePath = `sources/${slug}.md`;
   const preset =
     HUMANISTIC_PROJECT_MODES.find((m) => m.modeId === (modeId === "self_mastery" ? "decision_os" : modeId)) ??
     HUMANISTIC_PROJECT_MODES[0];
-  const [l1Tag, l2Tag, , l4Tag] = preset.tagsZh;
+  const [l1Tag, l2Tag, l3Tag, l4Tag, l5Tag] = preset.tagsZh;
+
+  // Detect any inline Markdown image/attachment links ![alt](path) for non-MD asset compatibility
+  const inlineAssetRefs: string[] = [...linkedAssetPaths];
+  const mdLinkRegex = /!\[[^\]]*\]\(([^)]+)\)/g;
+  let linkMatch: RegExpExecArray | null = null;
+  while ((linkMatch = mdLinkRegex.exec(split.bodyMarkdown)) !== null) {
+    const refRaw = linkMatch[1].trim().split(/\s+/)[0];
+    if (refRaw && !refRaw.startsWith("http://") && !refRaw.startsWith("https://")) {
+      const cleanAsset = refRaw.startsWith("assets/")
+        ? refRaw
+        : `assets/${refRaw.split("/").pop() || refRaw}`;
+      if (!inlineAssetRefs.includes(cleanAsset)) {
+        inlineAssetRefs.push(cleanAsset);
+      }
+    }
+  }
 
   const candidateLines = split.bodyMarkdown
     .split(/\r?\n/)
@@ -20604,32 +20884,45 @@ export function transformImportedMarkdownToProjectFiles(
         .replace(/^[-*+]\s+/, "")
         .replace(/^#+\s+/, "")
         .replace(/^>\s+/, "")
+        .replace(/!\[[^\]]*\]\([^)]+\)/g, "")
         .trim(),
       lineNum: split.frontmatterLineCount + idx + 1,
     }))
     .filter((item) => item.text.length >= 4 && !item.text.startsWith("```") && !item.text.startsWith("---"))
-    .slice(0, 5);
+    .slice(0, 6);
 
   const today = new Date().toISOString().slice(0, 10);
+  const idPrefix = slug.replace(/[^a-z0-9]/g, "").slice(0, 6) || "imp";
   const nodeBlocks: string[] = [];
+
+  const inferLayerTagForSentence = (sentence: string, idx: number, total: number): string => {
+    if (/(原则|铁律|准则|纪律|家训|定律|法则|通识|心法|界限)/.test(sentence)) return l5Tag;
+    if (/(决定|定夺|拍板|结论|定论|验证|结果|采纳|方案|转折)/.test(sentence)) return l4Tag;
+    if (/(也许|待办|假设|灵感|脑洞|疑点|存疑|尝试|实验|如果)/.test(sentence)) return l3Tag;
+    if (/(原因|因为|剖析|分析|推演|思考|洞察|盲区|底色|归因)/.test(sentence)) return l2Tag;
+    if (idx === 0) return l1Tag;
+    if (idx === total - 1 && total >= 3) return l4Tag;
+    return l2Tag;
+  };
+
   if (candidateLines.length === 0) {
     nodeBlocks.push(
-      `- [${l1Tag}] #imp-101 @${today} 导入自《${title}》的初始记录`,
+      `- [${l1Tag}] #${idPrefix}-101 @${today} AI 提炼自《${title}》的初始记录`,
       `  - @source: ${sourcePath}#L1-L1`,
     );
   } else {
     candidateLines.forEach((item, idx) => {
-      const nodeId = `imp-${101 + idx}`;
-      const tag =
-        idx === 0
-          ? l1Tag
-          : idx === candidateLines.length - 1 && candidateLines.length >= 3
-            ? l4Tag
-            : l2Tag;
+      const nodeId = `${idPrefix}-${101 + idx}`;
+      const tag = inferLayerTagForSentence(item.text, idx, candidateLines.length);
       nodeBlocks.push(`- [${tag}] #${nodeId} @${today} ${item.text}`);
       nodeBlocks.push(`  - @source: ${sourcePath}#L${item.lineNum}-L${item.lineNum}`);
+      if (idx === 0 && inlineAssetRefs.length > 0) {
+        for (const assetPath of inlineAssetRefs.slice(0, 3)) {
+          nodeBlocks.push(`  - @source: ${assetPath}#L1-L1`);
+        }
+      }
       if (idx > 0) {
-        nodeBlocks.push(`  <- causes: #imp-${100 + idx}`);
+        nodeBlocks.push(`  <- causes: #${idPrefix}-${100 + idx}`);
       }
     });
   }
@@ -20639,9 +20932,9 @@ export function transformImportedMarkdownToProjectFiles(
     `case_id: ${slug}`,
     `title: "${title.replace(/"/g, '\\"')}"`,
     `mode: ${modeId}`,
-    "tags: [imported]",
+    "tags: [ai-converted, imported]",
     "status: active",
-    `summary: "Imported from ${fileName.replace(/"/g, '\\"')}"`,
+    `summary: "AI 转化自源文件 ${sourcePath}"`,
     "---",
     "",
     `# ${title}`,
@@ -20658,10 +20951,282 @@ export function transformImportedMarkdownToProjectFiles(
     caseContent,
     sourcePath,
     sourceContent: rawContent,
+    aiConverted: true,
+    linkedAssetPaths: inlineAssetRefs,
   };
 }
 
-export type ProjectExportScope = "active_doc" | "project_bundle";
+export function planBatchProjectImport(
+  files: BatchImportInputFile[],
+  modeId = "universal_core",
+  existingRelPaths: string[] = [],
+): BatchProjectImportPlan {
+  const existingSet = new Set(existingRelPaths.map((p) => p.replace(/^\/+/, "")));
+  const usedSlugs = new Set<string>();
+
+  const assetFiles: ProjectAssetDescriptor[] = [];
+  const markdownInputs: Array<{ input: BatchImportInputFile; classified: ClassifiedImportFileInfo }> = [];
+
+  let folderNameCandidate = "";
+  for (const file of files) {
+    const rel = (file.webkitRelativePath || file.name || "").replace(/\\/g, "/");
+    if (rel.includes("/") && !folderNameCandidate) {
+      folderNameCandidate = rel.split("/")[0].trim();
+    }
+    const classified = classifyImportedFile(rel || file.name, file.content, file.type, file.size);
+    if (classified.isReadableMarkdown) {
+      markdownInputs.push({ input: file, classified });
+    } else if (
+      classified.category === "asset_image" ||
+      classified.category === "asset_document" ||
+      classified.category === "asset_data" ||
+      classified.category === "asset_binary"
+    ) {
+      assetFiles.push({
+        relPath: classified.targetRelPath,
+        originalName: classified.originalName,
+        category: classified.category,
+        mimeType: classified.mimeType,
+        byteSize: classified.byteSize,
+        dataRef: file.dataRef,
+      });
+    }
+  }
+
+  const linkedAssetPaths = assetFiles.map((a) => a.relPath);
+  const sourceFiles: BatchProjectImportPlan["sourceFiles"] = [];
+  const caseFiles: BatchProjectImportPlan["caseFiles"] = [];
+  const principleFiles: BatchProjectImportPlan["principleFiles"] = [];
+  const conflictCasePaths: string[] = [];
+  const conflictSourcePaths: string[] = [];
+
+  for (const { input, classified } of markdownInputs) {
+    let uniqueSlug = classified.slug;
+    let counter = 2;
+    while (usedSlugs.has(uniqueSlug)) {
+      uniqueSlug = `${classified.slug}-${counter}`;
+      counter += 1;
+    }
+    usedSlugs.add(uniqueSlug);
+
+    const rawText = input.content ?? "";
+    if (classified.category === "keystone_principle") {
+      const relPath = `principles/${uniqueSlug}.md`;
+      principleFiles.push({
+        relPath,
+        slug: uniqueSlug,
+        title: classified.originalName.replace(/\.[^.]+$/, ""),
+        content: rawText,
+      });
+      continue;
+    }
+
+    const transformed = transformImportedMarkdownToProjectFiles(
+      input.name,
+      rawText,
+      modeId,
+      linkedAssetPaths,
+      uniqueSlug,
+    );
+
+    if (transformed.sourcePath && transformed.sourceContent !== null) {
+      if (existingSet.has(transformed.sourcePath)) {
+        conflictSourcePaths.push(transformed.sourcePath);
+      }
+      sourceFiles.push({
+        relPath: transformed.sourcePath,
+        slug: uniqueSlug,
+        title: transformed.title,
+        content: transformed.sourceContent,
+      });
+    }
+
+    const overwritesExisting = existingSet.has(transformed.casePath);
+    if (overwritesExisting) {
+      conflictCasePaths.push(transformed.casePath);
+    }
+    caseFiles.push({
+      relPath: transformed.casePath,
+      slug: uniqueSlug,
+      title: transformed.title,
+      content: transformed.caseContent,
+      fromSourceRelPath: transformed.sourcePath,
+      aiConverted: transformed.aiConverted,
+      overwritesExisting,
+    });
+  }
+
+  // If the user imported only non-MD assets (e.g. a folder of images/PDFs), synthesize an asset index source & case
+  if (markdownInputs.length === 0 && assetFiles.length > 0) {
+    const slug = "imported-assets-index";
+    const sourcePath = `sources/${slug}.md`;
+    const assetLines = assetFiles.map(
+      (a, idx) => `${idx + 1}. ![${a.originalName}](${a.relPath}) (${a.category} · ${a.mimeType})`,
+    );
+    const sourceMd = [
+      "---",
+      "kind: source",
+      `title: "导入资源索引 (${assetFiles.length} 项)"`,
+      "---",
+      "",
+      `# 导入资源清单`,
+      "",
+      ...assetLines,
+      "",
+    ].join("\n");
+    const transformed = transformImportedMarkdownToProjectFiles(
+      `${slug}.md`,
+      sourceMd,
+      modeId,
+      linkedAssetPaths,
+      slug,
+    );
+    sourceFiles.push({
+      relPath: sourcePath,
+      slug,
+      title: transformed.title,
+      content: sourceMd,
+    });
+    const overwritesExisting = existingSet.has(transformed.casePath);
+    if (overwritesExisting) {
+      conflictCasePaths.push(transformed.casePath);
+    }
+    caseFiles.push({
+      relPath: transformed.casePath,
+      slug,
+      title: transformed.title,
+      content: transformed.caseContent,
+      fromSourceRelPath: sourcePath,
+      aiConverted: true,
+      overwritesExisting,
+    });
+  }
+
+  const inferredProjectName =
+    folderNameCandidate ||
+    caseFiles[0]?.title ||
+    sourceFiles[0]?.title ||
+    assetFiles[0]?.originalName.replace(/\.[^.]+$/, "") ||
+    "导入项目";
+  const inferredProjectSlug = `proj-${
+    inferredProjectName
+      .toLowerCase()
+      .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "imported"
+  }`;
+
+  return {
+    inferredProjectName,
+    inferredProjectSlug,
+    sourceFiles,
+    caseFiles,
+    principleFiles,
+    assetFiles,
+    conflictCasePaths,
+    conflictSourcePaths,
+    requiresOverwriteConfirmation: conflictCasePaths.length > 0,
+  };
+}
+
+export function evaluateAiConversionPlan(
+  snapshot: ProjectExportSnapshotInput | null,
+  fileContentsByPath: Record<string, string> = {},
+  modeIdOverride?: string,
+): AiConversionPlan {
+  const activeProjId = snapshot?.active_project_id || "keystone-project";
+  const activeProj = snapshot?.projects?.find((p) => p.project_id === activeProjId);
+  const modeId = modeIdOverride || activeProj?.mode || snapshot?.active_mode || "universal_core";
+  const vaultFiles = snapshot?.vault_files ?? [];
+
+  const existingCasePaths = new Set(
+    vaultFiles
+      .filter((f) => f.kind === "case" || f.rel_path.startsWith("cases/"))
+      .map((f) => f.rel_path),
+  );
+  const sourceEntries = vaultFiles.filter(
+    (f) => f.kind === "source" || f.rel_path.startsWith("sources/"),
+  );
+
+  const projectAssets = getProjectAssets(activeProjId).map((a) => a.relPath);
+  const targets: AiConversionTargetItem[] = [];
+  const conflictCasePaths: string[] = [];
+  const newCasePaths: string[] = [];
+
+  for (const srcEntry of sourceEntries) {
+    const relPath = srcEntry.rel_path;
+    const rawContent =
+      fileContentsByPath[relPath] ??
+      (snapshot?.active_file_path === relPath ? snapshot?.active_file_content : undefined) ??
+      getCachedProjectFileContent(activeProjId, relPath) ??
+      `# ${srcEntry.title || relPath}\n\n- 原始记录来自 ${relPath}`;
+
+    const baseName = relPath.split("/").pop() || "source.md";
+    const transformed = transformImportedMarkdownToProjectFiles(
+      baseName,
+      rawContent,
+      modeId,
+      projectAssets,
+    );
+    const alreadyExists = existingCasePaths.has(transformed.casePath);
+    if (alreadyExists) {
+      conflictCasePaths.push(transformed.casePath);
+    } else {
+      newCasePaths.push(transformed.casePath);
+    }
+    targets.push({
+      sourceRelPath: relPath,
+      caseRelPath: transformed.casePath,
+      slug: transformed.slug,
+      title: transformed.title,
+      sourceContent: rawContent,
+      generatedCaseContent: transformed.caseContent,
+      alreadyExists,
+    });
+  }
+
+  return {
+    modeId,
+    targets,
+    conflictCasePaths,
+    newCasePaths,
+    requiresOverwriteConfirmation: conflictCasePaths.length > 0,
+  };
+}
+
+export type ProjectExportScope = "sources_only" | "project_bundle" | "active_doc";
+
+export interface ProjectExportOptions {
+  includeSources?: boolean;
+  includeDerived?: boolean;
+  includeAssets?: boolean;
+  fileContentsByPath?: Record<string, string>;
+  assets?: ProjectAssetDescriptor[];
+}
+
+export interface ProjectExportFileEntry {
+  relPath: string;
+  fileName: string;
+  category:
+    | "source_md"
+    | "derived_case_md"
+    | "derived_principle_md"
+    | "non_md_asset"
+    | "manifest_json";
+  mimeType: string;
+  isBinaryAsset: boolean;
+  content: string;
+}
+
+export interface ProjectExportPackage {
+  projectId: string;
+  projectName: string;
+  scope: ProjectExportScope;
+  includeSources: boolean;
+  includeDerived: boolean;
+  includeAssets: boolean;
+  files: ProjectExportFileEntry[];
+  summaryMarkdown: string;
+}
 
 export interface ProjectExportSnapshotInput {
   active_project_id?: string;
@@ -20681,51 +21246,213 @@ export interface ProjectExportSnapshotInput {
   }>;
 }
 
-export function buildProjectExportMarkdown(
+export function buildProjectExportPackage(
   snapshot: ProjectExportSnapshotInput | null,
-  scope: ProjectExportScope = "active_doc",
-): { fileName: string; markdown: string } {
+  scope: ProjectExportScope = "sources_only",
+  options: ProjectExportOptions = {},
+): ProjectExportPackage {
   const activeProjId = snapshot?.active_project_id || "keystone-project";
   const activeFilePath = snapshot?.active_file_path || "cases/01-kickoff.md";
   const activeContent = snapshot?.active_file_content || "";
-
-  if (scope === "active_doc") {
-    const baseName = activeFilePath.split("/").pop() || "document.md";
-    return {
-      fileName: baseName.endsWith(".md") ? baseName : `${baseName}.md`,
-      markdown: activeContent,
-    };
-  }
-
   const activeProj = snapshot?.projects?.find((p) => p.project_id === activeProjId);
   const projTitle = activeProj?.name || activeProjId;
   const projMode = activeProj?.mode || snapshot?.active_mode || "universal_core";
   const fileList = snapshot?.vault_files ?? [];
+  const extraContents = options.fileContentsByPath ?? {};
 
-  const sections: string[] = [
+  const resolveDocContent = (relPath: string, title?: string, kind?: string): string => {
+    if (typeof extraContents[relPath] === "string") {
+      return extraContents[relPath];
+    }
+    if (relPath === activeFilePath && activeContent) {
+      return activeContent;
+    }
+    const cached = getCachedProjectFileContent(activeProjId, relPath);
+    if (typeof cached === "string") {
+      return cached;
+    }
+    return `---\ntitle: "${(title || relPath).replace(/"/g, '\\"')}"\nkind: ${kind || "source"}\n---\n\n# ${title || relPath}\n`;
+  };
+
+  if (scope === "active_doc") {
+    const baseName = activeFilePath.split("/").pop() || "document.md";
+    const fileName = baseName.endsWith(".md") ? baseName : `${baseName}.md`;
+    const isSource = activeFilePath.startsWith("sources/");
+    const entry: ProjectExportFileEntry = {
+      relPath: activeFilePath,
+      fileName,
+      category: isSource ? "source_md" : "derived_case_md",
+      mimeType: "text/markdown",
+      isBinaryAsset: false,
+      content: activeContent,
+    };
+    return {
+      projectId: activeProjId,
+      projectName: projTitle,
+      scope,
+      includeSources: isSource,
+      includeDerived: !isSource,
+      includeAssets: false,
+      files: [entry],
+      summaryMarkdown: activeContent,
+    };
+  }
+
+  const includeSources = options.includeSources ?? true;
+  const includeDerived =
+    typeof options.includeDerived === "boolean"
+      ? options.includeDerived
+      : scope === "project_bundle";
+  const includeAssets = options.includeAssets ?? true;
+
+  const files: ProjectExportFileEntry[] = [];
+
+  if (includeSources) {
+    const sourceDocs = fileList.filter(
+      (f) => f.kind === "source" || f.rel_path.startsWith("sources/"),
+    );
+    if (sourceDocs.length > 0) {
+      for (const src of sourceDocs) {
+        const baseName = src.rel_path.split("/").pop() || "source.md";
+        files.push({
+          relPath: src.rel_path,
+          fileName: baseName.endsWith(".md") ? baseName : `${baseName}.md`,
+          category: "source_md",
+          mimeType: "text/markdown",
+          isBinaryAsset: false,
+          content: resolveDocContent(src.rel_path, src.title, "source"),
+        });
+      }
+    } else if (!includeDerived) {
+      // Fallback if project only has cases/*.md and user requested sources_only: extract clean source markdown
+      const fallbackSlug = (activeFilePath.split("/").pop() || "01-kickoff.md").replace(/\.md$/i, "");
+      const cleanRelPath = `sources/${fallbackSlug}.md`;
+      files.push({
+        relPath: cleanRelPath,
+        fileName: `${fallbackSlug}.md`,
+        category: "source_md",
+        mimeType: "text/markdown",
+        isBinaryAsset: false,
+        content: activeContent || `# ${projTitle}\n`,
+      });
+    }
+  }
+
+  if (includeDerived) {
+    const derivedDocs = fileList.filter(
+      (f) => f.kind !== "source" && !f.rel_path.startsWith("sources/"),
+    );
+    for (const doc of derivedDocs) {
+      const baseName = doc.rel_path.split("/").pop() || "case.md";
+      const isPrinciple = doc.kind === "principle" || doc.rel_path.startsWith("principles/");
+      files.push({
+        relPath: doc.rel_path,
+        fileName: baseName.endsWith(".md") ? baseName : `${baseName}.md`,
+        category: isPrinciple ? "derived_principle_md" : "derived_case_md",
+        mimeType: "text/markdown",
+        isBinaryAsset: false,
+        content: resolveDocContent(doc.rel_path, doc.title, doc.kind),
+      });
+    }
+  }
+
+  const projectAssets = options.assets ?? getProjectAssets(activeProjId);
+  if (includeAssets && projectAssets.length > 0) {
+    for (const asset of projectAssets) {
+      files.push({
+        relPath: asset.relPath,
+        fileName: asset.originalName,
+        category: "non_md_asset",
+        mimeType: asset.mimeType,
+        isBinaryAsset: true,
+        content:
+          asset.dataRef ||
+          `[Binary/Media Asset Placeholder: ${asset.relPath} (${asset.mimeType}, ${asset.byteSize} bytes)]`,
+      });
+    }
+  }
+
+  if (includeDerived) {
+    const manifestObj = {
+      project_id: activeProjId,
+      project_name: projTitle,
+      mode: projMode,
+      exported_at: new Date().toISOString(),
+      include_sources: includeSources,
+      include_derived: includeDerived,
+      include_assets: includeAssets,
+      files: files.map((f) => ({
+        rel_path: f.relPath,
+        category: f.category,
+        mime_type: f.mimeType,
+        is_binary_asset: f.isBinaryAsset,
+      })),
+    };
+    files.push({
+      relPath: ".keystone/export-manifest.json",
+      fileName: `${activeProjId}-manifest.json`,
+      category: "manifest_json",
+      mimeType: "application/json",
+      isBinaryAsset: false,
+      content: JSON.stringify(manifestObj, null, 2),
+    });
+  }
+
+  const summarySections: string[] = [
     "---",
     `project_id: ${activeProjId}`,
     `project_name: "${projTitle.replace(/"/g, '\\"')}"`,
     `mode: ${projMode}`,
-    `document_count: ${fileList.length}`,
+    `export_scope: ${scope}`,
+    `include_sources: ${includeSources}`,
+    `include_derived: ${includeDerived}`,
+    `include_assets: ${includeAssets}`,
+    `exported_file_count: ${files.length}`,
     "---",
     "",
     `# ${projTitle} (${activeProjId})`,
     "",
-    "## 项目文档清单 (Document Inventory)",
-    ...fileList.map(
-      (f) => `- \`${f.rel_path}\` (${f.kind}${typeof f.node_count === "number" ? ` · ${f.node_count} nodes` : ""})`,
-    ),
-    "",
-    `## 当前活动文档：\`${activeFilePath}\``,
-    "",
-    activeContent.trim(),
+    "## 导出文件清单 (Exported Files)",
+    ...files.map((f) => `- \`${f.relPath}\` (${f.category} · ${f.mimeType})`),
     "",
   ];
 
+  for (const f of files) {
+    if (!f.isBinaryAsset && f.category !== "manifest_json") {
+      summarySections.push(`## 文件：\`${f.relPath}\``, "", f.content.trim(), "");
+    }
+  }
+
   return {
-    fileName: `${activeProjId}-export.md`,
-    markdown: sections.join("\n"),
+    projectId: activeProjId,
+    projectName: projTitle,
+    scope,
+    includeSources,
+    includeDerived,
+    includeAssets,
+    files,
+    summaryMarkdown: summarySections.join("\n"),
+  };
+}
+
+export function buildProjectExportMarkdown(
+  snapshot: ProjectExportSnapshotInput | null,
+  scope: ProjectExportScope = "active_doc",
+  options: ProjectExportOptions = {},
+): { fileName: string; markdown: string; files: ProjectExportFileEntry[] } {
+  const pkg = buildProjectExportPackage(snapshot, scope, options);
+  if (scope === "active_doc" && pkg.files.length === 1) {
+    return {
+      fileName: pkg.files[0].fileName,
+      markdown: pkg.files[0].content,
+      files: pkg.files,
+    };
+  }
+  const suffix = scope === "sources_only" && !pkg.includeDerived ? "sources" : "export";
+  return {
+    fileName: `${pkg.projectId}-${suffix}.md`,
+    markdown: pkg.summaryMarkdown,
+    files: pkg.files,
   };
 }
 
@@ -21129,58 +21856,119 @@ if (typeof window !== "undefined") {
   const newProjModeSelect = document.getElementById("new-proj-mode") as HTMLSelectElement | null;
   const importMdZone = document.getElementById("new-proj-import-md-zone");
   const importMdInput = document.getElementById("new-proj-import-md-input") as HTMLInputElement | null;
+  const importDirInput = document.getElementById("new-proj-import-dir-input") as HTMLInputElement | null;
   const importMdBtn = document.getElementById("new-proj-import-md-btn");
+  const importDirBtn = document.getElementById("new-proj-import-dir-btn");
   const importMdStatus = document.getElementById("new-proj-import-md-status");
   const importMdClearBtn = document.getElementById("new-proj-import-md-clear-btn") as HTMLButtonElement | null;
+  const importFileListEl = document.getElementById("new-proj-import-file-list");
 
-  let pendingImportedMdFiles: Array<{ name: string; content: string }> = [];
+  let pendingBatchImportFiles: BatchImportInputFile[] = [];
 
   const syncPendingImportedMdUi = () => {
     if (!importMdStatus) return;
-    if (pendingImportedMdFiles.length === 0) {
+    if (pendingBatchImportFiles.length === 0) {
       importMdZone?.classList.remove("has-files");
       importMdStatus.setAttribute("data-i18n", "modal.projImportMdEmpty");
       importMdStatus.textContent = t("modal.projImportMdEmpty");
       if (importMdClearBtn) importMdClearBtn.hidden = true;
+      if (importFileListEl) {
+        importFileListEl.hidden = true;
+        importFileListEl.innerHTML = "";
+      }
       if (importMdInput) importMdInput.value = "";
+      if (importDirInput) importDirInput.value = "";
       return;
     }
     importMdZone?.classList.add("has-files");
     importMdStatus.removeAttribute("data-i18n");
-    const names = pendingImportedMdFiles.map((f) => f.name).join(", ");
+    const names = pendingBatchImportFiles
+      .slice(0, 4)
+      .map((f) => f.webkitRelativePath || f.name)
+      .join(", ");
     importMdStatus.textContent = tf("modal.projImportMdReady", {
-      n: pendingImportedMdFiles.length,
-      names,
+      n: pendingBatchImportFiles.length,
+      names: pendingBatchImportFiles.length > 4 ? `${names} ...` : names,
     });
     if (importMdClearBtn) importMdClearBtn.hidden = false;
+
+    if (importFileListEl) {
+      const curMode = newProjModeSelect?.value || "universal_core";
+      const plan = planBatchProjectImport(pendingBatchImportFiles, curMode);
+      const rows: string[] = [];
+      for (const s of plan.sourceFiles) {
+        rows.push(
+          `<div class="ks-import-file-row"><span>${s.relPath} → cases/${s.slug}.md</span><span class="ks-file-badge is-source">源文件 · AI 自动转化</span></div>`,
+        );
+      }
+      for (const c of plan.caseFiles.filter((x) => !x.aiConverted)) {
+        rows.push(
+          `<div class="ks-import-file-row"><span>${c.relPath}</span><span class="ks-file-badge is-case">结构化卷宗</span></div>`,
+        );
+      }
+      for (const p of plan.principleFiles) {
+        rows.push(
+          `<div class="ks-import-file-row"><span>${p.relPath}</span><span class="ks-file-badge is-case">经验准则</span></div>`,
+        );
+      }
+      for (const a of plan.assetFiles) {
+        rows.push(
+          `<div class="ks-import-file-row"><span>${a.relPath} (${a.mimeType})</span><span class="ks-file-badge is-asset">非MD资源兼容</span></div>`,
+        );
+      }
+      importFileListEl.innerHTML = rows.join("");
+      importFileListEl.hidden = rows.length === 0;
+    }
   };
 
-  const handleSelectedMdFiles = async (fileList: FileList | null | undefined) => {
-    if (!fileList || fileList.length === 0) return;
-    const loaded: Array<{ name: string; content: string }> = [];
+  const readFileListToBatchInput = async (
+    fileList: FileList | null | undefined,
+  ): Promise<BatchImportInputFile[]> => {
+    if (!fileList || fileList.length === 0) return [];
+    const loaded: BatchImportInputFile[] = [];
     for (const file of Array.from(fileList)) {
-      if (!/\.(md|markdown|txt)$/i.test(file.name) && file.type && !file.type.startsWith("text/")) {
+      const relPath = (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name;
+      if (relPath.split("/").some((part) => part.startsWith("."))) {
         continue;
       }
-      const content = await file.text();
-      loaded.push({ name: file.name, content });
+      const classified = classifyImportedFile(relPath, null, file.type, file.size);
+      if (classified.isReadableMarkdown) {
+        const content = await file.text();
+        loaded.push({
+          name: file.name,
+          webkitRelativePath: relPath !== file.name ? relPath : undefined,
+          content,
+          type: file.type,
+          size: file.size,
+        });
+      } else {
+        loaded.push({
+          name: file.name,
+          webkitRelativePath: relPath !== file.name ? relPath : undefined,
+          content: null,
+          type: file.type,
+          size: file.size,
+          dataRef: `asset://${relPath} (${file.size} bytes)`,
+        });
+      }
     }
+    return loaded;
+  };
+
+  const handleSelectedBatchFiles = async (fileList: FileList | null | undefined, append = false) => {
+    const loaded = await readFileListToBatchInput(fileList);
     if (loaded.length === 0) return;
-    pendingImportedMdFiles = loaded;
+    pendingBatchImportFiles = append ? [...pendingBatchImportFiles, ...loaded] : loaded;
     syncPendingImportedMdUi();
 
     if (!createProjFieldsManuallyEdited) {
       const curMode = newProjModeSelect?.value || "universal_core";
-      const firstParsed = transformImportedMarkdownToProjectFiles(
-        loaded[0].name,
-        loaded[0].content,
-        curMode,
-      );
+      const plan = planBatchProjectImport(pendingBatchImportFiles, curMode);
       if (newProjNameInput) {
-        newProjNameInput.value = firstParsed.title;
+        newProjNameInput.value = plan.inferredProjectName;
       }
       if (newProjIdInput) {
-        newProjIdInput.value = `proj-${firstParsed.slug}`;
+        newProjIdInput.value = plan.inferredProjectSlug;
       }
     }
   };
@@ -21188,11 +21976,17 @@ if (typeof window !== "undefined") {
   importMdBtn?.addEventListener("click", () => {
     importMdInput?.click();
   });
+  importDirBtn?.addEventListener("click", () => {
+    importDirInput?.click();
+  });
   importMdInput?.addEventListener("change", () => {
-    void handleSelectedMdFiles(importMdInput.files);
+    void handleSelectedBatchFiles(importMdInput.files, true);
+  });
+  importDirInput?.addEventListener("change", () => {
+    void handleSelectedBatchFiles(importDirInput.files, true);
   });
   importMdClearBtn?.addEventListener("click", () => {
-    pendingImportedMdFiles = [];
+    pendingBatchImportFiles = [];
     syncPendingImportedMdUi();
   });
   importMdZone?.addEventListener("dragover", (ev) => {
@@ -21205,7 +21999,7 @@ if (typeof window !== "undefined") {
   importMdZone?.addEventListener("drop", (ev) => {
     ev.preventDefault();
     importMdZone.classList.remove("drag-over");
-    void handleSelectedMdFiles(ev.dataTransfer?.files);
+    void handleSelectedBatchFiles(ev.dataTransfer?.files, true);
   });
 
   [newProjNameInput, newProjIdInput, newProjDescInput].forEach((inp) => {
@@ -21239,7 +22033,7 @@ if (typeof window !== "undefined") {
   if (newProjBtn && createProjModal) {
     newProjBtn.onclick = () => {
       createProjFieldsManuallyEdited = false;
-      pendingImportedMdFiles = [];
+      pendingBatchImportFiles = [];
       syncPendingImportedMdUi();
       const curMode = newProjModeSelect?.value || "universal_core";
       applyCreateProjectModeSelection(curMode, true);
@@ -21253,6 +22047,48 @@ if (typeof window !== "undefined") {
   if (cancelProjModalBtn && createProjModal) {
     cancelProjModalBtn.onclick = () => createProjModal.classList.remove("open");
   }
+
+  const applyBatchPlanToActiveProject = async (
+    projectId: string,
+    plan: BatchProjectImportPlan,
+    strategy: "overwrite" | "skip_existing" = "overwrite",
+  ) => {
+    if (plan.assetFiles.length > 0) {
+      registerProjectAssets(projectId, plan.assetFiles);
+    }
+    for (const src of plan.sourceFiles) {
+      cacheProjectFileContent(projectId, src.relPath, src.content);
+      await callIpc("save_markdown_file", {
+        rel_path: src.relPath,
+        content: src.content,
+      });
+    }
+    for (const prin of plan.principleFiles) {
+      cacheProjectFileContent(projectId, prin.relPath, prin.content);
+      await callIpc("save_markdown_file", {
+        rel_path: prin.relPath,
+        content: prin.content,
+      });
+    }
+    let firstCasePath: string | null = null;
+    for (const c of plan.caseFiles) {
+      if (strategy === "skip_existing" && c.overwritesExisting) {
+        continue;
+      }
+      cacheProjectFileContent(projectId, c.relPath, c.content);
+      await callIpc("save_markdown_file", {
+        rel_path: c.relPath,
+        content: c.content,
+      });
+      if (!firstCasePath) {
+        firstCasePath = c.relPath;
+      }
+    }
+    if (firstCasePath) {
+      await callIpc("open_markdown_file", { rel_path: firstCasePath });
+    }
+  };
+
   if (createProjForm && createProjModal) {
     createProjForm.onsubmit = async (ev) => {
       ev.preventDefault();
@@ -21267,8 +22103,8 @@ if (typeof window !== "undefined") {
       const description =
         descInput?.value.trim() || "Multi-document bi-temporal causal project";
 
-      const filesToImport = [...pendingImportedMdFiles];
-      pendingImportedMdFiles = [];
+      const filesToImport = [...pendingBatchImportFiles];
+      pendingBatchImportFiles = [];
       syncPendingImportedMdUi();
 
       createProjModal.classList.remove("open");
@@ -21276,26 +22112,8 @@ if (typeof window !== "undefined") {
       await callIpc("create_project", { project_id, name, mode, description });
 
       if (filesToImport.length > 0) {
-        let firstImportedCasePath: string | null = null;
-        for (const item of filesToImport) {
-          const transformed = transformImportedMarkdownToProjectFiles(item.name, item.content, mode);
-          if (transformed.sourcePath && transformed.sourceContent !== null) {
-            await callIpc("save_markdown_file", {
-              rel_path: transformed.sourcePath,
-              content: transformed.sourceContent,
-            });
-          }
-          await callIpc("save_markdown_file", {
-            rel_path: transformed.casePath,
-            content: transformed.caseContent,
-          });
-          if (!firstImportedCasePath) {
-            firstImportedCasePath = transformed.casePath;
-          }
-        }
-        if (firstImportedCasePath) {
-          await callIpc("open_markdown_file", { rel_path: firstImportedCasePath });
-        }
+        const plan = planBatchProjectImport(filesToImport, mode, []);
+        await applyBatchPlanToActiveProject(project_id, plan, "overwrite");
       }
 
       resetCameraViewAndFit(true);
@@ -21303,7 +22121,153 @@ if (typeof window !== "undefined") {
     };
   }
 
-  // Desktop Top-Right Export Button & Export Project Modal
+  // Repeatable In-App AI Auto-Conversion Button (#ai-convert-sources-btn) & Overwrite Prompt Modal (#ai-convert-overwrite-modal)
+  const aiConvertBtn = document.getElementById("ai-convert-sources-btn");
+  const aiConvertModal = document.getElementById("ai-convert-overwrite-modal");
+  const closeAiConvertModalBtn = document.getElementById("close-ai-convert-modal-btn");
+  const cancelAiConvertModalBtn = document.getElementById("cancel-ai-convert-modal-btn");
+  const skipOverwriteAiConvertBtn = document.getElementById("skip-overwrite-ai-convert-btn") as HTMLButtonElement | null;
+  const confirmOverwriteAiConvertBtn = document.getElementById("confirm-overwrite-ai-convert-btn") as HTMLButtonElement | null;
+  const aiConvertWarningEl = document.getElementById("ai-convert-overwrite-warning");
+  const aiConvertTargetListEl = document.getElementById("ai-convert-target-list");
+  const aiConvertImportFilesBtn = document.getElementById("ai-convert-import-files-btn");
+  const aiConvertImportDirBtn = document.getElementById("ai-convert-import-dir-btn");
+
+  let activeAiConversionPlan: AiConversionPlan | null = null;
+
+  const renderAiConversionModalTargets = (plan: AiConversionPlan) => {
+    if (aiConvertWarningEl) {
+      aiConvertWarningEl.hidden = !plan.requiresOverwriteConfirmation;
+    }
+    if (skipOverwriteAiConvertBtn) {
+      skipOverwriteAiConvertBtn.hidden = plan.newCasePaths.length === 0 || !plan.requiresOverwriteConfirmation;
+    }
+    if (aiConvertTargetListEl) {
+      if (plan.targets.length === 0) {
+        aiConvertTargetListEl.innerHTML = `<div class="ks-ai-convert-row"><span>当前项目暂无 sources/*.md 源文件，可点击上方按钮追加导入文件或目录</span></div>`;
+      } else {
+        aiConvertTargetListEl.innerHTML = plan.targets
+          .map(
+            (tItem) =>
+              `<div class="ks-ai-convert-row"><span>${tItem.sourceRelPath} → ${tItem.caseRelPath}</span><span class="ks-file-badge ${tItem.alreadyExists ? "is-conflict" : "is-case"}">${tItem.alreadyExists ? "已存在 · 覆盖提醒" : "新增 AI 转化"}</span></div>`,
+          )
+          .join("");
+      }
+    }
+  };
+
+  const executeAiConversionTargets = async (
+    plan: AiConversionPlan,
+    strategy: "overwrite" | "skip_existing",
+  ) => {
+    const projId = SNAP?.active_project_id || "default";
+    const itemsToWrite =
+      strategy === "skip_existing"
+        ? plan.targets.filter((tItem) => !tItem.alreadyExists)
+        : plan.targets;
+    if (itemsToWrite.length === 0) {
+      aiConvertModal?.classList.remove("open");
+      showToast(t("modal.aiConvertNoSourcesToast"), "AI CONVERT");
+      return;
+    }
+    let lastCasePath: string | null = null;
+    for (const item of itemsToWrite) {
+      cacheProjectFileContent(projId, item.sourceRelPath, item.sourceContent);
+      cacheProjectFileContent(projId, item.caseRelPath, item.generatedCaseContent);
+      await callIpc("save_markdown_file", {
+        rel_path: item.caseRelPath,
+        content: item.generatedCaseContent,
+      });
+      lastCasePath = item.caseRelPath;
+    }
+    if (lastCasePath) {
+      await callIpc("open_markdown_file", { rel_path: lastCasePath });
+    }
+    aiConvertModal?.classList.remove("open");
+    showToast(t("modal.aiConvertSuccessToast"), "AI CONVERT");
+  };
+
+  aiConvertBtn?.addEventListener("click", () => {
+    const projId = SNAP?.active_project_id || "default";
+    if (SNAP?.active_file_path && SNAP?.active_file_content) {
+      cacheProjectFileContent(projId, SNAP.active_file_path, SNAP.active_file_content);
+    }
+    const plan = evaluateAiConversionPlan(SNAP);
+    activeAiConversionPlan = plan;
+    if (plan.requiresOverwriteConfirmation || plan.targets.length === 0) {
+      renderAiConversionModalTargets(plan);
+      aiConvertModal?.classList.add("open");
+    } else {
+      void executeAiConversionTargets(plan, "overwrite");
+    }
+  });
+
+  aiConvertImportFilesBtn?.addEventListener("click", () => {
+    const tmpInput = document.createElement("input");
+    tmpInput.type = "file";
+    tmpInput.multiple = true;
+    tmpInput.accept = ".md,.markdown,.txt,.png,.jpg,.jpeg,.webp,.svg,.pdf,.csv,.json,*/*";
+    tmpInput.onchange = async () => {
+      const projId = SNAP?.active_project_id || "default";
+      const activeProj = SNAP?.projects?.find((p) => p.project_id === projId);
+      const mode = activeProj?.mode || "universal_core";
+      const existingPaths = (SNAP?.vault_files ?? []).map((f) => f.rel_path);
+      const loaded = await readFileListToBatchInput(tmpInput.files);
+      if (loaded.length === 0) return;
+      const batchPlan = planBatchProjectImport(loaded, mode, existingPaths);
+      for (const src of batchPlan.sourceFiles) {
+        cacheProjectFileContent(projId, src.relPath, src.content);
+        await callIpc("save_markdown_file", { rel_path: src.relPath, content: src.content });
+      }
+      if (batchPlan.assetFiles.length > 0) {
+        registerProjectAssets(projId, batchPlan.assetFiles);
+      }
+      activeAiConversionPlan = evaluateAiConversionPlan(SNAP);
+      renderAiConversionModalTargets(activeAiConversionPlan);
+    };
+    tmpInput.click();
+  });
+
+  aiConvertImportDirBtn?.addEventListener("click", () => {
+    const tmpInput = document.createElement("input") as HTMLInputElement & { webkitdirectory?: boolean };
+    tmpInput.type = "file";
+    tmpInput.multiple = true;
+    tmpInput.webkitdirectory = true;
+    tmpInput.onchange = async () => {
+      const projId = SNAP?.active_project_id || "default";
+      const activeProj = SNAP?.projects?.find((p) => p.project_id === projId);
+      const mode = activeProj?.mode || "universal_core";
+      const existingPaths = (SNAP?.vault_files ?? []).map((f) => f.rel_path);
+      const loaded = await readFileListToBatchInput(tmpInput.files);
+      if (loaded.length === 0) return;
+      const batchPlan = planBatchProjectImport(loaded, mode, existingPaths);
+      for (const src of batchPlan.sourceFiles) {
+        cacheProjectFileContent(projId, src.relPath, src.content);
+        await callIpc("save_markdown_file", { rel_path: src.relPath, content: src.content });
+      }
+      if (batchPlan.assetFiles.length > 0) {
+        registerProjectAssets(projId, batchPlan.assetFiles);
+      }
+      activeAiConversionPlan = evaluateAiConversionPlan(SNAP);
+      renderAiConversionModalTargets(activeAiConversionPlan);
+    };
+    tmpInput.click();
+  });
+
+  closeAiConvertModalBtn?.addEventListener("click", () => aiConvertModal?.classList.remove("open"));
+  cancelAiConvertModalBtn?.addEventListener("click", () => aiConvertModal?.classList.remove("open"));
+  skipOverwriteAiConvertBtn?.addEventListener("click", () => {
+    if (activeAiConversionPlan) {
+      void executeAiConversionTargets(activeAiConversionPlan, "skip_existing");
+    }
+  });
+  confirmOverwriteAiConvertBtn?.addEventListener("click", () => {
+    if (activeAiConversionPlan) {
+      void executeAiConversionTargets(activeAiConversionPlan, "overwrite");
+    }
+  });
+
+  // Desktop Top-Right Export Button & Multi-File Export Project Modal
   const topExportBtn = document.getElementById("top-export-project-btn");
   const exportProjModal = document.getElementById("export-project-modal");
   const closeExportModalBtn = document.getElementById("close-export-modal-btn");
@@ -21311,7 +22275,46 @@ if (typeof window !== "undefined") {
   const copyExportMdBtn = document.getElementById("copy-export-markdown-btn");
   const confirmExportBtn = document.getElementById("confirm-export-project-btn");
   const exportSummaryEl = document.getElementById("export-project-summary");
-  let activeExportScope: ProjectExportScope = "active_doc";
+  const exportIncludeSourcesCb = document.getElementById("export-include-sources-cb") as HTMLInputElement | null;
+  const exportIncludeDerivedCb = document.getElementById("export-include-derived-cb") as HTMLInputElement | null;
+  const exportIncludeAssetsCb = document.getElementById("export-include-assets-cb") as HTMLInputElement | null;
+  const exportFileListPreviewEl = document.getElementById("export-file-list-preview");
+  let activeExportScope: ProjectExportScope = "sources_only";
+
+  const getActiveExportOptions = (): ProjectExportOptions => ({
+    includeSources: exportIncludeSourcesCb ? exportIncludeSourcesCb.checked : true,
+    includeDerived: exportIncludeDerivedCb ? exportIncludeDerivedCb.checked : activeExportScope === "project_bundle",
+    includeAssets: exportIncludeAssetsCb ? exportIncludeAssetsCb.checked : true,
+  });
+
+  const renderExportFilePreview = () => {
+    if (!exportFileListPreviewEl) return;
+    const pkg = buildProjectExportPackage(SNAP, activeExportScope, getActiveExportOptions());
+    if (exportSummaryEl) {
+      exportSummaryEl.textContent = `${pkg.projectId} · 共导出 ${pkg.files.length} 个文件`;
+    }
+    exportFileListPreviewEl.innerHTML = pkg.files
+      .map((f) => {
+        const badgeLabel =
+          f.category === "source_md"
+            ? "源文件 .md"
+            : f.category === "derived_case_md"
+              ? "结构化卷宗 .md"
+              : f.category === "derived_principle_md"
+                ? "经验准则 .md"
+                : f.category === "non_md_asset"
+                  ? "非MD资源"
+                  : "项目清单";
+        const badgeCls =
+          f.category === "source_md"
+            ? "is-source"
+            : f.category === "non_md_asset"
+              ? "is-asset"
+              : "is-case";
+        return `<div class="ks-export-file-row"><span>${f.relPath}</span><span class="ks-file-badge ${badgeCls}">${badgeLabel}</span></div>`;
+      })
+      .join("");
+  };
 
   const syncExportScopeCards = (scope: ProjectExportScope) => {
     activeExportScope = scope;
@@ -21322,25 +22325,40 @@ if (typeof window !== "undefined") {
         cardEl.classList.toggle("active", isMatch);
         cardEl.setAttribute("aria-checked", isMatch ? "true" : "false");
       });
+    if (exportIncludeSourcesCb && exportIncludeDerivedCb) {
+      if (scope === "sources_only") {
+        exportIncludeSourcesCb.checked = true;
+        exportIncludeDerivedCb.checked = false;
+      } else if (scope === "project_bundle") {
+        exportIncludeSourcesCb.checked = true;
+        exportIncludeDerivedCb.checked = true;
+      }
+    }
+    renderExportFilePreview();
   };
 
   document
     .querySelectorAll<HTMLElement>("#export-scope-cards [data-export-scope]")
     .forEach((cardEl) => {
       cardEl.addEventListener("click", () => {
-        const scope =
-          cardEl.dataset.exportScope === "project_bundle" ? "project_bundle" : "active_doc";
+        const raw = cardEl.dataset.exportScope;
+        const scope: ProjectExportScope =
+          raw === "project_bundle" ? "project_bundle" : raw === "active_doc" ? "active_doc" : "sources_only";
         syncExportScopeCards(scope);
       });
     });
 
+  [exportIncludeSourcesCb, exportIncludeDerivedCb, exportIncludeAssetsCb].forEach((cb) => {
+    cb?.addEventListener("change", () => {
+      renderExportFilePreview();
+    });
+  });
+
   if (topExportBtn && exportProjModal) {
     topExportBtn.onclick = () => {
       const projId = SNAP?.active_project_id || "default";
-      const activeFile = SNAP?.active_file_path || "cases/01-kickoff.md";
-      const docCount = SNAP?.vault_files?.length ?? 1;
-      if (exportSummaryEl) {
-        exportSummaryEl.textContent = `${projId} · ${activeFile} (${docCount} Docs)`;
+      if (SNAP?.active_file_path && SNAP?.active_file_content) {
+        cacheProjectFileContent(projId, SNAP.active_file_path, SNAP.active_file_content);
       }
       syncExportScopeCards(activeExportScope);
       exportProjModal.classList.add("open");
@@ -21350,7 +22368,7 @@ if (typeof window !== "undefined") {
   cancelExportModalBtn?.addEventListener("click", () => exportProjModal?.classList.remove("open"));
 
   copyExportMdBtn?.addEventListener("click", async () => {
-    const exported = buildProjectExportMarkdown(SNAP, activeExportScope);
+    const exported = buildProjectExportMarkdown(SNAP, activeExportScope, getActiveExportOptions());
     try {
       await navigator.clipboard?.writeText(exported.markdown);
     } catch {
@@ -21361,20 +22379,24 @@ if (typeof window !== "undefined") {
   });
 
   confirmExportBtn?.addEventListener("click", () => {
-    const exported = buildProjectExportMarkdown(SNAP, activeExportScope);
+    const pkg = buildProjectExportPackage(SNAP, activeExportScope, getActiveExportOptions());
     if (typeof document !== "undefined" && typeof Blob !== "undefined" && typeof URL !== "undefined") {
-      const blob = new Blob([exported.markdown], { type: "text/markdown;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = exported.fileName;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      for (const fileEntry of pkg.files) {
+        const blob = new Blob([fileEntry.content], {
+          type: `${fileEntry.mimeType};charset=utf-8`,
+        });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = fileEntry.relPath.replace(/\//g, "__");
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+      }
     }
     exportProjModal?.classList.remove("open");
-    showToast(`${t("modal.exportDownloadedToast")}: ${exported.fileName}`, "EXPORT");
+    showToast(t("modal.exportDownloadedToast"), "EXPORT");
   });
 
   // Canvas Scope Toggle + Hover Droplist Select (`全部文档` ⇄ `当前文档`: dims & disables other documents in place)

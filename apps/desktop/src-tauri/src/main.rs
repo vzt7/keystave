@@ -8721,9 +8721,105 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     padding: 8px 11px;
   }
   .ks-export-scope-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .ks-import-file-list,
+  .ks-ai-convert-target-list,
+  .ks-export-file-list {
     display: flex;
     flex-direction: column;
+    gap: 4px;
+    max-height: 128px;
+    overflow-y: auto;
+    padding: 6px 8px;
+    border-radius: 7px;
+    border: 1px solid #22222b;
+    background: #09090d;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #d4d2ca;
+  }
+  .ks-import-file-row,
+  .ks-export-file-row,
+  .ks-ai-convert-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
     gap: 8px;
+    padding: 3px 6px;
+    border-radius: 5px;
+    background: #121218;
+    border: 1px solid #1e1e26;
+  }
+  .ks-file-badge {
+    font-size: 10px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid #2e2e3a;
+    background: #181820;
+    color: #a1a1aa;
+    white-space: nowrap;
+  }
+  .ks-file-badge.is-source {
+    color: #38bdf8;
+    border-color: rgba(56, 189, 248, 0.28);
+    background: rgba(56, 189, 248, 0.08);
+  }
+  .ks-file-badge.is-case {
+    color: #10b981;
+    border-color: rgba(16, 185, 129, 0.28);
+    background: rgba(16, 185, 129, 0.08);
+  }
+  .ks-file-badge.is-asset {
+    color: #a78bfa;
+    border-color: rgba(167, 139, 250, 0.28);
+    background: rgba(167, 139, 250, 0.08);
+  }
+  .ks-file-badge.is-conflict {
+    color: #f59e0b;
+    border-color: rgba(245, 158, 11, 0.32);
+    background: rgba(245, 158, 11, 0.1);
+  }
+  .ks-ai-convert-warning {
+    padding: 8px 11px;
+    border-radius: 7px;
+    border: 1px solid rgba(245, 158, 11, 0.32);
+    background: rgba(245, 158, 11, 0.08);
+    color: #fde68a;
+    font-size: 11.5px;
+    line-height: 1.45;
+  }
+  .ks-export-options-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 7px;
+    border: 1px solid #22222b;
+    background: #0c0c10;
+  }
+  .ks-export-opt-pill {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 11.5px;
+    color: #d4d4df;
+    cursor: pointer;
+    user-select: none;
+  }
+  .ks-export-opt-pill input[type="checkbox"] {
+    accent-color: #10b981;
+    cursor: pointer;
+  }
+  .ks-ai-convert-btn {
+    color: #a7f3d0 !important;
+    border-color: rgba(16, 185, 129, 0.28) !important;
+  }
+  .ks-ai-convert-btn:hover {
+    background: rgba(16, 185, 129, 0.12) !important;
+    border-color: rgba(16, 185, 129, 0.45) !important;
   }
   .ks-modal-footer {
     display: flex;
@@ -9680,6 +9776,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           <span class="ks-sidebar-action-group">
             <button type="button" class="ks-sidebar-action-btn" id="new-source-btn" title="新建自由随写或参考资料 (sources/*.md)"><i class="ks-sidebar-action-dot source"></i><span data-i18n="sidebar.newSource">+ 随写</span></button>
             <button type="button" class="ks-sidebar-action-btn" id="new-case-btn" title="新建结构化文档 (cases/*.md)"><i class="ks-sidebar-action-dot case"></i><span data-i18n="sidebar.newDoc">+ 文档</span></button>
+            <button type="button" class="ks-sidebar-action-btn ks-ai-convert-btn" id="ai-convert-sources-btn" data-action="ai-convert-sources" title="使用 AI 自动将源文件 (sources/*.md) 转化为结构化卷宗 (cases/*.md)">
+              <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>
+              <span data-i18n="sidebar.aiConvert">AI 转化</span>
+            </button>
           </span>
         </div>
         <ul id="vault-file-list"></ul>
@@ -10763,18 +10863,24 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
         </select>
       </div>
       <div class="ks-form-field" id="new-proj-import-md-field">
-        <span data-i18n="modal.projImportMdLabel">从本地 Markdown 导入（可选）</span>
-        <div class="ks-import-md-bar" id="new-proj-import-md-zone">
-          <input type="file" id="new-proj-import-md-input" class="ks-sr-only" accept=".md,.markdown,text/markdown,text/plain" multiple tabindex="-1" aria-hidden="true" />
+        <span data-i18n="modal.projImportMdLabel">批量导入文件或目录（可选 · 支持多个 .md、文件夹及图片等附件兼容）</span>
+        <div class="ks-import-md-bar" id="new-proj-import-md-zone" data-batch-import="files-and-directory" data-asset-compat="md,image,document,data,binary">
+          <input type="file" id="new-proj-import-md-input" class="ks-sr-only" accept=".md,.markdown,.txt,.png,.jpg,.jpeg,.webp,.svg,.pdf,.csv,.json,text/markdown,text/plain,*/*" multiple tabindex="-1" aria-hidden="true" />
+          <input type="file" id="new-proj-import-dir-input" class="ks-sr-only" webkitdirectory directory multiple tabindex="-1" aria-hidden="true" />
           <button type="button" class="ks-btn ks-import-md-btn" id="new-proj-import-md-btn">
             <svg class="ks-svg-icon" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
-            <span data-i18n="modal.projImportMdBtn">从 .md 文件导入</span>
+            <span data-i18n="modal.projImportMdBtn">选择多个文件</span>
           </button>
-          <span class="ks-import-md-status" id="new-proj-import-md-status" data-i18n="modal.projImportMdEmpty">可选：导入本地 .md 笔记作为初始项目文档</span>
+          <button type="button" class="ks-btn ks-import-md-btn" id="new-proj-import-dir-btn">
+            <svg class="ks-svg-icon" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h3.8a2 2 0 0 1 1.6.8l1.2 1.6a1 1 0 0 0 .8.4h5.6A2.5 2.5 0 0 1 21 9.3v8.2a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z"/></svg>
+            <span data-i18n="modal.projImportDirBtn">选择目录导入</span>
+          </button>
+          <span class="ks-import-md-status" id="new-proj-import-md-status" data-i18n="modal.projImportMdEmpty">支持拖拽或选择多个 .md 文件 / 整个目录导入，应用内将使用 AI 自动转化为结构化卷宗（并兼容图片等非 MD 附件）</span>
           <button type="button" class="ks-btn ks-import-md-clear-btn" id="new-proj-import-md-clear-btn" hidden>
             <span data-i18n="modal.projImportMdClear">清除</span>
           </button>
         </div>
+        <div class="ks-import-file-list" id="new-proj-import-file-list" hidden></div>
       </div>
       <label class="ks-form-field">
         <span data-i18n="modal.projName">项目名称</span>
@@ -10795,13 +10901,45 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     </form>
   </div>
 
+  <!-- AI Auto-Conversion & Overwrite Confirmation Modal (#ai-convert-overwrite-modal) -->
+  <div class="ks-modal-backdrop" id="ai-convert-overwrite-modal" data-ai-convert-dialog="true">
+    <div class="ks-modal-card" id="ai-convert-overwrite-card">
+      <div class="ks-modal-header">
+        <div class="ks-modal-title-group">
+          <span class="ks-modal-title" data-i18n="modal.aiConvertTitle">AI 自动转化源文件</span>
+          <span class="ks-modal-subtitle" data-i18n="modal.aiConvertSubtitle">将项目内的源文件 (sources/*.md) 与关联附件通过 AI 自动转化为结构化因果卷宗 (cases/*.md)</span>
+        </div>
+        <button type="button" class="ks-modal-close-btn" id="close-ai-convert-modal-btn" title="Close (Esc)" aria-label="Close">
+          <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="ks-ai-convert-warning" id="ai-convert-overwrite-warning">
+        <span data-i18n="modal.aiConvertOverwriteHint">检测到部分目标结构化卷宗已存在。继续转化将覆盖已有同名卷宗（覆盖前会自动记入变更历史，可随时一键撤回）。</span>
+      </div>
+      <div class="ks-import-md-bar" id="ai-convert-batch-import-bar">
+        <button type="button" class="ks-btn ks-import-md-btn" id="ai-convert-import-files-btn">
+          <span data-i18n="modal.aiConvertAddFilesBtn">+ 追加导入文件</span>
+        </button>
+        <button type="button" class="ks-btn ks-import-md-btn" id="ai-convert-import-dir-btn">
+          <span data-i18n="modal.aiConvertAddDirBtn">+ 追加导入目录</span>
+        </button>
+      </div>
+      <div class="ks-ai-convert-target-list" id="ai-convert-target-list"></div>
+      <div class="ks-modal-footer">
+        <button type="button" class="ks-modal-cancel-btn" id="cancel-ai-convert-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
+        <button type="button" class="ks-btn" id="skip-overwrite-ai-convert-btn"><span data-i18n="modal.aiConvertSkipBtn">仅转化未生成文件</span></button>
+        <button type="button" class="ks-modal-submit-btn" id="confirm-overwrite-ai-convert-btn"><span data-i18n="modal.aiConvertOverwriteBtn">覆盖并重新 AI 转化</span></button>
+      </div>
+    </div>
+  </div>
+
   <!-- Export Project & Documents Modal (#export-project-modal) -->
-  <div class="ks-modal-backdrop" id="export-project-modal" data-export-dialog="true">
+  <div class="ks-modal-backdrop" id="export-project-modal" data-export-dialog="true" data-export-multi-file="true" data-export-asset-compat="true">
     <div class="ks-modal-card" id="export-project-card">
       <div class="ks-modal-header">
         <div class="ks-modal-title-group">
-          <span class="ks-modal-title" data-i18n="modal.exportTitle">导出项目与文档</span>
-          <span class="ks-modal-subtitle" data-i18n="modal.exportSubtitle">将当前项目的结构化文档、随写笔记与原则库导出为本地 Markdown 文件</span>
+          <span class="ks-modal-title" data-i18n="modal.exportTitle">批量导出项目与源文件</span>
+          <span class="ks-modal-subtitle" data-i18n="modal.exportSubtitle">支持仅导出原始源文件 (sources/*.md)，或连同结构化卷宗、经验准则与非 MD 附件资源一并多文件导出</span>
         </div>
         <button type="button" class="ks-modal-close-btn" id="close-export-modal-btn" title="Close (Esc)" aria-label="Close">
           <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
@@ -10809,29 +10947,53 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       </div>
       <div class="ks-export-summary-strip" id="export-project-summary"></div>
       <div class="ks-export-scope-grid" id="export-scope-cards" role="radiogroup">
-        <button type="button" class="ks-proj-mode-card active" role="radio" aria-checked="true" data-export-scope="active_doc">
+        <button type="button" class="ks-proj-mode-card active" role="radio" aria-checked="true" data-export-scope="sources_only">
           <div class="ks-proj-mode-card-head">
             <span class="ks-proj-mode-title-wrap">
               <svg class="ks-svg-icon ks-proj-mode-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/></svg>
-              <span class="ks-proj-mode-title" data-i18n="modal.exportActiveDoc">导出当前文档 (.md)</span>
+              <span class="ks-proj-mode-title" data-i18n="modal.exportSourcesOnly">仅导出源文件 (sources/*.md)</span>
             </span>
           </div>
-          <div class="ks-proj-mode-card-desc" data-i18n="modal.exportActiveDocDesc">原样导出当前正在编辑的 Markdown 文档及其完整属性与节点</div>
+          <div class="ks-proj-mode-card-desc" data-i18n="modal.exportSourcesOnlyDesc">仅导出原始 Markdown 源文件，不包含 AI 衍生卷宗与图谱元数据，保持纯粹的原始笔记目录</div>
         </button>
         <button type="button" class="ks-proj-mode-card" role="radio" aria-checked="false" data-export-scope="project_bundle">
           <div class="ks-proj-mode-card-head">
             <span class="ks-proj-mode-title-wrap">
               <svg class="ks-svg-icon ks-proj-mode-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
-              <span class="ks-proj-mode-title" data-i18n="modal.exportAllDocs">导出当前项目全部文档合集 (.md)</span>
+              <span class="ks-proj-mode-title" data-i18n="modal.exportAllDocs">整体导出项目包 (含源文件以外内容)</span>
             </span>
           </div>
-          <div class="ks-proj-mode-card-desc" data-i18n="modal.exportAllDocsDesc">汇总导出当前项目下的核心文档、经验原则与关联随写归档</div>
+          <div class="ks-proj-mode-card-desc" data-i18n="modal.exportAllDocsDesc">按目录结构批量导出源文件 (sources/)、结构化因果卷宗 (cases/)、经验准则 (principles/) 及非 MD 附件资源</div>
+        </button>
+        <button type="button" class="ks-proj-mode-card is-full-span" role="radio" aria-checked="false" data-export-scope="active_doc">
+          <div class="ks-proj-mode-card-head">
+            <span class="ks-proj-mode-title-wrap">
+              <svg class="ks-svg-icon ks-proj-mode-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              <span class="ks-proj-mode-title" data-i18n="modal.exportActiveDoc">仅导出当前活动文档 (.md)</span>
+            </span>
+          </div>
+          <div class="ks-proj-mode-card-desc" data-i18n="modal.exportActiveDocDesc">单独导出当前编辑器正在打开的文档</div>
         </button>
       </div>
+      <div class="ks-export-options-bar" id="export-content-options">
+        <label class="ks-export-opt-pill">
+          <input type="checkbox" id="export-include-sources-cb" checked />
+          <span data-i18n="modal.exportOptSources">包含源文件 (sources/*.md)</span>
+        </label>
+        <label class="ks-export-opt-pill">
+          <input type="checkbox" id="export-include-derived-cb" />
+          <span data-i18n="modal.exportOptDerived">包含源文件以外的结构化内容 (cases/*.md · principles/*.md)</span>
+        </label>
+        <label class="ks-export-opt-pill">
+          <input type="checkbox" id="export-include-assets-cb" checked />
+          <span data-i18n="modal.exportOptAssets">包含非 MD 附件与媒体资源 (assets/* · 图片/PDF等兼容)</span>
+        </label>
+      </div>
+      <div class="ks-export-file-list" id="export-file-list-preview"></div>
       <div class="ks-modal-footer">
         <button type="button" class="ks-modal-cancel-btn" id="cancel-export-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
-        <button type="button" class="ks-btn" id="copy-export-markdown-btn"><span data-i18n="modal.exportCopyBtn">复制 Markdown</span></button>
-        <button type="button" class="ks-modal-submit-btn" id="confirm-export-project-btn"><span data-i18n="modal.exportConfirmBtn">导出 .md 文件</span></button>
+        <button type="button" class="ks-btn" id="copy-export-markdown-btn"><span data-i18n="modal.exportCopyBtn">复制清单与内容</span></button>
+        <button type="button" class="ks-modal-submit-btn" id="confirm-export-project-btn"><span data-i18n="modal.exportConfirmBtn">批量导出文件</span></button>
       </div>
     </div>
   </div>

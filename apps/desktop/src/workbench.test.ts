@@ -9,13 +9,18 @@ import {
   KeystoneWorkbenchIpcClient,
   applyCreateProjectModeSelection,
   buildProjectExportMarkdown,
+  buildProjectExportPackage,
+  classifyImportedFile,
   computeMarkdownLineDiff,
   computeNodeBranchFocusProfile,
   computeProjectSpatialLayout,
   computeWhatIfSwimlaneOffsets,
+  evaluateAiConversionPlan,
   extractNodeIdAtCursorLine,
+  planBatchProjectImport,
   rasterizeNodeCardToRgba8,
   reassembleMarkdownFrontmatterAndBody,
+  registerProjectAssets,
   renderWorkbenchHudHtml,
   resolveChineseNodeTypeLabel,
   resolveMutationBeforeAfterMarkdown,
@@ -3616,8 +3621,16 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     'id="new-proj-mode-cards"',
     'id="new-proj-import-md-zone"',
     'id="new-proj-import-md-input"',
+    'id="new-proj-import-dir-input"',
+    'id="new-proj-import-dir-btn"',
+    'id="ai-convert-sources-btn"',
+    'id="ai-convert-overwrite-modal"',
     'id="top-export-project-btn"',
     'id="export-project-modal"',
+    'data-export-scope="sources_only"',
+    'id="export-include-sources-cb"',
+    'id="export-include-derived-cb"',
+    'id="export-include-assets-cb"',
     'data-proj-mode-card="universal_core"',
     'data-proj-mode-card="decision_os"',
     'data-proj-mode-card="relationship_bond"',
@@ -3770,13 +3783,16 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 8 scenario cards, s
   assert.equal(extractNodeIdAtCursorLine(cnDoc, 3), "#f-201");
   assert.equal(extractNodeIdAtCursorLine(cnDoc, 4), "#d-202");
 
-  // 5. Verify arbitrary .md file import transformation (plain Markdown + native causal Markdown) and top-right export
+  // 5. Verify multi-file / directory batch import, non-MD asset compatibility, repeatable AI conversion + overwrite detection, and multi-file export
   const plainMd = [
     "# 2026 年度个人读书与健康笔记",
     "",
     "- 每天坚持晨跑 5 公里后睡眠质量显著改善",
-    "- 深度阅读完《资治通鉴》卷一并整理人物关系图",
-    "- 决定建立每季度一次的全面复盘机制",
+    "- 原因在于晚间皮质醇下降与深度睡眠时间延长",
+    "- 也许可以尝试增加每周两次力量训练",
+    "- 决定建立每季度一次的全面体检与复盘机制",
+    "- 铁律：晚上 11 点前必须放下手机入睡",
+    "![体检报告截图](checkup-2026.png)",
   ].join("\n");
   const importedPlain = transformImportedMarkdownToProjectFiles(
     "2026-annual-notes.md",
@@ -3786,53 +3802,164 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 8 scenario cards, s
   assert.equal(importedPlain.slug, "2026-annual-notes");
   assert.equal(importedPlain.title, "2026 年度个人读书与健康笔记");
   assert.equal(importedPlain.hasNativeNodes, false);
+  assert.equal(importedPlain.aiConverted, true);
   assert.equal(importedPlain.sourcePath, "sources/2026-annual-notes.md");
   assert.equal(importedPlain.sourceContent, plainMd);
   assert.equal(importedPlain.casePath, "cases/2026-annual-notes.md");
-  assert.ok(importedPlain.caseContent.includes("- [记录] #imp-101"));
+  assert.ok(importedPlain.caseContent.includes("- [记录] #"));
+  assert.ok(importedPlain.caseContent.includes("- [剖析] #"));
+  assert.ok(importedPlain.caseContent.includes("- [灵感] #"));
+  assert.ok(importedPlain.caseContent.includes("- [定夺] #"));
+  assert.ok(importedPlain.caseContent.includes("- [准则] #"));
   assert.ok(importedPlain.caseContent.includes("- @source: sources/2026-annual-notes.md#L"));
+  assert.ok(importedPlain.caseContent.includes("- @source: assets/checkup-2026.png#L1-L1"));
 
+  // Non-MD asset classification (images, PDFs, structured data, and arbitrary binary attachments)
+  const imgClassified = classifyImportedFile("MyFolder/photos/family-1985.jpg", null, "image/jpeg", 40960);
+  assert.equal(imgClassified.category, "asset_image");
+  assert.equal(imgClassified.isReadableMarkdown, false);
+  assert.equal(imgClassified.targetRelPath, "assets/family-1985.jpg");
+
+  const pdfClassified = classifyImportedFile("MyFolder/docs/contract-scan.pdf", null, "application/pdf", 102400);
+  assert.equal(pdfClassified.category, "asset_document");
+  assert.equal(pdfClassified.isReadableMarkdown, false);
+  assert.equal(pdfClassified.targetRelPath, "assets/contract-scan.pdf");
+
+  const binClassified = classifyImportedFile("MyFolder/raw/voice-memo.m4a", null, "audio/mp4", 204800);
+  assert.equal(binClassified.category, "asset_binary");
+  assert.equal(binClassified.isReadableMarkdown, false);
+
+  // Batch directory import with multiple .md files + native case + non-MD image/PDF assets + overwrite conflict detection
   const nativeMd = [
     "# 商业谈判复盘",
     "- [局势] #f-101 @2026-06-01 对方提出排他条款",
     "- [拍板] #d-102 @2026-06-03 拒绝排他并保留退出权",
   ].join("\n");
-  const importedNative = transformImportedMarkdownToProjectFiles(
-    "deal-review.md",
-    nativeMd,
-    "venture_decision",
+  const batchPlan = planBatchProjectImport(
+    [
+      {
+        name: "2026-annual-notes.md",
+        webkitRelativePath: "LifeArchive2026/2026-annual-notes.md",
+        content: plainMd,
+      },
+      {
+        name: "deal-review.md",
+        webkitRelativePath: "LifeArchive2026/deal-review.md",
+        content: nativeMd,
+      },
+      {
+        name: "checkup-2026.png",
+        webkitRelativePath: "LifeArchive2026/assets/checkup-2026.png",
+        content: null,
+        type: "image/png",
+        size: 18432,
+      },
+    ],
+    "universal_core",
+    ["cases/2026-annual-notes.md"],
   );
-  assert.equal(importedNative.hasNativeNodes, true);
-  assert.equal(importedNative.sourcePath, null);
-  assert.equal(importedNative.casePath, "cases/deal-review.md");
-  assert.ok(importedNative.caseContent.includes("case_id: deal-review"));
-  assert.ok(importedNative.caseContent.includes("- [局势] #f-101"));
+  assert.equal(batchPlan.inferredProjectName, "LifeArchive2026");
+  assert.equal(batchPlan.inferredProjectSlug, "proj-lifearchive2026");
+  assert.equal(batchPlan.sourceFiles.length, 1);
+  assert.equal(batchPlan.sourceFiles[0].relPath, "sources/2026-annual-notes.md");
+  assert.equal(batchPlan.caseFiles.length, 2);
+  assert.equal(batchPlan.assetFiles.length, 1);
+  assert.equal(batchPlan.assetFiles[0].relPath, "assets/checkup-2026.png");
+  assert.equal(batchPlan.requiresOverwriteConfirmation, true);
+  assert.deepEqual(batchPlan.conflictCasePaths, ["cases/2026-annual-notes.md"]);
 
-  const exportedDoc = buildProjectExportMarkdown(
+  // Repeatable In-App AI Conversion Plan (`evaluateAiConversionPlan`) detects existing case overwrite conflicts
+  const aiConvPlan = evaluateAiConversionPlan(
     {
       active_project_id: "proj-2026-life-panorama",
-      vault_name: "proj-2026-life-panorama",
-      active_file_path: "cases/2026-annual-notes.md",
-      active_file_content: importedPlain.caseContent,
-      vault_files: [{ rel_path: "cases/2026-annual-notes.md", kind: "case", node_count: 3 }],
-    } as never,
-    "active_doc",
+      active_mode: "universal_core",
+      vault_files: [
+        { rel_path: "sources/2026-annual-notes.md", kind: "source", title: "年度笔记" },
+        { rel_path: "sources/new-reading-note.md", kind: "source", title: "新读书随笔" },
+        { rel_path: "cases/2026-annual-notes.md", kind: "case", title: "年度笔记" },
+      ],
+    },
+    {
+      "sources/2026-annual-notes.md": plainMd,
+      "sources/new-reading-note.md": "# 新读书随笔\n\n- 摘录关键章节并总结规律",
+    },
   );
-  assert.equal(exportedDoc.fileName, "2026-annual-notes.md");
-  assert.equal(exportedDoc.markdown, importedPlain.caseContent);
+  assert.equal(aiConvPlan.targets.length, 2);
+  assert.equal(aiConvPlan.requiresOverwriteConfirmation, true);
+  assert.deepEqual(aiConvPlan.conflictCasePaths, ["cases/2026-annual-notes.md"]);
+  assert.deepEqual(aiConvPlan.newCasePaths, ["cases/new-reading-note.md"]);
 
-  const exportedBundle = buildProjectExportMarkdown(
+  // Multi-file Export Package (`buildProjectExportPackage`):
+  // (a) `sources_only`: exports ONLY `sources/*.md` (and optional non-MD assets if enabled), excluding derived `cases/*.md` & `principles/*.md`
+  registerProjectAssets("proj-2026-life-panorama", [
+    {
+      relPath: "assets/checkup-2026.png",
+      originalName: "checkup-2026.png",
+      category: "asset_image",
+      mimeType: "image/png",
+      byteSize: 18432,
+      dataRef: "asset://checkup-2026.png",
+    },
+  ]);
+
+  const exportSourcesOnlyPkg = buildProjectExportPackage(
     {
       active_project_id: "proj-2026-life-panorama",
-      vault_name: "proj-2026-life-panorama",
       active_file_path: "cases/2026-annual-notes.md",
       active_file_content: importedPlain.caseContent,
-      vault_files: [{ rel_path: "cases/2026-annual-notes.md", kind: "case", node_count: 3 }],
-    } as never,
+      vault_files: [
+        { rel_path: "sources/2026-annual-notes.md", kind: "source", title: "年度笔记" },
+        { rel_path: "cases/2026-annual-notes.md", kind: "case", title: "年度笔记", node_count: 5 },
+        { rel_path: "principles/sleep-rule.md", kind: "principle", title: "睡眠准则", node_count: 1 },
+      ],
+    },
+    "sources_only",
+    {
+      includeSources: true,
+      includeDerived: false,
+      includeAssets: false,
+      fileContentsByPath: {
+        "sources/2026-annual-notes.md": plainMd,
+      },
+    },
+  );
+  assert.equal(exportSourcesOnlyPkg.includeSources, true);
+  assert.equal(exportSourcesOnlyPkg.includeDerived, false);
+  assert.equal(exportSourcesOnlyPkg.files.length, 1);
+  assert.equal(exportSourcesOnlyPkg.files[0].relPath, "sources/2026-annual-notes.md");
+  assert.equal(exportSourcesOnlyPkg.files[0].category, "source_md");
+  assert.equal(exportSourcesOnlyPkg.files[0].content, plainMd);
+
+  // (b) `project_bundle`: exports `sources/*.md` + `cases/*.md` + `principles/*.md` + `assets/*` + `.keystone/export-manifest.json`
+  const exportFullPkg = buildProjectExportPackage(
+    {
+      active_project_id: "proj-2026-life-panorama",
+      active_file_path: "cases/2026-annual-notes.md",
+      active_file_content: importedPlain.caseContent,
+      vault_files: [
+        { rel_path: "sources/2026-annual-notes.md", kind: "source", title: "年度笔记" },
+        { rel_path: "cases/2026-annual-notes.md", kind: "case", title: "年度笔记", node_count: 5 },
+        { rel_path: "principles/sleep-rule.md", kind: "principle", title: "睡眠准则", node_count: 1 },
+      ],
+    },
     "project_bundle",
+    {
+      includeSources: true,
+      includeDerived: true,
+      includeAssets: true,
+      fileContentsByPath: {
+        "sources/2026-annual-notes.md": plainMd,
+      },
+    },
   );
-  assert.equal(exportedBundle.fileName, "proj-2026-life-panorama-export.md");
-  assert.ok(exportedBundle.markdown.includes("project_id: proj-2026-life-panorama"));
+  assert.equal(exportFullPkg.includeSources, true);
+  assert.equal(exportFullPkg.includeDerived, true);
+  assert.equal(exportFullPkg.includeAssets, true);
+  assert.ok(exportFullPkg.files.some((f) => f.relPath === "sources/2026-annual-notes.md" && f.category === "source_md"));
+  assert.ok(exportFullPkg.files.some((f) => f.relPath === "cases/2026-annual-notes.md" && f.category === "derived_case_md"));
+  assert.ok(exportFullPkg.files.some((f) => f.relPath === "principles/sleep-rule.md" && f.category === "derived_principle_md"));
+  assert.ok(exportFullPkg.files.some((f) => f.relPath === "assets/checkup-2026.png" && f.category === "non_md_asset" && f.isBinaryAsset));
+  assert.ok(exportFullPkg.files.some((f) => f.relPath === ".keystone/export-manifest.json" && f.category === "manifest_json"));
 });
 
 

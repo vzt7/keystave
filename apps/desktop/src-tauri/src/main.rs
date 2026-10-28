@@ -2381,8 +2381,41 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     color: var(--text-primary);
     border-color: #363430;
   }
-  .tree-icon { color: var(--text-muted); margin-top: 2px; flex-shrink: 0; }
+  .tree-item.kind-case.active {
+    border-color: rgba(16, 185, 129, 0.36);
+    background: rgba(16, 185, 129, 0.06);
+  }
+  .tree-item.kind-principle.active {
+    border-color: rgba(245, 158, 11, 0.38);
+    background: rgba(245, 158, 11, 0.06);
+  }
+  .tree-item.kind-source.active {
+    border-color: rgba(129, 140, 248, 0.38);
+    background: rgba(129, 140, 248, 0.06);
+  }
+  .tree-icon { color: var(--text-muted); margin-top: 2px; flex-shrink: 0; transition: color 0.14s ease; }
   .tree-item.active .tree-icon { color: var(--text-primary); }
+  .tree-item.kind-case .tree-icon {
+    color: #10b981;
+  }
+  .tree-item.kind-case:hover .tree-icon,
+  .tree-item.kind-case.active .tree-icon {
+    color: #34d399;
+  }
+  .tree-item.kind-principle .tree-icon {
+    color: #f59e0b;
+  }
+  .tree-item.kind-principle:hover .tree-icon,
+  .tree-item.kind-principle.active .tree-icon {
+    color: #fbbf24;
+  }
+  .tree-item.kind-source .tree-icon {
+    color: #818cf8;
+  }
+  .tree-item.kind-source:hover .tree-icon,
+  .tree-item.kind-source.active .tree-icon {
+    color: #a5b4fc;
+  }
   .tree-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
   .tree-title-row {
     display: flex;
@@ -2414,21 +2447,30 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     padding: 0 5px;
     flex-shrink: 0;
   }
+  .tree-node-count.is-case-count,
+  .tree-node-count.is-principle-count,
   .tree-node-count.is-source-ref {
     color: #d4d2ca;
     border-color: #262522;
     background: #141413;
   }
+  .tree-node-count.is-case-count::before,
+  .tree-node-count.is-principle-count::before,
   .tree-node-count.is-source-ref::before {
     content: "";
     width: 4.5px;
     height: 4.5px;
     border-radius: 50%;
-    background: #818cf8;
     flex-shrink: 0;
   }
-  .tree-item.kind-source .tree-icon {
-    color: #818cf8;
+  .tree-node-count.is-case-count::before {
+    background: #10b981;
+  }
+  .tree-node-count.is-principle-count::before {
+    background: #f59e0b;
+  }
+  .tree-node-count.is-source-ref::before {
+    background: #818cf8;
   }
   .tree-group-header {
     display: flex;
@@ -2447,11 +2489,37 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .tree-group-header:first-child {
     margin-top: 0;
   }
-  .tree-group-header.source-tier {
-    color: #a09d96;
+  .tree-group-header > span:first-child {
+    display: inline-flex;
+    align-items: center;
+    gap: 5.5px;
+  }
+  .tree-group-header.case-tier > span:first-child::before,
+  .tree-group-header.principle-tier > span:first-child::before,
+  .tree-group-header.source-tier > span:first-child::before {
+    content: "";
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .tree-group-header.case-tier {
+    color: #6ee7b7;
+  }
+  .tree-group-header.case-tier > span:first-child::before {
+    background: #10b981;
   }
   .tree-group-header.principle-tier {
-    color: #a09d96;
+    color: #fcd34d;
+  }
+  .tree-group-header.principle-tier > span:first-child::before {
+    background: #f59e0b;
+  }
+  .tree-group-header.source-tier {
+    color: #a5b4fc;
+  }
+  .tree-group-header.source-tier > span:first-child::before {
+    background: #818cf8;
   }
   .tree-group-count {
     font-size: 10px;
@@ -2517,7 +2585,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .entity-chip-name {
     display: inline-flex;
     align-items: center;
-    gap: 6px;
+    gap: 7px;
     font-size: var(--fs-sm);
     font-weight: 500;
     color: inherit;
@@ -2525,6 +2593,29 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .ks-entity-avatar {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    background: #0d0d0c;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    flex-shrink: 0;
+    overflow: hidden;
+    transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.14s ease;
+  }
+  .entity-chip:hover .ks-entity-avatar,
+  .entity-chip.active .ks-entity-avatar {
+    transform: scale(1.06);
+    border-color: rgba(255, 255, 255, 0.16);
+  }
+  .ks-entity-avatar-svg {
+    display: block;
+    width: 100%;
+    height: 100%;
   }
   .entity-chip-sub {
     font-family: var(--font-mono);
@@ -8940,14 +9031,26 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex-shrink: 0;
   }
   .ks-plugin-status-dot[data-level="critical"],
+  .ks-plugin-status-dot[data-tone="falsified"],
+  .ks-plugin-status-dot[data-tone="critical"],
   .ks-plugin-status-dot.error {
     background: #f43f5e;
   }
   .ks-plugin-status-dot[data-level="warning"],
+  .ks-plugin-status-dot[data-tone="stale"],
+  .ks-plugin-status-dot[data-tone="warning"],
   .ks-plugin-status-dot.standby {
     background: #f59e0b;
   }
+  .ks-plugin-status-dot[data-tone="unverified"],
+  .ks-plugin-status-dot[data-tone="info"] {
+    background: #38bdf8;
+  }
+  .ks-plugin-status-dot[data-tone="hubs"] {
+    background: #a855f7;
+  }
   .ks-plugin-status-dot[data-level="healthy"],
+  .ks-plugin-status-dot[data-tone="all"],
   .ks-plugin-status-dot.active {
     background: #10b981;
   }
@@ -9031,20 +9134,93 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-radius: 6px;
     background: rgba(20, 20, 19, 0.45);
   }
-  .ks-plugin-dock-pill[data-tone="falsified"] {
-    color: #fda4af;
-    border-color: rgba(244, 63, 94, 0.36);
-    background: rgba(244, 63, 94, 0.12);
+  .aeon-dock-tab-btn .ks-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
   }
-  .ks-plugin-dock-pill[data-tone="stale"] {
-    color: #fcd34d;
+  .aeon-dock-tab-btn .ks-icon svg {
+    width: 13px;
+    height: 13px;
+  }
+  .aeon-dock-tab-btn.ks-plugin-dock-tab.active .ks-svg-icon,
+  .aeon-dock-tab-btn.ks-plugin-dock-tab.active .ks-icon {
+    color: #F59E0B;
+  }
+  .aeon-dock-tab-badge {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    padding: 0 5px;
+    height: 15px;
+    line-height: 15px;
+    border-radius: 4px;
+    background: #1B1215;
+    border: 1px solid rgba(244, 63, 94, 0.34);
+    color: #FDA4AF;
+  }
+  .aeon-dock-tab-badge[hidden] {
+    display: none !important;
+  }
+  .ks-plugin-dock-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 5px;
+    background: #0E0E14;
+    border: 1px solid rgba(255, 255, 255, 0.046);
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .ks-plugin-dock-pill .tl-led {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #10B981;
+    flex-shrink: 0;
+  }
+  .ks-plugin-dock-pill[data-tone="falsified"],
+  .ks-plugin-dock-pill[data-tone="danger"] {
+    color: #FDA4AF;
+    border-color: rgba(244, 63, 94, 0.36);
+    background: #1C1014;
+  }
+  .ks-plugin-dock-pill[data-tone="falsified"] .tl-led,
+  .ks-plugin-dock-pill[data-tone="danger"] .tl-led {
+    background: #F43F5E;
+  }
+  .ks-plugin-dock-pill[data-tone="stale"],
+  .ks-plugin-dock-pill[data-tone="warning"] {
+    color: #FCD34D;
     border-color: rgba(245, 158, 11, 0.36);
-    background: rgba(245, 158, 11, 0.12);
+    background: #1D170C;
+  }
+  .ks-plugin-dock-pill[data-tone="stale"] .tl-led,
+  .ks-plugin-dock-pill[data-tone="warning"] .tl-led {
+    background: #F59E0B;
+  }
+  .ks-plugin-dock-pill[data-tone="info"] {
+    color: #7DD3FC;
+    border-color: rgba(56, 189, 248, 0.36);
+    background: #0E1922;
+  }
+  .ks-plugin-dock-pill[data-tone="info"] .tl-led {
+    background: #38BDF8;
   }
   .ks-plugin-dock-pill[data-tone="active"] {
-    color: #6ee7b7;
+    color: #6EE7B7;
     border-color: rgba(16, 185, 129, 0.32);
-    background: rgba(16, 185, 129, 0.10);
+    background: #0E1A16;
+  }
+  .ks-plugin-dock-pill[data-tone="active"] .tl-led {
+    background: #10B981;
   }
   .ks-plugin-dock-bar {
     display: flex;
@@ -9079,6 +9255,16 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     white-space: nowrap;
     transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
   }
+  .ks-risk-filter-btn .ks-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0.85;
+  }
+  .ks-risk-filter-btn .ks-icon svg {
+    width: 12.5px;
+    height: 12.5px;
+  }
   .ks-plugin-dock-filter-group .ks-btn:hover,
   .ks-risk-filter-btn:hover {
     border-color: #3d3b36;
@@ -9091,20 +9277,28 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #22211e;
     color: #faf9f5;
   }
-  .ks-risk-filter-btn.active[data-tone="critical"] {
+  .ks-risk-filter-btn.active[data-tone="critical"],
+  .ks-risk-filter-btn.active[data-tone="falsified"] {
     border-color: rgba(244, 63, 94, 0.48);
-    background: rgba(244, 63, 94, 0.14);
+    background: #231116;
     color: #fecdd3;
   }
-  .ks-risk-filter-btn.active[data-tone="warning"] {
+  .ks-risk-filter-btn.active[data-tone="warning"],
+  .ks-risk-filter-btn.active[data-tone="stale"] {
     border-color: rgba(245, 158, 11, 0.48);
-    background: rgba(245, 158, 11, 0.14);
+    background: #241b0c;
     color: #fde68a;
   }
-  .ks-risk-filter-btn.active[data-tone="info"] {
+  .ks-risk-filter-btn.active[data-tone="info"],
+  .ks-risk-filter-btn.active[data-tone="unverified"] {
     border-color: rgba(56, 189, 248, 0.45);
-    background: rgba(56, 189, 248, 0.14);
+    background: #0f1e29;
     color: #bae6fd;
+  }
+  .ks-risk-filter-btn.active[data-tone="hubs"] {
+    border-color: rgba(168, 85, 247, 0.48);
+    background: #1c1228;
+    color: #e9d5ff;
   }
   .ks-risk-filter-count {
     font-family: var(--font-mono);
@@ -9238,8 +9432,27 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-color: #57534e;
   }
   .ks-plugin-kpi-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     font-size: var(--fs-2xs);
     color: var(--text-muted);
+  }
+  .ks-plugin-kpi-label .ks-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-secondary);
+  }
+  .ks-plugin-kpi-label .ks-icon[data-tone="danger"] {
+    color: #f43f5e;
+  }
+  .ks-plugin-kpi-label .ks-icon[data-tone="warning"] {
+    color: #f59e0b;
+  }
+  .ks-plugin-kpi-label .ks-icon svg {
+    width: 12.5px;
+    height: 12.5px;
   }
   .ks-plugin-kpi-val {
     font-family: var(--font-mono);

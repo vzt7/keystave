@@ -260,7 +260,7 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
       ctx.registerSidebarTab({
         id: "risk-radar",
         title: { zh: "风险雷达", en: "Risk Radar" },
-        icon: "alertTriangle",
+        icon: "radar",
         order: 40,
         searchable: true,
         searchPlaceholder: { zh: "搜索风险节点或原因...", en: "Filter risk nodes..." },
@@ -268,7 +268,7 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
           {
             id: "toggle-high-risk-only",
             label: { zh: "仅高危", en: "Critical" },
-            icon: "zap",
+            icon: "octagonAlert",
             active: () => showOnlyHighRiskInSidebar,
             onClick: () => {
               showOnlyHighRiskInSidebar = !showOnlyHighRiskInSidebar;
@@ -360,7 +360,7 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
       ctx.registerBottomDockTab({
         id: "risk-radar",
         title: { zh: "风险聚光灯", en: "Risk Spotlight" },
-        icon: "alertTriangle",
+        icon: "spotlight",
         order: 30,
         badgeCount: (snap) => {
           const assessments = evalRisks(snap, "zh");
@@ -380,38 +380,26 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
 
           if (activeRiskFilter === "all") {
             return {
-              pillText: lang === "zh" ? "全景扫描中" : "Scanning All",
-              pillTone: critCount > 0 ? "warning" : "active",
-              summaryText:
-                lang === "zh"
-                  ? `发现 ${critCount} 个高危节点，${warnCount} 个潜在脆弱点`
-                  : `${critCount} critical nodes, ${warnCount} fragility warnings`,
+              pillText: lang === "zh" ? "全景监控" : "All Risks",
+              pillTone: critCount > 0 ? "danger" : warnCount > 0 ? "warning" : "active",
+              summaryText: "",
               metrics: [
-                lang === "zh" ? `高危 ${critCount}` : `Critical ${critCount}`,
-                lang === "zh" ? `关注 ${warnCount}` : `Warning ${warnCount}`,
+                lang === "zh" ? `高危 ${critCount} 项` : `Critical ${critCount}`,
+                lang === "zh" ? `关注 ${warnCount} 项` : `Warning ${warnCount}`,
+                lang === "zh" ? `共 ${assessments.length} 项` : `Total ${assessments.length}`,
               ],
             };
           }
 
           const matchedCount = currentFilterInfo.spotlightIds.length;
-          const topIdsPreview = currentFilterInfo.spotlightIds
-            .slice(0, 3)
-            .map((id) => `#${id}`)
-            .join(", ");
           return {
             pillText: lang === "zh" ? currentFilterInfo.titleZh : currentFilterInfo.titleEn,
             pillTone: currentFilterInfo.pillTone,
-            summaryText:
-              matchedCount > 0
-                ? lang === "zh"
-                  ? `已聚光高亮 ${matchedCount} 个目标节点 (${topIdsPreview}${matchedCount > 3 ? " …" : ""})，其余节点已暗化`
-                  : `Spotlighted ${matchedCount} target nodes (${topIdsPreview}${matchedCount > 3 ? " …" : ""}); non-matching dimmed`
-                : lang === "zh"
-                  ? `当前项目在此过滤条件下无匹配节点 (0 项)`
-                  : `0 nodes match this spotlight filter in active project`,
+            summaryText: "",
             metrics: [
-              lang === "zh" ? `匹配 ${matchedCount}` : `Matched ${matchedCount}`,
-              lang === "zh" ? `高危 ${critCount}` : `Critical ${critCount}`,
+              lang === "zh" ? `匹配 ${matchedCount} 项` : `Matched ${matchedCount}`,
+              lang === "zh" ? `高危 ${critCount} 项` : `Critical ${critCount}`,
+              lang === "zh" ? `关注 ${warnCount} 项` : `Warning ${warnCount}`,
             ],
           };
         },
@@ -428,15 +416,16 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
 
           const filters: Array<{
             id: RiskFilterMode;
+            icon: string;
             zh: string;
             en: string;
             count: number;
           }> = [
-            { id: "all", zh: "全部节点", en: "All Nodes", count: allRiskCount },
-            { id: "stale", zh: "Stale 牵连链", en: "Stale Cascade", count: staleCount },
-            { id: "falsified", zh: "已证伪冲击域", en: "Falsified Blast", count: falsifiedCount },
-            { id: "unverified", zh: "缺 @source 决策", en: "Unverified", count: unverifiedCount },
-            { id: "hubs", zh: "高扇出枢纽", en: "Bottleneck Hubs", count: hubsCount },
+            { id: "all", icon: Icons.radar, zh: "全部节点", en: "All Nodes", count: allRiskCount },
+            { id: "stale", icon: Icons.chainBroken, zh: "Stale 牵连链", en: "Stale Cascade", count: staleCount },
+            { id: "falsified", icon: Icons.octagonAlert, zh: "已证伪冲击域", en: "Falsified Blast", count: falsifiedCount },
+            { id: "unverified", icon: Icons.fileWarning, zh: "缺 @source 决策", en: "Unverified", count: unverifiedCount },
+            { id: "hubs", icon: Icons.networkHub, zh: "高扇出枢纽", en: "Bottleneck Hubs", count: hubsCount },
           ];
 
           container.innerHTML = `
@@ -447,6 +436,7 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
                     (f) => `
                   <button type="button" class="ks-btn ks-risk-filter-btn ${activeRiskFilter === f.id ? "active" : ""}" data-risk-dock-filter="${f.id}" data-tone="${f.id}">
                     <span class="ks-plugin-status-dot" data-slot="badge-dot" data-tone="${f.id}"></span>
+                    <span class="ks-icon">${f.icon}</span>
                     <span>${lang === "zh" ? f.zh : f.en}</span>
                     <span class="ks-risk-filter-count">${f.count}</span>
                   </button>
@@ -456,7 +446,7 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
               </div>
               <div class="ks-plugin-dock-actions">
                 <button type="button" class="ks-btn" id="risk-dock-open-drawer-btn">
-                  <span class="ks-icon">${Icons.fileText}</span>
+                  <span class="ks-icon">${Icons.shieldAlert}</span>
                   <span>${lang === "zh" ? "打开审计报告" : "Audit Report"}</span>
                 </button>
               </div>
@@ -552,15 +542,15 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
           <div class="ks-plugin-drawer-wrap">
             <div class="ks-plugin-kpi-row">
               <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "critical" ? "active" : ""}" data-audit-kpi-filter="critical">
-                <span class="ks-plugin-kpi-label">${lang === "zh" ? "高危节点 (Critical)" : "Critical Nodes"}</span>
+                <span class="ks-plugin-kpi-label"><span class="ks-icon" data-tone="danger">${Icons.octagonAlert}</span><span>${lang === "zh" ? "高危节点 (Critical)" : "Critical Nodes"}</span></span>
                 <span class="ks-plugin-kpi-val" data-tone="danger">${critCount}</span>
               </button>
               <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "warning" ? "active" : ""}" data-audit-kpi-filter="warning">
-                <span class="ks-plugin-kpi-label">${lang === "zh" ? "脆弱/待补强 (Warning)" : "Warnings"}</span>
+                <span class="ks-plugin-kpi-label"><span class="ks-icon" data-tone="warning">${Icons.alertTriangle}</span><span>${lang === "zh" ? "脆弱/待补强 (Warning)" : "Warnings"}</span></span>
                 <span class="ks-plugin-kpi-val" data-tone="warning">${warnCount}</span>
               </button>
               <button type="button" class="ks-plugin-kpi-box ${auditKpiFilter === "all" ? "active" : ""}" data-audit-kpi-filter="all">
-                <span class="ks-plugin-kpi-label">${lang === "zh" ? "总扫描节点 (全部)" : "Total Scanned"}</span>
+                <span class="ks-plugin-kpi-label"><span class="ks-icon">${Icons.gauge}</span><span>${lang === "zh" ? "总扫描节点 (全部)" : "Total Scanned"}</span></span>
                 <span class="ks-plugin-kpi-val">${allSorted.length}</span>
               </button>
             </div>
@@ -646,7 +636,7 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
                                 ${downstreamPillsHtml}
                                 <div class="ks-plugin-audit-cta-row">
                                   <button type="button" class="ks-btn" data-audit-spotlight-node="${escapePluginHtml(item.cleanId)}">
-                                    <span class="ks-icon">${Icons.target}</span>
+                                    <span class="ks-icon">${Icons.spotlight}</span>
                                     <span>${lang === "zh" ? "聚光下游影响链" : "Spotlight Blast Radius"}</span>
                                   </button>
                                   <button type="button" class="ks-btn" data-audit-jump-doc="${escapePluginHtml(item.cleanId)}">
@@ -803,7 +793,7 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
       ctx.registerRightDrawerTab({
         id: "risk-radar",
         title: { zh: "风险审计", en: "Risk Audit" },
-        icon: "alertTriangle",
+        icon: "shieldAlert",
         order: 30,
         renderHeaderActions: (container, _snap, lang) => {
           container.innerHTML = `
@@ -961,7 +951,7 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
       ctx.registerCanvasToolbarItem({
         id: "ext.risk-radar.toolbar",
         label: { zh: "风险聚光", en: "Risk Radar" },
-        icon: "alertTriangle",
+        icon: "spotlight",
         active: () => isRadarSpotlightCurrentlyActive(),
         onClick: () => {
           if (isRadarSpotlightCurrentlyActive()) {
@@ -1035,7 +1025,7 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
       ctx.registerDocHeaderAction({
         id: "ext.risk-radar.doc-action",
         label: { zh: "审计当前卷宗", en: "Audit Doc" },
-        icon: "alertTriangle",
+        icon: "shieldAlert",
         onClick: () => {
           ctx.ui.activateRightDrawerTab("risk-radar", "temporary");
         },
@@ -1046,7 +1036,7 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
         id: "ext.risk-radar.sidebar-action",
         targetTabId: "docs",
         label: { zh: "风险扫描", en: "Risk Scan" },
-        icon: "alertTriangle",
+        icon: "radar",
         onClick: () => {
           ctx.ui.activateSidebarTab("risk-radar");
         },

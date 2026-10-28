@@ -31,6 +31,7 @@ import {
   reassembleMarkdownFrontmatterAndBody,
   splitMarkdownFrontmatterAndBody,
 } from "./frontmatterParser.ts";
+import { renderEntityGazeAvatarHtml } from "./entityAvatar.ts";
 import { Icons } from "./icons.ts";
 import type {
   AppRuntimeMode,
@@ -6398,12 +6399,18 @@ function syncWorkspaceUi() {
           ? `${activeCount} 有效 · ${staleCount} 待复核 · ${falsifiedCount} 已失效`
           : `${activeCount} Active · ${staleCount} Stale · ${falsifiedCount} Falsified`;
 
+      const countTierClass = isSource
+        ? "is-source-ref"
+        : f.kind === "principle"
+          ? "is-principle-count"
+          : "is-case-count";
+
       return `<li class="tree-item kind-${escapeHtml(f.kind)} ${isActive ? "active" : ""}" title="${escapeHtml(f.title)} (${escapeHtml(scopedPath)})" data-rel-path="${escapeHtml(f.rel_path)}" data-scoped-path="${escapeHtml(scopedPath)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${escapeHtml(statsText)}">
         <span class="tree-icon">${iconSvg}</span>
         <div class="tree-meta">
           <div class="tree-title-row">
             <div class="tree-title" title="${escapeHtml(f.title)}">${escapeHtml(f.title)}</div>
-            <span class="tree-node-count ${isSource ? "is-source-ref" : ""}">${countBadge}</span>
+            <span class="tree-node-count ${countTierClass}">${countBadge}</span>
           </div>
           <div class="tree-path">${escapeHtml(scopedPath)}</div>
         </div>
@@ -6417,7 +6424,7 @@ function syncWorkspaceUi() {
     const groupsHtml: string[] = [];
     if (caseFiles.length > 0) {
       groupsHtml.push(
-        `<li class="tree-group-header"><span>${escapeHtml(t("sidebar.groupCases"))}</span><span class="tree-group-count">${caseFiles.length}</span></li>`,
+        `<li class="tree-group-header case-tier"><span>${escapeHtml(t("sidebar.groupCases"))}</span><span class="tree-group-count">${caseFiles.length}</span></li>`,
         ...caseFiles.map(renderFileItem),
       );
     }
@@ -6562,7 +6569,7 @@ function syncWorkspaceUi() {
             : `${Math.max(1, caseSet.size)} Docs · ${activeCnt} Active${falsifiedCnt > 0 ? ` · ${falsifiedCnt} Falsified` : ""}`;
         return `<button class="entity-chip ${active ? "active" : ""}" title="@${escapeHtml(name)} (${refCount} nodes)" data-entity="${escapeHtml(name)}" data-ref-count="${refCount}">
           <div class="entity-chip-top">
-            <span class="entity-chip-name">${Icons.user}<span>@${escapeHtml(name)}</span></span>
+            <span class="entity-chip-name">${renderEntityGazeAvatarHtml(name, 20)}<span>@${escapeHtml(name)}</span></span>
             <span class="entity-chip-count">${refCount}</span>
           </div>
           <div class="entity-chip-sub">${escapeHtml(subText)}</div>
@@ -8118,7 +8125,7 @@ function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
     if (!q || ent.toLowerCase().includes(q)) {
       out.push({
         key: `m-ent:${ent}`,
-        icon: Icons.user,
+        icon: renderEntityGazeAvatarHtml(ent, 16),
         label: `@${ent}`,
         desc: t("agent.mentionEntity"),
         apply: () =>

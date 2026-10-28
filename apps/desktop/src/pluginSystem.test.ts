@@ -2708,8 +2708,9 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
   const falsifiedSummary = dockExt.resolveSummary?.(snap, "zh");
   assert.ok(
     falsifiedSummary?.pillText.includes("证伪") &&
-      falsifiedSummary?.summaryText.includes("#node-beta"),
-    "Bottom dock summary pill must reflect the active Falsified filter",
+      falsifiedSummary?.summaryText === "" &&
+      falsifiedSummary?.metrics?.some((m) => m.includes("匹配")),
+    "Bottom dock summary pill must reflect the active Falsified filter with simplified metrics-only statistics",
   );
 
   const betaNode = snap.scene!.nodes.find((n) => n.node_id === "#node-beta")!;
@@ -2730,6 +2731,28 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
   assert.ok(
     unvBadges.some((b) => b.badgeText?.startsWith("NO @SRC ·")),
     "Canvas node decorator must show NO @SRC badge when unverified filter is active",
+  );
+
+  // Verify semantic icons and deterministic DiceBear Gaze entity avatars
+  const { renderEntityGazeAvatarHtml, renderEntityGazeAvatarSvg } = await import(
+    "./entityAvatar.ts"
+  );
+  const avatarA1 = renderEntityGazeAvatarSvg("Elena", 20);
+  const avatarA2 = renderEntityGazeAvatarSvg("@Elena", 20);
+  const avatarB = renderEntityGazeAvatarSvg("Marcus", 20);
+  assert.strictEqual(
+    avatarA1,
+    avatarA2,
+    "Same entity name (with or without leading @) must produce byte-identical Gaze SVG",
+  );
+  assert.notStrictEqual(
+    avatarA1,
+    avatarB,
+    "Different entity names must produce distinct Gaze SVG avatars",
+  );
+  assert.ok(
+    renderEntityGazeAvatarHtml("Elena", 20).includes('data-avatar-style="dicebear-gaze"'),
+    "Entity avatar HTML wrapper must carry data-avatar-style=dicebear-gaze",
   );
 });
 

@@ -263,7 +263,7 @@ The system enforces a strict separation between **Chromatic Data** and **Quiet C
 - Warm parchment-ivory text (`{colors.on-dark}` — `#faf9f5`) on warm charcoal-obsidian surfaces (`{colors.surface-dark-elevated}` — `#1c1b19`), eliminating harsh blue-light eye strain.
 - High-contrast Warm Ivory primary CTA (`{colors.primary}` — `#faf9f5` with `{colors.on-primary}` — `#141413` ink) inside dark modals, paired with borderless ghost secondary buttons.
 - Editorial typography pairing: literary serif/humanist display headers (`{typography.display-md}`, `{typography.title-md}`) with clean humanist sans (`StyreneB` / `Inter`) for controls and `JetBrains Mono` (`{typography.code}`) for bi-temporal timestamps, slugs, and AST tokens.
-- Recessed neutral segmented controls (`{component.segmented-track}`) where semantic identity is communicated via a single `6px` status dot (`{colors.success}` for Cases, `{colors.accent-indigo}` for Sources) rather than neon glowing borders.
+- Recessed neutral segmented controls (`{component.segmented-track}`) where semantic identity is communicated via a single `6px` status dot (`{colors.accent-sky}` for Cases / 核心文档, `{colors.accent-indigo}` for Sources / 随写与来源) rather than neon glowing borders.
 - Unified inline prefix/suffix path wells (`{component.input-affix-group}`) that embed `cases/` or `sources/` and `.md` directly into the input geometry instead of floating redundant colored badges above inputs.
 - Border radius hierarchy: `{rounded.sm}` (`6px`) for compact toolbar/sidebar buttons and segmented tabs, `{rounded.md}` (`8px`) for inputs and primary dialog CTAs, `{rounded.xl}` (`14px`) for modal dialog cards.
 
@@ -276,7 +276,7 @@ The system enforces a strict separation between **Chromatic Data** and **Quiet C
 - **Brand Coral** (`{colors.brand-coral}` — `#cc785c`): Anthropic-inspired warm terracotta accent reserved for AI copilot weave indicators and featured editorial callouts.
 - **Brand Coral Active** (`{colors.brand-coral-active}` — `#a9583e`): Pressed variant of the terracotta accent.
 - **Accent Indigo** (`{colors.accent-indigo}` — `#818cf8`): Semantic marker for `sources/*.md` free-writing manuscripts and `@source` provenance citations.
-- **Accent Sky** (`{colors.accent-sky}` — `#38bdf8`): Semantic marker for `what-if/*` counterfactual branches and `@entity` tags.
+- **Accent Sky** (`{colors.accent-sky}` — `#38bdf8`): Semantic marker for `cases/*.md` core structured documents (`核心文档`), `what-if/*` counterfactual branches, and `@entity` tags.
 - **Accent Amber** (`{colors.accent-amber}` — `#f59e0b`): Semantic marker for `principles/*.md`, historical time-slice playback, and `stale` cascade warnings.
 
 ### Surface

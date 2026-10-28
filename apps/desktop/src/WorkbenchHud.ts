@@ -83,6 +83,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
   const mcpScope = snapshot.system_tray?.mcp_project_scope ?? "all";
   const trayBadgeMode = snapshot.system_tray?.tray_icon_status_mode ?? "none";
   const trayShowMenuStatus = Boolean(snapshot.system_tray?.tray_menu_show_status);
+  const isByokReady = Boolean(snapshot.byok?.byok_configured ?? snapshot.byok?.effective_config?.enabled);
 
   return `
 <div class="keystone-obsidian-ide" data-ui-library="shadcn-editorial-obsidian" data-zero-left-border-highlight="true" data-plugin-architecture="plugin-first-microkernel" data-plugin-slots="sidebar,bottom-dock,right-drawer,canvas,editor,agent,toolbar,overview" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}" data-stage-mode="canvas" data-app-runtime-mode="${runtimeMode}" data-system-tray="builtin-headless-mcp" data-world-profile="${worldProfile}" data-epistemic-funnel="sources-cases-principles" data-i18n-support="zh-CN,en-US">
@@ -158,14 +159,16 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
     <aside class="obsidian-left-sidebar hud-case-drawer" id="obsidian-sidebar" data-sidebar-hover-tooltip="true" data-sidebar-resizable="180-420" data-sidebar-tab="docs">
       <div class="sidebar-resize-handle" id="sidebar-resize-handle"></div>
       <section class="vault-explorer-section sidebar-tab-panel sidebar-primary-docs" data-tab-panel="docs">
-        <h3>PROJECT DOCS</h3>
-        <div class="sidebar-doc-actions">
-          <button type="button" data-ipc="create_source_file" id="new-source-btn">+ Source Note</button>
-          <button type="button" data-ipc="create_markdown_file" id="new-case-btn">+ Case Doc</button>
-          <button type="button" class="ks-sidebar-action-btn ks-ai-convert-btn" id="ai-convert-sources-btn" data-action="ai-convert-sources" title="使用 AI 自动将源文件 (sources/*.md) 转化为结构化卷宗 (cases/*.md)">
-            <svg class="ks-svg-icon" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>
-            <span data-i18n="sidebar.aiConvert">AI 转化</span>
-          </button>
+        <div class="sidebar-section-header" data-overflow-x="scroll-hidden">
+          <h3 class="sidebar-header-label">PROJECT DOCS</h3>
+          <div class="sidebar-doc-actions ks-sidebar-action-group" data-overflow-x="scroll-hidden">
+            <button type="button" data-ipc="create_source_file" id="new-source-btn">+ Source Note</button>
+            <button type="button" data-ipc="create_markdown_file" id="new-case-btn">+ Case Doc</button>
+            <button type="button" class="ks-sidebar-action-btn ks-ai-convert-btn" id="ai-convert-sources-btn" data-action="ai-convert-sources" data-byok-ready="${isByokReady ? "true" : "false"}" ${isByokReady ? "" : "disabled"} aria-disabled="${isByokReady ? "false" : "true"}" aria-expanded="false" aria-controls="ai-convert-confirm-popover" title="${isByokReady ? "使用 AI 自动将源文件 (sources/*.md) 转化为结构化卷宗 (cases/*.md)" : "请先配置内置 AI 模型 (BYOK) 后使用 AI 转化"}">
+              <svg class="ks-svg-icon" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>
+              <span data-i18n="sidebar.aiConvert">AI 转化</span>
+            </button>
+          </div>
         </div>
         <ul class="vault-file-list">${fileListHtml}</ul>
       </section>
@@ -415,6 +418,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
 
   <div class="ks-sidebar-tooltip" id="ks-sidebar-tooltip" role="tooltip"></div>
   <div class="ks-right-drawer-tooltip" id="ks-right-drawer-tooltip" role="tooltip"></div>
+  <div class="ai-convert-confirm-popover" id="ai-convert-confirm-popover" role="dialog" aria-modal="false" data-confirm-open="false" hidden></div>
   <div class="ks-modal-backdrop" id="create-project-modal" data-project-mode-selector="humanistic-cards" data-active-theme-tab="universal">
     <form class="ks-modal-card" id="create-project-form">
       <div class="ks-modal-header">

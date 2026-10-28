@@ -13,10 +13,12 @@ import {
   classifyImportedFile,
   computeMarkdownLineDiff,
   computeNodeBranchFocusProfile,
+  computeNodeCanvasLayerRank,
   computeProjectSpatialLayout,
   computeWhatIfSwimlaneOffsets,
   evaluateAiConversionPlan,
   extractNodeIdAtCursorLine,
+  isAiConversionReady,
   planBatchProjectImport,
   rasterizeNodeCardToRgba8,
   reassembleMarkdownFrontmatterAndBody,
@@ -28,8 +30,10 @@ import {
   resolveWhatIfBranchVisualToken,
   scanKeystoneLineTokens,
   setActiveEditorDomainMode,
+  shouldExpandNodeDetailCard,
   shouldShowNodeInBranchView,
   splitMarkdownFrontmatterAndBody,
+  stepAiConvertConfirmPopoverState,
   stepWhatIfViewState,
   transformImportedMarkdownToProjectFiles,
   WHAT_IF_BRANCH_PALETTES,
@@ -3961,6 +3965,191 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 8 scenario cards, s
   assert.ok(exportFullPkg.files.some((f) => f.relPath === "assets/checkup-2026.png" && f.category === "non_md_asset" && f.isBinaryAsset));
   assert.ok(exportFullPkg.files.some((f) => f.relPath === ".keystone/export-manifest.json" && f.category === "manifest_json"));
 });
+
+test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, case sky-blue key color, and entity-selected node focus z-layer elevation", () => {
+  const hud = renderWorkbenchHudHtml({
+    vault_name: "proj-atlas-growth",
+    active_mode: "decision_os",
+    active_dimension: "3d",
+    active_theme_id: "maquette",
+    active_branch_id: "main",
+    show_what_if_overlay: false,
+    what_if_branches: [],
+    scrubber_timestamp: null,
+    highlighted_entity: "W女士",
+    active_file_path: "cases/2025-w-partnership.md",
+    active_file_content: "# Partnership",
+    vault_files: [
+      { rel_path: "sources/kickoff.md", id: "kickoff", kind: "source", title: "Kickoff" },
+      { rel_path: "cases/2025-w-partnership.md", id: "2025-w-partnership", kind: "case", title: "Partnership" },
+    ],
+    entity_names: ["W女士"],
+    cases: [],
+    recent_mutations: [],
+    latest_frame: {
+      frame_time_micros: 2100,
+      node_count: 8,
+      edge_count: 7,
+      vertex_count: 240,
+      max_anchor_drift_error: 0,
+      active_visible_nodes_at_scrubber: 8,
+      restored_falsified_nodes_at_scrubber: 0,
+      active_theme_id: "maquette",
+      active_dimension: "3d",
+    },
+  });
+
+  // 1. 1st sidebar tab (`docs`) top bar supports horizontal overflow scrolling
+  assert.ok(
+    hud.includes('class="sidebar-section-header" data-overflow-x="scroll-hidden"') &&
+      hud.includes('class="sidebar-doc-actions ks-sidebar-action-group" data-overflow-x="scroll-hidden"'),
+    "Sidebar doc actions bar must declare data-overflow-x=\"scroll-hidden\" for horizontal scrolling",
+  );
+
+  // 2. `#ai-convert-sources-btn` is disabled when BYOK is unconfigured and wired to `#ai-convert-confirm-popover`
+  assert.ok(
+    hud.includes('id="ai-convert-sources-btn"') &&
+      hud.includes('data-byok-ready="false"') &&
+      hud.includes('aria-controls="ai-convert-confirm-popover"'),
+    "AI convert button must reflect BYOK readiness and control #ai-convert-confirm-popover",
+  );
+  assert.ok(
+    hud.includes('id="ai-convert-confirm-popover"') &&
+      hud.includes('data-confirm-open="false"'),
+    "Workbench HUD must mount #ai-convert-confirm-popover at root level",
+  );
+
+  // Verify `isAiConversionReady` and `stepAiConvertConfirmPopoverState`
+  assert.equal(isAiConversionReady(null), false);
+  assert.equal(isAiConversionReady({ byok_configured: false }), false);
+  assert.equal(
+    isAiConversionReady({
+      byok_config: { enabled: true, api_key: "sk-test-123", models: ["gpt-4.1"] },
+    }),
+    true,
+  );
+  assert.equal(
+    isAiConversionReady({
+      byok_config: { enabled: false, api_key: "sk-test-123", models: ["gpt-4.1"] },
+    }),
+    false,
+  );
+
+  const samplePlan = {
+    targets: [
+      {
+        sourceRelPath: "sources/kickoff.md",
+        caseRelPath: "cases/kickoff.md",
+        slug: "kickoff",
+        title: "Kickoff",
+        sourceContent: "# Kickoff",
+        generatedCaseContent: "# Kickoff\n- [记录] #f-01 Kickoff",
+        alreadyExists: true,
+      },
+    ],
+    conflictCasePaths: ["cases/kickoff.md"],
+    newCasePaths: [],
+  };
+
+  let popState = stepAiConvertConfirmPopoverState(
+    { isOpen: false, byokReady: false, targetCount: 0, conflictCount: 0, newCount: 0 },
+    { type: "toggle", byokReady: false, plan: samplePlan },
+  );
+  assert.equal(
+    popState.isOpen,
+    false,
+    "Popover must never open when AI BYOK configuration is not ready",
+  );
+
+  popState = stepAiConvertConfirmPopoverState(popState, {
+    type: "toggle",
+    byokReady: true,
+    plan: samplePlan,
+  });
+  assert.equal(popState.isOpen, true, "Popover opens on click when BYOK is configured");
+  assert.equal(popState.targetCount, 1);
+  assert.equal(popState.conflictCount, 1);
+
+  popState = stepAiConvertConfirmPopoverState(popState, { type: "confirm" });
+  assert.equal(popState.isOpen, false, "Popover closes after secondary confirmation");
+
+  // 3. Entity selection + clicked node focus z-layer elevation (`computeNodeCanvasLayerRank`)
+  // When an entity is selected in the 2nd tab, all related nodes expand (`expandMix = 1.0`).
+  // Clicking one node to focus it must elevate its z-layer strictly above unselected entity-expanded nodes.
+  assert.equal(
+    shouldExpandNodeDetailCard({
+      isSelectable: true,
+      isHovered: false,
+      isSelected: false,
+      isShiftPinned: false,
+      isHighlightedEntity: true,
+    }),
+    true,
+  );
+  const unselectedEntityExpandedRank = computeNodeCanvasLayerRank({
+    isSelectable: true,
+    expandMix: 1.0,
+    isHighlightedEntity: true,
+    isSelected: false,
+    isFocused: false,
+    isHovered: false,
+    spotMix: 0.0,
+  });
+  const clickedFocusedNodeRank = computeNodeCanvasLayerRank({
+    isSelectable: true,
+    expandMix: 1.0,
+    isHighlightedEntity: true,
+    isSelected: true,
+    isFocused: true,
+    isHovered: false,
+    spotMix: 1.0,
+  });
+  const selectedSecondaryNodeRank = computeNodeCanvasLayerRank({
+    isSelectable: true,
+    expandMix: 1.0,
+    isHighlightedEntity: true,
+    isSelected: true,
+    isFocused: false,
+    isHovered: false,
+    spotMix: 1.0,
+  });
+  const hoveredNodeRank = computeNodeCanvasLayerRank({
+    isSelectable: true,
+    expandMix: 1.0,
+    isHighlightedEntity: true,
+    isSelected: false,
+    isFocused: false,
+    isHovered: true,
+    spotMix: 0.5,
+  });
+  const collapsedBackgroundNodeRank = computeNodeCanvasLayerRank({
+    isSelectable: true,
+    expandMix: 0.0,
+    isHighlightedEntity: false,
+    isSelected: false,
+    isFocused: false,
+    isHovered: false,
+    spotMix: 0.0,
+  });
+
+  assert.ok(
+    clickedFocusedNodeRank > selectedSecondaryNodeRank,
+    "Primary focused node must rank above secondary selected nodes",
+  );
+  assert.ok(
+    selectedSecondaryNodeRank > hoveredNodeRank,
+    "Selected nodes must rank above hovered unselected nodes",
+  );
+  assert.ok(
+    hoveredNodeRank > unselectedEntityExpandedRank,
+    "Hovered node must rank above unselected entity-expanded nodes",
+  );
+  assert.ok(
+    unselectedEntityExpandedRank > collapsedBackgroundNodeRank,
+    "Entity-expanded nodes must rank above collapsed background nodes",
+  );
+});
+
 
 
 

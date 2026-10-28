@@ -2562,27 +2562,75 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
   highRiskAction.onClick();
   assert.strictEqual(highRiskAction.active?.(), false);
 
-  // 2. Right Drawer (`risk-radar`): inline accordion expansion inside `.ks-plugin-rank-item`
+  // 2. Right Drawer (`risk-radar`): inline accordion expansion inside `.ks-plugin-rank-item` with in-place toggle & scroll preservation
   const rightEntry = host.rightDrawerTabs.get("risk-radar");
   assert.ok(rightEntry, "Risk radar right drawer tab must be registered");
   const rightExt = rightEntry.ext;
   let renderedDrawerHtml = "";
+  let drawerInnerHtmlWriteCount = 0;
+  const mockWrapEl = { scrollTop: 148 };
+  const rowClickHandlers = new Map<string, (ev: { target: null }) => void>();
+  const mockRankRows = [
+    {
+      dataset: { rankNode: "node-alpha" },
+      expanded: true,
+      classList: {
+        toggle(_cls: string, force?: boolean) {
+          if (typeof force === "boolean") {
+            mockRankRows[0]!.expanded = force;
+          }
+        },
+      },
+      setAttribute() {},
+      addEventListener(_ev: string, fn: (ev: { target: null }) => void) {
+        rowClickHandlers.set("node-alpha", fn);
+      },
+    },
+    {
+      dataset: { rankNode: "node-beta" },
+      expanded: false,
+      classList: {
+        toggle(_cls: string, force?: boolean) {
+          if (typeof force === "boolean") {
+            mockRankRows[1]!.expanded = force;
+          }
+        },
+      },
+      setAttribute() {},
+      addEventListener(_ev: string, fn: (ev: { target: null }) => void) {
+        rowClickHandlers.set("node-beta", fn);
+      },
+    },
+  ];
   const mockDrawerContainer = {
+    dataset: {} as Record<string, string>,
     set innerHTML(val: string) {
       renderedDrawerHtml = val;
+      drawerInnerHtmlWriteCount += 1;
     },
     get innerHTML() {
       return renderedDrawerHtml;
     },
-    querySelectorAll() {
+    querySelector(sel: string) {
+      if (sel === ".ks-plugin-drawer-wrap" && drawerInnerHtmlWriteCount > 0) {
+        return mockWrapEl;
+      }
+      return null;
+    },
+    querySelectorAll(sel: string) {
+      if (sel === "[data-rank-node]") {
+        return mockRankRows;
+      }
       return [];
     },
   } as unknown as HTMLElement;
 
   rightExt.renderView!(mockDrawerContainer, snap, "zh");
+  assert.strictEqual(drawerInnerHtmlWriteCount, 1);
   assert.ok(
-    renderedDrawerHtml.includes('class="ks-plugin-rank-item expanded"'),
-    "Right drawer must expand the active risk item inline inside .ks-plugin-rank-item",
+    renderedDrawerHtml.includes('class="ks-plugin-rank-item expanded"') &&
+      renderedDrawerHtml.includes("ks-plugin-rank-detail-collapse"),
+    "Right drawer must expand the active risk item inline via 0fr->1fr .ks-plugin-rank-detail-collapse",
   );
   assert.ok(
     renderedDrawerHtml.includes("data-expanded-audit-for="),
@@ -2594,7 +2642,20 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
     "Separate top inspection card must be removed in favor of inline item expansion",
   );
 
-  // 3. Bottom Dock (`risk-radar`): spotlight filter differentiation & decorator badge sync
+  // Subsequent renderView with same risk data (e.g. triggered by selection change) must update in-place without overwriting innerHTML or resetting scrollTop
+  rightExt.renderView!(mockDrawerContainer, snap, "zh");
+  assert.strictEqual(
+    drawerInnerHtmlWriteCount,
+    1,
+    "Unchanged risk data must toggle .expanded in-place without rewriting innerHTML",
+  );
+  assert.strictEqual(
+    mockWrapEl.scrollTop,
+    148,
+    "Scroll position must be preserved across selection/expansion changes",
+  );
+
+  // 3. Bottom Dock (`risk-radar`): spotlight filter differentiation, decorator badge sync & no overflow audit item cards
   const dockEntry = host.bottomDockTabs.get("risk-radar");
   assert.ok(dockEntry, "Risk radar bottom dock tab must be registered");
   const dockExt = dockEntry.ext;
@@ -2625,9 +2686,14 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
 
   dockExt.renderPanel!(mockDockContainer, snap, "zh");
   assert.ok(
-    renderedDockHtml.includes("ks-risk-dock-well") &&
-      renderedDockHtml.includes("ks-risk-dock-node-card"),
-    "Bottom dock panel must render the matched-node preview well and node cards",
+    renderedDockHtml.includes("ks-risk-filter-count") &&
+      renderedDockHtml.includes("risk-dock-open-drawer-btn"),
+    "Bottom dock panel must render filter buttons with count badges and open-drawer action",
+  );
+  assert.strictEqual(
+    renderedDockHtml.includes("ks-risk-dock-node-card"),
+    false,
+    "Bottom dock Layer 2 must not render horizontal audit item preview cards (kept exclusively in right drawer)",
   );
 
   // Switch to 'falsified' filter (`#node-beta` is falsified & lacks @source citation)

@@ -305,9 +305,11 @@ export class PluginDomMounter {
         `[data-ribbon-tab="${ext.id}"], [data-sidebar-tab="${ext.id}"]`,
       );
       if (!btn) {
-        btn = document.createElement("button");
-        (btn as HTMLButtonElement).type = "button";
-        btn.className = "ribbon-icon ribbon-btn ks-plugin-ribbon-btn";
+        btn = document.createElement("div");
+        btn.className = "ribbon-icon ks-plugin-ribbon-btn";
+        btn.id = `ribbon-${ext.id}-btn`;
+        btn.setAttribute("role", "button");
+        btn.setAttribute("tabindex", "0");
         btn.dataset.ribbonTab = ext.id;
         btn.dataset.sidebarTab = ext.id;
         btn.dataset.pluginId = pluginId;
@@ -317,6 +319,7 @@ export class PluginDomMounter {
           this.env.activateSidebarTab(ext.id);
         });
       }
+      btn.classList.toggle("active", sidebarEl.getAttribute("data-sidebar-tab") === ext.id);
       this.insertTabButtonByOrder(ribbonEl, btn, orderVal, spacerEl);
       if (btn.title !== titleText) btn.title = titleText;
       const iconHtml = resolvePluginIconSvg(ext.icon);

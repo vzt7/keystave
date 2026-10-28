@@ -10275,6 +10275,30 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
     sendBtn.disabled = !isByokConfigured;
   }
 
+  const aiConvertBtnEl = document.getElementById("ai-convert-sources-btn") as HTMLButtonElement | null;
+  if (aiConvertBtnEl) {
+    aiConvertBtnEl.disabled = !isByokConfigured;
+    aiConvertBtnEl.setAttribute("data-byok-ready", readyAttr);
+    aiConvertBtnEl.setAttribute("aria-disabled", isByokConfigured ? "false" : "true");
+    aiConvertBtnEl.title = isByokConfigured
+      ? currentLang === "zh"
+        ? "使用 AI 自动将源文件 (sources/*.md) 转化为结构化卷宗 (cases/*.md)"
+        : "Auto-convert source notes (sources/*.md) into structured cases (cases/*.md)"
+      : currentLang === "zh"
+        ? "请先配置内置 AI 模型 (BYOK) 后使用 AI 转化"
+        : "Configure built-in AI model (BYOK) before using AI Convert";
+    if (!isByokConfigured) {
+      document.getElementById("ai-convert-confirm-popover")?.classList.remove("visible");
+      const pop = document.getElementById("ai-convert-confirm-popover");
+      if (pop) {
+        pop.hidden = true;
+        pop.setAttribute("data-confirm-open", "false");
+      }
+      aiConvertBtnEl.removeAttribute("data-confirm-active");
+      aiConvertBtnEl.setAttribute("aria-expanded", "false");
+    }
+  }
+
   const friendlyEffProvider = formatFriendlyProviderName(eff.provider);
 
   const pillLabel = document.getElementById("agent-model-pill-label");
@@ -13485,11 +13509,58 @@ function computeNodeDegreeStats(cleanId: string): { inDeg: number; outDeg: numbe
   return { inDeg, outDeg, total: inDeg + outDeg };
 }
 
+export interface NodeCanvasLayerRankInput {
+  isSelectable: boolean;
+  isOtherDoc?: boolean;
+  isSelected: boolean;
+  isFocused: boolean;
+  isHovered: boolean;
+  isHighlightedEntity?: boolean;
+  inSpotlight?: boolean;
+  expandMix: number;
+  spotMix?: number;
+}
+
+/**
+ * Computes the z-layer draw & hit-test rank for a canvas node (higher rank = drawn later on top & hit-tested first):
+ * - Focused (clicked) node (`isFocused = true`) always sits on the highest layer (`320+`) above all overlapping entity/expanded cards.
+ * - Multi-selected nodes (`isSelected = true`) sit right below the primary focused node (`240+`).
+ * - Hovered nodes (`isHovered = true`) sit above unselected expanded cards (`180+`).
+ * - Highlighted-entity expanded nodes (`isHighlightedEntity = true`) sit above rest nodes (`30+`).
+ */
+export function computeNodeCanvasLayerRank(params: NodeCanvasLayerRankInput): number {
+  const expand = Math.max(
+    0,
+    Math.min(1, Number.isFinite(params.expandMix) ? params.expandMix : 0),
+  );
+  const spot = Math.max(
+    0,
+    Math.min(1, Number.isFinite(params.spotMix ?? 1) ? (params.spotMix ?? 1) : 1),
+  );
+  if (!params.isSelectable || params.isOtherDoc) {
+    return expand * 0.1;
+  }
+  if (params.isFocused) {
+    return 320 + (params.isHovered ? 30 : 0) + expand * 10 + spot * 2;
+  }
+  if (params.isSelected) {
+    return 240 + (params.isHovered ? 25 : 0) + expand * 10 + spot * 2;
+  }
+  if (params.isHovered) {
+    return 180 + expand * 10 + spot * 2;
+  }
+  if (params.isHighlightedEntity) {
+    return 30 + (params.inSpotlight !== false ? 8 : 0) + expand * 10 + spot * 2;
+  }
+  return 10 + (params.inSpotlight !== false ? 4 : 0) + expand * 8 + spot * 2;
+}
+
 /**
  * Determines whether a node's full detail card should be expanded on the canvas:
  * - Hovering a node (`isHovered = true`) expands its detail card; moving the pointer away (`isHovered = false`)
- *   automatically closes it unless the node was pinned via `Shift + Click`.
- * - Normal click (`isSelected = true`, `isShiftPinned = false`) does NOT pin the detail card open once hover leaves.
+ *   automatically closes it unless the node was pinned via `Shift + Click` or belongs to an active entity filter.
+ * - Normal click (`isSelected = true`, `isShiftPinned = false`) does NOT pin the detail card open once hover leaves,
+ *   unless an entity filter is active (`isHighlightedEntity = true`).
  * - `Shift + Click` (`isSelected = true`, `isShiftPinned = true`) pins the detail card open (`常驻`) until dismissed.
  */
 export function shouldExpandNodeDetailCard(params: {
@@ -13497,9 +13568,16 @@ export function shouldExpandNodeDetailCard(params: {
   isHovered: boolean;
   isSelected: boolean;
   isShiftPinned: boolean;
+  isHighlightedEntity?: boolean;
 }): boolean {
   if (!params.isSelectable) return false;
-  return params.isHovered || (params.isSelected && params.isShiftPinned);
+  if (params.isHovered || (params.isSelected && params.isShiftPinned)) {
+    return true;
+  }
+  if (params.isHighlightedEntity) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -16147,14 +16225,17 @@ function render2DWorkflowScene(
     nodeEmphasisMixMap.set(`2d::${cleanId}::${n.branch_id}`, nextEmphMix);
 
     const prevExpandMix = nodeInfoExpandMap.get(`2d::${cleanId}::${n.branch_id}`) ?? 0.0;
-    const targetExpandMix = shouldExpandNodeDetailCard({
-      isSelectable: scopeInfo.isSelectable,
-      isHovered,
-      isSelected,
-      isShiftPinned,
-    })
-      ? 1.0
-      : 0.0;
+    const targetExpandMix =
+      shouldExpandNodeDetailCard({
+        isSelectable: scopeInfo.isSelectable,
+        isHovered,
+        isSelected,
+        isShiftPinned,
+        isHighlightedEntity,
+      }) ||
+      (Boolean(SNAP?.highlighted_entity) && isSelected)
+        ? 1.0
+        : 0.0;
     const nextExpandMix = prevExpandMix + (targetExpandMix - prevExpandMix) * 0.20;
     nodeInfoExpandMap.set(`2d::${cleanId}::${n.branch_id}`, nextExpandMix);
 
@@ -16835,7 +16916,41 @@ function render2DWorkflowScene(
           nodeWorkflowCoords.has(`${key}::main`)
         ),
     )
-    .sort((a, b) => a[1].expandMix - b[1].expandMix);
+    .sort((a, b) => {
+      const aClean = a[1].node.node_id.replace(/^#/, "");
+      const bClean = b[1].node.node_id.replace(/^#/, "");
+      const rankA = computeNodeCanvasLayerRank({
+        isSelectable: a[1].isSelectable,
+        isOtherDoc: a[1].isOtherDoc,
+        isSelected: !a[1].isOtherDoc && isNodeSelected(aClean),
+        isFocused: !a[1].isOtherDoc && aClean === selectedCleanId,
+        isHovered: !a[1].isOtherDoc && aClean === hoveredNodeId,
+        isHighlightedEntity: Boolean(
+          !a[1].isOtherDoc &&
+            SNAP?.highlighted_entity &&
+            a[1].node.content.includes(SNAP.highlighted_entity),
+        ),
+        inSpotlight: a[1].inSpotlight,
+        expandMix: a[1].expandMix,
+        spotMix: a[1].spotMix,
+      });
+      const rankB = computeNodeCanvasLayerRank({
+        isSelectable: b[1].isSelectable,
+        isOtherDoc: b[1].isOtherDoc,
+        isSelected: !b[1].isOtherDoc && isNodeSelected(bClean),
+        isFocused: !b[1].isOtherDoc && bClean === selectedCleanId,
+        isHovered: !b[1].isOtherDoc && bClean === hoveredNodeId,
+        isHighlightedEntity: Boolean(
+          !b[1].isOtherDoc &&
+            SNAP?.highlighted_entity &&
+            b[1].node.content.includes(SNAP.highlighted_entity),
+        ),
+        inSpotlight: b[1].inSpotlight,
+        expandMix: b[1].expandMix,
+        spotMix: b[1].spotMix,
+      });
+      return rankA - rankB;
+    });
 
   for (const [, item] of orderedWorkflowEntries) {
     const cleanId = item.node.node_id.replace(/^#/, "");
@@ -16905,8 +17020,13 @@ function render2DWorkflowScene(
 
     ctx.save();
     // Smooth spotlight, counterfactual branch focus & temporal presence alpha transition
+    // Selected/focused nodes always render at 100% full opacity on the top z-layer
     ctx.globalAlpha =
-      (isOtherDoc ? 0.28 : 0.18 + item.spotMix * 0.82) *
+      (isOtherDoc
+        ? 0.28
+        : isSelected
+          ? 1.0
+          : (hasSelection && SNAP?.highlighted_entity ? 0.12 : 0.18) + item.spotMix * 0.82) *
       item.temporalPresence *
       item.branchFocus.alphaMultiplier;
 
@@ -17626,7 +17746,9 @@ function render3DIsometricSandboxScene(
         isHovered,
         isSelected,
         isShiftPinned,
-      }) || isHighlightedEntity
+        isHighlightedEntity,
+      }) ||
+      (Boolean(SNAP?.highlighted_entity) && isSelected)
         ? 1.0
         : 0.0;
     const nextExpandMix = prevExpandMix + (targetExpandMix - prevExpandMix) * 0.20;
@@ -18519,10 +18641,42 @@ function render3DIsometricSandboxScene(
     ctx.restore();
   }
 
-  // Order caption pass so expanded/selected/hovered cards draw on top of rest pills
-  const captionModels = [...sortedModels].sort(
-    (a, b) => a[1].expandMix - b[1].expandMix || b[1].depth - a[1].depth,
-  );
+  // Order caption pass so focused/selected/hovered cards always draw on the highest z-layer above overlapping cards
+  const captionModels = [...sortedModels].sort((a, b) => {
+    const aClean = a[1].node.node_id.replace(/^#/, "");
+    const bClean = b[1].node.node_id.replace(/^#/, "");
+    const rankA = computeNodeCanvasLayerRank({
+      isSelectable: a[1].isSelectable,
+      isOtherDoc: !a[1].isSelectable,
+      isSelected: a[1].isSelectable && isNodeSelected(aClean),
+      isFocused: a[1].isSelectable && aClean === selectedCleanId,
+      isHovered: a[1].isSelectable && aClean === hoveredNodeId,
+      isHighlightedEntity: Boolean(
+        a[1].isSelectable &&
+          SNAP?.highlighted_entity &&
+          a[1].node.content.includes(SNAP.highlighted_entity),
+      ),
+      inSpotlight: a[1].inSpotlight,
+      expandMix: a[1].expandMix,
+      spotMix: a[1].spotMix,
+    });
+    const rankB = computeNodeCanvasLayerRank({
+      isSelectable: b[1].isSelectable,
+      isOtherDoc: !b[1].isSelectable,
+      isSelected: b[1].isSelectable && isNodeSelected(bClean),
+      isFocused: b[1].isSelectable && bClean === selectedCleanId,
+      isHovered: b[1].isSelectable && bClean === hoveredNodeId,
+      isHighlightedEntity: Boolean(
+        b[1].isSelectable &&
+          SNAP?.highlighted_entity &&
+          b[1].node.content.includes(SNAP.highlighted_entity),
+      ),
+      inSpotlight: b[1].inSpotlight,
+      expandMix: b[1].expandMix,
+      spotMix: b[1].spotMix,
+    });
+    return rankA - rankB || b[1].depth - a[1].depth;
+  });
   const nodePos3d = new Map<string, { wx: number; wy: number; wz: number }>();
   for (const [, item] of captionModels) {
     const cleanId = item.node.node_id.replace(/^#/, "");
@@ -18617,8 +18771,14 @@ function render3DIsometricSandboxScene(
 
     ctx.save();
     // Smooth spotlight, counterfactual branch focus & temporal presence alpha transition
+    // Selected/focused nodes always render at 100% full opacity on the top z-layer
+    const isNodeActivelySelected = !isOtherDoc && isNodeSelected(cleanId);
     ctx.globalAlpha =
-      (isOtherDoc ? 0.32 : 0.20 + item.spotMix * 0.80) *
+      (isOtherDoc
+        ? 0.32
+        : isNodeActivelySelected
+          ? 1.0
+          : (hasSelection && SNAP?.highlighted_entity ? 0.12 : 0.20) + item.spotMix * 0.80) *
       item.temporalPresence *
       item.branchFocus.alphaMultiplier;
 
@@ -19314,22 +19474,23 @@ function drawNodeSandboxCaption3D(
   const curX = -curW * 0.5;
   const curY = 0;
 
-  // Soft elevation shadow beneath expanding inspection plaque
-  ctx.fillStyle = `rgba(0, 0, 0, ${(0.20 + smoothExpand * 0.42).toFixed(3)})`;
-  drawRoundedRect(ctx, curX + 1.5, curY + 4.0, curW, curH, curR);
+  // Soft elevation shadow beneath expanding inspection plaque (boosted when focused over overlapping entity cards)
+  ctx.fillStyle = `rgba(0, 0, 0, ${(isFocused ? 0.42 + smoothExpand * 0.42 : 0.20 + smoothExpand * 0.42).toFixed(3)})`;
+  drawRoundedRect(ctx, curX + 1.5, curY + (isFocused ? 5.5 : 4.0), curW, curH, curR);
   ctx.fill();
 
+  const cardSurfaceAlpha = isFocused ? 0.99 : 0.84 + smoothExpand * 0.14;
   ctx.fillStyle =
     theme === "glass"
-      ? `rgba(14, 26, 44, ${(0.82 + smoothExpand * 0.15).toFixed(3)})`
+      ? `rgba(14, 26, 44, ${(isFocused ? 0.99 : 0.82 + smoothExpand * 0.15).toFixed(3)})`
       : theme === "tabletop"
-        ? `rgba(9, 12, 26, ${(0.85 + smoothExpand * 0.13).toFixed(3)})`
+        ? `rgba(9, 12, 26, ${(isFocused ? 0.99 : 0.85 + smoothExpand * 0.13).toFixed(3)})`
         : theme === "terrain"
-          ? `rgba(26, 18, 36, ${(0.84 + smoothExpand * 0.13).toFixed(3)})`
-          : `rgba(10, 15, 32, ${(0.84 + smoothExpand * 0.14).toFixed(3)})`;
+          ? `rgba(26, 18, 36, ${(isFocused ? 0.99 : 0.84 + smoothExpand * 0.13).toFixed(3)})`
+          : `rgba(10, 15, 32, ${cardSurfaceAlpha.toFixed(3)})`;
   ctx.strokeStyle =
     smoothExpand > 0.2 ? accent : isWhatIfNode && wiToken ? wiToken.badgeBorder : "rgba(255, 255, 255, 0.18)";
-  ctx.lineWidth = 0.85 + smoothExpand * 0.55;
+  ctx.lineWidth = (isFocused ? 1.35 : 0.85) + smoothExpand * 0.55;
   drawRoundedRect(ctx, curX, curY, curW, curH, curR);
   ctx.fill();
   if (isWhatIfNode && wiToken) {
@@ -21240,6 +21401,93 @@ export function evaluateAiConversionPlan(
   };
 }
 
+export interface AiConversionReadinessInput {
+  byok_configured?: boolean;
+  byok_config?: {
+    enabled?: boolean;
+    api_key?: string;
+    models?: string[];
+    model?: string;
+  } | null;
+  byok?: {
+    byok_configured?: boolean;
+    effective_config?: {
+      enabled?: boolean;
+      api_key?: string;
+      models?: string[];
+      model?: string;
+    } | null;
+  } | null;
+}
+
+export function isAiConversionReady(
+  snapshot: AiConversionReadinessInput | null | undefined,
+): boolean {
+  if (!snapshot) return false;
+  if (typeof snapshot.byok_configured === "boolean") {
+    return snapshot.byok_configured;
+  }
+  if (snapshot.byok && typeof snapshot.byok.byok_configured === "boolean") {
+    return snapshot.byok.byok_configured;
+  }
+  const cfg = snapshot.byok_config ?? snapshot.byok?.effective_config;
+  if (!cfg || cfg.enabled === false) return false;
+  const hasModels =
+    (Array.isArray(cfg.models) && cfg.models.some((m) => m.trim().length > 0)) ||
+    Boolean(cfg.model && cfg.model.trim().length > 0);
+  return Boolean(cfg.api_key && cfg.api_key.trim().length > 0 && hasModels);
+}
+
+export interface AiConvertConfirmPopoverState {
+  isOpen: boolean;
+  byokReady: boolean;
+  targetCount: number;
+  conflictCount: number;
+  newCount: number;
+}
+
+export type AiConvertConfirmPopoverAction =
+  | {
+      type: "toggle";
+      byokReady: boolean;
+      plan: Pick<AiConversionPlan, "targets" | "conflictCasePaths" | "newCasePaths">;
+    }
+  | {
+      type: "open";
+      byokReady: boolean;
+      plan: Pick<AiConversionPlan, "targets" | "conflictCasePaths" | "newCasePaths">;
+    }
+  | { type: "close" | "confirm" | "cancel" };
+
+export function stepAiConvertConfirmPopoverState(
+  prev: AiConvertConfirmPopoverState,
+  action: AiConvertConfirmPopoverAction,
+): AiConvertConfirmPopoverState {
+  if (action.type !== "toggle" && action.type !== "open") {
+    return {
+      ...prev,
+      isOpen: false,
+    };
+  }
+  if (!action.byokReady) {
+    return {
+      isOpen: false,
+      byokReady: false,
+      targetCount: action.plan.targets.length,
+      conflictCount: action.plan.conflictCasePaths.length,
+      newCount: action.plan.newCasePaths.length,
+    };
+  }
+  const nextOpen = action.type === "toggle" ? !prev.isOpen : true;
+  return {
+    isOpen: nextOpen,
+    byokReady: true,
+    targetCount: action.plan.targets.length,
+    conflictCount: action.plan.conflictCasePaths.length,
+    newCount: action.plan.newCasePaths.length,
+  };
+}
+
 export type ProjectExportScope = "sources_only" | "project_bundle" | "active_doc";
 
 export interface ProjectExportOptions {
@@ -22168,8 +22416,9 @@ if (typeof window !== "undefined") {
     };
   }
 
-  // Repeatable In-App AI Auto-Conversion Button (#ai-convert-sources-btn) & Overwrite Prompt Modal (#ai-convert-overwrite-modal)
-  const aiConvertBtn = document.getElementById("ai-convert-sources-btn");
+  // Repeatable In-App AI Auto-Conversion Button (#ai-convert-sources-btn), Secondary Confirm Popover (#ai-convert-confirm-popover), & Overwrite Prompt Modal (#ai-convert-overwrite-modal)
+  const aiConvertBtn = document.getElementById("ai-convert-sources-btn") as HTMLButtonElement | null;
+  const aiConvertConfirmPopoverEl = document.getElementById("ai-convert-confirm-popover");
   const aiConvertModal = document.getElementById("ai-convert-overwrite-modal");
   const closeAiConvertModalBtn = document.getElementById("close-ai-convert-modal-btn");
   const cancelAiConvertModalBtn = document.getElementById("cancel-ai-convert-modal-btn");
@@ -22181,6 +22430,28 @@ if (typeof window !== "undefined") {
   const aiConvertImportDirBtn = document.getElementById("ai-convert-import-dir-btn");
 
   let activeAiConversionPlan: AiConversionPlan | null = null;
+  let aiConvertPopoverState: AiConvertConfirmPopoverState = {
+    isOpen: false,
+    byokReady: false,
+    targetCount: 0,
+    conflictCount: 0,
+    newCount: 0,
+  };
+
+  const closeAiConvertConfirmPopover = (reason: "close" | "confirm" | "cancel" = "close") => {
+    aiConvertPopoverState = stepAiConvertConfirmPopoverState(aiConvertPopoverState, {
+      type: reason,
+    });
+    if (aiConvertConfirmPopoverEl) {
+      aiConvertConfirmPopoverEl.classList.remove("open");
+      aiConvertConfirmPopoverEl.setAttribute("data-confirm-open", "false");
+      aiConvertConfirmPopoverEl.hidden = true;
+    }
+    if (aiConvertBtn) {
+      aiConvertBtn.classList.remove("active");
+      aiConvertBtn.setAttribute("aria-expanded", "false");
+    }
+  };
 
   const renderAiConversionModalTargets = (plan: AiConversionPlan) => {
     if (aiConvertWarningEl) {
@@ -22207,6 +22478,7 @@ if (typeof window !== "undefined") {
     plan: AiConversionPlan,
     strategy: "overwrite" | "skip_existing",
   ) => {
+    closeAiConvertConfirmPopover("confirm");
     const projId = SNAP?.active_project_id || "default";
     const itemsToWrite =
       strategy === "skip_existing"
@@ -22234,18 +22506,116 @@ if (typeof window !== "undefined") {
     showToast(t("modal.aiConvertSuccessToast"), "AI CONVERT");
   };
 
-  aiConvertBtn?.addEventListener("click", () => {
+  const renderAndOpenAiConvertConfirmPopover = (plan: AiConversionPlan) => {
+    if (!aiConvertConfirmPopoverEl || !aiConvertBtn) return;
+    const rect = aiConvertBtn.getBoundingClientRect();
+    const popW = 284;
+    const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.left));
+    const top = Math.max(44, rect.bottom + 6);
+    aiConvertConfirmPopoverEl.style.left = `${Math.round(left)}px`;
+    aiConvertConfirmPopoverEl.style.top = `${Math.round(top)}px`;
+
+    const hasTargets = plan.targets.length > 0;
+    const hasConflicts = plan.conflictCasePaths.length > 0;
+    const canSkipExisting = hasConflicts && plan.newCasePaths.length > 0;
+    const previewHtml = hasTargets
+      ? `<div class="ai-convert-confirm-popover-meta">${plan.targets
+          .slice(0, 4)
+          .map(
+            (tItem) =>
+              `<div class="ai-convert-confirm-target-row"><span>${escapeHtml(tItem.sourceRelPath)} → ${escapeHtml(tItem.caseRelPath)}</span><span class="ks-file-badge ${tItem.alreadyExists ? "is-conflict" : "is-case"}">${tItem.alreadyExists ? "覆盖" : "新增"}</span></div>`,
+          )
+          .join("")}${plan.targets.length > 4 ? `<div class="ai-convert-confirm-target-row"><span>… 共 ${plan.targets.length} 个源文件</span></div>` : ""}</div>`
+      : "";
+
+    aiConvertConfirmPopoverEl.innerHTML = `
+      <div class="ai-convert-confirm-popover-header">
+        <span class="ai-convert-confirm-popover-dot" aria-hidden="true"></span>
+        <span>确认执行 AI 转化？</span>
+      </div>
+      <div class="ai-convert-confirm-popover-desc">${
+        hasTargets
+          ? `即将把当前项目的 <strong>${plan.targets.length}</strong> 个随写笔记 (<code>sources/*.md</code>) 转化为结构化核心文档 (<code>cases/*.md</code>)。`
+          : `当前项目暂无可转化的随写笔记 (<code>sources/*.md</code>)，可打开批量转化面板追加导入文件或目录。`
+      }</div>
+      ${previewHtml}
+      ${
+        hasConflicts
+          ? `<div class="ai-convert-confirm-popover-warning">检测到 ${plan.conflictCasePaths.length} 个同名核心文档已存在，确认继续将覆盖原文件（支持随时 Undo 回滚）。</div>`
+          : ""
+      }
+      <div class="ai-convert-confirm-popover-actions">
+        <button type="button" class="ai-convert-confirm-btn" data-ai-popover-action="cancel">取消</button>
+        <button type="button" class="ai-convert-confirm-btn" data-ai-popover-action="open-modal">详情 / 导入</button>
+        ${
+          canSkipExisting
+            ? `<button type="button" class="ai-convert-confirm-btn" data-ai-popover-action="skip-existing">仅新增 (${plan.newCasePaths.length})</button>`
+            : ""
+        }
+        ${
+          hasTargets
+            ? `<button type="button" class="ai-convert-confirm-btn is-primary" data-ai-popover-action="confirm">${hasConflicts ? "确认覆盖转化" : "确认转化"}</button>`
+            : ""
+        }
+      </div>
+    `;
+
+    aiConvertConfirmPopoverEl.hidden = false;
+    aiConvertConfirmPopoverEl.setAttribute("data-confirm-open", "true");
+    aiConvertConfirmPopoverEl.classList.add("open");
+    aiConvertBtn.classList.add("active");
+    aiConvertBtn.setAttribute("aria-expanded", "true");
+
+    aiConvertConfirmPopoverEl
+      .querySelector('[data-ai-popover-action="cancel"]')
+      ?.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        closeAiConvertConfirmPopover("cancel");
+      });
+    aiConvertConfirmPopoverEl
+      .querySelector('[data-ai-popover-action="open-modal"]')
+      ?.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        closeAiConvertConfirmPopover("close");
+        renderAiConversionModalTargets(plan);
+        aiConvertModal?.classList.add("open");
+      });
+    aiConvertConfirmPopoverEl
+      .querySelector('[data-ai-popover-action="skip-existing"]')
+      ?.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        void executeAiConversionTargets(plan, "skip_existing");
+      });
+    aiConvertConfirmPopoverEl
+      .querySelector('[data-ai-popover-action="confirm"]')
+      ?.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        void executeAiConversionTargets(plan, "overwrite");
+      });
+  };
+
+  aiConvertBtn?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    const byokReady = isAiConversionReady(SNAP);
+    if (!byokReady || aiConvertBtn.disabled) {
+      closeAiConvertConfirmPopover("close");
+      return;
+    }
     const projId = SNAP?.active_project_id || "default";
     if (SNAP?.active_file_path && SNAP?.active_file_content) {
       cacheProjectFileContent(projId, SNAP.active_file_path, SNAP.active_file_content);
     }
     const plan = evaluateAiConversionPlan(SNAP);
     activeAiConversionPlan = plan;
-    if (plan.requiresOverwriteConfirmation || plan.targets.length === 0) {
-      renderAiConversionModalTargets(plan);
-      aiConvertModal?.classList.add("open");
+    aiConvertPopoverState = stepAiConvertConfirmPopoverState(aiConvertPopoverState, {
+      type: "toggle",
+      byokReady,
+      plan,
+    });
+    if (aiConvertPopoverState.isOpen) {
+      renderAndOpenAiConvertConfirmPopover(plan);
     } else {
-      void executeAiConversionTargets(plan, "overwrite");
+      closeAiConvertConfirmPopover("close");
     }
   });
 
@@ -23131,8 +23501,34 @@ if (typeof window !== "undefined") {
       });
     }
   }
+  // Horizontal overflow wheel support for sidebar section headers & action bars
+  document
+    .querySelectorAll<HTMLElement>(
+      '.sidebar-section-header, .sidebar-doc-actions, [data-overflow-x="scroll-hidden"]',
+    )
+    .forEach((scrollBarEl) => {
+      scrollBarEl.addEventListener(
+        "wheel",
+        (ev: WheelEvent) => {
+          const maxScrollLeft = scrollBarEl.scrollWidth - scrollBarEl.clientWidth;
+          if (maxScrollLeft <= 1) return;
+          const delta = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
+          if (delta === 0) return;
+          scrollBarEl.scrollLeft += delta;
+          ev.preventDefault();
+        },
+        { passive: false },
+      );
+    });
+
   document.addEventListener("mousedown", (ev) => {
     const target = ev.target as HTMLElement | null;
+    if (aiConvertPopoverState.isOpen) {
+      const clickedAiTrigger = target?.closest("#ai-convert-sources-btn");
+      if (target && !aiConvertConfirmPopoverEl?.contains(target) && !clickedAiTrigger) {
+        closeAiConvertConfirmPopover("close");
+      }
+    }
     if (whatIfConfirmPopoverState.isOpen) {
       const popEl = document.getElementById("whatif-confirm-popover");
       const clickedTrigger = target?.closest("[data-whatif-promote], [data-whatif-discard]");
@@ -23262,6 +23658,10 @@ if (typeof window !== "undefined") {
           type: "close_tray_menu",
         });
         syncSystemTrayAndLightweightUi();
+        return;
+      }
+      if (aiConvertPopoverState.isOpen) {
+        closeAiConvertConfirmPopover("close");
         return;
       }
       if (whatIfConfirmPopoverState.isOpen) {

@@ -2328,15 +2328,25 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-bottom: 1px solid var(--border-hairline);
     white-space: nowrap;
     flex-shrink: 0;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    scroll-behavior: smooth;
+  }
+  .sidebar-section-header::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
   }
   .sidebar-header-label {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    min-width: 0;
+    flex-shrink: 0;
     white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .sidebar-count-pill {
     font-family: var(--font-mono);
@@ -2382,8 +2392,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     border-color: #363430;
   }
   .tree-item.kind-case.active {
-    border-color: rgba(16, 185, 129, 0.36);
-    background: rgba(16, 185, 129, 0.06);
+    border-color: rgba(56, 189, 248, 0.36);
+    background: rgba(56, 189, 248, 0.06);
   }
   .tree-item.kind-principle.active {
     border-color: rgba(245, 158, 11, 0.38);
@@ -2396,11 +2406,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .tree-icon { color: var(--text-muted); margin-top: 2px; flex-shrink: 0; transition: color 0.14s ease; }
   .tree-item.active .tree-icon { color: var(--text-primary); }
   .tree-item.kind-case .tree-icon {
-    color: #10b981;
+    color: #38bdf8;
   }
   .tree-item.kind-case:hover .tree-icon,
   .tree-item.kind-case.active .tree-icon {
-    color: #34d399;
+    color: #7dd3fc;
   }
   .tree-item.kind-principle .tree-icon {
     color: #f59e0b;
@@ -2464,7 +2474,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex-shrink: 0;
   }
   .tree-node-count.is-case-count::before {
-    background: #10b981;
+    background: #38bdf8;
   }
   .tree-node-count.is-principle-count::before {
     background: #f59e0b;
@@ -2504,10 +2514,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     flex-shrink: 0;
   }
   .tree-group-header.case-tier {
-    color: #6ee7b7;
+    color: #7dd3fc;
   }
   .tree-group-header.case-tier > span:first-child::before {
-    background: #10b981;
+    background: #38bdf8;
   }
   .tree-group-header.principle-tier {
     color: #fcd34d;
@@ -7871,6 +7881,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    flex-shrink: 0;
   }
   .ks-sidebar-action-btn {
     display: inline-flex;
@@ -7886,9 +7897,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
+    flex-shrink: 0;
     transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
   }
-  .ks-sidebar-action-btn:hover {
+  .ks-sidebar-action-btn:hover:not(:disabled) {
     background: #1c1b19;
     border-color: #363430;
     color: #faf9f5;
@@ -7903,7 +7915,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     background: #818cf8;
   }
   .ks-sidebar-action-dot.case {
-    background: #10b981;
+    background: #38bdf8;
   }
 
   .ks-modal-backdrop {
@@ -8488,10 +8500,10 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     transform: scale(1.15);
   }
   .ks-doc-kind-tab[data-doc-kind-tab="case"] .kind-dot {
-    background: #10b981;
+    background: #38bdf8;
   }
   .ks-doc-kind-tab[data-doc-kind-tab="case"].active .kind-dot {
-    box-shadow: 0 0 8px rgba(16, 185, 129, 0.55);
+    box-shadow: 0 0 8px rgba(56, 189, 248, 0.55);
   }
   .ks-doc-kind-tab[data-doc-kind-tab="source"] .kind-dot {
     background: #818cf8;
@@ -8864,14 +8876,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     white-space: nowrap;
   }
   .ks-file-badge.is-source {
+    color: #818cf8;
+    border-color: rgba(129, 140, 248, 0.28);
+    background: rgba(129, 140, 248, 0.08);
+  }
+  .ks-file-badge.is-case {
     color: #38bdf8;
     border-color: rgba(56, 189, 248, 0.28);
     background: rgba(56, 189, 248, 0.08);
-  }
-  .ks-file-badge.is-case {
-    color: #10b981;
-    border-color: rgba(16, 185, 129, 0.28);
-    background: rgba(16, 185, 129, 0.08);
   }
   .ks-file-badge.is-asset {
     color: #a78bfa;
@@ -8915,12 +8927,93 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     cursor: pointer;
   }
   .ks-ai-convert-btn {
-    color: #a7f3d0 !important;
-    border-color: rgba(16, 185, 129, 0.28) !important;
+    background: #141413;
+    border: 1px solid #262522;
+    color: #a09d96;
   }
-  .ks-ai-convert-btn:hover {
-    background: rgba(16, 185, 129, 0.12) !important;
-    border-color: rgba(16, 185, 129, 0.45) !important;
+  .ks-ai-convert-btn:hover:not(:disabled),
+  .ks-ai-convert-btn[data-confirm-active="true"]:not(:disabled) {
+    background: #1c1b19;
+    border-color: #363430;
+    color: #faf9f5;
+  }
+  .ks-ai-convert-btn:disabled,
+  .ks-ai-convert-btn[data-byok-ready="false"] {
+    opacity: 0.42;
+    cursor: not-allowed;
+    background: #111110;
+    border-color: #1e1d1a;
+    color: #6c6a64;
+  }
+  .ai-convert-confirm-popover {
+    position: fixed;
+    top: 84px;
+    left: 48px;
+    width: 316px;
+    background: #1c1b19;
+    border: 1px solid #363430;
+    border-radius: 10px;
+    padding: 11px 12px;
+    box-shadow: 0 18px 38px rgba(0, 0, 0, 0.86);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-4px);
+    transition:
+      opacity 0.14s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: 660;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .ai-convert-confirm-popover.visible {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+  }
+  .ai-convert-confirm-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ai-convert-confirm-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    background: #141413;
+    border: 1px solid #262522;
+    color: #d4d2ca;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    font-weight: 600;
+  }
+  .ai-convert-confirm-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #38bdf8;
+    flex-shrink: 0;
+  }
+  .ai-convert-confirm-title {
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    color: #faf9f5;
+    line-height: 1.35;
+  }
+  .ai-convert-confirm-desc {
+    font-size: 11px;
+    color: #a09d96;
+    line-height: 1.45;
+  }
+  .ai-convert-confirm-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    margin-top: 2px;
   }
   .ks-modal-footer {
     display: flex;
@@ -10350,16 +10443,16 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 
       <!-- Tab Panel 1: Full-Height Project Case Documents -->
       <section class="sidebar-tab-panel sidebar-primary-docs" data-tab-panel="docs">
-        <div class="sidebar-section-header">
+        <div class="sidebar-section-header" data-overflow-x="scroll-hidden">
           <span class="sidebar-header-label">
             <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_folder_2_line" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h3.8a2 2 0 0 1 1.6.8l1.2 1.6a1 1 0 0 0 .8.4h5.6A2.5 2.5 0 0 1 21 9.3v8.2a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z"/></svg>
             <span data-i18n="sidebar.docs">项目文档</span>
             <span class="sidebar-count-pill" id="sidebar-doc-count-pill">4</span>
           </span>
-          <span class="ks-sidebar-action-group">
+          <span class="ks-sidebar-action-group" data-overflow-x="scroll-hidden">
             <button type="button" class="ks-sidebar-action-btn" id="new-source-btn" title="新建自由随写或参考资料 (sources/*.md)"><i class="ks-sidebar-action-dot source"></i><span data-i18n="sidebar.newSource">+ 随写</span></button>
             <button type="button" class="ks-sidebar-action-btn" id="new-case-btn" title="新建结构化文档 (cases/*.md)"><i class="ks-sidebar-action-dot case"></i><span data-i18n="sidebar.newDoc">+ 文档</span></button>
-            <button type="button" class="ks-sidebar-action-btn ks-ai-convert-btn" id="ai-convert-sources-btn" data-action="ai-convert-sources" title="使用 AI 自动将源文件 (sources/*.md) 转化为结构化卷宗 (cases/*.md)">
+            <button type="button" class="ks-sidebar-action-btn ks-ai-convert-btn" id="ai-convert-sources-btn" data-action="ai-convert-sources" data-byok-ready="false" disabled aria-disabled="true" aria-expanded="false" aria-controls="ai-convert-confirm-popover" title="请先配置内置 AI 模型 (BYOK) 后使用 AI 转化">
               <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>
               <span data-i18n="sidebar.aiConvert">AI 转化</span>
             </button>
@@ -11222,6 +11315,8 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       </div>
     </div>
   </div>
+
+  <div class="ai-convert-confirm-popover" id="ai-convert-confirm-popover" role="dialog" aria-modal="false" data-confirm-open="false" hidden></div>
 
   <!-- Create New Project Modal -->
   <div class="ks-modal-backdrop" id="create-project-modal" data-project-mode-selector="humanistic-cards" data-active-theme-tab="universal">

@@ -16,14 +16,14 @@ Outputs inside `apps/desktop/src-tauri/icons/`:
   - `icon.ico`         (multi-resolution Windows ICO: 16, 24, 32, 48, 64, 128, 256)
   - `icon.svg`         (512x512 vector fallback aligned to the 824/1024 macOS HIG squircle grid)
 
-Also refreshes `KEYSTAVE_WINDOW_ICON_RGBA_64` in
-`apps/desktop/src-tauri/src/brand_icon_bitmaps.rs` while preserving
-`KEYSTAVE_TRAY_KS_ALPHA_36`.
+Also refreshes both bitmaps in `apps/desktop/src-tauri/src/brand_icon_bitmaps.rs`:
+  - `KEYSTAVE_TRAY_STACKED_ALPHA_64X36`: 64x-supersampled (512x288 -> 64x36) Optima Bold
+    two-line `KEY / STAVE` template alpha mask for the macOS Menu Bar / OS system tray.
+  - `KEYSTAVE_WINDOW_ICON_RGBA_64`: 64x64 RGBA8 window icon rendered via Apple Icon Composer.
 """
 
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil
@@ -36,6 +36,7 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ICONS_DIR = REPO_ROOT / "apps/desktop/src-tauri/icons"
 ICON_COMPOSER_DOC = ICONS_DIR / "Keystave.icon"
+LAYER_SVG_PATH = ICON_COMPOSER_DOC / "Assets/key-stave-stacked.svg"
 BITMAPS_RS = REPO_ROOT / "apps/desktop/src-tauri/src/brand_icon_bitmaps.rs"
 
 
@@ -80,28 +81,32 @@ def build_ico(png_map: dict[int, bytes], out_path: Path) -> None:
     out_path.write_bytes(header + b"".join(entries) + b"".join(payloads))
 
 
-def update_window_rgba_bitmap(rgba64_bytes: bytes) -> None:
+def update_brand_bitmaps_rs(tray_alpha_bytes: bytes, rgba64_bytes: bytes) -> None:
+    if len(tray_alpha_bytes) != 64 * 36:
+        raise RuntimeError(
+            f"Expected 2304 alpha bytes for 64x36 tray icon, got {len(tray_alpha_bytes)}"
+        )
     if len(rgba64_bytes) != 64 * 64 * 4:
-        raise RuntimeError(f"Expected 16384 RGBA bytes for 64x64 icon, got {len(rgba64_bytes)}")
-
-    existing = BITMAPS_RS.read_text(encoding="utf-8")
-    tray_match = re.search(
-        r"(pub const KEYSTAVE_TRAY_KS_ALPHA_36:\s*\[u8;\s*1296\]\s*=\s*\[.*?\];)",
-        existing,
-        re.DOTALL,
-    )
-    if not tray_match:
-        raise RuntimeError("Could not find KEYSTAVE_TRAY_KS_ALPHA_36 in brand_icon_bitmaps.rs")
+        raise RuntimeError(
+            f"Expected 16384 RGBA bytes for 64x64 window icon, got {len(rgba64_bytes)}"
+        )
 
     lines = [
-        "// Auto-generated brand icon bitmaps:",
-        "// - `KEYSTAVE_TRAY_KS_ALPHA_36`: 64x-supersampled Optima Bold 'KS' template alpha mask for macOS Menu Bar / OS system tray.",
+        "// Auto-generated brand icon bitmaps (via `scripts/build-macos-icon.py`):",
+        "// - `KEYSTAVE_TRAY_STACKED_ALPHA_64X36`: 64x-supersampled (512x288 -> 64x36) Optima Bold two-line 'KEY / STAVE' template alpha mask for macOS Menu Bar / OS system tray.",
         "// - `KEYSTAVE_WINDOW_ICON_RGBA_64`: 64x64 RGBA8 bitmap rendered via Apple Icon Composer (`Keystave.icon`).",
         "",
-        tray_match.group(1),
+        "pub const KEYSTAVE_TRAY_WIDTH: u32 = 64;",
+        "pub const KEYSTAVE_TRAY_HEIGHT: u32 = 36;",
         "",
-        "pub const KEYSTAVE_WINDOW_ICON_RGBA_64: [u8; 16384] = [",
+        "pub const KEYSTAVE_TRAY_STACKED_ALPHA_64X36: [u8; 2304] = [",
     ]
+    for i in range(0, len(tray_alpha_bytes), 16):
+        chunk = ", ".join(str(b) for b in tray_alpha_bytes[i : i + 16])
+        lines.append(f"    {chunk},")
+    lines.append("];")
+    lines.append("")
+    lines.append("pub const KEYSTAVE_WINDOW_ICON_RGBA_64: [u8; 16384] = [")
     for i in range(0, len(rgba64_bytes), 16):
         chunk = ", ".join(str(b) for b in rgba64_bytes[i : i + 16])
         lines.append(f"    {chunk},")
@@ -109,23 +114,21 @@ def update_window_rgba_bitmap(rgba64_bytes: bytes) -> None:
     BITMAPS_RS.write_text("\n".join(lines), encoding="utf-8")
 
 
-def write_hig_aligned_svg() -> None:
-    ks_svg = (ICON_COMPOSER_DOC / "Assets/ks-monogram.svg").read_text(encoding="utf-8")
-    path_match = re.search(r'<path d="([^"]+)"', ks_svg)
-    if not path_match:
-        raise RuntimeError("Missing <path> in Keystave.icon/Assets/ks-monogram.svg")
-    ks_d = path_match.group(1)
+def write_hig_aligned_svg() -> list[str]:
+    raw_svg = LAYER_SVG_PATH.read_text(encoding="utf-8")
+    paths = re.findall(r'<path d="([^"]+)"', raw_svg)
+    if len(paths) < 2:
+        raise RuntimeError(f"Expected 2 <path> lines (KEY / STAVE) in {LAYER_SVG_PATH}")
 
     # 824/1024 macOS HIG squircle mapped onto 512x512 (x=50, y=50, w=412, h=412, rx=92)
-    # 1024 canvas transform `translate(29.620 35.840) scale(1.86)` mapped into 824->412 inner box:
-    # inner scale = 412 / 1024 = 0.40234375 -> combined scale = 1.86 * 0.40234375 = 0.748359375
-    # tx = 50 + 29.620 * 0.40234375 = 61.917, ty = 50 + 35.840 * 0.40234375 = 64.420
+    # Inner scale = 412 / 1024 = 0.40234375, offset = (50, 50)
+    path_elems = "\n    ".join(f'<path d="{d}" fill="#FAF9F5"/>' for d in paths)
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" fill="none">
   <defs>
     <linearGradient id="ks-obs-bg" x1="256" y1="50" x2="256" y2="462" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#23221F"/>
       <stop offset="52%" stop-color="#151513"/>
-      <stop offset="100%" stop-color="#111110"/>
+      <stop offset="100%" stop-color="#10100F"/>
     </linearGradient>
     <linearGradient id="ks-obs-rim" x1="256" y1="50" x2="256" y2="462" gradientUnits="userSpaceOnUse">
       <stop offset="0%" stop-color="#FAF9F5" stop-opacity="0.22"/>
@@ -141,18 +144,19 @@ def write_hig_aligned_svg() -> None:
   <rect x="50" y="50" width="412" height="412" rx="92" fill="url(#ks-obs-bg)" filter="url(#ks-macos-shadow)"/>
   <rect x="51" y="51" width="410" height="410" rx="91" stroke="url(#ks-obs-rim)" stroke-width="2"/>
 
-  <!-- Optima Bold Pure Typographic 'KS' Monogram -->
-  <g transform="translate(61.917 64.420) scale(0.748359)">
-    <path d="{ks_d}" fill="#FAF9F5"/>
+  <!-- Optima Bold Pure Typographic Two-Line 'KEY / STAVE' Wordmark -->
+  <g transform="translate(50 50) scale(0.40234375)">
+    {path_elems}
   </g>
 </svg>
 """
     (ICONS_DIR / "icon.svg").write_text(svg, encoding="utf-8")
+    return paths
 
 
 def main() -> int:
-    if not ICON_COMPOSER_DOC.is_dir():
-        raise RuntimeError(f"Missing Icon Composer bundle: {ICON_COMPOSER_DOC}")
+    if not ICON_COMPOSER_DOC.is_dir() or not LAYER_SVG_PATH.is_file():
+        raise RuntimeError(f"Missing Icon Composer bundle or SVG asset: {LAYER_SVG_PATH}")
 
     ictool = locate_ictool()
     print(f"[icon-composer] Using ictool: {ictool}")
@@ -236,7 +240,25 @@ def main() -> int:
         print(f"[icon-composer] Compiled Assets.car ({compiled_car.stat().st_size} bytes)")
 
         # 3. Mount a temporary valid macOS .app bundle so macOS IconServices renders
-        #    every Retina/standard size (16..1024) with authentic Apple HIG 824/1024 squircle & Dock drop shadow.
+        #    every Retina/standard size (16..1024) with authentic Apple HIG 824/1024 squircle & Dock drop shadow,
+        #    AND rasterize 8x-supersampled (512x288 -> 64x36) Menu Bar template alpha mask.
+        paths = write_hig_aligned_svg()
+        tray_svg_path = tmp_path / "tray_512x288.svg"
+        # Map 1024x1024 ink center (512.0, 514.22) -> (32.0, 18.0) at scale = 0.0845:
+        sc = 0.0845
+        tx = 32.0 - 512.0 * sc
+        ty = 18.0 - 514.22 * sc
+        tray_paths = "\n    ".join(f'<path d="{d}" fill="#FFFFFF"/>' for d in paths)
+        tray_svg_path.write_text(
+            f"""<svg xmlns="http://www.w3.org/2000/svg" width="512" height="288" viewBox="0 0 64 36" fill="none">
+  <g transform="translate({tx:.4f} {ty:.4f}) scale({sc:.5f})">
+    {tray_paths}
+  </g>
+</svg>
+""",
+            encoding="utf-8",
+        )
+
         host_app = tmp_path / "KeystaveIconHost.app"
         (host_app / "Contents/MacOS").mkdir(parents=True)
         (host_app / "Contents/Resources").mkdir(parents=True)
@@ -268,6 +290,7 @@ def main() -> int:
         rendered_dir = tmp_path / "rendered"
         rendered_dir.mkdir()
         rgba64_path = tmp_path / "window_64.rgba"
+        tray_alpha_path = tmp_path / "tray_64x36.alpha"
 
         objc_code = r"""
 #import <AppKit/AppKit.h>
@@ -275,10 +298,12 @@ def main() -> int:
 
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
-        if (argc < 4) return 1;
+        if (argc < 6) return 1;
         NSString *appPath = [NSString stringWithUTF8String:argv[1]];
         NSString *outDir = [NSString stringWithUTF8String:argv[2]];
         NSString *rgba64Path = [NSString stringWithUTF8String:argv[3]];
+        NSString *traySvgPath = [NSString stringWithUTF8String:argv[4]];
+        NSString *trayAlphaOutPath = [NSString stringWithUTF8String:argv[5]];
 
         NSImage *icon = [[NSWorkspace sharedWorkspace] iconForFile:appPath];
         if (!icon) return 2;
@@ -346,6 +371,53 @@ int main(int argc, const char *argv[]) {
                 if (![raw writeToFile:rgba64Path atomically:YES]) return 6;
             }
         }
+
+        // Rasterize 64x-supersampled (512x288 -> 8x8 box-filtered 64x36) Menu Bar template alpha mask
+        NSImage *trayImg = [[NSImage alloc] initWithContentsOfFile:traySvgPath];
+        if (!trayImg) return 7;
+        const int superW = 512, superH = 288;
+        NSBitmapImageRep *tRep = [[NSBitmapImageRep alloc]
+            initWithBitmapDataPlanes:NULL
+                          pixelsWide:superW
+                          pixelsHigh:superH
+                       bitsPerSample:8
+                     samplesPerPixel:4
+                            hasAlpha:YES
+                            isPlanar:NO
+                      colorSpaceName:NSDeviceRGBColorSpace
+                        bitmapFormat:0
+                         bytesPerRow:superW * 4
+                        bitsPerPixel:32];
+        [tRep setSize:NSMakeSize(superW, superH)];
+        [NSGraphicsContext saveGraphicsState];
+        NSGraphicsContext *tCtx = [NSGraphicsContext graphicsContextWithBitmapImageRep:tRep];
+        [tCtx setImageInterpolation:NSImageInterpolationHigh];
+        [NSGraphicsContext setCurrentContext:tCtx];
+        [[NSColor clearColor] set];
+        NSRectFill(NSMakeRect(0, 0, superW, superH));
+        [trayImg drawInRect:NSMakeRect(0, 0, superW, superH)
+                   fromRect:NSZeroRect
+                  operation:NSCompositingOperationSourceOver
+                   fraction:1.0];
+        [NSGraphicsContext restoreGraphicsState];
+
+        unsigned char *tPtr = [tRep bitmapData];
+        NSMutableData *alphaData = [NSMutableData dataWithLength:64 * 36];
+        unsigned char *aDst = (unsigned char *)[alphaData mutableBytes];
+        for (int ty = 0; ty < 36; ty++) {
+            for (int tx = 0; tx < 64; tx++) {
+                int sumA = 0;
+                for (int sy = 0; sy < 8; sy++) {
+                    int py = ty * 8 + sy;
+                    for (int sx = 0; sx < 8; sx++) {
+                        int px = tx * 8 + sx;
+                        sumA += tPtr[(py * superW + px) * 4 + 3];
+                    }
+                }
+                aDst[ty * 64 + tx] = (unsigned char)((sumA + 32) / 64);
+            }
+        }
+        if (![alphaData writeToFile:trayAlphaOutPath atomically:YES]) return 8;
     }
     return 0;
 }
@@ -381,12 +453,22 @@ int main(int argc, const char *argv[]) {
         if res_cc.returncode != 0:
             raise RuntimeError(f"clang compile failed:\n{res_cc.stderr}")
         res_run = subprocess.run(
-            [str(objc_bin), str(host_app), str(rendered_dir), str(rgba64_path)],
+            [
+                str(objc_bin),
+                str(host_app),
+                str(rendered_dir),
+                str(rgba64_path),
+                str(tray_svg_path),
+                str(tray_alpha_path),
+            ],
             capture_output=True,
             text=True,
+            env=cc_env,
         )
         if res_run.returncode != 0:
-            raise RuntimeError(f"IconServices render failed (code {res_run.returncode}):\n{res_run.stderr}")
+            raise RuntimeError(
+                f"IconServices/Tray render failed (code {res_run.returncode}):\n{res_run.stderr}"
+            )
 
         # 4. Assemble full 10-slot macOS `.iconset` -> `icon.icns` via `iconutil`
         iconset_dir = tmp_path / "Keystave.iconset"
@@ -427,11 +509,10 @@ int main(int argc, const char *argv[]) {
         }
         build_ico(ico_pngs, ICONS_DIR / "icon.ico")
 
-        # 6. Update `icon.svg` and `brand_icon_bitmaps.rs` (`KEYSTAVE_WINDOW_ICON_RGBA_64`)
-        write_hig_aligned_svg()
-        update_window_rgba_bitmap(rgba64_path.read_bytes())
+        # 6. Update `brand_icon_bitmaps.rs` (`KEYSTAVE_TRAY_STACKED_ALPHA_64X36` + `KEYSTAVE_WINDOW_ICON_RGBA_64`)
+        update_brand_bitmaps_rs(tray_alpha_path.read_bytes(), rgba64_path.read_bytes())
 
-    print("[icon-composer] Successfully updated all macOS & desktop icon assets in apps/desktop/src-tauri/icons/")
+    print("[icon-composer] Successfully updated all macOS & desktop icon assets + 64x36 stacked tray bitmap.")
     return 0
 
 

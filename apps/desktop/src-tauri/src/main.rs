@@ -415,25 +415,27 @@ fn apply_macos_dock_application_icon() {
 }
 
 fn build_keystave_tray_icon(is_lightweight: bool) -> Result<TrayRgbaIcon> {
-    let size: u32 = 36;
-    let mut rgba = vec![0u8; (size * size * 4) as usize];
+    let width: u32 = brand_icon_bitmaps::KEYSTAVE_TRAY_WIDTH;
+    let height: u32 = brand_icon_bitmaps::KEYSTAVE_TRAY_HEIGHT;
+    let mut rgba = vec![0u8; (width * height * 4) as usize];
 
-    for y in 0..size {
-        for x in 0..size {
+    for y in 0..height {
+        for x in 0..width {
             let px = x as f32 + 0.5;
             let py = y as f32 + 0.5;
-            let idx_px = (y * size + x) as usize;
+            let idx_px = (y * width + x) as usize;
 
-            let a_ks = brand_icon_bitmaps::KEYSTAVE_TRAY_KS_ALPHA_36[idx_px] as f32 / 255.0;
-            // Lightweight pure-MCP indicator dot in top-right corner
+            let a_stacked =
+                brand_icon_bitmaps::KEYSTAVE_TRAY_STACKED_ALPHA_64X36[idx_px] as f32 / 255.0;
+            // Lightweight pure-MCP indicator dot in top-right pocket (clear of centered `KEY`)
             let a_badge = if is_lightweight {
-                let d_badge = ((px - 31.2).powi(2) + (py - 5.2).powi(2)).sqrt() - 2.85;
+                let d_badge = ((px - 57.8).powi(2) + (py - 6.2).powi(2)).sqrt() - 2.65;
                 (0.75 - d_badge).clamp(0.0, 1.0)
             } else {
                 0.0
             };
 
-            let a_u8 = (a_ks.max(a_badge) * 255.0).round() as u8;
+            let a_u8 = (a_stacked.max(a_badge) * 255.0).round() as u8;
             let idx = idx_px * 4;
             #[cfg(target_os = "macos")]
             {
@@ -453,7 +455,7 @@ fn build_keystave_tray_icon(is_lightweight: bool) -> Result<TrayRgbaIcon> {
         }
     }
 
-    TrayRgbaIcon::from_rgba(rgba, size, size)
+    TrayRgbaIcon::from_rgba(rgba, width, height)
         .map_err(|e| anyhow::anyhow!("Failed to build tray RGBA icon: {e}"))
 }
 
@@ -12007,6 +12009,21 @@ mod tests {
     #[test]
     fn test_brand_wordmark_and_native_icons() {
         assert!(build_keystave_app_window_icon().is_some());
+        assert_eq!(brand_icon_bitmaps::KEYSTAVE_TRAY_WIDTH, 64);
+        assert_eq!(brand_icon_bitmaps::KEYSTAVE_TRAY_HEIGHT, 36);
+        let top_line_ink = brand_icon_bitmaps::KEYSTAVE_TRAY_STACKED_ALPHA_64X36[0..(64 * 18)]
+            .iter()
+            .filter(|&&a| a >= 180)
+            .count();
+        let bottom_line_ink = brand_icon_bitmaps::KEYSTAVE_TRAY_STACKED_ALPHA_64X36
+            [(64 * 18)..(64 * 36)]
+            .iter()
+            .filter(|&&a| a >= 180)
+            .count();
+        assert!(
+            top_line_ink > 60 && bottom_line_ink > top_line_ink,
+            "Expected two-line KEY / STAVE tray bitmap ink (top={top_line_ink}, bottom={bottom_line_ink})"
+        );
         assert!(build_keystave_tray_icon(false).is_ok());
         assert!(build_keystave_tray_icon(true).is_ok());
         #[cfg(target_os = "macos")]

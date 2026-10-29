@@ -4482,6 +4482,547 @@ test("KEYSTAVE Optima Bold vector wordmark and two-line KEY / STAVE icon bundle 
   assert.ok(infoPlist.includes("<string>Keystave</string>"));
 });
 
+test("Deterministic settled-viewport fit-framing and Parallel Deduction (what-if) auto-focus frame unobstructed bounds in 2D and 3D", async () => {
+  const {
+    KeystaveCameraRig3D,
+    applyPersistedCanvasViewportState,
+    centerCameraOnNode,
+    centerCameraOnTerritory,
+    computeFitCameraTargetForBounds,
+    computeProjectSpatialLayout,
+    computeSceneTargetWorldBounds,
+    focusEntityThreadOnCanvas,
+    focusWhatIfScenarioOnCanvas,
+    resetCameraViewAndFit,
+    resolveSettledCanvasViewportMetrics,
+    setHeadlessTestSnapshot,
+  } = await import("./index.ts");
+
+  // 1. Small single-territory bounds cap at 92% zoom without over-magnifying
+  const smallFit = computeFitCameraTargetForBounds(
+    { minX: 0, minY: 0, maxX: 600, maxY: 280, centerX: 300, centerY: 140 },
+    1280,
+    800,
+  );
+  assert.equal(smallFit.targetZoom, 0.92);
+  assert.equal(smallFit.targetPanX, Math.round(640 - 300 * 0.92));
+  assert.equal(smallFit.targetPanY, Math.round(400 - 140 * 0.92));
+
+  // 2. Large multi-territory bounds adaptively scale down (< 0.92, >= 0.10) and respect Bottom Dock Layer 2 inset (68px)
+  const hugeBounds = {
+    minX: -240,
+    minY: -160,
+    maxX: 3960,
+    maxY: 2440,
+    centerX: 1860,
+    centerY: 1140,
+  };
+  const hugeFit = computeFitCameraTargetForBounds(hugeBounds, 1280, 800, {
+    bottomDockInset: 68,
+  });
+  assert.ok(hugeFit.targetZoom < 0.92 && hugeFit.targetZoom >= 0.1);
+  const unobstructedH = 800 - 68;
+  assert.ok(hugeBounds.minX * hugeFit.targetZoom + hugeFit.targetPanX >= 35);
+  assert.ok(hugeBounds.maxX * hugeFit.targetZoom + hugeFit.targetPanX <= 1280 - 35);
+  assert.ok(hugeBounds.minY * hugeFit.targetZoom + hugeFit.targetPanY >= 35);
+  assert.ok(hugeBounds.maxY * hugeFit.targetZoom + hugeFit.targetPanY <= unobstructedH - 35);
+  assert.ok(Math.abs(hugeBounds.centerX * hugeFit.targetZoom + hugeFit.targetPanX - 640) <= 1);
+  assert.ok(
+    Math.abs(hugeBounds.centerY * hugeFit.targetZoom + hugeFit.targetPanY - unobstructedH * 0.5) <=
+      1,
+  );
+
+  // 3. Build a multi-territory snapshot with 5 cases and 2 counterfactual `what-if/*` branches
+  const caseIds = ["case-alpha", "case-beta", "case-gamma", "case-delta", "case-epsilon"];
+  const vaultFiles = caseIds.map((cid, idx) => ({
+    id: cid,
+    rel_path: `cases/${cid}.md`,
+    title: `Case ${idx + 1}`,
+    kind: "case",
+  }));
+
+  const makeTestNode = (
+    id: string,
+    caseId: string,
+    branchId: string,
+    nodeType: string,
+    layer: number,
+    line: number,
+    content: string,
+  ) => ({
+    node_id: `#${id}`,
+    branch_id: branchId,
+    case_id: caseId,
+    track: "Core",
+    layer,
+    node_type: nodeType,
+    status: "active",
+    mesh_shape: "octahedron",
+    event_time: "2026-07-01",
+    recorded_at: "2026-07-01",
+    invalidated_at: null,
+    content,
+    line_number: line,
+    sources: [],
+    pos_2d: { x: 0, y: 0, z: 0 },
+    pos_2_5d: { x: 0, y: 0, z: 0 },
+    pos_3d: { x: 0, y: 0, z: 0 },
+  });
+
+  const nodes = [
+    // `case-alpha` mainline + `what-if/delay-launch` swimlane
+    makeTestNode("f-alpha-1", "case-alpha", "main", "fact", 1, 4, "@W女士 提交首轮报价与排期"),
+    makeTestNode("n-alpha-1", "case-alpha", "main", "note", 2, 5, "供应链交期存在两周缺口"),
+    makeTestNode("d-alpha-1", "case-alpha", "main", "decision", 4, 6, "按原定 7 月中旬窗口上线"),
+    makeTestNode("o-alpha-1", "case-alpha", "main", "outcome", 5, 7, "首周库存紧张"),
+    makeTestNode(
+      "wi-h1",
+      "case-alpha",
+      "what-if/delay-launch",
+      "hypothesis",
+      3,
+      8,
+      "若推迟两周上线可完成备货缓冲",
+    ),
+    makeTestNode(
+      "wi-d1",
+      "case-alpha",
+      "what-if/delay-launch",
+      "decision",
+      4,
+      9,
+      "锁定 8 月初发布并同步渠道预售",
+    ),
+
+    // `case-beta` mainline + `what-if/audit-vendor` swimlane
+    makeTestNode("f-beta-1", "case-beta", "main", "fact", 1, 4, "二供样品良率波动至 89%"),
+    makeTestNode("n-beta-1", "case-beta", "main", "note", 2, 5, "批次校准参数未锁定"),
+    makeTestNode("d-beta-1", "case-beta", "main", "decision", 4, 6, "维持双供应商并行供货"),
+    makeTestNode(
+      "wi-h2",
+      "case-beta",
+      "what-if/audit-vendor",
+      "hypothesis",
+      3,
+      7,
+      "若暂停二供并驻厂审计可消除不良批次",
+    ),
+    makeTestNode(
+      "wi-d2",
+      "case-beta",
+      "what-if/audit-vendor",
+      "decision",
+      4,
+      8,
+      "切换主供单线保供两周",
+    ),
+  ];
+
+  // Populate `case-gamma`, `case-delta`, `case-epsilon` so full project spans a wide multi-island canvas
+  for (const extraCase of ["case-gamma", "case-delta", "case-epsilon"]) {
+    for (let i = 1; i <= 8; i++) {
+      const entityTag = extraCase === "case-delta" && i === 6 ? "@W女士 " : "";
+      nodes.push(
+        makeTestNode(
+          `n-${extraCase}-${i}`,
+          extraCase,
+          "main",
+          i % 3 === 0 ? "decision" : i % 2 === 0 ? "note" : "fact",
+          (i % 4) + 1,
+          i + 3,
+          `${entityTag}${extraCase} 节点 ${i}`,
+        ),
+      );
+    }
+  }
+
+  const edges = [
+    {
+      source_id: "#f-alpha-1",
+      target_id: "#n-alpha-1",
+      branch_id: "main",
+      polarity: "positive",
+      relation: "causes",
+    },
+    {
+      source_id: "#n-alpha-1",
+      target_id: "#d-alpha-1",
+      branch_id: "main",
+      polarity: "positive",
+      relation: "supports",
+    },
+    {
+      source_id: "#d-alpha-1",
+      target_id: "#o-alpha-1",
+      branch_id: "main",
+      polarity: "positive",
+      relation: "causes",
+    },
+    {
+      source_id: "#d-alpha-1",
+      target_id: "#wi-h1",
+      branch_id: "what-if/delay-launch",
+      polarity: "positive",
+      relation: "supports",
+    },
+    {
+      source_id: "#wi-h1",
+      target_id: "#wi-d1",
+      branch_id: "what-if/delay-launch",
+      polarity: "positive",
+      relation: "causes",
+    },
+    {
+      source_id: "#f-beta-1",
+      target_id: "#n-beta-1",
+      branch_id: "main",
+      polarity: "positive",
+      relation: "causes",
+    },
+    {
+      source_id: "#n-beta-1",
+      target_id: "#d-beta-1",
+      branch_id: "main",
+      polarity: "positive",
+      relation: "supports",
+    },
+    {
+      source_id: "#d-beta-1",
+      target_id: "#wi-h2",
+      branch_id: "what-if/audit-vendor",
+      polarity: "positive",
+      relation: "supports",
+    },
+    {
+      source_id: "#wi-h2",
+      target_id: "#wi-d2",
+      branch_id: "what-if/audit-vendor",
+      polarity: "positive",
+      relation: "causes",
+    },
+  ];
+
+  const syntheticSnap = {
+    active_project_id: "proj-whatif-framing",
+    projects: [
+      {
+        project_id: "proj-whatif-framing",
+        name: "What-If Framing QA",
+        mode: "decision_os",
+        description: "Multi-territory what-if framing",
+        case_count: vaultFiles.length,
+        node_count: nodes.length,
+        edge_count: edges.length,
+      },
+    ],
+    active_dimension: "2d" as const,
+    active_theme_id: "maquette",
+    active_branch_id: "what-if/delay-launch",
+    show_what_if_overlay: true,
+    scrubber_timestamp: null,
+    highlighted_entity: null,
+    active_file_path: "cases/case-beta.md",
+    active_file_content: "",
+    vault_files: vaultFiles,
+    entity_names: ["W女士"],
+    overview: {
+      total_cases: vaultFiles.length,
+      active_nodes: nodes.length,
+      falsified_nodes: 0,
+      stale_nodes: 0,
+      total_edges: edges.length,
+      total_principles: 0,
+      branches: ["main", "what-if/delay-launch", "what-if/audit-vendor"],
+      what_if_details: [
+        {
+          branch_id: "what-if/delay-launch",
+          parent_branch_id: "main",
+          pivot_node_id: "#d-alpha-1",
+          case_id: "case-alpha",
+          title: "推迟两周发布",
+          hypothesis: "若推迟两周上线可完成备货缓冲",
+          node_count: 2,
+        },
+        {
+          branch_id: "what-if/audit-vendor",
+          parent_branch_id: "main",
+          pivot_node_id: "#d-beta-1",
+          case_id: "case-beta",
+          title: "暂停二供驻厂审计",
+          hypothesis: "若暂停二供并驻厂审计可消除不良批次",
+          node_count: 2,
+        },
+      ],
+      recent_mutations: [],
+    },
+    latest_frame: {
+      frame_time_micros: 1200,
+      node_count: nodes.length,
+      edge_count: edges.length,
+      active_visible_nodes_at_scrubber: nodes.length,
+      restored_falsified_nodes_at_scrubber: 0,
+    },
+    scene: {
+      nodes,
+      edges,
+    },
+  };
+
+  try {
+    // 4. Settled canvas viewport geometry eliminates mid-transition Right Drawer width race & Bottom Dock occlusion
+    setHeadlessTestSnapshot(syntheticSnap, {
+      clearPersistedProjectId: "proj-whatif-framing",
+      drawerExpanded: false,
+      drawerWidth: 560,
+      bottomDockOpen: false,
+      viewMode: "2d",
+      canvasScopeMode: "project",
+    });
+    const closedMetrics = resolveSettledCanvasViewportMetrics(undefined, 800, undefined, 1440);
+    assert.deepEqual(closedMetrics, {
+      width: 1440,
+      height: 800,
+      unobstructedHeight: 800,
+      centerX: 720,
+      centerY: 400,
+      bottomDockInset: 0,
+    });
+
+    setHeadlessTestSnapshot(syntheticSnap, {
+      drawerExpanded: true,
+      drawerWidth: 560,
+      bottomDockOpen: true,
+    });
+    const openDrawerAndDockMetrics = resolveSettledCanvasViewportMetrics(
+      undefined,
+      800,
+      undefined,
+      1440,
+    );
+    assert.deepEqual(openDrawerAndDockMetrics, {
+      width: 880,
+      height: 800,
+      unobstructedHeight: 732,
+      centerX: 440,
+      centerY: 366,
+      bottomDockInset: 68,
+    });
+
+    // 5. Dense multi-territory `resetCameraViewAndFit` adaptively zooms out (< 0.92) so all 5 cases fit on screen
+    for (const mode of ["2d", "3d"] as const) {
+      setHeadlessTestSnapshot(syntheticSnap, {
+        drawerExpanded: false,
+        bottomDockOpen: false,
+        viewMode: mode,
+        canvasScopeMode: "project",
+        showAllWhatIf: false,
+      });
+      const sceneBounds = computeSceneTargetWorldBounds(mode, -0.14, 0.72, 1280 / 800);
+      const fitAll = resetCameraViewAndFit(true, 1280, 800, false);
+      assert.ok(
+        fitAll.targetZoom < 0.92 && fitAll.targetZoom >= 0.1,
+        `Expected adaptive fit zoom < 0.92 in ${mode}, got ${fitAll.targetZoom}`,
+      );
+      assert.ok(sceneBounds.minX * fitAll.targetZoom + fitAll.targetPanX >= 34);
+      assert.ok(sceneBounds.maxX * fitAll.targetZoom + fitAll.targetPanX <= 1280 - 34);
+      assert.ok(sceneBounds.minY * fitAll.targetZoom + fitAll.targetPanY >= 34);
+      assert.ok(sceneBounds.maxY * fitAll.targetZoom + fitAll.targetPanY <= 800 - 34);
+    }
+
+    // 6. `focusWhatIfScenarioOnCanvas({ kind: "branch" })`:
+    //    - Auto-promotes `canvasScope` from `"file"` (where `case-beta.md` was active) to `"project"`
+    //    - Frames BOTH mainline pivot `#d-alpha-1` AND counterfactual swimlane `#wi-h1`, `#wi-d1`
+    //      inside the settled unobstructed `[0..880] × [0..732]` viewport (Right Drawer 560px + Bottom Dock 68px open)
+    for (const mode of ["2d", "3d"] as const) {
+      setHeadlessTestSnapshot(syntheticSnap, {
+        drawerExpanded: true,
+        drawerWidth: 560,
+        bottomDockOpen: true,
+        viewMode: mode,
+        canvasScopeMode: "file",
+        showAllWhatIf: false,
+      });
+
+      const branchCamera = focusWhatIfScenarioOnCanvas(
+        {
+          kind: "branch",
+          branchId: "what-if/delay-launch",
+          pivotNodeId: "d-alpha-1",
+        },
+        {
+          overrideStageWidth: 1440,
+          overrideViewportH: 800,
+          bottomDockOpen: true,
+        },
+      );
+      assert.ok(branchCamera, `focusWhatIfScenarioOnCanvas(branch) returned target in ${mode}`);
+
+      // Verify `canvasScope` auto-promoted from `"file"` to `"project"`
+      const postState = setHeadlessTestSnapshot(syntheticSnap);
+      assert.equal(postState.canvasScope, "project");
+
+      const layout = computeProjectSpatialLayout({
+        mode,
+        activeBranchId: "what-if/delay-launch",
+        includeAllWhatIfBranches: false,
+      });
+      const alphaTerr = layout.territories.get("case-alpha")!;
+      const rig3d =
+        mode === "3d"
+          ? new KeystaveCameraRig3D({
+              yaw: -0.14,
+              pitch: 0.72,
+              lookAtX: 620,
+              lookAtY: 320,
+              orthoBlend: 0.42,
+              aspectRatio: 880 / 732,
+            })
+          : null;
+
+      for (const key of [
+        "d-alpha-1::main",
+        "wi-h1::what-if/delay-launch",
+        "wi-d1::what-if/delay-launch",
+      ]) {
+        const off = layout.nodeOffsets.get(key)!;
+        assert.ok(off, `Expected layout offset for ${key} in ${mode}`);
+        const wx = alphaTerr.originX + off.dx;
+        const wy = alphaTerr.originY + off.dy;
+        const projCenter =
+          mode === "2d" ? { x: wx + 114, y: wy + 41 } : rig3d!.projectPoint(wx, wy, 0);
+        const screenX: number = projCenter.x * branchCamera.targetZoom + branchCamera.targetPanX;
+        const screenY: number = projCenter.y * branchCamera.targetZoom + branchCamera.targetPanY;
+        assert.ok(
+          screenX >= 24 && screenX <= 880 - 24,
+          `${key} screenX (${screenX}) inside settled drawer-unobstructed width [24..856] in ${mode}`,
+        );
+        assert.ok(
+          screenY >= 24 && screenY <= 732 - 24,
+          `${key} screenY (${screenY}) above open 68px Bottom Dock Layer 2 [24..708] in ${mode}`,
+        );
+      }
+    }
+
+    // 7. `focusWhatIfScenarioOnCanvas({ kind: "compare-all" })` frames all `what-if/*` branches across territories
+    setHeadlessTestSnapshot(syntheticSnap, {
+      drawerExpanded: false,
+      bottomDockOpen: true,
+      viewMode: "2d",
+      canvasScopeMode: "file",
+      showAllWhatIf: true,
+    });
+    const compareAllCamera = focusWhatIfScenarioOnCanvas(
+      { kind: "compare-all" },
+      { overrideViewportW: 1280, overrideViewportH: 800, bottomDockOpen: true },
+    );
+    assert.ok(compareAllCamera);
+    assert.equal(setHeadlessTestSnapshot(syntheticSnap).canvasScope, "project");
+    const compareLayout = computeProjectSpatialLayout({
+      mode: "2d",
+      activeBranchId: "what-if/delay-launch",
+      includeAllWhatIfBranches: true,
+    });
+    for (const [terrId, key] of [
+      ["case-alpha", "d-alpha-1::main"],
+      ["case-alpha", "wi-d1::what-if/delay-launch"],
+      ["case-beta", "d-beta-1::main"],
+      ["case-beta", "wi-d2::what-if/audit-vendor"],
+    ] as const) {
+      const terr = compareLayout.territories.get(terrId)!;
+      const off = compareLayout.nodeOffsets.get(key)!;
+      const sx: number =
+        (terr.originX + off.dx + 114) * compareAllCamera.targetZoom + compareAllCamera.targetPanX;
+      const sy: number =
+        (terr.originY + off.dy + 41) * compareAllCamera.targetZoom + compareAllCamera.targetPanY;
+      assert.ok(sx >= 24 && sx <= 1280 - 24, `compare-all ${key} sx=${sx} inside [24..1256]`);
+      assert.ok(sy >= 24 && sy <= 732 - 24, `compare-all ${key} sy=${sy} inside [24..708]`);
+    }
+
+    // 8. `focusWhatIfScenarioOnCanvas({ kind: "main", pivotNodeId: "d-alpha-1" })` re-anchors cleanly onto `case-alpha`
+    const mainSnap = {
+      ...syntheticSnap,
+      active_branch_id: "main",
+    };
+    setHeadlessTestSnapshot(mainSnap, {
+      drawerExpanded: true,
+      drawerWidth: 560,
+      bottomDockOpen: true,
+      viewMode: "2d",
+      showAllWhatIf: false,
+    });
+    const returnMainCam = focusWhatIfScenarioOnCanvas(
+      { kind: "main", pivotNodeId: "d-alpha-1" },
+      { overrideStageWidth: 1440, overrideViewportH: 800, bottomDockOpen: true },
+    );
+    const expectedAlphaTerrCam = centerCameraOnTerritory("case-alpha", {
+      overrideStageWidth: 1440,
+      overrideViewportH: 800,
+      bottomDockOpen: true,
+    });
+    assert.deepEqual(returnMainCam, expectedAlphaTerrCam);
+
+    // 9. `centerCameraOnNode` clamps readable zoom ([0.62..1.28]) and centers inside settled drawer/dock viewport
+    applyPersistedCanvasViewportState({ zoom: 0.16, panX: -4000, panY: 3200, viewMode: "2d" });
+    const nodeCam = centerCameraOnNode("#f-beta-1", {
+      overrideStageWidth: 1440,
+      overrideViewportH: 800,
+      bottomDockOpen: true,
+    });
+    assert.ok(nodeCam);
+    assert.equal(nodeCam.targetZoom, 0.62);
+    const mainLayout2d = computeProjectSpatialLayout({
+      mode: "2d",
+      activeBranchId: "main",
+      includeAllWhatIfBranches: false,
+    });
+    const betaTerr = mainLayout2d.territories.get("case-beta")!;
+    const fBetaOff = mainLayout2d.nodeOffsets.get("f-beta-1::main")!;
+    const fBetaScreenX: number =
+      (betaTerr.originX + fBetaOff.dx + 114) * nodeCam.targetZoom + nodeCam.targetPanX;
+    const fBetaScreenY: number =
+      (betaTerr.originY + fBetaOff.dy + 41) * nodeCam.targetZoom + nodeCam.targetPanY;
+    assert.ok(Math.abs(fBetaScreenX - 440) <= 1, `Node centered horizontally at 440, got ${fBetaScreenX}`);
+    assert.ok(Math.abs(fBetaScreenY - 366) <= 1, `Node centered vertically at 366, got ${fBetaScreenY}`);
+
+    // 10. `focusEntityThreadOnCanvas` frames multi-territory entity threads (`@W女士` in `case-alpha` + `case-delta`)
+    setHeadlessTestSnapshot(mainSnap, {
+      drawerExpanded: false,
+      bottomDockOpen: false,
+      viewMode: "2d",
+      canvasScopeMode: "file",
+    });
+    const entityCam = focusEntityThreadOnCanvas("@W女士", {
+      overrideViewportW: 1280,
+      overrideViewportH: 800,
+      bottomDockOpen: false,
+    });
+    assert.ok(entityCam);
+    assert.equal(setHeadlessTestSnapshot(mainSnap).canvasScope, "project");
+    for (const [terrId, key] of [
+      ["case-alpha", "f-alpha-1::main"],
+      ["case-delta", "n-case-delta-6::main"],
+    ] as const) {
+      const terr = mainLayout2d.territories.get(terrId)!;
+      const off = mainLayout2d.nodeOffsets.get(key)!;
+      const sx: number = (terr.originX + off.dx + 114) * entityCam.targetZoom + entityCam.targetPanX;
+      const sy: number = (terr.originY + off.dy + 41) * entityCam.targetZoom + entityCam.targetPanY;
+      assert.ok(sx >= 30 && sx <= 1280 - 30, `Entity node ${key} sx=${sx} inside viewport`);
+      assert.ok(sy >= 30 && sy <= 800 - 30, `Entity node ${key} sy=${sy} inside viewport`);
+    }
+  } finally {
+    setHeadlessTestSnapshot(null, {
+      clearPersistedProjectId: "proj-whatif-framing",
+      drawerExpanded: false,
+      drawerWidth: 560,
+      bottomDockOpen: false,
+      showAllWhatIf: false,
+      canvasScopeMode: "project",
+      viewMode: "3d",
+    });
+  }
+});
+
+
 
 
 

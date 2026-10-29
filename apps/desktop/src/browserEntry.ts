@@ -184,7 +184,7 @@ interface RouterSectionSnapshot {
   override_global?: boolean;
 }
 
-interface RuntimeSnapshot {
+export interface RuntimeSnapshot {
   active_project_id: string;
   projects: ProjectSummary[];
   active_dimension: "2d" | "2.5d" | "3d";
@@ -2801,7 +2801,11 @@ export function loadCanvasViewportStateFromStorage(
   return null;
 }
 
-export function restoreOrFitProjectCanvasViewport(projectId: string): CanvasViewportPersistedState {
+export function restoreOrFitProjectCanvasViewport(
+  projectId: string,
+  overrideViewportW?: number,
+  overrideViewportH?: number,
+): CanvasViewportPersistedState {
   const existing =
     persistedProjectViewportMap.get(projectId) ?? loadCanvasViewportStateFromStorage(projectId);
   if (existing) {
@@ -2809,12 +2813,83 @@ export function restoreOrFitProjectCanvasViewport(projectId: string): CanvasView
     return applyPersistedCanvasViewportState(existing);
   }
   lastRestoredViewportProjectId = projectId;
-  resetCameraViewAndFit(true);
+  resetCameraViewAndFit(true, overrideViewportW, overrideViewportH);
   // Snap immediately on first project visit so saved state reflects the centered fit
   panX = targetPanX;
   panY = targetPanY;
   zoom = targetZoom;
   return saveCanvasViewportStateToStorage(projectId);
+}
+
+/**
+ * Headless test harness hook for exercising deterministic camera framing (`resetCameraViewAndFit`,
+ * `focusWhatIfScenarioOnCanvas`, `centerCameraOnNode`, `centerCameraOnTerritory`, and first-visit
+ * project auto-fit) against synthetic multi-territory & `what-if` snapshots without DOM mocks.
+ */
+export function setHeadlessTestSnapshot(
+  snap: RuntimeSnapshot | null,
+  options?: {
+    clearPersistedProjectId?: string;
+    showAllWhatIf?: boolean;
+    drawerExpanded?: boolean;
+    drawerWidth?: number;
+    bottomDockOpen?: boolean;
+    canvasScopeMode?: CanvasDocScopeMode;
+    viewMode?: "2d" | "3d";
+  },
+): {
+  canvasScope: CanvasDocScopeMode;
+  viewMode: "2d" | "3d";
+  showAllWhatIf: boolean;
+  drawerState: "closed" | "peek" | "expanded";
+  bottomDockOpen: boolean;
+} {
+  SNAP = snap;
+  if (options?.clearPersistedProjectId) {
+    persistedProjectViewportMap.delete(options.clearPersistedProjectId);
+    if (lastRestoredViewportProjectId === options.clearPersistedProjectId) {
+      lastRestoredViewportProjectId = null;
+    }
+  }
+  if (typeof options?.showAllWhatIf === "boolean") {
+    showAllWhatIfBranches = options.showAllWhatIf;
+  } else if (snap === null) {
+    showAllWhatIfBranches = false;
+  }
+  if (typeof options?.drawerExpanded === "boolean") {
+    activeStageMode = "canvas";
+    canvasDrawerState = options.drawerExpanded ? "expanded" : "closed";
+  } else if (snap === null) {
+    canvasDrawerState = "closed";
+  }
+  if (typeof options?.drawerWidth === "number") {
+    canvasDrawerWidth = options.drawerWidth;
+  }
+  if (typeof options?.bottomDockOpen === "boolean") {
+    bottomDockOpenState = {
+      hoverOpen: options.bottomDockOpen,
+      pinnedByClick: options.bottomDockOpen,
+      isOpen: options.bottomDockOpen,
+    };
+  } else if (snap === null) {
+    bottomDockOpenState = { hoverOpen: false, pinnedByClick: false, isOpen: false };
+  }
+  if (options?.canvasScopeMode) {
+    canvasScope = options.canvasScopeMode;
+  } else if (snap === null) {
+    canvasScope = "project";
+  }
+  if (options?.viewMode === "2d" || options?.viewMode === "3d") {
+    activeViewMode = options.viewMode;
+    activeViewPreset = options.viewMode === "2d" ? "2d_workflow" : "3d_iso";
+  }
+  return {
+    canvasScope,
+    viewMode: activeViewMode,
+    showAllWhatIf: showAllWhatIfBranches,
+    drawerState: canvasDrawerState,
+    bottomDockOpen: bottomDockOpenState.isOpen,
+  };
 }
 
 interface WorldNodeHitBox {
@@ -3237,13 +3312,7 @@ async function callIpc(
     SNAP = data;
     lastSyncedSnapshotDigest = nextDigest;
     if (data.active_project_id && lastRestoredViewportProjectId !== data.active_project_id) {
-      if (persistedProjectViewportMap.has(data.active_project_id)) {
-        lastRestoredViewportProjectId = data.active_project_id;
-        applyPersistedCanvasViewportState(persistedProjectViewportMap.get(data.active_project_id)!);
-      } else {
-        lastRestoredViewportProjectId = data.active_project_id;
-        saveCanvasViewportStateToStorage(data.active_project_id);
-      }
+      restoreOrFitProjectCanvasViewport(data.active_project_id);
     }
     syncWorkspaceUi();
     if (command === "set_scrubber_timestamp") {
@@ -4117,7 +4186,7 @@ export async function extractActiveSourceToCase(overrideCaseId?: string) {
   setSaveStatus(t("top.synced"), "synced");
 
   const latestMut = snap.overview.recent_mutations[0];
-  const nodeMatch = latestMut?.summary.match(/#([a-z0-9-]+)/i);
+  const nodeMatch = latestMut?.summary.match(/#([a-z0-9_-]+)/i);
   const newNodeId = nodeMatch ? nodeMatch[1] : null;
   if (newNodeId) {
     focusedNodeId = newNodeId;
@@ -4126,6 +4195,8 @@ export async function extractActiveSourceToCase(overrideCaseId?: string) {
     if (nodeObj) {
       jumpToEditorLine(nodeObj.line_number, newNodeId, false);
     }
+  } else if (targetCaseId) {
+    centerCameraOnTerritory(targetCaseId);
   }
   showToast(
     newNodeId
@@ -4191,6 +4262,8 @@ function renderSourceAndProvenanceBar(parsedProps?: Record<string, string | stri
           focusedNodeId = crumb.nodeId;
           centerCameraOnNode(crumb.nodeId);
           jumpToEditorLine(crumb.lineNumber, crumb.nodeId, false);
+        } else if (crumb.caseId) {
+          centerCameraOnTerritory(crumb.caseId);
         }
       };
     }
@@ -4380,7 +4453,11 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
     if (kind === "entity_tag") {
       const entityName = raw.replace(/^@/, "");
       const next = SNAP?.highlighted_entity === entityName ? null : entityName;
-      void callIpc("highlight_entity_thread", { entity_name: next });
+      void callIpc("highlight_entity_thread", { entity_name: next }).then(() => {
+        if (next) {
+          focusEntityThreadOnCanvas(next);
+        }
+      });
       showToast(next ? `@${entityName}` : "All Entities", "ENTITY");
     } else if (kind === "node_id") {
       focusedNodeId = raw.replace(/^#/, "");
@@ -5138,11 +5215,22 @@ export async function openMutationDiffInDrawer(mutationId: string) {
       card.classList.toggle("active-diff", card.dataset.mutId === mutationId);
     });
 
-  expandRightDrawer({ view: "doc" });
+  expandRightDrawer({ view: "doc", exitPreviewToCanvas: activeStageMode === "preview" });
 
-  // Focus the canvas camera on the mutated node or territory
-  const nodeMatch = mut.summary.match(/#([a-z]+-\d+)/i);
-  if (nodeMatch) {
+  // Focus the canvas camera on the mutated what-if branch, node, or territory
+  const branchMatch = mut.summary.match(/(what-if\/[a-z0-9\u4e00-\u9fa5_-]+)/i);
+  const nodeMatch = mut.summary.match(/#([a-z0-9_-]+)/i);
+  if (
+    branchMatch &&
+    (SNAP?.active_branch_id === branchMatch[1] || showAllWhatIfBranches)
+  ) {
+    focusWhatIfScenarioOnCanvas({
+      kind: "branch",
+      branchId: branchMatch[1],
+      pivotNodeId: nodeMatch ? nodeMatch[1] : undefined,
+    });
+    cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.72);
+  } else if (nodeMatch) {
     const cleanId = nodeMatch[1].replace(/^#/, "");
     setSingleCanvasNodeSelection(cleanId, false);
     centerCameraOnNode(cleanId);
@@ -5306,11 +5394,16 @@ function syncWhatIfConfirmPopoverDom(anchorBtn?: HTMLElement | null) {
     });
     syncWhatIfConfirmPopoverDom(null);
     if (!targetBranch || !targetAction) return;
+    const branchDetail = getResolvedWhatIfDetails().find((d) => d.branch_id === targetBranch);
     if (targetAction === "promote") {
       hoveredWhatIfBranchId = null;
       showAllWhatIfBranches = false;
       await callIpc("promote_what_if_branch", { branch_id: targetBranch });
       renderWhatIfBottomDock(true);
+      focusWhatIfScenarioOnCanvas({
+        kind: "main",
+        pivotNodeId: branchDetail?.pivot_node_id,
+      });
       showToast(`${targetBranch} · ${t("whatif.promotedToast")}`, "PROMOTED");
     } else {
       if (hoveredWhatIfBranchId === targetBranch) hoveredWhatIfBranchId = null;
@@ -5319,6 +5412,14 @@ function syncWhatIfConfirmPopoverDom(anchorBtn?: HTMLElement | null) {
         showAllWhatIfBranches = false;
       }
       renderWhatIfBottomDock(true);
+      if (showAllWhatIfBranches) {
+        focusWhatIfScenarioOnCanvas({ kind: "compare-all" });
+      } else if ((SNAP?.active_branch_id || "main") === "main") {
+        focusWhatIfScenarioOnCanvas({
+          kind: "main",
+          pivotNodeId: branchDetail?.pivot_node_id,
+        });
+      }
       showToast(`${targetBranch} · ${t("whatif.discardedToast")}`, "DISCARDED");
     }
   });
@@ -5616,12 +5717,12 @@ function renderWhatIfBottomDock(forceRebuild = false) {
         compare_with_main: true,
       });
       renderWhatIfBottomDock(true);
-      if (pivotId) {
-        const cleanPivot = pivotId.replace(/^#/, "");
-        setSingleCanvasNodeSelection(cleanPivot, false);
-        centerCameraOnNode(cleanPivot);
-        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.72);
-      }
+      focusWhatIfScenarioOnCanvas({
+        kind: "branch",
+        branchId: next.activeBranchId,
+        pivotNodeId: pivotId,
+      });
+      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.72);
       showToast(`${t("whatif.branchSummaryPrefix")}${bid}`, "WHAT-IF");
     };
   });
@@ -5973,14 +6074,16 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
         overviewHoverCloseTimer = null;
       }
       applyProjectOverviewState("dismiss");
-      if (caseId && docKind !== "source") {
-        centerCameraOnTerritory(caseId);
-      }
       if (relPath) {
         sourceReturnBreadcrumb = null;
         void callIpc("open_markdown_file", { rel_path: relPath });
         expandRightDrawer(docKind === "source" ? { view: "doc" } : {});
+        if (caseId && docKind !== "source") {
+          centerCameraOnTerritory(caseId);
+        }
         showToast(`${SNAP?.active_project_id ?? "project"}/${relPath}`, docKind === "source" ? "SOURCE" : "DOCUMENT");
+      } else if (caseId && docKind !== "source") {
+        centerCameraOnTerritory(caseId);
       }
     };
     slot.onclick = handleActivate;
@@ -6257,15 +6360,11 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
 
     // Re-anchor pan so the relative scene focus at the viewport center stays locked across 2D ⇄ 3D
     if (SNAP && SNAP.scene) {
-      const canvasEl =
-        typeof document !== "undefined"
-          ? (document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null)
-          : null;
-      const rect = canvasEl?.getBoundingClientRect();
-      const vw = rect && rect.width > 80 ? rect.width : 1280;
-      const vh = rect && rect.height > 80 ? rect.height : 800;
-      const visCenterX = getVisibleCanvasCenterX(vw);
-      const visCenterY = vh * 0.48;
+      const vp = resolveSettledCanvasViewportMetrics();
+      const vw = vp.width > 80 ? vp.width : 1280;
+      const vh = vp.unobstructedHeight > 80 ? vp.unobstructedHeight : 800;
+      const visCenterX = vw * 0.5;
+      const visCenterY = vh * 0.5;
       const aspect = vw / Math.max(1, vh);
       const prevBounds = computeSceneTargetWorldBounds(
         prevMode,
@@ -6550,13 +6649,13 @@ function syncWorkspaceUi() {
           const p = el.dataset.relPath;
           const cid = el.dataset.caseId;
           const kind = el.dataset.docKind;
-          if (cid && kind !== "source") {
-            centerCameraOnTerritory(cid);
-          }
           if (p) {
             sourceReturnBreadcrumb = null;
             void callIpc("open_markdown_file", { rel_path: p });
             expandRightDrawer(kind === "source" ? { view: "doc" } : {});
+          }
+          if (cid && kind !== "source") {
+            centerCameraOnTerritory(cid);
           }
         };
 
@@ -6694,7 +6793,11 @@ function syncWorkspaceUi() {
           hideSidebarHoverTooltip();
           const name = btn.dataset.entity ?? "";
           const next = SNAP?.highlighted_entity === name ? null : name;
-          void callIpc("highlight_entity_thread", { entity_name: next });
+          void callIpc("highlight_entity_thread", { entity_name: next }).then(() => {
+            if (next) {
+              focusEntityThreadOnCanvas(next);
+            }
+          });
           showToast(next ? `@${name}` : "All Entities", "ENTITY");
         };
         btn.onmouseenter = () => {
@@ -7497,19 +7600,27 @@ const piAgentRuntime = new KeystavePiAgentRuntime({
     };
   },
   executeWhatIfBranch: async (params) => {
-    const slug = params.branch_slug.startsWith("what-if/")
-      ? params.branch_slug
-      : `what-if/${params.branch_slug}`;
+    const cleanSlug = params.branch_slug.replace(/^what-if\//i, "");
+    const branchId = `what-if/${cleanSlug}`;
+    ensureCanvasStageForAgentAction();
     showAllWhatIfBranches = false;
     await callIpc("create_what_if_branch", {
-      branch_slug: slug,
+      branch_slug: cleanSlug,
       pivot_node_id: params.pivot_node_id,
-      hypothesis_text: params.hypothesis,
-      decision_text: params.decision_content,
+      title: params.title || cleanSlug,
+      hypothesis: params.hypothesis,
+      decision_content: params.decision_content,
     });
+    setActiveBottomDockTab("what-if");
+    applyBottomDockOpenState("click_inside");
     renderWhatIfBottomDock(true);
+    focusWhatIfScenarioOnCanvas({
+      kind: "branch",
+      branchId,
+      pivotNodeId: params.pivot_node_id,
+    });
     return {
-      branch_id: slug,
+      branch_id: branchId,
       pivot_node_id: params.pivot_node_id,
       title: params.title,
       hypothesis: params.hypothesis,
@@ -8834,7 +8945,11 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
     ensureCanvasStageForAgentAction();
     showAllWhatIfBranches = false;
     await callIpc("set_active_branch", { branch_id: val, compare_with_main: true });
+    setActiveBottomDockTab("what-if");
     renderWhatIfBottomDock(true);
+    focusWhatIfScenarioOnCanvas(
+      val === "main" ? { kind: "main" } : { kind: "branch", branchId: val },
+    );
     const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
     if (branchSelect) branchSelect.value = val;
     showToast(val, "BRANCH");
@@ -8844,14 +8959,15 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
     ensureCanvasStageForAgentAction();
     const cleanEntity = val.replace(/^@/, "");
     await callIpc("highlight_entity_thread", { entity_name: cleanEntity });
+    focusEntityThreadOnCanvas(cleanEntity);
     showToast(`@${cleanEntity}`, "ENTITY");
     return;
   }
   if (kind === "open_doc") {
     await callIpc("open_markdown_file", { rel_path: val });
+    expandRightDrawer({ view: "doc" });
     const vf = SNAP?.vault_files.find((f) => f.rel_path === val);
     if (vf && vf.kind !== "source") centerCameraOnTerritory(vf.id);
-    expandRightDrawer({ view: "doc" });
     return;
   }
   if (kind === "exec_weave") {
@@ -9189,24 +9305,37 @@ async function answerAgentQuestion(question: string) {
 async function executeWhatIfBranch(msg: AgentChatMessage) {
   const b = msg.card?.branch;
   if (!b || !msg.card) return;
+  const cleanSlug = b.slug.replace(/^what-if\//i, "");
+  const branchId = `what-if/${cleanSlug}`;
+  ensureCanvasStageForAgentAction();
+  showAllWhatIfBranches = false;
   setSaveStatus(t("top.syncing"), "syncing");
   await callIpc("create_what_if_branch", {
-    branch_slug: b.slug,
+    branch_slug: cleanSlug,
     pivot_node_id: b.pivot,
-    hypothesis_text: b.hypothesis,
-    decision_text: b.decision,
+    title: cleanSlug,
+    hypothesis: b.hypothesis,
+    decision_content: b.decision,
   });
   setSaveStatus(t("top.synced"), "synced");
   const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
-  if (branchSelect) branchSelect.value = b.slug;
+  if (branchSelect) branchSelect.value = branchId;
   if (SNAP) {
-    piAgentRuntime.syncSessionBranch(SNAP.active_project_id, b.slug);
+    piAgentRuntime.syncSessionBranch(SNAP.active_project_id, branchId);
   }
+  setActiveBottomDockTab("what-if");
+  applyBottomDockOpenState("click_inside");
+  renderWhatIfBottomDock(true);
+  focusWhatIfScenarioOnCanvas({
+    kind: "branch",
+    branchId,
+    pivotNodeId: b.pivot,
+  });
   msg.card.done = true;
-  msg.card.meta = `${b.slug} · ${t("agent.created")}`;
+  msg.card.meta = `${branchId} · ${t("agent.created")}`;
   bumpAgentFeed();
   renderAgentChatFeed(true);
-  showToast(b.slug, "WHAT-IF");
+  showToast(branchId, "WHAT-IF");
 }
 
 async function executeDistillPrincipleWrite(title: string, content: string, linkedNodes: string[]) {
@@ -9381,8 +9510,18 @@ function detectExternalAgentMutationAndFollow() {
   showToast(latest.summary, latest.source_channel.replace(/^mcp:/, "").toUpperCase());
   if (autoFollowExternalAgent) {
     cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.9);
-    const nodeMatch = latest.summary.match(/#([a-z0-9-]+)/i);
-    if (nodeMatch) {
+    const branchMatch = latest.summary.match(/(what-if\/[a-z0-9\u4e00-\u9fa5_-]+)/i);
+    const nodeMatch = latest.summary.match(/#([a-z0-9_-]+)/i);
+    if (
+      branchMatch &&
+      (SNAP?.active_branch_id === branchMatch[1] || showAllWhatIfBranches)
+    ) {
+      focusWhatIfScenarioOnCanvas({
+        kind: "branch",
+        branchId: branchMatch[1],
+        pivotNodeId: nodeMatch ? nodeMatch[1] : undefined,
+      });
+    } else if (nodeMatch) {
       focusedNodeId = nodeMatch[1];
       centerCameraOnNode(nodeMatch[1]);
     } else if (latest.case_id) {
@@ -9848,6 +9987,9 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
     }),
     focusNode: (nodeId, options) => {
       const cleanId = cleanNodeIdOf(nodeId);
+      if (activeStageMode === "preview") {
+        expandRightDrawer({ exitPreviewToCanvas: true });
+      }
       if (options?.select !== false) {
         selectedNodeIds.clear();
         selectedNodeIds.add(cleanId);
@@ -9861,8 +10003,6 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
           focusedNodeId: cleanId,
         });
       }
-      centerCameraOnNode(cleanId);
-      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.85);
       if (options?.openDoc) {
         const node = SNAP?.scene.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId);
         if (node?.case_id) {
@@ -9870,8 +10010,13 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
           expandRightDrawer({ view: "doc" });
         }
       }
+      centerCameraOnNode(cleanId);
+      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.85);
     },
     focusTerritory: (caseId) => {
+      if (activeStageMode === "preview") {
+        expandRightDrawer({ exitPreviewToCanvas: true });
+      }
       centerCameraOnTerritory(caseId);
       cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.85);
     },
@@ -9942,10 +10087,9 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
     },
     scrollToNode: (nodeId) => {
       const cleanId = cleanNodeIdOf(nodeId);
-      centerCameraOnNode(cleanId);
-      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.7);
       const node = SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId);
       if (node) {
+        expandRightDrawer({ view: "doc", exitPreviewToCanvas: activeStageMode === "preview" });
         const targetFile = findVaultFileForCaseId(node.case_id);
         if (targetFile && targetFile.rel_path !== SNAP?.active_file_path) {
           void callIpc("open_markdown_file", { rel_path: targetFile.rel_path }).then(() => {
@@ -9955,6 +10099,8 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
           jumpToEditorLine(node.line_number, cleanId, true);
         }
       }
+      centerCameraOnNode(cleanId);
+      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.7);
     },
     replaceActiveFileBody: (newBodyOrFullMarkdown) => {
       if (!SNAP || !SNAP.active_file_path) return false;
@@ -11175,6 +11321,9 @@ export function setSpatialLayoutAlgorithm(
   // Clicking the already-selected layout option resets custom dragged node/territory positions
   if (isReclickActive) {
     resetCustomDraggedPositions(announce);
+    if (SNAP && SNAP.scene) {
+      resetCameraViewAndFit(false);
+    }
     if (typeof document !== "undefined") {
       syncSettingsSummaryPill();
       syncUnifiedToolbarDropdownUi();
@@ -11183,9 +11332,13 @@ export function setSpatialLayoutAlgorithm(
     return { switched: false, resetPositions: true, activeAlgo: activeLayoutAlgo };
   }
 
-  // Trigger a gentle camera motion pulse so edges shimmer during layout transition
+  // Trigger a gentle camera motion pulse and re-fit the newly arranged layout inside the settled viewport
   cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.75);
-  saveCanvasViewportStateToStorage();
+  if (SNAP && SNAP.scene) {
+    resetCameraViewAndFit(false);
+  } else {
+    saveCanvasViewportStateToStorage();
+  }
   if (typeof document !== "undefined") {
     syncSettingsSummaryPill();
     syncUnifiedToolbarDropdownUi();
@@ -14144,44 +14297,227 @@ export function clampExpandedCardBoxInWorld(
   };
 }
 
+export interface WorldBoundsBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  centerX: number;
+  centerY: number;
+}
+
+export interface SettledCanvasViewportMetrics {
+  width: number;
+  height: number;
+  unobstructedHeight: number;
+  centerX: number;
+  centerY: number;
+  bottomDockInset: number;
+}
+
+const BOTTOM_DOCK_OPEN_INSET_PX = 68;
+
 // Because `.obsidian-graph-pane` and `.obsidian-editor-pane` are flex siblings inside
-// `#unified-main-stage`, `<canvas>` already has the exact visible width (`rectWidth`).
+// `#unified-main-stage`, `<canvas>` already has the exact visible width (`rectWidth`) once settled.
 function getVisibleCanvasCenterX(rectWidth: number): number {
   return rectWidth * 0.5;
 }
 
 /**
- * Computes the deterministic world-space bounding box and geometric center of the scene
- * at the specified `mode` (`"2d"` or `"3d"`) and target 3D camera angles (`targetYaw, targetPitch`).
- * Uses target layout coordinates directly (never affected by in-flight pan, zoom, or old orbit state).
+ * Resolves the settled `<canvas>` viewport dimensions and unobstructed visual center:
+ * - Immune to mid-transition `.obsidian-editor-pane` CSS `width` animations (`0px ⇄ --drawer-w`)
+ *   by deriving settled canvas width from `#unified-main-stage` width minus target drawer width.
+ * - Subtracts the `68px` slide-up Bottom Dock Layer 2 (`#aeon-scrubber-dock[data-dock-open="true"]`)
+ *   so focused nodes, territories, and Parallel Deduction (`what-if`) swimlanes are never occluded.
  */
-export function computeSceneTargetWorldBounds(
-  mode: "2d" | "3d" = activeViewMode,
-  targetYaw = targetCameraYaw,
-  targetPitch = targetCameraPitch,
-  aspectRatio = 16 / 9,
-): { minX: number; minY: number; maxX: number; maxY: number; centerX: number; centerY: number } {
-  if (!SNAP || !SNAP.scene) {
-    return { minX: 0, minY: 0, maxX: 1240, maxY: 640, centerX: 620, centerY: 320 };
+export function resolveSettledCanvasViewportMetrics(
+  overrideViewportW?: number,
+  overrideViewportH?: number,
+  bottomDockOpenOverride?: boolean,
+  overrideStageWidth?: number,
+): SettledCanvasViewportMetrics {
+  const isDockOpen = bottomDockOpenOverride ?? bottomDockOpenState.isOpen;
+  if (
+    typeof overrideViewportW === "number" &&
+    overrideViewportW > 0 &&
+    typeof overrideViewportH === "number" &&
+    overrideViewportH > 0
+  ) {
+    const dockInset = isDockOpen && overrideViewportH > 180 ? BOTTOM_DOCK_OPEN_INSET_PX : 0;
+    const unobstructedHeight = Math.max(80, overrideViewportH - dockInset);
+    return {
+      width: overrideViewportW,
+      height: overrideViewportH,
+      unobstructedHeight,
+      centerX: overrideViewportW * 0.5,
+      centerY: unobstructedHeight * 0.5,
+      bottomDockInset: dockInset,
+    };
   }
 
-  const scrubDate = SNAP.scrubber_timestamp;
-  const spatialLayout = computeProjectSpatialLayout({ mode });
-  const territories = spatialLayout.territories;
-  if (territories.size === 0) {
-    return { minX: 0, minY: 0, maxX: 1240, maxY: 640, centerX: 620, centerY: 320 };
+  if (
+    typeof overrideStageWidth === "number" &&
+    overrideStageWidth > 0 &&
+    typeof overrideViewportH === "number" &&
+    overrideViewportH > 0
+  ) {
+    const drawerW = activeStageMode === "canvas" ? canvasDrawerVisibleWidth(canvasDrawerState) : 0;
+    const settledW = Math.max(160, overrideStageWidth - drawerW);
+    const dockInset = isDockOpen && overrideViewportH > 180 ? BOTTOM_DOCK_OPEN_INSET_PX : 0;
+    const unobstructedHeight = Math.max(80, overrideViewportH - dockInset);
+    return {
+      width: settledW,
+      height: overrideViewportH,
+      unobstructedHeight,
+      centerX: settledW * 0.5,
+      centerY: unobstructedHeight * 0.5,
+      bottomDockInset: dockInset,
+    };
   }
+
+  const stageEl =
+    typeof document !== "undefined" ? document.getElementById("unified-main-stage") : null;
+  const canvasEl =
+    typeof document !== "undefined"
+      ? (document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null)
+      : null;
+  const stageRect = stageEl?.getBoundingClientRect();
+  const canvasRect = canvasEl?.getBoundingClientRect();
+
+  let settledW = overrideViewportW ?? 0;
+  if (settledW <= 0) {
+    if (stageRect && stageRect.width > 0) {
+      const drawerW = activeStageMode === "canvas" ? canvasDrawerVisibleWidth(canvasDrawerState) : 0;
+      settledW = Math.max(160, stageRect.width - drawerW);
+    } else if (canvasRect && canvasRect.width > 0) {
+      settledW = canvasRect.width;
+    }
+  }
+
+  let settledH = overrideViewportH ?? 0;
+  if (settledH <= 0) {
+    if (canvasRect && canvasRect.height > 40) {
+      settledH = canvasRect.height;
+    } else if (stageRect && stageRect.height > 80) {
+      // Fallback when exiting `preview` stage mode before `<canvas>` flex layout paints (`38px` tab bar + `34px` dock bar)
+      settledH = Math.max(120, stageRect.height - 72);
+    }
+  }
+
+  if (settledW <= 0 || settledH <= 0) {
+    return {
+      width: 0,
+      height: 0,
+      unobstructedHeight: 0,
+      centerX: 0,
+      centerY: 0,
+      bottomDockInset: 0,
+    };
+  }
+
+  const dockInset = isDockOpen && settledH > 180 ? BOTTOM_DOCK_OPEN_INSET_PX : 0;
+  const unobstructedHeight = Math.max(80, settledH - dockInset);
+  return {
+    width: settledW,
+    height: settledH,
+    unobstructedHeight,
+    centerX: settledW * 0.5,
+    centerY: unobstructedHeight * 0.5,
+    bottomDockInset: dockInset,
+  };
+}
+
+/**
+ * Pure fit-to-viewport solver computing `(targetPanX, targetPanY, targetZoom)` so `bounds`
+ * fits inside `(viewportWidth, viewportHeight - bottomDockInset)` with breathing margins and
+ * clamped zoom `[minZoom, maxZoom]` (default `[0.10, 0.92]`).
+ */
+export function computeFitCameraTargetForBounds(
+  bounds: WorldBoundsBox,
+  viewportWidth: number,
+  viewportHeight: number,
+  options?: {
+    minZoom?: number;
+    maxZoom?: number;
+    padX?: number;
+    padY?: number;
+    bottomDockInset?: number;
+  },
+): { targetPanX: number; targetPanY: number; targetZoom: number } {
+  const minZoom = options?.minZoom ?? 0.1;
+  const maxZoom = options?.maxZoom ?? 0.92;
+  const dockInset = options?.bottomDockInset ?? 0;
+  const unobstructedH = Math.max(80, viewportHeight - dockInset);
+  const padX = Math.min(options?.padX ?? 36, viewportWidth * 0.12);
+  const padY = Math.min(options?.padY ?? 36, unobstructedH * 0.12);
+  const availW = Math.max(64, viewportWidth - padX * 2);
+  const availH = Math.max(64, unobstructedH - padY * 2);
+  const spanX = Math.max(180, bounds.maxX - bounds.minX);
+  const spanY = Math.max(140, bounds.maxY - bounds.minY);
+  const rawFitZoom = Math.min(availW / spanX, availH / spanY);
+  const fitZoom = Math.round(Math.max(minZoom, Math.min(maxZoom, rawFitZoom)) * 10000) / 10000;
+  const visCenterX = getVisibleCanvasCenterX(viewportWidth);
+  const visCenterY = unobstructedH * 0.5;
+  return {
+    targetPanX: Math.round(visCenterX - bounds.centerX * fitZoom),
+    targetPanY: Math.round(visCenterY - bounds.centerY * fitZoom),
+    targetZoom: fitZoom,
+  };
+}
+
+interface DeterministicNodeWorldEntry {
+  node: NodeSpatialLayout;
+  cleanId: string;
+  territoryKey: string;
+  wx: number;
+  wy: number;
+  projectedBounds: WorldBoundsBox;
+}
+
+interface DeterministicTerritoryWorldEntry {
+  info: TerritoryLayoutInfo;
+  groundBounds: { minX: number; minY: number; maxX: number; maxY: number };
+  projectedBounds: WorldBoundsBox;
+}
+
+function collectDeterministicSceneWorldGeometry(options?: {
+  mode?: "2d" | "3d";
+  targetYaw?: number;
+  targetPitch?: number;
+  aspectRatio?: number;
+  activeBranchId?: string;
+  showAllBranches?: boolean;
+}): {
+  nodes: DeterministicNodeWorldEntry[];
+  territories: Map<string, DeterministicTerritoryWorldEntry>;
+} | null {
+  if (!SNAP || !SNAP.scene) return null;
+  const mode = options?.mode ?? activeViewMode;
+  const targetYaw = options?.targetYaw ?? targetCameraYaw;
+  const targetPitch = options?.targetPitch ?? targetCameraPitch;
+  const aspectRatio = options?.aspectRatio ?? 16 / 9;
+  const branchId = options?.activeBranchId ?? SNAP.active_branch_id;
+  const showAll = options?.showAllBranches ?? showAllWhatIfBranches;
+  const scrubDate = SNAP.scrubber_timestamp;
+
+  const spatialLayout = computeProjectSpatialLayout({
+    mode,
+    activeBranchId: branchId,
+    includeAllWhatIfBranches: showAll,
+  });
+  const territories = spatialLayout.territories;
+  if (territories.size === 0) return null;
 
   const padCfg = getTerritoryPaddingConfig(mode);
   const territoryTotals = new Map<string, number>();
   const territoryCounter = new Map<string, number>();
-  const territoryBounds = new Map<
+  const territoryGroundBounds = new Map<
     string,
     { minX: number; minY: number; maxX: number; maxY: number; info: TerritoryLayoutInfo }
   >();
 
   for (const [tid, tinfo] of territories.entries()) {
-    territoryBounds.set(tid, {
+    territoryGroundBounds.set(tid, {
       minX: Number.POSITIVE_INFINITY,
       minY: Number.POSITIVE_INFINITY,
       maxX: Number.NEGATIVE_INFINITY,
@@ -14192,13 +14528,7 @@ export function computeSceneTargetWorldBounds(
 
   const visibleNodes: Array<{ n: NodeSpatialLayout; territoryKey: string }> = [];
   for (const n of SNAP.scene.nodes) {
-    if (
-      !shouldShowNodeInBranchView(
-        n.branch_id,
-        SNAP.active_branch_id,
-        showAllWhatIfBranches,
-      )
-    ) {
+    if (!shouldShowNodeInBranchView(n.branch_id, branchId, showAll)) {
       continue;
     }
     if (scrubDate && n.event_time && n.event_time > scrubDate && n.recorded_at > scrubDate) {
@@ -14220,8 +14550,22 @@ export function computeSceneTargetWorldBounds(
     territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);
   }
 
+  const targetRig =
+    mode === "3d"
+      ? new KeystaveCameraRig3D({
+          yaw: targetYaw,
+          pitch: targetPitch,
+          lookAtX: activeSandboxLookAtX,
+          lookAtY: activeSandboxLookAtY,
+          orthoBlend: 0.42,
+          aspectRatio,
+        })
+      : null;
+
   const CARD_W = 228;
   const CARD_H = 82;
+  const nodeEntries: DeterministicNodeWorldEntry[] = [];
+
   visibleNodes.forEach(({ n, territoryKey }, globalIdx) => {
     const tinfo = territories.get(territoryKey)!;
     const localIdx = territoryCounter.get(territoryKey) ?? 0;
@@ -14240,127 +14584,227 @@ export function computeSceneTargetWorldBounds(
     );
     const wx = customPos ? customPos.wx : tinfo.originX + offset.dx;
     const wy = customPos ? customPos.wy : tinfo.originY + offset.dy;
-    const bnd = territoryBounds.get(territoryKey);
-    if (!bnd) return;
-    if (mode === "2d") {
-      bnd.minX = Math.min(bnd.minX, wx - padCfg.padX);
-      bnd.minY = Math.min(bnd.minY, wy - padCfg.padTop);
-      bnd.maxX = Math.max(bnd.maxX, wx + CARD_W + padCfg.padX);
-      bnd.maxY = Math.max(bnd.maxY, wy + CARD_H + padCfg.padBottom);
-    } else {
-      bnd.minX = Math.min(bnd.minX, wx - 84 - padCfg.padX);
-      bnd.minY = Math.min(bnd.minY, wy - 56 - padCfg.padTop);
-      bnd.maxX = Math.max(bnd.maxX, wx + 84 + padCfg.padX);
-      bnd.maxY = Math.max(bnd.maxY, wy + 52 + padCfg.padBottom);
+    const bnd = territoryGroundBounds.get(territoryKey);
+    if (bnd) {
+      if (mode === "2d") {
+        bnd.minX = Math.min(bnd.minX, wx - padCfg.padX);
+        bnd.minY = Math.min(bnd.minY, wy - padCfg.padTop);
+        bnd.maxX = Math.max(bnd.maxX, wx + CARD_W + padCfg.padX);
+        bnd.maxY = Math.max(bnd.maxY, wy + CARD_H + padCfg.padBottom);
+      } else {
+        bnd.minX = Math.min(bnd.minX, wx - 84 - padCfg.padX);
+        bnd.minY = Math.min(bnd.minY, wy - 56 - padCfg.padTop);
+        bnd.maxX = Math.max(bnd.maxX, wx + 84 + padCfg.padX);
+        bnd.maxY = Math.max(bnd.maxY, wy + 52 + padCfg.padBottom);
+      }
     }
-  });
 
-  const allBnds = Array.from(territoryBounds.values()).map((bnd) => {
-    if (!Number.isFinite(bnd.minX)) {
-      return {
-        minX: bnd.info.originX,
-        minY: bnd.info.originY,
-        maxX: bnd.info.originX + (mode === "3d" ? 640 : 540),
-        maxY: bnd.info.originY + (mode === "3d" ? 360 : 260),
-        info: bnd.info,
+    let projectedBounds: WorldBoundsBox;
+    if (mode === "2d" || !targetRig) {
+      projectedBounds = {
+        minX: wx,
+        minY: wy,
+        maxX: wx + CARD_W,
+        maxY: wy + CARD_H,
+        centerX: wx + CARD_W * 0.5,
+        centerY: wy + CARD_H * 0.5,
+      };
+    } else {
+      const anchor = targetRig.projectPoint(wx, wy, 0);
+      const pts = [
+        targetRig.projectPoint(wx - 92, wy - 58, 0),
+        targetRig.projectPoint(wx + 92, wy - 58, 0),
+        targetRig.projectPoint(wx + 92, wy + 58, 0),
+        targetRig.projectPoint(wx - 92, wy + 58, 0),
+        targetRig.projectPoint(wx - 56, wy - 40, 36),
+        targetRig.projectPoint(wx + 56, wy + 40, 36),
+        targetRig.projectPoint(wx, wy + 58, -10),
+      ];
+      let nMinX = Number.POSITIVE_INFINITY;
+      let nMinY = Number.POSITIVE_INFINITY;
+      let nMaxX = Number.NEGATIVE_INFINITY;
+      let nMaxY = Number.NEGATIVE_INFINITY;
+      for (const pt of pts) {
+        nMinX = Math.min(nMinX, pt.x);
+        nMinY = Math.min(nMinY, pt.y);
+        nMaxX = Math.max(nMaxX, pt.x);
+        nMaxY = Math.max(nMaxY, pt.y);
+      }
+      projectedBounds = {
+        minX: nMinX,
+        minY: nMinY,
+        maxX: nMaxX,
+        maxY: nMaxY,
+        centerX: anchor.x,
+        centerY: anchor.y,
       };
     }
-    return {
-      minX: bnd.minX,
-      minY: bnd.minY,
-      maxX: Math.max(bnd.minX + (mode === "3d" ? 220 : 280), bnd.maxX),
-      maxY: Math.max(bnd.minY + (mode === "3d" ? 160 : 180), bnd.maxY),
-      info: bnd.info,
-    };
+
+    nodeEntries.push({
+      node: n,
+      cleanId,
+      territoryKey,
+      wx,
+      wy,
+      projectedBounds,
+    });
   });
 
-  // In `file` ("当前文档") scope, center on the active selectable document territory
-  const activeScopedBnds =
+  const territoryMap = new Map<string, DeterministicTerritoryWorldEntry>();
+  for (const [tid, bnd] of territoryGroundBounds.entries()) {
+    const resolvedGround = !Number.isFinite(bnd.minX)
+      ? {
+          minX: bnd.info.originX,
+          minY: bnd.info.originY,
+          maxX: bnd.info.originX + (mode === "3d" ? 640 : 540),
+          maxY: bnd.info.originY + (mode === "3d" ? 360 : 260),
+        }
+      : {
+          minX: bnd.minX,
+          minY: bnd.minY,
+          maxX: Math.max(bnd.minX + (mode === "3d" ? 220 : 280), bnd.maxX),
+          maxY: Math.max(bnd.minY + (mode === "3d" ? 160 : 180), bnd.maxY),
+        };
+
+    let projBnd: WorldBoundsBox;
+    if (mode === "2d" || !targetRig) {
+      projBnd = {
+        minX: resolvedGround.minX,
+        minY: resolvedGround.minY,
+        maxX: resolvedGround.maxX,
+        maxY: resolvedGround.maxY,
+        centerX: (resolvedGround.minX + resolvedGround.maxX) * 0.5,
+        centerY: (resolvedGround.minY + resolvedGround.maxY) * 0.5,
+      };
+    } else {
+      const corners = [
+        targetRig.projectPoint(resolvedGround.minX, resolvedGround.minY, 0),
+        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.minY, 0),
+        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.maxY, 0),
+        targetRig.projectPoint(resolvedGround.minX, resolvedGround.maxY, 0),
+        targetRig.projectPoint(resolvedGround.minX, resolvedGround.minY, 36),
+        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.minY, 36),
+        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.maxY, -12),
+        targetRig.projectPoint(resolvedGround.minX, resolvedGround.maxY, -12),
+      ];
+      let tMinX = Number.POSITIVE_INFINITY;
+      let tMinY = Number.POSITIVE_INFINITY;
+      let tMaxX = Number.NEGATIVE_INFINITY;
+      let tMaxY = Number.NEGATIVE_INFINITY;
+      for (const pt of corners) {
+        tMinX = Math.min(tMinX, pt.x);
+        tMinY = Math.min(tMinY, pt.y);
+        tMaxX = Math.max(tMaxX, pt.x);
+        tMaxY = Math.max(tMaxY, pt.y);
+      }
+      projBnd = {
+        minX: tMinX,
+        minY: tMinY,
+        maxX: tMaxX,
+        maxY: tMaxY,
+        centerX: (tMinX + tMaxX) * 0.5,
+        centerY: (tMinY + tMaxY) * 0.5,
+      };
+    }
+
+    territoryMap.set(tid, {
+      info: bnd.info,
+      groundBounds: resolvedGround,
+      projectedBounds: projBnd,
+    });
+  }
+
+  return { nodes: nodeEntries, territories: territoryMap };
+}
+
+function unionWorldBounds(boxes: WorldBoundsBox[]): WorldBoundsBox | null {
+  if (boxes.length === 0) return null;
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const b of boxes) {
+    minX = Math.min(minX, b.minX);
+    minY = Math.min(minY, b.minY);
+    maxX = Math.max(maxX, b.maxX);
+    maxY = Math.max(maxY, b.maxY);
+  }
+  if (!Number.isFinite(minX)) return null;
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    centerX: (minX + maxX) * 0.5,
+    centerY: (minY + maxY) * 0.5,
+  };
+}
+
+/**
+ * Computes the deterministic world-space bounding box and geometric center of the scene
+ * at the specified `mode` (`"2d"` or `"3d"`) and target 3D camera angles (`targetYaw, targetPitch`).
+ * Uses target layout coordinates directly (never affected by in-flight pan, zoom, or old orbit state).
+ */
+export function computeSceneTargetWorldBounds(
+  mode: "2d" | "3d" = activeViewMode,
+  targetYaw = targetCameraYaw,
+  targetPitch = targetCameraPitch,
+  aspectRatio = 16 / 9,
+): WorldBoundsBox {
+  const geom = collectDeterministicSceneWorldGeometry({
+    mode,
+    targetYaw,
+    targetPitch,
+    aspectRatio,
+  });
+  if (!geom || !SNAP) {
+    return { minX: 0, minY: 0, maxX: 1240, maxY: 640, centerX: 620, centerY: 320 };
+  }
+
+  const allEntries = Array.from(geom.territories.values());
+  const activeScoped =
     canvasScope === "file"
-      ? allBnds.filter(
-          (b) =>
+      ? allEntries.filter(
+          (entry) =>
             evaluateCanvasDocScopeItem(
               canvasScope,
-              b.info.case_id,
-              b.info.rel_path,
+              entry.info.case_id,
+              entry.info.rel_path,
               SNAP!.active_file_path,
               SNAP!.vault_files,
               sourceReturnBreadcrumb?.caseId,
             ).isSelectable,
         )
-      : allBnds;
-  const targetBnds = activeScopedBnds.length > 0 ? activeScopedBnds : allBnds;
-
-  let sceneMinX = Number.POSITIVE_INFINITY;
-  let sceneMinY = Number.POSITIVE_INFINITY;
-  let sceneMaxX = Number.NEGATIVE_INFINITY;
-  let sceneMaxY = Number.NEGATIVE_INFINITY;
-
-  if (mode === "2d") {
-    for (const b of targetBnds) {
-      sceneMinX = Math.min(sceneMinX, b.minX);
-      sceneMinY = Math.min(sceneMinY, b.minY);
-      sceneMaxX = Math.max(sceneMaxX, b.maxX);
-      sceneMaxY = Math.max(sceneMaxY, b.maxY);
+      : allEntries;
+  const targets = activeScoped.length > 0 ? activeScoped : allEntries;
+  return (
+    unionWorldBounds(targets.map((entry) => entry.projectedBounds)) ?? {
+      minX: 0,
+      minY: 0,
+      maxX: 1240,
+      maxY: 640,
+      centerX: 620,
+      centerY: 320,
     }
-  } else {
-    const targetRig = new KeystaveCameraRig3D({
-      yaw: targetYaw,
-      pitch: targetPitch,
-      lookAtX: activeSandboxLookAtX,
-      lookAtY: activeSandboxLookAtY,
-      orthoBlend: 0.42,
-      aspectRatio,
-    });
-    for (const b of targetBnds) {
-      const corners = [
-        targetRig.projectPoint(b.minX, b.minY, 0),
-        targetRig.projectPoint(b.maxX, b.minY, 0),
-        targetRig.projectPoint(b.maxX, b.maxY, 0),
-        targetRig.projectPoint(b.minX, b.maxY, 0),
-      ];
-      for (const pt of corners) {
-        sceneMinX = Math.min(sceneMinX, pt.x);
-        sceneMinY = Math.min(sceneMinY, pt.y);
-        sceneMaxX = Math.max(sceneMaxX, pt.x);
-        sceneMaxY = Math.max(sceneMaxY, pt.y);
-      }
-    }
-  }
-
-  if (!Number.isFinite(sceneMinX)) {
-    return { minX: 0, minY: 0, maxX: 1240, maxY: 640, centerX: 620, centerY: 320 };
-  }
-
-  return {
-    minX: sceneMinX,
-    minY: sceneMinY,
-    maxX: sceneMaxX,
-    maxY: sceneMaxY,
-    centerX: (sceneMinX + sceneMaxX) * 0.5,
-    centerY: (sceneMinY + sceneMaxY) * 0.5,
-  };
+  );
 }
 
-/**
- * Resets zoom (`92%`), 3D camera orbit (`yaw = -0.14, pitch = 0.72`), and accurately centers
- * the scene's true bounding box inside the visible canvas viewport without cursor-anchor or
- * orbit-pivot drift, even if the scene was dragged thousands of pixels away.
- */
-export function resetCameraViewAndFit(
-  resetOrbit = true,
-  overrideViewportW?: number,
-  overrideViewportH?: number,
+function applyCameraBoundsFocus(
+  bounds: WorldBoundsBox,
+  options?: {
+    fitZoom?: boolean;
+    fixedZoom?: number;
+    minZoom?: number;
+    maxZoom?: number;
+    padX?: number;
+    padY?: number;
+    overrideViewportW?: number;
+    overrideViewportH?: number;
+    bottomDockOpen?: boolean;
+    overrideStageWidth?: number;
+  },
 ): { targetPanX: number; targetPanY: number; targetZoom: number } {
-  targetZoom = 0.92;
-  if (resetOrbit && activeViewMode === "3d") {
-    activeViewPreset = "3d_iso";
-    targetCameraYaw = -0.14;
-    targetCameraPitch = 0.72;
-    syncUnifiedToolbarDropdownUi();
-  }
-
-  // Disable cursor-anchor zoom pivoting and orbit-delta pan shifting during camera reset
+  // Disable cursor-anchor zoom pivoting and orbit-delta pan shifting during programmatic framing
   zoomPivotAroundCursor = false;
   isCameraResettingOrbit = true;
   orbitPivotLock = null;
@@ -14368,36 +14812,45 @@ export function resetCameraViewAndFit(
   panVelY = 0;
   logZoomVelocity = 0;
 
-  const canvas =
-    typeof document !== "undefined"
-      ? (document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null)
-      : null;
-  const rect = canvas?.getBoundingClientRect();
-  const vw = overrideViewportW ?? rect?.width ?? 0;
-  const vh = overrideViewportH ?? rect?.height ?? 0;
+  const vp = resolveSettledCanvasViewportMetrics(
+    options?.overrideViewportW,
+    options?.overrideViewportH,
+    options?.bottomDockOpen,
+    options?.overrideStageWidth,
+  );
 
-  if (vw > 0 && vh > 0) {
-    const bounds = computeSceneTargetWorldBounds(
-      activeViewMode,
-      targetCameraYaw,
-      targetCameraPitch,
-      vw / Math.max(1, vh),
-    );
-    const visCenterX = getVisibleCanvasCenterX(vw);
-    const visCenterY = vh * 0.5;
-    targetPanX = Math.round(visCenterX - bounds.centerX * targetZoom);
-    targetPanY = Math.round(visCenterY - bounds.centerY * targetZoom);
+  if (vp.width > 0 && vp.height > 0) {
+    if (options?.fitZoom !== false) {
+      const fitted = computeFitCameraTargetForBounds(bounds, vp.width, vp.height, {
+        minZoom: options?.minZoom ?? 0.1,
+        maxZoom: options?.maxZoom ?? 0.92,
+        padX: options?.padX ?? 36,
+        padY: options?.padY ?? 36,
+        bottomDockInset: vp.bottomDockInset,
+      });
+      targetZoom = fitted.targetZoom;
+      targetPanX = fitted.targetPanX;
+      targetPanY = fitted.targetPanY;
+    } else {
+      const desiredZoom =
+        typeof options?.fixedZoom === "number"
+          ? options.fixedZoom
+          : Math.max(options?.minZoom ?? 0.1, Math.min(options?.maxZoom ?? 2.1, targetZoom));
+      targetZoom = Math.round(Math.max(0.1, Math.min(2.1, desiredZoom)) * 10000) / 10000;
+      targetPanX = Math.round(vp.centerX - bounds.centerX * targetZoom);
+      targetPanY = Math.round(vp.centerY - bounds.centerY * targetZoom);
+    }
 
-    // If the user dragged the scene very far away into empty space, clamp the starting glide
-    // radius so the scene immediately enters the viewport and settles smoothly into the center.
+    // Clamp extreme off-screen starting glide radius so the target immediately enters view smoothly
     const dist = Math.hypot(panX - targetPanX, panY - targetPanY);
-    const maxGlide = Math.max(540, Math.hypot(vw, vh) * 0.58);
+    const maxGlide = Math.max(540, Math.hypot(vp.width, vp.unobstructedHeight) * 0.58);
     if (dist > maxGlide) {
       const scale = maxGlide / dist;
       panX = targetPanX + (panX - targetPanX) * scale;
       panY = targetPanY + (panY - targetPanY) * scale;
     }
   } else {
+    targetZoom = options?.fixedZoom ?? 0.92;
     targetPanX = 54;
     targetPanY = 38;
   }
@@ -14405,67 +14858,539 @@ export function resetCameraViewAndFit(
   cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.65);
   if (typeof document !== "undefined") {
     const zoomLabel = document.getElementById("canvas-zoom-label");
-    if (zoomLabel) zoomLabel.textContent = "92%";
+    if (zoomLabel) zoomLabel.textContent = `${Math.round(targetZoom * 100)}%`;
   }
   saveCanvasViewportStateToStorage();
   return { targetPanX, targetPanY, targetZoom };
 }
 
-function centerCameraOnTerritory(caseId: string) {
-  const box = renderedTerritoryHitBoxes.find((b) => b.case_id === caseId);
-  const canvas = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null;
-  if (!box || !canvas) return;
-  const rect = canvas.getBoundingClientRect();
-  const worldCenterX = box.wx + box.ww * 0.5;
-  const worldCenterY = box.wy + box.wh * 0.5;
-  zoomPivotAroundCursor = false;
-  isCameraResettingOrbit = true;
-  orbitPivotLock = null;
-  panVelX = 0;
-  panVelY = 0;
-  targetPanX = getVisibleCanvasCenterX(rect.width) - worldCenterX * targetZoom;
-  targetPanY = rect.height * 0.48 - worldCenterY * targetZoom;
-  const dist = Math.hypot(panX - targetPanX, panY - targetPanY);
-  const maxGlide = Math.max(540, Math.hypot(rect.width, rect.height) * 0.58);
-  if (dist > maxGlide) {
-    const scale = maxGlide / dist;
-    panX = targetPanX + (panX - targetPanX) * scale;
-    panY = targetPanY + (panY - targetPanY) * scale;
+/**
+ * Resets 3D camera orbit (`yaw = -0.14, pitch = 0.72` when `resetOrbit === true`), adaptively
+ * computes fit-to-viewport zoom (`[10%, 92%]`), and centers the scene's deterministic bounding box
+ * inside the settled unobstructed `<canvas>` viewport without cursor-anchor or drawer-transition drift.
+ */
+export function resetCameraViewAndFit(
+  resetOrbit = true,
+  overrideViewportW?: number,
+  overrideViewportH?: number,
+  bottomDockOpenOverride?: boolean,
+  overrideStageWidth?: number,
+): { targetPanX: number; targetPanY: number; targetZoom: number } {
+  if (resetOrbit && activeViewMode === "3d") {
+    activeViewPreset = "3d_iso";
+    targetCameraYaw = -0.14;
+    targetCameraPitch = 0.72;
+    if (typeof document !== "undefined") {
+      syncUnifiedToolbarDropdownUi();
+    }
   }
-  saveCanvasViewportStateToStorage();
+
+  const vp = resolveSettledCanvasViewportMetrics(
+    overrideViewportW,
+    overrideViewportH,
+    bottomDockOpenOverride,
+    overrideStageWidth,
+  );
+  const aspect =
+    vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
+  const bounds = computeSceneTargetWorldBounds(
+    activeViewMode,
+    targetCameraYaw,
+    targetCameraPitch,
+    aspect,
+  );
+
+  return applyCameraBoundsFocus(bounds, {
+    fitZoom: true,
+    minZoom: 0.1,
+    maxZoom: 0.92,
+    padX: 36,
+    padY: 36,
+    overrideViewportW,
+    overrideViewportH,
+    bottomDockOpen: bottomDockOpenOverride,
+    overrideStageWidth,
+  });
 }
 
-function centerCameraOnNode(nodeId: string) {
+export function centerCameraOnTerritory(
+  caseId: string,
+  options?: {
+    fitZoom?: boolean;
+    overrideViewportW?: number;
+    overrideViewportH?: number;
+    bottomDockOpen?: boolean;
+    overrideStageWidth?: number;
+  },
+): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
+  const vp = resolveSettledCanvasViewportMetrics(
+    options?.overrideViewportW,
+    options?.overrideViewportH,
+    options?.bottomDockOpen,
+    options?.overrideStageWidth,
+  );
+  const aspect =
+    vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
+  const geom = collectDeterministicSceneWorldGeometry({
+    mode: activeViewMode,
+    targetYaw: targetCameraYaw,
+    targetPitch: targetCameraPitch,
+    aspectRatio: aspect,
+  });
+
+  let targetBounds = geom?.territories.get(caseId)?.projectedBounds ?? null;
+  if (!targetBounds && geom) {
+    const matched = Array.from(geom.territories.values()).find(
+      (entry) => entry.info.case_id === caseId || entry.info.rel_path === `cases/${caseId}.md`,
+    );
+    if (matched) targetBounds = matched.projectedBounds;
+  }
+  if (!targetBounds) {
+    const fallbackBox = renderedTerritoryHitBoxes.find((b) => b.case_id === caseId);
+    if (fallbackBox) {
+      targetBounds = {
+        minX: fallbackBox.wx,
+        minY: fallbackBox.wy,
+        maxX: fallbackBox.wx + fallbackBox.ww,
+        maxY: fallbackBox.wy + fallbackBox.wh,
+        centerX: fallbackBox.wx + fallbackBox.ww * 0.5,
+        centerY: fallbackBox.wy + fallbackBox.wh * 0.5,
+      };
+    }
+  }
+  if (!targetBounds) return null;
+
+  return applyCameraBoundsFocus(targetBounds, {
+    fitZoom: options?.fitZoom !== false,
+    minZoom: 0.1,
+    maxZoom: 0.92,
+    padX: 40,
+    padY: 40,
+    overrideViewportW: options?.overrideViewportW,
+    overrideViewportH: options?.overrideViewportH,
+    bottomDockOpen: options?.bottomDockOpen,
+    overrideStageWidth: options?.overrideStageWidth,
+  });
+}
+
+export function centerCameraOnNode(
+  nodeId: string,
+  options?: {
+    branchId?: string;
+    adjustZoom?: boolean;
+    overrideViewportW?: number;
+    overrideViewportH?: number;
+    bottomDockOpen?: boolean;
+    overrideStageWidth?: number;
+  },
+): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
   const cleanId = nodeId.replace(/^#/, "");
-  const box = renderedNodeHitBoxes.find((b) => b.node_id === cleanId);
-  const canvas = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null;
-  if (!box || !canvas) return;
-  const rect = canvas.getBoundingClientRect();
-  let worldCenterX = box.wx + box.ww * 0.5;
-  let worldCenterY = box.wy + box.wh * 0.5;
-  if (activeViewMode === "2d") {
-    worldCenterX = box.nodeWx + 114;
-    worldCenterY = box.nodeWy + 41;
-  } else {
-    const pt = activeSandboxCameraRig.projectPoint(box.nodeWx, box.nodeWy, 0);
-    worldCenterX = pt.x;
-    worldCenterY = pt.y;
+  const vp = resolveSettledCanvasViewportMetrics(
+    options?.overrideViewportW,
+    options?.overrideViewportH,
+    options?.bottomDockOpen,
+    options?.overrideStageWidth,
+  );
+  const aspect =
+    vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
+  const preferredBranch = options?.branchId ?? SNAP?.active_branch_id ?? "main";
+  const geom = collectDeterministicSceneWorldGeometry({
+    mode: activeViewMode,
+    targetYaw: targetCameraYaw,
+    targetPitch: targetCameraPitch,
+    aspectRatio: aspect,
+  });
+
+  let nodeEntry =
+    geom?.nodes.find((e) => e.cleanId === cleanId && e.node.branch_id === preferredBranch) ??
+    geom?.nodes.find((e) => e.cleanId === cleanId && e.node.branch_id === "main") ??
+    geom?.nodes.find((e) => e.cleanId === cleanId) ??
+    null;
+
+  let targetBounds = nodeEntry?.projectedBounds ?? null;
+  if (!targetBounds) {
+    const box = renderedNodeHitBoxes.find((b) => b.node_id === cleanId);
+    if (box) {
+      let cx = box.wx + box.ww * 0.5;
+      let cy = box.wy + box.wh * 0.5;
+      if (activeViewMode === "2d") {
+        cx = box.nodeWx + 114;
+        cy = box.nodeWy + 41;
+      } else {
+        const pt = activeSandboxCameraRig.projectPoint(box.nodeWx, box.nodeWy, 0);
+        cx = pt.x;
+        cy = pt.y;
+      }
+      targetBounds = {
+        minX: cx - 114,
+        minY: cy - 41,
+        maxX: cx + 114,
+        maxY: cy + 41,
+        centerX: cx,
+        centerY: cy,
+      };
+    }
   }
-  zoomPivotAroundCursor = false;
-  isCameraResettingOrbit = true;
-  orbitPivotLock = null;
-  panVelX = 0;
-  panVelY = 0;
-  targetPanX = getVisibleCanvasCenterX(rect.width) - worldCenterX * targetZoom;
-  targetPanY = rect.height * 0.48 - worldCenterY * targetZoom;
-  const dist = Math.hypot(panX - targetPanX, panY - targetPanY);
-  const maxGlide = Math.max(540, Math.hypot(rect.width, rect.height) * 0.58);
-  if (dist > maxGlide) {
-    const scale = maxGlide / dist;
-    panX = targetPanX + (panX - targetPanX) * scale;
-    panY = targetPanY + (panY - targetPanY) * scale;
+  if (!targetBounds) return null;
+
+  if (
+    nodeEntry &&
+    SNAP &&
+    canvasScope === "file" &&
+    !evaluateCanvasDocScopeItem(
+      canvasScope,
+      nodeEntry.node.case_id,
+      `cases/${nodeEntry.node.case_id}.md`,
+      SNAP.active_file_path,
+      SNAP.vault_files,
+      sourceReturnBreadcrumb?.caseId,
+    ).isSelectable
+  ) {
+    canvasScope = "project";
+    if (typeof document !== "undefined") {
+      syncUnifiedToolbarDropdownUi();
+    }
   }
-  saveCanvasViewportStateToStorage();
+
+  return applyCameraBoundsFocus(targetBounds, {
+    fitZoom: false,
+    minZoom: options?.adjustZoom !== false ? 0.62 : 0.1,
+    maxZoom: options?.adjustZoom !== false ? 1.28 : 2.1,
+    overrideViewportW: options?.overrideViewportW,
+    overrideViewportH: options?.overrideViewportH,
+    bottomDockOpen: options?.bottomDockOpen,
+    overrideStageWidth: options?.overrideStageWidth,
+  });
+}
+
+export type WhatIfFocusTarget =
+  | { kind: "branch"; branchId: string; pivotNodeId?: string }
+  | { kind: "compare-all" }
+  | { kind: "main"; pivotNodeId?: string; fromCompareAll?: boolean };
+
+/**
+ * Deterministic auto-locator & adaptive zoom framer for Parallel Deduction (`平行推演` / `what-if`):
+ * - `branch`: Frames the combined bounding box of the mainline `pivotNode` AND all counterfactual
+ *   `what-if/<slug>` swimlane nodes (plus swimlane header clearance) inside the unobstructed canvas
+ *   above the open Bottom Dock Layer 2.
+ * - `compare-all`: Frames all `what-if/*` swimlanes and their mainline pivot nodes together.
+ * - `main`: Re-anchors cleanly on the pivot's mainline territory (or fits the mainline scene when
+ *   exiting multi-branch comparison) so the camera never stares at empty space below shrunk territories.
+ */
+export function focusWhatIfScenarioOnCanvas(
+  target: WhatIfFocusTarget,
+  options?: {
+    overrideViewportW?: number;
+    overrideViewportH?: number;
+    bottomDockOpen?: boolean;
+    overrideStageWidth?: number;
+  },
+): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
+  if (!SNAP || !SNAP.scene) return null;
+  if (activeStageMode === "preview" && typeof document !== "undefined") {
+    expandRightDrawer({ exitPreviewToCanvas: true });
+  }
+
+  const vp = resolveSettledCanvasViewportMetrics(
+    options?.overrideViewportW,
+    options?.overrideViewportH,
+    options?.bottomDockOpen,
+    options?.overrideStageWidth,
+  );
+  const aspect =
+    vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
+
+  if (target.kind === "branch") {
+    if (target.branchId === "main") {
+      return focusWhatIfScenarioOnCanvas(
+        { kind: "main", pivotNodeId: target.pivotNodeId },
+        options,
+      );
+    }
+    const details = getResolvedWhatIfDetails();
+    const matchedDetail = details.find((d) => d.branch_id === target.branchId);
+    let cleanPivot = (target.pivotNodeId || matchedDetail?.pivot_node_id || "").replace(/^#/, "");
+    if (!cleanPivot) {
+      const bridgeEdge = SNAP.scene.edges.find(
+        (ed) =>
+          ed.branch_id === target.branchId &&
+          SNAP!.scene.nodes.some(
+            (mn) => mn.branch_id === "main" && mn.node_id.replace(/^#/, "") === ed.source_id.replace(/^#/, ""),
+          ),
+      );
+      if (bridgeEdge) {
+        cleanPivot = bridgeEdge.source_id.replace(/^#/, "");
+      }
+    }
+
+    const geom = collectDeterministicSceneWorldGeometry({
+      mode: activeViewMode,
+      targetYaw: targetCameraYaw,
+      targetPitch: targetCameraPitch,
+      aspectRatio: aspect,
+      activeBranchId: target.branchId,
+      showAllBranches: showAllWhatIfBranches,
+    });
+    if (!geom) return null;
+
+    const branchEntries = geom.nodes.filter((e) => e.node.branch_id === target.branchId);
+    const pivotEntry = cleanPivot
+      ? geom.nodes.find((e) => e.node.branch_id === "main" && e.cleanId === cleanPivot)
+      : undefined;
+    const focusEntries = pivotEntry ? [pivotEntry, ...branchEntries] : branchEntries;
+
+    if (
+      canvasScope === "file" &&
+      focusEntries.some(
+        (e) =>
+          !evaluateCanvasDocScopeItem(
+            canvasScope,
+            e.node.case_id,
+            `cases/${e.node.case_id}.md`,
+            SNAP!.active_file_path,
+            SNAP!.vault_files,
+            sourceReturnBreadcrumb?.caseId,
+          ).isSelectable,
+      )
+    ) {
+      canvasScope = "project";
+      if (typeof document !== "undefined") {
+        syncUnifiedToolbarDropdownUi();
+      }
+    }
+
+    const selectionId = cleanPivot || branchEntries[0]?.cleanId || "";
+    if (selectionId) {
+      setSingleCanvasNodeSelection(selectionId, false);
+    }
+    for (const entry of branchEntries) {
+      const cur = nodeTemporalStateMap.get(`${entry.cleanId}::${entry.node.branch_id}`);
+      if (cur) cur.pulse = Math.max(cur.pulse, 0.92);
+    }
+
+    const rawUnion = unionWorldBounds(focusEntries.map((e) => e.projectedBounds));
+    if (!rawUnion) {
+      if (matchedDetail?.case_id) {
+        return centerCameraOnTerritory(matchedDetail.case_id, options);
+      }
+      return resetCameraViewAndFit(
+        false,
+        options?.overrideViewportW,
+        options?.overrideViewportH,
+        options?.bottomDockOpen,
+        options?.overrideStageWidth,
+      );
+    }
+
+    const paddedUnion: WorldBoundsBox = {
+      minX: rawUnion.minX - 32,
+      minY: rawUnion.minY - 46,
+      maxX: rawUnion.maxX + 32,
+      maxY: rawUnion.maxY + 28,
+      centerX: rawUnion.centerX,
+      centerY: (rawUnion.minY - 46 + (rawUnion.maxY + 28)) * 0.5,
+    };
+    return applyCameraBoundsFocus(paddedUnion, {
+      fitZoom: true,
+      minZoom: 0.1,
+      maxZoom: 0.92,
+      padX: 44,
+      padY: 40,
+      overrideViewportW: options?.overrideViewportW,
+      overrideViewportH: options?.overrideViewportH,
+      bottomDockOpen: options?.bottomDockOpen,
+      overrideStageWidth: options?.overrideStageWidth,
+    });
+  }
+
+  if (target.kind === "compare-all") {
+    const geom = collectDeterministicSceneWorldGeometry({
+      mode: activeViewMode,
+      targetYaw: targetCameraYaw,
+      targetPitch: targetCameraPitch,
+      aspectRatio: aspect,
+      activeBranchId: SNAP.active_branch_id,
+      showAllBranches: true,
+    });
+    if (!geom) return null;
+
+    const pivotIds = new Set(
+      getResolvedWhatIfDetails()
+        .map((d) => d.pivot_node_id.replace(/^#/, ""))
+        .filter(Boolean),
+    );
+    for (const ed of SNAP.scene.edges) {
+      if (ed.branch_id !== "main") {
+        pivotIds.add(ed.source_id.replace(/^#/, ""));
+      }
+    }
+
+    const whatIfEntries = geom.nodes.filter((e) => e.node.branch_id !== "main");
+    const pivotEntries = geom.nodes.filter(
+      (e) => e.node.branch_id === "main" && pivotIds.has(e.cleanId),
+    );
+    const focusEntries = [...pivotEntries, ...whatIfEntries];
+
+    if (
+      canvasScope === "file" &&
+      focusEntries.some(
+        (e) =>
+          !evaluateCanvasDocScopeItem(
+            canvasScope,
+            e.node.case_id,
+            `cases/${e.node.case_id}.md`,
+            SNAP!.active_file_path,
+            SNAP!.vault_files,
+            sourceReturnBreadcrumb?.caseId,
+          ).isSelectable,
+      )
+    ) {
+      canvasScope = "project";
+      if (typeof document !== "undefined") {
+        syncUnifiedToolbarDropdownUi();
+      }
+    }
+
+    const rawUnion = unionWorldBounds(focusEntries.map((e) => e.projectedBounds));
+    if (!rawUnion) {
+      return resetCameraViewAndFit(
+        false,
+        options?.overrideViewportW,
+        options?.overrideViewportH,
+        options?.bottomDockOpen,
+        options?.overrideStageWidth,
+      );
+    }
+
+    const paddedUnion: WorldBoundsBox = {
+      minX: rawUnion.minX - 36,
+      minY: rawUnion.minY - 48,
+      maxX: rawUnion.maxX + 36,
+      maxY: rawUnion.maxY + 32,
+      centerX: rawUnion.centerX,
+      centerY: (rawUnion.minY - 48 + (rawUnion.maxY + 32)) * 0.5,
+    };
+    return applyCameraBoundsFocus(paddedUnion, {
+      fitZoom: true,
+      minZoom: 0.1,
+      maxZoom: 0.92,
+      padX: 44,
+      padY: 40,
+      overrideViewportW: options?.overrideViewportW,
+      overrideViewportH: options?.overrideViewportH,
+      bottomDockOpen: options?.bottomDockOpen,
+      overrideStageWidth: options?.overrideStageWidth,
+    });
+  }
+
+  // `target.kind === "main"`
+  if (!target.fromCompareAll) {
+    const anchorClean = (target.pivotNodeId || focusedNodeId || "").replace(/^#/, "");
+    if (anchorClean) {
+      const geom = collectDeterministicSceneWorldGeometry({
+        mode: activeViewMode,
+        targetYaw: targetCameraYaw,
+        targetPitch: targetCameraPitch,
+        aspectRatio: aspect,
+        activeBranchId: "main",
+        showAllBranches: false,
+      });
+      const anchorEntry = geom?.nodes.find(
+        (e) => e.node.branch_id === "main" && e.cleanId === anchorClean,
+      );
+      if (anchorEntry) {
+        return centerCameraOnTerritory(anchorEntry.territoryKey, options);
+      }
+    }
+  }
+  return resetCameraViewAndFit(
+    false,
+    options?.overrideViewportW,
+    options?.overrideViewportH,
+    options?.bottomDockOpen,
+    options?.overrideStageWidth,
+  );
+}
+
+export function focusEntityThreadOnCanvas(
+  entityName: string,
+  options?: {
+    overrideViewportW?: number;
+    overrideViewportH?: number;
+    bottomDockOpen?: boolean;
+    overrideStageWidth?: number;
+  },
+): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
+  const cleanEntity = entityName.replace(/^@/, "").trim();
+  if (!cleanEntity || !SNAP || !SNAP.scene) return null;
+
+  const vp = resolveSettledCanvasViewportMetrics(
+    options?.overrideViewportW,
+    options?.overrideViewportH,
+    options?.bottomDockOpen,
+    options?.overrideStageWidth,
+  );
+  const aspect =
+    vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
+  const geom = collectDeterministicSceneWorldGeometry({
+    mode: activeViewMode,
+    targetYaw: targetCameraYaw,
+    targetPitch: targetCameraPitch,
+    aspectRatio: aspect,
+  });
+  if (!geom) return null;
+
+  const matched = geom.nodes.filter((e) => e.node.content.includes(cleanEntity));
+  if (matched.length === 0) return null;
+
+  if (
+    canvasScope === "file" &&
+    matched.some(
+      (e) =>
+        !evaluateCanvasDocScopeItem(
+          canvasScope,
+          e.node.case_id,
+          `cases/${e.node.case_id}.md`,
+          SNAP!.active_file_path,
+          SNAP!.vault_files,
+          sourceReturnBreadcrumb?.caseId,
+        ).isSelectable,
+    )
+  ) {
+    canvasScope = "project";
+    if (typeof document !== "undefined") {
+      syncUnifiedToolbarDropdownUi();
+    }
+  }
+
+  if (matched.length === 1) {
+    return centerCameraOnNode(matched[0].cleanId, {
+      branchId: matched[0].node.branch_id,
+      ...options,
+    });
+  }
+
+  const union = unionWorldBounds(matched.map((e) => e.projectedBounds));
+  if (!union) return null;
+  const padded: WorldBoundsBox = {
+    minX: union.minX - 36,
+    minY: union.minY - 36,
+    maxX: union.maxX + 36,
+    maxY: union.maxY + 36,
+    centerX: union.centerX,
+    centerY: union.centerY,
+  };
+  return applyCameraBoundsFocus(padded, {
+    fitZoom: true,
+    minZoom: 0.1,
+    maxZoom: 0.92,
+    padX: 48,
+    padY: 44,
+    overrideViewportW: options?.overrideViewportW,
+    overrideViewportH: options?.overrideViewportH,
+    bottomDockOpen: options?.bottomDockOpen,
+    overrideStageWidth: options?.overrideStageWidth,
+  });
 }
 
 function truncateTextToWidth(
@@ -15406,8 +16331,13 @@ function startDioramaAndBoardLoop() {
         void callIpc("set_active_branch", {
           branch_id: "main",
           compare_with_main: true,
+        }).then(() => {
+          renderWhatIfBottomDock(true);
+          focusWhatIfScenarioOnCanvas({
+            kind: "main",
+            pivotNodeId: hitWhatIf.node_id,
+          });
         });
-        renderWhatIfBottomDock(true);
         showToast(t("whatif.mainBranch"), "WHAT-IF");
       } else {
         setActiveBottomDockTab("what-if");
@@ -15420,8 +16350,14 @@ function startDioramaAndBoardLoop() {
         void callIpc("set_active_branch", {
           branch_id: nextBranch,
           compare_with_main: true,
+        }).then(() => {
+          renderWhatIfBottomDock(true);
+          focusWhatIfScenarioOnCanvas(
+            nextBranch === "main"
+              ? { kind: "main", pivotNodeId: hitWhatIf.node_id }
+              : { kind: "branch", branchId: nextBranch, pivotNodeId: hitWhatIf.node_id },
+          );
         });
-        renderWhatIfBottomDock(true);
         showToast(
           nextBranch === "main"
             ? t("whatif.mainBranch")
@@ -15492,12 +16428,21 @@ function startDioramaAndBoardLoop() {
         !showAllWhatIfBranches && SNAP?.active_branch_id === clickedSwimlaneHeader.branch_id
           ? "main"
           : clickedSwimlaneHeader.branch_id;
+      const swimlanePivot = getResolvedWhatIfDetails().find(
+        (d) => d.branch_id === clickedSwimlaneHeader.branch_id,
+      )?.pivot_node_id;
       showAllWhatIfBranches = false;
       void callIpc("set_active_branch", {
         branch_id: nextBranch,
         compare_with_main: true,
+      }).then(() => {
+        renderWhatIfBottomDock(true);
+        focusWhatIfScenarioOnCanvas(
+          nextBranch === "main"
+            ? { kind: "main", pivotNodeId: swimlanePivot }
+            : { kind: "branch", branchId: nextBranch, pivotNodeId: swimlanePivot },
+        );
       });
-      renderWhatIfBottomDock(true);
       showToast(
         nextBranch === "main"
           ? t("whatif.mainBranch")
@@ -15584,6 +16529,7 @@ function startDioramaAndBoardLoop() {
       anchorScreenY: zoomAnchorScreenY,
       pivotAroundAnchor: zoomPivotAroundCursor,
     };
+    const prevZoomBeforeStep = zoom;
     const { isZooming } = stepCriticallyDampedZoomSpring(springState, dt, 14.5, 16.0);
     zoom = springState.zoom;
     logZoomVelocity = springState.logZoomVelocity;
@@ -15594,7 +16540,7 @@ function startDioramaAndBoardLoop() {
     panVelX = springState.panVelX;
     panVelY = springState.panVelY;
 
-    if (isZooming) {
+    if (isZooming || Math.round(prevZoomBeforeStep * 100) !== Math.round(zoom * 100)) {
       const zoomLabel = document.getElementById("canvas-zoom-label");
       if (zoomLabel) {
         zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
@@ -20459,6 +21405,8 @@ function initPureDocumentDrawerInteractions() {
         target.closest("#sidebar-mutation-list .mutation-card:not(.mut-undo-btn)") ||
         target.closest(".ks-plugin-list-card") ||
         target.closest("#aeon-scrubber-dock") ||
+        target.closest("#canvas-zoom-hud") ||
+        target.closest(".pane-tab-bar") ||
         target.closest(".proj-doc-card-slot")
       ) {
         return;
@@ -22992,6 +23940,7 @@ if (typeof window !== "undefined") {
     }
     cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.38);
     syncWorkspaceUi();
+    resetCameraViewAndFit(false);
     showToast(
       canvasScope === "file" ? t("canvas.currentDoc") : t("canvas.allDocs"),
       "SCOPE",
@@ -23168,8 +24117,11 @@ if (typeof window !== "undefined") {
   if (whatifMainBtn) {
     whatifMainBtn.onclick = async (ev) => {
       ev.stopPropagation();
+      const prevBranch = SNAP?.active_branch_id || "main";
+      const wasShowAll = showAllWhatIfBranches;
+      const prevDetail = getResolvedWhatIfDetails().find((d) => d.branch_id === prevBranch);
       const next = stepWhatIfViewState(
-        { activeBranchId: SNAP?.active_branch_id || "main", showAllBranches: showAllWhatIfBranches },
+        { activeBranchId: prevBranch, showAllBranches: showAllWhatIfBranches },
         { type: "switch_main" },
       );
       showAllWhatIfBranches = next.showAllBranches;
@@ -23178,6 +24130,11 @@ if (typeof window !== "undefined") {
         compare_with_main: true,
       });
       renderWhatIfBottomDock(true);
+      focusWhatIfScenarioOnCanvas({
+        kind: "main",
+        pivotNodeId: prevDetail?.pivot_node_id,
+        fromCompareAll: wasShowAll,
+      });
       showToast(t("whatif.switchedMainToast"), "MAIN");
     };
   }
@@ -23210,6 +24167,13 @@ if (typeof window !== "undefined") {
         });
       }
       renderWhatIfBottomDock(true);
+      if (showAllWhatIfBranches) {
+        focusWhatIfScenarioOnCanvas({ kind: "compare-all" });
+      } else if (next.activeBranchId !== "main") {
+        focusWhatIfScenarioOnCanvas({ kind: "branch", branchId: next.activeBranchId });
+      } else {
+        focusWhatIfScenarioOnCanvas({ kind: "main", fromCompareAll: true });
+      }
       showToast(
         showAllWhatIfBranches ? t("whatif.showAllOnToast") : t("whatif.showAllOffToast"),
         "WHAT-IF",
@@ -23220,6 +24184,8 @@ if (typeof window !== "undefined") {
     whatifActivePill.onclick = async (ev) => {
       ev.stopPropagation();
       const prevBranch = SNAP?.active_branch_id || "main";
+      const wasShowAll = showAllWhatIfBranches;
+      const prevDetail = getResolvedWhatIfDetails().find((d) => d.branch_id === prevBranch);
       const next = stepWhatIfViewState(
         { activeBranchId: prevBranch, showAllBranches: showAllWhatIfBranches },
         { type: "click_status_pill" },
@@ -23233,6 +24199,11 @@ if (typeof window !== "undefined") {
         });
       }
       renderWhatIfBottomDock(true);
+      focusWhatIfScenarioOnCanvas({
+        kind: "main",
+        pivotNodeId: prevDetail?.pivot_node_id,
+        fromCompareAll: wasShowAll,
+      });
       showToast(t("whatif.switchedMainToast"), "MAIN");
     };
   }
@@ -23311,6 +24282,7 @@ if (typeof window !== "undefined") {
 
       createWhatIfModal.classList.remove("open");
       showAllWhatIfBranches = false;
+      const createdBranchId = `what-if/${slug}`;
       await callIpc("create_what_if_branch", {
         branch_slug: slug,
         pivot_node_id: pivotNodeId,
@@ -23319,8 +24291,14 @@ if (typeof window !== "undefined") {
         decision_content: decisionContent,
       });
       setActiveBottomDockTab("what-if");
+      applyBottomDockOpenState("click_inside");
       renderWhatIfBottomDock(true);
-      showToast(`${t("whatif.createdToast")}: what-if/${slug}`, "WHAT-IF");
+      focusWhatIfScenarioOnCanvas({
+        kind: "branch",
+        branchId: createdBranchId,
+        pivotNodeId,
+      });
+      showToast(`${t("whatif.createdToast")}: ${createdBranchId}`, "WHAT-IF");
     };
   }
 
@@ -23562,6 +24540,7 @@ if (typeof window !== "undefined") {
       } else {
         await callIpc("create_markdown_file", { case_id: slug, title });
         expandRightDrawer({ view: "doc" });
+        centerCameraOnTerritory(slug);
         showToast(`${projId}/cases/${slug}.md`, "NEW DOC");
       }
     };
@@ -23848,6 +24827,14 @@ if (typeof window !== "undefined") {
       } else {
         setStageMode("canvas");
       }
+    } else if (
+      mod &&
+      ev.key === "0" &&
+      activeStageMode === "canvas" &&
+      !(ev.target as HTMLElement | null)?.closest("input, textarea, .cm-editor")
+    ) {
+      ev.preventDefault();
+      resetCameraViewAndFit(true);
     } else if (ev.key === "Escape") {
       hideSidebarHoverTooltip();
       if (systemTrayUiState.trayMenuOpen) {

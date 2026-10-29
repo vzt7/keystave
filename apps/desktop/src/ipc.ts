@@ -20,7 +20,29 @@ export class KeystaveWorkbenchIpcClient {
   private state: WorkbenchHudSnapshot;
   private whatIfSnapshots = new Map<
     string,
-    { detail: WhatIfBranchDetail; activeFileContentBefore?: string }
+    {
+      detail: WhatIfBranchDetail;
+      activeFileContentBefore?: string;
+      steps?: Array<{
+        node_id: string;
+        node_type: string;
+        content: string;
+        target_node_id: string;
+        relation: string;
+        event_time: string;
+      }>;
+    }
+  >();
+  private whatIfBranchSteps = new Map<
+    string,
+    Array<{
+      node_id: string;
+      node_type: string;
+      content: string;
+      target_node_id: string;
+      relation: string;
+      event_time: string;
+    }>
   >();
 
   constructor(invokeFn?: TauriInvokeFn, initialState?: WorkbenchHudSnapshot) {
@@ -30,6 +52,11 @@ export class KeystaveWorkbenchIpcClient {
 
   public getSnapshot(): WorkbenchHudSnapshot {
     return this.state;
+  }
+
+  public getWhatIfBranchSteps(branch_id: string) {
+    const branchId = branch_id.startsWith("what-if/") ? branch_id : `what-if/${branch_id}`;
+    return [...(this.whatIfBranchSteps.get(branchId) ?? [])];
   }
 
   /**
@@ -194,6 +221,9 @@ export class KeystaveWorkbenchIpcClient {
           ...nextDetails.filter((d) => d.branch_id !== wiSnap.detail.branch_id),
           wiSnap.detail,
         ];
+        if (wiSnap.steps) {
+          this.whatIfBranchSteps.set(wiSnap.detail.branch_id, [...wiSnap.steps]);
+        }
       }
     }
 
@@ -323,12 +353,31 @@ export class KeystaveWorkbenchIpcClient {
     const existingDetails = (this.state.what_if_details ?? []).filter(
       (d) => d.branch_id !== branchId,
     );
+    const slugClean = branch_slug.replace(/^what-if\//, "");
+    this.whatIfBranchSteps.set(branchId, [
+      {
+        node_id: `w-hyp-${slugClean}`,
+        node_type: "note",
+        content: hypothesis_text,
+        target_node_id: cleanPivot,
+        relation: "causes",
+        event_time: "2026-06-27",
+      },
+      {
+        node_id: `w-dec-${slugClean}`,
+        node_type: "decision",
+        content: decision_text,
+        target_node_id: `w-hyp-${slugClean}`,
+        relation: "causes",
+        event_time: "2026-06-28",
+      },
+    ]);
     const nextDetail = {
       branch_id: branchId,
       parent_branch_id: "main",
       pivot_node_id: cleanPivot,
       case_id: this.state.cases[0]?.case_id ?? "2025-w-partnership",
-      title: branch_slug.replace(/^what-if\//, ""),
+      title: slugClean,
       hypothesis: hypothesis_text,
       node_count: 2,
     };
@@ -372,13 +421,33 @@ export class KeystaveWorkbenchIpcClient {
       node_count: 2,
     };
     const mutationId = `mut-promote-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const recordedSteps = this.whatIfBranchSteps.get(branch_id);
     this.whatIfSnapshots.set(mutationId, {
       detail: snapDetail,
       activeFileContentBefore: prevMd,
+      steps: recordedSteps ? [...recordedSteps] : undefined,
     });
-    const promotedLines = existingDetail
-      ? `\n- [note] #n-wi-${Date.now().toString().slice(-3)} @2026-06-20 ${existingDetail.hypothesis}\n  <- causes: #${existingDetail.pivot_node_id}\n`
-      : `\n- [decision] #d-wi-${Date.now().toString().slice(-3)} @2026-06-20 Promoted ${branch_id}\n`;
+    const promotedLines =
+      recordedSteps && recordedSteps.length > 0
+        ? `\n${recordedSteps
+            .map((step) => {
+              const relLine =
+                step.relation === "falsifies"
+                  ? `  ! falsifies: #${step.target_node_id}`
+                  : step.relation === "supersedes"
+                    ? `  ~ supersedes: #${step.target_node_id}`
+                    : step.relation === "supports"
+                      ? `  <- supports: #${step.target_node_id}`
+                      : step.relation === "depends_on"
+                        ? `  -> depends_on: #${step.target_node_id}`
+                        : `  <- causes: #${step.target_node_id}`;
+              return `- [${step.node_type}] #${step.node_id} @${step.event_time} ${step.content}\n${relLine}`;
+            })
+            .join("\n")}\n`
+        : existingDetail
+          ? `\n- [note] #n-wi-${Date.now().toString().slice(-3)} @2026-06-20 ${existingDetail.hypothesis}\n  <- causes: #${existingDetail.pivot_node_id}\n`
+          : `\n- [decision] #d-wi-${Date.now().toString().slice(-3)} @2026-06-20 Promoted ${branch_id}\n`;
+    this.whatIfBranchSteps.delete(branch_id);
     this.state = {
       ...this.state,
       active_branch_id: "main",
@@ -424,9 +493,12 @@ export class KeystaveWorkbenchIpcClient {
       node_count: 2,
     };
     const mutationId = `mut-discard-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const recordedStepsForDiscard = this.whatIfBranchSteps.get(branch_id);
     this.whatIfSnapshots.set(mutationId, {
       detail: snapDetail,
+      steps: recordedStepsForDiscard ? [...recordedStepsForDiscard] : undefined,
     });
+    this.whatIfBranchSteps.delete(branch_id);
     const previewMd = `## ${branch_id} (${snapDetail.title})\n> pivot: #${snapDetail.pivot_node_id} | hypothesis: ${snapDetail.hypothesis}\n\n- [decision] #d-wi-1 ${snapDetail.hypothesis}\n  <- causes: #${snapDetail.pivot_node_id}\n`;
 
     this.state = {
@@ -448,6 +520,138 @@ export class KeystaveWorkbenchIpcClient {
         },
         ...this.state.recent_mutations,
       ],
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 11d: `upsert_what_if_node({ branch_id, case_id?, node_id?, node_type, content, target_node_id, relation, event_time? })`
+   */
+  public async upsertWhatIfNode(params: {
+    branch_id: string;
+    case_id?: string;
+    node_id?: string;
+    node_type: string;
+    content: string;
+    target_node_id: string;
+    relation: string;
+    event_time?: string;
+  }): Promise<WorkbenchHudSnapshot> {
+    const branchId = params.branch_id.startsWith("what-if/")
+      ? params.branch_id
+      : `what-if/${params.branch_id}`;
+    if (this.invokeFn) {
+      await this.invokeFn("upsert_what_if_node", {
+        ...params,
+        branch_id: branchId,
+      });
+    }
+    const prevSteps = this.whatIfBranchSteps.get(branchId) ?? [];
+    const cleanNodeId = (params.node_id ?? "").trim().replace(/^#/, "");
+    const existingIdx = cleanNodeId
+      ? prevSteps.findIndex((s) => s.node_id === cleanNodeId)
+      : -1;
+    let resolvedId = cleanNodeId;
+    if (!resolvedId) {
+      const prefix =
+        params.node_type === "decision"
+          ? "w-dec"
+          : params.node_type === "outcome"
+            ? "w-out"
+            : "w-step";
+      let seq = 1;
+      while (prevSteps.some((s) => s.node_id === `${prefix}-${seq}`)) {
+        seq++;
+      }
+      resolvedId = `${prefix}-${seq}`;
+    }
+    const stepRecord = {
+      node_id: resolvedId,
+      node_type: params.node_type || "note",
+      content: params.content,
+      target_node_id: params.target_node_id.replace(/^#/, ""),
+      relation: params.relation || "causes",
+      event_time: params.event_time || "2026-06-28",
+    };
+    const nextSteps =
+      existingIdx >= 0
+        ? prevSteps.map((s, idx) => (idx === existingIdx ? stepRecord : s))
+        : [...prevSteps, stepRecord];
+    this.whatIfBranchSteps.set(branchId, nextSteps);
+    const isAdded = existingIdx < 0;
+
+    const nextDetails = (this.state.what_if_details ?? []).map((d) =>
+      d.branch_id === branchId
+        ? {
+            ...d,
+            node_count: isAdded ? d.node_count + 1 : d.node_count,
+          }
+        : d,
+    );
+    const branches = this.state.what_if_branches.includes(branchId)
+      ? this.state.what_if_branches
+      : [...this.state.what_if_branches, branchId];
+
+    this.state = {
+      ...this.state,
+      active_branch_id: branchId,
+      show_what_if_overlay: true,
+      what_if_branches: branches,
+      what_if_details: nextDetails,
+      latest_frame: {
+        ...this.state.latest_frame,
+        node_count: isAdded
+          ? this.state.latest_frame.node_count + 1
+          : this.state.latest_frame.node_count,
+      },
+    };
+    return this.state;
+  }
+
+  /**
+   * IPC 11e: `delete_what_if_node({ branch_id, node_id })`
+   */
+  public async deleteWhatIfNode(
+    branch_id: string,
+    node_id: string,
+  ): Promise<WorkbenchHudSnapshot> {
+    const branchId = branch_id.startsWith("what-if/") ? branch_id : `what-if/${branch_id}`;
+    const cleanNodeId = node_id.trim().replace(/^#/, "");
+    if (this.invokeFn) {
+      await this.invokeFn("delete_what_if_node", {
+        branch_id: branchId,
+        node_id: cleanNodeId,
+      });
+    }
+    const prevSteps = this.whatIfBranchSteps.get(branchId) ?? [];
+    if (
+      !prevSteps.some((s) => s.node_id === cleanNodeId) &&
+      this.state.active_file_content.includes(`#${cleanNodeId}`)
+    ) {
+      throw new Error(`Cannot delete baseline mainline node '#${cleanNodeId}' from ${branchId}`);
+    }
+    const nextSteps = prevSteps.filter((s) => s.node_id !== cleanNodeId);
+    const wasRemoved = nextSteps.length < prevSteps.length;
+    this.whatIfBranchSteps.set(branchId, nextSteps);
+
+    const nextDetails = (this.state.what_if_details ?? []).map((d) =>
+      d.branch_id === branchId
+        ? {
+            ...d,
+            node_count: Math.max(0, d.node_count - 1),
+          }
+        : d,
+    );
+
+    this.state = {
+      ...this.state,
+      what_if_details: nextDetails,
+      latest_frame: {
+        ...this.state.latest_frame,
+        node_count: wasRemoved
+          ? Math.max(0, this.state.latest_frame.node_count - 1)
+          : this.state.latest_frame.node_count,
+      },
     };
     return this.state;
   }

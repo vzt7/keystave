@@ -3637,9 +3637,181 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .obs-raw-yaml-pre.open { display: block; }
 
   /* ── Document Drawer Mutation Diff View (#doc-mutation-diff-panel) — Zero Left-Border Highlights ── */
+  .drawer-view-doc[data-diff-open="true"] > #doc-whatif-sandbox-bar,
   .drawer-view-doc[data-diff-open="true"] > #obsidian-doc-header,
   .drawer-view-doc[data-diff-open="true"] > #cm6-editor-host {
     display: none !important;
+  }
+
+  /* ── Counterfactual Sandbox Workbench Strip (#doc-whatif-sandbox-bar) — Uniform 4-Sided Border + Dot ── */
+  .doc-whatif-sandbox-bar {
+    margin: 10px 14px 4px;
+    padding: 10px 12px;
+    border-radius: 9px;
+    background: #111118;
+    border: 1px solid var(--wi-sandbox-border, rgba(168, 85, 247, 0.36));
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .doc-whatif-sandbox-bar[hidden] {
+    display: none !important;
+  }
+  .wi-sb-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .wi-sb-title-row {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .wi-sb-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--wi-sandbox-accent, #a855f7);
+    flex-shrink: 0;
+  }
+  .wi-sb-branch-name {
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--wi-sandbox-text, #e9d5ff);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .wi-sb-safe-pill {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: #171722;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #cbd5e1;
+    white-space: nowrap;
+  }
+  .wi-sb-impact-pill {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 4px;
+    background: rgba(244, 63, 94, 0.14);
+    border: 1px solid rgba(244, 63, 94, 0.36);
+    color: #fda4af;
+    white-space: nowrap;
+  }
+  .wi-sb-impact-pill.is-stale {
+    background: rgba(245, 158, 11, 0.14);
+    border-color: rgba(245, 158, 11, 0.36);
+    color: #fde68a;
+  }
+  .wi-sb-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+  }
+  .wi-sb-steps-list {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    max-height: 168px;
+    overflow-y: auto;
+  }
+  .wi-sb-step-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    background: #161620;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    cursor: pointer;
+    transition: border-color 0.14s ease, background-color 0.14s ease;
+  }
+  .wi-sb-step-item:hover {
+    background: #1b1b27;
+    border-color: var(--wi-sandbox-border, rgba(168, 85, 247, 0.42));
+  }
+  .wi-sb-step-main {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex: 1;
+  }
+  .wi-sb-step-tag {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    padding: 1px 5px;
+    border-radius: 3.5px;
+    background: #101017;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: var(--wi-sandbox-text, #e9d5ff);
+    flex-shrink: 0;
+  }
+  .wi-sb-step-rel {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    color: #94a3b8;
+    flex-shrink: 0;
+  }
+  .wi-sb-step-rel.is-negative {
+    color: #fda4af;
+  }
+  .wi-sb-step-text {
+    font-size: 11.5px;
+    color: #e4e4e7;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .wi-sb-step-btns {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+  }
+  .wi-sb-mini-btn {
+    font-family: var(--font-sans);
+    font-size: 10px;
+    padding: 1px 6px;
+    border-radius: 3.5px;
+    background: #12121a;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #a1a1aa;
+    cursor: pointer;
+    transition: color 0.14s ease, border-color 0.14s ease, background-color 0.14s ease;
+  }
+  .wi-sb-mini-btn:hover {
+    color: #f4f4f5;
+    border-color: rgba(255, 255, 255, 0.22);
+    background: #1e1e2a;
+  }
+  .wi-sb-mini-btn.danger:hover {
+    color: #fda4af;
+    border-color: rgba(244, 63, 94, 0.42);
+    background: #281318;
+  }
+  .whatif-step-branch-context {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 9px;
+    border-radius: 6px;
+    background: #13131b;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: #e2e8f0;
   }
   .doc-mutation-diff-panel {
     display: none;
@@ -7865,6 +8037,11 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     cursor: pointer;
     transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease;
   }
+  .whatif-action-btn.step:hover {
+    background: #1b172d;
+    border-color: var(--wi-branch-border, rgba(168, 85, 247, 0.52));
+    color: var(--wi-branch-text, #e9d5ff);
+  }
   .whatif-action-btn.promote:hover,
   .wi-card-action-btn.promote:hover {
     background: #0D261D;
@@ -11011,6 +11188,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
               </div>
               <div class="doc-diff-body" id="doc-mutation-diff-body"></div>
             </div>
+            <div class="doc-whatif-sandbox-bar" id="doc-whatif-sandbox-bar" data-whatif-sandbox-bar="true" hidden></div>
             <div class="obsidian-doc-header" id="obsidian-doc-header">
               <div class="doc-path-line"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_document_2_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Z"/><path d="M14 3v5a1 1 0 0 0 1 1h5"/><path d="M8 13h8"/><path d="M8 17h5"/></svg><span id="active-tab-filename">cases/2025-w-partnership.md</span></div>
               <div class="doc-title-row">
@@ -11947,6 +12125,55 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
       <div class="ks-modal-footer">
         <button type="button" class="ks-modal-cancel-btn" id="cancel-whatif-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
         <button type="submit" class="ks-modal-submit-btn" id="submit-whatif-modal-btn"><span data-i18n="whatif.submitBtn">创建并开始推演</span></button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Interactive Counterfactual Step Modal (#whatif-step-modal) -->
+  <div class="ks-modal-backdrop" id="whatif-step-modal" data-whatif-step-dialog="true">
+    <form class="ks-modal-card" id="whatif-step-form">
+      <div class="ks-modal-header">
+        <div class="ks-modal-title-group">
+          <span class="ks-modal-title" id="whatif-step-modal-title" data-i18n="whatif.stepModalTitle">继续推演下一步</span>
+          <span class="ks-modal-subtitle" id="whatif-step-modal-subtitle" data-i18n="whatif.stepModalSubtitle">在沙盒分支中追加后续因果推演或试算假设证伪，全程不改动原 Markdown 文档</span>
+        </div>
+        <button type="button" class="ks-modal-close-btn" id="close-whatif-step-btn" title="Close (Esc)" aria-label="Close">
+          <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+        </button>
+      </div>
+      <div class="whatif-step-branch-context" id="whatif-step-branch-pill"></div>
+      <input type="hidden" id="whatif-step-branch-input" value="" />
+      <input type="hidden" id="whatif-step-node-id-input" value="" />
+      <label class="ks-form-field">
+        <span data-i18n="whatif.stepTargetLabel">关联上游或作用目标节点</span>
+        <select id="whatif-step-target-select"></select>
+      </label>
+      <label class="ks-form-field">
+        <span data-i18n="whatif.stepRelationLabel">因果关系与极性（可选假设证伪以试算连锁冲击）</span>
+        <select id="whatif-step-relation-select">
+          <option value="causes" data-i18n="whatif.relCauses">推导产生 (正向 · &lt;- causes)</option>
+          <option value="supports" data-i18n="whatif.relSupports">佐证支撑 (正向 · &lt;- supports)</option>
+          <option value="depends_on" data-i18n="whatif.relDependsOn">依赖前提 (正向 · -&gt; depends_on)</option>
+          <option value="falsifies" data-i18n="whatif.relFalsifies">推翻证伪 (负向 · ! falsifies · 试算连锁待复核)</option>
+          <option value="supersedes" data-i18n="whatif.relSupersedes">替代原方案 (负向 · ~ supersedes)</option>
+        </select>
+      </label>
+      <label class="ks-form-field">
+        <span data-i18n="whatif.stepTypeLabel">推演步骤类型</span>
+        <select id="whatif-step-type-select">
+          <option value="decision" data-i18n="whatif.typeDecision">行动决策 [decision]</option>
+          <option value="outcome" data-i18n="whatif.typeOutcome">预期结果 [outcome]</option>
+          <option value="note" data-i18n="whatif.typeNote">假设推论 [note]</option>
+          <option value="fact" data-i18n="whatif.typeFact">推演事件 [fact]</option>
+        </select>
+      </label>
+      <label class="ks-form-field">
+        <span data-i18n="whatif.stepContentLabel">推演内容描述</span>
+        <textarea id="whatif-step-content-input" rows="3" placeholder="例如：触发共管账户熔断机制，冻结二期打款并启动备选供应商切换" required></textarea>
+      </label>
+      <div class="ks-modal-footer">
+        <button type="button" class="ks-modal-cancel-btn" id="cancel-whatif-step-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
+        <button type="submit" class="ks-modal-submit-btn" id="submit-whatif-step-btn"><span id="submit-whatif-step-label" data-i18n="whatif.stepSubmitBtn">写入沙盒推演</span></button>
       </div>
     </form>
   </div>

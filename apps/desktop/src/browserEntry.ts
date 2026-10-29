@@ -73,8 +73,14 @@ import {
   computeMarkdownLineDiff,
   computeNodeBranchFocusProfile,
   computeWhatIfSwimlaneOffsets,
+  type CounterfactualSceneEdgeProbe,
+  type CounterfactualSceneNodeProbe,
+  type CounterfactualStatusOverride,
   createInitialWhatIfConfirmPopoverState,
+  filterAndOverlayCounterfactualScene,
+  type FilteredCounterfactualSceneResult,
   type NodeBranchFocusProfile,
+  resolveCounterfactualStepRelation,
   resolveMutationBeforeAfterMarkdown,
   resolveWhatIfBranchesByPivot,
   resolveWhatIfBranchVisualToken,
@@ -88,6 +94,7 @@ import {
   type WhatIfConfirmActionKind,
   type WhatIfConfirmPopoverAction,
   type WhatIfConfirmPopoverState,
+  type WhatIfStepRelationKind,
   type WhatIfSwimlaneBandLayout,
   type WhatIfViewAction,
   type WhatIfViewState,
@@ -99,8 +106,14 @@ export {
   computeMarkdownLineDiff,
   computeNodeBranchFocusProfile,
   computeWhatIfSwimlaneOffsets,
+  type CounterfactualSceneEdgeProbe,
+  type CounterfactualSceneNodeProbe,
+  type CounterfactualStatusOverride,
   createInitialWhatIfConfirmPopoverState,
+  filterAndOverlayCounterfactualScene,
+  type FilteredCounterfactualSceneResult,
   type NodeBranchFocusProfile,
+  resolveCounterfactualStepRelation,
   resolveMutationBeforeAfterMarkdown,
   resolveWhatIfBranchesByPivot,
   resolveWhatIfBranchVisualToken,
@@ -114,6 +127,7 @@ export {
   type WhatIfConfirmActionKind,
   type WhatIfConfirmPopoverAction,
   type WhatIfConfirmPopoverState,
+  type WhatIfStepRelationKind,
   type WhatIfSwimlaneBandLayout,
   type WhatIfViewAction,
   type WhatIfViewState,
@@ -638,6 +652,34 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "whatif.canvasChipCtaSwitch": "切换推演 ↗",
     "whatif.canvasChipCtaCreate": "在此分叉 +",
     "whatif.canvasChipCtaMain": "回到主线 ↗",
+    "whatif.canvasChipCtaStep": "+ 继续推演",
+    "whatif.addStepBtn": "+ 继续推演",
+    "whatif.sandboxBarBadge": "独立沙盒试算 · 原文档未改动",
+    "whatif.sandboxImpactFalsified": "模拟证伪",
+    "whatif.sandboxImpactStale": "连锁待复核",
+    "whatif.stepEditBtn": "编辑",
+    "whatif.stepDeleteBtn": "删除",
+    "whatif.stepAddedToast": "已追加沙盒推演步骤",
+    "whatif.stepUpdatedToast": "已更新沙盒推演步骤",
+    "whatif.stepDeletedToast": "已移除沙盒推演步骤",
+    "whatif.stepModalTitle": "继续推演下一步",
+    "whatif.stepModalEditTitle": "编辑沙盒推演步骤",
+    "whatif.stepModalSubtitle": "在沙盒分支中追加后续因果推演或试算假设证伪，全程不改动原 Markdown 文档",
+    "whatif.stepTargetLabel": "关联上游或作用目标节点",
+    "whatif.stepRelationLabel": "因果关系与极性（可选假设证伪以试算连锁冲击）",
+    "whatif.stepTypeLabel": "推演步骤类型",
+    "whatif.stepContentLabel": "推演内容描述",
+    "whatif.stepSubmitBtn": "写入沙盒推演",
+    "whatif.stepSaveEditBtn": "保存推演修改",
+    "whatif.relCauses": "推导产生 (正向 · <- causes)",
+    "whatif.relSupports": "佐证支撑 (正向 · <- supports)",
+    "whatif.relDependsOn": "依赖前提 (正向 · -> depends_on)",
+    "whatif.relFalsifies": "推翻证伪 (负向 · ! falsifies · 试算连锁待复核)",
+    "whatif.relSupersedes": "替代原方案 (负向 · ~ supersedes)",
+    "whatif.typeDecision": "行动决策 [decision]",
+    "whatif.typeOutcome": "预期结果 [outcome]",
+    "whatif.typeNote": "假设推论 [note]",
+    "whatif.typeFact": "推演事件 [fact]",
     "whatif.modalTitle": "新建假设推演",
     "whatif.modalSubtitle": "从指定节点出发推演「如果当初换一种做法会怎样」，推演过程不会改动原文档，满意后可随时合入主线",
     "whatif.pivotLabel": "分叉起点节点",
@@ -1074,6 +1116,34 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "whatif.canvasChipCtaSwitch": "Switch ↗",
     "whatif.canvasChipCtaCreate": "Branch +",
     "whatif.canvasChipCtaMain": "Mainline ↗",
+    "whatif.canvasChipCtaStep": "+ Add Step",
+    "whatif.addStepBtn": "+ Add Step",
+    "whatif.sandboxBarBadge": "Safe Sandbox · Docs Untouched",
+    "whatif.sandboxImpactFalsified": "Simulated Falsified",
+    "whatif.sandboxImpactStale": "Cascade Stale",
+    "whatif.stepEditBtn": "Edit",
+    "whatif.stepDeleteBtn": "Delete",
+    "whatif.stepAddedToast": "Added counterfactual step",
+    "whatif.stepUpdatedToast": "Updated counterfactual step",
+    "whatif.stepDeletedToast": "Removed counterfactual step",
+    "whatif.stepModalTitle": "Add Counterfactual Step",
+    "whatif.stepModalEditTitle": "Edit Counterfactual Step",
+    "whatif.stepModalSubtitle": "Append downstream causal steps or simulate counterfactual falsification without altering Markdown files",
+    "whatif.stepTargetLabel": "Upstream or Target Node",
+    "whatif.stepRelationLabel": "Causal Relation & Polarity",
+    "whatif.stepTypeLabel": "Step Type",
+    "whatif.stepContentLabel": "Counterfactual Step Content",
+    "whatif.stepSubmitBtn": "Apply to Sandbox",
+    "whatif.stepSaveEditBtn": "Save Step Changes",
+    "whatif.relCauses": "Causes (Positive · <- causes)",
+    "whatif.relSupports": "Supports (Positive · <- supports)",
+    "whatif.relDependsOn": "Depends On (Positive · -> depends_on)",
+    "whatif.relFalsifies": "Falsifies (Negative · ! falsifies · Simulates Stale Cascade)",
+    "whatif.relSupersedes": "Supersedes (Negative · ~ supersedes)",
+    "whatif.typeDecision": "Decision [decision]",
+    "whatif.typeOutcome": "Expected Outcome [outcome]",
+    "whatif.typeNote": "Hypothesis / Note [note]",
+    "whatif.typeFact": "Simulated Event [fact]",
     "whatif.modalTitle": "New What-If Scenario",
     "whatif.modalSubtitle": "Explore 'what if we made a different decision' from any node without altering mainline documents until you merge it",
     "whatif.pivotLabel": "Starting Node",
@@ -1988,6 +2058,66 @@ export function hitTestTerritoryHeaderBox(
   );
 }
 
+/**
+ * Hit-tests whether a cursor position hits a counterfactual What-If swimlane's draggable title header:
+ * - In `3D` mode: when the exact 2D affine frame of `drawMinimalSwimlaneCaption3D` (`Z = 1.2`) is present,
+ *   inverts `(headerTx, headerTy, headerBx, headerBy)` on `(worldMouseX, worldMouseY)` for 0.00px-drift hit-testing
+ *   across all camera yaw/pitch angles, zoom levels, and swimlane positions.
+ * - In `2D` mode: checks the top header strip `[wx .. wx + ww] × [wy .. wy + wh]`.
+ */
+export function hitTestSwimlaneHeaderBox(
+  box: {
+    isSelectable?: boolean;
+    wx: number;
+    wy: number;
+    ww: number;
+    wh: number;
+    headerOriginX?: number;
+    headerOriginY?: number;
+    headerTx?: number;
+    headerTy?: number;
+    headerBx?: number;
+    headerBy?: number;
+    headerLocalMinX?: number;
+    headerLocalMaxX?: number;
+    headerLocalMinY?: number;
+    headerLocalMaxY?: number;
+  },
+  worldMouseX: number,
+  worldMouseY: number,
+  mode: "2d" | "3d" = "2d",
+): boolean {
+  if (box.isSelectable === false) return false;
+  if (
+    mode === "3d" &&
+    typeof box.headerOriginX === "number" &&
+    typeof box.headerOriginY === "number" &&
+    typeof box.headerTx === "number" &&
+    typeof box.headerTy === "number" &&
+    typeof box.headerBx === "number" &&
+    typeof box.headerBy === "number"
+  ) {
+    const det = box.headerTx * box.headerBy - box.headerBx * box.headerTy;
+    if (Math.abs(det) > 1e-6) {
+      const dx = worldMouseX - box.headerOriginX;
+      const dy = worldMouseY - box.headerOriginY;
+      const localX = (dx * box.headerBy - box.headerBx * dy) / det;
+      const localY = (box.headerTx * dy - box.headerTy * dx) / det;
+      const minX = box.headerLocalMinX ?? -7;
+      const maxX = box.headerLocalMaxX ?? 180;
+      const minY = box.headerLocalMinY ?? -2;
+      const maxY = box.headerLocalMaxY ?? 26.5;
+      return localX >= minX && localX <= maxX && localY >= minY && localY <= maxY;
+    }
+  }
+  return (
+    worldMouseX >= box.wx &&
+    worldMouseX <= box.wx + box.ww &&
+    worldMouseY >= box.wy &&
+    worldMouseY <= box.wy + box.wh
+  );
+}
+
 export function resetCustomDraggedPositions(announce = true) {
   const projId = SNAP?.active_project_id ?? "default";
   const prefix = `${projId}::${activeLayoutAlgo}::`;
@@ -2026,6 +2156,7 @@ let hoveredNodeId: string | null = null;
 let hoveredTerritoryId: string | null = null;
 let hoveredTerritoryHeaderId: string | null = null;
 let hoveredSwimlaneHeaderKey: string | null = null;
+let activelyDraggedSwimlaneKey: string | null = null;
 let hoveredSourceChipKey: string | null = null;
 let hoveredWhatIfChipKey: string | null = null;
 let hoveredPluginChipKey: string | null = null;
@@ -2924,7 +3055,7 @@ export interface WorldWhatIfChipHitBox {
   key: string;
   node_id: string;
   branch_id: string;
-  action: "switch-branch" | "switch-main" | "create-branch";
+  action: "switch-branch" | "switch-main" | "create-branch" | "append-step";
   wx: number;
   wy: number;
   ww: number;
@@ -2951,6 +3082,17 @@ export interface WorldSwimlaneHeaderHitBox {
   wy: number;
   ww: number;
   wh: number;
+  isSelectable?: boolean;
+  headerOriginX?: number;
+  headerOriginY?: number;
+  headerTx?: number;
+  headerTy?: number;
+  headerBx?: number;
+  headerBy?: number;
+  headerLocalMinX?: number;
+  headerLocalMaxX?: number;
+  headerLocalMinY?: number;
+  headerLocalMaxY?: number;
 }
 
 interface WorldTerritoryHitBox {
@@ -3234,7 +3376,8 @@ export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | 
     .join(",");
   const nodes = snap.scene?.nodes ?? [];
   const edges = snap.scene?.edges ?? [];
-  const nodesSig = `${nodes.length}:${nodes.map((n) => `${n.node_id}:${n.status}:${n.branch_id}`).join(",")}`;
+  const nodesSig = `${nodes.length}:${nodes.map((n) => `${n.node_id}:${n.node_type ?? ""}:${n.status}:${n.branch_id}:${n.content ?? ""}`).join(",")}`;
+  const edgesSig = `${edges.length}:${edges.map((e) => `${e.source_id}->${e.target_id}:${e.relation ?? ""}:${e.branch_id ?? ""}`).join(",")}`;
   const tray = snap.system_tray;
   const traySig = tray
     ? `${tray.runtime_mode}:${tray.window_visible ? 1 : 0}:${tray.mcp_call_count}:${tray.last_mcp_tool ?? ""}:${tray.mcp_project_scope ?? ""}:${tray.tray_icon_status_mode ?? ""}:${tray.tray_menu_show_status ? 1 : 0}`
@@ -3260,7 +3403,7 @@ export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | 
     mutsSig,
     wiSig,
     nodesSig,
-    String(edges.length),
+    edgesSig,
     traySig,
     byokSig,
   ].join("||");
@@ -5547,11 +5690,27 @@ function renderWhatIfBottomDock(forceRebuild = false) {
       : isOnWhatIf
         ? t("whatif.modeSandbox")
         : t("whatif.modeMain");
+    const activeFiltered = isOnWhatIf
+      ? filterAndOverlayCounterfactualScene(
+          SNAP.scene.nodes,
+          SNAP.scene.edges,
+          activeBranch,
+          false,
+        )
+      : null;
+    const impactHtml =
+      activeFiltered &&
+      (activeFiltered.simulatedFalsifiedCount > 0 || activeFiltered.simulatedStaleCount > 0)
+        ? `<span class="tl-metric-pill restored-active">${escapeHtml(t("whatif.sandboxImpactFalsified"))} <strong>${activeFiltered.simulatedFalsifiedCount}</strong> · ${escapeHtml(t("whatif.sandboxImpactStale"))} <strong>${activeFiltered.simulatedStaleCount}</strong></span>`
+        : "";
     metricsEl.innerHTML = `
       ${branchCountHtml}
       <span class="tl-metric-pill ${isOnWhatIf || showAllWhatIfBranches ? "restored-active" : ""}"><strong>${escapeHtml(modeLabel)}</strong></span>
+      ${impactHtml}
     `;
   }
+
+  renderWhatIfSandboxDrawerBar();
 
   if (activeBottomDockTab === "what-if") {
     document.getElementById("bottom-dock-summary")?.setAttribute("data-has-summary", "true");
@@ -5646,6 +5805,9 @@ function renderWhatIfBottomDock(forceRebuild = false) {
         </div>
         <div class="whatif-card-hypo" title="${escapeHtml(bodyText)}">${escapeHtml(bodyText)}</div>
         <div class="whatif-card-footer">
+          <button type="button" class="whatif-action-btn step" data-whatif-add-step="${escapeHtml(d.branch_id)}">
+            ${Icons.plus}<span>${escapeHtml(t("whatif.addStepBtn"))}</span>
+          </button>
           <button type="button" class="whatif-action-btn promote" data-whatif-promote="${escapeHtml(d.branch_id)}">
             ${Icons.check}<span>${escapeHtml(t("whatif.promoteBtn"))}</span>
           </button>
@@ -5656,6 +5818,23 @@ function renderWhatIfBottomDock(forceRebuild = false) {
       </div>`;
     })
     .join("");
+
+  trackEl.querySelectorAll<HTMLElement>("[data-whatif-add-step]").forEach((btn) => {
+    btn.onclick = async (ev) => {
+      ev.stopPropagation();
+      const bid = btn.dataset.whatifAddStep;
+      if (!bid) return;
+      if (SNAP?.active_branch_id !== bid || showAllWhatIfBranches) {
+        showAllWhatIfBranches = false;
+        await callIpc("set_active_branch", {
+          branch_id: bid,
+          compare_with_main: true,
+        });
+        renderWhatIfBottomDock(true);
+      }
+      openWhatIfStepModal({ branchId: bid });
+    };
+  });
 
   trackEl.querySelectorAll<HTMLElement>("[data-whatif-promote]").forEach((btn) => {
     btn.onclick = (ev) => {
@@ -5781,6 +5960,292 @@ export function openCreateWhatIfModal(defaultPivotNodeId?: string) {
   requestAnimationFrame(() => {
     hypoInput?.focus();
     hypoInput?.select();
+  });
+}
+
+function renderWhatIfSandboxDrawerBar() {
+  const barEl = document.getElementById("doc-whatif-sandbox-bar");
+  if (!barEl) return;
+  if (!SNAP) {
+    barEl.hidden = true;
+    return;
+  }
+  const activeBranch = SNAP.active_branch_id || "main";
+  if (activeBranch === "main" || showAllWhatIfBranches) {
+    barEl.hidden = true;
+    return;
+  }
+
+  const token = getWhatIfBranchVisualToken(activeBranch);
+  const details = getResolvedWhatIfDetails();
+  const detail = details.find((d) => d.branch_id === activeBranch);
+  const friendlyName = formatWhatIfFriendlyName(activeBranch, detail?.title);
+  const filtered = filterAndOverlayCounterfactualScene(
+    SNAP.scene.nodes,
+    SNAP.scene.edges,
+    activeBranch,
+    false,
+  );
+  const branchSteps = filtered.renderableNodes.filter((n) => n.branch_id === activeBranch);
+
+  barEl.hidden = false;
+  barEl.style.setProperty("--wi-sandbox-accent", token.accentHex);
+  barEl.style.setProperty("--wi-sandbox-text", token.textHex);
+  barEl.style.setProperty("--wi-sandbox-border", token.badgeBorder);
+
+  const impactBadgesHtml = [
+    filtered.simulatedFalsifiedCount > 0
+      ? `<span class="wi-sb-impact-pill">${escapeHtml(t("whatif.sandboxImpactFalsified"))} ${filtered.simulatedFalsifiedCount}</span>`
+      : "",
+    filtered.simulatedStaleCount > 0
+      ? `<span class="wi-sb-impact-pill is-stale">${escapeHtml(t("whatif.sandboxImpactStale"))} ${filtered.simulatedStaleCount}</span>`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("");
+
+  const stepsHtml = branchSteps
+    .map((step) => {
+      const cid = step.node_id.replace(/^#/, "");
+      const relInfo = resolveCounterfactualStepRelation(cid, activeBranch, SNAP?.scene.edges ?? []);
+      const isNegative =
+        relInfo.relation === "falsifies" || relInfo.relation === "supersedes";
+      const relPrefix =
+        relInfo.relation === "falsifies"
+          ? `! #${relInfo.targetNodeId}`
+          : relInfo.relation === "supersedes"
+            ? `~ #${relInfo.targetNodeId}`
+            : relInfo.relation === "depends_on"
+              ? `-> #${relInfo.targetNodeId}`
+              : relInfo.targetNodeId
+                ? `<- #${relInfo.targetNodeId}`
+                : "";
+      return `<div class="wi-sb-step-item" data-wi-focus-node="${escapeHtml(cid)}">
+        <div class="wi-sb-step-main">
+          <span class="wi-sb-step-tag">[${escapeHtml(step.node_type)}] #${escapeHtml(cid)}</span>
+          ${relPrefix ? `<span class="wi-sb-step-rel ${isNegative ? "is-negative" : ""}">${escapeHtml(relPrefix)}</span>` : ""}
+          <span class="wi-sb-step-text" title="${escapeHtml(step.content)}">${escapeHtml(step.content)}</span>
+        </div>
+        <div class="wi-sb-step-btns">
+          <button type="button" class="wi-sb-mini-btn" data-wi-edit-node="${escapeHtml(cid)}">${escapeHtml(t("whatif.stepEditBtn"))}</button>
+          ${branchSteps.length > 1 ? `<button type="button" class="wi-sb-mini-btn danger" data-wi-delete-node="${escapeHtml(cid)}">${escapeHtml(t("whatif.stepDeleteBtn"))}</button>` : ""}
+        </div>
+      </div>`;
+    })
+    .join("");
+
+  barEl.innerHTML = `
+    <div class="wi-sb-head">
+      <div class="wi-sb-title-row">
+        <i class="wi-sb-dot" data-slot="badge-dot"></i>
+        <span class="wi-sb-branch-name" title="${escapeHtml(activeBranch)}">${escapeHtml(friendlyName)}</span>
+        <span class="wi-sb-safe-pill">${escapeHtml(t("whatif.sandboxBarBadge"))}</span>
+        ${impactBadgesHtml}
+      </div>
+      <div class="wi-sb-actions">
+        <button type="button" class="whatif-action-btn step" data-wi-sb-action="add-step">
+          ${Icons.plus}<span>${escapeHtml(t("whatif.addStepBtn"))}</span>
+        </button>
+        <button type="button" class="whatif-action-btn promote" data-wi-sb-action="promote">
+          ${Icons.check}<span>${escapeHtml(t("whatif.promoteBtn"))}</span>
+        </button>
+        <button type="button" class="whatif-action-btn" data-wi-sb-action="return-main">
+          ${Icons.arrowLeft}<span>${escapeHtml(t("whatif.mainline"))}</span>
+        </button>
+      </div>
+    </div>
+    <div class="wi-sb-steps-list">${stepsHtml}</div>
+  `;
+
+  barEl.querySelector<HTMLElement>('[data-wi-sb-action="add-step"]')?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    openWhatIfStepModal({ branchId: activeBranch });
+  });
+
+  barEl.querySelector<HTMLElement>('[data-wi-sb-action="promote"]')?.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    await callIpc("promote_what_if_branch", {
+      branch_id: activeBranch,
+      case_id: detail?.case_id,
+    });
+    showAllWhatIfBranches = false;
+    renderWhatIfBottomDock(true);
+    showToast(`${activeBranch} · ${t("whatif.promotedToast")}`, "PROMOTED");
+  });
+
+  barEl.querySelector<HTMLElement>('[data-wi-sb-action="return-main"]')?.addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    showAllWhatIfBranches = false;
+    await callIpc("set_active_branch", {
+      branch_id: "main",
+      compare_with_main: true,
+    });
+    renderWhatIfBottomDock(true);
+    showToast(t("whatif.switchedMainToast"), "MAIN");
+  });
+
+  barEl.querySelectorAll<HTMLElement>("[data-wi-focus-node]").forEach((row) => {
+    row.addEventListener("click", () => {
+      const cid = row.dataset.wiFocusNode;
+      if (!cid) return;
+      centerCameraOnNode(cid, { branchId: activeBranch });
+      const nextSel = applyCanvasNodeSelection(getCurrentCanvasSelectionState(), cid, false);
+      syncCanvasSelectionState(nextSel);
+      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.52);
+    });
+  });
+
+  barEl.querySelectorAll<HTMLElement>("[data-wi-edit-node]").forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const cid = btn.dataset.wiEditNode;
+      if (!cid) return;
+      openWhatIfStepModal({ branchId: activeBranch, editNodeId: cid });
+    });
+  });
+
+  barEl.querySelectorAll<HTMLElement>("[data-wi-delete-node]").forEach((btn) => {
+    btn.addEventListener("click", async (ev) => {
+      ev.stopPropagation();
+      const cid = btn.dataset.wiDeleteNode;
+      if (!cid) return;
+      await callIpc("delete_what_if_node", {
+        branch_id: activeBranch,
+        node_id: cid,
+      });
+      renderWhatIfBottomDock(true);
+      showToast(`#${cid} · ${t("whatif.stepDeletedToast")}`, "WHAT-IF");
+    });
+  });
+}
+
+export function openWhatIfStepModal(options?: {
+  branchId?: string;
+  editNodeId?: string;
+  defaultTargetNodeId?: string;
+  defaultRelation?: WhatIfStepRelationKind;
+}) {
+  const modal = document.getElementById("whatif-step-modal");
+  if (!modal || !SNAP) return;
+  closeActiveCustomSelect();
+
+  const details = getResolvedWhatIfDetails();
+  const resolvedBranch =
+    (options?.branchId && options.branchId !== "main" ? options.branchId : null) ||
+    (SNAP.active_branch_id && SNAP.active_branch_id !== "main" ? SNAP.active_branch_id : null) ||
+    details[0]?.branch_id;
+  if (!resolvedBranch) {
+    openCreateWhatIfModal(options?.defaultTargetNodeId);
+    return;
+  }
+
+  const detail = details.find((d) => d.branch_id === resolvedBranch);
+  const token = getWhatIfBranchVisualToken(resolvedBranch);
+  const friendlyName = formatWhatIfFriendlyName(resolvedBranch, detail?.title);
+
+  const titleEl = document.getElementById("whatif-step-modal-title");
+  const submitLabelEl = document.getElementById("submit-whatif-step-label");
+  const branchPillEl = document.getElementById("whatif-step-branch-pill");
+  const branchInput = document.getElementById("whatif-step-branch-input") as HTMLInputElement | null;
+  const nodeIdInput = document.getElementById("whatif-step-node-id-input") as HTMLInputElement | null;
+  const targetSelect = document.getElementById("whatif-step-target-select") as HTMLSelectElement | null;
+  const relationSelect = document.getElementById("whatif-step-relation-select") as HTMLSelectElement | null;
+  const typeSelect = document.getElementById("whatif-step-type-select") as HTMLSelectElement | null;
+  const contentInput = document.getElementById("whatif-step-content-input") as HTMLTextAreaElement | null;
+
+  const filtered = filterAndOverlayCounterfactualScene(
+    SNAP.scene.nodes,
+    SNAP.scene.edges,
+    resolvedBranch,
+    false,
+  );
+  const branchSteps = filtered.renderableNodes.filter((n) => n.branch_id === resolvedBranch);
+  const caseMainNodes = filtered.renderableNodes.filter(
+    (n) => n.branch_id === "main" && (!detail?.case_id || n.case_id === detail.case_id),
+  );
+  const mainCandidates =
+    caseMainNodes.length > 0
+      ? caseMainNodes
+      : filtered.renderableNodes.filter((n) => n.branch_id === "main");
+
+  const cleanEditId = (options?.editNodeId ?? "").trim().replace(/^#/, "");
+  const editingNode = cleanEditId
+    ? branchSteps.find((n) => n.node_id.replace(/^#/, "") === cleanEditId)
+    : undefined;
+
+  if (titleEl) {
+    titleEl.textContent = editingNode ? t("whatif.stepModalEditTitle") : t("whatif.stepModalTitle");
+  }
+  if (submitLabelEl) {
+    submitLabelEl.textContent = editingNode ? t("whatif.stepSaveEditBtn") : t("whatif.stepSubmitBtn");
+  }
+  if (branchPillEl) {
+    branchPillEl.innerHTML = `<span class="wi-sb-dot" style="background:${token.accentHex}"></span><span>${escapeHtml(friendlyName)}</span><span style="opacity:0.65">(${escapeHtml(resolvedBranch)})</span>`;
+  }
+  if (branchInput) {
+    branchInput.value = resolvedBranch;
+  }
+  if (nodeIdInput) {
+    nodeIdInput.value = editingNode ? cleanEditId : "";
+  }
+
+  const existingRel = editingNode
+    ? resolveCounterfactualStepRelation(cleanEditId, resolvedBranch, SNAP.scene.edges)
+    : null;
+  const latestBranchStep = branchSteps[branchSteps.length - 1];
+  const preferredTarget = (
+    options?.defaultTargetNodeId ||
+    existingRel?.targetNodeId ||
+    (focusedNodeId && focusedNodeId !== cleanEditId ? focusedNodeId : "") ||
+    latestBranchStep?.node_id ||
+    detail?.pivot_node_id ||
+    mainCandidates[0]?.node_id ||
+    "f-101"
+  ).replace(/^#/, "");
+
+  if (targetSelect) {
+    const stepOpts = branchSteps
+      .filter((n) => n.node_id.replace(/^#/, "") !== cleanEditId)
+      .map((n) => {
+        const cid = n.node_id.replace(/^#/, "");
+        const sel = cid === preferredTarget ? "selected" : "";
+        const shortText = n.content.length > 40 ? `${n.content.slice(0, 40)}…` : n.content;
+        const prefix = currentLang === "zh" ? "[沙盒]" : "[What-If]";
+        return `<option value="#${escapeHtml(cid)}" ${sel}>${prefix} #${escapeHtml(cid)} · ${escapeHtml(shortText)}</option>`;
+      });
+    const mainOpts = mainCandidates.map((n) => {
+      const cid = n.node_id.replace(/^#/, "");
+      const sel = cid === preferredTarget ? "selected" : "";
+      const shortText = n.content.length > 40 ? `${n.content.slice(0, 40)}…` : n.content;
+      const prefix = currentLang === "zh" ? "[主线]" : "[Main]";
+      return `<option value="#${escapeHtml(cid)}" ${sel}>${prefix} #${escapeHtml(cid)} · ${escapeHtml(shortText)}</option>`;
+    });
+    targetSelect.innerHTML = [...stepOpts, ...mainOpts].join("");
+    upgradeSelectToCustomSelect(targetSelect);
+  }
+
+  if (relationSelect) {
+    relationSelect.value = options?.defaultRelation ?? existingRel?.relation ?? "causes";
+    upgradeSelectToCustomSelect(relationSelect);
+  }
+  if (typeSelect) {
+    typeSelect.value = editingNode?.node_type ?? "outcome";
+    upgradeSelectToCustomSelect(typeSelect);
+  }
+  refreshAllCustomSelects();
+
+  if (contentInput) {
+    contentInput.value = editingNode
+      ? editingNode.content
+      : currentLang === "zh"
+        ? `基于 #${preferredTarget} 的后续推演：评估替代路径的收益与风险边界`
+        : `Downstream counterfactual step from #${preferredTarget}`;
+  }
+
+  modal.classList.add("open");
+  requestAnimationFrame(() => {
+    contentInput?.focus();
+    contentInput?.select();
   });
 }
 
@@ -12513,8 +12978,8 @@ export function computeProjectSpatialLayout(options?: {
   const mode = options?.mode ?? activeViewMode;
   const algo = options?.algo ?? activeLayoutAlgo;
   const vaultFiles = options?.vaultFiles ?? SNAP?.vault_files ?? [];
-  const sceneNodes = options?.sceneNodes ?? SNAP?.scene?.nodes ?? [];
-  const sceneEdges = options?.sceneEdges ?? SNAP?.scene?.edges ?? [];
+  const rawSceneNodes = options?.sceneNodes ?? SNAP?.scene?.nodes ?? [];
+  const rawSceneEdges = options?.sceneEdges ?? SNAP?.scene?.edges ?? [];
   const paddingPreset = options?.paddingPreset ?? activeTerritoryPadding;
   const activeBranchId = options?.activeBranchId ?? SNAP?.active_branch_id ?? "main";
   const includeAllWhatIfBranches = options?.includeAllWhatIfBranches ?? showAllWhatIfBranches;
@@ -12537,11 +13002,11 @@ export function computeProjectSpatialLayout(options?: {
   if (
     cached &&
     cached.vaultFilesRef === vaultFiles &&
-    cached.sceneNodesRef === sceneNodes &&
-    cached.sceneEdgesRef === sceneEdges &&
+    cached.sceneNodesRef === rawSceneNodes &&
+    cached.sceneEdgesRef === rawSceneEdges &&
     cached.fileCount === files.length &&
-    cached.nodeCount === sceneNodes.length &&
-    cached.edgeCount === sceneEdges.length
+    cached.nodeCount === rawSceneNodes.length &&
+    cached.edgeCount === rawSceneEdges.length
   ) {
     for (const item of cached.placedTerritories) {
       const customKey = `${projectId}::${algo}::${mode}::${item.vf.id}`;
@@ -12561,6 +13026,15 @@ export function computeProjectSpatialLayout(options?: {
       territoryBounds: cached.territoryBounds,
     };
   }
+
+  const filteredScene = filterAndOverlayCounterfactualScene(
+    rawSceneNodes,
+    rawSceneEdges,
+    activeBranchId,
+    includeAllWhatIfBranches,
+  );
+  const sceneNodes = filteredScene.renderableNodes;
+  const sceneEdges = filteredScene.renderableEdges;
 
   const nodeOffsets = new Map<string, { dx: number; dy: number }>();
   const territoryBounds = new Map<string, TerritoryIntrinsicBounds>();
@@ -12896,10 +13370,10 @@ export function computeProjectSpatialLayout(options?: {
 
   canonicalSpatialLayoutCache.set(cacheKey, {
     vaultFilesRef: vaultFiles,
-    sceneNodesRef: sceneNodes,
-    sceneEdgesRef: sceneEdges,
-    nodeCount: sceneNodes.length,
-    edgeCount: sceneEdges.length,
+    sceneNodesRef: rawSceneNodes,
+    sceneEdgesRef: rawSceneEdges,
+    nodeCount: rawSceneNodes.length,
+    edgeCount: rawSceneEdges.length,
     fileCount: files.length,
     placedTerritories,
     nodeOffsets,
@@ -14043,21 +14517,31 @@ function drawExpandedCardWhatIfChip(
   const isNodeOnWhatIf = nodeBranchId !== "main";
   const hasPivotBranches = pivotBranches.length > 0;
   const primaryBranch = pivotBranches[0];
-  const action: WorldWhatIfChipHitBox["action"] = isNodeOnWhatIf
-    ? "switch-main"
-    : hasPivotBranches
-      ? "switch-branch"
-      : "create-branch";
+  const activeSimBranch =
+    !showAllWhatIfBranches && SNAP?.active_branch_id && SNAP.active_branch_id !== "main"
+      ? SNAP.active_branch_id
+      : null;
+  const canAppendToActiveSim = !isNodeOnWhatIf && Boolean(activeSimBranch) && !hasPivotBranches;
+  const action: WorldWhatIfChipHitBox["action"] =
+    isNodeOnWhatIf || canAppendToActiveSim
+      ? "append-step"
+      : hasPivotBranches
+        ? "switch-branch"
+        : "create-branch";
   const targetBranchId = isNodeOnWhatIf
-    ? "main"
-    : hasPivotBranches
-      ? primaryBranch.branch_id
-      : `what-if/plan-${cleanId}`;
+    ? nodeBranchId
+    : canAppendToActiveSim && activeSimBranch
+      ? activeSimBranch
+      : hasPivotBranches
+        ? primaryBranch.branch_id
+        : `what-if/plan-${cleanId}`;
   const visualBranchId = isNodeOnWhatIf
     ? nodeBranchId
-    : hasPivotBranches
-      ? primaryBranch.branch_id
-      : `what-if/plan-${cleanId}`;
+    : canAppendToActiveSim && activeSimBranch
+      ? activeSimBranch
+      : hasPivotBranches
+        ? primaryBranch.branch_id
+        : `what-if/plan-${cleanId}`;
   const wiToken = getWhatIfBranchVisualToken(visualBranchId);
   const chipKey = `whatif::${cleanId}::${targetBranchId}`;
   const isChipHovered = isSelectable && hoveredWhatIfChipKey === chipKey;
@@ -14078,12 +14562,12 @@ function drawExpandedCardWhatIfChip(
   ctx.save();
   ctx.fillStyle = isChipHovered
     ? hexToRgba(wiToken.accentHex, 0.28)
-    : hasPivotBranches || isNodeOnWhatIf
+    : hasPivotBranches || isNodeOnWhatIf || canAppendToActiveSim
       ? wiToken.badgeBg
       : hexToRgba(wiToken.accentHex, 0.08);
   ctx.strokeStyle = isChipHovered
     ? wiToken.accentHex
-    : hasPivotBranches || isNodeOnWhatIf
+    : hasPivotBranches || isNodeOnWhatIf || canAppendToActiveSim
       ? wiToken.badgeBorder
       : hexToRgba(wiToken.accentHex, 0.24);
   ctx.lineWidth = isChipHovered ? 1.15 : 0.9;
@@ -14109,23 +14593,26 @@ function drawExpandedCardWhatIfChip(
   ctx.fillText(tagText, chipX + 14, chipY + 12.8);
   const tagW = ctx.measureText(tagText).width;
 
-  const ctaText = isNodeOnWhatIf
-    ? t("whatif.canvasChipCtaMain")
-    : hasPivotBranches
-      ? t("whatif.canvasChipCtaSwitch")
-      : t("whatif.canvasChipCtaCreate");
+  const ctaText =
+    isNodeOnWhatIf || canAppendToActiveSim
+      ? t("whatif.canvasChipCtaStep")
+      : hasPivotBranches
+        ? t("whatif.canvasChipCtaSwitch")
+        : t("whatif.canvasChipCtaCreate");
   ctx.font = `600 8.8px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   const ctaW = ctx.measureText(ctaText).width;
   ctx.fillStyle = isChipHovered ? "#FFFFFF" : wiToken.textHex;
   ctx.fillText(ctaText, chipX + chipW - ctaW - 7, chipY + 12.8);
 
   const labelText = isNodeOnWhatIf
-    ? nodeBranchId
-    : hasPivotBranches
-      ? `${primaryBranch.branch_id} · ${primaryBranch.hypothesis}`
-      : currentLang === "zh"
-        ? `从 #${cleanId} 新建平行推演`
-        : `New What-If from #${cleanId}`;
+    ? formatWhatIfFriendlyName(nodeBranchId)
+    : canAppendToActiveSim && activeSimBranch
+      ? formatWhatIfFriendlyName(activeSimBranch)
+      : hasPivotBranches
+        ? `${primaryBranch.branch_id} · ${primaryBranch.hypothesis}`
+        : currentLang === "zh"
+          ? `从 #${cleanId} 新建平行推演`
+          : `New What-If from #${cleanId}`;
   const labelStartX = chipX + 19 + tagW;
   const maxLabelW = Math.max(30, chipX + chipW - ctaW - 13 - labelStartX);
   ctx.font = `500 10.2px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
@@ -14526,8 +15013,14 @@ function collectDeterministicSceneWorldGeometry(options?: {
     });
   }
 
+  const filteredGeom = filterAndOverlayCounterfactualScene(
+    SNAP.scene.nodes,
+    SNAP.scene.edges,
+    branchId,
+    showAll,
+  );
   const visibleNodes: Array<{ n: NodeSpatialLayout; territoryKey: string }> = [];
-  for (const n of SNAP.scene.nodes) {
+  for (const n of filteredGeom.renderableNodes) {
     if (!shouldShowNodeInBranchView(n.branch_id, branchId, showAll)) {
       continue;
     }
@@ -15484,12 +15977,18 @@ function startDioramaAndBoardLoop() {
       const territories = spatialLayout.territories;
       const territoryTotals = new Map<string, number>();
       const territoryCounter = new Map<string, number>();
+      const filteredDrag = filterAndOverlayCounterfactualScene(
+        SNAP.scene.nodes,
+        SNAP.scene.edges,
+        SNAP.active_branch_id,
+        showAllWhatIfBranches,
+      );
       const mapped: Array<{
         n: NodeSpatialLayout;
         territoryKey: string;
         isBranchVisible: boolean;
       }> = [];
-      for (const n of SNAP.scene.nodes) {
+      for (const n of filteredDrag.renderableNodes) {
         let territoryKey = n.case_id;
         if (!territories.has(territoryKey)) {
           const matched = Array.from(territories.values()).find(
@@ -15576,12 +16075,7 @@ function startDioramaAndBoardLoop() {
   ): WorldSwimlaneHeaderHitBox | null => {
     for (let i = renderedSwimlaneHeaderHitBoxes.length - 1; i >= 0; i--) {
       const sh = renderedSwimlaneHeaderHitBoxes[i];
-      if (
-        worldX >= sh.wx &&
-        worldX <= sh.wx + sh.ww &&
-        worldY >= sh.wy &&
-        worldY <= sh.wy + sh.wh
-      ) {
+      if (hitTestSwimlaneHeaderBox(sh, worldX, worldY, activeViewMode)) {
         return sh;
       }
     }
@@ -15798,6 +16292,7 @@ function startDioramaAndBoardLoop() {
       // Check if pointer pressed down on a What-If swimlane's title header bar to drag all counterfactual nodes in that swimlane
       const hitSwimlaneHdr = hitTestSwimlaneHeader(worldMouseX, worldMouseY);
       if (hitSwimlaneHdr) {
+        activelyDraggedSwimlaneKey = hitSwimlaneHdr.key;
         draggingSwimlane = {
           key: hitSwimlaneHdr.key,
           caseId: hitSwimlaneHdr.case_id,
@@ -16214,6 +16709,7 @@ function startDioramaAndBoardLoop() {
         saveCustomNodePositionsToStorage();
       }
       draggingSwimlane = null;
+      activelyDraggedSwimlaneKey = null;
     }
     if (draggingTerritory) {
       if (draggingTerritory.moved) {
@@ -16243,6 +16739,7 @@ function startDioramaAndBoardLoop() {
 
   window.addEventListener("blur", () => {
     draggingSwimlane = null;
+    activelyDraggedSwimlaneKey = null;
     draggingTerritory = null;
     draggingNode = null;
     isDragging = false;
@@ -16320,7 +16817,14 @@ function startDioramaAndBoardLoop() {
     const hitWhatIf = hitTestWhatIfChip(worldMouseX, worldMouseY);
     if (hitWhatIf) {
       e.stopPropagation();
-      if (hitWhatIf.action === "create-branch") {
+      if (hitWhatIf.action === "append-step") {
+        setActiveBottomDockTab("what-if");
+        applyBottomDockOpenState("click_inside");
+        openWhatIfStepModal({
+          branchId: hitWhatIf.branch_id,
+          defaultTargetNodeId: hitWhatIf.node_id,
+        });
+      } else if (hitWhatIf.action === "create-branch") {
         setActiveBottomDockTab("what-if");
         applyBottomDockOpenState("click_inside");
         openCreateWhatIfModal(hitWhatIf.node_id);
@@ -17078,7 +17582,16 @@ function render2DWorkflowScene(
 
   const CARD_W = 228;
   const CARD_H = 82;
-  const nodeWeightsMap = computeSceneNodeWeights(SNAP.scene.nodes, SNAP.scene.edges);
+  const filteredScene2d = filterAndOverlayCounterfactualScene(
+    SNAP.scene.nodes,
+    SNAP.scene.edges,
+    SNAP.active_branch_id,
+    showAllWhatIfBranches,
+  );
+  const nodeWeightsMap = computeSceneNodeWeights(
+    filteredScene2d.renderableNodes,
+    filteredScene2d.renderableEdges,
+  );
 
   const nodeWorkflowCoords = new Map<
     string,
@@ -17144,7 +17657,7 @@ function render2DWorkflowScene(
     territoryKey: string;
     isReachedAtScrubber: boolean;
   }> = [];
-  for (const n of SNAP.scene.nodes) {
+  for (const n of filteredScene2d.renderableNodes) {
     let territoryKey = n.case_id;
     if (!territories.has(territoryKey)) {
       const matched = Array.from(territories.values()).find(
@@ -17280,8 +17793,9 @@ function render2DWorkflowScene(
       if (isHovered || isSelected || temporalState.pulse > 0.25) {
         bnd.hasFocusedOrHoveredNode = true;
       }
+      const extraSwimlaneTop2d = n.branch_id && n.branch_id !== "main" ? 24 : 0;
       bnd.minX = Math.min(bnd.minX, baseCardX - padCfg.padX);
-      bnd.minY = Math.min(bnd.minY, baseCardY - padCfg.padTop);
+      bnd.minY = Math.min(bnd.minY, baseCardY - padCfg.padTop - extraSwimlaneTop2d);
       bnd.maxX = Math.max(bnd.maxX, baseCardX + CARD_W + padCfg.padX);
       bnd.maxY = Math.max(bnd.maxY, baseCardY + CARD_H + padCfg.padBottom);
     }
@@ -17541,13 +18055,14 @@ function render2DWorkflowScene(
         const isLaneHovered =
           hoveredWhatIfBranchId === branchId ||
           hoveredSwimlaneHeaderKey === laneHeaderKey ||
-          hoveredWhatIfChipKey === laneHeaderKey;
+          hoveredWhatIfChipKey === laneHeaderKey ||
+          activelyDraggedSwimlaneKey === laneHeaderKey;
         const laneFocusProfile = computeNodeBranchFocusProfile("", branchId, branchFocusCtx);
 
         const lx = Math.max(gx + 8, laneBnd.minX - 14);
-        const ly = Math.max(gy + 40, laneBnd.minY - 28);
+        const ly = Math.max(gy + 40, laneBnd.minY - 38);
         const lw = Math.min(gx + gw - 8 - lx, Math.max(236, laneBnd.maxX - laneBnd.minX + 28));
-        const lh = Math.min(gy + gh - 8 - ly, Math.max(114, laneBnd.maxY - laneBnd.minY + 40));
+        const lh = Math.min(gy + gh - 8 - ly, Math.max(124, laneBnd.maxY - laneBnd.minY + 50));
 
         ctx.save();
         ctx.globalAlpha = (isOtherDoc ? 0.25 : 0.88) * laneFocusProfile.alphaMultiplier;
@@ -17564,60 +18079,94 @@ function render2DWorkflowScene(
         ctx.stroke();
         ctx.setLineDash([]);
 
-        // Swimlane Header Pill (`● ⑂ <friendlyTitle>`) + Hypothesis Summary
-        const friendlyName = formatWhatIfFriendlyName(branchId, wiDetail?.title);
-        const laneBadgeLabel = `⑂ ${friendlyName}`;
-        ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
-        const pillTextW = ctx.measureText(laneBadgeLabel).width;
-        const pillW = Math.min(lw - 16, pillTextW + 22);
-        const pillX = lx + 8;
-        const pillY = ly + 5;
-        const pillH = 17;
+        // Swimlane Header Bar aligned with 2D Territory Header Typography (`[● WHAT-IF]` + `Plus Jakarta Sans` Title + Right Meta)
+        const laneHdrX = lx + 6;
+        const laneHdrY = ly + 5;
+        const laneHdrW = Math.max(80, lw - 12);
+        const laneHdrH = 24;
+        if (isLaneHovered && !isOtherDoc) {
+          ctx.fillStyle = hexToRgba(wiToken.accentHex, 0.14);
+          ctx.strokeStyle = hexToRgba(wiToken.accentHex, 0.42);
+          ctx.lineWidth = 1;
+          drawRoundedRect(ctx, laneHdrX, laneHdrY, laneHdrW, laneHdrH, 5.5);
+          ctx.fill();
+          ctx.stroke();
+        }
 
-        ctx.fillStyle = isLaneHovered ? hexToRgba(wiToken.accentHex, 0.30) : wiToken.badgeBg;
-        ctx.strokeStyle = isLaneHovered ? wiToken.accentHex : wiToken.badgeBorder;
-        ctx.lineWidth = 0.95;
-        drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 4.5);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(laneHdrX + 2, laneHdrY, laneHdrW - 4, laneHdrH);
+        ctx.clip();
+
+        // 1) Compact Left `[● WHAT-IF]` Badge Pill
+        const laneBadgeLabel = "WHAT-IF";
+        ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
+        const laneBadgeW = ctx.measureText(laneBadgeLabel).width + 19;
+        ctx.fillStyle = isOtherDoc
+          ? "rgba(148, 163, 184, 0.08)"
+          : isLaneHovered
+            ? hexToRgba(wiToken.accentHex, 0.28)
+            : wiToken.badgeBg;
+        ctx.strokeStyle = isOtherDoc
+          ? "rgba(148, 163, 184, 0.16)"
+          : isLaneHovered
+            ? wiToken.accentHex
+            : wiToken.badgeBorder;
+        ctx.lineWidth = 0.9;
+        drawRoundedRect(ctx, laneHdrX + 4, laneHdrY + 4, laneBadgeW, 16, 4);
         ctx.fill();
         ctx.stroke();
 
-        ctx.fillStyle = wiToken.accentHex;
+        ctx.fillStyle = isOtherDoc ? "#64748B" : wiToken.accentHex;
         ctx.beginPath();
-        ctx.arc(pillX + 7.5, pillY + pillH * 0.5, 2.4, 0, Math.PI * 2);
+        ctx.arc(laneHdrX + 10.5, laneHdrY + 12, 2.2, 0, Math.PI * 2);
         ctx.fill();
 
-        ctx.fillStyle = isLaneHovered ? "#FFFFFF" : wiToken.textHex;
+        ctx.fillStyle = isOtherDoc ? "#64748B" : isLaneHovered ? "#FFFFFF" : wiToken.textHex;
+        ctx.fillText(laneBadgeLabel, laneHdrX + 16.5, laneHdrY + 15);
+
+        // 2) Right Metadata (`#<pivot> · <N>N` or `<N>N`)
+        const pivotClean = wiDetail?.pivot_node_id?.replace(/^#/, "");
+        const laneRightMeta =
+          pivotClean && laneHdrW > 300
+            ? `#${pivotClean} · ${laneBnd.count}N`
+            : `${laneBnd.count}N`;
+        ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
+        const laneRightMetaW = ctx.measureText(laneRightMeta).width;
+        ctx.fillStyle = isOtherDoc ? "#64748B" : "#94A3B8";
         ctx.fillText(
-          truncateTextToWidth(ctx, laneBadgeLabel, pillW - 16),
-          pillX + 13.5,
-          pillY + 12,
+          laneRightMeta,
+          laneHdrX + laneHdrW - laneRightMetaW - 6,
+          laneHdrY + 15.5,
         );
 
-        if (scopeInfo.isSelectable) {
-          nextSwimlaneHeaderHitBoxes.push({
-            key: laneHeaderKey,
-            case_id: tid,
-            branch_id: branchId,
-            pivot_node_id: wiDetail?.pivot_node_id?.replace(/^#/, "") || "",
-            wx: lx + 4,
-            wy: ly + 2,
-            ww: Math.max(pillW + 8, lw - 8),
-            wh: 24,
-          });
-        }
+        // 3) Truncated Swimlane Title in between (`600 12px Plus Jakarta Sans` matching Territory Title)
+        const friendlyName = formatWhatIfFriendlyName(branchId, wiDetail?.title);
+        const laneTitleStartX = laneHdrX + 4 + laneBadgeW + 8;
+        const maxLaneTitleW = Math.max(
+          24,
+          laneHdrX + laneHdrW - laneRightMetaW - 14 - laneTitleStartX,
+        );
+        ctx.fillStyle = isOtherDoc ? "#71717A" : isLaneHovered ? "#FFFFFF" : "#F4F4F6";
+        ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+        ctx.fillText(
+          truncateTextToWidth(ctx, friendlyName, maxLaneTitleW),
+          laneTitleStartX,
+          laneHdrY + 15.8,
+        );
+        ctx.restore();
 
-        const pivotClean = wiDetail?.pivot_node_id?.replace(/^#/, "");
-        const laneMeta =
-          currentLang === "zh"
-            ? `${pivotClean ? `自 #${pivotClean} 分叉` : "平行推演"}${wiDetail?.hypothesis ? ` · ${wiDetail.hypothesis}` : ""}`
-            : `${pivotClean ? `Forked from #${pivotClean}` : "What-If"}${wiDetail?.hypothesis ? ` · ${wiDetail.hypothesis}` : ""}`;
-        const metaStartX = pillX + pillW + 8;
-        const maxMetaW = lx + lw - 10 - metaStartX;
-        if (maxMetaW > 36) {
-          ctx.font = `450 10px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-          ctx.fillStyle = "rgba(203, 213, 225, 0.78)";
-          ctx.fillText(truncateTextToWidth(ctx, laneMeta, maxMetaW), metaStartX, pillY + 12.2);
-        }
+        nextSwimlaneHeaderHitBoxes.push({
+          key: laneHeaderKey,
+          case_id: tid,
+          branch_id: branchId,
+          pivot_node_id: pivotClean || "",
+          wx: laneHdrX,
+          wy: laneHdrY,
+          ww: laneHdrW,
+          wh: laneHdrH,
+          isSelectable: scopeInfo.isSelectable,
+        });
         ctx.restore();
       }
     }
@@ -17674,7 +18223,7 @@ function render2DWorkflowScene(
   const outgoingEdgesByNodePort = new Map<string, Array<{ edgeId: string; sortCoord: number }>>();
   const incomingEdgesByNodePort = new Map<string, Array<{ edgeId: string; sortCoord: number }>>();
 
-  for (const e of SNAP.scene.edges) {
+  for (const e of filteredScene2d.renderableEdges) {
     const sClean = e.source_id.replace(/^#/, "");
     const tClean = e.target_id.replace(/^#/, "");
     if (
@@ -17737,7 +18286,7 @@ function render2DWorkflowScene(
     });
   }
 
-  for (const e of SNAP.scene.edges) {
+  for (const e of filteredScene2d.renderableEdges) {
     const sClean = e.source_id.replace(/^#/, "");
     const tClean = e.target_id.replace(/^#/, "");
     if (
@@ -18588,7 +19137,16 @@ function render3DIsometricSandboxScene(
   const padCfg = getTerritoryPaddingConfig("3d");
 
   const isoProject = (wx: number, wy: number, wz: number) => rig.projectPoint(wx, wy, wz);
-  const nodeWeightsMap = computeSceneNodeWeights(SNAP.scene.nodes, SNAP.scene.edges);
+  const filteredScene3d = filterAndOverlayCounterfactualScene(
+    SNAP.scene.nodes,
+    SNAP.scene.edges,
+    SNAP.active_branch_id,
+    showAllWhatIfBranches,
+  );
+  const nodeWeightsMap = computeSceneNodeWeights(
+    filteredScene3d.renderableNodes,
+    filteredScene3d.renderableEdges,
+  );
 
   const sandboxNodes = new Map<
     string,
@@ -18654,7 +19212,7 @@ function render3DIsometricSandboxScene(
     territoryKey: string;
     isReachedAtScrubber: boolean;
   }> = [];
-  for (const n of SNAP.scene.nodes) {
+  for (const n of filteredScene3d.renderableNodes) {
     let territoryKey = n.case_id;
     if (!territories.has(territoryKey)) {
       const matched = Array.from(territories.values()).find(
@@ -18796,8 +19354,9 @@ function render3DIsometricSandboxScene(
       if (isHovered || isSelected || temporalState.pulse > 0.25) {
         bnd.hasFocusedOrHoveredNode = true;
       }
+      const extraSwimlaneTop3d = n.branch_id && n.branch_id !== "main" ? 28 : 0;
       bnd.minX = Math.min(bnd.minX, wx - 84 - padCfg.padX);
-      bnd.minY = Math.min(bnd.minY, wy - 56 - padCfg.padTop);
+      bnd.minY = Math.min(bnd.minY, wy - 56 - padCfg.padTop - extraSwimlaneTop3d);
       bnd.maxX = Math.max(bnd.maxX, wx + 84 + padCfg.padX);
       bnd.maxY = Math.max(bnd.maxY, wy + 52 + padCfg.padBottom);
     }
@@ -19259,15 +19818,17 @@ function render3DIsometricSandboxScene(
         const wiDetail = whatIfDetailsByBranch3d.get(branchId);
         const laneFocusProfile = computeNodeBranchFocusProfile("", branchId, branchFocusCtx3d);
         const laneHeaderKey3d = `whatif-lane-3d::${t.tid}::${branchId}`;
+        const isLaneBeingDragged = activelyDraggedSwimlaneKey === laneHeaderKey3d;
         const isLaneHovered =
           hoveredWhatIfBranchId === branchId ||
           hoveredSwimlaneHeaderKey === laneHeaderKey3d ||
-          hoveredWhatIfChipKey === laneHeaderKey3d;
+          hoveredWhatIfChipKey === laneHeaderKey3d ||
+          isLaneBeingDragged;
 
         const lx0 = Math.max(t.smoothBnd.minX + 18, laneBnd.minX);
-        const ly0 = Math.max(t.smoothBnd.minY + 36, laneBnd.minY);
-        const lx1 = Math.min(clampedMaxX - 18, Math.max(lx0 + 180, laneBnd.maxX));
-        const ly1 = Math.min(clampedMaxY - 18, Math.max(ly0 + 96, laneBnd.maxY));
+        const ly0 = Math.max(t.smoothBnd.minY + 42, laneBnd.minY - 36);
+        const lx1 = Math.min(clampedMaxX - 18, Math.max(lx0 + 188, laneBnd.maxX));
+        const ly1 = Math.min(clampedMaxY - 18, Math.max(ly0 + 118, laneBnd.maxY + 8));
 
         const p0 = isoProject(lx0, ly0, 1.2);
         const p1 = isoProject(lx1, ly0, 1.2);
@@ -19293,48 +19854,58 @@ function render3DIsometricSandboxScene(
         ctx.fill();
         ctx.stroke();
         ctx.setLineDash([]);
+        ctx.restore();
 
-        // Floating 3D Swimlane Header Pill at NW corner `p0`
+        // Planar 3D Swimlane Title projected onto the tilted `Z = 1.2` swimlane deck (0.00px drift, visual parity with Territory Captions)
         const friendlyName = formatWhatIfFriendlyName(branchId, wiDetail?.title);
-        const laneBadgeLabel = `⑂ ${friendlyName}`;
-        ctx.font = `600 9.2px "JetBrains Mono", "SF Mono", monospace`;
-        const pillW = Math.min(186, Math.max(54, ctx.measureText(laneBadgeLabel).width + 22));
-        const pillH = 16.5;
-        const pillX = p0.x + 6;
-        const pillY = p0.y - 8;
-
-        ctx.fillStyle = isLaneHovered ? hexToRgba(wiToken.accentHex, 0.32) : wiToken.badgeBg;
-        ctx.strokeStyle = isLaneHovered ? wiToken.accentHex : wiToken.badgeBorder;
-        ctx.lineWidth = 0.95;
-        drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 4.5);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = wiToken.accentHex;
-        ctx.beginPath();
-        ctx.arc(pillX + 7.5, pillY + pillH * 0.5, 2.3, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.fillStyle = isLaneHovered ? "#FFFFFF" : wiToken.textHex;
-        ctx.fillText(
-          truncateTextToWidth(ctx, laneBadgeLabel, pillW - 15),
-          pillX + 13.5,
-          pillY + 11.5,
+        const pivotClean = wiDetail?.pivot_node_id?.replace(/^#/, "") || "";
+        const laneBadgeText = pivotClean
+          ? `· #${pivotClean} · ${laneBnd.count}`
+          : `· ${laneBnd.count}`;
+        const laneCaptionLayout = computeSwimlaneCaptionLayout3D(
+          ctx,
+          lx0,
+          ly0,
+          lx1,
+          rig,
+          friendlyName,
+          laneBadgeText,
         );
 
-        if (t.isSelectable) {
-          nextSwimlaneHeaderHitBoxes.push({
-            key: laneHeaderKey3d,
-            case_id: t.tid,
-            branch_id: branchId,
-            pivot_node_id: wiDetail?.pivot_node_id?.replace(/^#/, "") || "",
-            wx: pillX - 2,
-            wy: pillY - 2,
-            ww: pillW + 4,
-            wh: pillH + 4,
-          });
-        }
+        ctx.save();
+        ctx.globalAlpha *= laneFocusProfile.alphaMultiplier;
+        drawMinimalSwimlaneCaption3D(
+          ctx,
+          laneCaptionLayout,
+          wiToken,
+          t.focusAlpha,
+          isLaneHovered,
+          t.isDimmed,
+          isLaneBeingDragged,
+        );
         ctx.restore();
+
+        nextSwimlaneHeaderHitBoxes.push({
+          key: laneHeaderKey3d,
+          case_id: t.tid,
+          branch_id: branchId,
+          pivot_node_id: pivotClean,
+          wx: laneCaptionLayout.headerWx,
+          wy: laneCaptionLayout.headerWy,
+          ww: laneCaptionLayout.headerWw,
+          wh: laneCaptionLayout.headerWh,
+          isSelectable: t.isSelectable,
+          headerOriginX: laneCaptionLayout.originX,
+          headerOriginY: laneCaptionLayout.originY,
+          headerTx: laneCaptionLayout.tx,
+          headerTy: laneCaptionLayout.ty,
+          headerBx: laneCaptionLayout.bx,
+          headerBy: laneCaptionLayout.by,
+          headerLocalMinX: laneCaptionLayout.localMinX,
+          headerLocalMaxX: laneCaptionLayout.localMaxX,
+          headerLocalMinY: laneCaptionLayout.localMinY,
+          headerLocalMaxY: laneCaptionLayout.localMaxY,
+        });
       }
     }
   }
@@ -19383,7 +19954,7 @@ function render3DIsometricSandboxScene(
     }));
 
   let edgeIdx = 0;
-  for (const e of SNAP.scene.edges) {
+  for (const e of filteredScene3d.renderableEdges) {
     edgeIdx++;
     const sClean = e.source_id.replace(/^#/, "");
     const tClean = e.target_id.replace(/^#/, "");
@@ -20386,6 +20957,157 @@ function drawMinimalTerritoryCaption3D(
   ctx.fillText(layout.fittedTitle, 13, 17);
 
   ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.65)" : "rgba(226, 232, 240, 0.82)";
+  ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
+  ctx.fillText(layout.badgeText, 19 + layout.titleW, 16.5);
+
+  ctx.restore();
+}
+
+export type SwimlaneCaptionLayout3D = TerritoryCaptionLayout3D;
+
+/**
+ * Computes the exact 2D canvas affine basis `(originX, originY, tx, ty, bx, by)` projected onto
+ * the counterfactual swimlane plane (`Z = 1.2`) and local pill bounds `[localMinX .. localMaxX] × [localMinY .. localMaxY]`
+ * so What-If swimlane titles tilt identically with the 3D swimlane deck and share a 0.00px-drift hit-test frame
+ * with `hitTestSwimlaneHeaderBox`.
+ */
+export function computeSwimlaneCaptionLayout3D(
+  ctx: CanvasRenderingContext2D | null,
+  minX: number,
+  minY: number,
+  maxX: number,
+  rig: KeystaveCameraRig3D,
+  title: string,
+  badgeText: string,
+): SwimlaneCaptionLayout3D {
+  const localW = Math.max(180, maxX - minX);
+  const hdrMinX = minX + 16;
+  const hdrMinY = minY + 10;
+  const hdrW = Math.max(110, localW - 32);
+  const hdrH = 26;
+
+  let badgeW = Math.max(18, badgeText.length * 6.2);
+  if (ctx) {
+    ctx.save();
+    ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
+    badgeW = ctx.measureText(badgeText).width;
+    ctx.restore();
+  }
+
+  const maxTitleW = Math.max(48, hdrW - badgeW - 34);
+  let fittedTitle = title;
+  let titleW = Math.min(maxTitleW, Math.max(24, title.length * 9));
+
+  if (ctx) {
+    ctx.save();
+    ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    fittedTitle = truncateTextToWidth(ctx, title, maxTitleW);
+    titleW = ctx.measureText(fittedTitle).width;
+    ctx.restore();
+  }
+
+  const pillW = Math.min(hdrW + 8, Math.max(64, Math.ceil(19 + titleW + badgeW + 12)));
+  const basisSpanX = Math.max(80, Math.min(hdrW, pillW));
+
+  const pOrigin = rig.projectPoint(hdrMinX, hdrMinY, 1.2);
+  const pRight = rig.projectPoint(hdrMinX + basisSpanX, hdrMinY, 1.2);
+  const pDown = rig.projectPoint(hdrMinX, hdrMinY + hdrH, 1.2);
+  const tx = (pRight.x - pOrigin.x) / basisSpanX;
+  const ty = (pRight.y - pOrigin.y) / basisSpanX;
+  const bx = (pDown.x - pOrigin.x) / hdrH;
+  const by = (pDown.y - pOrigin.y) / hdrH;
+
+  const localMinX = -7;
+  const localMaxX = -4 + pillW + 3;
+  const localMinY = -2;
+  const localMaxY = 26.5;
+
+  const c0x = pOrigin.x + tx * localMinX + bx * localMinY;
+  const c0y = pOrigin.y + ty * localMinX + by * localMinY;
+  const c1x = pOrigin.x + tx * localMaxX + bx * localMinY;
+  const c1y = pOrigin.y + ty * localMaxX + by * localMinY;
+  const c2x = pOrigin.x + tx * localMaxX + bx * localMaxY;
+  const c2y = pOrigin.y + ty * localMaxX + by * localMaxY;
+  const c3x = pOrigin.x + tx * localMinX + bx * localMaxY;
+  const c3y = pOrigin.y + ty * localMinX + by * localMaxY;
+
+  const headerWx = Math.min(c0x, c1x, c2x, c3x);
+  const headerWy = Math.min(c0y, c1y, c2y, c3y);
+  const headerWw = Math.max(c0x, c1x, c2x, c3x) - headerWx;
+  const headerWh = Math.max(24, Math.max(c0y, c1y, c2y, c3y) - headerWy);
+
+  return {
+    hdrMinX,
+    hdrMinY,
+    hdrW,
+    hdrH,
+    maxTitleW,
+    fittedTitle,
+    titleW,
+    badgeText,
+    badgeW,
+    pillW,
+    originX: pOrigin.x,
+    originY: pOrigin.y,
+    tx,
+    ty,
+    bx,
+    by,
+    localMinX,
+    localMaxX,
+    localMinY,
+    localMaxY,
+    headerWx,
+    headerWy,
+    headerWw,
+    headerWh,
+  };
+}
+
+/**
+ * Architectural planar engraving for a 3D What-If counterfactual swimlane (`Z = 1.2`),
+ * matching `drawMinimalTerritoryCaption3D` typography (`600 12px Plus Jakarta Sans` + `2.6px` accent dot +
+ * `500 10px JetBrains Mono` metadata) and tilting seamlessly with the swimlane plane.
+ */
+function drawMinimalSwimlaneCaption3D(
+  ctx: CanvasRenderingContext2D,
+  layout: SwimlaneCaptionLayout3D,
+  wiToken: { accentHex: string; textHex: string; badgeBg: string; badgeBorder: string },
+  focusAlpha: number,
+  isHovered = false,
+  isDimmed = false,
+  isBeingDragged = false,
+) {
+  const isHeaderActive = !isDimmed && (isHovered || isBeingDragged);
+  ctx.save();
+  ctx.transform(layout.tx, layout.ty, layout.bx, layout.by, layout.originX, layout.originY);
+  ctx.globalAlpha = isDimmed ? 0.28 : isHeaderActive ? 1.0 : 0.72 + focusAlpha * 0.28;
+
+  if (isHeaderActive) {
+    ctx.save();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = wiToken.badgeBg;
+    ctx.strokeStyle = wiToken.accentHex;
+    ctx.lineWidth = 0.9;
+    drawRoundedRect(ctx, -4, 1.5, layout.pillW, 23, 5);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  ctx.shadowColor = "rgba(0, 0, 0, 0.72)";
+  ctx.shadowBlur = 4;
+
+  ctx.fillStyle = isDimmed ? "#52525B" : wiToken.accentHex;
+  ctx.beginPath();
+  ctx.arc(4, 13, 2.6, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = isDimmed ? "#71717A" : isHeaderActive ? "#FFFFFF" : "#FAF9F5";
+  ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  ctx.fillText(layout.fittedTitle, 13, 17);
+
+  ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.65)" : wiToken.textHex;
   ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(layout.badgeText, 19 + layout.titleW, 16.5);
 
@@ -24299,6 +25021,90 @@ if (typeof window !== "undefined") {
         pivotNodeId,
       });
       showToast(`${t("whatif.createdToast")}: ${createdBranchId}`, "WHAT-IF");
+    };
+  }
+
+  // Counterfactual Sandbox Step Append / Edit Modal (`#whatif-step-modal`)
+  const whatifStepModal = document.getElementById("whatif-step-modal");
+  const whatifStepForm = document.getElementById("whatif-step-form") as HTMLFormElement | null;
+  document.getElementById("close-whatif-step-btn")?.addEventListener("click", () => {
+    closeActiveCustomSelect();
+    whatifStepModal?.classList.remove("open");
+  });
+  document.getElementById("cancel-whatif-step-btn")?.addEventListener("click", () => {
+    closeActiveCustomSelect();
+    whatifStepModal?.classList.remove("open");
+  });
+
+  if (whatifStepForm && whatifStepModal) {
+    whatifStepForm.onsubmit = async (ev) => {
+      ev.preventDefault();
+      closeActiveCustomSelect();
+      const branchInput = document.getElementById(
+        "whatif-step-branch-input",
+      ) as HTMLInputElement | null;
+      const nodeIdInput = document.getElementById(
+        "whatif-step-node-id-input",
+      ) as HTMLInputElement | null;
+      const targetSelect = document.getElementById(
+        "whatif-step-target-select",
+      ) as HTMLSelectElement | null;
+      const relationSelect = document.getElementById(
+        "whatif-step-relation-select",
+      ) as HTMLSelectElement | null;
+      const typeSelect = document.getElementById(
+        "whatif-step-type-select",
+      ) as HTMLSelectElement | null;
+      const contentInput = document.getElementById(
+        "whatif-step-content-input",
+      ) as HTMLTextAreaElement | null;
+
+      const branchId = (
+        branchInput?.value.trim() ||
+        (SNAP?.active_branch_id !== "main" ? SNAP?.active_branch_id : "") ||
+        ""
+      ).trim();
+      if (!branchId || branchId === "main") {
+        whatifStepModal.classList.remove("open");
+        return;
+      }
+
+      const editNodeId = nodeIdInput?.value.trim().replace(/^#/, "") || "";
+      const detail = getResolvedWhatIfDetails().find((d) => d.branch_id === branchId);
+      const targetNodeId =
+        targetSelect?.value.trim() ||
+        detail?.pivot_node_id ||
+        focusedNodeId ||
+        SNAP?.scene.nodes[0]?.node_id ||
+        "f-101";
+      const relation = (relationSelect?.value.trim() || "causes") as WhatIfStepRelationKind;
+      const nodeType = typeSelect?.value.trim() || "outcome";
+      const content =
+        contentInput?.value.trim() ||
+        (currentLang === "zh"
+          ? `基于 ${targetNodeId} 的后续推演节点`
+          : `Counterfactual step derived from ${targetNodeId}`);
+
+      whatifStepModal.classList.remove("open");
+      await callIpc("upsert_what_if_node", {
+        branch_id: branchId,
+        case_id: detail?.case_id || undefined,
+        node_id: editNodeId || undefined,
+        node_type: nodeType,
+        content,
+        target_node_id: targetNodeId,
+        relation,
+      });
+      renderWhatIfBottomDock(true);
+      focusWhatIfScenarioOnCanvas({
+        kind: "branch",
+        branchId,
+        pivotNodeId: targetNodeId,
+      });
+      showToast(
+        editNodeId ? t("whatif.stepUpdatedToast") : t("whatif.stepAddedToast"),
+        "WHAT-IF",
+      );
     };
   }
 

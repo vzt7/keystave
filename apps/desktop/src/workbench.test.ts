@@ -5022,6 +5022,378 @@ test("Deterministic settled-viewport fit-framing and Parallel Deduction (what-if
   }
 });
 
+test("3D What-If swimlane planar title tilt (Z = 1.2), 0.00px affine hit-testing, cloned-baseline deduplication, and multi-step sandbox lifecycle", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const {
+    KeystaveCameraRig3D,
+    computeTerritoryCaptionLayout3D,
+    computeSwimlaneCaptionLayout3D,
+    hitTestSwimlaneHeaderBox,
+    filterAndOverlayCounterfactualScene,
+    resolveCounterfactualStepRelation,
+  } = await import("./index.ts");
+
+  // 1. 3D Swimlane Caption (`computeSwimlaneCaptionLayout3D`) projects onto `Z = 1.2` plane, tilts identically
+  //    with the 3D swimlane quad across camera yaw/pitch angles, and `hitTestSwimlaneHeaderBox` achieves 0.00px drift
+  const laneMinX = 1480;
+  const laneMinY = 910;
+  const laneMaxX = 1860;
+  for (const [yaw, pitch] of [
+    [-0.14, 0.72],
+    [-0.48, 0.44],
+    [0.52, 0.65],
+    [0.0, 0.92],
+  ] as const) {
+    const rig3d = new KeystaveCameraRig3D({
+      yaw,
+      pitch,
+      lookAtX: 620,
+      lookAtY: 320,
+      orthoBlend: 0.42,
+    });
+
+    const terrLayout = computeTerritoryCaptionLayout3D(
+      null,
+      1420,
+      860,
+      2060,
+      rig3d,
+      "2025 W 合伙立项与止损复盘",
+      8,
+    );
+    const laneLayout = computeSwimlaneCaptionLayout3D(
+      null,
+      laneMinX,
+      laneMinY,
+      laneMaxX,
+      rig3d,
+      "escrow-guard",
+      "· #f-101 · 3",
+    );
+
+    // Swimlane top edge at Z = 1.2 (`p0 -> p1`) must share the exact planar tangent angle `atan2(ty, tx)`
+    const p0 = rig3d.projectPoint(laneLayout.hdrMinX, laneLayout.hdrMinY, 1.2);
+    const p1 = rig3d.projectPoint(
+      laneLayout.hdrMinX + Math.max(80, Math.min(laneLayout.hdrW, laneLayout.pillW)),
+      laneLayout.hdrMinY,
+      1.2,
+    );
+    assert.ok(Math.hypot(laneLayout.originX - p0.x, laneLayout.originY - p0.y) < 1e-6);
+    const edgeAngle = Math.atan2(p1.y - p0.y, p1.x - p0.x);
+    const captionAngle = Math.atan2(laneLayout.ty, laneLayout.tx);
+    assert.ok(
+      Math.abs(edgeAngle - captionAngle) < 1e-6,
+      `Swimlane caption angle (${captionAngle}) matches Z=1.2 plane edge (${edgeAngle})`,
+    );
+
+    // Territory (`Z = 0.5`) and Swimlane (`Z = 1.2`) tangent slopes are parallel under isometric/perspective tilt
+    const terrAngle = Math.atan2(terrLayout.ty, terrLayout.tx);
+    assert.ok(
+      Math.abs(terrAngle - captionAngle) < 0.02,
+      `Swimlane title slope (${captionAngle}) aligns with territory title slope (${terrAngle})`,
+    );
+
+    const swimlaneHitBox3d = {
+      isSelectable: true,
+      wx: laneLayout.headerWx,
+      wy: laneLayout.headerWy,
+      ww: laneLayout.headerWw,
+      wh: laneLayout.headerWh,
+      headerOriginX: laneLayout.originX,
+      headerOriginY: laneLayout.originY,
+      headerTx: laneLayout.tx,
+      headerTy: laneLayout.ty,
+      headerBx: laneLayout.bx,
+      headerBy: laneLayout.by,
+      headerLocalMinX: laneLayout.localMinX,
+      headerLocalMaxX: laneLayout.localMaxX,
+      headerLocalMinY: laneLayout.localMinY,
+      headerLocalMaxY: laneLayout.localMaxY,
+    };
+
+    // Hit inside tilted pill across zoom levels, and miss above/below the tilted parallelogram
+    for (const [z, pX, pY] of [
+      [0.25, -420, 180],
+      [0.92, 54, 38],
+      [2.4, -1680, -940],
+    ] as const) {
+      const localInsideX = laneLayout.pillW * 0.45;
+      const localInsideY = 13;
+      const insideWx =
+        laneLayout.originX + laneLayout.tx * localInsideX + laneLayout.bx * localInsideY;
+      const insideWy =
+        laneLayout.originY + laneLayout.ty * localInsideX + laneLayout.by * localInsideY;
+      const unprojWx = ((insideWx * z + pX) - pX) / z;
+      const unprojWy = ((insideWy * z + pY) - pY) / z;
+      assert.equal(hitTestSwimlaneHeaderBox(swimlaneHitBox3d, unprojWx, unprojWy, "3d"), true);
+
+      const outsideLocalY = 34; // below `localMaxY = 26.5`
+      const outsideWx =
+        laneLayout.originX + laneLayout.tx * localInsideX + laneLayout.bx * outsideLocalY;
+      const outsideWy =
+        laneLayout.originY + laneLayout.ty * localInsideX + laneLayout.by * outsideLocalY;
+      assert.equal(hitTestSwimlaneHeaderBox(swimlaneHitBox3d, outsideWx, outsideWy, "3d"), false);
+    }
+
+    assert.equal(
+      hitTestSwimlaneHeaderBox(
+        { ...swimlaneHitBox3d, isSelectable: false },
+        laneLayout.originX + laneLayout.tx * 20 + laneLayout.bx * 12,
+        laneLayout.originY + laneLayout.ty * 20 + laneLayout.by * 12,
+        "3d",
+      ),
+      false,
+    );
+  }
+
+  // 2. Cloned-baseline deduplication + counterfactual `falsified`/`stale` overlay on `main` nodes
+  const rawNodes = [
+    {
+      node_id: "f-101",
+      case_id: "case-1",
+      branch_id: "main",
+      node_type: "fact",
+      status: "active",
+      invalidated_at: null,
+      content: "签署意向书",
+    },
+    {
+      node_id: "d-201",
+      case_id: "case-1",
+      branch_id: "main",
+      node_type: "decision",
+      status: "active",
+      invalidated_at: null,
+      content: "直接打款",
+    },
+    {
+      node_id: "o-301",
+      case_id: "case-1",
+      branch_id: "main",
+      node_type: "outcome",
+      status: "active",
+      invalidated_at: null,
+      content: "资金受损",
+    },
+    // Cloned baseline rows in `what-if/escrow` after a counterfactual `! falsifies` cascade on `d-201 -> o-301`
+    {
+      node_id: "f-101",
+      case_id: "case-1",
+      branch_id: "what-if/escrow",
+      node_type: "fact",
+      status: "active",
+      invalidated_at: null,
+      content: "签署意向书",
+    },
+    {
+      node_id: "d-201",
+      case_id: "case-1",
+      branch_id: "what-if/escrow",
+      node_type: "decision",
+      status: "falsified",
+      invalidated_at: "2026-07-02T10:00:00Z",
+      content: "直接打款",
+    },
+    {
+      node_id: "o-301",
+      case_id: "case-1",
+      branch_id: "what-if/escrow",
+      node_type: "outcome",
+      status: "stale",
+      invalidated_at: null,
+      content: "资金受损",
+    },
+    // Genuine counterfactual steps in `what-if/escrow`
+    {
+      node_id: "w-dec-01",
+      case_id: "case-1",
+      branch_id: "what-if/escrow",
+      node_type: "decision",
+      status: "active",
+      invalidated_at: null,
+      content: "设立共管账户并否决无担保直付",
+    },
+    {
+      node_id: "w-out-01",
+      case_id: "case-1",
+      branch_id: "what-if/escrow",
+      node_type: "outcome",
+      status: "active",
+      invalidated_at: null,
+      content: "零本金损失",
+    },
+  ];
+  const rawEdges = [
+    { source_id: "f-101", target_id: "d-201", relation: "CAUSES", polarity: "positive", branch_id: "main" },
+    { source_id: "d-201", target_id: "o-301", relation: "CAUSES", polarity: "positive", branch_id: "main" },
+    // Cloned baseline edges in `what-if/escrow` (must NOT render twice)
+    { source_id: "f-101", target_id: "d-201", relation: "CAUSES", polarity: "positive", branch_id: "what-if/escrow" },
+    { source_id: "d-201", target_id: "o-301", relation: "CAUSES", polarity: "positive", branch_id: "what-if/escrow" },
+    // Genuine counterfactual edges
+    { source_id: "w-dec-01", target_id: "d-201", relation: "FALSIFIES", polarity: "negative", branch_id: "what-if/escrow" },
+    { source_id: "w-dec-01", target_id: "w-out-01", relation: "CAUSES", polarity: "positive", branch_id: "what-if/escrow" },
+  ];
+
+  const simActive = filterAndOverlayCounterfactualScene(rawNodes, rawEdges, "what-if/escrow", false);
+  // Only the 3 `main` nodes + 2 genuine counterfactual steps remain (zero duplicate cloned baseline cards!)
+  assert.equal(simActive.renderableNodes.length, 5);
+  assert.deepEqual(
+    simActive.renderableNodes.filter((n) => n.branch_id === "what-if/escrow").map((n) => n.node_id),
+    ["w-dec-01", "w-out-01"],
+  );
+  // Only the 2 `main` edges + 2 genuine counterfactual edges remain
+  assert.equal(simActive.renderableEdges.length, 4);
+  // Counterfactual cascade overlays onto `main` nodes while simulating `what-if/escrow`
+  assert.equal(simActive.counterfactualMainStatusOverrides.get("d-201")?.status, "falsified");
+  assert.equal(simActive.counterfactualMainStatusOverrides.get("o-301")?.status, "stale");
+  assert.equal(simActive.simulatedFalsifiedCount, 1);
+  assert.equal(simActive.simulatedStaleCount, 1);
+  assert.equal(
+    simActive.renderableNodes.find((n) => n.node_id === "d-201" && n.branch_id === "main")?.status,
+    "falsified",
+  );
+  assert.equal(
+    simActive.renderableNodes.find((n) => n.node_id === "o-301" && n.branch_id === "main")?.status,
+    "stale",
+  );
+
+  // Switching back to `main` or `showAllWhatIfBranches = true` keeps `main` nodes at their untouched baseline `"active"` status
+  const simMain = filterAndOverlayCounterfactualScene(rawNodes, rawEdges, "main", false);
+  assert.equal(simMain.counterfactualMainStatusOverrides.size, 0);
+  assert.equal(
+    simMain.renderableNodes.find((n) => n.node_id === "d-201" && n.branch_id === "main")?.status,
+    "active",
+  );
+
+  assert.deepEqual(resolveCounterfactualStepRelation("w-dec-01", "what-if/escrow", rawEdges), {
+    targetNodeId: "d-201",
+    relation: "falsifies",
+  });
+  assert.deepEqual(resolveCounterfactualStepRelation("w-out-01", "what-if/escrow", rawEdges), {
+    targetNodeId: "w-dec-01",
+    relation: "causes",
+  });
+
+  // Fallback `resolveWhatIfBranchesByPivot` count excludes cloned `main` nodes
+  const fallbackByPivot = resolveWhatIfBranchesByPivot(
+    ["what-if/escrow"],
+    undefined,
+    rawNodes.map((n) => ({
+      node_id: n.node_id,
+      branch_id: n.branch_id,
+      case_id: n.case_id,
+      falsifies: n.node_id === "w-dec-01" ? ["#d-201"] : undefined,
+      causes: n.node_id === "w-out-01" ? ["#w-dec-01"] : undefined,
+    })),
+  );
+  assert.equal(fallbackByPivot.byPivotNodeId.get("d-201")?.[0]?.node_count, 2);
+
+  // 3. Multi-Step Sandbox IPC (`upsertWhatIfNode` / `deleteWhatIfNode` / `promoteWhatIfBranch` / `undoLastMutation`)
+  const client = new KeystaveWorkbenchIpcClient();
+  let snap = await client.createWhatIfBranch(
+    "multi-step-deduction",
+    "#f-101",
+    "测试分叉后多步因果推演与证伪试算",
+    "第一步：要求共管账户验资",
+  );
+  const mdBaseline = snap.active_file_content;
+  assert.equal(client.getWhatIfBranchSteps("what-if/multi-step-deduction").length, 2);
+
+  // Append a 3rd step (`falsifies` against `#d-202`) and a 4th step (`outcome`)
+  snap = await client.upsertWhatIfNode({
+    branch_id: "what-if/multi-step-deduction",
+    node_type: "decision",
+    content: "否决无担保预付款方案",
+    target_node_id: "#d-202",
+    relation: "falsifies",
+  });
+  assert.equal(snap.active_file_content, mdBaseline, "Sandbox upsert never mutates mainline .md");
+  const falsifyStep = client
+    .getWhatIfBranchSteps("what-if/multi-step-deduction")
+    .find((s) => s.content.includes("否决无担保预付款方案"));
+  assert.ok(falsifyStep);
+
+  snap = await client.upsertWhatIfNode({
+    branch_id: "what-if/multi-step-deduction",
+    node_type: "outcome",
+    content: "锁定零本金敞口并平稳切换备选团队",
+    target_node_id: falsifyStep.node_id,
+    relation: "causes",
+  });
+  const outcomeStep = client
+    .getWhatIfBranchSteps("what-if/multi-step-deduction")
+    .find((s) => s.content.includes("锁定零本金敞口"));
+  assert.ok(outcomeStep);
+
+  // Edit `outcomeStep` in-place
+  snap = await client.upsertWhatIfNode({
+    branch_id: "what-if/multi-step-deduction",
+    node_id: outcomeStep.node_id,
+    node_type: "outcome",
+    content: "锁定零本金敞口并在7日内完成备选团队切换",
+    target_node_id: falsifyStep.node_id,
+    relation: "supports",
+  });
+  assert.equal(client.getWhatIfBranchSteps("what-if/multi-step-deduction").length, 4);
+  assert.equal(
+    snap.what_if_details?.find((d) => d.branch_id === "what-if/multi-step-deduction")?.node_count,
+    4,
+  );
+
+  // Reject deleting baseline `main` node from sandbox; allow deleting counterfactual step
+  await assert.rejects(() => client.deleteWhatIfNode("what-if/multi-step-deduction", "#f-101"));
+  snap = await client.deleteWhatIfNode("what-if/multi-step-deduction", outcomeStep.node_id);
+  assert.equal(client.getWhatIfBranchSteps("what-if/multi-step-deduction").length, 3);
+  assert.equal(
+    snap.what_if_details?.find((d) => d.branch_id === "what-if/multi-step-deduction")?.node_count,
+    3,
+  );
+
+  // Promote weaves all 3 remaining steps (including `! falsifies: #d-202`) into `.md`, and Undo restores byte-exact `.md` + all 3 sandbox steps
+  snap = await client.promoteWhatIfBranch("what-if/multi-step-deduction");
+  assert.ok(snap.active_file_content.includes("否决无担保预付款方案"));
+  assert.ok(snap.active_file_content.includes("! falsifies: #d-202"));
+  const promoteMutId = snap.recent_mutations[0].mutation_id;
+  snap = await client.undoLastMutation(promoteMutId);
+  assert.equal(snap.active_file_content, mdBaseline);
+  assert.equal(client.getWhatIfBranchSteps("what-if/multi-step-deduction").length, 3);
+
+  // 4. Dual-HUD Sync & Zero Left-Border Invariant check for `#doc-whatif-sandbox-bar` and `#whatif-step-modal`
+  const srcDir = path.dirname(new URL(import.meta.url).pathname);
+  const mainRs = fs.readFileSync(path.resolve(srcDir, "../src-tauri/src/main.rs"), "utf8");
+  const hudHtml = renderWorkbenchHudHtml(snap);
+  for (const requiredToken of [
+    'id="doc-whatif-sandbox-bar"',
+    'data-whatif-sandbox-bar="true"',
+    'id="whatif-step-modal"',
+    'data-whatif-step-dialog="true"',
+    'id="whatif-step-form"',
+    'id="whatif-step-modal-title"',
+    'id="whatif-step-modal-subtitle"',
+    'id="close-whatif-step-btn"',
+    'id="whatif-step-branch-pill"',
+    'id="whatif-step-branch-input"',
+    'id="whatif-step-node-id-input"',
+    'id="whatif-step-target-select"',
+    'id="whatif-step-relation-select"',
+    'id="whatif-step-type-select"',
+    'id="whatif-step-content-input"',
+    'id="cancel-whatif-step-btn"',
+    'id="submit-whatif-step-btn"',
+    'id="submit-whatif-step-label"',
+  ]) {
+    assert.ok(mainRs.includes(requiredToken), `main.rs must include ${requiredToken}`);
+    assert.ok(hudHtml.includes(requiredToken), `WorkbenchHud.ts must include ${requiredToken}`);
+  }
+  const sandboxCssStart = mainRs.indexOf(".doc-whatif-sandbox-bar {");
+  const sandboxCssEnd = mainRs.indexOf(".whatif-step-branch-context {");
+  assert.ok(sandboxCssStart > 0 && sandboxCssEnd > sandboxCssStart);
+  const sandboxCssSlice = mainRs.slice(sandboxCssStart, sandboxCssEnd + 400);
+  assert.equal(/border-left/i.test(sandboxCssSlice), false);
+});
+
+
 
 
 

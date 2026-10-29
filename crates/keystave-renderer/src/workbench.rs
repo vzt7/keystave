@@ -788,6 +788,131 @@ impl WorkbenchController {
         self.snapshot_state()
     }
 
+    /// IPC 14D: Appends or edits an individual counterfactual deduction node inside a `what-if/<slug>` sandbox branch
+    /// without touching mainline `.md` files, supporting positive (`causes`, `supports`, `depends_on`) and negative
+    /// (`falsifies`, `supersedes`) causal relations.
+    #[allow(clippy::too_many_arguments)]
+    pub fn upsert_what_if_node(
+        &mut self,
+        branch_id: &str,
+        case_id: Option<String>,
+        node_id: Option<String>,
+        node_type: &str,
+        content: &str,
+        target_node_id: &str,
+        relation: &str,
+        event_time: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let normalized_branch = if branch_id.starts_with("what-if/") {
+            branch_id.to_string()
+        } else {
+            format!("what-if/{}", sanitize_slug(branch_id, "agent-plan"))
+        };
+        let target_clean = target_node_id.trim().trim_start_matches('#');
+        let target_ref = if target_clean.is_empty() {
+            None
+        } else {
+            Some(format!("#{target_clean}"))
+        };
+
+        let mut causes = Vec::new();
+        let mut supports = Vec::new();
+        let mut depends_on = Vec::new();
+        let mut links = Vec::new();
+        let mut falsifies = Vec::new();
+        let mut supersedes = Vec::new();
+
+        if let Some(t_ref) = target_ref {
+            match relation.trim().to_ascii_lowercase().as_str() {
+                "supports" => supports.push(t_ref),
+                "depends_on" => depends_on.push(t_ref),
+                "links" => links.push(t_ref),
+                "falsifies" => falsifies.push(t_ref),
+                "supersedes" => supersedes.push(t_ref),
+                _ => causes.push(t_ref),
+            }
+        }
+
+        let resolved_id = node_id
+            .map(|s| s.trim().trim_start_matches('#').to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| {
+                let existing_ids: std::collections::HashSet<String> = self
+                    .current_scene
+                    .nodes
+                    .iter()
+                    .filter(|n| n.branch_id == normalized_branch || n.branch_id == "main")
+                    .map(|n| n.node_id.trim_start_matches('#').to_string())
+                    .collect();
+                let prefix = match node_type.trim() {
+                    "decision" => "w-dec",
+                    "outcome" => "w-out",
+                    "fact" => "w-evt",
+                    _ => "w-hyp",
+                };
+                let mut seq = 1usize;
+                loop {
+                    let candidate = format!("{prefix}-{seq:02}");
+                    if !existing_ids.contains(&candidate) {
+                        break candidate;
+                    }
+                    seq += 1;
+                }
+            });
+
+        let ts = event_time
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "2026-06-28".to_string());
+
+        let input = UpsertNodeInput {
+            id: resolved_id,
+            node_type: if node_type.trim().is_empty() {
+                "note".to_string()
+            } else {
+                node_type.trim().to_string()
+            },
+            event_time: Some(ts.clone()),
+            entities: vec![],
+            is_folded: Some(false),
+            recorded_at: Some(ts),
+            invalidated_at: None,
+            content: content.trim().to_string(),
+            causes,
+            supports,
+            depends_on,
+            links,
+            falsifies,
+            supersedes,
+            sources: vec![],
+        };
+
+        let _ = self
+            .vault
+            .upsert_what_if_node(&normalized_branch, case_id.as_deref(), input)?;
+        self.active_branch_id = normalized_branch;
+        self.show_what_if_overlay = true;
+        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.snapshot_state()
+    }
+
+    /// IPC 14E: Deletes an individual counterfactual node from a `what-if/<slug>` sandbox branch without touching `.md` files.
+    pub fn delete_what_if_node(
+        &mut self,
+        branch_id: &str,
+        node_id: &str,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let normalized_branch = if branch_id.starts_with("what-if/") {
+            branch_id.to_string()
+        } else {
+            format!("what-if/{}", sanitize_slug(branch_id, "agent-plan"))
+        };
+        let _ = self
+            .vault
+            .delete_what_if_node(&normalized_branch, node_id)?;
+        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.snapshot_state()
+    }
+
     /// IPC 16: Creates or updates a free-form Source / Raw Notes manuscript (`sources/<slug>.md`)
     /// for long-term user free-writing or Agent discussion archiving.
     pub fn create_source_file(

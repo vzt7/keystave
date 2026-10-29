@@ -266,6 +266,65 @@ impl TauriHostBridge {
                 let snap = wb.discard_what_if_branch(branch_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "upsert_what_if_node" => {
+                let branch_id = payload
+                    .get("branch_id")
+                    .or_else(|| payload.get("branch_slug"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("what-if/accept-offer");
+                let case_id = payload
+                    .get("case_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let node_id = payload
+                    .get("node_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let node_type = payload
+                    .get("node_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("note");
+                let content = payload
+                    .get("content")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("补充推演步骤");
+                let target_node_id = payload
+                    .get("target_node_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let relation = payload
+                    .get("relation")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("causes");
+                let event_time = payload
+                    .get("event_time")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let snap = wb.upsert_what_if_node(
+                    branch_id,
+                    case_id,
+                    node_id,
+                    node_type,
+                    content,
+                    target_node_id,
+                    relation,
+                    event_time,
+                )?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "delete_what_if_node" => {
+                let branch_id = payload
+                    .get("branch_id")
+                    .or_else(|| payload.get("branch_slug"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("what-if/accept-offer");
+                let node_id = payload
+                    .get("node_id")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'node_id' string")?;
+                let snap = wb.delete_what_if_node(branch_id, node_id)?;
+                Ok(serde_json::to_value(snap)?)
+            }
             "simulate_external_agent_trigger" => {
                 let agent_source = payload
                     .get("agent_source")
@@ -941,5 +1000,214 @@ mod tests {
         assert_eq!(r26["system_tray"]["tray_icon_status_mode"], "mcp_calls");
         assert_eq!(r26["system_tray"]["tray_menu_show_status"], true);
         assert_eq!(r26["system_tray"]["mcp_project_scope"], "all");
+    }
+
+    #[test]
+    fn test_tauri_what_if_multi_step_sandbox_cascade_and_promote_round_trip() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = TauriHostBridge::open_or_init(tmp.path(), 1280, 720).expect("init bridge");
+
+        // Create a dedicated case with a clean 3-node positive causal chain: `#f-501 -> #d-502 -> #o-503`
+        let case_md = "---\ncase_id: 2026-sandbox-deduction\ntitle: \"平行推演沙盒试算验证\"\nmode: decision_os\ntrack: Core-Business\ntags: [what-if]\nstatus: active\n---\n\n# 核心链路\n- [fact] #f-501 @2026-08-01 @老张 供应商提交首版排期承诺\n- [decision] #d-502 @2026-08-03 批准一次性预付 60% 研发款\n  - <- causes: #f-501\n- [outcome] #o-503 @2026-08-15 现金流承压且缺乏里程碑约束\n  - <- causes: #d-502\n";
+        let _ = bridge
+            .dispatch_ipc_command(
+                "create_markdown_file",
+                json!({ "case_id": "2026-sandbox-deduction", "title": "平行推演沙盒试算验证" }),
+            )
+            .expect("create_markdown_file");
+        let saved = bridge
+            .dispatch_ipc_command(
+                "save_markdown_file",
+                json!({
+                    "rel_path": "cases/2026-sandbox-deduction.md",
+                    "content": case_md
+                }),
+            )
+            .expect("save_markdown_file");
+        let md_before = saved["active_file_content"]
+            .as_str()
+            .expect("active_file_content")
+            .to_string();
+
+        // 1. Fork `what-if/escrow-circuit-breaker` from `#f-501`
+        let created = bridge
+            .dispatch_ipc_command(
+                "create_what_if_branch",
+                json!({
+                    "branch_slug": "escrow-circuit-breaker",
+                    "pivot_node_id": "#f-501",
+                    "title": "共管熔断替代推演",
+                    "hypothesis": "假设改为第三方共管账户按里程碑释放资金",
+                    "decision_content": "首期仅释放 15% 共管启动金"
+                }),
+            )
+            .expect("create_what_if_branch");
+        assert_eq!(
+            created["active_branch_id"],
+            "what-if/escrow-circuit-breaker"
+        );
+
+        // 2. Append a counterfactual `falsifies` step against `#d-502` + a downstream `outcome` step
+        let after_falsify = bridge
+            .dispatch_ipc_command(
+                "upsert_what_if_node",
+                json!({
+                    "branch_id": "what-if/escrow-circuit-breaker",
+                    "case_id": "2026-sandbox-deduction",
+                    "node_type": "decision",
+                    "content": "否决无担保 60% 一次性预付方案",
+                    "target_node_id": "#d-502",
+                    "relation": "falsifies"
+                }),
+            )
+            .expect("upsert_what_if_node falsifies");
+
+        // Mainline `.md` content must remain 100% untouched during sandbox deduction
+        assert_eq!(
+            after_falsify["active_file_content"].as_str().unwrap(),
+            md_before
+        );
+
+        // In `what-if/escrow-circuit-breaker`, `#d-502` is `falsified` and downstream `#o-503` cascades to `stale`,
+        // while in `main`, both `#d-502` and `#o-503` remain `active`!
+        let nodes = after_falsify["scene"]["nodes"].as_array().unwrap();
+        let find_status = |id: &str, branch: &str| -> String {
+            nodes
+                .iter()
+                .find(|n| {
+                    n["node_id"].as_str().unwrap_or("").trim_start_matches('#') == id
+                        && n["branch_id"].as_str() == Some(branch)
+                })
+                .and_then(|n| n["status"].as_str())
+                .unwrap_or("")
+                .to_string()
+        };
+        assert_eq!(find_status("d-502", "main"), "active");
+        assert_eq!(find_status("o-503", "main"), "active");
+        assert_eq!(
+            find_status("d-502", "what-if/escrow-circuit-breaker"),
+            "falsified"
+        );
+        assert_eq!(
+            find_status("o-503", "what-if/escrow-circuit-breaker"),
+            "stale"
+        );
+
+        let falsify_node_id = nodes
+            .iter()
+            .find(|n| {
+                n["branch_id"] == "what-if/escrow-circuit-breaker"
+                    && n["content"]
+                        .as_str()
+                        .unwrap_or("")
+                        .contains("否决无担保 60% 一次性预付方案")
+            })
+            .and_then(|n| n["node_id"].as_str())
+            .expect("falsify_node_id")
+            .to_string();
+
+        // 3. Append a temporary outcome step, edit it in-place, then delete it (and verify baseline `main` node deletion is blocked)
+        let after_temp = bridge
+            .dispatch_ipc_command(
+                "upsert_what_if_node",
+                json!({
+                    "branch_id": "what-if/escrow-circuit-breaker",
+                    "case_id": "2026-sandbox-deduction",
+                    "node_type": "outcome",
+                    "content": "临时推演步骤初稿",
+                    "target_node_id": falsify_node_id,
+                    "relation": "causes"
+                }),
+            )
+            .expect("upsert temp step");
+        let temp_id = after_temp["scene"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| {
+                n["branch_id"] == "what-if/escrow-circuit-breaker"
+                    && n["content"]
+                        .as_str()
+                        .unwrap_or("")
+                        .contains("临时推演步骤初稿")
+            })
+            .and_then(|n| n["node_id"].as_str())
+            .expect("temp_id")
+            .to_string();
+
+        let after_edit = bridge
+            .dispatch_ipc_command(
+                "upsert_what_if_node",
+                json!({
+                    "branch_id": "what-if/escrow-circuit-breaker",
+                    "case_id": "2026-sandbox-deduction",
+                    "node_id": temp_id,
+                    "node_type": "outcome",
+                    "content": "临时推演步骤修订稿",
+                    "target_node_id": falsify_node_id,
+                    "relation": "supports"
+                }),
+            )
+            .expect("edit temp step");
+        assert!(after_edit["scene"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["node_id"] == temp_id && n["content"] == "临时推演步骤修订稿"));
+
+        // Deleting a baseline `main` node from a `what-if/*` branch must fail safely
+        assert!(bridge
+            .dispatch_ipc_command(
+                "delete_what_if_node",
+                json!({
+                    "branch_id": "what-if/escrow-circuit-breaker",
+                    "node_id": "#f-501"
+                }),
+            )
+            .is_err());
+
+        // Deleting the temporary counterfactual step succeeds cleanly
+        let after_del = bridge
+            .dispatch_ipc_command(
+                "delete_what_if_node",
+                json!({
+                    "branch_id": "what-if/escrow-circuit-breaker",
+                    "node_id": temp_id
+                }),
+            )
+            .expect("delete temp step");
+        assert!(!after_del["scene"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|n| n["node_id"] == temp_id));
+
+        // 4. Promote weaves the remaining counterfactual steps (including `! falsifies: #d-502`) into `.md`, and Undo restores byte-exact `.md`
+        let promoted = bridge
+            .dispatch_ipc_command(
+                "promote_what_if_branch",
+                json!({ "branch_id": "what-if/escrow-circuit-breaker" }),
+            )
+            .expect("promote_what_if_branch");
+        let promoted_md = promoted["active_file_content"].as_str().unwrap();
+        assert!(promoted_md.contains("否决无担保 60% 一次性预付方案"));
+        assert!(promoted_md.contains("! falsifies: #d-502"));
+
+        let undone = bridge
+            .dispatch_ipc_command("undo_last_mutation", json!({}))
+            .expect("undo_last_mutation");
+        assert!(undone["undo"]["mutation_id"].is_string());
+        let after_undo_snap = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .expect("snapshot_state after undo");
+        assert_eq!(
+            after_undo_snap["active_file_content"].as_str().unwrap(),
+            md_before
+        );
+        assert!(after_undo_snap["overview"]["branches"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|b| b.as_str() == Some("what-if/escrow-circuit-breaker")));
     }
 }

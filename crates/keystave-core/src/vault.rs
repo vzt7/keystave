@@ -705,6 +705,29 @@ impl Vault {
         self.db.branch_what_if(req, &mode_schema)
     }
 
+    pub fn upsert_what_if_node(
+        &mut self,
+        branch_id: &str,
+        case_id_filter: Option<&str>,
+        input: UpsertNodeInput,
+    ) -> Result<String> {
+        let normalized_branch = if branch_id.starts_with("what-if/") {
+            branch_id.to_string()
+        } else {
+            format!("what-if/{}", branch_id.trim_start_matches('/'))
+        };
+        let (resolved_case_id, _) =
+            self.extract_what_if_counterfactual_nodes(&normalized_branch, case_id_filter)?;
+        let default_mode = self.config.vault.default_mode.clone();
+        let mode_schema = self.get_mode_schema(&default_mode)?;
+        self.db
+            .upsert_what_if_node(&normalized_branch, &resolved_case_id, input, &mode_schema)
+    }
+
+    pub fn delete_what_if_node(&mut self, branch_id: &str, node_id: &str) -> Result<bool> {
+        self.db.delete_what_if_node(branch_id, node_id)
+    }
+
     fn extract_what_if_counterfactual_nodes(
         &self,
         branch_id: &str,

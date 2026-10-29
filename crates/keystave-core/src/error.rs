@@ -35,6 +35,9 @@ pub enum KeystaveError {
 
     #[error("Nothing to undo in mutation_log")]
     NothingToUndo,
+
+    #[error("Invalid input: {0}")]
+    InvalidInput(String),
 }
 
 pub type Result<T> = std::result::Result<T, KeystaveError>;

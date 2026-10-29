@@ -4415,6 +4415,56 @@ test("3D node selection keeps unselected nodes visible at the exact same opacity
   assert.ok(Math.abs(decodedOtherDocOpacity - 0.32) < 1e-6);
 });
 
+test("KEYSTAVE Optima Bold vector wordmark and KS monogram icon bundle stay in Dual HUD sync", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+
+  const srcDir = path.dirname(new URL(import.meta.url).pathname);
+  const tauriDir = path.resolve(srcDir, "../src-tauri");
+  const repoRoot = path.resolve(srcDir, "../../..");
+
+  const client = new KeystaveWorkbenchIpcClient();
+  const hudHtml = renderWorkbenchHudHtml(client.getSnapshot());
+  const mainRs = fs.readFileSync(path.resolve(tauriDir, "src/main.rs"), "utf8");
+
+  for (const markup of [hudHtml, mainRs]) {
+    assert.ok(markup.includes('id="brand-logo"'));
+    assert.ok(markup.includes('data-brand-wordmark="optima-flared-humanist"'));
+    assert.ok(markup.includes('class="ks-brand-wordmark-svg"'));
+    assert.ok(markup.includes('viewBox="0 0 501.5 73.3"'));
+    assert.ok(markup.includes('<span class="ks-sr-only">Keystave</span>'));
+  }
+
+  const darkWordmarkSvg = fs.readFileSync(
+    path.resolve(repoRoot, "docs/design/keystave-wordmark-dark.svg"),
+    "utf8",
+  );
+  const lightWordmarkSvg = fs.readFileSync(
+    path.resolve(repoRoot, "docs/design/keystave-wordmark-light.svg"),
+    "utf8",
+  );
+  assert.ok(darkWordmarkSvg.includes('fill="#FAF9F5"'));
+  assert.ok(lightWordmarkSvg.includes('fill="#141413"'));
+
+  const pathMatch = darkWordmarkSvg.match(/<path d="([^"]+)"/);
+  assert.ok(pathMatch && pathMatch[1].length > 5000, "Optima Bold KEYSTAVE vector path exists");
+  assert.ok(lightWordmarkSvg.includes(pathMatch[1]), "Light wordmark shares exact vector path");
+  assert.ok(hudHtml.includes(pathMatch[1]), "WorkbenchHud.ts embeds exact vector path");
+  assert.ok(mainRs.includes(pathMatch[1]), "main.rs embeds exact vector path");
+
+  const tauriConf = JSON.parse(
+    fs.readFileSync(path.resolve(tauriDir, "tauri.conf.json"), "utf8"),
+  ) as { bundle?: { icon?: string[] } };
+  const configuredIcons = tauriConf.bundle?.icon ?? [];
+  assert.ok(configuredIcons.length >= 5, "tauri.conf.json declares cross-platform bundle icons");
+  for (const relIcon of [...configuredIcons, "icons/icon.svg", "icons/icon.png"]) {
+    const absIcon = path.resolve(tauriDir, relIcon);
+    assert.ok(fs.existsSync(absIcon), `Expected icon asset to exist: ${relIcon}`);
+    assert.ok(fs.statSync(absIcon).size > 256, `Expected non-empty icon asset: ${relIcon}`);
+  }
+});
+
+
 
 
 

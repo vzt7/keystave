@@ -1,3 +1,11 @@
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/design/keystave-wordmark-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/design/keystave-wordmark-light.svg" />
+    <img src="docs/design/keystave-wordmark-light.svg" alt="KEYSTAVE" height="24" />
+  </picture>
+</p>
+
 # Keystave
 
 **Local-First Bi-Temporal Case Vault & Causal Memory for Agents, with a Native `wgpu` 2D/2.5D/3D Timeline Workbench.**

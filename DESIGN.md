@@ -377,7 +377,9 @@ Information density in a workbench comes from eliminating redundant boxes, not f
 | `{rounded.xl}` | 14px | Modal dialog cards (`.ks-modal-card`) |
 | `{rounded.pill}` / `{rounded.full}` | 9999px / 50% | Strictly reserved for `5px–6px` circular semantic indicator dots (`.kind-dot`, `.ks-sidebar-action-dot`); never used for text chips or badges |
 
-### Spatial Canvas & Iconography
+### Brand Identity, Spatial Canvas & Iconography
+- **Brand Wordmark (`KEYSTAVE` — Flared Humanist Vector Outlines)**: Official wordmark uses Hermann Zapf's **`Optima Bold`** flared humanist uppercase outlines (`viewBox="0 0 501.5 73.3"`, custom optical kerning across `E–Y` and `T–A–V`, converted to pure `<svg>` vector paths with zero external font dependency). Rendered in `#brand-logo` (`height: 11.5px`, Warm Ivory `#faf9f5` / `currentColor`, `data-brand-wordmark="optima-flared-humanist"`) and shipped as theme-adaptive SVG assets in [`docs/design/keystave-wordmark-dark.svg`](docs/design/keystave-wordmark-dark.svg) (`#faf9f5`) and [`docs/design/keystave-wordmark-light.svg`](docs/design/keystave-wordmark-light.svg) (`#141413`).
+- **Square App & System Tray Monogram (`KS`)**: Desktop application icons ([`apps/desktop/src-tauri/icons/`](apps/desktop/src-tauri/icons/)), native window icon (`build_keystave_app_window_icon`), and OS system tray icon (`build_keystave_tray_icon`) use the matching pure typographic **`Optima Bold` `KS`** monogram centered on an Editorial Obsidian squircle (`#201f1c -> #141413 -> #0e0e0d`, `1px` `#2b2926` border) or macOS menu-bar template alpha mask (`KEYSTAVE_TRAY_KS_ALPHA_36`).
 - Icons use `1.75px–1.8px` stroke monochrome MingCute vector geometry (`13px–15px`), inheriting current text color.
 - Zero emojis are permitted in UI chrome, modal headers, or buttons.
 

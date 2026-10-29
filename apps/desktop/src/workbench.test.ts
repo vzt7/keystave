@@ -4415,7 +4415,7 @@ test("3D node selection keeps unselected nodes visible at the exact same opacity
   assert.ok(Math.abs(decodedOtherDocOpacity - 0.32) < 1e-6);
 });
 
-test("KEYSTAVE Optima Bold vector wordmark and KS monogram icon bundle stay in Dual HUD sync", async () => {
+test("KEYSTAVE Optima Bold vector wordmark and two-line KEY / STAVE icon bundle stay in Dual HUD sync", async () => {
   const fs = await import("node:fs");
   const path = await import("node:path");
 
@@ -4468,12 +4468,13 @@ test("KEYSTAVE Optima Bold vector wordmark and KS monogram icon bundle stay in D
   const iconComposerJson = JSON.parse(
     fs.readFileSync(path.resolve(tauriDir, "icons/Keystave.icon/icon.json"), "utf8"),
   ) as { groups?: Array<{ layers?: Array<{ "image-name"?: string }> }> };
-  assert.equal(iconComposerJson.groups?.[0]?.layers?.[0]?.["image-name"], "ks-monogram.svg");
+  assert.equal(iconComposerJson.groups?.[0]?.layers?.[0]?.["image-name"], "key-stave-stacked.svg");
   const iconComposerSvg = fs.readFileSync(
-    path.resolve(tauriDir, "icons/Keystave.icon/Assets/ks-monogram.svg"),
+    path.resolve(tauriDir, "icons/Keystave.icon/Assets/key-stave-stacked.svg"),
     "utf8",
   );
-  assert.ok(iconComposerSvg.includes("<path "), "Icon Composer layer uses pure vector paths");
+  const stackedPaths = iconComposerSvg.match(/<path /g) ?? [];
+  assert.equal(stackedPaths.length, 2, "Icon Composer layer uses two pure vector paths (KEY + STAVE)");
   assert.equal(iconComposerSvg.includes("<text"), false, "Icon Composer SVG must not contain <text>");
 
   const infoPlist = fs.readFileSync(path.resolve(tauriDir, "Info.plist"), "utf8");

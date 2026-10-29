@@ -138,6 +138,16 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   - Use `premultipliedAlpha: true` with `gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)` and premultiplied `fragColor = vec4(color * alpha, alpha)` in `NODE_FRAGMENT_SHADER` ([`sdfStudioRenderer.ts`](../../apps/desktop/src/sdfStudioRenderer.ts)), and scale slab contact AO (`u_nodeColorFocus[i].w`) by the node's opacity.
   - Share a single `compute3DNodeVisualOpacity` (`visualOpacity`) between `SdfNodeSculptureInput.opacity` and `drawNodeSandboxCaption3D` `ctx.globalAlpha` in [`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts), and pass `isDimmed: item.isDimmedOtherDoc` strictly for non-active documents in `file` scope (`encodeSdfNodeOpacityAttribute`).
 
+### [PIT-23] Off-center or unframed canvas camera during Right Drawer transitions, open Bottom Dock Layer 2, and async What-If branch switches
+- **Cause**:
+  1. Reading `canvas.getBoundingClientRect().width` immediately before or right after `expandRightDrawer()` / `closeRightDrawer()` measures the pre-transition `<canvas>` width while `#obsidian-editor-pane` is still animating (`0px ⇄ var(--drawer-w)`), leaving the focused node or territory `~280px` off-center once the `560px` drawer settles.
+  2. Centering vertically at `canvasHeight * 0.5` ignores the `68px` slide-up Bottom Dock Layer 2 (`#aeon-scrubber-dock[data-dock-open="true"]`), allowing lower nodes and newly spawned `what-if/*` swimlanes (`y = maxMainY + 126`) to sit occluded behind the dock.
+  3. Looking up target coordinates in `renderedNodeHitBoxes` / `renderedTerritoryHitBoxes` immediately after `await callIpc("set_active_branch" | "create_what_if_branch" | "create_markdown_file")` or right after switching `preview -> canvas` fails (`box === undefined`) because the render loop has not yet painted a frame with the new snapshot, and hardcoding `targetZoom = 0.92` clips multi-territory graphs and `compare-all` What-If comparisons.
+- **Fix**:
+  - Always resolve viewport dimensions via `resolveSettledCanvasViewportMetrics` ([`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts)) — computing settled width as `stageRect.width - canvasDrawerVisibleWidth(canvasDrawerState)` (and mutating drawer state *before* invoking `centerCameraOn*` / `focusWhatIfScenarioOnCanvas`) and subtracting `68px` (`BOTTOM_DOCK_OPEN_INSET_PX`) when Bottom Dock Layer 2 is open.
+  - Compute target node, territory, entity-thread, and `what-if` swimlane bounds deterministically from `computeProjectSpatialLayout` + `customNodePosMap` + `KeystaveCameraRig3D` (`collectDeterministicSceneWorldGeometry`), scale multi-node/territory/scene bounds with `computeFitCameraTargetForBounds` (`[0.10, 0.92]`), and invoke `focusWhatIfScenarioOnCanvas` (`branch` / `compare-all` / `main`) on every Parallel Deduction entry point.
+
+
 
 
 

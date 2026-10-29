@@ -30,6 +30,10 @@ use wry::WebViewBuilder;
 mod brand_icon_bitmaps;
 
 const WORKBENCH_BUNDLE_JS: &str = include_str!("../../dist/workbench-bundle.js");
+#[cfg(target_os = "macos")]
+const APP_ICON_ICNS_BYTES: &[u8] = include_bytes!("../icons/icon.icns");
+const APP_ICON_PNG_256_BYTES: &[u8] = include_bytes!("../icons/128x128@2x.png");
+const APP_ICON_ICO_BYTES: &[u8] = include_bytes!("../icons/icon.ico");
 const DEFAULT_WORKBENCH_PORT: u16 = 4319;
 
 #[derive(Debug, Clone, Default)]
@@ -282,65 +286,132 @@ fn build_desktop_window_shell(
     Ok(DesktopWindowShell { webview, window })
 }
 
-fn sd_rounded_box(px: f32, py: f32, cx: f32, cy: f32, half_ext: f32, radius: f32) -> f32 {
-    let qx = (px - cx).abs() - (half_ext - radius);
-    let qy = (py - cy).abs() - (half_ext - radius);
-    let ox = qx.max(0.0);
-    let oy = qy.max(0.0);
-    (ox * ox + oy * oy).sqrt() + qx.max(qy).min(0.0) - radius
+fn build_keystave_app_window_icon() -> Option<TaoWindowIcon> {
+    TaoWindowIcon::from_rgba(
+        brand_icon_bitmaps::KEYSTAVE_WINDOW_ICON_RGBA_64.to_vec(),
+        64,
+        64,
+    )
+    .ok()
 }
 
-fn build_keystave_app_window_icon() -> Option<TaoWindowIcon> {
-    let size: u32 = 64;
-    let mut rgba = vec![0u8; (size * size * 4) as usize];
+#[cfg(target_os = "macos")]
+mod macos_dock_icon {
+    use std::ffi::c_void;
 
-    for y in 0..size {
-        for x in 0..size {
-            let px = x as f32 + 0.5;
-            let py = y as f32 + 0.5;
-            let idx_px = (y * size + x) as usize;
-            let idx = idx_px * 4;
+    #[link(name = "objc")]
+    extern "C" {
+        fn objc_getClass(name: *const i8) -> *mut c_void;
+        fn sel_registerName(name: *const i8) -> *mut c_void;
+        fn objc_msgSend();
+    }
 
-            // Editorial Obsidian rounded squircle (3.5..60.5 -> half_ext 28.5, rx 13.25)
-            let d_tile = sd_rounded_box(px, py, 32.0, 32.0, 28.5, 13.25);
-            let tile_alpha = (0.65 - d_tile).clamp(0.0, 1.0);
-            if tile_alpha <= 0.001 {
-                continue;
-            }
+    type MsgIdNoArgs = unsafe extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+    type MsgInitBytes =
+        unsafe extern "C" fn(*mut c_void, *mut c_void, *const u8, usize) -> *mut c_void;
+    type MsgInitId = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> *mut c_void;
+    type MsgBoolNoArgs = unsafe extern "C" fn(*mut c_void, *mut c_void) -> u8;
+    type MsgVoidNoArgs = unsafe extern "C" fn(*mut c_void, *mut c_void);
+    type MsgVoidWithId = unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void);
 
-            let v_grad = ((py - 3.5) / 57.0).clamp(0.0, 1.0);
-            let mut r = 32.0 * (1.0 - v_grad) + 14.0 * v_grad;
-            let mut g = 31.0 * (1.0 - v_grad) + 14.0 * v_grad;
-            let mut b = 28.0 * (1.0 - v_grad) + 13.0 * v_grad;
+    unsafe fn alloc_retained_nsimage(icns_bytes: &[u8]) -> Option<*mut c_void> {
+        let msg_id_no_args: MsgIdNoArgs = std::mem::transmute(objc_msgSend as *const ());
+        let msg_init_bytes: MsgInitBytes = std::mem::transmute(objc_msgSend as *const ());
+        let msg_init_id: MsgInitId = std::mem::transmute(objc_msgSend as *const ());
+        let msg_bool_no_args: MsgBoolNoArgs = std::mem::transmute(objc_msgSend as *const ());
+        let msg_void_no_args: MsgVoidNoArgs = std::mem::transmute(objc_msgSend as *const ());
 
-            // Subtle 1px #2B2926 border + top specular rim
-            let rim_band = (1.15 - (d_tile + 0.65).abs()).clamp(0.0, 1.0);
-            if rim_band > 0.0 {
-                let spec = (1.0 - v_grad * 1.35).clamp(0.0, 1.0) * 0.16;
-                let border_r = 43.0 + (250.0 - 43.0) * spec;
-                let border_g = 41.0 + (249.0 - 41.0) * spec;
-                let border_b = 38.0 + (245.0 - 38.0) * spec;
-                r = r * (1.0 - rim_band * 0.72) + border_r * (rim_band * 0.72);
-                g = g * (1.0 - rim_band * 0.72) + border_g * (rim_band * 0.72);
-                b = b * (1.0 - rim_band * 0.72) + border_b * (rim_band * 0.72);
-            }
+        let ns_data_cls = objc_getClass(c"NSData".as_ptr());
+        let ns_image_cls = objc_getClass(c"NSImage".as_ptr());
+        if ns_data_cls.is_null() || ns_image_cls.is_null() {
+            return None;
+        }
 
-            // 64x-supersampled Optima Bold 'KS' monogram in Warm Ivory (#FAF9F5)
-            let ks_alpha = brand_icon_bitmaps::KEYSTAVE_WINDOW_KS_ALPHA_64[idx_px] as f32 / 255.0;
-            if ks_alpha > 0.0 {
-                r = r * (1.0 - ks_alpha) + 250.0 * ks_alpha;
-                g = g * (1.0 - ks_alpha) + 249.0 * ks_alpha;
-                b = b * (1.0 - ks_alpha) + 245.0 * ks_alpha;
-            }
+        let sel_alloc = sel_registerName(c"alloc".as_ptr());
+        let sel_release = sel_registerName(c"release".as_ptr());
+        let sel_init_bytes = sel_registerName(c"initWithBytes:length:".as_ptr());
+        let sel_init_data = sel_registerName(c"initWithData:".as_ptr());
+        let sel_is_valid = sel_registerName(c"isValid".as_ptr());
 
-            rgba[idx] = r.round().clamp(0.0, 255.0) as u8;
-            rgba[idx + 1] = g.round().clamp(0.0, 255.0) as u8;
-            rgba[idx + 2] = b.round().clamp(0.0, 255.0) as u8;
-            rgba[idx + 3] = (tile_alpha * 255.0).round() as u8;
+        let data_alloc = msg_id_no_args(ns_data_cls, sel_alloc);
+        if data_alloc.is_null() {
+            return None;
+        }
+        let ns_data = msg_init_bytes(
+            data_alloc,
+            sel_init_bytes,
+            icns_bytes.as_ptr(),
+            icns_bytes.len(),
+        );
+        if ns_data.is_null() {
+            return None;
+        }
+
+        let img_alloc = msg_id_no_args(ns_image_cls, sel_alloc);
+        let ns_image = if img_alloc.is_null() {
+            std::ptr::null_mut()
+        } else {
+            msg_init_id(img_alloc, sel_init_data, ns_data)
+        };
+        msg_void_no_args(ns_data, sel_release);
+
+        if ns_image.is_null() {
+            return None;
+        }
+        if msg_bool_no_args(ns_image, sel_is_valid) == 0 {
+            msg_void_no_args(ns_image, sel_release);
+            return None;
+        }
+        Some(ns_image)
+    }
+
+    #[cfg(test)]
+    pub fn can_decode_icns(icns_bytes: &[u8]) -> bool {
+        unsafe {
+            let Some(ns_image) = alloc_retained_nsimage(icns_bytes) else {
+                return false;
+            };
+            let msg_void_no_args: MsgVoidNoArgs = std::mem::transmute(objc_msgSend as *const ());
+            let sel_release = sel_registerName(c"release".as_ptr());
+            msg_void_no_args(ns_image, sel_release);
+            true
         }
     }
 
-    TaoWindowIcon::from_rgba(rgba, size, size).ok()
+    pub fn apply_to_nsapplication(icns_bytes: &[u8]) -> bool {
+        unsafe {
+            let Some(ns_image) = alloc_retained_nsimage(icns_bytes) else {
+                return false;
+            };
+            let msg_id_no_args: MsgIdNoArgs = std::mem::transmute(objc_msgSend as *const ());
+            let msg_void_with_id: MsgVoidWithId = std::mem::transmute(objc_msgSend as *const ());
+            let msg_void_no_args: MsgVoidNoArgs = std::mem::transmute(objc_msgSend as *const ());
+
+            let ns_app_cls = objc_getClass(c"NSApplication".as_ptr());
+            let applied = if !ns_app_cls.is_null() {
+                let sel_shared = sel_registerName(c"sharedApplication".as_ptr());
+                let ns_app = msg_id_no_args(ns_app_cls, sel_shared);
+                if !ns_app.is_null() {
+                    let sel_set_icon = sel_registerName(c"setApplicationIconImage:".as_ptr());
+                    msg_void_with_id(ns_app, sel_set_icon, ns_image);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+
+            let sel_release = sel_registerName(c"release".as_ptr());
+            msg_void_no_args(ns_image, sel_release);
+            applied
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn apply_macos_dock_application_icon() {
+    let _ = macos_dock_icon::apply_to_nsapplication(APP_ICON_ICNS_BYTES);
 }
 
 fn build_keystave_tray_icon(is_lightweight: bool) -> Result<TrayRgbaIcon> {
@@ -672,6 +743,7 @@ fn wake_or_mount_desktop_window(
     #[cfg(target_os = "macos")]
     {
         window_target.set_activation_policy_at_runtime(ActivationPolicy::Regular);
+        apply_macos_dock_application_icon();
         window_target.show_application();
     }
     if active_shell.is_none() {
@@ -910,6 +982,8 @@ fn launch_native_desktop_window(
 
         match event {
             Event::NewEvents(StartCause::Init) => {
+                #[cfg(target_os = "macos")]
+                apply_macos_dock_application_icon();
                 build_or_refresh_native_system_tray(
                     &mut tray_icon,
                     &bridge,
@@ -1732,6 +1806,14 @@ fn dispatch_workbench_request(
         return (200, "application/json; charset=utf-8", resp_body);
     }
 
+    if path == "/icon.png" || path == "/apple-touch-icon.png" {
+        return (200, "image/png", APP_ICON_PNG_256_BYTES.to_vec());
+    }
+
+    if path == "/favicon.ico" {
+        return (200, "image/x-icon", APP_ICON_ICO_BYTES.to_vec());
+    }
+
     if path.starts_with("/workbench-bundle.js") {
         if let Some(ref bundle_path) = dev_config.bundle_path {
             if let Ok(bytes) = std::fs::read(bundle_path) {
@@ -1845,7 +1927,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <title>Keystave — Bi-Temporal Markdown &amp; 3D Sandbox Workbench</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect x='28' y='28' width='456' height='456' rx='106' fill='%23141413' stroke='%232B2926' stroke-width='4'/%3E%3Cpath d='M151.45 265.75Q151.45 298.47 151.75 321.88Q152.05 345.29 153.85 359.10Q148.75 358.50 142.75 358.50Q136.74 358.50 129.24 358.50Q121.74 358.50 115.73 358.50Q109.73 358.50 104.63 359.10Q105.83 340.49 106.43 321.13Q107.03 301.77 107.03 276.86L107.03 236.04Q107.03 211.13 106.43 191.77Q105.83 172.41 104.63 152.90Q109.73 153.50 115.73 153.95Q121.74 154.40 129.24 154.40Q136.74 154.40 142.75 153.95Q148.75 153.50 153.85 152.90Q152.35 161.91 151.90 179.91Q151.45 197.92 151.45 219.83L151.45 248.65Q161.65 236.64 173.36 222.38Q185.07 208.13 195.87 194.62Q206.68 181.12 215.38 169.86Q224.08 158.60 227.99 152.90Q232.19 153.50 236.39 153.95Q240.59 154.40 244.79 154.40Q249.00 154.40 253.35 153.95Q257.70 153.50 262.80 152.90Q257.70 158.00 247.19 169.41Q236.69 180.81 224.83 194.02Q212.98 207.23 202.17 219.68Q191.37 232.14 185.37 239.34Q194.97 254.05 206.68 271.76Q218.38 289.47 229.94 306.42Q241.49 323.38 251.40 337.64Q261.30 351.89 267.30 359.10Q258.60 358.50 251.70 358.50Q244.79 358.50 238.19 358.50Q231.59 358.50 225.13 358.50Q218.68 358.50 212.08 359.10Q196.77 336.29 182.06 312.73Q167.36 289.17 152.05 265.75L151.45 265.75ZM387.66 193.42Q378.06 167.61 351.34 167.61Q337.54 167.61 328.83 175.71Q320.13 183.82 320.13 194.62Q320.13 205.73 326.88 212.78Q333.64 219.83 343.84 225.54Q354.04 231.24 365.75 236.49Q377.46 241.74 387.66 249.40Q397.87 257.05 404.62 268.01Q411.37 278.96 411.37 296.07Q411.37 311.08 405.67 323.53Q399.97 335.99 389.46 344.84Q378.96 353.70 364.40 358.35Q349.84 363.00 331.83 363.00Q315.63 363.00 302.87 359.55Q290.12 356.10 283.51 350.99Q286.51 340.49 288.61 331.79Q290.72 323.08 292.22 312.88L297.92 312.88Q299.12 319.48 302.42 325.33Q305.72 331.19 310.82 335.69Q315.93 340.19 323.13 342.74Q330.33 345.29 339.34 345.29Q357.35 345.29 365.90 336.29Q374.45 327.28 374.45 314.68Q374.45 303.27 367.85 296.07Q361.25 288.87 351.34 283.31Q341.44 277.76 329.73 272.51Q318.03 267.26 308.12 259.75Q298.22 252.25 291.62 241.29Q285.01 230.34 285.01 213.23Q285.01 197.62 290.57 185.62Q296.12 173.61 305.42 165.51Q314.73 157.40 326.88 153.20Q339.04 149.00 352.54 149.00Q368.75 149.00 380.91 152.90Q393.06 156.80 401.77 163.71Q399.07 170.61 397.12 177.06Q395.16 183.52 392.16 193.42L387.66 193.42Z' fill='%23FAF9F5'/%3E%3C/svg%3E" />
+<link rel="icon" type="image/png" sizes="256x256" href="/icon.png" />
+<link rel="apple-touch-icon" sizes="256x256" href="/apple-touch-icon.png" />
+<link rel="shortcut icon" href="/favicon.ico" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -11925,8 +12009,29 @@ mod tests {
         assert!(build_keystave_app_window_icon().is_some());
         assert!(build_keystave_tray_icon(false).is_ok());
         assert!(build_keystave_tray_icon(true).is_ok());
+        #[cfg(target_os = "macos")]
+        {
+            assert_eq!(&APP_ICON_ICNS_BYTES[0..4], b"icns");
+            assert!(macos_dock_icon::can_decode_icns(APP_ICON_ICNS_BYTES));
+        }
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let bridge = TauriHostBridge::open_or_init(tmp.path(), 1440, 900).expect("bridge");
+        let cfg = DevServeConfig::default();
+        let (png_status, png_ct, png_bytes) =
+            dispatch_workbench_request("GET", "/icon.png", &[], &bridge, &cfg);
+        assert_eq!(png_status, 200);
+        assert_eq!(png_ct, "image/png");
+        assert_eq!(&png_bytes[0..8], b"\x89PNG\r\n\x1a\n");
+
+        let (ico_status, ico_ct, ico_bytes) =
+            dispatch_workbench_request("GET", "/favicon.ico", &[], &bridge, &cfg);
+        assert_eq!(ico_status, 200);
+        assert_eq!(ico_ct, "image/x-icon");
+        assert!(ico_bytes.len() > 1024);
+
         assert!(OBSIDIAN_SPLIT_IDE_HTML.contains(r#"id="brand-logo""#));
         assert!(OBSIDIAN_SPLIT_IDE_HTML.contains(r#"data-brand-wordmark="optima-flared-humanist""#));
         assert!(OBSIDIAN_SPLIT_IDE_HTML.contains(r#"class="ks-brand-wordmark-svg""#));
+        assert!(OBSIDIAN_SPLIT_IDE_HTML.contains(r#"href="/icon.png""#));
     }
 }

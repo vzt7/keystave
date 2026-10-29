@@ -4454,14 +4454,31 @@ test("KEYSTAVE Optima Bold vector wordmark and KS monogram icon bundle stay in D
 
   const tauriConf = JSON.parse(
     fs.readFileSync(path.resolve(tauriDir, "tauri.conf.json"), "utf8"),
-  ) as { bundle?: { icon?: string[] } };
+  ) as { bundle?: { icon?: string[]; resources?: Record<string, string> } };
   const configuredIcons = tauriConf.bundle?.icon ?? [];
-  assert.ok(configuredIcons.length >= 5, "tauri.conf.json declares cross-platform bundle icons");
-  for (const relIcon of [...configuredIcons, "icons/icon.svg", "icons/icon.png"]) {
+  assert.ok(configuredIcons.length >= 7, "tauri.conf.json declares cross-platform bundle icons");
+  assert.equal(tauriConf.bundle?.resources?.["icons/Assets.car"], "Assets.car");
+  for (const relIcon of [...configuredIcons, "icons/icon.svg", "icons/Assets.car"]) {
     const absIcon = path.resolve(tauriDir, relIcon);
     assert.ok(fs.existsSync(absIcon), `Expected icon asset to exist: ${relIcon}`);
     assert.ok(fs.statSync(absIcon).size > 256, `Expected non-empty icon asset: ${relIcon}`);
   }
+
+  // Verify Apple Icon Composer source document (`Keystave.icon`) & macOS Info.plist
+  const iconComposerJson = JSON.parse(
+    fs.readFileSync(path.resolve(tauriDir, "icons/Keystave.icon/icon.json"), "utf8"),
+  ) as { groups?: Array<{ layers?: Array<{ "image-name"?: string }> }> };
+  assert.equal(iconComposerJson.groups?.[0]?.layers?.[0]?.["image-name"], "ks-monogram.svg");
+  const iconComposerSvg = fs.readFileSync(
+    path.resolve(tauriDir, "icons/Keystave.icon/Assets/ks-monogram.svg"),
+    "utf8",
+  );
+  assert.ok(iconComposerSvg.includes("<path "), "Icon Composer layer uses pure vector paths");
+  assert.equal(iconComposerSvg.includes("<text"), false, "Icon Composer SVG must not contain <text>");
+
+  const infoPlist = fs.readFileSync(path.resolve(tauriDir, "Info.plist"), "utf8");
+  assert.ok(infoPlist.includes("<key>CFBundleIconName</key>"));
+  assert.ok(infoPlist.includes("<string>Keystave</string>"));
 });
 
 

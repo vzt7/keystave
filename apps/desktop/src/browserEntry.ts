@@ -2555,6 +2555,240 @@ export function computeEdgeEndpointFadeProfile(params: {
   };
 }
 
+export interface CanvasEdgeHighlightProfileInput {
+  mode: "2d" | "3d";
+  isDimmedOtherDoc: boolean;
+  bothOtherDoc?: boolean;
+  hasSelection: boolean;
+  selectedCount: number;
+  isSourceSelected: boolean;
+  isTargetSelected: boolean;
+  isSourceHovered: boolean;
+  isTargetHovered: boolean;
+  hasActiveSpotlight: boolean;
+  sourceInSpotlight: boolean;
+  targetInSpotlight: boolean;
+  sourceSpotMix: number;
+  targetSpotMix: number;
+  sourceEmphMix: number;
+  targetEmphMix: number;
+  sourceTemporalPresence: number;
+  targetTemporalPresence: number;
+  sourceTemporalPulse: number;
+  targetTemporalPulse: number;
+  edgeBranchAlpha: number;
+  backboneWeight: number;
+  idleHighlightBoost: number;
+  isWhatIf: boolean;
+  edgeIntensity: EdgeIntensityMode;
+  sourceNodeWeight?: number;
+  targetNodeWeight?: number;
+  prevHighlight?: number;
+  prevParticle?: number;
+}
+
+export interface CanvasEdgeHighlightProfileResult {
+  isBothSelected: boolean;
+  isDirectSelected: boolean;
+  isDirectHovered: boolean;
+  bothInSpotlight: boolean;
+  anyInSpotlight: boolean;
+  edgeIncidentSpotMix: number;
+  edgeTemporalPresence: number;
+  targetHighlight: number;
+  smoothHighlight: number;
+  targetParticle: number;
+  smoothParticle: number;
+  peakEdgeAlpha: number;
+  unhighlightedEdgeAlpha: number;
+  fadeProfile: EdgeEndpointFadeProfile;
+  drawRank: number;
+}
+
+/**
+ * Evaluates incident-aware 2D & 3D edge highlighting, comet particle intensity, z-layer rank,
+ * and endpoint fade-out profile:
+ * - Selecting a single node (`A -> B` or `U -> A`) highlights all direct incident edges (`targetHighlight = 1.0`,
+ *   `targetParticle = 1.0`) and smoothly fades out from `peakEdgeAlpha` at the selected node toward
+ *   `unhighlightedEdgeAlpha` at the unselected neighbor.
+ * - Multi-selecting (`Shift + Click`) lights up edges whose endpoints are both selected end-to-end (`1.0`),
+ *   while one-sided incident edges highlight (`0.90`) with endpoint fade-out.
+ * - Unrelated edges touching zero selected/spotlighted/hovered nodes dim cleanly into background context.
+ */
+export function evaluateCanvasEdgeHighlightProfile(
+  input: CanvasEdgeHighlightProfileInput,
+): CanvasEdgeHighlightProfileResult {
+  const is3d = input.mode === "3d";
+  const isBothSelected =
+    !input.isDimmedOtherDoc &&
+    input.hasSelection &&
+    input.isSourceSelected &&
+    input.isTargetSelected;
+  const isDirectSelected =
+    !input.isDimmedOtherDoc &&
+    input.hasSelection &&
+    (input.isSourceSelected || input.isTargetSelected);
+  const isDirectHovered =
+    !input.isDimmedOtherDoc && (input.isSourceHovered || input.isTargetHovered);
+  const bothInSpotlight = input.sourceInSpotlight && input.targetInSpotlight;
+  const anyInSpotlight = input.sourceInSpotlight || input.targetInSpotlight;
+
+  const sSpot = Math.max(0, Math.min(1, input.sourceSpotMix));
+  const tSpot = Math.max(0, Math.min(1, input.targetSpotMix));
+  const edgeIncidentSpotMix = input.isDimmedOtherDoc
+    ? 0.0
+    : Math.max(sSpot, tSpot, isDirectHovered ? 0.72 : 0.0);
+
+  const edgeTemporalPresence =
+    Math.min(input.sourceTemporalPresence, input.targetTemporalPresence) *
+    input.edgeBranchAlpha *
+    (0.36 + 0.64 * edgeIncidentSpotMix);
+  const edgeSlicePulse =
+    Math.max(input.sourceTemporalPulse, input.targetTemporalPulse) * edgeIncidentSpotMix;
+
+  let baseTargetHighlight: number;
+  if (input.isDimmedOtherDoc) {
+    baseTargetHighlight = 0.0;
+  } else if (input.hasSelection) {
+    if (isDirectSelected) {
+      baseTargetHighlight = isBothSelected || input.selectedCount <= 1 ? 1.0 : 0.90;
+    } else if (isDirectHovered) {
+      baseTargetHighlight = 0.58 + input.backboneWeight * 0.12;
+    } else {
+      baseTargetHighlight = 0.0;
+    }
+  } else if (input.hasActiveSpotlight) {
+    if (bothInSpotlight) {
+      baseTargetHighlight = (is3d ? 0.80 : 0.78) + input.backboneWeight * 0.14;
+    } else if (anyInSpotlight) {
+      baseTargetHighlight = (is3d ? 0.68 : 0.66) + input.backboneWeight * 0.12;
+    } else if (isDirectHovered) {
+      baseTargetHighlight = 0.58 + input.backboneWeight * 0.12;
+    } else {
+      baseTargetHighlight = 0.0;
+    }
+  } else if (isDirectHovered) {
+    baseTargetHighlight = (is3d ? 0.72 : 0.70) + input.backboneWeight * 0.14;
+  } else {
+    baseTargetHighlight =
+      (is3d ? 0.32 : 0.30) + input.idleHighlightBoost + (input.isWhatIf ? 0.12 : 0);
+  }
+
+  const targetHighlight = input.isDimmedOtherDoc
+    ? 0.0
+    : Math.max(baseTargetHighlight, edgeSlicePulse * (is3d ? 0.75 : 0.72)) * edgeIncidentSpotMix;
+  const smoothHighlight =
+    input.prevHighlight === undefined
+      ? targetHighlight
+      : input.prevHighlight + (targetHighlight - input.prevHighlight) * 0.20;
+
+  let baseTargetParticle: number;
+  if (input.isDimmedOtherDoc) {
+    baseTargetParticle = 0.0;
+  } else if (input.hasSelection) {
+    if (isDirectSelected) {
+      baseTargetParticle =
+        isBothSelected || input.selectedCount <= 1
+          ? 1.0
+          : input.edgeIntensity !== "minimal"
+            ? 0.90
+            : 0.0;
+    } else if (isDirectHovered) {
+      baseTargetParticle = input.edgeIntensity === "minimal" ? 0.0 : 0.62;
+    } else {
+      baseTargetParticle = 0.0;
+    }
+  } else if (input.hasActiveSpotlight) {
+    if (bothInSpotlight) {
+      baseTargetParticle = input.edgeIntensity === "minimal" ? 0.0 : is3d ? 0.84 : 0.82;
+    } else if (anyInSpotlight) {
+      baseTargetParticle = input.edgeIntensity === "minimal" ? 0.0 : is3d ? 0.72 : 0.70;
+    } else if (isDirectHovered) {
+      baseTargetParticle = input.edgeIntensity === "minimal" ? 0.0 : 0.62;
+    } else {
+      baseTargetParticle = 0.0;
+    }
+  } else if (isDirectHovered) {
+    baseTargetParticle = is3d ? 0.72 : 0.70;
+  } else if (input.edgeIntensity === "full") {
+    baseTargetParticle = (is3d ? 0.54 : 0.50) + input.backboneWeight * 0.14;
+  } else if (input.edgeIntensity === "minimal") {
+    baseTargetParticle = 0.0;
+  } else {
+    baseTargetParticle = (is3d ? 0.34 : 0.32) + input.backboneWeight * 0.16;
+  }
+
+  const targetParticle = input.isDimmedOtherDoc
+    ? 0.0
+    : Math.max(baseTargetParticle, edgeSlicePulse * (is3d ? 0.88 : 0.85)) * edgeIncidentSpotMix;
+  const smoothParticle =
+    input.prevParticle === undefined
+      ? targetParticle
+      : input.prevParticle + (targetParticle - input.prevParticle) * 0.18;
+
+  const peakEdgeAlpha = input.isDimmedOtherDoc
+    ? is3d || input.bothOtherDoc
+      ? 0.14
+      : 0.22
+    : 0.26 + smoothHighlight * 0.70;
+  const unhighlightedEdgeAlpha = input.isDimmedOtherDoc
+    ? 0.12
+    : input.hasSelection || input.hasActiveSpotlight
+      ? 0.18
+      : 0.22;
+
+  const effectiveSourceEmph = input.isDimmedOtherDoc
+    ? 0.0
+    : input.sourceEmphMix * Math.max(sSpot, input.isSourceHovered ? 0.85 : 0.0);
+  const effectiveTargetEmph = input.isDimmedOtherDoc
+    ? 0.0
+    : input.targetEmphMix * Math.max(tSpot, input.isTargetHovered ? 0.85 : 0.0);
+
+  const fadeProfile = computeEdgeEndpointFadeProfile({
+    sourceEmphMix: effectiveSourceEmph,
+    targetEmphMix: effectiveTargetEmph,
+    peakAlpha: peakEdgeAlpha,
+    unhighlightedAlpha: unhighlightedEdgeAlpha,
+    temporalPresence: edgeTemporalPresence,
+    sourceNodeWeight: input.sourceNodeWeight,
+    targetNodeWeight: input.targetNodeWeight,
+  });
+
+  const drawRank =
+    (isBothSelected
+      ? 300
+      : isDirectSelected
+        ? 220
+        : isDirectHovered
+          ? 150
+          : bothInSpotlight
+            ? 120
+            : anyInSpotlight
+              ? 90
+              : input.isDimmedOtherDoc
+                ? 0
+                : 20) +
+    smoothHighlight * 10;
+
+  return {
+    isBothSelected,
+    isDirectSelected,
+    isDirectHovered,
+    bothInSpotlight,
+    anyInSpotlight,
+    edgeIncidentSpotMix,
+    edgeTemporalPresence,
+    targetHighlight,
+    smoothHighlight,
+    targetParticle,
+    smoothParticle,
+    peakEdgeAlpha,
+    unhighlightedEdgeAlpha,
+    fadeProfile,
+    drawRank,
+  };
+}
+
 export function sampleEdgeFadeAlphaAtT(profile: EdgeEndpointFadeProfile, t: number): number {
   const clampedT = Math.max(0, Math.min(1, t));
   if (clampedT <= 0.5) {
@@ -13065,8 +13299,20 @@ export function computeProjectSpatialLayout(options?: {
     nodesByTerritory.get(territoryKey)!.push(n);
   }
 
-  // 1. Solve intra-territory node positions and intrinsic bounding box for each territory
-  for (const vf of files) {
+  // Omit 0-node documents (e.g. empty `principles/core-principles.md` or empty draft `cases/*.md`)
+  // from spatial canvas layout so ghost 0-node islands never waste canvas space or skew Fit View.
+  // Empty documents remain accessible in Left Sidebar & Panorama and materialize once a node is added.
+  const populatedFiles = files.filter((vf) => (nodesByTerritory.get(vf.id)?.length ?? 0) > 0);
+  if (populatedFiles.length === 0) {
+    return {
+      territories,
+      nodeOffsets: new Map<string, { dx: number; dy: number }>(),
+      territoryBounds: new Map<string, TerritoryIntrinsicBounds>(),
+    };
+  }
+
+  // 1. Solve intra-territory node positions and intrinsic bounding box for each populated territory
+  for (const vf of populatedFiles) {
     const terrNodes = nodesByTerritory.get(vf.id) ?? [];
     const terrNodeMap = computeTerritoryNodeOffsets(terrNodes, sceneEdges, algo, mode);
     for (const [k, pos] of terrNodeMap.entries()) {
@@ -13093,8 +13339,8 @@ export function computeProjectSpatialLayout(options?: {
   }> = [];
 
   if (algo === "dag_layered") {
-    const caseFiles = files.filter((f) => f.kind !== "principle");
-    const principleFiles = files.filter((f) => f.kind === "principle");
+    const caseFiles = populatedFiles.filter((f) => f.kind !== "principle");
+    const principleFiles = populatedFiles.filter((f) => f.kind === "principle");
 
     const caseCols = Math.min(2, Math.max(1, caseFiles.length));
     const caseRows = Math.max(1, Math.ceil(caseFiles.length / caseCols));
@@ -13161,7 +13407,7 @@ export function computeProjectSpatialLayout(options?: {
     }
   } else if (algo === "chronological") {
     // Sort territories by earliest node timestamp (cases first in chronological order, principles next)
-    const chronoOrderedFiles = [...files].sort((a, b) => {
+    const chronoOrderedFiles = [...populatedFiles].sort((a, b) => {
       if (a.kind !== b.kind) {
         return a.kind === "principle" ? 1 : -1;
       }
@@ -13178,7 +13424,7 @@ export function computeProjectSpatialLayout(options?: {
       const tA = earliestOf(nodesA);
       const tB = earliestOf(nodesB);
       if (tA !== tB) return tA.localeCompare(tB);
-      return files.indexOf(a) - files.indexOf(b);
+      return populatedFiles.indexOf(a) - populatedFiles.indexOf(b);
     });
 
     // Left -> Right, Top -> Bottom Chronological Territory Stream (never reversing odd rows)
@@ -13223,7 +13469,7 @@ export function computeProjectSpatialLayout(options?: {
 
     // Pick the highest-salience Case territory (node count + cross-territory edge degree) as the central hub
     const nodeToTerr = new Map<string, string>();
-    for (const vf of files) {
+    for (const vf of populatedFiles) {
       for (const n of nodesByTerritory.get(vf.id) ?? []) {
         nodeToTerr.set(n.node_id.replace(/^#/, ""), vf.id);
       }
@@ -13231,7 +13477,7 @@ export function computeProjectSpatialLayout(options?: {
     const crossTerrDegree = new Map<string, number>();
     const outToHub = new Map<string, number>();
     const inFromHub = new Map<string, number>();
-    for (const vf of files) {
+    for (const vf of populatedFiles) {
       crossTerrDegree.set(vf.id, 0);
       outToHub.set(vf.id, 0);
       inFromHub.set(vf.id, 0);
@@ -13245,7 +13491,7 @@ export function computeProjectSpatialLayout(options?: {
       }
     }
 
-    const sortedByHubSalience = [...files].sort((a, b) => {
+    const sortedByHubSalience = [...populatedFiles].sort((a, b) => {
       const aIsCase = a.kind !== "principle" ? 1 : 0;
       const bIsCase = b.kind !== "principle" ? 1 : 0;
       if (aIsCase !== bIsCase) return bIsCase - aIsCase;
@@ -13254,7 +13500,7 @@ export function computeProjectSpatialLayout(options?: {
       const scoreB =
         (nodesByTerritory.get(b.id)?.length ?? 0) * 2 + (crossTerrDegree.get(b.id) ?? 0) * 3;
       if (scoreA !== scoreB) return scoreB - scoreA;
-      return files.indexOf(a) - files.indexOf(b);
+      return populatedFiles.indexOf(a) - populatedFiles.indexOf(b);
     });
 
     const hubVf = sortedByHubSalience[0];
@@ -13328,12 +13574,12 @@ export function computeProjectSpatialLayout(options?: {
     }
   } else {
     // `compact_matrix`: Left -> Right, Top -> Bottom Bento Matrix with balanced column centering
-    const gridCols = files.length <= 1 ? 1 : files.length <= 5 ? 2 : 3;
-    const gridRows = Math.max(1, Math.ceil(files.length / gridCols));
+    const gridCols = populatedFiles.length <= 1 ? 1 : populatedFiles.length <= 5 ? 2 : 3;
+    const gridRows = Math.max(1, Math.ceil(populatedFiles.length / gridCols));
     const colWidths = new Array<number>(gridCols).fill(0);
     const rowHeights = new Array<number>(gridRows).fill(0);
 
-    files.forEach((vf, idx) => {
+    populatedFiles.forEach((vf, idx) => {
       const col = idx % gridCols;
       const row = Math.floor(idx / gridCols);
       const bnd = territoryBounds.get(vf.id)!;
@@ -13350,7 +13596,7 @@ export function computeProjectSpatialLayout(options?: {
       rowTopY[r] = rowTopY[r - 1] + rowHeights[r - 1] + interGapY;
     }
 
-    files.forEach((vf, idx) => {
+    populatedFiles.forEach((vf, idx) => {
       const col = idx % gridCols;
       const row = Math.floor(idx / gridCols);
       const bnd = territoryBounds.get(vf.id)!;
@@ -15145,19 +15391,15 @@ function collectDeterministicSceneWorldGeometry(options?: {
 
   const territoryMap = new Map<string, DeterministicTerritoryWorldEntry>();
   for (const [tid, bnd] of territoryGroundBounds.entries()) {
-    const resolvedGround = !Number.isFinite(bnd.minX)
-      ? {
-          minX: bnd.info.originX,
-          minY: bnd.info.originY,
-          maxX: bnd.info.originX + (mode === "3d" ? 640 : 540),
-          maxY: bnd.info.originY + (mode === "3d" ? 360 : 260),
-        }
-      : {
-          minX: bnd.minX,
-          minY: bnd.minY,
-          maxX: Math.max(bnd.minX + (mode === "3d" ? 220 : 280), bnd.maxX),
-          maxY: Math.max(bnd.minY + (mode === "3d" ? 160 : 180), bnd.maxY),
-        };
+    if (!Number.isFinite(bnd.minX)) {
+      continue;
+    }
+    const resolvedGround = {
+      minX: bnd.minX,
+      minY: bnd.minY,
+      maxX: Math.max(bnd.minX + (mode === "3d" ? 220 : 280), bnd.maxX),
+      maxY: Math.max(bnd.minY + (mode === "3d" ? 160 : 180), bnd.maxY),
+    };
 
     let projBnd: WorldBoundsBox;
     if (mode === "2d" || !targetRig) {
@@ -17636,6 +17878,7 @@ function render2DWorkflowScene(
       maxY: number;
       info: TerritoryLayoutInfo;
       nodeCount: number;
+      maxNodePresence: number;
       hasFocusedOrHoveredNode: boolean;
     }
   >();
@@ -17648,6 +17891,7 @@ function render2DWorkflowScene(
       maxY: Number.NEGATIVE_INFINITY,
       info: tinfo,
       nodeCount: 0,
+      maxNodePresence: 0,
       hasFocusedOrHoveredNode: false,
     });
   }
@@ -17790,6 +18034,7 @@ function render2DWorkflowScene(
       if (isReachedAtScrubber) {
         bnd.nodeCount++;
       }
+      bnd.maxNodePresence = Math.max(bnd.maxNodePresence, smoothPresence);
       if (isHovered || isSelected || temporalState.pulse > 0.25) {
         bnd.hasFocusedOrHoveredNode = true;
       }
@@ -17910,11 +18155,8 @@ function render2DWorkflowScene(
   const nextPluginChipHitBoxes: WorldPluginChipHitBox[] = [];
   const nextSwimlaneHeaderHitBoxes: WorldSwimlaneHeaderHitBox[] = [];
   for (const [tid, bnd] of territoryBounds.entries()) {
-    if (!Number.isFinite(bnd.minX)) {
-      bnd.minX = bnd.info.originX;
-      bnd.minY = bnd.info.originY;
-      bnd.maxX = bnd.info.originX + 560;
-      bnd.maxY = bnd.info.originY + 260;
+    if (!Number.isFinite(bnd.minX) || (bnd.nodeCount === 0 && bnd.maxNodePresence < 0.08)) {
+      continue;
     }
     const smoothBnd = getInterpolatedTerritoryBounds(
       `2d::bnd::${tid}`,
@@ -17950,23 +18192,26 @@ function render2DWorkflowScene(
     const focusAlpha = prevFocus + (targetFocus - prevFocus) * 0.16;
     territoryFocusAlphaMap.set(`2d::${tid}`, focusAlpha);
 
-    nextTerritoryBoxes.push({
-      case_id: bnd.info.case_id,
-      rel_path: bnd.info.rel_path,
-      title: bnd.info.title,
-      wx: gx,
-      wy: gy,
-      ww: gw,
-      wh: gh,
-      headerWx: gx + 6,
-      headerWy: gy + 6,
-      headerWw: Math.max(80, gw - 12),
-      headerWh: 30,
-      isActiveDoc,
-      isSelectable: scopeInfo.isSelectable,
-    });
+    if (bnd.nodeCount > 0) {
+      nextTerritoryBoxes.push({
+        case_id: bnd.info.case_id,
+        rel_path: bnd.info.rel_path,
+        title: bnd.info.title,
+        wx: gx,
+        wy: gy,
+        ww: gw,
+        wh: gh,
+        headerWx: gx + 6,
+        headerWy: gy + 6,
+        headerWw: Math.max(80, gw - 12),
+        headerWh: 30,
+        isActiveDoc,
+        isSelectable: scopeInfo.isSelectable,
+      });
+    }
 
     ctx.save();
+    ctx.globalAlpha = bnd.nodeCount > 0 ? 1.0 : bnd.maxNodePresence;
     // Clip to territory rounded rect so nothing ever bleeds outside the doc range
     drawRoundedRect(ctx, gx, gy, gw, gh, 10);
     ctx.fillStyle = isOtherDoc
@@ -18286,21 +18531,41 @@ function render2DWorkflowScene(
     });
   }
 
-  for (const e of filteredScene2d.renderableEdges) {
+  const effectiveSelectedCount2d =
+    selectedNodeIds.size > 0 ? selectedNodeIds.size : selectedCleanId ? 1 : 0;
+  const preparedEdges2d: Array<{
+    orderIdx: number;
+    drawRank: number;
+    e: EdgeCurveLayout;
+    s: NonNullable<ReturnType<typeof nodeWorkflowCoords.get>>;
+    tNode: NonNullable<ReturnType<typeof nodeWorkflowCoords.get>>;
+    sClean: string;
+    tClean: string;
+    touchesOtherDoc: boolean;
+    isNeg: boolean;
+    isWhatIf: boolean;
+    wiEdgeToken: ReturnType<typeof getWhatIfBranchVisualToken> | null;
+    isCrossDoc: boolean;
+    edgeSalience: ReturnType<typeof computeEdgeWeightSalience>;
+    edgeKey: string;
+    edgeProfile: CanvasEdgeHighlightProfileResult;
+  }> = [];
+
+  filteredScene2d.renderableEdges.forEach((e, orderIdx) => {
     const sClean = e.source_id.replace(/^#/, "");
     const tClean = e.target_id.replace(/^#/, "");
     if (
       e.branch_id !== "main" &&
-      !shouldShowNodeInBranchView(e.branch_id, SNAP.active_branch_id, showAllWhatIfBranches) &&
+      !shouldShowNodeInBranchView(e.branch_id, SNAP!.active_branch_id, showAllWhatIfBranches) &&
       !nodeWorkflowCoords.has(`${sClean}::${e.branch_id}`) &&
       !nodeWorkflowCoords.has(`${tClean}::${e.branch_id}`)
     ) {
-      continue;
+      return;
     }
     const s = nodeWorkflowCoords.get(`${sClean}::${e.branch_id}`) ?? nodeWorkflowCoords.get(sClean);
     const tNode =
       nodeWorkflowCoords.get(`${tClean}::${e.branch_id}`) ?? nodeWorkflowCoords.get(tClean);
-    if (!s || !tNode) continue;
+    if (!s || !tNode) return;
 
     const touchesOtherDoc = s.isOtherDoc || tNode.isOtherDoc;
     const bothOtherDoc = s.isOtherDoc && tNode.isOtherDoc;
@@ -18310,80 +18575,88 @@ function render2DWorkflowScene(
     const isCrossDoc = s.node.case_id !== tNode.node.case_id;
     const isSourceSelected = isNodeSelected(sClean);
     const isTargetSelected = isNodeSelected(tClean);
-    const isBothSelected = !touchesOtherDoc && hasSelection && isSourceSelected && isTargetSelected;
-    const isDirectSelected =
-      !touchesOtherDoc && hasSelection && (isSourceSelected || isTargetSelected);
-    const isDirectHovered =
-      !touchesOtherDoc &&
-      hoveredNodeId !== null &&
-      (sClean === hoveredNodeId || tClean === hoveredNodeId);
+    const isSourceHovered = !touchesOtherDoc && hoveredNodeId !== null && sClean === hoveredNodeId;
+    const isTargetHovered = !touchesOtherDoc && hoveredNodeId !== null && tClean === hoveredNodeId;
 
-    // Smooth per-frame interpolation for edge brightness (`edgeHighlightMixMap`) and particle intensity (`edgeParticleMixMap`)
     const edgeBranchAlpha = Math.min(
       s.branchFocus.alphaMultiplier,
       tNode.branchFocus.alphaMultiplier,
     );
-    const hasActiveSpotlight = Boolean(spotlightSet);
-    const bothInSpotlight = s.inSpotlight && tNode.inSpotlight;
-    const edgeSpotMix = Math.min(s.spotMix, tNode.spotMix);
-    const edgeTemporalPresence =
-      Math.min(s.temporalPresence, tNode.temporalPresence) *
-      edgeBranchAlpha *
-      (0.14 + 0.86 * edgeSpotMix);
-    const edgeSlicePulse = Math.max(s.temporalPulse, tNode.temporalPulse) * edgeSpotMix;
     const edgeSalience = computeEdgeWeightSalience(s.nodeWeight, tNode.nodeWeight);
     const edgeKey = `2d::${sClean}->${tClean}::${e.branch_id}`;
-    const baseTargetHighlight =
-      touchesOtherDoc || (hasActiveSpotlight && !bothInSpotlight)
-        ? 0.0
-        : hasSelection
-          ? isBothSelected || selectedNodeIds.size <= 1
-            ? isDirectSelected
-              ? 1.0
-              : 0.0
-            : isDirectSelected
-              ? 0.88
-              : 0.0
-          : hasActiveSpotlight && bothInSpotlight
-            ? 0.78 + edgeSalience.backboneWeight * 0.14
-            : isDirectHovered
-              ? 0.65 + edgeSalience.backboneWeight * 0.14
-              : 0.30 + edgeSalience.idleHighlightBoost + (isWhatIf ? 0.12 : 0);
-    const targetHighlight = touchesOtherDoc
-      ? 0.0
-      : Math.max(baseTargetHighlight, edgeSlicePulse * 0.72) * edgeSpotMix;
-    const prevHighlight = edgeHighlightMixMap.get(edgeKey) ?? targetHighlight;
-    const smoothHighlight = prevHighlight + (targetHighlight - prevHighlight) * 0.20;
-    edgeHighlightMixMap.set(edgeKey, smoothHighlight);
+    const edgeProfile = evaluateCanvasEdgeHighlightProfile({
+      mode: "2d",
+      isDimmedOtherDoc: touchesOtherDoc,
+      bothOtherDoc,
+      hasSelection,
+      selectedCount: effectiveSelectedCount2d,
+      isSourceSelected,
+      isTargetSelected,
+      isSourceHovered,
+      isTargetHovered,
+      hasActiveSpotlight: Boolean(spotlightSet),
+      sourceInSpotlight: s.inSpotlight,
+      targetInSpotlight: tNode.inSpotlight,
+      sourceSpotMix: s.spotMix,
+      targetSpotMix: tNode.spotMix,
+      sourceEmphMix: s.emphMix,
+      targetEmphMix: tNode.emphMix,
+      sourceTemporalPresence: s.temporalPresence,
+      targetTemporalPresence: tNode.temporalPresence,
+      sourceTemporalPulse: s.temporalPulse,
+      targetTemporalPulse: tNode.temporalPulse,
+      edgeBranchAlpha,
+      backboneWeight: edgeSalience.backboneWeight,
+      idleHighlightBoost: edgeSalience.idleHighlightBoost,
+      isWhatIf,
+      edgeIntensity: activeEdgeIntensity,
+      sourceNodeWeight: s.nodeWeight,
+      targetNodeWeight: tNode.nodeWeight,
+      prevHighlight: edgeHighlightMixMap.get(edgeKey),
+      prevParticle: edgeParticleMixMap.get(edgeKey),
+    });
+    edgeHighlightMixMap.set(edgeKey, edgeProfile.smoothHighlight);
+    edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
 
-    const baseTargetParticle =
-      touchesOtherDoc || (hasActiveSpotlight && !bothInSpotlight)
-        ? 0.0
-        : hasSelection
-          ? isBothSelected || selectedNodeIds.size <= 1
-            ? isDirectSelected
-              ? 1.0
-              : 0.0
-            : isDirectSelected && activeEdgeIntensity !== "minimal"
-              ? 0.90
-              : 0.0
-          : hasActiveSpotlight && bothInSpotlight
-            ? activeEdgeIntensity === "minimal"
-              ? 0.0
-              : 0.82
-            : isDirectHovered
-              ? 0.68
-              : activeEdgeIntensity === "full"
-                ? 0.50 + edgeSalience.backboneWeight * 0.14
-                : activeEdgeIntensity === "minimal"
-                  ? 0.0
-                  : 0.32 + edgeSalience.backboneWeight * 0.16;
-    const targetParticle = touchesOtherDoc
-      ? 0.0
-      : Math.max(baseTargetParticle, edgeSlicePulse * 0.85) * edgeSpotMix;
-    const prevParticle = edgeParticleMixMap.get(edgeKey) ?? targetParticle;
-    const smoothParticle = prevParticle + (targetParticle - prevParticle) * 0.18;
-    edgeParticleMixMap.set(edgeKey, smoothParticle);
+    preparedEdges2d.push({
+      orderIdx,
+      drawRank: edgeProfile.drawRank,
+      e,
+      s,
+      tNode,
+      sClean,
+      tClean,
+      touchesOtherDoc,
+      isNeg,
+      isWhatIf,
+      wiEdgeToken,
+      isCrossDoc,
+      edgeSalience,
+      edgeKey,
+      edgeProfile,
+    });
+  });
+
+  // Sort edges so highlighted incident edges draw cleanly above dimmed background crossings
+  preparedEdges2d.sort((a, b) => a.drawRank - b.drawRank || a.orderIdx - b.orderIdx);
+
+  for (const item of preparedEdges2d) {
+    const {
+      e,
+      s,
+      tNode,
+      sClean,
+      tClean,
+      touchesOtherDoc,
+      isNeg,
+      isWhatIf,
+      wiEdgeToken,
+      isCrossDoc,
+      edgeSalience,
+      edgeKey,
+      edgeProfile,
+    } = item;
+    const { smoothHighlight, smoothParticle, edgeTemporalPresence, fadeProfile } = edgeProfile;
 
     const edgeColors = resolveEdgeEndpointColors({
       theme,
@@ -18436,25 +18709,33 @@ function render2DWorkflowScene(
       dC2y: smoothedCtrl.dC2y,
     });
 
-    const peakEdgeAlpha = touchesOtherDoc
-      ? bothOtherDoc
-        ? 0.14
-        : 0.22
-      : 0.26 + smoothHighlight * 0.68;
-    const unhighlightedEdgeAlpha = touchesOtherDoc ? 0.12 : hasSelection ? 0.14 : 0.22;
-    const fadeProfile = computeEdgeEndpointFadeProfile({
-      sourceEmphMix: s.emphMix * edgeSpotMix,
-      targetEmphMix: tNode.emphMix * edgeSpotMix,
-      peakAlpha: peakEdgeAlpha,
-      unhighlightedAlpha: unhighlightedEdgeAlpha,
-      temporalPresence: edgeTemporalPresence,
-      sourceNodeWeight: s.nodeWeight,
-      targetNodeWeight: tNode.nodeWeight,
-    });
-
     ctx.save();
     ctx.globalAlpha = 1.0;
 
+    // Pass 1: Soft Optical Bloom Halo when edge is highlighted (selected, spotlighted, or hovered)
+    if (smoothHighlight > 0.18 && edgeTemporalPresence > 0.08) {
+      ctx.strokeStyle = createEdgeGradientOrColor(
+        ctx,
+        sx,
+        sy,
+        tx,
+        ty,
+        edgeColors,
+        fadeProfile,
+        0.14 + smoothHighlight * 0.14,
+      );
+      ctx.lineWidth =
+        2.8 +
+        edgeSalience.widthBoost2d * 1.5 +
+        smoothHighlight * 2.5 +
+        (isCrossDoc ? 0.5 : 0);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, tx, ty);
+      ctx.stroke();
+    }
+
+    // Pass 2: Crisp Luminous Core Wire
     ctx.strokeStyle = createEdgeGradientOrColor(
       ctx,
       sx,
@@ -18468,7 +18749,7 @@ function render2DWorkflowScene(
     ctx.lineWidth =
       1.15 +
       edgeSalience.widthBoost2d +
-      smoothHighlight * 0.95 +
+      smoothHighlight * 1.15 +
       (isCrossDoc ? 0.25 : 0) +
       (isWhatIf ? 0.2 : 0);
     if (isNeg) {
@@ -18483,6 +18764,30 @@ function render2DWorkflowScene(
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.lineDashOffset = 0;
+
+    // Directional Chevron on highlighted 2D splines (respecting endpoint fade profile)
+    if (smoothHighlight > 0.25 && edgeTemporalPresence > 0.1) {
+      const pNear = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.82);
+      const pPrev = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.78);
+      const tangAngle = Math.atan2(pNear.y - pPrev.y, pNear.x - pPrev.x);
+      const chevLen = 4.0 + smoothHighlight * 1.6;
+      ctx.save();
+      ctx.globalAlpha = sampleEdgeFadeAlphaAtT(fadeProfile, 0.82);
+      ctx.strokeStyle = edgeColors.endHex;
+      ctx.lineWidth = 1.15 + smoothHighlight * 0.45;
+      ctx.beginPath();
+      ctx.moveTo(
+        pNear.x - Math.cos(tangAngle - 0.48) * chevLen,
+        pNear.y - Math.sin(tangAngle - 0.48) * chevLen,
+      );
+      ctx.lineTo(pNear.x, pNear.y);
+      ctx.lineTo(
+        pNear.x - Math.cos(tangAngle + 0.48) * chevLen,
+        pNear.y - Math.sin(tangAngle + 0.48) * chevLen,
+      );
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Fork Origin Ring (`◎`) when a counterfactual edge diverges from a mainline pivot card
     if (wiEdgeToken && s.node.branch_id === "main" && edgeTemporalPresence > 0.15) {
@@ -19191,6 +19496,7 @@ function render3DIsometricSandboxScene(
       maxY: number;
       info: TerritoryLayoutInfo;
       nodeCount: number;
+      maxNodePresence: number;
       hasFocusedOrHoveredNode: boolean;
     }
   >();
@@ -19203,6 +19509,7 @@ function render3DIsometricSandboxScene(
       maxY: Number.NEGATIVE_INFINITY,
       info: tinfo,
       nodeCount: 0,
+      maxNodePresence: 0,
       hasFocusedOrHoveredNode: false,
     });
   }
@@ -19351,6 +19658,7 @@ function render3DIsometricSandboxScene(
       if (isReachedAtScrubber) {
         bnd.nodeCount++;
       }
+      bnd.maxNodePresence = Math.max(bnd.maxNodePresence, smoothPresence);
       if (isHovered || isSelected || temporalState.pulse > 0.25) {
         bnd.hasFocusedOrHoveredNode = true;
       }
@@ -19382,7 +19690,7 @@ function render3DIsometricSandboxScene(
       byBranch.set(n.branch_id, laneBnd);
     }
 
-    const inSpotlight = !spotlightSet || spotlightSet.has(cleanId);
+    const inSpotlight = docScopeState.isSelectable && (!spotlightSet || spotlightSet.has(cleanId));
     const isHighlightedEntity =
       docScopeState.isSelectable &&
       Boolean(SNAP?.highlighted_entity && n.content.includes(SNAP.highlighted_entity));
@@ -19486,6 +19794,7 @@ function render3DIsometricSandboxScene(
       maxY: number;
       info: TerritoryLayoutInfo;
       nodeCount: number;
+      maxNodePresence: number;
       hasFocusedOrHoveredNode: boolean;
     };
     smoothBnd: { minX: number; minY: number; maxX: number; maxY: number };
@@ -19504,11 +19813,8 @@ function render3DIsometricSandboxScene(
   }> = [];
 
   for (const [tid, bnd] of territoryBounds.entries()) {
-    if (!Number.isFinite(bnd.minX)) {
-      bnd.minX = bnd.info.originX;
-      bnd.minY = bnd.info.originY;
-      bnd.maxX = bnd.info.originX + 640;
-      bnd.maxY = bnd.info.originY + 360;
+    if (!Number.isFinite(bnd.minX) || (bnd.nodeCount === 0 && bnd.maxNodePresence < 0.08)) {
+      continue;
     }
     const smoothBnd = getInterpolatedTerritoryBounds(
       `3d::bnd::${tid}`,
@@ -19953,9 +20259,29 @@ function render3DIsometricSandboxScene(
       scale3d: item.scale3d,
     }));
 
-  let edgeIdx = 0;
+  const effectiveSelectedCount3d =
+    selectedNodeIds.size > 0 ? selectedNodeIds.size : selectedCleanId ? 1 : 0;
+  const preparedEdges3d: Array<{
+    edgeIdx: number;
+    drawRank: number;
+    e: EdgeCurveLayout;
+    s: NonNullable<ReturnType<typeof sandboxNodes.get>>;
+    tNode: NonNullable<ReturnType<typeof sandboxNodes.get>>;
+    sClean: string;
+    tClean: string;
+    isEdgeOutsideActiveFile: boolean;
+    isNeg: boolean;
+    isWhatIf: boolean;
+    wiEdgeToken: ReturnType<typeof getWhatIfBranchVisualToken> | null;
+    isCrossDoc: boolean;
+    edgeSalience: ReturnType<typeof computeEdgeWeightSalience>;
+    edgeKey: string;
+    edgeProfile: CanvasEdgeHighlightProfileResult;
+  }> = [];
+
+  let rawEdgeIdx = 0;
   for (const e of filteredScene3d.renderableEdges) {
-    edgeIdx++;
+    rawEdgeIdx++;
     const sClean = e.source_id.replace(/^#/, "");
     const tClean = e.target_id.replace(/^#/, "");
     if (
@@ -19974,14 +20300,6 @@ function render3DIsometricSandboxScene(
       s.branchFocus.alphaMultiplier,
       tNode.branchFocus.alphaMultiplier,
     );
-    const hasActiveSpotlight = Boolean(spotlightSet);
-    const bothInSpotlight = s.inSpotlight && tNode.inSpotlight;
-    const edgeSpotMix = Math.min(s.spotMix, tNode.spotMix);
-    const edgeTemporalPresence =
-      Math.min(s.temporalPresence, tNode.temporalPresence) *
-      edgeBranchAlpha *
-      (0.14 + 0.86 * edgeSpotMix);
-    const edgeSlicePulse = Math.max(s.temporalPulse, tNode.temporalPulse) * edgeSpotMix;
     const isNeg = e.polarity === "negative" || e.polarity === "-";
     const isWhatIf = e.branch_id !== "main";
     const wiEdgeToken = isWhatIf ? getWhatIfBranchVisualToken(e.branch_id) : null;
@@ -19990,69 +20308,86 @@ function render3DIsometricSandboxScene(
       canvasScope === "file" && (!s.isSelectable || !tNode.isSelectable);
     const isSourceSelected = isNodeSelected(sClean);
     const isTargetSelected = isNodeSelected(tClean);
-    const isBothSelected =
-      !isEdgeOutsideActiveFile && hasSelection && isSourceSelected && isTargetSelected;
-    const isDirectSelected =
-      !isEdgeOutsideActiveFile && hasSelection && (isSourceSelected || isTargetSelected);
-    const isDirectHovered =
-      !isEdgeOutsideActiveFile &&
-      hoveredNodeId !== null &&
-      (sClean === hoveredNodeId || tClean === hoveredNodeId);
+    const isSourceHovered =
+      !isEdgeOutsideActiveFile && hoveredNodeId !== null && sClean === hoveredNodeId;
+    const isTargetHovered =
+      !isEdgeOutsideActiveFile && hoveredNodeId !== null && tClean === hoveredNodeId;
 
-    // Smooth per-frame transition for 3D edge brightness (`edgeHighlightMixMap`) and comet particles (`edgeParticleMixMap`)
     const edgeSalience = computeEdgeWeightSalience(s.nodeWeight, tNode.nodeWeight);
     const edgeKey = `3d::${sClean}->${tClean}::${e.branch_id}`;
-    const baseTargetHighlight =
-      isEdgeOutsideActiveFile || (hasActiveSpotlight && !bothInSpotlight)
-        ? 0.0
-        : hasSelection
-          ? isBothSelected || selectedNodeIds.size <= 1
-            ? isDirectSelected
-              ? 1.0
-              : 0.0
-            : isDirectSelected
-              ? 0.88
-              : 0.0
-          : hasActiveSpotlight && bothInSpotlight
-            ? 0.80 + edgeSalience.backboneWeight * 0.14
-            : isDirectHovered
-              ? 0.66 + edgeSalience.backboneWeight * 0.14
-              : 0.32 + edgeSalience.idleHighlightBoost + (isWhatIf ? 0.12 : 0);
-    const targetHighlight = isEdgeOutsideActiveFile
-      ? 0.0
-      : Math.max(baseTargetHighlight, edgeSlicePulse * 0.75) * edgeSpotMix;
-    const prevHighlight = edgeHighlightMixMap.get(edgeKey) ?? targetHighlight;
-    const smoothHighlight = prevHighlight + (targetHighlight - prevHighlight) * 0.20;
-    edgeHighlightMixMap.set(edgeKey, smoothHighlight);
+    const edgeProfile = evaluateCanvasEdgeHighlightProfile({
+      mode: "3d",
+      isDimmedOtherDoc: isEdgeOutsideActiveFile,
+      hasSelection,
+      selectedCount: effectiveSelectedCount3d,
+      isSourceSelected,
+      isTargetSelected,
+      isSourceHovered,
+      isTargetHovered,
+      hasActiveSpotlight: Boolean(spotlightSet),
+      sourceInSpotlight: s.inSpotlight,
+      targetInSpotlight: tNode.inSpotlight,
+      sourceSpotMix: s.spotMix,
+      targetSpotMix: tNode.spotMix,
+      sourceEmphMix: s.emphMix,
+      targetEmphMix: tNode.emphMix,
+      sourceTemporalPresence: s.temporalPresence,
+      targetTemporalPresence: tNode.temporalPresence,
+      sourceTemporalPulse: s.temporalPulse,
+      targetTemporalPulse: tNode.temporalPulse,
+      edgeBranchAlpha,
+      backboneWeight: edgeSalience.backboneWeight,
+      idleHighlightBoost: edgeSalience.idleHighlightBoost,
+      isWhatIf,
+      edgeIntensity: activeEdgeIntensity,
+      sourceNodeWeight: s.nodeWeight,
+      targetNodeWeight: tNode.nodeWeight,
+      prevHighlight: edgeHighlightMixMap.get(edgeKey),
+      prevParticle: edgeParticleMixMap.get(edgeKey),
+    });
+    edgeHighlightMixMap.set(edgeKey, edgeProfile.smoothHighlight);
+    edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
 
-    const baseTargetParticle =
-      isEdgeOutsideActiveFile || (hasActiveSpotlight && !bothInSpotlight)
-        ? 0.0
-        : hasSelection
-          ? isBothSelected || selectedNodeIds.size <= 1
-            ? isDirectSelected
-              ? 1.0
-              : 0.0
-            : isDirectSelected && activeEdgeIntensity !== "minimal"
-              ? 0.90
-              : 0.0
-          : hasActiveSpotlight && bothInSpotlight
-            ? activeEdgeIntensity === "minimal"
-              ? 0.0
-              : 0.84
-            : isDirectHovered
-              ? 0.70
-              : activeEdgeIntensity === "full"
-                ? 0.54 + edgeSalience.backboneWeight * 0.14
-                : activeEdgeIntensity === "minimal"
-                  ? 0.0
-                  : 0.34 + edgeSalience.backboneWeight * 0.16;
-    const targetParticle = isEdgeOutsideActiveFile
-      ? 0.0
-      : Math.max(baseTargetParticle, edgeSlicePulse * 0.88) * edgeSpotMix;
-    const prevParticle = edgeParticleMixMap.get(edgeKey) ?? targetParticle;
-    const smoothParticle = prevParticle + (targetParticle - prevParticle) * 0.18;
-    edgeParticleMixMap.set(edgeKey, smoothParticle);
+    preparedEdges3d.push({
+      edgeIdx: rawEdgeIdx,
+      drawRank: edgeProfile.drawRank,
+      e,
+      s,
+      tNode,
+      sClean,
+      tClean,
+      isEdgeOutsideActiveFile,
+      isNeg,
+      isWhatIf,
+      wiEdgeToken,
+      isCrossDoc,
+      edgeSalience,
+      edgeKey,
+      edgeProfile,
+    });
+  }
+
+  // Sort 3D elevated arch edges so highlighted incident arches draw above dimmed background arches
+  preparedEdges3d.sort((a, b) => a.drawRank - b.drawRank || a.edgeIdx - b.edgeIdx);
+
+  for (const item of preparedEdges3d) {
+    const {
+      edgeIdx,
+      e,
+      s,
+      tNode,
+      sClean,
+      tClean,
+      isEdgeOutsideActiveFile,
+      isNeg,
+      isWhatIf,
+      wiEdgeToken,
+      isCrossDoc,
+      edgeSalience,
+      edgeKey,
+      edgeProfile,
+    } = item;
+    const { smoothHighlight, smoothParticle, edgeTemporalPresence, fadeProfile } = edgeProfile;
 
     const edgeColors = resolveEdgeEndpointColors({
       theme,
@@ -20066,23 +20401,6 @@ function render3DIsometricSandboxScene(
       targetAccentHex: tNode.smoothAccent,
     });
     const pipeColor = edgeColors.midHex;
-
-    // Keep unselected edges clearly visible as structural context; fade out highlight toward unhighlighted endpoint
-    const peakEdgeAlpha = isEdgeOutsideActiveFile ? 0.14 : 0.26 + smoothHighlight * 0.70;
-    const unhighlightedEdgeAlpha = isEdgeOutsideActiveFile
-      ? 0.12
-      : hasSelection
-        ? 0.14
-        : 0.22;
-    const fadeProfile = computeEdgeEndpointFadeProfile({
-      sourceEmphMix: s.emphMix * edgeSpotMix,
-      targetEmphMix: tNode.emphMix * edgeSpotMix,
-      peakAlpha: peakEdgeAlpha,
-      unhighlightedAlpha: unhighlightedEdgeAlpha,
-      temporalPresence: edgeTemporalPresence,
-      sourceNodeWeight: s.nodeWeight,
-      targetNodeWeight: tNode.nodeWeight,
-    });
 
     ctx.save();
 

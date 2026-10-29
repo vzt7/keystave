@@ -5393,6 +5393,369 @@ test("3D What-If swimlane planar title tilt (Z = 1.2), 0.00px affine hit-testing
   assert.equal(/border-left/i.test(sandboxCssSlice), false);
 });
 
+test("selected-node incident edge highlighting (2D & 3D) and 0-node territory canvas omission", async () => {
+  const {
+    evaluateCanvasEdgeHighlightProfile,
+    computeProjectSpatialLayout,
+    computeSceneTargetWorldBounds,
+    setHeadlessTestSnapshot,
+  } = await import("./index.ts");
+
+  // 1. Single-node selection (`#n-A` selected, `#n-B` and `#n-U` unselected) in both `2d` and `3d`:
+  //    - Outgoing edge `#n-A -> #n-B` highlights at `targetHighlight = 1.0`, `targetParticle = 1.0`,
+  //      bright `startAlpha` (> 0.90) at `#n-A`, and smooth fade-out toward unselected `#n-B`.
+  //    - Incoming edge `#n-U -> #n-A` highlights at `targetHighlight = 1.0`, `targetParticle = 1.0`,
+  //      bright `endAlpha` (> 0.90) at `#n-A`, and smooth fade-out toward unselected `#n-U`.
+  //    - Unrelated edge `#n-C -> #n-D` dims cleanly to `targetHighlight = 0.0`, `targetParticle = 0.0`,
+  //      and sits on a lower `drawRank` below highlighted incident edges.
+  for (const mode of ["2d", "3d"] as const) {
+    const outgoingSingle = evaluateCanvasEdgeHighlightProfile({
+      mode,
+      isDimmedOtherDoc: false,
+      hasSelection: true,
+      selectedCount: 1,
+      isSourceSelected: true,
+      isTargetSelected: false,
+      isSourceHovered: false,
+      isTargetHovered: false,
+      hasActiveSpotlight: true,
+      sourceInSpotlight: true,
+      targetInSpotlight: false,
+      sourceSpotMix: 1.0,
+      targetSpotMix: 0.0,
+      sourceEmphMix: 1.0,
+      targetEmphMix: 0.0,
+      sourceTemporalPresence: 1.0,
+      targetTemporalPresence: 1.0,
+      sourceTemporalPulse: 0.0,
+      targetTemporalPulse: 0.0,
+      edgeBranchAlpha: 1.0,
+      backboneWeight: 0.4,
+      idleHighlightBoost: 0.08,
+      isWhatIf: false,
+      edgeIntensity: "focus_reactive",
+      sourceNodeWeight: 0.6,
+      targetNodeWeight: 0.25,
+    });
+    assert.equal(outgoingSingle.isDirectSelected, true);
+    assert.equal(outgoingSingle.targetHighlight, 1.0);
+    assert.equal(outgoingSingle.targetParticle, 1.0);
+    assert.ok(outgoingSingle.fadeProfile.startAlpha > 0.9, `Expected bright startAlpha in ${mode}`);
+    assert.ok(
+      outgoingSingle.fadeProfile.endAlpha < 0.3,
+      `Expected smooth fade-out endAlpha in ${mode}`,
+    );
+    assert.equal(outgoingSingle.fadeProfile.fadesTowardTarget, true);
+
+    const incomingSingle = evaluateCanvasEdgeHighlightProfile({
+      mode,
+      isDimmedOtherDoc: false,
+      hasSelection: true,
+      selectedCount: 1,
+      isSourceSelected: false,
+      isTargetSelected: true,
+      isSourceHovered: false,
+      isTargetHovered: false,
+      hasActiveSpotlight: true,
+      sourceInSpotlight: false,
+      targetInSpotlight: true,
+      sourceSpotMix: 0.0,
+      targetSpotMix: 1.0,
+      sourceEmphMix: 0.0,
+      targetEmphMix: 1.0,
+      sourceTemporalPresence: 1.0,
+      targetTemporalPresence: 1.0,
+      sourceTemporalPulse: 0.0,
+      targetTemporalPulse: 0.0,
+      edgeBranchAlpha: 1.0,
+      backboneWeight: 0.4,
+      idleHighlightBoost: 0.08,
+      isWhatIf: false,
+      edgeIntensity: "focus_reactive",
+      sourceNodeWeight: 0.25,
+      targetNodeWeight: 0.6,
+    });
+    assert.equal(incomingSingle.isDirectSelected, true);
+    assert.equal(incomingSingle.targetHighlight, 1.0);
+    assert.equal(incomingSingle.targetParticle, 1.0);
+    assert.ok(incomingSingle.fadeProfile.endAlpha > 0.9, `Expected bright endAlpha in ${mode}`);
+    assert.ok(
+      incomingSingle.fadeProfile.startAlpha < 0.3,
+      `Expected smooth fade-out startAlpha in ${mode}`,
+    );
+    assert.equal(incomingSingle.fadeProfile.fadesTowardSource, true);
+
+    const unrelatedWhileSelected = evaluateCanvasEdgeHighlightProfile({
+      mode,
+      isDimmedOtherDoc: false,
+      hasSelection: true,
+      selectedCount: 1,
+      isSourceSelected: false,
+      isTargetSelected: false,
+      isSourceHovered: false,
+      isTargetHovered: false,
+      hasActiveSpotlight: true,
+      sourceInSpotlight: false,
+      targetInSpotlight: false,
+      sourceSpotMix: 0.0,
+      targetSpotMix: 0.0,
+      sourceEmphMix: 0.0,
+      targetEmphMix: 0.0,
+      sourceTemporalPresence: 1.0,
+      targetTemporalPresence: 1.0,
+      sourceTemporalPulse: 0.0,
+      targetTemporalPulse: 0.0,
+      edgeBranchAlpha: 1.0,
+      backboneWeight: 0.4,
+      idleHighlightBoost: 0.08,
+      isWhatIf: false,
+      edgeIntensity: "focus_reactive",
+      sourceNodeWeight: 0.3,
+      targetNodeWeight: 0.3,
+    });
+    assert.equal(unrelatedWhileSelected.isDirectSelected, false);
+    assert.equal(unrelatedWhileSelected.targetHighlight, 0.0);
+    assert.equal(unrelatedWhileSelected.targetParticle, 0.0);
+    assert.ok(unrelatedWhileSelected.fadeProfile.startAlpha < 0.12);
+    assert.ok(outgoingSingle.drawRank > unrelatedWhileSelected.drawRank);
+    assert.ok(incomingSingle.drawRank > unrelatedWhileSelected.drawRank);
+
+    // 2. `Shift + Click` multi-selection (`selectedCount = 2`):
+    //    - Edge connecting two selected nodes lights up end-to-end (`startAlpha === endAlpha > 0.90`).
+    //    - One-sided incident edge (`#n-A` selected, `#n-C` unselected) highlights (`0.90`) with fade-out.
+    const bothSelected = evaluateCanvasEdgeHighlightProfile({
+      mode,
+      isDimmedOtherDoc: false,
+      hasSelection: true,
+      selectedCount: 2,
+      isSourceSelected: true,
+      isTargetSelected: true,
+      isSourceHovered: false,
+      isTargetHovered: false,
+      hasActiveSpotlight: true,
+      sourceInSpotlight: true,
+      targetInSpotlight: true,
+      sourceSpotMix: 1.0,
+      targetSpotMix: 1.0,
+      sourceEmphMix: 1.0,
+      targetEmphMix: 1.0,
+      sourceTemporalPresence: 1.0,
+      targetTemporalPresence: 1.0,
+      sourceTemporalPulse: 0.0,
+      targetTemporalPulse: 0.0,
+      edgeBranchAlpha: 1.0,
+      backboneWeight: 0.5,
+      idleHighlightBoost: 0.1,
+      isWhatIf: false,
+      edgeIntensity: "focus_reactive",
+      sourceNodeWeight: 0.6,
+      targetNodeWeight: 0.6,
+    });
+    assert.equal(bothSelected.isBothSelected, true);
+    assert.equal(bothSelected.targetHighlight, 1.0);
+    assert.ok(bothSelected.fadeProfile.startAlpha > 0.94);
+    assert.equal(bothSelected.fadeProfile.startAlpha, bothSelected.fadeProfile.endAlpha);
+    assert.equal(bothSelected.fadeProfile.fadesTowardSource, false);
+    assert.equal(bothSelected.fadeProfile.fadesTowardTarget, false);
+
+    const oneSidedMulti = evaluateCanvasEdgeHighlightProfile({
+      mode,
+      isDimmedOtherDoc: false,
+      hasSelection: true,
+      selectedCount: 2,
+      isSourceSelected: true,
+      isTargetSelected: false,
+      isSourceHovered: false,
+      isTargetHovered: false,
+      hasActiveSpotlight: true,
+      sourceInSpotlight: true,
+      targetInSpotlight: false,
+      sourceSpotMix: 1.0,
+      targetSpotMix: 0.0,
+      sourceEmphMix: 1.0,
+      targetEmphMix: 0.0,
+      sourceTemporalPresence: 1.0,
+      targetTemporalPresence: 1.0,
+      sourceTemporalPulse: 0.0,
+      targetTemporalPulse: 0.0,
+      edgeBranchAlpha: 1.0,
+      backboneWeight: 0.4,
+      idleHighlightBoost: 0.08,
+      isWhatIf: false,
+      edgeIntensity: "focus_reactive",
+      sourceNodeWeight: 0.6,
+      targetNodeWeight: 0.2,
+    });
+    assert.equal(oneSidedMulti.targetHighlight, 0.9);
+    assert.equal(oneSidedMulti.targetParticle, 0.9);
+    assert.equal(oneSidedMulti.fadeProfile.fadesTowardTarget, true);
+    assert.ok(bothSelected.drawRank > oneSidedMulti.drawRank);
+  }
+
+  // 3. `0`-node territories (e.g., empty default `principles/core-principles.md` and empty draft `cases/empty-draft.md`)
+  //    are omitted from spatial canvas layout & `Fit View` bounds, and materialize automatically once a node is added.
+  const vaultFilesWithZeroNodeDocs = [
+    {
+      id: "case-populated",
+      rel_path: "cases/case-populated.md",
+      title: "Populated Case",
+      kind: "case" as const,
+      node_count: 2,
+    },
+    {
+      id: "case-empty-draft",
+      rel_path: "cases/case-empty-draft.md",
+      title: "Empty Draft Case",
+      kind: "case" as const,
+      node_count: 0,
+    },
+    {
+      id: "core-principles",
+      rel_path: "principles/core-principles.md",
+      title: "Core Principles",
+      kind: "principle" as const,
+      node_count: 0,
+    },
+  ];
+  const baseNodes = [
+    {
+      node_id: "#f-1",
+      branch_id: "main",
+      case_id: "case-populated",
+      track: "Core",
+      layer: 1,
+      node_type: "fact",
+      status: "active",
+      mesh_shape: "octahedron",
+      event_time: "2026-06-01",
+      recorded_at: "2026-06-01",
+      invalidated_at: null,
+      content: "首个已确认事实",
+      line_number: 4,
+      sources: [],
+      pos_2d: { x: 0, y: 0, z: 0 },
+      pos_2_5d: { x: 0, y: 0, z: 0 },
+      pos_3d: { x: 0, y: 0, z: 0 },
+    },
+    {
+      node_id: "#d-1",
+      branch_id: "main",
+      case_id: "case-populated",
+      track: "Core",
+      layer: 4,
+      node_type: "decision",
+      status: "active",
+      mesh_shape: "cube",
+      event_time: "2026-06-02",
+      recorded_at: "2026-06-02",
+      invalidated_at: null,
+      content: "关键执行决策",
+      line_number: 5,
+      sources: [],
+      pos_2d: { x: 0, y: 0, z: 0 },
+      pos_2_5d: { x: 0, y: 0, z: 0 },
+      pos_3d: { x: 0, y: 0, z: 0 },
+    },
+  ];
+
+  for (const algo of ["dag_layered", "chronological", "radial_hub", "compact_matrix"] as const) {
+    for (const mode of ["2d", "3d"] as const) {
+      const layout = computeProjectSpatialLayout({
+        mode,
+        algo,
+        vaultFiles: vaultFilesWithZeroNodeDocs,
+        sceneNodes: baseNodes,
+        sceneEdges: [],
+        projectId: "proj-zero-node-test",
+      });
+      assert.deepEqual(
+        Array.from(layout.territories.keys()),
+        ["case-populated"],
+        `0-node territories must be omitted in ${algo} (${mode})`,
+      );
+      assert.equal(layout.territories.has("case-empty-draft"), false);
+      assert.equal(layout.territories.has("core-principles"), false);
+    }
+  }
+
+  // Verify `computeSceneTargetWorldBounds` is identical with or without 0-node files (zero Fit-View skew)
+  try {
+    const snapOnlyPopulated = {
+      active_project_id: "proj-zero-bounds",
+      projects: [],
+      active_dimension: "3d" as const,
+      active_theme_id: "maquette",
+      active_branch_id: "main",
+      show_what_if_overlay: true,
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      active_file_path: "cases/case-populated.md",
+      active_file_content: "",
+      vault_files: [vaultFilesWithZeroNodeDocs[0]],
+      entity_names: [],
+      overview: {
+        total_cases: 1,
+        active_nodes: 2,
+        falsified_nodes: 0,
+        stale_nodes: 0,
+        total_edges: 0,
+        total_principles: 0,
+        branches: ["main"],
+        what_if_details: [],
+        recent_mutations: [],
+      },
+      latest_frame: {
+        frame_time_micros: 900,
+        node_count: 2,
+        edge_count: 0,
+        active_visible_nodes_at_scrubber: 2,
+        restored_falsified_nodes_at_scrubber: 0,
+      },
+      scene: { nodes: baseNodes, edges: [] },
+    };
+    setHeadlessTestSnapshot(snapOnlyPopulated, { viewMode: "3d", canvasScopeMode: "project" });
+    const boundsWithoutEmpty = computeSceneTargetWorldBounds("3d", -0.14, 0.72, 16 / 9);
+
+    setHeadlessTestSnapshot(
+      { ...snapOnlyPopulated, vault_files: vaultFilesWithZeroNodeDocs },
+      { viewMode: "3d", canvasScopeMode: "project" },
+    );
+    const boundsWithEmpty = computeSceneTargetWorldBounds("3d", -0.14, 0.72, 16 / 9);
+    assert.deepEqual(boundsWithEmpty, boundsWithoutEmpty);
+
+    // Once a principle node `#prin-101` is distilled into `core-principles`, its territory materializes immediately
+    const nodesWithPrinciple = [
+      ...baseNodes,
+      {
+        ...baseNodes[0],
+        node_id: "#prin-101",
+        case_id: "core-principles",
+        layer: 5,
+        node_type: "principle",
+        content: "先锁定止损协议再投入资源",
+      },
+    ];
+    const layoutAfterDistill = computeProjectSpatialLayout({
+      mode: "3d",
+      algo: "dag_layered",
+      vaultFiles: vaultFilesWithZeroNodeDocs,
+      sceneNodes: nodesWithPrinciple,
+      sceneEdges: [],
+      projectId: "proj-zero-node-test",
+    });
+    assert.deepEqual(Array.from(layoutAfterDistill.territories.keys()), [
+      "case-populated",
+      "core-principles",
+    ]);
+  } finally {
+    setHeadlessTestSnapshot(null, {
+      clearPersistedProjectId: "proj-zero-bounds",
+      canvasScopeMode: "project",
+      viewMode: "3d",
+    });
+  }
+});
+
 
 
 

@@ -19,7 +19,7 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, StartCause, WindowEvent},
     event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget},
-    window::{Icon as TaoWindowIcon, WindowBuilder},
+    window::WindowBuilder,
 };
 use tray_icon::{
     menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu},
@@ -234,7 +234,6 @@ fn build_desktop_window_shell(
 ) -> Result<DesktopWindowShell> {
     let window = WindowBuilder::new()
         .with_title("Keystave — Bi-Temporal Case Vault & 120fps wgpu Workbench")
-        .with_window_icon(build_keystave_app_window_icon())
         .with_inner_size(LogicalSize::new(1440.0, 900.0))
         .with_min_inner_size(LogicalSize::new(960.0, 600.0))
         .build(window_target)
@@ -292,135 +291,60 @@ fn sd_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
-fn build_keystave_app_window_icon() -> Option<TaoWindowIcon> {
-    let size: u32 = 64;
+fn build_keystave_tray_icon(is_lightweight: bool) -> Result<TrayRgbaIcon> {
+    let size: u32 = 36;
     let mut rgba = vec![0u8; (size * size * 4) as usize];
+
+    // Hexagon / Keystave shield vertices around (18, 18)
     let hex: [(f32, f32); 6] = [
-        (32.0, 10.5),
-        (50.2, 21.0),
-        (50.2, 43.0),
-        (32.0, 53.5),
-        (13.8, 43.0),
-        (13.8, 21.0),
+        (18.0, 3.2),
+        (31.0, 10.2),
+        (31.0, 25.8),
+        (18.0, 32.8),
+        (5.0, 25.8),
+        (5.0, 10.2),
     ];
+    // Causal graph node centers
+    let n_top = (18.0f32, 11.2f32);
+    let n_left = (11.8f32, 22.8f32);
+    let n_right = (24.2f32, 22.8f32);
 
     for y in 0..size {
         for x in 0..size {
             let px = x as f32 + 0.5;
             let py = y as f32 + 0.5;
 
-            // Editorial Obsidian rounded squircle tile (56x56, rx=13.5 around center 32,32)
-            let qx = (px - 32.0).abs() - 14.5;
-            let qy = (py - 32.0).abs() - 14.5;
-            let d_sq =
-                (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - 13.5;
-            let a_tile = (0.75 - d_sq).clamp(0.0, 1.0);
-            if a_tile <= 0.0 {
-                continue;
-            }
-
-            let t_grad = ((py - 4.0) / 56.0).clamp(0.0, 1.0);
-            let mut r = 32.0 * (1.0 - t_grad) + 14.0 * t_grad;
-            let mut g = 31.0 * (1.0 - t_grad) + 14.0 * t_grad;
-            let mut b = 28.0 * (1.0 - t_grad) + 13.0 * t_grad;
-
-            // Hexagonal spatial chamber outline
+            // Outer hexagonal frame distance
             let mut d_hex = f32::MAX;
             for i in 0..6 {
                 let (ax, ay) = hex[i];
                 let (bx, by) = hex[(i + 1) % 6];
                 d_hex = d_hex.min(sd_segment(px, py, ax, ay, bx, by));
             }
-            let a_hex = (1.15 - d_hex).clamp(0.0, 1.0) * 0.28;
+            let a_hex = (1.35 - d_hex).clamp(0.0, 1.0);
 
-            // 3 stacked isometric stave planes with center Z-key occlusion gap
-            let d_top = sd_segment(px, py, 18.5, 24.8, 32.0, 18.2)
-                .min(sd_segment(px, py, 32.0, 18.2, 45.5, 24.8))
-                .min(sd_segment(px, py, 45.5, 24.8, 32.0, 31.2))
-                .min(sd_segment(px, py, 32.0, 31.2, 18.5, 24.8));
-            let d_mid = sd_segment(px, py, 18.5, 31.8, 32.0, 38.2)
-                .min(sd_segment(px, py, 32.0, 38.2, 45.5, 31.8));
-            let d_bot = sd_segment(px, py, 18.5, 38.8, 32.0, 45.2)
-                .min(sd_segment(px, py, 32.0, 45.2, 45.5, 38.8));
+            // Directed causal edges inside the hexagon
+            let d_edge_1 = sd_segment(px, py, n_top.0, n_top.1, n_left.0, n_left.1);
+            let d_edge_2 = sd_segment(px, py, n_top.0, n_top.1, n_right.0, n_right.1);
+            let d_edge_3 = sd_segment(px, py, n_left.0, n_left.1, n_right.0, n_right.1);
+            let d_edges = d_edge_1.min(d_edge_2).min(d_edge_3);
+            let a_edges = (1.05 - d_edges).clamp(0.0, 1.0) * 0.88;
 
-            let key_occl_shaft = sd_segment(px, py, 32.0, 19.5, 32.0, 48.5);
-            let key_occl_ring = ((px - 32.0).powi(2) + (py - 16.8).powi(2)).sqrt();
-            let occl = ((key_occl_shaft - 4.4).min(key_occl_ring - 6.0)).clamp(0.0, 1.0);
-
-            let a_stave = ((1.85 - d_top)
-                .clamp(0.0, 1.0)
-                .max((1.85 - d_mid).clamp(0.0, 1.0) * 0.80)
-                .max((1.85 - d_bot).clamp(0.0, 1.0) * 0.52))
-                * occl;
-
-            let ivory_mix = a_hex.max(a_stave);
-            r = r * (1.0 - ivory_mix) + 250.0 * ivory_mix;
-            g = g * (1.0 - ivory_mix) + 249.0 * ivory_mix;
-            b = b * (1.0 - ivory_mix) + 245.0 * ivory_mix;
-
-            // Vertical Brand-Coral Key-Pin (#CC785C)
-            let d_ring = (((px - 32.0).powi(2) + (py - 16.8).powi(2)).sqrt() - 4.1).abs();
-            let d_shaft = sd_segment(px, py, 32.0, 20.8, 32.0, 48.0);
-            let d_tooth1 = sd_segment(px, py, 32.0, 43.2, 36.2, 41.1);
-            let d_tooth2 = sd_segment(px, py, 32.0, 47.5, 37.2, 44.9);
-            let a_key = (1.9 - d_ring.min(d_shaft))
-                .clamp(0.0, 1.0)
-                .max((1.65 - d_tooth1.min(d_tooth2)).clamp(0.0, 1.0));
-
-            r = r * (1.0 - a_key) + 204.0 * a_key;
-            g = g * (1.0 - a_key) + 120.0 * a_key;
-            b = b * (1.0 - a_key) + 92.0 * a_key;
-
-            let idx = ((y * size + x) * 4) as usize;
-            rgba[idx] = r.round().clamp(0.0, 255.0) as u8;
-            rgba[idx + 1] = g.round().clamp(0.0, 255.0) as u8;
-            rgba[idx + 2] = b.round().clamp(0.0, 255.0) as u8;
-            rgba[idx + 3] = (a_tile * 255.0).round() as u8;
-        }
-    }
-
-    TaoWindowIcon::from_rgba(rgba, size, size).ok()
-}
-
-fn build_keystave_tray_icon(is_lightweight: bool) -> Result<TrayRgbaIcon> {
-    let size: u32 = 36;
-    let mut rgba = vec![0u8; (size * size * 4) as usize];
-
-    // Proposal D: Isometric Stave Vault (36x36 Retina template grid, center x = 18.0)
-    for y in 0..size {
-        for x in 0..size {
-            let px = x as f32 + 0.5;
-            let py = y as f32 + 0.5;
-
-            // 3 stacked isometric stave planes with clean occlusion gap around central key-pin
-            let d_top = sd_segment(px, py, 6.4, 13.8, 13.2, 10.4)
-                .min(sd_segment(px, py, 22.8, 10.4, 29.6, 13.8))
-                .min(sd_segment(px, py, 29.6, 13.8, 22.6, 17.3))
-                .min(sd_segment(px, py, 13.4, 17.3, 6.4, 13.8));
-            let d_mid = sd_segment(px, py, 6.4, 19.6, 13.6, 23.2)
-                .min(sd_segment(px, py, 22.4, 23.2, 29.6, 19.6));
-            let d_bot = sd_segment(px, py, 6.4, 25.4, 13.6, 29.0)
-                .min(sd_segment(px, py, 22.4, 29.0, 29.6, 25.4));
-            let a_staves = (1.38 - d_top.min(d_mid).min(d_bot)).clamp(0.0, 1.0);
-
-            // Vertical Z-axis Key-Pin (crown ring + central shaft + double key-bit wards)
-            let d_ring = (((px - 18.0).powi(2) + (py - 7.3).powi(2)).sqrt() - 3.45).abs();
-            let d_shaft = sd_segment(px, py, 18.0, 10.8, 18.0, 32.0);
-            let d_tooth1 = sd_segment(px, py, 18.0, 28.0, 21.4, 26.3);
-            let d_tooth2 = sd_segment(px, py, 18.0, 31.8, 22.5, 29.5);
-            let a_key = (1.46 - d_ring.min(d_shaft))
-                .clamp(0.0, 1.0)
-                .max((1.32 - d_tooth1.min(d_tooth2)).clamp(0.0, 1.0));
+            // 3 Causal nodes (filled circles)
+            let d_n1 = ((px - n_top.0).powi(2) + (py - n_top.1).powi(2)).sqrt() - 2.75;
+            let d_n2 = ((px - n_left.0).powi(2) + (py - n_left.1).powi(2)).sqrt() - 2.45;
+            let d_n3 = ((px - n_right.0).powi(2) + (py - n_right.1).powi(2)).sqrt() - 2.45;
+            let a_nodes = (0.75 - d_n1.min(d_n2).min(d_n3)).clamp(0.0, 1.0);
 
             // Lightweight pure-MCP indicator dot in top-right corner
             let a_badge = if is_lightweight {
-                let d_badge = ((px - 30.5).powi(2) + (py - 5.5).powi(2)).sqrt() - 2.95;
+                let d_badge = ((px - 29.8).powi(2) + (py - 6.2).powi(2)).sqrt() - 3.1;
                 (0.75 - d_badge).clamp(0.0, 1.0)
             } else {
                 0.0
             };
 
-            let alpha = a_staves.max(a_key).max(a_badge);
+            let alpha = a_hex.max(a_edges).max(a_nodes).max(a_badge);
             let a_u8 = (alpha * 255.0).round() as u8;
             let idx = ((y * size + x) * 4) as usize;
             #[cfg(target_os = "macos")]
@@ -433,16 +357,9 @@ fn build_keystave_tray_icon(is_lightweight: bool) -> Result<TrayRgbaIcon> {
             }
             #[cfg(not(target_os = "macos"))]
             {
-                // Editorial Obsidian non-template tray colors: Brand Coral key-pin + Warm Ivory staves
-                if a_key >= a_staves && a_key >= a_badge {
-                    rgba[idx] = 204;
-                    rgba[idx + 1] = 120;
-                    rgba[idx + 2] = 92;
-                } else {
-                    rgba[idx] = 250;
-                    rgba[idx + 1] = 249;
-                    rgba[idx + 2] = 245;
-                }
+                rgba[idx] = 56;
+                rgba[idx + 1] = 189;
+                rgba[idx + 2] = 248;
                 rgba[idx + 3] = a_u8;
             }
         }
@@ -1911,7 +1828,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 <head>
 <meta charset="utf-8" />
 <title>Keystave — Bi-Temporal Markdown &amp; 3D Sandbox Workbench</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64' fill='none'%3E%3Crect x='4' y='4' width='56' height='56' rx='14' fill='%23151513' stroke='%232D2B28' stroke-width='2'/%3E%3Cpolygon points='32,11 50,21 50,43 32,53 14,43 14,21' stroke='%23FAF9F5' stroke-opacity='0.28' stroke-width='1.5' stroke-linejoin='round'/%3E%3Cpath d='M18.5 39L32 45.5L45.5 39' stroke='%23FAF9F5' stroke-opacity='0.5' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M18.5 32L32 38.5L45.5 32' stroke='%23FAF9F5' stroke-opacity='0.8' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M18.5 25L32 18.5L45.5 25L32 31.5Z' stroke='%23FAF9F5' stroke-width='2.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cline x1='32' y1='20' x2='32' y2='48.5' stroke='%23151513' stroke-width='5.4' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='17' r='5.8' fill='%23151513'/%3E%3Cline x1='32' y1='21' x2='32' y2='48' stroke='%23CC785C' stroke-width='3' stroke-linecap='round'/%3E%3Cline x1='32' y1='43.2' x2='36.4' y2='41' stroke='%23CC785C' stroke-width='2.6' stroke-linecap='round'/%3E%3Cline x1='32' y1='47.6' x2='37.4' y2='44.9' stroke='%23CC785C' stroke-width='2.6' stroke-linecap='round'/%3E%3Ccircle cx='32' cy='17' r='4.2' fill='%23151513' stroke='%23CC785C' stroke-width='2.8'/%3E%3C/svg%3E" />
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -2077,7 +1993,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   .brand-pill {
     display: inline-flex;
     align-items: center;
-    gap: 6.5px;
     font-family: var(--font-display);
     font-weight: 700;
     font-size: 13.5px;
@@ -2089,10 +2004,6 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     white-space: nowrap;
     flex-shrink: 0;
     user-select: none;
-  }
-  .ks-brand-logo-svg {
-    flex-shrink: 0;
-    display: block;
   }
 
   /* ── Primary 2-Tab Segmented Toggle: Spatial Canvas ⇄ Document Editor (Borderless Ghost Tabs) ── */
@@ -10524,7 +10435,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
   <!-- Restrained High-End Top Bar with Unified Stage Toggle -->
   <header class="obsidian-topbar" data-topbar-layout="in-flow-grid-centered">
     <div class="topbar-left">
-      <span class="brand-pill brand-logo-text" id="brand-logo" data-brand-mark="isometric-stave-vault"><svg class="ks-svg-icon ks-brand-logo-svg" data-brand-logo="isometric-stave-vault" width="15.5" height="15.5" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 9.8L8.8 7.6M15.2 7.6L19.5 9.8L15.2 12M8.8 12L4.5 9.8" stroke="currentColor" stroke-width="1.75"/><path d="M4.5 14L9.2 16.3M14.8 16.3L19.5 14" stroke="currentColor" stroke-opacity="0.82" stroke-width="1.75"/><path d="M4.5 18L9.2 20.3M14.8 20.3L19.5 18" stroke="currentColor" stroke-opacity="0.55" stroke-width="1.75"/><circle cx="12" cy="5.2" r="2.3" stroke="#cc785c" stroke-width="1.85"/><path d="M12 7.6V20.4" stroke="#cc785c" stroke-width="1.9"/><path d="M12 17.4L14.3 16.2M12 20.2L14.8 18.8" stroke="#cc785c" stroke-width="1.75"/></svg><span class="brand-wordmark">Keystave</span></span>
+      <span class="brand-pill brand-logo-text" id="brand-logo">Keystave</span>
       <select class="ks-select" id="project-select" title="Switch Active Project"></select>
       <button class="ks-btn" id="new-project-btn" title="创建新项目 (Create New Project)" style="padding:4px 7px">
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_add_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
@@ -11983,13 +11894,5 @@ mod tests {
         assert!(dev_html.contains(r#"data-ks-dev-hmr="true""#));
         assert!(dev_html.contains("http://127.0.0.1:54321/__ks_hmr"));
         assert!(dev_html.ends_with("</body>\n</html>\n"));
-    }
-
-    #[test]
-    fn test_keystave_brand_window_and_tray_icons_build_cleanly() {
-        assert!(build_keystave_app_window_icon().is_some());
-        assert!(build_keystave_tray_icon(false).is_ok());
-        assert!(build_keystave_tray_icon(true).is_ok());
-        assert!(OBSIDIAN_SPLIT_IDE_HTML.contains(r#"data-brand-mark="isometric-stave-vault""#));
     }
 }

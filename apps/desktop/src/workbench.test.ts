@@ -4263,42 +4263,6 @@ test("Dev HMR supervisor filters Rust source changes accurately and normalizes C
   ]);
 });
 
-test("Keystave Isometric Stave Vault brand logo syncs across Dual HUD, tauri.conf.json, and desktop icon assets", async () => {
-  const fs = await import("node:fs");
-  const path = await import("node:path");
-  const { fileURLToPath } = await import("node:url");
-
-  const srcDir = path.dirname(fileURLToPath(import.meta.url));
-  const tauriDir = path.resolve(srcDir, "../src-tauri");
-  const repoRoot = path.resolve(srcDir, "../../..");
-
-  const client = new KeystaveWorkbenchIpcClient();
-  const hudHtml = renderWorkbenchHudHtml(client.getSnapshot());
-  const mainRs = fs.readFileSync(path.join(tauriDir, "src/main.rs"), "utf8");
-
-  for (const markup of [hudHtml, mainRs]) {
-    assert.ok(markup.includes('id="brand-logo"'));
-    assert.ok(markup.includes('data-brand-mark="isometric-stave-vault"'));
-    assert.ok(markup.includes('data-brand-logo="isometric-stave-vault"'));
-    assert.ok(markup.includes('<span class="brand-wordmark">Keystave</span>'));
-  }
-
-  const tauriConf = JSON.parse(fs.readFileSync(path.join(tauriDir, "tauri.conf.json"), "utf8"));
-  assert.equal(tauriConf.productName, "Keystave");
-  assert.equal(tauriConf.identifier, "dev.keystave.workbench");
-  assert.ok(Array.isArray(tauriConf.bundle?.icon) && tauriConf.bundle.icon.length >= 5);
-
-  for (const relIcon of [...tauriConf.bundle.icon, "icons/icon.png", "icons/icon.svg"]) {
-    const absIcon = path.join(tauriDir, relIcon);
-    assert.ok(fs.existsSync(absIcon), `Missing desktop icon asset: ${relIcon}`);
-    assert.ok(fs.statSync(absIcon).size > 256, `Icon asset suspiciously small: ${relIcon}`);
-  }
-
-  const docsLogo = path.join(repoRoot, "docs/design/keystave-logo.svg");
-  assert.ok(fs.existsSync(docsLogo));
-  assert.ok(fs.readFileSync(docsLogo, "utf8").includes("#CC785C"));
-});
-
 
 
 

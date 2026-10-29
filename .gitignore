@@ -2,11 +2,13 @@
 /target/
 **/*.rs.bk
 
-# Keystone derived SQLite cache & locks
-.keystone/graph.sqlite
-.keystone/graph.sqlite-shm
-.keystone/graph.sqlite-wal
-.keystone/*.lock
+# Keystave derived SQLite cache, locks & local BYOK config
+.keystave/graph.sqlite
+.keystave/graph.sqlite-shm
+.keystave/graph.sqlite-wal
+.keystave/*.lock
+.keystave/config.toml
+.keystave/tray-config.json
 
 # OS & Editor files
 .DS_Store
@@ -17,7 +19,7 @@
 # Node / pnpm
 node_modules/
 
-# Frontend bundle artifacts (built by `pnpm --filter @keystone/desktop run build`)
+# Frontend bundle artifacts (built by `pnpm --filter @keystave/desktop run build`)
 apps/desktop/dist/
 
 # Local debug vaults

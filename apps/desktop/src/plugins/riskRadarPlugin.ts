@@ -1,11 +1,11 @@
 import { Icons } from "../icons.ts";
 import type { WorkbenchSnapshot } from "../types.ts";
 import {
-  type KeystonePluginDefinition,
+  type KeystavePluginDefinition,
   type NodeRiskAssessment,
   type RiskEvaluationThresholds,
   type SidebarListItemSpec,
-  defineKeystonePlugin,
+  defineKeystavePlugin,
   escapePluginHtml,
 } from "./pluginContracts.ts";
 import {
@@ -22,7 +22,7 @@ export {
   type RiskEvaluationThresholds,
 };
 
-export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
+export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
   type RiskFilterMode = "all" | "stale" | "falsified" | "unverified" | "hubs";
   let activeRiskFilter: RiskFilterMode = "all";
   let showOnlyHighRiskInSidebar = false;
@@ -30,7 +30,7 @@ export function createRiskRadarExtensionPlugin(): KeystonePluginDefinition {
   let expandedAuditNodeId: string | null = null;
   let auditKpiFilter: "all" | "critical" | "warning" = "all";
 
-  return defineKeystonePlugin({
+  return defineKeystavePlugin({
     manifest: {
       id: "ext.risk-radar",
       name: { zh: "因果风险雷达 (Risk Radar)", en: "Causal Risk Radar" },

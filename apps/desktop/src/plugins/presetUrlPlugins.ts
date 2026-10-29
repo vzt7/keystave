@@ -1,16 +1,16 @@
 import type { NodeSpatialLayout } from "../types.ts";
 import {
-  type KeystonePluginDefinition,
+  type KeystavePluginDefinition,
   type SidebarListItemSpec,
-  defineKeystonePlugin,
+  defineKeystavePlugin,
   escapePluginHtml,
 } from "./pluginContracts.ts";
 import { evaluateSceneNodeDegrees } from "./vaultGraphIndex.ts";
 
-export function createDemoUrlCausalHeatmapPlugin(sourceUrl: string): KeystonePluginDefinition {
+export function createDemoUrlCausalHeatmapPlugin(sourceUrl: string): KeystavePluginDefinition {
   let heatmapEnabled = true;
 
-  return defineKeystonePlugin({
+  return defineKeystavePlugin({
     manifest: {
       id: "thirdparty.causal-heatmap",
       name: { zh: "因果密度热力叠层 (URL 插件)", en: "Causal Density Heatmap (URL Plugin)" },
@@ -145,8 +145,8 @@ export function createDemoUrlCausalHeatmapPlugin(sourceUrl: string): KeystonePlu
   });
 }
 
-export function createDemoUrlEvidenceMatrixPlugin(sourceUrl: string): KeystonePluginDefinition {
-  return defineKeystonePlugin({
+export function createDemoUrlEvidenceMatrixPlugin(sourceUrl: string): KeystavePluginDefinition {
+  return defineKeystavePlugin({
     manifest: {
       id: "thirdparty.evidence-matrix",
       name: { zh: "证据溯源矩阵 (URL 插件)", en: "Evidence Provenance Matrix (URL Plugin)" },
@@ -214,19 +214,19 @@ export function createDemoUrlEvidenceMatrixPlugin(sourceUrl: string): KeystonePl
   });
 }
 
-export function resolvePresetUrlPluginDefinition(trimmedUrl: string): KeystonePluginDefinition | null {
+export function resolvePresetUrlPluginDefinition(trimmedUrl: string): KeystavePluginDefinition | null {
   const lower = trimmedUrl.toLowerCase();
   if (
     lower.includes("evidence-matrix") ||
-    lower === "keystone://plugins/evidence-matrix.js" ||
-    lower === "keystone://demo/evidence-matrix"
+    lower === "keystave://plugins/evidence-matrix.js" ||
+    lower === "keystave://demo/evidence-matrix"
   ) {
     return createDemoUrlEvidenceMatrixPlugin(trimmedUrl);
   }
   if (
     lower.includes("causal-heatmap") ||
-    lower === "keystone://plugins/causal-heatmap.js" ||
-    lower === "keystone://demo/causal-heatmap"
+    lower === "keystave://plugins/causal-heatmap.js" ||
+    lower === "keystave://demo/causal-heatmap"
   ) {
     return createDemoUrlCausalHeatmapPlugin(trimmedUrl);
   }

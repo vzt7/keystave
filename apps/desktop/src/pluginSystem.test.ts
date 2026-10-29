@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   type PluginHostEnvironment,
-  KeystonePluginHost,
+  KeystavePluginHost,
   computeSnapshotCacheSignature,
   computeSnapshotStructuralHash,
   createBuiltinCorePlugins,
   createDemoUrlCausalHeatmapPlugin,
   createRiskRadarExtensionPlugin,
-  defineKeystonePlugin,
+  defineKeystavePlugin,
   escapePluginHtml,
   evaluatePluginSourceCode,
   evaluateSceneNodeDegrees,
@@ -16,20 +16,20 @@ import {
   formatPluginAgentMarkdownToHtml,
   getOrBuildVaultGraphIndex,
 } from "./pluginSystem.ts";
-import { KeystonePiAgentRuntime } from "./piAgentRuntime.ts";
+import { KeystavePiAgentRuntime } from "./piAgentRuntime.ts";
 import {
   applyLanguage,
   buildSlashPopoverItems,
   cycleSpatialLayoutAlgorithm,
   getLayoutDisplayLabel,
   getNodeTemporalPulseState,
-  initKeystonePluginSystem,
+  initKeystavePluginSystem,
   setSpatialLayoutAlgorithm,
 } from "./browserEntry.ts";
 import {
-  scanKeystoneLineTokens,
+  scanKeystaveLineTokens,
   setDynamicEditorTokenRules,
-} from "./codemirrorKeystonePlugin.ts";
+} from "./codemirrorKeystavePlugin.ts";
 import type { NodeSpatialLayout, WorkbenchSnapshot } from "./types.ts";
 
 function createMockSnapshot(): WorkbenchSnapshot {
@@ -159,10 +159,10 @@ function createMockEnvironment(snap: WorkbenchSnapshot): PluginHostEnvironment {
   };
 }
 
-test("KeystonePluginHost registers core and official plugins with slot mapping", async () => {
+test("KeystavePluginHost registers core and official plugins with slot mapping", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
 
   for (const p of createBuiltinCorePlugins()) {
     await host.registerPlugin(p, { forceEnable: true, trustTier: "builtin" });
@@ -210,10 +210,10 @@ test("KeystonePluginHost registers core and official plugins with slot mapping",
   assert.strictEqual(host.getPlugin("ext.risk-radar")?.enabled, true);
 });
 
-test("KeystonePluginHost enforces security gating on third-party URL plugins", async () => {
+test("KeystavePluginHost enforces security gating on third-party URL plugins", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
 
   assert.strictEqual(host.isThirdPartyEnabled(), false, "Third-party plugins must be disabled by default");
 
@@ -241,25 +241,25 @@ test("KeystonePluginHost enforces security gating on third-party URL plugins", a
 test("Preset URL routing distinguishes evidence-matrix vs causal-heatmap and supports ESM/CJS cachedSource", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
   await host.setThirdPartyEnabled(true);
 
-  const evidenceRec = await host.loadPluginFromUrl("keystone://plugins/evidence-matrix.js");
+  const evidenceRec = await host.loadPluginFromUrl("keystave://plugins/evidence-matrix.js");
   assert.strictEqual(
     evidenceRec.definition.manifest.id,
     "thirdparty.evidence-matrix",
-    "keystone://plugins/evidence-matrix.js must load thirdparty.evidence-matrix, not causal-heatmap",
+    "keystave://plugins/evidence-matrix.js must load thirdparty.evidence-matrix, not causal-heatmap",
   );
   assert.ok(
     host.sidebarTabs.has("evidence-matrix"),
     "Evidence Matrix sidebar tab must be registered",
   );
 
-  const heatmapRec = await host.loadPluginFromUrl("keystone://plugins/causal-heatmap.js");
+  const heatmapRec = await host.loadPluginFromUrl("keystave://plugins/causal-heatmap.js");
   assert.strictEqual(
     heatmapRec.definition.manifest.id,
     "thirdparty.causal-heatmap",
-    "keystone://plugins/causal-heatmap.js must load thirdparty.causal-heatmap",
+    "keystave://plugins/causal-heatmap.js must load thirdparty.causal-heatmap",
   );
   assert.ok(
     host.rightDrawerTabs.has("causal-heatmap"),
@@ -300,7 +300,7 @@ test("Preset URL routing distinguishes evidence-matrix vs causal-heatmap and sup
 test("Snapshot-level memoization caches risk assessments, node degrees, decorators, and card chips", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
   await host.registerPlugin(createRiskRadarExtensionPlugin(), {
     forceEnable: true,
     trustTier: "official",
@@ -336,7 +336,7 @@ test("Snapshot-level memoization caches risk assessments, node degrees, decorato
 test("All 5 newly wired extension slots (overview.kpi, doc.headerAction, sidebar.headerAction, agent.tool, canvas.layout) evaluate end-to-end", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
   await host.registerPlugin(createRiskRadarExtensionPlugin(), {
     forceEnable: true,
     trustTier: "official",
@@ -368,7 +368,7 @@ test("All 5 newly wired extension slots (overview.kpi, doc.headerAction, sidebar
 
   // 4. canvas.layout
   await host.registerPlugin(
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "ext.custom-spiral-layout",
         name: "Spiral Layout",
@@ -406,12 +406,12 @@ test("All 5 newly wired extension slots (overview.kpi, doc.headerAction, sidebar
 test("Multi-plugin spotlight ownership isolation and panel teardown lifecycle", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
 
   let pluginATeardownCalls = 0;
 
   await host.registerPlugin(
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "ext.plugin-a",
         name: "Plugin A",
@@ -437,7 +437,7 @@ test("Multi-plugin spotlight ownership isolation and panel teardown lifecycle", 
   );
 
   await host.registerPlugin(
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "ext.plugin-b",
         name: "Plugin B",
@@ -490,7 +490,7 @@ test("escapePluginHtml sanitizes script tags and attribute quotes", () => {
 test("15th extension slot (command) executes by ID and keyboard shortcut, and Risk Radar registers toggle-spotlight command", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
 
   await host.registerPlugin(createRiskRadarExtensionPlugin(), {
     forceEnable: true,
@@ -539,10 +539,10 @@ test("canvas.overlay under-nodes renders causal heatmap auras in 2D and 3D using
     polarity: "positive",
   });
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
   await host.setThirdPartyEnabled(true);
 
-  await host.registerPlugin(createDemoUrlCausalHeatmapPlugin("keystone://plugins/causal-heatmap.js"), {
+  await host.registerPlugin(createDemoUrlCausalHeatmapPlugin("keystave://plugins/causal-heatmap.js"), {
     forceEnable: true,
     trustTier: "third-party",
   });
@@ -589,10 +589,10 @@ test("canvas.overlay under-nodes renders causal heatmap auras in 2D and 3D using
   assert.strictEqual(drawnArcs[0].y, 200 + 41, "2D center Y must be wy + 41 via projectPoint");
 });
 
-test("EditorTokenRuleExtension colorHex propagates into scanKeystoneLineTokens and Risk Radar @risk(...) token", async () => {
+test("EditorTokenRuleExtension colorHex propagates into scanKeystaveLineTokens and Risk Radar @risk(...) token", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
 
   await host.registerPlugin(createRiskRadarExtensionPlugin(), {
     forceEnable: true,
@@ -613,7 +613,7 @@ test("EditorTokenRuleExtension colorHex propagates into scanKeystoneLineTokens a
     })),
   );
 
-  const tokens = scanKeystoneLineTokens("- [decision] #node-beta @risk(critical) Revert pricing", 0);
+  const tokens = scanKeystaveLineTokens("- [decision] #node-beta @risk(critical) Revert pricing", 0);
   const customTok = tokens.find((t) => t.label === "RISK · CRITICAL");
   assert.ok(customTok, "Must match @risk(critical) custom plugin token");
   assert.strictEqual(customTok?.colorHex, "#F59E0B", "Custom token must carry colorHex from plugin rule");
@@ -624,13 +624,13 @@ test("EditorTokenRuleExtension colorHex propagates into scanKeystoneLineTokens a
 test("Bridge events (onNodeHover, onTerritoryClick, onCameraDimensionChange, onTemporalChange) and reloadPlugin error capture", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
 
   const receivedEvents: string[] = [];
   let shouldThrowOnReload = false;
 
   await host.registerPlugin(
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "ext.event-listener-test",
         name: "Event Listener Test",
@@ -671,11 +671,11 @@ test("Bridge events (onNodeHover, onTerritoryClick, onCameraDimensionChange, onT
 });
 
 test("Round 3.1 & 3.2: CanvasBridge.pulseNodes composite key resolution and custom canvas.layout label/cycle/fallback", async () => {
-  const host = initKeystonePluginSystem();
+  const host = initKeystavePluginSystem();
 
   // Register a custom plugin that pulses a node and registers a custom layout algorithm
   await host.registerPlugin(
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "ext.round3-canvas-test",
         name: "Round 3 Canvas Test",
@@ -748,11 +748,11 @@ test("Round 3.3: EditorBridge.getActiveFile reads live unsaved content via getLi
   const env = createMockEnvironment(snap);
   env.getLiveActiveFileContent = () => liveBufferContent;
 
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
   let capturedFromBridge = "";
 
   await host.registerPlugin(
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "ext.live-editor-test",
         name: "Live Editor Test",
@@ -781,7 +781,7 @@ test("Round 3.3: EditorBridge.getActiveFile reads live unsaved content via getLi
   );
 });
 
-test("Round 3.4: Plugin agent.tool bridges to KeystonePiAgentRuntime and formatPluginAgentMarkdownToHtml formats #node-id & escapes XSS", async () => {
+test("Round 3.4: Plugin agent.tool bridges to KeystavePiAgentRuntime and formatPluginAgentMarkdownToHtml formats #node-id & escapes XSS", async () => {
   const formatted = formatPluginAgentMarkdownToHtml(
     "### Audit <script>alert(1)</script>\n- **#node-alpha** (`RISK 82`): Stale cascade from #node-beta",
   );
@@ -792,7 +792,7 @@ test("Round 3.4: Plugin agent.tool bridges to KeystonePiAgentRuntime and formatP
     "Standalone #node-id tokens must be wrapped in <code>#node-id</code> for linkifyAgentRefs",
   );
 
-  const runtime = new KeystonePiAgentRuntime({
+  const runtime = new KeystavePiAgentRuntime({
     getVaultContext: () => ({
       project_id: "proj-mock",
       project_name: "Mock Project",
@@ -825,7 +825,7 @@ test("Round 3.4: Plugin agent.tool bridges to KeystonePiAgentRuntime and formatP
 
   assert.ok(
     runtime.getRegisteredToolNames().includes("audit_causal_risk"),
-    "KeystonePiAgentRuntime must include dynamically registered plugin tools",
+    "KeystavePiAgentRuntime must include dynamically registered plugin tools",
   );
 
   const turnRes = await runtime.runPrompt("Please run audit_causal_risk on #node-beta");
@@ -1005,11 +1005,11 @@ test("Round 3.5 & 3.6: DOM slots i18n update, deterministic tab order sorting, a
     let currentLang: "zh" | "en" = "zh";
     const env = createMockEnvironment(snap);
     env.getLang = () => currentLang;
-    const host = new KeystonePluginHost(env);
+    const host = new KeystavePluginHost(env);
 
     // Register order=60 first, then order=25 second -> verify ribbon buttons are sorted [25, 60]
     await host.registerPlugin(
-      defineKeystonePlugin({
+      defineKeystavePlugin({
         manifest: {
           id: "ext.order-60",
           name: "Order 60",
@@ -1053,7 +1053,7 @@ test("Round 3.5 & 3.6: DOM slots i18n update, deterministic tab order sorting, a
     );
 
     await host.registerPlugin(
-      defineKeystonePlugin({
+      defineKeystavePlugin({
         manifest: {
           id: "ext.order-25",
           name: "Order 25",
@@ -1129,7 +1129,7 @@ test("Round 3.5 & 3.6: DOM slots i18n update, deterministic tab order sorting, a
 test("Round 3.7: Risk Radar plugin resets closure state on deactivate and resyncs spotlight ownership", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
 
   await host.registerPlugin(createRiskRadarExtensionPlugin(), {
     forceEnable: true,
@@ -1147,7 +1147,7 @@ test("Round 3.7: Risk Radar plugin resets closure state on deactivate and resync
 
   // Another plugin steals the spotlight
   await host.registerPlugin(
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "ext.spotlight-stealer",
         name: "Spotlight Stealer",
@@ -1200,7 +1200,7 @@ test("Round 4.1 & 4.4: EditorBridge controlled write methods (replaceActiveFileB
     slotChangeCalls++;
   };
 
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
 
   // Batch-register all builtin + official plugins synchronously
   host.registerBuiltinPlugins([...createBuiltinCorePlugins(), createRiskRadarExtensionPlugin()]);
@@ -1223,7 +1223,7 @@ test("Round 4.1 & 4.4: EditorBridge controlled write methods (replaceActiveFileB
   let observedFileBefore = "";
   let observedFileAfter = "";
   host.registerBuiltinPlugin(
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "ext.editor-writer",
         name: "Editor Writer",
@@ -1265,12 +1265,12 @@ test("Round 4.2: matchAndExecuteShortcut supports macOS Option/Alt key `ev.code`
   env.activateRightDrawerTab = (tabId) => {
     activatedRightTab = tabId;
   };
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
 
   let ranMacAltCmd = false;
   host.registerBuiltinPlugins([
     createRiskRadarExtensionPlugin(),
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "ext.shortcut-guard",
         name: "Shortcut Guard",
@@ -1416,11 +1416,11 @@ test("Round 4.3, 4.5 & 4.6: #settings-layout-select DOM sync, buildSlashPopoverI
   };
 
   try {
-    const host = initKeystonePluginSystem();
+    const host = initKeystavePluginSystem();
     const prevVersion = host.getRegistryVersion();
 
     await host.registerPlugin(
-      defineKeystonePlugin({
+      defineKeystavePlugin({
         manifest: {
           id: "ext.round4-suite",
           name: "Round 4 Suite",
@@ -1502,13 +1502,13 @@ test("Round 4.3, 4.5 & 4.6: #settings-layout-select DOM sync, buildSlashPopoverI
 test("Round 5.1 & 5.2: Manifest slot capability enforcement, protected core slot IDs, and cross-plugin collision & ownership-safe disposal", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
   host.registerBuiltinPlugins(createBuiltinCorePlugins());
   await host.setThirdPartyEnabled(true);
 
   // 1. Third-party plugin attempting to register an undeclared slot (`agent.tool` when only `sidebar.tab` is declared)
   const undeclaredRec = await host.registerPlugin(
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "thirdparty.undeclared-slot",
         name: "Undeclared Slot",
@@ -1536,7 +1536,7 @@ test("Round 5.1 & 5.2: Manifest slot capability enforcement, protected core slot
 
   // 2. Third-party plugin attempting to overwrite a protected core slot ID (`docs`)
   const hijackCoreRec = await host.registerPlugin(
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "thirdparty.hijack-core",
         name: "Hijack Core",
@@ -1568,7 +1568,7 @@ test("Round 5.1 & 5.2: Manifest slot capability enforcement, protected core slot
 
   // 3. Cross-plugin slot ID collision & ownership-safe disposal
   await host.registerPlugin(
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "ext.owner-a",
         name: "Owner A",
@@ -1588,7 +1588,7 @@ test("Round 5.1 & 5.2: Manifest slot capability enforcement, protected core slot
   assert.strictEqual(host.sidebarTabs.get("custom-tab-1")?.pluginId, "ext.owner-a");
 
   const collidingRec = await host.registerPlugin(
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "ext.colliding-b",
         name: "Colliding B",
@@ -1647,13 +1647,13 @@ test("Round 5.3, 5.4 & 5.5: VaultBridge (ctx.vault) graph queries, declarative s
       branch_id: "main",
     });
     const env = createMockEnvironment(snap);
-    const host = new KeystonePluginHost(env);
+    const host = new KeystavePluginHost(env);
 
     let vaultQuerySummary = "";
     let observedSettingChange = "";
 
     await host.registerPlugin(
-      defineKeystonePlugin({
+      defineKeystavePlugin({
         manifest: {
           id: "ext.vault-and-settings",
           name: "Vault & Settings",
@@ -1707,11 +1707,11 @@ test("Round 5.3, 5.4 & 5.5: VaultBridge (ctx.vault) graph queries, declarative s
 
     // Verify storage keys exist before uninstall and are garbage-collected upon uninstall
     assert.ok(
-      Array.from(memStore.keys()).some((k) => k.startsWith("keystone_plugin_kv::ext.vault-and-settings::")),
+      Array.from(memStore.keys()).some((k) => k.startsWith("keystave_plugin_kv::ext.vault-and-settings::")),
     );
     await host.uninstallPlugin("ext.vault-and-settings");
     assert.strictEqual(
-      Array.from(memStore.keys()).some((k) => k.startsWith("keystone_plugin_kv::ext.vault-and-settings::")),
+      Array.from(memStore.keys()).some((k) => k.startsWith("keystave_plugin_kv::ext.vault-and-settings::")),
       false,
       "uninstallPlugin must garbage-collect all plugin-scoped localStorage keys",
     );
@@ -1719,7 +1719,7 @@ test("Round 5.3, 5.4 & 5.5: VaultBridge (ctx.vault) graph queries, declarative s
     // Test 120fps Runtime Fault Circuit Breaker: plugin decorator throwing 3 consecutive times is automatically quarantined
     let throwCount = 0;
     await host.registerPlugin(
-      defineKeystonePlugin({
+      defineKeystavePlugin({
         manifest: {
           id: "ext.faulty-decorator",
           name: "Faulty Decorator",
@@ -1774,12 +1774,12 @@ test("Round 5.3, 5.4 & 5.5: VaultBridge (ctx.vault) graph queries, declarative s
 test("Round 6.1: Inter-plugin dependency DAG (manifest.dependencies), cascade deactivation, and typed Service Registry (ctx.registerService / ctx.getService)", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
 
   let consumedServiceResult = 0;
 
   // 1. Registering Consumer B before Provider A is installed must fail with [Missing Dependency]
-  const consumerDef = defineKeystonePlugin({
+  const consumerDef = defineKeystavePlugin({
     manifest: {
       id: "ext.consumer-b",
       name: "Consumer B",
@@ -1810,7 +1810,7 @@ test("Round 6.1: Inter-plugin dependency DAG (manifest.dependencies), cascade de
 
   // 2. Register Provider A (which registers 'provider-a.calc' service), then reload Consumer B
   await host.registerPlugin(
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "ext.provider-a",
         name: "Provider A",
@@ -1850,12 +1850,12 @@ test("Round 6.1: Inter-plugin dependency DAG (manifest.dependencies), cascade de
 test("Round 6.2: ESM import/named-export transpiler, activationTimeoutMs guard, and O(1) VaultGraphIndex extended filters", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
   await host.setThirdPartyEnabled(true);
 
-  // 1. Evaluate a plugin written with standard ESM `import { ... } from "@keystone/plugin-sdk"` and named exports
+  // 1. Evaluate a plugin written with standard ESM `import { ... } from "@keystave/plugin-sdk"` and named exports
   const esmNamedSource = `
-    import { defineKeystonePlugin, Icons, escapePluginHtml } from "@keystone/plugin-sdk";
+    import { defineKeystavePlugin, Icons, escapePluginHtml } from "@keystave/plugin-sdk";
     export const manifest = {
       id: "thirdparty.esm-named",
       name: "ESM Named Plugin",
@@ -1894,7 +1894,7 @@ test("Round 6.2: ESM import/named-export transpiler, activationTimeoutMs guard, 
 
   // 2. Verify activationTimeoutMs prevents hung async activate(ctx) from deadlocking the host
   const hungRec = await host.registerPlugin(
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "thirdparty.hung-plugin",
         name: "Hung Plugin",
@@ -1946,7 +1946,7 @@ test("Round 7.1: Full-graph FNV-1a structural checksum invalidates caches on mid
   });
 
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
   await host.registerPlugin(createRiskRadarExtensionPlugin(), {
     forceEnable: true,
     trustTier: "official",
@@ -1982,13 +1982,13 @@ test("Round 7.1: Full-graph FNV-1a structural checksum invalidates caches on mid
 test("Round 7.2: Disposed-context quarantine prevents timed-out or deactivated async zombie continuations from mutating host state", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
   await host.setThirdPartyEnabled(true);
 
   let capturedZombieCtx: any = null;
 
   const zombieRec = await host.registerPlugin(
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "thirdparty.zombie-async",
         name: "Zombie Async Plugin",
@@ -2073,10 +2073,10 @@ test("Round 7.2: Disposed-context quarantine prevents timed-out or deactivated a
 test("Round 7.3: Bi-directional dependency DAG automatically cascade-reactivates standby dependents and topologically sorts registerBuiltinPlugins", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
 
   // 1. Pass [Consumer, Provider] in reverse order to registerBuiltinPlugins -> topological sort must activate Provider first, then Consumer
-  const consumerBuiltin = defineKeystonePlugin({
+  const consumerBuiltin = defineKeystavePlugin({
     manifest: {
       id: "ext.topo-consumer",
       name: "Topo Consumer",
@@ -2096,7 +2096,7 @@ test("Round 7.3: Bi-directional dependency DAG automatically cascade-reactivates
     },
   });
 
-  const providerBuiltin = defineKeystonePlugin({
+  const providerBuiltin = defineKeystavePlugin({
     manifest: {
       id: "ext.topo-provider",
       name: "Topo Provider",
@@ -2162,7 +2162,7 @@ test("Round 7.4: Host-managed executeSlashCommand, async tool/command fault circ
   try {
     const snap = createMockSnapshot();
     const env = createMockEnvironment(snap);
-    const host = new KeystonePluginHost(env);
+    const host = new KeystavePluginHost(env);
     await host.registerPlugin(createRiskRadarExtensionPlugin(), {
       forceEnable: true,
       trustTier: "official",
@@ -2197,7 +2197,7 @@ test("Round 7.4: Host-managed executeSlashCommand, async tool/command fault circ
 
     // 3. Verify faulty async slash command trips circuit breaker after 3 consecutive errors
     await host.registerPlugin(
-      defineKeystonePlugin({
+      defineKeystavePlugin({
         manifest: {
           id: "ext.faulty-slash",
           name: "Faulty Slash Plugin",
@@ -2217,7 +2217,7 @@ test("Round 7.4: Host-managed executeSlashCommand, async tool/command fault circ
       }),
     );
 
-    for (let i = 0; i < KeystonePluginHost.MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK; i++) {
+    for (let i = 0; i < KeystavePluginHost.MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK; i++) {
       const r = await host.executeSlashCommand("/crash", "");
       assert.strictEqual(r.executed, true);
       assert.ok(r.error?.includes("Slash boom"));
@@ -2260,7 +2260,7 @@ test("Round 8: Third-party spoofing protection, deactivate timeout guard, circui
   try {
     const snap = createMockSnapshot();
     const env = createMockEnvironment(snap);
-    const host = new KeystonePluginHost(env);
+    const host = new KeystavePluginHost(env);
     host.registerBuiltinPlugins([...createBuiltinCorePlugins(), createRiskRadarExtensionPlugin()]);
     await host.setThirdPartyEnabled(true);
 
@@ -2268,7 +2268,7 @@ test("Round 8: Third-party spoofing protection, deactivate timeout guard, circui
     await assert.rejects(
       async () => {
         await host.registerPlugin(
-          defineKeystonePlugin({
+          defineKeystavePlugin({
             manifest: {
               id: "builtin.spoofed",
               name: "Spoofed Builtin",
@@ -2288,7 +2288,7 @@ test("Round 8: Third-party spoofing protection, deactivate timeout guard, circui
     await assert.rejects(
       async () => {
         await host.registerPlugin(
-          defineKeystonePlugin({
+          defineKeystavePlugin({
             manifest: {
               id: "ext.risk-radar",
               name: "Spoofed Official",
@@ -2307,7 +2307,7 @@ test("Round 8: Third-party spoofing protection, deactivate timeout guard, circui
 
     // 2. Deactivation timeout guard prevents a hung `deactivate()` from deadlocking uninstall/disable
     await host.registerPlugin(
-      defineKeystonePlugin({
+      defineKeystavePlugin({
         manifest: {
           id: "thirdparty.hung-deactivate",
           name: "Hung Deactivate Plugin",
@@ -2339,7 +2339,7 @@ test("Round 8: Third-party spoofing protection, deactivate timeout guard, circui
     // 3. Circuit breaker cascade-suspends dependent plugins to 'standby', and reloadPlugin self-heals both
     let providerShouldThrow = true;
     await host.registerPlugin(
-      defineKeystonePlugin({
+      defineKeystavePlugin({
         manifest: {
           id: "ext.cb-provider",
           name: "CB Provider",
@@ -2359,7 +2359,7 @@ test("Round 8: Third-party spoofing protection, deactivate timeout guard, circui
     );
 
     await host.registerPlugin(
-      defineKeystonePlugin({
+      defineKeystavePlugin({
         manifest: {
           id: "ext.cb-consumer",
           name: "CB Consumer",
@@ -2382,7 +2382,7 @@ test("Round 8: Third-party spoofing protection, deactivate timeout guard, circui
     assert.strictEqual(host.getPlugin("ext.cb-consumer")?.active, true);
 
     // Trigger 3 consecutive event listener faults on `ext.cb-provider`
-    for (let i = 0; i < KeystonePluginHost.MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK; i++) {
+    for (let i = 0; i < KeystavePluginHost.MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK; i++) {
       host.emitGraphChange(snap);
     }
 
@@ -2410,7 +2410,7 @@ test("Round 8: Third-party spoofing protection, deactivate timeout guard, circui
 
     // 4. Out-of-order third-party dependency chain restoration in `restorePersistedThirdPartyPlugins`
     const childCode = `
-      export default defineKeystonePlugin({
+      export default defineKeystavePlugin({
         manifest: {
           id: "thirdparty.dep-child",
           name: "Dep Child",
@@ -2427,7 +2427,7 @@ test("Round 8: Third-party spoofing protection, deactivate timeout guard, circui
       });
     `;
     const parentCode = `
-      export default defineKeystonePlugin({
+      export default defineKeystavePlugin({
         manifest: {
           id: "thirdparty.dep-parent",
           name: "Dep Parent",
@@ -2443,7 +2443,7 @@ test("Round 8: Third-party spoofing protection, deactivate timeout guard, circui
 
     // Persist child BEFORE parent in `installedThirdPartyUrls`
     mockStore.set(
-      "keystone_plugin_registry_v1",
+      "keystave_plugin_registry_v1",
       JSON.stringify({
         thirdPartyEnabled: true,
         enabledMap: {
@@ -2475,7 +2475,7 @@ test("Round 8: Third-party spoofing protection, deactivate timeout guard, circui
       }),
     );
 
-    const restoredHost = new KeystonePluginHost(env);
+    const restoredHost = new KeystavePluginHost(env);
     await restoredHost.restorePersistedThirdPartyPlugins();
     assert.strictEqual(
       restoredHost.getPlugin("thirdparty.dep-parent")?.active,
@@ -2504,7 +2504,7 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
     sources: [],
   });
   const env = createMockEnvironment(snap);
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
   await host.registerPlugin(createRiskRadarExtensionPlugin(), {
     forceEnable: true,
     trustTier: "official",

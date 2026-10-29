@@ -15,7 +15,7 @@ pub use ast::{
     CaseFrontmatter, CaseMetaPatch, EdgePolarity, EdgeRelation, InlineEdgeGroup, NodeStatus,
     ParsedCaseDoc, ParsedPrinciplesDoc, PrincipleItem, ResolvedGraphEdge, UpsertNodeInput,
 };
-pub use error::{KeystoneError, Result};
+pub use error::{KeystaveError, Result};
 pub use graph::{
     BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint, GraphDb,
     InvalidateRequest, InvalidateResponse, MatchedPrinciple, MutationRecord, OverviewResponse,

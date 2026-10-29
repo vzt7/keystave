@@ -97,13 +97,13 @@ export function renderPiToolTraceBlockHtml(
   </pi-tool-message>`;
 }
 
-// Register default Keystone Bi-Temporal Tool Renderers
-registerToolRenderer("keystone_upsert", ({ details, lang, escapeHtml }) => {
+// Register default Keystave Bi-Temporal Tool Renderers
+registerToolRenderer("keystave_upsert", ({ details, lang, escapeHtml }) => {
   if (details?.kind !== "upsert_diff" && details?.kind !== "write_diff") return "";
   const file = details.diffFile || details.filePath || "cases/active.md";
   const line = details.diffLine || details.diffCode || "";
   if (!line) return "";
-  return `<div class="ap-card tone-gold" data-pi-tool-renderer="keystone_upsert">
+  return `<div class="ap-card tone-gold" data-pi-tool-renderer="keystave_upsert">
     <div class="ap-card-head">
       <span class="ap-card-title">${Icons.edit}<span>${escapeHtml(file)}</span></span>
       <span class="ap-card-meta">${lang === "en" ? "Lossless AST Weave · SQLite <5ms" : "AST 无损织入 · SQLite <5ms"}</span>
@@ -112,12 +112,12 @@ registerToolRenderer("keystone_upsert", ({ details, lang, escapeHtml }) => {
   </div>`;
 });
 
-registerToolRenderer("keystone_branch_what_if", ({ details, lang, escapeHtml }) => {
+registerToolRenderer("keystave_branch_what_if", ({ details, lang, escapeHtml }) => {
   if (details?.kind !== "what_if_proposal" || !details.branchSlug) return "";
   const slug = details.branchSlug.startsWith("what-if/")
     ? details.branchSlug
     : `what-if/${details.branchSlug}`;
-  return `<div class="ap-card tone-indigo" data-pi-tool-renderer="keystone_branch_what_if">
+  return `<div class="ap-card tone-indigo" data-pi-tool-renderer="keystave_branch_what_if">
     <div class="ap-card-head">
       <span class="ap-card-title">${Icons.gitBranch}<span>${lang === "en" ? "What-If proposal" : "What-If 分支提案"}</span></span>
       <span class="ap-card-meta">${escapeHtml(slug)}</span>
@@ -126,9 +126,9 @@ registerToolRenderer("keystone_branch_what_if", ({ details, lang, escapeHtml }) 
   </div>`;
 });
 
-registerToolRenderer("keystone_distill_principle", ({ details, lang, escapeHtml }) => {
+registerToolRenderer("keystave_distill_principle", ({ details, lang, escapeHtml }) => {
   if (details?.kind !== "principle_draft" || !details.principleTitle) return "";
-  return `<div class="ap-card tone-emerald" data-pi-tool-renderer="keystone_distill_principle">
+  return `<div class="ap-card tone-emerald" data-pi-tool-renderer="keystave_distill_principle">
     <div class="ap-card-head">
       <span class="ap-card-title">${Icons.scale}<span>${lang === "en" ? "Principle draft" : "原则草案"}</span></span>
       <span class="ap-card-meta">principles/core-principles.md</span>

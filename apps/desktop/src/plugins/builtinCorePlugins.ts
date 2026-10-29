@@ -1,4 +1,4 @@
-import { type KeystonePluginDefinition, defineKeystonePlugin } from "./pluginContracts.ts";
+import { type KeystavePluginDefinition, defineKeystavePlugin } from "./pluginContracts.ts";
 
 export const BUILTIN_STATIC_SLOT_IDS = new Set([
   "docs",
@@ -10,9 +10,9 @@ export const BUILTIN_STATIC_SLOT_IDS = new Set([
   "agent",
 ]);
 
-export function createBuiltinCorePlugins(): KeystonePluginDefinition[] {
+export function createBuiltinCorePlugins(): KeystavePluginDefinition[] {
   return [
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "builtin.docs",
         name: { zh: "库文件资源树", en: "Vault Documents Tree" },
@@ -37,7 +37,7 @@ export function createBuiltinCorePlugins(): KeystonePluginDefinition[] {
       },
     }),
 
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "builtin.entities",
         name: { zh: "跨案实体轨迹", en: "Entity Trajectory" },
@@ -62,7 +62,7 @@ export function createBuiltinCorePlugins(): KeystonePluginDefinition[] {
       },
     }),
 
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "builtin.mutations",
         name: { zh: "变更历史与无损回滚", en: "Mutation History & Diff" },
@@ -87,7 +87,7 @@ export function createBuiltinCorePlugins(): KeystonePluginDefinition[] {
       },
     }),
 
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "builtin.timeline",
         name: { zh: "双时态时间轴回溯", en: "Bi-Temporal Scrubber" },
@@ -112,7 +112,7 @@ export function createBuiltinCorePlugins(): KeystonePluginDefinition[] {
       },
     }),
 
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "builtin.what-if",
         name: { zh: "平行推演沙盒 (What-If)", en: "Counterfactual What-If Sandbox" },
@@ -137,7 +137,7 @@ export function createBuiltinCorePlugins(): KeystonePluginDefinition[] {
       },
     }),
 
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "builtin.doc-editor",
         name: { zh: "双时态文档编辑器", en: "Bi-Temporal Markdown Editor" },
@@ -162,7 +162,7 @@ export function createBuiltinCorePlugins(): KeystonePluginDefinition[] {
       },
     }),
 
-    defineKeystonePlugin({
+    defineKeystavePlugin({
       manifest: {
         id: "builtin.agent-copilot",
         name: { zh: "AI 助手与 MCP 枢纽", en: "AI Copilot & MCP Hub" },

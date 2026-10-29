@@ -102,7 +102,7 @@ impl VisualTheme {
     pub fn load_from_vault(vault_root: &Path, theme_id: &str) -> Result<Self> {
         let mut base = Self::builtin(theme_id);
         let yml_path = vault_root
-            .join(".keystone")
+            .join(".keystave")
             .join("themes")
             .join(format!("{theme_id}.yml"));
         if yml_path.exists() {

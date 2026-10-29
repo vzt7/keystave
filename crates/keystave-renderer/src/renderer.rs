@@ -4,7 +4,7 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3 as GVec3;
-use keystone_core::{SceneLayout, ViewportDimension};
+use keystave_core::{SceneLayout, ViewportDimension};
 use serde::{Deserialize, Serialize};
 use wgpu::util::DeviceExt;
 
@@ -56,7 +56,7 @@ pub struct FrameRenderTelemetry {
     pub active_dimension: ViewportDimension,
 }
 
-pub struct KeystoneWgpuRenderer {
+pub struct KeystaveWgpuRenderer {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     device: wgpu::Device,
@@ -82,7 +82,7 @@ pub struct KeystoneWgpuRenderer {
     height: u32,
 }
 
-impl KeystoneWgpuRenderer {
+impl KeystaveWgpuRenderer {
     pub fn new_offscreen(width: u32, height: u32) -> Result<Self> {
         pollster::block_on(Self::new_offscreen_async(width, height))
     }
@@ -108,7 +108,7 @@ impl KeystoneWgpuRenderer {
         let (device, queue) = adapter
             .request_device(
                 &wgpu::DeviceDescriptor {
-                    label: Some("keystone-wgpu-device"),
+                    label: Some("keystave-wgpu-device"),
                     required_features: wgpu::Features::empty(),
                     required_limits: wgpu::Limits::default(),
                     memory_hints: wgpu::MemoryHints::Performance,
@@ -140,20 +140,20 @@ impl KeystoneWgpuRenderer {
         };
 
         let uniform_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("keystone-scene-uniforms"),
+            label: Some("keystave-scene-uniforms"),
             contents: bytemuck::bytes_of(&initial_uniforms),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
 
         let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("keystone-scene-vertices"),
+            label: Some("keystave-scene-vertices"),
             size: (MAX_VERTICES * std::mem::size_of::<GpuVertex>()) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
         let atlas_texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("keystone-card-atlas-texture"),
+            label: Some("keystave-card-atlas-texture"),
             size: wgpu::Extent3d {
                 width: ATLAS_WIDTH,
                 height: ATLAS_HEIGHT,
@@ -169,7 +169,7 @@ impl KeystoneWgpuRenderer {
         let atlas_view = atlas_texture.create_view(&wgpu::TextureViewDescriptor::default());
 
         let atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("keystone-card-atlas-sampler"),
+            label: Some("keystave-card-atlas-sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             address_mode_w: wgpu::AddressMode::ClampToEdge,
@@ -181,7 +181,7 @@ impl KeystoneWgpuRenderer {
 
         let target_format = wgpu::TextureFormat::Rgba8Unorm;
         let offscreen_color_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("keystone-offscreen-scene-tex"),
+            label: Some("keystave-offscreen-scene-tex"),
             size: wgpu::Extent3d {
                 width,
                 height,
@@ -198,7 +198,7 @@ impl KeystoneWgpuRenderer {
             offscreen_color_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
         let final_target_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("keystone-final-target-tex"),
+            label: Some("keystave-final-target-tex"),
             size: wgpu::Extent3d {
                 width,
                 height,
@@ -215,7 +215,7 @@ impl KeystoneWgpuRenderer {
             final_target_tex.create_view(&wgpu::TextureViewDescriptor::default());
 
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("keystone-shared-bgl"),
+            label: Some("keystave-shared-bgl"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
@@ -247,7 +247,7 @@ impl KeystoneWgpuRenderer {
         });
 
         let scene_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("keystone-scene-bg"),
+            label: Some("keystave-scene-bg"),
             layout: &bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -266,7 +266,7 @@ impl KeystoneWgpuRenderer {
         });
 
         let post_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("keystone-post-bg"),
+            label: Some("keystave-post-bg"),
             layout: &bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
@@ -285,18 +285,18 @@ impl KeystoneWgpuRenderer {
         });
 
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("keystone-pipeline-layout"),
+            label: Some("keystave-pipeline-layout"),
             bind_group_layouts: &[&bind_group_layout],
             push_constant_ranges: &[],
         });
 
         let scene_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("keystone-scene-shader"),
+            label: Some("keystave-scene-shader"),
             source: wgpu::ShaderSource::Wgsl(SCENE_SHADER_WGSL.into()),
         });
 
         let post_shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("keystone-post-shader"),
+            label: Some("keystave-post-shader"),
             source: wgpu::ShaderSource::Wgsl(POST_PROCESS_SHADER_WGSL.into()),
         });
 
@@ -328,7 +328,7 @@ impl KeystoneWgpuRenderer {
         };
 
         let scene_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("keystone-unified-scene-pipeline"),
+            label: Some("keystave-unified-scene-pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &scene_shader,
@@ -357,7 +357,7 @@ impl KeystoneWgpuRenderer {
         });
 
         let post_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("keystone-post-process-pipeline"),
+            label: Some("keystave-post-process-pipeline"),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &post_shader,
@@ -435,7 +435,7 @@ impl KeystoneWgpuRenderer {
     ) -> wgpu::RenderPipeline {
         self.device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some("keystone-surface-present-pipeline"),
+                label: Some("keystave-surface-present-pipeline"),
                 layout: Some(&self.pipeline_layout),
                 vertex: wgpu::VertexState {
                     module: &self.post_shader,
@@ -473,11 +473,11 @@ impl KeystoneWgpuRenderer {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("keystone-surface-present-encoder"),
+                label: Some("keystave-surface-present-encoder"),
             });
         {
             let mut ppass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("keystone-surface-present-pass"),
+                label: Some("keystave-surface-present-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: surface_view,
                     resolve_target: None,
@@ -803,14 +803,14 @@ impl KeystoneWgpuRenderer {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("keystone-frame-encoder"),
+                label: Some("keystave-frame-encoder"),
             });
 
         // Execute Unified Scene Render Pass (Slabs + Curves + Ribbons + 3D Sculptural Meshes + Card Texture Quads)
         {
             let bg = self.theme.background_color;
             let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("keystone-unified-scene-pass"),
+                label: Some("keystave-unified-scene-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &self.offscreen_color_view,
                     resolve_target: None,
@@ -839,7 +839,7 @@ impl KeystoneWgpuRenderer {
         // Execute Pass 4: Cinematic Post-Processing (Bloom + Bokeh DOF + ACES Tone Mapping)
         {
             let mut ppass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("keystone-post-process-pass"),
+                label: Some("keystave-post-process-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &self.final_target_view,
                     resolve_target: None,

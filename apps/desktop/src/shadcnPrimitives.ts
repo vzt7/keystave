@@ -1,6 +1,6 @@
 /**
- * Keystone Base UI Primitive System — Built on `shadcn/ui` architecture (`data-slot` + CSS custom
- * properties + `cva`-style variant contracts) and customized for Keystone's **Editorial Obsidian**
+ * Keystave Base UI Primitive System — Built on `shadcn/ui` architecture (`data-slot` + CSS custom
+ * properties + `cva`-style variant contracts) and customized for Keystave's **Editorial Obsidian**
  * design system (`DESIGN.md`).
  *
  * Key Invariants:

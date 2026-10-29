@@ -14,7 +14,7 @@ import type {
   DisposableStore,
   DocHeaderActionExtension,
   EditorTokenRuleExtension,
-  KeystonePluginManifest,
+  KeystavePluginManifest,
   OverviewKpiExtension,
   PluginSlotKind,
   PluginSlotTypeMap,
@@ -93,7 +93,7 @@ export class PluginSlotRegistry {
   }
 
   registerSlot<K extends PluginSlotKind>(
-    manifest: KeystonePluginManifest,
+    manifest: KeystavePluginManifest,
     store: DisposableStore,
     slot: K,
     key: string,
@@ -235,14 +235,14 @@ export class PluginEventBus {
             if (entry.pluginId) {
               this.onPluginError?.(entry.pluginId, `event.${String(event)}`, err);
             }
-            console.warn(`[KeystonePluginHost] Async ${String(event)} listener error:`, err);
+            console.warn(`[KeystavePluginHost] Async ${String(event)} listener error:`, err);
           });
         }
       } catch (err) {
         if (entry.pluginId) {
           this.onPluginError?.(entry.pluginId, `event.${String(event)}`, err);
         }
-        console.warn(`[KeystonePluginHost] ${String(event)} listener error:`, err);
+        console.warn(`[KeystavePluginHost] ${String(event)} listener error:`, err);
       }
     }
   }

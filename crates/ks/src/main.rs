@@ -4,13 +4,13 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::{Parser, Subcommand};
-use keystone_core::Vault;
+use keystave_core::Vault;
 
 #[derive(Debug, Parser)]
 #[command(
     name = "ks",
     version,
-    about = "Keystone CLI & Bi-Temporal Case Vault MCP Server"
+    about = "Keystave CLI & Bi-Temporal Case Vault MCP Server"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -19,7 +19,7 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-    /// Initialize a new Keystone Vault directory with default modes, themes, and sample case
+    /// Initialize a new Keystave Vault directory with default modes, themes, and sample case
     Init {
         /// Target vault path
         #[arg(default_value = ".")]
@@ -27,25 +27,25 @@ enum Commands {
     },
     /// Show global Vault status, case counts, @entity trajectories, and recent mutations
     Status {
-        /// Path to the Keystone Vault
+        /// Path to the Keystave Vault
         #[arg(long, default_value = ".")]
         vault: PathBuf,
     },
-    /// Cold-rebuild .keystone/graph.sqlite 100% deterministically from Markdown files
+    /// Cold-rebuild .keystave/graph.sqlite 100% deterministically from Markdown files
     Rebuild {
-        /// Path to the Keystone Vault
+        /// Path to the Keystave Vault
         #[arg(long, default_value = ".")]
         vault: PathBuf,
     },
     /// Revert the most recent mutation from mutation_log byte-for-byte
     Undo {
-        /// Path to the Keystone Vault
+        /// Path to the Keystave Vault
         #[arg(long, default_value = ".")]
         vault: PathBuf,
     },
     /// Start the headless MCP server over stdio
     Mcp {
-        /// Path to the Keystone Vault
+        /// Path to the Keystave Vault
         #[arg(long, default_value = ".")]
         vault: PathBuf,
     },
@@ -59,7 +59,7 @@ fn main() -> Result<()> {
             let vault = Vault::init(&path)?;
             let overview = vault.overview()?;
             println!(
-                "Initialized Keystone Vault at {}\n  Cases: {}, Active Nodes: {}, Falsified: {}, Principles: {}",
+                "Initialized Keystave Vault at {}\n  Cases: {}, Active Nodes: {}, Falsified: {}, Principles: {}",
                 vault.root().display(),
                 overview.total_cases,
                 overview.active_nodes,

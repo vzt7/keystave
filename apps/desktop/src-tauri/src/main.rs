@@ -7,11 +7,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use anyhow::Result;
-use keystone_core::{
+use keystave_core::{
     BranchWhatIfRequest, CaseMetaPatch, InvalidateRequest, UpsertCaseRequest, UpsertNodeInput,
     Vault,
 };
-use keystone_desktop_tauri::TauriHostBridge;
+use keystave_desktop_tauri::TauriHostBridge;
 use serde_json::{json, Value};
 #[cfg(target_os = "macos")]
 use tao::platform::macos::{ActivationPolicy, EventLoopExtMacOS, EventLoopWindowTargetExtMacOS};
@@ -147,7 +147,7 @@ fn main() -> Result<()> {
     ensure_rich_demo_vault(&vault_path)?;
 
     if run_stdio_mcp {
-        return keystone_core::run_mcp_stdio(&vault_path);
+        return keystave_core::run_mcp_stdio(&vault_path);
     }
 
     let bridge = Arc::new(TauriHostBridge::open_or_init(&vault_path, 1440, 900)?);
@@ -159,7 +159,7 @@ fn main() -> Result<()> {
 
     if run_once {
         let summary = bridge.status_summary()?;
-        println!("[keystone] ready ({}) {summary}", vault_display.display());
+        println!("[keystave] ready ({}) {summary}", vault_display.display());
         return Ok(());
     }
 
@@ -180,7 +180,7 @@ fn main() -> Result<()> {
             ""
         };
         println!(
-            "[keystone] {mode_label} http://{addr} (vault: {}{hmr_suffix})",
+            "[keystave] {mode_label} http://{addr} (vault: {}{hmr_suffix})",
             vault_display.display()
         );
     }
@@ -233,7 +233,7 @@ fn build_desktop_window_shell(
     open_mcp_settings: bool,
 ) -> Result<DesktopWindowShell> {
     let window = WindowBuilder::new()
-        .with_title("Keystone — Bi-Temporal Case Vault & 120fps wgpu Workbench")
+        .with_title("Keystave — Bi-Temporal Case Vault & 120fps wgpu Workbench")
         .with_inner_size(LogicalSize::new(1440.0, 900.0))
         .with_min_inner_size(LogicalSize::new(960.0, 600.0))
         .build(window_target)
@@ -291,11 +291,11 @@ fn sd_segment(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
-fn build_keystone_tray_icon(is_lightweight: bool) -> Result<TrayRgbaIcon> {
+fn build_keystave_tray_icon(is_lightweight: bool) -> Result<TrayRgbaIcon> {
     let size: u32 = 36;
     let mut rgba = vec![0u8; (size * size * 4) as usize];
 
-    // Hexagon / Keystone shield vertices around (18, 18)
+    // Hexagon / Keystave shield vertices around (18, 18)
     let hex: [(f32, f32); 6] = [
         (18.0, 3.2),
         (31.0, 10.2),
@@ -470,9 +470,9 @@ fn build_tray_context_menu(
         let status_item = MenuItem::with_id(
             "tray_hdr_mode",
             if desktop_mounted {
-                format!("Keystone · 桌面模式 (MCP 调用 {mcp_calls} 次)")
+                format!("Keystave · 桌面模式 (MCP 调用 {mcp_calls} 次)")
             } else {
-                format!("Keystone · 轻量模式 (桌面已释放 · MCP 调用 {mcp_calls} 次)")
+                format!("Keystave · 轻量模式 (桌面已释放 · MCP 调用 {mcp_calls} 次)")
             },
             false,
             None,
@@ -538,7 +538,7 @@ fn build_tray_context_menu(
     let _ = menu.append(&PredefinedMenuItem::separator());
 
     // 5. Quit
-    let quit_item = MenuItem::with_id("tray_quit_app", "退出 Keystone", true, None);
+    let quit_item = MenuItem::with_id("tray_quit_app", "退出 Keystave", true, None);
     let _ = menu.append(&quit_item);
 
     let tray_title = match tray_icon_status_mode {
@@ -562,7 +562,7 @@ fn build_tray_context_menu(
     };
 
     let tray_tooltip = format!(
-        "Keystone | {} | 托管: {} | {}",
+        "Keystave | {} | 托管: {} | {}",
         if desktop_mounted {
             "完整桌面模式"
         } else {
@@ -587,7 +587,7 @@ fn build_or_refresh_native_system_tray(
     else {
         return;
     };
-    let Ok(icon) = build_keystone_tray_icon(!desktop_mounted) else {
+    let Ok(icon) = build_keystave_tray_icon(!desktop_mounted) else {
         return;
     };
 
@@ -599,7 +599,7 @@ fn build_or_refresh_native_system_tray(
         let _ = tray.set_visible(true);
     } else {
         let mut builder = TrayIconBuilder::new()
-            .with_id("keystone-epistemic-court-tray")
+            .with_id("keystave-epistemic-court-tray")
             .with_icon(icon)
             .with_icon_as_template(true)
             .with_tooltip(&tray_tooltip)
@@ -614,7 +614,7 @@ fn build_or_refresh_native_system_tray(
                 *tray_slot = Some(built);
             }
             Err(err) => {
-                eprintln!("[keystone] tray icon error: {err}");
+                eprintln!("[keystave] tray icon error: {err}");
             }
         }
     }
@@ -665,7 +665,7 @@ fn wake_or_mount_desktop_window(
                 *active_shell = Some(shell);
             }
             Err(err) => {
-                eprintln!("[keystone] window remount error: {err}");
+                eprintln!("[keystave] window remount error: {err}");
             }
         }
     } else if let Some(shell) = active_shell.as_ref() {
@@ -744,10 +744,10 @@ fn handle_native_tray_menu_event(
             if let Ok(snap) = bridge.dispatch_ipc_command("snapshot_state", json!({})) {
                 let cmd_str = snap["system_tray"]["builtin_mcp_stdio_cmd"]
                     .as_str()
-                    .unwrap_or("keystone-desktop-tauri --mcp --vault ./demo-vault");
+                    .unwrap_or("keystave-desktop-tauri --mcp --vault ./demo-vault");
                 let config_json = format!(
-                    "{{\n  \"mcpServers\": {{\n    \"keystone\": {{\n      \"command\": \"keystone-desktop-tauri\",\n      \"args\": [\"--mcp\", \"--vault\", \"./demo-vault\"],\n      \"cli_shorthand\": {}\n    }}\n  }}\n}}",
-                    serde_json::to_string(cmd_str).unwrap_or_else(|_| "\"keystone-desktop-tauri --mcp\"".to_string())
+                    "{{\n  \"mcpServers\": {{\n    \"keystave\": {{\n      \"command\": \"keystave-desktop-tauri\",\n      \"args\": [\"--mcp\", \"--vault\", \"./demo-vault\"],\n      \"cli_shorthand\": {}\n    }}\n  }}\n}}",
+                    serde_json::to_string(cmd_str).unwrap_or_else(|_| "\"keystave-desktop-tauri --mcp\"".to_string())
                 );
                 copy_text_to_system_clipboard(&config_json);
             }
@@ -786,7 +786,7 @@ fn handle_native_tray_menu_event(
                         "id": 901,
                         "method": "tools/call",
                         "params": {
-                            "name": "keystone_upsert",
+                            "name": "keystave_upsert",
                             "arguments": {
                                 "case_id": case_id,
                                 "section_heading": "System Tray Headless MCP Verification",
@@ -964,14 +964,14 @@ fn launch_native_desktop_window(
 }
 
 fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
-    let is_new = !vault_root.join(".keystone").exists();
+    let is_new = !vault_root.join(".keystave").exists();
     let mut vault = if is_new {
         Vault::init(vault_root)?
     } else {
         Vault::open(vault_root)?
     };
 
-    let _ = keystone_renderer::write_project_meta_json(
+    let _ = keystave_renderer::write_project_meta_json(
         vault_root,
         "proj-2025-venture",
         "2025 商业尽调与风控复盘",
@@ -1315,14 +1315,14 @@ fn ensure_rich_demo_vault(vault_root: &Path) -> Result<()> {
 
 fn seed_narrative_project(primary_root: &Path) -> Result<()> {
     let proj_root = primary_root
-        .join(".keystone")
+        .join(".keystave")
         .join("projects")
         .join("proj-chronos-novel");
-    if proj_root.join(".keystone").exists() {
+    if proj_root.join(".keystave").exists() {
         return Ok(());
     }
     let mut vault = Vault::init(&proj_root)?;
-    keystone_renderer::write_project_meta_json(
+    keystave_renderer::write_project_meta_json(
         &proj_root,
         "proj-chronos-novel",
         "《深空回响》多线科幻叙事设定集",
@@ -1487,14 +1487,14 @@ fn seed_narrative_project(primary_root: &Path) -> Result<()> {
 
 fn seed_adr_project(primary_root: &Path) -> Result<()> {
     let proj_root = primary_root
-        .join(".keystone")
+        .join(".keystave")
         .join("projects")
         .join("proj-core-arch");
-    if proj_root.join(".keystone").exists() {
+    if proj_root.join(".keystave").exists() {
         return Ok(());
     }
     let mut vault = Vault::init(&proj_root)?;
-    keystone_renderer::write_project_meta_json(
+    keystave_renderer::write_project_meta_json(
         &proj_root,
         "proj-core-arch",
         "分布式存储引擎架构演进 (ADR)",
@@ -1827,7 +1827,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 <html lang="zh-CN" data-theme="maquette">
 <head>
 <meta charset="utf-8" />
-<title>Keystone — Bi-Temporal Markdown &amp; 3D Sandbox Workbench</title>
+<title>Keystave — Bi-Temporal Markdown &amp; 3D Sandbox Workbench</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -3737,7 +3737,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     margin-left: 6px;
   }
 
-  /* Keystone CodeMirror 6 Blueprint AST Chips (shadcn/ui Badge style — uniform 1px border + circular dot) */
+  /* Keystave CodeMirror 6 Blueprint AST Chips (shadcn/ui Badge style — uniform 1px border + circular dot) */
   .cm-ks-pill {
     display: inline-flex;
     align-items: center;
@@ -10570,7 +10570,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           <p class="ks-lw-desc" data-i18n="tray.lwDesc">当前仅运行轻量级 Headless MCP 引擎。外部 AI 工具（Claude Code / Cursor / Codex CLI）可随时检索、写入、证伪与回溯当前项目事实库，或点击下方按钮一键唤起完整工作台。</p>
           <div class="ks-lw-code-box">
             <span class="ks-lw-code-label" data-i18n="tray.lwStdioLabel">内置 Headless MCP 命令</span>
-            <code id="lightweight-mcp-stdio-code">keystone-desktop-tauri --mcp --vault "./my-universe"</code>
+            <code id="lightweight-mcp-stdio-code">keystave-desktop-tauri --mcp --vault "./my-universe"</code>
           </div>
           <div class="ks-lw-actions">
             <button type="button" class="ks-btn cmdk-trigger" id="lightweight-wake-workbench-btn" data-ipc="wake_workbench_from_tray">
@@ -10933,14 +10933,14 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                       <span class="ap-hijack-mcp-name"><i></i><span>Claude Code (推荐)</span></span>
                       <button type="button" class="ks-btn" data-copy-mcp="claude_code"><span data-i18n="agent.copyCmd">复制配置</span></button>
                     </div>
-                    <code class="ap-hijack-mcp-cmd">claude mcp add keystone -- ks mcp --vault ./my-vault</code>
+                    <code class="ap-hijack-mcp-cmd">claude mcp add keystave -- ks mcp --vault ./my-vault</code>
                   </div>
                   <div class="ap-hijack-mcp-item">
                     <div class="ap-hijack-mcp-top">
                       <span class="ap-hijack-mcp-name"><i></i><span>Cursor / Windsurf</span></span>
                       <button type="button" class="ks-btn" data-copy-mcp="cursor"><span data-i18n="agent.copyCmd">复制配置</span></button>
                     </div>
-                    <code class="ap-hijack-mcp-cmd">{ "mcpServers": { "keystone": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }</code>
+                    <code class="ap-hijack-mcp-cmd">{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }</code>
                   </div>
                   <div class="ap-hijack-mcp-item">
                     <div class="ap-hijack-mcp-top">
@@ -11144,7 +11144,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 <button type="button" class="ks-btn" data-copy-mcp="claude_code"><span data-i18n="agent.copyCmd">复制配置</span></button>
               </span>
             </div>
-            <code class="ks-mcp-code">claude mcp add keystone -- ks mcp --vault ./my-vault</code>
+            <code class="ks-mcp-code">claude mcp add keystave -- ks mcp --vault ./my-vault</code>
           </div>
           <div class="ks-mcp-row">
             <div class="ks-mcp-row-head">
@@ -11156,7 +11156,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
                 <button type="button" class="ks-btn" data-copy-mcp="cursor"><span data-i18n="agent.copyCmd">复制配置</span></button>
               </span>
             </div>
-            <code class="ks-mcp-code">{ "mcpServers": { "keystone": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }</code>
+            <code class="ks-mcp-code">{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }</code>
           </div>
           <div class="ks-mcp-row">
             <div class="ks-mcp-row-head">
@@ -11337,7 +11337,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
           <div class="ks-byok-foot">
             <span class="ks-byok-target-path">
               <span data-i18n="settings.byokTargetFile">所有设置与密钥仅保存在本机，不会上传云端</span>
-              <code id="byok-target-file-code" class="ks-sr-only">.keystone/config.toml</code>
+              <code id="byok-target-file-code" class="ks-sr-only">.keystave/config.toml</code>
             </span>
             <button type="button" class="ks-btn cmdk-trigger" id="settings-byok-save-btn"><span id="settings-byok-save-label" data-i18n="settings.byokSaveBtn">保存设置</span></button>
           </div>

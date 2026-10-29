@@ -18,7 +18,7 @@ const ROOT_CARGO_TOML = path.join(REPO_ROOT, "Cargo.toml");
 const IGNORED_PATH_SEGMENTS = new Set([
   "target",
   ".git",
-  ".keystone",
+  ".keystave",
   "node_modules",
   "dist",
   "tests",
@@ -75,7 +75,7 @@ export function shouldTriggerRustRebuild(relPath) {
 
 /**
  * Parses CLI flags passed to `pnpm dev` / `node ./scripts/dev.mjs` and constructs
- * the normalized argument list forwarded to `keystone-desktop-tauri`.
+ * the normalized argument list forwarded to `keystave-desktop-tauri`.
  */
 export function parseDevCliArgs(
   rawArgs,
@@ -198,8 +198,8 @@ function resolveDesktopBinaryPath() {
     : path.join(REPO_ROOT, "target");
   const binName =
     process.platform === "win32"
-      ? "keystone-desktop-tauri.exe"
-      : "keystone-desktop-tauri";
+      ? "keystave-desktop-tauri.exe"
+      : "keystave-desktop-tauri";
   return path.join(targetDir, "debug", binName);
 }
 
@@ -308,7 +308,7 @@ async function runDevSupervisor() {
         "--manifest-path",
         ROOT_CARGO_TOML,
         "--bin",
-        "keystone-desktop-tauri",
+        "keystave-desktop-tauri",
         "--",
         ...parsed.forwardArgs,
       ],
@@ -338,7 +338,7 @@ async function runDevSupervisor() {
   const getStateToken = () => `state:${rustBootId}:${frontendBuildSeq}`;
 
   const hmrPlugin = {
-    name: "keystone-dev-hmr",
+    name: "keystave-dev-hmr",
     setup(build) {
       build.onStart(() => {
         frontendBuildStartMs = performance.now();
@@ -399,7 +399,7 @@ async function runDevSupervisor() {
           "--manifest-path",
           ROOT_CARGO_TOML,
           "--bin",
-          "keystone-desktop-tauri",
+          "keystave-desktop-tauri",
         ],
         {
           cwd: REPO_ROOT,
@@ -671,7 +671,7 @@ const isDirectRun =
 if (isDirectRun) {
   runDevSupervisor().catch((err) => {
     console.error(
-      "[keystone] dev error:",
+      "[keystave] dev error:",
       err instanceof Error ? err.message : err,
     );
     process.exit(1);

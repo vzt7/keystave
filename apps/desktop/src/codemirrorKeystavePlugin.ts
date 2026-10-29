@@ -8,7 +8,7 @@ import {
   WidgetType,
 } from "@codemirror/view";
 
-export interface KeystoneTokenMatch {
+export interface KeystaveTokenMatch {
   from: number;
   to: number;
   kind:
@@ -27,23 +27,23 @@ export interface KeystoneTokenMatch {
   raw: string;
 }
 
-export interface CustomKeystoneTokenRule {
+export interface CustomKeystaveTokenRule {
   id: string;
   regex: RegExp;
-  kind: KeystoneTokenMatch["kind"] | (string & {});
+  kind: KeystaveTokenMatch["kind"] | (string & {});
   formatLabel: (m: RegExpExecArray) => string;
   getSubkind?: (m: RegExpExecArray) => string;
   colorHex?: string;
 }
 
-let dynamicEditorTokenRules: CustomKeystoneTokenRule[] = [];
+let dynamicEditorTokenRules: CustomKeystaveTokenRule[] = [];
 let activeEditorDomainMode = "decision_os";
 
-export function setDynamicEditorTokenRules(rules: CustomKeystoneTokenRule[]): void {
+export function setDynamicEditorTokenRules(rules: CustomKeystaveTokenRule[]): void {
   dynamicEditorTokenRules = [...rules];
 }
 
-export function getDynamicEditorTokenRules(): readonly CustomKeystoneTokenRule[] {
+export function getDynamicEditorTokenRules(): readonly CustomKeystaveTokenRule[] {
   return dynamicEditorTokenRules;
 }
 
@@ -360,19 +360,19 @@ export function classifyNodeTagSubkind(rawTag: string): string {
 }
 
 /**
- * Pure tokenizer for Keystone Bi-Temporal Markdown lines (Obsidian Minimal / Linear style — zero emojis).
+ * Pure tokenizer for Keystave Bi-Temporal Markdown lines (Obsidian Minimal / Linear style — zero emojis).
  * Used both by the CodeMirror 6 Live-Preview `ViewPlugin` and by headless unit tests.
  */
-export function scanKeystoneLineTokens(
+export function scanKeystaveLineTokens(
   lineText: string,
   lineStartOffset = 0,
-  extraRules: readonly CustomKeystoneTokenRule[] = dynamicEditorTokenRules,
-): KeystoneTokenMatch[] {
-  const matches: KeystoneTokenMatch[] = [];
+  extraRules: readonly CustomKeystaveTokenRule[] = dynamicEditorTokenRules,
+): KeystaveTokenMatch[] {
+  const matches: KeystaveTokenMatch[] = [];
 
   const rules: Array<{
     regex: RegExp;
-    kind: KeystoneTokenMatch["kind"];
+    kind: KeystaveTokenMatch["kind"];
     formatLabel: (m: RegExpExecArray) => string;
     getSubkind?: (m: RegExpExecArray) => string;
     colorHex?: string;
@@ -382,7 +382,7 @@ export function scanKeystoneLineTokens(
         r.regex.source,
         r.regex.flags.includes("g") ? r.regex.flags : `${r.regex.flags}g`,
       ),
-      kind: (r.kind as KeystoneTokenMatch["kind"]) || "status_stale",
+      kind: (r.kind as KeystaveTokenMatch["kind"]) || "status_stale",
       formatLabel: r.formatLabel,
       getSubkind: r.getSubkind,
       colorHex: r.colorHex,
@@ -496,15 +496,15 @@ export function extractNodeIdAtCursorLine(docText: string, cursorLineNumber: num
   return null;
 }
 
-class KeystonePillWidget extends WidgetType {
-  readonly token: KeystoneTokenMatch;
+class KeystavePillWidget extends WidgetType {
+  readonly token: KeystaveTokenMatch;
 
-  constructor(token: KeystoneTokenMatch) {
+  constructor(token: KeystaveTokenMatch) {
     super();
     this.token = token;
   }
 
-  override eq(other: KeystonePillWidget): boolean {
+  override eq(other: KeystavePillWidget): boolean {
     return (
       this.token.kind === other.token.kind &&
       this.token.label === other.token.label &&
@@ -574,11 +574,11 @@ export const newlyWovenLinesField = StateField.define<DecorationSet>({
 
 /**
  * Obsidian Minimal + Linear style Live Preview plugin for CodeMirror 6:
- * - Renders Keystone tokens (`[fact]`, `#f-101`, `@2026-06-17`, `@W女士`, `(falsified)`, `<- causes:`)
+ * - Renders Keystave tokens (`[fact]`, `#f-101`, `@2026-06-17`, `@W女士`, `(falsified)`, `<- causes:`)
  *   as sleek inline pills on inactive lines, and reveals raw Markdown syntax on the active cursor line.
  * - Styles indented causal edge lines (`  <- causes: #f-101`) with a vertical indentation guide.
  */
-export function createKeystoneLivePreviewExtension(options?: {
+export function createKeystaveLivePreviewExtension(options?: {
   onCursorNodeChange?: (nodeId: string | null, lineNumber: number) => void;
 }) {
   return ViewPlugin.fromClass(
@@ -659,13 +659,13 @@ export function createKeystoneLivePreviewExtension(options?: {
             }
 
             if (!activeLines.has(line.number)) {
-              const tokens = scanKeystoneLineTokens(line.text, line.from);
+              const tokens = scanKeystaveLineTokens(line.text, line.from);
               for (const tok of tokens) {
                 builder.add(
                   tok.from,
                   tok.to,
                   Decoration.replace({
-                    widget: new KeystonePillWidget(tok),
+                    widget: new KeystavePillWidget(tok),
                   }),
                 );
               }

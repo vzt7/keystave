@@ -4,8 +4,8 @@ export const CARD_SLOT_WIDTH = 128;
 export const CARD_SLOT_HEIGHT = 64;
 
 /**
- * Rasterizes a Keystone node card (with CJK text, `@entity` badges, timestamp, and status border)
- * into a 128x64 RGBA8 bitmap for upload into `keystone-renderer`'s GPU `CardTextureAtlas`.
+ * Rasterizes a Keystave node card (with CJK text, `@entity` badges, timestamp, and status border)
+ * into a 128x64 RGBA8 bitmap for upload into `keystave-renderer`'s GPU `CardTextureAtlas`.
  *
  * Uses HTML5 `<canvas>` / `OffscreenCanvas` 2D context in the Tauri WebView, and falls back to
  * a deterministic software glyph/border rasterizer in headless Node environments.

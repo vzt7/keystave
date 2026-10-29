@@ -1,8 +1,8 @@
-# Keystone
+# Keystave
 
 **Local-First Bi-Temporal Case Vault & Causal Memory for Agents, with a Native `wgpu` 2D/2.5D/3D Timeline Workbench.**
 
-Keystone structures long-running decisions, technical architectures, and multi-thread narratives into plain local Markdown files backed by a `<5ms` derived SQLite graph index (`WAL` + `FTS5`) and a 120fps spatial workbench.
+Keystave structures long-running decisions, technical architectures, and multi-thread narratives into plain local Markdown files backed by a `<5ms` derived SQLite graph index (`WAL` + `FTS5`) and a 120fps spatial workbench.
 
 ---
 
@@ -15,9 +15,9 @@ Keystone structures long-running decisions, technical architectures, and multi-t
 - **Bi-Temporal Non-Destructive Invalidation**:
   - Invalidating a past hypothesis or decision never deletes the node; it marks the node `falsified`, records `invalidated_at`, attaches a `--[FALSIFIES]->` edge, and cascades `stale` status to downstream dependents while preserving historical `as_of_time` time-travel snapshots.
 - **Multi-Project Local-First Sovereignty**:
-  - Each project lives in an isolated `<project_id>/` Vault directory. Markdown files are the single source of truth; `.keystone/graph.sqlite` can be rebuilt from `.md` at any time via `ks rebuild`.
+  - Each project lives in an isolated `<project_id>/` Vault directory. Markdown files are the single source of truth; `.keystave/graph.sqlite` can be rebuilt from `.md` at any time via `ks rebuild`.
 - **Dual Ingress (MCP Server + Desktop Workbench)**:
-  - **Headless MCP (`ks mcp`)**: Exposes `keystone_recall`, `keystone_upsert`, `keystone_invalidate`, `keystone_branch_what_if`, and `keystone_overview` over stdio JSON-RPC for Claude Code, Cursor, and Codex CLI.
+  - **Headless MCP (`ks mcp`)**: Exposes `keystave_recall`, `keystave_upsert`, `keystave_invalidate`, `keystave_branch_what_if`, and `keystave_overview` over stdio JSON-RPC for Claude Code, Cursor, and Codex CLI.
   - **Desktop Workbench (`apps/desktop`)**: Editorial Obsidian UI with a 2D workflow / 2.5D isometric / 3D spatial canvas, bi-temporal chronograph scrubber, CodeMirror 6 document drawer, and built-in causal copilot.
 
 ---
@@ -25,12 +25,12 @@ Keystone structures long-running decisions, technical architectures, and multi-t
 ## Repository Structure
 
 ```text
-keystone/
+keystave/
 ├── AGENTS.md                     # Agent rules, 4-subsystem router, and workflow invariants
 ├── DESIGN.md                     # Editorial Obsidian visual tokens and component contracts
 ├── crates/
-│   ├── keystone-core/            # Headless Rust library: AST, SQLite DAG/FTS5, 3D layout, modes, BYOK
-│   ├── keystone-renderer/        # Native wgpu renderer and multi-project workbench state machine
+│   ├── keystave-core/            # Headless Rust library: AST, SQLite DAG/FTS5, 3D layout, modes, BYOK
+│   ├── keystave-renderer/        # Native wgpu renderer and multi-project workbench state machine
 │   └── ks/                       # CLI and stdio MCP server binary
 ├── apps/
 │   └── desktop/                  # Tauri v2 desktop workbench (TypeScript HUD + Rust host)
@@ -49,9 +49,9 @@ keystone/
 
 ```bash
 # Build frontend bundle (embedded into Tauri binary at compile time)
-pnpm --filter @keystone/desktop run build
-pnpm --filter @keystone/desktop typecheck
-pnpm --filter @keystone/desktop test
+pnpm --filter @keystave/desktop run build
+pnpm --filter @keystave/desktop typecheck
+pnpm --filter @keystave/desktop test
 
 # Run Rust checks and test suites
 cargo fmt --all -- --check

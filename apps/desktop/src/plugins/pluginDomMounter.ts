@@ -59,7 +59,7 @@ export class PluginDomMounter {
       try {
         teardown();
       } catch (err) {
-        console.warn(`[KeystonePluginHost] Panel teardown error for '${panelKey}':`, err);
+        console.warn(`[KeystavePluginHost] Panel teardown error for '${panelKey}':`, err);
       }
     }
     this.lastRenderedPanelSignatures.delete(panelKey);
@@ -75,12 +75,12 @@ export class PluginDomMounter {
       if (res && typeof (res as Promise<unknown>).catch === "function") {
         (res as Promise<unknown>).catch((err) => {
           if (pluginId) this.onPluginError?.(pluginId, slotName, err);
-          console.warn(`[KeystonePluginHost] Async error in ${slotName} (${pluginId}):`, err);
+          console.warn(`[KeystavePluginHost] Async error in ${slotName} (${pluginId}):`, err);
         });
       }
     } catch (err) {
       if (pluginId) this.onPluginError?.(pluginId, slotName, err);
-      console.warn(`[KeystonePluginHost] Error in ${slotName} (${pluginId}):`, err);
+      console.warn(`[KeystavePluginHost] Error in ${slotName} (${pluginId}):`, err);
     }
   }
 
@@ -589,7 +589,7 @@ export class PluginDomMounter {
       if (ownerId) {
         this.onPluginError?.(ownerId, "sidebar.tab", err);
       }
-      console.warn(`[KeystonePluginHost] Error rendering sidebar tab '${ext.id}':`, err);
+      console.warn(`[KeystavePluginHost] Error rendering sidebar tab '${ext.id}':`, err);
     }
   }
 

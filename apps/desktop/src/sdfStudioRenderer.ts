@@ -1,4 +1,4 @@
-import { KeystoneCameraRig3D } from "./cameraRig3d.ts";
+import { KeystaveCameraRig3D } from "./cameraRig3d.ts";
 import type { VisualThemeId } from "./types.ts";
 
 export interface SdfTerritorySlabInput {
@@ -38,7 +38,7 @@ export interface SdfStudioSceneInput {
   theme: VisualThemeId | string;
   prevTheme?: VisualThemeId | string;
   themeMix?: number;
-  rig: KeystoneCameraRig3D;
+  rig: KeystaveCameraRig3D;
   animTick: number;
   slabs: SdfTerritorySlabInput[];
   nodes: SdfNodeSculptureInput[];
@@ -47,7 +47,7 @@ export interface SdfStudioSceneInput {
 // ============================================================================
 // PASS 0: UNIFIED 3D WORLD-SPACE STAGE FLOOR & ARCHIPELAGO ENVIRONMENT SHADER
 // - Projects every screen pixel onto the exact 3D World Stage Plane (Z = -22.0)
-//   using KeystoneCameraRig3D inverse ray math (0.00px drift against slabs/nodes).
+//   using KeystaveCameraRig3D inverse ray math (0.00px drift against slabs/nodes).
 // - Zero circular halo/ring clutter; uses linear/directional world micro-animations
 //   and supports continuous dual-theme cross-dissolve (u_prevThemeCode -> u_themeCode).
 // ============================================================================
@@ -1298,7 +1298,7 @@ void main() {
 // WEBGL2 STUDIO RENDERER CLASS
 // ============================================================================
 
-export class KeystoneSdfStudioRenderer {
+export class KeystaveSdfStudioRenderer {
   private canvas: HTMLCanvasElement | null = null;
   private gl: WebGL2RenderingContext | null = null;
   private backdropProgram: WebGLProgram | null = null;
@@ -1744,5 +1744,5 @@ export class KeystoneSdfStudioRenderer {
   }
 }
 
-export const sharedSdfStudioRenderer = new KeystoneSdfStudioRenderer();
+export const sharedSdfStudioRenderer = new KeystaveSdfStudioRenderer();
 

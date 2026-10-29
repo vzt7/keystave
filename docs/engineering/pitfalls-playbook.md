@@ -6,7 +6,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 
 ### [PIT-01] Editing `apps/desktop/src/*` without rebuilding before `cargo test`
 - **Cause**: Production builds and `cargo test` / `cargo clippy` embed `../../dist/workbench-bundle.js` into [`apps/desktop/src-tauri/src/main.rs`](../../apps/desktop/src-tauri/src/main.rs) at compile time via `include_str!` (whereas `pnpm dev` overrides `/workbench-bundle.js` from disk via `--dev-bundle` + `esbuild` watch HMR).
-- **Fix**: Always run `pnpm --filter @keystone/desktop run build` before `cargo test` or `cargo clippy`.
+- **Fix**: Always run `pnpm --filter @keystave/desktop run build` before `cargo test` or `cargo clippy`.
 
 ### [PIT-02] Out-of-sync DOM between `main.rs` and `WorkbenchHud.ts`
 - **Cause**: Tauri runtime loads HTML/CSS from `main.rs`, whereas Vitest unit tests assert against `WorkbenchHud.ts`.
@@ -21,7 +21,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 - **Fix**: Set `-webkit-appearance: none; appearance: none;`, right SVG background at `right 10px center`, `padding-right: 28px–34px`, and progressively enhance with `.ks-custom-select`.
 
 ### [PIT-05] Multi-project path mismatch between UI display and IPC `rel_path`
-- **Cause**: Each project in [`crates/keystone-renderer/src/workbench.rs`](../../crates/keystone-renderer/src/workbench.rs) has its own isolated `<project_id>/` Vault directory. Backend IPC expects `rel_path` relative to the active project root (`cases/<slug>.md`), whereas bare `cases/<slug>.md` in the UI hides project isolation.
+- **Cause**: Each project in [`crates/keystave-renderer/src/workbench.rs`](../../crates/keystave-renderer/src/workbench.rs) has its own isolated `<project_id>/` Vault directory. Backend IPC expects `rel_path` relative to the active project root (`cases/<slug>.md`), whereas bare `cases/<slug>.md` in the UI hides project isolation.
 - **Fix**:
   - UI display (`#new-doc-path-prefix`, `#new-doc-path-preview`, `.tree-path`, overview cards, `#active-tab-filename`): prefix with `${SNAP.active_project_id}/${rel_path}`.
   - Backend IPC (`open_markdown_file`, `save_markdown_file`, `create_markdown_file`, `create_source_file`): pass relative `cases/<slug>.md` or `sources/<slug>.md` (stored in `data-doc-path`).
@@ -47,7 +47,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 ### [PIT-10] 2.5D node drag drift & zoom cursor drift
 - **Cause**: Adding raw screen delta `(dx, dy)` to world `(wx, wy)` ignores isometric rotation/pitch; linear zoom interpolation shifts the cursor anchor.
 - **Fix**:
-  - Invert the $2 \times 2$ isometric Jacobian $\begin{bmatrix}\cos\theta & -\sin\theta\cdot 0.48 \\ \sin\theta\cdot 0.28\cdot\text{pitch} & \cos\theta\cdot\text{pitch}\end{bmatrix}$ to map `(dx, dy)` to `(dWx, dWy)` and persist to `localStorage` (`keystone_custom_node_positions_v1`).
+  - Invert the $2 \times 2$ isometric Jacobian $\begin{bmatrix}\cos\theta & -\sin\theta\cdot 0.48 \\ \sin\theta\cdot 0.28\cdot\text{pitch} & \cos\theta\cdot\text{pitch}\end{bmatrix}$ to map `(dx, dy)` to `(dWx, dWy)` and persist to `localStorage` (`keystave_custom_node_positions_v1`).
   - Step zoom via `stepLogZoomSpring` first, then compute `panX = anchorScreenX - anchorWorldX * zoom`.
 
 ### [PIT-11] Transparent or inset CodeMirror gutter letting scrolled text bleed through
@@ -108,10 +108,10 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 
 ### [PIT-19] 3D territory title header drag hit-zone offset across zoom and world positions
 - **Cause**:
-  1. `KeystoneCameraRig3D.projectPoint` applies perspective foreshortening (`wClip = clamp(1 + perspK * camDepth, 0.42, 2.2)`), whereas an orthographic `unprojectDeltaToGround(cx - lookAtX, cy - lookAtY)` assumes `wClip = 1.0`, shifting unprojected ground coordinates by `(1/wClip - 1) * (pos - lookAt)` (`50px–180px` on screen when zoomed) for territories away from `lookAt`.
+  1. `KeystaveCameraRig3D.projectPoint` applies perspective foreshortening (`wClip = clamp(1 + perspK * camDepth, 0.42, 2.2)`), whereas an orthographic `unprojectDeltaToGround(cx - lookAtX, cy - lookAtY)` assumes `wClip = 1.0`, shifting unprojected ground coordinates by `(1/wClip - 1) * (pos - lookAt)` (`50px–180px` on screen when zoomed) for territories away from `lookAt`.
   2. `drawMinimalTerritoryCaption3D` renders the 3D title pill via a 2D canvas affine matrix `ctx.transform(tx, ty, bx, by, originX, originY)` at `Z = 0.5`; hit-testing a separate ground strip instead of inverting that affine matrix drifts from the rendered pill, and oversized top-row 3D node rest hitboxes (`topY - 62`) intrude into the title bar above.
 - **Fix**:
-  - Solve the exact perspective ray-plane intersection in `KeystoneCameraRig3D.unprojectPointToGround(cx, cy, targetZ)` ([`cameraRig3d.ts`](../../apps/desktop/src/cameraRig3d.ts)) and compute 3D drag deltas from `unprojectPointToGround(curWorld) - unprojectPointToGround(startWorld)`.
+  - Solve the exact perspective ray-plane intersection in `KeystaveCameraRig3D.unprojectPointToGround(cx, cy, targetZ)` ([`cameraRig3d.ts`](../../apps/desktop/src/cameraRig3d.ts)) and compute 3D drag deltas from `unprojectPointToGround(curWorld) - unprojectPointToGround(startWorld)`.
   - Share `computeTerritoryCaptionLayout3D` between `drawMinimalTerritoryCaption3D` and `WorldTerritoryHitBox` ([`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts)), invert the 2×2 affine transform `(tx, ty, bx, by)` in `hitTestTerritoryHeaderBox`, and bound 3D node rest hitboxes to actual sculpture + caption bounds (`Math.min(roofY, topY - 26 * scale3d) - 6`).
 
 ### [PIT-20] Intra-territory node collisions (`Math.floor(localIdx / 2)`) and fixed-gap territory overlaps across layout algorithms

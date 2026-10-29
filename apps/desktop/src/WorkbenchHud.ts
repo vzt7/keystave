@@ -86,7 +86,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
   const isByokReady = Boolean(snapshot.byok?.byok_configured ?? snapshot.byok?.effective_config?.enabled);
 
   return `
-<div class="keystone-obsidian-ide" data-ui-library="shadcn-editorial-obsidian" data-zero-left-border-highlight="true" data-plugin-architecture="plugin-first-microkernel" data-plugin-slots="sidebar,bottom-dock,right-drawer,canvas,editor,agent,toolbar,overview" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}" data-stage-mode="canvas" data-app-runtime-mode="${runtimeMode}" data-system-tray="builtin-headless-mcp" data-world-profile="${worldProfile}" data-epistemic-funnel="sources-cases-principles" data-i18n-support="zh-CN,en-US">
+<div class="keystave-obsidian-ide" data-ui-library="shadcn-editorial-obsidian" data-zero-left-border-highlight="true" data-plugin-architecture="plugin-first-microkernel" data-plugin-slots="sidebar,bottom-dock,right-drawer,canvas,editor,agent,toolbar,overview" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}" data-stage-mode="canvas" data-app-runtime-mode="${runtimeMode}" data-system-tray="builtin-headless-mcp" data-world-profile="${worldProfile}" data-epistemic-funnel="sources-cases-principles" data-i18n-support="zh-CN,en-US">
   <header class="hud-top-bar obsidian-topbar" data-topbar-layout="in-flow-grid-centered">
     <div class="hud-top-left topbar-left">
       <span class="brand-pill brand-logo-text" id="brand-logo">Keystave</span>
@@ -199,7 +199,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <p class="ks-lw-desc" data-i18n="tray.lwDesc">当前仅运行轻量级 Headless MCP 引擎。外部 AI 工具（Claude Code / Cursor / Codex CLI）可随时检索、写入、证伪与回溯当前项目事实库，或点击下方按钮一键唤起完整工作台。</p>
           <div class="ks-lw-code-box">
             <span class="ks-lw-code-label" data-i18n="tray.lwStdioLabel">内置 Headless MCP 命令</span>
-            <code id="lightweight-mcp-stdio-code">${snapshot.system_tray?.builtin_mcp_stdio_cmd ?? 'keystone-desktop-tauri --mcp --vault "./my-universe"'}</code>
+            <code id="lightweight-mcp-stdio-code">${snapshot.system_tray?.builtin_mcp_stdio_cmd ?? 'keystave-desktop-tauri --mcp --vault "./my-universe"'}</code>
           </div>
           <div class="ks-lw-actions">
             <button type="button" class="ks-btn cmdk-trigger" id="lightweight-wake-workbench-btn" data-ipc="wake_workbench_from_tray">

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
-pub enum KeystoneError {
+pub enum KeystaveError {
     #[error("Vault not initialized at {0}. Run `ks init` first.")]
     VaultNotInitialized(PathBuf),
 
@@ -37,4 +37,4 @@ pub enum KeystoneError {
     NothingToUndo,
 }
 
-pub type Result<T> = std::result::Result<T, KeystoneError>;
+pub type Result<T> = std::result::Result<T, KeystaveError>;

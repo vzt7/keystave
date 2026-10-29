@@ -4,14 +4,14 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{bail, Result};
-use keystone_core::{
+use keystave_core::{
     handle_rpc_value, BranchWhatIfRequest, InvalidateRequest, OverviewResponse, RouterSection,
     SceneLayout, UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::renderer::{FrameRenderTelemetry, KeystoneWgpuRenderer};
+use crate::renderer::{FrameRenderTelemetry, KeystaveWgpuRenderer};
 use crate::theme::VisualTheme;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -145,13 +145,13 @@ pub struct WorkbenchHudSnapshot {
     pub system_tray: SystemTrayStatusSnapshot,
 }
 
-/// High-level Workbench Controller bridging `keystone_core::Vault` and `KeystoneWgpuRenderer`.
+/// High-level Workbench Controller bridging `keystave_core::Vault` and `KeystaveWgpuRenderer`.
 /// Powers both the Tauri v2 IPC commands (`apps/desktop/src-tauri`) and headless GPU integration tests.
 pub struct WorkbenchController {
     pub primary_root: std::path::PathBuf,
     pub active_project_id: String,
     pub vault: Vault,
-    pub renderer: KeystoneWgpuRenderer,
+    pub renderer: KeystaveWgpuRenderer,
     pub current_scene: SceneLayout,
     pub active_branch_id: String,
     pub show_what_if_overlay: bool,
@@ -171,7 +171,7 @@ pub struct WorkbenchController {
 impl WorkbenchController {
     pub fn new(mut vault: Vault, width: u32, height: u32) -> Result<Self> {
         let primary_root = vault.root().to_path_buf();
-        let mut renderer = KeystoneWgpuRenderer::new_offscreen(width, height)?;
+        let mut renderer = KeystaveWgpuRenderer::new_offscreen(width, height)?;
         let default_theme =
             VisualTheme::load_from_vault(vault.root(), &vault.config().vault.default_theme)?;
         renderer.apply_theme(default_theme);
@@ -443,12 +443,12 @@ impl WorkbenchController {
             self.primary_root.clone()
         } else {
             self.primary_root
-                .join(".keystone")
+                .join(".keystave")
                 .join("projects")
                 .join(&clean_id)
         };
 
-        let mut next_vault = if target_root.join(".keystone").exists() {
+        let mut next_vault = if target_root.join(".keystave").exists() {
             Vault::open(&target_root)?
         } else {
             Vault::init(&target_root)?
@@ -492,11 +492,11 @@ impl WorkbenchController {
         };
         let target_root = self
             .primary_root
-            .join(".keystone")
+            .join(".keystave")
             .join("projects")
             .join(&slug);
 
-        let mut vault = if target_root.join(".keystone").exists() {
+        let mut vault = if target_root.join(".keystave").exists() {
             Vault::open(&target_root)?
         } else {
             Vault::init(&target_root)?
@@ -1122,7 +1122,7 @@ impl WorkbenchController {
         }
     }
 
-    /// IPC 18: Updates Global App-Level BYOK `[router]` config or optional Per-Project Override in `.keystone/config.toml`.
+    /// IPC 18: Updates Global App-Level BYOK `[router]` config or optional Per-Project Override in `.keystave/config.toml`.
     #[allow(clippy::too_many_arguments)]
     pub fn configure_byok_provider(
         &mut self,
@@ -1219,7 +1219,7 @@ impl WorkbenchController {
             gpu_rendering_suspended: is_headless,
             builtin_mcp_active: true,
             builtin_mcp_stdio_cmd: format!(
-                "keystone-desktop-tauri --mcp --vault \"{vault_path_str}\""
+                "keystave-desktop-tauri --mcp --vault \"{vault_path_str}\""
             ),
             builtin_mcp_http_endpoint: format!("http://127.0.0.1:{}/api/mcp", self.http_port),
             mcp_call_count: self.mcp_call_count,
@@ -1400,9 +1400,9 @@ impl WorkbenchController {
 
         let mut resp = handle_rpc_value(&mut self.vault, &rpc_payload, &channel);
 
-        // Enrich `keystone_overview` with `mcp_project_scope`, `active_project_id`, and `available_projects`
+        // Enrich `keystave_overview` with `mcp_project_scope`, `active_project_id`, and `available_projects`
         // so Agents can discover all projects when `mcp_project_scope == "all"`, or see only the pinned project.
-        if tool_label == "keystone_overview" {
+        if tool_label == "keystave_overview" {
             if let Ok(ov) = self.vault.overview() {
                 let all_projects = list_projects_in_workspace(&self.primary_root, &ov);
                 let visible_projects: Vec<ProjectSummary> = if self.mcp_project_scope == "all" {
@@ -1547,7 +1547,7 @@ pub fn write_project_meta_json(
     mode: &str,
     description: &str,
 ) -> Result<()> {
-    let ks_dir = project_root.join(".keystone");
+    let ks_dir = project_root.join(".keystave");
     fs::create_dir_all(&ks_dir)?;
     let meta = serde_json::json!({
         "project_id": project_id,
@@ -1563,7 +1563,7 @@ pub fn write_project_meta_json(
 }
 
 fn read_tray_config_json(primary_root: &Path) -> (String, String, bool) {
-    let cfg_path = primary_root.join(".keystone").join("tray-config.json");
+    let cfg_path = primary_root.join(".keystave").join("tray-config.json");
     if let Ok(raw) = fs::read_to_string(&cfg_path) {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
             let scope = val
@@ -1601,7 +1601,7 @@ fn write_tray_config_json(
     tray_icon_status_mode: &str,
     tray_menu_show_status: bool,
 ) -> Result<()> {
-    let ks_dir = primary_root.join(".keystone");
+    let ks_dir = primary_root.join(".keystave");
     fs::create_dir_all(&ks_dir)?;
     let payload = serde_json::json!({
         "mcp_project_scope": mcp_project_scope,
@@ -1620,7 +1620,7 @@ fn read_project_summary(
     default_id: &str,
     default_name: &str,
 ) -> ProjectSummary {
-    let meta_path = project_root.join(".keystone").join("project.json");
+    let meta_path = project_root.join(".keystave").join("project.json");
     let (project_id, name, mode, description) = if let Ok(raw) = fs::read_to_string(&meta_path) {
         if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
             (
@@ -1694,11 +1694,11 @@ fn list_projects_in_workspace(
         "2025 商业尽调与风控复盘",
     ));
 
-    let sub_dir = primary_root.join(".keystone").join("projects");
+    let sub_dir = primary_root.join(".keystave").join("projects");
     if let Ok(rd) = fs::read_dir(&sub_dir) {
         let mut dirs: Vec<_> = rd
             .filter_map(|e| e.ok().map(|d| d.path()))
-            .filter(|p| p.is_dir() && p.join(".keystone").exists())
+            .filter(|p| p.is_dir() && p.join(".keystave").exists())
             .collect();
         dirs.sort();
         for d in dirs {

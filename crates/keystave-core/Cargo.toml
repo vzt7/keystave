@@ -1,10 +1,10 @@
 [package]
-name = "keystone-core"
+name = "keystave-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Headless Bi-Temporal Case Vault & Causal Memory Engine for Keystone"
+description = "Headless Bi-Temporal Case Vault & Causal Memory Engine for Keystave"
 
 [dependencies]
 anyhow.workspace = true

@@ -11,11 +11,11 @@ import type {
 export type TauriInvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
 /**
- * Tauri v2 IPC Client for the Keystone Obsidian Split IDE Workbench.
+ * Tauri v2 IPC Client for the Keystave Obsidian Split IDE Workbench.
  * Calls native `src-tauri` commands when running inside Tauri v2 WebView,
  * or updates deterministic in-memory state when running in headless tests.
  */
-export class KeystoneWorkbenchIpcClient {
+export class KeystaveWorkbenchIpcClient {
   private invokeFn: TauriInvokeFn | null;
   private state: WorkbenchHudSnapshot;
   private whatIfSnapshots = new Map<
@@ -867,7 +867,7 @@ export class KeystoneWorkbenchIpcClient {
     let nextMutations = this.state.recent_mutations;
     let nextNodeCount = this.state.latest_frame.node_count;
 
-    if (method === "tools/call" && toolName === "keystone_upsert") {
+    if (method === "tools/call" && toolName === "keystave_upsert") {
       const args = (params.rpc.params as { arguments?: Record<string, unknown> } | undefined)
         ?.arguments;
       const caseId = String(args?.case_id ?? this.state.cases[0]?.case_id ?? "2025-w-partnership");
@@ -959,10 +959,10 @@ export function createDefaultSystemTraySnapshot(): SystemTrayStatusSnapshot {
     tray_menu_show_status: false,
     gpu_rendering_suspended: false,
     builtin_mcp_active: true,
-    builtin_mcp_stdio_cmd: 'keystone-desktop-tauri --mcp --vault "./my-universe"',
+    builtin_mcp_stdio_cmd: 'keystave-desktop-tauri --mcp --vault "./my-universe"',
     builtin_mcp_http_endpoint: "http://127.0.0.1:4319/api/mcp",
     mcp_call_count: 1,
-    last_mcp_tool: "keystone_upsert",
+    last_mcp_tool: "keystave_upsert",
     last_mcp_agent: "mcp-cc",
   };
 }

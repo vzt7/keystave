@@ -1,7 +1,7 @@
 /**
- * Keystone 4x4 `Mat4` CameraRig & True 3D Mesh Projection Engine (Plan B)
+ * Keystave 4x4 `Mat4` CameraRig & True 3D Mesh Projection Engine (Plan B)
  *
- * Mirrors `crates/keystone-renderer/src/camera.rs` (`glam::Mat4::look_at_rh`,
+ * Mirrors `crates/keystave-renderer/src/camera.rs` (`glam::Mat4::look_at_rh`,
  * `perspective_rh`, `orthographic_rh`, and `ortho_blend` matrix interpolation)
  * so that the 2.5D/3D spatial canvas projects:
  *  - Infinite 3D ground grid lines (with true perspective convergence)
@@ -156,13 +156,13 @@ export function mat4OrthographicRh(
 }
 
 /**
- * Unified 3D CameraRig matching `crates/keystone-renderer/src/camera.rs`.
+ * Unified 3D CameraRig matching `crates/keystave-renderer/src/camera.rs`.
  * Orbits around `lookAt = (lookAtX, lookAtY, lookAtZ)` in right-handed 3D world space:
  * - World `+X`: East (right at `yaw = 0`)
  * - World `+Y`: South (toward viewer at `yaw = 0`)
  * - World `+Z`: Up (elevation above tabletop ground plane)
  */
-export class KeystoneCameraRig3D {
+export class KeystaveCameraRig3D {
   readonly yaw: number;
   readonly pitch: number; // sin(elevation) in [0.35, 0.96]
   readonly sinPitch: number;
@@ -382,13 +382,13 @@ export function shadeHexColor(hex: string, factor: number): string {
 
 /**
  * Draws a true 3D axis-aligned box `[cx - hx, cx + hx] × [cy - hy, cy + hy] × [baseZ, baseZ + heightZ]`
- * projected through `KeystoneCameraRig3D` with 3D backface culling, depth sorting, and directional sun shading.
+ * projected through `KeystaveCameraRig3D` with 3D backface culling, depth sorting, and directional sun shading.
  * Because all 8 vertices live in 3D world space, the box rotates and foreshortens in 100% lockstep with
  * the ground plane when `Shift + Drag` orbits `yaw` and `pitch`!
  */
 export function draw3DBoxMesh(
   ctx: CanvasRenderingContext2D,
-  rig: KeystoneCameraRig3D,
+  rig: KeystaveCameraRig3D,
   cx: number,
   cy: number,
   baseZ: number,
@@ -487,7 +487,7 @@ export function draw3DBoxMesh(
  */
 export function draw3DPyramidMesh(
   ctx: CanvasRenderingContext2D,
-  rig: KeystoneCameraRig3D,
+  rig: KeystaveCameraRig3D,
   cx: number,
   cy: number,
   baseZ: number,
@@ -536,7 +536,7 @@ export function draw3DPyramidMesh(
  */
 export function draw3DOctahedronMesh(
   ctx: CanvasRenderingContext2D,
-  rig: KeystoneCameraRig3D,
+  rig: KeystaveCameraRig3D,
   cx: number,
   cy: number,
   centerZ: number,
@@ -611,7 +611,7 @@ export function draw3DOctahedronMesh(
  */
 export function draw3DFrustumMesh(
   ctx: CanvasRenderingContext2D,
-  rig: KeystoneCameraRig3D,
+  rig: KeystaveCameraRig3D,
   cx: number,
   cy: number,
   baseZ: number,
@@ -710,7 +710,7 @@ export function draw3DFrustumMesh(
  */
 export function draw3DCylinderMesh(
   ctx: CanvasRenderingContext2D,
-  rig: KeystoneCameraRig3D,
+  rig: KeystaveCameraRig3D,
   cx: number,
   cy: number,
   baseZ: number,
@@ -804,7 +804,7 @@ export function draw3DCylinderMesh(
  */
 export function draw3DOrbitalRing(
   ctx: CanvasRenderingContext2D,
-  rig: KeystoneCameraRig3D,
+  rig: KeystaveCameraRig3D,
   cx: number,
   cy: number,
   cz: number,
@@ -859,7 +859,7 @@ export function draw3DOrbitalRing(
  */
 export function draw3DWireframeBox(
   ctx: CanvasRenderingContext2D,
-  rig: KeystoneCameraRig3D,
+  rig: KeystaveCameraRig3D,
   cx: number,
   cy: number,
   baseZ: number,

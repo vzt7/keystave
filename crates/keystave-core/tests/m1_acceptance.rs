@@ -1,7 +1,7 @@
 use std::fs;
 use std::time::Instant;
 
-use keystone_core::{
+use keystave_core::{
     BranchWhatIfRequest, CaseMetaPatch, InvalidateRequest, RecallRequest, UpsertCaseRequest,
     UpsertNodeInput, Vault,
 };
@@ -152,7 +152,7 @@ fn test_m1_exit_gate_2_sync_and_1000_node_recall_performance() {
     let overview = vault.overview().unwrap();
     assert!(overview.active_nodes >= 1000);
 
-    // Benchmark keystone_recall (FTS5 + @entity filter + 2-hop graph expansion + principle matching)
+    // Benchmark keystave_recall (FTS5 + @entity filter + 2-hop graph expansion + principle matching)
     let recall_start = Instant::now();
     let recall_res = vault
         .recall(&RecallRequest {

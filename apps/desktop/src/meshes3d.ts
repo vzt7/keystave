@@ -1,9 +1,9 @@
 /**
  * 4-Theme 3D Mesh Pack Catalog & Studio-Shaded Renderer (`meshes3d.ts`)
  *
- * Implements the 4 Keystone 3D Spatial Themes:
+ * Implements the 4 Keystave 3D Spatial Themes:
  * - `maquette` (白膜建筑模型 / Plaster Maquette — Default): Matte white architectural plaster primitives
- *   (square column, sphere on cylinder pedestal, 3-stepped tower, sanctuary keystone, cleaved column)
+ *   (square column, sphere on cylinder pedestal, 3-stepped tower, sanctuary keystave, cleaved column)
  *   with a single status-colored accent cap/ring and soft ambient occlusion.
  * - `glass` (玻璃光体 / Frosted Glass & Inner Light): Translucent frosted glass shells enclosing a
  *   luminous colored inner core that casts a soft colored light pool onto smoked-glass slabs.
@@ -13,7 +13,7 @@
  *   terraces topped by cartographic survey markers (obelisk, stone cairn, flag pin, lighthouse beacon).
  */
 
-import { type KeystoneCameraRig3D, type ProjectedVertex3D } from "./cameraRig3d.ts";
+import { type KeystaveCameraRig3D, type ProjectedVertex3D } from "./cameraRig3d.ts";
 import { resolveWhatIfBranchVisualToken } from "./diffAndWhatIf.ts";
 
 export type MeshMaterialSlot = "plinth" | "body" | "crown" | "core";
@@ -190,10 +190,10 @@ export const MAQUETTE_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMesh
     ],
   },
 
-  // 4. PRINCIPLE: Stepped Plaster Sanctuary Pedestal + Levitating Golden Keystone
+  // 4. PRINCIPLE: Stepped Plaster Sanctuary Pedestal + Levitating Golden Keystave
   principle_sanctuary: {
     id: "principle_sanctuary",
-    label: "Plaster Sanctuary & Golden Keystone",
+    label: "Plaster Sanctuary & Golden Keystave",
     parts: [
       {
         slot: "plinth",
@@ -1082,12 +1082,12 @@ interface ProjectedMeshFace {
 
 /**
  * Renders a 3D mesh asset (`Prebuilt3DMeshAsset`) at world coordinate `(wx, wy, wz)`
- * through `KeystoneCameraRig3D` using analytical 3D face normals, backface culling, painter's
+ * through `KeystaveCameraRig3D` using analytical 3D face normals, backface culling, painter's
  * depth sorting, and studio hemisphere + ambient occlusion shading.
  */
 export function renderPrebuilt3DMesh(
   ctx: CanvasRenderingContext2D,
-  rig: KeystoneCameraRig3D,
+  rig: KeystaveCameraRig3D,
   asset: Prebuilt3DMeshAsset,
   palette: ThemeMeshMaterialPalette,
   wx: number,

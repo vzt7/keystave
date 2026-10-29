@@ -1,8 +1,8 @@
-# Module: Domain Mode Schemas (`.keystone/modes/*.yml`)
+# Module: Domain Mode Schemas (`.keystave/modes/*.yml`)
 
 ## 1. 4-Theme × 8-Scenario Taxonomy & 5-Layer Mapping
 
-Keystone organizes domain scenarios into **4 Theme Tabs** (`#new-proj-theme-tabs`: `universal`, `humanistic`, `strategy`, `creative`) and **8 Core Scenarios** (`#new-proj-mode-cards`), while retaining backward compatibility with legacy aliases (`self_mastery`, `adr_architect`).
+Keystave organizes domain scenarios into **4 Theme Tabs** (`#new-proj-theme-tabs`: `universal`, `humanistic`, `strategy`, `creative`) and **8 Core Scenarios** (`#new-proj-mode-cards`), while retaining backward compatibility with legacy aliases (`self_mastery`, `adr_architect`).
 
 Both **Chinese semantic tags**, **English tags**, and **arbitrary user-defined custom `[自定义词]` tags** map deterministically to the 5-layer causal DAG:
 
@@ -19,13 +19,13 @@ Both **Chinese semantic tags**, **English tags**, and **arbitrary user-defined c
 
 ### Cross-Scenario Mixing & Custom `[自定义词]` Tag Derivation
 1. **Cross-Scenario Tag Mixing**: Any node tag from any of the 8 built-in scenarios can be freely mixed inside a single document (`universal_core` includes all built-in tags natively, and `ModeSchema::resolve_node_type` falls back across all layers).
-2. **Arbitrary Custom Tag Derivation**: Users can write any custom `[自定义词]` followed by `#node-id` (e.g., `- [体检] #body-01`, `- [梦境] #dream-02`, `- [养生铁律] #rule-01`). `infer_custom_tag_layer` in `crates/keystone-core/src/mode.rs` and `classifyNodeTagSubkind` in `apps/desktop/src/codemirrorKeystonePlugin.ts` automatically infer the semantic layer (Layers 1–5) from suffix/keyword heuristics, defaulting to Layer 1 (`fact` / `sphere`) when no heuristic matches.
+2. **Arbitrary Custom Tag Derivation**: Users can write any custom `[自定义词]` followed by `#node-id` (e.g., `- [体检] #body-01`, `- [梦境] #dream-02`, `- [养生铁律] #rule-01`). `infer_custom_tag_layer` in `crates/keystave-core/src/mode.rs` and `classifyNodeTagSubkind` in `apps/desktop/src/codemirrorKeystavePlugin.ts` automatically infer the semantic layer (Layers 1–5) from suffix/keyword heuristics, defaulting to Layer 1 (`fact` / `sphere`) when no heuristic matches.
 
 ---
 
 ## 2. Mode YAML Schema & UI Integration
 
-Each `.keystone/modes/<mode_id>.yml` file specifies:
+Each `.keystave/modes/<mode_id>.yml` file specifies:
 - `id`, `name`, `description`
 - `layers.<1..5>`:
   - `label`: Display name
@@ -33,7 +33,7 @@ Each `.keystone/modes/<mode_id>.yml` file specifies:
   - `default_folded`: Boolean (`true` for Layer 3 scratch nodes)
   - `mesh_shape`: `sphere` | `octahedron` | `capsule` | `monolith` | `hex_prism`
   - `elevation_offset`: Float Y/Z elevation offset
-- `structuring_guide`: Prompt instructions used by `keystone_upsert` and built-in BYOK structuring.
+- `structuring_guide`: Prompt instructions used by `keystave_upsert` and built-in BYOK structuring.
 
 ### UI & Workbench Behavior
 1. **Theme Tab Switcher & Scenario Card Selector (`#new-proj-theme-tabs` + `#new-proj-mode-cards`)**: `#create-project-modal` groups the 8 scenarios under 4 theme tabs (`通用全景` default, `修身与识人`, `筹划与求真`, `思想与叙事`) with monochrome SVG stroke icons (`.ks-proj-theme-tab-icon` and `.ks-proj-mode-icon` to the left of each tab/scenario title, replacing circular status dots) and no redundant `"已选..."` hint bar (`#new-proj-mode-hint-bar` removed). Each card displays the scenario's description, `@实体` scope pill, and 5-layer Chinese tag chain preview, synced with hidden `<select id="new-proj-mode" class="ks-sr-only">`.
@@ -41,5 +41,5 @@ Each `.keystone/modes/<mode_id>.yml` file specifies:
 3. **Repeatable In-App AI Auto-Conversion & Overwrite Confirmation (`#ai-convert-sources-btn`, `#ai-convert-overwrite-modal`, `evaluateAiConversionPlan`)**: `#sidebar-panel-docs` includes `#ai-convert-sources-btn` (`AI 转化`), which can be clicked repeatedly at any time to convert `sources/*.md` into `cases/*.md` (and supports appending new files/directories via `#ai-convert-import-files-btn` / `#ai-convert-import-dir-btn`). Whenever target `cases/<slug>.md` files already exist (`requiresOverwriteConfirmation = true`), `#ai-convert-overwrite-modal` prompts the user to choose between overwriting existing cases (`#confirm-overwrite-ai-convert-btn`, snapshotted in `mutation_log` for 1-click Undo) or converting only new unconverted source files (`#skip-overwrite-ai-convert-btn`).
 4. **Top-Right Multi-File Project & Source Export (`#top-export-project-btn`, `#export-project-modal`, `buildProjectExportPackage`)**: `.topbar-right` includes `#top-export-project-btn` (`导出`), opening `#export-project-modal` with multi-file export scopes (`sources_only` 仅导出源文件 `sources/*.md`, `project_bundle` 整体导出项目包, `active_doc` 仅导出当前文档) and granular content checkboxes (`#export-include-sources-cb`, `#export-include-derived-cb` 是否包含源文件以外的结构化内容, `#export-include-assets-cb` 是否包含非 MD 附件资源).
 5. **Starter Template Linkage**: `create_project` and `create_markdown_file` generate starter `cases/01-kickoff.md` and `cases/<slug>.md` using the project mode's Chinese semantic node tags.
-6. **Live-Preview & Canvas Tag Resolution**: `resolveChineseNodeTypeLabel` and `scanKeystoneLineTokens` in `codemirrorKeystonePlugin.ts` render Chinese semantic labels (including custom `[自定义词]` tags) in both CodeMirror 6 pills and 2D/3D canvas node headers.
+6. **Live-Preview & Canvas Tag Resolution**: `resolveChineseNodeTypeLabel` and `scanKeystaveLineTokens` in `codemirrorKeystavePlugin.ts` render Chinese semantic labels (including custom `[自定义词]` tags) in both CodeMirror 6 pills and 2D/3D canvas node headers.
 7. **Visual Theme Decoupling**: Switching projects (`switch_project`) preserves the user's chosen 3D visual theme (`maquette`, `glass`, `tabletop`, `terrain`) rather than overriding it from the project's domain mode.

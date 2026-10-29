@@ -1,8 +1,8 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/keystone-core",
-    "crates/keystone-renderer",
+    "crates/keystave-core",
+    "crates/keystave-renderer",
     "crates/ks",
     "apps/desktop/src-tauri",
 ]
@@ -11,7 +11,7 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license = "AGPL-3.0-only"
-authors = ["Keystone Contributors"]
+authors = ["Keystave Contributors"]
 
 [workspace.dependencies]
 anyhow = "1.0"

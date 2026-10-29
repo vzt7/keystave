@@ -377,12 +377,8 @@ Information density in a workbench comes from eliminating redundant boxes, not f
 | `{rounded.xl}` | 14px | Modal dialog cards (`.ks-modal-card`) |
 | `{rounded.pill}` / `{rounded.full}` | 9999px / 50% | Strictly reserved for `5px–6px` circular semantic indicator dots (`.kind-dot`, `.ks-sidebar-action-dot`); never used for text chips or badges |
 
-### Brand Identity, Spatial Canvas & Iconography
-- **Brand Mark (`Isometric Stave Vault` / 空间层谱)**: Keystave's brand logo frames three stacked isometric stave planes (`sources -> cases -> principles` and the `2.5D/3D wgpu` spatial stage) in Warm Ivory (`{colors.on-dark}` — `#faf9f5`) inside a hexagonal spatial chamber, pierced and locked along the vertical Z-axis by a double-bitted Brand Coral (`{colors.brand-coral}` — `#cc785c`) Key-Pin.
-  - **Desktop App Icon (`apps/desktop/src-tauri/icons/*`, `docs/design/keystave-logo.svg`)**: `512×512` / `1024×1024` Editorial Obsidian anodized squircle (`#201f1c` → `#0e0e0d` with `1px` `#2d2b28` hairline and specular rim).
-  - **Workbench Top-Bar Lockup (`#brand-logo`, `data-brand-mark="isometric-stave-vault"`)**: `15.5×15.5px` crisp `1.75px–1.9px` stroke glyph (`Icons.brandLogo`) paired with the `.brand-wordmark` (`Keystave`).
-  - **OS System Tray Template Icon (`build_keystave_tray_icon`)**: `36×36` Retina procedural SDF rendering of the three isometric stave planes + Z-axis Key-Pin (plus an optional top-right badge dot in `headless_mcp` lightweight mode).
-- UI icons use `1.75px–1.8px` stroke monochrome MingCute vector geometry (`13px–15px`), inheriting current text color.
+### Spatial Canvas & Iconography
+- Icons use `1.75px–1.8px` stroke monochrome MingCute vector geometry (`13px–15px`), inheriting current text color.
 - Zero emojis are permitted in UI chrome, modal headers, or buttons.
 
 ## Components (`shadcn/ui` Editorial Obsidian Base System)

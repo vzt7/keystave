@@ -114,30 +114,28 @@ fn main() -> Result<()> {
         let _ = bridge.dispatch_ipc_command("enter_lightweight_mcp_mode", json!({}));
     }
 
+    let vault_display = std::fs::canonicalize(&vault_path).unwrap_or_else(|_| vault_path.clone());
+
     if run_once {
         let summary = bridge.status_summary()?;
-        println!(
-            "[ok] Keystone Obsidian Split IDE initialized on {:?}: {}",
-            vault_path, summary
-        );
+        println!("[keystone] ready ({}) {summary}", vault_display.display());
         return Ok(());
     }
 
     let (listener, actual_port) = bind_non_conflicting_listener(port)?;
     let _ = bridge.set_http_port(actual_port);
     let addr = format!("127.0.0.1:{actual_port}");
-    println!("╔══════════════════════════════════════════════════════════════════════════╗");
-    println!("║ Keystone — Native Desktop App (CodeMirror 6 + 120fps wgpu Graph)         ║");
-    println!("╠══════════════════════════════════════════════════════════════════════════╣");
-    println!("║ • Native Window : Keystone Desktop (1440×900 WKWebView / Wry)            ║");
-    println!("║ • Local IPC/MCP : http://{addr:<46} ║");
+    let mode_label = if headless_http {
+        "headless-http"
+    } else if start_lightweight {
+        "lightweight"
+    } else {
+        "workbench"
+    };
     println!(
-        "║ • Active Vault  : {:<54} ║",
-        vault_path.display().to_string()
+        "[keystone] {mode_label} http://{addr} (vault: {})",
+        vault_display.display()
     );
-    println!("║ • Editor Kernel : CodeMirror 6 (Live Preview Inline Pills + Cmd+K Weave) ║");
-    println!("║ • Graph Engine  : Pure Rust wgpu (2D/2.5D/3D + Time-Travel Scrubber)     ║");
-    println!("╚══════════════════════════════════════════════════════════════════════════╝");
 
     if headless_http {
         run_http_accept_loop(listener, bridge);
@@ -557,11 +555,10 @@ fn build_or_refresh_native_system_tray(
         }
         match builder.build() {
             Ok(built) => {
-                println!("[Keystone System Tray] Native OS Menu Bar icon active — {tray_tooltip}");
                 *tray_slot = Some(built);
             }
             Err(err) => {
-                eprintln!("[Keystone System Tray] Failed to build OS tray icon: {err}");
+                eprintln!("[keystone] tray icon error: {err}");
             }
         }
     }
@@ -578,9 +575,6 @@ fn release_desktop_window_to_tray(
         let _ = shell.webview.load_url("about:blank");
         shell.window.set_visible(false);
         drop(shell);
-        println!(
-            "[Keystone System Tray] Released Desktop Window & WKWebView resources; running in Lightweight Headless MCP Mode."
-        );
     }
     #[cfg(target_os = "macos")]
     {
@@ -613,12 +607,9 @@ fn wake_or_mount_desktop_window(
                 shell.window.set_visible(true);
                 shell.window.set_focus();
                 *active_shell = Some(shell);
-                println!(
-                    "[Keystone System Tray] Remounted Full Desktop Workbench Window & WebView."
-                );
             }
             Err(err) => {
-                eprintln!("[Keystone System Tray] Failed to remount Desktop window: {err}");
+                eprintln!("[keystone] window remount error: {err}");
             }
         }
     } else if let Some(shell) = active_shell.as_ref() {

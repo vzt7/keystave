@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "pnpm --filter @keystone/desktop dev",
+    "dev": "pnpm --silent --filter @keystone/desktop dev",
     "build": "pnpm --filter @keystone/desktop build",
     "typecheck": "pnpm --filter @keystone/desktop typecheck",
     "test": "pnpm --filter @keystone/desktop test"

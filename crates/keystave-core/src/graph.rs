@@ -1370,6 +1370,193 @@ impl GraphDb {
         })
     }
 
+    fn reset_what_if_branch_statuses_to_baseline(&self, branch_id: &str) -> Result<()> {
+        if branch_id == MAIN_BRANCH || branch_id.trim().is_empty() {
+            return Ok(());
+        }
+        self.conn.execute(
+            r#"
+            UPDATE nodes
+            SET status = COALESCE(
+                (SELECT m.status FROM nodes m WHERE m.branch_id = 'main' AND m.id = nodes.id),
+                CASE WHEN nodes.invalidated_at IS NOT NULL THEN 'falsified' ELSE 'active' END
+            )
+            WHERE branch_id = ?1
+            "#,
+            params![branch_id],
+        )?;
+        Ok(())
+    }
+
+    /// Appends or edits an individual counterfactual node inside an existing `what-if/<slug>` SQLite sandbox branch
+    /// without touching `main` or any `.md` files, and recomputes counterfactual `falsified` / `stale` cascades.
+    pub fn upsert_what_if_node(
+        &mut self,
+        branch_id_raw: &str,
+        case_id: &str,
+        mut input: UpsertNodeInput,
+        mode_schema: &ModeSchema,
+    ) -> Result<String> {
+        let trimmed = branch_id_raw.trim();
+        if trimmed.is_empty() || trimmed == MAIN_BRANCH {
+            return Err(KeystaveError::InvalidInput(
+                "upsert_what_if_node requires a non-main what-if/* branch".to_string(),
+            ));
+        }
+        let branch_id = if trimmed.starts_with("what-if/") {
+            trimmed.to_string()
+        } else {
+            format!("what-if/{}", trimmed.trim_start_matches('/'))
+        };
+
+        let mut clean_id = normalize_node_id(&input.id);
+        if clean_id.is_empty() {
+            let next_seq: usize = self
+                .conn
+                .query_row(
+                    "SELECT COUNT(*) FROM nodes WHERE branch_id = ?1",
+                    params![branch_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(0)
+                + 1;
+            clean_id = format!("w-step-{next_seq:02}");
+        }
+        let collides_with_main: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM nodes WHERE branch_id = 'main' AND id = ?1)",
+            params![clean_id],
+            |r| r.get(0),
+        )?;
+        if collides_with_main {
+            clean_id = format!("w-{clean_id}");
+        }
+        input.id = clean_id.clone();
+
+        let existing_line: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT line_number FROM nodes WHERE branch_id = ?1 AND id = ?2",
+                params![branch_id, clean_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let line_no = if let Some(ln) = existing_line {
+            ln.max(100) as usize
+        } else {
+            let max_ln: i64 = self
+                .conn
+                .query_row(
+                    "SELECT COALESCE(MAX(line_number), 99) FROM nodes WHERE branch_id = ?1",
+                    params![branch_id],
+                    |r| r.get(0),
+                )
+                .unwrap_or(99);
+            (max_ln.max(99) + 1) as usize
+        };
+
+        let (_, default_folded) = mode_schema.resolve_node_type(&input.node_type);
+        let ast_node = input.into_ast_node(default_folded, None);
+
+        let tx = self.conn.transaction()?;
+        // Ensure branch metadata row exists
+        tx.execute(
+            r#"
+            INSERT OR IGNORE INTO branches (branch_id, parent_branch_id, pivot_node_id, title, hypothesis, created_at)
+            VALUES (?1, 'main', '#f-101', ?2, '', ?3)
+            "#,
+            params![
+                branch_id,
+                branch_id.trim_start_matches("what-if/"),
+                DETERMINISTIC_EPOCH,
+            ],
+        )?;
+        // Remove previous self-owned edges / entities / FTS rows for this node on `branch_id`
+        // while keeping downstream children (`CAUSES`/`SUPPORTS` where `source_id = clean_id`) intact.
+        tx.execute(
+            "DELETE FROM edges WHERE branch_id = ?1 AND target_id = ?2 AND relation IN ('CAUSES', 'SUPPORTS')",
+            params![branch_id, clean_id],
+        )?;
+        tx.execute(
+            "DELETE FROM edges WHERE branch_id = ?1 AND source_id = ?2 AND relation IN ('DEPENDS_ON', 'LINKS', 'FALSIFIES', 'SUPERSEDES')",
+            params![branch_id, clean_id],
+        )?;
+        tx.execute(
+            "DELETE FROM node_entities WHERE branch_id = ?1 AND node_id = ?2",
+            params![branch_id, clean_id],
+        )?;
+        tx.execute(
+            "DELETE FROM nodes_fts WHERE branch_id = ?1 AND node_id = ?2",
+            params![branch_id, clean_id],
+        )?;
+
+        Self::insert_ast_node_in_tx(
+            &tx,
+            case_id,
+            &branch_id,
+            "",
+            line_no,
+            &ast_node,
+            mode_schema,
+        )?;
+        tx.commit()?;
+
+        self.reset_what_if_branch_statuses_to_baseline(&branch_id)?;
+        self.recompute_falsification_cascades(&branch_id)?;
+        Ok(clean_id)
+    }
+
+    /// Removes a counterfactual node from a `what-if/<slug>` SQLite sandbox branch without touching `main` or `.md` files.
+    pub fn delete_what_if_node(&mut self, branch_id_raw: &str, node_id_raw: &str) -> Result<bool> {
+        let trimmed = branch_id_raw.trim();
+        if trimmed.is_empty() || trimmed == MAIN_BRANCH {
+            return Err(KeystaveError::InvalidInput(
+                "delete_what_if_node requires a non-main what-if/* branch".to_string(),
+            ));
+        }
+        let branch_id = if trimmed.starts_with("what-if/") {
+            trimmed.to_string()
+        } else {
+            format!("what-if/{}", trimmed.trim_start_matches('/'))
+        };
+        let clean_id = normalize_node_id(node_id_raw);
+        if clean_id.is_empty() {
+            return Ok(false);
+        }
+        let exists_on_main: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM nodes WHERE branch_id = 'main' AND id = ?1)",
+            params![clean_id],
+            |r| r.get(0),
+        )?;
+        if exists_on_main {
+            return Err(KeystaveError::InvalidInput(format!(
+                "Cannot delete baseline mainline node #{clean_id} from sandbox branch"
+            )));
+        }
+
+        let tx = self.conn.transaction()?;
+        let deleted = tx.execute(
+            "DELETE FROM nodes WHERE branch_id = ?1 AND id = ?2",
+            params![branch_id, clean_id],
+        )?;
+        tx.execute(
+            "DELETE FROM edges WHERE branch_id = ?1 AND (source_id = ?2 OR target_id = ?2)",
+            params![branch_id, clean_id],
+        )?;
+        tx.execute(
+            "DELETE FROM node_entities WHERE branch_id = ?1 AND node_id = ?2",
+            params![branch_id, clean_id],
+        )?;
+        tx.execute(
+            "DELETE FROM nodes_fts WHERE branch_id = ?1 AND node_id = ?2",
+            params![branch_id, clean_id],
+        )?;
+        tx.commit()?;
+
+        self.reset_what_if_branch_statuses_to_baseline(&branch_id)?;
+        self.recompute_falsification_cascades(&branch_id)?;
+        Ok(deleted > 0)
+    }
+
     /// Returns global vault status and statistics (`keystave_overview` / `ks status`).
     pub fn overview(&self) -> Result<OverviewResponse> {
         let total_cases: usize = self

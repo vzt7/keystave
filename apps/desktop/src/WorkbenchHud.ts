@@ -363,6 +363,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
             </div>
             <div class="doc-diff-body" id="doc-mutation-diff-body"></div>
           </div>
+          <div class="doc-whatif-sandbox-bar" id="doc-whatif-sandbox-bar" data-whatif-sandbox-bar="true" ${snapshot.active_branch_id !== "main" ? "" : "hidden"}></div>
           <div class="editor-tab-bar">
             <span class="active-tab">${Icons.fileText} ${snapshot.active_file_path}</span>
             <button type="button" data-ipc="extract_from_source_to_case" id="extract-source-to-case-btn">Extract to Case</button>
@@ -799,6 +800,39 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       <div class="ks-modal-footer">
         <button type="button" class="ks-modal-cancel-btn" id="cancel-whatif-modal-btn">Cancel</button>
         <button type="submit" class="ks-modal-submit-btn" id="submit-whatif-modal-btn">Create What-If</button>
+      </div>
+    </form>
+  </div>
+  <div class="ks-modal-backdrop" id="whatif-step-modal" data-whatif-step-dialog="true">
+    <form class="ks-modal-card" id="whatif-step-form">
+      <div class="ks-modal-header">
+        <div class="ks-modal-title-group">
+          <span class="ks-modal-title" id="whatif-step-modal-title" data-i18n="whatif.stepModalTitle">继续推演下一步</span>
+          <span class="ks-modal-subtitle" id="whatif-step-modal-subtitle" data-i18n="whatif.stepModalSubtitle">在沙盒分支中追加后续因果推演或试算假设证伪，全程不改动原 Markdown 文档</span>
+        </div>
+        <button type="button" class="ks-modal-close-btn" id="close-whatif-step-btn" aria-label="Close"></button>
+      </div>
+      <div class="whatif-step-branch-context" id="whatif-step-branch-pill"></div>
+      <input type="hidden" id="whatif-step-branch-input" value="" />
+      <input type="hidden" id="whatif-step-node-id-input" value="" />
+      <select id="whatif-step-target-select"></select>
+      <select id="whatif-step-relation-select">
+        <option value="causes" data-i18n="whatif.relCauses">推导产生 (正向 · &lt;- causes)</option>
+        <option value="supports" data-i18n="whatif.relSupports">佐证支撑 (正向 · &lt;- supports)</option>
+        <option value="depends_on" data-i18n="whatif.relDependsOn">依赖前提 (正向 · -&gt; depends_on)</option>
+        <option value="falsifies" data-i18n="whatif.relFalsifies">推翻证伪 (负向 · ! falsifies · 试算连锁待复核)</option>
+        <option value="supersedes" data-i18n="whatif.relSupersedes">替代原方案 (负向 · ~ supersedes)</option>
+      </select>
+      <select id="whatif-step-type-select">
+        <option value="decision" data-i18n="whatif.typeDecision">行动决策 [decision]</option>
+        <option value="outcome" data-i18n="whatif.typeOutcome">预期结果 [outcome]</option>
+        <option value="note" data-i18n="whatif.typeNote">假设推论 [note]</option>
+        <option value="fact" data-i18n="whatif.typeFact">推演事件 [fact]</option>
+      </select>
+      <textarea id="whatif-step-content-input" rows="3"></textarea>
+      <div class="ks-modal-footer">
+        <button type="button" class="ks-modal-cancel-btn" id="cancel-whatif-step-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
+        <button type="submit" class="ks-modal-submit-btn" id="submit-whatif-step-btn"><span id="submit-whatif-step-label" data-i18n="whatif.stepSubmitBtn">写入沙盒推演</span></button>
       </div>
     </form>
   </div>

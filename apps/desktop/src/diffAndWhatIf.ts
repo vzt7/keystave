@@ -219,10 +219,18 @@ export function resolveWhatIfBranchesByPivot(
     });
   }
 
+  const mainIds = new Set(
+    sceneNodes
+      .filter((n) => !n.branch_id || n.branch_id === "main")
+      .map((n) => n.node_id.replace(/^#/, "")),
+  );
+
   for (const branchId of whatIfBranches) {
     if (!branchId || branchId === "main") continue;
     if (!detailMap.has(branchId)) {
-      const branchNodes = sceneNodes.filter((n) => n.branch_id === branchId);
+      const branchNodes = sceneNodes.filter(
+        (n) => n.branch_id === branchId && !mainIds.has(n.node_id.replace(/^#/, "")),
+      );
       let pivotId = "";
       for (const bn of branchNodes) {
         const refs = [
@@ -1027,4 +1035,195 @@ export function stepWhatIfConfirmPopoverState(
     };
   }
   return createInitialWhatIfConfirmPopoverState();
+}
+
+export interface CounterfactualSceneNodeProbe {
+  node_id: string;
+  branch_id?: string;
+  status?: string;
+  invalidated_at?: string | null;
+}
+
+export interface CounterfactualSceneEdgeProbe {
+  source_id: string;
+  target_id: string;
+  relation?: string;
+  branch_id?: string;
+}
+
+export interface CounterfactualStatusOverride {
+  status: string;
+  invalidated_at?: string | null;
+  branchId: string;
+}
+
+export interface FilteredCounterfactualSceneResult<
+  TNode extends CounterfactualSceneNodeProbe,
+  TEdge extends CounterfactualSceneEdgeProbe,
+> {
+  mainNodeIds: Set<string>;
+  renderableNodes: TNode[];
+  renderableEdges: TEdge[];
+  counterfactualMainStatusOverrides: Map<string, CounterfactualStatusOverride>;
+  simulatedFalsifiedCount: number;
+  simulatedStaleCount: number;
+}
+
+/**
+ * Deduplicates baseline `main` nodes/edges cloned into `what-if/*` SQLite branches for cascade calculation,
+ * while projecting any counterfactual `falsified` / `stale` cascade statuses computed on the active `what-if/*`
+ * branch onto the rendered `main` nodes in real time (without touching `main` or `.md` files).
+ */
+export function filterAndOverlayCounterfactualScene<
+  TNode extends CounterfactualSceneNodeProbe,
+  TEdge extends CounterfactualSceneEdgeProbe,
+>(
+  nodes: ReadonlyArray<TNode>,
+  edges: ReadonlyArray<TEdge>,
+  activeBranchId: string | undefined,
+  showAllWhatIfBranches: boolean,
+): FilteredCounterfactualSceneResult<TNode, TEdge> {
+  const activeBranch =
+    !activeBranchId || activeBranchId.trim() === "" ? "main" : activeBranchId.trim();
+  const mainNodeIds = new Set<string>();
+  const mainStatusByCleanId = new Map<string, string>();
+
+  for (const n of nodes) {
+    const bid = !n.branch_id || n.branch_id.trim() === "" ? "main" : n.branch_id.trim();
+    if (bid === "main") {
+      const cleanId = n.node_id.replace(/^#/, "");
+      mainNodeIds.add(cleanId);
+      mainStatusByCleanId.set(cleanId, n.status ?? "active");
+    }
+  }
+
+  const counterfactualMainStatusOverrides = new Map<string, CounterfactualStatusOverride>();
+  let simulatedFalsifiedCount = 0;
+  let simulatedStaleCount = 0;
+
+  if (activeBranch !== "main" && !showAllWhatIfBranches) {
+    for (const n of nodes) {
+      const bid = !n.branch_id || n.branch_id.trim() === "" ? "main" : n.branch_id.trim();
+      if (bid !== activeBranch) continue;
+      const cleanId = n.node_id.replace(/^#/, "");
+      if (!mainNodeIds.has(cleanId)) continue;
+      const baselineStatus = mainStatusByCleanId.get(cleanId) ?? "active";
+      const nextStatus = n.status ?? baselineStatus;
+      if (nextStatus !== baselineStatus) {
+        counterfactualMainStatusOverrides.set(cleanId, {
+          status: nextStatus,
+          invalidated_at: n.invalidated_at,
+          branchId: activeBranch,
+        });
+        if (nextStatus === "falsified" && baselineStatus !== "falsified") {
+          simulatedFalsifiedCount++;
+        } else if (nextStatus === "stale" && baselineStatus !== "stale") {
+          simulatedStaleCount++;
+        }
+      }
+    }
+  }
+
+  const renderableNodes: TNode[] = [];
+  for (const n of nodes) {
+    const bid = !n.branch_id || n.branch_id.trim() === "" ? "main" : n.branch_id.trim();
+    const cleanId = n.node_id.replace(/^#/, "");
+    if (bid === "main") {
+      const override = counterfactualMainStatusOverrides.get(cleanId);
+      if (override) {
+        renderableNodes.push({
+          ...n,
+          status: override.status,
+          invalidated_at: override.invalidated_at ?? n.invalidated_at,
+        });
+      } else {
+        renderableNodes.push(n);
+      }
+      continue;
+    }
+    // Omit unmodified/cloned baseline `main` nodes from `what-if/*` swimlanes
+    if (mainNodeIds.has(cleanId)) {
+      continue;
+    }
+    renderableNodes.push(n);
+  }
+
+  const mainEdgeKeys = new Set<string>();
+  for (const e of edges) {
+    const bid = !e.branch_id || e.branch_id.trim() === "" ? "main" : e.branch_id.trim();
+    if (bid === "main") {
+      const src = e.source_id.replace(/^#/, "");
+      const dst = e.target_id.replace(/^#/, "");
+      const rel = (e.relation ?? "CAUSES").toUpperCase();
+      mainEdgeKeys.add(`${src}->${dst}:${rel}`);
+    }
+  }
+
+  const renderableEdges: TEdge[] = [];
+  for (const e of edges) {
+    const bid = !e.branch_id || e.branch_id.trim() === "" ? "main" : e.branch_id.trim();
+    if (bid === "main") {
+      renderableEdges.push(e);
+      continue;
+    }
+    const src = e.source_id.replace(/^#/, "");
+    const dst = e.target_id.replace(/^#/, "");
+    const rel = (e.relation ?? "CAUSES").toUpperCase();
+    if (mainNodeIds.has(src) && mainNodeIds.has(dst) && mainEdgeKeys.has(`${src}->${dst}:${rel}`)) {
+      continue;
+    }
+    renderableEdges.push(e);
+  }
+
+  return {
+    mainNodeIds,
+    renderableNodes,
+    renderableEdges,
+    counterfactualMainStatusOverrides,
+    simulatedFalsifiedCount,
+    simulatedStaleCount,
+  };
+}
+
+export type WhatIfStepRelationKind =
+  | "causes"
+  | "supports"
+  | "depends_on"
+  | "falsifies"
+  | "supersedes";
+
+/**
+ * Resolves the primary causal link (`targetNodeId` + `relation`) owned by a counterfactual step node
+ * on `branchId` so editing an existing sandbox step pre-populates its exact upstream/falsified target.
+ */
+export function resolveCounterfactualStepRelation(
+  cleanNodeId: string,
+  branchId: string,
+  edges: ReadonlyArray<CounterfactualSceneEdgeProbe>,
+): { targetNodeId: string; relation: WhatIfStepRelationKind } {
+  const cid = cleanNodeId.replace(/^#/, "");
+  for (const e of edges) {
+    if ((e.branch_id || "main") !== branchId) continue;
+    const src = e.source_id.replace(/^#/, "");
+    const dst = e.target_id.replace(/^#/, "");
+    const rel = (e.relation ?? "").toUpperCase();
+    if (src === cid && (rel === "FALSIFIES" || rel === "SUPERSEDES" || rel === "DEPENDS_ON")) {
+      return {
+        targetNodeId: dst,
+        relation:
+          rel === "FALSIFIES"
+            ? "falsifies"
+            : rel === "SUPERSEDES"
+              ? "supersedes"
+              : "depends_on",
+      };
+    }
+    if (dst === cid && (rel === "CAUSES" || rel === "SUPPORTS")) {
+      return {
+        targetNodeId: src,
+        relation: rel === "SUPPORTS" ? "supports" : "causes",
+      };
+    }
+  }
+  return { targetNodeId: "", relation: "causes" };
 }

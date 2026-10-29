@@ -6,9 +6,9 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test ./src/workbench.test.ts ./src/pluginSystem.test.ts",
-    "build": "esbuild ./src/browserEntry.ts --bundle --format=iife --target=es2022 --alias:@mariozechner/pi-ai=./src/piAiBrowserShim.ts --outfile=./dist/workbench-bundle.js",
-    "dev": "pnpm run build && cargo run --manifest-path ./src-tauri/Cargo.toml -- --vault ../../demo-vault --port 4319",
-    "tauri": "pnpm run build && cargo run --manifest-path ./src-tauri/Cargo.toml -- --vault ../../demo-vault --port 4319"
+    "build": "esbuild ./src/browserEntry.ts --bundle --format=iife --target=es2022 --log-level=warning --alias:@mariozechner/pi-ai=./src/piAiBrowserShim.ts --outfile=./dist/workbench-bundle.js",
+    "dev": "pnpm --silent run build && cargo run -q --manifest-path ./src-tauri/Cargo.toml -- --vault ../../demo-vault --port 4319",
+    "tauri": "pnpm --silent run build && cargo run -q --manifest-path ./src-tauri/Cargo.toml -- --vault ../../demo-vault --port 4319"
   },
   "dependencies": {
     "@codemirror/commands": "^6.10.3",

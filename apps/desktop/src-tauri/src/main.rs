@@ -30,6 +30,33 @@ use wry::WebViewBuilder;
 const WORKBENCH_BUNDLE_JS: &str = include_str!("../../dist/workbench-bundle.js");
 const DEFAULT_WORKBENCH_PORT: u16 = 4319;
 
+#[derive(Debug, Clone, Default)]
+struct DevServeConfig {
+    bundle_path: Option<PathBuf>,
+    hmr_port: Option<u16>,
+}
+
+impl DevServeConfig {
+    fn is_hmr_enabled(&self) -> bool {
+        self.bundle_path.is_some() || self.hmr_port.is_some()
+    }
+}
+
+fn inject_dev_hmr_script(html: &str, hmr_port: u16) -> String {
+    let snippet = format!(
+        r#"<script data-ks-dev-hmr="true">(()=>{{let s=null;const es=new EventSource("http://127.0.0.1:{hmr_port}/__ks_hmr");es.onmessage=(e)=>{{if(!e.data)return;if(s!==null&&s!==e.data){{window.location.reload();return;}}s=e.data;}};}})();</script></body>"#
+    );
+    if let Some(idx) = html.rfind("</body>") {
+        let mut out = String::with_capacity(html.len() + snippet.len());
+        out.push_str(&html[..idx]);
+        out.push_str(&snippet);
+        out.push_str(&html[idx + "</body>".len()..]);
+        out
+    } else {
+        format!("{html}{snippet}")
+    }
+}
+
 #[derive(Debug, Clone)]
 enum DesktopShellEvent {
     TrayMenu(MenuEvent),
@@ -69,6 +96,8 @@ fn main() -> Result<()> {
     let mut run_stdio_mcp = false;
     let mut start_lightweight = false;
     let mut headless_http = false;
+    let mut quiet_banner = false;
+    let mut dev_config = DevServeConfig::default();
 
     let mut i = 1;
     while i < args.len() {
@@ -80,6 +109,18 @@ fn main() -> Result<()> {
             "--port" if i + 1 < args.len() => {
                 port = args[i + 1].parse().unwrap_or(DEFAULT_WORKBENCH_PORT);
                 i += 2;
+            }
+            "--dev-bundle" if i + 1 < args.len() => {
+                dev_config.bundle_path = Some(PathBuf::from(&args[i + 1]));
+                i += 2;
+            }
+            "--dev-hmr-port" if i + 1 < args.len() => {
+                dev_config.hmr_port = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--quiet-banner" => {
+                quiet_banner = true;
+                i += 1;
             }
             "--once" => {
                 run_once = true;
@@ -125,26 +166,36 @@ fn main() -> Result<()> {
     let (listener, actual_port) = bind_non_conflicting_listener(port)?;
     let _ = bridge.set_http_port(actual_port);
     let addr = format!("127.0.0.1:{actual_port}");
-    let mode_label = if headless_http {
-        "headless-http"
-    } else if start_lightweight {
-        "lightweight"
-    } else {
-        "workbench"
-    };
-    println!(
-        "[keystone] {mode_label} http://{addr} (vault: {})",
-        vault_display.display()
-    );
+    if !quiet_banner {
+        let mode_label = if headless_http {
+            "headless-http"
+        } else if start_lightweight {
+            "lightweight"
+        } else {
+            "workbench"
+        };
+        let hmr_suffix = if dev_config.is_hmr_enabled() {
+            ", hmr: on"
+        } else {
+            ""
+        };
+        println!(
+            "[keystone] {mode_label} http://{addr} (vault: {}{hmr_suffix})",
+            vault_display.display()
+        );
+    }
+
+    let dev_config = Arc::new(dev_config);
 
     if headless_http {
-        run_http_accept_loop(listener, bridge);
+        run_http_accept_loop(listener, bridge, dev_config);
         return Ok(());
     }
 
     let http_bridge = Arc::clone(&bridge);
+    let http_dev_config = Arc::clone(&dev_config);
     std::thread::spawn(move || {
-        run_http_accept_loop(listener, http_bridge);
+        run_http_accept_loop(listener, http_bridge, http_dev_config);
     });
 
     launch_native_desktop_window(&addr, bridge, start_lightweight)
@@ -162,11 +213,16 @@ fn bind_non_conflicting_listener(preferred_port: u16) -> Result<(TcpListener, u1
     Ok((listener, actual_port))
 }
 
-fn run_http_accept_loop(listener: TcpListener, bridge: Arc<TauriHostBridge>) {
+fn run_http_accept_loop(
+    listener: TcpListener,
+    bridge: Arc<TauriHostBridge>,
+    dev_config: Arc<DevServeConfig>,
+) {
     for stream in listener.incoming().flatten() {
         let bridge_clone = Arc::clone(&bridge);
+        let dev_clone = Arc::clone(&dev_config);
         std::thread::spawn(move || {
-            let _ = handle_http_connection(stream, &bridge_clone);
+            let _ = handle_http_connection(stream, &bridge_clone, &dev_clone);
         });
     }
 }
@@ -1591,6 +1647,7 @@ fn dispatch_workbench_request(
     path: &str,
     body: &[u8],
     bridge: &TauriHostBridge,
+    dev_config: &DevServeConfig,
 ) -> (u16, &'static str, Vec<u8>) {
     if method.eq_ignore_ascii_case("OPTIONS") {
         return (204, "text/plain; charset=utf-8", Vec::new());
@@ -1659,6 +1716,13 @@ fn dispatch_workbench_request(
     }
 
     if path.starts_with("/workbench-bundle.js") {
+        if let Some(ref bundle_path) = dev_config.bundle_path {
+            if let Ok(bytes) = std::fs::read(bundle_path) {
+                if !bytes.is_empty() {
+                    return (200, "application/javascript; charset=utf-8", bytes);
+                }
+            }
+        }
         return (
             200,
             "application/javascript; charset=utf-8",
@@ -1666,11 +1730,13 @@ fn dispatch_workbench_request(
         );
     }
 
-    (
-        200,
-        "text/html; charset=utf-8",
-        OBSIDIAN_SPLIT_IDE_HTML.as_bytes().to_vec(),
-    )
+    let html_bytes = if let Some(hmr_port) = dev_config.hmr_port {
+        inject_dev_hmr_script(OBSIDIAN_SPLIT_IDE_HTML, hmr_port).into_bytes()
+    } else {
+        OBSIDIAN_SPLIT_IDE_HTML.as_bytes().to_vec()
+    };
+
+    (200, "text/html; charset=utf-8", html_bytes)
 }
 
 fn read_http_request(stream: &mut TcpStream) -> Result<(String, Vec<u8>)> {
@@ -1730,7 +1796,11 @@ fn read_http_request(stream: &mut TcpStream) -> Result<(String, Vec<u8>)> {
     Ok((first_line, body))
 }
 
-fn handle_http_connection(mut stream: TcpStream, bridge: &TauriHostBridge) -> Result<()> {
+fn handle_http_connection(
+    mut stream: TcpStream,
+    bridge: &TauriHostBridge,
+    dev_config: &DevServeConfig,
+) -> Result<()> {
     let (first_line, body) = read_http_request(&mut stream)?;
     if first_line.is_empty() {
         return Ok(());
@@ -1739,7 +1809,8 @@ fn handle_http_connection(mut stream: TcpStream, bridge: &TauriHostBridge) -> Re
     let method = parts.next().unwrap_or("GET");
     let path = parts.next().unwrap_or("/");
 
-    let (status, content_type, resp_body) = dispatch_workbench_request(method, path, &body, bridge);
+    let (status, content_type, resp_body) =
+        dispatch_workbench_request(method, path, &body, bridge, dev_config);
     let status_text = if status == 204 { "No Content" } else { "OK" };
     let header = format!(
         "HTTP/1.1 {status} {status_text}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
@@ -11777,3 +11848,51 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
 </body>
 </html>
 "##;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_dev_hmr_bundle_override_and_html_injection() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let bridge = TauriHostBridge::open_or_init(tmp.path(), 1440, 900).expect("bridge");
+
+        // 1. Default non-dev config serves static embedded HTML and bundle without HMR script
+        let prod_cfg = DevServeConfig::default();
+        assert!(!prod_cfg.is_hmr_enabled());
+        let (status, ct, html_bytes) =
+            dispatch_workbench_request("GET", "/", &[], &bridge, &prod_cfg);
+        assert_eq!(status, 200);
+        assert_eq!(ct, "text/html; charset=utf-8");
+        let prod_html = String::from_utf8(html_bytes).expect("utf8");
+        assert!(!prod_html.contains("data-ks-dev-hmr"));
+
+        // 2. Dev config dynamically reads bundle from disk and injects SSE reload client before </body>
+        let custom_bundle_path = tmp.path().join("dev-bundle.js");
+        std::fs::write(&custom_bundle_path, b"window.__KS_HMR_TEST__ = 1;").expect("write bundle");
+        let dev_cfg = DevServeConfig {
+            bundle_path: Some(custom_bundle_path.clone()),
+            hmr_port: Some(54321),
+        };
+        assert!(dev_cfg.is_hmr_enabled());
+
+        let (js_status, js_ct, js_bytes) =
+            dispatch_workbench_request("GET", "/workbench-bundle.js", &[], &bridge, &dev_cfg);
+        assert_eq!(js_status, 200);
+        assert_eq!(js_ct, "application/javascript; charset=utf-8");
+        assert_eq!(js_bytes, b"window.__KS_HMR_TEST__ = 1;");
+
+        // Updating the file on disk immediately reflects on the next HTTP request without recompiling Rust
+        std::fs::write(&custom_bundle_path, b"window.__KS_HMR_TEST__ = 2;").expect("update bundle");
+        let (_, _, js_bytes_v2) =
+            dispatch_workbench_request("GET", "/workbench-bundle.js", &[], &bridge, &dev_cfg);
+        assert_eq!(js_bytes_v2, b"window.__KS_HMR_TEST__ = 2;");
+
+        let (_, _, dev_html_bytes) = dispatch_workbench_request("GET", "/", &[], &bridge, &dev_cfg);
+        let dev_html = String::from_utf8(dev_html_bytes).expect("utf8");
+        assert!(dev_html.contains(r#"data-ks-dev-hmr="true""#));
+        assert!(dev_html.contains("http://127.0.0.1:54321/__ks_hmr"));
+        assert!(dev_html.ends_with("</body>\n</html>\n"));
+    }
+}

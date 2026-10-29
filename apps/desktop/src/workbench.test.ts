@@ -4199,6 +4199,71 @@ test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, 
   );
 });
 
+test("Dev HMR supervisor filters Rust source changes accurately and normalizes CLI flags", async () => {
+  const devModuleUrl = new URL("../scripts/dev.mjs", import.meta.url).href;
+  const { shouldTriggerRustRebuild, parseDevCliArgs } = (await import(devModuleUrl)) as {
+    shouldTriggerRustRebuild: (relPath: string) => boolean;
+    parseDevCliArgs: (
+      rawArgs: string[],
+      opts?: { defaultVault?: string; defaultPort?: number; baseCwd?: string },
+    ) => {
+      watch: boolean;
+      rustWatch: boolean;
+      runOnce: boolean;
+      runMcp: boolean;
+      port: number;
+      forwardArgs: string[];
+    };
+  };
+
+  // True Rust / host triggers
+  assert.equal(shouldTriggerRustRebuild("apps/desktop/src-tauri/src/main.rs"), true);
+  assert.equal(shouldTriggerRustRebuild("crates/keystone-core/src/vault.rs"), true);
+  assert.equal(shouldTriggerRustRebuild("crates/keystone-renderer/src/shaders.wgsl"), true);
+  assert.equal(shouldTriggerRustRebuild("Cargo.toml"), true);
+  assert.equal(shouldTriggerRustRebuild("apps/desktop/src-tauri/tauri.conf.json"), true);
+
+  // Ignored build artifacts, editor swap files, Vault data, and integration tests
+  assert.equal(shouldTriggerRustRebuild("target/debug/keystone-desktop-tauri.d"), false);
+  assert.equal(shouldTriggerRustRebuild("crates/keystone-core/tests/m1_acceptance.rs"), false);
+  assert.equal(shouldTriggerRustRebuild("apps/desktop/dist/workbench-bundle.js"), false);
+  assert.equal(shouldTriggerRustRebuild("apps/desktop/src-tauri/src/.main.rs.swp"), false);
+  assert.equal(shouldTriggerRustRebuild("apps/desktop/src-tauri/src/main.rs~"), false);
+  assert.equal(shouldTriggerRustRebuild("apps/desktop/src-tauri/src/4913"), false);
+  assert.equal(shouldTriggerRustRebuild("demo-vault/.keystone/config.toml"), false);
+
+  // CLI argument normalization
+  const defaults = parseDevCliArgs([], {
+    defaultVault: "/tmp/ks-demo-vault",
+    defaultPort: 4319,
+    baseCwd: "/workspace/keystone",
+  });
+  assert.equal(defaults.watch, true);
+  assert.equal(defaults.rustWatch, true);
+  assert.equal(defaults.port, 4319);
+  assert.deepEqual(defaults.forwardArgs, ["--vault", "/tmp/ks-demo-vault", "--port", "4319"]);
+
+  const custom = parseDevCliArgs(
+    ["--", "--vault", "./my-vault", "--port", "4410", "--headless-http", "--no-rust-watch"],
+    {
+      defaultVault: "/tmp/ks-demo-vault",
+      defaultPort: 4319,
+      baseCwd: "/workspace/keystone",
+    },
+  );
+  assert.equal(custom.watch, true);
+  assert.equal(custom.rustWatch, false);
+  assert.equal(custom.port, 4410);
+  assert.deepEqual(custom.forwardArgs, [
+    "--vault",
+    "/workspace/keystone/my-vault",
+    "--port",
+    "4410",
+    "--headless-http",
+  ]);
+});
+
+
 
 
 

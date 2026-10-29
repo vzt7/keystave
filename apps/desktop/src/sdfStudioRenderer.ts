@@ -23,9 +23,31 @@ export interface SdfNodeSculptureInput {
   inSpotlight: boolean;
   emphasisMix?: number;
   spotlightMix?: number;
+  /** Exact [0.0 .. 1.0] visual opacity shared 1:1 with the node's floating 3D caption */
+  opacity?: number;
   sculptureScale?: number;
+  /** True only when the node belongs to a non-active document in file-scope mode */
   isDimmed?: boolean;
   animPhase: number;
+}
+
+export function encodeSdfNodeOpacityAttribute(
+  n: Pick<SdfNodeSculptureInput, "opacity" | "spotlightMix" | "inSpotlight" | "isDimmed">,
+): {
+  resolvedOpacity: number;
+  encodedExtraX: number;
+} {
+  const clamp01 = (v: number): number => Math.max(0, Math.min(1, Number.isFinite(v) ? v : 1));
+  const fallbackOpacity = n.isDimmed
+    ? 0.32
+    : n.spotlightMix !== undefined
+      ? 0.20 + 0.80 * clamp01(n.spotlightMix)
+      : n.inSpotlight
+        ? 1.0
+        : 0.20;
+  const resolvedOpacity = n.opacity !== undefined ? clamp01(n.opacity) : fallbackOpacity;
+  const encodedExtraX = n.isDimmed ? -(0.001 + resolvedOpacity) : resolvedOpacity;
+  return { resolvedOpacity, encodedExtraX };
 }
 
 export interface SdfStudioSceneInput {
@@ -609,11 +631,12 @@ void main() {
       continue;
     }
     float lift = max(0.0, np.z);
+    float nodeAlphaWeight = clamp(u_nodeColorFocus[i].w, 0.0, 1.0);
     vec2 shadowCenter = np.xy + vec2(2.5 + lift * 0.2, 3.8 + lift * 0.25);
     float distS = length(pTop.xy - shadowCenter);
     float shadowRadius = 16.0 + lift * 0.35;
     float softPenumbra = exp(- (distS * distS) / (2.0 * shadowRadius * shadowRadius * 0.36));
-    nodeAO = max(nodeAO, clamp(softPenumbra * 0.28, 0.0, 0.42));
+    nodeAO = max(nodeAO, clamp(softPenumbra * 0.28 * nodeAlphaWeight, 0.0, 0.42));
   }
 
   float tilePitch = 56.0;
@@ -652,7 +675,9 @@ void main() {
     curOut.a *= 0.45;
   }
 
-  fragColor = vec4(acesFilm(curOut.rgb), curOut.a);
+  vec3 slabTone = acesFilm(curOut.rgb);
+  float effSlabAlpha = curOut.a * curOut.a;
+  fragColor = vec4(slabTone * curOut.a * effSlabAlpha, effSlabAlpha);
 }
 `;
 
@@ -1161,9 +1186,12 @@ void main() {
   int arch = int(v_posType.w + 0.5);
   vec3 statusCol = v_colorFocus.rgb;
   float emphasisMix = clamp(v_colorFocus.w, 0.0, 1.0);
-  float rawSpotlight = v_extra.x;
-  bool isDimmedDoc = rawSpotlight < -0.01;
-  float inSpotlight = max(0.0, rawSpotlight);
+  float rawOpacity = v_extra.x;
+  bool isDimmedDoc = rawOpacity < 0.0;
+  float nodeOpacity = clamp(isDimmedDoc ? (-rawOpacity - 0.001) : rawOpacity, 0.0, 1.0);
+  if (nodeOpacity < 0.003) {
+    discard;
+  }
   float animPhase = v_extra.y;
   float nodeScale = clamp(v_extra.z > 0.1 ? v_extra.z : 1.0, 0.75, 1.55);
   float invScale = 1.0 / nodeScale;
@@ -1282,15 +1310,13 @@ void main() {
   vec3 color = ambientGI + (kD * albedo / 3.14159265 + specular * 1.40) * NdotL * 1.42 * ao + sssCol + rimLight + emissive;
   if (isDimmedDoc) {
     float luma = dot(color, vec3(0.299, 0.587, 0.114));
-    color = mix(color, vec3(luma) * vec3(0.70, 0.73, 0.78), 0.92) * 0.44;
-  } else {
-    // Keep unselected nodes clearly visible in 3D space (gentle 78% brightness instead of vanishing)
-    color *= (0.55 + 0.45 * inSpotlight);
+    color = mix(color, vec3(luma) * vec3(0.74, 0.77, 0.82), 0.90) * 0.78;
   }
   color = acesFilm(color);
 
-  float alpha = (hit ? 1.0 : edgeAA) * (isDimmedDoc ? 0.36 : clamp(0.38 + 0.62 * inSpotlight, 0.0, 1.0));
-  fragColor = vec4(color, alpha);
+  // Premultiplied Porter-Duff output so WebGL2 -> 2D Canvas compositing applies linear nodeOpacity 1:1 with floating captions
+  float alpha = (hit ? 1.0 : edgeAA) * nodeOpacity;
+  fragColor = vec4(color * alpha, alpha);
 }
 `;
 
@@ -1331,7 +1357,7 @@ export class KeystaveSdfStudioRenderer {
         const gl = c.getContext("webgl2", {
           alpha: true,
           antialias: true,
-          premultipliedAlpha: false,
+          premultipliedAlpha: true,
           powerPreference: "high-performance",
         });
         if (!gl) return null;
@@ -1549,6 +1575,7 @@ export class KeystaveSdfStudioRenderer {
     for (let i = 0; i < nodeUniCount; i++) {
       const n = scene.nodes[i]!;
       const base = i * 4;
+      const { resolvedOpacity } = encodeSdfNodeOpacityAttribute(n);
       this.nodePosUniformData[base + 0] = n.wx;
       this.nodePosUniformData[base + 1] = n.wy;
       this.nodePosUniformData[base + 2] = n.wz;
@@ -1556,7 +1583,7 @@ export class KeystaveSdfStudioRenderer {
       this.nodeColUniformData[base + 0] = n.statusRgb[0];
       this.nodeColUniformData[base + 1] = n.statusRgb[1];
       this.nodeColUniformData[base + 2] = n.statusRgb[2];
-      this.nodeColUniformData[base + 3] = n.isFocused || n.isHovered ? 1.0 : 0.0;
+      this.nodeColUniformData[base + 3] = resolvedOpacity;
     }
     const locNodeCount = gl.getUniformLocation(prog, "u_nodeCount");
     if (locNodeCount !== null) {
@@ -1627,7 +1654,7 @@ export class KeystaveSdfStudioRenderer {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
     gl.useProgram(this.slabProgram);
     this.bindCameraUniforms(gl, this.slabProgram, scene);
@@ -1660,6 +1687,7 @@ export class KeystaveSdfStudioRenderer {
     for (let i = 0; i < nodeCount; i++) {
       const n = scene.nodes[i]!;
       const off = i * 11;
+      const { encodedExtraX } = encodeSdfNodeOpacityAttribute(n);
       this.nodeInstanceData[off + 0] = n.wx;
       this.nodeInstanceData[off + 1] = n.wy;
       this.nodeInstanceData[off + 2] = n.wz;
@@ -1669,16 +1697,14 @@ export class KeystaveSdfStudioRenderer {
       this.nodeInstanceData[off + 6] = n.statusRgb[2];
       this.nodeInstanceData[off + 7] =
         n.emphasisMix !== undefined ? n.emphasisMix : n.isFocused || n.isHovered ? 1.0 : 0.0;
-      const spotVal =
-        n.spotlightMix !== undefined ? 0.65 + 0.35 * n.spotlightMix : n.inSpotlight ? 1.0 : 0.65;
-      this.nodeInstanceData[off + 8] = n.isDimmed ? -1.0 : spotVal;
+      this.nodeInstanceData[off + 8] = encodedExtraX;
       this.nodeInstanceData[off + 9] = n.animPhase;
       this.nodeInstanceData[off + 10] = n.sculptureScale ?? 1.0;
     }
 
     gl.viewport(0, 0, scene.pixelWidth, scene.pixelHeight);
     gl.enable(gl.BLEND);
-    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
     gl.useProgram(this.nodeProgram);
     gl.bindVertexArray(this.nodeVao);

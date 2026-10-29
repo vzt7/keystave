@@ -130,6 +130,14 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   - Omit `scroll-behavior: smooth` on `wheel`-scrollable bars (use `overscroll-behavior-x: contain;`), never call `ev.preventDefault()` or manually mutate `scrollLeft` on native horizontal trackpad swipes (`Math.abs(deltaX) >= Math.abs(deltaY)` via `computeHorizontalWheelTranslation`), and avoid nested/duplicate `[data-overflow-x="scroll-hidden"]` `wheel` listeners.
   - Gate 2-second `snapshot_state` polling on `computeSnapshotUiDigest` so unchanged polls skip `syncWorkspaceUi()` and `emitGraphChange()`, diff sidebar list HTML strings (`lastRenderedVaultFileListHtml`, `lastRenderedEntityListHtml`, `lastRenderedMutationListHtml`) and plugin button `dataset.renderedHtml` before touching `innerHTML`, and suppress `#ks-sidebar-tooltip` during active scroll frames (`markSidebarScrolling`).
 
+### [PIT-22] Unselected 3D SDF nodes vanishing due to `premultipliedAlpha: false` `alpha^3` cubing and `isDimmedDoc` misfire
+- **Cause**:
+  1. Creating the offscreen WebGL2 canvas with `premultipliedAlpha: false` while enabling `gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)` on a cleared `(0, 0, 0, 0)` buffer writes `(color * alpha, alpha^2)`, which `CanvasRenderingContext2D.drawImage` treats as straight alpha and multiplies by `fb.a` again — attenuating any translucent node (`alpha < 1.0`) to `color * alpha^3` (`0.20^3 = 0.008`, effectively invisible).
+  2. Setting `SdfNodeSculptureInput.isDimmed = true` when `(Boolean(spotlightSet) && !item.inSpotlight)` immediately flipped `isDimmedDoc = true` on Frame 1 for all unselected nodes, crushing their albedo to monochrome dark gray before ACES filmic toe compression while their 2D-canvas floating captions remained at `0.20` linear opacity.
+- **Fix**:
+  - Use `premultipliedAlpha: true` with `gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)` and premultiplied `fragColor = vec4(color * alpha, alpha)` in `NODE_FRAGMENT_SHADER` ([`sdfStudioRenderer.ts`](../../apps/desktop/src/sdfStudioRenderer.ts)), and scale slab contact AO (`u_nodeColorFocus[i].w`) by the node's opacity.
+  - Share a single `compute3DNodeVisualOpacity` (`visualOpacity`) between `SdfNodeSculptureInput.opacity` and `drawNodeSandboxCaption3D` `ctx.globalAlpha` in [`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts), and pass `isDimmed: item.isDimmedOtherDoc` strictly for non-active documents in `file` scope (`encodeSdfNodeOpacityAttribute`).
+
 
 
 

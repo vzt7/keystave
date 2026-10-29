@@ -2917,14 +2917,29 @@ let renderedTerritoryHitBoxes: WorldTerritoryHitBox[] = [];
 let gimbalHitRect = { x: 0, y: 0, r: 30 };
 
 // ── Item 1: Instant Floating Sidebar Hover Tooltip for Full Titles ──
+let sidebarScrollingUntil = 0;
+
+export function markSidebarScrolling(durationMs = 140) {
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  sidebarScrollingUntil = Math.max(sidebarScrollingUntil, now + durationMs);
+  hideSidebarHoverTooltip();
+}
+
 export function showSidebarHoverTooltip(
   anchorEl: HTMLElement,
   payload: { badge: string; rightMeta: string; title: string; subMeta: string },
 ) {
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  if (now < sidebarScrollingUntil) return;
   const tipEl = document.getElementById("ks-sidebar-tooltip");
   if (!tipEl) return;
 
-  tipEl.innerHTML = `
+  // Read layout rect BEFORE writing innerHTML to avoid forced synchronous reflow (Layout Thrashing)
+  const rect = anchorEl.getBoundingClientRect();
+  const topY = Math.max(44, Math.min(window.innerHeight - 96, rect.top - 4));
+  const leftX = Math.max(56, rect.right + 10);
+
+  const nextTipHtml = `
     <div class="ks-tip-badge-row">
       <span class="ks-tip-kind">${escapeHtml(payload.badge)}</span>
       <span>${escapeHtml(payload.rightMeta)}</span>
@@ -2932,10 +2947,11 @@ export function showSidebarHoverTooltip(
     <div class="ks-tip-title">${escapeHtml(payload.title)}</div>
     <div class="ks-tip-meta"><span>${escapeHtml(payload.subMeta)}</span></div>
   `;
+  if (tipEl.dataset.renderedHtml !== nextTipHtml) {
+    tipEl.dataset.renderedHtml = nextTipHtml;
+    tipEl.innerHTML = nextTipHtml;
+  }
 
-  const rect = anchorEl.getBoundingClientRect();
-  const topY = Math.max(44, Math.min(window.innerHeight - 96, rect.top - 4));
-  const leftX = Math.max(56, rect.right + 10);
   tipEl.style.top = `${topY}px`;
   tipEl.style.left = `${leftX}px`;
   tipEl.classList.add("visible");
@@ -3124,6 +3140,57 @@ export function stepSystemTrayRuntimeState(
 
 let systemTrayUiState: SystemTrayRuntimeUiState = createInitialSystemTrayRuntimeState();
 
+let lastSyncedSnapshotDigest = "";
+
+export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | undefined): string {
+  if (!snap) return "";
+  const projSig = (snap.projects ?? [])
+    .map((p) => `${p.project_id}:${p.name}:${p.case_count}:${p.mode}`)
+    .join(",");
+  const filesSig = (snap.vault_files ?? [])
+    .map((f) => `${f.rel_path}:${f.kind}:${f.title}`)
+    .join(",");
+  const entitiesSig = (snap.entity_names ?? []).join(",");
+  const mutsSig = (snap.overview?.recent_mutations ?? [])
+    .map((m) => `${m.mutation_id}:${m.undone ? 1 : 0}`)
+    .join(",");
+  const wiSig = (snap.overview?.what_if_details ?? [])
+    .map((w) => `${w.branch_id}:${w.node_count}:${w.title}`)
+    .join(",");
+  const nodes = snap.scene?.nodes ?? [];
+  const edges = snap.scene?.edges ?? [];
+  const nodesSig = `${nodes.length}:${nodes.map((n) => `${n.node_id}:${n.status}:${n.branch_id}`).join(",")}`;
+  const tray = snap.system_tray;
+  const traySig = tray
+    ? `${tray.runtime_mode}:${tray.window_visible ? 1 : 0}:${tray.mcp_call_count}:${tray.last_mcp_tool ?? ""}:${tray.mcp_project_scope ?? ""}:${tray.tray_icon_status_mode ?? ""}:${tray.tray_menu_show_status ? 1 : 0}`
+    : "";
+  const byok = snap.byok;
+  const byokSig = byok
+    ? `${byok.byok_configured ? 1 : 0}:${byok.project_override_enabled ? 1 : 0}:${byok.effective_config?.enabled ? 1 : 0}:${byok.effective_config?.provider ?? ""}:${byok.effective_config?.model ?? ""}:${(byok.effective_config?.models ?? []).join(",")}`
+    : "";
+  return [
+    snap.active_project_id ?? "",
+    projSig,
+    snap.active_dimension ?? "",
+    snap.active_theme_id ?? "",
+    snap.active_branch_id ?? "",
+    snap.show_what_if_overlay ? "1" : "0",
+    snap.scrubber_timestamp ?? "LIVE",
+    snap.highlighted_entity ?? "",
+    snap.active_file_path ?? "",
+    String((snap.active_file_content ?? "").length),
+    snap.active_file_content ?? "",
+    filesSig,
+    entitiesSig,
+    mutsSig,
+    wiSig,
+    nodesSig,
+    String(edges.length),
+    traySig,
+    byokSig,
+  ].join("||");
+}
+
 async function callIpc(
   command: string,
   payload: Record<string, unknown> = {},
@@ -3148,17 +3215,27 @@ async function callIpc(
     return raw as RuntimeSnapshot;
   };
 
-  const tauriInvoke = getTauriInvoke();
-  if (tauriInvoke) {
-    const rawData = await tauriInvoke("dispatch_ipc", { command, payload });
-    const data = unwrapSnapshot(rawData);
+  const applyReceivedSnapshot = (data: RuntimeSnapshot): RuntimeSnapshot => {
     if (isLightweightViewportOrThemeCmd && SNAP) {
       if (data?.latest_frame) {
         SNAP.latest_frame = data.latest_frame;
       }
       return SNAP;
     }
+    const nextDigest = computeSnapshotUiDigest(data);
+    if (
+      command === "snapshot_state" &&
+      SNAP &&
+      lastSyncedSnapshotDigest !== "" &&
+      nextDigest === lastSyncedSnapshotDigest
+    ) {
+      if (data?.latest_frame) {
+        SNAP.latest_frame = data.latest_frame;
+      }
+      return SNAP;
+    }
     SNAP = data;
+    lastSyncedSnapshotDigest = nextDigest;
     if (data.active_project_id && lastRestoredViewportProjectId !== data.active_project_id) {
       if (persistedProjectViewportMap.has(data.active_project_id)) {
         lastRestoredViewportProjectId = data.active_project_id;
@@ -3174,6 +3251,13 @@ async function callIpc(
     }
     pluginHost?.emitGraphChange(data);
     return data;
+  };
+
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    const rawData = await tauriInvoke("dispatch_ipc", { command, payload });
+    const data = unwrapSnapshot(rawData);
+    return applyReceivedSnapshot(data);
   }
 
   const res = await fetch("/api/ipc", {
@@ -3183,28 +3267,7 @@ async function callIpc(
   });
   const rawData = await res.json();
   const data = unwrapSnapshot(rawData);
-  if (isLightweightViewportOrThemeCmd && SNAP) {
-    if (data?.latest_frame) {
-      SNAP.latest_frame = data.latest_frame;
-    }
-    return SNAP;
-  }
-  SNAP = data;
-  if (data.active_project_id && lastRestoredViewportProjectId !== data.active_project_id) {
-    if (persistedProjectViewportMap.has(data.active_project_id)) {
-      lastRestoredViewportProjectId = data.active_project_id;
-      applyPersistedCanvasViewportState(persistedProjectViewportMap.get(data.active_project_id)!);
-    } else {
-      lastRestoredViewportProjectId = data.active_project_id;
-      saveCanvasViewportStateToStorage(data.active_project_id);
-    }
-  }
-  syncWorkspaceUi();
-  if (command === "set_scrubber_timestamp") {
-    pluginHost?.emitTemporalChange(data.scrubber_timestamp ?? "LIVE");
-  }
-  pluginHost?.emitGraphChange(data);
-  return data;
+  return applyReceivedSnapshot(data);
 }
 
 // ── Item 1 & Item 2: Stage Mode, Right Drawer State Memory, & Left Sidebar State Machine ──
@@ -6312,6 +6375,36 @@ export function cycleSpatialLayoutAlgorithm(): LayoutAlgorithmId {
   return nextAlgo;
 }
 
+let lastRenderedProjSelectHtml = "";
+let lastRenderedVaultFileListHtml = "";
+let lastRenderedEntityListHtml = "";
+let lastRenderedMutationListHtml = "";
+
+export function computeHorizontalWheelTranslation(
+  deltaX: number,
+  deltaY: number,
+  scrollLeft: number,
+  scrollWidth: number,
+  clientWidth: number,
+): { shouldTranslate: boolean; nextScrollLeft: number } {
+  const maxScrollLeft = scrollWidth - clientWidth;
+  if (maxScrollLeft <= 1) {
+    return { shouldTranslate: false, nextScrollLeft: scrollLeft };
+  }
+  // Native horizontal trackpad swipe / Shift+Wheel: let browser GPU compositor handle 120fps inertial scroll natively!
+  if (Math.abs(deltaX) >= Math.abs(deltaY) && deltaX !== 0) {
+    return { shouldTranslate: false, nextScrollLeft: scrollLeft };
+  }
+  if (deltaY === 0) {
+    return { shouldTranslate: false, nextScrollLeft: scrollLeft };
+  }
+  const clamped = Math.max(0, Math.min(maxScrollLeft, scrollLeft + deltaY));
+  return {
+    shouldTranslate: clamped !== scrollLeft,
+    nextScrollLeft: clamped,
+  };
+}
+
 function syncWorkspaceUi() {
   if (!SNAP) return;
 
@@ -6321,12 +6414,16 @@ function syncWorkspaceUi() {
 
   const projSelect = document.getElementById("project-select") as HTMLSelectElement | null;
   if (projSelect && SNAP.projects) {
-    projSelect.innerHTML = SNAP.projects
+    const nextProjHtml = SNAP.projects
       .map(
         (p) =>
           `<option value="${escapeHtml(p.project_id)}" ${p.project_id === SNAP?.active_project_id ? "selected" : ""}>${escapeHtml(p.name)} (${p.case_count})</option>`,
       )
       .join("");
+    if (nextProjHtml !== lastRenderedProjSelectHtml) {
+      lastRenderedProjSelectHtml = nextProjHtml;
+      projSelect.innerHTML = nextProjHtml;
+    }
   }
 
   const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
@@ -6441,54 +6538,58 @@ function syncWorkspaceUi() {
       );
     }
 
-    fileListEl.innerHTML = groupsHtml.join("");
+    const nextVaultFilesHtml = groupsHtml.join("");
+    if (nextVaultFilesHtml !== lastRenderedVaultFileListHtml) {
+      lastRenderedVaultFileListHtml = nextVaultFilesHtml;
+      fileListEl.innerHTML = nextVaultFilesHtml;
 
-    fileListEl.querySelectorAll<HTMLElement>(".tree-item").forEach((el) => {
-      el.onclick = () => {
-        hideSidebarHoverTooltip();
-        closeMutationDiffInDrawer();
-        const p = el.dataset.relPath;
-        const cid = el.dataset.caseId;
-        const kind = el.dataset.docKind;
-        if (cid && kind !== "source") {
-          centerCameraOnTerritory(cid);
-        }
-        if (p) {
-          sourceReturnBreadcrumb = null;
-          void callIpc("open_markdown_file", { rel_path: p });
-          expandRightDrawer(kind === "source" ? { view: "doc" } : {});
-        }
-      };
+      fileListEl.querySelectorAll<HTMLElement>(".tree-item").forEach((el) => {
+        el.onclick = () => {
+          hideSidebarHoverTooltip();
+          closeMutationDiffInDrawer();
+          const p = el.dataset.relPath;
+          const cid = el.dataset.caseId;
+          const kind = el.dataset.docKind;
+          if (cid && kind !== "source") {
+            centerCameraOnTerritory(cid);
+          }
+          if (p) {
+            sourceReturnBreadcrumb = null;
+            void callIpc("open_markdown_file", { rel_path: p });
+            expandRightDrawer(kind === "source" ? { view: "doc" } : {});
+          }
+        };
 
-      // Item 1: Instant floating hover tooltip showing full untruncated document title & stats
-      el.onmouseenter = () => {
-        const title = el.dataset.docTitle ?? "";
-        const scopedPath = el.dataset.scopedPath ?? el.dataset.relPath ?? "";
-        const rawKind = el.dataset.docKind;
-        const kind =
-          rawKind === "principle"
-            ? currentLang === "zh"
-              ? "复盘原则"
-              : "PRINCIPLES"
-            : rawKind === "source"
+        // Item 1: Instant floating hover tooltip showing full untruncated document title & stats
+        el.onmouseenter = () => {
+          const title = el.dataset.docTitle ?? "";
+          const scopedPath = el.dataset.scopedPath ?? el.dataset.relPath ?? "";
+          const rawKind = el.dataset.docKind;
+          const kind =
+            rawKind === "principle"
               ? currentLang === "zh"
-                ? "来源随写"
-                : "SOURCE NOTE"
-              : currentLang === "zh"
-                ? "核心文档"
-                : "DOCUMENT";
-        const stats = el.dataset.nodeStats ?? "";
-        showSidebarHoverTooltip(el, {
-          badge: kind,
-          rightMeta: scopedPath,
-          title,
-          subMeta: stats,
-        });
-      };
-      el.onmouseleave = () => {
-        hideSidebarHoverTooltip();
-      };
-    });
+                ? "复盘原则"
+                : "PRINCIPLES"
+              : rawKind === "source"
+                ? currentLang === "zh"
+                  ? "来源随写"
+                  : "SOURCE NOTE"
+                : currentLang === "zh"
+                  ? "核心文档"
+                  : "DOCUMENT";
+          const stats = el.dataset.nodeStats ?? "";
+          showSidebarHoverTooltip(el, {
+            badge: kind,
+            rightMeta: scopedPath,
+            title,
+            subMeta: stats,
+          });
+        };
+        el.onmouseleave = () => {
+          hideSidebarHoverTooltip();
+        };
+      });
+    }
   }
 
   const tabTitleEl = document.getElementById("active-tab-filename");
@@ -6553,54 +6654,67 @@ function syncWorkspaceUi() {
 
   const entityContainer = document.getElementById("sidebar-entity-list");
   if (entityContainer) {
-    entityContainer.innerHTML = SNAP.entity_names
+    const nextEntitySig = `${currentLang}|${SNAP.highlighted_entity ?? ""}|${SNAP.entity_names
       .map((name) => {
-        const active = SNAP?.highlighted_entity === name;
         const refNodes = SNAP!.scene.nodes.filter(
           (n) => n.branch_id === "main" && n.content.includes(name),
         );
-        const refCount = Math.max(1, refNodes.length);
         const activeCnt = refNodes.filter((n) => n.status === "active").length;
         const falsifiedCnt = refNodes.filter((n) => n.status === "falsified").length;
-        const caseSet = new Set(refNodes.map((n) => n.case_id));
-        const subText =
-          currentLang === "zh"
-            ? `${Math.max(1, caseSet.size)} 篇文档 · ${activeCnt} 有效${falsifiedCnt > 0 ? ` · ${falsifiedCnt} 已失效` : ""}`
-            : `${Math.max(1, caseSet.size)} Docs · ${activeCnt} Active${falsifiedCnt > 0 ? ` · ${falsifiedCnt} Falsified` : ""}`;
-        return `<button class="entity-chip ${active ? "active" : ""}" title="@${escapeHtml(name)} (${refCount} nodes)" data-entity="${escapeHtml(name)}" data-ref-count="${refCount}">
-          <div class="entity-chip-top">
-            <span class="entity-chip-name">${renderEntityGazeAvatarHtml(name, 20)}<span>@${escapeHtml(name)}</span></span>
-            <span class="entity-chip-count">${refCount}</span>
-          </div>
-          <div class="entity-chip-sub">${escapeHtml(subText)}</div>
-        </button>`;
+        return `${name}:${refNodes.length}:${activeCnt}:${falsifiedCnt}`;
       })
-      .join("");
-    entityContainer.querySelectorAll<HTMLElement>(".entity-chip").forEach((btn) => {
-      btn.onclick = () => {
-        hideSidebarHoverTooltip();
-        const name = btn.dataset.entity ?? "";
-        const next = SNAP?.highlighted_entity === name ? null : name;
-        void callIpc("highlight_entity_thread", { entity_name: next });
-        showToast(next ? `@${name}` : "All Entities", "ENTITY");
-      };
-      btn.onmouseenter = () => {
-        const name = btn.dataset.entity ?? "";
-        const cnt = btn.dataset.refCount ?? "1";
-        showSidebarHoverTooltip(btn, {
-          badge: currentLang === "zh" ? "关联实体" : "ENTITY THREAD",
-          rightMeta: currentLang === "zh" ? `${cnt} 节点` : `${cnt} Nodes`,
-          title: `@${name}`,
-          subMeta:
+      .join(",")}`;
+    if (nextEntitySig !== lastRenderedEntityListHtml) {
+      lastRenderedEntityListHtml = nextEntitySig;
+      entityContainer.innerHTML = SNAP.entity_names
+        .map((name) => {
+          const active = SNAP?.highlighted_entity === name;
+          const refNodes = SNAP!.scene.nodes.filter(
+            (n) => n.branch_id === "main" && n.content.includes(name),
+          );
+          const refCount = Math.max(1, refNodes.length);
+          const activeCnt = refNodes.filter((n) => n.status === "active").length;
+          const falsifiedCnt = refNodes.filter((n) => n.status === "falsified").length;
+          const caseSet = new Set(refNodes.map((n) => n.case_id));
+          const subText =
             currentLang === "zh"
-              ? `点击高亮 @${name} 关联的全部跨文档节点`
-              : `Click to filter all nodes involving @${name}`,
-        });
-      };
-      btn.onmouseleave = () => {
-        hideSidebarHoverTooltip();
-      };
-    });
+              ? `${Math.max(1, caseSet.size)} 篇文档 · ${activeCnt} 有效${falsifiedCnt > 0 ? ` · ${falsifiedCnt} 已失效` : ""}`
+              : `${Math.max(1, caseSet.size)} Docs · ${activeCnt} Active${falsifiedCnt > 0 ? ` · ${falsifiedCnt} Falsified` : ""}`;
+          return `<button class="entity-chip ${active ? "active" : ""}" title="@${escapeHtml(name)} (${refCount} nodes)" data-entity="${escapeHtml(name)}" data-ref-count="${refCount}">
+            <div class="entity-chip-top">
+              <span class="entity-chip-name">${renderEntityGazeAvatarHtml(name, 20)}<span>@${escapeHtml(name)}</span></span>
+              <span class="entity-chip-count">${refCount}</span>
+            </div>
+            <div class="entity-chip-sub">${escapeHtml(subText)}</div>
+          </button>`;
+        })
+        .join("");
+      entityContainer.querySelectorAll<HTMLElement>(".entity-chip").forEach((btn) => {
+        btn.onclick = () => {
+          hideSidebarHoverTooltip();
+          const name = btn.dataset.entity ?? "";
+          const next = SNAP?.highlighted_entity === name ? null : name;
+          void callIpc("highlight_entity_thread", { entity_name: next });
+          showToast(next ? `@${name}` : "All Entities", "ENTITY");
+        };
+        btn.onmouseenter = () => {
+          const name = btn.dataset.entity ?? "";
+          const cnt = btn.dataset.refCount ?? "1";
+          showSidebarHoverTooltip(btn, {
+            badge: currentLang === "zh" ? "关联实体" : "ENTITY THREAD",
+            rightMeta: currentLang === "zh" ? `${cnt} 节点` : `${cnt} Nodes`,
+            title: `@${name}`,
+            subMeta:
+              currentLang === "zh"
+                ? `点击高亮 @${name} 关联的全部跨文档节点`
+                : `Click to filter all nodes involving @${name}`,
+          });
+        };
+        btn.onmouseleave = () => {
+          hideSidebarHoverTooltip();
+        };
+      });
+    }
   }
 
   const graphPaneEl = document.getElementById("obsidian-graph-pane");
@@ -6679,7 +6793,7 @@ function syncWorkspaceUi() {
 
   if (mutList) {
     const diffHintLabel = currentLang === "zh" ? "点击对比 Diff" : "View Diff";
-    mutList.innerHTML = recentMuts
+    const nextMutListHtml = recentMuts
       .map(
         (m) => `<li class="mutation-card ${m.mutation_id === activeDiffMutationId ? "active-diff" : ""}" data-mut-id="${escapeHtml(m.mutation_id)}">
           <div class="mut-summary" title="${escapeHtml(m.summary)}">${escapeHtml(m.summary)}</div>
@@ -6694,27 +6808,31 @@ function syncWorkspaceUi() {
         </li>`,
       )
       .join("");
-    mutList.querySelectorAll<HTMLElement>(".mutation-card").forEach((card) => {
-      card.onclick = (ev) => {
-        if ((ev.target as HTMLElement | null)?.closest(".mut-undo-btn")) return;
-        const mutId = card.dataset.mutId;
-        if (mutId) {
-          void openMutationDiffInDrawer(mutId);
-        }
-      };
-    });
-    mutList.querySelectorAll<HTMLElement>(".mut-undo-btn").forEach((btn) => {
-      btn.onclick = async (ev) => {
-        ev.stopPropagation();
-        const mutId = btn.dataset.mutId;
-        if (mutId && mutId === activeDiffMutationId) {
-          closeMutationDiffInDrawer();
-        }
-        await callIpc("undo_last_mutation", { mutation_id: mutId });
-        renderWhatIfBottomDock(true);
-        showToast(t("top.undo"), "UNDO");
-      };
-    });
+    if (nextMutListHtml !== lastRenderedMutationListHtml) {
+      lastRenderedMutationListHtml = nextMutListHtml;
+      mutList.innerHTML = nextMutListHtml;
+      mutList.querySelectorAll<HTMLElement>(".mutation-card").forEach((card) => {
+        card.onclick = (ev) => {
+          if ((ev.target as HTMLElement | null)?.closest(".mut-undo-btn")) return;
+          const mutId = card.dataset.mutId;
+          if (mutId) {
+            void openMutationDiffInDrawer(mutId);
+          }
+        };
+      });
+      mutList.querySelectorAll<HTMLElement>(".mut-undo-btn").forEach((btn) => {
+        btn.onclick = async (ev) => {
+          ev.stopPropagation();
+          const mutId = btn.dataset.mutId;
+          if (mutId && mutId === activeDiffMutationId) {
+            closeMutationDiffInDrawer();
+          }
+          await callIpc("undo_last_mutation", { mutation_id: mutId });
+          renderWhatIfBottomDock(true);
+          showToast(t("top.undo"), "UNDO");
+        };
+      });
+    }
   }
 
   detectExternalAgentMutationAndFollow();
@@ -10495,11 +10613,16 @@ function initAgentPanelInteractions() {
     drawerViewSegEl.addEventListener(
       "wheel",
       (ev) => {
-        if (drawerViewSegEl.scrollWidth <= drawerViewSegEl.clientWidth) return;
-        const delta = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
-        if (delta !== 0) {
+        const res = computeHorizontalWheelTranslation(
+          ev.deltaX,
+          ev.deltaY,
+          drawerViewSegEl.scrollLeft,
+          drawerViewSegEl.scrollWidth,
+          drawerViewSegEl.clientWidth,
+        );
+        if (res.shouldTranslate) {
           ev.preventDefault();
-          drawerViewSegEl.scrollLeft += delta;
+          drawerViewSegEl.scrollLeft = res.nextScrollLeft;
         }
       },
       { passive: false },
@@ -23501,23 +23624,53 @@ if (typeof window !== "undefined") {
       });
     }
   }
-  // Horizontal overflow wheel support for sidebar section headers & action bars
-  document
-    .querySelectorAll<HTMLElement>(
-      '.sidebar-section-header, .sidebar-doc-actions, [data-overflow-x="scroll-hidden"]',
-    )
-    .forEach((scrollBarEl) => {
-      scrollBarEl.addEventListener(
-        "wheel",
-        (ev: WheelEvent) => {
-          const maxScrollLeft = scrollBarEl.scrollWidth - scrollBarEl.clientWidth;
-          if (maxScrollLeft <= 1) return;
-          const delta = Math.abs(ev.deltaX) > Math.abs(ev.deltaY) ? ev.deltaX : ev.deltaY;
-          if (delta === 0) return;
-          scrollBarEl.scrollLeft += delta;
+  // Horizontal overflow wheel support for sidebar section headers (vertical wheel -> horizontal scroll; native trackpad deltaX untouched)
+  document.querySelectorAll<HTMLElement>(".sidebar-section-header").forEach((scrollBarEl) => {
+    scrollBarEl.addEventListener(
+      "wheel",
+      (ev: WheelEvent) => {
+        markSidebarScrolling();
+        const res = computeHorizontalWheelTranslation(
+          ev.deltaX,
+          ev.deltaY,
+          scrollBarEl.scrollLeft,
+          scrollBarEl.scrollWidth,
+          scrollBarEl.clientWidth,
+        );
+        if (res.shouldTranslate) {
           ev.preventDefault();
+          scrollBarEl.scrollLeft = res.nextScrollLeft;
+        }
+      },
+      { passive: false },
+    );
+    scrollBarEl.addEventListener(
+      "scroll",
+      () => {
+        markSidebarScrolling();
+        if (aiConvertPopoverState.isOpen && aiConvertConfirmPopoverEl && aiConvertBtn) {
+          const rect = aiConvertBtn.getBoundingClientRect();
+          const popW = 284;
+          const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.left));
+          const top = Math.max(44, rect.bottom + 6);
+          aiConvertConfirmPopoverEl.style.left = `${Math.round(left)}px`;
+          aiConvertConfirmPopoverEl.style.top = `${Math.round(top)}px`;
+        }
+      },
+      { passive: true },
+    );
+  });
+
+  // Suppress sidebar hover tooltip layout thrashing while scrolling sidebar lists
+  document
+    .querySelectorAll<HTMLElement>("#vault-file-list, #sidebar-entity-list, #sidebar-mutation-list")
+    .forEach((listEl) => {
+      listEl.addEventListener(
+        "scroll",
+        () => {
+          markSidebarScrolling();
         },
-        { passive: false },
+        { passive: true },
       );
     });
 

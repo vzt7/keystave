@@ -2332,9 +2332,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     max-width: 100%;
     overflow-x: auto;
     overflow-y: hidden;
+    overscroll-behavior-x: contain;
     scrollbar-width: none;
     -ms-overflow-style: none;
-    scroll-behavior: smooth;
   }
   .sidebar-section-header::-webkit-scrollbar {
     display: none;
@@ -3991,9 +3991,9 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
     max-width: 100%;
     overflow-x: auto;
     overflow-y: hidden;
+    overscroll-behavior-x: contain;
     scrollbar-width: none;
     -ms-overflow-style: none;
-    scroll-behavior: smooth;
   }
   .drawer-view-seg::-webkit-scrollbar {
     display: none;
@@ -10449,7 +10449,7 @@ const OBSIDIAN_SPLIT_IDE_HTML: &str = r##"<!DOCTYPE html>
             <span data-i18n="sidebar.docs">项目文档</span>
             <span class="sidebar-count-pill" id="sidebar-doc-count-pill">4</span>
           </span>
-          <span class="ks-sidebar-action-group" data-overflow-x="scroll-hidden">
+          <span class="ks-sidebar-action-group">
             <button type="button" class="ks-sidebar-action-btn" id="new-source-btn" title="新建自由随写或参考资料 (sources/*.md)"><i class="ks-sidebar-action-dot source"></i><span data-i18n="sidebar.newSource">+ 随写</span></button>
             <button type="button" class="ks-sidebar-action-btn" id="new-case-btn" title="新建结构化文档 (cases/*.md)"><i class="ks-sidebar-action-dot case"></i><span data-i18n="sidebar.newDoc">+ 文档</span></button>
             <button type="button" class="ks-sidebar-action-btn ks-ai-convert-btn" id="ai-convert-sources-btn" data-action="ai-convert-sources" data-byok-ready="false" disabled aria-disabled="true" aria-expanded="false" aria-controls="ai-convert-confirm-popover" title="请先配置内置 AI 模型 (BYOK) 后使用 AI 转化">

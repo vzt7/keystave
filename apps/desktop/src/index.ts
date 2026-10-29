@@ -84,6 +84,8 @@ export {
   evaluateAiConversionPlan,
   isAiConversionReady,
   stepAiConvertConfirmPopoverState,
+  computeHorizontalWheelTranslation,
+  computeSnapshotUiDigest,
   buildProjectExportPackage,
   buildProjectExportMarkdown,
   getProjectAssets,

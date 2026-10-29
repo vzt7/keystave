@@ -122,6 +122,15 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 - **Fix**:
   - Solve both tiers together in `computeProjectSpatialLayout` ([`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts)): first compute intra-territory node offsets with per-column sequential row indexing, barycenter ordering, adaptive ring/band sizing, and `enforceMinNodeSeparation`; then compute each territory's exact intrinsic bounds (`computeTerritoryIntrinsicBounds`) and place territory origins using dynamic column widths, row heights, and `enforceTerritoryAABBNonOverlap`.
 
+### [PIT-21] Horizontal scroll jitter from `scroll-behavior: smooth` + `wheel` `scrollLeft += delta` and 2s `snapshot_state` poll DOM thrashing
+- **Cause**:
+  1. Setting `scroll-behavior: smooth` in CSS on `.sidebar-section-header` while assigning `el.scrollLeft += delta` with `ev.preventDefault()` on `60–120Hz` `wheel` events repeatedly cancels and restarts the 250ms CSS smooth-scroll interpolation from velocity `0` against stale mid-flight `scrollLeft` values, AND intercepts native WebKit 120fps GPU-composited trackpad horizontal scrolling (`deltaX`).
+  2. Unconditionally calling `syncWorkspaceUi()` (`fileListEl.innerHTML = ...`, `entityContainer.innerHTML = ...` with DiceBear SVG generation, `mutList.innerHTML = ...`) and `pluginHost.syncDynamicDomSlots()` (`btn.innerHTML = ...`) on every 2-second `snapshot_state` poll tears down and recreates sidebar DOM nodes mid-scroll, while `showSidebarHoverTooltip` (`tipEl.innerHTML` followed by `getBoundingClientRect()`) thrashes layout as items pass under the stationary cursor.
+- **Fix**:
+  - Omit `scroll-behavior: smooth` on `wheel`-scrollable bars (use `overscroll-behavior-x: contain;`), never call `ev.preventDefault()` or manually mutate `scrollLeft` on native horizontal trackpad swipes (`Math.abs(deltaX) >= Math.abs(deltaY)` via `computeHorizontalWheelTranslation`), and avoid nested/duplicate `[data-overflow-x="scroll-hidden"]` `wheel` listeners.
+  - Gate 2-second `snapshot_state` polling on `computeSnapshotUiDigest` so unchanged polls skip `syncWorkspaceUi()` and `emitGraphChange()`, diff sidebar list HTML strings (`lastRenderedVaultFileListHtml`, `lastRenderedEntityListHtml`, `lastRenderedMutationListHtml`) and plugin button `dataset.renderedHtml` before touching `innerHTML`, and suppress `#ks-sidebar-tooltip` during active scroll frames (`markSidebarScrolling`).
+
+
 
 
 

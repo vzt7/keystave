@@ -161,7 +161,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
       <section class="vault-explorer-section sidebar-tab-panel sidebar-primary-docs" data-tab-panel="docs">
         <div class="sidebar-section-header" data-overflow-x="scroll-hidden">
           <h3 class="sidebar-header-label">PROJECT DOCS</h3>
-          <div class="sidebar-doc-actions ks-sidebar-action-group" data-overflow-x="scroll-hidden">
+          <div class="sidebar-doc-actions ks-sidebar-action-group">
             <button type="button" data-ipc="create_source_file" id="new-source-btn">+ Source Note</button>
             <button type="button" data-ipc="create_markdown_file" id="new-case-btn">+ Case Doc</button>
             <button type="button" class="ks-sidebar-action-btn ks-ai-convert-btn" id="ai-convert-sources-btn" data-action="ai-convert-sources" data-byok-ready="${isByokReady ? "true" : "false"}" ${isByokReady ? "" : "disabled"} aria-disabled="${isByokReady ? "false" : "true"}" aria-expanded="false" aria-controls="ai-convert-confirm-popover" title="${isByokReady ? "使用 AI 自动将源文件 (sources/*.md) 转化为结构化卷宗 (cases/*.md)" : "请先配置内置 AI 模型 (BYOK) 后使用 AI 转化"}">

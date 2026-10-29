@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="docs/design/keystave-logo.svg" width="84" height="84" alt="Keystave — Isometric Stave Vault Logo" />
+</p>
+
 # Keystave
 
 **Local-First Bi-Temporal Case Vault & Causal Memory for Agents, with a Native `wgpu` 2D/2.5D/3D Timeline Workbench.**

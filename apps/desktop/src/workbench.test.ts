@@ -4263,6 +4263,159 @@ test("Dev HMR supervisor filters Rust source changes accurately and normalizes C
   ]);
 });
 
+test("3D node selection keeps unselected nodes visible at the exact same opacity as floating captions", async () => {
+  const { compute3DNodeVisualOpacity, encodeSdfNodeOpacityAttribute } = await import(
+    "./index.ts"
+  );
+
+  // 1. Idle state (no node selected): all active-doc nodes and captions render at 1.0 opacity
+  assert.equal(
+    compute3DNodeVisualOpacity({
+      isOtherDoc: false,
+      isSelected: false,
+      hasSelection: false,
+      hasHighlightedEntity: false,
+      spotMix: 1.0,
+      expandMix: 0.0,
+      temporalPresence: 1.0,
+      branchAlphaMultiplier: 1.0,
+    }),
+    1.0,
+  );
+
+  // 2. Selected node remains at 1.0 opacity regardless of spotMix
+  assert.equal(
+    compute3DNodeVisualOpacity({
+      isOtherDoc: false,
+      isSelected: true,
+      hasSelection: true,
+      hasHighlightedEntity: false,
+      spotMix: 1.0,
+      expandMix: 0.0,
+      temporalPresence: 1.0,
+      branchAlphaMultiplier: 1.0,
+    }),
+    1.0,
+  );
+
+  // 3. Unselected nodes in active doc smoothly transition from 1.0 -> 0.60 -> 0.20 (matching caption opacity)
+  assert.ok(
+    Math.abs(
+      compute3DNodeVisualOpacity({
+        isOtherDoc: false,
+        isSelected: false,
+        hasSelection: true,
+        hasHighlightedEntity: false,
+        spotMix: 0.5,
+        expandMix: 0.0,
+        temporalPresence: 1.0,
+        branchAlphaMultiplier: 1.0,
+      }) - 0.60,
+    ) < 1e-6,
+  );
+  assert.ok(
+    Math.abs(
+      compute3DNodeVisualOpacity({
+        isOtherDoc: false,
+        isSelected: false,
+        hasSelection: true,
+        hasHighlightedEntity: false,
+        spotMix: 0.0,
+        expandMix: 0.0,
+        temporalPresence: 1.0,
+        branchAlphaMultiplier: 1.0,
+      }) - 0.20,
+    ) < 1e-6,
+  );
+
+  // 4. When an @entity thread is highlighted alongside a selection, unselected non-matching nodes match caption 0.12 opacity
+  assert.ok(
+    Math.abs(
+      compute3DNodeVisualOpacity({
+        isOtherDoc: false,
+        isSelected: false,
+        hasSelection: true,
+        hasHighlightedEntity: true,
+        spotMix: 0.0,
+        expandMix: 0.0,
+        temporalPresence: 1.0,
+        branchAlphaMultiplier: 1.0,
+      }) - 0.12,
+    ) < 1e-6,
+  );
+
+  // 5. Hovering an unselected node (expandMix -> 1.0) smoothly lifts both sculpture and inspection card back to 1.0
+  assert.equal(
+    compute3DNodeVisualOpacity({
+      isOtherDoc: false,
+      isSelected: false,
+      hasSelection: true,
+      hasHighlightedEntity: false,
+      spotMix: 0.0,
+      expandMix: 1.0,
+      temporalPresence: 1.0,
+      branchAlphaMultiplier: 1.0,
+    }),
+    1.0,
+  );
+
+  // 6. Non-active document nodes in file-scope mode match caption 0.32 opacity
+  assert.ok(
+    Math.abs(
+      compute3DNodeVisualOpacity({
+        isOtherDoc: true,
+        isSelected: false,
+        hasSelection: true,
+        hasHighlightedEntity: false,
+        spotMix: 0.0,
+        expandMix: 0.0,
+        temporalPresence: 1.0,
+        branchAlphaMultiplier: 1.0,
+      }) - 0.32,
+    ) < 1e-6,
+  );
+
+  // 7. Temporal scrubber presence and counterfactual branch focus multiply cleanly
+  assert.ok(
+    Math.abs(
+      compute3DNodeVisualOpacity({
+        isOtherDoc: false,
+        isSelected: false,
+        hasSelection: true,
+        hasHighlightedEntity: false,
+        spotMix: 0.0,
+        expandMix: 0.0,
+        temporalPresence: 0.5,
+        branchAlphaMultiplier: 0.5,
+      }) - 0.05,
+    ) < 1e-6,
+  );
+
+  // 8. SDF shader attribute encoding: unselected active-doc nodes stay non-negative (isDimmedDoc = false)
+  //    while non-active-doc nodes encode negative (isDimmedDoc = true) with lossless opacity recovery
+  const unselectedAttr = encodeSdfNodeOpacityAttribute({
+    opacity: 0.20,
+    spotlightMix: 0.0,
+    inSpotlight: false,
+    isDimmed: false,
+  });
+  assert.equal(unselectedAttr.resolvedOpacity, 0.20);
+  assert.equal(unselectedAttr.encodedExtraX, 0.20);
+  assert.ok(unselectedAttr.encodedExtraX >= 0, "unselected active-doc node must not trigger isDimmedDoc");
+
+  const otherDocAttr = encodeSdfNodeOpacityAttribute({
+    opacity: 0.32,
+    spotlightMix: 0.0,
+    inSpotlight: false,
+    isDimmed: true,
+  });
+  assert.equal(otherDocAttr.resolvedOpacity, 0.32);
+  assert.ok(otherDocAttr.encodedExtraX < 0, "other-doc node must encode negative for isDimmedDoc");
+  const decodedOtherDocOpacity = -otherDocAttr.encodedExtraX - 0.001;
+  assert.ok(Math.abs(decodedOtherDocOpacity - 0.32) < 1e-6);
+});
+
+
 
 
 

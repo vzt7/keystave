@@ -13703,6 +13703,43 @@ export function shouldExpandNodeDetailCard(params: {
   return false;
 }
 
+export interface Node3DVisualOpacityInput {
+  isOtherDoc: boolean;
+  isSelected: boolean;
+  hasSelection: boolean;
+  hasHighlightedEntity: boolean;
+  spotMix: number;
+  expandMix?: number;
+  temporalPresence: number;
+  branchAlphaMultiplier: number;
+}
+
+/**
+ * Computes the unified `[0.0 .. 1.0]` visual opacity shared 1:1 between a 3D node sculpture
+ * (`SdfNodeSculptureInput.opacity` / `drawSkeuomorphicLowPolyNodeModel`) and its floating 3D
+ * caption (`drawNodeSandboxCaption3D` `ctx.globalAlpha`), so unselected nodes never vanish when
+ * another node is selected and instead dim smoothly to the exact same opacity (`0.20`, or `0.12`
+ * when an `@entity` thread is highlighted) as their captions.
+ */
+export function compute3DNodeVisualOpacity(input: Node3DVisualOpacityInput): number {
+  const clamp01 = (v: number, fallback = 1): number =>
+    Math.max(0, Math.min(1, Number.isFinite(v) ? v : fallback));
+  const clampedSpot = clamp01(input.spotMix, 1);
+  const rawExpand = clamp01(input.expandMix ?? 0, 0);
+  const smoothExpand = rawExpand * rawExpand * (3 - 2 * rawExpand);
+  const clampedPresence = clamp01(input.temporalPresence, 1);
+  const clampedBranch = clamp01(input.branchAlphaMultiplier, 1);
+
+  const unselectedRestOpacity =
+    (input.hasSelection && input.hasHighlightedEntity ? 0.12 : 0.20) + clampedSpot * 0.80;
+  const baseOpacity = input.isOtherDoc
+    ? 0.32
+    : input.isSelected
+      ? 1.0
+      : Math.max(unselectedRestOpacity, smoothExpand);
+  return Math.max(0, Math.min(1, baseOpacity * clampedPresence * clampedBranch));
+}
+
 /**
  * Resolves the active CSS cursor for the spatial canvas:
  * - Immediately turns into `"grabbing"` as soon as any canvas pan, 3D orbit, node drag, or territory drag starts (`mousedown`)
@@ -17149,7 +17186,10 @@ function render2DWorkflowScene(
         ? 0.28
         : isSelected
           ? 1.0
-          : (hasSelection && SNAP?.highlighted_entity ? 0.12 : 0.18) + item.spotMix * 0.82) *
+          : Math.max(
+              (hasSelection && SNAP?.highlighted_entity ? 0.12 : 0.18) + item.spotMix * 0.82,
+              smoothExpand,
+            )) *
       item.temporalPresence *
       item.branchFocus.alphaMultiplier;
 
@@ -17629,6 +17669,8 @@ function render3DIsometricSandboxScene(
       spotMix: number;
       emphMix: number;
       expandMix: number;
+      visualOpacity: number;
+      isDimmedOtherDoc: boolean;
       isActiveDoc: boolean;
       isSelectable: boolean;
     }
@@ -17877,6 +17919,18 @@ function render3DIsometricSandboxScene(
     const nextExpandMix = prevExpandMix + (targetExpandMix - prevExpandMix) * 0.20;
     nodeInfoExpandMap.set(`3d::${cleanId}::${n.branch_id}`, nextExpandMix);
 
+    const isDimmedOtherDoc = docScopeState.isDimmedOtherDoc;
+    const visualOpacity = compute3DNodeVisualOpacity({
+      isOtherDoc: isDimmedOtherDoc,
+      isSelected,
+      hasSelection,
+      hasHighlightedEntity: Boolean(SNAP?.highlighted_entity),
+      spotMix: nextSpotMix,
+      expandMix: nextExpandMix,
+      temporalPresence: smoothPresence,
+      branchAlphaMultiplier: branchFocus.alphaMultiplier,
+    });
+
     const entry = {
       wx,
       wy,
@@ -17900,6 +17954,8 @@ function render3DIsometricSandboxScene(
       spotMix: nextSpotMix,
       emphMix: nextEmphMix,
       expandMix: nextExpandMix,
+      visualOpacity,
+      isDimmedOtherDoc,
       isActiveDoc: docScopeState.isActiveDoc,
       isSelectable: docScopeState.isSelectable && smoothPresence > 0.45,
     };
@@ -18095,7 +18151,7 @@ function render3DIsometricSandboxScene(
 
   const sdfNodes: SdfNodeSculptureInput[] = sortedModels.map(([, item]) => {
     const cleanId = item.node.node_id.replace(/^#/, "");
-    const isOtherDoc = !item.isSelectable;
+    const isOtherDoc = item.isDimmedOtherDoc;
     const branchAlpha = item.branchFocus.alphaMultiplier;
     const archetype = selectNodeMeshArchetype(
       item.node.node_type,
@@ -18119,20 +18175,17 @@ function render3DIsometricSandboxScene(
       wz: item.wz,
       archetypeCode,
       statusRgb: hexToRgb01(accentHex),
-      isFocused: item.isSelectable && isNodeSelected(cleanId),
-      isHovered: item.isSelectable && hoveredNodeId === cleanId,
+      isFocused: !isOtherDoc && isNodeSelected(cleanId),
+      isHovered: !isOtherDoc && hoveredNodeId === cleanId,
       isStale: item.effectiveStatus === "stale",
-      inSpotlight: item.isSelectable ? item.inSpotlight && branchAlpha >= 0.55 : false,
-      emphasisMix: item.isSelectable
+      inSpotlight: !isOtherDoc ? item.inSpotlight && branchAlpha >= 0.55 : false,
+      emphasisMix: !isOtherDoc
         ? Math.max(item.emphMix, item.nodeWeight * 0.36) * item.temporalPresence * branchAlpha
         : 0.0,
-      spotlightMix: item.isSelectable ? item.spotMix * item.temporalPresence * branchAlpha : 0.0,
+      spotlightMix: !isOtherDoc ? item.spotMix * item.temporalPresence * branchAlpha : 0.0,
+      opacity: item.visualOpacity,
       sculptureScale: item.scale3d,
-      isDimmed:
-        isOtherDoc ||
-        item.temporalPresence < 0.35 ||
-        item.branchFocus.isDimmedContext ||
-        (Boolean(spotlightSet) && !item.inSpotlight),
+      isDimmed: isOtherDoc,
       animPhase: computeNodeAnimPhase(cleanId),
     };
   });
@@ -18770,7 +18823,7 @@ function render3DIsometricSandboxScene(
     const bClean = b[1].node.node_id.replace(/^#/, "");
     const rankA = computeNodeCanvasLayerRank({
       isSelectable: a[1].isSelectable,
-      isOtherDoc: !a[1].isSelectable,
+      isOtherDoc: a[1].isDimmedOtherDoc,
       isSelected: a[1].isSelectable && isNodeSelected(aClean),
       isFocused: a[1].isSelectable && aClean === selectedCleanId,
       isHovered: a[1].isSelectable && aClean === hoveredNodeId,
@@ -18785,7 +18838,7 @@ function render3DIsometricSandboxScene(
     });
     const rankB = computeNodeCanvasLayerRank({
       isSelectable: b[1].isSelectable,
-      isOtherDoc: !b[1].isSelectable,
+      isOtherDoc: b[1].isDimmedOtherDoc,
       isSelected: b[1].isSelectable && isNodeSelected(bClean),
       isFocused: b[1].isSelectable && bClean === selectedCleanId,
       isHovered: b[1].isSelectable && bClean === hoveredNodeId,
@@ -18833,7 +18886,7 @@ function render3DIsometricSandboxScene(
     const cleanId = item.node.node_id.replace(/^#/, "");
     const pivotBranches =
       item.node.branch_id === "main" ? (whatIfByPivotMap.get(cleanId) ?? []) : [];
-    const isOtherDoc = !item.isSelectable;
+    const isOtherDoc = item.isDimmedOtherDoc;
     const isEmphasized =
       !isOtherDoc &&
       (isNodeSelected(cleanId) ||
@@ -18893,17 +18946,8 @@ function render3DIsometricSandboxScene(
     }
 
     ctx.save();
-    // Smooth spotlight, counterfactual branch focus & temporal presence alpha transition
-    // Selected/focused nodes always render at 100% full opacity on the top z-layer
-    const isNodeActivelySelected = !isOtherDoc && isNodeSelected(cleanId);
-    ctx.globalAlpha =
-      (isOtherDoc
-        ? 0.32
-        : isNodeActivelySelected
-          ? 1.0
-          : (hasSelection && SNAP?.highlighted_entity ? 0.12 : 0.20) + item.spotMix * 0.80) *
-      item.temporalPresence *
-      item.branchFocus.alphaMultiplier;
+    // Apply the exact same unified visualOpacity used by the 3D SDF sculpture pass above
+    ctx.globalAlpha = item.visualOpacity;
 
     if (!gpuNodesRendered) {
       drawSkeuomorphicLowPolyNodeModel(

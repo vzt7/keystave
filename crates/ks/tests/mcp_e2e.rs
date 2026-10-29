@@ -45,13 +45,13 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
             "params": {}
         }),
         // Step C: User tells Claude Code about 老张 proposing a partnership with oral 15% equity promise;
-        // Agent calls `keystone_recall` and gets `2025-w-partnership` + `#prin-001` & `#prin-002`!
+        // Agent calls `keystave_recall` and gets `2025-w-partnership` + `#prin-001` & `#prin-002`!
         json!({
             "jsonrpc": "2.0",
             "id": 3,
             "method": "tools/call",
             "params": {
-                "name": "keystone_recall",
+                "name": "keystave_recall",
                 "arguments": {
                     "query": "合伙 口头承诺 占股",
                     "entities": ["W女士"],
@@ -60,13 +60,13 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
                 }
             }
         }),
-        // Step D: Agent calls `keystone_upsert` to archive the new conversation with @老张
+        // Step D: Agent calls `keystave_upsert` to archive the new conversation with @老张
         json!({
             "jsonrpc": "2.0",
             "id": 4,
             "method": "tools/call",
             "params": {
-                "name": "keystone_upsert",
+                "name": "keystave_upsert",
                 "arguments": {
                     "case_id": "2026-zhang-partnership",
                     "case_meta": {
@@ -98,13 +98,13 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
                 }
             }
         }),
-        // Step E: Agent calls `keystone_overview`
+        // Step E: Agent calls `keystave_overview`
         json!({
             "jsonrpc": "2.0",
             "id": 5,
             "method": "tools/call",
             "params": {
-                "name": "keystone_overview",
+                "name": "keystave_overview",
                 "arguments": {}
             }
         }),
@@ -133,7 +133,7 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
     let tools = lines[1]["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 5);
 
-    // Verify Step C: `keystone_recall` recalled `2025-w-partnership` + `#prin-001` & `#prin-002` + `W女士` trajectory
+    // Verify Step C: `keystave_recall` recalled `2025-w-partnership` + `#prin-001` & `#prin-002` + `W女士` trajectory
     let recall_data = &lines[2]["result"]["structuredContent"];
     let principles = recall_data["matched_principles"].as_array().unwrap();
     assert!(principles.iter().any(|p| p["id"] == "prin-001"));
@@ -155,7 +155,7 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
     assert!(new_case_md.contains("  - <- causes: #f-201"));
     assert!(new_case_md.contains("  - -> links: #prin-001, #prin-002"));
 
-    // Verify Step E: `keystone_overview` shows 2 cases and @老张 / @W女士 entities
+    // Verify Step E: `keystave_overview` shows 2 cases and @老张 / @W女士 entities
     let overview_data = &lines[4]["result"]["structuredContent"];
     assert_eq!(overview_data["total_cases"], 2);
 }

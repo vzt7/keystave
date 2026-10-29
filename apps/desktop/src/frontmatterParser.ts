@@ -8,7 +8,7 @@ export interface ParsedMarkdownProperties {
 }
 
 /**
- * Splits a Keystone `.md` document into its Obsidian 1.5+ Properties metadata and clean Markdown body,
+ * Splits a Keystave `.md` document into its Obsidian 1.5+ Properties metadata and clean Markdown body,
  * and allows lossless re-assembly when editing the body in CodeMirror 6.
  */
 export function splitMarkdownFrontmatterAndBody(rawMarkdown: string): ParsedMarkdownProperties {

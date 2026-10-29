@@ -36,7 +36,7 @@ export interface CatalogModelEntry {
 
 /**
  * Resolves curated model catalog entries powered by `@mariozechner/pi-ai` (`models.dev`,
- * the same model registry used by `yetone/magpie`) for a given Keystone provider preset.
+ * the same model registry used by `yetone/magpie`) for a given Keystave provider preset.
  */
 export function getCatalogModelsForProvider(providerPreset: string): CatalogModelEntry[] {
   const normalized = (providerPreset || "").toLowerCase();
@@ -86,7 +86,7 @@ export function getCatalogModelsForProvider(providerPreset: string): CatalogMode
 
 /**
  * Browser-safe default `streamSimple` implementation for `@mariozechner/pi-agent-core`.
- * `KeystonePiAgentRuntime` supplies its own `streamFn` (supporting live Ollama/OpenAI SSE
+ * `KeystavePiAgentRuntime` supplies its own `streamFn` (supporting live Ollama/OpenAI SSE
  * + deterministic local Bi-Temporal Causal Planner fallback), so this only serves as the
  * fallback if `Agent` is constructed without `streamFn`.
  */
@@ -96,9 +96,9 @@ export function streamSimple(model: any): AssistantMessageEventStream {
     const msg: any = {
       role: "assistant",
       content: [{ type: "text", text: "" }],
-      api: model?.api ?? "keystone-pi",
-      provider: model?.provider ?? "keystone",
-      model: model?.id ?? "keystone-bitemporal",
+      api: model?.api ?? "keystave-pi",
+      provider: model?.provider ?? "keystave",
+      model: model?.id ?? "keystave-bitemporal",
       usage: {
         input: 0,
         output: 0,

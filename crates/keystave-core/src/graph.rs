@@ -5,7 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::ast::{normalize_node_id, AstNode, ParsedCaseDoc, ParsedPrinciplesDoc, UpsertNodeInput};
-use crate::error::{KeystoneError, Result};
+use crate::error::{KeystaveError, Result};
 use crate::mode::ModeSchema;
 
 pub const MAIN_BRANCH: &str = "main";
@@ -742,7 +742,7 @@ impl GraphDb {
         Ok(rows)
     }
 
-    /// Executes `keystone_invalidate` on SQLite: non-destructively marks `target_node_id` as `'falsified'`,
+    /// Executes `keystave_invalidate` on SQLite: non-destructively marks `target_node_id` as `'falsified'`,
     /// records `invalidated_at`, inserts `--[FALSIFIES]->` edge if `falsified_by_node_id` is given,
     /// and cascades `'stale'` to all downstream nodes.
     pub fn invalidate_node(&mut self, req: &InvalidateRequest) -> Result<InvalidateResponse> {
@@ -758,7 +758,7 @@ impl GraphDb {
             |row| row.get(0),
         )?;
         if !exists {
-            return Err(KeystoneError::NodeNotFound(target_id));
+            return Err(KeystaveError::NodeNotFound(target_id));
         }
 
         let downstream = self.find_downstream_dependent_nodes(&req.branch_id, &target_id)?;
@@ -806,7 +806,7 @@ impl GraphDb {
         })
     }
 
-    /// High-SNR Bi-Temporal Context Recall (`keystone_recall`).
+    /// High-SNR Bi-Temporal Context Recall (`keystave_recall`).
     pub fn recall(&self, req: &RecallRequest) -> Result<RecallResponse> {
         let branch_id = if req.branch_id.is_empty() {
             MAIN_BRANCH
@@ -1370,7 +1370,7 @@ impl GraphDb {
         })
     }
 
-    /// Returns global vault status and statistics (`keystone_overview` / `ks status`).
+    /// Returns global vault status and statistics (`keystave_overview` / `ks status`).
     pub fn overview(&self) -> Result<OverviewResponse> {
         let total_cases: usize = self
             .conn

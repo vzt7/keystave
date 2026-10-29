@@ -1588,7 +1588,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "keystone-core"
+name = "keystave-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
@@ -1607,12 +1607,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "keystone-desktop-tauri"
+name = "keystave-desktop-tauri"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "keystone-core",
- "keystone-renderer",
+ "keystave-core",
+ "keystave-renderer",
  "serde",
  "serde_json",
  "tao",
@@ -1622,13 +1622,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "keystone-renderer"
+name = "keystave-renderer"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "bytemuck",
  "glam",
- "keystone-core",
+ "keystave-core",
  "pollster",
  "serde",
  "serde_json",
@@ -1680,7 +1680,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
- "keystone-core",
+ "keystave-core",
  "serde",
  "serde_json",
  "tempfile",

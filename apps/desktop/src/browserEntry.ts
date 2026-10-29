@@ -12,16 +12,16 @@ import {
   lineNumbers,
 } from "@codemirror/view";
 import {
-  createKeystoneLivePreviewExtension,
+  createKeystaveLivePreviewExtension,
   refreshDynamicTokensEffect,
   resolveChineseNodeTypeLabel,
   setActiveEditorDomainMode,
   setDynamicEditorTokenRules,
-} from "./codemirrorKeystonePlugin.ts";
+} from "./codemirrorKeystavePlugin.ts";
 import {
   type CanvasCardActionChipResult,
   type PluginHostEnvironment,
-  KeystonePluginHost,
+  KeystavePluginHost,
   createBuiltinCorePlugins,
   createRiskRadarExtensionPlugin,
   formatPluginAgentMarkdownToHtml,
@@ -39,7 +39,7 @@ import type {
   TrayIconStatusMode,
 } from "./types.ts";
 import { getCatalogModelsForProvider } from "./piAiBrowserShim.ts";
-import { KeystonePiAgentRuntime, type PiProviderKind } from "./piAgentRuntime.ts";
+import { KeystavePiAgentRuntime, type PiProviderKind } from "./piAgentRuntime.ts";
 import {
   registerPiWebUiCustomElements,
   renderPiThinkingBlockHtml,
@@ -47,7 +47,7 @@ import {
 } from "./piWebUiComponents.ts";
 import { renderShadcnBadgeHtml } from "./shadcnPrimitives.ts";
 import {
-  KeystoneCameraRig3D,
+  KeystaveCameraRig3D,
   type ZoomDampingSpringState,
   applyWheelZoomImpulse,
   buildRoundedRectPerimeter3D,
@@ -1328,7 +1328,7 @@ let rightDrawerState: RightDrawerOpenState = {
 };
 let rightDrawerHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
 let suppressRightDrawerHoverUntilLeave = false;
-const RIGHT_DRAWER_STORAGE_KEY = "keystone_right_drawer_state_v2";
+const RIGHT_DRAWER_STORAGE_KEY = "keystave_right_drawer_state_v2";
 
 // ── Right Document Container width drag (`--drawer-w`, mirrored by `data-drawer-resizable` in the
 //    served markup). Pulling a rail past `DRAWER_EXPAND_AT` expands the drawer live; dragging an
@@ -1348,12 +1348,12 @@ let isResizingDrawer = false;
 
 // ── Resizable & Collapsible Left Document Sidebar (`#obsidian-sidebar` & `#obsidian-ribbon`) ──
 export type SidebarTabId = "docs" | "entities" | "mutations" | (string & {});
-let pluginHost: KeystonePluginHost | null = null;
+let pluginHost: KeystavePluginHost | null = null;
 let pluginSpotlightSet: Set<string> | null = null;
-export function getKeystonePluginHost(): KeystonePluginHost | null {
+export function getKeystavePluginHost(): KeystavePluginHost | null {
   return pluginHost;
 }
-const SIDEBAR_STORAGE_KEY = "keystone_left_sidebar_state_v1";
+const SIDEBAR_STORAGE_KEY = "keystave_left_sidebar_state_v1";
 const SIDEBAR_MIN_WIDTH = 180;
 const SIDEBAR_MAX_WIDTH = 420;
 const SIDEBAR_DEFAULT_WIDTH = 248;
@@ -1494,7 +1494,7 @@ let viewDimTransitionState: ViewDimensionTransitionState =
 let transitionOutgoingPanX = 54;
 let transitionOutgoingPanY = 38;
 let transitionOutgoingZoom = 0.92;
-let transitionOutgoingRig: KeystoneCameraRig3D | null = null;
+let transitionOutgoingRig: KeystaveCameraRig3D | null = null;
 let offscreenTransitionCanvas: HTMLCanvasElement | null = null;
 let offscreenTransitionCtx: CanvasRenderingContext2D | null = null;
 
@@ -1790,8 +1790,8 @@ const animatedTerritoryBoundsMap = new Map<
 >();
 
 // ── Item 4: Free Node & Territory Dragging + Automatic Persistence of Custom Layout Positions ──
-const CUSTOM_POS_STORAGE_KEY = "keystone_custom_node_positions_v1";
-const CUSTOM_TERRITORY_OFFSET_STORAGE_KEY = "keystone_custom_territory_offsets_v1";
+const CUSTOM_POS_STORAGE_KEY = "keystave_custom_node_positions_v1";
+const CUSTOM_TERRITORY_OFFSET_STORAGE_KEY = "keystave_custom_territory_offsets_v1";
 const customNodePosMap = new Map<string, { wx: number; wy: number }>();
 const customTerritoryOffsetMap = new Map<string, { dx: number; dy: number }>();
 
@@ -2584,7 +2584,7 @@ let cameraPitch = 0.72;
 let targetCameraPitch = 0.72;
 
 // ── Canvas Camera Viewport Persistence (`panX`, `panY`, `zoom`, 3D Orbit, View Mode & Layout) ──
-const CANVAS_VIEWPORT_STORAGE_KEY = "keystone_canvas_viewport_state_v1";
+const CANVAS_VIEWPORT_STORAGE_KEY = "keystave_canvas_viewport_state_v1";
 
 export interface CanvasViewportPersistedState {
   panX: number;
@@ -2704,7 +2704,7 @@ export function applyPersistedCanvasViewportState(
   }
   orbitPivotLock = null;
   isCameraResettingOrbit = false;
-  activeSandboxCameraRig = new KeystoneCameraRig3D({
+  activeSandboxCameraRig = new KeystaveCameraRig3D({
     yaw: cameraYaw,
     pitch: cameraPitch,
     lookAtX: activeSandboxLookAtX,
@@ -2965,7 +2965,7 @@ export function hideSidebarHoverTooltip() {
   }
 }
 
-export function showToast(message: string, badge = "KEYSTONE") {
+export function showToast(message: string, badge = "KEYSTAVE") {
   if (typeof document === "undefined") return;
   const container = document.getElementById("ks-toast-container");
   if (!container) return;
@@ -3047,7 +3047,7 @@ export function createInitialSystemTrayRuntimeState(
     trayIconStatusMode: "none",
     trayMenuShowStatus: false,
     mcpCallCount: 1,
-    lastMcpTool: "keystone_upsert",
+    lastMcpTool: "keystave_upsert",
     lastMcpAgent: "mcp-cc",
   };
 }
@@ -4287,7 +4287,7 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
       history(),
       markdown(),
       newlyWovenLinesField,
-      createKeystoneLivePreviewExtension({
+      createKeystaveLivePreviewExtension({
         onCursorNodeChange: (nodeId) => {
           const cleanId = nodeId ? nodeId.replace(/^#/, "") : null;
           if (cleanId && focusedNodeId !== cleanId) {
@@ -6178,7 +6178,7 @@ export function applyVisualTheme(themeId: string, announce = true) {
     SNAP.active_theme_id = themeId;
   }
   if (typeof document !== "undefined") {
-    const ideRoot = document.querySelector<HTMLElement>(".keystone-obsidian-ide");
+    const ideRoot = document.querySelector<HTMLElement>(".keystave-obsidian-ide");
     if (ideRoot) {
       ideRoot.setAttribute("data-theme", themeId);
       ideRoot.setAttribute("data-world-profile", themeId);
@@ -6246,7 +6246,7 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
       // Enter 3D directly at target azimuth with a subtle vertical depth settle
       cameraYaw = targetCameraYaw;
       cameraPitch = Math.min(0.9, targetCameraPitch + 0.06);
-      activeSandboxCameraRig = new KeystoneCameraRig3D({
+      activeSandboxCameraRig = new KeystaveCameraRig3D({
         yaw: cameraYaw,
         pitch: cameraPitch,
         lookAtX: activeSandboxLookAtX,
@@ -6859,14 +6859,14 @@ function syncSystemTrayAndLightweightUi() {
     SNAP.system_tray?.tray_menu_show_status ?? systemTrayUiState.trayMenuShowStatus ?? false;
   const lastAgent = SNAP.system_tray?.last_mcp_agent ?? systemTrayUiState.lastMcpAgent ?? "mcp-cc";
   const lastTool =
-    SNAP.system_tray?.last_mcp_tool ?? systemTrayUiState.lastMcpTool ?? "keystone_upsert";
+    SNAP.system_tray?.last_mcp_tool ?? systemTrayUiState.lastMcpTool ?? "keystave_upsert";
   const stdioCmd =
     SNAP.system_tray?.builtin_mcp_stdio_cmd ??
-    'keystone-desktop-tauri --mcp --vault "./my-universe"';
+    'keystave-desktop-tauri --mcp --vault "./my-universe"';
   const httpEndpoint =
     SNAP.system_tray?.builtin_mcp_http_endpoint ?? "http://127.0.0.1:4319/api/mcp";
 
-  const ideRoot = document.querySelector<HTMLElement>(".keystone-obsidian-ide");
+  const ideRoot = document.querySelector<HTMLElement>(".keystave-obsidian-ide");
   if (ideRoot) {
     ideRoot.setAttribute("data-app-runtime-mode", systemTrayUiState.runtimeMode);
     ideRoot.setAttribute("data-system-tray", "builtin-headless-mcp");
@@ -7171,7 +7171,7 @@ function initSystemTrayAndLightweightInteractions() {
     const nodeId = `f-tray-${Date.now().toString(36).slice(-4)}`;
     systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
       type: "record_mcp_call",
-      tool: "keystone_upsert",
+      tool: "keystave_upsert",
       agent: "mcp:tray-agent",
     });
     await callIpc("dispatch_builtin_mcp_rpc", {
@@ -7181,7 +7181,7 @@ function initSystemTrayAndLightweightInteractions() {
         id: Date.now(),
         method: "tools/call",
         params: {
-          name: "keystone_upsert",
+          name: "keystave_upsert",
           arguments: {
             case_id: caseId,
             title: activeCaseFile?.title ?? caseId,
@@ -7221,7 +7221,7 @@ function initSystemTrayAndLightweightInteractions() {
   const copyBuiltinMcpCommand = async () => {
     const cmd =
       SNAP?.system_tray?.builtin_mcp_stdio_cmd ??
-      'keystone-desktop-tauri --mcp --vault "./my-universe"';
+      'keystave-desktop-tauri --mcp --vault "./my-universe"';
     try {
       await navigator.clipboard?.writeText(cmd);
     } catch {
@@ -7304,14 +7304,14 @@ function initSystemTrayAndLightweightInteractions() {
   });
 }
 
-// ── Keystone AI Agent Panel (Docked in the Right Container: 文档 | 助理) ──
+// ── Keystave AI Agent Panel (Docked in the Right Container: 文档 | 助理) ──
 //
 // Design (docs/gui-workbench.md §6):
 // - Lives in the same fixed-width right container as the document drawer, so the canvas stays visible
 //   and every reference click drives the canvas WITHOUT closing the conversation.
 // - One composer: intent is detected automatically (ask vs. weave), with a non-blocking hint the user can flip.
 // - Slash commands replace the old skill buttons; context chips (auto-following canvas selection) replace
-//   the old context sidebar and map 1:1 to `keystone_recall` parameters.
+//   the old context sidebar and map 1:1 to `keystave_recall` parameters.
 // - Agent messages = collapsible tool trace + linked body + result card + ≤3 follow-ups.
 // - External MCP writes go to the "Activity" sub-view (never interrupt the chat); MCP config lives in Settings.
 
@@ -7434,7 +7434,7 @@ let lastKnownMutationId: string | null = null;
 let agentLoadedBranchId = "main";
 
 // ── Pi Agent Runtime (`@mariozechner/pi-agent-core` + 5 Bi-Temporal Causal Tools) ──
-const piAgentRuntime = new KeystonePiAgentRuntime({
+const piAgentRuntime = new KeystavePiAgentRuntime({
   getVaultContext: () => {
     const activeProj =
       SNAP?.projects.find((p) => p.project_id === SNAP?.active_project_id) ?? SNAP?.projects[0];
@@ -7447,7 +7447,7 @@ const piAgentRuntime = new KeystonePiAgentRuntime({
 
     return {
       project_id: SNAP?.active_project_id ?? "default",
-      project_name: activeProj?.name ?? "Keystone Vault",
+      project_name: activeProj?.name ?? "Keystave Vault",
       project_mode: activeProj?.mode ?? "decision_os",
       active_file_path: SNAP?.active_file_path ?? "cases/index.md",
       active_branch_id: ctxBranch,
@@ -9821,7 +9821,7 @@ function syncPluginAgentToolsToPiRuntime() {
   piAgentRuntime.setDynamicPluginTools(specs);
 }
 
-export function initKeystonePluginSystem(): KeystonePluginHost {
+export function initKeystavePluginSystem(): KeystavePluginHost {
   if (pluginHost) return pluginHost;
 
   const env: PluginHostEnvironment = {
@@ -10076,7 +10076,7 @@ export function initKeystonePluginSystem(): KeystonePluginHost {
     },
   };
 
-  const host = new KeystonePluginHost(env);
+  const host = new KeystavePluginHost(env);
   pluginHost = host;
   host.exposeGlobalPluginSdk();
 
@@ -10282,8 +10282,8 @@ function syncByokScopeViewChrome() {
 
   if (targetFileCode) {
     targetFileCode.textContent = isGlobalTab
-      ? ".keystone/config.toml"
-      : `${SNAP.active_project_id}/.keystone/config.toml`;
+      ? ".keystave/config.toml"
+      : `${SNAP.active_project_id}/.keystave/config.toml`;
   }
 
   if (saveLabel) {
@@ -11090,10 +11090,10 @@ function initAgentPanelInteractions() {
       const kind = btn.dataset.copyMcp ?? "claude_code";
       const snippet =
         kind === "cursor"
-          ? `{ "mcpServers": { "keystone": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }`
+          ? `{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }`
           : kind === "codex"
             ? `codex --mcp "ks mcp --vault ./my-vault"`
-            : `claude mcp add keystone -- ks mcp --vault ./my-vault`;
+            : `claude mcp add keystave -- ks mcp --vault ./my-vault`;
       try {
         await navigator.clipboard?.writeText(snippet);
       } catch {
@@ -14267,7 +14267,7 @@ export function computeSceneTargetWorldBounds(
       sceneMaxY = Math.max(sceneMaxY, b.maxY);
     }
   } else {
-    const targetRig = new KeystoneCameraRig3D({
+    const targetRig = new KeystaveCameraRig3D({
       yaw: targetYaw,
       pitch: targetPitch,
       lookAtX: activeSandboxLookAtX,
@@ -15571,7 +15571,7 @@ function startDioramaAndBoardLoop() {
     cameraYaw += (targetCameraYaw - cameraYaw) * orbitAlpha;
     cameraPitch += (targetCameraPitch - cameraPitch) * orbitAlpha;
 
-    const nextRig = new KeystoneCameraRig3D({
+    const nextRig = new KeystaveCameraRig3D({
       yaw: cameraYaw,
       pitch: cameraPitch,
       lookAtX: activeSandboxLookAtX,
@@ -15650,7 +15650,7 @@ function startDioramaAndBoardLoop() {
       layerPanX: number,
       layerPanY: number,
       layerZoom: number,
-      layerRig: KeystoneCameraRig3D,
+      layerRig: KeystaveCameraRig3D,
     ) => {
       const savedPanX = panX;
       const savedPanY = panY;
@@ -15849,7 +15849,7 @@ function lerpHexColor(hexA: string, hexB: string, t: number): string {
 
 let activeSandboxLookAtX = 620;
 let activeSandboxLookAtY = 320;
-let activeSandboxCameraRig = new KeystoneCameraRig3D({
+let activeSandboxCameraRig = new KeystaveCameraRig3D({
   yaw: cameraYaw,
   pitch: cameraPitch,
   lookAtX: activeSandboxLookAtX,
@@ -15858,7 +15858,7 @@ let activeSandboxCameraRig = new KeystoneCameraRig3D({
 });
 
 export function getSandboxGroundBasis(yaw = cameraYaw, pitch = cameraPitch) {
-  const rig = new KeystoneCameraRig3D({
+  const rig = new KeystaveCameraRig3D({
     yaw,
     pitch,
     lookAtX: activeSandboxLookAtX,
@@ -15885,7 +15885,7 @@ export function projectSandbox3DPoint(
   const rig =
     yaw === cameraYaw && pitch === cameraPitch
       ? activeSandboxCameraRig
-      : new KeystoneCameraRig3D({
+      : new KeystaveCameraRig3D({
           yaw,
           pitch,
           lookAtX: activeSandboxLookAtX,
@@ -15905,7 +15905,7 @@ export function unprojectSandboxScreenDeltaToGround(
   const rig =
     yaw === cameraYaw && pitch === cameraPitch
       ? activeSandboxCameraRig
-      : new KeystoneCameraRig3D({
+      : new KeystaveCameraRig3D({
           yaw,
           pitch,
           lookAtX: activeSandboxLookAtX,
@@ -18990,7 +18990,7 @@ function drawTerritorySceneProps3D(
   minY: number,
   maxX: number,
   maxY: number,
-  rig: KeystoneCameraRig3D,
+  rig: KeystaveCameraRig3D,
   focusAlpha: number,
   animTick: number,
   isDimmed = false,
@@ -19239,7 +19239,7 @@ export function computeTerritoryCaptionLayout3D(
   minX: number,
   minY: number,
   maxX: number,
-  rig: KeystoneCameraRig3D,
+  rig: KeystaveCameraRig3D,
   title: string,
   nodeCount: number,
 ): TerritoryCaptionLayout3D {
@@ -19333,7 +19333,7 @@ function drawMinimalTerritoryCaption3D(
   minX: number,
   minY: number,
   maxX: number,
-  rig: KeystoneCameraRig3D,
+  rig: KeystaveCameraRig3D,
   info: TerritoryLayoutInfo,
   nodeCount: number,
   focusAlpha: number,
@@ -19840,7 +19840,7 @@ function drawLowPolySandboxIsland(
   minY: number,
   maxX: number,
   maxY: number,
-  rig: KeystoneCameraRig3D,
+  rig: KeystaveCameraRig3D,
   info: TerritoryLayoutInfo,
   nodeCount: number,
   focusAlpha: number,
@@ -19980,7 +19980,7 @@ function computeNodeAnimPhase(cleanId: string): number {
  */
 function drawSkeuomorphicLowPolyNodeModel(
   ctx: CanvasRenderingContext2D,
-  rig: KeystoneCameraRig3D,
+  rig: KeystaveCameraRig3D,
   theme: string,
   item: {
     wx: number;
@@ -20897,8 +20897,8 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
 let createProjFieldsManuallyEdited = false;
 
 export type ImportedFileCategory =
-  | "keystone_case"
-  | "keystone_principle"
+  | "keystave_case"
+  | "keystave_principle"
   | "raw_source_md"
   | "asset_image"
   | "asset_document"
@@ -21064,7 +21064,7 @@ export function classifyImportedFile(
         originalName: baseName,
         relPath: normalizedPath,
         slug,
-        category: "keystone_principle",
+        category: "keystave_principle",
         isReadableMarkdown: true,
         needsAiConversion: false,
         targetRelPath: `principles/${slug}.md`,
@@ -21079,7 +21079,7 @@ export function classifyImportedFile(
         originalName: baseName,
         relPath: normalizedPath,
         slug,
-        category: "keystone_case",
+        category: "keystave_case",
         isReadableMarkdown: true,
         needsAiConversion: false,
         targetRelPath: `cases/${slug}.md`,
@@ -21341,7 +21341,7 @@ export function planBatchProjectImport(
     usedSlugs.add(uniqueSlug);
 
     const rawText = input.content ?? "";
-    if (classified.category === "keystone_principle") {
+    if (classified.category === "keystave_principle") {
       const relPath = `principles/${uniqueSlug}.md`;
       principleFiles.push({
         relPath,
@@ -21464,7 +21464,7 @@ export function evaluateAiConversionPlan(
   fileContentsByPath: Record<string, string> = {},
   modeIdOverride?: string,
 ): AiConversionPlan {
-  const activeProjId = snapshot?.active_project_id || "keystone-project";
+  const activeProjId = snapshot?.active_project_id || "keystave-project";
   const activeProj = snapshot?.projects?.find((p) => p.project_id === activeProjId);
   const modeId = modeIdOverride || activeProj?.mode || snapshot?.active_mode || "universal_core";
   const vaultFiles = snapshot?.vault_files ?? [];
@@ -21669,7 +21669,7 @@ export function buildProjectExportPackage(
   scope: ProjectExportScope = "sources_only",
   options: ProjectExportOptions = {},
 ): ProjectExportPackage {
-  const activeProjId = snapshot?.active_project_id || "keystone-project";
+  const activeProjId = snapshot?.active_project_id || "keystave-project";
   const activeFilePath = snapshot?.active_file_path || "cases/01-kickoff.md";
   const activeContent = snapshot?.active_file_content || "";
   const activeProj = snapshot?.projects?.find((p) => p.project_id === activeProjId);
@@ -21807,7 +21807,7 @@ export function buildProjectExportPackage(
       })),
     };
     files.push({
-      relPath: ".keystone/export-manifest.json",
+      relPath: ".keystave/export-manifest.json",
       fileName: `${activeProjId}-manifest.json`,
       category: "manifest_json",
       mimeType: "application/json",
@@ -22066,14 +22066,14 @@ if (typeof window !== "undefined") {
 
   const cmMount = document.getElementById("cm6-editor-host");
   if (cmMount) {
-    initCodeMirrorEditor(cmMount, "# Loading Keystone Project...\n");
+    initCodeMirrorEditor(cmMount, "# Loading Keystave Project...\n");
   }
 
   initPureDocumentDrawerInteractions();
   initLeftSidebarAndRibbonInteractions();
   initCustomSelectsAndMenuHoverTransitions();
   initSystemTrayAndLightweightInteractions();
-  initKeystonePluginSystem();
+  initKeystavePluginSystem();
   initSettingsPluginsInteractions();
   loadRightDrawerStateFromStorage();
 
@@ -22516,7 +22516,7 @@ if (typeof window !== "undefined") {
       const descInput = document.getElementById("new-proj-desc") as HTMLInputElement | null;
 
       const project_id = idInput?.value.trim() || `proj-${Date.now()}`;
-      const name = nameInput?.value.trim() || "New Keystone Project";
+      const name = nameInput?.value.trim() || "New Keystave Project";
       const mode = modeSelect?.value || "universal_core";
       const description =
         descInput?.value.trim() || "Multi-document bi-temporal causal project";

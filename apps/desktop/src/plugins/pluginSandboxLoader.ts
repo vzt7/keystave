@@ -7,9 +7,9 @@ import {
   renderShadcnSwitchHtml,
 } from "../shadcnPrimitives.ts";
 import {
-  type KeystonePluginDefinition,
-  type KeystonePluginManifest,
-  defineKeystonePlugin,
+  type KeystavePluginDefinition,
+  type KeystavePluginManifest,
+  defineKeystavePlugin,
   escapePluginHtml,
   formatPluginAgentMarkdownToHtml,
   sanitizePluginHtmlFragment,
@@ -22,8 +22,8 @@ import { resolvePresetUrlPluginDefinition } from "./presetUrlPlugins.ts";
 
 export function exposeGlobalPluginSdk(): void {
   const g = globalThis as unknown as Record<string, unknown>;
-  g.KeystonePluginSDK = {
-    defineKeystonePlugin,
+  g.KeystavePluginSDK = {
+    defineKeystavePlugin,
     Icons,
     escapePluginHtml,
     sanitizePluginHtmlFragment,
@@ -46,7 +46,7 @@ export function exposeGlobalPluginSdk(): void {
 export function transpileEsmPluginSource(sourceCode: string): string {
   return (
     sourceCode
-      // 1. Named imports: `import { a, b as c } from "@keystone/..."`
+      // 1. Named imports: `import { a, b as c } from "@keystave/..."`
       .replace(
         /^\s*import\s*\{([^}]+)\}\s*from\s*["'][^"']+["']\s*;?/gm,
         (_m, importsRaw: string) => {
@@ -59,13 +59,13 @@ export function transpileEsmPluginSource(sourceCode: string): string {
               return asMatch ? `${asMatch[1]}: ${asMatch[2]}` : part;
             })
             .join(", ");
-          return `const { ${mapped} } = KeystonePluginSDK;`;
+          return `const { ${mapped} } = KeystavePluginSDK;`;
         },
       )
       // 2. Namespace or default import: `import * as sdk from "..."` or `import sdk from "..."`
       .replace(
         /^\s*import\s+(?:\*\s+as\s+)?([a-zA-Z0-9_$]+)\s+from\s*["'][^"']+["']\s*;?/gm,
-        "const $1 = KeystonePluginSDK;",
+        "const $1 = KeystavePluginSDK;",
       )
       // 3. `export default ...`
       .replace(/^\s*export\s+default\s+/gm, "module.exports.default = ")
@@ -85,15 +85,15 @@ export function transpileEsmPluginSource(sourceCode: string): string {
 export async function evaluatePluginSourceCode(
   sourceCode: string,
   sourceUrl: string,
-  manifestOverride?: KeystonePluginManifest,
-): Promise<KeystonePluginDefinition> {
-  let capturedPlugin: KeystonePluginDefinition | null = null;
+  manifestOverride?: KeystavePluginManifest,
+): Promise<KeystavePluginDefinition> {
+  let capturedPlugin: KeystavePluginDefinition | null = null;
   const sdk = {
-    defineKeystonePlugin: (def: KeystonePluginDefinition) => {
+    defineKeystavePlugin: (def: KeystavePluginDefinition) => {
       capturedPlugin = def;
       return def;
     },
-    registerKeystonePlugin: (def: KeystonePluginDefinition) => {
+    registerKeystavePlugin: (def: KeystavePluginDefinition) => {
       capturedPlugin = def;
       return def;
     },
@@ -110,38 +110,38 @@ export async function evaluatePluginSourceCode(
     },
   };
 
-  const cjsModule: { exports: Record<string, unknown> | KeystonePluginDefinition } = {
+  const cjsModule: { exports: Record<string, unknown> | KeystavePluginDefinition } = {
     exports: {},
   };
 
   const normalizedCode = transpileEsmPluginSource(sourceCode);
 
   const fn = new Function(
-    "KeystonePluginSDK",
-    "defineKeystonePlugin",
+    "KeystavePluginSDK",
+    "defineKeystavePlugin",
     "Icons",
     "module",
     "exports",
     `"use strict";\nreturn (function() {\n${normalizedCode}\n})();\n//# sourceURL=${sourceUrl}`,
   );
-  const returned = fn(sdk, sdk.defineKeystonePlugin, Icons, cjsModule, cjsModule.exports);
+  const returned = fn(sdk, sdk.defineKeystavePlugin, Icons, cjsModule, cjsModule.exports);
   const expObj = cjsModule.exports as Record<string, unknown>;
 
-  let cjsResolved: KeystonePluginDefinition | null = null;
+  let cjsResolved: KeystavePluginDefinition | null = null;
   if (typeof expObj?.activate === "function" && expObj?.manifest) {
     cjsResolved = {
-      manifest: expObj.manifest as KeystonePluginManifest,
-      activate: expObj.activate as KeystonePluginDefinition["activate"],
+      manifest: expObj.manifest as KeystavePluginManifest,
+      activate: expObj.activate as KeystavePluginDefinition["activate"],
       deactivate:
         typeof expObj.deactivate === "function"
-          ? (expObj.deactivate as KeystonePluginDefinition["deactivate"])
+          ? (expObj.deactivate as KeystavePluginDefinition["deactivate"])
           : undefined,
     };
   } else {
-    cjsResolved = (expObj?.default ?? expObj?.plugin ?? null) as KeystonePluginDefinition | null;
+    cjsResolved = (expObj?.default ?? expObj?.plugin ?? null) as KeystavePluginDefinition | null;
   }
 
-  const resolved = (returned ?? capturedPlugin ?? cjsResolved) as KeystonePluginDefinition | null;
+  const resolved = (returned ?? capturedPlugin ?? cjsResolved) as KeystavePluginDefinition | null;
   if (!resolved) {
     throw new Error("Plugin script did not return or register a plugin definition");
   }
@@ -159,10 +159,10 @@ export async function resolveOrFetchPluginFromUrl(
   lang: "zh" | "en",
   cachedSource?: string,
   forceRefetch = false,
-): Promise<{ definition: KeystonePluginDefinition; sourceCodeToCache?: string }> {
+): Promise<{ definition: KeystavePluginDefinition; sourceCodeToCache?: string }> {
   exposeGlobalPluginSdk();
 
-  let definition: KeystonePluginDefinition | null = resolvePresetUrlPluginDefinition(trimmedUrl);
+  let definition: KeystavePluginDefinition | null = resolvePresetUrlPluginDefinition(trimmedUrl);
   let sourceCodeToCache: string | undefined = cachedSource;
 
   if (!definition) {
@@ -179,7 +179,7 @@ export async function resolveOrFetchPluginFromUrl(
           const text = await resp.text();
 
           if (trimmedUrl.endsWith(".json") || contentType.includes("application/json")) {
-            const manifestJson = JSON.parse(text) as KeystonePluginManifest & {
+            const manifestJson = JSON.parse(text) as KeystavePluginManifest & {
               main?: string;
               entry?: string;
             };
@@ -215,7 +215,7 @@ export async function resolveOrFetchPluginFromUrl(
     } catch (fetchErr) {
       try {
         const mod = await import(/* @vite-ignore */ trimmedUrl);
-        definition = (mod.default ?? mod.plugin ?? null) as KeystonePluginDefinition | null;
+        definition = (mod.default ?? mod.plugin ?? null) as KeystavePluginDefinition | null;
       } catch {
         throw fetchErr;
       }

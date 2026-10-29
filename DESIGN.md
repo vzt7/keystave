@@ -1,7 +1,7 @@
 ---
 version: alpha
-name: keystone-editorial-obsidian
-description: An editorial dark-obsidian workbench interface synthesizing Anthropic Claude's warm humanist typography, parchment-tinted ink hierarchy, and warm terracotta/ivory accents with Keystone's 120fps bi-temporal spatial canvas. Chrome surfaces stay warm-charcoal and quiet while semantic color is reserved strictly for causal graph nodes, AST pills, and 6px status dots.
+name: keystave-editorial-obsidian
+description: An editorial dark-obsidian workbench interface synthesizing Anthropic Claude's warm humanist typography, parchment-tinted ink hierarchy, and warm terracotta/ivory accents with Keystave's 120fps bi-temporal spatial canvas. Chrome surfaces stay warm-charcoal and quiet while semantic color is reserved strictly for causal graph nodes, AST pills, and 6px status dots.
 
 colors:
   primary: "#faf9f5"
@@ -252,7 +252,7 @@ components:
 
 ## Overview
 
-Keystone's interface (**Editorial Obsidian**) merges the warm, literary intelligence of Anthropic's **Claude** design system with the high-density precision of a dark-obsidian spatial workbench. Whereas typical developer and graph tools rely on cold cyan/purple neon borders and sterile pure-black (`#000000`) chrome, Keystone anchors its UI chrome on Claude's warm charcoal-obsidian surfaces (`{colors.surface-dark}` — `#141413` and `{colors.surface-dark-elevated}` — `#1c1b19`) paired with parchment-tinted warm-ivory typography (`{colors.on-dark}` — `#faf9f5`).
+Keystave's interface (**Editorial Obsidian**) merges the warm, literary intelligence of Anthropic's **Claude** design system with the high-density precision of a dark-obsidian spatial workbench. Whereas typical developer and graph tools rely on cold cyan/purple neon borders and sterile pure-black (`#000000`) chrome, Keystave anchors its UI chrome on Claude's warm charcoal-obsidian surfaces (`{colors.surface-dark}` — `#141413` and `{colors.surface-dark-elevated}` — `#1c1b19`) paired with parchment-tinted warm-ivory typography (`{colors.on-dark}` — `#faf9f5`).
 
 The system enforces a strict separation between **Chromatic Data** and **Quiet Chrome**:
 1. **Void Canvas Floor** (`{colors.canvas}` — `#08080a`) — the deep spatial floor for 2D/2.5D/3D causal territories and entity light-threads.
@@ -348,7 +348,7 @@ When `Copernicus` / `Tiempos Headline` or `StyreneB` are not locally installed, 
 - **Modal widths:** `460px` max-width (`92vw` on narrow viewports) for creation dialogs (`#create-doc-modal`, `#create-project-modal`); `560px` max-width for `#ks-settings-modal`.
 
 ### Whitespace Philosophy
-Information density in a workbench comes from eliminating redundant boxes, not from cramming elements together. Instead of stacking a bordered banner box under a bordered tab bar above a bordered path pill, Keystone uses a single recessed segmented control and a quiet 1-line subtitle (`{typography.body-sm}`) directly beneath the dialog title.
+Information density in a workbench comes from eliminating redundant boxes, not from cramming elements together. Instead of stacking a bordered banner box under a bordered tab bar above a bordered path pill, Keystave uses a single recessed segmented control and a quiet 1-line subtitle (`{typography.body-sm}`) directly beneath the dialog title.
 
 ## Elevation & Depth
 
@@ -383,7 +383,7 @@ Information density in a workbench comes from eliminating redundant boxes, not f
 
 ## Components (`shadcn/ui` Editorial Obsidian Base System)
 
-Keystone adopts a customized **`shadcn/ui`** primitive architecture ([`apps/desktop/src/shadcnPrimitives.ts`](file:///Users/x/Workspace/keystone/apps/desktop/src/shadcnPrimitives.ts)) adapted to the **Editorial Obsidian** token ladder (`--background: #0f0f0e`, `--foreground: #faf9f5`, `--card: #141413`, `--popover: #1c1b19`, `--primary: #faf9f5`, `--secondary: #1c1b19`, `--muted: #242320`, `--accent: #242320`, `--border: #262522`, `--input: #0d0d0c`, `--ring: #363430`, `--radius: 6px`), with semantic `data-slot` attributes (`dialog`, `tabs-list`, `tabs-trigger`, `tabs-content`, `badge`, `badge-dot`, `segmented-control`, `select`, `input`, `button`).
+Keystave adopts a customized **`shadcn/ui`** primitive architecture ([`apps/desktop/src/shadcnPrimitives.ts`](apps/desktop/src/shadcnPrimitives.ts)) adapted to the **Editorial Obsidian** token ladder (`--background: #0f0f0e`, `--foreground: #faf9f5`, `--card: #141413`, `--popover: #1c1b19`, `--primary: #faf9f5`, `--secondary: #1c1b19`, `--muted: #242320`, `--accent: #242320`, `--border: #262522`, `--input: #0d0d0c`, `--ring: #363430`, `--radius: 6px`), with semantic `data-slot` attributes (`dialog`, `tabs-list`, `tabs-trigger`, `tabs-content`, `badge`, `badge-dot`, `segmented-control`, `select`, `input`, `button`).
 
 ### Blueprint Chips & Badges (`blueprint-chip` / `data-slot="badge"`)
 
@@ -486,4 +486,4 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 ## Known Gaps
 
 - `Copernicus` and `StyreneB` are proprietary Anthropic typefaces; on macOS/Windows/Linux desktops without those licenses, the system relies on the documented fallback stack (`Tiempos Headline` / `Songti SC` / `Georgia` for serif display and `Inter` / `PingFang SC` / `-apple-system` for humanist sans).
-- 3D `wgpu` shader materials inside `crates/keystone-renderer` use linear-space PBR/procedural uniforms corresponding to the four sandbox world themes (`maquette` Plaster Maquette, `glass` Frosted Glass & Inner Light, `tabletop` Designer Board Game Pieces, `terrain` Topographic Relief & Survey Markers) rather than CSS variables.
+- 3D `wgpu` shader materials inside `crates/keystave-renderer` use linear-space PBR/procedural uniforms corresponding to the four sandbox world themes (`maquette` Plaster Maquette, `glass` Frosted Glass & Inner Light, `tabletop` Designer Board Game Pieces, `terrain` Topographic Relief & Survey Markers) rather than CSS variables.

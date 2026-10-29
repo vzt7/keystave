@@ -2,12 +2,12 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use anyhow::{bail, Context, Result};
-use keystone_core::{Vault, ViewportDimension};
-use keystone_renderer::WorkbenchController;
+use keystave_core::{Vault, ViewportDimension};
+use keystave_renderer::WorkbenchController;
 use serde_json::{json, Value};
 
-/// Tauri v2 Host Bridge mounting `keystone-renderer` (`wgpu`) and bridging the 7 IPC commands
-/// between the React HTML HUD (`apps/desktop/src`) and `keystone-core`.
+/// Tauri v2 Host Bridge mounting `keystave-renderer` (`wgpu`) and bridging the 7 IPC commands
+/// between the React HTML HUD (`apps/desktop/src`) and `keystave-core`.
 pub struct TauriHostBridge {
     controller: Mutex<WorkbenchController>,
 }
@@ -15,7 +15,7 @@ pub struct TauriHostBridge {
 impl TauriHostBridge {
     pub fn open_or_init(vault_root: impl AsRef<Path>, width: u32, height: u32) -> Result<Self> {
         let root = vault_root.as_ref();
-        let vault = if root.join(".keystone").exists() {
+        let vault = if root.join(".keystave").exists() {
             Vault::open(root)?
         } else {
             Vault::init(root)?
@@ -864,7 +864,7 @@ mod tests {
                         "id": 102,
                         "method": "tools/call",
                         "params": {
-                            "name": "keystone_upsert",
+                            "name": "keystave_upsert",
                             "arguments": {
                                 "case_id": "2025-w-partnership",
                                 "section_heading": "Headless Tray MCP Audit",
@@ -882,7 +882,7 @@ mod tests {
                     }
                 }),
             )
-            .expect("ipc 23b dispatch_builtin_mcp_rpc keystone_upsert");
+            .expect("ipc 23b dispatch_builtin_mcp_rpc keystave_upsert");
         assert_eq!(
             r23_upsert["rpc_response"]["result"]["isError"],
             serde_json::Value::Bool(false)
@@ -890,7 +890,7 @@ mod tests {
         assert_eq!(r23_upsert["snapshot"]["system_tray"]["mcp_call_count"], 2);
         assert_eq!(
             r23_upsert["snapshot"]["system_tray"]["last_mcp_tool"],
-            "keystone_upsert"
+            "keystave_upsert"
         );
         assert_eq!(
             r23_upsert["snapshot"]["system_tray"]["last_mcp_agent"],

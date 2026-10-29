@@ -1,5 +1,5 @@
 use glam::{Mat4, Vec3 as GVec3};
-use keystone_core::{CubicBezier3D, NodeSpatialLayout, Vec3 as CoreVec3, ViewportDimension};
+use keystave_core::{CubicBezier3D, NodeSpatialLayout, Vec3 as CoreVec3, ViewportDimension};
 use serde::{Deserialize, Serialize};
 
 /// Camera state machine supporting `<300ms` spring morphing between

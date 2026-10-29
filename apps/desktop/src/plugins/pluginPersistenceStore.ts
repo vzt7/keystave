@@ -2,7 +2,7 @@ import {
   type Disposable,
   type DisposableStore,
   type InstalledPluginRecord,
-  type KeystonePluginManifest,
+  type KeystavePluginManifest,
   PLUGIN_REGISTRY_STORAGE_KEY,
   type PersistedPluginRegistryState,
   type PluginScopedStorage,
@@ -97,7 +97,7 @@ export class PluginPersistenceStore {
   }
 
   createScopedStorage(pluginId: string, store?: DisposableStore): PluginScopedStorage {
-    const storagePrefix = `keystone_plugin_kv::${pluginId}::`;
+    const storagePrefix = `keystave_plugin_kv::${pluginId}::`;
     const assertActive = (op: string) => {
       if (store?.disposed) {
         throw new Error(
@@ -142,7 +142,7 @@ export class PluginPersistenceStore {
     this.settingListeners.delete(pluginId);
     try {
       if (typeof localStorage === "undefined") return;
-      const prefix = `keystone_plugin_kv::${pluginId}::`;
+      const prefix = `keystave_plugin_kv::${pluginId}::`;
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
@@ -160,7 +160,7 @@ export class PluginPersistenceStore {
 
   getPluginSetting<T = unknown>(
     pluginId: string,
-    manifest: KeystonePluginManifest | undefined,
+    manifest: KeystavePluginManifest | undefined,
     key: string,
     fallback?: T,
   ): T {
@@ -168,7 +168,7 @@ export class PluginPersistenceStore {
     const defaultVal = (fallback !== undefined ? fallback : schemaField?.default) as T;
     try {
       if (typeof localStorage !== "undefined") {
-        const raw = localStorage.getItem(`keystone_plugin_kv::${pluginId}::setting::${key}`);
+        const raw = localStorage.getItem(`keystave_plugin_kv::${pluginId}::setting::${key}`);
         if (raw !== null) {
           return JSON.parse(raw) as T;
         }
@@ -181,7 +181,7 @@ export class PluginPersistenceStore {
 
   setPluginSetting<T = unknown>(
     pluginId: string,
-    manifest: KeystonePluginManifest | undefined,
+    manifest: KeystavePluginManifest | undefined,
     key: string,
     value: T,
     onMutated?: () => void,
@@ -209,7 +209,7 @@ export class PluginPersistenceStore {
     try {
       if (typeof localStorage !== "undefined") {
         localStorage.setItem(
-          `keystone_plugin_kv::${pluginId}::setting::${key}`,
+          `keystave_plugin_kv::${pluginId}::setting::${key}`,
           JSON.stringify(normalizedValue),
         );
       }
@@ -226,7 +226,7 @@ export class PluginPersistenceStore {
         try {
           cb(key, normalizedValue);
         } catch (err) {
-          console.warn(`[KeystonePluginHost] settings.onChange error in '${pluginId}':`, err);
+          console.warn(`[KeystavePluginHost] settings.onChange error in '${pluginId}':`, err);
         }
       }
     }
@@ -235,7 +235,7 @@ export class PluginPersistenceStore {
 
   getPluginSettings(
     pluginId: string,
-    manifest: KeystonePluginManifest | undefined,
+    manifest: KeystavePluginManifest | undefined,
   ): Record<string, unknown> {
     const out: Record<string, unknown> = {};
     for (const field of manifest?.settingsSchema ?? []) {
@@ -246,7 +246,7 @@ export class PluginPersistenceStore {
 
   resetPluginSettings(
     pluginId: string,
-    manifest: KeystonePluginManifest | undefined,
+    manifest: KeystavePluginManifest | undefined,
     key?: string,
     onMutated?: () => void,
   ): Record<string, unknown> {
@@ -255,7 +255,7 @@ export class PluginPersistenceStore {
 
     try {
       if (typeof localStorage !== "undefined") {
-        const settingPrefix = `keystone_plugin_kv::${pluginId}::setting::`;
+        const settingPrefix = `keystave_plugin_kv::${pluginId}::setting::`;
         if (key) {
           localStorage.removeItem(settingPrefix + key);
         } else {
@@ -288,7 +288,7 @@ export class PluginPersistenceStore {
           try {
             cb(field.key, field.default);
           } catch (err) {
-            console.warn(`[KeystonePluginHost] settings.onChange error in '${pluginId}':`, err);
+            console.warn(`[KeystavePluginHost] settings.onChange error in '${pluginId}':`, err);
           }
         }
       }

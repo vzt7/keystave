@@ -1,6 +1,6 @@
 /**
  * MingCute Icon System (https://www.mingcute.com/) — 24×24 crisp vector geometry.
- * Zero emojis across the entire Keystone Workbench UI.
+ * Zero emojis across the entire Keystave Workbench UI.
  * Works 100% offline via inline MingCute SVG paths while also exposing `.mgc-*` semantics.
  */
 export const Icons = {

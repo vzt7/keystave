@@ -1,16 +1,16 @@
 [package]
-name = "keystone-renderer"
+name = "keystave-renderer"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Pure Rust wgpu 120fps 2D/2.5D/3D Bi-Temporal Timeline Renderer for Keystone"
+description = "Pure Rust wgpu 120fps 2D/2.5D/3D Bi-Temporal Timeline Renderer for Keystave"
 
 [dependencies]
 anyhow.workspace = true
 bytemuck.workspace = true
 glam.workspace = true
-keystone-core = { path = "../keystone-core" }
+keystave-core = { path = "../keystave-core" }
 pollster.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -9,7 +9,7 @@ use crate::ast::{
     parse_case_markdown, parse_principles_markdown, weave_invalidation_into_case_markdown,
     weave_upsert_into_case_markdown, AstNode, CaseMetaPatch, UpsertNodeInput,
 };
-use crate::error::{KeystoneError, Result};
+use crate::error::{KeystaveError, Result};
 use crate::graph::{
     BranchWhatIfRequest, BranchWhatIfResponse, GraphDb, InvalidateRequest, InvalidateResponse,
     OverviewResponse, RecallRequest, RecallResponse, MAIN_BRANCH,
@@ -190,12 +190,12 @@ pub struct Vault {
 }
 
 impl Vault {
-    /// Initializes a new Keystone Vault at `root` with default modes, themes, sample principles, and sample case.
+    /// Initializes a new Keystave Vault at `root` with default modes, themes, sample principles, and sample case.
     pub fn init(root: impl AsRef<Path>) -> Result<Self> {
         let raw_root = root.as_ref().to_path_buf();
         fs::create_dir_all(&raw_root)?;
         let root = fs::canonicalize(&raw_root).unwrap_or(raw_root);
-        let ks_dir = root.join(".keystone");
+        let ks_dir = root.join(".keystave");
         let modes_dir = ks_dir.join("modes");
         let themes_dir = ks_dir.join("themes");
         let principles_dir = root.join("principles");
@@ -284,13 +284,13 @@ impl Vault {
         Ok(vault)
     }
 
-    /// Opens an existing Keystone Vault at `root`. If `graph.sqlite` was deleted, automatically rebuilds it.
+    /// Opens an existing Keystave Vault at `root`. If `graph.sqlite` was deleted, automatically rebuilds it.
     pub fn open(root: impl AsRef<Path>) -> Result<Self> {
         let raw_root = root.as_ref().to_path_buf();
         let root = fs::canonicalize(&raw_root).unwrap_or(raw_root);
-        let ks_dir = root.join(".keystone");
+        let ks_dir = root.join(".keystave");
         if !ks_dir.exists() {
-            return Err(KeystoneError::VaultNotInitialized(root));
+            return Err(KeystaveError::VaultNotInitialized(root));
         }
 
         let config_path = ks_dir.join("config.toml");
@@ -346,7 +346,7 @@ impl Vault {
     }
 
     pub fn read_router_config_from_root(root: &Path) -> RouterSection {
-        let config_path = root.join(".keystone").join("config.toml");
+        let config_path = root.join(".keystave").join("config.toml");
         if let Ok(raw) = fs::read_to_string(&config_path) {
             if let Ok(parsed) = toml::from_str::<VaultConfigFile>(&raw) {
                 return parsed.router;
@@ -360,7 +360,7 @@ impl Vault {
         vault_section: &VaultSection,
         router: &RouterSection,
     ) -> Result<()> {
-        let ks_dir = root.join(".keystone");
+        let ks_dir = root.join(".keystave");
         fs::create_dir_all(&ks_dir)?;
         let config_path = ks_dir.join("config.toml");
         let existing_vault = if let Ok(raw) = fs::read_to_string(&config_path) {
@@ -450,10 +450,10 @@ impl Vault {
         }
     }
 
-    /// Cold-rebuilds `.keystone/graph.sqlite` from scratch using only `.md` files on disk.
+    /// Cold-rebuilds `.keystave/graph.sqlite` from scratch using only `.md` files on disk.
     pub fn rebuild(&mut self) -> Result<RebuildStats> {
         let start = Instant::now();
-        let ks_dir = self.root.join(".keystone");
+        let ks_dir = self.root.join(".keystave");
         let sqlite_path = ks_dir.join("graph.sqlite");
         let wal_path = ks_dir.join("graph.sqlite-wal");
         let shm_path = ks_dir.join("graph.sqlite-shm");
@@ -568,7 +568,7 @@ impl Vault {
         })
     }
 
-    /// Executes non-destructive invalidation (`keystone_invalidate`): marks target node as `(falsified @date)`,
+    /// Executes non-destructive invalidation (`keystave_invalidate`): marks target node as `(falsified @date)`,
     /// cascades `(stale)` to downstream dependents, weaves changes into `cases/<case_id>.md`, and records an Undo snapshot.
     pub fn invalidate(
         &mut self,
@@ -581,7 +581,7 @@ impl Vault {
             let case_file = self.root.join("cases").join(format!("{}.md", req.case_id));
             let rel_path = format!("cases/{}.md", req.case_id);
             if !case_file.exists() {
-                return Err(KeystoneError::CaseNotFound(req.case_id.clone()));
+                return Err(KeystaveError::CaseNotFound(req.case_id.clone()));
             }
             let previous_markdown = fs::read_to_string(&case_file)?;
             let updated_markdown = weave_invalidation_into_case_markdown(
@@ -640,7 +640,7 @@ impl Vault {
             what_if_snapshot_json,
         )) = self.db.pop_undoable_mutation_full(mutation_id)?
         else {
-            return Err(KeystoneError::NothingToUndo);
+            return Err(KeystaveError::NothingToUndo);
         };
 
         let is_what_if_discard =

@@ -58,7 +58,7 @@ export interface PluginSettingFieldSpec {
   options?: Array<{ value: string; label: string | { zh: string; en: string } }>;
 }
 
-export interface KeystonePluginManifest {
+export interface KeystavePluginManifest {
   /** Globally unique plugin ID (e.g. `builtin.docs`, `ext.risk-radar`, `com.acme.custom`) */
   id: string;
   /** Display name (supports localized string or `{ zh, en }`) */
@@ -119,7 +119,7 @@ export class DisposableStore implements Disposable {
       try {
         copy[i].dispose();
       } catch (err) {
-        console.warn("[KeystonePluginHost] Disposable error:", err);
+        console.warn("[KeystavePluginHost] Disposable error:", err);
       }
     }
   }
@@ -554,7 +554,7 @@ export interface VaultBridge {
 
 export interface PluginContext {
   readonly pluginId: string;
-  readonly manifest: KeystonePluginManifest;
+  readonly manifest: KeystavePluginManifest;
   readonly subscriptions: DisposableStore;
   readonly canvas: CanvasBridge;
   readonly editor: EditorBridge;
@@ -589,14 +589,14 @@ export interface PluginContext {
   registerCommand(ext: CommandExtension): Disposable;
 }
 
-export interface KeystonePluginDefinition {
-  manifest: KeystonePluginManifest;
+export interface KeystavePluginDefinition {
+  manifest: KeystavePluginManifest;
   activate(ctx: PluginContext): void | Promise<void>;
   deactivate?(): void | Promise<void>;
 }
 
 /** SDK helper for authoring built-in or third-party plugins */
-export function defineKeystonePlugin(def: KeystonePluginDefinition): KeystonePluginDefinition {
+export function defineKeystavePlugin(def: KeystavePluginDefinition): KeystavePluginDefinition {
   return def;
 }
 
@@ -604,7 +604,7 @@ export function defineKeystonePlugin(def: KeystonePluginDefinition): KeystonePlu
 // 2. Persisted Registry State & Installed Plugin Records
 // ============================================================================
 
-export const PLUGIN_REGISTRY_STORAGE_KEY = "keystone_plugin_registry_v1";
+export const PLUGIN_REGISTRY_STORAGE_KEY = "keystave_plugin_registry_v1";
 
 export interface PersistedPluginRegistryState {
   thirdPartyEnabled: boolean;
@@ -623,7 +623,7 @@ export interface PersistedPluginRegistryState {
 }
 
 export interface InstalledPluginRecord {
-  definition: KeystonePluginDefinition;
+  definition: KeystavePluginDefinition;
   enabled: boolean;
   active: boolean;
   state: PluginLifecycleState;

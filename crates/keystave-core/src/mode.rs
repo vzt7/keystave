@@ -84,7 +84,7 @@ impl ModeSchema {
 
     pub fn load_from_vault(vault_root: &Path, mode_id: &str) -> Result<Self> {
         let mode_path = vault_root
-            .join(".keystone")
+            .join(".keystave")
             .join("modes")
             .join(format!("{mode_id}.yml"));
         if mode_path.exists() {

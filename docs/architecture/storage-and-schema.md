@@ -6,8 +6,8 @@ Each project occupies an isolated `<project_id>/` directory:
 
 ```text
 <workspace-root>/<project_id>/
-├── .gitignore                   # Ignores .keystone/graph.sqlite* and .keystone/config.toml
-├── .keystone/
+├── .gitignore                   # Ignores .keystave/graph.sqlite* and .keystave/config.toml
+├── .keystave/
 │   ├── config.toml              # Optional BYOK fallback (`enabled`, `provider`, `model`, `models[]`, `base_url`, `api_key`), default mode, theme, viewport
 │   ├── graph.sqlite             # Derived bi-temporal graph & FTS5 index (rebuildable via `ks rebuild`)
 │   ├── modes/*.yml              # `decision_os.yml`, `narrative_engine.yml`, `adr_architect.yml`
@@ -63,9 +63,9 @@ summary: "Switched local recall index to SQLite FTS5 trigram after benchmark fal
 
 ---
 
-## 3. SQLite Schema Contract (`.keystone/graph.sqlite`)
+## 3. SQLite Schema Contract (`.keystave/graph.sqlite`)
 
-Authoritative DDL implementation: [`crates/keystone-core/src/graph.rs`](../../crates/keystone-core/src/graph.rs).
+Authoritative DDL implementation: [`crates/keystave-core/src/graph.rs`](../../crates/keystave-core/src/graph.rs).
 Connection pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys = ON`, `busy_timeout = 5000`.
 
 | Table | Primary Key | Key Columns & Constraints |
@@ -83,6 +83,6 @@ Connection pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys 
 
 ## 4. Sync & Undo Protocol
 
-1. **Write (`keystone_upsert` / `keystone_invalidate`)**: Save original `.md` to `mutation_log.previous_markdown`, weave AST into `.md` atomically, and update SQLite tables + 3D layout coordinates in a single `<5ms` transaction.
+1. **Write (`keystave_upsert` / `keystave_invalidate`)**: Save original `.md` to `mutation_log.previous_markdown`, weave AST into `.md` atomically, and update SQLite tables + 3D layout coordinates in a single `<5ms` transaction.
 2. **File Watcher**: Compute `BLAKE3` hash on external `.md` save and incrementally sync SQLite in `<5ms`.
 3. **Undo**: Restore latest `undone = 0` `previous_markdown` from `mutation_log` and re-sync SQLite.

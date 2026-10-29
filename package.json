@@ -1,11 +1,11 @@
 {
-  "name": "keystone-workspace",
+  "name": "keystave-workspace",
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "pnpm --silent --filter @keystone/desktop dev",
-    "build": "pnpm --filter @keystone/desktop build",
-    "typecheck": "pnpm --filter @keystone/desktop typecheck",
-    "test": "pnpm --filter @keystone/desktop test"
+    "dev": "pnpm --silent --filter @keystave/desktop dev",
+    "build": "pnpm --filter @keystave/desktop build",
+    "typecheck": "pnpm --filter @keystave/desktop typecheck",
+    "test": "pnpm --filter @keystave/desktop test"
   }
 }

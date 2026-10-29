@@ -1,9 +1,9 @@
 use std::path::Path;
 
-use keystone_core::{
+use keystave_core::{
     InvalidateRequest, UpsertCaseRequest, UpsertNodeInput, Vault, ViewportDimension,
 };
-use keystone_renderer::WorkbenchController;
+use keystave_renderer::WorkbenchController;
 use tempfile::TempDir;
 
 #[test]

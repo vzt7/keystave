@@ -32,7 +32,7 @@ impl StructurerRouter {
         &self.config
     }
 
-    /// Resolves the API key directly from `config.api_key` in `.keystone/config.toml`,
+    /// Resolves the API key directly from `config.api_key` in `.keystave/config.toml`,
     /// falling back to `config.api_key_env` only if `api_key` is empty.
     pub fn resolve_api_key(&self) -> Option<String> {
         if !self.config.api_key.trim().is_empty() {
@@ -54,7 +54,7 @@ impl StructurerRouter {
         recall: Option<&RecallResponse>,
     ) -> String {
         let mut prompt = format!(
-            "You are Keystone's Bi-Temporal Case Structurer operating in Mode `{}` ({}).\n\n{}\n",
+            "You are Keystave's Bi-Temporal Case Structurer operating in Mode `{}` ({}).\n\n{}\n",
             mode_schema.id, mode_schema.name, mode_schema.structuring_guide
         );
 

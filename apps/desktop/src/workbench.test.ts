@@ -5,8 +5,8 @@ import {
   CARD_SLOT_HEIGHT,
   CARD_SLOT_WIDTH,
   HUMANISTIC_PROJECT_MODES,
-  KeystonePiAgentRuntime,
-  KeystoneWorkbenchIpcClient,
+  KeystavePiAgentRuntime,
+  KeystaveWorkbenchIpcClient,
   applyCreateProjectModeSelection,
   buildProjectExportMarkdown,
   buildProjectExportPackage,
@@ -30,7 +30,7 @@ import {
   resolveMutationBeforeAfterMarkdown,
   resolveWhatIfBranchesByPivot,
   resolveWhatIfBranchVisualToken,
-  scanKeystoneLineTokens,
+  scanKeystaveLineTokens,
   setActiveEditorDomainMode,
   shouldExpandNodeDetailCard,
   shouldShowNodeInBranchView,
@@ -110,9 +110,9 @@ test("Offscreen 2D Canvas rasterizer generates 128x64 RGBA8 bitmap for CJK node 
   assert.equal(falsifiedCard.rgba8[2], 48);
 });
 
-test("CodeMirror 6 Live-Preview scanner tokenizes Keystone pills and resolves cursor node ID", () => {
+test("CodeMirror 6 Live-Preview scanner tokenizes Keystave pills and resolves cursor node ID", () => {
   const line = "- [note] #n-301 (falsified @2026-06-26) @2026-06-18 @W女士 假说内容";
-  const tokens = scanKeystoneLineTokens(line, 0);
+  const tokens = scanKeystaveLineTokens(line, 0);
 
   const kinds = tokens.map((t) => t.kind);
   assert.ok(kinds.includes("node_type"));
@@ -122,7 +122,7 @@ test("CodeMirror 6 Live-Preview scanner tokenizes Keystone pills and resolves cu
   assert.ok(kinds.includes("entity_tag"));
 
   const edgeLine = "  ! falsifies: #n-301";
-  const edgeTokens = scanKeystoneLineTokens(edgeLine, 0);
+  const edgeTokens = scanKeystaveLineTokens(edgeLine, 0);
   assert.ok(edgeTokens.some((t) => t.kind === "edge_negative"));
 
   const sampleDoc = [
@@ -137,9 +137,9 @@ test("CodeMirror 6 Live-Preview scanner tokenizes Keystone pills and resolves cu
   assert.equal(extractNodeIdAtCursorLine(sampleDoc, 4), "#d-401");
 });
 
-test("KeystoneWorkbenchIpcClient dispatches all IPC commands and Obsidian file operations", async () => {
+test("KeystaveWorkbenchIpcClient dispatches all IPC commands and Obsidian file operations", async () => {
   const invokedCalls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
-  const client = new KeystoneWorkbenchIpcClient(async <T>(cmd: string, args?: Record<string, unknown>) => {
+  const client = new KeystaveWorkbenchIpcClient(async <T>(cmd: string, args?: Record<string, unknown>) => {
     invokedCalls.push({ cmd, args });
     return {} as T;
   });
@@ -219,11 +219,11 @@ test("KeystoneWorkbenchIpcClient dispatches all IPC commands and Obsidian file o
 });
 
 test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive Document Drawer, kinetic Timeline, and 3D World profiles", async () => {
-  const client = new KeystoneWorkbenchIpcClient();
+  const client = new KeystaveWorkbenchIpcClient();
   await client.setScrubberTimestamp("2026-06-20");
   const html = renderWorkbenchHudHtml(client.getSnapshot());
 
-  assert.ok(html.includes("keystone-obsidian-ide"));
+  assert.ok(html.includes("keystave-obsidian-ide"));
   assert.ok(html.includes("obsidian-left-sidebar"));
   assert.ok(html.includes("codemirror-mount"));
   assert.ok(html.includes("obsidian-graph-pane"));
@@ -436,11 +436,11 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(renderWorkbenchHudHtml(client.getSnapshot()).includes('data-world-profile="terrain"'));
 });
 
-test("KeystonePiAgentRuntime executes @mariozechner/pi-agent-core TypeBox tools and forks session branches", async () => {
+test("KeystavePiAgentRuntime executes @mariozechner/pi-agent-core TypeBox tools and forks session branches", async () => {
   let activeBranch = "main";
   const upsertedLines: string[] = [];
 
-  const runtime = new KeystonePiAgentRuntime({
+  const runtime = new KeystavePiAgentRuntime({
     getVaultContext: () => ({
       project_id: "2025-risk-audit",
       project_name: "2025 商业尽调与风控复盘",
@@ -531,18 +531,18 @@ test("KeystonePiAgentRuntime executes @mariozechner/pi-agent-core TypeBox tools 
     },
   });
 
-  // 1. Diagnose stale & falsification chain (`/诊断`) -> runs `keystone_recall` + `keystone_invalidate`
+  // 1. Diagnose stale & falsification chain (`/诊断`) -> runs `keystave_recall` + `keystave_invalidate`
   const diagTurn = await runtime.runPrompt("/诊断", { lang: "zh", intentOverride: "ask" });
   assert.equal(diagTurn.traces.length, 2);
-  assert.equal(diagTurn.traces[0].tool, "keystone_recall");
-  assert.equal(diagTurn.traces[1].tool, "keystone_invalidate");
+  assert.equal(diagTurn.traces[0].tool, "keystave_recall");
+  assert.equal(diagTurn.traces[1].tool, "keystave_invalidate");
   assert.ok(diagTurn.assistantMarkdown.includes("<code>#n-201</code>"));
   assert.ok(diagTurn.assistantMarkdown.includes("<code>#d-401</code>"));
   assert.ok(diagTurn.thinkingText?.includes("双时态图谱检索"));
 
-  // 2. Propose counterfactual What-If branch (`/推演`) -> runs `keystone_recall` + `keystone_branch_what_if`
+  // 2. Propose counterfactual What-If branch (`/推演`) -> runs `keystave_recall` + `keystave_branch_what_if`
   const whatIfTurn = await runtime.runPrompt("/推演", { lang: "zh", intentOverride: "ask" });
-  assert.ok(whatIfTurn.traces.some((tr) => tr.tool === "keystone_branch_what_if"));
+  assert.ok(whatIfTurn.traces.some((tr) => tr.tool === "keystave_branch_what_if"));
   assert.ok(whatIfTurn.toolDetails.some((d) => d.details?.kind === "what_if_proposal"));
 
   // 3. Fork session to `what-if/escrow-milestone-audit` and weave a new node (`/织入`)
@@ -556,7 +556,7 @@ test("KeystonePiAgentRuntime executes @mariozechner/pi-agent-core TypeBox tools 
     intentOverride: "weave",
   });
   assert.equal(upsertedLines.length, 1);
-  assert.equal(weaveTurn.traces[0].tool, "keystone_upsert");
+  assert.equal(weaveTurn.traces[0].tool, "keystave_upsert");
   assert.ok(weaveTurn.assistantMarkdown.includes("<code>#d-409</code>"));
 
   // 4. Verify BYOK endpoint switching (global vs project override) & pi-web-ui component rendering
@@ -590,12 +590,12 @@ test("KeystonePiAgentRuntime executes @mariozechner/pi-agent-core TypeBox tools 
   );
   assert.ok(traceHtml.includes("<pi-tool-message"));
   const cardsHtml = renderRegisteredToolCards(whatIfTurn.toolDetails, "zh", esc);
-  assert.ok(cardsHtml.includes('data-pi-tool-renderer="keystone_branch_what_if"'));
+  assert.ok(cardsHtml.includes('data-pi-tool-renderer="keystave_branch_what_if"'));
 });
 
-test("KeystoneCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening, 360° yaw orbit, and round-trip ground unprojection", async () => {
+test("KeystaveCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening, 360° yaw orbit, and round-trip ground unprojection", async () => {
   const {
-    KeystoneCameraRig3D,
+    KeystaveCameraRig3D,
     buildRoundedRectPerimeter3D,
   } = await import("./index.ts");
   const {
@@ -613,7 +613,7 @@ test("KeystoneCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening,
     const det = basis.ux * basis.vy - basis.vx * basis.uy;
     assert.ok(Math.abs(det - pitch) < 1e-6, `Expected det=${pitch} at yaw=${yaw}, got ${det}`);
 
-    const orthoRig = new KeystoneCameraRig3D({
+    const orthoRig = new KeystaveCameraRig3D({
       yaw,
       pitch,
       lookAtX: 620,
@@ -636,7 +636,7 @@ test("KeystoneCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening,
 
   // 2. Perspective-blended CameraRig (`orthoBlend: 0.42`) makes the far edge shorter than the near edge
   //    (eliminating the orthographic parallel-line reverse-perspective optical illusion)
-  const perspRig = new KeystoneCameraRig3D({
+  const perspRig = new KeystaveCameraRig3D({
     yaw: 0,
     pitch,
     lookAtX: 620,
@@ -851,7 +851,7 @@ test("Three-Tier Epistemic Funnel: tokenizes - @source: citations, parses specs,
 
   // 1. CodeMirror 6 Live-Preview scanner tokenizes indented `- @source:` provenance lines
   const sourceLine = '  - @source: sources/2026-06-17-w-meeting.md#L6-L10 "6月17日晚间语音通话随记"';
-  const tokens = scanKeystoneLineTokens(sourceLine, 0);
+  const tokens = scanKeystaveLineTokens(sourceLine, 0);
   assert.equal(tokens.length, 1);
   assert.equal(tokens[0].kind, "source_ref");
   assert.equal(
@@ -866,8 +866,8 @@ test("Three-Tier Epistemic Funnel: tokenizes - @source: citations, parses specs,
   assert.equal(parsed.endLine, 10);
   assert.equal(parsed.label, "6月17日晚间语音通话随记 · L6-10");
 
-  // 3. KeystoneWorkbenchIpcClient supports createSourceFile & extractFromSourceToCase
-  const client = new KeystoneWorkbenchIpcClient();
+  // 3. KeystaveWorkbenchIpcClient supports createSourceFile & extractFromSourceToCase
+  const client = new KeystaveWorkbenchIpcClient();
   const initialFiles = client.getSnapshot().vault_files.length;
   await client.createSourceFile(
     "2026-06-29-due-diligence-memo",
@@ -915,7 +915,7 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
   const { getCatalogModelsForProvider } = await import("./index.ts");
 
   // 1. Default snapshot has BYOK disabled (`byok_configured: false`) -> AI Copilot is dimmed (`data-byok-ready="false"`) and shows hijack view
-  const client = new KeystoneWorkbenchIpcClient();
+  const client = new KeystaveWorkbenchIpcClient();
   assert.equal(client.getSnapshot().byok?.byok_configured, false);
   const unconfiguredHtml = renderWorkbenchHudHtml(client.getSnapshot());
   assert.ok(unconfiguredHtml.includes('id="agent-panel-view" data-agent-subview="chat" data-byok-ready="false"'));
@@ -972,9 +972,9 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
 });
 
 test("GPU SDF Raymarching Studio Renderer and 4 visual themes maintain zero-drift camera ray alignment", async () => {
-  const { KeystoneCameraRig3D, KeystoneSdfStudioRenderer } = await import("./index.ts");
+  const { KeystaveCameraRig3D, KeystaveSdfStudioRenderer } = await import("./index.ts");
 
-  const client = new KeystoneWorkbenchIpcClient();
+  const client = new KeystaveWorkbenchIpcClient();
   for (const theme of ["maquette", "glass", "tabletop", "terrain"] as const) {
     await client.setVisualTheme(theme);
     assert.equal(client.getSnapshot().active_theme_id, theme);
@@ -985,8 +985,8 @@ test("GPU SDF Raymarching Studio Renderer and 4 visual themes maintain zero-drif
     assert.ok(hudHtml.includes('id="theme-droplist-menu"'));
   }
 
-  // Verify exact inverse ray math (uv -> pPlane + t * rd) matches KeystoneCameraRig3D.projectPoint
-  const rig = new KeystoneCameraRig3D({
+  // Verify exact inverse ray math (uv -> pPlane + t * rd) matches KeystaveCameraRig3D.projectPoint
+  const rig = new KeystaveCameraRig3D({
     yaw: -0.62,
     pitch: 0.72,
     lookAtX: 420,
@@ -1024,7 +1024,7 @@ test("GPU SDF Raymarching Studio Renderer and 4 visual themes maintain zero-drif
     assert.ok(Math.hypot(rx - wx, ry - wy, rz - wz) < 1e-5);
   }
 
-  const studio = new KeystoneSdfStudioRenderer();
+  const studio = new KeystaveSdfStudioRenderer();
   assert.ok(studio);
 });
 
@@ -1040,7 +1040,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(toggleCanvasDocScope("file"), "project");
 
   // 2. HUD renders unified #scope-dropdown-wrap (toggle + hover-droplist select) and removes legacy dual buttons
-  const client = new KeystoneWorkbenchIpcClient();
+  const client = new KeystaveWorkbenchIpcClient();
   const snap = client.getSnapshot();
   const hudHtml = renderWorkbenchHudHtml(snap);
   assert.ok(hudHtml.includes('id="scope-dropdown-wrap"'));
@@ -1396,7 +1396,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     saveCanvasViewportStateToStorage,
     loadCanvasViewportStateFromStorage,
     restoreOrFitProjectCanvasViewport,
-    KeystoneCameraRig3D,
+    KeystaveCameraRig3D,
     getCustomTerritoryOffsetKey,
     computeSceneNodeWeights,
     computeEdgeWeightSalience,
@@ -1733,7 +1733,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     false,
   );
 
-  //     - Perspective-blended `KeystoneCameraRig3D.unprojectPointToGround` exactly inverts `projectPoint` (`< 1e-6` error)
+  //     - Perspective-blended `KeystaveCameraRig3D.unprojectPointToGround` exactly inverts `projectPoint` (`< 1e-6` error)
   //       even for distant territories far from `lookAt = (620, 320)`, and `computeTerritoryCaptionLayout3D` + `hitTestTerritoryHeaderBox`
   //       match the rendered 3D title pill with 0.00px offset across all zoom levels, pan offsets, and camera angles
   for (const [yaw, pitch] of [
@@ -1742,7 +1742,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     [0.52, 0.65],
     [0.0, 0.92],
   ] as const) {
-    const rig3d = new KeystoneCameraRig3D({
+    const rig3d = new KeystaveCameraRig3D({
       yaw,
       pitch,
       lookAtX: 620,
@@ -2558,7 +2558,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
 
   //     5) `compute3DElevatedArchSpline` always lifts upward in screen Y across all 4 layouts (including `radial_hub`)
   //        and vaults higher (`archLiftZ`) when an intermediate 3D sculpture lies on the ground chord
-  const rigArch3d = new KeystoneCameraRig3D({
+  const rigArch3d = new KeystaveCameraRig3D({
     yaw: -0.14,
     pitch: 0.72,
     lookAtX: 480,
@@ -2819,7 +2819,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
 });
 
 test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch Lifecycle", async () => {
-  const client = new KeystoneWorkbenchIpcClient();
+  const client = new KeystaveWorkbenchIpcClient();
   const html = renderWorkbenchHudHtml(client.getSnapshot());
 
   // 1. Topbar no longer contains `#branch-select` or `#top-undo-btn` / `.undo-top-btn`
@@ -3311,7 +3311,7 @@ test("What-If swimlane title drag, promote/discard confirmation popover, and und
   assert.equal(popState.isOpen, false);
 
   // 3. IPC Promote & Discard Undo Compatibility + Diff view compatibility for `what-if:discard`
-  const client = new KeystoneWorkbenchIpcClient();
+  const client = new KeystaveWorkbenchIpcClient();
   let snap = await client.createWhatIfBranch(
     "undo-check",
     "#f-101",
@@ -3473,11 +3473,11 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
 
   trayState = stepSystemTrayRuntimeState(trayState, {
     type: "record_mcp_call",
-    tool: "keystone_invalidate",
+    tool: "keystave_invalidate",
     agent: "mcp:claude-code",
   });
   assert.equal(trayState.mcpCallCount, 2);
-  assert.equal(trayState.lastMcpTool, "keystone_invalidate");
+  assert.equal(trayState.lastMcpTool, "keystave_invalidate");
   assert.equal(trayState.lastMcpAgent, "mcp:claude-code");
 
   trayState = stepSystemTrayRuntimeState(trayState, {
@@ -3518,8 +3518,8 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.equal(trayState.workbenchWindowVisible, true);
   assert.equal(trayState.desktopShellReleased, false);
 
-  // 2. Verify KeystoneWorkbenchIpcClient lightweight mode & built-in MCP JSON-RPC dispatch
-  const client = new KeystoneWorkbenchIpcClient();
+  // 2. Verify KeystaveWorkbenchIpcClient lightweight mode & built-in MCP JSON-RPC dispatch
+  const client = new KeystaveWorkbenchIpcClient();
   let snap = await client.enterLightweightMcpMode();
   assert.equal(snap.system_tray?.runtime_mode, "headless_mcp");
   assert.equal(snap.system_tray?.gpu_rendering_suspended, true);
@@ -3566,7 +3566,7 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
       id: 1,
       method: "tools/call",
       params: {
-        name: "keystone_upsert",
+        name: "keystave_upsert",
         arguments: {
           case_id: "w-supply-crisis",
           nodes: [{ id: "f-tray-01", node_type: "fact", content: "Background MCP write" }],
@@ -3576,7 +3576,7 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   });
   snap = rpcRes.snapshot;
   assert.equal(snap.system_tray?.last_mcp_agent, "mcp:tray-test");
-  assert.equal(snap.system_tray?.last_mcp_tool, "keystone_upsert");
+  assert.equal(snap.system_tray?.last_mcp_tool, "keystave_upsert");
   assert.ok((snap.system_tray?.mcp_call_count ?? 0) >= 2);
 
   // Render HUD in lightweight mode and verify lightweight stage is visible while top bar has no redundant tray button
@@ -3757,23 +3757,23 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 8 scenario cards, s
 
   // 4. Verify CodeMirror 6 Live-Preview scanner tokenizes both built-in Chinese tags and arbitrary custom [自定义词] tags
   setActiveEditorDomainMode("kinship_chronicle");
-  const cnTokens = scanKeystoneLineTokens("- [口述] #f-201 @2026-06-18 @外婆 老屋夏夜的长谈", 0);
+  const cnTokens = scanKeystaveLineTokens("- [口述] #f-201 @2026-06-18 @外婆 老屋夏夜的长谈", 0);
   const nodeTypeTok = cnTokens.find((t) => t.kind === "node_type");
   assert.ok(nodeTypeTok, "Chinese semantic tag [口述] must be tokenized as node_type");
   assert.equal(nodeTypeTok?.label, "口述");
   assert.equal(nodeTypeTok?.subkind, "fact");
 
-  const customTokens = scanKeystoneLineTokens("- [体检] #body-01 @2026-07-01 @自己 年度体检指标复盘", 0);
+  const customTokens = scanKeystaveLineTokens("- [体检] #body-01 @2026-07-01 @自己 年度体检指标复盘", 0);
   const customTok = customTokens.find((t) => t.kind === "node_type");
   assert.ok(customTok, "Custom tag [体检] followed by #id must be tokenized as node_type");
   assert.equal(customTok?.label, "体检");
 
-  const customPrincipleTokens = scanKeystoneLineTokens("- [养生铁律] #rule-01 晚上11点前必须入睡", 0);
+  const customPrincipleTokens = scanKeystaveLineTokens("- [养生铁律] #rule-01 晚上11点前必须入睡", 0);
   const customPrincipleTok = customPrincipleTokens.find((t) => t.kind === "node_type");
   assert.equal(customPrincipleTok?.label, "养生铁律");
   assert.equal(customPrincipleTok?.subkind, "principle");
 
-  const enMappedTokens = scanKeystoneLineTokens("- [decision] #d-202 @2026-06-20 @母亲 核实族谱迁徙年份", 0);
+  const enMappedTokens = scanKeystaveLineTokens("- [decision] #d-202 @2026-06-20 @母亲 核实族谱迁徙年份", 0);
   const enMappedTok = enMappedTokens.find((t) => t.kind === "node_type");
   assert.equal(enMappedTok?.label, "考证");
   assert.equal(enMappedTok?.subkind, "decision");
@@ -3936,7 +3936,7 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 8 scenario cards, s
   assert.equal(exportSourcesOnlyPkg.files[0].category, "source_md");
   assert.equal(exportSourcesOnlyPkg.files[0].content, plainMd);
 
-  // (b) `project_bundle`: exports `sources/*.md` + `cases/*.md` + `principles/*.md` + `assets/*` + `.keystone/export-manifest.json`
+  // (b) `project_bundle`: exports `sources/*.md` + `cases/*.md` + `principles/*.md` + `assets/*` + `.keystave/export-manifest.json`
   const exportFullPkg = buildProjectExportPackage(
     {
       active_project_id: "proj-2026-life-panorama",
@@ -3965,7 +3965,7 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 8 scenario cards, s
   assert.ok(exportFullPkg.files.some((f) => f.relPath === "cases/2026-annual-notes.md" && f.category === "derived_case_md"));
   assert.ok(exportFullPkg.files.some((f) => f.relPath === "principles/sleep-rule.md" && f.category === "derived_principle_md"));
   assert.ok(exportFullPkg.files.some((f) => f.relPath === "assets/checkup-2026.png" && f.category === "non_md_asset" && f.isBinaryAsset));
-  assert.ok(exportFullPkg.files.some((f) => f.relPath === ".keystone/export-manifest.json" && f.category === "manifest_json"));
+  assert.ok(exportFullPkg.files.some((f) => f.relPath === ".keystave/export-manifest.json" && f.category === "manifest_json"));
 });
 
 test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, case sky-blue key color, and entity-selected node focus z-layer elevation", () => {
@@ -4218,25 +4218,25 @@ test("Dev HMR supervisor filters Rust source changes accurately and normalizes C
 
   // True Rust / host triggers
   assert.equal(shouldTriggerRustRebuild("apps/desktop/src-tauri/src/main.rs"), true);
-  assert.equal(shouldTriggerRustRebuild("crates/keystone-core/src/vault.rs"), true);
-  assert.equal(shouldTriggerRustRebuild("crates/keystone-renderer/src/shaders.wgsl"), true);
+  assert.equal(shouldTriggerRustRebuild("crates/keystave-core/src/vault.rs"), true);
+  assert.equal(shouldTriggerRustRebuild("crates/keystave-renderer/src/shaders.wgsl"), true);
   assert.equal(shouldTriggerRustRebuild("Cargo.toml"), true);
   assert.equal(shouldTriggerRustRebuild("apps/desktop/src-tauri/tauri.conf.json"), true);
 
   // Ignored build artifacts, editor swap files, Vault data, and integration tests
-  assert.equal(shouldTriggerRustRebuild("target/debug/keystone-desktop-tauri.d"), false);
-  assert.equal(shouldTriggerRustRebuild("crates/keystone-core/tests/m1_acceptance.rs"), false);
+  assert.equal(shouldTriggerRustRebuild("target/debug/keystave-desktop-tauri.d"), false);
+  assert.equal(shouldTriggerRustRebuild("crates/keystave-core/tests/m1_acceptance.rs"), false);
   assert.equal(shouldTriggerRustRebuild("apps/desktop/dist/workbench-bundle.js"), false);
   assert.equal(shouldTriggerRustRebuild("apps/desktop/src-tauri/src/.main.rs.swp"), false);
   assert.equal(shouldTriggerRustRebuild("apps/desktop/src-tauri/src/main.rs~"), false);
   assert.equal(shouldTriggerRustRebuild("apps/desktop/src-tauri/src/4913"), false);
-  assert.equal(shouldTriggerRustRebuild("demo-vault/.keystone/config.toml"), false);
+  assert.equal(shouldTriggerRustRebuild("demo-vault/.keystave/config.toml"), false);
 
   // CLI argument normalization
   const defaults = parseDevCliArgs([], {
     defaultVault: "/tmp/ks-demo-vault",
     defaultPort: 4319,
-    baseCwd: "/workspace/keystone",
+    baseCwd: "/workspace/keystave",
   });
   assert.equal(defaults.watch, true);
   assert.equal(defaults.rustWatch, true);
@@ -4248,7 +4248,7 @@ test("Dev HMR supervisor filters Rust source changes accurately and normalizes C
     {
       defaultVault: "/tmp/ks-demo-vault",
       defaultPort: 4319,
-      baseCwd: "/workspace/keystone",
+      baseCwd: "/workspace/keystave",
     },
   );
   assert.equal(custom.watch, true);
@@ -4256,7 +4256,7 @@ test("Dev HMR supervisor filters Rust source changes accurately and normalizes C
   assert.equal(custom.port, 4410);
   assert.deepEqual(custom.forwardArgs, [
     "--vault",
-    "/workspace/keystone/my-vault",
+    "/workspace/keystave/my-vault",
     "--port",
     "4410",
     "--headless-http",

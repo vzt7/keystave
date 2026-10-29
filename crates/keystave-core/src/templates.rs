@@ -1,14 +1,14 @@
-pub const VAULT_GITIGNORE: &str = r#"# Keystone derived SQLite index, WAL & local BYOK config files
-.keystone/graph.sqlite
-.keystone/graph.sqlite-shm
-.keystone/graph.sqlite-wal
-.keystone/*.lock
-.keystone/config.toml
-.keystone/projects/*/.keystone/config.toml
+pub const VAULT_GITIGNORE: &str = r#"# Keystave derived SQLite index, WAL & local BYOK config files
+.keystave/graph.sqlite
+.keystave/graph.sqlite-shm
+.keystave/graph.sqlite-wal
+.keystave/*.lock
+.keystave/config.toml
+.keystave/projects/*/.keystave/config.toml
 .DS_Store
 "#;
 
-pub const DEFAULT_CONFIG_TOML: &str = r#"# Keystone Vault Configuration
+pub const DEFAULT_CONFIG_TOML: &str = r#"# Keystave Vault Configuration
 [vault]
 default_mode = "decision_os"
 default_theme = "maquette"

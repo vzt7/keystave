@@ -11,7 +11,7 @@ pub use atlas::{
 };
 pub use camera::CameraRig;
 pub use renderer::{
-    date_to_day_index, FrameRenderTelemetry, GpuVertex, KeystoneWgpuRenderer, SceneUniforms,
+    date_to_day_index, FrameRenderTelemetry, GpuVertex, KeystaveWgpuRenderer, SceneUniforms,
 };
 pub use theme::VisualTheme;
 pub use workbench::{

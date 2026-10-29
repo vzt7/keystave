@@ -8,7 +8,7 @@ import {
 import { Type, type Static } from "typebox";
 import { AssistantMessageEventStream } from "../node_modules/@mariozechner/pi-ai/dist/utils/event-stream.js";
 
-// ── Keystone Domain Types for Pi Agent Runtime ──
+// ── Keystave Domain Types for Pi Agent Runtime ──
 
 export interface PiRuntimeNodeSummary {
   node_id: string;
@@ -71,7 +71,7 @@ export interface PiDistillExecutionResult {
   derived_from: string[];
 }
 
-export interface KeystonePiHostAdapter {
+export interface KeystavePiHostAdapter {
   getVaultContext: () => PiRuntimeVaultContext;
   executeUpsert: (rawText: string, caseId?: string) => Promise<PiUpsertExecutionResult>;
   executeWhatIfBranch?: (params: {
@@ -132,7 +132,7 @@ export interface PiEndpointConfig {
   overrideGlobal?: boolean;
 }
 
-// ── TypeBox Tool Schemas for the 5 Keystone Bi-Temporal Tools ──
+// ── TypeBox Tool Schemas for the 5 Keystave Bi-Temporal Tools ──
 
 export const RecallParamsSchema = Type.Object({
   query: Type.Optional(Type.String({ description: "Full-text or causal question query" })),
@@ -196,19 +196,19 @@ function cleanId(id: string): string {
 }
 
 /**
- * Keystone × Pi Agent Runtime (`@mariozechner/pi-agent-core`).
+ * Keystave × Pi Agent Runtime (`@mariozechner/pi-agent-core`).
  *
  * Wraps Mario Zechner's `Agent` runtime with:
- * 1. The 5 TypeBox-validated Keystone Bi-Temporal Causal Tools (`keystone_recall`, `keystone_upsert`,
- *    `keystone_invalidate`, `keystone_branch_what_if`, `keystone_distill_principle`).
+ * 1. The 5 TypeBox-validated Keystave Bi-Temporal Causal Tools (`keystave_recall`, `keystave_upsert`,
+ *    `keystave_invalidate`, `keystave_branch_what_if`, `keystave_distill_principle`).
  * 2. Tree-structured branch sessions (`branchSessionTree`) that automatically fork/restore conversation
  *    state when switching between `main` and `what-if/*` branches.
  * 3. Dual-mode `StreamFn`: supports live Ollama / OpenAI-compatible SSE streaming (`fetch`) and
  *    deterministic zero-latency local Bi-Temporal Causal execution.
  */
-export class KeystonePiAgentRuntime {
+export class KeystavePiAgentRuntime {
   public readonly agent: Agent;
-  private readonly adapter: KeystonePiHostAdapter;
+  private readonly adapter: KeystavePiHostAdapter;
   private endpointConfig: PiEndpointConfig = {
     provider: "embedded-pi",
     baseUrl: "http://127.0.0.1:11434/v1",
@@ -220,20 +220,20 @@ export class KeystonePiAgentRuntime {
   private forceIntentOverride: "auto" | "ask" | "weave" = "auto";
   private dynamicPluginTools: DynamicPluginToolSpec[] = [];
 
-  constructor(adapter: KeystonePiHostAdapter) {
+  constructor(adapter: KeystavePiHostAdapter) {
     this.adapter = adapter;
-    const tools = this.buildKeystoneTools();
+    const tools = this.buildKeystaveTools();
 
     this.agent = new Agent({
       initialState: {
         systemPrompt:
-          "You are the Keystone Bi-Temporal Causal Copilot powered by pi-agent-core. " +
+          "You are the Keystave Bi-Temporal Causal Copilot powered by pi-agent-core. " +
           "Always ground your reasoning in local Markdown cases/*.md, principles/*.md, and SQLite causal edges.",
         model: {
           id: this.endpointConfig.modelId,
-          name: "Keystone Pi Bi-Temporal Agent",
-          api: "keystone-pi",
-          provider: "keystone",
+          name: "Keystave Pi Bi-Temporal Agent",
+          api: "keystave-pi",
+          provider: "keystave",
           baseUrl: this.endpointConfig.baseUrl,
           reasoning: false,
           input: ["text"],
@@ -273,18 +273,18 @@ export class KeystonePiAgentRuntime {
   public setDynamicPluginTools(specs: DynamicPluginToolSpec[]) {
     this.dynamicPluginTools = specs.slice();
     const builtinNames = new Set([
-      "keystone_recall",
-      "keystone_upsert",
-      "keystone_invalidate",
-      "keystone_branch_what_if",
-      "keystone_distill_principle",
+      "keystave_recall",
+      "keystave_upsert",
+      "keystave_invalidate",
+      "keystave_branch_what_if",
+      "keystave_distill_principle",
     ]);
     const mappedPluginTools: AgentTool<typeof DynamicPluginToolParamsSchema, any>[] = specs
       .filter((s) => s.name && !builtinNames.has(s.name))
       .map((spec) => ({
         name: spec.name,
         label: `Plugin Tool: ${spec.name}`,
-        description: spec.description || `Keystone plugin tool ${spec.name}`,
+        description: spec.description || `Keystave plugin tool ${spec.name}`,
         parameters: DynamicPluginToolParamsSchema,
         execute: async (
           _toolCallId: string,
@@ -309,7 +309,7 @@ export class KeystonePiAgentRuntime {
           };
         },
       }));
-    this.agent.state.tools = [...this.buildKeystoneTools(), ...mappedPluginTools];
+    this.agent.state.tools = [...this.buildKeystaveTools(), ...mappedPluginTools];
   }
 
   public getRegisteredToolNames(): string[] {
@@ -491,12 +491,12 @@ export class KeystonePiAgentRuntime {
     };
   }
 
-  // ── 5 TypeBox-Validated Keystone Bi-Temporal Tools ──
+  // ── 5 TypeBox-Validated Keystave Bi-Temporal Tools ──
 
-  private buildKeystoneTools(): AgentTool<any, any>[] {
+  private buildKeystaveTools(): AgentTool<any, any>[] {
     const recallTool: AgentTool<typeof RecallParamsSchema, any> = {
-      name: "keystone_recall",
-      label: "Keystone Bi-Temporal Context Recall",
+      name: "keystave_recall",
+      label: "Keystave Bi-Temporal Context Recall",
       description:
         "Recalls structured Fact/Note/Idea/Decision nodes, causal edges, and Layer 5 Principles from SQLite FTS5 + graph traversal.",
       parameters: RecallParamsSchema,
@@ -557,8 +557,8 @@ export class KeystonePiAgentRuntime {
     };
 
     const upsertTool: AgentTool<typeof UpsertParamsSchema, any> = {
-      name: "keystone_upsert",
-      label: "Keystone Lossless AST Weave & SQLite Sync",
+      name: "keystave_upsert",
+      label: "Keystave Lossless AST Weave & SQLite Sync",
       description:
         "Weaves a structured Fact/Note/Idea/Decision node into local Markdown cases/*.md and syncs to SQLite in <5ms with undo snapshot.",
       parameters: UpsertParamsSchema,
@@ -590,8 +590,8 @@ export class KeystonePiAgentRuntime {
     };
 
     const invalidateTool: AgentTool<typeof InvalidateParamsSchema, any> = {
-      name: "keystone_invalidate",
-      label: "Keystone Bi-Temporal Invalidation & Stale Cascade Audit",
+      name: "keystave_invalidate",
+      label: "Keystave Bi-Temporal Invalidation & Stale Cascade Audit",
       description:
         "Audits falsified nodes (! falsifies) and traces downstream stale propagation along CAUSES/SUPPORTS/DEPENDS_ON edges.",
       parameters: InvalidateParamsSchema,
@@ -634,8 +634,8 @@ export class KeystonePiAgentRuntime {
     };
 
     const whatIfTool: AgentTool<typeof WhatIfParamsSchema, any> = {
-      name: "keystone_branch_what_if",
-      label: "Keystone Counterfactual What-If Sandbox Branch",
+      name: "keystave_branch_what_if",
+      label: "Keystave Counterfactual What-If Sandbox Branch",
       description:
         "Proposes or creates an isolated counterfactual what-if/* branch in SQLite without mutating main .md files.",
       parameters: WhatIfParamsSchema,
@@ -677,8 +677,8 @@ export class KeystonePiAgentRuntime {
     };
 
     const distillTool: AgentTool<typeof DistillParamsSchema, any> = {
-      name: "keystone_distill_principle",
-      label: "Keystone Principle Distillation Studio",
+      name: "keystave_distill_principle",
+      label: "Keystave Principle Distillation Studio",
       description:
         "Synthesizes a reusable Layer 5 Principle from falsified/stale case nodes for principles/core-principles.md.",
       parameters: DistillParamsSchema,
@@ -745,8 +745,8 @@ export class KeystonePiAgentRuntime {
         const errorMsg: any = {
           role: "assistant",
           content: [{ type: "text", text: "" }],
-          api: model?.api ?? "keystone-pi",
-          provider: model?.provider ?? "keystone",
+          api: model?.api ?? "keystave-pi",
+          provider: model?.provider ?? "keystave",
           model: model?.id ?? "pi-bitemporal-local",
           usage: EMPTY_USAGE,
           stopReason: "error",
@@ -867,7 +867,7 @@ export class KeystonePiAgentRuntime {
           return {
             type: "toolCall" as const,
             id: tc.id || `call_${Date.now()}_${idx}`,
-            name: tc.function?.name || "keystone_recall",
+            name: tc.function?.name || "keystave_recall",
             arguments: parsedArgs,
           };
         });
@@ -1136,7 +1136,7 @@ export class KeystonePiAgentRuntime {
       const toolCallMsg: any = {
         role: "assistant",
         content: plannedToolCalls,
-        api: model?.api ?? "keystone-pi",
+        api: model?.api ?? "keystave-pi",
         provider: "embedded-pi",
         model: this.endpointConfig.modelId || "pi-bitemporal-local",
         usage: EMPTY_USAGE,
@@ -1182,7 +1182,7 @@ export class KeystonePiAgentRuntime {
     }
 
     const vctx = this.adapter.getVaultContext();
-    const toolNames = toolResultMsgs.map((m) => m.toolName || "keystone_recall").join(" → ");
+    const toolNames = toolResultMsgs.map((m) => m.toolName || "keystave_recall").join(" → ");
     const thinkingSummary =
       this.lang === "en"
         ? `Bi-Temporal Graph Recall & Causal Planning [${vctx.project_id} · ${vctx.active_branch_id}] | Tools: ${toolNames} | Scanned ${vctx.nodes.length} causal nodes & ${vctx.edges.length} polarized edges.`
@@ -1195,7 +1195,7 @@ export class KeystonePiAgentRuntime {
         { type: "thinking", thinking: thinkingSummary },
         { type: "text", text: synthesizedText },
       ],
-      api: model?.api ?? "keystone-pi",
+      api: model?.api ?? "keystave-pi",
       provider: "embedded-pi",
       model: this.endpointConfig.modelId || "pi-bitemporal-local",
       usage: EMPTY_USAGE,
@@ -1259,7 +1259,7 @@ export class KeystonePiAgentRuntime {
         {
           type: "toolCall",
           id: callId(),
-          name: "keystone_upsert",
+          name: "keystave_upsert",
           arguments: {
             raw_text: strippedWeave || rawText,
           },
@@ -1279,7 +1279,7 @@ export class KeystonePiAgentRuntime {
         {
           type: "toolCall",
           id: callId(),
-          name: "keystone_recall",
+          name: "keystave_recall",
           arguments: {
             query: rawText,
             seed_node_id: vctx.focused_node_id ?? undefined,
@@ -1289,7 +1289,7 @@ export class KeystonePiAgentRuntime {
         {
           type: "toolCall",
           id: callId(),
-          name: "keystone_invalidate",
+          name: "keystave_invalidate",
           arguments: {
             target_node_id: vctx.focused_node_id ?? undefined,
             include_downstream_stale: true,
@@ -1363,7 +1363,7 @@ export class KeystonePiAgentRuntime {
         {
           type: "toolCall",
           id: callId(),
-          name: "keystone_recall",
+          name: "keystave_recall",
           arguments: {
             seed_node_id: pivotId,
             include_principles: true,
@@ -1372,7 +1372,7 @@ export class KeystonePiAgentRuntime {
         {
           type: "toolCall",
           id: callId(),
-          name: "keystone_branch_what_if",
+          name: "keystave_branch_what_if",
           arguments: {
             branch_slug: slug,
             pivot_node_id: pivotId,
@@ -1431,7 +1431,7 @@ export class KeystonePiAgentRuntime {
         {
           type: "toolCall",
           id: callId(),
-          name: "keystone_recall",
+          name: "keystave_recall",
           arguments: {
             include_principles: true,
           },
@@ -1439,7 +1439,7 @@ export class KeystonePiAgentRuntime {
         {
           type: "toolCall",
           id: callId(),
-          name: "keystone_distill_principle",
+          name: "keystave_distill_principle",
           arguments: {
             title: draftTitle,
             content: draftContent,
@@ -1473,7 +1473,7 @@ export class KeystonePiAgentRuntime {
       {
         type: "toolCall",
         id: callId(),
-        name: "keystone_recall",
+        name: "keystave_recall",
         arguments: {
           query: rawText,
           seed_node_id: vctx.focused_node_id ?? undefined,
@@ -1497,17 +1497,17 @@ export class KeystonePiAgentRuntime {
       return String(pluginToolMsg.details.outputHtml);
     }
 
-    // Check if a write (`keystone_upsert`) just executed
-    const writeMsg = toolResultMsgs.find((m) => m.toolName === "keystone_upsert");
+    // Check if a write (`keystave_upsert`) just executed
+    const writeMsg = toolResultMsgs.find((m) => m.toolName === "keystave_upsert");
     if (writeMsg?.details) {
       const d = writeMsg.details;
       return isZh
-        ? `<p>已通过 <code>pi-agent-core</code> 调用 <code>keystone_upsert</code> 将输入结构化为 <b>${d.nodeType.toUpperCase()}</b> 节点 <code>#${d.nodeId}</code>，写入 <code>${d.filePath}</code> 并同步至 SQLite。</p>`
-        : `<p>Structured input via <code>pi-agent-core</code> → <code>keystone_upsert</code> as <b>${d.nodeType.toUpperCase()}</b> node <code>#${d.nodeId}</code> in <code>${d.filePath}</code>.</p>`;
+        ? `<p>已通过 <code>pi-agent-core</code> 调用 <code>keystave_upsert</code> 将输入结构化为 <b>${d.nodeType.toUpperCase()}</b> 节点 <code>#${d.nodeId}</code>，写入 <code>${d.filePath}</code> 并同步至 SQLite。</p>`
+        : `<p>Structured input via <code>pi-agent-core</code> → <code>keystave_upsert</code> as <b>${d.nodeType.toUpperCase()}</b> node <code>#${d.nodeId}</code> in <code>${d.filePath}</code>.</p>`;
     }
 
-    // Check if `keystone_invalidate` audit ran
-    const invMsg = toolResultMsgs.find((m) => m.toolName === "keystone_invalidate");
+    // Check if `keystave_invalidate` audit ran
+    const invMsg = toolResultMsgs.find((m) => m.toolName === "keystave_invalidate");
     if (invMsg?.details) {
       const falsified = vctx.nodes.filter((n) => n.status === "falsified");
       const stale = vctx.nodes.filter((n) => n.status === "stale");
@@ -1534,8 +1534,8 @@ export class KeystonePiAgentRuntime {
         : `<p>Falsification is non-destructive: invalidated nodes are kept with <code>invalidated_at</code>, and downstream nodes along positive edges become stale.</p><p><b>Falsified</b></p><ul>${fBullets}</ul><p><b>Stale downstream</b></p><ul>${sBullets}</ul>`;
     }
 
-    // Check if `keystone_branch_what_if` ran
-    const whatIfMsg = toolResultMsgs.find((m) => m.toolName === "keystone_branch_what_if");
+    // Check if `keystave_branch_what_if` ran
+    const whatIfMsg = toolResultMsgs.find((m) => m.toolName === "keystave_branch_what_if");
     if (whatIfMsg?.details) {
       const d = whatIfMsg.details;
       return isZh
@@ -1543,13 +1543,13 @@ export class KeystonePiAgentRuntime {
         : `<p>Counterfactual worldline <code>what-if/${d.branchSlug}</code> anchored at <code>${d.pivotNodeId}</code> (isolated in SQLite sandbox + forked <code>pi</code> session tree):</p>`;
     }
 
-    // Check if `keystone_distill_principle` ran
-    const distillMsg = toolResultMsgs.find((m) => m.toolName === "keystone_distill_principle");
+    // Check if `keystave_distill_principle` ran
+    const distillMsg = toolResultMsgs.find((m) => m.toolName === "keystave_distill_principle");
     if (distillMsg?.details) {
       const d = distillMsg.details;
       const srcRefs = (d.sourceNodes as string[]).map((s) => `<code>#${cleanId(s)}</code>`).join(" ");
       return isZh
-        ? `<p>根据证伪链路 ${srcRefs} 起草了一条原则。可以直接修改，确认后写入 <code>principles/core-principles.md</code>；之后所有内置或外部 Agent 在 <code>keystone_recall</code> 时都会优先召回它。</p>`
+        ? `<p>根据证伪链路 ${srcRefs} 起草了一条原则。可以直接修改，确认后写入 <code>principles/core-principles.md</code>；之后所有内置或外部 Agent 在 <code>keystave_recall</code> 时都会优先召回它。</p>`
         : `<p>Here is a principle drafted from ${srcRefs}. Edit it inline and commit to <code>principles/core-principles.md</code>; it will be recalled with high priority by every agent.</p>`;
     }
 

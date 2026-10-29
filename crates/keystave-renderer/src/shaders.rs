@@ -1,4 +1,4 @@
-//! WGSL Shaders for Keystone's 4-stage rendering pipeline:
+//! WGSL Shaders for Keystave's 4-stage rendering pipeline:
 //! - Pass 1..3 (Unified Rigid Scene Pass): Infinite Grid + Polarized Causal Bézier Curves & Entity Ribbons + Node Meshes & Card Texture Atlas Quads with Bi-Temporal Scrubber evaluation.
 //! - Pass 4 (Cinematic Post-Processing Pass): Bloom + Bokeh DOF + ACES Filmic Tone Mapping.
 

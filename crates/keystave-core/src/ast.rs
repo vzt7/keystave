@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::error::{KeystoneError, Result};
+use crate::error::{KeystaveError, Result};
 
 /// Normalizes a node ID by trimming whitespace and stripping an optional leading `#`.
 pub fn normalize_node_id(raw: &str) -> String {
@@ -322,7 +322,7 @@ pub struct ParsedPrinciplesDoc {
 fn split_frontmatter(raw: &str) -> Result<(&str, usize, &str)> {
     let trimmed = raw.trim_start_matches('\u{feff}');
     if !trimmed.starts_with("---") {
-        return Err(KeystoneError::AstParse {
+        return Err(KeystaveError::AstParse {
             line: 1,
             message: "Missing YAML frontmatter opening `---`".to_string(),
         });
@@ -331,7 +331,7 @@ fn split_frontmatter(raw: &str) -> Result<(&str, usize, &str)> {
     let after_open = after_open
         .strip_prefix("\r\n")
         .or_else(|| after_open.strip_prefix('\n'))
-        .ok_or_else(|| KeystoneError::AstParse {
+        .ok_or_else(|| KeystaveError::AstParse {
             line: 1,
             message: "Invalid YAML frontmatter opening line".to_string(),
         })?;
@@ -353,7 +353,7 @@ fn split_frontmatter(raw: &str) -> Result<(&str, usize, &str)> {
         search_offset = idx + 4;
     }
 
-    Err(KeystoneError::AstParse {
+    Err(KeystaveError::AstParse {
         line: 1,
         message: "Missing YAML frontmatter closing `---`".to_string(),
     })
@@ -427,7 +427,7 @@ fn parse_node_declaration_line(
     let id_end = cursor.find(char::is_whitespace).unwrap_or(cursor.len());
     let id = normalize_node_id(&cursor[1..id_end]);
     if id.is_empty() {
-        return Err(KeystoneError::AstParse {
+        return Err(KeystaveError::AstParse {
             line: line_number,
             message: "Empty node ID after `#`".to_string(),
         });

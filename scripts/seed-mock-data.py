@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Seed mock projects into an existing Keystone vault.
+"""Seed mock projects into an existing Keystave vault.
 
 One-shot fixture loader: it copies the Markdown corpus in `scripts/mock-data/` into
-`<vault>/.keystone/projects/<project_id>/` and nothing else — no app code, no compiled
+`<vault>/.keystave/projects/<project_id>/` and nothing else — no app code, no compiled
 seeding, no Rust changes. The desktop host discovers projects purely by that directory
-layout (`.keystone/project.json`), and `Vault::open` rebuilds `graph.sqlite` on first open
+layout (`.keystave/project.json`), and `Vault::open` rebuilds `graph.sqlite` on first open
 because the script never writes a database.
 
 Usage:
@@ -14,7 +14,7 @@ Usage:
     python3 scripts/seed-mock-data.py --vault ./demo-vault --force   # replace existing mock projects
 
 The vault must be initialized first (`cargo run -p ks -- init <vault>`, or simply start the
-desktop app once) so that `.keystone/config.toml` and the mode schemas exist.
+desktop app once) so that `.keystave/config.toml` and the mode schemas exist.
 """
 
 from __future__ import annotations
@@ -58,18 +58,18 @@ def load_fixtures() -> list[dict]:
 
 
 def validate_vault(vault: Path) -> None:
-    if not (vault / ".keystone").is_dir():
+    if not (vault / ".keystave").is_dir():
         die(
-            f"{vault} is not an initialized Keystone vault.\n"
+            f"{vault} is not an initialized Keystave vault.\n"
             f"       Run `cargo run -p ks -- init {vault}` (or start the desktop app on it) first."
         )
-    missing = [m for m in VALID_MODES if not (vault / ".keystone" / "modes" / f"{m}.yml").is_file()]
+    missing = [m for m in VALID_MODES if not (vault / ".keystave" / "modes" / f"{m}.yml").is_file()]
     if missing:
-        die(f"{vault}/.keystone/modes is missing {', '.join(missing)} — initialize the vault first.")
+        die(f"{vault}/.keystave/modes is missing {', '.join(missing)} — initialize the vault first.")
 
 
 def seed_project(vault: Path, project: dict, force: bool, dry_run: bool) -> str:
-    target = vault / ".keystone" / "projects" / project["id"]
+    target = vault / ".keystave" / "projects" / project["id"]
     if target.exists() and not force:
         return "skipped"
     status = "replaced" if target.exists() else "created"
@@ -82,21 +82,21 @@ def seed_project(vault: Path, project: dict, force: bool, dry_run: bool) -> str:
     for tier in TIERS:
         (target / tier).mkdir(parents=True, exist_ok=True)
     # The project needs its own config + mode schemas to be parseable on its own.
-    (target / ".keystone" / "modes").mkdir(parents=True, exist_ok=True)
+    (target / ".keystave" / "modes").mkdir(parents=True, exist_ok=True)
     for shared in ("config.toml",):
-        source = vault / ".keystone" / shared
+        source = vault / ".keystave" / shared
         if source.is_file():
-            shutil.copy2(source, target / ".keystone" / shared)
-    for mode_file in (vault / ".keystone" / "modes").glob("*.yml"):
-        shutil.copy2(mode_file, target / ".keystone" / "modes" / mode_file.name)
+            shutil.copy2(source, target / ".keystave" / shared)
+    for mode_file in (vault / ".keystave" / "modes").glob("*.yml"):
+        shutil.copy2(mode_file, target / ".keystave" / "modes" / mode_file.name)
 
-    shutil.copy2(project["dir"] / "project.json", target / ".keystone" / "project.json")
+    shutil.copy2(project["dir"] / "project.json", target / ".keystave" / "project.json")
     for tier in TIERS:
         for fixture in sorted((project["dir"] / tier).glob("*.md")):
             shutil.copy2(fixture, target / tier / fixture.name)
 
     # No derived index: `Vault::open` performs a full sync when `graph.sqlite` is absent.
-    for stale_db in (target / ".keystone").glob("graph.sqlite*"):
+    for stale_db in (target / ".keystave").glob("graph.sqlite*"):
         stale_db.unlink()
 
     return status
@@ -104,7 +104,7 @@ def seed_project(vault: Path, project: dict, force: bool, dry_run: bool) -> str:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Seed mock projects into an existing Keystone vault (fixtures only).",
+        description="Seed mock projects into an existing Keystave vault (fixtures only).",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
@@ -167,7 +167,7 @@ def main() -> int:
 
     print(f"\n{seeded} project(s) written; skipped projects already existed (use --force to replace).")
     print("Next: open the workbench on this vault, or warm the index with")
-    print(f"  cargo run -p ks -- rebuild --vault {vault}/.keystone/projects/<project_id>")
+    print(f"  cargo run -p ks -- rebuild --vault {vault}/.keystave/projects/<project_id>")
     return 0
 
 

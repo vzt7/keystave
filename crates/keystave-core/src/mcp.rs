@@ -33,9 +33,9 @@ pub struct JsonRpcError {
     pub message: String,
 }
 
-/// Runs the Keystone Headless MCP Server over `stdio` (JSON-RPC 2.0 line-delimited).
+/// Runs the Keystave Headless MCP Server over `stdio` (JSON-RPC 2.0 line-delimited).
 pub fn run_mcp_stdio(vault_root: &Path) -> Result<()> {
-    let mut vault = if vault_root.join(".keystone").exists() {
+    let mut vault = if vault_root.join(".keystave").exists() {
         Vault::open(vault_root)?
     } else {
         Vault::init(vault_root)?
@@ -111,7 +111,7 @@ pub fn handle_rpc_request_with_channel(
                     "tools": {}
                 },
                 "serverInfo": {
-                    "name": "keystone-mcp",
+                    "name": "keystave-mcp",
                     "version": env!("CARGO_PKG_VERSION")
                 }
             })),
@@ -226,27 +226,27 @@ pub fn dispatch_tool_call_with_channel(
     };
 
     match tool_name {
-        "keystone_recall" => {
+        "keystave_recall" => {
             let req: RecallRequest = serde_json::from_value(args)?;
             let res = vault.recall(&req)?;
             Ok(serde_json::to_value(res)?)
         }
-        "keystone_upsert" => {
+        "keystave_upsert" => {
             let req: UpsertCaseRequest = serde_json::from_value(args)?;
             let res = vault.upsert(&req, effective_channel)?;
             Ok(serde_json::to_value(res)?)
         }
-        "keystone_invalidate" => {
+        "keystave_invalidate" => {
             let req: InvalidateRequest = serde_json::from_value(args)?;
             let res = vault.invalidate(&req, effective_channel)?;
             Ok(serde_json::to_value(res)?)
         }
-        "keystone_branch_what_if" => {
+        "keystave_branch_what_if" => {
             let req: BranchWhatIfRequest = serde_json::from_value(args)?;
             let res = vault.branch_what_if(&req)?;
             Ok(serde_json::to_value(res)?)
         }
-        "keystone_overview" => {
+        "keystave_overview" => {
             let res = vault.overview()?;
             Ok(serde_json::to_value(res)?)
         }
@@ -257,7 +257,7 @@ pub fn dispatch_tool_call_with_channel(
 pub fn mcp_tool_definitions() -> Value {
     json!([
         {
-            "name": "keystone_recall",
+            "name": "keystave_recall",
             "description": "High-SNR bi-temporal context recall across cases, @entity trajectories, causal edges, and principles.",
             "inputSchema": {
                 "type": "object",
@@ -274,7 +274,7 @@ pub fn mcp_tool_definitions() -> Value {
             }
         },
         {
-            "name": "keystone_upsert",
+            "name": "keystave_upsert",
             "description": "Directly weave structured bi-temporal nodes (@time, @entity, polarized causal edges) into local cases/<case_id>.md and sync to SQLite in <5ms.",
             "inputSchema": {
                 "type": "object",
@@ -320,7 +320,7 @@ pub fn mcp_tool_definitions() -> Value {
             }
         },
         {
-            "name": "keystone_invalidate",
+            "name": "keystave_invalidate",
             "description": "Non-destructively falsify a hypothesis/decision node (recording invalidated_at and ! falsifies edge) and cascade 'stale' status to downstream dependents.",
             "inputSchema": {
                 "type": "object",
@@ -336,7 +336,7 @@ pub fn mcp_tool_definitions() -> Value {
             }
         },
         {
-            "name": "keystone_branch_what_if",
+            "name": "keystave_branch_what_if",
             "description": "Create an isolated what-if/<slug> counterfactual sandbox branch in SQLite from a pivot node without modifying main .md files.",
             "inputSchema": {
                 "type": "object",
@@ -354,7 +354,7 @@ pub fn mcp_tool_definitions() -> Value {
             }
         },
         {
-            "name": "keystone_overview",
+            "name": "keystave_overview",
             "description": "Return global Vault overview including available projects (when scope is 'all'), cases, tracks, top @entities, active/falsified/stale node counts, and recent mutations.",
             "inputSchema": {
                 "type": "object",

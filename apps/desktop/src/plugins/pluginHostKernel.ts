@@ -17,8 +17,8 @@ import {
   type EditorBridge,
   type EditorTokenRuleExtension,
   type InstalledPluginRecord,
-  type KeystonePluginDefinition,
-  type KeystonePluginManifest,
+  type KeystavePluginDefinition,
+  type KeystavePluginManifest,
   type PluginContext,
   type PluginHostEnvironment,
   type PluginSettingsBridge,
@@ -41,10 +41,10 @@ import { resolvePresetUrlPluginDefinition } from "./presetUrlPlugins.ts";
 import { createVaultBridge } from "./vaultGraphIndex.ts";
 
 // ============================================================================
-// `KeystonePluginHost` Microkernel Implementation
+// `KeystavePluginHost` Microkernel Implementation
 // ============================================================================
 
-export class KeystonePluginHost {
+export class KeystavePluginHost {
   private env: PluginHostEnvironment;
   private plugins = new Map<string, InstalledPluginRecord>();
   private activeDisposables = new Map<string, DisposableStore>();
@@ -204,7 +204,7 @@ export class KeystonePluginHost {
     this.pluginHookErrorCounts.set(pluginId, count);
     const msg = err instanceof Error ? err.message : String(err);
     const rec = this.plugins.get(pluginId);
-    if (rec && count >= KeystonePluginHost.MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK) {
+    if (rec && count >= KeystavePluginHost.MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK) {
       rec.error = `[Circuit Breaker] Fault in ${slotName}: ${msg}`;
       rec.state = "circuit-broken";
       if (rec.trustTier !== "builtin") {
@@ -379,7 +379,7 @@ export class KeystonePluginHost {
 
   /** Registers a builtin/official core plugin definition synchronously when `activate` is synchronous */
   registerBuiltinPlugin(
-    def: KeystonePluginDefinition,
+    def: KeystavePluginDefinition,
     options?: { silent?: boolean },
   ): InstalledPluginRecord {
     const id = def.manifest.id;
@@ -464,13 +464,13 @@ export class KeystonePluginHost {
   }
 
   /** Batch-registers multiple builtin/official plugins in topological dependency order and notifies the host once */
-  registerBuiltinPlugins(defs: KeystonePluginDefinition[]): void {
-    const byId = new Map<string, KeystonePluginDefinition>();
+  registerBuiltinPlugins(defs: KeystavePluginDefinition[]): void {
+    const byId = new Map<string, KeystavePluginDefinition>();
     for (const d of defs) byId.set(d.manifest.id, d);
 
     const visited = new Set<string>();
-    const sorted: KeystonePluginDefinition[] = [];
-    const visit = (def: KeystonePluginDefinition, stack: Set<string>) => {
+    const sorted: KeystavePluginDefinition[] = [];
+    const visit = (def: KeystavePluginDefinition, stack: Set<string>) => {
       const id = def.manifest.id;
       if (visited.has(id)) return;
       if (stack.has(id)) {
@@ -506,7 +506,7 @@ export class KeystonePluginHost {
   }
 
   async registerPlugin(
-    definition: KeystonePluginDefinition,
+    definition: KeystavePluginDefinition,
     options?: {
       trustTier?: PluginTrustTier;
       sourceUrl?: string;
@@ -664,7 +664,7 @@ export class KeystonePluginHost {
       await this.ensureDependenciesActive(pluginId, visitingDeps);
       const timeoutMs =
         rec.definition.manifest.activationTimeoutMs ??
-        KeystonePluginHost.DEFAULT_ACTIVATION_TIMEOUT_MS;
+        KeystavePluginHost.DEFAULT_ACTIVATION_TIMEOUT_MS;
       await runWithTimeout(
         rec.definition.activate(ctx),
         timeoutMs,
@@ -680,7 +680,7 @@ export class KeystonePluginHost {
       this.domMounter.closePluginModals(pluginId);
       store.dispose();
       this.activeDisposables.delete(pluginId);
-      console.error(`[KeystonePluginHost] Failed to activate plugin '${pluginId}':`, err);
+      console.error(`[KeystavePluginHost] Failed to activate plugin '${pluginId}':`, err);
     }
   }
 
@@ -756,7 +756,7 @@ export class KeystonePluginHost {
     if (rec.definition.deactivate) {
       const timeoutMs =
         rec.definition.manifest.activationTimeoutMs ??
-        KeystonePluginHost.DEFAULT_ACTIVATION_TIMEOUT_MS;
+        KeystavePluginHost.DEFAULT_ACTIVATION_TIMEOUT_MS;
       try {
         await runWithTimeout(
           rec.definition.deactivate(),
@@ -764,7 +764,7 @@ export class KeystonePluginHost {
           `[Deactivation Timeout] Plugin '${pluginId}' exceeded ${timeoutMs}ms deactivation timeout`,
         );
       } catch (err) {
-        console.warn(`[KeystonePluginHost] Error during deactivate of '${pluginId}':`, err);
+        console.warn(`[KeystavePluginHost] Error during deactivate of '${pluginId}':`, err);
       }
     }
     rec.active = false;
@@ -772,7 +772,7 @@ export class KeystonePluginHost {
   }
 
   private createPluginContext(
-    manifest: KeystonePluginManifest,
+    manifest: KeystavePluginManifest,
     store: DisposableStore,
   ): PluginContext {
     const pluginId = manifest.id;
@@ -1190,7 +1190,7 @@ export class KeystonePluginHost {
   async executeAgentTool(
     toolName: string,
     params: Record<string, unknown> = {},
-    timeoutMs = KeystonePluginHost.DEFAULT_HOOK_TIMEOUT_MS,
+    timeoutMs = KeystavePluginHost.DEFAULT_HOOK_TIMEOUT_MS,
   ): Promise<{ executed: boolean; pluginId?: string; output: unknown; error?: string }> {
     const entry = this.slots.agentTools.get(toolName);
     if (!entry) return { executed: false, output: null };
@@ -1213,7 +1213,7 @@ export class KeystonePluginHost {
   async executeSlashCommand(
     command: string,
     args = "",
-    timeoutMs = KeystonePluginHost.DEFAULT_HOOK_TIMEOUT_MS,
+    timeoutMs = KeystavePluginHost.DEFAULT_HOOK_TIMEOUT_MS,
   ): Promise<{ executed: boolean; pluginId?: string; output: unknown; error?: string }> {
     const cleanTarget = command.trim().replace(/^\//, "").toLowerCase();
     if (!cleanTarget) return { executed: false, output: null };
@@ -1255,7 +1255,7 @@ export class KeystonePluginHost {
           })
           .catch((err) => {
             this.recordPluginHookError(entry.pluginId, "command", err);
-            console.warn(`[KeystonePluginHost] Async error running command '${commandId}':`, err);
+            console.warn(`[KeystavePluginHost] Async error running command '${commandId}':`, err);
           });
       } else {
         this.pluginHookErrorCounts.delete(entry.pluginId);
@@ -1263,7 +1263,7 @@ export class KeystonePluginHost {
       return true;
     } catch (err) {
       this.recordPluginHookError(entry.pluginId, "command", err);
-      console.warn(`[KeystonePluginHost] Error running command '${commandId}':`, err);
+      console.warn(`[KeystavePluginHost] Error running command '${commandId}':`, err);
       return false;
     }
   }
@@ -1351,7 +1351,7 @@ export class KeystonePluginHost {
               .catch((err) => {
                 this.recordPluginHookError(pluginId, "command", err);
                 console.warn(
-                  `[KeystonePluginHost] Async error running shortcut command '${ext.id}':`,
+                  `[KeystavePluginHost] Async error running shortcut command '${ext.id}':`,
                   err,
                 );
               });
@@ -1361,7 +1361,7 @@ export class KeystonePluginHost {
           return true;
         } catch (err) {
           this.recordPluginHookError(pluginId, "command", err);
-          console.warn(`[KeystonePluginHost] Error running shortcut command '${ext.id}':`, err);
+          console.warn(`[KeystavePluginHost] Error running shortcut command '${ext.id}':`, err);
           return false;
         }
       }
@@ -1484,7 +1484,7 @@ export class KeystonePluginHost {
       url: string;
       cachedSource?: string;
       forceEnable: boolean;
-      def: KeystonePluginDefinition;
+      def: KeystavePluginDefinition;
     };
     const resolvedEntries: ResolvedEntry[] = [];
     const byId = new Map<string, ResolvedEntry>();
@@ -1518,7 +1518,7 @@ export class KeystonePluginHost {
           byId.set(entry.id, entry);
         }
       } catch (err) {
-        console.warn(`[KeystonePluginHost] Could not restore third-party plugin '${item.id}':`, err);
+        console.warn(`[KeystavePluginHost] Could not restore third-party plugin '${item.id}':`, err);
       }
     }
 
@@ -1557,7 +1557,7 @@ export class KeystonePluginHost {
           forceEnable: entry.forceEnable,
         });
       } catch (err) {
-        console.warn(`[KeystonePluginHost] Could not register third-party plugin '${entry.id}':`, err);
+        console.warn(`[KeystavePluginHost] Could not register third-party plugin '${entry.id}':`, err);
       }
     }
   }

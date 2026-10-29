@@ -5,8 +5,8 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 ---
 
 ### [PIT-01] Editing `apps/desktop/src/*` without rebuilding before `cargo test`
-- **Cause**: [`apps/desktop/src-tauri/src/main.rs`](../../apps/desktop/src-tauri/src/main.rs) embeds `../../dist/workbench-bundle.js` at compile time via `include_str!`.
-- **Fix**: Run `pnpm --filter @keystone/desktop run build` before `cargo test` or `cargo clippy`.
+- **Cause**: Production builds and `cargo test` / `cargo clippy` embed `../../dist/workbench-bundle.js` into [`apps/desktop/src-tauri/src/main.rs`](../../apps/desktop/src-tauri/src/main.rs) at compile time via `include_str!` (whereas `pnpm dev` overrides `/workbench-bundle.js` from disk via `--dev-bundle` + `esbuild` watch HMR).
+- **Fix**: Always run `pnpm --filter @keystone/desktop run build` before `cargo test` or `cargo clippy`.
 
 ### [PIT-02] Out-of-sync DOM between `main.rs` and `WorkbenchHud.ts`
 - **Cause**: Tauri runtime loads HTML/CSS from `main.rs`, whereas Vitest unit tests assert against `WorkbenchHud.ts`.

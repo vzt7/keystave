@@ -1,0 +1,679 @@
+import { spawn } from "node:child_process";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import net from "node:net";
+import path from "node:path";
+import { performance } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
+import * as esbuild from "esbuild";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const DESKTOP_DIR = path.resolve(__dirname, "..");
+const REPO_ROOT = path.resolve(DESKTOP_DIR, "../..");
+const BUNDLE_OUTFILE = path.join(DESKTOP_DIR, "dist/workbench-bundle.js");
+const ROOT_CARGO_TOML = path.join(REPO_ROOT, "Cargo.toml");
+
+const IGNORED_PATH_SEGMENTS = new Set([
+  "target",
+  ".git",
+  ".keystone",
+  "node_modules",
+  "dist",
+  "tests",
+  "demo-vault",
+]);
+
+const WATCHED_RUST_EXTENSIONS = new Set([".rs", ".toml", ".wgsl", ".sql"]);
+const WATCHED_RUST_BASENAMES = new Set([
+  "Cargo.toml",
+  "Cargo.lock",
+  "tauri.conf.json",
+  "build.rs",
+]);
+
+/**
+ * Pure filter deciding whether a changed path inside the workspace should
+ * trigger an incremental Rust rebuild & hot-restart.
+ */
+export function shouldTriggerRustRebuild(relPath) {
+  if (!relPath || typeof relPath !== "string") return false;
+  const normalized = relPath
+    .replace(/\\/g, "/")
+    .replace(/^\.\//, "")
+    .replace(/^\/+/, "");
+  if (!normalized) return false;
+
+  const segments = normalized.split("/").filter(Boolean);
+  if (segments.length === 0) return false;
+
+  for (let i = 0; i < segments.length - 1; i++) {
+    if (IGNORED_PATH_SEGMENTS.has(segments[i])) {
+      return false;
+    }
+  }
+
+  const base = segments[segments.length - 1];
+  if (
+    IGNORED_PATH_SEGMENTS.has(base) ||
+    base.startsWith(".") ||
+    base.startsWith("#") ||
+    base.endsWith("~") ||
+    base.endsWith(".swp") ||
+    base.endsWith(".swo") ||
+    base.endsWith(".tmp") ||
+    /^\d+$/.test(base)
+  ) {
+    return false;
+  }
+
+  if (WATCHED_RUST_BASENAMES.has(base)) return true;
+  const ext = path.posix.extname(base).toLowerCase();
+  return WATCHED_RUST_EXTENSIONS.has(ext);
+}
+
+/**
+ * Parses CLI flags passed to `pnpm dev` / `node ./scripts/dev.mjs` and constructs
+ * the normalized argument list forwarded to `keystone-desktop-tauri`.
+ */
+export function parseDevCliArgs(
+  rawArgs,
+  {
+    defaultVault = path.join(REPO_ROOT, "demo-vault"),
+    defaultPort = 4319,
+    baseCwd = process.env.INIT_CWD || process.cwd(),
+  } = {},
+) {
+  let watch = true;
+  let rustWatch = true;
+  let runOnce = false;
+  let runMcp = false;
+  let hasVault = false;
+  let hasPort = false;
+  let port = defaultPort;
+  const forwardArgs = [];
+
+  for (let i = 0; i < rawArgs.length; i++) {
+    const arg = rawArgs[i];
+    if (arg === "--") continue;
+
+    if (arg === "--no-watch" || arg === "--no-hmr") {
+      watch = false;
+      continue;
+    }
+    if (arg === "--no-rust-watch") {
+      rustWatch = false;
+      continue;
+    }
+    if (arg === "--once") {
+      runOnce = true;
+      watch = false;
+      forwardArgs.push(arg);
+      continue;
+    }
+    if (arg === "--mcp") {
+      runMcp = true;
+      watch = false;
+      forwardArgs.push(arg);
+      continue;
+    }
+    if (arg === "--vault" && i + 1 < rawArgs.length) {
+      hasVault = true;
+      const resolvedVault = path.resolve(baseCwd, rawArgs[i + 1]);
+      forwardArgs.push("--vault", resolvedVault);
+      i += 1;
+      continue;
+    }
+    if (arg === "--port" && i + 1 < rawArgs.length) {
+      hasPort = true;
+      const parsedPort = Number.parseInt(rawArgs[i + 1], 10);
+      if (Number.isFinite(parsedPort) && parsedPort > 0) {
+        port = parsedPort;
+      }
+      forwardArgs.push("--port", String(port));
+      i += 1;
+      continue;
+    }
+
+    forwardArgs.push(arg);
+  }
+
+  if (!hasVault) {
+    forwardArgs.unshift("--vault", defaultVault);
+  }
+  if (!hasPort && !runMcp && !runOnce) {
+    forwardArgs.push("--port", String(port));
+  }
+
+  return {
+    watch,
+    rustWatch,
+    runOnce,
+    runMcp,
+    port,
+    forwardArgs,
+  };
+}
+
+function computeFileHashOrSentinel(absPath) {
+  try {
+    const stat = fs.statSync(absPath);
+    if (!stat.isFile()) return null;
+    const buf = fs.readFileSync(absPath);
+    return crypto.createHash("sha1").update(buf).digest("hex");
+  } catch (err) {
+    if (err && typeof err === "object" && err.code === "ENOENT") {
+      return "__deleted__";
+    }
+    return null;
+  }
+}
+
+function seedWatchedRustHashes(hashMap, baseDir, relPrefix = "") {
+  let entries;
+  try {
+    entries = fs.readdirSync(baseDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (IGNORED_PATH_SEGMENTS.has(entry.name) || entry.name.startsWith(".")) {
+      continue;
+    }
+    const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+    const abs = path.join(baseDir, entry.name);
+    if (entry.isDirectory()) {
+      seedWatchedRustHashes(hashMap, abs, rel);
+    } else if (entry.isFile() && shouldTriggerRustRebuild(rel)) {
+      const h = computeFileHashOrSentinel(abs);
+      if (h) hashMap.set(abs, h);
+    }
+  }
+}
+
+function resolveDesktopBinaryPath() {
+  const targetDir = process.env.CARGO_TARGET_DIR
+    ? path.resolve(REPO_ROOT, process.env.CARGO_TARGET_DIR)
+    : path.join(REPO_ROOT, "target");
+  const binName =
+    process.platform === "win32"
+      ? "keystone-desktop-tauri.exe"
+      : "keystone-desktop-tauri";
+  return path.join(targetDir, "debug", binName);
+}
+
+function waitForTcpReady(port, timeoutMs = 2500) {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolve) => {
+    const attempt = () => {
+      const socket = net.createConnection({ host: "127.0.0.1", port });
+      let settled = false;
+      const finish = (ok) => {
+        if (settled) return;
+        settled = true;
+        socket.destroy();
+        if (ok || Date.now() >= deadline) {
+          resolve(ok);
+        } else {
+          setTimeout(attempt, 35);
+        }
+      };
+      socket.once("connect", () => finish(true));
+      socket.once("error", () => finish(false));
+      socket.setTimeout(150, () => finish(false));
+    };
+    attempt();
+  });
+}
+
+function startHmrSseServer(getStateToken) {
+  const clients = new Set();
+  const sockets = new Set();
+
+  const server = http.createServer((req, res) => {
+    if (req.url && req.url.startsWith("/__ks_hmr")) {
+      res.writeHead(200, {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        "Access-Control-Allow-Origin": "*",
+      });
+      res.write(`retry: 800\ndata: ${getStateToken()}\n\n`);
+      clients.add(res);
+      req.on("close", () => {
+        clients.delete(res);
+      });
+      return;
+    }
+    res.writeHead(204, { "Access-Control-Allow-Origin": "*" });
+    res.end();
+  });
+
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+
+  const heartbeat = setInterval(() => {
+    for (const client of clients) {
+      client.write(": keepalive\n\n");
+    }
+  }, 15000);
+  heartbeat.unref();
+
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      resolve({
+        port,
+        broadcast() {
+          const payload = `data: ${getStateToken()}\n\n`;
+          for (const client of clients) {
+            client.write(payload);
+          }
+        },
+        close() {
+          clearInterval(heartbeat);
+          for (const client of clients) {
+            try {
+              client.end();
+            } catch {}
+          }
+          clients.clear();
+          for (const socket of sockets) {
+            try {
+              socket.destroy();
+            } catch {}
+          }
+          sockets.clear();
+          server.close();
+        },
+      });
+    });
+  });
+}
+
+async function runDevSupervisor() {
+  const parsed = parseDevCliArgs(process.argv.slice(2));
+
+  if (parsed.runMcp) {
+    const mcpProc = spawn(
+      "cargo",
+      [
+        "run",
+        "-q",
+        "--manifest-path",
+        ROOT_CARGO_TOML,
+        "--bin",
+        "keystone-desktop-tauri",
+        "--",
+        ...parsed.forwardArgs,
+      ],
+      { cwd: REPO_ROOT, stdio: "inherit" },
+    );
+    mcpProc.on("exit", (code) => process.exit(code ?? 0));
+    return;
+  }
+
+  let rustBootId = 1;
+  let frontendBuildSeq = 1;
+  let isInitialFrontendBuild = true;
+  let frontendBuildStartMs = 0;
+  let frontendBuildInFlight = null;
+  let resolveFrontendBuild = null;
+  let lastBundleHash = null;
+
+  let hmrServer = null;
+  let esbuildCtx = null;
+  const fsWatchers = [];
+
+  let desktopProc = null;
+  let activeCargoProc = null;
+  let isRestartingDesktop = false;
+  let isShuttingDown = false;
+
+  const getStateToken = () => `state:${rustBootId}:${frontendBuildSeq}`;
+
+  const hmrPlugin = {
+    name: "keystone-dev-hmr",
+    setup(build) {
+      build.onStart(() => {
+        frontendBuildStartMs = performance.now();
+        frontendBuildInFlight = new Promise((resolve) => {
+          resolveFrontendBuild = resolve;
+        });
+      });
+      build.onEnd((result) => {
+        if (resolveFrontendBuild) {
+          resolveFrontendBuild();
+          resolveFrontendBuild = null;
+        }
+        frontendBuildInFlight = null;
+
+        const nextHash = computeFileHashOrSentinel(BUNDLE_OUTFILE);
+        if (isInitialFrontendBuild) {
+          isInitialFrontendBuild = false;
+          lastBundleHash = nextHash;
+          return;
+        }
+        if (result.errors.length > 0) {
+          return;
+        }
+        if (nextHash && nextHash !== lastBundleHash) {
+          lastBundleHash = nextHash;
+          frontendBuildSeq += 1;
+          hmrServer?.broadcast();
+          const elapsed = Math.round(performance.now() - frontendBuildStartMs);
+          console.log(`[hmr] frontend reloaded (${elapsed}ms)`);
+        }
+      });
+    },
+  };
+
+  esbuildCtx = await esbuild.context({
+    absWorkingDir: DESKTOP_DIR,
+    entryPoints: ["./src/browserEntry.ts"],
+    bundle: true,
+    format: "iife",
+    target: "es2022",
+    logLevel: "warning",
+    alias: {
+      "@mariozechner/pi-ai": "./src/piAiBrowserShim.ts",
+    },
+    outfile: "./dist/workbench-bundle.js",
+    plugins: [hmrPlugin],
+  });
+
+  await esbuildCtx.rebuild();
+
+  const runCargoBuild = () =>
+    new Promise((resolve) => {
+      const child = spawn(
+        "cargo",
+        [
+          "build",
+          "-q",
+          "--manifest-path",
+          ROOT_CARGO_TOML,
+          "--bin",
+          "keystone-desktop-tauri",
+        ],
+        {
+          cwd: REPO_ROOT,
+          stdio: "inherit",
+          env: {
+            ...process.env,
+            CARGO_TERM_COLOR: process.stdout.isTTY ? "always" : "auto",
+          },
+        },
+      );
+      activeCargoProc = child;
+      child.on("exit", (code, signal) => {
+        if (activeCargoProc === child) {
+          activeCargoProc = null;
+        }
+        resolve({ code, signal });
+      });
+    });
+
+  const initialBuild = await runCargoBuild();
+  if (initialBuild.code !== 0) {
+    await esbuildCtx.dispose();
+    process.exit(initialBuild.code ?? 1);
+  }
+
+  const binPath = resolveDesktopBinaryPath();
+
+  if (!parsed.watch || parsed.runOnce) {
+    await esbuildCtx.dispose();
+    const oneShot = spawn(binPath, parsed.forwardArgs, {
+      cwd: REPO_ROOT,
+      stdio: "inherit",
+    });
+    oneShot.on("exit", (code) => process.exit(code ?? 0));
+    return;
+  }
+
+  hmrServer = await startHmrSseServer(getStateToken);
+  await esbuildCtx.watch();
+
+  const stopDesktopProcess = () =>
+    new Promise((resolve) => {
+      const proc = desktopProc;
+      if (!proc || proc.exitCode !== null || proc.killed) {
+        desktopProc = null;
+        resolve();
+        return;
+      }
+      isRestartingDesktop = true;
+      const killTimer = setTimeout(() => {
+        try {
+          proc.kill("SIGKILL");
+        } catch {}
+      }, 1500);
+      killTimer.unref();
+
+      proc.once("exit", () => {
+        clearTimeout(killTimer);
+        if (desktopProc === proc) {
+          desktopProc = null;
+        }
+        resolve();
+      });
+      try {
+        proc.kill("SIGTERM");
+      } catch {
+        clearTimeout(killTimer);
+        desktopProc = null;
+        resolve();
+      }
+    });
+
+  const shutdown = async (exitCode = 0) => {
+    if (isShuttingDown) return;
+    isShuttingDown = true;
+
+    for (const watcher of fsWatchers) {
+      try {
+        watcher.close();
+      } catch {}
+    }
+    fsWatchers.length = 0;
+
+    if (activeCargoProc) {
+      try {
+        activeCargoProc.kill("SIGTERM");
+      } catch {}
+      activeCargoProc = null;
+    }
+
+    await stopDesktopProcess();
+
+    if (hmrServer) {
+      hmrServer.close();
+      hmrServer = null;
+    }
+    if (esbuildCtx) {
+      try {
+        await esbuildCtx.dispose();
+      } catch {}
+      esbuildCtx = null;
+    }
+    process.exit(exitCode);
+  };
+
+  process.on("SIGINT", () => void shutdown(0));
+  process.on("SIGTERM", () => void shutdown(0));
+
+  const spawnDesktopProcess = ({ quietBanner = false } = {}) => {
+    const args = [
+      ...parsed.forwardArgs,
+      "--dev-bundle",
+      BUNDLE_OUTFILE,
+      "--dev-hmr-port",
+      String(hmrServer.port),
+    ];
+    if (quietBanner) {
+      args.push("--quiet-banner");
+    }
+    const child = spawn(binPath, args, {
+      cwd: REPO_ROOT,
+      stdio: "inherit",
+    });
+    desktopProc = child;
+    isRestartingDesktop = false;
+
+    child.on("exit", (code, signal) => {
+      if (desktopProc === child) {
+        desktopProc = null;
+      }
+      if (isShuttingDown || isRestartingDesktop) {
+        return;
+      }
+      if (code === 0 && !signal) {
+        void shutdown(0);
+      } else {
+        console.error(
+          `[hmr] desktop exited (${signal || `code ${code}`}) — save a Rust file to restart`,
+        );
+      }
+    });
+  };
+
+  spawnDesktopProcess({ quietBanner: false });
+
+  if (parsed.rustWatch) {
+    const rustFileHashes = new Map();
+    seedWatchedRustHashes(rustFileHashes, path.join(REPO_ROOT, "crates"), "crates");
+    seedWatchedRustHashes(
+      rustFileHashes,
+      path.join(REPO_ROOT, "apps/desktop/src-tauri"),
+      "apps/desktop/src-tauri",
+    );
+    for (const rootFile of ["Cargo.toml", "Cargo.lock"]) {
+      const abs = path.join(REPO_ROOT, rootFile);
+      const h = computeFileHashOrSentinel(abs);
+      if (h) rustFileHashes.set(abs, h);
+    }
+
+    let debounceTimer = null;
+    let rustLoopRunning = false;
+    let queuedChangedLabel = null;
+
+    const processRustRebuildQueue = async () => {
+      if (rustLoopRunning || isShuttingDown) return;
+      rustLoopRunning = true;
+      try {
+        while (queuedChangedLabel && !isShuttingDown) {
+          const changedLabel = queuedChangedLabel;
+          queuedChangedLabel = null;
+
+          if (frontendBuildInFlight) {
+            await frontendBuildInFlight;
+          }
+
+          const t0 = performance.now();
+          const { code } = await runCargoBuild();
+
+          if (isShuttingDown) break;
+          if (queuedChangedLabel) {
+            // A newer Rust save arrived mid-compile; rebuild immediately with latest sources.
+            continue;
+          }
+
+          if (code === 0) {
+            await stopDesktopProcess();
+            if (isShuttingDown) break;
+            spawnDesktopProcess({ quietBanner: true });
+            const elapsed = Math.round(performance.now() - t0);
+            console.log(`[hmr] rust restarted (${elapsed}ms · ${changedLabel})`);
+            await waitForTcpReady(parsed.port);
+            rustBootId += 1;
+            hmrServer?.broadcast();
+          } else {
+            console.error("[hmr] rust build failed — keeping current window alive");
+          }
+        }
+      } finally {
+        rustLoopRunning = false;
+      }
+    };
+
+    const onRustFsEvent = (watchRootAbs, watchRelPrefix, filename) => {
+      if (!filename || isShuttingDown) return;
+      const relInside = String(filename).replace(/\\/g, "/");
+      const repoRel = watchRelPrefix ? `${watchRelPrefix}/${relInside}` : relInside;
+      if (!shouldTriggerRustRebuild(repoRel)) return;
+
+      const absPath = path.join(watchRootAbs, relInside);
+      const nextHash = computeFileHashOrSentinel(absPath);
+      if (!nextHash) return;
+      if (rustFileHashes.get(absPath) === nextHash) return;
+      rustFileHashes.set(absPath, nextHash);
+
+      queuedChangedLabel = path.posix.basename(repoRel);
+
+      if (activeCargoProc) {
+        try {
+          activeCargoProc.kill("SIGTERM");
+        } catch {}
+      }
+
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        debounceTimer = null;
+        void processRustRebuildQueue();
+      }, 120);
+    };
+
+    const watchTargets = [
+      { abs: path.join(REPO_ROOT, "crates"), rel: "crates", recursive: true },
+      {
+        abs: path.join(REPO_ROOT, "apps/desktop/src-tauri"),
+        rel: "apps/desktop/src-tauri",
+        recursive: true,
+      },
+      { abs: REPO_ROOT, rel: "", recursive: false },
+    ];
+
+    for (const target of watchTargets) {
+      try {
+        const watcher = fs.watch(
+          target.abs,
+          { recursive: target.recursive },
+          (_event, filename) => {
+            if (!filename) return;
+            if (!target.recursive) {
+              const name = String(filename);
+              if (name !== "Cargo.toml" && name !== "Cargo.lock") return;
+            }
+            onRustFsEvent(target.abs, target.rel, filename);
+          },
+        );
+        fsWatchers.push(watcher);
+      } catch (err) {
+        console.warn(
+          `[hmr] failed to watch ${target.rel || "workspace root"}:`,
+          err instanceof Error ? err.message : err,
+        );
+      }
+    }
+  }
+}
+
+const isDirectRun =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === __filename;
+
+if (isDirectRun) {
+  runDevSupervisor().catch((err) => {
+    console.error(
+      "[keystone] dev error:",
+      err instanceof Error ? err.message : err,
+    );
+    process.exit(1);
+  });
+}

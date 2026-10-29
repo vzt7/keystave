@@ -89,7 +89,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
 <div class="keystave-obsidian-ide" data-ui-library="shadcn-editorial-obsidian" data-zero-left-border-highlight="true" data-plugin-architecture="plugin-first-microkernel" data-plugin-slots="sidebar,bottom-dock,right-drawer,canvas,editor,agent,toolbar,overview" data-theme="${snapshot.active_theme_id}" data-dimension="${snapshot.active_dimension}" data-stage-mode="canvas" data-app-runtime-mode="${runtimeMode}" data-system-tray="builtin-headless-mcp" data-world-profile="${worldProfile}" data-epistemic-funnel="sources-cases-principles" data-i18n-support="zh-CN,en-US">
   <header class="hud-top-bar obsidian-topbar" data-topbar-layout="in-flow-grid-centered">
     <div class="hud-top-left topbar-left">
-      <span class="brand-pill brand-logo-text" id="brand-logo">Keystave</span>
+      <span class="brand-pill brand-logo-text" id="brand-logo" data-brand-mark="isometric-stave-vault">${Icons.brandLogo}<span class="brand-wordmark">Keystave</span></span>
       <span class="vault-badge">${Icons.vault} <strong>${snapshot.vault_name}</strong> · ${snapshot.active_mode}</span>
       <span id="save-status-badge" class="save-badge" data-sync-state="synced" title="Local Markdown ⇄ SQLite WAL (<5ms Sync)">${Icons.sync} <span id="save-status-text" data-i18n="top.synced">已同步</span></span>
     </div>

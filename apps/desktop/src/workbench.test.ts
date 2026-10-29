@@ -11,10 +11,12 @@ import {
   buildProjectExportMarkdown,
   buildProjectExportPackage,
   classifyImportedFile,
+  computeHorizontalWheelTranslation,
   computeMarkdownLineDiff,
   computeNodeBranchFocusProfile,
   computeNodeCanvasLayerRank,
   computeProjectSpatialLayout,
+  computeSnapshotUiDigest,
   computeWhatIfSwimlaneOffsets,
   evaluateAiConversionPlan,
   extractNodeIdAtCursorLine,
@@ -3999,12 +4001,59 @@ test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, 
     },
   });
 
-  // 1. 1st sidebar tab (`docs`) top bar supports horizontal overflow scrolling
+  // 1. 1st sidebar tab (`docs`) top bar uses a single `.sidebar-section-header` horizontal scroll container (no nested scroll container)
   assert.ok(
     hud.includes('class="sidebar-section-header" data-overflow-x="scroll-hidden"') &&
-      hud.includes('class="sidebar-doc-actions ks-sidebar-action-group" data-overflow-x="scroll-hidden"'),
-    "Sidebar doc actions bar must declare data-overflow-x=\"scroll-hidden\" for horizontal scrolling",
+      hud.includes('class="sidebar-doc-actions ks-sidebar-action-group">'),
+    "Sidebar section header must be the single horizontal scroll container without nested overflow",
   );
+
+  // Verify `computeHorizontalWheelTranslation` leaves native horizontal trackpad swipes (`deltaX`) untouched (0 jitter)
+  const nativeTrackpadSwipe = computeHorizontalWheelTranslation(18, 2, 40, 360, 220);
+  assert.equal(
+    nativeTrackpadSwipe.shouldTranslate,
+    false,
+    "Native horizontal trackpad deltaX must not be hijacked by JS preventDefault/scrollLeft",
+  );
+  const verticalMouseWheel = computeHorizontalWheelTranslation(0, 24, 40, 360, 220);
+  assert.equal(verticalMouseWheel.shouldTranslate, true);
+  assert.equal(verticalMouseWheel.nextScrollLeft, 64);
+
+  // Verify `computeSnapshotUiDigest` ignores volatile `latest_frame.frame_time_micros` so 2s polling skips full DOM re-render
+  const baseSnap = {
+    active_project_id: "proj-atlas-growth",
+    active_dimension: "3d" as const,
+    active_theme_id: "maquette",
+    active_branch_id: "main",
+    show_what_if_overlay: false,
+    scrubber_timestamp: null,
+    highlighted_entity: null,
+    active_file_path: "cases/2025-w-partnership.md",
+    active_file_content: "# Partnership",
+    vault_files: [{ rel_path: "cases/2025-w-partnership.md", id: "2025-w-partnership", kind: "case", title: "Partnership" }],
+    entity_names: ["W女士"],
+    latest_frame: {
+      frame_time_micros: 1850,
+      node_count: 5,
+      edge_count: 4,
+      active_visible_nodes_at_scrubber: 5,
+      restored_falsified_nodes_at_scrubber: 0,
+    },
+  };
+  const pollSnapDifferentMicros = {
+    ...baseSnap,
+    latest_frame: { ...baseSnap.latest_frame, frame_time_micros: 2490 },
+  };
+  assert.equal(
+    computeSnapshotUiDigest(baseSnap),
+    computeSnapshotUiDigest(pollSnapDifferentMicros),
+    "Unchanged 2-second snapshot_state polls must produce identical UI digest to avoid DOM re-render jitter",
+  );
+  const mutatedSnap = {
+    ...baseSnap,
+    highlighted_entity: "W女士",
+  };
+  assert.notEqual(computeSnapshotUiDigest(baseSnap), computeSnapshotUiDigest(mutatedSnap));
 
   // 2. `#ai-convert-sources-btn` is disabled when BYOK is unconfigured and wired to `#ai-convert-confirm-popover`
   assert.ok(

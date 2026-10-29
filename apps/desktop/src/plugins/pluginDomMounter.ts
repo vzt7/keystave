@@ -674,8 +674,12 @@ export class PluginDomMounter {
       }
       const labelText = resolveLocalizedText(ext.label, lang);
       const titleText = resolveLocalizedText(ext.title ?? ext.label, lang);
-      btn.title = titleText;
-      btn.innerHTML = `${ext.icon ? `<span class="ks-icon">${resolvePluginIconSvg(ext.icon)}</span>` : ""}<span>${escapePluginHtml(labelText)}</span>`;
+      if (btn.title !== titleText) btn.title = titleText;
+      const nextBtnHtml = `${ext.icon ? `<span class="ks-icon">${resolvePluginIconSvg(ext.icon)}</span>` : ""}<span>${escapePluginHtml(labelText)}</span>`;
+      if (btn.dataset.renderedHtml !== nextBtnHtml) {
+        btn.dataset.renderedHtml = nextBtnHtml;
+        btn.innerHTML = nextBtnHtml;
+      }
     }
   }
 
@@ -728,11 +732,15 @@ export class PluginDomMounter {
       }
       const showBadge =
         badgeVal !== null && badgeVal !== undefined && badgeVal !== 0 && badgeVal !== "0";
-      tabBtn.innerHTML = `
+      const nextTabHtml = `
         <span class="ks-icon">${resolvePluginIconSvg(ext.icon)}</span>
         <span>${escapePluginHtml(titleText)}</span>
         <span class="aeon-dock-tab-badge" id="bottom-dock-badge-${ext.id}" ${showBadge ? "" : "hidden"}>${showBadge ? escapePluginHtml(badgeVal) : ""}</span>
       `;
+      if (tabBtn.dataset.renderedHtml !== nextTabHtml) {
+        tabBtn.dataset.renderedHtml = nextTabHtml;
+        tabBtn.innerHTML = nextTabHtml;
+      }
 
       let sumItem = summaryWrapEl.querySelector<HTMLElement>(
         `[data-bottom-dock-summary-for="${ext.id}"]`,
@@ -870,8 +878,13 @@ export class PluginDomMounter {
         });
       }
       this.insertTabButtonByOrder(segEl, segBtn, orderVal);
-      segBtn.title = ext.shortcut ? `${titleText} (${ext.shortcut})` : titleText;
-      segBtn.innerHTML = `<span class="ks-icon">${resolvePluginIconSvg(ext.icon)}</span><span>${escapePluginHtml(titleText)}</span>`;
+      const nextSegTitle = ext.shortcut ? `${titleText} (${ext.shortcut})` : titleText;
+      if (segBtn.title !== nextSegTitle) segBtn.title = nextSegTitle;
+      const nextSegHtml = `<span class="ks-icon">${resolvePluginIconSvg(ext.icon)}</span><span>${escapePluginHtml(titleText)}</span>`;
+      if (segBtn.dataset.renderedHtml !== nextSegHtml) {
+        segBtn.dataset.renderedHtml = nextSegHtml;
+        segBtn.innerHTML = nextSegHtml;
+      }
 
       let actionsEl = headEl.querySelector<HTMLElement>(
         `.drawer-head-actions[data-for="${ext.id}"]`,
@@ -981,8 +994,12 @@ export class PluginDomMounter {
         docActionsBar.insertBefore(btn, docActionsBar.firstChild);
       }
       const labelText = resolveLocalizedText(ext.label, lang);
-      btn.title = labelText;
-      btn.innerHTML = `${ext.icon ? `<span class="ks-icon">${resolvePluginIconSvg(ext.icon)}</span>` : ""}<span>${escapePluginHtml(labelText)}</span>`;
+      if (btn.title !== labelText) btn.title = labelText;
+      const nextDocBtnHtml = `${ext.icon ? `<span class="ks-icon">${resolvePluginIconSvg(ext.icon)}</span>` : ""}<span>${escapePluginHtml(labelText)}</span>`;
+      if (btn.dataset.renderedHtml !== nextDocBtnHtml) {
+        btn.dataset.renderedHtml = nextDocBtnHtml;
+        btn.innerHTML = nextDocBtnHtml;
+      }
     }
   }
 

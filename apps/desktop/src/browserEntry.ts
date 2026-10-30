@@ -4,13 +4,21 @@ import { EditorState, StateEffect, StateField } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
-  EditorView,
   drawSelection,
   dropCursor,
+  EditorView,
   highlightActiveLine,
   keymap,
   lineNumbers,
 } from "@codemirror/view";
+import {
+  applyWheelZoomImpulse,
+  buildRoundedRectPerimeter3D,
+  KeystaveCameraRig3D,
+  shadeHexColor,
+  stepCriticallyDampedZoomSpring,
+  type ZoomDampingSpringState,
+} from "./cameraRig3d.ts";
 import {
   createKeystaveLivePreviewExtension,
   refreshDynamicTokensEffect,
@@ -19,65 +27,13 @@ import {
   setDynamicEditorTokenRules,
 } from "./codemirrorKeystavePlugin.ts";
 import {
-  type CanvasCardActionChipResult,
-  type PluginHostEnvironment,
-  KeystavePluginHost,
-  createRiskRadarExtensionPlugin,
-  formatPluginAgentMarkdownToHtml,
-  resolveLocalizedText,
-} from "./pluginSystem.ts";
-import {
-  reassembleMarkdownFrontmatterAndBody,
-  splitMarkdownFrontmatterAndBody,
-} from "./frontmatterParser.ts";
-import { renderEntityGazeAvatarHtml } from "./entityAvatar.ts";
-import { Icons } from "./icons.ts";
-import type {
-  AppRuntimeMode,
-  SystemTrayStatusSnapshot,
-  TrayIconStatusMode,
-} from "./types.ts";
-import { getCatalogModelsForProvider } from "./piAiBrowserShim.ts";
-import { KeystavePiAgentRuntime, type PiProviderKind } from "./piAgentRuntime.ts";
-import {
-  registerPiWebUiCustomElements,
-  renderPiThinkingBlockHtml,
-  renderPiToolTraceBlockHtml,
-} from "./piWebUiComponents.ts";
-import { renderShadcnBadgeHtml } from "./shadcnPrimitives.ts";
-import {
-  KeystaveCameraRig3D,
-  type ZoomDampingSpringState,
-  applyWheelZoomImpulse,
-  buildRoundedRectPerimeter3D,
-  draw3DOrbitalRing,
-  shadeHexColor,
-  stepCriticallyDampedZoomSpring,
-} from "./cameraRig3d.ts";
-import {
-  PREBUILT_3D_NODE_MESHES,
-  renderPrebuilt3DMesh,
-  resolveMeshMaterialPalette,
-  resolveThemeNodeMesh,
-  selectNodeMeshArchetype,
-} from "./meshes3d.ts";
-import {
-  type SdfNodeSculptureInput,
-  type SdfTerritorySlabInput,
-  sharedSdfStudioRenderer,
-} from "./sdfStudioRenderer.ts";
-import {
   applySwimlaneDragDelta,
   type BranchFocusContext,
   computeMarkdownLineDiff,
   computeNodeBranchFocusProfile,
   computeWhatIfSwimlaneOffsets,
-  type CounterfactualSceneEdgeProbe,
-  type CounterfactualSceneNodeProbe,
-  type CounterfactualStatusOverride,
   createInitialWhatIfConfirmPopoverState,
   filterAndOverlayCounterfactualScene,
-  type FilteredCounterfactualSceneResult,
   type NodeBranchFocusProfile,
   resolveCounterfactualStepRelation,
   resolveMutationBeforeAfterMarkdown,
@@ -87,18 +43,195 @@ import {
   stepWhatIfConfirmPopoverState,
   stepWhatIfViewState,
   type SwimlaneDragSnapshot,
-  WHAT_IF_BRANCH_PALETTES,
-  type WhatIfBranchPaletteSpec,
   type WhatIfBranchVisualToken,
   type WhatIfConfirmActionKind,
-  type WhatIfConfirmPopoverAction,
-  type WhatIfConfirmPopoverState,
   type WhatIfStepRelationKind,
-  type WhatIfSwimlaneBandLayout,
-  type WhatIfViewAction,
-  type WhatIfViewState,
-  type WhatIfViewStepResult,
 } from "./diffAndWhatIf.ts";
+import { renderEntityGazeAvatarHtml } from "./entityAvatar.ts";
+import { reassembleMarkdownFrontmatterAndBody, splitMarkdownFrontmatterAndBody } from "./frontmatterParser.ts";
+import { Icons } from "./icons.ts";
+import {
+  PREBUILT_3D_NODE_MESHES,
+  renderPrebuilt3DMesh,
+  resolveMeshMaterialPalette,
+  resolveThemeNodeMesh,
+  selectNodeMeshArchetype,
+} from "./meshes3d.ts";
+import { KeystavePiAgentRuntime, type PiProviderKind } from "./piAgentRuntime.ts";
+import { getCatalogModelsForProvider } from "./piAiBrowserShim.ts";
+import {
+  registerPiWebUiCustomElements,
+  renderPiThinkingBlockHtml,
+  renderPiToolTraceBlockHtml,
+} from "./piWebUiComponents.ts";
+import {
+  createRiskRadarExtensionPlugin,
+  formatPluginAgentMarkdownToHtml,
+  KeystavePluginHost,
+  type PluginHostEnvironment,
+  resolveLocalizedText,
+} from "./pluginSystem.ts";
+import { type SdfNodeSculptureInput, type SdfTerritorySlabInput, sharedSdfStudioRenderer } from "./sdfStudioRenderer.ts";
+import { renderShadcnBadgeHtml } from "./shadcnPrimitives.ts";
+import type { TrayIconStatusMode, WhatIfBranchDetail } from "./types.ts";
+import {
+  AGENT_SLASH_COMMANDS,
+  type AgentActionChip,
+  type AgentChatMessage,
+  type AgentContextItem,
+  type AgentIntent,
+  type AgentPanelSubView,
+  type AgentPopoverItem,
+  type AgentPrincipleDraft,
+  type AgentResultCard,
+  type AgentSlashCommand,
+  type AgentToolTrace,
+  type RightPanelView,
+} from "./workbench/agent/agentTypes.ts";
+import type {
+  CanvasViewportPersistedState,
+  CardObstacleBox2D,
+  EdgeArchState3D,
+  EdgeSplineOffsets2D,
+  NodeTemporalTransitionState,
+  SculptureObstacle3D,
+  WorldNodeHitBox,
+  WorldPluginChipHitBox,
+  WorldSourceChipHitBox,
+  WorldSwimlaneHeaderHitBox,
+  WorldTerritoryHitBox,
+  WorldWhatIfChipHitBox,
+} from "./workbench/canvas/canvasTypes.ts";
+import {
+  computeZoomThroughLayerTransform,
+  evaluateViewDimensionTransitionMetrics,
+  stepViewDimensionTransition,
+  type ViewDimensionTransitionState,
+} from "./workbench/canvas/viewDimension.ts";
+import {
+  type BottomDockOpenAction,
+  evaluateCanvasDocScopeItem,
+  type ProjectOverviewOpenState,
+  SIDEBAR_DEFAULT_WIDTH,
+  SIDEBAR_MAX_WIDTH,
+  SIDEBAR_MIN_WIDTH,
+  SIDEBAR_STORAGE_KEY,
+  stepBottomDockOpenState,
+  stepProjectOverviewOpenState,
+  toggleCanvasDocScope,
+} from "./workbench/core/hudModels.ts";
+import { wb } from "./workbench/core/state.ts";
+import type {
+  ByokProjectPolicyId,
+  ByokScopeViewId,
+  CanvasDocScopeMode,
+  EdgeCurveLayout,
+  EdgeIntensityMode,
+  LangCode,
+  LayoutAlgorithmId,
+  NodeSpatialLayout,
+  RouterSectionSnapshot,
+  RuntimeSnapshot,
+  SettingsModalTabId,
+  SidebarTabId,
+  TerritoryPaddingMode,
+  TimelineKeyframePoint,
+  VaultFileEntry,
+  ViewPresetId,
+} from "./workbench/core/types.ts";
+import {
+  computeDrawerSegSliderStyle,
+  DRAWER_DEFAULT_WIDTH,
+  DRAWER_EXPAND_AT,
+  DRAWER_GRIP_HIT_ZONE,
+  DRAWER_MAX_STAGE_RATIO,
+  DRAWER_MAX_WIDTH,
+  DRAWER_MIN_WIDTH,
+  RIGHT_DRAWER_STORAGE_KEY,
+  type RightDrawerExpandMode,
+  type RightDrawerExpandOptions,
+  type RightDrawerOpenAction,
+  type RightDrawerOpenState,
+  stepRightDrawerState,
+} from "./workbench/drawer/drawerModel.ts";
+import type {
+  AdaptiveEdgePortPair2D,
+  PortSide2D,
+  ProjectSpatialLayoutResult,
+  TerritoryIntrinsicBounds,
+  TerritoryLayoutInfo,
+} from "./workbench/layout/layoutTypes.ts";
+import { stepSystemTrayRuntimeState } from "./workbench/tray/trayModel.ts";
+
+export {
+  type RightPanelView,
+  type AgentPanelSubView,
+} from "./workbench/agent/agentTypes.ts";
+export {
+  type NodeTemporalTransitionState,
+  type CanvasViewportPersistedState,
+  type WorldSourceChipHitBox,
+  type WorldWhatIfChipHitBox,
+  type WorldPluginChipHitBox,
+  type WorldSwimlaneHeaderHitBox,
+  type SculptureObstacle3D,
+  type EdgeArchState3D,
+  type CardObstacleBox2D,
+  type EdgeSplineOffsets2D,
+} from "./workbench/canvas/canvasTypes.ts";
+export {
+  type ViewDimensionTransitionState,
+  evaluateViewDimensionTransitionMetrics,
+  stepViewDimensionTransition,
+  computeZoomThroughLayerTransform,
+} from "./workbench/canvas/viewDimension.ts";
+export {
+  type ProjectOverviewOpenState,
+  stepProjectOverviewOpenState,
+  type BottomDockOpenState,
+  type BottomDockOpenAction,
+  stepBottomDockOpenState,
+  resolveBottomDockTabSummary,
+  toggleCanvasDocScope,
+  resolveActiveCanvasDocMatch,
+  evaluateCanvasDocScopeItem,
+} from "./workbench/core/hudModels.ts";
+export {
+  type RuntimeSnapshot,
+  type LayoutAlgorithmId,
+  type ViewPresetId,
+  type EdgeIntensityMode,
+  type TerritoryPaddingMode,
+  type SidebarTabId,
+  type CanvasDocScopeMode,
+  type SettingsModalTabId,
+  type ByokScopeViewId,
+  type ByokProjectPolicyId,
+} from "./workbench/core/types.ts";
+export {
+  type RightDrawerExpandMode,
+  type RightDrawerOpenState,
+  type RightDrawerOpenAction,
+  stepRightDrawerState,
+  stepRightDrawerToggleState,
+  type RightDrawerExpandOptions,
+  type DrawerSegButtonMetric,
+  computeDrawerSegSliderStyle,
+} from "./workbench/drawer/drawerModel.ts";
+export {
+  type TerritoryLayoutInfo,
+  type TerritoryIntrinsicBounds,
+  type ProjectSpatialLayoutResult,
+  type PortSide2D,
+  type AdaptiveEdgePortPair2D,
+} from "./workbench/layout/layoutTypes.ts";
+export {
+  type SystemTrayRuntimeUiState,
+  type SystemTrayRuntimeAction,
+  createInitialSystemTrayRuntimeState,
+  stepSystemTrayRuntimeState,
+} from "./workbench/tray/trayModel.ts";
+
 export {
   applySwimlaneDragDelta,
   type BranchFocusContext,
@@ -131,153 +264,7 @@ export {
   type WhatIfViewAction,
   type WhatIfViewState,
   type WhatIfViewStepResult,
-};
-import type { WhatIfBranchDetail } from "./types.ts";
-
-
-interface Vec3 {
-  x: number;
-  y: number;
-  z: number;
-}
-
-interface NodeSpatialLayout {
-  node_id: string;
-  branch_id: string;
-  case_id: string;
-  track: string;
-  layer: number;
-  node_type: string;
-  status: string;
-  mesh_shape: string;
-  event_time: string | null;
-  recorded_at: string;
-  invalidated_at: string | null;
-  content: string;
-  line_number: number;
-  sources?: string[];
-  pos_2d: Vec3;
-  pos_2_5d: Vec3;
-  pos_3d: Vec3;
-}
-
-interface EdgeCurveLayout {
-  source_id: string;
-  target_id: string;
-  branch_id: string;
-  polarity: string;
-  relation: string;
-}
-
-interface VaultFileEntry {
-  rel_path: string;
-  id: string;
-  title: string;
-  kind: string;
-}
-
-interface ProjectSummary {
-  project_id: string;
-  name: string;
-  mode: string;
-  description: string;
-  case_count: number;
-  node_count: number;
-  edge_count: number;
-}
-
-interface RouterSectionSnapshot {
-  enabled?: boolean;
-  provider: string;
-  model: string;
-  models?: string[];
-  base_url: string;
-  /** The host keeps the key; the HUD only sees whether one is stored and a masked hint. */
-  api_key_set?: boolean;
-  api_key_hint?: string;
-  api_key_env: string;
-  override_global?: boolean;
-}
-
-export interface RuntimeSnapshot {
-  active_project_id: string;
-  projects: ProjectSummary[];
-  active_dimension: "2d" | "2.5d" | "3d";
-  active_theme_id: string;
-  active_branch_id: string;
-  show_what_if_overlay: boolean;
-  scrubber_timestamp: string | null;
-  highlighted_entity: string | null;
-  active_file_path: string;
-  active_file_content: string;
-  vault_files: VaultFileEntry[];
-  entity_names: string[];
-  system_tray?: SystemTrayStatusSnapshot;
-  byok?: {
-    byok_configured?: boolean;
-    global_config: RouterSectionSnapshot;
-    project_override_enabled: boolean;
-    project_config: RouterSectionSnapshot;
-    effective_config: RouterSectionSnapshot;
-    api_key_env_present: boolean;
-  };
-  overview: {
-    total_cases: number;
-    active_nodes: number;
-    falsified_nodes: number;
-    stale_nodes: number;
-    total_edges: number;
-    total_principles: number;
-    branches: string[];
-    what_if_details?: WhatIfBranchDetail[];
-    recent_mutations: Array<{
-      mutation_id: string;
-      case_id: string;
-      file_path: string;
-      source_channel: string;
-      summary: string;
-      previous_markdown?: string;
-      undone: boolean;
-      created_at: string;
-    }>;
-  };
-  latest_frame: {
-    frame_time_micros: number;
-    node_count: number;
-    edge_count: number;
-    active_visible_nodes_at_scrubber: number;
-    restored_falsified_nodes_at_scrubber: number;
-  };
-  scene: {
-    nodes: NodeSpatialLayout[];
-    edges: EdgeCurveLayout[];
-  };
-}
-
-interface TimelineKeyframePoint {
-  date: string | null;
-  label: string;
-  summary: string;
-  factCount: number;
-  noteCount: number;
-  decisionCount: number;
-  falsifiedCount: number;
-  nodeIds: string[];
-}
-
-// ── Comprehensive Multi-Language (i18n) System (`zh` ⇄ `en`) ──
-type LangCode = "zh" | "en";
-let currentLang: LangCode = "zh";
-
-export type LayoutAlgorithmId =
-  | "dag_layered"
-  | "chronological"
-  | "radial_hub"
-  | "compact_matrix"
-  | (string & {});
-export type ViewPresetId = "2d_workflow" | "3d_iso" | "3d_low" | "3d_west" | "3d_top";
-export type EdgeIntensityMode = "focus_reactive" | "minimal" | "full";
-export type TerritoryPaddingMode = "spacious" | "standard" | "compact";
+} from "./diffAndWhatIf.ts";
 
 export const I18N: Record<LangCode, Record<string, string>> = {
   zh: {
@@ -1209,7 +1196,7 @@ export const I18N: Record<LangCode, Record<string, string>> = {
 };
 
 function t(key: string): string {
-  return I18N[currentLang][key] ?? I18N.zh[key] ?? key;
+  return I18N[wb.currentLang][key] ?? I18N.zh[key] ?? key;
 }
 
 const TIMELINE_SUMMARIES_I18N: Record<LangCode, Record<string, string>> = {
@@ -1238,7 +1225,7 @@ const TIMELINE_SUMMARIES_I18N: Record<LangCode, Record<string, string>> = {
 };
 
 export function applyLanguage(lang: LangCode) {
-  currentLang = lang;
+  wb.currentLang = lang;
   if (typeof document === "undefined") {
     syncPluginAgentToolsToPiRuntime();
     return;
@@ -1248,7 +1235,7 @@ export function applyLanguage(lang: LangCode) {
   document.querySelectorAll<HTMLElement>("[data-i18n]").forEach((el) => {
     const key = el.getAttribute("data-i18n");
     if (key) {
-      const resolved = I18N[currentLang][key] ?? I18N.zh[key];
+      const resolved = I18N[wb.currentLang][key] ?? I18N.zh[key];
       if (resolved !== undefined) {
         el.textContent = resolved;
       }
@@ -1258,7 +1245,7 @@ export function applyLanguage(lang: LangCode) {
   document.querySelectorAll<HTMLInputElement>("[data-i18n-placeholder]").forEach((el) => {
     const key = el.getAttribute("data-i18n-placeholder");
     if (key) {
-      const resolved = I18N[currentLang][key] ?? I18N.zh[key];
+      const resolved = I18N[wb.currentLang][key] ?? I18N.zh[key];
       if (resolved !== undefined) {
         el.placeholder = resolved;
       }
@@ -1268,7 +1255,7 @@ export function applyLanguage(lang: LangCode) {
   document.querySelectorAll<HTMLElement>("[data-i18n-title]").forEach((el) => {
     const key = el.getAttribute("data-i18n-title");
     if (key) {
-      const resolved = I18N[currentLang][key] ?? I18N.zh[key];
+      const resolved = I18N[wb.currentLang][key] ?? I18N.zh[key];
       if (resolved !== undefined) {
         el.title = resolved;
       }
@@ -1286,8 +1273,8 @@ export function applyLanguage(lang: LangCode) {
   syncRightDrawerToggleBtn();
   syncByokSettingsAndRuntimeUi(false);
   syncWorkspaceUi();
-  pluginHost?.syncDynamicDomSlots();
-  pluginHost?.refreshActiveDynamicPanels(true);
+  wb.pluginHost?.syncDynamicDomSlots();
+  wb.pluginHost?.refreshActiveDynamicPanels(true);
   syncPluginAgentToolsToPiRuntime();
   renderProjectOverviewDrawer(true);
   renderSettingsPluginsManager();
@@ -1300,10 +1287,10 @@ function syncSettingsSummaryPill() {
   if (typeof document === "undefined") return;
   const pill = document.getElementById("sidebar-settings-summary-pill");
   if (!pill) return;
-  const langLabel = currentLang === "zh" ? "中文" : "EN";
-  const algoLabel = isBuiltinLayoutAlgo(activeLayoutAlgo)
-    ? t(`layout.short.${activeLayoutAlgo}`)
-    : getLayoutDisplayLabel(activeLayoutAlgo);
+  const langLabel = wb.currentLang === "zh" ? "中文" : "EN";
+  const algoLabel = isBuiltinLayoutAlgo(wb.activeLayoutAlgo)
+    ? t(`layout.short.${wb.activeLayoutAlgo}`)
+    : getLayoutDisplayLabel(wb.activeLayoutAlgo);
   pill.textContent = `${langLabel} · ${algoLabel}`;
 }
 
@@ -1311,7 +1298,7 @@ function updateLegendHintText() {
   if (typeof document === "undefined") return;
   const hintEl = document.querySelector<HTMLElement>('[data-i18n^="legend.hint"]');
   if (hintEl) {
-    const key = activeViewMode === "3d" ? "legend.hint3d" : "legend.hint2d";
+    const key = wb.activeViewMode === "3d" ? "legend.hint3d" : "legend.hint2d";
     hintEl.setAttribute("data-i18n", key);
     hintEl.textContent = t(key);
   }
@@ -1345,238 +1332,22 @@ const newlyWovenLinesField = StateField.define<DecorationSet>({
   },
   provide: (f) => EditorView.decorations.from(f),
 });
-
-let SNAP: RuntimeSnapshot | null = null;
-let editorView: EditorView | null = null;
-let isApplyingRemoteDoc = false;
 let lastLoadedFilePath = "";
-let lastLoadedFullContent = "";
-let currentRawFrontmatterBlock = "";
-let currentFrontmatterLineCount = 0;
-let showRawYamlDrawer = false;
-let saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
-
-// ── Unified Stage Mode ("canvas" ⇄ "preview") & Real-Width Content Container Drawer ──
-export type RightDrawerExpandMode = "temporary" | "pinned";
-
-export interface RightDrawerOpenState {
-  stageMode: "canvas" | "preview";
-  drawerState: "closed" | "expanded";
-  isOpen: boolean;
-  expandMode: RightDrawerExpandMode;
-  lastExpandMode: RightDrawerExpandMode;
-  hoverOpen: boolean;
-  hoverClickedInside: boolean;
-}
-
-export type RightDrawerOpenAction =
-  | "hover_enter"
-  | "hover_leave_timeout"
-  | "click_inside"
-  | "click_outside"
-  | "click_toggle_btn"
-  | "expand_from_other"
-  | "set_temporary"
-  | "set_pinned"
-  | "close";
-
-let activeStageMode: "canvas" | "preview" = "canvas";
-let canvasDrawerState: "closed" | "peek" | "expanded" = "expanded";
-let rightDrawerState: RightDrawerOpenState = {
-  stageMode: "canvas",
-  drawerState: "expanded",
-  isOpen: true,
-  expandMode: "temporary",
-  lastExpandMode: "temporary",
-  hoverOpen: false,
-  hoverClickedInside: false,
-};
-let rightDrawerHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
-let suppressRightDrawerHoverUntilLeave = false;
-const RIGHT_DRAWER_STORAGE_KEY = "keystave_right_drawer_state_v2";
-
-// ── Right Document Container width drag (`--drawer-w`, mirrored by `data-drawer-resizable` in the
-//    served markup). Pulling a rail past `DRAWER_EXPAND_AT` expands the drawer live; dragging an
-//    expanded drawer below `DRAWER_MIN_WIDTH` collapses it live back to a rail. Widths live in a
-//    CSS custom property on `#unified-main-stage`, so the rail offsets stay pixel-exact. ──
-const DRAWER_DEFAULT_WIDTH = 560;
-const DRAWER_MIN_WIDTH = 300;
-const DRAWER_MAX_WIDTH = 920;
-const DRAWER_MAX_STAGE_RATIO = 0.72;
-const DRAWER_EXPAND_AT = 360;
-const DRAWER_TUCK_AT = 48;
-const DRAWER_GRIP_HIT_ZONE = 8;
-const DRAWER_RAIL_PEEK_WIDTH = 76;
-const DRAWER_RAIL_CLOSED_WIDTH = 18;
-let canvasDrawerWidth = DRAWER_DEFAULT_WIDTH;
 let isResizingDrawer = false;
-
-// ── Resizable & Collapsible Left Document Sidebar (`#obsidian-sidebar` & `#obsidian-ribbon`) ──
-export type SidebarTabId = "docs" | "entities" | "mutations" | (string & {});
-let pluginHost: KeystavePluginHost | null = null;
-let pluginSpotlightSet: Set<string> | null = null;
 export function getKeystavePluginHost(): KeystavePluginHost | null {
-  return pluginHost;
+  return wb.pluginHost;
 }
-const SIDEBAR_STORAGE_KEY = "keystave_left_sidebar_state_v1";
-const SIDEBAR_MIN_WIDTH = 180;
-const SIDEBAR_MAX_WIDTH = 420;
-const SIDEBAR_DEFAULT_WIDTH = 248;
 let sidebarWidthPx = SIDEBAR_DEFAULT_WIDTH;
-let sidebarPinnedOpen = true;
 let sidebarHoverOpen = false;
 let isResizingSidebar = false;
-let activeSidebarTab: SidebarTabId = "docs";
-
-// ── Authoritative Zero-Gradient Chronograph Timeline State & Smooth Temporal Morph ──
-let timelinePoints: TimelineKeyframePoint[] = [];
-let timelinePlaying = false;
-let timelinePlaybackSpeed = 1.0;
 let timelinePlayTimer: ReturnType<typeof setInterval> | null = null;
-let lastFrameDt = 1 / 60;
-
-export interface NodeTemporalTransitionState {
-  presence: number;
-  pulse: number;
-  accentHex: string;
-}
-
-const nodeTemporalStateMap = new Map<string, NodeTemporalTransitionState>();
-
-// ── 3D Isometric Low-Poly Sandbox vs. 2D Workflow UX + Unified View Presets & Stage Zoom-Through Transition ──
-let activeViewMode: "2d" | "3d" = "3d";
-let activeViewPreset: ViewPresetId = "3d_iso";
-let modeMorph = 1.0; // Smooth 0.0 (2D Workflow UX) <-> 1.0 (3D Low-Poly Sandbox)
-
-export interface ViewDimensionTransitionState {
-  fromMode: "2d" | "3d";
-  toMode: "2d" | "3d";
-  /** Normalized transition progress in `[0.0 .. 1.0]` (`1.0` = settled) */
-  progress: number;
-  isTransitioning: boolean;
-  /** Outgoing layer depth scale around viewport center (`2D->3D` recedes `1.0 -> 0.925`; `3D->2D` expands `1.0 -> 1.075`) */
-  fromScale: number;
-  /** Incoming layer depth scale around viewport center (`2D->3D` descends `1.075 -> 1.0`; `3D->2D` rises `0.925 -> 1.0`) */
-  toScale: number;
-  /** Outgoing layer opacity `[1.0 -> 0.0]` */
-  fromAlpha: number;
-  /** Incoming layer opacity `[0.0 -> 1.0]` */
-  toAlpha: number;
-  /** Mid-transition atmospheric cloud/depth sheen intensity `[0.0 -> 0.14 -> 0.0]` (`sin(π * p)`) */
-  cloudVeilAlpha: number;
-}
-
-export function evaluateViewDimensionTransitionMetrics(
-  fromMode: "2d" | "3d",
-  toMode: "2d" | "3d",
-  rawProgress: number,
-): ViewDimensionTransitionState {
-  const progress = Math.max(0, Math.min(1, Number.isFinite(rawProgress) ? rawProgress : 1));
-  if (fromMode === toMode || progress >= 0.999) {
-    return {
-      fromMode: toMode,
-      toMode,
-      progress: 1.0,
-      isTransitioning: false,
-      fromScale: 1.0,
-      toScale: 1.0,
-      fromAlpha: 0.0,
-      toAlpha: 1.0,
-      cloudVeilAlpha: 0.0,
-    };
-  }
-  const easeOut = 1 - Math.pow(1 - progress, 3);
-  const smoothP = progress * progress * (3 - 2 * progress);
-  const depthDelta = 0.075;
-  // 2D -> 3D dives downward into the 3D diorama (`2D: 1.0 -> 0.925`, `3D: 1.075 -> 1.0`).
-  // 3D -> 2D ascends upward to the 2D workflow blueprint (`3D: 1.0 -> 1.075`, `2D: 0.925 -> 1.0`).
-  const fromScale =
-    toMode === "3d" ? 1.0 - depthDelta * easeOut : 1.0 + depthDelta * easeOut;
-  const toScale =
-    toMode === "3d"
-      ? 1.0 + depthDelta - depthDelta * easeOut
-      : 1.0 - depthDelta + depthDelta * easeOut;
-  const toAlpha = smoothP;
-  const fromAlpha = 1.0 - toAlpha;
-  const cloudVeilAlpha = Math.sin(progress * Math.PI) * 0.14;
-  return {
-    fromMode,
-    toMode,
-    progress,
-    isTransitioning: true,
-    fromScale,
-    toScale,
-    fromAlpha,
-    toAlpha,
-    cloudVeilAlpha,
-  };
-}
-
-export function stepViewDimensionTransition(
-  prev: ViewDimensionTransitionState,
-  targetMode: "2d" | "3d",
-  dt: number,
-  durationSec = 0.3,
-): ViewDimensionTransitionState {
-  const safeDuration = Math.max(0.08, durationSec);
-  const safeDt = Number.isFinite(dt) ? Math.min(1.0, Math.max(0.0, dt)) : 0;
-  if (targetMode !== prev.toMode) {
-    if (prev.isTransitioning && prev.fromMode === targetMode) {
-      // Mid-flight reversal (`2D->3D` reversed to `3D->2D` mid-transition): mirror progress `1 - p`
-      const reversedStart = Math.max(0, Math.min(1, 1.0 - prev.progress));
-      const nextP = Math.min(1.0, reversedStart + safeDt / safeDuration);
-      return evaluateViewDimensionTransitionMetrics(prev.toMode, targetMode, nextP);
-    }
-    const nextP = Math.min(1.0, safeDt / safeDuration);
-    return evaluateViewDimensionTransitionMetrics(prev.toMode, targetMode, nextP);
-  }
-  if (!prev.isTransitioning || prev.progress >= 0.999) {
-    return evaluateViewDimensionTransitionMetrics(targetMode, targetMode, 1.0);
-  }
-  const stepDt = safeDt > 0 ? safeDt : 1 / 60;
-  const nextP = Math.min(1.0, prev.progress + stepDt / safeDuration);
-  return evaluateViewDimensionTransitionMetrics(prev.fromMode, prev.toMode, nextP);
-}
-
-export function computeZoomThroughLayerTransform(
-  basePanX: number,
-  basePanY: number,
-  baseZoom: number,
-  anchorScreenX: number,
-  anchorScreenY: number,
-  layerScale: number,
-): { panX: number; panY: number; zoom: number } {
-  const s = Number.isFinite(layerScale) && layerScale > 0 ? layerScale : 1.0;
-  return {
-    panX: anchorScreenX - (anchorScreenX - basePanX) * s,
-    panY: anchorScreenY - (anchorScreenY - basePanY) * s,
-    zoom: baseZoom * s,
-  };
-}
-
-let viewDimTransitionState: ViewDimensionTransitionState =
-  evaluateViewDimensionTransitionMetrics("3d", "3d", 1.0);
-let transitionOutgoingPanX = 54;
-let transitionOutgoingPanY = 38;
-let transitionOutgoingZoom = 0.92;
-let transitionOutgoingRig: KeystaveCameraRig3D | null = null;
 let offscreenTransitionCanvas: HTMLCanvasElement | null = null;
 let offscreenTransitionCtx: CanvasRenderingContext2D | null = null;
 
 export function getCurrentViewDimensionTransitionState(): ViewDimensionTransitionState {
-  return { ...viewDimTransitionState };
+  return { ...wb.viewDimTransitionState };
 }
-export type CanvasDocScopeMode = "project" | "file";
-let canvasScope: CanvasDocScopeMode = "project";
-let showProjectOverviewDrawer = false;
-let overviewHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
 let lastOverviewRenderSignature = "";
-
-export interface ProjectOverviewOpenState {
-  hoverOpen: boolean;
-  pinnedByClick: boolean;
-  isOpen: boolean;
-}
 
 let projectOverviewState: ProjectOverviewOpenState = {
   hoverOpen: false,
@@ -1584,55 +1355,15 @@ let projectOverviewState: ProjectOverviewOpenState = {
   isOpen: false,
 };
 
-export function stepProjectOverviewOpenState(
-  prev: ProjectOverviewOpenState,
-  action: "hover_enter" | "hover_leave_timeout" | "click_toggle" | "dismiss",
-): ProjectOverviewOpenState {
-  if (action === "hover_enter") {
-    return {
-      hoverOpen: true,
-      pinnedByClick: prev.pinnedByClick,
-      isOpen: true,
-    };
-  }
-  if (action === "hover_leave_timeout") {
-    const nextPinned = prev.pinnedByClick;
-    return {
-      hoverOpen: false,
-      pinnedByClick: nextPinned,
-      isOpen: nextPinned,
-    };
-  }
-  if (action === "click_toggle") {
-    if (prev.pinnedByClick) {
-      return {
-        hoverOpen: false,
-        pinnedByClick: false,
-        isOpen: false,
-      };
-    }
-    return {
-      hoverOpen: true,
-      pinnedByClick: true,
-      isOpen: true,
-    };
-  }
-  return {
-    hoverOpen: false,
-    pinnedByClick: false,
-    isOpen: false,
-  };
-}
-
 function applyProjectOverviewState(
   action: "hover_enter" | "hover_leave_timeout" | "click_toggle" | "dismiss",
 ) {
   projectOverviewState = stepProjectOverviewOpenState(projectOverviewState, action);
-  showProjectOverviewDrawer = projectOverviewState.isOpen;
+  wb.showProjectOverviewDrawer = projectOverviewState.isOpen;
   const overviewBtn = document.getElementById("toggle-project-overview-btn");
   if (overviewBtn) {
-    overviewBtn.classList.toggle("active", showProjectOverviewDrawer);
-    overviewBtn.setAttribute("data-overview-open", showProjectOverviewDrawer ? "true" : "false");
+    overviewBtn.classList.toggle("active", wb.showProjectOverviewDrawer);
+    overviewBtn.setAttribute("data-overview-open", wb.showProjectOverviewDrawer ? "true" : "false");
     overviewBtn.setAttribute(
       "data-overview-pinned",
       projectOverviewState.pinnedByClick ? "true" : "false",
@@ -1641,76 +1372,10 @@ function applyProjectOverviewState(
   renderProjectOverviewDrawer();
 }
 
-export interface BottomDockOpenState {
-  hoverOpen: boolean;
-  pinnedByClick: boolean;
-  isOpen: boolean;
-}
-
-export type BottomDockOpenAction =
-  | "hover_enter"
-  | "hover_leave_timeout"
-  | "click_inside"
-  | "click_outside"
-  | "dismiss";
-
-let bottomDockOpenState: BottomDockOpenState = {
-  hoverOpen: false,
-  pinnedByClick: false,
-  isOpen: false,
-};
-let bottomDockHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
-let activeBottomDockTab = "timeline";
-
-export function stepBottomDockOpenState(
-  prev: BottomDockOpenState,
-  action: BottomDockOpenAction,
-): BottomDockOpenState {
-  if (action === "hover_enter") {
-    return {
-      hoverOpen: true,
-      pinnedByClick: prev.pinnedByClick,
-      isOpen: true,
-    };
-  }
-  if (action === "hover_leave_timeout") {
-    const nextPinned = prev.pinnedByClick;
-    return {
-      hoverOpen: false,
-      pinnedByClick: nextPinned,
-      isOpen: nextPinned,
-    };
-  }
-  if (action === "click_inside") {
-    return {
-      hoverOpen: prev.hoverOpen,
-      pinnedByClick: true,
-      isOpen: true,
-    };
-  }
-  return {
-    hoverOpen: false,
-    pinnedByClick: false,
-    isOpen: false,
-  };
-}
-
-export function resolveBottomDockTabSummary(
-  activeTabId: string,
-  summaries: Record<string, string | null | undefined>,
-): { hasSummary: boolean; summaryText: string } {
-  const raw = summaries[activeTabId];
-  const summaryText = typeof raw === "string" ? raw.trim() : "";
-  return {
-    hasSummary: summaryText.length > 0,
-    summaryText,
-  };
-}
-
 export function setActiveBottomDockTab(tabId: string) {
-  const prevTab = activeBottomDockTab;
+  const prevTab = wb.activeBottomDockTab;
   const normalizedTab = (tabId || "timeline").trim() || "timeline";
-  activeBottomDockTab = normalizedTab;
+  wb.activeBottomDockTab = normalizedTab;
   const dockEl = document.getElementById("aeon-scrubber-dock");
   if (dockEl) {
     dockEl.setAttribute("data-active-dock-tab", normalizedTab);
@@ -1730,7 +1395,7 @@ export function setActiveBottomDockTab(tabId: string) {
       panel.classList.toggle("active", isMatch);
       panel.hidden = !isMatch;
     });
-  if (normalizedTab !== "what-if" && whatIfConfirmPopoverState.isOpen) {
+  if (normalizedTab !== "what-if" && wb.whatIfConfirmPopoverState.isOpen) {
     closeWhatIfConfirmPopover("dismiss");
   }
   const summaryContainer = document.getElementById("bottom-dock-summary");
@@ -1748,103 +1413,34 @@ export function setActiveBottomDockTab(tabId: string) {
     summaryContainer.setAttribute("data-has-summary", matchedHasContent ? "true" : "false");
   }
   if (prevTab !== normalizedTab) {
-    pluginHost?.notifyTabLifecycle("bottomDock.tab", prevTab, "close");
+    wb.pluginHost?.notifyTabLifecycle("bottomDock.tab", prevTab, "close");
   }
-  pluginHost?.notifyTabLifecycle("bottomDock.tab", normalizedTab, "open");
-  pluginHost?.notifyTabLifecycle("bottomDock.tab", normalizedTab, "activate");
-  pluginHost?.refreshActiveDynamicPanels();
+  wb.pluginHost?.notifyTabLifecycle("bottomDock.tab", normalizedTab, "open");
+  wb.pluginHost?.notifyTabLifecycle("bottomDock.tab", normalizedTab, "activate");
+  wb.pluginHost?.refreshActiveDynamicPanels();
 }
 
 function applyBottomDockOpenState(action: BottomDockOpenAction) {
-  bottomDockOpenState = stepBottomDockOpenState(bottomDockOpenState, action);
-  if (!bottomDockOpenState.isOpen && whatIfConfirmPopoverState.isOpen) {
+  wb.bottomDockOpenState = stepBottomDockOpenState(wb.bottomDockOpenState, action);
+  if (!wb.bottomDockOpenState.isOpen && wb.whatIfConfirmPopoverState.isOpen) {
     closeWhatIfConfirmPopover("dismiss");
   }
   const dockEl = document.getElementById("aeon-scrubber-dock");
   if (dockEl) {
-    dockEl.setAttribute("data-dock-open", bottomDockOpenState.isOpen ? "true" : "false");
+    dockEl.setAttribute("data-dock-open", wb.bottomDockOpenState.isOpen ? "true" : "false");
     dockEl.setAttribute(
       "data-dock-pinned",
-      bottomDockOpenState.pinnedByClick ? "true" : "false",
+      wb.bottomDockOpenState.pinnedByClick ? "true" : "false",
     );
   }
   const graphPane = document.getElementById("obsidian-graph-pane");
   if (graphPane) {
-    graphPane.setAttribute("data-bottom-dock-open", bottomDockOpenState.isOpen ? "true" : "false");
+    graphPane.setAttribute("data-bottom-dock-open", wb.bottomDockOpenState.isOpen ? "true" : "false");
   }
-  if (!bottomDockOpenState.isOpen) {
+  if (!wb.bottomDockOpenState.isOpen) {
     document.getElementById("timeline-hover-popover")?.classList.remove("visible");
   }
 }
-
-export function toggleCanvasDocScope(current: CanvasDocScopeMode): CanvasDocScopeMode {
-  return current === "project" ? "file" : "project";
-}
-
-export function resolveActiveCanvasDocMatch(
-  activeFilePath: string,
-  vaultFiles: Array<{ id: string; rel_path: string; kind?: string }>,
-  fallbackCaseId?: string | null,
-): { activeRelPath: string; activeCaseId: string } {
-  const cleanPath = (activeFilePath || "").trim();
-  const stem = cleanPath
-    .replace(/^cases\//, "")
-    .replace(/^principles\//, "")
-    .replace(/^sources\//, "")
-    .replace(/\.md$/, "");
-  const directMatch = vaultFiles.find(
-    (f) => f.kind !== "source" && (f.rel_path === cleanPath || f.id === stem),
-  );
-  if (directMatch) {
-    return { activeRelPath: directMatch.rel_path, activeCaseId: directMatch.id };
-  }
-  if (fallbackCaseId) {
-    const fb = vaultFiles.find(
-      (f) => f.kind !== "source" && (f.id === fallbackCaseId || f.rel_path === fallbackCaseId),
-    );
-    if (fb) {
-      return { activeRelPath: fb.rel_path, activeCaseId: fb.id };
-    }
-  }
-  const firstCanvasDoc = vaultFiles.find((f) => f.kind !== "source");
-  return {
-    activeRelPath: firstCanvasDoc?.rel_path ?? cleanPath,
-    activeCaseId: firstCanvasDoc?.id ?? stem,
-  };
-}
-
-export function evaluateCanvasDocScopeItem(
-  scope: CanvasDocScopeMode,
-  itemCaseId: string,
-  itemRelPath: string | undefined,
-  activeFilePath: string,
-  vaultFiles: Array<{ id: string; rel_path: string; kind?: string }>,
-  fallbackCaseId?: string | null,
-): {
-  isActiveDoc: boolean;
-  isDimmedOtherDoc: boolean;
-  isSelectable: boolean;
-} {
-  const { activeRelPath, activeCaseId } = resolveActiveCanvasDocMatch(
-    activeFilePath,
-    vaultFiles,
-    fallbackCaseId,
-  );
-  const isActiveDoc =
-    (Boolean(itemRelPath) && itemRelPath === activeRelPath) || itemCaseId === activeCaseId;
-  const isDimmedOtherDoc = scope === "file" && !isActiveDoc;
-  const isSelectable = !isDimmedOtherDoc;
-  return {
-    isActiveDoc,
-    isDimmedOtherDoc,
-    isSelectable,
-  };
-}
-
-// ── Multi-Layout Algorithm, Edge/Particle Anti-Fatigue Mode, & 3D Territory Padding ──
-let activeLayoutAlgo: LayoutAlgorithmId = "dag_layered";
-let activeEdgeIntensity: EdgeIntensityMode = "focus_reactive";
-let activeTerritoryPadding: TerritoryPaddingMode = "spacious";
 let sidebarMutationExpanded = false;
 
 // Smoothly interpolated world-space positions for nodes and territories when switching layout algorithms
@@ -1857,8 +1453,6 @@ const animatedTerritoryBoundsMap = new Map<
 // ── Item 4: Free Node & Territory Dragging + Automatic Persistence of Custom Layout Positions ──
 const CUSTOM_POS_STORAGE_KEY = "keystave_custom_node_positions_v1";
 const CUSTOM_TERRITORY_OFFSET_STORAGE_KEY = "keystave_custom_territory_offsets_v1";
-const customNodePosMap = new Map<string, { wx: number; wy: number }>();
-const customTerritoryOffsetMap = new Map<string, { dx: number; dy: number }>();
 
 function loadCustomNodePositionsFromStorage() {
   try {
@@ -1868,7 +1462,7 @@ function loadCustomNodePositionsFromStorage() {
       const parsed = JSON.parse(raw) as Record<string, { wx: number; wy: number }>;
       for (const [k, v] of Object.entries(parsed)) {
         if (v && typeof v.wx === "number" && typeof v.wy === "number") {
-          customNodePosMap.set(k, { wx: v.wx, wy: v.wy });
+          wb.customNodePosMap.set(k, { wx: v.wx, wy: v.wy });
         }
       }
     }
@@ -1877,7 +1471,7 @@ function loadCustomNodePositionsFromStorage() {
       const parsedTerr = JSON.parse(rawTerr) as Record<string, { dx: number; dy: number }>;
       for (const [k, v] of Object.entries(parsedTerr)) {
         if (v && typeof v.dx === "number" && typeof v.dy === "number") {
-          customTerritoryOffsetMap.set(k, { dx: v.dx, dy: v.dy });
+          wb.customTerritoryOffsetMap.set(k, { dx: v.dx, dy: v.dy });
         }
       }
     }
@@ -1890,13 +1484,13 @@ function saveCustomNodePositionsToStorage() {
   try {
     if (typeof window === "undefined" || !window.localStorage) return;
     const obj: Record<string, { wx: number; wy: number }> = {};
-    for (const [k, v] of customNodePosMap.entries()) {
+    for (const [k, v] of wb.customNodePosMap.entries()) {
       obj[k] = v;
     }
     window.localStorage.setItem(CUSTOM_POS_STORAGE_KEY, JSON.stringify(obj));
 
     const terrObj: Record<string, { dx: number; dy: number }> = {};
-    for (const [k, v] of customTerritoryOffsetMap.entries()) {
+    for (const [k, v] of wb.customTerritoryOffsetMap.entries()) {
       terrObj[k] = v;
     }
     window.localStorage.setItem(CUSTOM_TERRITORY_OFFSET_STORAGE_KEY, JSON.stringify(terrObj));
@@ -1910,13 +1504,13 @@ export function getCustomNodePosKey(
   branchId: string,
   mode: "2d" | "3d",
 ): string {
-  const projId = SNAP?.active_project_id ?? "default";
-  return `${projId}::${activeLayoutAlgo}::${mode}::${cleanNodeId}::${branchId}`;
+  const projId = wb.SNAP?.active_project_id ?? "default";
+  return `${projId}::${wb.activeLayoutAlgo}::${mode}::${cleanNodeId}::${branchId}`;
 }
 
 export function getCustomTerritoryOffsetKey(caseId: string, mode: "2d" | "3d"): string {
-  const projId = SNAP?.active_project_id ?? "default";
-  return `${projId}::${activeLayoutAlgo}::${mode}::${caseId}`;
+  const projId = wb.SNAP?.active_project_id ?? "default";
+  return `${projId}::${wb.activeLayoutAlgo}::${mode}::${caseId}`;
 }
 
 export interface TerritoryDragSnapshot {
@@ -1940,8 +1534,8 @@ export function applyTerritoryDragDelta(
   snapshot: TerritoryDragSnapshot,
   dWx: number,
   dWy: number,
-  territoryOffsetMap: Map<string, { dx: number; dy: number }> = customTerritoryOffsetMap,
-  nodePosMap: Map<string, { wx: number; wy: number }> = customNodePosMap,
+  territoryOffsetMap: Map<string, { dx: number; dy: number }> = wb.customTerritoryOffsetMap,
+  nodePosMap: Map<string, { wx: number; wy: number }> = wb.customNodePosMap,
 ): { nextOffsetDx: number; nextOffsetDy: number } {
   const roundedDx = Math.round(dWx);
   const roundedDy = Math.round(dWy);
@@ -2114,47 +1708,24 @@ export function hitTestSwimlaneHeaderBox(
 }
 
 export function resetCustomDraggedPositions(announce = true) {
-  const projId = SNAP?.active_project_id ?? "default";
-  const prefix = `${projId}::${activeLayoutAlgo}::`;
-  for (const key of Array.from(customNodePosMap.keys())) {
+  const projId = wb.SNAP?.active_project_id ?? "default";
+  const prefix = `${projId}::${wb.activeLayoutAlgo}::`;
+  for (const key of Array.from(wb.customNodePosMap.keys())) {
     if (key.startsWith(prefix)) {
-      customNodePosMap.delete(key);
+      wb.customNodePosMap.delete(key);
     }
   }
-  for (const key of Array.from(customTerritoryOffsetMap.keys())) {
+  for (const key of Array.from(wb.customTerritoryOffsetMap.keys())) {
     if (key.startsWith(prefix)) {
-      customTerritoryOffsetMap.delete(key);
+      wb.customTerritoryOffsetMap.delete(key);
     }
   }
   saveCustomNodePositionsToStorage();
-  cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.7);
+  wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.7);
   if (announce) {
     showToast(t("layout.resetCustom"), "LAYOUT");
   }
 }
-
-// Camera-motion energy [0.0 .. 1.0] for 3D camera-reactive edge & particle reveal/fade micro-animation
-let cameraMotionEnergy = 0.0;
-
-// ── Item 5: Single-Node Selection vs Shift+Click Multi-Selection & Detail Card Pinning ──
-// - Hovering (`hoveredNodeId`) floats & previews that single node's expanded detail card; moving the pointer away
-//   automatically closes the detail card unless the node was pinned via `Shift + Click`.
-// - Normal Click (`!shiftKey`) selects ONLY that single node (`selectedNodeIds = {id}`) and its direct incident
-//   edges/particles without permanently pinning the expanded detail card after hover leaves (`pinnedDetailNodeIds = {}`).
-// - `Shift + Click` (`shiftKey`) performs Multi-Selection (`多选`): adds/toggles the clicked node in `selectedNodeIds`
-//   AND pins all selected nodes' expanded detail cards open (`pinnedDetailNodeIds`), NEVER lighting up unselected nodes!
-let focusedNodeId: string | null = null;
-let focusedChainMode = false;
-const selectedNodeIds = new Set<string>();
-const pinnedDetailNodeIds = new Set<string>();
-let hoveredNodeId: string | null = null;
-let hoveredTerritoryId: string | null = null;
-let hoveredTerritoryHeaderId: string | null = null;
-let hoveredSwimlaneHeaderKey: string | null = null;
-let activelyDraggedSwimlaneKey: string | null = null;
-let hoveredSourceChipKey: string | null = null;
-let hoveredWhatIfChipKey: string | null = null;
-let hoveredPluginChipKey: string | null = null;
 
 export interface CanvasNodeSelectionState {
   selectedNodeIds: string[];
@@ -2221,29 +1792,29 @@ export function applyCanvasNodeSelection(
 
 function getCurrentCanvasSelectionState(): CanvasNodeSelectionState {
   return {
-    selectedNodeIds: Array.from(selectedNodeIds),
-    pinnedDetailNodeIds: Array.from(pinnedDetailNodeIds),
-    focusedNodeId,
+    selectedNodeIds: Array.from(wb.selectedNodeIds),
+    pinnedDetailNodeIds: Array.from(wb.pinnedDetailNodeIds),
+    focusedNodeId: wb.focusedNodeId,
   };
 }
 
 function syncCanvasSelectionState(next: CanvasNodeSelectionState) {
-  selectedNodeIds.clear();
+  wb.selectedNodeIds.clear();
   for (const id of next.selectedNodeIds) {
-    selectedNodeIds.add(id.replace(/^#/, ""));
+    wb.selectedNodeIds.add(id.replace(/^#/, ""));
   }
-  pinnedDetailNodeIds.clear();
+  wb.pinnedDetailNodeIds.clear();
   for (const id of next.pinnedDetailNodeIds) {
-    pinnedDetailNodeIds.add(id.replace(/^#/, ""));
+    wb.pinnedDetailNodeIds.add(id.replace(/^#/, ""));
   }
-  focusedNodeId = next.focusedNodeId ? next.focusedNodeId.replace(/^#/, "") : null;
-  focusedChainMode = pinnedDetailNodeIds.size > 0;
-  if (pluginHost) {
-    const selNode = focusedNodeId
-      ? (SNAP?.scene.nodes.find((n) => n.node_id.replace(/^#/, "") === focusedNodeId) ?? null)
+  wb.focusedNodeId = next.focusedNodeId ? next.focusedNodeId.replace(/^#/, "") : null;
+  wb.focusedChainMode = wb.pinnedDetailNodeIds.size > 0;
+  if (wb.pluginHost) {
+    const selNode = wb.focusedNodeId
+      ? (wb.SNAP?.scene.nodes.find((n) => n.node_id.replace(/^#/, "") === wb.focusedNodeId) ?? null)
       : null;
-    pluginHost.emitNodeSelect(Array.from(selectedNodeIds), selNode);
-    pluginHost.refreshActiveDynamicPanels();
+    wb.pluginHost.emitNodeSelect(Array.from(wb.selectedNodeIds), selNode);
+    wb.pluginHost.refreshActiveDynamicPanels();
   }
 }
 
@@ -2905,60 +2476,12 @@ function createEdgeGradientOrColor(
   grad.addColorStop(1.0, hexToRgba(endHex, a1));
   return grad;
 }
-const nodeHoverLiftMap = new Map<string, number>();
-const nodeSpotlightMixMap = new Map<string, number>();
-const nodeEmphasisMixMap = new Map<string, number>();
-const nodeInfoExpandMap = new Map<string, number>();
-const edgeHighlightMixMap = new Map<string, number>();
-const edgeParticleMixMap = new Map<string, number>();
-const territoryFocusAlphaMap = new Map<string, number>();
 
 // Memoized CJK text wrapping cache in logical world units -> 100% eliminates zoom text jitter!
 const textWrapCache = new Map<string, string[]>();
 
-// Critically damped spring camera state + 2.5D/3D Sandbox Orbit Yaw / Pitch
-let panX = 54;
-let panY = 38;
-let targetPanX = 54;
-let targetPanY = 38;
-let panVelX = 0;
-let panVelY = 0;
-let zoom = 0.92;
-let targetZoom = 0.92;
-let logZoomVelocity = 0;
-let zoomAnchorScreenX = 640;
-let zoomAnchorScreenY = 400;
-let zoomPivotAroundCursor = true;
-let isCameraResettingOrbit = false;
-let orbitPivotLock: {
-  wx: number;
-  wy: number;
-  wz: number;
-  anchorScreenX: number;
-  anchorScreenY: number;
-} | null = null;
-
-let cameraYaw = -0.14;
-let targetCameraYaw = -0.14;
-let cameraPitch = 0.72;
-let targetCameraPitch = 0.72;
-
 // ── Canvas Camera Viewport Persistence (`panX`, `panY`, `zoom`, 3D Orbit, View Mode & Layout) ──
 const CANVAS_VIEWPORT_STORAGE_KEY = "keystave_canvas_viewport_state_v1";
-
-export interface CanvasViewportPersistedState {
-  panX: number;
-  panY: number;
-  zoom: number;
-  cameraYaw: number;
-  cameraPitch: number;
-  viewMode: "2d" | "3d";
-  viewPreset: ViewPresetId;
-  layoutAlgo: LayoutAlgorithmId;
-}
-
-const persistedProjectViewportMap = new Map<string, CanvasViewportPersistedState>();
-let lastRestoredViewportProjectId: string | null = null;
 
 /**
  * Computes the exact settled camera state `(panX, panY, zoom, cameraYaw, cameraPitch, viewMode, viewPreset, layoutAlgo)`.
@@ -2967,78 +2490,76 @@ let lastRestoredViewportProjectId: string | null = null;
  * persists the exact final destination at `targetZoom` with 0.00px drift.
  */
 export function getCurrentSettledCanvasViewportState(): CanvasViewportPersistedState {
-  const safeZoom = Math.max(0.1, Math.min(2.1, Number.isFinite(targetZoom) ? targetZoom : 0.92));
-  let settledPanX = Number.isFinite(targetPanX) ? targetPanX : 54;
-  let settledPanY = Number.isFinite(targetPanY) ? targetPanY : 38;
+  const safeZoom = Math.max(0.1, Math.min(2.1, Number.isFinite(wb.targetZoom) ? wb.targetZoom : 0.92));
+  let settledPanX = Number.isFinite(wb.targetPanX) ? wb.targetPanX : 54;
+  let settledPanY = Number.isFinite(wb.targetPanY) ? wb.targetPanY : 38;
   if (
-    zoomPivotAroundCursor &&
-    Number.isFinite(zoom) &&
-    zoom > 1e-4 &&
-    Math.abs(safeZoom - zoom) > 1e-6
+    wb.zoomPivotAroundCursor &&
+    Number.isFinite(wb.zoom) &&
+    wb.zoom > 1e-4 &&
+    Math.abs(safeZoom - wb.zoom) > 1e-6
   ) {
-    const ratio = safeZoom / zoom;
-    settledPanX = zoomAnchorScreenX - (zoomAnchorScreenX - settledPanX) * ratio;
-    settledPanY = zoomAnchorScreenY - (zoomAnchorScreenY - settledPanY) * ratio;
+    const ratio = safeZoom / wb.zoom;
+    settledPanX = wb.zoomAnchorScreenX - (wb.zoomAnchorScreenX - settledPanX) * ratio;
+    settledPanY = wb.zoomAnchorScreenY - (wb.zoomAnchorScreenY - settledPanY) * ratio;
   }
   const safePitch = Math.max(
     0.38,
-    Math.min(0.95, Number.isFinite(targetCameraPitch) ? targetCameraPitch : 0.72),
+    Math.min(0.95, Number.isFinite(wb.targetCameraPitch) ? wb.targetCameraPitch : 0.72),
   );
-  const safeYaw = Number.isFinite(targetCameraYaw) ? targetCameraYaw : -0.14;
+  const safeYaw = Number.isFinite(wb.targetCameraYaw) ? wb.targetCameraYaw : -0.14;
   return {
     panX: Math.round(settledPanX * 100) / 100,
     panY: Math.round(settledPanY * 100) / 100,
     zoom: Math.round(safeZoom * 10000) / 10000,
     cameraYaw: Math.round(safeYaw * 10000) / 10000,
     cameraPitch: Math.round(safePitch * 10000) / 10000,
-    viewMode: activeViewMode,
-    viewPreset: activeViewPreset,
-    layoutAlgo: activeLayoutAlgo,
+    viewMode: wb.activeViewMode,
+    viewPreset: wb.activeViewPreset,
+    layoutAlgo: wb.activeLayoutAlgo,
   };
 }
-
-export let pendingPersistedPluginLayoutAlgo: string | null = null;
 
 export function applyPersistedCanvasViewportState(
   state: Partial<CanvasViewportPersistedState>,
 ): CanvasViewportPersistedState {
   if (typeof state.panX === "number" && Number.isFinite(state.panX)) {
-    panX = state.panX;
-    targetPanX = state.panX;
-    panVelX = 0;
+    wb.panX = state.panX;
+    wb.targetPanX = state.panX;
+    wb.panVelX = 0;
   }
   if (typeof state.panY === "number" && Number.isFinite(state.panY)) {
-    panY = state.panY;
-    targetPanY = state.panY;
-    panVelY = 0;
+    wb.panY = state.panY;
+    wb.targetPanY = state.panY;
+    wb.panVelY = 0;
   }
   if (typeof state.zoom === "number" && Number.isFinite(state.zoom)) {
     const clampedZoom = Math.max(0.1, Math.min(2.1, state.zoom));
-    zoom = clampedZoom;
-    targetZoom = clampedZoom;
-    logZoomVelocity = 0;
+    wb.zoom = clampedZoom;
+    wb.targetZoom = clampedZoom;
+    wb.logZoomVelocity = 0;
   }
   if (typeof state.cameraYaw === "number" && Number.isFinite(state.cameraYaw)) {
-    cameraYaw = state.cameraYaw;
-    targetCameraYaw = state.cameraYaw;
+    wb.cameraYaw = state.cameraYaw;
+    wb.targetCameraYaw = state.cameraYaw;
   }
   if (typeof state.cameraPitch === "number" && Number.isFinite(state.cameraPitch)) {
     const clampedPitch = Math.max(0.38, Math.min(0.95, state.cameraPitch));
-    cameraPitch = clampedPitch;
-    targetCameraPitch = clampedPitch;
+    wb.cameraPitch = clampedPitch;
+    wb.targetCameraPitch = clampedPitch;
   }
   if (state.viewMode === "2d" || state.viewMode === "3d") {
-    activeViewMode = state.viewMode;
-    modeMorph = activeViewMode === "3d" ? 1.0 : 0.0;
-    viewDimTransitionState = evaluateViewDimensionTransitionMetrics(
-      activeViewMode,
-      activeViewMode,
+    wb.activeViewMode = state.viewMode;
+    wb.modeMorph = wb.activeViewMode === "3d" ? 1.0 : 0.0;
+    wb.viewDimTransitionState = evaluateViewDimensionTransitionMetrics(
+      wb.activeViewMode,
+      wb.activeViewMode,
       1.0,
     );
   }
-  transitionOutgoingPanX = panX;
-  transitionOutgoingPanY = panY;
-  transitionOutgoingZoom = zoom;
+  wb.transitionOutgoingPanX = wb.panX;
+  wb.transitionOutgoingPanY = wb.panY;
+  wb.transitionOutgoingZoom = wb.zoom;
   if (
     state.viewPreset === "2d_workflow" ||
     state.viewPreset === "3d_iso" ||
@@ -3046,7 +2567,7 @@ export function applyPersistedCanvasViewportState(
     state.viewPreset === "3d_west" ||
     state.viewPreset === "3d_top"
   ) {
-    activeViewPreset = state.viewPreset;
+    wb.activeViewPreset = state.viewPreset;
   }
   if (state.layoutAlgo) {
     if (
@@ -3054,21 +2575,21 @@ export function applyPersistedCanvasViewportState(
       state.layoutAlgo === "chronological" ||
       state.layoutAlgo === "radial_hub" ||
       state.layoutAlgo === "compact_matrix" ||
-      Boolean(pluginHost?.slots.map("canvas.layout").has(state.layoutAlgo))
+      Boolean(wb.pluginHost?.slots.map("canvas.layout").has(state.layoutAlgo))
     ) {
-      activeLayoutAlgo = state.layoutAlgo;
-      pendingPersistedPluginLayoutAlgo = null;
+      wb.activeLayoutAlgo = state.layoutAlgo;
+      wb.pendingPersistedPluginLayoutAlgo = null;
     } else {
-      pendingPersistedPluginLayoutAlgo = state.layoutAlgo;
+      wb.pendingPersistedPluginLayoutAlgo = state.layoutAlgo;
     }
   }
-  orbitPivotLock = null;
-  isCameraResettingOrbit = false;
-  activeSandboxCameraRig = new KeystaveCameraRig3D({
-    yaw: cameraYaw,
-    pitch: cameraPitch,
-    lookAtX: activeSandboxLookAtX,
-    lookAtY: activeSandboxLookAtY,
+  wb.orbitPivotLock = null;
+  wb.isCameraResettingOrbit = false;
+  wb.activeSandboxCameraRig = new KeystaveCameraRig3D({
+    yaw: wb.cameraYaw,
+    pitch: wb.cameraPitch,
+    lookAtX: wb.activeSandboxLookAtX,
+    lookAtY: wb.activeSandboxLookAtY,
     orthoBlend: 0.42,
     aspectRatio: 16 / 9,
   });
@@ -3076,13 +2597,13 @@ export function applyPersistedCanvasViewportState(
   if (typeof document !== "undefined") {
     const zoomLabel = document.getElementById("canvas-zoom-label");
     if (zoomLabel) {
-      zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+      zoomLabel.textContent = `${Math.round(wb.zoom * 100)}%`;
     }
     const settingsLayoutSelect = document.getElementById(
       "settings-layout-select",
     ) as HTMLSelectElement | null;
     if (settingsLayoutSelect) {
-      settingsLayoutSelect.value = activeLayoutAlgo;
+      settingsLayoutSelect.value = wb.activeLayoutAlgo;
     }
     syncUnifiedToolbarDropdownUi();
   }
@@ -3091,12 +2612,12 @@ export function applyPersistedCanvasViewportState(
 
 export function saveCanvasViewportStateToStorage(projectId?: string): CanvasViewportPersistedState {
   const state = getCurrentSettledCanvasViewportState();
-  const projId = projectId ?? SNAP?.active_project_id ?? lastRestoredViewportProjectId ?? "default";
-  persistedProjectViewportMap.set(projId, state);
+  const projId = projectId ?? wb.SNAP?.active_project_id ?? wb.lastRestoredViewportProjectId ?? "default";
+  wb.persistedProjectViewportMap.set(projId, state);
   try {
     if (typeof window !== "undefined" && window.localStorage) {
       const byProjectObj: Record<string, CanvasViewportPersistedState> = {};
-      for (const [k, v] of persistedProjectViewportMap.entries()) {
+      for (const [k, v] of wb.persistedProjectViewportMap.entries()) {
         byProjectObj[k] = v;
       }
       window.localStorage.setItem(
@@ -3127,7 +2648,7 @@ export function loadCanvasViewportStateFromStorage(
         if (parsed.byProject && typeof parsed.byProject === "object") {
           for (const [k, v] of Object.entries(parsed.byProject)) {
             if (v && typeof v.panX === "number" && typeof v.panY === "number" && typeof v.zoom === "number") {
-              persistedProjectViewportMap.set(k, {
+              wb.persistedProjectViewportMap.set(k, {
                 panX: v.panX,
                 panY: v.panY,
                 zoom: v.zoom,
@@ -3140,10 +2661,10 @@ export function loadCanvasViewportStateFromStorage(
             }
           }
         }
-        const targetId = projectId ?? SNAP?.active_project_id;
-        if (targetId && persistedProjectViewportMap.has(targetId)) {
-          lastRestoredViewportProjectId = targetId;
-          return applyPersistedCanvasViewportState(persistedProjectViewportMap.get(targetId)!);
+        const targetId = projectId ?? wb.SNAP?.active_project_id;
+        if (targetId && wb.persistedProjectViewportMap.has(targetId)) {
+          wb.lastRestoredViewportProjectId = targetId;
+          return applyPersistedCanvasViewportState(wb.persistedProjectViewportMap.get(targetId)!);
         }
         if (!targetId && parsed.lastActive && typeof parsed.lastActive.zoom === "number") {
           return applyPersistedCanvasViewportState(parsed.lastActive);
@@ -3153,10 +2674,10 @@ export function loadCanvasViewportStateFromStorage(
   } catch {
     // Ignore storage read errors
   }
-  const fallbackId = projectId ?? SNAP?.active_project_id;
-  if (fallbackId && persistedProjectViewportMap.has(fallbackId)) {
-    lastRestoredViewportProjectId = fallbackId;
-    return applyPersistedCanvasViewportState(persistedProjectViewportMap.get(fallbackId)!);
+  const fallbackId = projectId ?? wb.SNAP?.active_project_id;
+  if (fallbackId && wb.persistedProjectViewportMap.has(fallbackId)) {
+    wb.lastRestoredViewportProjectId = fallbackId;
+    return applyPersistedCanvasViewportState(wb.persistedProjectViewportMap.get(fallbackId)!);
   }
   return null;
 }
@@ -3167,17 +2688,17 @@ export function restoreOrFitProjectCanvasViewport(
   overrideViewportH?: number,
 ): CanvasViewportPersistedState {
   const existing =
-    persistedProjectViewportMap.get(projectId) ?? loadCanvasViewportStateFromStorage(projectId);
+    wb.persistedProjectViewportMap.get(projectId) ?? loadCanvasViewportStateFromStorage(projectId);
   if (existing) {
-    lastRestoredViewportProjectId = projectId;
+    wb.lastRestoredViewportProjectId = projectId;
     return applyPersistedCanvasViewportState(existing);
   }
-  lastRestoredViewportProjectId = projectId;
+  wb.lastRestoredViewportProjectId = projectId;
   resetCameraViewAndFit(true, overrideViewportW, overrideViewportH);
   // Snap immediately on first project visit so saved state reflects the centered fit
-  panX = targetPanX;
-  panY = targetPanY;
-  zoom = targetZoom;
+  wb.panX = wb.targetPanX;
+  wb.panY = wb.targetPanY;
+  wb.zoom = wb.targetZoom;
   return saveCanvasViewportStateToStorage(projectId);
 }
 
@@ -3204,162 +2725,53 @@ export function setHeadlessTestSnapshot(
   drawerState: "closed" | "peek" | "expanded";
   bottomDockOpen: boolean;
 } {
-  SNAP = snap;
+  wb.SNAP = snap;
   if (options?.clearPersistedProjectId) {
-    persistedProjectViewportMap.delete(options.clearPersistedProjectId);
-    if (lastRestoredViewportProjectId === options.clearPersistedProjectId) {
-      lastRestoredViewportProjectId = null;
+    wb.persistedProjectViewportMap.delete(options.clearPersistedProjectId);
+    if (wb.lastRestoredViewportProjectId === options.clearPersistedProjectId) {
+      wb.lastRestoredViewportProjectId = null;
     }
   }
   if (typeof options?.showAllWhatIf === "boolean") {
-    showAllWhatIfBranches = options.showAllWhatIf;
+    wb.showAllWhatIfBranches = options.showAllWhatIf;
   } else if (snap === null) {
-    showAllWhatIfBranches = false;
+    wb.showAllWhatIfBranches = false;
   }
   if (typeof options?.drawerExpanded === "boolean") {
-    activeStageMode = "canvas";
-    canvasDrawerState = options.drawerExpanded ? "expanded" : "closed";
+    wb.activeStageMode = "canvas";
+    wb.canvasDrawerState = options.drawerExpanded ? "expanded" : "closed";
   } else if (snap === null) {
-    canvasDrawerState = "closed";
+    wb.canvasDrawerState = "closed";
   }
   if (typeof options?.drawerWidth === "number") {
-    canvasDrawerWidth = options.drawerWidth;
+    wb.canvasDrawerWidth = options.drawerWidth;
   }
   if (typeof options?.bottomDockOpen === "boolean") {
-    bottomDockOpenState = {
+    wb.bottomDockOpenState = {
       hoverOpen: options.bottomDockOpen,
       pinnedByClick: options.bottomDockOpen,
       isOpen: options.bottomDockOpen,
     };
   } else if (snap === null) {
-    bottomDockOpenState = { hoverOpen: false, pinnedByClick: false, isOpen: false };
+    wb.bottomDockOpenState = { hoverOpen: false, pinnedByClick: false, isOpen: false };
   }
   if (options?.canvasScopeMode) {
-    canvasScope = options.canvasScopeMode;
+    wb.canvasScope = options.canvasScopeMode;
   } else if (snap === null) {
-    canvasScope = "project";
+    wb.canvasScope = "project";
   }
   if (options?.viewMode === "2d" || options?.viewMode === "3d") {
-    activeViewMode = options.viewMode;
-    activeViewPreset = options.viewMode === "2d" ? "2d_workflow" : "3d_iso";
+    wb.activeViewMode = options.viewMode;
+    wb.activeViewPreset = options.viewMode === "2d" ? "2d_workflow" : "3d_iso";
   }
   return {
-    canvasScope,
-    viewMode: activeViewMode,
-    showAllWhatIf: showAllWhatIfBranches,
-    drawerState: canvasDrawerState,
-    bottomDockOpen: bottomDockOpenState.isOpen,
+    canvasScope: wb.canvasScope,
+    viewMode: wb.activeViewMode,
+    showAllWhatIf: wb.showAllWhatIfBranches,
+    drawerState: wb.canvasDrawerState,
+    bottomDockOpen: wb.bottomDockOpenState.isOpen,
   };
 }
-
-interface WorldNodeHitBox {
-  node_id: string;
-  branch_id: string;
-  case_id: string;
-  line_number: number;
-  nodeWx: number;
-  nodeWy: number;
-  wx: number;
-  wy: number;
-  ww: number;
-  wh: number;
-  isActiveDoc: boolean;
-  isSelectable: boolean;
-}
-
-export interface WorldSourceChipHitBox {
-  key: string;
-  node_id: string;
-  case_id: string;
-  raw_source: string;
-  rel_path: string;
-  label: string;
-  wx: number;
-  wy: number;
-  ww: number;
-  wh: number;
-}
-
-export interface WorldWhatIfChipHitBox {
-  key: string;
-  node_id: string;
-  branch_id: string;
-  action: "switch-branch" | "switch-main" | "create-branch" | "append-step";
-  wx: number;
-  wy: number;
-  ww: number;
-  wh: number;
-}
-
-export interface WorldPluginChipHitBox {
-  key: string;
-  chip_id: string;
-  node_id: string;
-  wx: number;
-  wy: number;
-  ww: number;
-  wh: number;
-  onActivate: () => void | Promise<void>;
-}
-
-export interface WorldSwimlaneHeaderHitBox {
-  key: string;
-  case_id: string;
-  branch_id: string;
-  pivot_node_id: string;
-  wx: number;
-  wy: number;
-  ww: number;
-  wh: number;
-  isSelectable?: boolean;
-  headerOriginX?: number;
-  headerOriginY?: number;
-  headerTx?: number;
-  headerTy?: number;
-  headerBx?: number;
-  headerBy?: number;
-  headerLocalMinX?: number;
-  headerLocalMaxX?: number;
-  headerLocalMinY?: number;
-  headerLocalMaxY?: number;
-}
-
-interface WorldTerritoryHitBox {
-  case_id: string;
-  rel_path: string;
-  title: string;
-  wx: number;
-  wy: number;
-  ww: number;
-  wh: number;
-  headerWx: number;
-  headerWy: number;
-  headerWw: number;
-  headerWh: number;
-  headerOriginX?: number;
-  headerOriginY?: number;
-  headerTx?: number;
-  headerTy?: number;
-  headerBx?: number;
-  headerBy?: number;
-  headerLocalMinX?: number;
-  headerLocalMaxX?: number;
-  headerLocalMinY?: number;
-  headerLocalMaxY?: number;
-  groundMinX?: number;
-  groundMinY?: number;
-  groundMaxX?: number;
-  groundMaxY?: number;
-  isActiveDoc: boolean;
-  isSelectable: boolean;
-}
-
-let renderedNodeHitBoxes: WorldNodeHitBox[] = [];
-let renderedSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
-let renderedWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
-let renderedPluginChipHitBoxes: WorldPluginChipHitBox[] = [];
-let renderedSwimlaneHeaderHitBoxes: WorldSwimlaneHeaderHitBox[] = [];
-let renderedTerritoryHitBoxes: WorldTerritoryHitBox[] = [];
 let gimbalHitRect = { x: 0, y: 0, r: 30 };
 
 // ── Item 1: Instant Floating Sidebar Hover Tooltip for Full Titles ──
@@ -3443,149 +2855,6 @@ export function isNativeTauriWindow(): boolean {
   return getTauriInvoke() !== null;
 }
 
-export interface SystemTrayRuntimeUiState {
-  runtimeMode: AppRuntimeMode;
-  trayMenuOpen: boolean;
-  desktopShellReleased: boolean;
-  closeToTrayEnabled: boolean;
-  gpuRenderingSuspended: boolean;
-  workbenchWindowVisible: boolean;
-  activeProjectId: string;
-  mcpProjectScope: string;
-  trayIconStatusMode: TrayIconStatusMode;
-  trayMenuShowStatus: boolean;
-  mcpCallCount: number;
-  lastMcpTool: string | null;
-  lastMcpAgent: string | null;
-}
-
-export type SystemTrayRuntimeAction =
-  | { type: "toggle_tray_menu" }
-  | { type: "open_tray_menu" }
-  | { type: "close_tray_menu" }
-  | { type: "enter_lightweight_mcp" }
-  | { type: "wake_workbench" }
-  | { type: "set_close_to_tray"; enabled: boolean }
-  | { type: "switch_project"; projectId: string }
-  | { type: "set_mcp_project_scope"; scope: string }
-  | {
-      type: "configure_tray_display";
-      iconStatusMode?: TrayIconStatusMode;
-      menuShowStatus?: boolean;
-    }
-  | { type: "record_mcp_call"; tool: string; agent: string }
-  | { type: "sync_from_snapshot"; tray: SystemTrayStatusSnapshot };
-
-export function createInitialSystemTrayRuntimeState(
-  runtimeMode: AppRuntimeMode = "workbench",
-  activeProjectId = "proj-2025-venture",
-): SystemTrayRuntimeUiState {
-  const isLightweight = runtimeMode === "headless_mcp";
-  return {
-    runtimeMode,
-    trayMenuOpen: false,
-    desktopShellReleased: isLightweight,
-    closeToTrayEnabled: true,
-    gpuRenderingSuspended: isLightweight,
-    workbenchWindowVisible: !isLightweight,
-    activeProjectId,
-    mcpProjectScope: "all",
-    trayIconStatusMode: "none",
-    trayMenuShowStatus: false,
-    mcpCallCount: 1,
-    lastMcpTool: "keystave_upsert",
-    lastMcpAgent: "mcp-cc",
-  };
-}
-
-export function stepSystemTrayRuntimeState(
-  prev: SystemTrayRuntimeUiState,
-  action: SystemTrayRuntimeAction,
-): SystemTrayRuntimeUiState {
-  switch (action.type) {
-    case "toggle_tray_menu":
-      return { ...prev, trayMenuOpen: !prev.trayMenuOpen };
-    case "open_tray_menu":
-      return { ...prev, trayMenuOpen: true };
-    case "close_tray_menu":
-      return { ...prev, trayMenuOpen: false };
-    case "enter_lightweight_mcp":
-      return {
-        ...prev,
-        runtimeMode: "headless_mcp",
-        desktopShellReleased: true,
-        gpuRenderingSuspended: true,
-        workbenchWindowVisible: false,
-        trayMenuOpen: false,
-      };
-    case "wake_workbench":
-      return {
-        ...prev,
-        runtimeMode: "workbench",
-        desktopShellReleased: false,
-        gpuRenderingSuspended: false,
-        workbenchWindowVisible: true,
-        trayMenuOpen: false,
-      };
-    case "set_close_to_tray":
-      return {
-        ...prev,
-        closeToTrayEnabled: action.enabled,
-      };
-    case "switch_project":
-      return {
-        ...prev,
-        activeProjectId: action.projectId,
-      };
-    case "set_mcp_project_scope": {
-      const cleanScope = (action.scope || "all").trim() || "all";
-      return {
-        ...prev,
-        mcpProjectScope: cleanScope,
-        activeProjectId: cleanScope === "all" ? prev.activeProjectId : cleanScope,
-      };
-    }
-    case "configure_tray_display":
-      return {
-        ...prev,
-        trayIconStatusMode: action.iconStatusMode ?? prev.trayIconStatusMode,
-        trayMenuShowStatus:
-          typeof action.menuShowStatus === "boolean"
-            ? action.menuShowStatus
-            : prev.trayMenuShowStatus,
-      };
-    case "record_mcp_call":
-      return {
-        ...prev,
-        mcpCallCount: prev.mcpCallCount + 1,
-        lastMcpTool: action.tool,
-        lastMcpAgent: action.agent,
-      };
-    case "sync_from_snapshot": {
-      const isLw = action.tray.runtime_mode === "headless_mcp";
-      return {
-        ...prev,
-        runtimeMode: action.tray.runtime_mode,
-        desktopShellReleased: action.tray.desktop_shell_released ?? isLw,
-        closeToTrayEnabled: action.tray.close_to_tray_enabled ?? prev.closeToTrayEnabled,
-        gpuRenderingSuspended: action.tray.gpu_rendering_suspended ?? isLw,
-        workbenchWindowVisible: action.tray.window_visible ?? !isLw,
-        mcpProjectScope: action.tray.mcp_project_scope ?? prev.mcpProjectScope,
-        trayIconStatusMode: action.tray.tray_icon_status_mode ?? prev.trayIconStatusMode,
-        trayMenuShowStatus:
-          typeof action.tray.tray_menu_show_status === "boolean"
-            ? action.tray.tray_menu_show_status
-            : prev.trayMenuShowStatus,
-        mcpCallCount: action.tray.mcp_call_count ?? prev.mcpCallCount,
-        lastMcpTool: action.tray.last_mcp_tool ?? prev.lastMcpTool,
-        lastMcpAgent: action.tray.last_mcp_agent ?? prev.lastMcpAgent,
-      };
-    }
-  }
-}
-
-let systemTrayUiState: SystemTrayRuntimeUiState = createInitialSystemTrayRuntimeState();
-
 let lastSyncedSnapshotDigest = "";
 
 export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | undefined): string {
@@ -3643,7 +2912,7 @@ async function callIpc(
   payload: Record<string, unknown> = {},
 ): Promise<RuntimeSnapshot> {
   if (typeof window === "undefined") {
-    return SNAP as unknown as RuntimeSnapshot;
+    return wb.SNAP as unknown as RuntimeSnapshot;
   }
   const isLightweightViewportOrThemeCmd =
     command === "set_visual_theme" ||
@@ -3663,34 +2932,27 @@ async function callIpc(
   };
 
   const applyReceivedSnapshot = (data: RuntimeSnapshot): RuntimeSnapshot => {
-    if (isLightweightViewportOrThemeCmd && SNAP) {
+    if (isLightweightViewportOrThemeCmd && wb.SNAP) {
       if (data?.latest_frame) {
-        SNAP.latest_frame = data.latest_frame;
+        wb.SNAP.latest_frame = data.latest_frame;
       }
-      return SNAP;
+      return wb.SNAP;
     }
     const nextDigest = computeSnapshotUiDigest(data);
     if (
       command === "snapshot_state" &&
-      SNAP &&
+      wb.SNAP &&
       lastSyncedSnapshotDigest !== "" &&
       nextDigest === lastSyncedSnapshotDigest
     ) {
       if (data?.latest_frame) {
-        SNAP.latest_frame = data.latest_frame;
+        wb.SNAP.latest_frame = data.latest_frame;
       }
-      return SNAP;
+      return wb.SNAP;
     }
-    SNAP = data;
+    wb.SNAP = data;
     lastSyncedSnapshotDigest = nextDigest;
-    if (data.active_project_id && lastRestoredViewportProjectId !== data.active_project_id) {
-      restoreOrFitProjectCanvasViewport(data.active_project_id);
-    }
-    syncWorkspaceUi();
-    if (command === "set_scrubber_timestamp") {
-      pluginHost?.emitTemporalChange(data.scrubber_timestamp ?? "LIVE");
-    }
-    pluginHost?.emitGraphChange(data);
+    hooks.onSnapshotApplied(data, command);
     return data;
   };
 
@@ -3719,12 +2981,12 @@ function saveRightDrawerStateToStorage() {
     window.localStorage.setItem(
       RIGHT_DRAWER_STORAGE_KEY,
       JSON.stringify({
-        stageMode: activeStageMode,
-        drawerState: canvasDrawerState,
-        expandMode: rightDrawerState.expandMode,
-        lastExpandMode: rightDrawerState.lastExpandMode,
-        rightView: rightPanelView,
-        drawerWidth: canvasDrawerWidth,
+        stageMode: wb.activeStageMode,
+        drawerState: wb.canvasDrawerState,
+        expandMode: wb.rightDrawerState.expandMode,
+        lastExpandMode: wb.rightDrawerState.lastExpandMode,
+        rightView: wb.rightPanelView,
+        drawerWidth: wb.canvasDrawerWidth,
       }),
     );
   } catch {
@@ -3733,233 +2995,8 @@ function saveRightDrawerStateToStorage() {
 }
 
 /** Visible width of the content-area right drawer for the current state. */
-function canvasDrawerVisibleWidth(state: "closed" | "peek" | "expanded" = canvasDrawerState): number {
-  return state === "expanded" ? canvasDrawerWidth : 0;
-}
-
-/**
- * Pure state machine for the Right Drawer (`#obsidian-editor-pane`) & Top-Right Toggle (`#toggle-right-drawer-btn`):
- * 1. Hovering `#toggle-right-drawer-btn` when closed (`hover_enter`) opens the drawer in hover-preview (`hoverOpen = true, hoverClickedInside = false`).
- *    Leaving both the button and the drawer (`hover_leave_timeout`) auto-closes it unless the user clicked inside (`click_inside`).
- *    Clicking inside the drawer while hover-previewing (`click_inside`) keeps it open in `"temporary"` mode (unless `explicitMode === "pinned"` is declared) so mouse-leave no longer closes it.
- * 2. Clicking `#toggle-right-drawer-btn` (`click_toggle_btn`) cycles sequentially:
- *    `收起 (closed) → 临时展开 (temporary) → 固定展开 (pinned) → 收起 (closed)`.
- * 3. In `临时展开` (`temporary`), clicking outside (`click_outside`), pressing `Esc`, or clicking the left grip auto-closes the drawer.
- *    In `固定展开` (`pinned`), clicking outside does NOT close the drawer; the user must manually click `#toggle-right-drawer-btn` to close it.
- * 4. Expanding from any non-manual-toggle-button trigger (`expand_from_other` via unified `expandRightDrawer(options)`)
- *    defaults to `"temporary"` (`临时展开`) unless `explicitMode === "pinned"` (`{ mode: "pinned" }`) is explicitly declared.
- */
-export function stepRightDrawerState(
-  prev: RightDrawerOpenState,
-  action: RightDrawerOpenAction,
-  explicitMode?: RightDrawerExpandMode,
-): RightDrawerOpenState {
-  if (action === "hover_enter") {
-    if (prev.stageMode === "preview" || prev.drawerState === "expanded") {
-      return {
-        ...prev,
-        isOpen: true,
-      };
-    }
-    return {
-      ...prev,
-      stageMode: "canvas",
-      drawerState: "expanded",
-      isOpen: true,
-      expandMode: "temporary",
-      hoverOpen: true,
-      hoverClickedInside: false,
-    };
-  }
-
-  if (action === "hover_leave_timeout") {
-    if (prev.hoverOpen && !prev.hoverClickedInside) {
-      return {
-        ...prev,
-        stageMode: "canvas",
-        drawerState: "closed",
-        isOpen: false,
-        hoverOpen: false,
-        hoverClickedInside: false,
-      };
-    }
-    return {
-      ...prev,
-      hoverOpen: false,
-    };
-  }
-
-  if (action === "click_inside") {
-    if (prev.hoverOpen) {
-      const nextMode: RightDrawerExpandMode = explicitMode ?? "temporary";
-      return {
-        ...prev,
-        stageMode: "canvas",
-        drawerState: "expanded",
-        isOpen: true,
-        expandMode: nextMode,
-        lastExpandMode: nextMode,
-        hoverOpen: false,
-        hoverClickedInside: true,
-      };
-    }
-    return prev;
-  }
-
-  if (action === "click_outside") {
-    if (prev.stageMode === "preview" || prev.drawerState !== "expanded") {
-      return prev;
-    }
-    if (prev.expandMode === "temporary" || prev.hoverOpen) {
-      return {
-        ...prev,
-        stageMode: "canvas",
-        drawerState: "closed",
-        isOpen: false,
-        hoverOpen: false,
-        hoverClickedInside: false,
-      };
-    }
-    return prev;
-  }
-
-  if (action === "expand_from_other") {
-    const nextMode: RightDrawerExpandMode =
-      explicitMode ??
-      (prev.drawerState === "expanded" && !prev.hoverOpen ? prev.expandMode : "temporary");
-    return {
-      ...prev,
-      stageMode: prev.stageMode === "preview" ? "preview" : "canvas",
-      drawerState: "expanded",
-      isOpen: true,
-      expandMode: nextMode,
-      lastExpandMode: nextMode,
-      hoverOpen: false,
-      hoverClickedInside: false,
-    };
-  }
-
-  if (action === "set_temporary") {
-    return {
-      ...prev,
-      stageMode: "canvas",
-      drawerState: "expanded",
-      isOpen: true,
-      expandMode: "temporary",
-      lastExpandMode: "temporary",
-      hoverOpen: false,
-      hoverClickedInside: false,
-    };
-  }
-
-  if (action === "set_pinned") {
-    return {
-      ...prev,
-      stageMode: "canvas",
-      drawerState: "expanded",
-      isOpen: true,
-      expandMode: "pinned",
-      lastExpandMode: "pinned",
-      hoverOpen: false,
-      hoverClickedInside: false,
-    };
-  }
-
-  if (action === "close") {
-    return {
-      ...prev,
-      stageMode: "canvas",
-      drawerState: "closed",
-      isOpen: false,
-      hoverOpen: false,
-      hoverClickedInside: false,
-    };
-  }
-
-  // `click_toggle_btn`: cycle `closed (or unclicked hover preview) -> temporary -> pinned -> closed`
-  if (prev.stageMode === "preview") {
-    return {
-      ...prev,
-      stageMode: "canvas",
-      drawerState: "closed",
-      isOpen: false,
-      hoverOpen: false,
-      hoverClickedInside: false,
-    };
-  }
-
-  const isClosedOrUnclickedHover =
-    prev.drawerState !== "expanded" || (prev.hoverOpen && !prev.hoverClickedInside);
-  if (isClosedOrUnclickedHover) {
-    return {
-      ...prev,
-      stageMode: "canvas",
-      drawerState: "expanded",
-      isOpen: true,
-      expandMode: "temporary",
-      lastExpandMode: "temporary",
-      hoverOpen: false,
-      hoverClickedInside: false,
-    };
-  }
-
-  if (prev.expandMode === "temporary") {
-    return {
-      ...prev,
-      stageMode: "canvas",
-      drawerState: "expanded",
-      isOpen: true,
-      expandMode: "pinned",
-      lastExpandMode: "pinned",
-      hoverOpen: false,
-      hoverClickedInside: false,
-    };
-  }
-
-  return {
-    ...prev,
-    stageMode: "canvas",
-    drawerState: "closed",
-    isOpen: false,
-    hoverOpen: false,
-    hoverClickedInside: false,
-  };
-}
-
-export function stepRightDrawerToggleState(
-  stageMode: "canvas" | "preview",
-  drawerState: "closed" | "peek" | "expanded",
-  expandMode: RightDrawerExpandMode = "pinned",
-  hoverOpen = false,
-  hoverClickedInside = false,
-): {
-  stageMode: "canvas" | "preview";
-  drawerState: "closed" | "expanded";
-  isOpen: boolean;
-  expandMode: RightDrawerExpandMode;
-  lastExpandMode: RightDrawerExpandMode;
-} {
-  const normalizedDrawerState: "closed" | "expanded" =
-    drawerState === "expanded" ? "expanded" : "closed";
-  const next = stepRightDrawerState(
-    {
-      stageMode,
-      drawerState: normalizedDrawerState,
-      isOpen: stageMode === "preview" || normalizedDrawerState === "expanded",
-      expandMode,
-      lastExpandMode: expandMode,
-      hoverOpen,
-      hoverClickedInside,
-    },
-    "click_toggle_btn",
-  );
-  return {
-    stageMode: next.stageMode,
-    drawerState: next.drawerState,
-    isOpen: next.isOpen,
-    expandMode: next.expandMode,
-    lastExpandMode: next.lastExpandMode,
-  };
+function canvasDrawerVisibleWidth(state: "closed" | "peek" | "expanded" = wb.canvasDrawerState): number {
+  return state === "expanded" ? wb.canvasDrawerWidth : 0;
 }
 
 function renderRightDrawerToggleTooltip() {
@@ -3968,8 +3005,8 @@ function renderRightDrawerToggleTooltip() {
   const btn = document.getElementById("toggle-right-drawer-btn");
   if (!tipEl || !btn) return;
 
-  const isOpen = activeStageMode === "preview" || canvasDrawerState === "expanded";
-  const isZh = currentLang === "zh";
+  const isOpen = wb.activeStageMode === "preview" || wb.canvasDrawerState === "expanded";
+  const isZh = wb.currentLang === "zh";
 
   let tipMode: "closed" | "temporary" | "pinned" = "closed";
   let stateLabel = "";
@@ -3977,10 +3014,10 @@ function renderRightDrawerToggleTooltip() {
   if (!isOpen) {
     tipMode = "closed";
     stateLabel = isZh ? "已收起" : "Closed";
-  } else if (rightDrawerState.hoverOpen && !rightDrawerState.hoverClickedInside) {
+  } else if (wb.rightDrawerState.hoverOpen && !wb.rightDrawerState.hoverClickedInside) {
     tipMode = "temporary";
     stateLabel = isZh ? "悬浮预览" : "Hover Preview";
-  } else if (rightDrawerState.expandMode === "temporary") {
+  } else if (wb.rightDrawerState.expandMode === "temporary") {
     tipMode = "temporary";
     stateLabel = isZh ? "临时展开" : "Temporary";
   } else {
@@ -4014,10 +3051,10 @@ export function hideRightDrawerToggleTooltip() {
 
 function syncRightDrawerToggleBtn() {
   if (typeof document === "undefined") return;
-  const isOpen = activeStageMode === "preview" || canvasDrawerState === "expanded";
+  const isOpen = wb.activeStageMode === "preview" || wb.canvasDrawerState === "expanded";
   const modeAttr = !isOpen
     ? "closed"
-    : rightDrawerState.expandMode === "temporary"
+    : wb.rightDrawerState.expandMode === "temporary"
       ? "temporary"
       : "pinned";
   const btn = document.getElementById("toggle-right-drawer-btn");
@@ -4025,15 +3062,15 @@ function syncRightDrawerToggleBtn() {
     btn.classList.toggle("active", isOpen);
     btn.setAttribute("data-drawer-open", isOpen ? "true" : "false");
     btn.setAttribute("data-drawer-mode", modeAttr);
-    btn.setAttribute("data-drawer-hover", rightDrawerState.hoverOpen ? "true" : "false");
-    btn.setAttribute("data-last-expand-mode", rightDrawerState.lastExpandMode);
+    btn.setAttribute("data-drawer-hover", wb.rightDrawerState.hoverOpen ? "true" : "false");
+    btn.setAttribute("data-last-expand-mode", wb.rightDrawerState.lastExpandMode);
     btn.setAttribute("aria-expanded", isOpen ? "true" : "false");
 
     const tipKey = !isOpen
       ? "top.drawerTipClosed"
-      : rightDrawerState.hoverOpen
+      : wb.rightDrawerState.hoverOpen
         ? "top.drawerTipHover"
-        : rightDrawerState.expandMode === "temporary"
+        : wb.rightDrawerState.expandMode === "temporary"
           ? "top.drawerTipTemp"
           : "top.drawerTipPinned";
     btn.setAttribute("aria-label", t(tipKey));
@@ -4050,33 +3087,33 @@ function applyRightDrawerState(
   persist = true,
   explicitMode?: RightDrawerExpandMode,
 ): RightDrawerOpenState {
-  rightDrawerState = stepRightDrawerState(
+  wb.rightDrawerState = stepRightDrawerState(
     {
-      ...rightDrawerState,
-      stageMode: activeStageMode,
-      drawerState: canvasDrawerState === "expanded" ? "expanded" : "closed",
-      isOpen: activeStageMode === "preview" || canvasDrawerState === "expanded",
+      ...wb.rightDrawerState,
+      stageMode: wb.activeStageMode,
+      drawerState: wb.canvasDrawerState === "expanded" ? "expanded" : "closed",
+      isOpen: wb.activeStageMode === "preview" || wb.canvasDrawerState === "expanded",
     },
     action,
     explicitMode,
   );
-  if (activeStageMode !== rightDrawerState.stageMode) {
-    activeStageMode = rightDrawerState.stageMode;
+  if (wb.activeStageMode !== wb.rightDrawerState.stageMode) {
+    wb.activeStageMode = wb.rightDrawerState.stageMode;
     if (typeof document !== "undefined") {
       const stageEl = document.getElementById("unified-main-stage");
       if (stageEl) {
-        stageEl.setAttribute("data-stage-mode", activeStageMode);
+        stageEl.setAttribute("data-stage-mode", wb.activeStageMode);
       }
       syncStageToggleButtons();
     }
   }
-  canvasDrawerState = rightDrawerState.drawerState;
+  wb.canvasDrawerState = wb.rightDrawerState.drawerState;
   if (typeof document !== "undefined") {
     const editorPane = document.getElementById("obsidian-editor-pane");
     if (editorPane) {
-      editorPane.setAttribute("data-drawer-state", canvasDrawerState);
-      editorPane.setAttribute("data-drawer-expand-mode", rightDrawerState.expandMode);
-      if (rightDrawerState.hoverOpen) {
+      editorPane.setAttribute("data-drawer-state", wb.canvasDrawerState);
+      editorPane.setAttribute("data-drawer-expand-mode", wb.rightDrawerState.expandMode);
+      if (wb.rightDrawerState.hoverOpen) {
         editorPane.setAttribute("data-drawer-hover", "true");
       } else {
         editorPane.removeAttribute("data-drawer-hover");
@@ -4084,8 +3121,8 @@ function applyRightDrawerState(
     }
     const stageEl = document.getElementById("unified-main-stage");
     if (stageEl) {
-      stageEl.setAttribute("data-drawer-state", canvasDrawerState);
-      stageEl.setAttribute("data-drawer-expand-mode", rightDrawerState.expandMode);
+      stageEl.setAttribute("data-drawer-state", wb.canvasDrawerState);
+      stageEl.setAttribute("data-drawer-expand-mode", wb.rightDrawerState.expandMode);
     }
     syncRightDrawerToggleBtn();
   }
@@ -4094,24 +3131,10 @@ function applyRightDrawerState(
   }
   if (typeof requestAnimationFrame === "function") {
     requestAnimationFrame(() => {
-      editorView?.requestMeasure();
+      wb.editorView?.requestMeasure();
     });
   }
-  return rightDrawerState;
-}
-
-export interface RightDrawerExpandOptions {
-  /**
-   * Expand mode for the drawer.
-   * Defaults to `"temporary"` for all non-manual-toggle-button expansions unless `"pinned"` is explicitly declared.
-   */
-  mode?: RightDrawerExpandMode;
-  /** Optional right panel view (`"doc"` | `"agent"`) to switch to before expanding. */
-  view?: RightPanelView;
-  /** If true, exits full-bleed `"preview"` mode back to `"canvas"` mode before expanding the drawer. */
-  exitPreviewToCanvas?: boolean;
-  /** Whether to persist state to localStorage (default `true`). */
-  persist?: boolean;
+  return wb.rightDrawerState;
 }
 
 /**
@@ -4119,47 +3142,47 @@ export interface RightDrawerExpandOptions {
  * Defaults to `"temporary"` (`临时展开`) unless `{ mode: "pinned" }` is explicitly specified.
  */
 export function expandRightDrawer(options: RightDrawerExpandOptions = {}): RightDrawerOpenState {
-  if (rightDrawerHoverCloseTimer) {
-    clearTimeout(rightDrawerHoverCloseTimer);
-    rightDrawerHoverCloseTimer = null;
+  if (wb.rightDrawerHoverCloseTimer) {
+    clearTimeout(wb.rightDrawerHoverCloseTimer);
+    wb.rightDrawerHoverCloseTimer = null;
   }
   if (options.view) {
     setRightPanelView(options.view);
   }
-  if (options.exitPreviewToCanvas && activeStageMode === "preview") {
+  if (options.exitPreviewToCanvas && wb.activeStageMode === "preview") {
     setStageMode("canvas");
   }
-  if (activeStageMode === "canvas" || options.mode) {
+  if (wb.activeStageMode === "canvas" || options.mode) {
     return applyRightDrawerState("expand_from_other", options.persist ?? true, options.mode);
   }
-  return rightDrawerState;
+  return wb.rightDrawerState;
 }
 
 export function closeRightDrawer(
   options: { exitPreviewToCanvas?: boolean; persist?: boolean } = {},
 ): RightDrawerOpenState {
-  if (rightDrawerHoverCloseTimer) {
-    clearTimeout(rightDrawerHoverCloseTimer);
-    rightDrawerHoverCloseTimer = null;
+  if (wb.rightDrawerHoverCloseTimer) {
+    clearTimeout(wb.rightDrawerHoverCloseTimer);
+    wb.rightDrawerHoverCloseTimer = null;
   }
-  if (options.exitPreviewToCanvas && activeStageMode === "preview") {
+  if (options.exitPreviewToCanvas && wb.activeStageMode === "preview") {
     setStageMode("canvas");
   }
-  const prevOpen = rightDrawerState.isOpen;
+  const prevOpen = wb.rightDrawerState.isOpen;
   const nextState = applyRightDrawerState("close", options.persist ?? true);
   if (prevOpen && !nextState.isOpen) {
-    pluginHost?.notifyTabLifecycle("rightDrawer.tab", rightPanelView, "close");
+    wb.pluginHost?.notifyTabLifecycle("rightDrawer.tab", wb.rightPanelView, "close");
   }
   return nextState;
 }
 
 export function toggleRightDrawer() {
-  if (rightDrawerHoverCloseTimer) {
-    clearTimeout(rightDrawerHoverCloseTimer);
-    rightDrawerHoverCloseTimer = null;
+  if (wb.rightDrawerHoverCloseTimer) {
+    clearTimeout(wb.rightDrawerHoverCloseTimer);
+    wb.rightDrawerHoverCloseTimer = null;
   }
   applyRightDrawerState("click_toggle_btn");
-  suppressRightDrawerHoverUntilLeave = !rightDrawerState.isOpen;
+  wb.suppressRightDrawerHoverUntilLeave = !wb.rightDrawerState.isOpen;
 }
 
 /** Upper bound for a dragged width: never swallow more than 72% of the stage. */
@@ -4171,9 +3194,9 @@ function canvasDrawerMaxWidth(): number {
 
 /** Commit a drag-resizable document drawer width (clamped, written to `--drawer-w`). */
 function applyCanvasDrawerWidth(width: number) {
-  canvasDrawerWidth = Math.round(Math.min(canvasDrawerMaxWidth(), Math.max(DRAWER_MIN_WIDTH, width)));
+  wb.canvasDrawerWidth = Math.round(Math.min(canvasDrawerMaxWidth(), Math.max(DRAWER_MIN_WIDTH, width)));
   const host = document.getElementById("unified-main-stage") ?? document.documentElement;
-  host.style.setProperty("--drawer-w", `${canvasDrawerWidth}px`);
+  host.style.setProperty("--drawer-w", `${wb.canvasDrawerWidth}px`);
 }
 
 function loadRightDrawerStateFromStorage() {
@@ -4193,12 +3216,12 @@ function loadRightDrawerStateFromStorage() {
       applyCanvasDrawerWidth(parsed.drawerWidth);
     }
     if (parsed.lastExpandMode === "temporary" || parsed.lastExpandMode === "pinned") {
-      rightDrawerState.lastExpandMode = parsed.lastExpandMode;
+      wb.rightDrawerState.lastExpandMode = parsed.lastExpandMode;
     }
     if (parsed.expandMode === "temporary" || parsed.expandMode === "pinned") {
-      rightDrawerState.expandMode = parsed.expandMode;
+      wb.rightDrawerState.expandMode = parsed.expandMode;
       if (!parsed.lastExpandMode) {
-        rightDrawerState.lastExpandMode = parsed.expandMode;
+        wb.rightDrawerState.lastExpandMode = parsed.expandMode;
       }
     }
     if (parsed.drawerState === "closed" || parsed.drawerState === "peek") {
@@ -4227,8 +3250,8 @@ function saveSidebarStateToStorage() {
       SIDEBAR_STORAGE_KEY,
       JSON.stringify({
         widthPx: sidebarWidthPx,
-        pinnedOpen: sidebarPinnedOpen,
-        activeTab: activeSidebarTab,
+        pinnedOpen: wb.sidebarPinnedOpen,
+        activeTab: wb.activeSidebarTab,
       }),
     );
   } catch {
@@ -4261,8 +3284,8 @@ function loadSidebarStateFromStorage() {
 }
 
 export function setActiveSidebarTab(tab: SidebarTabId, persist = true) {
-  const prevTab = activeSidebarTab;
-  activeSidebarTab = tab;
+  const prevTab = wb.activeSidebarTab;
+  wb.activeSidebarTab = tab;
   const sidebarEl = document.getElementById("obsidian-sidebar");
   if (sidebarEl) {
     sidebarEl.setAttribute("data-sidebar-tab", tab);
@@ -4272,11 +3295,11 @@ export function setActiveSidebarTab(tab: SidebarTabId, persist = true) {
     });
   }
   if (prevTab !== tab) {
-    pluginHost?.notifyTabLifecycle("sidebar.tab", prevTab, "close");
+    wb.pluginHost?.notifyTabLifecycle("sidebar.tab", prevTab, "close");
   }
-  pluginHost?.notifyTabLifecycle("sidebar.tab", tab, "open");
-  pluginHost?.notifyTabLifecycle("sidebar.tab", tab, "activate");
-  pluginHost?.refreshActiveDynamicPanels();
+  wb.pluginHost?.notifyTabLifecycle("sidebar.tab", tab, "open");
+  wb.pluginHost?.notifyTabLifecycle("sidebar.tab", tab, "activate");
+  wb.pluginHost?.refreshActiveDynamicPanels();
   syncStageToggleButtons();
   if (persist) {
     saveSidebarStateToStorage();
@@ -4296,7 +3319,7 @@ export function setSidebarWidth(widthPx: number, persist = true) {
 }
 
 export function setSidebarPinnedState(pinned: boolean, persist = true) {
-  sidebarPinnedOpen = pinned;
+  wb.sidebarPinnedOpen = pinned;
   const workspaceEl = document.getElementById("obsidian-workspace");
   if (workspaceEl) {
     workspaceEl.setAttribute("data-sidebar-state", pinned ? "pinned" : "collapsed");
@@ -4311,12 +3334,12 @@ export function setSidebarPinnedState(pinned: boolean, persist = true) {
     saveSidebarStateToStorage();
   }
   requestAnimationFrame(() => {
-    editorView?.requestMeasure();
+    wb.editorView?.requestMeasure();
   });
 }
 
 export function setSidebarHoverState(hovered: boolean) {
-  if (sidebarPinnedOpen) {
+  if (wb.sidebarPinnedOpen) {
     sidebarHoverOpen = false;
     return;
   }
@@ -4331,7 +3354,7 @@ export function setSidebarHoverState(hovered: boolean) {
 }
 
 export function setStageMode(mode: "canvas" | "preview") {
-  activeStageMode = mode;
+  wb.activeStageMode = mode;
   const stageEl = document.getElementById("unified-main-stage");
   if (stageEl) {
     stageEl.setAttribute("data-stage-mode", mode);
@@ -4341,16 +3364,16 @@ export function setStageMode(mode: "canvas" | "preview") {
 
   if (mode === "preview") {
     requestAnimationFrame(() => {
-      editorView?.requestMeasure();
-      if (rightPanelView === "doc") {
-        editorView?.focus();
+      wb.editorView?.requestMeasure();
+      if (wb.rightPanelView === "doc") {
+        wb.editorView?.focus();
       } else {
         getAgentComposerInput()?.focus();
       }
     });
   } else {
     requestAnimationFrame(() => {
-      editorView?.requestMeasure();
+      wb.editorView?.requestMeasure();
     });
   }
 }
@@ -4361,9 +3384,9 @@ export function setCanvasDrawerState(
   explicitMode?: RightDrawerExpandMode,
 ) {
   if (expandAction) {
-    if (rightDrawerHoverCloseTimer) {
-      clearTimeout(rightDrawerHoverCloseTimer);
-      rightDrawerHoverCloseTimer = null;
+    if (wb.rightDrawerHoverCloseTimer) {
+      clearTimeout(wb.rightDrawerHoverCloseTimer);
+      wb.rightDrawerHoverCloseTimer = null;
     }
     applyRightDrawerState(expandAction, true, explicitMode);
     return;
@@ -4374,13 +3397,6 @@ export function setCanvasDrawerState(
     closeRightDrawer();
   }
 }
-
-let sourceReturnBreadcrumb: {
-  caseRelPath: string;
-  caseId: string;
-  nodeId: string;
-  lineNumber: number;
-} | null = null;
 
 export interface LinkedSourceChipSpec {
   raw: string;
@@ -4458,19 +3474,19 @@ export function resolveNodeLinkedSources(node: {
 export async function openSourceCitation(rawSourceRef: string, originNodeId?: string) {
   const spec = parseSourceCitationSpec(rawSourceRef);
   expandRightDrawer({ view: "doc" });
-  if (!SNAP) return;
-  const currentNodeId = originNodeId ? cleanNodeIdOf(originNodeId) : focusedNodeId;
+  if (!wb.SNAP) return;
+  const currentNodeId = originNodeId ? cleanNodeIdOf(originNodeId) : wb.focusedNodeId;
   const currentNode = currentNodeId ? findSnapNode(currentNodeId) : undefined;
 
-  if (SNAP.active_file_path.startsWith("cases/")) {
-    sourceReturnBreadcrumb = {
-      caseRelPath: SNAP.active_file_path,
-      caseId: SNAP.active_file_path.replace(/^cases\//, "").replace(/\.md$/, ""),
+  if (wb.SNAP.active_file_path.startsWith("cases/")) {
+    wb.sourceReturnBreadcrumb = {
+      caseRelPath: wb.SNAP.active_file_path,
+      caseId: wb.SNAP.active_file_path.replace(/^cases\//, "").replace(/\.md$/, ""),
       nodeId: currentNodeId ?? "",
       lineNumber: currentNode?.line_number ?? 1,
     };
   } else if (currentNode) {
-    sourceReturnBreadcrumb = {
+    wb.sourceReturnBreadcrumb = {
       caseRelPath: `cases/${currentNode.case_id}.md`,
       caseId: currentNode.case_id,
       nodeId: cleanNodeIdOf(currentNode.node_id),
@@ -4481,12 +3497,12 @@ export async function openSourceCitation(rawSourceRef: string, originNodeId?: st
   await callIpc("open_markdown_file", { rel_path: spec.relPath });
   expandRightDrawer({ view: "doc" });
 
-  if (spec.startLine !== null && editorView) {
-    const doc = editorView.state.doc;
-    const bodyStart = Math.max(1, Math.min(doc.lines, spec.startLine - currentFrontmatterLineCount));
+  if (spec.startLine !== null && wb.editorView) {
+    const doc = wb.editorView.state.doc;
+    const bodyStart = Math.max(1, Math.min(doc.lines, spec.startLine - wb.currentFrontmatterLineCount));
     const bodyEnd = Math.max(
       bodyStart,
-      Math.min(doc.lines, (spec.endLine ?? spec.startLine) - currentFrontmatterLineCount),
+      Math.min(doc.lines, (spec.endLine ?? spec.startLine) - wb.currentFrontmatterLineCount),
     );
     const highlightLines: number[] = [];
     for (let l = bodyStart; l <= bodyEnd; l++) {
@@ -4494,7 +3510,7 @@ export async function openSourceCitation(rawSourceRef: string, originNodeId?: st
     }
     const startLineObj = doc.line(bodyStart);
     const endLineObj = doc.line(bodyEnd);
-    editorView.dispatch({
+    wb.editorView.dispatch({
       selection: { anchor: startLineObj.from, head: endLineObj.to },
       effects: [
         EditorView.scrollIntoView(startLineObj.from, { y: "center" }),
@@ -4506,11 +3522,11 @@ export async function openSourceCitation(rawSourceRef: string, originNodeId?: st
 }
 
 export async function extractActiveSourceToCase(overrideCaseId?: string) {
-  if (!SNAP) return;
-  const isViewingSource = SNAP.active_file_path.startsWith("sources/");
+  if (!wb.SNAP) return;
+  const isViewingSource = wb.SNAP.active_file_path.startsWith("sources/");
   const sourcePath = isViewingSource
-    ? SNAP.active_file_path
-    : (SNAP.vault_files.find((f) => f.kind === "source")?.rel_path ??
+    ? wb.SNAP.active_file_path
+    : (wb.SNAP.vault_files.find((f) => f.kind === "source")?.rel_path ??
         "sources/2026-06-17-w-meeting.md");
 
   const caseSelectEl = document.getElementById(
@@ -4519,22 +3535,22 @@ export async function extractActiveSourceToCase(overrideCaseId?: string) {
   const targetCaseId =
     overrideCaseId ||
     caseSelectEl?.value ||
-    sourceReturnBreadcrumb?.caseId ||
-    SNAP.vault_files.find((f) => f.kind === "case")?.id ||
+    wb.sourceReturnBreadcrumb?.caseId ||
+    wb.SNAP.vault_files.find((f) => f.kind === "case")?.id ||
     "2025-w-partnership";
 
   let rawExcerpt: string | undefined;
   let lineRange: string | undefined;
 
-  if (isViewingSource && editorView) {
-    const state = editorView.state;
+  if (isViewingSource && wb.editorView) {
+    const state = wb.editorView.state;
     const sel = state.selection.main;
     if (sel.from !== sel.to) {
       const selectedText = state.sliceDoc(sel.from, sel.to).trim().replace(/\s+/g, " ");
       if (selectedText.length > 0) {
         rawExcerpt = selectedText;
-        const startLine = state.doc.lineAt(sel.from).number + currentFrontmatterLineCount;
-        const endLine = state.doc.lineAt(sel.to).number + currentFrontmatterLineCount;
+        const startLine = state.doc.lineAt(sel.from).number + wb.currentFrontmatterLineCount;
+        const endLine = state.doc.lineAt(sel.to).number + wb.currentFrontmatterLineCount;
         lineRange = startLine === endLine ? `L${startLine}` : `L${startLine}-L${endLine}`;
       }
     } else {
@@ -4542,7 +3558,7 @@ export async function extractActiveSourceToCase(overrideCaseId?: string) {
       const curText = curLineObj.text.trim().replace(/^[-*>]\s*/, "").trim();
       if (curText.length >= 6 && !curText.startsWith("#")) {
         rawExcerpt = curText;
-        const fileLine = curLineObj.number + currentFrontmatterLineCount;
+        const fileLine = curLineObj.number + wb.currentFrontmatterLineCount;
         lineRange = `L${fileLine}`;
       }
     }
@@ -4561,7 +3577,7 @@ export async function extractActiveSourceToCase(overrideCaseId?: string) {
   const nodeMatch = latestMut?.summary.match(/#([a-z0-9_-]+)/i);
   const newNodeId = nodeMatch ? nodeMatch[1] : null;
   if (newNodeId) {
-    focusedNodeId = newNodeId;
+    wb.focusedNodeId = newNodeId;
     centerCameraOnNode(newNodeId);
     const nodeObj = findSnapNode(newNodeId);
     if (nodeObj) {
@@ -4580,15 +3596,15 @@ export async function extractActiveSourceToCase(overrideCaseId?: string) {
 
 function renderSourceAndProvenanceBar(parsedProps?: Record<string, string | string[]>) {
   const barEl = document.getElementById("source-manuscript-bar");
-  if (!barEl || !SNAP) return;
+  if (!barEl || !wb.SNAP) return;
 
-  const isSourceDoc = SNAP.active_file_path.startsWith("sources/");
+  const isSourceDoc = wb.SNAP.active_file_path.startsWith("sources/");
   if (isSourceDoc) {
-    const caseFiles = SNAP.vault_files.filter((f) => f.kind === "case");
+    const caseFiles = wb.SNAP.vault_files.filter((f) => f.kind === "case");
     const linkedCaseProp =
       typeof parsedProps?.linked_case === "string" ? parsedProps.linked_case : undefined;
     const defaultCaseId =
-      linkedCaseProp || sourceReturnBreadcrumb?.caseId || caseFiles[0]?.id || "2025-w-partnership";
+      linkedCaseProp || wb.sourceReturnBreadcrumb?.caseId || caseFiles[0]?.id || "2025-w-partnership";
 
     const caseOptionsHtml = caseFiles
       .map(
@@ -4597,10 +3613,10 @@ function renderSourceAndProvenanceBar(parsedProps?: Record<string, string | stri
       )
       .join("");
 
-    const returnBtnHtml = sourceReturnBreadcrumb
-      ? `<button type="button" class="source-return-btn" id="source-return-case-btn" title="${escapeHtml(sourceReturnBreadcrumb.caseRelPath)}">
+    const returnBtnHtml = wb.sourceReturnBreadcrumb
+      ? `<button type="button" class="source-return-btn" id="source-return-case-btn" title="${escapeHtml(wb.sourceReturnBreadcrumb.caseRelPath)}">
           ${Icons.arrowLeft}
-          <span>${escapeHtml(t("doc.returnToCase"))} ${sourceReturnBreadcrumb.nodeId ? `#${escapeHtml(sourceReturnBreadcrumb.nodeId)}` : escapeHtml(fileBaseName(sourceReturnBreadcrumb.caseRelPath))}</span>
+          <span>${escapeHtml(t("doc.returnToCase"))} ${wb.sourceReturnBreadcrumb.nodeId ? `#${escapeHtml(wb.sourceReturnBreadcrumb.nodeId)}` : escapeHtml(fileBaseName(wb.sourceReturnBreadcrumb.caseRelPath))}</span>
         </button>`
       : "";
 
@@ -4625,13 +3641,13 @@ function renderSourceAndProvenanceBar(parsedProps?: Record<string, string | stri
     );
 
     const retBtn = document.getElementById("source-return-case-btn");
-    if (retBtn && sourceReturnBreadcrumb) {
-      const crumb = sourceReturnBreadcrumb;
+    if (retBtn && wb.sourceReturnBreadcrumb) {
+      const crumb = wb.sourceReturnBreadcrumb;
       retBtn.onclick = async (ev) => {
         ev.stopPropagation();
         await callIpc("open_markdown_file", { rel_path: crumb.caseRelPath });
         if (crumb.nodeId) {
-          focusedNodeId = crumb.nodeId;
+          wb.focusedNodeId = crumb.nodeId;
           centerCameraOnNode(crumb.nodeId);
           jumpToEditorLine(crumb.lineNumber, crumb.nodeId, false);
         } else if (crumb.caseId) {
@@ -4652,15 +3668,15 @@ function renderSourceAndProvenanceBar(parsedProps?: Record<string, string | stri
 
   // Viewing a structured `cases/*.md` or `principles/*.md` document:
   // Show clickable `@source` provenance chips for the selected/focused node(s) (or all nodes in this case)
-  const activeCaseStem = SNAP.active_file_path
+  const activeCaseStem = wb.SNAP.active_file_path
     .replace(/^cases\//, "")
     .replace(/^principles\//, "")
     .replace(/\.md$/, "");
   const activeSelIds =
-    selectedNodeIds.size > 0
-      ? Array.from(selectedNodeIds)
-      : focusedNodeId
-        ? [cleanNodeIdOf(focusedNodeId)]
+    wb.selectedNodeIds.size > 0
+      ? Array.from(wb.selectedNodeIds)
+      : wb.focusedNodeId
+        ? [cleanNodeIdOf(wb.focusedNodeId)]
         : [];
   const citationEntries: Array<{ nodeId: string; raw: string }> = [];
 
@@ -4673,7 +3689,7 @@ function renderSourceAndProvenanceBar(parsedProps?: Record<string, string | stri
     }
   }
   if (citationEntries.length === 0) {
-    for (const n of SNAP.scene.nodes) {
+    for (const n of wb.SNAP.scene.nodes) {
       if (n.branch_id === "main" && n.case_id === activeCaseStem && (n.sources?.length ?? 0) > 0) {
         for (const src of n.sources ?? []) {
           citationEntries.push({ nodeId: cleanNodeIdOf(n.node_id), raw: src });
@@ -4724,7 +3740,7 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
     doc: initialBodyDoc,
     extensions: [
       lineNumbers({
-        formatNumber: (lineNo) => String(lineNo + currentFrontmatterLineCount),
+        formatNumber: (lineNo) => String(lineNo + wb.currentFrontmatterLineCount),
       }),
       drawSelection({ cursorBlinkRate: 530 }),
       dropCursor(),
@@ -4735,8 +3751,8 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
       createKeystaveLivePreviewExtension({
         onCursorNodeChange: (nodeId) => {
           const cleanId = nodeId ? nodeId.replace(/^#/, "") : null;
-          if (cleanId && focusedNodeId !== cleanId) {
-            focusedNodeId = cleanId;
+          if (cleanId && wb.focusedNodeId !== cleanId) {
+            wb.focusedNodeId = cleanId;
             const statusEl = document.getElementById("cursor-node-indicator");
             if (statusEl) {
               statusEl.textContent = `#${cleanId}`;
@@ -4766,31 +3782,31 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
         {
           key: "Mod-s",
           run: (view) => {
-            if (SNAP) {
+            if (wb.SNAP) {
               const fullMd = reassembleMarkdownFrontmatterAndBody(
-                currentRawFrontmatterBlock,
+                wb.currentRawFrontmatterBlock,
                 view.state.doc.toString(),
               );
-              void saveMarkdownNow(SNAP.active_file_path, fullMd);
-              showToast(`Saved ${SNAP.active_file_path}`, "SYNC");
+              void saveMarkdownNow(wb.SNAP.active_file_path, fullMd);
+              showToast(`Saved ${wb.SNAP.active_file_path}`, "SYNC");
             }
             return true;
           },
         },
       ]),
       EditorView.updateListener.of((update) => {
-        if (update.docChanged && !isApplyingRemoteDoc && SNAP) {
-          const fileToSave = SNAP.active_file_path;
+        if (update.docChanged && !wb.isApplyingRemoteDoc && wb.SNAP) {
+          const fileToSave = wb.SNAP.active_file_path;
           const fullMd = reassembleMarkdownFrontmatterAndBody(
-            currentRawFrontmatterBlock,
+            wb.currentRawFrontmatterBlock,
             update.state.doc.toString(),
           );
           setSaveStatus(t("top.editing"), "editing");
-          if (saveDebounceTimer) {
-            clearTimeout(saveDebounceTimer);
+          if (wb.saveDebounceTimer) {
+            clearTimeout(wb.saveDebounceTimer);
           }
-          saveDebounceTimer = setTimeout(() => {
-            saveDebounceTimer = null;
+          wb.saveDebounceTimer = setTimeout(() => {
+            wb.saveDebounceTimer = null;
             void saveMarkdownNow(fileToSave, fullMd);
           }, 380);
         }
@@ -4798,21 +3814,21 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
     ],
   });
 
-  editorView = new EditorView({
+  wb.editorView = new EditorView({
     state: startState,
     parent: mountEl,
   });
 
   mountEl.addEventListener("mousedown", (ev) => {
     const target = ev.target as HTMLElement | null;
-    if (!target || !editorView) return;
+    if (!target || !wb.editorView) return;
     // Clicking in empty padding/host space below `.cm-content` focuses the editor at document end
     if (target === mountEl || target.classList.contains("cm-scroller") || target.classList.contains("cm-editor")) {
       requestAnimationFrame(() => {
-        if (!editorView) return;
-        const endPos = editorView.state.doc.length;
-        editorView.dispatch({ selection: { anchor: endPos, head: endPos } });
-        editorView.focus();
+        if (!wb.editorView) return;
+        const endPos = wb.editorView.state.doc.length;
+        wb.editorView.dispatch({ selection: { anchor: endPos, head: endPos } });
+        wb.editorView.focus();
       });
     }
   });
@@ -4824,7 +3840,7 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
     const raw = target.dataset.raw ?? "";
     if (kind === "entity_tag") {
       const entityName = raw.replace(/^@/, "");
-      const next = SNAP?.highlighted_entity === entityName ? null : entityName;
+      const next = wb.SNAP?.highlighted_entity === entityName ? null : entityName;
       void callIpc("highlight_entity_thread", { entity_name: next }).then(() => {
         if (next) {
           focusEntityThreadOnCanvas(next);
@@ -4832,12 +3848,12 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
       });
       showToast(next ? `@${entityName}` : "All Entities", "ENTITY");
     } else if (kind === "node_id") {
-      focusedNodeId = raw.replace(/^#/, "");
-      centerCameraOnNode(focusedNodeId);
+      wb.focusedNodeId = raw.replace(/^#/, "");
+      centerCameraOnNode(wb.focusedNodeId);
       updateFloatingNodeInspector();
       renderSourceAndProvenanceBar();
     } else if (kind === "source_ref") {
-      void openSourceCitation(raw, focusedNodeId ?? undefined);
+      void openSourceCitation(raw, wb.focusedNodeId ?? undefined);
     }
   });
 }
@@ -4845,7 +3861,7 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
 async function saveMarkdownNow(relPath: string, fullMarkdownContent: string) {
   setSaveStatus(t("top.syncing"), "syncing");
   const t0 = performance.now();
-  lastLoadedFullContent = fullMarkdownContent;
+  wb.lastLoadedFullContent = fullMarkdownContent;
   await callIpc("save_markdown_file", { rel_path: relPath, content: fullMarkdownContent });
   const elapsed = (performance.now() - t0).toFixed(1);
   setSaveStatus(`${t("top.synced")} · ${elapsed}ms`, "synced");
@@ -4890,8 +3906,8 @@ export function setSaveStatus(text: string, state?: "synced" | "syncing" | "edit
 
 function renderObsidianPropertiesPanel(fullMarkdown: string) {
   const parsed = splitMarkdownFrontmatterAndBody(fullMarkdown);
-  currentRawFrontmatterBlock = parsed.rawFrontmatterBlock;
-  currentFrontmatterLineCount = parsed.frontmatterLineCount;
+  wb.currentRawFrontmatterBlock = parsed.rawFrontmatterBlock;
+  wb.currentFrontmatterLineCount = parsed.frontmatterLineCount;
 
   const titleEl = document.getElementById("obs-doc-title");
   if (titleEl) {
@@ -4941,7 +3957,7 @@ function renderObsidianPropertiesPanel(fullMarkdown: string) {
   if (rawYamlPre) {
     rawYamlPre.textContent = parsed.rawFrontmatterBlock.trim();
     rawYamlPre.style.display =
-      showRawYamlDrawer && parsed.rawFrontmatterBlock ? "block" : "none";
+      wb.showRawYamlDrawer && parsed.rawFrontmatterBlock ? "block" : "none";
   }
 
   renderSourceAndProvenanceBar(parsed.properties);
@@ -4960,15 +3976,15 @@ export async function selectNodeOnCanvas(
   closeMutationDiffInDrawer();
   const cleanId = nodeId.replace(/^#/, "");
   if (preserveMultiSelect) {
-    focusedNodeId = cleanId;
-    focusedChainMode = pinnedDetailNodeIds.size > 0;
+    wb.focusedNodeId = cleanId;
+    wb.focusedChainMode = wb.pinnedDetailNodeIds.size > 0;
   } else {
     setSingleCanvasNodeSelection(cleanId, chainMode);
   }
 
-  if (SNAP) {
+  if (wb.SNAP) {
     const targetFile = findVaultFileForCaseId(caseId);
-    if (targetFile && targetFile.rel_path !== SNAP.active_file_path) {
+    if (targetFile && targetFile.rel_path !== wb.SNAP.active_file_path) {
       await callIpc("open_markdown_file", { rel_path: targetFile.rel_path });
     }
   }
@@ -4986,26 +4002,26 @@ export async function jumpToNodeInProject(caseId: string, fileLineNumber: number
 }
 
 export function jumpToEditorLine(fileLineNumber: number, nodeId?: string, focusEditor = false) {
-  if (!editorView) return;
-  const doc = editorView.state.doc;
-  const bodyLine = Math.max(1, fileLineNumber - currentFrontmatterLineCount);
+  if (!wb.editorView) return;
+  const doc = wb.editorView.state.doc;
+  const bodyLine = Math.max(1, fileLineNumber - wb.currentFrontmatterLineCount);
   const clampedLine = Math.max(1, Math.min(doc.lines, bodyLine));
   const lineObj = doc.line(clampedLine);
 
-  editorView.dispatch({
+  wb.editorView.dispatch({
     selection: { anchor: lineObj.from, head: lineObj.to },
     effects: [
       EditorView.scrollIntoView(lineObj.from, { y: "center" }),
       setNewlyWovenLinesEffect.of([clampedLine]),
     ],
   });
-  if (focusEditor || activeStageMode === "preview" || canvasDrawerState === "expanded") {
-    editorView.focus();
+  if (focusEditor || wb.activeStageMode === "preview" || wb.canvasDrawerState === "expanded") {
+    wb.editorView.focus();
   }
 
   if (nodeId) {
     const cleanId = nodeId.replace(/^#/, "");
-    focusedNodeId = cleanId;
+    wb.focusedNodeId = cleanId;
     const statusEl = document.getElementById("cursor-node-indicator");
     if (statusEl) {
       statusEl.textContent = `#${cleanId} · L${fileLineNumber}`;
@@ -5014,10 +4030,10 @@ export function jumpToEditorLine(fileLineNumber: number, nodeId?: string, focusE
 }
 
 function findVaultFileForCaseId(caseId: string): VaultFileEntry | undefined {
-  if (!SNAP) return undefined;
+  if (!wb.SNAP) return undefined;
   return (
-    SNAP.vault_files.find((f) => f.id === caseId) ??
-    SNAP.vault_files.find((f) => caseId.includes(f.id) || f.id.includes(caseId))
+    wb.SNAP.vault_files.find((f) => f.id === caseId) ??
+    wb.SNAP.vault_files.find((f) => caseId.includes(f.id) || f.id.includes(caseId))
   );
 }
 
@@ -5056,8 +4072,8 @@ function computeDynamicTimelinePoints(): TimelineKeyframePoint[] {
     });
   }
 
-  if (SNAP?.scene?.nodes) {
-    for (const n of SNAP.scene.nodes) {
+  if (wb.SNAP?.scene?.nodes) {
+    for (const n of wb.SNAP.scene.nodes) {
       const d = n.event_time || n.recorded_at;
       if (!d) continue;
       let entry = dateMap.get(d);
@@ -5105,7 +4121,7 @@ function computeDynamicTimelinePoints(): TimelineKeyframePoint[] {
   }
 
   const sortedDates = Array.from(dateMap.keys()).sort();
-  const summaries = TIMELINE_SUMMARIES_I18N[currentLang];
+  const summaries = TIMELINE_SUMMARIES_I18N[wb.currentLang];
   const points: TimelineKeyframePoint[] = sortedDates.map((d) => {
     const info = dateMap.get(d)!;
     const shortLabel = d.length >= 10 ? d.slice(5, 10) : d;
@@ -5124,7 +4140,7 @@ function computeDynamicTimelinePoints(): TimelineKeyframePoint[] {
     };
   });
 
-  const totalNodes = SNAP?.scene?.nodes?.length ?? 0;
+  const totalNodes = wb.SNAP?.scene?.nodes?.length ?? 0;
   points.push({
     date: null,
     label: t("timeline.liveTick"),
@@ -5132,7 +4148,7 @@ function computeDynamicTimelinePoints(): TimelineKeyframePoint[] {
     factCount: Math.max(1, Math.round(totalNodes * 0.4)),
     noteCount: Math.max(1, Math.round(totalNodes * 0.3)),
     decisionCount: Math.max(1, Math.round(totalNodes * 0.3)),
-    falsifiedCount: SNAP?.overview?.falsified_nodes ?? 1,
+    falsifiedCount: wb.SNAP?.overview?.falsified_nodes ?? 1,
     nodeIds: ["ALL"],
   });
 
@@ -5171,15 +4187,15 @@ export function stepNodeTemporalTransition(
 }
 
 function triggerSmoothTemporalSliceTransition(pt: TimelineKeyframePoint | undefined) {
-  cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.45);
-  if (!SNAP?.scene?.nodes) return;
+  wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.45);
+  if (!wb.SNAP?.scene?.nodes) return;
   const sliceIds = new Set(
     (pt?.nodeIds ?? [])
       .filter((id) => id !== "ALL")
       .map((id) => id.replace(/^#/, "")),
   );
   const targetDate = pt?.date ?? null;
-  for (const n of SNAP.scene.nodes) {
+  for (const n of wb.SNAP.scene.nodes) {
     const cleanId = n.node_id.replace(/^#/, "");
     const key = `${cleanId}::${n.branch_id}`;
     const isDirectSliceEvent =
@@ -5188,7 +4204,7 @@ function triggerSmoothTemporalSliceTransition(pt: TimelineKeyframePoint | undefi
         (n.event_time === targetDate ||
           n.recorded_at.slice(0, 10) === targetDate ||
           (n.invalidated_at && n.invalidated_at.slice(0, 10) === targetDate)));
-    const existing = nodeTemporalStateMap.get(key);
+    const existing = wb.nodeTemporalStateMap.get(key);
     if (existing) {
       if (isDirectSliceEvent) {
         existing.pulse = 1.0;
@@ -5196,7 +4212,7 @@ function triggerSmoothTemporalSliceTransition(pt: TimelineKeyframePoint | undefi
         existing.pulse = 0.85;
       }
     } else if (isDirectSliceEvent) {
-      nodeTemporalStateMap.set(key, {
+      wb.nodeTemporalStateMap.set(key, {
         presence: 0.0,
         pulse: 1.0,
         accentHex: statusAccentColor(n.status, n.branch_id),
@@ -5206,19 +4222,19 @@ function triggerSmoothTemporalSliceTransition(pt: TimelineKeyframePoint | undefi
 }
 
 function applyScrubberIndex(idx: number, announceToast = false) {
-  if (timelinePoints.length === 0) return;
-  const clampedIdx = Math.max(0, Math.min(timelinePoints.length - 1, idx));
-  const pt = timelinePoints[clampedIdx];
+  if (wb.timelinePoints.length === 0) return;
+  const clampedIdx = Math.max(0, Math.min(wb.timelinePoints.length - 1, idx));
+  const pt = wb.timelinePoints[clampedIdx];
 
   const slider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
   if (slider) {
-    slider.max = String(Math.max(1, timelinePoints.length - 1));
+    slider.max = String(Math.max(1, wb.timelinePoints.length - 1));
     slider.value = String(clampedIdx);
   }
 
-  updateKineticTrackVisuals(clampedIdx, timelinePoints.length);
+  updateKineticTrackVisuals(clampedIdx, wb.timelinePoints.length);
   triggerSmoothTemporalSliceTransition(pt);
-  pluginHost?.emitTemporalChange(pt?.date ?? "LIVE");
+  wb.pluginHost?.emitTemporalChange(pt?.date ?? "LIVE");
   void callIpc("set_scrubber_timestamp", { timestamp: pt?.date ?? null });
 
   if (announceToast) {
@@ -5293,7 +4309,7 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
     wrapEl?.clientWidth,
   );
 
-  const pt = timelinePoints[activeIdx];
+  const pt = wb.timelinePoints[activeIdx];
   const isHistorical = Boolean(pt && pt.date !== null);
 
   if (fillEl) fillEl.style.width = `${cellCenterPct}%`;
@@ -5315,28 +4331,28 @@ function updateKineticTrackVisuals(activeIdx: number, totalCount: number) {
 }
 
 function renderAeonTimelineRuler(activeScrubberDate: string | null) {
-  timelinePoints = computeDynamicTimelinePoints();
+  wb.timelinePoints = computeDynamicTimelinePoints();
   const rulerEl = document.getElementById("aeon-timeline-ticks");
   if (!rulerEl) return;
 
-  let activeIdx = timelinePoints.findIndex(
+  let activeIdx = wb.timelinePoints.findIndex(
     (pt) => (pt.date === null && activeScrubberDate === null) || pt.date === activeScrubberDate,
   );
   if (activeIdx < 0) {
-    activeIdx = timelinePoints.length - 1;
+    activeIdx = wb.timelinePoints.length - 1;
   }
 
   const slider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
   if (slider) {
-    slider.max = String(Math.max(1, timelinePoints.length - 1));
+    slider.max = String(Math.max(1, wb.timelinePoints.length - 1));
     slider.value = String(activeIdx);
   }
 
   const metricsEl = document.getElementById("timeline-metrics-strip");
-  if (metricsEl && SNAP) {
-    const vis = SNAP.latest_frame.active_visible_nodes_at_scrubber;
-    const res = SNAP.latest_frame.restored_falsified_nodes_at_scrubber;
-    const fal = SNAP.overview.falsified_nodes;
+  if (metricsEl && wb.SNAP) {
+    const vis = wb.SNAP.latest_frame.active_visible_nodes_at_scrubber;
+    const res = wb.SNAP.latest_frame.restored_falsified_nodes_at_scrubber;
+    const fal = wb.SNAP.overview.falsified_nodes;
     const unitSuffix = t("timeline.unitItems") ? ` ${escapeHtml(t("timeline.unitItems"))}` : "";
     const restoredPillHtml =
       res > 0
@@ -5353,18 +4369,18 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
     `;
   }
 
-  const rulerSignature = timelinePoints
+  const rulerSignature = wb.timelinePoints
     .map(
       (pt) =>
         `${pt.date ?? "LIVE"}:${pt.label}:${pt.summary}:${pt.factCount}:${pt.noteCount}:${pt.decisionCount}:${pt.falsifiedCount}:${pt.nodeIds.join(",")}`,
     )
     .join("|");
 
-  rulerEl.style.gridTemplateColumns = `repeat(${timelinePoints.length}, minmax(0, 1fr))`;
+  rulerEl.style.gridTemplateColumns = `repeat(${wb.timelinePoints.length}, minmax(0, 1fr))`;
 
   if (lastTimelineRulerSignature !== rulerSignature) {
     lastTimelineRulerSignature = rulerSignature;
-    rulerEl.innerHTML = timelinePoints
+    rulerEl.innerHTML = wb.timelinePoints
       .map((pt, idx) => {
         const isSelected = idx === activeIdx;
         const isPassed = idx <= activeIdx;
@@ -5395,8 +4411,8 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
     const popoverEl = document.getElementById("timeline-hover-popover");
 
     rulerEl.querySelectorAll<HTMLElement>(".aeon-tick-item").forEach((el) => {
-      const idx = Number(el.dataset.tickIdx ?? timelinePoints.length - 1);
-      const pt = timelinePoints[idx];
+      const idx = Number(el.dataset.tickIdx ?? wb.timelinePoints.length - 1);
+      const pt = wb.timelinePoints[idx];
 
       el.onclick = () => {
         stopTimelinePlayback();
@@ -5409,12 +4425,12 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
           .slice(0, 6)
           .map((id) => {
             const label =
-              id === "ALL" ? (currentLang === "zh" ? "当前全部节点" : "All current nodes") : id;
+              id === "ALL" ? (wb.currentLang === "zh" ? "当前全部节点" : "All current nodes") : id;
             return `<span class="tl-pop-node-chip">${escapeHtml(label)}</span>`;
           })
           .join("");
         const countMeta =
-          currentLang === "zh"
+          wb.currentLang === "zh"
             ? `事实 ${pt.factCount} · 推演 ${pt.noteCount} · 决策 ${pt.decisionCount}${pt.falsifiedCount > 0 ? ` · 已失效 ${pt.falsifiedCount}` : ""}`
             : `${pt.factCount} Facts · ${pt.noteCount} Notes · ${pt.decisionCount} Decisions${pt.falsifiedCount > 0 ? ` · ${pt.falsifiedCount} Invalidated` : ""}`;
         popoverEl.innerHTML = `
@@ -5441,13 +4457,13 @@ function renderAeonTimelineRuler(activeScrubberDate: string | null) {
     });
   }
 
-  updateKineticTrackVisuals(activeIdx, timelinePoints.length);
+  updateKineticTrackVisuals(activeIdx, wb.timelinePoints.length);
 }
 
 function updatePlayButtonUi() {
   const playBtn = document.getElementById("timeline-play-btn");
   if (!playBtn) return;
-  if (timelinePlaying) {
+  if (wb.timelinePlaying) {
     playBtn.innerHTML = `<svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg><span>${escapeHtml(t("timeline.pause"))}</span>`;
     playBtn.classList.add("playing");
   } else {
@@ -5457,25 +4473,25 @@ function updatePlayButtonUi() {
 }
 
 function toggleTimelinePlayback() {
-  if (timelinePlaying) {
+  if (wb.timelinePlaying) {
     stopTimelinePlayback();
     return;
   }
-  timelinePlaying = true;
+  wb.timelinePlaying = true;
   updatePlayButtonUi();
 
   const slider = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
   let curIdx = slider ? Number(slider.value) : 0;
-  if (curIdx >= timelinePoints.length - 1) {
+  if (curIdx >= wb.timelinePoints.length - 1) {
     curIdx = 0;
     applyScrubberIndex(0, false);
   }
 
-  const intervalMs = Math.round(1350 / timelinePlaybackSpeed);
+  const intervalMs = Math.round(1350 / wb.timelinePlaybackSpeed);
   timelinePlayTimer = setInterval(() => {
-    if (!timelinePlaying) return;
+    if (!wb.timelinePlaying) return;
     curIdx++;
-    if (curIdx >= timelinePoints.length) {
+    if (curIdx >= wb.timelinePoints.length) {
       stopTimelinePlayback();
       return;
     }
@@ -5484,7 +4500,7 @@ function toggleTimelinePlayback() {
 }
 
 function stopTimelinePlayback() {
-  timelinePlaying = false;
+  wb.timelinePlaying = false;
   if (timelinePlayTimer) {
     clearInterval(timelinePlayTimer);
     timelinePlayTimer = null;
@@ -5492,13 +4508,8 @@ function stopTimelinePlayback() {
   updatePlayButtonUi();
 }
 
-// ── Mutation History Diff View in Right Document Drawer & Bottom Dock What-If Sandbox ──
-
-let activeDiffMutationId: string | null = null;
-const fileContentByRelPathCache = new Map<string, string>();
-
 export function closeMutationDiffInDrawer() {
-  activeDiffMutationId = null;
+  wb.activeDiffMutationId = null;
   const docViewEl = document.querySelector<HTMLElement>(".drawer-view-doc");
   if (docViewEl) {
     docViewEl.setAttribute("data-diff-open", "false");
@@ -5509,26 +4520,26 @@ export function closeMutationDiffInDrawer() {
 }
 
 export async function openMutationDiffInDrawer(mutationId: string) {
-  if (!SNAP) return;
-  let recentMuts = SNAP.overview.recent_mutations ?? [];
+  if (!wb.SNAP) return;
+  let recentMuts = wb.SNAP.overview.recent_mutations ?? [];
   let mut = recentMuts.find((m) => m.mutation_id === mutationId);
   if (!mut) return;
 
-  if (mut.file_path && mut.file_path !== SNAP.active_file_path) {
+  if (mut.file_path && mut.file_path !== wb.SNAP.active_file_path) {
     await callIpc("open_markdown_file", { rel_path: mut.file_path });
-    recentMuts = SNAP.overview.recent_mutations ?? [];
+    recentMuts = wb.SNAP.overview.recent_mutations ?? [];
     mut = recentMuts.find((m) => m.mutation_id === mutationId) ?? mut;
   }
 
-  activeDiffMutationId = mutationId;
+  wb.activeDiffMutationId = mutationId;
   const currentFileMarkdown =
-    (mut.file_path ? fileContentByRelPathCache.get(mut.file_path) : undefined) ??
-    SNAP.active_file_content ??
+    (mut.file_path ? wb.fileContentByRelPathCache.get(mut.file_path) : undefined) ??
+    wb.SNAP.active_file_content ??
     "";
   const { beforeMarkdown, afterMarkdown } = resolveMutationBeforeAfterMarkdown(
     mutationId,
     recentMuts,
-    mut.file_path || SNAP.active_file_path,
+    mut.file_path || wb.SNAP.active_file_path,
     currentFileMarkdown,
   );
   const diff = computeMarkdownLineDiff(beforeMarkdown, afterMarkdown);
@@ -5545,7 +4556,7 @@ export async function openMutationDiffInDrawer(mutationId: string) {
   }
   const metaEl = document.getElementById("diff-mut-meta");
   if (metaEl) {
-    const projId = SNAP.active_project_id || "proj-2025-venture";
+    const projId = wb.SNAP.active_project_id || "proj-2025-venture";
     metaEl.textContent = `${projId}/${mut.file_path} · ${mut.source_channel} · ${mut.created_at}`;
   }
   const statsEl = document.getElementById("diff-mut-stats");
@@ -5587,48 +4598,45 @@ export async function openMutationDiffInDrawer(mutationId: string) {
       card.classList.toggle("active-diff", card.dataset.mutId === mutationId);
     });
 
-  expandRightDrawer({ view: "doc", exitPreviewToCanvas: activeStageMode === "preview" });
+  expandRightDrawer({ view: "doc", exitPreviewToCanvas: wb.activeStageMode === "preview" });
 
   // Focus the canvas camera on the mutated what-if branch, node, or territory
   const branchMatch = mut.summary.match(/(what-if\/[a-z0-9\u4e00-\u9fa5_-]+)/i);
   const nodeMatch = mut.summary.match(/#([a-z0-9_-]+)/i);
   if (
     branchMatch &&
-    (SNAP?.active_branch_id === branchMatch[1] || showAllWhatIfBranches)
+    (wb.SNAP?.active_branch_id === branchMatch[1] || wb.showAllWhatIfBranches)
   ) {
     focusWhatIfScenarioOnCanvas({
       kind: "branch",
       branchId: branchMatch[1],
       pivotNodeId: nodeMatch ? nodeMatch[1] : undefined,
     });
-    cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.72);
+    wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.72);
   } else if (nodeMatch) {
     const cleanId = nodeMatch[1].replace(/^#/, "");
     setSingleCanvasNodeSelection(cleanId, false);
     centerCameraOnNode(cleanId);
-    cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.72);
+    wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.72);
   } else if (mut.case_id) {
     centerCameraOnTerritory(mut.case_id);
-    cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.55);
+    wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.55);
   }
 }
 
 function getResolvedWhatIfDetails(): WhatIfBranchDetail[] {
-  if (!SNAP) return [];
+  if (!wb.SNAP) return [];
   return resolveWhatIfBranchesByPivot(
-    SNAP.overview.branches ?? [],
-    SNAP.overview.what_if_details,
-    SNAP.scene.nodes,
+    wb.SNAP.overview.branches ?? [],
+    wb.SNAP.overview.what_if_details,
+    wb.SNAP.scene.nodes,
   ).details;
 }
 
 let lastWhatIfDockSignature = "";
-let showAllWhatIfBranches = false;
-let hoveredWhatIfBranchId: string | null = null;
-let whatIfConfirmPopoverState: WhatIfConfirmPopoverState = createInitialWhatIfConfirmPopoverState();
 
 function closeWhatIfConfirmPopover(reason: "cancel" | "dismiss" = "dismiss") {
-  whatIfConfirmPopoverState = stepWhatIfConfirmPopoverState(whatIfConfirmPopoverState, {
+  wb.whatIfConfirmPopoverState = stepWhatIfConfirmPopoverState(wb.whatIfConfirmPopoverState, {
     type: reason,
   });
   syncWhatIfConfirmPopoverDom(null);
@@ -5642,18 +4650,18 @@ function syncWhatIfConfirmPopoverDom(anchorBtn?: HTMLElement | null) {
       const bid = btn.dataset.whatifPromote ?? btn.dataset.whatifDiscard ?? "";
       const kind: WhatIfConfirmActionKind = btn.dataset.whatifPromote ? "promote" : "discard";
       const isMatch =
-        whatIfConfirmPopoverState.isOpen &&
-        whatIfConfirmPopoverState.action === kind &&
-        whatIfConfirmPopoverState.branchId === bid;
+        wb.whatIfConfirmPopoverState.isOpen &&
+        wb.whatIfConfirmPopoverState.action === kind &&
+        wb.whatIfConfirmPopoverState.branchId === bid;
       btn.toggleAttribute("data-confirm-active", isMatch);
       btn.setAttribute("aria-expanded", isMatch ? "true" : "false");
     });
 
   if (!popEl) return;
   if (
-    !whatIfConfirmPopoverState.isOpen ||
-    !whatIfConfirmPopoverState.action ||
-    !whatIfConfirmPopoverState.branchId
+    !wb.whatIfConfirmPopoverState.isOpen ||
+    !wb.whatIfConfirmPopoverState.action ||
+    !wb.whatIfConfirmPopoverState.branchId
   ) {
     popEl.classList.remove("visible");
     popEl.setAttribute("data-confirm-action", "");
@@ -5662,12 +4670,12 @@ function syncWhatIfConfirmPopoverDom(anchorBtn?: HTMLElement | null) {
     return;
   }
 
-  const branchId = whatIfConfirmPopoverState.branchId;
-  const actionKind = whatIfConfirmPopoverState.action;
+  const branchId = wb.whatIfConfirmPopoverState.branchId;
+  const actionKind = wb.whatIfConfirmPopoverState.action;
   const details = getResolvedWhatIfDetails();
   const detail = details.find((item) => item.branch_id === branchId);
   if (!detail) {
-    whatIfConfirmPopoverState = createInitialWhatIfConfirmPopoverState();
+    wb.whatIfConfirmPopoverState = createInitialWhatIfConfirmPopoverState();
     popEl.classList.remove("visible");
     popEl.setAttribute("data-confirm-action", "");
     popEl.hidden = true;
@@ -5679,32 +4687,32 @@ function syncWhatIfConfirmPopoverDom(anchorBtn?: HTMLElement | null) {
   const friendlyTitle = formatWhatIfFriendlyName(branchId, detail.title);
   const isPromote = actionKind === "promote";
   const badgeText = isPromote
-    ? currentLang === "zh"
+    ? wb.currentLang === "zh"
       ? "合入主线确认"
       : "PROMOTE TO MAIN"
-    : currentLang === "zh"
+    : wb.currentLang === "zh"
       ? "放弃分支确认"
       : "DISCARD SANDBOX";
   const titleText = isPromote
-    ? currentLang === "zh"
+    ? wb.currentLang === "zh"
       ? `确认将「${friendlyTitle}」合入主线？`
       : `Merge "${friendlyTitle}" into Mainline?`
-    : currentLang === "zh"
+    : wb.currentLang === "zh"
       ? `确认放弃推演分支「${friendlyTitle}」？`
       : `Discard branch "${friendlyTitle}"?`;
   const descText = isPromote
-    ? currentLang === "zh"
+    ? wb.currentLang === "zh"
       ? `将把 ${detail.node_count} 个推演节点合入主线文档，后续可在左侧「变更历史」一键撤销并恢复该推演分支。`
       : `Merges ${detail.node_count} counterfactual nodes into mainline Markdown. Undoable anytime from Mutation History.`
-    : currentLang === "zh"
+    : wb.currentLang === "zh"
       ? `将移除该沙盒推演分支（不修改主线文档），后续可在左侧「变更历史」一键撤销恢复。`
       : `Removes this sandbox branch without touching mainline docs. Undoable anytime from Mutation History.`;
-  const cancelLabel = currentLang === "zh" ? "取消" : "Cancel";
+  const cancelLabel = wb.currentLang === "zh" ? "取消" : "Cancel";
   const confirmLabel = isPromote
-    ? currentLang === "zh"
+    ? wb.currentLang === "zh"
       ? "确认合入"
       : "Confirm Merge"
-    : currentLang === "zh"
+    : wb.currentLang === "zh"
       ? "确认放弃"
       : "Confirm Discard";
 
@@ -5759,17 +4767,17 @@ function syncWhatIfConfirmPopoverDom(anchorBtn?: HTMLElement | null) {
 
   popEl.querySelector<HTMLButtonElement>("#whatif-confirm-submit-btn")?.addEventListener("click", async (ev) => {
     ev.stopPropagation();
-    const targetBranch = whatIfConfirmPopoverState.branchId;
-    const targetAction = whatIfConfirmPopoverState.action;
-    whatIfConfirmPopoverState = stepWhatIfConfirmPopoverState(whatIfConfirmPopoverState, {
+    const targetBranch = wb.whatIfConfirmPopoverState.branchId;
+    const targetAction = wb.whatIfConfirmPopoverState.action;
+    wb.whatIfConfirmPopoverState = stepWhatIfConfirmPopoverState(wb.whatIfConfirmPopoverState, {
       type: "confirm",
     });
     syncWhatIfConfirmPopoverDom(null);
     if (!targetBranch || !targetAction) return;
     const branchDetail = getResolvedWhatIfDetails().find((d) => d.branch_id === targetBranch);
     if (targetAction === "promote") {
-      hoveredWhatIfBranchId = null;
-      showAllWhatIfBranches = false;
+      wb.hoveredWhatIfBranchId = null;
+      wb.showAllWhatIfBranches = false;
       await callIpc("promote_what_if_branch", { branch_id: targetBranch });
       renderWhatIfBottomDock(true);
       focusWhatIfScenarioOnCanvas({
@@ -5778,15 +4786,15 @@ function syncWhatIfConfirmPopoverDom(anchorBtn?: HTMLElement | null) {
       });
       showToast(`${targetBranch} · ${t("whatif.promotedToast")}`, "PROMOTED");
     } else {
-      if (hoveredWhatIfBranchId === targetBranch) hoveredWhatIfBranchId = null;
+      if (wb.hoveredWhatIfBranchId === targetBranch) wb.hoveredWhatIfBranchId = null;
       await callIpc("discard_what_if_branch", { branch_id: targetBranch });
       if (getResolvedWhatIfDetails().length === 0) {
-        showAllWhatIfBranches = false;
+        wb.showAllWhatIfBranches = false;
       }
       renderWhatIfBottomDock(true);
-      if (showAllWhatIfBranches) {
+      if (wb.showAllWhatIfBranches) {
         focusWhatIfScenarioOnCanvas({ kind: "compare-all" });
-      } else if ((SNAP?.active_branch_id || "main") === "main") {
+      } else if ((wb.SNAP?.active_branch_id || "main") === "main") {
         focusWhatIfScenarioOnCanvas({
           kind: "main",
           pivotNodeId: branchDetail?.pivot_node_id,
@@ -5798,18 +4806,18 @@ function syncWhatIfConfirmPopoverDom(anchorBtn?: HTMLElement | null) {
 }
 
 function getOrderedWhatIfBranchIds(): string[] {
-  if (!SNAP) return [];
-  const raw = SNAP.overview?.branches ?? [];
+  if (!wb.SNAP) return [];
+  const raw = wb.SNAP.overview?.branches ?? [];
   const list: string[] = [];
   for (const b of raw) {
     if (b && b !== "main" && !list.includes(b)) list.push(b);
   }
-  for (const d of SNAP.overview?.what_if_details ?? []) {
+  for (const d of wb.SNAP.overview?.what_if_details ?? []) {
     if (d?.branch_id && d.branch_id !== "main" && !list.includes(d.branch_id)) {
       list.push(d.branch_id);
     }
   }
-  for (const n of SNAP.scene?.nodes ?? []) {
+  for (const n of wb.SNAP.scene?.nodes ?? []) {
     if (n.branch_id && n.branch_id !== "main" && !list.includes(n.branch_id)) {
       list.push(n.branch_id);
     }
@@ -5830,9 +4838,9 @@ function buildBranchFocusContext(): BranchFocusContext {
     }
   }
   return {
-    activeBranchId: SNAP?.active_branch_id || "main",
-    showAllWhatIfBranches,
-    hoveredBranchId: hoveredWhatIfBranchId,
+    activeBranchId: wb.SNAP?.active_branch_id || "main",
+    showAllWhatIfBranches: wb.showAllWhatIfBranches,
+    hoveredBranchId: wb.hoveredWhatIfBranchId,
     pivotNodeIdsByBranch: pivotMap,
   };
 }
@@ -5847,10 +4855,10 @@ function formatWhatIfFriendlyName(branchId: string, title?: string): string {
 }
 
 function renderWhatIfBottomDock(forceRebuild = false) {
-  if (!SNAP) return;
+  if (!wb.SNAP) return;
   const details = getResolvedWhatIfDetails();
-  const activeBranch = SNAP.active_branch_id || "main";
-  const isOnWhatIf = activeBranch !== "main" && !showAllWhatIfBranches;
+  const activeBranch = wb.SNAP.active_branch_id || "main";
+  const isOnWhatIf = activeBranch !== "main" && !wb.showAllWhatIfBranches;
   const activeDetail = details.find((d) => d.branch_id === activeBranch);
   const friendlyActiveName = formatWhatIfFriendlyName(activeBranch, activeDetail?.title);
 
@@ -5869,7 +4877,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
   const metricsEl = document.getElementById("whatif-metrics-strip");
 
   if (branchPillEl) {
-    branchPillEl.classList.toggle("is-whatif", isOnWhatIf || showAllWhatIfBranches);
+    branchPillEl.classList.toggle("is-whatif", isOnWhatIf || wb.showAllWhatIfBranches);
     if (isOnWhatIf) {
       const activeToken = getWhatIfBranchVisualToken(activeBranch);
       branchPillEl.style.setProperty("--wi-active-accent", activeToken.accentHex);
@@ -5883,8 +4891,8 @@ function renderWhatIfBottomDock(forceRebuild = false) {
       branchPillEl.style.removeProperty("--wi-active-bg");
     }
     branchPillEl.title =
-      isOnWhatIf || showAllWhatIfBranches
-        ? currentLang === "zh"
+      isOnWhatIf || wb.showAllWhatIfBranches
+        ? wb.currentLang === "zh"
           ? "点击返回主线"
           : "Click to return to mainline"
         : t("whatif.mainSummary");
@@ -5892,7 +4900,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
   if (branchTextEl) {
     branchTextEl.textContent = isOnWhatIf
       ? `${t("whatif.simulatingPrefix")}${friendlyActiveName}`
-      : showAllWhatIfBranches
+      : wb.showAllWhatIfBranches
         ? t("whatif.comparingAllBranch")
         : t("whatif.mainBranch");
   }
@@ -5901,7 +4909,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
       ? activeDetail?.hypothesis
         ? `${t("whatif.hypothesisPrefix")}${activeDetail.hypothesis}`
         : `${t("whatif.branchSummaryPrefix")}${friendlyActiveName}`
-      : showAllWhatIfBranches
+      : wb.showAllWhatIfBranches
         ? t("whatif.overlayAllSummary")
         : t("whatif.mainSummary");
     summaryEl.textContent = sumText;
@@ -5910,19 +4918,19 @@ function renderWhatIfBottomDock(forceRebuild = false) {
   if (metricsEl) {
     const branchCountHtml =
       details.length > 0
-        ? currentLang === "zh"
+        ? wb.currentLang === "zh"
           ? `<span class="tl-metric-pill">共 <strong>${details.length}</strong> 个${escapeHtml(t("whatif.branchesLabel"))}</span>`
           : `<span class="tl-metric-pill"><strong>${details.length}</strong> ${escapeHtml(t("whatif.branchesLabel"))}</span>`
         : `<span class="tl-metric-pill">${escapeHtml(t("whatif.noBranches"))}</span>`;
-    const modeLabel = showAllWhatIfBranches
+    const modeLabel = wb.showAllWhatIfBranches
       ? t("whatif.modeOverlayAll")
       : isOnWhatIf
         ? t("whatif.modeSandbox")
         : t("whatif.modeMain");
     const activeFiltered = isOnWhatIf
       ? filterAndOverlayCounterfactualScene(
-          SNAP.scene.nodes,
-          SNAP.scene.edges,
+          wb.SNAP.scene.nodes,
+          wb.SNAP.scene.edges,
           activeBranch,
           false,
         )
@@ -5934,43 +4942,43 @@ function renderWhatIfBottomDock(forceRebuild = false) {
         : "";
     metricsEl.innerHTML = `
       ${branchCountHtml}
-      <span class="tl-metric-pill ${isOnWhatIf || showAllWhatIfBranches ? "restored-active" : ""}"><strong>${escapeHtml(modeLabel)}</strong></span>
+      <span class="tl-metric-pill ${isOnWhatIf || wb.showAllWhatIfBranches ? "restored-active" : ""}"><strong>${escapeHtml(modeLabel)}</strong></span>
       ${impactHtml}
     `;
   }
 
   renderWhatIfSandboxDrawerBar();
 
-  if (activeBottomDockTab === "what-if") {
+  if (wb.activeBottomDockTab === "what-if") {
     document.getElementById("bottom-dock-summary")?.setAttribute("data-has-summary", "true");
   }
 
   const mainBtn = document.getElementById("whatif-main-branch-btn");
   const showAllBtn = document.getElementById("whatif-show-all-toggle-btn");
   const mainNodeCountEl = document.getElementById("whatif-main-node-count");
-  const mainNodesCount = SNAP.scene.nodes.filter((n) => n.branch_id === "main").length;
+  const mainNodesCount = wb.SNAP.scene.nodes.filter((n) => n.branch_id === "main").length;
   if (mainBtn) {
-    mainBtn.classList.toggle("active", !isOnWhatIf && !showAllWhatIfBranches);
+    mainBtn.classList.toggle("active", !isOnWhatIf && !wb.showAllWhatIfBranches);
     if (!mainBtn.dataset.hoverBound) {
       mainBtn.dataset.hoverBound = "true";
       mainBtn.addEventListener("mouseenter", () => {
-        if (showAllWhatIfBranches || SNAP?.active_branch_id !== "main") {
-          hoveredWhatIfBranchId = "main";
-          cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.25);
+        if (wb.showAllWhatIfBranches || wb.SNAP?.active_branch_id !== "main") {
+          wb.hoveredWhatIfBranchId = "main";
+          wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.25);
         }
       });
       mainBtn.addEventListener("mouseleave", () => {
-        if (hoveredWhatIfBranchId === "main") {
-          hoveredWhatIfBranchId = null;
-          cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.25);
+        if (wb.hoveredWhatIfBranchId === "main") {
+          wb.hoveredWhatIfBranchId = null;
+          wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.25);
         }
       });
     }
   }
   if (showAllBtn) {
-    showAllBtn.classList.toggle("active", showAllWhatIfBranches);
-    showAllBtn.setAttribute("data-show-all", showAllWhatIfBranches ? "true" : "false");
-    showAllBtn.setAttribute("aria-pressed", showAllWhatIfBranches ? "true" : "false");
+    showAllBtn.classList.toggle("active", wb.showAllWhatIfBranches);
+    showAllBtn.setAttribute("data-show-all", wb.showAllWhatIfBranches ? "true" : "false");
+    showAllBtn.setAttribute("aria-pressed", wb.showAllWhatIfBranches ? "true" : "false");
   }
   if (mainNodeCountEl) {
     mainNodeCountEl.textContent = `${mainNodesCount}N`;
@@ -5979,7 +4987,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
   const trackEl = document.getElementById("whatif-branches-track");
   if (!trackEl) return;
 
-  const sig = `${SNAP.active_project_id}|${activeBranch}|${showAllWhatIfBranches}|${currentLang}|${mainNodesCount}|${details
+  const sig = `${wb.SNAP.active_project_id}|${activeBranch}|${wb.showAllWhatIfBranches}|${wb.currentLang}|${mainNodesCount}|${details
     .map((d) => `${d.branch_id}:${d.pivot_node_id}:${d.node_count}:${d.title}:${d.hypothesis}`)
     .join("||")}`;
 
@@ -5989,7 +4997,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
   lastWhatIfDockSignature = sig;
 
   if (details.length === 0) {
-    const safeTrialLabel = currentLang === "zh" ? "安全试算" : "SAFE TRIAL";
+    const safeTrialLabel = wb.currentLang === "zh" ? "安全试算" : "SAFE TRIAL";
     trackEl.innerHTML = `
       <div class="whatif-branch-card" data-whatif-open-create="true">
         <div class="whatif-card-top">
@@ -6006,7 +5014,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
       .querySelector<HTMLElement>("[data-whatif-open-create]")
       ?.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        openCreateWhatIfModal(focusedNodeId ?? undefined);
+        openCreateWhatIfModal(wb.focusedNodeId ?? undefined);
       });
     syncWhatIfConfirmPopoverDom(null);
     return;
@@ -6014,12 +5022,12 @@ function renderWhatIfBottomDock(forceRebuild = false) {
 
   trackEl.innerHTML = details
     .map((d) => {
-      const isActive = !showAllWhatIfBranches && d.branch_id === activeBranch;
+      const isActive = !wb.showAllWhatIfBranches && d.branch_id === activeBranch;
       const token = getWhatIfBranchVisualToken(d.branch_id);
       const cleanPivot = `#${d.pivot_node_id.replace(/^#/, "")}`;
       const friendlyTitle = formatWhatIfFriendlyName(d.branch_id, d.title);
       const pivotMeta =
-        currentLang === "zh"
+        wb.currentLang === "zh"
           ? `自 ${cleanPivot} 分叉 · ${d.node_count} 项`
           : `From ${cleanPivot} · ${d.node_count}`;
       const bodyText = d.hypothesis || d.title || friendlyTitle;
@@ -6053,8 +5061,8 @@ function renderWhatIfBottomDock(forceRebuild = false) {
       ev.stopPropagation();
       const bid = btn.dataset.whatifAddStep;
       if (!bid) return;
-      if (SNAP?.active_branch_id !== bid || showAllWhatIfBranches) {
-        showAllWhatIfBranches = false;
+      if (wb.SNAP?.active_branch_id !== bid || wb.showAllWhatIfBranches) {
+        wb.showAllWhatIfBranches = false;
         await callIpc("set_active_branch", {
           branch_id: bid,
           compare_with_main: true,
@@ -6070,7 +5078,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
       ev.stopPropagation();
       const bid = btn.dataset.whatifPromote;
       if (!bid) return;
-      whatIfConfirmPopoverState = stepWhatIfConfirmPopoverState(whatIfConfirmPopoverState, {
+      wb.whatIfConfirmPopoverState = stepWhatIfConfirmPopoverState(wb.whatIfConfirmPopoverState, {
         type: "open",
         action: "promote",
         branchId: bid,
@@ -6084,7 +5092,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
       ev.stopPropagation();
       const bid = btn.dataset.whatifDiscard;
       if (!bid) return;
-      whatIfConfirmPopoverState = stepWhatIfConfirmPopoverState(whatIfConfirmPopoverState, {
+      wb.whatIfConfirmPopoverState = stepWhatIfConfirmPopoverState(wb.whatIfConfirmPopoverState, {
         type: "open",
         action: "discard",
         branchId: bid,
@@ -6099,15 +5107,15 @@ function renderWhatIfBottomDock(forceRebuild = false) {
     card.addEventListener("mouseenter", () => {
       const bid = card.dataset.whatifBranch;
       if (bid) {
-        hoveredWhatIfBranchId = bid;
-        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.25);
+        wb.hoveredWhatIfBranchId = bid;
+        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.25);
       }
     });
     card.addEventListener("mouseleave", () => {
       const bid = card.dataset.whatifBranch;
-      if (bid && hoveredWhatIfBranchId === bid) {
-        hoveredWhatIfBranchId = null;
-        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.25);
+      if (bid && wb.hoveredWhatIfBranchId === bid) {
+        wb.hoveredWhatIfBranchId = null;
+        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.25);
       }
     });
     card.onclick = async (ev) => {
@@ -6116,10 +5124,10 @@ function renderWhatIfBottomDock(forceRebuild = false) {
       const pivotId = card.dataset.whatifPivot;
       if (!bid) return;
       const next = stepWhatIfViewState(
-        { activeBranchId: SNAP?.active_branch_id || "main", showAllBranches: showAllWhatIfBranches },
+        { activeBranchId: wb.SNAP?.active_branch_id || "main", showAllBranches: wb.showAllWhatIfBranches },
         { type: "select_branch", branchId: bid },
       );
-      showAllWhatIfBranches = next.showAllBranches;
+      wb.showAllWhatIfBranches = next.showAllBranches;
       await callIpc("set_active_branch", {
         branch_id: next.activeBranchId,
         compare_with_main: true,
@@ -6130,7 +5138,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
         branchId: next.activeBranchId,
         pivotNodeId: pivotId,
       });
-      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.72);
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.72);
       showToast(`${t("whatif.branchSummaryPrefix")}${bid}`, "WHAT-IF");
     };
   });
@@ -6138,7 +5146,7 @@ function renderWhatIfBottomDock(forceRebuild = false) {
 
 export function openCreateWhatIfModal(defaultPivotNodeId?: string) {
   const modal = document.getElementById("create-whatif-modal");
-  if (!modal || !SNAP) return;
+  if (!modal || !wb.SNAP) return;
   closeActiveCustomSelect();
 
   const pivotSelect = document.getElementById("whatif-pivot-select") as HTMLSelectElement | null;
@@ -6147,8 +5155,8 @@ export function openCreateWhatIfModal(defaultPivotNodeId?: string) {
   const hypoInput = document.getElementById("whatif-hypothesis-input") as HTMLInputElement | null;
   const decInput = document.getElementById("whatif-decision-input") as HTMLInputElement | null;
 
-  const mainNodes = SNAP.scene.nodes.filter((n) => n.branch_id === "main");
-  const targetCleanPivot = (defaultPivotNodeId || focusedNodeId || mainNodes[0]?.node_id || "f-101")
+  const mainNodes = wb.SNAP.scene.nodes.filter((n) => n.branch_id === "main");
+  const targetCleanPivot = (defaultPivotNodeId || wb.focusedNodeId || mainNodes[0]?.node_id || "f-101")
     .replace(/^#/, "");
 
   if (pivotSelect) {
@@ -6174,13 +5182,13 @@ export function openCreateWhatIfModal(defaultPivotNodeId?: string) {
   }
   if (hypoInput && !hypoInput.value.trim()) {
     hypoInput.value =
-      currentLang === "zh"
+      wb.currentLang === "zh"
         ? `假设在 #${targetCleanPivot} 节点采取保守验证与双轨备份方案`
         : `Assume a conservative dual-track validation at #${targetCleanPivot}`;
   }
   if (decInput && !decInput.value.trim()) {
     decInput.value =
-      currentLang === "zh"
+      wb.currentLang === "zh"
         ? "分阶段签署里程碑协议并保留退路条款"
         : "Sign staged milestone contract with fallback clause";
   }
@@ -6195,12 +5203,12 @@ export function openCreateWhatIfModal(defaultPivotNodeId?: string) {
 function renderWhatIfSandboxDrawerBar() {
   const barEl = document.getElementById("doc-whatif-sandbox-bar");
   if (!barEl) return;
-  if (!SNAP) {
+  if (!wb.SNAP) {
     barEl.hidden = true;
     return;
   }
-  const activeBranch = SNAP.active_branch_id || "main";
-  if (activeBranch === "main" || showAllWhatIfBranches) {
+  const activeBranch = wb.SNAP.active_branch_id || "main";
+  if (activeBranch === "main" || wb.showAllWhatIfBranches) {
     barEl.hidden = true;
     return;
   }
@@ -6210,8 +5218,8 @@ function renderWhatIfSandboxDrawerBar() {
   const detail = details.find((d) => d.branch_id === activeBranch);
   const friendlyName = formatWhatIfFriendlyName(activeBranch, detail?.title);
   const filtered = filterAndOverlayCounterfactualScene(
-    SNAP.scene.nodes,
-    SNAP.scene.edges,
+    wb.SNAP.scene.nodes,
+    wb.SNAP.scene.edges,
     activeBranch,
     false,
   );
@@ -6236,7 +5244,7 @@ function renderWhatIfSandboxDrawerBar() {
   const stepsHtml = branchSteps
     .map((step) => {
       const cid = step.node_id.replace(/^#/, "");
-      const relInfo = resolveCounterfactualStepRelation(cid, activeBranch, SNAP?.scene.edges ?? []);
+      const relInfo = resolveCounterfactualStepRelation(cid, activeBranch, wb.SNAP?.scene.edges ?? []);
       const isNegative =
         relInfo.relation === "falsifies" || relInfo.relation === "supersedes";
       const relPrefix =
@@ -6297,14 +5305,14 @@ function renderWhatIfSandboxDrawerBar() {
       branch_id: activeBranch,
       case_id: detail?.case_id,
     });
-    showAllWhatIfBranches = false;
+    wb.showAllWhatIfBranches = false;
     renderWhatIfBottomDock(true);
     showToast(`${activeBranch} · ${t("whatif.promotedToast")}`, "PROMOTED");
   });
 
   barEl.querySelector<HTMLElement>('[data-wi-sb-action="return-main"]')?.addEventListener("click", async (ev) => {
     ev.stopPropagation();
-    showAllWhatIfBranches = false;
+    wb.showAllWhatIfBranches = false;
     await callIpc("set_active_branch", {
       branch_id: "main",
       compare_with_main: true,
@@ -6320,7 +5328,7 @@ function renderWhatIfSandboxDrawerBar() {
       centerCameraOnNode(cid, { branchId: activeBranch });
       const nextSel = applyCanvasNodeSelection(getCurrentCanvasSelectionState(), cid, false);
       syncCanvasSelectionState(nextSel);
-      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.52);
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.52);
     });
   });
 
@@ -6355,13 +5363,13 @@ export function openWhatIfStepModal(options?: {
   defaultRelation?: WhatIfStepRelationKind;
 }) {
   const modal = document.getElementById("whatif-step-modal");
-  if (!modal || !SNAP) return;
+  if (!modal || !wb.SNAP) return;
   closeActiveCustomSelect();
 
   const details = getResolvedWhatIfDetails();
   const resolvedBranch =
     (options?.branchId && options.branchId !== "main" ? options.branchId : null) ||
-    (SNAP.active_branch_id && SNAP.active_branch_id !== "main" ? SNAP.active_branch_id : null) ||
+    (wb.SNAP.active_branch_id && wb.SNAP.active_branch_id !== "main" ? wb.SNAP.active_branch_id : null) ||
     details[0]?.branch_id;
   if (!resolvedBranch) {
     openCreateWhatIfModal(options?.defaultTargetNodeId);
@@ -6383,8 +5391,8 @@ export function openWhatIfStepModal(options?: {
   const contentInput = document.getElementById("whatif-step-content-input") as HTMLTextAreaElement | null;
 
   const filtered = filterAndOverlayCounterfactualScene(
-    SNAP.scene.nodes,
-    SNAP.scene.edges,
+    wb.SNAP.scene.nodes,
+    wb.SNAP.scene.edges,
     resolvedBranch,
     false,
   );
@@ -6419,13 +5427,13 @@ export function openWhatIfStepModal(options?: {
   }
 
   const existingRel = editingNode
-    ? resolveCounterfactualStepRelation(cleanEditId, resolvedBranch, SNAP.scene.edges)
+    ? resolveCounterfactualStepRelation(cleanEditId, resolvedBranch, wb.SNAP.scene.edges)
     : null;
   const latestBranchStep = branchSteps[branchSteps.length - 1];
   const preferredTarget = (
     options?.defaultTargetNodeId ||
     existingRel?.targetNodeId ||
-    (focusedNodeId && focusedNodeId !== cleanEditId ? focusedNodeId : "") ||
+    (wb.focusedNodeId && wb.focusedNodeId !== cleanEditId ? wb.focusedNodeId : "") ||
     latestBranchStep?.node_id ||
     detail?.pivot_node_id ||
     mainCandidates[0]?.node_id ||
@@ -6439,14 +5447,14 @@ export function openWhatIfStepModal(options?: {
         const cid = n.node_id.replace(/^#/, "");
         const sel = cid === preferredTarget ? "selected" : "";
         const shortText = n.content.length > 40 ? `${n.content.slice(0, 40)}…` : n.content;
-        const prefix = currentLang === "zh" ? "[沙盒]" : "[What-If]";
+        const prefix = wb.currentLang === "zh" ? "[沙盒]" : "[What-If]";
         return `<option value="#${escapeHtml(cid)}" ${sel}>${prefix} #${escapeHtml(cid)} · ${escapeHtml(shortText)}</option>`;
       });
     const mainOpts = mainCandidates.map((n) => {
       const cid = n.node_id.replace(/^#/, "");
       const sel = cid === preferredTarget ? "selected" : "";
       const shortText = n.content.length > 40 ? `${n.content.slice(0, 40)}…` : n.content;
-      const prefix = currentLang === "zh" ? "[主线]" : "[Main]";
+      const prefix = wb.currentLang === "zh" ? "[主线]" : "[Main]";
       return `<option value="#${escapeHtml(cid)}" ${sel}>${prefix} #${escapeHtml(cid)} · ${escapeHtml(shortText)}</option>`;
     });
     targetSelect.innerHTML = [...stepOpts, ...mainOpts].join("");
@@ -6466,7 +5474,7 @@ export function openWhatIfStepModal(options?: {
   if (contentInput) {
     contentInput.value = editingNode
       ? editingNode.content
-      : currentLang === "zh"
+      : wb.currentLang === "zh"
         ? `基于 #${preferredTarget} 的后续推演：评估替代路径的收益与风险边界`
         : `Downstream counterfactual step from #${preferredTarget}`;
   }
@@ -6480,10 +5488,10 @@ export function openWhatIfStepModal(options?: {
 
 function renderProjectOverviewDrawer(forceRebuild = false) {
   const drawerEl = document.getElementById("project-overview-drawer");
-  if (!drawerEl || !SNAP) return;
+  if (!drawerEl || !wb.SNAP) return;
 
-  drawerEl.classList.toggle("open", showProjectOverviewDrawer);
-  drawerEl.setAttribute("data-overview-open", showProjectOverviewDrawer ? "true" : "false");
+  drawerEl.classList.toggle("open", wb.showProjectOverviewDrawer);
+  drawerEl.setAttribute("data-overview-open", wb.showProjectOverviewDrawer ? "true" : "false");
   drawerEl.setAttribute(
     "data-open-source",
     projectOverviewState.pinnedByClick
@@ -6494,18 +5502,18 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
   );
 
   const overviewSig = [
-    SNAP.active_project_id,
-    SNAP.active_file_path,
-    canvasScope,
-    currentLang,
-    SNAP.vault_files.map((f) => `${f.id}:${f.rel_path}:${f.title}`).join("|"),
-    SNAP.overview.active_nodes,
-    SNAP.overview.stale_nodes,
-    SNAP.overview.falsified_nodes,
-    SNAP.scene.nodes.length,
-    SNAP.scene.edges.length,
-    pluginHost?.slots.map("overview.kpi").size ?? 0,
-    pluginHost?.getRegistryVersion() ?? 0,
+    wb.SNAP.active_project_id,
+    wb.SNAP.active_file_path,
+    wb.canvasScope,
+    wb.currentLang,
+    wb.SNAP.vault_files.map((f) => `${f.id}:${f.rel_path}:${f.title}`).join("|"),
+    wb.SNAP.overview.active_nodes,
+    wb.SNAP.overview.stale_nodes,
+    wb.SNAP.overview.falsified_nodes,
+    wb.SNAP.scene.nodes.length,
+    wb.SNAP.scene.edges.length,
+    wb.pluginHost?.slots.map("overview.kpi").size ?? 0,
+    wb.pluginHost?.getRegistryVersion() ?? 0,
   ].join("::");
 
   if (!forceRebuild && overviewSig === lastOverviewRenderSignature && drawerEl.childElementCount > 0) {
@@ -6514,14 +5522,14 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
   lastOverviewRenderSignature = overviewSig;
 
   const activeProj =
-    SNAP.projects.find((p) => p.project_id === SNAP?.active_project_id) ?? SNAP.projects[0];
+    wb.SNAP.projects.find((p) => p.project_id === wb.SNAP?.active_project_id) ?? wb.SNAP.projects[0];
 
   const nodeCaseMap = new Map<string, string>();
-  for (const n of SNAP.scene.nodes) {
+  for (const n of wb.SNAP.scene.nodes) {
     nodeCaseMap.set(n.node_id, n.case_id);
   }
   let crossDocEdges = 0;
-  for (const e of SNAP.scene.edges) {
+  for (const e of wb.SNAP.scene.edges) {
     const sc = nodeCaseMap.get(e.source_id);
     const tc = nodeCaseMap.get(e.target_id);
     if (sc && tc && sc !== tc) {
@@ -6529,7 +5537,7 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
     }
   }
 
-  const orderedVaultFiles = [...SNAP.vault_files].sort((a, b) => {
+  const orderedVaultFiles = [...wb.SNAP.vault_files].sort((a, b) => {
     const rank = (k: string) => (k === "case" ? 0 : k === "principle" ? 1 : 2);
     return rank(a.kind) - rank(b.kind);
   });
@@ -6539,13 +5547,13 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
       const isSource = vf.kind === "source";
       const docNodes = isSource
         ? []
-        : SNAP!.scene.nodes.filter(
+        : wb.SNAP!.scene.nodes.filter(
             (n) =>
               n.branch_id === "main" &&
               (n.case_id === vf.id || (vf.kind === "principle" && n.layer === 5)),
           );
       const citedNodes = isSource
-        ? SNAP!.scene.nodes.filter(
+        ? wb.SNAP!.scene.nodes.filter(
             (n) =>
               n.branch_id === "main" &&
               (n.sources ?? []).some((s) => s.includes(vf.rel_path) || s.includes(vf.id)),
@@ -6555,25 +5563,25 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
       const activeCount = docNodes.filter((n) => n.status === "active").length;
       const staleCount = docNodes.filter((n) => n.status === "stale").length;
       const falsifiedCount = docNodes.filter((n) => n.status === "falsified").length;
-      const isCurrent = vf.rel_path === SNAP!.active_file_path;
-      const isDimmedDoc = canvasScope === "file" && !isCurrent;
+      const isCurrent = vf.rel_path === wb.SNAP!.active_file_path;
+      const isDimmedDoc = wb.canvasScope === "file" && !isCurrent;
       const badgeLabel =
         vf.kind === "principle"
-          ? currentLang === "zh"
+          ? wb.currentLang === "zh"
             ? "复盘原则"
             : "PRINCIPLES"
           : vf.kind === "source"
-            ? currentLang === "zh"
+            ? wb.currentLang === "zh"
               ? "来源随写"
               : "SOURCE NOTE"
-            : currentLang === "zh"
+            : wb.currentLang === "zh"
               ? "核心文档"
               : "DOCUMENT";
       const totalLabel = isSource
-        ? currentLang === "zh"
+        ? wb.currentLang === "zh"
           ? `${citedCount} 引用`
           : `${citedCount} Refs`
-        : currentLang === "zh"
+        : wb.currentLang === "zh"
           ? `${docNodes.length} 节点`
           : `${docNodes.length} Nodes`;
 
@@ -6601,10 +5609,10 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
               <i class="proj-doc-node-dot ${isSource ? "source" : "active"}"></i>
               <span class="proj-doc-node-text">${
                 isSource
-                  ? currentLang === "zh"
+                  ? wb.currentLang === "zh"
                     ? "自由随写手稿 · 可提炼为节点"
                     : "Free-writing source note"
-                  : currentLang === "zh"
+                  : wb.currentLang === "zh"
                     ? "暂无节点 · 点击进入编辑"
                     : "No nodes yet · Click to edit"
               }</span>
@@ -6615,25 +5623,25 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
         : Math.max(0, docNodes.length - previewNodes.length);
       const footerLeftText =
         moreCount > 0
-          ? currentLang === "zh"
+          ? wb.currentLang === "zh"
             ? `另有 +${moreCount} 个节点`
             : `+${moreCount} more nodes`
           : isSource
-            ? currentLang === "zh"
+            ? wb.currentLang === "zh"
               ? "自由随写与参考资料"
               : "SOURCE NOTE"
             : vf.kind === "principle"
-              ? currentLang === "zh"
+              ? wb.currentLang === "zh"
                 ? "经验与原则沉淀"
                 : "PRINCIPLE"
-              : currentLang === "zh"
+              : wb.currentLang === "zh"
                 ? "文档节点分组"
                 : "DOCUMENT";
       const footerCtaText = isSource
-        ? currentLang === "zh"
+        ? wb.currentLang === "zh"
           ? "打开随写 →"
           : "Open Note →"
-        : currentLang === "zh"
+        : wb.currentLang === "zh"
           ? "定位至画布 →"
           : "Locate →";
 
@@ -6641,7 +5649,7 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
         <div class="proj-doc-card ${isCurrent ? "active" : ""} ${isDimmedDoc ? "is-dimmed-doc" : ""}" data-rel-path="${escapeHtml(vf.rel_path)}" data-case-id="${escapeHtml(vf.id)}" data-doc-kind="${escapeHtml(vf.kind)}">
           <div class="proj-doc-card-top">
             <span class="proj-doc-kind-badge ${vf.kind}">${badgeLabel}</span>
-            <span class="proj-doc-path">${escapeHtml(`${SNAP!.active_project_id}/${vf.rel_path}`)}</span>
+            <span class="proj-doc-path">${escapeHtml(`${wb.SNAP!.active_project_id}/${vf.rel_path}`)}</span>
           </div>
           <div class="proj-doc-title" title="${escapeHtml(vf.title)}">${escapeHtml(vf.title)}</div>
           <div class="proj-doc-stats">
@@ -6690,7 +5698,7 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
                     ? t("mode.adrArchitect")
                     : t("mode.decisionOs");
 
-  const pluginKpis = pluginHost ? pluginHost.evaluateOverviewKpis() : [];
+  const pluginKpis = wb.pluginHost ? wb.pluginHost.evaluateOverviewKpis() : [];
   const pluginKpisHtml = pluginKpis
     .map((item) => {
       const toneCls =
@@ -6719,19 +5727,19 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
       </div>
       <div class="proj-kpi-strip">
         <div class="proj-kpi-box">
-          <span class="kpi-val">${SNAP.vault_files.length}</span>
+          <span class="kpi-val">${wb.SNAP.vault_files.length}</span>
           <span class="kpi-lbl">${escapeHtml(t("ov.docs"))}</span>
         </div>
         <div class="proj-kpi-box emerald">
-          <span class="kpi-val">${SNAP.overview.active_nodes}</span>
+          <span class="kpi-val">${wb.SNAP.overview.active_nodes}</span>
           <span class="kpi-lbl">${escapeHtml(t("ov.active"))}</span>
         </div>
         <div class="proj-kpi-box amber">
-          <span class="kpi-val">${SNAP.overview.stale_nodes}</span>
+          <span class="kpi-val">${wb.SNAP.overview.stale_nodes}</span>
           <span class="kpi-lbl">${escapeHtml(t("ov.stale"))}</span>
         </div>
         <div class="proj-kpi-box rose">
-          <span class="kpi-val">${SNAP.overview.falsified_nodes}</span>
+          <span class="kpi-val">${wb.SNAP.overview.falsified_nodes}</span>
           <span class="kpi-lbl">${escapeHtml(t("ov.falsified"))}</span>
         </div>
         <div class="proj-kpi-box indigo">
@@ -6763,19 +5771,19 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
       const relPath = card.dataset.relPath;
       const caseId = card.dataset.caseId;
       const docKind = card.dataset.docKind;
-      if (overviewHoverCloseTimer) {
-        clearTimeout(overviewHoverCloseTimer);
-        overviewHoverCloseTimer = null;
+      if (wb.overviewHoverCloseTimer) {
+        clearTimeout(wb.overviewHoverCloseTimer);
+        wb.overviewHoverCloseTimer = null;
       }
       applyProjectOverviewState("dismiss");
       if (relPath) {
-        sourceReturnBreadcrumb = null;
+        wb.sourceReturnBreadcrumb = null;
         void callIpc("open_markdown_file", { rel_path: relPath });
         expandRightDrawer(docKind === "source" ? { view: "doc" } : {});
         if (caseId && docKind !== "source") {
           centerCameraOnTerritory(caseId);
         }
-        showToast(`${SNAP?.active_project_id ?? "project"}/${relPath}`, docKind === "source" ? "SOURCE" : "DOCUMENT");
+        showToast(`${wb.SNAP?.active_project_id ?? "project"}/${relPath}`, docKind === "source" ? "SOURCE" : "DOCUMENT");
       } else if (caseId && docKind !== "source") {
         centerCameraOnTerritory(caseId);
       }
@@ -6809,9 +5817,9 @@ export function getLayoutDisplayLabel(algo: LayoutAlgorithmId): string {
   if (isBuiltinLayoutAlgo(algo)) {
     return t(getLayoutI18nKey(algo));
   }
-  const pluginExt = pluginHost?.slots.map("canvas.layout").get(algo)?.ext;
+  const pluginExt = wb.pluginHost?.slots.map("canvas.layout").get(algo)?.ext;
   if (pluginExt) {
-    return resolveLocalizedText(pluginExt.label, currentLang);
+    return resolveLocalizedText(pluginExt.label, wb.currentLang);
   }
   return algo;
 }
@@ -6820,9 +5828,9 @@ function getLayoutShortBadge(algo: LayoutAlgorithmId): string {
   if (isBuiltinLayoutAlgo(algo)) {
     return t(`layout.short.${algo}`).toUpperCase();
   }
-  const pluginExt = pluginHost?.slots.map("canvas.layout").get(algo)?.ext;
+  const pluginExt = wb.pluginHost?.slots.map("canvas.layout").get(algo)?.ext;
   if (pluginExt) {
-    return resolveLocalizedText(pluginExt.label, currentLang).toUpperCase();
+    return resolveLocalizedText(pluginExt.label, wb.currentLang).toUpperCase();
   }
   return algo.toUpperCase();
 }
@@ -6848,18 +5856,18 @@ function syncUnifiedToolbarDropdownUi() {
   // 0. Sync Document Scope Toggle Button & Droplist (`#scope-dropdown-wrap`)
   const scopeToggleBtn = document.getElementById("scope-toggle-btn");
   if (scopeToggleBtn) {
-    scopeToggleBtn.classList.toggle("active", canvasScope === "file");
-    scopeToggleBtn.setAttribute("data-canvas-scope", canvasScope);
+    scopeToggleBtn.classList.toggle("active", wb.canvasScope === "file");
+    scopeToggleBtn.setAttribute("data-canvas-scope", wb.canvasScope);
     const labelSpan = document.getElementById("scope-toggle-label");
     if (labelSpan) {
-      const i18nKey = canvasScope === "file" ? "canvas.currentDoc" : "canvas.allDocs";
+      const i18nKey = wb.canvasScope === "file" ? "canvas.currentDoc" : "canvas.allDocs";
       labelSpan.setAttribute("data-i18n", i18nKey);
       labelSpan.textContent = t(i18nKey);
     }
-    const totalDocs = SNAP?.vault_files.length ?? 4;
+    const totalDocs = wb.SNAP?.vault_files.length ?? 4;
     const countSpan = scopeToggleBtn.querySelector(".scope-doc-count");
     if (countSpan) {
-      countSpan.textContent = canvasScope === "file" ? `1/${totalDocs}` : `${totalDocs}`;
+      countSpan.textContent = wb.canvasScope === "file" ? `1/${totalDocs}` : `${totalDocs}`;
     }
     const projOptTag = document.getElementById("scope-opt-project-tag");
     if (projOptTag) {
@@ -6873,7 +5881,7 @@ function syncUnifiedToolbarDropdownUi() {
   const scopeMenuEl = document.getElementById("scope-droplist-menu");
   if (scopeMenuEl) {
     scopeMenuEl.querySelectorAll<HTMLElement>("[data-scope-opt]").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.scopeOpt === canvasScope);
+      btn.classList.toggle("active", btn.dataset.scopeOpt === wb.canvasScope);
     });
     syncMenuHoverPillIfIdle(scopeMenuEl);
   }
@@ -6885,19 +5893,19 @@ function syncUnifiedToolbarDropdownUi() {
   }
   const layoutLabelEl = document.getElementById("layout-trigger-label");
   if (layoutLabelEl) {
-    if (isBuiltinLayoutAlgo(activeLayoutAlgo)) {
-      const key = getLayoutI18nKey(activeLayoutAlgo);
+    if (isBuiltinLayoutAlgo(wb.activeLayoutAlgo)) {
+      const key = getLayoutI18nKey(wb.activeLayoutAlgo);
       layoutLabelEl.setAttribute("data-i18n", key);
       layoutLabelEl.textContent = t(key);
     } else {
       layoutLabelEl.removeAttribute("data-i18n");
-      layoutLabelEl.textContent = getLayoutDisplayLabel(activeLayoutAlgo);
+      layoutLabelEl.textContent = getLayoutDisplayLabel(wb.activeLayoutAlgo);
     }
   }
   const layoutMenuEl = document.getElementById("layout-droplist-menu");
   if (layoutMenuEl) {
     layoutMenuEl.querySelectorAll<HTMLElement>("[data-layout-opt]").forEach((btn) => {
-      const isActive = btn.dataset.layoutOpt === activeLayoutAlgo;
+      const isActive = btn.dataset.layoutOpt === wb.activeLayoutAlgo;
       btn.classList.toggle("active", isActive);
       btn.setAttribute("data-reclick-action", isActive ? "reset-positions" : "switch-layout");
       btn.title = isActive ? t("layout.resetCustom") : "";
@@ -6906,7 +5914,7 @@ function syncUnifiedToolbarDropdownUi() {
   }
 
   // 2. Sync External Canvas Theme Button & Droplist (`#theme-dropdown-wrap`)
-  const activeThemeId = SNAP?.active_theme_id || "maquette";
+  const activeThemeId = wb.SNAP?.active_theme_id || "maquette";
   const themeBtnEl = document.getElementById("theme-cycle-btn");
   if (themeBtnEl) {
     themeBtnEl.style.removeProperty("min-width");
@@ -6941,7 +5949,7 @@ function syncUnifiedToolbarDropdownUi() {
   const viewLabelEl = document.getElementById("view-mode-trigger-label");
   const viewBadgeEl = document.getElementById("view-mode-angle-badge");
   if (viewLabelEl) {
-    const modeKey = activeViewMode === "2d" ? "canvas.mode2d" : "canvas.mode3d";
+    const modeKey = wb.activeViewMode === "2d" ? "canvas.mode2d" : "canvas.mode3d";
     viewLabelEl.setAttribute("data-i18n", modeKey);
     viewLabelEl.textContent = t(modeKey);
   }
@@ -6953,12 +5961,12 @@ function syncUnifiedToolbarDropdownUi() {
       "3d_west": "West -18°",
       "3d_top": "Top 50°",
     };
-    viewBadgeEl.textContent = badgeMap[activeViewPreset] ?? "2.5D Iso";
+    viewBadgeEl.textContent = badgeMap[wb.activeViewPreset] ?? "2.5D Iso";
   }
   const viewMenuEl = document.getElementById("view-mode-droplist-menu");
   if (viewMenuEl) {
     viewMenuEl.querySelectorAll<HTMLElement>("[data-view-preset]").forEach((btn) => {
-      btn.classList.toggle("active", btn.dataset.viewPreset === activeViewPreset);
+      btn.classList.toggle("active", btn.dataset.viewPreset === wb.activeViewPreset);
     });
     syncMenuHoverPillIfIdle(viewMenuEl);
   }
@@ -6971,8 +5979,8 @@ export function applyVisualTheme(themeId: string, announce = true) {
     "settings-theme-select",
   ) as HTMLSelectElement | null;
   if (settingsThemeSelect) settingsThemeSelect.value = themeId;
-  if (SNAP) {
-    SNAP.active_theme_id = themeId;
+  if (wb.SNAP) {
+    wb.SNAP.active_theme_id = themeId;
   }
   if (typeof document !== "undefined") {
     const ideRoot = document.querySelector<HTMLElement>(".keystave-obsidian-ide");
@@ -6996,7 +6004,7 @@ export function applyVisualTheme(themeId: string, announce = true) {
 
 export function cycleVisualTheme() {
   const order = ["maquette", "glass", "tabletop", "terrain"];
-  const cur = SNAP?.active_theme_id || "maquette";
+  const cur = wb.SNAP?.active_theme_id || "maquette";
   const idx = order.indexOf(cur);
   const nextTheme = order[(idx + 1) % order.length];
   applyVisualTheme(nextTheme, true);
@@ -7004,27 +6012,27 @@ export function cycleVisualTheme() {
 
 
 export function applyViewPreset(preset: ViewPresetId, announce = true) {
-  const prevMode = activeViewMode;
-  activeViewPreset = preset;
+  const prevMode = wb.activeViewMode;
+  wb.activeViewPreset = preset;
   if (preset === "2d_workflow") {
-    activeViewMode = "2d";
+    wb.activeViewMode = "2d";
     if (typeof document !== "undefined") {
       void callIpc("set_viewport_dimension", { dimension: "2d" });
     }
   } else {
-    activeViewMode = "3d";
+    wb.activeViewMode = "3d";
     if (preset === "3d_iso") {
-      targetCameraYaw = -0.14;
-      targetCameraPitch = 0.72;
+      wb.targetCameraYaw = -0.14;
+      wb.targetCameraPitch = 0.72;
     } else if (preset === "3d_low") {
-      targetCameraYaw = 0.22;
-      targetCameraPitch = 0.56;
+      wb.targetCameraYaw = 0.22;
+      wb.targetCameraPitch = 0.56;
     } else if (preset === "3d_west") {
-      targetCameraYaw = -0.32;
-      targetCameraPitch = 0.66;
+      wb.targetCameraYaw = -0.32;
+      wb.targetCameraPitch = 0.66;
     } else if (preset === "3d_top") {
-      targetCameraYaw = 0.0;
-      targetCameraPitch = 0.88;
+      wb.targetCameraYaw = 0.0;
+      wb.targetCameraPitch = 0.88;
     }
     if (typeof document !== "undefined") {
       void callIpc("set_viewport_dimension", { dimension: "3d" });
@@ -7032,28 +6040,28 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
   }
 
   // Trigger Option C Stage Depth Zoom-Through & Crossfade Transition (`景深缩放穿云过渡`) when switching 2D ⇄ 3D
-  if (prevMode !== activeViewMode) {
-    pluginHost?.emitCameraDimensionChange(activeViewMode);
-    transitionOutgoingPanX = panX;
-    transitionOutgoingPanY = panY;
-    transitionOutgoingZoom = zoom;
-    transitionOutgoingRig = activeSandboxCameraRig;
+  if (prevMode !== wb.activeViewMode) {
+    wb.pluginHost?.emitCameraDimensionChange(wb.activeViewMode);
+    wb.transitionOutgoingPanX = wb.panX;
+    wb.transitionOutgoingPanY = wb.panY;
+    wb.transitionOutgoingZoom = wb.zoom;
+    wb.transitionOutgoingRig = wb.activeSandboxCameraRig;
 
-    if (activeViewMode === "3d") {
+    if (wb.activeViewMode === "3d") {
       // Enter 3D directly at target azimuth with a subtle vertical depth settle
-      cameraYaw = targetCameraYaw;
-      cameraPitch = Math.min(0.9, targetCameraPitch + 0.06);
-      activeSandboxCameraRig = new KeystaveCameraRig3D({
-        yaw: cameraYaw,
-        pitch: cameraPitch,
-        lookAtX: activeSandboxLookAtX,
-        lookAtY: activeSandboxLookAtY,
+      wb.cameraYaw = wb.targetCameraYaw;
+      wb.cameraPitch = Math.min(0.9, wb.targetCameraPitch + 0.06);
+      wb.activeSandboxCameraRig = new KeystaveCameraRig3D({
+        yaw: wb.cameraYaw,
+        pitch: wb.cameraPitch,
+        lookAtX: wb.activeSandboxLookAtX,
+        lookAtY: wb.activeSandboxLookAtY,
         orthoBlend: 0.42,
       });
     }
 
     // Re-anchor pan so the relative scene focus at the viewport center stays locked across 2D ⇄ 3D
-    if (SNAP && SNAP.scene) {
+    if (wb.SNAP && wb.SNAP.scene) {
       const vp = resolveSettledCanvasViewportMetrics();
       const vw = vp.width > 80 ? vp.width : 1280;
       const vh = vp.unobstructedHeight > 80 ? vp.unobstructedHeight : 800;
@@ -7062,44 +6070,44 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
       const aspect = vw / Math.max(1, vh);
       const prevBounds = computeSceneTargetWorldBounds(
         prevMode,
-        cameraYaw,
-        cameraPitch,
+        wb.cameraYaw,
+        wb.cameraPitch,
         aspect,
       );
       const nextBounds = computeSceneTargetWorldBounds(
-        activeViewMode,
-        targetCameraYaw,
-        targetCameraPitch,
+        wb.activeViewMode,
+        wb.targetCameraYaw,
+        wb.targetCameraPitch,
         aspect,
       );
       const prevSpanX = Math.max(240, prevBounds.maxX - prevBounds.minX);
       const prevSpanY = Math.max(200, prevBounds.maxY - prevBounds.minY);
       const nextSpanX = Math.max(240, nextBounds.maxX - nextBounds.minX);
       const nextSpanY = Math.max(200, nextBounds.maxY - nextBounds.minY);
-      const prevFocusWx = (visCenterX - targetPanX) / targetZoom;
-      const prevFocusWy = (visCenterY - targetPanY) / targetZoom;
+      const prevFocusWx = (visCenterX - wb.targetPanX) / wb.targetZoom;
+      const prevFocusWy = (visCenterY - wb.targetPanY) / wb.targetZoom;
       const relX = (prevFocusWx - prevBounds.centerX) / prevSpanX;
       const relY = (prevFocusWy - prevBounds.centerY) / prevSpanY;
       const nextFocusWx = nextBounds.centerX + relX * nextSpanX;
       const nextFocusWy = nextBounds.centerY + relY * nextSpanY;
-      targetPanX = visCenterX - nextFocusWx * targetZoom;
-      targetPanY = visCenterY - nextFocusWy * targetZoom;
-      panX = targetPanX;
-      panY = targetPanY;
-      panVelX = 0;
-      panVelY = 0;
+      wb.targetPanX = visCenterX - nextFocusWx * wb.targetZoom;
+      wb.targetPanY = visCenterY - nextFocusWy * wb.targetZoom;
+      wb.panX = wb.targetPanX;
+      wb.panY = wb.targetPanY;
+      wb.panVelX = 0;
+      wb.panVelY = 0;
     }
 
-    viewDimTransitionState = stepViewDimensionTransition(
-      viewDimTransitionState,
-      activeViewMode,
+    wb.viewDimTransitionState = stepViewDimensionTransition(
+      wb.viewDimTransitionState,
+      wb.activeViewMode,
       0.0,
       0.3,
     );
-    modeMorph = activeViewMode === "3d" ? viewDimTransitionState.toAlpha : 1.0 - viewDimTransitionState.toAlpha;
+    wb.modeMorph = wb.activeViewMode === "3d" ? wb.viewDimTransitionState.toAlpha : 1.0 - wb.viewDimTransitionState.toAlpha;
   }
 
-  cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.78);
+  wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.78);
   saveCanvasViewportStateToStorage();
   syncSettingsSummaryPill();
   syncUnifiedToolbarDropdownUi();
@@ -7144,7 +6152,7 @@ export function cycleViewPresetOrMode(): ViewPresetId {
       : [];
   const order: readonly ViewPresetId[] =
     domOrder.length >= 2 ? domOrder : VIEW_PRESET_CYCLE_ORDER;
-  const idx = order.indexOf(activeViewPreset);
+  const idx = order.indexOf(wb.activeViewPreset);
   const nextPreset = order[(idx + 1) % order.length];
   applyViewPreset(nextPreset, true);
   return nextPreset;
@@ -7157,12 +6165,12 @@ export function cycleSpatialLayoutAlgorithm(): LayoutAlgorithmId {
     "radial_hub",
     "compact_matrix",
   ];
-  const pluginOrder = pluginHost ? Array.from(pluginHost.slots.map("canvas.layout").keys()) : [];
+  const pluginOrder = wb.pluginHost ? Array.from(wb.pluginHost.slots.map("canvas.layout").keys()) : [];
   const order: LayoutAlgorithmId[] = [
     ...builtinOrder,
     ...pluginOrder.filter((id) => !builtinOrder.includes(id)),
   ];
-  const idx = order.indexOf(activeLayoutAlgo);
+  const idx = order.indexOf(wb.activeLayoutAlgo);
   const nextAlgo = order[(idx + 1) % order.length];
   setSpatialLayoutAlgorithm(nextAlgo, true);
   return nextAlgo;
@@ -7199,18 +6207,18 @@ export function computeHorizontalWheelTranslation(
 }
 
 function syncWorkspaceUi() {
-  if (!SNAP) return;
+  if (!wb.SNAP) return;
 
   const activeProjEntry =
-    SNAP.projects?.find((p) => p.project_id === SNAP?.active_project_id) ?? SNAP.projects?.[0];
+    wb.SNAP.projects?.find((p) => p.project_id === wb.SNAP?.active_project_id) ?? wb.SNAP.projects?.[0];
   setActiveEditorDomainMode(activeProjEntry?.mode ?? "decision_os");
 
   const projSelect = document.getElementById("project-select") as HTMLSelectElement | null;
-  if (projSelect && SNAP.projects) {
-    const nextProjHtml = SNAP.projects
+  if (projSelect && wb.SNAP.projects) {
+    const nextProjHtml = wb.SNAP.projects
       .map(
         (p) =>
-          `<option value="${escapeHtml(p.project_id)}" ${p.project_id === SNAP?.active_project_id ? "selected" : ""}>${escapeHtml(p.name)} (${p.case_count})</option>`,
+          `<option value="${escapeHtml(p.project_id)}" ${p.project_id === wb.SNAP?.active_project_id ? "selected" : ""}>${escapeHtml(p.name)} (${p.case_count})</option>`,
       )
       .join("");
     if (nextProjHtml !== lastRenderedProjSelectHtml) {
@@ -7220,26 +6228,26 @@ function syncWorkspaceUi() {
   }
 
   const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
-  if (branchSelect && SNAP.active_branch_id) {
-    branchSelect.value = SNAP.active_branch_id;
+  if (branchSelect && wb.SNAP.active_branch_id) {
+    branchSelect.value = wb.SNAP.active_branch_id;
   }
 
   const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
   if (themeSelect) {
-    themeSelect.value = SNAP.active_theme_id;
+    themeSelect.value = wb.SNAP.active_theme_id;
   }
   const settingsThemeSelect = document.getElementById(
     "settings-theme-select",
   ) as HTMLSelectElement | null;
   if (settingsThemeSelect) {
-    settingsThemeSelect.value = SNAP.active_theme_id;
+    settingsThemeSelect.value = wb.SNAP.active_theme_id;
   }
 
   const settingsLayoutSelect = document.getElementById(
     "settings-layout-select",
   ) as HTMLSelectElement | null;
   if (settingsLayoutSelect) {
-    settingsLayoutSelect.value = activeLayoutAlgo;
+    settingsLayoutSelect.value = wb.activeLayoutAlgo;
   }
   syncSettingsSummaryPill();
   syncUnifiedToolbarDropdownUi();
@@ -7247,14 +6255,14 @@ function syncWorkspaceUi() {
 
   const docCountPill = document.getElementById("sidebar-doc-count-pill");
   if (docCountPill) {
-    docCountPill.textContent = String(SNAP.vault_files.length);
+    docCountPill.textContent = String(wb.SNAP.vault_files.length);
   }
 
   const fileListEl = document.getElementById("vault-file-list");
   if (fileListEl) {
-    const activeProjId = SNAP.active_project_id || "proj-2025-venture";
+    const activeProjId = wb.SNAP.active_project_id || "proj-2025-venture";
     const renderFileItem = (f: VaultFileEntry) => {
-      const isActive = f.rel_path === SNAP?.active_file_path;
+      const isActive = f.rel_path === wb.SNAP?.active_file_path;
       const isSource = f.kind === "source";
       const scopedPath = `${activeProjId}/${f.rel_path}`;
       const iconSvg =
@@ -7265,13 +6273,13 @@ function syncWorkspaceUi() {
             : Icons.fileText;
       const docNodes = isSource
         ? []
-        : SNAP!.scene.nodes.filter(
+        : wb.SNAP!.scene.nodes.filter(
             (n) =>
               n.branch_id === "main" &&
               (n.case_id === f.id || (f.kind === "principle" && n.layer === 5)),
           );
       const citedCount = isSource
-        ? SNAP!.scene.nodes.filter(
+        ? wb.SNAP!.scene.nodes.filter(
             (n) =>
               n.branch_id === "main" &&
               (n.sources ?? []).some((s) => s.includes(f.rel_path) || s.includes(f.id)),
@@ -7282,10 +6290,10 @@ function syncWorkspaceUi() {
       const falsifiedCount = docNodes.filter((n) => n.status === "falsified").length;
       const countBadge = isSource ? `@${citedCount}` : `${docNodes.length}`;
       const statsText = isSource
-        ? currentLang === "zh"
+        ? wb.currentLang === "zh"
           ? `自由随写与参考资料 · 被文档引用 ${citedCount} 次（不直接显示在画布）`
           : `Free-form Source Note · Cited by ${citedCount} nodes`
-        : currentLang === "zh"
+        : wb.currentLang === "zh"
           ? `${activeCount} 有效 · ${staleCount} 待复核 · ${falsifiedCount} 已失效`
           : `${activeCount} Active · ${staleCount} Stale · ${falsifiedCount} Falsified`;
 
@@ -7307,9 +6315,9 @@ function syncWorkspaceUi() {
       </li>`;
     };
 
-    const caseFiles = SNAP.vault_files.filter((f) => f.kind === "case");
-    const sourceFiles = SNAP.vault_files.filter((f) => f.kind === "source");
-    const principleFiles = SNAP.vault_files.filter((f) => f.kind === "principle");
+    const caseFiles = wb.SNAP.vault_files.filter((f) => f.kind === "case");
+    const sourceFiles = wb.SNAP.vault_files.filter((f) => f.kind === "source");
+    const principleFiles = wb.SNAP.vault_files.filter((f) => f.kind === "principle");
 
     const groupsHtml: string[] = [];
     if (caseFiles.length > 0) {
@@ -7344,7 +6352,7 @@ function syncWorkspaceUi() {
           const cid = el.dataset.caseId;
           const kind = el.dataset.docKind;
           if (p) {
-            sourceReturnBreadcrumb = null;
+            wb.sourceReturnBreadcrumb = null;
             void callIpc("open_markdown_file", { rel_path: p });
             expandRightDrawer(kind === "source" ? { view: "doc" } : {});
           }
@@ -7360,14 +6368,14 @@ function syncWorkspaceUi() {
           const rawKind = el.dataset.docKind;
           const kind =
             rawKind === "principle"
-              ? currentLang === "zh"
+              ? wb.currentLang === "zh"
                 ? "复盘原则"
                 : "PRINCIPLES"
               : rawKind === "source"
-                ? currentLang === "zh"
+                ? wb.currentLang === "zh"
                   ? "来源随写"
                   : "SOURCE NOTE"
-                : currentLang === "zh"
+                : wb.currentLang === "zh"
                   ? "核心文档"
                   : "DOCUMENT";
           const stats = el.dataset.nodeStats ?? "";
@@ -7387,28 +6395,28 @@ function syncWorkspaceUi() {
 
   const tabTitleEl = document.getElementById("active-tab-filename");
   if (tabTitleEl) {
-    tabTitleEl.textContent = `${SNAP.active_project_id}/${SNAP.active_file_path}`;
+    tabTitleEl.textContent = `${wb.SNAP.active_project_id}/${wb.SNAP.active_file_path}`;
   }
 
-  if (SNAP.active_file_path && typeof SNAP.active_file_content === "string") {
-    fileContentByRelPathCache.set(SNAP.active_file_path, SNAP.active_file_content);
+  if (wb.SNAP.active_file_path && typeof wb.SNAP.active_file_content === "string") {
+    wb.fileContentByRelPathCache.set(wb.SNAP.active_file_path, wb.SNAP.active_file_content);
   }
 
   if (
-    editorView &&
-    (SNAP.active_file_path !== lastLoadedFilePath ||
-      SNAP.active_file_content !== lastLoadedFullContent)
+    wb.editorView &&
+    (wb.SNAP.active_file_path !== lastLoadedFilePath ||
+      wb.SNAP.active_file_content !== wb.lastLoadedFullContent)
   ) {
     const prevFilePath = lastLoadedFilePath;
-    const prevBodyLines = editorView.state.doc.toString().split("\n");
-    lastLoadedFilePath = SNAP.active_file_path;
-    lastLoadedFullContent = SNAP.active_file_content;
+    const prevBodyLines = wb.editorView.state.doc.toString().split("\n");
+    lastLoadedFilePath = wb.SNAP.active_file_path;
+    wb.lastLoadedFullContent = wb.SNAP.active_file_content;
 
-    const cleanBody = renderObsidianPropertiesPanel(SNAP.active_file_content);
+    const cleanBody = renderObsidianPropertiesPanel(wb.SNAP.active_file_content);
     const nextBodyLines = cleanBody.split("\n");
 
     const addedLineNums: number[] = [];
-    if (prevFilePath === SNAP.active_file_path) {
+    if (prevFilePath === wb.SNAP.active_file_path) {
       nextBodyLines.forEach((lineText, idx) => {
         if (!prevBodyLines.includes(lineText) && lineText.trim().startsWith("- [")) {
           addedLineNums.push(idx + 1);
@@ -7416,28 +6424,28 @@ function syncWorkspaceUi() {
       });
     }
 
-    isApplyingRemoteDoc = true;
-    editorView.dispatch({
+    wb.isApplyingRemoteDoc = true;
+    wb.editorView.dispatch({
       changes: {
         from: 0,
-        to: editorView.state.doc.length,
+        to: wb.editorView.state.doc.length,
         insert: cleanBody,
       },
       effects:
         addedLineNums.length > 0 ? [setNewlyWovenLinesEffect.of(addedLineNums)] : [],
     });
-    isApplyingRemoteDoc = false;
+    wb.isApplyingRemoteDoc = false;
   }
 
   const entityCountPill = document.getElementById("sidebar-entity-count-pill");
   if (entityCountPill) {
-    entityCountPill.textContent = String(SNAP.entity_names.length);
+    entityCountPill.textContent = String(wb.SNAP.entity_names.length);
   }
 
   const clearEntityBtn = document.getElementById("clear-entity-filter-btn");
   if (clearEntityBtn) {
-    clearEntityBtn.style.display = SNAP.highlighted_entity ? "inline-flex" : "none";
-    clearEntityBtn.textContent = currentLang === "zh" ? "全部实体" : "All";
+    clearEntityBtn.style.display = wb.SNAP.highlighted_entity ? "inline-flex" : "none";
+    clearEntityBtn.textContent = wb.currentLang === "zh" ? "全部实体" : "All";
     clearEntityBtn.onclick = (ev) => {
       ev.stopPropagation();
       void callIpc("highlight_entity_thread", { entity_name: null });
@@ -7447,9 +6455,9 @@ function syncWorkspaceUi() {
 
   const entityContainer = document.getElementById("sidebar-entity-list");
   if (entityContainer) {
-    const nextEntitySig = `${currentLang}|${SNAP.highlighted_entity ?? ""}|${SNAP.entity_names
+    const nextEntitySig = `${wb.currentLang}|${wb.SNAP.highlighted_entity ?? ""}|${wb.SNAP.entity_names
       .map((name) => {
-        const refNodes = SNAP!.scene.nodes.filter(
+        const refNodes = wb.SNAP!.scene.nodes.filter(
           (n) => n.branch_id === "main" && n.content.includes(name),
         );
         const activeCnt = refNodes.filter((n) => n.status === "active").length;
@@ -7459,10 +6467,10 @@ function syncWorkspaceUi() {
       .join(",")}`;
     if (nextEntitySig !== lastRenderedEntityListHtml) {
       lastRenderedEntityListHtml = nextEntitySig;
-      entityContainer.innerHTML = SNAP.entity_names
+      entityContainer.innerHTML = wb.SNAP.entity_names
         .map((name) => {
-          const active = SNAP?.highlighted_entity === name;
-          const refNodes = SNAP!.scene.nodes.filter(
+          const active = wb.SNAP?.highlighted_entity === name;
+          const refNodes = wb.SNAP!.scene.nodes.filter(
             (n) => n.branch_id === "main" && n.content.includes(name),
           );
           const refCount = Math.max(1, refNodes.length);
@@ -7470,7 +6478,7 @@ function syncWorkspaceUi() {
           const falsifiedCnt = refNodes.filter((n) => n.status === "falsified").length;
           const caseSet = new Set(refNodes.map((n) => n.case_id));
           const subText =
-            currentLang === "zh"
+            wb.currentLang === "zh"
               ? `${Math.max(1, caseSet.size)} 篇文档 · ${activeCnt} 有效${falsifiedCnt > 0 ? ` · ${falsifiedCnt} 已失效` : ""}`
               : `${Math.max(1, caseSet.size)} Docs · ${activeCnt} Active${falsifiedCnt > 0 ? ` · ${falsifiedCnt} Falsified` : ""}`;
           return `<button class="entity-chip ${active ? "active" : ""}" title="@${escapeHtml(name)} (${refCount} nodes)" data-entity="${escapeHtml(name)}" data-ref-count="${refCount}">
@@ -7486,7 +6494,7 @@ function syncWorkspaceUi() {
         btn.onclick = () => {
           hideSidebarHoverTooltip();
           const name = btn.dataset.entity ?? "";
-          const next = SNAP?.highlighted_entity === name ? null : name;
+          const next = wb.SNAP?.highlighted_entity === name ? null : name;
           void callIpc("highlight_entity_thread", { entity_name: next }).then(() => {
             if (next) {
               focusEntityThreadOnCanvas(next);
@@ -7498,11 +6506,11 @@ function syncWorkspaceUi() {
           const name = btn.dataset.entity ?? "";
           const cnt = btn.dataset.refCount ?? "1";
           showSidebarHoverTooltip(btn, {
-            badge: currentLang === "zh" ? "关联实体" : "ENTITY THREAD",
-            rightMeta: currentLang === "zh" ? `${cnt} 节点` : `${cnt} Nodes`,
+            badge: wb.currentLang === "zh" ? "关联实体" : "ENTITY THREAD",
+            rightMeta: wb.currentLang === "zh" ? `${cnt} 节点` : `${cnt} Nodes`,
             title: `@${name}`,
             subMeta:
-              currentLang === "zh"
+              wb.currentLang === "zh"
                 ? `点击高亮 @${name} 关联的全部跨文档节点`
                 : `Click to filter all nodes involving @${name}`,
           });
@@ -7516,22 +6524,22 @@ function syncWorkspaceUi() {
 
   const graphPaneEl = document.getElementById("obsidian-graph-pane");
   if (graphPaneEl) {
-    graphPaneEl.setAttribute("data-canvas-scope", canvasScope);
+    graphPaneEl.setAttribute("data-canvas-scope", wb.canvasScope);
   }
   const scopeToggleBtn = document.getElementById("scope-toggle-btn");
   if (scopeToggleBtn) {
-    scopeToggleBtn.classList.toggle("active", canvasScope === "file");
-    scopeToggleBtn.setAttribute("data-canvas-scope", canvasScope);
+    scopeToggleBtn.classList.toggle("active", wb.canvasScope === "file");
+    scopeToggleBtn.setAttribute("data-canvas-scope", wb.canvasScope);
     const labelSpan = document.getElementById("scope-toggle-label");
     if (labelSpan) {
-      const i18nKey = canvasScope === "file" ? "canvas.currentDoc" : "canvas.allDocs";
+      const i18nKey = wb.canvasScope === "file" ? "canvas.currentDoc" : "canvas.allDocs";
       labelSpan.setAttribute("data-i18n", i18nKey);
       labelSpan.textContent = t(i18nKey);
     }
     const countSpan = scopeToggleBtn.querySelector(".scope-doc-count");
     if (countSpan) {
-      const totalDocs = SNAP.vault_files.length;
-      countSpan.textContent = canvasScope === "file" ? `1/${totalDocs}` : `${totalDocs}`;
+      const totalDocs = wb.SNAP.vault_files.length;
+      countSpan.textContent = wb.canvasScope === "file" ? `1/${totalDocs}` : `${totalDocs}`;
     }
   }
 
@@ -7539,32 +6547,32 @@ function syncWorkspaceUi() {
 
   const telemetryEl = document.getElementById("wgpu-telemetry-bar");
   if (telemetryEl) {
-    const f = SNAP.latest_frame;
+    const f = wb.SNAP.latest_frame;
     const restoredBadge =
       f.restored_falsified_nodes_at_scrubber > 0
         ? ` · <span class="restored-pill">+${f.restored_falsified_nodes_at_scrubber}</span>`
         : "";
     const worldTitle =
-      SNAP.active_theme_id === "glass"
+      wb.SNAP.active_theme_id === "glass"
         ? "GLASS"
-        : SNAP.active_theme_id === "tabletop"
+        : wb.SNAP.active_theme_id === "tabletop"
           ? "TABLETOP"
-          : SNAP.active_theme_id === "terrain"
+          : wb.SNAP.active_theme_id === "terrain"
             ? "TERRAIN"
             : "MAQUETTE";
-    const algoBadge = getLayoutShortBadge(activeLayoutAlgo);
+    const algoBadge = getLayoutShortBadge(wb.activeLayoutAlgo);
     const modeTag =
-      activeViewMode === "3d"
+      wb.activeViewMode === "3d"
         ? `2.5D SANDBOX // ${worldTitle} · ${algoBadge}`
         : `2D WORKFLOW // ${worldTitle} · ${algoBadge}`;
     telemetryEl.innerHTML = `
       <span class="telemetry-chip">${Icons.layers} <strong>${modeTag}</strong></span>
-      <span class="telemetry-chip">${SNAP.vault_files.length} Docs · ${f.active_visible_nodes_at_scrubber}/${f.node_count} Nodes · ${f.edge_count} Edges${restoredBadge}</span>
+      <span class="telemetry-chip">${wb.SNAP.vault_files.length} Docs · ${f.active_visible_nodes_at_scrubber}/${f.node_count} Nodes · ${f.edge_count} Edges${restoredBadge}</span>
       <span class="telemetry-muted">${(f.frame_time_micros / 1000).toFixed(2)}ms</span>
     `;
   }
 
-  renderAeonTimelineRuler(SNAP.scrubber_timestamp);
+  renderAeonTimelineRuler(wb.SNAP.scrubber_timestamp);
   renderWhatIfBottomDock();
   renderProjectOverviewDrawer();
 
@@ -7573,10 +6581,10 @@ function syncWorkspaceUi() {
   const mutLatestLabel = document.getElementById("sidebar-mutation-latest-label");
   const mutList = document.getElementById("sidebar-mutation-list");
 
-  const recentMuts = SNAP.overview.recent_mutations ?? [];
+  const recentMuts = wb.SNAP.overview.recent_mutations ?? [];
   if (
-    activeDiffMutationId &&
-    !recentMuts.some((m) => m.mutation_id === activeDiffMutationId)
+    wb.activeDiffMutationId &&
+    !recentMuts.some((m) => m.mutation_id === wb.activeDiffMutationId)
   ) {
     closeMutationDiffInDrawer();
   }
@@ -7589,10 +6597,10 @@ function syncWorkspaceUi() {
   }
 
   if (mutList) {
-    const diffHintLabel = currentLang === "zh" ? "点击对比 Diff" : "View Diff";
+    const diffHintLabel = wb.currentLang === "zh" ? "点击对比 Diff" : "View Diff";
     const nextMutListHtml = recentMuts
       .map(
-        (m) => `<li class="mutation-card ${m.mutation_id === activeDiffMutationId ? "active-diff" : ""}" data-mut-id="${escapeHtml(m.mutation_id)}">
+        (m) => `<li class="mutation-card ${m.mutation_id === wb.activeDiffMutationId ? "active-diff" : ""}" data-mut-id="${escapeHtml(m.mutation_id)}">
           <div class="mut-summary" title="${escapeHtml(m.summary)}">${escapeHtml(m.summary)}</div>
           <div class="mut-file-line">
             <span>${escapeHtml(m.file_path)}</span>
@@ -7621,7 +6629,7 @@ function syncWorkspaceUi() {
         btn.onclick = async (ev) => {
           ev.stopPropagation();
           const mutId = btn.dataset.mutId;
-          if (mutId && mutId === activeDiffMutationId) {
+          if (mutId && mutId === wb.activeDiffMutationId) {
             closeMutationDiffInDrawer();
           }
           await callIpc("undo_last_mutation", { mutation_id: mutId });
@@ -7635,44 +6643,44 @@ function syncWorkspaceUi() {
   detectExternalAgentMutationAndFollow();
   syncSystemTrayAndLightweightUi();
   syncAgentWorkbenchUi();
-  pluginHost?.syncDynamicDomSlots();
-  pluginHost?.refreshActiveDynamicPanels();
+  wb.pluginHost?.syncDynamicDomSlots();
+  wb.pluginHost?.refreshActiveDynamicPanels();
 }
 
 function syncSystemTrayAndLightweightUi() {
-  if (!SNAP) return;
-  if (SNAP.system_tray) {
-    systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+  if (!wb.SNAP) return;
+  if (wb.SNAP.system_tray) {
+    wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
       type: "sync_from_snapshot",
-      tray: SNAP.system_tray,
+      tray: wb.SNAP.system_tray,
     });
   }
-  const isLightweight = systemTrayUiState.runtimeMode === "headless_mcp";
-  const mcpCalls = SNAP.system_tray?.mcp_call_count ?? systemTrayUiState.mcpCallCount;
-  const mcpScope = SNAP.system_tray?.mcp_project_scope ?? systemTrayUiState.mcpProjectScope ?? "all";
+  const isLightweight = wb.systemTrayUiState.runtimeMode === "headless_mcp";
+  const mcpCalls = wb.SNAP.system_tray?.mcp_call_count ?? wb.systemTrayUiState.mcpCallCount;
+  const mcpScope = wb.SNAP.system_tray?.mcp_project_scope ?? wb.systemTrayUiState.mcpProjectScope ?? "all";
   const iconStatusMode =
-    SNAP.system_tray?.tray_icon_status_mode ?? systemTrayUiState.trayIconStatusMode ?? "none";
+    wb.SNAP.system_tray?.tray_icon_status_mode ?? wb.systemTrayUiState.trayIconStatusMode ?? "none";
   const menuShowStatus =
-    SNAP.system_tray?.tray_menu_show_status ?? systemTrayUiState.trayMenuShowStatus ?? false;
-  const lastAgent = SNAP.system_tray?.last_mcp_agent ?? systemTrayUiState.lastMcpAgent ?? "mcp-cc";
+    wb.SNAP.system_tray?.tray_menu_show_status ?? wb.systemTrayUiState.trayMenuShowStatus ?? false;
+  const lastAgent = wb.SNAP.system_tray?.last_mcp_agent ?? wb.systemTrayUiState.lastMcpAgent ?? "mcp-cc";
   const lastTool =
-    SNAP.system_tray?.last_mcp_tool ?? systemTrayUiState.lastMcpTool ?? "keystave_upsert";
+    wb.SNAP.system_tray?.last_mcp_tool ?? wb.systemTrayUiState.lastMcpTool ?? "keystave_upsert";
   const stdioCmd =
-    SNAP.system_tray?.builtin_mcp_stdio_cmd ??
+    wb.SNAP.system_tray?.builtin_mcp_stdio_cmd ??
     'keystave-desktop-tauri --mcp --vault "./my-universe"';
   const httpEndpoint =
-    SNAP.system_tray?.builtin_mcp_http_endpoint ?? "http://127.0.0.1:4319/api/mcp";
+    wb.SNAP.system_tray?.builtin_mcp_http_endpoint ?? "http://127.0.0.1:4319/api/mcp";
 
   const ideRoot = document.querySelector<HTMLElement>(".keystave-obsidian-ide");
   if (ideRoot) {
-    ideRoot.setAttribute("data-app-runtime-mode", systemTrayUiState.runtimeMode);
+    ideRoot.setAttribute("data-app-runtime-mode", wb.systemTrayUiState.runtimeMode);
     ideRoot.setAttribute("data-system-tray", "builtin-headless-mcp");
   }
 
   const trayWrap = document.getElementById("ks-system-tray-wrap");
   if (trayWrap) {
-    trayWrap.setAttribute("data-tray-open", systemTrayUiState.trayMenuOpen ? "true" : "false");
-    trayWrap.setAttribute("data-runtime-mode", systemTrayUiState.runtimeMode);
+    trayWrap.setAttribute("data-tray-open", wb.systemTrayUiState.trayMenuOpen ? "true" : "false");
+    trayWrap.setAttribute("data-runtime-mode", wb.systemTrayUiState.runtimeMode);
     trayWrap.setAttribute("data-mcp-scope", mcpScope);
     trayWrap.setAttribute("data-tray-badge-mode", iconStatusMode);
     trayWrap.setAttribute("data-tray-show-status", menuShowStatus ? "true" : "false");
@@ -7680,12 +6688,12 @@ function syncSystemTrayAndLightweightUi() {
   const trayBtn = document.getElementById("ks-system-tray-btn");
   if (trayBtn) {
     trayBtn.classList.toggle("is-lightweight", isLightweight);
-    trayBtn.classList.toggle("active", systemTrayUiState.trayMenuOpen);
-    trayBtn.setAttribute("aria-expanded", systemTrayUiState.trayMenuOpen ? "true" : "false");
+    trayBtn.classList.toggle("active", wb.systemTrayUiState.trayMenuOpen);
+    trayBtn.setAttribute("aria-expanded", wb.systemTrayUiState.trayMenuOpen ? "true" : "false");
   }
   const trayPopover = document.getElementById("ks-system-tray-popover");
   if (trayPopover) {
-    if (systemTrayUiState.trayMenuOpen && trayBtn) {
+    if (wb.systemTrayUiState.trayMenuOpen && trayBtn) {
       const rect = trayBtn.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         const rightOffset = Math.max(12, window.innerWidth - rect.right);
@@ -7694,7 +6702,7 @@ function syncSystemTrayAndLightweightUi() {
         trayPopover.style.right = `${Math.round(rightOffset)}px`;
       }
     }
-    trayPopover.classList.toggle("open", systemTrayUiState.trayMenuOpen);
+    trayPopover.classList.toggle("open", wb.systemTrayUiState.trayMenuOpen);
   }
   const modeLabel = document.getElementById("ks-tray-mode-label");
   if (modeLabel) {
@@ -7709,17 +6717,17 @@ function syncSystemTrayAndLightweightUi() {
       callPill.textContent = String(mcpCalls);
     } else if (iconStatusMode === "mode") {
       callPill.hidden = false;
-      callPill.textContent = isLightweight ? "MCP" : currentLang === "zh" ? "桌面" : "GUI";
+      callPill.textContent = isLightweight ? "MCP" : wb.currentLang === "zh" ? "桌面" : "GUI";
     } else if (iconStatusMode === "stale_nodes") {
-      const staleCount = SNAP.overview?.stale_nodes ?? 0;
+      const staleCount = wb.SNAP.overview?.stale_nodes ?? 0;
       callPill.hidden = false;
       callPill.textContent = staleCount > 0 ? `!${staleCount}` : "OK";
     } else if (iconStatusMode === "project") {
       callPill.hidden = false;
       if (mcpScope === "all") {
-        callPill.textContent = currentLang === "zh" ? "全部" : "ALL";
+        callPill.textContent = wb.currentLang === "zh" ? "全部" : "ALL";
       } else {
-        const proj = SNAP.projects?.find((p) => p.project_id === mcpScope);
+        const proj = wb.SNAP.projects?.find((p) => p.project_id === mcpScope);
         callPill.textContent = (proj?.name ?? mcpScope).slice(0, 6);
       }
     } else {
@@ -7762,10 +6770,10 @@ function syncSystemTrayAndLightweightUi() {
     modeBtnSub.textContent = t(key);
   }
 
-  const scopeOptionsHtml = SNAP.projects
+  const scopeOptionsHtml = wb.SNAP.projects
     ? [
         `<option value="all" ${mcpScope === "all" ? "selected" : ""} data-i18n="tray.scopeAll">${escapeHtml(t("tray.scopeAll"))}</option>`,
-        ...SNAP.projects.map(
+        ...wb.SNAP.projects.map(
           (p) =>
             `<option value="${escapeHtml(p.project_id)}" ${p.project_id === mcpScope ? "selected" : ""}>${escapeHtml(p.name)} (${p.case_count})</option>`,
         ),
@@ -7794,16 +6802,16 @@ function syncSystemTrayAndLightweightUi() {
   if (settingsTrayMenuStatusSelect) {
     settingsTrayMenuStatusSelect.value = menuShowStatus ? "on" : "off";
   }
-  if (SNAP.projects) {
+  if (wb.SNAP.projects) {
     refreshAllCustomSelects();
   }
 
   const metricActive = document.getElementById("tray-metric-active");
-  if (metricActive) metricActive.textContent = String(SNAP.overview?.active_nodes ?? 0);
+  if (metricActive) metricActive.textContent = String(wb.SNAP.overview?.active_nodes ?? 0);
   const metricStale = document.getElementById("tray-metric-stale");
-  if (metricStale) metricStale.textContent = String(SNAP.overview?.stale_nodes ?? 0);
+  if (metricStale) metricStale.textContent = String(wb.SNAP.overview?.stale_nodes ?? 0);
   const metricFalsified = document.getElementById("tray-metric-falsified");
-  if (metricFalsified) metricFalsified.textContent = String(SNAP.overview?.falsified_nodes ?? 0);
+  if (metricFalsified) metricFalsified.textContent = String(wb.SNAP.overview?.falsified_nodes ?? 0);
   const metricCalls = document.getElementById("tray-metric-mcp-calls");
   if (metricCalls) metricCalls.textContent = String(mcpCalls);
 
@@ -7850,7 +6858,7 @@ function initSystemTrayAndLightweightInteractions() {
   if (trayBtn) {
     trayBtn.onclick = (ev) => {
       ev.stopPropagation();
-      systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+      wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
         type: "toggle_tray_menu",
       });
       syncSystemTrayAndLightweightUi();
@@ -7858,15 +6866,15 @@ function initSystemTrayAndLightweightInteractions() {
   }
 
   const handleToggleRuntimeMode = async () => {
-    const isCurrentlyLightweight = systemTrayUiState.runtimeMode === "headless_mcp";
+    const isCurrentlyLightweight = wb.systemTrayUiState.runtimeMode === "headless_mcp";
     if (isCurrentlyLightweight) {
-      systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+      wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
         type: "wake_workbench",
       });
       await callIpc("wake_workbench_from_tray", {});
       showToast(t("tray.wokeWorkbenchToast"), "WORKBENCH");
     } else {
-      systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+      wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
         type: "enter_lightweight_mcp",
       });
       await callIpc("enter_lightweight_mcp_mode", {});
@@ -7884,7 +6892,7 @@ function initSystemTrayAndLightweightInteractions() {
   if (lwWakeBtn) {
     lwWakeBtn.onclick = (ev) => {
       ev.stopPropagation();
-      systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+      wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
         type: "wake_workbench",
       });
       void callIpc("wake_workbench_from_tray", {}).then(() => {
@@ -7898,7 +6906,7 @@ function initSystemTrayAndLightweightInteractions() {
       ev.stopPropagation();
       const settingsModal = document.getElementById("ks-settings-modal");
       settingsModal?.classList.remove("open");
-      systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+      wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
         type: "enter_lightweight_mcp",
       });
       void callIpc("enter_lightweight_mcp_mode", {}).then(() => {
@@ -7910,7 +6918,7 @@ function initSystemTrayAndLightweightInteractions() {
 
   const handleSetMcpProjectScope = async (scope: string) => {
     const cleanScope = (scope || "all").trim() || "all";
-    systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+    wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
       type: "set_mcp_project_scope",
       scope: cleanScope,
     });
@@ -7919,7 +6927,7 @@ function initSystemTrayAndLightweightInteractions() {
     if (cleanScope === "all") {
       showToast(t("tray.scopeAll"), "MCP · SCOPE");
     } else {
-      const proj = SNAP?.projects.find((p) => p.project_id === cleanScope);
+      const proj = wb.SNAP?.projects.find((p) => p.project_id === cleanScope);
       showToast(proj?.name ?? cleanScope, "MCP · PINNED");
     }
   };
@@ -7937,7 +6945,7 @@ function initSystemTrayAndLightweightInteractions() {
   if (settingsTrayBadgeModeSelect) {
     settingsTrayBadgeModeSelect.onchange = async () => {
       const mode = (settingsTrayBadgeModeSelect.value || "none") as TrayIconStatusMode;
-      systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+      wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
         type: "configure_tray_display",
         iconStatusMode: mode,
       });
@@ -7950,7 +6958,7 @@ function initSystemTrayAndLightweightInteractions() {
   if (settingsTrayMenuStatusSelect) {
     settingsTrayMenuStatusSelect.onchange = async () => {
       const showStatus = settingsTrayMenuStatusSelect.value === "on";
-      systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+      wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
         type: "configure_tray_display",
         menuShowStatus: showStatus,
       });
@@ -7963,10 +6971,10 @@ function initSystemTrayAndLightweightInteractions() {
 
   const executeBuiltinMcpWriteTest = async () => {
     const activeCaseFile =
-      SNAP?.vault_files.find((f) => f.kind === "case") ?? SNAP?.vault_files[0];
+      wb.SNAP?.vault_files.find((f) => f.kind === "case") ?? wb.SNAP?.vault_files[0];
     const caseId = activeCaseFile?.id ?? "w-supply-crisis";
     const nodeId = `f-tray-${Date.now().toString(36).slice(-4)}`;
-    systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+    wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
       type: "record_mcp_call",
       tool: "keystave_upsert",
       agent: "mcp:tray-agent",
@@ -7987,7 +6995,7 @@ function initSystemTrayAndLightweightInteractions() {
                 id: nodeId,
                 node_type: "fact",
                 content:
-                  currentLang === "zh"
+                  wb.currentLang === "zh"
                     ? `由内置 Headless MCP 写入的外部 Agent 事实节点 (${nodeId})`
                     : `External Agent fact written via built-in Headless MCP (${nodeId})`,
                 event_time: new Date().toISOString().slice(0, 10),
@@ -8017,7 +7025,7 @@ function initSystemTrayAndLightweightInteractions() {
 
   const copyBuiltinMcpCommand = async () => {
     const cmd =
-      SNAP?.system_tray?.builtin_mcp_stdio_cmd ??
+      wb.SNAP?.system_tray?.builtin_mcp_stdio_cmd ??
       'keystave-desktop-tauri --mcp --vault "./my-universe"';
     try {
       await navigator.clipboard?.writeText(cmd);
@@ -8061,7 +7069,7 @@ function initSystemTrayAndLightweightInteractions() {
   if (trayOpenSettingsBtn) {
     trayOpenSettingsBtn.onclick = (ev) => {
       ev.stopPropagation();
-      systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+      wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
         type: "close_tray_menu",
       });
       syncSystemTrayAndLightweightUi();
@@ -8090,144 +7098,19 @@ function initSystemTrayAndLightweightInteractions() {
   }
 
   document.addEventListener("mousedown", (ev) => {
-    if (!systemTrayUiState.trayMenuOpen) return;
+    if (!wb.systemTrayUiState.trayMenuOpen) return;
     const target = ev.target as HTMLElement | null;
     if (!target) return;
     if (trayWrap?.contains(target) || target.closest("#ks-custom-select-portal")) return;
-    systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+    wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
       type: "close_tray_menu",
     });
     syncSystemTrayAndLightweightUi();
   });
 }
-
-// ── Keystave AI Agent Panel (Docked in the Right Container: 文档 | 助理) ──
-//
-// Design (docs/gui-workbench.md §6):
-// - Lives in the same fixed-width right container as the document drawer, so the canvas stays visible
-//   and every reference click drives the canvas WITHOUT closing the conversation.
-// - One composer: intent is detected automatically (ask vs. weave), with a non-blocking hint the user can flip.
-// - Slash commands replace the old skill buttons; context chips (auto-following canvas selection) replace
-//   the old context sidebar and map 1:1 to `keystave_recall` parameters.
-// - Agent messages = collapsible tool trace + linked body + result card + ≤3 follow-ups.
-// - External MCP writes go to the "Activity" sub-view (never interrupt the chat); MCP config lives in Settings.
-
-export type RightPanelView = "doc" | "agent" | (string & {});
-export type AgentPanelSubView = "chat" | "activity";
-type AgentIntent = "ask" | "weave";
-
-interface AgentActionChip {
-  kind:
-    | "focus_node"
-    | "scrub_time"
-    | "switch_branch"
-    | "highlight_entity"
-    | "open_doc"
-    | "exec_weave"
-    | "run_skill"
-    | "open_activity"
-    | "save_to_source";
-  label: string;
-  value: string;
-  extra?: string;
-  accent?: "gold" | "emerald" | "indigo" | "rose";
-}
-
-interface AgentToolTrace {
-  tool: string;
-  detail: string;
-  result: string;
-}
-
-interface AgentPrincipleDraft {
-  title: string;
-  content: string;
-  sources: string[];
-  candidates: Array<{ id: string; label: string; status: string }>;
-}
-
-interface AgentResultCard {
-  kind: "write" | "branch" | "principle_draft" | "principle_written";
-  tone: "gold" | "emerald" | "rose" | "indigo";
-  title: string;
-  meta?: string;
-  body?: string;
-  code?: string;
-  mutationId?: string;
-  undone?: boolean;
-  done?: boolean;
-  draft?: AgentPrincipleDraft;
-  branch?: { slug: string; pivot: string; hypothesis: string; decision: string };
-}
-
-interface AgentChatMessage {
-  id: string;
-  role: "agent" | "user";
-  timestamp: string;
-  htmlBody: string;
-  thinkingText?: string;
-  providerUsed?: string;
-  modelUsed?: string;
-  trace?: AgentToolTrace[];
-  traceSummary?: string;
-  traceMs?: number;
-  card?: AgentResultCard;
-  followUps?: AgentActionChip[];
-}
-
-interface AgentContextItem {
-  key: string;
-  kind: "project" | "doc" | "slice" | "branch" | "node" | "entity";
-  value: string;
-  label: string;
-  removable: boolean;
-  pinned?: boolean;
-}
-
-interface AgentPopoverItem {
-  key: string;
-  icon: string;
-  label: string;
-  desc: string;
-  apply: () => void;
-}
-
-interface AgentSlashCommand {
-  id: "summary" | "stale" | "entity" | "whatif" | "distill" | "weave" | "extract";
-  aliases: string[];
-  skill: string;
-  icon: string;
-}
-
-const AGENT_SLASH_COMMANDS: AgentSlashCommand[] = [
-  { id: "summary", aliases: ["总结", "summary", "audit"], skill: "audit_project", icon: Icons.activity },
-  { id: "stale", aliases: ["诊断", "stale", "diagnose"], skill: "inspect_stale", icon: Icons.search },
-  { id: "entity", aliases: ["实体", "entity", "trace"], skill: "trace_entities", icon: Icons.users },
-  { id: "whatif", aliases: ["推演", "whatif", "what-if"], skill: "propose_what_if", icon: Icons.gitBranch },
-  { id: "distill", aliases: ["沉淀", "distill", "principle"], skill: "distill_principle", icon: Icons.scale },
-  { id: "extract", aliases: ["提炼", "extract", "source"], skill: "extract_source", icon: Icons.paperclip },
-  { id: "weave", aliases: ["织入", "weave"], skill: "weave", icon: Icons.edit },
-];
-
-let rightPanelView: RightPanelView = "doc";
-let agentSubView: AgentPanelSubView = "chat";
-let agentChatHistory: AgentChatMessage[] = [];
 let agentLoadedProjectId = "";
-let agentFollowCanvas = true;
-let agentLockedNodeId: string | null = null;
-let agentPinnedContext: AgentContextItem[] = [];
-const agentDismissedContext = new Set<string>();
-let agentIntentOverride: AgentIntent | null = null;
-let agentFeedVersion = 0;
-let agentFeedSignature = "";
-let agentContextSignature = "";
-let agentActivitySignature = "";
-let agentUnreadActivity = 0;
 let agentPopoverMode: "slash" | "mention" | null = null;
-let agentPopoverItems: AgentPopoverItem[] = [];
 let agentPopoverIndex = 0;
-let autoFollowExternalAgent = true;
-let lastKnownMutationId: string | null = null;
 let agentLoadedBranchId = "main";
 
 // ── Pi Agent Runtime (`@mariozechner/pi-agent-core` + 5 Bi-Temporal Causal Tools) ──
@@ -8242,25 +7125,25 @@ const piAgentRuntime = new KeystavePiAgentRuntime({
     : undefined,
   getVaultContext: () => {
     const activeProj =
-      SNAP?.projects.find((p) => p.project_id === SNAP?.active_project_id) ?? SNAP?.projects[0];
+      wb.SNAP?.projects.find((p) => p.project_id === wb.SNAP?.active_project_id) ?? wb.SNAP?.projects[0];
     const ctxItems = computeAgentContextItems();
-    const ctxNodeId = ctxItems.find((c) => c.kind === "node")?.value ?? focusedNodeId;
-    const ctxEntity = ctxItems.find((c) => c.kind === "entity")?.value ?? SNAP?.highlighted_entity ?? null;
-    const ctxSlice = ctxItems.find((c) => c.kind === "slice")?.value ?? SNAP?.scrubber_timestamp ?? null;
-    const ctxBranch = ctxItems.find((c) => c.kind === "branch")?.value ?? SNAP?.active_branch_id ?? "main";
-    const entityNames = SNAP?.entity_names ?? [];
+    const ctxNodeId = ctxItems.find((c) => c.kind === "node")?.value ?? wb.focusedNodeId;
+    const ctxEntity = ctxItems.find((c) => c.kind === "entity")?.value ?? wb.SNAP?.highlighted_entity ?? null;
+    const ctxSlice = ctxItems.find((c) => c.kind === "slice")?.value ?? wb.SNAP?.scrubber_timestamp ?? null;
+    const ctxBranch = ctxItems.find((c) => c.kind === "branch")?.value ?? wb.SNAP?.active_branch_id ?? "main";
+    const entityNames = wb.SNAP?.entity_names ?? [];
 
     return {
-      project_id: SNAP?.active_project_id ?? "default",
+      project_id: wb.SNAP?.active_project_id ?? "default",
       project_name: activeProj?.name ?? "Keystave Vault",
       project_mode: activeProj?.mode ?? "decision_os",
-      active_file_path: SNAP?.active_file_path ?? "cases/index.md",
+      active_file_path: wb.SNAP?.active_file_path ?? "cases/index.md",
       active_branch_id: ctxBranch,
       scrubber_timestamp: ctxSlice,
       highlighted_entity: ctxEntity,
       focused_node_id: ctxNodeId,
       pinned_node_ids: ctxItems.filter((c) => c.kind === "node").map((c) => c.value),
-      nodes: (SNAP?.scene.nodes ?? []).map((n) => ({
+      nodes: (wb.SNAP?.scene.nodes ?? []).map((n) => ({
         node_id: n.node_id,
         branch_id: n.branch_id,
         case_id: n.case_id,
@@ -8275,7 +7158,7 @@ const piAgentRuntime = new KeystavePiAgentRuntime({
         sources: n.sources ?? [],
         line_number: n.line_number,
       })),
-      edges: (SNAP?.scene.edges ?? []).map((e) => ({
+      edges: (wb.SNAP?.scene.edges ?? []).map((e) => ({
         source_id: e.source_id,
         target_id: e.target_id,
         branch_id: e.branch_id,
@@ -8291,7 +7174,7 @@ const piAgentRuntime = new KeystavePiAgentRuntime({
     const latestMut = snap.overview.recent_mutations[0];
     const nodeMatch = latestMut?.summary.match(/#([a-z]+-\d+)/i);
     const newNodeId = nodeMatch ? nodeMatch[1] : "d-new";
-    lastKnownMutationId = latestMut?.mutation_id ?? lastKnownMutationId;
+    wb.lastKnownMutationId = latestMut?.mutation_id ?? wb.lastKnownMutationId;
     const newNode = findSnapNode(newNodeId);
     return {
       node_id: newNodeId,
@@ -8305,7 +7188,7 @@ const piAgentRuntime = new KeystavePiAgentRuntime({
     const cleanSlug = params.branch_slug.replace(/^what-if\//i, "");
     const branchId = `what-if/${cleanSlug}`;
     ensureCanvasStageForAgentAction();
-    showAllWhatIfBranches = false;
+    wb.showAllWhatIfBranches = false;
     await callIpc("create_what_if_branch", {
       branch_slug: cleanSlug,
       pivot_node_id: params.pivot_node_id,
@@ -8338,7 +7221,7 @@ const piAgentRuntime = new KeystavePiAgentRuntime({
     const latestMut = snap.overview.recent_mutations[0];
     const prinMatch = latestMut?.summary.match(/#(prin-\d+)/);
     const newPrinId = prinMatch ? `#${prinMatch[1]}` : "#prin-new";
-    lastKnownMutationId = latestMut?.mutation_id ?? lastKnownMutationId;
+    wb.lastKnownMutationId = latestMut?.mutation_id ?? wb.lastKnownMutationId;
     return {
       principle_id: newPrinId,
       title: params.title,
@@ -8362,11 +7245,11 @@ function fileBaseName(path: string): string {
 }
 
 function bumpAgentFeed() {
-  agentFeedVersion++;
+  wb.agentFeedVersion++;
 }
 
 function pushAgentMessage(msg: Omit<AgentChatMessage, "id" | "timestamp"> & { id?: string }) {
-  agentChatHistory.push({
+  wb.agentChatHistory.push({
     id: msg.id ?? `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     timestamp: nowTimeHHMMSS(),
     ...msg,
@@ -8377,7 +7260,7 @@ function pushAgentMessage(msg: Omit<AgentChatMessage, "id" | "timestamp"> & { id
 
 function findAgentMessage(id: string | undefined): AgentChatMessage | undefined {
   if (!id) return undefined;
-  return agentChatHistory.find((m) => m.id === id);
+  return wb.agentChatHistory.find((m) => m.id === id);
 }
 
 function cleanNodeIdOf(id: string): string {
@@ -8386,31 +7269,7 @@ function cleanNodeIdOf(id: string): string {
 
 function findSnapNode(id: string): NodeSpatialLayout | undefined {
   const clean = cleanNodeIdOf(id);
-  return SNAP?.scene.nodes.find((n) => cleanNodeIdOf(n.node_id) === clean);
-}
-
-// ── Right Container View Switching (文档 | 助理 | Multi-Button Horizontal Overflow) & Focus Mode ──
-
-export interface DrawerSegButtonMetric {
-  offsetLeft: number;
-  offsetWidth: number;
-}
-
-export function computeDrawerSegSliderStyle(
-  activeIndex: number,
-  buttonMetrics: ReadonlyArray<DrawerSegButtonMetric>,
-): { widthPx: number; translateXPx: number } | null {
-  if (activeIndex < 0 || activeIndex >= buttonMetrics.length) {
-    return null;
-  }
-  const metric = buttonMetrics[activeIndex];
-  if (!metric || metric.offsetWidth <= 0) {
-    return null;
-  }
-  return {
-    widthPx: Math.round(metric.offsetWidth),
-    translateXPx: Math.round(metric.offsetLeft),
-  };
+  return wb.SNAP?.scene.nodes.find((n) => cleanNodeIdOf(n.node_id) === clean);
 }
 
 export function syncDrawerViewSegSlider(scrollActiveIntoView = false) {
@@ -8500,8 +7359,8 @@ export function syncBottomDockTabSlider(scrollActiveIntoView = false) {
 }
 
 export function setRightPanelView(view: RightPanelView) {
-  const prevView = rightPanelView;
-  rightPanelView = view;
+  const prevView = wb.rightPanelView;
+  wb.rightPanelView = view;
   const pane = document.getElementById("obsidian-editor-pane");
   pane?.setAttribute("data-right-view", view);
   document.querySelectorAll<HTMLElement>("[data-right-view-btn]").forEach((btn) => {
@@ -8514,27 +7373,27 @@ export function setRightPanelView(view: RightPanelView) {
     bar.classList.toggle("active", bar.dataset.for === view);
   });
   if (prevView !== view) {
-    pluginHost?.notifyTabLifecycle("rightDrawer.tab", prevView, "close");
+    wb.pluginHost?.notifyTabLifecycle("rightDrawer.tab", prevView, "close");
   }
-  pluginHost?.notifyTabLifecycle("rightDrawer.tab", view, "open");
-  pluginHost?.notifyTabLifecycle("rightDrawer.tab", view, "activate");
-  pluginHost?.refreshActiveDynamicPanels();
+  wb.pluginHost?.notifyTabLifecycle("rightDrawer.tab", view, "open");
+  wb.pluginHost?.notifyTabLifecycle("rightDrawer.tab", view, "activate");
+  wb.pluginHost?.refreshActiveDynamicPanels();
   syncDrawerViewSegSlider(true);
   syncStageToggleButtons();
   saveRightDrawerStateToStorage();
   if (view === "agent") {
-    agentFeedSignature = "";
-    agentContextSignature = "";
-    renderAgentPanel();
+    wb.agentFeedSignature = "";
+    wb.agentContextSignature = "";
+    hooks.renderAgentPanel();
   } else if (view === "doc") {
-    requestAnimationFrame(() => editorView?.requestMeasure());
+    requestAnimationFrame(() => wb.editorView?.requestMeasure());
   }
 }
 
 function syncStageToggleButtons() {
   if (typeof document === "undefined") return;
   const activeStageTab: "canvas" | "preview" =
-    activeStageMode === "preview" ? "preview" : "canvas";
+    wb.activeStageMode === "preview" ? "preview" : "canvas";
   document
     .getElementById("stage-mode-segmented")
     ?.setAttribute("data-active-stage-tab", activeStageTab);
@@ -8546,20 +7405,20 @@ function syncStageToggleButtons() {
     ?.classList.toggle("active", activeStageTab === "preview");
   document.querySelectorAll<HTMLElement>(".ribbon-icon[data-sidebar-tab]").forEach((tabEl) => {
     const tabId = tabEl.dataset.sidebarTab as SidebarTabId | undefined;
-    tabEl.classList.toggle("active", sidebarPinnedOpen && tabId === activeSidebarTab);
+    tabEl.classList.toggle("active", wb.sidebarPinnedOpen && tabId === wb.activeSidebarTab);
   });
   document
     .getElementById("drawer-full-preview-btn")
-    ?.classList.toggle("active", activeStageMode === "preview" && rightPanelView === "doc");
+    ?.classList.toggle("active", wb.activeStageMode === "preview" && wb.rightPanelView === "doc");
   const focusBtn = document.getElementById("agent-focus-mode-btn");
-  focusBtn?.classList.toggle("active", activeStageMode === "preview" && rightPanelView === "agent");
+  focusBtn?.classList.toggle("active", wb.activeStageMode === "preview" && wb.rightPanelView === "agent");
   syncRightDrawerToggleBtn();
 }
 
 function isAgentPanelVisible(): boolean {
   return (
-    rightPanelView === "agent" &&
-    (activeStageMode === "preview" || canvasDrawerState === "expanded")
+    wb.rightPanelView === "agent" &&
+    (wb.activeStageMode === "preview" || wb.canvasDrawerState === "expanded")
   );
 }
 
@@ -8590,7 +7449,7 @@ export function toggleAgentPanel() {
 }
 
 export function toggleAgentFocusMode() {
-  if (activeStageMode === "preview") {
+  if (wb.activeStageMode === "preview") {
     expandRightDrawer({ exitPreviewToCanvas: true });
   } else {
     setRightPanelView("agent");
@@ -8600,15 +7459,15 @@ export function toggleAgentFocusMode() {
 }
 
 export function setAgentSubView(view: AgentPanelSubView) {
-  agentSubView = view;
+  wb.agentSubView = view;
   const root = document.getElementById("agent-panel-view");
   root?.setAttribute("data-agent-subview", view);
   document.querySelectorAll<HTMLElement>("[data-agent-subview-btn]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.agentSubviewBtn === view);
   });
   if (view === "activity") {
-    agentUnreadActivity = 0;
-    agentActivitySignature = "";
+    wb.agentUnreadActivity = 0;
+    wb.agentActivitySignature = "";
     renderAgentActivity();
   }
   syncAgentUnreadBadge();
@@ -8617,20 +7476,20 @@ export function setAgentSubView(view: AgentPanelSubView) {
 function syncAgentUnreadBadge() {
   const badge = document.getElementById("agent-activity-unread");
   if (!badge) return;
-  badge.textContent = agentUnreadActivity > 9 ? "9+" : String(agentUnreadActivity);
-  badge.classList.toggle("visible", agentUnreadActivity > 0);
+  badge.textContent = wb.agentUnreadActivity > 9 ? "9+" : String(wb.agentUnreadActivity);
+  badge.classList.toggle("visible", wb.agentUnreadActivity > 0);
 }
 
 /** Camera-safe focus: keeps the panel open and the node visible left of the dragged drawer width. */
 function focusNodeFromAgent(nodeId: string) {
   const cleanId = cleanNodeIdOf(nodeId);
   const nodeObj = findSnapNode(cleanId);
-  if (activeStageMode === "preview") {
+  if (wb.activeStageMode === "preview") {
     expandRightDrawer({ exitPreviewToCanvas: true });
   }
-  focusedNodeId = cleanId;
+  wb.focusedNodeId = cleanId;
   centerCameraOnNode(cleanId);
-  cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.85);
+  wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.85);
   if (nodeObj) {
     void selectNodeOnCanvas(nodeObj.case_id, nodeObj.line_number, cleanId, false);
   }
@@ -8638,7 +7497,7 @@ function focusNodeFromAgent(nodeId: string) {
 }
 
 function ensureCanvasStageForAgentAction() {
-  if (activeStageMode === "preview") {
+  if (wb.activeStageMode === "preview") {
     expandRightDrawer({ exitPreviewToCanvas: true });
   }
 }
@@ -8646,34 +7505,34 @@ function ensureCanvasStageForAgentAction() {
 // ── Project Scope & Context Chips ──
 
 function syncAgentProjectScope() {
-  if (!SNAP) return;
-  const activeBranch = SNAP.active_branch_id || "main";
-  if (agentLoadedProjectId !== SNAP.active_project_id) {
-    agentLoadedProjectId = SNAP.active_project_id;
+  if (!wb.SNAP) return;
+  const activeBranch = wb.SNAP.active_branch_id || "main";
+  if (agentLoadedProjectId !== wb.SNAP.active_project_id) {
+    agentLoadedProjectId = wb.SNAP.active_project_id;
     agentLoadedBranchId = activeBranch;
-    agentChatHistory = [];
-    agentPinnedContext = [];
-    agentDismissedContext.clear();
-    agentLockedNodeId = null;
-    piAgentRuntime.syncSessionBranch(SNAP.active_project_id, activeBranch);
+    wb.agentChatHistory = [];
+    wb.agentPinnedContext = [];
+    wb.agentDismissedContext.clear();
+    wb.agentLockedNodeId = null;
+    piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, activeBranch);
     bumpAgentFeed();
   } else if (agentLoadedBranchId !== activeBranch) {
     agentLoadedBranchId = activeBranch;
-    piAgentRuntime.syncSessionBranch(SNAP.active_project_id, activeBranch);
+    piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, activeBranch);
   }
 }
 
 function computeAgentContextItems(): AgentContextItem[] {
-  if (!SNAP) return [];
+  if (!wb.SNAP) return [];
   const items: AgentContextItem[] = [];
-  const activeNodeIds = agentFollowCanvas
-    ? selectedNodeIds.size > 0
-      ? Array.from(selectedNodeIds)
-      : focusedNodeId
-        ? [cleanNodeIdOf(focusedNodeId)]
+  const activeNodeIds = wb.agentFollowCanvas
+    ? wb.selectedNodeIds.size > 0
+      ? Array.from(wb.selectedNodeIds)
+      : wb.focusedNodeId
+        ? [cleanNodeIdOf(wb.focusedNodeId)]
         : []
-    : agentLockedNodeId
-      ? [cleanNodeIdOf(agentLockedNodeId)]
+    : wb.agentLockedNodeId
+      ? [cleanNodeIdOf(wb.agentLockedNodeId)]
       : [];
   for (const rawId of activeNodeIds) {
     const cleanId = cleanNodeIdOf(rawId);
@@ -8685,39 +7544,39 @@ function computeAgentContextItems(): AgentContextItem[] {
       removable: true,
     });
   }
-  if (SNAP.highlighted_entity) {
+  if (wb.SNAP.highlighted_entity) {
     items.push({
-      key: `entity:${SNAP.highlighted_entity}`,
+      key: `entity:${wb.SNAP.highlighted_entity}`,
       kind: "entity",
-      value: SNAP.highlighted_entity,
-      label: `@${SNAP.highlighted_entity}`,
+      value: wb.SNAP.highlighted_entity,
+      label: `@${wb.SNAP.highlighted_entity}`,
       removable: true,
     });
   }
-  if (SNAP.scrubber_timestamp) {
+  if (wb.SNAP.scrubber_timestamp) {
     items.push({
-      key: `slice:${SNAP.scrubber_timestamp}`,
+      key: `slice:${wb.SNAP.scrubber_timestamp}`,
       kind: "slice",
-      value: SNAP.scrubber_timestamp,
-      label: `${t("agent.ctxSlice")} ${SNAP.scrubber_timestamp}`,
+      value: wb.SNAP.scrubber_timestamp,
+      label: `${t("agent.ctxSlice")} ${wb.SNAP.scrubber_timestamp}`,
       removable: true,
     });
   }
-  if (SNAP.active_branch_id && SNAP.active_branch_id !== "main") {
+  if (wb.SNAP.active_branch_id && wb.SNAP.active_branch_id !== "main") {
     items.push({
-      key: `branch:${SNAP.active_branch_id}`,
+      key: `branch:${wb.SNAP.active_branch_id}`,
       kind: "branch",
-      value: SNAP.active_branch_id,
-      label: SNAP.active_branch_id,
+      value: wb.SNAP.active_branch_id,
+      label: wb.SNAP.active_branch_id,
       removable: true,
     });
   }
-  for (const p of agentPinnedContext) {
+  for (const p of wb.agentPinnedContext) {
     if (!items.some((it) => it.key === p.key)) {
       items.push(p);
     }
   }
-  return items.filter((it) => !agentDismissedContext.has(it.key));
+  return items.filter((it) => !wb.agentDismissedContext.has(it.key));
 }
 
 function getAgentContextNodeIds(): string[] {
@@ -8747,11 +7606,11 @@ function contextChipIcon(kind: AgentContextItem["kind"]): string {
 
 function renderAgentContextBar(force = false) {
   const bar = document.getElementById("agent-context-bar");
-  if (!bar || !SNAP) return;
+  if (!bar || !wb.SNAP) return;
   const items = computeAgentContextItems();
-  const sig = `${currentLang}|${agentFollowCanvas}|${items.map((i) => i.key).join(",")}`;
-  if (!force && sig === agentContextSignature) return;
-  agentContextSignature = sig;
+  const sig = `${wb.currentLang}|${wb.agentFollowCanvas}|${items.map((i) => i.key).join(",")}`;
+  if (!force && sig === wb.agentContextSignature) return;
+  wb.agentContextSignature = sig;
 
   bar.classList.toggle("empty", items.length === 0);
   if (items.length === 0) {
@@ -8772,7 +7631,7 @@ function renderAgentContextBar(force = false) {
     .join("");
 
   bar.innerHTML = `<div class="ap-ctx-chips">${chips}</div>
-    <button type="button" class="ap-follow-toggle ${agentFollowCanvas ? "active" : ""}" id="agent-follow-canvas-btn" title="${escapeHtml(t("agent.followCanvasTip"))}">
+    <button type="button" class="ap-follow-toggle ${wb.agentFollowCanvas ? "active" : ""}" id="agent-follow-canvas-btn" title="${escapeHtml(t("agent.followCanvasTip"))}">
       ${Icons.target}<span>${escapeHtml(t("agent.followCanvas"))}</span>
     </button>`;
 }
@@ -8783,11 +7642,11 @@ function onAgentContextBarClick(ev: MouseEvent) {
   if (removeBtn) {
     ev.stopPropagation();
     const key = removeBtn.dataset.ctxRemove ?? "";
-    const pinnedIdx = agentPinnedContext.findIndex((p) => p.key === key);
+    const pinnedIdx = wb.agentPinnedContext.findIndex((p) => p.key === key);
     if (pinnedIdx >= 0) {
-      agentPinnedContext.splice(pinnedIdx, 1);
+      wb.agentPinnedContext.splice(pinnedIdx, 1);
     } else {
-      agentDismissedContext.add(key);
+      wb.agentDismissedContext.add(key);
     }
     renderAgentContextBar(true);
     return;
@@ -8803,8 +7662,8 @@ function onAgentContextBarClick(ev: MouseEvent) {
     return;
   }
   if (target.closest("#agent-follow-canvas-btn")) {
-    agentFollowCanvas = !agentFollowCanvas;
-    agentLockedNodeId = agentFollowCanvas ? null : focusedNodeId;
+    wb.agentFollowCanvas = !wb.agentFollowCanvas;
+    wb.agentLockedNodeId = wb.agentFollowCanvas ? null : wb.focusedNodeId;
     renderAgentContextBar(true);
     return;
   }
@@ -8852,13 +7711,13 @@ function findSlashCommand(token: string): AgentSlashCommand | undefined {
 }
 
 function slashToken(cmd: AgentSlashCommand): string {
-  return currentLang === "zh" ? cmd.aliases[0] : cmd.aliases[1];
+  return wb.currentLang === "zh" ? cmd.aliases[0] : cmd.aliases[1];
 }
 
 function renderAgentIntentHint() {
   const hint = document.getElementById("agent-intent-hint");
   const input = getAgentComposerInput();
-  if (!hint || !input || !SNAP) return;
+  if (!hint || !input || !wb.SNAP) return;
   const raw = input.value;
   const detected = detectAgentIntent(raw);
   if (detected === "slash") {
@@ -8869,12 +7728,12 @@ function renderAgentIntentHint() {
     hint.removeAttribute("data-toggleable");
     return;
   }
-  const effective = agentIntentOverride ?? detected;
+  const effective = wb.agentIntentOverride ?? detected;
   hint.setAttribute("data-toggleable", raw.trim() ? "true" : "false");
   hint.title = raw.trim() ? t("agent.hintToggle") : "";
   if (effective === "weave") {
     hint.className = "ap-intent-hint intent-weave";
-    hint.innerHTML = `${Icons.edit}<span>${escapeHtml(t("agent.hintWeave"))} ${escapeHtml(fileBaseName(SNAP.active_file_path))}</span>`;
+    hint.innerHTML = `${Icons.edit}<span>${escapeHtml(t("agent.hintWeave"))} ${escapeHtml(fileBaseName(wb.SNAP.active_file_path))}</span>`;
   } else {
     hint.className = "ap-intent-hint intent-ask";
     hint.innerHTML = `${Icons.chat}<span>${escapeHtml(t("agent.hintAsk"))}</span>`;
@@ -8891,7 +7750,7 @@ function onAgentComposerInput() {
   if (!input) return;
   autosizeAgentComposer(input);
   if (!input.value.trim()) {
-    agentIntentOverride = null;
+    wb.agentIntentOverride = null;
   }
   renderAgentIntentHint();
 
@@ -8938,17 +7797,17 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
   }));
 
   const pluginItems: AgentPopoverItem[] = [];
-  if (pluginHost) {
+  if (wb.pluginHost) {
     const seenSlashKeys = new Set<string>(
       builtins.map((b) => b.label.replace(/^\//, "").toLowerCase()),
     );
-    for (const [cmdKey, entry] of pluginHost.slots.map("agent.slashCommand").entries()) {
+    for (const [cmdKey, entry] of wb.pluginHost.slots.map("agent.slashCommand").entries()) {
       const cleanKey = cmdKey.replace(/^\//, "");
       seenSlashKeys.add(cleanKey.toLowerCase());
       if (!q || cleanKey.toLowerCase().startsWith(q)) {
         const desc =
           typeof entry.ext.description === "object"
-            ? (currentLang === "zh" ? entry.ext.description.zh : entry.ext.description.en)
+            ? (wb.currentLang === "zh" ? entry.ext.description.zh : entry.ext.description.en)
             : entry.ext.description;
         pluginItems.push({
           key: `slash:plugin:${cleanKey}`,
@@ -8966,12 +7825,12 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
         });
       }
     }
-    for (const [toolName, entry] of pluginHost.slots.map("agent.tool").entries()) {
+    for (const [toolName, entry] of wb.pluginHost.slots.map("agent.tool").entries()) {
       const cleanTool = toolName.replace(/^\//, "");
       if (seenSlashKeys.has(cleanTool.toLowerCase())) continue;
       const desc =
         typeof entry.ext.description === "object"
-          ? (currentLang === "zh" ? entry.ext.description.zh : entry.ext.description.en)
+          ? (wb.currentLang === "zh" ? entry.ext.description.zh : entry.ext.description.en)
           : entry.ext.description;
       const label = `/tool ${cleanTool}`;
       if (
@@ -8996,10 +7855,10 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
         });
       }
     }
-    for (const [cmdId, entry] of pluginHost.slots.map("command").entries()) {
+    for (const [cmdId, entry] of wb.pluginHost.slots.map("command").entries()) {
       const title =
         typeof entry.ext.title === "object"
-          ? (currentLang === "zh" ? entry.ext.title.zh : entry.ext.title.en)
+          ? (wb.currentLang === "zh" ? entry.ext.title.zh : entry.ext.title.en)
           : entry.ext.title;
       const label = `/cmd ${cmdId}`;
       if (
@@ -9031,13 +7890,13 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
 }
 
 function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
-  if (!SNAP) return [];
+  if (!wb.SNAP) return [];
   const q = query.toLowerCase();
   const out: AgentPopoverItem[] = [];
   const pin = (item: AgentContextItem) => {
-    agentDismissedContext.delete(item.key);
-    if (!agentPinnedContext.some((p) => p.key === item.key)) {
-      agentPinnedContext.push(item);
+    wb.agentDismissedContext.delete(item.key);
+    if (!wb.agentPinnedContext.some((p) => p.key === item.key)) {
+      wb.agentPinnedContext.push(item);
     }
     const input = getAgentComposerInput();
     if (input) {
@@ -9052,7 +7911,7 @@ function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
     renderAgentIntentHint();
   };
 
-  for (const ent of SNAP.entity_names) {
+  for (const ent of wb.SNAP.entity_names) {
     if (!q || ent.toLowerCase().includes(q)) {
       out.push({
         key: `m-ent:${ent}`,
@@ -9065,7 +7924,7 @@ function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
     }
   }
   const seen = new Set<string>();
-  for (const n of SNAP.scene.nodes) {
+  for (const n of wb.SNAP.scene.nodes) {
     const id = cleanNodeIdOf(n.node_id);
     if (seen.has(id) || n.branch_id !== "main") continue;
     seen.add(id);
@@ -9080,7 +7939,7 @@ function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
       });
     }
   }
-  for (const vf of SNAP.vault_files) {
+  for (const vf of wb.SNAP.vault_files) {
     if (!q || vf.rel_path.toLowerCase().includes(q) || vf.title.toLowerCase().includes(q)) {
       out.push({
         key: `m-doc:${vf.rel_path}`,
@@ -9104,14 +7963,14 @@ function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
 
 function openAgentPopover(mode: "slash" | "mention", query: string) {
   agentPopoverMode = mode;
-  agentPopoverItems = mode === "slash" ? buildSlashPopoverItems(query) : buildMentionPopoverItems(query);
+  wb.agentPopoverItems = mode === "slash" ? buildSlashPopoverItems(query) : buildMentionPopoverItems(query);
   agentPopoverIndex = 0;
   renderAgentPopover();
 }
 
 function closeAgentPopover() {
   agentPopoverMode = null;
-  agentPopoverItems = [];
+  wb.agentPopoverItems = [];
   renderAgentPopover();
 }
 
@@ -9124,8 +7983,8 @@ function renderAgentPopover() {
     return;
   }
   const header = agentPopoverMode === "slash" ? t("agent.popSlash") : t("agent.popMention");
-  const rows = agentPopoverItems.length
-    ? agentPopoverItems
+  const rows = wb.agentPopoverItems.length
+    ? wb.agentPopoverItems
         .map(
           (it, idx) => `<button type="button" class="ap-pop-item ${idx === agentPopoverIndex ? "active" : ""}" data-pop-idx="${idx}">
             <span class="ap-pop-icon">${it.icon}</span>
@@ -9143,16 +8002,16 @@ function onAgentComposerKeydown(ev: KeyboardEvent) {
   if (agentPopoverMode) {
     if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
       ev.preventDefault();
-      const n = agentPopoverItems.length;
+      const n = wb.agentPopoverItems.length;
       if (n > 0) {
         agentPopoverIndex = (agentPopoverIndex + (ev.key === "ArrowDown" ? 1 : n - 1)) % n;
         renderAgentPopover();
       }
       return;
     }
-    if ((ev.key === "Enter" || ev.key === "Tab") && agentPopoverItems.length > 0) {
+    if ((ev.key === "Enter" || ev.key === "Tab") && wb.agentPopoverItems.length > 0) {
       ev.preventDefault();
-      agentPopoverItems[agentPopoverIndex]?.apply();
+      wb.agentPopoverItems[agentPopoverIndex]?.apply();
       return;
     }
     if (ev.key === "Escape") {
@@ -9170,8 +8029,8 @@ function onAgentComposerKeydown(ev: KeyboardEvent) {
     if (!text.trim()) return;
     input.value = "";
     autosizeAgentComposer(input);
-    const override = agentIntentOverride;
-    agentIntentOverride = null;
+    const override = wb.agentIntentOverride;
+    wb.agentIntentOverride = null;
     renderAgentIntentHint();
     void submitAgentPrompt(text, override);
   }
@@ -9179,8 +8038,8 @@ function onAgentComposerKeydown(ev: KeyboardEvent) {
 
 async function submitAgentPrompt(rawText: string, override: AgentIntent | null = null) {
   const trimmed = rawText.trim();
-  if (!trimmed || !SNAP) return;
-  if (agentSubView !== "chat") setAgentSubView("chat");
+  if (!trimmed || !wb.SNAP) return;
+  if (wb.agentSubView !== "chat") setAgentSubView("chat");
 
   pushAgentMessage({ role: "user", htmlBody: `<p>${escapeHtml(trimmed)}</p>` });
 
@@ -9190,8 +8049,8 @@ async function submitAgentPrompt(rawText: string, override: AgentIntent | null =
     const remainder = rest.join(" ").trim();
 
     // Check plugin-registered slash commands and agent tools
-    if (pluginHost) {
-      const slashRes = await pluginHost.executeSlashCommand(token, remainder);
+    if (wb.pluginHost) {
+      const slashRes = await wb.pluginHost.executeSlashCommand(token, remainder);
       if (slashRes.executed) {
         if (slashRes.error) {
           pushAgentMessage({
@@ -9210,7 +8069,7 @@ async function submitAgentPrompt(rawText: string, override: AgentIntent | null =
       if (token === "tool" && rest.length > 0) {
         const [toolName, ...toolRest] = rest;
         const toolArg = toolRest.join(" ").trim();
-        const toolResult = await pluginHost.executeAgentTool(toolName, {
+        const toolResult = await wb.pluginHost.executeAgentTool(toolName, {
           node_id: toolArg,
           query: toolArg,
         });
@@ -9223,8 +8082,8 @@ async function submitAgentPrompt(rawText: string, override: AgentIntent | null =
           });
           return;
         }
-      } else if (pluginHost.slots.map("agent.tool").has(token)) {
-        const toolResult = await pluginHost.executeAgentTool(token, {
+      } else if (wb.pluginHost.slots.map("agent.tool").has(token)) {
+        const toolResult = await wb.pluginHost.executeAgentTool(token, {
           node_id: remainder,
           query: remainder,
         });
@@ -9238,7 +8097,7 @@ async function submitAgentPrompt(rawText: string, override: AgentIntent | null =
           return;
         }
       } else if (token === "cmd" && remainder) {
-        const ok = pluginHost.executeCommand(remainder);
+        const ok = wb.pluginHost.executeCommand(remainder);
         if (ok) {
           pushAgentMessage({
             role: "agent",
@@ -9246,9 +8105,9 @@ async function submitAgentPrompt(rawText: string, override: AgentIntent | null =
           });
           return;
         }
-      } else if (pluginHost.slots.map("command").has(tokenWithSlash.slice(1))) {
+      } else if (wb.pluginHost.slots.map("command").has(tokenWithSlash.slice(1))) {
         const cmdId = tokenWithSlash.slice(1);
-        const ok = pluginHost.executeCommand(cmdId);
+        const ok = wb.pluginHost.executeCommand(cmdId);
         if (ok) {
           pushAgentMessage({
             role: "agent",
@@ -9435,12 +8294,12 @@ function renderAgentResultCard(msg: AgentChatMessage): string {
 }
 
 function renderAgentEmptyState(): string {
-  if (!SNAP) return "";
-  const ov = SNAP.overview;
-  const mainNodes = SNAP.scene.nodes.filter((n) => n.branch_id === "main");
+  if (!wb.SNAP) return "";
+  const ov = wb.SNAP.overview;
+  const mainNodes = wb.SNAP.scene.nodes.filter((n) => n.branch_id === "main");
   const stale = mainNodes.filter((n) => n.status === "stale");
   const pivot = stale[0] ?? mainNodes.find((n) => n.node_type === "decision");
-  const proj = SNAP.projects.find((p) => p.project_id === SNAP?.active_project_id) ?? SNAP.projects[0];
+  const proj = wb.SNAP.projects.find((p) => p.project_id === wb.SNAP?.active_project_id) ?? wb.SNAP.projects[0];
 
   const suggestions: Array<{ icon: string; label: string; run: string }> = [];
   if (stale.length > 0) {
@@ -9456,10 +8315,10 @@ function renderAgentEmptyState(): string {
   }
   if (ov.falsified_nodes > 0) {
     suggestions.push({ icon: Icons.scale, label: t("agent.suggestDistill"), run: "skill:distill_principle" });
-  } else if (SNAP.entity_names[0]) {
+  } else if (wb.SNAP.entity_names[0]) {
     suggestions.push({
       icon: Icons.users,
-      label: tf("agent.suggestEntity", { e: SNAP.entity_names[0] }),
+      label: tf("agent.suggestEntity", { e: wb.SNAP.entity_names[0] }),
       run: "skill:trace_entities",
     });
   }
@@ -9468,7 +8327,7 @@ function renderAgentEmptyState(): string {
     <div class="ap-empty-title">${escapeHtml(t("agent.emptyTitle"))}</div>
     <div class="ap-empty-sub">${escapeHtml(proj?.name ?? "")}</div>
     <div class="ap-empty-stats">
-      <span><b>${SNAP.vault_files.length}</b>${escapeHtml(t("ov.docs"))}</span>
+      <span><b>${wb.SNAP.vault_files.length}</b>${escapeHtml(t("ov.docs"))}</span>
       <span class="st-active"><b>${ov.active_nodes}</b>${escapeHtml(t("ov.active"))}</span>
       <span class="st-stale"><b>${ov.stale_nodes}</b>${escapeHtml(t("ov.stale"))}</span>
       <span class="st-falsified"><b>${ov.falsified_nodes}</b>${escapeHtml(t("ov.falsified"))}</span>
@@ -9488,27 +8347,27 @@ function renderAgentEmptyState(): string {
 
 function renderAgentChatFeed(force = false) {
   const feedEl = document.getElementById("agent-chat-feed");
-  if (!feedEl || !SNAP) return;
+  if (!feedEl || !wb.SNAP) return;
   syncAgentProjectScope();
   const emptySig =
-    agentChatHistory.length === 0
-      ? `${SNAP.active_project_id}:${SNAP.overview.stale_nodes}:${SNAP.overview.falsified_nodes}:${SNAP.overview.active_nodes}`
+    wb.agentChatHistory.length === 0
+      ? `${wb.SNAP.active_project_id}:${wb.SNAP.overview.stale_nodes}:${wb.SNAP.overview.falsified_nodes}:${wb.SNAP.overview.active_nodes}`
       : "";
-  const sig = `${currentLang}|${agentFeedVersion}|${agentChatHistory.length}|${emptySig}`;
-  if (!force && sig === agentFeedSignature) return;
-  agentFeedSignature = sig;
+  const sig = `${wb.currentLang}|${wb.agentFeedVersion}|${wb.agentChatHistory.length}|${emptySig}`;
+  if (!force && sig === wb.agentFeedSignature) return;
+  wb.agentFeedSignature = sig;
 
-  if (agentChatHistory.length === 0) {
+  if (wb.agentChatHistory.length === 0) {
     feedEl.innerHTML = renderAgentEmptyState();
     return;
   }
 
-  feedEl.innerHTML = agentChatHistory
+  feedEl.innerHTML = wb.agentChatHistory
     .map((msg) => {
       if (msg.role === "user") {
         return `<pi-user-message class="ap-msg ap-user" data-pi-component="user-message"><div class="ap-bubble">${msg.htmlBody}</div></pi-user-message>`;
       }
-      const thinkingHtml = renderPiThinkingBlockHtml(msg.thinkingText, currentLang, escapeHtml);
+      const thinkingHtml = renderPiThinkingBlockHtml(msg.thinkingText, wb.currentLang, escapeHtml);
       const traceHtml = renderPiToolTraceBlockHtml(
         {
           traces: msg.trace,
@@ -9619,7 +8478,7 @@ function onAgentFeedInput(ev: Event) {
 function onAgentFeedHover(ev: MouseEvent, entering: boolean) {
   const ref = (ev.target as HTMLElement).closest<HTMLElement>(".ap-ref.ref-node");
   if (!ref) return;
-  hoveredNodeId = entering ? cleanNodeIdOf(ref.dataset.refNode ?? "") : null;
+  wb.hoveredNodeId = entering ? cleanNodeIdOf(ref.dataset.refNode ?? "") : null;
 }
 
 // ── Actions ──
@@ -9632,7 +8491,7 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
   if (kind === "scrub_time") {
     ensureCanvasStageForAgentAction();
     const targetDate = val === "LIVE" ? null : val;
-    const idx = timelinePoints.findIndex((p) => p.date === targetDate);
+    const idx = wb.timelinePoints.findIndex((p) => p.date === targetDate);
     if (idx >= 0) {
       applyScrubberIndex(idx, true);
     } else {
@@ -9645,7 +8504,7 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
   }
   if (kind === "switch_branch") {
     ensureCanvasStageForAgentAction();
-    showAllWhatIfBranches = false;
+    wb.showAllWhatIfBranches = false;
     await callIpc("set_active_branch", { branch_id: val, compare_with_main: true });
     setActiveBottomDockTab("what-if");
     renderWhatIfBottomDock(true);
@@ -9668,7 +8527,7 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
   if (kind === "open_doc") {
     await callIpc("open_markdown_file", { rel_path: val });
     expandRightDrawer({ view: "doc" });
-    const vf = SNAP?.vault_files.find((f) => f.rel_path === val);
+    const vf = wb.SNAP?.vault_files.find((f) => f.rel_path === val);
     if (vf && vf.kind !== "source") centerCameraOnTerritory(vf.id);
     return;
   }
@@ -9677,17 +8536,17 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
     return;
   }
   if (kind === "save_to_source") {
-    if (!SNAP) return;
+    if (!wb.SNAP) return;
     const dateStr = new Date().toISOString().slice(0, 10);
     const slug = `${dateStr}-agent-note-${Date.now().toString(36).slice(-4)}`;
     const title =
-      currentLang === "zh"
+      wb.currentLang === "zh"
         ? `助理对话随写落档 · ${val.slice(0, 18)}`
         : `Agent Discussion Note · ${val.slice(0, 22)}`;
     const linkedCase =
-      SNAP.vault_files.find((f) => f.rel_path === SNAP?.active_file_path && f.kind === "case") ??
-      SNAP.vault_files.find((f) => f.kind === "case");
-    const lastAgentMsg = [...agentChatHistory].reverse().find((m) => m.role === "agent");
+      wb.SNAP.vault_files.find((f) => f.rel_path === wb.SNAP?.active_file_path && f.kind === "case") ??
+      wb.SNAP.vault_files.find((f) => f.kind === "case");
+    const lastAgentMsg = [...wb.agentChatHistory].reverse().find((m) => m.role === "agent");
     const plainReply = lastAgentMsg
       ? lastAgentMsg.htmlBody.replace(/<[^>]+>/g, "").trim()
       : val;
@@ -9702,13 +8561,13 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
     pushAgentMessage({
       role: "agent",
       htmlBody:
-        currentLang === "zh"
+        wb.currentLang === "zh"
           ? `<p>已将本次探讨保存至来源随写 <code>${escapeHtml(relPath)}</code>。您可随时在其中自由补充，并将核心结论提炼为节点。</p>`
           : `<p>Archived this discussion as a free-form source note at <code>${escapeHtml(relPath)}</code>.</p>`,
       followUps: [
         {
           kind: "open_doc",
-          label: currentLang === "zh" ? `打开 ${slug}.md` : `Open ${slug}.md`,
+          label: wb.currentLang === "zh" ? `打开 ${slug}.md` : `Open ${slug}.md`,
           value: relPath,
           accent: "indigo",
         },
@@ -9727,8 +8586,8 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
 }
 
 function getPrincipleCandidates(): AgentPrincipleDraft["candidates"] {
-  if (!SNAP) return [];
-  return SNAP.scene.nodes
+  if (!wb.SNAP) return [];
+  return wb.SNAP.scene.nodes
     .filter(
       (n) =>
         n.branch_id === "main" &&
@@ -9755,7 +8614,7 @@ function buildAgentMessageFromPiResult(
   const traceSummary = writeDet
     ? tf("agent.traceWrite", { id: `#${writeDet.nodeId}` })
     : tf("agent.traceSummary", {
-        n: recallDet?.recalledCount ?? SNAP?.scene.nodes.length ?? 0,
+        n: recallDet?.recalledCount ?? wb.SNAP?.scene.nodes.length ?? 0,
         p: recallDet?.principlesRecalled ?? 1,
       });
 
@@ -9816,22 +8675,22 @@ function buildAgentMessageFromPiResult(
 }
 
 export async function runAgentQuickSkill(skillId: string) {
-  if (!SNAP) return;
+  if (!wb.SNAP) return;
   syncAgentProjectScope();
-  if (agentSubView !== "chat") setAgentSubView("chat");
+  if (wb.agentSubView !== "chat") setAgentSubView("chat");
 
   if (skillId === "extract_source") {
     const sourceFile =
-      SNAP.vault_files.find((f) => f.rel_path === SNAP?.active_file_path && f.kind === "source") ??
-      SNAP.vault_files.find((f) => f.kind === "source");
+      wb.SNAP.vault_files.find((f) => f.rel_path === wb.SNAP?.active_file_path && f.kind === "source") ??
+      wb.SNAP.vault_files.find((f) => f.kind === "source");
     const targetCase =
-      SNAP.vault_files.find((f) => f.rel_path === SNAP?.active_file_path && f.kind === "case") ??
-      SNAP.vault_files.find((f) => f.kind === "case");
+      wb.SNAP.vault_files.find((f) => f.rel_path === wb.SNAP?.active_file_path && f.kind === "case") ??
+      wb.SNAP.vault_files.find((f) => f.kind === "case");
     if (!sourceFile) {
       pushAgentMessage({
         role: "agent",
         htmlBody:
-          currentLang === "zh"
+          wb.currentLang === "zh"
             ? `<p>当前项目尚无来源随写文档（<code>sources/*.md</code>）。可先点击左侧 <b>+ 随写</b> 创建自由随写。</p>`
             : `<p>No source manuscript found in <code>sources/*.md</code> yet.</p>`,
       });
@@ -9847,7 +8706,7 @@ export async function runAgentQuickSkill(skillId: string) {
     pushAgentMessage({
       role: "agent",
       htmlBody:
-        currentLang === "zh"
+        wb.currentLang === "zh"
           ? `<p>已从来源随写 <code>${escapeHtml(sourceFile.rel_path)}</code> 提炼结构化节点 <code>#${escapeHtml(extractedId)}</code> 并写入文档 <code>cases/${escapeHtml(targetCase?.id ?? "w-supply-crisis")}.md</code>，自动挂载 <code>@source</code> 溯源引用。</p>`
           : `<p>Distilled node <code>#${escapeHtml(extractedId)}</code> from <code>${escapeHtml(sourceFile.rel_path)}</code> into <code>cases/${escapeHtml(targetCase?.id ?? "w-supply-crisis")}.md</code> with <code>@source</code> provenance.</p>`,
       card: {
@@ -9861,13 +8720,13 @@ export async function runAgentQuickSkill(skillId: string) {
       followUps: [
         {
           kind: "focus_node",
-          label: currentLang === "zh" ? `在画布定位 #${extractedId}` : `Locate #${extractedId}`,
+          label: wb.currentLang === "zh" ? `在画布定位 #${extractedId}` : `Locate #${extractedId}`,
           value: extractedId,
           accent: "indigo",
         },
         {
           kind: "open_doc",
-          label: currentLang === "zh" ? "查看原随写" : "Open source note",
+          label: wb.currentLang === "zh" ? "查看原随写" : "Open source note",
           value: sourceFile.rel_path,
         },
       ],
@@ -9875,10 +8734,10 @@ export async function runAgentQuickSkill(skillId: string) {
     return;
   }
 
-  const mainNodes = SNAP.scene.nodes.filter((n) => n.branch_id === "main");
+  const mainNodes = wb.SNAP.scene.nodes.filter((n) => n.branch_id === "main");
   const falsifiedNodes = mainNodes.filter((n) => n.status === "falsified");
   const staleNodes = mainNodes.filter((n) => n.status === "stale");
-  const zh = currentLang === "zh";
+  const zh = wb.currentLang === "zh";
 
   const skillPromptMap: Record<string, string> = {
     audit_project: "/总结",
@@ -9889,7 +8748,7 @@ export async function runAgentQuickSkill(skillId: string) {
   };
   const prompt = skillPromptMap[skillId] ?? `/${skillId}`;
   const piResult = await piAgentRuntime.runPrompt(prompt, {
-    lang: currentLang,
+    lang: wb.currentLang,
     intentOverride: "ask",
   });
 
@@ -9937,7 +8796,7 @@ export async function runAgentQuickSkill(skillId: string) {
       accent: "emerald",
     });
   } else if (skillId === "trace_entities") {
-    for (const ent of SNAP.entity_names.slice(0, 3)) {
+    for (const ent of wb.SNAP.entity_names.slice(0, 3)) {
       followUps.push({
         kind: "highlight_entity",
         label: zh ? `追踪 @${ent}` : `Trace @${ent}`,
@@ -9951,7 +8810,7 @@ export async function runAgentQuickSkill(skillId: string) {
 }
 
 async function answerAgentQuestion(question: string) {
-  if (!SNAP) return;
+  if (!wb.SNAP) return;
   const lower = question.toLowerCase();
 
   if (/stale|待复核|证伪|falsif|污染|为什么.*(失效|复核)/.test(lower)) {
@@ -9979,9 +8838,9 @@ async function answerAgentQuestion(question: string) {
     return;
   }
 
-  const zh = currentLang === "zh";
+  const zh = wb.currentLang === "zh";
   const piResult = await piAgentRuntime.runPrompt(question, {
-    lang: currentLang,
+    lang: wb.currentLang,
     intentOverride: "ask",
   });
 
@@ -9989,7 +8848,7 @@ async function answerAgentQuestion(question: string) {
     buildAgentMessageFromPiResult(piResult, [
       {
         kind: "exec_weave",
-        label: zh ? `织入 ${fileBaseName(SNAP.active_file_path)}` : `Weave into ${fileBaseName(SNAP.active_file_path)}`,
+        label: zh ? `织入 ${fileBaseName(wb.SNAP.active_file_path)}` : `Weave into ${fileBaseName(wb.SNAP.active_file_path)}`,
         value: question,
         accent: "gold",
       },
@@ -10010,7 +8869,7 @@ async function executeWhatIfBranch(msg: AgentChatMessage) {
   const cleanSlug = b.slug.replace(/^what-if\//i, "");
   const branchId = `what-if/${cleanSlug}`;
   ensureCanvasStageForAgentAction();
-  showAllWhatIfBranches = false;
+  wb.showAllWhatIfBranches = false;
   setSaveStatus(t("top.syncing"), "syncing");
   await callIpc("create_what_if_branch", {
     branch_slug: cleanSlug,
@@ -10022,8 +8881,8 @@ async function executeWhatIfBranch(msg: AgentChatMessage) {
   setSaveStatus(t("top.synced"), "synced");
   const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
   if (branchSelect) branchSelect.value = branchId;
-  if (SNAP) {
-    piAgentRuntime.syncSessionBranch(SNAP.active_project_id, branchId);
+  if (wb.SNAP) {
+    piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, branchId);
   }
   setActiveBottomDockTab("what-if");
   applyBottomDockOpenState("click_inside");
@@ -10053,12 +8912,12 @@ async function executeDistillPrincipleWrite(title: string, content: string, link
   const latestMut = snap.overview.recent_mutations[0];
   const prinMatch = latestMut?.summary.match(/#(prin-\d+)/);
   const newPrinId = prinMatch ? `#${prinMatch[1]}` : "#prin-new";
-  lastKnownMutationId = latestMut?.mutation_id ?? lastKnownMutationId;
+  wb.lastKnownMutationId = latestMut?.mutation_id ?? wb.lastKnownMutationId;
 
   pushAgentMessage({
     role: "agent",
     htmlBody:
-      currentLang === "zh"
+      wb.currentLang === "zh"
         ? `<p>原则已写入 <code>principles/core-principles.md</code>，新节点 <code>${escapeHtml(newPrinId)}</code>。</p>`
         : `<p>Saved to <code>principles/core-principles.md</code> as <code>${escapeHtml(newPrinId)}</code>.</p>`,
     card: {
@@ -10074,26 +8933,26 @@ async function executeDistillPrincipleWrite(title: string, content: string, link
 }
 
 async function executeSemanticWeaveToMarkdown(rawText: string) {
-  if (!rawText.trim() || !SNAP) return;
+  if (!rawText.trim() || !wb.SNAP) return;
   const piResult = await piAgentRuntime.runPrompt(rawText.trim(), {
-    lang: currentLang,
+    lang: wb.currentLang,
     intentOverride: "weave",
   });
   const writeDet = piResult.toolDetails.find((d) => d.details?.kind === "write_diff")?.details;
   const newNodeId = writeDet?.nodeId ?? "d-new";
-  const filePath = writeDet?.filePath ?? SNAP.active_file_path;
+  const filePath = writeDet?.filePath ?? wb.SNAP.active_file_path;
 
   pushAgentMessage(
     buildAgentMessageFromPiResult(piResult, [
       {
         kind: "focus_node",
-        label: currentLang === "zh" ? `在画布定位 #${newNodeId}` : `Locate #${newNodeId}`,
+        label: wb.currentLang === "zh" ? `在画布定位 #${newNodeId}` : `Locate #${newNodeId}`,
         value: newNodeId,
         accent: "gold",
       },
       {
         kind: "open_doc",
-        label: currentLang === "zh" ? "查看文档" : "Open doc",
+        label: wb.currentLang === "zh" ? "查看文档" : "Open doc",
         value: filePath,
       },
     ]),
@@ -10107,15 +8966,15 @@ function renderAgentActivity(force = false) {
   const listEl = document.getElementById("agent-activity-list");
   const followBtn = document.getElementById("agent-activity-follow-btn");
   if (followBtn) {
-    followBtn.classList.toggle("active", autoFollowExternalAgent);
+    followBtn.classList.toggle("active", wb.autoFollowExternalAgent);
     const label = followBtn.querySelector("span");
-    if (label) label.textContent = t(autoFollowExternalAgent ? "agent.followOn" : "agent.followOff");
+    if (label) label.textContent = t(wb.autoFollowExternalAgent ? "agent.followOn" : "agent.followOff");
   }
-  if (!listEl || !SNAP) return;
-  const muts = SNAP.overview.recent_mutations ?? [];
-  const sig = `${currentLang}|${muts.map((m) => m.mutation_id).join(",")}`;
-  if (!force && sig === agentActivitySignature) return;
-  agentActivitySignature = sig;
+  if (!listEl || !wb.SNAP) return;
+  const muts = wb.SNAP.overview.recent_mutations ?? [];
+  const sig = `${wb.currentLang}|${muts.map((m) => m.mutation_id).join(",")}`;
+  if (!force && sig === wb.agentActivitySignature) return;
+  wb.agentActivitySignature = sig;
 
   if (muts.length === 0) {
     listEl.innerHTML = `<li class="ap-activity-empty">${escapeHtml(t("agent.activityEmpty"))}</li>`;
@@ -10148,7 +9007,7 @@ function renderAgentActivity(force = false) {
 async function onAgentActivityClick(ev: MouseEvent) {
   const target = ev.target as HTMLElement;
   if (target.closest("#agent-activity-follow-btn")) {
-    autoFollowExternalAgent = !autoFollowExternalAgent;
+    wb.autoFollowExternalAgent = !wb.autoFollowExternalAgent;
     syncFollowSettingSelect();
     renderAgentActivity(true);
     return;
@@ -10159,13 +9018,13 @@ async function onAgentActivityClick(ev: MouseEvent) {
     return;
   }
   const discussBtn = target.closest<HTMLElement>("[data-act-discuss]");
-  if (discussBtn && SNAP) {
-    const m = SNAP.overview.recent_mutations.find((x) => x.mutation_id === discussBtn.dataset.actDiscuss);
+  if (discussBtn && wb.SNAP) {
+    const m = wb.SNAP.overview.recent_mutations.find((x) => x.mutation_id === discussBtn.dataset.actDiscuss);
     if (!m) return;
     setAgentSubView("chat");
     const nodeMatch = m.summary.match(/#([a-z0-9-]+)/i);
     if (nodeMatch) {
-      agentPinnedContext.push({
+      wb.agentPinnedContext.push({
         key: `node:${nodeMatch[1]}`,
         kind: "node",
         value: nodeMatch[1],
@@ -10176,7 +9035,7 @@ async function onAgentActivityClick(ev: MouseEvent) {
       renderAgentContextBar(true);
     }
     await submitAgentPrompt(
-      currentLang === "zh" ? `解释这次写入的影响：${m.summary}` : `Explain the impact of this write: ${m.summary}`,
+      wb.currentLang === "zh" ? `解释这次写入的影响：${m.summary}` : `Explain the impact of this write: ${m.summary}`,
       "ask",
     );
     return;
@@ -10190,33 +9049,33 @@ async function onAgentActivityClick(ev: MouseEvent) {
 
 function syncFollowSettingSelect() {
   const sel = document.getElementById("settings-follow-select") as HTMLSelectElement | null;
-  if (sel) sel.value = autoFollowExternalAgent ? "on" : "off";
+  if (sel) sel.value = wb.autoFollowExternalAgent ? "on" : "off";
 }
 
 function detectExternalAgentMutationAndFollow() {
-  if (!SNAP) return;
-  const latest = SNAP.overview.recent_mutations?.[0];
+  if (!wb.SNAP) return;
+  const latest = wb.SNAP.overview.recent_mutations?.[0];
   if (!latest) return;
-  if (lastKnownMutationId === null) {
-    lastKnownMutationId = latest.mutation_id;
+  if (wb.lastKnownMutationId === null) {
+    wb.lastKnownMutationId = latest.mutation_id;
     return;
   }
-  if (latest.mutation_id === lastKnownMutationId) return;
-  lastKnownMutationId = latest.mutation_id;
+  if (latest.mutation_id === wb.lastKnownMutationId) return;
+  wb.lastKnownMutationId = latest.mutation_id;
 
   if (!latest.source_channel.startsWith("mcp:")) return;
-  if (!(isAgentPanelVisible() && agentSubView === "activity")) {
-    agentUnreadActivity++;
+  if (!(isAgentPanelVisible() && wb.agentSubView === "activity")) {
+    wb.agentUnreadActivity++;
     syncAgentUnreadBadge();
   }
   showToast(latest.summary, latest.source_channel.replace(/^mcp:/, "").toUpperCase());
-  if (autoFollowExternalAgent) {
-    cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.9);
+  if (wb.autoFollowExternalAgent) {
+    wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.9);
     const branchMatch = latest.summary.match(/(what-if\/[a-z0-9\u4e00-\u9fa5_-]+)/i);
     const nodeMatch = latest.summary.match(/#([a-z0-9_-]+)/i);
     if (
       branchMatch &&
-      (SNAP?.active_branch_id === branchMatch[1] || showAllWhatIfBranches)
+      (wb.SNAP?.active_branch_id === branchMatch[1] || wb.showAllWhatIfBranches)
     ) {
       focusWhatIfScenarioOnCanvas({
         kind: "branch",
@@ -10224,7 +9083,7 @@ function detectExternalAgentMutationAndFollow() {
         pivotNodeId: nodeMatch ? nodeMatch[1] : undefined,
       });
     } else if (nodeMatch) {
-      focusedNodeId = nodeMatch[1];
+      wb.focusedNodeId = nodeMatch[1];
       centerCameraOnNode(nodeMatch[1]);
     } else if (latest.case_id) {
       centerCameraOnTerritory(latest.case_id);
@@ -10251,19 +9110,8 @@ function renderAgentPanel() {
   renderAgentIntentHint();
   syncAgentUnreadBadge();
 }
-
-export type SettingsModalTabId = "workspace" | "byok" | "mcp" | "plugins";
-export type ByokScopeViewId = "global" | "project";
-export type ByokProjectPolicyId = "inherit" | "custom";
-
-let activeSettingsTab: SettingsModalTabId = "workspace";
-let activeByokScopeTab: ByokScopeViewId = "global";
-let activeProjectByokPolicy: ByokProjectPolicyId = "inherit";
 let lastSyncedProjectIdForByok = "";
 let lastByokFormSignature = "";
-let editingByokEnabled = false;
-let editingByokModels: string[] = ["qwen2.5:14b", "qwen2.5:7b"];
-let editingActiveModel = "qwen2.5:14b";
 
 function normalizePiProvider(raw: string | undefined): PiProviderKind {
   if (raw === "anthropic") return "anthropic";
@@ -10280,7 +9128,7 @@ function syncProviderPresetCardsHighlight(prov: PiProviderKind) {
 }
 
 function setActiveSettingsTab(tab: SettingsModalTabId) {
-  activeSettingsTab = tab;
+  wb.activeSettingsTab = tab;
   closeActiveCustomSelect();
   const modal = document.getElementById("ks-settings-modal");
   modal?.setAttribute("data-active-settings-tab", tab);
@@ -10296,19 +9144,19 @@ function setActiveSettingsTab(tab: SettingsModalTabId) {
 }
 
 export function renderSettingsPluginsManager() {
-  if (!pluginHost) return;
+  if (!wb.pluginHost) return;
   const listEl = document.getElementById("plugins-installed-list") || document.getElementById("settings-plugins-list");
   if (!listEl) return;
-  const plugins = pluginHost.getInstalledPlugins();
-  const zh = currentLang === "zh";
+  const plugins = wb.pluginHost.getInstalledPlugins();
+  const zh = wb.currentLang === "zh";
 
   listEl.innerHTML = plugins
     .map((record) => {
       const def = record.definition.manifest;
       const isEnabled = record.enabled;
       const isBuiltin = record.trustTier === "builtin";
-      const name = resolveLocalizedText(def.name, currentLang === "en" ? "en" : "zh");
-      const desc = resolveLocalizedText(def.description, currentLang === "en" ? "en" : "zh");
+      const name = resolveLocalizedText(def.name, wb.currentLang === "en" ? "en" : "zh");
+      const desc = resolveLocalizedText(def.description, wb.currentLang === "en" ? "en" : "zh");
 
       const typeBadge = isBuiltin
         ? `<span class="ks-plugin-tier-badge plugin-type-badge builtin">${zh ? "内置核心" : "BUILTIN"}</span>`
@@ -10365,15 +9213,15 @@ export function renderSettingsPluginsManager() {
 
       const settingsSchema = def.settingsSchema ?? [];
       const settingsHtml =
-        record.active && settingsSchema.length > 0 && pluginHost
+        record.active && settingsSchema.length > 0 && wb.pluginHost
           ? `<div class="ks-plugin-card-settings" data-plugin-settings-for="${escapeHtml(def.id)}">
               ${settingsSchema
                 .map((field) => {
                   const fLabel = resolveLocalizedText(
                     field.label,
-                    currentLang === "en" ? "en" : "zh",
+                    wb.currentLang === "en" ? "en" : "zh",
                   );
-                  const curVal = pluginHost!.getPluginSetting(def.id, field.key, field.default);
+                  const curVal = wb.pluginHost!.getPluginSetting(def.id, field.key, field.default);
                   if (field.type === "boolean") {
                     const checked = Boolean(curVal);
                     return `<label class="ks-plugin-setting-item">
@@ -10386,7 +9234,7 @@ export function renderSettingsPluginsManager() {
                       .map((o) => {
                         const oLabel = resolveLocalizedText(
                           o.label,
-                          currentLang === "en" ? "en" : "zh",
+                          wb.currentLang === "en" ? "en" : "zh",
                         );
                         return `<option value="${escapeHtml(o.value)}" ${String(curVal) === o.value ? "selected" : ""}>${escapeHtml(oLabel)}</option>`;
                       })
@@ -10399,7 +9247,7 @@ export function renderSettingsPluginsManager() {
                   if (field.type === "string") {
                     const ph = resolveLocalizedText(
                       field.placeholder,
-                      currentLang === "en" ? "en" : "zh",
+                      wb.currentLang === "en" ? "en" : "zh",
                     );
                     return `<label class="ks-plugin-setting-item">
                       <span>${escapeHtml(fLabel)}</span>
@@ -10441,14 +9289,14 @@ export function renderSettingsPluginsManager() {
     btn.onclick = async (ev) => {
       ev.stopPropagation();
       const pid = btn.dataset.pluginToggle;
-      if (!pid || !pluginHost) return;
-      const rec = pluginHost.getPlugin(pid);
+      if (!pid || !wb.pluginHost) return;
+      const rec = wb.pluginHost.getPlugin(pid);
       if (!rec || rec.trustTier === "builtin") return;
       const targetEnabled = !rec.enabled;
-      const ok = await pluginHost.setPluginEnabled(pid, targetEnabled);
+      const ok = await wb.pluginHost.setPluginEnabled(pid, targetEnabled);
       renderSettingsPluginsManager();
       if (!ok) {
-        const latestRec = pluginHost.getPlugin(pid);
+        const latestRec = wb.pluginHost.getPlugin(pid);
         showToast(
           latestRec?.error ||
             (zh ? `无法切换插件 ${pid} 状态` : `Could not toggle plugin ${pid}`),
@@ -10469,13 +9317,13 @@ export function renderSettingsPluginsManager() {
     btn.onclick = async (ev) => {
       ev.stopPropagation();
       const pid = btn.dataset.pluginReload;
-      if (!pid || !pluginHost) return;
-      const ok = await pluginHost.reloadPlugin(pid);
+      if (!pid || !wb.pluginHost) return;
+      const ok = await wb.pluginHost.reloadPlugin(pid);
       renderSettingsPluginsManager();
       if (ok) {
         showToast(zh ? `插件已重新激活: ${pid}` : `Plugin reactivated: ${pid}`, "PLUGIN");
       } else {
-        showToast(pluginHost.getPlugin(pid)?.error || (zh ? `重新激活失败` : `Failed to reactivate plugin`), "ERROR");
+        showToast(wb.pluginHost.getPlugin(pid)?.error || (zh ? `重新激活失败` : `Failed to reactivate plugin`), "ERROR");
       }
     };
   });
@@ -10487,14 +9335,14 @@ export function renderSettingsPluginsManager() {
         const pid = inp.dataset.pluginSettingPlugin;
         const key = inp.dataset.pluginSettingKey;
         const typ = inp.dataset.pluginSettingType;
-        if (!pid || !key || !pluginHost) return;
+        if (!pid || !key || !wb.pluginHost) return;
         const rawVal =
           typ === "boolean"
             ? (inp as HTMLInputElement).checked
             : typ === "number"
               ? Number(inp.value)
               : inp.value;
-        const saved = pluginHost.setPluginSetting(pid, key, rawVal);
+        const saved = wb.pluginHost.setPluginSetting(pid, key, rawVal);
         if (typ === "number") {
           inp.value = String(saved);
         }
@@ -10505,8 +9353,8 @@ export function renderSettingsPluginsManager() {
     btn.onclick = (ev) => {
       ev.stopPropagation();
       const pid = btn.dataset.pluginSettingsReset;
-      if (!pid || !pluginHost) return;
-      pluginHost.resetPluginSettings(pid);
+      if (!pid || !wb.pluginHost) return;
+      wb.pluginHost.resetPluginSettings(pid);
       renderSettingsPluginsManager();
       showToast(
         zh ? `已恢复插件 ${pid} 默认设置` : `Reset ${pid} settings to defaults`,
@@ -10522,24 +9370,24 @@ export function getNodeTemporalPulseState(
 ): { presence: number; pulse: number; accentHex: string } | undefined {
   const clean = cleanNodeIdOf(nodeId);
   if (branchId) {
-    return nodeTemporalStateMap.get(`${clean}::${branchId}`);
+    return wb.nodeTemporalStateMap.get(`${clean}::${branchId}`);
   }
-  const activeBranch = SNAP?.active_branch_id || "main";
+  const activeBranch = wb.SNAP?.active_branch_id || "main";
   return (
-    nodeTemporalStateMap.get(`${clean}::${activeBranch}`) ??
-    nodeTemporalStateMap.get(`${clean}::main`) ??
-    nodeTemporalStateMap.get(clean)
+    wb.nodeTemporalStateMap.get(`${clean}::${activeBranch}`) ??
+    wb.nodeTemporalStateMap.get(`${clean}::main`) ??
+    wb.nodeTemporalStateMap.get(clean)
   );
 }
 
 function syncPluginAgentToolsToPiRuntime() {
-  if (!pluginHost) return;
-  const lang = currentLang === "en" ? "en" : "zh";
-  const specs = Array.from(pluginHost.slots.map("agent.tool").values()).map(({ ext }) => ({
+  if (!wb.pluginHost) return;
+  const lang = wb.currentLang === "en" ? "en" : "zh";
+  const specs = Array.from(wb.pluginHost.slots.map("agent.tool").values()).map(({ ext }) => ({
     name: ext.name,
     description: resolveLocalizedText(ext.description, lang),
     execute: async (params: Record<string, unknown>) => {
-      const res = await pluginHost!.executeAgentTool(ext.name, params);
+      const res = await wb.pluginHost!.executeAgentTool(ext.name, params);
       return formatPluginAgentMarkdownToHtml(res.output);
     },
   }));
@@ -10547,87 +9395,87 @@ function syncPluginAgentToolsToPiRuntime() {
 }
 
 export function initKeystavePluginSystem(): KeystavePluginHost {
-  if (pluginHost) return pluginHost;
+  if (wb.pluginHost) return wb.pluginHost;
 
   const env: PluginHostEnvironment = {
-    getSnapshot: () => SNAP ?? ({} as RuntimeSnapshot),
+    getSnapshot: () => wb.SNAP ?? ({} as RuntimeSnapshot),
     getLiveActiveFileContent: () => {
-      if (editorView) {
+      if (wb.editorView) {
         return reassembleMarkdownFrontmatterAndBody(
-          currentRawFrontmatterBlock,
-          editorView.state.doc.toString(),
+          wb.currentRawFrontmatterBlock,
+          wb.editorView.state.doc.toString(),
         );
       }
-      return SNAP?.active_file_content ?? "";
+      return wb.SNAP?.active_file_content ?? "";
     },
-    getLang: () => (currentLang === "en" ? "en" : "zh"),
-    getSelectedNodeIds: () => Array.from(selectedNodeIds),
-    getHoveredNodeId: () => hoveredNodeId,
+    getLang: () => (wb.currentLang === "en" ? "en" : "zh"),
+    getSelectedNodeIds: () => Array.from(wb.selectedNodeIds),
+    getHoveredNodeId: () => wb.hoveredNodeId,
     getViewportState: () => ({
-      mode: activeViewMode === "3d" ? "3d" : "2d",
-      zoom,
-      panX,
-      panY,
-      layoutAlgo: activeLayoutAlgo,
-      themeId: SNAP?.active_theme_id ?? "maquette",
+      mode: wb.activeViewMode === "3d" ? "3d" : "2d",
+      zoom: wb.zoom,
+      panX: wb.panX,
+      panY: wb.panY,
+      layoutAlgo: wb.activeLayoutAlgo,
+      themeId: wb.SNAP?.active_theme_id ?? "maquette",
     }),
     focusNode: (nodeId, options) => {
       const cleanId = cleanNodeIdOf(nodeId);
-      if (activeStageMode === "preview") {
+      if (wb.activeStageMode === "preview") {
         expandRightDrawer({ exitPreviewToCanvas: true });
       }
       if (options?.select !== false) {
-        selectedNodeIds.clear();
-        selectedNodeIds.add(cleanId);
+        wb.selectedNodeIds.clear();
+        wb.selectedNodeIds.add(cleanId);
         if (options?.pinDetailCard) {
-          pinnedDetailNodeIds.clear();
-          pinnedDetailNodeIds.add(cleanId);
+          wb.pinnedDetailNodeIds.clear();
+          wb.pinnedDetailNodeIds.add(cleanId);
         }
         syncCanvasSelectionState({
-          selectedNodeIds: Array.from(selectedNodeIds),
-          pinnedDetailNodeIds: Array.from(pinnedDetailNodeIds),
+          selectedNodeIds: Array.from(wb.selectedNodeIds),
+          pinnedDetailNodeIds: Array.from(wb.pinnedDetailNodeIds),
           focusedNodeId: cleanId,
         });
       }
       if (options?.openDoc) {
-        const node = SNAP?.scene.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId);
+        const node = wb.SNAP?.scene.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId);
         if (node?.case_id) {
           void callIpc("open_markdown_file", { rel_path: `cases/${node.case_id}.md` });
           expandRightDrawer({ view: "doc" });
         }
       }
       centerCameraOnNode(cleanId);
-      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.85);
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.85);
     },
     focusTerritory: (caseId) => {
-      if (activeStageMode === "preview") {
+      if (wb.activeStageMode === "preview") {
         expandRightDrawer({ exitPreviewToCanvas: true });
       }
       centerCameraOnTerritory(caseId);
-      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.85);
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.85);
     },
     selectNodes: (nodeIds, options) => {
-      selectedNodeIds.clear();
+      wb.selectedNodeIds.clear();
       for (const nid of nodeIds) {
-        selectedNodeIds.add(cleanNodeIdOf(nid));
+        wb.selectedNodeIds.add(cleanNodeIdOf(nid));
       }
       if (options?.pinDetailCard && nodeIds.length === 1) {
-        pinnedDetailNodeIds.clear();
-        pinnedDetailNodeIds.add(cleanNodeIdOf(nodeIds[0]));
+        wb.pinnedDetailNodeIds.clear();
+        wb.pinnedDetailNodeIds.add(cleanNodeIdOf(nodeIds[0]));
       }
       syncCanvasSelectionState({
-        selectedNodeIds: Array.from(selectedNodeIds),
-        pinnedDetailNodeIds: Array.from(pinnedDetailNodeIds),
+        selectedNodeIds: Array.from(wb.selectedNodeIds),
+        pinnedDetailNodeIds: Array.from(wb.pinnedDetailNodeIds),
         focusedNodeId: nodeIds[0] ? cleanNodeIdOf(nodeIds[0]) : null,
       });
     },
     pulseNodes: (nodeIds, colorHex) => {
-      const activeBranch = SNAP?.active_branch_id || "main";
+      const activeBranch = wb.SNAP?.active_branch_id || "main";
       for (const nid of nodeIds) {
         const clean = cleanNodeIdOf(nid);
         let matched = false;
         const prefix = `${clean}::`;
-        for (const [k, cur] of nodeTemporalStateMap.entries()) {
+        for (const [k, cur] of wb.nodeTemporalStateMap.entries()) {
           if (k === clean || k.startsWith(prefix)) {
             cur.pulse = 1.0;
             if (colorHex) cur.accentHex = colorHex;
@@ -10635,22 +9483,22 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
           }
         }
         if (!matched) {
-          const node = SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === clean);
+          const node = wb.SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === clean);
           const branchId = node?.branch_id || activeBranch;
-          nodeTemporalStateMap.set(`${clean}::${branchId}`, {
+          wb.nodeTemporalStateMap.set(`${clean}::${branchId}`, {
             presence: 1.0,
             pulse: 1.0,
             accentHex: colorHex ?? statusAccentColor(node?.status ?? "active", branchId),
           });
         }
       }
-      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.65);
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.65);
     },
     setSpotlight: (nodeIds) => {
-      pluginSpotlightSet = nodeIds ? new Set(Array.from(nodeIds).map(cleanNodeIdOf)) : null;
-      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.5);
+      wb.pluginSpotlightSet = nodeIds ? new Set(Array.from(nodeIds).map(cleanNodeIdOf)) : null;
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.5);
     },
-    getSpotlight: () => pluginSpotlightSet,
+    getSpotlight: () => wb.pluginSpotlightSet,
     setViewportDimension: (dim) => {
       if (dim === "2d") {
         applyViewPreset("2d_workflow", true);
@@ -10673,11 +9521,11 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
     },
     scrollToNode: (nodeId) => {
       const cleanId = cleanNodeIdOf(nodeId);
-      const node = SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId);
+      const node = wb.SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId);
       if (node) {
-        expandRightDrawer({ view: "doc", exitPreviewToCanvas: activeStageMode === "preview" });
+        expandRightDrawer({ view: "doc", exitPreviewToCanvas: wb.activeStageMode === "preview" });
         const targetFile = findVaultFileForCaseId(node.case_id);
-        if (targetFile && targetFile.rel_path !== SNAP?.active_file_path) {
+        if (targetFile && targetFile.rel_path !== wb.SNAP?.active_file_path) {
           void callIpc("open_markdown_file", { rel_path: targetFile.rel_path }).then(() => {
             jumpToEditorLine(node.line_number, cleanId, true);
           });
@@ -10686,52 +9534,52 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
         }
       }
       centerCameraOnNode(cleanId);
-      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.7);
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.7);
     },
     replaceActiveFileBody: (newBodyOrFullMarkdown) => {
-      if (!SNAP || !SNAP.active_file_path) return false;
+      if (!wb.SNAP || !wb.SNAP.active_file_path) return false;
       const parsedNew = splitMarkdownFrontmatterAndBody(newBodyOrFullMarkdown);
-      let rawFm = currentRawFrontmatterBlock;
+      let rawFm = wb.currentRawFrontmatterBlock;
       if (parsedNew.rawFrontmatterBlock) {
         rawFm = parsedNew.rawFrontmatterBlock;
-        currentRawFrontmatterBlock = rawFm;
-      } else if (!rawFm && SNAP.active_file_content) {
-        rawFm = splitMarkdownFrontmatterAndBody(SNAP.active_file_content).rawFrontmatterBlock;
-        currentRawFrontmatterBlock = rawFm;
+        wb.currentRawFrontmatterBlock = rawFm;
+      } else if (!rawFm && wb.SNAP.active_file_content) {
+        rawFm = splitMarkdownFrontmatterAndBody(wb.SNAP.active_file_content).rawFrontmatterBlock;
+        wb.currentRawFrontmatterBlock = rawFm;
       }
       const bodyToApply = parsedNew.rawFrontmatterBlock
         ? parsedNew.bodyMarkdown
         : newBodyOrFullMarkdown;
       const fullMd = reassembleMarkdownFrontmatterAndBody(rawFm, bodyToApply);
-      SNAP.active_file_content = fullMd;
-      if (editorView) {
-        editorView.dispatch({
-          changes: { from: 0, to: editorView.state.doc.length, insert: bodyToApply },
+      wb.SNAP.active_file_content = fullMd;
+      if (wb.editorView) {
+        wb.editorView.dispatch({
+          changes: { from: 0, to: wb.editorView.state.doc.length, insert: bodyToApply },
         });
       } else {
-        void saveMarkdownNow(SNAP.active_file_path, fullMd);
+        void saveMarkdownNow(wb.SNAP.active_file_path, fullMd);
       }
       return true;
     },
     insertTextAtCursor: (text) => {
-      if (!SNAP || !SNAP.active_file_path || !text) return false;
-      if (editorView) {
-        const { from, to } = editorView.state.selection.main;
-        editorView.dispatch({
+      if (!wb.SNAP || !wb.SNAP.active_file_path || !text) return false;
+      if (wb.editorView) {
+        const { from, to } = wb.editorView.state.selection.main;
+        wb.editorView.dispatch({
           changes: { from, to, insert: text },
           selection: { anchor: from + text.length },
         });
-        SNAP.active_file_content = reassembleMarkdownFrontmatterAndBody(
-          currentRawFrontmatterBlock,
-          editorView.state.doc.toString(),
+        wb.SNAP.active_file_content = reassembleMarkdownFrontmatterAndBody(
+          wb.currentRawFrontmatterBlock,
+          wb.editorView.state.doc.toString(),
         );
         return true;
       }
-      const existing = SNAP.active_file_content ?? "";
+      const existing = wb.SNAP.active_file_content ?? "";
       const sep = existing && !existing.endsWith("\n") && !text.startsWith("\n") ? "\n" : "";
       const nextFull = `${existing}${sep}${text}`;
-      SNAP.active_file_content = nextFull;
-      void saveMarkdownNow(SNAP.active_file_path, nextFull);
+      wb.SNAP.active_file_content = nextFull;
+      void saveMarkdownNow(wb.SNAP.active_file_path, nextFull);
       return true;
     },
     openCopilotWithPrompt: (prompt) => {
@@ -10755,15 +9603,15 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       setActiveBottomDockTab(tabId);
       if (expandLayer2) {
         const aeonDockEl = document.getElementById("aeon-scrubber-dock");
-        bottomDockOpenState = stepBottomDockOpenState(bottomDockOpenState, "click_inside");
+        wb.bottomDockOpenState = stepBottomDockOpenState(wb.bottomDockOpenState, "click_inside");
         if (aeonDockEl) {
           aeonDockEl.setAttribute(
             "data-dock-open",
-            bottomDockOpenState.isOpen ? "true" : "false",
+            wb.bottomDockOpenState.isOpen ? "true" : "false",
           );
           aeonDockEl.setAttribute(
             "data-dock-pinned",
-            bottomDockOpenState.pinnedByClick ? "true" : "false",
+            wb.bottomDockOpenState.pinnedByClick ? "true" : "false",
           );
         }
       }
@@ -10773,27 +9621,27 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       expandRightDrawer({ view: tabId as RightPanelView, mode: expandMode });
     },
     onSlotsChanged: () => {
-      if (pluginHost) {
-        canonicalSpatialLayoutCache.clear();
+      if (wb.pluginHost) {
+        wb.canonicalSpatialLayoutCache.clear();
         if (
-          pendingPersistedPluginLayoutAlgo &&
-          pluginHost.slots.map("canvas.layout").has(pendingPersistedPluginLayoutAlgo)
+          wb.pendingPersistedPluginLayoutAlgo &&
+          wb.pluginHost.slots.map("canvas.layout").has(wb.pendingPersistedPluginLayoutAlgo)
         ) {
-          activeLayoutAlgo = pendingPersistedPluginLayoutAlgo;
-          pendingPersistedPluginLayoutAlgo = null;
+          wb.activeLayoutAlgo = wb.pendingPersistedPluginLayoutAlgo;
+          wb.pendingPersistedPluginLayoutAlgo = null;
         } else if (
-          !isBuiltinLayoutAlgo(activeLayoutAlgo) &&
-          !pluginHost.slots.map("canvas.layout").has(activeLayoutAlgo)
+          !isBuiltinLayoutAlgo(wb.activeLayoutAlgo) &&
+          !wb.pluginHost.slots.map("canvas.layout").has(wb.activeLayoutAlgo)
         ) {
           setSpatialLayoutAlgorithm("dag_layered", false);
         }
-        pluginHost.syncDynamicDomSlots();
+        wb.pluginHost.syncDynamicDomSlots();
         syncSettingsSummaryPill();
         syncUnifiedToolbarDropdownUi();
         syncPluginAgentToolsToPiRuntime();
-        setDynamicEditorTokenRules(pluginHost.getDynamicEditorTokenRules());
-        if (editorView) {
-          editorView.dispatch({ effects: refreshDynamicTokensEffect.of(Date.now()) });
+        setDynamicEditorTokenRules(wb.pluginHost.getDynamicEditorTokenRules());
+        if (wb.editorView) {
+          wb.editorView.dispatch({ effects: refreshDynamicTokensEffect.of(Date.now()) });
         }
         if (typeof document !== "undefined") {
           refreshAllCustomSelects();
@@ -10803,13 +9651,13 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
           renderProjectOverviewDrawer(true);
           renderSettingsPluginsManager();
         }
-        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.5);
+        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.5);
       }
     },
   };
 
   const host = new KeystavePluginHost(env);
-  pluginHost = host;
+  wb.pluginHost = host;
 
   // Bundled plugins activate synchronously so the first HUD render already sees their slots
   host.registerBuiltinPlugins([createRiskRadarExtensionPlugin()]);
@@ -10817,8 +9665,8 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
   // Hook dynamic editor tokens and Pi Agent tools
   syncPluginAgentToolsToPiRuntime();
   setDynamicEditorTokenRules(host.getDynamicEditorTokenRules());
-  if (editorView) {
-    editorView.dispatch({ effects: refreshDynamicTokensEffect.of(Date.now()) });
+  if (wb.editorView) {
+    wb.editorView.dispatch({ effects: refreshDynamicTokensEffect.of(Date.now()) });
   }
 
   return host;
@@ -10831,41 +9679,41 @@ function syncByokEnableToggleUi() {
     "settings-byok-enabled-checkbox",
   ) as HTMLInputElement | null;
   if (toggleBtn) {
-    toggleBtn.classList.toggle("active", editingByokEnabled);
-    toggleBtn.classList.toggle("is-enabled", editingByokEnabled);
+    toggleBtn.classList.toggle("active", wb.editingByokEnabled);
+    toggleBtn.classList.toggle("is-enabled", wb.editingByokEnabled);
   }
   if (toggleLabel) {
     toggleLabel.setAttribute(
       "data-i18n",
-      editingByokEnabled ? "settings.byokEnabledOn" : "settings.byokEnabledOff",
+      wb.editingByokEnabled ? "settings.byokEnabledOn" : "settings.byokEnabledOff",
     );
     toggleLabel.textContent = t(
-      editingByokEnabled ? "settings.byokEnabledOn" : "settings.byokEnabledOff",
+      wb.editingByokEnabled ? "settings.byokEnabledOn" : "settings.byokEnabledOff",
     );
   }
   if (enabledCheckbox) {
-    enabledCheckbox.checked = editingByokEnabled;
+    enabledCheckbox.checked = wb.editingByokEnabled;
   }
 }
 
 function renderByokModelsChips() {
   const listEl = document.getElementById("byok-models-chip-list");
   if (!listEl) return;
-  if (editingByokModels.length === 0) {
-    editingByokModels = [editingActiveModel || "qwen2.5:14b"];
+  if (wb.editingByokModels.length === 0) {
+    wb.editingByokModels = [wb.editingActiveModel || "qwen2.5:14b"];
   }
-  if (!editingByokModels.includes(editingActiveModel)) {
-    editingActiveModel = editingByokModels[0];
+  if (!wb.editingByokModels.includes(wb.editingActiveModel)) {
+    wb.editingActiveModel = wb.editingByokModels[0];
   }
-  listEl.innerHTML = editingByokModels
+  listEl.innerHTML = wb.editingByokModels
     .map((m) => {
-      const isPrimary = m === editingActiveModel;
+      const isPrimary = m === wb.editingActiveModel;
       const innerHtml = [
         `<span>${escapeHtml(m)}</span>`,
         isPrimary
-          ? `<span class="ks-chip-primary-tag">${currentLang === "zh" ? "当前" : "ACTIVE"}</span>`
+          ? `<span class="ks-chip-primary-tag">${wb.currentLang === "zh" ? "当前" : "ACTIVE"}</span>`
           : "",
-        editingByokModels.length > 1
+        wb.editingByokModels.length > 1
           ? `<button type="button" class="ks-model-chip-remove ks-chip-remove" data-byok-model-remove="${escapeHtml(m)}" aria-label="remove">×</button>`
           : "",
       ].join("");
@@ -10886,7 +9734,7 @@ function formatFriendlyProviderName(provRaw: string | undefined): string {
   const prov = normalizePiProvider(provRaw);
   if (prov === "openai") return "OpenAI";
   if (prov === "anthropic") return "Anthropic";
-  return currentLang === "zh" ? "OpenAI 兼容服务" : "OpenAI-Compatible";
+  return wb.currentLang === "zh" ? "OpenAI 兼容服务" : "OpenAI-Compatible";
 }
 
 function populateCatalogModelSelect(prov: PiProviderKind) {
@@ -10896,10 +9744,10 @@ function populateCatalogModelSelect(prov: PiProviderKind) {
   if (!catalogSelect) return;
   const entries = getCatalogModelsForProvider(prov);
   const placeholder =
-    currentLang === "zh"
+    wb.currentLang === "zh"
       ? "从常用模型快速添加…"
       : "Quick-add a popular model…";
-  const reasoningTag = currentLang === "zh" ? " · 深度推理" : " · Reasoning";
+  const reasoningTag = wb.currentLang === "zh" ? " · 深度推理" : " · Reasoning";
   catalogSelect.innerHTML = [
     `<option value="">${escapeHtml(placeholder)}</option>`,
     ...entries.map(
@@ -10923,23 +9771,23 @@ function populateByokEditorFieldsFromConfig(cfg: RouterSectionSnapshot) {
     "settings-byok-apikey-input",
   ) as HTMLInputElement | null;
 
-  editingByokEnabled = Boolean(cfg.enabled);
+  wb.editingByokEnabled = Boolean(cfg.enabled);
   const rawModels = Array.isArray(cfg.models) && cfg.models.length > 0 ? [...cfg.models] : [];
   const primaryModel = (cfg.model || rawModels[0] || "qwen2.5:14b").trim();
   if (!rawModels.includes(primaryModel)) {
     rawModels.unshift(primaryModel);
   }
-  editingByokModels = rawModels;
-  editingActiveModel = primaryModel;
+  wb.editingByokModels = rawModels;
+  wb.editingActiveModel = primaryModel;
 
   if (providerSelect) providerSelect.value = prov;
-  if (modelInput) modelInput.value = editingActiveModel;
+  if (modelInput) modelInput.value = wb.editingActiveModel;
   if (baseUrlInput) baseUrlInput.value = cfg.base_url || "http://127.0.0.1:11434/v1";
   if (apiKeyInput) {
     apiKeyInput.value = "";
     apiKeyInput.dataset.defaultPlaceholder ??= apiKeyInput.placeholder;
     apiKeyInput.placeholder = cfg.api_key_set
-      ? currentLang === "zh"
+      ? wb.currentLang === "zh"
         ? `已保存 ${cfg.api_key_hint ?? ""}（留空保持不变）`
         : `Saved ${cfg.api_key_hint ?? ""} (leave empty to keep)`
       : apiKeyInput.dataset.defaultPlaceholder;
@@ -10953,29 +9801,29 @@ function populateByokEditorFieldsFromConfig(cfg: RouterSectionSnapshot) {
 }
 
 function syncByokScopeViewChrome() {
-  if (!SNAP?.byok) return;
-  const byok = SNAP.byok;
+  if (!wb.SNAP?.byok) return;
+  const byok = wb.SNAP.byok;
   const isProjActiveInBackend = byok.project_override_enabled;
-  const isGlobalTab = activeByokScopeTab === "global";
-  const showInheritCard = !isGlobalTab && activeProjectByokPolicy === "inherit";
-  const showEditorCard = isGlobalTab || activeProjectByokPolicy === "custom";
+  const isGlobalTab = wb.activeByokScopeTab === "global";
+  const showInheritCard = !isGlobalTab && wb.activeProjectByokPolicy === "inherit";
+  const showEditorCard = isGlobalTab || wb.activeProjectByokPolicy === "custom";
 
   const modal = document.getElementById("ks-settings-modal");
-  modal?.setAttribute("data-byok-scope-view", activeByokScopeTab);
+  modal?.setAttribute("data-byok-scope-view", wb.activeByokScopeTab);
 
   document.querySelectorAll<HTMLElement>("[data-byok-scope-tab]").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.byokScopeTab === activeByokScopeTab);
+    btn.classList.toggle("active", btn.dataset.byokScopeTab === wb.activeByokScopeTab);
   });
 
   document.querySelectorAll<HTMLElement>("[data-byok-proj-policy]").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.byokProjPolicy === activeProjectByokPolicy);
+    btn.classList.toggle("active", btn.dataset.byokProjPolicy === wb.activeProjectByokPolicy);
   });
 
   const overrideCheckbox = document.getElementById(
     "settings-byok-override-checkbox",
   ) as HTMLInputElement | null;
   if (overrideCheckbox) {
-    overrideCheckbox.checked = !isGlobalTab && activeProjectByokPolicy === "custom";
+    overrideCheckbox.checked = !isGlobalTab && wb.activeProjectByokPolicy === "custom";
   }
 
   const policyBar = document.getElementById("byok-project-policy-bar");
@@ -10992,29 +9840,29 @@ function syncByokScopeViewChrome() {
   if (editorCard) editorCard.style.display = showEditorCard ? "flex" : "none";
   if (copyFromGlobalBtn) {
     copyFromGlobalBtn.style.display =
-      !isGlobalTab && activeProjectByokPolicy === "custom" ? "inline-flex" : "none";
+      !isGlobalTab && wb.activeProjectByokPolicy === "custom" ? "inline-flex" : "none";
   }
 
   if (editorScopeTitle) {
     editorScopeTitle.textContent = isGlobalTab
-      ? currentLang === "zh"
+      ? wb.currentLang === "zh"
         ? "服务商与模型参数（对所有项目默认生效）"
         : "Provider & Model Settings (Default for all projects)"
-      : currentLang === "zh"
-        ? `当前项目专属设置（仅对 ${SNAP.active_project_id} 生效）`
-        : `Custom Settings for Project (${SNAP.active_project_id})`;
+      : wb.currentLang === "zh"
+        ? `当前项目专属设置（仅对 ${wb.SNAP.active_project_id} 生效）`
+        : `Custom Settings for Project (${wb.SNAP.active_project_id})`;
   }
 
   if (targetFileCode) {
     targetFileCode.textContent = isGlobalTab
       ? ".keystave/config.toml"
-      : `${SNAP.active_project_id}/.keystave/config.toml`;
+      : `${wb.SNAP.active_project_id}/.keystave/config.toml`;
   }
 
   if (saveLabel) {
     if (isGlobalTab) {
       saveLabel.textContent = t("settings.byokSaveBtn");
-    } else if (activeProjectByokPolicy === "custom") {
+    } else if (wb.activeProjectByokPolicy === "custom") {
       saveLabel.textContent = t("settings.byokSaveProjectBtn");
     } else {
       saveLabel.textContent = t("settings.byokApplyInheritBtn");
@@ -11022,16 +9870,16 @@ function syncByokScopeViewChrome() {
   }
 
   if (inheritNote) {
-    const pendingRevert = isProjActiveInBackend && activeProjectByokPolicy === "inherit";
+    const pendingRevert = isProjActiveInBackend && wb.activeProjectByokPolicy === "inherit";
     inheritNote.classList.toggle("is-pending-revert", pendingRevert);
     if (pendingRevert) {
       inheritNote.textContent =
-        currentLang === "zh"
+        wb.currentLang === "zh"
           ? `当前项目原本使用了独立设置。点击下方「恢复使用全局默认」即可立即恢复为全局默认模型。`
           : `This project currently uses custom settings. Click "${t("settings.byokApplyInheritBtn")}" below to switch back to the global default.`;
     } else {
       inheritNote.textContent =
-        currentLang === "zh"
+        wb.currentLang === "zh"
           ? "当前项目直接沿用全局默认设置。如需为这个项目单独指定其他服务商或模型，请点击上方「为此项目单独设置」。"
           : "This project uses your Global Default model settings. To set a different model just for this project, select 'Custom for This Project' above.";
     }
@@ -11040,16 +9888,16 @@ function syncByokScopeViewChrome() {
 
 function renderComposerModelSwitcherPopover() {
   const popEl = document.getElementById("agent-model-switcher-popover");
-  if (!popEl || !SNAP?.byok) return;
-  const eff = SNAP.byok.effective_config;
+  if (!popEl || !wb.SNAP?.byok) return;
+  const eff = wb.SNAP.byok.effective_config;
   const models =
     Array.isArray(eff.models) && eff.models.length > 0 ? eff.models : [eff.model || "qwen2.5:14b"];
   const headerText =
-    currentLang === "zh"
+    wb.currentLang === "zh"
       ? "切换当前对话模型"
       : "SWITCH ACTIVE MODEL";
   const settingsBtnText =
-    currentLang === "zh"
+    wb.currentLang === "zh"
       ? "管理模型与连接设置…"
       : "Manage Models & Connections…";
 
@@ -11074,8 +9922,8 @@ function closeComposerModelSwitcherPopover() {
 }
 
 function syncByokSettingsAndRuntimeUi(forceForm = false) {
-  if (!SNAP?.byok) return;
-  const byok = SNAP.byok;
+  if (!wb.SNAP?.byok) return;
+  const byok = wb.SNAP.byok;
   const eff = byok.effective_config;
   const globalCfg = byok.global_config;
   const projCfg = byok.project_config;
@@ -11083,9 +9931,9 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
   const isByokConfigured = Boolean(byok.byok_configured ?? eff.enabled);
   const providerKind = normalizePiProvider(eff.provider);
 
-  if (lastSyncedProjectIdForByok !== SNAP.active_project_id) {
-    lastSyncedProjectIdForByok = SNAP.active_project_id;
-    activeProjectByokPolicy = isProj ? "custom" : "inherit";
+  if (lastSyncedProjectIdForByok !== wb.SNAP.active_project_id) {
+    lastSyncedProjectIdForByok = wb.SNAP.active_project_id;
+    wb.activeProjectByokPolicy = isProj ? "custom" : "inherit";
   }
 
   const hasStoredApiKey = Boolean(eff.api_key_set);
@@ -11124,10 +9972,10 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
     aiConvertBtnEl.setAttribute("data-byok-ready", readyAttr);
     aiConvertBtnEl.setAttribute("aria-disabled", isByokConfigured ? "false" : "true");
     aiConvertBtnEl.title = isByokConfigured
-      ? currentLang === "zh"
+      ? wb.currentLang === "zh"
         ? "使用 AI 自动将源文件 (sources/*.md) 转化为结构化卷宗 (cases/*.md)"
         : "Auto-convert source notes (sources/*.md) into structured cases (cases/*.md)"
-      : currentLang === "zh"
+      : wb.currentLang === "zh"
         ? "请先配置内置 AI 模型 (BYOK) 后使用 AI 转化"
         : "Configure built-in AI model (BYOK) before using AI Convert";
     if (!isByokConfigured) {
@@ -11149,7 +9997,7 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
     const modelCount = Array.isArray(eff.models) ? eff.models.length : 1;
     pillLabel.textContent = isByokConfigured
       ? `${ eff.model }${modelCount > 1 ? ` (+${modelCount - 1})` : ""}`
-      : currentLang === "zh"
+      : wb.currentLang === "zh"
         ? "未开启内置模型"
         : "Built-in Model Off";
   }
@@ -11158,10 +10006,10 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
     pillScope.textContent = !isByokConfigured
       ? "MCP"
       : isProj
-        ? currentLang === "zh"
+        ? wb.currentLang === "zh"
           ? "项目"
           : "PROJECT"
-        : currentLang === "zh"
+        : wb.currentLang === "zh"
           ? "全局"
           : "GLOBAL";
     pillScope.classList.toggle("is-project", isByokConfigured && isProj);
@@ -11178,7 +10026,7 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
     const extraCount = Array.isArray(eff.models) && eff.models.length > 1 ? ` (+${eff.models.length - 1})` : "";
     effRouteSummary.textContent = isByokConfigured
       ? `${friendlyEffProvider} · ${eff.model}${extraCount}`
-      : currentLang === "zh"
+      : wb.currentLang === "zh"
         ? "内置 AI 对话助手（当前未开启）"
         : "Built-in AI Chat (Currently Off)";
   }
@@ -11186,7 +10034,7 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
   if (effUrlSummary) {
     effUrlSummary.textContent = isByokConfigured
       ? eff.base_url
-      : currentLang === "zh"
+      : wb.currentLang === "zh"
         ? "如果你没有使用 Claude Code 或 Cursor 等外部工具，可在此开启内置对话模型"
         : "Enable a built-in model here if you aren't connecting an external tool via MCP";
   }
@@ -11197,14 +10045,14 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
     badgeEl.classList.toggle("is-disabled", !isByokConfigured);
     badgeEl.classList.toggle("is-project", isByokConfigured && isProj);
     badgeEl.textContent = !isByokConfigured
-      ? currentLang === "zh"
+      ? wb.currentLang === "zh"
         ? "未开启"
         : "Off"
       : isProj
-        ? currentLang === "zh"
+        ? wb.currentLang === "zh"
           ? "当前项目专属"
           : "Project Custom"
-        : currentLang === "zh"
+        : wb.currentLang === "zh"
           ? "全局生效"
           : "Active";
   }
@@ -11214,10 +10062,10 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
     const hasKey = hasStoredApiKey || byok.api_key_env_present;
     envStatusEl.classList.toggle("is-ready", isByokConfigured && hasKey);
     envStatusEl.textContent = hasStoredApiKey
-      ? currentLang === "zh"
+      ? wb.currentLang === "zh"
         ? "已填写密钥"
         : "Key Configured"
-      : currentLang === "zh"
+      : wb.currentLang === "zh"
         ? "未填写密钥"
         : "No Key Set";
   }
@@ -11227,22 +10075,22 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
   if (globalTabSummary) {
     const gModelsCount = Array.isArray(globalCfg.models) ? globalCfg.models.length : 1;
     globalTabSummary.textContent =
-      currentLang === "zh"
+      wb.currentLang === "zh"
         ? `${formatFriendlyProviderName(globalCfg.provider)} · ${globalCfg.model} (${gModelsCount})`
         : `${formatFriendlyProviderName(globalCfg.provider)} · ${globalCfg.model} (${gModelsCount})`;
   }
   const projTabId = document.getElementById("byok-scope-project-id");
   if (projTabId) {
-    projTabId.textContent = SNAP.active_project_id;
+    projTabId.textContent = wb.SNAP.active_project_id;
   }
   const projTabTag = document.getElementById("byok-scope-project-tag");
   if (projTabTag) {
     projTabTag.classList.toggle("is-project", isProj);
     projTabTag.textContent = isProj
-      ? currentLang === "zh"
+      ? wb.currentLang === "zh"
         ? "独立设置"
         : "Custom"
-      : currentLang === "zh"
+      : wb.currentLang === "zh"
         ? "使用全局"
         : "Global";
   }
@@ -11267,10 +10115,10 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
   if (inhUrl) inhUrl.textContent = globalCfg.base_url;
   if (inhEnv) {
     inhEnv.textContent = globalCfg.api_key_set
-      ? currentLang === "zh"
+      ? wb.currentLang === "zh"
         ? "已配置密钥"
         : "API Key Set"
-      : currentLang === "zh"
+      : wb.currentLang === "zh"
         ? "未填写（本地免密服务可留空）"
         : "Empty (Local / Keyless)";
   }
@@ -11279,18 +10127,18 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
 
   const gModelsSig = Array.isArray(globalCfg.models) ? globalCfg.models.join(",") : globalCfg.model;
   const pModelsSig = Array.isArray(projCfg.models) ? projCfg.models.join(",") : projCfg.model;
-  const sig = `${SNAP.active_project_id}|${activeByokScopeTab}|${isProj}|${isByokConfigured}|${globalCfg.enabled}|${globalCfg.provider}|${globalCfg.model}|${gModelsSig}|${globalCfg.base_url}|${globalCfg.api_key_hint ?? ""}|${projCfg.enabled}|${projCfg.provider}|${projCfg.model}|${pModelsSig}|${projCfg.base_url}|${projCfg.api_key_hint ?? ""}`;
+  const sig = `${wb.SNAP.active_project_id}|${wb.activeByokScopeTab}|${isProj}|${isByokConfigured}|${globalCfg.enabled}|${globalCfg.provider}|${globalCfg.model}|${gModelsSig}|${globalCfg.base_url}|${globalCfg.api_key_hint ?? ""}|${projCfg.enabled}|${projCfg.provider}|${projCfg.model}|${pModelsSig}|${projCfg.base_url}|${projCfg.api_key_hint ?? ""}`;
   if (!forceForm && sig === lastByokFormSignature) return;
   lastByokFormSignature = sig;
 
-  const targetCfg = activeByokScopeTab === "global" ? globalCfg : projCfg;
+  const targetCfg = wb.activeByokScopeTab === "global" ? globalCfg : projCfg;
   populateByokEditorFieldsFromConfig(targetCfg);
 }
 
 function syncAgentWorkbenchUi() {
   syncAgentProjectScope();
   syncByokSettingsAndRuntimeUi();
-  if (rightPanelView === "agent") {
+  if (wb.rightPanelView === "agent") {
     renderAgentPanel();
   }
 }
@@ -11300,9 +10148,9 @@ function openSettingsModalAtTab(tab: SettingsModalTabId) {
   if (!settingsModal) return;
   setActiveSettingsTab(tab);
   if (tab === "byok") {
-    if (SNAP?.byok?.project_override_enabled) {
-      activeByokScopeTab = "project";
-      activeProjectByokPolicy = "custom";
+    if (wb.SNAP?.byok?.project_override_enabled) {
+      wb.activeByokScopeTab = "project";
+      wb.activeProjectByokPolicy = "custom";
     }
     syncByokSettingsAndRuntimeUi(true);
   }
@@ -11320,8 +10168,8 @@ function initAgentPanelInteractions() {
       expandRightDrawer({ view: viewAttr });
       if (
         viewAttr === "agent" &&
-        SNAP?.byok?.byok_configured &&
-        (activeStageMode === "preview" || canvasDrawerState === "expanded")
+        wb.SNAP?.byok?.byok_configured &&
+        (wb.activeStageMode === "preview" || wb.canvasDrawerState === "expanded")
       ) {
         requestAnimationFrame(() => getAgentComposerInput()?.focus());
       }
@@ -11384,20 +10232,20 @@ function initAgentPanelInteractions() {
   document.getElementById("agent-hijack-open-byok-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     openSettingsModalAtTab("byok");
-    editingByokEnabled = true;
+    wb.editingByokEnabled = true;
     syncByokEnableToggleUi();
   });
 
   document.getElementById("agent-new-thread-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    agentChatHistory = [];
-    agentPinnedContext = [];
-    agentDismissedContext.clear();
+    wb.agentChatHistory = [];
+    wb.agentPinnedContext = [];
+    wb.agentDismissedContext.clear();
     piAgentRuntime.resetActiveSession();
     bumpAgentFeed();
     setAgentSubView("chat");
     renderAgentPanel();
-    if (SNAP?.byok?.byok_configured) {
+    if (wb.SNAP?.byok?.byok_configured) {
       getAgentComposerInput()?.focus();
     }
   });
@@ -11431,7 +10279,7 @@ function initAgentPanelInteractions() {
     const item = (ev.target as HTMLElement).closest<HTMLElement>("[data-pop-idx]");
     if (!item) return;
     ev.preventDefault();
-    agentPopoverItems[Number(item.dataset.popIdx)]?.apply();
+    wb.agentPopoverItems[Number(item.dataset.popIdx)]?.apply();
   });
   document.getElementById("agent-intent-hint")?.addEventListener("click", () => {
     const hint = document.getElementById("agent-intent-hint");
@@ -11439,8 +10287,8 @@ function initAgentPanelInteractions() {
     if (!hint || !inp || hint.getAttribute("data-toggleable") !== "true") return;
     const detected = detectAgentIntent(inp.value);
     if (detected === "slash") return;
-    const current = agentIntentOverride ?? detected;
-    agentIntentOverride = current === "weave" ? "ask" : "weave";
+    const current = wb.agentIntentOverride ?? detected;
+    wb.agentIntentOverride = current === "weave" ? "ask" : "weave";
     renderAgentIntentHint();
     inp.focus();
   });
@@ -11465,8 +10313,8 @@ function initAgentPanelInteractions() {
     const text = inp.value;
     inp.value = "";
     autosizeAgentComposer(inp);
-    const override = agentIntentOverride;
-    agentIntentOverride = null;
+    const override = wb.agentIntentOverride;
+    wb.agentIntentOverride = null;
     renderAgentIntentHint();
     void submitAgentPrompt(text, override);
   });
@@ -11485,9 +10333,9 @@ function initAgentPanelInteractions() {
   // Model Pill in Composer -> Toggles Multi-Model Switcher Popover (when BYOK active) or opens BYOK Settings
   document.getElementById("agent-model-pill")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    if (!SNAP?.byok?.byok_configured) {
+    if (!wb.SNAP?.byok?.byok_configured) {
       openSettingsModalAtTab("byok");
-      editingByokEnabled = true;
+      wb.editingByokEnabled = true;
       syncByokEnableToggleUi();
       return;
     }
@@ -11515,12 +10363,12 @@ function initAgentPanelInteractions() {
       return;
     }
     const modelBtn = target.closest<HTMLElement>("[data-switch-model]");
-    if (modelBtn && SNAP?.byok) {
+    if (modelBtn && wb.SNAP?.byok) {
       const chosenModel = modelBtn.dataset.switchModel?.trim();
       closeComposerModelSwitcherPopover();
       if (!chosenModel) return;
-      const isProj = SNAP.byok.project_override_enabled;
-      const eff = SNAP.byok.effective_config;
+      const isProj = wb.SNAP.byok.project_override_enabled;
+      const eff = wb.SNAP.byok.effective_config;
       await callIpc("configure_byok_provider", {
         scope: isProj ? "project" : "global",
         enabled: true,
@@ -11533,7 +10381,7 @@ function initAgentPanelInteractions() {
       });
       syncByokSettingsAndRuntimeUi(true);
       showToast(
-        currentLang === "zh" ? `已切换当前模型为 ${chosenModel}` : `Switched active model to ${chosenModel}`,
+        wb.currentLang === "zh" ? `已切换当前模型为 ${chosenModel}` : `Switched active model to ${chosenModel}`,
         "BYOK · MODEL",
       );
     }
@@ -11565,34 +10413,34 @@ function initAgentPanelInteractions() {
   const byokSaveBtn = document.getElementById("settings-byok-save-btn");
 
   document.getElementById("byok-enabled-toggle-btn")?.addEventListener("click", async () => {
-    editingByokEnabled = !editingByokEnabled;
+    wb.editingByokEnabled = !wb.editingByokEnabled;
     syncByokEnableToggleUi();
     const provider = normalizePiProvider(byokProviderSelect?.value);
-    const model = byokModelInput?.value.trim() || editingActiveModel || "qwen2.5:14b";
-    if (!editingByokModels.includes(model)) {
-      editingByokModels.unshift(model);
+    const model = byokModelInput?.value.trim() || wb.editingActiveModel || "qwen2.5:14b";
+    if (!wb.editingByokModels.includes(model)) {
+      wb.editingByokModels.unshift(model);
     }
     const base_url = byokBaseUrlInput?.value.trim() || "http://127.0.0.1:11434/v1";
     // Empty keeps the stored key (the host drops it if provider / base URL changed).
     const api_key = byokApiKeyInput?.value.trim() || undefined;
-    const isProjScope = activeByokScopeTab === "project" && activeProjectByokPolicy === "custom";
+    const isProjScope = wb.activeByokScopeTab === "project" && wb.activeProjectByokPolicy === "custom";
     await callIpc("configure_byok_provider", {
       scope: isProjScope ? "project" : "global",
-      enabled: editingByokEnabled,
+      enabled: wb.editingByokEnabled,
       override_global: isProjScope,
       provider,
       model,
-      models: editingByokModels,
+      models: wb.editingByokModels,
       base_url,
       api_key,
     });
     syncByokSettingsAndRuntimeUi(true);
     showToast(
-      editingByokEnabled
-        ? currentLang === "zh"
+      wb.editingByokEnabled
+        ? wb.currentLang === "zh"
           ? "已启用内置 BYOK 兜底引擎，助理对话已解锁"
           : "Built-in BYOK fallback enabled; Copilot chat unlocked"
-        : currentLang === "zh"
+        : wb.currentLang === "zh"
           ? "已关闭内置 BYOK 兜底，助理面板已置灰并恢复 MCP 引导"
           : "Built-in BYOK disabled; Copilot dimmed with MCP onboarding",
       "BYOK",
@@ -11602,10 +10450,10 @@ function initAgentPanelInteractions() {
   const addModelToChipList = (rawModelId: string) => {
     const cleaned = rawModelId.trim();
     if (!cleaned) return;
-    if (!editingByokModels.includes(cleaned)) {
-      editingByokModels.push(cleaned);
+    if (!wb.editingByokModels.includes(cleaned)) {
+      wb.editingByokModels.push(cleaned);
     }
-    editingActiveModel = cleaned;
+    wb.editingActiveModel = cleaned;
     if (byokModelInput) {
       byokModelInput.value = cleaned;
     }
@@ -11637,13 +10485,13 @@ function initAgentPanelInteractions() {
     if (removeBtn) {
       ev.stopPropagation();
       const rmModel = removeBtn.dataset.byokModelRemove ?? "";
-      editingByokModels = editingByokModels.filter((m) => m !== rmModel);
-      if (editingByokModels.length === 0) {
-        editingByokModels = ["qwen2.5:14b"];
+      wb.editingByokModels = wb.editingByokModels.filter((m) => m !== rmModel);
+      if (wb.editingByokModels.length === 0) {
+        wb.editingByokModels = ["qwen2.5:14b"];
       }
-      if (editingActiveModel === rmModel) {
-        editingActiveModel = editingByokModels[0];
-        if (byokModelInput) byokModelInput.value = editingActiveModel;
+      if (wb.editingActiveModel === rmModel) {
+        wb.editingActiveModel = wb.editingByokModels[0];
+        if (byokModelInput) byokModelInput.value = wb.editingActiveModel;
       }
       renderByokModelsChips();
       return;
@@ -11652,7 +10500,7 @@ function initAgentPanelInteractions() {
     if (chipEl) {
       const m = chipEl.dataset.byokModelChip ?? "";
       if (m) {
-        editingActiveModel = m;
+        wb.editingActiveModel = m;
         if (byokModelInput) byokModelInput.value = m;
         renderByokModelsChips();
       }
@@ -11661,15 +10509,15 @@ function initAgentPanelInteractions() {
 
   document.querySelectorAll<HTMLElement>("[data-byok-scope-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      if (!SNAP?.byok) return;
+      if (!wb.SNAP?.byok) return;
       closeActiveCustomSelect();
       const nextScope = (btn.dataset.byokScopeTab as ByokScopeViewId) || "global";
-      activeByokScopeTab = nextScope;
+      wb.activeByokScopeTab = nextScope;
       if (nextScope === "project") {
-        activeProjectByokPolicy = SNAP.byok.project_override_enabled ? "custom" : "inherit";
+        wb.activeProjectByokPolicy = wb.SNAP.byok.project_override_enabled ? "custom" : "inherit";
       }
       const targetCfg =
-        nextScope === "global" ? SNAP.byok.global_config : SNAP.byok.project_config;
+        nextScope === "global" ? wb.SNAP.byok.global_config : wb.SNAP.byok.project_config;
       populateByokEditorFieldsFromConfig(targetCfg);
       syncByokScopeViewChrome();
     });
@@ -11677,30 +10525,30 @@ function initAgentPanelInteractions() {
 
   document.querySelectorAll<HTMLElement>("[data-byok-proj-policy]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      if (!SNAP?.byok) return;
+      if (!wb.SNAP?.byok) return;
       closeActiveCustomSelect();
       const nextPolicy = (btn.dataset.byokProjPolicy as ByokProjectPolicyId) || "inherit";
-      activeByokScopeTab = "project";
-      activeProjectByokPolicy = nextPolicy;
+      wb.activeByokScopeTab = "project";
+      wb.activeProjectByokPolicy = nextPolicy;
       if (nextPolicy === "custom") {
-        populateByokEditorFieldsFromConfig(SNAP.byok.project_config);
+        populateByokEditorFieldsFromConfig(wb.SNAP.byok.project_config);
       }
       syncByokScopeViewChrome();
     });
   });
 
   document.getElementById("byok-jump-global-btn")?.addEventListener("click", () => {
-    if (!SNAP?.byok) return;
-    activeByokScopeTab = "global";
-    populateByokEditorFieldsFromConfig(SNAP.byok.global_config);
+    if (!wb.SNAP?.byok) return;
+    wb.activeByokScopeTab = "global";
+    populateByokEditorFieldsFromConfig(wb.SNAP.byok.global_config);
     syncByokScopeViewChrome();
   });
 
   document.getElementById("byok-copy-from-global-btn")?.addEventListener("click", () => {
-    if (!SNAP?.byok) return;
-    populateByokEditorFieldsFromConfig(SNAP.byok.global_config);
+    if (!wb.SNAP?.byok) return;
+    populateByokEditorFieldsFromConfig(wb.SNAP.byok.global_config);
     showToast(
-      currentLang === "zh"
+      wb.currentLang === "zh"
         ? "已将全局默认参数复制到当前项目表单"
         : "Copied Global Default parameters into project form",
       "BYOK",
@@ -11708,14 +10556,14 @@ function initAgentPanelInteractions() {
   });
 
   byokOverrideCheckbox?.addEventListener("change", () => {
-    if (!SNAP?.byok) return;
+    if (!wb.SNAP?.byok) return;
     if (byokOverrideCheckbox.checked) {
-      activeByokScopeTab = "project";
-      activeProjectByokPolicy = "custom";
-      populateByokEditorFieldsFromConfig(SNAP.byok.project_config);
+      wb.activeByokScopeTab = "project";
+      wb.activeProjectByokPolicy = "custom";
+      populateByokEditorFieldsFromConfig(wb.SNAP.byok.project_config);
     } else {
-      activeProjectByokPolicy = "inherit";
-      populateByokEditorFieldsFromConfig(SNAP.byok.global_config);
+      wb.activeProjectByokPolicy = "inherit";
+      populateByokEditorFieldsFromConfig(wb.SNAP.byok.global_config);
     }
     syncByokScopeViewChrome();
   });
@@ -11726,20 +10574,20 @@ function initAgentPanelInteractions() {
       byokProviderSelect.value = prov;
     }
     if (prov === "openai") {
-      editingByokModels = ["gpt-4.1", "gpt-4.1-mini", "o4-mini"];
-      editingActiveModel = editingByokModels[0];
+      wb.editingByokModels = ["gpt-4.1", "gpt-4.1-mini", "o4-mini"];
+      wb.editingActiveModel = wb.editingByokModels[0];
       if (byokBaseUrlInput) byokBaseUrlInput.value = "https://api.openai.com/v1";
     } else if (prov === "anthropic") {
-      editingByokModels = ["claude-sonnet-4-20250514", "claude-3-7-sonnet-latest"];
-      editingActiveModel = editingByokModels[0];
+      wb.editingByokModels = ["claude-sonnet-4-20250514", "claude-3-7-sonnet-latest"];
+      wb.editingActiveModel = wb.editingByokModels[0];
       if (byokBaseUrlInput) byokBaseUrlInput.value = "https://api.anthropic.com";
     } else {
       // openai-compatible (Custom Base URL: Ollama / DeepSeek / OpenRouter / Magpie / vLLM)
-      editingByokModels = ["qwen2.5:14b", "deepseek-chat", "gpt-4.1-mini"];
-      editingActiveModel = editingByokModels[0];
+      wb.editingByokModels = ["qwen2.5:14b", "deepseek-chat", "gpt-4.1-mini"];
+      wb.editingActiveModel = wb.editingByokModels[0];
       if (byokBaseUrlInput) byokBaseUrlInput.value = "http://127.0.0.1:11434/v1";
     }
-    if (byokModelInput) byokModelInput.value = editingActiveModel;
+    if (byokModelInput) byokModelInput.value = wb.editingActiveModel;
     renderByokModelsChips();
     populateCatalogModelSelect(prov);
     refreshAllCustomSelects();
@@ -11761,25 +10609,25 @@ function initAgentPanelInteractions() {
 
   byokSaveBtn?.addEventListener("click", async () => {
     const provider = normalizePiProvider(byokProviderSelect?.value);
-    const typedModel = byokModelInput?.value.trim() || editingActiveModel || "qwen2.5:14b";
-    if (!editingByokModels.includes(typedModel)) {
-      editingByokModels.unshift(typedModel);
+    const typedModel = byokModelInput?.value.trim() || wb.editingActiveModel || "qwen2.5:14b";
+    if (!wb.editingByokModels.includes(typedModel)) {
+      wb.editingByokModels.unshift(typedModel);
     }
-    editingActiveModel = typedModel;
+    wb.editingActiveModel = typedModel;
     const base_url = byokBaseUrlInput?.value.trim() || "http://127.0.0.1:11434/v1";
     // Empty keeps the stored key (the host drops it if provider / base URL changed).
     const api_key = byokApiKeyInput?.value.trim() || undefined;
 
-    if (activeByokScopeTab === "global") {
-      editingByokEnabled = true;
+    if (wb.activeByokScopeTab === "global") {
+      wb.editingByokEnabled = true;
       syncByokEnableToggleUi();
       await callIpc("configure_byok_provider", {
         scope: "global",
         enabled: true,
         override_global: false,
         provider,
-        model: editingActiveModel,
-        models: editingByokModels,
+        model: wb.editingActiveModel,
+        models: wb.editingByokModels,
         base_url,
         api_key,
       });
@@ -11788,18 +10636,18 @@ function initAgentPanelInteractions() {
       return;
     }
 
-    const enableCustom = activeProjectByokPolicy === "custom";
+    const enableCustom = wb.activeProjectByokPolicy === "custom";
     if (enableCustom) {
-      editingByokEnabled = true;
+      wb.editingByokEnabled = true;
       syncByokEnableToggleUi();
     }
     await callIpc("configure_byok_provider", {
       scope: "project",
-      enabled: enableCustom ? true : Boolean(SNAP?.byok?.global_config.enabled),
+      enabled: enableCustom ? true : Boolean(wb.SNAP?.byok?.global_config.enabled),
       override_global: enableCustom,
       provider,
-      model: editingActiveModel,
-      models: editingByokModels,
+      model: wb.editingActiveModel,
+      models: wb.editingByokModels,
       base_url,
       api_key,
     });
@@ -11836,41 +10684,15 @@ function initAgentPanelInteractions() {
   const followSel = document.getElementById("settings-follow-select") as HTMLSelectElement | null;
   if (followSel) {
     followSel.onchange = () => {
-      autoFollowExternalAgent = followSel.value === "on";
+      wb.autoFollowExternalAgent = followSel.value === "on";
       renderAgentActivity(true);
     };
   }
 }
 
-// ── Item 4 & Item 5: Multi-Algorithm Spatial Layout Engine & Generous 3D Padding ──
-
-export interface TerritoryLayoutInfo {
-  case_id: string;
-  rel_path: string;
-  title: string;
-  kind: string;
-  originX: number;
-  originY: number;
-}
-
-export interface TerritoryIntrinsicBounds {
-  localMinX: number;
-  localMinY: number;
-  localMaxX: number;
-  localMaxY: number;
-  width: number;
-  height: number;
-}
-
-export interface ProjectSpatialLayoutResult {
-  territories: Map<string, TerritoryLayoutInfo>;
-  nodeOffsets: Map<string, { dx: number; dy: number }>;
-  territoryBounds: Map<string, TerritoryIntrinsicBounds>;
-}
-
 function getTerritoryPaddingConfig(
   mode: "2d" | "3d",
-  paddingPreset: "compact" | "standard" | "spacious" = activeTerritoryPadding,
+  paddingPreset: "compact" | "standard" | "spacious" = wb.activeTerritoryPadding,
 ) {
   if (mode === "2d") {
     return { padX: 36, padTop: 58, padBottom: 32 };
@@ -11889,8 +10711,8 @@ export function setSpatialLayoutAlgorithm(
   algo: LayoutAlgorithmId,
   announce = true,
 ): { switched: boolean; resetPositions: boolean; activeAlgo: LayoutAlgorithmId } {
-  const isReclickActive = algo === activeLayoutAlgo;
-  activeLayoutAlgo = algo;
+  const isReclickActive = algo === wb.activeLayoutAlgo;
+  wb.activeLayoutAlgo = algo;
   if (typeof document !== "undefined") {
     const settingsLayoutSelect = document.getElementById(
       "settings-layout-select",
@@ -11901,7 +10723,7 @@ export function setSpatialLayoutAlgorithm(
   // Clicking the already-selected layout option resets custom dragged node/territory positions
   if (isReclickActive) {
     resetCustomDraggedPositions(announce);
-    if (SNAP && SNAP.scene) {
+    if (wb.SNAP && wb.SNAP.scene) {
       resetCameraViewAndFit(false);
     }
     if (typeof document !== "undefined") {
@@ -11909,12 +10731,12 @@ export function setSpatialLayoutAlgorithm(
       syncUnifiedToolbarDropdownUi();
       refreshAllCustomSelects();
     }
-    return { switched: false, resetPositions: true, activeAlgo: activeLayoutAlgo };
+    return { switched: false, resetPositions: true, activeAlgo: wb.activeLayoutAlgo };
   }
 
   // Trigger a gentle camera motion pulse and re-fit the newly arranged layout inside the settled viewport
-  cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.75);
-  if (SNAP && SNAP.scene) {
+  wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.75);
+  if (wb.SNAP && wb.SNAP.scene) {
     resetCameraViewAndFit(false);
   } else {
     saveCanvasViewportStateToStorage();
@@ -11927,7 +10749,7 @@ export function setSpatialLayoutAlgorithm(
       showToast(getLayoutDisplayLabel(algo), "LAYOUT");
     }
   }
-  return { switched: true, resetPositions: false, activeAlgo: activeLayoutAlgo };
+  return { switched: true, resetPositions: false, activeAlgo: wb.activeLayoutAlgo };
 }
 
 function resolveSemanticCausalTier(n: NodeSpatialLayout): number {
@@ -12058,17 +10880,6 @@ export function segmentIntersectsCardBox2D(
     }
   }
   return t0 <= t1;
-}
-
-export type PortSide2D = "left" | "right" | "top" | "bottom";
-
-export interface AdaptiveEdgePortPair2D {
-  sourceSide: PortSide2D;
-  targetSide: PortSide2D;
-  sx: number;
-  sy: number;
-  tx: number;
-  ty: number;
 }
 
 /**
@@ -12277,8 +11088,8 @@ function computeTerritoryNodeOffsets(
   const nodeKey = (n: NodeSpatialLayout) => `${n.node_id.replace(/^#/, "")}::${n.branch_id}`;
   const cleanIdOf = (n: NodeSpatialLayout) => n.node_id.replace(/^#/, "");
 
-  if (pluginHost) {
-    const customOffsets = pluginHost.evaluateLayoutOffsets(String(algo), {
+  if (wb.pluginHost) {
+    const customOffsets = wb.pluginHost.evaluateLayoutOffsets(String(algo), {
       nodes: nodesInTerr,
       edges: sceneEdges,
       mode,
@@ -13047,26 +11858,6 @@ function enforceTerritoryAABBNonOverlap(
   }
 }
 
-interface CanonicalSpatialLayoutCacheEntry {
-  vaultFilesRef: VaultFileEntry[];
-  sceneNodesRef: NodeSpatialLayout[];
-  sceneEdgesRef: EdgeCurveLayout[];
-  nodeCount: number;
-  edgeCount: number;
-  fileCount: number;
-  placedTerritories: Array<{
-    vf: VaultFileEntry;
-    id: string;
-    originX: number;
-    originY: number;
-    bounds: TerritoryIntrinsicBounds;
-  }>;
-  nodeOffsets: Map<string, { dx: number; dy: number }>;
-  territoryBounds: Map<string, TerritoryIntrinsicBounds>;
-}
-
-const canonicalSpatialLayoutCache = new Map<string, CanonicalSpatialLayoutCacheEntry>();
-
 /**
  * Unified, deterministic multi-algorithm spatial layout solver (`dag_layered`, `chronological`,
  * `radial_hub`, `compact_matrix`) for both `2d` and `3d` modes:
@@ -13090,16 +11881,16 @@ export function computeProjectSpatialLayout(options?: {
   territoryOffsetMap?: Map<string, { dx: number; dy: number }>;
   projectId?: string;
 }): ProjectSpatialLayoutResult {
-  const mode = options?.mode ?? activeViewMode;
-  const algo = options?.algo ?? activeLayoutAlgo;
-  const vaultFiles = options?.vaultFiles ?? SNAP?.vault_files ?? [];
-  const rawSceneNodes = options?.sceneNodes ?? SNAP?.scene?.nodes ?? [];
-  const rawSceneEdges = options?.sceneEdges ?? SNAP?.scene?.edges ?? [];
-  const paddingPreset = options?.paddingPreset ?? activeTerritoryPadding;
-  const activeBranchId = options?.activeBranchId ?? SNAP?.active_branch_id ?? "main";
-  const includeAllWhatIfBranches = options?.includeAllWhatIfBranches ?? showAllWhatIfBranches;
-  const territoryOffsetMap = options?.territoryOffsetMap ?? customTerritoryOffsetMap;
-  const projectId = options?.projectId ?? SNAP?.active_project_id ?? "default";
+  const mode = options?.mode ?? wb.activeViewMode;
+  const algo = options?.algo ?? wb.activeLayoutAlgo;
+  const vaultFiles = options?.vaultFiles ?? wb.SNAP?.vault_files ?? [];
+  const rawSceneNodes = options?.sceneNodes ?? wb.SNAP?.scene?.nodes ?? [];
+  const rawSceneEdges = options?.sceneEdges ?? wb.SNAP?.scene?.edges ?? [];
+  const paddingPreset = options?.paddingPreset ?? wb.activeTerritoryPadding;
+  const activeBranchId = options?.activeBranchId ?? wb.SNAP?.active_branch_id ?? "main";
+  const includeAllWhatIfBranches = options?.includeAllWhatIfBranches ?? wb.showAllWhatIfBranches;
+  const territoryOffsetMap = options?.territoryOffsetMap ?? wb.customTerritoryOffsetMap;
+  const projectId = options?.projectId ?? wb.SNAP?.active_project_id ?? "default";
 
   const territories = new Map<string, TerritoryLayoutInfo>();
 
@@ -13113,7 +11904,7 @@ export function computeProjectSpatialLayout(options?: {
   }
 
   const cacheKey = `${projectId}::${mode}::${algo}::${paddingPreset}::${activeBranchId}::${includeAllWhatIfBranches ? 1 : 0}`;
-  const cached = canonicalSpatialLayoutCache.get(cacheKey);
+  const cached = wb.canonicalSpatialLayoutCache.get(cacheKey);
   if (
     cached &&
     cached.vaultFilesRef === vaultFiles &&
@@ -13495,7 +12286,7 @@ export function computeProjectSpatialLayout(options?: {
   // Guarantee zero canonical territory-to-territory overlap across all layout algorithms
   enforceTerritoryAABBNonOverlap(placedTerritories, interGapX, interGapY);
 
-  canonicalSpatialLayoutCache.set(cacheKey, {
+  wb.canonicalSpatialLayoutCache.set(cacheKey, {
     vaultFilesRef: vaultFiles,
     sceneNodesRef: rawSceneNodes,
     sceneEdgesRef: rawSceneEdges,
@@ -13523,8 +12314,8 @@ export function computeProjectSpatialLayout(options?: {
   return { territories, nodeOffsets, territoryBounds };
 }
 
-function computeProjectTerritories(mode: "2d" | "3d" = activeViewMode): Map<string, TerritoryLayoutInfo> {
-  if (!SNAP) return new Map<string, TerritoryLayoutInfo>();
+function computeProjectTerritories(mode: "2d" | "3d" = wb.activeViewMode): Map<string, TerritoryLayoutInfo> {
+  if (!wb.SNAP) return new Map<string, TerritoryLayoutInfo>();
   return computeProjectSpatialLayout({ mode }).territories;
 }
 
@@ -13546,7 +12337,7 @@ function computeTargetNodeOffsetInTerritory(
   if (hit) {
     return hit;
   }
-  if (SNAP) {
+  if (wb.SNAP) {
     const layoutHit = computeProjectSpatialLayout({ mode }).nodeOffsets.get(lookupKey);
     if (layoutHit) {
       return layoutHit;
@@ -13571,7 +12362,7 @@ function getInterpolatedNodeWorldPos(
   targetWy: number,
   instantSnap = false,
 ): { wx: number; wy: number } {
-  const scopedKey = `${SNAP?.active_project_id ?? "default"}::${key}`;
+  const scopedKey = `${wb.SNAP?.active_project_id ?? "default"}::${key}`;
   const prev = animatedNodePosMap.get(scopedKey);
   if (!prev || instantSnap) {
     const init = { wx: targetWx, wy: targetWy };
@@ -13591,7 +12382,7 @@ function getInterpolatedTerritoryBounds(
   targetMaxY: number,
   instantSnap = false,
 ): { minX: number; minY: number; maxX: number; maxY: number } {
-  const scopedKey = `${SNAP?.active_project_id ?? "default"}::${key}`;
+  const scopedKey = `${wb.SNAP?.active_project_id ?? "default"}::${key}`;
   const prev = animatedTerritoryBoundsMap.get(scopedKey);
   if (!prev || instantSnap) {
     const init = {
@@ -13685,21 +12476,6 @@ function computeLayoutAwareSoftSpline(
     c2y: vC2y + (hC2y - vC2y) * horizMix,
   };
 }
-
-export interface SculptureObstacle3D {
-  id: string;
-  wx: number;
-  wy: number;
-  wz: number;
-  scale3d?: number;
-}
-
-export interface EdgeArchState3D {
-  archLiftZ: number;
-  lateralShift: number;
-}
-
-const edgeSplineControlCache3D = new Map<string, EdgeArchState3D>();
 
 /**
  * Smoothly damps 3D world-space arch parameters (`archLiftZ` and `lateralShift`) across frames
@@ -13878,23 +12654,6 @@ export function compute3DElevatedArchSpline(params: {
     lateralShift,
   };
 }
-
-export interface CardObstacleBox2D {
-  id: string;
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-export interface EdgeSplineOffsets2D {
-  dC1x: number;
-  dC1y: number;
-  dC2x: number;
-  dC2y: number;
-}
-
-const edgeSplineControlCache2D = new Map<string, EdgeSplineOffsets2D>();
 
 /**
  * Smoothly damps 2D cubic Bezier control-point offsets relative to the live endpoint ports:
@@ -14361,14 +13120,14 @@ export function computeObstacleAware2DSpline(params: {
  * Never runs a whole-graph BFS so `Shift + Click` multi-selection never lights up unselected nodes across the graph!
  */
 function computeActiveSpotlightSet(
-  seedNodeId: string | null = focusedNodeId,
+  seedNodeId: string | null = wb.focusedNodeId,
 ): Set<string> | null {
-  if (pluginSpotlightSet !== null) {
-    return new Set<string>(pluginSpotlightSet);
+  if (wb.pluginSpotlightSet !== null) {
+    return new Set<string>(wb.pluginSpotlightSet);
   }
-  if (!SNAP) return null;
-  if (selectedNodeIds.size > 0) {
-    return new Set<string>(selectedNodeIds);
+  if (!wb.SNAP) return null;
+  if (wb.selectedNodeIds.size > 0) {
+    return new Set<string>(wb.selectedNodeIds);
   }
   if (!seedNodeId) return null;
   const cleanSeed = seedNodeId.replace(/^#/, "");
@@ -14376,10 +13135,10 @@ function computeActiveSpotlightSet(
 }
 
 function computeNodeDegreeStats(cleanId: string): { inDeg: number; outDeg: number; total: number } {
-  if (!SNAP) return { inDeg: 0, outDeg: 0, total: 0 };
+  if (!wb.SNAP) return { inDeg: 0, outDeg: 0, total: 0 };
   let inDeg = 0;
   let outDeg = 0;
-  for (const e of SNAP.scene.edges) {
+  for (const e of wb.SNAP.scene.edges) {
     if (e.source_id.replace(/^#/, "") === cleanId) outDeg++;
     if (e.target_id.replace(/^#/, "") === cleanId) inDeg++;
   }
@@ -14557,12 +13316,12 @@ function drawExpandedCardLinkedSources(
   const chipW = cardLocalW - 20;
   const chipH = 19;
   const chipStepY = 22;
-  const ctaText = currentLang === "zh" ? "预览 ↗" : "Open ↗";
+  const ctaText = wb.currentLang === "zh" ? "预览 ↗" : "Open ↗";
 
   visibleSources.forEach((spec, idx) => {
     const chipY = startLocalY + idx * chipStepY;
     const chipKey = `${cleanId}::${spec.raw}`;
-    const isChipHovered = isSelectable && hoveredSourceChipKey === chipKey;
+    const isChipHovered = isSelectable && wb.hoveredSourceChipKey === chipKey;
 
     if (isSelectable && smoothExpand > 0.45) {
       targetHitBoxes.push({
@@ -14645,8 +13404,8 @@ function drawExpandedCardWhatIfChip(
   const hasPivotBranches = pivotBranches.length > 0;
   const primaryBranch = pivotBranches[0];
   const activeSimBranch =
-    !showAllWhatIfBranches && SNAP?.active_branch_id && SNAP.active_branch_id !== "main"
-      ? SNAP.active_branch_id
+    !wb.showAllWhatIfBranches && wb.SNAP?.active_branch_id && wb.SNAP.active_branch_id !== "main"
+      ? wb.SNAP.active_branch_id
       : null;
   const canAppendToActiveSim = !isNodeOnWhatIf && Boolean(activeSimBranch) && !hasPivotBranches;
   const action: WorldWhatIfChipHitBox["action"] =
@@ -14671,7 +13430,7 @@ function drawExpandedCardWhatIfChip(
         : `what-if/plan-${cleanId}`;
   const wiToken = getWhatIfBranchVisualToken(visualBranchId);
   const chipKey = `whatif::${cleanId}::${targetBranchId}`;
-  const isChipHovered = isSelectable && hoveredWhatIfChipKey === chipKey;
+  const isChipHovered = isSelectable && wb.hoveredWhatIfChipKey === chipKey;
 
   if (isSelectable && smoothExpand > 0.45) {
     targetHitBoxes.push({
@@ -14737,7 +13496,7 @@ function drawExpandedCardWhatIfChip(
       ? formatWhatIfFriendlyName(activeSimBranch)
       : hasPivotBranches
         ? `${primaryBranch.branch_id} · ${primaryBranch.hypothesis}`
-        : currentLang === "zh"
+        : wb.currentLang === "zh"
           ? `从 #${cleanId} 新建平行推演`
           : `New What-If from #${cleanId}`;
   const labelStartX = chipX + 19 + tagW;
@@ -14766,8 +13525,8 @@ function drawExpandedCardPluginChips(
   isSelectable: boolean,
   targetHitBoxes: WorldPluginChipHitBox[],
 ): number {
-  if (!pluginHost) return 0;
-  const chips = pluginHost.evaluateCardActionChips(node);
+  if (!wb.pluginHost) return 0;
+  const chips = wb.pluginHost.evaluateCardActionChips(node);
   if (chips.length === 0) return 0;
 
   const chipX = cardLocalX + 10;
@@ -14779,7 +13538,7 @@ function drawExpandedCardPluginChips(
   chips.forEach((c, idx) => {
     const chipY = startLocalY + idx * chipStepY;
     const chipKey = `plugin-chip::${cleanId}::${c.key}`;
-    const isChipHovered = isSelectable && hoveredPluginChipKey === chipKey;
+    const isChipHovered = isSelectable && wb.hoveredPluginChipKey === chipKey;
 
     if (isSelectable && smoothExpand > 0.45) {
       targetHitBoxes.push({
@@ -14870,9 +13629,9 @@ export function clampExpandedCardBoxInWorld(
   smoothExpand: number,
   viewportW = 1280,
   viewportH = 800,
-  overridePanX = panX,
-  overridePanY = panY,
-  overrideZoom = zoom,
+  overridePanX = wb.panX,
+  overridePanY = wb.panY,
+  overrideZoom = wb.zoom,
 ): { centerX: number; topY: number } {
   if (smoothExpand <= 0.01) {
     return { centerX: anchorCenterX, topY: anchorTopY };
@@ -14950,7 +13709,7 @@ export function resolveSettledCanvasViewportMetrics(
   bottomDockOpenOverride?: boolean,
   overrideStageWidth?: number,
 ): SettledCanvasViewportMetrics {
-  const isDockOpen = bottomDockOpenOverride ?? bottomDockOpenState.isOpen;
+  const isDockOpen = bottomDockOpenOverride ?? wb.bottomDockOpenState.isOpen;
   if (
     typeof overrideViewportW === "number" &&
     overrideViewportW > 0 &&
@@ -14975,7 +13734,7 @@ export function resolveSettledCanvasViewportMetrics(
     typeof overrideViewportH === "number" &&
     overrideViewportH > 0
   ) {
-    const drawerW = activeStageMode === "canvas" ? canvasDrawerVisibleWidth(canvasDrawerState) : 0;
+    const drawerW = wb.activeStageMode === "canvas" ? canvasDrawerVisibleWidth(wb.canvasDrawerState) : 0;
     const settledW = Math.max(160, overrideStageWidth - drawerW);
     const dockInset = isDockOpen && overrideViewportH > 180 ? BOTTOM_DOCK_OPEN_INSET_PX : 0;
     const unobstructedHeight = Math.max(80, overrideViewportH - dockInset);
@@ -15001,7 +13760,7 @@ export function resolveSettledCanvasViewportMetrics(
   let settledW = overrideViewportW ?? 0;
   if (settledW <= 0) {
     if (stageRect && stageRect.width > 0) {
-      const drawerW = activeStageMode === "canvas" ? canvasDrawerVisibleWidth(canvasDrawerState) : 0;
+      const drawerW = wb.activeStageMode === "canvas" ? canvasDrawerVisibleWidth(wb.canvasDrawerState) : 0;
       settledW = Math.max(160, stageRect.width - drawerW);
     } else if (canvasRect && canvasRect.width > 0) {
       settledW = canvasRect.width;
@@ -15105,14 +13864,14 @@ function collectDeterministicSceneWorldGeometry(options?: {
   nodes: DeterministicNodeWorldEntry[];
   territories: Map<string, DeterministicTerritoryWorldEntry>;
 } | null {
-  if (!SNAP || !SNAP.scene) return null;
-  const mode = options?.mode ?? activeViewMode;
-  const targetYaw = options?.targetYaw ?? targetCameraYaw;
-  const targetPitch = options?.targetPitch ?? targetCameraPitch;
+  if (!wb.SNAP || !wb.SNAP.scene) return null;
+  const mode = options?.mode ?? wb.activeViewMode;
+  const targetYaw = options?.targetYaw ?? wb.targetCameraYaw;
+  const targetPitch = options?.targetPitch ?? wb.targetCameraPitch;
   const aspectRatio = options?.aspectRatio ?? 16 / 9;
-  const branchId = options?.activeBranchId ?? SNAP.active_branch_id;
-  const showAll = options?.showAllBranches ?? showAllWhatIfBranches;
-  const scrubDate = SNAP.scrubber_timestamp;
+  const branchId = options?.activeBranchId ?? wb.SNAP.active_branch_id;
+  const showAll = options?.showAllBranches ?? wb.showAllWhatIfBranches;
+  const scrubDate = wb.SNAP.scrubber_timestamp;
 
   const spatialLayout = computeProjectSpatialLayout({
     mode,
@@ -15141,8 +13900,8 @@ function collectDeterministicSceneWorldGeometry(options?: {
   }
 
   const filteredGeom = filterAndOverlayCounterfactualScene(
-    SNAP.scene.nodes,
-    SNAP.scene.edges,
+    wb.SNAP.scene.nodes,
+    wb.SNAP.scene.edges,
     branchId,
     showAll,
   );
@@ -15175,8 +13934,8 @@ function collectDeterministicSceneWorldGeometry(options?: {
       ? new KeystaveCameraRig3D({
           yaw: targetYaw,
           pitch: targetPitch,
-          lookAtX: activeSandboxLookAtX,
-          lookAtY: activeSandboxLookAtY,
+          lookAtX: wb.activeSandboxLookAtX,
+          lookAtY: wb.activeSandboxLookAtY,
           orthoBlend: 0.42,
           aspectRatio,
         })
@@ -15193,7 +13952,7 @@ function collectDeterministicSceneWorldGeometry(options?: {
     const totalInTerritory = territoryTotals.get(territoryKey) ?? 1;
     const cleanId = n.node_id.replace(/^#/, "");
     const customKey = getCustomNodePosKey(cleanId, n.branch_id, mode);
-    const customPos = customNodePosMap.get(customKey);
+    const customPos = wb.customNodePosMap.get(customKey);
     const offset = computeTargetNodeOffsetInTerritory(
       n,
       localIdx,
@@ -15362,9 +14121,9 @@ function unionWorldBounds(boxes: WorldBoundsBox[]): WorldBoundsBox | null {
  * Uses target layout coordinates directly (never affected by in-flight pan, zoom, or old orbit state).
  */
 export function computeSceneTargetWorldBounds(
-  mode: "2d" | "3d" = activeViewMode,
-  targetYaw = targetCameraYaw,
-  targetPitch = targetCameraPitch,
+  mode: "2d" | "3d" = wb.activeViewMode,
+  targetYaw = wb.targetCameraYaw,
+  targetPitch = wb.targetCameraPitch,
   aspectRatio = 16 / 9,
 ): WorldBoundsBox {
   const geom = collectDeterministicSceneWorldGeometry({
@@ -15373,22 +14132,22 @@ export function computeSceneTargetWorldBounds(
     targetPitch,
     aspectRatio,
   });
-  if (!geom || !SNAP) {
+  if (!geom || !wb.SNAP) {
     return { minX: 0, minY: 0, maxX: 1240, maxY: 640, centerX: 620, centerY: 320 };
   }
 
   const allEntries = Array.from(geom.territories.values());
   const activeScoped =
-    canvasScope === "file"
+    wb.canvasScope === "file"
       ? allEntries.filter(
           (entry) =>
             evaluateCanvasDocScopeItem(
-              canvasScope,
+              wb.canvasScope,
               entry.info.case_id,
               entry.info.rel_path,
-              SNAP!.active_file_path,
-              SNAP!.vault_files,
-              sourceReturnBreadcrumb?.caseId,
+              wb.SNAP!.active_file_path,
+              wb.SNAP!.vault_files,
+              wb.sourceReturnBreadcrumb?.caseId,
             ).isSelectable,
         )
       : allEntries;
@@ -15421,12 +14180,12 @@ function applyCameraBoundsFocus(
   },
 ): { targetPanX: number; targetPanY: number; targetZoom: number } {
   // Disable cursor-anchor zoom pivoting and orbit-delta pan shifting during programmatic framing
-  zoomPivotAroundCursor = false;
-  isCameraResettingOrbit = true;
-  orbitPivotLock = null;
-  panVelX = 0;
-  panVelY = 0;
-  logZoomVelocity = 0;
+  wb.zoomPivotAroundCursor = false;
+  wb.isCameraResettingOrbit = true;
+  wb.orbitPivotLock = null;
+  wb.panVelX = 0;
+  wb.panVelY = 0;
+  wb.logZoomVelocity = 0;
 
   const vp = resolveSettledCanvasViewportMetrics(
     options?.overrideViewportW,
@@ -15444,40 +14203,40 @@ function applyCameraBoundsFocus(
         padY: options?.padY ?? 36,
         bottomDockInset: vp.bottomDockInset,
       });
-      targetZoom = fitted.targetZoom;
-      targetPanX = fitted.targetPanX;
-      targetPanY = fitted.targetPanY;
+      wb.targetZoom = fitted.targetZoom;
+      wb.targetPanX = fitted.targetPanX;
+      wb.targetPanY = fitted.targetPanY;
     } else {
       const desiredZoom =
         typeof options?.fixedZoom === "number"
           ? options.fixedZoom
-          : Math.max(options?.minZoom ?? 0.1, Math.min(options?.maxZoom ?? 2.1, targetZoom));
-      targetZoom = Math.round(Math.max(0.1, Math.min(2.1, desiredZoom)) * 10000) / 10000;
-      targetPanX = Math.round(vp.centerX - bounds.centerX * targetZoom);
-      targetPanY = Math.round(vp.centerY - bounds.centerY * targetZoom);
+          : Math.max(options?.minZoom ?? 0.1, Math.min(options?.maxZoom ?? 2.1, wb.targetZoom));
+      wb.targetZoom = Math.round(Math.max(0.1, Math.min(2.1, desiredZoom)) * 10000) / 10000;
+      wb.targetPanX = Math.round(vp.centerX - bounds.centerX * wb.targetZoom);
+      wb.targetPanY = Math.round(vp.centerY - bounds.centerY * wb.targetZoom);
     }
 
     // Clamp extreme off-screen starting glide radius so the target immediately enters view smoothly
-    const dist = Math.hypot(panX - targetPanX, panY - targetPanY);
+    const dist = Math.hypot(wb.panX - wb.targetPanX, wb.panY - wb.targetPanY);
     const maxGlide = Math.max(540, Math.hypot(vp.width, vp.unobstructedHeight) * 0.58);
     if (dist > maxGlide) {
       const scale = maxGlide / dist;
-      panX = targetPanX + (panX - targetPanX) * scale;
-      panY = targetPanY + (panY - targetPanY) * scale;
+      wb.panX = wb.targetPanX + (wb.panX - wb.targetPanX) * scale;
+      wb.panY = wb.targetPanY + (wb.panY - wb.targetPanY) * scale;
     }
   } else {
-    targetZoom = options?.fixedZoom ?? 0.92;
-    targetPanX = 54;
-    targetPanY = 38;
+    wb.targetZoom = options?.fixedZoom ?? 0.92;
+    wb.targetPanX = 54;
+    wb.targetPanY = 38;
   }
 
-  cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.65);
+  wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.65);
   if (typeof document !== "undefined") {
     const zoomLabel = document.getElementById("canvas-zoom-label");
-    if (zoomLabel) zoomLabel.textContent = `${Math.round(targetZoom * 100)}%`;
+    if (zoomLabel) zoomLabel.textContent = `${Math.round(wb.targetZoom * 100)}%`;
   }
   saveCanvasViewportStateToStorage();
-  return { targetPanX, targetPanY, targetZoom };
+  return { targetPanX: wb.targetPanX, targetPanY: wb.targetPanY, targetZoom: wb.targetZoom };
 }
 
 /**
@@ -15492,10 +14251,10 @@ export function resetCameraViewAndFit(
   bottomDockOpenOverride?: boolean,
   overrideStageWidth?: number,
 ): { targetPanX: number; targetPanY: number; targetZoom: number } {
-  if (resetOrbit && activeViewMode === "3d") {
-    activeViewPreset = "3d_iso";
-    targetCameraYaw = -0.14;
-    targetCameraPitch = 0.72;
+  if (resetOrbit && wb.activeViewMode === "3d") {
+    wb.activeViewPreset = "3d_iso";
+    wb.targetCameraYaw = -0.14;
+    wb.targetCameraPitch = 0.72;
     if (typeof document !== "undefined") {
       syncUnifiedToolbarDropdownUi();
     }
@@ -15510,9 +14269,9 @@ export function resetCameraViewAndFit(
   const aspect =
     vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
   const bounds = computeSceneTargetWorldBounds(
-    activeViewMode,
-    targetCameraYaw,
-    targetCameraPitch,
+    wb.activeViewMode,
+    wb.targetCameraYaw,
+    wb.targetCameraPitch,
     aspect,
   );
 
@@ -15548,9 +14307,9 @@ export function centerCameraOnTerritory(
   const aspect =
     vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
   const geom = collectDeterministicSceneWorldGeometry({
-    mode: activeViewMode,
-    targetYaw: targetCameraYaw,
-    targetPitch: targetCameraPitch,
+    mode: wb.activeViewMode,
+    targetYaw: wb.targetCameraYaw,
+    targetPitch: wb.targetCameraPitch,
     aspectRatio: aspect,
   });
 
@@ -15562,7 +14321,7 @@ export function centerCameraOnTerritory(
     if (matched) targetBounds = matched.projectedBounds;
   }
   if (!targetBounds) {
-    const fallbackBox = renderedTerritoryHitBoxes.find((b) => b.case_id === caseId);
+    const fallbackBox = wb.renderedTerritoryHitBoxes.find((b) => b.case_id === caseId);
     if (fallbackBox) {
       targetBounds = {
         minX: fallbackBox.wx,
@@ -15609,11 +14368,11 @@ export function centerCameraOnNode(
   );
   const aspect =
     vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
-  const preferredBranch = options?.branchId ?? SNAP?.active_branch_id ?? "main";
+  const preferredBranch = options?.branchId ?? wb.SNAP?.active_branch_id ?? "main";
   const geom = collectDeterministicSceneWorldGeometry({
-    mode: activeViewMode,
-    targetYaw: targetCameraYaw,
-    targetPitch: targetCameraPitch,
+    mode: wb.activeViewMode,
+    targetYaw: wb.targetCameraYaw,
+    targetPitch: wb.targetCameraPitch,
     aspectRatio: aspect,
   });
 
@@ -15625,15 +14384,15 @@ export function centerCameraOnNode(
 
   let targetBounds = nodeEntry?.projectedBounds ?? null;
   if (!targetBounds) {
-    const box = renderedNodeHitBoxes.find((b) => b.node_id === cleanId);
+    const box = wb.renderedNodeHitBoxes.find((b) => b.node_id === cleanId);
     if (box) {
       let cx = box.wx + box.ww * 0.5;
       let cy = box.wy + box.wh * 0.5;
-      if (activeViewMode === "2d") {
+      if (wb.activeViewMode === "2d") {
         cx = box.nodeWx + 114;
         cy = box.nodeWy + 41;
       } else {
-        const pt = activeSandboxCameraRig.projectPoint(box.nodeWx, box.nodeWy, 0);
+        const pt = wb.activeSandboxCameraRig.projectPoint(box.nodeWx, box.nodeWy, 0);
         cx = pt.x;
         cy = pt.y;
       }
@@ -15651,18 +14410,18 @@ export function centerCameraOnNode(
 
   if (
     nodeEntry &&
-    SNAP &&
-    canvasScope === "file" &&
+    wb.SNAP &&
+    wb.canvasScope === "file" &&
     !evaluateCanvasDocScopeItem(
-      canvasScope,
+      wb.canvasScope,
       nodeEntry.node.case_id,
       `cases/${nodeEntry.node.case_id}.md`,
-      SNAP.active_file_path,
-      SNAP.vault_files,
-      sourceReturnBreadcrumb?.caseId,
+      wb.SNAP.active_file_path,
+      wb.SNAP.vault_files,
+      wb.sourceReturnBreadcrumb?.caseId,
     ).isSelectable
   ) {
-    canvasScope = "project";
+    wb.canvasScope = "project";
     if (typeof document !== "undefined") {
       syncUnifiedToolbarDropdownUi();
     }
@@ -15702,8 +14461,8 @@ export function focusWhatIfScenarioOnCanvas(
     overrideStageWidth?: number;
   },
 ): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
-  if (!SNAP || !SNAP.scene) return null;
-  if (activeStageMode === "preview" && typeof document !== "undefined") {
+  if (!wb.SNAP || !wb.SNAP.scene) return null;
+  if (wb.activeStageMode === "preview" && typeof document !== "undefined") {
     expandRightDrawer({ exitPreviewToCanvas: true });
   }
 
@@ -15727,10 +14486,10 @@ export function focusWhatIfScenarioOnCanvas(
     const matchedDetail = details.find((d) => d.branch_id === target.branchId);
     let cleanPivot = (target.pivotNodeId || matchedDetail?.pivot_node_id || "").replace(/^#/, "");
     if (!cleanPivot) {
-      const bridgeEdge = SNAP.scene.edges.find(
+      const bridgeEdge = wb.SNAP.scene.edges.find(
         (ed) =>
           ed.branch_id === target.branchId &&
-          SNAP!.scene.nodes.some(
+          wb.SNAP!.scene.nodes.some(
             (mn) => mn.branch_id === "main" && mn.node_id.replace(/^#/, "") === ed.source_id.replace(/^#/, ""),
           ),
       );
@@ -15740,12 +14499,12 @@ export function focusWhatIfScenarioOnCanvas(
     }
 
     const geom = collectDeterministicSceneWorldGeometry({
-      mode: activeViewMode,
-      targetYaw: targetCameraYaw,
-      targetPitch: targetCameraPitch,
+      mode: wb.activeViewMode,
+      targetYaw: wb.targetCameraYaw,
+      targetPitch: wb.targetCameraPitch,
       aspectRatio: aspect,
       activeBranchId: target.branchId,
-      showAllBranches: showAllWhatIfBranches,
+      showAllBranches: wb.showAllWhatIfBranches,
     });
     if (!geom) return null;
 
@@ -15756,20 +14515,20 @@ export function focusWhatIfScenarioOnCanvas(
     const focusEntries = pivotEntry ? [pivotEntry, ...branchEntries] : branchEntries;
 
     if (
-      canvasScope === "file" &&
+      wb.canvasScope === "file" &&
       focusEntries.some(
         (e) =>
           !evaluateCanvasDocScopeItem(
-            canvasScope,
+            wb.canvasScope,
             e.node.case_id,
             `cases/${e.node.case_id}.md`,
-            SNAP!.active_file_path,
-            SNAP!.vault_files,
-            sourceReturnBreadcrumb?.caseId,
+            wb.SNAP!.active_file_path,
+            wb.SNAP!.vault_files,
+            wb.sourceReturnBreadcrumb?.caseId,
           ).isSelectable,
       )
     ) {
-      canvasScope = "project";
+      wb.canvasScope = "project";
       if (typeof document !== "undefined") {
         syncUnifiedToolbarDropdownUi();
       }
@@ -15780,7 +14539,7 @@ export function focusWhatIfScenarioOnCanvas(
       setSingleCanvasNodeSelection(selectionId, false);
     }
     for (const entry of branchEntries) {
-      const cur = nodeTemporalStateMap.get(`${entry.cleanId}::${entry.node.branch_id}`);
+      const cur = wb.nodeTemporalStateMap.get(`${entry.cleanId}::${entry.node.branch_id}`);
       if (cur) cur.pulse = Math.max(cur.pulse, 0.92);
     }
 
@@ -15821,11 +14580,11 @@ export function focusWhatIfScenarioOnCanvas(
 
   if (target.kind === "compare-all") {
     const geom = collectDeterministicSceneWorldGeometry({
-      mode: activeViewMode,
-      targetYaw: targetCameraYaw,
-      targetPitch: targetCameraPitch,
+      mode: wb.activeViewMode,
+      targetYaw: wb.targetCameraYaw,
+      targetPitch: wb.targetCameraPitch,
       aspectRatio: aspect,
-      activeBranchId: SNAP.active_branch_id,
+      activeBranchId: wb.SNAP.active_branch_id,
       showAllBranches: true,
     });
     if (!geom) return null;
@@ -15835,7 +14594,7 @@ export function focusWhatIfScenarioOnCanvas(
         .map((d) => d.pivot_node_id.replace(/^#/, ""))
         .filter(Boolean),
     );
-    for (const ed of SNAP.scene.edges) {
+    for (const ed of wb.SNAP.scene.edges) {
       if (ed.branch_id !== "main") {
         pivotIds.add(ed.source_id.replace(/^#/, ""));
       }
@@ -15848,20 +14607,20 @@ export function focusWhatIfScenarioOnCanvas(
     const focusEntries = [...pivotEntries, ...whatIfEntries];
 
     if (
-      canvasScope === "file" &&
+      wb.canvasScope === "file" &&
       focusEntries.some(
         (e) =>
           !evaluateCanvasDocScopeItem(
-            canvasScope,
+            wb.canvasScope,
             e.node.case_id,
             `cases/${e.node.case_id}.md`,
-            SNAP!.active_file_path,
-            SNAP!.vault_files,
-            sourceReturnBreadcrumb?.caseId,
+            wb.SNAP!.active_file_path,
+            wb.SNAP!.vault_files,
+            wb.sourceReturnBreadcrumb?.caseId,
           ).isSelectable,
       )
     ) {
-      canvasScope = "project";
+      wb.canvasScope = "project";
       if (typeof document !== "undefined") {
         syncUnifiedToolbarDropdownUi();
       }
@@ -15901,12 +14660,12 @@ export function focusWhatIfScenarioOnCanvas(
 
   // `target.kind === "main"`
   if (!target.fromCompareAll) {
-    const anchorClean = (target.pivotNodeId || focusedNodeId || "").replace(/^#/, "");
+    const anchorClean = (target.pivotNodeId || wb.focusedNodeId || "").replace(/^#/, "");
     if (anchorClean) {
       const geom = collectDeterministicSceneWorldGeometry({
-        mode: activeViewMode,
-        targetYaw: targetCameraYaw,
-        targetPitch: targetCameraPitch,
+        mode: wb.activeViewMode,
+        targetYaw: wb.targetCameraYaw,
+        targetPitch: wb.targetCameraPitch,
         aspectRatio: aspect,
         activeBranchId: "main",
         showAllBranches: false,
@@ -15938,7 +14697,7 @@ export function focusEntityThreadOnCanvas(
   },
 ): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
   const cleanEntity = entityName.replace(/^@/, "").trim();
-  if (!cleanEntity || !SNAP || !SNAP.scene) return null;
+  if (!cleanEntity || !wb.SNAP || !wb.SNAP.scene) return null;
 
   const vp = resolveSettledCanvasViewportMetrics(
     options?.overrideViewportW,
@@ -15949,9 +14708,9 @@ export function focusEntityThreadOnCanvas(
   const aspect =
     vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
   const geom = collectDeterministicSceneWorldGeometry({
-    mode: activeViewMode,
-    targetYaw: targetCameraYaw,
-    targetPitch: targetCameraPitch,
+    mode: wb.activeViewMode,
+    targetYaw: wb.targetCameraYaw,
+    targetPitch: wb.targetCameraPitch,
     aspectRatio: aspect,
   });
   if (!geom) return null;
@@ -15960,20 +14719,20 @@ export function focusEntityThreadOnCanvas(
   if (matched.length === 0) return null;
 
   if (
-    canvasScope === "file" &&
+    wb.canvasScope === "file" &&
     matched.some(
       (e) =>
         !evaluateCanvasDocScopeItem(
-          canvasScope,
+          wb.canvasScope,
           e.node.case_id,
           `cases/${e.node.case_id}.md`,
-          SNAP!.active_file_path,
-          SNAP!.vault_files,
-          sourceReturnBreadcrumb?.caseId,
+          wb.SNAP!.active_file_path,
+          wb.SNAP!.vault_files,
+          wb.sourceReturnBreadcrumb?.caseId,
         ).isSelectable,
     )
   ) {
-    canvasScope = "project";
+    wb.canvasScope = "project";
     if (typeof document !== "undefined") {
       syncUnifiedToolbarDropdownUi();
     }
@@ -16095,16 +14854,16 @@ function startDioramaAndBoardLoop() {
       startWx: number;
       startWy: number;
     }> = [];
-    if (SNAP && SNAP.scene) {
+    if (wb.SNAP && wb.SNAP.scene) {
       const spatialLayout = computeProjectSpatialLayout({ mode });
       const territories = spatialLayout.territories;
       const territoryTotals = new Map<string, number>();
       const territoryCounter = new Map<string, number>();
       const filteredDrag = filterAndOverlayCounterfactualScene(
-        SNAP.scene.nodes,
-        SNAP.scene.edges,
-        SNAP.active_branch_id,
-        showAllWhatIfBranches,
+        wb.SNAP.scene.nodes,
+        wb.SNAP.scene.edges,
+        wb.SNAP.active_branch_id,
+        wb.showAllWhatIfBranches,
       );
       const mapped: Array<{
         n: NodeSpatialLayout;
@@ -16126,8 +14885,8 @@ function startDioramaAndBoardLoop() {
         if (!territories.has(territoryKey)) continue;
         const isBranchVisible = shouldShowNodeInBranchView(
           n.branch_id,
-          SNAP.active_branch_id,
-          showAllWhatIfBranches,
+          wb.SNAP.active_branch_id,
+          wb.showAllWhatIfBranches,
         );
         mapped.push({ n, territoryKey, isBranchVisible });
         if (isBranchVisible) {
@@ -16145,7 +14904,7 @@ function startDioramaAndBoardLoop() {
         if (!tinfo) return;
         const cleanId = n.node_id.replace(/^#/, "");
         const customKey = getCustomNodePosKey(cleanId, n.branch_id, mode);
-        const existingCustom = customNodePosMap.get(customKey);
+        const existingCustom = wb.customNodePosMap.get(customKey);
         if (existingCustom) {
           nodes.push({
             cleanId,
@@ -16155,7 +14914,7 @@ function startDioramaAndBoardLoop() {
           });
           return;
         }
-        const hitBox = renderedNodeHitBoxes.find(
+        const hitBox = wb.renderedNodeHitBoxes.find(
           (b) => b.node_id === cleanId && b.branch_id === n.branch_id,
         );
         if (hitBox) {
@@ -16196,9 +14955,9 @@ function startDioramaAndBoardLoop() {
     worldX: number,
     worldY: number,
   ): WorldSwimlaneHeaderHitBox | null => {
-    for (let i = renderedSwimlaneHeaderHitBoxes.length - 1; i >= 0; i--) {
-      const sh = renderedSwimlaneHeaderHitBoxes[i];
-      if (hitTestSwimlaneHeaderBox(sh, worldX, worldY, activeViewMode)) {
+    for (let i = wb.renderedSwimlaneHeaderHitBoxes.length - 1; i >= 0; i--) {
+      const sh = wb.renderedSwimlaneHeaderHitBoxes[i];
+      if (hitTestSwimlaneHeaderBox(sh, worldX, worldY, wb.activeViewMode)) {
         return sh;
       }
     }
@@ -16210,11 +14969,11 @@ function startDioramaAndBoardLoop() {
     mode: "2d" | "3d",
   ): TerritoryDragSnapshot => {
     const territoryKey = getCustomTerritoryOffsetKey(caseId, mode);
-    const curTerr = customTerritoryOffsetMap.get(territoryKey) ?? { dx: 0, dy: 0 };
+    const curTerr = wb.customTerritoryOffsetMap.get(territoryKey) ?? { dx: 0, dy: 0 };
     const startCustomNodes: Array<{ customKey: string; startWx: number; startWy: number }> = [];
-    if (SNAP && SNAP.scene) {
+    if (wb.SNAP && wb.SNAP.scene) {
       const territories = computeProjectTerritories(mode);
-      for (const n of SNAP.scene.nodes) {
+      for (const n of wb.SNAP.scene.nodes) {
         let nodeTerritoryId = n.case_id;
         if (!territories.has(nodeTerritoryId)) {
           const matched = Array.from(territories.values()).find(
@@ -16229,7 +14988,7 @@ function startDioramaAndBoardLoop() {
         if (nodeTerritoryId !== caseId) continue;
         const cleanId = n.node_id.replace(/^#/, "");
         const customKey = getCustomNodePosKey(cleanId, n.branch_id, mode);
-        const existingPos = customNodePosMap.get(customKey);
+        const existingPos = wb.customNodePosMap.get(customKey);
         if (existingPos) {
           startCustomNodes.push({
             customKey,
@@ -16253,12 +15012,12 @@ function startDioramaAndBoardLoop() {
     worldY: number,
   ): WorldTerritoryHitBox | null => {
     const groundPt =
-      activeViewMode === "3d"
-        ? activeSandboxCameraRig.unprojectPointToGround(worldX, worldY)
+      wb.activeViewMode === "3d"
+        ? wb.activeSandboxCameraRig.unprojectPointToGround(worldX, worldY)
         : null;
-    for (let i = renderedTerritoryHitBoxes.length - 1; i >= 0; i--) {
-      const tb = renderedTerritoryHitBoxes[i];
-      if (hitTestTerritoryHeaderBox(tb, worldX, worldY, activeViewMode, groundPt)) {
+    for (let i = wb.renderedTerritoryHitBoxes.length - 1; i >= 0; i--) {
+      const tb = wb.renderedTerritoryHitBoxes[i];
+      if (hitTestTerritoryHeaderBox(tb, worldX, worldY, wb.activeViewMode, groundPt)) {
         return tb;
       }
     }
@@ -16269,8 +15028,8 @@ function startDioramaAndBoardLoop() {
     worldX: number,
     worldY: number,
   ): WorldSourceChipHitBox | null => {
-    for (let i = renderedSourceChipHitBoxes.length - 1; i >= 0; i--) {
-      const chip = renderedSourceChipHitBoxes[i];
+    for (let i = wb.renderedSourceChipHitBoxes.length - 1; i >= 0; i--) {
+      const chip = wb.renderedSourceChipHitBoxes[i];
       if (
         worldX >= chip.wx &&
         worldX <= chip.wx + chip.ww &&
@@ -16287,8 +15046,8 @@ function startDioramaAndBoardLoop() {
     worldX: number,
     worldY: number,
   ): WorldWhatIfChipHitBox | null => {
-    for (let i = renderedWhatIfChipHitBoxes.length - 1; i >= 0; i--) {
-      const chip = renderedWhatIfChipHitBoxes[i];
+    for (let i = wb.renderedWhatIfChipHitBoxes.length - 1; i >= 0; i--) {
+      const chip = wb.renderedWhatIfChipHitBoxes[i];
       if (
         worldX >= chip.wx &&
         worldX <= chip.wx + chip.ww &&
@@ -16305,8 +15064,8 @@ function startDioramaAndBoardLoop() {
     worldX: number,
     worldY: number,
   ): WorldPluginChipHitBox | null => {
-    for (let i = renderedPluginChipHitBoxes.length - 1; i >= 0; i--) {
-      const chip = renderedPluginChipHitBoxes[i];
+    for (let i = wb.renderedPluginChipHitBoxes.length - 1; i >= 0; i--) {
+      const chip = wb.renderedPluginChipHitBoxes[i];
       if (
         worldX >= chip.wx &&
         worldX <= chip.wx + chip.ww &&
@@ -16333,12 +15092,12 @@ function startDioramaAndBoardLoop() {
       isDraggingTerritory: Boolean(draggingTerritory),
       isDraggingSwimlane: Boolean(draggingSwimlane),
       isHoveringSourceChip:
-        hoveredSourceChipKey !== null ||
-        hoveredWhatIfChipKey !== null ||
-        hoveredPluginChipKey !== null,
-      isHoveringTerritoryHeader: hoveredTerritoryHeaderId !== null,
-      isHoveringSwimlaneHeader: hoveredSwimlaneHeaderKey !== null,
-      isHoveringNode: hoveredNodeId !== null,
+        wb.hoveredSourceChipKey !== null ||
+        wb.hoveredWhatIfChipKey !== null ||
+        wb.hoveredPluginChipKey !== null,
+      isHoveringTerritoryHeader: wb.hoveredTerritoryHeaderId !== null,
+      isHoveringSwimlaneHeader: wb.hoveredSwimlaneHeaderKey !== null,
+      isHoveringNode: wb.hoveredNodeId !== null,
     });
     canvas.style.cursor = cursorStyle;
     if (isAnyDrag) {
@@ -16356,8 +15115,8 @@ function startDioramaAndBoardLoop() {
     const rect = canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
-    const worldMouseX = (mx - panX) / zoom;
-    const worldMouseY = (my - panY) / zoom;
+    const worldMouseX = (mx - wb.panX) / wb.zoom;
+    const worldMouseY = (my - wb.panY) / wb.zoom;
 
     // Clicking a linked `@source` pill or `what-if` pill inside an expanded node card acts as a direct button click
     if (
@@ -16379,15 +15138,15 @@ function startDioramaAndBoardLoop() {
       orbitDownClientY = e.clientY;
       dragStartX = e.clientX;
       dragStartY = e.clientY;
-      orbitPivotLock = null;
+      wb.orbitPivotLock = null;
       syncCanvasCursor();
       return;
     }
 
     // Check if pointer pressed down on a node for free node dragging (Item 4)
     if (e.button === 0) {
-      for (let i = renderedNodeHitBoxes.length - 1; i >= 0; i--) {
-        const b = renderedNodeHitBoxes[i];
+      for (let i = wb.renderedNodeHitBoxes.length - 1; i >= 0; i--) {
+        const b = wb.renderedNodeHitBoxes[i];
         if (!b.isSelectable) continue;
         if (
           worldMouseX >= b.wx &&
@@ -16415,7 +15174,7 @@ function startDioramaAndBoardLoop() {
       // Check if pointer pressed down on a What-If swimlane's title header bar to drag all counterfactual nodes in that swimlane
       const hitSwimlaneHdr = hitTestSwimlaneHeader(worldMouseX, worldMouseY);
       if (hitSwimlaneHdr) {
-        activelyDraggedSwimlaneKey = hitSwimlaneHdr.key;
+        wb.activelyDraggedSwimlaneKey = hitSwimlaneHdr.key;
         draggingSwimlane = {
           key: hitSwimlaneHdr.key,
           caseId: hitSwimlaneHdr.case_id,
@@ -16426,7 +15185,7 @@ function startDioramaAndBoardLoop() {
           snapshot: collectSwimlaneDragSnapshot(
             hitSwimlaneHdr.case_id,
             hitSwimlaneHdr.branch_id,
-            activeViewMode,
+            wb.activeViewMode,
           ),
           moved: false,
         };
@@ -16444,7 +15203,7 @@ function startDioramaAndBoardLoop() {
           title: hitTerrHeader.title,
           startClientX: e.clientX,
           startClientY: e.clientY,
-          snapshot: collectTerritoryCustomNodeSnapshot(hitTerrHeader.case_id, activeViewMode),
+          snapshot: collectTerritoryCustomNodeSnapshot(hitTerrHeader.case_id, wb.activeViewMode),
           moved: false,
         };
         dragMoved = false;
@@ -16480,19 +15239,19 @@ function startDioramaAndBoardLoop() {
             dxScreen = 0;
           }
         }
-        const px = dxScreen / zoom;
-        const py = dyScreen / zoom;
+        const px = dxScreen / wb.zoom;
+        const py = dyScreen / wb.zoom;
         let dWx = px;
         let dWy = py;
-        if (activeViewMode === "3d") {
-          const startWorldX = (draggingSwimlane.startClientX - rect.left - panX) / zoom;
-          const startWorldY = (draggingSwimlane.startClientY - rect.top - panY) / zoom;
-          const startGround = activeSandboxCameraRig.unprojectPointToGround(
+        if (wb.activeViewMode === "3d") {
+          const startWorldX = (draggingSwimlane.startClientX - rect.left - wb.panX) / wb.zoom;
+          const startWorldY = (draggingSwimlane.startClientY - rect.top - wb.panY) / wb.zoom;
+          const startGround = wb.activeSandboxCameraRig.unprojectPointToGround(
             startWorldX,
             startWorldY,
             1.2,
           );
-          const curGround = activeSandboxCameraRig.unprojectPointToGround(
+          const curGround = wb.activeSandboxCameraRig.unprojectPointToGround(
             startWorldX + px,
             startWorldY + py,
             1.2,
@@ -16500,8 +15259,8 @@ function startDioramaAndBoardLoop() {
           dWx = curGround.wx - startGround.wx;
           dWy = curGround.wy - startGround.wy;
         }
-        applySwimlaneDragDelta(draggingSwimlane.snapshot, dWx, dWy, customNodePosMap);
-        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.35);
+        applySwimlaneDragDelta(draggingSwimlane.snapshot, dWx, dWy, wb.customNodePosMap);
+        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.35);
       }
       return;
     }
@@ -16523,19 +15282,19 @@ function startDioramaAndBoardLoop() {
             dxScreen = 0;
           }
         }
-        const px = dxScreen / zoom;
-        const py = dyScreen / zoom;
+        const px = dxScreen / wb.zoom;
+        const py = dyScreen / wb.zoom;
         let dWx = px;
         let dWy = py;
-        if (activeViewMode === "3d") {
-          const startWorldX = (draggingTerritory.startClientX - rect.left - panX) / zoom;
-          const startWorldY = (draggingTerritory.startClientY - rect.top - panY) / zoom;
-          const startGround = activeSandboxCameraRig.unprojectPointToGround(
+        if (wb.activeViewMode === "3d") {
+          const startWorldX = (draggingTerritory.startClientX - rect.left - wb.panX) / wb.zoom;
+          const startWorldY = (draggingTerritory.startClientY - rect.top - wb.panY) / wb.zoom;
+          const startGround = wb.activeSandboxCameraRig.unprojectPointToGround(
             startWorldX,
             startWorldY,
             0.5,
           );
-          const curGround = activeSandboxCameraRig.unprojectPointToGround(
+          const curGround = wb.activeSandboxCameraRig.unprojectPointToGround(
             startWorldX + px,
             startWorldY + py,
             0.5,
@@ -16544,7 +15303,7 @@ function startDioramaAndBoardLoop() {
           dWy = curGround.wy - startGround.wy;
         }
         applyTerritoryDragDelta(draggingTerritory.snapshot, dWx, dWy);
-        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.35);
+        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.35);
       }
       return;
     }
@@ -16567,20 +15326,20 @@ function startDioramaAndBoardLoop() {
             dxScreen = 0;
           }
         }
-        const px = dxScreen / zoom;
-        const py = dyScreen / zoom;
+        const px = dxScreen / wb.zoom;
+        const py = dyScreen / wb.zoom;
         let dWx = px;
         let dWy = py;
-        if (activeViewMode === "3d") {
+        if (wb.activeViewMode === "3d") {
           // Invert the exact 3D perspective-blended ground projection so the 3D node slides 1:1 under cursor
-          const startWorldX = (draggingNode.startClientX - rect.left - panX) / zoom;
-          const startWorldY = (draggingNode.startClientY - rect.top - panY) / zoom;
-          const startGround = activeSandboxCameraRig.unprojectPointToGround(
+          const startWorldX = (draggingNode.startClientX - rect.left - wb.panX) / wb.zoom;
+          const startWorldY = (draggingNode.startClientY - rect.top - wb.panY) / wb.zoom;
+          const startGround = wb.activeSandboxCameraRig.unprojectPointToGround(
             startWorldX,
             startWorldY,
             0,
           );
-          const curGround = activeSandboxCameraRig.unprojectPointToGround(
+          const curGround = wb.activeSandboxCameraRig.unprojectPointToGround(
             startWorldX + px,
             startWorldY + py,
             0,
@@ -16593,10 +15352,10 @@ function startDioramaAndBoardLoop() {
         const customKey = getCustomNodePosKey(
           draggingNode.nodeId,
           draggingNode.branchId,
-          activeViewMode,
+          wb.activeViewMode,
         );
-        customNodePosMap.set(customKey, { wx: nextWx, wy: nextWy });
-        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.35);
+        wb.customNodePosMap.set(customKey, { wx: nextWx, wy: nextWy });
+        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.35);
       }
       return;
     }
@@ -16613,23 +15372,23 @@ function startDioramaAndBoardLoop() {
         dragStartX = e.clientX;
         dragStartY = e.clientY;
         // Lock 3D orbit pivot at start of gesture: prioritize selected node if visible, else viewport center
-        if (activeViewMode === "3d") {
+        if (wb.activeViewMode === "3d") {
           const visCenterX = getVisibleCanvasCenterX(rect.width);
           const visCenterY = rect.height * 0.48;
           let lockedToSelected = false;
-          if (focusedNodeId) {
-            const cleanFocus = focusedNodeId.replace(/^#/, "");
-            const focusBox = renderedNodeHitBoxes.find((b) => b.node_id === cleanFocus);
+          if (wb.focusedNodeId) {
+            const cleanFocus = wb.focusedNodeId.replace(/^#/, "");
+            const focusBox = wb.renderedNodeHitBoxes.find((b) => b.node_id === cleanFocus);
             if (focusBox) {
-              const proj = activeSandboxCameraRig.projectPoint(
+              const proj = wb.activeSandboxCameraRig.projectPoint(
                 focusBox.nodeWx,
                 focusBox.nodeWy,
                 0,
               );
-              const sx = proj.x * zoom + panX;
-              const sy = proj.y * zoom + panY;
+              const sx = proj.x * wb.zoom + wb.panX;
+              const sy = proj.y * wb.zoom + wb.panY;
               if (sx >= 40 && sx <= rect.width - 40 && sy >= 40 && sy <= rect.height - 40) {
-                orbitPivotLock = {
+                wb.orbitPivotLock = {
                   wx: focusBox.nodeWx,
                   wy: focusBox.nodeWy,
                   wz: 0,
@@ -16641,13 +15400,13 @@ function startDioramaAndBoardLoop() {
             }
           }
           if (!lockedToSelected) {
-            const centerCanvasX = (visCenterX - panX) / zoom;
-            const centerCanvasY = (visCenterY - panY) / zoom;
-            const gPt = activeSandboxCameraRig.unprojectPointToGround(
+            const centerCanvasX = (visCenterX - wb.panX) / wb.zoom;
+            const centerCanvasY = (visCenterY - wb.panY) / wb.zoom;
+            const gPt = wb.activeSandboxCameraRig.unprojectPointToGround(
               centerCanvasX,
               centerCanvasY,
             );
-            orbitPivotLock = {
+            wb.orbitPivotLock = {
               wx: gPt.wx,
               wy: gPt.wy,
               wz: 0,
@@ -16663,33 +15422,33 @@ function startDioramaAndBoardLoop() {
       dragStartX = e.clientX;
       dragStartY = e.clientY;
 
-      if (activeViewMode === "2d" && e.shiftKey && e.button === 0) {
+      if (wb.activeViewMode === "2d" && e.shiftKey && e.button === 0) {
         // In 2D workflow mode, Shift + Left Drag pans locked to the dominant orthogonal axis
         const totalDx = Math.abs(e.clientX - orbitDownClientX);
         const totalDy = Math.abs(e.clientY - orbitDownClientY);
         if (totalDx >= totalDy) {
-          panX += dx;
-          targetPanX = panX;
+          wb.panX += dx;
+          wb.targetPanX = wb.panX;
         } else {
-          panY += dy;
-          targetPanY = panY;
+          wb.panY += dy;
+          wb.targetPanY = wb.panY;
         }
-        panVelX = 0;
-        panVelY = 0;
-        cameraMotionEnergy = Math.min(1.0, cameraMotionEnergy + Math.hypot(dx, dy) * 0.025);
+        wb.panVelX = 0;
+        wb.panVelY = 0;
+        wb.cameraMotionEnergy = Math.min(1.0, wb.cameraMotionEnergy + Math.hypot(dx, dy) * 0.025);
         return;
       }
 
       // Direct Turntable Manipulation (Three.js OrbitControls / Blender / Sketchfab convention):
       // - Horizontal (`-dx`): front/near side of the 3D turntable moves WITH the cursor (right drag -> front moves right).
       // - Vertical (`+dy` in elevation radians): uniform angular tilt speed across the entire [22°..72°] elevation range.
-      targetCameraYaw -= dx * 0.0055;
+      wb.targetCameraYaw -= dx * 0.0055;
       const minElev = Math.asin(0.38);
       const maxElev = Math.asin(0.95);
-      const curElev = Math.asin(Math.max(0.38, Math.min(0.95, targetCameraPitch)));
+      const curElev = Math.asin(Math.max(0.38, Math.min(0.95, wb.targetCameraPitch)));
       const nextElev = Math.max(minElev, Math.min(maxElev, curElev + dy * 0.0046));
-      targetCameraPitch = Math.sin(nextElev);
-      cameraMotionEnergy = Math.min(1.0, cameraMotionEnergy + Math.hypot(dx, dy) * 0.032);
+      wb.targetCameraPitch = Math.sin(nextElev);
+      wb.cameraMotionEnergy = Math.min(1.0, wb.cameraMotionEnergy + Math.hypot(dx, dy) * 0.032);
       return;
     }
 
@@ -16700,13 +15459,13 @@ function startDioramaAndBoardLoop() {
       if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
         dragMoved = true;
       }
-      panX += dx;
-      panY += dy;
-      targetPanX = panX;
-      targetPanY = panY;
-      panVelX = 0;
-      panVelY = 0;
-      cameraMotionEnergy = Math.min(1.0, cameraMotionEnergy + Math.hypot(dx, dy) * 0.025);
+      wb.panX += dx;
+      wb.panY += dy;
+      wb.targetPanX = wb.panX;
+      wb.targetPanY = wb.panY;
+      wb.panVelX = 0;
+      wb.panVelY = 0;
+      wb.cameraMotionEnergy = Math.min(1.0, wb.cameraMotionEnergy + Math.hypot(dx, dy) * 0.025);
       dragStartX = e.clientX;
       dragStartY = e.clientY;
       return;
@@ -16723,20 +15482,20 @@ function startDioramaAndBoardLoop() {
         width: window.innerWidth,
         height: window.innerHeight,
         dpr: window.devicePixelRatio || 1,
-        theme: SNAP?.active_theme_id ?? "maquette",
+        theme: wb.SNAP?.active_theme_id ?? "maquette",
       }).catch(() => {});
     }
-    const worldMouseX = (mx - panX) / zoom;
-    const worldMouseY = (my - panY) / zoom;
+    const worldMouseX = (mx - wb.panX) / wb.zoom;
+    const worldMouseY = (my - wb.panY) / wb.zoom;
 
     const hitChip = hitTestSourceChip(worldMouseX, worldMouseY);
-    hoveredSourceChipKey = hitChip ? hitChip.key : null;
+    wb.hoveredSourceChipKey = hitChip ? hitChip.key : null;
 
     const hitWhatIf = hitChip ? null : hitTestWhatIfChip(worldMouseX, worldMouseY);
-    hoveredWhatIfChipKey = hitWhatIf ? hitWhatIf.key : null;
+    wb.hoveredWhatIfChipKey = hitWhatIf ? hitWhatIf.key : null;
 
     const hitPlugin = hitChip || hitWhatIf ? null : hitTestPluginChip(worldMouseX, worldMouseY);
-    hoveredPluginChipKey = hitPlugin ? hitPlugin.key : null;
+    wb.hoveredPluginChipKey = hitPlugin ? hitPlugin.key : null;
 
     let foundHover: string | null = hitChip
       ? hitChip.node_id
@@ -16746,8 +15505,8 @@ function startDioramaAndBoardLoop() {
           ? hitPlugin.node_id
           : null;
     if (!foundHover) {
-      for (let i = renderedNodeHitBoxes.length - 1; i >= 0; i--) {
-        const b = renderedNodeHitBoxes[i];
+      for (let i = wb.renderedNodeHitBoxes.length - 1; i >= 0; i--) {
+        const b = wb.renderedNodeHitBoxes[i];
         if (!b.isSelectable) continue;
         if (
           worldMouseX >= b.wx &&
@@ -16760,19 +15519,19 @@ function startDioramaAndBoardLoop() {
         }
       }
     }
-    const prevHoverNodeId = hoveredNodeId;
-    hoveredNodeId = foundHover;
-    if (prevHoverNodeId !== hoveredNodeId && pluginHost) {
-      const hovId = hoveredNodeId;
+    const prevHoverNodeId = wb.hoveredNodeId;
+    wb.hoveredNodeId = foundHover;
+    if (prevHoverNodeId !== wb.hoveredNodeId && wb.pluginHost) {
+      const hovId = wb.hoveredNodeId;
       const hovNode = hovId
-        ? (SNAP?.scene?.nodes.find((nd) => cleanNodeIdOf(nd.node_id) === cleanNodeIdOf(hovId)) ?? null)
+        ? (wb.SNAP?.scene?.nodes.find((nd) => cleanNodeIdOf(nd.node_id) === cleanNodeIdOf(hovId)) ?? null)
         : null;
-      pluginHost.emitNodeHover(hovNode);
+      wb.pluginHost.emitNodeHover(hovNode);
     }
 
     // Track hovered swimlane header and document territory so their background & header highlight smoothly on focus
     const hitSwimlaneHdr = foundHover ? null : hitTestSwimlaneHeader(worldMouseX, worldMouseY);
-    hoveredSwimlaneHeaderKey = hitSwimlaneHdr ? hitSwimlaneHdr.key : null;
+    wb.hoveredSwimlaneHeaderKey = hitSwimlaneHdr ? hitSwimlaneHdr.key : null;
 
     let foundTerritory: string | null = null;
     let foundTerritoryHeader: string | null = null;
@@ -16784,8 +15543,8 @@ function startDioramaAndBoardLoop() {
       foundTerritory = hitHeaderTb.case_id;
       foundTerritoryHeader = hitHeaderTb.case_id;
     } else {
-      for (let i = renderedTerritoryHitBoxes.length - 1; i >= 0; i--) {
-        const tb = renderedTerritoryHitBoxes[i];
+      for (let i = wb.renderedTerritoryHitBoxes.length - 1; i >= 0; i--) {
+        const tb = wb.renderedTerritoryHitBoxes[i];
         if (!tb.isSelectable) continue;
         if (
           worldMouseX >= tb.wx &&
@@ -16798,8 +15557,8 @@ function startDioramaAndBoardLoop() {
         }
       }
     }
-    hoveredTerritoryId = foundTerritory;
-    hoveredTerritoryHeaderId = foundTerritoryHeader;
+    wb.hoveredTerritoryId = foundTerritory;
+    wb.hoveredTerritoryHeaderId = foundTerritoryHeader;
     syncCanvasCursor();
   });
 
@@ -16811,17 +15570,17 @@ function startDioramaAndBoardLoop() {
       !draggingTerritory &&
       !draggingSwimlane
     ) {
-      const prevHoverNodeId = hoveredNodeId;
-      hoveredNodeId = null;
-      if (prevHoverNodeId !== null && pluginHost) {
-        pluginHost.emitNodeHover(null);
+      const prevHoverNodeId = wb.hoveredNodeId;
+      wb.hoveredNodeId = null;
+      if (prevHoverNodeId !== null && wb.pluginHost) {
+        wb.pluginHost.emitNodeHover(null);
       }
-      hoveredTerritoryId = null;
-      hoveredTerritoryHeaderId = null;
-      hoveredSwimlaneHeaderKey = null;
-      hoveredSourceChipKey = null;
-      hoveredWhatIfChipKey = null;
-      hoveredPluginChipKey = null;
+      wb.hoveredTerritoryId = null;
+      wb.hoveredTerritoryHeaderId = null;
+      wb.hoveredSwimlaneHeaderKey = null;
+      wb.hoveredSourceChipKey = null;
+      wb.hoveredWhatIfChipKey = null;
+      wb.hoveredPluginChipKey = null;
       syncCanvasCursor();
     }
   });
@@ -16832,7 +15591,7 @@ function startDioramaAndBoardLoop() {
         saveCustomNodePositionsToStorage();
       }
       draggingSwimlane = null;
-      activelyDraggedSwimlaneKey = null;
+      wb.activelyDraggedSwimlaneKey = null;
     }
     if (draggingTerritory) {
       if (draggingTerritory.moved) {
@@ -16851,8 +15610,8 @@ function startDioramaAndBoardLoop() {
     }
     if (isOrbitDragging && dragMoved) {
       void callIpc("set_camera_orbit", {
-        yaw: targetCameraYaw,
-        pitch: targetCameraPitch,
+        yaw: wb.targetCameraYaw,
+        pitch: wb.targetCameraPitch,
       });
     }
     isDragging = false;
@@ -16862,7 +15621,7 @@ function startDioramaAndBoardLoop() {
 
   window.addEventListener("blur", () => {
     draggingSwimlane = null;
-    activelyDraggedSwimlaneKey = null;
+    wb.activelyDraggedSwimlaneKey = null;
     draggingTerritory = null;
     draggingNode = null;
     isDragging = false;
@@ -16879,25 +15638,25 @@ function startDioramaAndBoardLoop() {
       const mx = e.clientX - rect.left;
       const my = e.clientY - rect.top;
 
-      zoomAnchorScreenX = mx;
-      zoomAnchorScreenY = my;
-      zoomPivotAroundCursor = true;
-      isCameraResettingOrbit = false;
+      wb.zoomAnchorScreenX = mx;
+      wb.zoomAnchorScreenY = my;
+      wb.zoomPivotAroundCursor = true;
+      wb.isCameraResettingOrbit = false;
       const springState: ZoomDampingSpringState = {
-        zoom,
-        targetZoom,
-        logZoomVelocity,
-        panX,
-        panY,
-        targetPanX,
-        targetPanY,
-        panVelX,
-        panVelY,
-        anchorScreenX: zoomAnchorScreenX,
-        anchorScreenY: zoomAnchorScreenY,
+        zoom: wb.zoom,
+        targetZoom: wb.targetZoom,
+        logZoomVelocity: wb.logZoomVelocity,
+        panX: wb.panX,
+        panY: wb.panY,
+        targetPanX: wb.targetPanX,
+        targetPanY: wb.targetPanY,
+        panVelX: wb.panVelX,
+        panVelY: wb.panVelY,
+        anchorScreenX: wb.zoomAnchorScreenX,
+        anchorScreenY: wb.zoomAnchorScreenY,
         pivotAroundAnchor: true,
       };
-      targetZoom = applyWheelZoomImpulse(
+      wb.targetZoom = applyWheelZoomImpulse(
         springState,
         e.deltaY,
         e.deltaMode,
@@ -16905,15 +15664,15 @@ function startDioramaAndBoardLoop() {
         my,
         e.ctrlKey || e.metaKey,
       );
-      cameraMotionEnergy = Math.min(
+      wb.cameraMotionEnergy = Math.min(
         1.0,
-        cameraMotionEnergy + Math.min(0.28, Math.abs(e.deltaY) * 0.006),
+        wb.cameraMotionEnergy + Math.min(0.28, Math.abs(e.deltaY) * 0.006),
       );
       saveCanvasViewportStateToStorage();
 
       const zoomLabel = document.getElementById("canvas-zoom-label");
       if (zoomLabel) {
-        zoomLabel.textContent = `${Math.round(targetZoom * 100)}%`;
+        zoomLabel.textContent = `${Math.round(wb.targetZoom * 100)}%`;
       }
     },
     { passive: false },
@@ -16925,8 +15684,8 @@ function startDioramaAndBoardLoop() {
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
 
-    const worldMouseX = (mx - panX) / zoom;
-    const worldMouseY = (my - panY) / zoom;
+    const worldMouseX = (mx - wb.panX) / wb.zoom;
+    const worldMouseY = (my - wb.panY) / wb.zoom;
 
     // 1. Clicking a linked `@source` pill inside an expanded node card opens the source doc in the right drawer
     const hitChip = hitTestSourceChip(worldMouseX, worldMouseY);
@@ -16954,7 +15713,7 @@ function startDioramaAndBoardLoop() {
       } else if (hitWhatIf.action === "switch-main") {
         setActiveBottomDockTab("what-if");
         applyBottomDockOpenState("click_inside");
-        showAllWhatIfBranches = false;
+        wb.showAllWhatIfBranches = false;
         void callIpc("set_active_branch", {
           branch_id: "main",
           compare_with_main: true,
@@ -16970,10 +15729,10 @@ function startDioramaAndBoardLoop() {
         setActiveBottomDockTab("what-if");
         applyBottomDockOpenState("click_inside");
         const nextBranch =
-          !showAllWhatIfBranches && SNAP?.active_branch_id === hitWhatIf.branch_id
+          !wb.showAllWhatIfBranches && wb.SNAP?.active_branch_id === hitWhatIf.branch_id
             ? "main"
             : hitWhatIf.branch_id;
-        showAllWhatIfBranches = false;
+        wb.showAllWhatIfBranches = false;
         void callIpc("set_active_branch", {
           branch_id: nextBranch,
           compare_with_main: true,
@@ -17003,8 +15762,8 @@ function startDioramaAndBoardLoop() {
       return;
     }
 
-    for (let i = renderedNodeHitBoxes.length - 1; i >= 0; i--) {
-      const b = renderedNodeHitBoxes[i];
+    for (let i = wb.renderedNodeHitBoxes.length - 1; i >= 0; i--) {
+      const b = wb.renderedNodeHitBoxes[i];
       if (!b.isSelectable) continue;
       if (
         worldMouseX >= b.wx &&
@@ -17023,7 +15782,7 @@ function startDioramaAndBoardLoop() {
           isShiftClick,
         );
         syncCanvasSelectionState(nextSel);
-        cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.52);
+        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.52);
         if (nextSel.focusedNodeId === b.node_id.replace(/^#/, "")) {
           void selectNodeOnCanvas(b.case_id, b.line_number, b.node_id, false, isShiftClick, true);
         } else {
@@ -17031,11 +15790,11 @@ function startDioramaAndBoardLoop() {
           updateFloatingNodeInspector();
         }
         renderAgentContextBar();
-        if (rightPanelView === "doc") {
-          const count = selectedNodeIds.size;
+        if (wb.rightPanelView === "doc") {
+          const count = wb.selectedNodeIds.size;
           showToast(
             count > 1
-              ? `${count} NODES · #${Array.from(selectedNodeIds).join(", #")}`
+              ? `${count} NODES · #${Array.from(wb.selectedNodeIds).join(", #")}`
               : isShiftClick
                 ? `#${b.node_id} · L${b.line_number} · PINNED`
                 : `#${b.node_id} · L${b.line_number}`,
@@ -17052,13 +15811,13 @@ function startDioramaAndBoardLoop() {
       setActiveBottomDockTab("what-if");
       applyBottomDockOpenState("click_inside");
       const nextBranch =
-        !showAllWhatIfBranches && SNAP?.active_branch_id === clickedSwimlaneHeader.branch_id
+        !wb.showAllWhatIfBranches && wb.SNAP?.active_branch_id === clickedSwimlaneHeader.branch_id
           ? "main"
           : clickedSwimlaneHeader.branch_id;
       const swimlanePivot = getResolvedWhatIfDetails().find(
         (d) => d.branch_id === clickedSwimlaneHeader.branch_id,
       )?.pivot_node_id;
-      showAllWhatIfBranches = false;
+      wb.showAllWhatIfBranches = false;
       void callIpc("set_active_branch", {
         branch_id: nextBranch,
         compare_with_main: true,
@@ -17081,7 +15840,7 @@ function startDioramaAndBoardLoop() {
 
     const clickedTerritoryHeader = hitTestTerritoryHeader(worldMouseX, worldMouseY);
     if (clickedTerritoryHeader) {
-      pluginHost?.emitTerritoryClick({
+      wb.pluginHost?.emitTerritoryClick({
         caseId: clickedTerritoryHeader.case_id,
         relPath: clickedTerritoryHeader.rel_path,
       });
@@ -17103,7 +15862,7 @@ function startDioramaAndBoardLoop() {
   let lastFrameTimeMs = 0;
 
   function renderFrame(nowMs = performance.now()) {
-    if (systemTrayUiState.runtimeMode === "headless_mcp") {
+    if (wb.systemTrayUiState.runtimeMode === "headless_mcp") {
       lastFrameTimeMs = nowMs;
       requestAnimationFrame(renderFrame);
       return;
@@ -17131,127 +15890,127 @@ function startDioramaAndBoardLoop() {
     const visCenterY = h * 0.48;
 
     // Measure camera velocity before updating spring positions to drive 3D edge & particle reveal/fade
-    const panVel = Math.hypot(targetPanX - panX, targetPanY - panY);
-    const zoomVel = Math.abs(targetZoom - zoom) * 320;
+    const panVel = Math.hypot(wb.targetPanX - wb.panX, wb.targetPanY - wb.panY);
+    const zoomVel = Math.abs(wb.targetZoom - wb.zoom) * 320;
     const orbitVel =
-      (Math.abs(targetCameraYaw - cameraYaw) + Math.abs(targetCameraPitch - cameraPitch)) * 480;
+      (Math.abs(wb.targetCameraYaw - wb.cameraYaw) + Math.abs(wb.targetCameraPitch - wb.cameraPitch)) * 480;
     const instantVel = Math.min(1.0, (panVel + zoomVel + orbitVel) * 0.025);
-    cameraMotionEnergy = Math.max(instantVel, cameraMotionEnergy * 0.93);
-    if (cameraMotionEnergy < 0.004) {
-      cameraMotionEnergy = 0;
+    wb.cameraMotionEnergy = Math.max(instantVel, wb.cameraMotionEnergy * 0.93);
+    if (wb.cameraMotionEnergy < 0.004) {
+      wb.cameraMotionEnergy = 0;
     }
 
     // Step critically-damped log-zoom spring & focal-anchor pan pivot (`ζ = 1.0`, zero cursor drift!)
     const springState: ZoomDampingSpringState = {
-      zoom,
-      targetZoom,
-      logZoomVelocity,
-      panX,
-      panY,
-      targetPanX,
-      targetPanY,
-      panVelX,
-      panVelY,
-      anchorScreenX: zoomAnchorScreenX,
-      anchorScreenY: zoomAnchorScreenY,
-      pivotAroundAnchor: zoomPivotAroundCursor,
+      zoom: wb.zoom,
+      targetZoom: wb.targetZoom,
+      logZoomVelocity: wb.logZoomVelocity,
+      panX: wb.panX,
+      panY: wb.panY,
+      targetPanX: wb.targetPanX,
+      targetPanY: wb.targetPanY,
+      panVelX: wb.panVelX,
+      panVelY: wb.panVelY,
+      anchorScreenX: wb.zoomAnchorScreenX,
+      anchorScreenY: wb.zoomAnchorScreenY,
+      pivotAroundAnchor: wb.zoomPivotAroundCursor,
     };
-    const prevZoomBeforeStep = zoom;
+    const prevZoomBeforeStep = wb.zoom;
     const { isZooming } = stepCriticallyDampedZoomSpring(springState, dt, 14.5, 16.0);
-    zoom = springState.zoom;
-    logZoomVelocity = springState.logZoomVelocity;
-    panX = springState.panX;
-    panY = springState.panY;
-    targetPanX = springState.targetPanX;
-    targetPanY = springState.targetPanY;
-    panVelX = springState.panVelX;
-    panVelY = springState.panVelY;
+    wb.zoom = springState.zoom;
+    wb.logZoomVelocity = springState.logZoomVelocity;
+    wb.panX = springState.panX;
+    wb.panY = springState.panY;
+    wb.targetPanX = springState.targetPanX;
+    wb.targetPanY = springState.targetPanY;
+    wb.panVelX = springState.panVelX;
+    wb.panVelY = springState.panVelY;
 
-    if (isZooming || Math.round(prevZoomBeforeStep * 100) !== Math.round(zoom * 100)) {
+    if (isZooming || Math.round(prevZoomBeforeStep * 100) !== Math.round(wb.zoom * 100)) {
       const zoomLabel = document.getElementById("canvas-zoom-label");
       if (zoomLabel) {
-        zoomLabel.textContent = `${Math.round(zoom * 100)}%`;
+        zoomLabel.textContent = `${Math.round(wb.zoom * 100)}%`;
       }
     }
 
     // Step camera orbit yaw/pitch and keep the locked 3D pivot (selected node or viewport center) anchored at 0.00px drift
-    const prevYaw = cameraYaw;
-    const prevPitch = cameraPitch;
+    const prevYaw = wb.cameraYaw;
+    const prevPitch = wb.cameraPitch;
     const orbitAlpha = 1 - Math.exp(-10.5 * dt);
-    cameraYaw += (targetCameraYaw - cameraYaw) * orbitAlpha;
-    cameraPitch += (targetCameraPitch - cameraPitch) * orbitAlpha;
+    wb.cameraYaw += (wb.targetCameraYaw - wb.cameraYaw) * orbitAlpha;
+    wb.cameraPitch += (wb.targetCameraPitch - wb.cameraPitch) * orbitAlpha;
 
     const nextRig = new KeystaveCameraRig3D({
-      yaw: cameraYaw,
-      pitch: cameraPitch,
-      lookAtX: activeSandboxLookAtX,
-      lookAtY: activeSandboxLookAtY,
+      yaw: wb.cameraYaw,
+      pitch: wb.cameraPitch,
+      lookAtX: wb.activeSandboxLookAtX,
+      lookAtY: wb.activeSandboxLookAtY,
       orthoBlend: 0.42,
       aspectRatio: w / Math.max(1, h),
     });
 
     const isOrbitMoving =
-      Math.abs(cameraYaw - prevYaw) > 1e-6 || Math.abs(cameraPitch - prevPitch) > 1e-6;
-    if (activeViewMode === "3d" && isOrbitMoving && !isCameraResettingOrbit) {
-      if (orbitPivotLock) {
+      Math.abs(wb.cameraYaw - prevYaw) > 1e-6 || Math.abs(wb.cameraPitch - prevPitch) > 1e-6;
+    if (wb.activeViewMode === "3d" && isOrbitMoving && !wb.isCameraResettingOrbit) {
+      if (wb.orbitPivotLock) {
         const nextProj = nextRig.projectPoint(
-          orbitPivotLock.wx,
-          orbitPivotLock.wy,
-          orbitPivotLock.wz,
+          wb.orbitPivotLock.wx,
+          wb.orbitPivotLock.wy,
+          wb.orbitPivotLock.wz,
         );
-        panX = orbitPivotLock.anchorScreenX - nextProj.x * zoom;
-        panY = orbitPivotLock.anchorScreenY - nextProj.y * zoom;
-        targetPanX = panX;
-        targetPanY = panY;
-        panVelX = 0;
-        panVelY = 0;
+        wb.panX = wb.orbitPivotLock.anchorScreenX - nextProj.x * wb.zoom;
+        wb.panY = wb.orbitPivotLock.anchorScreenY - nextProj.y * wb.zoom;
+        wb.targetPanX = wb.panX;
+        wb.targetPanY = wb.panY;
+        wb.panVelX = 0;
+        wb.panVelY = 0;
       } else {
-        const centerCanvasX = (visCenterX - panX) / zoom;
-        const centerCanvasY = (visCenterY - panY) / zoom;
-        const rawGround = activeSandboxCameraRig.unprojectPointToGround(
+        const centerCanvasX = (visCenterX - wb.panX) / wb.zoom;
+        const centerCanvasY = (visCenterY - wb.panY) / wb.zoom;
+        const rawGround = wb.activeSandboxCameraRig.unprojectPointToGround(
           centerCanvasX,
           centerCanvasY,
         );
         const clampedWx = Math.max(
-          activeSandboxLookAtX - 1400,
-          Math.min(activeSandboxLookAtX + 1400, rawGround.wx),
+          wb.activeSandboxLookAtX - 1400,
+          Math.min(wb.activeSandboxLookAtX + 1400, rawGround.wx),
         );
         const clampedWy = Math.max(
-          activeSandboxLookAtY - 1400,
-          Math.min(activeSandboxLookAtY + 1400, rawGround.wy),
+          wb.activeSandboxLookAtY - 1400,
+          Math.min(wb.activeSandboxLookAtY + 1400, rawGround.wy),
         );
-        const prevProj = activeSandboxCameraRig.projectPoint(clampedWx, clampedWy, 0);
+        const prevProj = wb.activeSandboxCameraRig.projectPoint(clampedWx, clampedWy, 0);
         const nextProj = nextRig.projectPoint(clampedWx, clampedWy, 0);
-        const dxScreen = (nextProj.x - prevProj.x) * zoom;
-        const dyScreen = (nextProj.y - prevProj.y) * zoom;
-        panX -= dxScreen;
-        panY -= dyScreen;
-        targetPanX -= dxScreen;
-        targetPanY -= dyScreen;
+        const dxScreen = (nextProj.x - prevProj.x) * wb.zoom;
+        const dyScreen = (nextProj.y - prevProj.y) * wb.zoom;
+        wb.panX -= dxScreen;
+        wb.panY -= dyScreen;
+        wb.targetPanX -= dxScreen;
+        wb.targetPanY -= dyScreen;
       }
     } else if (
       !isOrbitDragging &&
-      Math.abs(targetCameraYaw - cameraYaw) < 1e-4 &&
-      Math.abs(targetCameraPitch - cameraPitch) < 1e-4
+      Math.abs(wb.targetCameraYaw - wb.cameraYaw) < 1e-4 &&
+      Math.abs(wb.targetCameraPitch - wb.cameraPitch) < 1e-4
     ) {
-      orbitPivotLock = null;
-      isCameraResettingOrbit = false;
+      wb.orbitPivotLock = null;
+      wb.isCameraResettingOrbit = false;
     }
-    activeSandboxCameraRig = nextRig;
+    wb.activeSandboxCameraRig = nextRig;
 
-    viewDimTransitionState = stepViewDimensionTransition(
-      viewDimTransitionState,
-      activeViewMode,
+    wb.viewDimTransitionState = stepViewDimensionTransition(
+      wb.viewDimTransitionState,
+      wb.activeViewMode,
       dt,
       0.3,
     );
-    modeMorph =
-      activeViewMode === "3d"
-        ? viewDimTransitionState.toAlpha
-        : 1.0 - viewDimTransitionState.toAlpha;
-    lastFrameDt = dt;
+    wb.modeMorph =
+      wb.activeViewMode === "3d"
+        ? wb.viewDimTransitionState.toAlpha
+        : 1.0 - wb.viewDimTransitionState.toAlpha;
+    wb.lastFrameDt = dt;
 
-    const rawTheme = SNAP?.active_theme_id ?? "maquette";
+    const rawTheme = wb.SNAP?.active_theme_id ?? "maquette";
     const { activeTheme: theme } = stepThemeTransition(rawTheme, dt);
 
     const renderModeLayerToCtx = (
@@ -17262,14 +16021,14 @@ function startDioramaAndBoardLoop() {
       layerZoom: number,
       layerRig: KeystaveCameraRig3D,
     ) => {
-      const savedPanX = panX;
-      const savedPanY = panY;
-      const savedZoom = zoom;
-      const savedRig = activeSandboxCameraRig;
-      panX = layerPanX;
-      panY = layerPanY;
-      zoom = layerZoom;
-      activeSandboxCameraRig = layerRig;
+      const savedPanX = wb.panX;
+      const savedPanY = wb.panY;
+      const savedZoom = wb.zoom;
+      const savedRig = wb.activeSandboxCameraRig;
+      wb.panX = layerPanX;
+      wb.panY = layerPanY;
+      wb.zoom = layerZoom;
+      wb.activeSandboxCameraRig = layerRig;
       try {
         targetCtx.save();
         targetCtx.scale(dpr, dpr);
@@ -17277,7 +16036,7 @@ function startDioramaAndBoardLoop() {
         targetCtx.save();
         targetCtx.translate(layerPanX, layerPanY);
         targetCtx.scale(layerZoom, layerZoom);
-        if (SNAP && SNAP.scene) {
+        if (wb.SNAP && wb.SNAP.scene) {
           if (mode === "2d") {
             render2DWorkflowScene(
               targetCtx,
@@ -17303,43 +16062,43 @@ function startDioramaAndBoardLoop() {
         targetCtx.restore();
         targetCtx.restore();
       } finally {
-        panX = savedPanX;
-        panY = savedPanY;
-        zoom = savedZoom;
-        activeSandboxCameraRig = savedRig;
+        wb.panX = savedPanX;
+        wb.panY = savedPanY;
+        wb.zoom = savedZoom;
+        wb.activeSandboxCameraRig = savedRig;
       }
     };
 
     if (
-      viewDimTransitionState.isTransitioning &&
-      viewDimTransitionState.fromMode !== viewDimTransitionState.toMode
+      wb.viewDimTransitionState.isTransitioning &&
+      wb.viewDimTransitionState.fromMode !== wb.viewDimTransitionState.toMode
     ) {
       // Option C: Stage Depth Zoom-Through & Crossfade Transition (`景深缩放穿云过渡`)
       const outXf = computeZoomThroughLayerTransform(
-        transitionOutgoingPanX,
-        transitionOutgoingPanY,
-        transitionOutgoingZoom,
+        wb.transitionOutgoingPanX,
+        wb.transitionOutgoingPanY,
+        wb.transitionOutgoingZoom,
         visCenterX,
         visCenterY,
-        viewDimTransitionState.fromScale,
+        wb.viewDimTransitionState.fromScale,
       );
       const inXf = computeZoomThroughLayerTransform(
-        panX,
-        panY,
-        zoom,
+        wb.panX,
+        wb.panY,
+        wb.zoom,
         visCenterX,
         visCenterY,
-        viewDimTransitionState.toScale,
+        wb.viewDimTransitionState.toScale,
       );
 
       // 1. Render receding/ascending outgoing dimension layer onto main canvas
       renderModeLayerToCtx(
         ctx!,
-        viewDimTransitionState.fromMode,
+        wb.viewDimTransitionState.fromMode,
         outXf.panX,
         outXf.panY,
         outXf.zoom,
-        transitionOutgoingRig ?? activeSandboxCameraRig,
+        wb.transitionOutgoingRig ?? wb.activeSandboxCameraRig,
       );
 
       // 2. Render incoming dimension layer onto offscreen buffer and cross-dissolve on top
@@ -17361,31 +16120,31 @@ function startDioramaAndBoardLoop() {
         offscreenTransitionCtx.clearRect(0, 0, pxW, pxH);
         renderModeLayerToCtx(
           offscreenTransitionCtx,
-          viewDimTransitionState.toMode,
+          wb.viewDimTransitionState.toMode,
           inXf.panX,
           inXf.panY,
           inXf.zoom,
-          activeSandboxCameraRig,
+          wb.activeSandboxCameraRig,
         );
 
         ctx!.save();
         ctx!.setTransform(1, 0, 0, 1, 0, 0);
-        ctx!.globalAlpha = viewDimTransitionState.toAlpha;
+        ctx!.globalAlpha = wb.viewDimTransitionState.toAlpha;
         ctx!.drawImage(offscreenTransitionCanvas, 0, 0);
         ctx!.restore();
       } else {
         renderModeLayerToCtx(
           ctx!,
-          viewDimTransitionState.toMode,
+          wb.viewDimTransitionState.toMode,
           inXf.panX,
           inXf.panY,
           inXf.zoom,
-          activeSandboxCameraRig,
+          wb.activeSandboxCameraRig,
         );
       }
 
       // 3. Subtle radial atmospheric cloud/depth sheen (`穿云景深雾化光晕`) at peak zoom-through
-      if (viewDimTransitionState.cloudVeilAlpha > 0.005) {
+      if (wb.viewDimTransitionState.cloudVeilAlpha > 0.005) {
         ctx!.save();
         ctx!.scale(dpr, dpr);
         const veilR = Math.hypot(w, h) * 0.62;
@@ -17397,7 +16156,7 @@ function startDioramaAndBoardLoop() {
           visCenterY,
           veilR,
         );
-        const veilA = viewDimTransitionState.cloudVeilAlpha;
+        const veilA = wb.viewDimTransitionState.cloudVeilAlpha;
         grad.addColorStop(0.0, `rgba(129, 140, 248, ${(veilA * 0.45).toFixed(3)})`);
         grad.addColorStop(0.55, `rgba(56, 189, 248, ${(veilA * 0.22).toFixed(3)})`);
         grad.addColorStop(1.0, `rgba(9, 11, 18, ${(veilA * 0.85).toFixed(3)})`);
@@ -17406,35 +16165,32 @@ function startDioramaAndBoardLoop() {
         ctx!.restore();
       }
     } else {
-      renderModeLayerToCtx(ctx!, activeViewMode, panX, panY, zoom, activeSandboxCameraRig);
+      renderModeLayerToCtx(ctx!, wb.activeViewMode, wb.panX, wb.panY, wb.zoom, wb.activeSandboxCameraRig);
     }
     requestAnimationFrame(renderFrame);
   }
 
   requestAnimationFrame(renderFrame);
 }
-
-let themeTransitionFrom = "maquette";
 let themeTransitionTo = "maquette";
-let themeTransitionMix = 1.0;
 
 function stepThemeTransition(
   targetTheme: string,
   dt: number,
 ): { prevTheme: string; activeTheme: string; mix: number } {
   if (targetTheme !== themeTransitionTo) {
-    themeTransitionFrom = themeTransitionMix < 0.5 ? themeTransitionFrom : themeTransitionTo;
+    wb.themeTransitionFrom = wb.themeTransitionMix < 0.5 ? wb.themeTransitionFrom : themeTransitionTo;
     themeTransitionTo = targetTheme;
-    themeTransitionMix = 0.0;
+    wb.themeTransitionMix = 0.0;
   }
-  if (themeTransitionMix < 1.0) {
+  if (wb.themeTransitionMix < 1.0) {
     const safeDt = Number.isFinite(dt) ? Math.min(0.08, Math.max(0.008, dt)) : 0.016;
-    themeTransitionMix = Math.min(1.0, themeTransitionMix + safeDt * 2.25);
+    wb.themeTransitionMix = Math.min(1.0, wb.themeTransitionMix + safeDt * 2.25);
   }
   return {
-    prevTheme: themeTransitionFrom,
+    prevTheme: wb.themeTransitionFrom,
     activeTheme: themeTransitionTo,
-    mix: themeTransitionMix,
+    mix: wb.themeTransitionMix,
   };
 }
 
@@ -17457,22 +16213,12 @@ function lerpHexColor(hexA: string, hexB: string, t: number): string {
   return `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${bl.toString(16).padStart(2, "0")}`;
 }
 
-let activeSandboxLookAtX = 620;
-let activeSandboxLookAtY = 320;
-let activeSandboxCameraRig = new KeystaveCameraRig3D({
-  yaw: cameraYaw,
-  pitch: cameraPitch,
-  lookAtX: activeSandboxLookAtX,
-  lookAtY: activeSandboxLookAtY,
-  orthoBlend: 0.42,
-});
-
-export function getSandboxGroundBasis(yaw = cameraYaw, pitch = cameraPitch) {
+export function getSandboxGroundBasis(yaw = wb.cameraYaw, pitch = wb.cameraPitch) {
   const rig = new KeystaveCameraRig3D({
     yaw,
     pitch,
-    lookAtX: activeSandboxLookAtX,
-    lookAtY: activeSandboxLookAtY,
+    lookAtX: wb.activeSandboxLookAtX,
+    lookAtY: wb.activeSandboxLookAtY,
     orthoBlend: 1.0,
   });
   return {
@@ -17489,17 +16235,17 @@ export function projectSandbox3DPoint(
   wx: number,
   wy: number,
   wz = 0,
-  yaw = cameraYaw,
-  pitch = cameraPitch,
+  yaw = wb.cameraYaw,
+  pitch = wb.cameraPitch,
 ): { x: number; y: number } {
   const rig =
-    yaw === cameraYaw && pitch === cameraPitch
-      ? activeSandboxCameraRig
+    yaw === wb.cameraYaw && pitch === wb.cameraPitch
+      ? wb.activeSandboxCameraRig
       : new KeystaveCameraRig3D({
           yaw,
           pitch,
-          lookAtX: activeSandboxLookAtX,
-          lookAtY: activeSandboxLookAtY,
+          lookAtX: wb.activeSandboxLookAtX,
+          lookAtY: wb.activeSandboxLookAtY,
           orthoBlend: 0.42,
         });
   const pt = rig.projectPoint(wx, wy, wz);
@@ -17509,17 +16255,17 @@ export function projectSandbox3DPoint(
 export function unprojectSandboxScreenDeltaToGround(
   dxWorld: number,
   dyWorld: number,
-  yaw = cameraYaw,
-  pitch = cameraPitch,
+  yaw = wb.cameraYaw,
+  pitch = wb.cameraPitch,
 ): { dWx: number; dWy: number } {
   const rig =
-    yaw === cameraYaw && pitch === cameraPitch
-      ? activeSandboxCameraRig
+    yaw === wb.cameraYaw && pitch === wb.cameraPitch
+      ? wb.activeSandboxCameraRig
       : new KeystaveCameraRig3D({
           yaw,
           pitch,
-          lookAtX: activeSandboxLookAtX,
-          lookAtY: activeSandboxLookAtY,
+          lookAtX: wb.activeSandboxLookAtX,
+          lookAtY: wb.activeSandboxLookAtY,
           orthoBlend: 0.42,
         });
   return rig.unprojectDeltaToGround(dxWorld, dyWorld);
@@ -17554,10 +16300,10 @@ function drawScreenBackdrop(
     }
 
     // Clean 2D Workflow Dot-Matrix Grid (world-locked floating-point step, zero zoom/pan drift)
-    const worldStep = zoom < 0.35 ? 88 : zoom < 0.7 ? 44 : 22;
-    const step = worldStep * zoom;
-    const ox = ((panX % step) + step) % step;
-    const oy = ((panY % step) + step) % step;
+    const worldStep = wb.zoom < 0.35 ? 88 : wb.zoom < 0.7 ? 44 : 22;
+    const step = worldStep * wb.zoom;
+    const ox = ((wb.panX % step) + step) % step;
+    const oy = ((wb.panY % step) + step) % step;
     ctx.fillStyle = "rgba(255, 255, 255, 0.055)";
     for (let x = ox; x < w; x += step) {
       for (let y = oy; y < h; y += step) {
@@ -17576,25 +16322,25 @@ function drawScreenBackdrop(
   }
 
   ctx.fillStyle = lerpHexColor(
-    getThemeFallbackBgHex(themeTransitionFrom),
+    getThemeFallbackBgHex(wb.themeTransitionFrom),
     getThemeFallbackBgHex(theme),
-    themeTransitionMix,
+    wb.themeTransitionMix,
   );
   ctx.fillRect(0, 0, w, h);
 
-  if (!SNAP || !SNAP.scene) {
+  if (!wb.SNAP || !wb.SNAP.scene) {
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
     sharedSdfStudioRenderer.renderBackdropPass(ctx, {
       pixelWidth: ctx.canvas.width || Math.round(w * dpr),
       pixelHeight: ctx.canvas.height || Math.round(h * dpr),
       dpr,
-      panX,
-      panY,
-      zoom,
+      panX: wb.panX,
+      panY: wb.panY,
+      zoom: wb.zoom,
       theme,
-      prevTheme: themeTransitionFrom,
-      themeMix: themeTransitionMix,
-      rig: activeSandboxCameraRig,
+      prevTheme: wb.themeTransitionFrom,
+      themeMix: wb.themeTransitionMix,
+      rig: wb.activeSandboxCameraRig,
       animTick,
       slabs: [],
       nodes: [],
@@ -17616,79 +16362,79 @@ function render2DWorkflowScene(
   viewportH = 800,
   activelyDraggedTerritoryId: string | null = null,
 ) {
-  if (!SNAP) return;
-  const scrubDate = SNAP.scrubber_timestamp;
+  if (!wb.SNAP) return;
+  const scrubDate = wb.SNAP.scrubber_timestamp;
   const spatialLayout2d = computeProjectSpatialLayout({ mode: "2d" });
   const territories = spatialLayout2d.territories;
 
   const getTerritoryScope = (tinfo: TerritoryLayoutInfo) =>
     evaluateCanvasDocScopeItem(
-      canvasScope,
+      wb.canvasScope,
       tinfo.case_id,
       tinfo.rel_path,
-      SNAP!.active_file_path,
-      SNAP!.vault_files,
-      sourceReturnBreadcrumb?.caseId,
+      wb.SNAP!.active_file_path,
+      wb.SNAP!.vault_files,
+      wb.sourceReturnBreadcrumb?.caseId,
     );
 
-  if (canvasScope === "file") {
-    for (const selId of Array.from(selectedNodeIds)) {
-      const sNode = SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === selId);
+  if (wb.canvasScope === "file") {
+    for (const selId of Array.from(wb.selectedNodeIds)) {
+      const sNode = wb.SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === selId);
       if (
         sNode &&
         !evaluateCanvasDocScopeItem(
-          canvasScope,
+          wb.canvasScope,
           sNode.case_id,
           undefined,
-          SNAP.active_file_path,
-          SNAP.vault_files,
-          sourceReturnBreadcrumb?.caseId,
+          wb.SNAP.active_file_path,
+          wb.SNAP.vault_files,
+          wb.sourceReturnBreadcrumb?.caseId,
         ).isSelectable
       ) {
-        selectedNodeIds.delete(selId);
-        pinnedDetailNodeIds.delete(selId);
+        wb.selectedNodeIds.delete(selId);
+        wb.pinnedDetailNodeIds.delete(selId);
       }
     }
-    if (focusedNodeId) {
-      const cleanFocus = focusedNodeId.replace(/^#/, "");
-      const fNode = SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === cleanFocus);
+    if (wb.focusedNodeId) {
+      const cleanFocus = wb.focusedNodeId.replace(/^#/, "");
+      const fNode = wb.SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === cleanFocus);
       if (
         fNode &&
         !evaluateCanvasDocScopeItem(
-          canvasScope,
+          wb.canvasScope,
           fNode.case_id,
           undefined,
-          SNAP.active_file_path,
-          SNAP.vault_files,
-          sourceReturnBreadcrumb?.caseId,
+          wb.SNAP.active_file_path,
+          wb.SNAP.vault_files,
+          wb.sourceReturnBreadcrumb?.caseId,
         ).isSelectable
       ) {
-        const remaining = Array.from(selectedNodeIds);
-        focusedNodeId = remaining.length > 0 ? remaining[remaining.length - 1] : null;
-        focusedChainMode = pinnedDetailNodeIds.size > 0;
+        const remaining = Array.from(wb.selectedNodeIds);
+        wb.focusedNodeId = remaining.length > 0 ? remaining[remaining.length - 1] : null;
+        wb.focusedChainMode = wb.pinnedDetailNodeIds.size > 0;
       }
     }
-    if (hoveredNodeId) {
-      const cleanHover = hoveredNodeId.replace(/^#/, "");
-      const hNode = SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === cleanHover);
+    if (wb.hoveredNodeId) {
+      const cleanHover = wb.hoveredNodeId.replace(/^#/, "");
+      const hNode = wb.SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === cleanHover);
       if (
         hNode &&
         !evaluateCanvasDocScopeItem(
-          canvasScope,
+          wb.canvasScope,
           hNode.case_id,
           undefined,
-          SNAP.active_file_path,
-          SNAP.vault_files,
-          sourceReturnBreadcrumb?.caseId,
+          wb.SNAP.active_file_path,
+          wb.SNAP.vault_files,
+          wb.sourceReturnBreadcrumb?.caseId,
         ).isSelectable
       ) {
-        hoveredNodeId = null;
+        wb.hoveredNodeId = null;
       }
     }
-    if (hoveredTerritoryId) {
-      const hTerr = territories.get(hoveredTerritoryId);
+    if (wb.hoveredTerritoryId) {
+      const hTerr = territories.get(wb.hoveredTerritoryId);
       if (hTerr && !getTerritoryScope(hTerr).isSelectable) {
-        hoveredTerritoryId = null;
+        wb.hoveredTerritoryId = null;
       }
     }
   }
@@ -17696,20 +16442,20 @@ function render2DWorkflowScene(
   // Normal Click (`!shiftKey`) selects ONLY the clicked node (`selectedNodeIds = {id}`, unpinned detail card).
   // `Shift + Click` (`shiftKey`) performs Multi-Selection (`多选`): adds/toggles nodes in `selectedNodeIds`
   // and pins their expanded detail cards open (`pinnedDetailNodeIds`), NEVER lighting up unselected nodes!
-  const selectedCleanId = focusedNodeId ? focusedNodeId.replace(/^#/, "") : null;
-  const hasSelection = selectedNodeIds.size > 0 || selectedCleanId !== null;
+  const selectedCleanId = wb.focusedNodeId ? wb.focusedNodeId.replace(/^#/, "") : null;
+  const hasSelection = wb.selectedNodeIds.size > 0 || selectedCleanId !== null;
   const isNodeSelected = (cleanId: string) =>
-    selectedNodeIds.has(cleanId) || cleanId === selectedCleanId;
+    wb.selectedNodeIds.has(cleanId) || cleanId === selectedCleanId;
   const spotlightSet = computeActiveSpotlightSet(selectedCleanId);
   const padCfg = getTerritoryPaddingConfig("2d");
 
   const CARD_W = 228;
   const CARD_H = 82;
   const filteredScene2d = filterAndOverlayCounterfactualScene(
-    SNAP.scene.nodes,
-    SNAP.scene.edges,
-    SNAP.active_branch_id,
-    showAllWhatIfBranches,
+    wb.SNAP.scene.nodes,
+    wb.SNAP.scene.edges,
+    wb.SNAP.active_branch_id,
+    wb.showAllWhatIfBranches,
   );
   const nodeWeightsMap = computeSceneNodeWeights(
     filteredScene2d.renderableNodes,
@@ -17797,8 +16543,8 @@ function render2DWorkflowScene(
     if (!territories.has(territoryKey)) continue;
     const isBranchVisible = shouldShowNodeInBranchView(
       n.branch_id,
-      SNAP.active_branch_id,
-      showAllWhatIfBranches,
+      wb.SNAP.active_branch_id,
+      wb.showAllWhatIfBranches,
     );
     const isReachedAtScrubber =
       isBranchVisible &&
@@ -17829,8 +16575,8 @@ function render2DWorkflowScene(
     const isOtherDoc = scopeInfo.isDimmedOtherDoc;
     const isBranchVisible = shouldShowNodeInBranchView(
       n.branch_id,
-      SNAP?.active_branch_id,
-      showAllWhatIfBranches,
+      wb.SNAP?.active_branch_id,
+      wb.showAllWhatIfBranches,
     );
     const localIdx = territoryCounter.get(territoryKey) ?? 0;
     if (isBranchVisible) {
@@ -17851,21 +16597,21 @@ function render2DWorkflowScene(
     const cleanId = n.node_id.replace(/^#/, "");
     const branchFocus = computeNodeBranchFocusProfile(cleanId, n.branch_id, branchFocusCtx);
     const targetAccentHex =
-      themeTransitionMix < 0.999 && themeTransitionFrom !== theme
+      wb.themeTransitionMix < 0.999 && wb.themeTransitionFrom !== theme
         ? lerpHexColor(
-            statusAccentColor(effectiveStatus, n.branch_id, themeTransitionFrom),
+            statusAccentColor(effectiveStatus, n.branch_id, wb.themeTransitionFrom),
             statusAccentColor(effectiveStatus, n.branch_id, theme),
-            themeTransitionMix,
+            wb.themeTransitionMix,
           )
         : statusAccentColor(effectiveStatus, n.branch_id, theme);
     const temporalKey = `${cleanId}::${n.branch_id}`;
     const temporalState = stepNodeTemporalTransition(
-      nodeTemporalStateMap.get(temporalKey),
+      wb.nodeTemporalStateMap.get(temporalKey),
       isReachedAtScrubber,
       targetAccentHex,
-      lastFrameDt,
+      wb.lastFrameDt,
     );
-    nodeTemporalStateMap.set(temporalKey, temporalState);
+    wb.nodeTemporalStateMap.set(temporalKey, temporalState);
     if (temporalState.presence < 0.012 && !isReachedAtScrubber) {
       return;
     }
@@ -17874,19 +16620,19 @@ function render2DWorkflowScene(
     const slicePulseLift = Math.sin(temporalState.pulse * Math.PI) * 4.5;
     const entranceLift = (1.0 - smoothPresence) * 9.0;
 
-    const isHovered = !isOtherDoc && isReachedAtScrubber && cleanId === hoveredNodeId;
+    const isHovered = !isOtherDoc && isReachedAtScrubber && cleanId === wb.hoveredNodeId;
     const isSelected = !isOtherDoc && isReachedAtScrubber && isNodeSelected(cleanId);
-    const isShiftPinned = !isOtherDoc && isReachedAtScrubber && pinnedDetailNodeIds.has(cleanId);
+    const isShiftPinned = !isOtherDoc && isReachedAtScrubber && wb.pinnedDetailNodeIds.has(cleanId);
 
     // Item 5: Single-node hover lift animation (only the hovered node itself floats upward!)
-    const curLift = nodeHoverLiftMap.get(`2d::${cleanId}::${n.branch_id}`) ?? 0;
+    const curLift = wb.nodeHoverLiftMap.get(`2d::${cleanId}::${n.branch_id}`) ?? 0;
     const targetLift = isHovered ? 6.5 : isSelected ? 3.0 : 0;
     const nextLift = curLift + (targetLift - curLift) * 0.24;
-    nodeHoverLiftMap.set(`2d::${cleanId}::${n.branch_id}`, nextLift);
+    wb.nodeHoverLiftMap.set(`2d::${cleanId}::${n.branch_id}`, nextLift);
 
     // Item 4: Check custom dragged node position first; otherwise use layout algorithm position
     const customKey = getCustomNodePosKey(cleanId, n.branch_id, "2d");
-    const customPos = customNodePosMap.get(customKey);
+    const customPos = wb.customNodePosMap.get(customKey);
     const offset = computeTargetNodeOffsetInTerritory(
       n,
       localIdx,
@@ -17950,13 +16696,13 @@ function render2DWorkflowScene(
     const inSpotlight = !isOtherDoc && (!spotlightSet || spotlightSet.has(cleanId));
     const isHighlightedEntity =
       !isOtherDoc &&
-      Boolean(SNAP?.highlighted_entity && n.content.includes(SNAP.highlighted_entity));
-    const prevSpotMix = nodeSpotlightMixMap.get(`2d::${cleanId}::${n.branch_id}`) ?? 1.0;
+      Boolean(wb.SNAP?.highlighted_entity && n.content.includes(wb.SNAP.highlighted_entity));
+    const prevSpotMix = wb.nodeSpotlightMixMap.get(`2d::${cleanId}::${n.branch_id}`) ?? 1.0;
     const targetSpotMix = isOtherDoc ? 0.0 : inSpotlight ? 1.0 : 0.0;
     const nextSpotMix = prevSpotMix + (targetSpotMix - prevSpotMix) * 0.20;
-    nodeSpotlightMixMap.set(`2d::${cleanId}::${n.branch_id}`, nextSpotMix);
+    wb.nodeSpotlightMixMap.set(`2d::${cleanId}::${n.branch_id}`, nextSpotMix);
 
-    const prevEmphMix = nodeEmphasisMixMap.get(`2d::${cleanId}::${n.branch_id}`) ?? 0.0;
+    const prevEmphMix = wb.nodeEmphasisMixMap.get(`2d::${cleanId}::${n.branch_id}`) ?? 0.0;
     const baseTargetEmph = isSelected
       ? 1.0
       : isHovered
@@ -17968,9 +16714,9 @@ function render2DWorkflowScene(
             : branchFocus.emphasisBoost;
     const targetEmphMix = Math.max(baseTargetEmph, isOtherDoc ? 0.0 : temporalState.pulse * 0.72);
     const nextEmphMix = prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
-    nodeEmphasisMixMap.set(`2d::${cleanId}::${n.branch_id}`, nextEmphMix);
+    wb.nodeEmphasisMixMap.set(`2d::${cleanId}::${n.branch_id}`, nextEmphMix);
 
-    const prevExpandMix = nodeInfoExpandMap.get(`2d::${cleanId}::${n.branch_id}`) ?? 0.0;
+    const prevExpandMix = wb.nodeInfoExpandMap.get(`2d::${cleanId}::${n.branch_id}`) ?? 0.0;
     const targetExpandMix =
       shouldExpandNodeDetailCard({
         isSelectable: scopeInfo.isSelectable,
@@ -17979,11 +16725,11 @@ function render2DWorkflowScene(
         isShiftPinned,
         isHighlightedEntity,
       }) ||
-      (Boolean(SNAP?.highlighted_entity) && isSelected)
+      (Boolean(wb.SNAP?.highlighted_entity) && isSelected)
         ? 1.0
         : 0.0;
     const nextExpandMix = prevExpandMix + (targetExpandMix - prevExpandMix) * 0.20;
-    nodeInfoExpandMap.set(`2d::${cleanId}::${n.branch_id}`, nextExpandMix);
+    wb.nodeInfoExpandMap.set(`2d::${cleanId}::${n.branch_id}`, nextExpandMix);
 
     const weightProfile = nodeWeightsMap.get(cleanId);
     const nodeWeight = weightProfile?.weight ?? 0;
@@ -18027,8 +16773,8 @@ function render2DWorkflowScene(
     }
   });
 
-  const viewCenterWorldX = (viewportW * 0.44 - panX) / zoom;
-  const viewCenterWorldY = (viewportH * 0.48 - panY) / zoom;
+  const viewCenterWorldX = (viewportW * 0.44 - wb.panX) / wb.zoom;
+  const viewCenterWorldY = (viewportH * 0.48 - wb.panY) / wb.zoom;
 
   // 1. Render 2D Document Territory Ranges (Item 3: Faded by default, Highlighted on Focus, Zero Header Overflow)
   const nextTerritoryBoxes: WorldTerritoryHitBox[] = [];
@@ -18060,18 +16806,18 @@ function render2DWorkflowScene(
       gx + gw * 0.5 - viewCenterWorldX,
       gy + gh * 0.5 - viewCenterWorldY,
     );
-    const isViewportFocused = centerDist < 420 && zoom >= 0.85;
+    const isViewportFocused = centerDist < 420 && wb.zoom >= 0.85;
     const isTerritoryFocused =
       !isOtherDoc &&
       (bnd.hasFocusedOrHoveredNode ||
-        hoveredTerritoryId === tid ||
+        wb.hoveredTerritoryId === tid ||
         activelyDraggedTerritoryId === tid ||
-        (hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused));
+        (wb.hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused));
 
-    const prevFocus = territoryFocusAlphaMap.get(`2d::${tid}`) ?? 0.15;
+    const prevFocus = wb.territoryFocusAlphaMap.get(`2d::${tid}`) ?? 0.15;
     const targetFocus = isOtherDoc ? 0.0 : isTerritoryFocused ? 1.0 : isActiveDoc ? 0.25 : 0.0;
     const focusAlpha = prevFocus + (targetFocus - prevFocus) * 0.16;
-    territoryFocusAlphaMap.set(`2d::${tid}`, focusAlpha);
+    wb.territoryFocusAlphaMap.set(`2d::${tid}`, focusAlpha);
 
     if (bnd.nodeCount > 0) {
       nextTerritoryBoxes.push({
@@ -18116,7 +16862,7 @@ function render2DWorkflowScene(
     const hdrW = Math.max(80, gw - 16);
     const hdrH = 26;
     const isHeaderActive =
-      !isOtherDoc && (hoveredTerritoryHeaderId === tid || activelyDraggedTerritoryId === tid);
+      !isOtherDoc && (wb.hoveredTerritoryHeaderId === tid || activelyDraggedTerritoryId === tid);
 
     ctx.fillStyle = isOtherDoc
       ? "rgba(18, 19, 25, 0.12)"
@@ -18179,10 +16925,10 @@ function render2DWorkflowScene(
         const wiDetail = whatIfDetailsByBranch.get(branchId);
         const laneHeaderKey = `whatif-lane-2d::${tid}::${branchId}`;
         const isLaneHovered =
-          hoveredWhatIfBranchId === branchId ||
-          hoveredSwimlaneHeaderKey === laneHeaderKey ||
-          hoveredWhatIfChipKey === laneHeaderKey ||
-          activelyDraggedSwimlaneKey === laneHeaderKey;
+          wb.hoveredWhatIfBranchId === branchId ||
+          wb.hoveredSwimlaneHeaderKey === laneHeaderKey ||
+          wb.hoveredWhatIfChipKey === laneHeaderKey ||
+          wb.activelyDraggedSwimlaneKey === laneHeaderKey;
         const laneFocusProfile = computeNodeBranchFocusProfile("", branchId, branchFocusCtx);
 
         const lx = Math.max(gx + 8, laneBnd.minX - 14);
@@ -18299,7 +17045,7 @@ function render2DWorkflowScene(
 
     ctx.restore();
   }
-  renderedTerritoryHitBoxes = nextTerritoryBoxes;
+  wb.renderedTerritoryHitBoxes = nextTerritoryBoxes;
 
   const nodePos2d = new Map<string, { wx: number; wy: number; wz: number }>();
   for (const [, item] of nodeWorkflowCoords.entries()) {
@@ -18308,14 +17054,14 @@ function render2DWorkflowScene(
       nodePos2d.set(cleanId, { wx: item.wx, wy: item.wy, wz: 0 });
     }
   }
-  pluginHost?.drawCanvasOverlays("under-nodes", {
+  wb.pluginHost?.drawCanvasOverlays("under-nodes", {
     ctx,
     mode: "2d",
-    zoom,
-    panX,
-    panY,
+    zoom: wb.zoom,
+    panX: wb.panX,
+    panY: wb.panY,
     animTick,
-    snapshot: SNAP,
+    snapshot: wb.SNAP,
     nodePositions: nodePos2d,
     projectPoint: (wx, wy) => ({ x: wx, y: wy }),
   });
@@ -18354,7 +17100,7 @@ function render2DWorkflowScene(
     const tClean = e.target_id.replace(/^#/, "");
     if (
       e.branch_id !== "main" &&
-      !shouldShowNodeInBranchView(e.branch_id, SNAP.active_branch_id, showAllWhatIfBranches) &&
+      !shouldShowNodeInBranchView(e.branch_id, wb.SNAP.active_branch_id, wb.showAllWhatIfBranches) &&
       !nodeWorkflowCoords.has(`${sClean}::${e.branch_id}`) &&
       !nodeWorkflowCoords.has(`${tClean}::${e.branch_id}`)
     ) {
@@ -18379,7 +17125,7 @@ function render2DWorkflowScene(
       w: tNode.restCardW,
       h: tNode.restCardH,
     };
-    const portPair = resolveAdaptive2DEdgePorts(sBox, tBox, activeLayoutAlgo);
+    const portPair = resolveAdaptive2DEdgePorts(sBox, tBox, wb.activeLayoutAlgo);
     resolvedPortPairByEdge.set(edgeId, portPair);
 
     const outKey = `${sClean}::${portPair.sourceSide}`;
@@ -18413,7 +17159,7 @@ function render2DWorkflowScene(
   }
 
   const effectiveSelectedCount2d =
-    selectedNodeIds.size > 0 ? selectedNodeIds.size : selectedCleanId ? 1 : 0;
+    wb.selectedNodeIds.size > 0 ? wb.selectedNodeIds.size : selectedCleanId ? 1 : 0;
   const preparedEdges2d: Array<{
     orderIdx: number;
     drawRank: number;
@@ -18437,7 +17183,7 @@ function render2DWorkflowScene(
     const tClean = e.target_id.replace(/^#/, "");
     if (
       e.branch_id !== "main" &&
-      !shouldShowNodeInBranchView(e.branch_id, SNAP!.active_branch_id, showAllWhatIfBranches) &&
+      !shouldShowNodeInBranchView(e.branch_id, wb.SNAP!.active_branch_id, wb.showAllWhatIfBranches) &&
       !nodeWorkflowCoords.has(`${sClean}::${e.branch_id}`) &&
       !nodeWorkflowCoords.has(`${tClean}::${e.branch_id}`)
     ) {
@@ -18456,8 +17202,8 @@ function render2DWorkflowScene(
     const isCrossDoc = s.node.case_id !== tNode.node.case_id;
     const isSourceSelected = isNodeSelected(sClean);
     const isTargetSelected = isNodeSelected(tClean);
-    const isSourceHovered = !touchesOtherDoc && hoveredNodeId !== null && sClean === hoveredNodeId;
-    const isTargetHovered = !touchesOtherDoc && hoveredNodeId !== null && tClean === hoveredNodeId;
+    const isSourceHovered = !touchesOtherDoc && wb.hoveredNodeId !== null && sClean === wb.hoveredNodeId;
+    const isTargetHovered = !touchesOtherDoc && wb.hoveredNodeId !== null && tClean === wb.hoveredNodeId;
 
     const edgeBranchAlpha = Math.min(
       s.branchFocus.alphaMultiplier,
@@ -18490,14 +17236,14 @@ function render2DWorkflowScene(
       backboneWeight: edgeSalience.backboneWeight,
       idleHighlightBoost: edgeSalience.idleHighlightBoost,
       isWhatIf,
-      edgeIntensity: activeEdgeIntensity,
+      edgeIntensity: wb.activeEdgeIntensity,
       sourceNodeWeight: s.nodeWeight,
       targetNodeWeight: tNode.nodeWeight,
-      prevHighlight: edgeHighlightMixMap.get(edgeKey),
-      prevParticle: edgeParticleMixMap.get(edgeKey),
+      prevHighlight: wb.edgeHighlightMixMap.get(edgeKey),
+      prevParticle: wb.edgeParticleMixMap.get(edgeKey),
     });
-    edgeHighlightMixMap.set(edgeKey, edgeProfile.smoothHighlight);
-    edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
+    wb.edgeHighlightMixMap.set(edgeKey, edgeProfile.smoothHighlight);
+    wb.edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
 
     preparedEdges2d.push({
       orderIdx,
@@ -18541,8 +17287,8 @@ function render2DWorkflowScene(
 
     const edgeColors = resolveEdgeEndpointColors({
       theme,
-      prevTheme: themeTransitionFrom,
-      themeMix: themeTransitionMix,
+      prevTheme: wb.themeTransitionFrom,
+      themeMix: wb.themeTransitionMix,
       isDimmed: touchesOtherDoc,
       isNeg,
       isWhatIf,
@@ -18559,8 +17305,8 @@ function render2DWorkflowScene(
     const tx = portPair ? portPair.tx : tNode.inPortX;
     const ty = portPair ? portPair.ty : tNode.inPortY;
 
-    const ctrlCacheKey = `${SNAP.active_project_id ?? "default"}::${edgeKey}`;
-    const prevOffsets = edgeSplineControlCache2D.get(ctrlCacheKey);
+    const ctrlCacheKey = `${wb.SNAP.active_project_id ?? "default"}::${edgeKey}`;
+    const prevOffsets = wb.edgeSplineControlCache2D.get(ctrlCacheKey);
     const targetCtrl = computeObstacleAware2DSpline({
       sourceId: sClean,
       targetId: tClean,
@@ -18568,7 +17314,7 @@ function render2DWorkflowScene(
       sy,
       tx,
       ty,
-      algo: activeLayoutAlgo,
+      algo: wb.activeLayoutAlgo,
       sourceSide: portPair?.sourceSide ?? "right",
       targetSide: portPair?.targetSide ?? "left",
       obstacles: sceneCardObstacles2D,
@@ -18580,10 +17326,10 @@ function render2DWorkflowScene(
       prevOffsets,
       { sx, sy, tx, ty },
       targetCtrl,
-      lastFrameDt,
+      wb.lastFrameDt,
     );
     const { c1x, c1y, c2x, c2y } = smoothedCtrl;
-    edgeSplineControlCache2D.set(ctrlCacheKey, {
+    wb.edgeSplineControlCache2D.set(ctrlCacheKey, {
       dC1x: smoothedCtrl.dC1x,
       dC1y: smoothedCtrl.dC1y,
       dC2x: smoothedCtrl.dC2x,
@@ -18744,9 +17490,9 @@ function render2DWorkflowScene(
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
   const whatIfByPivotMap = resolveWhatIfBranchesByPivot(
-    SNAP.overview.branches ?? [],
-    SNAP.overview.what_if_details,
-    SNAP.scene.nodes,
+    wb.SNAP.overview.branches ?? [],
+    wb.SNAP.overview.what_if_details,
+    wb.SNAP.scene.nodes,
   ).byPivotNodeId;
   const orderedWorkflowEntries = Array.from(nodeWorkflowCoords.entries())
     .filter(
@@ -18765,11 +17511,11 @@ function render2DWorkflowScene(
         isOtherDoc: a[1].isOtherDoc,
         isSelected: !a[1].isOtherDoc && isNodeSelected(aClean),
         isFocused: !a[1].isOtherDoc && aClean === selectedCleanId,
-        isHovered: !a[1].isOtherDoc && aClean === hoveredNodeId,
+        isHovered: !a[1].isOtherDoc && aClean === wb.hoveredNodeId,
         isHighlightedEntity: Boolean(
           !a[1].isOtherDoc &&
-            SNAP?.highlighted_entity &&
-            a[1].node.content.includes(SNAP.highlighted_entity),
+            wb.SNAP?.highlighted_entity &&
+            a[1].node.content.includes(wb.SNAP.highlighted_entity),
         ),
         inSpotlight: a[1].inSpotlight,
         expandMix: a[1].expandMix,
@@ -18780,11 +17526,11 @@ function render2DWorkflowScene(
         isOtherDoc: b[1].isOtherDoc,
         isSelected: !b[1].isOtherDoc && isNodeSelected(bClean),
         isFocused: !b[1].isOtherDoc && bClean === selectedCleanId,
-        isHovered: !b[1].isOtherDoc && bClean === hoveredNodeId,
+        isHovered: !b[1].isOtherDoc && bClean === wb.hoveredNodeId,
         isHighlightedEntity: Boolean(
           !b[1].isOtherDoc &&
-            SNAP?.highlighted_entity &&
-            b[1].node.content.includes(SNAP.highlighted_entity),
+            wb.SNAP?.highlighted_entity &&
+            b[1].node.content.includes(wb.SNAP.highlighted_entity),
         ),
         inSpotlight: b[1].inSpotlight,
         expandMix: b[1].expandMix,
@@ -18800,19 +17546,19 @@ function render2DWorkflowScene(
       item.node.branch_id === "main" ? (whatIfByPivotMap.get(cleanId) ?? []) : [];
     const isOtherDoc = item.isOtherDoc;
     const isSelected = !isOtherDoc && isNodeSelected(cleanId);
-    const isHovered = !isOtherDoc && hoveredNodeId === cleanId;
+    const isHovered = !isOtherDoc && wb.hoveredNodeId === cleanId;
     const isEmphasized = isSelected || isHovered || item.emphMix > 0.35;
     const accent = isOtherDoc ? "#52525B" : item.smoothAccent;
 
     const smoothExpand = item.expandMix * item.expandMix * (3 - 2 * item.expandMix);
-    const localScale = computeAdaptiveDetailCardScale(zoom, smoothExpand);
+    const localScale = computeAdaptiveDetailCardScale(wb.zoom, smoothExpand);
     ctx.font = `450 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
     const expandedW = 288;
     const fullLines = wrapCjkTextCached(ctx, item.node.content, expandedW - 24, 6);
     const linkedSources = resolveNodeLinkedSources(item.node);
     const sourcesBlockH = computeLinkedSourcesBlockHeight(linkedSources.length);
     const whatIfBlockH = 24;
-    const pluginChips = pluginHost?.evaluateCardActionChips(item.node) ?? [];
+    const pluginChips = wb.pluginHost?.evaluateCardActionChips(item.node) ?? [];
     const pluginChipsH = computePluginChipsBlockHeight(pluginChips.length);
     const expandedH = Math.max(
       CARD_H + 18,
@@ -18868,7 +17614,7 @@ function render2DWorkflowScene(
         : isSelected
           ? 1.0
           : Math.max(
-              (hasSelection && SNAP?.highlighted_entity ? 0.12 : 0.18) + item.spotMix * 0.82,
+              (hasSelection && wb.SNAP?.highlighted_entity ? 0.12 : 0.18) + item.spotMix * 0.82,
               smoothExpand,
             )) *
       item.temporalPresence *
@@ -18972,9 +17718,9 @@ function render2DWorkflowScene(
         : "#CBD5E1";
     ctx.font = `500 9.8px "JetBrains Mono", "SF Mono", "PingFang SC", monospace`;
     const activeProjMode2d =
-      SNAP?.projects.find((p) => p.project_id === SNAP?.active_project_id)?.mode ?? "decision_os";
+      wb.SNAP?.projects.find((p) => p.project_id === wb.SNAP?.active_project_id)?.mode ?? "decision_os";
     const resolvedType2d =
-      currentLang === "zh"
+      wb.currentLang === "zh"
         ? resolveChineseNodeTypeLabel(item.node.node_type, activeProjMode2d)
         : item.node.node_type.toUpperCase();
     const typeAndLayer =
@@ -19078,7 +17824,7 @@ function render2DWorkflowScene(
       ctx.restore();
     }
 
-    const nodeDecorators2d = pluginHost?.evaluateNodeDecorators(item.node) ?? [];
+    const nodeDecorators2d = wb.pluginHost?.evaluateNodeDecorators(item.node) ?? [];
     for (const dec of nodeDecorators2d) {
       const badgeText = dec.badgeText ?? dec.badge?.text;
       const badgeAccent = dec.colorHex ?? dec.badge?.accentHex ?? accent;
@@ -19201,20 +17947,20 @@ function render2DWorkflowScene(
     ctx.restore();
     ctx.restore();
   }
-  renderedNodeHitBoxes = nextHitBoxes;
-  renderedSourceChipHitBoxes = nextSourceChipHitBoxes;
-  renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;
-  renderedPluginChipHitBoxes = nextPluginChipHitBoxes;
-  renderedSwimlaneHeaderHitBoxes = nextSwimlaneHeaderHitBoxes;
+  wb.renderedNodeHitBoxes = nextHitBoxes;
+  wb.renderedSourceChipHitBoxes = nextSourceChipHitBoxes;
+  wb.renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;
+  wb.renderedPluginChipHitBoxes = nextPluginChipHitBoxes;
+  wb.renderedSwimlaneHeaderHitBoxes = nextSwimlaneHeaderHitBoxes;
 
-  pluginHost?.drawCanvasOverlays("over-nodes", {
+  wb.pluginHost?.drawCanvasOverlays("over-nodes", {
     ctx,
     mode: "2d",
-    zoom,
-    panX,
-    panY,
+    zoom: wb.zoom,
+    panX: wb.panX,
+    panY: wb.panY,
     animTick,
-    snapshot: SNAP,
+    snapshot: wb.SNAP,
     nodePositions: nodePos2d,
     projectPoint: (wx, wy) => ({ x: wx, y: wy }),
   });
@@ -19234,80 +17980,80 @@ function render3DIsometricSandboxScene(
   activelyDraggedNodeId: string | null = null,
   activelyDraggedTerritoryId: string | null = null,
 ) {
-  if (!SNAP) return;
-  const scrubDate = SNAP.scrubber_timestamp;
+  if (!wb.SNAP) return;
+  const scrubDate = wb.SNAP.scrubber_timestamp;
   const spatialLayout3d = computeProjectSpatialLayout({ mode: "3d" });
   const territories = spatialLayout3d.territories;
-  const rig = activeSandboxCameraRig;
+  const rig = wb.activeSandboxCameraRig;
 
   const getTerritoryScope = (tinfo: TerritoryLayoutInfo) =>
     evaluateCanvasDocScopeItem(
-      canvasScope,
+      wb.canvasScope,
       tinfo.case_id,
       tinfo.rel_path,
-      SNAP!.active_file_path,
-      SNAP!.vault_files,
-      sourceReturnBreadcrumb?.caseId,
+      wb.SNAP!.active_file_path,
+      wb.SNAP!.vault_files,
+      wb.sourceReturnBreadcrumb?.caseId,
     );
 
-  if (canvasScope === "file") {
-    for (const selId of Array.from(selectedNodeIds)) {
-      const sNode = SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === selId);
+  if (wb.canvasScope === "file") {
+    for (const selId of Array.from(wb.selectedNodeIds)) {
+      const sNode = wb.SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === selId);
       if (
         sNode &&
         !evaluateCanvasDocScopeItem(
-          canvasScope,
+          wb.canvasScope,
           sNode.case_id,
           undefined,
-          SNAP.active_file_path,
-          SNAP.vault_files,
-          sourceReturnBreadcrumb?.caseId,
+          wb.SNAP.active_file_path,
+          wb.SNAP.vault_files,
+          wb.sourceReturnBreadcrumb?.caseId,
         ).isSelectable
       ) {
-        selectedNodeIds.delete(selId);
-        pinnedDetailNodeIds.delete(selId);
+        wb.selectedNodeIds.delete(selId);
+        wb.pinnedDetailNodeIds.delete(selId);
       }
     }
-    if (focusedNodeId) {
-      const cleanFocus = focusedNodeId.replace(/^#/, "");
-      const fNode = SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === cleanFocus);
+    if (wb.focusedNodeId) {
+      const cleanFocus = wb.focusedNodeId.replace(/^#/, "");
+      const fNode = wb.SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === cleanFocus);
       if (
         fNode &&
         !evaluateCanvasDocScopeItem(
-          canvasScope,
+          wb.canvasScope,
           fNode.case_id,
           undefined,
-          SNAP.active_file_path,
-          SNAP.vault_files,
-          sourceReturnBreadcrumb?.caseId,
+          wb.SNAP.active_file_path,
+          wb.SNAP.vault_files,
+          wb.sourceReturnBreadcrumb?.caseId,
         ).isSelectable
       ) {
-        const remaining = Array.from(selectedNodeIds);
-        focusedNodeId = remaining.length > 0 ? remaining[remaining.length - 1] : null;
-        focusedChainMode = pinnedDetailNodeIds.size > 0;
+        const remaining = Array.from(wb.selectedNodeIds);
+        wb.focusedNodeId = remaining.length > 0 ? remaining[remaining.length - 1] : null;
+        wb.focusedChainMode = wb.pinnedDetailNodeIds.size > 0;
       }
     }
-    if (hoveredNodeId) {
-      const cleanHover = hoveredNodeId.replace(/^#/, "");
-      const hNode = SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === cleanHover);
+    if (wb.hoveredNodeId) {
+      const cleanHover = wb.hoveredNodeId.replace(/^#/, "");
+      const hNode = wb.SNAP.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === cleanHover);
       if (
         hNode &&
         !evaluateCanvasDocScopeItem(
-          canvasScope,
+          wb.canvasScope,
           hNode.case_id,
           undefined,
-          SNAP.active_file_path,
-          SNAP.vault_files,
-          sourceReturnBreadcrumb?.caseId,
+          wb.SNAP.active_file_path,
+          wb.SNAP.vault_files,
+          wb.sourceReturnBreadcrumb?.caseId,
         ).isSelectable
       ) {
-        hoveredNodeId = null;
+        wb.hoveredNodeId = null;
       }
     }
-    if (hoveredTerritoryId) {
-      const hTerr = territories.get(hoveredTerritoryId);
+    if (wb.hoveredTerritoryId) {
+      const hTerr = territories.get(wb.hoveredTerritoryId);
       if (hTerr && !getTerritoryScope(hTerr).isSelectable) {
-        hoveredTerritoryId = null;
+        wb.hoveredTerritoryId = null;
       }
     }
   }
@@ -19315,19 +18061,19 @@ function render3DIsometricSandboxScene(
   // Normal Click (`!shiftKey`) selects ONLY the clicked node (`selectedNodeIds = {id}`, unpinned detail card).
   // `Shift + Click` (`shiftKey`) performs Multi-Selection (`多选`): adds/toggles nodes in `selectedNodeIds`
   // and pins their expanded detail cards open (`pinnedDetailNodeIds`), NEVER lighting up unselected nodes!
-  const selectedCleanId = focusedNodeId ? focusedNodeId.replace(/^#/, "") : null;
-  const hasSelection = selectedNodeIds.size > 0 || selectedCleanId !== null;
+  const selectedCleanId = wb.focusedNodeId ? wb.focusedNodeId.replace(/^#/, "") : null;
+  const hasSelection = wb.selectedNodeIds.size > 0 || selectedCleanId !== null;
   const isNodeSelected = (cleanId: string) =>
-    selectedNodeIds.has(cleanId) || cleanId === selectedCleanId;
+    wb.selectedNodeIds.has(cleanId) || cleanId === selectedCleanId;
   const spotlightSet = computeActiveSpotlightSet(selectedCleanId);
   const padCfg = getTerritoryPaddingConfig("3d");
 
   const isoProject = (wx: number, wy: number, wz: number) => rig.projectPoint(wx, wy, wz);
   const filteredScene3d = filterAndOverlayCounterfactualScene(
-    SNAP.scene.nodes,
-    SNAP.scene.edges,
-    SNAP.active_branch_id,
-    showAllWhatIfBranches,
+    wb.SNAP.scene.nodes,
+    wb.SNAP.scene.edges,
+    wb.SNAP.active_branch_id,
+    wb.showAllWhatIfBranches,
   );
   const nodeWeightsMap = computeSceneNodeWeights(
     filteredScene3d.renderableNodes,
@@ -19415,8 +18161,8 @@ function render3DIsometricSandboxScene(
     if (!territories.has(territoryKey)) continue;
     const isBranchVisible = shouldShowNodeInBranchView(
       n.branch_id,
-      SNAP.active_branch_id,
-      showAllWhatIfBranches,
+      wb.SNAP.active_branch_id,
+      wb.showAllWhatIfBranches,
     );
     const isReachedAtScrubber =
       isBranchVisible &&
@@ -19445,8 +18191,8 @@ function render3DIsometricSandboxScene(
     const tinfo = territories.get(territoryKey)!;
     const isBranchVisible = shouldShowNodeInBranchView(
       n.branch_id,
-      SNAP?.active_branch_id,
-      showAllWhatIfBranches,
+      wb.SNAP?.active_branch_id,
+      wb.showAllWhatIfBranches,
     );
     const localIdx = territoryCounter.get(territoryKey) ?? 0;
     if (isBranchVisible) {
@@ -19468,18 +18214,18 @@ function render3DIsometricSandboxScene(
     const cleanId = n.node_id.replace(/^#/, "");
     const branchFocus = computeNodeBranchFocusProfile(cleanId, n.branch_id, branchFocusCtx3d);
     const targetAccentHex = lerpHexColor(
-      statusAccentColor(effectiveStatus, n.branch_id, themeTransitionFrom),
+      statusAccentColor(effectiveStatus, n.branch_id, wb.themeTransitionFrom),
       statusAccentColor(effectiveStatus, n.branch_id, theme),
-      themeTransitionMix,
+      wb.themeTransitionMix,
     );
     const temporalKey = `${cleanId}::${n.branch_id}`;
     const temporalState = stepNodeTemporalTransition(
-      nodeTemporalStateMap.get(temporalKey),
+      wb.nodeTemporalStateMap.get(temporalKey),
       isReachedAtScrubber,
       targetAccentHex,
-      lastFrameDt,
+      wb.lastFrameDt,
     );
-    nodeTemporalStateMap.set(temporalKey, temporalState);
+    wb.nodeTemporalStateMap.set(temporalKey, temporalState);
     if (temporalState.presence < 0.012 && !isReachedAtScrubber) {
       return;
     }
@@ -19488,21 +18234,21 @@ function render3DIsometricSandboxScene(
     const slicePulseLift = Math.sin(temporalState.pulse * Math.PI) * 9.5;
     const entranceLift = (1.0 - smoothPresence) * -14.0;
 
-    const isHovered = docScopeState.isSelectable && isReachedAtScrubber && cleanId === hoveredNodeId;
+    const isHovered = docScopeState.isSelectable && isReachedAtScrubber && cleanId === wb.hoveredNodeId;
     const isSelected =
       docScopeState.isSelectable && isReachedAtScrubber && isNodeSelected(cleanId);
     const isShiftPinned =
-      docScopeState.isSelectable && isReachedAtScrubber && pinnedDetailNodeIds.has(cleanId);
+      docScopeState.isSelectable && isReachedAtScrubber && wb.pinnedDetailNodeIds.has(cleanId);
 
     // Item 5: Hovering a single node lifts ONLY that node (`+14px`); selecting lifts `+7px`
-    const curLift = nodeHoverLiftMap.get(`${cleanId}::${n.branch_id}`) ?? 0;
+    const curLift = wb.nodeHoverLiftMap.get(`${cleanId}::${n.branch_id}`) ?? 0;
     const targetLift = isHovered ? 14 : isSelected ? 7 : 0;
     const nextLift = curLift + (targetLift - curLift) * 0.22;
-    nodeHoverLiftMap.set(`${cleanId}::${n.branch_id}`, nextLift);
+    wb.nodeHoverLiftMap.set(`${cleanId}::${n.branch_id}`, nextLift);
 
     // Item 4: Check custom dragged node position first; otherwise use layout algorithm position
     const customKey = getCustomNodePosKey(cleanId, n.branch_id, "3d");
-    const customPos = customNodePosMap.get(customKey);
+    const customPos = wb.customNodePosMap.get(customKey);
     const offset = computeTargetNodeOffsetInTerritory(
       n,
       localIdx,
@@ -19574,14 +18320,14 @@ function render3DIsometricSandboxScene(
     const inSpotlight = docScopeState.isSelectable && (!spotlightSet || spotlightSet.has(cleanId));
     const isHighlightedEntity =
       docScopeState.isSelectable &&
-      Boolean(SNAP?.highlighted_entity && n.content.includes(SNAP.highlighted_entity));
+      Boolean(wb.SNAP?.highlighted_entity && n.content.includes(wb.SNAP.highlighted_entity));
 
-    const prevSpotMix = nodeSpotlightMixMap.get(`3d::${cleanId}::${n.branch_id}`) ?? 1.0;
+    const prevSpotMix = wb.nodeSpotlightMixMap.get(`3d::${cleanId}::${n.branch_id}`) ?? 1.0;
     const targetSpotMix = !docScopeState.isSelectable ? 0.0 : inSpotlight ? 1.0 : 0.0;
     const nextSpotMix = prevSpotMix + (targetSpotMix - prevSpotMix) * 0.20;
-    nodeSpotlightMixMap.set(`3d::${cleanId}::${n.branch_id}`, nextSpotMix);
+    wb.nodeSpotlightMixMap.set(`3d::${cleanId}::${n.branch_id}`, nextSpotMix);
 
-    const prevEmphMix = nodeEmphasisMixMap.get(`3d::${cleanId}::${n.branch_id}`) ?? 0.0;
+    const prevEmphMix = wb.nodeEmphasisMixMap.get(`3d::${cleanId}::${n.branch_id}`) ?? 0.0;
     const baseTargetEmph = isSelected
       ? 1.0
       : isHovered
@@ -19596,9 +18342,9 @@ function render3DIsometricSandboxScene(
       docScopeState.isSelectable ? temporalState.pulse * 0.76 : 0.0,
     );
     const nextEmphMix = prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
-    nodeEmphasisMixMap.set(`3d::${cleanId}::${n.branch_id}`, nextEmphMix);
+    wb.nodeEmphasisMixMap.set(`3d::${cleanId}::${n.branch_id}`, nextEmphMix);
 
-    const prevExpandMix = nodeInfoExpandMap.get(`3d::${cleanId}::${n.branch_id}`) ?? 0.0;
+    const prevExpandMix = wb.nodeInfoExpandMap.get(`3d::${cleanId}::${n.branch_id}`) ?? 0.0;
     const targetExpandMix =
       shouldExpandNodeDetailCard({
         isSelectable: docScopeState.isSelectable,
@@ -19607,18 +18353,18 @@ function render3DIsometricSandboxScene(
         isShiftPinned,
         isHighlightedEntity,
       }) ||
-      (Boolean(SNAP?.highlighted_entity) && isSelected)
+      (Boolean(wb.SNAP?.highlighted_entity) && isSelected)
         ? 1.0
         : 0.0;
     const nextExpandMix = prevExpandMix + (targetExpandMix - prevExpandMix) * 0.20;
-    nodeInfoExpandMap.set(`3d::${cleanId}::${n.branch_id}`, nextExpandMix);
+    wb.nodeInfoExpandMap.set(`3d::${cleanId}::${n.branch_id}`, nextExpandMix);
 
     const isDimmedOtherDoc = docScopeState.isDimmedOtherDoc;
     const visualOpacity = compute3DNodeVisualOpacity({
       isOtherDoc: isDimmedOtherDoc,
       isSelected,
       hasSelection,
-      hasHighlightedEntity: Boolean(SNAP?.highlighted_entity),
+      hasHighlightedEntity: Boolean(wb.SNAP?.highlighted_entity),
       spotMix: nextSpotMix,
       expandMix: nextExpandMix,
       temporalPresence: smoothPresence,
@@ -19661,8 +18407,8 @@ function render3DIsometricSandboxScene(
   });
 
   // World-space center of the current visible viewport
-  const viewCenterWorldX = (getVisibleCanvasCenterX(viewportW) - panX) / zoom;
-  const viewCenterWorldY = (viewportH * 0.48 - panY) / zoom;
+  const viewCenterWorldX = (getVisibleCanvasCenterX(viewportW) - wb.panX) / wb.zoom;
+  const viewCenterWorldY = (viewportH * 0.48 - wb.panY) / wb.zoom;
 
   // ── Layer 1: Draw True 3D Rounded-Slab Territory Islands (Sorted Back-to-Front by 3D View Depth) ──
   const nextTerritoryBoxes: WorldTerritoryHitBox[] = [];
@@ -19742,18 +18488,18 @@ function render3DIsometricSandboxScene(
       centerPt.x - viewCenterWorldX,
       centerPt.y - viewCenterWorldY,
     );
-    const isViewportFocused = centerDist < 520 && zoom >= 0.8;
+    const isViewportFocused = centerDist < 520 && wb.zoom >= 0.8;
     const isTerritoryFocused =
       !isOtherDocDimmed &&
       (bnd.hasFocusedOrHoveredNode ||
-        hoveredTerritoryId === tid ||
+        wb.hoveredTerritoryId === tid ||
         activelyDraggedTerritoryId === tid ||
-        (hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused));
+        (wb.hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused));
 
-    const prevFocus = territoryFocusAlphaMap.get(`3d::${tid}`) ?? 0.15;
+    const prevFocus = wb.territoryFocusAlphaMap.get(`3d::${tid}`) ?? 0.15;
     const targetFocus = isOtherDocDimmed ? 0.0 : isTerritoryFocused ? 1.0 : isActiveDoc ? 0.25 : 0.0;
     const focusAlpha = prevFocus + (targetFocus - prevFocus) * 0.16;
-    territoryFocusAlphaMap.set(`3d::${tid}`, focusAlpha);
+    wb.territoryFocusAlphaMap.set(`3d::${tid}`, focusAlpha);
 
     preparedTerritories.push({
       tid,
@@ -19807,7 +18553,7 @@ function render3DIsometricSandboxScene(
       isSelectable: t.isSelectable,
     });
   }
-  renderedTerritoryHitBoxes = nextTerritoryBoxes;
+  wb.renderedTerritoryHitBoxes = nextTerritoryBoxes;
 
   // Prepare sorted 3D node models and GPU SDF input descriptors
   const sortedModels = Array.from(sandboxNodes.entries())
@@ -19868,7 +18614,7 @@ function render3DIsometricSandboxScene(
       archetypeCode,
       statusRgb: hexToRgb01(accentHex),
       isFocused: !isOtherDoc && isNodeSelected(cleanId),
-      isHovered: !isOtherDoc && hoveredNodeId === cleanId,
+      isHovered: !isOtherDoc && wb.hoveredNodeId === cleanId,
       isStale: item.effectiveStatus === "stale",
       inSpotlight: !isOtherDoc ? item.inSpotlight && branchAlpha >= 0.55 : false,
       emphasisMix: !isOtherDoc
@@ -19887,12 +18633,12 @@ function render3DIsometricSandboxScene(
     pixelWidth: ctx.canvas.width || Math.round(viewportW * dpr),
     pixelHeight: ctx.canvas.height || Math.round(viewportH * dpr),
     dpr,
-    panX,
-    panY,
-    zoom,
+    panX: wb.panX,
+    panY: wb.panY,
+    zoom: wb.zoom,
     theme,
-    prevTheme: themeTransitionFrom,
-    themeMix: themeTransitionMix,
+    prevTheme: wb.themeTransitionFrom,
+    themeMix: wb.themeTransitionMix,
     rig,
     animTick,
     slabs: sdfSlabs,
@@ -19944,15 +18690,15 @@ function render3DIsometricSandboxScene(
         isBeingDragged,
       );
     }
-    if (themeTransitionMix < 0.999 && themeTransitionFrom !== theme) {
+    if (wb.themeTransitionMix < 0.999 && wb.themeTransitionFrom !== theme) {
       const smoothMix =
-        themeTransitionMix * themeTransitionMix * (3.0 - 2.0 * themeTransitionMix);
+        wb.themeTransitionMix * wb.themeTransitionMix * (3.0 - 2.0 * wb.themeTransitionMix);
       if (1.0 - smoothMix > 0.02) {
         ctx.save();
         ctx.globalAlpha = 1.0 - smoothMix;
         drawTerritorySceneProps3D(
           ctx,
-          themeTransitionFrom,
+          wb.themeTransitionFrom,
           t.smoothBnd.minX,
           t.smoothBnd.minY,
           clampedMaxX,
@@ -20005,11 +18751,11 @@ function render3DIsometricSandboxScene(
         const wiDetail = whatIfDetailsByBranch3d.get(branchId);
         const laneFocusProfile = computeNodeBranchFocusProfile("", branchId, branchFocusCtx3d);
         const laneHeaderKey3d = `whatif-lane-3d::${t.tid}::${branchId}`;
-        const isLaneBeingDragged = activelyDraggedSwimlaneKey === laneHeaderKey3d;
+        const isLaneBeingDragged = wb.activelyDraggedSwimlaneKey === laneHeaderKey3d;
         const isLaneHovered =
-          hoveredWhatIfBranchId === branchId ||
-          hoveredSwimlaneHeaderKey === laneHeaderKey3d ||
-          hoveredWhatIfChipKey === laneHeaderKey3d ||
+          wb.hoveredWhatIfBranchId === branchId ||
+          wb.hoveredSwimlaneHeaderKey === laneHeaderKey3d ||
+          wb.hoveredWhatIfChipKey === laneHeaderKey3d ||
           isLaneBeingDragged;
 
         const lx0 = Math.max(t.smoothBnd.minX + 18, laneBnd.minX);
@@ -20141,7 +18887,7 @@ function render3DIsometricSandboxScene(
     }));
 
   const effectiveSelectedCount3d =
-    selectedNodeIds.size > 0 ? selectedNodeIds.size : selectedCleanId ? 1 : 0;
+    wb.selectedNodeIds.size > 0 ? wb.selectedNodeIds.size : selectedCleanId ? 1 : 0;
   const preparedEdges3d: Array<{
     edgeIdx: number;
     drawRank: number;
@@ -20167,7 +18913,7 @@ function render3DIsometricSandboxScene(
     const tClean = e.target_id.replace(/^#/, "");
     if (
       e.branch_id !== "main" &&
-      !shouldShowNodeInBranchView(e.branch_id, SNAP.active_branch_id, showAllWhatIfBranches) &&
+      !shouldShowNodeInBranchView(e.branch_id, wb.SNAP.active_branch_id, wb.showAllWhatIfBranches) &&
       !sandboxNodes.has(`${sClean}::${e.branch_id}`) &&
       !sandboxNodes.has(`${tClean}::${e.branch_id}`)
     ) {
@@ -20186,13 +18932,13 @@ function render3DIsometricSandboxScene(
     const wiEdgeToken = isWhatIf ? getWhatIfBranchVisualToken(e.branch_id) : null;
     const isCrossDoc = s.node.case_id !== tNode.node.case_id;
     const isEdgeOutsideActiveFile =
-      canvasScope === "file" && (!s.isSelectable || !tNode.isSelectable);
+      wb.canvasScope === "file" && (!s.isSelectable || !tNode.isSelectable);
     const isSourceSelected = isNodeSelected(sClean);
     const isTargetSelected = isNodeSelected(tClean);
     const isSourceHovered =
-      !isEdgeOutsideActiveFile && hoveredNodeId !== null && sClean === hoveredNodeId;
+      !isEdgeOutsideActiveFile && wb.hoveredNodeId !== null && sClean === wb.hoveredNodeId;
     const isTargetHovered =
-      !isEdgeOutsideActiveFile && hoveredNodeId !== null && tClean === hoveredNodeId;
+      !isEdgeOutsideActiveFile && wb.hoveredNodeId !== null && tClean === wb.hoveredNodeId;
 
     const edgeSalience = computeEdgeWeightSalience(s.nodeWeight, tNode.nodeWeight);
     const edgeKey = `3d::${sClean}->${tClean}::${e.branch_id}`;
@@ -20220,14 +18966,14 @@ function render3DIsometricSandboxScene(
       backboneWeight: edgeSalience.backboneWeight,
       idleHighlightBoost: edgeSalience.idleHighlightBoost,
       isWhatIf,
-      edgeIntensity: activeEdgeIntensity,
+      edgeIntensity: wb.activeEdgeIntensity,
       sourceNodeWeight: s.nodeWeight,
       targetNodeWeight: tNode.nodeWeight,
-      prevHighlight: edgeHighlightMixMap.get(edgeKey),
-      prevParticle: edgeParticleMixMap.get(edgeKey),
+      prevHighlight: wb.edgeHighlightMixMap.get(edgeKey),
+      prevParticle: wb.edgeParticleMixMap.get(edgeKey),
     });
-    edgeHighlightMixMap.set(edgeKey, edgeProfile.smoothHighlight);
-    edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
+    wb.edgeHighlightMixMap.set(edgeKey, edgeProfile.smoothHighlight);
+    wb.edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
 
     preparedEdges3d.push({
       edgeIdx: rawEdgeIdx,
@@ -20272,8 +19018,8 @@ function render3DIsometricSandboxScene(
 
     const edgeColors = resolveEdgeEndpointColors({
       theme,
-      prevTheme: themeTransitionFrom,
-      themeMix: themeTransitionMix,
+      prevTheme: wb.themeTransitionFrom,
+      themeMix: wb.themeTransitionMix,
       isDimmed: isEdgeOutsideActiveFile,
       isNeg,
       isWhatIf,
@@ -20290,8 +19036,8 @@ function render3DIsometricSandboxScene(
     const startY = s.roofY;
     const endX = tNode.roofX;
     const endY = tNode.roofY;
-    const ctrlCacheKey3D = `${SNAP.active_project_id ?? "default"}::${edgeKey}`;
-    const prevArch3D = edgeSplineControlCache3D.get(ctrlCacheKey3D);
+    const ctrlCacheKey3D = `${wb.SNAP.active_project_id ?? "default"}::${edgeKey}`;
+    const prevArch3D = wb.edgeSplineControlCache3D.get(ctrlCacheKey3D);
     const roofSpline = compute3DElevatedArchSpline({
       sourceId: sClean,
       targetId: tClean,
@@ -20303,15 +19049,15 @@ function render3DIsometricSandboxScene(
       tWy: tNode.wy,
       tWz: tNode.wz,
       tScale3d: tNode.scale3d,
-      algo: activeLayoutAlgo,
+      algo: wb.activeLayoutAlgo,
       isCrossDoc,
       backboneWeight: edgeSalience.backboneWeight,
       obstacles3d: sceneSculptureObstacles3D,
       prevState: prevArch3D,
-      dtSeconds: lastFrameDt,
+      dtSeconds: wb.lastFrameDt,
       projectPoint: (wx, wy, wz) => isoProject(wx, wy, wz),
     });
-    edgeSplineControlCache3D.set(ctrlCacheKey3D, {
+    wb.edgeSplineControlCache3D.set(ctrlCacheKey3D, {
       archLiftZ: roofSpline.archLiftZ,
       lateralShift: roofSpline.lateralShift,
     });
@@ -20542,11 +19288,11 @@ function render3DIsometricSandboxScene(
       isOtherDoc: a[1].isDimmedOtherDoc,
       isSelected: a[1].isSelectable && isNodeSelected(aClean),
       isFocused: a[1].isSelectable && aClean === selectedCleanId,
-      isHovered: a[1].isSelectable && aClean === hoveredNodeId,
+      isHovered: a[1].isSelectable && aClean === wb.hoveredNodeId,
       isHighlightedEntity: Boolean(
         a[1].isSelectable &&
-          SNAP?.highlighted_entity &&
-          a[1].node.content.includes(SNAP.highlighted_entity),
+          wb.SNAP?.highlighted_entity &&
+          a[1].node.content.includes(wb.SNAP.highlighted_entity),
       ),
       inSpotlight: a[1].inSpotlight,
       expandMix: a[1].expandMix,
@@ -20557,11 +19303,11 @@ function render3DIsometricSandboxScene(
       isOtherDoc: b[1].isDimmedOtherDoc,
       isSelected: b[1].isSelectable && isNodeSelected(bClean),
       isFocused: b[1].isSelectable && bClean === selectedCleanId,
-      isHovered: b[1].isSelectable && bClean === hoveredNodeId,
+      isHovered: b[1].isSelectable && bClean === wb.hoveredNodeId,
       isHighlightedEntity: Boolean(
         b[1].isSelectable &&
-          SNAP?.highlighted_entity &&
-          b[1].node.content.includes(SNAP.highlighted_entity),
+          wb.SNAP?.highlighted_entity &&
+          b[1].node.content.includes(wb.SNAP.highlighted_entity),
       ),
       inSpotlight: b[1].inSpotlight,
       expandMix: b[1].expandMix,
@@ -20576,14 +19322,14 @@ function render3DIsometricSandboxScene(
       nodePos3d.set(cleanId, { wx: item.wx, wy: item.wy, wz: item.wz });
     }
   }
-  pluginHost?.drawCanvasOverlays("under-nodes", {
+  wb.pluginHost?.drawCanvasOverlays("under-nodes", {
     ctx,
     mode: "3d",
-    zoom,
-    panX,
-    panY,
+    zoom: wb.zoom,
+    panX: wb.panX,
+    panY: wb.panY,
     animTick,
-    snapshot: SNAP,
+    snapshot: wb.SNAP,
     nodePositions: nodePos3d,
     projectPoint: (wx, wy, wz = 0) => rig.projectPoint(wx, wy, wz),
   });
@@ -20593,9 +19339,9 @@ function render3DIsometricSandboxScene(
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
   const whatIfByPivotMap = resolveWhatIfBranchesByPivot(
-    SNAP.overview.branches ?? [],
-    SNAP.overview.what_if_details,
-    SNAP.scene.nodes,
+    wb.SNAP.overview.branches ?? [],
+    wb.SNAP.overview.what_if_details,
+    wb.SNAP.scene.nodes,
   ).byPivotNodeId;
 
   for (const [, item] of captionModels) {
@@ -20606,21 +19352,21 @@ function render3DIsometricSandboxScene(
     const isEmphasized =
       !isOtherDoc &&
       (isNodeSelected(cleanId) ||
-        hoveredNodeId === cleanId ||
+        wb.hoveredNodeId === cleanId ||
         item.temporalPulse > 0.28 ||
         (Boolean(spotlightSet) && item.inSpotlight));
     const isHighlightedEntity =
       !isOtherDoc &&
-      Boolean(SNAP.highlighted_entity && item.node.content.includes(SNAP.highlighted_entity));
+      Boolean(wb.SNAP.highlighted_entity && item.node.content.includes(wb.SNAP.highlighted_entity));
 
     const smoothExpand = item.expandMix * item.expandMix * (3 - 2 * item.expandMix);
-    const localScale = computeAdaptiveDetailCardScale(zoom, smoothExpand);
+    const localScale = computeAdaptiveDetailCardScale(wb.zoom, smoothExpand);
     ctx.font = `450 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
     const estFullLines = wrapCjkTextCached(ctx, item.node.content, 288 - 24, 6);
     const estLinkedSources = resolveNodeLinkedSources(item.node);
     const estSourcesBlockH = computeLinkedSourcesBlockHeight(estLinkedSources.length);
     const estWhatIfBlockH = 24;
-    const estPluginChips = pluginHost?.evaluateCardActionChips(item.node) ?? [];
+    const estPluginChips = wb.pluginHost?.evaluateCardActionChips(item.node) ?? [];
     const estPluginChipsH = computePluginChipsBlockHeight(estPluginChips.length);
     const estPlateTargetH = Math.max(
       76,
@@ -20703,20 +19449,20 @@ function render3DIsometricSandboxScene(
 
     ctx.restore();
   }
-  renderedNodeHitBoxes = nextHitBoxes;
-  renderedSourceChipHitBoxes = nextSourceChipHitBoxes;
-  renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;
-  renderedPluginChipHitBoxes = nextPluginChipHitBoxes;
-  renderedSwimlaneHeaderHitBoxes = nextSwimlaneHeaderHitBoxes;
+  wb.renderedNodeHitBoxes = nextHitBoxes;
+  wb.renderedSourceChipHitBoxes = nextSourceChipHitBoxes;
+  wb.renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;
+  wb.renderedPluginChipHitBoxes = nextPluginChipHitBoxes;
+  wb.renderedSwimlaneHeaderHitBoxes = nextSwimlaneHeaderHitBoxes;
 
-  pluginHost?.drawCanvasOverlays("over-nodes", {
+  wb.pluginHost?.drawCanvasOverlays("over-nodes", {
     ctx,
     mode: "3d",
-    zoom,
-    panX,
-    panY,
+    zoom: wb.zoom,
+    panX: wb.panX,
+    panY: wb.panY,
     animTick,
-    snapshot: SNAP,
+    snapshot: wb.SNAP,
     nodePositions: nodePos3d,
     projectPoint: (wx, wy, wz = 0) => rig.projectPoint(wx, wy, wz),
   });
@@ -21117,16 +19863,16 @@ function drawMinimalTerritoryCaption3D(
     ? "#52525B"
     : isPrinciple
       ? "#FBBF24"
-      : themeTransitionMix < 0.999 && themeTransitionFrom !== theme
+      : wb.themeTransitionMix < 0.999 && wb.themeTransitionFrom !== theme
         ? lerpHexColor(
-            resolveTerritoryDotColor(themeTransitionFrom),
+            resolveTerritoryDotColor(wb.themeTransitionFrom),
             resolveTerritoryDotColor(theme),
-            themeTransitionMix,
+            wb.themeTransitionMix,
           )
         : resolveTerritoryDotColor(theme);
 
   const isHeaderHovered =
-    !isDimmed && (hoveredTerritoryHeaderId === info.case_id || isBeingDragged);
+    !isDimmed && (wb.hoveredTerritoryHeaderId === info.case_id || isBeingDragged);
   ctx.save();
   ctx.transform(layout.tx, layout.ty, layout.bx, layout.by, layout.originX, layout.originY);
   ctx.globalAlpha = isDimmed ? 0.28 : isHeaderHovered ? 1.0 : 0.68 + focusAlpha * 0.32;
@@ -21462,7 +20208,7 @@ function drawNodeSandboxCaption3D(
   const linkedSources = resolveNodeLinkedSources(item.node);
   const sourcesBlockH = computeLinkedSourcesBlockHeight(linkedSources.length);
   const whatIfBlockH = 24;
-  const pluginChips = pluginHost?.evaluateCardActionChips(item.node) ?? [];
+  const pluginChips = wb.pluginHost?.evaluateCardActionChips(item.node) ?? [];
   const pluginChipsH = computePluginChipsBlockHeight(pluginChips.length);
   const lineH = 16.5;
   const plateTargetH = Math.max(
@@ -21476,7 +20222,7 @@ function drawNodeSandboxCaption3D(
   const curR = 10.5 + (8.0 - 10.5) * smoothExpand;
 
   // Apply zoom-compensating local scale & viewport clamping so expanded details are always crisp
-  const localScale = computeAdaptiveDetailCardScale(zoom, smoothExpand);
+  const localScale = computeAdaptiveDetailCardScale(wb.zoom, smoothExpand);
   const worldCardW = curW * localScale;
   const worldCardH = curH * localScale;
   const clamped = clampExpandedCardBoxInWorld(
@@ -21494,7 +20240,7 @@ function drawNodeSandboxCaption3D(
     ctx.save();
     ctx.strokeStyle = accent;
     ctx.globalAlpha = smoothExpand * 0.48;
-    ctx.lineWidth = Math.max(1, 1.15 / Math.max(0.35, zoom));
+    ctx.lineWidth = Math.max(1, 1.15 / Math.max(0.35, wb.zoom));
     ctx.beginPath();
     ctx.moveTo(bx, by + 6);
     ctx.lineTo(clamped.centerX, clamped.topY);
@@ -21579,9 +20325,9 @@ function drawNodeSandboxCaption3D(
     ctx.fillStyle = "#94A3B8";
     ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", "PingFang SC", monospace`;
     const activeProjMode3d =
-      SNAP?.projects.find((p) => p.project_id === SNAP?.active_project_id)?.mode ?? "decision_os";
+      wb.SNAP?.projects.find((p) => p.project_id === wb.SNAP?.active_project_id)?.mode ?? "decision_os";
     const resolvedType3d =
-      currentLang === "zh"
+      wb.currentLang === "zh"
         ? resolveChineseNodeTypeLabel(item.node.node_type, activeProjMode3d)
         : item.node.node_type.toUpperCase();
     ctx.fillText(
@@ -21715,7 +20461,7 @@ function drawNodeSandboxCaption3D(
       rightOffset -= wtW + 5;
     }
 
-    const nodeDecorators3d = pluginHost?.evaluateNodeDecorators(item.node) ?? [];
+    const nodeDecorators3d = wb.pluginHost?.evaluateNodeDecorators(item.node) ?? [];
     for (const dec of nodeDecorators3d) {
       const badgeText = dec.badgeText ?? dec.badge?.text;
       const badgeAccent = dec.colorHex ?? dec.badge?.color ?? dec.badge?.accentHex ?? "#C084FC";
@@ -21815,8 +20561,8 @@ function drawLowPolySandboxIsland(
 
   const wallBaseHex = isDimmed
     ? "#14141A"
-    : themeTransitionMix < 0.999 && themeTransitionFrom !== theme
-      ? lerpHexColor(resolveWallHex(themeTransitionFrom), resolveWallHex(theme), themeTransitionMix)
+    : wb.themeTransitionMix < 0.999 && wb.themeTransitionFrom !== theme
+      ? lerpHexColor(resolveWallHex(wb.themeTransitionFrom), resolveWallHex(theme), wb.themeTransitionMix)
       : resolveWallHex(theme);
 
   ctx.save();
@@ -21849,8 +20595,8 @@ function drawLowPolySandboxIsland(
   ctx.globalAlpha = basePlateAlpha;
   ctx.fillStyle = isDimmed
     ? "#121218"
-    : themeTransitionMix < 0.999 && themeTransitionFrom !== theme
-      ? lerpHexColor(resolveDeckHex(themeTransitionFrom), resolveDeckHex(theme), themeTransitionMix)
+    : wb.themeTransitionMix < 0.999 && wb.themeTransitionFrom !== theme
+      ? lerpHexColor(resolveDeckHex(wb.themeTransitionFrom), resolveDeckHex(theme), wb.themeTransitionMix)
       : resolveDeckHex(theme);
   traceProjectedRing(topRing);
   ctx.fill();
@@ -22001,12 +20747,12 @@ function drawSandboxGimbalCompass(
   ctx.stroke();
 
   // True 3D Orthonormal CameraRig Basis Axes inside Gimbal
-  const rig = activeSandboxCameraRig;
+  const rig = wb.activeSandboxCameraRig;
   const xVecX = rig.rightAxis[0] * 14;
   const xVecY = rig.screenDownAxis[0] * 14;
   const yVecX = rig.rightAxis[1] * 14;
   const yVecY = rig.screenDownAxis[1] * 14;
-  const zVecY = rig.screenDownAxis[2] * 15 * modeMorph;
+  const zVecY = rig.screenDownAxis[2] * 15 * wb.modeMorph;
 
   ctx.strokeStyle = "#F43F5E";
   ctx.lineWidth = 1.4;
@@ -22027,12 +20773,12 @@ function drawSandboxGimbalCompass(
   ctx.lineTo(gx, gy + zVecY);
   ctx.stroke();
 
-  const degNorm = ((((cameraYaw * 180) / Math.PI) % 360) + 360) % 360;
+  const degNorm = ((((wb.cameraYaw * 180) / Math.PI) % 360) + 360) % 360;
   ctx.fillStyle = "#A1A1AA";
   ctx.font = `600 9px "JetBrains Mono", "SF Mono", monospace`;
   ctx.textAlign = "center";
   ctx.fillText(
-    activeViewMode === "3d" ? `3D ${Math.round(degNorm)}°` : "2D FLOW",
+    wb.activeViewMode === "3d" ? `3D ${Math.round(degNorm)}°` : "2D FLOW",
     gx,
     gy + gr + 11,
   );
@@ -22144,17 +20890,17 @@ function initPureDocumentDrawerInteractions() {
   const topRightToggleBtn = document.getElementById("toggle-right-drawer-btn");
 
   const clearRightDrawerHoverCloseTimer = () => {
-    if (rightDrawerHoverCloseTimer) {
-      clearTimeout(rightDrawerHoverCloseTimer);
-      rightDrawerHoverCloseTimer = null;
+    if (wb.rightDrawerHoverCloseTimer) {
+      clearTimeout(wb.rightDrawerHoverCloseTimer);
+      wb.rightDrawerHoverCloseTimer = null;
     }
   };
 
   const scheduleRightDrawerHoverClose = () => {
     clearRightDrawerHoverCloseTimer();
-    if (!rightDrawerState.hoverOpen || rightDrawerState.hoverClickedInside) return;
-    rightDrawerHoverCloseTimer = setTimeout(() => {
-      rightDrawerHoverCloseTimer = null;
+    if (!wb.rightDrawerState.hoverOpen || wb.rightDrawerState.hoverClickedInside) return;
+    wb.rightDrawerHoverCloseTimer = setTimeout(() => {
+      wb.rightDrawerHoverCloseTimer = null;
       applyRightDrawerState("hover_leave_timeout");
     }, 150);
   };
@@ -22162,13 +20908,13 @@ function initPureDocumentDrawerInteractions() {
   if (topRightToggleBtn) {
     topRightToggleBtn.addEventListener("mouseenter", () => {
       clearRightDrawerHoverCloseTimer();
-      if (!suppressRightDrawerHoverUntilLeave && activeStageMode === "canvas" && canvasDrawerState === "closed") {
+      if (!wb.suppressRightDrawerHoverUntilLeave && wb.activeStageMode === "canvas" && wb.canvasDrawerState === "closed") {
         applyRightDrawerState("hover_enter", false);
       }
       showRightDrawerToggleTooltip();
     });
     topRightToggleBtn.addEventListener("mouseleave", () => {
-      suppressRightDrawerHoverUntilLeave = false;
+      wb.suppressRightDrawerHoverUntilLeave = false;
       hideRightDrawerToggleTooltip();
       scheduleRightDrawerHoverClose();
     });
@@ -22196,7 +20942,7 @@ function initPureDocumentDrawerInteractions() {
       "mousedown",
       () => {
         clearRightDrawerHoverCloseTimer();
-        if (rightDrawerState.hoverOpen) {
+        if (wb.rightDrawerState.hoverOpen) {
           applyRightDrawerState("click_inside");
         }
       },
@@ -22206,7 +20952,7 @@ function initPureDocumentDrawerInteractions() {
       "click",
       () => {
         clearRightDrawerHoverCloseTimer();
-        if (rightDrawerState.hoverOpen) {
+        if (wb.rightDrawerState.hoverOpen) {
           applyRightDrawerState("click_inside");
         }
       },
@@ -22220,14 +20966,14 @@ function initPureDocumentDrawerInteractions() {
         suppressDrawerClick = false;
         return;
       }
-      if (activeStageMode !== "canvas") return;
-      if (canvasDrawerState !== "expanded") {
+      if (wb.activeStageMode !== "canvas") return;
+      if (wb.canvasDrawerState !== "expanded") {
         ev.stopPropagation();
         expandRightDrawer();
         return;
       }
       if (
-        rightDrawerState.expandMode === "temporary" &&
+        wb.rightDrawerState.expandMode === "temporary" &&
         ev.clientX - editorPane.getBoundingClientRect().left <= DRAWER_GRIP_HIT_ZONE
       ) {
         ev.stopPropagation();
@@ -22241,8 +20987,8 @@ function initPureDocumentDrawerInteractions() {
     let dragMoved = false;
 
     const hitDrawerResizeZone = (clientX: number): boolean => {
-      if (activeStageMode !== "canvas") return false;
-      if (canvasDrawerState !== "expanded") return false;
+      if (wb.activeStageMode !== "canvas") return false;
+      if (wb.canvasDrawerState !== "expanded") return false;
       return clientX - editorPane.getBoundingClientRect().left <= DRAWER_GRIP_HIT_ZONE;
     };
 
@@ -22266,12 +21012,12 @@ function initPureDocumentDrawerInteractions() {
       document.body.classList.add("ks-drawer-resizing");
       const nextWidth = Math.max(0, Math.min(canvasDrawerMaxWidth(), dragStartWidth + deltaX));
       const staysExpanded =
-        canvasDrawerState === "expanded" ? nextWidth >= DRAWER_MIN_WIDTH : nextWidth >= DRAWER_EXPAND_AT;
+        wb.canvasDrawerState === "expanded" ? nextWidth >= DRAWER_MIN_WIDTH : nextWidth >= DRAWER_EXPAND_AT;
       if (staysExpanded) {
-        if (canvasDrawerState !== "expanded") expandRightDrawer();
+        if (wb.canvasDrawerState !== "expanded") expandRightDrawer();
         applyCanvasDrawerWidth(nextWidth);
-      } else if (rightDrawerState.expandMode === "temporary") {
-        if (canvasDrawerState !== "closed") closeRightDrawer();
+      } else if (wb.rightDrawerState.expandMode === "temporary") {
+        if (wb.canvasDrawerState !== "closed") closeRightDrawer();
       } else {
         applyCanvasDrawerWidth(DRAWER_MIN_WIDTH);
       }
@@ -22286,7 +21032,7 @@ function initPureDocumentDrawerInteractions() {
       // A finished width drag swallows the click that follows `mouseup`.
       suppressDrawerClick = true;
       saveRightDrawerStateToStorage();
-      requestAnimationFrame(() => editorView?.requestMeasure());
+      requestAnimationFrame(() => wb.editorView?.requestMeasure());
     });
 
     // Highlight the left border only when hovering directly over the 8px left border / drag grip zone.
@@ -22303,7 +21049,7 @@ function initPureDocumentDrawerInteractions() {
       ev.stopPropagation();
       applyCanvasDrawerWidth(DRAWER_DEFAULT_WIDTH);
       saveRightDrawerStateToStorage();
-      requestAnimationFrame(() => editorView?.requestMeasure());
+      requestAnimationFrame(() => wb.editorView?.requestMeasure());
     });
   }
 
@@ -22313,8 +21059,8 @@ function initPureDocumentDrawerInteractions() {
   document.addEventListener(
     "mousedown",
     (ev) => {
-      if (activeStageMode !== "canvas" || canvasDrawerState !== "expanded") return;
-      if (rightDrawerState.expandMode !== "temporary" && !rightDrawerState.hoverOpen) return;
+      if (wb.activeStageMode !== "canvas" || wb.canvasDrawerState !== "expanded") return;
+      if (wb.rightDrawerState.expandMode !== "temporary" && !wb.rightDrawerState.hoverOpen) return;
       const target = ev.target as HTMLElement | null;
       if (!target) return;
       if (editorPane?.contains(target) || topRightToggleBtn?.contains(target)) return;
@@ -22348,7 +21094,7 @@ function initPureDocumentDrawerInteractions() {
   if (fullPreviewBtn) {
     fullPreviewBtn.onclick = (ev) => {
       ev.stopPropagation();
-      if (activeStageMode === "preview") {
+      if (wb.activeStageMode === "preview") {
         expandRightDrawer({ exitPreviewToCanvas: true });
       } else {
         setRightPanelView("doc");
@@ -22379,7 +21125,7 @@ function initLeftSidebarAndRibbonInteractions() {
     clearHoverHideTimer();
     hoverHideTimer = setTimeout(() => {
       hoverHideTimer = null;
-      if (!sidebarPinnedOpen && !isResizingSidebar) {
+      if (!wb.sidebarPinnedOpen && !isResizingSidebar) {
         setSidebarHoverState(false);
       }
     }, 110);
@@ -22399,7 +21145,7 @@ function initLeftSidebarAndRibbonInteractions() {
       const tabId = target.dataset.sidebarTab as SidebarTabId | undefined;
       if (!tabId) return;
       ev.stopPropagation();
-      if (sidebarPinnedOpen && activeSidebarTab === tabId) {
+      if (wb.sidebarPinnedOpen && wb.activeSidebarTab === tabId) {
         setSidebarPinnedState(false);
         suppressHoverUntilLeave = true;
         setSidebarHoverState(false);
@@ -22419,7 +21165,7 @@ function initLeftSidebarAndRibbonInteractions() {
       const tabId = target.dataset.sidebarTab as SidebarTabId | undefined;
       if (!tabId) return;
       clearHoverHideTimer();
-      if (!sidebarPinnedOpen && !suppressHoverUntilLeave) {
+      if (!wb.sidebarPinnedOpen && !suppressHoverUntilLeave) {
         setActiveSidebarTab(tabId, false);
         setSidebarHoverState(true);
       }
@@ -22433,7 +21179,7 @@ function initLeftSidebarAndRibbonInteractions() {
       const related = (ev as MouseEvent).relatedTarget as Node | null;
       if (related && target.contains(related)) return;
       suppressHoverUntilLeave = false;
-      if (!sidebarPinnedOpen) {
+      if (!wb.sidebarPinnedOpen) {
         scheduleHoverHide();
       }
     });
@@ -22442,12 +21188,12 @@ function initLeftSidebarAndRibbonInteractions() {
   if (sidebarEl) {
     sidebarEl.addEventListener("mouseenter", () => {
       clearHoverHideTimer();
-      if (!sidebarPinnedOpen) {
+      if (!wb.sidebarPinnedOpen) {
         setSidebarHoverState(true);
       }
     });
     sidebarEl.addEventListener("mouseleave", () => {
-      if (!sidebarPinnedOpen && !isResizingSidebar) {
+      if (!wb.sidebarPinnedOpen && !isResizingSidebar) {
         scheduleHoverHide();
       }
     });
@@ -22473,7 +21219,7 @@ function initLeftSidebarAndRibbonInteractions() {
       ev.preventDefault();
       ev.stopPropagation();
       setSidebarWidth(SIDEBAR_DEFAULT_WIDTH, true);
-      requestAnimationFrame(() => editorView?.requestMeasure());
+      requestAnimationFrame(() => wb.editorView?.requestMeasure());
     });
 
     window.addEventListener("mousemove", (ev) => {
@@ -22488,8 +21234,8 @@ function initLeftSidebarAndRibbonInteractions() {
       workspaceEl.removeAttribute("data-sidebar-resizing");
       document.body.classList.remove("ks-drawer-resizing");
       saveSidebarStateToStorage();
-      requestAnimationFrame(() => editorView?.requestMeasure());
-      if (!sidebarPinnedOpen) {
+      requestAnimationFrame(() => wb.editorView?.requestMeasure());
+      if (!wb.sidebarPinnedOpen) {
         const sbRect = sidebarEl.getBoundingClientRect();
         const rbRect = ribbonEl?.getBoundingClientRect();
         const insideSidebar =
@@ -22806,8 +21552,6 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     sampleDescEn: "Weave character arcs, canon lore, foreshadowing, and climax scenes without continuity holes",
   },
 ];
-
-let createProjFieldsManuallyEdited = false;
 
 export type ImportedFileCategory =
   | "keystave_case"
@@ -23850,18 +22594,18 @@ export function applyCreateProjectModeSelection(
       cardEl.setAttribute("aria-checked", isSelected ? "true" : "false");
     });
 
-  if (updateSampleInputs && !createProjFieldsManuallyEdited) {
+  if (updateSampleInputs && !wb.createProjFieldsManuallyEdited) {
     const nameInput = document.getElementById("new-proj-name") as HTMLInputElement | null;
     const idInput = document.getElementById("new-proj-id") as HTMLInputElement | null;
     const descInput = document.getElementById("new-proj-desc") as HTMLInputElement | null;
     if (nameInput) {
-      nameInput.value = currentLang === "zh" ? preset.sampleNameZh : preset.sampleNameEn;
+      nameInput.value = wb.currentLang === "zh" ? preset.sampleNameZh : preset.sampleNameEn;
     }
     if (idInput) {
       idInput.value = preset.sampleSlug;
     }
     if (descInput) {
-      descInput.value = currentLang === "zh" ? preset.sampleDescZh : preset.sampleDescEn;
+      descInput.value = wb.currentLang === "zh" ? preset.sampleDescZh : preset.sampleDescEn;
     }
   }
 
@@ -23967,7 +22711,7 @@ if (typeof window !== "undefined") {
     loadCustomNodePositionsFromStorage();
     loadCanvasViewportStateFromStorage();
     loadSidebarStateFromStorage();
-    setActiveSidebarTab(activeSidebarTab, false);
+    setActiveSidebarTab(wb.activeSidebarTab, false);
     window.addEventListener("beforeunload", () => {
       saveCanvasViewportStateToStorage();
     });
@@ -23991,7 +22735,7 @@ if (typeof window !== "undefined") {
 
   // A narrower window can shrink the drag ceiling below the stored width — re-clamp on resize.
   window.addEventListener("resize", () => {
-    applyCanvasDrawerWidth(canvasDrawerWidth);
+    applyCanvasDrawerWidth(wb.canvasDrawerWidth);
   });
 
   // Item 3: Left Sidebar Bottom Settings Button & Settings Modal (`#ks-settings-modal`)
@@ -24003,7 +22747,7 @@ if (typeof window !== "undefined") {
     sidebarSettingsBtn.onclick = () => {
       hideSidebarHoverTooltip();
       syncByokSettingsAndRuntimeUi(true);
-      if (activeSettingsTab === "plugins") {
+      if (wb.activeSettingsTab === "plugins") {
         renderSettingsPluginsManager();
       }
       settingsModal.classList.add("open");
@@ -24123,10 +22867,10 @@ if (typeof window !== "undefined") {
   ) as HTMLSelectElement | null;
   if (edgeIntensitySelect) {
     edgeIntensitySelect.onchange = () => {
-      activeEdgeIntensity = edgeIntensitySelect.value as EdgeIntensityMode;
-      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.55);
+      wb.activeEdgeIntensity = edgeIntensitySelect.value as EdgeIntensityMode;
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.55);
       showToast(
-        edgeIntensitySelect.options[edgeIntensitySelect.selectedIndex]?.text ?? activeEdgeIntensity,
+        edgeIntensitySelect.options[edgeIntensitySelect.selectedIndex]?.text ?? wb.activeEdgeIntensity,
         "EDGES",
       );
     };
@@ -24137,10 +22881,10 @@ if (typeof window !== "undefined") {
   ) as HTMLSelectElement | null;
   if (paddingSelect) {
     paddingSelect.onchange = () => {
-      activeTerritoryPadding = paddingSelect.value as TerritoryPaddingMode;
-      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.45);
+      wb.activeTerritoryPadding = paddingSelect.value as TerritoryPaddingMode;
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.45);
       showToast(
-        paddingSelect.options[paddingSelect.selectedIndex]?.text ?? activeTerritoryPadding,
+        paddingSelect.options[paddingSelect.selectedIndex]?.text ?? wb.activeTerritoryPadding,
         "PADDING",
       );
     };
@@ -24165,16 +22909,16 @@ if (typeof window !== "undefined") {
   const projSelect = document.getElementById("project-select") as HTMLSelectElement | null;
   if (projSelect) {
     projSelect.onchange = async () => {
-      const prevProjId = SNAP?.active_project_id;
+      const prevProjId = wb.SNAP?.active_project_id;
       if (prevProjId) {
         saveCanvasViewportStateToStorage(prevProjId);
       }
       const pid = projSelect.value;
       stopTimelinePlayback();
-      showAllWhatIfBranches = false;
+      wb.showAllWhatIfBranches = false;
       await callIpc("switch_project", { project_id: pid });
       restoreOrFitProjectCanvasViewport(pid);
-      const proj = SNAP?.projects.find((p) => p.project_id === pid);
+      const proj = wb.SNAP?.projects.find((p) => p.project_id === pid);
       showToast(proj?.name ?? pid, "PROJECT");
     };
   }
@@ -24295,7 +23039,7 @@ if (typeof window !== "undefined") {
     pendingBatchImportFiles = append ? [...pendingBatchImportFiles, ...loaded] : loaded;
     syncPendingImportedMdUi();
 
-    if (!createProjFieldsManuallyEdited) {
+    if (!wb.createProjFieldsManuallyEdited) {
       const curMode = newProjModeSelect?.value || "universal_core";
       const plan = planBatchProjectImport(pendingBatchImportFiles, curMode);
       if (newProjNameInput) {
@@ -24338,7 +23082,7 @@ if (typeof window !== "undefined") {
 
   [newProjNameInput, newProjIdInput, newProjDescInput].forEach((inp) => {
     inp?.addEventListener("input", () => {
-      createProjFieldsManuallyEdited = true;
+      wb.createProjFieldsManuallyEdited = true;
     });
   });
 
@@ -24366,7 +23110,7 @@ if (typeof window !== "undefined") {
 
   if (newProjBtn && createProjModal) {
     newProjBtn.onclick = () => {
-      createProjFieldsManuallyEdited = false;
+      wb.createProjFieldsManuallyEdited = false;
       pendingBatchImportFiles = [];
       syncPendingImportedMdUi();
       const curMode = newProjModeSelect?.value || "universal_core";
@@ -24442,7 +23186,7 @@ if (typeof window !== "undefined") {
       syncPendingImportedMdUi();
 
       createProjModal.classList.remove("open");
-      showAllWhatIfBranches = false;
+      wb.showAllWhatIfBranches = false;
       await callIpc("create_project", { project_id, name, mode, description });
 
       if (filesToImport.length > 0) {
@@ -24518,7 +23262,7 @@ if (typeof window !== "undefined") {
     strategy: "overwrite" | "skip_existing",
   ) => {
     closeAiConvertConfirmPopover("confirm");
-    const projId = SNAP?.active_project_id || "default";
+    const projId = wb.SNAP?.active_project_id || "default";
     const itemsToWrite =
       strategy === "skip_existing"
         ? plan.targets.filter((tItem) => !tItem.alreadyExists)
@@ -24635,16 +23379,16 @@ if (typeof window !== "undefined") {
 
   aiConvertBtn?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    const byokReady = isAiConversionReady(SNAP);
+    const byokReady = isAiConversionReady(wb.SNAP);
     if (!byokReady || aiConvertBtn.disabled) {
       closeAiConvertConfirmPopover("close");
       return;
     }
-    const projId = SNAP?.active_project_id || "default";
-    if (SNAP?.active_file_path && SNAP?.active_file_content) {
-      cacheProjectFileContent(projId, SNAP.active_file_path, SNAP.active_file_content);
+    const projId = wb.SNAP?.active_project_id || "default";
+    if (wb.SNAP?.active_file_path && wb.SNAP?.active_file_content) {
+      cacheProjectFileContent(projId, wb.SNAP.active_file_path, wb.SNAP.active_file_content);
     }
-    const plan = evaluateAiConversionPlan(SNAP);
+    const plan = evaluateAiConversionPlan(wb.SNAP);
     activeAiConversionPlan = plan;
     aiConvertPopoverState = stepAiConvertConfirmPopoverState(aiConvertPopoverState, {
       type: "toggle",
@@ -24664,10 +23408,10 @@ if (typeof window !== "undefined") {
     tmpInput.multiple = true;
     tmpInput.accept = ".md,.markdown,.txt,.png,.jpg,.jpeg,.webp,.svg,.pdf,.csv,.json,*/*";
     tmpInput.onchange = async () => {
-      const projId = SNAP?.active_project_id || "default";
-      const activeProj = SNAP?.projects?.find((p) => p.project_id === projId);
+      const projId = wb.SNAP?.active_project_id || "default";
+      const activeProj = wb.SNAP?.projects?.find((p) => p.project_id === projId);
       const mode = activeProj?.mode || "universal_core";
-      const existingPaths = (SNAP?.vault_files ?? []).map((f) => f.rel_path);
+      const existingPaths = (wb.SNAP?.vault_files ?? []).map((f) => f.rel_path);
       const loaded = await readFileListToBatchInput(tmpInput.files);
       if (loaded.length === 0) return;
       const batchPlan = planBatchProjectImport(loaded, mode, existingPaths);
@@ -24678,7 +23422,7 @@ if (typeof window !== "undefined") {
       if (batchPlan.assetFiles.length > 0) {
         registerProjectAssets(projId, batchPlan.assetFiles);
       }
-      activeAiConversionPlan = evaluateAiConversionPlan(SNAP);
+      activeAiConversionPlan = evaluateAiConversionPlan(wb.SNAP);
       renderAiConversionModalTargets(activeAiConversionPlan);
     };
     tmpInput.click();
@@ -24690,10 +23434,10 @@ if (typeof window !== "undefined") {
     tmpInput.multiple = true;
     tmpInput.webkitdirectory = true;
     tmpInput.onchange = async () => {
-      const projId = SNAP?.active_project_id || "default";
-      const activeProj = SNAP?.projects?.find((p) => p.project_id === projId);
+      const projId = wb.SNAP?.active_project_id || "default";
+      const activeProj = wb.SNAP?.projects?.find((p) => p.project_id === projId);
       const mode = activeProj?.mode || "universal_core";
-      const existingPaths = (SNAP?.vault_files ?? []).map((f) => f.rel_path);
+      const existingPaths = (wb.SNAP?.vault_files ?? []).map((f) => f.rel_path);
       const loaded = await readFileListToBatchInput(tmpInput.files);
       if (loaded.length === 0) return;
       const batchPlan = planBatchProjectImport(loaded, mode, existingPaths);
@@ -24704,7 +23448,7 @@ if (typeof window !== "undefined") {
       if (batchPlan.assetFiles.length > 0) {
         registerProjectAssets(projId, batchPlan.assetFiles);
       }
-      activeAiConversionPlan = evaluateAiConversionPlan(SNAP);
+      activeAiConversionPlan = evaluateAiConversionPlan(wb.SNAP);
       renderAiConversionModalTargets(activeAiConversionPlan);
     };
     tmpInput.click();
@@ -24745,7 +23489,7 @@ if (typeof window !== "undefined") {
 
   const renderExportFilePreview = () => {
     if (!exportFileListPreviewEl) return;
-    const pkg = buildProjectExportPackage(SNAP, activeExportScope, getActiveExportOptions());
+    const pkg = buildProjectExportPackage(wb.SNAP, activeExportScope, getActiveExportOptions());
     if (exportSummaryEl) {
       exportSummaryEl.textContent = `${pkg.projectId} · 共导出 ${pkg.files.length} 个文件`;
     }
@@ -24812,9 +23556,9 @@ if (typeof window !== "undefined") {
 
   if (topExportBtn && exportProjModal) {
     topExportBtn.onclick = () => {
-      const projId = SNAP?.active_project_id || "default";
-      if (SNAP?.active_file_path && SNAP?.active_file_content) {
-        cacheProjectFileContent(projId, SNAP.active_file_path, SNAP.active_file_content);
+      const projId = wb.SNAP?.active_project_id || "default";
+      if (wb.SNAP?.active_file_path && wb.SNAP?.active_file_content) {
+        cacheProjectFileContent(projId, wb.SNAP.active_file_path, wb.SNAP.active_file_content);
       }
       syncExportScopeCards(activeExportScope);
       exportProjModal.classList.add("open");
@@ -24824,7 +23568,7 @@ if (typeof window !== "undefined") {
   cancelExportModalBtn?.addEventListener("click", () => exportProjModal?.classList.remove("open"));
 
   copyExportMdBtn?.addEventListener("click", async () => {
-    const exported = buildProjectExportMarkdown(SNAP, activeExportScope, getActiveExportOptions());
+    const exported = buildProjectExportMarkdown(wb.SNAP, activeExportScope, getActiveExportOptions());
     try {
       await navigator.clipboard?.writeText(exported.markdown);
     } catch {
@@ -24835,7 +23579,7 @@ if (typeof window !== "undefined") {
   });
 
   confirmExportBtn?.addEventListener("click", () => {
-    const pkg = buildProjectExportPackage(SNAP, activeExportScope, getActiveExportOptions());
+    const pkg = buildProjectExportPackage(wb.SNAP, activeExportScope, getActiveExportOptions());
     if (typeof document !== "undefined" && typeof Blob !== "undefined" && typeof URL !== "undefined") {
       for (const fileEntry of pkg.files) {
         const blob = new Blob([fileEntry.content], {
@@ -24857,16 +23601,16 @@ if (typeof window !== "undefined") {
 
   // Canvas Scope Toggle + Hover Droplist Select (`全部文档` ⇄ `当前文档`: dims & disables other documents in place)
   const applyCanvasDocScope = (nextScope: CanvasDocScopeMode) => {
-    canvasScope = nextScope;
-    if (canvasScope === "file") {
-      hoveredNodeId = null;
-      hoveredTerritoryId = null;
+    wb.canvasScope = nextScope;
+    if (wb.canvasScope === "file") {
+      wb.hoveredNodeId = null;
+      wb.hoveredTerritoryId = null;
     }
-    cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.38);
+    wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.38);
     syncWorkspaceUi();
     resetCameraViewAndFit(false);
     showToast(
-      canvasScope === "file" ? t("canvas.currentDoc") : t("canvas.allDocs"),
+      wb.canvasScope === "file" ? t("canvas.currentDoc") : t("canvas.allDocs"),
       "SCOPE",
     );
   };
@@ -24874,7 +23618,7 @@ if (typeof window !== "undefined") {
   if (scopeToggleBtn) {
     scopeToggleBtn.onclick = (ev) => {
       ev.stopPropagation();
-      applyCanvasDocScope(toggleCanvasDocScope(canvasScope));
+      applyCanvasDocScope(toggleCanvasDocScope(wb.canvasScope));
     };
   }
   document
@@ -24892,15 +23636,15 @@ if (typeof window !== "undefined") {
   const overviewBtn = document.getElementById("toggle-project-overview-btn");
   const overviewDrawerEl = document.getElementById("project-overview-drawer");
   const clearOverviewHoverCloseTimer = () => {
-    if (overviewHoverCloseTimer) {
-      clearTimeout(overviewHoverCloseTimer);
-      overviewHoverCloseTimer = null;
+    if (wb.overviewHoverCloseTimer) {
+      clearTimeout(wb.overviewHoverCloseTimer);
+      wb.overviewHoverCloseTimer = null;
     }
   };
   const scheduleOverviewHoverClose = () => {
     clearOverviewHoverCloseTimer();
-    overviewHoverCloseTimer = setTimeout(() => {
-      overviewHoverCloseTimer = null;
+    wb.overviewHoverCloseTimer = setTimeout(() => {
+      wb.overviewHoverCloseTimer = null;
       applyProjectOverviewState("hover_leave_timeout");
     }, 130);
   };
@@ -24931,7 +23675,7 @@ if (typeof window !== "undefined") {
     });
   }
   document.addEventListener("mousedown", (ev) => {
-    if (!showProjectOverviewDrawer) return;
+    if (!wb.showProjectOverviewDrawer) return;
     const target = ev.target as Node | null;
     if (
       target &&
@@ -24946,11 +23690,11 @@ if (typeof window !== "undefined") {
   const toggleYamlBtn = document.getElementById("toggle-raw-yaml-btn");
   if (toggleYamlBtn) {
     toggleYamlBtn.onclick = () => {
-      showRawYamlDrawer = !showRawYamlDrawer;
-      toggleYamlBtn.classList.toggle("active", showRawYamlDrawer);
+      wb.showRawYamlDrawer = !wb.showRawYamlDrawer;
+      toggleYamlBtn.classList.toggle("active", wb.showRawYamlDrawer);
       const yamlPre = document.getElementById("obs-raw-yaml-pre");
       if (yamlPre) {
-        yamlPre.style.display = showRawYamlDrawer ? "block" : "none";
+        yamlPre.style.display = wb.showRawYamlDrawer ? "block" : "none";
       }
     };
   }
@@ -25010,7 +23754,7 @@ if (typeof window !== "undefined") {
   if (diffRevertBtn) {
     diffRevertBtn.onclick = async (ev) => {
       ev.stopPropagation();
-      const mutId = activeDiffMutationId;
+      const mutId = wb.activeDiffMutationId;
       closeMutationDiffInDrawer();
       await callIpc("undo_last_mutation", mutId ? { mutation_id: mutId } : {});
       renderWhatIfBottomDock(true);
@@ -25041,14 +23785,14 @@ if (typeof window !== "undefined") {
   if (whatifMainBtn) {
     whatifMainBtn.onclick = async (ev) => {
       ev.stopPropagation();
-      const prevBranch = SNAP?.active_branch_id || "main";
-      const wasShowAll = showAllWhatIfBranches;
+      const prevBranch = wb.SNAP?.active_branch_id || "main";
+      const wasShowAll = wb.showAllWhatIfBranches;
       const prevDetail = getResolvedWhatIfDetails().find((d) => d.branch_id === prevBranch);
       const next = stepWhatIfViewState(
-        { activeBranchId: prevBranch, showAllBranches: showAllWhatIfBranches },
+        { activeBranchId: prevBranch, showAllBranches: wb.showAllWhatIfBranches },
         { type: "switch_main" },
       );
-      showAllWhatIfBranches = next.showAllBranches;
+      wb.showAllWhatIfBranches = next.showAllBranches;
       await callIpc("set_active_branch", {
         branch_id: next.activeBranchId,
         compare_with_main: true,
@@ -25065,19 +23809,19 @@ if (typeof window !== "undefined") {
   if (whatifShowAllBtn) {
     whatifShowAllBtn.onclick = async (ev) => {
       ev.stopPropagation();
-      const prevBranch = SNAP?.active_branch_id || "main";
+      const prevBranch = wb.SNAP?.active_branch_id || "main";
       const next = stepWhatIfViewState(
-        { activeBranchId: prevBranch, showAllBranches: showAllWhatIfBranches },
+        { activeBranchId: prevBranch, showAllBranches: wb.showAllWhatIfBranches },
         { type: "toggle_show_all" },
       );
-      showAllWhatIfBranches = next.showAllBranches;
-      cameraMotionEnergy = Math.max(cameraMotionEnergy, 0.55);
-      if (SNAP?.scene?.nodes) {
-        for (const n of SNAP.scene.nodes) {
+      wb.showAllWhatIfBranches = next.showAllBranches;
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.55);
+      if (wb.SNAP?.scene?.nodes) {
+        for (const n of wb.SNAP.scene.nodes) {
           if (n.branch_id !== "main") {
             const cleanId = n.node_id.replace(/^#/, "");
             const key = `${cleanId}::${n.branch_id}`;
-            const cur = nodeTemporalStateMap.get(key);
+            const cur = wb.nodeTemporalStateMap.get(key);
             if (cur) {
               cur.pulse = 0.9;
             }
@@ -25091,7 +23835,7 @@ if (typeof window !== "undefined") {
         });
       }
       renderWhatIfBottomDock(true);
-      if (showAllWhatIfBranches) {
+      if (wb.showAllWhatIfBranches) {
         focusWhatIfScenarioOnCanvas({ kind: "compare-all" });
       } else if (next.activeBranchId !== "main") {
         focusWhatIfScenarioOnCanvas({ kind: "branch", branchId: next.activeBranchId });
@@ -25099,7 +23843,7 @@ if (typeof window !== "undefined") {
         focusWhatIfScenarioOnCanvas({ kind: "main", fromCompareAll: true });
       }
       showToast(
-        showAllWhatIfBranches ? t("whatif.showAllOnToast") : t("whatif.showAllOffToast"),
+        wb.showAllWhatIfBranches ? t("whatif.showAllOnToast") : t("whatif.showAllOffToast"),
         "WHAT-IF",
       );
     };
@@ -25107,15 +23851,15 @@ if (typeof window !== "undefined") {
   if (whatifActivePill) {
     whatifActivePill.onclick = async (ev) => {
       ev.stopPropagation();
-      const prevBranch = SNAP?.active_branch_id || "main";
-      const wasShowAll = showAllWhatIfBranches;
+      const prevBranch = wb.SNAP?.active_branch_id || "main";
+      const wasShowAll = wb.showAllWhatIfBranches;
       const prevDetail = getResolvedWhatIfDetails().find((d) => d.branch_id === prevBranch);
       const next = stepWhatIfViewState(
-        { activeBranchId: prevBranch, showAllBranches: showAllWhatIfBranches },
+        { activeBranchId: prevBranch, showAllBranches: wb.showAllWhatIfBranches },
         { type: "click_status_pill" },
       );
       if (!next.changed) return;
-      showAllWhatIfBranches = next.showAllBranches;
+      wb.showAllWhatIfBranches = next.showAllBranches;
       if (prevBranch !== next.activeBranchId) {
         await callIpc("set_active_branch", {
           branch_id: next.activeBranchId,
@@ -25190,22 +23934,22 @@ if (typeof window !== "undefined") {
           .replace(/^-+|-+$/g, "") || "counterfactual-1";
       const pivotNodeId =
         whatifPivotSelect?.value ||
-        focusedNodeId ||
-        SNAP?.scene.nodes[0]?.node_id ||
+        wb.focusedNodeId ||
+        wb.SNAP?.scene.nodes[0]?.node_id ||
         "f-101";
       const hypothesis =
         whatifHypothesisInput?.value.trim() ||
-        (currentLang === "zh"
+        (wb.currentLang === "zh"
           ? `围绕 [${pivotNodeId}] 的平行推演假设`
           : `What-If hypothesis anchored on [${pivotNodeId}]`);
       const decisionContent =
         whatifDecisionInput?.value.trim() ||
-        (currentLang === "zh"
+        (wb.currentLang === "zh"
           ? "分阶段签署里程碑协议并保留退路条款"
           : "Sign staged milestone contract with fallback clause");
 
       createWhatIfModal.classList.remove("open");
-      showAllWhatIfBranches = false;
+      wb.showAllWhatIfBranches = false;
       const createdBranchId = `what-if/${slug}`;
       await callIpc("create_what_if_branch", {
         branch_slug: slug,
@@ -25263,7 +24007,7 @@ if (typeof window !== "undefined") {
 
       const branchId = (
         branchInput?.value.trim() ||
-        (SNAP?.active_branch_id !== "main" ? SNAP?.active_branch_id : "") ||
+        (wb.SNAP?.active_branch_id !== "main" ? wb.SNAP?.active_branch_id : "") ||
         ""
       ).trim();
       if (!branchId || branchId === "main") {
@@ -25276,14 +24020,14 @@ if (typeof window !== "undefined") {
       const targetNodeId =
         targetSelect?.value.trim() ||
         detail?.pivot_node_id ||
-        focusedNodeId ||
-        SNAP?.scene.nodes[0]?.node_id ||
+        wb.focusedNodeId ||
+        wb.SNAP?.scene.nodes[0]?.node_id ||
         "f-101";
       const relation = (relationSelect?.value.trim() || "causes") as WhatIfStepRelationKind;
       const nodeType = typeSelect?.value.trim() || "outcome";
       const content =
         contentInput?.value.trim() ||
-        (currentLang === "zh"
+        (wb.currentLang === "zh"
           ? `基于 ${targetNodeId} 的后续推演节点`
           : `Counterfactual step derived from ${targetNodeId}`);
 
@@ -25376,7 +24120,7 @@ if (typeof window !== "undefined") {
     const dateStr = new Date().toISOString().slice(0, 10);
     const fallback = activeDocModalKind === "source" ? `${dateStr}-field-note` : "2026-q4-strategy";
     const slug = sanitizeDocSlug(docSlugInput?.value ?? "", fallback);
-    const projId = SNAP?.active_project_id || "proj-2025-venture";
+    const projId = wb.SNAP?.active_project_id || "proj-2025-venture";
     const prefix = activeDocModalKind === "source" ? "sources" : "cases";
     if (docPathPrefix) {
       docPathPrefix.textContent = `${projId}/${prefix}/`;
@@ -25420,10 +24164,10 @@ if (typeof window !== "undefined") {
       docSourceFields.classList.toggle("open", kind === "source");
     }
 
-    if (docLinkedCaseSelect && SNAP) {
-      const caseFiles = SNAP.vault_files.filter((f) => f.kind === "case");
+    if (docLinkedCaseSelect && wb.SNAP) {
+      const caseFiles = wb.SNAP.vault_files.filter((f) => f.kind === "case");
       const activeCase =
-        caseFiles.find((f) => f.rel_path === SNAP?.active_file_path) ?? caseFiles[0];
+        caseFiles.find((f) => f.rel_path === wb.SNAP?.active_file_path) ?? caseFiles[0];
       docLinkedCaseSelect.innerHTML = caseFiles
         .map(
           (cf) =>
@@ -25437,11 +24181,11 @@ if (typeof window !== "undefined") {
       docSlugManuallyEdited = false;
       const dateStr = new Date().toISOString().slice(0, 10);
       const existingCount =
-        (SNAP?.vault_files.filter((f) => f.kind === kind).length ?? 0) + 1;
+        (wb.SNAP?.vault_files.filter((f) => f.kind === kind).length ?? 0) + 1;
       if (kind === "source") {
         if (docTitleInput) {
           docTitleInput.value =
-            currentLang === "zh"
+            wb.currentLang === "zh"
               ? `${dateStr} 随写与会议原始记录 #${existingCount}`
               : `${dateStr} Field & Meeting Note #${existingCount}`;
         }
@@ -25454,7 +24198,7 @@ if (typeof window !== "undefined") {
       } else {
         if (docTitleInput) {
           docTitleInput.value =
-            currentLang === "zh"
+            wb.currentLang === "zh"
               ? `2026 关键决策与因果复盘 #${existingCount}`
               : `2026 Strategic Case Review #${existingCount}`;
         }
@@ -25498,7 +24242,7 @@ if (typeof window !== "undefined") {
       if (asciiWords.length >= 3) {
         docSlugInput.value = asciiWords.slice(0, 40);
       } else {
-        const count = (SNAP?.vault_files.filter((f) => f.kind === activeDocModalKind).length ?? 0) + 1;
+        const count = (wb.SNAP?.vault_files.filter((f) => f.kind === activeDocModalKind).length ?? 0) + 1;
         docSlugInput.value = `${dateStr}-${activeDocModalKind}-${count}`;
       }
     }
@@ -25528,13 +24272,13 @@ if (typeof window !== "undefined") {
         activeDocModalKind === "source" ? `${dateStr}-field-note` : "2026-q4-strategy";
       const slug = sanitizeDocSlug(docSlugInput?.value ?? "", fallbackSlug);
       const title = docTitleInput?.value.trim() || slug;
-      const projId = SNAP?.active_project_id || "proj-2025-venture";
+      const projId = wb.SNAP?.active_project_id || "proj-2025-venture";
       createDocModal.classList.remove("open");
 
       if (activeDocModalKind === "source") {
         const linkedCaseId =
           docLinkedCaseSelect?.value ||
-          SNAP?.vault_files.find((f) => f.kind === "case")?.id ||
+          wb.SNAP?.vault_files.find((f) => f.kind === "case")?.id ||
           "2025-w-partnership";
         const rawBody = docBodyTextarea?.value.trim();
         await callIpc("create_source_file", {
@@ -25571,7 +24315,7 @@ if (typeof window !== "undefined") {
   const openCmdKBtn = document.getElementById("open-cmdk-btn");
   if (openCmdKBtn) {
     openCmdKBtn.onclick = () => {
-      if (activeStageMode === "preview" && rightPanelView === "agent") {
+      if (wb.activeStageMode === "preview" && wb.rightPanelView === "agent") {
         setStageMode("canvas");
       } else {
         setRightPanelView("agent");
@@ -25586,15 +24330,15 @@ if (typeof window !== "undefined") {
   const aeonDockEl = document.getElementById("aeon-scrubber-dock");
   const bottomDockTabsEl = document.getElementById("bottom-dock-tabs");
   const clearBottomDockHoverCloseTimer = () => {
-    if (bottomDockHoverCloseTimer) {
-      clearTimeout(bottomDockHoverCloseTimer);
-      bottomDockHoverCloseTimer = null;
+    if (wb.bottomDockHoverCloseTimer) {
+      clearTimeout(wb.bottomDockHoverCloseTimer);
+      wb.bottomDockHoverCloseTimer = null;
     }
   };
   const scheduleBottomDockHoverClose = () => {
     clearBottomDockHoverCloseTimer();
-    bottomDockHoverCloseTimer = setTimeout(() => {
-      bottomDockHoverCloseTimer = null;
+    wb.bottomDockHoverCloseTimer = setTimeout(() => {
+      wb.bottomDockHoverCloseTimer = null;
       applyBottomDockOpenState("hover_leave_timeout");
     }, 130);
   };
@@ -25713,21 +24457,21 @@ if (typeof window !== "undefined") {
         closeAiConvertConfirmPopover("close");
       }
     }
-    if (whatIfConfirmPopoverState.isOpen) {
+    if (wb.whatIfConfirmPopoverState.isOpen) {
       const popEl = document.getElementById("whatif-confirm-popover");
       const clickedTrigger = target?.closest("[data-whatif-promote], [data-whatif-discard]");
       if (target && !popEl?.contains(target) && !clickedTrigger) {
         closeWhatIfConfirmPopover("dismiss");
       }
     }
-    if (!bottomDockOpenState.isOpen && !bottomDockOpenState.pinnedByClick) return;
+    if (!wb.bottomDockOpenState.isOpen && !wb.bottomDockOpenState.pinnedByClick) return;
     if (target && aeonDockEl?.contains(target)) {
       return;
     }
     clearBottomDockHoverCloseTimer();
     applyBottomDockOpenState("click_outside");
   });
-  setActiveBottomDockTab(activeBottomDockTab);
+  setActiveBottomDockTab(wb.activeBottomDockTab);
 
   const scrubber = document.getElementById("time-scrubber-input") as HTMLInputElement | null;
   const scrubberLabel = document.getElementById("time-scrubber-label");
@@ -25748,17 +24492,17 @@ if (typeof window !== "undefined") {
   if (scrubberLabel) {
     scrubberLabel.onclick = () => {
       stopTimelinePlayback();
-      applyScrubberIndex(timelinePoints.length - 1, true);
+      applyScrubberIndex(wb.timelinePoints.length - 1, true);
     };
   }
   let isScrubbingTimelineTrack = false;
   const scrubTrackAtClientX = (clientX: number, announceToast: boolean) => {
-    if (!trackWrap || timelinePoints.length === 0) return;
+    if (!trackWrap || wb.timelinePoints.length === 0) return;
     const r = trackWrap.getBoundingClientRect();
     if (r.width <= 0) return;
     const idx = resolveTimelineTickIndexFromRatio(
       (clientX - r.left) / r.width,
-      timelinePoints.length,
+      wb.timelinePoints.length,
     );
     stopTimelinePlayback();
     applyScrubberIndex(idx, announceToast);
@@ -25786,7 +24530,7 @@ if (typeof window !== "undefined") {
   if (prevBtn) {
     prevBtn.onclick = () => {
       stopTimelinePlayback();
-      const cur = scrubber ? Number(scrubber.value) : timelinePoints.length - 1;
+      const cur = scrubber ? Number(scrubber.value) : wb.timelinePoints.length - 1;
       applyScrubberIndex(Math.max(0, cur - 1), true);
     };
   }
@@ -25794,7 +24538,7 @@ if (typeof window !== "undefined") {
     nextBtn.onclick = () => {
       stopTimelinePlayback();
       const cur = scrubber ? Number(scrubber.value) : 0;
-      applyScrubberIndex(Math.min(timelinePoints.length - 1, cur + 1), true);
+      applyScrubberIndex(Math.min(wb.timelinePoints.length - 1, cur + 1), true);
     };
   }
   if (playBtn) {
@@ -25803,10 +24547,10 @@ if (typeof window !== "undefined") {
   if (speedBtn) {
     speedBtn.onclick = () => {
       const speeds = [1.0, 1.5, 2.0];
-      const nextIdx = (speeds.indexOf(timelinePlaybackSpeed) + 1) % speeds.length;
-      timelinePlaybackSpeed = speeds[nextIdx];
-      speedBtn.textContent = `${timelinePlaybackSpeed.toFixed(1)}×`;
-      if (timelinePlaying) {
+      const nextIdx = (speeds.indexOf(wb.timelinePlaybackSpeed) + 1) % speeds.length;
+      wb.timelinePlaybackSpeed = speeds[nextIdx];
+      speedBtn.textContent = `${wb.timelinePlaybackSpeed.toFixed(1)}×`;
+      if (wb.timelinePlaying) {
         stopTimelinePlayback();
         toggleTimelinePlayback();
       }
@@ -25814,7 +24558,7 @@ if (typeof window !== "undefined") {
   }
 
   window.addEventListener("keydown", (ev) => {
-    if (pluginHost && (ev.metaKey || ev.ctrlKey || ev.altKey) && pluginHost.matchAndExecuteShortcut(ev)) {
+    if (wb.pluginHost && (ev.metaKey || ev.ctrlKey || ev.altKey) && wb.pluginHost.matchAndExecuteShortcut(ev)) {
       ev.preventDefault();
       return;
     }
@@ -25829,7 +24573,7 @@ if (typeof window !== "undefined") {
       toggleAgentPanel();
     } else if (mod && ev.key === "\\") {
       ev.preventDefault();
-      if (activeStageMode === "canvas") {
+      if (wb.activeStageMode === "canvas") {
         setRightPanelView("doc");
         setStageMode("preview");
       } else {
@@ -25838,15 +24582,15 @@ if (typeof window !== "undefined") {
     } else if (
       mod &&
       ev.key === "0" &&
-      activeStageMode === "canvas" &&
+      wb.activeStageMode === "canvas" &&
       !(ev.target as HTMLElement | null)?.closest("input, textarea, .cm-editor")
     ) {
       ev.preventDefault();
       resetCameraViewAndFit(true);
     } else if (ev.key === "Escape") {
       hideSidebarHoverTooltip();
-      if (systemTrayUiState.trayMenuOpen) {
-        systemTrayUiState = stepSystemTrayRuntimeState(systemTrayUiState, {
+      if (wb.systemTrayUiState.trayMenuOpen) {
+        wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
           type: "close_tray_menu",
         });
         syncSystemTrayAndLightweightUi();
@@ -25856,15 +24600,15 @@ if (typeof window !== "undefined") {
         closeAiConvertConfirmPopover("close");
         return;
       }
-      if (whatIfConfirmPopoverState.isOpen) {
+      if (wb.whatIfConfirmPopoverState.isOpen) {
         closeWhatIfConfirmPopover("dismiss");
         return;
       }
-      if (showProjectOverviewDrawer) {
+      if (wb.showProjectOverviewDrawer) {
         applyProjectOverviewState("dismiss");
         return;
       }
-      if (bottomDockOpenState.isOpen) {
+      if (wb.bottomDockOpenState.isOpen) {
         clearBottomDockHoverCloseTimer();
         applyBottomDockOpenState("dismiss");
         return;
@@ -25877,19 +24621,19 @@ if (typeof window !== "undefined") {
       if (closeAllKsModals()) {
         return;
       }
-      if (activeStageMode === "preview" && rightPanelView === "agent") {
+      if (wb.activeStageMode === "preview" && wb.rightPanelView === "agent") {
         expandRightDrawer({ exitPreviewToCanvas: true });
         return;
       }
       if (
-        activeStageMode === "canvas" &&
-        canvasDrawerState === "expanded" &&
-        (rightDrawerState.hoverOpen || rightDrawerState.expandMode === "temporary")
+        wb.activeStageMode === "canvas" &&
+        wb.canvasDrawerState === "expanded" &&
+        (wb.rightDrawerState.hoverOpen || wb.rightDrawerState.expandMode === "temporary")
       ) {
         closeRightDrawer();
         return;
       }
-      if (selectedNodeIds.size > 0 || focusedNodeId !== null) {
+      if (wb.selectedNodeIds.size > 0 || wb.focusedNodeId !== null) {
         syncCanvasSelectionState(
           applyCanvasNodeSelection(getCurrentCanvasSelectionState(), null, false),
         );
@@ -25903,10 +24647,46 @@ if (typeof window !== "undefined") {
   startDioramaAndBoardLoop();
   void callIpc("snapshot_state", {});
   setInterval(() => {
-    if (!saveDebounceTimer && !timelinePlaying) {
+    if (!wb.saveDebounceTimer && !wb.timelinePlaying) {
       void callIpc("snapshot_state", {});
     }
   }, 2000);
   });
 }
 
+
+/** Late-bound calls from low layers up into the HUD orchestration layer (see `installWorkbenchHooks`). */
+export interface WorkbenchHooks {
+  /** `callIpc` hands every changed snapshot here right after it became the current snapshot. */
+  onSnapshotApplied(data: RuntimeSnapshot, command: string): void;
+  /** `setRightPanelView("agent")` re-renders the agent panel through this. */
+  renderAgentPanel(): void;
+}
+
+const hooks: WorkbenchHooks = {
+  onSnapshotApplied: () => {},
+  renderAgentPanel: () => {},
+};
+
+/**
+ * IPC and the right drawer shell sit below the modules that render on top of them, so they call
+ * up through these hooks instead of importing them (which would create import cycles).
+ * `browserEntry.ts` installs the real implementations once, at bundle load.
+ */
+export function installWorkbenchHooks(impl: WorkbenchHooks): void {
+  Object.assign(hooks, impl);
+}
+
+/** Everything a freshly applied snapshot triggers: viewport restore, HUD sync, plugin events. */
+function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string): void {
+  if (data.active_project_id && wb.lastRestoredViewportProjectId !== data.active_project_id) {
+    restoreOrFitProjectCanvasViewport(data.active_project_id);
+  }
+  syncWorkspaceUi();
+  if (command === "set_scrubber_timestamp") {
+    wb.pluginHost?.emitTemporalChange(data.scrubber_timestamp ?? "LIVE");
+  }
+  wb.pluginHost?.emitGraphChange(data);
+}
+
+installWorkbenchHooks({ onSnapshotApplied: applySnapshotToWorkspace, renderAgentPanel });

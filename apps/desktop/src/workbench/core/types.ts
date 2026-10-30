@@ -1,0 +1,153 @@
+// Snapshot, layout and HUD types shared across the workbench modules.
+import type { SystemTrayStatusSnapshot, WhatIfBranchDetail } from "../../types.ts";
+
+interface Vec3 {
+  x: number;
+  y: number;
+  z: number;
+}
+
+export interface NodeSpatialLayout {
+  node_id: string;
+  branch_id: string;
+  case_id: string;
+  track: string;
+  layer: number;
+  node_type: string;
+  status: string;
+  mesh_shape: string;
+  event_time: string | null;
+  recorded_at: string;
+  invalidated_at: string | null;
+  content: string;
+  line_number: number;
+  sources?: string[];
+  pos_2d: Vec3;
+  pos_2_5d: Vec3;
+  pos_3d: Vec3;
+}
+
+export interface EdgeCurveLayout {
+  source_id: string;
+  target_id: string;
+  branch_id: string;
+  polarity: string;
+  relation: string;
+}
+
+export interface VaultFileEntry {
+  rel_path: string;
+  id: string;
+  title: string;
+  kind: string;
+}
+
+interface ProjectSummary {
+  project_id: string;
+  name: string;
+  mode: string;
+  description: string;
+  case_count: number;
+  node_count: number;
+  edge_count: number;
+}
+
+export interface RouterSectionSnapshot {
+  enabled?: boolean;
+  provider: string;
+  model: string;
+  models?: string[];
+  base_url: string;
+  /** The host keeps the key; the HUD only sees whether one is stored and a masked hint. */
+  api_key_set?: boolean;
+  api_key_hint?: string;
+  api_key_env: string;
+  override_global?: boolean;
+}
+
+export interface RuntimeSnapshot {
+  active_project_id: string;
+  projects: ProjectSummary[];
+  active_dimension: "2d" | "2.5d" | "3d";
+  active_theme_id: string;
+  active_branch_id: string;
+  show_what_if_overlay: boolean;
+  scrubber_timestamp: string | null;
+  highlighted_entity: string | null;
+  active_file_path: string;
+  active_file_content: string;
+  vault_files: VaultFileEntry[];
+  entity_names: string[];
+  system_tray?: SystemTrayStatusSnapshot;
+  byok?: {
+    byok_configured?: boolean;
+    global_config: RouterSectionSnapshot;
+    project_override_enabled: boolean;
+    project_config: RouterSectionSnapshot;
+    effective_config: RouterSectionSnapshot;
+    api_key_env_present: boolean;
+  };
+  overview: {
+    total_cases: number;
+    active_nodes: number;
+    falsified_nodes: number;
+    stale_nodes: number;
+    total_edges: number;
+    total_principles: number;
+    branches: string[];
+    what_if_details?: WhatIfBranchDetail[];
+    recent_mutations: Array<{
+      mutation_id: string;
+      case_id: string;
+      file_path: string;
+      source_channel: string;
+      summary: string;
+      previous_markdown?: string;
+      undone: boolean;
+      created_at: string;
+    }>;
+  };
+  latest_frame: {
+    frame_time_micros: number;
+    node_count: number;
+    edge_count: number;
+    active_visible_nodes_at_scrubber: number;
+    restored_falsified_nodes_at_scrubber: number;
+  };
+  scene: {
+    nodes: NodeSpatialLayout[];
+    edges: EdgeCurveLayout[];
+  };
+}
+
+export interface TimelineKeyframePoint {
+  date: string | null;
+  label: string;
+  summary: string;
+  factCount: number;
+  noteCount: number;
+  decisionCount: number;
+  falsifiedCount: number;
+  nodeIds: string[];
+}
+
+// ── Comprehensive Multi-Language (i18n) System (`zh` ⇄ `en`) ──
+export type LangCode = "zh" | "en";
+
+export type LayoutAlgorithmId =
+  | "dag_layered"
+  | "chronological"
+  | "radial_hub"
+  | "compact_matrix"
+  | (string & {});
+export type ViewPresetId = "2d_workflow" | "3d_iso" | "3d_low" | "3d_west" | "3d_top";
+export type EdgeIntensityMode = "focus_reactive" | "minimal" | "full";
+export type TerritoryPaddingMode = "spacious" | "standard" | "compact";
+
+// ── Resizable & Collapsible Left Document Sidebar (`#obsidian-sidebar` & `#obsidian-ribbon`) ──
+export type SidebarTabId = "docs" | "entities" | "mutations" | (string & {});
+export type CanvasDocScopeMode = "project" | "file";
+
+export type SettingsModalTabId = "workspace" | "byok" | "mcp" | "plugins";
+export type ByokScopeViewId = "global" | "project";
+export type ByokProjectPolicyId = "inherit" | "custom";

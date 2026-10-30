@@ -1,16 +1,7 @@
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
-import { EditorState, StateEffect, StateField } from "@codemirror/state";
-import {
-  Decoration,
-  type DecorationSet,
-  drawSelection,
-  dropCursor,
-  EditorView,
-  highlightActiveLine,
-  keymap,
-  lineNumbers,
-} from "@codemirror/view";
+import { EditorState } from "@codemirror/state";
+import { drawSelection, dropCursor, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
 import {
   applyWheelZoomImpulse,
   buildRoundedRectPerimeter3D,
@@ -28,13 +19,11 @@ import {
 } from "./codemirrorKeystavePlugin.ts";
 import {
   applySwimlaneDragDelta,
-  computeMarkdownLineDiff,
   computeNodeBranchFocusProfile,
   createInitialWhatIfConfirmPopoverState,
   filterAndOverlayCounterfactualScene,
   type NodeBranchFocusProfile,
   resolveCounterfactualStepRelation,
-  resolveMutationBeforeAfterMarkdown,
   resolveWhatIfBranchesByPivot,
   shouldShowNodeInBranchView,
   stepWhatIfConfirmPopoverState,
@@ -212,6 +201,7 @@ import {
 } from "./workbench/dock/whatIfModel.ts";
 import { applyCanvasDrawerWidth } from "./workbench/drawer/drawerMetrics.ts";
 import { computeDrawerSegSliderStyle, type RightDrawerExpandMode } from "./workbench/drawer/drawerModel.ts";
+import { closeMutationDiffInDrawer, openMutationDiffInDrawer } from "./workbench/drawer/mutationDiff.ts";
 import {
   closeRightDrawer,
   expandRightDrawer,
@@ -222,7 +212,17 @@ import {
   syncRightDrawerToggleBtn,
   syncStageToggleButtons,
 } from "./workbench/drawer/rightDrawer.ts";
+import { type LinkedSourceChipSpec, resolveNodeLinkedSources } from "./workbench/editor/citationModel.ts";
 import { initPureDocumentDrawerInteractions } from "./workbench/editor/documentDrawer.ts";
+import {
+  jumpToEditorLine,
+  newlyWovenLinesField,
+  saveMarkdownNow,
+  setNewlyWovenLinesEffect,
+  setSaveStatus,
+} from "./workbench/editor/editorCore.ts";
+import { renderObsidianPropertiesPanel } from "./workbench/editor/propertiesPanel.ts";
+import { openSourceCitation, renderSourceAndProvenanceBar } from "./workbench/editor/sourceCitations.ts";
 import { getTerritoryPaddingConfig, resolveAdaptive2DEdgePorts } from "./workbench/layout/layoutGeometry.ts";
 import type { AdaptiveEdgePortPair2D, TerritoryLayoutInfo } from "./workbench/layout/layoutTypes.ts";
 import {
@@ -435,6 +435,10 @@ export {
   computeDrawerSegSliderStyle,
 } from "./workbench/drawer/drawerModel.ts";
 export {
+  closeMutationDiffInDrawer,
+  openMutationDiffInDrawer,
+} from "./workbench/drawer/mutationDiff.ts";
+export {
   showRightDrawerToggleTooltip,
   hideRightDrawerToggleTooltip,
   expandRightDrawer,
@@ -445,6 +449,19 @@ export {
   syncDrawerViewSegSlider,
   setRightPanelView,
 } from "./workbench/drawer/rightDrawer.ts";
+export {
+  type LinkedSourceChipSpec,
+  parseSourceCitationSpec,
+  resolveNodeLinkedSources,
+} from "./workbench/editor/citationModel.ts";
+export {
+  setSaveStatus,
+  jumpToEditorLine,
+} from "./workbench/editor/editorCore.ts";
+export {
+  openSourceCitation,
+  extractActiveSourceToCase,
+} from "./workbench/editor/sourceCitations.ts";
 export {
   segmentIntersectsCardBox2D,
   resolveAdaptive2DEdgePorts,
@@ -612,35 +629,6 @@ export function applyLanguage(lang: LangCode) {
   syncDrawerViewSegSlider(false);
   syncBottomDockTabSlider(false);
 }
-
-const setNewlyWovenLinesEffect = StateEffect.define<number[]>();
-const newlyWovenLinesField = StateField.define<DecorationSet>({
-  create() {
-    return Decoration.none;
-  },
-  update(deco, tr) {
-    deco = deco.map(tr.changes);
-    for (const e of tr.effects) {
-      if (e.is(setNewlyWovenLinesEffect)) {
-        const builder: ReturnType<typeof Decoration.line>[] = [];
-        const lineRanges: Array<{ from: number }> = [];
-        for (const lineNum of e.value) {
-          if (lineNum >= 1 && lineNum <= tr.state.doc.lines) {
-            const lineObj = tr.state.doc.line(lineNum);
-            lineRanges.push({ from: lineObj.from });
-            builder.push(Decoration.line({ attributes: { class: "cm-ks-ai-woven-line" } }));
-          }
-        }
-        deco = Decoration.set(
-          lineRanges.map((r, i) => builder[i].range(r.from)),
-          true,
-        );
-      }
-    }
-    return deco;
-  },
-  provide: (f) => EditorView.decorations.from(f),
-});
 let lastLoadedFilePath = "";
 export function getKeystavePluginHost(): KeystavePluginHost | null {
   return wb.pluginHost;
@@ -744,343 +732,6 @@ function applyBottomDockOpenState(action: BottomDockOpenAction) {
 }
 let sidebarMutationExpanded = false;
 let gimbalHitRect = { x: 0, y: 0, r: 30 };
-
-export interface LinkedSourceChipSpec {
-  raw: string;
-  relPath: string;
-  startLine: number | null;
-  endLine: number | null;
-  label: string;
-}
-
-export function parseSourceCitationSpec(raw: string): {
-  relPath: string;
-  startLine: number | null;
-  endLine: number | null;
-  label: string;
-} {
-  const cleaned = raw
-    .trim()
-    .replace(/^(?:-\s*)?@(?:source|引用|来源):\s*/i, "")
-    .trim();
-  const m = cleaned.match(
-    /^(sources\/[^\s"#]+?\.md)(?:#L(\d+)(?:-L?(\d+))?)?(?:\s+"([^"]+)")?/i,
-  );
-  if (!m) {
-    const fallbackPath =
-      cleaned.split(/\s+/)[0]?.split("#")[0] || "sources/2026-06-17-w-meeting.md";
-    return {
-      relPath: fallbackPath,
-      startLine: null,
-      endLine: null,
-      label: fileBaseName(fallbackPath),
-    };
-  }
-  const relPath = m[1];
-  const startLine = m[2] ? Number(m[2]) : null;
-  const endLine = m[3] ? Number(m[3]) : startLine;
-  const rangeSuffix = startLine
-    ? endLine && endLine !== startLine
-      ? ` · L${startLine}-${endLine}`
-      : ` · L${startLine}`
-    : "";
-  const label = m[4] ? `${m[4]}${rangeSuffix}` : `${fileBaseName(relPath)}${rangeSuffix}`;
-  return { relPath, startLine, endLine, label };
-}
-
-export function resolveNodeLinkedSources(node: {
-  sources?: string[];
-  content?: string;
-}): LinkedSourceChipSpec[] {
-  const rawList: string[] = [];
-  if (Array.isArray(node.sources)) {
-    for (const s of node.sources) {
-      const trimmed = (s || "").trim();
-      if (trimmed && !rawList.includes(trimmed)) {
-        rawList.push(trimmed);
-      }
-    }
-  }
-  if (typeof node.content === "string" && node.content.includes("@source:")) {
-    const inlineMatches = node.content.matchAll(
-      /@source:\s*(sources\/[^\s,;)]+(?:\s+"[^"]+")?)/gi,
-    );
-    for (const m of inlineMatches) {
-      const candidate = (m[1] || "").trim();
-      if (candidate && !rawList.includes(candidate)) {
-        rawList.push(candidate);
-      }
-    }
-  }
-  return rawList.map((raw) => ({
-    raw,
-    ...parseSourceCitationSpec(raw),
-  }));
-}
-
-export async function openSourceCitation(rawSourceRef: string, originNodeId?: string) {
-  const spec = parseSourceCitationSpec(rawSourceRef);
-  expandRightDrawer({ view: "doc" });
-  if (!wb.SNAP) return;
-  const currentNodeId = originNodeId ? cleanNodeIdOf(originNodeId) : wb.focusedNodeId;
-  const currentNode = currentNodeId ? findSnapNode(currentNodeId) : undefined;
-
-  if (wb.SNAP.active_file_path.startsWith("cases/")) {
-    wb.sourceReturnBreadcrumb = {
-      caseRelPath: wb.SNAP.active_file_path,
-      caseId: wb.SNAP.active_file_path.replace(/^cases\//, "").replace(/\.md$/, ""),
-      nodeId: currentNodeId ?? "",
-      lineNumber: currentNode?.line_number ?? 1,
-    };
-  } else if (currentNode) {
-    wb.sourceReturnBreadcrumb = {
-      caseRelPath: `cases/${currentNode.case_id}.md`,
-      caseId: currentNode.case_id,
-      nodeId: cleanNodeIdOf(currentNode.node_id),
-      lineNumber: currentNode.line_number,
-    };
-  }
-
-  await callIpc("open_markdown_file", { rel_path: spec.relPath });
-  expandRightDrawer({ view: "doc" });
-
-  if (spec.startLine !== null && wb.editorView) {
-    const doc = wb.editorView.state.doc;
-    const bodyStart = Math.max(1, Math.min(doc.lines, spec.startLine - wb.currentFrontmatterLineCount));
-    const bodyEnd = Math.max(
-      bodyStart,
-      Math.min(doc.lines, (spec.endLine ?? spec.startLine) - wb.currentFrontmatterLineCount),
-    );
-    const highlightLines: number[] = [];
-    for (let l = bodyStart; l <= bodyEnd; l++) {
-      highlightLines.push(l);
-    }
-    const startLineObj = doc.line(bodyStart);
-    const endLineObj = doc.line(bodyEnd);
-    wb.editorView.dispatch({
-      selection: { anchor: startLineObj.from, head: endLineObj.to },
-      effects: [
-        EditorView.scrollIntoView(startLineObj.from, { y: "center" }),
-        setNewlyWovenLinesEffect.of(highlightLines),
-      ],
-    });
-  }
-  showToast(spec.label, "SOURCE");
-}
-
-export async function extractActiveSourceToCase(overrideCaseId?: string) {
-  if (!wb.SNAP) return;
-  const isViewingSource = wb.SNAP.active_file_path.startsWith("sources/");
-  const sourcePath = isViewingSource
-    ? wb.SNAP.active_file_path
-    : (wb.SNAP.vault_files.find((f) => f.kind === "source")?.rel_path ??
-        "sources/2026-06-17-w-meeting.md");
-
-  const caseSelectEl = document.getElementById(
-    "source-extract-case-select",
-  ) as HTMLSelectElement | null;
-  const targetCaseId =
-    overrideCaseId ||
-    caseSelectEl?.value ||
-    wb.sourceReturnBreadcrumb?.caseId ||
-    wb.SNAP.vault_files.find((f) => f.kind === "case")?.id ||
-    "2025-w-partnership";
-
-  let rawExcerpt: string | undefined;
-  let lineRange: string | undefined;
-
-  if (isViewingSource && wb.editorView) {
-    const state = wb.editorView.state;
-    const sel = state.selection.main;
-    if (sel.from !== sel.to) {
-      const selectedText = state.sliceDoc(sel.from, sel.to).trim().replace(/\s+/g, " ");
-      if (selectedText.length > 0) {
-        rawExcerpt = selectedText;
-        const startLine = state.doc.lineAt(sel.from).number + wb.currentFrontmatterLineCount;
-        const endLine = state.doc.lineAt(sel.to).number + wb.currentFrontmatterLineCount;
-        lineRange = startLine === endLine ? `L${startLine}` : `L${startLine}-L${endLine}`;
-      }
-    } else {
-      const curLineObj = state.doc.lineAt(sel.head);
-      const curText = curLineObj.text.trim().replace(/^[-*>]\s*/, "").trim();
-      if (curText.length >= 6 && !curText.startsWith("#")) {
-        rawExcerpt = curText;
-        const fileLine = curLineObj.number + wb.currentFrontmatterLineCount;
-        lineRange = `L${fileLine}`;
-      }
-    }
-  }
-
-  setSaveStatus(t("top.syncing"), "syncing");
-  const snap = await callIpc("extract_from_source_to_case", {
-    source_path: sourcePath,
-    case_id: targetCaseId,
-    raw_excerpt: rawExcerpt,
-    line_range: lineRange,
-  });
-  setSaveStatus(t("top.synced"), "synced");
-
-  const latestMut = snap.overview.recent_mutations[0];
-  const nodeMatch = latestMut?.summary.match(/#([a-z0-9_-]+)/i);
-  const newNodeId = nodeMatch ? nodeMatch[1] : null;
-  if (newNodeId) {
-    wb.focusedNodeId = newNodeId;
-    centerCameraOnNode(newNodeId);
-    const nodeObj = findSnapNode(newNodeId);
-    if (nodeObj) {
-      jumpToEditorLine(nodeObj.line_number, newNodeId, false);
-    }
-  } else if (targetCaseId) {
-    centerCameraOnTerritory(targetCaseId);
-  }
-  showToast(
-    newNodeId
-      ? `#${newNodeId} ← ${fileBaseName(sourcePath)} (${targetCaseId})`
-      : `${fileBaseName(sourcePath)} → ${targetCaseId}`,
-    "EXTRACT",
-  );
-}
-
-function renderSourceAndProvenanceBar(parsedProps?: Record<string, string | string[]>) {
-  const barEl = document.getElementById("source-manuscript-bar");
-  if (!barEl || !wb.SNAP) return;
-
-  const isSourceDoc = wb.SNAP.active_file_path.startsWith("sources/");
-  if (isSourceDoc) {
-    const caseFiles = wb.SNAP.vault_files.filter((f) => f.kind === "case");
-    const linkedCaseProp =
-      typeof parsedProps?.linked_case === "string" ? parsedProps.linked_case : undefined;
-    const defaultCaseId =
-      linkedCaseProp || wb.sourceReturnBreadcrumb?.caseId || caseFiles[0]?.id || "2025-w-partnership";
-
-    const caseOptionsHtml = caseFiles
-      .map(
-        (cf) =>
-          `<option value="${escapeHtml(cf.id)}" ${cf.id === defaultCaseId ? "selected" : ""}>${escapeHtml(cf.title)} (${escapeHtml(cf.id)})</option>`,
-      )
-      .join("");
-
-    const returnBtnHtml = wb.sourceReturnBreadcrumb
-      ? `<button type="button" class="source-return-btn" id="source-return-case-btn" title="${escapeHtml(wb.sourceReturnBreadcrumb.caseRelPath)}">
-          ${Icons.arrowLeft}
-          <span>${escapeHtml(t("doc.returnToCase"))} ${wb.sourceReturnBreadcrumb.nodeId ? `#${escapeHtml(wb.sourceReturnBreadcrumb.nodeId)}` : escapeHtml(fileBaseName(wb.sourceReturnBreadcrumb.caseRelPath))}</span>
-        </button>`
-      : "";
-
-    barEl.className = "source-manuscript-bar mode-source";
-    barEl.style.display = "flex";
-    barEl.innerHTML = `
-      <div class="smb-left">
-        ${returnBtnHtml}
-        <span class="smb-badge">${Icons.sourceNote}<span>${escapeHtml(t("doc.sourceBadge"))}</span></span>
-      </div>
-      <div class="smb-right">
-        <select class="ks-select smb-case-select" id="source-extract-case-select" title="Target Case for Extraction">${caseOptionsHtml}</select>
-        <button type="button" class="ks-btn smb-extract-btn" id="extract-source-to-case-btn">
-          ${Icons.sparkles}
-          <span>${escapeHtml(t("doc.extractToCase"))}</span>
-        </button>
-      </div>
-    `;
-
-    upgradeSelectToCustomSelect(
-      document.getElementById("source-extract-case-select") as HTMLSelectElement | null,
-    );
-
-    const retBtn = document.getElementById("source-return-case-btn");
-    if (retBtn && wb.sourceReturnBreadcrumb) {
-      const crumb = wb.sourceReturnBreadcrumb;
-      retBtn.onclick = async (ev) => {
-        ev.stopPropagation();
-        await callIpc("open_markdown_file", { rel_path: crumb.caseRelPath });
-        if (crumb.nodeId) {
-          wb.focusedNodeId = crumb.nodeId;
-          centerCameraOnNode(crumb.nodeId);
-          jumpToEditorLine(crumb.lineNumber, crumb.nodeId, false);
-        } else if (crumb.caseId) {
-          centerCameraOnTerritory(crumb.caseId);
-        }
-      };
-    }
-
-    const extractBtn = document.getElementById("extract-source-to-case-btn");
-    if (extractBtn) {
-      extractBtn.onclick = (ev) => {
-        ev.stopPropagation();
-        void extractActiveSourceToCase();
-      };
-    }
-    return;
-  }
-
-  // Viewing a structured `cases/*.md` or `principles/*.md` document:
-  // Show clickable `@source` provenance chips for the selected/focused node(s) (or all nodes in this case)
-  const activeCaseStem = wb.SNAP.active_file_path
-    .replace(/^cases\//, "")
-    .replace(/^principles\//, "")
-    .replace(/\.md$/, "");
-  const activeSelIds =
-    wb.selectedNodeIds.size > 0
-      ? Array.from(wb.selectedNodeIds)
-      : wb.focusedNodeId
-        ? [cleanNodeIdOf(wb.focusedNodeId)]
-        : [];
-  const citationEntries: Array<{ nodeId: string; raw: string }> = [];
-
-  for (const selId of activeSelIds) {
-    const selNode = findSnapNode(selId);
-    if (selNode && (selNode.sources?.length ?? 0) > 0) {
-      for (const src of selNode.sources ?? []) {
-        citationEntries.push({ nodeId: cleanNodeIdOf(selNode.node_id), raw: src });
-      }
-    }
-  }
-  if (citationEntries.length === 0) {
-    for (const n of wb.SNAP.scene.nodes) {
-      if (n.branch_id === "main" && n.case_id === activeCaseStem && (n.sources?.length ?? 0) > 0) {
-        for (const src of n.sources ?? []) {
-          citationEntries.push({ nodeId: cleanNodeIdOf(n.node_id), raw: src });
-        }
-      }
-    }
-  }
-
-  if (citationEntries.length === 0) {
-    barEl.style.display = "none";
-    barEl.innerHTML = "";
-    return;
-  }
-
-  const chipsHtml = citationEntries
-    .slice(0, 4)
-    .map((entry) => {
-      const spec = parseSourceCitationSpec(entry.raw);
-      return `<button type="button" class="smb-source-chip" data-source-raw="${escapeHtml(entry.raw)}" data-source-node="${escapeHtml(entry.nodeId)}" title="${escapeHtml(spec.relPath)}">
-        ${Icons.paperclip}
-        <span class="smb-chip-node">#${escapeHtml(entry.nodeId)}</span>
-        <span class="smb-chip-label">${escapeHtml(spec.label)}</span>
-      </button>`;
-    })
-    .join("");
-
-  barEl.className = "source-manuscript-bar mode-provenance";
-  barEl.style.display = "flex";
-  barEl.innerHTML = `
-    <span class="smb-prov-title">${Icons.sourceNote}<span>${escapeHtml(t("doc.sourceCitations"))}</span></span>
-    <div class="smb-chip-list">${chipsHtml}</div>
-  `;
-
-  barEl.querySelectorAll<HTMLElement>(".smb-source-chip").forEach((chip) => {
-    chip.onclick = (ev) => {
-      ev.stopPropagation();
-      const raw = chip.dataset.sourceRaw ?? "";
-      const nid = chip.dataset.sourceNode;
-      if (raw) {
-        void openSourceCitation(raw, nid);
-      }
-    };
-  });
-}
 
 function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
   const startState = EditorState.create({
@@ -1205,113 +856,6 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
   });
 }
 
-async function saveMarkdownNow(relPath: string, fullMarkdownContent: string) {
-  setSaveStatus(t("top.syncing"), "syncing");
-  const t0 = performance.now();
-  wb.lastLoadedFullContent = fullMarkdownContent;
-  await callIpc("save_markdown_file", { rel_path: relPath, content: fullMarkdownContent });
-  const elapsed = (performance.now() - t0).toFixed(1);
-  setSaveStatus(`${t("top.synced")} · ${elapsed}ms`, "synced");
-}
-
-let saveSpinStopTimer: ReturnType<typeof setTimeout> | null = null;
-
-export function setSaveStatus(text: string, state?: "synced" | "syncing" | "editing") {
-  const resolvedState: "synced" | "syncing" | "editing" =
-    state ??
-    (text === t("top.syncing") || text.toLowerCase().includes("syncing") || text.includes("同步中")
-      ? "syncing"
-      : text === t("top.editing") || text.toLowerCase().includes("editing") || text.includes("编辑中")
-        ? "editing"
-        : "synced");
-  const badgeEl = document.getElementById("save-status-badge");
-  if (badgeEl) {
-    badgeEl.setAttribute("data-sync-state", resolvedState);
-    if (resolvedState === "syncing" || resolvedState === "editing") {
-      if (saveSpinStopTimer) {
-        clearTimeout(saveSpinStopTimer);
-        saveSpinStopTimer = null;
-      }
-      badgeEl.setAttribute("data-sync-spinning", "true");
-    } else if (badgeEl.getAttribute("data-sync-spinning") === "true") {
-      if (saveSpinStopTimer) {
-        clearTimeout(saveSpinStopTimer);
-      }
-      saveSpinStopTimer = setTimeout(() => {
-        badgeEl.removeAttribute("data-sync-spinning");
-        saveSpinStopTimer = null;
-      }, 650);
-    }
-  }
-  const textEl = document.getElementById("save-status-text");
-  if (textEl) {
-    textEl.textContent = text;
-  } else if (badgeEl) {
-    badgeEl.textContent = text;
-  }
-}
-
-function renderObsidianPropertiesPanel(fullMarkdown: string) {
-  const parsed = splitMarkdownFrontmatterAndBody(fullMarkdown);
-  wb.currentRawFrontmatterBlock = parsed.rawFrontmatterBlock;
-  wb.currentFrontmatterLineCount = parsed.frontmatterLineCount;
-
-  const titleEl = document.getElementById("obs-doc-title");
-  if (titleEl) {
-    titleEl.textContent = parsed.title;
-  }
-
-  const propsGridEl = document.getElementById("obs-properties-grid");
-  if (propsGridEl) {
-    const entries = Object.entries(parsed.properties).filter(([k]) => k !== "title");
-    if (entries.length === 0) {
-      propsGridEl.innerHTML = "";
-    } else {
-      propsGridEl.innerHTML = entries
-        .map(([key, val]) => {
-          if (key === "tags" && Array.isArray(val)) {
-            const tagsHtml = val
-              .map((tagVal) => `<span class="obs-tag-pill">${escapeHtml(tagVal)}</span>`)
-              .join("");
-            return `<div class="obs-prop-row">
-              <span class="obs-prop-key">${Icons.tag}<span>tags</span></span>
-              <div class="obs-prop-val">${tagsHtml}</div>
-            </div>`;
-          }
-          if (key === "status") {
-            const s = String(val);
-            return `<div class="obs-prop-row">
-              <span class="obs-prop-key">${Icons.activity}<span>status</span></span>
-              <div class="obs-prop-val"><span class="obs-status-badge obs-status-${escapeHtml(s)}"><i class="obs-status-dot"></i>${escapeHtml(s)}</span></div>
-            </div>`;
-          }
-          if (key === "summary") {
-            return `<div class="obs-prop-row obs-prop-summary-row">
-              <span class="obs-prop-key">${Icons.alignLeft}<span>summary</span></span>
-              <div class="obs-prop-val obs-prop-summary" title="${escapeHtml(String(val))}">${escapeHtml(String(val))}</div>
-            </div>`;
-          }
-          return `<div class="obs-prop-row">
-            <span class="obs-prop-key">${Icons.hash}<span>${escapeHtml(key)}</span></span>
-            <div class="obs-prop-val obs-prop-mono">${escapeHtml(Array.isArray(val) ? val.join(", ") : val)}</div>
-          </div>`;
-        })
-        .join("");
-    }
-  }
-
-  const rawYamlPre = document.getElementById("obs-raw-yaml-pre");
-  if (rawYamlPre) {
-    rawYamlPre.textContent = parsed.rawFrontmatterBlock.trim();
-    rawYamlPre.style.display =
-      wb.showRawYamlDrawer && parsed.rawFrontmatterBlock ? "block" : "none";
-  }
-
-  renderSourceAndProvenanceBar(parsed.properties);
-
-  return parsed.bodyMarkdown;
-}
-
 export async function selectNodeOnCanvas(
   caseId: string,
   fileLineNumber: number,
@@ -1346,34 +890,6 @@ export async function selectNodeOnCanvas(
 
 export async function jumpToNodeInProject(caseId: string, fileLineNumber: number, nodeId: string) {
   await selectNodeOnCanvas(caseId, fileLineNumber, nodeId, false);
-}
-
-export function jumpToEditorLine(fileLineNumber: number, nodeId?: string, focusEditor = false) {
-  if (!wb.editorView) return;
-  const doc = wb.editorView.state.doc;
-  const bodyLine = Math.max(1, fileLineNumber - wb.currentFrontmatterLineCount);
-  const clampedLine = Math.max(1, Math.min(doc.lines, bodyLine));
-  const lineObj = doc.line(clampedLine);
-
-  wb.editorView.dispatch({
-    selection: { anchor: lineObj.from, head: lineObj.to },
-    effects: [
-      EditorView.scrollIntoView(lineObj.from, { y: "center" }),
-      setNewlyWovenLinesEffect.of([clampedLine]),
-    ],
-  });
-  if (focusEditor || wb.activeStageMode === "preview" || wb.canvasDrawerState === "expanded") {
-    wb.editorView.focus();
-  }
-
-  if (nodeId) {
-    const cleanId = nodeId.replace(/^#/, "");
-    wb.focusedNodeId = cleanId;
-    const statusEl = document.getElementById("cursor-node-indicator");
-    if (statusEl) {
-      statusEl.textContent = `#${cleanId} · L${fileLineNumber}`;
-    }
-  }
 }
 
 function findVaultFileForCaseId(caseId: string): VaultFileEntry | undefined {
@@ -1822,122 +1338,6 @@ function stopTimelinePlayback() {
     timelinePlayTimer = null;
   }
   updatePlayButtonUi();
-}
-
-export function closeMutationDiffInDrawer() {
-  wb.activeDiffMutationId = null;
-  const docViewEl = document.querySelector<HTMLElement>(".drawer-view-doc");
-  if (docViewEl) {
-    docViewEl.setAttribute("data-diff-open", "false");
-  }
-  document
-    .querySelectorAll<HTMLElement>("#sidebar-mutation-list .mutation-card")
-    .forEach((card) => card.classList.remove("active-diff"));
-}
-
-export async function openMutationDiffInDrawer(mutationId: string) {
-  if (!wb.SNAP) return;
-  let recentMuts = wb.SNAP.overview.recent_mutations ?? [];
-  let mut = recentMuts.find((m) => m.mutation_id === mutationId);
-  if (!mut) return;
-
-  if (mut.file_path && mut.file_path !== wb.SNAP.active_file_path) {
-    await callIpc("open_markdown_file", { rel_path: mut.file_path });
-    recentMuts = wb.SNAP.overview.recent_mutations ?? [];
-    mut = recentMuts.find((m) => m.mutation_id === mutationId) ?? mut;
-  }
-
-  wb.activeDiffMutationId = mutationId;
-  const currentFileMarkdown =
-    (mut.file_path ? wb.fileContentByRelPathCache.get(mut.file_path) : undefined) ??
-    wb.SNAP.active_file_content ??
-    "";
-  const { beforeMarkdown, afterMarkdown } = resolveMutationBeforeAfterMarkdown(
-    mutationId,
-    recentMuts,
-    mut.file_path || wb.SNAP.active_file_path,
-    currentFileMarkdown,
-  );
-  const diff = computeMarkdownLineDiff(beforeMarkdown, afterMarkdown);
-
-  const docViewEl = document.querySelector<HTMLElement>(".drawer-view-doc");
-  if (docViewEl) {
-    docViewEl.setAttribute("data-diff-open", "true");
-  }
-
-  const titleEl = document.getElementById("diff-mut-title");
-  if (titleEl) {
-    titleEl.textContent = mut.summary;
-    titleEl.title = mut.summary;
-  }
-  const metaEl = document.getElementById("diff-mut-meta");
-  if (metaEl) {
-    const projId = wb.SNAP.active_project_id || "proj-2025-venture";
-    metaEl.textContent = `${projId}/${mut.file_path} · ${mut.source_channel} · ${mut.created_at}`;
-  }
-  const statsEl = document.getElementById("diff-mut-stats");
-  if (statsEl) {
-    statsEl.textContent = `+${diff.addedCount} / -${diff.removedCount}`;
-  }
-
-  const bodyEl = document.getElementById("doc-mutation-diff-body");
-  if (bodyEl) {
-    bodyEl.innerHTML = diff.lines
-      .map((ln) => {
-        const cls =
-          ln.kind === "add"
-            ? "diff-line-add"
-            : ln.kind === "del"
-              ? "diff-line-del"
-              : "diff-line-ctx";
-        const sign = ln.kind === "add" ? "+" : ln.kind === "del" ? "-" : " ";
-        return `<div class="diff-line ${cls}">
-          <span class="diff-line-num">${ln.oldLine ?? ""}</span>
-          <span class="diff-line-num">${ln.newLine ?? ""}</span>
-          <span class="diff-line-sign">${sign}</span>
-          <span class="diff-line-text">${escapeHtml(ln.text || " ")}</span>
-        </div>`;
-      })
-      .join("");
-
-    requestAnimationFrame(() => {
-      const firstChanged = bodyEl.querySelector<HTMLElement>(".diff-line-add, .diff-line-del");
-      if (firstChanged) {
-        firstChanged.scrollIntoView({ block: "center" });
-      }
-    });
-  }
-
-  document
-    .querySelectorAll<HTMLElement>("#sidebar-mutation-list .mutation-card")
-    .forEach((card) => {
-      card.classList.toggle("active-diff", card.dataset.mutId === mutationId);
-    });
-
-  expandRightDrawer({ view: "doc", exitPreviewToCanvas: wb.activeStageMode === "preview" });
-
-  // Focus the canvas camera on the mutated what-if branch, node, or territory
-  const branchMatch = mut.summary.match(/(what-if\/[a-z0-9\u4e00-\u9fa5_-]+)/i);
-  const nodeMatch = mut.summary.match(/#([a-z0-9_-]+)/i);
-  if (
-    branchMatch &&
-    (wb.SNAP?.active_branch_id === branchMatch[1] || wb.showAllWhatIfBranches)
-  ) {
-    focusWhatIfScenarioOnCanvas({
-      kind: "branch",
-      branchId: branchMatch[1],
-      pivotNodeId: nodeMatch ? nodeMatch[1] : undefined,
-    });
-    wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.72);
-  } else if (nodeMatch) {
-    const cleanId = nodeMatch[1].replace(/^#/, "");
-    setSingleCanvasNodeSelection(cleanId, false);
-    centerCameraOnNode(cleanId);
-    wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.72);
-  } else if (mut.case_id) {
-    centerCameraOnTerritory(mut.case_id);
-    wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.55);
-  }
 }
 
 let lastWhatIfDockSignature = "";

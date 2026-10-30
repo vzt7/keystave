@@ -1,0 +1,144 @@
+// Document-level input: outside-click dismissal and global keyboard shortcuts.
+import { toggleAgentPanel } from "./agent/agentPanel.ts";
+import { renderAgentContextBar } from "./agent/agentRender.ts";
+import { resetCameraViewAndFit } from "./canvas/cameraFocus.ts";
+import {
+  applyCanvasNodeSelection,
+  getCurrentCanvasSelectionState,
+  syncCanvasSelectionState,
+} from "./canvas/selection.ts";
+import { hideSidebarHoverTooltip } from "./core/dom.ts";
+import { closeAllKsModals } from "./core/modals.ts";
+import { wb } from "./core/state.ts";
+import { applyBottomDockOpenState } from "./dock/bottomDock.ts";
+import { clearBottomDockHoverCloseTimer } from "./dock/bottomDockControls.ts";
+import { closeWhatIfConfirmPopover } from "./dock/whatIfDock.ts";
+import {
+  closeRightDrawer,
+  expandRightDrawer,
+  setRightPanelView,
+  setStageMode,
+} from "./drawer/rightDrawer.ts";
+import { renderSourceAndProvenanceBar } from "./editor/sourceCitations.ts";
+import { applyProjectOverviewState } from "./overview/projectOverview.ts";
+import type { AiConvertPopoverHandle } from "./project/aiConvertModal.ts";
+import { syncSystemTrayAndLightweightUi } from "./tray/systemTray.ts";
+import { stepSystemTrayRuntimeState } from "./tray/trayModel.ts";
+
+/** Clicking outside closes the AI-convert popover, the what-if confirmation and the bottom dock. */
+export function wireOutsideClickDismissal(aiConvert: AiConvertPopoverHandle): void {
+  const aeonDockEl = document.getElementById("aeon-scrubber-dock");
+  document.addEventListener("mousedown", (ev) => {
+    const target = ev.target as HTMLElement | null;
+    if (aiConvert.isOpen()) {
+      const clickedAiTrigger = target?.closest("#ai-convert-sources-btn");
+      if (target && !aiConvert.contains(target) && !clickedAiTrigger) {
+        aiConvert.close("close");
+      }
+    }
+    if (wb.whatIfConfirmPopoverState.isOpen) {
+      const popEl = document.getElementById("whatif-confirm-popover");
+      const clickedTrigger = target?.closest("[data-whatif-promote], [data-whatif-discard]");
+      if (target && !popEl?.contains(target) && !clickedTrigger) {
+        closeWhatIfConfirmPopover("dismiss");
+      }
+    }
+    if (!wb.bottomDockOpenState.isOpen && !wb.bottomDockOpenState.pinnedByClick) return;
+    if (target && aeonDockEl?.contains(target)) {
+      return;
+    }
+    clearBottomDockHoverCloseTimer();
+    applyBottomDockOpenState("click_outside");
+  });
+}
+
+/** Global keyboard shortcuts: plugin shortcuts, Cmd+K / Cmd+J, Cmd+\, Cmd+0 and layered Esc. */
+export function wireGlobalShortcuts(aiConvert: AiConvertPopoverHandle): void {
+  const canvasHelpBtn = document.getElementById("canvas-help-btn");
+  const canvasHelpPopover = document.getElementById("canvas-help-popover");
+  window.addEventListener("keydown", (ev) => {
+    if (wb.pluginHost && (ev.metaKey || ev.ctrlKey || ev.altKey) && wb.pluginHost.matchAndExecuteShortcut(ev)) {
+      ev.preventDefault();
+      return;
+    }
+    const mod = ev.metaKey || ev.ctrlKey;
+    if (mod && ev.key.toLowerCase() === "k") {
+      ev.preventDefault();
+      // `Cmd+K` toggles (mirrors `#cmd-k-trigger-btn`): a second press must dismiss the panel,
+      // never leave it stuck open with no keyboard way out.
+      toggleAgentPanel();
+    } else if (mod && ev.key.toLowerCase() === "j") {
+      ev.preventDefault();
+      toggleAgentPanel();
+    } else if (mod && ev.key === "\\") {
+      ev.preventDefault();
+      if (wb.activeStageMode === "canvas") {
+        setRightPanelView("doc");
+        setStageMode("preview");
+      } else {
+        setStageMode("canvas");
+      }
+    } else if (
+      mod &&
+      ev.key === "0" &&
+      wb.activeStageMode === "canvas" &&
+      !(ev.target as HTMLElement | null)?.closest("input, textarea, .cm-editor")
+    ) {
+      ev.preventDefault();
+      resetCameraViewAndFit(true);
+    } else if (ev.key === "Escape") {
+      hideSidebarHoverTooltip();
+      if (wb.systemTrayUiState.trayMenuOpen) {
+        wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
+          type: "close_tray_menu",
+        });
+        syncSystemTrayAndLightweightUi();
+        return;
+      }
+      if (aiConvert.isOpen()) {
+        aiConvert.close("close");
+        return;
+      }
+      if (wb.whatIfConfirmPopoverState.isOpen) {
+        closeWhatIfConfirmPopover("dismiss");
+        return;
+      }
+      if (wb.showProjectOverviewDrawer) {
+        applyProjectOverviewState("dismiss");
+        return;
+      }
+      if (wb.bottomDockOpenState.isOpen) {
+        clearBottomDockHoverCloseTimer();
+        applyBottomDockOpenState("dismiss");
+        return;
+      }
+      if (canvasHelpPopover?.classList.contains("open")) {
+        canvasHelpPopover.classList.remove("open");
+        canvasHelpBtn?.classList.remove("active");
+        return;
+      }
+      if (closeAllKsModals()) {
+        return;
+      }
+      if (wb.activeStageMode === "preview" && wb.rightPanelView === "agent") {
+        expandRightDrawer({ exitPreviewToCanvas: true });
+        return;
+      }
+      if (
+        wb.activeStageMode === "canvas" &&
+        wb.canvasDrawerState === "expanded" &&
+        (wb.rightDrawerState.hoverOpen || wb.rightDrawerState.expandMode === "temporary")
+      ) {
+        closeRightDrawer();
+        return;
+      }
+      if (wb.selectedNodeIds.size > 0 || wb.focusedNodeId !== null) {
+        syncCanvasSelectionState(
+          applyCanvasNodeSelection(getCurrentCanvasSelectionState(), null, false),
+        );
+        renderSourceAndProvenanceBar();
+        renderAgentContextBar();
+      }
+    }
+  });
+}

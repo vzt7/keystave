@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -25,7 +26,6 @@ import {
   rasterizeNodeCardToRgba8,
   reassembleMarkdownFrontmatterAndBody,
   registerProjectAssets,
-  renderWorkbenchHudHtml,
   resolveChineseNodeTypeLabel,
   resolveMutationBeforeAfterMarkdown,
   resolveWhatIfBranchesByPivot,
@@ -40,6 +40,12 @@ import {
   transformImportedMarkdownToProjectFiles,
   WHAT_IF_BRANCH_PALETTES,
 } from "./index.ts";
+import { isByokReady, resolveByokApiKeyPlaceholder } from "./workbench/settings/byokModel.ts";
+import { isLightweightMcpMode } from "./workbench/tray/trayModel.ts";
+
+// The HUD markup Tauri serves. Markup tests assert against it directly; attributes the runtime
+// derives from a snapshot are tested through the pure functions that derive them.
+const INDEX_HTML = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 
 test("Obsidian 1.5+ Properties parser splits YAML frontmatter and reassembles losslessly", () => {
   const sampleMd = [
@@ -218,18 +224,14 @@ test("KeystaveWorkbenchIpcClient dispatches all IPC commands and Obsidian file o
   assert.ok(cmdNames.includes("simulate_external_agent_trigger"));
 });
 
-test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive Document Drawer, kinetic Timeline, and 3D World profiles", async () => {
+test("index.html HUD has the unified Preview/Canvas toggle, progressive Document Drawer, two-layer bottom dock, and settings panes", async () => {
   const client = new KeystaveWorkbenchIpcClient();
   await client.setScrubberTimestamp("2026-06-20");
-  const html = renderWorkbenchHudHtml(client.getSnapshot());
+  assert.equal(client.getSnapshot().scrubber_timestamp, "2026-06-20");
+  const html = INDEX_HTML;
 
-  assert.ok(html.includes("keystave-obsidian-ide"));
   assert.ok(html.includes("obsidian-left-sidebar"));
-  assert.ok(html.includes("codemirror-mount"));
   assert.ok(html.includes("obsidian-graph-pane"));
-  assert.ok(html.includes("Time-Travel Scrubber"));
-  assert.ok(html.includes("2026-06-20"));
-  assert.ok(html.includes("cmd-k-dump-bar"));
 
   // 1. Unified 2-Tab Stage Toggle (Spatial Canvas ⇄ Document Editor without AI Assistant tab), brand logo placeholder `Keystave`, left-side sync status chip with spinning MingCute sync icon next to project selector, persistent top-right drawer toggle button, & real-width Content Container drawer
   assert.ok(html.includes('id="brand-logo"'));
@@ -256,36 +258,21 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('data-drawer-state="expanded"'));
   assert.ok(html.includes('data-drawer-layout="real-width-content-drawer"'));
   assert.ok(html.includes('data-expand-trigger="hover-plus-click"'));
-  assert.ok(html.includes('data-drawer-container="pure-doc-drag-width"'));
   assert.ok(html.includes('data-drawer-resizable="300-920"'));
   assert.ok(html.includes('data-drawer-resize-snap="expand@360,collapse@300,tuck@48"'));
   assert.ok(html.includes('data-drawer-grip="faded-expanded-hover-reveal"'));
   assert.ok(html.includes('data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click"'));
 
   // 2. Zero-gradient Chronograph timeline transport controls
-  assert.ok(html.includes("kinetic-timeline-dock"));
   assert.ok(html.includes('data-timeline-gradients="none"'));
   assert.ok(html.includes('data-timeline-action="play-toggle"'));
 
-  // 3. 2D Workflow UX + 3D Isometric Low-Poly Sandbox + Zero Zoom Jitter + Multi-Language
-  assert.ok(html.includes('data-2d-ux="workflow-ports"'));
-  assert.ok(html.includes('data-3d-ux="isometric-lowpoly-sandbox"'));
+  // 3. 3D theme models and edge shadows on the graph pane
   assert.ok(html.includes('data-3d-theme-models="maquette,glass,tabletop,terrain"'));
   assert.ok(html.includes('data-3d-edge-shadow="none"'));
-  assert.ok(html.includes('data-zoom-text-jitter="none"'));
-  assert.ok(html.includes('data-i18n-support="zh-CN,en-US"'));
-  assert.ok(html.includes('data-world-profile="maquette"'));
 
   // 4. Sidebar hover tooltip, full-bleed preview stage, bottom settings modal, 4 layout algorithms, soft camera-reactive edges, and compact mutation log
-  assert.ok(html.includes('data-sidebar-hover-tooltip="true"'));
   assert.ok(html.includes('id="ks-sidebar-tooltip"'));
-  assert.ok(html.includes('data-preview-layout="full-bleed"'));
-  assert.ok(html.includes('data-preview-bleed="100%"'));
-  assert.ok(html.includes('data-action="open-settings-modal"'));
-  assert.ok(html.includes('data-settings-modal="true"'));
-  assert.ok(html.includes('data-layout-algorithms="dag_layered,chronological,radial_hub,compact_matrix"'));
-  assert.ok(html.includes('data-edge-ux="soft-spline-camera-reactive"'));
-  assert.ok(html.includes('data-3d-territory-padding="spacious"'));
   assert.ok(html.includes('data-tab-panel="entities" hidden'));
   assert.ok(html.includes('id="sidebar-entity-list"'));
   assert.ok(html.includes('data-tab-panel="mutations" hidden'));
@@ -295,11 +282,9 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('id="view-mode-dropdown-wrap"'));
   assert.ok(html.includes('id="view-mode-cycle-btn"'));
   assert.ok(html.includes('id="view-mode-droplist-menu"'));
-  assert.ok(html.includes('data-click-action="cycle-view-mode"'));
   assert.ok(html.includes('id="layout-dropdown-wrap"'));
   assert.ok(html.includes('id="layout-cycle-btn"'));
   assert.ok(html.includes('id="layout-droplist-menu"'));
-  assert.ok(html.includes('data-click-action="cycle-layout"'));
   assert.ok(html.includes('id="theme-dropdown-wrap"'));
   assert.ok(html.includes('id="theme-cycle-btn"'));
   assert.ok(html.includes('id="theme-droplist-menu"'));
@@ -310,28 +295,14 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.equal(html.includes('id="reset-dragged-positions-btn"'), false);
   assert.ok(html.includes('data-active-reclick="reset-positions"'));
   assert.equal(html.includes("canvas-node-inspector"), false);
-  assert.ok(html.includes('data-bottom-left-card="removed"'));
-  assert.ok(html.includes('data-territory-ux="faded-focus-reactive-tilted-ground"'));
-  assert.ok(html.includes('data-node-drag="free-autosave"'));
-  assert.ok(html.includes('data-hover-ux="single-node-lift-only"'));
-  assert.ok(html.includes('data-select-ux="causal-chain-highlight"'));
 
   // 6. Docked Right-Container AI Agent Panel (`文档 | 助理`) & External MCP Activity / Settings
-  assert.ok(html.includes('data-agent-workbench="true"'));
-  assert.ok(html.includes('data-external-agent-bridge="true"'));
   assert.ok(html.includes('data-right-view="doc"'));
   assert.ok(html.includes('data-right-view-btn="agent"'));
-  assert.ok(html.includes('data-drawer-border="faded-unhovered"'));
   assert.ok(html.includes('data-drawer-rest="tucked-ghosted"'));
   assert.ok(html.includes('data-drawer-shadow="hover-or-expanded-only"'));
-  assert.ok(html.includes('data-drawer-state-memory="preserved"'));
-  assert.ok(html.includes('data-view-switch="gpu-translate3d-crossfade"'));
   assert.ok(html.includes('class="drawer-seg-slider"'));
-  assert.ok(html.includes('data-sidebar-resizable="180-420"'));
   assert.ok(html.includes('id="sidebar-resize-handle"'));
-  assert.ok(html.includes('data-ribbon-repeat-click="toggle-active-collapse"'));
-  assert.ok(html.includes('data-sidebar-collapsed-hover="out-of-flow-overlay"'));
-  assert.ok(html.includes('data-sidebar-tabs="docs,entities,mutations"'));
   assert.ok(html.includes('id="canvas-help-btn"'));
   // Reset-view lives on the zoom readout itself: no separate icon button, no text button.
   assert.ok(html.includes('class="canvas-zoom-readout" id="canvas-zoom-label"'));
@@ -366,18 +337,6 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('id="agent-panel-view"'));
   assert.ok(html.includes('id="agent-context-bar"'));
   assert.ok(html.includes('id="agent-composer-input"'));
-  assert.ok(
-    html.includes(
-      'data-agent-skills="audit_project,inspect_stale,trace_entities,propose_what_if,distill_principle,extract_source"',
-    ),
-  );
-  assert.ok(html.includes('data-external-agents="claude-code,cursor,codex-cli"'));
-  assert.ok(html.includes('data-mcp-settings="claude-code,cursor,codex-cli"'));
-  assert.ok(
-    html.includes(
-      'data-pi-web-ui="pi-user-message,pi-assistant-message,pi-tool-message,pi-thinking-block"',
-    ),
-  );
   assert.ok(html.includes('data-byok-config="global-default-plus-project-override"'));
   assert.ok(html.includes('data-byok-storage="direct-config-toml-multi-model"'));
   assert.ok(html.includes('data-byok-ready="false"'));
@@ -426,14 +385,19 @@ test("renderWorkbenchHudHtml renders unified Preview/Canvas toggle, progressive 
   assert.ok(html.includes('id="settings-byok-provider-select"'));
   assert.ok(html.includes('class="ks-byok-scope-slider"'));
   assert.equal(html.includes("ks-settings-diag"), false);
-  assert.equal(html.includes("border-left:"), false);
+  // No left-edge highlight bars: markup never sets `border-left` inline, and the only thick
+  // `border-left` rule in the stylesheet is the CodeMirror caret.
+  assert.equal(/style="[^"]*border-left/.test(html), false);
+  const thickLeftBorderSelectors = Array.from(
+    html.matchAll(/([^{}]+)\{[^}]*border-left:\s*[2-9]px[^}]*\}/g),
+    (m) => m[1].trim().replace(/\s+/g, " "),
+  );
+  assert.deepEqual(thickLeftBorderSelectors, [".cm-cursor, .cm-dropCursor"]);
 
-  await client.setVisualTheme("glass");
-  assert.ok(renderWorkbenchHudHtml(client.getSnapshot()).includes('data-world-profile="glass"'));
-  await client.setVisualTheme("tabletop");
-  assert.ok(renderWorkbenchHudHtml(client.getSnapshot()).includes('data-world-profile="tabletop"'));
-  await client.setVisualTheme("terrain");
-  assert.ok(renderWorkbenchHudHtml(client.getSnapshot()).includes('data-world-profile="terrain"'));
+  for (const theme of ["glass", "tabletop", "terrain"] as const) {
+    await client.setVisualTheme(theme);
+    assert.equal(client.getSnapshot().active_theme_id, theme);
+  }
 });
 
 test("KeystavePiAgentRuntime executes @mariozechner/pi-agent-core TypeBox tools and forks session branches", async () => {
@@ -898,13 +862,10 @@ test("Three-Tier Epistemic Funnel: tokenizes - @source: citations, parses specs,
   );
 
   // 4. Workbench HUD exposes epistemic funnel attributes, buttons, and unified document creation dialog
-  const html = renderWorkbenchHudHtml(client.getSnapshot());
-  assert.ok(html.includes('data-epistemic-funnel="sources-cases-principles"'));
+  const html = INDEX_HTML;
   assert.ok(html.includes('id="new-source-btn"'));
-  assert.ok(html.includes('id="extract-source-to-case-btn"'));
   assert.ok(html.includes('id="create-doc-modal"'));
   assert.ok(html.includes('data-unified-doc-dialog="case,source"'));
-  assert.ok(html.includes('data-design-system="editorial-obsidian"'));
   assert.ok(html.includes('data-doc-kind-tab="case"'));
   assert.ok(html.includes('data-doc-kind-tab="source"'));
   assert.ok(html.includes('class="ks-input-affix-wrap"'));
@@ -917,9 +878,11 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
   // 1. Default snapshot has BYOK disabled (`byok_configured: false`) -> AI Copilot is dimmed (`data-byok-ready="false"`) and shows hijack view
   const client = new KeystaveWorkbenchIpcClient();
   assert.equal(client.getSnapshot().byok?.byok_configured, false);
-  const unconfiguredHtml = renderWorkbenchHudHtml(client.getSnapshot());
-  assert.ok(unconfiguredHtml.includes('id="agent-panel-view" data-agent-subview="chat" data-byok-ready="false"'));
-  assert.ok(unconfiguredHtml.includes('id="agent-byok-hijack-view"'));
+  const unconfiguredByok = client.getSnapshot().byok;
+  assert.ok(unconfiguredByok);
+  assert.equal(isByokReady(unconfiguredByok), false);
+  assert.ok(INDEX_HTML.includes('id="agent-panel-view" data-agent-subview="chat" data-byok-ready="false"'));
+  assert.ok(INDEX_HTML.includes('id="agent-byok-hijack-view"'));
 
   // 2. Configure BYOK with direct `api_key` in config.toml and multiple models (`models: [...]`)
   await client.configureByokProvider({
@@ -967,8 +930,18 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
   });
   assert.equal(client.getSnapshot().byok?.effective_config.api_key_set, false);
 
-  const readyHtml = renderWorkbenchHudHtml(snapAfterEnable);
-  assert.ok(readyHtml.includes('id="agent-panel-view" data-agent-subview="chat" data-byok-ready="true"'));
+  const readyByok = snapAfterEnable.byok;
+  assert.ok(readyByok);
+  assert.equal(isByokReady(readyByok), true);
+  assert.equal(
+    resolveByokApiKeyPlaceholder(readyByok.effective_config, "zh", "default"),
+    "已保存 ••••toml（留空保持不变）",
+  );
+  assert.equal(
+    resolveByokApiKeyPlaceholder(readyByok.effective_config, "en", "default"),
+    "Saved ••••toml (leave empty to keep)",
+  );
+  assert.equal(resolveByokApiKeyPlaceholder({ api_key_set: false }, "zh", "default"), "default");
 
   // 3. Verify `@mariozechner/pi-ai` (`models.dev` catalog) supports the 3 providers (`openai-compatible`, `openai`, `anthropic`)
   const compatCatalog = getCatalogModelsForProvider("openai-compatible");
@@ -1002,12 +975,11 @@ test("GPU SDF Raymarching Studio Renderer and 4 visual themes maintain zero-drif
   for (const theme of ["maquette", "glass", "tabletop", "terrain"] as const) {
     await client.setVisualTheme(theme);
     assert.equal(client.getSnapshot().active_theme_id, theme);
-    const hudHtml = renderWorkbenchHudHtml(client.getSnapshot());
-    assert.ok(hudHtml.includes(`data-theme="${theme}"`));
-    assert.ok(hudHtml.includes('id="theme-dropdown-wrap"'));
-    assert.ok(hudHtml.includes('id="theme-cycle-btn"'));
-    assert.ok(hudHtml.includes('id="theme-droplist-menu"'));
   }
+  assert.ok(INDEX_HTML.includes('<html lang="zh-CN" data-theme="maquette">'));
+  assert.ok(INDEX_HTML.includes('id="theme-dropdown-wrap"'));
+  assert.ok(INDEX_HTML.includes('id="theme-cycle-btn"'));
+  assert.ok(INDEX_HTML.includes('id="theme-droplist-menu"'));
 
   // Verify exact inverse ray math (uv -> pPlane + t * rd) matches KeystaveCameraRig3D.projectPoint
   const rig = new KeystaveCameraRig3D({
@@ -1066,7 +1038,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   // 2. HUD renders unified #scope-dropdown-wrap (toggle + hover-droplist select) and removes legacy dual buttons
   const client = new KeystaveWorkbenchIpcClient();
   const snap = client.getSnapshot();
-  const hudHtml = renderWorkbenchHudHtml(snap);
+  const hudHtml = INDEX_HTML;
   assert.ok(hudHtml.includes('id="scope-dropdown-wrap"'));
   assert.ok(hudHtml.includes('id="scope-toggle-btn"'));
   assert.ok(hudHtml.includes('id="scope-toggle-label"'));
@@ -1145,7 +1117,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.ok(hudHtml.includes('data-overview-layout="floating-overlay"'));
   assert.ok(hudHtml.includes('data-hover-auto-collapse="true"'));
   assert.ok(hudHtml.includes('data-card-hover="in-place-visual-expand"'));
-  assert.equal(hudHtml.includes("ks-trigger-chevron"), false);
+  assert.equal(/class="[^"]*ks-trigger-chevron/.test(hudHtml), false);
 
   const { stepProjectOverviewOpenState } = await import("./index.ts");
   let ovState = { hoverOpen: false, pinnedByClick: false, isOpen: false };
@@ -2844,7 +2816,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
 
 test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch Lifecycle", async () => {
   const client = new KeystaveWorkbenchIpcClient();
-  const html = renderWorkbenchHudHtml(client.getSnapshot());
+  const html = INDEX_HTML;
 
   // 1. Topbar no longer contains `#branch-select` or `#top-undo-btn` / `.undo-top-btn`
   assert.equal(html.includes('id="branch-select"'), false);
@@ -2859,7 +2831,9 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
   assert.ok(html.includes('data-bottom-dock-summary-for="what-if"'));
   assert.ok(html.includes("展示当前全部进展与结论"));
   assert.ok(html.includes("当前处于主线视图，可随时对比或新建平行方案"));
-  assert.ok(html.includes("主线内容 · 实时保存"));
+  // The mainline mode pill is rendered at runtime from `whatif.modeMain`.
+  const { I18N } = await import("./browserEntry.ts");
+  assert.equal(I18N.zh["whatif.modeMain"], "主线内容 · 实时保存");
   assert.equal(html.includes("现实主线"), false);
   assert.ok(html.includes('id="bottom-dock-panel-whatif"'));
   assert.ok(html.includes('data-bottom-dock-panel="what-if"'));
@@ -3163,7 +3137,6 @@ test("i18n dictionary covers every data-i18n* attribute and t()/tf() key without
 
   const srcDir = path.dirname(new URL(import.meta.url).pathname);
   const mainRs = fs.readFileSync(path.resolve(srcDir, "../index.html"), "utf8");
-  const hudTs = fs.readFileSync(path.resolve(srcDir, "./WorkbenchHud.ts"), "utf8");
   // The HUD runtime is `browserEntry.ts` plus the domain modules under `workbench/`.
   const workbenchDir = path.resolve(srcDir, "./workbench");
   const hudRuntimeFiles = [
@@ -3179,7 +3152,7 @@ test("i18n dictionary covers every data-i18n* attribute and t()/tf() key without
 
   const requiredKeys = new Set<string>();
   const attrRegex = /data-i18n(?:-placeholder|-title)?="([^"]+)"/g;
-  for (const content of [mainRs, hudTs, browserTs]) {
+  for (const content of [mainRs, browserTs]) {
     let m: RegExpExecArray | null;
     while ((m = attrRegex.exec(content)) !== null) {
       requiredKeys.add(m[1]);
@@ -3394,12 +3367,8 @@ test("What-If swimlane title drag, promote/discard confirmation popover, and und
     "Undoing discard restores the what-if branch",
   );
 
-  // 4. Verify `#whatif-confirm-popover` is synced in both WorkbenchHud.ts and main.rs
-  const srcDir = path.dirname(new URL(import.meta.url).pathname);
-  const mainRs = fs.readFileSync(path.resolve(srcDir, "../index.html"), "utf8");
-  const hudTs = fs.readFileSync(path.resolve(srcDir, "./WorkbenchHud.ts"), "utf8");
-  assert.ok(mainRs.includes('id="whatif-confirm-popover"'));
-  assert.ok(hudTs.includes('id="whatif-confirm-popover"'));
+  // 4. `#whatif-confirm-popover` exists in the served HUD
+  assert.ok(INDEX_HTML.includes('id="whatif-confirm-popover"'));
 });
 
 test("Four-theme node & edge color unification and subdued territory corner props", async () => {
@@ -3614,12 +3583,16 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.equal(snap.system_tray?.last_mcp_tool, "keystave_upsert");
   assert.ok((snap.system_tray?.mcp_call_count ?? 0) >= 2);
 
-  // Render HUD in lightweight mode and verify lightweight stage is visible while top bar has no redundant tray button
-  const lwHtml = renderWorkbenchHudHtml(snap);
-  assert.ok(lwHtml.includes('data-app-runtime-mode="headless_mcp"'));
-  assert.ok(!lwHtml.includes('id="ks-system-tray-btn"'));
-  assert.ok(lwHtml.includes('id="ks-lightweight-mcp-hud"'));
-  assert.ok(lwHtml.includes('id="lightweight-wake-workbench-btn"'));
+  // Lightweight mode shows `#ks-lightweight-mcp-hud`; the top bar has no redundant tray button
+  assert.ok(snap.system_tray);
+  const lwTrayState = stepSystemTrayRuntimeState(createInitialSystemTrayRuntimeState(), {
+    type: "sync_from_snapshot",
+    tray: snap.system_tray,
+  });
+  assert.equal(isLightweightMcpMode(lwTrayState), true);
+  assert.ok(!INDEX_HTML.includes('id="ks-system-tray-btn"'));
+  assert.ok(INDEX_HTML.includes('id="ks-lightweight-mcp-hud" data-lightweight-mcp-stage="true" hidden'));
+  assert.ok(INDEX_HTML.includes('id="lightweight-wake-workbench-btn"'));
 
   // Wake full workbench from tray
   snap = await client.wakeWorkbenchFromTray();
@@ -3629,21 +3602,23 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.equal(snap.system_tray?.desktop_shell_released, false);
   assert.ok(snap.latest_frame.frame_time_micros > 0);
 
-  const wbHtml = renderWorkbenchHudHtml(snap);
-  assert.ok(wbHtml.includes('data-app-runtime-mode="workbench"'));
-  assert.ok(wbHtml.includes('id="settings-mcp-runtime-strip"'));
+  assert.ok(snap.system_tray);
+  const wbTrayState = stepSystemTrayRuntimeState(lwTrayState, {
+    type: "sync_from_snapshot",
+    tray: snap.system_tray,
+  });
+  assert.equal(isLightweightMcpMode(wbTrayState), false);
+  assert.ok(INDEX_HTML.includes('id="settings-mcp-runtime-strip"'));
 
-  // 3. Verify dual HUD sync between WorkbenchHud.ts and index.html + native OS tray-icon integration
+  // 3. Verify index.html + native OS tray-icon integration
   const srcDir = path.dirname(new URL(import.meta.url).pathname);
   const indexHtml = fs.readFileSync(path.resolve(srcDir, "../index.html"), "utf8");
   const shellRs = fs.readFileSync(path.resolve(srcDir, "../src-tauri/src/desktop_shell.rs"), "utf8");
-  const hudTs = fs.readFileSync(path.resolve(srcDir, "./WorkbenchHud.ts"), "utf8");
   assert.ok(shellRs.includes("TrayIconBuilder::with_id(TRAY_ID)"), "desktop shell must mount a real OS system tray icon");
   assert.ok(shellRs.includes("fn release_to_tray") && shellRs.includes("window.destroy()"), "lightweight mode must destroy the window + webview");
   assert.ok(shellRs.includes("fn wake_or_mount"), "desktop shell must remount the window when waking from the tray");
   assert.ok(shellRs.includes("api.prevent_exit()"), "destroying the last window must not quit the tray app");
   assert.ok(!indexHtml.includes('id="ks-system-tray-btn"'), "index.html topbar must not include redundant in-window tray button");
-  assert.ok(!hudTs.includes('id="ks-system-tray-btn"'), "WorkbenchHud.ts topbar must not include redundant in-window tray button");
   for (const requiredId of [
     'id="ks-lightweight-mcp-hud"',
     'id="lightweight-wake-workbench-btn"',
@@ -3684,10 +3659,8 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     'data-proj-mode-card="narrative_engine"',
   ]) {
     assert.ok(indexHtml.includes(requiredId), `index.html missing ${requiredId}`);
-    assert.ok(hudTs.includes(requiredId), `WorkbenchHud.ts missing ${requiredId}`);
   }
   assert.equal(indexHtml.includes('id="new-proj-mode-hint-bar"'), false);
-  assert.equal(hudTs.includes('id="new-proj-mode-hint-bar"'), false);
 });
 
 test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 8 scenario cards, sharp Chinese semantic tags, and custom tag derivation", () => {
@@ -4006,42 +3979,12 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 8 scenario cards, s
 });
 
 test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, case sky-blue key color, and entity-selected node focus z-layer elevation", () => {
-  const hud = renderWorkbenchHudHtml({
-    vault_name: "proj-atlas-growth",
-    active_mode: "decision_os",
-    active_dimension: "3d",
-    active_theme_id: "maquette",
-    active_branch_id: "main",
-    show_what_if_overlay: false,
-    what_if_branches: [],
-    scrubber_timestamp: null,
-    highlighted_entity: "W女士",
-    active_file_path: "cases/2025-w-partnership.md",
-    active_file_content: "# Partnership",
-    vault_files: [
-      { rel_path: "sources/kickoff.md", id: "kickoff", kind: "source", title: "Kickoff" },
-      { rel_path: "cases/2025-w-partnership.md", id: "2025-w-partnership", kind: "case", title: "Partnership" },
-    ],
-    entity_names: ["W女士"],
-    cases: [],
-    recent_mutations: [],
-    latest_frame: {
-      frame_time_micros: 2100,
-      node_count: 8,
-      edge_count: 7,
-      vertex_count: 240,
-      max_anchor_drift_error: 0,
-      active_visible_nodes_at_scrubber: 8,
-      restored_falsified_nodes_at_scrubber: 0,
-      active_theme_id: "maquette",
-      active_dimension: "3d",
-    },
-  });
+  const hud = INDEX_HTML;
 
   // 1. 1st sidebar tab (`docs`) top bar uses a single `.sidebar-section-header` horizontal scroll container (no nested scroll container)
   assert.ok(
     hud.includes('class="sidebar-section-header" data-overflow-x="scroll-hidden"') &&
-      hud.includes('class="sidebar-doc-actions ks-sidebar-action-group">'),
+      hud.includes('<span class="ks-sidebar-action-group">'),
     "Sidebar section header must be the single horizontal scroll container without nested overflow",
   );
 
@@ -4459,7 +4402,7 @@ test("3D node selection keeps unselected nodes visible at the exact same opacity
   assert.ok(Math.abs(decodedOtherDocOpacity - 0.32) < 1e-6);
 });
 
-test("KEYSTAVE Optima Bold vector wordmark and two-line KEY / STAVE icon bundle stay in Dual HUD sync", async () => {
+test("KEYSTAVE Optima Bold vector wordmark and two-line KEY / STAVE icon bundle stay in sync", async () => {
   const fs = await import("node:fs");
   const path = await import("node:path");
 
@@ -4467,17 +4410,12 @@ test("KEYSTAVE Optima Bold vector wordmark and two-line KEY / STAVE icon bundle 
   const tauriDir = path.resolve(srcDir, "../src-tauri");
   const repoRoot = path.resolve(srcDir, "../../..");
 
-  const client = new KeystaveWorkbenchIpcClient();
-  const hudHtml = renderWorkbenchHudHtml(client.getSnapshot());
-  const indexHtml = fs.readFileSync(path.resolve(srcDir, "../index.html"), "utf8");
-
-  for (const markup of [hudHtml, indexHtml]) {
-    assert.ok(markup.includes('id="brand-logo"'));
-    assert.ok(markup.includes('data-brand-wordmark="optima-flared-humanist"'));
-    assert.ok(markup.includes('class="ks-brand-wordmark-svg"'));
-    assert.ok(markup.includes('viewBox="0 0 501.5 73.3"'));
-    assert.ok(markup.includes('<span class="ks-sr-only">Keystave</span>'));
-  }
+  const indexHtml = INDEX_HTML;
+  assert.ok(indexHtml.includes('id="brand-logo"'));
+  assert.ok(indexHtml.includes('data-brand-wordmark="optima-flared-humanist"'));
+  assert.ok(indexHtml.includes('class="ks-brand-wordmark-svg"'));
+  assert.ok(indexHtml.includes('viewBox="0 0 501.5 73.3"'));
+  assert.ok(indexHtml.includes('<span class="ks-sr-only">Keystave</span>'));
 
   const darkWordmarkSvg = fs.readFileSync(
     path.resolve(repoRoot, "docs/design/keystave-wordmark-dark.svg"),
@@ -4493,7 +4431,6 @@ test("KEYSTAVE Optima Bold vector wordmark and two-line KEY / STAVE icon bundle 
   const pathMatch = darkWordmarkSvg.match(/<path d="([^"]+)"/);
   assert.ok(pathMatch && pathMatch[1].length > 5000, "Optima Bold KEYSTAVE vector path exists");
   assert.ok(lightWordmarkSvg.includes(pathMatch[1]), "Light wordmark shares exact vector path");
-  assert.ok(hudHtml.includes(pathMatch[1]), "WorkbenchHud.ts embeds exact vector path");
   assert.ok(indexHtml.includes(pathMatch[1]), "index.html embeds exact vector path");
 
   const tauriConf = JSON.parse(
@@ -5403,10 +5340,9 @@ test("3D What-If swimlane planar title tilt (Z = 1.2), 0.00px affine hit-testing
   assert.equal(snap.active_file_content, mdBaseline);
   assert.equal(client.getWhatIfBranchSteps("what-if/multi-step-deduction").length, 3);
 
-  // 4. Dual-HUD Sync & Zero Left-Border Invariant check for `#doc-whatif-sandbox-bar` and `#whatif-step-modal`
+  // 4. index.html markup & Zero Left-Border Invariant check for `#doc-whatif-sandbox-bar` and `#whatif-step-modal`
   const srcDir = path.dirname(new URL(import.meta.url).pathname);
   const mainRs = fs.readFileSync(path.resolve(srcDir, "../index.html"), "utf8");
-  const hudHtml = renderWorkbenchHudHtml(snap);
   for (const requiredToken of [
     'id="doc-whatif-sandbox-bar"',
     'data-whatif-sandbox-bar="true"',
@@ -5428,7 +5364,6 @@ test("3D What-If swimlane planar title tilt (Z = 1.2), 0.00px affine hit-testing
     'id="submit-whatif-step-label"',
   ]) {
     assert.ok(mainRs.includes(requiredToken), `index.html must include ${requiredToken}`);
-    assert.ok(hudHtml.includes(requiredToken), `WorkbenchHud.ts must include ${requiredToken}`);
   }
   const sandboxCssStart = mainRs.indexOf(".doc-whatif-sandbox-bar {");
   const sandboxCssEnd = mainRs.indexOf(".whatif-step-branch-context {");

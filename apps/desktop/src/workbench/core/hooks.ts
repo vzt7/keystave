@@ -1,0 +1,24 @@
+// Late-bound hooks that let low layers (IPC, drawer shell) call up into the HUD layer.
+import type { RuntimeSnapshot } from "./types.ts";
+
+/** Late-bound calls from low layers up into the HUD orchestration layer (see `installWorkbenchHooks`). */
+export interface WorkbenchHooks {
+  /** `callIpc` hands every changed snapshot here right after it became the current snapshot. */
+  onSnapshotApplied(data: RuntimeSnapshot, command: string): void;
+  /** `setRightPanelView("agent")` re-renders the agent panel through this. */
+  renderAgentPanel(): void;
+}
+
+export const hooks: WorkbenchHooks = {
+  onSnapshotApplied: () => {},
+  renderAgentPanel: () => {},
+};
+
+/**
+ * IPC and the right drawer shell sit below the modules that render on top of them, so they call
+ * up through these hooks instead of importing them (which would create import cycles).
+ * `browserEntry.ts` installs the real implementations once, at bundle load.
+ */
+export function installWorkbenchHooks(impl: WorkbenchHooks): void {
+  Object.assign(hooks, impl);
+}

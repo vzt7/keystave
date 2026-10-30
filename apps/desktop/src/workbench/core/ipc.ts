@@ -1,0 +1,137 @@
+// Tauri IPC bridge: `callIpc` dispatches a command and applies the returned snapshot.
+import { hooks } from "./hooks.ts";
+import { wb } from "./state.ts";
+import type { RuntimeSnapshot } from "./types.ts";
+
+type TauriInvokeHook = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+
+export function getTauriInvoke(): TauriInvokeHook | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as {
+    __TAURI__?: { core?: { invoke?: TauriInvokeHook } };
+    __TAURI_INTERNALS__?: { invoke?: TauriInvokeHook };
+  };
+  return w.__TAURI__?.core?.invoke ?? w.__TAURI_INTERNALS__?.invoke ?? null;
+}
+
+export function isNativeTauriWindow(): boolean {
+  return getTauriInvoke() !== null;
+}
+
+let lastSyncedSnapshotDigest = "";
+
+export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | undefined): string {
+  if (!snap) return "";
+  const projSig = (snap.projects ?? [])
+    .map((p) => `${p.project_id}:${p.name}:${p.case_count}:${p.mode}`)
+    .join(",");
+  const filesSig = (snap.vault_files ?? [])
+    .map((f) => `${f.rel_path}:${f.kind}:${f.title}`)
+    .join(",");
+  const entitiesSig = (snap.entity_names ?? []).join(",");
+  const mutsSig = (snap.overview?.recent_mutations ?? [])
+    .map((m) => `${m.mutation_id}:${m.undone ? 1 : 0}`)
+    .join(",");
+  const wiSig = (snap.overview?.what_if_details ?? [])
+    .map((w) => `${w.branch_id}:${w.node_count}:${w.title}`)
+    .join(",");
+  const nodes = snap.scene?.nodes ?? [];
+  const edges = snap.scene?.edges ?? [];
+  const nodesSig = `${nodes.length}:${nodes.map((n) => `${n.node_id}:${n.node_type ?? ""}:${n.status}:${n.branch_id}:${n.content ?? ""}`).join(",")}`;
+  const edgesSig = `${edges.length}:${edges.map((e) => `${e.source_id}->${e.target_id}:${e.relation ?? ""}:${e.branch_id ?? ""}`).join(",")}`;
+  const tray = snap.system_tray;
+  const traySig = tray
+    ? `${tray.runtime_mode}:${tray.window_visible ? 1 : 0}:${tray.mcp_call_count}:${tray.last_mcp_tool ?? ""}:${tray.mcp_project_scope ?? ""}:${tray.tray_icon_status_mode ?? ""}:${tray.tray_menu_show_status ? 1 : 0}`
+    : "";
+  const byok = snap.byok;
+  const byokSig = byok
+    ? `${byok.byok_configured ? 1 : 0}:${byok.project_override_enabled ? 1 : 0}:${byok.effective_config?.enabled ? 1 : 0}:${byok.effective_config?.provider ?? ""}:${byok.effective_config?.model ?? ""}:${(byok.effective_config?.models ?? []).join(",")}`
+    : "";
+  return [
+    snap.active_project_id ?? "",
+    projSig,
+    snap.active_dimension ?? "",
+    snap.active_theme_id ?? "",
+    snap.active_branch_id ?? "",
+    snap.show_what_if_overlay ? "1" : "0",
+    snap.scrubber_timestamp ?? "LIVE",
+    snap.highlighted_entity ?? "",
+    snap.active_file_path ?? "",
+    String((snap.active_file_content ?? "").length),
+    snap.active_file_content ?? "",
+    filesSig,
+    entitiesSig,
+    mutsSig,
+    wiSig,
+    nodesSig,
+    edgesSig,
+    traySig,
+    byokSig,
+  ].join("||");
+}
+
+export async function callIpc(
+  command: string,
+  payload: Record<string, unknown> = {},
+): Promise<RuntimeSnapshot> {
+  if (typeof window === "undefined") {
+    return wb.SNAP as unknown as RuntimeSnapshot;
+  }
+  const isLightweightViewportOrThemeCmd =
+    command === "set_visual_theme" ||
+    command === "set_viewport_dimension" ||
+    command === "set_camera_orbit";
+
+  const unwrapSnapshot = (raw: unknown): RuntimeSnapshot => {
+    if (
+      raw &&
+      typeof raw === "object" &&
+      "snapshot" in raw &&
+      (raw as { snapshot?: unknown }).snapshot
+    ) {
+      return (raw as { snapshot: RuntimeSnapshot }).snapshot;
+    }
+    return raw as RuntimeSnapshot;
+  };
+
+  const applyReceivedSnapshot = (data: RuntimeSnapshot): RuntimeSnapshot => {
+    if (isLightweightViewportOrThemeCmd && wb.SNAP) {
+      if (data?.latest_frame) {
+        wb.SNAP.latest_frame = data.latest_frame;
+      }
+      return wb.SNAP;
+    }
+    const nextDigest = computeSnapshotUiDigest(data);
+    if (
+      command === "snapshot_state" &&
+      wb.SNAP &&
+      lastSyncedSnapshotDigest !== "" &&
+      nextDigest === lastSyncedSnapshotDigest
+    ) {
+      if (data?.latest_frame) {
+        wb.SNAP.latest_frame = data.latest_frame;
+      }
+      return wb.SNAP;
+    }
+    wb.SNAP = data;
+    lastSyncedSnapshotDigest = nextDigest;
+    hooks.onSnapshotApplied(data, command);
+    return data;
+  };
+
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    const rawData = await tauriInvoke("dispatch_ipc", { command, payload });
+    const data = unwrapSnapshot(rawData);
+    return applyReceivedSnapshot(data);
+  }
+
+  const res = await fetch("/api/ipc", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ command, payload }),
+  });
+  const rawData = await res.json();
+  const data = unwrapSnapshot(rawData);
+  return applyReceivedSnapshot(data);
+}

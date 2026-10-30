@@ -3164,7 +3164,18 @@ test("i18n dictionary covers every data-i18n* attribute and t()/tf() key without
   const srcDir = path.dirname(new URL(import.meta.url).pathname);
   const mainRs = fs.readFileSync(path.resolve(srcDir, "../index.html"), "utf8");
   const hudTs = fs.readFileSync(path.resolve(srcDir, "./WorkbenchHud.ts"), "utf8");
-  const browserTs = fs.readFileSync(path.resolve(srcDir, "./browserEntry.ts"), "utf8");
+  // The HUD runtime is `browserEntry.ts` plus the domain modules under `workbench/`.
+  const workbenchDir = path.resolve(srcDir, "./workbench");
+  const hudRuntimeFiles = [
+    path.resolve(srcDir, "./browserEntry.ts"),
+    ...fs
+      .readdirSync(workbenchDir, { recursive: true })
+      .map(String)
+      .filter((file) => file.endsWith(".ts"))
+      .sort()
+      .map((file) => path.resolve(workbenchDir, file)),
+  ];
+  const browserTs = hudRuntimeFiles.map((file) => fs.readFileSync(file, "utf8")).join("\n");
 
   const requiredKeys = new Set<string>();
   const attrRegex = /data-i18n(?:-placeholder|-title)?="([^"]+)"/g;

@@ -1,0 +1,248 @@
+// The workbench's shared mutable state. Every `let` (and mutable Map/Set) that more than one
+// module reads or writes lives here as a field of `wb`; module-private state stays in its module.
+import type { EditorView } from "@codemirror/view";
+import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
+import { createInitialWhatIfConfirmPopoverState, type WhatIfConfirmPopoverState } from "../../diffAndWhatIf.ts";
+import type { KeystavePluginHost } from "../../pluginSystem.ts";
+import type {
+  AgentChatMessage,
+  AgentContextItem,
+  AgentIntent,
+  AgentPanelSubView,
+  AgentPopoverItem,
+  RightPanelView,
+} from "../agent/agentTypes.ts";
+import type {
+  CanvasViewportPersistedState,
+  EdgeArchState3D,
+  EdgeSplineOffsets2D,
+  NodeTemporalTransitionState,
+  WorldNodeHitBox,
+  WorldPluginChipHitBox,
+  WorldSourceChipHitBox,
+  WorldSwimlaneHeaderHitBox,
+  WorldTerritoryHitBox,
+  WorldWhatIfChipHitBox,
+} from "../canvas/canvasTypes.ts";
+import { evaluateViewDimensionTransitionMetrics, type ViewDimensionTransitionState } from "../canvas/viewDimension.ts";
+import { DRAWER_DEFAULT_WIDTH, type RightDrawerOpenState } from "../drawer/drawerModel.ts";
+import type { CanonicalSpatialLayoutCacheEntry } from "../layout/layoutTypes.ts";
+import { createInitialSystemTrayRuntimeState, type SystemTrayRuntimeUiState } from "../tray/trayModel.ts";
+import type { BottomDockOpenState } from "./hudModels.ts";
+import type {
+  ByokProjectPolicyId,
+  ByokScopeViewId,
+  CanvasDocScopeMode,
+  EdgeIntensityMode,
+  LangCode,
+  LayoutAlgorithmId,
+  RuntimeSnapshot,
+  SettingsModalTabId,
+  SidebarTabId,
+  TerritoryPaddingMode,
+  TimelineKeyframePoint,
+  ViewPresetId,
+} from "./types.ts";
+
+export class WorkbenchState {
+  currentLang: LangCode = "zh";
+
+  SNAP: RuntimeSnapshot | null = null;
+  editorView: EditorView | null = null;
+  isApplyingRemoteDoc = false;
+  lastLoadedFullContent = "";
+  currentRawFrontmatterBlock = "";
+  currentFrontmatterLineCount = 0;
+  showRawYamlDrawer = false;
+  saveDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  activeStageMode: "canvas" | "preview" = "canvas";
+  canvasDrawerState: "closed" | "peek" | "expanded" = "expanded";
+  rightDrawerState: RightDrawerOpenState = {
+    stageMode: "canvas",
+    drawerState: "expanded",
+    isOpen: true,
+    expandMode: "temporary",
+    lastExpandMode: "temporary",
+    hoverOpen: false,
+    hoverClickedInside: false,
+  };
+  rightDrawerHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
+  suppressRightDrawerHoverUntilLeave = false;
+  canvasDrawerWidth = DRAWER_DEFAULT_WIDTH;
+  pluginHost: KeystavePluginHost | null = null;
+  pluginSpotlightSet: Set<string> | null = null;
+  sidebarPinnedOpen = true;
+  activeSidebarTab: SidebarTabId = "docs";
+
+  // ── Authoritative Zero-Gradient Chronograph Timeline State & Smooth Temporal Morph ──
+  timelinePoints: TimelineKeyframePoint[] = [];
+  timelinePlaying = false;
+  timelinePlaybackSpeed = 1.0;
+  lastFrameDt = 1 / 60;
+
+  nodeTemporalStateMap = new Map<string, NodeTemporalTransitionState>();
+
+  // ── 3D Isometric Low-Poly Sandbox vs. 2D Workflow UX + Unified View Presets & Stage Zoom-Through Transition ──
+  activeViewMode: "2d" | "3d" = "3d";
+  activeViewPreset: ViewPresetId = "3d_iso";
+  modeMorph = 1.0;
+
+  viewDimTransitionState: ViewDimensionTransitionState =
+    evaluateViewDimensionTransitionMetrics("3d", "3d", 1.0);
+  transitionOutgoingPanX = 54;
+  transitionOutgoingPanY = 38;
+  transitionOutgoingZoom = 0.92;
+  transitionOutgoingRig: KeystaveCameraRig3D | null = null;
+  canvasScope: CanvasDocScopeMode = "project";
+  showProjectOverviewDrawer = false;
+  overviewHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
+  bottomDockOpenState: BottomDockOpenState = {
+    hoverOpen: false,
+    pinnedByClick: false,
+    isOpen: false,
+  };
+  bottomDockHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;
+  activeBottomDockTab = "timeline";
+
+  // ── Multi-Layout Algorithm, Edge/Particle Anti-Fatigue Mode, & 3D Territory Padding ──
+  activeLayoutAlgo: LayoutAlgorithmId = "dag_layered";
+  activeEdgeIntensity: EdgeIntensityMode = "focus_reactive";
+  activeTerritoryPadding: TerritoryPaddingMode = "spacious";
+  customNodePosMap = new Map<string, { wx: number; wy: number }>();
+  customTerritoryOffsetMap = new Map<string, { dx: number; dy: number }>();
+
+  // Camera-motion energy [0.0 .. 1.0] for 3D camera-reactive edge & particle reveal/fade micro-animation
+  cameraMotionEnergy = 0.0;
+
+  // ── Item 5: Single-Node Selection vs Shift+Click Multi-Selection & Detail Card Pinning ──
+  // - Hovering (`hoveredNodeId`) floats & previews that single node's expanded detail card; moving the pointer away
+  //   automatically closes the detail card unless the node was pinned via `Shift + Click`.
+  // - Normal Click (`!shiftKey`) selects ONLY that single node (`selectedNodeIds = {id}`) and its direct incident
+  //   edges/particles without permanently pinning the expanded detail card after hover leaves (`pinnedDetailNodeIds = {}`).
+  // - `Shift + Click` (`shiftKey`) performs Multi-Selection (`多选`): adds/toggles the clicked node in `selectedNodeIds`
+  //   AND pins all selected nodes' expanded detail cards open (`pinnedDetailNodeIds`), NEVER lighting up unselected nodes!
+  focusedNodeId: string | null = null;
+  focusedChainMode = false;
+  selectedNodeIds = new Set<string>();
+  pinnedDetailNodeIds = new Set<string>();
+  hoveredNodeId: string | null = null;
+  hoveredTerritoryId: string | null = null;
+  hoveredTerritoryHeaderId: string | null = null;
+  hoveredSwimlaneHeaderKey: string | null = null;
+  activelyDraggedSwimlaneKey: string | null = null;
+  hoveredSourceChipKey: string | null = null;
+  hoveredWhatIfChipKey: string | null = null;
+  hoveredPluginChipKey: string | null = null;
+  nodeHoverLiftMap = new Map<string, number>();
+  nodeSpotlightMixMap = new Map<string, number>();
+  nodeEmphasisMixMap = new Map<string, number>();
+  nodeInfoExpandMap = new Map<string, number>();
+  edgeHighlightMixMap = new Map<string, number>();
+  edgeParticleMixMap = new Map<string, number>();
+  territoryFocusAlphaMap = new Map<string, number>();
+
+  // Critically damped spring camera state + 2.5D/3D Sandbox Orbit Yaw / Pitch
+  panX = 54;
+  panY = 38;
+  targetPanX = 54;
+  targetPanY = 38;
+  panVelX = 0;
+  panVelY = 0;
+  zoom = 0.92;
+  targetZoom = 0.92;
+  logZoomVelocity = 0;
+  zoomAnchorScreenX = 640;
+  zoomAnchorScreenY = 400;
+  zoomPivotAroundCursor = true;
+  isCameraResettingOrbit = false;
+  orbitPivotLock: {
+    wx: number;
+    wy: number;
+    wz: number;
+    anchorScreenX: number;
+    anchorScreenY: number;
+  } | null = null;
+
+  cameraYaw = -0.14;
+  targetCameraYaw = -0.14;
+  cameraPitch = 0.72;
+  targetCameraPitch = 0.72;
+
+  persistedProjectViewportMap = new Map<string, CanvasViewportPersistedState>();
+  lastRestoredViewportProjectId: string | null = null;
+
+  pendingPersistedPluginLayoutAlgo: string | null = null;
+
+  renderedNodeHitBoxes: WorldNodeHitBox[] = [];
+  renderedSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
+  renderedWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
+  renderedPluginChipHitBoxes: WorldPluginChipHitBox[] = [];
+  renderedSwimlaneHeaderHitBoxes: WorldSwimlaneHeaderHitBox[] = [];
+  renderedTerritoryHitBoxes: WorldTerritoryHitBox[] = [];
+
+  systemTrayUiState: SystemTrayRuntimeUiState = createInitialSystemTrayRuntimeState();
+
+  sourceReturnBreadcrumb: {
+    caseRelPath: string;
+    caseId: string;
+    nodeId: string;
+    lineNumber: number;
+  } | null = null;
+
+  // ── Mutation History Diff View in Right Document Drawer & Bottom Dock What-If Sandbox ──
+  activeDiffMutationId: string | null = null;
+  fileContentByRelPathCache = new Map<string, string>();
+  showAllWhatIfBranches = false;
+  hoveredWhatIfBranchId: string | null = null;
+  whatIfConfirmPopoverState: WhatIfConfirmPopoverState = createInitialWhatIfConfirmPopoverState();
+
+  rightPanelView: RightPanelView = "doc";
+  agentSubView: AgentPanelSubView = "chat";
+  agentChatHistory: AgentChatMessage[] = [];
+  agentFollowCanvas = true;
+  agentLockedNodeId: string | null = null;
+  agentPinnedContext: AgentContextItem[] = [];
+  agentDismissedContext = new Set<string>();
+  agentIntentOverride: AgentIntent | null = null;
+  agentFeedVersion = 0;
+  agentFeedSignature = "";
+  agentContextSignature = "";
+  agentActivitySignature = "";
+  agentUnreadActivity = 0;
+  agentPopoverItems: AgentPopoverItem[] = [];
+  autoFollowExternalAgent = true;
+  lastKnownMutationId: string | null = null;
+
+  activeSettingsTab: SettingsModalTabId = "workspace";
+  activeByokScopeTab: ByokScopeViewId = "global";
+  activeProjectByokPolicy: ByokProjectPolicyId = "inherit";
+  editingByokEnabled = false;
+  editingByokModels: string[] = ["qwen2.5:14b", "qwen2.5:7b"];
+  editingActiveModel = "qwen2.5:14b";
+
+  canonicalSpatialLayoutCache = new Map<string, CanonicalSpatialLayoutCacheEntry>();
+
+  edgeSplineControlCache3D = new Map<string, EdgeArchState3D>();
+
+  edgeSplineControlCache2D = new Map<string, EdgeSplineOffsets2D>();
+
+  themeTransitionFrom = "maquette";
+  themeTransitionMix = 1.0;
+
+  activeSandboxLookAtX = 620;
+  activeSandboxLookAtY = 320;
+  activeSandboxCameraRig = new KeystaveCameraRig3D({
+    yaw: this.cameraYaw,
+    pitch: this.cameraPitch,
+    lookAtX: this.activeSandboxLookAtX,
+    lookAtY: this.activeSandboxLookAtY,
+    orthoBlend: 0.42,
+  });
+
+  createProjFieldsManuallyEdited = false;
+}
+
+/** The workbench's one shared mutable state instance. */
+export const wb = new WorkbenchState();

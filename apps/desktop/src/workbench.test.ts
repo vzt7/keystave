@@ -919,6 +919,16 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
     base_url: "http://127.0.0.1:3425/v1",
   });
   assert.equal(client.getSnapshot().byok?.effective_config.api_key_set, true);
+  // The settings form sends the normalized `openai-compatible` id for gateways like magpie
+  await client.configureByokProvider({
+    scope: "global",
+    enabled: true,
+    override_global: false,
+    provider: "openai-compatible",
+    model: "gpt-4.1",
+    base_url: "http://127.0.0.1:3425/v1",
+  });
+  assert.equal(client.getSnapshot().byok?.effective_config.api_key_set, true);
   await client.configureByokProvider({
     scope: "global",
     enabled: true,
@@ -4181,9 +4191,10 @@ test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, 
 
 test("Dev HMR supervisor filters Rust source changes accurately and normalizes CLI flags", async () => {
   const devModuleUrl = new URL("../scripts/dev.mjs", import.meta.url).href;
-  const { shouldTriggerRustRebuild, parseDevCliArgs, injectHmrClient } = (await import(devModuleUrl)) as {
+  const { shouldTriggerRustRebuild, parseDevCliArgs, injectHmrClient, resolveCargoTargetDir } = (await import(devModuleUrl)) as {
     shouldTriggerRustRebuild: (relPath: string) => boolean;
     injectHmrClient: (html: string) => string;
+    resolveCargoTargetDir: (opts?: { devHost?: boolean }) => string;
     parseDevCliArgs: (
       rawArgs: string[],
       opts?: { defaultVault?: string; defaultPort?: number; baseCwd?: string },
@@ -4202,6 +4213,10 @@ test("Dev HMR supervisor filters Rust source changes accurately and normalizes C
   assert.ok(devHtml.includes('data-ks-dev-hmr="true"'));
   assert.ok(devHtml.includes('new EventSource("/__ks_hmr")'));
   assert.ok(devHtml.endsWith("</script></body>\n</html>\n"));
+
+  // The cfg(dev) host keeps its own target dir so it never evicts the embedded-frontend build
+  assert.ok(resolveCargoTargetDir({ devHost: true }).replace(/\\/g, "/").endsWith("/target/dev-host"));
+  assert.ok(resolveCargoTargetDir().replace(/\\/g, "/").endsWith("/target"));
 
   // True Rust / host triggers
   assert.equal(shouldTriggerRustRebuild("apps/desktop/src-tauri/src/main.rs"), true);

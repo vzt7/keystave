@@ -2614,3 +2614,44 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
 
 
 
+
+test("Circuit breaker counts faults per hook, so successes in other hooks do not mask a broken one", async () => {
+  const snap = createMockSnapshot();
+  const env = createMockEnvironment(snap);
+  const host = new KeystavePluginHost(env);
+
+  await host.registerPlugin(
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.half-broken",
+        name: "Half Broken",
+        version: "1.0.0",
+        description: "Decorator always throws, KPI always succeeds",
+        slots: ["canvas.decorator", "overview.kpi"],
+      },
+      activate(ctx) {
+        ctx.registerCanvasDecorator({
+          id: "ext.half-broken.decorator",
+          evaluate: () => {
+            throw new Error("decorator boom");
+          },
+        });
+        ctx.registerOverviewKpi({
+          id: "ext.half-broken.kpi",
+          label: "KPI",
+          evaluate: () => ({ value: "1" }),
+        });
+      },
+    }),
+  );
+
+  const nodes = snap.scene!.nodes;
+  for (let i = 0; i < KeystavePluginHost.MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK; i++) {
+    // Distinct nodes miss the decorator cache, and the KPI succeeds in between
+    host.evaluateNodeDecorators({ ...nodes[0], node_id: `#n-${i}` });
+    host.evaluateOverviewKpis();
+  }
+  const rec = host.getPlugin("ext.half-broken");
+  assert.strictEqual(rec?.state, "circuit-broken");
+  assert.ok(rec?.error?.includes("canvas.decorator"), rec?.error ?? "");
+});

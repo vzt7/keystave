@@ -302,7 +302,7 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
     baseUrl: eff.base_url || "http://127.0.0.1:11434/v1",
     apiKeyEnv: eff.api_key_env || "OPENAI_API_KEY",
     scope: isProj ? "project" : "global",
-    apiKeySet: hasStoredApiKey,
+    apiKeySet: eff.api_key_available ?? hasStoredApiKey,
   });
 
   // Sync dimmed / hijack state (`data-byok-ready="true" | "false"`) on AI Assistant & entry triggers

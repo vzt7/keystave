@@ -6,7 +6,8 @@ use std::time::Instant;
 use anyhow::{bail, Result};
 use keystave_core::{
     handle_rpc_value, BranchWhatIfRequest, InvalidateRequest, OverviewResponse, RouterSection,
-    SceneLayout, UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
+    SceneLayout, StructurerRouter, UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault,
+    ViewportDimension,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -77,6 +78,8 @@ pub struct ByokRouterView {
     pub override_global: bool,
     pub api_key_set: bool,
     pub api_key_hint: String,
+    /// The host can attach a key: a stored `api_key`, or an `api_key_env` variable that is set.
+    pub api_key_available: bool,
 }
 
 impl From<&RouterSection> for ByokRouterView {
@@ -107,6 +110,9 @@ impl From<&RouterSection> for ByokRouterView {
             override_global: cfg.override_global,
             api_key_set: !key.is_empty(),
             api_key_hint,
+            api_key_available: StructurerRouter::new(cfg.clone())
+                .resolve_api_key()
+                .is_some(),
         }
     }
 }
@@ -121,8 +127,18 @@ pub struct ByokConfigSnapshot {
     pub api_key_env_present: bool,
 }
 
-/// Keeps a stored key only while it would still be sent to the same provider endpoint, so
-/// re-pointing `provider` / `base_url` without re-entering a key can never leak it elsewhere.
+/// Wire protocol a provider id speaks. The settings UI sends `openai-compatible` for every
+/// gateway (ollama, magpie, lmstudio, ...), so ids are compared by protocol, not spelling.
+fn provider_protocol(provider: &str) -> &'static str {
+    match provider.trim().to_ascii_lowercase().as_str() {
+        "anthropic" => "anthropic",
+        "openai" => "openai",
+        _ => "openai-compatible",
+    }
+}
+
+/// Keeps a stored key only while it would still be sent to the same endpoint (same base URL
+/// and wire protocol), so re-pointing the provider without re-entering a key never leaks it.
 fn retained_api_key(
     existing: &RouterSection,
     provider: &str,
@@ -131,7 +147,9 @@ fn retained_api_key(
 ) -> String {
     match api_key {
         Some(key) => key.trim().to_string(),
-        None if existing.provider.trim() == provider && existing.base_url.trim() == base_url => {
+        None if provider_protocol(&existing.provider) == provider_protocol(provider)
+            && existing.base_url.trim() == base_url.trim() =>
+        {
             existing.api_key.trim().to_string()
         }
         None => String::new(),
@@ -2020,8 +2038,19 @@ mod byok_redaction_tests {
         assert!(!json.contains("sk-live"));
         assert!(!json.contains("\"api_key\""));
 
+        assert!(view.api_key_available);
+
         let empty = ByokRouterView::from(&router("ollama", "http://127.0.0.1:11434/v1", ""));
         assert!(!empty.api_key_set);
+        assert!(!empty.api_key_available);
+
+        // An `api_key_env` variable that is set makes a key available without storing it.
+        let env_only = RouterSection {
+            api_key_env: "PATH".into(),
+            ..router("anthropic", "https://api.anthropic.com", "")
+        };
+        let env_view = ByokRouterView::from(&env_only);
+        assert!(!env_view.api_key_set && env_view.api_key_available);
         assert_eq!(empty.api_key_hint, "");
     }
 
@@ -2039,6 +2068,17 @@ mod byok_redaction_tests {
         assert_eq!(
             retained_api_key(&existing, "anthropic", "https://api.openai.com/v1", None),
             ""
+        );
+        // The settings UI normalizes gateway ids (ollama, magpie, ...) to `openai-compatible`.
+        let gateway = router("magpie", "http://127.0.0.1:3425/v1", "sk-gateway");
+        assert_eq!(
+            retained_api_key(
+                &gateway,
+                "openai-compatible",
+                "http://127.0.0.1:3425/v1",
+                None
+            ),
+            "sk-gateway"
         );
         assert_eq!(
             retained_api_key(

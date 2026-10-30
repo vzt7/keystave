@@ -95,6 +95,25 @@ export interface KeystavePiHostAdapter {
 
 export type PiLlmApi = "openai_chat" | "anthropic_messages";
 
+/** Settles with `promise`, or rejects with an `AbortError` as soon as `signal` aborts. */
+function rejectOnAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 export interface PiToolTraceEntry {
   toolCallId: string;
   tool: string;
@@ -134,7 +153,10 @@ export interface PiEndpointConfig {
   modelId: string;
   models?: string[];
   apiKeyEnv?: string;
-  /** Whether the host holds an API key for this endpoint (the key itself never reaches the webview). */
+  /**
+   * Whether the host can attach an API key for this endpoint (stored key or a set `api_key_env`
+   * variable); the key itself never reaches the webview.
+   */
   apiKeySet?: boolean;
   scope?: "global" | "project";
   overrideGlobal?: boolean;
@@ -780,7 +802,9 @@ export class KeystavePiAgentRuntime {
     signal: AbortSignal,
   ): Promise<{ ok: boolean; body: unknown }> {
     if (this.adapter.relayLlmRequest) {
-      const resp = await this.adapter.relayLlmRequest(api, body);
+      // The host request cannot be cancelled from here, so the caller's timeout / stop signal
+      // releases the turn while the host finishes (and discards) the in-flight request.
+      const resp = await rejectOnAbort(this.adapter.relayLlmRequest(api, body), signal);
       return { ok: resp.status >= 200 && resp.status < 300, body: resp.body };
     }
     const resp = await fetch(directUrl, {

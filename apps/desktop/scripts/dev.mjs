@@ -193,10 +193,18 @@ function seedWatchedRustHashes(hashMap, baseDir, relPrefix = "") {
   }
 }
 
-function resolveDesktopBinaryPath() {
-  const targetDir = process.env.CARGO_TARGET_DIR
+/**
+ * The `cfg(dev)` host (no `custom-protocol` feature) builds into its own target dir so switching
+ * between `pnpm dev` and embedded-frontend runs never invalidates the other build's Tauri crates.
+ */
+export function resolveCargoTargetDir({ devHost = false } = {}) {
+  const baseDir = process.env.CARGO_TARGET_DIR
     ? path.resolve(REPO_ROOT, process.env.CARGO_TARGET_DIR)
     : path.join(REPO_ROOT, "target");
+  return devHost ? path.join(baseDir, "dev-host") : baseDir;
+}
+
+function resolveDesktopBinaryPath(targetDir) {
   const binName =
     process.platform === "win32"
       ? "keystave-desktop-tauri.exe"
@@ -443,6 +451,8 @@ async function runDevSupervisor() {
           "keystave-desktop-tauri",
           "--bin",
           "keystave-desktop-tauri",
+          "--target-dir",
+          resolveCargoTargetDir({ devHost: devHostBuild }),
           ...(devHostBuild ? ["--no-default-features"] : []),
         ],
         {
@@ -469,7 +479,7 @@ async function runDevSupervisor() {
     process.exit(initialBuild.code ?? 1);
   }
 
-  const binPath = resolveDesktopBinaryPath();
+  const binPath = resolveDesktopBinaryPath(resolveCargoTargetDir({ devHost: devHostBuild }));
 
   if (!parsed.watch || parsed.runOnce) {
     await esbuildCtx.dispose();

@@ -3,15 +3,10 @@ import { resolveWhatIfBranchesByPivot } from "../../../diffAndWhatIf.ts";
 import { sharedSdfStudioRenderer } from "../../../sdfStudioRenderer.ts";
 import { wb } from "../../core/state.ts";
 import type { RuntimeSnapshot } from "../../core/types.ts";
-import { resolveNodeLinkedSources } from "../../editor/citationModel.ts";
-import type { WorldNodeHitBox, WorldSourceChipHitBox } from "../canvasTypes.ts";
-import { wrapCjkTextCached } from "../drawPrimitives.ts";
-import {
-  clampExpandedCardBoxInWorld,
-  computeAdaptiveDetailCardScale,
-  computeLinkedSourcesBlockHeight,
-  computePluginChipsBlockHeight,
-} from "../expandedCard.ts";
+import type { WorldCardRelationHitBox, WorldNodeHitBox, WorldSourceChipHitBox } from "../canvasTypes.ts";
+import { DETAIL_CARD_WIDTH, interpolateDetailCardHeight } from "../detailCard/detailCardLayout.ts";
+import { resolveNodeDetailCard } from "../detailCard/detailCardRenderer.ts";
+import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../expandedCard.ts";
 import { drawNodeSandboxCaption3D } from "../nodeCaption3d.ts";
 import { computeNodeCanvasLayerRank } from "../nodeRenderModel.ts";
 import { drawSkeuomorphicLowPolyNodeModel } from "../sandboxProps3d.ts";
@@ -111,6 +106,7 @@ export function drawSandboxNodes3D(
   const gpuNodesRendered = sharedSdfStudioRenderer.renderNodesPass(ctx, sdfScene);
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
+  const nextCardRelationHitBoxes: WorldCardRelationHitBox[] = [];
   const whatIfByPivotMap = resolveWhatIfBranchesByPivot(
     snap.overview.branches ?? [],
     snap.overview.what_if_details,
@@ -134,18 +130,13 @@ export function drawSandboxNodes3D(
 
     const smoothExpand = item.expandMix * item.expandMix * (3 - 2 * item.expandMix);
     const localScale = computeAdaptiveDetailCardScale(wb.zoom, smoothExpand);
-    ctx.font = `450 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-    const estFullLines = wrapCjkTextCached(ctx, item.node.content, 288 - 24, 6);
-    const estLinkedSources = resolveNodeLinkedSources(item.node);
-    const estSourcesBlockH = computeLinkedSourcesBlockHeight(estLinkedSources.length);
-    const estWhatIfBlockH = 24;
-    const estPluginChips = wb.pluginHost?.evaluateCardActionChips(item.node) ?? [];
-    const estPluginChipsH = computePluginChipsBlockHeight(estPluginChips.length);
-    const estPlateTargetH = Math.max(
-      76,
-      30 + estFullLines.length * 16.5 + estSourcesBlockH + estWhatIfBlockH + estPluginChipsH + 26,
-    );
-    const estCardW = (132 + (288 - 132) * smoothExpand) * localScale;
+    const estCard =
+      smoothExpand > 0.01
+        ? resolveNodeDetailCard(ctx, item.node, item.effectiveStatus, pivotBranches)
+        : null;
+    const smoothInspect = item.inspectMix * item.inspectMix * (3 - 2 * item.inspectMix);
+    const estPlateTargetH = estCard ? interpolateDetailCardHeight(estCard.layout, smoothInspect) : 21;
+    const estCardW = (132 + (DETAIL_CARD_WIDTH - 132) * smoothExpand) * localScale;
     const estCardH = (21 + (estPlateTargetH - 21) * smoothExpand) * localScale;
     const clampedCard = clampExpandedCardBoxInWorld(
       item.topX,
@@ -201,6 +192,7 @@ export function drawSandboxNodes3D(
         pivotBranches,
         nextWhatIfChipHitBoxes,
         nextPluginChipHitBoxes,
+        nextCardRelationHitBoxes,
       );
     } else {
       drawNodeSandboxCaption3D(
@@ -217,6 +209,7 @@ export function drawSandboxNodes3D(
         pivotBranches,
         nextWhatIfChipHitBoxes,
         nextPluginChipHitBoxes,
+        nextCardRelationHitBoxes,
       );
     }
 
@@ -226,6 +219,7 @@ export function drawSandboxNodes3D(
   wb.renderedSourceChipHitBoxes = nextSourceChipHitBoxes;
   wb.renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;
   wb.renderedPluginChipHitBoxes = nextPluginChipHitBoxes;
+  wb.renderedCardRelationHitBoxes = nextCardRelationHitBoxes;
   wb.renderedSwimlaneHeaderHitBoxes = nextSwimlaneHeaderHitBoxes;
 }
 

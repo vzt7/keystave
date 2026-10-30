@@ -17,13 +17,10 @@ import {
   getInterpolatedNodeWorldPos,
 } from "../../layout/projectLayout.ts";
 import { getCustomNodePosKey } from "../customPositions.ts";
+import { resolveNodeDetailCardTier } from "../detailCard/detailCardModel.ts";
 import { lerpHexColor, statusAccentColor } from "../drawPrimitives.ts";
 import { computeSceneNodeWeights } from "../edgeStyling.ts";
-import {
-  compute3DNodeVisualOpacity,
-  computeActiveSpotlightSet,
-  shouldExpandNodeDetailCard,
-} from "../nodeRenderModel.ts";
+import { compute3DNodeVisualOpacity, computeActiveSpotlightSet } from "../nodeRenderModel.ts";
 import { stepNodeTemporalTransition } from "../nodeTemporal.ts";
 
 /** Builds this frame's 3D scene: territories, scope, selection, filtered nodes/edges and weights. */
@@ -152,6 +149,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
       spotMix: number;
       emphMix: number;
       expandMix: number;
+      inspectMix: number;
       visualOpacity: number;
       isDimmedOtherDoc: boolean;
       isActiveDoc: boolean;
@@ -443,20 +441,21 @@ export function placeSandboxNodes3D(
     const nextEmphMix = prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
     wb.nodeEmphasisMixMap.set(`3d::${cleanId}::${n.branch_id}`, nextEmphMix);
 
-    const prevExpandMix = wb.nodeInfoExpandMap.get(`3d::${cleanId}::${n.branch_id}`) ?? 0.0;
-    const targetExpandMix =
-      shouldExpandNodeDetailCard({
-        isSelectable: docScopeState.isSelectable,
-        isHovered,
-        isSelected,
-        isShiftPinned,
-        isHighlightedEntity,
-      }) ||
-      (Boolean(wb.SNAP?.highlighted_entity) && isSelected)
-        ? 1.0
-        : 0.0;
-    const nextExpandMix = prevExpandMix + (targetExpandMix - prevExpandMix) * 0.20;
-    wb.nodeInfoExpandMap.set(`3d::${cleanId}::${n.branch_id}`, nextExpandMix);
+    const detailTier = resolveNodeDetailCardTier({
+      isSelectable: docScopeState.isSelectable,
+      isHovered,
+      isSelected,
+      isShiftPinned,
+      isHighlightedEntity,
+      isEntityFocusSelected: Boolean(wb.SNAP?.highlighted_entity) && isSelected,
+    });
+    const mixKey = `3d::${cleanId}::${n.branch_id}`;
+    const prevExpandMix = wb.nodeInfoExpandMap.get(mixKey) ?? 0.0;
+    const nextExpandMix = prevExpandMix + ((detailTier === "none" ? 0.0 : 1.0) - prevExpandMix) * 0.20;
+    wb.nodeInfoExpandMap.set(mixKey, nextExpandMix);
+    const prevInspectMix = wb.nodeInspectMixMap.get(mixKey) ?? 0.0;
+    const nextInspectMix = prevInspectMix + ((detailTier === "inspect" ? 1.0 : 0.0) - prevInspectMix) * 0.20;
+    wb.nodeInspectMixMap.set(mixKey, nextInspectMix);
 
     const isDimmedOtherDoc = docScopeState.isDimmedOtherDoc;
     const visualOpacity = compute3DNodeVisualOpacity({
@@ -493,6 +492,7 @@ export function placeSandboxNodes3D(
       spotMix: nextSpotMix,
       emphMix: nextEmphMix,
       expandMix: nextExpandMix,
+      inspectMix: nextInspectMix,
       visualOpacity,
       isDimmedOtherDoc,
       isActiveDoc: docScopeState.isActiveDoc,

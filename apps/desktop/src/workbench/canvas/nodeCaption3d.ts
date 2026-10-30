@@ -1,31 +1,27 @@
-// 3D node caption card renderer.
-import { resolveChineseNodeTypeLabel } from "../../codemirrorKeystavePlugin.ts";
+// 3D node caption: rest pill that expands into the shared peek / inspect detail card plate.
 import type { WhatIfBranchDetail } from "../../types.ts";
 import { wb } from "../core/state.ts";
 import type { NodeSpatialLayout } from "../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
-import { resolveNodeLinkedSources } from "../editor/citationModel.ts";
-import type { WorldPluginChipHitBox, WorldSourceChipHitBox, WorldWhatIfChipHitBox } from "./canvasTypes.ts";
+import type {
+  WorldCardRelationHitBox,
+  WorldPluginChipHitBox,
+  WorldSourceChipHitBox,
+  WorldWhatIfChipHitBox,
+} from "./canvasTypes.ts";
+import { DETAIL_CARD_WIDTH, interpolateDetailCardHeight } from "./detailCard/detailCardLayout.ts";
+import { drawNodeDetailCardContent, resolveNodeDetailCard } from "./detailCard/detailCardRenderer.ts";
+import { detailCardPlateSurface3D } from "./detailCard/detailCardTokens.ts";
 import { drawRoundedRect, statusAccentColor, wrapCjkTextCached } from "./drawPrimitives.ts";
 import { hexToRgba } from "./edgeStyling.ts";
-import {
-  clampExpandedCardBoxInWorld,
-  computeAdaptiveDetailCardScale,
-  computeLinkedSourcesBlockHeight,
-  computePluginChipsBlockHeight,
-  drawExpandedCardLinkedSources,
-  drawExpandedCardPluginChips,
-  drawExpandedCardWhatIfChip,
-} from "./expandedCard.ts";
-import { computeNodeDegreeStats } from "./nodeRenderModel.ts";
+import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "./expandedCard.ts";
 
 /**
  * De-noised floating micro-caption below a 3D node sculpture (Scheme 3):
  * - At rest (`expandMix -> 0.0`): ultra-clean pill capsule with status dot + concise 1-line title.
- * - On hover/focus (`expandMix -> 1.0`): smoothly expands & cross-fades into a zoom-compensated
- *   inspection card (`computeAdaptiveDetailCardScale`) displaying `#id · TYPE · L<layer> · @date`,
- *   full wrapped `content` (no truncation), `STATUS` badge, connected edge count, `@source` citations,
- *   and `case_id · L<line>`, guaranteed to be clearly readable at any canvas zoom level.
+ * - On hover (`expandMix -> 1.0`): smoothly expands & cross-fades into the zoom-compensated
+ *   (`computeAdaptiveDetailCardScale`) shared detail card, which grows from its `peek` tier into the
+ *   `inspect` tier as `inspectMix -> 1.0` (see `detailCard/detailCardLayout.ts`).
  */
 export function drawNodeSandboxCaption3D(
   ctx: CanvasRenderingContext2D,
@@ -37,6 +33,7 @@ export function drawNodeSandboxCaption3D(
     effectiveStatus: string;
     smoothAccent?: string;
     expandMix?: number;
+    inspectMix?: number;
     nodeWeight?: number;
   },
   cleanId: string,
@@ -49,6 +46,7 @@ export function drawNodeSandboxCaption3D(
   pivotBranches: WhatIfBranchDetail[] = [],
   targetWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [],
   targetPluginChipHitBoxes: WorldPluginChipHitBox[] = [],
+  targetRelationHitBoxes: WorldCardRelationHitBox[] = [],
 ) {
   const accent = isDimmed
     ? "#52525B"
@@ -161,20 +159,13 @@ export function drawNodeSandboxCaption3D(
     return;
   }
 
-  // Measure full expanded multi-line card dimensions in fixed logical units (zero reflow jitter!)
-  const plateTargetW = 288;
-  ctx.font = `450 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-  const fullLines = wrapCjkTextCached(ctx, item.node.content, plateTargetW - 24, 6);
-  const linkedSources = resolveNodeLinkedSources(item.node);
-  const sourcesBlockH = computeLinkedSourcesBlockHeight(linkedSources.length);
-  const whatIfBlockH = 24;
-  const pluginChips = wb.pluginHost?.evaluateCardActionChips(item.node) ?? [];
-  const pluginChipsH = computePluginChipsBlockHeight(pluginChips.length);
-  const lineH = 16.5;
-  const plateTargetH = Math.max(
-    76,
-    30 + fullLines.length * lineH + sourcesBlockH + whatIfBlockH + pluginChipsH + 26,
-  );
+  // Shared peek / inspect detail card (fixed logical width, so expanding never re-wraps text)
+  const card = resolveNodeDetailCard(ctx, item.node, item.effectiveStatus, pivotBranches);
+  if (!card) return;
+  const rawInspect = Math.max(0, Math.min(1, item.inspectMix ?? 0));
+  const smoothInspect = rawInspect * rawInspect * (3 - 2 * rawInspect);
+  const plateTargetW = DETAIL_CARD_WIDTH;
+  const plateTargetH = interpolateDetailCardHeight(card.layout, smoothInspect);
 
   // Smoothly interpolate card box & corner radius from compact rest pill to full inspection card
   const curW = pillW + (plateTargetW - pillW) * smoothExpand;
@@ -219,15 +210,7 @@ export function drawNodeSandboxCaption3D(
   drawRoundedRect(ctx, curX + 1.5, curY + (isFocused ? 5.5 : 4.0), curW, curH, curR);
   ctx.fill();
 
-  const cardSurfaceAlpha = isFocused ? 0.99 : 0.84 + smoothExpand * 0.14;
-  ctx.fillStyle =
-    theme === "glass"
-      ? `rgba(14, 26, 44, ${(isFocused ? 0.99 : 0.82 + smoothExpand * 0.15).toFixed(3)})`
-      : theme === "tabletop"
-        ? `rgba(9, 12, 26, ${(isFocused ? 0.99 : 0.85 + smoothExpand * 0.13).toFixed(3)})`
-        : theme === "terrain"
-          ? `rgba(26, 18, 36, ${(isFocused ? 0.99 : 0.84 + smoothExpand * 0.13).toFixed(3)})`
-          : `rgba(10, 15, 32, ${cardSurfaceAlpha.toFixed(3)})`;
+  ctx.fillStyle = detailCardPlateSurface3D(theme, isFocused ? 0.99 : 0.84 + smoothExpand * 0.14);
   ctx.strokeStyle =
     smoothExpand > 0.2 ? accent : isWhatIfNode && wiToken ? wiToken.badgeBorder : "rgba(255, 255, 255, 0.18)";
   ctx.lineWidth = (isFocused ? 1.35 : 0.85) + smoothExpand * 0.55;
@@ -262,187 +245,24 @@ export function drawNodeSandboxCaption3D(
     ctx.restore();
   }
 
-  // Cross-fade in full multi-line node inspection content
-  if (smoothExpand > 0.15) {
-    const contentAlpha = Math.min(1.0, (smoothExpand - 0.15) / 0.85);
-    ctx.save();
-    ctx.globalAlpha = contentAlpha;
-
-    // 1) Top Header Band: Status Dot + #id + TYPE · L<layer> + @event_time
-    ctx.fillStyle = "rgba(255, 255, 255, 0.045)";
-    ctx.fillRect(curX, curY, curW, 24);
-
-    ctx.fillStyle = accent;
-    ctx.beginPath();
-    ctx.arc(curX + 11, curY + 12, 3.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#FAF9F5";
-    ctx.font = `600 10.5px "JetBrains Mono", "SF Mono", monospace`;
-    ctx.fillText(`#${cleanId}`, curX + 19, curY + 15.8);
-
-    const idW = ctx.measureText(`#${cleanId}`).width;
-    ctx.fillStyle = "#94A3B8";
-    ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", "PingFang SC", monospace`;
-    const activeProjMode3d =
-      wb.SNAP?.projects.find((p) => p.project_id === wb.SNAP?.active_project_id)?.mode ?? "decision_os";
-    const resolvedType3d =
-      wb.currentLang === "zh"
-        ? resolveChineseNodeTypeLabel(item.node.node_type, activeProjMode3d)
-        : item.node.node_type.toUpperCase();
-    ctx.fillText(
-      `${resolvedType3d} · L${item.node.layer}`,
-      curX + 25 + idW,
-      curY + 15.8,
-    );
-
-    const dateStr = item.node.event_time || item.node.recorded_at || "";
-    if (dateStr) {
-      const dw = ctx.measureText(dateStr).width;
-      ctx.fillStyle = "#94A3B8";
-      ctx.fillText(dateStr, curX + curW - dw - 11, curY + 15.8);
-    }
-
-    // 2) Full Multi-Line Wrapped Body Content (No 1-line truncation!)
-    ctx.fillStyle = item.effectiveStatus === "falsified" ? "#94A3B8" : "#F8FAFC";
-    ctx.font = `450 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-    fullLines.forEach((ln, idx) => {
-      const ly = curY + 40 + idx * lineH;
-      ctx.fillText(ln, curX + 12, ly);
-    });
-
-    // 2.5) Clickable @source Citation Pills (click to open in Document Preview right drawer)
-    const sourcesTopY = curY + 34 + fullLines.length * lineH;
-    if (smoothExpand > 0.25 && linkedSources.length > 0) {
-      drawExpandedCardLinkedSources(
-        ctx,
-        cleanId,
-        item.node.case_id,
-        linkedSources,
-        curX,
-        sourcesTopY,
-        curW,
-        clamped.centerX,
-        clamped.topY,
-        localScale,
-        smoothExpand,
-        !isDimmed,
-        targetSourceChipHitBoxes,
-      );
-    }
-
-    // 2.6) Clickable What-If Counterfactual Action Chip
-    if (smoothExpand > 0.25) {
-      const whatIfTopY = sourcesTopY + sourcesBlockH;
-      drawExpandedCardWhatIfChip(
-        ctx,
-        cleanId,
-        item.node.branch_id,
-        pivotBranches,
-        curX,
-        whatIfTopY,
-        curW,
-        clamped.centerX,
-        clamped.topY,
-        localScale,
-        smoothExpand,
-        !isDimmed,
-        targetWhatIfChipHitBoxes,
-      );
-
-      const pluginChipsTopY = whatIfTopY + whatIfBlockH;
-      ctx.save();
-      ctx.globalAlpha = Math.min(1.0, (smoothExpand - 0.25) / 0.75);
-      drawExpandedCardPluginChips(
-        ctx,
-        item.node,
-        curX,
-        pluginChipsTopY,
-        curW,
-        clamped.centerX,
-        clamped.topY,
-        localScale,
-        smoothExpand,
-        !isDimmed,
-        targetPluginChipHitBoxes,
-      );
-      ctx.restore();
-    }
-
-    // 3) Bottom Metadata Footer: STATUS · Edge Degree · @source Citations · Case & Line
-    const footY = curY + plateTargetH - 8;
-    const deg = computeNodeDegreeStats(cleanId);
-    ctx.fillStyle = accent;
-    ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
-    const statusText = `${item.effectiveStatus.toUpperCase()} · ${deg.total}E`;
-    ctx.fillText(statusText, curX + 12, footY);
-
-    const srcCount = linkedSources.length;
-    let rightOffset = curX + curW - 11;
-    const locLabel = `${item.node.case_id.slice(0, 16)} · L${item.node.line_number}`;
-    ctx.font = `500 9.2px "JetBrains Mono", "SF Mono", monospace`;
-    const locW = ctx.measureText(locLabel).width;
-    ctx.fillStyle = "#94A3B8";
-    ctx.fillText(locLabel, rightOffset - locW, footY);
-    rightOffset -= locW + 6;
-
-    if (srcCount > 0) {
-      const srcTag = srcCount > 1 ? `SRC×${srcCount}` : "SRC";
-      ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
-      const stW = ctx.measureText(srcTag).width + 9;
-      ctx.fillStyle = "rgba(129, 140, 248, 0.22)";
-      drawRoundedRect(ctx, rightOffset - stW, footY - 10, stW, 13, 3.5);
-      ctx.fill();
-      ctx.fillStyle = "#A5B4FC";
-      ctx.fillText(srcTag, rightOffset - stW + 4.5, footY - 0.5);
-      rightOffset -= stW + 5;
-    }
-
-    if (isWhatIfNode && wiToken) {
-      const wiSelfTag = `⑂ ${wiToken.shortLabel}`;
-      ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
-      const wtW = ctx.measureText(wiSelfTag).width + 9;
-      ctx.fillStyle = wiToken.badgeBg;
-      drawRoundedRect(ctx, rightOffset - wtW, footY - 10, wtW, 13, 3.5);
-      ctx.fill();
-      ctx.fillStyle = wiToken.textHex;
-      ctx.fillText(wiSelfTag, rightOffset - wtW + 4.5, footY - 0.5);
-      rightOffset -= wtW + 5;
-    } else if (pivotBranches.length > 0) {
-      const firstToken = getWhatIfBranchVisualToken(pivotBranches[0].branch_id);
-      const wiTag = `⑂ ${pivotBranches.length}`;
-      ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
-      const wtW = ctx.measureText(wiTag).width + 9;
-      ctx.fillStyle = firstToken.badgeBg;
-      drawRoundedRect(ctx, rightOffset - wtW, footY - 10, wtW, 13, 3.5);
-      ctx.fill();
-      ctx.fillStyle = firstToken.textHex;
-      ctx.fillText(wiTag, rightOffset - wtW + 4.5, footY - 0.5);
-      rightOffset -= wtW + 5;
-    }
-
-    const nodeDecorators3d = wb.pluginHost?.evaluateNodeDecorators(item.node) ?? [];
-    for (const dec of nodeDecorators3d) {
-      const badgeText = dec.badgeText ?? dec.badge?.text;
-      const badgeAccent = dec.colorHex ?? dec.badge?.color ?? dec.badge?.accentHex ?? "#C084FC";
-      if (badgeText) {
-        ctx.save();
-        ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
-        const bW = ctx.measureText(badgeText).width + 9;
-        ctx.fillStyle = dec.badge?.bgColor ?? hexToRgba(badgeAccent, 0.22);
-        drawRoundedRect(ctx, rightOffset - bW, footY - 10, bW, 13, 3.5);
-        ctx.fill();
-        ctx.strokeStyle = dec.badge?.borderColor ?? hexToRgba(badgeAccent, 0.42);
-        ctx.stroke();
-        ctx.fillStyle = badgeAccent;
-        ctx.fillText(badgeText, rightOffset - bW + 4.5, footY - 0.5);
-        rightOffset -= bW + 5;
-        ctx.restore();
-      }
-    }
-
-    ctx.restore();
-  }
+  // Cross-fade in the shared detail card content
+  drawNodeDetailCardContent(ctx, card, {
+    left: curX,
+    top: curY,
+    alpha: Math.min(1.0, Math.max(0, (smoothExpand - 0.15) / 0.85)),
+    inspectMix: smoothInspect,
+    accent,
+    hits: {
+      isInteractive: !isDimmed && smoothExpand > 0.45,
+      originX: clamped.centerX,
+      originY: clamped.topY,
+      scale: localScale,
+      sources: targetSourceChipHitBoxes,
+      whatIf: targetWhatIfChipHitBoxes,
+      plugins: targetPluginChipHitBoxes,
+      relations: targetRelationHitBoxes,
+    },
+  });
 
   ctx.restore();
 }

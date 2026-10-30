@@ -11,7 +11,12 @@ import type { WhatIfBranchDetail } from "../../types.ts";
 import { wb } from "../core/state.ts";
 import type { NodeSpatialLayout } from "../core/types.ts";
 import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
-import type { WorldPluginChipHitBox, WorldSourceChipHitBox, WorldWhatIfChipHitBox } from "./canvasTypes.ts";
+import type {
+  WorldCardRelationHitBox,
+  WorldPluginChipHitBox,
+  WorldSourceChipHitBox,
+  WorldWhatIfChipHitBox,
+} from "./canvasTypes.ts";
 import { drawMinimalTerritoryCaption3D } from "./captions3d.ts";
 import { computeNodeAnimPhase, lerpHexColor } from "./drawPrimitives.ts";
 import { drawNodeSandboxCaption3D } from "./nodeCaption3d.ts";
@@ -412,6 +417,7 @@ export function drawSkeuomorphicLowPolyNodeModel(
     node: NodeSpatialLayout;
     effectiveStatus: string;
     expandMix?: number;
+    inspectMix?: number;
   },
   cleanId: string,
   isFocused: boolean,
@@ -424,6 +430,7 @@ export function drawSkeuomorphicLowPolyNodeModel(
   pivotBranches: WhatIfBranchDetail[] = [],
   targetWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [],
   targetPluginChipHitBoxes: WorldPluginChipHitBox[] = [],
+  targetRelationHitBoxes: WorldCardRelationHitBox[] = [],
 ) {
   const { wx, wy, wz } = item;
   const phase = computeNodeAnimPhase(cleanId);
@@ -480,6 +487,7 @@ export function drawSkeuomorphicLowPolyNodeModel(
     pivotBranches,
     targetWhatIfChipHitBoxes,
     targetPluginChipHitBoxes,
+    targetRelationHitBoxes,
   );
 }
 

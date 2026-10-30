@@ -1,0 +1,379 @@
+// Node detail card data model (pure): tier rules, causal neighbours, entities, what-if action
+// and the human-readable labels the peek / inspect card shows.
+import { resolveChineseNodeTypeLabel } from "../../../codemirrorKeystavePlugin.ts";
+import type { WhatIfBranchDetail } from "../../../types.ts";
+import { t } from "../../core/i18n.ts";
+import { wb } from "../../core/state.ts";
+import type { NodeSpatialLayout } from "../../core/types.ts";
+import { type LinkedSourceChipSpec, resolveNodeLinkedSources } from "../../editor/citationModel.ts";
+import type { WorldWhatIfChipHitBox } from "../canvasTypes.ts";
+import type { DetailCardStatusTone } from "./detailCardTokens.ts";
+
+/** `peek` = compact hover glance; `inspect` = full card with causal links, sources and actions. */
+export type NodeDetailCardTier = "none" | "peek" | "inspect";
+
+/**
+ * - Hovering a node shows the `peek` card; an active `@entity` filter peeks every matching node.
+ * - Hovering a selected node, or `Shift + Click` pinning it, upgrades to `inspect`.
+ * - A normal click does not keep the card open once the pointer leaves the node.
+ */
+export function resolveNodeDetailCardTier(params: {
+  isSelectable: boolean;
+  isHovered: boolean;
+  isSelected: boolean;
+  isShiftPinned: boolean;
+  isHighlightedEntity?: boolean;
+  isEntityFocusSelected?: boolean;
+}): NodeDetailCardTier {
+  if (!params.isSelectable) return "none";
+  if (params.isSelected && (params.isShiftPinned || params.isHovered)) return "inspect";
+  if (params.isHovered || params.isHighlightedEntity || params.isEntityFocusSelected) return "peek";
+  return "none";
+}
+
+// ── Causal neighbours ──
+
+interface SceneEdgeLike {
+  source_id: string;
+  target_id: string;
+  branch_id: string;
+  polarity: string;
+  relation: string;
+}
+
+type SceneNodeLike = Pick<
+  NodeSpatialLayout,
+  "node_id" | "branch_id" | "case_id" | "line_number" | "content"
+>;
+
+export interface NodeCardRelation {
+  direction: "in" | "out";
+  /** Lower-cased relation keyword (`causes`, `falsifies`, …). */
+  relation: string;
+  isNegative: boolean;
+  peerId: string;
+  peerBranchId: string;
+  peerCaseId: string | null;
+  peerLineNumber: number | null;
+  /** Peer content, or `#<id>` when the peer is not in the scene. */
+  peerSnippet: string;
+}
+
+export interface NodeCardRelations {
+  upstream: NodeCardRelation[];
+  downstream: NodeCardRelation[];
+  upstreamTotal: number;
+  downstreamTotal: number;
+  falsifiedBy: NodeCardRelation | null;
+}
+
+interface RelationIndex {
+  nodes: ReadonlyArray<SceneNodeLike>;
+  nodeByKey: Map<string, SceneNodeLike>;
+  incoming: Map<string, SceneEdgeLike[]>;
+  outgoing: Map<string, SceneEdgeLike[]>;
+}
+
+const relationIndexCache = new WeakMap<ReadonlyArray<SceneEdgeLike>, RelationIndex>();
+
+const cleanNodeId = (id: string) => id.replace(/^#/, "");
+const normalizeBranch = (id: string | undefined) => (id && id.trim() !== "" ? id.trim() : "main");
+
+function relationIndexFor(scene: {
+  nodes: ReadonlyArray<SceneNodeLike>;
+  edges: ReadonlyArray<SceneEdgeLike>;
+}): RelationIndex {
+  const cached = relationIndexCache.get(scene.edges);
+  if (cached && cached.nodes === scene.nodes) return cached;
+  const nodeByKey = new Map<string, SceneNodeLike>();
+  for (const n of scene.nodes) {
+    nodeByKey.set(`${cleanNodeId(n.node_id)}::${normalizeBranch(n.branch_id)}`, n);
+  }
+  const incoming = new Map<string, SceneEdgeLike[]>();
+  const outgoing = new Map<string, SceneEdgeLike[]>();
+  const push = (map: Map<string, SceneEdgeLike[]>, key: string, e: SceneEdgeLike) => {
+    const list = map.get(key);
+    if (list) list.push(e);
+    else map.set(key, [e]);
+  };
+  for (const e of scene.edges) {
+    const branch = normalizeBranch(e.branch_id);
+    push(outgoing, `${cleanNodeId(e.source_id)}::${branch}`, e);
+    push(incoming, `${cleanNodeId(e.target_id)}::${branch}`, e);
+  }
+  const index = { nodes: scene.nodes, nodeByKey, incoming, outgoing };
+  relationIndexCache.set(scene.edges, index);
+  return index;
+}
+
+function toCardRelations(
+  index: RelationIndex,
+  edges: ReadonlyArray<SceneEdgeLike>,
+  direction: "in" | "out",
+  branchId: string,
+): NodeCardRelation[] {
+  const seen = new Set<string>();
+  const out: NodeCardRelation[] = [];
+  for (const e of edges) {
+    const peerId = cleanNodeId(direction === "in" ? e.source_id : e.target_id);
+    const relation = (e.relation || "links").trim().toLowerCase();
+    const dedupeKey = `${peerId}::${relation}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    const peer =
+      index.nodeByKey.get(`${peerId}::${branchId}`) ?? index.nodeByKey.get(`${peerId}::main`);
+    const polarity = (e.polarity || "").trim().toLowerCase();
+    out.push({
+      direction,
+      relation,
+      isNegative:
+        polarity === "negative" || polarity === "-" || relation === "falsifies" || relation === "supersedes",
+      peerId,
+      peerBranchId: peer ? normalizeBranch(peer.branch_id) : branchId,
+      peerCaseId: peer?.case_id ?? null,
+      peerLineNumber: peer?.line_number ?? null,
+      peerSnippet: (peer && stripInlineSourceTokens(peer.content)) || `#${peerId}`,
+    });
+  }
+  return out;
+}
+
+export function collectNodeCardRelations(
+  scene: { nodes: ReadonlyArray<SceneNodeLike>; edges: ReadonlyArray<SceneEdgeLike> },
+  cleanId: string,
+  branchId: string,
+  limit = 3,
+): NodeCardRelations {
+  const index = relationIndexFor(scene);
+  const branch = normalizeBranch(branchId);
+  const key = `${cleanNodeId(cleanId)}::${branch}`;
+  const incoming = toCardRelations(index, index.incoming.get(key) ?? [], "in", branch);
+  const outgoing = toCardRelations(index, index.outgoing.get(key) ?? [], "out", branch);
+  return {
+    upstream: incoming.slice(0, limit),
+    downstream: outgoing.slice(0, limit),
+    upstreamTotal: incoming.length,
+    downstreamTotal: outgoing.length,
+    falsifiedBy: incoming.find((r) => r.relation === "falsifies") ?? null,
+  };
+}
+
+// ── Entities (`@entity` thread ribbons carry the node ids that mention each entity) ──
+
+export type EntityRibbonMap = Record<string, { entity_name?: string; node_ids: string[] }>;
+
+const entityIndexCache = new WeakMap<EntityRibbonMap, Map<string, string[]>>();
+
+export function collectNodeCardEntities(ribbons: EntityRibbonMap | undefined, cleanId: string): string[] {
+  if (!ribbons) return [];
+  let index = entityIndexCache.get(ribbons);
+  if (!index) {
+    index = new Map<string, string[]>();
+    for (const [key, ribbon] of Object.entries(ribbons)) {
+      const name = ribbon.entity_name || key;
+      for (const nodeId of ribbon.node_ids ?? []) {
+        const id = cleanNodeId(nodeId);
+        const list = index.get(id);
+        if (!list) index.set(id, [name]);
+        else if (!list.includes(name)) list.push(name);
+      }
+    }
+    entityIndexCache.set(ribbons, index);
+  }
+  return index.get(cleanNodeId(cleanId)) ?? [];
+}
+
+// ── What-if action ──
+
+export interface CardWhatIfAction {
+  action: WorldWhatIfChipHitBox["action"];
+  /** Branch the action switches to / appends to / creates. */
+  branchId: string;
+  label: string;
+  key: string;
+}
+
+export function resolveCardWhatIfAction(params: {
+  cleanId: string;
+  nodeBranchId: string;
+  pivotBranches: ReadonlyArray<WhatIfBranchDetail>;
+  activeSimBranchId: string | null;
+}): CardWhatIfAction {
+  const { cleanId, pivotBranches, activeSimBranchId } = params;
+  const nodeBranch = normalizeBranch(params.nodeBranchId);
+  const isNodeOnWhatIf = nodeBranch !== "main";
+  const canAppendToActiveSim = !isNodeOnWhatIf && Boolean(activeSimBranchId) && pivotBranches.length === 0;
+  const branchId = isNodeOnWhatIf
+    ? nodeBranch
+    : canAppendToActiveSim && activeSimBranchId
+      ? activeSimBranchId
+      : pivotBranches.length > 0
+        ? pivotBranches[0].branch_id
+        : `what-if/plan-${cleanId}`;
+  const action: CardWhatIfAction["action"] =
+    isNodeOnWhatIf || canAppendToActiveSim
+      ? "append-step"
+      : pivotBranches.length > 0
+        ? "switch-branch"
+        : "create-branch";
+  const label =
+    action === "append-step"
+      ? t("card.whatIfStep")
+      : action === "switch-branch"
+        ? t("card.whatIfSwitch")
+        : t("card.whatIfCreate");
+  return { action, branchId, label, key: `whatif::${cleanId}::${branchId}` };
+}
+
+// ── Labels ──
+
+export function formatCardDate(raw: string | null | undefined): string | null {
+  const value = (raw ?? "").trim();
+  if (!value) return null;
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(value);
+  return m ? m[1] : value;
+}
+
+export function formatCardRelationLabel(relation: string): string {
+  switch (relation) {
+    case "causes":
+      return t("card.relCauses");
+    case "supports":
+      return t("card.relSupports");
+    case "depends_on":
+      return t("card.relDependsOn");
+    case "links":
+      return t("card.relLinks");
+    case "falsifies":
+      return t("card.relFalsifies");
+    case "supersedes":
+      return t("card.relSupersedes");
+    default:
+      return relation.replace(/_/g, " ");
+  }
+}
+
+function resolveStatus(status: string): { label: string; tone: DetailCardStatusTone } {
+  switch (status) {
+    case "active":
+      return { label: t("card.statusActive"), tone: "default" };
+    case "stale":
+      return { label: t("card.statusStale"), tone: "warning" };
+    case "falsified":
+      return { label: t("card.statusFalsified"), tone: "danger" };
+    case "folded":
+      return { label: t("card.statusFolded"), tone: "muted" };
+    default:
+      return { label: status, tone: "default" };
+  }
+}
+
+function resolveTypeLabel(nodeType: string, projectMode: string): string {
+  if (wb.currentLang === "zh") return resolveChineseNodeTypeLabel(nodeType, projectMode);
+  const words = nodeType.trim().replace(/_/g, " ").toLowerCase();
+  return words ? words[0].toUpperCase() + words.slice(1) : nodeType;
+}
+
+/** Inline `@source:` citations are shown as source rows, so they are dropped from the prose. */
+function stripInlineSourceTokens(content: string): string {
+  return content
+    .replace(/@source:\s*sources\/[^\s,;)]+(?:\s+"[^"]*")?/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+const fileBaseName = (relPath: string) => relPath.split("/").pop() ?? relPath;
+
+// ── Model ──
+
+export interface DetailCardBadge {
+  text: string;
+  accentHex: string;
+}
+
+export interface DetailCardBranchBadge extends DetailCardBadge {
+  textHex: string;
+}
+
+export interface CardPluginAction {
+  key: string;
+  label: string;
+  accentHex: string;
+  onActivate: () => void | Promise<void>;
+}
+
+export interface NodeDetailCardModel {
+  cleanId: string;
+  idLabel: string;
+  branchId: string;
+  caseId: string;
+  lineNumber: number;
+  typeLabel: string;
+  statusLabel: string;
+  statusTone: DetailCardStatusTone;
+  dateLabel: string | null;
+  recordedLabel: string | null;
+  invalidatedLabel: string | null;
+  content: string;
+  isContentMuted: boolean;
+  entities: string[];
+  relations: NodeCardRelations;
+  sources: LinkedSourceChipSpec[];
+  branchBadge: DetailCardBranchBadge | null;
+  pivotCount: number;
+  badges: DetailCardBadge[];
+  whatIf: CardWhatIfAction;
+  pluginActions: CardPluginAction[];
+  locationLabel: string | null;
+}
+
+export interface NodeDetailCardModelInput {
+  node: NodeSpatialLayout;
+  effectiveStatus: string;
+  projectMode: string;
+  scene: { nodes: ReadonlyArray<SceneNodeLike>; edges: ReadonlyArray<SceneEdgeLike> };
+  entityRibbons?: EntityRibbonMap;
+  pivotBranches: ReadonlyArray<WhatIfBranchDetail>;
+  activeSimBranchId: string | null;
+  fileRelPath: string | null;
+  sources?: LinkedSourceChipSpec[];
+  branchBadge?: DetailCardBranchBadge | null;
+  badges?: DetailCardBadge[];
+  pluginActions?: CardPluginAction[];
+}
+
+export function buildNodeDetailCardModel(input: NodeDetailCardModelInput): NodeDetailCardModel {
+  const { node } = input;
+  const cleanId = cleanNodeId(node.node_id);
+  const branchId = normalizeBranch(node.branch_id);
+  const status = resolveStatus(input.effectiveStatus);
+  return {
+    cleanId,
+    idLabel: `#${cleanId}`,
+    branchId,
+    caseId: node.case_id,
+    lineNumber: node.line_number,
+    typeLabel: resolveTypeLabel(node.node_type, input.projectMode),
+    statusLabel: status.label,
+    statusTone: status.tone,
+    dateLabel: formatCardDate(node.event_time) ?? formatCardDate(node.recorded_at),
+    recordedLabel: formatCardDate(node.recorded_at),
+    invalidatedLabel: formatCardDate(node.invalidated_at),
+    content: stripInlineSourceTokens(node.content),
+    isContentMuted: input.effectiveStatus === "falsified",
+    entities: collectNodeCardEntities(input.entityRibbons, cleanId),
+    relations: collectNodeCardRelations(input.scene, cleanId, branchId),
+    sources: input.sources ?? resolveNodeLinkedSources(node),
+    branchBadge: input.branchBadge ?? null,
+    pivotCount: branchId === "main" ? input.pivotBranches.length : 0,
+    badges: input.badges ?? [],
+    whatIf: resolveCardWhatIfAction({
+      cleanId,
+      nodeBranchId: branchId,
+      pivotBranches: input.pivotBranches,
+      activeSimBranchId: input.activeSimBranchId,
+    }),
+    pluginActions: input.pluginActions ?? [],
+    locationLabel: input.fileRelPath ? `${fileBaseName(input.fileRelPath)} · L${node.line_number}` : null,
+  };
+}

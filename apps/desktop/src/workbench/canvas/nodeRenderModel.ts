@@ -1,5 +1,6 @@
 // Node draw-order, spotlight, detail-card and cursor decisions (pure).
 import { wb } from "../core/state.ts";
+import { resolveNodeDetailCardTier } from "./detailCard/detailCardModel.ts";
 
 /**
  * Active spotlight set:
@@ -93,14 +94,7 @@ export function shouldExpandNodeDetailCard(params: {
   isShiftPinned: boolean;
   isHighlightedEntity?: boolean;
 }): boolean {
-  if (!params.isSelectable) return false;
-  if (params.isHovered || (params.isSelected && params.isShiftPinned)) {
-    return true;
-  }
-  if (params.isHighlightedEntity) {
-    return true;
-  }
-  return false;
+  return resolveNodeDetailCardTier(params) !== "none";
 }
 
 export interface Node3DVisualOpacityInput {

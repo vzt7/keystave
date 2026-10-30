@@ -1,0 +1,144 @@
+// Agent context items, intents, slash lookup and feed bookkeeping.
+import { Icons } from "../../icons.ts";
+import { cleanNodeIdOf } from "../core/dom.ts";
+import { t } from "../core/i18n.ts";
+import { wb } from "../core/state.ts";
+import { expandRightDrawer } from "../drawer/rightDrawer.ts";
+import {
+  AGENT_SLASH_COMMANDS,
+  type AgentChatMessage,
+  type AgentContextItem,
+  type AgentIntent,
+  type AgentSlashCommand,
+} from "./agentTypes.ts";
+
+export function bumpAgentFeed() {
+  wb.agentFeedVersion++;
+}
+
+export function findAgentMessage(id: string | undefined): AgentChatMessage | undefined {
+  if (!id) return undefined;
+  return wb.agentChatHistory.find((m) => m.id === id);
+}
+
+export function isAgentPanelVisible(): boolean {
+  return (
+    wb.rightPanelView === "agent" &&
+    (wb.activeStageMode === "preview" || wb.canvasDrawerState === "expanded")
+  );
+}
+
+export function ensureCanvasStageForAgentAction() {
+  if (wb.activeStageMode === "preview") {
+    expandRightDrawer({ exitPreviewToCanvas: true });
+  }
+}
+
+export function computeAgentContextItems(): AgentContextItem[] {
+  if (!wb.SNAP) return [];
+  const items: AgentContextItem[] = [];
+  const activeNodeIds = wb.agentFollowCanvas
+    ? wb.selectedNodeIds.size > 0
+      ? Array.from(wb.selectedNodeIds)
+      : wb.focusedNodeId
+        ? [cleanNodeIdOf(wb.focusedNodeId)]
+        : []
+    : wb.agentLockedNodeId
+      ? [cleanNodeIdOf(wb.agentLockedNodeId)]
+      : [];
+  for (const rawId of activeNodeIds) {
+    const cleanId = cleanNodeIdOf(rawId);
+    items.push({
+      key: `node:${cleanId}`,
+      kind: "node",
+      value: cleanId,
+      label: `#${cleanId}`,
+      removable: true,
+    });
+  }
+  if (wb.SNAP.highlighted_entity) {
+    items.push({
+      key: `entity:${wb.SNAP.highlighted_entity}`,
+      kind: "entity",
+      value: wb.SNAP.highlighted_entity,
+      label: `@${wb.SNAP.highlighted_entity}`,
+      removable: true,
+    });
+  }
+  if (wb.SNAP.scrubber_timestamp) {
+    items.push({
+      key: `slice:${wb.SNAP.scrubber_timestamp}`,
+      kind: "slice",
+      value: wb.SNAP.scrubber_timestamp,
+      label: `${t("agent.ctxSlice")} ${wb.SNAP.scrubber_timestamp}`,
+      removable: true,
+    });
+  }
+  if (wb.SNAP.active_branch_id && wb.SNAP.active_branch_id !== "main") {
+    items.push({
+      key: `branch:${wb.SNAP.active_branch_id}`,
+      kind: "branch",
+      value: wb.SNAP.active_branch_id,
+      label: wb.SNAP.active_branch_id,
+      removable: true,
+    });
+  }
+  for (const p of wb.agentPinnedContext) {
+    if (!items.some((it) => it.key === p.key)) {
+      items.push(p);
+    }
+  }
+  return items.filter((it) => !wb.agentDismissedContext.has(it.key));
+}
+
+function getAgentContextNodeIds(): string[] {
+  return computeAgentContextItems()
+    .filter((c) => c.kind === "node")
+    .map((c) => c.value);
+}
+
+export function contextChipIcon(kind: AgentContextItem["kind"]): string {
+  switch (kind) {
+    case "project":
+      return Icons.layers;
+    case "doc":
+      return Icons.fileText;
+    case "slice":
+      return Icons.clock;
+    case "branch":
+      return Icons.gitBranch;
+    case "node":
+      return Icons.hash;
+    case "entity":
+      return Icons.user;
+    default:
+      return Icons.tag;
+  }
+}
+
+export function detectAgentIntent(text: string): AgentIntent | "slash" {
+  const s = text.trim();
+  if (!s) return "ask";
+  if (s.startsWith("/")) return "slash";
+  if (s.startsWith("- [")) return "weave";
+  const question =
+    /[?？]|为什么|如何|怎么|总结|分析|有哪些|什么|帮我|查看|巡检|诊断|解释|是否|能否|哪些|why|how|what|which|summar|audit|explain|should|could/i.test(
+      s,
+    );
+  const event =
+    /\b20\d{2}-\d{2}-\d{2}\b/.test(s) ||
+    ((s.includes("@") || s.includes("#")) &&
+      /决定|签署|发现|启动|确认|推翻|证伪|完成|切换|上线|撤回|暂停|decided|launched|signed|found|shipped|paused/i.test(
+        s,
+      ));
+  return event && !question ? "weave" : "ask";
+}
+
+export function findSlashCommand(token: string): AgentSlashCommand | undefined {
+  const lower = token.toLowerCase();
+  return AGENT_SLASH_COMMANDS.find((c) => c.aliases.some((a) => a.toLowerCase() === lower));
+}
+
+export function slashToken(cmd: AgentSlashCommand): string {
+  return wb.currentLang === "zh" ? cmd.aliases[0] : cmd.aliases[1];
+}

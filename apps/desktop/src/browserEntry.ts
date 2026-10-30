@@ -28,7 +28,6 @@ import {
 } from "./codemirrorKeystavePlugin.ts";
 import {
   applySwimlaneDragDelta,
-  type BranchFocusContext,
   computeMarkdownLineDiff,
   computeNodeBranchFocusProfile,
   computeWhatIfSwimlaneOffsets,
@@ -38,12 +37,10 @@ import {
   resolveCounterfactualStepRelation,
   resolveMutationBeforeAfterMarkdown,
   resolveWhatIfBranchesByPivot,
-  resolveWhatIfBranchVisualToken,
   shouldShowNodeInBranchView,
   stepWhatIfConfirmPopoverState,
   stepWhatIfViewState,
   type SwimlaneDragSnapshot,
-  type WhatIfBranchVisualToken,
   type WhatIfConfirmActionKind,
   type WhatIfStepRelationKind,
 } from "./diffAndWhatIf.ts";
@@ -93,7 +90,6 @@ import type {
   CardObstacleBox2D,
   EdgeArchState3D,
   EdgeSplineOffsets2D,
-  NodeTemporalTransitionState,
   SculptureObstacle3D,
   WorldNodeHitBox,
   WorldPluginChipHitBox,
@@ -102,6 +98,54 @@ import type {
   WorldTerritoryHitBox,
   WorldWhatIfChipHitBox,
 } from "./workbench/canvas/canvasTypes.ts";
+import {
+  applyTerritoryDragDelta,
+  getCustomNodePosKey,
+  getCustomTerritoryOffsetKey,
+  hitTestSwimlaneHeaderBox,
+  hitTestTerritoryHeaderBox,
+  loadCustomNodePositionsFromStorage,
+  resetCustomDraggedPositions,
+  saveCustomNodePositionsToStorage,
+  type TerritoryDragSnapshot,
+} from "./workbench/canvas/customPositions.ts";
+import {
+  computeNodeAnimPhase,
+  drawRoundedRect,
+  drawScreenBackdrop,
+  evalCubicBezier,
+  lerpHexColor,
+  statusAccentColor,
+  stepThemeTransition,
+  truncateTextToWidth,
+  wrapCjkTextCached,
+} from "./workbench/canvas/drawPrimitives.ts";
+import {
+  type CanvasEdgeHighlightProfileResult,
+  computeEdgeWeightSalience,
+  computeSceneNodeWeights,
+  createEdgeGradientOrColor,
+  evaluateCanvasEdgeHighlightProfile,
+  hexToRgba,
+  resolveEdgeEndpointColors,
+  sampleEdgeFadeAlphaAtT,
+  sampleEdgeParticleWeightAtT,
+} from "./workbench/canvas/edgeStyling.ts";
+import {
+  compute3DNodeVisualOpacity,
+  computeActiveSpotlightSet,
+  computeNodeCanvasLayerRank,
+  computeNodeDegreeStats,
+  resolveCanvasCursorStyle,
+  shouldExpandNodeDetailCard,
+} from "./workbench/canvas/nodeRenderModel.ts";
+import { stepNodeTemporalTransition } from "./workbench/canvas/nodeTemporal.ts";
+import {
+  applyCanvasNodeSelection,
+  getCurrentCanvasSelectionState,
+  setSingleCanvasNodeSelection,
+  syncCanvasSelectionState,
+} from "./workbench/canvas/selection.ts";
 import {
   computeZoomThroughLayerTransform,
   evaluateViewDimensionTransitionMetrics,
@@ -154,6 +198,13 @@ import type {
   VaultFileEntry,
   ViewPresetId,
 } from "./workbench/core/types.ts";
+import {
+  buildBranchFocusContext,
+  formatWhatIfFriendlyName,
+  getOrderedWhatIfBranchIds,
+  getResolvedWhatIfDetails,
+  getWhatIfBranchVisualToken,
+} from "./workbench/dock/whatIfModel.ts";
 import {
   computeDrawerSegSliderStyle,
   DRAWER_DEFAULT_WIDTH,
@@ -217,6 +268,59 @@ export {
   type CardObstacleBox2D,
   type EdgeSplineOffsets2D,
 } from "./workbench/canvas/canvasTypes.ts";
+export {
+  getCustomNodePosKey,
+  getCustomTerritoryOffsetKey,
+  type TerritoryDragSnapshot,
+  applyTerritoryDragDelta,
+  hitTestTerritoryHeaderBox,
+  hitTestSwimlaneHeaderBox,
+  resetCustomDraggedPositions,
+} from "./workbench/canvas/customPositions.ts";
+export {
+  statusAccentColor,
+} from "./workbench/canvas/drawPrimitives.ts";
+export {
+  type NodeStructuralWeightProfile,
+  type EdgeWeightSalienceProfile,
+  computeSceneNodeWeights,
+  computeEdgeWeightSalience,
+  type EdgeEndpointFadeProfile,
+  computeEdgeEndpointFadeProfile,
+  type CanvasEdgeHighlightProfileInput,
+  type CanvasEdgeHighlightProfileResult,
+  evaluateCanvasEdgeHighlightProfile,
+  sampleEdgeFadeAlphaAtT,
+  sampleEdgeParticleWeightAtT,
+  hexToRgba,
+  type EdgeEndpointColorPair,
+  type ResolveEdgeEndpointColorsInput,
+  resolveEdgeEndpointColors,
+} from "./workbench/canvas/edgeStyling.ts";
+export {
+  setHeadlessTestSnapshot,
+} from "./workbench/canvas/headlessSnapshot.ts";
+export {
+  type NodeCanvasLayerRankInput,
+  computeNodeCanvasLayerRank,
+  shouldExpandNodeDetailCard,
+  type Node3DVisualOpacityInput,
+  compute3DNodeVisualOpacity,
+  resolveCanvasCursorStyle,
+} from "./workbench/canvas/nodeRenderModel.ts";
+export {
+  stepNodeTemporalTransition,
+  getNodeTemporalPulseState,
+} from "./workbench/canvas/nodeTemporal.ts";
+export {
+  getSandboxGroundBasis,
+  projectSandbox3DPoint,
+  unprojectSandboxScreenDeltaToGround,
+} from "./workbench/canvas/sandboxProjection.ts";
+export {
+  type CanvasNodeSelectionState,
+  applyCanvasNodeSelection,
+} from "./workbench/canvas/selection.ts";
 export {
   type ViewDimensionTransitionState,
   evaluateViewDimensionTransitionMetrics,
@@ -588,1036 +692,6 @@ const animatedTerritoryBoundsMap = new Map<
   { minX: number; minY: number; maxX: number; maxY: number }
 >();
 
-// ── Item 4: Free Node & Territory Dragging + Automatic Persistence of Custom Layout Positions ──
-const CUSTOM_POS_STORAGE_KEY = "keystave_custom_node_positions_v1";
-const CUSTOM_TERRITORY_OFFSET_STORAGE_KEY = "keystave_custom_territory_offsets_v1";
-
-function loadCustomNodePositionsFromStorage() {
-  try {
-    if (typeof window === "undefined" || !window.localStorage) return;
-    const raw = window.localStorage.getItem(CUSTOM_POS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as Record<string, { wx: number; wy: number }>;
-      for (const [k, v] of Object.entries(parsed)) {
-        if (v && typeof v.wx === "number" && typeof v.wy === "number") {
-          wb.customNodePosMap.set(k, { wx: v.wx, wy: v.wy });
-        }
-      }
-    }
-    const rawTerr = window.localStorage.getItem(CUSTOM_TERRITORY_OFFSET_STORAGE_KEY);
-    if (rawTerr) {
-      const parsedTerr = JSON.parse(rawTerr) as Record<string, { dx: number; dy: number }>;
-      for (const [k, v] of Object.entries(parsedTerr)) {
-        if (v && typeof v.dx === "number" && typeof v.dy === "number") {
-          wb.customTerritoryOffsetMap.set(k, { dx: v.dx, dy: v.dy });
-        }
-      }
-    }
-  } catch {
-    // Ignore storage access errors in headless/sandbox environments
-  }
-}
-
-function saveCustomNodePositionsToStorage() {
-  try {
-    if (typeof window === "undefined" || !window.localStorage) return;
-    const obj: Record<string, { wx: number; wy: number }> = {};
-    for (const [k, v] of wb.customNodePosMap.entries()) {
-      obj[k] = v;
-    }
-    window.localStorage.setItem(CUSTOM_POS_STORAGE_KEY, JSON.stringify(obj));
-
-    const terrObj: Record<string, { dx: number; dy: number }> = {};
-    for (const [k, v] of wb.customTerritoryOffsetMap.entries()) {
-      terrObj[k] = v;
-    }
-    window.localStorage.setItem(CUSTOM_TERRITORY_OFFSET_STORAGE_KEY, JSON.stringify(terrObj));
-  } catch {
-    // Ignore storage write errors
-  }
-}
-
-export function getCustomNodePosKey(
-  cleanNodeId: string,
-  branchId: string,
-  mode: "2d" | "3d",
-): string {
-  const projId = wb.SNAP?.active_project_id ?? "default";
-  return `${projId}::${wb.activeLayoutAlgo}::${mode}::${cleanNodeId}::${branchId}`;
-}
-
-export function getCustomTerritoryOffsetKey(caseId: string, mode: "2d" | "3d"): string {
-  const projId = wb.SNAP?.active_project_id ?? "default";
-  return `${projId}::${wb.activeLayoutAlgo}::${mode}::${caseId}`;
-}
-
-export interface TerritoryDragSnapshot {
-  caseId: string;
-  mode: "2d" | "3d";
-  startOffsetDx: number;
-  startOffsetDy: number;
-  startCustomNodes: Array<{
-    customKey: string;
-    startWx: number;
-    startWy: number;
-  }>;
-}
-
-/**
- * Applies a world-space drag delta `(dWx, dWy)` to a territory's origin offset (`customTerritoryOffsetMap`)
- * AND to any nodes inside that territory that already have custom dragged positions (`customNodePosMap`),
- * so dragging a territory's title bar moves the entire territory and every node inside it as a cohesive unit.
- */
-export function applyTerritoryDragDelta(
-  snapshot: TerritoryDragSnapshot,
-  dWx: number,
-  dWy: number,
-  territoryOffsetMap: Map<string, { dx: number; dy: number }> = wb.customTerritoryOffsetMap,
-  nodePosMap: Map<string, { wx: number; wy: number }> = wb.customNodePosMap,
-): { nextOffsetDx: number; nextOffsetDy: number } {
-  const roundedDx = Math.round(dWx);
-  const roundedDy = Math.round(dWy);
-  const nextOffsetDx = snapshot.startOffsetDx + roundedDx;
-  const nextOffsetDy = snapshot.startOffsetDy + roundedDy;
-  const territoryKey = getCustomTerritoryOffsetKey(snapshot.caseId, snapshot.mode);
-  territoryOffsetMap.set(territoryKey, {
-    dx: nextOffsetDx,
-    dy: nextOffsetDy,
-  });
-  for (const item of snapshot.startCustomNodes) {
-    nodePosMap.set(item.customKey, {
-      wx: item.startWx + roundedDx,
-      wy: item.startWy + roundedDy,
-    });
-  }
-  return { nextOffsetDx, nextOffsetDy };
-}
-
-/**
- * Hit-tests whether a cursor position hits a territory's draggable title header bar:
- * - In `3D` mode: when the exact 2D affine frame of `drawMinimalTerritoryCaption3D` is present
- *   (`headerOriginX`, `headerOriginY`, `headerTx`, `headerTy`, `headerBx`, `headerBy`), inverts the
- *   2×2 affine transform on `(worldMouseX, worldMouseY)` so the hit zone matches the rendered title pill
- *   with 0.00px offset across all zoom levels, pan offsets, territory world positions, and 3D camera angles.
- *   Falls back to the unprojected ground-plane top strip (`groundMinX .. groundMaxX`, `groundMinY .. groundMinY + 56`)
- *   when affine frame fields are omitted.
- * - In `2D` mode: checks the top header strip (`headerWx .. headerWx + headerWw`, `headerWy .. headerWy + headerWh`).
- */
-export function hitTestTerritoryHeaderBox(
-  box: {
-    isSelectable: boolean;
-    wx: number;
-    wy: number;
-    ww: number;
-    wh: number;
-    headerWx?: number;
-    headerWy?: number;
-    headerWw?: number;
-    headerWh?: number;
-    headerOriginX?: number;
-    headerOriginY?: number;
-    headerTx?: number;
-    headerTy?: number;
-    headerBx?: number;
-    headerBy?: number;
-    headerLocalMinX?: number;
-    headerLocalMaxX?: number;
-    headerLocalMinY?: number;
-    headerLocalMaxY?: number;
-    groundMinX?: number;
-    groundMinY?: number;
-    groundMaxX?: number;
-    groundMaxY?: number;
-  },
-  worldMouseX: number,
-  worldMouseY: number,
-  mode: "2d" | "3d" = "2d",
-  groundPt?: { wx: number; wy: number } | null,
-): boolean {
-  if (!box.isSelectable) return false;
-  if (
-    mode === "3d" &&
-    typeof box.headerOriginX === "number" &&
-    typeof box.headerOriginY === "number" &&
-    typeof box.headerTx === "number" &&
-    typeof box.headerTy === "number" &&
-    typeof box.headerBx === "number" &&
-    typeof box.headerBy === "number"
-  ) {
-    const det = box.headerTx * box.headerBy - box.headerBx * box.headerTy;
-    if (Math.abs(det) > 1e-6) {
-      const dx = worldMouseX - box.headerOriginX;
-      const dy = worldMouseY - box.headerOriginY;
-      const localX = (dx * box.headerBy - box.headerBx * dy) / det;
-      const localY = (box.headerTx * dy - box.headerTy * dx) / det;
-      const minX = box.headerLocalMinX ?? -7;
-      const maxX = box.headerLocalMaxX ?? 180;
-      const minY = box.headerLocalMinY ?? -2;
-      const maxY = box.headerLocalMaxY ?? 26.5;
-      return localX >= minX && localX <= maxX && localY >= minY && localY <= maxY;
-    }
-  }
-  if (
-    mode === "3d" &&
-    groundPt &&
-    typeof box.groundMinX === "number" &&
-    typeof box.groundMinY === "number" &&
-    typeof box.groundMaxX === "number" &&
-    typeof box.groundMaxY === "number"
-  ) {
-    const headerBandDepth = 56;
-    return (
-      groundPt.wx >= box.groundMinX - 8 &&
-      groundPt.wx <= box.groundMaxX + 8 &&
-      groundPt.wy >= box.groundMinY - 10 &&
-      groundPt.wy <= Math.min(box.groundMaxY, box.groundMinY + headerBandDepth)
-    );
-  }
-  const hx = box.headerWx ?? box.wx;
-  const hy = box.headerWy ?? box.wy;
-  const hw = box.headerWw ?? box.ww;
-  const hh = box.headerWh ?? 46;
-  return (
-    worldMouseX >= hx &&
-    worldMouseX <= hx + hw &&
-    worldMouseY >= hy &&
-    worldMouseY <= hy + hh
-  );
-}
-
-/**
- * Hit-tests whether a cursor position hits a counterfactual What-If swimlane's draggable title header:
- * - In `3D` mode: when the exact 2D affine frame of `drawMinimalSwimlaneCaption3D` (`Z = 1.2`) is present,
- *   inverts `(headerTx, headerTy, headerBx, headerBy)` on `(worldMouseX, worldMouseY)` for 0.00px-drift hit-testing
- *   across all camera yaw/pitch angles, zoom levels, and swimlane positions.
- * - In `2D` mode: checks the top header strip `[wx .. wx + ww] × [wy .. wy + wh]`.
- */
-export function hitTestSwimlaneHeaderBox(
-  box: {
-    isSelectable?: boolean;
-    wx: number;
-    wy: number;
-    ww: number;
-    wh: number;
-    headerOriginX?: number;
-    headerOriginY?: number;
-    headerTx?: number;
-    headerTy?: number;
-    headerBx?: number;
-    headerBy?: number;
-    headerLocalMinX?: number;
-    headerLocalMaxX?: number;
-    headerLocalMinY?: number;
-    headerLocalMaxY?: number;
-  },
-  worldMouseX: number,
-  worldMouseY: number,
-  mode: "2d" | "3d" = "2d",
-): boolean {
-  if (box.isSelectable === false) return false;
-  if (
-    mode === "3d" &&
-    typeof box.headerOriginX === "number" &&
-    typeof box.headerOriginY === "number" &&
-    typeof box.headerTx === "number" &&
-    typeof box.headerTy === "number" &&
-    typeof box.headerBx === "number" &&
-    typeof box.headerBy === "number"
-  ) {
-    const det = box.headerTx * box.headerBy - box.headerBx * box.headerTy;
-    if (Math.abs(det) > 1e-6) {
-      const dx = worldMouseX - box.headerOriginX;
-      const dy = worldMouseY - box.headerOriginY;
-      const localX = (dx * box.headerBy - box.headerBx * dy) / det;
-      const localY = (box.headerTx * dy - box.headerTy * dx) / det;
-      const minX = box.headerLocalMinX ?? -7;
-      const maxX = box.headerLocalMaxX ?? 180;
-      const minY = box.headerLocalMinY ?? -2;
-      const maxY = box.headerLocalMaxY ?? 26.5;
-      return localX >= minX && localX <= maxX && localY >= minY && localY <= maxY;
-    }
-  }
-  return (
-    worldMouseX >= box.wx &&
-    worldMouseX <= box.wx + box.ww &&
-    worldMouseY >= box.wy &&
-    worldMouseY <= box.wy + box.wh
-  );
-}
-
-export function resetCustomDraggedPositions(announce = true) {
-  const projId = wb.SNAP?.active_project_id ?? "default";
-  const prefix = `${projId}::${wb.activeLayoutAlgo}::`;
-  for (const key of Array.from(wb.customNodePosMap.keys())) {
-    if (key.startsWith(prefix)) {
-      wb.customNodePosMap.delete(key);
-    }
-  }
-  for (const key of Array.from(wb.customTerritoryOffsetMap.keys())) {
-    if (key.startsWith(prefix)) {
-      wb.customTerritoryOffsetMap.delete(key);
-    }
-  }
-  saveCustomNodePositionsToStorage();
-  wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.7);
-  if (announce) {
-    showToast(t("layout.resetCustom"), "LAYOUT");
-  }
-}
-
-export interface CanvasNodeSelectionState {
-  selectedNodeIds: string[];
-  pinnedDetailNodeIds: string[];
-  focusedNodeId: string | null;
-}
-
-/**
- * Pure state machine for Normal Click vs `Shift + Click` multi-selection on the spatial canvas:
- * - Normal Click (`isShiftClick = false`):
- *   - Replaces selection with ONLY the clicked node (`selectedNodeIds = [cleanId]`).
- *   - Clears `pinnedDetailNodeIds = []` so the detail card auto-closes when pointer hover leaves.
- * - `Shift + Click` (`isShiftClick = true` — Multi-Select & Pin Detail Card `常驻`):
- *   - If `cleanId` is already selected AND already pinned, toggles it off (removes from `selectedNodeIds` and `pinnedDetailNodeIds`).
- *   - Otherwise, adds `cleanId` to `selectedNodeIds` (preserving any already-selected nodes for multi-selection)
- *     and pins all currently selected nodes in `pinnedDetailNodeIds` so their expanded detail cards remain open (`常驻`).
- *   - Never runs whole-graph BFS (`computeConnectedSubgraph`) — only explicitly selected nodes in `selectedNodeIds` are highlighted.
- */
-export function applyCanvasNodeSelection(
-  prev: CanvasNodeSelectionState,
-  clickedNodeId: string | null,
-  isShiftClick: boolean,
-): CanvasNodeSelectionState {
-  if (!clickedNodeId) {
-    return {
-      selectedNodeIds: [],
-      pinnedDetailNodeIds: [],
-      focusedNodeId: null,
-    };
-  }
-  const cleanId = clickedNodeId.replace(/^#/, "");
-  if (!isShiftClick) {
-    return {
-      selectedNodeIds: [cleanId],
-      pinnedDetailNodeIds: [],
-      focusedNodeId: cleanId,
-    };
-  }
-
-  const nextSelected = new Set(prev.selectedNodeIds.map((id) => id.replace(/^#/, "")));
-  const nextPinned = new Set(prev.pinnedDetailNodeIds.map((id) => id.replace(/^#/, "")));
-
-  if (nextSelected.has(cleanId) && nextPinned.has(cleanId)) {
-    nextSelected.delete(cleanId);
-    nextPinned.delete(cleanId);
-    const remaining = Array.from(nextSelected);
-    return {
-      selectedNodeIds: remaining,
-      pinnedDetailNodeIds: Array.from(nextPinned),
-      focusedNodeId: remaining.length > 0 ? remaining[remaining.length - 1] : null,
-    };
-  }
-
-  nextSelected.add(cleanId);
-  for (const id of nextSelected) {
-    nextPinned.add(id);
-  }
-  return {
-    selectedNodeIds: Array.from(nextSelected),
-    pinnedDetailNodeIds: Array.from(nextPinned),
-    focusedNodeId: cleanId,
-  };
-}
-
-function getCurrentCanvasSelectionState(): CanvasNodeSelectionState {
-  return {
-    selectedNodeIds: Array.from(wb.selectedNodeIds),
-    pinnedDetailNodeIds: Array.from(wb.pinnedDetailNodeIds),
-    focusedNodeId: wb.focusedNodeId,
-  };
-}
-
-function syncCanvasSelectionState(next: CanvasNodeSelectionState) {
-  wb.selectedNodeIds.clear();
-  for (const id of next.selectedNodeIds) {
-    wb.selectedNodeIds.add(id.replace(/^#/, ""));
-  }
-  wb.pinnedDetailNodeIds.clear();
-  for (const id of next.pinnedDetailNodeIds) {
-    wb.pinnedDetailNodeIds.add(id.replace(/^#/, ""));
-  }
-  wb.focusedNodeId = next.focusedNodeId ? next.focusedNodeId.replace(/^#/, "") : null;
-  wb.focusedChainMode = wb.pinnedDetailNodeIds.size > 0;
-  if (wb.pluginHost) {
-    const selNode = wb.focusedNodeId
-      ? (wb.SNAP?.scene.nodes.find((n) => n.node_id.replace(/^#/, "") === wb.focusedNodeId) ?? null)
-      : null;
-    wb.pluginHost.emitNodeSelect(Array.from(wb.selectedNodeIds), selNode);
-    wb.pluginHost.refreshActiveDynamicPanels();
-  }
-}
-
-function setSingleCanvasNodeSelection(nodeId: string | null, pinDetail = false) {
-  if (!nodeId) {
-    syncCanvasSelectionState({ selectedNodeIds: [], pinnedDetailNodeIds: [], focusedNodeId: null });
-    return;
-  }
-  const cleanId = nodeId.replace(/^#/, "");
-  syncCanvasSelectionState({
-    selectedNodeIds: [cleanId],
-    pinnedDetailNodeIds: pinDetail ? [cleanId] : [],
-    focusedNodeId: cleanId,
-  });
-}
-
-export interface NodeStructuralWeightProfile {
-  cleanId: string;
-  inDeg: number;
-  outDeg: number;
-  totalDeg: number;
-  twoHopNeighborScore: number;
-  crossDocEdgeCount: number;
-  rawScore: number;
-  /** Log-damped normalized centrality weight in `[0.0 .. 1.0]` */
-  weight: number;
-  /** 2D workflow card scale factor in `[0.95 .. 1.10]` */
-  scale2d: number;
-  /** 3D SDF sculpture & pedestal scale factor in `[0.88 .. 1.35]` */
-  scale3d: number;
-}
-
-export interface EdgeWeightSalienceProfile {
-  /** Geometric mean of endpoint weights (`sqrt(wS * wT)`): high when connecting two large hubs (Arterial Backbone) */
-  backboneWeight: number;
-  /** Max of endpoint weights (`max(wS, wT)`): high when touching at least one large hub */
-  hubTouchWeight: number;
-  /** Idle highlight boost in `[0.0 .. 0.28]` for unselected backbone/hub edges */
-  idleHighlightBoost: number;
-  /** Additional stroke width in `2D` (`px`) */
-  widthBoost2d: number;
-  /** Additional core stroke width in `3D` (`px`) */
-  widthBoost3d: number;
-}
-
-/**
- * Evaluates structural centrality & neighborhood weight (`W_i in [0.0 .. 1.0]`) for every node in the scene:
- * 1. **1-Hop Weighted Degree (65%)**: Active positive edges (`1.0`), negative/falsified edges (`0.45`), plus `+0.5` cross-document bridge bonus.
- * 2. **2-Hop Neighborhood Density (25%)**: Sum of incident degrees of direct 1-hop neighbors (`0.35 * sum(deg(j))`), rewarding nodes embedded in dense relational clusters or bridging hubs.
- * 3. **Epistemic & Provenance Bonus (10%)**: Semantic weight for `principle` / `decision` / `outcome` nodes, `@source` citations, and `what-if/*` pivot branches.
- * 4. **Logarithmic Sub-Linear Saturation (`ln(1 + S_i) / ln(1 + S_ref)`)**: Prevents power-law super-hubs from exploding in size or overlapping neighboring cards.
- */
-export function computeSceneNodeWeights(
-  nodes: Array<{
-    node_id: string;
-    case_id?: string;
-    node_type?: string;
-    content?: string;
-    sources?: string[];
-  }>,
-  edges: Array<{
-    source_id: string;
-    target_id: string;
-    polarity?: string;
-  }>,
-  pivotBranchCountByNode?: ReadonlyMap<string, number>,
-): Map<string, NodeStructuralWeightProfile> {
-  const nodeCaseMap = new Map<string, string>();
-  const adjMap = new Map<string, Set<string>>();
-  const inDegMap = new Map<string, number>();
-  const outDegMap = new Map<string, number>();
-  const weightedDegMap = new Map<string, number>();
-  const crossDocMap = new Map<string, number>();
-
-  for (const n of nodes) {
-    const cleanId = n.node_id.replace(/^#/, "");
-    if (n.case_id) {
-      nodeCaseMap.set(cleanId, n.case_id);
-    }
-    if (!adjMap.has(cleanId)) {
-      adjMap.set(cleanId, new Set<string>());
-    }
-  }
-
-  for (const e of edges) {
-    const u = e.source_id.replace(/^#/, "");
-    const v = e.target_id.replace(/^#/, "");
-    if (!u || !v || u === v) continue;
-
-    outDegMap.set(u, (outDegMap.get(u) ?? 0) + 1);
-    inDegMap.set(v, (inDegMap.get(v) ?? 0) + 1);
-
-    if (!adjMap.has(u)) adjMap.set(u, new Set<string>());
-    if (!adjMap.has(v)) adjMap.set(v, new Set<string>());
-    adjMap.get(u)!.add(v);
-    adjMap.get(v)!.add(u);
-
-    const isNeg = e.polarity === "negative" || e.polarity === "-";
-    const baseEdgeW = isNeg ? 0.45 : 1.0;
-    const uCase = nodeCaseMap.get(u);
-    const vCase = nodeCaseMap.get(v);
-    const isCrossDoc = Boolean(uCase && vCase && uCase !== vCase);
-    const crossBonus = isCrossDoc ? 0.5 : 0.0;
-    if (isCrossDoc) {
-      crossDocMap.set(u, (crossDocMap.get(u) ?? 0) + 1);
-      crossDocMap.set(v, (crossDocMap.get(v) ?? 0) + 1);
-    }
-
-    weightedDegMap.set(u, (weightedDegMap.get(u) ?? 0) + baseEdgeW + crossBonus);
-    weightedDegMap.set(v, (weightedDegMap.get(v) ?? 0) + baseEdgeW + crossBonus);
-  }
-
-  const rawEntries: Array<{
-    cleanId: string;
-    inDeg: number;
-    outDeg: number;
-    totalDeg: number;
-    twoHopNeighborScore: number;
-    crossDocEdgeCount: number;
-    rawScore: number;
-  }> = [];
-
-  let maxRawScore = 3.2;
-
-  for (const n of nodes) {
-    const cleanId = n.node_id.replace(/^#/, "");
-    const inDeg = inDegMap.get(cleanId) ?? 0;
-    const outDeg = outDegMap.get(cleanId) ?? 0;
-    const totalDeg = inDeg + outDeg;
-    const degScore = weightedDegMap.get(cleanId) ?? 0;
-
-    // 2-hop neighborhood relational density: sum of (neighbor degree - 1) across direct neighbors.
-    // Damped when `totalDeg <= 1` so a degree-1 leaf hanging off a major hub stays leaf-sized instead of inflating.
-    const neighbors = adjMap.get(cleanId);
-    let neighborDegSum = 0;
-    if (neighbors) {
-      for (const nb of neighbors) {
-        const nbDeg = (inDegMap.get(nb) ?? 0) + (outDegMap.get(nb) ?? 0);
-        neighborDegSum += Math.max(0, nbDeg - 1);
-      }
-    }
-    const twoHopDamping = totalDeg <= 1 ? 0.15 : 1.0;
-    const twoHopNeighborScore = neighborDegSum * 0.35 * twoHopDamping;
-
-    // Semantic & provenance bonus
-    const nType = (n.node_type ?? "").toLowerCase();
-    const typeBonus =
-      nType === "principle"
-        ? 0.85
-        : nType === "decision" || nType === "outcome"
-          ? 0.45
-          : nType === "hypothesis"
-            ? 0.25
-            : 0.0;
-    const sourceCount =
-      (Array.isArray(n.sources) ? n.sources.length : 0) +
-      (n.content && n.content.includes("@source:") ? 1 : 0);
-    const sourceBonus = Math.min(0.7, sourceCount * 0.35);
-    const pivotCount = pivotBranchCountByNode?.get(cleanId) ?? 0;
-    const pivotBonus = pivotCount > 0 ? Math.min(0.6, 0.35 + pivotCount * 0.15) : 0.0;
-    const semanticScore = typeBonus + sourceBonus + pivotBonus;
-
-    const effectiveDegScore = Math.max(0, degScore - 0.45);
-    const rawScore = 0.65 * effectiveDegScore + 0.25 * twoHopNeighborScore + 0.10 * semanticScore;
-    if (rawScore > maxRawScore) {
-      maxRawScore = rawScore;
-    }
-
-    rawEntries.push({
-      cleanId,
-      inDeg,
-      outDeg,
-      totalDeg,
-      twoHopNeighborScore,
-      crossDocEdgeCount: crossDocMap.get(cleanId) ?? 0,
-      rawScore,
-    });
-  }
-
-  const denom = Math.log(1 + maxRawScore);
-  const result = new Map<string, NodeStructuralWeightProfile>();
-  for (const item of rawEntries) {
-    const weight =
-      denom > 1e-6 ? Math.max(0, Math.min(1, Math.log(1 + item.rawScore) / denom)) : 0;
-    result.set(item.cleanId, {
-      ...item,
-      weight,
-      scale2d: Number((0.95 + 0.15 * weight).toFixed(4)),
-      scale3d: Number((0.88 + 0.47 * weight).toFixed(4)),
-    });
-  }
-  return result;
-}
-
-/**
- * Computes structural salience of an edge based on the weights (`[0.0 .. 1.0]`) of its two endpoints:
- * - **Hub-to-Hub Arterial Backbone (`backboneWeight = sqrt(wS * wT)`)**: Both endpoints are high-weight hubs;
- *   receives strong line-width and idle brightness reinforcement.
- * - **Hub-to-Leaf Branch (`hubTouchWeight = max(wS, wT)`)**: Only one endpoint is a large hub;
- *   receives a modest root boost while tapering toward the leaf in `computeEdgeEndpointFadeProfile`.
- */
-export function computeEdgeWeightSalience(
-  sourceWeight: number,
-  targetWeight: number,
-): EdgeWeightSalienceProfile {
-  const wS = Math.max(0, Math.min(1, Number.isFinite(sourceWeight) ? sourceWeight : 0));
-  const wT = Math.max(0, Math.min(1, Number.isFinite(targetWeight) ? targetWeight : 0));
-  const backboneWeight = Math.sqrt(wS * wT);
-  const hubTouchWeight = Math.max(wS, wT);
-  const idleHighlightBoost = backboneWeight * 0.22 + (hubTouchWeight - backboneWeight) * 0.06;
-  const widthBoost2d = backboneWeight * 0.80 + hubTouchWeight * 0.22;
-  const widthBoost3d = backboneWeight * 0.90 + hubTouchWeight * 0.25;
-  return {
-    backboneWeight,
-    hubTouchWeight,
-    idleHighlightBoost,
-    widthBoost2d,
-    widthBoost3d,
-  };
-}
-
-export interface EdgeEndpointFadeProfile {
-  startAlpha: number;
-  midAlpha: number;
-  endAlpha: number;
-  sourceParticleWeight: number;
-  targetParticleWeight: number;
-  fadesTowardSource: boolean;
-  fadesTowardTarget: boolean;
-}
-
-/**
- * Computes endpoint-aware alpha & particle fade profile along an edge (`t = 0` source -> `t = 1` target).
- * - When an edge connects a highlighted node to an unhighlighted node, the highlight effect smoothly
- *   fades out (`淡出`) along the edge toward the unhighlighted endpoint (`unhighlightedAlpha`), and comet
- *   particles dissolve (`0.0`) before reaching the unhighlighted endpoint.
- * - When both endpoints are highlighted (e.g. `Shift + Click` multi-selection or hover on the second endpoint),
- *   both ends stay at full `peakAlpha`.
- * - When neither endpoint is interactively highlighted (`activeSpan <= 0.05`) and optional node weights
- *   (`sourceNodeWeight`, `targetNodeWeight`) are provided:
- *   - **Hub-to-Hub Backbone (`wS` & `wT` both high)**: stays bright end-to-end.
- *   - **Hub-to-Leaf Branch (`|wS - wT| > 0.15`)**: brightens at the large hub's root and gently tapers toward
- *     the low-weight leaf so large hubs radiate energy without creating a cluttered "spiderweb hairball".
- */
-export function computeEdgeEndpointFadeProfile(params: {
-  sourceEmphMix: number;
-  targetEmphMix: number;
-  peakAlpha: number;
-  unhighlightedAlpha?: number;
-  temporalPresence?: number;
-  sourceNodeWeight?: number;
-  targetNodeWeight?: number;
-}): EdgeEndpointFadeProfile {
-  const sW = Math.max(0, Math.min(1, params.sourceEmphMix));
-  const tW = Math.max(0, Math.min(1, params.targetEmphMix));
-  const presence = Math.max(0, Math.min(1, params.temporalPresence ?? 1.0));
-  const peak = Math.max(0, Math.min(1, params.peakAlpha));
-  const floor = Math.min(peak, Math.max(0, Math.min(1, params.unhighlightedAlpha ?? 0.14)));
-
-  const hasStructuralWeights =
-    params.sourceNodeWeight !== undefined || params.targetNodeWeight !== undefined;
-  const nodeWS = Math.max(0, Math.min(1, params.sourceNodeWeight ?? 0));
-  const nodeWT = Math.max(0, Math.min(1, params.targetNodeWeight ?? 0));
-
-  const activeSpan = Math.max(sW, tW);
-  if (activeSpan <= 0.05 && hasStructuralWeights) {
-    const wMax = Math.max(nodeWS, nodeWT);
-    const sTaper = 1.0 - 0.36 * Math.max(0, wMax - nodeWS);
-    const tTaper = 1.0 - 0.36 * Math.max(0, wMax - nodeWT);
-    const startAlpha = Math.max(floor, peak * sTaper) * presence;
-    const endAlpha = Math.max(floor, peak * tTaper) * presence;
-    const midAlpha = (startAlpha * 0.5 + endAlpha * 0.5) * (1 - 0.08 * Math.abs(nodeWS - nodeWT));
-    return {
-      startAlpha,
-      midAlpha,
-      endAlpha,
-      sourceParticleWeight: 0.72 + 0.28 * sTaper,
-      targetParticleWeight: 0.72 + 0.28 * tTaper,
-      fadesTowardSource: nodeWT > nodeWS + 0.25,
-      fadesTowardTarget: nodeWS > nodeWT + 0.25,
-    };
-  }
-
-  const sFloor = hasStructuralWeights ? Math.min(peak, floor + nodeWS * 0.08) : floor;
-  const tFloor = hasStructuralWeights ? Math.min(peak, floor + nodeWT * 0.08) : floor;
-
-  const startRaw = peak - (peak - sFloor) * (activeSpan - sW);
-  const endRaw = peak - (peak - tFloor) * (activeSpan - tW);
-  const startAlpha = startRaw * presence;
-  const endAlpha = endRaw * presence;
-  const midAlpha = (startAlpha * 0.5 + endAlpha * 0.5) * (1 - 0.12 * Math.abs(sW - tW));
-
-  const sourceParticleWeight = activeSpan > 0.05 ? sW / activeSpan : 1.0;
-  const targetParticleWeight = activeSpan > 0.05 ? tW / activeSpan : 1.0;
-
-  return {
-    startAlpha,
-    midAlpha,
-    endAlpha,
-    sourceParticleWeight,
-    targetParticleWeight,
-    fadesTowardSource: tW > sW + 0.2,
-    fadesTowardTarget: sW > tW + 0.2,
-  };
-}
-
-export interface CanvasEdgeHighlightProfileInput {
-  mode: "2d" | "3d";
-  isDimmedOtherDoc: boolean;
-  bothOtherDoc?: boolean;
-  hasSelection: boolean;
-  selectedCount: number;
-  isSourceSelected: boolean;
-  isTargetSelected: boolean;
-  isSourceHovered: boolean;
-  isTargetHovered: boolean;
-  hasActiveSpotlight: boolean;
-  sourceInSpotlight: boolean;
-  targetInSpotlight: boolean;
-  sourceSpotMix: number;
-  targetSpotMix: number;
-  sourceEmphMix: number;
-  targetEmphMix: number;
-  sourceTemporalPresence: number;
-  targetTemporalPresence: number;
-  sourceTemporalPulse: number;
-  targetTemporalPulse: number;
-  edgeBranchAlpha: number;
-  backboneWeight: number;
-  idleHighlightBoost: number;
-  isWhatIf: boolean;
-  edgeIntensity: EdgeIntensityMode;
-  sourceNodeWeight?: number;
-  targetNodeWeight?: number;
-  prevHighlight?: number;
-  prevParticle?: number;
-}
-
-export interface CanvasEdgeHighlightProfileResult {
-  isBothSelected: boolean;
-  isDirectSelected: boolean;
-  isDirectHovered: boolean;
-  bothInSpotlight: boolean;
-  anyInSpotlight: boolean;
-  edgeIncidentSpotMix: number;
-  edgeTemporalPresence: number;
-  targetHighlight: number;
-  smoothHighlight: number;
-  targetParticle: number;
-  smoothParticle: number;
-  peakEdgeAlpha: number;
-  unhighlightedEdgeAlpha: number;
-  fadeProfile: EdgeEndpointFadeProfile;
-  drawRank: number;
-}
-
-/**
- * Evaluates incident-aware 2D & 3D edge highlighting, comet particle intensity, z-layer rank,
- * and endpoint fade-out profile:
- * - Selecting a single node (`A -> B` or `U -> A`) highlights all direct incident edges (`targetHighlight = 1.0`,
- *   `targetParticle = 1.0`) and smoothly fades out from `peakEdgeAlpha` at the selected node toward
- *   `unhighlightedEdgeAlpha` at the unselected neighbor.
- * - Multi-selecting (`Shift + Click`) lights up edges whose endpoints are both selected end-to-end (`1.0`),
- *   while one-sided incident edges highlight (`0.90`) with endpoint fade-out.
- * - Unrelated edges touching zero selected/spotlighted/hovered nodes dim cleanly into background context.
- */
-export function evaluateCanvasEdgeHighlightProfile(
-  input: CanvasEdgeHighlightProfileInput,
-): CanvasEdgeHighlightProfileResult {
-  const is3d = input.mode === "3d";
-  const isBothSelected =
-    !input.isDimmedOtherDoc &&
-    input.hasSelection &&
-    input.isSourceSelected &&
-    input.isTargetSelected;
-  const isDirectSelected =
-    !input.isDimmedOtherDoc &&
-    input.hasSelection &&
-    (input.isSourceSelected || input.isTargetSelected);
-  const isDirectHovered =
-    !input.isDimmedOtherDoc && (input.isSourceHovered || input.isTargetHovered);
-  const bothInSpotlight = input.sourceInSpotlight && input.targetInSpotlight;
-  const anyInSpotlight = input.sourceInSpotlight || input.targetInSpotlight;
-
-  const sSpot = Math.max(0, Math.min(1, input.sourceSpotMix));
-  const tSpot = Math.max(0, Math.min(1, input.targetSpotMix));
-  const edgeIncidentSpotMix = input.isDimmedOtherDoc
-    ? 0.0
-    : Math.max(sSpot, tSpot, isDirectHovered ? 0.72 : 0.0);
-
-  const edgeTemporalPresence =
-    Math.min(input.sourceTemporalPresence, input.targetTemporalPresence) *
-    input.edgeBranchAlpha *
-    (0.36 + 0.64 * edgeIncidentSpotMix);
-  const edgeSlicePulse =
-    Math.max(input.sourceTemporalPulse, input.targetTemporalPulse) * edgeIncidentSpotMix;
-
-  let baseTargetHighlight: number;
-  if (input.isDimmedOtherDoc) {
-    baseTargetHighlight = 0.0;
-  } else if (input.hasSelection) {
-    if (isDirectSelected) {
-      baseTargetHighlight = isBothSelected || input.selectedCount <= 1 ? 1.0 : 0.90;
-    } else if (isDirectHovered) {
-      baseTargetHighlight = 0.58 + input.backboneWeight * 0.12;
-    } else {
-      baseTargetHighlight = 0.0;
-    }
-  } else if (input.hasActiveSpotlight) {
-    if (bothInSpotlight) {
-      baseTargetHighlight = (is3d ? 0.80 : 0.78) + input.backboneWeight * 0.14;
-    } else if (anyInSpotlight) {
-      baseTargetHighlight = (is3d ? 0.68 : 0.66) + input.backboneWeight * 0.12;
-    } else if (isDirectHovered) {
-      baseTargetHighlight = 0.58 + input.backboneWeight * 0.12;
-    } else {
-      baseTargetHighlight = 0.0;
-    }
-  } else if (isDirectHovered) {
-    baseTargetHighlight = (is3d ? 0.72 : 0.70) + input.backboneWeight * 0.14;
-  } else {
-    baseTargetHighlight =
-      (is3d ? 0.32 : 0.30) + input.idleHighlightBoost + (input.isWhatIf ? 0.12 : 0);
-  }
-
-  const targetHighlight = input.isDimmedOtherDoc
-    ? 0.0
-    : Math.max(baseTargetHighlight, edgeSlicePulse * (is3d ? 0.75 : 0.72)) * edgeIncidentSpotMix;
-  const smoothHighlight =
-    input.prevHighlight === undefined
-      ? targetHighlight
-      : input.prevHighlight + (targetHighlight - input.prevHighlight) * 0.20;
-
-  let baseTargetParticle: number;
-  if (input.isDimmedOtherDoc) {
-    baseTargetParticle = 0.0;
-  } else if (input.hasSelection) {
-    if (isDirectSelected) {
-      baseTargetParticle =
-        isBothSelected || input.selectedCount <= 1
-          ? 1.0
-          : input.edgeIntensity !== "minimal"
-            ? 0.90
-            : 0.0;
-    } else if (isDirectHovered) {
-      baseTargetParticle = input.edgeIntensity === "minimal" ? 0.0 : 0.62;
-    } else {
-      baseTargetParticle = 0.0;
-    }
-  } else if (input.hasActiveSpotlight) {
-    if (bothInSpotlight) {
-      baseTargetParticle = input.edgeIntensity === "minimal" ? 0.0 : is3d ? 0.84 : 0.82;
-    } else if (anyInSpotlight) {
-      baseTargetParticle = input.edgeIntensity === "minimal" ? 0.0 : is3d ? 0.72 : 0.70;
-    } else if (isDirectHovered) {
-      baseTargetParticle = input.edgeIntensity === "minimal" ? 0.0 : 0.62;
-    } else {
-      baseTargetParticle = 0.0;
-    }
-  } else if (isDirectHovered) {
-    baseTargetParticle = is3d ? 0.72 : 0.70;
-  } else if (input.edgeIntensity === "full") {
-    baseTargetParticle = (is3d ? 0.54 : 0.50) + input.backboneWeight * 0.14;
-  } else if (input.edgeIntensity === "minimal") {
-    baseTargetParticle = 0.0;
-  } else {
-    baseTargetParticle = (is3d ? 0.34 : 0.32) + input.backboneWeight * 0.16;
-  }
-
-  const targetParticle = input.isDimmedOtherDoc
-    ? 0.0
-    : Math.max(baseTargetParticle, edgeSlicePulse * (is3d ? 0.88 : 0.85)) * edgeIncidentSpotMix;
-  const smoothParticle =
-    input.prevParticle === undefined
-      ? targetParticle
-      : input.prevParticle + (targetParticle - input.prevParticle) * 0.18;
-
-  const peakEdgeAlpha = input.isDimmedOtherDoc
-    ? is3d || input.bothOtherDoc
-      ? 0.14
-      : 0.22
-    : 0.26 + smoothHighlight * 0.70;
-  const unhighlightedEdgeAlpha = input.isDimmedOtherDoc
-    ? 0.12
-    : input.hasSelection || input.hasActiveSpotlight
-      ? 0.18
-      : 0.22;
-
-  const effectiveSourceEmph = input.isDimmedOtherDoc
-    ? 0.0
-    : input.sourceEmphMix * Math.max(sSpot, input.isSourceHovered ? 0.85 : 0.0);
-  const effectiveTargetEmph = input.isDimmedOtherDoc
-    ? 0.0
-    : input.targetEmphMix * Math.max(tSpot, input.isTargetHovered ? 0.85 : 0.0);
-
-  const fadeProfile = computeEdgeEndpointFadeProfile({
-    sourceEmphMix: effectiveSourceEmph,
-    targetEmphMix: effectiveTargetEmph,
-    peakAlpha: peakEdgeAlpha,
-    unhighlightedAlpha: unhighlightedEdgeAlpha,
-    temporalPresence: edgeTemporalPresence,
-    sourceNodeWeight: input.sourceNodeWeight,
-    targetNodeWeight: input.targetNodeWeight,
-  });
-
-  const drawRank =
-    (isBothSelected
-      ? 300
-      : isDirectSelected
-        ? 220
-        : isDirectHovered
-          ? 150
-          : bothInSpotlight
-            ? 120
-            : anyInSpotlight
-              ? 90
-              : input.isDimmedOtherDoc
-                ? 0
-                : 20) +
-    smoothHighlight * 10;
-
-  return {
-    isBothSelected,
-    isDirectSelected,
-    isDirectHovered,
-    bothInSpotlight,
-    anyInSpotlight,
-    edgeIncidentSpotMix,
-    edgeTemporalPresence,
-    targetHighlight,
-    smoothHighlight,
-    targetParticle,
-    smoothParticle,
-    peakEdgeAlpha,
-    unhighlightedEdgeAlpha,
-    fadeProfile,
-    drawRank,
-  };
-}
-
-export function sampleEdgeFadeAlphaAtT(profile: EdgeEndpointFadeProfile, t: number): number {
-  const clampedT = Math.max(0, Math.min(1, t));
-  if (clampedT <= 0.5) {
-    const u = clampedT * 2;
-    const smoothU = u * u * (3 - 2 * u);
-    return profile.startAlpha + (profile.midAlpha - profile.startAlpha) * smoothU;
-  }
-  const u = (clampedT - 0.5) * 2;
-  const smoothU = u * u * (3 - 2 * u);
-  return profile.midAlpha + (profile.endAlpha - profile.midAlpha) * smoothU;
-}
-
-export function sampleEdgeParticleWeightAtT(profile: EdgeEndpointFadeProfile, t: number): number {
-  const clampedT = Math.max(0, Math.min(1, t));
-  const smoothT = clampedT * clampedT * (3 - 2 * clampedT);
-  return (
-    profile.sourceParticleWeight +
-    (profile.targetParticleWeight - profile.sourceParticleWeight) * smoothT
-  );
-}
-
-export function hexToRgba(hex: string, alpha: number): string {
-  const clampedAlpha = Math.max(0, Math.min(1, Number.isFinite(alpha) ? alpha : 1));
-  const clean = hex.replace("#", "").trim();
-  if (clean.length === 6) {
-    const r = parseInt(clean.slice(0, 2), 16);
-    const g = parseInt(clean.slice(2, 4), 16);
-    const b = parseInt(clean.slice(4, 6), 16);
-    if (Number.isFinite(r) && Number.isFinite(g) && Number.isFinite(b)) {
-      return `rgba(${r}, ${g}, ${b}, ${clampedAlpha.toFixed(3)})`;
-    }
-  }
-  return hex;
-}
-
-export interface EdgeEndpointColorPair {
-  startHex: string;
-  midHex: string;
-  endHex: string;
-}
-
-export interface ResolveEdgeEndpointColorsInput {
-  theme: string;
-  prevTheme?: string;
-  themeMix?: number;
-  isDimmed?: boolean;
-  isNeg?: boolean;
-  isWhatIf?: boolean;
-  branchId?: string;
-  sourceAccentHex?: string;
-  targetAccentHex?: string;
-}
-
-/**
- * Resolves unified endpoint & midpoint colors for causal edges in both 2D and 3D modes so
- * edges and their connected nodes always share a coherent visual identity across all 4 themes:
- * - Dimmed (outside active file scope): `#52525B`
- * - Negative (`! falsifies` / `! supersedes`): `#F43F5E` (matches falsified node `#F43F5E`)
- * - Counterfactual (`what-if/*`): branch palette `accentHex` (matches what-if node `accentHex`)
- * - Positive mainline edges: smooth gradient from source node's live `smoothAccent` (`startHex`)
- *   to target node's live `smoothAccent` (`endHex`), defaulting to the active theme's node accent
- *   (`maquette` `#38BDF8`, `glass` `#10B981`, `tabletop` `#06B6D4`, `terrain` `#14B8A6`).
- */
-export function resolveEdgeEndpointColors(
-  input: ResolveEdgeEndpointColorsInput,
-): EdgeEndpointColorPair {
-  if (input.isDimmed) {
-    return { startHex: "#52525B", midHex: "#52525B", endHex: "#52525B" };
-  }
-  if (input.isNeg) {
-    return { startHex: "#F43F5E", midHex: "#F43F5E", endHex: "#F43F5E" };
-  }
-  if (input.isWhatIf) {
-    const wiHex = getWhatIfBranchVisualToken(input.branchId ?? "what-if/default").accentHex;
-    return { startHex: wiHex, midHex: wiHex, endHex: wiHex };
-  }
-  const mix = input.themeMix ?? 1.0;
-  const fromTheme = input.prevTheme ?? input.theme;
-  const themeDefaultHex =
-    mix < 0.999 && fromTheme !== input.theme
-      ? lerpHexColor(
-          statusAccentColor("active", "main", fromTheme),
-          statusAccentColor("active", "main", input.theme),
-          mix,
-        )
-      : statusAccentColor("active", "main", input.theme);
-  const startHex = input.sourceAccentHex || themeDefaultHex;
-  const endHex = input.targetAccentHex || themeDefaultHex;
-  const midHex = startHex === endHex ? startHex : lerpHexColor(startHex, endHex, 0.5);
-  return { startHex, midHex, endHex };
-}
-
-function createEdgeGradientOrColor(
-  ctx: CanvasRenderingContext2D,
-  startX: number,
-  startY: number,
-  endX: number,
-  endY: number,
-  colors: string | EdgeEndpointColorPair,
-  profile: EdgeEndpointFadeProfile,
-  alphaScale = 1.0,
-): string | CanvasGradient {
-  const startHex = typeof colors === "string" ? colors : colors.startHex;
-  const midHex = typeof colors === "string" ? colors : colors.midHex;
-  const endHex = typeof colors === "string" ? colors : colors.endHex;
-  const a0 = profile.startAlpha * alphaScale;
-  const aMid = profile.midAlpha * alphaScale;
-  const a1 = profile.endAlpha * alphaScale;
-  if (
-    typeof ctx.createLinearGradient !== "function" ||
-    (Math.abs(a0 - a1) < 0.012 && startHex === endHex) ||
-    Math.hypot(endX - startX, endY - startY) < 1
-  ) {
-    return hexToRgba(midHex, (a0 + a1) * 0.5);
-  }
-  const grad = ctx.createLinearGradient(startX, startY, endX, endY);
-  grad.addColorStop(0.0, hexToRgba(startHex, a0));
-  grad.addColorStop(0.5, hexToRgba(midHex, aMid));
-  grad.addColorStop(1.0, hexToRgba(endHex, a1));
-  return grad;
-}
-
-// Memoized CJK text wrapping cache in logical world units -> 100% eliminates zoom text jitter!
-const textWrapCache = new Map<string, string[]>();
-
 // ── Canvas Camera Viewport Persistence (`panX`, `panY`, `zoom`, 3D Orbit, View Mode & Layout) ──
 const CANVAS_VIEWPORT_STORAGE_KEY = "keystave_canvas_viewport_state_v1";
 
@@ -1838,77 +912,6 @@ export function restoreOrFitProjectCanvasViewport(
   wb.panY = wb.targetPanY;
   wb.zoom = wb.targetZoom;
   return saveCanvasViewportStateToStorage(projectId);
-}
-
-/**
- * Headless test harness hook for exercising deterministic camera framing (`resetCameraViewAndFit`,
- * `focusWhatIfScenarioOnCanvas`, `centerCameraOnNode`, `centerCameraOnTerritory`, and first-visit
- * project auto-fit) against synthetic multi-territory & `what-if` snapshots without DOM mocks.
- */
-export function setHeadlessTestSnapshot(
-  snap: RuntimeSnapshot | null,
-  options?: {
-    clearPersistedProjectId?: string;
-    showAllWhatIf?: boolean;
-    drawerExpanded?: boolean;
-    drawerWidth?: number;
-    bottomDockOpen?: boolean;
-    canvasScopeMode?: CanvasDocScopeMode;
-    viewMode?: "2d" | "3d";
-  },
-): {
-  canvasScope: CanvasDocScopeMode;
-  viewMode: "2d" | "3d";
-  showAllWhatIf: boolean;
-  drawerState: "closed" | "peek" | "expanded";
-  bottomDockOpen: boolean;
-} {
-  wb.SNAP = snap;
-  if (options?.clearPersistedProjectId) {
-    wb.persistedProjectViewportMap.delete(options.clearPersistedProjectId);
-    if (wb.lastRestoredViewportProjectId === options.clearPersistedProjectId) {
-      wb.lastRestoredViewportProjectId = null;
-    }
-  }
-  if (typeof options?.showAllWhatIf === "boolean") {
-    wb.showAllWhatIfBranches = options.showAllWhatIf;
-  } else if (snap === null) {
-    wb.showAllWhatIfBranches = false;
-  }
-  if (typeof options?.drawerExpanded === "boolean") {
-    wb.activeStageMode = "canvas";
-    wb.canvasDrawerState = options.drawerExpanded ? "expanded" : "closed";
-  } else if (snap === null) {
-    wb.canvasDrawerState = "closed";
-  }
-  if (typeof options?.drawerWidth === "number") {
-    wb.canvasDrawerWidth = options.drawerWidth;
-  }
-  if (typeof options?.bottomDockOpen === "boolean") {
-    wb.bottomDockOpenState = {
-      hoverOpen: options.bottomDockOpen,
-      pinnedByClick: options.bottomDockOpen,
-      isOpen: options.bottomDockOpen,
-    };
-  } else if (snap === null) {
-    wb.bottomDockOpenState = { hoverOpen: false, pinnedByClick: false, isOpen: false };
-  }
-  if (options?.canvasScopeMode) {
-    wb.canvasScope = options.canvasScopeMode;
-  } else if (snap === null) {
-    wb.canvasScope = "project";
-  }
-  if (options?.viewMode === "2d" || options?.viewMode === "3d") {
-    wb.activeViewMode = options.viewMode;
-    wb.activeViewPreset = options.viewMode === "2d" ? "2d_workflow" : "3d_iso";
-  }
-  return {
-    canvasScope: wb.canvasScope,
-    viewMode: wb.activeViewMode,
-    showAllWhatIf: wb.showAllWhatIfBranches,
-    drawerState: wb.canvasDrawerState,
-    bottomDockOpen: wb.bottomDockOpenState.isOpen,
-  };
 }
 let gimbalHitRect = { x: 0, y: 0, r: 30 };
 
@@ -3094,37 +2097,6 @@ function computeDynamicTimelinePoints(): TimelineKeyframePoint[] {
   return points;
 }
 
-export function stepNodeTemporalTransition(
-  prev: NodeTemporalTransitionState | undefined,
-  targetVisible: boolean,
-  targetAccentHex: string,
-  dt = 1 / 60,
-): NodeTemporalTransitionState {
-  const targetPresence = targetVisible ? 1.0 : 0.0;
-  if (!prev) {
-    return {
-      presence: targetPresence,
-      pulse: 0.0,
-      accentHex: targetAccentHex,
-    };
-  }
-  const safeDt = Math.max(0.001, Math.min(0.08, Number.isFinite(dt) ? dt : 1 / 60));
-  const alpha = Math.min(1.0, 1.0 - Math.exp(-13.5 * safeDt));
-  const nextPresence = prev.presence + (targetPresence - prev.presence) * alpha;
-  const snappedPresence =
-    Math.abs(targetPresence - nextPresence) < 0.003 ? targetPresence : nextPresence;
-  const nextPulse = prev.pulse > 0.004 ? prev.pulse * Math.exp(-2.8 * safeDt) : 0.0;
-  const nextAccentHex =
-    prev.accentHex.toLowerCase() === targetAccentHex.toLowerCase()
-      ? targetAccentHex
-      : lerpHexColor(prev.accentHex, targetAccentHex, Math.min(1.0, alpha * 1.15));
-  return {
-    presence: snappedPresence,
-    pulse: nextPulse,
-    accentHex: nextAccentHex,
-  };
-}
-
 function triggerSmoothTemporalSliceTransition(pt: TimelineKeyframePoint | undefined) {
   wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.45);
   if (!wb.SNAP?.scene?.nodes) return;
@@ -3563,15 +2535,6 @@ export async function openMutationDiffInDrawer(mutationId: string) {
   }
 }
 
-function getResolvedWhatIfDetails(): WhatIfBranchDetail[] {
-  if (!wb.SNAP) return [];
-  return resolveWhatIfBranchesByPivot(
-    wb.SNAP.overview.branches ?? [],
-    wb.SNAP.overview.what_if_details,
-    wb.SNAP.scene.nodes,
-  ).details;
-}
-
 let lastWhatIfDockSignature = "";
 
 function closeWhatIfConfirmPopover(reason: "cancel" | "dismiss" = "dismiss") {
@@ -3742,55 +2705,6 @@ function syncWhatIfConfirmPopoverDom(anchorBtn?: HTMLElement | null) {
       showToast(`${targetBranch} · ${t("whatif.discardedToast")}`, "DISCARDED");
     }
   });
-}
-
-function getOrderedWhatIfBranchIds(): string[] {
-  if (!wb.SNAP) return [];
-  const raw = wb.SNAP.overview?.branches ?? [];
-  const list: string[] = [];
-  for (const b of raw) {
-    if (b && b !== "main" && !list.includes(b)) list.push(b);
-  }
-  for (const d of wb.SNAP.overview?.what_if_details ?? []) {
-    if (d?.branch_id && d.branch_id !== "main" && !list.includes(d.branch_id)) {
-      list.push(d.branch_id);
-    }
-  }
-  for (const n of wb.SNAP.scene?.nodes ?? []) {
-    if (n.branch_id && n.branch_id !== "main" && !list.includes(n.branch_id)) {
-      list.push(n.branch_id);
-    }
-  }
-  return list;
-}
-
-function getWhatIfBranchVisualToken(branchId: string | undefined): WhatIfBranchVisualToken {
-  return resolveWhatIfBranchVisualToken(branchId, getOrderedWhatIfBranchIds());
-}
-
-function buildBranchFocusContext(): BranchFocusContext {
-  const details = getResolvedWhatIfDetails();
-  const pivotMap = new Map<string, string>();
-  for (const d of details) {
-    if (d.branch_id && d.pivot_node_id) {
-      pivotMap.set(d.branch_id, d.pivot_node_id.replace(/^#/, ""));
-    }
-  }
-  return {
-    activeBranchId: wb.SNAP?.active_branch_id || "main",
-    showAllWhatIfBranches: wb.showAllWhatIfBranches,
-    hoveredBranchId: wb.hoveredWhatIfBranchId,
-    pivotNodeIdsByBranch: pivotMap,
-  };
-}
-
-function formatWhatIfFriendlyName(branchId: string, title?: string): string {
-  const raw = (title || branchId || "").trim();
-  const stripped = raw
-    .replace(/^what-if\//i, "")
-    .replace(/^平行推演[：:\s·-]*/i, "")
-    .trim();
-  return stripped || branchId.replace(/^what-if\//i, "");
 }
 
 function renderWhatIfBottomDock(forceRebuild = false) {
@@ -8275,22 +7189,6 @@ export function renderSettingsPluginsManager() {
   });
 }
 
-export function getNodeTemporalPulseState(
-  nodeId: string,
-  branchId?: string,
-): { presence: number; pulse: number; accentHex: string } | undefined {
-  const clean = cleanNodeIdOf(nodeId);
-  if (branchId) {
-    return wb.nodeTemporalStateMap.get(`${clean}::${branchId}`);
-  }
-  const activeBranch = wb.SNAP?.active_branch_id || "main";
-  return (
-    wb.nodeTemporalStateMap.get(`${clean}::${activeBranch}`) ??
-    wb.nodeTemporalStateMap.get(`${clean}::main`) ??
-    wb.nodeTemporalStateMap.get(clean)
-  );
-}
-
 function syncPluginAgentToolsToPiRuntime() {
   if (!wb.pluginHost) return;
   const lang = wb.currentLang === "en" ? "en" : "zh";
@@ -12025,181 +10923,6 @@ export function computeObstacleAware2DSpline(params: {
   };
 }
 
-/**
- * Active spotlight set:
- * Returns ONLY the explicitly selected nodes (`selectedNodeIds`, or `[seedNodeId]` if passed).
- * Never runs a whole-graph BFS so `Shift + Click` multi-selection never lights up unselected nodes across the graph!
- */
-function computeActiveSpotlightSet(
-  seedNodeId: string | null = wb.focusedNodeId,
-): Set<string> | null {
-  if (wb.pluginSpotlightSet !== null) {
-    return new Set<string>(wb.pluginSpotlightSet);
-  }
-  if (!wb.SNAP) return null;
-  if (wb.selectedNodeIds.size > 0) {
-    return new Set<string>(wb.selectedNodeIds);
-  }
-  if (!seedNodeId) return null;
-  const cleanSeed = seedNodeId.replace(/^#/, "");
-  return new Set<string>([cleanSeed]);
-}
-
-function computeNodeDegreeStats(cleanId: string): { inDeg: number; outDeg: number; total: number } {
-  if (!wb.SNAP) return { inDeg: 0, outDeg: 0, total: 0 };
-  let inDeg = 0;
-  let outDeg = 0;
-  for (const e of wb.SNAP.scene.edges) {
-    if (e.source_id.replace(/^#/, "") === cleanId) outDeg++;
-    if (e.target_id.replace(/^#/, "") === cleanId) inDeg++;
-  }
-  return { inDeg, outDeg, total: inDeg + outDeg };
-}
-
-export interface NodeCanvasLayerRankInput {
-  isSelectable: boolean;
-  isOtherDoc?: boolean;
-  isSelected: boolean;
-  isFocused: boolean;
-  isHovered: boolean;
-  isHighlightedEntity?: boolean;
-  inSpotlight?: boolean;
-  expandMix: number;
-  spotMix?: number;
-}
-
-/**
- * Computes the z-layer draw & hit-test rank for a canvas node (higher rank = drawn later on top & hit-tested first):
- * - Focused (clicked) node (`isFocused = true`) always sits on the highest layer (`320+`) above all overlapping entity/expanded cards.
- * - Multi-selected nodes (`isSelected = true`) sit right below the primary focused node (`240+`).
- * - Hovered nodes (`isHovered = true`) sit above unselected expanded cards (`180+`).
- * - Highlighted-entity expanded nodes (`isHighlightedEntity = true`) sit above rest nodes (`30+`).
- */
-export function computeNodeCanvasLayerRank(params: NodeCanvasLayerRankInput): number {
-  const expand = Math.max(
-    0,
-    Math.min(1, Number.isFinite(params.expandMix) ? params.expandMix : 0),
-  );
-  const spot = Math.max(
-    0,
-    Math.min(1, Number.isFinite(params.spotMix ?? 1) ? (params.spotMix ?? 1) : 1),
-  );
-  if (!params.isSelectable || params.isOtherDoc) {
-    return expand * 0.1;
-  }
-  if (params.isFocused) {
-    return 320 + (params.isHovered ? 30 : 0) + expand * 10 + spot * 2;
-  }
-  if (params.isSelected) {
-    return 240 + (params.isHovered ? 25 : 0) + expand * 10 + spot * 2;
-  }
-  if (params.isHovered) {
-    return 180 + expand * 10 + spot * 2;
-  }
-  if (params.isHighlightedEntity) {
-    return 30 + (params.inSpotlight !== false ? 8 : 0) + expand * 10 + spot * 2;
-  }
-  return 10 + (params.inSpotlight !== false ? 4 : 0) + expand * 8 + spot * 2;
-}
-
-/**
- * Determines whether a node's full detail card should be expanded on the canvas:
- * - Hovering a node (`isHovered = true`) expands its detail card; moving the pointer away (`isHovered = false`)
- *   automatically closes it unless the node was pinned via `Shift + Click` or belongs to an active entity filter.
- * - Normal click (`isSelected = true`, `isShiftPinned = false`) does NOT pin the detail card open once hover leaves,
- *   unless an entity filter is active (`isHighlightedEntity = true`).
- * - `Shift + Click` (`isSelected = true`, `isShiftPinned = true`) pins the detail card open (`常驻`) until dismissed.
- */
-export function shouldExpandNodeDetailCard(params: {
-  isSelectable: boolean;
-  isHovered: boolean;
-  isSelected: boolean;
-  isShiftPinned: boolean;
-  isHighlightedEntity?: boolean;
-}): boolean {
-  if (!params.isSelectable) return false;
-  if (params.isHovered || (params.isSelected && params.isShiftPinned)) {
-    return true;
-  }
-  if (params.isHighlightedEntity) {
-    return true;
-  }
-  return false;
-}
-
-export interface Node3DVisualOpacityInput {
-  isOtherDoc: boolean;
-  isSelected: boolean;
-  hasSelection: boolean;
-  hasHighlightedEntity: boolean;
-  spotMix: number;
-  expandMix?: number;
-  temporalPresence: number;
-  branchAlphaMultiplier: number;
-}
-
-/**
- * Computes the unified `[0.0 .. 1.0]` visual opacity shared 1:1 between a 3D node sculpture
- * (`SdfNodeSculptureInput.opacity` / `drawSkeuomorphicLowPolyNodeModel`) and its floating 3D
- * caption (`drawNodeSandboxCaption3D` `ctx.globalAlpha`), so unselected nodes never vanish when
- * another node is selected and instead dim smoothly to the exact same opacity (`0.20`, or `0.12`
- * when an `@entity` thread is highlighted) as their captions.
- */
-export function compute3DNodeVisualOpacity(input: Node3DVisualOpacityInput): number {
-  const clamp01 = (v: number, fallback = 1): number =>
-    Math.max(0, Math.min(1, Number.isFinite(v) ? v : fallback));
-  const clampedSpot = clamp01(input.spotMix, 1);
-  const rawExpand = clamp01(input.expandMix ?? 0, 0);
-  const smoothExpand = rawExpand * rawExpand * (3 - 2 * rawExpand);
-  const clampedPresence = clamp01(input.temporalPresence, 1);
-  const clampedBranch = clamp01(input.branchAlphaMultiplier, 1);
-
-  const unselectedRestOpacity =
-    (input.hasSelection && input.hasHighlightedEntity ? 0.12 : 0.20) + clampedSpot * 0.80;
-  const baseOpacity = input.isOtherDoc
-    ? 0.32
-    : input.isSelected
-      ? 1.0
-      : Math.max(unselectedRestOpacity, smoothExpand);
-  return Math.max(0, Math.min(1, baseOpacity * clampedPresence * clampedBranch));
-}
-
-/**
- * Resolves the active CSS cursor for the spatial canvas:
- * - Immediately turns into `"grabbing"` as soon as any canvas pan, 3D orbit, node drag, or territory drag starts (`mousedown`)
- *   and remains `"grabbing"` throughout the entire drag gesture (`mousemove`).
- * - Shows `"pointer"` when hovering a clickable `@source` citation pill.
- * - Shows `"grab"` when hovering a draggable/selectable node or a draggable territory title header bar, and `"default"` on idle canvas background.
- */
-export function resolveCanvasCursorStyle(state: {
-  isDraggingCanvas: boolean;
-  isOrbitDragging: boolean;
-  isDraggingNode: boolean;
-  isDraggingTerritory?: boolean;
-  isDraggingSwimlane?: boolean;
-  isHoveringSourceChip: boolean;
-  isHoveringTerritoryHeader?: boolean;
-  isHoveringSwimlaneHeader?: boolean;
-  isHoveringNode: boolean;
-}): "grabbing" | "pointer" | "grab" | "default" {
-  if (
-    state.isDraggingCanvas ||
-    state.isOrbitDragging ||
-    state.isDraggingNode ||
-    state.isDraggingTerritory ||
-    state.isDraggingSwimlane
-  ) {
-    return "grabbing";
-  }
-  if (state.isHoveringSourceChip) {
-    return "pointer";
-  }
-  if (state.isHoveringNode || state.isHoveringTerritoryHeader || state.isHoveringSwimlaneHeader) {
-    return "grab";
-  }
-  return "default";
-}
-
 function computeLinkedSourcesBlockHeight(sourceCount: number): number {
   const visibleCount = Math.min(3, Math.max(0, sourceCount));
   return visibleCount > 0 ? visibleCount * 22 + 4 : 0;
@@ -13679,27 +12402,6 @@ export function focusEntityThreadOnCanvas(
   });
 }
 
-function truncateTextToWidth(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  maxWidth: number,
-): string {
-  if (maxWidth <= 12) return "";
-  if (ctx.measureText(text).width <= maxWidth) return text;
-  let lo = 0;
-  let hi = text.length;
-  while (lo < hi) {
-    const mid = Math.ceil((lo + hi) / 2);
-    const candidate = `${text.slice(0, mid)}…`;
-    if (ctx.measureText(candidate).width <= maxWidth) {
-      lo = mid;
-    } else {
-      hi = mid - 1;
-    }
-  }
-  return lo > 0 ? `${text.slice(0, lo)}…` : "…";
-}
-
 /**
  * Dual-Mode Spatial Renderer with Unified World-Space Affine Transform (Zero Zoom Text Jitter!):
  * - Mode 3D (`activeViewMode === "3d"`): 2.5D Isometric Low-Poly Simulation Sandbox Diorama
@@ -15082,181 +13784,6 @@ function startDioramaAndBoardLoop() {
   }
 
   requestAnimationFrame(renderFrame);
-}
-let themeTransitionTo = "maquette";
-
-function stepThemeTransition(
-  targetTheme: string,
-  dt: number,
-): { prevTheme: string; activeTheme: string; mix: number } {
-  if (targetTheme !== themeTransitionTo) {
-    wb.themeTransitionFrom = wb.themeTransitionMix < 0.5 ? wb.themeTransitionFrom : themeTransitionTo;
-    themeTransitionTo = targetTheme;
-    wb.themeTransitionMix = 0.0;
-  }
-  if (wb.themeTransitionMix < 1.0) {
-    const safeDt = Number.isFinite(dt) ? Math.min(0.08, Math.max(0.008, dt)) : 0.016;
-    wb.themeTransitionMix = Math.min(1.0, wb.themeTransitionMix + safeDt * 2.25);
-  }
-  return {
-    prevTheme: wb.themeTransitionFrom,
-    activeTheme: themeTransitionTo,
-    mix: wb.themeTransitionMix,
-  };
-}
-
-function lerpHexColor(hexA: string, hexB: string, t: number): string {
-  if (t >= 0.999 || hexA === hexB) return hexB;
-  if (t <= 0.001) return hexA;
-  const smoothT = t * t * (3 - 2 * t);
-  const a = hexA.replace("#", "").trim();
-  const b = hexB.replace("#", "").trim();
-  if (a.length !== 6 || b.length !== 6) return hexB;
-  const rA = parseInt(a.slice(0, 2), 16);
-  const gA = parseInt(a.slice(2, 4), 16);
-  const bA = parseInt(a.slice(4, 6), 16);
-  const rB = parseInt(b.slice(0, 2), 16);
-  const gB = parseInt(b.slice(2, 4), 16);
-  const bB = parseInt(b.slice(4, 6), 16);
-  const r = Math.round(rA + (rB - rA) * smoothT);
-  const g = Math.round(gA + (gB - gA) * smoothT);
-  const bl = Math.round(bA + (bB - bA) * smoothT);
-  return `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${bl.toString(16).padStart(2, "0")}`;
-}
-
-export function getSandboxGroundBasis(yaw = wb.cameraYaw, pitch = wb.cameraPitch) {
-  const rig = new KeystaveCameraRig3D({
-    yaw,
-    pitch,
-    lookAtX: wb.activeSandboxLookAtX,
-    lookAtY: wb.activeSandboxLookAtY,
-    orthoBlend: 1.0,
-  });
-  return {
-    ux: rig.rightAxis[0],
-    uy: rig.screenDownAxis[0],
-    vx: rig.rightAxis[1],
-    vy: rig.screenDownAxis[1],
-    pitch: rig.sinPitch,
-    zScale: rig.cosPitch,
-  };
-}
-
-export function projectSandbox3DPoint(
-  wx: number,
-  wy: number,
-  wz = 0,
-  yaw = wb.cameraYaw,
-  pitch = wb.cameraPitch,
-): { x: number; y: number } {
-  const rig =
-    yaw === wb.cameraYaw && pitch === wb.cameraPitch
-      ? wb.activeSandboxCameraRig
-      : new KeystaveCameraRig3D({
-          yaw,
-          pitch,
-          lookAtX: wb.activeSandboxLookAtX,
-          lookAtY: wb.activeSandboxLookAtY,
-          orthoBlend: 0.42,
-        });
-  const pt = rig.projectPoint(wx, wy, wz);
-  return { x: pt.x, y: pt.y };
-}
-
-export function unprojectSandboxScreenDeltaToGround(
-  dxWorld: number,
-  dyWorld: number,
-  yaw = wb.cameraYaw,
-  pitch = wb.cameraPitch,
-): { dWx: number; dWy: number } {
-  const rig =
-    yaw === wb.cameraYaw && pitch === wb.cameraPitch
-      ? wb.activeSandboxCameraRig
-      : new KeystaveCameraRig3D({
-          yaw,
-          pitch,
-          lookAtX: wb.activeSandboxLookAtX,
-          lookAtY: wb.activeSandboxLookAtY,
-          orthoBlend: 0.42,
-        });
-  return rig.unprojectDeltaToGround(dxWorld, dyWorld);
-}
-
-function getThemeFallbackBgHex(theme: string): string {
-  return theme === "glass"
-    ? "#081020"
-    : theme === "tabletop"
-      ? "#050710"
-      : theme === "terrain"
-        ? "#06141D"
-        : "#060915";
-}
-
-function drawScreenBackdrop(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  theme: string,
-  viewMode: "2d" | "3d",
-  animTick = 0,
-) {
-  const nativeWgpuUnderlay = isNativeTauriWindow();
-
-  if (viewMode === "2d") {
-    if (nativeWgpuUnderlay) {
-      ctx.clearRect(0, 0, w, h);
-    } else {
-      ctx.fillStyle = "#090B12";
-      ctx.fillRect(0, 0, w, h);
-    }
-
-    // Clean 2D Workflow Dot-Matrix Grid (world-locked floating-point step, zero zoom/pan drift)
-    const worldStep = wb.zoom < 0.35 ? 88 : wb.zoom < 0.7 ? 44 : 22;
-    const step = worldStep * wb.zoom;
-    const ox = ((wb.panX % step) + step) % step;
-    const oy = ((wb.panY % step) + step) % step;
-    ctx.fillStyle = "rgba(255, 255, 255, 0.055)";
-    for (let x = ox; x < w; x += step) {
-      for (let y = oy; y < h; y += step) {
-        ctx.fillRect(x, y, 1.2, 1.2);
-      }
-    }
-    return;
-  }
-
-  // In 3D mode, render the Unified 3D World-Space Stage Plane (Z = -22).
-  // When SNAP.scene is active, render3DIsometricSandboxScene invokes renderBackdropPass(ctx, sdfScene)
-  // with all territory slabs and 3D nodes so the world floor physically wraps around every island!
-  if (nativeWgpuUnderlay) {
-    ctx.clearRect(0, 0, w, h);
-    return;
-  }
-
-  ctx.fillStyle = lerpHexColor(
-    getThemeFallbackBgHex(wb.themeTransitionFrom),
-    getThemeFallbackBgHex(theme),
-    wb.themeTransitionMix,
-  );
-  ctx.fillRect(0, 0, w, h);
-
-  if (!wb.SNAP || !wb.SNAP.scene) {
-    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
-    sharedSdfStudioRenderer.renderBackdropPass(ctx, {
-      pixelWidth: ctx.canvas.width || Math.round(w * dpr),
-      pixelHeight: ctx.canvas.height || Math.round(h * dpr),
-      dpr,
-      panX: wb.panX,
-      panY: wb.panY,
-      zoom: wb.zoom,
-      theme,
-      prevTheme: wb.themeTransitionFrom,
-      themeMix: wb.themeTransitionMix,
-      rig: wb.activeSandboxCameraRig,
-      animTick,
-      slabs: [],
-      nodes: [],
-    });
-  }
 }
 
 // ============================================================================
@@ -19534,15 +18061,6 @@ function drawLowPolySandboxIsland(
   ctx.restore();
 }
 
-function computeNodeAnimPhase(cleanId: string): number {
-  let h = 2166136261;
-  for (let i = 0; i < cleanId.length; i++) {
-    h ^= cleanId.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return ((h >>> 0) % 628) * 0.01;
-}
-
 /**
  * Fallback 2D Canvas Node Model renderer (used only when WebGL2 is unavailable).
  */
@@ -19695,93 +18213,6 @@ function drawSandboxGimbalCompass(
   );
   ctx.textAlign = "start";
   ctx.restore();
-}
-
-export function statusAccentColor(status: string, branchId: string, theme = "maquette"): string {
-  if (status === "falsified") return "#F43F5E";
-  if (status === "stale") return "#F59E0B";
-  if (branchId && branchId !== "main") return getWhatIfBranchVisualToken(branchId).accentHex;
-  if (theme === "maquette") return "#38BDF8"; // Deep Cosmos: Astral Cyan-Blue
-  if (theme === "tabletop") return "#06B6D4"; // Cyber Metropolis: Electric Neon Cyan
-  if (theme === "terrain") return "#14B8A6"; // Monument Oasis: Oasis Turquoise-Jade
-  return "#10B981"; // Celestial Sky (`glass`): Serene Celadon-Emerald
-}
-
-function evalCubicBezier(
-  x0: number,
-  y0: number,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  x3: number,
-  y3: number,
-  tVal: number,
-): { x: number; y: number } {
-  const mt = 1 - tVal;
-  const x =
-    mt * mt * mt * x0 + 3 * mt * mt * tVal * x1 + 3 * mt * tVal * tVal * x2 + tVal * tVal * tVal * x3;
-  const y =
-    mt * mt * mt * y0 + 3 * mt * mt * tVal * y1 + 3 * mt * tVal * tVal * y2 + tVal * tVal * tVal * y3;
-  return { x, y };
-}
-
-/**
- * Memoized CJK text wrapper at fixed logical width -> 100% prevents line-break oscillation during zoom!
- */
-function wrapCjkTextCached(
-  ctx: CanvasRenderingContext2D,
-  text: string,
-  logicalMaxWidth: number,
-  maxLines: number,
-): string[] {
-  const cacheKey = `${text}::${logicalMaxWidth}::${maxLines}`;
-  const cached = textWrapCache.get(cacheKey);
-  if (cached) return cached;
-
-  const lines: string[] = [];
-  let current = "";
-  for (const ch of text) {
-    const test = current + ch;
-    if (ctx.measureText(test).width > logicalMaxWidth && current.length > 0) {
-      lines.push(current);
-      if (lines.length >= maxLines) {
-        const last = lines[lines.length - 1];
-        lines[lines.length - 1] = `${last.slice(0, Math.max(1, last.length - 1))}…`;
-        textWrapCache.set(cacheKey, lines);
-        return lines;
-      }
-      current = ch;
-    } else {
-      current = test;
-    }
-  }
-  if (current) {
-    lines.push(current);
-  }
-  textWrapCache.set(cacheKey, lines);
-  return lines;
-}
-
-function drawRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
 }
 
 // ── Item 1: Real-Width Content Container Drawer & Persistent Top-Right Toggle Interactions ──

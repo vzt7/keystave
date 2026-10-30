@@ -1,0 +1,106 @@
+// Canvas node selection state machine and its sync into `wb`.
+import { wb } from "../core/state.ts";
+
+export interface CanvasNodeSelectionState {
+  selectedNodeIds: string[];
+  pinnedDetailNodeIds: string[];
+  focusedNodeId: string | null;
+}
+
+/**
+ * Pure state machine for Normal Click vs `Shift + Click` multi-selection on the spatial canvas:
+ * - Normal Click (`isShiftClick = false`):
+ *   - Replaces selection with ONLY the clicked node (`selectedNodeIds = [cleanId]`).
+ *   - Clears `pinnedDetailNodeIds = []` so the detail card auto-closes when pointer hover leaves.
+ * - `Shift + Click` (`isShiftClick = true` — Multi-Select & Pin Detail Card `常驻`):
+ *   - If `cleanId` is already selected AND already pinned, toggles it off (removes from `selectedNodeIds` and `pinnedDetailNodeIds`).
+ *   - Otherwise, adds `cleanId` to `selectedNodeIds` (preserving any already-selected nodes for multi-selection)
+ *     and pins all currently selected nodes in `pinnedDetailNodeIds` so their expanded detail cards remain open (`常驻`).
+ *   - Never runs whole-graph BFS (`computeConnectedSubgraph`) — only explicitly selected nodes in `selectedNodeIds` are highlighted.
+ */
+export function applyCanvasNodeSelection(
+  prev: CanvasNodeSelectionState,
+  clickedNodeId: string | null,
+  isShiftClick: boolean,
+): CanvasNodeSelectionState {
+  if (!clickedNodeId) {
+    return {
+      selectedNodeIds: [],
+      pinnedDetailNodeIds: [],
+      focusedNodeId: null,
+    };
+  }
+  const cleanId = clickedNodeId.replace(/^#/, "");
+  if (!isShiftClick) {
+    return {
+      selectedNodeIds: [cleanId],
+      pinnedDetailNodeIds: [],
+      focusedNodeId: cleanId,
+    };
+  }
+
+  const nextSelected = new Set(prev.selectedNodeIds.map((id) => id.replace(/^#/, "")));
+  const nextPinned = new Set(prev.pinnedDetailNodeIds.map((id) => id.replace(/^#/, "")));
+
+  if (nextSelected.has(cleanId) && nextPinned.has(cleanId)) {
+    nextSelected.delete(cleanId);
+    nextPinned.delete(cleanId);
+    const remaining = Array.from(nextSelected);
+    return {
+      selectedNodeIds: remaining,
+      pinnedDetailNodeIds: Array.from(nextPinned),
+      focusedNodeId: remaining.length > 0 ? remaining[remaining.length - 1] : null,
+    };
+  }
+
+  nextSelected.add(cleanId);
+  for (const id of nextSelected) {
+    nextPinned.add(id);
+  }
+  return {
+    selectedNodeIds: Array.from(nextSelected),
+    pinnedDetailNodeIds: Array.from(nextPinned),
+    focusedNodeId: cleanId,
+  };
+}
+
+export function getCurrentCanvasSelectionState(): CanvasNodeSelectionState {
+  return {
+    selectedNodeIds: Array.from(wb.selectedNodeIds),
+    pinnedDetailNodeIds: Array.from(wb.pinnedDetailNodeIds),
+    focusedNodeId: wb.focusedNodeId,
+  };
+}
+
+export function syncCanvasSelectionState(next: CanvasNodeSelectionState) {
+  wb.selectedNodeIds.clear();
+  for (const id of next.selectedNodeIds) {
+    wb.selectedNodeIds.add(id.replace(/^#/, ""));
+  }
+  wb.pinnedDetailNodeIds.clear();
+  for (const id of next.pinnedDetailNodeIds) {
+    wb.pinnedDetailNodeIds.add(id.replace(/^#/, ""));
+  }
+  wb.focusedNodeId = next.focusedNodeId ? next.focusedNodeId.replace(/^#/, "") : null;
+  wb.focusedChainMode = wb.pinnedDetailNodeIds.size > 0;
+  if (wb.pluginHost) {
+    const selNode = wb.focusedNodeId
+      ? (wb.SNAP?.scene.nodes.find((n) => n.node_id.replace(/^#/, "") === wb.focusedNodeId) ?? null)
+      : null;
+    wb.pluginHost.emitNodeSelect(Array.from(wb.selectedNodeIds), selNode);
+    wb.pluginHost.refreshActiveDynamicPanels();
+  }
+}
+
+export function setSingleCanvasNodeSelection(nodeId: string | null, pinDetail = false) {
+  if (!nodeId) {
+    syncCanvasSelectionState({ selectedNodeIds: [], pinnedDetailNodeIds: [], focusedNodeId: null });
+    return;
+  }
+  const cleanId = nodeId.replace(/^#/, "");
+  syncCanvasSelectionState({
+    selectedNodeIds: [cleanId],
+    pinnedDetailNodeIds: pinDetail ? [cleanId] : [],
+    focusedNodeId: cleanId,
+  });
+}

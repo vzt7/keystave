@@ -1,0 +1,365 @@
+// Canvas mouse move: drag updates, pan / orbit, and hover state for nodes, territories and chips.
+import { applySwimlaneDragDelta } from "../../../diffAndWhatIf.ts";
+import { cleanNodeIdOf } from "../../core/dom.ts";
+import { getTauriInvoke } from "../../core/ipc.ts";
+import { wb } from "../../core/state.ts";
+import { applyTerritoryDragDelta, getCustomNodePosKey } from "../customPositions.ts";
+import { getVisibleCanvasCenterX } from "../sceneBounds.ts";
+import {
+  hitTestPluginChip,
+  hitTestSourceChip,
+  hitTestSwimlaneHeader,
+  hitTestTerritoryHeader,
+  hitTestWhatIfChip,
+} from "./canvasHitTests.ts";
+import type { CanvasPointerState } from "./pointerState.ts";
+
+/** Mouse move applies the active drag / pan / orbit, or updates hover targets and the cursor. */
+export function wireCanvasMouseMove(
+  canvas: HTMLCanvasElement,
+  syncCanvasCursor: () => void,
+  pointer: CanvasPointerState,
+) {
+  window.addEventListener("mousemove", (e) => {
+    const rect = canvas.getBoundingClientRect();
+
+    // Active What-If Swimlane Header Dragging (moves all counterfactual nodes in the swimlane together)
+    if (pointer.draggingSwimlane) {
+      syncCanvasCursor();
+      let dxScreen = e.clientX - pointer.draggingSwimlane.startClientX;
+      let dyScreen = e.clientY - pointer.draggingSwimlane.startClientY;
+      if (Math.hypot(dxScreen, dyScreen) > 4) {
+        pointer.draggingSwimlane.moved = true;
+        pointer.dragMoved = true;
+      }
+      if (pointer.draggingSwimlane.moved) {
+        if (e.shiftKey) {
+          if (Math.abs(dxScreen) >= Math.abs(dyScreen)) {
+            dyScreen = 0;
+          } else {
+            dxScreen = 0;
+          }
+        }
+        const px = dxScreen / wb.zoom;
+        const py = dyScreen / wb.zoom;
+        let dWx = px;
+        let dWy = py;
+        if (wb.activeViewMode === "3d") {
+          const startWorldX = (pointer.draggingSwimlane.startClientX - rect.left - wb.panX) / wb.zoom;
+          const startWorldY = (pointer.draggingSwimlane.startClientY - rect.top - wb.panY) / wb.zoom;
+          const startGround = wb.activeSandboxCameraRig.unprojectPointToGround(
+            startWorldX,
+            startWorldY,
+            1.2,
+          );
+          const curGround = wb.activeSandboxCameraRig.unprojectPointToGround(
+            startWorldX + px,
+            startWorldY + py,
+            1.2,
+          );
+          dWx = curGround.wx - startGround.wx;
+          dWy = curGround.wy - startGround.wy;
+        }
+        applySwimlaneDragDelta(pointer.draggingSwimlane.snapshot, dWx, dWy, wb.customNodePosMap);
+        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.35);
+      }
+      return;
+    }
+
+    // Active Territory Header Dragging (moves the entire document territory and all nodes inside it)
+    if (pointer.draggingTerritory) {
+      syncCanvasCursor();
+      let dxScreen = e.clientX - pointer.draggingTerritory.startClientX;
+      let dyScreen = e.clientY - pointer.draggingTerritory.startClientY;
+      if (Math.hypot(dxScreen, dyScreen) > 4) {
+        pointer.draggingTerritory.moved = true;
+        pointer.dragMoved = true;
+      }
+      if (pointer.draggingTerritory.moved) {
+        if (e.shiftKey) {
+          if (Math.abs(dxScreen) >= Math.abs(dyScreen)) {
+            dyScreen = 0;
+          } else {
+            dxScreen = 0;
+          }
+        }
+        const px = dxScreen / wb.zoom;
+        const py = dyScreen / wb.zoom;
+        let dWx = px;
+        let dWy = py;
+        if (wb.activeViewMode === "3d") {
+          const startWorldX = (pointer.draggingTerritory.startClientX - rect.left - wb.panX) / wb.zoom;
+          const startWorldY = (pointer.draggingTerritory.startClientY - rect.top - wb.panY) / wb.zoom;
+          const startGround = wb.activeSandboxCameraRig.unprojectPointToGround(
+            startWorldX,
+            startWorldY,
+            0.5,
+          );
+          const curGround = wb.activeSandboxCameraRig.unprojectPointToGround(
+            startWorldX + px,
+            startWorldY + py,
+            0.5,
+          );
+          dWx = curGround.wx - startGround.wx;
+          dWy = curGround.wy - startGround.wy;
+        }
+        applyTerritoryDragDelta(pointer.draggingTerritory.snapshot, dWx, dWy);
+        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.35);
+      }
+      return;
+    }
+
+    // Item 4: Active Free Node Dragging (1:1 cursor tracking in both 2D and 2.5D/3D; Shift locks dominant axis)
+    if (pointer.draggingNode) {
+      syncCanvasCursor();
+      let dxScreen = e.clientX - pointer.draggingNode.startClientX;
+      let dyScreen = e.clientY - pointer.draggingNode.startClientY;
+      if (Math.hypot(dxScreen, dyScreen) > 4) {
+        pointer.draggingNode.moved = true;
+        pointer.dragMoved = true;
+      }
+      if (pointer.draggingNode.moved) {
+        if (e.shiftKey) {
+          // Best practice: holding Shift while dragging a node constrains movement to horizontal or vertical axis
+          if (Math.abs(dxScreen) >= Math.abs(dyScreen)) {
+            dyScreen = 0;
+          } else {
+            dxScreen = 0;
+          }
+        }
+        const px = dxScreen / wb.zoom;
+        const py = dyScreen / wb.zoom;
+        let dWx = px;
+        let dWy = py;
+        if (wb.activeViewMode === "3d") {
+          // Invert the exact 3D perspective-blended ground projection so the 3D node slides 1:1 under cursor
+          const startWorldX = (pointer.draggingNode.startClientX - rect.left - wb.panX) / wb.zoom;
+          const startWorldY = (pointer.draggingNode.startClientY - rect.top - wb.panY) / wb.zoom;
+          const startGround = wb.activeSandboxCameraRig.unprojectPointToGround(
+            startWorldX,
+            startWorldY,
+            0,
+          );
+          const curGround = wb.activeSandboxCameraRig.unprojectPointToGround(
+            startWorldX + px,
+            startWorldY + py,
+            0,
+          );
+          dWx = curGround.wx - startGround.wx;
+          dWy = curGround.wy - startGround.wy;
+        }
+        const nextWx = Math.round(pointer.draggingNode.startNodeWx + dWx);
+        const nextWy = Math.round(pointer.draggingNode.startNodeWy + dWy);
+        const customKey = getCustomNodePosKey(
+          pointer.draggingNode.nodeId,
+          pointer.draggingNode.branchId,
+          wb.activeViewMode,
+        );
+        wb.customNodePosMap.set(customKey, { wx: nextWx, wy: nextWy });
+        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.35);
+      }
+      return;
+    }
+
+    if (pointer.isOrbitDragging) {
+      syncCanvasCursor();
+      const totalDist = Math.hypot(e.clientX - pointer.orbitDownClientX, e.clientY - pointer.orbitDownClientY);
+      // 5px deadzone from initial mousedown so `Shift + Click` on a node is never swallowed by micro-tremor
+      if (!pointer.dragMoved && totalDist <= 5) {
+        return;
+      }
+      if (!pointer.dragMoved) {
+        pointer.dragMoved = true;
+        pointer.dragStartX = e.clientX;
+        pointer.dragStartY = e.clientY;
+        // Lock 3D orbit pivot at start of gesture: prioritize selected node if visible, else viewport center
+        if (wb.activeViewMode === "3d") {
+          const visCenterX = getVisibleCanvasCenterX(rect.width);
+          const visCenterY = rect.height * 0.48;
+          let lockedToSelected = false;
+          if (wb.focusedNodeId) {
+            const cleanFocus = wb.focusedNodeId.replace(/^#/, "");
+            const focusBox = wb.renderedNodeHitBoxes.find((b) => b.node_id === cleanFocus);
+            if (focusBox) {
+              const proj = wb.activeSandboxCameraRig.projectPoint(
+                focusBox.nodeWx,
+                focusBox.nodeWy,
+                0,
+              );
+              const sx = proj.x * wb.zoom + wb.panX;
+              const sy = proj.y * wb.zoom + wb.panY;
+              if (sx >= 40 && sx <= rect.width - 40 && sy >= 40 && sy <= rect.height - 40) {
+                wb.orbitPivotLock = {
+                  wx: focusBox.nodeWx,
+                  wy: focusBox.nodeWy,
+                  wz: 0,
+                  anchorScreenX: sx,
+                  anchorScreenY: sy,
+                };
+                lockedToSelected = true;
+              }
+            }
+          }
+          if (!lockedToSelected) {
+            const centerCanvasX = (visCenterX - wb.panX) / wb.zoom;
+            const centerCanvasY = (visCenterY - wb.panY) / wb.zoom;
+            const gPt = wb.activeSandboxCameraRig.unprojectPointToGround(
+              centerCanvasX,
+              centerCanvasY,
+            );
+            wb.orbitPivotLock = {
+              wx: gPt.wx,
+              wy: gPt.wy,
+              wz: 0,
+              anchorScreenX: visCenterX,
+              anchorScreenY: visCenterY,
+            };
+          }
+        }
+      }
+
+      const dx = e.clientX - pointer.dragStartX;
+      const dy = e.clientY - pointer.dragStartY;
+      pointer.dragStartX = e.clientX;
+      pointer.dragStartY = e.clientY;
+
+      if (wb.activeViewMode === "2d" && e.shiftKey && e.button === 0) {
+        // In 2D workflow mode, Shift + Left Drag pans locked to the dominant orthogonal axis
+        const totalDx = Math.abs(e.clientX - pointer.orbitDownClientX);
+        const totalDy = Math.abs(e.clientY - pointer.orbitDownClientY);
+        if (totalDx >= totalDy) {
+          wb.panX += dx;
+          wb.targetPanX = wb.panX;
+        } else {
+          wb.panY += dy;
+          wb.targetPanY = wb.panY;
+        }
+        wb.panVelX = 0;
+        wb.panVelY = 0;
+        wb.cameraMotionEnergy = Math.min(1.0, wb.cameraMotionEnergy + Math.hypot(dx, dy) * 0.025);
+        return;
+      }
+
+      // Direct Turntable Manipulation (Three.js OrbitControls / Blender / Sketchfab convention):
+      // - Horizontal (`-dx`): front/near side of the 3D turntable moves WITH the cursor (right drag -> front moves right).
+      // - Vertical (`+dy` in elevation radians): uniform angular tilt speed across the entire [22°..72°] elevation range.
+      wb.targetCameraYaw -= dx * 0.0055;
+      const minElev = Math.asin(0.38);
+      const maxElev = Math.asin(0.95);
+      const curElev = Math.asin(Math.max(0.38, Math.min(0.95, wb.targetCameraPitch)));
+      const nextElev = Math.max(minElev, Math.min(maxElev, curElev + dy * 0.0046));
+      wb.targetCameraPitch = Math.sin(nextElev);
+      wb.cameraMotionEnergy = Math.min(1.0, wb.cameraMotionEnergy + Math.hypot(dx, dy) * 0.032);
+      return;
+    }
+
+    if (pointer.isDragging) {
+      syncCanvasCursor();
+      const dx = e.clientX - pointer.dragStartX;
+      const dy = e.clientY - pointer.dragStartY;
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+        pointer.dragMoved = true;
+      }
+      wb.panX += dx;
+      wb.panY += dy;
+      wb.targetPanX = wb.panX;
+      wb.targetPanY = wb.panY;
+      wb.panVelX = 0;
+      wb.panVelY = 0;
+      wb.cameraMotionEnergy = Math.min(1.0, wb.cameraMotionEnergy + Math.hypot(dx, dy) * 0.025);
+      pointer.dragStartX = e.clientX;
+      pointer.dragStartY = e.clientY;
+      return;
+    }
+
+    // Convert screen cursor (mx, my) into world-space (wx, wy) for exact hit-testing
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+    const tauriInvoke = getTauriInvoke();
+    if (tauriInvoke) {
+      void tauriInvoke("wgpu_update_viewport_state", {
+        x: e.clientX,
+        y: e.clientY,
+        width: window.innerWidth,
+        height: window.innerHeight,
+        dpr: window.devicePixelRatio || 1,
+        theme: wb.SNAP?.active_theme_id ?? "maquette",
+      }).catch(() => {});
+    }
+    const worldMouseX = (mx - wb.panX) / wb.zoom;
+    const worldMouseY = (my - wb.panY) / wb.zoom;
+
+    const hitChip = hitTestSourceChip(worldMouseX, worldMouseY);
+    wb.hoveredSourceChipKey = hitChip ? hitChip.key : null;
+
+    const hitWhatIf = hitChip ? null : hitTestWhatIfChip(worldMouseX, worldMouseY);
+    wb.hoveredWhatIfChipKey = hitWhatIf ? hitWhatIf.key : null;
+
+    const hitPlugin = hitChip || hitWhatIf ? null : hitTestPluginChip(worldMouseX, worldMouseY);
+    wb.hoveredPluginChipKey = hitPlugin ? hitPlugin.key : null;
+
+    let foundHover: string | null = hitChip
+      ? hitChip.node_id
+      : hitWhatIf
+        ? hitWhatIf.node_id
+        : hitPlugin
+          ? hitPlugin.node_id
+          : null;
+    if (!foundHover) {
+      for (let i = wb.renderedNodeHitBoxes.length - 1; i >= 0; i--) {
+        const b = wb.renderedNodeHitBoxes[i];
+        if (!b.isSelectable) continue;
+        if (
+          worldMouseX >= b.wx &&
+          worldMouseX <= b.wx + b.ww &&
+          worldMouseY >= b.wy &&
+          worldMouseY <= b.wy + b.wh
+        ) {
+          foundHover = b.node_id;
+          break;
+        }
+      }
+    }
+    const prevHoverNodeId = wb.hoveredNodeId;
+    wb.hoveredNodeId = foundHover;
+    if (prevHoverNodeId !== wb.hoveredNodeId && wb.pluginHost) {
+      const hovId = wb.hoveredNodeId;
+      const hovNode = hovId
+        ? (wb.SNAP?.scene?.nodes.find((nd) => cleanNodeIdOf(nd.node_id) === cleanNodeIdOf(hovId)) ?? null)
+        : null;
+      wb.pluginHost.emitNodeHover(hovNode);
+    }
+
+    // Track hovered swimlane header and document territory so their background & header highlight smoothly on focus
+    const hitSwimlaneHdr = foundHover ? null : hitTestSwimlaneHeader(worldMouseX, worldMouseY);
+    wb.hoveredSwimlaneHeaderKey = hitSwimlaneHdr ? hitSwimlaneHdr.key : null;
+
+    let foundTerritory: string | null = null;
+    let foundTerritoryHeader: string | null = null;
+    const hitHeaderTb =
+      foundHover || hitSwimlaneHdr ? null : hitTestTerritoryHeader(worldMouseX, worldMouseY);
+    if (hitSwimlaneHdr) {
+      foundTerritory = hitSwimlaneHdr.case_id;
+    } else if (hitHeaderTb) {
+      foundTerritory = hitHeaderTb.case_id;
+      foundTerritoryHeader = hitHeaderTb.case_id;
+    } else {
+      for (let i = wb.renderedTerritoryHitBoxes.length - 1; i >= 0; i--) {
+        const tb = wb.renderedTerritoryHitBoxes[i];
+        if (!tb.isSelectable) continue;
+        if (
+          worldMouseX >= tb.wx &&
+          worldMouseX <= tb.wx + tb.ww &&
+          worldMouseY >= tb.wy &&
+          worldMouseY <= tb.wy + tb.wh
+        ) {
+          foundTerritory = tb.case_id;
+          break;
+        }
+      }
+    }
+    wb.hoveredTerritoryId = foundTerritory;
+    wb.hoveredTerritoryHeaderId = foundTerritoryHeader;
+    syncCanvasCursor();
+  });
+}

@@ -61,6 +61,8 @@ export interface RouterSectionSnapshot {
   /** The host keeps the key; the HUD only sees whether one is stored and a masked hint. */
   api_key_set?: boolean;
   api_key_hint?: string;
+  /** Stored key, or an `api_key_env` variable the host can resolve */
+  api_key_available?: boolean;
   api_key_env: string;
   override_global?: boolean;
 }

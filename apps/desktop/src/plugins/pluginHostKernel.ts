@@ -108,7 +108,8 @@ export class KeystavePluginHost {
   private readonly stores = new Map<string, DisposableStore>();
   /** In-flight async activations, shared by concurrent `start` calls. */
   private readonly activations = new Map<string, Promise<void>>();
-  private readonly hookErrorCounts = new Map<string, number>();
+  /** Consecutive faults per plugin and hook kind (`slotName`). */
+  private readonly hookErrorCounts = new Map<string, Map<string, number>>();
 
   private spotlightOwnerPluginId: string | null = null;
   private registryVersion = 0;
@@ -123,7 +124,9 @@ export class KeystavePluginHost {
     this.env = env;
     const onHookError = (pluginId: string, slotName: string, err: unknown) =>
       this.recordHookError(pluginId, slotName, err);
-    this.events = new PluginEventBus(onHookError);
+    this.events = new PluginEventBus(onHookError, (pluginId, slotName) =>
+      this.hookSucceeded(pluginId, slotName),
+    );
     this.domMounter = new PluginDomMounter(env, this.slots, () => this.registryVersion, onHookError);
   }
 
@@ -402,10 +405,18 @@ export class KeystavePluginHost {
     rec.state = nextState;
   }
 
-  /** Hook faults count per plugin; a success resets the count, three in a row trip the breaker. */
+  /**
+   * Faults are counted per plugin and hook kind: three in a row in the same hook trip the
+   * breaker, and only a success of that same hook resets its count.
+   */
   private recordHookError(pluginId: string, slotName: string, err: unknown): void {
-    const count = (this.hookErrorCounts.get(pluginId) ?? 0) + 1;
-    this.hookErrorCounts.set(pluginId, count);
+    let perSlot = this.hookErrorCounts.get(pluginId);
+    if (!perSlot) {
+      perSlot = new Map();
+      this.hookErrorCounts.set(pluginId, perSlot);
+    }
+    const count = (perSlot.get(slotName) ?? 0) + 1;
+    perSlot.set(slotName, count);
     const rec = this.plugins.get(pluginId);
     if (!rec || count < KeystavePluginHost.MAX_HOOK_ERRORS_BEFORE_CIRCUIT_BREAK) return;
     const msg = err instanceof Error ? err.message : String(err);
@@ -415,8 +426,8 @@ export class KeystavePluginHost {
     this.notifyRegistryChanged();
   }
 
-  private hookSucceeded(pluginId: string): void {
-    this.hookErrorCounts.delete(pluginId);
+  private hookSucceeded(pluginId: string, slotName: string): void {
+    this.hookErrorCounts.get(pluginId)?.delete(slotName);
   }
 
   private savePersistedState(): void {
@@ -679,11 +690,11 @@ export class KeystavePluginHost {
         const res = fn(...args);
         if (isThenable(res)) {
           Promise.resolve(res).then(
-            () => this.hookSucceeded(pluginId),
+            () => this.hookSucceeded(pluginId, slotName),
             (err) => this.recordHookError(pluginId, slotName, err),
           );
         } else {
-          this.hookSucceeded(pluginId);
+          this.hookSucceeded(pluginId, slotName);
         }
       } catch (err) {
         this.recordHookError(pluginId, slotName, err);
@@ -713,7 +724,7 @@ export class KeystavePluginHost {
     for (const { pluginId, ext } of entries) {
       try {
         const res = ext.evaluate(node, snap, lang);
-        this.hookSucceeded(pluginId);
+        this.hookSucceeded(pluginId, "canvas.decorator");
         if (res) results.push(res);
       } catch (err) {
         this.recordHookError(pluginId, "canvas.decorator", err);
@@ -741,7 +752,7 @@ export class KeystavePluginHost {
     for (const { pluginId, ext } of entries) {
       try {
         const res = ext.evaluate(node, snap, lang);
-        this.hookSucceeded(pluginId);
+        this.hookSucceeded(pluginId, "canvas.cardChip");
         if (res) {
           results.push({ ...res, onClick: this.isolate(pluginId, "canvas.cardChip", res.onClick) });
         }
@@ -760,7 +771,7 @@ export class KeystavePluginHost {
     for (const { pluginId, ext } of this.slots.entries("overview.kpi")) {
       try {
         const evaluated = ext.evaluate(snap, lang);
-        this.hookSucceeded(pluginId);
+        this.hookSucceeded(pluginId, "overview.kpi");
         if (evaluated) {
           results.push({
             id: ext.id,
@@ -788,7 +799,7 @@ export class KeystavePluginHost {
     if (!entry) return null;
     try {
       const res = entry.ext.computeNodeOffsets(params);
-      this.hookSucceeded(entry.pluginId);
+      this.hookSucceeded(entry.pluginId, "canvas.layout");
       return res;
     } catch (err) {
       this.recordHookError(entry.pluginId, "canvas.layout", err);
@@ -810,7 +821,7 @@ export class KeystavePluginHost {
         timeoutMs,
         `[${slotName} Timeout] ${label} in '${entry.pluginId}' exceeded ${timeoutMs}ms`,
       );
-      this.hookSucceeded(entry.pluginId);
+      this.hookSucceeded(entry.pluginId, slotName);
       return { executed: true, pluginId: entry.pluginId, output };
     } catch (err) {
       this.recordHookError(entry.pluginId, slotName, err);
@@ -853,14 +864,14 @@ export class KeystavePluginHost {
       const res = ext.run() as unknown;
       if (isThenable(res)) {
         Promise.resolve(res).then(
-          () => this.hookSucceeded(pluginId),
+          () => this.hookSucceeded(pluginId, "command"),
           (err) => {
             this.recordHookError(pluginId, "command", err);
             console.warn(`[KeystavePluginHost] Async error running command '${ext.id}':`, err);
           },
         );
       } else {
-        this.hookSucceeded(pluginId);
+        this.hookSucceeded(pluginId, "command");
       }
       return true;
     } catch (err) {
@@ -904,7 +915,7 @@ export class KeystavePluginHost {
       params.ctx.save();
       try {
         ext.draw(params);
-        this.hookSucceeded(pluginId);
+        this.hookSucceeded(pluginId, "canvas.overlay");
       } catch (err) {
         this.recordHookError(pluginId, "canvas.overlay", err);
       } finally {

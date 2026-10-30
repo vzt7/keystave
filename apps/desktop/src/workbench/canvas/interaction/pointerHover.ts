@@ -1,7 +1,6 @@
 // Canvas mouse move: drag updates, pan / orbit, and hover state for nodes, territories and chips.
 import { applySwimlaneDragDelta } from "../../../diffAndWhatIf.ts";
 import { cleanNodeIdOf } from "../../core/dom.ts";
-import { getTauriInvoke } from "../../core/ipc.ts";
 import { wb } from "../../core/state.ts";
 import { applyTerritoryDragDelta, getCustomNodePosKey } from "../customPositions.ts";
 import { getVisibleCanvasCenterX } from "../sceneBounds.ts";
@@ -275,17 +274,6 @@ export function wireCanvasMouseMove(
     // Convert screen cursor (mx, my) into world-space (wx, wy) for exact hit-testing
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
-    const tauriInvoke = getTauriInvoke();
-    if (tauriInvoke) {
-      void tauriInvoke("wgpu_update_viewport_state", {
-        x: e.clientX,
-        y: e.clientY,
-        width: window.innerWidth,
-        height: window.innerHeight,
-        dpr: window.devicePixelRatio || 1,
-        theme: wb.SNAP?.active_theme_id ?? "maquette",
-      }).catch(() => {});
-    }
     const worldMouseX = (mx - wb.panX) / wb.zoom;
     const worldMouseY = (my - wb.panY) / wb.zoom;
 

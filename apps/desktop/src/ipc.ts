@@ -829,7 +829,8 @@ export class KeystaveWorkbenchIpcClient {
 
     const prevScope = params.scope === "global" ? prevByok.global_config : prevByok.project_config;
     const sameEndpoint =
-      prevScope.provider === params.provider && prevScope.base_url === params.base_url;
+      providerProtocol(prevScope.provider) === providerProtocol(params.provider) &&
+      prevScope.base_url.trim() === params.base_url.trim();
     const storedKey =
       params.api_key !== undefined
         ? params.api_key.trim()
@@ -1286,12 +1287,21 @@ function createDefaultRouterConfig(): ByokRouterConfig {
     override_global: false,
     api_key_set: false,
     api_key_hint: "",
+    api_key_available: false,
   };
 }
 
 /** Same masking as the host's `ByokRouterView`: `••••` plus the key's last four plain characters. */
-function describeStoredApiKey(key: string): Pick<ByokRouterConfig, "api_key_set" | "api_key_hint"> {
-  if (!key) return { api_key_set: false, api_key_hint: "" };
+function describeStoredApiKey(
+  key: string,
+): Pick<ByokRouterConfig, "api_key_set" | "api_key_hint" | "api_key_available"> {
+  if (!key) return { api_key_set: false, api_key_hint: "", api_key_available: false };
   const tail = Array.from(key).slice(-4).filter((c) => /[A-Za-z0-9_-]/.test(c)).join("");
-  return { api_key_set: true, api_key_hint: `••••${tail}` };
+  return { api_key_set: true, api_key_hint: `••••${tail}`, api_key_available: true };
+}
+
+/** Mirrors the host's `provider_protocol`: gateway ids all speak the OpenAI-compatible protocol. */
+function providerProtocol(provider: string): "anthropic" | "openai" | "openai-compatible" {
+  const id = provider.trim().toLowerCase();
+  return id === "anthropic" || id === "openai" ? id : "openai-compatible";
 }

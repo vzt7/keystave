@@ -534,6 +534,12 @@ impl TauriHostBridge {
         f(&mut wb)
     }
 
+    /// Whether closing the window should release it to the tray (cheap: no snapshot).
+    pub fn close_to_tray_enabled(&self) -> bool {
+        self.with_controller(|wb| Ok(wb.close_to_tray_enabled))
+            .unwrap_or(true)
+    }
+
     pub fn set_http_port(&self, port: u16) -> Result<()> {
         let mut wb = self
             .controller

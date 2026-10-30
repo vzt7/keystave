@@ -50,19 +50,21 @@ export function renderSettingsPluginsManager() {
         : "";
 
       const hasError = Boolean(record.error);
-      const isStandby = isEnabled && !record.active && !hasError;
+      // `standby` means waiting for dependencies; `activating` is an async activate in flight.
+      const isStandby = record.state === "standby";
+      const isPending = isStandby || record.state === "activating";
       const dotClass = hasError
         ? "error"
         : record.active
           ? "active"
-          : isStandby
+          : isPending
             ? "standby"
             : "disabled";
       const dotLevel = hasError
         ? "critical"
         : record.active
           ? "healthy"
-          : isStandby
+          : isPending
             ? "warning"
             : "";
       const errorBannerHtml = hasError

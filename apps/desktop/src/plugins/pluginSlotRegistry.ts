@@ -164,9 +164,14 @@ export class PluginEventBus {
     Set<{ cb: (payload: unknown) => void; pluginId?: string }>
   >();
   private onPluginError?: (pluginId: string, slotName: string, err: unknown) => void;
+  private onPluginSuccess?: (pluginId: string, slotName: string) => void;
 
-  constructor(onPluginError?: (pluginId: string, slotName: string, err: unknown) => void) {
+  constructor(
+    onPluginError?: (pluginId: string, slotName: string, err: unknown) => void,
+    onPluginSuccess?: (pluginId: string, slotName: string) => void,
+  ) {
     this.onPluginError = onPluginError;
+    this.onPluginSuccess = onPluginSuccess;
   }
 
   on<K extends keyof PluginEventMap>(
@@ -199,13 +204,20 @@ export class PluginEventBus {
     for (const entry of Array.from(set)) {
       try {
         const res = entry.cb(payload) as unknown;
-        if (res && typeof (res as Promise<unknown>).catch === "function") {
-          (res as Promise<unknown>).catch((err) => {
-            if (entry.pluginId) {
-              this.onPluginError?.(entry.pluginId, `event.${String(event)}`, err);
-            }
-            console.warn(`[KeystavePluginHost] Async ${String(event)} listener error:`, err);
-          });
+        if (res && typeof (res as Promise<unknown>).then === "function") {
+          (res as Promise<unknown>).then(
+            () => {
+              if (entry.pluginId) this.onPluginSuccess?.(entry.pluginId, `event.${String(event)}`);
+            },
+            (err) => {
+              if (entry.pluginId) {
+                this.onPluginError?.(entry.pluginId, `event.${String(event)}`, err);
+              }
+              console.warn(`[KeystavePluginHost] Async ${String(event)} listener error:`, err);
+            },
+          );
+        } else if (entry.pluginId) {
+          this.onPluginSuccess?.(entry.pluginId, `event.${String(event)}`);
         }
       } catch (err) {
         if (entry.pluginId) {

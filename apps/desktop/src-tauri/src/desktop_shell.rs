@@ -3,7 +3,8 @@
 
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use keystave_desktop_tauri::TauriHostBridge;
 use serde_json::{json, Value};
@@ -42,6 +43,10 @@ struct ShellState {
     vault_root: PathBuf,
     mcp_http_endpoint: String,
     mcp_http_token: String,
+    /// At most one coalesced tray refresh is queued at a time (IPC can arrive per pointer move).
+    tray_refresh_pending: AtomicBool,
+    /// Last applied tray model; an unchanged model leaves the native menu (and an open menu) alone.
+    last_tray_model: Mutex<Option<TrayMenuModel>>,
 }
 
 pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Result<()> {
@@ -64,6 +69,8 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             vault_root,
             mcp_http_endpoint: mcp_server.endpoint(),
             mcp_http_token: mcp_server.token().to_string(),
+            tray_refresh_pending: AtomicBool::new(false),
+            last_tray_model: Mutex::new(None),
         })
         .invoke_handler(tauri::generate_handler![dispatch_ipc, byok_proxy_request])
         .on_window_event(|window, event| {
@@ -72,12 +79,14 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let app = window.app_handle().clone();
-                if close_to_tray_enabled(&app) {
-                    spawn_shell_task(app, release_to_tray);
-                } else {
-                    app.exit(0);
-                }
+                // Decided off the main thread: reading the flag waits for the bridge lock.
+                spawn_shell_task(window.app_handle().clone(), |app| {
+                    if app.state::<ShellState>().bridge.close_to_tray_enabled() {
+                        release_to_tray(app);
+                    } else {
+                        app.exit(0);
+                    }
+                });
             }
         })
         .setup(move |app| {
@@ -165,7 +174,7 @@ async fn dispatch_ipc<R: Runtime>(
             }
         }
         "snapshot_state" => {}
-        _ => spawn_shell_task(app, |app| refresh_tray(app, true)),
+        _ => request_tray_refresh(app),
     }
     snapshot.map_err(|e| e.to_string())
 }
@@ -205,12 +214,6 @@ fn snapshot<R: Runtime>(app: &AppHandle<R>) -> Value {
     bridge(app)
         .dispatch_ipc_command("snapshot_state", json!({}))
         .unwrap_or_else(|_| json!({}))
-}
-
-fn close_to_tray_enabled<R: Runtime>(app: &AppHandle<R>) -> bool {
-    snapshot(app)["system_tray"]["close_to_tray_enabled"]
-        .as_bool()
-        .unwrap_or(true)
 }
 
 fn is_desktop_mounted<R: Runtime>(app: &AppHandle<R>) -> bool {
@@ -284,9 +287,39 @@ fn sync_webview_if_mounted<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// Rebuilds the tray menu, icon badge, title and tooltip from the current snapshot.
+/// Queues one tray refresh on a worker thread unless one is already pending; refreshes
+/// requested while it runs are covered because the flag clears before the snapshot is taken.
+fn request_tray_refresh<R: Runtime>(app: AppHandle<R>) {
+    if app
+        .state::<ShellState>()
+        .tray_refresh_pending
+        .swap(true, Ordering::AcqRel)
+    {
+        return;
+    }
+    spawn_shell_task(app, |app| {
+        app.state::<ShellState>()
+            .tray_refresh_pending
+            .store(false, Ordering::Release);
+        refresh_tray(app, is_desktop_mounted(app));
+    });
+}
+
+/// Rebuilds the tray menu, icon badge, title and tooltip from the current snapshot, skipping
+/// the native update when nothing visible changed.
 pub fn refresh_tray<R: Runtime>(app: &AppHandle<R>, desktop_mounted: bool) {
     let model = TrayMenuModel::from_snapshot(&snapshot(app), desktop_mounted);
+    {
+        let state = app.state::<ShellState>();
+        let mut last = state
+            .last_tray_model
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if last.as_ref() == Some(&model) && app.tray_by_id(TRAY_ID).is_some() {
+            return;
+        }
+        *last = Some(model.clone());
+    }
     let menu = match model.build_menu(app) {
         Ok(menu) => menu,
         Err(err) => {
@@ -322,8 +355,7 @@ pub fn refresh_tray<R: Runtime>(app: &AppHandle<R>, desktop_mounted: bool) {
 
 /// Called by the MCP HTTP server after each RPC so the tray badge tracks agent activity.
 pub fn notify_mcp_activity<R: Runtime>(app: &AppHandle<R>) {
-    let app = app.clone();
-    spawn_shell_task(app, |app| refresh_tray(app, is_desktop_mounted(app)));
+    request_tray_refresh(app.clone());
 }
 
 fn handle_tray_menu_event<R: Runtime>(app: &AppHandle<R>, menu_id: &str) {
@@ -415,6 +447,8 @@ mod tests {
                 vault_root: vault.to_path_buf(),
                 mcp_http_endpoint: "http://127.0.0.1:4319/api/mcp".into(),
                 mcp_http_token: "ks_test".into(),
+                tray_refresh_pending: AtomicBool::new(false),
+                last_tray_model: Mutex::new(None),
             })
             .invoke_handler(tauri::generate_handler![dispatch_ipc, byok_proxy_request])
             .build(tauri::generate_context!(test = true))

@@ -141,3 +141,8 @@ export function stepSystemTrayRuntimeState(
     }
   }
 }
+
+/** Lightweight background MCP mode: the HUD shows `#ks-lightweight-mcp-hud` instead of the workbench. */
+export function isLightweightMcpMode(state: SystemTrayRuntimeUiState): boolean {
+  return state.runtimeMode === "headless_mcp";
+}

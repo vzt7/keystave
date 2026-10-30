@@ -6,7 +6,7 @@ import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { setActiveSettingsTab } from "../settings/settingsModal.ts";
 import { refreshAllCustomSelects } from "../toolbar/customSelect.ts";
-import { stepSystemTrayRuntimeState } from "./trayModel.ts";
+import { isLightweightMcpMode, stepSystemTrayRuntimeState } from "./trayModel.ts";
 
 export function syncSystemTrayAndLightweightUi() {
   if (!wb.SNAP) return;
@@ -16,7 +16,7 @@ export function syncSystemTrayAndLightweightUi() {
       tray: wb.SNAP.system_tray,
     });
   }
-  const isLightweight = wb.systemTrayUiState.runtimeMode === "headless_mcp";
+  const isLightweight = isLightweightMcpMode(wb.systemTrayUiState);
   const mcpCalls = wb.SNAP.system_tray?.mcp_call_count ?? wb.systemTrayUiState.mcpCallCount;
   const mcpScope = wb.SNAP.system_tray?.mcp_project_scope ?? wb.systemTrayUiState.mcpProjectScope ?? "all";
   const iconStatusMode =
@@ -227,7 +227,7 @@ export function initSystemTrayAndLightweightInteractions() {
   }
 
   const handleToggleRuntimeMode = async () => {
-    const isCurrentlyLightweight = wb.systemTrayUiState.runtimeMode === "headless_mcp";
+    const isCurrentlyLightweight = isLightweightMcpMode(wb.systemTrayUiState);
     if (isCurrentlyLightweight) {
       wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
         type: "wake_workbench",

@@ -1,0 +1,315 @@
+// Agent feed, context bar and activity click/input handlers.
+import { centerCameraOnTerritory, focusEntityThreadOnCanvas, focusWhatIfScenarioOnCanvas } from "../canvas/cameraFocus.ts";
+import { cleanNodeIdOf, escapeHtml, getAgentComposerInput, showToast } from "../core/dom.ts";
+import { t } from "../core/i18n.ts";
+import { callIpc } from "../core/ipc.ts";
+import { wb } from "../core/state.ts";
+import { setActiveBottomDockTab } from "../dock/bottomDock.ts";
+import { applyScrubberIndex, triggerSmoothTemporalSliceTransition } from "../dock/timeline.ts";
+import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
+import { expandRightDrawer, setRightPanelView } from "../drawer/rightDrawer.ts";
+import { onAgentComposerInput, submitAgentPrompt } from "./agentComposer.ts";
+import {
+  bumpAgentFeed,
+  computeAgentContextItems,
+  ensureCanvasStageForAgentAction,
+  findAgentMessage,
+  slashToken,
+} from "./agentContext.ts";
+import {
+  pushAgentMessage,
+  renderAgentActivity,
+  renderAgentChatFeed,
+  renderAgentContextBar,
+} from "./agentRender.ts";
+import {
+  executeDistillPrincipleWrite,
+  executeSemanticWeaveToMarkdown,
+  executeWhatIfBranch,
+  focusNodeFromAgent,
+  runAgentQuickSkill,
+  setAgentSubView,
+  syncFollowSettingSelect,
+} from "./agentSkills.ts";
+import { AGENT_SLASH_COMMANDS, type AgentActionChip } from "./agentTypes.ts";
+
+export function onAgentContextBarClick(ev: MouseEvent) {
+  const target = ev.target as HTMLElement;
+  const removeBtn = target.closest<HTMLElement>("[data-ctx-remove]");
+  if (removeBtn) {
+    ev.stopPropagation();
+    const key = removeBtn.dataset.ctxRemove ?? "";
+    const pinnedIdx = wb.agentPinnedContext.findIndex((p) => p.key === key);
+    if (pinnedIdx >= 0) {
+      wb.agentPinnedContext.splice(pinnedIdx, 1);
+    } else {
+      wb.agentDismissedContext.add(key);
+    }
+    renderAgentContextBar(true);
+    return;
+  }
+  if (target.closest("#agent-ctx-add-btn")) {
+    const input = getAgentComposerInput();
+    if (input) {
+      const needsSpace = input.value.length > 0 && !/\s$/.test(input.value);
+      input.value = `${input.value}${needsSpace ? " " : ""}@`;
+      input.focus();
+      onAgentComposerInput();
+    }
+    return;
+  }
+  if (target.closest("#agent-follow-canvas-btn")) {
+    wb.agentFollowCanvas = !wb.agentFollowCanvas;
+    wb.agentLockedNodeId = wb.agentFollowCanvas ? null : wb.focusedNodeId;
+    renderAgentContextBar(true);
+    return;
+  }
+  const chip = target.closest<HTMLElement>("[data-ctx-key]");
+  if (chip) {
+    const item = computeAgentContextItems().find((c) => c.key === chip.dataset.ctxKey);
+    if (!item) return;
+    if (item.kind === "node") focusNodeFromAgent(item.value);
+    else if (item.kind === "doc") {
+      void callIpc("open_markdown_file", { rel_path: item.value });
+      setRightPanelView("doc");
+    } else if (item.kind === "entity") {
+      void executeAgentActionChip("highlight_entity", item.value, "");
+    }
+  }
+}
+
+export async function onAgentFeedClick(ev: MouseEvent) {
+  const target = ev.target as HTMLElement;
+
+  const suggest = target.closest<HTMLElement>("[data-suggest]");
+  if (suggest) {
+    const run = suggest.dataset.suggest ?? "";
+    if (run.startsWith("skill:")) {
+      const skill = run.slice(6);
+      const cmd = AGENT_SLASH_COMMANDS.find((c) => c.skill === skill);
+      pushAgentMessage({ role: "user", htmlBody: `<p>${escapeHtml(suggest.textContent?.trim() ?? (cmd ? `/${slashToken(cmd)}` : skill))}</p>` });
+      await runAgentQuickSkill(skill);
+    }
+    return;
+  }
+
+  const ref = target.closest<HTMLElement>(".ap-ref");
+  if (ref) {
+    if (ref.dataset.refNode) focusNodeFromAgent(ref.dataset.refNode);
+    else if (ref.dataset.refDate) await executeAgentActionChip("scrub_time", ref.dataset.refDate, "");
+    else if (ref.dataset.refBranch) await executeAgentActionChip("switch_branch", ref.dataset.refBranch, "");
+    else if (ref.dataset.refDoc) await executeAgentActionChip("open_doc", ref.dataset.refDoc, "");
+    else if (ref.dataset.refEntity) await executeAgentActionChip("highlight_entity", ref.dataset.refEntity, "");
+    return;
+  }
+
+  const chip = target.closest<HTMLElement>("[data-chip-kind]");
+  if (chip) {
+    await executeAgentActionChip(
+      chip.dataset.chipKind as AgentActionChip["kind"],
+      chip.dataset.chipVal ?? "",
+      chip.dataset.chipExtra ?? "",
+    );
+    return;
+  }
+
+  const action = target.closest<HTMLElement>("[data-card-action]");
+  if (!action) return;
+  const msg = findAgentMessage(action.dataset.msgId);
+  if (!msg || !msg.card) return;
+  const card = msg.card;
+
+  if (action.dataset.cardAction === "undo" && card.mutationId && !card.undone) {
+    await callIpc("undo_last_mutation", { mutation_id: card.mutationId });
+    card.undone = true;
+    bumpAgentFeed();
+    renderAgentChatFeed(true);
+    showToast(t("agent.undone"), "UNDO");
+    return;
+  }
+  if (action.dataset.cardAction === "toggle-source" && card.draft) {
+    const sid = action.dataset.sourceId ?? "";
+    const idx = card.draft.sources.indexOf(sid);
+    if (idx >= 0) card.draft.sources.splice(idx, 1);
+    else card.draft.sources.push(sid);
+    bumpAgentFeed();
+    renderAgentChatFeed(true);
+    return;
+  }
+  if (action.dataset.cardAction === "write-principle" && card.draft) {
+    const d = card.draft;
+    if (!d.content.trim()) {
+      showToast(t("agent.draftEmpty"), "PRINCIPLE");
+      return;
+    }
+    card.done = true;
+    await executeDistillPrincipleWrite(d.title, d.content, d.sources);
+    return;
+  }
+  if (action.dataset.cardAction === "create-branch" && card.branch && !card.done) {
+    await executeWhatIfBranch(msg);
+  }
+}
+
+export function onAgentFeedInput(ev: Event) {
+  const el = ev.target as HTMLInputElement | HTMLTextAreaElement;
+  const field = el.dataset?.draftField;
+  if (!field) return;
+  const msg = findAgentMessage(el.dataset.msgId);
+  if (!msg?.card?.draft) return;
+  if (field === "title") msg.card.draft.title = el.value;
+  if (field === "content") msg.card.draft.content = el.value;
+}
+
+export function onAgentFeedHover(ev: MouseEvent, entering: boolean) {
+  const ref = (ev.target as HTMLElement).closest<HTMLElement>(".ap-ref.ref-node");
+  if (!ref) return;
+  wb.hoveredNodeId = entering ? cleanNodeIdOf(ref.dataset.refNode ?? "") : null;
+}
+
+// ── Actions ──
+
+async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string, _extra: string) {
+  if (kind === "focus_node") {
+    focusNodeFromAgent(val);
+    return;
+  }
+  if (kind === "scrub_time") {
+    ensureCanvasStageForAgentAction();
+    const targetDate = val === "LIVE" ? null : val;
+    const idx = wb.timelinePoints.findIndex((p) => p.date === targetDate);
+    if (idx >= 0) {
+      applyScrubberIndex(idx, true);
+    } else {
+      await callIpc("set_scrubber_timestamp", { timestamp: targetDate });
+      triggerSmoothTemporalSliceTransition(undefined);
+      showToast(targetDate ? `${t("timeline.slicePrefix")}${targetDate}` : t("timeline.liveHead"), "TIMELINE");
+    }
+    renderAgentContextBar();
+    return;
+  }
+  if (kind === "switch_branch") {
+    ensureCanvasStageForAgentAction();
+    wb.showAllWhatIfBranches = false;
+    await callIpc("set_active_branch", { branch_id: val, compare_with_main: true });
+    setActiveBottomDockTab("what-if");
+    renderWhatIfBottomDock(true);
+    focusWhatIfScenarioOnCanvas(
+      val === "main" ? { kind: "main" } : { kind: "branch", branchId: val },
+    );
+    const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
+    if (branchSelect) branchSelect.value = val;
+    showToast(val, "BRANCH");
+    return;
+  }
+  if (kind === "highlight_entity") {
+    ensureCanvasStageForAgentAction();
+    const cleanEntity = val.replace(/^@/, "");
+    await callIpc("highlight_entity_thread", { entity_name: cleanEntity });
+    focusEntityThreadOnCanvas(cleanEntity);
+    showToast(`@${cleanEntity}`, "ENTITY");
+    return;
+  }
+  if (kind === "open_doc") {
+    await callIpc("open_markdown_file", { rel_path: val });
+    expandRightDrawer({ view: "doc" });
+    const vf = wb.SNAP?.vault_files.find((f) => f.rel_path === val);
+    if (vf && vf.kind !== "source") centerCameraOnTerritory(vf.id);
+    return;
+  }
+  if (kind === "exec_weave") {
+    await executeSemanticWeaveToMarkdown(val);
+    return;
+  }
+  if (kind === "save_to_source") {
+    if (!wb.SNAP) return;
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const slug = `${dateStr}-agent-note-${Date.now().toString(36).slice(-4)}`;
+    const title =
+      wb.currentLang === "zh"
+        ? `助理对话随写落档 · ${val.slice(0, 18)}`
+        : `Agent Discussion Note · ${val.slice(0, 22)}`;
+    const linkedCase =
+      wb.SNAP.vault_files.find((f) => f.rel_path === wb.SNAP?.active_file_path && f.kind === "case") ??
+      wb.SNAP.vault_files.find((f) => f.kind === "case");
+    const lastAgentMsg = [...wb.agentChatHistory].reverse().find((m) => m.role === "agent");
+    const plainReply = lastAgentMsg
+      ? lastAgentMsg.htmlBody.replace(/<[^>]+>/g, "").trim()
+      : val;
+    const body = `## 讨论摘录 (${dateStr})\n\n- **议题**：${val}\n- **要点记录**：${plainReply.slice(0, 320)}\n`;
+    await callIpc("create_source_file", {
+      source_id: slug,
+      title,
+      content: body,
+      linked_case_id: linkedCase?.id ?? "w-supply-crisis",
+    });
+    const relPath = `sources/${slug}.md`;
+    pushAgentMessage({
+      role: "agent",
+      htmlBody:
+        wb.currentLang === "zh"
+          ? `<p>已将本次探讨保存至来源随写 <code>${escapeHtml(relPath)}</code>。您可随时在其中自由补充，并将核心结论提炼为节点。</p>`
+          : `<p>Archived this discussion as a free-form source note at <code>${escapeHtml(relPath)}</code>.</p>`,
+      followUps: [
+        {
+          kind: "open_doc",
+          label: wb.currentLang === "zh" ? `打开 ${slug}.md` : `Open ${slug}.md`,
+          value: relPath,
+          accent: "indigo",
+        },
+      ],
+    });
+    showToast(`${t("source.savedToast")} ${relPath}`, "SOURCE");
+    return;
+  }
+  if (kind === "run_skill") {
+    await runAgentQuickSkill(val);
+    return;
+  }
+  if (kind === "open_activity") {
+    setAgentSubView("activity");
+  }
+}
+
+export async function onAgentActivityClick(ev: MouseEvent) {
+  const target = ev.target as HTMLElement;
+  if (target.closest("#agent-activity-follow-btn")) {
+    wb.autoFollowExternalAgent = !wb.autoFollowExternalAgent;
+    syncFollowSettingSelect();
+    renderAgentActivity(true);
+    return;
+  }
+  const focusBtn = target.closest<HTMLElement>("[data-act-focus]");
+  if (focusBtn) {
+    focusNodeFromAgent(focusBtn.dataset.actFocus ?? "");
+    return;
+  }
+  const discussBtn = target.closest<HTMLElement>("[data-act-discuss]");
+  if (discussBtn && wb.SNAP) {
+    const m = wb.SNAP.overview.recent_mutations.find((x) => x.mutation_id === discussBtn.dataset.actDiscuss);
+    if (!m) return;
+    setAgentSubView("chat");
+    const nodeMatch = m.summary.match(/#([a-z0-9-]+)/i);
+    if (nodeMatch) {
+      wb.agentPinnedContext.push({
+        key: `node:${nodeMatch[1]}`,
+        kind: "node",
+        value: nodeMatch[1],
+        label: `#${nodeMatch[1]}`,
+        removable: true,
+        pinned: true,
+      });
+      renderAgentContextBar(true);
+    }
+    await submitAgentPrompt(
+      wb.currentLang === "zh" ? `解释这次写入的影响：${m.summary}` : `Explain the impact of this write: ${m.summary}`,
+      "ask",
+    );
+    return;
+  }
+  const undoBtn = target.closest<HTMLElement>("[data-act-undo]");
+  if (undoBtn) {
+    await callIpc("undo_last_mutation", { mutation_id: undoBtn.dataset.actUndo });
+    showToast(t("agent.undone"), "UNDO");
+  }
+}

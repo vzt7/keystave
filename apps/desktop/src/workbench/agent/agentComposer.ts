@@ -1,0 +1,435 @@
+// Agent composer: input, slash/mention popovers and prompt submission.
+import { renderEntityGazeAvatarHtml } from "../../entityAvatar.ts";
+import { Icons } from "../../icons.ts";
+import { formatPluginAgentMarkdownToHtml } from "../../pluginSystem.ts";
+import { cleanNodeIdOf, escapeHtml, fileBaseName, getAgentComposerInput } from "../core/dom.ts";
+import { t } from "../core/i18n.ts";
+import { wb } from "../core/state.ts";
+import { detectAgentIntent, findSlashCommand, slashToken } from "./agentContext.ts";
+import { pushAgentMessage, renderAgentContextBar, renderAgentIntentHint } from "./agentRender.ts";
+import {
+  answerAgentQuestion,
+  executeSemanticWeaveToMarkdown,
+  runAgentQuickSkill,
+  setAgentSubView,
+} from "./agentSkills.ts";
+import {
+  AGENT_SLASH_COMMANDS,
+  type AgentContextItem,
+  type AgentIntent,
+  type AgentPopoverItem,
+} from "./agentTypes.ts";
+
+let agentPopoverMode: "slash" | "mention" | null = null;
+let agentPopoverIndex = 0;
+
+export function autosizeAgentComposer(input: HTMLTextAreaElement) {
+  input.style.height = "auto";
+  input.style.height = `${Math.min(168, Math.max(22, input.scrollHeight))}px`;
+}
+
+export function onAgentComposerInput() {
+  const input = getAgentComposerInput();
+  if (!input) return;
+  autosizeAgentComposer(input);
+  if (!input.value.trim()) {
+    wb.agentIntentOverride = null;
+  }
+  renderAgentIntentHint();
+
+  const value = input.value;
+  const caret = input.selectionStart ?? value.length;
+  const beforeCaret = value.slice(0, caret);
+
+  if (/^\/[^\s]*$/.test(beforeCaret)) {
+    openAgentPopover("slash", beforeCaret.slice(1));
+    return;
+  }
+  const mention = beforeCaret.match(/(^|\s)@([^\s@]*)$/);
+  if (mention) {
+    openAgentPopover("mention", mention[2]);
+    return;
+  }
+  closeAgentPopover();
+}
+
+export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
+  const q = query.toLowerCase();
+  const builtins: AgentPopoverItem[] = AGENT_SLASH_COMMANDS.filter(
+    (c) => !q || c.aliases.some((a) => a.toLowerCase().startsWith(q)),
+  ).map((c) => ({
+    key: `slash:${c.id}`,
+    icon: c.icon,
+    label: `/${slashToken(c)}`,
+    desc: t(`agent.cmd.${c.id}.desc`),
+    apply: () => {
+      const input = getAgentComposerInput();
+      if (!input) return;
+      if (c.id === "weave") {
+        input.value = `/${slashToken(c)} `;
+        input.focus();
+        onAgentComposerInput();
+        closeAgentPopover();
+        return;
+      }
+      input.value = "";
+      closeAgentPopover();
+      onAgentComposerInput();
+      void submitAgentPrompt(`/${slashToken(c)}`);
+    },
+  }));
+
+  const pluginItems: AgentPopoverItem[] = [];
+  if (wb.pluginHost) {
+    const seenSlashKeys = new Set<string>(
+      builtins.map((b) => b.label.replace(/^\//, "").toLowerCase()),
+    );
+    for (const [cmdKey, entry] of wb.pluginHost.slots.map("agent.slashCommand").entries()) {
+      const cleanKey = cmdKey.replace(/^\//, "");
+      seenSlashKeys.add(cleanKey.toLowerCase());
+      if (!q || cleanKey.toLowerCase().startsWith(q)) {
+        const desc =
+          typeof entry.ext.description === "object"
+            ? (wb.currentLang === "zh" ? entry.ext.description.zh : entry.ext.description.en)
+            : entry.ext.description;
+        pluginItems.push({
+          key: `slash:plugin:${cleanKey}`,
+          icon: Icons.zap,
+          label: `/${cleanKey}`,
+          desc,
+          apply: () => {
+            const input = getAgentComposerInput();
+            if (!input) return;
+            input.value = `/${cleanKey} `;
+            input.focus();
+            onAgentComposerInput();
+            closeAgentPopover();
+          },
+        });
+      }
+    }
+    for (const [toolName, entry] of wb.pluginHost.slots.map("agent.tool").entries()) {
+      const cleanTool = toolName.replace(/^\//, "");
+      if (seenSlashKeys.has(cleanTool.toLowerCase())) continue;
+      const desc =
+        typeof entry.ext.description === "object"
+          ? (wb.currentLang === "zh" ? entry.ext.description.zh : entry.ext.description.en)
+          : entry.ext.description;
+      const label = `/tool ${cleanTool}`;
+      if (
+        !q ||
+        cleanTool.toLowerCase().includes(q) ||
+        "tool".startsWith(q) ||
+        desc.toLowerCase().includes(q)
+      ) {
+        pluginItems.push({
+          key: `slash:tool:${cleanTool}`,
+          icon: Icons.zap,
+          label,
+          desc,
+          apply: () => {
+            const input = getAgentComposerInput();
+            if (!input) return;
+            input.value = `${label} `;
+            input.focus();
+            onAgentComposerInput();
+            closeAgentPopover();
+          },
+        });
+      }
+    }
+    for (const [cmdId, entry] of wb.pluginHost.slots.map("command").entries()) {
+      const title =
+        typeof entry.ext.title === "object"
+          ? (wb.currentLang === "zh" ? entry.ext.title.zh : entry.ext.title.en)
+          : entry.ext.title;
+      const label = `/cmd ${cmdId}`;
+      if (
+        !q ||
+        cmdId.toLowerCase().includes(q) ||
+        "cmd".startsWith(q) ||
+        title.toLowerCase().includes(q)
+      ) {
+        pluginItems.push({
+          key: `slash:command:${cmdId}`,
+          icon: Icons.sparkles,
+          label,
+          desc: entry.ext.shortcut ? `${title} (${entry.ext.shortcut})` : title,
+          apply: () => {
+            const input = getAgentComposerInput();
+            if (input) {
+              input.value = "";
+              onAgentComposerInput();
+            }
+            closeAgentPopover();
+            void submitAgentPrompt(label);
+          },
+        });
+      }
+    }
+  }
+
+  return [...builtins, ...pluginItems];
+}
+
+function buildMentionPopoverItems(query: string): AgentPopoverItem[] {
+  if (!wb.SNAP) return [];
+  const q = query.toLowerCase();
+  const out: AgentPopoverItem[] = [];
+  const pin = (item: AgentContextItem) => {
+    wb.agentDismissedContext.delete(item.key);
+    if (!wb.agentPinnedContext.some((p) => p.key === item.key)) {
+      wb.agentPinnedContext.push(item);
+    }
+    const input = getAgentComposerInput();
+    if (input) {
+      const caret = input.selectionStart ?? input.value.length;
+      const before = input.value.slice(0, caret).replace(/(^|\s)@[^\s@]*$/, "$1");
+      input.value = before + input.value.slice(caret);
+      input.focus();
+      input.setSelectionRange(before.length, before.length);
+    }
+    closeAgentPopover();
+    renderAgentContextBar(true);
+    renderAgentIntentHint();
+  };
+
+  for (const ent of wb.SNAP.entity_names) {
+    if (!q || ent.toLowerCase().includes(q)) {
+      out.push({
+        key: `m-ent:${ent}`,
+        icon: renderEntityGazeAvatarHtml(ent, 16),
+        label: `@${ent}`,
+        desc: t("agent.mentionEntity"),
+        apply: () =>
+          pin({ key: `entity:${ent}`, kind: "entity", value: ent, label: `@${ent}`, removable: true, pinned: true }),
+      });
+    }
+  }
+  const seen = new Set<string>();
+  for (const n of wb.SNAP.scene.nodes) {
+    const id = cleanNodeIdOf(n.node_id);
+    if (seen.has(id) || n.branch_id !== "main") continue;
+    seen.add(id);
+    if (!q || id.toLowerCase().includes(q) || n.content.toLowerCase().includes(q)) {
+      out.push({
+        key: `m-node:${id}`,
+        icon: Icons.hash,
+        label: `#${id}`,
+        desc: n.content,
+        apply: () =>
+          pin({ key: `node:${id}`, kind: "node", value: id, label: `#${id}`, removable: true, pinned: true }),
+      });
+    }
+  }
+  for (const vf of wb.SNAP.vault_files) {
+    if (!q || vf.rel_path.toLowerCase().includes(q) || vf.title.toLowerCase().includes(q)) {
+      out.push({
+        key: `m-doc:${vf.rel_path}`,
+        icon: vf.kind === "principle" ? Icons.scale : Icons.fileText,
+        label: fileBaseName(vf.rel_path),
+        desc: vf.title,
+        apply: () =>
+          pin({
+            key: `doc:${vf.rel_path}`,
+            kind: "doc",
+            value: vf.rel_path,
+            label: fileBaseName(vf.rel_path),
+            removable: true,
+            pinned: true,
+          }),
+      });
+    }
+  }
+  return out.slice(0, 8);
+}
+
+function openAgentPopover(mode: "slash" | "mention", query: string) {
+  agentPopoverMode = mode;
+  wb.agentPopoverItems = mode === "slash" ? buildSlashPopoverItems(query) : buildMentionPopoverItems(query);
+  agentPopoverIndex = 0;
+  renderAgentPopover();
+}
+
+export function closeAgentPopover() {
+  agentPopoverMode = null;
+  wb.agentPopoverItems = [];
+  renderAgentPopover();
+}
+
+function renderAgentPopover() {
+  const pop = document.getElementById("agent-composer-popover");
+  if (!pop) return;
+  if (!agentPopoverMode) {
+    pop.classList.remove("open");
+    pop.innerHTML = "";
+    return;
+  }
+  const header = agentPopoverMode === "slash" ? t("agent.popSlash") : t("agent.popMention");
+  const rows = wb.agentPopoverItems.length
+    ? wb.agentPopoverItems
+        .map(
+          (it, idx) => `<button type="button" class="ap-pop-item ${idx === agentPopoverIndex ? "active" : ""}" data-pop-idx="${idx}">
+            <span class="ap-pop-icon">${it.icon}</span>
+            <span class="ap-pop-label">${escapeHtml(it.label)}</span>
+            <span class="ap-pop-desc">${escapeHtml(it.desc)}</span>
+          </button>`,
+        )
+        .join("")
+    : `<div class="ap-pop-empty">${escapeHtml(t("agent.mentionEmpty"))}</div>`;
+  pop.innerHTML = `<div class="ap-pop-header">${escapeHtml(header)}</div>${rows}`;
+  pop.classList.add("open");
+}
+
+export function onAgentComposerKeydown(ev: KeyboardEvent) {
+  if (agentPopoverMode) {
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+      ev.preventDefault();
+      const n = wb.agentPopoverItems.length;
+      if (n > 0) {
+        agentPopoverIndex = (agentPopoverIndex + (ev.key === "ArrowDown" ? 1 : n - 1)) % n;
+        renderAgentPopover();
+      }
+      return;
+    }
+    if ((ev.key === "Enter" || ev.key === "Tab") && wb.agentPopoverItems.length > 0) {
+      ev.preventDefault();
+      wb.agentPopoverItems[agentPopoverIndex]?.apply();
+      return;
+    }
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeAgentPopover();
+      return;
+    }
+  }
+  if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
+    ev.preventDefault();
+    const input = getAgentComposerInput();
+    if (!input) return;
+    const text = input.value;
+    if (!text.trim()) return;
+    input.value = "";
+    autosizeAgentComposer(input);
+    const override = wb.agentIntentOverride;
+    wb.agentIntentOverride = null;
+    renderAgentIntentHint();
+    void submitAgentPrompt(text, override);
+  }
+}
+
+export async function submitAgentPrompt(rawText: string, override: AgentIntent | null = null) {
+  const trimmed = rawText.trim();
+  if (!trimmed || !wb.SNAP) return;
+  if (wb.agentSubView !== "chat") setAgentSubView("chat");
+
+  pushAgentMessage({ role: "user", htmlBody: `<p>${escapeHtml(trimmed)}</p>` });
+
+  if (trimmed.startsWith("/")) {
+    const [tokenWithSlash, ...rest] = trimmed.split(/\s+/);
+    const token = tokenWithSlash.slice(1).toLowerCase();
+    const remainder = rest.join(" ").trim();
+
+    // Check plugin-registered slash commands and agent tools
+    if (wb.pluginHost) {
+      const slashRes = await wb.pluginHost.executeSlashCommand(token, remainder);
+      if (slashRes.executed) {
+        if (slashRes.error) {
+          pushAgentMessage({
+            role: "agent",
+            htmlBody: `<p style="color:#F43F5E;">Plugin command error: ${escapeHtml(slashRes.error)}</p>`,
+          });
+        } else {
+          pushAgentMessage({
+            role: "agent",
+            htmlBody: `<div class="plugin-agent-response">${formatPluginAgentMarkdownToHtml(slashRes.output)}</div>`,
+          });
+        }
+        return;
+      }
+
+      if (token === "tool" && rest.length > 0) {
+        const [toolName, ...toolRest] = rest;
+        const toolArg = toolRest.join(" ").trim();
+        const toolResult = await wb.pluginHost.executeAgentTool(toolName, {
+          node_id: toolArg,
+          query: toolArg,
+        });
+        if (toolResult.executed) {
+          pushAgentMessage({
+            role: "agent",
+            htmlBody: toolResult.error
+              ? `<p style="color:#F43F5E;">Plugin tool error: ${escapeHtml(toolResult.error)}</p>`
+              : `<div class="plugin-agent-response">${formatPluginAgentMarkdownToHtml(toolResult.output)}</div>`,
+          });
+          return;
+        }
+      } else if (wb.pluginHost.slots.map("agent.tool").has(token)) {
+        const toolResult = await wb.pluginHost.executeAgentTool(token, {
+          node_id: remainder,
+          query: remainder,
+        });
+        if (toolResult.executed) {
+          pushAgentMessage({
+            role: "agent",
+            htmlBody: toolResult.error
+              ? `<p style="color:#F43F5E;">Plugin tool error: ${escapeHtml(toolResult.error)}</p>`
+              : `<div class="plugin-agent-response">${formatPluginAgentMarkdownToHtml(toolResult.output)}</div>`,
+          });
+          return;
+        }
+      } else if (token === "cmd" && remainder) {
+        const ok = wb.pluginHost.executeCommand(remainder);
+        if (ok) {
+          pushAgentMessage({
+            role: "agent",
+            htmlBody: `<div class="plugin-agent-response">Executed command: <code>${escapeHtml(remainder)}</code></div>`,
+          });
+          return;
+        }
+      } else if (wb.pluginHost.slots.map("command").has(tokenWithSlash.slice(1))) {
+        const cmdId = tokenWithSlash.slice(1);
+        const ok = wb.pluginHost.executeCommand(cmdId);
+        if (ok) {
+          pushAgentMessage({
+            role: "agent",
+            htmlBody: `<div class="plugin-agent-response">Executed command: <code>${escapeHtml(cmdId)}</code></div>`,
+          });
+          return;
+        }
+      }
+    }
+
+    const cmd = findSlashCommand(token);
+    if (!cmd) {
+      pushAgentMessage({
+        role: "agent",
+        htmlBody: `<p>${escapeHtml(t("agent.unknownCommand"))}</p>`,
+        followUps: AGENT_SLASH_COMMANDS.slice(0, 3).map((c) => ({
+          kind: "run_skill",
+          label: `/${slashToken(c)}`,
+          value: c.skill,
+        })),
+      });
+      return;
+    }
+    if (cmd.skill === "weave") {
+      if (!remainder) {
+        pushAgentMessage({ role: "agent", htmlBody: `<p>${escapeHtml(t("agent.weaveNeedsText"))}</p>` });
+        return;
+      }
+      await executeSemanticWeaveToMarkdown(remainder);
+      return;
+    }
+    await runAgentQuickSkill(cmd.skill);
+    return;
+  }
+
+  const intent = override ?? (detectAgentIntent(trimmed) as AgentIntent);
+  if (intent === "weave") {
+    await executeSemanticWeaveToMarkdown(trimmed);
+    return;
+  }
+  await answerAgentQuestion(trimmed);
+}

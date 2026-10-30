@@ -8,9 +8,12 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 - **Cause**: `tauri::generate_context!()` embeds `apps/desktop/dist/` (`frontendDist`: `index.html`, `workbench-bundle.js`, icons) at compile time, so `cargo build` / `cargo test` / `cargo clippy` fail or ship a stale UI when `dist/` is missing or old. `pnpm dev` instead builds the host with `--no-default-features` (`cfg(dev)`) and passes `--dev-url` to its dev server, which serves `dist/` plus the live `index.html` with an SSE reload client.
 - **Fix**: Always run `pnpm --filter @keystave/desktop run build` before `cargo test` or `cargo clippy`.
 
-### [PIT-02] Out-of-sync DOM between `index.html` and `WorkbenchHud.ts`
-- **Cause**: The Tauri window loads HTML/CSS only from [`apps/desktop/index.html`](../../apps/desktop/index.html), whereas most HUD markup tests in `workbench.test.ts` assert against `renderWorkbenchHudHtml(...)` in [`WorkbenchHud.ts`](../../apps/desktop/src/WorkbenchHud.ts), a test-only duplicate. The two have drifted: about 49 strings those tests assert (descriptive `data-*-ux` markers, legacy containers such as `codemirror-mount`) exist only in the duplicate, so a passing test does not prove the shipped page has them.
-- **Fix**: Change `index.html` first, then mirror the asserted ids/attributes into `WorkbenchHud.ts`. Snapshot-dependent attributes (`data-theme`, `data-world-profile`, `data-app-runtime-mode`, `data-byok-ready`) are set at runtime by `workbench/toolbar/viewControls.ts`, `workbench/tray/systemTray.ts` and `workbench/settings/byokSettings.ts`, not by `index.html`. Retiring the duplicate (tests read `index.html` plus pure `resolve*` attribute functions) is proposed but not done.
+### [PIT-02] HUD tests passing against markup the app does not serve
+- **Cause**: The Tauri window loads HTML/CSS only from [`apps/desktop/index.html`](../../apps/desktop/index.html). A TS copy of the HUD markup (`WorkbenchHud.ts`, now removed) used to be what the tests asserted against; it drifted until 49 asserted strings existed only in the copy, so green tests proved nothing about the shipped page.
+- **Fix**:
+  - `index.html` is the only HUD markup. Assert structure, ids and i18n attributes against it (`INDEX_HTML` in [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts)); do not reintroduce a parallel markup renderer.
+  - Derive snapshot-dependent attributes in pure functions that the runtime calls and the tests exercise: [`byokModel.ts`](../../apps/desktop/src/workbench/settings/byokModel.ts) (`isByokReady`, `resolveByokApiKeyPlaceholder`), [`trayModel.ts`](../../apps/desktop/src/workbench/tray/trayModel.ts) (`stepSystemTrayRuntimeState`, `isLightweightMcpMode`).
+  - Known gap: `applyVisualTheme` (`data-theme`, `data-world-profile`) and `syncSystemTrayAndLightweightUi` (`data-app-runtime-mode`) write to `.keystave-obsidian-ide`, which `index.html` does not contain, so those writes currently have no effect.
 
 ### [PIT-03] Dropdown menus clipped inside `.obsidian-topbar`
 - **Cause**: `.obsidian-topbar` sets `overflow-x: auto; overflow-y: hidden`, clipping any absolute child menu.

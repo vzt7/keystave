@@ -1,4 +1,5 @@
-// Canvas pointer hit-testing and drag snapshots (territory, swimlane, source / what-if / plugin chips).
+// Canvas pointer hit-testing and drag snapshots (territory, swimlane, source / what-if / plugin chips,
+// detail-card causal rows).
 import {
   filterAndOverlayCounterfactualScene,
   shouldShowNodeInBranchView,
@@ -12,6 +13,7 @@ import {
   computeTargetNodeOffsetInTerritory,
 } from "../../layout/projectLayout.ts";
 import type {
+  WorldCardRelationHitBox,
   WorldPluginChipHitBox,
   WorldSourceChipHitBox,
   WorldSwimlaneHeaderHitBox,
@@ -256,6 +258,24 @@ export const hitTestPluginChip = (
       worldY <= chip.wy + chip.wh
     ) {
       return chip;
+    }
+  }
+  return null;
+};
+
+export const hitTestCardRelation = (
+  worldX: number,
+  worldY: number,
+): WorldCardRelationHitBox | null => {
+  for (let i = wb.renderedCardRelationHitBoxes.length - 1; i >= 0; i--) {
+    const row = wb.renderedCardRelationHitBoxes[i];
+    if (
+      worldX >= row.wx &&
+      worldX <= row.wx + row.ww &&
+      worldY >= row.wy &&
+      worldY <= row.wy + row.wh
+    ) {
+      return row;
     }
   }
   return null;

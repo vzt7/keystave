@@ -11,7 +11,7 @@ import { getResolvedWhatIfDetails } from "../../dock/whatIfModel.ts";
 import { expandRightDrawer } from "../../drawer/rightDrawer.ts";
 import { openSourceCitation, renderSourceAndProvenanceBar } from "../../editor/sourceCitations.ts";
 import { updateFloatingNodeInspector } from "../../toolbar/toolbarUi.ts";
-import { focusWhatIfScenarioOnCanvas } from "../cameraFocus.ts";
+import { centerCameraOnNode, focusWhatIfScenarioOnCanvas } from "../cameraFocus.ts";
 import { selectNodeOnCanvas } from "../canvasNavigation.ts";
 import {
   applyCanvasNodeSelection,
@@ -20,6 +20,7 @@ import {
   syncCanvasSelectionState,
 } from "../selection.ts";
 import {
+  hitTestCardRelation,
   hitTestPluginChip,
   hitTestSourceChip,
   hitTestSwimlaneHeader,
@@ -111,6 +112,18 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
     if (hitPlugin) {
       e.stopPropagation();
       void hitPlugin.onActivate();
+      return;
+    }
+
+    // 1.7 Clicking a causal row on an inspect-tier detail card selects and centers the linked node
+    const hitRelation = hitTestCardRelation(worldMouseX, worldMouseY);
+    if (hitRelation) {
+      e.stopPropagation();
+      wb.hoveredCardRelationKey = null;
+      void selectNodeOnCanvas(hitRelation.peer_case_id, hitRelation.peer_line_number, hitRelation.peer_id);
+      centerCameraOnNode(hitRelation.peer_id, { branchId: hitRelation.peer_branch_id });
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.85);
+      renderAgentContextBar();
       return;
     }
 

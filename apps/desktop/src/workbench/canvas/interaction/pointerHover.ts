@@ -5,6 +5,7 @@ import { wb } from "../../core/state.ts";
 import { applyTerritoryDragDelta, getCustomNodePosKey } from "../customPositions.ts";
 import { getVisibleCanvasCenterX } from "../sceneBounds.ts";
 import {
+  hitTestCardRelation,
   hitTestPluginChip,
   hitTestSourceChip,
   hitTestSwimlaneHeader,
@@ -286,13 +287,19 @@ export function wireCanvasMouseMove(
     const hitPlugin = hitChip || hitWhatIf ? null : hitTestPluginChip(worldMouseX, worldMouseY);
     wb.hoveredPluginChipKey = hitPlugin ? hitPlugin.key : null;
 
+    const hitRelation =
+      hitChip || hitWhatIf || hitPlugin ? null : hitTestCardRelation(worldMouseX, worldMouseY);
+    wb.hoveredCardRelationKey = hitRelation ? hitRelation.key : null;
+
     let foundHover: string | null = hitChip
       ? hitChip.node_id
       : hitWhatIf
         ? hitWhatIf.node_id
         : hitPlugin
           ? hitPlugin.node_id
-          : null;
+          : hitRelation
+            ? hitRelation.node_id
+            : null;
     if (!foundHover) {
       for (let i = wb.renderedNodeHitBoxes.length - 1; i >= 0; i--) {
         const b = wb.renderedNodeHitBoxes[i];

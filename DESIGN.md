@@ -430,6 +430,8 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 
 ### Spatial Workbench Panels
 
+**`node-detail-card`** (canvas-drawn, `canvas/detailCard/*`) — The 2D/3D node detail card, `288px` logical width under the zoom-compensating card scale. Tokens live in `detailCardTokens.ts`: type scale `11px` minimum (`DETAIL_CARD_MIN_FONT_PX`) — header type `12px / 500`, status `12px`, body `13px` on a `20px` line, section titles and meta `11px`, buttons `12px / 500`; ink ladder `{colors.ink}` (prose, labels) → `{colors.body}` (row text) → `{colors.muted}` (status, meta, section titles) → `{colors.muted-soft}` (`+N`); status tones only for `stale` (amber) and `falsified` (rose); hairline dividers `rgba(250, 249, 245, 0.08)`; rows highlight on hover with a `rgba(250, 249, 245, 0.06)` wash; buttons are `26px` tall, `1px` outlined, `6px` radius, with a `5px` status dot; badges are `1px` outlined tags with no tinted fill; icons are `1.5px` stroke glyphs. The plate surface keeps each theme's hue (`detailCardPlateSurface3D`).
+
 **`doc-drawer`** (`#obsidian-editor-pane`) — Right-hand pure document container, drag-resizable `300px–920px` in Canvas mode (`560px` default; `closed` / `peek` are `18px` / `76px` rails) and `100%` width in Preview mode. The left edge carries an `8px` `col-resize` grip whose `2px` pill only surfaces — faded (`opacity: 0.28`) — while the drawer is expanded, brightening on grip hover or during an active width drag.
 
 **`timeline-dock`** (`#aeon-scrubber-dock`) — Bottom `68px` zero-gradient chronograph ruler dock on `{colors.surface-dark-soft}`.

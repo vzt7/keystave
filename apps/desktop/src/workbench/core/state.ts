@@ -17,6 +17,7 @@ import type {
   EdgeArchState3D,
   EdgeSplineOffsets2D,
   NodeTemporalTransitionState,
+  WorldCardRelationHitBox,
   WorldNodeHitBox,
   WorldPluginChipHitBox,
   WorldSourceChipHitBox,
@@ -135,10 +136,13 @@ export class WorkbenchState {
   hoveredSourceChipKey: string | null = null;
   hoveredWhatIfChipKey: string | null = null;
   hoveredPluginChipKey: string | null = null;
+  hoveredCardRelationKey: string | null = null;
   nodeHoverLiftMap = new Map<string, number>();
   nodeSpotlightMixMap = new Map<string, number>();
   nodeEmphasisMixMap = new Map<string, number>();
   nodeInfoExpandMap = new Map<string, number>();
+  // Peek -> inspect detail-card tier mix (`resolveNodeDetailCardTier`), same keys as `nodeInfoExpandMap`
+  nodeInspectMixMap = new Map<string, number>();
   edgeHighlightMixMap = new Map<string, number>();
   edgeParticleMixMap = new Map<string, number>();
   territoryFocusAlphaMap = new Map<string, number>();
@@ -179,6 +183,7 @@ export class WorkbenchState {
   renderedSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
   renderedWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
   renderedPluginChipHitBoxes: WorldPluginChipHitBox[] = [];
+  renderedCardRelationHitBoxes: WorldCardRelationHitBox[] = [];
   renderedSwimlaneHeaderHitBoxes: WorldSwimlaneHeaderHitBox[] = [];
   renderedTerritoryHitBoxes: WorldTerritoryHitBox[] = [];
 

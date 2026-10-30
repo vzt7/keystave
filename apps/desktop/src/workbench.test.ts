@@ -5816,3 +5816,216 @@ test("selected-node incident edge highlighting (2D & 3D) and 0-node territory ca
 
 
 
+
+test("Node detail card: peek/inspect tiers, causal + entity model, and collision-free layout (2D & 3D)", async () => {
+  const {
+    DETAIL_CARD_MIN_FONT_PX,
+    DETAIL_CARD_WIDTH,
+    buildNodeDetailCardModel,
+    collectNodeCardEntities,
+    collectNodeCardRelations,
+    fitTextToWidth,
+    formatCardDate,
+    interpolateDetailCardHeight,
+    layoutNodeDetailCard,
+    resolveCardWhatIfAction,
+    resolveNodeDetailCardTier,
+    wrapTextToLines,
+  } = await import("./index.ts");
+
+  // Deterministic text measurer: CJK glyphs are 1em wide, everything else 0.56em.
+  const measure = (text: string, font: string): number => {
+    const size = Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 12);
+    let w = 0;
+    for (const ch of text) w += (ch.codePointAt(0) ?? 0) > 0x2e80 ? size : size * 0.56;
+    return w;
+  };
+  const fontPx = (font: string) => Number(/(\d+(?:\.\d+)?)px/.exec(font)?.[1] ?? 0);
+
+  // 1. Tiers: hover = peek, selected + hover or Shift-pinned = inspect, entity filter = peek
+  const base = { isSelectable: true, isHovered: false, isSelected: false, isShiftPinned: false };
+  assert.equal(resolveNodeDetailCardTier(base), "none");
+  assert.equal(resolveNodeDetailCardTier({ ...base, isHovered: true }), "peek");
+  assert.equal(resolveNodeDetailCardTier({ ...base, isHovered: true, isSelected: true }), "inspect");
+  assert.equal(resolveNodeDetailCardTier({ ...base, isSelected: true }), "none");
+  assert.equal(resolveNodeDetailCardTier({ ...base, isSelected: true, isShiftPinned: true }), "inspect");
+  assert.equal(resolveNodeDetailCardTier({ ...base, isHighlightedEntity: true }), "peek");
+  assert.equal(resolveNodeDetailCardTier({ ...base, isSelected: true, isEntityFocusSelected: true }), "peek");
+  assert.equal(resolveNodeDetailCardTier({ ...base, isSelectable: false, isHovered: true }), "none");
+
+  // 2. Causal relations: direction, polarity, per-direction limit + totals, branch isolation, falsifier
+  const mk = (id: string, content: string, branch = "main", line = 1) => ({
+    node_id: id, branch_id: branch, case_id: "pricing", track: "Growth", layer: 1,
+    node_type: "fact", status: "active", mesh_shape: "box", event_time: "2026-01-12",
+    recorded_at: "2026-01-12T08:00:00Z", invalidated_at: null, content, line_number: line,
+    sources: [], pos_2d: { x: 0, y: 0, z: 0 }, pos_2_5d: { x: 0, y: 0, z: 0 }, pos_3d: { x: 0, y: 0, z: 0 },
+  });
+  const edge = (s: string, t2: string, relation: string, polarity = "positive", branch = "main") => ({
+    source_id: s, target_id: t2, branch_id: branch, polarity, relation,
+  });
+  const scene = {
+    nodes: [
+      { ...mk("#d-401", "决策：不做全量降价，改为三年期预付折扣 + 功能分层", "main", 23), node_type: "decision",
+        status: "falsified", invalidated_at: "2026-02-03T09:00:00Z" },
+      mk("n-301", "价格弹性测算：客单价下调 12% 需新增 40% 客户"),
+      mk("f-009", "大客户集中投诉迁移摩擦"),
+      mk("o-501", "结果：预付合同占比 34%"),
+      mk("f-102", "6 家大客户集中提工单"),
+      mk("prin-101", "定价跟随价值而非竞品"),
+    ],
+    edges: [
+      edge("n-301", "d-401", "CAUSES"),
+      edge("#f-009", "#d-401", "falsifies", "negative"),
+      edge("d-401", "o-501", "causes"),
+      edge("d-401", "f-102", "causes"),
+      edge("d-401", "prin-101", "links"),
+      edge("d-401", "ghost-1", "depends_on"),
+      edge("d-401", "o-501", "causes"),
+      edge("d-401", "o-501", "causes", "positive", "what-if/alt"),
+    ],
+  };
+  const rel = collectNodeCardRelations(scene, "d-401", "main", 3);
+  assert.equal(rel.upstreamTotal, 2);
+  assert.deepEqual(rel.upstream.map((r) => [r.peerId, r.relation, r.isNegative]), [
+    ["n-301", "causes", false],
+    ["f-009", "falsifies", true],
+  ]);
+  assert.equal(rel.downstreamTotal, 4, "duplicate and other-branch edges are not counted");
+  assert.equal(rel.downstream.length, 3);
+  assert.equal(rel.falsifiedBy?.peerId, "f-009");
+  const ghost = collectNodeCardRelations(scene, "d-401", "main", 10).downstream.find((r) => r.peerId === "ghost-1");
+  assert.equal(ghost?.peerSnippet, "#ghost-1");
+  assert.equal(ghost?.peerLineNumber, null);
+  assert.equal(collectNodeCardRelations(scene, "d-401", "what-if/alt", 3).downstreamTotal, 1);
+
+  // 3. Entities come from the scene's `entity_ribbons`
+  const ribbons = {
+    林悦: { entity_name: "林悦", node_ids: ["d-401", "n-301"] },
+    周航: { entity_name: "周航", node_ids: ["#d-401"] },
+    陈工: { entity_name: "陈工", node_ids: ["f-102"] },
+  };
+  assert.deepEqual(collectNodeCardEntities(ribbons, "d-401"), ["林悦", "周航"]);
+  assert.deepEqual(collectNodeCardEntities(undefined, "d-401"), []);
+
+  // 4. What-if action resolution
+  const pivot = { branch_id: "what-if/prepay", parent_branch_id: "main", pivot_node_id: "d-401",
+    case_id: "pricing", title: "预付", hypothesis: "全部预付", node_count: 2 };
+  assert.deepEqual(
+    [resolveCardWhatIfAction({ cleanId: "d-401", nodeBranchId: "main", pivotBranches: [], activeSimBranchId: null })]
+      .map((a) => [a.action, a.branchId]),
+    [["create-branch", "what-if/plan-d-401"]],
+  );
+  assert.equal(resolveCardWhatIfAction({ cleanId: "d-401", nodeBranchId: "main", pivotBranches: [pivot], activeSimBranchId: null }).action, "switch-branch");
+  assert.equal(resolveCardWhatIfAction({ cleanId: "x", nodeBranchId: "what-if/prepay", pivotBranches: [], activeSimBranchId: null }).action, "append-step");
+  const onSim = resolveCardWhatIfAction({ cleanId: "d-401", nodeBranchId: "main", pivotBranches: [], activeSimBranchId: "what-if/prepay" });
+  assert.deepEqual([onSim.action, onSim.branchId], ["append-step", "what-if/prepay"]);
+
+  // 5. Model: human labels instead of machine tokens
+  assert.equal(formatCardDate("2026-02-03T09:00:00Z"), "2026-02-03");
+  assert.equal(formatCardDate(""), null);
+  const decisionNode = scene.nodes[0];
+  const model = buildNodeDetailCardModel({
+    node: decisionNode,
+    effectiveStatus: "falsified",
+    projectMode: "decision_os",
+    scene,
+    entityRibbons: ribbons,
+    pivotBranches: [],
+    activeSimBranchId: null,
+    fileRelPath: "cases/2026-q1-pricing-reset.md",
+    sources: [{ raw: "sources/a.md#L3-L9", relPath: "sources/a.md", startLine: 3, endLine: 9, label: "价格访谈背景 · L3-9" }],
+  });
+  assert.equal(model.cleanId, "d-401");
+  assert.equal(model.idLabel, "#d-401");
+  assert.equal(model.statusTone, "danger");
+  assert.equal(model.statusLabel, "已证伪");
+  assert.equal(model.typeLabel, resolveChineseNodeTypeLabel("decision", "decision_os"));
+  assert.equal(model.dateLabel, "2026-01-12");
+  assert.equal(model.invalidatedLabel, "2026-02-03");
+  assert.equal(model.locationLabel, "2026-q1-pricing-reset.md · L23");
+  assert.deepEqual(model.entities, ["林悦", "周航"]);
+  assert.equal(model.whatIf?.action, "create-branch");
+
+  // 6. Layout: no header collisions, wrapped body, peek < inspect, everything inside the card, fonts >= 11px
+  const longModel = {
+    ...model,
+    idLabel: "#a-very-long-machine-identifier-0042",
+    typeLabel: "非常长的节点类型名称用于测试截断",
+    badges: [{ text: "RISK", accentHex: "#F59E0B" }],
+    content: "竞品 A 宣布全线下调 18%，同期我方续费率降至 71%。".repeat(8),
+    pluginActions: [1, 2, 3, 4].map((i) => ({ key: `p${i}`, label: `插件动作 ${i}`, accentHex: "#818CF8", onActivate: () => {} })),
+  };
+  const layout = layoutNodeDetailCard(longModel, measure);
+  assert.equal(layout.width, DETAIL_CARD_WIDTH);
+  const inner = { min: layout.padX - 0.01, max: layout.width - layout.padX + 0.01 };
+  const allRuns = [
+    ...layout.header.left, ...layout.header.peekRight, ...layout.header.inspectRight,
+    ...layout.body.peekLines, ...layout.body.inspectLines,
+    ...(layout.peekMeta?.left ? [layout.peekMeta.left] : []),
+    ...(layout.peekMeta?.counters.map((c) => c.run) ?? []),
+    ...layout.sections.flatMap((s) => [s.title, ...s.rows.flatMap((r) => r.runs)]),
+    ...layout.buttons.map((b) => b.label),
+    ...(layout.location ? [layout.location] : []),
+  ];
+  for (const run of allRuns) {
+    assert.ok(fontPx(run.font) >= DETAIL_CARD_MIN_FONT_PX, `font too small: ${run.font}`);
+    assert.ok(run.x >= inner.min && run.x + run.width <= inner.max, `run "${run.text}" leaves the card`);
+    assert.ok(Math.abs(measure(run.text, run.font) - run.width) < 0.01, "run width is the measured width");
+  }
+  for (const rightRuns of [layout.header.peekRight, layout.header.inspectRight]) {
+    const leftEnd = Math.max(...layout.header.left.map((r) => r.x + r.width));
+    const rightStart = Math.min(...rightRuns.map((r) => r.x));
+    assert.ok(leftEnd + 6 <= rightStart, "header left group never collides with the right group");
+  }
+  assert.ok(layout.body.peekLines.length <= 4 && layout.body.peekLines.at(-1)!.text.endsWith("…"));
+  assert.ok(layout.body.inspectLines.length > layout.body.peekLines.length && layout.body.inspectLines.length <= 8);
+  assert.ok(layout.peekHeight < layout.inspectHeight);
+  assert.equal(interpolateDetailCardHeight(layout, 0), layout.peekHeight);
+  assert.equal(interpolateDetailCardHeight(layout, 1), layout.inspectHeight);
+  const lastSection = layout.sections.at(-1)!;
+  assert.ok(lastSection.rows.every((r) => r.top >= lastSection.dividerY));
+  assert.ok(layout.buttons.every((b) => b.x >= layout.padX && b.x + b.w <= layout.width - layout.padX + 0.01));
+  for (let i = 0; i < layout.buttons.length; i++) {
+    for (let j = i + 1; j < layout.buttons.length; j++) {
+      const a = layout.buttons[i];
+      const b = layout.buttons[j];
+      const overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+      assert.equal(overlap, false, "action buttons wrap instead of overlapping");
+    }
+  }
+  assert.ok(new Set(layout.buttons.map((b) => b.y)).size >= 2, "too many actions wrap onto a second row");
+  assert.ok(layout.buttons.at(-1)!.y + layout.buttons.at(-1)!.h <= layout.inspectHeight);
+
+  // Sections carry their click targets; the causal section lists both directions
+  const causal = layout.sections.find((s) => s.id === "causal");
+  assert.ok(causal);
+  assert.equal(causal!.rows.filter((r) => r.hit?.kind === "relation").length, 5);
+  assert.ok(causal!.rows.some((r) => r.runs.some((run) => run.text === "+1")), "hidden downstream count");
+  const context = layout.sections.find((s) => s.id === "context");
+  assert.equal(context!.rows.filter((r) => r.hit?.kind === "source").length, 1);
+  assert.ok(context!.rows.some((r) => r.icon === "falsified"));
+  assert.ok(layout.buttons.some((b) => b.hit.kind === "what-if"));
+
+  // A bare node gets no causal section, and its peek meta row stays inside the card
+  const bare = layoutNodeDetailCard(
+    buildNodeDetailCardModel({
+      node: mk("lonely", "孤立节点"),
+      effectiveStatus: "active",
+      projectMode: "decision_os",
+      scene: { nodes: [mk("lonely", "孤立节点")], edges: [] },
+      pivotBranches: [],
+      activeSimBranchId: null,
+      fileRelPath: null,
+    }),
+    measure,
+  );
+  assert.equal(bare.sections.some((s) => s.id === "causal"), false);
+  assert.ok(bare.peekHeight >= 60 && bare.peekHeight < bare.inspectHeight);
+
+  // Text helpers
+  assert.equal(fitTextToWidth("abcdef", 1000, "12px x", measure), "abcdef");
+  const fitted = fitTextToWidth("abcdefghijklmnop", 40, "12px x", measure);
+  assert.ok(fitted.endsWith("…") && measure(fitted, "12px x") <= 40);
+  assert.deepEqual(wrapTextToLines("", 100, "12px x", 3, measure), []);
+  assert.ok(wrapTextToLines("ab ".repeat(40), 60, "12px x", 3, measure).length === 3);
+});

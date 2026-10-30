@@ -6,6 +6,7 @@ import { saveCanvasViewportStateToStorage } from "../viewport.ts";
 import {
   collectSwimlaneDragSnapshot,
   collectTerritoryCustomNodeSnapshot,
+  hitTestCardRelation,
   hitTestPluginChip,
   hitTestSourceChip,
   hitTestSwimlaneHeader,
@@ -27,13 +28,14 @@ export function wireCanvasMouseDown(
     const worldMouseX = (mx - wb.panX) / wb.zoom;
     const worldMouseY = (my - wb.panY) / wb.zoom;
 
-    // Clicking a linked `@source` pill or `what-if` pill inside an expanded node card acts as a direct button click
+    // Clicking a `@source` row, causal row, `what-if` or plugin button inside an expanded node card acts as a direct button click
     if (
       e.button === 0 &&
       !e.shiftKey &&
       (hitTestSourceChip(worldMouseX, worldMouseY) ||
         hitTestWhatIfChip(worldMouseX, worldMouseY) ||
-        hitTestPluginChip(worldMouseX, worldMouseY))
+        hitTestPluginChip(worldMouseX, worldMouseY) ||
+        hitTestCardRelation(worldMouseX, worldMouseY))
     ) {
       pointer.dragMoved = false;
       syncCanvasCursor();
@@ -154,6 +156,7 @@ export function wireCanvasPointerRelease(
       wb.hoveredSourceChipKey = null;
       wb.hoveredWhatIfChipKey = null;
       wb.hoveredPluginChipKey = null;
+      wb.hoveredCardRelationKey = null;
       syncCanvasCursor();
     }
   });

@@ -68,6 +68,20 @@ export interface WorldPluginChipHitBox {
   onActivate: () => void | Promise<void>;
 }
 
+/** Causal-link row on an inspect-tier node detail card; clicking it focuses the peer node. */
+export interface WorldCardRelationHitBox {
+  key: string;
+  node_id: string;
+  peer_id: string;
+  peer_branch_id: string;
+  peer_case_id: string;
+  peer_line_number: number;
+  wx: number;
+  wy: number;
+  ww: number;
+  wh: number;
+}
+
 export interface WorldSwimlaneHeaderHitBox {
   key: string;
   case_id: string;

@@ -133,6 +133,25 @@ export {
   type ResolveEdgeEndpointColorsInput,
 } from "./workbench/canvas/edgeStyling.ts";
 export { clampExpandedCardBoxInWorld } from "./workbench/canvas/expandedCard.ts";
+export {
+  buildNodeDetailCardModel,
+  collectNodeCardEntities,
+  collectNodeCardRelations,
+  formatCardDate,
+  resolveCardWhatIfAction,
+  resolveNodeDetailCardTier,
+  type NodeDetailCardModel,
+  type NodeDetailCardTier,
+} from "./workbench/canvas/detailCard/detailCardModel.ts";
+export {
+  DETAIL_CARD_WIDTH,
+  fitTextToWidth,
+  interpolateDetailCardHeight,
+  layoutNodeDetailCard,
+  wrapTextToLines,
+  type DetailCardLayout,
+} from "./workbench/canvas/detailCard/detailCardLayout.ts";
+export { DETAIL_CARD_MIN_FONT_PX } from "./workbench/canvas/detailCard/detailCardTokens.ts";
 export { setHeadlessTestSnapshot } from "./workbench/canvas/headlessSnapshot.ts";
 export {
   compute3DNodeVisualOpacity,

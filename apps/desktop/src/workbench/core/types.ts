@@ -119,6 +119,8 @@ export interface RuntimeSnapshot {
   scene: {
     nodes: NodeSpatialLayout[];
     edges: EdgeCurveLayout[];
+    /** `@entity` thread ribbons (main branch): entity name -> node ids that mention it. */
+    entity_ribbons?: Record<string, { entity_name: string; node_ids: string[] }>;
   };
 }
 

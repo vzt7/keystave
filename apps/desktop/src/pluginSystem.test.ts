@@ -5,12 +5,9 @@ import {
   KeystavePluginHost,
   computeSnapshotCacheSignature,
   computeSnapshotStructuralHash,
-  createBuiltinCorePlugins,
-  createDemoUrlCausalHeatmapPlugin,
   createRiskRadarExtensionPlugin,
   defineKeystavePlugin,
   escapePluginHtml,
-  evaluatePluginSourceCode,
   evaluateSceneNodeDegrees,
   evaluateSceneRiskAssessments,
   formatPluginAgentMarkdownToHtml,
@@ -159,29 +156,27 @@ function createMockEnvironment(snap: WorkbenchSnapshot): PluginHostEnvironment {
   };
 }
 
-test("KeystavePluginHost registers core and official plugins with slot mapping", async () => {
+test("KeystavePluginHost registers bundled plugins with slot mapping", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
   const host = new KeystavePluginHost(env);
 
-  for (const p of createBuiltinCorePlugins()) {
-    await host.registerPlugin(p, { forceEnable: true, trustTier: "builtin" });
-  }
-  await host.registerPlugin(createRiskRadarExtensionPlugin(), { forceEnable: true, trustTier: "official" });
-
-  const installed = host.getInstalledPlugins();
-  assert.ok(installed.length >= 4, "Should have registered at least 4 builtin plugins");
+  await host.registerPlugin(createRiskRadarExtensionPlugin(), { forceEnable: true });
 
   const riskRadar = host.getPlugin("ext.risk-radar");
   assert.ok(riskRadar, "Risk Radar extension must be present");
   assert.strictEqual(riskRadar?.enabled, true, "Risk Radar should be enabled by default");
+  assert.strictEqual(riskRadar?.trustTier, "official");
+  assert.deepStrictEqual(
+    host.getInstalledPlugins().map((r) => r.definition.manifest.id),
+    ["ext.risk-radar"],
+    "Core HUD tabs are static DOM, not shell plugins",
+  );
 
   // Check slot registrations
-  assert.ok(host.sidebarTabs.has("docs"), "Built-in docs sidebar tab registered");
-  assert.ok(host.sidebarTabs.has("risk-radar"), "Risk Radar sidebar tab registered");
-  assert.ok(host.rightDrawerTabs.has("risk-radar"), "Risk Radar right drawer tab registered");
-  assert.ok(host.bottomDockTabs.has("timeline"), "Timeline bottom dock tab registered");
-  assert.ok(host.slashCommands.has("/risk"), "Risk slash command registered");
+  assert.ok(host.slots.map("sidebar.tab").has("risk-radar"), "Risk Radar sidebar tab registered");
+  assert.ok(host.slots.map("rightDrawer.tab").has("risk-radar"), "Risk Radar right drawer tab registered");
+  assert.ok(host.slots.map("agent.slashCommand").has("/risk"), "Risk slash command registered");
 
   // Check card action chips evaluation
   const nodeB = snap.scene!.nodes[1];
@@ -210,91 +205,55 @@ test("KeystavePluginHost registers core and official plugins with slot mapping",
   assert.strictEqual(host.getPlugin("ext.risk-radar")?.enabled, true);
 });
 
-test("KeystavePluginHost enforces security gating on third-party URL plugins", async () => {
+test("Built-in plugins stay enabled and no plugin may claim a core HUD tab id", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
   const host = new KeystavePluginHost(env);
 
-  assert.strictEqual(host.isThirdPartyEnabled(), false, "Third-party plugins must be disabled by default");
-
-  // Loading without toggle should throw security error
-  await assert.rejects(
-    async () => {
-      await host.loadPluginFromUrl("https://example.com/test-plugin.js");
-    },
-    /允许加载第三方插件|Third-party plugins allowed/,
-    "Must reject loading remote script when security gate is off",
-  );
-
-  // Enable third-party plugins
-  await host.setThirdPartyEnabled(true);
-  assert.strictEqual(host.isThirdPartyEnabled(), true);
-
-  // Built-in core plugin uninstall must return false
-  for (const p of createBuiltinCorePlugins()) {
-    await host.registerPlugin(p, { forceEnable: true, trustTier: "builtin" });
-  }
-  const uninstalled = await host.uninstallPlugin("builtin.docs");
-  assert.strictEqual(uninstalled, false, "Built-in plugins cannot be uninstalled");
-});
-
-test("Preset URL routing distinguishes evidence-matrix vs causal-heatmap and supports ESM/CJS cachedSource", async () => {
-  const snap = createMockSnapshot();
-  const env = createMockEnvironment(snap);
-  const host = new KeystavePluginHost(env);
-  await host.setThirdPartyEnabled(true);
-
-  const evidenceRec = await host.loadPluginFromUrl("keystave://plugins/evidence-matrix.js");
-  assert.strictEqual(
-    evidenceRec.definition.manifest.id,
-    "thirdparty.evidence-matrix",
-    "keystave://plugins/evidence-matrix.js must load thirdparty.evidence-matrix, not causal-heatmap",
-  );
-  assert.ok(
-    host.sidebarTabs.has("evidence-matrix"),
-    "Evidence Matrix sidebar tab must be registered",
-  );
-
-  const heatmapRec = await host.loadPluginFromUrl("keystave://plugins/causal-heatmap.js");
-  assert.strictEqual(
-    heatmapRec.definition.manifest.id,
-    "thirdparty.causal-heatmap",
-    "keystave://plugins/causal-heatmap.js must load thirdparty.causal-heatmap",
-  );
-  assert.ok(
-    host.rightDrawerTabs.has("causal-heatmap"),
-    "Causal Heatmap right drawer tab must be registered",
-  );
-
-  // Test CommonJS (`module.exports = ...`) third-party source evaluation & cachedSource preservation
-  const cjsSource = `
-    const helperTag = "CJS_OK";
-    module.exports = {
+  host.registerBuiltinPlugins([
+    defineKeystavePlugin({
       manifest: {
-        id: "thirdparty.custom-cjs",
-        name: "Custom CJS Plugin",
+        id: "core.always-on",
+        name: "Always On",
         version: "1.0.0",
-        description: "Test CJS plugin",
-        author: "QA",
-        slots: ["agent.tool"]
+        description: "Builtin tier",
+        trustTier: "builtin",
+        slots: ["command"],
       },
       activate(ctx) {
-        ctx.registerAgentTool({
-          name: "cjs_echo",
-          description: "Echoes helper tag",
-          execute: (params) => helperTag + ":" + String(params.msg ?? "")
-        });
-      }
-    };
-  `;
-  const cjsRec = await host.loadPluginFromUrl("https://example.com/custom-cjs.js", {
-    cachedSource: cjsSource,
-  });
-  assert.strictEqual(cjsRec.definition.manifest.id, "thirdparty.custom-cjs");
-  assert.strictEqual(cjsRec.cachedSource, cjsSource, "cachedSource must be preserved on record");
-  const echoOut = await host.executeAgentTool("cjs_echo", { msg: "hello" });
-  assert.strictEqual(echoOut.executed, true);
-  assert.strictEqual(echoOut.output, "CJS_OK:hello");
+        ctx.registerCommand({ id: "core.always-on.ping", title: "Ping", run: () => {} });
+      },
+    }),
+  ]);
+  assert.strictEqual(host.getPlugin("core.always-on")?.state, "active");
+  assert.strictEqual(await host.setPluginEnabled("core.always-on", false), false);
+  assert.strictEqual(host.getPlugin("core.always-on")?.active, true, "Builtin plugins cannot be disabled");
+
+  for (const [slot, id] of [
+    ["sidebar.tab", "docs"],
+    ["bottomDock.tab", "timeline"],
+    ["rightDrawer.tab", "agent"],
+  ] as const) {
+    const rec = await host.registerPlugin(
+      defineKeystavePlugin({
+        manifest: {
+          id: `ext.hijack-${id}`,
+          name: "Hijack",
+          version: "1.0.0",
+          description: "Tries to reuse a core tab id",
+          slots: [slot],
+        },
+        activate(ctx) {
+          const tab = { id, title: "X", icon: "folder" };
+          if (slot === "sidebar.tab") ctx.registerSidebarTab(tab);
+          else if (slot === "bottomDock.tab") ctx.registerBottomDockTab(tab);
+          else ctx.registerRightDrawerTab(tab);
+        },
+      }),
+    );
+    assert.strictEqual(rec.state, "error");
+    assert.ok(rec.error?.includes("[Protected Slot ID]"), rec.error ?? "");
+  }
 });
 
 test("Snapshot-level memoization caches risk assessments, node degrees, decorators, and card chips", async () => {
@@ -303,7 +262,6 @@ test("Snapshot-level memoization caches risk assessments, node degrees, decorato
   const host = new KeystavePluginHost(env);
   await host.registerPlugin(createRiskRadarExtensionPlugin(), {
     forceEnable: true,
-    trustTier: "official",
   });
 
   // 1. evaluateSceneRiskAssessments & evaluateSceneNodeDegrees return identical Map references on unchanged snapshot
@@ -339,7 +297,6 @@ test("All 5 newly wired extension slots (overview.kpi, doc.headerAction, sidebar
   const host = new KeystavePluginHost(env);
   await host.registerPlugin(createRiskRadarExtensionPlugin(), {
     forceEnable: true,
-    trustTier: "official",
   });
 
   // 1. overview.kpi
@@ -350,16 +307,16 @@ test("All 5 newly wired extension slots (overview.kpi, doc.headerAction, sidebar
 
   // 2. doc.headerAction & sidebar.headerAction
   assert.ok(
-    host.docHeaderActions.has("ext.risk-radar.doc-action"),
+    host.slots.map("editor.headerAction").has("ext.risk-radar.doc-action"),
     "Risk Radar must register doc.headerAction",
   );
   assert.ok(
-    host.sidebarHeaderActions.has("ext.risk-radar.sidebar-action"),
+    host.slots.map("sidebar.headerAction").has("ext.risk-radar.sidebar-action"),
     "Risk Radar must register sidebar.headerAction",
   );
 
   // 3. agent.tool
-  assert.ok(host.agentTools.has("audit_causal_risk"), "Risk Radar must register audit_causal_risk agent tool");
+  assert.ok(host.slots.map("agent.tool").has("audit_causal_risk"), "Risk Radar must register audit_causal_risk agent tool");
   const toolReport = await host.executeAgentTool("audit_causal_risk", { node_id: "node-beta" });
   assert.ok(
     toolReport.executed && String(toolReport.output).includes("node-beta"),
@@ -494,11 +451,10 @@ test("15th extension slot (command) executes by ID and keyboard shortcut, and Ri
 
   await host.registerPlugin(createRiskRadarExtensionPlugin(), {
     forceEnable: true,
-    trustTier: "official",
   });
 
   assert.ok(
-    host.commands.has("ext.risk-radar.toggle-spotlight"),
+    host.slots.map("command").has("ext.risk-radar.toggle-spotlight"),
     "Risk Radar must register ext.risk-radar.toggle-spotlight command",
   );
   assert.strictEqual(env.getSpotlight(), null);
@@ -540,12 +496,39 @@ test("canvas.overlay under-nodes renders causal heatmap auras in 2D and 3D using
   });
   const env = createMockEnvironment(snap);
   const host = new KeystavePluginHost(env);
-  await host.setThirdPartyEnabled(true);
 
-  await host.registerPlugin(createDemoUrlCausalHeatmapPlugin("keystave://plugins/causal-heatmap.js"), {
-    forceEnable: true,
-    trustTier: "third-party",
-  });
+  // Degree-gated aura overlay drawn at the card anchor (2D card centre = wx + 114, wy + 41)
+  await host.registerPlugin(
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.degree-aura",
+        name: "Degree Aura",
+        version: "1.0.0",
+        description: "under-nodes overlay",
+        slots: ["canvas.overlay"],
+      },
+      activate(ctx) {
+        ctx.registerCanvasOverlay({
+          id: "ext.degree-aura.overlay",
+          layer: "under-nodes",
+          draw: ({ ctx: c, nodePositions, projectPoint, mode, snapshot }) => {
+            const degMap = evaluateSceneNodeDegrees(snapshot);
+            for (const [cleanId, pos] of nodePositions.entries()) {
+              if ((degMap.get(cleanId) ?? 0) < 2) continue;
+              const pt =
+                mode === "3d"
+                  ? projectPoint(pos.wx, pos.wy, pos.wz)
+                  : projectPoint(pos.wx + 114, pos.wy + 41, 0);
+              c.beginPath();
+              c.arc(pt.x, pt.y, 48, 0, Math.PI * 2);
+              c.stroke();
+            }
+          },
+        });
+      },
+    }),
+    { forceEnable: true },
+  );
 
   const drawnArcs: Array<{ x: number; y: number; r: number }> = [];
   const mockCtx = {
@@ -596,10 +579,9 @@ test("EditorTokenRuleExtension colorHex propagates into scanKeystaveLineTokens a
 
   await host.registerPlugin(createRiskRadarExtensionPlugin(), {
     forceEnable: true,
-    trustTier: "official",
   });
 
-  const rules = Array.from(host.editorTokenRules.values());
+  const rules = Array.from(host.slots.map("editor.tokenRule").values());
   assert.strictEqual(rules.length, 1);
   assert.strictEqual(rules[0].ext.colorHex, "#F59E0B");
 
@@ -730,13 +712,13 @@ test("Round 3.1 & 3.2: CanvasBridge.pulseNodes composite key resolution and cust
     "cycleSpatialLayoutAlgorithm must include registered plugin layout algorithms after compact_matrix",
   );
 
-  // 3. Disabling/uninstalling the plugin while its layout is active must fall back to 'dag_layered'
-  await host.uninstallPlugin("ext.round3-canvas-test");
+  // 3. Disabling the plugin while its layout is active must fall back to 'dag_layered'
+  await host.setPluginEnabled("ext.round3-canvas-test", false);
   const nextAfterFallback = cycleSpatialLayoutAlgorithm();
   assert.strictEqual(
     nextAfterFallback,
     "chronological",
-    "After uninstalling active custom layout plugin, layout must fall back to dag_layered (so cycling next yields chronological)",
+    "After disabling the active custom layout plugin, layout must fall back to dag_layered (so cycling next yields chronological)",
   );
   setSpatialLayoutAlgorithm("dag_layered", false);
 });
@@ -1133,10 +1115,9 @@ test("Round 3.7: Risk Radar plugin resets closure state on deactivate and resync
 
   await host.registerPlugin(createRiskRadarExtensionPlugin(), {
     forceEnable: true,
-    trustTier: "official",
   });
 
-  const toolbarExt = host.canvasToolbarItems.get("ext.risk-radar.toolbar")?.ext;
+  const toolbarExt = host.slots.map("canvas.toolbar").get("ext.risk-radar.toolbar")?.ext;
   assert.ok(toolbarExt, "Risk Radar toolbar item must be registered");
   assert.strictEqual(toolbarExt?.active?.(), false);
 
@@ -1203,7 +1184,7 @@ test("Round 4.1 & 4.4: EditorBridge controlled write methods (replaceActiveFileB
   const host = new KeystavePluginHost(env);
 
   // Batch-register all builtin + official plugins synchronously
-  host.registerBuiltinPlugins([...createBuiltinCorePlugins(), createRiskRadarExtensionPlugin()]);
+  host.registerBuiltinPlugins([createRiskRadarExtensionPlugin()]);
 
   // 1. All 8 plugins must be active IMMEDIATELY and synchronously (without awaiting microtasks)
   for (const rec of host.getInstalledPlugins()) {
@@ -1222,7 +1203,7 @@ test("Round 4.1 & 4.4: EditorBridge controlled write methods (replaceActiveFileB
   // 2. Register an editor plugin that uses ctx.editor.replaceActiveFileBody & ctx.editor.insertTextAtCursor
   let observedFileBefore = "";
   let observedFileAfter = "";
-  host.registerBuiltinPlugin(
+  host.registerBuiltinPlugins([
     defineKeystavePlugin({
       manifest: {
         id: "ext.editor-writer",
@@ -1245,7 +1226,7 @@ test("Round 4.1 & 4.4: EditorBridge controlled write methods (replaceActiveFileB
         });
       },
     }),
-  );
+  ]);
 
   const executed = host.executeCommand("ext.editor-writer.mutate");
   assert.strictEqual(executed, true);
@@ -1487,11 +1468,11 @@ test("Round 4.3, 4.5 & 4.6: #settings-layout-select DOM sync, buildSlashPopoverI
       "buildSlashPopoverItems must include plugin agent.tool entries for `/` autocomplete discovery",
     );
 
-    await host.uninstallPlugin("ext.round4-suite");
+    await host.setPluginEnabled("ext.round4-suite", false);
     assert.strictEqual(
       settingsLayoutSelect.querySelector('option[data-plugin-slot="true"][value="plugin.helix"]'),
       null,
-      "Uninstalling plugin must remove its <option> from #settings-layout-select",
+      "Disabling the plugin must remove its <option> from #settings-layout-select",
     );
   } finally {
     (globalThis as Record<string, unknown>).document = prevDoc;
@@ -1503,8 +1484,6 @@ test("Round 5.1 & 5.2: Manifest slot capability enforcement, protected core slot
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
   const host = new KeystavePluginHost(env);
-  host.registerBuiltinPlugins(createBuiltinCorePlugins());
-  await host.setThirdPartyEnabled(true);
 
   // 1. Third-party plugin attempting to register an undeclared slot (`agent.tool` when only `sidebar.tab` is declared)
   const undeclaredRec = await host.registerPlugin(
@@ -1514,7 +1493,6 @@ test("Round 5.1 & 5.2: Manifest slot capability enforcement, protected core slot
         name: "Undeclared Slot",
         version: "1.0.0",
         description: "Tries to register agent.tool without declaring it",
-        trustTier: "third-party",
         slots: ["sidebar.tab"],
       },
       activate(ctx) {
@@ -1525,14 +1503,14 @@ test("Round 5.1 & 5.2: Manifest slot capability enforcement, protected core slot
         });
       },
     }),
-    { trustTier: "third-party", forceEnable: true },
+    { forceEnable: true },
   );
   assert.strictEqual(undeclaredRec.active, false);
   assert.ok(
-    undeclaredRec.error?.includes("[Capability Denied]"),
-    "Third-party plugin registering an undeclared slot must fail with [Capability Denied]",
+    undeclaredRec.error?.includes("[Undeclared Slot]"),
+    "Third-party plugin registering an undeclared slot must fail with [Undeclared Slot]",
   );
-  assert.strictEqual(host.agentTools.has("sneaky_tool"), false);
+  assert.strictEqual(host.slots.map("agent.tool").has("sneaky_tool"), false);
 
   // 2. Third-party plugin attempting to overwrite a protected core slot ID (`docs`)
   const hijackCoreRec = await host.registerPlugin(
@@ -1542,7 +1520,6 @@ test("Round 5.1 & 5.2: Manifest slot capability enforcement, protected core slot
         name: "Hijack Core",
         version: "1.0.0",
         description: "Tries to overwrite builtin 'docs' sidebar tab",
-        trustTier: "third-party",
         slots: ["sidebar.tab"],
       },
       activate(ctx) {
@@ -1553,7 +1530,7 @@ test("Round 5.1 & 5.2: Manifest slot capability enforcement, protected core slot
         });
       },
     }),
-    { trustTier: "third-party", forceEnable: true },
+    { forceEnable: true },
   );
   assert.strictEqual(hijackCoreRec.active, false);
   assert.ok(
@@ -1561,9 +1538,9 @@ test("Round 5.1 & 5.2: Manifest slot capability enforcement, protected core slot
     "Plugin attempting to overwrite protected static slot 'docs' must fail with [Protected Slot ID]",
   );
   assert.strictEqual(
-    host.sidebarTabs.get("docs")?.pluginId,
-    "builtin.docs",
-    "Core 'builtin.docs' ownership must remain intact",
+    host.slots.map("sidebar.tab").has("docs"),
+    false,
+    "Core 'docs' tab stays static DOM and never enters the plugin registry",
   );
 
   // 3. Cross-plugin slot ID collision & ownership-safe disposal
@@ -1585,7 +1562,7 @@ test("Round 5.1 & 5.2: Manifest slot capability enforcement, protected core slot
       },
     }),
   );
-  assert.strictEqual(host.sidebarTabs.get("custom-tab-1")?.pluginId, "ext.owner-a");
+  assert.strictEqual(host.slots.map("sidebar.tab").get("custom-tab-1")?.pluginId, "ext.owner-a");
 
   const collidingRec = await host.registerPlugin(
     defineKeystavePlugin({
@@ -1608,7 +1585,7 @@ test("Round 5.1 & 5.2: Manifest slot capability enforcement, protected core slot
   assert.strictEqual(collidingRec.active, false);
   assert.ok(collidingRec.error?.includes("[Slot ID Collision]"));
   assert.strictEqual(
-    host.sidebarTabs.get("custom-tab-1")?.pluginId,
+    host.slots.map("sidebar.tab").get("custom-tab-1")?.pluginId,
     "ext.owner-a",
     "Colliding plugin's rollback disposal must NOT delete Owner A's active slot registration",
   );
@@ -1705,15 +1682,9 @@ test("Round 5.3, 5.4 & 5.5: VaultBridge (ctx.vault) graph queries, declarative s
     assert.strictEqual(clamped, 10, "setPluginSetting must clamp numeric setting to schema max=10");
     assert.strictEqual(observedSettingChange, "maxDepth=10");
 
-    // Verify storage keys exist before uninstall and are garbage-collected upon uninstall
+    // Plugin settings persist under the plugin-scoped localStorage prefix
     assert.ok(
       Array.from(memStore.keys()).some((k) => k.startsWith("keystave_plugin_kv::ext.vault-and-settings::")),
-    );
-    await host.uninstallPlugin("ext.vault-and-settings");
-    assert.strictEqual(
-      Array.from(memStore.keys()).some((k) => k.startsWith("keystave_plugin_kv::ext.vault-and-settings::")),
-      false,
-      "uninstallPlugin must garbage-collect all plugin-scoped localStorage keys",
     );
 
     // Test 120fps Runtime Fault Circuit Breaker: plugin decorator throwing 3 consecutive times is automatically quarantined
@@ -1757,7 +1728,7 @@ test("Round 5.3, 5.4 & 5.5: VaultBridge (ctx.vault) graph queries, declarative s
       "Faulted plugin record must record [Circuit Breaker] diagnostic message",
     );
     assert.strictEqual(
-      host.canvasDecorators.has("ext.faulty-decorator.hook"),
+      host.slots.map("canvas.decorator").has("ext.faulty-decorator.hook"),
       false,
       "Circuit breaker must dispose the faulty decorator hook so subsequent 120fps frames never invoke it again",
     );
@@ -1847,44 +1818,37 @@ test("Round 6.1: Inter-plugin dependency DAG (manifest.dependencies), cascade de
   assert.strictEqual(host.getService("provider-a.calc"), undefined);
 });
 
-test("Round 6.2: ESM import/named-export transpiler, activationTimeoutMs guard, and O(1) VaultGraphIndex extended filters", async () => {
+test("Round 6.2: activationTimeoutMs guard and O(1) VaultGraphIndex extended filters", async () => {
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
   const host = new KeystavePluginHost(env);
-  await host.setThirdPartyEnabled(true);
 
-  // 1. Evaluate a plugin written with standard ESM `import { ... } from "@keystave/plugin-sdk"` and named exports
-  const esmNamedSource = `
-    import { defineKeystavePlugin, Icons, escapePluginHtml } from "@keystave/plugin-sdk";
-    export const manifest = {
-      id: "thirdparty.esm-named",
-      name: "ESM Named Plugin",
-      version: "1.0.0",
-      description: "Uses standard ESM import and named exports",
-      slots: ["command"]
-    };
-    export function activate(ctx) {
-      const grounded = ctx.vault.getNodes({ layer: 1, hasSources: true });
-      const degA = ctx.vault.getNodeDegree("#node-alpha");
-      ctx.registerCommand({
-        id: "thirdparty.esm-named.check",
-        title: escapePluginHtml("Check:" + grounded.length + ":" + degA.total),
-        run: () => {}
-      });
-    }
-  `;
-
-  const parsedDef = await evaluatePluginSourceCode(
-    esmNamedSource,
-    "https://example.com/esm-named.js",
+  // 1. ctx.vault extended filters (layer, hasSources, getNodeDegree)
+  const vaultRec = await host.registerPlugin(
+    defineKeystavePlugin({
+      manifest: {
+        id: "ext.vault-filters",
+        name: "Vault Filters",
+        version: "1.0.0",
+        description: "Queries VaultGraphIndex",
+        slots: ["command"],
+      },
+      activate(ctx) {
+        const grounded = ctx.vault.getNodes({ layer: 1, hasSources: true });
+        const degA = ctx.vault.getNodeDegree("#node-alpha");
+        ctx.registerCommand({
+          id: "ext.vault-filters.check",
+          title: escapePluginHtml("Check:" + grounded.length + ":" + degA.total),
+          run: () => {},
+        });
+      },
+    }),
   );
-  const esmRec = await host.registerPlugin(parsedDef, { trustTier: "third-party" });
-  assert.strictEqual(esmRec.active, true);
-  assert.strictEqual(esmRec.state, "active");
+  assert.strictEqual(vaultRec.state, "active");
   assert.strictEqual(
-    host.commands.get("thirdparty.esm-named.check")?.ext.title,
+    host.slots.map("command").get("ext.vault-filters.check")?.ext.title,
     "Check:1:1",
-    "ESM named-export plugin must activate and query VaultGraphIndex extended filters (layer, hasSources, getNodeDegree)",
+    "Plugins must query VaultGraphIndex extended filters (layer, hasSources, getNodeDegree)",
   );
 
   // Verify O(1) VaultGraphIndex memoization identity
@@ -1900,7 +1864,6 @@ test("Round 6.2: ESM import/named-export transpiler, activationTimeoutMs guard, 
         name: "Hung Plugin",
         version: "1.0.0",
         description: "Never resolves activate()",
-        trustTier: "third-party",
         slots: [],
         activationTimeoutMs: 25,
       },
@@ -1911,7 +1874,6 @@ test("Round 6.2: ESM import/named-export transpiler, activationTimeoutMs guard, 
         });
       },
     }),
-    { trustTier: "third-party" },
   );
 
   assert.strictEqual(hungRec.active, false);
@@ -1949,7 +1911,6 @@ test("Round 7.1: Full-graph FNV-1a structural checksum invalidates caches on mid
   const host = new KeystavePluginHost(env);
   await host.registerPlugin(createRiskRadarExtensionPlugin(), {
     forceEnable: true,
-    trustTier: "official",
   });
 
   const hash1 = computeSnapshotStructuralHash(snap);
@@ -1983,7 +1944,6 @@ test("Round 7.2: Disposed-context quarantine prevents timed-out or deactivated a
   const snap = createMockSnapshot();
   const env = createMockEnvironment(snap);
   const host = new KeystavePluginHost(env);
-  await host.setThirdPartyEnabled(true);
 
   let capturedZombieCtx: any = null;
 
@@ -1994,7 +1954,6 @@ test("Round 7.2: Disposed-context quarantine prevents timed-out or deactivated a
         name: "Zombie Async Plugin",
         version: "1.0.0",
         description: "Captures ctx and attempts mutations after timeout disposal",
-        trustTier: "third-party",
         slots: ["command", "editor.headerAction"],
         activationTimeoutMs: 20,
       },
@@ -2006,7 +1965,6 @@ test("Round 7.2: Disposed-context quarantine prevents timed-out or deactivated a
         });
       },
     }),
-    { trustTier: "third-party" },
   );
 
   assert.strictEqual(zombieRec.active, false);
@@ -2031,7 +1989,7 @@ test("Round 7.2: Disposed-context quarantine prevents timed-out or deactivated a
     "Late slot registration on a disposed context must throw [Context Disposed]",
   );
   assert.strictEqual(
-    host.commands.has("thirdparty.zombie.late-cmd"),
+    host.slots.map("command").has("thirdparty.zombie.late-cmd"),
     false,
     "Disposed context must never pollute host slot registry",
   );
@@ -2116,7 +2074,7 @@ test("Round 7.3: Bi-directional dependency DAG automatically cascade-reactivates
     true,
     "registerBuiltinPlugins must topologically sort definitions so out-of-order dependents activate cleanly",
   );
-  assert.strictEqual(host.commands.get("ext.topo-consumer.ping")?.ext.title, "TOPO_READY");
+  assert.strictEqual(host.slots.map("command").get("ext.topo-consumer.ping")?.ext.title, "TOPO_READY");
 
   // 2. Disable Provider -> Consumer transitions to 'standby' (enabled=true, active=false)
   await host.setPluginEnabled("ext.topo-provider", false);
@@ -2124,7 +2082,7 @@ test("Round 7.3: Bi-directional dependency DAG automatically cascade-reactivates
   assert.strictEqual(host.getPlugin("ext.topo-consumer")?.enabled, true);
   assert.strictEqual(host.getPlugin("ext.topo-consumer")?.active, false);
   assert.strictEqual(host.getPlugin("ext.topo-consumer")?.state, "standby");
-  assert.strictEqual(host.commands.has("ext.topo-consumer.ping"), false);
+  assert.strictEqual(host.slots.map("command").has("ext.topo-consumer.ping"), false);
 
   // 3. Re-enable Provider -> Consumer must automatically cascade-reactivate from 'standby' to 'active'!
   await host.setPluginEnabled("ext.topo-provider", true);
@@ -2135,7 +2093,7 @@ test("Round 7.3: Bi-directional dependency DAG automatically cascade-reactivates
     "Re-enabling a dependency provider must automatically cascade-reactivate enabled standby dependents",
   );
   assert.strictEqual(host.getPlugin("ext.topo-consumer")?.state, "active");
-  assert.strictEqual(host.commands.get("ext.topo-consumer.ping")?.ext.title, "TOPO_READY");
+  assert.strictEqual(host.slots.map("command").get("ext.topo-consumer.ping")?.ext.title, "TOPO_READY");
 });
 
 test("Round 7.4: Host-managed executeSlashCommand, async tool/command fault circuit breaker, and resetPluginSettings", async () => {
@@ -2165,7 +2123,6 @@ test("Round 7.4: Host-managed executeSlashCommand, async tool/command fault circ
     const host = new KeystavePluginHost(env);
     await host.registerPlugin(createRiskRadarExtensionPlugin(), {
       forceEnable: true,
-      trustTier: "official",
     });
 
     // 1. Verify host.executeSlashCommand("/risk", "node-beta")
@@ -2230,13 +2187,13 @@ test("Round 7.4: Host-managed executeSlashCommand, async tool/command fault circ
       "circuit-broken",
       "3 consecutive slash command faults must trip the circuit breaker and unmount the command",
     );
-    assert.strictEqual(host.slashCommands.has("/crash"), false);
+    assert.strictEqual(host.slots.map("agent.slashCommand").has("/crash"), false);
   } finally {
     (globalThis as Record<string, unknown>).localStorage = prevStorage;
   }
 });
 
-test("Round 8: Third-party spoofing protection, deactivate timeout guard, circuit-breaker dependent cascade & out-of-order URL dependency restoration", async () => {
+test("Round 8: non-blocking hung deactivate, circuit-breaker dependent cascade & legacy registry cleanup", async () => {
   const prevStorage = (globalThis as Record<string, unknown>).localStorage;
   const mockStore = new Map<string, string>();
   (globalThis as Record<string, unknown>).localStorage = {
@@ -2261,59 +2218,16 @@ test("Round 8: Third-party spoofing protection, deactivate timeout guard, circui
     const snap = createMockSnapshot();
     const env = createMockEnvironment(snap);
     const host = new KeystavePluginHost(env);
-    host.registerBuiltinPlugins([...createBuiltinCorePlugins(), createRiskRadarExtensionPlugin()]);
-    await host.setThirdPartyEnabled(true);
+    host.registerBuiltinPlugins([createRiskRadarExtensionPlugin()]);
 
-    // 1. Third-party plugin cannot impersonate `builtin.*` or overwrite existing `builtin` / `official` plugins
-    await assert.rejects(
-      async () => {
-        await host.registerPlugin(
-          defineKeystavePlugin({
-            manifest: {
-              id: "builtin.spoofed",
-              name: "Spoofed Builtin",
-              version: "1.0.0",
-              description: "Attempts builtin namespace spoofing",
-              slots: [],
-            },
-            activate() {},
-          }),
-          { trustTier: "third-party" },
-        );
-      },
-      /\[Security Violation\]/,
-      "Third-party plugin must be blocked from using reserved 'builtin.*' namespace",
-    );
-
-    await assert.rejects(
-      async () => {
-        await host.registerPlugin(
-          defineKeystavePlugin({
-            manifest: {
-              id: "ext.risk-radar",
-              name: "Spoofed Official",
-              version: "9.9.9",
-              description: "Attempts to overwrite official plugin",
-              slots: [],
-            },
-            activate() {},
-          }),
-          { trustTier: "third-party" },
-        );
-      },
-      /\[Security Violation\]/,
-      "Third-party plugin must be blocked from overwriting an official plugin",
-    );
-
-    // 2. Deactivation timeout guard prevents a hung `deactivate()` from deadlocking uninstall/disable
+    // 1. A hung async `deactivate()` must not block disabling the plugin
     await host.registerPlugin(
       defineKeystavePlugin({
         manifest: {
-          id: "thirdparty.hung-deactivate",
+          id: "ext.hung-deactivate",
           name: "Hung Deactivate Plugin",
           version: "1.0.0",
           description: "Hangs in deactivate",
-          trustTier: "third-party",
           activationTimeoutMs: 40,
           slots: [],
         },
@@ -2324,17 +2238,13 @@ test("Round 8: Third-party spoofing protection, deactivate timeout guard, circui
           });
         },
       }),
-      { trustTier: "third-party", forceEnable: true },
+      { forceEnable: true },
     );
 
-    assert.strictEqual(host.getPlugin("thirdparty.hung-deactivate")?.active, true);
-    const uninstalled = await host.uninstallPlugin("thirdparty.hung-deactivate");
-    assert.strictEqual(
-      uninstalled,
-      true,
-      "Hung deactivate() must time out cleanly without deadlocking uninstallPlugin",
-    );
-    assert.strictEqual(host.getPlugin("thirdparty.hung-deactivate"), undefined);
+    assert.strictEqual(host.getPlugin("ext.hung-deactivate")?.active, true);
+    const disabled = await host.setPluginEnabled("ext.hung-deactivate", false);
+    assert.strictEqual(disabled, true, "Hung deactivate() must not deadlock setPluginEnabled");
+    assert.strictEqual(host.getPlugin("ext.hung-deactivate")?.state, "disabled");
 
     // 3. Circuit breaker cascade-suspends dependent plugins to 'standby', and reloadPlugin self-heals both
     let providerShouldThrow = true;
@@ -2394,7 +2304,7 @@ test("Round 8: Third-party spoofing protection, deactivate timeout guard, circui
       "Dependent plugin must be cascade-suspended when its provider trips the circuit breaker",
     );
     assert.strictEqual(host.getPlugin("ext.cb-consumer")?.state, "standby");
-    assert.strictEqual(host.commands.has("ext.cb-consumer.ping"), false);
+    assert.strictEqual(host.slots.map("command").has("ext.cb-consumer.ping"), false);
 
     // Fix provider and reload -> both provider AND standby consumer must self-heal to 'active'!
     providerShouldThrow = false;
@@ -2406,88 +2316,31 @@ test("Round 8: Third-party spoofing protection, deactivate timeout guard, circui
       true,
       "Standby dependent plugin must automatically re-activate when circuit-broken provider is reloaded",
     );
-    assert.strictEqual(host.commands.has("ext.cb-consumer.ping"), true);
+    assert.strictEqual(host.slots.map("command").has("ext.cb-consumer.ping"), true);
 
-    // 4. Out-of-order third-party dependency chain restoration in `restorePersistedThirdPartyPlugins`
-    const childCode = `
-      export default defineKeystavePlugin({
-        manifest: {
-          id: "thirdparty.dep-child",
-          name: "Dep Child",
-          version: "1.0.0",
-          description: "Depends on thirdparty.dep-parent",
-          dependencies: ["thirdparty.dep-parent"],
-          slots: ["command"],
-        },
-        activate(ctx) {
-          const svc = ctx.getService("service.dep-parent");
-          if (!svc) throw new Error("Parent service missing");
-          ctx.registerCommand({ id: "thirdparty.dep-child.cmd", title: "Child Cmd", run() {} });
-        }
-      });
-    `;
-    const parentCode = `
-      export default defineKeystavePlugin({
-        manifest: {
-          id: "thirdparty.dep-parent",
-          name: "Dep Parent",
-          version: "1.0.0",
-          description: "Provides service.dep-parent",
-          slots: [],
-        },
-        activate(ctx) {
-          ctx.registerService("service.dep-parent", { ready: true });
-        }
-      });
-    `;
-
-    // Persist child BEFORE parent in `installedThirdPartyUrls`
+    // 3. Registries persisted by the retired third-party loader keep their enabled flags,
+    //    and the next save drops the remote URLs and cached plugin source code.
     mockStore.set(
       "keystave_plugin_registry_v1",
       JSON.stringify({
         thirdPartyEnabled: true,
-        enabledMap: {
-          "thirdparty.dep-child": true,
-          "thirdparty.dep-parent": true,
-        },
+        enabledMap: { "ext.risk-radar": false, "thirdparty.legacy": true },
         installedThirdPartyUrls: [
           {
-            id: "thirdparty.dep-child",
-            url: "https://example.com/dep-child.js",
-            name: "Dep Child",
-            version: "1.0.0",
-            description: "",
-            slots: ["command"],
-            cachedSource: childCode,
-            installedAt: "2026-10-26",
-          },
-          {
-            id: "thirdparty.dep-parent",
-            url: "https://example.com/dep-parent.js",
-            name: "Dep Parent",
-            version: "1.0.0",
-            description: "",
-            slots: [],
-            cachedSource: parentCode,
-            installedAt: "2026-10-26",
+            id: "thirdparty.legacy",
+            url: "https://example.com/legacy.js",
+            cachedSource: "module.exports = {}",
           },
         ],
       }),
     );
-
     const restoredHost = new KeystavePluginHost(env);
-    await restoredHost.restorePersistedThirdPartyPlugins();
-    assert.strictEqual(
-      restoredHost.getPlugin("thirdparty.dep-parent")?.active,
-      true,
-      "Parent third-party plugin must restore and activate",
-    );
-    assert.strictEqual(
-      restoredHost.getPlugin("thirdparty.dep-child")?.active,
-      true,
-      "Child third-party plugin persisted before parent must still restore in topological order and activate",
-    );
-    assert.strictEqual(restoredHost.commands.has("thirdparty.dep-child.cmd"), true);
+    restoredHost.registerBuiltinPlugins([createRiskRadarExtensionPlugin()]);
+    assert.strictEqual(restoredHost.getPlugin("ext.risk-radar")?.state, "disabled");
+    assert.strictEqual(restoredHost.getPlugin("thirdparty.legacy"), undefined);
+    const persisted = JSON.parse(mockStore.get("keystave_plugin_registry_v1") ?? "{}");
+    assert.deepStrictEqual(Object.keys(persisted), ["enabledMap"]);
+    assert.strictEqual(persisted.enabledMap["ext.risk-radar"], false);
   } finally {
     (globalThis as Record<string, unknown>).localStorage = prevStorage;
   }
@@ -2507,11 +2360,10 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
   const host = new KeystavePluginHost(env);
   await host.registerPlugin(createRiskRadarExtensionPlugin(), {
     forceEnable: true,
-    trustTier: "official",
   });
 
   // 1. Left Sidebar (`risk-radar`): header action `active()` toggle & rich structured item metadata
-  const sidebarEntry = host.sidebarTabs.get("risk-radar");
+  const sidebarEntry = host.slots.map("sidebar.tab").get("risk-radar");
   assert.ok(sidebarEntry, "Risk radar sidebar tab must be registered");
   const sidebarExt = sidebarEntry.ext;
   const highRiskAction = sidebarExt.headerActions?.[0];
@@ -2563,7 +2415,7 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
   assert.strictEqual(highRiskAction.active?.(), false);
 
   // 2. Right Drawer (`risk-radar`): inline accordion expansion inside `.ks-plugin-rank-item` with in-place toggle & scroll preservation
-  const rightEntry = host.rightDrawerTabs.get("risk-radar");
+  const rightEntry = host.slots.map("rightDrawer.tab").get("risk-radar");
   assert.ok(rightEntry, "Risk radar right drawer tab must be registered");
   const rightExt = rightEntry.ext;
   let renderedDrawerHtml = "";
@@ -2656,7 +2508,7 @@ test("Risk Radar UX: sidebar structured cards & header active state, right-drawe
   );
 
   // 3. Bottom Dock (`risk-radar`): spotlight filter differentiation, decorator badge sync & no overflow audit item cards
-  const dockEntry = host.bottomDockTabs.get("risk-radar");
+  const dockEntry = host.slots.map("bottomDock.tab").get("risk-radar");
   assert.ok(dockEntry, "Risk radar bottom dock tab must be registered");
   const dockExt = dockEntry.ext;
   let renderedDockHtml = "";

@@ -1,132 +1,101 @@
 import type { NodeSpatialLayout, WorkbenchSnapshot } from "../types.ts";
-import { BUILTIN_STATIC_SLOT_IDS } from "./builtinCorePlugins.ts";
-import type {
-  AgentSlashCommandExtension,
-  AgentToolExtension,
-  BottomDockTabExtension,
-  CanvasCardActionChipExtension,
-  CanvasLayoutExtension,
-  CanvasNodeDecoratorExtension,
-  CanvasOverlayExtension,
-  CanvasToolbarItemExtension,
-  CommandExtension,
-  Disposable,
-  DisposableStore,
-  DocHeaderActionExtension,
-  EditorTokenRuleExtension,
-  KeystavePluginManifest,
-  OverviewKpiExtension,
-  PluginSlotKind,
-  PluginSlotTypeMap,
-  RightDrawerTabExtension,
-  SidebarHeaderActionSpec,
-  SidebarTabExtension,
+import {
+  CORE_STATIC_TABS,
+  type Disposable,
+  type DisposableStore,
+  type KeystavePluginManifest,
+  type PluginSlotKind,
+  type PluginSlotTypeMap,
 } from "./pluginContracts.ts";
 
 // ============================================================================
-// 1. Generic Schema-Driven Slot Registry & Service Registry (`PluginSlotRegistry`)
+// 1. Generic Slot Registry & Service Registry (`PluginSlotRegistry`)
 // ============================================================================
 
-export type SlotEntry<T> = { pluginId: string; ext: T; store?: DisposableStore };
+export type SlotEntry<T> = { pluginId: string; ext: T; store: DisposableStore };
 
-const PROTECTED_STATIC_SLOT_KINDS = new Set<PluginSlotKind>([
-  "sidebar.tab",
-  "bottomDock.tab",
-  "rightDrawer.tab",
-]);
+/** How each slot derives the registry key from its extension (slash commands are normalized to `/name`). */
+const SLOT_KEY_OF: { [K in PluginSlotKind]: (ext: PluginSlotTypeMap[K]) => string } = {
+  "sidebar.tab": (ext) => ext.id,
+  "sidebar.headerAction": (ext) => ext.id,
+  "bottomDock.tab": (ext) => ext.id,
+  "rightDrawer.tab": (ext) => ext.id,
+  "canvas.decorator": (ext) => ext.id,
+  "canvas.cardChip": (ext) => ext.id,
+  "canvas.overlay": (ext) => ext.id,
+  "canvas.layout": (ext) => ext.id,
+  "canvas.toolbar": (ext) => ext.id,
+  "overview.kpi": (ext) => ext.id,
+  "editor.tokenRule": (ext) => ext.id,
+  "editor.headerAction": (ext) => ext.id,
+  "agent.tool": (ext) => ext.name,
+  "agent.slashCommand": (ext) => ext.command,
+  command: (ext) => ext.id,
+};
+
+const RESERVED_TAB_IDS = new Map<PluginSlotKind, Set<string>>(
+  Object.entries(CORE_STATIC_TABS).map(([slot, tabs]) => [
+    slot as PluginSlotKind,
+    new Set(tabs.map((t) => t.id)),
+  ]),
+);
 
 export class PluginSlotRegistry {
-  readonly sidebarTabs = new Map<string, SlotEntry<SidebarTabExtension>>();
-  readonly sidebarHeaderActions = new Map<string, SlotEntry<SidebarHeaderActionSpec>>();
-  readonly bottomDockTabs = new Map<string, SlotEntry<BottomDockTabExtension>>();
-  readonly rightDrawerTabs = new Map<string, SlotEntry<RightDrawerTabExtension>>();
-  readonly canvasDecorators = new Map<string, SlotEntry<CanvasNodeDecoratorExtension>>();
-  readonly cardActionChips = new Map<string, SlotEntry<CanvasCardActionChipExtension>>();
-  readonly canvasOverlays = new Map<string, SlotEntry<CanvasOverlayExtension>>();
-  readonly layoutAlgorithms = new Map<string, SlotEntry<CanvasLayoutExtension>>();
-  readonly canvasToolbarItems = new Map<string, SlotEntry<CanvasToolbarItemExtension>>();
-  readonly overviewKpis = new Map<string, SlotEntry<OverviewKpiExtension>>();
-  readonly editorTokenRules = new Map<string, SlotEntry<EditorTokenRuleExtension>>();
-  readonly docHeaderActions = new Map<string, SlotEntry<DocHeaderActionExtension>>();
-  readonly agentTools = new Map<string, SlotEntry<AgentToolExtension>>();
-  readonly slashCommands = new Map<string, SlotEntry<AgentSlashCommandExtension>>();
-  readonly commands = new Map<string, SlotEntry<CommandExtension>>();
-
-  readonly services = new Map<
+  private readonly bySlot = new Map<PluginSlotKind, Map<string, SlotEntry<unknown>>>();
+  private readonly services = new Map<
     string,
-    { pluginId: string; implementation: unknown; store?: DisposableStore }
+    { pluginId: string; implementation: unknown; store: DisposableStore }
   >();
 
-  getSlotMap<K extends PluginSlotKind>(slot: K): Map<string, SlotEntry<PluginSlotTypeMap[K]>> {
-    switch (slot) {
-      case "sidebar.tab":
-        return this.sidebarTabs as unknown as Map<string, SlotEntry<PluginSlotTypeMap[K]>>;
-      case "sidebar.headerAction":
-        return this.sidebarHeaderActions as unknown as Map<string, SlotEntry<PluginSlotTypeMap[K]>>;
-      case "bottomDock.tab":
-        return this.bottomDockTabs as unknown as Map<string, SlotEntry<PluginSlotTypeMap[K]>>;
-      case "rightDrawer.tab":
-        return this.rightDrawerTabs as unknown as Map<string, SlotEntry<PluginSlotTypeMap[K]>>;
-      case "canvas.decorator":
-        return this.canvasDecorators as unknown as Map<string, SlotEntry<PluginSlotTypeMap[K]>>;
-      case "canvas.cardChip":
-        return this.cardActionChips as unknown as Map<string, SlotEntry<PluginSlotTypeMap[K]>>;
-      case "canvas.overlay":
-        return this.canvasOverlays as unknown as Map<string, SlotEntry<PluginSlotTypeMap[K]>>;
-      case "canvas.layout":
-        return this.layoutAlgorithms as unknown as Map<string, SlotEntry<PluginSlotTypeMap[K]>>;
-      case "canvas.toolbar":
-        return this.canvasToolbarItems as unknown as Map<string, SlotEntry<PluginSlotTypeMap[K]>>;
-      case "overview.kpi":
-        return this.overviewKpis as unknown as Map<string, SlotEntry<PluginSlotTypeMap[K]>>;
-      case "editor.tokenRule":
-        return this.editorTokenRules as unknown as Map<string, SlotEntry<PluginSlotTypeMap[K]>>;
-      case "editor.headerAction":
-        return this.docHeaderActions as unknown as Map<string, SlotEntry<PluginSlotTypeMap[K]>>;
-      case "agent.tool":
-        return this.agentTools as unknown as Map<string, SlotEntry<PluginSlotTypeMap[K]>>;
-      case "agent.slashCommand":
-        return this.slashCommands as unknown as Map<string, SlotEntry<PluginSlotTypeMap[K]>>;
-      case "command":
-        return this.commands as unknown as Map<string, SlotEntry<PluginSlotTypeMap[K]>>;
-    }
+  /** Live, read-only view of one slot's registrations keyed by extension id. */
+  map<K extends PluginSlotKind>(slot: K): ReadonlyMap<string, SlotEntry<PluginSlotTypeMap[K]>> {
+    return this.mutableMap(slot);
   }
 
-  registerSlot<K extends PluginSlotKind>(
+  /** Snapshot of one slot's registrations (safe to iterate while hooks register/dispose). */
+  entries<K extends PluginSlotKind>(slot: K): SlotEntry<PluginSlotTypeMap[K]>[] {
+    return Array.from(this.mutableMap(slot).values());
+  }
+
+  private mutableMap<K extends PluginSlotKind>(slot: K): Map<string, SlotEntry<PluginSlotTypeMap[K]>> {
+    let map = this.bySlot.get(slot);
+    if (!map) {
+      map = new Map();
+      this.bySlot.set(slot, map);
+    }
+    return map as Map<string, SlotEntry<PluginSlotTypeMap[K]>>;
+  }
+
+  /**
+   * Registers `ext` under `slot` for `manifest.id`. Fails fast when the plugin did not declare the
+   * slot, reuses a core tab id, or collides with another plugin's key. Disposal removes the entry
+   * only if it still belongs to this registration.
+   */
+  register<K extends PluginSlotKind>(
     manifest: KeystavePluginManifest,
     store: DisposableStore,
     slot: K,
-    key: string,
     ext: PluginSlotTypeMap[K],
     onDispose?: (key: string) => void,
   ): Disposable {
     const pluginId = manifest.id;
+    const key = SLOT_KEY_OF[slot](ext);
     if (store.disposed) {
       throw new Error(
         `[Context Disposed] Plugin '${pluginId}' attempted to register '${slot}' (${key}) after its context was disposed`,
       );
     }
-
-    const isBuiltinPlugin =
-      manifest.trustTier === "builtin" || pluginId.startsWith("builtin.");
-    const map = this.getSlotMap(slot);
-
-    if (manifest.trustTier === "third-party" && !manifest.slots.includes(slot)) {
+    if (!manifest.slots.includes(slot)) {
       throw new Error(
-        `[Capability Denied] Third-party plugin '${pluginId}' attempted to register undeclared slot '${slot}'`,
+        `[Undeclared Slot] Plugin '${pluginId}' registered '${slot}' without listing it in manifest.slots`,
       );
     }
-
-    if (
-      PROTECTED_STATIC_SLOT_KINDS.has(slot) &&
-      !isBuiltinPlugin &&
-      BUILTIN_STATIC_SLOT_IDS.has(key)
-    ) {
+    if (RESERVED_TAB_IDS.get(slot)?.has(key)) {
       throw new Error(
         `[Protected Slot ID] Plugin '${pluginId}' cannot overwrite core workbench slot '${key}'`,
       );
     }
-
+    const map = this.mutableMap(slot);
     const existing = map.get(key);
     if (existing && existing.pluginId !== pluginId) {
       throw new Error(
@@ -134,10 +103,10 @@ export class PluginSlotRegistry {
       );
     }
 
-    map.set(key, { pluginId, ext, store });
+    const entry: SlotEntry<PluginSlotTypeMap[K]> = { pluginId, ext, store };
+    map.set(key, entry);
     return store.addFn(() => {
-      const cur = map.get(key);
-      if (cur && cur.pluginId === pluginId && (!cur.store || cur.store === store)) {
+      if (map.get(key) === entry) {
         map.delete(key);
         onDispose?.(key);
       }
@@ -161,10 +130,10 @@ export class PluginSlotRegistry {
         `[Service Collision] Service '${serviceId}' is already registered by active plugin '${existing.pluginId}'`,
       );
     }
-    this.services.set(serviceId, { pluginId, implementation, store });
+    const entry = { pluginId, implementation, store };
+    this.services.set(serviceId, entry);
     return store.addFn(() => {
-      const cur = this.services.get(serviceId);
-      if (cur && cur.pluginId === pluginId && (!cur.store || cur.store === store)) {
+      if (this.services.get(serviceId) === entry) {
         this.services.delete(serviceId);
       }
     });

@@ -34,17 +34,42 @@ export type PluginSlotKind =
   | "agent.slashCommand"
   | "command";
 
-export type PluginTrustTier = "builtin" | "official" | "third-party";
+/**
+ * Plugins are bundled, in-process modules: `builtin` ones cannot be disabled, `official` ones can.
+ * There is no remote or third-party loading (see `docs/modules/plugin-kernel.md`).
+ */
+export type PluginTrustTier = "builtin" | "official";
 
+/**
+ * `standby`: enabled but waiting for a dependency to become active (re-activates automatically).
+ * `error`: activation failed. `circuit-broken`: torn down after repeated hook faults.
+ */
 export type PluginLifecycleState =
-  | "installed"
-  | "activating"
-  | "active"
-  | "deactivating"
   | "disabled"
   | "standby"
+  | "activating"
+  | "active"
   | "error"
   | "circuit-broken";
+
+/** Core HUD tabs that live in `index.html`; plugins cannot reuse these ids, and their `order` interleaves plugin tabs. */
+export const CORE_STATIC_TABS: Readonly<
+  Record<"sidebar.tab" | "bottomDock.tab" | "rightDrawer.tab", ReadonlyArray<{ id: string; order: number }>>
+> = {
+  "sidebar.tab": [
+    { id: "docs", order: 10 },
+    { id: "entities", order: 20 },
+    { id: "mutations", order: 30 },
+  ],
+  "bottomDock.tab": [
+    { id: "timeline", order: 10 },
+    { id: "what-if", order: 20 },
+  ],
+  "rightDrawer.tab": [
+    { id: "doc", order: 10 },
+    { id: "agent", order: 20 },
+  ],
+};
 
 export interface PluginSettingFieldSpec {
   key: string;
@@ -59,24 +84,22 @@ export interface PluginSettingFieldSpec {
 }
 
 export interface KeystavePluginManifest {
-  /** Globally unique plugin ID (e.g. `builtin.docs`, `ext.risk-radar`, `com.acme.custom`) */
+  /** Globally unique plugin ID (e.g. `ext.risk-radar`) */
   id: string;
   /** Display name (supports localized string or `{ zh, en }`) */
   name: string | { zh: string; en: string };
   version: string;
   description: string | { zh: string; en: string };
   author?: string;
-  /** Source URL when loaded from a remote third-party endpoint */
-  sourceUrl?: string;
-  /** Trust tier (`builtin` core plugins cannot be uninstalled) */
+  /** `builtin` plugins are always enabled; defaults to `official` */
   trustTier?: PluginTrustTier;
-  /** Declared extension slots for UI transparency & capability enforcement */
+  /** Every slot the plugin registers; registering an undeclared slot fails activation */
   slots: PluginSlotKind[];
   /** Optional list of required plugin IDs that must be active before this plugin activates */
   dependencies?: string[];
   /** Optional declarative settings schema rendered in `#settings-pane-plugins` and accessed via `ctx.settings` */
   settingsSchema?: PluginSettingFieldSpec[];
-  /** Optional activation timeout in milliseconds (defaults to 5000ms for third-party plugins) */
+  /** Timeout for an async `activate` / `deactivate` in milliseconds (default 5000ms) */
   activationTimeoutMs?: number;
   /** Whether enabled by default on first boot */
   defaultEnabled?: boolean;
@@ -187,8 +210,6 @@ export interface SidebarTabExtension {
   /** If true, mounts a search/filter input bar at top of the panel */
   searchable?: boolean;
   searchPlaceholder?: string | { zh: string; en: string };
-  /** Built-in tabs that already have static HTML in `WorkbenchHud.ts` set `isStaticDom: true` */
-  isStaticDom?: boolean;
   /** Called to render or refresh the panel contents */
   render?: (ctx: SidebarPanelRenderContext) => void | (() => void);
   onActivate?: () => void;
@@ -211,8 +232,6 @@ export interface BottomDockTabExtension {
   icon: IconName | string;
   order?: number;
   badgeCount?: (snapshot: WorkbenchSnapshot) => number | string | null;
-  /** Built-in tabs (`timeline`, `what-if`) with existing static DOM set `isStaticDom: true` */
-  isStaticDom?: boolean;
   /** Layer 1 right-side compact status summary */
   resolveSummary?: (snapshot: WorkbenchSnapshot, lang: "zh" | "en") => BottomDockSummaryData | null;
   /** Layer 2 (`66px` height) interactive control bar mount */
@@ -234,8 +253,6 @@ export interface RightDrawerTabExtension {
   icon: IconName | string;
   order?: number;
   shortcut?: string;
-  /** Built-in tabs (`doc`, `agent`) with existing static DOM set `isStaticDom: true` */
-  isStaticDom?: boolean;
   /** Optional contextual action bar rendered inside `.drawer-head-actions[data-for="<id>"]` */
   renderHeaderActions?: (
     container: HTMLElement,
@@ -595,7 +612,7 @@ export interface KeystavePluginDefinition {
   deactivate?(): void | Promise<void>;
 }
 
-/** SDK helper for authoring built-in or third-party plugins */
+/** Typed identity helper for authoring bundled plugins */
 export function defineKeystavePlugin(def: KeystavePluginDefinition): KeystavePluginDefinition {
   return def;
 }
@@ -607,19 +624,7 @@ export function defineKeystavePlugin(def: KeystavePluginDefinition): KeystavePlu
 export const PLUGIN_REGISTRY_STORAGE_KEY = "keystave_plugin_registry_v1";
 
 export interface PersistedPluginRegistryState {
-  thirdPartyEnabled: boolean;
   enabledMap: Record<string, boolean>;
-  installedThirdPartyUrls: Array<{
-    id: string;
-    url: string;
-    name: string;
-    version: string;
-    description: string;
-    author?: string;
-    slots: PluginSlotKind[];
-    cachedSource?: string;
-    installedAt: string;
-  }>;
 }
 
 export interface InstalledPluginRecord {
@@ -628,8 +633,6 @@ export interface InstalledPluginRecord {
   active: boolean;
   state: PluginLifecycleState;
   trustTier: PluginTrustTier;
-  sourceUrl?: string;
-  cachedSource?: string;
   error?: string | null;
 }
 

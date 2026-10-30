@@ -6,7 +6,6 @@ import {
   PLUGIN_REGISTRY_STORAGE_KEY,
   type PersistedPluginRegistryState,
   type PluginScopedStorage,
-  resolveLocalizedText,
 } from "./pluginContracts.ts";
 import { clearRiskAssessmentMemoCache } from "./vaultGraphIndex.ts";
 
@@ -23,76 +22,30 @@ export class PluginPersistenceStore {
         const raw = localStorage.getItem(PLUGIN_REGISTRY_STORAGE_KEY);
         if (raw) {
           const parsed = JSON.parse(raw) as Partial<PersistedPluginRegistryState>;
-          return {
-            thirdPartyEnabled: Boolean(parsed.thirdPartyEnabled),
-            enabledMap: parsed.enabledMap ?? {},
-            installedThirdPartyUrls: Array.isArray(parsed.installedThirdPartyUrls)
-              ? parsed.installedThirdPartyUrls
-              : [],
-          };
+          return { enabledMap: parsed.enabledMap ?? {} };
         }
       }
     } catch {
       // Ignore storage read errors
     }
-    return {
-      thirdPartyEnabled: false,
-      enabledMap: {},
-      installedThirdPartyUrls: [],
-    };
+    return { enabledMap: {} };
   }
 
-  savePersistedState(
-    thirdPartyEnabled: boolean,
-    plugins: ReadonlyMap<string, InstalledPluginRecord>,
-  ): void {
+  /**
+   * Persists each plugin's enabled flag. Rewriting the whole payload also drops fields from the
+   * retired third-party loader (`thirdPartyEnabled`, `installedThirdPartyUrls` with cached code).
+   */
+  savePersistedState(plugins: ReadonlyMap<string, InstalledPluginRecord>): void {
     try {
       if (typeof localStorage === "undefined") return;
-      const prev = this.loadPersistedState();
-      const enabledMap: Record<string, boolean> = { ...prev.enabledMap };
-      const installedThirdPartyUrls: PersistedPluginRegistryState["installedThirdPartyUrls"] = [];
-
+      const enabledMap: Record<string, boolean> = { ...this.loadPersistedState().enabledMap };
       for (const [id, rec] of plugins.entries()) {
         enabledMap[id] = rec.enabled;
-        if (rec.trustTier === "third-party" && rec.sourceUrl) {
-          const existing = prev.installedThirdPartyUrls.find((item) => item.id === id);
-          installedThirdPartyUrls.push({
-            id,
-            url: rec.sourceUrl,
-            name: resolveLocalizedText(rec.definition.manifest.name, "zh"),
-            version: rec.definition.manifest.version,
-            description: resolveLocalizedText(rec.definition.manifest.description, "zh"),
-            author: rec.definition.manifest.author,
-            slots: rec.definition.manifest.slots,
-            cachedSource: rec.cachedSource ?? existing?.cachedSource,
-            installedAt: existing?.installedAt ?? new Date().toISOString().slice(0, 10),
-          });
-        }
       }
-
-      const payload: PersistedPluginRegistryState = {
-        thirdPartyEnabled,
-        enabledMap,
-        installedThirdPartyUrls,
-      };
+      const payload: PersistedPluginRegistryState = { enabledMap };
       localStorage.setItem(PLUGIN_REGISTRY_STORAGE_KEY, JSON.stringify(payload));
     } catch {
       // Ignore storage write errors
-    }
-  }
-
-  removePersistedPluginEntry(pluginId: string): void {
-    try {
-      if (typeof localStorage !== "undefined") {
-        const state = this.loadPersistedState();
-        state.installedThirdPartyUrls = state.installedThirdPartyUrls.filter(
-          (item) => item.id !== pluginId,
-        );
-        delete state.enabledMap[pluginId];
-        localStorage.setItem(PLUGIN_REGISTRY_STORAGE_KEY, JSON.stringify(state));
-      }
-    } catch {
-      // Ignore storage errors
     }
   }
 
@@ -136,26 +89,6 @@ export class PluginPersistenceStore {
         }
       },
     };
-  }
-
-  purgePluginStorage(pluginId: string): void {
-    this.settingListeners.delete(pluginId);
-    try {
-      if (typeof localStorage === "undefined") return;
-      const prefix = `keystave_plugin_kv::${pluginId}::`;
-      const keysToRemove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.startsWith(prefix)) {
-          keysToRemove.push(k);
-        }
-      }
-      for (const k of keysToRemove) {
-        localStorage.removeItem(k);
-      }
-    } catch {
-      // Ignore storage errors
-    }
   }
 
   getPluginSetting<T = unknown>(

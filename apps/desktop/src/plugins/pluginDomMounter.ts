@@ -1,6 +1,7 @@
 import { Icons } from "../icons.ts";
 import type { WorkbenchSnapshot } from "../types.ts";
 import {
+  CORE_STATIC_TABS,
   type BottomDockSummaryData,
   type PluginHostEnvironment,
   type SidebarListGroupSpec,
@@ -127,8 +128,7 @@ export class PluginDomMounter {
       document.getElementById("obsidian-editor-pane")?.getAttribute("data-right-view") ?? "doc";
 
     // 1. Refresh dynamic sidebar panels (lazy render: only when visible or never rendered yet)
-    for (const { pluginId, ext } of this.slots.sidebarTabs.values()) {
-      if (ext.isStaticDom) continue;
+    for (const { pluginId, ext } of this.slots.map("sidebar.tab").values()) {
       const actionsWrap = document.getElementById(`sidebar-plugin-actions-${ext.id}`);
       if (actionsWrap) {
         for (const act of ext.headerActions ?? []) {
@@ -159,8 +159,7 @@ export class PluginDomMounter {
     }
 
     // 2. Refresh dynamic bottom dock summaries & panels
-    for (const { pluginId, ext } of this.slots.bottomDockTabs.values()) {
-      if (ext.isStaticDom) continue;
+    for (const { pluginId, ext } of this.slots.map("bottomDock.tab").values()) {
       const badgeEl = document.getElementById(`bottom-dock-badge-${ext.id}`);
       if (badgeEl && ext.badgeCount) {
         try {
@@ -214,8 +213,7 @@ export class PluginDomMounter {
     }
 
     // 3. Refresh dynamic right drawer views & headers
-    for (const { pluginId, ext } of this.slots.rightDrawerTabs.values()) {
-      if (ext.isStaticDom) continue;
+    for (const { pluginId, ext } of this.slots.map("rightDrawer.tab").values()) {
       const panelKey = `drawer:${ext.id}`;
       const isVisible = activeDrawerAttr === ext.id;
       const neverRendered = !this.lastRenderedPanelSignatures.has(panelKey);
@@ -286,19 +284,18 @@ export class PluginDomMounter {
     if (!ribbonEl || !sidebarEl) return;
 
     const spacerEl = ribbonEl.querySelector<HTMLElement>('div[style*="margin-top:auto"]');
-    const sortedTabs = Array.from(this.slots.sidebarTabs.values()).sort(
+    const sortedTabs = Array.from(this.slots.map("sidebar.tab").values()).sort(
       (a, b) => (a.ext.order ?? 50) - (b.ext.order ?? 50),
     );
 
+    for (const core of CORE_STATIC_TABS["sidebar.tab"]) {
+      const staticBtn = ribbonEl.querySelector<HTMLElement>(
+        `[data-ribbon-tab="${core.id}"], [data-sidebar-tab="${core.id}"]`,
+      );
+      if (staticBtn) staticBtn.dataset.tabOrder = String(core.order);
+    }
     for (const { pluginId, ext } of sortedTabs) {
       const orderVal = ext.order ?? 50;
-      if (ext.isStaticDom) {
-        const staticBtn = ribbonEl.querySelector<HTMLElement>(
-          `[data-ribbon-tab="${ext.id}"], [data-sidebar-tab="${ext.id}"]`,
-        );
-        if (staticBtn) staticBtn.dataset.tabOrder = String(orderVal);
-        continue;
-      }
       const titleText = resolveLocalizedText(ext.title, lang);
 
       let btn = ribbonEl.querySelector<HTMLElement>(
@@ -539,7 +536,7 @@ export class PluginDomMounter {
 
           card.addEventListener("click", () => {
             if (item.onClick) {
-              const ownerId = pluginId ?? this.slots.sidebarTabs.get(ext.id)?.pluginId;
+              const ownerId = pluginId ?? this.slots.map("sidebar.tab").get(ext.id)?.pluginId;
               this.invokeSafeCallback(ownerId, "sidebar.tab", () => item.onClick!());
               return;
             }
@@ -585,7 +582,7 @@ export class PluginDomMounter {
         }),
       );
     } catch (err) {
-      const ownerId = pluginId ?? this.slots.sidebarTabs.get(ext.id)?.pluginId;
+      const ownerId = pluginId ?? this.slots.map("sidebar.tab").get(ext.id)?.pluginId;
       if (ownerId) {
         this.onPluginError?.(ownerId, "sidebar.tab", err);
       }
@@ -620,10 +617,10 @@ export class PluginDomMounter {
     const existingBtns = sidebarEl.querySelectorAll<HTMLButtonElement>(
       ".ks-plugin-sidebar-hdr-btn",
     );
-    const activeIds = new Set(this.slots.sidebarHeaderActions.keys());
+    const activeIds = new Set(this.slots.map("sidebar.headerAction").keys());
     existingBtns.forEach((b) => {
       const id = b.dataset.sidebarHdrActionId;
-      const spec = id ? this.slots.sidebarHeaderActions.get(id)?.ext : undefined;
+      const spec = id ? this.slots.map("sidebar.headerAction").get(id)?.ext : undefined;
       const parentPanel = b.closest<HTMLElement>(".sidebar-tab-panel[data-tab-panel]");
       if (
         !id ||
@@ -634,7 +631,7 @@ export class PluginDomMounter {
       }
     });
 
-    for (const { pluginId, ext } of this.slots.sidebarHeaderActions.values()) {
+    for (const { pluginId, ext } of this.slots.map("sidebar.headerAction").values()) {
       const targetTabId = ext.targetTabId || "docs";
       const targetPanel = sidebarEl.querySelector<HTMLElement>(
         `.sidebar-tab-panel[data-tab-panel="${targetTabId}"]`,
@@ -691,17 +688,16 @@ export class PluginDomMounter {
     const innerDrawerEl =
       drawerEl.querySelector<HTMLElement>(".aeon-dock-layer-content-inner") ?? drawerEl;
 
-    const sortedTabs = Array.from(this.slots.bottomDockTabs.values()).sort(
+    const sortedTabs = Array.from(this.slots.map("bottomDock.tab").values()).sort(
       (a, b) => (a.ext.order ?? 50) - (b.ext.order ?? 50),
     );
 
+    for (const core of CORE_STATIC_TABS["bottomDock.tab"]) {
+      const staticBtn = tabsEl.querySelector<HTMLElement>(`[data-bottom-dock-tab="${core.id}"]`);
+      if (staticBtn) staticBtn.dataset.tabOrder = String(core.order);
+    }
     for (const { pluginId, ext } of sortedTabs) {
       const orderVal = ext.order ?? 50;
-      if (ext.isStaticDom) {
-        const staticBtn = tabsEl.querySelector<HTMLElement>(`[data-bottom-dock-tab="${ext.id}"]`);
-        if (staticBtn) staticBtn.dataset.tabOrder = String(orderVal);
-        continue;
-      }
       const titleText = resolveLocalizedText(ext.title, lang);
 
       let tabBtn = tabsEl.querySelector<HTMLButtonElement>(
@@ -848,19 +844,18 @@ export class PluginDomMounter {
     );
     if (!segEl || !headEl || !bodyEl) return;
 
-    const sortedTabs = Array.from(this.slots.rightDrawerTabs.values()).sort(
+    const sortedTabs = Array.from(this.slots.map("rightDrawer.tab").values()).sort(
       (a, b) => (a.ext.order ?? 50) - (b.ext.order ?? 50),
     );
 
+    for (const core of CORE_STATIC_TABS["rightDrawer.tab"]) {
+      const staticBtn = segEl.querySelector<HTMLElement>(
+        `.drawer-seg-btn[data-right-view-btn="${core.id}"]`,
+      );
+      if (staticBtn) staticBtn.dataset.tabOrder = String(core.order);
+    }
     for (const { pluginId, ext } of sortedTabs) {
       const orderVal = ext.order ?? 50;
-      if (ext.isStaticDom) {
-        const staticBtn = segEl.querySelector<HTMLElement>(
-          `.drawer-seg-btn[data-right-view-btn="${ext.id}"]`,
-        );
-        if (staticBtn) staticBtn.dataset.tabOrder = String(orderVal);
-        continue;
-      }
       const titleText = resolveLocalizedText(ext.title, lang);
 
       let segBtn = segEl.querySelector<HTMLButtonElement>(
@@ -967,14 +962,14 @@ export class PluginDomMounter {
     const existingBtns = docActionsBar.querySelectorAll<HTMLButtonElement>(
       ".ks-plugin-doc-hdr-btn",
     );
-    const activeIds = new Set(this.slots.docHeaderActions.keys());
+    const activeIds = new Set(this.slots.map("editor.headerAction").keys());
     existingBtns.forEach((b) => {
       if (!b.dataset.docHdrActionId || !activeIds.has(b.dataset.docHdrActionId)) {
         b.remove();
       }
     });
 
-    for (const { pluginId, ext } of this.slots.docHeaderActions.values()) {
+    for (const { pluginId, ext } of this.slots.map("editor.headerAction").values()) {
       let btn = docActionsBar.querySelector<HTMLButtonElement>(
         `.ks-plugin-doc-hdr-btn[data-doc-hdr-action-id="${ext.id}"]`,
       );
@@ -1004,7 +999,7 @@ export class PluginDomMounter {
   }
 
   private syncCanvasLayoutDomSlots(lang: "zh" | "en"): void {
-    const activeIds = new Set(this.slots.layoutAlgorithms.keys());
+    const activeIds = new Set(this.slots.map("canvas.layout").keys());
     const layoutMenu = document.getElementById("layout-droplist-menu");
     if (layoutMenu) {
       const existingBtns = layoutMenu.querySelectorAll<HTMLButtonElement>(
@@ -1016,7 +1011,7 @@ export class PluginDomMounter {
         }
       });
 
-      for (const { pluginId, ext } of this.slots.layoutAlgorithms.values()) {
+      for (const { pluginId, ext } of this.slots.map("canvas.layout").values()) {
         let btn = layoutMenu.querySelector<HTMLButtonElement>(
           `.ks-plugin-layout-opt-btn[data-layout-opt="${ext.id}"]`,
         );
@@ -1050,7 +1045,7 @@ export class PluginDomMounter {
         }
       });
 
-      for (const { pluginId, ext } of this.slots.layoutAlgorithms.values()) {
+      for (const { pluginId, ext } of this.slots.map("canvas.layout").values()) {
         let opt = settingsLayoutSelect.querySelector<HTMLOptionElement>(
           `option[data-plugin-slot="true"][value="${ext.id}"]`,
         );
@@ -1080,14 +1075,14 @@ export class PluginDomMounter {
     const existingBtns = toolbarRight.querySelectorAll<HTMLButtonElement>(
       ".ks-plugin-toolbar-btn",
     );
-    const activeIds = new Set(this.slots.canvasToolbarItems.keys());
+    const activeIds = new Set(this.slots.map("canvas.toolbar").keys());
     existingBtns.forEach((b) => {
       if (!b.dataset.toolbarItemId || !activeIds.has(b.dataset.toolbarItemId)) {
         b.remove();
       }
     });
 
-    for (const { pluginId, ext } of this.slots.canvasToolbarItems.values()) {
+    for (const { pluginId, ext } of this.slots.map("canvas.toolbar").values()) {
       let btn = toolbarRight.querySelector<HTMLButtonElement>(
         `.ks-plugin-toolbar-btn[data-toolbar-item-id="${ext.id}"]`,
       );

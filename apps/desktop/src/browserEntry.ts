@@ -22,7 +22,6 @@ import {
   type CanvasCardActionChipResult,
   type PluginHostEnvironment,
   KeystavePluginHost,
-  createBuiltinCorePlugins,
   createRiskRadarExtensionPlugin,
   formatPluginAgentMarkdownToHtml,
   resolveLocalizedText,
@@ -541,11 +540,8 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "settings.tabMcp": "MCP 接入 (推荐)",
     "settings.tabByok": "内置模型 (BYOK)",
     "settings.tabPlugins": "插件扩展",
-    "settings.pluginsThirdPartyTitle": "插件扩展架构与第三方插件加载",
-    "settings.pluginsThirdPartyDesc": "基于微内核槽位架构，支持扩展左侧栏、底部栏、右侧抽屉、画布联动、编辑器语法及 AI 技能；开启开关后可从指定 URL 动态加载第三方插件",
-    "settings.pluginsEnableThirdParty": "允许加载第三方插件",
-    "settings.pluginsInstallFromUrl": "从链接加载并安装",
-    "settings.pluginsQuickPresets": "官方示例链接：",
+    "settings.pluginsTitle": "内置插件",
+    "settings.pluginsDesc": "随应用打包的扩展模块，可按需启用或停用，并调整各自参数。",
     "settings.groupGeneral": "外观与语言",
     "settings.groupGeneralDesc": "调整应用界面语言与画布整体主题",
     "settings.groupSandbox": "画布与视图偏好",
@@ -1005,11 +1001,8 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     "settings.tabMcp": "MCP Integration (Recommended)",
     "settings.tabByok": "Built-in Model (BYOK)",
     "settings.tabPlugins": "Plugins",
-    "settings.pluginsThirdPartyTitle": "Plugin-First Architecture & Third-Party Extensions",
-    "settings.pluginsThirdPartyDesc": "Extend left sidebar, bottom dock, right drawer, canvas linkage, editor tokens, and AI tools; enable the toggle to dynamically load plugins from any URL",
-    "settings.pluginsEnableThirdParty": "Allow Third-Party Plugins",
-    "settings.pluginsInstallFromUrl": "Load & Install from URL",
-    "settings.pluginsQuickPresets": "Sample URLs:",
+    "settings.pluginsTitle": "Bundled Plugins",
+    "settings.pluginsDesc": "Extension modules shipped with the app; enable, disable, or tune each one.",
     "settings.groupGeneral": "Appearance & Language",
     "settings.groupGeneralDesc": "Customize interface language and overall canvas theme",
     "settings.groupSandbox": "Canvas & View Defaults",
@@ -3061,7 +3054,7 @@ export function applyPersistedCanvasViewportState(
       state.layoutAlgo === "chronological" ||
       state.layoutAlgo === "radial_hub" ||
       state.layoutAlgo === "compact_matrix" ||
-      Boolean(pluginHost?.layoutAlgorithms.has(state.layoutAlgo))
+      Boolean(pluginHost?.slots.map("canvas.layout").has(state.layoutAlgo))
     ) {
       activeLayoutAlgo = state.layoutAlgo;
       pendingPersistedPluginLayoutAlgo = null;
@@ -6511,7 +6504,7 @@ function renderProjectOverviewDrawer(forceRebuild = false) {
     SNAP.overview.falsified_nodes,
     SNAP.scene.nodes.length,
     SNAP.scene.edges.length,
-    pluginHost?.overviewKpis.size ?? 0,
+    pluginHost?.slots.map("overview.kpi").size ?? 0,
     pluginHost?.getRegistryVersion() ?? 0,
   ].join("::");
 
@@ -6816,7 +6809,7 @@ export function getLayoutDisplayLabel(algo: LayoutAlgorithmId): string {
   if (isBuiltinLayoutAlgo(algo)) {
     return t(getLayoutI18nKey(algo));
   }
-  const pluginExt = pluginHost?.layoutAlgorithms.get(algo)?.ext;
+  const pluginExt = pluginHost?.slots.map("canvas.layout").get(algo)?.ext;
   if (pluginExt) {
     return resolveLocalizedText(pluginExt.label, currentLang);
   }
@@ -6827,7 +6820,7 @@ function getLayoutShortBadge(algo: LayoutAlgorithmId): string {
   if (isBuiltinLayoutAlgo(algo)) {
     return t(`layout.short.${algo}`).toUpperCase();
   }
-  const pluginExt = pluginHost?.layoutAlgorithms.get(algo)?.ext;
+  const pluginExt = pluginHost?.slots.map("canvas.layout").get(algo)?.ext;
   if (pluginExt) {
     return resolveLocalizedText(pluginExt.label, currentLang).toUpperCase();
   }
@@ -7164,7 +7157,7 @@ export function cycleSpatialLayoutAlgorithm(): LayoutAlgorithmId {
     "radial_hub",
     "compact_matrix",
   ];
-  const pluginOrder = pluginHost ? Array.from(pluginHost.layoutAlgorithms.keys()) : [];
+  const pluginOrder = pluginHost ? Array.from(pluginHost.slots.map("canvas.layout").keys()) : [];
   const order: LayoutAlgorithmId[] = [
     ...builtinOrder,
     ...pluginOrder.filter((id) => !builtinOrder.includes(id)),
@@ -8949,7 +8942,7 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
     const seenSlashKeys = new Set<string>(
       builtins.map((b) => b.label.replace(/^\//, "").toLowerCase()),
     );
-    for (const [cmdKey, entry] of pluginHost.slashCommands.entries()) {
+    for (const [cmdKey, entry] of pluginHost.slots.map("agent.slashCommand").entries()) {
       const cleanKey = cmdKey.replace(/^\//, "");
       seenSlashKeys.add(cleanKey.toLowerCase());
       if (!q || cleanKey.toLowerCase().startsWith(q)) {
@@ -8973,7 +8966,7 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
         });
       }
     }
-    for (const [toolName, entry] of pluginHost.agentTools.entries()) {
+    for (const [toolName, entry] of pluginHost.slots.map("agent.tool").entries()) {
       const cleanTool = toolName.replace(/^\//, "");
       if (seenSlashKeys.has(cleanTool.toLowerCase())) continue;
       const desc =
@@ -9003,7 +8996,7 @@ export function buildSlashPopoverItems(query: string): AgentPopoverItem[] {
         });
       }
     }
-    for (const [cmdId, entry] of pluginHost.commands.entries()) {
+    for (const [cmdId, entry] of pluginHost.slots.map("command").entries()) {
       const title =
         typeof entry.ext.title === "object"
           ? (currentLang === "zh" ? entry.ext.title.zh : entry.ext.title.en)
@@ -9230,7 +9223,7 @@ async function submitAgentPrompt(rawText: string, override: AgentIntent | null =
           });
           return;
         }
-      } else if (pluginHost.agentTools.has(token)) {
+      } else if (pluginHost.slots.map("agent.tool").has(token)) {
         const toolResult = await pluginHost.executeAgentTool(token, {
           node_id: remainder,
           query: remainder,
@@ -9253,7 +9246,7 @@ async function submitAgentPrompt(rawText: string, override: AgentIntent | null =
           });
           return;
         }
-      } else if (pluginHost.commands.has(tokenWithSlash.slice(1))) {
+      } else if (pluginHost.slots.map("command").has(tokenWithSlash.slice(1))) {
         const cmdId = tokenWithSlash.slice(1);
         const ok = pluginHost.executeCommand(cmdId);
         if (ok) {
@@ -10305,39 +10298,6 @@ function setActiveSettingsTab(tab: SettingsModalTabId) {
 export function renderSettingsPluginsManager() {
   if (!pluginHost) return;
   const listEl = document.getElementById("plugins-installed-list") || document.getElementById("settings-plugins-list");
-  const toggleBtn = document.getElementById("plugins-third-party-toggle-btn");
-  const toggleLabel = document.getElementById("plugins-third-party-toggle-label");
-  const statusBadge = document.getElementById("plugins-third-party-status-badge");
-  const statusText = document.getElementById("plugins-third-party-status-text");
-  const urlLoaderBar = document.getElementById("plugins-url-loader-bar");
-  const tpEnabled = pluginHost.isThirdPartyEnabled();
-
-  if (toggleBtn) {
-    toggleBtn.classList.toggle("active", tpEnabled);
-    toggleBtn.classList.toggle("is-enabled", tpEnabled);
-    toggleBtn.setAttribute("aria-pressed", tpEnabled ? "true" : "false");
-  }
-  if (toggleLabel) {
-    toggleLabel.textContent = tpEnabled
-      ? currentLang === "zh"
-        ? "已开启第三方插件加载"
-        : "Third-party plugins allowed"
-      : currentLang === "zh"
-        ? "未开启第三方插件加载"
-        : "Third-party plugins disabled";
-  }
-  if (statusBadge) {
-    statusBadge.classList.toggle("is-active", tpEnabled);
-  }
-  if (statusText) {
-    statusText.textContent = tpEnabled
-      ? currentLang === "zh" ? "已开启" : "Active"
-      : currentLang === "zh" ? "已关闭" : "Disabled";
-  }
-  if (urlLoaderBar) {
-    urlLoaderBar.setAttribute("data-third-party-ready", tpEnabled ? "true" : "false");
-  }
-
   if (!listEl) return;
   const plugins = pluginHost.getInstalledPlugins();
   const zh = currentLang === "zh";
@@ -10347,16 +10307,12 @@ export function renderSettingsPluginsManager() {
       const def = record.definition.manifest;
       const isEnabled = record.enabled;
       const isBuiltin = record.trustTier === "builtin";
-      const isOfficial = record.trustTier === "official";
-      const isUrlPlugin = Boolean(record.sourceUrl);
       const name = resolveLocalizedText(def.name, currentLang === "en" ? "en" : "zh");
       const desc = resolveLocalizedText(def.description, currentLang === "en" ? "en" : "zh");
 
       const typeBadge = isBuiltin
         ? `<span class="ks-plugin-tier-badge plugin-type-badge builtin">${zh ? "内置核心" : "BUILTIN"}</span>`
-        : isOfficial
-          ? `<span class="ks-plugin-tier-badge plugin-type-badge official">${zh ? "官方扩展" : "OFFICIAL"}</span>`
-          : `<span class="ks-plugin-tier-badge plugin-type-badge third-party">${zh ? "第三方 URL" : "EXTERNAL"}</span>`;
+        : `<span class="ks-plugin-tier-badge plugin-type-badge official">${zh ? "官方扩展" : "OFFICIAL"}</span>`;
 
       const slots = (def.slots ?? [])
         .map((s) => `<span class="ks-plugin-slot-pill plugin-slot-pill">${escapeHtml(s)}</span>`)
@@ -10378,17 +10334,10 @@ export function renderSettingsPluginsManager() {
             ${isEnabled ? (zh ? "已启用" : "Enabled") : (zh ? "已停用" : "Disabled")}
           </button>`;
 
-      const canReloadOrRetry =
-        isUrlPlugin || record.state === "circuit-broken" || record.state === "error";
-      const reloadBtnHtml = canReloadOrRetry
-        ? `<button type="button" class="ks-btn plugin-ctrl-btn" data-plugin-reload="${escapeHtml(def.id)}" title="${isUrlPlugin ? (zh ? "从链接重新拉取加载" : "Reload from URL") : (zh ? "重新激活插件" : "Retry activation")}">
-            ${isUrlPlugin ? (zh ? "重新拉取" : "Reload") : (zh ? "重载恢复" : "Retry")}
-          </button>`
-        : "";
-
-      const uninstallBtnHtml = isUrlPlugin || (!isBuiltin && !isOfficial)
-        ? `<button type="button" class="ks-btn plugin-ctrl-btn danger" data-plugin-uninstall="${escapeHtml(def.id)}" title="${zh ? "卸载此插件" : "Uninstall"}">
-            ${zh ? "卸载" : "Remove"}
+      const canRetry = record.state === "circuit-broken" || record.state === "error";
+      const reloadBtnHtml = canRetry
+        ? `<button type="button" class="ks-btn plugin-ctrl-btn" data-plugin-reload="${escapeHtml(def.id)}" title="${zh ? "重新激活插件" : "Retry activation"}">
+            ${zh ? "重载恢复" : "Retry"}
           </button>`
         : "";
 
@@ -10410,8 +10359,8 @@ export function renderSettingsPluginsManager() {
             : "";
       const errorBannerHtml = hasError
         ? `<div class="ks-plugin-card-error" data-plugin-error="${escapeHtml(def.id)}">${escapeHtml(record.error ?? "")}</div>`
-        : isStandby && record.trustTier === "third-party" && !tpEnabled
-          ? `<div class="ks-plugin-card-standby" data-plugin-standby="${escapeHtml(def.id)}">${zh ? "已配置启用 · 需开启上方「允许加载第三方插件」总开关后挂载" : "Enabled · Turn on 'Allow Third-Party Plugins' above to activate"}</div>`
+        : isStandby
+          ? `<div class="ks-plugin-card-standby" data-plugin-standby="${escapeHtml(def.id)}">${zh ? "已启用 · 等待依赖插件激活后自动挂载" : "Enabled · Activates once its dependencies are active"}</div>`
           : "";
 
       const settingsSchema = def.settingsSchema ?? [];
@@ -10478,7 +10427,6 @@ export function renderSettingsPluginsManager() {
           <div class="ks-plugin-card-actions plugin-item-actions">
             ${toggleActionHtml}
             ${reloadBtnHtml}
-            ${uninstallBtnHtml}
           </div>
         </div>
         <div class="ks-plugin-card-desc plugin-desc">${escapeHtml(desc)}</div>
@@ -10522,25 +10470,13 @@ export function renderSettingsPluginsManager() {
       ev.stopPropagation();
       const pid = btn.dataset.pluginReload;
       if (!pid || !pluginHost) return;
-      showToast(zh ? `正在重新拉取插件...` : `Reloading plugin...`, "PLUGIN");
       const ok = await pluginHost.reloadPlugin(pid);
       renderSettingsPluginsManager();
       if (ok) {
-        showToast(zh ? `插件重新拉取成功: ${pid}` : `Plugin reloaded: ${pid}`, "PLUGIN");
+        showToast(zh ? `插件已重新激活: ${pid}` : `Plugin reactivated: ${pid}`, "PLUGIN");
       } else {
-        showToast(zh ? `重新拉取失败` : `Failed to reload plugin`, "ERROR");
+        showToast(pluginHost.getPlugin(pid)?.error || (zh ? `重新激活失败` : `Failed to reactivate plugin`), "ERROR");
       }
-    };
-  });
-
-  listEl.querySelectorAll<HTMLElement>("[data-plugin-uninstall]").forEach((btn) => {
-    btn.onclick = async (ev) => {
-      ev.stopPropagation();
-      const pid = btn.dataset.pluginUninstall;
-      if (!pid || !pluginHost) return;
-      await pluginHost.uninstallPlugin(pid);
-      renderSettingsPluginsManager();
-      showToast(zh ? `已卸载插件 ${pid}` : `Uninstalled ${pid}`, "PLUGIN");
     };
   });
 
@@ -10580,65 +10516,6 @@ export function renderSettingsPluginsManager() {
   });
 }
 
-export function initSettingsPluginsInteractions() {
-  const toggleBtn = document.getElementById("plugins-third-party-toggle-btn");
-  if (toggleBtn) {
-    toggleBtn.addEventListener("click", async () => {
-      if (!pluginHost) return;
-      const next = !pluginHost.isThirdPartyEnabled();
-      await pluginHost.setThirdPartyEnabled(next);
-      renderSettingsPluginsManager();
-      showToast(
-        next
-          ? (currentLang === "zh" ? "已允许第三方插件加载" : "Third-party plugins allowed")
-          : (currentLang === "zh" ? "已禁用第三方插件加载" : "Third-party plugins disabled"),
-        "PLUGIN",
-      );
-    });
-  }
-
-  const installBtn = document.getElementById("plugin-install-url-btn");
-  const installInput = document.getElementById("plugin-install-url-input") as HTMLInputElement | null;
-  if (installBtn && installInput) {
-    installBtn.addEventListener("click", async () => {
-      if (!pluginHost) return;
-      const url = installInput.value.trim();
-      if (!url) {
-        showToast(currentLang === "zh" ? "请输入插件脚本 URL" : "Please enter plugin script URL", "ERROR");
-        return;
-      }
-      installBtn.setAttribute("disabled", "true");
-      showToast(currentLang === "zh" ? `正在拉取并挂载插件: ${url}` : `Fetching & mounting plugin: ${url}`, "PLUGIN");
-      try {
-        const record = await pluginHost.loadPluginFromUrl(url);
-        installBtn.removeAttribute("disabled");
-        installInput.value = "";
-        renderSettingsPluginsManager();
-        showToast(
-          currentLang === "zh"
-            ? `第三方插件安装成功: ${record.definition.manifest.id}`
-            : `Plugin installed successfully: ${record.definition.manifest.id}`,
-          "PLUGIN",
-        );
-      } catch (err) {
-        installBtn.removeAttribute("disabled");
-        renderSettingsPluginsManager();
-        showToast(String(err instanceof Error ? err.message : err), "ERROR");
-      }
-    });
-  }
-
-  document.querySelectorAll<HTMLElement>("[data-preset-plugin-url]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const url = btn.dataset.presetPluginUrl;
-      if (url && installInput) {
-        installInput.value = url;
-        installInput.focus();
-      }
-    });
-  });
-}
-
 export function getNodeTemporalPulseState(
   nodeId: string,
   branchId?: string,
@@ -10658,7 +10535,7 @@ export function getNodeTemporalPulseState(
 function syncPluginAgentToolsToPiRuntime() {
   if (!pluginHost) return;
   const lang = currentLang === "en" ? "en" : "zh";
-  const specs = Array.from(pluginHost.agentTools.values()).map(({ ext }) => ({
+  const specs = Array.from(pluginHost.slots.map("agent.tool").values()).map(({ ext }) => ({
     name: ext.name,
     description: resolveLocalizedText(ext.description, lang),
     execute: async (params: Record<string, unknown>) => {
@@ -10900,13 +10777,13 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
         canonicalSpatialLayoutCache.clear();
         if (
           pendingPersistedPluginLayoutAlgo &&
-          pluginHost.layoutAlgorithms.has(pendingPersistedPluginLayoutAlgo)
+          pluginHost.slots.map("canvas.layout").has(pendingPersistedPluginLayoutAlgo)
         ) {
           activeLayoutAlgo = pendingPersistedPluginLayoutAlgo;
           pendingPersistedPluginLayoutAlgo = null;
         } else if (
           !isBuiltinLayoutAlgo(activeLayoutAlgo) &&
-          !pluginHost.layoutAlgorithms.has(activeLayoutAlgo)
+          !pluginHost.slots.map("canvas.layout").has(activeLayoutAlgo)
         ) {
           setSpatialLayoutAlgorithm("dag_layered", false);
         }
@@ -10933,10 +10810,9 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
 
   const host = new KeystavePluginHost(env);
   pluginHost = host;
-  host.exposeGlobalPluginSdk();
 
-  // Batch-register builtin core plugins + official extension plugins synchronously
-  host.registerBuiltinPlugins([...createBuiltinCorePlugins(), createRiskRadarExtensionPlugin()]);
+  // Bundled plugins activate synchronously so the first HUD render already sees their slots
+  host.registerBuiltinPlugins([createRiskRadarExtensionPlugin()]);
 
   // Hook dynamic editor tokens and Pi Agent tools
   syncPluginAgentToolsToPiRuntime();
@@ -10944,20 +10820,6 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
   if (editorView) {
     editorView.dispatch({ effects: refreshDynamicTokensEffect.of(Date.now()) });
   }
-
-  // Restore persisted third-party plugins asynchronously
-  void host.restorePersistedThirdPartyPlugins().then(() => {
-    host.syncDynamicDomSlots();
-    syncUnifiedToolbarDropdownUi();
-    syncPluginAgentToolsToPiRuntime();
-    setDynamicEditorTokenRules(host.getDynamicEditorTokenRules());
-    if (editorView) {
-      editorView.dispatch({ effects: refreshDynamicTokensEffect.of(Date.now()) });
-    }
-    if (typeof document !== "undefined") {
-      renderSettingsPluginsManager();
-    }
-  });
 
   return host;
 }
@@ -24125,7 +23987,6 @@ if (typeof window !== "undefined") {
   initCustomSelectsAndMenuHoverTransitions();
   initSystemTrayAndLightweightInteractions();
   initKeystavePluginSystem();
-  initSettingsPluginsInteractions();
   loadRightDrawerStateFromStorage();
 
   // A narrower window can shrink the drag ceiling below the stored width — re-clamp on resize.

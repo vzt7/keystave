@@ -1,0 +1,389 @@
+// 3D territory islands: depth-sorted layout, hit boxes, captions and what-if swimlanes.
+import { computeNodeBranchFocusProfile } from "../../../diffAndWhatIf.ts";
+import { wb } from "../../core/state.ts";
+import { formatWhatIfFriendlyName, getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
+import type { TerritoryLayoutInfo } from "../../layout/layoutTypes.ts";
+import { getInterpolatedTerritoryBounds } from "../../layout/projectLayout.ts";
+import type { WorldTerritoryHitBox } from "../canvasTypes.ts";
+import {
+  computeSwimlaneCaptionLayout3D,
+  computeTerritoryCaptionLayout3D,
+  drawMinimalSwimlaneCaption3D,
+  drawMinimalTerritoryCaption3D,
+  type TerritoryCaptionLayout3D,
+} from "../captions3d.ts";
+import { drawLowPolySandboxIsland, drawTerritorySceneProps3D } from "../sandboxProps3d.ts";
+import { getVisibleCanvasCenterX } from "../sceneBounds.ts";
+import type { SandboxGpuPass3D } from "./gpuScene3d.ts";
+import type { SandboxScene3D } from "./scene3d.ts";
+
+/** Projects and depth-sorts territory islands and records their hit boxes. */
+export function layoutSandboxTerritories3D(
+  ctx: CanvasRenderingContext2D,
+  viewportW: number,
+  viewportH: number,
+  activelyDraggedNodeId: string | null,
+  activelyDraggedTerritoryId: string | null,
+  scene: SandboxScene3D,
+) {
+  const { getTerritoryScope, isoProject, rig, selectedCleanId, territoryBounds } = scene;
+  // World-space center of the current visible viewport
+  const viewCenterWorldX = (getVisibleCanvasCenterX(viewportW) - wb.panX) / wb.zoom;
+  const viewCenterWorldY = (viewportH * 0.48 - wb.panY) / wb.zoom;
+
+  // ── Layer 1: Draw True 3D Rounded-Slab Territory Islands (Sorted Back-to-Front by 3D View Depth) ──
+  const nextTerritoryBoxes: WorldTerritoryHitBox[] = [];
+  const preparedTerritories: Array<{
+    tid: string;
+    bnd: {
+      minX: number;
+      minY: number;
+      maxX: number;
+      maxY: number;
+      info: TerritoryLayoutInfo;
+      nodeCount: number;
+      maxNodePresence: number;
+      hasFocusedOrHoveredNode: boolean;
+    };
+    smoothBnd: { minX: number; minY: number; maxX: number; maxY: number };
+    focusAlpha: number;
+    centerDepth: number;
+    isDimmed: boolean;
+    isActiveDoc: boolean;
+    isSelectable: boolean;
+    boxWx: number;
+    boxWy: number;
+    boxWw: number;
+    boxWh: number;
+    clampedMaxX: number;
+    clampedMaxY: number;
+    captionLayout: TerritoryCaptionLayout3D;
+  }> = [];
+
+  for (const [tid, bnd] of territoryBounds.entries()) {
+    if (!Number.isFinite(bnd.minX) || (bnd.nodeCount === 0 && bnd.maxNodePresence < 0.08)) {
+      continue;
+    }
+    const smoothBnd = getInterpolatedTerritoryBounds(
+      `3d::bnd::${tid}`,
+      bnd.minX,
+      bnd.minY,
+      bnd.maxX,
+      bnd.maxY,
+      activelyDraggedTerritoryId === tid || Boolean(activelyDraggedNodeId),
+    );
+    const clampedMaxX = Math.max(smoothBnd.minX + 220, smoothBnd.maxX);
+    const clampedMaxY = Math.max(smoothBnd.minY + 160, smoothBnd.maxY);
+
+    const pNW = isoProject(smoothBnd.minX, smoothBnd.minY, 0);
+    const pNE = isoProject(clampedMaxX, smoothBnd.minY, 0);
+    const pSE = isoProject(clampedMaxX, clampedMaxY, 0);
+    const pSW = isoProject(smoothBnd.minX, clampedMaxY, 0);
+
+    const boxWx = Math.min(pNW.x, pNE.x, pSE.x, pSW.x);
+    const boxWy = Math.min(pNW.y, pNE.y, pSE.y, pSW.y);
+    const boxWw = Math.max(pNW.x, pNE.x, pSE.x, pSW.x) - boxWx;
+    const boxWh = Math.max(pNW.y, pNE.y, pSE.y, pSW.y) - boxWy;
+
+    const captionLayout = computeTerritoryCaptionLayout3D(
+      ctx,
+      smoothBnd.minX,
+      smoothBnd.minY,
+      clampedMaxX,
+      rig,
+      bnd.info.title,
+      bnd.nodeCount,
+    );
+
+    const docScopeState = getTerritoryScope(bnd.info);
+    const isActiveDoc = docScopeState.isActiveDoc;
+    const isTerritorySelectable = docScopeState.isSelectable;
+    const isOtherDocDimmed = docScopeState.isDimmedOtherDoc;
+
+    const centerPt = isoProject(
+      (smoothBnd.minX + clampedMaxX) * 0.5,
+      (smoothBnd.minY + clampedMaxY) * 0.5,
+      0,
+    );
+    const centerDist = Math.hypot(
+      centerPt.x - viewCenterWorldX,
+      centerPt.y - viewCenterWorldY,
+    );
+    const isViewportFocused = centerDist < 520 && wb.zoom >= 0.8;
+    const isTerritoryFocused =
+      !isOtherDocDimmed &&
+      (bnd.hasFocusedOrHoveredNode ||
+        wb.hoveredTerritoryId === tid ||
+        activelyDraggedTerritoryId === tid ||
+        (wb.hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused));
+
+    const prevFocus = wb.territoryFocusAlphaMap.get(`3d::${tid}`) ?? 0.15;
+    const targetFocus = isOtherDocDimmed ? 0.0 : isTerritoryFocused ? 1.0 : isActiveDoc ? 0.25 : 0.0;
+    const focusAlpha = prevFocus + (targetFocus - prevFocus) * 0.16;
+    wb.territoryFocusAlphaMap.set(`3d::${tid}`, focusAlpha);
+
+    preparedTerritories.push({
+      tid,
+      bnd,
+      smoothBnd,
+      focusAlpha,
+      centerDepth: centerPt.depth,
+      isDimmed: isOtherDocDimmed,
+      isActiveDoc,
+      isSelectable: isTerritorySelectable,
+      boxWx,
+      boxWy,
+      boxWw,
+      boxWh,
+      clampedMaxX,
+      clampedMaxY,
+      captionLayout,
+    });
+  }
+
+  // Sort territory islands back-to-front by 3D camera depth (`b.centerDepth - a.centerDepth`)
+  preparedTerritories.sort((a, b) => b.centerDepth - a.centerDepth);
+  for (const t of preparedTerritories) {
+    nextTerritoryBoxes.push({
+      case_id: t.bnd.info.case_id,
+      rel_path: t.bnd.info.rel_path,
+      title: t.bnd.info.title,
+      wx: t.boxWx,
+      wy: t.boxWy,
+      ww: t.boxWw,
+      wh: t.boxWh,
+      headerWx: t.captionLayout.headerWx,
+      headerWy: t.captionLayout.headerWy,
+      headerWw: t.captionLayout.headerWw,
+      headerWh: t.captionLayout.headerWh,
+      headerOriginX: t.captionLayout.originX,
+      headerOriginY: t.captionLayout.originY,
+      headerTx: t.captionLayout.tx,
+      headerTy: t.captionLayout.ty,
+      headerBx: t.captionLayout.bx,
+      headerBy: t.captionLayout.by,
+      headerLocalMinX: t.captionLayout.localMinX,
+      headerLocalMaxX: t.captionLayout.localMaxX,
+      headerLocalMinY: t.captionLayout.localMinY,
+      headerLocalMaxY: t.captionLayout.localMaxY,
+      groundMinX: t.smoothBnd.minX,
+      groundMinY: t.smoothBnd.minY,
+      groundMaxX: t.clampedMaxX,
+      groundMaxY: t.clampedMaxY,
+      isActiveDoc: t.isActiveDoc,
+      isSelectable: t.isSelectable,
+    });
+  }
+  wb.renderedTerritoryHitBoxes = nextTerritoryBoxes;
+  return { preparedTerritories };
+}
+
+export type SandboxTerritoryLayout3D = ReturnType<typeof layoutSandboxTerritories3D>;
+
+/** Draws territory props, captions and what-if swimlane captions; records swimlane header hit boxes. */
+export function drawSandboxTerritoryCaptions3D(
+  ctx: CanvasRenderingContext2D,
+  theme: string,
+  animTick: number,
+  activelyDraggedTerritoryId: string | null,
+  scene: SandboxScene3D,
+  territoryLayout: SandboxTerritoryLayout3D,
+  gpuPass: SandboxGpuPass3D,
+) {
+  const {
+    branchFocusCtx3d,
+    isoProject,
+    rig,
+    territoryWhatIfLanes3d,
+    whatIfDetailsByBranch3d,
+  } = scene;
+  const { preparedTerritories } = territoryLayout;
+  const { gpuSlabsRendered, nextSwimlaneHeaderHitBoxes } = gpuPass;
+  for (const t of preparedTerritories) {
+    const clampedMaxX = t.clampedMaxX;
+    const clampedMaxY = t.clampedMaxY;
+    const isBeingDragged = activelyDraggedTerritoryId === t.bnd.info.case_id;
+    if (!gpuSlabsRendered) {
+      drawLowPolySandboxIsland(
+        ctx,
+        theme,
+        t.smoothBnd.minX,
+        t.smoothBnd.minY,
+        clampedMaxX,
+        clampedMaxY,
+        rig,
+        t.bnd.info,
+        t.bnd.nodeCount,
+        t.focusAlpha,
+        animTick,
+        t.isDimmed,
+        isBeingDragged,
+      );
+    } else {
+      drawMinimalTerritoryCaption3D(
+        ctx,
+        theme,
+        t.smoothBnd.minX,
+        t.smoothBnd.minY,
+        clampedMaxX,
+        rig,
+        t.bnd.info,
+        t.bnd.nodeCount,
+        t.focusAlpha,
+        t.isDimmed,
+        isBeingDragged,
+      );
+    }
+    if (wb.themeTransitionMix < 0.999 && wb.themeTransitionFrom !== theme) {
+      const smoothMix =
+        wb.themeTransitionMix * wb.themeTransitionMix * (3.0 - 2.0 * wb.themeTransitionMix);
+      if (1.0 - smoothMix > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = 1.0 - smoothMix;
+        drawTerritorySceneProps3D(
+          ctx,
+          wb.themeTransitionFrom,
+          t.smoothBnd.minX,
+          t.smoothBnd.minY,
+          clampedMaxX,
+          clampedMaxY,
+          rig,
+          t.focusAlpha,
+          animTick,
+          t.isDimmed,
+        );
+        ctx.restore();
+      }
+      if (smoothMix > 0.02) {
+        ctx.save();
+        ctx.globalAlpha = smoothMix;
+        drawTerritorySceneProps3D(
+          ctx,
+          theme,
+          t.smoothBnd.minX,
+          t.smoothBnd.minY,
+          clampedMaxX,
+          clampedMaxY,
+          rig,
+          t.focusAlpha,
+          animTick,
+          t.isDimmed,
+        );
+        ctx.restore();
+      }
+    } else {
+      drawTerritorySceneProps3D(
+        ctx,
+        theme,
+        t.smoothBnd.minX,
+        t.smoothBnd.minY,
+        clampedMaxX,
+        clampedMaxY,
+        rig,
+        t.focusAlpha,
+        animTick,
+        t.isDimmed,
+      );
+    }
+
+    // ── Layer 1.5: 3D Counterfactual Parallel Swimlane Zones (`what-if/*`) on Territory Slab Deck ──
+    const lanes3d = territoryWhatIfLanes3d.get(t.tid);
+    if (lanes3d && lanes3d.size > 0) {
+      for (const [branchId, laneBnd] of lanes3d.entries()) {
+        if (!Number.isFinite(laneBnd.minX)) continue;
+        const wiToken = getWhatIfBranchVisualToken(branchId);
+        const wiDetail = whatIfDetailsByBranch3d.get(branchId);
+        const laneFocusProfile = computeNodeBranchFocusProfile("", branchId, branchFocusCtx3d);
+        const laneHeaderKey3d = `whatif-lane-3d::${t.tid}::${branchId}`;
+        const isLaneBeingDragged = wb.activelyDraggedSwimlaneKey === laneHeaderKey3d;
+        const isLaneHovered =
+          wb.hoveredWhatIfBranchId === branchId ||
+          wb.hoveredSwimlaneHeaderKey === laneHeaderKey3d ||
+          wb.hoveredWhatIfChipKey === laneHeaderKey3d ||
+          isLaneBeingDragged;
+
+        const lx0 = Math.max(t.smoothBnd.minX + 18, laneBnd.minX);
+        const ly0 = Math.max(t.smoothBnd.minY + 42, laneBnd.minY - 36);
+        const lx1 = Math.min(clampedMaxX - 18, Math.max(lx0 + 188, laneBnd.maxX));
+        const ly1 = Math.min(clampedMaxY - 18, Math.max(ly0 + 118, laneBnd.maxY + 8));
+
+        const p0 = isoProject(lx0, ly0, 1.2);
+        const p1 = isoProject(lx1, ly0, 1.2);
+        const p2 = isoProject(lx1, ly1, 1.2);
+        const p3 = isoProject(lx0, ly1, 1.2);
+
+        ctx.save();
+        ctx.globalAlpha = (t.isDimmed ? 0.22 : 0.88) * laneFocusProfile.alphaMultiplier;
+        ctx.fillStyle = t.isDimmed ? "rgba(18, 18, 26, 0.22)" : wiToken.laneFill;
+        ctx.strokeStyle = t.isDimmed
+          ? "rgba(148, 163, 184, 0.14)"
+          : isLaneHovered
+            ? wiToken.accentHex
+            : wiToken.laneBorder;
+        ctx.lineWidth = isLaneHovered ? 1.45 : 1.15;
+        ctx.setLineDash([7, 4]);
+        ctx.beginPath();
+        ctx.moveTo(p0.x, p0.y);
+        ctx.lineTo(p1.x, p1.y);
+        ctx.lineTo(p2.x, p2.y);
+        ctx.lineTo(p3.x, p3.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        // Planar 3D Swimlane Title projected onto the tilted `Z = 1.2` swimlane deck (0.00px drift, visual parity with Territory Captions)
+        const friendlyName = formatWhatIfFriendlyName(branchId, wiDetail?.title);
+        const pivotClean = wiDetail?.pivot_node_id?.replace(/^#/, "") || "";
+        const laneBadgeText = pivotClean
+          ? `· #${pivotClean} · ${laneBnd.count}`
+          : `· ${laneBnd.count}`;
+        const laneCaptionLayout = computeSwimlaneCaptionLayout3D(
+          ctx,
+          lx0,
+          ly0,
+          lx1,
+          rig,
+          friendlyName,
+          laneBadgeText,
+        );
+
+        ctx.save();
+        ctx.globalAlpha *= laneFocusProfile.alphaMultiplier;
+        drawMinimalSwimlaneCaption3D(
+          ctx,
+          laneCaptionLayout,
+          wiToken,
+          t.focusAlpha,
+          isLaneHovered,
+          t.isDimmed,
+          isLaneBeingDragged,
+        );
+        ctx.restore();
+
+        nextSwimlaneHeaderHitBoxes.push({
+          key: laneHeaderKey3d,
+          case_id: t.tid,
+          branch_id: branchId,
+          pivot_node_id: pivotClean,
+          wx: laneCaptionLayout.headerWx,
+          wy: laneCaptionLayout.headerWy,
+          ww: laneCaptionLayout.headerWw,
+          wh: laneCaptionLayout.headerWh,
+          isSelectable: t.isSelectable,
+          headerOriginX: laneCaptionLayout.originX,
+          headerOriginY: laneCaptionLayout.originY,
+          headerTx: laneCaptionLayout.tx,
+          headerTy: laneCaptionLayout.ty,
+          headerBx: laneCaptionLayout.bx,
+          headerBy: laneCaptionLayout.by,
+          headerLocalMinX: laneCaptionLayout.localMinX,
+          headerLocalMaxX: laneCaptionLayout.localMaxX,
+          headerLocalMinY: laneCaptionLayout.localMinY,
+          headerLocalMaxY: laneCaptionLayout.localMaxY,
+        });
+      }
+    }
+  }
+}

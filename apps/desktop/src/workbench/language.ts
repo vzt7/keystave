@@ -1,0 +1,72 @@
+// HUD language switching.
+import { I18N } from "./core/i18n.ts";
+import { wb } from "./core/state.ts";
+import type { LangCode } from "./core/types.ts";
+import { syncBottomDockTabSlider } from "./dock/dockTabSlider.ts";
+import { syncDrawerViewSegSlider, syncRightDrawerToggleBtn } from "./drawer/rightDrawer.ts";
+import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
+import { syncPluginAgentToolsToPiRuntime } from "./pluginHostBootstrap.ts";
+import { syncByokSettingsAndRuntimeUi } from "./settings/byokSettings.ts";
+import { renderSettingsPluginsManager } from "./settings/pluginManager.ts";
+import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
+import { syncSettingsSummaryPill, syncUnifiedToolbarDropdownUi, updateLegendHintText } from "./toolbar/toolbarUi.ts";
+import { syncWorkspaceUi } from "./workspaceSync.ts";
+
+export function applyLanguage(lang: LangCode) {
+  wb.currentLang = lang;
+  if (typeof document === "undefined") {
+    syncPluginAgentToolsToPiRuntime();
+    return;
+  }
+  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en-US";
+
+  document.querySelectorAll<HTMLElement>("[data-i18n]").forEach((el) => {
+    const key = el.getAttribute("data-i18n");
+    if (key) {
+      const resolved = I18N[wb.currentLang][key] ?? I18N.zh[key];
+      if (resolved !== undefined) {
+        el.textContent = resolved;
+      }
+    }
+  });
+
+  document.querySelectorAll<HTMLInputElement>("[data-i18n-placeholder]").forEach((el) => {
+    const key = el.getAttribute("data-i18n-placeholder");
+    if (key) {
+      const resolved = I18N[wb.currentLang][key] ?? I18N.zh[key];
+      if (resolved !== undefined) {
+        el.placeholder = resolved;
+      }
+    }
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-i18n-title]").forEach((el) => {
+    const key = el.getAttribute("data-i18n-title");
+    if (key) {
+      const resolved = I18N[wb.currentLang][key] ?? I18N.zh[key];
+      if (resolved !== undefined) {
+        el.title = resolved;
+      }
+    }
+  });
+
+  const langSelect = document.getElementById("lang-select") as HTMLSelectElement | null;
+  if (langSelect) {
+    langSelect.value = lang;
+  }
+
+  updateLegendHintText();
+  syncSettingsSummaryPill();
+  syncUnifiedToolbarDropdownUi();
+  syncRightDrawerToggleBtn();
+  syncByokSettingsAndRuntimeUi(false);
+  syncWorkspaceUi();
+  wb.pluginHost?.syncDynamicDomSlots();
+  wb.pluginHost?.refreshActiveDynamicPanels(true);
+  syncPluginAgentToolsToPiRuntime();
+  renderProjectOverviewDrawer(true);
+  renderSettingsPluginsManager();
+  refreshAllCustomSelects();
+  syncDrawerViewSegSlider(false);
+  syncBottomDockTabSlider(false);
+}

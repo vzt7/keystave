@@ -1,0 +1,333 @@
+// Creates the bundled plugin host and bridges it to the workbench.
+import { refreshDynamicTokensEffect, setDynamicEditorTokenRules } from "../codemirrorKeystavePlugin.ts";
+import { reassembleMarkdownFrontmatterAndBody, splitMarkdownFrontmatterAndBody } from "../frontmatterParser.ts";
+import {
+  createRiskRadarExtensionPlugin,
+  formatPluginAgentMarkdownToHtml,
+  KeystavePluginHost,
+  type PluginHostEnvironment,
+  resolveLocalizedText,
+} from "../pluginSystem.ts";
+import { onAgentComposerInput } from "./agent/agentComposer.ts";
+import { piAgentRuntime } from "./agent/agentRuntime.ts";
+import type { RightPanelView } from "./agent/agentTypes.ts";
+import { centerCameraOnNode, centerCameraOnTerritory } from "./canvas/cameraFocus.ts";
+import { findVaultFileForCaseId } from "./canvas/canvasNavigation.ts";
+import { statusAccentColor } from "./canvas/drawPrimitives.ts";
+import { syncCanvasSelectionState } from "./canvas/selection.ts";
+import { cleanNodeIdOf, getAgentComposerInput, showToast } from "./core/dom.ts";
+import { stepBottomDockOpenState } from "./core/hudModels.ts";
+import { callIpc } from "./core/ipc.ts";
+import { wb } from "./core/state.ts";
+import type { LayoutAlgorithmId, RuntimeSnapshot, SidebarTabId } from "./core/types.ts";
+import { setActiveBottomDockTab } from "./dock/bottomDock.ts";
+import { syncBottomDockTabSlider } from "./dock/dockTabSlider.ts";
+import {
+  expandRightDrawer,
+  setRightPanelView,
+  syncDrawerViewSegSlider,
+  syncStageToggleButtons,
+} from "./drawer/rightDrawer.ts";
+import { jumpToEditorLine, saveMarkdownNow } from "./editor/editorCore.ts";
+import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
+import { renderSettingsPluginsManager } from "./settings/pluginManager.ts";
+import { setActiveSidebarTab, setSidebarPinnedState } from "./sidebar/leftSidebar.ts";
+import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
+import { isBuiltinLayoutAlgo, syncSettingsSummaryPill, syncUnifiedToolbarDropdownUi } from "./toolbar/toolbarUi.ts";
+import { applyViewPreset, setSpatialLayoutAlgorithm } from "./toolbar/viewControls.ts";
+
+export function getKeystavePluginHost(): KeystavePluginHost | null {
+  return wb.pluginHost;
+}
+
+export function syncPluginAgentToolsToPiRuntime() {
+  if (!wb.pluginHost) return;
+  const lang = wb.currentLang === "en" ? "en" : "zh";
+  const specs = Array.from(wb.pluginHost.slots.map("agent.tool").values()).map(({ ext }) => ({
+    name: ext.name,
+    description: resolveLocalizedText(ext.description, lang),
+    execute: async (params: Record<string, unknown>) => {
+      const res = await wb.pluginHost!.executeAgentTool(ext.name, params);
+      return formatPluginAgentMarkdownToHtml(res.output);
+    },
+  }));
+  piAgentRuntime.setDynamicPluginTools(specs);
+}
+
+export function initKeystavePluginSystem(): KeystavePluginHost {
+  if (wb.pluginHost) return wb.pluginHost;
+
+  const env: PluginHostEnvironment = {
+    getSnapshot: () => wb.SNAP ?? ({} as RuntimeSnapshot),
+    getLiveActiveFileContent: () => {
+      if (wb.editorView) {
+        return reassembleMarkdownFrontmatterAndBody(
+          wb.currentRawFrontmatterBlock,
+          wb.editorView.state.doc.toString(),
+        );
+      }
+      return wb.SNAP?.active_file_content ?? "";
+    },
+    getLang: () => (wb.currentLang === "en" ? "en" : "zh"),
+    getSelectedNodeIds: () => Array.from(wb.selectedNodeIds),
+    getHoveredNodeId: () => wb.hoveredNodeId,
+    getViewportState: () => ({
+      mode: wb.activeViewMode === "3d" ? "3d" : "2d",
+      zoom: wb.zoom,
+      panX: wb.panX,
+      panY: wb.panY,
+      layoutAlgo: wb.activeLayoutAlgo,
+      themeId: wb.SNAP?.active_theme_id ?? "maquette",
+    }),
+    focusNode: (nodeId, options) => {
+      const cleanId = cleanNodeIdOf(nodeId);
+      if (wb.activeStageMode === "preview") {
+        expandRightDrawer({ exitPreviewToCanvas: true });
+      }
+      if (options?.select !== false) {
+        wb.selectedNodeIds.clear();
+        wb.selectedNodeIds.add(cleanId);
+        if (options?.pinDetailCard) {
+          wb.pinnedDetailNodeIds.clear();
+          wb.pinnedDetailNodeIds.add(cleanId);
+        }
+        syncCanvasSelectionState({
+          selectedNodeIds: Array.from(wb.selectedNodeIds),
+          pinnedDetailNodeIds: Array.from(wb.pinnedDetailNodeIds),
+          focusedNodeId: cleanId,
+        });
+      }
+      if (options?.openDoc) {
+        const node = wb.SNAP?.scene.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId);
+        if (node?.case_id) {
+          void callIpc("open_markdown_file", { rel_path: `cases/${node.case_id}.md` });
+          expandRightDrawer({ view: "doc" });
+        }
+      }
+      centerCameraOnNode(cleanId);
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.85);
+    },
+    focusTerritory: (caseId) => {
+      if (wb.activeStageMode === "preview") {
+        expandRightDrawer({ exitPreviewToCanvas: true });
+      }
+      centerCameraOnTerritory(caseId);
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.85);
+    },
+    selectNodes: (nodeIds, options) => {
+      wb.selectedNodeIds.clear();
+      for (const nid of nodeIds) {
+        wb.selectedNodeIds.add(cleanNodeIdOf(nid));
+      }
+      if (options?.pinDetailCard && nodeIds.length === 1) {
+        wb.pinnedDetailNodeIds.clear();
+        wb.pinnedDetailNodeIds.add(cleanNodeIdOf(nodeIds[0]));
+      }
+      syncCanvasSelectionState({
+        selectedNodeIds: Array.from(wb.selectedNodeIds),
+        pinnedDetailNodeIds: Array.from(wb.pinnedDetailNodeIds),
+        focusedNodeId: nodeIds[0] ? cleanNodeIdOf(nodeIds[0]) : null,
+      });
+    },
+    pulseNodes: (nodeIds, colorHex) => {
+      const activeBranch = wb.SNAP?.active_branch_id || "main";
+      for (const nid of nodeIds) {
+        const clean = cleanNodeIdOf(nid);
+        let matched = false;
+        const prefix = `${clean}::`;
+        for (const [k, cur] of wb.nodeTemporalStateMap.entries()) {
+          if (k === clean || k.startsWith(prefix)) {
+            cur.pulse = 1.0;
+            if (colorHex) cur.accentHex = colorHex;
+            matched = true;
+          }
+        }
+        if (!matched) {
+          const node = wb.SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === clean);
+          const branchId = node?.branch_id || activeBranch;
+          wb.nodeTemporalStateMap.set(`${clean}::${branchId}`, {
+            presence: 1.0,
+            pulse: 1.0,
+            accentHex: colorHex ?? statusAccentColor(node?.status ?? "active", branchId),
+          });
+        }
+      }
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.65);
+    },
+    setSpotlight: (nodeIds) => {
+      wb.pluginSpotlightSet = nodeIds ? new Set(Array.from(nodeIds).map(cleanNodeIdOf)) : null;
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.5);
+    },
+    getSpotlight: () => wb.pluginSpotlightSet,
+    setViewportDimension: (dim) => {
+      if (dim === "2d") {
+        applyViewPreset("2d_workflow", true);
+      } else {
+        applyViewPreset("3d_iso", true);
+      }
+    },
+    setLayoutAlgorithm: (algoId) => {
+      setSpatialLayoutAlgorithm(algoId as LayoutAlgorithmId, true);
+    },
+    openFile: async (relPath, options) => {
+      await callIpc("open_markdown_file", { rel_path: relPath });
+      if (options?.expandDrawer !== false) {
+        setRightPanelView("doc");
+        expandRightDrawer({ view: "doc" });
+      }
+      if (typeof options?.line === "number" && Number.isFinite(options.line)) {
+        jumpToEditorLine(options.line, undefined, options?.expandDrawer !== false);
+      }
+    },
+    scrollToNode: (nodeId) => {
+      const cleanId = cleanNodeIdOf(nodeId);
+      const node = wb.SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId);
+      if (node) {
+        expandRightDrawer({ view: "doc", exitPreviewToCanvas: wb.activeStageMode === "preview" });
+        const targetFile = findVaultFileForCaseId(node.case_id);
+        if (targetFile && targetFile.rel_path !== wb.SNAP?.active_file_path) {
+          void callIpc("open_markdown_file", { rel_path: targetFile.rel_path }).then(() => {
+            jumpToEditorLine(node.line_number, cleanId, true);
+          });
+        } else {
+          jumpToEditorLine(node.line_number, cleanId, true);
+        }
+      }
+      centerCameraOnNode(cleanId);
+      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.7);
+    },
+    replaceActiveFileBody: (newBodyOrFullMarkdown) => {
+      if (!wb.SNAP || !wb.SNAP.active_file_path) return false;
+      const parsedNew = splitMarkdownFrontmatterAndBody(newBodyOrFullMarkdown);
+      let rawFm = wb.currentRawFrontmatterBlock;
+      if (parsedNew.rawFrontmatterBlock) {
+        rawFm = parsedNew.rawFrontmatterBlock;
+        wb.currentRawFrontmatterBlock = rawFm;
+      } else if (!rawFm && wb.SNAP.active_file_content) {
+        rawFm = splitMarkdownFrontmatterAndBody(wb.SNAP.active_file_content).rawFrontmatterBlock;
+        wb.currentRawFrontmatterBlock = rawFm;
+      }
+      const bodyToApply = parsedNew.rawFrontmatterBlock
+        ? parsedNew.bodyMarkdown
+        : newBodyOrFullMarkdown;
+      const fullMd = reassembleMarkdownFrontmatterAndBody(rawFm, bodyToApply);
+      wb.SNAP.active_file_content = fullMd;
+      if (wb.editorView) {
+        wb.editorView.dispatch({
+          changes: { from: 0, to: wb.editorView.state.doc.length, insert: bodyToApply },
+        });
+      } else {
+        void saveMarkdownNow(wb.SNAP.active_file_path, fullMd);
+      }
+      return true;
+    },
+    insertTextAtCursor: (text) => {
+      if (!wb.SNAP || !wb.SNAP.active_file_path || !text) return false;
+      if (wb.editorView) {
+        const { from, to } = wb.editorView.state.selection.main;
+        wb.editorView.dispatch({
+          changes: { from, to, insert: text },
+          selection: { anchor: from + text.length },
+        });
+        wb.SNAP.active_file_content = reassembleMarkdownFrontmatterAndBody(
+          wb.currentRawFrontmatterBlock,
+          wb.editorView.state.doc.toString(),
+        );
+        return true;
+      }
+      const existing = wb.SNAP.active_file_content ?? "";
+      const sep = existing && !existing.endsWith("\n") && !text.startsWith("\n") ? "\n" : "";
+      const nextFull = `${existing}${sep}${text}`;
+      wb.SNAP.active_file_content = nextFull;
+      void saveMarkdownNow(wb.SNAP.active_file_path, nextFull);
+      return true;
+    },
+    openCopilotWithPrompt: (prompt) => {
+      setRightPanelView("agent");
+      expandRightDrawer({ view: "agent" });
+      const inp = getAgentComposerInput();
+      if (inp) {
+        inp.value = prompt;
+        inp.focus();
+        onAgentComposerInput();
+      }
+    },
+    showToast: (message, badge) => {
+      showToast(message, badge ?? "PLUGIN");
+    },
+    activateSidebarTab: (tabId) => {
+      setActiveSidebarTab(tabId as SidebarTabId, true);
+      setSidebarPinnedState(true);
+    },
+    activateBottomDockTab: (tabId, expandLayer2) => {
+      setActiveBottomDockTab(tabId);
+      if (expandLayer2) {
+        const aeonDockEl = document.getElementById("aeon-scrubber-dock");
+        wb.bottomDockOpenState = stepBottomDockOpenState(wb.bottomDockOpenState, "click_inside");
+        if (aeonDockEl) {
+          aeonDockEl.setAttribute(
+            "data-dock-open",
+            wb.bottomDockOpenState.isOpen ? "true" : "false",
+          );
+          aeonDockEl.setAttribute(
+            "data-dock-pinned",
+            wb.bottomDockOpenState.pinnedByClick ? "true" : "false",
+          );
+        }
+      }
+    },
+    activateRightDrawerTab: (tabId, expandMode) => {
+      setRightPanelView(tabId as RightPanelView);
+      expandRightDrawer({ view: tabId as RightPanelView, mode: expandMode });
+    },
+    onSlotsChanged: () => {
+      if (wb.pluginHost) {
+        wb.canonicalSpatialLayoutCache.clear();
+        if (
+          wb.pendingPersistedPluginLayoutAlgo &&
+          wb.pluginHost.slots.map("canvas.layout").has(wb.pendingPersistedPluginLayoutAlgo)
+        ) {
+          wb.activeLayoutAlgo = wb.pendingPersistedPluginLayoutAlgo;
+          wb.pendingPersistedPluginLayoutAlgo = null;
+        } else if (
+          !isBuiltinLayoutAlgo(wb.activeLayoutAlgo) &&
+          !wb.pluginHost.slots.map("canvas.layout").has(wb.activeLayoutAlgo)
+        ) {
+          setSpatialLayoutAlgorithm("dag_layered", false);
+        }
+        wb.pluginHost.syncDynamicDomSlots();
+        syncSettingsSummaryPill();
+        syncUnifiedToolbarDropdownUi();
+        syncPluginAgentToolsToPiRuntime();
+        setDynamicEditorTokenRules(wb.pluginHost.getDynamicEditorTokenRules());
+        if (wb.editorView) {
+          wb.editorView.dispatch({ effects: refreshDynamicTokensEffect.of(Date.now()) });
+        }
+        if (typeof document !== "undefined") {
+          refreshAllCustomSelects();
+          syncDrawerViewSegSlider(false);
+          syncBottomDockTabSlider(false);
+          syncStageToggleButtons();
+          renderProjectOverviewDrawer(true);
+          renderSettingsPluginsManager();
+        }
+        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.5);
+      }
+    },
+  };
+
+  const host = new KeystavePluginHost(env);
+  wb.pluginHost = host;
+
+  // Bundled plugins activate synchronously so the first HUD render already sees their slots
+  host.registerBuiltinPlugins([createRiskRadarExtensionPlugin()]);
+
+  // Hook dynamic editor tokens and Pi Agent tools
+  syncPluginAgentToolsToPiRuntime();
+  setDynamicEditorTokenRules(host.getDynamicEditorTokenRules());
+  if (wb.editorView) {
+    wb.editorView.dispatch({ effects: refreshDynamicTokensEffect.of(Date.now()) });
+  }
+
+  return host;
+}

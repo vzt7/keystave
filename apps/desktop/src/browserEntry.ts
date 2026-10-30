@@ -8,12 +8,7 @@ import {
   stepCriticallyDampedZoomSpring,
   type ZoomDampingSpringState,
 } from "./cameraRig3d.ts";
-import {
-  createKeystaveLivePreviewExtension,
-  refreshDynamicTokensEffect,
-  setActiveEditorDomainMode,
-  setDynamicEditorTokenRules,
-} from "./codemirrorKeystavePlugin.ts";
+import { createKeystaveLivePreviewExtension } from "./codemirrorKeystavePlugin.ts";
 import {
   applySwimlaneDragDelta,
   filterAndOverlayCounterfactualScene,
@@ -22,18 +17,9 @@ import {
   type SwimlaneDragSnapshot,
   type WhatIfStepRelationKind,
 } from "./diffAndWhatIf.ts";
-import { renderEntityGazeAvatarHtml } from "./entityAvatar.ts";
-import { reassembleMarkdownFrontmatterAndBody, splitMarkdownFrontmatterAndBody } from "./frontmatterParser.ts";
-import { Icons } from "./icons.ts";
+import { reassembleMarkdownFrontmatterAndBody } from "./frontmatterParser.ts";
 import type { PiProviderKind } from "./piAgentRuntime.ts";
 import { registerPiWebUiCustomElements } from "./piWebUiComponents.ts";
-import {
-  createRiskRadarExtensionPlugin,
-  formatPluginAgentMarkdownToHtml,
-  KeystavePluginHost,
-  type PluginHostEnvironment,
-  resolveLocalizedText,
-} from "./pluginSystem.ts";
 import {
   autosizeAgentComposer,
   closeAgentPopover,
@@ -55,15 +41,10 @@ import {
   renderAgentContextBar,
   renderAgentIntentHint,
   renderAgentPanel,
-  syncAgentProjectScope,
 } from "./workbench/agent/agentRender.ts";
 import { piAgentRuntime } from "./workbench/agent/agentRuntime.ts";
-import {
-  detectExternalAgentMutationAndFollow,
-  setAgentSubView,
-  triggerSimulatedExternalAgent,
-} from "./workbench/agent/agentSkills.ts";
-import type { AgentPanelSubView, RightPanelView } from "./workbench/agent/agentTypes.ts";
+import { setAgentSubView, triggerSimulatedExternalAgent } from "./workbench/agent/agentSkills.ts";
+import type { AgentPanelSubView } from "./workbench/agent/agentTypes.ts";
 import {
   centerCameraOnNode,
   centerCameraOnTerritory,
@@ -72,7 +53,7 @@ import {
   resetCameraViewAndFit,
   restoreOrFitProjectCanvasViewport,
 } from "./workbench/canvas/cameraFocus.ts";
-import { findVaultFileForCaseId, selectNodeOnCanvas } from "./workbench/canvas/canvasNavigation.ts";
+import { selectNodeOnCanvas } from "./workbench/canvas/canvasNavigation.ts";
 import type {
   WorldPluginChipHitBox,
   WorldSourceChipHitBox,
@@ -90,7 +71,7 @@ import {
   saveCustomNodePositionsToStorage,
   type TerritoryDragSnapshot,
 } from "./workbench/canvas/customPositions.ts";
-import { drawScreenBackdrop, statusAccentColor, stepThemeTransition } from "./workbench/canvas/drawPrimitives.ts";
+import { drawScreenBackdrop, stepThemeTransition } from "./workbench/canvas/drawPrimitives.ts";
 import { resolveCanvasCursorStyle } from "./workbench/canvas/nodeRenderModel.ts";
 import { render2DWorkflowScene } from "./workbench/canvas/render2d.ts";
 import { render3DIsometricSandboxScene } from "./workbench/canvas/render3d.ts";
@@ -109,12 +90,11 @@ import {
   getAgentComposerInput,
   hideSidebarHoverTooltip,
   markSidebarScrolling,
-  showSidebarHoverTooltip,
   showToast,
 } from "./workbench/core/dom.ts";
 import { installWorkbenchHooks } from "./workbench/core/hooks.ts";
-import { stepBottomDockOpenState, toggleCanvasDocScope } from "./workbench/core/hudModels.ts";
-import { I18N, t, tf } from "./workbench/core/i18n.ts";
+import { toggleCanvasDocScope } from "./workbench/core/hudModels.ts";
+import { t, tf } from "./workbench/core/i18n.ts";
 import { callIpc, getTauriInvoke } from "./workbench/core/ipc.ts";
 import { wb } from "./workbench/core/state.ts";
 import type {
@@ -122,21 +102,16 @@ import type {
   ByokScopeViewId,
   CanvasDocScopeMode,
   EdgeIntensityMode,
-  LangCode,
   LayoutAlgorithmId,
   NodeSpatialLayout,
-  RuntimeSnapshot,
   SettingsModalTabId,
-  SidebarTabId,
   TerritoryPaddingMode,
-  VaultFileEntry,
   ViewPresetId,
 } from "./workbench/core/types.ts";
 import { applyBottomDockOpenState, setActiveBottomDockTab } from "./workbench/dock/bottomDock.ts";
 import { syncBottomDockTabSlider } from "./workbench/dock/dockTabSlider.ts";
 import {
   applyScrubberIndex,
-  renderAeonTimelineRuler,
   resolveTimelineTickIndexFromRatio,
   stopTimelinePlayback,
   toggleTimelinePlayback,
@@ -145,7 +120,7 @@ import { closeWhatIfConfirmPopover, renderWhatIfBottomDock } from "./workbench/d
 import { openCreateWhatIfModal, openWhatIfStepModal } from "./workbench/dock/whatIfModals.ts";
 import { getResolvedWhatIfDetails } from "./workbench/dock/whatIfModel.ts";
 import { applyCanvasDrawerWidth } from "./workbench/drawer/drawerMetrics.ts";
-import { closeMutationDiffInDrawer, openMutationDiffInDrawer } from "./workbench/drawer/mutationDiff.ts";
+import { closeMutationDiffInDrawer } from "./workbench/drawer/mutationDiff.ts";
 import {
   closeRightDrawer,
   expandRightDrawer,
@@ -153,25 +128,18 @@ import {
   setRightPanelView,
   setStageMode,
   syncDrawerViewSegSlider,
-  syncRightDrawerToggleBtn,
-  syncStageToggleButtons,
 } from "./workbench/drawer/rightDrawer.ts";
 import { initPureDocumentDrawerInteractions } from "./workbench/editor/documentDrawer.ts";
-import {
-  jumpToEditorLine,
-  newlyWovenLinesField,
-  saveMarkdownNow,
-  setNewlyWovenLinesEffect,
-  setSaveStatus,
-} from "./workbench/editor/editorCore.ts";
-import { renderObsidianPropertiesPanel } from "./workbench/editor/propertiesPanel.ts";
+import { newlyWovenLinesField, saveMarkdownNow, setSaveStatus } from "./workbench/editor/editorCore.ts";
 import { openSourceCitation, renderSourceAndProvenanceBar } from "./workbench/editor/sourceCitations.ts";
+import { applyLanguage } from "./workbench/language.ts";
 import {
   computeProjectSpatialLayout,
   computeProjectTerritories,
   computeTargetNodeOffsetInTerritory,
 } from "./workbench/layout/projectLayout.ts";
-import { applyProjectOverviewState, renderProjectOverviewDrawer } from "./workbench/overview/projectOverview.ts";
+import { applyProjectOverviewState } from "./workbench/overview/projectOverview.ts";
+import { initKeystavePluginSystem } from "./workbench/pluginHostBootstrap.ts";
 import { cacheProjectFileContent, registerProjectAssets } from "./workbench/project/projectAssets.ts";
 import {
   buildProjectExportMarkdown,
@@ -213,21 +181,13 @@ import {
   initLeftSidebarAndRibbonInteractions,
   loadSidebarStateFromStorage,
   setActiveSidebarTab,
-  setSidebarPinnedState,
 } from "./workbench/sidebar/leftSidebar.ts";
 import {
   closeActiveCustomSelect,
   initCustomSelectsAndMenuHoverTransitions,
   refreshAllCustomSelects,
 } from "./workbench/toolbar/customSelect.ts";
-import {
-  getLayoutShortBadge,
-  isBuiltinLayoutAlgo,
-  syncSettingsSummaryPill,
-  syncUnifiedToolbarDropdownUi,
-  updateFloatingNodeInspector,
-  updateLegendHintText,
-} from "./workbench/toolbar/toolbarUi.ts";
+import { updateFloatingNodeInspector } from "./workbench/toolbar/toolbarUi.ts";
 import {
   applyViewPreset,
   applyVisualTheme,
@@ -238,6 +198,7 @@ import {
 } from "./workbench/toolbar/viewControls.ts";
 import { initSystemTrayAndLightweightInteractions, syncSystemTrayAndLightweightUi } from "./workbench/tray/systemTray.ts";
 import { stepSystemTrayRuntimeState } from "./workbench/tray/trayModel.ts";
+import { applySnapshotToWorkspace, computeHorizontalWheelTranslation, syncWorkspaceUi } from "./workbench/workspaceSync.ts";
 
 export {
   buildSlashPopoverItems,
@@ -467,6 +428,9 @@ export {
   extractActiveSourceToCase,
 } from "./workbench/editor/sourceCitations.ts";
 export {
+  applyLanguage,
+} from "./workbench/language.ts";
+export {
   segmentIntersectsCardBox2D,
   resolveAdaptive2DEdgePorts,
 } from "./workbench/layout/layoutGeometry.ts";
@@ -480,6 +444,10 @@ export {
 export {
   computeProjectSpatialLayout,
 } from "./workbench/layout/projectLayout.ts";
+export {
+  getKeystavePluginHost,
+  initKeystavePluginSystem,
+} from "./workbench/pluginHostBootstrap.ts";
 export {
   type ProjectAssetDescriptor,
   getProjectAssets,
@@ -552,6 +520,9 @@ export {
   createInitialSystemTrayRuntimeState,
   stepSystemTrayRuntimeState,
 } from "./workbench/tray/trayModel.ts";
+export {
+  computeHorizontalWheelTranslation,
+} from "./workbench/workspaceSync.ts";
 
 export {
   applySwimlaneDragDelta,
@@ -586,69 +557,6 @@ export {
   type WhatIfViewState,
   type WhatIfViewStepResult,
 } from "./diffAndWhatIf.ts";
-
-export function applyLanguage(lang: LangCode) {
-  wb.currentLang = lang;
-  if (typeof document === "undefined") {
-    syncPluginAgentToolsToPiRuntime();
-    return;
-  }
-  document.documentElement.lang = lang === "zh" ? "zh-CN" : "en-US";
-
-  document.querySelectorAll<HTMLElement>("[data-i18n]").forEach((el) => {
-    const key = el.getAttribute("data-i18n");
-    if (key) {
-      const resolved = I18N[wb.currentLang][key] ?? I18N.zh[key];
-      if (resolved !== undefined) {
-        el.textContent = resolved;
-      }
-    }
-  });
-
-  document.querySelectorAll<HTMLInputElement>("[data-i18n-placeholder]").forEach((el) => {
-    const key = el.getAttribute("data-i18n-placeholder");
-    if (key) {
-      const resolved = I18N[wb.currentLang][key] ?? I18N.zh[key];
-      if (resolved !== undefined) {
-        el.placeholder = resolved;
-      }
-    }
-  });
-
-  document.querySelectorAll<HTMLElement>("[data-i18n-title]").forEach((el) => {
-    const key = el.getAttribute("data-i18n-title");
-    if (key) {
-      const resolved = I18N[wb.currentLang][key] ?? I18N.zh[key];
-      if (resolved !== undefined) {
-        el.title = resolved;
-      }
-    }
-  });
-
-  const langSelect = document.getElementById("lang-select") as HTMLSelectElement | null;
-  if (langSelect) {
-    langSelect.value = lang;
-  }
-
-  updateLegendHintText();
-  syncSettingsSummaryPill();
-  syncUnifiedToolbarDropdownUi();
-  syncRightDrawerToggleBtn();
-  syncByokSettingsAndRuntimeUi(false);
-  syncWorkspaceUi();
-  wb.pluginHost?.syncDynamicDomSlots();
-  wb.pluginHost?.refreshActiveDynamicPanels(true);
-  syncPluginAgentToolsToPiRuntime();
-  renderProjectOverviewDrawer(true);
-  renderSettingsPluginsManager();
-  refreshAllCustomSelects();
-  syncDrawerViewSegSlider(false);
-  syncBottomDockTabSlider(false);
-}
-let lastLoadedFilePath = "";
-export function getKeystavePluginHost(): KeystavePluginHost | null {
-  return wb.pluginHost;
-}
 let offscreenTransitionCanvas: HTMLCanvasElement | null = null;
 let offscreenTransitionCtx: CanvasRenderingContext2D | null = null;
 let sidebarMutationExpanded = false;
@@ -774,777 +682,6 @@ function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
       void openSourceCitation(raw, wb.focusedNodeId ?? undefined);
     }
   });
-}
-
-let lastRenderedProjSelectHtml = "";
-let lastRenderedVaultFileListHtml = "";
-let lastRenderedEntityListHtml = "";
-let lastRenderedMutationListHtml = "";
-
-export function computeHorizontalWheelTranslation(
-  deltaX: number,
-  deltaY: number,
-  scrollLeft: number,
-  scrollWidth: number,
-  clientWidth: number,
-): { shouldTranslate: boolean; nextScrollLeft: number } {
-  const maxScrollLeft = scrollWidth - clientWidth;
-  if (maxScrollLeft <= 1) {
-    return { shouldTranslate: false, nextScrollLeft: scrollLeft };
-  }
-  // Native horizontal trackpad swipe / Shift+Wheel: let browser GPU compositor handle 120fps inertial scroll natively!
-  if (Math.abs(deltaX) >= Math.abs(deltaY) && deltaX !== 0) {
-    return { shouldTranslate: false, nextScrollLeft: scrollLeft };
-  }
-  if (deltaY === 0) {
-    return { shouldTranslate: false, nextScrollLeft: scrollLeft };
-  }
-  const clamped = Math.max(0, Math.min(maxScrollLeft, scrollLeft + deltaY));
-  return {
-    shouldTranslate: clamped !== scrollLeft,
-    nextScrollLeft: clamped,
-  };
-}
-
-function syncWorkspaceUi() {
-  if (!wb.SNAP) return;
-
-  const activeProjEntry =
-    wb.SNAP.projects?.find((p) => p.project_id === wb.SNAP?.active_project_id) ?? wb.SNAP.projects?.[0];
-  setActiveEditorDomainMode(activeProjEntry?.mode ?? "decision_os");
-
-  const projSelect = document.getElementById("project-select") as HTMLSelectElement | null;
-  if (projSelect && wb.SNAP.projects) {
-    const nextProjHtml = wb.SNAP.projects
-      .map(
-        (p) =>
-          `<option value="${escapeHtml(p.project_id)}" ${p.project_id === wb.SNAP?.active_project_id ? "selected" : ""}>${escapeHtml(p.name)} (${p.case_count})</option>`,
-      )
-      .join("");
-    if (nextProjHtml !== lastRenderedProjSelectHtml) {
-      lastRenderedProjSelectHtml = nextProjHtml;
-      projSelect.innerHTML = nextProjHtml;
-    }
-  }
-
-  const branchSelect = document.getElementById("branch-select") as HTMLSelectElement | null;
-  if (branchSelect && wb.SNAP.active_branch_id) {
-    branchSelect.value = wb.SNAP.active_branch_id;
-  }
-
-  const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
-  if (themeSelect) {
-    themeSelect.value = wb.SNAP.active_theme_id;
-  }
-  const settingsThemeSelect = document.getElementById(
-    "settings-theme-select",
-  ) as HTMLSelectElement | null;
-  if (settingsThemeSelect) {
-    settingsThemeSelect.value = wb.SNAP.active_theme_id;
-  }
-
-  const settingsLayoutSelect = document.getElementById(
-    "settings-layout-select",
-  ) as HTMLSelectElement | null;
-  if (settingsLayoutSelect) {
-    settingsLayoutSelect.value = wb.activeLayoutAlgo;
-  }
-  syncSettingsSummaryPill();
-  syncUnifiedToolbarDropdownUi();
-  refreshAllCustomSelects();
-
-  const docCountPill = document.getElementById("sidebar-doc-count-pill");
-  if (docCountPill) {
-    docCountPill.textContent = String(wb.SNAP.vault_files.length);
-  }
-
-  const fileListEl = document.getElementById("vault-file-list");
-  if (fileListEl) {
-    const activeProjId = wb.SNAP.active_project_id || "proj-2025-venture";
-    const renderFileItem = (f: VaultFileEntry) => {
-      const isActive = f.rel_path === wb.SNAP?.active_file_path;
-      const isSource = f.kind === "source";
-      const scopedPath = `${activeProjId}/${f.rel_path}`;
-      const iconSvg =
-        f.kind === "principle"
-          ? Icons.scale
-          : isSource
-            ? Icons.sourceNote
-            : Icons.fileText;
-      const docNodes = isSource
-        ? []
-        : wb.SNAP!.scene.nodes.filter(
-            (n) =>
-              n.branch_id === "main" &&
-              (n.case_id === f.id || (f.kind === "principle" && n.layer === 5)),
-          );
-      const citedCount = isSource
-        ? wb.SNAP!.scene.nodes.filter(
-            (n) =>
-              n.branch_id === "main" &&
-              (n.sources ?? []).some((s) => s.includes(f.rel_path) || s.includes(f.id)),
-          ).length
-        : 0;
-      const activeCount = docNodes.filter((n) => n.status === "active").length;
-      const staleCount = docNodes.filter((n) => n.status === "stale").length;
-      const falsifiedCount = docNodes.filter((n) => n.status === "falsified").length;
-      const countBadge = isSource ? `@${citedCount}` : `${docNodes.length}`;
-      const statsText = isSource
-        ? wb.currentLang === "zh"
-          ? `自由随写与参考资料 · 被文档引用 ${citedCount} 次（不直接显示在画布）`
-          : `Free-form Source Note · Cited by ${citedCount} nodes`
-        : wb.currentLang === "zh"
-          ? `${activeCount} 有效 · ${staleCount} 待复核 · ${falsifiedCount} 已失效`
-          : `${activeCount} Active · ${staleCount} Stale · ${falsifiedCount} Falsified`;
-
-      const countTierClass = isSource
-        ? "is-source-ref"
-        : f.kind === "principle"
-          ? "is-principle-count"
-          : "is-case-count";
-
-      return `<li class="tree-item kind-${escapeHtml(f.kind)} ${isActive ? "active" : ""}" title="${escapeHtml(f.title)} (${escapeHtml(scopedPath)})" data-rel-path="${escapeHtml(f.rel_path)}" data-scoped-path="${escapeHtml(scopedPath)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${escapeHtml(statsText)}">
-        <span class="tree-icon">${iconSvg}</span>
-        <div class="tree-meta">
-          <div class="tree-title-row">
-            <div class="tree-title" title="${escapeHtml(f.title)}">${escapeHtml(f.title)}</div>
-            <span class="tree-node-count ${countTierClass}">${countBadge}</span>
-          </div>
-          <div class="tree-path">${escapeHtml(scopedPath)}</div>
-        </div>
-      </li>`;
-    };
-
-    const caseFiles = wb.SNAP.vault_files.filter((f) => f.kind === "case");
-    const sourceFiles = wb.SNAP.vault_files.filter((f) => f.kind === "source");
-    const principleFiles = wb.SNAP.vault_files.filter((f) => f.kind === "principle");
-
-    const groupsHtml: string[] = [];
-    if (caseFiles.length > 0) {
-      groupsHtml.push(
-        `<li class="tree-group-header case-tier"><span>${escapeHtml(t("sidebar.groupCases"))}</span><span class="tree-group-count">${caseFiles.length}</span></li>`,
-        ...caseFiles.map(renderFileItem),
-      );
-    }
-    if (principleFiles.length > 0) {
-      groupsHtml.push(
-        `<li class="tree-group-header principle-tier"><span>${escapeHtml(t("sidebar.groupPrinciples"))}</span><span class="tree-group-count">${principleFiles.length}</span></li>`,
-        ...principleFiles.map(renderFileItem),
-      );
-    }
-    if (sourceFiles.length > 0) {
-      groupsHtml.push(
-        `<li class="tree-group-header source-tier"><span>${escapeHtml(t("sidebar.groupSources"))}</span><span class="tree-group-count">${sourceFiles.length}</span></li>`,
-        ...sourceFiles.map(renderFileItem),
-      );
-    }
-
-    const nextVaultFilesHtml = groupsHtml.join("");
-    if (nextVaultFilesHtml !== lastRenderedVaultFileListHtml) {
-      lastRenderedVaultFileListHtml = nextVaultFilesHtml;
-      fileListEl.innerHTML = nextVaultFilesHtml;
-
-      fileListEl.querySelectorAll<HTMLElement>(".tree-item").forEach((el) => {
-        el.onclick = () => {
-          hideSidebarHoverTooltip();
-          closeMutationDiffInDrawer();
-          const p = el.dataset.relPath;
-          const cid = el.dataset.caseId;
-          const kind = el.dataset.docKind;
-          if (p) {
-            wb.sourceReturnBreadcrumb = null;
-            void callIpc("open_markdown_file", { rel_path: p });
-            expandRightDrawer(kind === "source" ? { view: "doc" } : {});
-          }
-          if (cid && kind !== "source") {
-            centerCameraOnTerritory(cid);
-          }
-        };
-
-        // Item 1: Instant floating hover tooltip showing full untruncated document title & stats
-        el.onmouseenter = () => {
-          const title = el.dataset.docTitle ?? "";
-          const scopedPath = el.dataset.scopedPath ?? el.dataset.relPath ?? "";
-          const rawKind = el.dataset.docKind;
-          const kind =
-            rawKind === "principle"
-              ? wb.currentLang === "zh"
-                ? "复盘原则"
-                : "PRINCIPLES"
-              : rawKind === "source"
-                ? wb.currentLang === "zh"
-                  ? "来源随写"
-                  : "SOURCE NOTE"
-                : wb.currentLang === "zh"
-                  ? "核心文档"
-                  : "DOCUMENT";
-          const stats = el.dataset.nodeStats ?? "";
-          showSidebarHoverTooltip(el, {
-            badge: kind,
-            rightMeta: scopedPath,
-            title,
-            subMeta: stats,
-          });
-        };
-        el.onmouseleave = () => {
-          hideSidebarHoverTooltip();
-        };
-      });
-    }
-  }
-
-  const tabTitleEl = document.getElementById("active-tab-filename");
-  if (tabTitleEl) {
-    tabTitleEl.textContent = `${wb.SNAP.active_project_id}/${wb.SNAP.active_file_path}`;
-  }
-
-  if (wb.SNAP.active_file_path && typeof wb.SNAP.active_file_content === "string") {
-    wb.fileContentByRelPathCache.set(wb.SNAP.active_file_path, wb.SNAP.active_file_content);
-  }
-
-  if (
-    wb.editorView &&
-    (wb.SNAP.active_file_path !== lastLoadedFilePath ||
-      wb.SNAP.active_file_content !== wb.lastLoadedFullContent)
-  ) {
-    const prevFilePath = lastLoadedFilePath;
-    const prevBodyLines = wb.editorView.state.doc.toString().split("\n");
-    lastLoadedFilePath = wb.SNAP.active_file_path;
-    wb.lastLoadedFullContent = wb.SNAP.active_file_content;
-
-    const cleanBody = renderObsidianPropertiesPanel(wb.SNAP.active_file_content);
-    const nextBodyLines = cleanBody.split("\n");
-
-    const addedLineNums: number[] = [];
-    if (prevFilePath === wb.SNAP.active_file_path) {
-      nextBodyLines.forEach((lineText, idx) => {
-        if (!prevBodyLines.includes(lineText) && lineText.trim().startsWith("- [")) {
-          addedLineNums.push(idx + 1);
-        }
-      });
-    }
-
-    wb.isApplyingRemoteDoc = true;
-    wb.editorView.dispatch({
-      changes: {
-        from: 0,
-        to: wb.editorView.state.doc.length,
-        insert: cleanBody,
-      },
-      effects:
-        addedLineNums.length > 0 ? [setNewlyWovenLinesEffect.of(addedLineNums)] : [],
-    });
-    wb.isApplyingRemoteDoc = false;
-  }
-
-  const entityCountPill = document.getElementById("sidebar-entity-count-pill");
-  if (entityCountPill) {
-    entityCountPill.textContent = String(wb.SNAP.entity_names.length);
-  }
-
-  const clearEntityBtn = document.getElementById("clear-entity-filter-btn");
-  if (clearEntityBtn) {
-    clearEntityBtn.style.display = wb.SNAP.highlighted_entity ? "inline-flex" : "none";
-    clearEntityBtn.textContent = wb.currentLang === "zh" ? "全部实体" : "All";
-    clearEntityBtn.onclick = (ev) => {
-      ev.stopPropagation();
-      void callIpc("highlight_entity_thread", { entity_name: null });
-      showToast("All Entities", "ENTITY");
-    };
-  }
-
-  const entityContainer = document.getElementById("sidebar-entity-list");
-  if (entityContainer) {
-    const nextEntitySig = `${wb.currentLang}|${wb.SNAP.highlighted_entity ?? ""}|${wb.SNAP.entity_names
-      .map((name) => {
-        const refNodes = wb.SNAP!.scene.nodes.filter(
-          (n) => n.branch_id === "main" && n.content.includes(name),
-        );
-        const activeCnt = refNodes.filter((n) => n.status === "active").length;
-        const falsifiedCnt = refNodes.filter((n) => n.status === "falsified").length;
-        return `${name}:${refNodes.length}:${activeCnt}:${falsifiedCnt}`;
-      })
-      .join(",")}`;
-    if (nextEntitySig !== lastRenderedEntityListHtml) {
-      lastRenderedEntityListHtml = nextEntitySig;
-      entityContainer.innerHTML = wb.SNAP.entity_names
-        .map((name) => {
-          const active = wb.SNAP?.highlighted_entity === name;
-          const refNodes = wb.SNAP!.scene.nodes.filter(
-            (n) => n.branch_id === "main" && n.content.includes(name),
-          );
-          const refCount = Math.max(1, refNodes.length);
-          const activeCnt = refNodes.filter((n) => n.status === "active").length;
-          const falsifiedCnt = refNodes.filter((n) => n.status === "falsified").length;
-          const caseSet = new Set(refNodes.map((n) => n.case_id));
-          const subText =
-            wb.currentLang === "zh"
-              ? `${Math.max(1, caseSet.size)} 篇文档 · ${activeCnt} 有效${falsifiedCnt > 0 ? ` · ${falsifiedCnt} 已失效` : ""}`
-              : `${Math.max(1, caseSet.size)} Docs · ${activeCnt} Active${falsifiedCnt > 0 ? ` · ${falsifiedCnt} Falsified` : ""}`;
-          return `<button class="entity-chip ${active ? "active" : ""}" title="@${escapeHtml(name)} (${refCount} nodes)" data-entity="${escapeHtml(name)}" data-ref-count="${refCount}">
-            <div class="entity-chip-top">
-              <span class="entity-chip-name">${renderEntityGazeAvatarHtml(name, 20)}<span>@${escapeHtml(name)}</span></span>
-              <span class="entity-chip-count">${refCount}</span>
-            </div>
-            <div class="entity-chip-sub">${escapeHtml(subText)}</div>
-          </button>`;
-        })
-        .join("");
-      entityContainer.querySelectorAll<HTMLElement>(".entity-chip").forEach((btn) => {
-        btn.onclick = () => {
-          hideSidebarHoverTooltip();
-          const name = btn.dataset.entity ?? "";
-          const next = wb.SNAP?.highlighted_entity === name ? null : name;
-          void callIpc("highlight_entity_thread", { entity_name: next }).then(() => {
-            if (next) {
-              focusEntityThreadOnCanvas(next);
-            }
-          });
-          showToast(next ? `@${name}` : "All Entities", "ENTITY");
-        };
-        btn.onmouseenter = () => {
-          const name = btn.dataset.entity ?? "";
-          const cnt = btn.dataset.refCount ?? "1";
-          showSidebarHoverTooltip(btn, {
-            badge: wb.currentLang === "zh" ? "关联实体" : "ENTITY THREAD",
-            rightMeta: wb.currentLang === "zh" ? `${cnt} 节点` : `${cnt} Nodes`,
-            title: `@${name}`,
-            subMeta:
-              wb.currentLang === "zh"
-                ? `点击高亮 @${name} 关联的全部跨文档节点`
-                : `Click to filter all nodes involving @${name}`,
-          });
-        };
-        btn.onmouseleave = () => {
-          hideSidebarHoverTooltip();
-        };
-      });
-    }
-  }
-
-  const graphPaneEl = document.getElementById("obsidian-graph-pane");
-  if (graphPaneEl) {
-    graphPaneEl.setAttribute("data-canvas-scope", wb.canvasScope);
-  }
-  const scopeToggleBtn = document.getElementById("scope-toggle-btn");
-  if (scopeToggleBtn) {
-    scopeToggleBtn.classList.toggle("active", wb.canvasScope === "file");
-    scopeToggleBtn.setAttribute("data-canvas-scope", wb.canvasScope);
-    const labelSpan = document.getElementById("scope-toggle-label");
-    if (labelSpan) {
-      const i18nKey = wb.canvasScope === "file" ? "canvas.currentDoc" : "canvas.allDocs";
-      labelSpan.setAttribute("data-i18n", i18nKey);
-      labelSpan.textContent = t(i18nKey);
-    }
-    const countSpan = scopeToggleBtn.querySelector(".scope-doc-count");
-    if (countSpan) {
-      const totalDocs = wb.SNAP.vault_files.length;
-      countSpan.textContent = wb.canvasScope === "file" ? `1/${totalDocs}` : `${totalDocs}`;
-    }
-  }
-
-  updateLegendHintText();
-
-  const telemetryEl = document.getElementById("wgpu-telemetry-bar");
-  if (telemetryEl) {
-    const f = wb.SNAP.latest_frame;
-    const restoredBadge =
-      f.restored_falsified_nodes_at_scrubber > 0
-        ? ` · <span class="restored-pill">+${f.restored_falsified_nodes_at_scrubber}</span>`
-        : "";
-    const worldTitle =
-      wb.SNAP.active_theme_id === "glass"
-        ? "GLASS"
-        : wb.SNAP.active_theme_id === "tabletop"
-          ? "TABLETOP"
-          : wb.SNAP.active_theme_id === "terrain"
-            ? "TERRAIN"
-            : "MAQUETTE";
-    const algoBadge = getLayoutShortBadge(wb.activeLayoutAlgo);
-    const modeTag =
-      wb.activeViewMode === "3d"
-        ? `2.5D SANDBOX // ${worldTitle} · ${algoBadge}`
-        : `2D WORKFLOW // ${worldTitle} · ${algoBadge}`;
-    telemetryEl.innerHTML = `
-      <span class="telemetry-chip">${Icons.layers} <strong>${modeTag}</strong></span>
-      <span class="telemetry-chip">${wb.SNAP.vault_files.length} Docs · ${f.active_visible_nodes_at_scrubber}/${f.node_count} Nodes · ${f.edge_count} Edges${restoredBadge}</span>
-      <span class="telemetry-muted">${(f.frame_time_micros / 1000).toFixed(2)}ms</span>
-    `;
-  }
-
-  renderAeonTimelineRuler(wb.SNAP.scrubber_timestamp);
-  renderWhatIfBottomDock();
-  renderProjectOverviewDrawer();
-
-  // Dedicated Mutation History List in `[data-tab-panel="mutations"]`
-  const mutCountPill = document.getElementById("sidebar-mutation-count-pill");
-  const mutLatestLabel = document.getElementById("sidebar-mutation-latest-label");
-  const mutList = document.getElementById("sidebar-mutation-list");
-
-  const recentMuts = wb.SNAP.overview.recent_mutations ?? [];
-  if (
-    wb.activeDiffMutationId &&
-    !recentMuts.some((m) => m.mutation_id === wb.activeDiffMutationId)
-  ) {
-    closeMutationDiffInDrawer();
-  }
-  if (mutCountPill) {
-    mutCountPill.textContent = String(recentMuts.length);
-  }
-  if (mutLatestLabel) {
-    mutLatestLabel.textContent =
-      recentMuts.length > 0 ? recentMuts[0].source_channel : t("sidebar.ready");
-  }
-
-  if (mutList) {
-    const diffHintLabel = wb.currentLang === "zh" ? "点击对比 Diff" : "View Diff";
-    const nextMutListHtml = recentMuts
-      .map(
-        (m) => `<li class="mutation-card ${m.mutation_id === wb.activeDiffMutationId ? "active-diff" : ""}" data-mut-id="${escapeHtml(m.mutation_id)}">
-          <div class="mut-summary" title="${escapeHtml(m.summary)}">${escapeHtml(m.summary)}</div>
-          <div class="mut-file-line">
-            <span>${escapeHtml(m.file_path)}</span>
-            <span class="mut-diff-hint">${Icons.code}<span>${escapeHtml(diffHintLabel)}</span></span>
-          </div>
-          <div class="mut-meta">
-            <span>${escapeHtml(m.source_channel)}</span>
-            <button type="button" class="mut-undo-btn" data-mut-id="${escapeHtml(m.mutation_id)}">${Icons.undo} ${escapeHtml(t("top.undo"))}</button>
-          </div>
-        </li>`,
-      )
-      .join("");
-    if (nextMutListHtml !== lastRenderedMutationListHtml) {
-      lastRenderedMutationListHtml = nextMutListHtml;
-      mutList.innerHTML = nextMutListHtml;
-      mutList.querySelectorAll<HTMLElement>(".mutation-card").forEach((card) => {
-        card.onclick = (ev) => {
-          if ((ev.target as HTMLElement | null)?.closest(".mut-undo-btn")) return;
-          const mutId = card.dataset.mutId;
-          if (mutId) {
-            void openMutationDiffInDrawer(mutId);
-          }
-        };
-      });
-      mutList.querySelectorAll<HTMLElement>(".mut-undo-btn").forEach((btn) => {
-        btn.onclick = async (ev) => {
-          ev.stopPropagation();
-          const mutId = btn.dataset.mutId;
-          if (mutId && mutId === wb.activeDiffMutationId) {
-            closeMutationDiffInDrawer();
-          }
-          await callIpc("undo_last_mutation", { mutation_id: mutId });
-          renderWhatIfBottomDock(true);
-          showToast(t("top.undo"), "UNDO");
-        };
-      });
-    }
-  }
-
-  detectExternalAgentMutationAndFollow();
-  syncSystemTrayAndLightweightUi();
-  syncAgentWorkbenchUi();
-  wb.pluginHost?.syncDynamicDomSlots();
-  wb.pluginHost?.refreshActiveDynamicPanels();
-}
-
-function syncPluginAgentToolsToPiRuntime() {
-  if (!wb.pluginHost) return;
-  const lang = wb.currentLang === "en" ? "en" : "zh";
-  const specs = Array.from(wb.pluginHost.slots.map("agent.tool").values()).map(({ ext }) => ({
-    name: ext.name,
-    description: resolveLocalizedText(ext.description, lang),
-    execute: async (params: Record<string, unknown>) => {
-      const res = await wb.pluginHost!.executeAgentTool(ext.name, params);
-      return formatPluginAgentMarkdownToHtml(res.output);
-    },
-  }));
-  piAgentRuntime.setDynamicPluginTools(specs);
-}
-
-export function initKeystavePluginSystem(): KeystavePluginHost {
-  if (wb.pluginHost) return wb.pluginHost;
-
-  const env: PluginHostEnvironment = {
-    getSnapshot: () => wb.SNAP ?? ({} as RuntimeSnapshot),
-    getLiveActiveFileContent: () => {
-      if (wb.editorView) {
-        return reassembleMarkdownFrontmatterAndBody(
-          wb.currentRawFrontmatterBlock,
-          wb.editorView.state.doc.toString(),
-        );
-      }
-      return wb.SNAP?.active_file_content ?? "";
-    },
-    getLang: () => (wb.currentLang === "en" ? "en" : "zh"),
-    getSelectedNodeIds: () => Array.from(wb.selectedNodeIds),
-    getHoveredNodeId: () => wb.hoveredNodeId,
-    getViewportState: () => ({
-      mode: wb.activeViewMode === "3d" ? "3d" : "2d",
-      zoom: wb.zoom,
-      panX: wb.panX,
-      panY: wb.panY,
-      layoutAlgo: wb.activeLayoutAlgo,
-      themeId: wb.SNAP?.active_theme_id ?? "maquette",
-    }),
-    focusNode: (nodeId, options) => {
-      const cleanId = cleanNodeIdOf(nodeId);
-      if (wb.activeStageMode === "preview") {
-        expandRightDrawer({ exitPreviewToCanvas: true });
-      }
-      if (options?.select !== false) {
-        wb.selectedNodeIds.clear();
-        wb.selectedNodeIds.add(cleanId);
-        if (options?.pinDetailCard) {
-          wb.pinnedDetailNodeIds.clear();
-          wb.pinnedDetailNodeIds.add(cleanId);
-        }
-        syncCanvasSelectionState({
-          selectedNodeIds: Array.from(wb.selectedNodeIds),
-          pinnedDetailNodeIds: Array.from(wb.pinnedDetailNodeIds),
-          focusedNodeId: cleanId,
-        });
-      }
-      if (options?.openDoc) {
-        const node = wb.SNAP?.scene.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId);
-        if (node?.case_id) {
-          void callIpc("open_markdown_file", { rel_path: `cases/${node.case_id}.md` });
-          expandRightDrawer({ view: "doc" });
-        }
-      }
-      centerCameraOnNode(cleanId);
-      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.85);
-    },
-    focusTerritory: (caseId) => {
-      if (wb.activeStageMode === "preview") {
-        expandRightDrawer({ exitPreviewToCanvas: true });
-      }
-      centerCameraOnTerritory(caseId);
-      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.85);
-    },
-    selectNodes: (nodeIds, options) => {
-      wb.selectedNodeIds.clear();
-      for (const nid of nodeIds) {
-        wb.selectedNodeIds.add(cleanNodeIdOf(nid));
-      }
-      if (options?.pinDetailCard && nodeIds.length === 1) {
-        wb.pinnedDetailNodeIds.clear();
-        wb.pinnedDetailNodeIds.add(cleanNodeIdOf(nodeIds[0]));
-      }
-      syncCanvasSelectionState({
-        selectedNodeIds: Array.from(wb.selectedNodeIds),
-        pinnedDetailNodeIds: Array.from(wb.pinnedDetailNodeIds),
-        focusedNodeId: nodeIds[0] ? cleanNodeIdOf(nodeIds[0]) : null,
-      });
-    },
-    pulseNodes: (nodeIds, colorHex) => {
-      const activeBranch = wb.SNAP?.active_branch_id || "main";
-      for (const nid of nodeIds) {
-        const clean = cleanNodeIdOf(nid);
-        let matched = false;
-        const prefix = `${clean}::`;
-        for (const [k, cur] of wb.nodeTemporalStateMap.entries()) {
-          if (k === clean || k.startsWith(prefix)) {
-            cur.pulse = 1.0;
-            if (colorHex) cur.accentHex = colorHex;
-            matched = true;
-          }
-        }
-        if (!matched) {
-          const node = wb.SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === clean);
-          const branchId = node?.branch_id || activeBranch;
-          wb.nodeTemporalStateMap.set(`${clean}::${branchId}`, {
-            presence: 1.0,
-            pulse: 1.0,
-            accentHex: colorHex ?? statusAccentColor(node?.status ?? "active", branchId),
-          });
-        }
-      }
-      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.65);
-    },
-    setSpotlight: (nodeIds) => {
-      wb.pluginSpotlightSet = nodeIds ? new Set(Array.from(nodeIds).map(cleanNodeIdOf)) : null;
-      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.5);
-    },
-    getSpotlight: () => wb.pluginSpotlightSet,
-    setViewportDimension: (dim) => {
-      if (dim === "2d") {
-        applyViewPreset("2d_workflow", true);
-      } else {
-        applyViewPreset("3d_iso", true);
-      }
-    },
-    setLayoutAlgorithm: (algoId) => {
-      setSpatialLayoutAlgorithm(algoId as LayoutAlgorithmId, true);
-    },
-    openFile: async (relPath, options) => {
-      await callIpc("open_markdown_file", { rel_path: relPath });
-      if (options?.expandDrawer !== false) {
-        setRightPanelView("doc");
-        expandRightDrawer({ view: "doc" });
-      }
-      if (typeof options?.line === "number" && Number.isFinite(options.line)) {
-        jumpToEditorLine(options.line, undefined, options?.expandDrawer !== false);
-      }
-    },
-    scrollToNode: (nodeId) => {
-      const cleanId = cleanNodeIdOf(nodeId);
-      const node = wb.SNAP?.scene?.nodes.find((n) => cleanNodeIdOf(n.node_id) === cleanId);
-      if (node) {
-        expandRightDrawer({ view: "doc", exitPreviewToCanvas: wb.activeStageMode === "preview" });
-        const targetFile = findVaultFileForCaseId(node.case_id);
-        if (targetFile && targetFile.rel_path !== wb.SNAP?.active_file_path) {
-          void callIpc("open_markdown_file", { rel_path: targetFile.rel_path }).then(() => {
-            jumpToEditorLine(node.line_number, cleanId, true);
-          });
-        } else {
-          jumpToEditorLine(node.line_number, cleanId, true);
-        }
-      }
-      centerCameraOnNode(cleanId);
-      wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.7);
-    },
-    replaceActiveFileBody: (newBodyOrFullMarkdown) => {
-      if (!wb.SNAP || !wb.SNAP.active_file_path) return false;
-      const parsedNew = splitMarkdownFrontmatterAndBody(newBodyOrFullMarkdown);
-      let rawFm = wb.currentRawFrontmatterBlock;
-      if (parsedNew.rawFrontmatterBlock) {
-        rawFm = parsedNew.rawFrontmatterBlock;
-        wb.currentRawFrontmatterBlock = rawFm;
-      } else if (!rawFm && wb.SNAP.active_file_content) {
-        rawFm = splitMarkdownFrontmatterAndBody(wb.SNAP.active_file_content).rawFrontmatterBlock;
-        wb.currentRawFrontmatterBlock = rawFm;
-      }
-      const bodyToApply = parsedNew.rawFrontmatterBlock
-        ? parsedNew.bodyMarkdown
-        : newBodyOrFullMarkdown;
-      const fullMd = reassembleMarkdownFrontmatterAndBody(rawFm, bodyToApply);
-      wb.SNAP.active_file_content = fullMd;
-      if (wb.editorView) {
-        wb.editorView.dispatch({
-          changes: { from: 0, to: wb.editorView.state.doc.length, insert: bodyToApply },
-        });
-      } else {
-        void saveMarkdownNow(wb.SNAP.active_file_path, fullMd);
-      }
-      return true;
-    },
-    insertTextAtCursor: (text) => {
-      if (!wb.SNAP || !wb.SNAP.active_file_path || !text) return false;
-      if (wb.editorView) {
-        const { from, to } = wb.editorView.state.selection.main;
-        wb.editorView.dispatch({
-          changes: { from, to, insert: text },
-          selection: { anchor: from + text.length },
-        });
-        wb.SNAP.active_file_content = reassembleMarkdownFrontmatterAndBody(
-          wb.currentRawFrontmatterBlock,
-          wb.editorView.state.doc.toString(),
-        );
-        return true;
-      }
-      const existing = wb.SNAP.active_file_content ?? "";
-      const sep = existing && !existing.endsWith("\n") && !text.startsWith("\n") ? "\n" : "";
-      const nextFull = `${existing}${sep}${text}`;
-      wb.SNAP.active_file_content = nextFull;
-      void saveMarkdownNow(wb.SNAP.active_file_path, nextFull);
-      return true;
-    },
-    openCopilotWithPrompt: (prompt) => {
-      setRightPanelView("agent");
-      expandRightDrawer({ view: "agent" });
-      const inp = getAgentComposerInput();
-      if (inp) {
-        inp.value = prompt;
-        inp.focus();
-        onAgentComposerInput();
-      }
-    },
-    showToast: (message, badge) => {
-      showToast(message, badge ?? "PLUGIN");
-    },
-    activateSidebarTab: (tabId) => {
-      setActiveSidebarTab(tabId as SidebarTabId, true);
-      setSidebarPinnedState(true);
-    },
-    activateBottomDockTab: (tabId, expandLayer2) => {
-      setActiveBottomDockTab(tabId);
-      if (expandLayer2) {
-        const aeonDockEl = document.getElementById("aeon-scrubber-dock");
-        wb.bottomDockOpenState = stepBottomDockOpenState(wb.bottomDockOpenState, "click_inside");
-        if (aeonDockEl) {
-          aeonDockEl.setAttribute(
-            "data-dock-open",
-            wb.bottomDockOpenState.isOpen ? "true" : "false",
-          );
-          aeonDockEl.setAttribute(
-            "data-dock-pinned",
-            wb.bottomDockOpenState.pinnedByClick ? "true" : "false",
-          );
-        }
-      }
-    },
-    activateRightDrawerTab: (tabId, expandMode) => {
-      setRightPanelView(tabId as RightPanelView);
-      expandRightDrawer({ view: tabId as RightPanelView, mode: expandMode });
-    },
-    onSlotsChanged: () => {
-      if (wb.pluginHost) {
-        wb.canonicalSpatialLayoutCache.clear();
-        if (
-          wb.pendingPersistedPluginLayoutAlgo &&
-          wb.pluginHost.slots.map("canvas.layout").has(wb.pendingPersistedPluginLayoutAlgo)
-        ) {
-          wb.activeLayoutAlgo = wb.pendingPersistedPluginLayoutAlgo;
-          wb.pendingPersistedPluginLayoutAlgo = null;
-        } else if (
-          !isBuiltinLayoutAlgo(wb.activeLayoutAlgo) &&
-          !wb.pluginHost.slots.map("canvas.layout").has(wb.activeLayoutAlgo)
-        ) {
-          setSpatialLayoutAlgorithm("dag_layered", false);
-        }
-        wb.pluginHost.syncDynamicDomSlots();
-        syncSettingsSummaryPill();
-        syncUnifiedToolbarDropdownUi();
-        syncPluginAgentToolsToPiRuntime();
-        setDynamicEditorTokenRules(wb.pluginHost.getDynamicEditorTokenRules());
-        if (wb.editorView) {
-          wb.editorView.dispatch({ effects: refreshDynamicTokensEffect.of(Date.now()) });
-        }
-        if (typeof document !== "undefined") {
-          refreshAllCustomSelects();
-          syncDrawerViewSegSlider(false);
-          syncBottomDockTabSlider(false);
-          syncStageToggleButtons();
-          renderProjectOverviewDrawer(true);
-          renderSettingsPluginsManager();
-        }
-        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.5);
-      }
-    },
-  };
-
-  const host = new KeystavePluginHost(env);
-  wb.pluginHost = host;
-
-  // Bundled plugins activate synchronously so the first HUD render already sees their slots
-  host.registerBuiltinPlugins([createRiskRadarExtensionPlugin()]);
-
-  // Hook dynamic editor tokens and Pi Agent tools
-  syncPluginAgentToolsToPiRuntime();
-  setDynamicEditorTokenRules(host.getDynamicEditorTokenRules());
-  if (wb.editorView) {
-    wb.editorView.dispatch({ effects: refreshDynamicTokensEffect.of(Date.now()) });
-  }
-
-  return host;
-}
-
-function syncAgentWorkbenchUi() {
-  syncAgentProjectScope();
-  syncByokSettingsAndRuntimeUi();
-  if (wb.rightPanelView === "agent") {
-    renderAgentPanel();
-  }
 }
 
 function initAgentPanelInteractions() {
@@ -5411,18 +4548,6 @@ if (typeof window !== "undefined") {
     }
   }, 2000);
   });
-}
-
-/** Everything a freshly applied snapshot triggers: viewport restore, HUD sync, plugin events. */
-function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string): void {
-  if (data.active_project_id && wb.lastRestoredViewportProjectId !== data.active_project_id) {
-    restoreOrFitProjectCanvasViewport(data.active_project_id);
-  }
-  syncWorkspaceUi();
-  if (command === "set_scrubber_timestamp") {
-    wb.pluginHost?.emitTemporalChange(data.scrubber_timestamp ?? "LIVE");
-  }
-  wb.pluginHost?.emitGraphChange(data);
 }
 
 installWorkbenchHooks({ onSnapshotApplied: applySnapshotToWorkspace, renderAgentPanel });

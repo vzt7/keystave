@@ -81,6 +81,8 @@ export {
   evaluateCanvasEdgeHighlightProfile,
   sampleEdgeFadeAlphaAtT,
   sampleEdgeParticleWeightAtT,
+  edgeParticlePhaseAt,
+  EDGE_PARTICLE_SPEED,
   hexToRgba,
   resolveCanvasCursorStyle,
   resolveNodeLinkedSources,

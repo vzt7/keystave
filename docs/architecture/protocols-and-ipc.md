@@ -2,8 +2,19 @@
 
 ## 1. External & Built-in Headless MCP Tools (`ks mcp`, `keystave-desktop-tauri --mcp`, and `POST /api/mcp`)
 
-Implementation: [`crates/keystave-core/src/mcp.rs`](../../crates/keystave-core/src/mcp.rs), [`crates/ks/src/main.rs`](../../crates/ks/src/main.rs), and [`apps/desktop/src-tauri/src/main.rs`](../../apps/desktop/src-tauri/src/main.rs).
-The headless MCP JSON-RPC 2.0 dispatcher lives in `keystave-core` and is shared across both the CLI (`ks mcp`) and the Desktop application (`keystave-desktop-tauri --mcp` over stdio, `POST /api/mcp` over HTTP on default port `4319` with automatic port-conflict fallback via `bind_non_conflicting_listener`, and `dispatch_builtin_mcp_rpc` over IPC). Running `pnpm dev` (or `pnpm --filter @keystave/desktop dev`, backed by [`apps/desktop/scripts/dev.mjs`](../../apps/desktop/scripts/dev.mjs)) launches the native desktop application window (`tao` + `wry` `1440×900` `WKWebView`) alongside the embedded local IPC/MCP HTTP bridge with full-stack development hot reload: `esbuild` watch + `--dev-bundle` disk serving + `--dev-hmr-port` SSE live-reload for instant frontend updates without recompiling Rust, and a workspace Rust file watcher (`crates/**`, `apps/desktop/src-tauri/**`) that runs incremental `cargo build` in the background and hot-restarts the window only after compilation succeeds (`--headless-http` / `--no-window` runs in headless HTTP server mode; `--no-watch` or `pnpm --filter @keystave/desktop start` runs single-shot).
+Implementation: [`crates/keystave-core/src/mcp.rs`](../../crates/keystave-core/src/mcp.rs), [`crates/ks/src/main.rs`](../../crates/ks/src/main.rs), and [`apps/desktop/src-tauri/src/mcp_http.rs`](../../apps/desktop/src-tauri/src/mcp_http.rs).
+The headless MCP JSON-RPC 2.0 dispatcher lives in `keystave-core` and is shared across the CLI (`ks mcp`) and the desktop host: `keystave-desktop-tauri --mcp` over stdio, `POST /api/mcp` over loopback HTTP (default port `4319`, falling back to the next free port), and `dispatch_builtin_mcp_rpc` over IPC.
+
+**MCP over HTTP access control** (`POST /api/mcp`, the only TCP route the host serves):
+
+| Check | Rejection | Why |
+| :--- | :--- | :--- |
+| `Host` is `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>` | `403` | Defeats DNS rebinding |
+| No `Origin` header | `403` | Browsers attach `Origin` to cross-site requests; MCP clients do not |
+| `Authorization: Bearer <token>` matches `<vault>/.keystave/mcp-http-token` | `401` + `WWW-Authenticate` | Token is created on first launch (mode `0600`, appended to the vault `.gitignore`) |
+| Any other path or method | `404` / `405` | No CORS headers are ever sent |
+
+The tray item `复制 MCP 接入配置` copies a client config with both transports (stdio command + HTTP URL with the bearer header). `--headless-http` / `--no-window` serves only this endpoint (no window, no tray).
 
 | Tool | Required Args | Optional Args | Behavior & Output |
 | :--- | :--- | :--- | :--- |
@@ -16,6 +27,17 @@ The headless MCP JSON-RPC 2.0 dispatcher lives in `keystave-core` and is shared 
 ---
 
 ## 2. Internal Tauri v2 IPC Commands (`src-tauri` <-> `src`)
+
+Implementation: [`apps/desktop/src-tauri/src/desktop_shell.rs`](../../apps/desktop/src-tauri/src/desktop_shell.rs) (Tauri commands) and [`apps/desktop/src-tauri/src/lib.rs`](../../apps/desktop/src-tauri/src/lib.rs) (`TauriHostBridge::dispatch_ipc_command`).
+
+The webview loads `tauri://localhost/index.html` (embedded `frontendDist`) and reaches the host through exactly two Tauri commands, both declared in `build.rs` (app ACL) and granted only to the `main` window by [`capabilities/main-window.json`](../../apps/desktop/src-tauri/capabilities/main-window.json); other windows and remote origins are denied:
+
+| Tauri command | Args | Behavior |
+| :--- | :--- | :--- |
+| `dispatch_ipc` | `{ command: string, payload?: object }` | Runs one workbench command from the table below on a blocking worker, applies its shell side effects (lightweight release / wake / tray refresh), and returns the refreshed HUD snapshot. A failing command is logged host-side and still answers with the current snapshot. |
+| `byok_proxy_request` | `{ api: 'openai_chat' \| 'anthropic_messages', body: object }` | Posts `body` to the effective BYOK endpoint (`<base_url>/chat/completions` or `.../v1/messages`) with the stored key attached host-side; returns `{ status, body }`. The URL never comes from the webview. |
+
+Workbench commands accepted by `dispatch_ipc` (`browserEntry.ts` `callIpc` falls back to `fetch("/api/ipc")` only outside the desktop shell, where no host route exists).
 
 All `rel_path` arguments are relative to the active project's Vault root (`cases/<slug>.md`, `sources/<slug>.md`, `principles/<slug>.md`).
 
@@ -42,9 +64,9 @@ All `rel_path` arguments are relative to the active project's Vault root (`cases
 | `promote_what_if_branch` | `{ branch_id: string, case_id?: string }` | Promotes a `what-if/*` SQLite sandbox branch into the mainline `cases/<case_id>.md` file (recording `previous_markdown` in `mutation_log`) and switches `active_branch_id` back to `"main"` |
 | `discard_what_if_branch` | `{ branch_id: string }` | Deletes a `what-if/*` sandbox branch from SQLite (`branches`, `nodes`, `edges`) without touching `.md` files |
 | `simulate_external_agent_trigger` | `{ agent_name: string, action_kind: string }` | Simulates external MCP write/invalidate/branch event |
-| `configure_byok_provider` | `{ scope?: 'global' \| 'project', enabled?: boolean, override_global?: boolean, provider: string, model: string, models?: string[], base_url: string, api_key?: string, api_key_env?: string }` | Writes app-wide default BYOK fallback config to gitignored `<primary_root>/.keystave/config.toml` (`scope = 'global'`) or optional per-project override to `<project_root>/.keystave/config.toml` (`scope = 'project'`, `override_global = true`), updating `byok_configured` |
-| `set_app_runtime_mode` | `{ mode: 'workbench' \| 'headless_mcp' }` | Switches the desktop application between Full Workbench Mode (`workbench`, mounting `tao::window::Window` + `wry::WebView`) and Lightweight Background Mode (`headless_mcp`, destroying and releasing the Desktop Window & WebView while keeping the OS System Tray icon and built-in MCP server active) |
-| `enter_lightweight_mcp_mode` | `{}` | Enters Lightweight Background Mode (`runtime_mode = 'headless_mcp'`, `gpu_rendering_suspended = true`, `window_visible = false`, `desktop_shell_released = true`), drops `DesktopWindowShell` (`Window` + `WebView`), switches macOS `ActivationPolicy` to `Accessory`, and stays resident in the OS System Tray |
+| `configure_byok_provider` | `{ scope?: 'global' \| 'project', enabled?: boolean, override_global?: boolean, provider: string, model: string, models?: string[], base_url: string, api_key?: string, api_key_env?: string }` | Writes app-wide default BYOK fallback config to gitignored `<primary_root>/.keystave/config.toml` (`scope = 'global'`) or optional per-project override to `<project_root>/.keystave/config.toml` (`scope = 'project'`, `override_global = true`), updating `byok_configured`. Omitting `api_key` keeps the stored key only while `provider` and `base_url` are unchanged; snapshots expose `api_key_set` / `api_key_hint` (`••••` + last 4 chars), never the key |
+| `set_app_runtime_mode` | `{ mode: 'workbench' \| 'headless_mcp' }` | Switches the desktop application between Full Workbench Mode (`workbench`, mounting the Tauri `main` `WebviewWindow`) and Lightweight Background Mode (`headless_mcp`, destroying and releasing the Desktop Window & WebView while keeping the OS System Tray icon and built-in MCP server active) |
+| `enter_lightweight_mcp_mode` | `{}` | Enters Lightweight Background Mode (`runtime_mode = 'headless_mcp'`, `gpu_rendering_suspended = true`, `window_visible = false`, `desktop_shell_released = true`), destroys the `main` `WebviewWindow` (its webview process exits; `RunEvent::ExitRequested` without an exit code is prevented so the process stays alive), switches macOS `ActivationPolicy` to `Accessory`, and stays resident in the OS System Tray |
 | `wake_workbench_from_tray` | `{}` | Wakes and remounts the Full Desktop Workbench (`runtime_mode = 'workbench'`, `gpu_rendering_suspended = false`, `window_visible = true`, `desktop_shell_released = false`), restores `ActivationPolicy::Regular` on macOS, and focuses the window |
 | `set_close_to_tray_enabled` | `{ enabled: boolean }` | Configures whether clicking the native OS window close button (`×`) releases the Desktop Window & WebView into the OS System Tray (`enabled = true`, default) instead of terminating the process |
 | `set_mcp_project_scope` | `{ scope: 'all' \| string }` | Sets the hosted MCP project scope (`"all"` by default so external Agents can query/write any project via `arguments.project_id`, or a pinned `<project_id>` locking MCP access to a single project); persisted in `.keystave/tray-config.json` |

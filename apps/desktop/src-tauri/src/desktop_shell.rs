@@ -1,0 +1,492 @@
+//! Tauri v2 desktop shell: the main workbench window, the menu-bar tray, the macOS Dock icon and
+//! lightweight mode, which destroys the webview while the vault, MCP endpoints and tray keep running.
+
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use keystave_desktop_tauri::TauriHostBridge;
+use serde_json::{json, Value};
+use tauri::image::Image;
+use tauri::tray::TrayIconBuilder;
+use tauri::webview::Color;
+use tauri::{
+    AppHandle, Manager, RunEvent, Runtime, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
+
+use crate::brand_icon_bitmaps;
+use crate::byok_proxy::{self, LlmApi, ProxyResponse};
+use crate::mcp_http::{self, McpHttpServer};
+use crate::tray_menu::{build_keystave_tray_icon, TrayMenuModel};
+
+pub const MAIN_WINDOW_LABEL: &str = "main";
+const TRAY_ID: &str = "keystave-epistemic-court-tray";
+const WINDOW_TITLE: &str = "Keystave — Bi-Temporal Case Vault & 120fps wgpu Workbench";
+const SYNC_WEBVIEW_JS: &str = "window.__ksSyncStateFromTray && window.__ksSyncStateFromTray();";
+const OPEN_MCP_SETTINGS_JS: &str =
+    "window.__ksOpenMcpSettingsFromTray && window.__ksOpenMcpSettingsFromTray();";
+#[cfg(target_os = "macos")]
+const APP_ICON_ICNS_BYTES: &[u8] = include_bytes!("../icons/icon.icns");
+
+pub struct ShellOptions {
+    pub vault_root: PathBuf,
+    pub start_lightweight: bool,
+    /// Dev-server URL that replaces the embedded `frontendDist` (honoured only in `cfg(dev)` builds).
+    pub dev_url: Option<String>,
+    pub mcp_server: McpHttpServer,
+    pub mcp_listener: TcpListener,
+}
+
+struct ShellState {
+    bridge: Arc<TauriHostBridge>,
+    vault_root: PathBuf,
+    mcp_http_endpoint: String,
+    mcp_http_token: String,
+}
+
+pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Result<()> {
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+    if let Some(dev_url) = &options.dev_url {
+        apply_dev_url(&mut context, dev_url)?;
+    }
+
+    let ShellOptions {
+        vault_root,
+        start_lightweight,
+        mcp_server,
+        mcp_listener,
+        ..
+    } = options;
+    let app = tauri::Builder::default()
+        .manage(ShellState {
+            bridge,
+            vault_root,
+            mcp_http_endpoint: mcp_server.endpoint(),
+            mcp_http_token: mcp_server.token().to_string(),
+        })
+        .invoke_handler(tauri::generate_handler![dispatch_ipc, byok_proxy_request])
+        .on_window_event(|window, event| {
+            if window.label() != MAIN_WINDOW_LABEL {
+                return;
+            }
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let app = window.app_handle().clone();
+                if close_to_tray_enabled(&app) {
+                    spawn_shell_task(app, release_to_tray);
+                } else {
+                    app.exit(0);
+                }
+            }
+        })
+        .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            if start_lightweight {
+                app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            } else {
+                apply_macos_dock_icon();
+            }
+            let handle = app.handle().clone();
+            let activity_handle = handle.clone();
+            let mcp_server =
+                mcp_server.with_rpc_hook(Arc::new(move || notify_mcp_activity(&activity_handle)));
+            std::thread::spawn(move || mcp_server.serve(mcp_listener));
+            refresh_tray(&handle, !start_lightweight);
+            if !start_lightweight {
+                mount_main_window(&handle, false)?;
+            }
+            Ok(())
+        })
+        .build(context)?;
+
+    app.run(|_app, event| {
+        // The last window being destroyed (lightweight mode) must not end the process;
+        // explicit quits (`app.exit`, tray "退出", Cmd+Q) carry an exit code or bypass this.
+        if let RunEvent::ExitRequested { api, code, .. } = event {
+            if code.is_none() {
+                api.prevent_exit();
+            }
+        }
+    });
+    Ok(())
+}
+
+#[cfg(dev)]
+fn apply_dev_url(context: &mut tauri::Context, dev_url: &str) -> anyhow::Result<()> {
+    context.config_mut().build.dev_url = Some(dev_url.parse()?);
+    Ok(())
+}
+
+#[cfg(not(dev))]
+fn apply_dev_url(_context: &mut tauri::Context, dev_url: &str) -> anyhow::Result<()> {
+    eprintln!(
+        "[keystave] ignoring --dev-url {dev_url}: this build embeds its frontend (rebuild with --no-default-features)"
+    );
+    Ok(())
+}
+
+/// Front-end IPC entry point: runs a workbench command, applies its shell side effects and
+/// returns the refreshed HUD snapshot (the contract `callIpc` in `browserEntry.ts` expects).
+#[tauri::command]
+async fn dispatch_ipc<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, ShellState>,
+    command: String,
+    payload: Option<Value>,
+) -> Result<Value, String> {
+    let bridge = Arc::clone(&state.bridge);
+    let payload = payload.unwrap_or_else(|| json!({}));
+    let (cmd, args) = (command.clone(), payload.clone());
+    let snapshot = tauri::async_runtime::spawn_blocking(move || {
+        // Like the former `/api/ipc` route, a failed command still answers with the current
+        // snapshot so the HUD re-syncs; the failure is logged host-side.
+        if let Err(err) = bridge.dispatch_ipc_command(&cmd, args) {
+            eprintln!("[keystave] ipc command '{cmd}' failed: {err:#}");
+        }
+        bridge.dispatch_ipc_command("snapshot_state", json!({}))
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    match command.as_str() {
+        "enter_lightweight_mcp_mode" => spawn_shell_task(app, release_to_tray),
+        "wake_workbench_from_tray" => spawn_shell_task(app, |app| wake_or_mount(app, false)),
+        "set_app_runtime_mode" => {
+            let mode = payload
+                .get("mode")
+                .and_then(Value::as_str)
+                .unwrap_or("workbench");
+            if mode.eq_ignore_ascii_case("headless_mcp") || mode.eq_ignore_ascii_case("lightweight")
+            {
+                spawn_shell_task(app, release_to_tray);
+            } else {
+                spawn_shell_task(app, |app| wake_or_mount(app, false));
+            }
+        }
+        "snapshot_state" => {}
+        _ => spawn_shell_task(app, |app| refresh_tray(app, true)),
+    }
+    snapshot.map_err(|e| e.to_string())
+}
+
+/// Relays a BYOK LLM request through the host so the stored API key never enters the webview.
+#[tauri::command]
+async fn byok_proxy_request(
+    state: State<'_, ShellState>,
+    api: String,
+    body: Value,
+) -> Result<ProxyResponse, String> {
+    let api = LlmApi::parse(&api).ok_or_else(|| format!("unsupported LLM api '{api}'"))?;
+    let bridge = Arc::clone(&state.bridge);
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = bridge.with_controller(|wb| Ok(wb.effective_router_config()))?;
+        byok_proxy::relay(&config, api, &body)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))
+}
+
+/// Shell actions may create or destroy windows, which must not happen inside synchronous
+/// event handlers (it deadlocks on Windows), so they always run on a worker thread.
+fn spawn_shell_task<R: Runtime>(
+    app: AppHandle<R>,
+    task: impl FnOnce(&AppHandle<R>) + Send + 'static,
+) {
+    tauri::async_runtime::spawn_blocking(move || task(&app));
+}
+
+fn bridge<R: Runtime>(app: &AppHandle<R>) -> Arc<TauriHostBridge> {
+    Arc::clone(&app.state::<ShellState>().bridge)
+}
+
+fn snapshot<R: Runtime>(app: &AppHandle<R>) -> Value {
+    bridge(app)
+        .dispatch_ipc_command("snapshot_state", json!({}))
+        .unwrap_or_else(|_| json!({}))
+}
+
+fn close_to_tray_enabled<R: Runtime>(app: &AppHandle<R>) -> bool {
+    snapshot(app)["system_tray"]["close_to_tray_enabled"]
+        .as_bool()
+        .unwrap_or(true)
+}
+
+fn is_desktop_mounted<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.get_webview_window(MAIN_WINDOW_LABEL).is_some()
+}
+
+fn mount_main_window<R: Runtime>(app: &AppHandle<R>, open_mcp_settings: bool) -> tauri::Result<()> {
+    let page = if open_mcp_settings {
+        "index.html?openSettings=mcp"
+    } else {
+        "index.html"
+    };
+    let icon = Image::new_owned(
+        brand_icon_bitmaps::KEYSTAVE_WINDOW_ICON_RGBA_64.to_vec(),
+        64,
+        64,
+    );
+    let window = WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, WebviewUrl::App(page.into()))
+        .title(WINDOW_TITLE)
+        .inner_size(1440.0, 900.0)
+        .min_inner_size(960.0, 600.0)
+        .background_color(Color(8, 8, 10, 255))
+        .icon(icon)?
+        .build()?;
+    window.set_focus()?;
+    Ok(())
+}
+
+/// Lightweight mode: drop the window and its webview process; the tray and MCP keep serving.
+fn release_to_tray<R: Runtime>(app: &AppHandle<R>) {
+    let _ = bridge(app).dispatch_ipc_command("enter_lightweight_mcp_mode", json!({}));
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = window.destroy();
+    }
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    refresh_tray(app, false);
+}
+
+fn wake_or_mount<R: Runtime>(app: &AppHandle<R>, open_mcp_settings: bool) {
+    let _ = bridge(app).dispatch_ipc_command("wake_workbench_from_tray", json!({}));
+    #[cfg(target_os = "macos")]
+    {
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+        let _ = app.run_on_main_thread(apply_macos_dock_icon);
+        let _ = app.show();
+    }
+    match app.get_webview_window(MAIN_WINDOW_LABEL) {
+        Some(window) => {
+            let _ = window.show();
+            let _ = window.unminimize();
+            let _ = window.set_focus();
+            let _ = window.eval(if open_mcp_settings {
+                OPEN_MCP_SETTINGS_JS
+            } else {
+                SYNC_WEBVIEW_JS
+            });
+        }
+        None => {
+            if let Err(err) = mount_main_window(app, open_mcp_settings) {
+                eprintln!("[keystave] window remount error: {err}");
+            }
+        }
+    }
+    refresh_tray(app, true);
+}
+
+fn sync_webview_if_mounted<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = window.eval(SYNC_WEBVIEW_JS);
+    }
+}
+
+/// Rebuilds the tray menu, icon badge, title and tooltip from the current snapshot.
+pub fn refresh_tray<R: Runtime>(app: &AppHandle<R>, desktop_mounted: bool) {
+    let model = TrayMenuModel::from_snapshot(&snapshot(app), desktop_mounted);
+    let menu = match model.build_menu(app) {
+        Ok(menu) => menu,
+        Err(err) => {
+            eprintln!("[keystave] tray menu error: {err}");
+            return;
+        }
+    };
+    let icon = build_keystave_tray_icon(!desktop_mounted);
+
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let _ = tray.set_icon(Some(icon));
+        let _ = tray.set_icon_as_template(true);
+        let _ = tray.set_menu(Some(menu));
+        let _ = tray.set_title(model.title.as_deref());
+        let _ = tray.set_tooltip(Some(&model.tooltip));
+        return;
+    }
+
+    let mut builder = TrayIconBuilder::with_id(TRAY_ID)
+        .icon(icon)
+        .icon_as_template(true)
+        .tooltip(&model.tooltip)
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .on_menu_event(|app, event| handle_tray_menu_event(app, event.id().as_ref()));
+    if let Some(title) = &model.title {
+        builder = builder.title(title);
+    }
+    if let Err(err) = builder.build(app) {
+        eprintln!("[keystave] tray icon error: {err}");
+    }
+}
+
+/// Called by the MCP HTTP server after each RPC so the tray badge tracks agent activity.
+pub fn notify_mcp_activity<R: Runtime>(app: &AppHandle<R>) {
+    let app = app.clone();
+    spawn_shell_task(app, |app| refresh_tray(app, is_desktop_mounted(app)));
+}
+
+fn handle_tray_menu_event<R: Runtime>(app: &AppHandle<R>, menu_id: &str) {
+    match menu_id {
+        "tray_wake_or_release_toggle" => {
+            if is_desktop_mounted(app) {
+                spawn_shell_task(app.clone(), release_to_tray);
+            } else {
+                spawn_shell_task(app.clone(), |app| wake_or_mount(app, false));
+            }
+        }
+        "tray_open_mcp_settings" => spawn_shell_task(app.clone(), |app| wake_or_mount(app, true)),
+        "tray_copy_mcp_config" => {
+            let state = app.state::<ShellState>();
+            copy_text_to_system_clipboard(&mcp_client_config_json(&state));
+        }
+        "tray_quit_app" => app.exit(0),
+        other => {
+            if let Some(scope) = other.strip_prefix("tray_scope:") {
+                let scope = scope.to_string();
+                spawn_shell_task(app.clone(), move |app| {
+                    let _ = bridge(app)
+                        .dispatch_ipc_command("set_mcp_project_scope", json!({ "scope": scope }));
+                    refresh_tray(app, is_desktop_mounted(app));
+                    sync_webview_if_mounted(app);
+                });
+            }
+        }
+    }
+}
+
+/// MCP client configuration for both transports: stdio (spawns this binary) and the
+/// token-protected loopback HTTP endpoint.
+fn mcp_client_config_json(state: &ShellState) -> String {
+    let exe = std::env::current_exe()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|_| "keystave-desktop-tauri".to_string());
+    let vault = state.vault_root.to_string_lossy().into_owned();
+    let http: Value = serde_json::from_str(&mcp_http::http_client_config_json(
+        &state.mcp_http_endpoint,
+        &state.mcp_http_token,
+    ))
+    .unwrap_or_else(|_| json!({}));
+    serde_json::to_string_pretty(&json!({
+        "mcpServers": {
+            "keystave": { "command": exe, "args": ["--mcp", "--vault", vault] },
+            "keystave-http": http["mcpServers"]["keystave"].clone()
+        }
+    }))
+    .unwrap_or_default()
+}
+
+fn copy_text_to_system_clipboard(text: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        if let Ok(mut child) = Command::new("pbcopy").stdin(Stdio::piped()).spawn() {
+            if let Some(stdin) = child.stdin.as_mut() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            let _ = child.wait();
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = text;
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn apply_macos_dock_icon() {
+    let _ = crate::macos_dock_icon::apply_to_nsapplication(APP_ICON_ICNS_BYTES);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tauri::ipc::{CallbackFn, InvokeBody};
+    use tauri::test::{get_ipc_response, mock_builder, MockRuntime, INVOKE_KEY};
+    use tauri::webview::InvokeRequest;
+
+    /// Builds the real ACL (`capabilities/*.json` via `generate_context!`) on the mock runtime.
+    fn mock_shell_app(vault: &std::path::Path) -> tauri::App<MockRuntime> {
+        let bridge = Arc::new(TauriHostBridge::open_or_init(vault, 320, 240).expect("bridge"));
+        mock_builder()
+            .manage(ShellState {
+                bridge,
+                vault_root: vault.to_path_buf(),
+                mcp_http_endpoint: "http://127.0.0.1:4319/api/mcp".into(),
+                mcp_http_token: "ks_test".into(),
+            })
+            .invoke_handler(tauri::generate_handler![dispatch_ipc, byok_proxy_request])
+            .build(tauri::generate_context!(test = true))
+            .expect("mock app")
+    }
+
+    fn invoke(cmd: &str, body: Value) -> InvokeRequest {
+        InvokeRequest {
+            cmd: cmd.into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: "tauri://localhost".parse().expect("url"),
+            body: InvokeBody::Json(body),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_string(),
+        }
+    }
+
+    #[test]
+    fn main_window_capability_allows_hud_ipc() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app = mock_shell_app(tmp.path());
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .expect("main window");
+
+        let snapshot = get_ipc_response(
+            &main,
+            invoke("dispatch_ipc", json!({ "command": "snapshot_state" })),
+        )
+        .expect("dispatch_ipc allowed for the main window")
+        .deserialize::<Value>()
+        .expect("json");
+        assert!(
+            snapshot.get("system_tray").is_some(),
+            "unexpected snapshot: {snapshot}"
+        );
+        assert_eq!(snapshot["byok"]["effective_config"].get("api_key"), None);
+
+        // The relay validates its target API before touching the network.
+        let err = get_ipc_response(
+            &main,
+            invoke(
+                "byok_proxy_request",
+                json!({ "api": "https://evil.example", "body": {} }),
+            ),
+        )
+        .expect_err("unknown api rejected");
+        assert!(err.to_string().contains("unsupported LLM api"), "{err}");
+    }
+
+    #[test]
+    fn other_windows_and_remote_pages_cannot_invoke_host_commands() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app = mock_shell_app(tmp.path());
+        let other = WebviewWindowBuilder::new(&app, "plugin-sandbox", Default::default())
+            .build()
+            .expect("other window");
+        let denied = get_ipc_response(
+            &other,
+            invoke("dispatch_ipc", json!({ "command": "snapshot_state" })),
+        );
+        assert!(denied.is_err(), "non-main window must be denied by the ACL");
+
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .expect("main window");
+        let mut remote = invoke("dispatch_ipc", json!({ "command": "snapshot_state" }));
+        remote.url = "https://evil.example/".parse().expect("url");
+        assert!(
+            get_ipc_response(&main, remote).is_err(),
+            "remote origins must be denied"
+        );
+    }
+}

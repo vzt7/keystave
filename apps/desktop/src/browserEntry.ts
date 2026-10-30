@@ -193,7 +193,9 @@ interface RouterSectionSnapshot {
   model: string;
   models?: string[];
   base_url: string;
-  api_key?: string;
+  /** The host keeps the key; the HUD only sees whether one is stored and a masked hint. */
+  api_key_set?: boolean;
+  api_key_hint?: string;
   api_key_env: string;
   override_global?: boolean;
 }
@@ -8237,6 +8239,14 @@ let agentLoadedBranchId = "main";
 
 // ── Pi Agent Runtime (`@mariozechner/pi-agent-core` + 5 Bi-Temporal Causal Tools) ──
 const piAgentRuntime = new KeystavePiAgentRuntime({
+  // Inside the desktop shell the host attaches the BYOK key; the browser preview has no relay.
+  relayLlmRequest: getTauriInvoke()
+    ? async (api, body) =>
+        (await getTauriInvoke()!("byok_proxy_request", { api, body })) as {
+          status: number;
+          body: unknown;
+        }
+    : undefined,
   getVaultContext: () => {
     const activeProj =
       SNAP?.projects.find((p) => p.project_id === SNAP?.active_project_id) ?? SNAP?.projects[0];
@@ -11063,7 +11073,15 @@ function populateByokEditorFieldsFromConfig(cfg: RouterSectionSnapshot) {
   if (providerSelect) providerSelect.value = prov;
   if (modelInput) modelInput.value = editingActiveModel;
   if (baseUrlInput) baseUrlInput.value = cfg.base_url || "http://127.0.0.1:11434/v1";
-  if (apiKeyInput) apiKeyInput.value = cfg.api_key ?? "";
+  if (apiKeyInput) {
+    apiKeyInput.value = "";
+    apiKeyInput.dataset.defaultPlaceholder ??= apiKeyInput.placeholder;
+    apiKeyInput.placeholder = cfg.api_key_set
+      ? currentLang === "zh"
+        ? `已保存 ${cfg.api_key_hint ?? ""}（留空保持不变）`
+        : `Saved ${cfg.api_key_hint ?? ""} (leave empty to keep)`
+      : apiKeyInput.dataset.defaultPlaceholder;
+  }
 
   syncByokEnableToggleUi();
   renderByokModelsChips();
@@ -11208,7 +11226,7 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
     activeProjectByokPolicy = isProj ? "custom" : "inherit";
   }
 
-  const directApiKey = eff.api_key?.trim() || "";
+  const hasStoredApiKey = Boolean(eff.api_key_set);
 
   piAgentRuntime.setEndpointConfig({
     enabled: isByokConfigured,
@@ -11218,7 +11236,7 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
     baseUrl: eff.base_url || "http://127.0.0.1:11434/v1",
     apiKeyEnv: eff.api_key_env || "OPENAI_API_KEY",
     scope: isProj ? "project" : "global",
-    apiKey: directApiKey || undefined,
+    apiKeySet: hasStoredApiKey,
   });
 
   // Sync dimmed / hijack state (`data-byok-ready="true" | "false"`) on AI Assistant & entry triggers
@@ -11331,9 +11349,9 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
 
   const envStatusEl = document.getElementById("settings-byok-env-status");
   if (envStatusEl) {
-    const hasKey = Boolean(directApiKey) || byok.api_key_env_present;
+    const hasKey = hasStoredApiKey || byok.api_key_env_present;
     envStatusEl.classList.toggle("is-ready", isByokConfigured && hasKey);
-    envStatusEl.textContent = directApiKey
+    envStatusEl.textContent = hasStoredApiKey
       ? currentLang === "zh"
         ? "已填写密钥"
         : "Key Configured"
@@ -11386,7 +11404,7 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
   }
   if (inhUrl) inhUrl.textContent = globalCfg.base_url;
   if (inhEnv) {
-    inhEnv.textContent = globalCfg.api_key
+    inhEnv.textContent = globalCfg.api_key_set
       ? currentLang === "zh"
         ? "已配置密钥"
         : "API Key Set"
@@ -11399,7 +11417,7 @@ function syncByokSettingsAndRuntimeUi(forceForm = false) {
 
   const gModelsSig = Array.isArray(globalCfg.models) ? globalCfg.models.join(",") : globalCfg.model;
   const pModelsSig = Array.isArray(projCfg.models) ? projCfg.models.join(",") : projCfg.model;
-  const sig = `${SNAP.active_project_id}|${activeByokScopeTab}|${isProj}|${isByokConfigured}|${globalCfg.enabled}|${globalCfg.provider}|${globalCfg.model}|${gModelsSig}|${globalCfg.base_url}|${globalCfg.api_key ?? ""}|${projCfg.enabled}|${projCfg.provider}|${projCfg.model}|${pModelsSig}|${projCfg.base_url}|${projCfg.api_key ?? ""}`;
+  const sig = `${SNAP.active_project_id}|${activeByokScopeTab}|${isProj}|${isByokConfigured}|${globalCfg.enabled}|${globalCfg.provider}|${globalCfg.model}|${gModelsSig}|${globalCfg.base_url}|${globalCfg.api_key_hint ?? ""}|${projCfg.enabled}|${projCfg.provider}|${projCfg.model}|${pModelsSig}|${projCfg.base_url}|${projCfg.api_key_hint ?? ""}`;
   if (!forceForm && sig === lastByokFormSignature) return;
   lastByokFormSignature = sig;
 
@@ -11649,7 +11667,6 @@ function initAgentPanelInteractions() {
         model: chosenModel,
         models: eff.models ?? [chosenModel],
         base_url: eff.base_url,
-        api_key: eff.api_key ?? "",
         api_key_env: eff.api_key_env,
       });
       syncByokSettingsAndRuntimeUi(true);
@@ -11694,7 +11711,8 @@ function initAgentPanelInteractions() {
       editingByokModels.unshift(model);
     }
     const base_url = byokBaseUrlInput?.value.trim() || "http://127.0.0.1:11434/v1";
-    const api_key = byokApiKeyInput?.value.trim() ?? "";
+    // Empty keeps the stored key (the host drops it if provider / base URL changed).
+    const api_key = byokApiKeyInput?.value.trim() || undefined;
     const isProjScope = activeByokScopeTab === "project" && activeProjectByokPolicy === "custom";
     await callIpc("configure_byok_provider", {
       scope: isProjScope ? "project" : "global",
@@ -11887,7 +11905,8 @@ function initAgentPanelInteractions() {
     }
     editingActiveModel = typedModel;
     const base_url = byokBaseUrlInput?.value.trim() || "http://127.0.0.1:11434/v1";
-    const api_key = byokApiKeyInput?.value.trim() ?? "";
+    // Empty keeps the stored key (the host drops it if provider / base URL changed).
+    const api_key = byokApiKeyInput?.value.trim() || undefined;
 
     if (activeByokScopeTab === "global") {
       editingByokEnabled = true;
@@ -23560,7 +23579,7 @@ export interface AiConversionReadinessInput {
   byok_configured?: boolean;
   byok_config?: {
     enabled?: boolean;
-    api_key?: string;
+    api_key_set?: boolean;
     models?: string[];
     model?: string;
   } | null;
@@ -23568,7 +23587,7 @@ export interface AiConversionReadinessInput {
     byok_configured?: boolean;
     effective_config?: {
       enabled?: boolean;
-      api_key?: string;
+      api_key_set?: boolean;
       models?: string[];
       model?: string;
     } | null;
@@ -23590,7 +23609,7 @@ export function isAiConversionReady(
   const hasModels =
     (Array.isArray(cfg.models) && cfg.models.some((m) => m.trim().length > 0)) ||
     Boolean(cfg.model && cfg.model.trim().length > 0);
-  return Boolean(cfg.api_key && cfg.api_key.trim().length > 0 && hasModels);
+  return Boolean(cfg.api_key_set && hasModels);
 }
 
 export interface AiConvertConfirmPopoverState {
@@ -24128,6 +24147,10 @@ if (typeof window !== "undefined") {
       }
       settingsModal.classList.add("open");
     };
+    // The ribbon gear mirrors the sidebar button (inline `onclick` is blocked by the CSP).
+    document.getElementById("ribbon-settings-btn")?.addEventListener("click", () => {
+      sidebarSettingsBtn.click();
+    });
   }
   if (closeSettingsModalBtn && settingsModal) {
     closeSettingsModalBtn.onclick = () => {

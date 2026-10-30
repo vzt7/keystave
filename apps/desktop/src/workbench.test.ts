@@ -941,7 +941,31 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
     "gpt-4.1",
     "deepseek-chat",
   ]);
-  assert.equal(snapAfterEnable.byok?.effective_config.api_key, "sk-direct-config-toml");
+  // The key stays host-side: snapshots only say one is stored, plus a masked hint.
+  assert.equal(snapAfterEnable.byok?.effective_config.api_key_set, true);
+  assert.equal(snapAfterEnable.byok?.effective_config.api_key_hint, "••••toml");
+  assert.ok(!JSON.stringify(snapAfterEnable).includes("sk-direct-config-toml"));
+
+  // Re-saving without a key keeps it for the same endpoint, but re-pointing base_url drops it.
+  await client.configureByokProvider({
+    scope: "global",
+    enabled: true,
+    override_global: false,
+    provider: "magpie",
+    model: "gpt-4.1",
+    base_url: "http://127.0.0.1:3425/v1",
+  });
+  assert.equal(client.getSnapshot().byok?.effective_config.api_key_set, true);
+  await client.configureByokProvider({
+    scope: "global",
+    enabled: true,
+    override_global: false,
+    provider: "magpie",
+    model: "claude-sonnet-4-20250514",
+    models: ["claude-sonnet-4-20250514", "gpt-4.1", "deepseek-chat"],
+    base_url: "http://127.0.0.1:3426/v1",
+  });
+  assert.equal(client.getSnapshot().byok?.effective_config.api_key_set, false);
 
   const readyHtml = renderWorkbenchHudHtml(snapAfterEnable);
   assert.ok(readyHtml.includes('id="agent-panel-view" data-agent-subview="chat" data-byok-ready="true"'));
@@ -3138,7 +3162,7 @@ test("i18n dictionary covers every data-i18n* attribute and t()/tf() key without
   const { I18N } = await import("./browserEntry.ts");
 
   const srcDir = path.dirname(new URL(import.meta.url).pathname);
-  const mainRs = fs.readFileSync(path.resolve(srcDir, "../src-tauri/src/main.rs"), "utf8");
+  const mainRs = fs.readFileSync(path.resolve(srcDir, "../index.html"), "utf8");
   const hudTs = fs.readFileSync(path.resolve(srcDir, "./WorkbenchHud.ts"), "utf8");
   const browserTs = fs.readFileSync(path.resolve(srcDir, "./browserEntry.ts"), "utf8");
 
@@ -3361,7 +3385,7 @@ test("What-If swimlane title drag, promote/discard confirmation popover, and und
 
   // 4. Verify `#whatif-confirm-popover` is synced in both WorkbenchHud.ts and main.rs
   const srcDir = path.dirname(new URL(import.meta.url).pathname);
-  const mainRs = fs.readFileSync(path.resolve(srcDir, "../src-tauri/src/main.rs"), "utf8");
+  const mainRs = fs.readFileSync(path.resolve(srcDir, "../index.html"), "utf8");
   const hudTs = fs.readFileSync(path.resolve(srcDir, "./WorkbenchHud.ts"), "utf8");
   assert.ok(mainRs.includes('id="whatif-confirm-popover"'));
   assert.ok(hudTs.includes('id="whatif-confirm-popover"'));
@@ -3598,14 +3622,16 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.ok(wbHtml.includes('data-app-runtime-mode="workbench"'));
   assert.ok(wbHtml.includes('id="settings-mcp-runtime-strip"'));
 
-  // 3. Verify dual HUD sync between WorkbenchHud.ts and main.rs + native OS tray-icon integration
+  // 3. Verify dual HUD sync between WorkbenchHud.ts and index.html + native OS tray-icon integration
   const srcDir = path.dirname(new URL(import.meta.url).pathname);
-  const mainRs = fs.readFileSync(path.resolve(srcDir, "../src-tauri/src/main.rs"), "utf8");
+  const indexHtml = fs.readFileSync(path.resolve(srcDir, "../index.html"), "utf8");
+  const shellRs = fs.readFileSync(path.resolve(srcDir, "../src-tauri/src/desktop_shell.rs"), "utf8");
   const hudTs = fs.readFileSync(path.resolve(srcDir, "./WorkbenchHud.ts"), "utf8");
-  assert.ok(mainRs.includes("TrayIconBuilder::new()"), "main.rs must mount a real OS system tray icon via tray_icon");
-  assert.ok(mainRs.includes("release_desktop_window_to_tray"), "main.rs must release Window + WebView resources in lightweight mode");
-  assert.ok(mainRs.includes("wake_or_mount_desktop_window"), "main.rs must remount Window + WebView when waking from system tray");
-  assert.ok(!mainRs.includes('id="ks-system-tray-btn"'), "main.rs topbar must not include redundant in-window tray button");
+  assert.ok(shellRs.includes("TrayIconBuilder::with_id(TRAY_ID)"), "desktop shell must mount a real OS system tray icon");
+  assert.ok(shellRs.includes("fn release_to_tray") && shellRs.includes("window.destroy()"), "lightweight mode must destroy the window + webview");
+  assert.ok(shellRs.includes("fn wake_or_mount"), "desktop shell must remount the window when waking from the tray");
+  assert.ok(shellRs.includes("api.prevent_exit()"), "destroying the last window must not quit the tray app");
+  assert.ok(!indexHtml.includes('id="ks-system-tray-btn"'), "index.html topbar must not include redundant in-window tray button");
   assert.ok(!hudTs.includes('id="ks-system-tray-btn"'), "WorkbenchHud.ts topbar must not include redundant in-window tray button");
   for (const requiredId of [
     'id="ks-lightweight-mcp-hud"',
@@ -3646,10 +3672,10 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     'data-proj-mode-card="knowledge_inquiry"',
     'data-proj-mode-card="narrative_engine"',
   ]) {
-    assert.ok(mainRs.includes(requiredId), `main.rs missing ${requiredId}`);
+    assert.ok(indexHtml.includes(requiredId), `index.html missing ${requiredId}`);
     assert.ok(hudTs.includes(requiredId), `WorkbenchHud.ts missing ${requiredId}`);
   }
-  assert.equal(mainRs.includes('id="new-proj-mode-hint-bar"'), false);
+  assert.equal(indexHtml.includes('id="new-proj-mode-hint-bar"'), false);
   assert.equal(hudTs.includes('id="new-proj-mode-hint-bar"'), false);
 });
 
@@ -4073,13 +4099,13 @@ test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, 
   assert.equal(isAiConversionReady({ byok_configured: false }), false);
   assert.equal(
     isAiConversionReady({
-      byok_config: { enabled: true, api_key: "sk-test-123", models: ["gpt-4.1"] },
+      byok_config: { enabled: true, api_key_set: true, models: ["gpt-4.1"] },
     }),
     true,
   );
   assert.equal(
     isAiConversionReady({
-      byok_config: { enabled: false, api_key: "sk-test-123", models: ["gpt-4.1"] },
+      byok_config: { enabled: false, api_key_set: true, models: ["gpt-4.1"] },
     }),
     false,
   );
@@ -4201,8 +4227,9 @@ test("Docs tab header overflow scroll, AI convert BYOK guard + popover confirm, 
 
 test("Dev HMR supervisor filters Rust source changes accurately and normalizes CLI flags", async () => {
   const devModuleUrl = new URL("../scripts/dev.mjs", import.meta.url).href;
-  const { shouldTriggerRustRebuild, parseDevCliArgs } = (await import(devModuleUrl)) as {
+  const { shouldTriggerRustRebuild, parseDevCliArgs, injectHmrClient } = (await import(devModuleUrl)) as {
     shouldTriggerRustRebuild: (relPath: string) => boolean;
+    injectHmrClient: (html: string) => string;
     parseDevCliArgs: (
       rawArgs: string[],
       opts?: { defaultVault?: string; defaultPort?: number; baseCwd?: string },
@@ -4215,6 +4242,12 @@ test("Dev HMR supervisor filters Rust source changes accurately and normalizes C
       forwardArgs: string[];
     };
   };
+
+  // The dev server injects a same-origin SSE reload client into the live index.html
+  const devHtml = injectHmrClient("<html><body><main></main></body>\n</html>\n");
+  assert.ok(devHtml.includes('data-ks-dev-hmr="true"'));
+  assert.ok(devHtml.includes('new EventSource("/__ks_hmr")'));
+  assert.ok(devHtml.endsWith("</script></body>\n</html>\n"));
 
   // True Rust / host triggers
   assert.equal(shouldTriggerRustRebuild("apps/desktop/src-tauri/src/main.rs"), true);
@@ -4425,9 +4458,9 @@ test("KEYSTAVE Optima Bold vector wordmark and two-line KEY / STAVE icon bundle 
 
   const client = new KeystaveWorkbenchIpcClient();
   const hudHtml = renderWorkbenchHudHtml(client.getSnapshot());
-  const mainRs = fs.readFileSync(path.resolve(tauriDir, "src/main.rs"), "utf8");
+  const indexHtml = fs.readFileSync(path.resolve(srcDir, "../index.html"), "utf8");
 
-  for (const markup of [hudHtml, mainRs]) {
+  for (const markup of [hudHtml, indexHtml]) {
     assert.ok(markup.includes('id="brand-logo"'));
     assert.ok(markup.includes('data-brand-wordmark="optima-flared-humanist"'));
     assert.ok(markup.includes('class="ks-brand-wordmark-svg"'));
@@ -4450,7 +4483,7 @@ test("KEYSTAVE Optima Bold vector wordmark and two-line KEY / STAVE icon bundle 
   assert.ok(pathMatch && pathMatch[1].length > 5000, "Optima Bold KEYSTAVE vector path exists");
   assert.ok(lightWordmarkSvg.includes(pathMatch[1]), "Light wordmark shares exact vector path");
   assert.ok(hudHtml.includes(pathMatch[1]), "WorkbenchHud.ts embeds exact vector path");
-  assert.ok(mainRs.includes(pathMatch[1]), "main.rs embeds exact vector path");
+  assert.ok(indexHtml.includes(pathMatch[1]), "index.html embeds exact vector path");
 
   const tauriConf = JSON.parse(
     fs.readFileSync(path.resolve(tauriDir, "tauri.conf.json"), "utf8"),
@@ -5361,7 +5394,7 @@ test("3D What-If swimlane planar title tilt (Z = 1.2), 0.00px affine hit-testing
 
   // 4. Dual-HUD Sync & Zero Left-Border Invariant check for `#doc-whatif-sandbox-bar` and `#whatif-step-modal`
   const srcDir = path.dirname(new URL(import.meta.url).pathname);
-  const mainRs = fs.readFileSync(path.resolve(srcDir, "../src-tauri/src/main.rs"), "utf8");
+  const mainRs = fs.readFileSync(path.resolve(srcDir, "../index.html"), "utf8");
   const hudHtml = renderWorkbenchHudHtml(snap);
   for (const requiredToken of [
     'id="doc-whatif-sandbox-bar"',
@@ -5383,7 +5416,7 @@ test("3D What-If swimlane planar title tilt (Z = 1.2), 0.00px affine hit-testing
     'id="submit-whatif-step-btn"',
     'id="submit-whatif-step-label"',
   ]) {
-    assert.ok(mainRs.includes(requiredToken), `main.rs must include ${requiredToken}`);
+    assert.ok(mainRs.includes(requiredToken), `index.html must include ${requiredToken}`);
     assert.ok(hudHtml.includes(requiredToken), `WorkbenchHud.ts must include ${requiredToken}`);
   }
   const sandboxCssStart = mainRs.indexOf(".doc-whatif-sandbox-bar {");

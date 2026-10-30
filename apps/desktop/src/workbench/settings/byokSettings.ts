@@ -9,6 +9,7 @@ import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import type { RouterSectionSnapshot } from "../core/types.ts";
 import { refreshAllCustomSelects } from "../toolbar/customSelect.ts";
+import { isByokReady, resolveByokApiKeyPlaceholder } from "./byokModel.ts";
 
 let lastSyncedProjectIdForByok = "";
 let lastByokFormSignature = "";
@@ -141,11 +142,11 @@ export function populateByokEditorFieldsFromConfig(cfg: RouterSectionSnapshot) {
   if (apiKeyInput) {
     apiKeyInput.value = "";
     apiKeyInput.dataset.defaultPlaceholder ??= apiKeyInput.placeholder;
-    apiKeyInput.placeholder = cfg.api_key_set
-      ? wb.currentLang === "zh"
-        ? `已保存 ${cfg.api_key_hint ?? ""}（留空保持不变）`
-        : `Saved ${cfg.api_key_hint ?? ""} (leave empty to keep)`
-      : apiKeyInput.dataset.defaultPlaceholder;
+    apiKeyInput.placeholder = resolveByokApiKeyPlaceholder(
+      cfg,
+      wb.currentLang,
+      apiKeyInput.dataset.defaultPlaceholder,
+    );
   }
 
   syncByokEnableToggleUi();
@@ -283,7 +284,7 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
   const globalCfg = byok.global_config;
   const projCfg = byok.project_config;
   const isProj = byok.project_override_enabled;
-  const isByokConfigured = Boolean(byok.byok_configured ?? eff.enabled);
+  const isByokConfigured = isByokReady(byok);
   const providerKind = normalizePiProvider(eff.provider);
 
   if (lastSyncedProjectIdForByok !== wb.SNAP.active_project_id) {

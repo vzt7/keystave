@@ -117,6 +117,8 @@ export {
   computeEdgeEndpointFadeProfile,
   computeEdgeWeightSalience,
   computeSceneNodeWeights,
+  EDGE_PARTICLE_SPEED,
+  edgeParticlePhaseAt,
   evaluateCanvasEdgeHighlightProfile,
   hexToRgba,
   resolveEdgeEndpointColors,

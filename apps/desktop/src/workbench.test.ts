@@ -1449,6 +1449,8 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     computeEdgeEndpointFadeProfile,
     sampleEdgeFadeAlphaAtT,
     sampleEdgeParticleWeightAtT,
+    edgeParticlePhaseAt,
+    EDGE_PARTICLE_SPEED,
     resolveCanvasCursorStyle,
     resolveNodeLinkedSources,
   } = await import("./index.ts");
@@ -1639,6 +1641,20 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.ok(Math.abs(fadeOutToSource.endAlpha - 0.94) < 1e-6);
   assert.equal(sampleEdgeParticleWeightAtT(fadeOutToSource, 0.0), 0.0);
   assert.equal(sampleEdgeParticleWeightAtT(fadeOutToSource, 1.0), 1.0);
+
+  //      - Comet particle position is a function of time + a stable per-edge offset only: selecting or hovering
+  //        an endpoint (which ramps `smoothHighlight`) must not move or re-time particles, however long the app ran.
+  assert.equal(edgeParticlePhaseAt.length, 1);
+  for (const tick of [0, 3.7, 600, 86_400.25]) {
+    const phase = edgeParticlePhaseAt(tick, 0.38);
+    assert.ok(phase >= 0 && phase < 1);
+    assert.ok(Math.abs(phase - ((tick * EDGE_PARTICLE_SPEED + 0.38) % 1)) < 1e-9);
+    // One frame later the particle advances by exactly `dt * speed` (no highlight-driven jump)
+    const next = edgeParticlePhaseAt(tick + 1 / 60, 0.38);
+    const step = (next - phase + 1) % 1;
+    assert.ok(Math.abs(step - EDGE_PARTICLE_SPEED / 60) < 1e-6);
+  }
+  assert.ok(edgeParticlePhaseAt(0, -0.25) >= 0);
 
   //      - When BOTH connected endpoints are highlighted (`sourceEmphMix = 1.0`, `targetEmphMix = 1.0`),
   //        the entire edge remains fully highlighted end-to-end with zero fade-out.

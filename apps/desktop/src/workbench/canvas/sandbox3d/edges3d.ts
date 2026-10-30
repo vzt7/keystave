@@ -10,6 +10,7 @@ import {
   type CanvasEdgeHighlightProfileResult,
   computeEdgeWeightSalience,
   createEdgeGradientOrColor,
+  edgeParticlePhaseAt,
   evaluateCanvasEdgeHighlightProfile,
   resolveEdgeEndpointColors,
   sampleEdgeFadeAlphaAtT,
@@ -442,8 +443,7 @@ export function drawSandboxEdges3D(
     // Pass 4: Graduated Multi-Sample Comet Pulse Stream (smoothly fades out toward unhighlighted endpoint)
     if (smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
       const particleAlpha = Math.min(0.96, smoothParticle * 0.96) * edgeTemporalPresence;
-      const speed = 0.19 + smoothHighlight * 0.13;
-      const headPhase = (animTick * speed + edgeIdx * 0.19) % 1.0;
+      const headPhase = edgeParticlePhaseAt(animTick, edgeIdx * 0.19);
 
       const trailOffsets = [0, 0.026, 0.052];
       trailOffsets.forEach((off, tIdx) => {

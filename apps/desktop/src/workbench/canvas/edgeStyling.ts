@@ -539,6 +539,19 @@ export function sampleEdgeFadeAlphaAtT(profile: EdgeEndpointFadeProfile, t: numb
   return profile.midAlpha + (profile.endAlpha - profile.midAlpha) * smoothU;
 }
 
+/** Comet particle travel speed, in edge lengths per second (2D & 3D). */
+export const EDGE_PARTICLE_SPEED = 0.24;
+
+/**
+ * Position (`t` in `[0, 1)`) of an edge's comet particle. Depends on time and a stable per-edge
+ * offset only: selection and hover change a particle's size and alpha, never its position or speed.
+ * (A highlight-scaled speed multiplied by the ever-growing `animTick` made particles jump on select.)
+ */
+export function edgeParticlePhaseAt(animTick: number, phaseOffset = 0): number {
+  const phase = (animTick * EDGE_PARTICLE_SPEED + phaseOffset) % 1.0;
+  return phase < 0 ? phase + 1.0 : phase;
+}
+
 export function sampleEdgeParticleWeightAtT(profile: EdgeEndpointFadeProfile, t: number): number {
   const clampedT = Math.max(0, Math.min(1, t));
   const smoothT = clampedT * clampedT * (3 - 2 * clampedT);

@@ -12,6 +12,7 @@ import {
   type CanvasEdgeHighlightProfileResult,
   computeEdgeWeightSalience,
   createEdgeGradientOrColor,
+  edgeParticlePhaseAt,
   evaluateCanvasEdgeHighlightProfile,
   resolveEdgeEndpointColors,
   sampleEdgeFadeAlphaAtT,
@@ -450,7 +451,7 @@ export function drawWorkflowEdges2D(
     }
 
     if (smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
-      const tPulse = (animTick * (0.20 + smoothHighlight * 0.12)) % 1.0;
+      const tPulse = edgeParticlePhaseAt(animTick);
       const pWeight = sampleEdgeParticleWeightAtT(fadeProfile, tPulse);
       const particleAlpha =
         Math.min(0.96, smoothParticle * 0.96) * edgeTemporalPresence * pWeight;

@@ -157,3 +157,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 ### [PIT-25] Webview calls rejected with "not allowed by ACL"
 - **Cause**: `build.rs` declares the app commands, which enables ACL checks for them; a command that is not listed there or not granted in `capabilities/*.json` for the calling window label is rejected, as is any call from a remote origin.
 - **Fix**: Add new commands to both `AppManifest::commands` in `build.rs` and the `main-window` capability (`allow-<command-kebab>`), and keep the window label `main`. `desktop_shell::tests` exercises the real ACL on Tauri's mock runtime.
+
+### [PIT-26] Edge comet particles jumping when a node is selected
+- **Cause**: The particle position was `(animTick * (base + smoothHighlight * k)) % 1`. `animTick` is the seconds since the frame loop started, so while selection ramps `smoothHighlight` the phase shifts by `animTick * k * Δhighlight`: after a few minutes, one selection fade spins the particle through many laps in a few frames.
+- **Fix**: Compute particle phase with `edgeParticlePhaseAt(animTick, phaseOffset)` ([`edgeStyling.ts`](../../apps/desktop/src/workbench/canvas/edgeStyling.ts)): constant `EDGE_PARTICLE_SPEED` and a per-edge offset that does not depend on selection. Let highlight drive only alpha and radius. If a speed must ever vary, integrate the phase per edge (`phase += dt * speed`) instead of multiplying the accumulated clock.

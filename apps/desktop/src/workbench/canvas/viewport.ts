@@ -1,0 +1,212 @@
+// Per-project canvas viewport persistence (localStorage) and restore.
+import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
+import { wb } from "../core/state.ts";
+import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
+import type { CanvasViewportPersistedState } from "./canvasTypes.ts";
+import { evaluateViewDimensionTransitionMetrics, type ViewDimensionTransitionState } from "./viewDimension.ts";
+
+export function getCurrentViewDimensionTransitionState(): ViewDimensionTransitionState {
+  return { ...wb.viewDimTransitionState };
+}
+
+// ── Canvas Camera Viewport Persistence (`panX`, `panY`, `zoom`, 3D Orbit, View Mode & Layout) ──
+const CANVAS_VIEWPORT_STORAGE_KEY = "keystave_canvas_viewport_state_v1";
+
+/**
+ * Computes the exact settled camera state `(panX, panY, zoom, cameraYaw, cameraPitch, viewMode, viewPreset, layoutAlgo)`.
+ * When a cursor-anchored wheel/pinch zoom spring is in flight (`zoomPivotAroundCursor && zoom !== targetZoom`),
+ * solves the exact telescoping limit `anchor - (anchor - targetPan) * (targetZoom / zoom)` so saving mid-scroll
+ * persists the exact final destination at `targetZoom` with 0.00px drift.
+ */
+export function getCurrentSettledCanvasViewportState(): CanvasViewportPersistedState {
+  const safeZoom = Math.max(0.1, Math.min(2.1, Number.isFinite(wb.targetZoom) ? wb.targetZoom : 0.92));
+  let settledPanX = Number.isFinite(wb.targetPanX) ? wb.targetPanX : 54;
+  let settledPanY = Number.isFinite(wb.targetPanY) ? wb.targetPanY : 38;
+  if (
+    wb.zoomPivotAroundCursor &&
+    Number.isFinite(wb.zoom) &&
+    wb.zoom > 1e-4 &&
+    Math.abs(safeZoom - wb.zoom) > 1e-6
+  ) {
+    const ratio = safeZoom / wb.zoom;
+    settledPanX = wb.zoomAnchorScreenX - (wb.zoomAnchorScreenX - settledPanX) * ratio;
+    settledPanY = wb.zoomAnchorScreenY - (wb.zoomAnchorScreenY - settledPanY) * ratio;
+  }
+  const safePitch = Math.max(
+    0.38,
+    Math.min(0.95, Number.isFinite(wb.targetCameraPitch) ? wb.targetCameraPitch : 0.72),
+  );
+  const safeYaw = Number.isFinite(wb.targetCameraYaw) ? wb.targetCameraYaw : -0.14;
+  return {
+    panX: Math.round(settledPanX * 100) / 100,
+    panY: Math.round(settledPanY * 100) / 100,
+    zoom: Math.round(safeZoom * 10000) / 10000,
+    cameraYaw: Math.round(safeYaw * 10000) / 10000,
+    cameraPitch: Math.round(safePitch * 10000) / 10000,
+    viewMode: wb.activeViewMode,
+    viewPreset: wb.activeViewPreset,
+    layoutAlgo: wb.activeLayoutAlgo,
+  };
+}
+
+export function applyPersistedCanvasViewportState(
+  state: Partial<CanvasViewportPersistedState>,
+): CanvasViewportPersistedState {
+  if (typeof state.panX === "number" && Number.isFinite(state.panX)) {
+    wb.panX = state.panX;
+    wb.targetPanX = state.panX;
+    wb.panVelX = 0;
+  }
+  if (typeof state.panY === "number" && Number.isFinite(state.panY)) {
+    wb.panY = state.panY;
+    wb.targetPanY = state.panY;
+    wb.panVelY = 0;
+  }
+  if (typeof state.zoom === "number" && Number.isFinite(state.zoom)) {
+    const clampedZoom = Math.max(0.1, Math.min(2.1, state.zoom));
+    wb.zoom = clampedZoom;
+    wb.targetZoom = clampedZoom;
+    wb.logZoomVelocity = 0;
+  }
+  if (typeof state.cameraYaw === "number" && Number.isFinite(state.cameraYaw)) {
+    wb.cameraYaw = state.cameraYaw;
+    wb.targetCameraYaw = state.cameraYaw;
+  }
+  if (typeof state.cameraPitch === "number" && Number.isFinite(state.cameraPitch)) {
+    const clampedPitch = Math.max(0.38, Math.min(0.95, state.cameraPitch));
+    wb.cameraPitch = clampedPitch;
+    wb.targetCameraPitch = clampedPitch;
+  }
+  if (state.viewMode === "2d" || state.viewMode === "3d") {
+    wb.activeViewMode = state.viewMode;
+    wb.modeMorph = wb.activeViewMode === "3d" ? 1.0 : 0.0;
+    wb.viewDimTransitionState = evaluateViewDimensionTransitionMetrics(
+      wb.activeViewMode,
+      wb.activeViewMode,
+      1.0,
+    );
+  }
+  wb.transitionOutgoingPanX = wb.panX;
+  wb.transitionOutgoingPanY = wb.panY;
+  wb.transitionOutgoingZoom = wb.zoom;
+  if (
+    state.viewPreset === "2d_workflow" ||
+    state.viewPreset === "3d_iso" ||
+    state.viewPreset === "3d_low" ||
+    state.viewPreset === "3d_west" ||
+    state.viewPreset === "3d_top"
+  ) {
+    wb.activeViewPreset = state.viewPreset;
+  }
+  if (state.layoutAlgo) {
+    if (
+      state.layoutAlgo === "dag_layered" ||
+      state.layoutAlgo === "chronological" ||
+      state.layoutAlgo === "radial_hub" ||
+      state.layoutAlgo === "compact_matrix" ||
+      Boolean(wb.pluginHost?.slots.map("canvas.layout").has(state.layoutAlgo))
+    ) {
+      wb.activeLayoutAlgo = state.layoutAlgo;
+      wb.pendingPersistedPluginLayoutAlgo = null;
+    } else {
+      wb.pendingPersistedPluginLayoutAlgo = state.layoutAlgo;
+    }
+  }
+  wb.orbitPivotLock = null;
+  wb.isCameraResettingOrbit = false;
+  wb.activeSandboxCameraRig = new KeystaveCameraRig3D({
+    yaw: wb.cameraYaw,
+    pitch: wb.cameraPitch,
+    lookAtX: wb.activeSandboxLookAtX,
+    lookAtY: wb.activeSandboxLookAtY,
+    orthoBlend: 0.42,
+    aspectRatio: 16 / 9,
+  });
+
+  if (typeof document !== "undefined") {
+    const zoomLabel = document.getElementById("canvas-zoom-label");
+    if (zoomLabel) {
+      zoomLabel.textContent = `${Math.round(wb.zoom * 100)}%`;
+    }
+    const settingsLayoutSelect = document.getElementById(
+      "settings-layout-select",
+    ) as HTMLSelectElement | null;
+    if (settingsLayoutSelect) {
+      settingsLayoutSelect.value = wb.activeLayoutAlgo;
+    }
+    syncUnifiedToolbarDropdownUi();
+  }
+  return getCurrentSettledCanvasViewportState();
+}
+
+export function saveCanvasViewportStateToStorage(projectId?: string): CanvasViewportPersistedState {
+  const state = getCurrentSettledCanvasViewportState();
+  const projId = projectId ?? wb.SNAP?.active_project_id ?? wb.lastRestoredViewportProjectId ?? "default";
+  wb.persistedProjectViewportMap.set(projId, state);
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      const byProjectObj: Record<string, CanvasViewportPersistedState> = {};
+      for (const [k, v] of wb.persistedProjectViewportMap.entries()) {
+        byProjectObj[k] = v;
+      }
+      window.localStorage.setItem(
+        CANVAS_VIEWPORT_STORAGE_KEY,
+        JSON.stringify({
+          lastActive: state,
+          byProject: byProjectObj,
+        }),
+      );
+    }
+  } catch {
+    // Ignore storage write errors in restricted/headless environments
+  }
+  return state;
+}
+
+export function loadCanvasViewportStateFromStorage(
+  projectId?: string,
+): CanvasViewportPersistedState | null {
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      const raw = window.localStorage.getItem(CANVAS_VIEWPORT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          lastActive?: Partial<CanvasViewportPersistedState>;
+          byProject?: Record<string, Partial<CanvasViewportPersistedState>>;
+        };
+        if (parsed.byProject && typeof parsed.byProject === "object") {
+          for (const [k, v] of Object.entries(parsed.byProject)) {
+            if (v && typeof v.panX === "number" && typeof v.panY === "number" && typeof v.zoom === "number") {
+              wb.persistedProjectViewportMap.set(k, {
+                panX: v.panX,
+                panY: v.panY,
+                zoom: v.zoom,
+                cameraYaw: typeof v.cameraYaw === "number" ? v.cameraYaw : -0.14,
+                cameraPitch: typeof v.cameraPitch === "number" ? v.cameraPitch : 0.72,
+                viewMode: v.viewMode === "2d" ? "2d" : "3d",
+                viewPreset: v.viewPreset ?? "3d_iso",
+                layoutAlgo: v.layoutAlgo ?? "dag_layered",
+              });
+            }
+          }
+        }
+        const targetId = projectId ?? wb.SNAP?.active_project_id;
+        if (targetId && wb.persistedProjectViewportMap.has(targetId)) {
+          wb.lastRestoredViewportProjectId = targetId;
+          return applyPersistedCanvasViewportState(wb.persistedProjectViewportMap.get(targetId)!);
+        }
+        if (!targetId && parsed.lastActive && typeof parsed.lastActive.zoom === "number") {
+          return applyPersistedCanvasViewportState(parsed.lastActive);
+        }
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  const fallbackId = projectId ?? wb.SNAP?.active_project_id;
+  if (fallbackId && wb.persistedProjectViewportMap.has(fallbackId)) {
+    wb.lastRestoredViewportProjectId = fallbackId;
+    return applyPersistedCanvasViewportState(wb.persistedProjectViewportMap.get(fallbackId)!);
+  }
+  return null;
+}

@@ -1,0 +1,645 @@
+// Camera framing: fit, reset, and focus on a territory, node, what-if scenario or entity.
+import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
+import { wb } from "../core/state.ts";
+import { getResolvedWhatIfDetails } from "../dock/whatIfModel.ts";
+import { expandRightDrawer } from "../drawer/rightDrawer.ts";
+import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
+import type { CanvasViewportPersistedState } from "./canvasTypes.ts";
+import {
+  collectDeterministicSceneWorldGeometry,
+  computeFitCameraTargetForBounds,
+  computeSceneTargetWorldBounds,
+  resolveSettledCanvasViewportMetrics,
+  unionWorldBounds,
+  type WorldBoundsBox,
+} from "./sceneBounds.ts";
+import { setSingleCanvasNodeSelection } from "./selection.ts";
+import {
+  applyPersistedCanvasViewportState,
+  loadCanvasViewportStateFromStorage,
+  saveCanvasViewportStateToStorage,
+} from "./viewport.ts";
+
+export function restoreOrFitProjectCanvasViewport(
+  projectId: string,
+  overrideViewportW?: number,
+  overrideViewportH?: number,
+): CanvasViewportPersistedState {
+  const existing =
+    wb.persistedProjectViewportMap.get(projectId) ?? loadCanvasViewportStateFromStorage(projectId);
+  if (existing) {
+    wb.lastRestoredViewportProjectId = projectId;
+    return applyPersistedCanvasViewportState(existing);
+  }
+  wb.lastRestoredViewportProjectId = projectId;
+  resetCameraViewAndFit(true, overrideViewportW, overrideViewportH);
+  // Snap immediately on first project visit so saved state reflects the centered fit
+  wb.panX = wb.targetPanX;
+  wb.panY = wb.targetPanY;
+  wb.zoom = wb.targetZoom;
+  return saveCanvasViewportStateToStorage(projectId);
+}
+
+function applyCameraBoundsFocus(
+  bounds: WorldBoundsBox,
+  options?: {
+    fitZoom?: boolean;
+    fixedZoom?: number;
+    minZoom?: number;
+    maxZoom?: number;
+    padX?: number;
+    padY?: number;
+    overrideViewportW?: number;
+    overrideViewportH?: number;
+    bottomDockOpen?: boolean;
+    overrideStageWidth?: number;
+  },
+): { targetPanX: number; targetPanY: number; targetZoom: number } {
+  // Disable cursor-anchor zoom pivoting and orbit-delta pan shifting during programmatic framing
+  wb.zoomPivotAroundCursor = false;
+  wb.isCameraResettingOrbit = true;
+  wb.orbitPivotLock = null;
+  wb.panVelX = 0;
+  wb.panVelY = 0;
+  wb.logZoomVelocity = 0;
+
+  const vp = resolveSettledCanvasViewportMetrics(
+    options?.overrideViewportW,
+    options?.overrideViewportH,
+    options?.bottomDockOpen,
+    options?.overrideStageWidth,
+  );
+
+  if (vp.width > 0 && vp.height > 0) {
+    if (options?.fitZoom !== false) {
+      const fitted = computeFitCameraTargetForBounds(bounds, vp.width, vp.height, {
+        minZoom: options?.minZoom ?? 0.1,
+        maxZoom: options?.maxZoom ?? 0.92,
+        padX: options?.padX ?? 36,
+        padY: options?.padY ?? 36,
+        bottomDockInset: vp.bottomDockInset,
+      });
+      wb.targetZoom = fitted.targetZoom;
+      wb.targetPanX = fitted.targetPanX;
+      wb.targetPanY = fitted.targetPanY;
+    } else {
+      const desiredZoom =
+        typeof options?.fixedZoom === "number"
+          ? options.fixedZoom
+          : Math.max(options?.minZoom ?? 0.1, Math.min(options?.maxZoom ?? 2.1, wb.targetZoom));
+      wb.targetZoom = Math.round(Math.max(0.1, Math.min(2.1, desiredZoom)) * 10000) / 10000;
+      wb.targetPanX = Math.round(vp.centerX - bounds.centerX * wb.targetZoom);
+      wb.targetPanY = Math.round(vp.centerY - bounds.centerY * wb.targetZoom);
+    }
+
+    // Clamp extreme off-screen starting glide radius so the target immediately enters view smoothly
+    const dist = Math.hypot(wb.panX - wb.targetPanX, wb.panY - wb.targetPanY);
+    const maxGlide = Math.max(540, Math.hypot(vp.width, vp.unobstructedHeight) * 0.58);
+    if (dist > maxGlide) {
+      const scale = maxGlide / dist;
+      wb.panX = wb.targetPanX + (wb.panX - wb.targetPanX) * scale;
+      wb.panY = wb.targetPanY + (wb.panY - wb.targetPanY) * scale;
+    }
+  } else {
+    wb.targetZoom = options?.fixedZoom ?? 0.92;
+    wb.targetPanX = 54;
+    wb.targetPanY = 38;
+  }
+
+  wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.65);
+  if (typeof document !== "undefined") {
+    const zoomLabel = document.getElementById("canvas-zoom-label");
+    if (zoomLabel) zoomLabel.textContent = `${Math.round(wb.targetZoom * 100)}%`;
+  }
+  saveCanvasViewportStateToStorage();
+  return { targetPanX: wb.targetPanX, targetPanY: wb.targetPanY, targetZoom: wb.targetZoom };
+}
+
+/**
+ * Resets 3D camera orbit (`yaw = -0.14, pitch = 0.72` when `resetOrbit === true`), adaptively
+ * computes fit-to-viewport zoom (`[10%, 92%]`), and centers the scene's deterministic bounding box
+ * inside the settled unobstructed `<canvas>` viewport without cursor-anchor or drawer-transition drift.
+ */
+export function resetCameraViewAndFit(
+  resetOrbit = true,
+  overrideViewportW?: number,
+  overrideViewportH?: number,
+  bottomDockOpenOverride?: boolean,
+  overrideStageWidth?: number,
+): { targetPanX: number; targetPanY: number; targetZoom: number } {
+  if (resetOrbit && wb.activeViewMode === "3d") {
+    wb.activeViewPreset = "3d_iso";
+    wb.targetCameraYaw = -0.14;
+    wb.targetCameraPitch = 0.72;
+    if (typeof document !== "undefined") {
+      syncUnifiedToolbarDropdownUi();
+    }
+  }
+
+  const vp = resolveSettledCanvasViewportMetrics(
+    overrideViewportW,
+    overrideViewportH,
+    bottomDockOpenOverride,
+    overrideStageWidth,
+  );
+  const aspect =
+    vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
+  const bounds = computeSceneTargetWorldBounds(
+    wb.activeViewMode,
+    wb.targetCameraYaw,
+    wb.targetCameraPitch,
+    aspect,
+  );
+
+  return applyCameraBoundsFocus(bounds, {
+    fitZoom: true,
+    minZoom: 0.1,
+    maxZoom: 0.92,
+    padX: 36,
+    padY: 36,
+    overrideViewportW,
+    overrideViewportH,
+    bottomDockOpen: bottomDockOpenOverride,
+    overrideStageWidth,
+  });
+}
+
+export function centerCameraOnTerritory(
+  caseId: string,
+  options?: {
+    fitZoom?: boolean;
+    overrideViewportW?: number;
+    overrideViewportH?: number;
+    bottomDockOpen?: boolean;
+    overrideStageWidth?: number;
+  },
+): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
+  const vp = resolveSettledCanvasViewportMetrics(
+    options?.overrideViewportW,
+    options?.overrideViewportH,
+    options?.bottomDockOpen,
+    options?.overrideStageWidth,
+  );
+  const aspect =
+    vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
+  const geom = collectDeterministicSceneWorldGeometry({
+    mode: wb.activeViewMode,
+    targetYaw: wb.targetCameraYaw,
+    targetPitch: wb.targetCameraPitch,
+    aspectRatio: aspect,
+  });
+
+  let targetBounds = geom?.territories.get(caseId)?.projectedBounds ?? null;
+  if (!targetBounds && geom) {
+    const matched = Array.from(geom.territories.values()).find(
+      (entry) => entry.info.case_id === caseId || entry.info.rel_path === `cases/${caseId}.md`,
+    );
+    if (matched) targetBounds = matched.projectedBounds;
+  }
+  if (!targetBounds) {
+    const fallbackBox = wb.renderedTerritoryHitBoxes.find((b) => b.case_id === caseId);
+    if (fallbackBox) {
+      targetBounds = {
+        minX: fallbackBox.wx,
+        minY: fallbackBox.wy,
+        maxX: fallbackBox.wx + fallbackBox.ww,
+        maxY: fallbackBox.wy + fallbackBox.wh,
+        centerX: fallbackBox.wx + fallbackBox.ww * 0.5,
+        centerY: fallbackBox.wy + fallbackBox.wh * 0.5,
+      };
+    }
+  }
+  if (!targetBounds) return null;
+
+  return applyCameraBoundsFocus(targetBounds, {
+    fitZoom: options?.fitZoom !== false,
+    minZoom: 0.1,
+    maxZoom: 0.92,
+    padX: 40,
+    padY: 40,
+    overrideViewportW: options?.overrideViewportW,
+    overrideViewportH: options?.overrideViewportH,
+    bottomDockOpen: options?.bottomDockOpen,
+    overrideStageWidth: options?.overrideStageWidth,
+  });
+}
+
+export function centerCameraOnNode(
+  nodeId: string,
+  options?: {
+    branchId?: string;
+    adjustZoom?: boolean;
+    overrideViewportW?: number;
+    overrideViewportH?: number;
+    bottomDockOpen?: boolean;
+    overrideStageWidth?: number;
+  },
+): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
+  const cleanId = nodeId.replace(/^#/, "");
+  const vp = resolveSettledCanvasViewportMetrics(
+    options?.overrideViewportW,
+    options?.overrideViewportH,
+    options?.bottomDockOpen,
+    options?.overrideStageWidth,
+  );
+  const aspect =
+    vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
+  const preferredBranch = options?.branchId ?? wb.SNAP?.active_branch_id ?? "main";
+  const geom = collectDeterministicSceneWorldGeometry({
+    mode: wb.activeViewMode,
+    targetYaw: wb.targetCameraYaw,
+    targetPitch: wb.targetCameraPitch,
+    aspectRatio: aspect,
+  });
+
+  let nodeEntry =
+    geom?.nodes.find((e) => e.cleanId === cleanId && e.node.branch_id === preferredBranch) ??
+    geom?.nodes.find((e) => e.cleanId === cleanId && e.node.branch_id === "main") ??
+    geom?.nodes.find((e) => e.cleanId === cleanId) ??
+    null;
+
+  let targetBounds = nodeEntry?.projectedBounds ?? null;
+  if (!targetBounds) {
+    const box = wb.renderedNodeHitBoxes.find((b) => b.node_id === cleanId);
+    if (box) {
+      let cx = box.wx + box.ww * 0.5;
+      let cy = box.wy + box.wh * 0.5;
+      if (wb.activeViewMode === "2d") {
+        cx = box.nodeWx + 114;
+        cy = box.nodeWy + 41;
+      } else {
+        const pt = wb.activeSandboxCameraRig.projectPoint(box.nodeWx, box.nodeWy, 0);
+        cx = pt.x;
+        cy = pt.y;
+      }
+      targetBounds = {
+        minX: cx - 114,
+        minY: cy - 41,
+        maxX: cx + 114,
+        maxY: cy + 41,
+        centerX: cx,
+        centerY: cy,
+      };
+    }
+  }
+  if (!targetBounds) return null;
+
+  if (
+    nodeEntry &&
+    wb.SNAP &&
+    wb.canvasScope === "file" &&
+    !evaluateCanvasDocScopeItem(
+      wb.canvasScope,
+      nodeEntry.node.case_id,
+      `cases/${nodeEntry.node.case_id}.md`,
+      wb.SNAP.active_file_path,
+      wb.SNAP.vault_files,
+      wb.sourceReturnBreadcrumb?.caseId,
+    ).isSelectable
+  ) {
+    wb.canvasScope = "project";
+    if (typeof document !== "undefined") {
+      syncUnifiedToolbarDropdownUi();
+    }
+  }
+
+  return applyCameraBoundsFocus(targetBounds, {
+    fitZoom: false,
+    minZoom: options?.adjustZoom !== false ? 0.62 : 0.1,
+    maxZoom: options?.adjustZoom !== false ? 1.28 : 2.1,
+    overrideViewportW: options?.overrideViewportW,
+    overrideViewportH: options?.overrideViewportH,
+    bottomDockOpen: options?.bottomDockOpen,
+    overrideStageWidth: options?.overrideStageWidth,
+  });
+}
+
+export type WhatIfFocusTarget =
+  | { kind: "branch"; branchId: string; pivotNodeId?: string }
+  | { kind: "compare-all" }
+  | { kind: "main"; pivotNodeId?: string; fromCompareAll?: boolean };
+
+/**
+ * Deterministic auto-locator & adaptive zoom framer for Parallel Deduction (`平行推演` / `what-if`):
+ * - `branch`: Frames the combined bounding box of the mainline `pivotNode` AND all counterfactual
+ *   `what-if/<slug>` swimlane nodes (plus swimlane header clearance) inside the unobstructed canvas
+ *   above the open Bottom Dock Layer 2.
+ * - `compare-all`: Frames all `what-if/*` swimlanes and their mainline pivot nodes together.
+ * - `main`: Re-anchors cleanly on the pivot's mainline territory (or fits the mainline scene when
+ *   exiting multi-branch comparison) so the camera never stares at empty space below shrunk territories.
+ */
+export function focusWhatIfScenarioOnCanvas(
+  target: WhatIfFocusTarget,
+  options?: {
+    overrideViewportW?: number;
+    overrideViewportH?: number;
+    bottomDockOpen?: boolean;
+    overrideStageWidth?: number;
+  },
+): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
+  if (!wb.SNAP || !wb.SNAP.scene) return null;
+  if (wb.activeStageMode === "preview" && typeof document !== "undefined") {
+    expandRightDrawer({ exitPreviewToCanvas: true });
+  }
+
+  const vp = resolveSettledCanvasViewportMetrics(
+    options?.overrideViewportW,
+    options?.overrideViewportH,
+    options?.bottomDockOpen,
+    options?.overrideStageWidth,
+  );
+  const aspect =
+    vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
+
+  if (target.kind === "branch") {
+    if (target.branchId === "main") {
+      return focusWhatIfScenarioOnCanvas(
+        { kind: "main", pivotNodeId: target.pivotNodeId },
+        options,
+      );
+    }
+    const details = getResolvedWhatIfDetails();
+    const matchedDetail = details.find((d) => d.branch_id === target.branchId);
+    let cleanPivot = (target.pivotNodeId || matchedDetail?.pivot_node_id || "").replace(/^#/, "");
+    if (!cleanPivot) {
+      const bridgeEdge = wb.SNAP.scene.edges.find(
+        (ed) =>
+          ed.branch_id === target.branchId &&
+          wb.SNAP!.scene.nodes.some(
+            (mn) => mn.branch_id === "main" && mn.node_id.replace(/^#/, "") === ed.source_id.replace(/^#/, ""),
+          ),
+      );
+      if (bridgeEdge) {
+        cleanPivot = bridgeEdge.source_id.replace(/^#/, "");
+      }
+    }
+
+    const geom = collectDeterministicSceneWorldGeometry({
+      mode: wb.activeViewMode,
+      targetYaw: wb.targetCameraYaw,
+      targetPitch: wb.targetCameraPitch,
+      aspectRatio: aspect,
+      activeBranchId: target.branchId,
+      showAllBranches: wb.showAllWhatIfBranches,
+    });
+    if (!geom) return null;
+
+    const branchEntries = geom.nodes.filter((e) => e.node.branch_id === target.branchId);
+    const pivotEntry = cleanPivot
+      ? geom.nodes.find((e) => e.node.branch_id === "main" && e.cleanId === cleanPivot)
+      : undefined;
+    const focusEntries = pivotEntry ? [pivotEntry, ...branchEntries] : branchEntries;
+
+    if (
+      wb.canvasScope === "file" &&
+      focusEntries.some(
+        (e) =>
+          !evaluateCanvasDocScopeItem(
+            wb.canvasScope,
+            e.node.case_id,
+            `cases/${e.node.case_id}.md`,
+            wb.SNAP!.active_file_path,
+            wb.SNAP!.vault_files,
+            wb.sourceReturnBreadcrumb?.caseId,
+          ).isSelectable,
+      )
+    ) {
+      wb.canvasScope = "project";
+      if (typeof document !== "undefined") {
+        syncUnifiedToolbarDropdownUi();
+      }
+    }
+
+    const selectionId = cleanPivot || branchEntries[0]?.cleanId || "";
+    if (selectionId) {
+      setSingleCanvasNodeSelection(selectionId, false);
+    }
+    for (const entry of branchEntries) {
+      const cur = wb.nodeTemporalStateMap.get(`${entry.cleanId}::${entry.node.branch_id}`);
+      if (cur) cur.pulse = Math.max(cur.pulse, 0.92);
+    }
+
+    const rawUnion = unionWorldBounds(focusEntries.map((e) => e.projectedBounds));
+    if (!rawUnion) {
+      if (matchedDetail?.case_id) {
+        return centerCameraOnTerritory(matchedDetail.case_id, options);
+      }
+      return resetCameraViewAndFit(
+        false,
+        options?.overrideViewportW,
+        options?.overrideViewportH,
+        options?.bottomDockOpen,
+        options?.overrideStageWidth,
+      );
+    }
+
+    const paddedUnion: WorldBoundsBox = {
+      minX: rawUnion.minX - 32,
+      minY: rawUnion.minY - 46,
+      maxX: rawUnion.maxX + 32,
+      maxY: rawUnion.maxY + 28,
+      centerX: rawUnion.centerX,
+      centerY: (rawUnion.minY - 46 + (rawUnion.maxY + 28)) * 0.5,
+    };
+    return applyCameraBoundsFocus(paddedUnion, {
+      fitZoom: true,
+      minZoom: 0.1,
+      maxZoom: 0.92,
+      padX: 44,
+      padY: 40,
+      overrideViewportW: options?.overrideViewportW,
+      overrideViewportH: options?.overrideViewportH,
+      bottomDockOpen: options?.bottomDockOpen,
+      overrideStageWidth: options?.overrideStageWidth,
+    });
+  }
+
+  if (target.kind === "compare-all") {
+    const geom = collectDeterministicSceneWorldGeometry({
+      mode: wb.activeViewMode,
+      targetYaw: wb.targetCameraYaw,
+      targetPitch: wb.targetCameraPitch,
+      aspectRatio: aspect,
+      activeBranchId: wb.SNAP.active_branch_id,
+      showAllBranches: true,
+    });
+    if (!geom) return null;
+
+    const pivotIds = new Set(
+      getResolvedWhatIfDetails()
+        .map((d) => d.pivot_node_id.replace(/^#/, ""))
+        .filter(Boolean),
+    );
+    for (const ed of wb.SNAP.scene.edges) {
+      if (ed.branch_id !== "main") {
+        pivotIds.add(ed.source_id.replace(/^#/, ""));
+      }
+    }
+
+    const whatIfEntries = geom.nodes.filter((e) => e.node.branch_id !== "main");
+    const pivotEntries = geom.nodes.filter(
+      (e) => e.node.branch_id === "main" && pivotIds.has(e.cleanId),
+    );
+    const focusEntries = [...pivotEntries, ...whatIfEntries];
+
+    if (
+      wb.canvasScope === "file" &&
+      focusEntries.some(
+        (e) =>
+          !evaluateCanvasDocScopeItem(
+            wb.canvasScope,
+            e.node.case_id,
+            `cases/${e.node.case_id}.md`,
+            wb.SNAP!.active_file_path,
+            wb.SNAP!.vault_files,
+            wb.sourceReturnBreadcrumb?.caseId,
+          ).isSelectable,
+      )
+    ) {
+      wb.canvasScope = "project";
+      if (typeof document !== "undefined") {
+        syncUnifiedToolbarDropdownUi();
+      }
+    }
+
+    const rawUnion = unionWorldBounds(focusEntries.map((e) => e.projectedBounds));
+    if (!rawUnion) {
+      return resetCameraViewAndFit(
+        false,
+        options?.overrideViewportW,
+        options?.overrideViewportH,
+        options?.bottomDockOpen,
+        options?.overrideStageWidth,
+      );
+    }
+
+    const paddedUnion: WorldBoundsBox = {
+      minX: rawUnion.minX - 36,
+      minY: rawUnion.minY - 48,
+      maxX: rawUnion.maxX + 36,
+      maxY: rawUnion.maxY + 32,
+      centerX: rawUnion.centerX,
+      centerY: (rawUnion.minY - 48 + (rawUnion.maxY + 32)) * 0.5,
+    };
+    return applyCameraBoundsFocus(paddedUnion, {
+      fitZoom: true,
+      minZoom: 0.1,
+      maxZoom: 0.92,
+      padX: 44,
+      padY: 40,
+      overrideViewportW: options?.overrideViewportW,
+      overrideViewportH: options?.overrideViewportH,
+      bottomDockOpen: options?.bottomDockOpen,
+      overrideStageWidth: options?.overrideStageWidth,
+    });
+  }
+
+  // `target.kind === "main"`
+  if (!target.fromCompareAll) {
+    const anchorClean = (target.pivotNodeId || wb.focusedNodeId || "").replace(/^#/, "");
+    if (anchorClean) {
+      const geom = collectDeterministicSceneWorldGeometry({
+        mode: wb.activeViewMode,
+        targetYaw: wb.targetCameraYaw,
+        targetPitch: wb.targetCameraPitch,
+        aspectRatio: aspect,
+        activeBranchId: "main",
+        showAllBranches: false,
+      });
+      const anchorEntry = geom?.nodes.find(
+        (e) => e.node.branch_id === "main" && e.cleanId === anchorClean,
+      );
+      if (anchorEntry) {
+        return centerCameraOnTerritory(anchorEntry.territoryKey, options);
+      }
+    }
+  }
+  return resetCameraViewAndFit(
+    false,
+    options?.overrideViewportW,
+    options?.overrideViewportH,
+    options?.bottomDockOpen,
+    options?.overrideStageWidth,
+  );
+}
+
+export function focusEntityThreadOnCanvas(
+  entityName: string,
+  options?: {
+    overrideViewportW?: number;
+    overrideViewportH?: number;
+    bottomDockOpen?: boolean;
+    overrideStageWidth?: number;
+  },
+): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
+  const cleanEntity = entityName.replace(/^@/, "").trim();
+  if (!cleanEntity || !wb.SNAP || !wb.SNAP.scene) return null;
+
+  const vp = resolveSettledCanvasViewportMetrics(
+    options?.overrideViewportW,
+    options?.overrideViewportH,
+    options?.bottomDockOpen,
+    options?.overrideStageWidth,
+  );
+  const aspect =
+    vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
+  const geom = collectDeterministicSceneWorldGeometry({
+    mode: wb.activeViewMode,
+    targetYaw: wb.targetCameraYaw,
+    targetPitch: wb.targetCameraPitch,
+    aspectRatio: aspect,
+  });
+  if (!geom) return null;
+
+  const matched = geom.nodes.filter((e) => e.node.content.includes(cleanEntity));
+  if (matched.length === 0) return null;
+
+  if (
+    wb.canvasScope === "file" &&
+    matched.some(
+      (e) =>
+        !evaluateCanvasDocScopeItem(
+          wb.canvasScope,
+          e.node.case_id,
+          `cases/${e.node.case_id}.md`,
+          wb.SNAP!.active_file_path,
+          wb.SNAP!.vault_files,
+          wb.sourceReturnBreadcrumb?.caseId,
+        ).isSelectable,
+    )
+  ) {
+    wb.canvasScope = "project";
+    if (typeof document !== "undefined") {
+      syncUnifiedToolbarDropdownUi();
+    }
+  }
+
+  if (matched.length === 1) {
+    return centerCameraOnNode(matched[0].cleanId, {
+      branchId: matched[0].node.branch_id,
+      ...options,
+    });
+  }
+
+  const union = unionWorldBounds(matched.map((e) => e.projectedBounds));
+  if (!union) return null;
+  const padded: WorldBoundsBox = {
+    minX: union.minX - 36,
+    minY: union.minY - 36,
+    maxX: union.maxX + 36,
+    maxY: union.maxY + 36,
+    centerX: union.centerX,
+    centerY: union.centerY,
+  };
+  return applyCameraBoundsFocus(padded, {
+    fitZoom: true,
+    minZoom: 0.1,
+    maxZoom: 0.92,
+    padX: 48,
+    padY: 44,
+    overrideViewportW: options?.overrideViewportW,
+    overrideViewportH: options?.overrideViewportH,
+    bottomDockOpen: options?.bottomDockOpen,
+    overrideStageWidth: options?.overrideStageWidth,
+  });
+}

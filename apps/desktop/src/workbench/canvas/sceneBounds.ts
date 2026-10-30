@@ -1,0 +1,505 @@
+// Settled viewport metrics and deterministic scene world bounds for camera framing.
+import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
+import { filterAndOverlayCounterfactualScene, shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
+import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
+import { wb } from "../core/state.ts";
+import type { NodeSpatialLayout } from "../core/types.ts";
+import { canvasDrawerVisibleWidth } from "../drawer/drawerMetrics.ts";
+import { getTerritoryPaddingConfig } from "../layout/layoutGeometry.ts";
+import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
+import { computeProjectSpatialLayout, computeTargetNodeOffsetInTerritory } from "../layout/projectLayout.ts";
+import { getCustomNodePosKey } from "./customPositions.ts";
+
+export interface WorldBoundsBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  centerX: number;
+  centerY: number;
+}
+
+export interface SettledCanvasViewportMetrics {
+  width: number;
+  height: number;
+  unobstructedHeight: number;
+  centerX: number;
+  centerY: number;
+  bottomDockInset: number;
+}
+
+const BOTTOM_DOCK_OPEN_INSET_PX = 68;
+
+// Because `.obsidian-graph-pane` and `.obsidian-editor-pane` are flex siblings inside
+// `#unified-main-stage`, `<canvas>` already has the exact visible width (`rectWidth`) once settled.
+export function getVisibleCanvasCenterX(rectWidth: number): number {
+  return rectWidth * 0.5;
+}
+
+/**
+ * Resolves the settled `<canvas>` viewport dimensions and unobstructed visual center:
+ * - Immune to mid-transition `.obsidian-editor-pane` CSS `width` animations (`0px ⇄ --drawer-w`)
+ *   by deriving settled canvas width from `#unified-main-stage` width minus target drawer width.
+ * - Subtracts the `68px` slide-up Bottom Dock Layer 2 (`#aeon-scrubber-dock[data-dock-open="true"]`)
+ *   so focused nodes, territories, and Parallel Deduction (`what-if`) swimlanes are never occluded.
+ */
+export function resolveSettledCanvasViewportMetrics(
+  overrideViewportW?: number,
+  overrideViewportH?: number,
+  bottomDockOpenOverride?: boolean,
+  overrideStageWidth?: number,
+): SettledCanvasViewportMetrics {
+  const isDockOpen = bottomDockOpenOverride ?? wb.bottomDockOpenState.isOpen;
+  if (
+    typeof overrideViewportW === "number" &&
+    overrideViewportW > 0 &&
+    typeof overrideViewportH === "number" &&
+    overrideViewportH > 0
+  ) {
+    const dockInset = isDockOpen && overrideViewportH > 180 ? BOTTOM_DOCK_OPEN_INSET_PX : 0;
+    const unobstructedHeight = Math.max(80, overrideViewportH - dockInset);
+    return {
+      width: overrideViewportW,
+      height: overrideViewportH,
+      unobstructedHeight,
+      centerX: overrideViewportW * 0.5,
+      centerY: unobstructedHeight * 0.5,
+      bottomDockInset: dockInset,
+    };
+  }
+
+  if (
+    typeof overrideStageWidth === "number" &&
+    overrideStageWidth > 0 &&
+    typeof overrideViewportH === "number" &&
+    overrideViewportH > 0
+  ) {
+    const drawerW = wb.activeStageMode === "canvas" ? canvasDrawerVisibleWidth(wb.canvasDrawerState) : 0;
+    const settledW = Math.max(160, overrideStageWidth - drawerW);
+    const dockInset = isDockOpen && overrideViewportH > 180 ? BOTTOM_DOCK_OPEN_INSET_PX : 0;
+    const unobstructedHeight = Math.max(80, overrideViewportH - dockInset);
+    return {
+      width: settledW,
+      height: overrideViewportH,
+      unobstructedHeight,
+      centerX: settledW * 0.5,
+      centerY: unobstructedHeight * 0.5,
+      bottomDockInset: dockInset,
+    };
+  }
+
+  const stageEl =
+    typeof document !== "undefined" ? document.getElementById("unified-main-stage") : null;
+  const canvasEl =
+    typeof document !== "undefined"
+      ? (document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null)
+      : null;
+  const stageRect = stageEl?.getBoundingClientRect();
+  const canvasRect = canvasEl?.getBoundingClientRect();
+
+  let settledW = overrideViewportW ?? 0;
+  if (settledW <= 0) {
+    if (stageRect && stageRect.width > 0) {
+      const drawerW = wb.activeStageMode === "canvas" ? canvasDrawerVisibleWidth(wb.canvasDrawerState) : 0;
+      settledW = Math.max(160, stageRect.width - drawerW);
+    } else if (canvasRect && canvasRect.width > 0) {
+      settledW = canvasRect.width;
+    }
+  }
+
+  let settledH = overrideViewportH ?? 0;
+  if (settledH <= 0) {
+    if (canvasRect && canvasRect.height > 40) {
+      settledH = canvasRect.height;
+    } else if (stageRect && stageRect.height > 80) {
+      // Fallback when exiting `preview` stage mode before `<canvas>` flex layout paints (`38px` tab bar + `34px` dock bar)
+      settledH = Math.max(120, stageRect.height - 72);
+    }
+  }
+
+  if (settledW <= 0 || settledH <= 0) {
+    return {
+      width: 0,
+      height: 0,
+      unobstructedHeight: 0,
+      centerX: 0,
+      centerY: 0,
+      bottomDockInset: 0,
+    };
+  }
+
+  const dockInset = isDockOpen && settledH > 180 ? BOTTOM_DOCK_OPEN_INSET_PX : 0;
+  const unobstructedHeight = Math.max(80, settledH - dockInset);
+  return {
+    width: settledW,
+    height: settledH,
+    unobstructedHeight,
+    centerX: settledW * 0.5,
+    centerY: unobstructedHeight * 0.5,
+    bottomDockInset: dockInset,
+  };
+}
+
+/**
+ * Pure fit-to-viewport solver computing `(targetPanX, targetPanY, targetZoom)` so `bounds`
+ * fits inside `(viewportWidth, viewportHeight - bottomDockInset)` with breathing margins and
+ * clamped zoom `[minZoom, maxZoom]` (default `[0.10, 0.92]`).
+ */
+export function computeFitCameraTargetForBounds(
+  bounds: WorldBoundsBox,
+  viewportWidth: number,
+  viewportHeight: number,
+  options?: {
+    minZoom?: number;
+    maxZoom?: number;
+    padX?: number;
+    padY?: number;
+    bottomDockInset?: number;
+  },
+): { targetPanX: number; targetPanY: number; targetZoom: number } {
+  const minZoom = options?.minZoom ?? 0.1;
+  const maxZoom = options?.maxZoom ?? 0.92;
+  const dockInset = options?.bottomDockInset ?? 0;
+  const unobstructedH = Math.max(80, viewportHeight - dockInset);
+  const padX = Math.min(options?.padX ?? 36, viewportWidth * 0.12);
+  const padY = Math.min(options?.padY ?? 36, unobstructedH * 0.12);
+  const availW = Math.max(64, viewportWidth - padX * 2);
+  const availH = Math.max(64, unobstructedH - padY * 2);
+  const spanX = Math.max(180, bounds.maxX - bounds.minX);
+  const spanY = Math.max(140, bounds.maxY - bounds.minY);
+  const rawFitZoom = Math.min(availW / spanX, availH / spanY);
+  const fitZoom = Math.round(Math.max(minZoom, Math.min(maxZoom, rawFitZoom)) * 10000) / 10000;
+  const visCenterX = getVisibleCanvasCenterX(viewportWidth);
+  const visCenterY = unobstructedH * 0.5;
+  return {
+    targetPanX: Math.round(visCenterX - bounds.centerX * fitZoom),
+    targetPanY: Math.round(visCenterY - bounds.centerY * fitZoom),
+    targetZoom: fitZoom,
+  };
+}
+
+interface DeterministicNodeWorldEntry {
+  node: NodeSpatialLayout;
+  cleanId: string;
+  territoryKey: string;
+  wx: number;
+  wy: number;
+  projectedBounds: WorldBoundsBox;
+}
+
+interface DeterministicTerritoryWorldEntry {
+  info: TerritoryLayoutInfo;
+  groundBounds: { minX: number; minY: number; maxX: number; maxY: number };
+  projectedBounds: WorldBoundsBox;
+}
+
+export function collectDeterministicSceneWorldGeometry(options?: {
+  mode?: "2d" | "3d";
+  targetYaw?: number;
+  targetPitch?: number;
+  aspectRatio?: number;
+  activeBranchId?: string;
+  showAllBranches?: boolean;
+}): {
+  nodes: DeterministicNodeWorldEntry[];
+  territories: Map<string, DeterministicTerritoryWorldEntry>;
+} | null {
+  if (!wb.SNAP || !wb.SNAP.scene) return null;
+  const mode = options?.mode ?? wb.activeViewMode;
+  const targetYaw = options?.targetYaw ?? wb.targetCameraYaw;
+  const targetPitch = options?.targetPitch ?? wb.targetCameraPitch;
+  const aspectRatio = options?.aspectRatio ?? 16 / 9;
+  const branchId = options?.activeBranchId ?? wb.SNAP.active_branch_id;
+  const showAll = options?.showAllBranches ?? wb.showAllWhatIfBranches;
+  const scrubDate = wb.SNAP.scrubber_timestamp;
+
+  const spatialLayout = computeProjectSpatialLayout({
+    mode,
+    activeBranchId: branchId,
+    includeAllWhatIfBranches: showAll,
+  });
+  const territories = spatialLayout.territories;
+  if (territories.size === 0) return null;
+
+  const padCfg = getTerritoryPaddingConfig(mode);
+  const territoryTotals = new Map<string, number>();
+  const territoryCounter = new Map<string, number>();
+  const territoryGroundBounds = new Map<
+    string,
+    { minX: number; minY: number; maxX: number; maxY: number; info: TerritoryLayoutInfo }
+  >();
+
+  for (const [tid, tinfo] of territories.entries()) {
+    territoryGroundBounds.set(tid, {
+      minX: Number.POSITIVE_INFINITY,
+      minY: Number.POSITIVE_INFINITY,
+      maxX: Number.NEGATIVE_INFINITY,
+      maxY: Number.NEGATIVE_INFINITY,
+      info: tinfo,
+    });
+  }
+
+  const filteredGeom = filterAndOverlayCounterfactualScene(
+    wb.SNAP.scene.nodes,
+    wb.SNAP.scene.edges,
+    branchId,
+    showAll,
+  );
+  const visibleNodes: Array<{ n: NodeSpatialLayout; territoryKey: string }> = [];
+  for (const n of filteredGeom.renderableNodes) {
+    if (!shouldShowNodeInBranchView(n.branch_id, branchId, showAll)) {
+      continue;
+    }
+    if (scrubDate && n.event_time && n.event_time > scrubDate && n.recorded_at > scrubDate) {
+      continue;
+    }
+    let territoryKey = n.case_id;
+    if (!territories.has(territoryKey)) {
+      const matched = Array.from(territories.values()).find(
+        (tItem) =>
+          tItem.case_id === n.case_id ||
+          (tItem.kind === "principle" && (n.layer === 5 || n.node_type === "principle")),
+      );
+      if (matched) {
+        territoryKey = matched.case_id;
+      }
+    }
+    if (!territories.has(territoryKey)) continue;
+    visibleNodes.push({ n, territoryKey });
+    territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);
+  }
+
+  const targetRig =
+    mode === "3d"
+      ? new KeystaveCameraRig3D({
+          yaw: targetYaw,
+          pitch: targetPitch,
+          lookAtX: wb.activeSandboxLookAtX,
+          lookAtY: wb.activeSandboxLookAtY,
+          orthoBlend: 0.42,
+          aspectRatio,
+        })
+      : null;
+
+  const CARD_W = 228;
+  const CARD_H = 82;
+  const nodeEntries: DeterministicNodeWorldEntry[] = [];
+
+  visibleNodes.forEach(({ n, territoryKey }, globalIdx) => {
+    const tinfo = territories.get(territoryKey)!;
+    const localIdx = territoryCounter.get(territoryKey) ?? 0;
+    territoryCounter.set(territoryKey, localIdx + 1);
+    const totalInTerritory = territoryTotals.get(territoryKey) ?? 1;
+    const cleanId = n.node_id.replace(/^#/, "");
+    const customKey = getCustomNodePosKey(cleanId, n.branch_id, mode);
+    const customPos = wb.customNodePosMap.get(customKey);
+    const offset = computeTargetNodeOffsetInTerritory(
+      n,
+      localIdx,
+      totalInTerritory,
+      globalIdx,
+      mode,
+      spatialLayout.nodeOffsets,
+    );
+    const wx = customPos ? customPos.wx : tinfo.originX + offset.dx;
+    const wy = customPos ? customPos.wy : tinfo.originY + offset.dy;
+    const bnd = territoryGroundBounds.get(territoryKey);
+    if (bnd) {
+      if (mode === "2d") {
+        bnd.minX = Math.min(bnd.minX, wx - padCfg.padX);
+        bnd.minY = Math.min(bnd.minY, wy - padCfg.padTop);
+        bnd.maxX = Math.max(bnd.maxX, wx + CARD_W + padCfg.padX);
+        bnd.maxY = Math.max(bnd.maxY, wy + CARD_H + padCfg.padBottom);
+      } else {
+        bnd.minX = Math.min(bnd.minX, wx - 84 - padCfg.padX);
+        bnd.minY = Math.min(bnd.minY, wy - 56 - padCfg.padTop);
+        bnd.maxX = Math.max(bnd.maxX, wx + 84 + padCfg.padX);
+        bnd.maxY = Math.max(bnd.maxY, wy + 52 + padCfg.padBottom);
+      }
+    }
+
+    let projectedBounds: WorldBoundsBox;
+    if (mode === "2d" || !targetRig) {
+      projectedBounds = {
+        minX: wx,
+        minY: wy,
+        maxX: wx + CARD_W,
+        maxY: wy + CARD_H,
+        centerX: wx + CARD_W * 0.5,
+        centerY: wy + CARD_H * 0.5,
+      };
+    } else {
+      const anchor = targetRig.projectPoint(wx, wy, 0);
+      const pts = [
+        targetRig.projectPoint(wx - 92, wy - 58, 0),
+        targetRig.projectPoint(wx + 92, wy - 58, 0),
+        targetRig.projectPoint(wx + 92, wy + 58, 0),
+        targetRig.projectPoint(wx - 92, wy + 58, 0),
+        targetRig.projectPoint(wx - 56, wy - 40, 36),
+        targetRig.projectPoint(wx + 56, wy + 40, 36),
+        targetRig.projectPoint(wx, wy + 58, -10),
+      ];
+      let nMinX = Number.POSITIVE_INFINITY;
+      let nMinY = Number.POSITIVE_INFINITY;
+      let nMaxX = Number.NEGATIVE_INFINITY;
+      let nMaxY = Number.NEGATIVE_INFINITY;
+      for (const pt of pts) {
+        nMinX = Math.min(nMinX, pt.x);
+        nMinY = Math.min(nMinY, pt.y);
+        nMaxX = Math.max(nMaxX, pt.x);
+        nMaxY = Math.max(nMaxY, pt.y);
+      }
+      projectedBounds = {
+        minX: nMinX,
+        minY: nMinY,
+        maxX: nMaxX,
+        maxY: nMaxY,
+        centerX: anchor.x,
+        centerY: anchor.y,
+      };
+    }
+
+    nodeEntries.push({
+      node: n,
+      cleanId,
+      territoryKey,
+      wx,
+      wy,
+      projectedBounds,
+    });
+  });
+
+  const territoryMap = new Map<string, DeterministicTerritoryWorldEntry>();
+  for (const [tid, bnd] of territoryGroundBounds.entries()) {
+    if (!Number.isFinite(bnd.minX)) {
+      continue;
+    }
+    const resolvedGround = {
+      minX: bnd.minX,
+      minY: bnd.minY,
+      maxX: Math.max(bnd.minX + (mode === "3d" ? 220 : 280), bnd.maxX),
+      maxY: Math.max(bnd.minY + (mode === "3d" ? 160 : 180), bnd.maxY),
+    };
+
+    let projBnd: WorldBoundsBox;
+    if (mode === "2d" || !targetRig) {
+      projBnd = {
+        minX: resolvedGround.minX,
+        minY: resolvedGround.minY,
+        maxX: resolvedGround.maxX,
+        maxY: resolvedGround.maxY,
+        centerX: (resolvedGround.minX + resolvedGround.maxX) * 0.5,
+        centerY: (resolvedGround.minY + resolvedGround.maxY) * 0.5,
+      };
+    } else {
+      const corners = [
+        targetRig.projectPoint(resolvedGround.minX, resolvedGround.minY, 0),
+        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.minY, 0),
+        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.maxY, 0),
+        targetRig.projectPoint(resolvedGround.minX, resolvedGround.maxY, 0),
+        targetRig.projectPoint(resolvedGround.minX, resolvedGround.minY, 36),
+        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.minY, 36),
+        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.maxY, -12),
+        targetRig.projectPoint(resolvedGround.minX, resolvedGround.maxY, -12),
+      ];
+      let tMinX = Number.POSITIVE_INFINITY;
+      let tMinY = Number.POSITIVE_INFINITY;
+      let tMaxX = Number.NEGATIVE_INFINITY;
+      let tMaxY = Number.NEGATIVE_INFINITY;
+      for (const pt of corners) {
+        tMinX = Math.min(tMinX, pt.x);
+        tMinY = Math.min(tMinY, pt.y);
+        tMaxX = Math.max(tMaxX, pt.x);
+        tMaxY = Math.max(tMaxY, pt.y);
+      }
+      projBnd = {
+        minX: tMinX,
+        minY: tMinY,
+        maxX: tMaxX,
+        maxY: tMaxY,
+        centerX: (tMinX + tMaxX) * 0.5,
+        centerY: (tMinY + tMaxY) * 0.5,
+      };
+    }
+
+    territoryMap.set(tid, {
+      info: bnd.info,
+      groundBounds: resolvedGround,
+      projectedBounds: projBnd,
+    });
+  }
+
+  return { nodes: nodeEntries, territories: territoryMap };
+}
+
+export function unionWorldBounds(boxes: WorldBoundsBox[]): WorldBoundsBox | null {
+  if (boxes.length === 0) return null;
+  let minX = Number.POSITIVE_INFINITY;
+  let minY = Number.POSITIVE_INFINITY;
+  let maxX = Number.NEGATIVE_INFINITY;
+  let maxY = Number.NEGATIVE_INFINITY;
+  for (const b of boxes) {
+    minX = Math.min(minX, b.minX);
+    minY = Math.min(minY, b.minY);
+    maxX = Math.max(maxX, b.maxX);
+    maxY = Math.max(maxY, b.maxY);
+  }
+  if (!Number.isFinite(minX)) return null;
+  return {
+    minX,
+    minY,
+    maxX,
+    maxY,
+    centerX: (minX + maxX) * 0.5,
+    centerY: (minY + maxY) * 0.5,
+  };
+}
+
+/**
+ * Computes the deterministic world-space bounding box and geometric center of the scene
+ * at the specified `mode` (`"2d"` or `"3d"`) and target 3D camera angles (`targetYaw, targetPitch`).
+ * Uses target layout coordinates directly (never affected by in-flight pan, zoom, or old orbit state).
+ */
+export function computeSceneTargetWorldBounds(
+  mode: "2d" | "3d" = wb.activeViewMode,
+  targetYaw = wb.targetCameraYaw,
+  targetPitch = wb.targetCameraPitch,
+  aspectRatio = 16 / 9,
+): WorldBoundsBox {
+  const geom = collectDeterministicSceneWorldGeometry({
+    mode,
+    targetYaw,
+    targetPitch,
+    aspectRatio,
+  });
+  if (!geom || !wb.SNAP) {
+    return { minX: 0, minY: 0, maxX: 1240, maxY: 640, centerX: 620, centerY: 320 };
+  }
+
+  const allEntries = Array.from(geom.territories.values());
+  const activeScoped =
+    wb.canvasScope === "file"
+      ? allEntries.filter(
+          (entry) =>
+            evaluateCanvasDocScopeItem(
+              wb.canvasScope,
+              entry.info.case_id,
+              entry.info.rel_path,
+              wb.SNAP!.active_file_path,
+              wb.SNAP!.vault_files,
+              wb.sourceReturnBreadcrumb?.caseId,
+            ).isSelectable,
+        )
+      : allEntries;
+  const targets = activeScoped.length > 0 ? activeScoped : allEntries;
+  return (
+    unionWorldBounds(targets.map((entry) => entry.projectedBounds)) ?? {
+      minX: 0,
+      minY: 0,
+      maxX: 1240,
+      maxY: 640,
+      centerX: 620,
+      centerY: 320,
+    }
+  );
+}

@@ -86,7 +86,14 @@ export interface KeystavePiHostAdapter {
     content: string;
     derived_from: string[];
   }) => Promise<PiDistillExecutionResult>;
+  /**
+   * Host-side BYOK relay (`byok_proxy_request`): the host attaches the stored API key and posts to
+   * the configured endpoint. Without it, only keyless OpenAI-compatible endpoints are reachable.
+   */
+  relayLlmRequest?: (api: PiLlmApi, body: unknown) => Promise<{ status: number; body: unknown }>;
 }
+
+export type PiLlmApi = "openai_chat" | "anthropic_messages";
 
 export interface PiToolTraceEntry {
   toolCallId: string;
@@ -127,7 +134,8 @@ export interface PiEndpointConfig {
   modelId: string;
   models?: string[];
   apiKeyEnv?: string;
-  apiKey?: string;
+  /** Whether the host holds an API key for this endpoint (the key itself never reaches the webview). */
+  apiKeySet?: boolean;
   scope?: "global" | "project";
   overrideGlobal?: boolean;
 }
@@ -761,6 +769,29 @@ export class KeystavePiAgentRuntime {
     return stream;
   }
 
+  /**
+   * Sends a provider request through the host relay when available (it holds the API key and
+   * the endpoint URL); otherwise posts directly to `directUrl` without credentials.
+   */
+  private async postLlmRequest(
+    api: PiLlmApi,
+    directUrl: string,
+    body: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<{ ok: boolean; body: unknown }> {
+    if (this.adapter.relayLlmRequest) {
+      const resp = await this.adapter.relayLlmRequest(api, body);
+      return { ok: resp.status >= 200 && resp.status < 300, body: resp.body };
+    }
+    const resp = await fetch(directUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify(body),
+    });
+    return { ok: resp.ok, body: resp.ok ? await resp.json() : null };
+  }
+
   private async tryStreamOpenAICompatible(
     model: any,
     context: any,
@@ -768,12 +799,6 @@ export class KeystavePiAgentRuntime {
     stream: AssistantMessageEventStream,
   ): Promise<boolean> {
     try {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
-      if (this.endpointConfig.apiKey) {
-        headers.Authorization = `Bearer ${this.endpointConfig.apiKey}`;
-      }
       const ctrl = new AbortController();
       const timeoutId = setTimeout(() => ctrl.abort(), 12000);
       const url = `${this.endpointConfig.baseUrl.replace(/\/$/, "")}/chat/completions`;
@@ -835,20 +860,20 @@ export class KeystavePiAgentRuntime {
         }
       }
 
-      const resp = await fetch(url, {
-        method: "POST",
-        headers,
-        signal: options?.signal ?? ctrl.signal,
-        body: JSON.stringify({
+      const result = await this.postLlmRequest(
+        "openai_chat",
+        url,
+        {
           model: this.endpointConfig.modelId,
           messages: openAiMessages,
           tools: openAiTools && openAiTools.length > 0 ? openAiTools : undefined,
           stream: false,
-        }),
-      });
+        },
+        options?.signal ?? ctrl.signal,
+      );
       clearTimeout(timeoutId);
-      if (!resp.ok) return false;
-      const data: any = await resp.json();
+      if (!result.ok) return false;
+      const data: any = result.body;
       const choiceMsg = data?.choices?.[0]?.message;
       if (!choiceMsg) return false;
 
@@ -959,7 +984,8 @@ export class KeystavePiAgentRuntime {
     stream: AssistantMessageEventStream,
   ): Promise<boolean> {
     try {
-      if (!this.endpointConfig.apiKey) return false;
+      // Anthropic always needs a key, which only the host relay can attach.
+      if (!this.endpointConfig.apiKeySet || !this.adapter.relayLlmRequest) return false;
       const base = this.endpointConfig.baseUrl.replace(/\/$/, "");
       const url = base.endsWith("/messages")
         ? base
@@ -1017,26 +1043,21 @@ export class KeystavePiAgentRuntime {
 
       const ctrl = new AbortController();
       const timeoutId = setTimeout(() => ctrl.abort(), 12000);
-      const resp = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": this.endpointConfig.apiKey,
-          "anthropic-version": "2023-06-01",
-          "anthropic-dangerous-direct-browser-access": "true",
-        },
-        signal: options?.signal ?? ctrl.signal,
-        body: JSON.stringify({
+      const result = await this.postLlmRequest(
+        "anthropic_messages",
+        url,
+        {
           model: this.endpointConfig.modelId,
           max_tokens: 4096,
           system: context.systemPrompt,
           messages: anthropicMessages,
           tools: anthropicTools && anthropicTools.length > 0 ? anthropicTools : undefined,
-        }),
-      });
+        },
+        options?.signal ?? ctrl.signal,
+      );
       clearTimeout(timeoutId);
-      if (!resp.ok) return false;
-      const data: any = await resp.json();
+      if (!result.ok) return false;
+      const data: any = result.body;
       if (!Array.isArray(data?.content)) return false;
 
       const toolUses = data.content.filter((b: any) => b.type === "tool_use");

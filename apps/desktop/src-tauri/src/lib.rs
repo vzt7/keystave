@@ -425,10 +425,8 @@ impl TauriHostBridge {
                     .get("base_url")
                     .and_then(|v| v.as_str())
                     .unwrap_or("http://127.0.0.1:11434/v1");
-                let api_key = payload
-                    .get("api_key")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("");
+                // Absent / `null` keeps the stored key (if the endpoint is unchanged).
+                let api_key = payload.get("api_key").and_then(|v| v.as_str());
                 let snap = wb.configure_byok_provider(
                     scope,
                     override_global,

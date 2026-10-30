@@ -64,14 +64,78 @@ pub struct ProjectSummary {
     pub edge_count: usize,
 }
 
+/// Redacted view of a `[router]` section for the HUD snapshot: the API key itself never leaves
+/// the host; the UI only learns whether one is stored and a short hint to recognise it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ByokRouterView {
+    pub enabled: bool,
+    pub provider: String,
+    pub model: String,
+    pub models: Vec<String>,
+    pub base_url: String,
+    pub api_key_env: String,
+    pub override_global: bool,
+    pub api_key_set: bool,
+    pub api_key_hint: String,
+}
+
+impl From<&RouterSection> for ByokRouterView {
+    fn from(cfg: &RouterSection) -> Self {
+        let key = cfg.api_key.trim();
+        let api_key_hint = if key.is_empty() {
+            String::new()
+        } else {
+            // Only plain key characters are echoed, so the hint is safe to drop into HTML.
+            let tail: String = key
+                .chars()
+                .rev()
+                .take(4)
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .collect();
+            format!("••••{tail}")
+        };
+        Self {
+            enabled: cfg.enabled,
+            provider: cfg.provider.clone(),
+            model: cfg.model.clone(),
+            models: cfg.models.clone(),
+            base_url: cfg.base_url.clone(),
+            api_key_env: cfg.api_key_env.clone(),
+            override_global: cfg.override_global,
+            api_key_set: !key.is_empty(),
+            api_key_hint,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ByokConfigSnapshot {
-    pub global_config: RouterSection,
+    pub global_config: ByokRouterView,
     pub project_override_enabled: bool,
-    pub project_config: RouterSection,
-    pub effective_config: RouterSection,
+    pub project_config: ByokRouterView,
+    pub effective_config: ByokRouterView,
     pub byok_configured: bool,
     pub api_key_env_present: bool,
+}
+
+/// Keeps a stored key only while it would still be sent to the same provider endpoint, so
+/// re-pointing `provider` / `base_url` without re-entering a key can never leak it elsewhere.
+fn retained_api_key(
+    existing: &RouterSection,
+    provider: &str,
+    base_url: &str,
+    api_key: Option<&str>,
+) -> String {
+    match api_key {
+        Some(key) => key.trim().to_string(),
+        None if existing.provider.trim() == provider && existing.base_url.trim() == base_url => {
+            existing.api_key.trim().to_string()
+        }
+        None => String::new(),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1206,7 +1270,13 @@ impl WorkbenchController {
         })
     }
 
-    pub fn resolve_byok_snapshot(&self) -> ByokConfigSnapshot {
+    /// The effective `[router]` section including its secret API key, for host-side LLM calls only.
+    pub fn effective_router_config(&self) -> RouterSection {
+        self.resolve_router_sections().3
+    }
+
+    /// Returns `(global, project, project_override_enabled, effective)` router sections.
+    fn resolve_router_sections(&self) -> (RouterSection, RouterSection, bool, RouterSection) {
         let mut global_config = Vault::read_router_config_from_root(&self.primary_root);
         global_config.override_global = false;
         global_config.models = global_config.normalized_models();
@@ -1227,6 +1297,17 @@ impl WorkbenchController {
         } else {
             global_config.clone()
         };
+        (
+            global_config,
+            project_config,
+            project_override_enabled,
+            effective_config,
+        )
+    }
+
+    pub fn resolve_byok_snapshot(&self) -> ByokConfigSnapshot {
+        let (global_config, project_config, project_override_enabled, effective_config) =
+            self.resolve_router_sections();
 
         let byok_configured = effective_config.is_configured();
         let api_key_env_present = byok_configured
@@ -1238,16 +1319,17 @@ impl WorkbenchController {
                     .is_some());
 
         ByokConfigSnapshot {
-            global_config,
+            global_config: ByokRouterView::from(&global_config),
             project_override_enabled,
-            project_config,
-            effective_config,
+            project_config: ByokRouterView::from(&project_config),
+            effective_config: ByokRouterView::from(&effective_config),
             byok_configured,
             api_key_env_present,
         }
     }
 
     /// IPC 18: Updates Global App-Level BYOK `[router]` config or optional Per-Project Override in `.keystave/config.toml`.
+    /// `api_key: None` keeps the stored key when provider and base URL are unchanged (see `retained_api_key`).
     #[allow(clippy::too_many_arguments)]
     pub fn configure_byok_provider(
         &mut self,
@@ -1258,7 +1340,7 @@ impl WorkbenchController {
         model: &str,
         models: Vec<String>,
         base_url: &str,
-        api_key: &str,
+        api_key: Option<&str>,
     ) -> Result<WorkbenchHudSnapshot> {
         let clean_provider = if provider.trim().is_empty() {
             "ollama".to_string()
@@ -1287,11 +1369,15 @@ impl WorkbenchController {
         } else {
             base_url.trim().to_string()
         };
-        let clean_key = api_key.trim().to_string();
-
         let is_primary = self.vault.root() == self.primary_root;
 
         if scope == "project" && !is_primary {
+            let clean_key = retained_api_key(
+                &self.vault.config().router,
+                &clean_provider,
+                &clean_url,
+                api_key,
+            );
             let proj_router = RouterSection {
                 enabled,
                 provider: clean_provider,
@@ -1304,6 +1390,12 @@ impl WorkbenchController {
             };
             self.vault.set_router_config(proj_router)?;
         } else {
+            let clean_key = retained_api_key(
+                &Vault::read_router_config_from_root(&self.primary_root),
+                &clean_provider,
+                &clean_url,
+                api_key,
+            );
             let global_router = RouterSection {
                 enabled,
                 provider: clean_provider,
@@ -1898,4 +1990,104 @@ fn extract_title_from_md(raw: &str) -> Option<String> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod byok_redaction_tests {
+    use super::*;
+
+    fn router(provider: &str, base_url: &str, api_key: &str) -> RouterSection {
+        RouterSection {
+            enabled: true,
+            provider: provider.into(),
+            base_url: base_url.into(),
+            api_key: api_key.into(),
+            ..RouterSection::default()
+        }
+    }
+
+    #[test]
+    fn router_view_masks_the_key() {
+        let view = ByokRouterView::from(&router(
+            "openai",
+            "https://api.openai.com/v1",
+            "sk-live-AbCd\"<>9z",
+        ));
+        assert!(view.api_key_set);
+        // Last four characters, minus anything that is not a plain key character.
+        assert_eq!(view.api_key_hint, "••••9z");
+        let json = serde_json::to_string(&view).expect("json");
+        assert!(!json.contains("sk-live"));
+        assert!(!json.contains("\"api_key\""));
+
+        let empty = ByokRouterView::from(&router("ollama", "http://127.0.0.1:11434/v1", ""));
+        assert!(!empty.api_key_set);
+        assert_eq!(empty.api_key_hint, "");
+    }
+
+    #[test]
+    fn stored_key_only_survives_an_unchanged_endpoint() {
+        let existing = router("openai", "https://api.openai.com/v1", "sk-keep");
+        assert_eq!(
+            retained_api_key(&existing, "openai", "https://api.openai.com/v1", None),
+            "sk-keep"
+        );
+        assert_eq!(
+            retained_api_key(&existing, "openai", "https://proxy.example/v1", None),
+            ""
+        );
+        assert_eq!(
+            retained_api_key(&existing, "anthropic", "https://api.openai.com/v1", None),
+            ""
+        );
+        assert_eq!(
+            retained_api_key(
+                &existing,
+                "openai",
+                "https://api.openai.com/v1",
+                Some(" sk-new ")
+            ),
+            "sk-new"
+        );
+        assert_eq!(
+            retained_api_key(&existing, "openai", "https://api.openai.com/v1", Some("")),
+            ""
+        );
+    }
+
+    #[test]
+    fn snapshot_never_serializes_the_secret() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let vault = Vault::init(tmp.path()).expect("vault");
+        let mut wb = WorkbenchController::new(vault, 320, 240).expect("controller");
+        wb.configure_byok_provider(
+            "global",
+            false,
+            true,
+            "openai",
+            "gpt-test",
+            vec![],
+            "https://api.openai.com/v1",
+            Some("sk-top-secret-1234"),
+        )
+        .expect("configure");
+        let snap = serde_json::to_string(&wb.snapshot_state().expect("snapshot")).expect("json");
+        assert!(!snap.contains("sk-top-secret"));
+        assert_eq!(wb.effective_router_config().api_key, "sk-top-secret-1234");
+
+        // Saving again without a key keeps it for the same endpoint.
+        wb.configure_byok_provider(
+            "global",
+            false,
+            true,
+            "openai",
+            "gpt-other",
+            vec![],
+            "https://api.openai.com/v1",
+            None,
+        )
+        .expect("reconfigure");
+        assert_eq!(wb.effective_router_config().api_key, "sk-top-secret-1234");
+        assert!(wb.resolve_byok_snapshot().effective_config.api_key_set);
+    }
 }

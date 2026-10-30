@@ -1,0 +1,8 @@
+fn main() {
+    // Declaring the app commands turns on ACL checks for them: a window may only invoke the
+    // `allow-*` permissions its capability in `capabilities/` grants.
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&["dispatch_ipc", "byok_proxy_request"]),
+    ))
+    .expect("failed to run tauri-build");
+}

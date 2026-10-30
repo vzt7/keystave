@@ -4,15 +4,24 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[build-dependencies]
+tauri-build = { version = "2.7", features = [] }
+
 [dependencies]
 anyhow.workspace = true
 keystave-core = { path = "../../../crates/keystave-core" }
 keystave-renderer = { path = "../../../crates/keystave-renderer" }
 serde.workspace = true
 serde_json.workspace = true
-tao.workspace = true
-tray-icon.workspace = true
-wry.workspace = true
+tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
+ureq = "3.1"
+uuid.workspace = true
+
+[features]
+# Embeds `frontendDist` and serves it over `tauri://localhost`; disable only to load `build.devUrl`.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
 
 [dev-dependencies]
+tauri = { version = "2.12", features = ["test"] }
 tempfile.workspace = true

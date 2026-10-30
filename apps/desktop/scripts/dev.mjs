@@ -7,6 +7,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
+import { copyStaticAssets, DIST_DIR, INDEX_HTML_SOURCE } from "./copy-static.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -227,17 +228,40 @@ function waitForTcpReady(port, timeoutMs = 2500) {
   });
 }
 
-function startHmrSseServer(getStateToken) {
+const DEV_CONTENT_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".png": "image/png",
+  ".ico": "image/x-icon",
+};
+
+const HMR_CLIENT_SNIPPET =
+  '<script data-ks-dev-hmr="true">(()=>{let s=null;const es=new EventSource("/__ks_hmr");' +
+  "es.onmessage=(e)=>{if(!e.data)return;if(s!==null&&s!==e.data){location.reload();return;}s=e.data;};})();</script>";
+
+/** Injects the SSE reload client right before `</body>` of the HUD entry page. */
+export function injectHmrClient(html) {
+  const idx = html.lastIndexOf("</body>");
+  return idx === -1
+    ? `${html}${HMR_CLIENT_SNIPPET}`
+    : `${html.slice(0, idx)}${HMR_CLIENT_SNIPPET}${html.slice(idx)}`;
+}
+
+/**
+ * Dev server the Tauri window loads via `--dev-url` (a `cfg(dev)` build): it serves `dist/`
+ * with the live `index.html` (plus the reload client) and the `/__ks_hmr` SSE channel.
+ */
+function startDevServer(getStateToken) {
   const clients = new Set();
   const sockets = new Set();
 
   const server = http.createServer((req, res) => {
-    if (req.url && req.url.startsWith("/__ks_hmr")) {
+    const urlPath = decodeURIComponent((req.url ?? "/").split("?")[0]);
+    if (urlPath === "/__ks_hmr") {
       res.writeHead(200, {
         "Content-Type": "text/event-stream; charset=utf-8",
         "Cache-Control": "no-cache, no-transform",
         Connection: "keep-alive",
-        "Access-Control-Allow-Origin": "*",
       });
       res.write(`retry: 800\ndata: ${getStateToken()}\n\n`);
       clients.add(res);
@@ -246,8 +270,21 @@ function startHmrSseServer(getStateToken) {
       });
       return;
     }
-    res.writeHead(204, { "Access-Control-Allow-Origin": "*" });
-    res.end();
+    if (urlPath === "/" || urlPath === "/index.html") {
+      const html = injectHmrClient(fs.readFileSync(INDEX_HTML_SOURCE, "utf8"));
+      res.writeHead(200, { "Content-Type": DEV_CONTENT_TYPES[".html"], "Cache-Control": "no-store" });
+      res.end(html);
+      return;
+    }
+    const filePath = path.resolve(DIST_DIR, `.${urlPath}`);
+    const contentType = DEV_CONTENT_TYPES[path.extname(filePath)];
+    if (!filePath.startsWith(DIST_DIR + path.sep) || !contentType || !fs.existsSync(filePath)) {
+      res.writeHead(404);
+      res.end();
+      return;
+    }
+    res.writeHead(200, { "Content-Type": contentType, "Cache-Control": "no-store" });
+    fs.createReadStream(filePath).pipe(res);
   });
 
   server.on("connection", (socket) => {
@@ -326,7 +363,7 @@ async function runDevSupervisor() {
   let resolveFrontendBuild = null;
   let lastBundleHash = null;
 
-  let hmrServer = null;
+  let devServer = null;
   let esbuildCtx = null;
   const fsWatchers = [];
 
@@ -365,7 +402,7 @@ async function runDevSupervisor() {
         if (nextHash && nextHash !== lastBundleHash) {
           lastBundleHash = nextHash;
           frontendBuildSeq += 1;
-          hmrServer?.broadcast();
+          devServer?.broadcast();
           const elapsed = Math.round(performance.now() - frontendBuildStartMs);
           console.log(`[hmr] frontend reloaded (${elapsed}ms)`);
         }
@@ -387,8 +424,12 @@ async function runDevSupervisor() {
     plugins: [hmrPlugin],
   });
 
+  copyStaticAssets();
   await esbuildCtx.rebuild();
 
+  // Watch mode loads the frontend from the dev server, which needs a `cfg(dev)` host build
+  // (`custom-protocol` off); one-shot runs keep the embedded `frontendDist`.
+  const devHostBuild = parsed.watch && !parsed.runOnce;
   const runCargoBuild = () =>
     new Promise((resolve) => {
       const child = spawn(
@@ -398,8 +439,11 @@ async function runDevSupervisor() {
           "-q",
           "--manifest-path",
           ROOT_CARGO_TOML,
+          "-p",
+          "keystave-desktop-tauri",
           "--bin",
           "keystave-desktop-tauri",
+          ...(devHostBuild ? ["--no-default-features"] : []),
         ],
         {
           cwd: REPO_ROOT,
@@ -437,8 +481,15 @@ async function runDevSupervisor() {
     return;
   }
 
-  hmrServer = await startHmrSseServer(getStateToken);
+  devServer = await startDevServer(getStateToken);
   await esbuildCtx.watch();
+  const indexWatcher = fs.watch(INDEX_HTML_SOURCE, () => {
+    copyStaticAssets();
+    frontendBuildSeq += 1;
+    devServer?.broadcast();
+    console.log("[hmr] index.html reloaded");
+  });
+  fsWatchers.push(indexWatcher);
 
   const stopDesktopProcess = () =>
     new Promise((resolve) => {
@@ -492,9 +543,9 @@ async function runDevSupervisor() {
 
     await stopDesktopProcess();
 
-    if (hmrServer) {
-      hmrServer.close();
-      hmrServer = null;
+    if (devServer) {
+      devServer.close();
+      devServer = null;
     }
     if (esbuildCtx) {
       try {
@@ -509,13 +560,7 @@ async function runDevSupervisor() {
   process.on("SIGTERM", () => void shutdown(0));
 
   const spawnDesktopProcess = ({ quietBanner = false } = {}) => {
-    const args = [
-      ...parsed.forwardArgs,
-      "--dev-bundle",
-      BUNDLE_OUTFILE,
-      "--dev-hmr-port",
-      String(hmrServer.port),
-    ];
+    const args = [...parsed.forwardArgs, "--dev-url", `http://127.0.0.1:${devServer.port}/`];
     if (quietBanner) {
       args.push("--quiet-banner");
     }
@@ -592,7 +637,7 @@ async function runDevSupervisor() {
             console.log(`[hmr] rust restarted (${elapsed}ms · ${changedLabel})`);
             await waitForTcpReady(parsed.port);
             rustBootId += 1;
-            hmrServer?.broadcast();
+            devServer?.broadcast();
           } else {
             console.error("[hmr] rust build failed — keeping current window alive");
           }

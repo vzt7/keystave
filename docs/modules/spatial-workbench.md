@@ -171,22 +171,23 @@ Plugins register capabilities against formal slot contracts via `PluginContext` 
 
 ---
 
-## 9. Native OS System Tray (`tray-icon` + `muda`) & True Desktop Shell Release
+## 9. Native OS System Tray (Tauri `TrayIconBuilder`) & True Desktop Shell Release
 
-Implementation: [`apps/desktop/src-tauri/src/main.rs`](../../apps/desktop/src-tauri/src/main.rs), [`crates/keystave-renderer/src/workbench.rs`](../../crates/keystave-renderer/src/workbench.rs), [`apps/desktop/src/WorkbenchHud.ts`](../../apps/desktop/src/WorkbenchHud.ts), and [`apps/desktop/src/browserEntry.ts`](../../apps/desktop/src/browserEntry.ts).
+Implementation: [`apps/desktop/src-tauri/src/desktop_shell.rs`](../../apps/desktop/src-tauri/src/desktop_shell.rs), [`apps/desktop/src-tauri/src/tray_menu.rs`](../../apps/desktop/src-tauri/src/tray_menu.rs), [`crates/keystave-renderer/src/workbench.rs`](../../crates/keystave-renderer/src/workbench.rs), [`apps/desktop/src/WorkbenchHud.ts`](../../apps/desktop/src/WorkbenchHud.ts), and [`apps/desktop/src/browserEntry.ts`](../../apps/desktop/src/browserEntry.ts).
 
 1. **Always-Present Native OS System Tray Icon**:
-   - The desktop host mounts a real OS System Tray icon (`NSStatusItem` on macOS Menu Bar via `tray-icon 0.25` and `muda`) at application startup and keeps it visible in **both** Full Desktop Workbench mode (`workbench`) and Lightweight Background MCP mode (`headless_mcp`).
-   - Renders a procedural `@2x` Retina template icon (`build_keystave_tray_icon`) with a live `KS` / `KS·MCP` title and dynamic native context menu (`build_tray_context_menu`).
-2. **True Desktop Window & WebView Resource Release (`Option<DesktopWindowShell>`)**:
-   - Switching to Lightweight Background Mode (`enter_lightweight_mcp_mode` / `set_app_runtime_mode("headless_mcp")`) or clicking the native window close (`×`) button when `close_to_tray_enabled = true` calls `release_desktop_window_to_tray`, which **completely drops `wry::WebView` (`WKWebView`) and `tao::window::Window` (`NSWindow`)** (`desktop_shell = None`, `desktop_shell_released = true`) and switches macOS `ActivationPolicy` to `Accessory` (hiding the Dock icon).
+   - The desktop host mounts a real OS System Tray icon (`NSStatusItem` on macOS Menu Bar via Tauri's `tray-icon` feature) at application startup and keeps it visible in **both** Full Desktop Workbench mode (`workbench`) and Lightweight Background MCP mode (`headless_mcp`).
+   - Renders a procedural `@2x` Retina template icon (`build_keystave_tray_icon`) and a dynamic native context menu built from a snapshot-derived, unit-tested `TrayMenuModel`.
+   - `keystave-desktop-tauri --lightweight` starts tray-only: no window is created and macOS starts with `ActivationPolicy::Accessory`.
+2. **True Desktop Window & WebView Resource Release**:
+   - Switching to Lightweight Background Mode (`enter_lightweight_mcp_mode` / `set_app_runtime_mode("headless_mcp")`) or clicking the native window close (`×`) button when `close_to_tray_enabled = true` calls `release_to_tray`, which **destroys the `main` `WebviewWindow` (`WKWebView` + `NSWindow`)** (`desktop_shell_released = true`) and switches macOS `ActivationPolicy` to `Accessory` (hiding the Dock icon). `RunEvent::ExitRequested` without an exit code is prevented so destroying the last window keeps the process alive; tray `退出 Keystave` calls `app.exit(0)`. Shell actions run on a worker thread because creating windows inside synchronous event handlers deadlocks on Windows.
    - While the Desktop shell is released, only the lightweight Rust host, SQLite/Markdown Vault engine, built-in HTTP/Stdio MCP server, and OS System Tray icon remain resident in memory.
-   - Selecting "唤起完整桌面工作台 (挂载窗口与 3D)" or "打开桌面端 MCP 与模型设置..." in the OS System Tray menu invokes `wake_or_mount_desktop_window`, restoring `ActivationPolicy::Regular` and dynamically rebuilding `DesktopWindowShell` against the live `WorkbenchController` state.
+   - Selecting "唤起完整桌面工作台 (挂载窗口与 3D)" or "打开桌面端 MCP 与模型设置..." in the OS System Tray menu invokes `wake_or_mount`, restoring `ActivationPolicy::Regular` and rebuilding the `main` window against the live `WorkbenchController` state.
 3. **Minimal 5-Item OS System Tray Menu & Customizable Status Display**:
    - **Minimal Default Menu (5 Core Items)**:
      1. `切换为轻量模式 (释放桌面)` ⇄ `唤起桌面工作台` (1-click toggle between Full Desktop and Lightweight Background MCP).
      2. `托管项目: 全部项目 (Agent 自选) ▸` submenu: Defaults to `mcp_project_scope = "all"` (allowing external Agents to inspect `available_projects` in `keystave_overview` and pass `project_id` to any MCP tool), or pins MCP hosting to a single `<project_id>`.
-     3. `复制 MCP 接入配置` (copies Stdio MCP JSON to system clipboard).
+     3. `复制 MCP 接入配置` (copies an `mcpServers` JSON with the stdio command for this binary + vault and the HTTP endpoint with its bearer header).
      4. `打开设置...` (wakes window if needed and opens `#ks-settings-modal` on the `MCP 接入` tab).
      5. `退出 Keystave` (terminates the background process).
    - **Customizable Tray Status Display (`#settings-tray-config-group`)**:

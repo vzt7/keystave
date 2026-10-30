@@ -56,7 +56,7 @@ keystave/
 ### 1. Build & Verify
 
 ```bash
-# Build frontend bundle (embedded into Tauri binary at compile time)
+# Build frontend dist/ (index.html + bundle, embedded into the Tauri binary at compile time)
 pnpm --filter @keystave/desktop run build
 pnpm --filter @keystave/desktop typecheck
 pnpm --filter @keystave/desktop test
@@ -87,8 +87,11 @@ cargo run -p ks -- mcp --vault ./my-vault
 ### 3. Desktop Workbench
 
 ```bash
-cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml
+pnpm dev                                   # Tauri window + frontend/Rust hot reload
+pnpm --filter @keystave/desktop start      # one-shot run with the embedded frontend
 ```
+
+The desktop host also serves MCP over loopback HTTP at `http://127.0.0.1:4319/api/mcp` for agents that cannot spawn a stdio server. Requests need `Authorization: Bearer <vault>/.keystave/mcp-http-token` (created on first launch); the tray item `复制 MCP 接入配置` copies a ready-made client config. `--lightweight` starts tray-only, `--headless-http` serves just the MCP endpoint.
 
 ---
 

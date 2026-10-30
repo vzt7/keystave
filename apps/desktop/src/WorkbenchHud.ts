@@ -958,7 +958,7 @@ export function renderWorkbenchHudHtml(snapshot: WorkbenchHudSnapshot): string {
           <option value="anthropic">Anthropic</option>
         </select>
         <input type="text" id="settings-byok-baseurl-input" data-slot="input" value="${snapshot.byok?.effective_config.base_url ?? "http://127.0.0.1:11434/v1"}" />
-        <input type="password" id="settings-byok-apikey-input" data-slot="input" value="${snapshot.byok?.effective_config.api_key ?? ""}" />
+        <input type="password" id="settings-byok-apikey-input" data-slot="input" placeholder="${snapshot.byok?.effective_config.api_key_set ? `已保存 ${snapshot.byok.effective_config.api_key_hint ?? ""}（留空保持不变）` : "输入 sk-... 密钥，本地免密服务可留空"}" autocomplete="off" />
         <div class="ks-byok-models-chips" id="byok-models-chip-list"></div>
         <select id="byok-catalog-model-select"></select>
         <input type="text" id="settings-byok-model-input" data-slot="input" value="${snapshot.byok?.effective_config.model ?? "qwen2.5:14b"}" />

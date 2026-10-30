@@ -1,4 +1,5 @@
 import type {
+  ByokRouterConfig,
   AppRuntimeMode,
   SystemTrayStatusSnapshot,
   TrayIconStatusMode,
@@ -44,6 +45,9 @@ export class KeystaveWorkbenchIpcClient {
       event_time: string;
     }>
   >();
+
+  /** Emulated host-side key store; snapshots only expose `api_key_set` / `api_key_hint`. */
+  private byokKeys: Record<"global" | "project", string> = { global: "", project: "" };
 
   constructor(invokeFn?: TauriInvokeFn, initialState?: WorkbenchHudSnapshot) {
     this.invokeFn = invokeFn ?? null;
@@ -775,6 +779,9 @@ export class KeystaveWorkbenchIpcClient {
 
   /**
    * IPC 15: `configure_byok_provider({ scope, override_global, enabled?, provider, model, models?, base_url, api_key?, api_key_env? })`
+   *
+   * Mirrors the host: snapshots carry `api_key_set` / `api_key_hint` only, and an omitted
+   * `api_key` keeps the stored key while provider and base URL stay the same.
    */
   public async configureByokProvider(params: {
     scope: "global" | "project";
@@ -796,7 +803,6 @@ export class KeystaveWorkbenchIpcClient {
     );
     const primaryModel = normalizedModels[0] ?? params.model;
     const enabled = params.enabled ?? true;
-    const apiKey = params.api_key ?? "";
     const apiKeyEnv = params.api_key_env ?? "";
 
     if (this.invokeFn) {
@@ -808,73 +814,41 @@ export class KeystaveWorkbenchIpcClient {
         model: primaryModel,
         models: normalizedModels,
         base_url: params.base_url,
-        api_key: apiKey,
+        api_key: params.api_key,
         api_key_env: apiKeyEnv,
       });
     }
     const prevByok = this.state.byok ?? {
-      global_config: {
-        enabled: false,
-        provider: "ollama",
-        model: "qwen2.5:14b",
-        models: ["qwen2.5:14b", "qwen2.5:7b"],
-        base_url: "http://127.0.0.1:11434/v1",
-        api_key: "",
-        api_key_env: "",
-        override_global: false,
-      },
+      global_config: createDefaultRouterConfig(),
       project_override_enabled: false,
-      project_config: {
-        enabled: false,
-        provider: "ollama",
-        model: "qwen2.5:14b",
-        models: ["qwen2.5:14b", "qwen2.5:7b"],
-        base_url: "http://127.0.0.1:11434/v1",
-        api_key: "",
-        api_key_env: "",
-        override_global: false,
-      },
-      effective_config: {
-        enabled: false,
-        provider: "ollama",
-        model: "qwen2.5:14b",
-        models: ["qwen2.5:14b", "qwen2.5:7b"],
-        base_url: "http://127.0.0.1:11434/v1",
-        api_key: "",
-        api_key_env: "",
-        override_global: false,
-      },
+      project_config: createDefaultRouterConfig(),
+      effective_config: createDefaultRouterConfig(),
       byok_configured: false,
       api_key_env_present: false,
     };
 
-    const nextGlobal =
-      params.scope === "global"
-        ? {
-            enabled,
-            provider: params.provider,
-            model: primaryModel,
-            models: normalizedModels,
-            base_url: params.base_url,
-            api_key: apiKey,
-            api_key_env: apiKeyEnv,
-            override_global: false,
-          }
-        : prevByok.global_config;
-
-    const nextProject =
-      params.scope === "project"
-        ? {
-            enabled,
-            provider: params.provider,
-            model: primaryModel,
-            models: normalizedModels,
-            base_url: params.base_url,
-            api_key: apiKey,
-            api_key_env: apiKeyEnv,
-            override_global: params.override_global,
-          }
-        : prevByok.project_config;
+    const prevScope = params.scope === "global" ? prevByok.global_config : prevByok.project_config;
+    const sameEndpoint =
+      prevScope.provider === params.provider && prevScope.base_url === params.base_url;
+    const storedKey =
+      params.api_key !== undefined
+        ? params.api_key.trim()
+        : sameEndpoint
+          ? this.byokKeys[params.scope]
+          : "";
+    this.byokKeys = { ...this.byokKeys, [params.scope]: storedKey };
+    const nextScope = {
+      enabled,
+      provider: params.provider,
+      model: primaryModel,
+      models: normalizedModels,
+      base_url: params.base_url,
+      api_key_env: apiKeyEnv,
+      override_global: params.scope === "project" ? params.override_global : false,
+      ...describeStoredApiKey(storedKey),
+    };
+    const nextGlobal = params.scope === "global" ? nextScope : prevByok.global_config;
+    const nextProject = params.scope === "project" ? nextScope : prevByok.project_config;
 
     const overrideEnabled = Boolean(nextProject.override_global);
     const effective = overrideEnabled ? nextProject : nextGlobal;
@@ -884,7 +858,7 @@ export class KeystaveWorkbenchIpcClient {
       effective.provider === "embedded-pi" ||
       effective.base_url.includes("127.0.0.1") ||
       effective.base_url.includes("localhost");
-    const hasKey = Boolean(effective.api_key && effective.api_key.trim().length > 0);
+    const hasKey = Boolean(effective.api_key_set);
     const byokConfigured =
       Boolean(effective.enabled) &&
       Boolean(effective.model.trim()) &&
@@ -1172,16 +1146,7 @@ export function createDefaultSystemTraySnapshot(): SystemTrayStatusSnapshot {
 }
 
 export function createDefaultHudSnapshot(): WorkbenchHudSnapshot {
-  const defaultRouter = {
-    enabled: false,
-    provider: "ollama",
-    model: "qwen2.5:14b",
-    models: ["qwen2.5:14b", "qwen2.5:7b"],
-    base_url: "http://127.0.0.1:11434/v1",
-    api_key: "",
-    api_key_env: "",
-    override_global: false,
-  };
+  const defaultRouter = createDefaultRouterConfig();
   return {
     vault_name: "my-universe",
     active_mode: "decision_os",
@@ -1308,4 +1273,25 @@ status: active
     },
     system_tray: createDefaultSystemTraySnapshot(),
   };
+}
+
+function createDefaultRouterConfig(): ByokRouterConfig {
+  return {
+    enabled: false,
+    provider: "ollama",
+    model: "qwen2.5:14b",
+    models: ["qwen2.5:14b", "qwen2.5:7b"],
+    base_url: "http://127.0.0.1:11434/v1",
+    api_key_env: "",
+    override_global: false,
+    api_key_set: false,
+    api_key_hint: "",
+  };
+}
+
+/** Same masking as the host's `ByokRouterView`: `••••` plus the key's last four plain characters. */
+function describeStoredApiKey(key: string): Pick<ByokRouterConfig, "api_key_set" | "api_key_hint"> {
+  if (!key) return { api_key_set: false, api_key_hint: "" };
+  const tail = Array.from(key).slice(-4).filter((c) => /[A-Za-z0-9_-]/.test(c)).join("");
+  return { api_key_set: true, api_key_hint: `••••${tail}` };
 }

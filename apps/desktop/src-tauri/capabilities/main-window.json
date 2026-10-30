@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-window",
+  "description": "Workbench window: HUD IPC and the host-side BYOK relay; no plugin APIs.",
+  "windows": ["main"],
+  "permissions": ["allow-dispatch-ipc", "allow-byok-proxy-request"]
+}

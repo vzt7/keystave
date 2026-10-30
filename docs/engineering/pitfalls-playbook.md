@@ -5,11 +5,11 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 ---
 
 ### [PIT-01] Editing `apps/desktop/src/*` without rebuilding before `cargo test`
-- **Cause**: Production builds and `cargo test` / `cargo clippy` embed `../../dist/workbench-bundle.js` into [`apps/desktop/src-tauri/src/main.rs`](../../apps/desktop/src-tauri/src/main.rs) at compile time via `include_str!` (whereas `pnpm dev` overrides `/workbench-bundle.js` from disk via `--dev-bundle` + `esbuild` watch HMR).
+- **Cause**: `tauri::generate_context!()` embeds `apps/desktop/dist/` (`frontendDist`: `index.html`, `workbench-bundle.js`, icons) at compile time, so `cargo build` / `cargo test` / `cargo clippy` fail or ship a stale UI when `dist/` is missing or old. `pnpm dev` instead builds the host with `--no-default-features` (`cfg(dev)`) and passes `--dev-url` to its dev server, which serves `dist/` plus the live `index.html` with an SSE reload client.
 - **Fix**: Always run `pnpm --filter @keystave/desktop run build` before `cargo test` or `cargo clippy`.
 
-### [PIT-02] Out-of-sync DOM between `main.rs` and `WorkbenchHud.ts`
-- **Cause**: Tauri runtime loads HTML/CSS from `main.rs`, whereas Vitest unit tests assert against `WorkbenchHud.ts`.
+### [PIT-02] Out-of-sync DOM between `index.html` and `WorkbenchHud.ts`
+- **Cause**: The Tauri window loads HTML/CSS from [`apps/desktop/index.html`](../../apps/desktop/index.html), whereas the Node unit tests assert against `WorkbenchHud.ts`.
 - **Fix**: Update both files synchronously when changing HUD containers, modals, or element IDs.
 
 ### [PIT-03] Dropdown menus clipped inside `.obsidian-topbar`
@@ -147,9 +147,10 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   - Always resolve viewport dimensions via `resolveSettledCanvasViewportMetrics` ([`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts)) — computing settled width as `stageRect.width - canvasDrawerVisibleWidth(canvasDrawerState)` (and mutating drawer state *before* invoking `centerCameraOn*` / `focusWhatIfScenarioOnCanvas`) and subtracting `68px` (`BOTTOM_DOCK_OPEN_INSET_PX`) when Bottom Dock Layer 2 is open.
   - Compute target node, territory, entity-thread, and `what-if` swimlane bounds deterministically from `computeProjectSpatialLayout` + `customNodePosMap` + `KeystaveCameraRig3D` (`collectDeterministicSceneWorldGeometry`), scale multi-node/territory/scene bounds with `computeFitCameraTargetForBounds` (`[0.10, 0.92]`), and invoke `focusWhatIfScenarioOnCanvas` (`branch` / `compare-all` / `main`) on every Parallel Deduction entry point.
 
+### [PIT-24] Inline handlers, `eval` or new origins silently broken in release builds
+- **Cause**: Release builds (default `custom-protocol` feature) enforce the CSP in [`tauri.conf.json`](../../apps/desktop/src-tauri/tauri.conf.json): `script-src 'self'` blocks inline `on*=` attributes, `eval` and `new Function`, and `connect-src` only allows Tauri IPC. `pnpm dev` (`cfg(dev)`) does not apply the CSP, so these regressions only show up in `cargo run` / packaged builds.
+- **Fix**: Bind events with `addEventListener` in TS, route network calls through host commands (e.g. `byok_proxy_request`), and add a CSP source only for static assets that genuinely need it. `brand_assets_and_frontend_entry` in `main.rs` fails on inline `onclick=` in `dist/index.html`.
 
-
-
-
-
-
+### [PIT-25] Webview calls rejected with "not allowed by ACL"
+- **Cause**: `build.rs` declares the app commands, which enables ACL checks for them; a command that is not listed there or not granted in `capabilities/*.json` for the calling window label is rejected, as is any call from a remote origin.
+- **Fix**: Add new commands to both `AppManifest::commands` in `build.rs` and the `main-window` capability (`allow-<command-kebab>`), and keep the window label `main`. `desktop_shell::tests` exercises the real ACL on Tauri's mock runtime.

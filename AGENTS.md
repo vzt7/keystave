@@ -10,8 +10,10 @@ Global repository rules and 4-subsystem router. Read this file first, then load 
    - `crates/keystave-core`: Headless library (AST, SQLite DAG/FTS5, 3D layout, modes, BYOK). Never add `wgpu` or `tauri` dependencies.
    - `crates/keystave-renderer`: Native `wgpu` renderer and multi-project workbench state machine.
    - `crates/ks`: CLI and stdio MCP server binary (`init`, `mcp`, `status`, `rebuild`, `undo`).
-   - `apps/desktop`: Tauri v2 workbench (`src/` TypeScript HUD + `src-tauri/` host). [`apps/desktop/src-tauri/src/main.rs`](apps/desktop/src-tauri/src/main.rs) embeds `apps/desktop/dist/workbench-bundle.js` via `include_str!`; after editing `apps/desktop/src/*`, always run `pnpm --filter @keystave/desktop run build` before `cargo test` or `cargo clippy`.
-   - Dual HUD sync: When changing HUD DOM structure, modals, or element IDs, update both [`apps/desktop/src-tauri/src/main.rs`](apps/desktop/src-tauri/src/main.rs) and [`apps/desktop/src/WorkbenchHud.ts`](apps/desktop/src/WorkbenchHud.ts).
+   - `apps/desktop`: Tauri v2 workbench (`src/` TypeScript HUD, `index.html` HUD entry page, `src-tauri/` host). `pnpm --filter @keystave/desktop run build` writes `dist/` (`index.html`, `workbench-bundle.js`, icons), which [`tauri.conf.json`](apps/desktop/src-tauri/tauri.conf.json) embeds as `frontendDist` at compile time; after editing `apps/desktop/src/*` or `index.html`, always run that build before `cargo test` or `cargo clippy`.
+   - Host layout: [`main.rs`](apps/desktop/src-tauri/src/main.rs) only parses flags and picks a run mode; [`desktop_shell.rs`](apps/desktop/src-tauri/src/desktop_shell.rs) owns windows, tray, Dock icon, lightweight mode and the `dispatch_ipc` / `byok_proxy_request` commands; [`mcp_http.rs`](apps/desktop/src-tauri/src/mcp_http.rs) is the guarded MCP endpoint; [`byok_proxy.rs`](apps/desktop/src-tauri/src/byok_proxy.rs) relays LLM calls.
+   - Dual HUD sync: When changing HUD DOM structure, modals, or element IDs, update both [`apps/desktop/index.html`](apps/desktop/index.html) and [`apps/desktop/src/WorkbenchHud.ts`](apps/desktop/src/WorkbenchHud.ts).
+   - Desktop security boundary: the UI and its IPC never travel over TCP (Tauri `tauri://localhost` + `invoke`, gated by [`capabilities/`](apps/desktop/src-tauri/capabilities) and the app ACL in `build.rs`). The only TCP listener is `POST /api/mcp`, which requires a loopback `Host`, rejects any `Origin`, and needs `Authorization: Bearer <.keystave/mcp-http-token>`. Never add CORS, unauthenticated routes, inline `on*=` handlers, or `eval` / `new Function` (the CSP forbids them).
 2. **Three-tier storage & project isolation**:
    - Tiers: `sources/*.md` (free-form notes, excluded from canvas, cited via `- @source: sources/<file>.md#L<start>-L<end>`) -> `cases/*.md` (structured bi-temporal causal nodes/edges rendered on canvas) -> `principles/*.md` (cross-case reusable principles).
    - Project isolation: Each project has an isolated `<project_id>/` Vault directory. UI displays `<active_project_id>/<rel_path>`; backend IPC (`rel_path`) takes paths relative to the active project root (`cases/<slug>.md`, `sources/<slug>.md`).
@@ -30,7 +32,7 @@ Global repository rules and 4-subsystem router. Read this file first, then load 
    - Left sidebar uses `#obsidian-ribbon` to switch 3 separate full-height panels (`docs`, `entities`, `mutations`); never merge them into one list.
    - Right drawer (`#obsidian-editor-pane`) width lives in `--drawer-w` (`560px` default, `300px–920px` drag range). Rail state changes use `translateX(...)` only (never transition `width`); expanded state must be dismissible via `Esc`, canvas background click, left grip click, and `Cmd+K` / `Cmd+J` toggle.
    - Sticky editor gutter (`.cm-gutters`) must remain opaque (`var(--bg-drawer)`) and flush with the container's left edge.
-   - Never hardcode API keys in source code; persist user BYOK keys and multi-model lists (`enabled`, `models`, `api_key`) only in gitignored `.keystave/config.toml`. Prioritize external Agent connections via `ks mcp`; when BYOK is unconfigured (`byok_configured = false`), `#agent-panel-view` must remain dimmed (`data-byok-ready="false"`) and display `#agent-byok-hijack-view`.
+   - Never hardcode API keys in source code; persist user BYOK keys and multi-model lists (`enabled`, `models`, `api_key`) only in gitignored `.keystave/config.toml`. The key never leaves the host: snapshots carry only `api_key_set` / `api_key_hint`, and LLM requests go through the `byok_proxy_request` command. Prioritize external Agent connections via `ks mcp`; when BYOK is unconfigured (`byok_configured = false`), `#agent-panel-view` must remain dimmed (`data-byok-ready="false"`) and display `#agent-byok-hijack-view`.
 
 ---
 
@@ -84,7 +86,7 @@ cargo test --workspace
 
 ### Mock data (one-shot script)
 
-Mock/QA data is **not** compiled into the app and never seeded on startup. [`scripts/seed-mock-data.py`](scripts/seed-mock-data.py) copies the Markdown fixtures in [`scripts/mock-data/`](scripts/mock-data/README.md) into `<vault>/.keystave/projects/<project_id>/`:
+Mock/QA data is **not** compiled into the app and never seeded on startup (the desktop host only runs `Vault::init` on an empty folder). [`scripts/seed-mock-data.py`](scripts/seed-mock-data.py) copies the Markdown fixtures in [`scripts/mock-data/`](scripts/mock-data/README.md) into `<vault>/.keystave/projects/<project_id>/`:
 
 ```bash
 cargo run -p ks -- init ./demo-vault                # once, if the vault is still empty

@@ -11,6 +11,8 @@ use keystave_core::{RouterSection, StructurerRouter};
 use serde::Serialize;
 use serde_json::Value;
 
+/// The only cap on a BYOK request's duration; the webview adds no timeout of its own, and the
+/// user's stop only releases the waiting turn (the host request then finishes and is discarded).
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
 const ANTHROPIC_VERSION: &str = "2023-06-01";

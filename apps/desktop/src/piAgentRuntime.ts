@@ -96,7 +96,8 @@ export interface KeystavePiHostAdapter {
 export type PiLlmApi = "openai_chat" | "anthropic_messages";
 
 /** Settles with `promise`, or rejects with an `AbortError` as soon as `signal` aborts. */
-function rejectOnAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+function rejectOnAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  if (!signal) return promise;
   if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
@@ -794,16 +795,19 @@ export class KeystavePiAgentRuntime {
   /**
    * Sends a provider request through the host relay when available (it holds the API key and
    * the endpoint URL); otherwise posts directly to `directUrl` without credentials.
+   *
+   * There is no client-side timeout: a request ends when it completes, when the agent run's
+   * `signal` aborts (the user pressed stop), or at the host relay's `REQUEST_TIMEOUT` (120s).
    */
   private async postLlmRequest(
     api: PiLlmApi,
     directUrl: string,
     body: Record<string, unknown>,
-    signal: AbortSignal,
+    signal: AbortSignal | undefined,
   ): Promise<{ ok: boolean; body: unknown }> {
     if (this.adapter.relayLlmRequest) {
-      // The host request cannot be cancelled from here, so the caller's timeout / stop signal
-      // releases the turn while the host finishes (and discards) the in-flight request.
+      // The host request cannot be cancelled from here, so stop releases the turn while the
+      // host finishes (and discards) the in-flight request.
       const resp = await rejectOnAbort(this.adapter.relayLlmRequest(api, body), signal);
       return { ok: resp.status >= 200 && resp.status < 300, body: resp.body };
     }
@@ -823,8 +827,6 @@ export class KeystavePiAgentRuntime {
     stream: AssistantMessageEventStream,
   ): Promise<boolean> {
     try {
-      const ctrl = new AbortController();
-      const timeoutId = setTimeout(() => ctrl.abort(), 12000);
       const url = `${this.endpointConfig.baseUrl.replace(/\/$/, "")}/chat/completions`;
 
       const openAiTools = Array.isArray(context.tools)
@@ -893,9 +895,8 @@ export class KeystavePiAgentRuntime {
           tools: openAiTools && openAiTools.length > 0 ? openAiTools : undefined,
           stream: false,
         },
-        options?.signal ?? ctrl.signal,
+        options?.signal,
       );
-      clearTimeout(timeoutId);
       if (!result.ok) return false;
       const data: any = result.body;
       const choiceMsg = data?.choices?.[0]?.message;
@@ -1065,8 +1066,6 @@ export class KeystavePiAgentRuntime {
         }
       }
 
-      const ctrl = new AbortController();
-      const timeoutId = setTimeout(() => ctrl.abort(), 12000);
       const result = await this.postLlmRequest(
         "anthropic_messages",
         url,
@@ -1077,9 +1076,8 @@ export class KeystavePiAgentRuntime {
           messages: anthropicMessages,
           tools: anthropicTools && anthropicTools.length > 0 ? anthropicTools : undefined,
         },
-        options?.signal ?? ctrl.signal,
+        options?.signal,
       );
-      clearTimeout(timeoutId);
       if (!result.ok) return false;
       const data: any = result.body;
       if (!Array.isArray(data?.content)) return false;

@@ -1274,6 +1274,44 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(rState.expandMode, "pinned");
   assert.equal(rState.lastExpandMode, "pinned");
 
+  // (e) An open `pinned` drawer keeps `pinned` across every other open trigger, including an explicit
+  //     `"temporary"` request (plugin `activateRightDrawerTab(tab, "temporary")`) and toggle-button hover
+  for (const step of [
+    () => stepRightDrawerState(rState, "expand_from_other"),
+    () => stepRightDrawerState(rState, "expand_from_other", "temporary"),
+    () => stepRightDrawerState(rState, "hover_enter"),
+    () => stepRightDrawerState(rState, "click_inside", "temporary"),
+  ]) {
+    rState = step();
+    assert.equal(rState.isOpen, true);
+    assert.equal(rState.drawerState, "expanded");
+    assert.equal(rState.expandMode, "pinned");
+    assert.equal(rState.lastExpandMode, "pinned");
+    assert.equal(rState.hoverOpen, false);
+  }
+  // Same in full-bleed `preview` stage mode
+  const pinnedInPreview = stepRightDrawerState(
+    { ...rState, stageMode: "preview" },
+    "expand_from_other",
+    "temporary",
+  );
+  assert.equal(pinnedInPreview.stageMode, "preview");
+  assert.equal(pinnedInPreview.expandMode, "pinned");
+
+  // A temporary drawer still honours an explicit mode, and an unclicked hover preview opens as `temporary`
+  const tempOpen = stepRightDrawerState(
+    stepRightDrawerState(rState, "click_toggle_btn"),
+    "expand_from_other",
+  );
+  assert.equal(tempOpen.expandMode, "temporary");
+  assert.equal(stepRightDrawerState(tempOpen, "expand_from_other", "pinned").expandMode, "pinned");
+  const hoverPreview = stepRightDrawerState(
+    stepRightDrawerState(stepRightDrawerState(tempOpen, "close"), "hover_enter"),
+    "expand_from_other",
+  );
+  assert.equal(hoverPreview.expandMode, "temporary");
+  assert.equal(hoverPreview.hoverOpen, false);
+
   // Unified imperative helpers (`expandRightDrawer` / `closeRightDrawer`)
   const closedViaHelper = closeRightDrawer({ persist: false });
   assert.equal(closedViaHelper.isOpen, false);
@@ -1285,6 +1323,8 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   const pinnedExpandedViaHelper = expandRightDrawer({ mode: "pinned", persist: false });
   assert.equal(pinnedExpandedViaHelper.isOpen, true);
   assert.equal(pinnedExpandedViaHelper.expandMode, "pinned");
+  assert.equal(expandRightDrawer({ persist: false }).expandMode, "pinned");
+  assert.equal(expandRightDrawer({ mode: "temporary", persist: false }).expandMode, "pinned");
 
   // 7. Drawer header (`#drawer-view-seg`) has no right-side 3-icon action buttons and supports N-button horizontal overflow with hidden scrollbar
   assert.ok(hudHtml.includes('id="drawer-view-seg"'));

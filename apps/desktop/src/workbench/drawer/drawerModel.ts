@@ -51,6 +51,7 @@ const DRAWER_RAIL_CLOSED_WIDTH = 18;
  *    In `固定展开` (`pinned`), clicking outside does NOT close the drawer; the user must manually click `#toggle-right-drawer-btn` to close it.
  * 4. Expanding from any non-manual-toggle-button trigger (`expand_from_other` via unified `expandRightDrawer(options)`)
  *    defaults to `"temporary"` (`临时展开`) unless `explicitMode === "pinned"` (`{ mode: "pinned" }`) is explicitly declared.
+ *    An already-open `pinned` drawer is never downgraded by these triggers, even when they pass `"temporary"`.
  */
 export function stepRightDrawerState(
   prev: RightDrawerOpenState,
@@ -127,9 +128,13 @@ export function stepRightDrawerState(
   }
 
   if (action === "expand_from_other") {
+    // An open pinned drawer stays pinned: only `#toggle-right-drawer-btn` may leave `pinned`,
+    // so a caller asking for `"temporary"` (e.g. a plugin tab) cannot downgrade it.
+    const isOpenSettled = prev.drawerState === "expanded" && !prev.hoverOpen;
     const nextMode: RightDrawerExpandMode =
-      explicitMode ??
-      (prev.drawerState === "expanded" && !prev.hoverOpen ? prev.expandMode : "temporary");
+      isOpenSettled && prev.expandMode === "pinned"
+        ? "pinned"
+        : (explicitMode ?? (isOpenSettled ? prev.expandMode : "temporary"));
     return {
       ...prev,
       stageMode: prev.stageMode === "preview" ? "preview" : "canvas",

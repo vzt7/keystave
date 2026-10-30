@@ -1,0 +1,648 @@
+// Obstacle-aware 2D edge splines and elevated 3D edge arches.
+import type { LayoutAlgorithmId } from "../core/types.ts";
+import {
+  computeLayoutAwareSoftSpline,
+  segmentIntersectsCardBox2D,
+  smoothMinScalar,
+  smoothstep01,
+} from "../layout/layoutGeometry.ts";
+import type { PortSide2D } from "../layout/layoutTypes.ts";
+import type { CardObstacleBox2D, EdgeArchState3D, EdgeSplineOffsets2D, SculptureObstacle3D } from "./canvasTypes.ts";
+import { evalCubicBezier } from "./drawPrimitives.ts";
+
+/**
+ * Smoothly damps 3D world-space arch parameters (`archLiftZ` and `lateralShift`) across frames
+ * with both exponential smoothing and bounded per-frame velocity so 3D light-threads never flash
+ * or snap when sculptures are dragged or when layout algorithms switch.
+ */
+export function stepEdgeSplineOffsets3D(
+  prev: EdgeArchState3D | undefined,
+  target: EdgeArchState3D,
+  dtSeconds = 1 / 60,
+): EdgeArchState3D {
+  if (
+    !prev ||
+    !Number.isFinite(prev.archLiftZ) ||
+    !Number.isFinite(prev.lateralShift)
+  ) {
+    return {
+      archLiftZ: target.archLiftZ,
+      lateralShift: target.lateralShift,
+    };
+  }
+  const dt = Math.max(1 / 240, Math.min(0.08, Number.isFinite(dtSeconds) ? dtSeconds : 1 / 60));
+  const alpha = 1 - Math.exp(-dt * 14);
+  const maxLiftStep = 340 * dt;
+  const maxLatStep = 300 * dt;
+
+  const rawLiftDelta = (target.archLiftZ - prev.archLiftZ) * alpha;
+  const clampedLiftDelta = Math.max(-maxLiftStep, Math.min(maxLiftStep, rawLiftDelta));
+  const rawLatDelta = (target.lateralShift - prev.lateralShift) * alpha;
+  const clampedLatDelta = Math.max(-maxLatStep, Math.min(maxLatStep, rawLatDelta));
+
+  return {
+    archLiftZ: prev.archLiftZ + clampedLiftDelta,
+    lateralShift: prev.lateralShift + clampedLatDelta,
+  };
+}
+
+/**
+ * Computes a perspective-correct 3D elevated arch spline between two 3D node sculpture crowns:
+ * - Constructs control points in 3D world space `(wx, wy, wz + archLiftZ)` and projects them through
+ *   the active 3D camera rig so arches rotate and foreshorten naturally across all camera yaw/pitch angles
+ *   and across all 4 layout algorithms (`dag_layered`, `chronological`, `radial_hub`, `compact_matrix`).
+ * - Uses C1-continuous `smoothstep` longitudinal and radial clearance windows plus hysteresis-stabilized
+ *   `tanh` lateral repulsion so intermediate 3D sculptures never trigger 1-frame step jumps or left/right flips.
+ */
+export function compute3DElevatedArchSpline(params: {
+  sourceId: string;
+  targetId: string;
+  sWx: number;
+  sWy: number;
+  sWz: number;
+  sScale3d?: number;
+  tWx: number;
+  tWy: number;
+  tWz: number;
+  tScale3d?: number;
+  algo: LayoutAlgorithmId;
+  isCrossDoc?: boolean;
+  backboneWeight?: number;
+  obstacles3d?: ReadonlyArray<SculptureObstacle3D>;
+  prevState?: EdgeArchState3D;
+  dtSeconds?: number;
+  projectPoint: (wx: number, wy: number, wz: number) => { x: number; y: number };
+}): {
+  startX: number;
+  startY: number;
+  c1x: number;
+  c1y: number;
+  c2x: number;
+  c2y: number;
+  endX: number;
+  endY: number;
+  archLiftZ: number;
+  lateralShift: number;
+} {
+  const sScale = params.sScale3d ?? 1.0;
+  const tScale = params.tScale3d ?? 1.0;
+  const sCrownWz = params.sWz + 32 * sScale;
+  const tCrownWz = params.tWz + 32 * tScale;
+
+  const startPt = params.projectPoint(params.sWx, params.sWy, sCrownWz);
+  const endPt = params.projectPoint(params.tWx, params.tWy, tCrownWz);
+
+  const dWx = params.tWx - params.sWx;
+  const dWy = params.tWy - params.sWy;
+  const worldDist = Math.hypot(dWx, dWy);
+  const nx = worldDist > 1e-3 ? -dWy / worldDist : 0;
+  const ny = worldDist > 1e-3 ? dWx / worldDist : -1;
+
+  const baseArchLiftZ =
+    (params.isCrossDoc ? 56 : 28 + (params.backboneWeight ?? 0) * 14) +
+    Math.min(54, worldDist * 0.068);
+  const baseLateralShift =
+    params.algo === "radial_hub" ? Math.min(36, worldDist * 0.075) : 0;
+
+  let targetArchLiftZ = baseArchLiftZ;
+  let targetLateralShift = baseLateralShift;
+
+  if (params.obstacles3d && params.obstacles3d.length > 0 && worldDist > 24) {
+    const prevLat = params.prevState?.lateralShift ?? baseLateralShift;
+    for (const ob of params.obstacles3d) {
+      if (ob.id === params.sourceId || ob.id === params.targetId) continue;
+      const tProj =
+        ((ob.wx - params.sWx) * dWx + (ob.wy - params.sWy) * dWy) / (worldDist * worldDist);
+      const longW =
+        smoothstep01(0.04, 0.22, tProj) * (1 - smoothstep01(0.78, 0.96, tProj));
+      if (longW <= 1e-4) continue;
+
+      const cx = params.sWx + dWx * tProj;
+      const cy = params.sWy + dWy * tProj;
+      const perpDist = Math.hypot(ob.wx - cx, ob.wy - cy);
+      const obScale = ob.scale3d ?? 1.0;
+      const clearRadius = 88 * obScale;
+      if (perpDist >= clearRadius) continue;
+
+      const u = Math.max(0, 1 - perpDist / clearRadius);
+      const radW = u * u * (3 - 2 * u);
+      const obsW = longW * radW;
+
+      const obCrownWz = ob.wz + 42 * obScale;
+      const chordWz = sCrownWz + (tCrownWz - sCrownWz) * tProj;
+      const extraClearanceZ = Math.max(0, obCrownWz - chordWz) + 56;
+      const neededLift = baseArchLiftZ + obsW * extraClearanceZ;
+      targetArchLiftZ = Math.max(targetArchLiftZ, neededLift);
+
+      const signedSide = (ob.wx - cx) * nx + (ob.wy - cy) * ny;
+      const hystBias =
+        Math.abs(prevLat) > 1.5
+          ? -Math.sign(prevLat) *
+            Math.min(10, Math.abs(prevLat) * 0.28) *
+            (1 - smoothstep01(4, 24, Math.abs(signedSide)))
+          : 0;
+      const pushShift =
+        -Math.tanh((signedSide + hystBias) / 14) * clearRadius * 0.54 * obsW;
+      if (Math.abs(pushShift) > Math.abs(targetLateralShift)) {
+        targetLateralShift = pushShift;
+      }
+    }
+  }
+
+  const smoothedState = params.prevState
+    ? stepEdgeSplineOffsets3D(
+        params.prevState,
+        { archLiftZ: targetArchLiftZ, lateralShift: targetLateralShift },
+        params.dtSeconds ?? 1 / 60,
+      )
+    : { archLiftZ: targetArchLiftZ, lateralShift: targetLateralShift };
+
+  const archLiftZ = smoothedState.archLiftZ;
+  const lateralShift = smoothedState.lateralShift;
+
+  const c1Wx = params.sWx + dWx * 0.33 + nx * lateralShift;
+  const c1Wy = params.sWy + dWy * 0.33 + ny * lateralShift;
+  const c1Wz = sCrownWz + (tCrownWz - sCrownWz) * 0.33 + archLiftZ;
+
+  const c2Wx = params.sWx + dWx * 0.67 + nx * lateralShift;
+  const c2Wy = params.sWy + dWy * 0.67 + ny * lateralShift;
+  const c2Wz = sCrownWz + (tCrownWz - sCrownWz) * 0.67 + archLiftZ;
+
+  const c1Pt = params.projectPoint(c1Wx, c1Wy, c1Wz);
+  const c2Pt = params.projectPoint(c2Wx, c2Wy, c2Wz);
+
+  const chordY1 = startPt.y + (endPt.y - startPt.y) * 0.33;
+  const chordY2 = startPt.y + (endPt.y - startPt.y) * 0.67;
+
+  return {
+    startX: startPt.x,
+    startY: startPt.y,
+    c1x: c1Pt.x,
+    c1y: smoothMinScalar(c1Pt.y, chordY1 - 12, 8),
+    c2x: c2Pt.x,
+    c2y: smoothMinScalar(c2Pt.y, chordY2 - 12, 8),
+    endX: endPt.x,
+    endY: endPt.y,
+    archLiftZ,
+    lateralShift,
+  };
+}
+
+/**
+ * Smoothly damps 2D cubic Bezier control-point offsets relative to the live endpoint ports:
+ * `dC1 = (c1x - sx, c1y - sy)` and `dC2 = (c2x - tx, c2y - ty)`.
+ * - Because offsets are stored relative to `(sx, sy)` and `(tx, ty)`, rigid translations (e.g. dragging
+ *   a node, territory, or counterfactual swimlane) keep ports 100% locked to the moving cards with zero
+ *   rubber-band lag.
+ * - Any curve deflection or obstacle-avoidance arch change is smoothed over time via exponential damping
+ *   plus a per-frame deflection velocity cap so edges never flash or snap to a new position in 1 frame.
+ */
+export function stepEdgeSplineOffsets2D(
+  prev: EdgeSplineOffsets2D | undefined,
+  endpoints: { sx: number; sy: number; tx: number; ty: number },
+  targetCtrl: { c1x: number; c1y: number; c2x: number; c2y: number },
+  dtSeconds = 1 / 60,
+): {
+  dC1x: number;
+  dC1y: number;
+  dC2x: number;
+  dC2y: number;
+  c1x: number;
+  c1y: number;
+  c2x: number;
+  c2y: number;
+} {
+  const targetDC1x = targetCtrl.c1x - endpoints.sx;
+  const targetDC1y = targetCtrl.c1y - endpoints.sy;
+  const targetDC2x = targetCtrl.c2x - endpoints.tx;
+  const targetDC2y = targetCtrl.c2y - endpoints.ty;
+
+  if (
+    !prev ||
+    !Number.isFinite(prev.dC1x) ||
+    !Number.isFinite(prev.dC1y) ||
+    !Number.isFinite(prev.dC2x) ||
+    !Number.isFinite(prev.dC2y)
+  ) {
+    return {
+      dC1x: targetDC1x,
+      dC1y: targetDC1y,
+      dC2x: targetDC2x,
+      dC2y: targetDC2y,
+      c1x: targetCtrl.c1x,
+      c1y: targetCtrl.c1y,
+      c2x: targetCtrl.c2x,
+      c2y: targetCtrl.c2y,
+    };
+  }
+
+  const dt = Math.max(1 / 240, Math.min(0.08, Number.isFinite(dtSeconds) ? dtSeconds : 1 / 60));
+  const alpha = 1 - Math.exp(-dt * 14);
+  const maxStep = 520 * dt;
+
+  const stepComponent = (prevVal: number, targetVal: number): number => {
+    const rawDelta = (targetVal - prevVal) * alpha;
+    const clampedDelta = Math.max(-maxStep, Math.min(maxStep, rawDelta));
+    return prevVal + clampedDelta;
+  };
+
+  const dC1x = stepComponent(prev.dC1x, targetDC1x);
+  const dC1y = stepComponent(prev.dC1y, targetDC1y);
+  const dC2x = stepComponent(prev.dC2x, targetDC2x);
+  const dC2y = stepComponent(prev.dC2y, targetDC2y);
+
+  return {
+    dC1x,
+    dC1y,
+    dC2x,
+    dC2y,
+    c1x: endpoints.sx + dC1x,
+    c1y: endpoints.sy + dC1y,
+    c2x: endpoints.tx + dC2x,
+    c2y: endpoints.ty + dC2y,
+  };
+}
+
+/**
+ * Tests whether a 2D cubic Bezier curve `(sx, sy) .. (tx, ty)` passes through a 2D node card's bounding box.
+ * - For intermediate third-party cards (`isEndpoint = false`), checks the entire curve (`t in [0, 1]`)
+ *   against the card box expanded by `(padX, padY)`.
+ * - For the edge's own source/target endpoint cards (`isEndpoint = true`), checks the interior parameter span
+ *   (`t in [0.125, 0.875]`) against the slightly inset card interior so port attachment at `t = 0` / `t = 1`
+ *   is permitted while curves folding back through the card body are detected.
+ */
+export function doesCubicBezierIntersectCardBox2D(
+  spline: {
+    sx: number;
+    sy: number;
+    c1x: number;
+    c1y: number;
+    c2x: number;
+    c2y: number;
+    tx: number;
+    ty: number;
+  },
+  box: { x: number; y: number; w: number; h: number },
+  isEndpoint = false,
+  padX = 6,
+  padY = 8,
+): boolean {
+  const rx = isEndpoint ? box.x + 3 : box.x - padX;
+  const ry = isEndpoint ? box.y + 2 : box.y - padY;
+  const rw = isEndpoint ? Math.max(4, box.w - 6) : box.w + padX * 2;
+  const rh = isEndpoint ? Math.max(4, box.h - 4) : box.h + padY * 2;
+
+  const steps = 16;
+  const startStep = isEndpoint ? 2 : 0;
+  const endStep = isEndpoint ? 14 : 16;
+
+  let prev = evalCubicBezier(
+    spline.sx,
+    spline.sy,
+    spline.c1x,
+    spline.c1y,
+    spline.c2x,
+    spline.c2y,
+    spline.tx,
+    spline.ty,
+    startStep / steps,
+  );
+  for (let k = startStep + 1; k <= endStep; k++) {
+    const cur = evalCubicBezier(
+      spline.sx,
+      spline.sy,
+      spline.c1x,
+      spline.c1y,
+      spline.c2x,
+      spline.c2y,
+      spline.tx,
+      spline.ty,
+      k / steps,
+    );
+    if (segmentIntersectsCardBox2D(prev.x, prev.y, cur.x, cur.y, rx, ry, rw, rh)) {
+      return true;
+    }
+    prev = cur;
+  }
+  return false;
+}
+
+/**
+ * Computes obstacle-avoiding cubic Bezier control points `(c1x, c1y, c2x, c2y)` for a 2D workflow edge:
+ * 1. Guarantees right-facing departure (`c1x > sx`) and left-facing arrival (`c2x < tx`) so backward or
+ *    same-column edges never fold back through the source or target card's own body.
+ * 2. Smoothly blends between forward S-splines, inter-row S-curves, and C-arches across `dx` and `dy`
+ *    transition zones so moving a node across `dx = 24` or `|dy| = 72` never causes a hard step jump.
+ * 3. Uses soft proximity cushioning and directional hysteresis (`prevOffsets`) so edges arching around
+ *    an obstacle card never flip abruptly between top-arch and bottom-arch during drag or layout morphs.
+ */
+export function computeObstacleAware2DSpline(params: {
+  sourceId: string;
+  targetId: string;
+  sx: number;
+  sy: number;
+  tx: number;
+  ty: number;
+  algo?: LayoutAlgorithmId;
+  sourceSide?: PortSide2D;
+  targetSide?: PortSide2D;
+  obstacles?: ReadonlyArray<CardObstacleBox2D>;
+  sourceBox?: CardObstacleBox2D;
+  targetBox?: CardObstacleBox2D;
+  outFanOffsetY?: number;
+  inFanOffsetY?: number;
+  prevOffsets?: EdgeSplineOffsets2D;
+}): { c1x: number; c1y: number; c2x: number; c2y: number } {
+  const { sx, sy, tx, ty, prevOffsets } = params;
+  const algo = params.algo ?? "dag_layered";
+  const sourceSide: PortSide2D = params.sourceSide ?? "right";
+  const outFan = params.outFanOffsetY ?? 0;
+  const inFan = params.inFanOffsetY ?? 0;
+  const dx = tx - sx;
+  const dy = ty - sy;
+
+  // 1. Forward S-spline branch (smoothly active for `dx > -4`, full weight for `dx >= 52`)
+  const raw = computeLayoutAwareSoftSpline(sx, sy, tx, ty, algo, 0);
+  const fwdC1x = Math.max(sx + 44, raw.c1x);
+  const fwdC2x = Math.min(tx - 44, raw.c2x);
+  const fwdC1y = raw.c1y + outFan;
+  const fwdC2y = raw.c2y + inFan;
+
+  // 2. Step-back / same-column branch (smoothly blended between C-arch for small `|dy|` and inter-row S-curve for larger `|dy|`)
+  const outReach = Math.max(64, Math.min(108, 60 + Math.max(0, -dx) * 0.055));
+  const backC1x = sx + outReach;
+  const backC2x = tx - outReach;
+
+  const vSign = Math.tanh(dy / 20);
+  const vPull = Math.max(82, Math.min(148, Math.abs(dy) * 0.70));
+  const sCurveC1y = sy + vSign * vPull + outFan * 0.35;
+  const sCurveC2y = ty - vSign * vPull + inFan * 0.35;
+
+  const prevMeanDy = prevOffsets ? 0.5 * (prevOffsets.dC1y + prevOffsets.dC2y) : 0;
+  const archDir =
+    Math.abs(dy) < 28 && Math.abs(prevMeanDy) > 10
+      ? prevMeanDy < 0
+        ? -1
+        : 1
+      : dy > 8
+        ? 1
+        : -1;
+  const archMag = 104;
+  const cArchC1y = sy + archDir * archMag + outFan * 0.35;
+  const cArchC2y = ty + archDir * archMag + inFan * 0.35;
+
+  const sCurveMix = smoothstep01(42, 92, Math.abs(dy));
+  const backC1y = cArchC1y + (sCurveC1y - cArchC1y) * sCurveMix;
+  const backC2y = cArchC2y + (sCurveC2y - cArchC2y) * sCurveMix;
+
+  const fwdMix = smoothstep01(-4, 52, dx);
+  const baseC1x = backC1x + (fwdC1x - backC1x) * fwdMix;
+  const baseC1y = backC1y + (fwdC1y - backC1y) * fwdMix;
+  const baseC2x = backC2x + (fwdC2x - backC2x) * fwdMix;
+  const baseC2y = backC2y + (fwdC2y - backC2y) * fwdMix;
+
+  const allObstacles = params.obstacles ?? [];
+  const sBox = params.sourceBox ?? allObstacles.find((b) => b.id === params.sourceId);
+  const tBox = params.targetBox ?? allObstacles.find((b) => b.id === params.targetId);
+  const otherBoxes = allObstacles.filter(
+    (b) => b.id !== params.sourceId && b.id !== params.targetId,
+  );
+
+  if (otherBoxes.length === 0 && !sBox && !tBox) {
+    return { c1x: baseC1x, c1y: baseC1y, c2x: baseC2x, c2y: baseC2y };
+  }
+
+  const scoreCandidate = (
+    c1x: number,
+    c1y: number,
+    c2x: number,
+    c2y: number,
+  ): { hitCount: number; penDepth: number; softProxCost: number } => {
+    const minX = Math.min(sx, tx, c1x, c2x) - 24;
+    const maxX = Math.max(sx, tx, c1x, c2x) + 24;
+    const minY = Math.min(sy, ty, c1y, c2y) - 26;
+    const maxY = Math.max(sy, ty, c1y, c2y) + 26;
+
+    const steps = 16;
+    const pts: Array<{ x: number; y: number }> = [];
+    for (let k = 0; k <= steps; k++) {
+      pts.push(evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, k / steps));
+    }
+
+    let hitCount = 0;
+    let penDepth = 0;
+    let softProxCost = 0;
+
+    for (const ob of otherBoxes) {
+      if (ob.x + ob.w < minX || ob.x > maxX || ob.y + ob.h < minY || ob.y > maxY) {
+        continue;
+      }
+      const rx = ob.x - 6;
+      const ry = ob.y - 8;
+      const rw = ob.w + 12;
+      const rh = ob.h + 16;
+
+      const srx = ob.x - 18;
+      const sry = ob.y - 22;
+      const srw = ob.w + 36;
+      const srh = ob.h + 44;
+
+      let hitThisBox = false;
+      let maxBoxPen = 0;
+      let maxSoftPen = 0;
+
+      for (let k = 1; k <= steps; k++) {
+        const p0 = pts[k - 1];
+        const p1 = pts[k];
+        if (segmentIntersectsCardBox2D(p0.x, p0.y, p1.x, p1.y, rx, ry, rw, rh)) {
+          hitThisBox = true;
+          const midY = (p0.y + p1.y) * 0.5;
+          const clearUp = Math.max(0, midY - ry);
+          const clearDown = Math.max(0, ry + rh - midY);
+          maxBoxPen = Math.max(maxBoxPen, Math.min(clearUp, clearDown));
+        } else if (segmentIntersectsCardBox2D(p0.x, p0.y, p1.x, p1.y, srx, sry, srw, srh)) {
+          const midY = (p0.y + p1.y) * 0.5;
+          const softUp = Math.max(0, midY - sry);
+          const softDown = Math.max(0, sry + srh - midY);
+          maxSoftPen = Math.max(maxSoftPen, Math.min(18, Math.min(softUp, softDown)));
+        }
+      }
+      if (hitThisBox) {
+        hitCount++;
+        penDepth += 24 + maxBoxPen;
+      } else if (maxSoftPen > 0) {
+        softProxCost += maxSoftPen * 1.4;
+      }
+    }
+
+    for (const epBox of [sBox, tBox]) {
+      if (!epBox) continue;
+      const rx = epBox.x + 3;
+      const ry = epBox.y + 2;
+      const rw = Math.max(4, epBox.w - 6);
+      const rh = Math.max(4, epBox.h - 4);
+      let hitEp = false;
+      for (let k = 2; k <= 14; k++) {
+        if (segmentIntersectsCardBox2D(pts[k - 1].x, pts[k - 1].y, pts[k].x, pts[k].y, rx, ry, rw, rh)) {
+          hitEp = true;
+          break;
+        }
+      }
+      if (hitEp) {
+        hitCount++;
+        penDepth += 48;
+      }
+    }
+
+    return { hitCount, penDepth, softProxCost };
+  };
+
+  const prevC1x = prevOffsets ? sx + prevOffsets.dC1x : baseC1x;
+  const prevC1y = prevOffsets ? sy + prevOffsets.dC1y : baseC1y;
+  const prevC2x = prevOffsets ? tx + prevOffsets.dC2x : baseC2x;
+  const prevC2y = prevOffsets ? ty + prevOffsets.dC2y : baseC2y;
+  const prevDeflectionMag = prevOffsets
+    ? Math.hypot(prevC1y - baseC1y, prevC2y - baseC2y) +
+      0.45 * Math.hypot(prevC1x - baseC1x, prevC2x - baseC2x)
+    : 0;
+
+  const baseEval = scoreCandidate(baseC1x, baseC1y, baseC2x, baseC2y);
+  if (baseEval.hitCount === 0 && (prevDeflectionMag < 8 || baseEval.softProxCost === 0)) {
+    return { c1x: baseC1x, c1y: baseC1y, c2x: baseC2x, c2y: baseC2y };
+  }
+
+  const candidates: Array<{ c1x: number; c1y: number; c2x: number; c2y: number }> = [];
+
+  if (prevOffsets) {
+    candidates.push({ c1x: prevC1x, c1y: prevC1y, c2x: prevC2x, c2y: prevC2y });
+    candidates.push({
+      c1x: (prevC1x + baseC1x) * 0.5,
+      c1y: (prevC1y + baseC1y) * 0.5,
+      c2x: (prevC2x + baseC2x) * 0.5,
+      c2y: (prevC2y + baseC2y) * 0.5,
+    });
+  }
+
+  // 1. Obstacle-targeted top & bottom clearance arches (bounded to [-196, +196] to prevent extreme loops)
+  const spanMinX = Math.min(sx, tx) - 80;
+  const spanMaxX = Math.max(sx, tx) + 80;
+  for (const ob of otherBoxes) {
+    if (ob.x + ob.w < spanMinX || ob.x > spanMaxX) continue;
+    const obCenterX = ob.x + ob.w * 0.5;
+    const rawT = Math.abs(dx) > 24 ? (obCenterX - sx) / dx : 0.5;
+    const tOb = Math.max(0.20, Math.min(0.80, rawT));
+    const basePt = evalCubicBezier(sx, sy, baseC1x, baseC1y, baseC2x, baseC2y, tx, ty, tOb);
+    const basisSum = Math.max(0.32, 3 * tOb * (1 - tOb));
+
+    const targetTopY = ob.y - 20;
+    const targetBotY = ob.y + ob.h + 20;
+    const shiftUp = Math.max(-196, Math.min(196, ((targetTopY - basePt.y) / basisSum) * 1.22));
+    const shiftDown = Math.max(-196, Math.min(196, ((targetBotY - basePt.y) / basisSum) * 1.22));
+
+    for (const shift of [shiftUp, shiftDown, shiftUp * 0.72, shiftDown * 0.72]) {
+      candidates.push({
+        c1x: baseC1x,
+        c1y: baseC1y + shift,
+        c2x: baseC2x,
+        c2y: baseC2y + shift,
+      });
+      // Obstacle-biased asymmetric arch (stronger lift near the closer endpoint)
+      const w1 = 1.24 - 0.48 * tOb;
+      const w2 = 0.76 + 0.48 * tOb;
+      candidates.push({
+        c1x: baseC1x,
+        c1y: baseC1y + shift * w1,
+        c2x: baseC2x,
+        c2y: baseC2y + shift * w2,
+      });
+    }
+  }
+
+  // 2. Fine-grained bounded symmetric vertical arch ladder for smooth graduated transitions
+  const archOffsets = [
+    -20, 20, -36, 36, -52, 52, -68, 68, -84, 84, -102, 102, -120, 120, -138, 138, -156, 156, -174,
+    174, -192, 192,
+  ];
+  for (const dY of archOffsets) {
+    candidates.push({
+      c1x: baseC1x,
+      c1y: baseC1y + dY,
+      c2x: baseC2x,
+      c2y: baseC2y + dY,
+    });
+  }
+
+  // 3. Corridor S-curves and outer envelope arches for inter-row / same-column edges
+  if (dx < 48) {
+    const outDir = sourceSide === "left" ? -1 : 1;
+    const vSignCand = dy >= 0 ? 1 : -1;
+    for (const reach of [72, 98]) {
+      for (const pull of [88, 118, 148]) {
+        candidates.push({
+          c1x: sx + outDir * reach,
+          c1y: sy + vSignCand * pull,
+          c2x: tx - outDir * reach,
+          c2y: ty - vSignCand * pull,
+        });
+      }
+      const envTopY = Math.min(sBox ? sBox.y : sy - 41, tBox ? tBox.y : ty - 41);
+      const envBotY = Math.max(
+        sBox ? sBox.y + sBox.h : sy + 41,
+        tBox ? tBox.y + tBox.h : ty + 41,
+      );
+      for (const margin of [48, 84, 124]) {
+        candidates.push({
+          c1x: sx + outDir * reach,
+          c1y: envTopY - margin,
+          c2x: tx - outDir * reach,
+          c2y: envTopY - margin,
+        });
+        candidates.push({
+          c1x: sx + outDir * reach,
+          c1y: envBotY + margin,
+          c2x: tx - outDir * reach,
+          c2y: envBotY + margin,
+        });
+      }
+    }
+  }
+
+  let best = { c1x: baseC1x, c1y: baseC1y, c2x: baseC2x, c2y: baseC2y };
+  const baseTemporalCost = prevOffsets
+    ? 0.62 * Math.hypot(baseC1y - prevC1y, baseC2y - prevC2y) +
+      0.35 * Math.hypot(baseC1x - prevC1x, baseC2x - prevC2x)
+    : 0;
+  let bestCost =
+    baseEval.hitCount * 100000 +
+    baseEval.penDepth * 250 +
+    baseEval.softProxCost * 8 +
+    baseTemporalCost;
+
+  for (const cand of candidates) {
+    const ev = scoreCandidate(cand.c1x, cand.c1y, cand.c2x, cand.c2y);
+    const deflectDist =
+      Math.hypot(cand.c1y - baseC1y, cand.c2y - baseC2y) +
+      0.45 * Math.hypot(cand.c1x - baseC1x, cand.c2x - baseC2x);
+    const temporalCost = prevOffsets
+      ? 0.62 * Math.hypot(cand.c1y - prevC1y, cand.c2y - prevC2y) +
+        0.35 * Math.hypot(cand.c1x - prevC1x, cand.c2x - prevC2x)
+      : 0;
+    const totalCost =
+      ev.hitCount * 100000 +
+      ev.penDepth * 250 +
+      ev.softProxCost * 8 +
+      deflectDist +
+      temporalCost;
+    if (totalCost < bestCost) {
+      bestCost = totalCost;
+      best = cand;
+    }
+  }
+
+  return {
+    c1x: Math.round(best.c1x * 10) / 10,
+    c1y: Math.round(best.c1y * 10) / 10,
+    c2x: Math.round(best.c2x * 10) / 10,
+    c2y: Math.round(best.c2y * 10) / 10,
+  };
+}

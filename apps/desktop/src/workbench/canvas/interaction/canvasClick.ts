@@ -1,0 +1,212 @@
+// Canvas click: chips, swimlane / territory headers, node selection and background clicks.
+import { renderAgentContextBar } from "../../agent/agentRender.ts";
+import { showToast } from "../../core/dom.ts";
+import { t } from "../../core/i18n.ts";
+import { callIpc } from "../../core/ipc.ts";
+import { wb } from "../../core/state.ts";
+import { applyBottomDockOpenState, setActiveBottomDockTab } from "../../dock/bottomDock.ts";
+import { renderWhatIfBottomDock } from "../../dock/whatIfDock.ts";
+import { openCreateWhatIfModal, openWhatIfStepModal } from "../../dock/whatIfModals.ts";
+import { getResolvedWhatIfDetails } from "../../dock/whatIfModel.ts";
+import { expandRightDrawer } from "../../drawer/rightDrawer.ts";
+import { openSourceCitation, renderSourceAndProvenanceBar } from "../../editor/sourceCitations.ts";
+import { updateFloatingNodeInspector } from "../../toolbar/toolbarUi.ts";
+import { focusWhatIfScenarioOnCanvas } from "../cameraFocus.ts";
+import { selectNodeOnCanvas } from "../canvasNavigation.ts";
+import {
+  applyCanvasNodeSelection,
+  getCurrentCanvasSelectionState,
+  setSingleCanvasNodeSelection,
+  syncCanvasSelectionState,
+} from "../selection.ts";
+import {
+  hitTestPluginChip,
+  hitTestSourceChip,
+  hitTestSwimlaneHeader,
+  hitTestTerritoryHeader,
+  hitTestWhatIfChip,
+} from "./canvasHitTests.ts";
+import type { CanvasPointerState } from "./pointerState.ts";
+
+/** Click opens chips and headers, selects nodes (shift adds), or clears selection on the background. */
+export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointerState) {
+  canvas.addEventListener("click", (e) => {
+    if (pointer.dragMoved) return;
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+
+    const worldMouseX = (mx - wb.panX) / wb.zoom;
+    const worldMouseY = (my - wb.panY) / wb.zoom;
+
+    // 1. Clicking a linked `@source` pill inside an expanded node card opens the source doc in the right drawer
+    const hitChip = hitTestSourceChip(worldMouseX, worldMouseY);
+    if (hitChip) {
+      e.stopPropagation();
+      void openSourceCitation(hitChip.raw_source, hitChip.node_id);
+      return;
+    }
+
+    // 1.5 Clicking a `what-if` badge or expanded What-If action chip switches branch / opens bottom dock or modal
+    const hitWhatIf = hitTestWhatIfChip(worldMouseX, worldMouseY);
+    if (hitWhatIf) {
+      e.stopPropagation();
+      if (hitWhatIf.action === "append-step") {
+        setActiveBottomDockTab("what-if");
+        applyBottomDockOpenState("click_inside");
+        openWhatIfStepModal({
+          branchId: hitWhatIf.branch_id,
+          defaultTargetNodeId: hitWhatIf.node_id,
+        });
+      } else if (hitWhatIf.action === "create-branch") {
+        setActiveBottomDockTab("what-if");
+        applyBottomDockOpenState("click_inside");
+        openCreateWhatIfModal(hitWhatIf.node_id);
+      } else if (hitWhatIf.action === "switch-main") {
+        setActiveBottomDockTab("what-if");
+        applyBottomDockOpenState("click_inside");
+        wb.showAllWhatIfBranches = false;
+        void callIpc("set_active_branch", {
+          branch_id: "main",
+          compare_with_main: true,
+        }).then(() => {
+          renderWhatIfBottomDock(true);
+          focusWhatIfScenarioOnCanvas({
+            kind: "main",
+            pivotNodeId: hitWhatIf.node_id,
+          });
+        });
+        showToast(t("whatif.mainBranch"), "WHAT-IF");
+      } else {
+        setActiveBottomDockTab("what-if");
+        applyBottomDockOpenState("click_inside");
+        const nextBranch =
+          !wb.showAllWhatIfBranches && wb.SNAP?.active_branch_id === hitWhatIf.branch_id
+            ? "main"
+            : hitWhatIf.branch_id;
+        wb.showAllWhatIfBranches = false;
+        void callIpc("set_active_branch", {
+          branch_id: nextBranch,
+          compare_with_main: true,
+        }).then(() => {
+          renderWhatIfBottomDock(true);
+          focusWhatIfScenarioOnCanvas(
+            nextBranch === "main"
+              ? { kind: "main", pivotNodeId: hitWhatIf.node_id }
+              : { kind: "branch", branchId: nextBranch, pivotNodeId: hitWhatIf.node_id },
+          );
+        });
+        showToast(
+          nextBranch === "main"
+            ? t("whatif.mainBranch")
+            : `${t("whatif.branchSummaryPrefix")}${nextBranch}`,
+          "WHAT-IF",
+        );
+      }
+      return;
+    }
+
+    // 1.6 Clicking a plugin action chip on an expanded node card invokes the plugin's action
+    const hitPlugin = hitTestPluginChip(worldMouseX, worldMouseY);
+    if (hitPlugin) {
+      e.stopPropagation();
+      void hitPlugin.onActivate();
+      return;
+    }
+
+    for (let i = wb.renderedNodeHitBoxes.length - 1; i >= 0; i--) {
+      const b = wb.renderedNodeHitBoxes[i];
+      if (!b.isSelectable) continue;
+      if (
+        worldMouseX >= b.wx &&
+        worldMouseX <= b.wx + b.ww &&
+        worldMouseY >= b.wy &&
+        worldMouseY <= b.wy + b.wh
+      ) {
+        // Normal Click (`!e.shiftKey`) -> Selects ONLY the clicked node (`selectedNodeIds = [b.node_id]`),
+        // without permanently pinning its detail card once hover leaves (`pinnedDetailNodeIds = []`).
+        // `Shift + Click` (`e.shiftKey`) -> Multi-Select (`多选`): toggles/adds `b.node_id` in `selectedNodeIds`
+        // AND pins all selected nodes' expanded detail cards open (`pinnedDetailNodeIds`), NEVER lighting up unselected nodes!
+        const isShiftClick = Boolean(e.shiftKey);
+        const nextSel = applyCanvasNodeSelection(
+          getCurrentCanvasSelectionState(),
+          b.node_id,
+          isShiftClick,
+        );
+        syncCanvasSelectionState(nextSel);
+        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.52);
+        if (nextSel.focusedNodeId === b.node_id.replace(/^#/, "")) {
+          void selectNodeOnCanvas(b.case_id, b.line_number, b.node_id, false, isShiftClick, true);
+        } else {
+          renderSourceAndProvenanceBar();
+          updateFloatingNodeInspector();
+        }
+        renderAgentContextBar();
+        if (wb.rightPanelView === "doc") {
+          const count = wb.selectedNodeIds.size;
+          showToast(
+            count > 1
+              ? `${count} NODES · #${Array.from(wb.selectedNodeIds).join(", #")}`
+              : isShiftClick
+                ? `#${b.node_id} · L${b.line_number} · PINNED`
+                : `#${b.node_id} · L${b.line_number}`,
+            count > 1 ? "MULTI" : "NODE",
+          );
+        }
+        return;
+      }
+    }
+
+    const clickedSwimlaneHeader = hitTestSwimlaneHeader(worldMouseX, worldMouseY);
+    if (clickedSwimlaneHeader) {
+      e.stopPropagation();
+      setActiveBottomDockTab("what-if");
+      applyBottomDockOpenState("click_inside");
+      const nextBranch =
+        !wb.showAllWhatIfBranches && wb.SNAP?.active_branch_id === clickedSwimlaneHeader.branch_id
+          ? "main"
+          : clickedSwimlaneHeader.branch_id;
+      const swimlanePivot = getResolvedWhatIfDetails().find(
+        (d) => d.branch_id === clickedSwimlaneHeader.branch_id,
+      )?.pivot_node_id;
+      wb.showAllWhatIfBranches = false;
+      void callIpc("set_active_branch", {
+        branch_id: nextBranch,
+        compare_with_main: true,
+      }).then(() => {
+        renderWhatIfBottomDock(true);
+        focusWhatIfScenarioOnCanvas(
+          nextBranch === "main"
+            ? { kind: "main", pivotNodeId: swimlanePivot }
+            : { kind: "branch", branchId: nextBranch, pivotNodeId: swimlanePivot },
+        );
+      });
+      showToast(
+        nextBranch === "main"
+          ? t("whatif.mainBranch")
+          : `${t("whatif.branchSummaryPrefix")}${nextBranch}`,
+        "WHAT-IF",
+      );
+      return;
+    }
+
+    const clickedTerritoryHeader = hitTestTerritoryHeader(worldMouseX, worldMouseY);
+    if (clickedTerritoryHeader) {
+      wb.pluginHost?.emitTerritoryClick({
+        caseId: clickedTerritoryHeader.case_id,
+        relPath: clickedTerritoryHeader.rel_path,
+      });
+      // Do not center or pan the camera on territory title click so zoomed viewports never lose context
+      void callIpc("open_markdown_file", { rel_path: clickedTerritoryHeader.rel_path });
+      expandRightDrawer();
+      showToast(clickedTerritoryHeader.title, "DOCUMENT");
+      return;
+    }
+
+    // Clicking empty canvas space clears node selection (`selectedNodeIds`, `pinnedDetailNodeIds`, `focusedNodeId`)
+    // so highlight smoothly transitions back to neutral without collapsing the content-area right drawer.
+    setSingleCanvasNodeSelection(null);
+    renderAgentContextBar();
+    renderSourceAndProvenanceBar();
+  });
+}

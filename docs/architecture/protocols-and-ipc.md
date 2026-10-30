@@ -11,7 +11,7 @@ The headless MCP JSON-RPC 2.0 dispatcher lives in `keystave-core` and is shared 
 | :--- | :--- | :--- |
 | `Host` is `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>` | `403` | Defeats DNS rebinding |
 | No `Origin` header | `403` | Browsers attach `Origin` to cross-site requests; MCP clients do not |
-| `Authorization: Bearer <token>` matches `<vault>/.keystave/mcp-http-token` | `401` + `WWW-Authenticate` | Token is created on first launch (mode `0600`, appended to the vault `.gitignore`) |
+| `Authorization: Bearer <token>` matches `[mcp] http_token` in `<vault>/.keystave/config.toml` | `401` + `WWW-Authenticate` | Token is created on first launch in the same gitignored file as the BYOK keys; config writes keep the `[mcp]` section, and a legacy `.keystave/mcp-http-token` file is migrated and deleted |
 | Any other path or method | `404` / `405` | No CORS headers are ever sent |
 
 The tray item `复制 MCP 接入配置` copies a client config with both transports (stdio command + HTTP URL with the bearer header). `--headless-http` / `--no-window` serves only this endpoint (no window, no tray).

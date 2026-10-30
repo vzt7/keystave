@@ -5,7 +5,8 @@
 //! * `Host` must be a loopback name on the bound port, which defeats DNS rebinding;
 //! * any `Origin` header is rejected, because browsers attach one to every cross-site request
 //!   while MCP clients do not;
-//! * `Authorization: Bearer <token>` must match the vault's persisted access token.
+//! * `Authorization: Bearer <token>` must match `[mcp] http_token` in the vault's
+//!   gitignored `.keystave/config.toml` (next to the BYOK keys).
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
@@ -15,60 +16,46 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use keystave_core::Vault;
 use keystave_desktop_tauri::TauriHostBridge;
 use serde_json::{json, Value};
 
 pub const DEFAULT_MCP_HTTP_PORT: u16 = 4319;
 pub const MCP_HTTP_PATH: &str = "/api/mcp";
-const TOKEN_FILE_REL: &str = ".keystave/mcp-http-token";
+/// Where 0.1 stored the token before it moved into `config.toml`; migrated and removed on launch.
+const LEGACY_TOKEN_FILE_REL: &str = ".keystave/mcp-http-token";
 const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
 
-/// Reads the vault's MCP HTTP token, creating it (and its `.gitignore` entry) on first use.
+/// Reads `[mcp] http_token` from the vault's gitignored `.keystave/config.toml`, creating it on
+/// first use (adopting a token from the legacy `.keystave/mcp-http-token` file if present).
 pub fn load_or_create_access_token(vault_root: &Path) -> Result<String> {
-    let token_path = token_file_path(vault_root);
-    if let Ok(existing) = std::fs::read_to_string(&token_path) {
-        let trimmed = existing.trim();
-        if trimmed.len() >= 32 {
-            return Ok(trimmed.to_string());
-        }
+    if let Some(token) = Vault::read_mcp_http_token_from_root(vault_root) {
+        return Ok(token);
     }
-    let token = format!(
-        "ks_{}{}",
-        uuid::Uuid::new_v4().simple(),
-        uuid::Uuid::new_v4().simple()
-    );
-    if let Some(parent) = token_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::write(&token_path, &token)
-        .with_context(|| format!("writing {}", token_path.display()))?;
-    restrict_to_owner(&token_path);
-    ensure_gitignored(vault_root, TOKEN_FILE_REL)?;
+    let legacy_path = vault_root.join(LEGACY_TOKEN_FILE_REL);
+    let token = std::fs::read_to_string(&legacy_path)
+        .ok()
+        .map(|raw| raw.trim().to_string())
+        .filter(|t| t.len() >= 32)
+        .unwrap_or_else(|| {
+            format!(
+                "ks_{}{}",
+                uuid::Uuid::new_v4().simple(),
+                uuid::Uuid::new_v4().simple()
+            )
+        });
+    Vault::write_mcp_http_token_to_root(vault_root, &token).with_context(|| {
+        format!(
+            "storing [mcp] http_token in {}",
+            config_file_path(vault_root).display()
+        )
+    })?;
+    let _ = std::fs::remove_file(&legacy_path);
     Ok(token)
 }
 
-#[cfg(unix)]
-fn restrict_to_owner(path: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-}
-
-#[cfg(not(unix))]
-fn restrict_to_owner(_path: &Path) {}
-
-fn ensure_gitignored(vault_root: &Path, rel_path: &str) -> Result<()> {
-    let gitignore = vault_root.join(".gitignore");
-    let current = std::fs::read_to_string(&gitignore).unwrap_or_default();
-    if current.lines().any(|line| line.trim() == rel_path) {
-        return Ok(());
-    }
-    let separator = if current.is_empty() || current.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
-    std::fs::write(&gitignore, format!("{current}{separator}{rel_path}\n"))?;
-    Ok(())
+pub fn config_file_path(vault_root: &Path) -> PathBuf {
+    vault_root.join(".keystave").join("config.toml")
 }
 
 pub fn bind_loopback_listener(preferred_port: u16) -> Result<(TcpListener, u16)> {
@@ -361,13 +348,10 @@ pub fn http_client_config_json(endpoint: &str, token: &str) -> String {
     .unwrap_or_default()
 }
 
-pub fn token_file_path(vault_root: &Path) -> PathBuf {
-    vault_root.join(TOKEN_FILE_REL)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use keystave_core::{RouterSection, VaultSection};
 
     fn server(tmp: &Path) -> McpHttpServer {
         let bridge = Arc::new(TauriHostBridge::open_or_init(tmp, 640, 480).expect("bridge"));
@@ -454,23 +438,60 @@ mod tests {
     }
 
     #[test]
-    fn access_token_is_persisted_private_and_gitignored() {
+    fn access_token_lives_in_config_toml_and_survives_router_writes() {
         let tmp = tempfile::tempdir().expect("tempdir");
-        std::fs::write(tmp.path().join(".gitignore"), ".DS_Store").expect("gitignore");
         let first = load_or_create_access_token(tmp.path()).expect("token");
         let second = load_or_create_access_token(tmp.path()).expect("token again");
         assert_eq!(first, second);
         assert!(first.starts_with("ks_") && first.len() == 67);
-        let gitignore = std::fs::read_to_string(tmp.path().join(".gitignore")).expect("read");
-        assert_eq!(gitignore, ".DS_Store\n.keystave/mcp-http-token\n");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = std::fs::metadata(token_file_path(tmp.path()))
-                .expect("meta")
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
+        let raw = std::fs::read_to_string(config_file_path(tmp.path())).expect("config");
+        assert!(raw.contains("[mcp]") && raw.contains(&first), "{raw}");
+
+        // Saving BYOK settings rewrites config.toml; the token must survive it.
+        Vault::write_router_config_to_root(
+            tmp.path(),
+            &VaultSection::default(),
+            &RouterSection {
+                api_key: "sk-test".into(),
+                ..RouterSection::default()
+            },
+        )
+        .expect("router write");
+        assert_eq!(
+            Vault::read_mcp_http_token_from_root(tmp.path()).as_deref(),
+            Some(first.as_str())
+        );
+    }
+
+    #[test]
+    fn legacy_token_file_is_migrated_into_config_toml() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let legacy = tmp.path().join(LEGACY_TOKEN_FILE_REL);
+        std::fs::create_dir_all(legacy.parent().expect("parent")).expect("mkdir");
+        let old = "ks_0123456789abcdef0123456789abcdef0123456789abcdef";
+        std::fs::write(&legacy, old).expect("legacy token");
+
+        assert_eq!(load_or_create_access_token(tmp.path()).expect("token"), old);
+        assert!(
+            !legacy.exists(),
+            "legacy token file must be removed after migration"
+        );
+        assert_eq!(
+            Vault::read_mcp_http_token_from_root(tmp.path()).as_deref(),
+            Some(old)
+        );
+    }
+
+    #[test]
+    fn unparsable_config_is_never_overwritten() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = config_file_path(tmp.path());
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(&path, "[router\nbroken").expect("write");
+        assert!(load_or_create_access_token(tmp.path()).is_err());
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            "[router\nbroken"
+        );
     }
 }

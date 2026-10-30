@@ -91,7 +91,7 @@ pnpm dev                                   # Tauri window + frontend/Rust hot re
 pnpm --filter @keystave/desktop start      # one-shot run with the embedded frontend
 ```
 
-The desktop host also serves MCP over loopback HTTP at `http://127.0.0.1:4319/api/mcp` for agents that cannot spawn a stdio server. Requests need `Authorization: Bearer <vault>/.keystave/mcp-http-token` (created on first launch); the tray item `复制 MCP 接入配置` copies a ready-made client config. `--lightweight` starts tray-only, `--headless-http` serves just the MCP endpoint.
+The desktop host also serves MCP over loopback HTTP at `http://127.0.0.1:4319/api/mcp` for agents that cannot spawn a stdio server. Requests need `Authorization: Bearer <token>`, where the token is `[mcp] http_token` in the gitignored `<vault>/.keystave/config.toml` (created on first launch, next to the BYOK keys); the tray item `复制 MCP 接入配置` copies a ready-made client config. `--lightweight` starts tray-only, `--headless-http` serves just the MCP endpoint.
 
 ---
 

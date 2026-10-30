@@ -23,6 +23,22 @@ pub struct VaultConfigFile {
     pub vault: VaultSection,
     #[serde(default)]
     pub router: RouterSection,
+    #[serde(default, skip_serializing_if = "McpSection::is_empty")]
+    pub mcp: McpSection,
+}
+
+/// `[mcp]` in the gitignored `.keystave/config.toml`, alongside the BYOK `[router]` secrets.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct McpSection {
+    /// Bearer token for the desktop host's loopback MCP-over-HTTP endpoint.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub http_token: String,
+}
+
+impl McpSection {
+    pub fn is_empty(&self) -> bool {
+        self.http_token.trim().is_empty()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -360,22 +376,52 @@ impl Vault {
         vault_section: &VaultSection,
         router: &RouterSection,
     ) -> Result<()> {
+        let config_path = root.join(".keystave").join("config.toml");
+        let existing = fs::read_to_string(&config_path)
+            .ok()
+            .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok());
+        let (vault, mcp) = match existing {
+            Some(cfg) => (cfg.vault, cfg.mcp),
+            None => (vault_section.clone(), McpSection::default()),
+        };
+        Self::write_config_file(
+            root,
+            &VaultConfigFile {
+                vault,
+                router: router.clone(),
+                mcp,
+            },
+        )
+    }
+
+    /// The `[mcp] http_token` stored in `<root>/.keystave/config.toml`, if any.
+    pub fn read_mcp_http_token_from_root(root: &Path) -> Option<String> {
+        let raw = fs::read_to_string(root.join(".keystave").join("config.toml")).ok()?;
+        let token = toml::from_str::<VaultConfigFile>(&raw).ok()?.mcp.http_token;
+        let token = token.trim();
+        (!token.is_empty()).then(|| token.to_string())
+    }
+
+    /// Stores `[mcp] http_token`, keeping every other section. Refuses to overwrite a
+    /// `config.toml` that exists but does not parse, so a hand-edited file is never clobbered.
+    pub fn write_mcp_http_token_to_root(root: &Path, token: &str) -> Result<()> {
+        let config_path = root.join(".keystave").join("config.toml");
+        let mut cfg = match fs::read_to_string(&config_path) {
+            Ok(raw) => toml::from_str::<VaultConfigFile>(&raw)?,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                toml::from_str::<VaultConfigFile>(templates::DEFAULT_CONFIG_TOML)?
+            }
+            Err(err) => return Err(err.into()),
+        };
+        cfg.mcp.http_token = token.trim().to_string();
+        Self::write_config_file(root, &cfg)
+    }
+
+    fn write_config_file(root: &Path, cfg: &VaultConfigFile) -> Result<()> {
         let ks_dir = root.join(".keystave");
         fs::create_dir_all(&ks_dir)?;
-        let config_path = ks_dir.join("config.toml");
-        let existing_vault = if let Ok(raw) = fs::read_to_string(&config_path) {
-            toml::from_str::<VaultConfigFile>(&raw)
-                .map(|c| c.vault)
-                .unwrap_or_else(|_| vault_section.clone())
-        } else {
-            vault_section.clone()
-        };
-        let cfg = VaultConfigFile {
-            vault: existing_vault,
-            router: router.clone(),
-        };
-        let serialized = toml::to_string_pretty(&cfg)?;
-        fs::write(&config_path, serialized.as_bytes())?;
+        let serialized = toml::to_string_pretty(cfg)?;
+        fs::write(ks_dir.join("config.toml"), serialized.as_bytes())?;
         Ok(())
     }
 

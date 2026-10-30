@@ -1,0 +1,549 @@
+// 3D territory scenery, low-poly islands, node models and the gimbal compass.
+import { buildRoundedRectPerimeter3D, type KeystaveCameraRig3D, shadeHexColor } from "../../cameraRig3d.ts";
+import {
+  PREBUILT_3D_NODE_MESHES,
+  renderPrebuilt3DMesh,
+  resolveMeshMaterialPalette,
+  resolveThemeNodeMesh,
+  selectNodeMeshArchetype,
+} from "../../meshes3d.ts";
+import type { WhatIfBranchDetail } from "../../types.ts";
+import { wb } from "../core/state.ts";
+import type { NodeSpatialLayout } from "../core/types.ts";
+import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
+import type { WorldPluginChipHitBox, WorldSourceChipHitBox, WorldWhatIfChipHitBox } from "./canvasTypes.ts";
+import { drawMinimalTerritoryCaption3D } from "./captions3d.ts";
+import { computeNodeAnimPhase, lerpHexColor } from "./drawPrimitives.ts";
+import { drawNodeSandboxCaption3D } from "./nodeCaption3d.ts";
+
+let gimbalHitRect = { x: 0, y: 0, r: 30 };
+
+/**
+ * Subtle, low-relief (`Z = 0..6`) peripheral architectural watermarks rendered on the corners
+ * of each territory island (`propAlpha = 0.16..0.28`, with an extra `0.72` attenuation on the
+ * top-right `NE` corner so decorative elements never compete with or resemble interactive 3D nodes):
+ * - `maquette` (宇宙星轨 Deep Cosmos): Low ground-level Astrolabe Calibration Dial + Muted Slate Shards
+ * - `glass` (天空浮岛 Celestial Sky): Whisper-faint Mist Cushion Wisp + Low Celadon Terrace Shrub
+ * - `tabletop` (赛博夜城 Cyber Metropolis): Ground-level Chamfered Cyber Hatch Pad + SW Helipad `H`
+ * - `terrain` (纪念碑绿洲 Monument Oasis): Sunken 2-Step Sandstone Courtyard Plinth + SW Oasis Basin
+ */
+export function computeTerritoryCornerPropAlpha(focusAlpha: number, isDimmed = false): {
+  baseAlpha: number;
+  topRightNeAlpha: number;
+} {
+  const clampedFocus = Math.max(0, Math.min(1, Number.isFinite(focusAlpha) ? focusAlpha : 0));
+  const baseAlpha = isDimmed ? 0.06 : 0.16 + clampedFocus * 0.12;
+  return {
+    baseAlpha,
+    topRightNeAlpha: baseAlpha * 0.72,
+  };
+}
+
+export function drawTerritorySceneProps3D(
+  ctx: CanvasRenderingContext2D,
+  theme: string,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  rig: KeystaveCameraRig3D,
+  focusAlpha: number,
+  animTick: number,
+  isDimmed = false,
+) {
+  const { baseAlpha: propAlpha } = computeTerritoryCornerPropAlpha(focusAlpha, isDimmed);
+  ctx.save();
+  ctx.globalAlpha *= propAlpha;
+
+  const neX = maxX - 34;
+  const neY = minY + 30;
+  const swX = minX + 34;
+  const swY = maxY - 30;
+  const seX = maxX - 36;
+  const seY = maxY - 32;
+
+  if (theme === "glass") {
+    // ── 天空浮岛 (Celestial Sky Sanctuary): Whisper-faint Mist Wisp & Low Terrace Bonsai (zero bright floating lantern) ──
+    const drawCloudCluster = (wx: number, wy: number, wz: number, scale: number) => {
+      const c0 = rig.projectPoint(wx, wy, wz);
+      const cL = rig.projectPoint(wx - 10 * scale, wy + 3 * scale, wz - 1);
+      const cR = rig.projectPoint(wx + 11 * scale, wy - 2.5 * scale, wz - 0.5);
+      ctx.fillStyle = "rgba(42, 98, 116, 0.34)";
+      ctx.beginPath();
+      ctx.arc(c0.x, c0.y + 2 * scale, 8.5 * scale, 0, Math.PI * 2);
+      ctx.arc(cL.x, cL.y + 1.5 * scale, 6.4 * scale, 0, Math.PI * 2);
+      ctx.arc(cR.x, cR.y + 1.5 * scale, 6.8 * scale, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "rgba(136, 184, 196, 0.46)";
+      ctx.beginPath();
+      ctx.arc(c0.x, c0.y, 8.8 * scale, 0, Math.PI * 2);
+      ctx.arc(cL.x, cL.y, 6.6 * scale, 0, Math.PI * 2);
+      ctx.arc(cR.x, cR.y, 7.0 * scale, 0, Math.PI * 2);
+      ctx.fill();
+    };
+
+    const bob1 = Math.sin(animTick * 0.9 + minX * 0.01) * 1.5;
+    const bob2 = Math.cos(animTick * 0.8 + minY * 0.01) * 1.5;
+    ctx.save();
+    ctx.globalAlpha *= 0.72;
+    drawCloudCluster(neX, neY, 2 + bob1, 0.72);
+    ctx.restore();
+    drawCloudCluster(swX, swY, 2 + bob2, 0.76);
+
+    // Low Celadon Bonsai Shrub on SE terrace corner (capped at Z <= 8)
+    const bBase = rig.projectPoint(seX, seY, 0);
+    const bTrunk = rig.projectPoint(seX + 2, seY - 1.5, 6);
+    const bCanopy1 = rig.projectPoint(seX + 3.5, seY - 2, 8);
+    const bCanopy2 = rig.projectPoint(seX - 3, seY + 1.5, 6);
+    ctx.strokeStyle = "rgba(108, 84, 68, 0.65)";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(bBase.x, bBase.y);
+    ctx.quadraticCurveTo(bBase.x - 2, (bBase.y + bTrunk.y) * 0.5, bTrunk.x, bTrunk.y);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(16, 148, 120, 0.55)";
+    ctx.beginPath();
+    ctx.ellipse(bCanopy1.x, bCanopy1.y, 8.5, 4.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(bCanopy2.x, bCanopy2.y, 6.8, 3.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+  } else if (theme === "tabletop") {
+    // ── 赛博夜城 (Cyber Metropolis): Ground-level Chamfered Cyber Hatch Pad (NE) & SW Helipad `H` (zero tall NE towers/billboards) ──
+    ctx.save();
+    ctx.globalAlpha *= 0.72;
+    const padR = 9.5;
+    const ne0 = rig.projectPoint(neX - padR, neY - padR, 0.8);
+    const ne1 = rig.projectPoint(neX + padR, neY - padR, 0.8);
+    const ne2 = rig.projectPoint(neX + padR, neY + padR, 0.8);
+    const ne3 = rig.projectPoint(neX - padR, neY + padR, 0.8);
+    ctx.fillStyle = "rgba(15, 23, 42, 0.55)";
+    ctx.strokeStyle = "rgba(6, 182, 212, 0.42)";
+    ctx.lineWidth = 0.85;
+    ctx.beginPath();
+    ctx.moveTo(ne0.x, ne0.y);
+    ctx.lineTo(ne1.x, ne1.y);
+    ctx.lineTo(ne2.x, ne2.y);
+    ctx.lineTo(ne3.x, ne3.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    const ventL = rig.projectPoint(neX - 5, neY, 1.2);
+    const ventR = rig.projectPoint(neX + 5, neY, 1.2);
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.35)";
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(ventL.x, ventL.y);
+    ctx.lineTo(ventR.x, ventR.y);
+    ctx.stroke();
+    ctx.restore();
+
+    // Square Chamfered Cyber Helipad `H` on SW Plaza Corner
+    const hp0 = rig.projectPoint(swX - 10, swY - 10, 0.6);
+    const hp1 = rig.projectPoint(swX + 10, swY - 10, 0.6);
+    const hp2 = rig.projectPoint(swX + 10, swY + 10, 0.6);
+    const hp3 = rig.projectPoint(swX - 10, swY + 10, 0.6);
+    ctx.strokeStyle = "rgba(6, 182, 212, 0.45)";
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.moveTo(hp0.x, hp0.y);
+    ctx.lineTo(hp1.x, hp1.y);
+    ctx.lineTo(hp2.x, hp2.y);
+    ctx.lineTo(hp3.x, hp3.y);
+    ctx.closePath();
+    ctx.stroke();
+    const hCenter = rig.projectPoint(swX, swY, 0.8);
+    ctx.fillStyle = "rgba(6, 182, 212, 0.58)";
+    ctx.font = `700 7.5px "JetBrains Mono", monospace`;
+    ctx.textAlign = "center";
+    ctx.fillText("H", hCenter.x, hCenter.y + 2.8);
+    ctx.textAlign = "start";
+  } else if (theme === "terrain") {
+    // ── 纪念碑绿洲 (Monument Oasis): Low 2-Step Sunken Sandstone Courtyard Plinth (NE) + SW Oasis Basin (zero tall pyramid/sun-orb) ──
+    const drawStepTier = (wx: number, wy: number, r: number, z0: number, z1: number, color: string) => {
+      const p0 = rig.projectPoint(wx - r, wy + r, z0);
+      const p1 = rig.projectPoint(wx + r, wy + r, z0);
+      const p2 = rig.projectPoint(wx + r, wy - r, z1);
+      const p3 = rig.projectPoint(wx - r, wy - r, z1);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.lineTo(p2.x, p2.y);
+      ctx.lineTo(p3.x, p3.y);
+      ctx.closePath();
+      ctx.fill();
+    };
+    ctx.save();
+    ctx.globalAlpha *= 0.72;
+    drawStepTier(neX, neY, 10, 0, 2.2, "rgba(110, 66, 54, 0.62)");
+    drawStepTier(neX, neY, 6.2, 2.2, 4.2, "rgba(133, 82, 67, 0.68)");
+    ctx.restore();
+
+    // Diamond-shaped Oasis Turquoise Basin & Low Palm Shrub on SW Courtyard Corner
+    const bp0 = rig.projectPoint(swX, swY - 9, 0.5);
+    const bp1 = rig.projectPoint(swX + 9, swY, 0.5);
+    const bp2 = rig.projectPoint(swX, swY + 9, 0.5);
+    const bp3 = rig.projectPoint(swX - 9, swY, 0.5);
+    ctx.fillStyle = "rgba(20, 184, 166, 0.22)";
+    ctx.strokeStyle = "rgba(45, 212, 191, 0.50)";
+    ctx.lineWidth = 0.95;
+    ctx.beginPath();
+    ctx.moveTo(bp0.x, bp0.y);
+    ctx.lineTo(bp1.x, bp1.y);
+    ctx.lineTo(bp2.x, bp2.y);
+    ctx.lineTo(bp3.x, bp3.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    const palmBase = rig.projectPoint(swX + 4, swY - 2.5, 0.5);
+    const palmTop = rig.projectPoint(swX + 6, swY - 3.5, 9.5);
+    ctx.strokeStyle = "rgba(124, 76, 56, 0.68)";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(palmBase.x, palmBase.y);
+    ctx.quadraticCurveTo(palmBase.x + 3, (palmBase.y + palmTop.y) * 0.5, palmTop.x, palmTop.y);
+    ctx.stroke();
+    ctx.fillStyle = "rgba(20, 184, 166, 0.62)";
+    for (const ang of [-2.3, -1.1, 0.1, 1.2, 2.3]) {
+      ctx.beginPath();
+      ctx.ellipse(
+        palmTop.x + Math.cos(ang) * 4.8,
+        palmTop.y + Math.sin(ang) * 2.4,
+        4.8,
+        1.8,
+        ang * 0.35,
+        0,
+        Math.PI * 2,
+      );
+      ctx.fill();
+    }
+  } else {
+    // ── 宇宙星轨 (Deep Cosmos / Astral Orrery — Default `maquette`):
+    //    Low Ground-Level Astrolabe Calibration Dial (NE) + Muted Slate Shards (SW) (zero tall dish spire or bright orb) ──
+    ctx.save();
+    ctx.globalAlpha *= 0.72;
+    const dialCenter = rig.projectPoint(neX, neY, 1.2);
+    const dialAxisA = rig.projectPoint(neX - 8, neY, 1.2);
+    const dialAxisB = rig.projectPoint(neX + 8, neY, 1.2);
+    ctx.fillStyle = "rgba(30, 41, 59, 0.58)";
+    ctx.strokeStyle = "rgba(100, 116, 139, 0.52)";
+    ctx.lineWidth = 0.9;
+    ctx.beginPath();
+    ctx.ellipse(dialCenter.x, dialCenter.y, 8.5, 4.6, -0.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(56, 189, 248, 0.38)";
+    ctx.lineWidth = 0.75;
+    ctx.beginPath();
+    ctx.moveTo(dialAxisA.x, dialAxisA.y);
+    ctx.lineTo(dialAxisB.x, dialAxisB.y);
+    ctx.stroke();
+    ctx.restore();
+
+    // SW Corner: Low Muted Astral Slate Shard (capped at Z <= 6, no yellow dots)
+    const floatZ = 4.5 + Math.sin(animTick * 1.1 + minX * 0.02) * 1.2;
+    const ast1 = rig.projectPoint(swX, swY, floatZ);
+    ctx.fillStyle = "rgba(56, 189, 248, 0.48)";
+    ctx.beginPath();
+    ctx.moveTo(ast1.x, ast1.y - 4.5);
+    ctx.lineTo(ast1.x + 3.8, ast1.y);
+    ctx.lineTo(ast1.x, ast1.y + 4.5);
+    ctx.lineTo(ast1.x - 3.8, ast1.y);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Fallback 2D Canvas Territory Slab renderer (used only when WebGL2 is unavailable).
+ */
+export function drawLowPolySandboxIsland(
+  ctx: CanvasRenderingContext2D,
+  theme: string,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  rig: KeystaveCameraRig3D,
+  info: TerritoryLayoutInfo,
+  nodeCount: number,
+  focusAlpha: number,
+  animTick: number,
+  isDimmed = false,
+  isBeingDragged = false,
+) {
+  const localW = Math.max(220, maxX - minX);
+  const localH = Math.max(160, maxY - minY);
+  const maxXClamped = minX + localW;
+  const maxYClamped = minY + localH;
+  const isPrinciple = info.kind === "principle";
+  const slabThickness = 10;
+  const basePlateAlpha = isDimmed ? 0.10 : 0.22 + focusAlpha * 0.28;
+
+  const perim3D = buildRoundedRectPerimeter3D(minX, minY, maxXClamped, maxYClamped, 18, 6);
+  const topRing = perim3D.map((p) => rig.projectPoint(p.x, p.y, 0));
+  const botRing = perim3D.map((p) => rig.projectPoint(p.x, p.y, -slabThickness));
+  const shadowRing = perim3D.map((p) =>
+    rig.projectPoint(p.x + 6, p.y + 8, -slabThickness - 8),
+  );
+
+  const traceProjectedRing = (ring: Array<{ x: number; y: number }>) => {
+    if (ring.length === 0) return;
+    ctx.beginPath();
+    ctx.moveTo(ring[0].x, ring[0].y);
+    for (let i = 1; i < ring.length; i++) {
+      ctx.lineTo(ring[i].x, ring[i].y);
+    }
+    ctx.closePath();
+  };
+
+  ctx.save();
+  ctx.save();
+  ctx.globalAlpha = basePlateAlpha * 0.45;
+  ctx.fillStyle = "rgba(0, 0, 0, 0.48)";
+  traceProjectedRing(shadowRing);
+  ctx.fill();
+  ctx.restore();
+
+  const resolveWallHex = (t: string) =>
+    t === "glass"
+      ? "#152338"
+      : t === "tabletop"
+        ? "#0F172A"
+        : t === "terrain"
+          ? "#24191E"
+          : isPrinciple
+            ? "#1E1B4B"
+            : "#0F172A";
+  const resolveDeckHex = (t: string) =>
+    t === "glass"
+      ? "#1B273A"
+      : t === "tabletop"
+        ? "#0B1120"
+        : t === "terrain"
+          ? "#2A1F24"
+          : isPrinciple
+            ? "#161B36"
+            : "#10172E";
+
+  const wallBaseHex = isDimmed
+    ? "#14141A"
+    : wb.themeTransitionMix < 0.999 && wb.themeTransitionFrom !== theme
+      ? lerpHexColor(resolveWallHex(wb.themeTransitionFrom), resolveWallHex(theme), wb.themeTransitionMix)
+      : resolveWallHex(theme);
+
+  ctx.save();
+  ctx.globalAlpha = basePlateAlpha * 0.94;
+  for (let i = 0; i < perim3D.length; i++) {
+    const next = (i + 1) % perim3D.length;
+    const nx = (perim3D[i].nx + perim3D[next].nx) * 0.5;
+    const ny = (perim3D[i].ny + perim3D[next].ny) * 0.5;
+    const dotCam = nx * rig.depthAxis[0] + ny * rig.depthAxis[1];
+    if (dotCam < 0.08) {
+      const camNx = nx * rig.rightAxis[0] + ny * rig.rightAxis[1];
+      const shade = 0.86 + camNx * -0.18;
+      const wallColor = shadeHexColor(wallBaseHex, shade);
+      ctx.fillStyle = wallColor;
+      ctx.strokeStyle = wallColor;
+      ctx.lineWidth = 0.7;
+      ctx.beginPath();
+      ctx.moveTo(topRing[i].x, topRing[i].y);
+      ctx.lineTo(topRing[next].x, topRing[next].y);
+      ctx.lineTo(botRing[next].x, botRing[next].y);
+      ctx.lineTo(botRing[i].x, botRing[i].y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  }
+  ctx.restore();
+
+  ctx.save();
+  ctx.globalAlpha = basePlateAlpha;
+  ctx.fillStyle = isDimmed
+    ? "#121218"
+    : wb.themeTransitionMix < 0.999 && wb.themeTransitionFrom !== theme
+      ? lerpHexColor(resolveDeckHex(wb.themeTransitionFrom), resolveDeckHex(theme), wb.themeTransitionMix)
+      : resolveDeckHex(theme);
+  traceProjectedRing(topRing);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(255, 255, 255, ${(isDimmed ? 0.04 : 0.09 + focusAlpha * 0.22).toFixed(3)})`;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+
+  drawMinimalTerritoryCaption3D(
+    ctx,
+    theme,
+    minX,
+    minY,
+    maxXClamped,
+    rig,
+    info,
+    nodeCount,
+    focusAlpha,
+    isDimmed,
+    isBeingDragged,
+  );
+
+  void animTick;
+  ctx.restore();
+}
+
+/**
+ * Fallback 2D Canvas Node Model renderer (used only when WebGL2 is unavailable).
+ */
+export function drawSkeuomorphicLowPolyNodeModel(
+  ctx: CanvasRenderingContext2D,
+  rig: KeystaveCameraRig3D,
+  theme: string,
+  item: {
+    wx: number;
+    wy: number;
+    wz: number;
+    tileX: number;
+    tileY: number;
+    topX: number;
+    topY: number;
+    node: NodeSpatialLayout;
+    effectiveStatus: string;
+    expandMix?: number;
+  },
+  cleanId: string,
+  isFocused: boolean,
+  isHighlightedEntity: boolean,
+  animTick: number,
+  isDimmed = false,
+  viewportW = 1280,
+  viewportH = 800,
+  targetSourceChipHitBoxes: WorldSourceChipHitBox[] = [],
+  pivotBranches: WhatIfBranchDetail[] = [],
+  targetWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [],
+  targetPluginChipHitBoxes: WorldPluginChipHitBox[] = [],
+) {
+  const { wx, wy, wz } = item;
+  const phase = computeNodeAnimPhase(cleanId);
+  const archetype = selectNodeMeshArchetype(
+    item.node.node_type,
+    item.effectiveStatus,
+    item.node.layer,
+  );
+  const asset = resolveThemeNodeMesh(theme, archetype) ?? PREBUILT_3D_NODE_MESHES[archetype];
+  const palette = resolveMeshMaterialPalette(
+    theme,
+    archetype,
+    item.effectiveStatus,
+    item.node.branch_id,
+    !isDimmed && (isFocused || isHighlightedEntity),
+  );
+
+  // Soft radial Gaussian contact shadow instead of a hard polygon
+  const shadowPt = rig.projectPoint(wx + 2, wy + 3, 0);
+  const grad = ctx.createRadialGradient(
+    shadowPt.x,
+    shadowPt.y,
+    2,
+    shadowPt.x,
+    shadowPt.y,
+    28,
+  );
+  grad.addColorStop(
+    0,
+    isDimmed
+      ? "rgba(0, 0, 0, 0.18)"
+      : theme === "glass"
+        ? palette.ambientFloorGlow
+        : "rgba(0, 0, 0, 0.42)",
+  );
+  grad.addColorStop(1, "rgba(0, 0, 0, 0.0)");
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(shadowPt.x, shadowPt.y, 28, 0, Math.PI * 2);
+  ctx.fill();
+
+  renderPrebuilt3DMesh(ctx, rig, asset, palette, wx, wy, wz, animTick, phase, 1.0);
+  drawNodeSandboxCaption3D(
+    ctx,
+    theme,
+    item,
+    cleanId,
+    isFocused,
+    isHighlightedEntity,
+    isDimmed,
+    viewportW,
+    viewportH,
+    targetSourceChipHitBoxes,
+    pivotBranches,
+    targetWhatIfChipHitBoxes,
+    targetPluginChipHitBoxes,
+  );
+}
+
+function drawSandboxGimbalCompass(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  theme: string,
+) {
+  // `<canvas>` sits inside `.obsidian-graph-pane`, which already excludes the right drawer width.
+  const rightSafeMargin = 16;
+  const gx = w - rightSafeMargin - 32;
+  const gy = 48;
+  const gr = 24;
+  gimbalHitRect = { x: gx, y: gy, r: gr + 6 };
+
+  ctx.save();
+  ctx.fillStyle = "#0C0C12";
+  ctx.strokeStyle =
+    theme === "glass" || theme === "terrain"
+      ? "rgba(56, 189, 248, 0.36)"
+      : "rgba(255, 255, 255, 0.14)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // True 3D Orthonormal CameraRig Basis Axes inside Gimbal
+  const rig = wb.activeSandboxCameraRig;
+  const xVecX = rig.rightAxis[0] * 14;
+  const xVecY = rig.screenDownAxis[0] * 14;
+  const yVecX = rig.rightAxis[1] * 14;
+  const yVecY = rig.screenDownAxis[1] * 14;
+  const zVecY = rig.screenDownAxis[2] * 15 * wb.modeMorph;
+
+  ctx.strokeStyle = "#F43F5E";
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(gx, gy);
+  ctx.lineTo(gx + xVecX, gy + xVecY);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#10B981";
+  ctx.beginPath();
+  ctx.moveTo(gx, gy);
+  ctx.lineTo(gx + yVecX, gy + yVecY);
+  ctx.stroke();
+
+  ctx.strokeStyle = "#38BDF8";
+  ctx.beginPath();
+  ctx.moveTo(gx, gy);
+  ctx.lineTo(gx, gy + zVecY);
+  ctx.stroke();
+
+  const degNorm = ((((wb.cameraYaw * 180) / Math.PI) % 360) + 360) % 360;
+  ctx.fillStyle = "#A1A1AA";
+  ctx.font = `600 9px "JetBrains Mono", "SF Mono", monospace`;
+  ctx.textAlign = "center";
+  ctx.fillText(
+    wb.activeViewMode === "3d" ? `3D ${Math.round(degNorm)}°` : "2D FLOW",
+    gx,
+    gy + gr + 11,
+  );
+  ctx.textAlign = "start";
+  ctx.restore();
+}

@@ -4,7 +4,6 @@ export * from "./frontmatterParser.ts";
 export * from "./cardAtlasRasterizer.ts";
 export * from "./codemirrorKeystavePlugin.ts";
 export * from "./ipc.ts";
-export * from "./WorkbenchHud.ts";
 export * from "./piAgentRuntime.ts";
 export * from "./piWebUiComponents.ts";
 export * from "./cameraRig3d.ts";

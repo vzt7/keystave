@@ -1,0 +1,309 @@
+// 2D territory frames, headers and what-if swimlanes.
+import { computeNodeBranchFocusProfile } from "../../../diffAndWhatIf.ts";
+import { wb } from "../../core/state.ts";
+import { formatWhatIfFriendlyName, getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
+import { getInterpolatedTerritoryBounds } from "../../layout/projectLayout.ts";
+import type {
+  WorldPluginChipHitBox,
+  WorldSwimlaneHeaderHitBox,
+  WorldTerritoryHitBox,
+  WorldWhatIfChipHitBox,
+} from "../canvasTypes.ts";
+import { drawRoundedRect, truncateTextToWidth } from "../drawPrimitives.ts";
+import { hexToRgba } from "../edgeStyling.ts";
+import type { WorkflowScene2D } from "./scene2d.ts";
+
+/** Draws territory frames, headers and what-if swimlanes; records territory / swimlane hit boxes. */
+export function drawWorkflowTerritories2D(
+  ctx: CanvasRenderingContext2D,
+  activelyDraggedNodeId: string | null,
+  viewportW: number,
+  viewportH: number,
+  activelyDraggedTerritoryId: string | null,
+  scene: WorkflowScene2D,
+) {
+  const {
+    branchFocusCtx,
+    getTerritoryScope,
+    selectedCleanId,
+    territoryBounds,
+    territoryWhatIfLanes,
+    whatIfDetailsByBranch,
+  } = scene;
+  const viewCenterWorldX = (viewportW * 0.44 - wb.panX) / wb.zoom;
+  const viewCenterWorldY = (viewportH * 0.48 - wb.panY) / wb.zoom;
+
+  // 1. Render 2D Document Territory Ranges (Item 3: Faded by default, Highlighted on Focus, Zero Header Overflow)
+  const nextTerritoryBoxes: WorldTerritoryHitBox[] = [];
+  const nextWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
+  const nextPluginChipHitBoxes: WorldPluginChipHitBox[] = [];
+  const nextSwimlaneHeaderHitBoxes: WorldSwimlaneHeaderHitBox[] = [];
+  for (const [tid, bnd] of territoryBounds.entries()) {
+    if (!Number.isFinite(bnd.minX) || (bnd.nodeCount === 0 && bnd.maxNodePresence < 0.08)) {
+      continue;
+    }
+    const smoothBnd = getInterpolatedTerritoryBounds(
+      `2d::bnd::${tid}`,
+      bnd.minX,
+      bnd.minY,
+      bnd.maxX,
+      bnd.maxY,
+      activelyDraggedTerritoryId === tid || Boolean(activelyDraggedNodeId),
+    );
+    const gx = smoothBnd.minX;
+    const gy = smoothBnd.minY;
+    const gw = Math.max(260, smoothBnd.maxX - smoothBnd.minX);
+    const gh = Math.max(150, smoothBnd.maxY - smoothBnd.minY);
+    const scopeInfo = getTerritoryScope(bnd.info);
+    const isActiveDoc = scopeInfo.isActiveDoc;
+    const isOtherDoc = scopeInfo.isDimmedOtherDoc;
+
+    // Check if this territory is in viewport focus or hovered/selected
+    const centerDist = Math.hypot(
+      gx + gw * 0.5 - viewCenterWorldX,
+      gy + gh * 0.5 - viewCenterWorldY,
+    );
+    const isViewportFocused = centerDist < 420 && wb.zoom >= 0.85;
+    const isTerritoryFocused =
+      !isOtherDoc &&
+      (bnd.hasFocusedOrHoveredNode ||
+        wb.hoveredTerritoryId === tid ||
+        activelyDraggedTerritoryId === tid ||
+        (wb.hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused));
+
+    const prevFocus = wb.territoryFocusAlphaMap.get(`2d::${tid}`) ?? 0.15;
+    const targetFocus = isOtherDoc ? 0.0 : isTerritoryFocused ? 1.0 : isActiveDoc ? 0.25 : 0.0;
+    const focusAlpha = prevFocus + (targetFocus - prevFocus) * 0.16;
+    wb.territoryFocusAlphaMap.set(`2d::${tid}`, focusAlpha);
+
+    if (bnd.nodeCount > 0) {
+      nextTerritoryBoxes.push({
+        case_id: bnd.info.case_id,
+        rel_path: bnd.info.rel_path,
+        title: bnd.info.title,
+        wx: gx,
+        wy: gy,
+        ww: gw,
+        wh: gh,
+        headerWx: gx + 6,
+        headerWy: gy + 6,
+        headerWw: Math.max(80, gw - 12),
+        headerWh: 30,
+        isActiveDoc,
+        isSelectable: scopeInfo.isSelectable,
+      });
+    }
+
+    ctx.save();
+    ctx.globalAlpha = bnd.nodeCount > 0 ? 1.0 : bnd.maxNodePresence;
+    // Clip to territory rounded rect so nothing ever bleeds outside the doc range
+    drawRoundedRect(ctx, gx, gy, gw, gh, 10);
+    ctx.fillStyle = isOtherDoc
+      ? "rgba(12, 13, 18, 0.07)"
+      : `rgba(14, 15, 22, ${(0.12 + focusAlpha * 0.28).toFixed(3)})`;
+    ctx.fill();
+
+    const isPrinciple = bnd.info.kind === "principle";
+    ctx.strokeStyle = isOtherDoc
+      ? "rgba(148, 163, 184, 0.032)"
+      : isPrinciple
+        ? `rgba(245, 158, 11, ${(0.07 + focusAlpha * 0.26).toFixed(3)})`
+        : `rgba(255, 255, 255, ${(0.038 + focusAlpha * 0.14).toFixed(3)})`;
+    ctx.lineWidth = isOtherDoc ? 1 : 1 + focusAlpha * 0.4;
+    ctx.stroke();
+    ctx.clip();
+
+    // Top Info Bar inside 2D Doc Territory (strictly clipped & dynamically truncated -> zero overflow!)
+    const hdrX = gx + 8;
+    const hdrY = gy + 8;
+    const hdrW = Math.max(80, gw - 16);
+    const hdrH = 26;
+    const isHeaderActive =
+      !isOtherDoc && (wb.hoveredTerritoryHeaderId === tid || activelyDraggedTerritoryId === tid);
+
+    ctx.fillStyle = isOtherDoc
+      ? "rgba(18, 19, 25, 0.12)"
+      : isHeaderActive
+        ? "rgba(38, 40, 58, 0.72)"
+        : `rgba(22, 23, 33, ${(0.18 + focusAlpha * 0.42).toFixed(3)})`;
+    drawRoundedRect(ctx, hdrX, hdrY, hdrW, hdrH, 6);
+    ctx.fill();
+    if (isHeaderActive) {
+      ctx.strokeStyle = isPrinciple ? "rgba(245, 158, 11, 0.38)" : "rgba(255, 255, 255, 0.20)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
+
+    const contentAlpha = isOtherDoc ? 0.24 : 0.42 + focusAlpha * 0.52;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(hdrX + 4, hdrY, hdrW - 8, hdrH);
+    ctx.clip();
+    ctx.globalAlpha = contentAlpha;
+
+    // 1) Compact Left Kind Badge Pill
+    const badgeLabel = isPrinciple ? "PRINCIPLE" : "CASE";
+    ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
+    const badgeW = ctx.measureText(badgeLabel).width + 12;
+    ctx.fillStyle = isOtherDoc
+      ? "rgba(148, 163, 184, 0.08)"
+      : isPrinciple
+        ? "rgba(245, 158, 11, 0.18)"
+        : "rgba(255, 255, 255, 0.07)";
+    drawRoundedRect(ctx, hdrX + 6, hdrY + 5, badgeW, 16, 4);
+    ctx.fill();
+    ctx.fillStyle = isOtherDoc ? "#64748B" : isPrinciple ? "#FBBF24" : "#A1A1AA";
+    ctx.fillText(badgeLabel, hdrX + 12, hdrY + 16);
+
+    // 2) Right Metadata (only show path if territory is wide enough, otherwise compact node count)
+    const rightMetaText =
+      hdrW > 430 ? `${bnd.info.rel_path} · ${bnd.nodeCount}` : `${bnd.nodeCount}N`;
+    ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
+    const rightMetaW = ctx.measureText(rightMetaText).width;
+    ctx.fillStyle = "#71717A";
+    ctx.fillText(rightMetaText, hdrX + hdrW - rightMetaW - 8, hdrY + 16.5);
+
+    // 3) Truncated Document Title in between (guaranteed zero overlap / zero overflow)
+    const titleStartX = hdrX + 6 + badgeW + 8;
+    const maxTitleW = Math.max(24, hdrX + hdrW - rightMetaW - 18 - titleStartX);
+    ctx.fillStyle = isOtherDoc ? "#71717A" : "#F4F4F6";
+    ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+    const fittedTitle = truncateTextToWidth(ctx, bnd.info.title, maxTitleW);
+    ctx.fillText(fittedTitle, titleStartX, hdrY + 16.8);
+
+    ctx.restore();
+
+    // 4) Counterfactual Parallel Swimlane Sub-Zones (`what-if/*`) inside 2D Territory
+    const lanesForTerr = territoryWhatIfLanes.get(tid);
+    if (lanesForTerr && lanesForTerr.size > 0) {
+      for (const [branchId, laneBnd] of lanesForTerr.entries()) {
+        if (!Number.isFinite(laneBnd.minX)) continue;
+        const wiToken = getWhatIfBranchVisualToken(branchId);
+        const wiDetail = whatIfDetailsByBranch.get(branchId);
+        const laneHeaderKey = `whatif-lane-2d::${tid}::${branchId}`;
+        const isLaneHovered =
+          wb.hoveredWhatIfBranchId === branchId ||
+          wb.hoveredSwimlaneHeaderKey === laneHeaderKey ||
+          wb.hoveredWhatIfChipKey === laneHeaderKey ||
+          wb.activelyDraggedSwimlaneKey === laneHeaderKey;
+        const laneFocusProfile = computeNodeBranchFocusProfile("", branchId, branchFocusCtx);
+
+        const lx = Math.max(gx + 8, laneBnd.minX - 14);
+        const ly = Math.max(gy + 40, laneBnd.minY - 38);
+        const lw = Math.min(gx + gw - 8 - lx, Math.max(236, laneBnd.maxX - laneBnd.minX + 28));
+        const lh = Math.min(gy + gh - 8 - ly, Math.max(124, laneBnd.maxY - laneBnd.minY + 50));
+
+        ctx.save();
+        ctx.globalAlpha = (isOtherDoc ? 0.25 : 0.88) * laneFocusProfile.alphaMultiplier;
+        ctx.fillStyle = isOtherDoc ? "rgba(18, 18, 26, 0.22)" : wiToken.laneFill;
+        ctx.strokeStyle = isOtherDoc
+          ? "rgba(148, 163, 184, 0.14)"
+          : isLaneHovered
+            ? wiToken.accentHex
+            : wiToken.laneBorder;
+        ctx.lineWidth = isLaneHovered ? 1.45 : 1.15;
+        ctx.setLineDash([7, 4]);
+        drawRoundedRect(ctx, lx, ly, lw, lh, 8);
+        ctx.fill();
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Swimlane Header Bar aligned with 2D Territory Header Typography (`[● WHAT-IF]` + `Plus Jakarta Sans` Title + Right Meta)
+        const laneHdrX = lx + 6;
+        const laneHdrY = ly + 5;
+        const laneHdrW = Math.max(80, lw - 12);
+        const laneHdrH = 24;
+        if (isLaneHovered && !isOtherDoc) {
+          ctx.fillStyle = hexToRgba(wiToken.accentHex, 0.14);
+          ctx.strokeStyle = hexToRgba(wiToken.accentHex, 0.42);
+          ctx.lineWidth = 1;
+          drawRoundedRect(ctx, laneHdrX, laneHdrY, laneHdrW, laneHdrH, 5.5);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(laneHdrX + 2, laneHdrY, laneHdrW - 4, laneHdrH);
+        ctx.clip();
+
+        // 1) Compact Left `[● WHAT-IF]` Badge Pill
+        const laneBadgeLabel = "WHAT-IF";
+        ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
+        const laneBadgeW = ctx.measureText(laneBadgeLabel).width + 19;
+        ctx.fillStyle = isOtherDoc
+          ? "rgba(148, 163, 184, 0.08)"
+          : isLaneHovered
+            ? hexToRgba(wiToken.accentHex, 0.28)
+            : wiToken.badgeBg;
+        ctx.strokeStyle = isOtherDoc
+          ? "rgba(148, 163, 184, 0.16)"
+          : isLaneHovered
+            ? wiToken.accentHex
+            : wiToken.badgeBorder;
+        ctx.lineWidth = 0.9;
+        drawRoundedRect(ctx, laneHdrX + 4, laneHdrY + 4, laneBadgeW, 16, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isOtherDoc ? "#64748B" : wiToken.accentHex;
+        ctx.beginPath();
+        ctx.arc(laneHdrX + 10.5, laneHdrY + 12, 2.2, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = isOtherDoc ? "#64748B" : isLaneHovered ? "#FFFFFF" : wiToken.textHex;
+        ctx.fillText(laneBadgeLabel, laneHdrX + 16.5, laneHdrY + 15);
+
+        // 2) Right Metadata (`#<pivot> · <N>N` or `<N>N`)
+        const pivotClean = wiDetail?.pivot_node_id?.replace(/^#/, "");
+        const laneRightMeta =
+          pivotClean && laneHdrW > 300
+            ? `#${pivotClean} · ${laneBnd.count}N`
+            : `${laneBnd.count}N`;
+        ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
+        const laneRightMetaW = ctx.measureText(laneRightMeta).width;
+        ctx.fillStyle = isOtherDoc ? "#64748B" : "#94A3B8";
+        ctx.fillText(
+          laneRightMeta,
+          laneHdrX + laneHdrW - laneRightMetaW - 6,
+          laneHdrY + 15.5,
+        );
+
+        // 3) Truncated Swimlane Title in between (`600 12px Plus Jakarta Sans` matching Territory Title)
+        const friendlyName = formatWhatIfFriendlyName(branchId, wiDetail?.title);
+        const laneTitleStartX = laneHdrX + 4 + laneBadgeW + 8;
+        const maxLaneTitleW = Math.max(
+          24,
+          laneHdrX + laneHdrW - laneRightMetaW - 14 - laneTitleStartX,
+        );
+        ctx.fillStyle = isOtherDoc ? "#71717A" : isLaneHovered ? "#FFFFFF" : "#F4F4F6";
+        ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+        ctx.fillText(
+          truncateTextToWidth(ctx, friendlyName, maxLaneTitleW),
+          laneTitleStartX,
+          laneHdrY + 15.8,
+        );
+        ctx.restore();
+
+        nextSwimlaneHeaderHitBoxes.push({
+          key: laneHeaderKey,
+          case_id: tid,
+          branch_id: branchId,
+          pivot_node_id: pivotClean || "",
+          wx: laneHdrX,
+          wy: laneHdrY,
+          ww: laneHdrW,
+          wh: laneHdrH,
+          isSelectable: scopeInfo.isSelectable,
+        });
+        ctx.restore();
+      }
+    }
+
+    ctx.restore();
+  }
+  wb.renderedTerritoryHitBoxes = nextTerritoryBoxes;
+  return { nextPluginChipHitBoxes, nextSwimlaneHeaderHitBoxes, nextWhatIfChipHitBoxes };
+}
+
+export type WorkflowTerritoryPass2D = ReturnType<typeof drawWorkflowTerritories2D>;

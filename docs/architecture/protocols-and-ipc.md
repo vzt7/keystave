@@ -37,7 +37,7 @@ The webview loads `tauri://localhost/index.html` (embedded `frontendDist`) and r
 | `dispatch_ipc` | `{ command: string, payload?: object }` | Runs one workbench command from the table below on a blocking worker, applies its shell side effects (lightweight release / wake / tray refresh), and returns the refreshed HUD snapshot. A failing command is logged host-side and still answers with the current snapshot. |
 | `byok_proxy_request` | `{ api: 'openai_chat' \| 'anthropic_messages', body: object }` | Posts `body` to the effective BYOK endpoint (`<base_url>/chat/completions` or `.../v1/messages`) with the stored key attached host-side; returns `{ status, body }`. The URL never comes from the webview. |
 
-Workbench commands accepted by `dispatch_ipc` (`browserEntry.ts` `callIpc` falls back to `fetch("/api/ipc")` only outside the desktop shell, where no host route exists).
+Workbench commands accepted by `dispatch_ipc` (`callIpc` in [`workbench/core/ipc.ts`](../../apps/desktop/src/workbench/core/ipc.ts) falls back to `fetch("/api/ipc")` only outside the desktop shell, where no host route exists).
 
 All `rel_path` arguments are relative to the active project's Vault root (`cases/<slug>.md`, `sources/<slug>.md`, `principles/<slug>.md`).
 

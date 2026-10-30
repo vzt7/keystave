@@ -96,9 +96,31 @@ Plugin tabs, canvas decorators, overlays, layouts, editor tokens and agent tools
 
 ---
 
+## 3. HUD Source Layout (`apps/desktop/src`)
+
+[`index.html`](../../apps/desktop/index.html) is the static HUD markup. [`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts) is the esbuild entry: it installs the hooks, runs `bootWorkbench()` on `DOMContentLoaded` (restore persisted state → mount panels → `wire*()` DOM wiring → start the render loop and snapshot polling, in a fixed order because it is listener registration order), and re-exports the public API used by `index.ts` and the tests. Everything else lives in [`workbench/`](../../apps/desktop/src/workbench), by domain:
+
+| Folder | Contents |
+| :--- | :--- |
+| `core/` | `types.ts`, `state.ts` (`WorkbenchState` / `wb`), `hooks.ts`, `i18n.ts` (+ `i18nZh.ts`, `i18nEn.ts`), `dom.ts` (toasts, tooltips, escaping), `ipc.ts` (`callIpc`), `hudModels.ts` (pure overview / dock / doc-scope state machines), `modals.ts` |
+| `canvas/` | Pure scene models (`drawPrimitives`, `edgeStyling`, `edgeSplines`, `nodeRenderModel`, `selection`, `nodeTemporal`, `viewDimension`, `canvasTypes`), camera (`viewport`, `sceneBounds`, `cameraFocus`), renderers (`render2d` → `workflow2d/*`, `render3d` → `sandbox3d/*`, `captions3d`, `sandboxProps3d`, `nodeCaption3d`, `expandedCard`), the render loop (`renderLoop` → `interaction/*` pointer handlers + `frameLoop`), `canvasNavigation` |
+| `layout/` | Territory / node layout algorithms and the cached project layout |
+| `drawer/`, `editor/`, `sidebar/` | Right drawer shell, width metrics, mutation diff; CodeMirror setup, citations, properties panel, create-doc modal; left sidebar |
+| `dock/`, `overview/`, `toolbar/` | Bottom dock (timeline, what-if dock / modals / controls); project overview; toolbar controls, view controls, custom selects |
+| `agent/` | Layered: `agentTypes` → `agentContext` → `agentRuntime` → `agentRender` → `agentSkills` → `agentComposer` → `agentFeedActions` → `agentPanel` → `agentInteractions` |
+| `settings/`, `tray/`, `project/` | Settings modal, plugin manager, BYOK; system tray / lightweight mode; create / import / AI-convert / export |
+| top level | `workspaceSync.ts` (applies a snapshot to every panel), `language.ts`, `pluginHostBootstrap.ts`, `globalInput.ts` (outside-click and keyboard shortcuts) |
+
+Rules:
+- **Shared mutable state** is a field of `wb` (`workbench/core/state.ts`). ES module imports are read-only bindings, so a `let` written by more than one module must live there; state used by one module stays a module-local `let`. Per-canvas pointer drag state follows the same pattern (`CanvasPointerState`).
+- **No import cycles** (type-only imports included). Lower layers (pure models → state → core → canvas → panels → orchestration) never import upward. The two unavoidable upward calls, `callIpc` → HUD sync (`onSnapshotApplied`) and `setRightPanelView("agent")` → `renderAgentPanel`, go through `workbench/core/hooks.ts`, which `browserEntry.ts` installs at load.
+- New DOM wiring goes into the domain's `*Controls.ts` / `init*` function and is called from `bootWorkbench()` at the position that keeps listener order.
+
+---
+
 ## 9. Native OS System Tray (Tauri `TrayIconBuilder`) & True Desktop Shell Release
 
-Implementation: [`apps/desktop/src-tauri/src/desktop_shell.rs`](../../apps/desktop/src-tauri/src/desktop_shell.rs), [`apps/desktop/src-tauri/src/tray_menu.rs`](../../apps/desktop/src-tauri/src/tray_menu.rs), [`crates/keystave-renderer/src/workbench.rs`](../../crates/keystave-renderer/src/workbench.rs), [`apps/desktop/src/WorkbenchHud.ts`](../../apps/desktop/src/WorkbenchHud.ts), and [`apps/desktop/src/browserEntry.ts`](../../apps/desktop/src/browserEntry.ts).
+Implementation: [`apps/desktop/src-tauri/src/desktop_shell.rs`](../../apps/desktop/src-tauri/src/desktop_shell.rs), [`apps/desktop/src-tauri/src/tray_menu.rs`](../../apps/desktop/src-tauri/src/tray_menu.rs), [`crates/keystave-renderer/src/workbench.rs`](../../crates/keystave-renderer/src/workbench.rs), [`apps/desktop/src/workbench/tray/systemTray.ts`](../../apps/desktop/src/workbench/tray/systemTray.ts) (HUD sync and interactions), and [`trayModel.ts`](../../apps/desktop/src/workbench/tray/trayModel.ts) (pure UI state machine).
 
 1. **Always-Present Native OS System Tray Icon**:
    - The desktop host mounts a real OS System Tray icon (`NSStatusItem` on macOS Menu Bar via Tauri's `tray-icon` feature) at application startup and keeps it visible in **both** Full Desktop Workbench mode (`workbench`) and Lightweight Background MCP mode (`headless_mcp`).

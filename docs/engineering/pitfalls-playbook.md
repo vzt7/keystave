@@ -9,8 +9,8 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 - **Fix**: Always run `pnpm --filter @keystave/desktop run build` before `cargo test` or `cargo clippy`.
 
 ### [PIT-02] Out-of-sync DOM between `index.html` and `WorkbenchHud.ts`
-- **Cause**: The Tauri window loads HTML/CSS from [`apps/desktop/index.html`](../../apps/desktop/index.html), whereas the Node unit tests assert against `WorkbenchHud.ts`.
-- **Fix**: Update both files synchronously when changing HUD containers, modals, or element IDs.
+- **Cause**: The Tauri window loads HTML/CSS only from [`apps/desktop/index.html`](../../apps/desktop/index.html), whereas most HUD markup tests in `workbench.test.ts` assert against `renderWorkbenchHudHtml(...)` in [`WorkbenchHud.ts`](../../apps/desktop/src/WorkbenchHud.ts), a test-only duplicate. The two have drifted: about 49 strings those tests assert (descriptive `data-*-ux` markers, legacy containers such as `codemirror-mount`) exist only in the duplicate, so a passing test does not prove the shipped page has them.
+- **Fix**: Change `index.html` first, then mirror the asserted ids/attributes into `WorkbenchHud.ts`. Snapshot-dependent attributes (`data-theme`, `data-world-profile`, `data-app-runtime-mode`, `data-byok-ready`) are set at runtime by `workbench/toolbar/viewControls.ts`, `workbench/tray/systemTray.ts` and `workbench/settings/byokSettings.ts`, not by `index.html`. Retiring the duplicate (tests read `index.html` plus pure `resolve*` attribute functions) is proposed but not done.
 
 ### [PIT-03] Dropdown menus clipped inside `.obsidian-topbar`
 - **Cause**: `.obsidian-topbar` sets `overflow-x: auto; overflow-y: hidden`, clipping any absolute child menu.
@@ -112,7 +112,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   2. `drawMinimalTerritoryCaption3D` renders the 3D title pill via a 2D canvas affine matrix `ctx.transform(tx, ty, bx, by, originX, originY)` at `Z = 0.5`; hit-testing a separate ground strip instead of inverting that affine matrix drifts from the rendered pill, and oversized top-row 3D node rest hitboxes (`topY - 62`) intrude into the title bar above.
 - **Fix**:
   - Solve the exact perspective ray-plane intersection in `KeystaveCameraRig3D.unprojectPointToGround(cx, cy, targetZ)` ([`cameraRig3d.ts`](../../apps/desktop/src/cameraRig3d.ts)) and compute 3D drag deltas from `unprojectPointToGround(curWorld) - unprojectPointToGround(startWorld)`.
-  - Share `computeTerritoryCaptionLayout3D` between `drawMinimalTerritoryCaption3D` and `WorldTerritoryHitBox` ([`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts)), invert the 2×2 affine transform `(tx, ty, bx, by)` in `hitTestTerritoryHeaderBox`, and bound 3D node rest hitboxes to actual sculpture + caption bounds (`Math.min(roofY, topY - 26 * scale3d) - 6`).
+  - Share `computeTerritoryCaptionLayout3D` between `drawMinimalTerritoryCaption3D` and `WorldTerritoryHitBox` ([`captions3d.ts`](../../apps/desktop/src/workbench/canvas/captions3d.ts)), invert the 2×2 affine transform `(tx, ty, bx, by)` in `hitTestTerritoryHeaderBox`, and bound 3D node rest hitboxes to actual sculpture + caption bounds (`Math.min(roofY, topY - 26 * scale3d) - 6`).
 
 ### [PIT-20] Intra-territory node collisions (`Math.floor(localIdx / 2)`) and fixed-gap territory overlaps across layout algorithms
 - **Cause**:
@@ -120,7 +120,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   2. Fixed small arc radii (`rx = 165..185, ry = 96..118`) in `radial_hub` and raw `branchOffY = 112` offsets in `compact_matrix` / `chronological` cause 2D workflow cards (`228×82`) and 3D sculptures to overlap when territories contain 4+ nodes.
   3. Computing territory `(originX, originY)` from hardcoded `gapX / gapY` constants before measuring actual node bounds causes wide 3–4 column DAG territories, tall multi-row territories, multiple `principle` files, and `radial_hub` satellites to overlap adjacent territories.
 - **Fix**:
-  - Solve both tiers together in `computeProjectSpatialLayout` ([`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts)): first compute intra-territory node offsets with per-column sequential row indexing, barycenter ordering, adaptive ring/band sizing, and `enforceMinNodeSeparation`; then compute each territory's exact intrinsic bounds (`computeTerritoryIntrinsicBounds`) and place territory origins using dynamic column widths, row heights, and `enforceTerritoryAABBNonOverlap`.
+  - Solve both tiers together in `computeProjectSpatialLayout` ([`projectLayout.ts`](../../apps/desktop/src/workbench/layout/projectLayout.ts)): first compute intra-territory node offsets with per-column sequential row indexing, barycenter ordering, adaptive ring/band sizing, and `enforceMinNodeSeparation`; then compute each territory's exact intrinsic bounds (`computeTerritoryIntrinsicBounds`) and place territory origins using dynamic column widths, row heights, and `enforceTerritoryAABBNonOverlap`.
 
 ### [PIT-21] Horizontal scroll jitter from `scroll-behavior: smooth` + `wheel` `scrollLeft += delta` and 2s `snapshot_state` poll DOM thrashing
 - **Cause**:
@@ -136,7 +136,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   2. Setting `SdfNodeSculptureInput.isDimmed = true` when `(Boolean(spotlightSet) && !item.inSpotlight)` immediately flipped `isDimmedDoc = true` on Frame 1 for all unselected nodes, crushing their albedo to monochrome dark gray before ACES filmic toe compression while their 2D-canvas floating captions remained at `0.20` linear opacity.
 - **Fix**:
   - Use `premultipliedAlpha: true` with `gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)` and premultiplied `fragColor = vec4(color * alpha, alpha)` in `NODE_FRAGMENT_SHADER` ([`sdfStudioRenderer.ts`](../../apps/desktop/src/sdfStudioRenderer.ts)), and scale slab contact AO (`u_nodeColorFocus[i].w`) by the node's opacity.
-  - Share a single `compute3DNodeVisualOpacity` (`visualOpacity`) between `SdfNodeSculptureInput.opacity` and `drawNodeSandboxCaption3D` `ctx.globalAlpha` in [`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts), and pass `isDimmed: item.isDimmedOtherDoc` strictly for non-active documents in `file` scope (`encodeSdfNodeOpacityAttribute`).
+  - Share a single `compute3DNodeVisualOpacity` (`visualOpacity`, [`nodeRenderModel.ts`](../../apps/desktop/src/workbench/canvas/nodeRenderModel.ts)) between `SdfNodeSculptureInput.opacity` and `drawNodeSandboxCaption3D` `ctx.globalAlpha` ([`nodeCaption3d.ts`](../../apps/desktop/src/workbench/canvas/nodeCaption3d.ts)), and pass `isDimmed: item.isDimmedOtherDoc` strictly for non-active documents in `file` scope (`encodeSdfNodeOpacityAttribute`).
 
 ### [PIT-23] Off-center or unframed canvas camera during Right Drawer transitions, open Bottom Dock Layer 2, and async What-If branch switches
 - **Cause**:
@@ -144,7 +144,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   2. Centering vertically at `canvasHeight * 0.5` ignores the `68px` slide-up Bottom Dock Layer 2 (`#aeon-scrubber-dock[data-dock-open="true"]`), allowing lower nodes and newly spawned `what-if/*` swimlanes (`y = maxMainY + 126`) to sit occluded behind the dock.
   3. Looking up target coordinates in `renderedNodeHitBoxes` / `renderedTerritoryHitBoxes` immediately after `await callIpc("set_active_branch" | "create_what_if_branch" | "create_markdown_file")` or right after switching `preview -> canvas` fails (`box === undefined`) because the render loop has not yet painted a frame with the new snapshot, and hardcoding `targetZoom = 0.92` clips multi-territory graphs and `compare-all` What-If comparisons.
 - **Fix**:
-  - Always resolve viewport dimensions via `resolveSettledCanvasViewportMetrics` ([`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts)) — computing settled width as `stageRect.width - canvasDrawerVisibleWidth(canvasDrawerState)` (and mutating drawer state *before* invoking `centerCameraOn*` / `focusWhatIfScenarioOnCanvas`) and subtracting `68px` (`BOTTOM_DOCK_OPEN_INSET_PX`) when Bottom Dock Layer 2 is open.
+  - Always resolve viewport dimensions via `resolveSettledCanvasViewportMetrics` ([`sceneBounds.ts`](../../apps/desktop/src/workbench/canvas/sceneBounds.ts)) — computing settled width as `stageRect.width - canvasDrawerVisibleWidth(canvasDrawerState)` (and mutating drawer state *before* invoking `centerCameraOn*` / `focusWhatIfScenarioOnCanvas`) and subtracting `68px` (`BOTTOM_DOCK_OPEN_INSET_PX`) when Bottom Dock Layer 2 is open.
   - Compute target node, territory, entity-thread, and `what-if` swimlane bounds deterministically from `computeProjectSpatialLayout` + `customNodePosMap` + `KeystaveCameraRig3D` (`collectDeterministicSceneWorldGeometry`), scale multi-node/territory/scene bounds with `computeFitCameraTargetForBounds` (`[0.10, 0.92]`), and invoke `focusWhatIfScenarioOnCanvas` (`branch` / `compare-all` / `main`) on every Parallel Deduction entry point.
 
 ### [PIT-24] Inline handlers, `eval` or new origins silently broken in release builds

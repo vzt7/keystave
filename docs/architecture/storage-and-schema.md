@@ -8,7 +8,7 @@ Each project occupies an isolated `<project_id>/` directory:
 <workspace-root>/<project_id>/
 ├── .gitignore                   # Ignores .keystave/graph.sqlite* and .keystave/config.toml
 ├── .keystave/
-│   ├── config.toml              # Optional BYOK fallback (`enabled`, `provider`, `model`, `models[]`, `base_url`, `api_key`), default mode, theme, viewport
+│   ├── config.toml              # Optional BYOK fallback (`enabled`, `provider`, `model`, `models[]`, `base_url`, `api_key`), `[mcp] http_token` (desktop MCP-over-HTTP bearer token), default mode, theme, viewport
 │   ├── graph.sqlite             # Derived bi-temporal graph & FTS5 index (rebuildable via `ks rebuild`)
 │   ├── modes/*.yml              # `decision_os.yml`, `narrative_engine.yml`, `adr_architect.yml`
 │   └── themes/*.yml             # `maquette.yml`, `glass.yml`, `tabletop.yml`, `terrain.yml`

@@ -110,9 +110,9 @@ fn main() -> Result<()> {
             "workbench"
         };
         println!(
-            "[keystave] {mode_label} mcp: {} (bearer token: {}, vault: {})",
+            "[keystave] {mode_label} mcp: {} (bearer token: [mcp] http_token in {}, vault: {})",
             mcp_server.endpoint(),
-            mcp_http::token_file_path(&vault_display).display(),
+            mcp_http::config_file_path(&vault_display).display(),
             vault_display.display()
         );
     }

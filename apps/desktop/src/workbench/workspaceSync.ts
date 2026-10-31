@@ -9,6 +9,7 @@ import {
   focusEntityThreadOnCanvas,
   restoreOrFitProjectCanvasViewport,
 } from "./canvas/cameraFocus.ts";
+import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.ts";
 import { escapeHtml, hideSidebarHoverTooltip, showSidebarHoverTooltip, showToast } from "./core/dom.ts";
 import { t } from "./core/i18n.ts";
 import { callIpc } from "./core/ipc.ts";
@@ -522,4 +523,5 @@ export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string)
     wb.pluginHost?.emitTemporalChange(data.scrubber_timestamp ?? "LIVE");
   }
   wb.pluginHost?.emitGraphChange(data);
+  scheduleInactiveViewDimensionPrewarm();
 }

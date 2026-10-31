@@ -4545,6 +4545,7 @@ test("Deterministic settled-viewport fit-framing and Parallel Deduction (what-if
     computeSceneTargetWorldBounds,
     focusEntityThreadOnCanvas,
     focusWhatIfScenarioOnCanvas,
+    prewarmInactiveViewDimension,
     resetCameraViewAndFit,
     resolveSettledCanvasViewportMetrics,
     setHeadlessTestSnapshot,
@@ -4830,6 +4831,11 @@ test("Deterministic settled-viewport fit-framing and Parallel Deduction (what-if
       viewMode: "2d",
       canvasScopeMode: "project",
     });
+    // Idle prewarm always targets the dimension that is not on screen
+    assert.equal(prewarmInactiveViewDimension(), "3d");
+    setHeadlessTestSnapshot(syntheticSnap, { viewMode: "3d" });
+    assert.equal(prewarmInactiveViewDimension(), "2d");
+    setHeadlessTestSnapshot(syntheticSnap, { viewMode: "2d" });
     const closedMetrics = resolveSettledCanvasViewportMetrics(undefined, 800, undefined, 1440);
     assert.deepEqual(closedMetrics, {
       width: 1440,

@@ -105,6 +105,7 @@ export {
   resetCustomDraggedPositions,
   type TerritoryDragSnapshot,
 } from "./workbench/canvas/customPositions.ts";
+export { prewarmInactiveViewDimension } from "./workbench/canvas/dimensionPrewarm.ts";
 export { statusAccentColor } from "./workbench/canvas/drawPrimitives.ts";
 export {
   compute3DElevatedArchSpline,

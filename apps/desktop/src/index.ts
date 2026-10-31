@@ -75,6 +75,7 @@ export {
   computeObstacleAware2DSpline,
   computeEdgeRouteSignature2D,
   resolveObstacleAware2DSplineMemoized,
+  prewarmInactiveViewDimension,
   stepEdgeSplineOffsets2D,
   compute3DElevatedArchSpline,
   stepEdgeSplineOffsets3D,

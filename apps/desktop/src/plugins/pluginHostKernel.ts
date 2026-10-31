@@ -707,8 +707,17 @@ export class KeystavePluginHost {
   }
 
   evaluateNodeDecorators(node: NodeSpatialLayout): CanvasNodeDecoratorResult[] {
+    return this.createNodeDecoratorResolver()(node);
+  }
+
+  /**
+   * Per-render-pass decorator lookup. The snapshot signature hashes every node's content, so it is
+   * validated once here rather than once per node: a frame that draws N cards stays O(N) instead of
+   * O(N × scene). Callers must not keep the resolver past the pass that created it.
+   */
+  createNodeDecoratorResolver(): (node: NodeSpatialLayout) => CanvasNodeDecoratorResult[] {
     const entries = this.slots.entries("canvas.decorator");
-    if (entries.length === 0) return [];
+    if (entries.length === 0) return () => [];
     const snap = this.env.getSnapshot();
     const lang = this.env.getLang();
     const sig = this.snapshotSignature(snap, lang);
@@ -716,22 +725,24 @@ export class KeystavePluginHost {
       this.decoratorCacheSig = sig;
       this.decoratorCache.clear();
     }
-    const cacheKey = `${node.node_id}|${node.branch_id ?? "main"}|${node.status}`;
-    const cached = this.decoratorCache.get(cacheKey);
-    if (cached) return cached;
+    return (node) => {
+      const cacheKey = `${node.node_id}|${node.branch_id ?? "main"}|${node.status}`;
+      const cached = this.decoratorCache.get(cacheKey);
+      if (cached) return cached;
 
-    const results: CanvasNodeDecoratorResult[] = [];
-    for (const { pluginId, ext } of entries) {
-      try {
-        const res = ext.evaluate(node, snap, lang);
-        this.hookSucceeded(pluginId, "canvas.decorator");
-        if (res) results.push(res);
-      } catch (err) {
-        this.recordHookError(pluginId, "canvas.decorator", err);
+      const results: CanvasNodeDecoratorResult[] = [];
+      for (const { pluginId, ext } of entries) {
+        try {
+          const res = ext.evaluate(node, snap, lang);
+          this.hookSucceeded(pluginId, "canvas.decorator");
+          if (res) results.push(res);
+        } catch (err) {
+          this.recordHookError(pluginId, "canvas.decorator", err);
+        }
       }
-    }
-    this.decoratorCache.set(cacheKey, results);
-    return results;
+      this.decoratorCache.set(cacheKey, results);
+      return results;
+    };
   }
 
   evaluateCardActionChips(node: NodeSpatialLayout): CanvasCardActionChipResult[] {

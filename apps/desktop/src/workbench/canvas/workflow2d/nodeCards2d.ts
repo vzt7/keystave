@@ -53,6 +53,7 @@ export function drawWorkflowNodeCards2D(
     snap.overview.what_if_details,
     snap.scene.nodes,
   ).byPivotNodeId;
+  const resolveNodeDecorators = wb.pluginHost?.createNodeDecoratorResolver() ?? (() => []);
   const orderedWorkflowEntries = Array.from(nodeWorkflowCoords.entries())
     .filter(
       ([key, item]) =>
@@ -247,7 +248,7 @@ export function drawWorkflowNodeCards2D(
     ctx.clip();
 
     // The compact rest card fades out as the card expands; the shared detail card fades in over it.
-    const nodeDecorators = wb.pluginHost?.evaluateNodeDecorators(item.node) ?? [];
+    const nodeDecorators = resolveNodeDecorators(item.node);
     const restAlpha = Math.max(0, 1 - smoothExpand * 2.4);
     if (restAlpha > 0.01) {
       ctx.save();

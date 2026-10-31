@@ -289,6 +289,29 @@ test("Snapshot-level memoization caches risk assessments, node degrees, decorato
   assert.notStrictEqual(riskMap3, riskMap1, "Risk assessment map must recompute when node status changes");
   const dec3 = host.evaluateNodeDecorators(nodeB);
   assert.notStrictEqual(dec3, dec1, "Decorator cache must invalidate when snapshot signature changes");
+
+  // 4. A render-pass resolver reads the snapshot (and hashes its signature) once, not once per node
+  let snapshotReads = 0;
+  const countingEnv: PluginHostEnvironment = {
+    ...env,
+    getSnapshot: () => {
+      snapshotReads++;
+      return env.getSnapshot();
+    },
+  };
+  const passHost = new KeystavePluginHost(countingEnv);
+  await passHost.registerPlugin(createRiskRadarExtensionPlugin(), { forceEnable: true });
+  snapshotReads = 0;
+  const resolveDecorators = passHost.createNodeDecoratorResolver();
+  const passResults = snap.scene!.nodes.map((n) => resolveDecorators(n));
+  assert.strictEqual(snapshotReads, 1, "One resolver pass must read the snapshot exactly once");
+  snap.scene!.nodes.forEach((n, i) => {
+    assert.deepStrictEqual(passResults[i], passHost.evaluateNodeDecorators(n));
+  });
+  // The next pass still sees in-place snapshot edits
+  nodeB.status = "stale";
+  const nextPassDecorators = passHost.createNodeDecoratorResolver()(nodeB);
+  assert.notStrictEqual(nextPassDecorators, passResults[1], "A new pass must revalidate the snapshot signature");
 });
 
 test("All 5 newly wired extension slots (overview.kpi, doc.headerAction, sidebar.headerAction, agent.tool, canvas.layout) evaluate end-to-end", async () => {

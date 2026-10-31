@@ -56,7 +56,7 @@ Plugins register capabilities against formal slot contracts via `PluginContext` 
 
 ## 4. Performance
 
-- **Snapshot memoization**: `computeSnapshotStructuralHash` (FNV-1a over nodes, edges and vault files) keys the decorator / card-chip caches, so the 120fps canvas loop hits the cache until the graph actually changes.
+- **Snapshot memoization**: `computeSnapshotStructuralHash` (FNV-1a over nodes, edges and vault files) keys the decorator / card-chip caches, so the 120fps canvas loop hits the cache until the graph actually changes. The hash walks the whole scene, so render loops validate it once per pass with `createNodeDecoratorResolver()` and look nodes up through the returned function instead of calling `evaluateNodeDecorators` per node ([PIT-27](../engineering/pitfalls-playbook.md)).
 - **Mounting vs. refresh**: `syncDynamicDomSlots()` mounts containers in `order`; `refreshActiveDynamicPanels()` re-renders only visible panels whose render signature changed, running any cleanup a previous render returned.
 - **Spotlight ownership**: the host tracks which plugin owns the canvas spotlight so one plugin clearing it never wipes another's.
 

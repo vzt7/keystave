@@ -8,7 +8,7 @@ Plugins are **bundled, trusted, in-process modules** compiled into `workbench-bu
 
 | File | Responsibility |
 | :--- | :--- |
-| `pluginContracts.ts` | SDK types, the 15 slot contracts (`PluginSlotKind` / `PluginSlotTypeMap`), bridges, `CORE_STATIC_TABS`, `DisposableStore`, sanitizers, snapshot checksums |
+| `pluginContracts.ts` | SDK types, the 16 slot contracts (`PluginSlotKind` / `PluginSlotTypeMap`), bridges, `CORE_STATIC_TABS`, `DisposableStore`, sanitizers, snapshot checksums |
 | `pluginSlotRegistry.ts` | `PluginSlotRegistry`: one `Map` per slot kind (`slots.map(kind)` read-only view, `slots.entries(kind)` snapshot), service registry, fault-isolated `PluginEventBus` |
 | `pluginHostKernel.ts` | `KeystavePluginHost`: lifecycle state machine, plugin context factory, memoized evaluation hooks, circuit breaker, shortcuts |
 | `pluginPersistenceStore.ts` | Enabled flags (`keystave_plugin_registry_v1 = { enabledMap }`), plugin-scoped KV storage, declarative settings |
@@ -43,6 +43,7 @@ Plugins register capabilities against formal slot contracts via `PluginContext` 
 | `canvas.decorator` | Canvas Node Surface | `ctx.registerCanvasDecorator(ext)`: Evaluates dynamic status badges and outer glowing rings (`evaluateNodeDecorators`, memoized per snapshot). |
 | `canvas.overlay` | 2D / 3D Canvas Scene Pass | `ctx.registerCanvasOverlay(ext)`: Renders custom background or foreground vector visuals (`under-nodes` / `over-nodes`) with unified `projectPoint(wx, wy, wz)` coordinates across 2D and 3D. |
 | `canvas.layout` | `#layout-droplist-menu`, `#settings-layout-select` & `computeTerritoryNodeOffsets` | `ctx.registerLayoutAlgorithm(ext)`: Registers custom 2D/3D spatial layout algorithms (`evaluateLayoutOffsets`), integrated into `getLayoutDisplayLabel`, `#sidebar-settings-summary-pill`, `#settings-layout-select`, `cycleSpatialLayoutAlgorithm`, deferred boot viewport persistence (`pendingPersistedPluginLayoutAlgo`), and automatic `'dag_layered'` fallback on plugin deactivation. |
+| `canvas.style` | 3D canvas style modules ([`canvas-themes.md`](canvas-themes.md) §5) | `ctx.registerCanvasStyle(module)`: Adds an SDF shader module (`backdrop3d`, `territory3d`, `sculpture3d`: a GLSL chunk plus its params) or a `territory_props` painter that canvas themes can name in `modules`. The kernel records the slot entry (key `<slot>:<id>`) and hands the module to the host through `PluginHostEnvironment.registerCanvasStyle`; a rejected module undoes the entry and fails activation. The renderer regenerates its shaders on the next frame and falls back to the built-in modules if a chunk does not compile; deactivation uninstalls the module. |
 | `canvas.toolbar` | Canvas Top Toolbar | `ctx.registerCanvasToolbarItem(ext)`: Tool dropdown entries and quick-trigger actions. |
 | `overview.kpi` | `#project-overview-drawer .proj-kpi-strip` | `ctx.registerOverviewKpi(ext)`: Evaluates and renders interactive KPI cards inside the Project Panorama drawer (`evaluateOverviewKpis`, keyed by `getRegistryVersion()`). |
 | `editor.tokenRule` | CodeMirror 6 Live-Preview | `ctx.registerEditorTokenRule(ext)`: Custom token regex (e.g. `@risk(...)`) dynamically styled as pill widgets (`colorHex` + `refreshDynamicTokensEffect` immediate view dispatch). |

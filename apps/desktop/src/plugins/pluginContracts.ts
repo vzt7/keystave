@@ -1,3 +1,4 @@
+import type { CanvasStyleModule } from "../canvasStyleTypes.ts";
 import { Icons, type IconName } from "../icons.ts";
 import {
   renderShadcnBadgeHtml,
@@ -26,6 +27,7 @@ export type PluginSlotKind =
   | "canvas.cardChip"
   | "canvas.overlay"
   | "canvas.layout"
+  | "canvas.style"
   | "canvas.toolbar"
   | "overview.kpi"
   | "editor.tokenRule"
@@ -422,6 +424,7 @@ export interface PluginSlotTypeMap {
   "canvas.cardChip": CanvasCardActionChipExtension;
   "canvas.overlay": CanvasOverlayExtension;
   "canvas.layout": CanvasLayoutExtension;
+  "canvas.style": CanvasStyleModule;
   "canvas.toolbar": CanvasToolbarItemExtension;
   "overview.kpi": OverviewKpiExtension;
   "editor.tokenRule": EditorTokenRuleExtension;
@@ -597,6 +600,11 @@ export interface PluginContext {
   registerCardActionChip(ext: CanvasCardActionChipExtension): Disposable;
   registerCanvasOverlay(ext: CanvasOverlayExtension): Disposable;
   registerLayoutAlgorithm(ext: CanvasLayoutExtension): Disposable;
+  /**
+   * Adds a canvas style module (an SDF shader module or a territory props painter) that themes can name
+   * in `modules` (`docs/modules/canvas-themes.md` §5.5). Throws on an invalid or duplicate module.
+   */
+  registerCanvasStyle(ext: CanvasStyleModule): Disposable;
   registerCanvasToolbarItem(ext: CanvasToolbarItemExtension): Disposable;
   registerOverviewKpi(ext: OverviewKpiExtension): Disposable;
   registerEditorTokenRule(ext: EditorTokenRuleExtension): Disposable;
@@ -665,6 +673,8 @@ export interface PluginHostEnvironment {
   getSpotlight: () => ReadonlySet<string> | null;
   setViewportDimension: (mode: "2d" | "2.5d" | "3d") => void;
   setLayoutAlgorithm: (algoId: string) => void;
+  /** Installs a `canvas.style` module and returns its uninstall function; absent in hosts without a canvas. */
+  registerCanvasStyle?: (module: CanvasStyleModule) => () => void;
   openFile: (relPath: string, options?: { line?: number; expandDrawer?: boolean }) => Promise<void>;
   scrollToNode: (nodeId: string) => void;
   replaceActiveFileBody?: (newBodyOrFullMarkdown: string) => boolean;

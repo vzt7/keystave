@@ -2,7 +2,7 @@
 import { sharedSdfStudioRenderer } from "../../sdfStudioRenderer.ts";
 import { wb } from "../core/state.ts";
 import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
-import { type FrameTheme, sdfWorldInputs } from "./theme/frameTheme.ts";
+import { type FrameTheme, sdfStyleInputs } from "./theme/frameTheme.ts";
 import { DEFAULT_CANVAS_THEME_ID, getCanvasTheme } from "./theme/themeRegistry.ts";
 
 export { lerpHexColor } from "./theme/themeColor.ts";
@@ -74,7 +74,7 @@ export function drawScreenBackdrop(
       panX: wb.panX,
       panY: wb.panY,
       zoom: wb.zoom,
-      ...sdfWorldInputs(frame),
+      ...sdfStyleInputs(frame),
       rig: wb.activeSandboxCameraRig,
       animTick,
       slabs: [],

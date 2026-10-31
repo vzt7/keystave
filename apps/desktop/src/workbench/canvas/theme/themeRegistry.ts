@@ -1,30 +1,66 @@
 // Lookup of canvas themes by id. Every theme id the HUD knows about comes from here: the built-ins
 // until the first snapshot, then the host's catalog (built-ins plus the vault's `.keystave/themes/`).
-import { NODE_MESH_FAMILY_IDS } from "../../../meshes3d.ts";
-import { SDF_WORLD_IDS } from "../../../sdfStudioRenderer.ts";
 import { BUILTIN_CANVAS_THEMES } from "./builtinThemes.generated.ts";
-import {
-  type CanvasThemeCatalogSnapshot,
-  type CanvasThemeDiagnostic,
-  type CanvasThemeManifest,
-  type CanvasThemeModules,
-  TERRITORY_PROPS_IDS,
+import { type CanvasStyleSlot, getCanvasStyleRevision, listCanvasStyleModuleIds } from "./styleRegistry.ts";
+import type {
+  CanvasThemeCatalogSnapshot,
+  CanvasThemeDiagnostic,
+  CanvasThemeManifest,
+  CanvasThemeModules,
 } from "./themeTypes.ts";
 
 export const DEFAULT_CANVAS_THEME_ID = BUILTIN_CANVAS_THEMES[0].id;
 
-const KNOWN_MODULES: { readonly [Slot in keyof CanvasThemeModules]: readonly string[] } = {
-  sdf_world: SDF_WORLD_IDS,
-  mesh_family: NODE_MESH_FAMILY_IDS,
-  territory_props: TERRITORY_PROPS_IDS,
-};
+const MODULE_SLOTS: readonly CanvasStyleSlot[] = [
+  "backdrop3d",
+  "territory3d",
+  "sculpture3d",
+  "mesh_family",
+  "territory_props",
+];
 
+/** The host's catalog as received; `null` until the first snapshot (the built-ins stand in). */
+let hostCatalog: CanvasThemeCatalogSnapshot | null = null;
+let catalogRevision = "";
 let catalogThemes: readonly CanvasThemeManifest[] = BUILTIN_CANVAS_THEMES;
 let catalogDiagnostics: readonly CanvasThemeDiagnostic[] = [];
-let catalogRevision = "";
+/** Style registry revision the module checks last ran against (a plugin may add modules later). */
+let checkedStyleRevision = "";
+
+/**
+ * Re-checks module ids whenever the style registry changed: an id this build does not have falls back to
+ * the default theme's module (else the slot's first module) and adds a warning.
+ */
+function ensureModulesChecked() {
+  const styleRevision = getCanvasStyleRevision();
+  if (styleRevision === checkedStyleRevision) return;
+  checkedStyleRevision = styleRevision;
+  const themes = hostCatalog?.themes ?? BUILTIN_CANVAS_THEMES;
+  const defaultModules = (themes.find((theme) => theme.id === DEFAULT_CANVAS_THEME_ID) ?? BUILTIN_CANVAS_THEMES[0])
+    .modules;
+  const hudDiagnostics: CanvasThemeDiagnostic[] = [];
+  catalogThemes = themes.map((theme) => {
+    const modules: Record<string, string> = { ...theme.modules };
+    for (const slot of MODULE_SLOTS) {
+      const known = listCanvasStyleModuleIds(slot);
+      if (known.includes(modules[slot])) continue;
+      const fallback = known.includes(defaultModules[slot]) ? defaultModules[slot] : known[0];
+      hudDiagnostics.push({
+        theme_id: theme.id,
+        file: "",
+        level: "warning",
+        message: `module \`${slot}: ${modules[slot]}\` is not available in this build; using \`${fallback}\``,
+      });
+      modules[slot] = fallback;
+    }
+    return { ...theme, modules: modules as unknown as CanvasThemeModules };
+  });
+  catalogDiagnostics = [...(hostCatalog?.diagnostics ?? []), ...hudDiagnostics];
+}
 
 /** The theme with this id, or the default theme for an unknown or missing id. */
 export function getCanvasTheme(id: string | null | undefined): CanvasThemeManifest {
+  ensureModulesChecked();
   return (
     catalogThemes.find((theme) => theme.id === id) ??
     catalogThemes.find((theme) => theme.id === DEFAULT_CANVAS_THEME_ID) ??
@@ -34,11 +70,13 @@ export function getCanvasTheme(id: string | null | undefined): CanvasThemeManife
 
 /** All themes in toolbar and cycle order. */
 export function listCanvasThemes(): readonly CanvasThemeManifest[] {
+  ensureModulesChecked();
   return catalogThemes;
 }
 
 /** Load diagnostics from the host plus module ids this HUD does not have. */
 export function getCanvasThemeDiagnostics(): readonly CanvasThemeDiagnostic[] {
+  ensureModulesChecked();
   return catalogDiagnostics;
 }
 
@@ -49,32 +87,13 @@ export function nextCanvasThemeId(currentId: string | null | undefined): string 
   return themes[(index + 1) % themes.length].id;
 }
 
-/**
- * Installs the snapshot's `canvas_theme_catalog`. A module id this HUD does not have falls back to
- * the default theme's module and adds a warning. Returns `false` when the revision is unchanged.
- */
+/** Installs the snapshot's `canvas_theme_catalog`. Returns `false` when the revision is unchanged. */
 export function applyCanvasThemeCatalog(catalog: CanvasThemeCatalogSnapshot | null | undefined): boolean {
   if (!catalog || !Array.isArray(catalog.themes) || catalog.themes.length === 0) return false;
   if (catalog.revision === catalogRevision) return false;
-  const fallbackModules = (
-    catalog.themes.find((theme) => theme.id === DEFAULT_CANVAS_THEME_ID) ?? BUILTIN_CANVAS_THEMES[0]
-  ).modules;
-  const hudDiagnostics: CanvasThemeDiagnostic[] = [];
-  catalogThemes = catalog.themes.map((theme) => {
-    const modules = { ...theme.modules };
-    for (const slot of Object.keys(KNOWN_MODULES) as Array<keyof CanvasThemeModules>) {
-      if (KNOWN_MODULES[slot].includes(modules[slot])) continue;
-      hudDiagnostics.push({
-        theme_id: theme.id,
-        file: "",
-        level: "warning",
-        message: `module \`${slot}: ${modules[slot]}\` is not available in this build; using \`${fallbackModules[slot]}\``,
-      });
-      Object.assign(modules, { [slot]: fallbackModules[slot] });
-    }
-    return { ...theme, modules };
-  });
-  catalogDiagnostics = [...(catalog.diagnostics ?? []), ...hudDiagnostics];
+  hostCatalog = catalog;
   catalogRevision = catalog.revision;
+  checkedStyleRevision = "";
+  ensureModulesChecked();
   return true;
 }

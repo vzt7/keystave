@@ -16,7 +16,9 @@ tokens:
   caption.pillFill: "rgba(10, 15, 32, 0.84)"
   caption.pillStroke: null
 modules:
-  sdf_world: cosmos
+  backdrop3d: starchart
+  territory3d: indigo
+  sculpture3d: orrery
   mesh_family: plaster
   territory_props: astrolabe
 fx:

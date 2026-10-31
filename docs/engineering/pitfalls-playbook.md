@@ -172,3 +172,9 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   - Route 2D edges through `resolveObstacleAware2DSplineMemoized` ([`edgeSplines.ts`](../../apps/desktop/src/workbench/canvas/edgeSplines.ts), `edgeSplineSolveCache2D`): once a route is settled (eased offsets reached it and re-solving returns it again) it re-solves only when `computeEdgeRouteSignature2D` changes (0.5px-quantized endpoints, fan offsets, sides, algorithm, and obstacles inside the edge's routing window), so a settled graph spends no time routing and a hover lift only re-routes nearby edges.
   - Warm the dimension that is not on screen in idle time (`scheduleInactiveViewDimensionPrewarm`, [`dimensionPrewarm.ts`](../../apps/desktop/src/workbench/canvas/dimensionPrewarm.ts)) after every snapshot apply and layout-algorithm change.
   - Never compute a value that depends on the whole scene inside a per-node or per-edge loop of the frame loop; hoist it to once per frame or memoize it behind a cheap signature.
+
+### [PIT-28] Canvas ground missing in the desktop window (assumed native wgpu underlay)
+- **Cause**: `drawScreenBackdrop` and `renderSandboxGpuBase3D` skipped their ground under Tauri (`isNativeTauriWindow()`), assuming a native wgpu surface was rendered behind a transparent webview. The host never presents one (the window is opaque and `present_to_surface_view` has no caller), so the desktop canvas showed `.obsidian-graph-pane`'s flat `#070709` in every theme: no SDF world floor in 3D, and a different 2D ground than the browser build.
+- **Fix**:
+  - Both canvas passes always paint their own ground; `workbench.test.ts` ("Canvas backdrop paints the theme ground inside the Tauri window") fails if any file under `workbench/canvas/` references `isNativeTauriWindow`.
+  - Only add an underlay assumption together with the host code that presents the surface, and test both.

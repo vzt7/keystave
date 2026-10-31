@@ -3434,6 +3434,54 @@ test("What-If swimlane title drag, promote/discard confirmation popover, and und
   assert.ok(INDEX_HTML.includes('id="whatif-confirm-popover"'));
 });
 
+test("Canvas backdrop paints the theme ground inside the Tauri window", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const { drawScreenBackdrop } = await import("./workbench/canvas/drawPrimitives.ts");
+
+  // The desktop host never presents a native wgpu surface behind the webview, so no canvas pass
+  // may skip its ground on the assumption that one exists (PIT-28).
+  const canvasDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), "./workbench/canvas");
+  for (const file of fs.readdirSync(canvasDir, { recursive: true }).map(String)) {
+    if (!file.endsWith(".ts")) continue;
+    const source = fs.readFileSync(path.resolve(canvasDir, file), "utf8");
+    assert.ok(!source.includes("isNativeTauriWindow"), `${file} must not gate drawing on the Tauri window`);
+  }
+
+  const recordBackdrop = (theme: string, mode: "2d" | "3d") => {
+    const calls: string[] = [];
+    let fillStyle = "";
+    const ctx = {
+      canvas: { width: 800, height: 600 },
+      get fillStyle() {
+        return fillStyle;
+      },
+      set fillStyle(value: string) {
+        fillStyle = value;
+      },
+      clearRect: (x: number, y: number, w: number, h: number) => calls.push(`clear ${x},${y},${w},${h}`),
+      fillRect: (x: number, y: number, w: number, h: number) => calls.push(`fill ${fillStyle} ${x},${y},${w},${h}`),
+    } as unknown as CanvasRenderingContext2D;
+    drawScreenBackdrop(ctx, 800, 600, theme, mode, 0);
+    return calls;
+  };
+
+  const globals = globalThis as { window?: unknown };
+  const previousWindow = globals.window;
+  globals.window = { __TAURI_INTERNALS__: { invoke: async () => ({}) }, devicePixelRatio: 1 };
+  try {
+    const ground3d = recordBackdrop("glass", "3d");
+    assert.ok(!ground3d.some((call) => call.startsWith("clear")), "3D ground must not be cleared to the pane");
+    assert.equal(ground3d[0], "fill #081020 0,0,800,600");
+
+    const ground2d = recordBackdrop("glass", "2d");
+    assert.ok(!ground2d.some((call) => call.startsWith("clear")), "2D ground must not be cleared to the pane");
+    assert.equal(ground2d[0], "fill #090B12 0,0,800,600");
+  } finally {
+    globals.window = previousWindow;
+  }
+});
+
 test("Four-theme node & edge color unification and subdued territory corner props", async () => {
   const {
     computeTerritoryCornerPropAlpha,

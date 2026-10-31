@@ -86,9 +86,7 @@ export function applyPersistedCanvasViewportState(
       1.0,
     );
   }
-  wb.transitionOutgoingPanX = wb.panX;
-  wb.transitionOutgoingPanY = wb.panY;
-  wb.transitionOutgoingZoom = wb.zoom;
+  wb.dimensionMorphPlan = null;
   if (
     state.viewPreset === "2d_workflow" ||
     state.viewPreset === "3d_iso" ||

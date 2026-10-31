@@ -2,8 +2,13 @@
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { resetCameraViewAndFit } from "../canvas/cameraFocus.ts";
 import { resetCustomDraggedPositions } from "../canvas/customPositions.ts";
+import { buildDimensionMorphPlan, resolveDimensionMorphCamera } from "../canvas/dimensionMorph.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "../canvas/dimensionPrewarm.ts";
-import { computeSceneTargetWorldBounds, resolveSettledCanvasViewportMetrics } from "../canvas/sceneBounds.ts";
+import {
+  collectDeterministicSceneWorldGeometry,
+  computeSceneTargetWorldBounds,
+  resolveSettledCanvasViewportMetrics,
+} from "../canvas/sceneBounds.ts";
 import { stepViewDimensionTransition } from "../canvas/viewDimension.ts";
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
 import { showToast } from "../core/dom.ts";
@@ -59,6 +64,115 @@ export function cycleVisualTheme() {
 }
 
 
+/** Re-anchors the pan so the relative scene focus at the viewport center is kept across 2D <-> 3D. */
+function reanchorPanAcrossDimensions(
+  prevMode: "2d" | "3d",
+  center: { x: number; y: number },
+  aspect: number,
+) {
+  if (!wb.SNAP?.scene) return;
+  const prevBounds = computeSceneTargetWorldBounds(prevMode, wb.cameraYaw, wb.cameraPitch, aspect);
+  const nextBounds = computeSceneTargetWorldBounds(
+    wb.activeViewMode,
+    wb.targetCameraYaw,
+    wb.targetCameraPitch,
+    aspect,
+  );
+  const prevSpanX = Math.max(240, prevBounds.maxX - prevBounds.minX);
+  const prevSpanY = Math.max(200, prevBounds.maxY - prevBounds.minY);
+  const nextSpanX = Math.max(240, nextBounds.maxX - nextBounds.minX);
+  const nextSpanY = Math.max(200, nextBounds.maxY - nextBounds.minY);
+  const relX = ((center.x - wb.targetPanX) / wb.targetZoom - prevBounds.centerX) / prevSpanX;
+  const relY = ((center.y - wb.targetPanY) / wb.targetZoom - prevBounds.centerY) / prevSpanY;
+  wb.targetPanX = center.x - (nextBounds.centerX + relX * nextSpanX) * wb.targetZoom;
+  wb.targetPanY = center.y - (nextBounds.centerY + relY * nextSpanY) * wb.targetZoom;
+}
+
+/**
+ * Starts the 2D <-> 3D morph (`dimensionMorph.ts`): re-anchors the incoming view, then plans the
+ * overhead start camera, the ground point pinned to the viewport center and each node's start
+ * position under its 2D card. A mid-flight reversal keeps the running plan, so both layers
+ * continue from the frame on screen.
+ */
+function beginViewDimensionMorph(prevMode: "2d" | "3d") {
+  const nextMode = wb.activeViewMode;
+  const running = wb.viewDimTransitionState;
+  const runningPlan = wb.dimensionMorphPlan;
+  if (running.isTransitioning && running.fromMode === nextMode && runningPlan) {
+    if (nextMode === "2d") {
+      wb.zoom = runningPlan.zoom;
+      wb.targetZoom = runningPlan.zoom;
+      wb.panX = runningPlan.pan2D.x;
+      wb.panY = runningPlan.pan2D.y;
+      wb.targetPanX = wb.panX;
+      wb.targetPanY = wb.panY;
+    }
+  } else {
+    // Both layers share one settled zoom and pan for the whole morph
+    wb.zoom = wb.targetZoom;
+    wb.logZoomVelocity = 0;
+    wb.panX = wb.targetPanX;
+    wb.panY = wb.targetPanY;
+    const prevPan = { x: wb.panX, y: wb.panY };
+    const vp = resolveSettledCanvasViewportMetrics();
+    const vw = vp.width > 80 ? vp.width : 1280;
+    const vh = vp.unobstructedHeight > 80 ? vp.unobstructedHeight : 800;
+    const center = { x: vw * 0.5, y: vh * 0.5 };
+    reanchorPanAcrossDimensions(prevMode, center, vw / Math.max(1, vh));
+
+    const into3D = nextMode === "3d";
+    const pan3D = into3D ? { x: wb.targetPanX, y: wb.targetPanY } : prevPan;
+    const endYaw = into3D ? wb.targetCameraYaw : wb.cameraYaw;
+    const endPitch = into3D ? wb.targetCameraPitch : wb.cameraPitch;
+    const endRig = new KeystaveCameraRig3D({
+      yaw: endYaw,
+      pitch: endPitch,
+      lookAtX: wb.activeSandboxLookAtX,
+      lookAtY: wb.activeSandboxLookAtY,
+      orthoBlend: 0.42,
+    });
+    const anchorGround = endRig.unprojectPointToGround(
+      (center.x - pan3D.x) / wb.zoom,
+      (center.y - pan3D.y) / wb.zoom,
+    );
+    const cards2D = collectDeterministicSceneWorldGeometry({ mode: "2d" })?.nodes ?? [];
+    wb.dimensionMorphPlan = buildDimensionMorphPlan({
+      zoom: wb.zoom,
+      pan2D: into3D ? prevPan : { x: wb.targetPanX, y: wb.targetPanY },
+      anchor: { wx: anchorGround.wx, wy: anchorGround.wy, screenX: center.x, screenY: center.y },
+      lookAtX: wb.activeSandboxLookAtX,
+      lookAtY: wb.activeSandboxLookAtY,
+      endYaw,
+      endPitch,
+      cards: cards2D.map((entry) => ({
+        key: `${entry.cleanId}::${entry.node.branch_id}`,
+        wx: entry.wx,
+        wy: entry.wy,
+      })),
+    });
+    if (!into3D) {
+      wb.panX = wb.targetPanX;
+      wb.panY = wb.targetPanY;
+    }
+  }
+  wb.panVelX = 0;
+  wb.panVelY = 0;
+
+  wb.viewDimTransitionState = stepViewDimensionTransition(running, nextMode, 0.0);
+  wb.modeMorph = wb.viewDimTransitionState.sandboxMorph;
+  if (nextMode === "3d" && wb.dimensionMorphPlan) {
+    // The live 3D camera starts overhead; the frame loop drives it from the plan until settled
+    const start = resolveDimensionMorphCamera(wb.dimensionMorphPlan, wb.modeMorph);
+    wb.cameraYaw = start.yaw;
+    wb.cameraPitch = start.pitch;
+    wb.activeSandboxCameraRig = start.rig;
+    wb.panX = start.panX;
+    wb.panY = start.panY;
+    wb.targetPanX = start.panX;
+    wb.targetPanY = start.panY;
+  }
+}
+
 export function applyViewPreset(preset: ViewPresetId, announce = true) {
   const prevMode = wb.activeViewMode;
   wb.activeViewPreset = preset;
@@ -87,72 +201,9 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
     }
   }
 
-  // Trigger Option C Stage Depth Zoom-Through & Crossfade Transition (`景深缩放穿云过渡`) when switching 2D ⇄ 3D
   if (prevMode !== wb.activeViewMode) {
     wb.pluginHost?.emitCameraDimensionChange(wb.activeViewMode);
-    wb.transitionOutgoingPanX = wb.panX;
-    wb.transitionOutgoingPanY = wb.panY;
-    wb.transitionOutgoingZoom = wb.zoom;
-    wb.transitionOutgoingRig = wb.activeSandboxCameraRig;
-
-    if (wb.activeViewMode === "3d") {
-      // Enter 3D directly at target azimuth with a subtle vertical depth settle
-      wb.cameraYaw = wb.targetCameraYaw;
-      wb.cameraPitch = Math.min(0.9, wb.targetCameraPitch + 0.06);
-      wb.activeSandboxCameraRig = new KeystaveCameraRig3D({
-        yaw: wb.cameraYaw,
-        pitch: wb.cameraPitch,
-        lookAtX: wb.activeSandboxLookAtX,
-        lookAtY: wb.activeSandboxLookAtY,
-        orthoBlend: 0.42,
-      });
-    }
-
-    // Re-anchor pan so the relative scene focus at the viewport center stays locked across 2D ⇄ 3D
-    if (wb.SNAP && wb.SNAP.scene) {
-      const vp = resolveSettledCanvasViewportMetrics();
-      const vw = vp.width > 80 ? vp.width : 1280;
-      const vh = vp.unobstructedHeight > 80 ? vp.unobstructedHeight : 800;
-      const visCenterX = vw * 0.5;
-      const visCenterY = vh * 0.5;
-      const aspect = vw / Math.max(1, vh);
-      const prevBounds = computeSceneTargetWorldBounds(
-        prevMode,
-        wb.cameraYaw,
-        wb.cameraPitch,
-        aspect,
-      );
-      const nextBounds = computeSceneTargetWorldBounds(
-        wb.activeViewMode,
-        wb.targetCameraYaw,
-        wb.targetCameraPitch,
-        aspect,
-      );
-      const prevSpanX = Math.max(240, prevBounds.maxX - prevBounds.minX);
-      const prevSpanY = Math.max(200, prevBounds.maxY - prevBounds.minY);
-      const nextSpanX = Math.max(240, nextBounds.maxX - nextBounds.minX);
-      const nextSpanY = Math.max(200, nextBounds.maxY - nextBounds.minY);
-      const prevFocusWx = (visCenterX - wb.targetPanX) / wb.targetZoom;
-      const prevFocusWy = (visCenterY - wb.targetPanY) / wb.targetZoom;
-      const relX = (prevFocusWx - prevBounds.centerX) / prevSpanX;
-      const relY = (prevFocusWy - prevBounds.centerY) / prevSpanY;
-      const nextFocusWx = nextBounds.centerX + relX * nextSpanX;
-      const nextFocusWy = nextBounds.centerY + relY * nextSpanY;
-      wb.targetPanX = visCenterX - nextFocusWx * wb.targetZoom;
-      wb.targetPanY = visCenterY - nextFocusWy * wb.targetZoom;
-      wb.panX = wb.targetPanX;
-      wb.panY = wb.targetPanY;
-      wb.panVelX = 0;
-      wb.panVelY = 0;
-    }
-
-    wb.viewDimTransitionState = stepViewDimensionTransition(
-      wb.viewDimTransitionState,
-      wb.activeViewMode,
-      0.0,
-      0.3,
-    );
-    wb.modeMorph = wb.activeViewMode === "3d" ? wb.viewDimTransitionState.toAlpha : 1.0 - wb.viewDimTransitionState.toAlpha;
+    beginViewDimensionMorph(prevMode);
   }
 
   wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.78);

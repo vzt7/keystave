@@ -358,14 +358,17 @@ export function placeSandboxNodes3D(
     const targetWy = customPos ? customPos.wy : tinfo.originY + offset.dy;
     const isBeingDragged =
       activelyDraggedNodeId === cleanId || activelyDraggedTerritoryId === territoryKey;
+    // A 2D <-> 3D morph owns node motion: snap the layout lerp and blend from the node's spot under its 2D card
+    const morphFrame = wb.dimensionMorphFrame;
     const smoothPos = getInterpolatedNodeWorldPos(
       `3d::${cleanId}::${n.branch_id}`,
       targetWx,
       targetWy,
-      isBeingDragged,
+      isBeingDragged || morphFrame !== null,
     );
-    const wx = smoothPos.wx;
-    const wy = smoothPos.wy;
+    const planPos = morphFrame?.planNodePositions.get(`${cleanId}::${n.branch_id}`);
+    const wx = planPos ? planPos.wx + (smoothPos.wx - planPos.wx) * morphFrame!.mix : smoothPos.wx;
+    const wy = planPos ? planPos.wy + (smoothPos.wy - planPos.wy) * morphFrame!.mix : smoothPos.wy;
     const wz = nextLift + slicePulseLift + entranceLift;
 
     const weightProfile = nodeWeightsMap.get(cleanId);

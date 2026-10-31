@@ -70,7 +70,9 @@ export function layoutSandboxTerritories3D(
       bnd.minY,
       bnd.maxX,
       bnd.maxY,
-      activelyDraggedTerritoryId === tid || Boolean(activelyDraggedNodeId),
+      activelyDraggedTerritoryId === tid ||
+        Boolean(activelyDraggedNodeId) ||
+        wb.dimensionMorphFrame !== null,
     );
     const clampedMaxX = Math.max(smoothBnd.minX + 220, smoothBnd.maxX);
     const clampedMaxY = Math.max(smoothBnd.minY + 160, smoothBnd.maxY);

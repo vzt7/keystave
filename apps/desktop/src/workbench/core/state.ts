@@ -26,6 +26,7 @@ import type {
   WorldTerritoryHitBox,
   WorldWhatIfChipHitBox,
 } from "../canvas/canvasTypes.ts";
+import type { DimensionMorphPlan } from "../canvas/dimensionMorph.ts";
 import { evaluateViewDimensionTransitionMetrics, type ViewDimensionTransitionState } from "../canvas/viewDimension.ts";
 import { DRAWER_DEFAULT_WIDTH, type RightDrawerOpenState } from "../drawer/drawerModel.ts";
 import type { CanonicalSpatialLayoutCacheEntry } from "../layout/layoutTypes.ts";
@@ -85,17 +86,18 @@ export class WorkbenchState {
 
   nodeTemporalStateMap = new Map<string, NodeTemporalTransitionState>();
 
-  // ── 3D Isometric Low-Poly Sandbox vs. 2D Workflow UX + Unified View Presets & Stage Zoom-Through Transition ──
+  // ── 3D Isometric Low-Poly Sandbox vs. 2D Workflow UX + Unified View Presets & 2D <-> 3D Morph ──
   activeViewMode: "2d" | "3d" = "3d";
   activeViewPreset: ViewPresetId = "3d_iso";
   modeMorph = 1.0;
 
   viewDimTransitionState: ViewDimensionTransitionState =
     evaluateViewDimensionTransitionMetrics("3d", "3d", 1.0);
-  transitionOutgoingPanX = 54;
-  transitionOutgoingPanY = 38;
-  transitionOutgoingZoom = 0.92;
-  transitionOutgoingRig: KeystaveCameraRig3D | null = null;
+  /** Geometry of the running 2D <-> 3D morph; kept across a mid-flight reversal. */
+  dimensionMorphPlan: DimensionMorphPlan | null = null;
+  /** Set by the frame loop only while it renders the 3D layer of a morph. */
+  dimensionMorphFrame: { planNodePositions: DimensionMorphPlan["planNodePositions"]; mix: number } | null =
+    null;
   canvasScope: CanvasDocScopeMode = "project";
   showProjectOverviewDrawer = false;
   overviewHoverCloseTimer: ReturnType<typeof setTimeout> | null = null;

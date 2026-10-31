@@ -5,15 +5,26 @@ import {
   type ZoomDampingSpringState,
 } from "../../cameraRig3d.ts";
 import { wb } from "../core/state.ts";
+import { resolveDimensionMorphCamera } from "./dimensionMorph.ts";
 import { drawScreenBackdrop, stepThemeTransition } from "./drawPrimitives.ts";
 import type { CanvasPointerState } from "./interaction/pointerState.ts";
 import { render2DWorkflowScene } from "./render2d.ts";
 import { render3DIsometricSandboxScene } from "./render3d.ts";
 import { getVisibleCanvasCenterX } from "./sceneBounds.ts";
-import { computeZoomThroughLayerTransform, stepViewDimensionTransition } from "./viewDimension.ts";
+import { stepViewDimensionTransition } from "./viewDimension.ts";
 
 let offscreenTransitionCanvas: HTMLCanvasElement | null = null;
 let offscreenTransitionCtx: CanvasRenderingContext2D | null = null;
+
+function clearRenderedHitBoxes() {
+  wb.renderedNodeHitBoxes = [];
+  wb.renderedSourceChipHitBoxes = [];
+  wb.renderedWhatIfChipHitBoxes = [];
+  wb.renderedPluginChipHitBoxes = [];
+  wb.renderedCardRelationHitBoxes = [];
+  wb.renderedSwimlaneHeaderHitBoxes = [];
+  wb.renderedTerritoryHitBoxes = [];
+}
 
 /** Starts the requestAnimationFrame loop that advances the camera and renders the 2D / 3D scene. */
 export function startCanvasFrameLoop(
@@ -96,25 +107,61 @@ export function startCanvasFrameLoop(
       }
     }
 
+    // While a 2D <-> 3D morph runs, its plan owns the 3D camera (overhead -> 3D pose, anchor pinned)
+    wb.viewDimTransitionState = stepViewDimensionTransition(
+      wb.viewDimTransitionState,
+      wb.activeViewMode,
+      dt,
+    );
+    const dimTransition = wb.viewDimTransitionState;
+    wb.modeMorph = dimTransition.sandboxMorph;
+    if (!dimTransition.isTransitioning) {
+      wb.dimensionMorphPlan = null;
+    }
+    const morphPlan = wb.dimensionMorphPlan;
+    const morphCamera = morphPlan
+      ? resolveDimensionMorphCamera(morphPlan, dimTransition.sandboxMorph, w / Math.max(1, h))
+      : null;
+    const isMorphDrivingCamera = morphCamera !== null && wb.activeViewMode === "3d";
+    if (isMorphDrivingCamera) {
+      wb.zoom = morphPlan!.zoom;
+      wb.targetZoom = morphPlan!.zoom;
+      wb.logZoomVelocity = 0;
+      wb.panX = morphCamera.panX;
+      wb.panY = morphCamera.panY;
+      wb.targetPanX = morphCamera.panX;
+      wb.targetPanY = morphCamera.panY;
+      wb.panVelX = 0;
+      wb.panVelY = 0;
+    }
+
     // Step camera orbit yaw/pitch and keep the locked 3D pivot (selected node or viewport center) anchored at 0.00px drift
     const prevYaw = wb.cameraYaw;
     const prevPitch = wb.cameraPitch;
     const orbitAlpha = 1 - Math.exp(-10.5 * dt);
-    wb.cameraYaw += (wb.targetCameraYaw - wb.cameraYaw) * orbitAlpha;
-    wb.cameraPitch += (wb.targetCameraPitch - wb.cameraPitch) * orbitAlpha;
+    wb.cameraYaw = isMorphDrivingCamera
+      ? morphCamera.yaw
+      : wb.cameraYaw + (wb.targetCameraYaw - wb.cameraYaw) * orbitAlpha;
+    wb.cameraPitch = isMorphDrivingCamera
+      ? morphCamera.pitch
+      : wb.cameraPitch + (wb.targetCameraPitch - wb.cameraPitch) * orbitAlpha;
 
-    const nextRig = new KeystaveCameraRig3D({
-      yaw: wb.cameraYaw,
-      pitch: wb.cameraPitch,
-      lookAtX: wb.activeSandboxLookAtX,
-      lookAtY: wb.activeSandboxLookAtY,
-      orthoBlend: 0.42,
-      aspectRatio: w / Math.max(1, h),
-    });
+    const nextRig = isMorphDrivingCamera
+      ? morphCamera.rig
+      : new KeystaveCameraRig3D({
+          yaw: wb.cameraYaw,
+          pitch: wb.cameraPitch,
+          lookAtX: wb.activeSandboxLookAtX,
+          lookAtY: wb.activeSandboxLookAtY,
+          orthoBlend: 0.42,
+          aspectRatio: w / Math.max(1, h),
+        });
 
     const isOrbitMoving =
       Math.abs(wb.cameraYaw - prevYaw) > 1e-6 || Math.abs(wb.cameraPitch - prevPitch) > 1e-6;
-    if (wb.activeViewMode === "3d" && isOrbitMoving && !wb.isCameraResettingOrbit) {
+    if (isMorphDrivingCamera) {
+      wb.orbitPivotLock = null;
+    } else if (wb.activeViewMode === "3d" && isOrbitMoving && !wb.isCameraResettingOrbit) {
       if (wb.orbitPivotLock) {
         const nextProj = nextRig.projectPoint(
           wb.orbitPivotLock.wx,
@@ -160,17 +207,6 @@ export function startCanvasFrameLoop(
       wb.isCameraResettingOrbit = false;
     }
     wb.activeSandboxCameraRig = nextRig;
-
-    wb.viewDimTransitionState = stepViewDimensionTransition(
-      wb.viewDimTransitionState,
-      wb.activeViewMode,
-      dt,
-      0.3,
-    );
-    wb.modeMorph =
-      wb.activeViewMode === "3d"
-        ? wb.viewDimTransitionState.toAlpha
-        : 1.0 - wb.viewDimTransitionState.toAlpha;
     wb.lastFrameDt = dt;
 
     const rawTheme = wb.SNAP?.active_theme_id ?? "maquette";
@@ -192,6 +228,10 @@ export function startCanvasFrameLoop(
       wb.panY = layerPanY;
       wb.zoom = layerZoom;
       wb.activeSandboxCameraRig = layerRig;
+      wb.dimensionMorphFrame =
+        mode === "3d" && morphPlan
+          ? { planNodePositions: morphPlan.planNodePositions, mix: dimTransition.sandboxMorph }
+          : null;
       try {
         targetCtx.save();
         targetCtx.scale(dpr, dpr);
@@ -229,42 +269,49 @@ export function startCanvasFrameLoop(
         wb.panY = savedPanY;
         wb.zoom = savedZoom;
         wb.activeSandboxCameraRig = savedRig;
+        wb.dimensionMorphFrame = null;
       }
     };
 
-    if (
-      wb.viewDimTransitionState.isTransitioning &&
-      wb.viewDimTransitionState.fromMode !== wb.viewDimTransitionState.toMode
-    ) {
-      // Option C: Stage Depth Zoom-Through & Crossfade Transition (`景深缩放穿云过渡`)
-      const outXf = computeZoomThroughLayerTransform(
-        wb.transitionOutgoingPanX,
-        wb.transitionOutgoingPanY,
-        wb.transitionOutgoingZoom,
-        visCenterX,
-        visCenterY,
-        wb.viewDimTransitionState.fromScale,
-      );
-      const inXf = computeZoomThroughLayerTransform(
-        wb.panX,
-        wb.panY,
-        wb.zoom,
-        visCenterX,
-        visCenterY,
-        wb.viewDimTransitionState.toScale,
-      );
+    // The layer of the active mode renders from the live camera; the other one from the morph plan
+    const renderTransitionLayer = (targetCtx: CanvasRenderingContext2D, mode: "2d" | "3d") => {
+      if (mode === wb.activeViewMode || !morphPlan) {
+        renderModeLayerToCtx(targetCtx, mode, wb.panX, wb.panY, wb.zoom, wb.activeSandboxCameraRig);
+      } else if (mode === "3d" && morphCamera) {
+        renderModeLayerToCtx(
+          targetCtx,
+          mode,
+          morphCamera.panX,
+          morphCamera.panY,
+          morphPlan.zoom,
+          morphCamera.rig,
+        );
+      } else {
+        renderModeLayerToCtx(
+          targetCtx,
+          mode,
+          morphPlan.pan2D.x,
+          morphPlan.pan2D.y,
+          morphPlan.zoom,
+          wb.activeSandboxCameraRig,
+        );
+      }
+    };
 
-      // 1. Render receding/ascending outgoing dimension layer onto main canvas
-      renderModeLayerToCtx(
-        ctx!,
-        wb.viewDimTransitionState.fromMode,
-        outXf.panX,
-        outXf.panY,
-        outXf.zoom,
-        wb.transitionOutgoingRig ?? wb.activeSandboxCameraRig,
-      );
+    const isDimensionMorphing =
+      dimTransition.isTransitioning && dimTransition.fromMode !== dimTransition.toMode;
+    if (isDimensionMorphing && dimTransition.toAlpha >= 0.999) {
+      // Past the dissolve the incoming layer covers the outgoing one
+      renderTransitionLayer(ctx!, dimTransition.toMode);
+    } else if (isDimensionMorphing && dimTransition.toAlpha <= 0.001) {
+      // Before the dissolve only the outgoing layer is visible; it belongs to the inactive mode,
+      // so its hit boxes would not match the live camera: keep the board inert until the dissolve
+      renderTransitionLayer(ctx!, dimTransition.fromMode);
+      clearRenderedHitBoxes();
+    } else if (isDimensionMorphing) {
+      // Dissolve: outgoing layer on the main canvas, incoming layer composited over it
+      renderTransitionLayer(ctx!, dimTransition.fromMode);
 
-      // 2. Render incoming dimension layer onto offscreen buffer and cross-dissolve on top
       if (!offscreenTransitionCanvas && typeof document !== "undefined") {
         offscreenTransitionCanvas = document.createElement("canvas");
         offscreenTransitionCtx = offscreenTransitionCanvas.getContext("2d");
@@ -281,51 +328,15 @@ export function startCanvasFrameLoop(
         }
         offscreenTransitionCtx.setTransform(1, 0, 0, 1, 0, 0);
         offscreenTransitionCtx.clearRect(0, 0, pxW, pxH);
-        renderModeLayerToCtx(
-          offscreenTransitionCtx,
-          wb.viewDimTransitionState.toMode,
-          inXf.panX,
-          inXf.panY,
-          inXf.zoom,
-          wb.activeSandboxCameraRig,
-        );
+        renderTransitionLayer(offscreenTransitionCtx, dimTransition.toMode);
 
         ctx!.save();
         ctx!.setTransform(1, 0, 0, 1, 0, 0);
-        ctx!.globalAlpha = wb.viewDimTransitionState.toAlpha;
+        ctx!.globalAlpha = dimTransition.toAlpha;
         ctx!.drawImage(offscreenTransitionCanvas, 0, 0);
         ctx!.restore();
       } else {
-        renderModeLayerToCtx(
-          ctx!,
-          wb.viewDimTransitionState.toMode,
-          inXf.panX,
-          inXf.panY,
-          inXf.zoom,
-          wb.activeSandboxCameraRig,
-        );
-      }
-
-      // 3. Subtle radial atmospheric cloud/depth sheen (`穿云景深雾化光晕`) at peak zoom-through
-      if (wb.viewDimTransitionState.cloudVeilAlpha > 0.005) {
-        ctx!.save();
-        ctx!.scale(dpr, dpr);
-        const veilR = Math.hypot(w, h) * 0.62;
-        const grad = ctx!.createRadialGradient(
-          visCenterX,
-          visCenterY,
-          veilR * 0.08,
-          visCenterX,
-          visCenterY,
-          veilR,
-        );
-        const veilA = wb.viewDimTransitionState.cloudVeilAlpha;
-        grad.addColorStop(0.0, `rgba(129, 140, 248, ${(veilA * 0.45).toFixed(3)})`);
-        grad.addColorStop(0.55, `rgba(56, 189, 248, ${(veilA * 0.22).toFixed(3)})`);
-        grad.addColorStop(1.0, `rgba(9, 11, 18, ${(veilA * 0.85).toFixed(3)})`);
-        ctx!.fillStyle = grad;
-        ctx!.fillRect(0, 0, w, h);
-        ctx!.restore();
+        renderTransitionLayer(ctx!, dimTransition.toMode);
       }
     } else {
       renderModeLayerToCtx(ctx!, wb.activeViewMode, wb.panX, wb.panY, wb.zoom, wb.activeSandboxCameraRig);

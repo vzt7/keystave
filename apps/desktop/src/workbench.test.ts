@@ -1435,7 +1435,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     VIEW_PRESET_CYCLE_ORDER,
     evaluateViewDimensionTransitionMetrics,
     stepViewDimensionTransition,
-    computeZoomThroughLayerTransform,
+    VIEW_DIMENSION_TRANSITION_SEC,
     getCurrentViewDimensionTransitionState,
     getCurrentSettledCanvasViewportState,
     applyPersistedCanvasViewportState,
@@ -2247,8 +2247,8 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(cycleViewPresetOrMode(), "3d_top");
   assert.equal(cycleViewPresetOrMode(), "2d_workflow");
 
-  // (j) Option C Stage Depth Zoom-Through & Crossfade Transition (`stepViewDimensionTransition`, `computeZoomThroughLayerTransform`):
-  //     - Switching `2d_workflow -> 3d_iso` starts a `2d -> 3d` zoom-through transition where 2D recedes (`fromScale: 1.0 -> 0.925`) and 3D descends (`toScale: 1.075 -> 1.0`)
+  // (j) 2D <-> 3D morph (`stepViewDimensionTransition`): one time-symmetric `dimensionPhase`
+  //     (0 = 2D blueprint, 1 = settled 3D diorama) drives both directions
   const trStart2dTo3d = getCurrentViewDimensionTransitionState();
   assert.equal(trStart2dTo3d.toMode, "2d");
   applyViewPreset("3d_iso", false);
@@ -2257,43 +2257,40 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(trState.toMode, "3d");
   assert.equal(trState.isTransitioning, true);
   assert.equal(trState.progress, 0);
-  assert.equal(trState.fromScale, 1.0);
-  assert.ok(Math.abs(trState.toScale - 1.075) < 1e-6);
+  assert.equal(trState.dimensionPhase, 0);
+  assert.equal(trState.sandboxAlpha, 0);
+  assert.equal(trState.sandboxMorph, 0);
 
-  // Mid-transition (`progress = 0.5`): energy-conserving cross-dissolve (`fromAlpha + toAlpha === 1.0`), active cloud veil, receding 2D & descending 3D
+  // Cards dissolve into sculptures first (phase 0..0.3); the tilt and node glide run over phase 0.12..1
+  const trDissolved = evaluateViewDimensionTransitionMetrics("2d", "3d", 0.3);
+  assert.equal(trDissolved.sandboxAlpha, 1);
+  assert.ok(trDissolved.sandboxMorph > 0 && trDissolved.sandboxMorph < 0.1);
   const trMid2dTo3d = evaluateViewDimensionTransitionMetrics("2d", "3d", 0.5);
   assert.equal(trMid2dTo3d.isTransitioning, true);
-  assert.ok(trMid2dTo3d.fromScale < 1.0 && trMid2dTo3d.fromScale > 0.925);
-  assert.ok(trMid2dTo3d.toScale < 1.075 && trMid2dTo3d.toScale > 1.0);
   assert.ok(Math.abs(trMid2dTo3d.fromAlpha + trMid2dTo3d.toAlpha - 1.0) < 1e-6);
-  assert.ok(trMid2dTo3d.cloudVeilAlpha > 0.1);
+  assert.ok(trMid2dTo3d.sandboxMorph > 0.2 && trMid2dTo3d.sandboxMorph < 0.6);
 
-  // Mid-flight reversal (`3d -> 2d` triggered at `progress = 0.4` mirrors progress to `0.6` without snapping)
-  const trReversed = stepViewDimensionTransition(
-    evaluateViewDimensionTransitionMetrics("2d", "3d", 0.4),
-    "2d",
-    0,
-    0.3,
-  );
+  // 3D -> 2D plays the same frames backwards: equal phase, equal sandbox alpha and morph
+  const trMid3dTo2d = evaluateViewDimensionTransitionMetrics("3d", "2d", 0.5);
+  assert.equal(trMid3dTo2d.dimensionPhase, 0.5);
+  assert.equal(trMid3dTo2d.sandboxMorph, trMid2dTo3d.sandboxMorph);
+  assert.equal(trMid3dTo2d.toAlpha, 1 - trMid3dTo2d.sandboxAlpha);
+
+  // Mid-flight reversal at progress 0.4 mirrors to 0.6 and keeps the phase on screen (no snap)
+  const trBeforeReversal = evaluateViewDimensionTransitionMetrics("2d", "3d", 0.4);
+  const trReversed = stepViewDimensionTransition(trBeforeReversal, "2d", 0);
   assert.equal(trReversed.fromMode, "3d");
   assert.equal(trReversed.toMode, "2d");
   assert.ok(Math.abs(trReversed.progress - 0.6) < 1e-6);
-  assert.ok(trReversed.fromScale > 1.0);
-  assert.ok(trReversed.toScale < 1.0);
+  assert.ok(Math.abs(trReversed.dimensionPhase - trBeforeReversal.dimensionPhase) < 1e-9);
+  assert.ok(Math.abs(trReversed.sandboxMorph - trBeforeReversal.sandboxMorph) < 1e-9);
 
-  // Viewport-center zoom-through transform keeps the anchor point invariant at `0.00px` drift
-  const xf = computeZoomThroughLayerTransform(-240, 120, 1.2, 640, 400, 1.05);
-  const worldAtAnchorX = (640 - -240) / 1.2;
-  const worldAtAnchorY = (400 - 120) / 1.2;
-  assert.ok(Math.abs(worldAtAnchorX * xf.zoom + xf.panX - 640) < 1e-6);
-  assert.ok(Math.abs(worldAtAnchorY * xf.zoom + xf.panY - 400) < 1e-6);
-
-  // Stepping to completion settles `isTransitioning = false`, `fromScale = 1.0`, `toScale = 1.0`, `cloudVeilAlpha = 0.0`
-  const trSettled = stepViewDimensionTransition(trMid2dTo3d, "3d", 0.2, 0.3);
+  // Stepping to completion settles exactly on the 3D end state
+  const trSettled = stepViewDimensionTransition(trMid2dTo3d, "3d", VIEW_DIMENSION_TRANSITION_SEC);
   assert.equal(trSettled.isTransitioning, false);
   assert.equal(trSettled.progress, 1.0);
-  assert.equal(trSettled.toScale, 1.0);
-  assert.equal(trSettled.cloudVeilAlpha, 0.0);
+  assert.equal(trSettled.sandboxMorph, 1.0);
+  assert.equal(trSettled.toAlpha, 1.0);
 
   // (k) Bi-Directional Crossing Minimization & 2D Obstacle-Avoiding Bezier Spline (`computeObstacleAware2DSpline`):
   //     1) Bi-directional barycenter + transpose untangles crossed edges (`#f-top -> #h-top` & `#f-bot -> #h-bot` when `#h-bot` is listed before `#h-top`)
@@ -6096,4 +6093,52 @@ test("2D edge routing memo re-solves only when the edge or a nearby obstacle mov
     assert.equal(next.settled, false);
     assert.deepEqual(next.ctrl, computeObstacleAware2DSpline(changed));
   }
+});
+
+test("2D <-> 3D morph plan pins its anchor and starts every node under its 2D card", async () => {
+  const { buildDimensionMorphPlan, resolveDimensionMorphCamera, PLAN_VIEW_PITCH } = await import("./index.ts");
+  const zoom = 0.8;
+  const pan2D = { x: 120, y: -40 };
+  const anchor = { wx: 900, wy: 500, screenX: 640, screenY: 400 };
+  const cards = [
+    { key: "a::main", wx: 100, wy: 200 },
+    { key: "b::main", wx: 640, wy: 460 },
+    { key: "c::what-if/x", wx: -300, wy: 900 },
+  ];
+  const plan = buildDimensionMorphPlan({
+    zoom,
+    pan2D,
+    anchor,
+    lookAtX: 620,
+    lookAtY: 320,
+    endYaw: -0.14,
+    endPitch: 0.72,
+    cards,
+  });
+
+  // Overhead start: each node's ground position projects onto its 2D card center on screen
+  const overhead = resolveDimensionMorphCamera(plan, 0);
+  assert.equal(overhead.pitch, PLAN_VIEW_PITCH);
+  assert.equal(overhead.yaw, 0);
+  for (const card of cards) {
+    const ground = plan.planNodePositions.get(card.key)!;
+    const p = overhead.rig.projectPoint(ground.wx, ground.wy, 0);
+    assert.ok(Math.abs(p.x * zoom + overhead.panX - ((card.wx + 114) * zoom + pan2D.x)) < 1e-6);
+    assert.ok(Math.abs(p.y * zoom + overhead.panY - ((card.wy + 41) * zoom + pan2D.y)) < 1e-6);
+  }
+
+  // The anchor stays on its screen point through the whole tilt, which ends on the 3D pose
+  for (const morph of [0, 0.25, 0.5, 0.75, 1]) {
+    const cam = resolveDimensionMorphCamera(plan, morph);
+    const a = cam.rig.projectPoint(anchor.wx, anchor.wy, 0);
+    assert.ok(Math.abs(a.x * zoom + cam.panX - anchor.screenX) < 1e-6);
+    assert.ok(Math.abs(a.y * zoom + cam.panY - anchor.screenY) < 1e-6);
+  }
+  const end = resolveDimensionMorphCamera(plan, 1);
+  assert.ok(Math.abs(end.yaw - -0.14) < 1e-12);
+  assert.ok(Math.abs(end.pitch - 0.72) < 1e-12);
+
+  // An orbited end yaw tilts back to the nearest overhead heading instead of spinning around
+  const orbited = resolveDimensionMorphCamera({ ...plan, endYaw: 2 * Math.PI + 0.3 }, 0);
+  assert.ok(Math.abs(orbited.yaw - 2 * Math.PI) < 1e-12);
 });

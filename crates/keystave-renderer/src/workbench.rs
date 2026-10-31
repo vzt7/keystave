@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 use std::time::Instant;
 
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use keystave_core::{
     handle_rpc_value, BranchWhatIfRequest, InvalidateRequest, OverviewResponse, RouterSection,
     SceneLayout, StructurerRouter, UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault,
@@ -326,17 +326,27 @@ impl WorkbenchController {
     }
 
     /// IPC 4: `set_visual_theme({ theme_id: string })`
+    ///
+    /// A changed theme is also stored as `[vault] default_theme` in the primary root, the file
+    /// [`Self::new`] reads, so it survives restarts and project switches. The timings cover the
+    /// switch and its frame, not that write.
     pub fn set_visual_theme(&mut self, theme_id: &str) -> Result<ThemeSwitchTelemetry> {
         let start = Instant::now();
+        let previous_theme_id = self.renderer.theme.id.clone();
         let theme = VisualTheme::load_from_vault(self.vault.root(), theme_id)?;
         let theme_name = theme.name.clone();
         let uniform_apply_micros = self.renderer.apply_theme(theme);
         let frame = self.renderer.render_frame(&self.current_scene, 0.0)?;
+        let total_frame_micros = start.elapsed().as_micros();
+        if self.renderer.theme.id != previous_theme_id {
+            Vault::write_default_theme_to_root(&self.primary_root, &self.renderer.theme.id)
+                .context("store the theme choice as [vault] default_theme")?;
+        }
         Ok(ThemeSwitchTelemetry {
             theme_id: theme_id.to_string(),
             theme_name,
             uniform_apply_micros,
-            total_frame_micros: start.elapsed().as_micros(),
+            total_frame_micros,
             frame,
         })
     }

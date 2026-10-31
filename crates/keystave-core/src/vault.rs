@@ -405,16 +405,32 @@ impl Vault {
     /// Stores `[mcp] http_token`, keeping every other section. Refuses to overwrite a
     /// `config.toml` that exists but does not parse, so a hand-edited file is never clobbered.
     pub fn write_mcp_http_token_to_root(root: &Path, token: &str) -> Result<()> {
-        let config_path = root.join(".keystave").join("config.toml");
-        let mut cfg = match fs::read_to_string(&config_path) {
-            Ok(raw) => toml::from_str::<VaultConfigFile>(&raw)?,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                toml::from_str::<VaultConfigFile>(templates::DEFAULT_CONFIG_TOML)?
-            }
-            Err(err) => return Err(err.into()),
-        };
+        let mut cfg = Self::read_config_for_update(root)?;
         cfg.mcp.http_token = token.trim().to_string();
         Self::write_config_file(root, &cfg)
+    }
+
+    /// Stores `[vault] default_theme`, keeping every other section. Like
+    /// [`Self::write_mcp_http_token_to_root`], it never clobbers a `config.toml` that does not parse.
+    pub fn write_default_theme_to_root(root: &Path, theme_id: &str) -> Result<()> {
+        let mut cfg = Self::read_config_for_update(root)?;
+        cfg.vault.default_theme = theme_id.trim().to_string();
+        Self::write_config_file(root, &cfg)
+    }
+
+    /// The current `config.toml` (or the template when there is none) for a read-modify-write.
+    /// A file that exists but does not parse is an error, so a hand-edited file is never overwritten.
+    fn read_config_for_update(root: &Path) -> Result<VaultConfigFile> {
+        let config_path = root.join(".keystave").join("config.toml");
+        match fs::read_to_string(&config_path) {
+            Ok(raw) => Ok(toml::from_str::<VaultConfigFile>(&raw)?),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                Ok(toml::from_str::<VaultConfigFile>(
+                    templates::DEFAULT_CONFIG_TOML,
+                )?)
+            }
+            Err(err) => Err(err.into()),
+        }
     }
 
     fn write_config_file(root: &Path, cfg: &VaultConfigFile) -> Result<()> {
@@ -1244,4 +1260,36 @@ fn atomic_write_string(path: &Path, content: &str) -> Result<()> {
     fs::write(&tmp_path, content.as_bytes())?;
     fs::rename(&tmp_path, path)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod config_write_tests {
+    use super::*;
+
+    #[test]
+    fn default_theme_write_keeps_the_other_sections() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        Vault::write_mcp_http_token_to_root(tmp.path(), "tok-123").expect("write token");
+
+        Vault::write_default_theme_to_root(tmp.path(), "terrain").expect("write theme");
+
+        let raw = fs::read_to_string(tmp.path().join(".keystave").join("config.toml"))
+            .expect("read config");
+        let cfg: VaultConfigFile = toml::from_str(&raw).expect("parse config");
+        assert_eq!(cfg.vault.default_theme, "terrain");
+        assert_eq!(cfg.vault.default_mode, default_mode_id());
+        assert_eq!(cfg.mcp.http_token, "tok-123");
+    }
+
+    #[test]
+    fn default_theme_write_refuses_an_unparseable_config() {
+        let tmp = tempfile::TempDir::new().expect("tempdir");
+        let ks_dir = tmp.path().join(".keystave");
+        fs::create_dir_all(&ks_dir).expect("mkdir");
+        fs::write(ks_dir.join("config.toml"), "[vault\nbroken").expect("write broken config");
+
+        assert!(Vault::write_default_theme_to_root(tmp.path(), "glass").is_err());
+        let raw = fs::read_to_string(ks_dir.join("config.toml")).expect("read config");
+        assert_eq!(raw, "[vault\nbroken");
+    }
 }

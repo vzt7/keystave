@@ -9,6 +9,7 @@ import {
   computeSceneTargetWorldBounds,
   resolveSettledCanvasViewportMetrics,
 } from "../canvas/sceneBounds.ts";
+import { nextCanvasThemeId } from "../canvas/theme/themeRegistry.ts";
 import { stepViewDimensionTransition } from "../canvas/viewDimension.ts";
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
 import { showToast } from "../core/dom.ts";
@@ -51,11 +52,7 @@ export function applyVisualTheme(themeId: string, announce = true) {
 }
 
 export function cycleVisualTheme() {
-  const order = ["maquette", "glass", "tabletop", "terrain"];
-  const cur = wb.SNAP?.active_theme_id || "maquette";
-  const idx = order.indexOf(cur);
-  const nextTheme = order[(idx + 1) % order.length];
-  applyVisualTheme(nextTheme, true);
+  applyVisualTheme(nextCanvasThemeId(wb.SNAP?.active_theme_id), true);
 }
 
 

@@ -8,6 +8,7 @@ import type {
   WhatIfBranchDetail,
   WorkbenchHudSnapshot,
 } from "./types.ts";
+import { DEFAULT_CANVAS_THEME_ID } from "./workbench/canvas/theme/themeRegistry.ts";
 
 export type TauriInvokeFn = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
@@ -1152,7 +1153,7 @@ export function createDefaultHudSnapshot(): WorkbenchHudSnapshot {
     vault_name: "my-universe",
     active_mode: "decision_os",
     active_dimension: "2.5d",
-    active_theme_id: "maquette",
+    active_theme_id: DEFAULT_CANVAS_THEME_ID,
     active_branch_id: "main",
     show_what_if_overlay: true,
     what_if_branches: ["what-if/accept-offer"],
@@ -1261,7 +1262,7 @@ status: active
       max_anchor_drift_error: 0.0,
       active_visible_nodes_at_scrubber: 12,
       restored_falsified_nodes_at_scrubber: 0,
-      active_theme_id: "maquette",
+      active_theme_id: DEFAULT_CANVAS_THEME_ID,
       active_dimension: "2.5d",
     },
     byok: {

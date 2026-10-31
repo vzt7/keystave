@@ -10,6 +10,7 @@ import {
   restoreOrFitProjectCanvasViewport,
 } from "./canvas/cameraFocus.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.ts";
+import { getCanvasTheme } from "./canvas/theme/themeRegistry.ts";
 import { escapeHtml, hideSidebarHoverTooltip, showSidebarHoverTooltip, showToast } from "./core/dom.ts";
 import { t } from "./core/i18n.ts";
 import { callIpc } from "./core/ipc.ts";
@@ -410,14 +411,7 @@ export function syncWorkspaceUi() {
       f.restored_falsified_nodes_at_scrubber > 0
         ? ` · <span class="restored-pill">+${f.restored_falsified_nodes_at_scrubber}</span>`
         : "";
-    const worldTitle =
-      wb.SNAP.active_theme_id === "glass"
-        ? "GLASS"
-        : wb.SNAP.active_theme_id === "tabletop"
-          ? "TABLETOP"
-          : wb.SNAP.active_theme_id === "terrain"
-            ? "TERRAIN"
-            : "MAQUETTE";
+    const worldTitle = getCanvasTheme(wb.SNAP.active_theme_id).telemetryLabel;
     const algoBadge = getLayoutShortBadge(wb.activeLayoutAlgo);
     const modeTag =
       wb.activeViewMode === "3d"

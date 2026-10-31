@@ -6,11 +6,13 @@ import {
 } from "../../cameraRig3d.ts";
 import { wb } from "../core/state.ts";
 import { resolveDimensionMorphCamera } from "./dimensionMorph.ts";
-import { drawScreenBackdrop, stepThemeTransition } from "./drawPrimitives.ts";
+import { drawScreenBackdrop } from "./drawPrimitives.ts";
 import type { CanvasPointerState } from "./interaction/pointerState.ts";
 import { render2DWorkflowScene } from "./render2d.ts";
 import { render3DIsometricSandboxScene } from "./render3d.ts";
 import { getVisibleCanvasCenterX } from "./sceneBounds.ts";
+import { stepFrameTheme } from "./theme/frameTheme.ts";
+import { DEFAULT_CANVAS_THEME_ID } from "./theme/themeRegistry.ts";
 import { stepViewDimensionTransition } from "./viewDimension.ts";
 
 let offscreenTransitionCanvas: HTMLCanvasElement | null = null;
@@ -209,8 +211,7 @@ export function startCanvasFrameLoop(
     wb.activeSandboxCameraRig = nextRig;
     wb.lastFrameDt = dt;
 
-    const rawTheme = wb.SNAP?.active_theme_id ?? "maquette";
-    const { activeTheme: theme } = stepThemeTransition(rawTheme, dt);
+    const frameTheme = stepFrameTheme(wb.SNAP?.active_theme_id ?? DEFAULT_CANVAS_THEME_ID, dt);
 
     const renderModeLayerToCtx = (
       targetCtx: CanvasRenderingContext2D,
@@ -235,7 +236,7 @@ export function startCanvasFrameLoop(
       try {
         targetCtx.save();
         targetCtx.scale(dpr, dpr);
-        drawScreenBackdrop(targetCtx, w, h, theme, mode, animTick);
+        drawScreenBackdrop(targetCtx, w, h, frameTheme, mode, animTick);
         targetCtx.save();
         targetCtx.translate(layerPanX, layerPanY);
         targetCtx.scale(layerZoom, layerZoom);
@@ -243,7 +244,7 @@ export function startCanvasFrameLoop(
           if (mode === "2d") {
             render2DWorkflowScene(
               targetCtx,
-              theme,
+              frameTheme,
               animTick,
               pointer.draggingNode?.nodeId ?? null,
               w,
@@ -253,7 +254,7 @@ export function startCanvasFrameLoop(
           } else {
             render3DIsometricSandboxScene(
               targetCtx,
-              theme,
+              frameTheme,
               animTick,
               w,
               h,

@@ -14,6 +14,7 @@ import {
 } from "../captions3d.ts";
 import { drawLowPolySandboxIsland, drawTerritorySceneProps3D } from "../sandboxProps3d.ts";
 import { getVisibleCanvasCenterX } from "../sceneBounds.ts";
+import { type FrameTheme, isModuleTransitioning } from "../theme/frameTheme.ts";
 import type { SandboxGpuPass3D } from "./gpuScene3d.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
 
@@ -185,7 +186,7 @@ export type SandboxTerritoryLayout3D = ReturnType<typeof layoutSandboxTerritorie
 /** Draws territory props, captions and what-if swimlane captions; records swimlane header hit boxes. */
 export function drawSandboxTerritoryCaptions3D(
   ctx: CanvasRenderingContext2D,
-  theme: string,
+  frame: FrameTheme,
   animTick: number,
   activelyDraggedTerritoryId: string | null,
   scene: SandboxScene3D,
@@ -208,7 +209,7 @@ export function drawSandboxTerritoryCaptions3D(
     if (!gpuSlabsRendered) {
       drawLowPolySandboxIsland(
         ctx,
-        theme,
+        frame,
         t.smoothBnd.minX,
         t.smoothBnd.minY,
         clampedMaxX,
@@ -224,7 +225,7 @@ export function drawSandboxTerritoryCaptions3D(
     } else {
       drawMinimalTerritoryCaption3D(
         ctx,
-        theme,
+        frame,
         t.smoothBnd.minX,
         t.smoothBnd.minY,
         clampedMaxX,
@@ -236,15 +237,15 @@ export function drawSandboxTerritoryCaptions3D(
         isBeingDragged,
       );
     }
-    if (wb.themeTransitionMix < 0.999 && wb.themeTransitionFrom !== theme) {
-      const smoothMix =
-        wb.themeTransitionMix * wb.themeTransitionMix * (3.0 - 2.0 * wb.themeTransitionMix);
+    const props = frame.theme.modules.territoryProps;
+    if (isModuleTransitioning(frame, "territoryProps")) {
+      const smoothMix = frame.mix * frame.mix * (3.0 - 2.0 * frame.mix);
       if (1.0 - smoothMix > 0.02) {
         ctx.save();
         ctx.globalAlpha = 1.0 - smoothMix;
         drawTerritorySceneProps3D(
           ctx,
-          wb.themeTransitionFrom,
+          frame.previous.modules.territoryProps,
           t.smoothBnd.minX,
           t.smoothBnd.minY,
           clampedMaxX,
@@ -261,7 +262,7 @@ export function drawSandboxTerritoryCaptions3D(
         ctx.globalAlpha = smoothMix;
         drawTerritorySceneProps3D(
           ctx,
-          theme,
+          props,
           t.smoothBnd.minX,
           t.smoothBnd.minY,
           clampedMaxX,
@@ -276,7 +277,7 @@ export function drawSandboxTerritoryCaptions3D(
     } else {
       drawTerritorySceneProps3D(
         ctx,
-        theme,
+        props,
         t.smoothBnd.minX,
         t.smoothBnd.minY,
         clampedMaxX,

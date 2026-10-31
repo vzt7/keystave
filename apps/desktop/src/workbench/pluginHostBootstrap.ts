@@ -15,6 +15,7 @@ import { centerCameraOnNode, centerCameraOnTerritory } from "./canvas/cameraFocu
 import { findVaultFileForCaseId } from "./canvas/canvasNavigation.ts";
 import { statusAccentColor } from "./canvas/drawPrimitives.ts";
 import { syncCanvasSelectionState } from "./canvas/selection.ts";
+import { DEFAULT_CANVAS_THEME_ID } from "./canvas/theme/themeRegistry.ts";
 import { cleanNodeIdOf, getAgentComposerInput, showToast } from "./core/dom.ts";
 import { stepBottomDockOpenState } from "./core/hudModels.ts";
 import { callIpc } from "./core/ipc.ts";
@@ -77,7 +78,7 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
       panX: wb.panX,
       panY: wb.panY,
       layoutAlgo: wb.activeLayoutAlgo,
-      themeId: wb.SNAP?.active_theme_id ?? "maquette",
+      themeId: wb.SNAP?.active_theme_id ?? DEFAULT_CANVAS_THEME_ID,
     }),
     focusNode: (nodeId, options) => {
       const cleanId = cleanNodeIdOf(nodeId);

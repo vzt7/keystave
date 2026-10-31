@@ -1,14 +1,13 @@
-// 3D territory scenery, low-poly islands, node models and the gimbal compass.
+// 3D territory scenery, low-poly islands and node models.
 import { buildRoundedRectPerimeter3D, type KeystaveCameraRig3D, shadeHexColor } from "../../cameraRig3d.ts";
 import {
   PREBUILT_3D_NODE_MESHES,
   renderPrebuilt3DMesh,
   resolveMeshMaterialPalette,
-  resolveThemeNodeMesh,
+  resolveNodeMesh,
   selectNodeMeshArchetype,
 } from "../../meshes3d.ts";
 import type { WhatIfBranchDetail } from "../../types.ts";
-import { wb } from "../core/state.ts";
 import type { NodeSpatialLayout } from "../core/types.ts";
 import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
 import type {
@@ -18,19 +17,19 @@ import type {
   WorldWhatIfChipHitBox,
 } from "./canvasTypes.ts";
 import { drawMinimalTerritoryCaption3D } from "./captions3d.ts";
-import { computeNodeAnimPhase, lerpHexColor } from "./drawPrimitives.ts";
+import { computeNodeAnimPhase } from "./drawPrimitives.ts";
 import { drawNodeSandboxCaption3D } from "./nodeCaption3d.ts";
-
-let gimbalHitRect = { x: 0, y: 0, r: 30 };
+import type { FrameTheme } from "./theme/frameTheme.ts";
+import type { TerritoryPropsId } from "./theme/themeTypes.ts";
 
 /**
  * Subtle, low-relief (`Z = 0..6`) peripheral architectural watermarks rendered on the corners
  * of each territory island (`propAlpha = 0.16..0.28`, with an extra `0.72` attenuation on the
  * top-right `NE` corner so decorative elements never compete with or resemble interactive 3D nodes):
- * - `maquette` (宇宙星轨 Deep Cosmos): Low ground-level Astrolabe Calibration Dial + Muted Slate Shards
- * - `glass` (天空浮岛 Celestial Sky): Whisper-faint Mist Cushion Wisp + Low Celadon Terrace Shrub
- * - `tabletop` (赛博夜城 Cyber Metropolis): Ground-level Chamfered Cyber Hatch Pad + SW Helipad `H`
- * - `terrain` (纪念碑绿洲 Monument Oasis): Sunken 2-Step Sandstone Courtyard Plinth + SW Oasis Basin
+ * - `astrolabe` (宇宙星轨 Deep Cosmos): Low ground-level Astrolabe Calibration Dial + Muted Slate Shards
+ * - `bonsai` (天空浮岛 Celestial Sky): Whisper-faint Mist Cushion Wisp + Low Celadon Terrace Shrub
+ * - `helipad` (赛博夜城 Cyber Metropolis): Ground-level Chamfered Cyber Hatch Pad + SW Helipad `H`
+ * - `courtyard` (纪念碑绿洲 Monument Oasis): Sunken 2-Step Sandstone Courtyard Plinth + SW Oasis Basin
  */
 export function computeTerritoryCornerPropAlpha(focusAlpha: number, isDimmed = false): {
   baseAlpha: number;
@@ -46,7 +45,7 @@ export function computeTerritoryCornerPropAlpha(focusAlpha: number, isDimmed = f
 
 export function drawTerritorySceneProps3D(
   ctx: CanvasRenderingContext2D,
-  theme: string,
+  props: TerritoryPropsId,
   minX: number,
   minY: number,
   maxX: number,
@@ -67,7 +66,7 @@ export function drawTerritorySceneProps3D(
   const seX = maxX - 36;
   const seY = maxY - 32;
 
-  if (theme === "glass") {
+  if (props === "bonsai") {
     // ── 天空浮岛 (Celestial Sky Sanctuary): Whisper-faint Mist Wisp & Low Terrace Bonsai (zero bright floating lantern) ──
     const drawCloudCluster = (wx: number, wy: number, wz: number, scale: number) => {
       const c0 = rig.projectPoint(wx, wy, wz);
@@ -111,7 +110,7 @@ export function drawTerritorySceneProps3D(
     ctx.ellipse(bCanopy1.x, bCanopy1.y, 8.5, 4.2, 0, 0, Math.PI * 2);
     ctx.ellipse(bCanopy2.x, bCanopy2.y, 6.8, 3.4, 0, 0, Math.PI * 2);
     ctx.fill();
-  } else if (theme === "tabletop") {
+  } else if (props === "helipad") {
     // ── 赛博夜城 (Cyber Metropolis): Ground-level Chamfered Cyber Hatch Pad (NE) & SW Helipad `H` (zero tall NE towers/billboards) ──
     ctx.save();
     ctx.globalAlpha *= 0.72;
@@ -162,7 +161,7 @@ export function drawTerritorySceneProps3D(
     ctx.textAlign = "center";
     ctx.fillText("H", hCenter.x, hCenter.y + 2.8);
     ctx.textAlign = "start";
-  } else if (theme === "terrain") {
+  } else if (props === "courtyard") {
     // ── 纪念碑绿洲 (Monument Oasis): Low 2-Step Sunken Sandstone Courtyard Plinth (NE) + SW Oasis Basin (zero tall pyramid/sun-orb) ──
     const drawStepTier = (wx: number, wy: number, r: number, z0: number, z1: number, color: string) => {
       const p0 = rig.projectPoint(wx - r, wy + r, z0);
@@ -224,7 +223,7 @@ export function drawTerritorySceneProps3D(
       ctx.fill();
     }
   } else {
-    // ── 宇宙星轨 (Deep Cosmos / Astral Orrery — Default `maquette`):
+    // ── 宇宙星轨 (Deep Cosmos / Astral Orrery — `astrolabe`, also the default):
     //    Low Ground-Level Astrolabe Calibration Dial (NE) + Muted Slate Shards (SW) (zero tall dish spire or bright orb) ──
     ctx.save();
     ctx.globalAlpha *= 0.72;
@@ -268,7 +267,7 @@ export function drawTerritorySceneProps3D(
  */
 export function drawLowPolySandboxIsland(
   ctx: CanvasRenderingContext2D,
-  theme: string,
+  frame: FrameTheme,
   minX: number,
   minY: number,
   maxX: number,
@@ -314,32 +313,9 @@ export function drawLowPolySandboxIsland(
   ctx.fill();
   ctx.restore();
 
-  const resolveWallHex = (t: string) =>
-    t === "glass"
-      ? "#152338"
-      : t === "tabletop"
-        ? "#0F172A"
-        : t === "terrain"
-          ? "#24191E"
-          : isPrinciple
-            ? "#1E1B4B"
-            : "#0F172A";
-  const resolveDeckHex = (t: string) =>
-    t === "glass"
-      ? "#1B273A"
-      : t === "tabletop"
-        ? "#0B1120"
-        : t === "terrain"
-          ? "#2A1F24"
-          : isPrinciple
-            ? "#161B36"
-            : "#10172E";
-
   const wallBaseHex = isDimmed
     ? "#14141A"
-    : wb.themeTransitionMix < 0.999 && wb.themeTransitionFrom !== theme
-      ? lerpHexColor(resolveWallHex(wb.themeTransitionFrom), resolveWallHex(theme), wb.themeTransitionMix)
-      : resolveWallHex(theme);
+    : frame.blend(isPrinciple ? "surface.wallPrinciple" : "surface.wall");
 
   ctx.save();
   ctx.globalAlpha = basePlateAlpha * 0.94;
@@ -371,9 +347,7 @@ export function drawLowPolySandboxIsland(
   ctx.globalAlpha = basePlateAlpha;
   ctx.fillStyle = isDimmed
     ? "#121218"
-    : wb.themeTransitionMix < 0.999 && wb.themeTransitionFrom !== theme
-      ? lerpHexColor(resolveDeckHex(wb.themeTransitionFrom), resolveDeckHex(theme), wb.themeTransitionMix)
-      : resolveDeckHex(theme);
+    : frame.blend(isPrinciple ? "surface.deckPrinciple" : "surface.deck");
   traceProjectedRing(topRing);
   ctx.fill();
   ctx.strokeStyle = `rgba(255, 255, 255, ${(isDimmed ? 0.04 : 0.09 + focusAlpha * 0.22).toFixed(3)})`;
@@ -383,7 +357,7 @@ export function drawLowPolySandboxIsland(
 
   drawMinimalTerritoryCaption3D(
     ctx,
-    theme,
+    frame,
     minX,
     minY,
     maxXClamped,
@@ -405,7 +379,7 @@ export function drawLowPolySandboxIsland(
 export function drawSkeuomorphicLowPolyNodeModel(
   ctx: CanvasRenderingContext2D,
   rig: KeystaveCameraRig3D,
-  theme: string,
+  frame: FrameTheme,
   item: {
     wx: number;
     wy: number;
@@ -439,9 +413,11 @@ export function drawSkeuomorphicLowPolyNodeModel(
     item.effectiveStatus,
     item.node.layer,
   );
-  const asset = resolveThemeNodeMesh(theme, archetype) ?? PREBUILT_3D_NODE_MESHES[archetype];
+  const { meshFamily } = frame.theme.modules;
+  const asset = resolveNodeMesh(meshFamily, archetype) ?? PREBUILT_3D_NODE_MESHES[archetype];
   const palette = resolveMeshMaterialPalette(
-    theme,
+    meshFamily,
+    { accentHex: frame.theme.tokens["accent.primary"], coreHex: frame.theme.tokens["accent.core"] },
     archetype,
     item.effectiveStatus,
     item.node.branch_id,
@@ -458,14 +434,7 @@ export function drawSkeuomorphicLowPolyNodeModel(
     shadowPt.y,
     28,
   );
-  grad.addColorStop(
-    0,
-    isDimmed
-      ? "rgba(0, 0, 0, 0.18)"
-      : theme === "glass"
-        ? palette.ambientFloorGlow
-        : "rgba(0, 0, 0, 0.42)",
-  );
+  grad.addColorStop(0, isDimmed ? "rgba(0, 0, 0, 0.18)" : palette.contactShadowColor);
   grad.addColorStop(1, "rgba(0, 0, 0, 0.0)");
   ctx.fillStyle = grad;
   ctx.beginPath();
@@ -475,7 +444,7 @@ export function drawSkeuomorphicLowPolyNodeModel(
   renderPrebuilt3DMesh(ctx, rig, asset, palette, wx, wy, wz, animTick, phase, 1.0);
   drawNodeSandboxCaption3D(
     ctx,
-    theme,
+    frame,
     item,
     cleanId,
     isFocused,
@@ -489,69 +458,4 @@ export function drawSkeuomorphicLowPolyNodeModel(
     targetPluginChipHitBoxes,
     targetRelationHitBoxes,
   );
-}
-
-function drawSandboxGimbalCompass(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  theme: string,
-) {
-  // `<canvas>` sits inside `.obsidian-graph-pane`, which already excludes the right drawer width.
-  const rightSafeMargin = 16;
-  const gx = w - rightSafeMargin - 32;
-  const gy = 48;
-  const gr = 24;
-  gimbalHitRect = { x: gx, y: gy, r: gr + 6 };
-
-  ctx.save();
-  ctx.fillStyle = "#0C0C12";
-  ctx.strokeStyle =
-    theme === "glass" || theme === "terrain"
-      ? "rgba(56, 189, 248, 0.36)"
-      : "rgba(255, 255, 255, 0.14)";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.arc(gx, gy, gr, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  // True 3D Orthonormal CameraRig Basis Axes inside Gimbal
-  const rig = wb.activeSandboxCameraRig;
-  const xVecX = rig.rightAxis[0] * 14;
-  const xVecY = rig.screenDownAxis[0] * 14;
-  const yVecX = rig.rightAxis[1] * 14;
-  const yVecY = rig.screenDownAxis[1] * 14;
-  const zVecY = rig.screenDownAxis[2] * 15 * wb.modeMorph;
-
-  ctx.strokeStyle = "#F43F5E";
-  ctx.lineWidth = 1.4;
-  ctx.beginPath();
-  ctx.moveTo(gx, gy);
-  ctx.lineTo(gx + xVecX, gy + xVecY);
-  ctx.stroke();
-
-  ctx.strokeStyle = "#10B981";
-  ctx.beginPath();
-  ctx.moveTo(gx, gy);
-  ctx.lineTo(gx + yVecX, gy + yVecY);
-  ctx.stroke();
-
-  ctx.strokeStyle = "#38BDF8";
-  ctx.beginPath();
-  ctx.moveTo(gx, gy);
-  ctx.lineTo(gx, gy + zVecY);
-  ctx.stroke();
-
-  const degNorm = ((((wb.cameraYaw * 180) / Math.PI) % 360) + 360) % 360;
-  ctx.fillStyle = "#A1A1AA";
-  ctx.font = `600 9px "JetBrains Mono", "SF Mono", monospace`;
-  ctx.textAlign = "center";
-  ctx.fillText(
-    wb.activeViewMode === "3d" ? `3D ${Math.round(degNorm)}°` : "2D FLOW",
-    gx,
-    gy + gr + 11,
-  );
-  ctx.textAlign = "start";
-  ctx.restore();
 }

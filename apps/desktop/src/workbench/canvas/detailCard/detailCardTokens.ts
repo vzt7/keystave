@@ -1,5 +1,7 @@
-// Node detail card visual tokens: type scale, ink ladder and per-theme plate surfaces.
+// Node detail card visual tokens: type scale, ink ladder and the 3D plate surface.
 // Text and hairline colours follow the DESIGN.md Editorial Obsidian ladder (`ink`, `body`, `muted`).
+
+import { hexToRgbaString } from "../theme/themeColor.ts";
 
 const SANS = `"Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
 const MONO = `"JetBrains Mono", "SF Mono", "PingFang SC", monospace`;
@@ -45,11 +47,7 @@ export function detailCardToneColor(tone: DetailCardStatusTone): string {
   return DETAIL_CARD_COLORS.muted;
 }
 
-/** Opaque 3D inspection plate surface per visual theme (keeps each theme's hue). */
-export function detailCardPlateSurface3D(theme: string, alpha: number): string {
-  const a = Math.max(0, Math.min(1, alpha)).toFixed(3);
-  if (theme === "glass") return `rgba(14, 26, 44, ${a})`;
-  if (theme === "tabletop") return `rgba(9, 12, 26, ${a})`;
-  if (theme === "terrain") return `rgba(26, 18, 36, ${a})`;
-  return `rgba(10, 15, 32, ${a})`;
+/** Opaque 3D inspection plate surface from the theme's `surface.plate3d` color (keeps each theme's hue). */
+export function detailCardPlateSurface3D(plateHex: string, alpha: number): string {
+  return hexToRgbaString(plateHex, alpha);
 }

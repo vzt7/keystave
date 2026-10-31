@@ -16,6 +16,7 @@ import {
   drawSandboxTerritoryCaptions3D,
   layoutSandboxTerritories3D,
 } from "./sandbox3d/territories3d.ts";
+import type { FrameTheme } from "./theme/frameTheme.ts";
 
 // ============================================================================
 // MODE B: 3D ISOMETRIC LOW-POLY SIMULATION SANDBOX DIORAMA
@@ -24,7 +25,7 @@ import {
 
 export function render3DIsometricSandboxScene(
   ctx: CanvasRenderingContext2D,
-  theme: string,
+  frame: FrameTheme,
   animTick: number,
   viewportW = 1280,
   viewportH = 800,
@@ -33,7 +34,7 @@ export function render3DIsometricSandboxScene(
 ) {
   if (!wb.SNAP) return;
   const scene = prepareSandboxScene3D(wb.SNAP);
-  placeSandboxNodes3D(theme, activelyDraggedNodeId, activelyDraggedTerritoryId, scene);
+  placeSandboxNodes3D(frame, activelyDraggedNodeId, activelyDraggedTerritoryId, scene);
   const territoryLayout = layoutSandboxTerritories3D(
     ctx,
     viewportW,
@@ -44,7 +45,7 @@ export function render3DIsometricSandboxScene(
   );
   const gpuPass = renderSandboxGpuBase3D(
     ctx,
-    theme,
+    frame,
     animTick,
     viewportW,
     viewportH,
@@ -53,7 +54,7 @@ export function render3DIsometricSandboxScene(
   );
   drawSandboxTerritoryCaptions3D(
     ctx,
-    theme,
+    frame,
     animTick,
     activelyDraggedTerritoryId,
     scene,
@@ -62,12 +63,12 @@ export function render3DIsometricSandboxScene(
   );
   drawWhatIfPlinthRings3D(ctx, scene, gpuPass);
   const edgeRoutes = routeSandboxEdges3D(wb.SNAP, scene, gpuPass);
-  drawSandboxEdges3D(wb.SNAP, ctx, theme, animTick, scene, edgeRoutes);
+  drawSandboxEdges3D(wb.SNAP, ctx, frame, animTick, scene, edgeRoutes);
   const captionPass = drawUnderNodeOverlays3D(wb.SNAP, ctx, animTick, scene, gpuPass);
   drawSandboxNodes3D(
     wb.SNAP,
     ctx,
-    theme,
+    frame,
     animTick,
     viewportW,
     viewportH,

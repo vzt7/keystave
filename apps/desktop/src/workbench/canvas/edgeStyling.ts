@@ -1,7 +1,7 @@
 // Node/edge structural weights, edge highlight profiles and endpoint colors.
 import type { EdgeIntensityMode } from "../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
-import { lerpHexColor, statusAccentColor } from "./drawPrimitives.ts";
+import { lerpHexColor } from "./drawPrimitives.ts";
 
 export interface NodeStructuralWeightProfile {
   cleanId: string;
@@ -582,9 +582,8 @@ export interface EdgeEndpointColorPair {
 }
 
 export interface ResolveEdgeEndpointColorsInput {
-  theme: string;
-  prevTheme?: string;
-  themeMix?: number;
+  /** Theme accent of an active mainline node (`frame.blend("accent.primary")`), the fallback endpoint color. */
+  mainlineAccentHex: string;
   isDimmed?: boolean;
   isNeg?: boolean;
   isWhatIf?: boolean;
@@ -600,8 +599,7 @@ export interface ResolveEdgeEndpointColorsInput {
  * - Negative (`! falsifies` / `! supersedes`): `#F43F5E` (matches falsified node `#F43F5E`)
  * - Counterfactual (`what-if/*`): branch palette `accentHex` (matches what-if node `accentHex`)
  * - Positive mainline edges: smooth gradient from source node's live `smoothAccent` (`startHex`)
- *   to target node's live `smoothAccent` (`endHex`), defaulting to the active theme's node accent
- *   (`maquette` `#38BDF8`, `glass` `#10B981`, `tabletop` `#06B6D4`, `terrain` `#14B8A6`).
+ *   to target node's live `smoothAccent` (`endHex`), defaulting to `mainlineAccentHex`.
  */
 export function resolveEdgeEndpointColors(
   input: ResolveEdgeEndpointColorsInput,
@@ -616,18 +614,8 @@ export function resolveEdgeEndpointColors(
     const wiHex = getWhatIfBranchVisualToken(input.branchId ?? "what-if/default").accentHex;
     return { startHex: wiHex, midHex: wiHex, endHex: wiHex };
   }
-  const mix = input.themeMix ?? 1.0;
-  const fromTheme = input.prevTheme ?? input.theme;
-  const themeDefaultHex =
-    mix < 0.999 && fromTheme !== input.theme
-      ? lerpHexColor(
-          statusAccentColor("active", "main", fromTheme),
-          statusAccentColor("active", "main", input.theme),
-          mix,
-        )
-      : statusAccentColor("active", "main", input.theme);
-  const startHex = input.sourceAccentHex || themeDefaultHex;
-  const endHex = input.targetAccentHex || themeDefaultHex;
+  const startHex = input.sourceAccentHex || input.mainlineAccentHex;
+  const endHex = input.targetAccentHex || input.mainlineAccentHex;
   const midHex = startHex === endHex ? startHex : lerpHexColor(startHex, endHex, 0.5);
   return { startHex, midHex, endHex };
 }

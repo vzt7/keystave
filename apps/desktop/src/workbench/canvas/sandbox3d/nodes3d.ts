@@ -10,6 +10,7 @@ import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../
 import { drawNodeSandboxCaption3D } from "../nodeCaption3d.ts";
 import { computeNodeCanvasLayerRank } from "../nodeRenderModel.ts";
 import { drawSkeuomorphicLowPolyNodeModel } from "../sandboxProps3d.ts";
+import type { FrameTheme } from "../theme/frameTheme.ts";
 import type { SandboxGpuPass3D } from "./gpuScene3d.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
 
@@ -86,7 +87,7 @@ export type SandboxCaptionPass3D = ReturnType<typeof drawUnderNodeOverlays3D>;
 export function drawSandboxNodes3D(
   snap: RuntimeSnapshot,
   ctx: CanvasRenderingContext2D,
-  theme: string,
+  frame: FrameTheme,
   animTick: number,
   viewportW: number,
   viewportH: number,
@@ -179,7 +180,7 @@ export function drawSandboxNodes3D(
       drawSkeuomorphicLowPolyNodeModel(
         ctx,
         rig,
-        theme,
+        frame,
         item,
         cleanId,
         isEmphasized,
@@ -197,7 +198,7 @@ export function drawSandboxNodes3D(
     } else {
       drawNodeSandboxCaption3D(
         ctx,
-        theme,
+        frame,
         item,
         cleanId,
         isEmphasized,

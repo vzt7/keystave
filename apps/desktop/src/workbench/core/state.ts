@@ -27,6 +27,7 @@ import type {
   WorldWhatIfChipHitBox,
 } from "../canvas/canvasTypes.ts";
 import type { DimensionMorphPlan } from "../canvas/dimensionMorph.ts";
+import { DEFAULT_CANVAS_THEME_ID } from "../canvas/theme/themeRegistry.ts";
 import { evaluateViewDimensionTransitionMetrics, type ViewDimensionTransitionState } from "../canvas/viewDimension.ts";
 import { DRAWER_DEFAULT_WIDTH, type RightDrawerOpenState } from "../drawer/drawerModel.ts";
 import type { CanonicalSpatialLayoutCacheEntry } from "../layout/layoutTypes.ts";
@@ -238,7 +239,7 @@ export class WorkbenchState {
 
   edgeSplineSolveCache2D = new Map<string, EdgeSplineSolveMemo2D>();
 
-  themeTransitionFrom = "maquette";
+  themeTransitionFrom = DEFAULT_CANVAS_THEME_ID;
   themeTransitionMix = 1.0;
 
   activeSandboxLookAtX = 620;

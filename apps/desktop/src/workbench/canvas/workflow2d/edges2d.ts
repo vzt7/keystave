@@ -18,6 +18,7 @@ import {
   sampleEdgeFadeAlphaAtT,
   sampleEdgeParticleWeightAtT,
 } from "../edgeStyling.ts";
+import type { FrameTheme } from "../theme/frameTheme.ts";
 import type { WorkflowScene2D } from "./scene2d.ts";
 
 /** Collects node world positions and draws plugin `under-nodes` overlays. */
@@ -278,7 +279,7 @@ export type WorkflowEdgeRoutes2D = ReturnType<typeof routeWorkflowEdges2D>;
 export function drawWorkflowEdges2D(
   snap: RuntimeSnapshot,
   ctx: CanvasRenderingContext2D,
-  theme: string,
+  frame: FrameTheme,
   animTick: number,
   edgeRoutes: WorkflowEdgeRoutes2D,
 ) {
@@ -308,9 +309,7 @@ export function drawWorkflowEdges2D(
     const { smoothHighlight, smoothParticle, edgeTemporalPresence, fadeProfile } = edgeProfile;
 
     const edgeColors = resolveEdgeEndpointColors({
-      theme,
-      prevTheme: wb.themeTransitionFrom,
-      themeMix: wb.themeTransitionMix,
+      mainlineAccentHex: frame.blend("accent.primary"),
       isDimmed: touchesOtherDoc,
       isNeg,
       isWhatIf,

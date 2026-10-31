@@ -20,7 +20,7 @@ import { drawMinimalTerritoryCaption3D } from "./captions3d.ts";
 import { computeNodeAnimPhase } from "./drawPrimitives.ts";
 import { drawNodeSandboxCaption3D } from "./nodeCaption3d.ts";
 import type { FrameTheme } from "./theme/frameTheme.ts";
-import type { TerritoryPropsId } from "./theme/themeTypes.ts";
+import { getTerritoryPropsPainter } from "./theme/styleRegistry.ts";
 
 /**
  * Subtle, low-relief (`Z = 0..6`) peripheral architectural watermarks rendered on the corners
@@ -30,6 +30,8 @@ import type { TerritoryPropsId } from "./theme/themeTypes.ts";
  * - `bonsai` (天空浮岛 Celestial Sky): Whisper-faint Mist Cushion Wisp + Low Celadon Terrace Shrub
  * - `helipad` (赛博夜城 Cyber Metropolis): Ground-level Chamfered Cyber Hatch Pad + SW Helipad `H`
  * - `courtyard` (纪念碑绿洲 Monument Oasis): Sunken 2-Step Sandstone Courtyard Plinth + SW Oasis Basin
+ * - `none`: no scenery
+ * Any other id is a painter a bundled plugin registered (`canvas.style`), else the `astrolabe` default.
  */
 export function computeTerritoryCornerPropAlpha(focusAlpha: number, isDimmed = false): {
   baseAlpha: number;
@@ -45,7 +47,7 @@ export function computeTerritoryCornerPropAlpha(focusAlpha: number, isDimmed = f
 
 export function drawTerritorySceneProps3D(
   ctx: CanvasRenderingContext2D,
-  props: TerritoryPropsId,
+  props: string,
   minX: number,
   minY: number,
   maxX: number,
@@ -222,6 +224,19 @@ export function drawTerritorySceneProps3D(
       );
       ctx.fill();
     }
+  } else if (props === "none") {
+    // No scenery.
+  } else if (props !== "astrolabe" && getTerritoryPropsPainter(props)) {
+    getTerritoryPropsPainter(props)?.draw({
+      ctx,
+      rig,
+      animTick,
+      focusAlpha,
+      isDimmed,
+      ne: { x: neX, y: neY },
+      sw: { x: swX, y: swY },
+      se: { x: seX, y: seY },
+    });
   } else {
     // ── 宇宙星轨 (Deep Cosmos / Astral Orrery — `astrolabe`, also the default):
     //    Low Ground-Level Astrolabe Calibration Dial (NE) + Muted Slate Shards (SW) (zero tall dish spire or bright orb) ──

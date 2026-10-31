@@ -16,7 +16,9 @@ tokens:
   caption.pillFill: "rgba(28, 19, 38, 0.84)"
   caption.pillStroke: null
 modules:
-  sdf_world: oasis
+  backdrop3d: basin
+  territory3d: sandstone
+  sculpture3d: obelisk
   mesh_family: contour
   territory_props: courtyard
 fx:

@@ -3642,7 +3642,7 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   const { DEFAULT_CANVAS_THEME_ID, getCanvasTheme, listCanvasThemes, nextCanvasThemeId } = await import(
     "./workbench/canvas/theme/themeRegistry.ts"
   );
-  const { isModuleTransitioning, resolveFrameTheme, sdfWorldInputs } = await import(
+  const { isModuleTransitioning, resolveFrameTheme, sdfStyleInputs } = await import(
     "./workbench/canvas/theme/frameTheme.ts"
   );
   const { lerpHexColor } = await import("./workbench/canvas/theme/themeColor.ts");
@@ -3665,7 +3665,13 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         "caption.pillFill": "rgba(10, 15, 32, 0.84)",
         "caption.pillStroke": null,
       },
-      modules: { sdf_world: "cosmos", mesh_family: "plaster", territory_props: "astrolabe" },
+      modules: {
+        backdrop3d: "starchart",
+        territory3d: "indigo",
+        sculpture3d: "orrery",
+        mesh_family: "plaster",
+        territory_props: "astrolabe",
+      },
     },
     glass: {
       i18n_key: "theme.glass",
@@ -3682,7 +3688,13 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         "caption.pillFill": "rgba(10, 20, 35, 0.90)",
         "caption.pillStroke": "rgba(16, 185, 129, 0.22)",
       },
-      modules: { sdf_world: "sky", mesh_family: "frosted", territory_props: "bonsai" },
+      modules: {
+        backdrop3d: "cloudsea",
+        territory3d: "slate",
+        sculpture3d: "cloud",
+        mesh_family: "frosted",
+        territory_props: "bonsai",
+      },
     },
     tabletop: {
       i18n_key: "theme.tabletop",
@@ -3699,7 +3711,13 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         "caption.pillFill": "rgba(7, 10, 22, 0.92)",
         "caption.pillStroke": "rgba(6, 182, 212, 0.26)",
       },
-      modules: { sdf_world: "metropolis", mesh_family: "boardgame", territory_props: "helipad" },
+      modules: {
+        backdrop3d: "motherboard",
+        territory3d: "carbon",
+        sculpture3d: "mainframe",
+        mesh_family: "boardgame",
+        territory_props: "helipad",
+      },
     },
     terrain: {
       i18n_key: "theme.terrain",
@@ -3716,7 +3734,13 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         "caption.pillFill": "rgba(28, 19, 38, 0.84)",
         "caption.pillStroke": null,
       },
-      modules: { sdf_world: "oasis", mesh_family: "contour", territory_props: "courtyard" },
+      modules: {
+        backdrop3d: "basin",
+        territory3d: "sandstone",
+        sculpture3d: "obelisk",
+        mesh_family: "contour",
+        territory_props: "courtyard",
+      },
     },
   } as const;
   assert.deepEqual(
@@ -3749,7 +3773,17 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   assert.equal(mid.blend("accent.primary"), lerpHexColor("#38BDF8", "#10B981", 0.5));
   assert.equal(mid.blend("canvas.ground"), lerpHexColor("#060915", "#081020", 0.5));
   assert.ok(isModuleTransitioning(mid, "territory_props"));
-  assert.deepEqual(sdfWorldInputs(mid), { world: "sky", prevWorld: "cosmos", worldMix: 0.5 });
+  assert.deepEqual(sdfStyleInputs(mid), {
+    styles: {
+      backdrop3d: "cloudsea",
+      territory3d: "slate",
+      sculpture3d: "cloud",
+      prevBackdrop3d: "starchart",
+      prevTerritory3d: "indigo",
+      prevSculpture3d: "orrery",
+      mix: 0.5,
+    },
+  });
   const settled = resolveFrameTheme("glass", "maquette", 1);
   assert.equal(settled.blend("accent.primary"), "#10B981");
   assert.ok(!isModuleTransitioning(settled, "territory_props"));
@@ -3784,7 +3818,7 @@ test("Vault canvas themes from the snapshot catalog join the registry, with unkn
     source: "vault" as const,
     tokens: { ...maquette.tokens, "accent.primary": "#7AA2F7" },
     // A module id from a newer build: the HUD keeps the theme and swaps in the default module
-    modules: { ...maquette.modules, sdf_world: "nebula" as never },
+    modules: { ...maquette.modules, backdrop3d: "nebula" },
   };
   const catalog = { themes: [...BUILTIN_CANVAS_THEMES, night], diagnostics: [], revision: "rev-1" };
   try {
@@ -3798,7 +3832,7 @@ test("Vault canvas themes from the snapshot catalog join the registry, with unkn
     assert.equal(nextCanvasThemeId("my-night"), "maquette");
 
     const vaultTheme = getCanvasTheme("my-night");
-    assert.equal(vaultTheme.modules.sdf_world, "cosmos");
+    assert.equal(vaultTheme.modules.backdrop3d, "starchart");
     assert.ok(getCanvasThemeDiagnostics().some((d) => d.theme_id === "my-night" && d.message.includes("nebula")));
     assert.equal(resolveFrameTheme("my-night", "my-night", 1).blend("accent.primary"), "#7AA2F7");
 
@@ -3823,6 +3857,98 @@ test("Vault canvas themes from the snapshot catalog join the registry, with unkn
     applyCanvasThemeCatalog({ themes: BUILTIN_CANVAS_THEMES, diagnostics: [], revision: "builtin-restore" });
   }
   assert.equal(getCanvasTheme("my-night").id, "maquette");
+});
+
+test("Canvas style modules: generated SDF shaders, plugin modules and props painters", async () => {
+  const { buildSdfFragmentShaders } = await import("./sdfStudioRenderer.ts");
+  const { getSdfStyleRevision, listSdfStyleModules, resolveSdfStyleModule } = await import("./sdf/styleRegistry.ts");
+  const { BUILTIN_BACKDROP_MODULES } = await import("./sdf/backdropModules.ts");
+  const { listCanvasStyleModuleIds, registerCanvasStyleModule } = await import(
+    "./workbench/canvas/theme/styleRegistry.ts"
+  );
+  const { BUILTIN_CANVAS_THEMES } = await import("./workbench/canvas/theme/builtinThemes.generated.ts");
+  const { applyCanvasThemeCatalog, getCanvasTheme, getCanvasThemeDiagnostics } = await import(
+    "./workbench/canvas/theme/themeRegistry.ts"
+  );
+  const { drawTerritorySceneProps3D } = await import("./workbench/canvas/sandboxProps3d.ts");
+  const { KeystaveCameraRig3D } = await import("./cameraRig3d.ts");
+
+  // 1. Each slot's chunks are inlined once and dispatched by code; the 4 plinth looks share one function
+  const allModules = [
+    ...listSdfStyleModules("backdrop3d"),
+    ...listSdfStyleModules("territory3d"),
+    ...listSdfStyleModules("sculpture3d"),
+  ];
+  const shaders = buildSdfFragmentShaders(allModules);
+  assert.deepEqual([...shaders.codes.backdrop3d.values()], [0, 1, 2, 3]);
+  assert.deepEqual([...shaders.codes.territory3d.entries()], [["territory.plinth", 0]]);
+  assert.equal(shaders.codes.sculpture3d.size, 4);
+  for (const source of [shaders.backdrop, shaders.slab, shaders.node]) {
+    assert.ok(!source.includes("KS_FN") && !source.includes("/*KS_"), "every placeholder is filled");
+  }
+  assert.ok(shaders.backdrop.includes("void ks_backdrop_3(") && shaders.backdrop.includes("if (code == 2)"));
+  assert.equal(shaders.slab.match(/vec4 ks_territory_\d+\(/g)?.length, 1);
+  assert.ok(shaders.node.includes("float sdCloudCushion("), "a chunk brings its own helpers");
+  assert.equal(resolveSdfStyleModule("backdrop3d", "no-such-module").id, "starchart");
+
+  // 2. A plugin backdrop: added to the generated shader, named by a theme, removed again
+  const nebula = {
+    id: "nebula",
+    slot: "backdrop3d" as const,
+    chunk: { key: "backdrop.nebula", glsl: BUILTIN_BACKDROP_MODULES[0].chunk.glsl },
+  };
+  const night = {
+    ...BUILTIN_CANVAS_THEMES[0],
+    id: "night",
+    i18n_key: null,
+    source: "vault" as const,
+    modules: { ...BUILTIN_CANVAS_THEMES[0].modules, backdrop3d: "nebula" },
+  };
+  applyCanvasThemeCatalog({ themes: [...BUILTIN_CANVAS_THEMES, night], diagnostics: [], revision: "style-test" });
+  assert.equal(getCanvasTheme("night").modules.backdrop3d, "starchart", "unknown until the plugin registers");
+  const revisionBefore = getSdfStyleRevision();
+  const unregisterNebula = registerCanvasStyleModule(nebula);
+  try {
+    assert.ok(getSdfStyleRevision() > revisionBefore);
+    assert.equal(getCanvasTheme("night").modules.backdrop3d, "nebula", "the theme is re-checked");
+    assert.ok(!getCanvasThemeDiagnostics().some((d) => d.theme_id === "night"));
+    const withPlugin = buildSdfFragmentShaders([...listSdfStyleModules("backdrop3d"), ...allModules.slice(4)]);
+    assert.equal(withPlugin.codes.backdrop3d.get("backdrop.nebula"), 4);
+    assert.throws(() => registerCanvasStyleModule(nebula), /already registered/);
+    assert.throws(
+      () => registerCanvasStyleModule({ ...nebula, id: "broken", chunk: { key: "x", glsl: "void main() {}" } }),
+      /KS_FN/,
+    );
+  } finally {
+    unregisterNebula();
+    applyCanvasThemeCatalog({ themes: BUILTIN_CANVAS_THEMES, diagnostics: [], revision: "builtin-restore" });
+  }
+  assert.ok(!listCanvasStyleModuleIds("backdrop3d").includes("nebula"));
+
+  // 3. Territory props: `none` draws nothing, a plugin painter gets the corner anchors
+  const rig = new KeystaveCameraRig3D({ yaw: 0.7, pitch: 0.6, lookAtX: 0, lookAtY: 0, orthoBlend: 0.42 });
+  const calls: string[] = [];
+  const ctx = new Proxy({ globalAlpha: 1 } as Record<string, unknown>, {
+    get: (target, prop: string) =>
+      prop in target ? target[prop] : (...args: unknown[]) => calls.push(`${prop}(${args.length})`),
+  }) as unknown as CanvasRenderingContext2D;
+  drawTerritorySceneProps3D(ctx, "none", 0, 0, 400, 300, rig, 0.5, 1);
+  assert.deepEqual(calls, ["save(0)", "restore(0)"]);
+
+  const painted: Array<{ ne: { x: number; y: number }; isDimmed: boolean }> = [];
+  const unregisterLanterns = registerCanvasStyleModule({
+    id: "lanterns",
+    slot: "territory_props",
+    draw: (args) => painted.push({ ne: args.ne, isDimmed: args.isDimmed }),
+  });
+  try {
+    assert.ok(listCanvasStyleModuleIds("territory_props").includes("lanterns"));
+    drawTerritorySceneProps3D(ctx, "lanterns", 0, 0, 400, 300, rig, 0.5, 1);
+    assert.deepEqual(painted, [{ ne: { x: 366, y: 30 }, isDimmed: false }]);
+  } finally {
+    unregisterLanterns();
+  }
+  assert.ok(!listCanvasStyleModuleIds("territory_props").includes("lanterns"));
 });
 
 test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), and System Tray Management & Wake Menu", async () => {

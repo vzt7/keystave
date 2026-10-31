@@ -12,7 +12,7 @@ import type {
   WorldWhatIfChipHitBox,
 } from "../canvasTypes.ts";
 import { computeNodeAnimPhase } from "../drawPrimitives.ts";
-import { type FrameTheme, sdfWorldInputs } from "../theme/frameTheme.ts";
+import { type FrameTheme, sdfStyleInputs } from "../theme/frameTheme.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
 import type { SandboxTerritoryLayout3D } from "./territories3d.ts";
 
@@ -109,7 +109,7 @@ export function renderSandboxGpuBase3D(
     panX: wb.panX,
     panY: wb.panY,
     zoom: wb.zoom,
-    ...sdfWorldInputs(frame),
+    ...sdfStyleInputs(frame),
     rig,
     animTick,
     slabs: sdfSlabs,

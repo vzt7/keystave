@@ -16,7 +16,9 @@ tokens:
   caption.pillFill: "rgba(10, 20, 35, 0.90)"
   caption.pillStroke: "rgba(16, 185, 129, 0.22)"
 modules:
-  sdf_world: sky
+  backdrop3d: cloudsea
+  territory3d: slate
+  sculpture3d: cloud
   mesh_family: frosted
   territory_props: bonsai
 fx:

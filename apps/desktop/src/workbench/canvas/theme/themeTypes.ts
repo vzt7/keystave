@@ -2,12 +2,9 @@
 // The shape matches `ResolvedCanvasTheme` in `crates/keystave-core/src/canvas_theme.rs`, which sends it in
 // the snapshot's `canvas_theme_catalog`.
 import type { NodeMeshFamilyId } from "../../../meshes3d.ts";
-import type { SdfWorldId } from "../../../sdfStudioRenderer.ts";
 
-/** Corner scenery drawn on each 3D territory (`drawTerritorySceneProps3D` in `sandboxProps3d.ts`). */
-export type TerritoryPropsId = "astrolabe" | "bonsai" | "helipad" | "courtyard";
-
-export const TERRITORY_PROPS_IDS: readonly TerritoryPropsId[] = ["astrolabe", "bonsai", "helipad", "courtyard"];
+/** Built-in corner scenery (`drawTerritorySceneProps3D` in `sandboxProps3d.ts`); plugins can add more. */
+export const BUILTIN_TERRITORY_PROPS_IDS = ["astrolabe", "bonsai", "helipad", "courtyard", "none"] as const;
 
 /** Color tokens. Hex values are `#RRGGBB`; the caption pill tokens are full CSS colors. */
 export interface CanvasThemeTokens {
@@ -40,14 +37,21 @@ export type BlendableColorToken =
   | "surface.deck"
   | "surface.deckPrinciple";
 
-/** Which built-in render module draws each part of the scene. */
+/**
+ * Which style module draws each part of the scene (`styleRegistry.ts`). An id the build does not have
+ * falls back to the default theme's module.
+ */
 export interface CanvasThemeModules {
-  /** GLSL world: backdrop floor, territory slabs and node sculptures (`sdfStudioRenderer.ts`). */
-  readonly sdf_world: SdfWorldId;
+  /** World floor under the 3D diorama (`sdf/backdropModules.ts`). */
+  readonly backdrop3d: string;
+  /** Territory slab look (`sdf/territoryModules.ts`). */
+  readonly territory3d: string;
+  /** Node sculptures (`sdf/sculptureModules.ts`). */
+  readonly sculpture3d: string;
   /** Canvas2D node meshes used when WebGL2 is unavailable (`meshes3d.ts`). */
   readonly mesh_family: NodeMeshFamilyId;
-  /** Low corner scenery on each 3D territory (`sandboxProps3d.ts`). */
-  readonly territory_props: TerritoryPropsId;
+  /** Low corner scenery on each 3D territory (`sandboxProps3d.ts`, plus plugin painters). */
+  readonly territory_props: string;
 }
 
 export interface CanvasThemeManifest {

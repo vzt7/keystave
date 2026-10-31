@@ -16,7 +16,9 @@ tokens:
   caption.pillFill: "rgba(7, 10, 22, 0.92)"
   caption.pillStroke: "rgba(6, 182, 212, 0.26)"
 modules:
-  sdf_world: metropolis
+  backdrop3d: motherboard
+  territory3d: carbon
+  sculpture3d: mainframe
   mesh_family: boardgame
   territory_props: helipad
 fx:

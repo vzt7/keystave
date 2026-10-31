@@ -69,7 +69,23 @@ const TOKEN_KINDS: [(&str, TokenKind); 10] = [
     ("caption.pillStroke", TokenKind::OptionalColor),
 ];
 
-const MODULE_SLOTS: [&str; 3] = ["sdf_world", "mesh_family", "territory_props"];
+const MODULE_SLOTS: [&str; 5] = [
+    "backdrop3d",
+    "territory3d",
+    "sculpture3d",
+    "mesh_family",
+    "territory_props",
+];
+
+/// `sdf_world: <world>` is shorthand for the three WebGL slots of one built-in world; explicit
+/// `backdrop3d` / `territory3d` / `sculpture3d` entries in the same file win over it.
+const SDF_WORLD_PRESETS: [(&str, [&str; 3]); 4] = [
+    ("cosmos", ["starchart", "indigo", "orrery"]),
+    ("sky", ["cloudsea", "slate", "cloud"]),
+    ("metropolis", ["motherboard", "carbon", "mainframe"]),
+    ("oasis", ["basin", "sandstone", "obelisk"]),
+];
+const SDF_WORLD_SLOTS: [&str; 3] = ["backdrop3d", "territory3d", "sculpture3d"];
 const FX_RANGES: [(&str, f32, f32); 2] = [("bloom", 0.0, 1.5), ("dof", 0.0, 1.0)];
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,12 +101,14 @@ pub enum CanvasThemeSource {
     Vault,
 }
 
-/// Which built-in HUD render module draws each part of the scene. The values are module ids the
-/// HUD owns (`sdfStudioRenderer.ts`, `meshes3d.ts`, `sandboxProps3d.ts`); the HUD falls back to the
-/// default theme's module for an id it does not know.
+/// Which HUD style module draws each part of the scene. The values are module ids the HUD owns
+/// (`apps/desktop/src/sdf/*Modules.ts`, `meshes3d.ts`, `sandboxProps3d.ts`, plus bundled plugins);
+/// the HUD falls back to the default theme's module for an id it does not know.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CanvasThemeModules {
-    pub sdf_world: String,
+    pub backdrop3d: String,
+    pub territory3d: String,
+    pub sculpture3d: String,
     pub mesh_family: String,
     pub territory_props: String,
 }
@@ -481,7 +499,22 @@ fn parse_layer(
         tokens.insert(key.clone(), check_token(&key, kind, value)?);
     }
     let mut modules = BTreeMap::new();
-    for (slot, module) in parsed.modules {
+    let mut declared = parsed.modules;
+    if let Some(world) = declared.remove("sdf_world") {
+        let Some((_, preset)) = SDF_WORLD_PRESETS.iter().find(|(name, _)| *name == world) else {
+            let worlds: Vec<&str> = SDF_WORLD_PRESETS.iter().map(|(name, _)| *name).collect();
+            return Err(format!(
+                "`sdf_world: {world}` must be one of {}",
+                worlds.join(", ")
+            ));
+        };
+        for (slot, module) in SDF_WORLD_SLOTS.iter().zip(preset) {
+            declared
+                .entry((*slot).to_string())
+                .or_insert_with(|| (*module).to_string());
+        }
+    }
+    for (slot, module) in declared {
         if !MODULE_SLOTS.contains(&slot.as_str()) {
             warn(format!("unknown module slot `{slot}` was ignored"));
             continue;
@@ -694,7 +727,9 @@ fn resolve_layer(
         source: layer.source,
         tokens,
         modules: CanvasThemeModules {
-            sdf_world: module("sdf_world"),
+            backdrop3d: module("backdrop3d"),
+            territory3d: module("territory3d"),
+            sculpture3d: module("sculpture3d"),
             mesh_family: module("mesh_family"),
             territory_props: module("territory_props"),
         },
@@ -924,7 +959,9 @@ modules:
         assert_eq!(maquette.token("accent.primary"), "#38BDF8");
         assert_eq!(maquette.tokens["caption.pillStroke"], None);
         assert_eq!(maquette.i18n_key.as_deref(), Some("theme.maquette"));
-        assert_eq!(maquette.modules.sdf_world, "cosmos");
+        assert_eq!(maquette.modules.backdrop3d, "starchart");
+        assert_eq!(maquette.modules.territory3d, "indigo");
+        assert_eq!(maquette.modules.sculpture3d, "orrery");
         assert_eq!(
             catalog.resolve_or_default("no-such-theme").id,
             DEFAULT_CANVAS_THEME_ID
@@ -993,7 +1030,10 @@ modules:
         assert_eq!(night.i18n_key, None);
         assert_eq!(night.token("accent.primary"), "#7AA2F7");
         assert_eq!(night.token("canvas.ground"), "#060915");
-        assert_eq!(night.modules.sdf_world, "oasis");
+        // `sdf_world: oasis` expands to the oasis world's three WebGL modules
+        assert_eq!(night.modules.backdrop3d, "basin");
+        assert_eq!(night.modules.territory3d, "sandstone");
+        assert_eq!(night.modules.sculpture3d, "obelisk");
         assert_eq!(night.modules.mesh_family, "plaster");
         assert_eq!(
             night.fx,
@@ -1020,7 +1060,7 @@ modules:
 
     #[test]
     fn broken_files_are_reported_and_keep_the_builtin() {
-        let cases: [(&str, &str, &str); 11] = [
+        let cases: [(&str, &str, &str); 12] = [
             ("glass", "schema: 1\nid: glass\nextends: glass\ntokens:\n  accent.primary: \"#F5A00C\"\n", "stale"),
             ("glass", "schema: 1\nid: glass\nextends: glass\ntokens:\n  canvas.ground: \"red; background: url(x)\"\n", "must be"),
             ("glass", "schema: 1\nid: glass\nextends: glass\ntokens:\n  caption.pillFill: \"rgba(1, 2, 3, 0.5); x\"\n", "must be"),
@@ -1031,7 +1071,8 @@ modules:
             ("glass", "schema: 1\nid: glass\nextends: glass\nfx:\n  bloom: 4\n", "between"),
             ("glass", "schema: 1\nid: glass\nextends: glass\ncolour: x\n", "schema 1 theme file"),
             ("glass", "schema: 1\nid: other\nextends: glass\n", "file name"),
-            ("glass", "schema: 1\nid: glass\nextends: glass\nmodules:\n  sdf_world: \"Cos mos\"\n", "lower-case id"),
+            ("glass", "schema: 1\nid: glass\nextends: glass\nmodules:\n  backdrop3d: \"Cos mos\"\n", "lower-case id"),
+            ("glass", "schema: 1\nid: glass\nextends: glass\nmodules:\n  sdf_world: nebula\n", "must be one of"),
         ];
         for (id, body, expected) in cases {
             let tmp = vault_with(&[(&format!("{id}.yml"), body)]);
@@ -1099,6 +1140,20 @@ modules:
                 .token("accent.primary"),
             "#8BB4FF"
         );
+    }
+
+    #[test]
+    fn explicit_slots_win_over_the_sdf_world_shorthand() {
+        let tmp = vault_with(&[(
+            "mixed.yml",
+            "schema: 1\nid: mixed\nextends: maquette\nmodules:\n  sdf_world: oasis\n  sculpture3d: orrery\n",
+        )]);
+        let catalog = CanvasThemeCatalog::load(tmp.path());
+        assert!(catalog.diagnostics.is_empty(), "{:?}", catalog.diagnostics);
+        let mixed = catalog.get("mixed").expect("mixed theme");
+        assert_eq!(mixed.modules.backdrop3d, "basin");
+        assert_eq!(mixed.modules.territory3d, "sandstone");
+        assert_eq!(mixed.modules.sculpture3d, "orrery");
     }
 
     /// The HUD keeps a copy of the built-ins for its first frame and the browser build; it is

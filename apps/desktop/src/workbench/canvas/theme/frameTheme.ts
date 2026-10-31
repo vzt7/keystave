@@ -1,5 +1,5 @@
 // Per-frame canvas theme: the render passes read colors and module choices from here, never a theme id.
-import type { SdfWorldId } from "../../../sdfStudioRenderer.ts";
+import type { SdfSceneStyles } from "../../../sdfStudioRenderer.ts";
 import { wb } from "../../core/state.ts";
 import { lerpHexColor } from "./themeColor.ts";
 import { DEFAULT_CANVAS_THEME_ID, getCanvasTheme } from "./themeRegistry.ts";
@@ -47,16 +47,20 @@ export function isModuleTransitioning(
   return frame.mix < 0.999 && frame.previous.modules[slot] !== frame.theme.modules[slot];
 }
 
-/** The SDF world fields of an `SdfStudioSceneInput` for this frame. */
-export function sdfWorldInputs(frame: FrameTheme): {
-  world: SdfWorldId;
-  prevWorld: SdfWorldId;
-  worldMix: number;
-} {
+/** The `styles` field of an `SdfStudioSceneInput` for this frame. */
+export function sdfStyleInputs(frame: FrameTheme): { styles: SdfSceneStyles } {
+  const { modules } = frame.theme;
+  const previous = frame.previous.modules;
   return {
-    world: frame.theme.modules.sdf_world,
-    prevWorld: frame.previous.modules.sdf_world,
-    worldMix: frame.mix,
+    styles: {
+      backdrop3d: modules.backdrop3d,
+      territory3d: modules.territory3d,
+      sculpture3d: modules.sculpture3d,
+      prevBackdrop3d: previous.backdrop3d,
+      prevTerritory3d: previous.territory3d,
+      prevSculpture3d: previous.sculpture3d,
+      mix: frame.mix,
+    },
   };
 }
 

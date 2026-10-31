@@ -1,4 +1,11 @@
 import { KeystaveCameraRig3D } from "./cameraRig3d.ts";
+import {
+  getSdfStyleRevision,
+  isBuiltinSdfStyleModule,
+  listSdfStyleModules,
+  resolveSdfStyleModule,
+} from "./sdf/styleRegistry.ts";
+import type { SdfSculptureModule, SdfStyleModule, SdfStyleSlot, SdfTerritoryModule } from "./sdf/styleTypes.ts";
 
 export interface SdfTerritorySlabInput {
   minX: number;
@@ -50,19 +57,19 @@ export function encodeSdfNodeOpacityAttribute(
 }
 
 /**
- * GLSL world family: backdrop floor, territory slab finish and node sculpture models switch together
- * (`u_themeCode` 0-3). A canvas theme picks one through its `sdfWorld` module.
+ * Style module ids per slot (`sdf/styleRegistry.ts`); an unknown id draws the slot's first module.
+ * Each slot cross-dissolves on its own when its previous module differs.
  */
-export type SdfWorldId = "cosmos" | "sky" | "metropolis" | "oasis";
-
-const SDF_WORLD_CODES: Readonly<Record<SdfWorldId, number>> = {
-  cosmos: 0,
-  sky: 1,
-  metropolis: 2,
-  oasis: 3,
-};
-
-export const SDF_WORLD_IDS = Object.keys(SDF_WORLD_CODES) as readonly SdfWorldId[];
+export interface SdfSceneStyles {
+  backdrop3d: string;
+  territory3d: string;
+  sculpture3d: string;
+  /** Modules being cross-dissolved away from; ignored once `mix` reaches 1. */
+  prevBackdrop3d?: string;
+  prevTerritory3d?: string;
+  prevSculpture3d?: string;
+  mix?: number;
+}
 
 export interface SdfStudioSceneInput {
   pixelWidth: number;
@@ -71,10 +78,7 @@ export interface SdfStudioSceneInput {
   panX: number;
   panY: number;
   zoom: number;
-  world: SdfWorldId;
-  /** World being cross-dissolved away from; ignored once `worldMix` reaches 1. */
-  prevWorld?: SdfWorldId;
-  worldMix?: number;
+  styles: SdfSceneStyles;
   rig: KeystaveCameraRig3D;
   animTick: number;
   slabs: SdfTerritorySlabInput[];
@@ -86,7 +90,8 @@ export interface SdfStudioSceneInput {
 // - Projects every screen pixel onto the exact 3D World Stage Plane (Z = -22.0)
 //   using KeystaveCameraRig3D inverse ray math (0.00px drift against slabs/nodes).
 // - Zero circular halo/ring clutter; uses linear/directional world micro-animations
-//   and supports continuous dual-theme cross-dissolve (u_prevThemeCode -> u_themeCode).
+//   and cross-dissolves between two `backdrop3d` modules (u_prevBackdropCode -> u_backdropCode).
+// - Module functions are generated in at /*KS_BACKDROP_CHUNKS*/ (`buildSdfFragmentShaders`).
 // ============================================================================
 
 const BACKDROP_VERTEX_SHADER = `#version 300 es
@@ -99,7 +104,7 @@ void main() {
 }
 `;
 
-const BACKDROP_FRAGMENT_SHADER = `#version 300 es
+const BACKDROP_FRAGMENT_TEMPLATE = `#version 300 es
 precision highp float;
 
 in vec2 v_ndc;
@@ -113,9 +118,9 @@ uniform vec3 u_rightAxis;
 uniform vec3 u_screenDownAxis;
 uniform vec3 u_depthAxis;
 uniform float u_perspK;
-uniform int u_themeCode;     // 0: Deep Cosmos, 1: Celestial Sky, 2: Cyber Metropolis, 3: Monument Oasis
-uniform int u_prevThemeCode; // previous theme code during smooth theme transition
-uniform float u_themeMix;    // 0.0 -> 1.0 smooth transition progress
+uniform int u_backdropCode;     // chunk index of the active backdrop3d module
+uniform int u_prevBackdropCode; // chunk index of the module being cross-dissolved away from
+uniform float u_backdropMix;    // 0.0 -> 1.0 smooth transition progress
 uniform float u_time;
 
 uniform int u_slabCount;
@@ -191,8 +196,10 @@ vec3 evalCrispWorldStars(vec2 worldP, float cellSize, float density, float time,
   return sCol * (core + glow) * twinkle;
 }
 
-vec3 evalBackdropForTheme(
-  int theme,
+/*KS_BACKDROP_CHUNKS*/
+
+vec3 evalBackdrop(
+  int code,
   vec2 wPos,
   float dArchipelago,
   float dSmoothArch,
@@ -207,140 +214,7 @@ vec3 evalBackdropForTheme(
   float islandClearMask = (u_slabCount > 0) ? smoothstep(-10.0, 108.0, dArchipelago) : 1.0;
   float gridFade = (1.0 - horizonMix * 0.85) * islandClearMask;
 
-  if (theme == 0) {
-    // ── THEME 0: DEEP COSMOS (宇宙星轨 · Anodized Star-Chart Table + Linear Grid Telemetry Pulses) ──
-    col = vec3(0.026, 0.040, 0.084);
-    horizonCol = vec3(0.012, 0.018, 0.042);
-
-    float tileStep = 160.0;
-    vec2 tileId = floor(wPos / tileStep + 0.5);
-    vec2 tileDist = abs(fract(wPos / tileStep + 0.5) - 0.5) * tileStep;
-    float majorGrid = max(aaLine(tileDist.x, 0.0), aaLine(tileDist.y, 0.0));
-
-    float subStep = 40.0;
-    vec2 subDist = abs(fract(wPos / subStep + 0.5) - 0.5) * subStep;
-    float minorGrid = max(aaLine(subDist.x, 0.0), aaLine(subDist.y, 0.0));
-
-    // Asynchronous breathing fiducial '+' crosshairs at major intersections
-    float crossHash = hash21(tileId);
-    float crossBreathe = 0.55 + 0.45 * sin(u_time * 1.6 + crossHash * 6.28318);
-    float crossMask = max(
-      aaLine(tileDist.x, 0.0) * (1.0 - smoothstep(4.5, 6.0, tileDist.y)),
-      aaLine(tileDist.y, 0.0) * (1.0 - smoothstep(4.5, 6.0, tileDist.x))
-    );
-
-    // Linear starlight telemetry packet gliding along major X/Y grid filaments (replaces circular rings)
-    float pulseX = aaLine(tileDist.y, 0.0) * pow(0.5 + 0.5 * sin(wPos.x * 0.012 - u_time * 1.8 + tileId.y * 1.7), 10.0);
-    float pulseY = aaLine(tileDist.x, 0.0) * pow(0.5 + 0.5 * cos(wPos.y * 0.012 - u_time * 1.5 + tileId.x * 2.1), 10.0);
-
-    col += vec3(0.16, 0.42, 0.72) * minorGrid * 0.026 * gridFade;
-    col += vec3(0.22, 0.58, 0.92) * majorGrid * 0.056 * gridFade;
-    col += vec3(0.52, 0.84, 1.0) * crossMask * 0.20 * crossBreathe * gridFade;
-    col += vec3(0.38, 0.82, 1.0) * (pulseX + pulseY) * 0.18 * gridFade;
-
-    // Crisp pinpoint starlight (suppressed inside island clear zone)
-    col += evalCrispWorldStars(
-      wPos,
-      190.0,
-      0.26,
-      u_time,
-      vec3(0.52, 0.82, 1.0),
-      vec3(1.0, 0.82, 0.48)
-    ) * 0.65 * islandClearMask;
-  } else if (theme == 1) {
-    // ── THEME 1: CELESTIAL SKY (天空浮岛 · Calibrated Twilight Cloud-Sea Terraces & Breeze Filaments) ──
-    col = vec3(0.024, 0.048, 0.088);
-    horizonCol = vec3(0.016, 0.034, 0.068);
-
-    // Sculpted 3D Topographic Cloud-Sea Terraces appear only outside the Intra-Island Clear Zone (islandClearMask)
-    float waveHarmonic = sin(wPos.x * 0.0055 + u_time * 0.16) * 16.0 + cos(wPos.y * 0.0055 - u_time * 0.13) * 16.0;
-    float field = (u_slabCount > 0) ? (max(0.0, dSmoothArch) + waveHarmonic) : ((wPos.x + wPos.y) * 0.35 + waveHarmonic);
-    float stepPitch = 84.0;
-    float terraceIdx = clamp(floor(field / stepPitch), 0.0, 8.0);
-    float terraceFract = fract(field / stepPitch);
-    float contourDist = min(terraceFract, 1.0 - terraceFract) * stepPitch;
-    float contourLine = aaLine(contourDist, 0.38);
-    float terraceLipShadow = exp(-terraceFract * 6.0) * 0.12;
-
-    vec3 cloudShelfNear = vec3(0.042, 0.086, 0.142);
-    vec3 cloudShelfFar = vec3(0.020, 0.040, 0.076);
-    vec3 shelfCol = mix(cloudShelfNear, cloudShelfFar, terraceIdx / 8.0);
-    shelfCol *= (1.0 - terraceLipShadow);
-    col = mix(col, shelfCol, 0.68 * (1.0 - horizonMix * 0.6) * islandClearMask);
-
-    // Delicate twilight celadon-gold contour rims in outer sky basin only
-    float contourFade = (1.0 - terraceIdx / 9.0) * (1.0 - horizonMix * 0.8) * islandClearMask;
-    col += mix(vec3(0.28, 0.68, 0.64), vec3(0.78, 0.66, 0.42), 0.4) * contourLine * 0.095 * contourFade;
-
-    // Linear diagonal wind-breeze filaments drifting across the outer sky basin (gridFade includes islandClearMask)
-    float windCoordY = (wPos.y - wPos.x * 0.42);
-    float windLane = abs(fract(windCoordY / 176.0 + 0.5) - 0.5) * 176.0;
-    float windLine = aaLine(windLane, 0.32);
-    float windPacket = pow(0.5 + 0.5 * sin((wPos.x + wPos.y * 0.42) * 0.009 - u_time * 1.4 + floor(windCoordY / 176.0) * 2.3), 8.0);
-    col += vec3(0.38, 0.78, 0.72) * windLine * windPacket * 0.13 * gridFade;
-
-    // Subtle twilight luminous motes in outer periphery only
-    col += evalCrispWorldStars(
-      wPos + vec2(u_time * 6.0, -u_time * 3.0),
-      210.0,
-      0.20,
-      u_time,
-      vec3(0.38, 0.84, 0.76),
-      vec3(0.92, 0.78, 0.48)
-    ) * 0.45 * islandClearMask;
-  } else if (theme == 2) {
-    // ── THEME 2: CYBER METROPOLIS (赛博夜城 · Precision-Milled Dark-Obsidian Motherboard & Bus Packets) ──
-    col = vec3(0.018, 0.022, 0.046);
-    horizonCol = vec3(0.010, 0.012, 0.030);
-
-    float platePitch = 136.0;
-    vec2 plateCell = floor(wPos / platePitch + 0.5);
-    vec2 plateDist = abs(fract(wPos / platePitch + 0.5) - 0.5) * platePitch;
-    float plateSeam = max(aaLine(plateDist.x, 0.0), aaLine(plateDist.y, 0.0));
-
-    float subPitch = 34.0;
-    vec2 subDist = abs(fract(wPos / subPitch + 0.5) - 0.5) * subPitch;
-    float subSeam = max(aaLine(subDist.x, 0.0), aaLine(subDist.y, 0.0));
-
-    float plateHash = hash21(plateCell);
-    col += vec3(0.007, 0.012, 0.024) * step(0.55, plateHash) * (1.0 - horizonMix) * islandClearMask;
-
-    // Orthogonal neon data packets gliding along outer X/Y motherboard buses only (gridFade includes islandClearMask)
-    float packetX = aaLine(plateDist.y, 0.0) * pow(0.5 + 0.5 * sin(wPos.x * 0.016 - u_time * 2.4 + plateCell.y * 1.9), 12.0);
-    float packetY = aaLine(plateDist.x, 0.0) * pow(0.5 + 0.5 * cos(wPos.y * 0.016 - u_time * 2.0 + plateCell.x * 2.7), 12.0);
-    float viaBreathe = (1.0 - smoothstep(1.5, 2.8, length(plateDist))) * (0.5 + 0.5 * sin(u_time * 2.2 + plateHash * 6.283));
-
-    col += vec3(0.0, 0.72, 0.90) * subSeam * 0.016 * gridFade;
-    col += vec3(0.0, 0.84, 1.0) * plateSeam * 0.046 * gridFade;
-    col += vec3(0.0, 0.92, 1.0) * packetX * 0.19 * gridFade;
-    col += vec3(0.92, 0.22, 0.60) * (packetY * 0.17 + viaBreathe * 0.20) * gridFade;
-  } else {
-    // ── THEME 3: MONUMENT OASIS (纪念碑绿洲 · Calibrated Nocturnal Oasis Basin & Shimmering Stone Joints) ──
-    col = vec3(0.022, 0.062, 0.088);
-    horizonCol = vec3(0.015, 0.032, 0.054);
-
-    float stonePitch = 144.0;
-    vec2 stoneCell = floor(wPos / stonePitch + 0.5);
-    vec2 stoneDist = abs(fract(wPos / stonePitch + 0.5) - 0.5) * stonePitch;
-    float stoneJoint = max(aaLine(stoneDist.x, 0.0), aaLine(stoneDist.y, 0.0));
-    float diagJoint = aaLine(abs(stoneDist.x + stoneDist.y - 32.0), 0.35) * step(stoneDist.x + stoneDist.y, 36.0);
-
-    // Gentle directional water-caustic shimmer gliding across submerged stone joints
-    float causticWave = 0.5 + 0.5 * sin((wPos.x * 0.011 + wPos.y * 0.009) - u_time * 1.2 + hash21(stoneCell) * 3.14);
-    float causticGlint = pow(causticWave, 4.0);
-
-    col += vec3(0.14, 0.48, 0.52) * (stoneJoint * (0.052 + causticGlint * 0.07) + diagJoint * 0.08) * gridFade;
-
-    // Subtle drifting warm golden oasis dust motes
-    col += evalCrispWorldStars(
-      wPos + vec2(u_time * 4.0, -u_time * 4.5),
-      200.0,
-      0.22,
-      u_time,
-      vec3(0.96, 0.76, 0.36),
-      vec3(0.28, 0.84, 0.78)
-    ) * 0.52 * islandClearMask;
-  }
+  /*KS_BACKDROP_DISPATCH*/
 
   // Gentle, understated contact shadow under islands so territory blocks blend softly into the floor
   if (u_slabCount > 0) {
@@ -392,10 +266,10 @@ void main() {
   float radialDist = length(wPos - u_lookAt.xy);
   float horizonMix = clamp(smoothstep(900.0, 3400.0, radialDist) + smoothstep(450.0, 2200.0, camDepth) * 0.45, 0.0, 1.0);
 
-  vec3 col = evalBackdropForTheme(u_themeCode, wPos, dArchipelago, dSmoothArch, horizonMix);
-  if (u_themeMix < 0.999 && u_prevThemeCode != u_themeCode) {
-    vec3 prevCol = evalBackdropForTheme(u_prevThemeCode, wPos, dArchipelago, dSmoothArch, horizonMix);
-    float localMix = smoothstep(0.0, 1.0, clamp(u_themeMix, 0.0, 1.0));
+  vec3 col = evalBackdrop(u_backdropCode, wPos, dArchipelago, dSmoothArch, horizonMix);
+  if (u_backdropMix < 0.999 && u_prevBackdropCode != u_backdropCode) {
+    vec3 prevCol = evalBackdrop(u_prevBackdropCode, wPos, dArchipelago, dSmoothArch, horizonMix);
+    float localMix = smoothstep(0.0, 1.0, clamp(u_backdropMix, 0.0, 1.0));
     col = mix(prevCol, col, localMix);
   }
 
@@ -482,7 +356,7 @@ void main() {
 }
 `;
 
-const SLAB_FRAGMENT_SHADER = `#version 300 es
+const SLAB_FRAGMENT_TEMPLATE = `#version 300 es
 precision highp float;
 
 in vec2 v_canvasWorld;
@@ -494,9 +368,11 @@ uniform vec3 u_rightAxis;
 uniform vec3 u_screenDownAxis;
 uniform vec3 u_depthAxis;
 uniform float u_perspK;
-uniform int u_themeCode;     // 0: cosmos, 1: sky, 2: cyber, 3: oasis
-uniform int u_prevThemeCode; // previous theme during transition
-uniform float u_themeMix;    // 0.0 -> 1.0 smooth transition progress
+uniform int u_slabCode;          // chunk index of the active territory3d module
+uniform int u_prevSlabCode;      // chunk index of the module being cross-dissolved away from
+uniform float u_slabMix;         // 0.0 -> 1.0 transition progress; 1.0 when the module did not change
+uniform vec3 u_slabColors[10];   // active SlabStyle colors [0..4], previous [5..9]
+uniform vec4 u_slabWeights;      // active patternWeight, deckOpacity, previous patternWeight, deckOpacity
 uniform float u_time;
 uniform int u_nodeCount;
 uniform vec4 u_nodePosType[96];    // xyz = world pos, w = archetype
@@ -535,8 +411,21 @@ vec3 acesFilm(vec3 x) {
   return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
-vec4 evalSlabForTheme(
-  int theme,
+struct SlabStyle {
+  vec3 top;
+  vec3 topPrinciple;
+  vec3 side;
+  vec3 rim;
+  vec3 rimPrinciple;
+  float patternWeight;
+  float deckOpacity;
+};
+
+/*KS_TERRITORY_CHUNKS*/
+
+vec4 evalSlab(
+  int code,
+  SlabStyle style,
   vec3 pTop,
   vec2 center,
   float dTop,
@@ -553,51 +442,7 @@ vec4 evalSlabForTheme(
   float outerChamfer,
   float perimFlow
 ) {
-  vec3 topAlbedo;
-  vec3 sideChassisAlbedo;
-  vec3 rimHighlightCol;
-
-  if (theme == 1) {
-    // ── THEME 1: CELESTIAL SKY (天空浮岛 · Deep Twilight Slate-Jade Sanctuary + Champagne Gold Trim) ──
-    topAlbedo = isPrinciple > 0.5 ? vec3(0.068, 0.114, 0.162) : vec3(0.048, 0.088, 0.138);
-    sideChassisAlbedo = vec3(0.036, 0.070, 0.112);
-    rimHighlightCol = isPrinciple > 0.5 ? vec3(0.92, 0.76, 0.36) : vec3(0.24, 0.82, 0.68);
-  } else if (theme == 2) {
-    // ── THEME 2: CYBER METROPOLIS (赛博夜城 · Matte Obsidian-Carbon Plinth + Neon Cyan/Magenta Trim) ──
-    topAlbedo = isPrinciple > 0.5 ? vec3(0.068, 0.046, 0.118) : vec3(0.038, 0.048, 0.094);
-    sideChassisAlbedo = vec3(0.024, 0.032, 0.068);
-    rimHighlightCol = isPrinciple > 0.5 ? vec3(0.95, 0.25, 0.68) : vec3(0.04, 0.88, 1.0);
-  } else if (theme == 3) {
-    // ── THEME 3: MONUMENT OASIS (纪念碑绿洲 · Warm Dusk Sandstone-Terracotta + Oasis Jade Trim) ──
-    topAlbedo = isPrinciple > 0.5 ? vec3(0.24, 0.15, 0.13) : vec3(0.20, 0.13, 0.12);
-    sideChassisAlbedo = vec3(0.11, 0.07, 0.07);
-    rimHighlightCol = isPrinciple > 0.5 ? vec3(0.94, 0.72, 0.28) : vec3(0.18, 0.80, 0.72);
-  } else {
-    // ── THEME 0: DEEP COSMOS (宇宙星轨 · Anodized Starlight Indigo Plinth + Brass/Cyan Trim) ──
-    topAlbedo = isPrinciple > 0.5 ? vec3(0.12, 0.13, 0.23) : vec3(0.075, 0.105, 0.195);
-    sideChassisAlbedo = vec3(0.045, 0.065, 0.125);
-    rimHighlightCol = isPrinciple > 0.5 ? vec3(0.96, 0.78, 0.32) : vec3(0.32, 0.78, 1.0);
-  }
-
-  // Keep internal slab deck ultra-quiet in Celestial Sky & Cyber Metropolis so nodes/edges stay crystal-clear
-  float internalPatternWeight = (theme == 1 || theme == 2) ? 0.28 : 0.85;
-  topAlbedo += rimHighlightCol * (seam * 0.016 + fiducialCross * 0.08 * cellBreathe) * internalPatternWeight;
-  topAlbedo *= (1.0 - nodeAO * topMask);
-
-  vec3 slabColor = topAlbedo * topMask + mix(sideChassisAlbedo, rimHighlightCol, 0.22 + perimFlow * 0.18) * sideMask;
-  slabColor += rimHighlightCol * outerChamfer * (0.34 + focusAlpha * 0.38 + perimFlow * 0.26);
-
-  // Clean, supportive island deck opacity (stronger matte backing in Sky & Cyber so islands form a clear reading stage)
-  float baseDeckOpacity = (theme == 1 || theme == 2) ? 0.44 : 0.24;
-  float deckAlpha = (baseDeckOpacity + focusAlpha * 0.26) * topMask;
-  float edgeAlpha = (0.46 + focusAlpha * 0.32) * sideMask;
-  float borderAlpha = outerChamfer * (0.30 + focusAlpha * 0.34);
-  float bodyAlpha = clamp(deckAlpha + edgeAlpha + borderAlpha, 0.0, 0.84);
-
-  vec3 shadowTint = vec3(0.008, 0.014, 0.032);
-  float finalAlpha = clamp(bodyAlpha + shadowAlpha, 0.0, 0.82);
-  vec3 finalRgb = mix(shadowTint, slabColor, clamp(bodyAlpha / max(finalAlpha, 1e-4), 0.0, 1.0));
-  return vec4(finalRgb, finalAlpha);
+  /*KS_TERRITORY_DISPATCH*/
 }
 
 void main() {
@@ -670,17 +515,25 @@ void main() {
   float perimFlow = pow(0.5 + 0.5 * sin(perimAngle * 2.0 - u_time * 1.15 + center.x * 0.005), 5.0) * (1.0 - isDimmed);
   float outerChamfer = aaLine(dTop + 0.8, 0.55) * topMask;
 
-  vec4 curOut = evalSlabForTheme(
-    u_themeCode, pTop, center, dTop, topMask, sideMask, slabMask, shadowAlpha,
+  SlabStyle curStyle = SlabStyle(
+    u_slabColors[0], u_slabColors[1], u_slabColors[2], u_slabColors[3], u_slabColors[4],
+    u_slabWeights.x, u_slabWeights.y
+  );
+  vec4 curOut = evalSlab(
+    u_slabCode, curStyle, pTop, center, dTop, topMask, sideMask, slabMask, shadowAlpha,
     isPrinciple, focusAlpha, nodeAO, seam, fiducialCross, cellBreathe, outerChamfer, perimFlow
   );
 
-  if (u_themeMix < 0.999 && u_prevThemeCode != u_themeCode) {
-    vec4 prevOut = evalSlabForTheme(
-      u_prevThemeCode, pTop, center, dTop, topMask, sideMask, slabMask, shadowAlpha,
+  if (u_slabMix < 0.999) {
+    SlabStyle prevStyle = SlabStyle(
+      u_slabColors[5], u_slabColors[6], u_slabColors[7], u_slabColors[8], u_slabColors[9],
+      u_slabWeights.z, u_slabWeights.w
+    );
+    vec4 prevOut = evalSlab(
+      u_prevSlabCode, prevStyle, pTop, center, dTop, topMask, sideMask, slabMask, shadowAlpha,
       isPrinciple, focusAlpha, nodeAO, seam, fiducialCross, cellBreathe, outerChamfer, perimFlow
     );
-    float localMix = smoothstep(0.0, 1.0, clamp(u_themeMix, 0.0, 1.0));
+    float localMix = smoothstep(0.0, 1.0, clamp(u_slabMix, 0.0, 1.0));
     curOut = mix(prevOut, curOut, localMix);
   }
 
@@ -697,11 +550,8 @@ void main() {
 `;
 
 // ============================================================================
-// PASS 2: 3D NODE SCULPTURES (4 DISTINCT THEME MODEL FAMILIES + PBR + MORPH)
-// - Theme 0 (Deep Cosmos): Armillary Orreries, Star Crystals & Observatory Domes
-// - Theme 1 (Celestial Sky): Billowing 3D Cloud Cushions, Pagoda Eaves & Moon-Gates
-// - Theme 2 (Cyber Metropolis): Louvered Mainframes, Holo-Cubes & Twin Skyscrapers
-// - Theme 3 (Monument Oasis): Tapered Obelisks, Totem Cairns, Ziggurats & Desert Arches
+// PASS 2: 3D NODE SCULPTURES (one `sculpture3d` module per draw + PBR + MORPH)
+// Built-in modules (`sdf/sculptureModules.ts`): `orrery`, `cloud`, `mainframe`, `obelisk`.
 // ============================================================================
 
 const NODE_VERTEX_SHADER = `#version 300 es
@@ -782,7 +632,7 @@ void main() {
 }
 `;
 
-const NODE_FRAGMENT_SHADER = `#version 300 es
+const NODE_FRAGMENT_TEMPLATE = `#version 300 es
 precision highp float;
 
 in vec2 v_canvasWorld;
@@ -795,9 +645,9 @@ uniform vec3 u_rightAxis;
 uniform vec3 u_screenDownAxis;
 uniform vec3 u_depthAxis;
 uniform float u_perspK;
-uniform int u_themeCode;
-uniform int u_prevThemeCode;
-uniform float u_themeMix;
+uniform int u_sculptureCode;          // chunk index of the sculpture3d module being drawn
+uniform vec3 u_sculptureColors[4];    // material bodyIdle, bodyEmphasis, sky, ground
+uniform vec3 u_sculptureSurface;      // material roughness, metallic, subsurface
 uniform float u_time;
 
 out vec4 fragColor;
@@ -837,262 +687,16 @@ mat2 rot2D(float a) {
   return mat2(c, -s, s, c);
 }
 
-// Billowing 4-lobe 3D cloud cushion pedestal for Theme 1 (Celestial Sky)
-float sdCloudCushion(vec3 p) {
-  float c0 = sdSphere((p - vec3(0.0, 0.0, 4.0)) * vec3(1.0, 1.0, 1.45), 9.6);
-  float c1 = sdSphere(p - vec3(6.8, 2.2, 3.2), 6.2);
-  float c2 = sdSphere(p - vec3(-6.4, 2.8, 3.0), 6.0);
-  float c3 = sdSphere(p - vec3(0.4, -6.4, 3.0), 5.8);
-  return opSmoothUnion(opSmoothUnion(c0, c1, 2.6), opSmoothUnion(c2, c3, 2.6), 2.6);
-}
+/*KS_SCULPTURE_CHUNKS*/
 
-// Theme 0: Deep Cosmos (宇宙星轨 — Armillary Orreries, Star Crystals & Observatory Domes)
-vec2 mapSculptureCosmos(vec3 p, int arch, float time, float phase, float bob) {
-  float plinth = sdCappedCylinder(p - vec3(0.0, 0.0, 2.2), 11.8, 2.2);
-  float dBody = plinth;
-  float dAccent = 1e5;
-
-  if (arch == 0) {
-    // Dual-Gimbal Armillary Sphere Orrery (双环浑天仪)
-    float stem = sdCappedCylinder(p - vec3(0.0, 0.0, 9.5), 4.6, 6.5);
-    dBody = opSmoothUnion(plinth, stem, 0.8);
-    vec3 pCenter = p - vec3(0.0, 0.0, 23.5 + bob);
-    float core = sdSphere(pCenter, 5.2);
-    vec3 r1 = pCenter;
-    r1.xy = rot2D(time * 0.85 + phase) * r1.xy;
-    r1.xz = rot2D(0.55) * r1.xz;
-    vec3 r2 = pCenter;
-    r2.xy = rot2D(-time * 0.65 - phase) * r2.xy;
-    r2.yz = rot2D(-0.55) * r2.yz;
-    float rings = min(sdTorus(r1, vec2(10.8, 0.9)), sdTorus(r2, vec2(8.6, 0.8)));
-    dBody = min(dBody, rings);
-    dAccent = core;
-  } else if (arch == 1) {
-    // Astral Bipyramid Star-Crystal & Equatorial Halo
-    float baseCone = sdCappedCylinder(p - vec3(0.0, 0.0, 5.0), 8.2, 2.8);
-    dBody = opSmoothUnion(plinth, baseCone, 0.8);
-    vec3 pGem = p - vec3(0.0, 0.0, 20.5 + bob * 1.2);
-    pGem.xy = rot2D(time * 0.6 + phase) * pGem.xy;
-    float gem = sdOctahedron(pGem * vec3(1.0, 1.0, 0.72), 12.6);
-    dBody = min(dBody, gem);
-    float eqRing = sdTorus(p - vec3(0.0, 0.0, 20.5 + bob * 1.2), vec2(11.6, 0.85));
-    float core = sdSphere(p - vec3(0.0, 0.0, 20.5 + bob * 1.2), 4.6);
-    dAccent = min(eqRing, core);
-  } else if (arch == 2) {
-    // Deep-Space Observatory Dome & Radio Spire (天文台穹顶与信标塔)
-    float drum = sdCappedCylinder(p - vec3(0.0, 0.0, 8.5), 10.2, 6.2);
-    float dome = sdSphere(p - vec3(0.0, 0.0, 14.5), 10.0);
-    float spire = sdCappedCylinder(p - vec3(5.2, 0.0, 21.0), 1.4, 9.5);
-    dBody = opSmoothUnion(plinth, opSmoothUnion(drum, dome, 0.6), 0.6);
-    dBody = min(dBody, spire);
-    float beacon = sdSphere(p - vec3(5.2, 0.0, 32.5 + bob * 0.6), 2.8);
-    float waistRing = sdTorus(p - vec3(0.0, 0.0, 14.2), vec2(10.6, 0.85));
-    dAccent = min(beacon, waistRing);
-  } else if (arch == 3) {
-    // Grand Triple-Ring Planetarium (三环星象圣殿)
-    float dial = sdCappedCylinder(p - vec3(0.0, 0.0, 5.2), 12.6, 3.0);
-    vec3 pC = p - vec3(0.0, 0.0, 22.0 + bob);
-    vec3 a1 = pC; a1.xz = rot2D(time * 0.5 + phase) * a1.xz;
-    vec3 a2 = pC; a2.yz = rot2D(-time * 0.6 + phase) * a2.yz;
-    float cage = min(sdTorus(a1, vec2(12.2, 1.0)), sdTorus(a2, vec2(9.8, 0.9)));
-    dBody = min(opSmoothUnion(plinth, dial, 0.8), cage);
-    vec3 pStar = pC;
-    pStar.xy = rot2D(time * 0.8) * pStar.xy;
-    dAccent = min(sdOctahedron(pStar, 6.8), sdTorus(p - vec3(0.0, 0.0, 8.2), vec2(11.4, 0.85)));
-  } else {
-    // Cleaved Asteroid Monolith
-    vec3 pShard = p - vec3(0.0, 0.0, 14.5);
-    pShard.xz = rot2D(0.28) * pShard.xz;
-    float rock = sdOctahedron(pShard * vec3(1.0, 1.0, 0.75), 13.5);
-    float cleft = abs(pShard.x * 0.8 + pShard.z * 0.45 - 1.0) - 1.5;
-    dBody = opSmoothUnion(plinth, max(rock, -cleft), 0.7);
-    dAccent = sdSphere(p - vec3(0.4, 0.0, 14.0), 4.2);
-  }
-  return (dAccent < dBody) ? vec2(dAccent, 2.0) : vec2(dBody, 1.0);
-}
-
-// Theme 1: Celestial Sky (天空浮岛 — Billowing 3D Cloud Cushions, Flying-Eave Pagodas & Moon-Gates)
-vec2 mapSculptureSky(vec3 p, int arch, float time, float phase, float bob) {
-  float cloudBase = sdCloudCushion(p);
-  float dBody = cloudBase;
-  float dAccent = 1e5;
-
-  if (arch == 0) {
-    // Sky Lantern Pagoda on Billowing Cloud (云端天灯阁)
-    float coreShaft = sdRoundBox(p - vec3(0.0, 0.0, 14.0), vec3(5.6, 5.6, 6.5), 1.4);
-    float roofEave = sdRoundBox(p - vec3(0.0, 0.0, 21.5), vec3(11.4, 11.4, 1.2), 1.0);
-    float roofCap = sdOctahedron((p - vec3(0.0, 0.0, 24.5)) * vec3(0.75, 0.75, 1.3), 7.2);
-    dBody = opSmoothUnion(cloudBase, min(coreShaft, opSmoothUnion(roofEave, roofCap, 1.2)), 1.6);
-    float lanternHeart = sdSphere(p - vec3(0.0, 0.0, 14.5), 6.2);
-    float finial = sdSphere(p - vec3(0.0, 0.0, 29.5 + bob), 3.0);
-    dAccent = min(lanternHeart, finial);
-  } else if (arch == 1) {
-    // Twisted Wind-Chime Spire & Orbiting Jade Pearls (御风螺旋晶柱)
-    vec3 pTwist = p - vec3(0.0, 0.0, 18.5 + bob);
-    pTwist.xy = rot2D(pTwist.z * 0.12 + time * 0.6 + phase) * pTwist.xy;
-    float spire = sdRoundBox(pTwist, vec3(4.5, 4.5, 10.5), 1.6);
-    dBody = opSmoothUnion(cloudBase, spire, 1.8);
-    float ang = time * 1.1 + phase;
-    vec2 orbitOff = vec2(cos(ang), sin(ang)) * 9.6;
-    float pearl1 = sdSphere(p - vec3(orbitOff, 17.5 + bob), 2.8);
-    float pearl2 = sdSphere(p - vec3(-orbitOff, 21.5 - bob), 2.5);
-    float topGem = sdOctahedron(p - vec3(0.0, 0.0, 32.0 + bob), 4.2);
-    dAccent = min(topGem, min(pearl1, pearl2));
-  } else if (arch == 2) {
-    // Three-Tier Flying-Eave Sanctuary Pagoda (三层飞檐天阙)
-    float core = sdRoundBox(p - vec3(0.0, 0.0, 16.0), vec3(5.8, 5.8, 9.5), 1.0);
-    float eave1 = sdRoundBox(p - vec3(0.0, 0.0, 10.5), vec3(12.2, 12.2, 1.1), 0.9);
-    float eave2 = sdRoundBox(p - vec3(0.0, 0.0, 17.5), vec3(9.8, 9.8, 1.0), 0.8);
-    float eave3 = sdRoundBox(p - vec3(0.0, 0.0, 24.5), vec3(7.4, 7.4, 0.9), 0.7);
-    dBody = opSmoothUnion(cloudBase, min(core, min(eave1, min(eave2, eave3))), 1.4);
-    float sunPearl = sdSphere(p - vec3(0.0, 0.0, 31.0 + bob), 3.8);
-    float eaveGlow = sdRoundBox(p - vec3(0.0, 0.0, 14.0), vec3(6.8, 6.8, 0.8), 0.6);
-    dAccent = min(sunPearl, eaveGlow);
-  } else if (arch == 3) {
-    // Celestial Vertical Moon-Gate Archway on Cloud (云端月洞圣拱门)
-    vec3 pGate = p - vec3(0.0, 0.0, 18.5);
-    float moonArch = sdTorus(pGate.xzy, vec2(10.5, 2.1));
-    dBody = opSmoothUnion(cloudBase, moonArch, 1.8);
-    vec3 pSun = p - vec3(0.0, 0.0, 18.5 + bob);
-    pSun.xy = rot2D(time * 0.7 + phase) * pSun.xy;
-    dAccent = sdOctahedron(pSun, 5.6);
-  } else {
-    // Weathered Sky Pillar on Dispersed Cloud
-    vec3 pCol = p - vec3(0.0, 0.0, 13.0);
-    pCol.xz = rot2D(0.32) * pCol.xz;
-    float brokenCol = sdCappedCylinder(pCol, 5.2, 7.5);
-    dBody = opSmoothUnion(cloudBase, brokenCol, 1.6);
-    dAccent = sdSphere(p - vec3(2.0, 0.0, 16.0), 3.6);
-  }
-  return (dAccent < dBody) ? vec2(dAccent, 2.0) : vec2(dBody, 1.0);
-}
-
-// Theme 2: Cyber Metropolis (赛博夜城 — Louvered Mainframes, Holo-Cubes & Twin Skyscrapers)
-vec2 mapSculptureCyber(vec3 p, int arch, float time, float phase, float bob) {
-  float pad = sdRoundBox(p - vec3(0.0, 0.0, 1.6), vec3(12.2, 12.2, 1.6), 1.0);
-  float dBody = pad;
-  float dAccent = 1e5;
-
-  if (arch == 0) {
-    // Louvered Blade-Server Mainframe Tower (赛博超算刀片塔)
-    float tower = sdRoundBox(p - vec3(0.0, 0.0, 14.5), vec3(7.2, 7.2, 11.5), 0.8);
-    float louvres = sin(p.z * 2.4) * 0.55;
-    dBody = min(pad, tower + louvres * step(5.0, p.z) * step(p.z, 24.0));
-    vec3 pCube = p - vec3(0.0, 0.0, 31.0 + bob);
-    pCube.xy = rot2D(time * 0.9 + phase) * pCube.xy;
-    float holoCube = sdRoundBox(pCube, vec3(3.6, 3.6, 3.6), 0.5);
-    float neonCore = sdRoundBox(p - vec3(0.0, 0.0, 14.5), vec3(7.6, 1.4, 9.5), 0.3);
-    dAccent = min(holoCube, neonCore);
-  } else if (arch == 1) {
-    // Holo-Projector Emitter & Tilted Spinning Data Cube (全息旋转数据魔方)
-    float emitter = sdRoundBox(p - vec3(0.0, 0.0, 4.5), vec3(9.4, 9.4, 2.0), 0.8);
-    dBody = min(pad, emitter);
-    vec3 pCube = p - vec3(0.0, 0.0, 20.5 + bob * 1.2);
-    pCube.xy = rot2D(time * 0.8 + phase) * pCube.xy;
-    pCube.xz = rot2D(0.68) * pCube.xz;
-    pCube.yz = rot2D(0.62) * pCube.yz;
-    float outerCube = sdRoundBox(pCube, vec3(6.6, 6.6, 6.6), 0.8);
-    dBody = min(dBody, outerCube);
-    float innerCore = sdOctahedron(p - vec3(0.0, 0.0, 20.5 + bob * 1.2), 6.2);
-    float emitterRing = sdRoundBox(p - vec3(0.0, 0.0, 6.8), vec3(6.8, 6.8, 0.6), 0.4);
-    dAccent = min(innerCore, emitterRing);
-  } else if (arch == 2) {
-    // Twin Asymmetric Megacorp Skyscrapers + Elevated Skybridge (双子赛博摩天楼与天桥)
-    float towerL = sdRoundBox(p - vec3(-5.2, 0.0, 15.5), vec3(4.0, 5.4, 13.0), 0.7);
-    float towerR = sdRoundBox(p - vec3(5.2, 0.0, 11.0), vec3(4.0, 5.4, 8.5), 0.7);
-    float bridge = sdRoundBox(p - vec3(0.0, 0.0, 15.0), vec3(5.6, 2.6, 1.8), 0.4);
-    dBody = min(pad, min(min(towerL, towerR), bridge));
-    float mast = sdCappedCylinder(p - vec3(-5.2, 0.0, 31.5), 0.9, 4.5);
-    float bridgeNeon = sdRoundBox(p - vec3(0.0, 0.0, 15.0), vec3(5.8, 3.0, 0.65), 0.2);
-    float roofCap = sdRoundBox(p - vec3(5.2, 0.0, 20.2), vec3(3.2, 4.4, 0.8), 0.3);
-    dAccent = min(mast, min(bridgeNeon, roofCap));
-  } else if (arch == 3) {
-    // Four-Pylon AI Fusion Core Citadel (四柱AI聚变核心塔)
-    vec3 q = vec3(abs(p.x) - 6.8, abs(p.y) - 6.8, p.z - 14.0);
-    float pylons = sdRoundBox(q, vec3(2.2, 2.2, 11.5), 0.6);
-    float topFrame = sdRoundBox(p - vec3(0.0, 0.0, 25.5), vec3(9.2, 9.2, 1.4), 0.8);
-    float frameHole = sdRoundBox(p - vec3(0.0, 0.0, 25.5), vec3(5.4, 5.4, 2.5), 0.4);
-    dBody = min(pad, min(pylons, max(topFrame, -frameHole)));
-    float aiCore = sdSphere(p - vec3(0.0, 0.0, 15.5 + bob), 5.6);
-    float topBeacon = sdOctahedron(p - vec3(0.0, 0.0, 31.5 + bob), 4.2);
-    dAccent = min(aiCore, topBeacon);
-  } else {
-    // Glitch-Sliced Displaced Cyber Monolith (故障错位方尖碑)
-    float sliceShift = (p.z > 10.0 && p.z < 18.0) ? 3.2 : ((p.z >= 18.0) ? -2.2 : 0.0);
-    float glitchBox = sdRoundBox(p - vec3(sliceShift, 0.0, 14.0), vec3(6.8, 6.8, 10.5), 0.7);
-    dBody = min(pad, glitchBox);
-    dAccent = sdRoundBox(p - vec3(0.0, 0.0, 14.0), vec3(4.2, 7.4, 2.2), 0.4);
-  }
-  return (dAccent < dBody) ? vec2(dAccent, 2.0) : vec2(dBody, 1.0);
-}
-
-// Theme 3: Monument Oasis (纪念碑绿洲 — Tapered Obelisks, Totem Cairns, Ziggurats & Sacred Arches)
-vec2 mapSculptureOasis(vec3 p, int arch, float time, float phase, float bob) {
-  float plinth = sdRoundBox(p - vec3(0.0, 0.0, 1.8), vec3(12.6, 12.6, 1.8), 0.8);
-  float dBody = plinth;
-  float dAccent = 1e5;
-
-  if (arch == 0) {
-    // Tapered Monument Survey Obelisk & Pyramidion (纪念碑方尖碑)
-    float hNorm = clamp((p.z - 3.0) / 24.0, 0.0, 1.0);
-    float halfW = mix(6.4, 3.0, hNorm);
-    float shaft = sdRoundBox(p - vec3(0.0, 0.0, 15.0), vec3(halfW, halfW, 11.5), 0.5);
-    float cap = sdOctahedron((p - vec3(0.0, 0.0, 26.5)) * vec3(1.0, 1.0, 0.85), 4.6);
-    dBody = min(plinth, min(shaft, cap));
-    float sunOrb = sdSphere(p - vec3(0.0, 0.0, 33.0 + bob), 3.4);
-    float band = sdRoundBox(p - vec3(0.0, 0.0, 8.0), vec3(6.2, 6.2, 0.75), 0.3);
-    dAccent = min(sunOrb, band);
-  } else if (arch == 1) {
-    // Balanced Desert Totem Stone Cairn (绿洲四层叠石图腾)
-    float s1 = sdRoundBox(p - vec3(0.0, 0.0, 5.5), vec3(8.8, 8.8, 2.4), 2.0);
-    float s2 = sdRoundBox(p - vec3(1.0, -0.6, 11.0), vec3(6.8, 6.8, 2.2), 1.8);
-    float s3 = sdRoundBox(p - vec3(-0.8, 0.8, 16.0), vec3(5.0, 5.0, 2.0), 1.6);
-    dBody = min(plinth, min(s1, min(s2, s3)));
-    vec3 pTop = p - vec3(0.0, 0.0, 24.0 + bob);
-    pTop.xy = rot2D(time * 0.6 + phase) * pTop.xy;
-    dAccent = sdOctahedron(pTop, 5.2);
-  } else if (arch == 2) {
-    // Four-Tier Stepped Mesoamerican Ziggurat Pyramid (四层阶梯太阳金字塔)
-    float t1 = sdRoundBox(p - vec3(0.0, 0.0, 5.0), vec3(11.4, 11.4, 2.2), 0.6);
-    float t2 = sdRoundBox(p - vec3(0.0, 0.0, 9.8), vec3(8.8, 8.8, 2.2), 0.6);
-    float t3 = sdRoundBox(p - vec3(0.0, 0.0, 14.6), vec3(6.2, 6.2, 2.2), 0.6);
-    float t4 = sdRoundBox(p - vec3(0.0, 0.0, 19.2), vec3(3.8, 3.8, 2.0), 0.5);
-    float stairs = sdRoundBox(p - vec3(0.0, 6.0, 9.5), vec3(2.4, 5.8, 6.2), 0.3);
-    dBody = min(plinth, min(min(min(t1, t2), min(t3, t4)), stairs));
-    vec3 pSun = p - vec3(0.0, 0.0, 27.5 + bob);
-    pSun.xy = rot2D(time * 0.75 + phase) * pSun.xy;
-    dAccent = sdOctahedron(pSun, 5.0);
-  } else if (arch == 3) {
-    // Monument Valley Twin-Pillar Sacred Archway & Portal Sun (纪念碑双柱圣拱门)
-    vec3 qCol = vec3(abs(p.x) - 6.6, p.y, p.z - 13.0);
-    float pillars = sdRoundBox(qCol, vec3(2.4, 3.4, 10.5), 0.6);
-    float lintel1 = sdRoundBox(p - vec3(0.0, 0.0, 24.5), vec3(10.4, 4.0, 2.0), 0.6);
-    float lintel2 = sdRoundBox(p - vec3(0.0, 0.0, 27.5), vec3(7.0, 3.2, 1.4), 0.5);
-    dBody = min(plinth, min(pillars, min(lintel1, lintel2)));
-    float portalSun = sdSphere(p - vec3(0.0, 0.0, 14.5 + bob), 4.6);
-    dAccent = portalSun;
-  } else {
-    // Toppled Desert Obelisk Ruin (断折方尖碑遗迹)
-    vec3 pLean = p - vec3(1.5, 0.0, 12.5);
-    pLean.xz = rot2D(0.42) * pLean.xz;
-    float brokenShaft = sdRoundBox(pLean, vec3(4.8, 4.8, 9.5), 0.6);
-    dBody = min(plinth, brokenShaft);
-    dAccent = sdSphere(p - vec3(-3.5, 0.0, 7.5), 3.8);
-  }
-  return (dAccent < dBody) ? vec2(dAccent, 2.0) : vec2(dBody, 1.0);
-}
-
-vec2 mapSculptureForTheme(vec3 p, int theme, int arch, float time, float phase) {
+vec2 mapSculptureForCode(vec3 p, int code, int arch, float time, float phase) {
   float bob = sin(time * 2.2 + phase) * 1.4;
-  if (theme == 1) return mapSculptureSky(p, arch, time, phase, bob);
-  if (theme == 2) return mapSculptureCyber(p, arch, time, phase, bob);
-  if (theme == 3) return mapSculptureOasis(p, arch, time, phase, bob);
-  return mapSculptureCosmos(p, arch, time, phase, bob);
+  /*KS_SCULPTURE_DISPATCH*/
 }
 
-// Evaluates exact theme sculpture SDF without non-eikonal cross-theme distance warping or material snapping
+// Evaluates the active module's exact sculpture SDF (modules cross-dissolve in two passes, never by warping distances)
 vec2 mapSculpture(vec3 p, int arch, float time, float phase) {
-  return mapSculptureForTheme(p, u_themeCode, arch, time, phase);
+  return mapSculptureForCode(p, u_sculptureCode, arch, time, phase);
 }
 
 vec3 calcNormal(vec3 p, int arch, float time, float phase) {
@@ -1148,52 +752,6 @@ vec3 acesFilm(vec3 x) {
   const float d = 0.59;
   const float e = 0.14;
   return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
-}
-
-void getThemeNodeMaterials(
-  int theme,
-  float emphasisMix,
-  out vec3 bodyAlbedo,
-  out vec3 skyColor,
-  out vec3 groundColor,
-  out float roughness,
-  out float metallic,
-  out float sssStrength
-) {
-  float em = clamp(emphasisMix, 0.0, 1.0);
-  if (theme == 1) {
-    // ── THEME 1: CELESTIAL SKY (Celadon-Emerald Jade Ceramic — unified with #10B981 nodes & edges) ──
-    bodyAlbedo = mix(vec3(0.32, 0.56, 0.50), vec3(0.46, 0.72, 0.64), em);
-    skyColor = vec3(0.48, 0.84, 0.74);
-    groundColor = vec3(0.14, 0.36, 0.34);
-    roughness = 0.26;
-    metallic = 0.14;
-    sssStrength = 0.34;
-  } else if (theme == 2) {
-    // ── THEME 2: CYBER METROPOLIS (Electric Cyan-Anodized Titanium — unified with #06B6D4 nodes & edges) ──
-    bodyAlbedo = mix(vec3(0.14, 0.34, 0.44), vec3(0.22, 0.48, 0.60), em);
-    skyColor = vec3(0.20, 0.78, 0.96);
-    groundColor = vec3(0.08, 0.24, 0.36);
-    roughness = 0.22;
-    metallic = 0.46;
-    sssStrength = 0.30;
-  } else if (theme == 3) {
-    // ── THEME 3: MONUMENT OASIS (Oasis Turquoise-Jade & Patinated Stone — unified with #14B8A6 nodes & edges) ──
-    bodyAlbedo = mix(vec3(0.22, 0.44, 0.42), vec3(0.32, 0.58, 0.55), em);
-    skyColor = vec3(0.38, 0.76, 0.72);
-    groundColor = vec3(0.14, 0.34, 0.32);
-    roughness = 0.36;
-    metallic = 0.16;
-    sssStrength = 0.28;
-  } else {
-    // ── THEME 0: DEEP COSMOS (Astral Cyan-Titanium Orrery — unified with #38BDF8 nodes & edges) ──
-    bodyAlbedo = mix(vec3(0.16, 0.30, 0.48), vec3(0.26, 0.44, 0.64), em);
-    skyColor = vec3(0.36, 0.74, 1.0);
-    groundColor = vec3(0.10, 0.22, 0.38);
-    roughness = 0.22;
-    metallic = 0.50;
-    sssStrength = 0.26;
-  }
 }
 
 void main() {
@@ -1260,32 +818,13 @@ void main() {
   vec3 Hkey = normalize(V + Lkey);
   float ao = calcSoftAO(pLocal, N, arch, effTime, animPhase);
 
-  vec3 bodyAlbedo;
-  vec3 skyColor;
-  vec3 groundColor;
-  float roughness;
-  float metallic;
-  float sssStrength;
-  getThemeNodeMaterials(
-    u_themeCode, emphasisMix,
-    bodyAlbedo, skyColor, groundColor, roughness, metallic, sssStrength
-  );
-
-  if (u_themeMix < 0.999 && u_prevThemeCode != u_themeCode) {
-    vec3 pBody, pSky, pGround;
-    float pRough, pMetal, pSss;
-    getThemeNodeMaterials(
-      u_prevThemeCode, emphasisMix,
-      pBody, pSky, pGround, pRough, pMetal, pSss
-    );
-    float smoothM = smoothstep(0.0, 1.0, u_themeMix);
-    bodyAlbedo = mix(pBody, bodyAlbedo, smoothM);
-    skyColor = mix(pSky, skyColor, smoothM);
-    groundColor = mix(pGround, groundColor, smoothM);
-    roughness = mix(pRough, roughness, smoothM);
-    metallic = mix(pMetal, metallic, smoothM);
-    sssStrength = mix(pSss, sssStrength, smoothM);
-  }
+  float em = clamp(emphasisMix, 0.0, 1.0);
+  vec3 bodyAlbedo = mix(u_sculptureColors[0], u_sculptureColors[1], em);
+  vec3 skyColor = u_sculptureColors[2];
+  vec3 groundColor = u_sculptureColors[3];
+  float roughness = u_sculptureSurface.x;
+  float metallic = u_sculptureSurface.y;
+  float sssStrength = u_sculptureSurface.z;
 
   // Harmonize sculpture body albedo with the node's live status/theme accent color so 3D node body,
   // glowing core, caption badge dot, and connected causal edges always share one visual identity
@@ -1336,15 +875,122 @@ void main() {
 `;
 
 // ============================================================================
+// SHADER GENERATION FROM STYLE MODULES (`sdf/styleRegistry.ts`)
+// Each slot's chunks are inlined once (modules sharing a chunk key share a function) and selected
+// by an integer code, so a cross-dissolve still blends two modules inside one draw, before tone mapping.
+// ============================================================================
+
+const SLOT_FUNCTION_PREFIX: Readonly<Record<SdfStyleSlot, string>> = {
+  backdrop3d: "ks_backdrop",
+  territory3d: "ks_territory",
+  sculpture3d: "ks_sculpture",
+};
+
+export interface SdfShaderSet {
+  backdrop: string;
+  slab: string;
+  node: string;
+  /** Chunk code per chunk key, per slot (the value of `u_backdropCode`, `u_slabCode`, `u_sculptureCode`). */
+  codes: Readonly<Record<SdfStyleSlot, ReadonlyMap<string, number>>>;
+}
+
+function assembleSlotChunks(modules: readonly SdfStyleModule[], slot: SdfStyleSlot) {
+  const codeByKey = new Map<string, number>();
+  const functions: string[] = [];
+  for (const module of modules) {
+    if (module.slot !== slot || codeByKey.has(module.chunk.key)) continue;
+    const code = codeByKey.size;
+    codeByKey.set(module.chunk.key, code);
+    const name = `${SLOT_FUNCTION_PREFIX[slot]}_${code}`;
+    functions.push(`// ${slot} chunk ${code}: ${module.chunk.key}\n${module.chunk.glsl.replace(/\bKS_FN\b/g, name)}`);
+  }
+  if (codeByKey.size === 0) {
+    throw new Error(`[Canvas Style] no ${slot} module is registered`);
+  }
+  return { glsl: functions.join("\n\n"), codeByKey };
+}
+
+/** `if (code == 0) {...} else if ... else {last}` over every chunk code of a slot. */
+function dispatchByCode(count: number, statement: (functionName: string) => string, prefix: string, indent: string) {
+  if (count === 1) return statement(`${prefix}_0`);
+  const branches: string[] = [];
+  for (let code = 0; code < count - 1; code++) {
+    branches.push(`${code === 0 ? "" : "} else "}if (code == ${code}) {\n${indent}  ${statement(`${prefix}_${code}`)}`);
+  }
+  branches.push(`} else {\n${indent}  ${statement(`${prefix}_${count - 1}`)}\n${indent}}`);
+  return branches.join(`\n${indent}`);
+}
+
+/** The three fragment shaders for `modules` (normally every registered module). */
+export function buildSdfFragmentShaders(modules: readonly SdfStyleModule[]): SdfShaderSet {
+  const backdrop = assembleSlotChunks(modules, "backdrop3d");
+  const territory = assembleSlotChunks(modules, "territory3d");
+  const sculpture = assembleSlotChunks(modules, "sculpture3d");
+  const territoryArgs =
+    "style, pTop, center, dTop, topMask, sideMask, slabMask, shadowAlpha, isPrinciple, focusAlpha, nodeAO, seam, fiducialCross, cellBreathe, outerChamfer, perimFlow";
+  return {
+    backdrop: BACKDROP_FRAGMENT_TEMPLATE.replace("/*KS_BACKDROP_CHUNKS*/", backdrop.glsl).replace(
+      "/*KS_BACKDROP_DISPATCH*/",
+      dispatchByCode(
+        backdrop.codeByKey.size,
+        (fn) => `${fn}(wPos, dSmoothArch, horizonMix, gridFade, islandClearMask, col, horizonCol);`,
+        SLOT_FUNCTION_PREFIX.backdrop3d,
+        "  ",
+      ),
+    ),
+    slab: SLAB_FRAGMENT_TEMPLATE.replace("/*KS_TERRITORY_CHUNKS*/", territory.glsl).replace(
+      "/*KS_TERRITORY_DISPATCH*/",
+      dispatchByCode(
+        territory.codeByKey.size,
+        (fn) => `return ${fn}(${territoryArgs});`,
+        SLOT_FUNCTION_PREFIX.territory3d,
+        "  ",
+      ),
+    ),
+    node: NODE_FRAGMENT_TEMPLATE.replace("/*KS_SCULPTURE_CHUNKS*/", sculpture.glsl).replace(
+      "/*KS_SCULPTURE_DISPATCH*/",
+      dispatchByCode(
+        sculpture.codeByKey.size,
+        (fn) => `return ${fn}(p, arch, time, phase, bob);`,
+        SLOT_FUNCTION_PREFIX.sculpture3d,
+        "  ",
+      ),
+    ),
+    codes: {
+      backdrop3d: backdrop.codeByKey,
+      territory3d: territory.codeByKey,
+      sculpture3d: sculpture.codeByKey,
+    },
+  };
+}
+
+function listRegisteredSdfStyleModules(): SdfStyleModule[] {
+  return [
+    ...listSdfStyleModules("backdrop3d"),
+    ...listSdfStyleModules("territory3d"),
+    ...listSdfStyleModules("sculpture3d"),
+  ];
+}
+
+interface SdfProgramSet {
+  revision: number;
+  backdrop: WebGLProgram;
+  slab: WebGLProgram;
+  node: WebGLProgram;
+  codes: SdfShaderSet["codes"];
+}
+
+// ============================================================================
 // WEBGL2 STUDIO RENDERER CLASS
 // ============================================================================
 
 export class KeystaveSdfStudioRenderer {
   private canvas: HTMLCanvasElement | null = null;
   private gl: WebGL2RenderingContext | null = null;
-  private backdropProgram: WebGLProgram | null = null;
-  private slabProgram: WebGLProgram | null = null;
-  private nodeProgram: WebGLProgram | null = null;
+  private programs: SdfProgramSet | null = null;
+  /** Why the last program build left out registered (plugin) modules, if it did. */
+  private shaderError: string | null = null;
+  private slabColorUniformData = new Float32Array(10 * 3);
 
   private backdropVao: WebGLVertexArrayObject | null = null;
   private slabVao: WebGLVertexArrayObject | null = null;
@@ -1376,19 +1022,12 @@ export class KeystaveSdfStudioRenderer {
           powerPreference: "high-performance",
         });
         if (!gl) return null;
-
-        const backdropProg = this.createProgram(gl, BACKDROP_VERTEX_SHADER, BACKDROP_FRAGMENT_SHADER);
-        const slabProg = this.createProgram(gl, SLAB_VERTEX_SHADER, SLAB_FRAGMENT_SHADER);
-        const nodeProg = this.createProgram(gl, NODE_VERTEX_SHADER, NODE_FRAGMENT_SHADER);
-        if (!backdropProg || !slabProg || !nodeProg) {
+        if (!this.buildPrograms(gl)) {
           return null;
         }
 
         this.canvas = c;
         this.gl = gl;
-        this.backdropProgram = backdropProg;
-        this.slabProgram = slabProg;
-        this.nodeProgram = nodeProg;
 
         const quadVerts = new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]);
         const quadVbo = gl.createBuffer();
@@ -1453,6 +1092,9 @@ export class KeystaveSdfStudioRenderer {
     }
 
     if (!this.gl || !this.canvas) return null;
+    if (this.programs?.revision !== getSdfStyleRevision() && !this.buildPrograms(this.gl)) {
+      return null;
+    }
     const w = Math.max(1, Math.round(pixelWidth));
     const h = Math.max(1, Math.round(pixelHeight));
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -1460,6 +1102,60 @@ export class KeystaveSdfStudioRenderer {
       this.canvas.height = h;
     }
     return this.gl;
+  }
+
+  /**
+   * Compiles the three programs for every registered module. If a plugin chunk breaks the build, it
+   * falls back to the built-in modules and keeps the error in `getShaderError()`.
+   */
+  private buildPrograms(gl: WebGL2RenderingContext): boolean {
+    const revision = getSdfStyleRevision();
+    const registered = listRegisteredSdfStyleModules();
+    let next = this.compileProgramSet(gl, registered, revision);
+    this.shaderError = null;
+    if (!next && registered.some((module) => !isBuiltinSdfStyleModule(module))) {
+      this.shaderError = "a registered canvas style module failed to compile; using the built-in modules";
+      next = this.compileProgramSet(gl, registered.filter(isBuiltinSdfStyleModule), revision);
+    }
+    if (!next) return false;
+    if (this.programs) {
+      gl.deleteProgram(this.programs.backdrop);
+      gl.deleteProgram(this.programs.slab);
+      gl.deleteProgram(this.programs.node);
+    }
+    this.programs = next;
+    return true;
+  }
+
+  private compileProgramSet(
+    gl: WebGL2RenderingContext,
+    modules: readonly SdfStyleModule[],
+    revision: number,
+  ): SdfProgramSet | null {
+    let shaders: SdfShaderSet;
+    try {
+      shaders = buildSdfFragmentShaders(modules);
+    } catch {
+      return null;
+    }
+    const backdrop = this.createProgram(gl, BACKDROP_VERTEX_SHADER, shaders.backdrop);
+    const slab = this.createProgram(gl, SLAB_VERTEX_SHADER, shaders.slab);
+    const node = this.createProgram(gl, NODE_VERTEX_SHADER, shaders.node);
+    if (!backdrop || !slab || !node) {
+      for (const program of [backdrop, slab, node]) {
+        if (program) gl.deleteProgram(program);
+      }
+      return null;
+    }
+    return { revision, backdrop, slab, node, codes: shaders.codes };
+  }
+
+  public getShaderError(): string | null {
+    return this.shaderError;
+  }
+
+  private chunkCode(programs: SdfProgramSet, module: SdfStyleModule): number {
+    return programs.codes[module.slot].get(module.chunk.key) ?? 0;
   }
 
   private createProgram(
@@ -1498,19 +1194,12 @@ export class KeystaveSdfStudioRenderer {
     return shader;
   }
 
-  private worldToCode(world: SdfWorldId): number {
-    return SDF_WORLD_CODES[world] ?? 0;
-  }
-
   private bindCameraUniforms(
     gl: WebGL2RenderingContext,
     prog: WebGLProgram,
     scene: SdfStudioSceneInput,
   ) {
     const { rig } = scene;
-    const curCode = this.worldToCode(scene.world);
-    const prevCode = scene.prevWorld ? this.worldToCode(scene.prevWorld) : curCode;
-    const mixVal = scene.worldMix !== undefined ? Math.max(0, Math.min(1, scene.worldMix)) : 1.0;
 
     gl.uniform2f(gl.getUniformLocation(prog, "u_viewport"), scene.pixelWidth, scene.pixelHeight);
     gl.uniform1f(gl.getUniformLocation(prog, "u_dpr"), scene.dpr);
@@ -1539,16 +1228,56 @@ export class KeystaveSdfStudioRenderer {
       gl.getUniformLocation(prog, "u_perspK"),
       (1.0 - rig.orthoBlend) / Math.max(200.0, rig.focalDistance),
     );
-    gl.uniform1i(gl.getUniformLocation(prog, "u_themeCode"), curCode);
-    const locPrevTheme = gl.getUniformLocation(prog, "u_prevThemeCode");
-    if (locPrevTheme !== null) {
-      gl.uniform1i(locPrevTheme, prevCode);
-    }
-    const locThemeMix = gl.getUniformLocation(prog, "u_themeMix");
-    if (locThemeMix !== null) {
-      gl.uniform1f(locThemeMix, mixVal);
-    }
     gl.uniform1f(gl.getUniformLocation(prog, "u_time"), scene.animTick);
+  }
+
+  private styleMix(scene: SdfStudioSceneInput): number {
+    const mix = scene.styles.mix;
+    return mix !== undefined ? Math.max(0, Math.min(1, mix)) : 1.0;
+  }
+
+  private bindBackdropStyleUniforms(gl: WebGL2RenderingContext, programs: SdfProgramSet, scene: SdfStudioSceneInput) {
+    const { styles } = scene;
+    const cur = resolveSdfStyleModule("backdrop3d", styles.backdrop3d);
+    const prev = resolveSdfStyleModule("backdrop3d", styles.prevBackdrop3d ?? styles.backdrop3d);
+    const prog = programs.backdrop;
+    gl.uniform1i(gl.getUniformLocation(prog, "u_backdropCode"), this.chunkCode(programs, cur));
+    gl.uniform1i(gl.getUniformLocation(prog, "u_prevBackdropCode"), this.chunkCode(programs, prev));
+    gl.uniform1f(gl.getUniformLocation(prog, "u_backdropMix"), this.styleMix(scene));
+  }
+
+  private bindSlabStyleUniforms(gl: WebGL2RenderingContext, programs: SdfProgramSet, scene: SdfStudioSceneInput) {
+    const { styles } = scene;
+    const cur = resolveSdfStyleModule("territory3d", styles.territory3d);
+    const prev = resolveSdfStyleModule("territory3d", styles.prevTerritory3d ?? styles.territory3d);
+    const writeStyle = (module: SdfTerritoryModule, offset: number) => {
+      const { top, topPrinciple, side, rim, rimPrinciple } = module.style;
+      [top, topPrinciple, side, rim, rimPrinciple].forEach((rgb, i) => {
+        this.slabColorUniformData.set(rgb, offset + i * 3);
+      });
+    };
+    writeStyle(cur, 0);
+    writeStyle(prev, 15);
+    const prog = programs.slab;
+    gl.uniform1i(gl.getUniformLocation(prog, "u_slabCode"), this.chunkCode(programs, cur));
+    gl.uniform1i(gl.getUniformLocation(prog, "u_prevSlabCode"), this.chunkCode(programs, prev));
+    gl.uniform1f(gl.getUniformLocation(prog, "u_slabMix"), prev === cur ? 1.0 : this.styleMix(scene));
+    gl.uniform3fv(gl.getUniformLocation(prog, "u_slabColors"), this.slabColorUniformData);
+    gl.uniform4f(
+      gl.getUniformLocation(prog, "u_slabWeights"),
+      cur.style.patternWeight,
+      cur.style.deckOpacity,
+      prev.style.patternWeight,
+      prev.style.deckOpacity,
+    );
+  }
+
+  private bindSculptureStyleUniforms(gl: WebGL2RenderingContext, programs: SdfProgramSet, module: SdfSculptureModule) {
+    const { bodyIdle, bodyEmphasis, sky, ground, roughness, metallic, subsurface } = module.material;
+    const prog = programs.node;
+    gl.uniform1i(gl.getUniformLocation(prog, "u_sculptureCode"), this.chunkCode(programs, module));
+    gl.uniform3fv(gl.getUniformLocation(prog, "u_sculptureColors"), [...bodyIdle, ...bodyEmphasis, ...sky, ...ground]);
+    gl.uniform3f(gl.getUniformLocation(prog, "u_sculptureSurface"), roughness, metallic, subsurface);
   }
 
   private bindSceneEntitiesUniforms(
@@ -1623,16 +1352,18 @@ export class KeystaveSdfStudioRenderer {
     scene: SdfStudioSceneInput,
   ): boolean {
     const gl = this.ensureContext(scene.pixelWidth, scene.pixelHeight);
-    if (!gl || !this.canvas || !this.backdropProgram || !this.backdropVao) return false;
+    const programs = this.programs;
+    if (!gl || !this.canvas || !programs || !this.backdropVao) return false;
 
     gl.viewport(0, 0, scene.pixelWidth, scene.pixelHeight);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.disable(gl.BLEND);
 
-    gl.useProgram(this.backdropProgram);
-    this.bindCameraUniforms(gl, this.backdropProgram, scene);
-    this.bindSceneEntitiesUniforms(gl, this.backdropProgram, scene);
+    gl.useProgram(programs.backdrop);
+    this.bindCameraUniforms(gl, programs.backdrop, scene);
+    this.bindBackdropStyleUniforms(gl, programs, scene);
+    this.bindSceneEntitiesUniforms(gl, programs.backdrop, scene);
 
     gl.bindVertexArray(this.backdropVao);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -1651,7 +1382,8 @@ export class KeystaveSdfStudioRenderer {
   ): boolean {
     if (scene.slabs.length === 0) return true;
     const gl = this.ensureContext(scene.pixelWidth, scene.pixelHeight);
-    if (!gl || !this.canvas || !this.slabProgram || !this.slabVao || !this.slabInstanceBuffer) {
+    const programs = this.programs;
+    if (!gl || !this.canvas || !programs || !this.slabVao || !this.slabInstanceBuffer) {
       return false;
     }
 
@@ -1673,9 +1405,10 @@ export class KeystaveSdfStudioRenderer {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-    gl.useProgram(this.slabProgram);
-    this.bindCameraUniforms(gl, this.slabProgram, scene);
-    this.bindSceneEntitiesUniforms(gl, this.slabProgram, scene);
+    gl.useProgram(programs.slab);
+    this.bindCameraUniforms(gl, programs.slab, scene);
+    this.bindSlabStyleUniforms(gl, programs, scene);
+    this.bindSceneEntitiesUniforms(gl, programs.slab, scene);
 
     gl.bindVertexArray(this.slabVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.slabInstanceBuffer);
@@ -1696,7 +1429,8 @@ export class KeystaveSdfStudioRenderer {
   ): boolean {
     if (scene.nodes.length === 0) return true;
     const gl = this.ensureContext(scene.pixelWidth, scene.pixelHeight);
-    if (!gl || !this.canvas || !this.nodeProgram || !this.nodeVao || !this.nodeInstanceBuffer) {
+    const programs = this.programs;
+    if (!gl || !this.canvas || !programs || !this.nodeVao || !this.nodeInstanceBuffer) {
       return false;
     }
 
@@ -1723,26 +1457,25 @@ export class KeystaveSdfStudioRenderer {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-    gl.useProgram(this.nodeProgram);
+    gl.useProgram(programs.node);
     gl.bindVertexArray(this.nodeVao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.nodeInstanceBuffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.nodeInstanceData.subarray(0, nodeCount * 11));
 
-    const rawMix = scene.worldMix !== undefined ? Math.max(0, Math.min(1, scene.worldMix)) : 1.0;
-    const isTransitioningWorld =
-      rawMix < 0.999 && Boolean(scene.prevWorld) && scene.prevWorld !== scene.world;
+    const rawMix = this.styleMix(scene);
+    const curSculpture = resolveSdfStyleModule("sculpture3d", scene.styles.sculpture3d);
+    const prevSculpture = resolveSdfStyleModule(
+      "sculpture3d",
+      scene.styles.prevSculpture3d ?? scene.styles.sculpture3d,
+    );
 
-    if (isTransitioningWorld && scene.prevWorld) {
+    if (rawMix < 0.999 && prevSculpture !== curSculpture) {
       const smoothMix = rawMix * rawMix * (3 - 2 * rawMix);
       if (smoothMix < 0.995) {
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
-        this.bindCameraUniforms(gl, this.nodeProgram, {
-          ...scene,
-          world: scene.prevWorld,
-          prevWorld: scene.prevWorld,
-          worldMix: 1.0,
-        });
+        this.bindCameraUniforms(gl, programs.node, scene);
+        this.bindSculptureStyleUniforms(gl, programs, prevSculpture);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
 
         targetCtx.save();
@@ -1755,12 +1488,8 @@ export class KeystaveSdfStudioRenderer {
       if (smoothMix > 0.005) {
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
-        this.bindCameraUniforms(gl, this.nodeProgram, {
-          ...scene,
-          world: scene.world,
-          prevWorld: scene.world,
-          worldMix: 1.0,
-        });
+        this.bindCameraUniforms(gl, programs.node, scene);
+        this.bindSculptureStyleUniforms(gl, programs, curSculpture);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
 
         targetCtx.save();
@@ -1775,7 +1504,8 @@ export class KeystaveSdfStudioRenderer {
 
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    this.bindCameraUniforms(gl, this.nodeProgram, scene);
+    this.bindCameraUniforms(gl, programs.node, scene);
+    this.bindSculptureStyleUniforms(gl, programs, curSculpture);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
     gl.bindVertexArray(null);
 

@@ -24,7 +24,9 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "surface.wallPrinciple": "#1E1B4B"
     },
     "modules": {
-      "sdf_world": "cosmos",
+      "backdrop3d": "starchart",
+      "territory3d": "indigo",
+      "sculpture3d": "orrery",
       "mesh_family": "plaster",
       "territory_props": "astrolabe"
     },
@@ -54,7 +56,9 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "surface.wallPrinciple": "#152338"
     },
     "modules": {
-      "sdf_world": "sky",
+      "backdrop3d": "cloudsea",
+      "territory3d": "slate",
+      "sculpture3d": "cloud",
       "mesh_family": "frosted",
       "territory_props": "bonsai"
     },
@@ -84,7 +88,9 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "surface.wallPrinciple": "#0F172A"
     },
     "modules": {
-      "sdf_world": "metropolis",
+      "backdrop3d": "motherboard",
+      "territory3d": "carbon",
+      "sculpture3d": "mainframe",
       "mesh_family": "boardgame",
       "territory_props": "helipad"
     },
@@ -114,7 +120,9 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "surface.wallPrinciple": "#24191E"
     },
     "modules": {
-      "sdf_world": "oasis",
+      "backdrop3d": "basin",
+      "territory3d": "sandstone",
+      "sculpture3d": "obelisk",
       "mesh_family": "contour",
       "territory_props": "courtyard"
     },

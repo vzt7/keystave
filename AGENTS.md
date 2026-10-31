@@ -49,7 +49,7 @@ Global repository rules and 4-subsystem router. Read this file first, then load 
 | **Modules** | Desktop 5-domain layout, 3-tab sidebar, 2D/2.5D/3D canvas, right drawer & agent panel, HUD source layout (`src/workbench/`) | [`docs/modules/spatial-workbench.md`](docs/modules/spatial-workbench.md) |
 | **Modules** | 5-layer Property DAG mapping & `.keystave/modes/*.yml` domain schemas | [`docs/modules/domain-modes.md`](docs/modules/domain-modes.md) |
 | **Modules** | Bundled plugin kernel: slot contracts, lifecycle, dependencies, circuit breaker | [`docs/modules/plugin-kernel.md`](docs/modules/plugin-kernel.md) |
-| **Modules** | Canvas themes: HUD theme runtime (`workbench/canvas/theme/`, P0–P1 done), audit, manifest & tokens, style modules, built-in theme set (P2–P4 proposed) | [`docs/modules/canvas-themes.md`](docs/modules/canvas-themes.md) |
+| **Modules** | Canvas themes: `keystave-core::canvas_theme` + `.keystave/themes/*.yml` + HUD runtime (`workbench/canvas/theme/`, P0–P2 done), audit, manifest & tokens, style modules, built-in theme set (P3–P4 proposed) | [`docs/modules/canvas-themes.md`](docs/modules/canvas-themes.md) |
 | **Engineering** | Bug fixing (clipping, jitter, path mismatch, gutter bleed, build order) & anti-regression | [`docs/engineering/pitfalls-playbook.md`](docs/engineering/pitfalls-playbook.md) |
 
 ---

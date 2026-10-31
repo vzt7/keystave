@@ -1,6 +1,6 @@
 # Canvas Theme System
 
-> **Status: Proposed (2026-10-30). P0 (defect fixes) has landed; P1–P4 are not implemented.** §2 describes the code as it is today; §3–§8 are the target design and its migration plan. Until Phase 1 (§8) lands, a theme change still means editing every site listed in §2.1.
+> **Status: P0 (defect fixes) and P1 (HUD token extraction) have landed; P2–P4 are proposed.** §2.1–§2.3 are the audit from before P0 (2026-10-30) with fix notes; §2.4 describes the HUD theme runtime as it is now; §3–§8 are the target design and its migration plan.
 
 The canvas theme is the art direction of the 2D/3D graph canvas: ground, grid, territory slabs, node sculptures, edges, node cards and post effects. It is **not** the HUD chrome theme: sidebars, drawers, docks and modals keep the single Editorial Obsidian theme from [`DESIGN.md`](../../DESIGN.md).
 
@@ -20,11 +20,11 @@ Non-goals:
 - A light canvas theme in v1. The token model allows it later (§9).
 - Layout algorithms. They are already pluggable through `canvas.layout`.
 
-## 2. Current State Audit
+## 2. Audit and Current State
 
-### 2.1 Where a theme lives today
+### 2.1 Where a theme lived before P1
 
-A theme is the string id `maquette | glass | tabletop | terrain`, passed as a positional `theme: string` through about 20 render functions. Each consumer branches on it itself.
+A theme was the string id `maquette | glass | tabletop | terrain`, passed as a positional `theme: string` through about 20 render functions. Each consumer branched on it itself. P1 replaced every TS and HUD row below with `workbench/canvas/theme/` (§2.4); the Rust, vault and GLSL rows are unchanged until P2/P3.
 
 | Layer | Site | What is hard-coded |
 | :--- | :--- | :--- |
@@ -48,10 +48,10 @@ Totals: 46 TS id comparisons in 8 files, 14 GLSL branches, 24 Rust id literals. 
 
 | # | Finding | Evidence |
 | :--- | :--- | :--- |
-| F1 | No single source of truth: Rust, TS and GLSL each define the themes. | §2.1 |
+| F1 | No single source of truth: Rust, TS and GLSL each define the themes. *HUD side fixed in P1* (one registry); Rust and the vault files remain separate until P2. | §2.1, §2.4 |
 | F2 | One id, two art directions. With WebGL2 the canvas shows cosmos/sky/cyber/oasis SDF sculptures; when WebGL2 is unavailable the Canvas2D fallback shows plaster/glass/board-game/contour meshes. `DESIGN.md` still describes the second set. | `sdfStudioRenderer.ts:685`, `meshes3d.ts:51`, `DESIGN.md` §"Known Gaps" |
 | F3 | Vault customization has no visible effect. `.keystave/themes/*.yml` is read only by the Rust renderer, holds only ground and edge colors, and the snapshot carries only `active_theme_id`; the HUD reads no theme value from the host. Custom ids are also reset by the config whitelist. | `theme.rs:102`, `types.ts:13`, `vault.rs:319` |
-| F4 | Theme leaks into render signatures: `theme: string` is threaded through scene, territory, edge, node and caption passes, and each pass branches. | `render2d.ts`, `render3d.ts` |
+| F4 | *Fixed in P1.* Theme leaked into render signatures: `theme: string` was threaded through scene, territory, edge, node and caption passes, and each pass branched. They now take a `FrameTheme`. | `render2d.ts`, `render3d.ts` |
 | F5 | *Fixed in P0.* Theme was coupled to domain-mode vocabulary: sculpture archetypes came from English `node_type` strings, so Chinese node types (`决定`, `准则`, `事实`) fell back to the generic archetype. Both renderers now read the node's `mesh_shape` (§5.4). | `meshes3d.ts` `selectNodeMeshArchetype`, `renderer.rs` `sculpture_archetype` |
 | F6 | *Fixed in P0.* Unknown ids fell back inconsistently (`statusAccentColor` to `glass`); every lookup now falls back to `maquette`. | `drawPrimitives.ts` `statusAccentColor` |
 | F7 | Semantic color collisions. *What-if part fixed in P0:* "Warm Amber" (equal to `stale`), "Rose Magenta" (22° from `falsified`) and "Sunset Coral" (14° from `stale`) became Citron `#C5D11B`, Orchid `#D946EF` and Lavender `#C4B5FD`, and a test enforces §6.2. *Still open (P4):* the principle territory label `#FBBF24` is ΔE_OK 0.08 from `stale`. | `diffAndWhatIf.ts` `WHAT_IF_BRANCH_PALETTES`, `territories2d.ts:155` |
@@ -69,6 +69,28 @@ All four were fixed in P0.
 | D3 | `applyVisualTheme` wrote `data-theme` / `data-world-profile` to `.keystave-obsidian-ide`, which `index.html` does not contain. | Writes removed; `#obsidian-graph-pane[data-world-sim]` stays. |
 | D4 | F5 (Chinese node types lost their archetype) and the what-if part of F7 (palette collisions) were user-visible bugs. | See F5 and F7. |
 
+### 2.4 HUD theme runtime after P1
+
+[`apps/desktop/src/workbench/canvas/theme/`](../../apps/desktop/src/workbench/canvas/theme) is the only place the HUD names a theme:
+
+| File | Owns |
+| :--- | :--- |
+| `themeTypes.ts` | `CanvasThemeManifest`: `id`, `i18nKey`, `telemetryLabel`, `tokens` (`CanvasThemeTokens`), `modules` (`CanvasThemeModules`) |
+| `builtinThemes.ts` | The 4 built-in manifests in toolbar and cycle order, holding exactly the values the render passes hard-coded before |
+| `themeRegistry.ts` | `getCanvasTheme(id)` (unknown ids resolve to `DEFAULT_CANVAS_THEME_ID`), `listCanvasThemes()`, `nextCanvasThemeId()` |
+| `frameTheme.ts` | `FrameTheme` (active + previous manifest + `mix`), `stepFrameTheme` (the cross-dissolve, called once per frame by `frameLoop.ts`), `blend(token)`, `isModuleTransitioning`, `sdfWorldInputs` |
+| `themeColor.ts` | `lerpHexColor` (re-exported by `drawPrimitives.ts`) and `hexToRgbaString` |
+
+How the render passes use it:
+- Tokens that cross-fade during a switch (`canvas.ground`, `accent.primary`, the wall and deck surfaces) are read through `frame.blend(token)`; the others switch instantly through `frame.theme.tokens`, as before.
+- `modules.sdfWorld` (`cosmos` | `sky` | `metropolis` | `oasis`) feeds `SdfStudioSceneInput.world` / `prevWorld` / `worldMix`; one world still covers the backdrop, slabs and sculptures because the GLSL is not split yet (P3). `modules.meshFamily` (`plaster` | `frosted` | `boardgame` | `contour`) picks the Canvas2D fallback meshes, and `modules.territoryProps` (`astrolabe` | `bonsai` | `helipad` | `courtyard`) the corner scenery. The renderer modules own those vocabularies and never see a theme id.
+- `statusAccentColor(status, branchId, mainlineAccentHex)` and `resolveEdgeEndpointColors({ mainlineAccentHex, ... })` take the accent color instead of a theme id.
+- HUD wiring reads the registry: the toolbar label (`i18nKey`), the legend dot (`accent.primary`), `cycleVisualTheme`, the telemetry title (`telemetryLabel`), and every default id.
+
+Adding a built-in theme today means one manifest in `builtinThemes.ts`, a `data-theme-opt` button in `index.html` (markup stays static, [PIT-02](../engineering/pitfalls-playbook.md)), its `theme.<id>` I18N keys, and, until P2, a `VisualTheme::builtin` arm in Rust. A new look still needs code, because the GLSL worlds (about 160 color literals), the 2D card and territory colors, and the status and branch colors are not tokens yet.
+
+Guards in `workbench.test.ts`: the manifests are pinned to the pre-P1 values, the droplist ids must equal the registry, and no `.ts` file outside `canvas/theme/` may contain a theme id string literal.
+
 ## 3. Target Architecture
 
 ```
@@ -81,9 +103,9 @@ crates/keystave-core/assets/canvas-themes/*.yml   (built-in presets, include_str
    keystave-renderer (wgpu)     snapshot.canvas_theme → HUD
    reads tokens only                  │
                          apps/desktop/src/workbench/canvas/theme/
-                           themeStore.ts     active + previous theme, transition mix
-                           styleRegistry.ts  bundled style modules per slot
-                           frameTheme.ts     per-frame FrameTheme (tokens + painters)
+                           themeRegistry.ts  manifests by id (P1: built-ins only)
+                           styleRegistry.ts  bundled style modules per slot (P3)
+                           frameTheme.ts     per-frame FrameTheme: tokens, transition mix (P1), painters (P3)
                                       │
                    2D / 3D render passes take a FrameTheme, never a theme id
                                       │
@@ -154,11 +176,14 @@ modules:
 
 Values are `#RGB`, `#RRGGBB` or `#RRGGBBAA` (normalized to 8-digit hex on resolve), numbers, or a reference `{token.path}` in the style of the W3C Design Tokens format. Nothing else is accepted, so a token can never carry CSS or markup.
 
+Tokens marked **P1** exist today in `CanvasThemeTokens` (§2.4). The two caption pill tokens still hold `rgba(...)` strings there; P2 converts them to `#RRGGBBAA`.
+
 | Token | Type | Replaces |
 | :--- | :--- | :--- |
-| `canvas.ground` | color | `getThemeFallbackBgHex`, 2D `#090B12`, Rust `background_color` |
+| `canvas.ground` **P1** | color | `getThemeFallbackBgHex` (3D only so far), 2D `#090B12`, Rust `background_color` |
 | `canvas.grid` | color | 2D dot grid `rgba(255,255,255,0.055)`, Rust `grid_color` |
-| `accent.primary` | color | `statusAccentColor` main branch, mesh/GLSL accent tint, toolbar dot |
+| `accent.primary` **P1** | color | `statusAccentColor` main branch, mesh/GLSL accent tint, toolbar dot |
+| `accent.core` **P1** | color | Canvas2D fallback mesh inner glow / crown |
 | `status.falsified` | color, reserved hue | `#F43F5E` literals |
 | `status.stale` | color, reserved hue | `#F59E0B` literals |
 | `status.dimmed` | color | `#52525B` other-document state |
@@ -166,12 +191,14 @@ Values are `#RGB`, `#RRGGBB` or `#RRGGBBAA` (normalized to 8-digit hex on resolv
 | `edge.positive` / `edge.negative` / `edge.dimmed` | color | defaults `{accent.primary}` / `{status.falsified}` / `{status.dimmed}` |
 | `branch.palette` | `auto` or 6 × `{ accent, text, surfaceTint, headerTint }` | `WHAT_IF_BRANCH_PALETTES` |
 | `surface.card` / `surface.cardRaised` / `surface.cardSelected` | color | `nodeCards2d` fills |
-| `surface.plate3d` | color | `detailCardPlateSurface3D` |
-| `surface.territory` / `surface.territoryPrinciple` / `surface.wall` | color | `territories2d`, `resolveDeckHex`, `resolveWallHex`, GLSL slab colors |
+| `surface.plate3d` **P1** | color | `detailCardPlateSurface3D` |
+| `surface.territory` / `surface.territoryPrinciple` | color | `territories2d`, GLSL slab colors |
+| `surface.wall` / `surface.wallPrinciple` / `surface.deck` / `surface.deckPrinciple` **P1** | color | Canvas2D fallback slab (`resolveWallHex` / `resolveDeckHex`) |
+| `caption.pillFill` / `caption.pillStroke` **P1** | color, stroke nullable | resting 3D node caption pill |
 | `ink.primary` / `ink.body` / `ink.muted` / `ink.faint` | color | `DETAIL_CARD_COLORS`, card text literals |
 | `material.accentMix` | 0–1 | GLSL `mix(bodyAlbedo, statusCol, 0.38)` |
 | `fx.bloom` / `fx.dof` | 0–1.5 / 0–1 | Rust `bloom_intensity`, `dof_aperture` |
-| `motion.transitionSec` | 0.1–2 | `stepThemeTransition` rate (`2.25/s`, about `0.44s`) |
+| `motion.transitionSec` | 0.1–2 | `stepFrameTheme` rate (`2.25/s`, about `0.44s`) |
 | `motion.particleSpeed` | 0–1 | `EDGE_PARTICLE_SPEED` |
 
 Module-specific looks (slab pattern weight, deck opacity, prop density) are module `params` (§5), not global tokens.
@@ -192,9 +219,11 @@ Module-specific looks (slab pattern weight, deck opacity, prop density) are modu
 | `backdrop3d` | WebGL2, fallback required | `sdf.starchart`, `sdf.cloudsea`, `sdf.motherboard`, `sdf.basin` (`evalBackdropForTheme` 0–3); fallback `flat.dotgrid` |
 | `territory3d` | WebGL2, fallback required | `sdf.plinth` (`evalSlabForTheme`; its branches become params); fallback `mesh.island` (`drawLowPolySandboxIsland`) |
 | `props3d` | Canvas2D | `props.astrolabe`, `props.bonsai`, `props.helipad`, `props.courtyard`, `props.none` (`drawTerritorySceneProps3D` branches) |
-| `sculpture3d` | WebGL2 or Canvas2D | `sdf.orrery`, `sdf.cloud`, `sdf.mainframe`, `sdf.obelisk` (`mapSculpture*`); `mesh.plaster`, `mesh.glass`, `mesh.boardgame`, `mesh.contour` (`meshes3d.ts` families) |
+| `sculpture3d` | WebGL2 or Canvas2D | `sdf.orrery`, `sdf.cloud`, `sdf.mainframe`, `sdf.obelisk` (`mapSculpture*`); `mesh.plaster`, `mesh.frosted`, `mesh.boardgame`, `mesh.contour` (`meshes3d.ts` families) |
 | `edge` | Canvas2D | `edge.filament` (current gradient + comet particles), `edge.ribbon`, `edge.packet`, `edge.solid`. Painters style strokes and particles; routing stays in `edgeSplines.ts` |
 | `card` | Canvas2D | `card.obsidian` (current 2D card + 3D plate) |
+
+P1 ships three coarse slots in `CanvasThemeModules` (§2.4): `sdfWorld` stands for `backdrop3d` + `territory3d` + `sculpture3d` together until P3 splits the shaders, `meshFamily` is the Canvas2D `sculpture3d` fallback, and `territoryProps` is `props3d`.
 
 Every WebGL2 module names a Canvas2D `fallback`. The fallback keeps the theme's tokens, so a theme without WebGL2 keeps its palette with simpler forms, instead of switching to a different art direction (F2). All SDF sculptures fall back to `mesh.plaster`.
 
@@ -281,7 +310,7 @@ Deterministic per theme: candidate hues every 2° at OKLCH `L 0.74, C 0.14`; dro
 
 ### 6.4 Transition and performance
 
-- `themeStore` keeps the previous and active resolved themes and a mix (`motion.transitionSec`). Colors interpolate in OKLab (P4; P1 keeps today's sRGB smoothstep to stay pixel-identical), numbers linearly.
+- `frameTheme.ts` (`stepFrameTheme`) keeps the previous and active resolved themes and a mix (`motion.transitionSec`). Colors interpolate in OKLab (P4; P1 keeps today's sRGB smoothstep to stay pixel-identical), numbers linearly.
 - Painters cross-dissolve only for slots whose module differs between the two themes.
 - `FrameTheme` is built once per frame; token lookups are plain property reads from a frozen object, with no per-node string parsing.
 - M3 budget: the Rust `apply_theme` stays a uniform upload. HUD program compiles happen outside the frame loop (§5.3).
@@ -325,7 +354,7 @@ Deterministic per theme: candidate hues every 2° at OKLCH `L 0.74, C 0.14`; dro
 
 Shared in `base.dark`: `status.falsified #F43F5E`, `status.stale #F59E0B`, `status.dimmed #52525B`, `tier.principle #D9C38C` (champagne gold, low chroma; ΔE_OK 0.11 from `stale`, previously 0.08), `branch.palette: auto`.
 
-`mesh.glass`, `mesh.boardgame` and `mesh.contour` stay available as optional modules for user themes. Exact colors are a starting proposal: they pass §6.2 numerically, but need visual review on a preview build before P4 ships.
+`mesh.frosted`, `mesh.boardgame` and `mesh.contour` stay available as optional modules for user themes. Exact colors are a starting proposal: they pass §6.2 numerically, but need visual review on a preview build before P4 ships.
 
 ### 7.3 Auto branch palettes (from §6.3)
 
@@ -356,9 +385,9 @@ Ground ΔE_OK stays small between the near-black themes (`cosmos` vs `metropolis
 | Phase | Scope | Exit criteria |
 | :--- | :--- | :--- |
 | **P0 Defects** (independent) — *done* | D1: draw the SDF backdrop under Tauri (drop the `isNativeTauriWindow()` skips until a real wgpu surface exists). D2: persist `default_theme`. D3: remove dead `data-theme` writes. D4: archetype from `mesh_shape`; replace the 3 colliding what-if colors by hand; unify the unknown-id fallback to `maquette`. | All §4 verification gates in `AGENTS.md` green. Open: a visual check of D1 in the running desktop window |
-| **P1 Token extraction** (no visual change) | Add `canvas/theme/` (`themeTypes.ts`, `builtinThemes.ts` with today's exact values, `themeStore.ts`, `frameTheme.ts`). Replace the 46 TS id comparisons and the `theme: string` parameters with `FrameTheme`. GLSL color literals become uniforms (branches stay). Toolbar, telemetry, cycle order and i18n keys read the registry. | A `workbench.test.ts` check that no theme id literal exists outside `canvas/theme/`; token-equality tests against the old values; 4 themes × 2D/3D look unchanged |
+| **P1 Token extraction** (no visual change) — *done* | Add `canvas/theme/` (`themeTypes.ts`, `builtinThemes.ts` with today's exact values, `themeRegistry.ts`, `frameTheme.ts`; the transition stepping lives in `frameTheme.ts`, so there is no separate `themeStore.ts`). Replace the 46 TS id comparisons and the `theme: string` parameters with `FrameTheme`. Toolbar, telemetry, cycle order and i18n keys read the registry. *Moved to P3:* turning GLSL color literals into uniforms. Nearly all of them are the internal look of one world rather than theme tokens, and P3 rewrites those shaders into chunks anyway. | Met: the no-literal guard and pinned-manifest tests pass, and a recording of every canvas call while rendering 4 themes × 2D/3D × settled/mid-switch × WebGL/fallback paths (258,523 calls) is identical before and after |
 | **P2 Single source** | `keystave-core::canvas_theme` + preset YAML; aliases, legacy mapping, `extends`, validator, auto palette; `canvas_theme` / `canvas_theme_catalog` in the snapshot; `save_canvas_theme`; watcher reload. Rust renderer drops `VisualTheme::builtin`, `theme_code` and `match theme.id`; the vault whitelist goes. `builtinThemes.ts` becomes the generated JSON. | Editing a vault theme file changes the canvas live; M3 gate iterates the catalog and compares canonical ids; `storage-and-schema.md` and `protocols-and-ipc.md` updated |
-| **P3 Modules** | `styleRegistry.ts`; extract modules from `sdfStudioRenderer.ts` (GLSL chunks), `sandboxProps3d.ts` (props), `meshes3d.ts` (meshes) and the edge painters; program cache and idle compile; per-slot cross-dissolve; `canvas.style` plugin slot. | A theme that only recombines modules needs no code change; M3 frame budget holds; `plugin-kernel.md` lists 16 slots |
+| **P3 Modules** | `styleRegistry.ts`; extract modules from `sdfStudioRenderer.ts` (GLSL chunks, with their color literals turned into uniforms and params), `sandboxProps3d.ts` (props), `meshes3d.ts` (meshes) and the edge painters; split `sdfWorld` into the `backdrop3d` / `territory3d` / `sculpture3d` slots; program cache and idle compile; per-slot cross-dissolve; `canvas.style` plugin slot. | A theme that only recombines modules needs no code change; M3 frame budget holds; `plugin-kernel.md` lists 16 slots |
 | **P4 Redesign and customization** | §7 values, `studio`, canonical ids, OKLab transitions; settings gallery plus a customize panel (module selects and params rendered from `PluginSettingFieldSpec`) that saves an `extends` theme; update `DESIGN.md` and i18n. | Visual review sign-off; every built-in passes §6.2 |
 
 P0 can ship on its own. P1 does most of the decoupling, and each later phase depends on the one before it.
@@ -368,5 +397,5 @@ P0 can ship on its own. P1 does most of the decoupling, and each later phase dep
 1. **Native wgpu underlay**: build a real surface (transparent window + `present_to_surface_view`) or retire the HUD's underlay assumption for good? P0 assumes "retire for now"; the renderer keeps consuming tokens for offscreen telemetry and the M3 gate.
 2. **Per-project override**: should a project be able to pin a theme? Today switching projects keeps the vault-wide theme ([`domain-modes.md`](domain-modes.md) §2, "Visual Theme Decoupling").
 3. **Light canvas** (`paper`): needs a light ink ladder and contrast checks against the dark HUD frame.
-4. **Alternate mesh families**: keep `mesh.glass`, `mesh.boardgame` and `mesh.contour` as optional modules (proposed), or delete them to cut about 600 lines?
+4. **Alternate mesh families**: keep `mesh.frosted`, `mesh.boardgame` and `mesh.contour` as optional modules (proposed), or delete them to cut about 600 lines?
 5. **Customize panel scope**: token pickers only, or also per-module params in v1?

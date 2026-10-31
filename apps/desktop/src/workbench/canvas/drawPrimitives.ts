@@ -148,10 +148,10 @@ export function statusAccentColor(status: string, branchId: string, theme = "maq
   if (status === "falsified") return "#F43F5E";
   if (status === "stale") return "#F59E0B";
   if (branchId && branchId !== "main") return getWhatIfBranchVisualToken(branchId).accentHex;
-  if (theme === "maquette") return "#38BDF8"; // Deep Cosmos: Astral Cyan-Blue
+  if (theme === "glass") return "#10B981"; // Celestial Sky: Serene Celadon-Emerald
   if (theme === "tabletop") return "#06B6D4"; // Cyber Metropolis: Electric Neon Cyan
   if (theme === "terrain") return "#14B8A6"; // Monument Oasis: Oasis Turquoise-Jade
-  return "#10B981"; // Celestial Sky (`glass`): Serene Celadon-Emerald
+  return "#38BDF8"; // Deep Cosmos (`maquette`), also the fallback for an unknown id
 }
 
 export function evalCubicBezier(

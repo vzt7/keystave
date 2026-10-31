@@ -3556,6 +3556,9 @@ test("Four-theme node & edge color unification and subdued territory corner prop
     terrain: "#14B8A6",
   };
 
+  // An unknown id falls back to `maquette`, like every other theme lookup
+  assert.equal(statusAccentColor("active", "main", "no-such-theme"), expectedByTheme.maquette);
+
   for (const [themeId, expectedHex] of Object.entries(expectedByTheme)) {
     const nodeHex = statusAccentColor("active", "main", themeId);
     assert.equal(nodeHex, expectedHex, `Active node color mismatch for theme ${themeId}`);

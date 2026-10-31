@@ -13,7 +13,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 - **Fix**:
   - `index.html` is the only HUD markup. Assert structure, ids and i18n attributes against it (`INDEX_HTML` in [`workbench.test.ts`](../../apps/desktop/src/workbench.test.ts)); do not reintroduce a parallel markup renderer.
   - Derive snapshot-dependent attributes in pure functions that the runtime calls and the tests exercise: [`byokModel.ts`](../../apps/desktop/src/workbench/settings/byokModel.ts) (`isByokReady`, `resolveByokApiKeyPlaceholder`), [`trayModel.ts`](../../apps/desktop/src/workbench/tray/trayModel.ts) (`stepSystemTrayRuntimeState`, `isLightweightMcpMode`).
-  - Known gap: `applyVisualTheme` (`data-theme`, `data-world-profile`) and `syncSystemTrayAndLightweightUi` (`data-app-runtime-mode`) write to `.keystave-obsidian-ide`, which `index.html` does not contain, so those writes currently have no effect.
+  - Known gap: `syncSystemTrayAndLightweightUi` (`data-app-runtime-mode`) writes to `.keystave-obsidian-ide`, which `index.html` does not contain, so that write currently has no effect.
 
 ### [PIT-03] Dropdown menus clipped inside `.obsidian-topbar`
 - **Cause**: `.obsidian-topbar` sets `overflow-x: auto; overflow-y: hidden`, clipping any absolute child menu.

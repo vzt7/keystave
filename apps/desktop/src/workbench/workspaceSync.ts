@@ -10,9 +10,13 @@ import {
   restoreOrFitProjectCanvasViewport,
 } from "./canvas/cameraFocus.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.ts";
-import { getCanvasTheme } from "./canvas/theme/themeRegistry.ts";
+import {
+  applyCanvasThemeCatalog,
+  getCanvasTheme,
+  getCanvasThemeDiagnostics,
+} from "./canvas/theme/themeRegistry.ts";
 import { escapeHtml, hideSidebarHoverTooltip, showSidebarHoverTooltip, showToast } from "./core/dom.ts";
-import { t } from "./core/i18n.ts";
+import { t, tf } from "./core/i18n.ts";
 import { callIpc } from "./core/ipc.ts";
 import { wb } from "./core/state.ts";
 import type { RuntimeSnapshot, VaultFileEntry } from "./core/types.ts";
@@ -411,7 +415,7 @@ export function syncWorkspaceUi() {
       f.restored_falsified_nodes_at_scrubber > 0
         ? ` · <span class="restored-pill">+${f.restored_falsified_nodes_at_scrubber}</span>`
         : "";
-    const worldTitle = getCanvasTheme(wb.SNAP.active_theme_id).telemetryLabel;
+    const worldTitle = escapeHtml(getCanvasTheme(wb.SNAP.active_theme_id).id.toUpperCase());
     const algoBadge = getLayoutShortBadge(wb.activeLayoutAlgo);
     const modeTag =
       wb.activeViewMode === "3d"
@@ -508,9 +512,21 @@ function syncAgentWorkbenchUi() {
 }
 
 /** Everything a freshly applied snapshot triggers: viewport restore, HUD sync, plugin events. */
+/** Toasts the first theme file that failed to load (once per catalog change); warnings stay in the snapshot. */
+function reportCanvasThemeLoadErrors() {
+  const errors = getCanvasThemeDiagnostics().filter((diagnostic) => diagnostic.level === "error");
+  if (errors.length === 0) return;
+  const [first] = errors;
+  const more = errors.length > 1 ? ` (+${errors.length - 1})` : "";
+  showToast(`${tf("theme.loadError", { id: first.theme_id, message: first.message })}${more}`, "THEME");
+}
+
 export function applySnapshotToWorkspace(data: RuntimeSnapshot, command: string): void {
   if (data.active_project_id && wb.lastRestoredViewportProjectId !== data.active_project_id) {
     restoreOrFitProjectCanvasViewport(data.active_project_id);
+  }
+  if (applyCanvasThemeCatalog(data.canvas_theme_catalog)) {
+    reportCanvasThemeLoadErrors();
   }
   syncWorkspaceUi();
   if (command === "set_scrubber_timestamp") {

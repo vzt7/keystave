@@ -237,15 +237,15 @@ export function drawSandboxTerritoryCaptions3D(
         isBeingDragged,
       );
     }
-    const props = frame.theme.modules.territoryProps;
-    if (isModuleTransitioning(frame, "territoryProps")) {
+    const props = frame.theme.modules.territory_props;
+    if (isModuleTransitioning(frame, "territory_props")) {
       const smoothMix = frame.mix * frame.mix * (3.0 - 2.0 * frame.mix);
       if (1.0 - smoothMix > 0.02) {
         ctx.save();
         ctx.globalAlpha = 1.0 - smoothMix;
         drawTerritorySceneProps3D(
           ctx,
-          frame.previous.modules.territoryProps,
+          frame.previous.modules.territory_props,
           t.smoothBnd.minX,
           t.smoothBnd.minY,
           clampedMaxX,

@@ -62,6 +62,8 @@ const SDF_WORLD_CODES: Readonly<Record<SdfWorldId, number>> = {
   oasis: 3,
 };
 
+export const SDF_WORLD_IDS = Object.keys(SDF_WORLD_CODES) as readonly SdfWorldId[];
+
 export interface SdfStudioSceneInput {
   pixelWidth: number;
   pixelHeight: number;

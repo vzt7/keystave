@@ -908,6 +908,8 @@ const NODE_MESH_FAMILIES: Readonly<
   contour: TERRAIN_3D_NODE_MESHES,
 };
 
+export const NODE_MESH_FAMILY_IDS = Object.keys(NODE_MESH_FAMILIES) as readonly NodeMeshFamilyId[];
+
 /**
  * Resolves the 3D mesh asset for `(family, archetype)`; an unknown family uses `plaster`.
  */

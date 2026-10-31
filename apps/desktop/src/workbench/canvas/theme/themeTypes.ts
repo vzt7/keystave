@@ -1,9 +1,13 @@
 // Canvas theme manifest: the data a theme supplies to the render passes (`docs/modules/canvas-themes.md`).
+// The shape matches `ResolvedCanvasTheme` in `crates/keystave-core/src/canvas_theme.rs`, which sends it in
+// the snapshot's `canvas_theme_catalog`.
 import type { NodeMeshFamilyId } from "../../../meshes3d.ts";
 import type { SdfWorldId } from "../../../sdfStudioRenderer.ts";
 
 /** Corner scenery drawn on each 3D territory (`drawTerritorySceneProps3D` in `sandboxProps3d.ts`). */
 export type TerritoryPropsId = "astrolabe" | "bonsai" | "helipad" | "courtyard";
+
+export const TERRITORY_PROPS_IDS: readonly TerritoryPropsId[] = ["astrolabe", "bonsai", "helipad", "courtyard"];
 
 /** Color tokens. Hex values are `#RRGGBB`; the caption pill tokens are full CSS colors. */
 export interface CanvasThemeTokens {
@@ -39,19 +43,36 @@ export type BlendableColorToken =
 /** Which built-in render module draws each part of the scene. */
 export interface CanvasThemeModules {
   /** GLSL world: backdrop floor, territory slabs and node sculptures (`sdfStudioRenderer.ts`). */
-  readonly sdfWorld: SdfWorldId;
+  readonly sdf_world: SdfWorldId;
   /** Canvas2D node meshes used when WebGL2 is unavailable (`meshes3d.ts`). */
-  readonly meshFamily: NodeMeshFamilyId;
+  readonly mesh_family: NodeMeshFamilyId;
   /** Low corner scenery on each 3D territory (`sandboxProps3d.ts`). */
-  readonly territoryProps: TerritoryPropsId;
+  readonly territory_props: TerritoryPropsId;
 }
 
 export interface CanvasThemeManifest {
   readonly id: string;
-  /** I18N key of the display name. */
-  readonly i18nKey: string;
-  /** Upper-case name in the canvas telemetry bar. */
-  readonly telemetryLabel: string;
+  readonly name: { readonly zh: string; readonly en: string };
+  /** I18N key of the display name; built-in themes only. */
+  readonly i18n_key: string | null;
+  readonly source: "builtin" | "vault";
   readonly tokens: CanvasThemeTokens;
   readonly modules: CanvasThemeModules;
+  /** Post effects of the native wgpu renderer; the HUD does not draw them yet. */
+  readonly fx: { readonly bloom: number; readonly dof: number };
+}
+
+export interface CanvasThemeDiagnostic {
+  readonly theme_id: string;
+  readonly file: string;
+  /** `error`: the theme was not loaded. `warning`: it loaded, part of its file was ignored. */
+  readonly level: "error" | "warning";
+  readonly message: string;
+}
+
+/** `canvas_theme_catalog` in the snapshot: every loadable theme in cycle order. */
+export interface CanvasThemeCatalogSnapshot {
+  readonly themes: readonly CanvasThemeManifest[];
+  readonly diagnostics: readonly CanvasThemeDiagnostic[];
+  readonly revision: string;
 }

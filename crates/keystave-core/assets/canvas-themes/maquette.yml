@@ -1,0 +1,24 @@
+# Built-in canvas theme 宇宙星轨 Deep Cosmos (schema 1, docs/modules/canvas-themes.md).
+# The HUD copy in apps/desktop/src/workbench/canvas/theme/builtinThemes.generated.ts is generated from this file.
+schema: 1
+id: maquette
+name: { zh: 宇宙星轨, en: Deep Cosmos }
+i18n_key: theme.maquette
+tokens:
+  canvas.ground: "#060915"
+  accent.primary: "#38BDF8"
+  accent.core: "#7DD3FC"
+  surface.wall: "#0F172A"
+  surface.wallPrinciple: "#1E1B4B"
+  surface.deck: "#10172E"
+  surface.deckPrinciple: "#161B36"
+  surface.plate3d: "#0A0F20"
+  caption.pillFill: "rgba(10, 15, 32, 0.84)"
+  caption.pillStroke: null
+modules:
+  sdf_world: cosmos
+  mesh_family: plaster
+  territory_props: astrolabe
+fx:
+  bloom: 0.52
+  dof: 0.26

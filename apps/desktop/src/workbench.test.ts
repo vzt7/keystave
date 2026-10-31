@@ -3580,7 +3580,7 @@ test("Four-theme node & edge color unification and subdued territory corner prop
     // Fallback 3D mesh palette crown/body also aligns with the theme's active hue
     const theme = getCanvasTheme(themeId);
     const meshPalette = resolveMeshMaterialPalette(
-      theme.modules.meshFamily,
+      theme.modules.mesh_family,
       { accentHex: theme.tokens["accent.primary"], coreHex: theme.tokens["accent.core"] },
       "note_prism_gem",
       "active",
@@ -3647,11 +3647,12 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   );
   const { lerpHexColor } = await import("./workbench/canvas/theme/themeColor.ts");
 
-  // 1. The built-in manifests carry exactly the values the render passes hard-coded before the registry
+  // 1. The built-in manifests (generated from `crates/keystave-core/assets/canvas-themes/`) carry exactly
+  //    the values the render passes hard-coded before the registry
   const pinned = {
     maquette: {
-      i18nKey: "theme.maquette",
-      telemetryLabel: "MAQUETTE",
+      i18n_key: "theme.maquette",
+      source: "builtin",
       tokens: {
         "canvas.ground": "#060915",
         "accent.primary": "#38BDF8",
@@ -3664,11 +3665,11 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         "caption.pillFill": "rgba(10, 15, 32, 0.84)",
         "caption.pillStroke": null,
       },
-      modules: { sdfWorld: "cosmos", meshFamily: "plaster", territoryProps: "astrolabe" },
+      modules: { sdf_world: "cosmos", mesh_family: "plaster", territory_props: "astrolabe" },
     },
     glass: {
-      i18nKey: "theme.glass",
-      telemetryLabel: "GLASS",
+      i18n_key: "theme.glass",
+      source: "builtin",
       tokens: {
         "canvas.ground": "#081020",
         "accent.primary": "#10B981",
@@ -3681,11 +3682,11 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         "caption.pillFill": "rgba(10, 20, 35, 0.90)",
         "caption.pillStroke": "rgba(16, 185, 129, 0.22)",
       },
-      modules: { sdfWorld: "sky", meshFamily: "frosted", territoryProps: "bonsai" },
+      modules: { sdf_world: "sky", mesh_family: "frosted", territory_props: "bonsai" },
     },
     tabletop: {
-      i18nKey: "theme.tabletop",
-      telemetryLabel: "TABLETOP",
+      i18n_key: "theme.tabletop",
+      source: "builtin",
       tokens: {
         "canvas.ground": "#050710",
         "accent.primary": "#06B6D4",
@@ -3698,11 +3699,11 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         "caption.pillFill": "rgba(7, 10, 22, 0.92)",
         "caption.pillStroke": "rgba(6, 182, 212, 0.26)",
       },
-      modules: { sdfWorld: "metropolis", meshFamily: "boardgame", territoryProps: "helipad" },
+      modules: { sdf_world: "metropolis", mesh_family: "boardgame", territory_props: "helipad" },
     },
     terrain: {
-      i18nKey: "theme.terrain",
-      telemetryLabel: "TERRAIN",
+      i18n_key: "theme.terrain",
+      source: "builtin",
       tokens: {
         "canvas.ground": "#06141D",
         "accent.primary": "#14B8A6",
@@ -3715,7 +3716,7 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         "caption.pillFill": "rgba(28, 19, 38, 0.84)",
         "caption.pillStroke": null,
       },
-      modules: { sdfWorld: "oasis", meshFamily: "contour", territoryProps: "courtyard" },
+      modules: { sdf_world: "oasis", mesh_family: "contour", territory_props: "courtyard" },
     },
   } as const;
   assert.deepEqual(
@@ -3723,9 +3724,9 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
     Object.keys(pinned),
   );
   for (const theme of listCanvasThemes()) {
-    const { i18nKey, telemetryLabel, tokens, modules } = theme;
-    assert.deepEqual({ i18nKey, telemetryLabel, tokens, modules }, pinned[theme.id as keyof typeof pinned]);
-    assert.ok(I18N.zh[i18nKey] && I18N.en[i18nKey], `${theme.id} needs a display name in both languages`);
+    const { i18n_key, source, tokens, modules } = theme;
+    assert.deepEqual({ i18n_key, source, tokens, modules }, pinned[theme.id as keyof typeof pinned]);
+    assert.ok(i18n_key && I18N.zh[i18n_key] && I18N.en[i18n_key], `${theme.id} needs a display name in both languages`);
   }
 
   // 2. Lookup, default and cycle order; unknown ids resolve to the default theme
@@ -3747,11 +3748,11 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   const mid = resolveFrameTheme("glass", "maquette", 0.5);
   assert.equal(mid.blend("accent.primary"), lerpHexColor("#38BDF8", "#10B981", 0.5));
   assert.equal(mid.blend("canvas.ground"), lerpHexColor("#060915", "#081020", 0.5));
-  assert.ok(isModuleTransitioning(mid, "territoryProps"));
+  assert.ok(isModuleTransitioning(mid, "territory_props"));
   assert.deepEqual(sdfWorldInputs(mid), { world: "sky", prevWorld: "cosmos", worldMix: 0.5 });
   const settled = resolveFrameTheme("glass", "maquette", 1);
   assert.equal(settled.blend("accent.primary"), "#10B981");
-  assert.ok(!isModuleTransitioning(settled, "territoryProps"));
+  assert.ok(!isModuleTransitioning(settled, "territory_props"));
   assert.equal(resolveFrameTheme("no-such-theme", null, 1).theme.id, "maquette");
 
   // 5. No theme id literal outside `workbench/canvas/theme/`: render code reads a FrameTheme, HUD code the registry
@@ -3763,6 +3764,65 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
     const match = fs.readFileSync(path.join(srcDir, file), "utf8").match(idLiteral);
     assert.equal(match, null, `${file} names theme ${match?.[1]}; use the canvas theme registry or a FrameTheme`);
   }
+});
+
+test("Vault canvas themes from the snapshot catalog join the registry, with unknown modules replaced", async () => {
+  const { BUILTIN_CANVAS_THEMES } = await import("./workbench/canvas/theme/builtinThemes.generated.ts");
+  const { applyCanvasThemeCatalog, getCanvasTheme, getCanvasThemeDiagnostics, listCanvasThemes, nextCanvasThemeId } =
+    await import("./workbench/canvas/theme/themeRegistry.ts");
+  const { resolveFrameTheme } = await import("./workbench/canvas/theme/frameTheme.ts");
+  const { getCanvasThemeLabel } = await import("./workbench/toolbar/toolbarUi.ts");
+  const { computeSnapshotUiDigest } = await import("./workbench/core/ipc.ts");
+  const { wb } = await import("./workbench/core/state.ts");
+
+  const maquette = BUILTIN_CANVAS_THEMES[0];
+  const night = {
+    ...maquette,
+    id: "my-night",
+    name: { zh: "我的夜色", en: "My Night" },
+    i18n_key: null,
+    source: "vault" as const,
+    tokens: { ...maquette.tokens, "accent.primary": "#7AA2F7" },
+    // A module id from a newer build: the HUD keeps the theme and swaps in the default module
+    modules: { ...maquette.modules, sdf_world: "nebula" as never },
+  };
+  const catalog = { themes: [...BUILTIN_CANVAS_THEMES, night], diagnostics: [], revision: "rev-1" };
+  try {
+    assert.equal(applyCanvasThemeCatalog(catalog), true);
+    assert.equal(applyCanvasThemeCatalog(catalog), false, "an unchanged revision is a no-op");
+    assert.deepEqual(
+      listCanvasThemes().map((theme) => theme.id),
+      ["maquette", "glass", "tabletop", "terrain", "my-night"],
+    );
+    assert.equal(nextCanvasThemeId("terrain"), "my-night");
+    assert.equal(nextCanvasThemeId("my-night"), "maquette");
+
+    const vaultTheme = getCanvasTheme("my-night");
+    assert.equal(vaultTheme.modules.sdf_world, "cosmos");
+    assert.ok(getCanvasThemeDiagnostics().some((d) => d.theme_id === "my-night" && d.message.includes("nebula")));
+    assert.equal(resolveFrameTheme("my-night", "my-night", 1).blend("accent.primary"), "#7AA2F7");
+
+    const previousLang = wb.currentLang;
+    try {
+      wb.currentLang = "en";
+      assert.equal(getCanvasThemeLabel("my-night"), "My Night");
+      assert.equal(getCanvasThemeLabel("glass"), "Celestial Sky");
+      wb.currentLang = "zh";
+      assert.equal(getCanvasThemeLabel("my-night"), "我的夜色");
+    } finally {
+      wb.currentLang = previousLang;
+    }
+
+    // A theme file edit changes only the catalog revision, which must still re-sync the HUD
+    const base = { active_theme_id: "my-night", canvas_theme_catalog: catalog };
+    assert.notEqual(
+      computeSnapshotUiDigest(base),
+      computeSnapshotUiDigest({ ...base, canvas_theme_catalog: { ...catalog, revision: "rev-2" } }),
+    );
+  } finally {
+    applyCanvasThemeCatalog({ themes: BUILTIN_CANVAS_THEMES, diagnostics: [], revision: "builtin-restore" });
+  }
+  assert.equal(getCanvasTheme("my-night").id, "maquette");
 });
 
 test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), and System Tray Management & Wake Menu", async () => {

@@ -206,7 +206,8 @@ pub struct Vault {
 }
 
 impl Vault {
-    /// Initializes a new Keystave Vault at `root` with default modes, themes, sample principles, and sample case.
+    /// Initializes a new Keystave Vault at `root` with default modes, an empty `themes/` folder for
+    /// canvas themes, sample principles, and sample case.
     pub fn init(root: impl AsRef<Path>) -> Result<Self> {
         let raw_root = root.as_ref().to_path_buf();
         fs::create_dir_all(&raw_root)?;
@@ -269,20 +270,6 @@ impl Vault {
         )?;
 
         write_if_missing(
-            &themes_dir.join("maquette.yml"),
-            templates::THEME_MAQUETTE_YML,
-        )?;
-        write_if_missing(&themes_dir.join("glass.yml"), templates::THEME_GLASS_YML)?;
-        write_if_missing(
-            &themes_dir.join("tabletop.yml"),
-            templates::THEME_TABLETOP_YML,
-        )?;
-        write_if_missing(
-            &themes_dir.join("terrain.yml"),
-            templates::THEME_TERRAIN_YML,
-        )?;
-
-        write_if_missing(
             &principles_dir.join("core-principles.md"),
             templates::SAMPLE_PRINCIPLES_MD,
         )?;
@@ -310,18 +297,13 @@ impl Vault {
         }
 
         let config_path = ks_dir.join("config.toml");
-        let mut config: VaultConfigFile = if config_path.exists() {
+        let config: VaultConfigFile = if config_path.exists() {
             let raw = fs::read_to_string(&config_path)?;
             toml::from_str(&raw)?
         } else {
             toml::from_str(templates::DEFAULT_CONFIG_TOML)?
         };
-        if !matches!(
-            config.vault.default_theme.as_str(),
-            "maquette" | "glass" | "tabletop" | "terrain"
-        ) {
-            config.vault.default_theme = default_theme_id();
-        }
+        // Any id is kept: the canvas theme catalog resolves an unknown one to the default theme.
 
         let sqlite_path = ks_dir.join("graph.sqlite");
         let db_existed = sqlite_path.exists();

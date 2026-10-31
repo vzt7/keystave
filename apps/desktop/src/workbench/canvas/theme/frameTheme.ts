@@ -54,8 +54,8 @@ export function sdfWorldInputs(frame: FrameTheme): {
   worldMix: number;
 } {
   return {
-    world: frame.theme.modules.sdfWorld,
-    prevWorld: frame.previous.modules.sdfWorld,
+    world: frame.theme.modules.sdf_world,
+    prevWorld: frame.previous.modules.sdf_world,
     worldMix: frame.mix,
   };
 }

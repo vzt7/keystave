@@ -118,7 +118,7 @@ impl KeystaveWgpuRenderer {
             .await
             .context("Failed to create wgpu Device and Queue")?;
 
-        let theme = VisualTheme::builtin("maquette");
+        let theme = VisualTheme::default_builtin();
         let camera = CameraRig::new(ViewportDimension::D2_5, width as f32 / height as f32);
         let atlas = CardTextureAtlas::new();
 
@@ -497,8 +497,7 @@ impl KeystaveWgpuRenderer {
         self.queue.submit(std::iter::once(encoder.finish()));
     }
 
-    /// Switches the active visual theme (`maquette`, `glass`, `tabletop`, `terrain`)
-    /// in a single uniform buffer update (`<1ms`, well within the `<16ms` Exit Gate) with zero flicker.
+    /// Switches the active canvas theme in a single uniform buffer update (`<1ms`, well within the `<16ms` Exit Gate) with zero flicker.
     pub fn apply_theme(&mut self, theme: VisualTheme) -> u128 {
         let start = Instant::now();
         self.theme = theme;
@@ -629,7 +628,7 @@ impl KeystaveWgpuRenderer {
             }
         }
 
-        // Pass 1: Theme-Matched World Grid & 3D Case Platform Slabs (`maquette`, `glass`, `tabletop`, `terrain`)
+        // Pass 1: Theme-Matched World Grid & 3D Case Platform Slabs
         for gx in (-2..=12).map(|i| i as f32 * 24.0) {
             push_ribbon_segment(
                 &mut vertices,
@@ -641,12 +640,7 @@ impl KeystaveWgpuRenderer {
             );
         }
 
-        let slab_color = match self.theme.id.as_str() {
-            "glass" => [0.09, 0.12, 0.18, 0.78],
-            "tabletop" => [0.11, 0.24, 0.17, 0.94],
-            "terrain" => [0.14, 0.20, 0.27, 0.92],
-            _ => [0.22, 0.21, 0.20, 0.95], // maquette warm museum grey
-        };
+        let slab_color = self.theme.slab_color;
         for (min_p, max_p) in case_bounds.values() {
             let center = (*min_p + *max_p) * 0.5;
             let width = (max_p.x - min_p.x + 14.0).max(16.0);
@@ -765,7 +759,7 @@ impl KeystaveWgpuRenderer {
             push_sculptural_node_mesh(
                 &mut vertices,
                 center,
-                &self.theme.id,
+                &self.theme.mesh_family,
                 sculpture_archetype(&node.mesh_shape, node.layer),
                 &node.status,
                 opacity,
@@ -1034,11 +1028,11 @@ fn sculpture_archetype(mesh_shape: &str, layer: u8) -> SculptureArchetype {
 }
 
 /// Emits a 3D sculptural node mesh (3-face isometric architectural column/tower/crystal/piece + 1 status accent cap)
-/// tailored to the active theme (`maquette`, `glass`, `tabletop`, `terrain`).
+/// in the body style of the theme's mesh family (`plaster`, `frosted`, `boardgame`, `contour`).
 fn push_sculptural_node_mesh(
     out: &mut Vec<GpuVertex>,
     center: GVec3,
-    theme_id: &str,
+    mesh_family: &str,
     archetype: SculptureArchetype,
     status: &str,
     opacity: f32,
@@ -1055,8 +1049,8 @@ fn push_sculptural_node_mesh(
         },
     };
 
-    let (body_col, body_alpha) = match theme_id {
-        "glass" => (
+    let (body_col, body_alpha) = match mesh_family {
+        "frosted" => (
             [
                 0.55 + status_accent[0] * 0.35,
                 0.62 + status_accent[1] * 0.32,
@@ -1064,7 +1058,7 @@ fn push_sculptural_node_mesh(
             ],
             0.76 * opacity,
         ),
-        "tabletop" => (
+        "boardgame" => (
             [
                 status_accent[0] * 0.85 + 0.12,
                 status_accent[1] * 0.85 + 0.10,
@@ -1072,8 +1066,8 @@ fn push_sculptural_node_mesh(
             ],
             0.98 * opacity,
         ),
-        "terrain" => ([0.82, 0.79, 0.72], 0.96 * opacity),
-        _ => ([0.95, 0.94, 0.91], 0.98 * opacity), // maquette architectural white plaster
+        "contour" => ([0.82, 0.79, 0.72], 0.96 * opacity),
+        _ => ([0.95, 0.94, 0.91], 0.98 * opacity), // `plaster` architectural white plaster
     };
 
     let (height, radius) = match archetype {

@@ -43,7 +43,7 @@ All `rel_path` arguments are relative to the active project's Vault root (`cases
 
 | Command | Payload | Behavior |
 | :--- | :--- | :--- |
-| `snapshot_state` | `{}` | Returns projects, active project file tree (`cases`, `sources`, `principles`), nodes, edges, and scrubber state |
+| `snapshot_state` | `{}` | Returns projects, active project file tree (`cases`, `sources`, `principles`), nodes, edges, scrubber state, and `canvas_theme_catalog` (`{ themes, diagnostics, revision }`; it first reloads `.keystave/themes/` if a file there changed, so the HUD's 2 s poll picks up theme edits) |
 | `switch_project` | `{ project_id: string }` | Switches active project Vault |
 | `create_project` | `{ project_id, name, mode, description }` | Creates an isolated `<project_id>/` Vault directory and seed files |
 | `open_markdown_file` | `{ rel_path: string }` | Opens target `cases/*.md`, `sources/*.md`, or `principles/*.md` |
@@ -54,7 +54,7 @@ All `rel_path` arguments are relative to the active project's Vault root (`cases
 | `set_viewport_dimension` | `{ dimension: '2d' \| '2.5d' \| '3d' }` | Updates viewport dimension state |
 | `set_scrubber_timestamp` | `{ timestamp: string \| null }` | Sets historical scrubber timestamp (`null` = `LIVE`) |
 | `highlight_entity_thread`| `{ entity_name: string \| null }` | Toggles `@entity` trajectory highlight |
-| `set_visual_theme` | `{ theme_id: string }` | Switches world theme (`maquette`, `glass`, `tabletop`, `terrain`); a changed theme is stored as `[vault] default_theme` in the primary root's `config.toml`, so it survives restarts and project switches |
+| `set_visual_theme` | `{ theme_id: string }` | Switches the canvas theme to any id in the snapshot's `canvas_theme_catalog` (built-ins `maquette`, `glass`, `tabletop`, `terrain`, plus vault themes) and rejects an unknown id; a changed theme is stored as `[vault] default_theme` in the primary root's `config.toml`, so it survives restarts and project switches |
 | `set_active_branch` | `{ branch_id: string, compare_with_main: boolean }` | Switches `main` or `what-if/*` branch |
 | `submit_cmd_k_dump` | `{ case_id?: string, raw_text: string }` | Parses natural language and weaves structured nodes into `.md` |
 | `distill_principle` | `{ title: string, content: string, linked_nodes?: string[] }` | Appends principle to `principles/core-principles.md` with `-> links:` edges |

@@ -1,22 +1,14 @@
-use std::fs;
-use std::path::Path;
-
-use anyhow::Result;
+use keystave_core::{CanvasThemeCatalog, ResolvedCanvasTheme, DEFAULT_CANVAS_THEME_ID};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ThemeYamlConfig {
-    pub id: String,
-    pub name: String,
-    pub background_color: String,
-    pub positive_edge_color: String,
-    pub negative_edge_color: String,
-    #[serde(default)]
-    pub bloom_intensity: Option<f32>,
-    #[serde(default)]
-    pub dof_aperture: Option<f32>,
-}
+/// Status and branch colors shared with the HUD (`statusAccentColor`, what-if dock).
+const FALSIFIED_HEX: &str = "#F43F5E";
+const STALE_HEX: &str = "#F59E0B";
+const WHAT_IF_HEX: &str = "#A78BFA";
+const ENTITY_RIBBON_HEX: &str = "#FBBF24";
 
+/// GPU-ready colors for one canvas theme, derived from its resolved tokens
+/// (`keystave_core::canvas_theme`), so the renderer never matches on a theme id.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VisualTheme {
     pub id: String,
@@ -28,99 +20,39 @@ pub struct VisualTheme {
     pub what_if_branch_color: [f32; 4],
     pub entity_ribbon_color: [f32; 4],
     pub stale_border_color: [f32; 4],
+    /// Territory slab fill (`surface.deck`).
+    pub slab_color: [f32; 4],
+    /// Node body style; the HUD module id of the theme's Canvas2D mesh family.
+    pub mesh_family: String,
     pub bloom_intensity: f32,
     pub dof_aperture: f32,
 }
 
 impl VisualTheme {
-    pub fn builtin(theme_id: &str) -> Self {
-        match theme_id {
-            "glass" => Self {
-                id: "glass".to_string(),
-                name: "天空浮岛 (Celestial Sky Island)".to_string(),
-                background_color: hex_to_rgba("#0B1628", 1.0),
-                grid_color: hex_to_rgba("#BAE6FD", 0.14),
-                positive_edge_color: hex_to_rgba("#34D399", 1.0),
-                negative_edge_color: hex_to_rgba("#F87171", 1.0),
-                what_if_branch_color: hex_to_rgba("#A78BFA", 0.90),
-                entity_ribbon_color: hex_to_rgba("#FBBF24", 0.95),
-                stale_border_color: hex_to_rgba("#FBBF24", 1.0),
-                bloom_intensity: 0.48,
-                dof_aperture: 0.30,
-            },
-            "tabletop" => Self {
-                id: "tabletop".to_string(),
-                name: "赛博夜城 (Cyber Metropolis)".to_string(),
-                background_color: hex_to_rgba("#060611", 1.0),
-                grid_color: hex_to_rgba("#06B6D4", 0.18),
-                positive_edge_color: hex_to_rgba("#06B6D4", 1.0),
-                negative_edge_color: hex_to_rgba("#F43F5E", 1.0),
-                what_if_branch_color: hex_to_rgba("#E879F9", 0.92),
-                entity_ribbon_color: hex_to_rgba("#22D3EE", 0.95),
-                stale_border_color: hex_to_rgba("#FBBF24", 1.0),
-                bloom_intensity: 0.65,
-                dof_aperture: 0.25,
-            },
-            "terrain" => Self {
-                id: "terrain".to_string(),
-                name: "纪念碑绿洲 (Monument Oasis)".to_string(),
-                background_color: hex_to_rgba("#120D1D", 1.0),
-                grid_color: hex_to_rgba("#FBBF24", 0.16),
-                positive_edge_color: hex_to_rgba("#FBBF24", 1.0),
-                negative_edge_color: hex_to_rgba("#FB7185", 1.0),
-                what_if_branch_color: hex_to_rgba("#A78BFA", 0.88),
-                entity_ribbon_color: hex_to_rgba("#2DD4BF", 0.95),
-                stale_border_color: hex_to_rgba("#F59E0B", 1.0),
-                bloom_intensity: 0.28,
-                dof_aperture: 0.18,
-            },
-            _ => Self {
-                id: "maquette".to_string(),
-                name: "宇宙星轨 (Deep Cosmos)".to_string(),
-                background_color: hex_to_rgba("#060915", 1.0),
-                grid_color: hex_to_rgba("#38BDF8", 0.15),
-                positive_edge_color: hex_to_rgba("#38BDF8", 1.0),
-                negative_edge_color: hex_to_rgba("#F87171", 1.0),
-                what_if_branch_color: hex_to_rgba("#A78BFA", 0.90),
-                entity_ribbon_color: hex_to_rgba("#FBBF24", 0.95),
-                stale_border_color: hex_to_rgba("#F59E0B", 1.0),
-                bloom_intensity: 0.52,
-                dof_aperture: 0.26,
-            },
+    pub fn from_canvas_theme(theme: &ResolvedCanvasTheme) -> Self {
+        let accent = theme.token("accent.primary");
+        Self {
+            id: theme.id.clone(),
+            name: format!("{} ({})", theme.name.zh, theme.name.en),
+            background_color: hex_to_rgba(theme.token("canvas.ground"), 1.0),
+            grid_color: hex_to_rgba(accent, 0.15),
+            positive_edge_color: hex_to_rgba(accent, 1.0),
+            negative_edge_color: hex_to_rgba(FALSIFIED_HEX, 1.0),
+            what_if_branch_color: hex_to_rgba(WHAT_IF_HEX, 0.90),
+            entity_ribbon_color: hex_to_rgba(ENTITY_RIBBON_HEX, 0.95),
+            stale_border_color: hex_to_rgba(STALE_HEX, 1.0),
+            slab_color: hex_to_rgba(theme.token("surface.deck"), 0.92),
+            mesh_family: theme.modules.mesh_family.clone(),
+            bloom_intensity: theme.fx.bloom,
+            dof_aperture: theme.fx.dof,
         }
     }
 
-    pub fn theme_code(&self) -> f32 {
-        match self.id.as_str() {
-            "glass" => 1.0,
-            "tabletop" => 2.0,
-            "terrain" => 3.0,
-            _ => 0.0,
-        }
-    }
-
-    pub fn load_from_vault(vault_root: &Path, theme_id: &str) -> Result<Self> {
-        let mut base = Self::builtin(theme_id);
-        let yml_path = vault_root
-            .join(".keystave")
-            .join("themes")
-            .join(format!("{theme_id}.yml"));
-        if yml_path.exists() {
-            let raw = fs::read_to_string(&yml_path)?;
-            let cfg: ThemeYamlConfig = serde_yaml::from_str(&raw)?;
-            base.id = cfg.id;
-            base.name = cfg.name;
-            base.background_color = hex_to_rgba(&cfg.background_color, 1.0);
-            base.positive_edge_color = hex_to_rgba(&cfg.positive_edge_color, 1.0);
-            base.negative_edge_color = hex_to_rgba(&cfg.negative_edge_color, 1.0);
-            if let Some(b) = cfg.bloom_intensity {
-                base.bloom_intensity = b;
-            }
-            if let Some(d) = cfg.dof_aperture {
-                base.dof_aperture = d;
-            }
-        }
-        Ok(base)
+    /// The default built-in theme, for a renderer that has no vault yet.
+    pub fn default_builtin() -> Self {
+        Self::from_canvas_theme(
+            CanvasThemeCatalog::builtin().resolve_or_default(DEFAULT_CANVAS_THEME_ID),
+        )
     }
 }
 

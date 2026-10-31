@@ -483,6 +483,15 @@ structuring_guide: |
   - [guideline] (Layer 5): 团队长期遵守的工程与架构准则（存入 principles/*.md）。
 "#;
 
+/// Canvas theme files `Vault::init` wrote before theme schema 1. Existing vaults still contain them;
+/// the canvas theme catalog skips a byte-identical copy and migrates an edited one.
+pub const LEGACY_V0_THEME_TEMPLATES: [&str; 4] = [
+    THEME_MAQUETTE_YML,
+    THEME_GLASS_YML,
+    THEME_TABLETOP_YML,
+    THEME_TERRAIN_YML,
+];
+
 pub const THEME_MAQUETTE_YML: &str = r##"id: "maquette"
 name: "白膜建筑模型 (Plaster Maquette)"
 background_color: "#121214"

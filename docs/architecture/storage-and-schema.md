@@ -11,7 +11,7 @@ Each project occupies an isolated `<project_id>/` directory:
 │   ├── config.toml              # Optional BYOK fallback (`enabled`, `provider`, `model`, `models[]`, `base_url`, `api_key`), `[mcp] http_token` (desktop MCP-over-HTTP bearer token), default mode, theme (`[vault] default_theme`, written by `set_visual_theme` in the primary root), viewport
 │   ├── graph.sqlite             # Derived bi-temporal graph & FTS5 index (rebuildable via `ks rebuild`)
 │   ├── modes/*.yml              # `decision_os.yml`, `narrative_engine.yml`, `adr_architect.yml`
-│   └── themes/*.yml             # `maquette.yml`, `glass.yml`, `tabletop.yml`, `terrain.yml`
+│   └── themes/*.yml             # Canvas themes, schema 1 (`docs/modules/canvas-themes.md` §4); read from the primary root only, created empty by `Vault::init`
 ├── sources/*.md                 # Tier 1: Free-form notes/transcripts (excluded from canvas, cited via @source)
 ├── cases/*.md                   # Tier 2: Structured bi-temporal causal cases (rendered on canvas)
 └── principles/*.md              # Tier 3: Cross-case principles, lore, or guidelines

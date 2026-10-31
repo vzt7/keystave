@@ -1,6 +1,11 @@
 // Toolbar dropdown labels, settings summary pill and legend hint.
 import { resolveLocalizedText } from "../../pluginSystem.ts";
-import { DEFAULT_CANVAS_THEME_ID, getCanvasTheme } from "../canvas/theme/themeRegistry.ts";
+import {
+  DEFAULT_CANVAS_THEME_ID,
+  getCanvasTheme,
+  listCanvasThemes,
+} from "../canvas/theme/themeRegistry.ts";
+import type { CanvasThemeManifest } from "../canvas/theme/themeTypes.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import type { LayoutAlgorithmId, ViewPresetId } from "../core/types.ts";
@@ -69,8 +74,57 @@ export function getLayoutShortBadge(algo: LayoutAlgorithmId): string {
   return algo.toUpperCase();
 }
 
-export function getThemeI18nKey(themeId: string): string {
-  return getCanvasTheme(themeId).i18nKey;
+/** Display name of a canvas theme: its I18N string for a built-in, its own name for a vault theme. */
+export function getCanvasThemeLabel(themeId: string): string {
+  return resolveCanvasThemeLabel(getCanvasTheme(themeId));
+}
+
+function resolveCanvasThemeLabel(theme: CanvasThemeManifest): string {
+  if (theme.i18n_key) return t(theme.i18n_key);
+  return wb.currentLang === "en" ? theme.name.en : theme.name.zh;
+}
+
+let renderedCustomThemeRowsKey = "";
+
+/**
+ * Rows for vault themes in `#theme-droplist-custom`, after the static built-in buttons in
+ * `index.html`. Rebuilt only when the theme list or the language changes.
+ */
+function syncCustomThemeDroplistRows(menuEl: HTMLElement) {
+  const container = menuEl.querySelector<HTMLElement>("#theme-droplist-custom");
+  if (!container) return;
+  const staticIds = new Set(
+    Array.from(menuEl.querySelectorAll<HTMLElement>(":scope > [data-theme-opt]")).map(
+      (btn) => btn.dataset.themeOpt,
+    ),
+  );
+  const customThemes = listCanvasThemes().filter((theme) => !staticIds.has(theme.id));
+  const rowsKey = `${wb.currentLang}|${customThemes.map((theme) => `${theme.id}:${theme.name.zh}:${theme.name.en}`).join(",")}`;
+  if (rowsKey === renderedCustomThemeRowsKey) return;
+  renderedCustomThemeRowsKey = rowsKey;
+  container.replaceChildren();
+  if (customThemes.length === 0) return;
+  const divider = document.createElement("div");
+  divider.className = "ks-droplist-divider";
+  container.appendChild(divider);
+  for (const theme of customThemes) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "ks-droplist-item";
+    row.dataset.themeOpt = theme.id;
+    const left = document.createElement("span");
+    left.className = "ks-droplist-item-left";
+    const dot = document.createElement("i");
+    dot.className = "ks-droplist-dot";
+    const label = document.createElement("span");
+    label.textContent = resolveCanvasThemeLabel(theme);
+    left.append(dot, label);
+    const tag = document.createElement("span");
+    tag.className = "ks-droplist-tag";
+    tag.textContent = "VAULT";
+    row.append(left, tag);
+    container.appendChild(row);
+  }
 }
 
 export function syncUnifiedToolbarDropdownUi() {
@@ -152,12 +206,17 @@ export function syncUnifiedToolbarDropdownUi() {
   }
   const themeLabelEl = document.getElementById("theme-trigger-label");
   if (themeLabelEl) {
-    const themeKey = getThemeI18nKey(activeThemeId);
-    themeLabelEl.setAttribute("data-i18n", themeKey);
-    themeLabelEl.textContent = t(themeKey);
+    const activeTheme = getCanvasTheme(activeThemeId);
+    if (activeTheme.i18n_key) {
+      themeLabelEl.setAttribute("data-i18n", activeTheme.i18n_key);
+    } else {
+      themeLabelEl.removeAttribute("data-i18n");
+    }
+    themeLabelEl.textContent = resolveCanvasThemeLabel(activeTheme);
   }
   const themeMenuEl = document.getElementById("theme-droplist-menu");
   if (themeMenuEl) {
+    syncCustomThemeDroplistRows(themeMenuEl);
     themeMenuEl.querySelectorAll<HTMLElement>("[data-theme-opt]").forEach((btn) => {
       btn.classList.toggle("active", btn.dataset.themeOpt === activeThemeId);
     });

@@ -5,9 +5,9 @@ use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
 use keystave_core::{
-    handle_rpc_value, BranchWhatIfRequest, InvalidateRequest, OverviewResponse, RouterSection,
-    SceneLayout, StructurerRouter, UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault,
-    ViewportDimension,
+    handle_rpc_value, themes_dir_signature, BranchWhatIfRequest, CanvasThemeCatalog,
+    InvalidateRequest, OverviewResponse, RouterSection, SceneLayout, StructurerRouter,
+    UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -225,6 +225,8 @@ pub struct WorkbenchHudSnapshot {
     pub scene: SceneLayout,
     pub byok: ByokConfigSnapshot,
     pub system_tray: SystemTrayStatusSnapshot,
+    /// Built-in and vault canvas themes with their load diagnostics (`docs/modules/canvas-themes.md`).
+    pub canvas_theme_catalog: CanvasThemeCatalog,
 }
 
 /// High-level Workbench Controller bridging `keystave_core::Vault` and `KeystaveWgpuRenderer`.
@@ -248,15 +250,20 @@ pub struct WorkbenchController {
     pub last_mcp_tool: Option<String>,
     pub last_mcp_agent: Option<String>,
     pub last_rendered_frame: FrameRenderTelemetry,
+    /// Canvas themes from the primary root's `.keystave/themes/`, shared by every project.
+    pub canvas_themes: CanvasThemeCatalog,
+    canvas_themes_signature: String,
 }
 
 impl WorkbenchController {
     pub fn new(mut vault: Vault, width: u32, height: u32) -> Result<Self> {
         let primary_root = vault.root().to_path_buf();
         let mut renderer = KeystaveWgpuRenderer::new_offscreen(width, height)?;
-        let default_theme =
-            VisualTheme::load_from_vault(vault.root(), &vault.config().vault.default_theme)?;
-        renderer.apply_theme(default_theme);
+        let canvas_themes_signature = themes_dir_signature(&primary_root);
+        let canvas_themes = CanvasThemeCatalog::load(&primary_root);
+        renderer.apply_theme(VisualTheme::from_canvas_theme(
+            canvas_themes.resolve_or_default(&vault.config().vault.default_theme),
+        ));
 
         let show_what_if_overlay = true;
         let current_scene = vault.compute_layout(show_what_if_overlay, true)?;
@@ -289,7 +296,28 @@ impl WorkbenchController {
             last_mcp_tool: None,
             last_mcp_agent: None,
             last_rendered_frame,
+            canvas_themes,
+            canvas_themes_signature,
         })
+    }
+
+    /// Reloads the canvas theme catalog when a file in `.keystave/themes/` changed, and re-applies
+    /// the active theme (or the default, if its file is gone or now broken). Returns whether it reloaded.
+    pub fn refresh_canvas_themes(&mut self) -> bool {
+        let signature = themes_dir_signature(&self.primary_root);
+        if signature == self.canvas_themes_signature {
+            return false;
+        }
+        self.canvas_themes_signature = signature;
+        self.canvas_themes = CanvasThemeCatalog::load(&self.primary_root);
+        let active = self
+            .canvas_themes
+            .resolve_or_default(&self.renderer.theme.id);
+        let next = VisualTheme::from_canvas_theme(active);
+        if next != self.renderer.theme {
+            self.renderer.apply_theme(next);
+        }
+        true
     }
 
     /// IPC 1: `set_viewport_dimension({ dimension: '2d' | '2.5d' | '3d' })`
@@ -333,7 +361,10 @@ impl WorkbenchController {
     pub fn set_visual_theme(&mut self, theme_id: &str) -> Result<ThemeSwitchTelemetry> {
         let start = Instant::now();
         let previous_theme_id = self.renderer.theme.id.clone();
-        let theme = VisualTheme::load_from_vault(self.vault.root(), theme_id)?;
+        let Some(canvas_theme) = self.canvas_themes.get(theme_id) else {
+            bail!("unknown canvas theme `{theme_id}`");
+        };
+        let theme = VisualTheme::from_canvas_theme(canvas_theme);
         let theme_name = theme.name.clone();
         let uniform_apply_micros = self.renderer.apply_theme(theme);
         let frame = self.renderer.render_frame(&self.current_scene, 0.0)?;
@@ -551,11 +582,6 @@ impl WorkbenchController {
             .first()
             .map(|f| f.rel_path.clone())
             .unwrap_or_else(|| "cases/initial-case.md".to_string());
-
-        let current_theme_id = self.renderer.theme.id.clone();
-        if let Ok(theme) = VisualTheme::load_from_vault(next_vault.root(), &current_theme_id) {
-            self.renderer.apply_theme(theme);
-        }
 
         self.active_project_id = clean_id;
         self.vault = next_vault;
@@ -1710,6 +1736,7 @@ impl WorkbenchController {
     }
 
     pub fn snapshot_state(&mut self) -> Result<WorkbenchHudSnapshot> {
+        self.refresh_canvas_themes();
         if let Ok((c_changed, p_changed)) = self.vault.sync_all() {
             if c_changed > 0 || p_changed > 0 {
                 self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
@@ -1762,6 +1789,7 @@ impl WorkbenchController {
             scene: self.current_scene.clone(),
             byok,
             system_tray,
+            canvas_theme_catalog: self.canvas_themes.clone(),
         })
     }
 }

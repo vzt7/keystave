@@ -34,6 +34,7 @@ export const I18N_EN: Record<string, string> = {
   "theme.glass": "Celestial Sky",
   "theme.tabletop": "Cyber Metropolis",
   "theme.terrain": "Monument Oasis",
+  "theme.loadError": "Canvas theme {id} was not loaded: {message}",
   "layout.dag": "Logical Hierarchy",
   "layout.chrono": "Chronological Order",
   "layout.radial": "Topic Hub",

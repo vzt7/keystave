@@ -222,9 +222,16 @@ fn m3_exit_gate_3_realtime_theme_switching_under_16ms() {
     let vault = Vault::init(tmp.path()).expect("init vault");
     let mut wb = WorkbenchController::new(vault, 1280, 720).expect("init workbench");
 
-    for theme_id in ["glass", "tabletop", "terrain", "maquette"] {
+    let theme_ids: Vec<String> = wb
+        .canvas_themes
+        .themes
+        .iter()
+        .map(|t| t.id.clone())
+        .collect();
+    assert_eq!(theme_ids, ["maquette", "glass", "tabletop", "terrain"]);
+    for theme_id in theme_ids.iter().skip(1).chain(theme_ids.first()) {
         let sw = wb.set_visual_theme(theme_id).expect("switch theme");
-        assert_eq!(sw.frame.active_theme_id, theme_id);
+        assert_eq!(&sw.frame.active_theme_id, theme_id);
         assert!(
             sw.total_frame_micros < 16_000,
             "Theme switch to {theme_id} must finish in <16ms (16,000µs), took {}µs",
@@ -261,4 +268,76 @@ fn theme_choice_survives_restart_and_project_switch() {
     let restarted = WorkbenchController::new(Vault::open(tmp.path()).expect("reopen"), 640, 360)
         .expect("restart workbench");
     assert_eq!(restarted.renderer.theme.id, "glass");
+}
+
+#[test]
+fn vault_canvas_themes_load_live_and_unknown_ids_are_rejected() {
+    let tmp = TempDir::new().expect("tempdir");
+    let vault = Vault::init(tmp.path()).expect("init vault");
+    let themes_dir = tmp.path().join(".keystave").join("themes");
+    assert!(themes_dir.is_dir(), "init still creates the themes folder");
+    assert_eq!(
+        std::fs::read_dir(&themes_dir).expect("themes dir").count(),
+        0,
+        "but writes no files"
+    );
+    let mut wb = WorkbenchController::new(vault, 640, 360).expect("init workbench");
+    assert!(wb.set_visual_theme("my-night").is_err());
+
+    let night = |accent: &str, name: &str| {
+        format!(
+            "schema: 1\nid: my-night\nextends: maquette\nname: {name}\ntokens:\n  accent.primary: \"{accent}\"\n"
+        )
+    };
+    std::fs::write(themes_dir.join("my-night.yml"), night("#7AA2F7", "Night"))
+        .expect("write theme");
+    let snap = wb.snapshot_state().expect("snapshot");
+    let night_theme = snap
+        .canvas_theme_catalog
+        .themes
+        .last()
+        .expect("vault theme");
+    assert_eq!(night_theme.id, "my-night");
+    assert!(snap.canvas_theme_catalog.diagnostics.is_empty());
+
+    wb.set_visual_theme("my-night")
+        .expect("switch to the vault theme");
+    let edge_before = wb.renderer.theme.positive_edge_color;
+
+    // An edit to the active theme's file reaches the renderer on the next snapshot.
+    std::fs::write(
+        themes_dir.join("my-night.yml"),
+        night("#8BB4FF", "Night two"),
+    )
+    .expect("edit theme");
+    let snap = wb.snapshot_state().expect("snapshot after edit");
+    assert_eq!(snap.active_theme_id, "my-night");
+    assert_ne!(wb.renderer.theme.positive_edge_color, edge_before);
+    assert_eq!(
+        snap.canvas_theme_catalog
+            .themes
+            .last()
+            .map(|t| t.name.en.as_str()),
+        Some("Night two")
+    );
+
+    // A broken edit is reported and the canvas falls back to the default theme.
+    std::fs::write(themes_dir.join("my-night.yml"), "schema: 1\nid: my-night\n")
+        .expect("break theme");
+    let snap = wb.snapshot_state().expect("snapshot after break");
+    assert_eq!(snap.active_theme_id, "maquette");
+    assert!(snap
+        .canvas_theme_catalog
+        .diagnostics
+        .iter()
+        .any(|d| d.theme_id == "my-night"));
+
+    // The persisted choice survives a restart once the file is valid again.
+    std::fs::write(themes_dir.join("my-night.yml"), night("#7AA2F7", "Night")).expect("fix theme");
+    wb.snapshot_state().expect("snapshot after fix");
+    wb.set_visual_theme("my-night").expect("switch back");
+    drop(wb);
+    let restarted = WorkbenchController::new(Vault::open(tmp.path()).expect("reopen"), 640, 360)
+        .expect("restart workbench");
+    assert_eq!(restarted.renderer.theme.id, "my-night");
 }

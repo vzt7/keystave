@@ -232,3 +232,33 @@ fn m3_exit_gate_3_realtime_theme_switching_under_16ms() {
         );
     }
 }
+
+#[test]
+fn theme_choice_survives_restart_and_project_switch() {
+    let tmp = TempDir::new().expect("tempdir");
+    let vault = Vault::init(tmp.path()).expect("init vault");
+    let mut wb = WorkbenchController::new(vault, 640, 360).expect("init workbench");
+
+    wb.set_visual_theme("terrain").expect("switch theme");
+    let reopened = Vault::open(tmp.path()).expect("reopen vault");
+    assert_eq!(reopened.config().vault.default_theme, "terrain");
+
+    // The workspace-wide choice lives in the primary root, even while a sub-project is active.
+    wb.switch_project("proj-theme-qa").expect("switch project");
+    wb.set_visual_theme("glass")
+        .expect("switch theme in sub-project");
+    let primary = Vault::open(tmp.path()).expect("reopen primary");
+    assert_eq!(primary.config().vault.default_theme, "glass");
+    let sub_root = tmp
+        .path()
+        .join(".keystave")
+        .join("projects")
+        .join("proj-theme-qa");
+    let sub = Vault::open(&sub_root).expect("open sub-project");
+    assert_eq!(sub.config().vault.default_theme, "maquette");
+    drop(wb);
+
+    let restarted = WorkbenchController::new(Vault::open(tmp.path()).expect("reopen"), 640, 360)
+        .expect("restart workbench");
+    assert_eq!(restarted.renderer.theme.id, "glass");
+}

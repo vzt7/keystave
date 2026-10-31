@@ -161,3 +161,11 @@ export interface EdgeSplineOffsets2D {
   dC2x: number;
   dC2y: number;
 }
+
+/** Control points last solved for one 2D edge and the routing signature they were solved against. */
+export interface EdgeSplineSolveMemo2D {
+  signature: string;
+  ctrl: { c1x: number; c1y: number; c2x: number; c2y: number };
+  /** The eased offsets reached `ctrl` and re-solving from there returned `ctrl` again (a fixed point). */
+  settled: boolean;
+}

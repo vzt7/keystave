@@ -36,11 +36,6 @@ export function applyVisualTheme(themeId: string, announce = true) {
     wb.SNAP.active_theme_id = themeId;
   }
   if (typeof document !== "undefined") {
-    const ideRoot = document.querySelector<HTMLElement>(".keystave-obsidian-ide");
-    if (ideRoot) {
-      ideRoot.setAttribute("data-theme", themeId);
-      ideRoot.setAttribute("data-world-profile", themeId);
-    }
     const graphPane = document.getElementById("obsidian-graph-pane");
     if (graphPane) {
       graphPane.setAttribute("data-world-sim", themeId);

@@ -1355,6 +1355,10 @@
     padding: 0.5px 5.5px;
     border-radius: 4px;
   }
+  /* Vault canvas theme rows, added at runtime; laid out as direct items of the droplist. */
+  .ks-droplist-custom {
+    display: contents;
+  }
   .ks-droplist-divider {
     position: relative;
     z-index: 1;
@@ -9009,6 +9013,7 @@
                   <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.terrain">纪念碑绿洲</span></span>
                   <span class="ks-droplist-tag">OASIS</span>
                 </button>
+                <div class="ks-droplist-custom" id="theme-droplist-custom" role="none"></div>
               </div>
             </div>
           </div>

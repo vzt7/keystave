@@ -20,6 +20,7 @@ export const I18N_ZH: Record<string, string> = {
   "theme.glass": "天空浮岛",
   "theme.tabletop": "赛博夜城",
   "theme.terrain": "纪念碑绿洲",
+  "theme.loadError": "画布主题 {id} 未加载：{message}",
   "layout.dag": "逻辑层级排列",
   "layout.chrono": "时间先后排列",
   "layout.radial": "核心主题聚合",

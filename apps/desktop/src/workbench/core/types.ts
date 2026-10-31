@@ -1,5 +1,6 @@
 // Snapshot, layout and HUD types shared across the workbench modules.
 import type { SystemTrayStatusSnapshot, WhatIfBranchDetail } from "../../types.ts";
+import type { CanvasThemeCatalogSnapshot } from "../canvas/theme/themeTypes.ts";
 
 interface Vec3 {
   x: number;
@@ -122,6 +123,8 @@ export interface RuntimeSnapshot {
     /** `@entity` thread ribbons (main branch): entity name -> node ids that mention it. */
     entity_ribbons?: Record<string, { entity_name: string; node_ids: string[] }>;
   };
+  /** Built-in and vault canvas themes; absent from the browser build's mock snapshots. */
+  canvas_theme_catalog?: CanvasThemeCatalogSnapshot;
 }
 
 export interface TimelineKeyframePoint {

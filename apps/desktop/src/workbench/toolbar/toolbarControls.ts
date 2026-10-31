@@ -84,17 +84,17 @@ export function wireToolbarControls(): void {
       cycleVisualTheme();
     };
   }
-  document
-    .querySelectorAll<HTMLButtonElement>("#theme-droplist-menu [data-theme-opt]")
-    .forEach((btn) => {
-      btn.onclick = (ev) => {
-        ev.stopPropagation();
-        const nextTheme = btn.getAttribute("data-theme-opt");
-        if (nextTheme) {
-          applyVisualTheme(nextTheme, true);
-        }
-      };
-    });
+  // Delegated: vault theme rows in `#theme-droplist-custom` are added at runtime.
+  const themeMenu = document.getElementById("theme-droplist-menu");
+  if (themeMenu) {
+    themeMenu.onclick = (ev) => {
+      const btn = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-theme-opt]");
+      const nextTheme = btn?.getAttribute("data-theme-opt");
+      if (!nextTheme) return;
+      ev.stopPropagation();
+      applyVisualTheme(nextTheme, true);
+    };
+  }
 
 
   // Edge & Particle Anti-Fatigue Mode + 3D Territory Padding in Settings Modal

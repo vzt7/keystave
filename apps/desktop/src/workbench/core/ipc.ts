@@ -52,6 +52,7 @@ export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | 
     projSig,
     snap.active_dimension ?? "",
     snap.active_theme_id ?? "",
+    snap.canvas_theme_catalog?.revision ?? "",
     snap.active_branch_id ?? "",
     snap.show_what_if_overlay ? "1" : "0",
     snap.scrubber_timestamp ?? "LIVE",

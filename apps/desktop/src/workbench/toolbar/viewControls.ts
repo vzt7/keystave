@@ -20,7 +20,7 @@ import type { LayoutAlgorithmId, ViewPresetId } from "../core/types.ts";
 import { refreshAllCustomSelects } from "./customSelect.ts";
 import {
   getLayoutDisplayLabel,
-  getThemeI18nKey,
+  getCanvasThemeLabel,
   syncSettingsSummaryPill,
   syncUnifiedToolbarDropdownUi,
   updateLegendHintText,
@@ -47,7 +47,7 @@ export function applyVisualTheme(themeId: string, announce = true) {
   syncSettingsSummaryPill();
   refreshAllCustomSelects();
   if (announce) {
-    showToast(t(getThemeI18nKey(themeId)), "THEME");
+    showToast(getCanvasThemeLabel(themeId), "THEME");
   }
 }
 

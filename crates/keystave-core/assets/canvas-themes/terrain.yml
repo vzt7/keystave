@@ -1,0 +1,24 @@
+# Built-in canvas theme 纪念碑绿洲 Monument Oasis (schema 1, docs/modules/canvas-themes.md).
+# The HUD copy in apps/desktop/src/workbench/canvas/theme/builtinThemes.generated.ts is generated from this file.
+schema: 1
+id: terrain
+name: { zh: 纪念碑绿洲, en: Monument Oasis }
+i18n_key: theme.terrain
+tokens:
+  canvas.ground: "#06141D"
+  accent.primary: "#14B8A6"
+  accent.core: "#2DD4BF"
+  surface.wall: "#24191E"
+  surface.wallPrinciple: "#24191E"
+  surface.deck: "#2A1F24"
+  surface.deckPrinciple: "#2A1F24"
+  surface.plate3d: "#1A1224"
+  caption.pillFill: "rgba(28, 19, 38, 0.84)"
+  caption.pillStroke: null
+modules:
+  sdf_world: oasis
+  mesh_family: contour
+  territory_props: courtyard
+fx:
+  bloom: 0.28
+  dof: 0.18

@@ -490,4 +490,4 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 ## Known Gaps
 
 - `Copernicus` and `StyreneB` are proprietary Anthropic typefaces; on macOS/Windows/Linux desktops without those licenses, the system relies on the documented fallback stack (`Tiempos Headline` / `Songti SC` / `Georgia` for serif display and `Inter` / `PingFang SC` / `-apple-system` for humanist sans).
-- 3D `wgpu` shader materials inside `crates/keystave-renderer` use linear-space PBR/procedural uniforms corresponding to the four sandbox world themes (`maquette` Plaster Maquette, `glass` Frosted Glass & Inner Light, `tabletop` Designer Board Game Pieces, `terrain` Topographic Relief & Survey Markers) rather than CSS variables.
+- Canvas colors do not come from CSS variables: the 2D/3D canvas and the offscreen `wgpu` renderer read canvas theme tokens (`canvas.ground`, `accent.primary`, ...) resolved by `keystave-core` from `crates/keystave-core/assets/canvas-themes/*.yml` and the vault's `.keystave/themes/*.yml` ([`docs/modules/canvas-themes.md`](docs/modules/canvas-themes.md)). The GLSL worlds of the four built-ins still hold their own color literals until P3.

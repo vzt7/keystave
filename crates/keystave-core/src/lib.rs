@@ -1,4 +1,5 @@
 pub mod ast;
+pub mod canvas_theme;
 pub mod error;
 pub mod graph;
 pub mod layout;
@@ -14,6 +15,11 @@ pub use ast::{
     weave_invalidation_into_case_markdown, weave_upsert_into_case_markdown, AstNode,
     CaseFrontmatter, CaseMetaPatch, EdgePolarity, EdgeRelation, InlineEdgeGroup, NodeStatus,
     ParsedCaseDoc, ParsedPrinciplesDoc, PrincipleItem, ResolvedGraphEdge, UpsertNodeInput,
+};
+pub use canvas_theme::{
+    themes_dir_signature, CanvasThemeCatalog, CanvasThemeDiagnostic, CanvasThemeDiagnosticLevel,
+    CanvasThemeFx, CanvasThemeModules, CanvasThemeName, CanvasThemeSource, ResolvedCanvasTheme,
+    DEFAULT_CANVAS_THEME_ID,
 };
 pub use error::{KeystaveError, Result};
 pub use graph::{

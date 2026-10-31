@@ -19,7 +19,7 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-    /// Initialize a new Keystave Vault directory with default modes, themes, and sample case
+    /// Initialize a new Keystave Vault directory with default modes, a themes folder, and sample case
     Init {
         /// Target vault path
         #[arg(default_value = ".")]

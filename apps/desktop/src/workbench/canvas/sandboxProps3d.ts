@@ -413,7 +413,7 @@ export function drawSkeuomorphicLowPolyNodeModel(
     item.effectiveStatus,
     item.node.layer,
   );
-  const { meshFamily } = frame.theme.modules;
+  const meshFamily = frame.theme.modules.mesh_family;
   const asset = resolveNodeMesh(meshFamily, archetype) ?? PREBUILT_3D_NODE_MESHES[archetype];
   const palette = resolveMeshMaterialPalette(
     meshFamily,

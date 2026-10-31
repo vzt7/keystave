@@ -766,7 +766,7 @@ impl KeystaveWgpuRenderer {
                 &mut vertices,
                 center,
                 &self.theme.id,
-                &node.node_type,
+                sculpture_archetype(&node.mesh_shape, node.layer),
                 &node.status,
                 opacity,
                 [rec_day, inv_day, 3.0, status_code],
@@ -1006,13 +1006,40 @@ fn push_case_slab_quad(
     ]);
 }
 
+/// Sculpture family of a node, chosen by the mode's per-layer `mesh_shape` so every node type a mode
+/// maps to a layer (`决定`, `准则`, ...) gets that layer's form. Mirrors `selectNodeMeshArchetype` in
+/// `apps/desktop/src/meshes3d.ts`; the falsified relic is a status accent here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SculptureArchetype {
+    Fact,
+    Note,
+    Decision,
+    Principle,
+}
+
+/// A shape a custom mode invents falls back to the layer.
+fn sculpture_archetype(mesh_shape: &str, layer: u8) -> SculptureArchetype {
+    match mesh_shape {
+        "sphere" => SculptureArchetype::Fact,
+        "octahedron" | "capsule" => SculptureArchetype::Note,
+        "monolith" => SculptureArchetype::Decision,
+        "hex_prism" => SculptureArchetype::Principle,
+        _ => match layer {
+            1 => SculptureArchetype::Fact,
+            4 => SculptureArchetype::Decision,
+            l if l >= 5 => SculptureArchetype::Principle,
+            _ => SculptureArchetype::Note,
+        },
+    }
+}
+
 /// Emits a 3D sculptural node mesh (3-face isometric architectural column/tower/crystal/piece + 1 status accent cap)
 /// tailored to the active theme (`maquette`, `glass`, `tabletop`, `terrain`).
 fn push_sculptural_node_mesh(
     out: &mut Vec<GpuVertex>,
     center: GVec3,
     theme_id: &str,
-    node_type: &str,
+    archetype: SculptureArchetype,
     status: &str,
     opacity: f32,
     meta: [f32; 4],
@@ -1020,13 +1047,11 @@ fn push_sculptural_node_mesh(
     let status_accent = match status {
         "falsified" => [0.88, 0.30, 0.26, opacity],
         "stale" => [0.96, 0.62, 0.04, opacity],
-        _ => match node_type {
-            "decision" | "outcome" | "scene" | "payoff" | "milestone" => {
-                [0.39, 0.40, 0.95, opacity]
-            }
-            "principle" | "world_lore" | "guideline" => [0.85, 0.68, 0.22, opacity],
-            "note" | "hypothesis" | "foreshadow" | "thread" => [0.22, 0.74, 0.97, opacity],
-            _ => [0.06, 0.73, 0.51, opacity],
+        _ => match archetype {
+            SculptureArchetype::Decision => [0.39, 0.40, 0.95, opacity],
+            SculptureArchetype::Principle => [0.85, 0.68, 0.22, opacity],
+            SculptureArchetype::Note => [0.22, 0.74, 0.97, opacity],
+            SculptureArchetype::Fact => [0.06, 0.73, 0.51, opacity],
         },
     };
 
@@ -1051,16 +1076,11 @@ fn push_sculptural_node_mesh(
         _ => ([0.95, 0.94, 0.91], 0.98 * opacity), // maquette architectural white plaster
     };
 
-    let height = match node_type {
-        "decision" | "outcome" | "scene" | "payoff" | "milestone" => 2.6,
-        "principle" | "world_lore" | "guideline" => 2.9,
-        "note" | "hypothesis" | "foreshadow" | "thread" => 1.9,
-        _ => 1.5,
-    };
-    let radius = match node_type {
-        "decision" | "outcome" => 0.85,
-        "principle" | "world_lore" | "guideline" => 0.95,
-        _ => 0.72,
+    let (height, radius) = match archetype {
+        SculptureArchetype::Decision => (2.6, 0.85),
+        SculptureArchetype::Principle => (2.9, 0.95),
+        SculptureArchetype::Note => (1.9, 0.72),
+        SculptureArchetype::Fact => (1.5, 0.72),
     };
 
     let z0 = center.z;
@@ -1227,4 +1247,38 @@ fn push_card_quad(
             meta,
         },
     ]);
+}
+
+#[cfg(test)]
+mod sculpture_archetype_tests {
+    use super::*;
+
+    #[test]
+    fn archetype_follows_the_mode_mesh_shape() {
+        assert_eq!(sculpture_archetype("sphere", 1), SculptureArchetype::Fact);
+        assert_eq!(
+            sculpture_archetype("octahedron", 2),
+            SculptureArchetype::Note
+        );
+        assert_eq!(sculpture_archetype("capsule", 3), SculptureArchetype::Note);
+        assert_eq!(
+            sculpture_archetype("monolith", 4),
+            SculptureArchetype::Decision
+        );
+        assert_eq!(
+            sculpture_archetype("hex_prism", 5),
+            SculptureArchetype::Principle
+        );
+    }
+
+    #[test]
+    fn unknown_shapes_fall_back_to_the_layer() {
+        assert_eq!(sculpture_archetype("torus", 1), SculptureArchetype::Fact);
+        assert_eq!(sculpture_archetype("torus", 2), SculptureArchetype::Note);
+        assert_eq!(
+            sculpture_archetype("torus", 4),
+            SculptureArchetype::Decision
+        );
+        assert_eq!(sculpture_archetype("", 5), SculptureArchetype::Principle);
+    }
 }

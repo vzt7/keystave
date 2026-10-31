@@ -1052,25 +1052,33 @@ export function resolveMeshMaterialPalette(
 }
 
 /**
- * Selects the canonical 3D mesh archetype ID for a node based on its status and type.
+ * Selects the canonical 3D mesh archetype ID for a node from its status and the mode's per-layer
+ * `mesh_shape`, so every node type a mode maps to a layer (`决定`, `准则`, ...) gets that layer's
+ * archetype. A shape a custom mode invents falls back to the layer. Mirrors `sculpture_archetype`
+ * in `crates/keystave-renderer/src/renderer.rs`.
  */
 export function selectNodeMeshArchetype(
-  nodeType: string,
+  meshShape: string,
   effectiveStatus: string,
   layer: number,
 ): NodeMeshArchetypeId {
   if (effectiveStatus === "falsified") {
     return "falsified_relic";
   }
-  if (nodeType === "principle" || layer >= 5) {
-    return "principle_sanctuary";
+  switch (meshShape) {
+    case "sphere":
+      return "fact_monolith";
+    case "octahedron":
+    case "capsule":
+      return "note_prism_gem";
+    case "monolith":
+      return "decision_citadel";
+    case "hex_prism":
+      return "principle_sanctuary";
   }
-  if (nodeType === "decision" || nodeType === "outcome") {
-    return "decision_citadel";
-  }
-  if (nodeType === "fact") {
-    return "fact_monolith";
-  }
+  if (layer >= 5) return "principle_sanctuary";
+  if (layer === 4) return "decision_citadel";
+  if (layer === 1) return "fact_monolith";
   return "note_prism_gem";
 }
 

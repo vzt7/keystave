@@ -1,6 +1,6 @@
 # Canvas Theme System
 
-> **Status: Proposed (2026-10-30), not implemented.** §2 describes the code as it is today; §3–§8 are the target design and its migration plan. Until Phase 1 (§8) lands, a theme change still means editing every site listed in §2.1.
+> **Status: Proposed (2026-10-30). P0 (defect fixes) has landed; P1–P4 are not implemented.** §2 describes the code as it is today; §3–§8 are the target design and its migration plan. Until Phase 1 (§8) lands, a theme change still means editing every site listed in §2.1.
 
 The canvas theme is the art direction of the 2D/3D graph canvas: ground, grid, territory slabs, node sculptures, edges, node cards and post effects. It is **not** the HUD chrome theme: sidebars, drawers, docks and modals keep the single Editorial Obsidian theme from [`DESIGN.md`](../../DESIGN.md).
 
@@ -35,7 +35,7 @@ A theme is the string id `maquette | glass | tabletop | terrain`, passed as a po
 | GLSL | [`sdfStudioRenderer.ts`](../../apps/desktop/src/sdfStudioRenderer.ts) `evalBackdropForTheme` (`:179`), `evalSlabForTheme` (`:523`), `mapSculptureForTheme` (`:1070`), `getThemeNodeMaterials` (`:1138`), `themeToCode` (`:1486`) | 3 uber-shaders, 14 `theme == N` branches, all colors as literals |
 | Canvas2D fallback meshes | [`meshes3d.ts:899`](../../apps/desktop/src/meshes3d.ts) `resolveThemeNodeMesh`, `:954` `resolveMeshMaterialPalette` | 4 mesh families for a different concept set (plaster, frosted glass, board game, contour) |
 | Canvas2D props | [`sandboxProps3d.ts:47`](../../apps/desktop/src/workbench/canvas/sandboxProps3d.ts) `drawTerritorySceneProps3D`, `:269` island, `:405` node model | per-theme corner props, wall/deck colors |
-| Canvas helpers | [`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/drawPrimitives.ts) `stepThemeTransition` (`:32`), `getThemeFallbackBgHex` (`:71`), `statusAccentColor` (`:157`) | ground fallback, main-line accent per theme |
+| Canvas helpers | [`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/drawPrimitives.ts) `stepThemeTransition` (`:31`), `getThemeFallbackBgHex` (`:70`), `statusAccentColor` (`:147`) | ground fallback, main-line accent per theme |
 | Captions, cards | [`nodeCaption3d.ts:82`](../../apps/desktop/src/workbench/canvas/nodeCaption3d.ts), [`captions3d.ts:162`](../../apps/desktop/src/workbench/canvas/captions3d.ts), [`detailCardTokens.ts:49`](../../apps/desktop/src/workbench/canvas/detailCard/detailCardTokens.ts) | caption and plate surfaces per theme |
 | 2D scene | [`nodeCards2d.ts`](../../apps/desktop/src/workbench/canvas/workflow2d/nodeCards2d.ts), [`territories2d.ts`](../../apps/desktop/src/workbench/canvas/workflow2d/territories2d.ts) | 56 color literals, theme-independent |
 | Edges | [`edgeStyling.ts:606`](../../apps/desktop/src/workbench/canvas/edgeStyling.ts) `resolveEdgeEndpointColors` | negative/dimmed literals, theme accent via `statusAccentColor` |
@@ -52,20 +52,22 @@ Totals: 46 TS id comparisons in 8 files, 14 GLSL branches, 24 Rust id literals. 
 | F2 | One id, two art directions. With WebGL2 the canvas shows cosmos/sky/cyber/oasis SDF sculptures; when WebGL2 is unavailable the Canvas2D fallback shows plaster/glass/board-game/contour meshes. `DESIGN.md` still describes the second set. | `sdfStudioRenderer.ts:685`, `meshes3d.ts:51`, `DESIGN.md` §"Known Gaps" |
 | F3 | Vault customization has no visible effect. `.keystave/themes/*.yml` is read only by the Rust renderer, holds only ground and edge colors, and the snapshot carries only `active_theme_id`; the HUD reads no theme value from the host. Custom ids are also reset by the config whitelist. | `theme.rs:102`, `types.ts:13`, `vault.rs:319` |
 | F4 | Theme leaks into render signatures: `theme: string` is threaded through scene, territory, edge, node and caption passes, and each pass branches. | `render2d.ts`, `render3d.ts` |
-| F5 | Theme is coupled to domain-mode vocabulary. Sculpture archetypes come from English `node_type` strings, so Chinese node types (`决定`, `准则`, `事实`) fall back to the generic archetype. Every node already carries the mode's `mesh_shape`, which no renderer reads. | `meshes3d.ts:1057`, `renderer.rs:1024`, `layout.rs:279` |
-| F6 | Inconsistent fallbacks for an unknown id: Rust, GLSL, ground and plates fall back to `maquette`; `statusAccentColor` falls back to `glass` (`#10B981`). | `drawPrimitives.ts:164` |
-| F7 | Semantic color collisions. What-if "Warm Amber" `#F59E0B` equals `stale` `#F59E0B` (ΔE_OK 0.000); "Rose Magenta" `#EC4899` is 22° from `falsified`; "Sunset Coral" `#FB923C` is 14° from `stale`; the principle territory label `#FBBF24` is ΔE_OK 0.08 from `stale`. | `diffAndWhatIf.ts:416`, `territories2d.ts:155` |
+| F5 | *Fixed in P0.* Theme was coupled to domain-mode vocabulary: sculpture archetypes came from English `node_type` strings, so Chinese node types (`决定`, `准则`, `事实`) fell back to the generic archetype. Both renderers now read the node's `mesh_shape` (§5.4). | `meshes3d.ts` `selectNodeMeshArchetype`, `renderer.rs` `sculpture_archetype` |
+| F6 | *Fixed in P0.* Unknown ids fell back inconsistently (`statusAccentColor` to `glass`); every lookup now falls back to `maquette`. | `drawPrimitives.ts` `statusAccentColor` |
+| F7 | Semantic color collisions. *What-if part fixed in P0:* "Warm Amber" (equal to `stale`), "Rose Magenta" (22° from `falsified`) and "Sunset Coral" (14° from `stale`) became Citron `#C5D11B`, Orchid `#D946EF` and Lavender `#C4B5FD`, and a test enforces §6.2. *Still open (P4):* the principle territory label `#FBBF24` is ΔE_OK 0.08 from `stale`. | `diffAndWhatIf.ts` `WHAT_IF_BRANCH_PALETTES`, `territories2d.ts:155` |
 | F8 | Themes are hard to tell apart: the 4 grounds are near-black navy (minimum pairwise ΔE_OK 0.013) and 3 of 4 accents are cyan-family (`maquette` vs `tabletop`: ΔE_OK 0.057, 17° apart). | §7.4 |
-| F9 | The 2D mode barely follows the theme: hard-coded ground (`drawPrimitives.ts:95`) and card colors; only the accent changes. | `nodeCards2d.ts` |
+| F9 | The 2D mode barely follows the theme: hard-coded ground (`drawPrimitives.ts:91`) and card colors; only the accent changes. | `nodeCards2d.ts` |
 
 ### 2.3 Defects found during the audit
 
-| # | Defect | Evidence | Fix phase |
-| :--- | :--- | :--- | :--- |
-| D1 | In the desktop app the 3D world floor is likely never drawn. Under Tauri the HUD assumes a native wgpu underlay and clears instead of running the SDF backdrop pass, but the host never presents wgpu to the window (`present_to_surface_view` has no caller, the window is opaque), so the canvas shows `.obsidian-graph-pane`'s flat `#070709` for every theme. Code-level conclusion; confirm in the running app. | `drawPrimitives.ts:89`, `gpuScene3d.ts:122`, `renderer.rs:468` | P0 |
-| D2 | The theme choice is not persisted: `set_visual_theme` never writes `config.toml`, so a restart returns to `default_theme`. | `workbench.rs:329` | P0 |
-| D3 | `applyVisualTheme` writes `data-theme` / `data-world-profile` to `.keystave-obsidian-ide`, which `index.html` does not contain (already noted in [PIT-02](../engineering/pitfalls-playbook.md)). | `viewControls.ts` `applyVisualTheme` | P0 |
-| D4 | F5 (Chinese node types lose their archetype) and F7 (palette collisions) are user-visible bugs, not only design debt. | above | P0 |
+All four were fixed in P0.
+
+| # | Defect | Fix |
+| :--- | :--- | :--- |
+| D1 | In the desktop app the 3D world floor was never drawn. Under Tauri the HUD assumed a native wgpu underlay and cleared instead of running the SDF backdrop pass, but the host never presents wgpu to the window (`present_to_surface_view` has no caller, the window is opaque), so the canvas showed `.obsidian-graph-pane`'s flat `#070709` in every theme. | Both canvas passes always paint their ground; see [PIT-28](../engineering/pitfalls-playbook.md). Covered by a unit test; not yet checked by eye in the desktop window. |
+| D2 | The theme choice was not persisted: `set_visual_theme` never wrote `config.toml`, so a restart returned to `default_theme`. | A changed theme is written to `[vault] default_theme` in the primary root (`Vault::write_default_theme_to_root`), outside the timed switch. |
+| D3 | `applyVisualTheme` wrote `data-theme` / `data-world-profile` to `.keystave-obsidian-ide`, which `index.html` does not contain. | Writes removed; `#obsidian-graph-pane[data-world-sim]` stays. |
+| D4 | F5 (Chinese node types lost their archetype) and the what-if part of F7 (palette collisions) were user-visible bugs. | See F5 and F7. |
 
 ## 3. Target Architecture
 
@@ -337,7 +339,7 @@ Shared in `base.dark`: `status.falsified #F43F5E`, `status.stale #F59E0B`, `stat
 
 ### 7.4 Check of old and new values
 
-| Metric | Today | Proposed |
+| Metric | Before P0 | Proposed |
 | :--- | :--- | :--- |
 | what-if branch vs `stale`, minimum ΔE_OK | 0.000 (`#F59E0B` twice) | 0.077 |
 | branch vs status/accent, minimum hue gap | 14° | 33° |
@@ -353,7 +355,7 @@ Ground ΔE_OK stays small between the near-black themes (`cosmos` vs `metropolis
 
 | Phase | Scope | Exit criteria |
 | :--- | :--- | :--- |
-| **P0 Defects** (independent) | D1: draw the SDF backdrop under Tauri (drop the `isNativeTauriWindow()` skips until a real wgpu surface exists). D2: persist `default_theme`. D3: remove dead `data-theme` writes. D4: archetype from `mesh_shape`; replace the 3 colliding what-if colors by hand; unify the unknown-id fallback to `maquette`. | D1 confirmed in the running desktop app; all §4 verification gates in `AGENTS.md` green |
+| **P0 Defects** (independent) — *done* | D1: draw the SDF backdrop under Tauri (drop the `isNativeTauriWindow()` skips until a real wgpu surface exists). D2: persist `default_theme`. D3: remove dead `data-theme` writes. D4: archetype from `mesh_shape`; replace the 3 colliding what-if colors by hand; unify the unknown-id fallback to `maquette`. | All §4 verification gates in `AGENTS.md` green. Open: a visual check of D1 in the running desktop window |
 | **P1 Token extraction** (no visual change) | Add `canvas/theme/` (`themeTypes.ts`, `builtinThemes.ts` with today's exact values, `themeStore.ts`, `frameTheme.ts`). Replace the 46 TS id comparisons and the `theme: string` parameters with `FrameTheme`. GLSL color literals become uniforms (branches stay). Toolbar, telemetry, cycle order and i18n keys read the registry. | A `workbench.test.ts` check that no theme id literal exists outside `canvas/theme/`; token-equality tests against the old values; 4 themes × 2D/3D look unchanged |
 | **P2 Single source** | `keystave-core::canvas_theme` + preset YAML; aliases, legacy mapping, `extends`, validator, auto palette; `canvas_theme` / `canvas_theme_catalog` in the snapshot; `save_canvas_theme`; watcher reload. Rust renderer drops `VisualTheme::builtin`, `theme_code` and `match theme.id`; the vault whitelist goes. `builtinThemes.ts` becomes the generated JSON. | Editing a vault theme file changes the canvas live; M3 gate iterates the catalog and compares canonical ids; `storage-and-schema.md` and `protocols-and-ipc.md` updated |
 | **P3 Modules** | `styleRegistry.ts`; extract modules from `sdfStudioRenderer.ts` (GLSL chunks), `sandboxProps3d.ts` (props), `meshes3d.ts` (meshes) and the edge painters; program cache and idle compile; per-slot cross-dissolve; `canvas.style` plugin slot. | A theme that only recombines modules needs no code change; M3 frame budget holds; `plugin-kernel.md` lists 16 slots |

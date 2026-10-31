@@ -678,11 +678,18 @@ test("KeystaveCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening,
     selectNodeMeshArchetype,
   } = await import("./index.ts");
 
-  assert.equal(selectNodeMeshArchetype("fact", "active", 1), "fact_monolith");
-  assert.equal(selectNodeMeshArchetype("note", "active", 2), "note_prism_gem");
-  assert.equal(selectNodeMeshArchetype("decision", "active", 4), "decision_citadel");
-  assert.equal(selectNodeMeshArchetype("principle", "active", 5), "principle_sanctuary");
-  assert.equal(selectNodeMeshArchetype("fact", "falsified", 1), "falsified_relic");
+  // Archetypes follow the mode's per-layer `mesh_shape`, so Chinese node types (`决定`, `准则`) get theirs too
+  assert.equal(selectNodeMeshArchetype("sphere", "active", 1), "fact_monolith");
+  assert.equal(selectNodeMeshArchetype("octahedron", "active", 2), "note_prism_gem");
+  assert.equal(selectNodeMeshArchetype("capsule", "active", 3), "note_prism_gem");
+  assert.equal(selectNodeMeshArchetype("monolith", "active", 4), "decision_citadel");
+  assert.equal(selectNodeMeshArchetype("hex_prism", "active", 5), "principle_sanctuary");
+  assert.equal(selectNodeMeshArchetype("sphere", "falsified", 1), "falsified_relic");
+  // A shape a custom mode invents falls back to the layer
+  assert.equal(selectNodeMeshArchetype("torus", "active", 1), "fact_monolith");
+  assert.equal(selectNodeMeshArchetype("torus", "active", 4), "decision_citadel");
+  assert.equal(selectNodeMeshArchetype("torus", "active", 5), "principle_sanctuary");
+  assert.equal(selectNodeMeshArchetype("", "active", 2), "note_prism_gem");
 
   for (const themeId of ["maquette", "glass", "tabletop", "terrain"]) {
     for (const archId of [

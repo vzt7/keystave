@@ -64,7 +64,7 @@ export function renderSandboxGpuBase3D(
     const isOtherDoc = item.isDimmedOtherDoc;
     const branchAlpha = item.branchFocus.alphaMultiplier;
     const archetype = selectNodeMeshArchetype(
-      item.node.node_type,
+      item.node.mesh_shape,
       item.effectiveStatus,
       item.node.layer,
     );

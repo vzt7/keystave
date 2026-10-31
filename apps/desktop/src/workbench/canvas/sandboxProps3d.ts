@@ -435,7 +435,7 @@ export function drawSkeuomorphicLowPolyNodeModel(
   const { wx, wy, wz } = item;
   const phase = computeNodeAnimPhase(cleanId);
   const archetype = selectNodeMeshArchetype(
-    item.node.node_type,
+    item.node.mesh_shape,
     item.effectiveStatus,
     item.node.layer,
   );

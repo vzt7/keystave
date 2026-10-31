@@ -1601,6 +1601,11 @@ export class KeystaveSdfStudioRenderer {
     }
   }
 
+  /** Creates the WebGL2 context and compiles the SDF programs ahead of the first 3D frame. */
+  public prewarm(): boolean {
+    return this.ensureContext(1, 1) !== null;
+  }
+
   public renderBackdropPass(
     targetCtx: CanvasRenderingContext2D,
     scene: SdfStudioSceneInput,

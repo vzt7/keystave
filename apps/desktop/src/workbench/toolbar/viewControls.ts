@@ -2,6 +2,7 @@
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { resetCameraViewAndFit } from "../canvas/cameraFocus.ts";
 import { resetCustomDraggedPositions } from "../canvas/customPositions.ts";
+import { scheduleInactiveViewDimensionPrewarm } from "../canvas/dimensionPrewarm.ts";
 import { computeSceneTargetWorldBounds, resolveSettledCanvasViewportMetrics } from "../canvas/sceneBounds.ts";
 import { stepViewDimensionTransition } from "../canvas/viewDimension.ts";
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
@@ -257,6 +258,7 @@ export function setSpatialLayoutAlgorithm(
   } else {
     saveCanvasViewportStateToStorage();
   }
+  scheduleInactiveViewDimensionPrewarm();
   if (typeof document !== "undefined") {
     syncSettingsSummaryPill();
     syncUnifiedToolbarDropdownUi();

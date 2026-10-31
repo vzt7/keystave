@@ -161,3 +161,14 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 ### [PIT-26] Edge comet particles jumping when a node is selected
 - **Cause**: The particle position was `(animTick * (base + smoothHighlight * k)) % 1`. `animTick` is the seconds since the frame loop started, so while selection ramps `smoothHighlight` the phase shifts by `animTick * k * Δhighlight`: after a few minutes, one selection fade spins the particle through many laps in a few frames.
 - **Fix**: Compute particle phase with `edgeParticlePhaseAt(animTick, phaseOffset)` ([`edgeStyling.ts`](../../apps/desktop/src/workbench/canvas/edgeStyling.ts)): constant `EDGE_PARTICLE_SPEED` and a per-edge offset that does not depend on selection. Let highlight drive only alpha and radius. If a speed must ever vary, integrate the phase per edge (`phase += dt * speed`) instead of multiplying the accumulated clock.
+
+### [PIT-27] 2D canvas (and the 2D ⇄ 3D crossfade) stuttering on larger graphs
+- **Cause**: Two whole-scene computations ran per node or per edge on every frame of the 2D renderer, so a 120-node graph cost `~54ms` per 2D frame (`~17fps`) while 3D stayed at `~2ms`; the crossfade renders both layers, so every switch inherited the stall.
+  1. `evaluateNodeDecorators(node)` re-hashed the snapshot signature (`computeSnapshotStructuralHash` walks every node's full `content`) for each card: `O(N × scene)` per frame (`~29ms`).
+  2. `computeObstacleAware2DSpline` (`O(candidates × obstacles)`) re-ran for every edge every frame even when nothing moved (`~25ms`).
+  3. The first switch after launch also paid the inactive dimension's cold layout solve and the SDF shader compile inside the transition (`~46ms` click + `~50ms` first frame).
+- **Fix**:
+  - Validate per-snapshot plugin caches once per render pass: `createNodeDecoratorResolver()` ([`pluginHostKernel.ts`](../../apps/desktop/src/plugins/pluginHostKernel.ts)) checks the signature once and serves per-node lookups; `drawWorkflowNodeCards2D` creates one resolver per frame.
+  - Route 2D edges through `resolveObstacleAware2DSplineMemoized` ([`edgeSplines.ts`](../../apps/desktop/src/workbench/canvas/edgeSplines.ts), `edgeSplineSolveCache2D`): once a route is settled (eased offsets reached it and re-solving returns it again) it re-solves only when `computeEdgeRouteSignature2D` changes (0.5px-quantized endpoints, fan offsets, sides, algorithm, and obstacles inside the edge's routing window), so a settled graph spends no time routing and a hover lift only re-routes nearby edges.
+  - Warm the dimension that is not on screen in idle time (`scheduleInactiveViewDimensionPrewarm`, [`dimensionPrewarm.ts`](../../apps/desktop/src/workbench/canvas/dimensionPrewarm.ts)) after every snapshot apply and layout-algorithm change.
+  - Never compute a value that depends on the whole scene inside a per-node or per-edge loop of the frame loop; hoist it to once per frame or memoize it behind a cheap signature.

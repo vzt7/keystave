@@ -397,7 +397,8 @@ export interface WhatIfBranchPaletteSpec {
 /**
  * Curated Editorial Obsidian counterfactual branch palettes.
  * Intentionally distinct from mainline baseline accents (`#38BDF8`, `#06B6D4`, `#14B8A6`, `#10B981`)
- * and negative falsification (`#F43F5E`), ensuring zero color collision with `main`.
+ * and from the `falsified` (`#F43F5E`) and `stale` (`#F59E0B`) status colors, so a branch never reads
+ * as a node status. `workbench.test.ts` enforces the separation (OKLab, `canvas-themes.md` §6.2).
  */
 export const WHAT_IF_BRANCH_PALETTES: readonly WhatIfBranchPaletteSpec[] = [
   {
@@ -412,26 +413,26 @@ export const WHAT_IF_BRANCH_PALETTES: readonly WhatIfBranchPaletteSpec[] = [
     cardHeaderTint: "#1F1633",
   },
   {
-    id: "amber",
-    accentHex: "#F59E0B",
-    textHex: "#FDE68A",
-    badgeBg: "rgba(245, 158, 11, 0.20)",
-    badgeBorder: "rgba(245, 158, 11, 0.48)",
-    laneFill: "rgba(245, 158, 11, 0.055)",
-    laneBorder: "rgba(245, 158, 11, 0.34)",
-    cardSurfaceTint: "#1E160E",
-    cardHeaderTint: "#291E12",
+    id: "citron",
+    accentHex: "#C5D11B",
+    textHex: "#E7EEB8",
+    badgeBg: "rgba(197, 209, 27, 0.20)",
+    badgeBorder: "rgba(197, 209, 27, 0.48)",
+    laneFill: "rgba(197, 209, 27, 0.055)",
+    laneBorder: "rgba(197, 209, 27, 0.34)",
+    cardSurfaceTint: "#161805",
+    cardHeaderTint: "#1E2005",
   },
   {
-    id: "magenta",
-    accentHex: "#EC4899",
-    textHex: "#FBCFE8",
-    badgeBg: "rgba(236, 72, 153, 0.20)",
-    badgeBorder: "rgba(236, 72, 153, 0.48)",
-    laneFill: "rgba(236, 72, 153, 0.055)",
-    laneBorder: "rgba(236, 72, 153, 0.34)",
-    cardSurfaceTint: "#21111C",
-    cardHeaderTint: "#2D1626",
+    id: "orchid",
+    accentHex: "#D946EF",
+    textHex: "#F5D0FE",
+    badgeBg: "rgba(217, 70, 239, 0.20)",
+    badgeBorder: "rgba(217, 70, 239, 0.48)",
+    laneFill: "rgba(217, 70, 239, 0.055)",
+    laneBorder: "rgba(217, 70, 239, 0.34)",
+    cardSurfaceTint: "#1D101F",
+    cardHeaderTint: "#28162B",
   },
   {
     id: "lime",
@@ -456,15 +457,15 @@ export const WHAT_IF_BRANCH_PALETTES: readonly WhatIfBranchPaletteSpec[] = [
     cardHeaderTint: "#181C34",
   },
   {
-    id: "coral",
-    accentHex: "#FB923C",
-    textHex: "#FFEDD5",
-    badgeBg: "rgba(251, 146, 60, 0.20)",
-    badgeBorder: "rgba(251, 146, 60, 0.48)",
-    laneFill: "rgba(251, 146, 60, 0.055)",
-    laneBorder: "rgba(251, 146, 60, 0.34)",
-    cardSurfaceTint: "#211510",
-    cardHeaderTint: "#2E1C14",
+    id: "lavender",
+    accentHex: "#C4B5FD",
+    textHex: "#EDE9FE",
+    badgeBg: "rgba(196, 181, 253, 0.20)",
+    badgeBorder: "rgba(196, 181, 253, 0.48)",
+    laneFill: "rgba(196, 181, 253, 0.055)",
+    laneBorder: "rgba(196, 181, 253, 0.34)",
+    cardSurfaceTint: "#171324",
+    cardHeaderTint: "#1F1A31",
   },
 ];
 

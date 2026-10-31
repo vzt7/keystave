@@ -3067,10 +3067,61 @@ test("Mutation History Diff View & Parallel What-If Bottom Dock / Pivot Branch L
   const tok2 = resolveWhatIfBranchVisualToken("what-if/abort-deal", orderedBranches);
   assert.equal(tok0.shortLabel, "escrow-guard");
   assert.equal(tok0.accentHex, "#A855F7"); // Electric Violet
-  assert.equal(tok1.accentHex, "#F59E0B"); // Warm Amber
-  assert.equal(tok2.accentHex, "#EC4899"); // Rose Magenta
+  assert.equal(tok1.accentHex, "#C5D11B"); // Citron
+  assert.equal(tok2.accentHex, "#D946EF"); // Orchid
   assert.notEqual(tok0.accentHex, tok1.accentHex);
   assert.notEqual(tok1.accentHex, tok2.accentHex);
+
+  //        - Semantic separation (`docs/modules/canvas-themes.md` §6.2): no branch may read as `falsified`
+  //          (`#F43F5E`) or `stale` (`#F59E0B`), nor as a mainline theme accent
+  const toOklab = (hex: string): [number, number, number] => {
+    const lin = (c: number) => {
+      const v = c / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    };
+    const h = hex.replace("#", "");
+    const [r, g, b] = [0, 2, 4].map((i) => lin(parseInt(h.slice(i, i + 2), 16)));
+    const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+    const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+    const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+    return [
+      0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
+    ];
+  };
+  const deltaE = (a: string, b: string) => {
+    const [pa, pb] = [toOklab(a), toOklab(b)];
+    return Math.hypot(pa[0] - pb[0], pa[1] - pb[1], pa[2] - pb[2]);
+  };
+  const hueGap = (a: string, b: string) => {
+    const hue = (hex: string) => {
+      const [, ca, cb] = toOklab(hex);
+      return ((Math.atan2(cb, ca) * 180) / Math.PI + 360) % 360;
+    };
+    const d = Math.abs(hue(a) - hue(b)) % 360;
+    return Math.min(d, 360 - d);
+  };
+  for (const spec of WHAT_IF_BRANCH_PALETTES) {
+    for (const statusHex of ["#F43F5E", "#F59E0B"]) {
+      assert.ok(
+        hueGap(spec.accentHex, statusHex) >= 30 && deltaE(spec.accentHex, statusHex) >= 0.07,
+        `What-If palette ${spec.id} (${spec.accentHex}) reads too close to status ${statusHex}`,
+      );
+    }
+    for (const accentHex of mainlinePrimarySet) {
+      assert.ok(
+        deltaE(spec.accentHex, accentHex) >= 0.07,
+        `What-If palette ${spec.id} (${spec.accentHex}) reads too close to mainline accent ${accentHex}`,
+      );
+    }
+  }
+  for (let i = 0; i < WHAT_IF_BRANCH_PALETTES.length; i++) {
+    for (let j = i + 1; j < WHAT_IF_BRANCH_PALETTES.length; j++) {
+      const [a, b] = [WHAT_IF_BRANCH_PALETTES[i], WHAT_IF_BRANCH_PALETTES[j]];
+      assert.ok(deltaE(a.accentHex, b.accentHex) >= 0.05, `What-If palettes ${a.id} and ${b.id} look alike`);
+    }
+  }
 
   //    (b) Interactive Focus & Spotlight Layer (`computeNodeBranchFocusProfile`):
   //        - Single-branch view (`activeBranchId = "what-if/escrow-guard"`, `showAllWhatIfBranches = false`) keeps

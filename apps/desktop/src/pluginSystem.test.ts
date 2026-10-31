@@ -2678,3 +2678,41 @@ test("Circuit breaker counts faults per hook, so successes in other hooks do not
   assert.strictEqual(rec?.state, "circuit-broken");
   assert.ok(rec?.error?.includes("canvas.decorator"), rec?.error ?? "");
 });
+
+test("canvas.style modules install through the host and leave with their plugin", async () => {
+  const snap = createMockSnapshot();
+  const installed: string[] = [];
+  const env: PluginHostEnvironment = {
+    ...createMockEnvironment(snap),
+    registerCanvasStyle: (module) => {
+      const key = `${module.slot}:${module.id}`;
+      installed.push(key);
+      return () => {
+        installed.splice(installed.indexOf(key), 1);
+      };
+    },
+  };
+  const lanterns = (id: string) =>
+    defineKeystavePlugin({
+      manifest: { id, name: "Lanterns", version: "1.0.0", description: "Corner lanterns", slots: ["canvas.style"] },
+      activate(ctx) {
+        ctx.registerCanvasStyle({ id: "lanterns", slot: "territory_props", draw: () => {} });
+      },
+    });
+
+  const host = new KeystavePluginHost(env);
+  await host.registerPlugin(lanterns("ext.lanterns"), { forceEnable: true });
+  assert.strictEqual(host.getPlugin("ext.lanterns")?.state, "active");
+  assert.deepStrictEqual(installed, ["territory_props:lanterns"]);
+  assert.ok(host.slots.map("canvas.style").has("territory_props:lanterns"));
+
+  await host.setPluginEnabled("ext.lanterns", false);
+  assert.deepStrictEqual(installed, [], "disabling the plugin uninstalls its style module");
+  assert.strictEqual(host.slots.map("canvas.style").size, 0);
+
+  // A host without a canvas rejects the module: activation fails and leaves no slot entry behind
+  const bareHost = new KeystavePluginHost(createMockEnvironment(snap));
+  await bareHost.registerPlugin(lanterns("ext.lanterns-bare"), { forceEnable: true });
+  assert.strictEqual(bareHost.getPlugin("ext.lanterns-bare")?.state, "error");
+  assert.strictEqual(bareHost.slots.map("canvas.style").size, 0);
+});

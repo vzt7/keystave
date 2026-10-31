@@ -24,6 +24,7 @@ const SLOT_KEY_OF: { [K in PluginSlotKind]: (ext: PluginSlotTypeMap[K]) => strin
   "canvas.cardChip": (ext) => ext.id,
   "canvas.overlay": (ext) => ext.id,
   "canvas.layout": (ext) => ext.id,
+  "canvas.style": (ext) => `${ext.slot}:${ext.id}`,
   "canvas.toolbar": (ext) => ext.id,
   "overview.kpi": (ext) => ext.id,
   "editor.tokenRule": (ext) => ext.id,

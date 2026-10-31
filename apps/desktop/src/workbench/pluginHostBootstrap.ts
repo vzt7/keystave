@@ -15,6 +15,7 @@ import { centerCameraOnNode, centerCameraOnTerritory } from "./canvas/cameraFocu
 import { findVaultFileForCaseId } from "./canvas/canvasNavigation.ts";
 import { statusAccentColor } from "./canvas/drawPrimitives.ts";
 import { syncCanvasSelectionState } from "./canvas/selection.ts";
+import { registerCanvasStyleModule } from "./canvas/theme/styleRegistry.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "./canvas/theme/themeRegistry.ts";
 import { cleanNodeIdOf, getAgentComposerInput, showToast } from "./core/dom.ts";
 import { stepBottomDockOpenState } from "./core/hudModels.ts";
@@ -167,6 +168,7 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
         applyViewPreset("3d_iso", true);
       }
     },
+    registerCanvasStyle: (module) => registerCanvasStyleModule(module),
     setLayoutAlgorithm: (algoId) => {
       setSpatialLayoutAlgorithm(algoId as LayoutAlgorithmId, true);
     },

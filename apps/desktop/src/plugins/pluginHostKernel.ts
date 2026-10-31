@@ -636,6 +636,20 @@ export class KeystavePluginHost {
       registerCardActionChip: (ext) => register("canvas.cardChip", ext),
       registerCanvasOverlay: (ext) => register("canvas.overlay", ext),
       registerLayoutAlgorithm: (ext) => register("canvas.layout", ext),
+      registerCanvasStyle: (ext) => {
+        let uninstall: (() => void) | null = null;
+        const registration = register("canvas.style", ext, () => uninstall?.());
+        try {
+          if (!env.registerCanvasStyle) {
+            throw new Error("[Canvas Style] this host has no canvas to style");
+          }
+          uninstall = env.registerCanvasStyle(ext);
+        } catch (err) {
+          registration.dispose();
+          throw err;
+        }
+        return registration;
+      },
       registerCanvasToolbarItem: (ext) => register("canvas.toolbar", ext),
       registerOverviewKpi: (ext) => register("overview.kpi", ext),
       registerEditorTokenRule: (ext) => register("editor.tokenRule", ext),

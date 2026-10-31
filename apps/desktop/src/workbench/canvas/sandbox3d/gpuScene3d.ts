@@ -5,7 +5,6 @@ import {
   type SdfTerritorySlabInput,
   sharedSdfStudioRenderer,
 } from "../../../sdfStudioRenderer.ts";
-import { isNativeTauriWindow } from "../../core/ipc.ts";
 import { wb } from "../../core/state.ts";
 import type {
   WorldPluginChipHitBox,
@@ -119,9 +118,7 @@ export function renderSandboxGpuBase3D(
   };
 
   // ── Layer 0: Unified 3D World-Space Stage Plane (Z = -22) physically coupled to all Territory Islands & Nodes ──
-  if (!isNativeTauriWindow()) {
-    sharedSdfStudioRenderer.renderBackdropPass(ctx, sdfScene);
-  }
+  sharedSdfStudioRenderer.renderBackdropPass(ctx, sdfScene);
 
   // ── Layer 1: GPU Per-Pixel SDF Raymarched Multi-Tiered Territory Islands + 3D Corner Props ──
   const nextWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];

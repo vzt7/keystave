@@ -1,6 +1,5 @@
 // Canvas 2D drawing primitives, color helpers, text wrapping and theme transitions.
 import { sharedSdfStudioRenderer } from "../../sdfStudioRenderer.ts";
-import { isNativeTauriWindow } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
 
@@ -86,15 +85,11 @@ export function drawScreenBackdrop(
   viewMode: "2d" | "3d",
   animTick = 0,
 ) {
-  const nativeWgpuUnderlay = isNativeTauriWindow();
-
+  // The Tauri host presents no native wgpu surface behind the webview, so both modes always paint
+  // their own ground here (PIT-28).
   if (viewMode === "2d") {
-    if (nativeWgpuUnderlay) {
-      ctx.clearRect(0, 0, w, h);
-    } else {
-      ctx.fillStyle = "#090B12";
-      ctx.fillRect(0, 0, w, h);
-    }
+    ctx.fillStyle = "#090B12";
+    ctx.fillRect(0, 0, w, h);
 
     // Clean 2D Workflow Dot-Matrix Grid (world-locked floating-point step, zero zoom/pan drift)
     const worldStep = wb.zoom < 0.35 ? 88 : wb.zoom < 0.7 ? 44 : 22;
@@ -113,11 +108,6 @@ export function drawScreenBackdrop(
   // In 3D mode, render the Unified 3D World-Space Stage Plane (Z = -22).
   // When SNAP.scene is active, render3DIsometricSandboxScene invokes renderBackdropPass(ctx, sdfScene)
   // with all territory slabs and 3D nodes so the world floor physically wraps around every island!
-  if (nativeWgpuUnderlay) {
-    ctx.clearRect(0, 0, w, h);
-    return;
-  }
-
   ctx.fillStyle = lerpHexColor(
     getThemeFallbackBgHex(wb.themeTransitionFrom),
     getThemeFallbackBgHex(theme),

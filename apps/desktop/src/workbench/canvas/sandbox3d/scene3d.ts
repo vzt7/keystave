@@ -18,10 +18,11 @@ import {
 } from "../../layout/projectLayout.ts";
 import { getCustomNodePosKey } from "../customPositions.ts";
 import { resolveNodeDetailCardTier } from "../detailCard/detailCardModel.ts";
-import { lerpHexColor, statusAccentColor } from "../drawPrimitives.ts";
+import { statusAccentColor } from "../drawPrimitives.ts";
 import { computeSceneNodeWeights } from "../edgeStyling.ts";
 import { compute3DNodeVisualOpacity, computeActiveSpotlightSet } from "../nodeRenderModel.ts";
 import { stepNodeTemporalTransition } from "../nodeTemporal.ts";
+import type { FrameTheme } from "../theme/frameTheme.ts";
 
 /** Builds this frame's 3D scene: territories, scope, selection, filtered nodes/edges and weights. */
 export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
@@ -260,7 +261,7 @@ export type SandboxScene3D = ReturnType<typeof prepareSandboxScene3D>;
 
 /** Places every node sculpture inside its territory island (fills `sandboxNodes` and territory bounds). */
 export function placeSandboxNodes3D(
-  theme: string,
+  frame: FrameTheme,
   activelyDraggedNodeId: string | null,
   activelyDraggedTerritoryId: string | null,
   scene: SandboxScene3D,
@@ -310,11 +311,7 @@ export function placeSandboxNodes3D(
     const docScopeState = getTerritoryScope(tinfo);
     const cleanId = n.node_id.replace(/^#/, "");
     const branchFocus = computeNodeBranchFocusProfile(cleanId, n.branch_id, branchFocusCtx3d);
-    const targetAccentHex = lerpHexColor(
-      statusAccentColor(effectiveStatus, n.branch_id, wb.themeTransitionFrom),
-      statusAccentColor(effectiveStatus, n.branch_id, theme),
-      wb.themeTransitionMix,
-    );
+    const targetAccentHex = statusAccentColor(effectiveStatus, n.branch_id, frame.blend("accent.primary"));
     const temporalKey = `${cleanId}::${n.branch_id}`;
     const temporalState = stepNodeTemporalTransition(
       wb.nodeTemporalStateMap.get(temporalKey),

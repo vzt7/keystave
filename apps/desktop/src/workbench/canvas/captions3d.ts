@@ -2,7 +2,8 @@
 import type { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { wb } from "../core/state.ts";
 import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
-import { drawRoundedRect, lerpHexColor, statusAccentColor, truncateTextToWidth } from "./drawPrimitives.ts";
+import { drawRoundedRect, statusAccentColor, truncateTextToWidth } from "./drawPrimitives.ts";
+import type { FrameTheme } from "./theme/frameTheme.ts";
 
 export interface TerritoryCaptionLayout3D {
   hdrMinX: number;
@@ -131,7 +132,7 @@ export function computeTerritoryCaptionLayout3D(
  */
 export function drawMinimalTerritoryCaption3D(
   ctx: CanvasRenderingContext2D,
-  theme: string,
+  frame: FrameTheme,
   minX: number,
   minY: number,
   maxX: number,
@@ -153,19 +154,11 @@ export function drawMinimalTerritoryCaption3D(
   );
 
   const isPrinciple = info.kind === "principle";
-  const resolveTerritoryDotColor = (th: string): string =>
-    statusAccentColor("active", "main", th);
   const dotColor = isDimmed
     ? "#52525B"
     : isPrinciple
       ? "#FBBF24"
-      : wb.themeTransitionMix < 0.999 && wb.themeTransitionFrom !== theme
-        ? lerpHexColor(
-            resolveTerritoryDotColor(wb.themeTransitionFrom),
-            resolveTerritoryDotColor(theme),
-            wb.themeTransitionMix,
-          )
-        : resolveTerritoryDotColor(theme);
+      : statusAccentColor("active", "main", frame.blend("accent.primary"));
 
   const isHeaderHovered =
     !isDimmed && (wb.hoveredTerritoryHeaderId === info.case_id || isBeingDragged);

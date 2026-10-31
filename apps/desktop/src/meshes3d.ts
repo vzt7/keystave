@@ -1,15 +1,15 @@
 /**
- * 4-Theme 3D Mesh Pack Catalog & Studio-Shaded Renderer (`meshes3d.ts`)
+ * Canvas2D node mesh families & studio-shaded renderer (`meshes3d.ts`), drawn when WebGL2 is unavailable.
  *
- * Implements the 4 Keystave 3D Spatial Themes:
- * - `maquette` (白膜建筑模型 / Plaster Maquette — Default): Matte white architectural plaster primitives
+ * A canvas theme picks one family through its `meshFamily` module (`NodeMeshFamilyId`):
+ * - `plaster` (白膜建筑模型 / Plaster Maquette — Default): Matte white architectural plaster primitives
  *   (square column, sphere on cylinder pedestal, 3-stepped tower, sanctuary keystave, cleaved column)
  *   with a single status-colored accent cap/ring and soft ambient occlusion.
- * - `glass` (玻璃光体 / Frosted Glass & Inner Light): Translucent frosted glass shells enclosing a
+ * - `frosted` (玻璃光体 / Frosted Glass & Inner Light): Translucent frosted glass shells enclosing a
  *   luminous colored inner core that casts a soft colored light pool onto smoked-glass slabs.
- * - `tabletop` (桌游棋子 / Designer Board Game Pieces): Lathed lacquered wood & enamel game pieces
+ * - `boardgame` (桌游棋子 / Designer Board Game Pieces): Lathed lacquered wood & enamel game pieces
  *   (stacked tokens, pawn, castle rook, regal crown, toppled piece) on felt-inlaid wood boards.
- * - `terrain` (地形等高线 / Topographic Relief & Survey Markers): Stepped laser-cut contour relief
+ * - `contour` (地形等高线 / Topographic Relief & Survey Markers): Stepped laser-cut contour relief
  *   terraces topped by cartographic survey markers (obelisk, stone cairn, flag pin, lighthouse beacon).
  */
 
@@ -48,7 +48,7 @@ export interface Prebuilt3DMeshAsset {
 }
 
 /**
- * Theme A (`maquette`): Architectural White Plaster Maquette Primitives
+ * Family `plaster`: Architectural White Plaster Maquette Primitives
  */
 export const MAQUETTE_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset> = {
   // 1. FACT: Slender Square Architectural Column + Single Status Accent Cap
@@ -281,7 +281,7 @@ export const MAQUETTE_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMesh
 };
 
 /**
- * Theme B (`glass`): Frosted Glass Shells with Glowing Inner Light Cores
+ * Family `frosted`: Frosted Glass Shells with Glowing Inner Light Cores
  */
 export const GLASS_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset> = {
   fact_monolith: {
@@ -466,7 +466,7 @@ export const GLASS_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMeshAss
 };
 
 /**
- * Theme C (`tabletop`): Designer Board Game Lathed Wood & Enamel Pieces
+ * Family `boardgame`: Designer Board Game Lathed Wood & Enamel Pieces
  */
 export const TABLETOP_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset> = {
   // 1. FACT: Stacked Board-Game Coins / Discs
@@ -688,7 +688,7 @@ export const TABLETOP_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMesh
 };
 
 /**
- * Theme D (`terrain`): Stepped Topographic Contour Relief & Survey Markers
+ * Family `contour`: Stepped Topographic Contour Relief & Survey Markers
  */
 export const TERRAIN_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset> = {
   // 1. FACT: 3-Layer Contour Relief Mound + Survey Obelisk
@@ -888,28 +888,42 @@ export const TERRAIN_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMeshA
 };
 
 /**
- * Default export catalog (maps to `maquette` architectural white plaster models).
+ * Default export catalog (the `plaster` family of architectural white plaster models).
  */
 export const PREBUILT_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset> =
   MAQUETTE_3D_NODE_MESHES;
 
 /**
- * Resolves the theme-specific 3D mesh asset for `(theme, archetype)`.
+ * Canvas2D node mesh family drawn when WebGL2 is unavailable: architectural plaster, frosted glass
+ * shells, board game pieces or contour relief. A canvas theme picks one through its `meshFamily` module.
  */
-export function resolveThemeNodeMesh(
-  theme: string,
+export type NodeMeshFamilyId = "plaster" | "frosted" | "boardgame" | "contour";
+
+const NODE_MESH_FAMILIES: Readonly<
+  Record<NodeMeshFamilyId, Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset>>
+> = {
+  plaster: MAQUETTE_3D_NODE_MESHES,
+  frosted: GLASS_3D_NODE_MESHES,
+  boardgame: TABLETOP_3D_NODE_MESHES,
+  contour: TERRAIN_3D_NODE_MESHES,
+};
+
+/**
+ * Resolves the 3D mesh asset for `(family, archetype)`; an unknown family uses `plaster`.
+ */
+export function resolveNodeMesh(
+  family: NodeMeshFamilyId,
   archetype: NodeMeshArchetypeId,
 ): Prebuilt3DMeshAsset {
-  if (theme === "glass") {
-    return GLASS_3D_NODE_MESHES[archetype];
-  }
-  if (theme === "tabletop") {
-    return TABLETOP_3D_NODE_MESHES[archetype];
-  }
-  if (theme === "terrain") {
-    return TERRAIN_3D_NODE_MESHES[archetype];
-  }
-  return MAQUETTE_3D_NODE_MESHES[archetype];
+  return (NODE_MESH_FAMILIES[family] ?? MAQUETTE_3D_NODE_MESHES)[archetype];
+}
+
+/** The theme colors a mesh palette starts from before status and what-if colors override them. */
+export interface MeshThemeAccent {
+  /** Active mainline accent (`accent.primary`). */
+  accentHex: string;
+  /** Inner glow / crown highlight (`accent.core`). */
+  coreHex: string;
 }
 
 export interface ThemeMeshMaterialPalette {
@@ -921,7 +935,11 @@ export interface ThemeMeshMaterialPalette {
   seamLineWidth: number;
   faceAlpha: number;
   ambientFloorGlow: string;
+  /** Center color of the soft contact shadow under the node. */
+  contactShadowColor: string;
 }
+
+const CONTACT_SHADOW_DARK = "rgba(0, 0, 0, 0.42)";
 
 function hexToRgbTuple(hex: string): [number, number, number] {
   const clean = hex.replace(/^#/, "");
@@ -949,10 +967,11 @@ function formatShadedRgb(
 }
 
 /**
- * Resolves the 3D material palette for `(theme, archetype, effectiveStatus, branchId, isFocused)`.
+ * Resolves the 3D material palette for `(family, themeAccent, archetype, effectiveStatus, branchId, isFocused)`.
  */
 export function resolveMeshMaterialPalette(
-  theme: string,
+  family: NodeMeshFamilyId,
+  themeAccent: MeshThemeAccent,
   archetype: NodeMeshArchetypeId,
   effectiveStatus: string,
   branchId: string,
@@ -960,23 +979,8 @@ export function resolveMeshMaterialPalette(
 ): ThemeMeshMaterialPalette {
   const isWhatIf = branchId !== "main";
 
-  // Unified theme-aware active node & edge accent identity (`maquette` #38BDF8, `glass` #10B981, `tabletop` #06B6D4, `terrain` #14B8A6)
-  let accentHex =
-    theme === "glass"
-      ? "#10B981"
-      : theme === "tabletop"
-        ? "#06B6D4"
-        : theme === "terrain"
-          ? "#14B8A6"
-          : "#38BDF8";
-  let coreHex =
-    theme === "glass"
-      ? "#34D399"
-      : theme === "tabletop"
-        ? "#22D3EE"
-        : theme === "terrain"
-          ? "#2DD4BF"
-          : "#7DD3FC";
+  // Active nodes share the theme accent with their edges; status and what-if colors override it.
+  let { accentHex, coreHex } = themeAccent;
 
   if (effectiveStatus === "falsified" || archetype === "falsified_relic") {
     accentHex = "#F43F5E";
@@ -990,8 +994,8 @@ export function resolveMeshMaterialPalette(
     coreHex = wiToken.textHex;
   }
 
-  // Theme B: `glass` (Frosted Translucent Glass + Glowing Inner Core)
-  if (theme === "glass") {
+  // `frosted`: Frosted Translucent Glass + Glowing Inner Core
+  if (family === "frosted") {
     const accentRgb = hexToRgbTuple(accentHex);
     const frostedBody: [number, number, number] = [
       Math.round(145 + accentRgb[0] * 0.35),
@@ -1007,11 +1011,13 @@ export function resolveMeshMaterialPalette(
       seamLineWidth: isFocused ? 0.9 : 0.65,
       faceAlpha: 0.74,
       ambientFloorGlow: `rgba(${accentRgb[0]}, ${accentRgb[1]}, ${accentRgb[2]}, 0.24)`,
+      // The glass shell glows onto the floor instead of casting a dark shadow.
+      contactShadowColor: `rgba(${accentRgb[0]}, ${accentRgb[1]}, ${accentRgb[2]}, 0.24)`,
     };
   }
 
-  // Theme C: `tabletop` (Lacquered Wood & Enamel Designer Board Game Pieces)
-  if (theme === "tabletop") {
+  // `boardgame`: Lacquered Wood & Enamel Designer Board Game Pieces
+  if (family === "boardgame") {
     return {
       plinthBase: hexToRgbTuple(isFocused ? "#785233" : "#5C3D24"),
       bodyBase: hexToRgbTuple(accentHex),
@@ -1021,11 +1027,12 @@ export function resolveMeshMaterialPalette(
       seamLineWidth: isFocused ? 0.9 : 0.6,
       faceAlpha: 1.0,
       ambientFloorGlow: "rgba(217, 119, 6, 0.14)",
+      contactShadowColor: CONTACT_SHADOW_DARK,
     };
   }
 
-  // Theme D: `terrain` (Stepped Topographic Contour Relief + Survey Markers)
-  if (theme === "terrain") {
+  // `contour`: Stepped Topographic Contour Relief + Survey Markers
+  if (family === "contour") {
     return {
       plinthBase: hexToRgbTuple(isFocused ? "#3B5268" : "#2B3D4F"),
       bodyBase: hexToRgbTuple("#D6D1C4"),
@@ -1035,10 +1042,11 @@ export function resolveMeshMaterialPalette(
       seamLineWidth: isFocused ? 0.95 : 0.7,
       faceAlpha: 0.98,
       ambientFloorGlow: "rgba(56, 189, 248, 0.14)",
+      contactShadowColor: CONTACT_SHADOW_DARK,
     };
   }
 
-  // Theme A (Default): `maquette` (Architectural White Plaster Maquette + Single Status Accent)
+  // `plaster` (default): Architectural White Plaster Maquette + Single Status Accent
   return {
     plinthBase: hexToRgbTuple(isFocused ? "#CFC9BE" : "#BDB7AC"),
     bodyBase: hexToRgbTuple(effectiveStatus === "falsified" ? "#9E9A93" : "#F3F1EC"),
@@ -1048,6 +1056,7 @@ export function resolveMeshMaterialPalette(
     seamLineWidth: isFocused ? 0.8 : 0.5,
     faceAlpha: 1.0,
     ambientFloorGlow: "rgba(0, 0, 0, 0.22)",
+    contactShadowColor: CONTACT_SHADOW_DARK,
   };
 }
 

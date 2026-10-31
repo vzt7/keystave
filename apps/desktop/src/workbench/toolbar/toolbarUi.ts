@@ -1,6 +1,6 @@
 // Toolbar dropdown labels, settings summary pill and legend hint.
 import { resolveLocalizedText } from "../../pluginSystem.ts";
-import { statusAccentColor } from "../canvas/drawPrimitives.ts";
+import { DEFAULT_CANVAS_THEME_ID, getCanvasTheme } from "../canvas/theme/themeRegistry.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import type { LayoutAlgorithmId, ViewPresetId } from "../core/types.ts";
@@ -70,10 +70,7 @@ export function getLayoutShortBadge(algo: LayoutAlgorithmId): string {
 }
 
 export function getThemeI18nKey(themeId: string): string {
-  if (themeId === "glass") return "theme.glass";
-  if (themeId === "tabletop") return "theme.tabletop";
-  if (themeId === "terrain") return "theme.terrain";
-  return "theme.maquette";
+  return getCanvasTheme(themeId).i18nKey;
 }
 
 export function syncUnifiedToolbarDropdownUi() {
@@ -148,7 +145,7 @@ export function syncUnifiedToolbarDropdownUi() {
   }
 
   // 2. Sync External Canvas Theme Button & Droplist (`#theme-dropdown-wrap`)
-  const activeThemeId = wb.SNAP?.active_theme_id || "maquette";
+  const activeThemeId = wb.SNAP?.active_theme_id || DEFAULT_CANVAS_THEME_ID;
   const themeBtnEl = document.getElementById("theme-cycle-btn");
   if (themeBtnEl) {
     themeBtnEl.style.removeProperty("min-width");
@@ -167,7 +164,7 @@ export function syncUnifiedToolbarDropdownUi() {
     syncMenuHoverPillIfIdle(themeMenuEl);
   }
   if (typeof document !== "undefined") {
-    const activeThemeHex = statusAccentColor("active", "main", activeThemeId);
+    const activeThemeHex = getCanvasTheme(activeThemeId).tokens["accent.primary"];
     document
       .querySelectorAll<HTMLElement>("#graph-legend-bar .dot.emerald, #canvas-help-popover .dot.emerald")
       .forEach((dotEl) => {

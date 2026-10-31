@@ -1,5 +1,6 @@
 // 2D workflow scene renderer.
 import { wb } from "../core/state.ts";
+import type { FrameTheme } from "./theme/frameTheme.ts";
 import {
   drawOverNodeOverlays2D,
   drawUnderNodeOverlays2D,
@@ -17,7 +18,7 @@ import { drawWorkflowTerritories2D } from "./workflow2d/territories2d.ts";
 
 export function render2DWorkflowScene(
   ctx: CanvasRenderingContext2D,
-  theme: string,
+  frame: FrameTheme,
   animTick: number,
   activelyDraggedNodeId: string | null = null,
   viewportW = 1280,
@@ -26,7 +27,7 @@ export function render2DWorkflowScene(
 ) {
   if (!wb.SNAP) return;
   const scene = prepareWorkflowScene2D(wb.SNAP);
-  placeWorkflowNodes2D(theme, activelyDraggedNodeId, activelyDraggedTerritoryId, scene);
+  placeWorkflowNodes2D(frame, activelyDraggedNodeId, activelyDraggedTerritoryId, scene);
   const territoryPass = drawWorkflowTerritories2D(
     ctx,
     activelyDraggedNodeId,
@@ -37,7 +38,7 @@ export function render2DWorkflowScene(
   );
   const overlayPass = drawUnderNodeOverlays2D(wb.SNAP, ctx, animTick, scene);
   const edgeRoutes = routeWorkflowEdges2D(wb.SNAP, scene);
-  drawWorkflowEdges2D(wb.SNAP, ctx, theme, animTick, edgeRoutes);
+  drawWorkflowEdges2D(wb.SNAP, ctx, frame, animTick, edgeRoutes);
   drawWorkflowNodeCards2D(wb.SNAP, ctx, viewportW, viewportH, scene, territoryPass);
   drawOverNodeOverlays2D(wb.SNAP, ctx, animTick, overlayPass);
 }

@@ -1,0 +1,57 @@
+// Canvas theme manifest: the data a theme supplies to the render passes (`docs/modules/canvas-themes.md`).
+import type { NodeMeshFamilyId } from "../../../meshes3d.ts";
+import type { SdfWorldId } from "../../../sdfStudioRenderer.ts";
+
+/** Corner scenery drawn on each 3D territory (`drawTerritorySceneProps3D` in `sandboxProps3d.ts`). */
+export type TerritoryPropsId = "astrolabe" | "bonsai" | "helipad" | "courtyard";
+
+/** Color tokens. Hex values are `#RRGGBB`; the caption pill tokens are full CSS colors. */
+export interface CanvasThemeTokens {
+  /** 3D ground behind the SDF world floor (and its fill when WebGL2 is unavailable). */
+  readonly "canvas.ground": string;
+  /** Active mainline nodes, positive edges and territory dots. */
+  readonly "accent.primary": string;
+  /** Inner glow / crown highlight of the Canvas2D fallback node meshes. */
+  readonly "accent.core": string;
+  /** Side walls of the Canvas2D fallback territory slab. */
+  readonly "surface.wall": string;
+  readonly "surface.wallPrinciple": string;
+  /** Top deck of the Canvas2D fallback territory slab. */
+  readonly "surface.deck": string;
+  readonly "surface.deckPrinciple": string;
+  /** Plate behind the expanded 3D node detail card (alpha applied at use). */
+  readonly "surface.plate3d": string;
+  /** Resting 3D node caption pill fill. */
+  readonly "caption.pillFill": string;
+  /** Resting 3D node caption pill outline; `null` uses the weight-scaled white hairline. */
+  readonly "caption.pillStroke": string | null;
+}
+
+/** Hex tokens that cross-fade during a theme switch (`FrameTheme.blend`). */
+export type BlendableColorToken =
+  | "canvas.ground"
+  | "accent.primary"
+  | "surface.wall"
+  | "surface.wallPrinciple"
+  | "surface.deck"
+  | "surface.deckPrinciple";
+
+/** Which built-in render module draws each part of the scene. */
+export interface CanvasThemeModules {
+  /** GLSL world: backdrop floor, territory slabs and node sculptures (`sdfStudioRenderer.ts`). */
+  readonly sdfWorld: SdfWorldId;
+  /** Canvas2D node meshes used when WebGL2 is unavailable (`meshes3d.ts`). */
+  readonly meshFamily: NodeMeshFamilyId;
+  /** Low corner scenery on each 3D territory (`sandboxProps3d.ts`). */
+  readonly territoryProps: TerritoryPropsId;
+}
+
+export interface CanvasThemeManifest {
+  readonly id: string;
+  /** I18N key of the display name. */
+  readonly i18nKey: string;
+  /** Upper-case name in the canvas telemetry bar. */
+  readonly telemetryLabel: string;
+  readonly tokens: CanvasThemeTokens;
+  readonly modules: CanvasThemeModules;
+}

@@ -1,5 +1,4 @@
 import { KeystaveCameraRig3D } from "./cameraRig3d.ts";
-import type { VisualThemeId } from "./types.ts";
 
 export interface SdfTerritorySlabInput {
   minX: number;
@@ -50,6 +49,19 @@ export function encodeSdfNodeOpacityAttribute(
   return { resolvedOpacity, encodedExtraX };
 }
 
+/**
+ * GLSL world family: backdrop floor, territory slab finish and node sculpture models switch together
+ * (`u_themeCode` 0-3). A canvas theme picks one through its `sdfWorld` module.
+ */
+export type SdfWorldId = "cosmos" | "sky" | "metropolis" | "oasis";
+
+const SDF_WORLD_CODES: Readonly<Record<SdfWorldId, number>> = {
+  cosmos: 0,
+  sky: 1,
+  metropolis: 2,
+  oasis: 3,
+};
+
 export interface SdfStudioSceneInput {
   pixelWidth: number;
   pixelHeight: number;
@@ -57,9 +69,10 @@ export interface SdfStudioSceneInput {
   panX: number;
   panY: number;
   zoom: number;
-  theme: VisualThemeId | string;
-  prevTheme?: VisualThemeId | string;
-  themeMix?: number;
+  world: SdfWorldId;
+  /** World being cross-dissolved away from; ignored once `worldMix` reaches 1. */
+  prevWorld?: SdfWorldId;
+  worldMix?: number;
   rig: KeystaveCameraRig3D;
   animTick: number;
   slabs: SdfTerritorySlabInput[];
@@ -1483,11 +1496,8 @@ export class KeystaveSdfStudioRenderer {
     return shader;
   }
 
-  private themeToCode(theme: string): number {
-    if (theme === "glass") return 1;
-    if (theme === "tabletop") return 2;
-    if (theme === "terrain") return 3;
-    return 0;
+  private worldToCode(world: SdfWorldId): number {
+    return SDF_WORLD_CODES[world] ?? 0;
   }
 
   private bindCameraUniforms(
@@ -1496,9 +1506,9 @@ export class KeystaveSdfStudioRenderer {
     scene: SdfStudioSceneInput,
   ) {
     const { rig } = scene;
-    const curCode = this.themeToCode(scene.theme);
-    const prevCode = scene.prevTheme ? this.themeToCode(scene.prevTheme) : curCode;
-    const mixVal = scene.themeMix !== undefined ? Math.max(0, Math.min(1, scene.themeMix)) : 1.0;
+    const curCode = this.worldToCode(scene.world);
+    const prevCode = scene.prevWorld ? this.worldToCode(scene.prevWorld) : curCode;
+    const mixVal = scene.worldMix !== undefined ? Math.max(0, Math.min(1, scene.worldMix)) : 1.0;
 
     gl.uniform2f(gl.getUniformLocation(prog, "u_viewport"), scene.pixelWidth, scene.pixelHeight);
     gl.uniform1f(gl.getUniformLocation(prog, "u_dpr"), scene.dpr);
@@ -1716,20 +1726,20 @@ export class KeystaveSdfStudioRenderer {
     gl.bindBuffer(gl.ARRAY_BUFFER, this.nodeInstanceBuffer);
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.nodeInstanceData.subarray(0, nodeCount * 11));
 
-    const rawMix = scene.themeMix !== undefined ? Math.max(0, Math.min(1, scene.themeMix)) : 1.0;
-    const isTransitioningTheme =
-      rawMix < 0.999 && Boolean(scene.prevTheme) && scene.prevTheme !== scene.theme;
+    const rawMix = scene.worldMix !== undefined ? Math.max(0, Math.min(1, scene.worldMix)) : 1.0;
+    const isTransitioningWorld =
+      rawMix < 0.999 && Boolean(scene.prevWorld) && scene.prevWorld !== scene.world;
 
-    if (isTransitioningTheme && scene.prevTheme) {
+    if (isTransitioningWorld && scene.prevWorld) {
       const smoothMix = rawMix * rawMix * (3 - 2 * rawMix);
       if (smoothMix < 0.995) {
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
         this.bindCameraUniforms(gl, this.nodeProgram, {
           ...scene,
-          theme: scene.prevTheme,
-          prevTheme: scene.prevTheme,
-          themeMix: 1.0,
+          world: scene.prevWorld,
+          prevWorld: scene.prevWorld,
+          worldMix: 1.0,
         });
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
 
@@ -1745,9 +1755,9 @@ export class KeystaveSdfStudioRenderer {
         gl.clear(gl.COLOR_BUFFER_BIT);
         this.bindCameraUniforms(gl, this.nodeProgram, {
           ...scene,
-          theme: scene.theme,
-          prevTheme: scene.theme,
-          themeMix: 1.0,
+          world: scene.world,
+          prevWorld: scene.world,
+          worldMix: 1.0,
         });
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
 

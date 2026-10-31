@@ -15,6 +15,7 @@ import { detailCardPlateSurface3D } from "./detailCard/detailCardTokens.ts";
 import { drawRoundedRect, statusAccentColor, wrapCjkTextCached } from "./drawPrimitives.ts";
 import { hexToRgba } from "./edgeStyling.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "./expandedCard.ts";
+import type { FrameTheme } from "./theme/frameTheme.ts";
 
 /**
  * De-noised floating micro-caption below a 3D node sculpture (Scheme 3):
@@ -25,7 +26,7 @@ import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "./e
  */
 export function drawNodeSandboxCaption3D(
   ctx: CanvasRenderingContext2D,
-  theme: string,
+  frame: FrameTheme,
   item: {
     topX: number;
     topY: number;
@@ -50,7 +51,8 @@ export function drawNodeSandboxCaption3D(
 ) {
   const accent = isDimmed
     ? "#52525B"
-    : (item.smoothAccent ?? statusAccentColor(item.effectiveStatus, item.node.branch_id, theme));
+    : (item.smoothAccent ??
+      statusAccentColor(item.effectiveStatus, item.node.branch_id, frame.theme.tokens["accent.primary"]));
   const bx = item.topX;
   const by = item.topY;
   const nodeW = Math.max(0, Math.min(1, item.nodeWeight ?? 0));
@@ -77,26 +79,15 @@ export function drawNodeSandboxCaption3D(
     const pillX = bx - pillW * 0.5;
     const pillY = by + 13;
 
-    ctx.fillStyle = isDimmed
-      ? "rgba(12, 12, 16, 0.68)"
-      : theme === "glass"
-        ? "rgba(10, 20, 35, 0.90)"
-        : theme === "tabletop"
-          ? "rgba(7, 10, 22, 0.92)"
-          : theme === "terrain"
-            ? "rgba(28, 19, 38, 0.84)"
-            : "rgba(10, 15, 32, 0.84)";
+    ctx.fillStyle = isDimmed ? "rgba(12, 12, 16, 0.68)" : frame.theme.tokens["caption.pillFill"];
     ctx.strokeStyle = isDimmed
       ? "rgba(113, 113, 122, 0.14)"
       : isWhatIfNode && wiToken
         ? wiToken.badgeBorder
         : nodeW > 0.55
           ? hexToRgba(accent, 0.28 + nodeW * 0.26)
-          : theme === "tabletop"
-            ? "rgba(6, 182, 212, 0.26)"
-            : theme === "glass"
-              ? "rgba(16, 185, 129, 0.22)"
-              : `rgba(255, 255, 255, ${(0.09 + nodeW * 0.12).toFixed(3)})`;
+          : (frame.theme.tokens["caption.pillStroke"] ??
+            `rgba(255, 255, 255, ${(0.09 + nodeW * 0.12).toFixed(3)})`);
     ctx.lineWidth = isWhatIfNode ? 1.15 : 0.82 + nodeW * 0.45;
     drawRoundedRect(ctx, pillX, pillY, pillW, pillH, pillH * 0.5);
     ctx.fill();
@@ -210,7 +201,10 @@ export function drawNodeSandboxCaption3D(
   drawRoundedRect(ctx, curX + 1.5, curY + (isFocused ? 5.5 : 4.0), curW, curH, curR);
   ctx.fill();
 
-  ctx.fillStyle = detailCardPlateSurface3D(theme, isFocused ? 0.99 : 0.84 + smoothExpand * 0.14);
+  ctx.fillStyle = detailCardPlateSurface3D(
+    frame.theme.tokens["surface.plate3d"],
+    isFocused ? 0.99 : 0.84 + smoothExpand * 0.14,
+  );
   ctx.strokeStyle =
     smoothExpand > 0.2 ? accent : isWhatIfNode && wiToken ? wiToken.badgeBorder : "rgba(255, 255, 255, 0.18)";
   ctx.lineWidth = (isFocused ? 1.35 : 0.85) + smoothExpand * 0.55;

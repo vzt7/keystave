@@ -669,12 +669,12 @@ test("KeystaveCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening,
   assert.ok(strokeCalls >= 16, `Expected >= 16 3D mesh strokes, got ${strokeCalls}`);
   assert.equal(arcCalls, 2, "Expected 2 orbiting satellite beads on draw3DOrbitalRing");
 
-  // 5. Pre-built 3D indexed polyhedral node meshes (`PREBUILT_3D_NODE_MESHES`, `resolveThemeNodeMesh` & `renderPrebuilt3DMesh`)
+  // 5. Pre-built 3D indexed polyhedral node meshes (`PREBUILT_3D_NODE_MESHES`, `resolveNodeMesh` & `renderPrebuilt3DMesh`)
   const {
     PREBUILT_3D_NODE_MESHES,
     renderPrebuilt3DMesh,
     resolveMeshMaterialPalette,
-    resolveThemeNodeMesh,
+    resolveNodeMesh,
     selectNodeMeshArchetype,
   } = await import("./index.ts");
 
@@ -691,7 +691,7 @@ test("KeystaveCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening,
   assert.equal(selectNodeMeshArchetype("torus", "active", 5), "principle_sanctuary");
   assert.equal(selectNodeMeshArchetype("", "active", 2), "note_prism_gem");
 
-  for (const themeId of ["maquette", "glass", "tabletop", "terrain"]) {
+  for (const family of ["plaster", "frosted", "boardgame", "contour"] as const) {
     for (const archId of [
       "fact_monolith",
       "note_prism_gem",
@@ -699,10 +699,11 @@ test("KeystaveCameraRig3D (Plan B 4x4 Mat4) performs perspective foreshortening,
       "principle_sanctuary",
       "falsified_relic",
     ] as const) {
-      const asset = resolveThemeNodeMesh(themeId, archId) ?? PREBUILT_3D_NODE_MESHES[archId];
-      const palette = resolveMeshMaterialPalette(themeId, archId, "active", "main", false);
+      const asset = resolveNodeMesh(family, archId) ?? PREBUILT_3D_NODE_MESHES[archId];
+      const themeAccent = { accentHex: "#38BDF8", coreHex: "#7DD3FC" };
+      const palette = resolveMeshMaterialPalette(family, themeAccent, archId, "active", "main", false);
       const res = renderPrebuilt3DMesh(mockCtx, perspRig, asset, palette, 620, 320, 0, 1.2, 0.5, 1.0);
-      assert.ok(res.renderedFaceCount >= 4, `Expected >= 4 visible facets for ${archId} (${themeId}), got ${res.renderedFaceCount}`);
+      assert.ok(res.renderedFaceCount >= 4, `Expected >= 4 visible facets for ${archId} (${family}), got ${res.renderedFaceCount}`);
     }
   }
 });
@@ -3496,6 +3497,7 @@ test("Canvas backdrop paints the theme ground inside the Tauri window", async ()
   const fs = await import("node:fs");
   const path = await import("node:path");
   const { drawScreenBackdrop } = await import("./workbench/canvas/drawPrimitives.ts");
+  const { resolveFrameTheme } = await import("./workbench/canvas/theme/frameTheme.ts");
 
   // The desktop host never presents a native wgpu surface behind the webview, so no canvas pass
   // may skip its ground on the assumption that one exists (PIT-28).
@@ -3520,7 +3522,7 @@ test("Canvas backdrop paints the theme ground inside the Tauri window", async ()
       clearRect: (x: number, y: number, w: number, h: number) => calls.push(`clear ${x},${y},${w},${h}`),
       fillRect: (x: number, y: number, w: number, h: number) => calls.push(`fill ${fillStyle} ${x},${y},${w},${h}`),
     } as unknown as CanvasRenderingContext2D;
-    drawScreenBackdrop(ctx, 800, 600, theme, mode, 0);
+    drawScreenBackdrop(ctx, 800, 600, resolveFrameTheme(theme, theme, 1), mode, 0);
     return calls;
   };
 
@@ -3547,6 +3549,7 @@ test("Four-theme node & edge color unification and subdued territory corner prop
     statusAccentColor,
   } = await import("./browserEntry.ts");
   const { resolveMeshMaterialPalette } = await import("./meshes3d.ts");
+  const { getCanvasTheme } = await import("./workbench/canvas/theme/themeRegistry.ts");
 
   // 1. Active mainline nodes and positive edges share the exact same signature accent per theme
   const expectedByTheme: Record<string, string> = {
@@ -3556,15 +3559,17 @@ test("Four-theme node & edge color unification and subdued territory corner prop
     terrain: "#14B8A6",
   };
 
-  // An unknown id falls back to `maquette`, like every other theme lookup
-  assert.equal(statusAccentColor("active", "main", "no-such-theme"), expectedByTheme.maquette);
+  // An unknown id falls back to `maquette`, like every other theme lookup; so does the default accent
+  assert.equal(getCanvasTheme("no-such-theme").tokens["accent.primary"], expectedByTheme.maquette);
+  assert.equal(statusAccentColor("active", "main"), expectedByTheme.maquette);
+  const accentOf = (themeId: string) => getCanvasTheme(themeId).tokens["accent.primary"];
 
   for (const [themeId, expectedHex] of Object.entries(expectedByTheme)) {
-    const nodeHex = statusAccentColor("active", "main", themeId);
+    const nodeHex = statusAccentColor("active", "main", accentOf(themeId));
     assert.equal(nodeHex, expectedHex, `Active node color mismatch for theme ${themeId}`);
 
     const edgeColors = resolveEdgeEndpointColors({
-      theme: themeId,
+      mainlineAccentHex: accentOf(themeId),
       sourceAccentHex: nodeHex,
       targetAccentHex: nodeHex,
     });
@@ -3573,16 +3578,24 @@ test("Four-theme node & edge color unification and subdued territory corner prop
     assert.equal(edgeColors.endHex, expectedHex);
 
     // Fallback 3D mesh palette crown/body also aligns with the theme's active hue
-    const meshPalette = resolveMeshMaterialPalette(themeId, "note_prism_gem", "active", "main", true);
+    const theme = getCanvasTheme(themeId);
+    const meshPalette = resolveMeshMaterialPalette(
+      theme.modules.meshFamily,
+      { accentHex: theme.tokens["accent.primary"], coreHex: theme.tokens["accent.core"] },
+      "note_prism_gem",
+      "active",
+      "main",
+      true,
+    );
     assert.ok(meshPalette.crownBase.length === 3);
   }
 
   // 2. Positive edges connecting an active node to a stale node (#F59E0B) smoothly gradient between endpoints
-  const staleHex = statusAccentColor("stale", "main", "terrain");
+  const staleHex = statusAccentColor("stale", "main", accentOf("terrain"));
   assert.equal(staleHex, "#F59E0B");
   const activeToStaleEdge = resolveEdgeEndpointColors({
-    theme: "terrain",
-    sourceAccentHex: statusAccentColor("active", "main", "terrain"),
+    mainlineAccentHex: accentOf("terrain"),
+    sourceAccentHex: statusAccentColor("active", "main", accentOf("terrain")),
     targetAccentHex: staleHex,
   });
   assert.equal(activeToStaleEdge.startHex, "#14B8A6");
@@ -3591,10 +3604,10 @@ test("Four-theme node & edge color unification and subdued territory corner prop
   assert.notEqual(activeToStaleEdge.midHex, "#F59E0B");
 
   // 3. Negative edges match falsified nodes (#F43F5E), and what-if edges match branch tokens
-  const falsifiedHex = statusAccentColor("falsified", "main", "maquette");
+  const falsifiedHex = statusAccentColor("falsified", "main", accentOf("maquette"));
   assert.equal(falsifiedHex, "#F43F5E");
   const negEdge = resolveEdgeEndpointColors({
-    theme: "maquette",
+    mainlineAccentHex: accentOf("maquette"),
     isNeg: true,
     sourceAccentHex: "#38BDF8",
     targetAccentHex: falsifiedHex,
@@ -3620,6 +3633,136 @@ test("Four-theme node & edge color unification and subdued territory corner prop
     `Expected top-right NE prop alpha <= 0.21, got ${focusedProp.topRightNeAlpha}`,
   );
   assert.ok(dimmedProp.baseAlpha <= 0.07);
+});
+
+test("Canvas themes come from one registry: manifests, frame blending and no stray theme ids", async () => {
+  const fs = await import("node:fs");
+  const path = await import("node:path");
+  const { I18N } = await import("./browserEntry.ts");
+  const { DEFAULT_CANVAS_THEME_ID, getCanvasTheme, listCanvasThemes, nextCanvasThemeId } = await import(
+    "./workbench/canvas/theme/themeRegistry.ts"
+  );
+  const { isModuleTransitioning, resolveFrameTheme, sdfWorldInputs } = await import(
+    "./workbench/canvas/theme/frameTheme.ts"
+  );
+  const { lerpHexColor } = await import("./workbench/canvas/theme/themeColor.ts");
+
+  // 1. The built-in manifests carry exactly the values the render passes hard-coded before the registry
+  const pinned = {
+    maquette: {
+      i18nKey: "theme.maquette",
+      telemetryLabel: "MAQUETTE",
+      tokens: {
+        "canvas.ground": "#060915",
+        "accent.primary": "#38BDF8",
+        "accent.core": "#7DD3FC",
+        "surface.wall": "#0F172A",
+        "surface.wallPrinciple": "#1E1B4B",
+        "surface.deck": "#10172E",
+        "surface.deckPrinciple": "#161B36",
+        "surface.plate3d": "#0A0F20",
+        "caption.pillFill": "rgba(10, 15, 32, 0.84)",
+        "caption.pillStroke": null,
+      },
+      modules: { sdfWorld: "cosmos", meshFamily: "plaster", territoryProps: "astrolabe" },
+    },
+    glass: {
+      i18nKey: "theme.glass",
+      telemetryLabel: "GLASS",
+      tokens: {
+        "canvas.ground": "#081020",
+        "accent.primary": "#10B981",
+        "accent.core": "#34D399",
+        "surface.wall": "#152338",
+        "surface.wallPrinciple": "#152338",
+        "surface.deck": "#1B273A",
+        "surface.deckPrinciple": "#1B273A",
+        "surface.plate3d": "#0E1A2C",
+        "caption.pillFill": "rgba(10, 20, 35, 0.90)",
+        "caption.pillStroke": "rgba(16, 185, 129, 0.22)",
+      },
+      modules: { sdfWorld: "sky", meshFamily: "frosted", territoryProps: "bonsai" },
+    },
+    tabletop: {
+      i18nKey: "theme.tabletop",
+      telemetryLabel: "TABLETOP",
+      tokens: {
+        "canvas.ground": "#050710",
+        "accent.primary": "#06B6D4",
+        "accent.core": "#22D3EE",
+        "surface.wall": "#0F172A",
+        "surface.wallPrinciple": "#0F172A",
+        "surface.deck": "#0B1120",
+        "surface.deckPrinciple": "#0B1120",
+        "surface.plate3d": "#090C1A",
+        "caption.pillFill": "rgba(7, 10, 22, 0.92)",
+        "caption.pillStroke": "rgba(6, 182, 212, 0.26)",
+      },
+      modules: { sdfWorld: "metropolis", meshFamily: "boardgame", territoryProps: "helipad" },
+    },
+    terrain: {
+      i18nKey: "theme.terrain",
+      telemetryLabel: "TERRAIN",
+      tokens: {
+        "canvas.ground": "#06141D",
+        "accent.primary": "#14B8A6",
+        "accent.core": "#2DD4BF",
+        "surface.wall": "#24191E",
+        "surface.wallPrinciple": "#24191E",
+        "surface.deck": "#2A1F24",
+        "surface.deckPrinciple": "#2A1F24",
+        "surface.plate3d": "#1A1224",
+        "caption.pillFill": "rgba(28, 19, 38, 0.84)",
+        "caption.pillStroke": null,
+      },
+      modules: { sdfWorld: "oasis", meshFamily: "contour", territoryProps: "courtyard" },
+    },
+  } as const;
+  assert.deepEqual(
+    listCanvasThemes().map((theme) => theme.id),
+    Object.keys(pinned),
+  );
+  for (const theme of listCanvasThemes()) {
+    const { i18nKey, telemetryLabel, tokens, modules } = theme;
+    assert.deepEqual({ i18nKey, telemetryLabel, tokens, modules }, pinned[theme.id as keyof typeof pinned]);
+    assert.ok(I18N.zh[i18nKey] && I18N.en[i18nKey], `${theme.id} needs a display name in both languages`);
+  }
+
+  // 2. Lookup, default and cycle order; unknown ids resolve to the default theme
+  assert.equal(DEFAULT_CANVAS_THEME_ID, "maquette");
+  assert.equal(getCanvasTheme("no-such-theme").id, "maquette");
+  assert.equal(getCanvasTheme(undefined).id, "maquette");
+  assert.equal(nextCanvasThemeId("maquette"), "glass");
+  assert.equal(nextCanvasThemeId("terrain"), "maquette");
+  assert.equal(nextCanvasThemeId("no-such-theme"), "maquette");
+
+  // 3. The static toolbar droplist (PIT-02: markup stays in index.html) lists the registry themes in order
+  const optionIds = [...INDEX_HTML.matchAll(/data-theme-opt="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(
+    optionIds,
+    listCanvasThemes().map((theme) => theme.id),
+  );
+
+  // 4. A FrameTheme blends tokens like the former per-site lerps and cross-dissolves only modules that differ
+  const mid = resolveFrameTheme("glass", "maquette", 0.5);
+  assert.equal(mid.blend("accent.primary"), lerpHexColor("#38BDF8", "#10B981", 0.5));
+  assert.equal(mid.blend("canvas.ground"), lerpHexColor("#060915", "#081020", 0.5));
+  assert.ok(isModuleTransitioning(mid, "territoryProps"));
+  assert.deepEqual(sdfWorldInputs(mid), { world: "sky", prevWorld: "cosmos", worldMix: 0.5 });
+  const settled = resolveFrameTheme("glass", "maquette", 1);
+  assert.equal(settled.blend("accent.primary"), "#10B981");
+  assert.ok(!isModuleTransitioning(settled, "territoryProps"));
+  assert.equal(resolveFrameTheme("no-such-theme", null, 1).theme.id, "maquette");
+
+  // 5. No theme id literal outside `workbench/canvas/theme/`: render code reads a FrameTheme, HUD code the registry
+  const srcDir = path.dirname(new URL(import.meta.url).pathname);
+  const themeDir = path.join("workbench", "canvas", "theme");
+  const idLiteral = /["'](maquette|glass|tabletop|terrain)["']/;
+  for (const file of fs.readdirSync(srcDir, { recursive: true }).map(String)) {
+    if (!file.endsWith(".ts") || file.endsWith(".test.ts") || file.startsWith(themeDir)) continue;
+    const match = fs.readFileSync(path.join(srcDir, file), "utf8").match(idLiteral);
+    assert.equal(match, null, `${file} names theme ${match?.[1]}; use the canvas theme registry or a FrameTheme`);
+  }
 });
 
 test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), and System Tray Management & Wake Menu", async () => {

@@ -12,13 +12,14 @@ import type {
   WorldWhatIfChipHitBox,
 } from "../canvasTypes.ts";
 import { computeNodeAnimPhase } from "../drawPrimitives.ts";
+import { type FrameTheme, sdfWorldInputs } from "../theme/frameTheme.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
 import type { SandboxTerritoryLayout3D } from "./territories3d.ts";
 
 /** Builds the SDF slab and sculpture inputs, then renders the backdrop and territory slab passes. */
 export function renderSandboxGpuBase3D(
   ctx: CanvasRenderingContext2D,
-  theme: string,
+  frame: FrameTheme,
   animTick: number,
   viewportW: number,
   viewportH: number,
@@ -108,9 +109,7 @@ export function renderSandboxGpuBase3D(
     panX: wb.panX,
     panY: wb.panY,
     zoom: wb.zoom,
-    theme,
-    prevTheme: wb.themeTransitionFrom,
-    themeMix: wb.themeTransitionMix,
+    ...sdfWorldInputs(frame),
     rig,
     animTick,
     slabs: sdfSlabs,

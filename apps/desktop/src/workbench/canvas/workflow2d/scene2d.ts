@@ -18,10 +18,11 @@ import {
 } from "../../layout/projectLayout.ts";
 import { getCustomNodePosKey } from "../customPositions.ts";
 import { resolveNodeDetailCardTier } from "../detailCard/detailCardModel.ts";
-import { lerpHexColor, statusAccentColor } from "../drawPrimitives.ts";
+import { statusAccentColor } from "../drawPrimitives.ts";
 import { computeSceneNodeWeights } from "../edgeStyling.ts";
 import { computeActiveSpotlightSet } from "../nodeRenderModel.ts";
 import { stepNodeTemporalTransition } from "../nodeTemporal.ts";
+import type { FrameTheme } from "../theme/frameTheme.ts";
 
 /** Builds this frame's 2D scene: territories, scope, selection, filtered nodes/edges and weights. */
 export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
@@ -260,7 +261,7 @@ export type WorkflowScene2D = ReturnType<typeof prepareWorkflowScene2D>;
 
 /** Places every node card inside its territory (fills `nodeWorkflowCoords` and territory bounds). */
 export function placeWorkflowNodes2D(
-  theme: string,
+  frame: FrameTheme,
   activelyDraggedNodeId: string | null,
   activelyDraggedTerritoryId: string | null,
   scene: WorkflowScene2D,
@@ -311,14 +312,7 @@ export function placeWorkflowNodes2D(
 
     const cleanId = n.node_id.replace(/^#/, "");
     const branchFocus = computeNodeBranchFocusProfile(cleanId, n.branch_id, branchFocusCtx);
-    const targetAccentHex =
-      wb.themeTransitionMix < 0.999 && wb.themeTransitionFrom !== theme
-        ? lerpHexColor(
-            statusAccentColor(effectiveStatus, n.branch_id, wb.themeTransitionFrom),
-            statusAccentColor(effectiveStatus, n.branch_id, theme),
-            wb.themeTransitionMix,
-          )
-        : statusAccentColor(effectiveStatus, n.branch_id, theme);
+    const targetAccentHex = statusAccentColor(effectiveStatus, n.branch_id, frame.blend("accent.primary"));
     const temporalKey = `${cleanId}::${n.branch_id}`;
     const temporalState = stepNodeTemporalTransition(
       wb.nodeTemporalStateMap.get(temporalKey),

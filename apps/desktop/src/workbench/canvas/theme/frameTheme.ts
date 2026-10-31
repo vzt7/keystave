@@ -1,0 +1,77 @@
+// Per-frame canvas theme: the render passes read colors and module choices from here, never a theme id.
+import type { SdfWorldId } from "../../../sdfStudioRenderer.ts";
+import { wb } from "../../core/state.ts";
+import { lerpHexColor } from "./themeColor.ts";
+import { DEFAULT_CANVAS_THEME_ID, getCanvasTheme } from "./themeRegistry.ts";
+import type { BlendableColorToken, CanvasThemeManifest } from "./themeTypes.ts";
+
+export interface FrameTheme {
+  /** The active theme. */
+  readonly theme: CanvasThemeManifest;
+  /** The theme the last switch started from; it stops showing once `mix` reaches 1. */
+  readonly previous: CanvasThemeManifest;
+  /** Switch progress from `previous` to `theme`, `1` once settled. */
+  readonly mix: number;
+  /** A color token cross-faded from `previous` to `theme` (smoothstep). */
+  blend(token: BlendableColorToken): string;
+}
+
+export function resolveFrameTheme(
+  activeId: string | null | undefined,
+  previousId: string | null | undefined,
+  mix: number,
+): FrameTheme {
+  const theme = getCanvasTheme(activeId);
+  const previous = getCanvasTheme(previousId);
+  const blended = new Map<BlendableColorToken, string>();
+  return {
+    theme,
+    previous,
+    mix,
+    blend(token) {
+      let value = blended.get(token);
+      if (value === undefined) {
+        value = lerpHexColor(previous.tokens[token], theme.tokens[token], mix);
+        blended.set(token, value);
+      }
+      return value;
+    },
+  };
+}
+
+/** Whether a module slot is mid cross-dissolve (the previous theme uses a different module there). */
+export function isModuleTransitioning(
+  frame: FrameTheme,
+  slot: keyof CanvasThemeManifest["modules"],
+): boolean {
+  return frame.mix < 0.999 && frame.previous.modules[slot] !== frame.theme.modules[slot];
+}
+
+/** The SDF world fields of an `SdfStudioSceneInput` for this frame. */
+export function sdfWorldInputs(frame: FrameTheme): {
+  world: SdfWorldId;
+  prevWorld: SdfWorldId;
+  worldMix: number;
+} {
+  return {
+    world: frame.theme.modules.sdfWorld,
+    prevWorld: frame.previous.modules.sdfWorld,
+    worldMix: frame.mix,
+  };
+}
+
+let transitionTargetId = DEFAULT_CANVAS_THEME_ID;
+
+/** Advances the theme cross-dissolve towards `targetId` by `dt` seconds and returns this frame's theme. */
+export function stepFrameTheme(targetId: string, dt: number): FrameTheme {
+  if (targetId !== transitionTargetId) {
+    wb.themeTransitionFrom = wb.themeTransitionMix < 0.5 ? wb.themeTransitionFrom : transitionTargetId;
+    transitionTargetId = targetId;
+    wb.themeTransitionMix = 0.0;
+  }
+  if (wb.themeTransitionMix < 1.0) {
+    const safeDt = Number.isFinite(dt) ? Math.min(0.08, Math.max(0.008, dt)) : 0.016;
+    wb.themeTransitionMix = Math.min(1.0, wb.themeTransitionMix + safeDt * 2.25);
+  }
+  return resolveFrameTheme(transitionTargetId, wb.themeTransitionFrom, wb.themeTransitionMix);
+}

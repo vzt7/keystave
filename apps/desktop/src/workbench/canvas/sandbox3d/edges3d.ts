@@ -17,6 +17,7 @@ import {
   sampleEdgeParticleWeightAtT,
 } from "../edgeStyling.ts";
 import type { SandboxGpuPass3D } from "./gpuScene3d.ts";
+import type { FrameTheme } from "../theme/frameTheme.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
 
 /** Draws the dashed counterfactual plinth rings under `what-if/*` sculptures. */
@@ -205,7 +206,7 @@ export type SandboxEdgeRoutes3D = ReturnType<typeof routeSandboxEdges3D>;
 export function drawSandboxEdges3D(
   snap: RuntimeSnapshot,
   ctx: CanvasRenderingContext2D,
-  theme: string,
+  frame: FrameTheme,
   animTick: number,
   scene: SandboxScene3D,
   edgeRoutes: SandboxEdgeRoutes3D,
@@ -232,9 +233,7 @@ export function drawSandboxEdges3D(
     const { smoothHighlight, smoothParticle, edgeTemporalPresence, fadeProfile } = edgeProfile;
 
     const edgeColors = resolveEdgeEndpointColors({
-      theme,
-      prevTheme: wb.themeTransitionFrom,
-      themeMix: wb.themeTransitionMix,
+      mainlineAccentHex: frame.blend("accent.primary"),
       isDimmed: isEdgeOutsideActiveFile,
       isNeg,
       isWhatIf,

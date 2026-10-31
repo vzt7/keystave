@@ -1,6 +1,7 @@
 export type ViewportDimension = "2d" | "2.5d" | "3d";
 
-export type VisualThemeId = "maquette" | "glass" | "tabletop" | "terrain";
+/** A canvas theme id; the HUD resolves it through `workbench/canvas/theme/themeRegistry.ts`. */
+export type VisualThemeId = string;
 
 export interface FrameRenderTelemetry {
   frame_time_micros: number;

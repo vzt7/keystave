@@ -105,6 +105,12 @@ export {
   resetCustomDraggedPositions,
   type TerritoryDragSnapshot,
 } from "./workbench/canvas/customPositions.ts";
+export {
+  buildDimensionMorphPlan,
+  PLAN_VIEW_PITCH,
+  resolveDimensionMorphCamera,
+  type DimensionMorphPlan,
+} from "./workbench/canvas/dimensionMorph.ts";
 export { prewarmInactiveViewDimension } from "./workbench/canvas/dimensionPrewarm.ts";
 export { statusAccentColor } from "./workbench/canvas/drawPrimitives.ts";
 export {
@@ -186,9 +192,9 @@ export {
   type CanvasNodeSelectionState,
 } from "./workbench/canvas/selection.ts";
 export {
-  computeZoomThroughLayerTransform,
   evaluateViewDimensionTransitionMetrics,
   stepViewDimensionTransition,
+  VIEW_DIMENSION_TRANSITION_SEC,
   type ViewDimensionTransitionState,
 } from "./workbench/canvas/viewDimension.ts";
 export {

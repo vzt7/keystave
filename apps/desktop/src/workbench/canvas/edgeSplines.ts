@@ -7,7 +7,13 @@ import {
   smoothstep01,
 } from "../layout/layoutGeometry.ts";
 import type { PortSide2D } from "../layout/layoutTypes.ts";
-import type { CardObstacleBox2D, EdgeArchState3D, EdgeSplineOffsets2D, SculptureObstacle3D } from "./canvasTypes.ts";
+import type {
+  CardObstacleBox2D,
+  EdgeArchState3D,
+  EdgeSplineOffsets2D,
+  EdgeSplineSolveMemo2D,
+  SculptureObstacle3D,
+} from "./canvasTypes.ts";
 import { evalCubicBezier } from "./drawPrimitives.ts";
 
 /**
@@ -645,4 +651,110 @@ export function computeObstacleAware2DSpline(params: {
     c2x: Math.round(best.c2x * 10) / 10,
     c2y: Math.round(best.c2y * 10) / 10,
   };
+}
+
+type ObstacleAware2DSplineParams = Parameters<typeof computeObstacleAware2DSpline>[0];
+
+// The candidate search moves control points at most ~196px vertically and ~108px past a port
+// horizontally, so obstacles beyond this pad around the endpoints and the solved control hull
+// cannot steer the route.
+const EDGE_ROUTE_WINDOW_PAD_X = 200;
+const EDGE_ROUTE_WINDOW_PAD_Y = 240;
+
+// 0.5px buckets: sub-pixel easing (hover lift tails, layout lerps) does not re-run the solver.
+const quantizeRoutePx = (v: number) => Math.round(v * 2);
+
+/**
+ * Signature of everything `computeObstacleAware2DSpline` routes against: quantized endpoints and
+ * fan offsets, port sides, layout algorithm, and every obstacle inside the edge's routing window
+ * (endpoints plus the solved control hull `ctrl`, padded by the search reach).
+ */
+export function computeEdgeRouteSignature2D(
+  params: ObstacleAware2DSplineParams,
+  ctrl: EdgeSplineSolveMemo2D["ctrl"],
+): string {
+  const { sx, sy, tx, ty } = params;
+  const minX = Math.min(sx, tx, ctrl.c1x, ctrl.c2x) - EDGE_ROUTE_WINDOW_PAD_X;
+  const maxX = Math.max(sx, tx, ctrl.c1x, ctrl.c2x) + EDGE_ROUTE_WINDOW_PAD_X;
+  const minY = Math.min(sy, ty, ctrl.c1y, ctrl.c2y) - EDGE_ROUTE_WINDOW_PAD_Y;
+  const maxY = Math.max(sy, ty, ctrl.c1y, ctrl.c2y) + EDGE_ROUTE_WINDOW_PAD_Y;
+  let h = 0x811c9dc5;
+  const feed = (v: number) => {
+    h = Math.imul(h ^ v, 0x01000193);
+  };
+  const feedBox = (b: CardObstacleBox2D) => {
+    for (let i = 0; i < b.id.length; i++) feed(b.id.charCodeAt(i));
+    feed(quantizeRoutePx(b.x));
+    feed(quantizeRoutePx(b.y));
+    feed(quantizeRoutePx(b.w));
+    feed(quantizeRoutePx(b.h));
+  };
+  let nearbyCount = 0;
+  for (const b of params.obstacles ?? []) {
+    if (b.x + b.w < minX || b.x > maxX || b.y + b.h < minY || b.y > maxY) continue;
+    feedBox(b);
+    nearbyCount++;
+  }
+  if (params.sourceBox) feedBox(params.sourceBox);
+  if (params.targetBox) feedBox(params.targetBox);
+  return [
+    params.sourceId,
+    params.targetId,
+    params.algo ?? "dag_layered",
+    params.sourceSide ?? "right",
+    params.targetSide ?? "left",
+    quantizeRoutePx(sx),
+    quantizeRoutePx(sy),
+    quantizeRoutePx(tx),
+    quantizeRoutePx(ty),
+    quantizeRoutePx(params.outFanOffsetY ?? 0),
+    quantizeRoutePx(params.inFanOffsetY ?? 0),
+    nearbyCount,
+    (h >>> 0).toString(16),
+  ].join("|");
+}
+
+// Solved control points are rounded to 0.1px, so eased offsets within this distance have arrived.
+const EDGE_ROUTE_SETTLE_EPS_PX = 0.1;
+
+function haveOffsetsReachedRoute2D(
+  params: ObstacleAware2DSplineParams,
+  ctrl: EdgeSplineSolveMemo2D["ctrl"],
+): boolean {
+  const prev = params.prevOffsets;
+  if (!prev) return false;
+  return (
+    Math.abs(prev.dC1x - (ctrl.c1x - params.sx)) <= EDGE_ROUTE_SETTLE_EPS_PX &&
+    Math.abs(prev.dC1y - (ctrl.c1y - params.sy)) <= EDGE_ROUTE_SETTLE_EPS_PX &&
+    Math.abs(prev.dC2x - (ctrl.c2x - params.tx)) <= EDGE_ROUTE_SETTLE_EPS_PX &&
+    Math.abs(prev.dC2y - (ctrl.c2y - params.ty)) <= EDGE_ROUTE_SETTLE_EPS_PX
+  );
+}
+
+/**
+ * `computeObstacleAware2DSpline` behind a per-edge memo. The candidate search costs
+ * O(candidates × obstacles) per edge, so once an edge's route is settled it re-runs only when the
+ * routing signature changes, and a settled 2D graph spends no frame time routing. Until then it
+ * re-solves every frame exactly as before: the solver's `prevOffsets` hysteresis can walk the
+ * target over several frames, so a route counts as settled only when the eased offsets have
+ * reached it and solving again from there returns the same control points.
+ */
+export function resolveObstacleAware2DSplineMemoized(
+  memo: EdgeSplineSolveMemo2D | undefined,
+  params: ObstacleAware2DSplineParams,
+): EdgeSplineSolveMemo2D {
+  if (memo?.settled && computeEdgeRouteSignature2D(params, memo.ctrl) === memo.signature) {
+    return memo;
+  }
+  const ctrl = computeObstacleAware2DSpline(params);
+  const signature = computeEdgeRouteSignature2D(params, ctrl);
+  const settled =
+    memo !== undefined &&
+    memo.signature === signature &&
+    memo.ctrl.c1x === ctrl.c1x &&
+    memo.ctrl.c1y === ctrl.c1y &&
+    memo.ctrl.c2x === ctrl.c2x &&
+    memo.ctrl.c2y === ctrl.c2y &&
+    haveOffsetsReachedRoute2D(params, ctrl);
+  return { signature, ctrl, settled };
 }

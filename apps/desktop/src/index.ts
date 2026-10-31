@@ -73,6 +73,8 @@ export {
   segmentIntersectsCardBox2D,
   doesCubicBezierIntersectCardBox2D,
   computeObstacleAware2DSpline,
+  computeEdgeRouteSignature2D,
+  resolveObstacleAware2DSplineMemoized,
   stepEdgeSplineOffsets2D,
   compute3DElevatedArchSpline,
   stepEdgeSplineOffsets3D,

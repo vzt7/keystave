@@ -16,6 +16,7 @@ import type {
   CanvasViewportPersistedState,
   EdgeArchState3D,
   EdgeSplineOffsets2D,
+  EdgeSplineSolveMemo2D,
   NodeTemporalTransitionState,
   WorldCardRelationHitBox,
   WorldNodeHitBox,
@@ -232,6 +233,8 @@ export class WorkbenchState {
   edgeSplineControlCache3D = new Map<string, EdgeArchState3D>();
 
   edgeSplineControlCache2D = new Map<string, EdgeSplineOffsets2D>();
+
+  edgeSplineSolveCache2D = new Map<string, EdgeSplineSolveMemo2D>();
 
   themeTransitionFrom = "maquette";
   themeTransitionMix = 1.0;

@@ -108,8 +108,10 @@ export {
 export { statusAccentColor } from "./workbench/canvas/drawPrimitives.ts";
 export {
   compute3DElevatedArchSpline,
+  computeEdgeRouteSignature2D,
   computeObstacleAware2DSpline,
   doesCubicBezierIntersectCardBox2D,
+  resolveObstacleAware2DSplineMemoized,
   stepEdgeSplineOffsets2D,
   stepEdgeSplineOffsets3D,
 } from "./workbench/canvas/edgeSplines.ts";

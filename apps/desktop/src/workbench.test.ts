@@ -6029,3 +6029,65 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
   assert.deepEqual(wrapTextToLines("", 100, "12px x", 3, measure), []);
   assert.ok(wrapTextToLines("ab ".repeat(40), 60, "12px x", 3, measure).length === 3);
 });
+
+test("2D edge routing memo re-solves only when the edge or a nearby obstacle moves", async () => {
+  const { computeObstacleAware2DSpline, resolveObstacleAware2DSplineMemoized } = await import("./index.ts");
+  const midCard = { id: "mid", x: 420, y: 170, w: 228, h: 82 };
+  const farCard = { id: "far", x: 2400, y: 1800, w: 228, h: 82 };
+  const params = {
+    sourceId: "a",
+    targetId: "b",
+    sx: 200,
+    sy: 210,
+    tx: 900,
+    ty: 210,
+    algo: "dag_layered" as const,
+    obstacles: [midCard, farCard],
+  };
+
+  // First solve matches the unmemoized solver exactly and is not settled yet
+  const first = resolveObstacleAware2DSplineMemoized(undefined, params);
+  assert.deepEqual(first.ctrl, computeObstacleAware2DSpline(params));
+  assert.equal(first.settled, false);
+
+  // While the eased offsets are still travelling, every frame re-solves (hysteresis may walk the target)
+  const travelling = { ...params, prevOffsets: { dC1x: 40, dC1y: 0, dC2x: -40, dC2y: 0 } };
+  const midFlight = resolveObstacleAware2DSplineMemoized(first, travelling);
+  assert.notStrictEqual(midFlight, first);
+  assert.equal(midFlight.settled, false);
+
+  // Once the offsets reach the route and re-solving returns it again, the route is settled
+  const arrived = {
+    ...params,
+    prevOffsets: {
+      dC1x: first.ctrl.c1x - params.sx,
+      dC1y: first.ctrl.c1y - params.sy,
+      dC2x: first.ctrl.c2x - params.tx,
+      dC2y: first.ctrl.c2y - params.ty,
+    },
+  };
+  const settled = resolveObstacleAware2DSplineMemoized(first, arrived);
+  assert.deepEqual(settled.ctrl, first.ctrl);
+  assert.equal(settled.settled, true);
+
+  // A settled route is reused as-is, including through sub-0.5px easing tails
+  assert.strictEqual(resolveObstacleAware2DSplineMemoized(settled, arrived), settled);
+  assert.strictEqual(resolveObstacleAware2DSplineMemoized(settled, { ...arrived, sy: 210.1 }), settled);
+
+  // An obstacle moving outside the edge's routing window does not re-route it
+  const farMoved = { ...arrived, obstacles: [midCard, { ...farCard, y: 1900 }] };
+  assert.strictEqual(resolveObstacleAware2DSplineMemoized(settled, farMoved), settled);
+
+  // Moving an endpoint, a nearby card, a card into the window, or the layout re-solves to the fresh route
+  for (const changed of [
+    { ...arrived, ty: 260 },
+    { ...arrived, obstacles: [{ ...midCard, y: 240 }, farCard] },
+    { ...arrived, obstacles: [midCard, { ...farCard, x: 560, y: 300 }] },
+    { ...arrived, algo: "radial_hub" as const },
+  ]) {
+    const next = resolveObstacleAware2DSplineMemoized(settled, changed);
+    assert.notStrictEqual(next, settled);
+    assert.equal(next.settled, false);
+    assert.deepEqual(next.ctrl, computeObstacleAware2DSpline(changed));
+  }
+});

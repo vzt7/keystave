@@ -7,7 +7,7 @@ import { resolveAdaptive2DEdgePorts } from "../../layout/layoutGeometry.ts";
 import type { AdaptiveEdgePortPair2D } from "../../layout/layoutTypes.ts";
 import type { CardObstacleBox2D } from "../canvasTypes.ts";
 import { drawRoundedRect, evalCubicBezier, lerpHexColor } from "../drawPrimitives.ts";
-import { computeObstacleAware2DSpline, stepEdgeSplineOffsets2D } from "../edgeSplines.ts";
+import { resolveObstacleAware2DSplineMemoized, stepEdgeSplineOffsets2D } from "../edgeSplines.ts";
 import {
   type CanvasEdgeHighlightProfileResult,
   computeEdgeWeightSalience,
@@ -329,7 +329,7 @@ export function drawWorkflowEdges2D(
 
     const ctrlCacheKey = `${snap.active_project_id ?? "default"}::${edgeKey}`;
     const prevOffsets = wb.edgeSplineControlCache2D.get(ctrlCacheKey);
-    const targetCtrl = computeObstacleAware2DSpline({
+    const solveMemo = resolveObstacleAware2DSplineMemoized(wb.edgeSplineSolveCache2D.get(ctrlCacheKey), {
       sourceId: sClean,
       targetId: tClean,
       sx,
@@ -344,10 +344,11 @@ export function drawWorkflowEdges2D(
       inFanOffsetY: inFanOffsetMap.get(fanEdgeId) ?? 0,
       prevOffsets,
     });
+    wb.edgeSplineSolveCache2D.set(ctrlCacheKey, solveMemo);
     const smoothedCtrl = stepEdgeSplineOffsets2D(
       prevOffsets,
       { sx, sy, tx, ty },
-      targetCtrl,
+      solveMemo.ctrl,
       wb.lastFrameDt,
     );
     const { c1x, c1y, c2x, c2y } = smoothedCtrl;

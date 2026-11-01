@@ -4097,6 +4097,171 @@
     padding: 0 2px;
   }
 
+  /* ── Canvas theme gallery & customize panel (`workbench/settings/themeSettings.ts`) ── */
+  .ks-theme-gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+    gap: 8px;
+    padding: 4px 2px 12px;
+  }
+  .ks-theme-gallery-custom {
+    display: contents;
+  }
+  .ks-theme-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 7px 7px 8px;
+    border: 1px solid #1e1e26;
+    border-radius: 8px;
+    background: #060608;
+    color: #d4d4df;
+    font-family: var(--font-sans);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.16s ease, color 0.16s ease;
+  }
+  .ks-theme-card:hover {
+    border-color: #363430;
+    color: #f4f4f8;
+  }
+  .ks-theme-card.active {
+    border-color: #4a4843;
+    color: #f4f4f8;
+  }
+  .ks-theme-card-swatch {
+    position: relative;
+    display: block;
+    height: 34px;
+    border-radius: 5px;
+    border: 1px solid #1c1c23;
+    background: var(--theme-ground, #070b17);
+    overflow: hidden;
+  }
+  .ks-theme-card-swatch i {
+    position: absolute;
+    display: block;
+  }
+  .ks-theme-card-swatch [data-swatch="card"] {
+    left: 8px;
+    right: 26px;
+    top: 8px;
+    bottom: 8px;
+    border-radius: 3px;
+    background: var(--theme-card, #0f1320);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .ks-theme-card-swatch [data-swatch="accent"] {
+    right: 9px;
+    top: 50%;
+    width: 9px;
+    height: 9px;
+    margin-top: -4.5px;
+    border-radius: 50%;
+    background: var(--theme-accent, #5ab8f5);
+  }
+  .ks-theme-card-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .ks-theme-card-meta::before {
+    content: "";
+    flex: none;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: transparent;
+    border: 1px solid #4a4843;
+  }
+  .ks-theme-card.active .ks-theme-card-meta::before {
+    background: var(--theme-accent, #5ab8f5);
+    border-color: transparent;
+  }
+  .ks-theme-card-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12.5px;
+    font-weight: 550;
+  }
+  .ks-theme-card-tag {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+    color: #6c6a64;
+  }
+  .ks-theme-customize {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 2px 4px;
+    border-top: 1px solid #1c1c23;
+  }
+  .ks-theme-customize-head {
+    display: flex;
+    flex-direction: column;
+    gap: 3.5px;
+  }
+  .ks-theme-customize-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px 12px;
+  }
+  .ks-theme-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+    font-size: 12px;
+    color: #9696a3;
+  }
+  .ks-theme-field input[type="text"] {
+    width: 100%;
+    box-sizing: border-box;
+    background: #060608;
+    color: #f4f4f8;
+    border: 1px solid #1e1e26;
+    border-radius: 8px;
+    padding: 8.5px 11px;
+    font-size: 13px;
+    font-family: var(--font-sans);
+    outline: none;
+  }
+  .ks-theme-field input[type="text"]:focus-visible {
+    border-color: #363430;
+  }
+  .ks-theme-field input[type="color"] {
+    width: 100%;
+    height: 36px;
+    box-sizing: border-box;
+    padding: 3px;
+    background: #060608;
+    border: 1px solid #1e1e26;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .ks-theme-customize-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+  }
+  .ks-theme-customize-status {
+    margin-right: auto;
+    min-width: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: #9696a3;
+  }
+  .ks-theme-customize-status[data-tone="error"] {
+    color: #fda4af;
+  }
+
   /* ── BYOK Tab: 1. Flat Master Switch & Status Strip ── */
   .ks-byok-effective-strip {
     display: flex;
@@ -9400,6 +9565,57 @@
                 <option value="standard" data-i18n="settings.padStandard">适中</option>
                 <option value="compact" data-i18n="settings.padCompact">紧凑</option>
               </select>
+            </div>
+          </div>
+
+          <div class="ks-settings-group" id="settings-canvas-theme-group">
+            <div class="ks-settings-group-title" data-i18n="settings.groupCanvasTheme">画布主题</div>
+            <div class="ks-theme-gallery" id="canvas-theme-gallery" role="group" aria-label="Canvas themes">
+              <button type="button" class="ks-theme-card" data-theme-card="cosmos">
+                <span class="ks-theme-card-swatch" aria-hidden="true"><i data-swatch="card"></i><i data-swatch="accent"></i></span>
+                <span class="ks-theme-card-meta"><span class="ks-theme-card-name" data-i18n="theme.cosmos">深空星图</span></span>
+              </button>
+              <button type="button" class="ks-theme-card" data-theme-card="sky">
+                <span class="ks-theme-card-swatch" aria-hidden="true"><i data-swatch="card"></i><i data-swatch="accent"></i></span>
+                <span class="ks-theme-card-meta"><span class="ks-theme-card-name" data-i18n="theme.sky">天空浮岛</span></span>
+              </button>
+              <button type="button" class="ks-theme-card" data-theme-card="metropolis">
+                <span class="ks-theme-card-swatch" aria-hidden="true"><i data-swatch="card"></i><i data-swatch="accent"></i></span>
+                <span class="ks-theme-card-meta"><span class="ks-theme-card-name" data-i18n="theme.metropolis">赛博夜城</span></span>
+              </button>
+              <button type="button" class="ks-theme-card" data-theme-card="oasis">
+                <span class="ks-theme-card-swatch" aria-hidden="true"><i data-swatch="card"></i><i data-swatch="accent"></i></span>
+                <span class="ks-theme-card-meta"><span class="ks-theme-card-name" data-i18n="theme.oasis">纪念碑绿洲</span></span>
+              </button>
+              <button type="button" class="ks-theme-card" data-theme-card="studio">
+                <span class="ks-theme-card-swatch" aria-hidden="true"><i data-swatch="card"></i><i data-swatch="accent"></i></span>
+                <span class="ks-theme-card-meta"><span class="ks-theme-card-name" data-i18n="theme.studio">石墨工作台</span></span>
+              </button>
+              <div class="ks-theme-gallery-custom" id="canvas-theme-gallery-custom"></div>
+            </div>
+            <div class="ks-theme-customize" id="canvas-theme-customize">
+              <div class="ks-theme-customize-head">
+                <span class="ks-settings-title" data-i18n="themeCustom.title">自定义主题</span>
+                <span class="ks-settings-desc" data-i18n="themeCustom.desc">以一个主题为基础修改颜色与模块，保存为 .keystave/themes/ 下的主题文件并立即应用</span>
+              </div>
+              <div class="ks-theme-customize-grid">
+                <label class="ks-theme-field"><span data-i18n="themeCustom.base">基于主题</span><select id="theme-custom-base"></select></label>
+                <label class="ks-theme-field"><span data-i18n="themeCustom.name">名称</span><input type="text" id="theme-custom-name" maxlength="40" autocomplete="off" data-i18n-placeholder="themeCustom.namePlaceholder" placeholder="我的主题"></label>
+                <label class="ks-theme-field"><span data-i18n="themeCustom.id">文件 ID</span><input type="text" id="theme-custom-id" maxlength="40" autocomplete="off" spellcheck="false" placeholder="my-theme"></label>
+                <label class="ks-theme-field"><span data-i18n="themeCustom.accent">强调色</span><input type="color" id="theme-custom-accent" data-theme-token="accent.primary" value="#5ab8f5"></label>
+                <label class="ks-theme-field"><span data-i18n="themeCustom.ground">底色</span><input type="color" id="theme-custom-ground" data-theme-token="canvas.ground" value="#070b17"></label>
+                <label class="ks-theme-field"><span data-i18n="themeCustom.card">卡片底色</span><input type="color" id="theme-custom-card" data-theme-token="surface.card" value="#0f1320"></label>
+                <label class="ks-theme-field"><span data-i18n="themeCustom.moduleBackdrop">3D 地面</span><select id="theme-custom-backdrop3d" data-theme-module="backdrop3d"></select></label>
+                <label class="ks-theme-field"><span data-i18n="themeCustom.moduleTerritory">3D 基座</span><select id="theme-custom-territory3d" data-theme-module="territory3d"></select></label>
+                <label class="ks-theme-field"><span data-i18n="themeCustom.moduleSculpture">3D 节点造型</span><select id="theme-custom-sculpture3d" data-theme-module="sculpture3d"></select></label>
+                <label class="ks-theme-field"><span data-i18n="themeCustom.moduleEdge">连线样式</span><select id="theme-custom-edge" data-theme-module="edge"></select></label>
+                <label class="ks-theme-field"><span data-i18n="themeCustom.moduleProps">角落装饰</span><select id="theme-custom-territory-props" data-theme-module="territory_props"></select></label>
+                <label class="ks-theme-field"><span data-i18n="themeCustom.moduleMesh">无 WebGL 时的节点</span><select id="theme-custom-mesh-family" data-theme-module="mesh_family"></select></label>
+              </div>
+              <div class="ks-theme-customize-actions">
+                <span class="ks-theme-customize-status" id="theme-custom-status" role="status" aria-live="polite"></span>
+                <button type="button" class="ks-btn" id="theme-custom-save"><span data-i18n="themeCustom.save">保存并应用</span></button>
+              </div>
             </div>
           </div>
         </div>

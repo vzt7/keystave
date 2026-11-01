@@ -147,13 +147,18 @@ async fn dispatch_ipc<R: Runtime>(
     let bridge = Arc::clone(&state.bridge);
     let payload = payload.unwrap_or_else(|| json!({}));
     let (cmd, args) = (command.clone(), payload.clone());
-    let snapshot = tauri::async_runtime::spawn_blocking(move || {
+    let (snapshot, error) = tauri::async_runtime::spawn_blocking(move || {
         // Like the former `/api/ipc` route, a failed command still answers with the current
-        // snapshot so the HUD re-syncs; the failure is logged host-side.
-        if let Err(err) = bridge.dispatch_ipc_command(&cmd, args) {
+        // snapshot so the HUD re-syncs; the failure is logged host-side and sent along as
+        // `{ snapshot, error }` for callers that report it (`callIpcResult`).
+        let error = bridge.dispatch_ipc_command(&cmd, args).err().map(|err| {
             eprintln!("[keystave] ipc command '{cmd}' failed: {err:#}");
-        }
-        bridge.dispatch_ipc_command("snapshot_state", json!({}))
+            format!("{err:#}")
+        });
+        (
+            bridge.dispatch_ipc_command("snapshot_state", json!({})),
+            error,
+        )
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -176,7 +181,11 @@ async fn dispatch_ipc<R: Runtime>(
         "snapshot_state" => {}
         _ => request_tray_refresh(app),
     }
-    snapshot.map_err(|e| e.to_string())
+    let snapshot = snapshot.map_err(|e| e.to_string())?;
+    Ok(match error {
+        Some(error) => json!({ "snapshot": snapshot, "error": error }),
+        None => snapshot,
+    })
 }
 
 /// Relays a BYOK LLM request through the host so the stored API key never enters the webview.

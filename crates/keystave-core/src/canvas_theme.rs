@@ -16,6 +16,9 @@ use serde::{Deserialize, Serialize};
 use crate::templates;
 
 mod color;
+mod save;
+
+pub use save::{save_vault_theme, CanvasThemeDraft};
 
 use color::{
     auto_branch_hues, contrast_ratio, delta_e, hue_degrees, hue_gap, mix_hex, oklab, oklch_hex, Lab,

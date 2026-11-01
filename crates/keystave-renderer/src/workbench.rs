@@ -5,9 +5,10 @@ use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
 use keystave_core::{
-    handle_rpc_value, themes_dir_signature, BranchWhatIfRequest, CanvasThemeCatalog,
-    InvalidateRequest, OverviewResponse, RouterSection, SceneLayout, StructurerRouter,
-    UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
+    handle_rpc_value, save_vault_theme, themes_dir_signature, BranchWhatIfRequest,
+    CanvasThemeCatalog, CanvasThemeDraft, InvalidateRequest, OverviewResponse, RouterSection,
+    SceneLayout, StructurerRouter, UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault,
+    ViewportDimension,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -382,6 +383,19 @@ impl WorkbenchController {
             total_frame_micros,
             frame,
         })
+    }
+
+    /// IPC: `save_canvas_theme({ theme: CanvasThemeDraft })`
+    ///
+    /// Writes the theme to `.keystave/themes/<id>.yml` in the primary root, reloads the catalog and
+    /// switches to the saved theme. A rejected theme writes nothing and keeps the current one.
+    pub fn save_canvas_theme(&mut self, draft: &CanvasThemeDraft) -> Result<ThemeSwitchTelemetry> {
+        save_vault_theme(&self.primary_root, draft)
+            .map_err(|message| anyhow::anyhow!("theme `{}` was not saved: {message}", draft.id))?;
+        // Reload even if the file's size and modification time look unchanged.
+        self.canvas_themes_signature.clear();
+        self.refresh_canvas_themes();
+        self.set_visual_theme(&draft.id)
     }
 
     /// IPC 5: `set_active_branch({ branch_id: string, show_what_if_overlay: boolean })`

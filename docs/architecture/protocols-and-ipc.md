@@ -54,7 +54,7 @@ All `rel_path` arguments are relative to the active project's Vault root (`cases
 | `set_viewport_dimension` | `{ dimension: '2d' \| '2.5d' \| '3d' }` | Updates viewport dimension state |
 | `set_scrubber_timestamp` | `{ timestamp: string \| null }` | Sets historical scrubber timestamp (`null` = `LIVE`) |
 | `highlight_entity_thread`| `{ entity_name: string \| null }` | Toggles `@entity` trajectory highlight |
-| `set_visual_theme` | `{ theme_id: string }` | Switches the canvas theme to any id in the snapshot's `canvas_theme_catalog` (built-ins `maquette`, `glass`, `tabletop`, `terrain`, plus vault themes) and rejects an unknown id; a changed theme is stored as `[vault] default_theme` in the primary root's `config.toml`, so it survives restarts and project switches |
+| `set_visual_theme` | `{ theme_id: string }` | Switches the canvas theme to any id in the snapshot's `canvas_theme_catalog` (built-ins `cosmos`, `sky`, `metropolis`, `oasis`, `studio`, plus vault themes) and rejects an unknown id; the former ids `maquette`, `glass`, `tabletop`, `terrain` select the renamed themes, and the reply's `theme_id` is the current id; a changed theme is stored as `[vault] default_theme` in the primary root's `config.toml`, so it survives restarts and project switches |
 | `set_active_branch` | `{ branch_id: string, compare_with_main: boolean }` | Switches `main` or `what-if/*` branch |
 | `submit_cmd_k_dump` | `{ case_id?: string, raw_text: string }` | Parses natural language and weaves structured nodes into `.md` |
 | `distill_principle` | `{ title: string, content: string, linked_nodes?: string[] }` | Appends principle to `principles/core-principles.md` with `-> links:` edges |

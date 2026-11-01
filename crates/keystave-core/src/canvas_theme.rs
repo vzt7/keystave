@@ -15,6 +15,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::templates;
 
+mod color;
+
+use color::{
+    auto_branch_hues, contrast_ratio, delta_e, hue_degrees, hue_gap, mix_hex, oklab, oklch_hex, Lab,
+};
+
 pub const CANVAS_THEME_SCHEMA: u32 = 1;
 pub const DEFAULT_CANVAS_THEME_ID: &str = "cosmos";
 
@@ -43,8 +49,22 @@ const THEME_ID_ALIASES: [(&str, &str); 4] = [
 const STATUS_COLORS: [(&str, &str); 2] = [("falsified", "#F43F5E"), ("stale", "#F59E0B")];
 const MIN_ACCENT_STATUS_DELTA_E: f64 = 0.15;
 const MIN_ACCENT_STATUS_HUE_GAP: f64 = 30.0;
-/// Below this OKLCH chroma a color has no meaningful hue, so only the ΔE rule applies.
-const MIN_CHROMA_FOR_HUE: f64 = 0.04;
+
+/// What-if branch colors (§6.2, §6.3): each accent keeps away from the statuses, the principle tier
+/// and the mainline accent, and from the other branches.
+const BRANCH_PALETTE_SIZE: usize = 6;
+const MIN_BRANCH_DELTA_E: f64 = 0.07;
+const MIN_BRANCH_HUE_GAP: f64 = 30.0;
+const MIN_BRANCH_PAIR_DELTA_E: f64 = 0.05;
+/// OKLCH `(lightness, chroma)` of an auto branch accent and of the text and card tints derived from
+/// every branch accent's hue.
+const BRANCH_ACCENT_LC: (f64, f64) = (0.74, 0.14);
+const BRANCH_TEXT_LC: (f64, f64) = (0.92, 0.05);
+const BRANCH_SURFACE_LC: (f64, f64) = (0.20, 0.03);
+const BRANCH_HEADER_LC: (f64, f64) = (0.24, 0.035);
+
+/// Minimum WCAG contrast of card text on `surface.card` (§6.2).
+const MIN_INK_CONTRAST: [(&str, f64); 2] = [("ink.body", 7.0), ("ink.muted", 4.5)];
 
 const MAX_EXTENDS_DEPTH: usize = 4;
 const MAX_ID_CHARS: usize = 40;
@@ -58,9 +78,11 @@ enum TokenKind {
     Color,
     /// `null` or a [`TokenKind::Color`].
     OptionalColor,
+    /// `auto`, or 6 hex colors separated by spaces or commas (normalized to `#RRGGBB` joined by spaces).
+    Palette,
 }
 
-const TOKEN_KINDS: [(&str, TokenKind); 13] = [
+const TOKEN_KINDS: [(&str, TokenKind); 19] = [
     ("canvas.ground", TokenKind::Hex),
     ("canvas.grid", TokenKind::Hex),
     ("accent.primary", TokenKind::Hex),
@@ -74,6 +96,23 @@ const TOKEN_KINDS: [(&str, TokenKind); 13] = [
     ("surface.cardRaised", TokenKind::Hex),
     ("caption.pillFill", TokenKind::Color),
     ("caption.pillStroke", TokenKind::OptionalColor),
+    ("tier.principle", TokenKind::Hex),
+    ("ink.primary", TokenKind::Hex),
+    ("ink.body", TokenKind::Hex),
+    ("ink.muted", TokenKind::Hex),
+    ("ink.faint", TokenKind::Hex),
+    ("branch.palette", TokenKind::Palette),
+];
+
+/// The shared base every theme starts from (§7.1): the principle tier, the card ink ladder from
+/// `DESIGN.md`, and the auto branch palette. A theme file or its `extends` chain may override them.
+const SHARED_TOKEN_DEFAULTS: [(&str, &str); 6] = [
+    ("tier.principle", "#D9C38C"),
+    ("ink.primary", "#FAF9F5"),
+    ("ink.body", "#D4D2CA"),
+    ("ink.muted", "#A09D96"),
+    ("ink.faint", "#6C6A64"),
+    ("branch.palette", "auto"),
 ];
 
 /// Tokens added after schema 1 shipped, filled from older tokens when a file (or its `extends`
@@ -130,6 +169,15 @@ pub struct CanvasThemeModules {
     pub territory_props: String,
 }
 
+/// One what-if branch color set: the accent plus text and card tints at the accent's hue.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CanvasThemeBranchSwatch {
+    pub accent: String,
+    pub text: String,
+    pub surface_tint: String,
+    pub header_tint: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CanvasThemeFx {
     pub bloom: f32,
@@ -149,6 +197,8 @@ pub struct ResolvedCanvasTheme {
     pub tokens: BTreeMap<String, Option<String>>,
     pub modules: CanvasThemeModules,
     pub fx: CanvasThemeFx,
+    /// The what-if branch colors resolved from `branch.palette`, in assignment order.
+    pub branch_palette: Vec<CanvasThemeBranchSwatch>,
 }
 
 impl ResolvedCanvasTheme {
@@ -734,6 +784,11 @@ fn resolve_layer(
         modules.extend(ancestor.modules.clone());
         fx.extend(ancestor.fx.clone());
     }
+    for (key, value) in SHARED_TOKEN_DEFAULTS {
+        tokens
+            .entry(key.to_string())
+            .or_insert_with(|| Some(value.to_string()));
+    }
     for (key, from, towards, amount) in DERIVED_TOKENS {
         if tokens.contains_key(key) {
             continue;
@@ -778,6 +833,8 @@ fn resolve_layer(
         .and_then(|value| value.as_deref())
         .unwrap_or_default();
     check_accent_separation(accent)?;
+    check_ink_contrast(&tokens)?;
+    let branch_palette = resolve_branch_palette(&tokens)?;
 
     let module = |slot: &str| modules.get(slot).cloned().unwrap_or_default();
     Ok(ResolvedCanvasTheme {
@@ -805,6 +862,7 @@ fn resolve_layer(
             bloom: fx.get("bloom").copied().unwrap_or_default(),
             dof: fx.get("dof").copied().unwrap_or_default(),
         },
+        branch_palette,
     })
 }
 
@@ -870,15 +928,31 @@ fn check_token(
         TokenKind::Color | TokenKind::OptionalColor => {
             normalize_hex(text, true).or_else(|| check_rgb_function(text))
         }
+        TokenKind::Palette => normalize_palette(text),
     };
     normalized.map(Some).ok_or_else(|| {
-        let expected = if kind == TokenKind::Hex {
-            "`#RGB` or `#RRGGBB`"
-        } else {
-            "a hex color or a numeric `rgb()` / `rgba()`"
+        let expected = match kind {
+            TokenKind::Hex => "`#RGB` or `#RRGGBB`".to_string(),
+            TokenKind::Palette => format!("`auto` or {BRANCH_PALETTE_SIZE} hex colors"),
+            TokenKind::Color | TokenKind::OptionalColor => {
+                "a hex color or a numeric `rgb()` / `rgba()`".to_string()
+            }
         };
         format!("token `{key}` must be {expected}, got `{text}`")
     })
+}
+
+/// `auto`, or exactly [`BRANCH_PALETTE_SIZE`] hex colors separated by spaces or commas.
+fn normalize_palette(text: &str) -> Option<String> {
+    if text == "auto" {
+        return Some(text.to_string());
+    }
+    let colors = text
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|part| !part.is_empty())
+        .map(|part| normalize_hex(part, false))
+        .collect::<Option<Vec<_>>>()?;
+    (colors.len() == BRANCH_PALETTE_SIZE).then(|| colors.join(" "))
 }
 
 /// Upper-case `#RRGGBB` (or `#RRGGBBAA` when `allow_alpha`) for a well-formed hex color.
@@ -936,18 +1010,9 @@ fn check_accent_separation(accent_hex: &str) -> Result<(), String> {
         let Some(other) = oklab(status_hex) else {
             continue;
         };
-        let delta_e = ((accent.0 - other.0).powi(2)
-            + (accent.1 - other.1).powi(2)
-            + (accent.2 - other.2).powi(2))
-        .sqrt();
-        let chroma = accent.1.hypot(accent.2);
-        let hue_gap = if chroma > MIN_CHROMA_FOR_HUE {
-            let gap = (hue_degrees(accent) - hue_degrees(other)).abs() % 360.0;
-            gap.min(360.0 - gap)
-        } else {
-            f64::INFINITY
-        };
-        if delta_e < MIN_ACCENT_STATUS_DELTA_E || hue_gap < MIN_ACCENT_STATUS_HUE_GAP {
+        if delta_e(accent, other) < MIN_ACCENT_STATUS_DELTA_E
+            || hue_gap(accent, other) < MIN_ACCENT_STATUS_HUE_GAP
+        {
             return Err(format!(
                 "`accent.primary` {accent_hex} reads too close to the `{status}` status color {status_hex} \
                  (needs ΔE ≥ {MIN_ACCENT_STATUS_DELTA_E} and ≥ {MIN_ACCENT_STATUS_HUE_GAP}° of hue)"
@@ -957,45 +1022,101 @@ fn check_accent_separation(accent_hex: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `base` moved `amount` of the way towards `towards` in sRGB, as `#RRGGBB` (`None` for a non-hex input).
-fn mix_hex(base: &str, towards: &str, amount: f64) -> Option<String> {
-    let (base, towards) = (normalize_hex(base, false)?, normalize_hex(towards, false)?);
-    let channel =
-        |hex: &str, at: usize| f64::from(u8::from_str_radix(&hex[at..at + 2], 16).unwrap_or(0));
-    let mixed: Vec<String> = [1, 3, 5]
-        .iter()
-        .map(|&at| {
-            let value = channel(&base, at) + (channel(&towards, at) - channel(&base, at)) * amount;
-            format!("{:02X}", value.round().clamp(0.0, 255.0) as u8)
-        })
+fn token_value<'a>(tokens: &'a BTreeMap<String, Option<String>>, key: &str) -> &'a str {
+    tokens
+        .get(key)
+        .and_then(|value| value.as_deref())
+        .unwrap_or_default()
+}
+
+/// Keeps card text readable on the theme's card surface (§6.2).
+fn check_ink_contrast(tokens: &BTreeMap<String, Option<String>>) -> Result<(), String> {
+    let card = token_value(tokens, "surface.card");
+    for (ink, min) in MIN_INK_CONTRAST {
+        let ink_hex = token_value(tokens, ink);
+        let ratio = contrast_ratio(ink_hex, card)
+            .ok_or_else(|| format!("token `{ink}` is not a hex color"))?;
+        if ratio < min {
+            return Err(format!(
+                "`{ink}` {ink_hex} on `surface.card` {card} has a contrast of {ratio:.1}:1 (needs ≥ {min}:1)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The branch colors for `branch.palette` (§6.3): `auto` picks hues away from the statuses, the
+/// principle tier and the accent; an explicit list is checked against the same colors. Each accent's
+/// hue then gives its text and card tints.
+fn resolve_branch_palette(
+    tokens: &BTreeMap<String, Option<String>>,
+) -> Result<Vec<CanvasThemeBranchSwatch>, String> {
+    let mut reserved: Vec<(&str, &str)> = STATUS_COLORS.to_vec();
+    reserved.push(("tier.principle", token_value(tokens, "tier.principle")));
+    reserved.push(("accent.primary", token_value(tokens, "accent.primary")));
+    let reserved: Vec<(&str, &str, Lab)> = reserved
+        .into_iter()
+        .filter_map(|(name, hex)| oklab(hex).map(|lab| (name, hex, lab)))
         .collect();
-    Some(format!("#{}", mixed.concat()))
-}
 
-fn hue_degrees((_, a, b): (f64, f64, f64)) -> f64 {
-    (b.atan2(a).to_degrees() + 360.0) % 360.0
-}
-
-/// OKLab of a `#RRGGBB` color.
-fn oklab(hex: &str) -> Option<(f64, f64, f64)> {
-    let digits = normalize_hex(hex, false)?;
-    let channel = |at: usize| -> Option<f64> {
-        let value = f64::from(u8::from_str_radix(&digits[at..at + 2], 16).ok()?) / 255.0;
-        Some(if value <= 0.04045 {
-            value / 12.92
-        } else {
-            ((value + 0.055) / 1.055).powf(2.4)
-        })
+    let accents: Vec<(String, Lab)> = match token_value(tokens, "branch.palette") {
+        "auto" => {
+            let reserved_labs: Vec<Lab> = reserved.iter().map(|(_, _, lab)| *lab).collect();
+            auto_branch_hues(&reserved_labs, BRANCH_PALETTE_SIZE, MIN_BRANCH_HUE_GAP)
+                .into_iter()
+                .map(|hue| oklch_hex(BRANCH_ACCENT_LC.0, BRANCH_ACCENT_LC.1, hue))
+                .filter_map(|hex| oklab(&hex).map(|lab| (hex, lab)))
+                .collect()
+        }
+        list => {
+            let accents: Vec<(String, Lab)> = list
+                .split(' ')
+                .filter_map(|hex| oklab(hex).map(|lab| (hex.to_string(), lab)))
+                .collect();
+            check_branch_accents(&accents, &reserved)?;
+            accents
+        }
     };
-    let (r, g, b) = (channel(1)?, channel(3)?, channel(5)?);
-    let l = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b).cbrt();
-    let m = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();
-    let s = (0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b).cbrt();
-    Some((
-        0.210_454_255_3 * l + 0.793_617_785_0 * m - 0.004_072_046_8 * s,
-        1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s,
-        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s,
-    ))
+    Ok(accents
+        .iter()
+        .map(|(accent, lab)| {
+            let hue = hue_degrees(*lab);
+            let tint = |(lightness, chroma): (f64, f64)| oklch_hex(lightness, chroma, hue);
+            CanvasThemeBranchSwatch {
+                accent: accent.clone(),
+                text: tint(BRANCH_TEXT_LC),
+                surface_tint: tint(BRANCH_SURFACE_LC),
+                header_tint: tint(BRANCH_HEADER_LC),
+            }
+        })
+        .collect())
+}
+
+fn check_branch_accents(
+    accents: &[(String, Lab)],
+    reserved: &[(&str, &str, Lab)],
+) -> Result<(), String> {
+    for (index, (hex, lab)) in accents.iter().enumerate() {
+        for (name, other_hex, other) in reserved {
+            if delta_e(*lab, *other) < MIN_BRANCH_DELTA_E
+                || hue_gap(*lab, *other) < MIN_BRANCH_HUE_GAP
+            {
+                return Err(format!(
+                    "`branch.palette` color {hex} reads too close to `{name}` {other_hex} \
+                     (needs ΔE ≥ {MIN_BRANCH_DELTA_E} and ≥ {MIN_BRANCH_HUE_GAP}° of hue)"
+                ));
+            }
+        }
+        for (other_hex, other) in &accents[index + 1..] {
+            if delta_e(*lab, *other) < MIN_BRANCH_PAIR_DELTA_E {
+                return Err(format!(
+                    "`branch.palette` colors {hex} and {other_hex} are too close to tell apart \
+                     (needs ΔE ≥ {MIN_BRANCH_PAIR_DELTA_E})"
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1158,7 +1279,7 @@ modules:
 
     #[test]
     fn broken_files_are_reported_and_keep_the_builtin() {
-        let cases: [(&str, &str, &str); 12] = [
+        let cases: [(&str, &str, &str); 15] = [
             ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  accent.primary: \"#F5A00C\"\n", "stale"),
             ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  canvas.ground: \"red; background: url(x)\"\n", "must be"),
             ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  caption.pillFill: \"rgba(1, 2, 3, 0.5); x\"\n", "must be"),
@@ -1171,6 +1292,9 @@ modules:
             ("sky", "schema: 1\nid: other\nextends: sky\n", "file name"),
             ("sky", "schema: 1\nid: sky\nextends: sky\nmodules:\n  backdrop3d: \"Cos mos\"\n", "lower-case id"),
             ("sky", "schema: 1\nid: sky\nextends: sky\nmodules:\n  sdf_world: nebula\n", "must be one of"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  branch.palette: \"#F59E0B #3BC693 #00C4D0 #90A3FF #C391EE #E685C3\"\n", "`stale`"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  branch.palette: \"#3BC693 #00C4D0\"\n", "6 hex colors"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  surface.card: \"#8A8A8A\"\n", "contrast"),
         ];
         for (id, body, expected) in cases {
             let tmp = vault_with(&[(&format!("{id}.yml"), body)]);
@@ -1249,6 +1373,83 @@ fx:
         assert_eq!(theme.modules.backdrop3d, "dotgrid");
         assert_eq!(theme.modules.territory3d, "graphite");
         assert_eq!(theme.modules.sculpture3d, "plaster");
+    }
+
+    #[test]
+    fn builtin_branch_palettes_follow_the_auto_rule() {
+        let catalog = CanvasThemeCatalog::builtin();
+        // `docs/modules/canvas-themes.md` §7.3
+        let expected = [
+            (
+                "cosmos",
+                [
+                    "#95BA51", "#3BC693", "#00C4D0", "#90A3FF", "#C391EE", "#E685C3",
+                ],
+            ),
+            (
+                "sky",
+                [
+                    "#9CB84B", "#00C1DE", "#41B6F8", "#81A7FF", "#B098FA", "#D48BDF",
+                ],
+            ),
+            (
+                "metropolis",
+                [
+                    "#7DBF65", "#41C68F", "#00C6BB", "#00C1DE", "#41B6F8", "#DE88D2",
+                ],
+            ),
+            (
+                "oasis",
+                [
+                    "#7DBF65", "#34B8F5", "#71ACFF", "#9D9EFF", "#C192F0", "#DC89D5",
+                ],
+            ),
+            (
+                "studio",
+                [
+                    "#47C58C", "#00C5C8", "#2DB9F3", "#85A6FF", "#BE93F2", "#E486C6",
+                ],
+            ),
+        ];
+        for (id, accents) in expected {
+            let theme = catalog.get(id).expect("theme");
+            assert_eq!(theme.token("branch.palette"), "auto");
+            let got: Vec<&str> = theme
+                .branch_palette
+                .iter()
+                .map(|swatch| swatch.accent.as_str())
+                .collect();
+            assert_eq!(got, accents, "{id}");
+            for swatch in &theme.branch_palette {
+                let ratio = contrast_ratio(&swatch.text, &swatch.surface_tint).expect("hex");
+                assert!(
+                    ratio >= 7.0,
+                    "{id}: branch text on its card tint is {ratio:.1}:1"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_explicit_branch_palette_and_ink_override_the_shared_base() {
+        let tmp = vault_with(&[(
+            "custom.yml",
+            "schema: 1\nid: custom\nextends: cosmos\ntokens:\n  branch.palette: \"#95ba51, #3BC693 #00C4D0 #90A3FF #C391EE #E685C3\"\n  ink.muted: \"#B0ADA6\"\n",
+        )]);
+        let catalog = CanvasThemeCatalog::load(tmp.path());
+        assert!(catalog.diagnostics.is_empty(), "{:?}", catalog.diagnostics);
+        let custom = catalog.get("custom").expect("custom theme");
+        assert_eq!(
+            custom.token("branch.palette"),
+            "#95BA51 #3BC693 #00C4D0 #90A3FF #C391EE #E685C3"
+        );
+        assert_eq!(custom.branch_palette[0].accent, "#95BA51");
+        assert_eq!(custom.token("ink.muted"), "#B0ADA6");
+        assert_eq!(
+            custom.token("tier.principle"),
+            "#D9C38C",
+            "from the shared base"
+        );
     }
 
     #[test]

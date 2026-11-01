@@ -20,6 +20,7 @@ import { hexToRgba } from "../edgeStyling.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../expandedCard.ts";
 import { computeNodeCanvasLayerRank } from "../nodeRenderModel.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
+import type { CanvasThemeTokens } from "../theme/themeTypes.ts";
 import type { WorkflowScene2D } from "./scene2d.ts";
 import type { WorkflowTerritoryPass2D } from "./territories2d.ts";
 
@@ -262,6 +263,7 @@ export function drawWorkflowNodeCards2D(
         cleanId,
         accent,
         headerHex: cardRaisedHex,
+        ink: frame.theme.tokens,
         isOtherDoc,
         pivotBranches,
         decorators: nodeDecorators,
@@ -333,6 +335,8 @@ function drawRestCardContent2D(
     accent: string;
     /** Category band fill of a mainline card (`surface.cardRaised`). */
     headerHex: string;
+    /** The theme's `ink.*` text colors. */
+    ink: Pick<CanvasThemeTokens, "ink.primary" | "ink.body" | "ink.muted">;
     isOtherDoc: boolean;
     pivotBranches: WhatIfBranchDetail[];
     decorators: CanvasNodeDecoratorResult[];
@@ -367,7 +371,7 @@ function drawRestCardContent2D(
   ctx.arc(x + 11.5, y + hdrH * 0.5 + 0.5, 3.3 + item.nodeWeight * 1.1, 0, Math.PI * 2);
   ctx.fill();
 
-  ctx.fillStyle = isOtherDoc ? "#71717A" : "#FAF9F5";
+  ctx.fillStyle = isOtherDoc ? "#71717A" : opts.ink["ink.primary"];
   ctx.font = `600 10.8px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(`#${cleanId}`, x + 20, y + 16);
 
@@ -376,7 +380,7 @@ function drawRestCardContent2D(
     ? "#52525B"
     : nodeBranchToken.isWhatIf
       ? nodeBranchToken.textHex
-      : "#CBD5E1";
+      : opts.ink["ink.body"];
   ctx.font = `500 9.8px "JetBrains Mono", "SF Mono", "PingFang SC", monospace`;
   const activeProjMode2d =
     snap.projects.find((p) => p.project_id === wb.SNAP?.active_project_id)?.mode ?? "decision_os";
@@ -388,14 +392,14 @@ function drawRestCardContent2D(
 
   const dateLabel = item.node.event_time ? item.node.event_time.slice(5) : "";
   if (dateLabel) {
-    ctx.fillStyle = "#94A3B8";
+    ctx.fillStyle = opts.ink["ink.muted"];
     const dw = ctx.measureText(dateLabel).width;
     ctx.fillText(dateLabel, x + w - dw - 9, y + 16);
   }
 
   // Body Text: 2-line preview
   ctx.fillStyle =
-    isOtherDoc || item.effectiveStatus === "falsified" ? "#71717A" : "#F8FAFC";
+    isOtherDoc || item.effectiveStatus === "falsified" ? "#71717A" : opts.ink["ink.primary"];
   ctx.font = `450 11.5px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   wrapCjkTextCached(ctx, item.node.content, opts.previewW, 2).forEach((ln, idx) => {
     const ly = y + 39 + idx * 14.8;
@@ -501,7 +505,7 @@ function drawRestCardContent2D(
     }
   }
 
-  ctx.fillStyle = "#94A3B8";
+  ctx.fillStyle = opts.ink["ink.muted"];
   ctx.font = `600 9.8px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(`L${item.node.line_number}`, x + w - 30, y + h - 6.5);
 }

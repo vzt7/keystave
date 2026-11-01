@@ -970,6 +970,7 @@ function formatShadedRgb(
 
 /**
  * Resolves the 3D material palette for `(family, themeAccent, archetype, effectiveStatus, branchId, isFocused)`.
+ * `branchColors` is the branch's visual token from the active theme (`getWhatIfBranchVisualToken`).
  */
 export function resolveMeshMaterialPalette(
   family: NodeMeshFamilyId,
@@ -978,6 +979,7 @@ export function resolveMeshMaterialPalette(
   effectiveStatus: string,
   branchId: string,
   isFocused: boolean,
+  branchColors?: { readonly accentHex: string; readonly textHex: string },
 ): ThemeMeshMaterialPalette {
   const isWhatIf = branchId !== "main";
 
@@ -991,7 +993,7 @@ export function resolveMeshMaterialPalette(
     accentHex = "#F59E0B";
     coreHex = "#FBBF24";
   } else if (isWhatIf) {
-    const wiToken = resolveWhatIfBranchVisualToken(branchId);
+    const wiToken = branchColors ?? resolveWhatIfBranchVisualToken(branchId);
     accentHex = wiToken.accentHex;
     coreHex = wiToken.textHex;
   }

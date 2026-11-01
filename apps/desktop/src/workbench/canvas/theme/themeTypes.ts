@@ -32,6 +32,23 @@ export interface CanvasThemeTokens {
   readonly "caption.pillFill": string;
   /** Resting 3D node caption pill outline; `null` uses the weight-scaled white hairline. */
   readonly "caption.pillStroke": string | null;
+  /** Principle-tier marks: territory label, tint and 3D caption dot. */
+  readonly "tier.principle": string;
+  /** 2D card and territory text, from strongest to faintest (contrast-checked on `surface.card`). */
+  readonly "ink.primary": string;
+  readonly "ink.body": string;
+  readonly "ink.muted": string;
+  readonly "ink.faint": string;
+  /** `auto` or 6 hex colors; the host resolves it into `branch_palette`. */
+  readonly "branch.palette": string;
+}
+
+/** One what-if branch color set (`CanvasThemeBranchSwatch` in `canvas_theme.rs`). */
+export interface CanvasThemeBranchSwatch {
+  readonly accent: string;
+  readonly text: string;
+  readonly surface_tint: string;
+  readonly header_tint: string;
 }
 
 /** Hex tokens that cross-fade during a theme switch (`FrameTheme.blend`). */
@@ -75,6 +92,8 @@ export interface CanvasThemeManifest {
   readonly modules: CanvasThemeModules;
   /** Post effects of the native wgpu renderer; the HUD does not draw them yet. */
   readonly fx: { readonly bloom: number; readonly dof: number };
+  /** What-if branch colors in assignment order (`branch.palette` resolved by the host). */
+  readonly branch_palette: readonly CanvasThemeBranchSwatch[];
 }
 
 export interface CanvasThemeDiagnostic {

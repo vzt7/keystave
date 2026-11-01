@@ -93,12 +93,6 @@ export function computeNodeAnimPhase(cleanId: string): number {
 }
 
 /**
- * Principle-tier marks (territory label, tint and caption dot): champagne gold, kept well apart from
- * the `stale` amber (`docs/modules/canvas-themes.md` §7.2).
- */
-export const TIER_PRINCIPLE_HEX = "#D9C38C";
-
-/**
  * Node accent: status and what-if branch colors win, an active mainline node takes the theme's
  * `accent.primary` (pass `frame.blend("accent.primary")` from a render pass).
  */

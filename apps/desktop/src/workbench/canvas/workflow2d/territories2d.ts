@@ -9,7 +9,7 @@ import type {
   WorldTerritoryHitBox,
   WorldWhatIfChipHitBox,
 } from "../canvasTypes.ts";
-import { drawRoundedRect, lerpHexColor, TIER_PRINCIPLE_HEX, truncateTextToWidth } from "../drawPrimitives.ts";
+import { drawRoundedRect, lerpHexColor, truncateTextToWidth } from "../drawPrimitives.ts";
 import { hexToRgba } from "../edgeStyling.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import type { WorkflowScene2D } from "./scene2d.ts";
@@ -34,6 +34,8 @@ export function drawWorkflowTerritories2D(
   } = scene;
   const cardHex = frame.blend("surface.card");
   const cardRaisedHex = frame.blend("surface.cardRaised");
+  const { tokens } = frame.theme;
+  const tierHex = tokens["tier.principle"];
   const viewCenterWorldX = (viewportW * 0.44 - wb.panX) / wb.zoom;
   const viewCenterWorldY = (viewportH * 0.48 - wb.panY) / wb.zoom;
 
@@ -111,7 +113,7 @@ export function drawWorkflowTerritories2D(
     ctx.strokeStyle = isOtherDoc
       ? "rgba(148, 163, 184, 0.032)"
       : isPrinciple
-        ? hexToRgba(TIER_PRINCIPLE_HEX, 0.07 + focusAlpha * 0.26)
+        ? hexToRgba(tierHex, 0.07 + focusAlpha * 0.26)
         : `rgba(255, 255, 255, ${(0.038 + focusAlpha * 0.14).toFixed(3)})`;
     ctx.lineWidth = isOtherDoc ? 1 : 1 + focusAlpha * 0.4;
     ctx.stroke();
@@ -133,7 +135,7 @@ export function drawWorkflowTerritories2D(
     drawRoundedRect(ctx, hdrX, hdrY, hdrW, hdrH, 6);
     ctx.fill();
     if (isHeaderActive) {
-      ctx.strokeStyle = isPrinciple ? hexToRgba(TIER_PRINCIPLE_HEX, 0.38) : "rgba(255, 255, 255, 0.20)";
+      ctx.strokeStyle = isPrinciple ? hexToRgba(tierHex, 0.38) : "rgba(255, 255, 255, 0.20)";
       ctx.lineWidth = 1;
       ctx.stroke();
     }
@@ -152,11 +154,11 @@ export function drawWorkflowTerritories2D(
     ctx.fillStyle = isOtherDoc
       ? "rgba(148, 163, 184, 0.08)"
       : isPrinciple
-        ? hexToRgba(TIER_PRINCIPLE_HEX, 0.18)
+        ? hexToRgba(tierHex, 0.18)
         : "rgba(255, 255, 255, 0.07)";
     drawRoundedRect(ctx, hdrX + 6, hdrY + 5, badgeW, 16, 4);
     ctx.fill();
-    ctx.fillStyle = isOtherDoc ? "#64748B" : isPrinciple ? TIER_PRINCIPLE_HEX : "#A1A1AA";
+    ctx.fillStyle = isOtherDoc ? "#64748B" : isPrinciple ? tierHex : tokens["ink.muted"];
     ctx.fillText(badgeLabel, hdrX + 12, hdrY + 16);
 
     // 2) Right Metadata (only show path if territory is wide enough, otherwise compact node count)
@@ -164,13 +166,13 @@ export function drawWorkflowTerritories2D(
       hdrW > 430 ? `${bnd.info.rel_path} · ${bnd.nodeCount}` : `${bnd.nodeCount}N`;
     ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
     const rightMetaW = ctx.measureText(rightMetaText).width;
-    ctx.fillStyle = "#71717A";
+    ctx.fillStyle = tokens["ink.faint"];
     ctx.fillText(rightMetaText, hdrX + hdrW - rightMetaW - 8, hdrY + 16.5);
 
     // 3) Truncated Document Title in between (guaranteed zero overlap / zero overflow)
     const titleStartX = hdrX + 6 + badgeW + 8;
     const maxTitleW = Math.max(24, hdrX + hdrW - rightMetaW - 18 - titleStartX);
-    ctx.fillStyle = isOtherDoc ? "#71717A" : "#F4F4F6";
+    ctx.fillStyle = isOtherDoc ? "#71717A" : tokens["ink.primary"];
     ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
     const fittedTitle = truncateTextToWidth(ctx, bnd.info.title, maxTitleW);
     ctx.fillText(fittedTitle, titleStartX, hdrY + 16.8);
@@ -266,7 +268,7 @@ export function drawWorkflowTerritories2D(
             : `${laneBnd.count}N`;
         ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
         const laneRightMetaW = ctx.measureText(laneRightMeta).width;
-        ctx.fillStyle = isOtherDoc ? "#64748B" : "#94A3B8";
+        ctx.fillStyle = isOtherDoc ? "#64748B" : tokens["ink.muted"];
         ctx.fillText(
           laneRightMeta,
           laneHdrX + laneHdrW - laneRightMetaW - 6,
@@ -280,7 +282,7 @@ export function drawWorkflowTerritories2D(
           24,
           laneHdrX + laneHdrW - laneRightMetaW - 14 - laneTitleStartX,
         );
-        ctx.fillStyle = isOtherDoc ? "#71717A" : isLaneHovered ? "#FFFFFF" : "#F4F4F6";
+        ctx.fillStyle = isOtherDoc ? "#71717A" : isLaneHovered ? "#FFFFFF" : tokens["ink.primary"];
         ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
         ctx.fillText(
           truncateTextToWidth(ctx, friendlyName, maxLaneTitleW),

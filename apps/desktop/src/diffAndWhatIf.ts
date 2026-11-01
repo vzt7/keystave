@@ -493,11 +493,15 @@ function hashBranchString(raw: string): number {
  * - When `orderedBranchIds` is provided, assigns palettes sequentially (`0, 1, 2...`) so active
  *   branches in a project are guaranteed zero color collision.
  * - Falls back to FNV-1a hash of `branchId` when `orderedBranchIds` is omitted.
+ * - `palette` is the active canvas theme's branch palette (`themeBranchPalette`); the curated
+ *   `WHAT_IF_BRANCH_PALETTES` stand in when it is omitted or empty.
  */
 export function resolveWhatIfBranchVisualToken(
   branchId: string | undefined,
   orderedBranchIds?: ReadonlyArray<string>,
+  palette: readonly WhatIfBranchPaletteSpec[] = WHAT_IF_BRANCH_PALETTES,
 ): WhatIfBranchVisualToken {
+  const specs = palette.length > 0 ? palette : WHAT_IF_BRANCH_PALETTES;
   const cleanBranch = !branchId || branchId.trim() === "" ? "main" : branchId.trim();
   if (cleanBranch === "main") {
     return {
@@ -527,19 +531,19 @@ export function resolveWhatIfBranchVisualToken(
       .filter((b, idx, arr) => b.length > 0 && b !== "main" && arr.indexOf(b) === idx);
     const foundIdx = nonMain.indexOf(cleanBranch);
     if (foundIdx >= 0) {
-      paletteIndex = foundIdx % WHAT_IF_BRANCH_PALETTES.length;
+      paletteIndex = foundIdx % specs.length;
     }
   }
   if (paletteIndex < 0) {
-    paletteIndex = hashBranchString(cleanBranch) % WHAT_IF_BRANCH_PALETTES.length;
+    paletteIndex = hashBranchString(cleanBranch) % specs.length;
   }
 
-  const palette = WHAT_IF_BRANCH_PALETTES[paletteIndex];
+  const branchPalette = specs[paletteIndex];
   const rawSlug = cleanBranch.replace(/^what-if\//i, "").trim() || cleanBranch;
   const shortLabel = rawSlug.length > 13 ? `${rawSlug.slice(0, 12)}…` : rawSlug;
 
   return {
-    ...palette,
+    ...branchPalette,
     branchId: cleanBranch,
     isWhatIf: true,
     paletteIndex,

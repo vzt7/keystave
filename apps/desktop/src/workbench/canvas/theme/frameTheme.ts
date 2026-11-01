@@ -1,7 +1,7 @@
 // Per-frame canvas theme: the render passes read colors and module choices from here, never a theme id.
 import type { SdfSceneStyles } from "../../../sdfStudioRenderer.ts";
 import { wb } from "../../core/state.ts";
-import { lerpHexColor } from "./themeColor.ts";
+import { lerpHexColorOklab } from "./themeColor.ts";
 import { DEFAULT_CANVAS_THEME_ID, getCanvasTheme } from "./themeRegistry.ts";
 import type { BlendableColorToken, CanvasThemeManifest } from "./themeTypes.ts";
 
@@ -12,7 +12,7 @@ export interface FrameTheme {
   readonly previous: CanvasThemeManifest;
   /** Switch progress from `previous` to `theme`, `1` once settled. */
   readonly mix: number;
-  /** A color token cross-faded from `previous` to `theme` (smoothstep). */
+  /** A color token cross-faded from `previous` to `theme` (smoothstep in OKLab). */
   blend(token: BlendableColorToken): string;
 }
 
@@ -31,7 +31,7 @@ export function resolveFrameTheme(
     blend(token) {
       let value = blended.get(token);
       if (value === undefined) {
-        value = lerpHexColor(previous.tokens[token], theme.tokens[token], mix);
+        value = lerpHexColorOklab(previous.tokens[token], theme.tokens[token], mix);
         blended.set(token, value);
       }
       return value;

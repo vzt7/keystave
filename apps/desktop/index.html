@@ -4245,6 +4245,125 @@
     border-radius: 8px;
     cursor: pointer;
   }
+  .ks-theme-field-label {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ks-theme-field-value,
+  .ks-theme-param-value {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: #c9c7c0;
+  }
+  .ks-theme-field input[type="range"],
+  .ks-theme-param-range {
+    width: 100%;
+    margin: 6px 0;
+    accent-color: #d4d2ca;
+    cursor: pointer;
+  }
+  .ks-theme-params {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .ks-theme-params-title {
+    font-size: 12px;
+    color: #9696a3;
+  }
+  .ks-theme-param-group {
+    border: 1px solid #1c1c23;
+    border-radius: 8px;
+    background: #08080b;
+  }
+  .ks-theme-param-group[hidden] {
+    display: none;
+  }
+  .ks-theme-param-group > summary {
+    padding: 8px 11px;
+    font-size: 12.5px;
+    color: #d4d2ca;
+    cursor: pointer;
+    user-select: none;
+  }
+  .ks-theme-param-rows {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 16px;
+    padding: 2px 11px 10px;
+  }
+  .ks-theme-param-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 96px 44px;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: 12px;
+    color: #9696a3;
+  }
+  .ks-theme-param-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ks-theme-param-color {
+    width: 96px;
+    height: 26px;
+    box-sizing: border-box;
+    padding: 2px;
+    background: #060608;
+    border: 1px solid #1e1e26;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .ks-theme-param-value {
+    text-align: right;
+  }
+  .ks-theme-manage {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 11px;
+    border: 1px solid #1c1c23;
+    border-radius: 8px;
+  }
+  .ks-theme-manage[hidden],
+  .ks-theme-manage-confirm[hidden] {
+    display: none;
+  }
+  .ks-theme-manage-head,
+  .ks-theme-manage-confirm {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .ks-theme-manage-label,
+  .ks-theme-manage-warning {
+    margin-right: auto;
+    min-width: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: #9696a3;
+  }
+  .ks-theme-manage-warning {
+    color: #fda4af;
+  }
+  .ks-theme-manage-confirm input[type="text"] {
+    flex: 1;
+    min-width: 0;
+    background: #060608;
+    color: #f4f4f8;
+    border: 1px solid #1e1e26;
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 13px;
+    font-family: var(--font-mono);
+    outline: none;
+  }
+  .ks-theme-delete-confirm {
+    color: #fda4af;
+  }
   .ks-theme-customize-actions {
     display: flex;
     align-items: center;
@@ -9596,7 +9715,7 @@
             <div class="ks-theme-customize" id="canvas-theme-customize">
               <div class="ks-theme-customize-head">
                 <span class="ks-settings-title" data-i18n="themeCustom.title">自定义主题</span>
-                <span class="ks-settings-desc" data-i18n="themeCustom.desc">以一个主题为基础修改颜色与模块，保存为 .keystave/themes/ 下的主题文件并立即应用</span>
+                <span class="ks-settings-desc" data-i18n="themeCustom.desc">以一个主题为基础修改颜色、模块与模块参数，保存为 .keystave/themes/ 下的主题文件并立即应用；基于自己保存的主题时，保持 ID 不变即为原地更新</span>
               </div>
               <div class="ks-theme-customize-grid">
                 <label class="ks-theme-field"><span data-i18n="themeCustom.base">基于主题</span><select id="theme-custom-base"></select></label>
@@ -9611,6 +9730,39 @@
                 <label class="ks-theme-field"><span data-i18n="themeCustom.moduleEdge">连线样式</span><select id="theme-custom-edge" data-theme-module="edge"></select></label>
                 <label class="ks-theme-field"><span data-i18n="themeCustom.moduleProps">角落装饰</span><select id="theme-custom-territory-props" data-theme-module="territory_props"></select></label>
                 <label class="ks-theme-field"><span data-i18n="themeCustom.moduleMesh">无 WebGL 时的节点</span><select id="theme-custom-mesh-family" data-theme-module="mesh_family"></select></label>
+                <label class="ks-theme-field"><span data-i18n="themeCustom.moduleBackdrop2d">2D 网格</span><select id="theme-custom-backdrop2d" data-theme-module="backdrop2d"></select></label>
+                <label class="ks-theme-field"><span data-i18n="themeCustom.moduleCard">2D 卡片样式</span><select id="theme-custom-card-style" data-theme-module="card"></select></label>
+                <label class="ks-theme-field ks-theme-field-number"><span class="ks-theme-field-label"><span data-i18n="themeCustom.transition">切换时长</span><span class="ks-theme-field-value" data-theme-number-value="motion.transitionSec"></span></span><input type="range" id="theme-custom-transition" data-theme-number-token="motion.transitionSec" min="0.1" max="2" step="0.02" value="0.44"></label>
+                <label class="ks-theme-field ks-theme-field-number"><span class="ks-theme-field-label"><span data-i18n="themeCustom.accentMix">状态色着色</span><span class="ks-theme-field-value" data-theme-number-value="material.accentMix"></span></span><input type="range" id="theme-custom-accent-mix" data-theme-number-token="material.accentMix" min="0" max="1" step="0.01" value="0.38"></label>
+              </div>
+              <div class="ks-theme-params" id="theme-custom-params">
+                <span class="ks-theme-params-title" data-i18n="themeCustom.params">模块参数</span>
+                <details class="ks-theme-param-group" data-theme-params="backdrop3d"><summary data-i18n="themeCustom.moduleBackdrop">3D 地面</summary><div class="ks-theme-param-rows"></div></details>
+                <details class="ks-theme-param-group" data-theme-params="territory3d"><summary data-i18n="themeCustom.moduleTerritory">3D 基座</summary><div class="ks-theme-param-rows"></div></details>
+                <details class="ks-theme-param-group" data-theme-params="sculpture3d"><summary data-i18n="themeCustom.moduleSculpture">3D 节点造型</summary><div class="ks-theme-param-rows"></div></details>
+                <details class="ks-theme-param-group" data-theme-params="edge"><summary data-i18n="themeCustom.moduleEdge">连线样式</summary><div class="ks-theme-param-rows"></div></details>
+                <details class="ks-theme-param-group" data-theme-params="backdrop2d"><summary data-i18n="themeCustom.moduleBackdrop2d">2D 网格</summary><div class="ks-theme-param-rows"></div></details>
+                <details class="ks-theme-param-group" data-theme-params="card"><summary data-i18n="themeCustom.moduleCard">2D 卡片样式</summary><div class="ks-theme-param-rows"></div></details>
+              </div>
+              <template id="theme-param-row-template">
+                <label class="ks-theme-param-row"><span class="ks-theme-param-label"></span><input type="range" class="ks-theme-param-range"><input type="color" class="ks-theme-param-color"><span class="ks-theme-param-value"></span></label>
+              </template>
+              <div class="ks-theme-manage" id="theme-custom-manage" hidden>
+                <div class="ks-theme-manage-head">
+                  <span class="ks-theme-manage-label" data-i18n="themeCustom.manage">管理此主题文件</span>
+                  <button type="button" class="ks-btn" id="theme-custom-rename-btn"><span data-i18n="themeCustom.rename">修改文件 ID</span></button>
+                  <button type="button" class="ks-btn" id="theme-custom-delete-btn"><span data-i18n="themeCustom.delete">删除</span></button>
+                </div>
+                <div class="ks-theme-manage-confirm" id="theme-custom-rename-row" hidden>
+                  <input type="text" id="theme-custom-new-id" maxlength="40" autocomplete="off" spellcheck="false" placeholder="new-id">
+                  <button type="button" class="ks-modal-cancel-btn" id="theme-custom-rename-cancel"><span data-i18n="modal.cancelBtn">取消</span></button>
+                  <button type="button" class="ks-btn" id="theme-custom-rename-confirm"><span data-i18n="themeCustom.renameConfirm">确认修改</span></button>
+                </div>
+                <div class="ks-theme-manage-confirm" id="theme-custom-delete-row" hidden>
+                  <span class="ks-theme-manage-warning" id="theme-custom-delete-warning"></span>
+                  <button type="button" class="ks-modal-cancel-btn" id="theme-custom-delete-cancel"><span data-i18n="modal.cancelBtn">取消</span></button>
+                  <button type="button" class="ks-btn ks-theme-delete-confirm" id="theme-custom-delete-confirm"><span data-i18n="themeCustom.deleteConfirm">确认删除</span></button>
+                </div>
               </div>
               <div class="ks-theme-customize-actions">
                 <span class="ks-theme-customize-status" id="theme-custom-status" role="status" aria-live="polite"></span>

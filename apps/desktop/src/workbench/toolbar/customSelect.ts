@@ -241,6 +241,8 @@ export function initCustomSelectsAndMenuHoverTransitions() {
     "theme-custom-edge",
     "theme-custom-territory-props",
     "theme-custom-mesh-family",
+    "theme-custom-backdrop2d",
+    "theme-custom-card-style",
     "byok-catalog-model-select",
     "settings-follow-select",
     "source-extract-case-select",

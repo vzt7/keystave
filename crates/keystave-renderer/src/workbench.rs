@@ -5,10 +5,11 @@ use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
 use keystave_core::{
-    handle_rpc_value, save_vault_theme, themes_dir_signature, BranchWhatIfRequest,
-    CanvasThemeCatalog, CanvasThemeDraft, InvalidateRequest, OverviewResponse, RouterSection,
-    SceneLayout, StructurerRouter, UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault,
-    ViewportDimension,
+    delete_vault_theme, handle_rpc_value, rename_vault_theme, save_vault_theme,
+    themes_dir_signature, BranchWhatIfRequest, CanvasThemeCatalog, CanvasThemeDraft,
+    CanvasThemeName, InvalidateRequest, OverviewResponse, RouterSection, SceneLayout,
+    StructurerRouter, UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
+    DEFAULT_CANVAS_THEME_ID,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -309,6 +310,17 @@ impl WorkbenchController {
         if signature == self.canvas_themes_signature {
             return false;
         }
+        self.load_canvas_themes(signature);
+        true
+    }
+
+    /// Reloads the catalog even if the theme files' fingerprint looks unchanged (a file rewritten
+    /// within the same second, or the last file deleted).
+    fn reload_canvas_themes(&mut self) {
+        self.load_canvas_themes(themes_dir_signature(&self.primary_root));
+    }
+
+    fn load_canvas_themes(&mut self, signature: String) {
         self.canvas_themes_signature = signature;
         self.canvas_themes = CanvasThemeCatalog::load(&self.primary_root);
         let active = self
@@ -318,7 +330,6 @@ impl WorkbenchController {
         if next != self.renderer.theme {
             self.renderer.apply_theme(next);
         }
-        true
     }
 
     /// IPC 1: `set_viewport_dimension({ dimension: '2d' | '2.5d' | '3d' })`
@@ -392,10 +403,49 @@ impl WorkbenchController {
     pub fn save_canvas_theme(&mut self, draft: &CanvasThemeDraft) -> Result<ThemeSwitchTelemetry> {
         save_vault_theme(&self.primary_root, draft)
             .map_err(|message| anyhow::anyhow!("theme `{}` was not saved: {message}", draft.id))?;
-        // Reload even if the file's size and modification time look unchanged.
-        self.canvas_themes_signature.clear();
-        self.refresh_canvas_themes();
+        self.reload_canvas_themes();
         self.set_visual_theme(&draft.id)
+    }
+
+    /// IPC: `delete_canvas_theme({ theme_id })`
+    ///
+    /// Deletes the vault theme file and reloads the catalog. When the deleted theme was active, the
+    /// built-in it overrode (or else the default theme) becomes active.
+    pub fn delete_canvas_theme(&mut self, theme_id: &str) -> Result<ThemeSwitchTelemetry> {
+        delete_vault_theme(&self.primary_root, theme_id)
+            .map_err(|message| anyhow::anyhow!("theme `{theme_id}` was not deleted: {message}"))?;
+        // Read before the reload, which falls back to the default theme for a vanished id.
+        let active = self.renderer.theme.id.clone();
+        self.reload_canvas_themes();
+        let next = if self.canvas_themes.get(&active).is_some() {
+            active
+        } else {
+            DEFAULT_CANVAS_THEME_ID.to_string()
+        };
+        self.set_visual_theme(&next)
+    }
+
+    /// IPC: `rename_canvas_theme({ theme_id, new_id, name? })`
+    ///
+    /// Renames a vault theme's id (and file) and optionally its display name, reloads the catalog and
+    /// keeps the renamed theme active if it was.
+    pub fn rename_canvas_theme(
+        &mut self,
+        theme_id: &str,
+        new_id: &str,
+        name: Option<CanvasThemeName>,
+    ) -> Result<ThemeSwitchTelemetry> {
+        rename_vault_theme(&self.primary_root, theme_id, new_id, name)
+            .map_err(|message| anyhow::anyhow!("theme `{theme_id}` was not renamed: {message}"))?;
+        // Read before the reload, which falls back to the default theme for a vanished id.
+        let active = self.renderer.theme.id.clone();
+        self.reload_canvas_themes();
+        let next = if active == theme_id {
+            new_id.trim().to_string()
+        } else {
+            active
+        };
+        self.set_visual_theme(&next)
     }
 
     /// IPC 5: `set_active_branch({ branch_id: string, show_what_if_overlay: boolean })`

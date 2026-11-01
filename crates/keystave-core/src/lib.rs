@@ -17,10 +17,10 @@ pub use ast::{
     ParsedCaseDoc, ParsedPrinciplesDoc, PrincipleItem, ResolvedGraphEdge, UpsertNodeInput,
 };
 pub use canvas_theme::{
-    save_vault_theme, themes_dir_signature, CanvasThemeBranchSwatch, CanvasThemeCatalog,
-    CanvasThemeDiagnostic, CanvasThemeDiagnosticLevel, CanvasThemeDraft, CanvasThemeFx,
-    CanvasThemeModules, CanvasThemeName, CanvasThemeSource, ResolvedCanvasTheme,
-    DEFAULT_CANVAS_THEME_ID,
+    delete_vault_theme, rename_vault_theme, save_vault_theme, themes_dir_signature,
+    CanvasThemeBranchSwatch, CanvasThemeCatalog, CanvasThemeDiagnostic, CanvasThemeDiagnosticLevel,
+    CanvasThemeDraft, CanvasThemeFx, CanvasThemeModuleParams, CanvasThemeModules, CanvasThemeName,
+    CanvasThemeParam, CanvasThemeSource, ResolvedCanvasTheme, DEFAULT_CANVAS_THEME_ID,
 };
 pub use error::{KeystaveError, Result};
 pub use graph::{

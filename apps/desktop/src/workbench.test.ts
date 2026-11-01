@@ -3801,7 +3801,7 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
     listCanvasThemes().map((theme) => theme.id),
     Object.keys(pinned),
   );
-  // Every built-in takes the shared base (§7.1) for the tier, ink and branch tokens
+  // Every built-in takes the shared base (§7.1) for the tier, ink, branch, motion and material tokens
   const sharedBase = {
     "tier.principle": "#D9C38C",
     "ink.primary": "#FAF9F5",
@@ -3809,6 +3809,8 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
     "ink.muted": "#A09D96",
     "ink.faint": "#6C6A64",
     "branch.palette": "auto",
+    "motion.transitionSec": "0.44",
+    "material.accentMix": "0.38",
   } as const;
   for (const theme of listCanvasThemes()) {
     const { i18n_key, aliases, source, modules } = theme;
@@ -3819,6 +3821,7 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
     }
     assert.deepEqual({ i18n_key, aliases, source, tokens, modules }, pinned[theme.id as keyof typeof pinned]);
     assert.equal(theme.branch_palette.length, 6, `${theme.id} resolves 6 branch colors`);
+    assert.deepEqual(theme.module_params, {}, `${theme.id} sets no module params`);
     assert.ok(i18n_key && I18N.zh[i18n_key] && I18N.en[i18n_key], `${theme.id} needs a display name in both languages`);
   }
 

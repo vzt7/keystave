@@ -118,11 +118,11 @@ const MOTHERBOARD_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizon
   col += vec3(0.0, 0.84, 1.0) * (packetY * 0.17 + viaBreathe * 0.20) * gridFade;
 }`;
 
-// 纪念碑绿洲 Monument Oasis: warm sandstone basin with shimmering turquoise stone joints.
+// 纪念碑绿洲 Monument Oasis: night-water basin with sandstone joints and turquoise caustics.
 const BASIN_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, float gridFade, float islandClearMask, out vec3 col, out vec3 horizonCol) {
   // ── THEME 3: MONUMENT OASIS (纪念碑绿洲 · Calibrated Nocturnal Oasis Basin & Shimmering Stone Joints) ──
-  col = vec3(0.060, 0.042, 0.034);
-  horizonCol = vec3(0.032, 0.022, 0.018);
+  col = vec3(0.034, 0.090, 0.096);
+  horizonCol = vec3(0.018, 0.050, 0.056);
 
   float stonePitch = 144.0;
   vec2 stoneCell = floor(wPos / stonePitch + 0.5);
@@ -134,7 +134,8 @@ const BASIN_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, f
   float causticWave = 0.5 + 0.5 * sin((wPos.x * 0.011 + wPos.y * 0.009) - u_time * 1.2 + hash21(stoneCell) * 3.14);
   float causticGlint = pow(causticWave, 4.0);
 
-  col += vec3(0.14, 0.48, 0.52) * (stoneJoint * (0.052 + causticGlint * 0.07) + diagJoint * 0.08) * gridFade;
+  col += vec3(0.52, 0.42, 0.28) * (stoneJoint * 0.040 + diagJoint * 0.06) * gridFade;
+  col += vec3(0.14, 0.56, 0.58) * stoneJoint * causticGlint * 0.08 * gridFade;
 
   // Subtle drifting warm golden oasis dust motes
   col += evalCrispWorldStars(

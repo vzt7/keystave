@@ -69,11 +69,11 @@ export const BUILTIN_TERRITORY_MODULES: readonly SdfTerritoryModule[] = [
     style: { top: [0.044, 0.034, 0.096], topPrinciple: [0.068, 0.046, 0.118], side: [0.03, 0.022, 0.066], rim: [0.56, 0.48, 1.0], rimPrinciple: [0.85, 0.76, 0.55], patternWeight: 0.28, deckOpacity: 0.44 },
   },
   {
-    // Warm dusk sandstone-terracotta with oasis jade trim (纪念碑绿洲)
+    // Pale sandstone with oasis jade trim (纪念碑绿洲)
     id: "sandstone",
     slot: "territory3d",
     chunk: PLINTH,
-    style: { top: [0.2, 0.13, 0.12], topPrinciple: [0.24, 0.15, 0.13], side: [0.11, 0.07, 0.07], rim: [0.18, 0.8, 0.72], rimPrinciple: [0.94, 0.72, 0.28], patternWeight: 0.85, deckOpacity: 0.24 },
+    style: { top: [0.19, 0.155, 0.12], topPrinciple: [0.23, 0.185, 0.13], side: [0.1, 0.08, 0.065], rim: [0.18, 0.8, 0.72], rimPrinciple: [0.94, 0.72, 0.28], patternWeight: 0.85, deckOpacity: 0.24 },
   },
   {
     // Neutral graphite plinth with pewter / champagne trim (石墨工作台)

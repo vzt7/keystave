@@ -34,7 +34,7 @@ The webview loads `tauri://localhost/index.html` (embedded `frontendDist`) and r
 
 | Tauri command | Args | Behavior |
 | :--- | :--- | :--- |
-| `dispatch_ipc` | `{ command: string, payload?: object }` | Runs one workbench command from the table below on a blocking worker, applies its shell side effects (lightweight release / wake / tray refresh), and returns the refreshed HUD snapshot. A failing command is logged host-side and still answers with the current snapshot. |
+| `dispatch_ipc` | `{ command: string, payload?: object }` | Runs one workbench command from the table below on a blocking worker, applies its shell side effects (lightweight release / wake / tray refresh), and returns the refreshed HUD snapshot. A failing command is logged host-side and answers `{ snapshot, error }` with the current snapshot and the error message; `callIpc` applies the snapshot either way and `callIpcResult` also returns the error. |
 | `byok_proxy_request` | `{ api: 'openai_chat' \| 'anthropic_messages', body: object }` | Posts `body` to the effective BYOK endpoint (`<base_url>/chat/completions` or `.../v1/messages`) with the stored key attached host-side; returns `{ status, body }`. The URL never comes from the webview. |
 
 Workbench commands accepted by `dispatch_ipc` (`callIpc` in [`workbench/core/ipc.ts`](../../apps/desktop/src/workbench/core/ipc.ts) falls back to `fetch("/api/ipc")` only outside the desktop shell, where no host route exists).
@@ -54,6 +54,7 @@ All `rel_path` arguments are relative to the active project's Vault root (`cases
 | `set_viewport_dimension` | `{ dimension: '2d' \| '2.5d' \| '3d' }` | Updates viewport dimension state |
 | `set_scrubber_timestamp` | `{ timestamp: string \| null }` | Sets historical scrubber timestamp (`null` = `LIVE`) |
 | `highlight_entity_thread`| `{ entity_name: string \| null }` | Toggles `@entity` trajectory highlight |
+| `save_canvas_theme` | `{ theme: { id, name: { zh, en }, extends, tokens?, modules? } }` | Writes `.keystave/themes/<id>.yml` in the primary root after checking it as the loader will (§6.2 rules; unknown tokens or slots are errors), refuses built-in ids and their former ids, reloads the catalog and switches to the saved theme like `set_visual_theme`. A rejected theme writes nothing ([`canvas-themes.md`](../modules/canvas-themes.md) §6.5) |
 | `set_visual_theme` | `{ theme_id: string }` | Switches the canvas theme to any id in the snapshot's `canvas_theme_catalog` (built-ins `cosmos`, `sky`, `metropolis`, `oasis`, `studio`, plus vault themes) and rejects an unknown id; the former ids `maquette`, `glass`, `tabletop`, `terrain` select the renamed themes, and the reply's `theme_id` is the current id; a changed theme is stored as `[vault] default_theme` in the primary root's `config.toml`, so it survives restarts and project switches |
 | `set_active_branch` | `{ branch_id: string, compare_with_main: boolean }` | Switches `main` or `what-if/*` branch |
 | `submit_cmd_k_dump` | `{ case_id?: string, raw_text: string }` | Parses natural language and weaves structured nodes into `.md` |

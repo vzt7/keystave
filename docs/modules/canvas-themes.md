@@ -1,6 +1,6 @@
 # Canvas Theme System
 
-> **Status: P0 (defect fixes), P1 (HUD token extraction), P2 (single source, vault themes), P3 (style modules) and P4a (the reviewed redesign: five built-ins, renamed ids with aliases, themed 2D canvas) have landed; P4b (edge styles, auto branch palette, customization) is proposed.** §2.1–§2.3 are the audit from before P0 (2026-10-30) with fix notes; §2.4 describes the theme system as it is now; §3–§8 are the target design and its migration plan, with each part marked where it is implemented.
+> **Status: P0 (defect fixes), P1 (HUD token extraction), P2 (single source, vault themes), P3 (style modules) P4a (the reviewed redesign: five built-ins, renamed ids with aliases, themed 2D canvas) and P4b (branch palettes, tier and ink tokens, edge styles, OKLab transitions, theme saving and the settings panel) have landed; the P5 items in §8 are proposed.** §2.1–§2.3 are the audit from before P0 (2026-10-30) with fix notes; §2.4 describes the theme system as it is now; §3–§8 are the target design and its migration plan, with each part marked where it is implemented.
 
 The canvas theme is the art direction of the 2D/3D graph canvas: ground, grid, territory slabs, node sculptures, edges, node cards and post effects. It is **not** the HUD chrome theme: sidebars, drawers, docks and modals keep the single Editorial Obsidian theme from [`DESIGN.md`](../../DESIGN.md).
 
@@ -81,8 +81,9 @@ All four were fixed in P0.
 | `builtinThemes.generated.ts` | The built-ins, generated from the presets by a `keystave-core` test that fails when the copy is stale; used until the first snapshot and by the browser build's mock IPC |
 | `themeRegistry.ts` | `applyCanvasThemeCatalog(snapshot)` (once per revision), `getCanvasTheme(id)` (an id or a former id), `listCanvasThemes()`, `nextCanvasThemeId()`, `getCanvasThemeDiagnostics()`; module ids are re-checked against `styleRegistry.ts` whenever it changes (an id this build lacks falls back to the default theme's and adds a warning) |
 | `styleRegistry.ts` | The style modules a theme can name, per slot (§5.2), and `registerCanvasStyleModule` for `canvas.style` |
-| `frameTheme.ts` | `FrameTheme` (active + previous manifest + `mix`), `stepFrameTheme` (the cross-dissolve, called once per frame by `frameLoop.ts`), `blend(token)`, `isModuleTransitioning`, `sdfStyleInputs` |
-| `themeColor.ts` | `lerpHexColor` (re-exported by `drawPrimitives.ts`) and `hexToRgbaString` |
+| `frameTheme.ts` | `FrameTheme` (active + previous manifest + `mix`, plus the blended `edgeStyle`), `stepFrameTheme` (the cross-dissolve, called once per frame by `frameLoop.ts`), `blend(token)`, `isModuleTransitioning`, `sdfStyleInputs` |
+| `themeColor.ts` | `lerpHexColor` (re-exported by `drawPrimitives.ts`), `lerpHexColorOklab` (the theme cross-fade) and `hexToRgbaString` |
+| `branchPalette.ts` | `themeBranchPalette(theme)`: the theme's resolved `branch_palette` as the branch palette specs `resolveWhatIfBranchVisualToken` takes |
 
 How the HUD uses it:
 - `applySnapshotToWorkspace` installs the catalog; when it changed and a file failed to load, a toast names the first error (`theme.loadError`). `computeSnapshotUiDigest` includes the catalog `revision`, so a theme file edit alone re-syncs the HUD.
@@ -95,7 +96,7 @@ Adding a theme:
 - **Vault theme** (no code): drop `.keystave/themes/<id>.yml` with `extends:` a built-in (§4.2); it appears within one 2 s snapshot poll, after the built-ins in the droplist and the cycle.
 - **Built-in theme**: a preset YAML, its entry in `BUILTIN_THEME_FILES`, the regenerated HUD copy, a static `data-theme-opt` button in `index.html` ([PIT-02](../engineering/pitfalls-playbook.md)) and its `theme.<id>` I18N keys.
 
-A new look can also recombine modules (no code) or add one through a bundled plugin (`canvas.style`, §5.5). What still needs code: the backdrop chunks' own palettes, the canvas text ink, the edge style, and the status and branch colors (P4b).
+A new look can also recombine modules (no code) or add one through a bundled plugin (`canvas.style`, §5.5). Users can also build one in Settings > General (§6.5), which saves an `extends` theme with new colors and modules. What still needs code: the backdrop chunks' own palettes and module params (P5); status colors are fixed on purpose (§4.3).
 
 Guards: `workbench.test.ts` pins the built-ins to the values signed off in the P4 review (§7.2) and checks the former ids, checks the static droplist against them, and fails on a theme id string literal outside `canvas/theme/`; `keystave-core` tests cover parsing, `extends`, legacy files, every rejection, and the generated copy; `m3_acceptance.rs` loads, edits and breaks a vault theme between snapshots.
 
@@ -143,7 +144,7 @@ Implemented in P2:
 
 The HUD never reads theme files; it receives the resolved catalog in the snapshot. Its copy of the built-ins, `builtinThemes.generated.ts`, is regenerated with `KEYSTAVE_WRITE_GENERATED=1 cargo test -p keystave-core canvas_theme` and checked for drift by the same test.
 
-*Later:* an abstract `base.dark` preset for the shared status, ink and motion tokens arrives with those tokens in P4.
+The shared base of §7.1 is `SHARED_TOKEN_DEFAULTS` in `canvas_theme.rs` (`tier.principle`, the `ink.*` ladder, `branch.palette: auto`): every theme starts from it and a file or its `extends` chain may override it. *Changed from the original plan:* no abstract `base.dark` preset file, since a code table needs no loader rules for a theme that cannot be selected.
 
 ### 4.2 Example
 
@@ -185,23 +186,21 @@ Nothing else is accepted, so a token can never carry CSS or markup. References (
 | `canvas.grid` **P4a** | color, drawn opaque | 2D dot grid `rgba(255,255,255,0.055)`; Rust `grid_color` still derives from the accent |
 | `accent.primary` **P1** | color | `statusAccentColor` main branch, mesh/GLSL accent tint, toolbar dot |
 | `accent.core` **P1** | color | Canvas2D fallback mesh inner glow / crown |
-| `status.falsified` | color, reserved hue | `#F43F5E` literals |
-| `status.stale` | color, reserved hue | `#F59E0B` literals |
-| `status.dimmed` | color | `#52525B` other-document state |
-| `tier.principle` | color | principle territory label `#FBBF24`; P4a ships the shared value `#D9C38C` as the constant `TIER_PRINCIPLE_HEX` |
-| `edge.positive` / `edge.negative` / `edge.dimmed` | color | defaults `{accent.primary}` / `{status.falsified}` / `{status.dimmed}` |
-| `branch.palette` | `auto` or 6 × `{ accent, text, surfaceTint, headerTint }` | `WHAT_IF_BRANCH_PALETTES` |
+| `status.falsified` / `status.stale` / `status.dimmed` | *not a token (decided in P4b)* | `#F43F5E`, `#F59E0B`, `#52525B` stay fixed: they mean the same thing in every theme, and every other rule is measured against them. A light theme (§9) would revisit this |
+| `tier.principle` **P4b** | color, shared default `#D9C38C` | principle territory label, tint and 3D caption dot (formerly `#FBBF24`) |
+| `edge.positive` / `edge.negative` / `edge.dimmed` | *not tokens* | positive edges follow their nodes' accents and negative / dimmed edges the fixed status colors; the edge *look* is the `edge` module (§5.1) |
+| `branch.palette` **P4b** | `auto` (shared default) or 6 hex accents | `WHAT_IF_BRANCH_PALETTES` (now only the fallback). The host resolves it into `branch_palette` swatches `{ accent, text, surface_tint, header_tint }` (§6.3); text and tints always come from each accent's hue |
 | `surface.card` / `surface.cardRaised` **P4a** | color | `nodeCards2d` body (`#12121A`), header band and emphasized body (`#191924` / `#181824`), `territories2d` fills and headers (with alpha) |
 | `surface.cardSelected` | color | not split from `surface.cardRaised` yet |
 | `surface.plate3d` **P1** | color | `detailCardPlateSurface3D` |
 | `surface.territory` / `surface.territoryPrinciple` | color | `territories2d`, GLSL slab colors |
 | `surface.wall` / `surface.wallPrinciple` / `surface.deck` / `surface.deckPrinciple` **P1** | color | Canvas2D fallback slab (`resolveWallHex` / `resolveDeckHex`) |
 | `caption.pillFill` / `caption.pillStroke` **P1** | color, stroke nullable | resting 3D node caption pill |
-| `ink.primary` / `ink.body` / `ink.muted` / `ink.faint` | color | `DETAIL_CARD_COLORS`, card text literals |
-| `material.accentMix` | 0–1 | GLSL `mix(bodyAlbedo, statusCol, 0.38)` |
+| `ink.primary` / `ink.body` / `ink.muted` / `ink.faint` **P4b** | color, shared defaults `#FAF9F5 / #D4D2CA / #A09D96 / #6C6A64` | 2D card and territory text literals (the detail card keeps `DETAIL_CARD_COLORS`, which is the same ladder) |
+| `material.accentMix` | 0–1, *P5* | GLSL `mix(bodyAlbedo, statusCol, 0.38)` |
 | `fx.bloom` / `fx.dof` | 0–1.5 / 0–1 | Rust `bloom_intensity`, `dof_aperture` |
-| `motion.transitionSec` | 0.1–2 | `stepFrameTheme` rate (`2.25/s`, about `0.44s`) |
-| `motion.particleSpeed` | 0–1 | `EDGE_PARTICLE_SPEED` |
+| `motion.transitionSec` | 0.1–2, *P5* | `stepFrameTheme` rate (`2.25/s`, about `0.44s`) |
+| `motion.particleSpeed` | *dropped in P4b* | a per-theme speed makes every particle jump during a theme switch (the phase is `animTick × speed`), so `EDGE_PARTICLE_SPEED` stays shared |
 
 Module-specific looks (slab pattern weight, deck opacity, prop density) are module `params` (§5), not global tokens.
 
@@ -223,10 +222,11 @@ Implemented in P3. A theme names one module per slot in `modules`; an id the bui
 | `sculpture3d` | WebGL2 (fallback: `mesh_family`) | `orrery`, `cloud`, `mainframe`, `obelisk`, `plaster` (the orrery geometry in matte plaster), each with its PBR material | [`src/sdf/sculptureModules.ts`](../../apps/desktop/src/sdf/sculptureModules.ts) |
 | `mesh_family` | Canvas2D, when WebGL2 is unavailable | `plaster`, `frosted`, `boardgame`, `contour` | [`meshes3d.ts`](../../apps/desktop/src/meshes3d.ts) |
 | `territory_props` | Canvas2D | `astrolabe`, `bonsai`, `helipad`, `courtyard`, `none` | [`sandboxProps3d.ts`](../../apps/desktop/src/workbench/canvas/sandboxProps3d.ts) |
+| `edge` (P4b) | 2D and 3D edge passes | `filament` (cosmos: thin gradient wire, comet), `ribbon` (sky: wide soft band, comet), `packet` (metropolis: finer wire, square packets), `solid` (oasis, studio: plain wire, nothing travelling). Data presets `{ ribbonWidth, ribbonAlpha, coreWidth, particle }`; negative and what-if edges keep their dashes in every style. A file without `edge` gets `filament` | [`edgeStyles.ts`](../../apps/desktop/src/workbench/canvas/edgeStyles.ts) |
 
 The built-in themes use one world per theme (`cosmos`: `starchart` / `indigo` / `orrery`, `sky`: `cloudsea` / `slate` / `cloud`, `metropolis`: `motherboard` / `carbon` / `mainframe`, `oasis`: `basin` / `sandstone` / `obelisk`, `studio`: `dotgrid` / `graphite` / `plaster`), but the slots combine freely. In a theme file, `sdf_world: <cosmos | sky | metropolis | oasis | studio>` is shorthand for those three slots; explicit slot entries in the same file win. P4a recolored `cloudsea` (dusk slate, jade wind), `motherboard` (violet-black, violet / cyan packets; the magenta packets sat too close to `falsified`), `basin` (warm sandstone), `carbon` (violet trim) and `mainframe` (violet anodized) in place, so vault themes that name them get the new look too.
 
-*Not slots yet (P4b):* `backdrop2d`, `edge` and `card` each have one implementation today (`drawScreenBackdrop`'s dot grid, the gradient + comet edge, the Obsidian card). They become slots when the redesign adds alternatives (`edge.packet`, `edge.ribbon`, `flat` 2D grounds), so P3 did not wrap a single implementation in an interface.
+*Not slots yet (P5):* `backdrop2d` and `card` still have one implementation each (`drawScreenBackdrop`'s dot grid, the Obsidian card); their colors follow the theme through `canvas.grid` and `surface.card*`. They become slots when a second implementation exists. The edge style cross-fades during a switch: `FrameTheme.edgeStyle` blends the numbers and flips the particle kind halfway.
 
 ### 5.2 Contract
 
@@ -245,7 +245,12 @@ interface TerritoryPropsModule {
   draw(args: TerritoryPropsPaintArgs): void;            // ctx (props alpha applied), rig, corner anchors, animTick
 }
 
-type CanvasStyleModule = SdfStyleModule | TerritoryPropsModule;
+interface EdgeStyleModule {                             // P4b
+  id; slot: "edge";
+  style: { ribbonWidth; ribbonAlpha; coreWidth; particle: "comet" | "packet" | "none" };
+}
+
+type CanvasStyleModule = SdfStyleModule | TerritoryPropsModule | EdgeStyleModule;
 ```
 
 The per-slot `KS_FN` signatures are documented on `SdfShaderChunk`. A chunk may bring helper functions; their names must be unique across modules (prefix them with the module id). Modules that share a chunk `key` share one compiled function, which is how the four plinth looks cost one function.
@@ -294,7 +299,7 @@ Module ids are checked in the HUD (`applyCanvasThemeCatalog`), where the modules
 
 ### 6.2 Validation rules
 
-ΔE_OK is Euclidean distance in OKLab; hue rules apply only to colors with OKLCH chroma > 0.04. Thresholds are initial values, chosen so the §7 presets pass and every collision in F7 fails. P2 enforces the `accent.primary` rule (against the fixed `#F43F5E` / `#F59E0B`), the `name` rule, the token grammar (§4.3), the fx ranges (`bloom` 0–1.5, `dof` 0–1), id and file-name slugs, and completeness after `extends`; the branch, tier and contrast rules need the P4 tokens. The what-if palette is checked by `workbench.test.ts` until then.
+ΔE_OK is Euclidean distance in OKLab; hue rules apply only to colors with OKLCH chroma > 0.04. Thresholds are initial values, chosen so the §7 presets pass and every collision in F7 fails. P2 enforces the `accent.primary` rule (against the fixed `#F43F5E` / `#F59E0B`), the `name` rule, the token grammar (§4.3), the fx ranges (`bloom` 0–1.5, `dof` 0–1), id and file-name slugs, and completeness after `extends`. P4b adds the branch rules (for an explicit `branch.palette`; `auto` satisfies them by construction) and the two ink contrast rules on `surface.card`. `workbench.test.ts` still checks the fallback `WHAT_IF_BRANCH_PALETTES`.
 
 | Rule | Threshold |
 | :--- | :--- |
@@ -306,13 +311,13 @@ Module ids are checked in the HUD (`applyCanvasThemeCatalog`), where the modules
 | numeric tokens | ranges in §4.3 |
 | theme `name` | plain text, ≤ 40 chars; always rendered with `textContent` |
 
-### 6.3 Auto branch palette (P4b)
+### 6.3 Auto branch palette (implemented in P4b)
 
-Moved from P2 to P4: it changes the built-ins' branch colors, so it ships with the reviewed redesign rather than inside a refactor. Deterministic per theme: candidate hues every 2° at OKLCH `L 0.74, C 0.14`; drop hues within 30° of the status colors, `tier.principle` and (if chromatic) `accent.primary`; greedily pick 6 hues maximizing the minimum hue gap (ties → lower hue). `text`, `surfaceTint` and `headerTint` are derived at `L 0.92 / C 0.05`, `L 0.20 / C 0.03` and `L 0.24 / C 0.035`. Branch-to-entry assignment keeps the existing deterministic hash in `resolveWhatIfBranchVisualToken`.
+Moved from P2 to P4: it changes the built-ins' branch colors, so it ships with the reviewed redesign rather than inside a refactor. Deterministic per theme: candidate hues every 2° at OKLCH `L 0.74, C 0.14`; drop hues within 30° of the status colors, `tier.principle` and (if chromatic) `accent.primary`; greedily pick 6 hues, each time the candidate farthest from every reserved hue *and* every hue already picked (ties → lower hue). `text`, `surfaceTint` and `headerTint` are derived at `L 0.92 / C 0.05`, `L 0.20 / C 0.03` and `L 0.24 / C 0.035`. Branch-to-entry assignment keeps the existing deterministic hash in `resolveWhatIfBranchVisualToken`. Implemented in `canvas_theme/color.rs` (`auto_branch_hues`, `oklch_hex` with channel clipping); the built-ins reproduce §7.3 exactly. The HUD expands the swatches with `themeBranchPalette(theme)`, and every branch color (dock, 2D, 3D, fallback meshes) comes from the active theme.
 
 ### 6.4 Transition and performance
 
-- `frameTheme.ts` (`stepFrameTheme`) keeps the previous and active resolved themes and a mix (`motion.transitionSec`). Colors interpolate in OKLab (P4b; P1 keeps today's sRGB smoothstep to stay pixel-identical), numbers linearly.
+- `frameTheme.ts` (`stepFrameTheme`) keeps the previous and active resolved themes and a mix (`motion.transitionSec`). Colors interpolate in OKLab (`lerpHexColorOklab`, P4b; P1 kept the sRGB smoothstep to stay pixel-identical), numbers linearly. The gain is even lightness: an sRGB midpoint dips darker (`metropolis` → `oasis` accents: OKLab L 0.687 instead of the endpoints' mean 0.705), the OKLab one does not. It is not more saturated in general.
 - Painters cross-dissolve only for slots whose module differs between the two themes.
 - `FrameTheme` is built once per frame; token lookups are plain property reads from a frozen object, with no per-node string parsing.
 - M3 budget: the Rust `apply_theme` stays a uniform upload. HUD program compiles happen outside the frame loop (§5.3).
@@ -325,7 +330,8 @@ Moved from P2 to P4: it changes the built-ins' branch colors, so it ships with t
 | `active_theme_id` (*P2*) | stays the active id; there is no separate `canvas_theme` field |
 | `set_visual_theme { theme_id }` (*P0–P2*) | any catalog id; an unknown id is an error (the host logs it). A changed theme persists `default_theme` (P0) |
 | Reload (*P2*) | `snapshot_state` compares `themes_dir_signature` (names, sizes, mtimes) and reloads only on change, so the HUD's 2 s poll picks up edits; the unused `VaultWatcher` is not involved |
-| `save_canvas_theme { id, manifest }` (P4b) | moved from P2 to P4b: its only caller is the customize panel. It will validate, write `.keystave/themes/<slug>.yml` in the primary root and return the catalog |
+| `save_canvas_theme { theme }` (P4b) | `theme` is `CanvasThemeDraft { id, name, extends, tokens, modules }` (`canvas_theme/save.rs`). The host refuses built-in ids and their former ids, checks the file exactly as the loader will (warnings such as an unknown token are errors here), writes it through a staging file and a rename, reloads the catalog and switches to it. A rejected draft writes nothing; the error reaches the panel through the `{ snapshot, error }` reply of `dispatch_ipc` and `callIpcResult` |
+| Settings panel (P4b) | Settings > General > `画布主题`: a gallery of every catalog theme (static cards for built-ins, runtime cards for vault themes, swatches from the tokens) and a customize panel (base theme, name, file id, `accent.primary` / `canvas.ground` / `surface.card` colors, one select per module slot). `themeDraftModel.ts` turns the form into a draft with only what differs from the base. *Changed from the original plan:* static selects in `index.html` instead of fields rendered from `PluginSettingFieldSpec` ([PIT-02](../engineering/pitfalls-playbook.md)), and no module params yet (§9.5) |
 
 ### 6.6 HUD markup and security
 
@@ -355,7 +361,7 @@ Moved from P2 to P4: it changes the built-ins' branch colors, so it ships with t
 
 Shared in `base.dark`: `status.falsified #F43F5E`, `status.stale #F59E0B`, `status.dimmed #52525B`, `tier.principle #D9C38C` (champagne gold, low chroma; ΔE_OK 0.11 from `stale`, previously 0.08), `branch.palette: auto`.
 
-`mesh.frosted`, `mesh.boardgame` and `mesh.contour` stay available as optional modules for user themes. The ground, accent, card and module values were signed off in the P4 visual review (2026-10-31, rendered on a preview build) and shipped in P4a, together with per-theme `canvas.grid` and `surface.cardRaised`; module names in the table map to the P3 ids (`sdf.starchart` is `starchart`, `flat.dotgrid` is `dotgrid`, `mesh.plaster` is the `plaster` sculpture and mesh family). The `edge` column and `branch.palette: auto` are P4b.
+`mesh.frosted`, `mesh.boardgame` and `mesh.contour` stay available as optional modules for user themes. The ground, accent, card and module values were signed off in the P4 visual review (2026-10-31, rendered on a preview build) and shipped in P4a, together with per-theme `canvas.grid` and `surface.cardRaised`; module names in the table map to the P3 ids (`sdf.starchart` is `starchart`, `flat.dotgrid` is `dotgrid`, `mesh.plaster` is the `plaster` sculpture and mesh family). The `edge` column (as `filament` / `ribbon` / `packet` / `solid`, §5.1) and `branch.palette: auto` shipped in P4b.
 
 ### 7.3 Auto branch palettes (from §6.3)
 
@@ -390,7 +396,8 @@ Ground ΔE_OK stays small between the near-black themes (`cosmos` vs `metropolis
 | **P2 Single source** — *done* | `keystave-core::canvas_theme` + preset YAML; legacy mapping, `extends`, validator; `canvas_theme_catalog` in the snapshot; reload on change from `snapshot_state`; vault theme rows in the droplist. Rust renderer drops `VisualTheme::builtin`, `theme_code` and `match theme.id`; the vault whitelist goes; `Vault::init` writes no theme files. `builtinThemes.ts` becomes the generated `builtinThemes.generated.ts`. *Moved to P4:* id aliases (they belong to the canonical rename), the auto branch palette (it changes built-in colors), and `save_canvas_theme` (its caller is the customize panel). | Met: `m3_acceptance.rs` adds, edits and breaks a vault theme between snapshots and the renderer follows; the M3 gate iterates the catalog; the built-ins' canvas trace is unchanged; `storage-and-schema.md` and `protocols-and-ipc.md` updated |
 | **P3 Modules** — *done* | `src/sdf/` module files and registry; GLSL chunks extracted from `sdfStudioRenderer.ts`, with the slab and material constants as params; `sdf_world` split into `backdrop3d` / `territory3d` / `sculpture3d` (kept as shorthand); generated shaders rebuilt on registry changes, compiled by the existing prewarm, with a built-in fallback for broken plugin chunks; per-slot cross-dissolve; plugin props painters and `none`; `canvas.style` plugin slot. *Changed:* generated dispatch instead of one program per module (§5.3). *Moved to P4:* `edge` / `card` / `backdrop2d` slots (one implementation each today), inline module params in theme files, and the backdrop palettes as params. | Met: a theme that recombines modules needs no code change; the WebGL output is byte-identical before and after for 4 worlds × settled / mid-transition; the Canvas2D trace is unchanged; the M3 gate passes; `plugin-kernel.md` lists 16 slots |
 | **P4a Redesign** — *done* | §7.2 values for the four renamed built-ins plus `studio`; canonical ids with aliases (§4.4); `canvas.grid`, `surface.card`, `surface.cardRaised` with derived defaults for older files; the 2D ground, grid, cards and territory tints follow the theme; principle marks in champagne gold; recolored `cloudsea` / `motherboard` / `basin` / `carbon` / `mainframe` and new `dotgrid` / `graphite` / `plaster` modules; `DESIGN.md` and i18n updated. | Met: visual review sign-off (2026-10-31) and a check of the shipped build in all five themes, 2D and 3D, with no shader error; every built-in passes the §6.2 accent rule (closest: `sky` vs `stale`, ΔE_OK 0.208); `keystave-core` and M3 tests cover the aliases, a former-id vault file and derived tokens |
-| **P4b Edges, branches and customization** | The `edge` / `card` / `backdrop2d` slots with their new modules (`ribbon`, `packet`, `solid`), the auto branch palette (§6.3), the status / ink / tier tokens and their §6.2 rules, OKLab transitions, `save_canvas_theme`, inline module params; settings gallery plus a customize panel (module selects and params rendered from `PluginSettingFieldSpec`) that saves an `extends` theme. | Every built-in passes §6.2, including the branch and contrast rules |
+| **P4b Branches, edges and customization** — *done* | Per-theme `branch.palette` (auto §6.3 or explicit, with the §6.2 branch rules); shared-base `tier.principle` and `ink.*` tokens with the contrast rules; the `edge` slot (`filament`, `ribbon`, `packet`, `solid`, plugin presets); OKLab color cross-fade; `save_canvas_theme`; the settings gallery and customize panel. *Changed:* status colors stay fixed constants, `motion.particleSpeed` was dropped (§4.3), selects are static markup rather than rendered from `PluginSettingFieldSpec`, and module params moved to P5. | Met: the built-ins reproduce §7.3 and pass the branch and contrast rules; `keystave-core` tests cover explicit palettes, rejected palettes and low-contrast ink, and saving, overwriting and refusing themes; the desktop bridge saves a theme over IPC; the edge looks and the panel were checked in the browser build |
+| **P5 Params and more slots** (proposed) | Inline module params in theme files and the panel (`territory3d: { use: plinth, params: {...} }`), the backdrop palettes as params, `backdrop2d` / `card` slots, deleting and renaming vault themes from the panel, `motion.transitionSec` and `material.accentMix`. | Each param has a range and a default; the panel renders them without new markup per module |
 
 P0 can ship on its own. P1 does most of the decoupling, and each later phase depends on the one before it.
 
@@ -400,4 +407,4 @@ P0 can ship on its own. P1 does most of the decoupling, and each later phase dep
 2. **Per-project override**: should a project be able to pin a theme? Today switching projects keeps the vault-wide theme ([`domain-modes.md`](domain-modes.md) §2, "Visual Theme Decoupling").
 3. **Light canvas** (`paper`): needs a light ink ladder and contrast checks against the dark HUD frame.
 4. **Alternate mesh families**: keep `mesh.frosted`, `mesh.boardgame` and `mesh.contour` as optional modules (proposed), or delete them to cut about 600 lines?
-5. **Customize panel scope**: token pickers only, or also per-module params in v1?
+5. **Customize panel scope**: *answered in P4b:* three color tokens plus one select per module slot; per-module params wait for P5.

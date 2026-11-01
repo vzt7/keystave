@@ -78,6 +78,8 @@ export interface CanvasThemeModules {
   readonly mesh_family: NodeMeshFamilyId;
   /** Low corner scenery on each 3D territory (`sandboxProps3d.ts`, plus plugin painters). */
   readonly territory_props: string;
+  /** Edge look in 2D and 3D (`edgeStyles.ts`, plus plugin presets). */
+  readonly edge: string;
 }
 
 export interface CanvasThemeManifest {

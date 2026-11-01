@@ -17,6 +17,7 @@ const MODULE_SLOTS: readonly CanvasStyleSlot[] = [
   "sculpture3d",
   "mesh_family",
   "territory_props",
+  "edge",
 ];
 
 /** The host's catalog as received; `null` until the first snapshot (the built-ins stand in). */

@@ -40,7 +40,8 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "territory3d": "indigo",
       "sculpture3d": "orrery",
       "mesh_family": "plaster",
-      "territory_props": "astrolabe"
+      "territory_props": "astrolabe",
+      "edge": "filament"
     },
     "fx": {
       "bloom": 0.5,
@@ -122,7 +123,8 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "territory3d": "slate",
       "sculpture3d": "cloud",
       "mesh_family": "frosted",
-      "territory_props": "bonsai"
+      "territory_props": "bonsai",
+      "edge": "ribbon"
     },
     "fx": {
       "bloom": 0.42,
@@ -204,7 +206,8 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "territory3d": "carbon",
       "sculpture3d": "mainframe",
       "mesh_family": "boardgame",
-      "territory_props": "helipad"
+      "territory_props": "helipad",
+      "edge": "packet"
     },
     "fx": {
       "bloom": 0.7,
@@ -286,7 +289,8 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "territory3d": "sandstone",
       "sculpture3d": "obelisk",
       "mesh_family": "contour",
-      "territory_props": "courtyard"
+      "territory_props": "courtyard",
+      "edge": "solid"
     },
     "fx": {
       "bloom": 0.28,
@@ -366,7 +370,8 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "territory3d": "graphite",
       "sculpture3d": "plaster",
       "mesh_family": "plaster",
-      "territory_props": "none"
+      "territory_props": "none",
+      "edge": "solid"
     },
     "fx": {
       "bloom": 0.0,

@@ -5,18 +5,18 @@ id: oasis
 name: { zh: 纪念碑绿洲, en: Monument Oasis }
 i18n_key: theme.oasis
 tokens:
-  canvas.ground: "#1A130F"
-  canvas.grid: "#26231F"
+  canvas.ground: "#09191A"
+  canvas.grid: "#172526"
   accent.primary: "#2CC5B8"
   accent.core: "#7FE0D6"
-  surface.wall: "#2A1F18"
-  surface.wallPrinciple: "#33251C"
-  surface.deck: "#2E221B"
-  surface.deckPrinciple: "#382A20"
-  surface.plate3d: "#231A15"
-  surface.card: "#231A15"
-  surface.cardRaised: "#2E231C"
-  caption.pillFill: "rgba(35, 26, 21, 0.88)"
+  surface.wall: "#2D261F"
+  surface.wallPrinciple: "#332B20"
+  surface.deck: "#2F2922"
+  surface.deckPrinciple: "#362E23"
+  surface.plate3d: "#251F19"
+  surface.card: "#251F19"
+  surface.cardRaised: "#2C2720"
+  caption.pillFill: "rgba(37, 31, 25, 0.88)"
   caption.pillStroke: null
 modules:
   backdrop3d: basin

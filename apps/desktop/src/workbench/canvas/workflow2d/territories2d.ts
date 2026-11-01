@@ -9,13 +9,15 @@ import type {
   WorldTerritoryHitBox,
   WorldWhatIfChipHitBox,
 } from "../canvasTypes.ts";
-import { drawRoundedRect, truncateTextToWidth } from "../drawPrimitives.ts";
+import { drawRoundedRect, lerpHexColor, TIER_PRINCIPLE_HEX, truncateTextToWidth } from "../drawPrimitives.ts";
 import { hexToRgba } from "../edgeStyling.ts";
+import type { FrameTheme } from "../theme/frameTheme.ts";
 import type { WorkflowScene2D } from "./scene2d.ts";
 
 /** Draws territory frames, headers and what-if swimlanes; records territory / swimlane hit boxes. */
 export function drawWorkflowTerritories2D(
   ctx: CanvasRenderingContext2D,
+  frame: FrameTheme,
   activelyDraggedNodeId: string | null,
   viewportW: number,
   viewportH: number,
@@ -30,6 +32,8 @@ export function drawWorkflowTerritories2D(
     territoryWhatIfLanes,
     whatIfDetailsByBranch,
   } = scene;
+  const cardHex = frame.blend("surface.card");
+  const cardRaisedHex = frame.blend("surface.cardRaised");
   const viewCenterWorldX = (viewportW * 0.44 - wb.panX) / wb.zoom;
   const viewCenterWorldY = (viewportH * 0.48 - wb.panY) / wb.zoom;
 
@@ -100,14 +104,14 @@ export function drawWorkflowTerritories2D(
     drawRoundedRect(ctx, gx, gy, gw, gh, 10);
     ctx.fillStyle = isOtherDoc
       ? "rgba(12, 13, 18, 0.07)"
-      : `rgba(14, 15, 22, ${(0.12 + focusAlpha * 0.28).toFixed(3)})`;
+      : hexToRgba(cardHex, 0.12 + focusAlpha * 0.28);
     ctx.fill();
 
     const isPrinciple = bnd.info.kind === "principle";
     ctx.strokeStyle = isOtherDoc
       ? "rgba(148, 163, 184, 0.032)"
       : isPrinciple
-        ? `rgba(245, 158, 11, ${(0.07 + focusAlpha * 0.26).toFixed(3)})`
+        ? hexToRgba(TIER_PRINCIPLE_HEX, 0.07 + focusAlpha * 0.26)
         : `rgba(255, 255, 255, ${(0.038 + focusAlpha * 0.14).toFixed(3)})`;
     ctx.lineWidth = isOtherDoc ? 1 : 1 + focusAlpha * 0.4;
     ctx.stroke();
@@ -124,12 +128,12 @@ export function drawWorkflowTerritories2D(
     ctx.fillStyle = isOtherDoc
       ? "rgba(18, 19, 25, 0.12)"
       : isHeaderActive
-        ? "rgba(38, 40, 58, 0.72)"
-        : `rgba(22, 23, 33, ${(0.18 + focusAlpha * 0.42).toFixed(3)})`;
+        ? hexToRgba(lerpHexColor(cardRaisedHex, "#FFFFFF", 0.1), 0.72)
+        : hexToRgba(cardRaisedHex, 0.18 + focusAlpha * 0.42);
     drawRoundedRect(ctx, hdrX, hdrY, hdrW, hdrH, 6);
     ctx.fill();
     if (isHeaderActive) {
-      ctx.strokeStyle = isPrinciple ? "rgba(245, 158, 11, 0.38)" : "rgba(255, 255, 255, 0.20)";
+      ctx.strokeStyle = isPrinciple ? hexToRgba(TIER_PRINCIPLE_HEX, 0.38) : "rgba(255, 255, 255, 0.20)";
       ctx.lineWidth = 1;
       ctx.stroke();
     }
@@ -148,11 +152,11 @@ export function drawWorkflowTerritories2D(
     ctx.fillStyle = isOtherDoc
       ? "rgba(148, 163, 184, 0.08)"
       : isPrinciple
-        ? "rgba(245, 158, 11, 0.18)"
+        ? hexToRgba(TIER_PRINCIPLE_HEX, 0.18)
         : "rgba(255, 255, 255, 0.07)";
     drawRoundedRect(ctx, hdrX + 6, hdrY + 5, badgeW, 16, 4);
     ctx.fill();
-    ctx.fillStyle = isOtherDoc ? "#64748B" : isPrinciple ? "#FBBF24" : "#A1A1AA";
+    ctx.fillStyle = isOtherDoc ? "#64748B" : isPrinciple ? TIER_PRINCIPLE_HEX : "#A1A1AA";
     ctx.fillText(badgeLabel, hdrX + 12, hdrY + 16);
 
     // 2) Right Metadata (only show path if territory is wide enough, otherwise compact node count)

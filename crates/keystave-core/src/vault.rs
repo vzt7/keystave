@@ -140,7 +140,7 @@ fn default_mode_id() -> String {
     "decision_os".to_string()
 }
 fn default_theme_id() -> String {
-    "maquette".to_string()
+    crate::canvas_theme::DEFAULT_CANVAS_THEME_ID.to_string()
 }
 fn default_camera_mode() -> String {
     "2.5d".to_string()
@@ -1253,12 +1253,12 @@ mod config_write_tests {
         let tmp = tempfile::TempDir::new().expect("tempdir");
         Vault::write_mcp_http_token_to_root(tmp.path(), "tok-123").expect("write token");
 
-        Vault::write_default_theme_to_root(tmp.path(), "terrain").expect("write theme");
+        Vault::write_default_theme_to_root(tmp.path(), "oasis").expect("write theme");
 
         let raw = fs::read_to_string(tmp.path().join(".keystave").join("config.toml"))
             .expect("read config");
         let cfg: VaultConfigFile = toml::from_str(&raw).expect("parse config");
-        assert_eq!(cfg.vault.default_theme, "terrain");
+        assert_eq!(cfg.vault.default_theme, "oasis");
         assert_eq!(cfg.vault.default_mode, default_mode_id());
         assert_eq!(cfg.mcp.http_token, "tok-123");
     }
@@ -1270,7 +1270,7 @@ mod config_write_tests {
         fs::create_dir_all(&ks_dir).expect("mkdir");
         fs::write(ks_dir.join("config.toml"), "[vault\nbroken").expect("write broken config");
 
-        assert!(Vault::write_default_theme_to_root(tmp.path(), "glass").is_err());
+        assert!(Vault::write_default_theme_to_root(tmp.path(), "sky").is_err());
         let raw = fs::read_to_string(ks_dir.join("config.toml")).expect("read config");
         assert_eq!(raw, "[vault\nbroken");
     }

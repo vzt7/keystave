@@ -1,8 +1,8 @@
 // Built-in `backdrop3d` modules: the world floor under the 3D diorama (`sdfStudioRenderer.ts` pass 0).
-// Extracted unchanged from the former per-theme branches of `evalBackdropForTheme`.
+// Extracted from the former per-theme branches of `evalBackdropForTheme`, recolored in the P4 redesign.
 import type { SdfBackdropModule } from "./styleTypes.ts";
 
-// 宇宙星轨 Deep Cosmos: anodized star-chart table with grid telemetry pulses.
+// 深空星图 Deep Cosmos: anodized star-chart table with grid telemetry pulses.
 const STARCHART_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, float gridFade, float islandClearMask, out vec3 col, out vec3 horizonCol) {
   // ── THEME 0: DEEP COSMOS (宇宙星轨 · Anodized Star-Chart Table + Linear Grid Telemetry Pulses) ──
   col = vec3(0.026, 0.040, 0.084);
@@ -45,11 +45,11 @@ const STARCHART_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMi
   ) * 0.65 * islandClearMask;
 }`;
 
-// 天空浮岛 Celestial Sky: twilight cloud-sea terraces with breeze filaments.
+// 天空浮岛 Celestial Sky: dusk-slate cloud-sea terraces with jade breeze filaments.
 const CLOUDSEA_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, float gridFade, float islandClearMask, out vec3 col, out vec3 horizonCol) {
   // ── THEME 1: CELESTIAL SKY (天空浮岛 · Calibrated Twilight Cloud-Sea Terraces & Breeze Filaments) ──
-  col = vec3(0.024, 0.048, 0.088);
-  horizonCol = vec3(0.016, 0.034, 0.068);
+  col = vec3(0.046, 0.074, 0.124);
+  horizonCol = vec3(0.030, 0.050, 0.090);
 
   // Sculpted 3D Topographic Cloud-Sea Terraces appear only outside the Intra-Island Clear Zone (islandClearMask)
   float waveHarmonic = sin(wPos.x * 0.0055 + u_time * 0.16) * 16.0 + cos(wPos.y * 0.0055 - u_time * 0.13) * 16.0;
@@ -61,8 +61,8 @@ const CLOUDSEA_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix
   float contourLine = aaLine(contourDist, 0.38);
   float terraceLipShadow = exp(-terraceFract * 6.0) * 0.12;
 
-  vec3 cloudShelfNear = vec3(0.042, 0.086, 0.142);
-  vec3 cloudShelfFar = vec3(0.020, 0.040, 0.076);
+  vec3 cloudShelfNear = vec3(0.070, 0.112, 0.176);
+  vec3 cloudShelfFar = vec3(0.040, 0.066, 0.110);
   vec3 shelfCol = mix(cloudShelfNear, cloudShelfFar, terraceIdx / 8.0);
   shelfCol *= (1.0 - terraceLipShadow);
   col = mix(col, shelfCol, 0.68 * (1.0 - horizonMix * 0.6) * islandClearMask);
@@ -76,7 +76,7 @@ const CLOUDSEA_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix
   float windLane = abs(fract(windCoordY / 176.0 + 0.5) - 0.5) * 176.0;
   float windLine = aaLine(windLane, 0.32);
   float windPacket = pow(0.5 + 0.5 * sin((wPos.x + wPos.y * 0.42) * 0.009 - u_time * 1.4 + floor(windCoordY / 176.0) * 2.3), 8.0);
-  col += vec3(0.38, 0.78, 0.72) * windLine * windPacket * 0.13 * gridFade;
+  col += vec3(0.36, 0.80, 0.56) * windLine * windPacket * 0.13 * gridFade;
 
   // Subtle twilight luminous motes in outer periphery only
   col += evalCrispWorldStars(
@@ -89,11 +89,11 @@ const CLOUDSEA_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix
   ) * 0.45 * islandClearMask;
 }`;
 
-// 赛博夜城 Cyber Metropolis: obsidian motherboard with neon bus packets.
+// 赛博夜城 Cyber Metropolis: violet-black motherboard with violet / cyan bus packets.
 const MOTHERBOARD_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, float gridFade, float islandClearMask, out vec3 col, out vec3 horizonCol) {
   // ── THEME 2: CYBER METROPOLIS (赛博夜城 · Precision-Milled Dark-Obsidian Motherboard & Bus Packets) ──
-  col = vec3(0.018, 0.022, 0.046);
-  horizonCol = vec3(0.010, 0.012, 0.030);
+  col = vec3(0.026, 0.016, 0.048);
+  horizonCol = vec3(0.014, 0.008, 0.028);
 
   float platePitch = 136.0;
   vec2 plateCell = floor(wPos / platePitch + 0.5);
@@ -112,17 +112,17 @@ const MOTHERBOARD_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizon
   float packetY = aaLine(plateDist.x, 0.0) * pow(0.5 + 0.5 * cos(wPos.y * 0.016 - u_time * 2.0 + plateCell.x * 2.7), 12.0);
   float viaBreathe = (1.0 - smoothstep(1.5, 2.8, length(plateDist))) * (0.5 + 0.5 * sin(u_time * 2.2 + plateHash * 6.283));
 
-  col += vec3(0.0, 0.72, 0.90) * subSeam * 0.016 * gridFade;
-  col += vec3(0.0, 0.84, 1.0) * plateSeam * 0.046 * gridFade;
-  col += vec3(0.0, 0.92, 1.0) * packetX * 0.19 * gridFade;
-  col += vec3(0.92, 0.22, 0.60) * (packetY * 0.17 + viaBreathe * 0.20) * gridFade;
+  col += vec3(0.46, 0.36, 0.96) * subSeam * 0.016 * gridFade;
+  col += vec3(0.52, 0.42, 1.0) * plateSeam * 0.046 * gridFade;
+  col += vec3(0.64, 0.54, 1.0) * packetX * 0.19 * gridFade;
+  col += vec3(0.0, 0.84, 1.0) * (packetY * 0.17 + viaBreathe * 0.20) * gridFade;
 }`;
 
-// 纪念碑绿洲 Monument Oasis: nocturnal oasis basin with shimmering stone joints.
+// 纪念碑绿洲 Monument Oasis: warm sandstone basin with shimmering turquoise stone joints.
 const BASIN_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, float gridFade, float islandClearMask, out vec3 col, out vec3 horizonCol) {
   // ── THEME 3: MONUMENT OASIS (纪念碑绿洲 · Calibrated Nocturnal Oasis Basin & Shimmering Stone Joints) ──
-  col = vec3(0.022, 0.062, 0.088);
-  horizonCol = vec3(0.015, 0.032, 0.054);
+  col = vec3(0.060, 0.042, 0.034);
+  horizonCol = vec3(0.032, 0.022, 0.018);
 
   float stonePitch = 144.0;
   vec2 stoneCell = floor(wPos / stonePitch + 0.5);
@@ -147,9 +147,21 @@ const BASIN_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, f
   ) * 0.52 * islandClearMask;
 }`;
 
+// 石墨工作台 Graphite Studio: flat graphite floor with a world-locked dot grid.
+const DOTGRID_GLSL = `void KS_FN(vec2 wPos, float dSmoothArch, float horizonMix, float gridFade, float islandClearMask, out vec3 col, out vec3 horizonCol) {
+  col = vec3(0.050, 0.050, 0.056);
+  horizonCol = vec3(0.030, 0.030, 0.034);
+  float pitch = 44.0;
+  vec2 cellDist = abs(fract(wPos / pitch + 0.5) - 0.5) * pitch;
+  float px = max(fwidth(wPos.x), 0.5);
+  float dotMask = 1.0 - smoothstep(px * 0.9, px * 1.9, length(cellDist));
+  col += vec3(0.30) * dotMask * 0.30 * gridFade;
+}`;
+
 export const BUILTIN_BACKDROP_MODULES: readonly SdfBackdropModule[] = [
   { id: "starchart", slot: "backdrop3d", chunk: { key: "backdrop.starchart", glsl: STARCHART_GLSL } },
   { id: "cloudsea", slot: "backdrop3d", chunk: { key: "backdrop.cloudsea", glsl: CLOUDSEA_GLSL } },
   { id: "motherboard", slot: "backdrop3d", chunk: { key: "backdrop.motherboard", glsl: MOTHERBOARD_GLSL } },
   { id: "basin", slot: "backdrop3d", chunk: { key: "backdrop.basin", glsl: BASIN_GLSL } },
+  { id: "dotgrid", slot: "backdrop3d", chunk: { key: "backdrop.dotgrid", glsl: DOTGRID_GLSL } },
 ];

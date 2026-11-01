@@ -4,22 +4,28 @@ import type { CanvasThemeManifest } from "./themeTypes.ts";
 
 export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
   {
-    "id": "maquette",
+    "id": "cosmos",
     "name": {
-      "zh": "宇宙星轨",
+      "zh": "深空星图",
       "en": "Deep Cosmos"
     },
-    "i18n_key": "theme.maquette",
+    "i18n_key": "theme.cosmos",
+    "aliases": [
+      "maquette"
+    ],
     "source": "builtin",
     "tokens": {
-      "accent.core": "#7DD3FC",
-      "accent.primary": "#38BDF8",
-      "canvas.ground": "#060915",
-      "caption.pillFill": "rgba(10, 15, 32, 0.84)",
+      "accent.core": "#9DD3FA",
+      "accent.primary": "#5AB8F5",
+      "canvas.grid": "#151B28",
+      "canvas.ground": "#070B17",
+      "caption.pillFill": "rgba(15, 19, 32, 0.86)",
       "caption.pillStroke": null,
+      "surface.card": "#0F1320",
+      "surface.cardRaised": "#192231",
       "surface.deck": "#10172E",
       "surface.deckPrinciple": "#161B36",
-      "surface.plate3d": "#0A0F20",
+      "surface.plate3d": "#0F1320",
       "surface.wall": "#0F172A",
       "surface.wallPrinciple": "#1E1B4B"
     },
@@ -31,29 +37,35 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "territory_props": "astrolabe"
     },
     "fx": {
-      "bloom": 0.52,
+      "bloom": 0.5,
       "dof": 0.26
     }
   },
   {
-    "id": "glass",
+    "id": "sky",
     "name": {
       "zh": "天空浮岛",
       "en": "Celestial Sky"
     },
-    "i18n_key": "theme.glass",
+    "i18n_key": "theme.sky",
+    "aliases": [
+      "glass"
+    ],
     "source": "builtin",
     "tokens": {
-      "accent.core": "#34D399",
-      "accent.primary": "#10B981",
-      "canvas.ground": "#081020",
-      "caption.pillFill": "rgba(10, 20, 35, 0.90)",
-      "caption.pillStroke": "rgba(16, 185, 129, 0.22)",
-      "surface.deck": "#1B273A",
-      "surface.deckPrinciple": "#1B273A",
-      "surface.plate3d": "#0E1A2C",
-      "surface.wall": "#152338",
-      "surface.wallPrinciple": "#152338"
+      "accent.core": "#9FE3BE",
+      "accent.primary": "#5CCB8F",
+      "canvas.grid": "#212F42",
+      "canvas.ground": "#142036",
+      "caption.pillFill": "rgba(27, 40, 66, 0.90)",
+      "caption.pillStroke": "rgba(92, 203, 143, 0.24)",
+      "surface.card": "#1B2842",
+      "surface.cardRaised": "#25364C",
+      "surface.deck": "#22314F",
+      "surface.deckPrinciple": "#22314F",
+      "surface.plate3d": "#1B2842",
+      "surface.wall": "#1B2842",
+      "surface.wallPrinciple": "#1B2842"
     },
     "modules": {
       "backdrop3d": "cloudsea",
@@ -63,29 +75,35 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "territory_props": "bonsai"
     },
     "fx": {
-      "bloom": 0.48,
-      "dof": 0.3
+      "bloom": 0.42,
+      "dof": 0.34
     }
   },
   {
-    "id": "tabletop",
+    "id": "metropolis",
     "name": {
       "zh": "赛博夜城",
       "en": "Cyber Metropolis"
     },
-    "i18n_key": "theme.tabletop",
+    "i18n_key": "theme.metropolis",
+    "aliases": [
+      "tabletop"
+    ],
     "source": "builtin",
     "tokens": {
-      "accent.core": "#22D3EE",
-      "accent.primary": "#06B6D4",
-      "canvas.ground": "#050710",
-      "caption.pillFill": "rgba(7, 10, 22, 0.92)",
-      "caption.pillStroke": "rgba(6, 182, 212, 0.26)",
-      "surface.deck": "#0B1120",
-      "surface.deckPrinciple": "#0B1120",
-      "surface.plate3d": "#090C1A",
-      "surface.wall": "#0F172A",
-      "surface.wallPrinciple": "#0F172A"
+      "accent.core": "#C0B4FF",
+      "accent.primary": "#8F7CFF",
+      "canvas.grid": "#1C1629",
+      "canvas.ground": "#0D0718",
+      "caption.pillFill": "rgba(20, 14, 34, 0.92)",
+      "caption.pillStroke": "rgba(143, 124, 255, 0.28)",
+      "surface.card": "#140E22",
+      "surface.cardRaised": "#211A34",
+      "surface.deck": "#181029",
+      "surface.deckPrinciple": "#1F1535",
+      "surface.plate3d": "#140E22",
+      "surface.wall": "#140E22",
+      "surface.wallPrinciple": "#1B1230"
     },
     "modules": {
       "backdrop3d": "motherboard",
@@ -95,29 +113,35 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "territory_props": "helipad"
     },
     "fx": {
-      "bloom": 0.65,
-      "dof": 0.25
+      "bloom": 0.7,
+      "dof": 0.2
     }
   },
   {
-    "id": "terrain",
+    "id": "oasis",
     "name": {
       "zh": "纪念碑绿洲",
       "en": "Monument Oasis"
     },
-    "i18n_key": "theme.terrain",
+    "i18n_key": "theme.oasis",
+    "aliases": [
+      "terrain"
+    ],
     "source": "builtin",
     "tokens": {
-      "accent.core": "#2DD4BF",
-      "accent.primary": "#14B8A6",
-      "canvas.ground": "#06141D",
-      "caption.pillFill": "rgba(28, 19, 38, 0.84)",
+      "accent.core": "#7FE0D6",
+      "accent.primary": "#2CC5B8",
+      "canvas.grid": "#26231F",
+      "canvas.ground": "#1A130F",
+      "caption.pillFill": "rgba(35, 26, 21, 0.88)",
       "caption.pillStroke": null,
-      "surface.deck": "#2A1F24",
-      "surface.deckPrinciple": "#2A1F24",
-      "surface.plate3d": "#1A1224",
-      "surface.wall": "#24191E",
-      "surface.wallPrinciple": "#24191E"
+      "surface.card": "#231A15",
+      "surface.cardRaised": "#2E231C",
+      "surface.deck": "#2E221B",
+      "surface.deckPrinciple": "#382A20",
+      "surface.plate3d": "#231A15",
+      "surface.wall": "#2A1F18",
+      "surface.wallPrinciple": "#33251C"
     },
     "modules": {
       "backdrop3d": "basin",
@@ -129,6 +153,42 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
     "fx": {
       "bloom": 0.28,
       "dof": 0.18
+    }
+  },
+  {
+    "id": "studio",
+    "name": {
+      "zh": "石墨工作台",
+      "en": "Graphite Studio"
+    },
+    "i18n_key": "theme.studio",
+    "aliases": [],
+    "source": "builtin",
+    "tokens": {
+      "accent.core": "#F6F3EC",
+      "accent.primary": "#E8E4DA",
+      "canvas.grid": "#1F1F21",
+      "canvas.ground": "#0E0E10",
+      "caption.pillFill": "rgba(21, 21, 24, 0.90)",
+      "caption.pillStroke": "rgba(232, 228, 218, 0.20)",
+      "surface.card": "#151518",
+      "surface.cardRaised": "#212124",
+      "surface.deck": "#1B1B1E",
+      "surface.deckPrinciple": "#22211E",
+      "surface.plate3d": "#151518",
+      "surface.wall": "#19191C",
+      "surface.wallPrinciple": "#1F1E1B"
+    },
+    "modules": {
+      "backdrop3d": "dotgrid",
+      "territory3d": "graphite",
+      "sculpture3d": "plaster",
+      "mesh_family": "plaster",
+      "territory_props": "none"
+    },
+    "fx": {
+      "bloom": 0.0,
+      "dof": 0.0
     }
   }
 ];

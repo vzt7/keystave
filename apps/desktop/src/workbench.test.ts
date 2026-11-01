@@ -268,7 +268,7 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-timeline-action="play-toggle"'));
 
   // 3. 3D theme models and edge shadows on the graph pane
-  assert.ok(html.includes('data-3d-theme-models="maquette,glass,tabletop,terrain"'));
+  assert.ok(html.includes('data-3d-theme-models="cosmos,sky,metropolis,oasis,studio"'));
   assert.ok(html.includes('data-3d-edge-shadow="none"'));
 
   // 4. Sidebar hover tooltip, full-bleed preview stage, bottom settings modal, 4 layout algorithms, soft camera-reactive edges, and compact mutation log
@@ -986,15 +986,15 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
   assert.equal(badgeHtml.includes("border-left"), false);
 });
 
-test("GPU SDF Raymarching Studio Renderer and 4 visual themes maintain zero-drift camera ray alignment", async () => {
+test("GPU SDF Raymarching Studio Renderer and every built-in theme maintain zero-drift camera ray alignment", async () => {
   const { KeystaveCameraRig3D, KeystaveSdfStudioRenderer } = await import("./index.ts");
 
   const client = new KeystaveWorkbenchIpcClient();
-  for (const theme of ["maquette", "glass", "tabletop", "terrain"] as const) {
+  for (const theme of ["cosmos", "sky", "metropolis", "oasis", "studio"] as const) {
     await client.setVisualTheme(theme);
     assert.equal(client.getSnapshot().active_theme_id, theme);
   }
-  assert.ok(INDEX_HTML.includes('<html lang="zh-CN" data-theme="maquette">'));
+  assert.ok(INDEX_HTML.includes('<html lang="zh-CN" data-theme="cosmos">'));
   assert.ok(INDEX_HTML.includes('id="theme-dropdown-wrap"'));
   assert.ok(INDEX_HTML.includes('id="theme-cycle-btn"'));
   assert.ok(INDEX_HTML.includes('id="theme-droplist-menu"'));
@@ -3313,12 +3313,12 @@ test("i18n dictionary covers every data-i18n* attribute and t()/tf() key without
   }
 
   // Toolbar labels for layout and theme are concise without parenthetical (默认)/(推荐) suffixes
-  assert.equal(I18N.zh["theme.maquette"], "宇宙星轨");
+  assert.equal(I18N.zh["theme.cosmos"], "深空星图");
   assert.equal(I18N.zh["layout.dag"], "逻辑层级排列");
   assert.equal(I18N.zh["layout.chrono"], "时间先后排列");
   assert.equal(I18N.zh["layout.radial"], "核心主题聚合");
   assert.equal(I18N.zh["layout.matrix"], "紧凑网格平铺");
-  assert.equal(I18N.en["theme.maquette"], "Deep Cosmos");
+  assert.equal(I18N.en["theme.cosmos"], "Deep Cosmos");
   assert.equal(I18N.en["layout.dag"], "Logical Hierarchy");
 
   // Bottom-left settings button in ribbon uses gear icon (mgc_settings_1_line)
@@ -3530,19 +3530,22 @@ test("Canvas backdrop paints the theme ground inside the Tauri window", async ()
   const previousWindow = globals.window;
   globals.window = { __TAURI_INTERNALS__: { invoke: async () => ({}) }, devicePixelRatio: 1 };
   try {
-    const ground3d = recordBackdrop("glass", "3d");
+    const ground3d = recordBackdrop("sky", "3d");
     assert.ok(!ground3d.some((call) => call.startsWith("clear")), "3D ground must not be cleared to the pane");
-    assert.equal(ground3d[0], "fill #081020 0,0,800,600");
+    assert.equal(ground3d[0], "fill #142036 0,0,800,600");
 
-    const ground2d = recordBackdrop("glass", "2d");
+    // The 2D canvas follows the theme too: its ground and grid dots come from the theme tokens
+    const ground2d = recordBackdrop("sky", "2d");
     assert.ok(!ground2d.some((call) => call.startsWith("clear")), "2D ground must not be cleared to the pane");
-    assert.equal(ground2d[0], "fill #090B12 0,0,800,600");
+    assert.equal(ground2d[0], "fill #142036 0,0,800,600");
+    assert.ok(ground2d[1].startsWith("fill #212F42 "), "grid dots use canvas.grid");
+    assert.equal(recordBackdrop("studio", "2d")[0], "fill #0E0E10 0,0,800,600");
   } finally {
     globals.window = previousWindow;
   }
 });
 
-test("Four-theme node & edge color unification and subdued territory corner props", async () => {
+test("Per-theme node & edge color unification and subdued territory corner props", async () => {
   const {
     computeTerritoryCornerPropAlpha,
     resolveEdgeEndpointColors,
@@ -3553,15 +3556,16 @@ test("Four-theme node & edge color unification and subdued territory corner prop
 
   // 1. Active mainline nodes and positive edges share the exact same signature accent per theme
   const expectedByTheme: Record<string, string> = {
-    maquette: "#38BDF8",
-    glass: "#10B981",
-    tabletop: "#06B6D4",
-    terrain: "#14B8A6",
+    cosmos: "#5AB8F5",
+    sky: "#5CCB8F",
+    metropolis: "#8F7CFF",
+    oasis: "#2CC5B8",
+    studio: "#E8E4DA",
   };
 
-  // An unknown id falls back to `maquette`, like every other theme lookup; so does the default accent
-  assert.equal(getCanvasTheme("no-such-theme").tokens["accent.primary"], expectedByTheme.maquette);
-  assert.equal(statusAccentColor("active", "main"), expectedByTheme.maquette);
+  // An unknown id falls back to `cosmos`, like every other theme lookup; so does the default accent
+  assert.equal(getCanvasTheme("no-such-theme").tokens["accent.primary"], expectedByTheme.cosmos);
+  assert.equal(statusAccentColor("active", "main"), expectedByTheme.cosmos);
   const accentOf = (themeId: string) => getCanvasTheme(themeId).tokens["accent.primary"];
 
   for (const [themeId, expectedHex] of Object.entries(expectedByTheme)) {
@@ -3591,25 +3595,25 @@ test("Four-theme node & edge color unification and subdued territory corner prop
   }
 
   // 2. Positive edges connecting an active node to a stale node (#F59E0B) smoothly gradient between endpoints
-  const staleHex = statusAccentColor("stale", "main", accentOf("terrain"));
+  const staleHex = statusAccentColor("stale", "main", accentOf("oasis"));
   assert.equal(staleHex, "#F59E0B");
   const activeToStaleEdge = resolveEdgeEndpointColors({
-    mainlineAccentHex: accentOf("terrain"),
-    sourceAccentHex: statusAccentColor("active", "main", accentOf("terrain")),
+    mainlineAccentHex: accentOf("oasis"),
+    sourceAccentHex: statusAccentColor("active", "main", accentOf("oasis")),
     targetAccentHex: staleHex,
   });
-  assert.equal(activeToStaleEdge.startHex, "#14B8A6");
+  assert.equal(activeToStaleEdge.startHex, "#2CC5B8");
   assert.equal(activeToStaleEdge.endHex, "#F59E0B");
-  assert.notEqual(activeToStaleEdge.midHex, "#14B8A6");
+  assert.notEqual(activeToStaleEdge.midHex, "#2CC5B8");
   assert.notEqual(activeToStaleEdge.midHex, "#F59E0B");
 
   // 3. Negative edges match falsified nodes (#F43F5E), and what-if edges match branch tokens
-  const falsifiedHex = statusAccentColor("falsified", "main", accentOf("maquette"));
+  const falsifiedHex = statusAccentColor("falsified", "main", accentOf("cosmos"));
   assert.equal(falsifiedHex, "#F43F5E");
   const negEdge = resolveEdgeEndpointColors({
-    mainlineAccentHex: accentOf("maquette"),
+    mainlineAccentHex: accentOf("cosmos"),
     isNeg: true,
-    sourceAccentHex: "#38BDF8",
+    sourceAccentHex: "#5AB8F5",
     targetAccentHex: falsifiedHex,
   });
   assert.deepEqual(negEdge, {
@@ -3648,21 +3652,25 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   const { lerpHexColor } = await import("./workbench/canvas/theme/themeColor.ts");
 
   // 1. The built-in manifests (generated from `crates/keystave-core/assets/canvas-themes/`) carry exactly
-  //    the values the render passes hard-coded before the registry
+  //    the values signed off in the P4 redesign review (`docs/modules/canvas-themes.md` §7.2)
   const pinned = {
-    maquette: {
-      i18n_key: "theme.maquette",
+    cosmos: {
+      i18n_key: "theme.cosmos",
+      aliases: ["maquette"],
       source: "builtin",
       tokens: {
-        "canvas.ground": "#060915",
-        "accent.primary": "#38BDF8",
-        "accent.core": "#7DD3FC",
+        "canvas.ground": "#070B17",
+        "canvas.grid": "#151B28",
+        "accent.primary": "#5AB8F5",
+        "accent.core": "#9DD3FA",
         "surface.wall": "#0F172A",
         "surface.wallPrinciple": "#1E1B4B",
         "surface.deck": "#10172E",
         "surface.deckPrinciple": "#161B36",
-        "surface.plate3d": "#0A0F20",
-        "caption.pillFill": "rgba(10, 15, 32, 0.84)",
+        "surface.plate3d": "#0F1320",
+        "surface.card": "#0F1320",
+        "surface.cardRaised": "#192231",
+        "caption.pillFill": "rgba(15, 19, 32, 0.86)",
         "caption.pillStroke": null,
       },
       modules: {
@@ -3673,20 +3681,24 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         territory_props: "astrolabe",
       },
     },
-    glass: {
-      i18n_key: "theme.glass",
+    sky: {
+      i18n_key: "theme.sky",
+      aliases: ["glass"],
       source: "builtin",
       tokens: {
-        "canvas.ground": "#081020",
-        "accent.primary": "#10B981",
-        "accent.core": "#34D399",
-        "surface.wall": "#152338",
-        "surface.wallPrinciple": "#152338",
-        "surface.deck": "#1B273A",
-        "surface.deckPrinciple": "#1B273A",
-        "surface.plate3d": "#0E1A2C",
-        "caption.pillFill": "rgba(10, 20, 35, 0.90)",
-        "caption.pillStroke": "rgba(16, 185, 129, 0.22)",
+        "canvas.ground": "#142036",
+        "canvas.grid": "#212F42",
+        "accent.primary": "#5CCB8F",
+        "accent.core": "#9FE3BE",
+        "surface.wall": "#1B2842",
+        "surface.wallPrinciple": "#1B2842",
+        "surface.deck": "#22314F",
+        "surface.deckPrinciple": "#22314F",
+        "surface.plate3d": "#1B2842",
+        "surface.card": "#1B2842",
+        "surface.cardRaised": "#25364C",
+        "caption.pillFill": "rgba(27, 40, 66, 0.90)",
+        "caption.pillStroke": "rgba(92, 203, 143, 0.24)",
       },
       modules: {
         backdrop3d: "cloudsea",
@@ -3696,20 +3708,24 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         territory_props: "bonsai",
       },
     },
-    tabletop: {
-      i18n_key: "theme.tabletop",
+    metropolis: {
+      i18n_key: "theme.metropolis",
+      aliases: ["tabletop"],
       source: "builtin",
       tokens: {
-        "canvas.ground": "#050710",
-        "accent.primary": "#06B6D4",
-        "accent.core": "#22D3EE",
-        "surface.wall": "#0F172A",
-        "surface.wallPrinciple": "#0F172A",
-        "surface.deck": "#0B1120",
-        "surface.deckPrinciple": "#0B1120",
-        "surface.plate3d": "#090C1A",
-        "caption.pillFill": "rgba(7, 10, 22, 0.92)",
-        "caption.pillStroke": "rgba(6, 182, 212, 0.26)",
+        "canvas.ground": "#0D0718",
+        "canvas.grid": "#1C1629",
+        "accent.primary": "#8F7CFF",
+        "accent.core": "#C0B4FF",
+        "surface.wall": "#140E22",
+        "surface.wallPrinciple": "#1B1230",
+        "surface.deck": "#181029",
+        "surface.deckPrinciple": "#1F1535",
+        "surface.plate3d": "#140E22",
+        "surface.card": "#140E22",
+        "surface.cardRaised": "#211A34",
+        "caption.pillFill": "rgba(20, 14, 34, 0.92)",
+        "caption.pillStroke": "rgba(143, 124, 255, 0.28)",
       },
       modules: {
         backdrop3d: "motherboard",
@@ -3719,19 +3735,23 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         territory_props: "helipad",
       },
     },
-    terrain: {
-      i18n_key: "theme.terrain",
+    oasis: {
+      i18n_key: "theme.oasis",
+      aliases: ["terrain"],
       source: "builtin",
       tokens: {
-        "canvas.ground": "#06141D",
-        "accent.primary": "#14B8A6",
-        "accent.core": "#2DD4BF",
-        "surface.wall": "#24191E",
-        "surface.wallPrinciple": "#24191E",
-        "surface.deck": "#2A1F24",
-        "surface.deckPrinciple": "#2A1F24",
-        "surface.plate3d": "#1A1224",
-        "caption.pillFill": "rgba(28, 19, 38, 0.84)",
+        "canvas.ground": "#1A130F",
+        "canvas.grid": "#26231F",
+        "accent.primary": "#2CC5B8",
+        "accent.core": "#7FE0D6",
+        "surface.wall": "#2A1F18",
+        "surface.wallPrinciple": "#33251C",
+        "surface.deck": "#2E221B",
+        "surface.deckPrinciple": "#382A20",
+        "surface.plate3d": "#231A15",
+        "surface.card": "#231A15",
+        "surface.cardRaised": "#2E231C",
+        "caption.pillFill": "rgba(35, 26, 21, 0.88)",
         "caption.pillStroke": null,
       },
       modules: {
@@ -3742,24 +3762,56 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         territory_props: "courtyard",
       },
     },
+    studio: {
+      i18n_key: "theme.studio",
+      aliases: [],
+      source: "builtin",
+      tokens: {
+        "canvas.ground": "#0E0E10",
+        "canvas.grid": "#1F1F21",
+        "accent.primary": "#E8E4DA",
+        "accent.core": "#F6F3EC",
+        "surface.wall": "#19191C",
+        "surface.wallPrinciple": "#1F1E1B",
+        "surface.deck": "#1B1B1E",
+        "surface.deckPrinciple": "#22211E",
+        "surface.plate3d": "#151518",
+        "surface.card": "#151518",
+        "surface.cardRaised": "#212124",
+        "caption.pillFill": "rgba(21, 21, 24, 0.90)",
+        "caption.pillStroke": "rgba(232, 228, 218, 0.20)",
+      },
+      modules: {
+        backdrop3d: "dotgrid",
+        territory3d: "graphite",
+        sculpture3d: "plaster",
+        mesh_family: "plaster",
+        territory_props: "none",
+      },
+    },
   } as const;
   assert.deepEqual(
     listCanvasThemes().map((theme) => theme.id),
     Object.keys(pinned),
   );
   for (const theme of listCanvasThemes()) {
-    const { i18n_key, source, tokens, modules } = theme;
-    assert.deepEqual({ i18n_key, source, tokens, modules }, pinned[theme.id as keyof typeof pinned]);
+    const { i18n_key, aliases, source, tokens, modules } = theme;
+    assert.deepEqual({ i18n_key, aliases, source, tokens, modules }, pinned[theme.id as keyof typeof pinned]);
     assert.ok(i18n_key && I18N.zh[i18n_key] && I18N.en[i18n_key], `${theme.id} needs a display name in both languages`);
   }
 
   // 2. Lookup, default and cycle order; unknown ids resolve to the default theme
-  assert.equal(DEFAULT_CANVAS_THEME_ID, "maquette");
-  assert.equal(getCanvasTheme("no-such-theme").id, "maquette");
-  assert.equal(getCanvasTheme(undefined).id, "maquette");
-  assert.equal(nextCanvasThemeId("maquette"), "glass");
-  assert.equal(nextCanvasThemeId("terrain"), "maquette");
-  assert.equal(nextCanvasThemeId("no-such-theme"), "maquette");
+  assert.equal(DEFAULT_CANVAS_THEME_ID, "cosmos");
+  assert.equal(getCanvasTheme("no-such-theme").id, "cosmos");
+  assert.equal(getCanvasTheme(undefined).id, "cosmos");
+  assert.equal(nextCanvasThemeId("cosmos"), "sky");
+  assert.equal(nextCanvasThemeId("studio"), "cosmos");
+  assert.equal(nextCanvasThemeId("no-such-theme"), "cosmos");
+  // The ids from before the P4 rename still select their themes
+  assert.equal(getCanvasTheme("maquette").id, "cosmos");
+  assert.equal(getCanvasTheme("glass").id, "sky");
+  assert.equal(getCanvasTheme("tabletop").id, "metropolis");
+  assert.equal(getCanvasTheme("terrain").id, "oasis");
 
   // 3. The static toolbar droplist (PIT-02: markup stays in index.html) lists the registry themes in order
   const optionIds = [...INDEX_HTML.matchAll(/data-theme-opt="([^"]+)"/g)].map((match) => match[1]);
@@ -3769,9 +3821,10 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   );
 
   // 4. A FrameTheme blends tokens like the former per-site lerps and cross-dissolves only modules that differ
-  const mid = resolveFrameTheme("glass", "maquette", 0.5);
-  assert.equal(mid.blend("accent.primary"), lerpHexColor("#38BDF8", "#10B981", 0.5));
-  assert.equal(mid.blend("canvas.ground"), lerpHexColor("#060915", "#081020", 0.5));
+  const mid = resolveFrameTheme("sky", "cosmos", 0.5);
+  assert.equal(mid.blend("accent.primary"), lerpHexColor("#5AB8F5", "#5CCB8F", 0.5));
+  assert.equal(mid.blend("canvas.ground"), lerpHexColor("#070B17", "#142036", 0.5));
+  assert.equal(mid.blend("surface.card"), lerpHexColor("#0F1320", "#1B2842", 0.5));
   assert.ok(isModuleTransitioning(mid, "territory_props"));
   assert.deepEqual(sdfStyleInputs(mid), {
     styles: {
@@ -3784,15 +3837,16 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
       mix: 0.5,
     },
   });
-  const settled = resolveFrameTheme("glass", "maquette", 1);
-  assert.equal(settled.blend("accent.primary"), "#10B981");
+  const settled = resolveFrameTheme("sky", "cosmos", 1);
+  assert.equal(settled.blend("accent.primary"), "#5CCB8F");
   assert.ok(!isModuleTransitioning(settled, "territory_props"));
-  assert.equal(resolveFrameTheme("no-such-theme", null, 1).theme.id, "maquette");
+  assert.equal(resolveFrameTheme("no-such-theme", null, 1).theme.id, "cosmos");
 
   // 5. No theme id literal outside `workbench/canvas/theme/`: render code reads a FrameTheme, HUD code the registry
   const srcDir = path.dirname(new URL(import.meta.url).pathname);
   const themeDir = path.join("workbench", "canvas", "theme");
-  const idLiteral = /["'](maquette|glass|tabletop|terrain)["']/;
+  // (`sky` and `studio` are left out: they are also ordinary tone and label names.)
+  const idLiteral = /["'](cosmos|metropolis|oasis|maquette|glass|tabletop|terrain)["']/;
   for (const file of fs.readdirSync(srcDir, { recursive: true }).map(String)) {
     if (!file.endsWith(".ts") || file.endsWith(".test.ts") || file.startsWith(themeDir)) continue;
     const match = fs.readFileSync(path.join(srcDir, file), "utf8").match(idLiteral);
@@ -3809,16 +3863,17 @@ test("Vault canvas themes from the snapshot catalog join the registry, with unkn
   const { computeSnapshotUiDigest } = await import("./workbench/core/ipc.ts");
   const { wb } = await import("./workbench/core/state.ts");
 
-  const maquette = BUILTIN_CANVAS_THEMES[0];
+  const cosmos = BUILTIN_CANVAS_THEMES[0];
   const night = {
-    ...maquette,
+    ...cosmos,
     id: "my-night",
     name: { zh: "我的夜色", en: "My Night" },
     i18n_key: null,
+    aliases: [],
     source: "vault" as const,
-    tokens: { ...maquette.tokens, "accent.primary": "#7AA2F7" },
+    tokens: { ...cosmos.tokens, "accent.primary": "#7AA2F7" },
     // A module id from a newer build: the HUD keeps the theme and swaps in the default module
-    modules: { ...maquette.modules, backdrop3d: "nebula" },
+    modules: { ...cosmos.modules, backdrop3d: "nebula" },
   };
   const catalog = { themes: [...BUILTIN_CANVAS_THEMES, night], diagnostics: [], revision: "rev-1" };
   try {
@@ -3826,10 +3881,10 @@ test("Vault canvas themes from the snapshot catalog join the registry, with unkn
     assert.equal(applyCanvasThemeCatalog(catalog), false, "an unchanged revision is a no-op");
     assert.deepEqual(
       listCanvasThemes().map((theme) => theme.id),
-      ["maquette", "glass", "tabletop", "terrain", "my-night"],
+      ["cosmos", "sky", "metropolis", "oasis", "studio", "my-night"],
     );
-    assert.equal(nextCanvasThemeId("terrain"), "my-night");
-    assert.equal(nextCanvasThemeId("my-night"), "maquette");
+    assert.equal(nextCanvasThemeId("studio"), "my-night");
+    assert.equal(nextCanvasThemeId("my-night"), "cosmos");
 
     const vaultTheme = getCanvasTheme("my-night");
     assert.equal(vaultTheme.modules.backdrop3d, "starchart");
@@ -3840,7 +3895,8 @@ test("Vault canvas themes from the snapshot catalog join the registry, with unkn
     try {
       wb.currentLang = "en";
       assert.equal(getCanvasThemeLabel("my-night"), "My Night");
-      assert.equal(getCanvasThemeLabel("glass"), "Celestial Sky");
+      assert.equal(getCanvasThemeLabel("sky"), "Celestial Sky");
+      assert.equal(getCanvasThemeLabel("glass"), "Celestial Sky", "a former id labels its renamed theme");
       wb.currentLang = "zh";
       assert.equal(getCanvasThemeLabel("my-night"), "我的夜色");
     } finally {
@@ -3856,7 +3912,7 @@ test("Vault canvas themes from the snapshot catalog join the registry, with unkn
   } finally {
     applyCanvasThemeCatalog({ themes: BUILTIN_CANVAS_THEMES, diagnostics: [], revision: "builtin-restore" });
   }
-  assert.equal(getCanvasTheme("my-night").id, "maquette");
+  assert.equal(getCanvasTheme("my-night").id, "cosmos");
 });
 
 test("Canvas style modules: generated SDF shaders, plugin modules and props painters", async () => {
@@ -3873,14 +3929,15 @@ test("Canvas style modules: generated SDF shaders, plugin modules and props pain
   const { drawTerritorySceneProps3D } = await import("./workbench/canvas/sandboxProps3d.ts");
   const { KeystaveCameraRig3D } = await import("./cameraRig3d.ts");
 
-  // 1. Each slot's chunks are inlined once and dispatched by code; the 4 plinth looks share one function
+  // 1. Each slot's chunks are inlined once and dispatched by code; the 5 plinth looks share one function,
+  //    and so do the `orrery` and `plaster` sculptures
   const allModules = [
     ...listSdfStyleModules("backdrop3d"),
     ...listSdfStyleModules("territory3d"),
     ...listSdfStyleModules("sculpture3d"),
   ];
   const shaders = buildSdfFragmentShaders(allModules);
-  assert.deepEqual([...shaders.codes.backdrop3d.values()], [0, 1, 2, 3]);
+  assert.deepEqual([...shaders.codes.backdrop3d.values()], [0, 1, 2, 3, 4]);
   assert.deepEqual([...shaders.codes.territory3d.entries()], [["territory.plinth", 0]]);
   assert.equal(shaders.codes.sculpture3d.size, 4);
   for (const source of [shaders.backdrop, shaders.slab, shaders.node]) {
@@ -3912,8 +3969,8 @@ test("Canvas style modules: generated SDF shaders, plugin modules and props pain
     assert.ok(getSdfStyleRevision() > revisionBefore);
     assert.equal(getCanvasTheme("night").modules.backdrop3d, "nebula", "the theme is re-checked");
     assert.ok(!getCanvasThemeDiagnostics().some((d) => d.theme_id === "night"));
-    const withPlugin = buildSdfFragmentShaders([...listSdfStyleModules("backdrop3d"), ...allModules.slice(4)]);
-    assert.equal(withPlugin.codes.backdrop3d.get("backdrop.nebula"), 4);
+    const withPlugin = buildSdfFragmentShaders([...listSdfStyleModules("backdrop3d"), ...allModules.slice(5)]);
+    assert.equal(withPlugin.codes.backdrop3d.get("backdrop.nebula"), 5);
     assert.throws(() => registerCanvasStyleModule(nebula), /already registered/);
     assert.throws(
       () => registerCanvasStyleModule({ ...nebula, id: "broken", chunk: { key: "x", glsl: "void main() {}" } }),

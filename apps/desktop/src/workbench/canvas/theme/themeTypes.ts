@@ -8,8 +8,10 @@ export const BUILTIN_TERRITORY_PROPS_IDS = ["astrolabe", "bonsai", "helipad", "c
 
 /** Color tokens. Hex values are `#RRGGBB`; the caption pill tokens are full CSS colors. */
 export interface CanvasThemeTokens {
-  /** 3D ground behind the SDF world floor (and its fill when WebGL2 is unavailable). */
+  /** Ground of the 2D canvas, and the 3D ground behind the SDF world floor (its fill without WebGL2). */
   readonly "canvas.ground": string;
+  /** Dots of the 2D canvas grid (drawn opaque on `canvas.ground`). */
+  readonly "canvas.grid": string;
   /** Active mainline nodes, positive edges and territory dots. */
   readonly "accent.primary": string;
   /** Inner glow / crown highlight of the Canvas2D fallback node meshes. */
@@ -22,6 +24,10 @@ export interface CanvasThemeTokens {
   readonly "surface.deckPrinciple": string;
   /** Plate behind the expanded 3D node detail card (alpha applied at use). */
   readonly "surface.plate3d": string;
+  /** 2D node card body; 2D territory fills use it with alpha. */
+  readonly "surface.card": string;
+  /** 2D node card header band and emphasized card body; 2D territory headers use it with alpha. */
+  readonly "surface.cardRaised": string;
   /** Resting 3D node caption pill fill. */
   readonly "caption.pillFill": string;
   /** Resting 3D node caption pill outline; `null` uses the weight-scaled white hairline. */
@@ -31,11 +37,14 @@ export interface CanvasThemeTokens {
 /** Hex tokens that cross-fade during a theme switch (`FrameTheme.blend`). */
 export type BlendableColorToken =
   | "canvas.ground"
+  | "canvas.grid"
   | "accent.primary"
   | "surface.wall"
   | "surface.wallPrinciple"
   | "surface.deck"
-  | "surface.deckPrinciple";
+  | "surface.deckPrinciple"
+  | "surface.card"
+  | "surface.cardRaised";
 
 /**
  * Which style module draws each part of the scene (`styleRegistry.ts`). An id the build does not have
@@ -59,6 +68,8 @@ export interface CanvasThemeManifest {
   readonly name: { readonly zh: string; readonly en: string };
   /** I18N key of the display name; built-in themes only. */
   readonly i18n_key: string | null;
+  /** Former ids that still select this theme (`maquette` for `cosmos`, ...). */
+  readonly aliases: readonly string[];
   readonly source: "builtin" | "vault";
   readonly tokens: CanvasThemeTokens;
   readonly modules: CanvasThemeModules;

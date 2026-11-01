@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="maquette">
+<html lang="zh-CN" data-theme="cosmos">
 <head>
 <meta charset="utf-8" />
 <title>Keystave — Bi-Temporal Markdown &amp; 3D Sandbox Workbench</title>
@@ -8778,10 +8778,11 @@
     <div class="topbar-right">
       <span id="cursor-node-indicator" class="cursor-link-indicator">#f-101</span>
       <select class="ks-select" id="theme-select" title="Switch Sandbox World Theme">
-        <option value="maquette" data-i18n="theme.maquette">宇宙星轨</option>
-        <option value="glass" data-i18n="theme.glass">天空浮岛</option>
-        <option value="tabletop" data-i18n="theme.tabletop">赛博夜城</option>
-        <option value="terrain" data-i18n="theme.terrain">纪念碑绿洲</option>
+        <option value="cosmos" data-i18n="theme.cosmos">深空星图</option>
+        <option value="sky" data-i18n="theme.sky">天空浮岛</option>
+        <option value="metropolis" data-i18n="theme.metropolis">赛博夜城</option>
+        <option value="oasis" data-i18n="theme.oasis">纪念碑绿洲</option>
+        <option value="studio" data-i18n="theme.studio">石墨工作台</option>
       </select>
       <button type="button" class="ks-btn ks-top-export-btn" id="top-export-project-btn" data-action="open-export-modal" title="导出当前项目或文档 (Export)">
         <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_download_2_line" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
@@ -8903,7 +8904,7 @@
       </section>
 
       <!-- Layer A: Full-Bleed Spatial Canvas (2D Workflow UX ⇄ 3D Isometric Low-Poly Sandbox) -->
-      <section class="obsidian-graph-pane" id="obsidian-graph-pane" data-3d-theme-models="maquette,glass,tabletop,terrain" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-canvas-scope="project" data-file-scope-behavior="dim-and-disable-other-docs">
+      <section class="obsidian-graph-pane" id="obsidian-graph-pane" data-3d-theme-models="cosmos,sky,metropolis,oasis,studio" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-canvas-scope="project" data-file-scope-behavior="dim-and-disable-other-docs">
         <div class="pane-tab-bar">
           <div class="pane-tab-group">
             <div class="ks-toolbar-dropdown" id="scope-dropdown-wrap" data-hover-droplist="true" data-click-action="toggle-scope">
@@ -8993,25 +8994,29 @@
             <div class="ks-toolbar-dropdown" id="theme-dropdown-wrap" data-hover-droplist="true" data-click-action="cycle-theme">
               <button type="button" class="ks-toolbar-trigger-btn" id="theme-cycle-btn" title="Click to cycle canvas theme · Hover to select theme style">
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_palette_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
-                <span id="theme-trigger-label" data-i18n="theme.maquette">宇宙星轨</span>
+                <span id="theme-trigger-label" data-i18n="theme.cosmos">深空星图</span>
               </button>
               <div class="ks-toolbar-droplist" id="theme-droplist-menu" role="menu">
                 <div class="ks-droplist-header" data-i18n="settings.themeLabel">画布主题风格</div>
-                <button type="button" class="ks-droplist-item active" data-theme-opt="maquette">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.maquette">宇宙星轨</span></span>
+                <button type="button" class="ks-droplist-item active" data-theme-opt="cosmos">
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.cosmos">深空星图</span></span>
                   <span class="ks-droplist-tag">COSMOS</span>
                 </button>
-                <button type="button" class="ks-droplist-item" data-theme-opt="glass">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.glass">天空浮岛</span></span>
+                <button type="button" class="ks-droplist-item" data-theme-opt="sky">
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.sky">天空浮岛</span></span>
                   <span class="ks-droplist-tag">SKY</span>
                 </button>
-                <button type="button" class="ks-droplist-item" data-theme-opt="tabletop">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.tabletop">赛博夜城</span></span>
+                <button type="button" class="ks-droplist-item" data-theme-opt="metropolis">
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.metropolis">赛博夜城</span></span>
                   <span class="ks-droplist-tag">CYBER</span>
                 </button>
-                <button type="button" class="ks-droplist-item" data-theme-opt="terrain">
-                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.terrain">纪念碑绿洲</span></span>
+                <button type="button" class="ks-droplist-item" data-theme-opt="oasis">
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.oasis">纪念碑绿洲</span></span>
                   <span class="ks-droplist-tag">OASIS</span>
+                </button>
+                <button type="button" class="ks-droplist-item" data-theme-opt="studio">
+                  <span class="ks-droplist-item-left"><i class="ks-droplist-dot"></i><span data-i18n="theme.studio">石墨工作台</span></span>
+                  <span class="ks-droplist-tag">STUDIO</span>
                 </button>
                 <div class="ks-droplist-custom" id="theme-droplist-custom" role="none"></div>
               </div>

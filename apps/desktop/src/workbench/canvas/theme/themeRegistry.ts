@@ -58,11 +58,12 @@ function ensureModulesChecked() {
   catalogDiagnostics = [...(hostCatalog?.diagnostics ?? []), ...hudDiagnostics];
 }
 
-/** The theme with this id, or the default theme for an unknown or missing id. */
+/** The theme with this id or former id, or the default theme for an unknown or missing id. */
 export function getCanvasTheme(id: string | null | undefined): CanvasThemeManifest {
   ensureModulesChecked();
   return (
     catalogThemes.find((theme) => theme.id === id) ??
+    catalogThemes.find((theme) => id != null && theme.aliases.includes(id)) ??
     catalogThemes.find((theme) => theme.id === DEFAULT_CANVAS_THEME_ID) ??
     BUILTIN_CANVAS_THEMES[0]
   );

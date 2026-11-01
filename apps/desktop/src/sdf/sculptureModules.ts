@@ -1,6 +1,6 @@
 // Built-in `sculpture3d` modules: the SDF node sculptures (`sdfStudioRenderer.ts` pass 2).
 // Geometry extracted unchanged from the former `mapSculpture<Theme>` functions; materials from the
-// former `getThemeNodeMaterials` branches.
+// former `getThemeNodeMaterials` branches, recolored in the P4 redesign.
 import type { SdfSculptureModule } from "./styleTypes.ts";
 
 const ORRERY_GLSL = `// Theme 0: Deep Cosmos (宇宙星轨 — Armillary Orreries, Star Crystals & Observatory Domes)
@@ -68,6 +68,9 @@ vec2 KS_FN(vec3 p, int arch, float time, float phase, float bob) {
   return (dAccent < dBody) ? vec2(dAccent, 2.0) : vec2(dBody, 1.0);
 }
 `;
+
+// `orrery` and `plaster` share this geometry, so it compiles once.
+const ORRERY = { key: "sculpture.orrery", glsl: ORRERY_GLSL };
 
 const CLOUD_GLSL = `// Billowing 4-lobe 3D cloud cushion pedestal for Theme 1 (Celestial Sky)
 float sdCloudCushion(vec3 p) {
@@ -255,7 +258,7 @@ export const BUILTIN_SCULPTURE_MODULES: readonly SdfSculptureModule[] = [
   {
     id: "orrery",
     slot: "sculpture3d",
-    chunk: { key: "sculpture.orrery", glsl: ORRERY_GLSL },
+    chunk: ORRERY,
     // Astral cyan-titanium orrery
     material: { bodyIdle: [0.16, 0.3, 0.48], bodyEmphasis: [0.26, 0.44, 0.64], sky: [0.36, 0.74, 1.0], ground: [0.1, 0.22, 0.38], roughness: 0.22, metallic: 0.5, subsurface: 0.26 },
   },
@@ -270,8 +273,8 @@ export const BUILTIN_SCULPTURE_MODULES: readonly SdfSculptureModule[] = [
     id: "mainframe",
     slot: "sculpture3d",
     chunk: { key: "sculpture.mainframe", glsl: MAINFRAME_GLSL },
-    // Electric cyan-anodized titanium
-    material: { bodyIdle: [0.14, 0.34, 0.44], bodyEmphasis: [0.22, 0.48, 0.6], sky: [0.2, 0.78, 0.96], ground: [0.08, 0.24, 0.36], roughness: 0.22, metallic: 0.46, subsurface: 0.3 },
+    // Electric violet-anodized titanium
+    material: { bodyIdle: [0.26, 0.22, 0.48], bodyEmphasis: [0.38, 0.32, 0.64], sky: [0.56, 0.48, 1.0], ground: [0.12, 0.08, 0.26], roughness: 0.22, metallic: 0.46, subsurface: 0.3 },
   },
   {
     id: "obelisk",
@@ -279,5 +282,12 @@ export const BUILTIN_SCULPTURE_MODULES: readonly SdfSculptureModule[] = [
     chunk: { key: "sculpture.obelisk", glsl: OBELISK_GLSL },
     // Oasis turquoise-jade and patinated stone
     material: { bodyIdle: [0.22, 0.44, 0.42], bodyEmphasis: [0.32, 0.58, 0.55], sky: [0.38, 0.76, 0.72], ground: [0.14, 0.34, 0.32], roughness: 0.36, metallic: 0.16, subsurface: 0.28 },
+  },
+  {
+    id: "plaster",
+    slot: "sculpture3d",
+    chunk: ORRERY,
+    // Matte white plaster on the orrery forms (石墨工作台)
+    material: { bodyIdle: [0.8, 0.79, 0.76], bodyEmphasis: [0.9, 0.89, 0.86], sky: [0.85, 0.85, 0.88], ground: [0.3, 0.3, 0.32], roughness: 0.62, metallic: 0, subsurface: 0.12 },
   },
 ];

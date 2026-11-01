@@ -3649,7 +3649,9 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   const { isModuleTransitioning, resolveFrameTheme, sdfStyleInputs } = await import(
     "./workbench/canvas/theme/frameTheme.ts"
   );
-  const { lerpHexColor } = await import("./workbench/canvas/theme/themeColor.ts");
+  const { lerpHexColor, lerpHexColorOklab } = await import("./workbench/canvas/theme/themeColor.ts");
+  const { themeBranchPalette } = await import("./workbench/canvas/theme/branchPalette.ts");
+  const { resolveWhatIfBranchVisualToken } = await import("./diffAndWhatIf.ts");
 
   // 1. The built-in manifests (generated from `crates/keystave-core/assets/canvas-themes/`) carry exactly
   //    the values signed off in the P4 redesign review (`docs/modules/canvas-themes.md` §7.2)
@@ -3794,9 +3796,24 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
     listCanvasThemes().map((theme) => theme.id),
     Object.keys(pinned),
   );
+  // Every built-in takes the shared base (§7.1) for the tier, ink and branch tokens
+  const sharedBase = {
+    "tier.principle": "#D9C38C",
+    "ink.primary": "#FAF9F5",
+    "ink.body": "#D4D2CA",
+    "ink.muted": "#A09D96",
+    "ink.faint": "#6C6A64",
+    "branch.palette": "auto",
+  } as const;
   for (const theme of listCanvasThemes()) {
-    const { i18n_key, aliases, source, tokens, modules } = theme;
+    const { i18n_key, aliases, source, modules } = theme;
+    const tokens: Record<string, string | null> = { ...theme.tokens };
+    for (const [key, value] of Object.entries(sharedBase)) {
+      assert.equal(tokens[key], value, `${theme.id} ${key}`);
+      delete tokens[key];
+    }
     assert.deepEqual({ i18n_key, aliases, source, tokens, modules }, pinned[theme.id as keyof typeof pinned]);
+    assert.equal(theme.branch_palette.length, 6, `${theme.id} resolves 6 branch colors`);
     assert.ok(i18n_key && I18N.zh[i18n_key] && I18N.en[i18n_key], `${theme.id} needs a display name in both languages`);
   }
 
@@ -3822,9 +3839,19 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
 
   // 4. A FrameTheme blends tokens like the former per-site lerps and cross-dissolves only modules that differ
   const mid = resolveFrameTheme("sky", "cosmos", 0.5);
-  assert.equal(mid.blend("accent.primary"), lerpHexColor("#5AB8F5", "#5CCB8F", 0.5));
-  assert.equal(mid.blend("canvas.ground"), lerpHexColor("#070B17", "#142036", 0.5));
-  assert.equal(mid.blend("surface.card"), lerpHexColor("#0F1320", "#1B2842", 0.5));
+  assert.equal(mid.blend("accent.primary"), lerpHexColorOklab("#5AB8F5", "#5CCB8F", 0.5));
+  assert.equal(mid.blend("canvas.ground"), lerpHexColorOklab("#070B17", "#142036", 0.5));
+  assert.equal(mid.blend("surface.card"), lerpHexColorOklab("#0F1320", "#1B2842", 0.5));
+  // In OKLab a switch keeps an even lightness; the sRGB midpoint dips darker (metropolis -> oasis accents)
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map((i) => {
+      const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+      return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  assert.ok(luminance(lerpHexColorOklab("#8F7CFF", "#2CC5B8", 0.5)) > luminance(lerpHexColor("#8F7CFF", "#2CC5B8", 0.5)));
+  assert.equal(lerpHexColorOklab("#5AB8F5", "#5CCB8F", 1), "#5CCB8F");
   assert.ok(isModuleTransitioning(mid, "territory_props"));
   assert.deepEqual(sdfStyleInputs(mid), {
     styles: {
@@ -3841,6 +3868,14 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   assert.equal(settled.blend("accent.primary"), "#5CCB8F");
   assert.ok(!isModuleTransitioning(settled, "territory_props"));
   assert.equal(resolveFrameTheme("no-such-theme", null, 1).theme.id, "cosmos");
+
+  // 4b. What-if branches take the active theme's palette (`branch.palette: auto`, §7.3)
+  const firstBranch = (themeId: string) =>
+    resolveWhatIfBranchVisualToken("what-if/a", ["what-if/a"], themeBranchPalette(getCanvasTheme(themeId)));
+  assert.equal(firstBranch("cosmos").accentHex, "#95BA51");
+  assert.equal(firstBranch("studio").accentHex, "#47C58C");
+  assert.equal(firstBranch("studio").badgeBg, "rgba(71, 197, 140, 0.200)");
+  assert.equal(resolveWhatIfBranchVisualToken("what-if/a", ["what-if/a"], []).accentHex, "#A855F7");
 
   // 5. No theme id literal outside `workbench/canvas/theme/`: render code reads a FrameTheme, HUD code the registry
   const srcDir = path.dirname(new URL(import.meta.url).pathname);

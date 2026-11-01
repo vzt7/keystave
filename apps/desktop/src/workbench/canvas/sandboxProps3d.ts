@@ -9,6 +9,7 @@ import {
 } from "../../meshes3d.ts";
 import type { WhatIfBranchDetail } from "../../types.ts";
 import type { NodeSpatialLayout } from "../core/types.ts";
+import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
 import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
 import type {
   WorldCardRelationHitBox,
@@ -437,6 +438,7 @@ export function drawSkeuomorphicLowPolyNodeModel(
     item.effectiveStatus,
     item.node.branch_id,
     !isDimmed && (isFocused || isHighlightedEntity),
+    getWhatIfBranchVisualToken(item.node.branch_id),
   );
 
   // Soft radial Gaussian contact shadow instead of a hard polygon

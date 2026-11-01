@@ -2,7 +2,7 @@
 import type { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { wb } from "../core/state.ts";
 import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
-import { drawRoundedRect, statusAccentColor, TIER_PRINCIPLE_HEX, truncateTextToWidth } from "./drawPrimitives.ts";
+import { drawRoundedRect, statusAccentColor, truncateTextToWidth } from "./drawPrimitives.ts";
 import type { FrameTheme } from "./theme/frameTheme.ts";
 
 export interface TerritoryCaptionLayout3D {
@@ -157,7 +157,7 @@ export function drawMinimalTerritoryCaption3D(
   const dotColor = isDimmed
     ? "#52525B"
     : isPrinciple
-      ? TIER_PRINCIPLE_HEX
+      ? frame.theme.tokens["tier.principle"]
       : statusAccentColor("active", "main", frame.blend("accent.primary"));
 
   const isHeaderHovered =

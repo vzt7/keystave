@@ -17,17 +17,23 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
     "tokens": {
       "accent.core": "#9DD3FA",
       "accent.primary": "#5AB8F5",
+      "branch.palette": "auto",
       "canvas.grid": "#151B28",
       "canvas.ground": "#070B17",
       "caption.pillFill": "rgba(15, 19, 32, 0.86)",
       "caption.pillStroke": null,
+      "ink.body": "#D4D2CA",
+      "ink.faint": "#6C6A64",
+      "ink.muted": "#A09D96",
+      "ink.primary": "#FAF9F5",
       "surface.card": "#0F1320",
       "surface.cardRaised": "#192231",
       "surface.deck": "#10172E",
       "surface.deckPrinciple": "#161B36",
       "surface.plate3d": "#0F1320",
       "surface.wall": "#0F172A",
-      "surface.wallPrinciple": "#1E1B4B"
+      "surface.wallPrinciple": "#1E1B4B",
+      "tier.principle": "#D9C38C"
     },
     "modules": {
       "backdrop3d": "starchart",
@@ -39,7 +45,45 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
     "fx": {
       "bloom": 0.5,
       "dof": 0.26
-    }
+    },
+    "branch_palette": [
+      {
+        "accent": "#95BA51",
+        "text": "#DCEBC7",
+        "surface_tint": "#131809",
+        "header_tint": "#1B220F"
+      },
+      {
+        "accent": "#3BC693",
+        "text": "#C7F0DC",
+        "surface_tint": "#071A12",
+        "header_tint": "#0D241B"
+      },
+      {
+        "accent": "#00C4D0",
+        "text": "#BEEFF3",
+        "surface_tint": "#031A1C",
+        "header_tint": "#062426"
+      },
+      {
+        "accent": "#90A3FF",
+        "text": "#DAE3FF",
+        "surface_tint": "#121524",
+        "header_tint": "#1A1E30"
+      },
+      {
+        "accent": "#C391EE",
+        "text": "#EEDCFF",
+        "surface_tint": "#1A1221",
+        "header_tint": "#241B2C"
+      },
+      {
+        "accent": "#E685C3",
+        "text": "#FDD8EE",
+        "surface_tint": "#1F101A",
+        "header_tint": "#2B1824"
+      }
+    ]
   },
   {
     "id": "sky",
@@ -55,17 +99,23 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
     "tokens": {
       "accent.core": "#9FE3BE",
       "accent.primary": "#5CCB8F",
+      "branch.palette": "auto",
       "canvas.grid": "#212F42",
       "canvas.ground": "#142036",
       "caption.pillFill": "rgba(27, 40, 66, 0.90)",
       "caption.pillStroke": "rgba(92, 203, 143, 0.24)",
+      "ink.body": "#D4D2CA",
+      "ink.faint": "#6C6A64",
+      "ink.muted": "#A09D96",
+      "ink.primary": "#FAF9F5",
       "surface.card": "#1B2842",
       "surface.cardRaised": "#25364C",
       "surface.deck": "#22314F",
       "surface.deckPrinciple": "#22314F",
       "surface.plate3d": "#1B2842",
       "surface.wall": "#1B2842",
-      "surface.wallPrinciple": "#1B2842"
+      "surface.wallPrinciple": "#1B2842",
+      "tier.principle": "#D9C38C"
     },
     "modules": {
       "backdrop3d": "cloudsea",
@@ -77,7 +127,45 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
     "fx": {
       "bloom": 0.42,
       "dof": 0.34
-    }
+    },
+    "branch_palette": [
+      {
+        "accent": "#9CB84B",
+        "text": "#DFEAC6",
+        "surface_tint": "#141808",
+        "header_tint": "#1C220E"
+      },
+      {
+        "accent": "#00C1DE",
+        "text": "#BFEEF9",
+        "surface_tint": "#04191E",
+        "header_tint": "#072329"
+      },
+      {
+        "accent": "#41B6F8",
+        "text": "#C7EAFF",
+        "surface_tint": "#081822",
+        "header_tint": "#0E222E"
+      },
+      {
+        "accent": "#81A7FF",
+        "text": "#D5E5FF",
+        "surface_tint": "#0F1624",
+        "header_tint": "#171F30"
+      },
+      {
+        "accent": "#B098FA",
+        "text": "#E6DFFF",
+        "surface_tint": "#171322",
+        "header_tint": "#201C2E"
+      },
+      {
+        "accent": "#D48BDF",
+        "text": "#F5DAF9",
+        "surface_tint": "#1C111E",
+        "header_tint": "#271A29"
+      }
+    ]
   },
   {
     "id": "metropolis",
@@ -93,17 +181,23 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
     "tokens": {
       "accent.core": "#C0B4FF",
       "accent.primary": "#8F7CFF",
+      "branch.palette": "auto",
       "canvas.grid": "#1C1629",
       "canvas.ground": "#0D0718",
       "caption.pillFill": "rgba(20, 14, 34, 0.92)",
       "caption.pillStroke": "rgba(143, 124, 255, 0.28)",
+      "ink.body": "#D4D2CA",
+      "ink.faint": "#6C6A64",
+      "ink.muted": "#A09D96",
+      "ink.primary": "#FAF9F5",
       "surface.card": "#140E22",
       "surface.cardRaised": "#211A34",
       "surface.deck": "#181029",
       "surface.deckPrinciple": "#1F1535",
       "surface.plate3d": "#140E22",
       "surface.wall": "#140E22",
-      "surface.wallPrinciple": "#1B1230"
+      "surface.wallPrinciple": "#1B1230",
+      "tier.principle": "#D9C38C"
     },
     "modules": {
       "backdrop3d": "motherboard",
@@ -115,7 +209,45 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
     "fx": {
       "bloom": 0.7,
       "dof": 0.2
-    }
+    },
+    "branch_palette": [
+      {
+        "accent": "#7DBF65",
+        "text": "#D5EDCD",
+        "surface_tint": "#0F190C",
+        "header_tint": "#172313"
+      },
+      {
+        "accent": "#41C68F",
+        "text": "#C8F0DA",
+        "surface_tint": "#081A12",
+        "header_tint": "#0E241A"
+      },
+      {
+        "accent": "#00C6BB",
+        "text": "#C0F0EA",
+        "surface_tint": "#031A18",
+        "header_tint": "#072522"
+      },
+      {
+        "accent": "#00C1DE",
+        "text": "#BFEEF9",
+        "surface_tint": "#04191E",
+        "header_tint": "#072329"
+      },
+      {
+        "accent": "#41B6F8",
+        "text": "#C7EAFF",
+        "surface_tint": "#081822",
+        "header_tint": "#0E222E"
+      },
+      {
+        "accent": "#DE88D2",
+        "text": "#FAD9F4",
+        "surface_tint": "#1E111C",
+        "header_tint": "#291927"
+      }
+    ]
   },
   {
     "id": "oasis",
@@ -131,17 +263,23 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
     "tokens": {
       "accent.core": "#7FE0D6",
       "accent.primary": "#2CC5B8",
+      "branch.palette": "auto",
       "canvas.grid": "#26231F",
       "canvas.ground": "#1A130F",
       "caption.pillFill": "rgba(35, 26, 21, 0.88)",
       "caption.pillStroke": null,
+      "ink.body": "#D4D2CA",
+      "ink.faint": "#6C6A64",
+      "ink.muted": "#A09D96",
+      "ink.primary": "#FAF9F5",
       "surface.card": "#231A15",
       "surface.cardRaised": "#2E231C",
       "surface.deck": "#2E221B",
       "surface.deckPrinciple": "#382A20",
       "surface.plate3d": "#231A15",
       "surface.wall": "#2A1F18",
-      "surface.wallPrinciple": "#33251C"
+      "surface.wallPrinciple": "#33251C",
+      "tier.principle": "#D9C38C"
     },
     "modules": {
       "backdrop3d": "basin",
@@ -153,7 +291,45 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
     "fx": {
       "bloom": 0.28,
       "dof": 0.18
-    }
+    },
+    "branch_palette": [
+      {
+        "accent": "#7DBF65",
+        "text": "#D5EDCD",
+        "surface_tint": "#0F190C",
+        "header_tint": "#172313"
+      },
+      {
+        "accent": "#34B8F5",
+        "text": "#C5EBFF",
+        "surface_tint": "#071822",
+        "header_tint": "#0C222D"
+      },
+      {
+        "accent": "#71ACFF",
+        "text": "#D0E7FF",
+        "surface_tint": "#0D1624",
+        "header_tint": "#142030"
+      },
+      {
+        "accent": "#9D9EFF",
+        "text": "#DFE1FF",
+        "surface_tint": "#141423",
+        "header_tint": "#1D1D2F"
+      },
+      {
+        "accent": "#C192F0",
+        "text": "#EDDDFF",
+        "surface_tint": "#191221",
+        "header_tint": "#231B2C"
+      },
+      {
+        "accent": "#DC89D5",
+        "text": "#F9D9F5",
+        "surface_tint": "#1E111D",
+        "header_tint": "#291927"
+      }
+    ]
   },
   {
     "id": "studio",
@@ -167,17 +343,23 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
     "tokens": {
       "accent.core": "#F6F3EC",
       "accent.primary": "#E8E4DA",
+      "branch.palette": "auto",
       "canvas.grid": "#1F1F21",
       "canvas.ground": "#0E0E10",
       "caption.pillFill": "rgba(21, 21, 24, 0.90)",
       "caption.pillStroke": "rgba(232, 228, 218, 0.20)",
+      "ink.body": "#D4D2CA",
+      "ink.faint": "#6C6A64",
+      "ink.muted": "#A09D96",
+      "ink.primary": "#FAF9F5",
       "surface.card": "#151518",
       "surface.cardRaised": "#212124",
       "surface.deck": "#1B1B1E",
       "surface.deckPrinciple": "#22211E",
       "surface.plate3d": "#151518",
       "surface.wall": "#19191C",
-      "surface.wallPrinciple": "#1F1E1B"
+      "surface.wallPrinciple": "#1F1E1B",
+      "tier.principle": "#D9C38C"
     },
     "modules": {
       "backdrop3d": "dotgrid",
@@ -189,6 +371,44 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
     "fx": {
       "bloom": 0.0,
       "dof": 0.0
-    }
+    },
+    "branch_palette": [
+      {
+        "accent": "#47C58C",
+        "text": "#C9EFD9",
+        "surface_tint": "#091A11",
+        "header_tint": "#0F241A"
+      },
+      {
+        "accent": "#00C5C8",
+        "text": "#BFF0F0",
+        "surface_tint": "#031A1B",
+        "header_tint": "#062425"
+      },
+      {
+        "accent": "#2DB9F3",
+        "text": "#C4EBFF",
+        "surface_tint": "#061821",
+        "header_tint": "#0C222D"
+      },
+      {
+        "accent": "#85A6FF",
+        "text": "#D6E4FF",
+        "surface_tint": "#101524",
+        "header_tint": "#181F30"
+      },
+      {
+        "accent": "#BE93F2",
+        "text": "#ECDDFF",
+        "surface_tint": "#191321",
+        "header_tint": "#231B2D"
+      },
+      {
+        "accent": "#E486C6",
+        "text": "#FDD8EF",
+        "surface_tint": "#1F111A",
+        "header_tint": "#2A1924"
+      }
+    ]
   }
 ];

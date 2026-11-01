@@ -6,6 +6,8 @@ import {
   type WhatIfBranchVisualToken,
 } from "../../diffAndWhatIf.ts";
 import type { WhatIfBranchDetail } from "../../types.ts";
+import { themeBranchPalette } from "../canvas/theme/branchPalette.ts";
+import { getCanvasTheme } from "../canvas/theme/themeRegistry.ts";
 import { wb } from "../core/state.ts";
 
 export function getResolvedWhatIfDetails(): WhatIfBranchDetail[] {
@@ -38,7 +40,11 @@ export function getOrderedWhatIfBranchIds(): string[] {
 }
 
 export function getWhatIfBranchVisualToken(branchId: string | undefined): WhatIfBranchVisualToken {
-  return resolveWhatIfBranchVisualToken(branchId, getOrderedWhatIfBranchIds());
+  return resolveWhatIfBranchVisualToken(
+    branchId,
+    getOrderedWhatIfBranchIds(),
+    themeBranchPalette(getCanvasTheme(wb.SNAP?.active_theme_id)),
+  );
 }
 
 export function buildBranchFocusContext(): BranchFocusContext {

@@ -20,6 +20,7 @@ import { hexToRgba } from "../edgeStyling.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../expandedCard.ts";
 import { computeNodeCanvasLayerRank } from "../nodeRenderModel.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
+import { lerpHexColor } from "../theme/themeColor.ts";
 import type { CanvasThemeTokens } from "../theme/themeTypes.ts";
 import type { WorkflowScene2D } from "./scene2d.ts";
 import type { WorkflowTerritoryPass2D } from "./territories2d.ts";
@@ -50,6 +51,11 @@ export function drawWorkflowNodeCards2D(
   const groundHex = frame.blend("canvas.ground");
   const cardHex = frame.blend("surface.card");
   const cardRaisedHex = frame.blend("surface.cardRaised");
+  // The `card` module: corner radius, body opacity, resting border and category band strength
+  const card = frame.cardStyle;
+  const cardFill = (hex: string) => (card.bodyAlpha >= 0.999 ? hex : hexToRgba(hex, card.bodyAlpha));
+  const headerFill =
+    card.headerBand <= 0.001 ? "rgba(0, 0, 0, 0)" : cardFill(lerpHexColor(cardHex, cardRaisedHex, card.headerBand));
   // 3. Render 2D Workflow Node Cards with Smooth Full-Info Expansion & Top-Layer Focus Ordering
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
@@ -209,7 +215,7 @@ export function drawWorkflowNodeCards2D(
     if (!isOtherDoc && (item.hoverLift > 0.4 || smoothExpand > 0.05 || item.nodeWeight > 0.55)) {
       ctx.save();
       ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.76, item.hoverLift * 0.08 + smoothExpand * 0.34 + item.nodeWeight * 0.16).toFixed(3)})`;
-      drawRoundedRect(ctx, drawX + 2, drawY + 5, drawW, drawH, 7.5);
+      drawRoundedRect(ctx, drawX + 2, drawY + 5, drawW, drawH, card.radius);
       ctx.fill();
       ctx.restore();
     }
@@ -220,9 +226,9 @@ export function drawWorkflowNodeCards2D(
       : nodeBranchToken.isWhatIf
         ? nodeBranchToken.cardSurfaceTint
         : isEmphasized
-          ? cardRaisedHex
-          : cardHex;
-    drawRoundedRect(ctx, drawX, drawY, drawW, drawH, 7.5);
+          ? cardFill(cardRaisedHex)
+          : cardFill(cardHex);
+    drawRoundedRect(ctx, drawX, drawY, drawW, drawH, card.radius);
     ctx.fill();
 
     if (nodeBranchToken.isWhatIf && !isOtherDoc) {
@@ -234,7 +240,7 @@ export function drawWorkflowNodeCards2D(
       ctx.setLineDash(nodeBranchToken.dashPattern2d);
       ctx.strokeStyle = hexToRgba(nodeBranchToken.accentHex, 0.68 + item.emphMix * 0.32);
       ctx.lineWidth = 1.35 + item.emphMix * 0.85;
-      drawRoundedRect(ctx, drawX, drawY, drawW, drawH, 7.5);
+      drawRoundedRect(ctx, drawX, drawY, drawW, drawH, card.radius);
       ctx.stroke();
       ctx.restore();
     } else {
@@ -244,13 +250,13 @@ export function drawWorkflowNodeCards2D(
           ? accent
           : item.nodeWeight > 0.55
             ? hexToRgba(accent, 0.28 + item.nodeWeight * 0.28)
-            : `rgba(255, 255, 255, ${(0.11 + item.nodeWeight * 0.14).toFixed(3)})`;
+            : `rgba(255, 255, 255, ${(card.borderAlpha + item.nodeWeight * 0.14).toFixed(3)})`;
       ctx.lineWidth = 1 + item.nodeWeight * 0.42 + item.emphMix * 0.9;
       ctx.stroke();
     }
 
     ctx.save();
-    drawRoundedRect(ctx, drawX, drawY, drawW, drawH, 7.5);
+    drawRoundedRect(ctx, drawX, drawY, drawW, drawH, card.radius);
     ctx.clip();
 
     // The compact rest card fades out as the card expands; the shared detail card fades in over it.
@@ -262,7 +268,8 @@ export function drawWorkflowNodeCards2D(
       drawRestCardContent2D(ctx, snap, item, {
         cleanId,
         accent,
-        headerHex: cardRaisedHex,
+        headerHex: headerFill,
+        cornerRadius: card.radius,
         ink: frame.theme.tokens,
         isOtherDoc,
         pivotBranches,
@@ -333,8 +340,10 @@ function drawRestCardContent2D(
   opts: {
     cleanId: string;
     accent: string;
-    /** Category band fill of a mainline card (`surface.cardRaised`). */
+    /** Category band fill of a mainline card (`surface.cardRaised`, by the `card` module's band strength). */
     headerHex: string;
+    /** The card's corner radius (`card` module). */
+    cornerRadius: number;
     /** The theme's `ink.*` text colors. */
     ink: Pick<CanvasThemeTokens, "ink.primary" | "ink.body" | "ink.muted">;
     isOtherDoc: boolean;
@@ -362,7 +371,7 @@ function drawRestCardContent2D(
     : nodeBranchToken.isWhatIf
       ? nodeBranchToken.cardHeaderTint
       : opts.headerHex;
-  drawRoundedRect(ctx, x + 1, y + 1, w - 2, hdrH, 6.5);
+  drawRoundedRect(ctx, x + 1, y + 1, w - 2, hdrH, Math.max(0, opts.cornerRadius - 1));
   ctx.fill();
 
   // Category Color Dot + #ID + Type + Date

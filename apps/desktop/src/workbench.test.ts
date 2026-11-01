@@ -3682,6 +3682,8 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         mesh_family: "plaster",
         territory_props: "astrolabe",
         edge: "filament",
+        backdrop2d: "dots",
+        card: "obsidian",
       },
     },
     sky: {
@@ -3710,6 +3712,8 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         mesh_family: "frosted",
         territory_props: "bonsai",
         edge: "ribbon",
+        backdrop2d: "dots",
+        card: "obsidian",
       },
     },
     metropolis: {
@@ -3738,6 +3742,8 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         mesh_family: "boardgame",
         territory_props: "helipad",
         edge: "packet",
+        backdrop2d: "dots",
+        card: "obsidian",
       },
     },
     oasis: {
@@ -3766,6 +3772,8 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         mesh_family: "contour",
         territory_props: "courtyard",
         edge: "solid",
+        backdrop2d: "dots",
+        card: "obsidian",
       },
     },
     studio: {
@@ -3794,6 +3802,8 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         mesh_family: "plaster",
         territory_props: "none",
         edge: "solid",
+        backdrop2d: "dots",
+        card: "obsidian",
       },
     },
   } as const;
@@ -3861,8 +3871,19 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
   assert.ok(luminance(lerpHexColorOklab("#8F7CFF", "#2CC5B8", 0.5)) > luminance(lerpHexColor("#8F7CFF", "#2CC5B8", 0.5)));
   assert.equal(lerpHexColorOklab("#5AB8F5", "#5CCB8F", 1), "#5CCB8F");
   assert.ok(isModuleTransitioning(mid, "territory_props"));
-  assert.deepEqual(sdfStyleInputs(mid), {
-    styles: {
+  const midStyles = sdfStyleInputs(mid).styles;
+  assert.deepEqual(
+    {
+      backdrop3d: midStyles.backdrop3d,
+      territory3d: midStyles.territory3d,
+      sculpture3d: midStyles.sculpture3d,
+      prevBackdrop3d: midStyles.prevBackdrop3d,
+      prevTerritory3d: midStyles.prevTerritory3d,
+      prevSculpture3d: midStyles.prevSculpture3d,
+      mix: midStyles.mix,
+      accentMix: midStyles.accentMix,
+    },
+    {
       backdrop3d: "cloudsea",
       territory3d: "slate",
       sculpture3d: "cloud",
@@ -3870,8 +3891,13 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
       prevTerritory3d: "indigo",
       prevSculpture3d: "orrery",
       mix: 0.5,
+      accentMix: 0.38,
     },
-  });
+  );
+  // Different modules on both sides: each side keeps its own module's values for the renderer to dissolve
+  assert.deepEqual(midStyles.backdropPalette?.[0], [0.046, 0.074, 0.124]);
+  assert.deepEqual(midStyles.prevBackdropPalette?.[0], [0.026, 0.04, 0.084]);
+  assert.notEqual(midStyles.slab, midStyles.prevSlab);
   // The edge style cross-fades its numbers and flips its particle halfway
   assert.equal(mid.edgeStyle.particle, "comet");
   assert.ok(mid.edgeStyle.ribbonWidth > 0 && mid.edgeStyle.ribbonWidth < 6);
@@ -4132,6 +4158,128 @@ test("Canvas style modules: generated SDF shaders, plugin modules and props pain
     unregisterLanterns();
   }
   assert.ok(!listCanvasStyleModuleIds("territory_props").includes("lanterns"));
+});
+
+test("Module params: specs per slot, checks against the module, resolved styles and cross-fades", async () => {
+  const { BUILTIN_CANVAS_THEMES } = await import("./workbench/canvas/theme/builtinThemes.generated.ts");
+  const { applyCanvasThemeCatalog, getCanvasTheme, getCanvasThemeDiagnostics } = await import(
+    "./workbench/canvas/theme/themeRegistry.ts"
+  );
+  const { listModuleParamSpecs, resolveThemeModuleStyles, tripleToHex, hexToTriple } = await import(
+    "./workbench/canvas/theme/moduleParams.ts"
+  );
+  const { listCanvasStyleModuleIds, registerCanvasStyleModule, resolveCardStyle } = await import(
+    "./workbench/canvas/theme/styleRegistry.ts"
+  );
+  const { resolveFrameTheme, sdfStyleInputs, stepFrameTheme } = await import("./workbench/canvas/theme/frameTheme.ts");
+  const { BUILTIN_BACKDROP_MODULES } = await import("./sdf/backdropModules.ts");
+  const { wb } = await import("./workbench/core/state.ts");
+
+  // 1. Every slot lists its params with the module's own value as the default
+  const spec = (slot: Parameters<typeof listModuleParamSpecs>[0], id: string, key: string) =>
+    listModuleParamSpecs(slot, id).find((candidate) => candidate.key === key);
+  assert.deepEqual(
+    listModuleParamSpecs("backdrop3d", "basin").map((candidate) => candidate.key),
+    ["floor", "horizon", "joint", "caustic", "moteA", "moteB"],
+  );
+  assert.equal(spec("backdrop3d", "basin", "floor")?.defaultValue, tripleToHex([0.034, 0.09, 0.096]));
+  assert.deepEqual(hexToTriple("#FF0033"), [1, 0, 0.2]);
+  assert.deepEqual(spec("territory3d", "sandstone", "deckOpacity"), {
+    key: "deckOpacity",
+    kind: "number",
+    label: { zh: "台面不透明度", en: "Deck opacity" },
+    min: 0,
+    max: 1,
+    step: 0.01,
+    defaultValue: 0.24,
+  });
+  assert.equal(spec("sculpture3d", "plaster", "roughness")?.defaultValue, 0.62);
+  assert.equal(spec("edge", "ribbon", "ribbonWidth")?.max, 16);
+  assert.equal(spec("card", "obsidian", "radius")?.defaultValue, 7.5);
+  assert.equal(spec("backdrop2d", "dots", "spacing")?.defaultValue, 22);
+  assert.deepEqual(listModuleParamSpecs("mesh_family", "plaster"), []);
+  assert.deepEqual(listModuleParamSpecs("territory_props", "astrolabe"), []);
+  // Every built-in floor chunk reads only its own palette, and no color literal is left in it
+  for (const module of BUILTIN_BACKDROP_MODULES) {
+    const used = [...module.chunk.glsl.matchAll(/KS_PAL\((\d+)\)/g)].map((match) => Number(match[1]));
+    assert.equal(Math.max(...used) + 1, module.palette?.length, `${module.id} palette size`);
+    assert.ok(!/vec3\(/.test(module.chunk.glsl), `${module.id} keeps no vec3 literal`);
+  }
+
+  // 2. New slots: 2D grid and card presets, plus validated plugin presets
+  assert.deepEqual(listCanvasStyleModuleIds("backdrop2d"), ["dots", "lines", "plain"]);
+  assert.deepEqual(listCanvasStyleModuleIds("card"), ["obsidian", "outline"]);
+  assert.equal(resolveCardStyle("no-such-card").radius, 7.5);
+  assert.throws(
+    () => registerCanvasStyleModule({ id: "huge", slot: "card", style: { ...resolveCardStyle("obsidian"), radius: 40 } }),
+    /radius 0–14/,
+  );
+  for (const theme of BUILTIN_CANVAS_THEMES) {
+    assert.equal(theme.modules.backdrop2d, "dots", `${theme.id} 2D grid`);
+    assert.equal(theme.modules.card, "obsidian", `${theme.id} card`);
+  }
+
+  // 3. A vault theme's params are checked against its modules
+  const dune = {
+    ...getCanvasTheme("oasis"),
+    id: "dune",
+    i18n_key: null,
+    aliases: [],
+    source: "vault" as const,
+    tokens: { ...getCanvasTheme("oasis").tokens, "motion.transitionSec": "1", "material.accentMix": "0.6" },
+    modules: { ...getCanvasTheme("oasis").modules, sculpture3d: "nebula-stone", card: "outline" },
+    module_params: {
+      backdrop3d: { floor: "#102030", sparkle: 2 },
+      territory3d: { deckOpacity: 4, top: 0.5 },
+      sculpture3d: { roughness: 0.9 },
+      card: { radius: 2 },
+    },
+  };
+  applyCanvasThemeCatalog({ themes: [...BUILTIN_CANVAS_THEMES, dune], diagnostics: [], revision: "params-test" });
+  try {
+    const checked = getCanvasTheme("dune");
+    assert.deepEqual(checked.module_params, {
+      backdrop3d: { floor: "#102030" },
+      territory3d: { deckOpacity: 1 },
+      card: { radius: 2 },
+    });
+    const messages = getCanvasThemeDiagnostics()
+      .filter((diagnostic) => diagnostic.theme_id === "dune")
+      .map((diagnostic) => diagnostic.message);
+    assert.ok(messages.some((message) => message.includes("no param `sparkle`")), messages.join("\n"));
+    assert.ok(messages.some((message) => message.includes("`territory3d.deckOpacity` 4 is outside 0–1")));
+    assert.ok(messages.some((message) => message.includes("`territory3d.top` must be a hex color")));
+    assert.ok(messages.some((message) => message.includes("params for `sculpture3d` were ignored")));
+
+    const styles = resolveThemeModuleStyles(checked);
+    assert.deepEqual(styles.backdropPalette[0], hexToTriple("#102030"));
+    assert.deepEqual(styles.backdropPalette[2], [0.52, 0.42, 0.28], "unset entries keep the module's color");
+    assert.equal(styles.slab.deckOpacity, 1);
+    assert.equal(styles.card.radius, 2);
+    assert.equal(styles.card.bodyAlpha, 0.55, "the rest comes from the `outline` preset");
+    assert.equal(resolveThemeModuleStyles(checked), styles, "cached per manifest");
+
+    // 4. Same modules on both sides: the params cross-fade here and both sides carry the blend
+    const half = sdfStyleInputs(resolveFrameTheme("dune", "oasis", 0.5)).styles;
+    assert.equal(half.slab, half.prevSlab);
+    assert.ok(half.slab!.deckOpacity > 0.24 && half.slab!.deckOpacity < 1);
+    assert.equal(half.backdropPalette, half.prevBackdropPalette);
+    assert.ok(half.accentMix! > 0.38 && half.accentMix! < 0.6);
+    const midFrame = resolveFrameTheme("dune", "oasis", 0.5);
+    assert.ok(midFrame.cardStyle.radius > 2 && midFrame.cardStyle.radius < 7.5);
+    assert.equal(midFrame.number("motion.transitionSec"), (0.44 + 1) / 2);
+
+    // 5. A switch lasts the target theme's `motion.transitionSec`
+    stepFrameTheme("oasis", 0.016);
+    wb.themeTransitionMix = 1;
+    stepFrameTheme("dune", 0.05);
+    for (let i = 0; i < 9; i++) stepFrameTheme("dune", 0.05);
+    assert.ok(Math.abs(wb.themeTransitionMix - 0.5) < 1e-9, `half of 1 s: ${wb.themeTransitionMix}`);
+  } finally {
+    applyCanvasThemeCatalog({ themes: BUILTIN_CANVAS_THEMES, diagnostics: [], revision: "builtin-restore" });
+    stepFrameTheme("cosmos", 0.016);
+    wb.themeTransitionMix = 1;
+  }
 });
 
 test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), and System Tray Management & Wake Menu", async () => {

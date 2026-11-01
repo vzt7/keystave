@@ -5,7 +5,15 @@ import {
   listSdfStyleModules,
   resolveSdfStyleModule,
 } from "./sdf/styleRegistry.ts";
-import type { SdfSculptureModule, SdfStyleModule, SdfStyleSlot, SdfTerritoryModule } from "./sdf/styleTypes.ts";
+import {
+  type RgbTriple,
+  SDF_PALETTE_SIZE,
+  type SdfSculptureMaterial,
+  type SdfSlabStyle,
+  type SdfStyleModule,
+  type SdfStyleModuleOf,
+  type SdfStyleSlot,
+} from "./sdf/styleTypes.ts";
 
 export interface SdfTerritorySlabInput {
   minX: number;
@@ -69,6 +77,18 @@ export interface SdfSceneStyles {
   prevTerritory3d?: string;
   prevSculpture3d?: string;
   mix?: number;
+  /**
+   * The modules' params as the theme set them (`moduleParams.ts`); a module's own values when absent.
+   * When both sides use the same module (or backdrop chunk) the caller passes the blended values on both.
+   */
+  backdropPalette?: readonly RgbTriple[];
+  prevBackdropPalette?: readonly RgbTriple[];
+  slab?: SdfSlabStyle;
+  prevSlab?: SdfSlabStyle;
+  material?: SdfSculptureMaterial;
+  prevMaterial?: SdfSculptureMaterial;
+  /** `material.accentMix`: how strongly the status color tints a sculpture body (default 0.38). */
+  accentMix?: number;
 }
 
 export interface SdfStudioSceneInput {
@@ -121,6 +141,7 @@ uniform float u_perspK;
 uniform int u_backdropCode;     // chunk index of the active backdrop3d module
 uniform int u_prevBackdropCode; // chunk index of the module being cross-dissolved away from
 uniform float u_backdropMix;    // 0.0 -> 1.0 smooth transition progress
+uniform vec3 u_backdropPalette[20]; // active module's palette [0..9], previous module's [10..19]
 uniform float u_time;
 
 uniform int u_slabCount;
@@ -196,15 +217,21 @@ vec3 evalCrispWorldStars(vec2 worldP, float cellSize, float density, float time,
   return sCol * (core + glow) * twinkle;
 }
 
+// A backdrop chunk reads its module's palette as KS_PAL(i); evalBackdrop points ks_palBase at it.
+int ks_palBase = 0;
+#define KS_PAL(i) u_backdropPalette[ks_palBase + (i)]
+
 /*KS_BACKDROP_CHUNKS*/
 
 vec3 evalBackdrop(
   int code,
+  int palBase,
   vec2 wPos,
   float dArchipelago,
   float dSmoothArch,
   float horizonMix
 ) {
+  ks_palBase = palBase;
   vec3 col = vec3(0.03, 0.04, 0.08);
   vec3 horizonCol = vec3(0.015, 0.022, 0.048);
   // Intra-Island Clear Zone (方案 B · 岛内净空区):
@@ -266,9 +293,9 @@ void main() {
   float radialDist = length(wPos - u_lookAt.xy);
   float horizonMix = clamp(smoothstep(900.0, 3400.0, radialDist) + smoothstep(450.0, 2200.0, camDepth) * 0.45, 0.0, 1.0);
 
-  vec3 col = evalBackdrop(u_backdropCode, wPos, dArchipelago, dSmoothArch, horizonMix);
+  vec3 col = evalBackdrop(u_backdropCode, 0, wPos, dArchipelago, dSmoothArch, horizonMix);
   if (u_backdropMix < 0.999 && u_prevBackdropCode != u_backdropCode) {
-    vec3 prevCol = evalBackdrop(u_prevBackdropCode, wPos, dArchipelago, dSmoothArch, horizonMix);
+    vec3 prevCol = evalBackdrop(u_prevBackdropCode, 10, wPos, dArchipelago, dSmoothArch, horizonMix);
     float localMix = smoothstep(0.0, 1.0, clamp(u_backdropMix, 0.0, 1.0));
     col = mix(prevCol, col, localMix);
   }
@@ -648,6 +675,7 @@ uniform float u_perspK;
 uniform int u_sculptureCode;          // chunk index of the sculpture3d module being drawn
 uniform vec3 u_sculptureColors[4];    // material bodyIdle, bodyEmphasis, sky, ground
 uniform vec3 u_sculptureSurface;      // material roughness, metallic, subsurface
+uniform float u_accentMix;            // material.accentMix: status color share of the body albedo
 uniform float u_time;
 
 out vec4 fragColor;
@@ -828,7 +856,7 @@ void main() {
 
   // Harmonize sculpture body albedo with the node's live status/theme accent color so 3D node body,
   // glowing core, caption badge dot, and connected causal edges always share one visual identity
-  bodyAlbedo = mix(bodyAlbedo, statusCol * (0.54 + 0.16 * emphasisMix), 0.38);
+  bodyAlbedo = mix(bodyAlbedo, statusCol * (0.54 + 0.16 * emphasisMix), u_accentMix);
 
   bool isAccentPart = hitMat > 1.5;
   vec3 albedo = isAccentPart ? mix(statusCol, vec3(1.0), 0.16) : bodyAlbedo;
@@ -991,6 +1019,7 @@ export class KeystaveSdfStudioRenderer {
   /** Why the last program build left out registered (plugin) modules, if it did. */
   private shaderError: string | null = null;
   private slabColorUniformData = new Float32Array(10 * 3);
+  private backdropPaletteUniformData = new Float32Array(SDF_PALETTE_SIZE * 2 * 3);
 
   private backdropVao: WebGLVertexArrayObject | null = null;
   private slabVao: WebGLVertexArrayObject | null = null;
@@ -1240,7 +1269,16 @@ export class KeystaveSdfStudioRenderer {
     const { styles } = scene;
     const cur = resolveSdfStyleModule("backdrop3d", styles.backdrop3d);
     const prev = resolveSdfStyleModule("backdrop3d", styles.prevBackdrop3d ?? styles.backdrop3d);
+    const writePalette = (palette: readonly RgbTriple[] | undefined, fallback: typeof cur, offset: number) => {
+      const colors = palette ?? (fallback.palette ?? []).map((entry) => entry.color);
+      colors.slice(0, SDF_PALETTE_SIZE).forEach((rgb, i) => {
+        this.backdropPaletteUniformData.set(rgb, offset + i * 3);
+      });
+    };
+    writePalette(styles.backdropPalette, cur, 0);
+    writePalette(styles.prevBackdropPalette, prev, SDF_PALETTE_SIZE * 3);
     const prog = programs.backdrop;
+    gl.uniform3fv(gl.getUniformLocation(prog, "u_backdropPalette"), this.backdropPaletteUniformData);
     gl.uniform1i(gl.getUniformLocation(prog, "u_backdropCode"), this.chunkCode(programs, cur));
     gl.uniform1i(gl.getUniformLocation(prog, "u_prevBackdropCode"), this.chunkCode(programs, prev));
     gl.uniform1f(gl.getUniformLocation(prog, "u_backdropMix"), this.styleMix(scene));
@@ -1250,14 +1288,16 @@ export class KeystaveSdfStudioRenderer {
     const { styles } = scene;
     const cur = resolveSdfStyleModule("territory3d", styles.territory3d);
     const prev = resolveSdfStyleModule("territory3d", styles.prevTerritory3d ?? styles.territory3d);
-    const writeStyle = (module: SdfTerritoryModule, offset: number) => {
-      const { top, topPrinciple, side, rim, rimPrinciple } = module.style;
+    const curStyle = styles.slab ?? cur.style;
+    const prevStyle = styles.prevSlab ?? prev.style;
+    const writeStyle = (style: SdfSlabStyle, offset: number) => {
+      const { top, topPrinciple, side, rim, rimPrinciple } = style;
       [top, topPrinciple, side, rim, rimPrinciple].forEach((rgb, i) => {
         this.slabColorUniformData.set(rgb, offset + i * 3);
       });
     };
-    writeStyle(cur, 0);
-    writeStyle(prev, 15);
+    writeStyle(curStyle, 0);
+    writeStyle(prevStyle, 15);
     const prog = programs.slab;
     gl.uniform1i(gl.getUniformLocation(prog, "u_slabCode"), this.chunkCode(programs, cur));
     gl.uniform1i(gl.getUniformLocation(prog, "u_prevSlabCode"), this.chunkCode(programs, prev));
@@ -1265,16 +1305,23 @@ export class KeystaveSdfStudioRenderer {
     gl.uniform3fv(gl.getUniformLocation(prog, "u_slabColors"), this.slabColorUniformData);
     gl.uniform4f(
       gl.getUniformLocation(prog, "u_slabWeights"),
-      cur.style.patternWeight,
-      cur.style.deckOpacity,
-      prev.style.patternWeight,
-      prev.style.deckOpacity,
+      curStyle.patternWeight,
+      curStyle.deckOpacity,
+      prevStyle.patternWeight,
+      prevStyle.deckOpacity,
     );
   }
 
-  private bindSculptureStyleUniforms(gl: WebGL2RenderingContext, programs: SdfProgramSet, module: SdfSculptureModule) {
-    const { bodyIdle, bodyEmphasis, sky, ground, roughness, metallic, subsurface } = module.material;
+  private bindSculptureStyleUniforms(
+    gl: WebGL2RenderingContext,
+    programs: SdfProgramSet,
+    module: SdfStyleModuleOf<"sculpture3d">,
+    material: SdfSculptureMaterial,
+    accentMix: number,
+  ) {
+    const { bodyIdle, bodyEmphasis, sky, ground, roughness, metallic, subsurface } = material;
     const prog = programs.node;
+    gl.uniform1f(gl.getUniformLocation(prog, "u_accentMix"), accentMix);
     gl.uniform1i(gl.getUniformLocation(prog, "u_sculptureCode"), this.chunkCode(programs, module));
     gl.uniform3fv(gl.getUniformLocation(prog, "u_sculptureColors"), [...bodyIdle, ...bodyEmphasis, ...sky, ...ground]);
     gl.uniform3f(gl.getUniformLocation(prog, "u_sculptureSurface"), roughness, metallic, subsurface);
@@ -1468,6 +1515,8 @@ export class KeystaveSdfStudioRenderer {
       "sculpture3d",
       scene.styles.prevSculpture3d ?? scene.styles.sculpture3d,
     );
+    const curMaterial = scene.styles.material ?? curSculpture.material;
+    const accentMix = scene.styles.accentMix ?? 0.38;
 
     if (rawMix < 0.999 && prevSculpture !== curSculpture) {
       const smoothMix = rawMix * rawMix * (3 - 2 * rawMix);
@@ -1475,7 +1524,13 @@ export class KeystaveSdfStudioRenderer {
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
         this.bindCameraUniforms(gl, programs.node, scene);
-        this.bindSculptureStyleUniforms(gl, programs, prevSculpture);
+        this.bindSculptureStyleUniforms(
+          gl,
+          programs,
+          prevSculpture,
+          scene.styles.prevMaterial ?? prevSculpture.material,
+          accentMix,
+        );
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
 
         targetCtx.save();
@@ -1489,7 +1544,7 @@ export class KeystaveSdfStudioRenderer {
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
         this.bindCameraUniforms(gl, programs.node, scene);
-        this.bindSculptureStyleUniforms(gl, programs, curSculpture);
+        this.bindSculptureStyleUniforms(gl, programs, curSculpture, curMaterial, accentMix);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
 
         targetCtx.save();
@@ -1505,7 +1560,7 @@ export class KeystaveSdfStudioRenderer {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     this.bindCameraUniforms(gl, programs.node, scene);
-    this.bindSculptureStyleUniforms(gl, programs, curSculpture);
+    this.bindSculptureStyleUniforms(gl, programs, curSculpture, curMaterial, accentMix);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
     gl.bindVertexArray(null);
 

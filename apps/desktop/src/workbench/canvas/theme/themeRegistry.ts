@@ -1,12 +1,14 @@
 // Lookup of canvas themes by id. Every theme id the HUD knows about comes from here: the built-ins
 // until the first snapshot, then the host's catalog (built-ins plus the vault's `.keystave/themes/`).
 import { BUILTIN_CANVAS_THEMES } from "./builtinThemes.generated.ts";
+import { checkModuleParams } from "./moduleParams.ts";
 import { type CanvasStyleSlot, getCanvasStyleRevision, listCanvasStyleModuleIds } from "./styleRegistry.ts";
 import type {
   CanvasThemeCatalogSnapshot,
   CanvasThemeDiagnostic,
   CanvasThemeManifest,
   CanvasThemeModules,
+  CanvasThemeParam,
 } from "./themeTypes.ts";
 
 export const DEFAULT_CANVAS_THEME_ID = BUILTIN_CANVAS_THEMES[0].id;
@@ -18,6 +20,8 @@ const MODULE_SLOTS: readonly CanvasStyleSlot[] = [
   "mesh_family",
   "territory_props",
   "edge",
+  "backdrop2d",
+  "card",
 ];
 
 /** The host's catalog as received; `null` until the first snapshot (the built-ins stand in). */
@@ -29,8 +33,9 @@ let catalogDiagnostics: readonly CanvasThemeDiagnostic[] = [];
 let checkedStyleRevision = "";
 
 /**
- * Re-checks module ids whenever the style registry changed: an id this build does not have falls back to
- * the default theme's module (else the slot's first module) and adds a warning.
+ * Re-checks module ids and params whenever the style registry changed: an id this build does not have
+ * falls back to the default theme's module (else the slot's first module) and drops that slot's params,
+ * and params are checked against their module (`moduleParams.ts`); each adds a warning.
  */
 function ensureModulesChecked() {
   const styleRevision = getCanvasStyleRevision();
@@ -54,7 +59,22 @@ function ensureModulesChecked() {
       });
       modules[slot] = fallback;
     }
-    return { ...theme, modules: modules as unknown as CanvasThemeModules };
+    const moduleParams: Record<string, Readonly<Record<string, CanvasThemeParam>>> = {};
+    for (const [slot, params] of Object.entries(theme.module_params ?? {})) {
+      const known = MODULE_SLOTS.find((candidate) => candidate === slot);
+      if (!known || modules[known] !== theme.modules[known]) {
+        hudDiagnostics.push({
+          theme_id: theme.id,
+          file: "",
+          level: "warning",
+          message: `params for \`${slot}\` were ignored: the module they were written for is not available`,
+        });
+        continue;
+      }
+      const checked = checkModuleParams(theme.id, known, modules[known], params, hudDiagnostics);
+      if (Object.keys(checked).length > 0) moduleParams[known] = checked;
+    }
+    return { ...theme, modules: modules as unknown as CanvasThemeModules, module_params: moduleParams };
   });
   catalogDiagnostics = [...(hostCatalog?.diagnostics ?? []), ...hudDiagnostics];
 }

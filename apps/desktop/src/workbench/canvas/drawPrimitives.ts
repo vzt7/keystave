@@ -45,15 +45,22 @@ export function drawScreenBackdrop(
     ctx.fillStyle = frame.blend("canvas.ground");
     ctx.fillRect(0, 0, w, h);
 
-    // Clean 2D Workflow Dot-Matrix Grid (world-locked floating-point step, zero zoom/pan drift)
-    const worldStep = wb.zoom < 0.35 ? 88 : wb.zoom < 0.7 ? 44 : 22;
-    const step = worldStep * wb.zoom;
+    // The `backdrop2d` module: a world-locked dot matrix, hairline grid or nothing (zero zoom/pan drift)
+    const { pattern, spacing, size } = frame.backdrop2d;
+    if (pattern === "none") return;
+    const worldStep = spacing * (wb.zoom < 0.35 ? 4 : wb.zoom < 0.7 ? 2 : 1);
+    const step = Math.max(4, worldStep * wb.zoom);
     const ox = ((wb.panX % step) + step) % step;
     const oy = ((wb.panY % step) + step) % step;
     ctx.fillStyle = frame.blend("canvas.grid");
+    if (pattern === "lines") {
+      for (let x = ox; x < w; x += step) ctx.fillRect(x, 0, size, h);
+      for (let y = oy; y < h; y += step) ctx.fillRect(0, y, w, size);
+      return;
+    }
     for (let x = ox; x < w; x += step) {
       for (let y = oy; y < h; y += step) {
-        ctx.fillRect(x, y, 1.2, 1.2);
+        ctx.fillRect(x, y, size, size);
       }
     }
     return;

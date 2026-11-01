@@ -81,6 +81,17 @@ impl TauriHostBridge {
                 let res = wb.set_visual_theme(theme_id)?;
                 Ok(serde_json::to_value(res)?)
             }
+            "save_canvas_theme" => {
+                let draft: keystave_core::CanvasThemeDraft = serde_json::from_value(
+                    payload
+                        .get("theme")
+                        .cloned()
+                        .context("Missing 'theme' object")?,
+                )
+                .context("'theme' is not a canvas theme draft")?;
+                let res = wb.save_canvas_theme(&draft)?;
+                Ok(serde_json::to_value(res)?)
+            }
             "set_active_branch" => {
                 let branch_id = payload
                     .get("branch_id")
@@ -605,6 +616,28 @@ mod tests {
             .dispatch_ipc_command("set_visual_theme", json!({ "theme_id": "glass" }))
             .expect("ipc 4 with a former id");
         assert_eq!(r4["theme_id"], "sky");
+
+        let saved = bridge
+            .dispatch_ipc_command(
+                "save_canvas_theme",
+                json!({ "theme": {
+                    "id": "qa-night",
+                    "name": { "zh": "夜色", "en": "Night" },
+                    "extends": "cosmos",
+                    "tokens": { "accent.primary": "#7AA2F7" },
+                    "modules": { "edge": "packet" },
+                } }),
+            )
+            .expect("save a canvas theme");
+        assert_eq!(
+            saved["theme_id"], "qa-night",
+            "the saved theme becomes active"
+        );
+        let refused = bridge.dispatch_ipc_command(
+            "save_canvas_theme",
+            json!({ "theme": { "id": "cosmos", "name": { "zh": "x", "en": "x" }, "extends": "cosmos" } }),
+        );
+        assert!(refused.is_err(), "a built-in id is refused");
 
         let r5 = bridge
             .dispatch_ipc_command(

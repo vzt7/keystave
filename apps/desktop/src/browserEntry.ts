@@ -36,6 +36,7 @@ import { wireAiConvertModal } from "./workbench/project/aiConvertModal.ts";
 import { wireCreateProjectModal } from "./workbench/project/createProjectModal.ts";
 import { wireExportProjectModal } from "./workbench/project/exportProjectModal.ts";
 import { wireLanguageSelect, wireSettingsModal } from "./workbench/settings/settingsControls.ts";
+import { wireCanvasThemeSettings } from "./workbench/settings/themeSettings.ts";
 import {
   initLeftSidebarAndRibbonInteractions,
   loadSidebarStateFromStorage,
@@ -447,6 +448,7 @@ function mountPanels(): void {
 
 function wireHudControls(): void {
   wireSettingsModal();
+  wireCanvasThemeSettings();
   wireSidebarMutationToggle();
   wireLanguageSelect();
   wireToolbarControls();

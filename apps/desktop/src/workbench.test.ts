@@ -3960,6 +3960,62 @@ test("Vault canvas themes from the snapshot catalog join the registry, with unkn
   assert.equal(getCanvasTheme("my-night").id, "cosmos");
 });
 
+test("Canvas theme settings: static gallery cards and a customize panel that drafts an extends theme", async () => {
+  const { listCanvasThemes, getCanvasTheme } = await import("./workbench/canvas/theme/themeRegistry.ts");
+  const { buildCanvasThemeDraft, CUSTOMIZABLE_THEME_MODULES, themeDraftFormFromTheme } = await import(
+    "./workbench/settings/themeDraftModel.ts"
+  );
+
+  // 1. PIT-02: the gallery cards for the built-ins and every panel field are static in index.html
+  const cardIds = [...INDEX_HTML.matchAll(/data-theme-card="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(
+    cardIds,
+    listCanvasThemes()
+      .filter((theme) => theme.source === "builtin")
+      .map((theme) => theme.id),
+  );
+  assert.ok(INDEX_HTML.includes('id="canvas-theme-gallery-custom"'));
+  for (const id of ["theme-custom-base", "theme-custom-name", "theme-custom-id", "theme-custom-save", "theme-custom-status"]) {
+    assert.ok(INDEX_HTML.includes(`id="${id}"`), `${id} is in index.html`);
+  }
+  const moduleSlots = [...INDEX_HTML.matchAll(/data-theme-module="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(moduleSlots, [...CUSTOMIZABLE_THEME_MODULES]);
+  const tokenInputs = [...INDEX_HTML.matchAll(/data-theme-token="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(tokenInputs, ["accent.primary", "canvas.ground", "surface.card"]);
+
+  // 2. The draft extends the base theme with only what changed
+  const cosmos = getCanvasTheme("cosmos");
+  const start = themeDraftFormFromTheme(cosmos);
+  const form = {
+    ...start,
+    name: " Night Desk ",
+    id: "night-desk",
+    tokens: { ...start.tokens, "accent.primary": "#7aa2f7" },
+    modules: { ...start.modules, edge: "packet" },
+  };
+  const result = buildCanvasThemeDraft(form, cosmos, listCanvasThemes());
+  assert.deepEqual(result.draft, {
+    id: "night-desk",
+    name: { zh: "Night Desk", en: "Night Desk" },
+    extends: "cosmos",
+    tokens: { "accent.primary": "#7AA2F7" },
+    modules: { edge: "packet" },
+  });
+
+  // 3. Names, ids, built-in ids (current and former) and the base's own id are refused before any IPC
+  const errorOf = (patch: Partial<typeof form>) =>
+    buildCanvasThemeDraft({ ...form, ...patch }, cosmos, listCanvasThemes()).errorKey;
+  assert.equal(errorOf({ name: "  " }), "themeCustom.errorName");
+  assert.equal(errorOf({ id: "Night Desk" }), "themeCustom.errorId");
+  assert.equal(errorOf({ id: "sky" }), "themeCustom.errorBuiltinId");
+  assert.equal(errorOf({ id: "glass" }), "themeCustom.errorBuiltinId");
+  assert.equal(
+    buildCanvasThemeDraft({ ...form, baseId: "night-desk" }, { ...cosmos, id: "night-desk", source: "vault" }, listCanvasThemes())
+      .errorKey,
+    "themeCustom.errorSameAsBase",
+  );
+});
+
 test("Canvas style modules: generated SDF shaders, plugin modules and props painters", async () => {
   const { buildSdfFragmentShaders } = await import("./sdfStudioRenderer.ts");
   const { getSdfStyleRevision, listSdfStyleModules, resolveSdfStyleModule } = await import("./sdf/styleRegistry.ts");

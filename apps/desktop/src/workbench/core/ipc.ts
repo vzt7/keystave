@@ -75,8 +75,22 @@ export async function callIpc(
   command: string,
   payload: Record<string, unknown> = {},
 ): Promise<RuntimeSnapshot> {
+  return (await callIpcResult(command, payload)).snapshot;
+}
+
+/** The host's message for a command that failed (`dispatch_ipc` answers `{ snapshot, error }`), else `null`. */
+function ipcErrorOf(raw: unknown): string | null {
+  const error = raw && typeof raw === "object" ? (raw as { error?: unknown }).error : undefined;
+  return typeof error === "string" && error.length > 0 ? error : null;
+}
+
+/** `callIpc`, plus the host's error message when the command itself failed (the snapshot still applies). */
+export async function callIpcResult(
+  command: string,
+  payload: Record<string, unknown> = {},
+): Promise<{ snapshot: RuntimeSnapshot; error: string | null }> {
   if (typeof window === "undefined") {
-    return wb.SNAP as unknown as RuntimeSnapshot;
+    return { snapshot: wb.SNAP as unknown as RuntimeSnapshot, error: null };
   }
   const isLightweightViewportOrThemeCmd =
     command === "set_visual_theme" ||
@@ -124,7 +138,7 @@ export async function callIpc(
   if (tauriInvoke) {
     const rawData = await tauriInvoke("dispatch_ipc", { command, payload });
     const data = unwrapSnapshot(rawData);
-    return applyReceivedSnapshot(data);
+    return { snapshot: applyReceivedSnapshot(data), error: ipcErrorOf(rawData) };
   }
 
   const res = await fetch("/api/ipc", {
@@ -134,5 +148,5 @@ export async function callIpc(
   });
   const rawData = await res.json();
   const data = unwrapSnapshot(rawData);
-  return applyReceivedSnapshot(data);
+  return { snapshot: applyReceivedSnapshot(data), error: ipcErrorOf(rawData) };
 }

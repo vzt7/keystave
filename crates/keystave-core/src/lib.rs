@@ -17,8 +17,9 @@ pub use ast::{
     ParsedCaseDoc, ParsedPrinciplesDoc, PrincipleItem, ResolvedGraphEdge, UpsertNodeInput,
 };
 pub use canvas_theme::{
-    themes_dir_signature, CanvasThemeCatalog, CanvasThemeDiagnostic, CanvasThemeDiagnosticLevel,
-    CanvasThemeFx, CanvasThemeModules, CanvasThemeName, CanvasThemeSource, ResolvedCanvasTheme,
+    save_vault_theme, themes_dir_signature, CanvasThemeBranchSwatch, CanvasThemeCatalog,
+    CanvasThemeDiagnostic, CanvasThemeDiagnosticLevel, CanvasThemeDraft, CanvasThemeFx,
+    CanvasThemeModules, CanvasThemeName, CanvasThemeSource, ResolvedCanvasTheme,
     DEFAULT_CANVAS_THEME_ID,
 };
 pub use error::{KeystaveError, Result};

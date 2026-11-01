@@ -28,6 +28,7 @@ import { setNewlyWovenLinesEffect } from "./editor/editorCore.ts";
 import { renderObsidianPropertiesPanel } from "./editor/propertiesPanel.ts";
 import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
 import { syncByokSettingsAndRuntimeUi } from "./settings/byokSettings.ts";
+import { syncCanvasThemeSettings } from "./settings/themeSettings.ts";
 import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
 import {
   getLayoutShortBadge,
@@ -114,6 +115,7 @@ export function syncWorkspaceUi() {
   }
   syncSettingsSummaryPill();
   syncUnifiedToolbarDropdownUi();
+  syncCanvasThemeSettings();
   refreshAllCustomSelects();
 
   const docCountPill = document.getElementById("sidebar-doc-count-pill");

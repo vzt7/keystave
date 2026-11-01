@@ -620,6 +620,15 @@ export function resolveEdgeEndpointColors(
   return { startHex, midHex, endHex };
 }
 
+/** Edge colors lifted towards white, for the `packet` edge style's moving dashes. */
+export function packetEdgeColors(colors: EdgeEndpointColorPair): EdgeEndpointColorPair {
+  return {
+    startHex: lerpHexColor(colors.startHex, "#F8FAFC", 0.35),
+    midHex: lerpHexColor(colors.midHex, "#F8FAFC", 0.35),
+    endHex: lerpHexColor(colors.endHex, "#F8FAFC", 0.35),
+  };
+}
+
 export function createEdgeGradientOrColor(
   ctx: CanvasRenderingContext2D,
   startX: number,

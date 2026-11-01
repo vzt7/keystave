@@ -1,6 +1,9 @@
 // Per-frame canvas theme: the render passes read colors and module choices from here, never a theme id.
+import type { EdgeStyle } from "../../../canvasStyleTypes.ts";
 import type { SdfSceneStyles } from "../../../sdfStudioRenderer.ts";
 import { wb } from "../../core/state.ts";
+import { blendEdgeStyle } from "../edgeStyles.ts";
+import { resolveEdgeStyle } from "./styleRegistry.ts";
 import { lerpHexColorOklab } from "./themeColor.ts";
 import { DEFAULT_CANVAS_THEME_ID, getCanvasTheme } from "./themeRegistry.ts";
 import type { BlendableColorToken, CanvasThemeManifest } from "./themeTypes.ts";
@@ -14,6 +17,8 @@ export interface FrameTheme {
   readonly mix: number;
   /** A color token cross-faded from `previous` to `theme` (smoothstep in OKLab). */
   blend(token: BlendableColorToken): string;
+  /** The `edge` module's style, cross-faded from `previous` to `theme`. */
+  readonly edgeStyle: EdgeStyle;
 }
 
 export function resolveFrameTheme(
@@ -28,6 +33,7 @@ export function resolveFrameTheme(
     theme,
     previous,
     mix,
+    edgeStyle: blendEdgeStyle(resolveEdgeStyle(previous.modules.edge), resolveEdgeStyle(theme.modules.edge), mix),
     blend(token) {
       let value = blended.get(token);
       if (value === undefined) {

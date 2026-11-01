@@ -14,6 +14,7 @@ import {
   createEdgeGradientOrColor,
   edgeParticlePhaseAt,
   evaluateCanvasEdgeHighlightProfile,
+  packetEdgeColors,
   resolveEdgeEndpointColors,
   sampleEdgeFadeAlphaAtT,
   sampleEdgeParticleWeightAtT,
@@ -307,6 +308,7 @@ export function drawWorkflowEdges2D(
       edgeProfile,
     } = item;
     const { smoothHighlight, smoothParticle, edgeTemporalPresence, fadeProfile } = edgeProfile;
+    const { edgeStyle } = frame;
 
     const edgeColors = resolveEdgeEndpointColors({
       mainlineAccentHex: frame.blend("accent.primary"),
@@ -361,6 +363,26 @@ export function drawWorkflowEdges2D(
     ctx.save();
     ctx.globalAlpha = 1.0;
 
+    // Pass 0: the edge style's translucent band under positive mainline wires (`ribbon`)
+    if (edgeStyle.ribbonWidth > 0.05 && !isNeg && !wiEdgeToken && edgeTemporalPresence > 0.05) {
+      ctx.strokeStyle = createEdgeGradientOrColor(
+        ctx,
+        sx,
+        sy,
+        tx,
+        ty,
+        edgeColors,
+        fadeProfile,
+        edgeStyle.ribbonAlpha * (1 + smoothHighlight * 0.6),
+      );
+      ctx.lineWidth = edgeStyle.ribbonWidth + edgeSalience.widthBoost2d * 2;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, tx, ty);
+      ctx.stroke();
+    }
+
     // Pass 1: Soft Optical Bloom Halo when edge is highlighted (selected, spotlighted, or hovered)
     if (smoothHighlight > 0.18 && edgeTemporalPresence > 0.08) {
       ctx.strokeStyle = createEdgeGradientOrColor(
@@ -396,11 +418,12 @@ export function drawWorkflowEdges2D(
       1.0,
     );
     ctx.lineWidth =
-      1.15 +
-      edgeSalience.widthBoost2d +
-      smoothHighlight * 1.15 +
-      (isCrossDoc ? 0.25 : 0) +
-      (isWhatIf ? 0.2 : 0);
+      (1.15 +
+        edgeSalience.widthBoost2d +
+        smoothHighlight * 1.15 +
+        (isCrossDoc ? 0.25 : 0) +
+        (isWhatIf ? 0.2 : 0)) *
+      edgeStyle.coreWidth;
     if (isNeg) {
       ctx.setLineDash([5, 4]);
     } else if (wiEdgeToken) {
@@ -450,7 +473,31 @@ export function drawWorkflowEdges2D(
       ctx.restore();
     }
 
-    if (smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
+    if (edgeStyle.particle === "packet" && smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
+      // `packet`: square data packets marching along the wire
+      ctx.save();
+      ctx.strokeStyle = createEdgeGradientOrColor(
+        ctx,
+        sx,
+        sy,
+        tx,
+        ty,
+        wiEdgeToken ? wiEdgeToken.textHex : packetEdgeColors(edgeColors),
+        fadeProfile,
+        Math.min(0.96, smoothParticle * 0.96) * edgeTemporalPresence,
+      );
+      ctx.lineWidth = 2.6 + smoothHighlight * 1.2;
+      ctx.lineCap = "butt";
+      ctx.setLineDash([3.2, 9]);
+      ctx.lineDashOffset = -(animTick * 34);
+      ctx.beginPath();
+      ctx.moveTo(sx, sy);
+      ctx.bezierCurveTo(c1x, c1y, c2x, c2y, tx, ty);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    if (edgeStyle.particle === "comet" && smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
       const tPulse = edgeParticlePhaseAt(animTick);
       const pWeight = sampleEdgeParticleWeightAtT(fadeProfile, tPulse);
       const particleAlpha =

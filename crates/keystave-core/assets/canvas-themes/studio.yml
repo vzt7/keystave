@@ -24,6 +24,7 @@ modules:
   sculpture3d: plaster
   mesh_family: plaster
   territory_props: none
+  edge: solid
 fx:
   bloom: 0
   dof: 0

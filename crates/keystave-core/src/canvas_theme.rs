@@ -124,13 +124,18 @@ const DERIVED_TOKENS: [(&str, &str, &str, f64); 3] = [
     ("surface.cardRaised", "surface.card", "#FFFFFF", 0.04),
 ];
 
-const MODULE_SLOTS: [&str; 5] = [
+const MODULE_SLOTS: [&str; 6] = [
     "backdrop3d",
     "territory3d",
     "sculpture3d",
     "mesh_family",
     "territory_props",
+    "edge",
 ];
+
+/// Module slots added after schema 1 shipped, with the module an older file gets when it leaves
+/// them out.
+const MODULE_DEFAULTS: [(&str, &str); 1] = [("edge", "filament")];
 
 /// `sdf_world: <world>` is shorthand for the three WebGL slots of one built-in world; explicit
 /// `backdrop3d` / `territory3d` / `sculpture3d` entries in the same file win over it.
@@ -167,6 +172,7 @@ pub struct CanvasThemeModules {
     pub sculpture3d: String,
     pub mesh_family: String,
     pub territory_props: String,
+    pub edge: String,
 }
 
 /// One what-if branch color set: the accent plus text and card tints at the accent's hue.
@@ -784,6 +790,11 @@ fn resolve_layer(
         modules.extend(ancestor.modules.clone());
         fx.extend(ancestor.fx.clone());
     }
+    for (slot, module) in MODULE_DEFAULTS {
+        modules
+            .entry(slot.to_string())
+            .or_insert_with(|| module.to_string());
+    }
     for (key, value) in SHARED_TOKEN_DEFAULTS {
         tokens
             .entry(key.to_string())
@@ -857,6 +868,7 @@ fn resolve_layer(
             sculpture3d: module("sculpture3d"),
             mesh_family: module("mesh_family"),
             territory_props: module("territory_props"),
+            edge: module("edge"),
         },
         fx: CanvasThemeFx {
             bloom: fx.get("bloom").copied().unwrap_or_default(),
@@ -1167,6 +1179,12 @@ modules:
         assert_eq!(cosmos.modules.backdrop3d, "starchart");
         assert_eq!(cosmos.modules.territory3d, "indigo");
         assert_eq!(cosmos.modules.sculpture3d, "orrery");
+        let edges: Vec<&str> = catalog
+            .themes
+            .iter()
+            .map(|t| t.modules.edge.as_str())
+            .collect();
+        assert_eq!(edges, ["filament", "ribbon", "packet", "solid", "solid"]);
         for theme in &catalog.themes {
             assert!(
                 TOKEN_KINDS
@@ -1373,6 +1391,10 @@ fx:
         assert_eq!(theme.modules.backdrop3d, "dotgrid");
         assert_eq!(theme.modules.territory3d, "graphite");
         assert_eq!(theme.modules.sculpture3d, "plaster");
+        assert_eq!(
+            theme.modules.edge, "filament",
+            "slots added later get their default"
+        );
     }
 
     #[test]

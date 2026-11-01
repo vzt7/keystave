@@ -12,6 +12,7 @@ import {
   createEdgeGradientOrColor,
   edgeParticlePhaseAt,
   evaluateCanvasEdgeHighlightProfile,
+  packetEdgeColors,
   resolveEdgeEndpointColors,
   sampleEdgeFadeAlphaAtT,
   sampleEdgeParticleWeightAtT,
@@ -231,6 +232,7 @@ export function drawSandboxEdges3D(
       edgeProfile,
     } = item;
     const { smoothHighlight, smoothParticle, edgeTemporalPresence, fadeProfile } = edgeProfile;
+    const { edgeStyle } = frame;
 
     const edgeColors = resolveEdgeEndpointColors({
       mainlineAccentHex: frame.blend("accent.primary"),
@@ -276,6 +278,27 @@ export function drawSandboxEdges3D(
       lateralShift: roofSpline.lateralShift,
     });
 
+    // Pass 0: the edge style's translucent band under positive mainline wires (`ribbon`)
+    if (edgeStyle.ribbonWidth > 0.05 && !isNeg && !wiEdgeToken && edgeTemporalPresence > 0.05) {
+      ctx.globalAlpha = 1.0;
+      ctx.strokeStyle = createEdgeGradientOrColor(
+        ctx,
+        startX,
+        startY,
+        endX,
+        endY,
+        edgeColors,
+        fadeProfile,
+        edgeStyle.ribbonAlpha * (1 + smoothHighlight * 0.6),
+      );
+      ctx.lineWidth = edgeStyle.ribbonWidth + edgeSalience.widthBoost3d * 2;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.bezierCurveTo(roofSpline.c1x, roofSpline.c1y, roofSpline.c2x, roofSpline.c2y, endX, endY);
+      ctx.stroke();
+    }
+
     // Pass 1: Soft Optical Bloom Halo (fades out toward unhighlighted endpoint)
     ctx.globalAlpha = 1.0;
     ctx.strokeStyle = createEdgeGradientOrColor(
@@ -315,7 +338,8 @@ export function drawSandboxEdges3D(
       1.0,
     );
     ctx.lineWidth =
-      1.1 + edgeSalience.widthBoost3d + smoothHighlight * 0.90 + (isCrossDoc ? 0.25 : 0);
+      (1.1 + edgeSalience.widthBoost3d + smoothHighlight * 0.90 + (isCrossDoc ? 0.25 : 0)) *
+      edgeStyle.coreWidth;
     if (isNeg) {
       ctx.setLineDash([6, 4]);
       ctx.lineDashOffset = -(animTick * 22);
@@ -439,8 +463,33 @@ export function drawSandboxEdges3D(
       }
     }
 
+    // Pass 4a: `packet` edge style, square data packets marching along the wire
+    if (edgeStyle.particle === "packet" && smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
+      ctx.save();
+      ctx.globalAlpha = 1.0;
+      ctx.strokeStyle = createEdgeGradientOrColor(
+        ctx,
+        startX,
+        startY,
+        endX,
+        endY,
+        wiEdgeToken ? wiEdgeToken.textHex : packetEdgeColors(edgeColors),
+        fadeProfile,
+        Math.min(0.96, smoothParticle * 0.96) * edgeTemporalPresence,
+      );
+      ctx.lineWidth = 2.4 + smoothHighlight * 1.1;
+      ctx.lineCap = "butt";
+      ctx.setLineDash([3, 8.5]);
+      ctx.lineDashOffset = -(animTick * 34 + edgeIdx * 5);
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.bezierCurveTo(roofSpline.c1x, roofSpline.c1y, roofSpline.c2x, roofSpline.c2y, endX, endY);
+      ctx.stroke();
+      ctx.restore();
+    }
+
     // Pass 4: Graduated Multi-Sample Comet Pulse Stream (smoothly fades out toward unhighlighted endpoint)
-    if (smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
+    if (edgeStyle.particle === "comet" && smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
       const particleAlpha = Math.min(0.96, smoothParticle * 0.96) * edgeTemporalPresence;
       const headPhase = edgeParticlePhaseAt(animTick, edgeIdx * 0.19);
 

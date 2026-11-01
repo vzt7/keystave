@@ -24,6 +24,7 @@ modules:
   sculpture3d: mainframe
   mesh_family: boardgame
   territory_props: helipad
+  edge: packet
 fx:
   bloom: 0.70
   dof: 0.20

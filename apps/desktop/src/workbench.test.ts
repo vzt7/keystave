@@ -3681,6 +3681,7 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         sculpture3d: "orrery",
         mesh_family: "plaster",
         territory_props: "astrolabe",
+        edge: "filament",
       },
     },
     sky: {
@@ -3708,6 +3709,7 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         sculpture3d: "cloud",
         mesh_family: "frosted",
         territory_props: "bonsai",
+        edge: "ribbon",
       },
     },
     metropolis: {
@@ -3735,6 +3737,7 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         sculpture3d: "mainframe",
         mesh_family: "boardgame",
         territory_props: "helipad",
+        edge: "packet",
       },
     },
     oasis: {
@@ -3762,6 +3765,7 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         sculpture3d: "obelisk",
         mesh_family: "contour",
         territory_props: "courtyard",
+        edge: "solid",
       },
     },
     studio: {
@@ -3789,6 +3793,7 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
         sculpture3d: "plaster",
         mesh_family: "plaster",
         territory_props: "none",
+        edge: "solid",
       },
     },
   } as const;
@@ -3864,6 +3869,11 @@ test("Canvas themes come from one registry: manifests, frame blending and no str
       mix: 0.5,
     },
   });
+  // The edge style cross-fades its numbers and flips its particle halfway
+  assert.equal(mid.edgeStyle.particle, "comet");
+  assert.ok(mid.edgeStyle.ribbonWidth > 0 && mid.edgeStyle.ribbonWidth < 6);
+  assert.equal(resolveFrameTheme("metropolis", "cosmos", 0.75).edgeStyle.particle, "packet");
+  assert.equal(resolveFrameTheme("studio", "studio", 1).edgeStyle.particle, "none");
   const settled = resolveFrameTheme("sky", "cosmos", 1);
   assert.equal(settled.blend("accent.primary"), "#5CCB8F");
   assert.ok(!isModuleTransitioning(settled, "territory_props"));
@@ -4016,6 +4026,28 @@ test("Canvas style modules: generated SDF shaders, plugin modules and props pain
     applyCanvasThemeCatalog({ themes: BUILTIN_CANVAS_THEMES, diagnostics: [], revision: "builtin-restore" });
   }
   assert.ok(!listCanvasStyleModuleIds("backdrop3d").includes("nebula"));
+
+  // 2b. Edge styles: built-in presets plus validated plugin presets
+  const { resolveEdgeStyle } = await import("./workbench/canvas/theme/styleRegistry.ts");
+  assert.deepEqual(listCanvasStyleModuleIds("edge"), ["filament", "ribbon", "packet", "solid"]);
+  assert.equal(resolveEdgeStyle("no-such-edge").particle, "comet");
+  const dotted = {
+    id: "dotted",
+    slot: "edge" as const,
+    style: { ribbonWidth: 2, ribbonAlpha: 0.2, coreWidth: 0.6, particle: "packet" as const },
+  };
+  const unregisterDotted = registerCanvasStyleModule(dotted);
+  try {
+    assert.equal(resolveEdgeStyle("dotted"), dotted.style);
+    assert.throws(() => registerCanvasStyleModule(dotted), /already registered/);
+    assert.throws(
+      () => registerCanvasStyleModule({ ...dotted, id: "wide", style: { ...dotted.style, ribbonWidth: 40 } }),
+      /ribbonWidth 0–16/,
+    );
+  } finally {
+    unregisterDotted();
+  }
+  assert.ok(!listCanvasStyleModuleIds("edge").includes("dotted"));
 
   // 3. Territory props: `none` draws nothing, a plugin painter gets the corner anchors
   const rig = new KeystaveCameraRig3D({ yaw: 0.7, pitch: 0.6, lookAtX: 0, lookAtY: 0, orthoBlend: 0.42 });

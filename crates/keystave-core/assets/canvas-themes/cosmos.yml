@@ -1,19 +1,22 @@
-# Built-in canvas theme 宇宙星轨 Deep Cosmos (schema 1, docs/modules/canvas-themes.md).
+# Built-in canvas theme 深空星图 Deep Cosmos (schema 1, docs/modules/canvas-themes.md).
 # The HUD copy in apps/desktop/src/workbench/canvas/theme/builtinThemes.generated.ts is generated from this file.
 schema: 1
-id: maquette
-name: { zh: 宇宙星轨, en: Deep Cosmos }
-i18n_key: theme.maquette
+id: cosmos
+name: { zh: 深空星图, en: Deep Cosmos }
+i18n_key: theme.cosmos
 tokens:
-  canvas.ground: "#060915"
-  accent.primary: "#38BDF8"
-  accent.core: "#7DD3FC"
+  canvas.ground: "#070B17"
+  canvas.grid: "#151B28"
+  accent.primary: "#5AB8F5"
+  accent.core: "#9DD3FA"
   surface.wall: "#0F172A"
   surface.wallPrinciple: "#1E1B4B"
   surface.deck: "#10172E"
   surface.deckPrinciple: "#161B36"
-  surface.plate3d: "#0A0F20"
-  caption.pillFill: "rgba(10, 15, 32, 0.84)"
+  surface.plate3d: "#0F1320"
+  surface.card: "#0F1320"
+  surface.cardRaised: "#192231"
+  caption.pillFill: "rgba(15, 19, 32, 0.86)"
   caption.pillStroke: null
 modules:
   backdrop3d: starchart
@@ -22,5 +25,5 @@ modules:
   mesh_family: plaster
   territory_props: astrolabe
 fx:
-  bloom: 0.52
+  bloom: 0.50
   dof: 0.26

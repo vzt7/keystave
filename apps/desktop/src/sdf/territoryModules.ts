@@ -1,4 +1,4 @@
-// Built-in `territory3d` modules: one bevelled plinth shader (`sdfStudioRenderer.ts` pass 1) in four
+// Built-in `territory3d` modules: one bevelled plinth shader (`sdfStudioRenderer.ts` pass 1) in five
 // looks. The former per-theme branches of `evalSlabForTheme` differed only in these constants.
 import type { SdfTerritoryModule } from "./styleTypes.ts";
 
@@ -48,7 +48,7 @@ const PLINTH = { key: "territory.plinth", glsl: PLINTH_GLSL };
 
 export const BUILTIN_TERRITORY_MODULES: readonly SdfTerritoryModule[] = [
   {
-    // Anodized starlight indigo plinth with brass / cyan trim (宇宙星轨)
+    // Anodized starlight indigo plinth with brass / cyan trim (深空星图)
     id: "indigo",
     slot: "territory3d",
     chunk: PLINTH,
@@ -62,11 +62,11 @@ export const BUILTIN_TERRITORY_MODULES: readonly SdfTerritoryModule[] = [
     style: { top: [0.048, 0.088, 0.138], topPrinciple: [0.068, 0.114, 0.162], side: [0.036, 0.07, 0.112], rim: [0.24, 0.82, 0.68], rimPrinciple: [0.92, 0.76, 0.36], patternWeight: 0.28, deckOpacity: 0.44 },
   },
   {
-    // Matte obsidian-carbon plinth with neon cyan / magenta trim (赛博夜城)
+    // Matte violet-carbon plinth with electric violet / champagne trim (赛博夜城)
     id: "carbon",
     slot: "territory3d",
     chunk: PLINTH,
-    style: { top: [0.038, 0.048, 0.094], topPrinciple: [0.068, 0.046, 0.118], side: [0.024, 0.032, 0.068], rim: [0.04, 0.88, 1.0], rimPrinciple: [0.95, 0.25, 0.68], patternWeight: 0.28, deckOpacity: 0.44 },
+    style: { top: [0.044, 0.034, 0.096], topPrinciple: [0.068, 0.046, 0.118], side: [0.03, 0.022, 0.066], rim: [0.56, 0.48, 1.0], rimPrinciple: [0.85, 0.76, 0.55], patternWeight: 0.28, deckOpacity: 0.44 },
   },
   {
     // Warm dusk sandstone-terracotta with oasis jade trim (纪念碑绿洲)
@@ -74,5 +74,12 @@ export const BUILTIN_TERRITORY_MODULES: readonly SdfTerritoryModule[] = [
     slot: "territory3d",
     chunk: PLINTH,
     style: { top: [0.2, 0.13, 0.12], topPrinciple: [0.24, 0.15, 0.13], side: [0.11, 0.07, 0.07], rim: [0.18, 0.8, 0.72], rimPrinciple: [0.94, 0.72, 0.28], patternWeight: 0.85, deckOpacity: 0.24 },
+  },
+  {
+    // Neutral graphite plinth with pewter / champagne trim (石墨工作台)
+    id: "graphite",
+    slot: "territory3d",
+    chunk: PLINTH,
+    style: { top: [0.06, 0.06, 0.066], topPrinciple: [0.075, 0.072, 0.064], side: [0.04, 0.04, 0.044], rim: [0.55, 0.55, 0.58], rimPrinciple: [0.8, 0.74, 0.58], patternWeight: 0.2, deckOpacity: 0.4 },
   },
 ];

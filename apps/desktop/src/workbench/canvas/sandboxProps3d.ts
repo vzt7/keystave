@@ -26,7 +26,7 @@ import { getTerritoryPropsPainter } from "./theme/styleRegistry.ts";
  * Subtle, low-relief (`Z = 0..6`) peripheral architectural watermarks rendered on the corners
  * of each territory island (`propAlpha = 0.16..0.28`, with an extra `0.72` attenuation on the
  * top-right `NE` corner so decorative elements never compete with or resemble interactive 3D nodes):
- * - `astrolabe` (宇宙星轨 Deep Cosmos): Low ground-level Astrolabe Calibration Dial + Muted Slate Shards
+ * - `astrolabe` (深空星图 Deep Cosmos): Low ground-level Astrolabe Calibration Dial + Muted Slate Shards
  * - `bonsai` (天空浮岛 Celestial Sky): Whisper-faint Mist Cushion Wisp + Low Celadon Terrace Shrub
  * - `helipad` (赛博夜城 Cyber Metropolis): Ground-level Chamfered Cyber Hatch Pad + SW Helipad `H`
  * - `courtyard` (纪念碑绿洲 Monument Oasis): Sunken 2-Step Sandstone Courtyard Plinth + SW Oasis Basin
@@ -238,7 +238,7 @@ export function drawTerritorySceneProps3D(
       se: { x: seX, y: seY },
     });
   } else {
-    // ── 宇宙星轨 (Deep Cosmos / Astral Orrery — `astrolabe`, also the default):
+    // ── 深空星图 (Deep Cosmos / Astral Orrery — `astrolabe`, also the default):
     //    Low Ground-Level Astrolabe Calibration Dial (NE) + Muted Slate Shards (SW) (zero tall dish spire or bright orb) ──
     ctx.save();
     ctx.globalAlpha *= 0.72;

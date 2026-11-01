@@ -595,12 +595,16 @@ mod tests {
             .expect("ipc 3");
         assert!(r3["node_count"].as_u64().unwrap() >= 1);
 
-        for theme_id in ["glass", "tabletop", "terrain", "maquette"] {
+        for theme_id in ["sky", "metropolis", "oasis", "studio", "cosmos"] {
             let r4 = bridge
                 .dispatch_ipc_command("set_visual_theme", json!({ "theme_id": theme_id }))
                 .expect("ipc 4");
             assert_eq!(r4["theme_id"], theme_id);
         }
+        let r4 = bridge
+            .dispatch_ipc_command("set_visual_theme", json!({ "theme_id": "glass" }))
+            .expect("ipc 4 with a former id");
+        assert_eq!(r4["theme_id"], "sky");
 
         let r5 = bridge
             .dispatch_ipc_command(

@@ -228,7 +228,10 @@ fn m3_exit_gate_3_realtime_theme_switching_under_16ms() {
         .iter()
         .map(|t| t.id.clone())
         .collect();
-    assert_eq!(theme_ids, ["maquette", "glass", "tabletop", "terrain"]);
+    assert_eq!(
+        theme_ids,
+        ["cosmos", "sky", "metropolis", "oasis", "studio"]
+    );
     for theme_id in theme_ids.iter().skip(1).chain(theme_ids.first()) {
         let sw = wb.set_visual_theme(theme_id).expect("switch theme");
         assert_eq!(&sw.frame.active_theme_id, theme_id);
@@ -246,28 +249,49 @@ fn theme_choice_survives_restart_and_project_switch() {
     let vault = Vault::init(tmp.path()).expect("init vault");
     let mut wb = WorkbenchController::new(vault, 640, 360).expect("init workbench");
 
-    wb.set_visual_theme("terrain").expect("switch theme");
+    wb.set_visual_theme("oasis").expect("switch theme");
     let reopened = Vault::open(tmp.path()).expect("reopen vault");
-    assert_eq!(reopened.config().vault.default_theme, "terrain");
+    assert_eq!(reopened.config().vault.default_theme, "oasis");
 
     // The workspace-wide choice lives in the primary root, even while a sub-project is active.
     wb.switch_project("proj-theme-qa").expect("switch project");
-    wb.set_visual_theme("glass")
+    wb.set_visual_theme("sky")
         .expect("switch theme in sub-project");
     let primary = Vault::open(tmp.path()).expect("reopen primary");
-    assert_eq!(primary.config().vault.default_theme, "glass");
+    assert_eq!(primary.config().vault.default_theme, "sky");
     let sub_root = tmp
         .path()
         .join(".keystave")
         .join("projects")
         .join("proj-theme-qa");
     let sub = Vault::open(&sub_root).expect("open sub-project");
-    assert_eq!(sub.config().vault.default_theme, "maquette");
+    assert_eq!(sub.config().vault.default_theme, "cosmos");
     drop(wb);
 
     let restarted = WorkbenchController::new(Vault::open(tmp.path()).expect("reopen"), 640, 360)
         .expect("restart workbench");
-    assert_eq!(restarted.renderer.theme.id, "glass");
+    assert_eq!(restarted.renderer.theme.id, "sky");
+}
+
+#[test]
+fn former_theme_ids_select_the_renamed_themes() {
+    let tmp = TempDir::new().expect("tempdir");
+    Vault::init(tmp.path()).expect("init vault");
+    // A config written before the rename keeps its theme.
+    Vault::write_default_theme_to_root(tmp.path(), "glass").expect("write old id");
+    let mut wb = WorkbenchController::new(Vault::open(tmp.path()).expect("open"), 640, 360)
+        .expect("init workbench");
+    assert_eq!(wb.renderer.theme.id, "sky");
+
+    let sw = wb.set_visual_theme("terrain").expect("switch by former id");
+    assert_eq!(sw.theme_id, "oasis");
+    assert_eq!(sw.frame.active_theme_id, "oasis");
+    let reopened = Vault::open(tmp.path()).expect("reopen vault");
+    assert_eq!(
+        reopened.config().vault.default_theme,
+        "oasis",
+        "the next save stores the current id"
+    );
 }
 
 #[test]
@@ -325,7 +349,7 @@ fn vault_canvas_themes_load_live_and_unknown_ids_are_rejected() {
     std::fs::write(themes_dir.join("my-night.yml"), "schema: 1\nid: my-night\n")
         .expect("break theme");
     let snap = wb.snapshot_state().expect("snapshot after break");
-    assert_eq!(snap.active_theme_id, "maquette");
+    assert_eq!(snap.active_theme_id, "cosmos");
     assert!(snap
         .canvas_theme_catalog
         .diagnostics

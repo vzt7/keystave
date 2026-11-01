@@ -30,6 +30,7 @@ export function render2DWorkflowScene(
   placeWorkflowNodes2D(frame, activelyDraggedNodeId, activelyDraggedTerritoryId, scene);
   const territoryPass = drawWorkflowTerritories2D(
     ctx,
+    frame,
     activelyDraggedNodeId,
     viewportW,
     viewportH,
@@ -39,6 +40,6 @@ export function render2DWorkflowScene(
   const overlayPass = drawUnderNodeOverlays2D(wb.SNAP, ctx, animTick, scene);
   const edgeRoutes = routeWorkflowEdges2D(wb.SNAP, scene);
   drawWorkflowEdges2D(wb.SNAP, ctx, frame, animTick, edgeRoutes);
-  drawWorkflowNodeCards2D(wb.SNAP, ctx, viewportW, viewportH, scene, territoryPass);
+  drawWorkflowNodeCards2D(wb.SNAP, ctx, frame, viewportW, viewportH, scene, territoryPass);
   drawOverNodeOverlays2D(wb.SNAP, ctx, animTick, overlayPass);
 }

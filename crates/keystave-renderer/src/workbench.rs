@@ -355,6 +355,8 @@ impl WorkbenchController {
 
     /// IPC 4: `set_visual_theme({ theme_id: string })`
     ///
+    /// A former built-in id (`maquette`, ...) selects the renamed theme, and the reply carries the
+    /// current id.
     /// A changed theme is also stored as `[vault] default_theme` in the primary root, the file
     /// [`Self::new`] reads, so it survives restarts and project switches. The timings cover the
     /// switch and its frame, not that write.
@@ -374,7 +376,7 @@ impl WorkbenchController {
                 .context("store the theme choice as [vault] default_theme")?;
         }
         Ok(ThemeSwitchTelemetry {
-            theme_id: theme_id.to_string(),
+            theme_id: self.renderer.theme.id.clone(),
             theme_name,
             uniform_apply_micros,
             total_frame_micros,

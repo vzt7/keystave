@@ -16,23 +16,27 @@ use serde::{Deserialize, Serialize};
 use crate::templates;
 
 pub const CANVAS_THEME_SCHEMA: u32 = 1;
-pub const DEFAULT_CANVAS_THEME_ID: &str = "maquette";
+pub const DEFAULT_CANVAS_THEME_ID: &str = "cosmos";
 
 /// Built-in presets in toolbar and cycle order.
-const BUILTIN_THEME_FILES: [(&str, &str); 4] = [
+const BUILTIN_THEME_FILES: [(&str, &str); 5] = [
+    ("cosmos", include_str!("../assets/canvas-themes/cosmos.yml")),
+    ("sky", include_str!("../assets/canvas-themes/sky.yml")),
     (
-        "maquette",
-        include_str!("../assets/canvas-themes/maquette.yml"),
+        "metropolis",
+        include_str!("../assets/canvas-themes/metropolis.yml"),
     ),
-    ("glass", include_str!("../assets/canvas-themes/glass.yml")),
-    (
-        "tabletop",
-        include_str!("../assets/canvas-themes/tabletop.yml"),
-    ),
-    (
-        "terrain",
-        include_str!("../assets/canvas-themes/terrain.yml"),
-    ),
+    ("oasis", include_str!("../assets/canvas-themes/oasis.yml")),
+    ("studio", include_str!("../assets/canvas-themes/studio.yml")),
+];
+
+/// The built-in ids before the P4 rename (`docs/modules/canvas-themes.md` §4.4). They stay valid
+/// wherever a theme id is read: `default_theme`, `set_visual_theme`, `extends` and vault file ids.
+const THEME_ID_ALIASES: [(&str, &str); 4] = [
+    ("maquette", "cosmos"),
+    ("glass", "sky"),
+    ("tabletop", "metropolis"),
+    ("terrain", "oasis"),
 ];
 
 /// Node status colors a theme accent must not resemble (`docs/modules/canvas-themes.md` §6.2).
@@ -56,8 +60,9 @@ enum TokenKind {
     OptionalColor,
 }
 
-const TOKEN_KINDS: [(&str, TokenKind); 10] = [
+const TOKEN_KINDS: [(&str, TokenKind); 13] = [
     ("canvas.ground", TokenKind::Hex),
+    ("canvas.grid", TokenKind::Hex),
     ("accent.primary", TokenKind::Hex),
     ("accent.core", TokenKind::Hex),
     ("surface.wall", TokenKind::Hex),
@@ -65,8 +70,19 @@ const TOKEN_KINDS: [(&str, TokenKind); 10] = [
     ("surface.deck", TokenKind::Hex),
     ("surface.deckPrinciple", TokenKind::Hex),
     ("surface.plate3d", TokenKind::Hex),
+    ("surface.card", TokenKind::Hex),
+    ("surface.cardRaised", TokenKind::Hex),
     ("caption.pillFill", TokenKind::Color),
     ("caption.pillStroke", TokenKind::OptionalColor),
+];
+
+/// Tokens added after schema 1 shipped, filled from older tokens when a file (or its `extends`
+/// chain) leaves them out, so a theme that was complete before stays complete. In order:
+/// `(token, from token, mixed towards, amount)`.
+const DERIVED_TOKENS: [(&str, &str, &str, f64); 3] = [
+    ("canvas.grid", "canvas.ground", "#FFFFFF", 0.06),
+    ("surface.card", "surface.plate3d", "#FFFFFF", 0.0),
+    ("surface.cardRaised", "surface.card", "#FFFFFF", 0.04),
 ];
 
 const MODULE_SLOTS: [&str; 5] = [
@@ -79,11 +95,12 @@ const MODULE_SLOTS: [&str; 5] = [
 
 /// `sdf_world: <world>` is shorthand for the three WebGL slots of one built-in world; explicit
 /// `backdrop3d` / `territory3d` / `sculpture3d` entries in the same file win over it.
-const SDF_WORLD_PRESETS: [(&str, [&str; 3]); 4] = [
+const SDF_WORLD_PRESETS: [(&str, [&str; 3]); 5] = [
     ("cosmos", ["starchart", "indigo", "orrery"]),
     ("sky", ["cloudsea", "slate", "cloud"]),
     ("metropolis", ["motherboard", "carbon", "mainframe"]),
     ("oasis", ["basin", "sandstone", "obelisk"]),
+    ("studio", ["dotgrid", "graphite", "plaster"]),
 ];
 const SDF_WORLD_SLOTS: [&str; 3] = ["backdrop3d", "territory3d", "sculpture3d"];
 const FX_RANGES: [(&str, f32, f32); 2] = [("bloom", 0.0, 1.5), ("dof", 0.0, 1.0)];
@@ -126,6 +143,8 @@ pub struct ResolvedCanvasTheme {
     pub name: CanvasThemeName,
     /// I18N key of the display name; built-in themes only.
     pub i18n_key: Option<String>,
+    /// Former ids that still select this theme (§4.4).
+    pub aliases: Vec<String>,
     pub source: CanvasThemeSource,
     pub tokens: BTreeMap<String, Option<String>>,
     pub modules: CanvasThemeModules,
@@ -215,11 +234,13 @@ impl CanvasThemeCatalog {
         Self::with_revision(themes, diagnostics)
     }
 
+    /// The theme with this id or former id.
     pub fn get(&self, id: &str) -> Option<&ResolvedCanvasTheme> {
+        let id = canonical_canvas_theme_id(id.trim());
         self.themes.iter().find(|theme| theme.id == id)
     }
 
-    /// The theme with this id, else the default theme, else the first theme.
+    /// The theme with this id or former id, else the default theme, else the first theme.
     pub fn resolve_or_default(&self, id: &str) -> &ResolvedCanvasTheme {
         self.get(id)
             .or_else(|| self.get(DEFAULT_CANVAS_THEME_ID))
@@ -241,6 +262,15 @@ impl CanvasThemeCatalog {
             revision: format!("{:016x}", hasher.finish()),
         }
     }
+}
+
+/// The current id for `id`: a pre-P4 built-in id maps to the theme it was renamed to, any other id
+/// is returned unchanged.
+pub fn canonical_canvas_theme_id(id: &str) -> &str {
+    THEME_ID_ALIASES
+        .iter()
+        .find(|(former, _)| *former == id)
+        .map_or(id, |&(_, current)| current)
 }
 
 /// A cheap fingerprint of `<vault_root>/.keystave/themes/` (names, sizes, modification times), so
@@ -451,7 +481,7 @@ fn parse_layer(
         ));
     }
     check_id(&parsed.id, file_stem)?;
-    let id = parsed.id;
+    let id = canonical_id_or_warn(&parsed.id, file, diagnostics);
     let mut warn = |message: String| {
         report(
             diagnostics,
@@ -537,7 +567,9 @@ fn parse_layer(
         }
         fx.insert(key, value);
     }
-    let extends = parsed.extends.map(|parent| parent.trim().to_string());
+    let extends = parsed
+        .extends
+        .map(|parent| canonical_canvas_theme_id(parent.trim()).to_string());
     Ok(Some(ThemeLayer {
         id,
         file: file.to_string(),
@@ -561,7 +593,7 @@ fn migrate_legacy(
     diagnostics: &mut Vec<CanvasThemeDiagnostic>,
 ) -> Result<ThemeLayer, String> {
     check_id(&legacy.id, file_stem)?;
-    let id = legacy.id;
+    let id = canonical_id_or_warn(&legacy.id, file, diagnostics);
     report(
         diagnostics,
         &id,
@@ -618,6 +650,28 @@ fn migrate_legacy(
         modules: BTreeMap::new(),
         fx,
     })
+}
+
+/// The canonical id for a file's `id`, with a warning when the file still uses a former id.
+fn canonical_id_or_warn(
+    id: &str,
+    file: &str,
+    diagnostics: &mut Vec<CanvasThemeDiagnostic>,
+) -> String {
+    let canonical = canonical_canvas_theme_id(id);
+    if canonical != id {
+        report(
+            diagnostics,
+            canonical,
+            file,
+            CanvasThemeDiagnosticLevel::Warning,
+            format!(
+                "theme `{id}` is now called `{canonical}`; the file still applies to it, rename it \
+                 to `{canonical}.yml` with `id: {canonical}`"
+            ),
+        );
+    }
+    canonical.to_string()
 }
 
 fn resolve_or_report(
@@ -680,6 +734,15 @@ fn resolve_layer(
         modules.extend(ancestor.modules.clone());
         fx.extend(ancestor.fx.clone());
     }
+    for (key, from, towards, amount) in DERIVED_TOKENS {
+        if tokens.contains_key(key) {
+            continue;
+        }
+        if let Some(Some(base)) = tokens.get(from) {
+            let derived = mix_hex(base, towards, amount);
+            tokens.insert(key.to_string(), derived);
+        }
+    }
 
     let missing: Vec<String> = TOKEN_KINDS
         .iter()
@@ -724,6 +787,11 @@ fn resolve_layer(
             en: layer.id.clone(),
         }),
         i18n_key: layer.i18n_key.clone(),
+        aliases: THEME_ID_ALIASES
+            .iter()
+            .filter(|(_, current)| *current == layer.id)
+            .map(|(former, _)| (*former).to_string())
+            .collect(),
         source: layer.source,
         tokens,
         modules: CanvasThemeModules {
@@ -889,6 +957,21 @@ fn check_accent_separation(accent_hex: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `base` moved `amount` of the way towards `towards` in sRGB, as `#RRGGBB` (`None` for a non-hex input).
+fn mix_hex(base: &str, towards: &str, amount: f64) -> Option<String> {
+    let (base, towards) = (normalize_hex(base, false)?, normalize_hex(towards, false)?);
+    let channel =
+        |hex: &str, at: usize| f64::from(u8::from_str_radix(&hex[at..at + 2], 16).unwrap_or(0));
+    let mixed: Vec<String> = [1, 3, 5]
+        .iter()
+        .map(|&at| {
+            let value = channel(&base, at) + (channel(&towards, at) - channel(&base, at)) * amount;
+            format!("{:02X}", value.round().clamp(0.0, 255.0) as u8)
+        })
+        .collect();
+    Some(format!("#{}", mixed.concat()))
+}
+
 fn hue_degrees((_, a, b): (f64, f64, f64)) -> f64 {
     (b.atan2(a).to_degrees() + 360.0) % 360.0
 }
@@ -953,15 +1036,25 @@ modules:
     fn builtins_resolve_in_cycle_order_without_diagnostics() {
         let catalog = CanvasThemeCatalog::builtin();
         let ids: Vec<&str> = catalog.themes.iter().map(|t| t.id.as_str()).collect();
-        assert_eq!(ids, ["maquette", "glass", "tabletop", "terrain"]);
+        assert_eq!(ids, ["cosmos", "sky", "metropolis", "oasis", "studio"]);
         assert!(catalog.diagnostics.is_empty(), "{:?}", catalog.diagnostics);
-        let maquette = catalog.resolve_or_default("maquette");
-        assert_eq!(maquette.token("accent.primary"), "#38BDF8");
-        assert_eq!(maquette.tokens["caption.pillStroke"], None);
-        assert_eq!(maquette.i18n_key.as_deref(), Some("theme.maquette"));
-        assert_eq!(maquette.modules.backdrop3d, "starchart");
-        assert_eq!(maquette.modules.territory3d, "indigo");
-        assert_eq!(maquette.modules.sculpture3d, "orrery");
+        let cosmos = catalog.resolve_or_default("cosmos");
+        assert_eq!(cosmos.token("accent.primary"), "#5AB8F5");
+        assert_eq!(cosmos.token("surface.card"), "#0F1320");
+        assert_eq!(cosmos.tokens["caption.pillStroke"], None);
+        assert_eq!(cosmos.i18n_key.as_deref(), Some("theme.cosmos"));
+        assert_eq!(cosmos.modules.backdrop3d, "starchart");
+        assert_eq!(cosmos.modules.territory3d, "indigo");
+        assert_eq!(cosmos.modules.sculpture3d, "orrery");
+        for theme in &catalog.themes {
+            assert!(
+                TOKEN_KINDS
+                    .iter()
+                    .all(|(key, _)| theme.tokens.contains_key(*key)),
+                "{} lists every token itself",
+                theme.id
+            );
+        }
         assert_eq!(
             catalog.resolve_or_default("no-such-theme").id,
             DEFAULT_CANVAS_THEME_ID
@@ -990,24 +1083,28 @@ modules:
         let edited = templates::THEME_MAQUETTE_YML.replace("#121214", "#101820");
         let tmp = vault_with(&[("maquette.yml", &edited)]);
         let catalog = CanvasThemeCatalog::load(tmp.path());
-        let maquette = catalog.resolve_or_default("maquette");
-        assert_eq!(maquette.source, CanvasThemeSource::Vault);
-        assert_eq!(maquette.token("canvas.ground"), "#101820");
+        let cosmos = catalog.resolve_or_default("maquette");
         assert_eq!(
-            maquette.token("accent.primary"),
-            "#38BDF8",
+            cosmos.id, "cosmos",
+            "the legacy id is a former id of cosmos"
+        );
+        assert_eq!(cosmos.source, CanvasThemeSource::Vault);
+        assert_eq!(cosmos.token("canvas.ground"), "#101820");
+        assert_eq!(
+            cosmos.token("accent.primary"),
+            "#5AB8F5",
             "legacy edge colors are not mapped"
         );
         assert_eq!(
-            maquette.token("surface.deck"),
+            cosmos.token("surface.deck"),
             "#10172E",
             "the rest is inherited"
         );
         assert_eq!(
-            catalog.themes[0].id, "maquette",
+            catalog.themes[0].id, "cosmos",
             "an override keeps its built-in position"
         );
-        assert!(catalog.diagnostics.iter().any(|d| d.theme_id == "maquette"
+        assert!(catalog.diagnostics.iter().any(|d| d.theme_id == "cosmos"
             && d.level == CanvasThemeDiagnosticLevel::Warning
             && d.message.contains("legacy")));
     }
@@ -1029,7 +1126,7 @@ modules:
         );
         assert_eq!(night.i18n_key, None);
         assert_eq!(night.token("accent.primary"), "#7AA2F7");
-        assert_eq!(night.token("canvas.ground"), "#060915");
+        assert_eq!(night.token("canvas.ground"), "#070B17");
         // `sdf_world: oasis` expands to the oasis world's three WebGL modules
         assert_eq!(night.modules.backdrop3d, "basin");
         assert_eq!(night.modules.territory3d, "sandstone");
@@ -1038,7 +1135,7 @@ modules:
         assert_eq!(
             night.fx,
             CanvasThemeFx {
-                bloom: 0.52,
+                bloom: 0.5,
                 dof: 0.26
             }
         );
@@ -1047,32 +1144,33 @@ modules:
     #[test]
     fn a_vault_file_can_replace_a_builtin_on_top_of_it() {
         let tmp = vault_with(&[(
-            "glass.yml",
-            "schema: 1\nid: glass\nextends: glass\ntokens:\n  canvas.ground: \"#000\"\n",
+            "sky.yml",
+            "schema: 1\nid: sky\nextends: sky\ntokens:\n  canvas.ground: \"#000\"\n",
         )]);
         let catalog = CanvasThemeCatalog::load(tmp.path());
-        let glass = catalog.resolve_or_default("glass");
-        assert_eq!(catalog.themes[1].id, "glass");
-        assert_eq!(glass.token("canvas.ground"), "#000000");
-        assert_eq!(glass.token("accent.primary"), "#10B981");
-        assert_eq!(glass.i18n_key, None, "a replacement names itself");
+        let sky = catalog.resolve_or_default("sky");
+        assert_eq!(catalog.themes[1].id, "sky");
+        assert_eq!(sky.token("canvas.ground"), "#000000");
+        assert_eq!(sky.token("accent.primary"), "#5CCB8F");
+        assert_eq!(sky.i18n_key, None, "a replacement names itself");
+        assert_eq!(sky.aliases, ["glass"], "it still answers to the former id");
     }
 
     #[test]
     fn broken_files_are_reported_and_keep_the_builtin() {
         let cases: [(&str, &str, &str); 12] = [
-            ("glass", "schema: 1\nid: glass\nextends: glass\ntokens:\n  accent.primary: \"#F5A00C\"\n", "stale"),
-            ("glass", "schema: 1\nid: glass\nextends: glass\ntokens:\n  canvas.ground: \"red; background: url(x)\"\n", "must be"),
-            ("glass", "schema: 1\nid: glass\nextends: glass\ntokens:\n  caption.pillFill: \"rgba(1, 2, 3, 0.5); x\"\n", "must be"),
-            ("glass", "schema: 1\nid: glass\nextends: glass\ntokens:\n  caption.pillFill: \"rgba(1, 2, 300, 0.5)\"\n", "must be"),
-            ("glass", "schema: 1\nid: glass\ntokens:\n  canvas.ground: \"#000000\"\n", "missing"),
-            ("glass", "schema: 1\nid: glass\nextends: nope\n", "names no theme"),
-            ("glass", "schema: 2\nid: glass\nextends: glass\n", "unsupported schema"),
-            ("glass", "schema: 1\nid: glass\nextends: glass\nfx:\n  bloom: 4\n", "between"),
-            ("glass", "schema: 1\nid: glass\nextends: glass\ncolour: x\n", "schema 1 theme file"),
-            ("glass", "schema: 1\nid: other\nextends: glass\n", "file name"),
-            ("glass", "schema: 1\nid: glass\nextends: glass\nmodules:\n  backdrop3d: \"Cos mos\"\n", "lower-case id"),
-            ("glass", "schema: 1\nid: glass\nextends: glass\nmodules:\n  sdf_world: nebula\n", "must be one of"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  accent.primary: \"#F5A00C\"\n", "stale"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  canvas.ground: \"red; background: url(x)\"\n", "must be"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  caption.pillFill: \"rgba(1, 2, 3, 0.5); x\"\n", "must be"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  caption.pillFill: \"rgba(1, 2, 300, 0.5)\"\n", "must be"),
+            ("sky", "schema: 1\nid: sky\ntokens:\n  canvas.ground: \"#000000\"\n", "missing"),
+            ("sky", "schema: 1\nid: sky\nextends: nope\n", "names no theme"),
+            ("sky", "schema: 2\nid: sky\nextends: sky\n", "unsupported schema"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\nfx:\n  bloom: 4\n", "between"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\ncolour: x\n", "schema 1 theme file"),
+            ("sky", "schema: 1\nid: other\nextends: sky\n", "file name"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\nmodules:\n  backdrop3d: \"Cos mos\"\n", "lower-case id"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\nmodules:\n  sdf_world: nebula\n", "must be one of"),
         ];
         for (id, body, expected) in cases {
             let tmp = vault_with(&[(&format!("{id}.yml"), body)]);
@@ -1088,6 +1186,69 @@ modules:
                 CanvasThemeSource::Builtin
             );
         }
+    }
+
+    #[test]
+    fn former_builtin_ids_select_the_renamed_themes() {
+        let catalog = CanvasThemeCatalog::builtin();
+        for (former, current) in THEME_ID_ALIASES {
+            assert_eq!(catalog.get(former).map(|t| t.id.as_str()), Some(current));
+            assert_eq!(catalog.resolve_or_default(former).id, current);
+            assert_eq!(catalog.get(current).expect("theme").aliases, [former]);
+        }
+        assert!(catalog.get("studio").expect("studio").aliases.is_empty());
+
+        // A schema 1 file saved under a former id still overrides the renamed built-in.
+        let tmp = vault_with(&[(
+            "glass.yml",
+            "schema: 1\nid: glass\nextends: glass\ntokens:\n  canvas.ground: \"#000\"\n",
+        )]);
+        let catalog = CanvasThemeCatalog::load(tmp.path());
+        let sky = catalog.resolve_or_default("glass");
+        assert_eq!(sky.id, "sky");
+        assert_eq!(sky.source, CanvasThemeSource::Vault);
+        assert_eq!(sky.token("canvas.ground"), "#000000");
+        assert_eq!(sky.token("accent.primary"), "#5CCB8F");
+        assert_eq!(catalog.themes[1].id, "sky");
+        assert!(catalog.diagnostics.iter().any(|d| d.theme_id == "sky"
+            && d.level == CanvasThemeDiagnosticLevel::Warning
+            && d.message.contains("now called `sky`")));
+    }
+
+    #[test]
+    fn tokens_added_later_are_derived_for_a_complete_older_file() {
+        let body = r##"schema: 1
+id: standalone
+name: Standalone
+tokens:
+  canvas.ground: "#101010"
+  accent.primary: "#7AA2F7"
+  accent.core: "#9AB8FF"
+  surface.wall: "#202020"
+  surface.wallPrinciple: "#202020"
+  surface.deck: "#202020"
+  surface.deckPrinciple: "#202020"
+  surface.plate3d: "#181818"
+  caption.pillFill: "rgba(24, 24, 24, 0.9)"
+  caption.pillStroke: null
+modules:
+  sdf_world: studio
+  mesh_family: plaster
+  territory_props: none
+fx:
+  bloom: 0
+  dof: 0
+"##;
+        let tmp = vault_with(&[("standalone.yml", body)]);
+        let catalog = CanvasThemeCatalog::load(tmp.path());
+        assert!(catalog.diagnostics.is_empty(), "{:?}", catalog.diagnostics);
+        let theme = catalog.get("standalone").expect("standalone theme");
+        assert_eq!(theme.token("surface.card"), "#181818");
+        assert_eq!(theme.token("surface.cardRaised"), "#212121");
+        assert_eq!(theme.token("canvas.grid"), "#1E1E1E");
+        assert_eq!(theme.modules.backdrop3d, "dotgrid");
+        assert_eq!(theme.modules.territory3d, "graphite");
+        assert_eq!(theme.modules.sculpture3d, "plaster");
     }
 
     #[test]

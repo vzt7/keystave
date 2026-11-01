@@ -19,6 +19,7 @@ import { drawRoundedRect, truncateTextToWidth, wrapCjkTextCached } from "../draw
 import { hexToRgba } from "../edgeStyling.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../expandedCard.ts";
 import { computeNodeCanvasLayerRank } from "../nodeRenderModel.ts";
+import type { FrameTheme } from "../theme/frameTheme.ts";
 import type { WorkflowScene2D } from "./scene2d.ts";
 import type { WorkflowTerritoryPass2D } from "./territories2d.ts";
 
@@ -26,6 +27,7 @@ import type { WorkflowTerritoryPass2D } from "./territories2d.ts";
 export function drawWorkflowNodeCards2D(
   snap: RuntimeSnapshot,
   ctx: CanvasRenderingContext2D,
+  frame: FrameTheme,
   viewportW: number,
   viewportH: number,
   scene: WorkflowScene2D,
@@ -44,6 +46,9 @@ export function drawWorkflowNodeCards2D(
     nextSwimlaneHeaderHitBoxes,
     nextWhatIfChipHitBoxes,
   } = territoryPass;
+  const groundHex = frame.blend("canvas.ground");
+  const cardHex = frame.blend("surface.card");
+  const cardRaisedHex = frame.blend("surface.cardRaised");
   // 3. Render 2D Workflow Node Cards with Smooth Full-Info Expansion & Top-Layer Focus Ordering
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
@@ -179,7 +184,7 @@ export function drawWorkflowNodeCards2D(
 
     // Left Input Port Handle (○) & Right Output Port Handle (●) anchored to workflow spline ports
     const portR = 4.2 + item.nodeWeight * 1.5;
-    ctx.fillStyle = "#09090C";
+    ctx.fillStyle = groundHex;
     ctx.strokeStyle = accent;
     ctx.lineWidth = 1.6 + item.nodeWeight * 0.5;
     ctx.beginPath();
@@ -214,8 +219,8 @@ export function drawWorkflowNodeCards2D(
       : nodeBranchToken.isWhatIf
         ? nodeBranchToken.cardSurfaceTint
         : isEmphasized
-          ? "#181824"
-          : "#12121A";
+          ? cardRaisedHex
+          : cardHex;
     drawRoundedRect(ctx, drawX, drawY, drawW, drawH, 7.5);
     ctx.fill();
 
@@ -256,6 +261,7 @@ export function drawWorkflowNodeCards2D(
       drawRestCardContent2D(ctx, snap, item, {
         cleanId,
         accent,
+        headerHex: cardRaisedHex,
         isOtherDoc,
         pivotBranches,
         decorators: nodeDecorators,
@@ -325,6 +331,8 @@ function drawRestCardContent2D(
   opts: {
     cleanId: string;
     accent: string;
+    /** Category band fill of a mainline card (`surface.cardRaised`). */
+    headerHex: string;
     isOtherDoc: boolean;
     pivotBranches: WhatIfBranchDetail[];
     decorators: CanvasNodeDecoratorResult[];
@@ -349,7 +357,7 @@ function drawRestCardContent2D(
     ? "#13131A"
     : nodeBranchToken.isWhatIf
       ? nodeBranchToken.cardHeaderTint
-      : "#191924";
+      : opts.headerHex;
   drawRoundedRect(ctx, x + 1, y + 1, w - 2, hdrH, 6.5);
   ctx.fill();
 

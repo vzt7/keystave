@@ -1,0 +1,29 @@
+# Built-in canvas theme 天空浮岛 Celestial Sky (schema 1, docs/modules/canvas-themes.md).
+# The HUD copy in apps/desktop/src/workbench/canvas/theme/builtinThemes.generated.ts is generated from this file.
+schema: 1
+id: sky
+name: { zh: 天空浮岛, en: Celestial Sky }
+i18n_key: theme.sky
+tokens:
+  canvas.ground: "#142036"
+  canvas.grid: "#212F42"
+  accent.primary: "#5CCB8F"
+  accent.core: "#9FE3BE"
+  surface.wall: "#1B2842"
+  surface.wallPrinciple: "#1B2842"
+  surface.deck: "#22314F"
+  surface.deckPrinciple: "#22314F"
+  surface.plate3d: "#1B2842"
+  surface.card: "#1B2842"
+  surface.cardRaised: "#25364C"
+  caption.pillFill: "rgba(27, 40, 66, 0.90)"
+  caption.pillStroke: "rgba(92, 203, 143, 0.24)"
+modules:
+  backdrop3d: cloudsea
+  territory3d: slate
+  sculpture3d: cloud
+  mesh_family: frosted
+  territory_props: bonsai
+fx:
+  bloom: 0.42
+  dof: 0.34

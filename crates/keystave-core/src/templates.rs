@@ -11,7 +11,7 @@ pub const VAULT_GITIGNORE: &str = r#"# Keystave derived SQLite index, WAL & loca
 pub const DEFAULT_CONFIG_TOML: &str = r#"# Keystave Vault Configuration
 [vault]
 default_mode = "decision_os"
-default_theme = "maquette"
+default_theme = "cosmos"
 default_camera = "2.5d"
 
 [router]

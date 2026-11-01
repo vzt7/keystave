@@ -92,6 +92,33 @@ impl TauriHostBridge {
                 let res = wb.save_canvas_theme(&draft)?;
                 Ok(serde_json::to_value(res)?)
             }
+            "delete_canvas_theme" => {
+                let theme_id = payload
+                    .get("theme_id")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'theme_id' string")?;
+                let res = wb.delete_canvas_theme(theme_id)?;
+                Ok(serde_json::to_value(res)?)
+            }
+            "rename_canvas_theme" => {
+                let theme_id = payload
+                    .get("theme_id")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'theme_id' string")?;
+                let new_id = payload
+                    .get("new_id")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'new_id' string")?;
+                let name: Option<keystave_core::CanvasThemeName> = payload
+                    .get("name")
+                    .filter(|v| !v.is_null())
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .context("'name' is not { zh, en }")?;
+                let res = wb.rename_canvas_theme(theme_id, new_id, name)?;
+                Ok(serde_json::to_value(res)?)
+            }
             "set_active_branch" => {
                 let branch_id = payload
                     .get("branch_id")
@@ -638,6 +665,29 @@ mod tests {
             json!({ "theme": { "id": "cosmos", "name": { "zh": "x", "en": "x" }, "extends": "cosmos" } }),
         );
         assert!(refused.is_err(), "a built-in id is refused");
+        let renamed = bridge
+            .dispatch_ipc_command(
+                "rename_canvas_theme",
+                json!({ "theme_id": "qa-night", "new_id": "qa-dusk", "name": { "zh": "暮色", "en": "Dusk" } }),
+            )
+            .expect("rename a canvas theme");
+        assert_eq!(
+            renamed["theme_id"], "qa-dusk",
+            "the renamed theme stays active"
+        );
+        let deleted = bridge
+            .dispatch_ipc_command("delete_canvas_theme", json!({ "theme_id": "qa-dusk" }))
+            .expect("delete a canvas theme");
+        assert_eq!(
+            deleted["theme_id"], "cosmos",
+            "deleting the active theme falls back to the default"
+        );
+        assert!(
+            bridge
+                .dispatch_ipc_command("delete_canvas_theme", json!({ "theme_id": "cosmos" }))
+                .is_err(),
+            "a built-in has no file to delete"
+        );
 
         let r5 = bridge
             .dispatch_ipc_command(

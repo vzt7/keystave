@@ -26,6 +26,8 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "ink.faint": "#6C6A64",
       "ink.muted": "#A09D96",
       "ink.primary": "#FAF9F5",
+      "material.accentMix": "0.38",
+      "motion.transitionSec": "0.44",
       "surface.card": "#0F1320",
       "surface.cardRaised": "#192231",
       "surface.deck": "#10172E",
@@ -43,6 +45,7 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "territory_props": "astrolabe",
       "edge": "filament"
     },
+    "module_params": {},
     "fx": {
       "bloom": 0.5,
       "dof": 0.26
@@ -109,6 +112,8 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "ink.faint": "#6C6A64",
       "ink.muted": "#A09D96",
       "ink.primary": "#FAF9F5",
+      "material.accentMix": "0.38",
+      "motion.transitionSec": "0.44",
       "surface.card": "#1B2842",
       "surface.cardRaised": "#25364C",
       "surface.deck": "#22314F",
@@ -126,6 +131,7 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "territory_props": "bonsai",
       "edge": "ribbon"
     },
+    "module_params": {},
     "fx": {
       "bloom": 0.42,
       "dof": 0.34
@@ -192,6 +198,8 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "ink.faint": "#6C6A64",
       "ink.muted": "#A09D96",
       "ink.primary": "#FAF9F5",
+      "material.accentMix": "0.38",
+      "motion.transitionSec": "0.44",
       "surface.card": "#140E22",
       "surface.cardRaised": "#211A34",
       "surface.deck": "#181029",
@@ -209,6 +217,7 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "territory_props": "helipad",
       "edge": "packet"
     },
+    "module_params": {},
     "fx": {
       "bloom": 0.7,
       "dof": 0.2
@@ -275,6 +284,8 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "ink.faint": "#6C6A64",
       "ink.muted": "#A09D96",
       "ink.primary": "#FAF9F5",
+      "material.accentMix": "0.38",
+      "motion.transitionSec": "0.44",
       "surface.card": "#251F19",
       "surface.cardRaised": "#2C2720",
       "surface.deck": "#2F2922",
@@ -292,6 +303,7 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "territory_props": "courtyard",
       "edge": "solid"
     },
+    "module_params": {},
     "fx": {
       "bloom": 0.28,
       "dof": 0.18
@@ -356,6 +368,8 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "ink.faint": "#6C6A64",
       "ink.muted": "#A09D96",
       "ink.primary": "#FAF9F5",
+      "material.accentMix": "0.38",
+      "motion.transitionSec": "0.44",
       "surface.card": "#151518",
       "surface.cardRaised": "#212124",
       "surface.deck": "#1B1B1E",
@@ -373,6 +387,7 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "territory_props": "none",
       "edge": "solid"
     },
+    "module_params": {},
     "fx": {
       "bloom": 0.0,
       "dof": 0.0

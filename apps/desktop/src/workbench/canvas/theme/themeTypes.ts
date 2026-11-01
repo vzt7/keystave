@@ -41,7 +41,17 @@ export interface CanvasThemeTokens {
   readonly "ink.faint": string;
   /** `auto` or 6 hex colors; the host resolves it into `branch_palette`. */
   readonly "branch.palette": string;
+  /** Seconds a switch to this theme takes, as a decimal string from 0.1 to 2 (`stepFrameTheme`). */
+  readonly "motion.transitionSec": string;
+  /** How strongly a node's status color tints its WebGL sculpture body, as a decimal string from 0 to 1. */
+  readonly "material.accentMix": string;
 }
+
+/** One module param from a theme file: a number, or a `#RRGGBB` color (`CanvasThemeParam` in Rust). */
+export type CanvasThemeParam = number | string;
+
+/** Params a theme sets for the module of each slot, by slot and param name. */
+export type CanvasThemeModuleParams = Readonly<Record<string, Readonly<Record<string, CanvasThemeParam>>>>;
 
 /** One what-if branch color set (`CanvasThemeBranchSwatch` in `canvas_theme.rs`). */
 export interface CanvasThemeBranchSwatch {
@@ -92,6 +102,8 @@ export interface CanvasThemeManifest {
   readonly source: "builtin" | "vault";
   readonly tokens: CanvasThemeTokens;
   readonly modules: CanvasThemeModules;
+  /** Params for the module of each slot, merged along `extends`; only slots that set any. */
+  readonly module_params: CanvasThemeModuleParams;
   /** Post effects of the native wgpu renderer; the HUD does not draw them yet. */
   readonly fx: { readonly bloom: number; readonly dof: number };
   /** What-if branch colors in assignment order (`branch.palette` resolved by the host). */

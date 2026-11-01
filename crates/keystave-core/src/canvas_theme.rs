@@ -16,13 +16,18 @@ use serde::{Deserialize, Serialize};
 use crate::templates;
 
 mod color;
+mod manage;
+mod params;
 mod save;
 
+pub use manage::{delete_vault_theme, rename_vault_theme};
+pub use params::{CanvasThemeModuleParams, CanvasThemeParam};
 pub use save::{save_vault_theme, CanvasThemeDraft};
 
 use color::{
     auto_branch_hues, contrast_ratio, delta_e, hue_degrees, hue_gap, mix_hex, oklab, oklch_hex, Lab,
 };
+use params::{check_module_params, ModuleEntryField};
 
 pub const CANVAS_THEME_SCHEMA: u32 = 1;
 pub const DEFAULT_CANVAS_THEME_ID: &str = "cosmos";
@@ -83,9 +88,11 @@ enum TokenKind {
     OptionalColor,
     /// `auto`, or 6 hex colors separated by spaces or commas (normalized to `#RRGGBB` joined by spaces).
     Palette,
+    /// A decimal number in the token's [`NUMBER_TOKEN_RANGES`] range (written as a YAML number or string).
+    Number,
 }
 
-const TOKEN_KINDS: [(&str, TokenKind); 19] = [
+const TOKEN_KINDS: [(&str, TokenKind); 21] = [
     ("canvas.ground", TokenKind::Hex),
     ("canvas.grid", TokenKind::Hex),
     ("accent.primary", TokenKind::Hex),
@@ -105,17 +112,28 @@ const TOKEN_KINDS: [(&str, TokenKind); 19] = [
     ("ink.muted", TokenKind::Hex),
     ("ink.faint", TokenKind::Hex),
     ("branch.palette", TokenKind::Palette),
+    ("motion.transitionSec", TokenKind::Number),
+    ("material.accentMix", TokenKind::Number),
+];
+
+/// `(token, min, max)` of the [`TokenKind::Number`] tokens (§4.3).
+const NUMBER_TOKEN_RANGES: [(&str, f64, f64); 2] = [
+    ("motion.transitionSec", 0.1, 2.0),
+    ("material.accentMix", 0.0, 1.0),
 ];
 
 /// The shared base every theme starts from (§7.1): the principle tier, the card ink ladder from
-/// `DESIGN.md`, and the auto branch palette. A theme file or its `extends` chain may override them.
-const SHARED_TOKEN_DEFAULTS: [(&str, &str); 6] = [
+/// `DESIGN.md`, the auto branch palette, the switch duration and how strongly a node's status color
+/// tints its sculpture. A theme file or its `extends` chain may override them.
+const SHARED_TOKEN_DEFAULTS: [(&str, &str); 8] = [
     ("tier.principle", "#D9C38C"),
     ("ink.primary", "#FAF9F5"),
     ("ink.body", "#D4D2CA"),
     ("ink.muted", "#A09D96"),
     ("ink.faint", "#6C6A64"),
     ("branch.palette", "auto"),
+    ("motion.transitionSec", "0.44"),
+    ("material.accentMix", "0.38"),
 ];
 
 /// How far `canvas.grid` sits from `canvas.ground` towards white when a theme derives it.
@@ -208,6 +226,9 @@ pub struct ResolvedCanvasTheme {
     pub source: CanvasThemeSource,
     pub tokens: BTreeMap<String, Option<String>>,
     pub modules: CanvasThemeModules,
+    /// Params set for the module of each slot, merged along `extends` (only slots that set any).
+    #[serde(default)]
+    pub module_params: BTreeMap<String, CanvasThemeModuleParams>,
     pub fx: CanvasThemeFx,
     /// The what-if branch colors resolved from `branch.palette`, in assignment order.
     pub branch_palette: Vec<CanvasThemeBranchSwatch>,
@@ -378,6 +399,8 @@ struct ThemeLayer {
     i18n_key: Option<String>,
     tokens: BTreeMap<String, Option<String>>,
     modules: BTreeMap<String, String>,
+    /// Params by slot; a slot without a module here applies them to the inherited module.
+    module_params: BTreeMap<String, CanvasThemeModuleParams>,
     fx: BTreeMap<String, f32>,
 }
 
@@ -393,9 +416,9 @@ struct ThemeFileV1 {
     #[serde(default)]
     i18n_key: Option<String>,
     #[serde(default)]
-    tokens: BTreeMap<String, Option<String>>,
+    tokens: BTreeMap<String, serde_yaml::Value>,
     #[serde(default)]
-    modules: BTreeMap<String, String>,
+    modules: BTreeMap<String, ModuleEntryField>,
     #[serde(default)]
     fx: BTreeMap<String, f32>,
 }
@@ -590,10 +613,40 @@ fn parse_layer(
             warn(format!("unknown token `{key}` was ignored"));
             continue;
         };
+        let value = match value {
+            serde_yaml::Value::Null => None,
+            serde_yaml::Value::String(text) => Some(text),
+            serde_yaml::Value::Number(number) => Some(number.to_string()),
+            _ => return Err(format!("token `{key}` must be a string or a number")),
+        };
         tokens.insert(key.clone(), check_token(&key, kind, value)?);
     }
     let mut modules = BTreeMap::new();
-    let mut declared = parsed.modules;
+    let mut module_params = BTreeMap::new();
+    let mut declared = BTreeMap::new();
+    for (slot, entry) in parsed.modules {
+        match entry {
+            ModuleEntryField::Id(module) => {
+                declared.insert(slot, module);
+            }
+            ModuleEntryField::Configured(_) if slot == "sdf_world" => {
+                return Err("`sdf_world` takes a world name, not params".to_string());
+            }
+            ModuleEntryField::Configured(configured) => {
+                if !MODULE_SLOTS.contains(&slot.as_str()) {
+                    warn(format!("unknown module slot `{slot}` was ignored"));
+                    continue;
+                }
+                let params = check_module_params(&slot, configured.params)?;
+                if !params.is_empty() {
+                    module_params.insert(slot.clone(), params);
+                }
+                if let Some(module) = configured.module {
+                    declared.insert(slot, module);
+                }
+            }
+        }
+    }
     if let Some(world) = declared.remove("sdf_world") {
         let Some((_, preset)) = SDF_WORLD_PRESETS.iter().find(|(name, _)| *name == world) else {
             let worlds: Vec<&str> = SDF_WORLD_PRESETS.iter().map(|(name, _)| *name).collect();
@@ -643,6 +696,7 @@ fn parse_layer(
         i18n_key,
         tokens,
         modules,
+        module_params,
         fx,
     }))
 }
@@ -745,6 +799,7 @@ fn migrate_legacy(
         i18n_key: None,
         tokens,
         modules: BTreeMap::new(),
+        module_params: BTreeMap::new(),
         fx,
     })
 }
@@ -847,10 +902,23 @@ fn resolve_layer(
 
     let mut tokens = BTreeMap::new();
     let mut modules = BTreeMap::new();
+    let mut module_params: BTreeMap<String, CanvasThemeModuleParams> = BTreeMap::new();
     let mut fx = BTreeMap::new();
     for ancestor in chain.iter().rev() {
         tokens.extend(ancestor.tokens.clone());
-        modules.extend(ancestor.modules.clone());
+        // Params belong to the module they were written for: a layer that switches a slot to another
+        // module starts that slot's params over.
+        for (slot, module) in &ancestor.modules {
+            if modules.insert(slot.clone(), module.clone()).as_ref() != Some(module) {
+                module_params.remove(slot);
+            }
+        }
+        for (slot, params) in &ancestor.module_params {
+            module_params
+                .entry(slot.clone())
+                .or_default()
+                .extend(params.clone());
+        }
         fx.extend(ancestor.fx.clone());
     }
     for (slot, module) in MODULE_DEFAULTS {
@@ -933,6 +1001,7 @@ fn resolve_layer(
             territory_props: module("territory_props"),
             edge: module("edge"),
         },
+        module_params,
         fx: CanvasThemeFx {
             bloom: fx.get("bloom").copied().unwrap_or_default(),
             dof: fx.get("dof").copied().unwrap_or_default(),
@@ -1004,10 +1073,15 @@ fn check_token(
             normalize_hex(text, true).or_else(|| check_rgb_function(text))
         }
         TokenKind::Palette => normalize_palette(text),
+        TokenKind::Number => normalize_number_token(key, text),
     };
     normalized.map(Some).ok_or_else(|| {
         let expected = match kind {
             TokenKind::Hex => "`#RGB` or `#RRGGBB`".to_string(),
+            TokenKind::Number => {
+                let (min, max) = number_token_range(key);
+                format!("a number from {min} to {max}")
+            }
             TokenKind::Palette => format!("`auto` or {BRANCH_PALETTE_SIZE} hex colors"),
             TokenKind::Color | TokenKind::OptionalColor => {
                 "a hex color or a numeric `rgb()` / `rgba()`".to_string()
@@ -1015,6 +1089,22 @@ fn check_token(
         };
         format!("token `{key}` must be {expected}, got `{text}`")
     })
+}
+
+fn number_token_range(key: &str) -> (f64, f64) {
+    NUMBER_TOKEN_RANGES
+        .iter()
+        .find(|(name, _, _)| *name == key)
+        .map_or((0.0, 1.0), |&(_, min, max)| (min, max))
+}
+
+/// A number in the token's range, rounded to 3 decimals and written without trailing zeros.
+fn normalize_number_token(key: &str, text: &str) -> Option<String> {
+    let value: f64 = text.parse().ok().filter(|value: &f64| value.is_finite())?;
+    let (min, max) = number_token_range(key);
+    (min..=max)
+        .contains(&value)
+        .then(|| format!("{}", (value * 1000.0).round() / 1000.0))
 }
 
 /// `auto`, or exactly [`BRANCH_PALETTE_SIZE`] hex colors separated by spaces or commas.
@@ -1353,6 +1443,64 @@ modules:
     }
 
     #[test]
+    fn module_params_follow_their_module_along_extends() {
+        let base = "schema: 1\nid: dune\nextends: oasis\ntokens:\n  motion.transitionSec: \"0.80\"\nmodules:\n  territory3d:\n    params: { deckOpacity: 0.4, top: \"#abc\" }\n  edge: { use: ribbon, params: { ribbonWidth: 9 } }\n";
+        let same_module = "schema: 1\nid: dune-night\nextends: dune\nmodules:\n  territory3d: { use: sandstone, params: { deckOpacity: 0.5 } }\n";
+        let other_module =
+            "schema: 1\nid: dune-slate\nextends: dune\nmodules:\n  territory3d: slate\n";
+        let tmp = vault_with(&[
+            ("dune.yml", base),
+            ("dune-night.yml", same_module),
+            ("dune-slate.yml", other_module),
+        ]);
+        let catalog = CanvasThemeCatalog::load(tmp.path());
+        assert!(catalog.diagnostics.is_empty(), "{:?}", catalog.diagnostics);
+        let [dune, night, slate] = ["dune", "dune-night", "dune-slate"]
+            .map(|id| catalog.get(id).unwrap_or_else(|| panic!("{id}")));
+
+        assert_eq!(dune.token("motion.transitionSec"), "0.8");
+        assert_eq!(
+            dune.modules.territory3d, "sandstone",
+            "params alone keep the module"
+        );
+        assert_eq!(
+            dune.module_params["territory3d"]["top"],
+            CanvasThemeParam::Color("#AABBCC".to_string())
+        );
+        assert_eq!(
+            dune.module_params["edge"]["ribbonWidth"],
+            CanvasThemeParam::Number(9.0)
+        );
+        assert_eq!(
+            night.module_params["territory3d"],
+            BTreeMap::from([
+                ("deckOpacity".to_string(), CanvasThemeParam::Number(0.5)),
+                (
+                    "top".to_string(),
+                    CanvasThemeParam::Color("#AABBCC".to_string())
+                ),
+            ]),
+            "the same module merges params"
+        );
+        assert!(
+            !slate.module_params.contains_key("territory3d"),
+            "another module starts over"
+        );
+        assert_eq!(
+            slate.module_params["edge"]["ribbonWidth"],
+            CanvasThemeParam::Number(9.0)
+        );
+        assert!(
+            catalog
+                .get("cosmos")
+                .expect("cosmos")
+                .module_params
+                .is_empty(),
+            "the built-ins set no params"
+        );
+    }
+
+    #[test]
     fn a_vault_theme_extends_a_builtin_and_follows_the_builtins() {
         let tmp = vault_with(&[("my-night.yml", MY_NIGHT)]);
         let catalog = CanvasThemeCatalog::load(tmp.path());
@@ -1401,7 +1549,7 @@ modules:
 
     #[test]
     fn broken_files_are_reported_and_keep_the_builtin() {
-        let cases: [(&str, &str, &str); 15] = [
+        let cases: [(&str, &str, &str); 20] = [
             ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  accent.primary: \"#F5A00C\"\n", "stale"),
             ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  canvas.ground: \"red; background: url(x)\"\n", "must be"),
             ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  caption.pillFill: \"rgba(1, 2, 3, 0.5); x\"\n", "must be"),
@@ -1417,6 +1565,11 @@ modules:
             ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  branch.palette: \"#F59E0B #3BC693 #00C4D0 #90A3FF #C391EE #E685C3\"\n", "`stale`"),
             ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  branch.palette: \"#3BC693 #00C4D0\"\n", "6 hex colors"),
             ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  surface.card: \"#8A8A8A\"\n", "contrast"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  motion.transitionSec: 5\n", "number from 0.1 to 2"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\ntokens:\n  material.accentMix: [1]\n", "string or a number"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\nmodules:\n  sdf_world: { params: { a: 1 } }\n", "world name"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\nmodules:\n  territory3d: { use: slate, params: { Top: 1 } }\n", "camelCase"),
+            ("sky", "schema: 1\nid: sky\nextends: sky\nmodules:\n  territory3d: { module: slate }\n", "schema 1 theme file"),
         ];
         for (id, body, expected) in cases {
             let tmp = vault_with(&[(&format!("{id}.yml"), body)]);

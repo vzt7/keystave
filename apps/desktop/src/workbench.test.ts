@@ -3991,9 +3991,14 @@ test("Vault canvas themes from the snapshot catalog join the registry, with unkn
 
 test("Canvas theme settings: static gallery cards and a customize panel that drafts an extends theme", async () => {
   const { listCanvasThemes, getCanvasTheme } = await import("./workbench/canvas/theme/themeRegistry.ts");
-  const { buildCanvasThemeDraft, CUSTOMIZABLE_THEME_MODULES, themeDraftFormFromTheme } = await import(
-    "./workbench/settings/themeDraftModel.ts"
-  );
+  const {
+    buildCanvasThemeDraft,
+    CUSTOMIZABLE_NUMBER_TOKENS,
+    CUSTOMIZABLE_THEME_MODULES,
+    themeDraftFormFromTheme,
+    themeParamValues,
+  } = await import("./workbench/settings/themeDraftModel.ts");
+  const { listModuleParamSpecs } = await import("./workbench/canvas/theme/moduleParams.ts");
 
   // 1. PIT-02: the gallery cards for the built-ins and every panel field are static in index.html
   const cardIds = [...INDEX_HTML.matchAll(/data-theme-card="([^"]+)"/g)].map((match) => match[1]);
@@ -4004,23 +4009,52 @@ test("Canvas theme settings: static gallery cards and a customize panel that dra
       .map((theme) => theme.id),
   );
   assert.ok(INDEX_HTML.includes('id="canvas-theme-gallery-custom"'));
-  for (const id of ["theme-custom-base", "theme-custom-name", "theme-custom-id", "theme-custom-save", "theme-custom-status"]) {
+  for (const id of [
+    "theme-custom-base",
+    "theme-custom-name",
+    "theme-custom-id",
+    "theme-custom-save",
+    "theme-custom-status",
+    "theme-param-row-template",
+    "theme-custom-manage",
+    "theme-custom-rename-btn",
+    "theme-custom-new-id",
+    "theme-custom-rename-confirm",
+    "theme-custom-delete-btn",
+    "theme-custom-delete-confirm",
+  ]) {
     assert.ok(INDEX_HTML.includes(`id="${id}"`), `${id} is in index.html`);
   }
   const moduleSlots = [...INDEX_HTML.matchAll(/data-theme-module="([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(moduleSlots, [...CUSTOMIZABLE_THEME_MODULES]);
   const tokenInputs = [...INDEX_HTML.matchAll(/data-theme-token="([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(tokenInputs, ["accent.primary", "canvas.ground", "surface.card"]);
+  const ids = [...INDEX_HTML.matchAll(/\sid="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(
+    ids.filter((id, i) => ids.indexOf(id) !== i),
+    [],
+    "element ids in index.html are unique",
+  );
+  const numberInputs = [...INDEX_HTML.matchAll(/data-theme-number-token="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(numberInputs, CUSTOMIZABLE_NUMBER_TOKENS.map(([token]) => token));
+  // One static param group per slot that takes params; the rows come from the template, not new markup
+  const paramGroups = [...INDEX_HTML.matchAll(/data-theme-params="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(
+    paramGroups,
+    CUSTOMIZABLE_THEME_MODULES.filter((slot) => listModuleParamSpecs(slot, getCanvasTheme("cosmos").modules[slot]).length > 0),
+  );
 
   // 2. The draft extends the base theme with only what changed
   const cosmos = getCanvasTheme("cosmos");
   const start = themeDraftFormFromTheme(cosmos);
+  // Like the panel, a module change re-renders that slot's rows with the new module's values
   const form = {
     ...start,
     name: " Night Desk ",
     id: "night-desk",
     tokens: { ...start.tokens, "accent.primary": "#7aa2f7" },
     modules: { ...start.modules, edge: "packet" },
+    params: { ...start.params, edge: themeParamValues(cosmos, "edge", "packet") },
   };
   const result = buildCanvasThemeDraft(form, cosmos, listCanvasThemes());
   assert.deepEqual(result.draft, {
@@ -4029,19 +4063,61 @@ test("Canvas theme settings: static gallery cards and a customize panel that dra
     extends: "cosmos",
     tokens: { "accent.primary": "#7AA2F7" },
     modules: { edge: "packet" },
+    module_params: {},
   });
 
-  // 3. Names, ids, built-in ids (current and former) and the base's own id are refused before any IPC
+  // 2b. Number tokens and params: only values that differ from the base (or a new module's own values)
+  const tuned = buildCanvasThemeDraft(
+    {
+      ...form,
+      numberTokens: { ...start.numberTokens, "motion.transitionSec": 0.8 },
+      modules: { ...form.modules, territory3d: "graphite", card: "outline" },
+      params: {
+        ...form.params,
+        backdrop3d: { ...start.params.backdrop3d, floor: "#102030" },
+        territory3d: { ...themeParamValues(cosmos, "territory3d", "graphite"), deckOpacity: 0.6 },
+        card: themeParamValues(cosmos, "card", "outline"),
+      },
+    },
+    cosmos,
+    listCanvasThemes(),
+  );
+  assert.deepEqual(tuned.draft?.tokens, { "accent.primary": "#7AA2F7", "motion.transitionSec": "0.8" });
+  assert.deepEqual(tuned.draft?.modules, { territory3d: "graphite", edge: "packet", card: "outline" });
+  assert.deepEqual(tuned.draft?.module_params, {
+    backdrop3d: { floor: "#102030" },
+    territory3d: { deckOpacity: 0.6 },
+  });
+
+  // 3. Names, ids and built-in ids (current and former) are refused before any IPC
   const errorOf = (patch: Partial<typeof form>) =>
     buildCanvasThemeDraft({ ...form, ...patch }, cosmos, listCanvasThemes()).errorKey;
   assert.equal(errorOf({ name: "  " }), "themeCustom.errorName");
   assert.equal(errorOf({ id: "Night Desk" }), "themeCustom.errorId");
   assert.equal(errorOf({ id: "sky" }), "themeCustom.errorBuiltinId");
   assert.equal(errorOf({ id: "glass" }), "themeCustom.errorBuiltinId");
-  assert.equal(
-    buildCanvasThemeDraft({ ...form, baseId: "night-desk" }, { ...cosmos, id: "night-desk", source: "vault" }, listCanvasThemes())
-      .errorKey,
-    "themeCustom.errorSameAsBase",
+  // 4. A vault base fills its name and id, and saving under that id updates it in place
+  const vaultBase = { ...cosmos, id: "night-desk", i18n_key: null, aliases: [], source: "vault" as const };
+  const vaultForm = themeDraftFormFromTheme(vaultBase, "Night Desk");
+  assert.equal(vaultForm.id, "night-desk");
+  assert.equal(vaultForm.name, "Night Desk");
+  assert.equal(themeDraftFormFromTheme(cosmos, "深空星图").id, "", "a built-in base fills no id");
+  const update = buildCanvasThemeDraft(
+    { ...vaultForm, tokens: { ...vaultForm.tokens, "canvas.ground": "#000000" } },
+    vaultBase,
+    listCanvasThemes(),
+  );
+  assert.equal(update.draft?.extends, "night-desk");
+  assert.deepEqual(update.draft?.tokens, { "canvas.ground": "#000000" });
+  // One name field fills both languages, but an untouched name keeps the theme's own pair
+  const bilingual = { ...vaultBase, name: { zh: "夜桌", en: "Night Desk" } };
+  assert.deepEqual(
+    buildCanvasThemeDraft({ ...vaultForm, name: "夜桌" }, bilingual, listCanvasThemes()).draft?.name,
+    { zh: "夜桌", en: "Night Desk" },
+  );
+  assert.deepEqual(
+    buildCanvasThemeDraft({ ...vaultForm, name: "Desk" }, bilingual, listCanvasThemes()).draft?.name,
+    { zh: "Desk", en: "Desk" },
   );
 });
 

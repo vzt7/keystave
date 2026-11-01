@@ -118,11 +118,14 @@ const SHARED_TOKEN_DEFAULTS: [(&str, &str); 6] = [
     ("branch.palette", "auto"),
 ];
 
+/// How far `canvas.grid` sits from `canvas.ground` towards white when a theme derives it.
+const GRID_GROUND_MIX: f64 = 0.06;
+
 /// Tokens added after schema 1 shipped, filled from older tokens when a file (or its `extends`
 /// chain) leaves them out, so a theme that was complete before stays complete. In order:
 /// `(token, from token, mixed towards, amount)`.
 const DERIVED_TOKENS: [(&str, &str, &str, f64); 3] = [
-    ("canvas.grid", "canvas.ground", "#FFFFFF", 0.06),
+    ("canvas.grid", "canvas.ground", "#FFFFFF", GRID_GROUND_MIX),
     ("surface.card", "surface.plate3d", "#FFFFFF", 0.0),
     ("surface.cardRaised", "surface.card", "#FFFFFF", 0.04),
 ];
@@ -412,6 +415,8 @@ struct LegacyThemeFileV0 {
     name: Option<String>,
     background_color: String,
     #[serde(default)]
+    positive_edge_color: Option<String>,
+    #[serde(default)]
     bloom_intensity: Option<f32>,
     #[serde(default)]
     dof_aperture: Option<f32>,
@@ -642,9 +647,16 @@ fn parse_layer(
     }))
 }
 
-/// Maps a modified legacy file onto schema 1: it extends the built-in of the same id (or the
-/// default theme) and keeps the ground and fx. The old edge colors only ever reached the offscreen
-/// wgpu renderer, so they are dropped rather than repainting the HUD accent.
+/// How far a migrated legacy accent moves towards white for `accent.core` (the built-ins' ratio).
+const LEGACY_ACCENT_CORE_MIX: f64 = 0.4;
+
+/// Maps a modified legacy file onto schema 1, keeping the ground and fx.
+///
+/// A file with a built-in's id (or former id) overrides that built-in. Its edge colors were the old
+/// offscreen wgpu renderer's, so only the ground changes. A file with its own id describes a whole
+/// theme: it extends the built-in whose ground is nearest (its modules paint the 3D world), the
+/// ground also sets the grid, and `positive_edge_color` becomes the accent when it stays clear of the
+/// status colors. `negative_edge_color` is always dropped: negative edges use the `falsified` color.
 fn migrate_legacy(
     legacy: LegacyThemeFileV0,
     file_stem: &str,
@@ -653,25 +665,59 @@ fn migrate_legacy(
 ) -> Result<ThemeLayer, String> {
     check_id(&legacy.id, file_stem)?;
     let id = canonical_id_or_warn(&legacy.id, file, diagnostics);
+    let ground = check_token(
+        "canvas.ground",
+        TokenKind::Hex,
+        Some(legacy.background_color),
+    )?
+    .unwrap_or_default();
+    let mut tokens = BTreeMap::from([("canvas.ground".to_string(), Some(ground.clone()))]);
+
+    let overrides_builtin = BUILTIN_THEME_FILES
+        .iter()
+        .any(|(builtin, _)| *builtin == id);
+    let (parent, mapping) = if overrides_builtin {
+        (
+            id.clone(),
+            "`background_color` now sets `canvas.ground` and the edge colors were ignored"
+                .to_string(),
+        )
+    } else {
+        let parent = nearest_builtin_by_ground(&ground);
+        tokens.insert(
+            "canvas.grid".to_string(),
+            mix_hex(&ground, "#FFFFFF", GRID_GROUND_MIX),
+        );
+        let accent = match legacy.positive_edge_color.map(legacy_accent) {
+            Some(Ok(accent)) => {
+                tokens.insert(
+                    "accent.core".to_string(),
+                    mix_hex(&accent, "#FFFFFF", LEGACY_ACCENT_CORE_MIX),
+                );
+                tokens.insert("accent.primary".to_string(), Some(accent));
+                "`positive_edge_color` sets `accent.primary`".to_string()
+            }
+            Some(Err(why)) => format!("`positive_edge_color` was ignored ({why})"),
+            None => format!("the accent is `{parent}`'s"),
+        };
+        let mapping = format!(
+            "extends `{parent}` (the nearest ground), `background_color` sets `canvas.ground` and \
+             `canvas.grid`, {accent}, and `negative_edge_color` was ignored (negative edges use the \
+             `falsified` status color)"
+        );
+        (parent, mapping)
+    };
     report(
         diagnostics,
         &id,
         file,
         CanvasThemeDiagnosticLevel::Warning,
-        "legacy theme file (no `schema`): `background_color` now sets `canvas.ground` and the edge \
-         colors were ignored; rewrite it as a schema 1 file to silence this warning"
-            .to_string(),
+        format!(
+            "legacy theme file (no `schema`): {mapping}; rewrite it as a schema 1 file to silence \
+             this warning"
+        ),
     );
 
-    let mut tokens = BTreeMap::new();
-    tokens.insert(
-        "canvas.ground".to_string(),
-        check_token(
-            "canvas.ground",
-            TokenKind::Hex,
-            Some(legacy.background_color),
-        )?,
-    );
     let mut fx = BTreeMap::new();
     for (key, value) in [
         ("bloom", legacy.bloom_intensity),
@@ -686,14 +732,6 @@ fn migrate_legacy(
             fx.insert(key.to_string(), value.clamp(min, max));
         }
     }
-    let parent = if BUILTIN_THEME_FILES
-        .iter()
-        .any(|(builtin, _)| *builtin == id)
-    {
-        id.clone()
-    } else {
-        DEFAULT_CANVAS_THEME_ID.to_string()
-    };
     let name = legacy.name.map(|text| CanvasThemeName {
         zh: text.clone(),
         en: text,
@@ -709,6 +747,28 @@ fn migrate_legacy(
         modules: BTreeMap::new(),
         fx,
     })
+}
+
+/// A legacy `positive_edge_color` as `accent.primary`, or why it cannot be one.
+fn legacy_accent(color: String) -> Result<String, String> {
+    let accent = check_token("accent.primary", TokenKind::Hex, Some(color))?.unwrap_or_default();
+    check_accent_separation(&accent)?;
+    Ok(accent)
+}
+
+/// The built-in whose `canvas.ground` is nearest to `ground` in OKLab (the first one on a tie).
+fn nearest_builtin_by_ground(ground: &str) -> String {
+    let layers = builtin_layers(&mut Vec::new());
+    let target = oklab(ground);
+    BUILTIN_THEME_FILES
+        .iter()
+        .filter_map(|(id, _)| {
+            let builtin_ground = layers.get(*id)?.tokens.get("canvas.ground")?.as_deref()?;
+            Some((delta_e(target?, oklab(builtin_ground)?), *id))
+        })
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map_or(DEFAULT_CANVAS_THEME_ID, |(_, id)| id)
+        .to_string()
 }
 
 /// The canonical id for a file's `id`, with a warning when the file still uses a former id.
@@ -1249,6 +1309,47 @@ modules:
         assert!(catalog.diagnostics.iter().any(|d| d.theme_id == "cosmos"
             && d.level == CanvasThemeDiagnosticLevel::Warning
             && d.message.contains("legacy")));
+    }
+
+    #[test]
+    fn a_legacy_file_with_its_own_id_extends_the_nearest_ground_and_keeps_its_accent() {
+        // Two of the theme files the first `Vault::init` wrote.
+        let blueprint = "id: \"blueprint_cad\"\nname: \"Architectural Blueprint (工程蓝图)\"\nbackground_color: \"#0F2537\"\npositive_edge_color: \"#38BDF8\"\nnegative_edge_color: \"#FB7185\"\n";
+        let timeline = "id: \"tva_timeline\"\nname: \"TVA Sacred Timeline (暗黑金线)\"\nbackground_color: \"#0A0B0E\"\npositive_edge_color: \"#F5A623\"\nnegative_edge_color: \"#FF3B30\"\n";
+        let tmp = vault_with(&[
+            ("blueprint_cad.yml", blueprint),
+            ("tva_timeline.yml", timeline),
+        ]);
+        let catalog = CanvasThemeCatalog::load(tmp.path());
+        let [blueprint, timeline, sky, studio] = ["blueprint_cad", "tva_timeline", "sky", "studio"]
+            .map(|id| {
+                catalog
+                    .get(id)
+                    .unwrap_or_else(|| panic!("{id}: {:?}", catalog.diagnostics))
+            });
+
+        assert_eq!(blueprint.modules, sky.modules, "sky has the nearest ground");
+        assert_eq!(blueprint.token("canvas.ground"), "#0F2537");
+        assert_eq!(blueprint.token("canvas.grid"), "#1D3243");
+        assert_eq!(blueprint.token("accent.primary"), "#38BDF8");
+        assert_eq!(blueprint.token("accent.core"), "#88D7FB");
+        assert_eq!(blueprint.token("surface.card"), sky.token("surface.card"));
+
+        assert_eq!(
+            timeline.modules, studio.modules,
+            "studio has the nearest ground"
+        );
+        assert_eq!(
+            timeline.token("accent.primary"),
+            studio.token("accent.primary"),
+            "an amber accent would read as the stale status"
+        );
+        assert!(catalog
+            .diagnostics
+            .iter()
+            .any(|d| d.theme_id == "tva_timeline"
+                && d.level == CanvasThemeDiagnosticLevel::Warning
+                && d.message.contains("`stale`")));
     }
 
     #[test]

@@ -148,18 +148,24 @@ const DERIVED_TOKENS: [(&str, &str, &str, f64); 3] = [
     ("surface.cardRaised", "surface.card", "#FFFFFF", 0.04),
 ];
 
-const MODULE_SLOTS: [&str; 6] = [
+const MODULE_SLOTS: [&str; 8] = [
     "backdrop3d",
     "territory3d",
     "sculpture3d",
     "mesh_family",
     "territory_props",
     "edge",
+    "backdrop2d",
+    "card",
 ];
 
 /// Module slots added after schema 1 shipped, with the module an older file gets when it leaves
 /// them out.
-const MODULE_DEFAULTS: [(&str, &str); 1] = [("edge", "filament")];
+const MODULE_DEFAULTS: [(&str, &str); 3] = [
+    ("edge", "filament"),
+    ("backdrop2d", "dots"),
+    ("card", "obsidian"),
+];
 
 /// `sdf_world: <world>` is shorthand for the three WebGL slots of one built-in world; explicit
 /// `backdrop3d` / `territory3d` / `sculpture3d` entries in the same file win over it.
@@ -197,6 +203,8 @@ pub struct CanvasThemeModules {
     pub mesh_family: String,
     pub territory_props: String,
     pub edge: String,
+    pub backdrop2d: String,
+    pub card: String,
 }
 
 /// One what-if branch color set: the accent plus text and card tints at the accent's hue.
@@ -1000,6 +1008,8 @@ fn resolve_layer(
             mesh_family: module("mesh_family"),
             territory_props: module("territory_props"),
             edge: module("edge"),
+            backdrop2d: module("backdrop2d"),
+            card: module("card"),
         },
         module_params,
         fx: CanvasThemeFx {

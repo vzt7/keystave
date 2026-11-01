@@ -43,7 +43,9 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "sculpture3d": "orrery",
       "mesh_family": "plaster",
       "territory_props": "astrolabe",
-      "edge": "filament"
+      "edge": "filament",
+      "backdrop2d": "dots",
+      "card": "obsidian"
     },
     "module_params": {},
     "fx": {
@@ -129,7 +131,9 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "sculpture3d": "cloud",
       "mesh_family": "frosted",
       "territory_props": "bonsai",
-      "edge": "ribbon"
+      "edge": "ribbon",
+      "backdrop2d": "dots",
+      "card": "obsidian"
     },
     "module_params": {},
     "fx": {
@@ -215,7 +219,9 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "sculpture3d": "mainframe",
       "mesh_family": "boardgame",
       "territory_props": "helipad",
-      "edge": "packet"
+      "edge": "packet",
+      "backdrop2d": "dots",
+      "card": "obsidian"
     },
     "module_params": {},
     "fx": {
@@ -301,7 +307,9 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "sculpture3d": "obelisk",
       "mesh_family": "contour",
       "territory_props": "courtyard",
-      "edge": "solid"
+      "edge": "solid",
+      "backdrop2d": "dots",
+      "card": "obsidian"
     },
     "module_params": {},
     "fx": {
@@ -385,7 +393,9 @@ export const BUILTIN_CANVAS_THEMES: readonly CanvasThemeManifest[] = [
       "sculpture3d": "plaster",
       "mesh_family": "plaster",
       "territory_props": "none",
-      "edge": "solid"
+      "edge": "solid",
+      "backdrop2d": "dots",
+      "card": "obsidian"
     },
     "module_params": {},
     "fx": {

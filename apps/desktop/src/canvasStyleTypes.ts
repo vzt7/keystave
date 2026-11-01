@@ -1,5 +1,6 @@
 // Canvas style modules a bundled plugin can add through `canvas.style` (`docs/modules/canvas-themes.md` §5.5):
-// an SDF shader module (`sdf/styleTypes.ts`), a Canvas2D territory props painter, or an edge style.
+// an SDF shader module (`sdf/styleTypes.ts`), a Canvas2D territory props painter, or an edge, 2D grid or
+// 2D card style preset.
 import type { KeystaveCameraRig3D } from "./cameraRig3d.ts";
 import type { SdfStyleModule } from "./sdf/styleTypes.ts";
 
@@ -40,4 +41,43 @@ export interface EdgeStyleModule {
   readonly style: EdgeStyle;
 }
 
-export type CanvasStyleModule = SdfStyleModule | TerritoryPropsModule | EdgeStyleModule;
+/** The 2D canvas grid (`workbench/canvas/backdrop2dStyles.ts`), drawn in `canvas.grid` on `canvas.ground`. */
+export interface Backdrop2dStyle {
+  /** Dots at the grid points, lines along them, or a plain ground. */
+  readonly pattern: "dots" | "lines" | "none";
+  /** Grid pitch in world px at 100% zoom; it doubles below 70% and again below 35% zoom. */
+  readonly spacing: number;
+  /** Dot size or line width in screen px. */
+  readonly size: number;
+}
+
+export interface Backdrop2dStyleModule {
+  readonly id: string;
+  readonly slot: "backdrop2d";
+  readonly style: Backdrop2dStyle;
+}
+
+/** The 2D node card frame (`workbench/canvas/cardStyles.ts`); colors come from `surface.card*`. */
+export interface CardStyle {
+  /** Corner radius in card px. */
+  readonly radius: number;
+  /** Opacity of the card body; below 1 the ground shows through. */
+  readonly bodyAlpha: number;
+  /** Opacity of the resting white hairline border (it grows with the node's weight). */
+  readonly borderAlpha: number;
+  /** How far the category band moves from `surface.card` to `surface.cardRaised` (0 hides it). */
+  readonly headerBand: number;
+}
+
+export interface CardStyleModule {
+  readonly id: string;
+  readonly slot: "card";
+  readonly style: CardStyle;
+}
+
+export type CanvasStyleModule =
+  | SdfStyleModule
+  | TerritoryPropsModule
+  | EdgeStyleModule
+  | Backdrop2dStyleModule
+  | CardStyleModule;

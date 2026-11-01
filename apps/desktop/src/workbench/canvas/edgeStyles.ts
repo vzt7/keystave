@@ -2,6 +2,7 @@
 // passes read. Negative and what-if edges keep their dashes in every style; the style changes the
 // positive wire, its band and what travels along it.
 import type { EdgeStyle, EdgeStyleModule } from "../../canvasStyleTypes.ts";
+import { blendStyle } from "./styleBlend.ts";
 
 export const BUILTIN_EDGE_STYLE_MODULES: readonly EdgeStyleModule[] = [
   // Thin gradient filament with a comet (深空星图)
@@ -16,13 +17,5 @@ export const BUILTIN_EDGE_STYLE_MODULES: readonly EdgeStyleModule[] = [
 
 /** `from` blended towards `to` for a theme cross-dissolve; the particle kind flips halfway. */
 export function blendEdgeStyle(from: EdgeStyle, to: EdgeStyle, mix: number): EdgeStyle {
-  if (mix >= 0.999 || from === to) return to;
-  const t = mix * mix * (3 - 2 * mix);
-  const lerp = (a: number, b: number) => a + (b - a) * t;
-  return {
-    ribbonWidth: lerp(from.ribbonWidth, to.ribbonWidth),
-    ribbonAlpha: lerp(from.ribbonAlpha, to.ribbonAlpha),
-    coreWidth: lerp(from.coreWidth, to.coreWidth),
-    particle: mix < 0.5 ? from.particle : to.particle,
-  };
+  return blendStyle(from, to, mix);
 }

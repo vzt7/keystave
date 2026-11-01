@@ -90,6 +90,10 @@ export interface CanvasThemeModules {
   readonly territory_props: string;
   /** Edge look in 2D and 3D (`edgeStyles.ts`, plus plugin presets). */
   readonly edge: string;
+  /** 2D canvas grid (`backdrop2dStyles.ts`, plus plugin presets). */
+  readonly backdrop2d: string;
+  /** 2D node card frame (`cardStyles.ts`, plus plugin presets). */
+  readonly card: string;
 }
 
 export interface CanvasThemeManifest {

@@ -32,7 +32,7 @@ const BOTTOM_DOCK_OPEN_INSET_PX = 68;
 
 // `.ks-graph-pane` and `.ks-editor-pane` are flex siblings inside `#unified-main-stage`, so `<canvas>`
 // already excludes the right drawer width (`rectWidth`). However, `#ks-sidebar` (`position: absolute;
-// left: 44px;`) floats over the left edge of `<canvas>` when pinned or hover-expanded, shifting the
+// left: 0;`) floats over the left edge of `<canvas>` when pinned or hover-expanded, shifting the
 // unobstructed horizontal center right by `leftInset * 0.5`.
 export function getVisibleCanvasCenterX(rectWidth: number, leftSidebarInset?: number): number {
   const leftInset = Math.max(
@@ -90,7 +90,8 @@ export function resolveSettledCanvasViewportMetrics(
     typeof overrideViewportH === "number" &&
     overrideViewportH > 0
   ) {
-    const drawerW = canvasDrawerVisibleWidth(wb.canvasDrawerState, overrideStageWidth);
+    // The drawer cap depends on the pinned sidebar, so the predicted sidebar state predicts the drawer too.
+    const drawerW = canvasDrawerVisibleWidth(wb.canvasDrawerState, overrideStageWidth, leftSidebarOpenOverride);
     const settledW = Math.max(160, overrideStageWidth - drawerW);
     const leftInset = leftSidebarVisibleWidth(settledW, leftSidebarOpenOverride);
     const dockInset = isDockOpen && overrideViewportH > 180 ? BOTTOM_DOCK_OPEN_INSET_PX : 0;

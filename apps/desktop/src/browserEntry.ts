@@ -23,7 +23,7 @@ import {
   wireWhatIfStepModal,
 } from "./workbench/dock/whatIfControls.ts";
 import { wireMutationDiffControls, wireRawYamlToggle } from "./workbench/drawer/drawerControls.ts";
-import { applyCanvasDrawerWidth } from "./workbench/drawer/drawerMetrics.ts";
+import { syncCanvasDrawerWidth } from "./workbench/drawer/drawerMetrics.ts";
 import { loadRightDrawerStateFromStorage } from "./workbench/drawer/rightDrawer.ts";
 import { initCodeMirrorEditor } from "./workbench/editor/codeMirrorSetup.ts";
 import { wireCreateDocModal } from "./workbench/editor/createDocModal.ts";
@@ -445,9 +445,9 @@ function mountPanels(): void {
   initKeystavePluginSystem();
   loadRightDrawerStateFromStorage();
 
-  // A narrower window can shrink the drag ceiling below the stored width — re-clamp on resize.
+  // A narrower window can shrink the cap below the dragged width; the preference itself is kept.
   window.addEventListener("resize", () => {
-    applyCanvasDrawerWidth(wb.canvasDrawerWidth);
+    syncCanvasDrawerWidth();
   });
 }
 

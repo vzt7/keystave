@@ -1,23 +1,36 @@
 // Right drawer and floating left sidebar visible width metrics.
 import { SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH } from "../core/hudModels.ts";
 import { wb } from "../core/state.ts";
-import { DRAWER_MAX_STAGE_RATIO, DRAWER_MAX_WIDTH, DRAWER_MIN_WIDTH } from "./drawerModel.ts";
+import { DRAWER_MAX_WIDTH, DRAWER_MIN_WIDTH, resolveCanvasDrawerMaxWidth } from "./drawerModel.ts";
 
-/** Visible width of the content-area right drawer for the current state, optionally clamped to stageWidth. */
+/** Width the pinned sidebar takes from the canvas (0 when collapsed; a hover peek floats and is ignored). */
+function pinnedSidebarWidth(sidebarPinned: boolean = wb.sidebarPinnedOpen): number {
+  return sidebarPinned ? Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, wb.sidebarWidth)) : 0;
+}
+
+function liveStageWidth(): number {
+  const stage = document.getElementById("unified-main-stage");
+  return stage?.getBoundingClientRect().width ?? window.innerWidth;
+}
+
+/**
+ * Visible width of the content-area right drawer for the current state: the dragged preference
+ * (`wb.canvasDrawerWidth`) capped by `resolveCanvasDrawerMaxWidth`. `stageWidth` and `sidebarPinned`
+ * predict a settled layout; without `stageWidth` the live stage is measured (outside a DOM, the
+ * preference is returned as is).
+ */
 export function canvasDrawerVisibleWidth(
   state: "closed" | "peek" | "expanded" = wb.canvasDrawerState,
   stageWidth?: number,
+  sidebarPinned?: boolean,
 ): number {
   if (state !== "expanded") return 0;
-  const raw = Math.max(DRAWER_MIN_WIDTH, Math.min(DRAWER_MAX_WIDTH, wb.canvasDrawerWidth));
+  const preferred = Math.max(DRAWER_MIN_WIDTH, Math.min(DRAWER_MAX_WIDTH, wb.canvasDrawerWidth));
   if (typeof stageWidth === "number" && stageWidth > 0) {
-    const maxW = Math.max(
-      DRAWER_MIN_WIDTH,
-      Math.min(DRAWER_MAX_WIDTH, Math.round(stageWidth * DRAWER_MAX_STAGE_RATIO)),
-    );
-    return Math.min(raw, maxW);
+    return Math.min(preferred, canvasDrawerMaxWidth(stageWidth, sidebarPinned));
   }
-  return raw;
+  if (typeof document === "undefined") return preferred;
+  return Math.min(preferred, canvasDrawerMaxWidth(undefined, sidebarPinned));
 }
 
 /**
@@ -37,16 +50,19 @@ export function leftSidebarVisibleWidth(
   return raw;
 }
 
-/** Upper bound for a dragged width: never swallow more than 72% of the stage. */
-export function canvasDrawerMaxWidth(): number {
-  const stage = document.getElementById("unified-main-stage");
-  const stageWidth = stage?.getBoundingClientRect().width ?? window.innerWidth;
-  return Math.max(DRAWER_MIN_WIDTH, Math.min(DRAWER_MAX_WIDTH, Math.round(stageWidth * DRAWER_MAX_STAGE_RATIO)));
+/** Upper bound for the shown and dragged width (`resolveCanvasDrawerMaxWidth` on the live stage). */
+export function canvasDrawerMaxWidth(stageWidth: number = liveStageWidth(), sidebarPinned?: boolean): number {
+  return resolveCanvasDrawerMaxWidth(stageWidth, pinnedSidebarWidth(sidebarPinned));
 }
 
-/** Commit a drag-resizable document drawer width (clamped, written to `--drawer-w`). */
-export function applyCanvasDrawerWidth(width: number) {
-  wb.canvasDrawerWidth = Math.round(Math.min(canvasDrawerMaxWidth(), Math.max(DRAWER_MIN_WIDTH, width)));
+/** Write the shown drawer width (the preference, capped for the current stage and sidebar) to `--drawer-w`. */
+export function syncCanvasDrawerWidth() {
   const host = document.getElementById("unified-main-stage") ?? document.documentElement;
-  host.style.setProperty("--drawer-w", `${wb.canvasDrawerWidth}px`);
+  host.style.setProperty("--drawer-w", `${canvasDrawerVisibleWidth("expanded")}px`);
+}
+
+/** Commit a drag-resizable document drawer width preference, then show it within the current cap. */
+export function applyCanvasDrawerWidth(width: number) {
+  wb.canvasDrawerWidth = Math.round(Math.max(DRAWER_MIN_WIDTH, Math.min(DRAWER_MAX_WIDTH, width)));
+  syncCanvasDrawerWidth();
 }

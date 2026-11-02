@@ -463,6 +463,31 @@ test("canvas toolbar drops badges, then labels, until it fits beside the sidebar
   assert.equal(/\.ks-trigger-label\s*\{[^}]*display:\s*none/.test(WORKBENCH_CSS), false);
 });
 
+test("expanded drawer leaves the canvas room for its toolbar beside the pinned sidebar", async () => {
+  const { CANVAS_MIN_VISIBLE_WIDTH, DRAWER_MAX_WIDTH, DRAWER_MIN_WIDTH, resolveCanvasDrawerMaxWidth } =
+    await import("./workbench/drawer/drawerModel.ts");
+  assert.equal(CANVAS_MIN_VISIBLE_WIDTH, 280);
+
+  // 1. The cap is the tightest of the absolute max, 72% of the stage, and the room the canvas keeps
+  assert.equal(resolveCanvasDrawerMaxWidth(2400, 0), DRAWER_MAX_WIDTH);
+  assert.equal(resolveCanvasDrawerMaxWidth(1440, 248), 1440 - 248 - CANVAS_MIN_VISIBLE_WIDTH);
+  assert.equal(resolveCanvasDrawerMaxWidth(1100, 0), Math.round(1100 * 0.72));
+  assert.equal(resolveCanvasDrawerMaxWidth(960, 248), 432);
+  assert.equal(resolveCanvasDrawerMaxWidth(960, 0), 680);
+  // 2. It never drops below the drawer's own minimum, even when the canvas then gets less room
+  assert.equal(resolveCanvasDrawerMaxWidth(960, 420), DRAWER_MIN_WIDTH);
+  assert.equal(resolveCanvasDrawerMaxWidth(0, 0), DRAWER_MIN_WIDTH);
+
+  // 3. The cap only shapes the shown width (`--drawer-w`): the dragged preference survives a pinned
+  //    sidebar or a narrow window, and the resize handler re-syncs instead of re-committing it
+  const metricsSrc = readFileSync(new URL("./workbench/drawer/drawerMetrics.ts", import.meta.url), "utf8");
+  assert.ok(metricsSrc.includes("export function syncCanvasDrawerWidth()"));
+  const sidebarSrc = readFileSync(new URL("./workbench/sidebar/leftSidebar.ts", import.meta.url), "utf8");
+  assert.equal(sidebarSrc.match(/syncCanvasDrawerWidth\(\);/g)?.length, 2, "pin and width changes re-sync the drawer");
+  const entrySrc = readFileSync(new URL("./browserEntry.ts", import.meta.url), "utf8");
+  assert.equal(entrySrc.includes("applyCanvasDrawerWidth(wb.canvasDrawerWidth)"), false);
+});
+
 test("KeystavePiAgentRuntime executes @mariozechner/pi-agent-core TypeBox tools and forks session branches", async () => {
   let activeBranch = "main";
   const upsertedLines: string[] = [];
@@ -6043,8 +6068,12 @@ test("Deterministic settled-viewport fit-framing and Parallel Deduction (what-if
       `Node centered vertically at unobstructed midpoint 366, got ${bothOpenNodeScreenY}`,
     );
 
-    // Narrow unobstructed gap between wide Left Sidebar (`320px`) and Right Drawer (`520px`) on `1060px` stage (`220px` gap)
-    // adaptively caps `centerCameraOnNode` zoom so the 228px node card never clips under either drawer.
+    // Narrow unobstructed gap between wide Left Sidebar (`320px`) and Right Drawer (`520px` dragged, shown at the
+    // `resolveCanvasDrawerMaxWidth` cap of `460px`) on a `1060px` stage (`280px` gap) adaptively caps
+    // `centerCameraOnNode` zoom so the 228px node card (285px at zoom 1.25) never clips under either drawer.
+    const { resolveCanvasDrawerMaxWidth } = await import("./workbench/drawer/drawerModel.ts");
+    const narrowGapDrawerEdge = 1060 - Math.min(520, resolveCanvasDrawerMaxWidth(1060, 320));
+    assert.equal(narrowGapDrawerEdge, 600);
     setHeadlessTestSnapshot(mainSnap, {
       sidebarExpanded: true,
       sidebarWidth: 320,
@@ -6070,8 +6099,8 @@ test("Deterministic settled-viewport fit-framing and Parallel Deduction (what-if
       `Focused node left edge (${cardLeftScreenX}) stays >= 320px left sidebar`,
     );
     assert.ok(
-      cardRightScreenX <= 540,
-      `Focused node right edge (${cardRightScreenX}) stays <= 540px right drawer boundary`,
+      cardRightScreenX <= narrowGapDrawerEdge,
+      `Focused node right edge (${cardRightScreenX}) stays <= ${narrowGapDrawerEdge}px right drawer boundary`,
     );
   } finally {
     setHeadlessTestSnapshot(null, {

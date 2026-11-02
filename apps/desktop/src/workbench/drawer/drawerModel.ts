@@ -34,11 +34,25 @@ export const DRAWER_DEFAULT_WIDTH = 560;
 export const DRAWER_MIN_WIDTH = 300;
 export const DRAWER_MAX_WIDTH = 920;
 export const DRAWER_MAX_STAGE_RATIO = 0.72;
+// Canvas width the expanded drawer leaves beside the pinned sidebar: enough for the canvas toolbar's
+// icon-only density (`canvasToolbarFit.ts`, ~230px) plus the bar's 12px side padding.
+export const CANVAS_MIN_VISIBLE_WIDTH = 280;
 export const DRAWER_EXPAND_AT = 360;
 const DRAWER_TUCK_AT = 48;
 export const DRAWER_GRIP_HIT_ZONE = 8;
 const DRAWER_RAIL_PEEK_WIDTH = 76;
 const DRAWER_RAIL_CLOSED_WIDTH = 18;
+
+/**
+ * Widest the expanded drawer may be shown: the tightest of `DRAWER_MAX_WIDTH`, 72% of the stage and
+ * the width that still leaves `CANVAS_MIN_VISIBLE_WIDTH` of canvas beside the pinned sidebar
+ * (`pinnedSidebarWidth`, 0 when collapsed), but never below `DRAWER_MIN_WIDTH`.
+ */
+export function resolveCanvasDrawerMaxWidth(stageWidth: number, pinnedSidebarWidth: number): number {
+  const byStageRatio = Math.round(stageWidth * DRAWER_MAX_STAGE_RATIO);
+  const byCanvasRoom = Math.round(stageWidth - pinnedSidebarWidth - CANVAS_MIN_VISIBLE_WIDTH);
+  return Math.max(DRAWER_MIN_WIDTH, Math.min(DRAWER_MAX_WIDTH, byStageRatio, byCanvasRoom));
+}
 
 /**
  * Pure state machine for the Right Drawer (`#ks-editor-pane`) & Top-Right Toggle (`#toggle-right-drawer-btn`):

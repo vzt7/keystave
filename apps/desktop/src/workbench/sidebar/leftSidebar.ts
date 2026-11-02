@@ -3,6 +3,7 @@ import { hideSidebarHoverTooltip } from "../core/dom.ts";
 import { SIDEBAR_DEFAULT_WIDTH, SIDEBAR_MAX_WIDTH, SIDEBAR_MIN_WIDTH, SIDEBAR_STORAGE_KEY } from "../core/hudModels.ts";
 import { wb } from "../core/state.ts";
 import type { SidebarTabId } from "../core/types.ts";
+import { syncCanvasDrawerWidth } from "../drawer/drawerMetrics.ts";
 import { syncStageToggleButtons } from "../drawer/rightDrawer.ts";
 
 let isResizingSidebar = false;
@@ -77,6 +78,8 @@ export function setSidebarWidth(widthPx: number, persist = true) {
   if (workspaceEl) {
     workspaceEl.style.setProperty("--sidebar-width", `${clamped}px`);
   }
+  // The drawer cap keeps canvas room beside the pinned sidebar, so a wider sidebar can narrow it.
+  syncCanvasDrawerWidth();
   if (persist) {
     saveSidebarStateToStorage();
   }
@@ -94,6 +97,7 @@ export function setSidebarPinnedState(pinned: boolean, persist = true) {
   }
   hideSidebarHoverTooltip();
   syncStageToggleButtons();
+  syncCanvasDrawerWidth();
   if (persist) {
     saveSidebarStateToStorage();
   }

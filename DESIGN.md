@@ -344,7 +344,7 @@ When `Copernicus` / `Tiempos Headline` or `StyreneB` are not locally installed, 
 
 ### Grid & Container
 - **Workbench shell:** `44px` top bar (which also holds the sidebar panel switcher `#ks-ribbon`) over a resizable `180px–420px` left sidebar (`248px` default) floating above the full-width unified main stage.
-- **Right pure-document drawer:** Drag-resizable `300px–920px` in Canvas mode (`560px` default, grabbed by the left edge grip, capped at `72%` of the stage). Width lives in the `--drawer-w` custom property and is never transitioned, so rail animation still cannot re-wrap Markdown; `100%` full-bleed in Document Preview mode.
+- **Right pure-document drawer:** Drag-resizable `300px–920px` in Canvas mode (`560px` default, grabbed by the left edge grip). The shown width is capped at `72%` of the stage and always leaves `280px` of canvas beside the pinned sidebar, without changing the dragged width. Width lives in the `--drawer-w` custom property and is never transitioned, so rail animation still cannot re-wrap Markdown; `100%` full-bleed in Document Preview mode.
 - **Modal widths:** `460px` max-width (`92vw` on narrow viewports) for creation dialogs (`#create-doc-modal`, `#create-project-modal`); `560px` max-width for `#ks-settings-modal`.
 
 ### Whitespace Philosophy

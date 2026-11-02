@@ -1,0 +1,33 @@
+// The single React root of the HUD (docs/engineering/hud-react-migration.md D4). <HudRoot> portals each
+// migrated panel into its container in index.html; no panel is migrated yet, so it renders nothing.
+import { type ReactNode, StrictMode } from "react";
+import { flushSync } from "react-dom";
+import { createRoot, type Root } from "react-dom/client";
+
+export const HUD_ROOT_ID = "ks-react-root";
+
+export function HudRoot() {
+  return null;
+}
+
+/** Creates a root in `container` and commits `node` before returning (`flushSync`). */
+export function renderRootSync(container: HTMLElement, node: ReactNode): Root {
+  const root = createRoot(container);
+  flushSync(() => {
+    root.render(<StrictMode>{node}</StrictMode>);
+  });
+  return root;
+}
+
+let hudRoot: Root | null = null;
+
+/**
+ * Renders <HudRoot> into `#ks-react-root`. `mountPanels()` calls it before the legacy panels mount, and
+ * the commit is synchronous, so React-owned panels exist before `wireHudControls()` registers listeners.
+ */
+export function mountHudRoot(): void {
+  const container = document.getElementById(HUD_ROOT_ID);
+  if (!container || hudRoot) return;
+  hudRoot = renderRootSync(container, <HudRoot />);
+  container.dataset.hudMounted = "true";
+}

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN" data-theme="cosmos">
+<html lang="zh-CN" data-theme="cosmos" class="dark">
 <head>
 <meta charset="utf-8" />
 <title>Keystave — Bi-Temporal Markdown &amp; 3D Sandbox Workbench</title>
@@ -1544,6 +1544,10 @@
 
   <!-- Micro-Animated Toast Container -->
   <div class="ks-toast-container" id="ks-toast-container"></div>
+
+  <!-- React HUD root (renders only portals into migrated panel containers) and the Base UI popup layer -->
+  <div id="ks-react-root" hidden></div>
+  <div id="ks-react-portal"></div>
 
   <script src="/workbench-bundle.js"></script>
 </body>

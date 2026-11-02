@@ -1,0 +1,92 @@
+/* React islands ([data-react-island]) and the Base UI popup layer (#ks-react-portal).
+   See docs/engineering/hud-react-migration.md §3.1 and D4. */
+
+/* shadcn/ui theme names mapped onto the Editorial Obsidian tokens in tokens.css; no color changes. */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* The part of Tailwind's Preflight that shadcn/ui components assume, applied only inside React-owned
+   subtrees. Plugin markup mounted into a <PluginSlot> host keeps the legacy defaults. */
+@layer base {
+  :where([data-react-island], #ks-react-portal) :where(*):not(:where([data-plugin-host] *)),
+  :where([data-react-island], #ks-react-portal) :where(*):not(:where([data-plugin-host] *))::before,
+  :where([data-react-island], #ks-react-portal) :where(*):not(:where([data-plugin-host] *))::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border: 0 solid var(--border);
+    outline-color: color-mix(in oklab, var(--ring) 50%, transparent);
+  }
+
+  :where([data-react-island], #ks-react-portal)
+    :where(button, input, select, optgroup, textarea):not(:where([data-plugin-host] *)) {
+    font: inherit;
+    font-feature-settings: inherit;
+    font-variation-settings: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+    border-radius: 0;
+    background-color: transparent;
+    opacity: 1;
+  }
+
+  :where([data-react-island], #ks-react-portal)
+    :where(button, input:where([type="button"], [type="reset"], [type="submit"])):not(:where([data-plugin-host] *)) {
+    appearance: button;
+  }
+
+  :where([data-react-island], #ks-react-portal) :where(h1, h2, h3, h4, h5, h6):not(:where([data-plugin-host] *)) {
+    font-size: inherit;
+    font-weight: inherit;
+  }
+
+  :where([data-react-island], #ks-react-portal) :where(ol, ul, menu):not(:where([data-plugin-host] *)) {
+    list-style: none;
+  }
+
+  :where([data-react-island], #ks-react-portal) :where(a):not(:where([data-plugin-host] *)) {
+    color: inherit;
+    text-decoration: inherit;
+  }
+
+  :where([data-react-island], #ks-react-portal) :where(textarea):not(:where([data-plugin-host] *)) {
+    resize: vertical;
+  }
+
+  :where([data-react-island], #ks-react-portal)
+    :where([hidden]:not([hidden="until-found"])):not(:where([data-plugin-host] *)) {
+    display: none !important;
+  }
+}
+
+/* One stacking layer for every Base UI popup, above the legacy overlays (z-index 100–660). */
+#ks-react-portal {
+  position: relative;
+  z-index: var(--z-react-portal);
+  isolation: isolate;
+}

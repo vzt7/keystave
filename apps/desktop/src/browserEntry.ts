@@ -10,7 +10,7 @@ import {
   loadCanvasViewportStateFromStorage,
   saveCanvasViewportStateToStorage,
 } from "./workbench/canvas/viewport.ts";
-import { installWorkbenchHooks } from "./workbench/core/hooks.ts";
+import { hooks, installWorkbenchHooks } from "./workbench/core/hooks.ts";
 import { callIpc } from "./workbench/core/ipc.ts";
 import { wireModalBackdrops } from "./workbench/core/modals.ts";
 import { wb } from "./workbench/core/state.ts";
@@ -428,6 +428,10 @@ function restorePersistedHudState(): void {
 }
 
 function mountPanels(): void {
+  // React-owned panels first, committed synchronously, so they exist before the legacy panels mount
+  // and before `wireHudControls()` registers listeners.
+  hooks.mountHudRoot();
+
   const cmMount = document.getElementById("cm6-editor-host");
   if (cmMount) {
     initCodeMirrorEditor(cmMount, "# Loading Keystave Project...\n");

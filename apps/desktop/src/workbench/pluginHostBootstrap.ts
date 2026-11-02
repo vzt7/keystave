@@ -19,6 +19,7 @@ import { registerCanvasStyleModule } from "./canvas/theme/styleRegistry.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "./canvas/theme/themeRegistry.ts";
 import { cleanNodeIdOf, getAgentComposerInput, showToast } from "./core/dom.ts";
 import { stepBottomDockOpenState } from "./core/hudModels.ts";
+import { hudStore } from "./core/hudStore.ts";
 import { callIpc } from "./core/ipc.ts";
 import { wb } from "./core/state.ts";
 import type { LayoutAlgorithmId, RuntimeSnapshot, SidebarTabId } from "./core/types.ts";
@@ -54,6 +55,13 @@ export function syncPluginAgentToolsToPiRuntime() {
     },
   }));
   piAgentRuntime.setDynamicPluginTools(specs);
+}
+
+/** Plugin edits write `wb.SNAP` in place; the store gets a replaced copy (hud-react-migration.md D3). */
+function setActiveFileContent(content: string): void {
+  if (!wb.SNAP) return;
+  wb.SNAP.active_file_content = content;
+  hudStore.getState().patchSnapshot({ active_file_content: content });
 }
 
 export function initKeystavePluginSystem(): KeystavePluginHost {
@@ -214,7 +222,7 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
         ? parsedNew.bodyMarkdown
         : newBodyOrFullMarkdown;
       const fullMd = reassembleMarkdownFrontmatterAndBody(rawFm, bodyToApply);
-      wb.SNAP.active_file_content = fullMd;
+      setActiveFileContent(fullMd);
       if (wb.editorView) {
         wb.editorView.dispatch({
           changes: { from: 0, to: wb.editorView.state.doc.length, insert: bodyToApply },
@@ -232,16 +240,15 @@ export function initKeystavePluginSystem(): KeystavePluginHost {
           changes: { from, to, insert: text },
           selection: { anchor: from + text.length },
         });
-        wb.SNAP.active_file_content = reassembleMarkdownFrontmatterAndBody(
-          wb.currentRawFrontmatterBlock,
-          wb.editorView.state.doc.toString(),
+        setActiveFileContent(
+          reassembleMarkdownFrontmatterAndBody(wb.currentRawFrontmatterBlock, wb.editorView.state.doc.toString()),
         );
         return true;
       }
       const existing = wb.SNAP.active_file_content ?? "";
       const sep = existing && !existing.endsWith("\n") && !text.startsWith("\n") ? "\n" : "";
       const nextFull = `${existing}${sep}${text}`;
-      wb.SNAP.active_file_content = nextFull;
+      setActiveFileContent(nextFull);
       void saveMarkdownNow(wb.SNAP.active_file_path, nextFull);
       return true;
     },

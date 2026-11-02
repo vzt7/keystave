@@ -1,5 +1,6 @@
 // Tauri IPC bridge: `callIpc` dispatches a command and applies the returned snapshot.
 import { hooks } from "./hooks.ts";
+import { hudStore } from "./hudStore.ts";
 import { wb } from "./state.ts";
 import type { RuntimeSnapshot } from "./types.ts";
 
@@ -130,6 +131,8 @@ export async function callIpcResult(
     }
     wb.SNAP = data;
     lastSyncedSnapshotDigest = nextDigest;
+    // Behind the digest gate, so polls that change only `latest_frame` never re-render React panels.
+    hudStore.getState().setSnapshot(data);
     hooks.onSnapshotApplied(data, command);
     return data;
   };

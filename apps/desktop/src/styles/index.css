@@ -1,3 +1,12 @@
+/* Built by the Tailwind CLI into dist/workbench-bundle.css (docs/engineering/hud-react-migration.md §3.1).
+   No Preflight, and utilities come only from .tsx files, so the legacy HUD CSS below renders as before;
+   it stays unlayered and therefore wins over every layer. */
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities) source(none);
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "./react-islands.css";
 @import "./tokens.css";
 @import "./topbar.css";
 @import "./sidebar.css";
@@ -8,3 +17,9 @@
 @import "./overview-and-hud.css";
 @import "./bottom-dock.css";
 @import "./modals-and-plugins.css";
+
+@source "../**/*.tsx";
+@source not "../**/*.test.tsx";
+
+/* The HUD is dark only; <html class="dark"> turns on shadcn/ui's dark: variants. */
+@custom-variant dark (&:is(.dark *));

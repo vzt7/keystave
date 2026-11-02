@@ -475,27 +475,31 @@ test("expanded drawer leaves the canvas room for its toolbar beside the pinned s
 
 test("macOS top bar merges with the window title bar: overlay traffic lights, drag region and inset", async () => {
   const { resolveWindowChrome } = await import("./workbench/core/windowChrome.ts");
-  const mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
-  const win = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Edg/131.0";
 
-  // 1. Only the native macOS window overlays its title bar; fullscreen hides the traffic lights
-  assert.equal(resolveWindowChrome({ nativeWindow: true, userAgent: mac, fullscreen: false }), "mac-overlay");
-  assert.equal(resolveWindowChrome({ nativeWindow: true, userAgent: mac, fullscreen: true }), "mac-fullscreen");
-  assert.equal(resolveWindowChrome({ nativeWindow: false, userAgent: mac, fullscreen: false }), "system");
-  assert.equal(resolveWindowChrome({ nativeWindow: true, userAgent: win, fullscreen: false }), "system");
+  // 1. Only a window whose host overlaid its title bar (macOS) insets the top bar; fullscreen hides the lights.
+  //    The host says so itself (`window.__KS_WINDOW_CHROME__`), so the browser build and other platforms stay `system`
+  assert.equal(resolveWindowChrome({ hostChrome: "mac-overlay", fullscreen: false }), "mac-overlay");
+  assert.equal(resolveWindowChrome({ hostChrome: "mac-overlay", fullscreen: true }), "mac-fullscreen");
+  assert.equal(resolveWindowChrome({ hostChrome: undefined, fullscreen: false }), "system");
+  assert.equal(resolveWindowChrome({ hostChrome: "something-else", fullscreen: false }), "system");
 
   // 2. The top bar is a deep drag region (buttons and selects keep their clicks) and starts as system chrome
   assert.ok(INDEX_HTML.includes('<html lang="zh-CN" data-theme="cosmos" class="dark" data-window-chrome="system">'));
   assert.ok(INDEX_HTML.includes('<header class="ks-topbar" data-topbar-layout="in-flow-grid-centered" data-tauri-drag-region="deep">'));
 
-  // 3. The left track clears the traffic lights only while they show; the grid stays centered on the window
-  assert.match(WORKBENCH_CSS, /\[data-window-chrome="mac-overlay"\] \.topbar-left \{[^}]*padding-left: 72px;/);
+  // 3. The left track clears the traffic lights (green button ends at x 78px) with a 16px gap before the
+  //    wordmark (12px bar padding + 82px); the grid stays centered on the window
+  assert.match(WORKBENCH_CSS, /\[data-window-chrome="mac-overlay"\] \.topbar-left \{[^}]*padding-left: 82px;/);
 
   // 4. Host: overlay title bar with hidden title and centered lights on macOS; drag needs two window permissions
   const shellRs = readFileSync(new URL("../src-tauri/src/desktop_shell.rs", import.meta.url), "utf8");
   assert.ok(shellRs.includes(".title_bar_style(TitleBarStyle::Overlay)"));
   assert.ok(shellRs.includes(".hidden_title(true)"));
   assert.ok(shellRs.includes(".traffic_light_position(LogicalPosition::new("));
+  // Lights centered in the 44px bar: on macOS 26+ the 14px buttons sit at `y - 9`, so y 24 puts them at 15–29px
+  assert.ok(shellRs.includes("const TRAFFIC_LIGHT_POSITION: (f64, f64) = (18.0, 24.0);"));
+  assert.ok(shellRs.includes(".initialization_script(WINDOW_CHROME_INIT_JS)"));
+  assert.ok(shellRs.includes(`window.__KS_WINDOW_CHROME__ = 'mac-overlay';`));
   const capability = JSON.parse(
     readFileSync(new URL("../src-tauri/capabilities/main-window.json", import.meta.url), "utf8"),
   ) as { permissions: string[] };

@@ -30,10 +30,15 @@ const OPEN_MCP_SETTINGS_JS: &str =
     "window.__ksOpenMcpSettingsFromTray && window.__ksOpenMcpSettingsFromTray();";
 #[cfg(target_os = "macos")]
 const APP_ICON_ICNS_BYTES: &[u8] = include_bytes!("../icons/icon.icns");
-/// Close-button origin of the overlaid traffic lights: vertically centered in the HUD's 44px top bar,
-/// which reserves x 18–72px for them (`[data-window-chrome="mac-overlay"] .topbar-left`).
+/// Overlaid traffic lights, as wry's `inset_traffic_lights` takes them: `x` is the close button's left
+/// edge; on macOS 26+ the 14px buttons (23px apart) land with their top at `y - 9`, so y 24 centers
+/// them in the HUD's 44px top bar (15–29px) and the zoom button ends at x 78px, which the top bar
+/// clears (`[data-window-chrome="mac-overlay"] .topbar-left`).
 #[cfg(target_os = "macos")]
-const TRAFFIC_LIGHT_POSITION: (f64, f64) = (18.0, 15.0);
+const TRAFFIC_LIGHT_POSITION: (f64, f64) = (18.0, 24.0);
+/// Tells the HUD, before its scripts run, that this window overlays its title bar (`windowChrome.ts`).
+#[cfg(target_os = "macos")]
+const WINDOW_CHROME_INIT_JS: &str = "window.__KS_WINDOW_CHROME__ = 'mac-overlay';";
 
 pub struct ShellOptions {
     pub vault_root: PathBuf,
@@ -259,6 +264,7 @@ fn mount_main_window<R: Runtime>(app: &AppHandle<R>, open_mcp_settings: bool) ->
     let builder = builder
         .title_bar_style(TitleBarStyle::Overlay)
         .hidden_title(true)
+        .initialization_script(WINDOW_CHROME_INIT_JS)
         .traffic_light_position(LogicalPosition::new(
             TRAFFIC_LIGHT_POSITION.0,
             TRAFFIC_LIGHT_POSITION.1,

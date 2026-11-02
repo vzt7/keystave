@@ -1,16 +1,12 @@
-// Window chrome (`<html data-window-chrome>`): the native macOS window overlays its title bar on the
-// top bar (`desktop_shell.rs`, `TitleBarStyle::Overlay`), so the top bar's left track clears the
-// traffic lights, except in fullscreen, where macOS hides them. Other platforms keep the system title bar.
-import { isNativeTauriWindow } from "./ipc.ts";
+// Window chrome (`<html data-window-chrome>`): on macOS the host overlays the window title bar on the
+// top bar (`desktop_shell.rs`, `TitleBarStyle::Overlay`) and says so before the page runs
+// (`window.__KS_WINDOW_CHROME__`), so the top bar's left track clears the traffic lights, except in
+// fullscreen, where macOS hides them. The browser build, Windows and Linux keep the system title bar.
 
 export type WindowChrome = "system" | "mac-overlay" | "mac-fullscreen";
 
-export function resolveWindowChrome(input: {
-  nativeWindow: boolean;
-  userAgent: string;
-  fullscreen: boolean;
-}): WindowChrome {
-  if (!input.nativeWindow || !/\bMacintosh\b/.test(input.userAgent)) return "system";
+export function resolveWindowChrome(input: { hostChrome: unknown; fullscreen: boolean }): WindowChrome {
+  if (input.hostChrome !== "mac-overlay") return "system";
   return input.fullscreen ? "mac-fullscreen" : "mac-overlay";
 }
 
@@ -22,8 +18,7 @@ function isWindowFullscreen(): boolean {
 export function wireWindowChrome(): void {
   const apply = () => {
     document.documentElement.dataset.windowChrome = resolveWindowChrome({
-      nativeWindow: isNativeTauriWindow(),
-      userAgent: navigator.userAgent,
+      hostChrome: (window as { __KS_WINDOW_CHROME__?: unknown }).__KS_WINDOW_CHROME__,
       fullscreen: isWindowFullscreen(),
     });
   };

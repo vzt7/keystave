@@ -407,6 +407,7 @@ installWorkbenchHooks({ onSnapshotApplied: applySnapshotToWorkspace, renderAgent
 // Boot runs once the static `index.html` DOM exists. Keep the order: it is the order in which
 // panels initialize and listeners register (several share `document` / `window` events).
 function bootWorkbench(): void {
+  wireWindowChrome();
   restorePersistedHudState();
   mountPanels();
   wireHudControls();
@@ -453,7 +454,6 @@ function mountPanels(): void {
 }
 
 function wireHudControls(): void {
-  wireWindowChrome();
   wireSettingsModal();
   wireCanvasThemeSettings();
   wireSidebarMutationToggle();

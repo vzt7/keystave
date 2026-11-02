@@ -109,7 +109,10 @@ function beginViewDimensionMorph(prevMode: "2d" | "3d") {
     const vp = resolveSettledCanvasViewportMetrics();
     const vw = vp.width > 80 ? vp.width : 1280;
     const vh = vp.unobstructedHeight > 80 ? vp.unobstructedHeight : 800;
-    const center = { x: vw * 0.5, y: vh * 0.5 };
+    const center = {
+      x: vp.width > 80 ? vp.centerX : vw * 0.5,
+      y: vp.unobstructedHeight > 80 ? vp.centerY : vh * 0.5,
+    };
     reanchorPanAcrossDimensions(prevMode, center, vw / Math.max(1, vh));
 
     const into3D = nextMode === "3d";

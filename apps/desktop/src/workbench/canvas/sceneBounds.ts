@@ -4,7 +4,7 @@ import { filterAndOverlayCounterfactualScene, shouldShowNodeInBranchView } from 
 import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
 import { wb } from "../core/state.ts";
 import type { NodeSpatialLayout } from "../core/types.ts";
-import { canvasDrawerVisibleWidth } from "../drawer/drawerMetrics.ts";
+import { canvasDrawerVisibleWidth, leftSidebarVisibleWidth } from "../drawer/drawerMetrics.ts";
 import { getTerritoryPaddingConfig } from "../layout/layoutGeometry.ts";
 import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
 import { computeProjectSpatialLayout, computeTargetNodeOffsetInTerritory } from "../layout/projectLayout.ts";
@@ -30,16 +30,27 @@ export interface SettledCanvasViewportMetrics {
 
 const BOTTOM_DOCK_OPEN_INSET_PX = 68;
 
-// Because `.ks-graph-pane` and `.ks-editor-pane` are flex siblings inside
-// `#unified-main-stage`, `<canvas>` already has the exact visible width (`rectWidth`) once settled.
-export function getVisibleCanvasCenterX(rectWidth: number): number {
-  return rectWidth * 0.5;
+// `.ks-graph-pane` and `.ks-editor-pane` are flex siblings inside `#unified-main-stage`, so `<canvas>`
+// already excludes the right drawer width (`rectWidth`). However, `#ks-sidebar` (`position: absolute;
+// left: 44px;`) floats over the left edge of `<canvas>` when pinned or hover-expanded, shifting the
+// unobstructed horizontal center right by `leftInset * 0.5`.
+export function getVisibleCanvasCenterX(rectWidth: number, leftSidebarInset?: number): number {
+  const leftInset = Math.max(
+    0,
+    Math.min(
+      Math.max(0, rectWidth - 120),
+      leftSidebarInset ?? leftSidebarVisibleWidth(rectWidth),
+    ),
+  );
+  return leftInset + (rectWidth - leftInset) * 0.5;
 }
 
 /**
  * Resolves the settled `<canvas>` viewport dimensions and unobstructed visual center:
  * - Immune to mid-transition `.ks-editor-pane` CSS `width` animations (`0px ⇄ --drawer-w`)
  *   by deriving settled canvas width from `#unified-main-stage` width minus target drawer width.
+ * - Accounts for the floating left sidebar (`#ks-sidebar`, `--sidebar-width`) when pinned or
+ *   hover-expanded so `centerX` sits at the midpoint of the unobstructed `[leftInset .. settledW]` span.
  * - Subtracts the `68px` slide-up Bottom Dock Layer 2 (`#aeon-scrubber-dock[data-dock-open="true"]`)
  *   so focused nodes, territories, and Parallel Deduction (`what-if`) swimlanes are never occluded.
  */
@@ -48,6 +59,7 @@ export function resolveSettledCanvasViewportMetrics(
   overrideViewportH?: number,
   bottomDockOpenOverride?: boolean,
   overrideStageWidth?: number,
+  leftSidebarOpenOverride?: boolean,
 ): SettledCanvasViewportMetrics {
   const isDockOpen = bottomDockOpenOverride ?? wb.bottomDockOpenState.isOpen;
   if (
@@ -56,13 +68,17 @@ export function resolveSettledCanvasViewportMetrics(
     typeof overrideViewportH === "number" &&
     overrideViewportH > 0
   ) {
+    const leftInset =
+      typeof leftSidebarOpenOverride === "boolean"
+        ? leftSidebarVisibleWidth(overrideViewportW, leftSidebarOpenOverride)
+        : 0;
     const dockInset = isDockOpen && overrideViewportH > 180 ? BOTTOM_DOCK_OPEN_INSET_PX : 0;
     const unobstructedHeight = Math.max(80, overrideViewportH - dockInset);
     return {
       width: overrideViewportW,
       height: overrideViewportH,
       unobstructedHeight,
-      centerX: overrideViewportW * 0.5,
+      centerX: leftInset + (overrideViewportW - leftInset) * 0.5,
       centerY: unobstructedHeight * 0.5,
       bottomDockInset: dockInset,
     };
@@ -74,15 +90,16 @@ export function resolveSettledCanvasViewportMetrics(
     typeof overrideViewportH === "number" &&
     overrideViewportH > 0
   ) {
-    const drawerW = wb.activeStageMode === "canvas" ? canvasDrawerVisibleWidth(wb.canvasDrawerState) : 0;
+    const drawerW = canvasDrawerVisibleWidth(wb.canvasDrawerState, overrideStageWidth);
     const settledW = Math.max(160, overrideStageWidth - drawerW);
+    const leftInset = leftSidebarVisibleWidth(settledW, leftSidebarOpenOverride);
     const dockInset = isDockOpen && overrideViewportH > 180 ? BOTTOM_DOCK_OPEN_INSET_PX : 0;
     const unobstructedHeight = Math.max(80, overrideViewportH - dockInset);
     return {
       width: settledW,
       height: overrideViewportH,
       unobstructedHeight,
-      centerX: settledW * 0.5,
+      centerX: leftInset + (settledW - leftInset) * 0.5,
       centerY: unobstructedHeight * 0.5,
       bottomDockInset: dockInset,
     };
@@ -98,9 +115,10 @@ export function resolveSettledCanvasViewportMetrics(
   const canvasRect = canvasEl?.getBoundingClientRect();
 
   let settledW = overrideViewportW ?? 0;
+  const usedExplicitViewportW = settledW > 0;
   if (settledW <= 0) {
     if (stageRect && stageRect.width > 0) {
-      const drawerW = wb.activeStageMode === "canvas" ? canvasDrawerVisibleWidth(wb.canvasDrawerState) : 0;
+      const drawerW = canvasDrawerVisibleWidth(wb.canvasDrawerState, stageRect.width);
       settledW = Math.max(160, stageRect.width - drawerW);
     } else if (canvasRect && canvasRect.width > 0) {
       settledW = canvasRect.width;
@@ -128,13 +146,18 @@ export function resolveSettledCanvasViewportMetrics(
     };
   }
 
+  const leftInset = usedExplicitViewportW
+    ? typeof leftSidebarOpenOverride === "boolean"
+      ? leftSidebarVisibleWidth(settledW, leftSidebarOpenOverride)
+      : 0
+    : leftSidebarVisibleWidth(settledW, leftSidebarOpenOverride);
   const dockInset = isDockOpen && settledH > 180 ? BOTTOM_DOCK_OPEN_INSET_PX : 0;
   const unobstructedHeight = Math.max(80, settledH - dockInset);
   return {
     width: settledW,
     height: settledH,
     unobstructedHeight,
-    centerX: settledW * 0.5,
+    centerX: leftInset + (settledW - leftInset) * 0.5,
     centerY: unobstructedHeight * 0.5,
     bottomDockInset: dockInset,
   };
@@ -142,8 +165,8 @@ export function resolveSettledCanvasViewportMetrics(
 
 /**
  * Pure fit-to-viewport solver computing `(targetPanX, targetPanY, targetZoom)` so `bounds`
- * fits inside `(viewportWidth, viewportHeight - bottomDockInset)` with breathing margins and
- * clamped zoom `[minZoom, maxZoom]` (default `[0.10, 0.92]`).
+ * fits inside `(viewportWidth - leftSidebarInset, viewportHeight - bottomDockInset)` with
+ * breathing margins and clamped zoom `[minZoom, maxZoom]` (default `[0.10, 0.92]`).
  */
 export function computeFitCameraTargetForBounds(
   bounds: WorldBoundsBox,
@@ -155,21 +178,27 @@ export function computeFitCameraTargetForBounds(
     padX?: number;
     padY?: number;
     bottomDockInset?: number;
+    leftSidebarInset?: number;
   },
 ): { targetPanX: number; targetPanY: number; targetZoom: number } {
   const minZoom = options?.minZoom ?? 0.1;
   const maxZoom = options?.maxZoom ?? 0.92;
   const dockInset = options?.bottomDockInset ?? 0;
+  const leftInset = Math.max(
+    0,
+    Math.min(Math.max(0, viewportWidth - 80), options?.leftSidebarInset ?? 0),
+  );
+  const unobstructedW = Math.max(80, viewportWidth - leftInset);
   const unobstructedH = Math.max(80, viewportHeight - dockInset);
-  const padX = Math.min(options?.padX ?? 36, viewportWidth * 0.12);
+  const padX = Math.min(options?.padX ?? 36, unobstructedW * 0.12);
   const padY = Math.min(options?.padY ?? 36, unobstructedH * 0.12);
-  const availW = Math.max(64, viewportWidth - padX * 2);
+  const availW = Math.max(64, unobstructedW - padX * 2);
   const availH = Math.max(64, unobstructedH - padY * 2);
   const spanX = Math.max(180, bounds.maxX - bounds.minX);
   const spanY = Math.max(140, bounds.maxY - bounds.minY);
   const rawFitZoom = Math.min(availW / spanX, availH / spanY);
   const fitZoom = Math.round(Math.max(minZoom, Math.min(maxZoom, rawFitZoom)) * 10000) / 10000;
-  const visCenterX = getVisibleCanvasCenterX(viewportWidth);
+  const visCenterX = getVisibleCanvasCenterX(viewportWidth, leftInset);
   const visCenterY = unobstructedH * 0.5;
   return {
     targetPanX: Math.round(visCenterX - bounds.centerX * fitZoom),

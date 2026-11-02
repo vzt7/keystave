@@ -1,4 +1,5 @@
 // Test helper that installs a snapshot without a DOM.
+import { SIDEBAR_DEFAULT_WIDTH } from "../core/hudModels.ts";
 import { wb } from "../core/state.ts";
 import type { CanvasDocScopeMode, RuntimeSnapshot } from "../core/types.ts";
 
@@ -12,6 +13,8 @@ export function setHeadlessTestSnapshot(
   options?: {
     clearPersistedProjectId?: string;
     showAllWhatIf?: boolean;
+    sidebarExpanded?: boolean;
+    sidebarWidth?: number;
     drawerExpanded?: boolean;
     drawerWidth?: number;
     bottomDockOpen?: boolean;
@@ -22,6 +25,7 @@ export function setHeadlessTestSnapshot(
   canvasScope: CanvasDocScopeMode;
   viewMode: "2d" | "3d";
   showAllWhatIf: boolean;
+  sidebarPinnedOpen: boolean;
   drawerState: "closed" | "peek" | "expanded";
   bottomDockOpen: boolean;
 } {
@@ -36,6 +40,20 @@ export function setHeadlessTestSnapshot(
     wb.showAllWhatIfBranches = options.showAllWhatIf;
   } else if (snap === null) {
     wb.showAllWhatIfBranches = false;
+  }
+  if (typeof options?.sidebarExpanded === "boolean") {
+    wb.sidebarPinnedOpen = options.sidebarExpanded;
+    wb.sidebarHoverOpen = false;
+  } else if (typeof options?.drawerExpanded === "boolean") {
+    wb.sidebarPinnedOpen = false;
+    wb.sidebarHoverOpen = false;
+  } else if (snap === null) {
+    wb.sidebarPinnedOpen = true;
+    wb.sidebarHoverOpen = false;
+    wb.sidebarWidth = SIDEBAR_DEFAULT_WIDTH;
+  }
+  if (typeof options?.sidebarWidth === "number") {
+    wb.sidebarWidth = options.sidebarWidth;
   }
   if (typeof options?.drawerExpanded === "boolean") {
     wb.activeStageMode = "canvas";
@@ -68,6 +86,7 @@ export function setHeadlessTestSnapshot(
     canvasScope: wb.canvasScope,
     viewMode: wb.activeViewMode,
     showAllWhatIf: wb.showAllWhatIfBranches,
+    sidebarPinnedOpen: wb.sidebarPinnedOpen,
     drawerState: wb.canvasDrawerState,
     bottomDockOpen: wb.bottomDockOpenState.isOpen,
   };

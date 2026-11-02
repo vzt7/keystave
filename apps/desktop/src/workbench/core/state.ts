@@ -32,7 +32,7 @@ import { evaluateViewDimensionTransitionMetrics, type ViewDimensionTransitionSta
 import { DRAWER_DEFAULT_WIDTH, type RightDrawerOpenState } from "../drawer/drawerModel.ts";
 import type { CanonicalSpatialLayoutCacheEntry } from "../layout/layoutTypes.ts";
 import { createInitialSystemTrayRuntimeState, type SystemTrayRuntimeUiState } from "../tray/trayModel.ts";
-import type { BottomDockOpenState } from "./hudModels.ts";
+import { SIDEBAR_DEFAULT_WIDTH, type BottomDockOpenState } from "./hudModels.ts";
 import type {
   ByokProjectPolicyId,
   ByokScopeViewId,
@@ -77,6 +77,8 @@ export class WorkbenchState {
   pluginHost: KeystavePluginHost | null = null;
   pluginSpotlightSet: Set<string> | null = null;
   sidebarPinnedOpen = true;
+  sidebarHoverOpen = false;
+  sidebarWidth = SIDEBAR_DEFAULT_WIDTH;
   activeSidebarTab: SidebarTabId = "docs";
 
   // ── Authoritative Zero-Gradient Chronograph Timeline State & Smooth Temporal Morph ──

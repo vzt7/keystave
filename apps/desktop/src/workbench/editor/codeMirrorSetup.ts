@@ -7,6 +7,7 @@ import { createKeystaveLivePreviewExtension } from "../../codemirrorKeystavePlug
 import { reassembleMarkdownFrontmatterAndBody } from "../../frontmatterParser.ts";
 import { openAgentPanel, toggleAgentPanel } from "../agent/agentPanel.ts";
 import { centerCameraOnNode, focusEntityThreadOnCanvas } from "../canvas/cameraFocus.ts";
+import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
 import { showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
@@ -128,8 +129,9 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
       });
       showToast(next ? `@${entityName}` : "All Entities", "ENTITY");
     } else if (kind === "node_id") {
-      wb.focusedNodeId = raw.replace(/^#/, "");
-      centerCameraOnNode(wb.focusedNodeId);
+      const cleanNodeId = raw.replace(/^#/, "");
+      setSingleCanvasNodeSelection(cleanNodeId, false);
+      centerCameraOnNode(cleanNodeId);
       updateFloatingNodeInspector();
       renderSourceAndProvenanceBar();
     } else if (kind === "source_ref") {

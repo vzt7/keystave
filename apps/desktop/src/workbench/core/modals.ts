@@ -1,5 +1,6 @@
 // Shared `.ks-modal-backdrop` dialog behavior: close-all (Esc) and backdrop / cancel clicks.
 import { closeActiveCustomSelect } from "../toolbar/customSelect.ts";
+import { isReactOwned } from "./islands.ts";
 
 /** Closes every open modal (plugin modals are torn down); returns whether any was open. */
 export function closeAllKsModals(): boolean {
@@ -8,6 +9,7 @@ export function closeAllKsModals(): boolean {
   document
     .querySelectorAll<HTMLElement & { _cleanupModal?: () => void }>(".ks-modal-backdrop.open")
     .forEach((m) => {
+      if (isReactOwned(m)) return;
       if (m.dataset.pluginModal === "true") {
         m._cleanupModal?.();
         m.remove();
@@ -22,6 +24,7 @@ export function closeAllKsModals(): boolean {
 // Unified Modal Backdrop Click & Cancel Button Wiring for all `.ks-modal-backdrop` dialogs
 export function wireModalBackdrops(): void {
   document.querySelectorAll<HTMLElement>(".ks-modal-backdrop").forEach((backdrop) => {
+    if (isReactOwned(backdrop)) return;
     backdrop.addEventListener("click", (ev) => {
       if (ev.target === backdrop) {
         closeActiveCustomSelect();

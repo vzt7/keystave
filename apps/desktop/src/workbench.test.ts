@@ -1007,7 +1007,7 @@ test("GPU SDF Raymarching Studio Renderer and every built-in theme maintain zero
     await client.setVisualTheme(theme);
     assert.equal(client.getSnapshot().active_theme_id, theme);
   }
-  assert.ok(INDEX_HTML.includes('<html lang="zh-CN" data-theme="cosmos">'));
+  assert.ok(INDEX_HTML.includes('<html lang="zh-CN" data-theme="cosmos" class="dark">'));
   assert.ok(INDEX_HTML.includes('id="theme-dropdown-wrap"'));
   assert.ok(INDEX_HTML.includes('id="theme-cycle-btn"'));
   assert.ok(INDEX_HTML.includes('id="theme-droplist-menu"'));

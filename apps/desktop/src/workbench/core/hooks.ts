@@ -7,18 +7,22 @@ export interface WorkbenchHooks {
   onSnapshotApplied(data: RuntimeSnapshot, command: string): void;
   /** `setRightPanelView("agent")` re-renders the agent panel through this. */
   renderAgentPanel(): void;
+  /** `mountPanels()` renders the React HUD root through this; `main.tsx` installs it. */
+  mountHudRoot(): void;
 }
 
 export const hooks: WorkbenchHooks = {
   onSnapshotApplied: () => {},
   renderAgentPanel: () => {},
+  mountHudRoot: () => {},
 };
 
 /**
  * IPC and the right drawer shell sit below the modules that render on top of them, so they call
  * up through these hooks instead of importing them (which would create import cycles).
- * `browserEntry.ts` installs the real implementations once, at bundle load.
+ * `browserEntry.ts` installs the real implementations once, at bundle load; `main.tsx` adds
+ * `mountHudRoot`, because `browserEntry.ts` must not import `.tsx` (`node --test` loads it).
  */
-export function installWorkbenchHooks(impl: WorkbenchHooks): void {
+export function installWorkbenchHooks(impl: Partial<WorkbenchHooks>): void {
   Object.assign(hooks, impl);
 }

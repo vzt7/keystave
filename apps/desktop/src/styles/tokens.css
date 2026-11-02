@@ -55,15 +55,21 @@
     --input: #0d0d0c;
     --ring: #363430;
     --radius: 8px;
+    /* Base UI popups (#ks-react-portal) stack above every legacy overlay (100–660). */
+    --z-react-portal: 700;
     color-scheme: dark;
   }
 
-  * {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  /* Layered so Tailwind utilities inside React islands can override it; unlayered legacy rules
+     still beat it, exactly as their class selectors beat `*` before. */
+  @layer base {
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+    }
   }
   *::-webkit-scrollbar {
     width: 6px;

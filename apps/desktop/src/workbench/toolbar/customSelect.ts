@@ -1,5 +1,6 @@
 // Custom `<select>` portal menus and menu hover pills.
 import { escapeHtml } from "../core/dom.ts";
+import { isReactOwned } from "../core/islands.ts";
 
 // ── Item 3: Smooth Sliding Hover Highlight Pill & Progressive-Enhanced Custom Select Controls ──
 
@@ -166,7 +167,7 @@ function renderAndOpenCustomSelectPortal(inst: CustomSelectInstance) {
 }
 
 export function upgradeSelectToCustomSelect(selectEl: HTMLSelectElement | null) {
-  if (!selectEl || customSelectRegistry.has(selectEl)) return;
+  if (!selectEl || customSelectRegistry.has(selectEl) || isReactOwned(selectEl)) return;
   if (selectEl.style.display === "none" || selectEl.classList.contains("ks-sr-only")) return;
 
   const wrapEl = document.createElement("div");
@@ -218,6 +219,7 @@ export function upgradeSelectToCustomSelect(selectEl: HTMLSelectElement | null) 
 export function initCustomSelectsAndMenuHoverTransitions() {
   // 1. Attach smooth sliding hover indicator pill to toolbar droplists
   document.querySelectorAll<HTMLElement>(".ks-toolbar-droplist").forEach((menuEl) => {
+    if (isReactOwned(menuEl)) return;
     attachMenuHoverPill(menuEl, ".ks-droplist-item");
     const activeItem = menuEl.querySelector<HTMLElement>(".ks-droplist-item.active");
     snapMenuHoverPillToItem(menuEl, activeItem);

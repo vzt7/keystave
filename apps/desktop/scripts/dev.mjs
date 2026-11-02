@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
+import { createRequire } from "node:module";
 import net from "node:net";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
@@ -16,6 +17,19 @@ const REPO_ROOT = path.resolve(DESKTOP_DIR, "../..");
 const BUNDLE_OUTFILE = path.join(DESKTOP_DIR, "dist/workbench-bundle.js");
 const CSS_BUNDLE_OUTFILE = path.join(DESKTOP_DIR, "dist/workbench-bundle.css");
 const ROOT_CARGO_TOML = path.join(REPO_ROOT, "Cargo.toml");
+// esbuild has no Tailwind v4 integration, so the CSS bundle comes from the Tailwind CLI. It runs as a
+// plain Node script (no `.bin` shim, no shell), which behaves the same on every platform.
+const TAILWIND_CLI_ENTRY = path.join(
+  path.dirname(createRequire(import.meta.url).resolve("@tailwindcss/cli/package.json")),
+  "dist/index.mjs",
+);
+const TAILWIND_ARGS = [
+  TAILWIND_CLI_ENTRY,
+  "-i",
+  "./src/styles/index.css",
+  "-o",
+  "./dist/workbench-bundle.css",
+];
 
 const IGNORED_PATH_SEGMENTS = new Set([
   "target",
@@ -249,6 +263,28 @@ const HMR_CLIENT_SNIPPET =
   '<script data-ks-dev-hmr="true">(()=>{let s=null;const es=new EventSource("/__ks_hmr");' +
   "es.onmessage=(e)=>{if(!e.data)return;if(s!==null&&s!==e.data){location.reload();return;}s=e.data;};})();</script>";
 
+/** Builds `dist/workbench-bundle.css` once; the CLI's banner is shown only when it fails. */
+function buildCssOnce() {
+  return new Promise((resolve, reject) => {
+    const proc = spawn(process.execPath, TAILWIND_ARGS, {
+      cwd: DESKTOP_DIR,
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    proc.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    proc.on("error", reject);
+    proc.on("exit", (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`tailwindcss exited with code ${code}\n${stderr}`));
+      }
+    });
+  });
+}
+
 /** Injects the SSE reload client right before `</body>` of the HUD entry page. */
 export function injectHmrClient(html) {
   const idx = html.lastIndexOf("</body>");
@@ -375,6 +411,7 @@ async function runDevSupervisor() {
 
   let devServer = null;
   let esbuildCtx = null;
+  let cssWatchProc = null;
   const fsWatchers = [];
 
   let desktopProc = null;
@@ -383,6 +420,18 @@ async function runDevSupervisor() {
   let isShuttingDown = false;
 
   const getStateToken = () => `state:${rustBootId}:${frontendBuildSeq}`;
+
+  /** Reloads the window when the JS or CSS bundle on disk differs from the last one served. */
+  const broadcastIfBundleChanged = (startMs) => {
+    const nextHash = `${computeFileHashOrSentinel(BUNDLE_OUTFILE) ?? ""}:${computeFileHashOrSentinel(CSS_BUNDLE_OUTFILE) ?? ""}`;
+    if (nextHash && nextHash !== lastBundleHash) {
+      lastBundleHash = nextHash;
+      frontendBuildSeq += 1;
+      devServer?.broadcast();
+      const elapsed = Math.round(performance.now() - startMs);
+      console.log(`[hmr] frontend reloaded (${elapsed}ms)`);
+    }
+  };
 
   const hmrPlugin = {
     name: "keystave-dev-hmr",
@@ -400,36 +449,27 @@ async function runDevSupervisor() {
         }
         frontendBuildInFlight = null;
 
-        const nextHash = `${computeFileHashOrSentinel(BUNDLE_OUTFILE) ?? ""}:${computeFileHashOrSentinel(CSS_BUNDLE_OUTFILE) ?? ""}`;
         if (isInitialFrontendBuild) {
           isInitialFrontendBuild = false;
-          lastBundleHash = nextHash;
+          lastBundleHash = `${computeFileHashOrSentinel(BUNDLE_OUTFILE) ?? ""}:${computeFileHashOrSentinel(CSS_BUNDLE_OUTFILE) ?? ""}`;
           return;
         }
         if (result.errors.length > 0) {
           return;
         }
-        if (nextHash && nextHash !== lastBundleHash) {
-          lastBundleHash = nextHash;
-          frontendBuildSeq += 1;
-          devServer?.broadcast();
-          const elapsed = Math.round(performance.now() - frontendBuildStartMs);
-          console.log(`[hmr] frontend reloaded (${elapsed}ms)`);
-        }
+        broadcastIfBundleChanged(frontendBuildStartMs);
       });
     },
   };
 
   esbuildCtx = await esbuild.context({
     absWorkingDir: DESKTOP_DIR,
-    entryPoints: [
-      { in: "./src/browserEntry.ts", out: "workbench-bundle" },
-      { in: "./src/styles/index.css", out: "workbench-bundle" },
-    ],
+    entryPoints: [{ in: "./src/main.tsx", out: "workbench-bundle" }],
     bundle: true,
     format: "iife",
     target: "es2022",
     logLevel: "warning",
+    define: { "process.env.NODE_ENV": '"development"' },
     alias: {
       "@mariozechner/pi-ai": "./src/piAiBrowserShim.ts",
     },
@@ -438,6 +478,7 @@ async function runDevSupervisor() {
   });
 
   copyStaticAssets();
+  await buildCssOnce();
   await esbuildCtx.rebuild();
 
   // Watch mode loads the frontend from the dev server, which needs a `cfg(dev)` host build
@@ -498,6 +539,34 @@ async function runDevSupervisor() {
 
   devServer = await startDevServer(getStateToken);
   await esbuildCtx.watch();
+  // `--watch` exits when its stdin closes, so the open pipe also ends it if this supervisor dies.
+  cssWatchProc = spawn(process.execPath, [...TAILWIND_ARGS, "--watch"], {
+    cwd: DESKTOP_DIR,
+    stdio: ["pipe", "ignore", "inherit"],
+  });
+  cssWatchProc.on("error", (err) => {
+    console.error("[hmr] tailwindcss --watch failed to start:", err.message);
+  });
+  cssWatchProc.on("exit", (code, signal) => {
+    if (!isShuttingDown) {
+      console.error(
+        `[hmr] tailwindcss --watch exited (${signal || `code ${code}`}) — CSS no longer rebuilds; restart pnpm dev`,
+      );
+    }
+  });
+  let cssReloadTimer = null;
+  const cssWatcher = fs.watch(path.dirname(CSS_BUNDLE_OUTFILE), (_event, file) => {
+    if (file !== path.basename(CSS_BUNDLE_OUTFILE)) return;
+    const startMs = performance.now();
+    clearTimeout(cssReloadTimer);
+    cssReloadTimer = setTimeout(async () => {
+      // A `.tsx` edit rebuilds both bundles. Wait for esbuild, whose `onEnd` reloads once with both;
+      // this check then finds nothing new and only CSS-only edits reload from here.
+      if (frontendBuildInFlight) await frontendBuildInFlight;
+      broadcastIfBundleChanged(startMs);
+    }, 50);
+  });
+  fsWatchers.push(cssWatcher);
   const indexWatcher = fs.watch(INDEX_HTML_SOURCE, () => {
     copyStaticAssets();
     frontendBuildSeq += 1;
@@ -554,6 +623,12 @@ async function runDevSupervisor() {
         activeCargoProc.kill("SIGTERM");
       } catch {}
       activeCargoProc = null;
+    }
+    if (cssWatchProc) {
+      try {
+        cssWatchProc.kill("SIGTERM");
+      } catch {}
+      cssWatchProc = null;
     }
 
     await stopDesktopProcess();

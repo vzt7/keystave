@@ -1,5 +1,7 @@
 // HUD language switching.
+import { hudStore } from "./core/hudStore.ts";
 import { I18N } from "./core/i18n.ts";
+import { isReactOwned } from "./core/islands.ts";
 import { wb } from "./core/state.ts";
 import type { LangCode } from "./core/types.ts";
 import { syncBottomDockTabSlider } from "./dock/dockTabSlider.ts";
@@ -14,13 +16,16 @@ import { syncWorkspaceUi } from "./workspaceSync.ts";
 
 export function applyLanguage(lang: LangCode) {
   wb.currentLang = lang;
+  hudStore.getState().setLang(lang);
   if (typeof document === "undefined") {
     syncPluginAgentToolsToPiRuntime();
     return;
   }
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en-US";
 
+  // React-owned DOM renders `t()` output from the store's `lang` instead of `data-i18n*` attributes.
   document.querySelectorAll<HTMLElement>("[data-i18n]").forEach((el) => {
+    if (isReactOwned(el)) return;
     const key = el.getAttribute("data-i18n");
     if (key) {
       const resolved = I18N[wb.currentLang][key] ?? I18N.zh[key];
@@ -31,6 +36,7 @@ export function applyLanguage(lang: LangCode) {
   });
 
   document.querySelectorAll<HTMLInputElement>("[data-i18n-placeholder]").forEach((el) => {
+    if (isReactOwned(el)) return;
     const key = el.getAttribute("data-i18n-placeholder");
     if (key) {
       const resolved = I18N[wb.currentLang][key] ?? I18N.zh[key];
@@ -41,6 +47,7 @@ export function applyLanguage(lang: LangCode) {
   });
 
   document.querySelectorAll<HTMLElement>("[data-i18n-title]").forEach((el) => {
+    if (isReactOwned(el)) return;
     const key = el.getAttribute("data-i18n-title");
     if (key) {
       const resolved = I18N[wb.currentLang][key] ?? I18N.zh[key];

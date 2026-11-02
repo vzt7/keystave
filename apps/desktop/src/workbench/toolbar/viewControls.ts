@@ -13,6 +13,7 @@ import { nextCanvasThemeId } from "../canvas/theme/themeRegistry.ts";
 import { stepViewDimensionTransition } from "../canvas/viewDimension.ts";
 import { saveCanvasViewportStateToStorage } from "../canvas/viewport.ts";
 import { showToast } from "../core/dom.ts";
+import { hudStore } from "../core/hudStore.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -35,6 +36,7 @@ export function applyVisualTheme(themeId: string, announce = true) {
   if (settingsThemeSelect) settingsThemeSelect.value = themeId;
   if (wb.SNAP) {
     wb.SNAP.active_theme_id = themeId;
+    hudStore.getState().patchSnapshot({ active_theme_id: themeId });
   }
   if (typeof document !== "undefined") {
     const graphPane = document.getElementById("ks-graph-pane");

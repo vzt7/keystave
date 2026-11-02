@@ -134,6 +134,35 @@
   .ks-trigger-chevron {
     display: none;
   }
+
+  /* ── Canvas Toolbar Density (`data-toolbar-density`, set by `workbench/toolbar/canvasToolbarFit.ts`) ──
+   * The bar shares the stage width with the pinned sidebar and the expanded drawer. When its content
+   * would overflow, it steps from `full` to `compact` (no trigger badges), `icons-right` (the right
+   * group is icon-only) and `icons` (every trigger is icon-only). Hidden labels stay readable to
+   * screen readers. */
+  .ks-trigger-icon-fallback {
+    display: none;
+  }
+  .pane-tab-bar:is([data-toolbar-density="compact"], [data-toolbar-density="icons-right"], [data-toolbar-density="icons"]) .ks-trigger-badge {
+    display: none;
+  }
+  .pane-tab-bar[data-toolbar-density="icons-right"] > .pane-tab-group:last-child .ks-trigger-label,
+  .pane-tab-bar[data-toolbar-density="icons"] .ks-trigger-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+  .pane-tab-bar[data-toolbar-density="icons-right"] > .pane-tab-group:last-child :is(.ks-toolbar-trigger-btn, .ks-plugin-toolbar-btn),
+  .pane-tab-bar[data-toolbar-density="icons"] :is(.ks-toolbar-trigger-btn, .ks-plugin-toolbar-btn) {
+    padding-left: 7px;
+    padding-right: 7px;
+  }
+  .pane-tab-bar[data-toolbar-density="icons"] .ks-trigger-icon-fallback {
+    display: block;
+  }
   .ks-toolbar-droplist {
     position: absolute;
     top: calc(100% + 5px);

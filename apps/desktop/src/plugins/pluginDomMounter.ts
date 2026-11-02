@@ -1110,7 +1110,10 @@ export class PluginDomMounter {
       btn.classList.toggle("active", isActive);
       btn.dataset.active = isActive ? "true" : "false";
       btn.title = labelText;
-      btn.innerHTML = `${ext.icon ? `<span class="ks-icon">${resolvePluginIconSvg(ext.icon)}</span>` : ""}<span>${escapePluginHtml(labelText)}</span>`;
+      // Only a button with an icon may drop its label when the toolbar tightens (`canvasToolbarFit.ts`).
+      btn.innerHTML = ext.icon
+        ? `<span class="ks-icon">${resolvePluginIconSvg(ext.icon)}</span><span class="ks-trigger-label">${escapePluginHtml(labelText)}</span>`
+        : `<span>${escapePluginHtml(labelText)}</span>`;
     }
   }
 

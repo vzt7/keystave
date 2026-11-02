@@ -428,6 +428,41 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   }
 });
 
+test("canvas toolbar drops badges, then labels, until it fits beside the sidebar and drawer", async () => {
+  const { CANVAS_TOOLBAR_DENSITIES, pickCanvasToolbarDensity } = await import(
+    "./workbench/toolbar/canvasToolbarFit.ts"
+  );
+  assert.deepEqual(CANVAS_TOOLBAR_DENSITIES, ["full", "compact", "icons-right", "icons"]);
+
+  // 1. The first density whose content fits wins; the tightest one stays when none fits
+  const required = { full: 658, compact: 600, "icons-right": 330, icons: 220 } as const;
+  const measure = (density: (typeof CANVAS_TOOLBAR_DENSITIES)[number]) => required[density];
+  assert.equal(pickCanvasToolbarDensity(900, measure), "full");
+  assert.equal(pickCanvasToolbarDensity(658, measure), "full");
+  assert.equal(pickCanvasToolbarDensity(608, measure), "compact");
+  assert.equal(pickCanvasToolbarDensity(448, measure), "icons-right");
+  assert.equal(pickCanvasToolbarDensity(220, measure), "icons");
+  assert.equal(pickCanvasToolbarDensity(128, measure), "icons");
+
+  // 2. Markup hooks: the bar starts at full density, every trigger label can collapse, and the
+  //    text-only overview button carries an icon that only the icon-only density shows
+  const barHtml = INDEX_HTML.slice(
+    INDEX_HTML.indexOf('<div class="pane-tab-bar"'),
+    INDEX_HTML.indexOf("<!-- Collapsible Out-of-Flow Floating Project Panorama Overview Drawer -->"),
+  );
+  assert.ok(barHtml.startsWith('<div class="pane-tab-bar" data-toolbar-density="full">'));
+  for (const id of ["scope-toggle-label", "layout-trigger-label", "view-mode-trigger-label", "theme-trigger-label"]) {
+    assert.ok(barHtml.includes(`class="ks-trigger-label" id="${id}"`), `${id} collapses`);
+  }
+  assert.ok(barHtml.includes('<span class="ks-trigger-label" data-i18n="canvas.overview">'));
+  assert.ok(barHtml.includes("ks-trigger-icon-fallback"));
+
+  // 3. CSS: each density step hides its pieces; labels stay readable to screen readers
+  assert.ok(WORKBENCH_CSS.includes('.pane-tab-bar[data-toolbar-density="icons"] .ks-trigger-label'));
+  assert.ok(WORKBENCH_CSS.includes('.pane-tab-bar[data-toolbar-density="icons"] .ks-trigger-icon-fallback'));
+  assert.equal(/\.ks-trigger-label\s*\{[^}]*display:\s*none/.test(WORKBENCH_CSS), false);
+});
+
 test("KeystavePiAgentRuntime executes @mariozechner/pi-agent-core TypeBox tools and forks session branches", async () => {
   let activeBranch = "main";
   const upsertedLines: string[] = [];

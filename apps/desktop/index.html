@@ -170,12 +170,12 @@
 
       <!-- Layer A: Full-Bleed Spatial Canvas (2D Workflow UX ⇄ 3D Isometric Low-Poly Sandbox) -->
       <section class="ks-graph-pane" id="ks-graph-pane" data-3d-theme-models="cosmos,sky,metropolis,oasis,studio" data-3d-node-meshes="prebuilt-indexed-polyhedra" data-3d-edge-shadow="none" data-canvas-scope="project" data-file-scope-behavior="dim-and-disable-other-docs">
-        <div class="pane-tab-bar">
+        <div class="pane-tab-bar" data-toolbar-density="full">
           <div class="pane-tab-group">
             <div class="ks-toolbar-dropdown" id="scope-dropdown-wrap" data-hover-droplist="true" data-click-action="toggle-scope">
               <button type="button" class="ks-toolbar-trigger-btn" id="scope-toggle-btn" data-canvas-scope="project" title="点击切换范围 · 悬浮展开选择菜单">
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layers_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 8.5 12 14l10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/><path d="m2 17.5 10 5.5 10-5.5"/></svg>
-                <span id="scope-toggle-label" data-i18n="canvas.allDocs">全部文档</span>
+                <span class="ks-trigger-label" id="scope-toggle-label" data-i18n="canvas.allDocs">全部文档</span>
                 <span class="scope-doc-count" id="scope-doc-count">4</span>
               </button>
               <div class="ks-toolbar-droplist ks-droplist-left" id="scope-droplist-menu" role="menu">
@@ -191,7 +191,8 @@
               </div>
             </div>
             <button type="button" class="ks-toolbar-trigger-btn" id="toggle-project-overview-btn" data-overview-open="false" data-overview-pinned="false" data-hover-expand="true" title="悬浮展开项目总览 · 点击固定/收起">
-              <span data-i18n="canvas.overview">项目总览</span>
+              <svg class="ks-svg-icon mgc-icon ks-trigger-icon-fallback" data-mgc="mgc_dashboard_2_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="16" x="3" y="4" rx="2.5"/><path d="M3 9.5h18"/><path d="M9.5 9.5V20"/></svg>
+              <span class="ks-trigger-label" data-i18n="canvas.overview">项目总览</span>
             </button>
           </div>
           <div class="pane-tab-group">
@@ -199,7 +200,7 @@
             <div class="ks-toolbar-dropdown" id="layout-dropdown-wrap" data-active-reclick="reset-positions">
               <button type="button" class="ks-toolbar-trigger-btn" id="layout-cycle-btn" title="Click to cycle layout algorithm · Hover to open droplist">
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layout_grid_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3.5" y="3.5" rx="1.5"/><rect width="7" height="7" x="13.5" y="3.5" rx="1.5"/><rect width="7" height="7" x="13.5" y="13.5" rx="1.5"/><rect width="7" height="7" x="3.5" y="13.5" rx="1.5"/></svg>
-                <span id="layout-trigger-label" data-i18n="layout.dag">逻辑层级排列</span>
+                <span class="ks-trigger-label" id="layout-trigger-label" data-i18n="layout.dag">逻辑层级排列</span>
               </button>
               <div class="ks-toolbar-droplist" id="layout-droplist-menu" role="menu" data-active-reclick="reset-positions">
                 <div class="ks-droplist-header" data-i18n="settings.layoutLabel">默认排布方式</div>
@@ -226,7 +227,7 @@
             <div class="ks-toolbar-dropdown" id="view-mode-dropdown-wrap">
               <button type="button" class="ks-toolbar-trigger-btn" id="view-mode-cycle-btn" title="Click to switch 2D/3D/View · Hover to choose mode or camera angle">
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_layers_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 8.5 12 14l10-5.5L12 3Z"/><path d="m2 13.5 10 5.5 10-5.5"/></svg>
-                <span id="view-mode-trigger-label" data-i18n="canvas.mode3d">立体视图</span>
+                <span class="ks-trigger-label" id="view-mode-trigger-label" data-i18n="canvas.mode3d">立体视图</span>
                 <span class="ks-trigger-badge" id="view-mode-angle-badge">2.5D Iso</span>
               </button>
               <div class="ks-toolbar-droplist" id="view-mode-droplist-menu" role="menu">
@@ -259,7 +260,7 @@
             <div class="ks-toolbar-dropdown" id="theme-dropdown-wrap" data-hover-droplist="true" data-click-action="cycle-theme">
               <button type="button" class="ks-toolbar-trigger-btn" id="theme-cycle-btn" title="Click to cycle canvas theme · Hover to select theme style">
                 <svg class="ks-svg-icon mgc-icon" data-mgc="mgc_palette_line" width="12.5" height="12.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
-                <span id="theme-trigger-label" data-i18n="theme.cosmos">深空星图</span>
+                <span class="ks-trigger-label" id="theme-trigger-label" data-i18n="theme.cosmos">深空星图</span>
               </button>
               <div class="ks-toolbar-droplist" id="theme-droplist-menu" role="menu">
                 <div class="ks-droplist-header" data-i18n="settings.themeLabel">画布主题风格</div>

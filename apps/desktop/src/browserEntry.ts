@@ -46,6 +46,7 @@ import {
   wireSidebarMutationToggle,
   wireSidebarScrolling,
 } from "./workbench/sidebar/sidebarControls.ts";
+import { wireCanvasToolbarFit } from "./workbench/toolbar/canvasToolbarFit.ts";
 import { initCustomSelectsAndMenuHoverTransitions } from "./workbench/toolbar/customSelect.ts";
 import {
   wireCanvasControls,
@@ -463,6 +464,7 @@ function wireHudControls(): void {
   wireProjectOverviewToggle();
   wireRawYamlToggle();
   wireCanvasControls();
+  wireCanvasToolbarFit();
   wireMutationDiffControls();
   wireWhatIfDockControls();
   wireCreateWhatIfModal();

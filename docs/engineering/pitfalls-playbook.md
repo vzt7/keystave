@@ -178,3 +178,11 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 - **Fix**:
   - Both canvas passes always paint their own ground; `workbench.test.ts` ("Canvas backdrop paints the theme ground inside the Tauri window") fails if any file under `workbench/canvas/` references `isNativeTauriWindow`.
   - Only add an underlay assumption together with the host code that presents the surface, and test both.
+
+### [PIT-29] Canvas toolbar buttons cut off beside the pinned sidebar and the expanded drawer
+- **Cause**: `.pane-tab-bar` lives inside `.ks-graph-pane`, which the drawer squeezes (it is a real-width flex sibling) while the pinned sidebar adds `padding-left: calc(var(--sidebar-width) + 12px)`. With full labels the bar needs ~660px, so at the default 1440px window the theme trigger was cut, and at 1024px most of the right group was. Fixed width breakpoints cannot track this: the space depends on two drag-resizable panels, labels change with the language, and plugins add `canvas.toolbar` buttons.
+- **Fix**:
+  - `workbench/toolbar/canvasToolbarFit.ts` measures the groups and sets `data-toolbar-density` on the bar to the first of `full` → `compact` (no `.ks-trigger-badge`) → `icons-right` (right group icon-only) → `icons` (every trigger icon-only, `#toggle-project-overview-btn` shows its `.ks-trigger-icon-fallback`) that fits. A `ResizeObserver` on the bar and its groups refits it, coalesced to one `requestAnimationFrame`; observing sizes instead of DOM mutations keeps the frequent same-text label rewrites from triggering a measure.
+  - Every collapsible trigger label carries `.ks-trigger-label` (plugin `canvas.toolbar` buttons only when they have an icon, so none goes blank) and is visually hidden, not `display: none`, so screen readers still read it.
+  - A new toolbar trigger needs an icon and a `.ks-trigger-label` span, or it cannot collapse.
+  - Limit: with the sidebar pinned and the drawer at its 560px default, windows narrower than ~1060px leave less room than even the `icons` density needs (~230px), so the last icons still clip until a panel is collapsed or narrowed.

@@ -18,7 +18,7 @@ let isResizingDrawer = false;
 
 // ── Item 1: Real-Width Content Container Drawer & Persistent Top-Right Toggle Interactions ──
 export function initPureDocumentDrawerInteractions() {
-  const editorPane = document.getElementById("obsidian-editor-pane");
+  const editorPane = document.getElementById("ks-editor-pane");
   const gripEl = editorPane?.querySelector<HTMLElement>(".drawer-edge-grip") ?? null;
   const collapsePeekBtn = document.getElementById("drawer-collapse-peek-btn");
   const fullPreviewBtn = document.getElementById("drawer-full-preview-btn");
@@ -72,7 +72,7 @@ export function initPureDocumentDrawerInteractions() {
     });
 
     // Capture-phase inside click/mousedown: when the drawer is hover-shown, clicking anywhere inside
-    // `#obsidian-editor-pane` locks it open in `lastExpandMode` so mouse-leave no longer closes it.
+    // `#ks-editor-pane` locks it open in `lastExpandMode` so mouse-leave no longer closes it.
     editorPane.addEventListener(
       "mousedown",
       () => {
@@ -189,7 +189,7 @@ export function initPureDocumentDrawerInteractions() {
   }
 
   // Outside-click dismissal for `temporary` expand mode (or unpinned hover preview):
-  // Clicking outside `#obsidian-editor-pane` and `#toggle-right-drawer-btn` automatically closes the drawer
+  // Clicking outside `#ks-editor-pane` and `#toggle-right-drawer-btn` automatically closes the drawer
   // when in `temporary` mode, while `pinned` mode requires manually clicking `#toggle-right-drawer-btn`.
   document.addEventListener(
     "mousedown",

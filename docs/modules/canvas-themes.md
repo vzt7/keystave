@@ -64,9 +64,9 @@ All four were fixed in P0.
 
 | # | Defect | Fix |
 | :--- | :--- | :--- |
-| D1 | In the desktop app the 3D world floor was never drawn. Under Tauri the HUD assumed a native wgpu underlay and cleared instead of running the SDF backdrop pass, but the host never presents wgpu to the window (`present_to_surface_view` has no caller, the window is opaque), so the canvas showed `.obsidian-graph-pane`'s flat `#070709` in every theme. | Both canvas passes always paint their ground; see [PIT-28](../engineering/pitfalls-playbook.md). Covered by a unit test; not yet checked by eye in the desktop window. |
+| D1 | In the desktop app the 3D world floor was never drawn. Under Tauri the HUD assumed a native wgpu underlay and cleared instead of running the SDF backdrop pass, but the host never presents wgpu to the window (`present_to_surface_view` has no caller, the window is opaque), so the canvas showed `.ks-graph-pane`'s flat `#070709` in every theme. | Both canvas passes always paint their ground; see [PIT-28](../engineering/pitfalls-playbook.md). Covered by a unit test; not yet checked by eye in the desktop window. |
 | D2 | The theme choice was not persisted: `set_visual_theme` never wrote `config.toml`, so a restart returned to `default_theme`. | A changed theme is written to `[vault] default_theme` in the primary root (`Vault::write_default_theme_to_root`), outside the timed switch. |
-| D3 | `applyVisualTheme` wrote `data-theme` / `data-world-profile` to `.keystave-obsidian-ide`, which `index.html` does not contain. | Writes removed; `#obsidian-graph-pane[data-world-sim]` stays. |
+| D3 | `applyVisualTheme` wrote `data-theme` / `data-world-profile` to `.keystave-obsidian-ide`, which `index.html` does not contain. | Writes removed; `#ks-graph-pane[data-world-sim]` stays. |
 | D4 | F5 (Chinese node types lost their archetype) and the what-if part of F7 (palette collisions) were user-visible bugs. | See F5 and F7. |
 
 ### 2.4 Theme system after P5

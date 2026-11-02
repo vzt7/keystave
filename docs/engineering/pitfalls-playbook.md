@@ -15,8 +15,8 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   - Derive snapshot-dependent attributes in pure functions that the runtime calls and the tests exercise: [`byokModel.ts`](../../apps/desktop/src/workbench/settings/byokModel.ts) (`isByokReady`, `resolveByokApiKeyPlaceholder`), [`trayModel.ts`](../../apps/desktop/src/workbench/tray/trayModel.ts) (`stepSystemTrayRuntimeState`, `isLightweightMcpMode`).
   - Known gap: `syncSystemTrayAndLightweightUi` (`data-app-runtime-mode`) writes to `.keystave-obsidian-ide`, which `index.html` does not contain, so that write currently has no effect.
 
-### [PIT-03] Dropdown menus clipped inside `.obsidian-topbar`
-- **Cause**: `.obsidian-topbar` sets `overflow-x: auto; overflow-y: hidden`, clipping any absolute child menu.
+### [PIT-03] Dropdown menus clipped inside `.ks-topbar`
+- **Cause**: `.ks-topbar` sets `overflow-x: auto; overflow-y: hidden`, clipping any absolute child menu.
 - **Fix**: Render custom select menus inside singleton `#ks-custom-select-portal` (`position: fixed; z-index: 650`) mounted on `document.body`, positioned via `getBoundingClientRect()`.
 
 ### [PIT-04] Native `<select>` chevron cramping or text overlap
@@ -30,7 +30,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   - Backend IPC (`open_markdown_file`, `save_markdown_file`, `create_markdown_file`, `create_source_file`): pass relative `cases/<slug>.md` or `sources/<slug>.md` (stored in `data-doc-path`).
 
 ### [PIT-06] Right drawer text re-wrapping jitter during open/close transitions
-- **Cause**: Animating `width` on `#obsidian-editor-pane` forces Markdown headings, property tables, and CodeMirror lines to re-wrap every frame.
+- **Cause**: Animating `width` on `#ks-editor-pane` forces Markdown headings, property tables, and CodeMirror lines to re-wrap every frame.
 - **Fix**: Store drawer width in `--drawer-w` (`560px` default, `300px–920px` drag range) on `#unified-main-stage`. Animate rail states (`closed: 18px`, `peek: 76px`, `expanded`) strictly via `transform: translateX(calc(100% - Npx))`. Never include `width` in `transition`. Only live pointer dragging on `.drawer-edge-grip` updates `--drawer-w` (snapping states at `360px` / `300px` / `48px` and swallowing trailing `click` if drag distance `> 3px`).
 
 ### [PIT-07] `box-shadow: none` transition jump with `inset` shadows
@@ -56,7 +56,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 ### [PIT-11] Transparent or inset CodeMirror gutter letting scrolled text bleed through
 - **Cause**: `.cm-gutters` is `position: sticky; left: 0; z-index: 200` while `.cm-scroller` scrolls horizontally beneath it. A transparent background or any left padding/inset outside `.cm-gutters` leaves a strip where scrolled text shows through.
 - **Fix**:
-  - Paint `.cm-gutters` with opaque `background: var(--bg-drawer) !important` (shared with `#obsidian-editor-pane`).
+  - Paint `.cm-gutters` with opaque `background: var(--bg-drawer) !important` (shared with `#ks-editor-pane`).
   - Keep `.cm-scroller { padding-left: 0 }` and `.drawer-view-doc { inset: 0 }` in canvas mode so `.cm-gutters` sits flush against the drawer's left border; put any horizontal breathing room inside `.cm-gutters` (`padding-left: 14px` in `preview`).
 
 ### [PIT-12] Floating drawer with no click-away or shortcut exit
@@ -143,7 +143,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 
 ### [PIT-23] Off-center or unframed canvas camera during Right Drawer transitions, open Bottom Dock Layer 2, and async What-If branch switches
 - **Cause**:
-  1. Reading `canvas.getBoundingClientRect().width` immediately before or right after `expandRightDrawer()` / `closeRightDrawer()` measures the pre-transition `<canvas>` width while `#obsidian-editor-pane` is still animating (`0px ⇄ var(--drawer-w)`), leaving the focused node or territory `~280px` off-center once the `560px` drawer settles.
+  1. Reading `canvas.getBoundingClientRect().width` immediately before or right after `expandRightDrawer()` / `closeRightDrawer()` measures the pre-transition `<canvas>` width while `#ks-editor-pane` is still animating (`0px ⇄ var(--drawer-w)`), leaving the focused node or territory `~280px` off-center once the `560px` drawer settles.
   2. Centering vertically at `canvasHeight * 0.5` ignores the `68px` slide-up Bottom Dock Layer 2 (`#aeon-scrubber-dock[data-dock-open="true"]`), allowing lower nodes and newly spawned `what-if/*` swimlanes (`y = maxMainY + 126`) to sit occluded behind the dock.
   3. Looking up target coordinates in `renderedNodeHitBoxes` / `renderedTerritoryHitBoxes` immediately after `await callIpc("set_active_branch" | "create_what_if_branch" | "create_markdown_file")` or right after switching `preview -> canvas` fails (`box === undefined`) because the render loop has not yet painted a frame with the new snapshot, and hardcoding `targetZoom = 0.92` clips multi-territory graphs and `compare-all` What-If comparisons.
 - **Fix**:
@@ -174,7 +174,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   - Never compute a value that depends on the whole scene inside a per-node or per-edge loop of the frame loop; hoist it to once per frame or memoize it behind a cheap signature.
 
 ### [PIT-28] Canvas ground missing in the desktop window (assumed native wgpu underlay)
-- **Cause**: `drawScreenBackdrop` and `renderSandboxGpuBase3D` skipped their ground under Tauri (`isNativeTauriWindow()`), assuming a native wgpu surface was rendered behind a transparent webview. The host never presents one (the window is opaque and `present_to_surface_view` has no caller), so the desktop canvas showed `.obsidian-graph-pane`'s flat `#070709` in every theme: no SDF world floor in 3D, and a different 2D ground than the browser build.
+- **Cause**: `drawScreenBackdrop` and `renderSandboxGpuBase3D` skipped their ground under Tauri (`isNativeTauriWindow()`), assuming a native wgpu surface was rendered behind a transparent webview. The host never presents one (the window is opaque and `present_to_surface_view` has no caller), so the desktop canvas showed `.ks-graph-pane`'s flat `#070709` in every theme: no SDF world floor in 3D, and a different 2D ground than the browser build.
 - **Fix**:
   - Both canvas passes always paint their own ground; `workbench.test.ts` ("Canvas backdrop paints the theme ground inside the Tauri window") fails if any file under `workbench/canvas/` references `isNativeTauriWindow`.
   - Only add an underlay assumption together with the host code that presents the surface, and test both.

@@ -41,7 +41,7 @@ const DRAWER_RAIL_PEEK_WIDTH = 76;
 const DRAWER_RAIL_CLOSED_WIDTH = 18;
 
 /**
- * Pure state machine for the Right Drawer (`#obsidian-editor-pane`) & Top-Right Toggle (`#toggle-right-drawer-btn`):
+ * Pure state machine for the Right Drawer (`#ks-editor-pane`) & Top-Right Toggle (`#toggle-right-drawer-btn`):
  * 1. Hovering `#toggle-right-drawer-btn` when closed (`hover_enter`) opens the drawer in hover-preview (`hoverOpen = true, hoverClickedInside = false`).
  *    Leaving both the button and the drawer (`hover_leave_timeout`) auto-closes it unless the user clicked inside (`click_inside`).
  *    Clicking inside the drawer while hover-previewing (`click_inside`) keeps it open in `"temporary"` mode (unless `explicitMode === "pinned"` is declared) so mouse-leave no longer closes it.

@@ -37,7 +37,7 @@ export function clampExpandedCardBoxInWorld(
     return { centerX: anchorCenterX, topY: anchorTopY };
   }
   const safeZoom = Math.max(0.1, overrideZoom);
-  // `<canvas>` sits inside `.obsidian-graph-pane`, which already excludes `.obsidian-editor-pane` width.
+  // `<canvas>` sits inside `.ks-graph-pane`, which already excludes `.ks-editor-pane` width.
   const minScreenX = 14;
   const maxScreenX = Math.max(minScreenX + 260, viewportW - 14);
   const minScreenY = 14;

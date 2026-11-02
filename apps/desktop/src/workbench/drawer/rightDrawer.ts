@@ -148,7 +148,7 @@ export function applyRightDrawerState(
   }
   wb.canvasDrawerState = wb.rightDrawerState.drawerState;
   if (typeof document !== "undefined") {
-    const editorPane = document.getElementById("obsidian-editor-pane");
+    const editorPane = document.getElementById("ks-editor-pane");
     if (editorPane) {
       editorPane.setAttribute("data-drawer-state", wb.canvasDrawerState);
       editorPane.setAttribute("data-drawer-expand-mode", wb.rightDrawerState.expandMode);
@@ -359,7 +359,7 @@ export function syncDrawerViewSegSlider(scrollActiveIntoView = false) {
 export function setRightPanelView(view: RightPanelView) {
   const prevView = wb.rightPanelView;
   wb.rightPanelView = view;
-  const pane = document.getElementById("obsidian-editor-pane");
+  const pane = document.getElementById("ks-editor-pane");
   pane?.setAttribute("data-right-view", view);
   document.querySelectorAll<HTMLElement>("[data-right-view-btn]").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.rightViewBtn === view);

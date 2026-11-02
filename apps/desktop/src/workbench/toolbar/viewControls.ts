@@ -37,7 +37,7 @@ export function applyVisualTheme(themeId: string, announce = true) {
     wb.SNAP.active_theme_id = themeId;
   }
   if (typeof document !== "undefined") {
-    const graphPane = document.getElementById("obsidian-graph-pane");
+    const graphPane = document.getElementById("ks-graph-pane");
     if (graphPane) {
       graphPane.setAttribute("data-world-sim", themeId);
     }

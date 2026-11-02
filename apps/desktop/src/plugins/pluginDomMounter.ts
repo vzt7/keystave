@@ -119,13 +119,13 @@ export class PluginDomMounter {
     const baseSig = this.computeDynamicPanelRenderSignature(snap, lang);
 
     const activeSidebarAttr =
-      document.getElementById("obsidian-sidebar")?.getAttribute("data-sidebar-tab") ?? "docs";
+      document.getElementById("ks-sidebar")?.getAttribute("data-sidebar-tab") ?? "docs";
     const activeDockAttr =
       document.getElementById("aeon-scrubber-dock")?.getAttribute("data-active-dock-tab") ??
       document.getElementById("aeon-scrubber-dock")?.getAttribute("data-active-bottom-tab") ??
       "timeline";
     const activeDrawerAttr =
-      document.getElementById("obsidian-editor-pane")?.getAttribute("data-right-view") ?? "doc";
+      document.getElementById("ks-editor-pane")?.getAttribute("data-right-view") ?? "doc";
 
     // 1. Refresh dynamic sidebar panels (lazy render: only when visible or never rendered yet)
     for (const { pluginId, ext } of this.slots.map("sidebar.tab").values()) {
@@ -279,8 +279,8 @@ export class PluginDomMounter {
   }
 
   private syncSidebarDomSlots(lang: "zh" | "en", snap: WorkbenchSnapshot): void {
-    const ribbonEl = document.getElementById("obsidian-ribbon");
-    const sidebarEl = document.getElementById("obsidian-sidebar");
+    const ribbonEl = document.getElementById("ks-ribbon");
+    const sidebarEl = document.getElementById("ks-sidebar");
     if (!ribbonEl || !sidebarEl) return;
 
     const spacerEl = ribbonEl.querySelector<HTMLElement>('div[style*="margin-top:auto"]');
@@ -594,15 +594,15 @@ export class PluginDomMounter {
     this.runAndClearPanelTeardown(`sidebar:${tabId}`);
     this.sidebarFilterQueries.delete(tabId);
     if (typeof document === "undefined") return;
-    const sidebarEl = document.getElementById("obsidian-sidebar");
+    const sidebarEl = document.getElementById("ks-sidebar");
     const btn = document.querySelector<HTMLElement>(
-      `#obsidian-ribbon [data-ribbon-tab="${tabId}"], #obsidian-ribbon [data-sidebar-tab="${tabId}"]`,
+      `#ks-ribbon [data-ribbon-tab="${tabId}"], #ks-ribbon [data-sidebar-tab="${tabId}"]`,
     );
     const wasActive =
       btn?.classList.contains("active") || sidebarEl?.getAttribute("data-sidebar-tab") === tabId;
     btn?.remove();
     const panel = document.querySelector<HTMLElement>(
-      `#obsidian-sidebar .sidebar-tab-panel[data-tab-panel="${tabId}"]`,
+      `#ks-sidebar .sidebar-tab-panel[data-tab-panel="${tabId}"]`,
     );
     panel?.remove();
     if (wasActive) {
@@ -611,7 +611,7 @@ export class PluginDomMounter {
   }
 
   private syncSidebarHeaderActionsDomSlots(lang: "zh" | "en"): void {
-    const sidebarEl = document.getElementById("obsidian-sidebar");
+    const sidebarEl = document.getElementById("ks-sidebar");
     if (!sidebarEl) return;
 
     const existingBtns = sidebarEl.querySelectorAll<HTMLButtonElement>(
@@ -838,9 +838,9 @@ export class PluginDomMounter {
 
   private syncRightDrawerDomSlots(lang: "zh" | "en", snap: WorkbenchSnapshot): void {
     const segEl = document.getElementById("drawer-view-seg");
-    const headEl = document.querySelector<HTMLElement>("#obsidian-editor-pane > .drawer-head");
+    const headEl = document.querySelector<HTMLElement>("#ks-editor-pane > .drawer-head");
     const bodyEl = document.querySelector<HTMLElement>(
-      "#obsidian-editor-pane > .drawer-full-body",
+      "#ks-editor-pane > .drawer-full-body",
     );
     if (!segEl || !headEl || !bodyEl) return;
 
@@ -926,16 +926,16 @@ export class PluginDomMounter {
   unmountDynamicRightDrawerTabDom(tabId: string): void {
     this.runAndClearPanelTeardown(`drawer:${tabId}`);
     if (typeof document === "undefined") return;
-    const paneEl = document.getElementById("obsidian-editor-pane");
+    const paneEl = document.getElementById("ks-editor-pane");
     const wasActive = paneEl?.getAttribute("data-right-view") === tabId;
     document
       .querySelector<HTMLElement>(`#drawer-view-seg .drawer-seg-btn[data-right-view-btn="${tabId}"]`)
       ?.remove();
     document
-      .querySelector<HTMLElement>(`#obsidian-editor-pane .drawer-head-actions[data-for="${tabId}"]`)
+      .querySelector<HTMLElement>(`#ks-editor-pane .drawer-head-actions[data-for="${tabId}"]`)
       ?.remove();
     document
-      .querySelector<HTMLElement>(`#obsidian-editor-pane .drawer-view[data-drawer-view="${tabId}"]`)
+      .querySelector<HTMLElement>(`#ks-editor-pane .drawer-view[data-drawer-view="${tabId}"]`)
       ?.remove();
     if (wasActive) {
       this.env.activateRightDrawerTab("doc");
@@ -944,15 +944,15 @@ export class PluginDomMounter {
 
   private syncDocHeaderActionsDomSlots(lang: "zh" | "en"): void {
     let docActionsBar = document.querySelector<HTMLElement>(
-      '#obsidian-editor-pane .drawer-head-actions[data-for="doc"]',
+      '#ks-editor-pane .drawer-head-actions[data-for="doc"]',
     );
     if (!docActionsBar) {
-      const headEl = document.querySelector<HTMLElement>("#obsidian-editor-pane > .drawer-head");
+      const headEl = document.querySelector<HTMLElement>("#ks-editor-pane > .drawer-head");
       if (!headEl) return;
       docActionsBar = document.createElement("div");
       docActionsBar.className = "drawer-head-actions";
       docActionsBar.dataset.for = "doc";
-      const paneEl = document.getElementById("obsidian-editor-pane");
+      const paneEl = document.getElementById("ks-editor-pane");
       if ((paneEl?.getAttribute("data-right-view") ?? "doc") === "doc") {
         docActionsBar.classList.add("active");
       }
@@ -1068,7 +1068,7 @@ export class PluginDomMounter {
 
   private syncCanvasToolbarDomSlots(lang: "zh" | "en"): void {
     const toolbarRight = document.querySelector<HTMLElement>(
-      "#obsidian-graph-pane > .pane-tab-bar > div:last-child",
+      "#ks-graph-pane > .pane-tab-bar > div:last-child",
     );
     if (!toolbarRight) return;
 

@@ -979,9 +979,9 @@ test("Round 3.5 & 3.6: DOM slots i18n update, deterministic tab order sorting, a
   const body = new MockElement("body");
   root.appendChild(body);
   const ribbon = new MockElement("nav");
-  ribbon.id = "obsidian-ribbon";
+  ribbon.id = "ks-ribbon";
   const sidebar = new MockElement("aside");
-  sidebar.id = "obsidian-sidebar";
+  sidebar.id = "ks-sidebar";
   sidebar.setAttribute("data-sidebar-tab", "tab-order-50");
   body.appendChild(ribbon);
   body.appendChild(sidebar);

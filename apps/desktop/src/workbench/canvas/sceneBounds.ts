@@ -30,7 +30,7 @@ export interface SettledCanvasViewportMetrics {
 
 const BOTTOM_DOCK_OPEN_INSET_PX = 68;
 
-// Because `.obsidian-graph-pane` and `.obsidian-editor-pane` are flex siblings inside
+// Because `.ks-graph-pane` and `.ks-editor-pane` are flex siblings inside
 // `#unified-main-stage`, `<canvas>` already has the exact visible width (`rectWidth`) once settled.
 export function getVisibleCanvasCenterX(rectWidth: number): number {
   return rectWidth * 0.5;
@@ -38,7 +38,7 @@ export function getVisibleCanvasCenterX(rectWidth: number): number {
 
 /**
  * Resolves the settled `<canvas>` viewport dimensions and unobstructed visual center:
- * - Immune to mid-transition `.obsidian-editor-pane` CSS `width` animations (`0px ⇄ --drawer-w`)
+ * - Immune to mid-transition `.ks-editor-pane` CSS `width` animations (`0px ⇄ --drawer-w`)
  *   by deriving settled canvas width from `#unified-main-stage` width minus target drawer width.
  * - Subtracts the `68px` slide-up Bottom Dock Layer 2 (`#aeon-scrubber-dock[data-dock-open="true"]`)
  *   so focused nodes, territories, and Parallel Deduction (`what-if`) swimlanes are never occluded.

@@ -52,7 +52,7 @@ export function loadSidebarStateFromStorage() {
 export function setActiveSidebarTab(tab: SidebarTabId, persist = true) {
   const prevTab = wb.activeSidebarTab;
   wb.activeSidebarTab = tab;
-  const sidebarEl = document.getElementById("obsidian-sidebar");
+  const sidebarEl = document.getElementById("ks-sidebar");
   if (sidebarEl) {
     sidebarEl.setAttribute("data-sidebar-tab", tab);
     sidebarEl.querySelectorAll<HTMLElement>(".sidebar-tab-panel[data-tab-panel]").forEach((panel) => {
@@ -75,7 +75,7 @@ export function setActiveSidebarTab(tab: SidebarTabId, persist = true) {
 export function setSidebarWidth(widthPx: number, persist = true) {
   const clamped = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.round(widthPx)));
   sidebarWidthPx = clamped;
-  const workspaceEl = document.getElementById("obsidian-workspace");
+  const workspaceEl = document.getElementById("ks-workspace");
   if (workspaceEl) {
     workspaceEl.style.setProperty("--sidebar-width", `${clamped}px`);
   }
@@ -86,7 +86,7 @@ export function setSidebarWidth(widthPx: number, persist = true) {
 
 export function setSidebarPinnedState(pinned: boolean, persist = true) {
   wb.sidebarPinnedOpen = pinned;
-  const workspaceEl = document.getElementById("obsidian-workspace");
+  const workspaceEl = document.getElementById("ks-workspace");
   if (workspaceEl) {
     workspaceEl.setAttribute("data-sidebar-state", pinned ? "pinned" : "collapsed");
     if (pinned) {
@@ -110,7 +110,7 @@ export function setSidebarHoverState(hovered: boolean) {
     return;
   }
   sidebarHoverOpen = hovered;
-  const workspaceEl = document.getElementById("obsidian-workspace");
+  const workspaceEl = document.getElementById("ks-workspace");
   if (workspaceEl) {
     workspaceEl.setAttribute("data-sidebar-hover", hovered ? "true" : "false");
   }
@@ -121,9 +121,9 @@ export function setSidebarHoverState(hovered: boolean) {
 
 // ── Item 2: Left Sidebar Width Drag-Resize + Far-Left Ribbon 3-Tab Switcher, Active Toggle & Out-of-Flow Hover ──
 export function initLeftSidebarAndRibbonInteractions() {
-  const workspaceEl = document.getElementById("obsidian-workspace");
-  const ribbonEl = document.getElementById("obsidian-ribbon");
-  const sidebarEl = document.getElementById("obsidian-sidebar");
+  const workspaceEl = document.getElementById("ks-workspace");
+  const ribbonEl = document.getElementById("ks-ribbon");
+  const sidebarEl = document.getElementById("ks-sidebar");
   const resizeHandleEl = document.getElementById("sidebar-resize-handle");
 
   let hoverHideTimer: ReturnType<typeof setTimeout> | null = null;
@@ -147,7 +147,7 @@ export function initLeftSidebarAndRibbonInteractions() {
   };
 
   // 1. Dedicated Multi-Tab Sidebar Switcher (`docs` | `entities` | `mutations` | dynamic plugin tabs):
-  //    - Uses event delegation on `#obsidian-ribbon` so dynamically mounted plugin ribbon buttons
+  //    - Uses event delegation on `#ks-ribbon` so dynamically mounted plugin ribbon buttons
   //      automatically inherit repeat-click collapse and collapsed hover-preview (`data-sidebar-hover="true"`).
   if (ribbonEl && ribbonEl.dataset.delegationBound !== "true") {
     ribbonEl.dataset.delegationBound = "true";

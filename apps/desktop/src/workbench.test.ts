@@ -473,6 +473,40 @@ test("expanded drawer leaves the canvas room for its toolbar beside the pinned s
   assert.equal(entrySrc.includes("applyCanvasDrawerWidth(wb.canvasDrawerWidth)"), false);
 });
 
+test("macOS top bar merges with the window title bar: overlay traffic lights, drag region and inset", async () => {
+  const { resolveWindowChrome } = await import("./workbench/core/windowChrome.ts");
+  const mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+  const win = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Edg/131.0";
+
+  // 1. Only the native macOS window overlays its title bar; fullscreen hides the traffic lights
+  assert.equal(resolveWindowChrome({ nativeWindow: true, userAgent: mac, fullscreen: false }), "mac-overlay");
+  assert.equal(resolveWindowChrome({ nativeWindow: true, userAgent: mac, fullscreen: true }), "mac-fullscreen");
+  assert.equal(resolveWindowChrome({ nativeWindow: false, userAgent: mac, fullscreen: false }), "system");
+  assert.equal(resolveWindowChrome({ nativeWindow: true, userAgent: win, fullscreen: false }), "system");
+
+  // 2. The top bar is a deep drag region (buttons and selects keep their clicks) and starts as system chrome
+  assert.ok(INDEX_HTML.includes('<html lang="zh-CN" data-theme="cosmos" class="dark" data-window-chrome="system">'));
+  assert.ok(INDEX_HTML.includes('<header class="ks-topbar" data-topbar-layout="in-flow-grid-centered" data-tauri-drag-region="deep">'));
+
+  // 3. The left track clears the traffic lights only while they show; the grid stays centered on the window
+  assert.match(WORKBENCH_CSS, /\[data-window-chrome="mac-overlay"\] \.topbar-left \{[^}]*padding-left: 72px;/);
+
+  // 4. Host: overlay title bar with hidden title and centered lights on macOS; drag needs two window permissions
+  const shellRs = readFileSync(new URL("../src-tauri/src/desktop_shell.rs", import.meta.url), "utf8");
+  assert.ok(shellRs.includes(".title_bar_style(TitleBarStyle::Overlay)"));
+  assert.ok(shellRs.includes(".hidden_title(true)"));
+  assert.ok(shellRs.includes(".traffic_light_position(LogicalPosition::new("));
+  const capability = JSON.parse(
+    readFileSync(new URL("../src-tauri/capabilities/main-window.json", import.meta.url), "utf8"),
+  ) as { permissions: string[] };
+  assert.deepEqual(capability.permissions, [
+    "allow-dispatch-ipc",
+    "allow-byok-proxy-request",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+  ]);
+});
+
 test("KeystavePiAgentRuntime executes @mariozechner/pi-agent-core TypeBox tools and forks session branches", async () => {
   let activeBranch = "main";
   const upsertedLines: string[] = [];
@@ -1067,7 +1101,7 @@ test("GPU SDF Raymarching Studio Renderer and every built-in theme maintain zero
     await client.setVisualTheme(theme);
     assert.equal(client.getSnapshot().active_theme_id, theme);
   }
-  assert.ok(INDEX_HTML.includes('<html lang="zh-CN" data-theme="cosmos" class="dark">'));
+  assert.ok(INDEX_HTML.includes('<html lang="zh-CN" data-theme="cosmos" class="dark" data-window-chrome="system">'));
   assert.ok(INDEX_HTML.includes('id="theme-dropdown-wrap"'));
   assert.ok(INDEX_HTML.includes('id="theme-cycle-btn"'));
   assert.ok(INDEX_HTML.includes('id="theme-droplist-menu"'));

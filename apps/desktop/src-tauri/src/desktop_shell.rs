@@ -14,6 +14,8 @@ use tauri::webview::Color;
 use tauri::{
     AppHandle, Manager, RunEvent, Runtime, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
+#[cfg(target_os = "macos")]
+use tauri::{LogicalPosition, TitleBarStyle};
 
 use crate::brand_icon_bitmaps;
 use crate::byok_proxy::{self, LlmApi, ProxyResponse};
@@ -28,6 +30,10 @@ const OPEN_MCP_SETTINGS_JS: &str =
     "window.__ksOpenMcpSettingsFromTray && window.__ksOpenMcpSettingsFromTray();";
 #[cfg(target_os = "macos")]
 const APP_ICON_ICNS_BYTES: &[u8] = include_bytes!("../icons/icon.icns");
+/// Close-button origin of the overlaid traffic lights: vertically centered in the HUD's 44px top bar,
+/// which reserves x 18–72px for them (`[data-window-chrome="mac-overlay"] .topbar-left`).
+#[cfg(target_os = "macos")]
+const TRAFFIC_LIGHT_POSITION: (f64, f64) = (18.0, 15.0);
 
 pub struct ShellOptions {
     pub vault_root: PathBuf,
@@ -240,13 +246,24 @@ fn mount_main_window<R: Runtime>(app: &AppHandle<R>, open_mcp_settings: bool) ->
         64,
         64,
     );
-    let window = WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, WebviewUrl::App(page.into()))
+    let builder = WebviewWindowBuilder::new(app, MAIN_WINDOW_LABEL, WebviewUrl::App(page.into()))
         .title(WINDOW_TITLE)
         .inner_size(1440.0, 900.0)
         .min_inner_size(960.0, 600.0)
         .background_color(Color(8, 8, 10, 255))
-        .icon(icon)?
-        .build()?;
+        .icon(icon)?;
+    // macOS: one row instead of a system title bar stacked over the HUD top bar. The title bar
+    // overlays the webview, the HUD top bar is the drag region (`data-tauri-drag-region`) and insets
+    // its left track for the traffic lights (`workbench/core/windowChrome.ts`).
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(LogicalPosition::new(
+            TRAFFIC_LIGHT_POSITION.0,
+            TRAFFIC_LIGHT_POSITION.1,
+        ));
+    let window = builder.build()?;
     window.set_focus()?;
     Ok(())
 }

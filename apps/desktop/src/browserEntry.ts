@@ -23,6 +23,7 @@ import {
   wireWhatIfStepModal,
 } from "./workbench/dock/whatIfControls.ts";
 import { wireMutationDiffControls, wireRawYamlToggle } from "./workbench/drawer/drawerControls.ts";
+import { wireWindowChrome } from "./workbench/core/windowChrome.ts";
 import { syncCanvasDrawerWidth } from "./workbench/drawer/drawerMetrics.ts";
 import { loadRightDrawerStateFromStorage } from "./workbench/drawer/rightDrawer.ts";
 import { initCodeMirrorEditor } from "./workbench/editor/codeMirrorSetup.ts";
@@ -452,6 +453,7 @@ function mountPanels(): void {
 }
 
 function wireHudControls(): void {
+  wireWindowChrome();
   wireSettingsModal();
   wireCanvasThemeSettings();
   wireSidebarMutationToggle();

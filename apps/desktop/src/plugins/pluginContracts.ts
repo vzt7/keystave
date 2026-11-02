@@ -150,7 +150,7 @@ export class DisposableStore implements Disposable {
   }
 }
 
-// ── 1.1 Left Sidebar Extension Contracts (`#obsidian-ribbon` + `#obsidian-sidebar`) ──
+// ── 1.1 Left Sidebar Extension Contracts (`#ks-ribbon` + `#ks-sidebar`) ──
 
 export interface SidebarListItemSpec {
   id: string;
@@ -246,7 +246,7 @@ export interface BottomDockTabExtension {
   onOpen?: () => void;
 }
 
-// ── 1.3 Right Drawer Extension Contracts (`#obsidian-editor-pane`) ──
+// ── 1.3 Right Drawer Extension Contracts (`#ks-editor-pane`) ──
 
 export interface RightDrawerTabExtension {
   /** View ID used in `data-right-view-btn="<id>"`, `data-for="<id>"`, `data-drawer-view="<id>"` */

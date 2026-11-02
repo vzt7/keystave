@@ -387,7 +387,7 @@ export function syncWorkspaceUi() {
     }
   }
 
-  const graphPaneEl = document.getElementById("obsidian-graph-pane");
+  const graphPaneEl = document.getElementById("ks-graph-pane");
   if (graphPaneEl) {
     graphPaneEl.setAttribute("data-canvas-scope", wb.canvasScope);
   }

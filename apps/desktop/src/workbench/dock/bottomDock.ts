@@ -65,7 +65,7 @@ export function applyBottomDockOpenState(action: BottomDockOpenAction) {
       wb.bottomDockOpenState.pinnedByClick ? "true" : "false",
     );
   }
-  const graphPane = document.getElementById("obsidian-graph-pane");
+  const graphPane = document.getElementById("ks-graph-pane");
   if (graphPane) {
     graphPane.setAttribute("data-bottom-dock-open", wb.bottomDockOpenState.isOpen ? "true" : "false");
   }

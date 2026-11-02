@@ -230,8 +230,8 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.equal(client.getSnapshot().scrubber_timestamp, "2026-06-20");
   const html = INDEX_HTML;
 
-  assert.ok(html.includes("obsidian-left-sidebar"));
-  assert.ok(html.includes("obsidian-graph-pane"));
+  assert.ok(html.includes("ks-left-sidebar"));
+  assert.ok(html.includes("ks-graph-pane"));
 
   // 1. Unified 2-Tab Stage Toggle (Spatial Canvas ⇄ Document Editor without AI Assistant tab), brand logo placeholder `Keystave`, left-side sync status chip with spinning MingCute sync icon next to project selector, persistent top-right drawer toggle button, & real-width Content Container drawer
   assert.ok(html.includes('id="brand-logo"'));
@@ -305,8 +305,8 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('id="sidebar-resize-handle"'));
   // Left sidebar is an out-of-flow floating overlay (`position: absolute; left: 44px;`) that never squeezes canvas width
   assert.equal(html.includes("flex: 0 0 var(--sidebar-width"), false);
-  assert.ok(html.includes(".obsidian-workspace[data-sidebar-state=\"pinned\"] .pane-tab-bar"));
-  assert.ok(html.includes(".obsidian-workspace[data-sidebar-state=\"pinned\"] .aeon-scrubber-dock"));
+  assert.ok(html.includes(".ks-workspace[data-sidebar-state=\"pinned\"] .pane-tab-bar"));
+  assert.ok(html.includes(".ks-workspace[data-sidebar-state=\"pinned\"] .aeon-scrubber-dock"));
   assert.ok(html.includes('id="canvas-help-btn"'));
   // Reset-view lives on the zoom readout itself: no separate icon button, no text button.
   assert.ok(html.includes('class="canvas-zoom-readout" id="canvas-zoom-label"'));
@@ -1232,7 +1232,7 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(rState.drawerState, "closed");
   assert.equal(rState.hoverOpen, false);
 
-  // (b) Hovering and clicking inside `#obsidian-editor-pane` locks the drawer open in `temporary` mode by default so mouse leave does not close it, and outside click closes it
+  // (b) Hovering and clicking inside `#ks-editor-pane` locks the drawer open in `temporary` mode by default so mouse leave does not close it, and outside click closes it
   rState = stepRightDrawerState(rState, "hover_enter");
   rState = stepRightDrawerState(rState, "click_inside");
   assert.equal(rState.isOpen, true);

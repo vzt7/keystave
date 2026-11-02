@@ -10,7 +10,7 @@
 - **Standard curves**:
   - Spatial slide / popover: `cubic-bezier(0.22, 1, 0.36, 1)` (`180ms–260ms`)
   - Color / border / chevron fade: `ease` or `cubic-bezier(0.4, 0, 0.2, 1)` (`140ms–160ms`)
-  - Drawer rail slide (`#obsidian-editor-pane`): `transform 240ms cubic-bezier(0.22, 1, 0.36, 1)`
+  - Drawer rail slide (`#ks-editor-pane`): `transform 240ms cubic-bezier(0.22, 1, 0.36, 1)`
   - Camera log-zoom spring: Critically damped 2nd-order ODE ($\zeta = 1.0, \omega_0 = 26\text{ rad/s}$) in [`apps/desktop/src/cameraRig3d.ts`](../../apps/desktop/src/cameraRig3d.ts)
 
 ---
@@ -47,7 +47,7 @@
 - Compute $z_{\text{next}} = e^{u_{\text{next}}}$ first, then derive `panX / panY` from the locked cursor world anchor so the point under the cursor never drifts.
 
 ### 2.5 Homologous `box-shadow` Interpolation
-- Containers that fade shadows in/out (such as `#obsidian-editor-pane`) must keep the exact same 4-shadow structure (2 outer + 2 `inset`) across rest and active states, setting outer shadow `rgba` alpha to `0` at rest. Never transition from/to `box-shadow: none`.
+- Containers that fade shadows in/out (such as `#ks-editor-pane`) must keep the exact same 4-shadow structure (2 outer + 2 `inset`) across rest and active states, setting outer shadow `rgba` alpha to `0` at rest. Never transition from/to `box-shadow: none`.
 
 ### 2.6 2D ⇄ 3D Card-to-Diorama Morph (`stepViewDimensionTransition`, `dimensionMorph.ts`)
 - Switching between `2D` (`2d_workflow`) and `3D` (`3d_iso`, `3d_low`, `3d_west`, `3d_top`) runs a `680ms` (`VIEW_DIMENSION_TRANSITION_SEC`) morph in which every node keeps a continuous screen path. Never cross-dissolve the two layouts directly: 2D cards and 3D sculptures sit at different places, and a plain dissolve shows two unrelated graphs on top of each other.

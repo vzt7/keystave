@@ -432,7 +432,7 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 
 **`node-detail-card`** (canvas-drawn, `canvas/detailCard/*`) — The 2D/3D node detail card, `288px` logical width under the zoom-compensating card scale. Tokens live in `detailCardTokens.ts`: type scale `11px` minimum (`DETAIL_CARD_MIN_FONT_PX`) — header type `12px / 500`, status `12px`, body `13px` on a `20px` line, section titles and meta `11px`, buttons `12px / 500`; ink ladder `{colors.ink}` (prose, labels) → `{colors.body}` (row text) → `{colors.muted}` (status, meta, section titles) → `{colors.muted-soft}` (`+N`); status tones only for `stale` (amber) and `falsified` (rose); hairline dividers `rgba(250, 249, 245, 0.08)`; rows highlight on hover with a `rgba(250, 249, 245, 0.06)` wash; buttons are `26px` tall, `1px` outlined, `6px` radius, with a `5px` status dot; badges are `1px` outlined tags with no tinted fill; icons are `1.5px` stroke glyphs. The plate surface keeps each theme's hue (`detailCardPlateSurface3D`).
 
-**`doc-drawer`** (`#obsidian-editor-pane`) — Right-hand pure document container, drag-resizable `300px–920px` in Canvas mode (`560px` default; `closed` / `peek` are `18px` / `76px` rails) and `100%` width in Preview mode. The left edge carries an `8px` `col-resize` grip whose `2px` pill only surfaces — faded (`opacity: 0.28`) — while the drawer is expanded, brightening on grip hover or during an active width drag.
+**`doc-drawer`** (`#ks-editor-pane`) — Right-hand pure document container, drag-resizable `300px–920px` in Canvas mode (`560px` default; `closed` / `peek` are `18px` / `76px` rails) and `100%` width in Preview mode. The left edge carries an `8px` `col-resize` grip whose `2px` pill only surfaces — faded (`opacity: 0.28`) — while the drawer is expanded, brightening on grip hover or during an active width drag.
 
 **`timeline-dock`** (`#aeon-scrubber-dock`) — Bottom `68px` zero-gradient chronograph ruler dock on `{colors.surface-dark-soft}`.
 
@@ -445,7 +445,7 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 - Use `{component.button-primary}` (warm ivory `#faf9f5` fill with `#141413` ink) for primary modal submit actions so the CTA is unmistakable without relying on neon colors.
 - Keep UI chrome quiet and neutral; express document-tier semantics (`case` vs `source`) through `5px–6px` indicator dots (`{colors.success}` vs `{colors.accent-indigo}`).
 - Embed path prefixes (`cases/`, `sources/`) and extensions (`.md`) inside `{component.input-affix-group}` so users see the exact disk path inline where they type.
-- Keep `#obsidian-editor-pane` width in the `--drawer-w` custom property with **no `width` transition**: opening, closing, and rail-peeking the drawer must never animate a Markdown re-wrap, and only a deliberate width drag may re-wrap text live.
+- Keep `#ks-editor-pane` width in the `--drawer-w` custom property with **no `width` transition**: opening, closing, and rail-peeking the drawer must never animate a Markdown re-wrap, and only a deliberate width drag may re-wrap text live.
 - Keep the CodeMirror gutter opaque with `var(--bg-drawer)` (never `transparent`): it is a sticky, `z-index: 200` column that horizontally scrolled lines pass beneath. It must also run flush against the drawer's left border (`padding-left: 0` on `.cm-scroller`, `.drawer-view-doc { inset: 0 }`), because any strip left of the gutter keeps showing scrolled lines.
 - Give every floating panel a way out: `Esc`, a canvas background click, a click on the expanded left drag grip, and `Cmd+K` / `⌘J` toggles collapse the drawer to its `peek` rail instead of leaving it stuck open.
 
@@ -476,8 +476,8 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 - `{component.text-input}` and `{component.input-affix-group}` are `36px` tall.
 
 ### Collapsing Strategy
-- Left sidebar (`#obsidian-sidebar`) collapses into the `38px` icon ribbon (`#obsidian-ribbon`) and peeks out-of-flow on ribbon hover without resizing the central canvas.
-- Right document drawer (`#obsidian-editor-pane`) translates horizontally via GPU `translateX(...)` across `closed` (`18px`) and `peek` (`76px`) rail states, and shows the dragged `--drawer-w` width (`560px` default, `300px–920px`) when expanded. Dragging a rail past `360px` expands it live; dragging an expanded drawer below `300px` (and `48px` for the deep `closed` rail) collapses it live — no separate "apply" step.
+- Left sidebar (`#ks-sidebar`) collapses into the `38px` icon ribbon (`#ks-ribbon`) and peeks out-of-flow on ribbon hover without resizing the central canvas.
+- Right document drawer (`#ks-editor-pane`) translates horizontally via GPU `translateX(...)` across `closed` (`18px`) and `peek` (`76px`) rail states, and shows the dragged `--drawer-w` width (`560px` default, `300px–920px`) when expanded. Dragging a rail past `360px` expands it live; dragging an expanded drawer below `300px` (and `48px` for the deep `closed` rail) collapses it live — no separate "apply" step.
 
 ## Iteration Guide
 

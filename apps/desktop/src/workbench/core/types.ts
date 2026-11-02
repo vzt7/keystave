@@ -151,7 +151,7 @@ export type ViewPresetId = "2d_workflow" | "3d_iso" | "3d_low" | "3d_west" | "3d
 export type EdgeIntensityMode = "focus_reactive" | "minimal" | "full";
 export type TerritoryPaddingMode = "spacious" | "standard" | "compact";
 
-// ── Resizable & Collapsible Left Document Sidebar (`#obsidian-sidebar` & `#obsidian-ribbon`) ──
+// ── Resizable & Collapsible Left Document Sidebar (`#ks-sidebar` & `#ks-ribbon`) ──
 export type SidebarTabId = "docs" | "entities" | "mutations" | (string & {});
 export type CanvasDocScopeMode = "project" | "file";
 

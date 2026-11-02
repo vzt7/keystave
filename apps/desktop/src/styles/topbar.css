@@ -31,11 +31,11 @@
     overflow: hidden;
   }
   /* macOS window: the title bar overlays the top bar (`desktop_shell.rs`), so the left track clears the
-   * traffic lights (x 18–78px) and leaves a 16px gap before the wordmark (12px bar padding + 82px).
+   * traffic lights (x 18–78px) and leaves a 24px gap before the wordmark (12px bar padding + 90px).
    * Padding inside the track keeps both tracks equal, so the stage toggle stays centered on the window.
    * Fullscreen (`mac-fullscreen`) hides the lights and drops the inset. */
   [data-window-chrome="mac-overlay"] .topbar-left {
-    padding-left: 82px;
+    padding-left: 90px;
   }
   .topbar-left .ks-custom-select.ks-cs-inline,
   .topbar-left select.ks-select {

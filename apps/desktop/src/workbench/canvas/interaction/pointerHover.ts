@@ -2,6 +2,7 @@
 import { applySwimlaneDragDelta } from "../../../diffAndWhatIf.ts";
 import { cleanNodeIdOf } from "../../core/dom.ts";
 import { wb } from "../../core/state.ts";
+import { leftSidebarVisibleWidth } from "../../drawer/drawerMetrics.ts";
 import { applyTerritoryDragDelta, getCustomNodePosKey } from "../customPositions.ts";
 import { getVisibleCanvasCenterX } from "../sceneBounds.ts";
 import {
@@ -174,7 +175,8 @@ export function wireCanvasMouseMove(
         pointer.dragStartY = e.clientY;
         // Lock 3D orbit pivot at start of gesture: prioritize selected node if visible, else viewport center
         if (wb.activeViewMode === "3d") {
-          const visCenterX = getVisibleCanvasCenterX(rect.width);
+          const leftInset = leftSidebarVisibleWidth(rect.width);
+          const visCenterX = getVisibleCanvasCenterX(rect.width, leftInset);
           const visCenterY = rect.height * 0.48;
           let lockedToSelected = false;
           if (wb.focusedNodeId) {
@@ -188,7 +190,12 @@ export function wireCanvasMouseMove(
               );
               const sx = proj.x * wb.zoom + wb.panX;
               const sy = proj.y * wb.zoom + wb.panY;
-              if (sx >= 40 && sx <= rect.width - 40 && sy >= 40 && sy <= rect.height - 40) {
+              if (
+                sx >= leftInset + 40 &&
+                sx <= rect.width - 40 &&
+                sy >= 40 &&
+                sy <= rect.height - 40
+              ) {
                 wb.orbitPivotLock = {
                   wx: focusBox.nodeWx,
                   wy: focusBox.nodeWy,

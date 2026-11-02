@@ -5721,6 +5721,30 @@ test("Deterministic settled-viewport fit-framing and Parallel Deduction (what-if
       bottomDockInset: 68,
     });
 
+    // When both floating Left Sidebar (`248px`) and Right Drawer (`560px`) are expanded on a `1440px` stage,
+    // unobstructed horizontal span is `[248 .. 880]` (`632px` wide) with visual center at `248 + 316 = 564`.
+    setHeadlessTestSnapshot(syntheticSnap, {
+      sidebarExpanded: true,
+      sidebarWidth: 248,
+      drawerExpanded: true,
+      drawerWidth: 560,
+      bottomDockOpen: true,
+    });
+    const bothDrawersOpenMetrics = resolveSettledCanvasViewportMetrics(
+      undefined,
+      800,
+      undefined,
+      1440,
+    );
+    assert.deepEqual(bothDrawersOpenMetrics, {
+      width: 880,
+      height: 800,
+      unobstructedHeight: 732,
+      centerX: 564,
+      centerY: 366,
+      bottomDockInset: 68,
+    });
+
     // 5. Dense multi-territory `resetCameraViewAndFit` adaptively zooms out (< 0.92) so all 5 cases fit on screen
     for (const mode of ["2d", "3d"] as const) {
       setHeadlessTestSnapshot(syntheticSnap, {
@@ -5922,6 +5946,83 @@ test("Deterministic settled-viewport fit-framing and Parallel Deduction (what-if
       assert.ok(sx >= 30 && sx <= 1280 - 30, `Entity node ${key} sx=${sx} inside viewport`);
       assert.ok(sy >= 30 && sy <= 800 - 30, `Entity node ${key} sy=${sy} inside viewport`);
     }
+
+    // 11. Simultaneous Left Sidebar (`248px`) + Right Drawer (`560px`) + Bottom Dock (`68px`) framing:
+    //     `resetCameraViewAndFit`, `centerCameraOnTerritory`, `centerCameraOnNode`, and `focusEntityThreadOnCanvas`
+    //     keep 100% of focused targets strictly inside the unobstructed `[248..880] × [0..732]` viewport.
+    setHeadlessTestSnapshot(mainSnap, {
+      sidebarExpanded: true,
+      sidebarWidth: 248,
+      drawerExpanded: true,
+      drawerWidth: 560,
+      bottomDockOpen: true,
+      viewMode: "2d",
+      canvasScopeMode: "project",
+      showAllWhatIf: false,
+    });
+
+    const bothOpenSceneBounds = computeSceneTargetWorldBounds("2d", -0.14, 0.72, 880 / 732);
+    const bothOpenFitAll = resetCameraViewAndFit(false, undefined, 800, true, 1440);
+    assert.ok(
+      bothOpenSceneBounds.minX * bothOpenFitAll.targetZoom + bothOpenFitAll.targetPanX >= 248 + 30,
+      "Scene left edge clears floating 248px left sidebar",
+    );
+    assert.ok(
+      bothOpenSceneBounds.maxX * bothOpenFitAll.targetZoom + bothOpenFitAll.targetPanX <= 880 - 30,
+      "Scene right edge clears expanded 560px right drawer",
+    );
+
+    const bothOpenNodeCam = centerCameraOnNode("#f-beta-1", {
+      overrideStageWidth: 1440,
+      overrideViewportH: 800,
+      bottomDockOpen: true,
+    });
+    assert.ok(bothOpenNodeCam);
+    const bothOpenNodeScreenX =
+      (betaTerr.originX + fBetaOff.dx + 114) * bothOpenNodeCam.targetZoom +
+      bothOpenNodeCam.targetPanX;
+    const bothOpenNodeScreenY =
+      (betaTerr.originY + fBetaOff.dy + 41) * bothOpenNodeCam.targetZoom +
+      bothOpenNodeCam.targetPanY;
+    assert.ok(
+      Math.abs(bothOpenNodeScreenX - 564) <= 1,
+      `Node centered horizontally at unobstructed midpoint 564, got ${bothOpenNodeScreenX}`,
+    );
+    assert.ok(
+      Math.abs(bothOpenNodeScreenY - 366) <= 1,
+      `Node centered vertically at unobstructed midpoint 366, got ${bothOpenNodeScreenY}`,
+    );
+
+    // Narrow unobstructed gap between wide Left Sidebar (`320px`) and Right Drawer (`520px`) on `1060px` stage (`220px` gap)
+    // adaptively caps `centerCameraOnNode` zoom so the 228px node card never clips under either drawer.
+    setHeadlessTestSnapshot(mainSnap, {
+      sidebarExpanded: true,
+      sidebarWidth: 320,
+      drawerExpanded: true,
+      drawerWidth: 520,
+      bottomDockOpen: false,
+      viewMode: "2d",
+    });
+    applyPersistedCanvasViewportState({ zoom: 1.25, panX: 0, panY: 0, viewMode: "2d" });
+    const narrowGapNodeCam = centerCameraOnNode("#f-beta-1", {
+      overrideStageWidth: 1060,
+      overrideViewportH: 800,
+      bottomDockOpen: false,
+    });
+    assert.ok(narrowGapNodeCam);
+    const cardLeftScreenX =
+      (betaTerr.originX + fBetaOff.dx) * narrowGapNodeCam.targetZoom + narrowGapNodeCam.targetPanX;
+    const cardRightScreenX =
+      (betaTerr.originX + fBetaOff.dx + 228) * narrowGapNodeCam.targetZoom +
+      narrowGapNodeCam.targetPanX;
+    assert.ok(
+      cardLeftScreenX >= 320,
+      `Focused node left edge (${cardLeftScreenX}) stays >= 320px left sidebar`,
+    );
+    assert.ok(
+      cardRightScreenX <= 540,
+      `Focused node right edge (${cardRightScreenX}) stays <= 540px right drawer boundary`,
+    );
   } finally {
     setHeadlessTestSnapshot(null, {
       clearPersistedProjectId: "proj-whatif-framing",

@@ -5,8 +5,6 @@ import { wb } from "../core/state.ts";
 import type { SidebarTabId } from "../core/types.ts";
 import { syncStageToggleButtons } from "../drawer/rightDrawer.ts";
 
-let sidebarWidthPx = SIDEBAR_DEFAULT_WIDTH;
-let sidebarHoverOpen = false;
 let isResizingSidebar = false;
 
 function saveSidebarStateToStorage() {
@@ -15,7 +13,7 @@ function saveSidebarStateToStorage() {
     window.localStorage.setItem(
       SIDEBAR_STORAGE_KEY,
       JSON.stringify({
-        widthPx: sidebarWidthPx,
+        widthPx: wb.sidebarWidth,
         pinnedOpen: wb.sidebarPinnedOpen,
         activeTab: wb.activeSidebarTab,
       }),
@@ -74,7 +72,7 @@ export function setActiveSidebarTab(tab: SidebarTabId, persist = true) {
 
 export function setSidebarWidth(widthPx: number, persist = true) {
   const clamped = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.round(widthPx)));
-  sidebarWidthPx = clamped;
+  wb.sidebarWidth = clamped;
   const workspaceEl = document.getElementById("ks-workspace");
   if (workspaceEl) {
     workspaceEl.style.setProperty("--sidebar-width", `${clamped}px`);
@@ -90,7 +88,7 @@ export function setSidebarPinnedState(pinned: boolean, persist = true) {
   if (workspaceEl) {
     workspaceEl.setAttribute("data-sidebar-state", pinned ? "pinned" : "collapsed");
     if (pinned) {
-      sidebarHoverOpen = false;
+      wb.sidebarHoverOpen = false;
       workspaceEl.setAttribute("data-sidebar-hover", "false");
     }
   }
@@ -106,10 +104,10 @@ export function setSidebarPinnedState(pinned: boolean, persist = true) {
 
 export function setSidebarHoverState(hovered: boolean) {
   if (wb.sidebarPinnedOpen) {
-    sidebarHoverOpen = false;
+    wb.sidebarHoverOpen = false;
     return;
   }
-  sidebarHoverOpen = hovered;
+  wb.sidebarHoverOpen = hovered;
   const workspaceEl = document.getElementById("ks-workspace");
   if (workspaceEl) {
     workspaceEl.setAttribute("data-sidebar-hover", hovered ? "true" : "false");
@@ -217,7 +215,7 @@ export function initLeftSidebarAndRibbonInteractions() {
   // 2. Drag-resize left sidebar width within [180px, 420px]
   if (resizeHandleEl && workspaceEl && sidebarEl) {
     let startClientX = 0;
-    let startWidth = sidebarWidthPx;
+    let startWidth = wb.sidebarWidth;
 
     resizeHandleEl.addEventListener("mousedown", (ev) => {
       if (ev.button !== 0) return;
@@ -225,7 +223,7 @@ export function initLeftSidebarAndRibbonInteractions() {
       ev.stopPropagation();
       isResizingSidebar = true;
       startClientX = ev.clientX;
-      startWidth = sidebarEl.getBoundingClientRect().width || sidebarWidthPx;
+      startWidth = sidebarEl.getBoundingClientRect().width || wb.sidebarWidth;
       workspaceEl.setAttribute("data-sidebar-resizing", "true");
       document.body.classList.add("ks-drawer-resizing");
     });

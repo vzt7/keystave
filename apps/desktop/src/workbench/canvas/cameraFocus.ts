@@ -53,6 +53,7 @@ function applyCameraBoundsFocus(
     overrideViewportH?: number;
     bottomDockOpen?: boolean;
     overrideStageWidth?: number;
+    leftSidebarOpen?: boolean;
   },
 ): { targetPanX: number; targetPanY: number; targetZoom: number } {
   // Disable cursor-anchor zoom pivoting and orbit-delta pan shifting during programmatic framing
@@ -68,9 +69,12 @@ function applyCameraBoundsFocus(
     options?.overrideViewportH,
     options?.bottomDockOpen,
     options?.overrideStageWidth,
+    options?.leftSidebarOpen,
   );
 
   if (vp.width > 0 && vp.height > 0) {
+    const leftInset = Math.max(0, Math.round(vp.centerX * 2 - vp.width));
+    const unobstructedW = Math.max(80, vp.width - leftInset);
     if (options?.fitZoom !== false) {
       const fitted = computeFitCameraTargetForBounds(bounds, vp.width, vp.height, {
         minZoom: options?.minZoom ?? 0.1,
@@ -78,15 +82,26 @@ function applyCameraBoundsFocus(
         padX: options?.padX ?? 36,
         padY: options?.padY ?? 36,
         bottomDockInset: vp.bottomDockInset,
+        leftSidebarInset: leftInset,
       });
       wb.targetZoom = fitted.targetZoom;
       wb.targetPanX = fitted.targetPanX;
       wb.targetPanY = fitted.targetPanY;
     } else {
-      const desiredZoom =
+      let desiredZoom =
         typeof options?.fixedZoom === "number"
           ? options.fixedZoom
           : Math.max(options?.minZoom ?? 0.1, Math.min(options?.maxZoom ?? 2.1, wb.targetZoom));
+      if (typeof options?.fixedZoom !== "number") {
+        const padX = Math.min(options?.padX ?? 24, unobstructedW * 0.12);
+        const padY = Math.min(options?.padY ?? 24, vp.unobstructedHeight * 0.12);
+        const availW = Math.max(64, unobstructedW - padX * 2);
+        const availH = Math.max(64, vp.unobstructedHeight - padY * 2);
+        const boxW = Math.max(1, bounds.maxX - bounds.minX);
+        const boxH = Math.max(1, bounds.maxY - bounds.minY);
+        const maxContainZoom = Math.min(availW / boxW, availH / boxH);
+        desiredZoom = Math.min(desiredZoom, maxContainZoom);
+      }
       wb.targetZoom = Math.round(Math.max(0.1, Math.min(2.1, desiredZoom)) * 10000) / 10000;
       wb.targetPanX = Math.round(vp.centerX - bounds.centerX * wb.targetZoom);
       wb.targetPanY = Math.round(vp.centerY - bounds.centerY * wb.targetZoom);
@@ -94,7 +109,7 @@ function applyCameraBoundsFocus(
 
     // Clamp extreme off-screen starting glide radius so the target immediately enters view smoothly
     const dist = Math.hypot(wb.panX - wb.targetPanX, wb.panY - wb.targetPanY);
-    const maxGlide = Math.max(540, Math.hypot(vp.width, vp.unobstructedHeight) * 0.58);
+    const maxGlide = Math.max(540, Math.hypot(unobstructedW, vp.unobstructedHeight) * 0.58);
     if (dist > maxGlide) {
       const scale = maxGlide / dist;
       wb.panX = wb.targetPanX + (wb.panX - wb.targetPanX) * scale;
@@ -126,6 +141,7 @@ export function resetCameraViewAndFit(
   overrideViewportH?: number,
   bottomDockOpenOverride?: boolean,
   overrideStageWidth?: number,
+  leftSidebarOpenOverride?: boolean,
 ): { targetPanX: number; targetPanY: number; targetZoom: number } {
   if (resetOrbit && wb.activeViewMode === "3d") {
     wb.activeViewPreset = "3d_iso";
@@ -141,6 +157,7 @@ export function resetCameraViewAndFit(
     overrideViewportH,
     bottomDockOpenOverride,
     overrideStageWidth,
+    leftSidebarOpenOverride,
   );
   const aspect =
     vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
@@ -161,6 +178,7 @@ export function resetCameraViewAndFit(
     overrideViewportH,
     bottomDockOpen: bottomDockOpenOverride,
     overrideStageWidth,
+    leftSidebarOpen: leftSidebarOpenOverride,
   });
 }
 
@@ -172,13 +190,18 @@ export function centerCameraOnTerritory(
     overrideViewportH?: number;
     bottomDockOpen?: boolean;
     overrideStageWidth?: number;
+    leftSidebarOpen?: boolean;
   },
 ): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
+  if (wb.activeStageMode === "preview" && typeof document !== "undefined") {
+    expandRightDrawer({ exitPreviewToCanvas: true });
+  }
   const vp = resolveSettledCanvasViewportMetrics(
     options?.overrideViewportW,
     options?.overrideViewportH,
     options?.bottomDockOpen,
     options?.overrideStageWidth,
+    options?.leftSidebarOpen,
   );
   const aspect =
     vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
@@ -191,8 +214,16 @@ export function centerCameraOnTerritory(
 
   let targetBounds = geom?.territories.get(caseId)?.projectedBounds ?? null;
   if (!targetBounds && geom) {
+    const cleanCaseId = caseId
+      .replace(/\.(md|markdown)$/i, "")
+      .replace(/^(cases|principles)\//, "");
     const matched = Array.from(geom.territories.values()).find(
-      (entry) => entry.info.case_id === caseId || entry.info.rel_path === `cases/${caseId}.md`,
+      (entry) =>
+        entry.info.case_id === caseId ||
+        entry.info.case_id === cleanCaseId ||
+        entry.info.rel_path === caseId ||
+        entry.info.rel_path === `cases/${cleanCaseId}.md` ||
+        entry.info.rel_path === `principles/${cleanCaseId}.md`,
     );
     if (matched) targetBounds = matched.projectedBounds;
   }
@@ -221,6 +252,7 @@ export function centerCameraOnTerritory(
     overrideViewportH: options?.overrideViewportH,
     bottomDockOpen: options?.bottomDockOpen,
     overrideStageWidth: options?.overrideStageWidth,
+    leftSidebarOpen: options?.leftSidebarOpen,
   });
 }
 
@@ -233,14 +265,19 @@ export function centerCameraOnNode(
     overrideViewportH?: number;
     bottomDockOpen?: boolean;
     overrideStageWidth?: number;
+    leftSidebarOpen?: boolean;
   },
 ): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
+  if (wb.activeStageMode === "preview" && typeof document !== "undefined") {
+    expandRightDrawer({ exitPreviewToCanvas: true });
+  }
   const cleanId = nodeId.replace(/^#/, "");
   const vp = resolveSettledCanvasViewportMetrics(
     options?.overrideViewportW,
     options?.overrideViewportH,
     options?.bottomDockOpen,
     options?.overrideStageWidth,
+    options?.leftSidebarOpen,
   );
   const aspect =
     vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
@@ -311,6 +348,7 @@ export function centerCameraOnNode(
     overrideViewportH: options?.overrideViewportH,
     bottomDockOpen: options?.bottomDockOpen,
     overrideStageWidth: options?.overrideStageWidth,
+    leftSidebarOpen: options?.leftSidebarOpen,
   });
 }
 
@@ -335,6 +373,7 @@ export function focusWhatIfScenarioOnCanvas(
     overrideViewportH?: number;
     bottomDockOpen?: boolean;
     overrideStageWidth?: number;
+    leftSidebarOpen?: boolean;
   },
 ): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
   if (!wb.SNAP || !wb.SNAP.scene) return null;
@@ -347,6 +386,7 @@ export function focusWhatIfScenarioOnCanvas(
     options?.overrideViewportH,
     options?.bottomDockOpen,
     options?.overrideStageWidth,
+    options?.leftSidebarOpen,
   );
   const aspect =
     vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
@@ -430,6 +470,7 @@ export function focusWhatIfScenarioOnCanvas(
         options?.overrideViewportH,
         options?.bottomDockOpen,
         options?.overrideStageWidth,
+        options?.leftSidebarOpen,
       );
     }
 
@@ -451,6 +492,7 @@ export function focusWhatIfScenarioOnCanvas(
       overrideViewportH: options?.overrideViewportH,
       bottomDockOpen: options?.bottomDockOpen,
       overrideStageWidth: options?.overrideStageWidth,
+      leftSidebarOpen: options?.leftSidebarOpen,
     });
   }
 
@@ -510,6 +552,7 @@ export function focusWhatIfScenarioOnCanvas(
         options?.overrideViewportH,
         options?.bottomDockOpen,
         options?.overrideStageWidth,
+        options?.leftSidebarOpen,
       );
     }
 
@@ -531,6 +574,7 @@ export function focusWhatIfScenarioOnCanvas(
       overrideViewportH: options?.overrideViewportH,
       bottomDockOpen: options?.bottomDockOpen,
       overrideStageWidth: options?.overrideStageWidth,
+      leftSidebarOpen: options?.leftSidebarOpen,
     });
   }
 
@@ -560,6 +604,7 @@ export function focusWhatIfScenarioOnCanvas(
     options?.overrideViewportH,
     options?.bottomDockOpen,
     options?.overrideStageWidth,
+    options?.leftSidebarOpen,
   );
 }
 
@@ -570,16 +615,21 @@ export function focusEntityThreadOnCanvas(
     overrideViewportH?: number;
     bottomDockOpen?: boolean;
     overrideStageWidth?: number;
+    leftSidebarOpen?: boolean;
   },
 ): { targetPanX: number; targetPanY: number; targetZoom: number } | null {
   const cleanEntity = entityName.replace(/^@/, "").trim();
   if (!cleanEntity || !wb.SNAP || !wb.SNAP.scene) return null;
+  if (wb.activeStageMode === "preview" && typeof document !== "undefined") {
+    expandRightDrawer({ exitPreviewToCanvas: true });
+  }
 
   const vp = resolveSettledCanvasViewportMetrics(
     options?.overrideViewportW,
     options?.overrideViewportH,
     options?.bottomDockOpen,
     options?.overrideStageWidth,
+    options?.leftSidebarOpen,
   );
   const aspect =
     vp.width > 0 && vp.unobstructedHeight > 0 ? vp.width / Math.max(1, vp.unobstructedHeight) : 16 / 9;
@@ -641,5 +691,6 @@ export function focusEntityThreadOnCanvas(
     overrideViewportH: options?.overrideViewportH,
     bottomDockOpen: options?.bottomDockOpen,
     overrideStageWidth: options?.overrideStageWidth,
+    leftSidebarOpen: options?.leftSidebarOpen,
   });
 }

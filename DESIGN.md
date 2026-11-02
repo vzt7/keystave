@@ -356,7 +356,7 @@ Information density in a workbench comes from eliminating redundant boxes, not f
 |---|---|---|
 | Void Floor (`Z0`) | `{colors.canvas}` (`#08080a`) — flat | Spatial 2D/2.5D/3D graph canvas and chronograph ruler well |
 | Recessed Well (`Z-1`) | `{colors.surface-input}` (`#0d0d0c`) + `1px` `{colors.hairline}` | Text inputs, inline path affix wells, segmented control tracks |
-| Docked Chrome (`Z1`) | `{colors.surface-dark-soft}` (`#0f0f0e`) + `1px` `{colors.hairline}` | Left sidebar, top bar (on macOS also the window title bar: the traffic lights sit centered in its left `78px`, and the wordmark starts at `102px`), right document drawer (`560px` default, drag-resizable `300px–920px`), timeline dock |
+| Docked Chrome (`Z1`) | `{colors.surface-dark-soft}` (`#0f0f0e`) + `1px` `{colors.hairline}` | Left sidebar, top bar (on macOS also the window title bar: the traffic lights sit centered in its left `78px`, and the wordmark starts at `96px`), right document drawer (`560px` default, drag-resizable `300px–920px`), timeline dock |
 | Active Pill (`Z2`) | `{colors.surface-card}` (`#242320`) + `0 2px 6px rgba(0,0,0,0.35)` | Active segmented tab, selected file tree row |
 | Floating Modal (`Z3`) | `{colors.surface-dark-elevated}` (`#1c1b19`) + `backdrop-filter: blur(10px)` scrim + `0 32px 72px rgba(0,0,0,0.78)` + `inset 0 1px 0 rgba(255,255,255,0.06)` | Creation dialogs, settings modal, command popovers |
 

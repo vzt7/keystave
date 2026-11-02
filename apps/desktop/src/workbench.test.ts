@@ -487,9 +487,9 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
   assert.ok(INDEX_HTML.includes('<html lang="zh-CN" data-theme="cosmos" class="dark" data-window-chrome="system">'));
   assert.ok(INDEX_HTML.includes('<header class="ks-topbar" data-topbar-layout="in-flow-grid-centered" data-tauri-drag-region="deep">'));
 
-  // 3. The left track clears the traffic lights (green button ends at x 78px) with a 24px gap before the
-  //    wordmark (12px bar padding + 90px); the grid stays centered on the window
-  assert.match(WORKBENCH_CSS, /\[data-window-chrome="mac-overlay"\] \.topbar-left \{[^}]*padding-left: 90px;/);
+  // 3. The left track clears the traffic lights (green button ends at x 78px) with an 18px gap before the
+  //    wordmark (12px bar padding + 84px); the grid stays centered on the window
+  assert.match(WORKBENCH_CSS, /\[data-window-chrome="mac-overlay"\] \.topbar-left \{[^}]*padding-left: 84px;/);
 
   // 4. Host: overlay title bar with hidden title and centered lights on macOS; drag needs two window permissions
   const shellRs = readFileSync(new URL("../src-tauri/src/desktop_shell.rs", import.meta.url), "utf8");

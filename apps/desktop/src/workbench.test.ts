@@ -43,9 +43,17 @@ import {
 import { isByokReady, resolveByokApiKeyPlaceholder } from "./workbench/settings/byokModel.ts";
 import { isLightweightMcpMode } from "./workbench/tray/trayModel.ts";
 
-// The HUD markup Tauri serves. Markup tests assert against it directly; attributes the runtime
-// derives from a snapshot are tested through the pure functions that derive them.
+// The HUD markup and modular CSS Tauri serves. Markup tests assert against `index.html` directly;
+// CSS tests assert against `src/styles/*.css`; attributes the runtime derives from a snapshot are
+// tested through the pure functions that derive them.
 const INDEX_HTML = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const WORKBENCH_CSS = readFileSync(new URL("./styles/index.css", import.meta.url), "utf8")
+  .split("\n")
+  .flatMap((line) => {
+    const m = /^@import\s+"\.\/([^"]+)";/.exec(line.trim());
+    return m ? [readFileSync(new URL(`./styles/${m[1]}`, import.meta.url), "utf8")] : [];
+  })
+  .join("\n");
 
 test("Obsidian 1.5+ Properties parser splits YAML frontmatter and reassembles losslessly", () => {
   const sampleMd = [
@@ -230,6 +238,7 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.equal(client.getSnapshot().scrubber_timestamp, "2026-06-20");
   const html = INDEX_HTML;
 
+  assert.ok(html.includes('href="/workbench-bundle.css"'));
   assert.ok(html.includes("ks-left-sidebar"));
   assert.ok(html.includes("ks-graph-pane"));
 
@@ -304,9 +313,9 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('class="drawer-seg-slider"'));
   assert.ok(html.includes('id="sidebar-resize-handle"'));
   // Left sidebar is an out-of-flow floating overlay (`position: absolute; left: 44px;`) that never squeezes canvas width
-  assert.equal(html.includes("flex: 0 0 var(--sidebar-width"), false);
-  assert.ok(html.includes(".ks-workspace[data-sidebar-state=\"pinned\"] .pane-tab-bar"));
-  assert.ok(html.includes(".ks-workspace[data-sidebar-state=\"pinned\"] .aeon-scrubber-dock"));
+  assert.equal(WORKBENCH_CSS.includes("flex: 0 0 var(--sidebar-width"), false);
+  assert.ok(WORKBENCH_CSS.includes(".ks-workspace[data-sidebar-state=\"pinned\"] .pane-tab-bar"));
+  assert.ok(WORKBENCH_CSS.includes(".ks-workspace[data-sidebar-state=\"pinned\"] .aeon-scrubber-dock"));
   assert.ok(html.includes('id="canvas-help-btn"'));
   // Reset-view lives on the zoom readout itself: no separate icon button, no text button.
   assert.ok(html.includes('class="canvas-zoom-readout" id="canvas-zoom-label"'));
@@ -393,7 +402,7 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   // `border-left` rule in the stylesheet is the CodeMirror caret.
   assert.equal(/style="[^"]*border-left/.test(html), false);
   const thickLeftBorderSelectors = Array.from(
-    html.matchAll(/([^{}]+)\{[^}]*border-left:\s*[2-9]px[^}]*\}/g),
+    WORKBENCH_CSS.matchAll(/([^{}]+)\{[^}]*border-left:\s*[2-9]px[^}]*\}/g),
     (m) => m[1].trim().replace(/\s+/g, " "),
   );
   assert.deepEqual(thickLeftBorderSelectors, [".cm-cursor, .cm-dropCursor"]);
@@ -3333,8 +3342,8 @@ test("i18n dictionary covers every data-i18n* attribute and t()/tf() key without
 
   // CodeMirror 6 editor enables drawSelection blinking caret and text cursor styling
   assert.ok(browserTs.includes("drawSelection({ cursorBlinkRate: 530 })"));
-  assert.ok(mainRs.includes("caret-color: #FAF9F5 !important;"));
-  assert.ok(mainRs.includes("cursor: text !important;"));
+  assert.ok(WORKBENCH_CSS.includes("caret-color: #FAF9F5 !important;"));
+  assert.ok(WORKBENCH_CSS.includes("cursor: text !important;"));
 
   // Sidebar document groups order: cases -> principles -> sources
   const casesIdx = browserTs.indexOf('t("sidebar.groupCases")');
@@ -6288,10 +6297,10 @@ test("3D What-If swimlane planar title tilt (Z = 1.2), 0.00px affine hit-testing
   ]) {
     assert.ok(mainRs.includes(requiredToken), `index.html must include ${requiredToken}`);
   }
-  const sandboxCssStart = mainRs.indexOf(".doc-whatif-sandbox-bar {");
-  const sandboxCssEnd = mainRs.indexOf(".whatif-step-branch-context {");
+  const sandboxCssStart = WORKBENCH_CSS.indexOf(".doc-whatif-sandbox-bar {");
+  const sandboxCssEnd = WORKBENCH_CSS.indexOf(".whatif-step-branch-context {");
   assert.ok(sandboxCssStart > 0 && sandboxCssEnd > sandboxCssStart);
-  const sandboxCssSlice = mainRs.slice(sandboxCssStart, sandboxCssEnd + 400);
+  const sandboxCssSlice = WORKBENCH_CSS.slice(sandboxCssStart, sandboxCssEnd + 400);
   assert.equal(/border-left/i.test(sandboxCssSlice), false);
 });
 

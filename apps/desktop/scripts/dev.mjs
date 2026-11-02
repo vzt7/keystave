@@ -14,6 +14,7 @@ const __dirname = path.dirname(__filename);
 const DESKTOP_DIR = path.resolve(__dirname, "..");
 const REPO_ROOT = path.resolve(DESKTOP_DIR, "../..");
 const BUNDLE_OUTFILE = path.join(DESKTOP_DIR, "dist/workbench-bundle.js");
+const CSS_BUNDLE_OUTFILE = path.join(DESKTOP_DIR, "dist/workbench-bundle.css");
 const ROOT_CARGO_TOML = path.join(REPO_ROOT, "Cargo.toml");
 
 const IGNORED_PATH_SEGMENTS = new Set([
@@ -238,6 +239,7 @@ function waitForTcpReady(port, timeoutMs = 2500) {
 
 const DEV_CONTENT_TYPES = {
   ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
   ".png": "image/png",
   ".ico": "image/x-icon",
@@ -398,7 +400,7 @@ async function runDevSupervisor() {
         }
         frontendBuildInFlight = null;
 
-        const nextHash = computeFileHashOrSentinel(BUNDLE_OUTFILE);
+        const nextHash = `${computeFileHashOrSentinel(BUNDLE_OUTFILE) ?? ""}:${computeFileHashOrSentinel(CSS_BUNDLE_OUTFILE) ?? ""}`;
         if (isInitialFrontendBuild) {
           isInitialFrontendBuild = false;
           lastBundleHash = nextHash;
@@ -420,7 +422,10 @@ async function runDevSupervisor() {
 
   esbuildCtx = await esbuild.context({
     absWorkingDir: DESKTOP_DIR,
-    entryPoints: ["./src/browserEntry.ts"],
+    entryPoints: [
+      { in: "./src/browserEntry.ts", out: "workbench-bundle" },
+      { in: "./src/styles/index.css", out: "workbench-bundle" },
+    ],
     bundle: true,
     format: "iife",
     target: "es2022",
@@ -428,7 +433,7 @@ async function runDevSupervisor() {
     alias: {
       "@mariozechner/pi-ai": "./src/piAiBrowserShim.ts",
     },
-    outfile: "./dist/workbench-bundle.js",
+    outdir: "./dist",
     plugins: [hmrPlugin],
   });
 

@@ -1,0 +1,1076 @@
+  /* ── Redesigned Settings Modal: Flat Hairline Architecture + 2-Scope BYOK Router ── */
+  .ks-sr-only {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px !important;
+    padding: 0 !important;
+    margin: -1px !important;
+    overflow: hidden !important;
+    clip: rect(0, 0, 0, 0) !important;
+    white-space: nowrap !important;
+    border: 0 !important;
+  }
+  .ks-settings-nav {
+    padding: 0 28px 14px 28px;
+    border-bottom: 1px solid #1c1c23;
+    flex-shrink: 0;
+  }
+  .ks-settings-nav-track {
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    align-items: center;
+    background: #060608;
+    border: 1px solid #1c1c23;
+    border-radius: 8px;
+    padding: 3px;
+    gap: 0;
+  }
+  .ks-settings-nav-slider {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 3px;
+    width: calc((100% - 6px) / 4);
+    border-radius: 6px;
+    background: #14141a;
+    border: 1px solid #282833;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+    z-index: 0;
+  }
+  #ks-settings-modal[data-active-settings-tab="mcp"] .ks-settings-nav-slider {
+    transform: translate3d(100%, 0, 0);
+  }
+  #ks-settings-modal[data-active-settings-tab="byok"] .ks-settings-nav-slider {
+    transform: translate3d(200%, 0, 0);
+  }
+  #ks-settings-modal[data-active-settings-tab="plugins"] .ks-settings-nav-slider {
+    transform: translate3d(300%, 0, 0);
+  }
+  .ks-settings-nav-btn {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 8.5px 14px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #9696a3;
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: color 0.16s ease;
+  }
+  .ks-settings-nav-btn:hover {
+    color: #d4d4df;
+  }
+  .ks-settings-nav-btn.active {
+    color: #f4f4f8;
+    font-weight: 600;
+  }
+  .ks-settings-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 20px 28px 24px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  }
+  .ks-settings-body::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  .ks-settings-body::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .ks-settings-body::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+  }
+  .ks-settings-body::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.26);
+  }
+  .ks-settings-pane {
+    display: none !important;
+    flex-direction: column;
+    gap: 0;
+  }
+  #ks-settings-modal[data-active-settings-tab="workspace"] .ks-settings-pane[data-settings-pane="workspace"],
+  #ks-settings-modal[data-active-settings-tab="mcp"] .ks-settings-pane[data-settings-pane="mcp"],
+  #ks-settings-modal[data-active-settings-tab="byok"] .ks-settings-pane[data-settings-pane="byok"],
+  #ks-settings-modal[data-active-settings-tab="plugins"] .ks-settings-pane[data-settings-pane="plugins"] {
+    display: flex !important;
+  }
+  .ks-settings-group {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+  }
+  .ks-settings-group + .ks-settings-group {
+    margin-top: 20px;
+    padding-top: 18px;
+    border-top: 1px solid #1c1c23;
+  }
+  .ks-settings-group-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #9696a3;
+    margin-bottom: 6px;
+    padding: 0 2px;
+  }
+
+  /* ── Canvas theme gallery & customize panel (`workbench/settings/themeSettings.ts`) ── */
+  .ks-theme-gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(124px, 1fr));
+    gap: 8px;
+    padding: 4px 2px 12px;
+  }
+  .ks-theme-gallery-custom {
+    display: contents;
+  }
+  .ks-theme-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 7px 7px 8px;
+    border: 1px solid #1e1e26;
+    border-radius: 8px;
+    background: #060608;
+    color: #d4d4df;
+    font-family: var(--font-sans);
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.16s ease, color 0.16s ease;
+  }
+  .ks-theme-card:hover {
+    border-color: #363430;
+    color: #f4f4f8;
+  }
+  .ks-theme-card.active {
+    border-color: #4a4843;
+    color: #f4f4f8;
+  }
+  .ks-theme-card-swatch {
+    position: relative;
+    display: block;
+    height: 34px;
+    border-radius: 5px;
+    border: 1px solid #1c1c23;
+    background: var(--theme-ground, #070b17);
+    overflow: hidden;
+  }
+  .ks-theme-card-swatch i {
+    position: absolute;
+    display: block;
+  }
+  .ks-theme-card-swatch [data-swatch="card"] {
+    left: 8px;
+    right: 26px;
+    top: 8px;
+    bottom: 8px;
+    border-radius: 3px;
+    background: var(--theme-card, #0f1320);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+  }
+  .ks-theme-card-swatch [data-swatch="accent"] {
+    right: 9px;
+    top: 50%;
+    width: 9px;
+    height: 9px;
+    margin-top: -4.5px;
+    border-radius: 50%;
+    background: var(--theme-accent, #5ab8f5);
+  }
+  .ks-theme-card-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .ks-theme-card-meta::before {
+    content: "";
+    flex: none;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: transparent;
+    border: 1px solid #4a4843;
+  }
+  .ks-theme-card.active .ks-theme-card-meta::before {
+    background: var(--theme-accent, #5ab8f5);
+    border-color: transparent;
+  }
+  .ks-theme-card-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12.5px;
+    font-weight: 550;
+  }
+  .ks-theme-card-tag {
+    margin-left: auto;
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+    color: #6c6a64;
+  }
+  .ks-theme-customize {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px 2px 4px;
+    border-top: 1px solid #1c1c23;
+  }
+  .ks-theme-customize-head {
+    display: flex;
+    flex-direction: column;
+    gap: 3.5px;
+  }
+  .ks-theme-customize-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px 12px;
+  }
+  .ks-theme-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    min-width: 0;
+    font-size: 12px;
+    color: #9696a3;
+  }
+  .ks-theme-field input[type="text"] {
+    width: 100%;
+    box-sizing: border-box;
+    background: #060608;
+    color: #f4f4f8;
+    border: 1px solid #1e1e26;
+    border-radius: 8px;
+    padding: 8.5px 11px;
+    font-size: 13px;
+    font-family: var(--font-sans);
+    outline: none;
+  }
+  .ks-theme-field input[type="text"]:focus-visible {
+    border-color: #363430;
+  }
+  .ks-theme-field input[type="color"] {
+    width: 100%;
+    height: 36px;
+    box-sizing: border-box;
+    padding: 3px;
+    background: #060608;
+    border: 1px solid #1e1e26;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .ks-theme-field-label {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ks-theme-field-value,
+  .ks-theme-param-value {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    color: #c9c7c0;
+  }
+  .ks-theme-field input[type="range"],
+  .ks-theme-param-range {
+    width: 100%;
+    margin: 6px 0;
+    accent-color: #d4d2ca;
+    cursor: pointer;
+  }
+  .ks-theme-params {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .ks-theme-params-title {
+    font-size: 12px;
+    color: #9696a3;
+  }
+  .ks-theme-param-group {
+    border: 1px solid #1c1c23;
+    border-radius: 8px;
+    background: #08080b;
+  }
+  .ks-theme-param-group[hidden] {
+    display: none;
+  }
+  .ks-theme-param-group > summary {
+    padding: 8px 11px;
+    font-size: 12.5px;
+    color: #d4d2ca;
+    cursor: pointer;
+    user-select: none;
+  }
+  .ks-theme-param-rows {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 16px;
+    padding: 2px 11px 10px;
+  }
+  .ks-theme-param-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 96px 44px;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    font-size: 12px;
+    color: #9696a3;
+  }
+  .ks-theme-param-label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ks-theme-param-color {
+    width: 96px;
+    height: 26px;
+    box-sizing: border-box;
+    padding: 2px;
+    background: #060608;
+    border: 1px solid #1e1e26;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .ks-theme-param-value {
+    text-align: right;
+  }
+  .ks-theme-manage {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 11px;
+    border: 1px solid #1c1c23;
+    border-radius: 8px;
+  }
+  .ks-theme-manage[hidden],
+  .ks-theme-manage-confirm[hidden] {
+    display: none;
+  }
+  .ks-theme-manage-head,
+  .ks-theme-manage-confirm {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .ks-theme-manage-label,
+  .ks-theme-manage-warning {
+    margin-right: auto;
+    min-width: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: #9696a3;
+  }
+  .ks-theme-manage-warning {
+    color: #fda4af;
+  }
+  .ks-theme-manage-confirm input[type="text"] {
+    flex: 1;
+    min-width: 0;
+    background: #060608;
+    color: #f4f4f8;
+    border: 1px solid #1e1e26;
+    border-radius: 8px;
+    padding: 7px 10px;
+    font-size: 13px;
+    font-family: var(--font-mono);
+    outline: none;
+  }
+  .ks-theme-delete-confirm {
+    color: #fda4af;
+  }
+  .ks-theme-customize-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+  }
+  .ks-theme-customize-status {
+    margin-right: auto;
+    min-width: 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: #9696a3;
+  }
+  .ks-theme-customize-status[data-tone="error"] {
+    color: #fda4af;
+  }
+
+  /* ── BYOK Tab: 1. Flat Master Switch & Status Strip ── */
+  .ks-byok-effective-strip {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 0 2px 14px 2px;
+    border-bottom: 1px solid #1c1c23;
+    margin-bottom: 16px;
+    flex-wrap: wrap;
+  }
+  .ks-byok-eff-left {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    min-width: 0;
+  }
+  .ks-live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #10b981;
+    flex-shrink: 0;
+    margin-top: 6px;
+  }
+  .ks-live-dot.is-project {
+    background: #f59e0b;
+  }
+  .ks-live-dot.is-disabled,
+  .ks-live-dot.is-unconfigured {
+    background: #6c6a64;
+  }
+  .ks-byok-eff-route {
+    display: flex;
+    flex-direction: column;
+    gap: 2.5px;
+    font-family: var(--font-sans);
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #f4f4f8;
+    min-width: 0;
+  }
+  .ks-byok-eff-url {
+    font-weight: 400;
+    font-size: 12px;
+    color: #9696a3;
+    line-height: 1.45;
+  }
+  .ks-byok-eff-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .ks-byok-scope-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 4px 10px;
+    border-radius: 6px;
+    background: #0e0e13;
+    border: 1px solid #22222b;
+    color: #d4d4df;
+    white-space: nowrap;
+  }
+  .ks-byok-scope-badge::before {
+    content: "";
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #10b981;
+    flex-shrink: 0;
+  }
+  .ks-byok-scope-badge.is-project {
+    color: #f4f4f8;
+  }
+  .ks-byok-scope-badge.is-project::before {
+    background: #f59e0b;
+  }
+  .ks-byok-scope-badge.is-disabled,
+  .ks-byok-scope-badge.is-unconfigured {
+    color: #9696a3;
+  }
+  .ks-byok-scope-badge.is-disabled::before,
+  .ks-byok-scope-badge.is-unconfigured::before {
+    background: #6c6a64;
+  }
+  .ks-byok-enable-toggle-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-sans);
+    font-size: 12.5px;
+    font-weight: 500;
+    padding: 5.5px 12px;
+    border-radius: 6px;
+    background: #0e0e13;
+    border: 1px solid #22222b;
+    color: #d4d4df;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  .ks-byok-enable-toggle-btn:hover {
+    color: #f4f4f8;
+    border-color: #30303d;
+    background: #14141b;
+  }
+  .ks-byok-enable-toggle-btn.is-enabled {
+    color: #f4f4f8;
+    border-color: #30303d;
+    background: #181820;
+    font-weight: 600;
+  }
+
+  /* ── BYOK Tab: 2. Single Recessed 2-Scope Segmented Switcher (Global Default vs Current Project) ── */
+  .ks-byok-scope-switcher {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 8px;
+    background: #060608;
+    border: 1px solid #1c1c23;
+    margin-bottom: 16px;
+    isolation: isolate;
+  }
+  .ks-byok-scope-slider {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 3px;
+    width: calc(50% - 5px);
+    border-radius: 6px;
+    background: #14141a;
+    border: 1px solid #282833;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+    pointer-events: none;
+    z-index: 0;
+    transform: translate3d(0, 0, 0);
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  #ks-settings-modal[data-byok-scope-view="project"] .ks-byok-scope-slider {
+    transform: translate3d(calc(100% + 4px), 0, 0);
+  }
+  .ks-byok-scope-tab {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 12px;
+    border-radius: 6px;
+    background: transparent;
+    border: none;
+    color: #9696a3;
+    text-align: left;
+    cursor: pointer;
+    transition: color 0.16s ease;
+    min-width: 0;
+  }
+  .ks-byok-scope-tab:hover {
+    color: #d4d4df;
+  }
+  .ks-byok-scope-tab.active {
+    color: #f4f4f8;
+  }
+  .ks-byok-scope-tab-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: inherit;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ks-byok-scope-tab-title code {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 500;
+    color: #9696a3;
+  }
+  .ks-byok-scope-tab-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4.5px;
+    font-family: var(--font-sans);
+    font-size: 11px;
+    font-weight: 500;
+    padding: 1.5px 7px;
+    border-radius: 4px;
+    background: #0e0e13;
+    border: 1px solid #22222b;
+    color: #9696a3;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .ks-byok-scope-tab-tag::before {
+    content: "";
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: #6c6a64;
+    flex-shrink: 0;
+  }
+  .ks-byok-scope-tab-tag.is-global::before {
+    background: #10b981;
+  }
+  .ks-byok-scope-tab-tag.is-project {
+    color: #f4f4f8;
+  }
+  .ks-byok-scope-tab-tag.is-project::before {
+    background: #f59e0b;
+  }
+  .ks-byok-scope-tab-meta {
+    display: none;
+  }
+
+  /* ── BYOK Tab: 3. Flat Project Routing Policy Row ── */
+  .ks-byok-project-policy-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 2px 2px 14px 2px;
+    border-bottom: 1px solid #1c1c23;
+    margin-bottom: 16px;
+  }
+  .ks-byok-policy-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 6px;
+    background: #060608;
+    border: 1px solid #1c1c23;
+    flex-shrink: 0;
+  }
+  .ks-byok-policy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 11px;
+    border-radius: 4px;
+    background: transparent;
+    border: none;
+    color: #9696a3;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.14s ease, color 0.14s ease;
+  }
+  .ks-byok-policy-btn:hover {
+    color: #d4d4df;
+  }
+  .ks-byok-policy-btn.active {
+    background: #14141a;
+    color: #f4f4f8;
+    font-weight: 600;
+  }
+  .ks-byok-policy-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #6c6a64;
+    flex-shrink: 0;
+  }
+  .ks-byok-policy-btn.active[data-byok-proj-policy="inherit"] .ks-byok-policy-dot {
+    background: #10b981;
+  }
+  .ks-byok-policy-btn.active[data-byok-proj-policy="custom"] .ks-byok-policy-dot {
+    background: #f59e0b;
+  }
+
+  /* ── BYOK Tab: 4. Flat Inherited Snapshot View ── */
+  .ks-byok-inherited-card {
+    padding: 2px;
+    background: transparent;
+    border: none;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .ks-byok-inherited-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .ks-byok-inherited-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13px;
+    font-weight: 600;
+    color: #f4f4f8;
+  }
+  .ks-byok-inherited-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0 24px;
+    border-top: 1px solid #1c1c23;
+  }
+  .ks-byok-kv-cell {
+    padding: 11px 2px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid #1c1c23;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-width: 0;
+  }
+  .ks-byok-kv-label {
+    font-size: 12px;
+    color: #9696a3;
+    white-space: nowrap;
+  }
+  .ks-byok-kv-val {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: 500;
+    color: #f4f4f8;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ks-byok-inherited-note {
+    font-size: 12px;
+    color: #9696a3;
+    line-height: 1.55;
+    padding: 4px 2px;
+    background: transparent;
+  }
+  .ks-byok-inherited-note.is-pending-revert {
+    color: #f4f4f8;
+  }
+
+  /* ── BYOK Tab: 5. Flat Endpoint Form Section & Multi-Model Chips ── */
+  .ks-byok-card {
+    padding: 0;
+    background: transparent;
+    border: none;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .ks-byok-editor-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .ks-byok-editor-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #d4d4df;
+  }
+  .ks-byok-provider-cards {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+    padding: 4px;
+    background: #060608;
+    border: 1px solid #1c1c23;
+    border-radius: 8px;
+  }
+  .ks-provider-preset-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2.5px;
+    padding: 9px 12px;
+    border-radius: 6px;
+    background: transparent;
+    border: 1px solid transparent;
+    color: #9696a3;
+    text-align: left;
+    cursor: pointer;
+    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    min-width: 0;
+  }
+  .ks-provider-preset-btn:hover {
+    color: #f4f4f8;
+  }
+  .ks-provider-preset-btn.active {
+    background: #14141a;
+    border-color: #282833;
+    color: #f4f4f8;
+  }
+  .ks-provider-preset-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: inherit;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    width: 100%;
+  }
+  .ks-provider-preset-sub {
+    font-family: var(--font-sans);
+    font-size: 11px;
+    color: #9696a3;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    width: 100%;
+  }
+  .ks-byok-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px 16px;
+  }
+  .ks-byok-field {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  .ks-byok-field.span-2 {
+    grid-column: span 2;
+  }
+  .ks-byok-field-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .ks-byok-field-label {
+    font-size: 12px;
+    color: #d4d4df;
+    font-weight: 550;
+  }
+  .ks-byok-field-sub {
+    font-size: 11.5px;
+    color: #9696a3;
+  }
+  .ks-byok-field > input {
+    width: 100%;
+    background: #060608;
+    color: #f4f4f8;
+    border: 1px solid #1e1e26;
+    border-radius: 7px;
+    padding: 8px 11px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    outline: none;
+    transition: border-color 0.16s ease, background-color 0.16s ease;
+  }
+  .ks-byok-field > input:focus {
+    border-color: #30303d;
+    background: #0c0c10;
+  }
+  .ks-byok-models-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-height: 28px;
+    align-items: center;
+  }
+  .ks-model-chip,
+  .ks-blueprint-chip,
+  .ks-ui-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 9px;
+    border-radius: 6px;
+    background: #0e0e13;
+    border: 1px solid #22222b;
+    color: #d4d4df;
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+  }
+  .ks-ui-badge-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #6c6a64;
+    flex-shrink: 0;
+  }
+  .ks-ui-badge-emerald .ks-ui-badge-dot,
+  .ks-model-chip.active .ks-ui-badge-dot {
+    background: #10b981;
+  }
+  .ks-ui-badge-amber .ks-ui-badge-dot {
+    background: #f59e0b;
+  }
+  .ks-ui-badge-sky .ks-ui-badge-dot {
+    background: #38bdf8;
+  }
+  .ks-ui-badge-indigo .ks-ui-badge-dot {
+    background: #818cf8;
+  }
+  .ks-ui-badge-rose .ks-ui-badge-dot {
+    background: #f43f5e;
+  }
+  .ks-model-chip:hover {
+    background: #14141b;
+    border-color: #30303d;
+    color: #f4f4f8;
+  }
+  .ks-model-chip.active {
+    background: #16161e;
+    border-color: #30303d;
+    color: #f4f4f8;
+    font-weight: 600;
+  }
+  .ks-model-chip-remove,
+  .ks-ui-badge-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    border-radius: 3px;
+    border: none;
+    background: transparent;
+    color: #6c6a64;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    cursor: pointer;
+    padding: 0;
+  }
+  .ks-model-chip-remove:hover,
+  .ks-ui-badge-remove:hover {
+    background: #20202a;
+    color: #fb7185;
+  }
+  .ks-byok-models-add-row {
+    display: grid;
+    grid-template-columns: 1fr 1.15fr auto;
+    gap: 8px;
+    align-items: center;
+  }
+  .ks-byok-models-add-row > input {
+    width: 100%;
+    background: #060608;
+    color: #f4f4f8;
+    border: 1px solid #1e1e26;
+    border-radius: 7px;
+    padding: 7.5px 11px;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    outline: none;
+  }
+  .ks-byok-models-add-row > input:focus {
+    border-color: #30303d;
+    background: #0c0c10;
+  }
+  .ks-byok-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding-top: 14px;
+    margin-top: 14px;
+    border-top: 1px solid #1c1c23;
+    flex-wrap: wrap;
+  }
+  .ks-byok-target-path {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    color: #9696a3;
+  }
+  .ks-mcp-intro {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 0 2px 14px 2px;
+    border-bottom: 1px solid #1c1c23;
+    margin-bottom: 4px;
+  }
+  .ks-mcp-intro-title {
+    font-size: 14px;
+    font-weight: 600;
+    color: #f4f4f8;
+  }
+  .ks-mcp-intro-desc {
+    font-size: 12.5px;
+    color: #9696a3;
+    line-height: 1.5;
+  }
+  .ks-mcp-row {
+    padding: 14px 2px;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid #1c1c23;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .ks-mcp-row-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+  }
+  .ks-mcp-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+  }
+  .ks-mcp-name {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #f4f4f8;
+    white-space: nowrap;
+  }
+  .ks-mcp-hint {
+    font-size: 12px;
+    color: #9696a3;
+  }
+  .ks-mcp-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .ks-mcp-actions .ks-btn {
+    padding: 5px 11px;
+    font-size: 12px;
+  }
+  .ks-mcp-code {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: #d4d4df;
+    background: #060608;
+    border: 1px solid #1c1c23;
+    border-radius: 6px;
+    padding: 7.5px 11px;
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  }
+

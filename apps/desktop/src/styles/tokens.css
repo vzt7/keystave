@@ -1,0 +1,111 @@
+  :root {
+    --bg-app: #08080A;
+    --bg-sidebar: #0B0B0E;
+    --bg-pane: #0D0D11;
+    --bg-drawer: #0D0D12;
+    --bg-surface: rgba(255, 255, 255, 0.032);
+    --bg-surface-solid: #121217;
+    --bg-elevated: #17171E;
+    --bg-hover: rgba(255, 255, 255, 0.048);
+    --bg-active: rgba(255, 255, 255, 0.085);
+    --border-hairline: rgba(255, 255, 255, 0.055);
+    --border-subtle: rgba(255, 255, 255, 0.055);
+    --border-strong: rgba(255, 255, 255, 0.12);
+    --border-specular: rgba(255, 255, 255, 0.09);
+    --accent-indigo: #6366F1;
+    --accent-indigo-soft: rgba(99, 102, 241, 0.18);
+    --accent-emerald: #10B981;
+    --accent-amber: #F59E0B;
+    --accent-rose: #F43F5E;
+    --accent-sky: #38BDF8;
+    --text-primary: #F4F4F6;
+    --text-secondary: #A1A1AA;
+    --text-muted: #71717A;
+    --text-faint: #52525B;
+    /* English-First Precision Typography Stack */
+    --font-sans: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", sans-serif;
+    --font-display: "Plus Jakarta Sans", "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", sans-serif;
+    --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+    /* Harmonious 6-Tier Modular Type Scale (Zero Sub-11px Dissonance) */
+    --fs-2xs: 11px;
+    --fs-xs: 12px;
+    --fs-sm: 13px;
+    --fs-base: 14px;
+    --fs-md: 15px;
+    --fs-lg: 18px;
+    --ease-spring: cubic-bezier(0.16, 1, 0.3, 1);
+    --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+    /* shadcn/ui Base Primitive Tokens Adapted to Editorial Obsidian (DESIGN.md) */
+    --background: #0f0f0e;
+    --foreground: #faf9f5;
+    --card: #141413;
+    --card-foreground: #faf9f5;
+    --popover: #1c1b19;
+    --popover-foreground: #faf9f5;
+    --primary: #faf9f5;
+    --primary-foreground: #141413;
+    --secondary: #1c1b19;
+    --secondary-foreground: #d4d2ca;
+    --muted: #141413;
+    --muted-foreground: #a09d96;
+    --accent: #242320;
+    --accent-foreground: #faf9f5;
+    --destructive: #f43f5e;
+    --border: #262522;
+    --input: #0d0d0c;
+    --ring: #363430;
+    --radius: 8px;
+    color-scheme: dark;
+  }
+
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.13);
+    border-radius: 999px;
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.25);
+  }
+  *::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  html, body {
+    color-scheme: dark;
+  }
+  body {
+    background: var(--bg-app);
+    color: var(--text-primary);
+    height: 100vh;
+    width: 100vw;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    font-size: var(--fs-sm);
+    line-height: 1.5;
+    font-optical-sizing: auto;
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    letter-spacing: -0.011em;
+  }
+
+  .ks-svg-icon, .mgc-icon {
+    display: inline-block;
+    vertical-align: -2px;
+    flex-shrink: 0;
+  }
+

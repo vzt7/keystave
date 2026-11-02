@@ -121,7 +121,7 @@ export function setSidebarHoverState(hovered: boolean) {
   }
 }
 
-// ── Item 2: Left Sidebar Width Drag-Resize + Top-Bar Ribbon 3-Tab Switcher, Active Toggle & Out-of-Flow Hover ──
+// ── Item 2: Left Sidebar Width Drag-Resize + Far-Left Ribbon 3-Tab Switcher, Active Toggle & Out-of-Flow Hover ──
 export function initLeftSidebarAndRibbonInteractions() {
   const workspaceEl = document.getElementById("ks-workspace");
   const ribbonEl = document.getElementById("ks-ribbon");

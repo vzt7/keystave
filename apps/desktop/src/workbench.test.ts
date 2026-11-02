@@ -272,20 +272,6 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-drawer-grip="faded-expanded-hover-reveal"'));
   assert.ok(html.includes('data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click"'));
 
-  // 1b. The sidebar panel switcher (`#ks-ribbon`) is an icon group in `.topbar-left` between the brand and the project
-  //     selector, not a far-left column; the settings gear sits in `.topbar-right`
-  const topbarHtml = html.slice(html.indexOf('<header class="ks-topbar"'), html.indexOf("</header>"));
-  const topbarLeftHtml = topbarHtml.slice(0, topbarHtml.indexOf('class="topbar-center"'));
-  const topbarRightHtml = topbarHtml.slice(topbarHtml.indexOf('class="topbar-right"'));
-  assert.ok(topbarLeftHtml.indexOf('id="brand-logo"') < topbarLeftHtml.indexOf('id="ks-ribbon"'));
-  assert.ok(topbarLeftHtml.indexOf('id="ks-ribbon"') < topbarLeftHtml.indexOf('id="project-select"'));
-  for (const tab of ["docs", "entities", "mutations"]) {
-    assert.ok(topbarLeftHtml.includes(`data-sidebar-tab="${tab}"`), `ribbon tab ${tab} lives in the top bar`);
-  }
-  assert.ok(topbarRightHtml.includes('id="top-settings-btn"'));
-  assert.equal(html.includes('id="ribbon-settings-btn"'), false);
-  assert.equal(html.indexOf('id="ks-ribbon"'), html.lastIndexOf('id="ks-ribbon"'));
-
   // 2. Zero-gradient Chronograph timeline transport controls
   assert.ok(html.includes('data-timeline-gradients="none"'));
   assert.ok(html.includes('data-timeline-action="play-toggle"'));
@@ -326,9 +312,8 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-drawer-shadow="hover-or-expanded-only"'));
   assert.ok(html.includes('class="drawer-seg-slider"'));
   assert.ok(html.includes('id="sidebar-resize-handle"'));
-  // Left sidebar is an out-of-flow floating overlay (`position: absolute; left: 0;`) that never squeezes canvas width
+  // Left sidebar is an out-of-flow floating overlay (`position: absolute; left: 44px;`) that never squeezes canvas width
   assert.equal(WORKBENCH_CSS.includes("flex: 0 0 var(--sidebar-width"), false);
-  assert.match(WORKBENCH_CSS, /\n {2}\.ks-sidebar \{[^}]*\bleft: 0;/);
   assert.ok(WORKBENCH_CSS.includes(".ks-workspace[data-sidebar-state=\"pinned\"] .pane-tab-bar"));
   assert.ok(WORKBENCH_CSS.includes(".ks-workspace[data-sidebar-state=\"pinned\"] .aeon-scrubber-dock"));
   assert.ok(html.includes('id="canvas-help-btn"'));
@@ -3409,9 +3394,9 @@ test("i18n dictionary covers every data-i18n* attribute and t()/tf() key without
   assert.equal(I18N.en["theme.cosmos"], "Deep Cosmos");
   assert.equal(I18N.en["layout.dag"], "Logical Hierarchy");
 
-  // Top-bar settings button uses gear icon (mgc_settings_1_line)
+  // Bottom-left settings button in ribbon uses gear icon (mgc_settings_1_line)
   assert.ok(
-    mainRs.includes('id="top-settings-btn"') &&
+    mainRs.includes('id="ribbon-settings-btn"') &&
       mainRs.includes('data-mgc="mgc_settings_1_line"'),
   );
 

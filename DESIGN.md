@@ -343,7 +343,7 @@ When `Copernicus` / `Tiempos Headline` or `StyreneB` are not locally installed, 
 - **Field label-to-input gap:** `6px` (`1.5×` base unit).
 
 ### Grid & Container
-- **Workbench shell:** `44px` top bar (which also holds the sidebar panel switcher `#ks-ribbon`) over a resizable `180px–420px` left sidebar (`248px` default) floating above the full-width unified main stage.
+- **Workbench 3-column shell:** `38px` far-left icon ribbon + resizable `180px–420px` left sidebar (`248px` default) + `1fr` unified main stage.
 - **Right pure-document drawer:** Drag-resizable `300px–920px` in Canvas mode (`560px` default, grabbed by the left edge grip). The shown width is capped at `72%` of the stage and always leaves `280px` of canvas beside the pinned sidebar, without changing the dragged width. Width lives in the `--drawer-w` custom property and is never transitioned, so rail animation still cannot re-wrap Markdown; `100%` full-bleed in Document Preview mode.
 - **Modal widths:** `460px` max-width (`92vw` on narrow viewports) for creation dialogs (`#create-doc-modal`, `#create-project-modal`); `560px` max-width for `#ks-settings-modal`.
 
@@ -478,7 +478,7 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 - `{component.text-input}` and `{component.input-affix-group}` are `36px` tall.
 
 ### Collapsing Strategy
-- Left sidebar (`#ks-sidebar`) collapses away entirely; its panel switcher (`#ks-ribbon`, the icon tabs in the top bar) stays, and hovering a tab peeks the sidebar out-of-flow below the top bar without resizing the central canvas.
+- Left sidebar (`#ks-sidebar`) collapses into the `38px` icon ribbon (`#ks-ribbon`) and peeks out-of-flow on ribbon hover without resizing the central canvas.
 - Right document drawer (`#ks-editor-pane`) translates horizontally via GPU `translateX(...)` across `closed` (`18px`) and `peek` (`76px`) rail states, and shows the dragged `--drawer-w` width (`560px` default, `300px–920px`) when expanded. Dragging a rail past `360px` expands it live; dragging an expanded drawer below `300px` (and `48px` for the deep `closed` rail) collapses it live — no separate "apply" step.
 
 ## Iteration Guide

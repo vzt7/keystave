@@ -387,6 +387,8 @@ Information density in a workbench comes from eliminating redundant boxes, not f
 
 Keystave adopts a customized **`shadcn/ui`** primitive architecture ([`apps/desktop/src/shadcnPrimitives.ts`](apps/desktop/src/shadcnPrimitives.ts)) adapted to the **Editorial Obsidian** token ladder (`--background: #0f0f0e`, `--foreground: #faf9f5`, `--card: #141413`, `--popover: #1c1b19`, `--primary: #faf9f5`, `--secondary: #1c1b19`, `--muted: #242320`, `--accent: #242320`, `--border: #262522`, `--input: #0d0d0c`, `--ring: #363430`, `--radius: 6px`), with semantic `data-slot` attributes (`dialog`, `tabs-list`, `tabs-trigger`, `tabs-content`, `badge`, `badge-dot`, `segmented-control`, `select`, `input`, `button`).
 
+Panels migrated to React use the real shadcn/ui components on Base UI instead ([`apps/desktop/src/components/ui/`](apps/desktop/src/components/ui), style `base-nova`), themed from the same tokens: [`react-islands.css`](apps/desktop/src/styles/react-islands.css) maps `--color-*` and the radius scale onto the variables above through `@theme inline`, so no color changes. Their icons come from `icons.ts` through `<Icon>`, never lucide, and their popups render in the `#ks-react-portal` layer (`--z-react-portal: 700`, above every legacy overlay). See [`hud-react-migration.md`](docs/engineering/hud-react-migration.md).
+
 ### Blueprint Chips & Badges (`blueprint-chip` / `data-slot="badge"`)
 
 All chips, tags, status badges, AST pills, entity filters, context tokens, and metric counters across the workbench follow a single **Blueprint Chip** (`shadcnBadgeVariants`) specification inspired by Linear, Raycast, and Anthropic Claude:

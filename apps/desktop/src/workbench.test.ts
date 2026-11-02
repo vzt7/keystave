@@ -303,6 +303,10 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-drawer-shadow="hover-or-expanded-only"'));
   assert.ok(html.includes('class="drawer-seg-slider"'));
   assert.ok(html.includes('id="sidebar-resize-handle"'));
+  // Left sidebar is an out-of-flow floating overlay (`position: absolute; left: 44px;`) that never squeezes canvas width
+  assert.equal(html.includes("flex: 0 0 var(--sidebar-width"), false);
+  assert.ok(html.includes(".obsidian-workspace[data-sidebar-state=\"pinned\"] .pane-tab-bar"));
+  assert.ok(html.includes(".obsidian-workspace[data-sidebar-state=\"pinned\"] .aeon-scrubber-dock"));
   assert.ok(html.includes('id="canvas-help-btn"'));
   // Reset-view lives on the zoom readout itself: no separate icon button, no text button.
   assert.ok(html.includes('class="canvas-zoom-readout" id="canvas-zoom-label"'));

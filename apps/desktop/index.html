@@ -451,13 +451,15 @@
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
 
-  /* Column 1: Left Vault Explorer Sidebar — Resizable (180px..420px), Docked when Active, Out-of-Flow Floating on Hover when Collapsed */
+  /* Column 1: Left Vault Explorer Sidebar — Resizable (180px..420px), Out-of-Flow Floating Overlay (Never Squeezes Canvas Width) */
   .obsidian-sidebar {
-    position: relative;
+    position: absolute;
+    left: 44px;
+    top: 0;
+    bottom: 0;
     width: var(--sidebar-width, 248px);
     min-width: 180px;
     max-width: 420px;
-    flex: 0 0 var(--sidebar-width, 248px);
     background: var(--bg-sidebar);
     border-right: 1px solid var(--border-hairline);
     display: flex;
@@ -466,30 +468,34 @@
     overflow: hidden;
     padding: 10px 8px 8px 8px;
     gap: 8px;
-    z-index: 80;
+    z-index: 85;
+    transform: translateX(0);
+    opacity: 1;
+    pointer-events: auto;
+    box-shadow:
+      20px 0 48px rgba(0, 0, 0, 0),
+      4px 0 14px rgba(0, 0, 0, 0);
     transition:
       transform 0.2s var(--ease-spring),
       opacity 0.16s ease,
       box-shadow 0.2s ease,
       border-color 0.16s ease;
   }
-  .obsidian-workspace[data-sidebar-resizing="true"] .obsidian-sidebar {
-    transition: none;
+  .obsidian-workspace[data-sidebar-resizing="true"] .obsidian-sidebar,
+  .obsidian-workspace[data-sidebar-resizing="true"] .pane-tab-bar,
+  .obsidian-workspace[data-sidebar-resizing="true"] .project-overview-drawer,
+  .obsidian-workspace[data-sidebar-resizing="true"] .aeon-scrubber-dock,
+  .obsidian-workspace[data-sidebar-resizing="true"] .unified-main-stage[data-stage-mode="preview"] .obsidian-editor-pane {
+    transition: none !important;
   }
   .obsidian-workspace[data-sidebar-state="collapsed"] .obsidian-sidebar {
-    position: absolute;
-    left: 44px;
-    top: 0;
-    bottom: 0;
-    width: var(--sidebar-width, 248px);
-    min-width: 180px;
-    max-width: 420px;
     transform: translateX(-14px);
     opacity: 0;
     pointer-events: none;
     border-right: 1px solid rgba(255, 255, 255, 0.12);
-    box-shadow: none;
-    z-index: 85;
+    box-shadow:
+      20px 0 48px rgba(0, 0, 0, 0),
+      4px 0 14px rgba(0, 0, 0, 0);
   }
   .obsidian-workspace[data-sidebar-state="collapsed"][data-sidebar-hover="true"] .obsidian-sidebar {
     transform: translateX(0);
@@ -1149,6 +1155,10 @@
     flex-shrink: 0;
     white-space: nowrap;
     z-index: 65;
+    transition: padding-left 0.2s var(--ease-spring);
+  }
+  .obsidian-workspace[data-sidebar-state="pinned"] .pane-tab-bar {
+    padding-left: calc(var(--sidebar-width, 248px) + 12px);
   }
   .pane-tab-group {
     display: flex;
@@ -1417,6 +1427,13 @@
     border: none;
     border-radius: 0;
     box-shadow: none;
+    transition:
+      margin-left 0.2s var(--ease-spring),
+      width 0.2s var(--ease-spring);
+  }
+  .obsidian-workspace[data-sidebar-state="pinned"] .unified-main-stage[data-stage-mode="preview"] .obsidian-editor-pane {
+    margin-left: var(--sidebar-width, 248px);
+    width: calc(100% - var(--sidebar-width, 248px));
   }
   .unified-main-stage[data-stage-mode="preview"] .drawer-edge-grip {
     display: none;
@@ -5071,12 +5088,16 @@
       0 24px 56px rgba(0, 0, 0, 0),
       inset 0 -1px 0 rgba(255, 255, 255, 0);
     transition:
+      left 0.2s var(--ease-spring),
       opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
       transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
       box-shadow 0.24s cubic-bezier(0.22, 1, 0.36, 1),
       visibility 0.22s ease;
     overflow: visible;
     z-index: 60;
+  }
+  .obsidian-workspace[data-sidebar-state="pinned"] .project-overview-drawer {
+    left: var(--sidebar-width, 248px);
   }
   .project-overview-drawer::before {
     content: "";
@@ -5627,6 +5648,10 @@
     background: #08080B;
     z-index: 30;
     user-select: none;
+    transition: margin-left 0.2s var(--ease-spring);
+  }
+  .obsidian-workspace[data-sidebar-state="pinned"] .aeon-scrubber-dock {
+    margin-left: var(--sidebar-width, 248px);
   }
   .aeon-dock-sheet {
     position: absolute;

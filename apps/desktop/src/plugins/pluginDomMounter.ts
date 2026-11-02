@@ -283,7 +283,6 @@ export class PluginDomMounter {
     const sidebarEl = document.getElementById("ks-sidebar");
     if (!ribbonEl || !sidebarEl) return;
 
-    const spacerEl = ribbonEl.querySelector<HTMLElement>('div[style*="margin-top:auto"]');
     const sortedTabs = Array.from(this.slots.map("sidebar.tab").values()).sort(
       (a, b) => (a.ext.order ?? 50) - (b.ext.order ?? 50),
     );
@@ -317,7 +316,7 @@ export class PluginDomMounter {
         });
       }
       btn.classList.toggle("active", sidebarEl.getAttribute("data-sidebar-tab") === ext.id);
-      this.insertTabButtonByOrder(ribbonEl, btn, orderVal, spacerEl);
+      this.insertTabButtonByOrder(ribbonEl, btn, orderVal);
       if (btn.title !== titleText) btn.title = titleText;
       const iconHtml = resolvePluginIconSvg(ext.icon);
       if (btn.innerHTML !== iconHtml) btn.innerHTML = iconHtml;

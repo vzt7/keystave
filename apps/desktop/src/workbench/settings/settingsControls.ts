@@ -19,8 +19,8 @@ export function wireSettingsModal(): void {
       }
       settingsModal.classList.add("open");
     };
-    // The ribbon gear mirrors the sidebar button (inline `onclick` is blocked by the CSP).
-    document.getElementById("ribbon-settings-btn")?.addEventListener("click", () => {
+    // The top-bar gear mirrors the sidebar button (inline `onclick` is blocked by the CSP).
+    document.getElementById("top-settings-btn")?.addEventListener("click", () => {
       sidebarSettingsBtn.click();
     });
   }

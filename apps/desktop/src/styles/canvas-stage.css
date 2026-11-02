@@ -1,0 +1,295 @@
+  /* ── Column 2: Unified Main Stage (Flex Row: Spatial Canvas + Real-Width Content Drawer / Full-Bleed Preview) ── */
+  .unified-main-stage {
+    position: relative;
+    flex: 1 1 0%;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background: var(--bg-pane);
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+  }
+
+  /* ── Spatial Canvas Stage (.ks-graph-pane) ── */
+  .ks-graph-pane {
+    position: relative;
+    flex: 1 1 0%;
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    background: #070709;
+    overflow: hidden;
+    transition: opacity 0.24s var(--ease-spring);
+  }
+  .unified-main-stage[data-stage-mode="preview"] .ks-graph-pane {
+    flex: 0 0 0px;
+    width: 0;
+    min-width: 0;
+    opacity: 0;
+    pointer-events: none;
+    overflow: hidden;
+    z-index: 0;
+  }
+
+  .pane-tab-bar {
+    position: relative;
+    height: 38px;
+    background: #0B0B0E;
+    border-bottom: 1px solid var(--border-hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 12px;
+    font-size: var(--fs-xs);
+    flex-shrink: 0;
+    white-space: nowrap;
+    z-index: 65;
+    transition: padding-left 0.2s var(--ease-spring);
+  }
+  .ks-workspace[data-sidebar-state="pinned"] .pane-tab-bar {
+    padding-left: calc(var(--sidebar-width, 248px) + 12px);
+  }
+  .pane-tab-group {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .scope-doc-count {
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    padding: 0.5px 5px;
+    border-radius: 4px;
+    background: #1c1b19;
+    color: #d4d2ca;
+    border: 1px solid transparent;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  #scope-toggle-btn[data-canvas-scope="file"] .scope-doc-count {
+    background: rgba(217, 119, 87, 0.16);
+    color: #f3b89f;
+    border-color: transparent;
+  }
+
+  /* ── Item 1: Unified Hover-Droplist + Click-Cycle Toolbar Buttons (Ghost Buttons) ── */
+  .ks-toolbar-dropdown {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+  .ks-toolbar-dropdown::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    height: 8px;
+    pointer-events: auto;
+  }
+  .ks-toolbar-trigger-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: transparent;
+    color: var(--text-secondary);
+    border: 1px solid transparent;
+    padding: 4.5px 10px;
+    border-radius: 6px;
+    font-size: var(--fs-xs);
+    font-family: var(--font-sans);
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+  }
+  #layout-cycle-btn,
+  #view-mode-cycle-btn,
+  #theme-cycle-btn {
+    justify-content: center;
+  }
+  .ks-toolbar-dropdown:hover .ks-toolbar-trigger-btn,
+  .ks-toolbar-trigger-btn:hover,
+  .ks-toolbar-trigger-btn[data-overview-open="true"] {
+    background: #1c1b19;
+    color: var(--text-primary);
+    border-color: transparent;
+  }
+  .ks-trigger-badge {
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    padding: 0.5px 5.5px;
+    border-radius: 4px;
+    background: #1c1b19;
+    color: #a09d96;
+    border: 1px solid transparent;
+  }
+  .ks-trigger-chevron {
+    display: none;
+  }
+  .ks-toolbar-droplist {
+    position: absolute;
+    top: calc(100% + 5px);
+    right: 0;
+    min-width: 236px;
+    background: #141413;
+    border: 1px solid #262522;
+    box-shadow:
+      0 20px 52px rgba(0, 0, 0, 0.85),
+      inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    border-radius: 10px;
+    padding: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(-5px) scale(0.985);
+    pointer-events: none;
+    transition:
+      opacity 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0.16s ease;
+    z-index: 110;
+  }
+  .ks-toolbar-droplist.ks-droplist-left {
+    left: 0;
+    right: auto;
+  }
+  .ks-toolbar-dropdown:hover .ks-toolbar-droplist,
+  .ks-toolbar-dropdown.open .ks-toolbar-droplist {
+    opacity: 1;
+    visibility: visible;
+    transform: translateY(0) scale(1);
+    pointer-events: auto;
+  }
+  .ks-menu-hover-pill {
+    position: absolute;
+    left: 5px;
+    right: 5px;
+    top: 0;
+    height: 30px;
+    border-radius: 6px;
+    background: #242320;
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 0;
+    transition:
+      transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      height 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.14s ease;
+  }
+  .ks-droplist-header {
+    position: relative;
+    z-index: 1;
+    font-size: var(--fs-2xs);
+    font-family: var(--font-mono);
+    color: var(--text-faint);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 4px 8px 2px 8px;
+  }
+  .ks-droplist-item {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 6.5px 8px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--fs-xs);
+    font-family: var(--font-sans);
+    text-align: left;
+    cursor: pointer;
+    white-space: nowrap;
+    transition:
+      background 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+      color 0.16s ease,
+      border-color 0.16s ease;
+  }
+  .ks-droplist-item:hover {
+    color: var(--text-primary);
+  }
+  .ks-toolbar-droplist:not([data-has-hover-pill="true"]) .ks-droplist-item:hover {
+    background: #242320;
+  }
+  .ks-droplist-item.active {
+    background: rgba(255, 255, 255, 0.045);
+    color: #faf9f5;
+    border-color: rgba(255, 255, 255, 0.11);
+    font-weight: 600;
+  }
+  .ks-droplist-item-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .ks-droplist-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--text-faint);
+    flex-shrink: 0;
+    transition: background 0.16s ease, transform 0.16s ease;
+  }
+  .ks-droplist-item:hover .ks-droplist-dot {
+    transform: scale(1.15);
+  }
+  .ks-droplist-item.active .ks-droplist-dot {
+    background: #10B981;
+  }
+  .ks-droplist-tag {
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    color: var(--text-muted);
+    background: #1b1a18;
+    padding: 0.5px 5.5px;
+    border-radius: 4px;
+  }
+  /* Vault canvas theme rows, added at runtime; laid out as direct items of the droplist. */
+  .ks-droplist-custom {
+    display: contents;
+  }
+  .ks-droplist-divider {
+    position: relative;
+    z-index: 1;
+    height: 1px;
+    background: var(--border-hairline);
+    margin: 3px 4px;
+  }
+  .graph-canvas-wrap {
+    flex: 1;
+    min-height: 0;
+    position: relative;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    z-index: 10;
+  }
+  #bitemporal-graph-canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+    cursor: default;
+  }
+  #bitemporal-graph-canvas:active,
+  #bitemporal-graph-canvas[data-dragging="true"],
+  body.ks-canvas-dragging,
+  body.ks-canvas-dragging * {
+    cursor: grabbing !important;
+    user-select: none !important;
+  }
+

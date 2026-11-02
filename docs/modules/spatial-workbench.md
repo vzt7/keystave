@@ -101,7 +101,7 @@ Plugin tabs, canvas decorators, overlays, layouts, editor tokens and agent tools
 
 ## 3. HUD Source Layout (`apps/desktop/src`)
 
-[`index.html`](../../apps/desktop/index.html) is the static HUD markup and its only source (`workbench.test.ts` asserts against it directly). [`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts) is the esbuild entry: it installs the hooks, runs `bootWorkbench()` on `DOMContentLoaded` (restore persisted state → mount panels → `wire*()` DOM wiring → start the render loop and snapshot polling, in a fixed order because it is listener registration order), and re-exports the public API used by `index.ts` and the tests. Everything else lives in [`workbench/`](../../apps/desktop/src/workbench), by domain:
+[`index.html`](../../apps/desktop/index.html) is the static HUD markup and its only source (`workbench.test.ts` asserts against it directly), while HUD styles live in modular stylesheets under [`src/styles/`](../../apps/desktop/src/styles) (`index.css` -> `tokens.css`, `topbar.css`, `sidebar.css`, `canvas-stage.css`, `drawer-editor.css`, `agent.css`, `settings.css`, `overview-and-hud.css`, `bottom-dock.css`, `modals-and-plugins.css`, bundled into `dist/workbench-bundle.css`). [`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts) is the esbuild entry: it installs the hooks, runs `bootWorkbench()` on `DOMContentLoaded` (restore persisted state → mount panels → `wire*()` DOM wiring → start the render loop and snapshot polling, in a fixed order because it is listener registration order), and re-exports the public API used by `index.ts` and the tests. Everything else lives in [`workbench/`](../../apps/desktop/src/workbench), by domain:
 
 | Folder | Contents |
 | :--- | :--- |

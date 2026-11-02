@@ -6,7 +6,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "test": "node --test ./src/workbench.test.ts ./src/pluginSystem.test.ts",
-    "build": "esbuild ./src/browserEntry.ts --bundle --format=iife --target=es2022 --log-level=warning --alias:@mariozechner/pi-ai=./src/piAiBrowserShim.ts --outfile=./dist/workbench-bundle.js && node ./scripts/copy-static.mjs",
+    "build": "esbuild workbench-bundle=./src/browserEntry.ts workbench-bundle=./src/styles/index.css --bundle --format=iife --target=es2022 --log-level=warning --alias:@mariozechner/pi-ai=./src/piAiBrowserShim.ts --outdir=./dist && node ./scripts/copy-static.mjs",
     "dev": "node ./scripts/dev.mjs",
     "start": "pnpm --silent run build && cargo run -q --manifest-path ./src-tauri/Cargo.toml -- --vault ../../demo-vault",
     "tauri": "node ./scripts/dev.mjs"

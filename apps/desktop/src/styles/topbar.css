@@ -1,0 +1,263 @@
+  /* ── Restrained Luxury Top Command Bar (Strict Overflow Protection + Symmetric In-Flow Centering) ── */
+  .ks-topbar {
+    height: 44px;
+    background: #08080A;
+    border-bottom: 1px solid var(--border-hairline);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 10px;
+    padding: 0 12px;
+    font-size: var(--fs-xs);
+    user-select: none;
+    white-space: nowrap;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+    flex-shrink: 0;
+    z-index: 45;
+  }
+  .ks-topbar::-webkit-scrollbar { display: none; }
+  .topbar-left, .topbar-center, .topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .topbar-left {
+    justify-self: stretch;
+    justify-content: flex-start;
+    overflow: hidden;
+  }
+  .topbar-left .ks-custom-select.ks-cs-inline,
+  .topbar-left select.ks-select {
+    flex: 0 1 auto;
+    min-width: 72px;
+  }
+  .topbar-center {
+    justify-self: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .topbar-right {
+    justify-self: stretch;
+    justify-content: flex-end;
+  }
+  .brand-pill {
+    display: inline-flex;
+    align-items: center;
+    font-family: var(--font-display);
+    font-weight: 700;
+    font-size: 13.5px;
+    letter-spacing: -0.02em;
+    color: #FAF9F5;
+    padding: 3px 6px 3px 2px;
+    background: transparent;
+    border: none;
+    white-space: nowrap;
+    flex-shrink: 0;
+    user-select: none;
+  }
+  .ks-brand-wordmark-svg {
+    height: 11.5px;
+    width: auto;
+    display: block;
+    flex-shrink: 0;
+  }
+
+  /* ── Primary 2-Tab Segmented Toggle: Spatial Canvas ⇄ Document Editor (Borderless Ghost Tabs) ── */
+  .stage-mode-segmented {
+    position: relative;
+    display: inline-grid;
+    grid-template-columns: repeat(2, 1fr);
+    align-items: center;
+    background: transparent;
+    border: none;
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .stage-seg-slider {
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    left: 2px;
+    width: calc((100% - 4px) / 2);
+    border-radius: 5px;
+    background: #1c1b19;
+    border: 1px solid transparent;
+    box-shadow: none;
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    pointer-events: none;
+    z-index: 0;
+  }
+  .stage-mode-segmented[data-active-stage-tab="preview"] .stage-seg-slider {
+    transform: translate3d(100%, 0, 0);
+  }
+  .stage-seg-btn {
+    position: relative;
+    z-index: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 4px 12px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    font-family: var(--font-sans);
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background 0.16s ease, color 0.18s ease;
+  }
+  .stage-seg-btn:hover:not(.active) {
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--text-secondary);
+  }
+  .stage-seg-btn.active {
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+
+  .ks-btn, select.ks-select {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #141413;
+    color: var(--text-secondary);
+    border: 1px solid var(--border-hairline);
+    padding: 4.5px 9px;
+    border-radius: 6px;
+    font-size: var(--fs-xs);
+    font-family: var(--font-sans);
+    font-weight: 500;
+    line-height: 1.35;
+    cursor: pointer;
+    white-space: nowrap;
+    flex-shrink: 0;
+    transition: background 0.16s cubic-bezier(0.22, 1, 0.36, 1), color 0.16s ease, border-color 0.16s ease, transform 0.12s ease;
+  }
+  select.ks-select {
+    appearance: none;
+    -webkit-appearance: none;
+    background-color: #141413;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a09d96' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 9px center;
+    background-size: 12px 12px;
+    padding-right: 28px;
+    max-width: 210px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .ks-btn:hover, select.ks-select:hover {
+    background-color: #1b1a18;
+    color: var(--text-primary);
+    border-color: var(--border-strong);
+  }
+  .ks-topbar .ks-btn,
+  .ks-topbar select.ks-select {
+    background-color: transparent;
+    border-color: transparent;
+  }
+  .ks-topbar .ks-btn:hover,
+  .ks-topbar select.ks-select:hover {
+    background-color: #1c1b19;
+    color: var(--text-primary);
+    border-color: transparent;
+  }
+  .ks-btn:active {
+    transform: scale(0.98);
+  }
+  .ks-btn.active {
+    background: #242320;
+    color: var(--text-primary);
+    border-color: rgba(255, 255, 255, 0.2);
+    font-weight: 600;
+  }
+  .ks-topbar .ks-btn.active {
+    background: #1c1b19;
+    color: #faf9f5;
+    border-color: transparent;
+  }
+  .ks-btn.cmdk-trigger {
+    background: #1c1b19;
+    border-color: #363430;
+    color: #faf9f5;
+    font-weight: 600;
+  }
+  .ks-btn.cmdk-trigger:hover {
+    background: #242320;
+    border-color: rgba(250, 249, 245, 0.28);
+    color: #faf9f5;
+  }
+  .kbd-hint {
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: #141413;
+    color: #a09d96;
+    border: 1px solid #262522;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  @keyframes ksSyncSpin {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  .save-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: #a09d96;
+    font-size: var(--fs-2xs);
+    font-family: var(--font-mono);
+    padding: 3.5px 8px;
+    border-radius: 6px;
+    background: transparent;
+    border: 1px solid transparent;
+    max-width: 168px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .save-badge .save-status-icon {
+    color: currentColor;
+    vertical-align: -1.5px;
+    flex-shrink: 0;
+    transform-origin: 50% 50%;
+    transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), color 0.18s ease;
+  }
+  .save-badge[data-sync-state="editing"] .save-status-icon {
+    color: #f59e0b;
+    animation: ksSyncSpin 1.35s linear infinite;
+  }
+  .save-badge[data-sync-state="syncing"] .save-status-icon,
+  .save-badge[data-sync-spinning="true"] .save-status-icon {
+    color: #faf9f5;
+    animation: ksSyncSpin 0.65s linear infinite;
+  }
+  .cursor-link-indicator,
+  .topbar-right #theme-select {
+    display: none;
+  }
+  .ks-icon-only-btn {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    justify-content: center;
+  }
+

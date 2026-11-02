@@ -197,6 +197,7 @@ mod tests {
         assert!(index_html.contains(r#"id="brand-logo""#));
         assert!(index_html.contains(r#"data-brand-wordmark="optima-flared-humanist""#));
         assert!(index_html.contains(r#"href="/icon.png""#));
+        assert!(index_html.contains(r#"<link rel="stylesheet" href="/workbench-bundle.css" />"#));
         assert!(index_html.contains(r#"<script src="/workbench-bundle.js"></script>"#));
         assert!(
             !index_html.contains(" onclick="),

@@ -58,11 +58,13 @@ export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | 
   const traySig = tray
     ? `${tray.runtime_mode}:${tray.window_visible ? 1 : 0}:${tray.mcp_call_count}:${tray.last_mcp_tool ?? ""}:${tray.mcp_project_scope ?? ""}:${tray.tray_icon_status_mode ?? ""}:${tray.tray_menu_show_status ? 1 : 0}`
     : "";
+  const agentPermission = snap.agent_permission ?? "";
   const byok = snap.byok;
   const byokSig = byok
     ? `${byok.byok_configured ? 1 : 0}:${byok.project_override_enabled ? 1 : 0}:${byok.effective_config?.enabled ? 1 : 0}:${byok.effective_config?.provider ?? ""}:${byok.effective_config?.model ?? ""}:${(byok.effective_config?.models ?? []).join(",")}`
     : "";
   return [
+    agentPermission,
     snap.active_project_id ?? "",
     projSig,
     snap.active_dimension ?? "",

@@ -21,7 +21,12 @@ import {
 import { renderAgentMarkdown } from "./agentMarkdown.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
 import { branchSwitchNotice, buildFeedFromTranscript } from "./agentTranscriptFeed.ts";
-import { AGENT_SLASH_COMMANDS, type AgentActionChip, type AgentChatMessage } from "./agentTypes.ts";
+import {
+  AGENT_SLASH_COMMANDS,
+  type AgentActionChip,
+  type AgentChatMessage,
+  type AgentConfirmCard,
+} from "./agentTypes.ts";
 
 let agentLoadedProjectId = "";
 let agentLoadedBranchId = "main";
@@ -399,6 +404,7 @@ function renderAgentMessageHtml(msg: AgentChatMessage): string {
         ${thinkingHtml}
         ${traceHtml}
         <div class="ap-body">${renderAgentBodyHtml(msg)}</div>
+        ${(msg.confirmations ?? []).map((c) => renderConfirmCard(msg.id, c)).join("")}
         ${renderAgentResultCard(msg)}
         ${followHtml ? `<div class="ap-followups">${followHtml}</div>` : ""}
       </pi-assistant-message>`;
@@ -411,6 +417,55 @@ function renderAgentBodyHtml(msg: AgentChatMessage): string {
     : "";
   const error = msg.errorText ? `<p class="ap-error">${escapeHtml(msg.errorText)}</p>` : "";
   return `${linkifyAgentRefs(body)}${pending}${error}`;
+}
+
+function renderConfirmCard(msgId: string, card: AgentConfirmCard): string {
+  const ids = `data-msg-id="${escapeHtml(msgId)}" data-confirm-id="${escapeHtml(card.id)}"`;
+  const actions =
+    card.state === "pending"
+      ? `<span class="ap-card-note">${escapeHtml(t("agent.confirmHint"))}</span>
+         <button type="button" class="ap-card-btn ghost" data-confirm-action="deny" ${ids}>${Icons.undo}<span>${escapeHtml(t("agent.confirmDeny"))}</span></button>
+         <button type="button" class="ap-card-btn primary" data-confirm-action="allow" ${ids}>${Icons.check}<span>${escapeHtml(t("agent.confirmAllow"))}</span></button>`
+      : `<span class="ap-card-status">${card.state === "allowed" ? Icons.check : Icons.undo}<span>${escapeHtml(t(card.state === "allowed" ? "agent.confirmAllowed" : "agent.confirmDenied"))}</span></span>`;
+  return `<div class="ap-card ap-confirm tone-${card.risk === "danger" ? "rose" : "gold"}" data-confirm-state="${card.state}">
+      <div class="ap-card-head">
+        <span class="ap-card-title">${card.risk === "danger" ? Icons.activity : Icons.edit}<span>${escapeHtml(card.title)}</span></span>
+        <span class="ap-card-meta">${escapeHtml(t(card.risk === "danger" ? "agent.riskDanger" : "agent.riskWrite"))}</span>
+      </div>
+      ${card.detail ? `<pre class="ap-diff">${escapeHtml(card.detail)}</pre>` : ""}
+      <div class="ap-card-actions">${actions}</div>
+    </div>`;
+}
+
+const pendingConfirms = new Map<string, (approved: boolean) => void>();
+
+/** Shows an approval card in the streaming message and resolves with the user's decision. */
+export function askAgentConfirmation(
+  messageId: string,
+  card: Omit<AgentConfirmCard, "id" | "state">,
+): Promise<boolean> {
+  const msg = wb.agentChatHistory.find((m) => m.id === messageId);
+  if (!msg) return Promise.resolve(false);
+  const id = `confirm-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  patchStreamingAgentMessage(messageId, {
+    confirmations: [...(msg.confirmations ?? []), { ...card, id, state: "pending" }],
+  });
+  return new Promise((resolve) => pendingConfirms.set(id, resolve));
+}
+
+export function answerAgentConfirmation(messageId: string, confirmId: string, approved: boolean) {
+  const resolve = pendingConfirms.get(confirmId);
+  if (!resolve) return;
+  pendingConfirms.delete(confirmId);
+  const msg = wb.agentChatHistory.find((m) => m.id === messageId);
+  if (msg) {
+    patchStreamingAgentMessage(messageId, {
+      confirmations: (msg.confirmations ?? []).map((c) =>
+        c.id === confirmId ? { ...c, state: approved ? "allowed" : "denied" } : c,
+      ),
+    });
+  }
+  resolve(approved);
 }
 
 // ── Streaming: patch the live message in place, at most once per frame ──

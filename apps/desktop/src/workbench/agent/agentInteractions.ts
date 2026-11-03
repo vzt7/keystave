@@ -2,7 +2,7 @@
 import type { PiProviderKind } from "../../piAgentRuntime.ts";
 import { getAgentComposerInput, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
-import { callIpc } from "../core/ipc.ts";
+import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { ByokProjectPolicyId, ByokScopeViewId, SettingsModalTabId } from "../core/types.ts";
 import { closeRightDrawer, expandRightDrawer, syncDrawerViewSegSlider } from "../drawer/rightDrawer.ts";
@@ -567,6 +567,20 @@ export function initAgentPanelInteractions() {
       await triggerSimulatedExternalAgent(btn.dataset.simExt ?? "claude_code");
     };
   });
+  const permissionSel = document.getElementById("settings-agent-permission-select") as HTMLSelectElement | null;
+  if (permissionSel) {
+    permissionSel.onchange = async () => {
+      const level = permissionSel.value;
+      const { error } = await callIpcResult("set_agent_permission", { level });
+      if (error) {
+        permissionSel.value = piAgentRuntime.getPermissionLevel();
+        showToast(error, "AGENT");
+        return;
+      }
+      piAgentRuntime.setPermissionLevel(level);
+      showToast(permissionSel.selectedOptions[0]?.textContent ?? level, "AGENT");
+    };
+  }
   const followSel = document.getElementById("settings-follow-select") as HTMLSelectElement | null;
   if (followSel) {
     followSel.onchange = () => {

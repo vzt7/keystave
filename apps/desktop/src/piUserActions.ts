@@ -1,0 +1,192 @@
+// The rest of what a user can do in the workbench, as assistant tools.
+//
+// Each tool calls the same workbench operation the HUD uses (`navigate` runs the HUD's own
+// focus / scrub / branch / open handlers; `runCommand` sends a workbench IPC command), so the
+// assistant's actions look and undo exactly like the user's. Whether a call runs, asks first or is
+// refused is decided by the permission gate (`piAgentPermissions.ts`) before it gets here.
+// Settings, keys, projects and app modes are deliberately not tools.
+import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
+import { Type, type Static } from "typebox";
+
+export type NavigateAction =
+  | "open_document"
+  | "focus_node"
+  | "set_time_slice"
+  | "highlight_entity"
+  | "switch_branch"
+  | "set_view";
+
+export interface UserActionDeps {
+  navigate: (action: NavigateAction, value: string) => Promise<void>;
+  runCommand: (command: string, payload: Record<string, unknown>) => Promise<void>;
+  activeBranch: () => string;
+}
+
+const cleanId = (id: string) => id.trim().replace(/^#/, "");
+const done = (text: string, details: Record<string, unknown>): AgentToolResult<any> => ({
+  content: [{ type: "text", text }],
+  details,
+});
+
+const NavigateParamsSchema = Type.Object({
+  action: Type.Union(
+    [
+      Type.Literal("open_document"),
+      Type.Literal("focus_node"),
+      Type.Literal("set_time_slice"),
+      Type.Literal("highlight_entity"),
+      Type.Literal("switch_branch"),
+      Type.Literal("set_view"),
+    ],
+    { description: "What to show" },
+  ),
+  value: Type.String({
+    description:
+      "open_document: cases/<id>.md · focus_node: #node-id · set_time_slice: YYYY-MM-DD or LIVE · highlight_entity: @name · switch_branch: main or what-if/<slug> · set_view: 2d or 3d",
+  }),
+});
+
+const CreateDocumentParamsSchema = Type.Object({
+  kind: Type.Union([Type.Literal("case"), Type.Literal("source")], {
+    description: "case: a structured causal case (cases/) · source: a free-form note (sources/)",
+  }),
+  id: Type.String({ description: "File slug, e.g. 2026-07-supplier-review" }),
+  title: Type.String({ description: "Document title" }),
+});
+
+const ExtractSourceParamsSchema = Type.Object({
+  source_path: Type.String({ description: "sources/<id>.md to extract from" }),
+  target_case_id: Type.String({ description: "Case that receives the extracted node (cites the source)" }),
+  excerpt: Type.Optional(Type.String({ description: "The passage to extract; defaults to the whole note" })),
+});
+
+const ManageWhatIfParamsSchema = Type.Object({
+  action: Type.Union([Type.Literal("delete_step"), Type.Literal("promote"), Type.Literal("discard")], {
+    description:
+      "delete_step: remove one sandbox step · promote: write the branch into the mainline documents · discard: delete the branch",
+  }),
+  branch_id: Type.Optional(Type.String({ description: "what-if/<slug>; defaults to the active branch" })),
+  node_id: Type.Optional(Type.String({ description: "delete_step: the step's #id" })),
+  case_id: Type.Optional(Type.String({ description: "promote: target case, if the branch spans several" })),
+});
+
+const UndoParamsSchema = Type.Object({
+  mutation_id: Type.String({ description: "The change to revert (a write result's mutation id, or from keystave_overview)" }),
+});
+
+export function buildUserActionTools(deps: UserActionDeps): AgentTool<any, any>[] {
+  const navigateTool: AgentTool<typeof NavigateParamsSchema, any> = {
+    name: "keystave_navigate",
+    label: "Show something in the workbench",
+    description:
+      "Changes what the user sees, as if they clicked it: open a document, focus a node on the canvas, move the time slice, highlight an @entity thread, switch branch, or switch 2D / 3D. Use it to show what you are talking about.",
+    parameters: NavigateParamsSchema,
+    execute: async (_id, params) => {
+      await deps.navigate(params.action, params.value.trim());
+      return done(`Showing ${params.action.replace(/_/g, " ")}: ${params.value}.`, {
+        kind: "navigate",
+        traceDetail: `${params.action} ${params.value}`,
+        traceResult: "shown",
+      });
+    },
+  };
+
+  const createDocumentTool: AgentTool<typeof CreateDocumentParamsSchema, any> = {
+    name: "keystave_create_document",
+    label: "Create a document",
+    description: "Creates an empty case (cases/<id>.md) or source note (sources/<id>.md) in the active project.",
+    parameters: CreateDocumentParamsSchema,
+    execute: async (_id, params) => {
+      const id = params.id.trim();
+      if (params.kind === "case") {
+        await deps.runCommand("create_markdown_file", { case_id: id, title: params.title });
+      } else {
+        await deps.runCommand("create_source_file", { source_id: id, title: params.title });
+      }
+      const path = `${params.kind === "case" ? "cases" : "sources"}/${id}.md`;
+      return done(`Created ${path}.`, {
+        kind: "write_diff",
+        traceDetail: path,
+        traceResult: "created",
+        filePath: path,
+        diffCode: `+ ${path} — ${params.title}`,
+      });
+    },
+  };
+
+  const extractSourceTool: AgentTool<typeof ExtractSourceParamsSchema, any> = {
+    name: "keystave_extract_source",
+    label: "Extract a source note into a case",
+    description:
+      "Turns a source note (or one passage of it) into a structured node in a case, citing the source with @source.",
+    parameters: ExtractSourceParamsSchema,
+    execute: async (_id, params) => {
+      await deps.runCommand("extract_from_source_to_case", {
+        source_path: params.source_path,
+        case_id: params.target_case_id,
+        raw_excerpt: params.excerpt,
+      });
+      const path = `cases/${params.target_case_id}.md`;
+      return done(`Extracted ${params.source_path} into ${path}.`, {
+        kind: "write_diff",
+        traceDetail: `${params.source_path} → ${path}`,
+        traceResult: "extracted",
+        filePath: path,
+        diffCode: `+ @source: ${params.source_path}`,
+      });
+    },
+  };
+
+  const manageWhatIfTool: AgentTool<typeof ManageWhatIfParamsSchema, any> = {
+    name: "keystave_manage_what_if",
+    label: "Manage a what-if branch",
+    description:
+      "Deletes a sandbox step, promotes a branch into the mainline documents, or discards a branch. Deleting and discarding cannot be undone; the user is asked first unless their settings say otherwise.",
+    parameters: ManageWhatIfParamsSchema,
+    execute: async (_id, params) => {
+      const active = deps.activeBranch();
+      const branch = params.branch_id ?? (active !== "main" ? active : "");
+      if (!branch.startsWith("what-if/")) throw new Error("Pass branch_id: a what-if/<slug> branch.");
+      if (params.action === "delete_step") {
+        if (!params.node_id) throw new Error("Pass node_id: the sandbox step to delete.");
+        await deps.runCommand("delete_what_if_node", { branch_id: branch, node_id: cleanId(params.node_id) });
+      } else if (params.action === "promote") {
+        await deps.runCommand("promote_what_if_branch", { branch_id: branch, case_id: params.case_id });
+      } else {
+        await deps.runCommand("discard_what_if_branch", { branch_id: branch });
+      }
+      const what =
+        params.action === "delete_step"
+          ? `Deleted step #${cleanId(params.node_id!)} from ${branch}.`
+          : params.action === "promote"
+            ? `Promoted ${branch} into the mainline documents.`
+            : `Discarded ${branch}.`;
+      return done(what, {
+        kind: params.action === "promote" ? "write_diff" : "what_if_change",
+        traceDetail: `${params.action} ${branch}`,
+        traceResult: params.action,
+        filePath: params.action === "promote" ? (params.case_id ? `cases/${params.case_id}.md` : branch) : undefined,
+        diffCode: params.action === "promote" ? `+ ${branch} → main` : undefined,
+      });
+    },
+  };
+
+  const undoTool: AgentTool<typeof UndoParamsSchema, any> = {
+    name: "keystave_undo",
+    label: "Revert a recorded change",
+    description: "Restores a document to how it was before a recorded change (mutation_log), like the undo button on a write card.",
+    parameters: UndoParamsSchema,
+    execute: async (_id, params) => {
+      await deps.runCommand("undo_last_mutation", { mutation_id: params.mutation_id.trim() });
+      return done(`Reverted ${params.mutation_id}.`, {
+        kind: "undo",
+        traceDetail: params.mutation_id,
+        traceResult: "reverted",
+      });
+    },
+  };
+
+  return [navigateTool, createDocumentTool, extractSourceTool, manageWhatIfTool, undoTool];
+}
+
+export type NavigateParams = Static<typeof NavigateParamsSchema>;

@@ -1,0 +1,175 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { classifyToolCall, gateFor, normalizePermission, PERMISSION_LEVELS } from "./piAgentPermissions.ts";
+import { KeystavePiAgentRuntime, type KeystavePiHostAdapter, type PiToolConfirmation } from "./piAgentRuntime.ts";
+import { buildUserActionTools } from "./piUserActions.ts";
+
+test("tool calls are classified by what they would do, arguments included", () => {
+  assert.equal(classifyToolCall("keystave_recall", {}), "read");
+  assert.equal(classifyToolCall("keystave_read_document", { path: "cases/a.md" }), "read");
+  assert.equal(classifyToolCall("keystave_invalidate", { target_node_id: "n-1" }), "read", "audit only");
+  assert.equal(classifyToolCall("keystave_invalidate", { target_node_id: "n-1", apply: true }), "write");
+  assert.equal(classifyToolCall("keystave_branch_what_if", { branch_slug: "a" }), "read", "a proposal");
+  assert.equal(classifyToolCall("keystave_branch_what_if", { branch_slug: "a", auto_execute: true }), "write");
+  assert.equal(classifyToolCall("keystave_distill_principle", { commit_immediately: true }), "write");
+  assert.equal(classifyToolCall("keystave_navigate", { action: "focus_node", value: "n-1" }), "view");
+  assert.equal(classifyToolCall("keystave_edit_document", {}), "write");
+  assert.equal(classifyToolCall("keystave_create_document", {}), "write");
+  assert.equal(classifyToolCall("keystave_manage_what_if", { action: "discard" }), "danger");
+  assert.equal(classifyToolCall("keystave_manage_what_if", { action: "promote" }), "danger");
+  assert.equal(classifyToolCall("keystave_undo", { mutation_id: "m" }), "danger");
+  assert.equal(classifyToolCall("audit_causal_risk", {}), "write", "plugin tools count as writes");
+});
+
+test("each permission level allows, confirms or blocks each risk", () => {
+  const table = PERMISSION_LEVELS.map((level) =>
+    (["read", "view", "write", "danger"] as const).map((risk) => gateFor(level, risk)).join(" "),
+  );
+  assert.deepEqual(table, [
+    "allow allow block block",
+    "allow allow confirm confirm",
+    "allow allow allow confirm",
+    "allow allow allow allow",
+  ]);
+});
+
+test("unknown levels fall back to asking before risky operations", () => {
+  assert.equal(normalizePermission(undefined), "confirm_risky");
+  assert.equal(normalizePermission("sudo"), "confirm_risky");
+  assert.equal(normalizePermission("read_only"), "read_only");
+});
+
+
+function gatedRuntime(adapter: Partial<KeystavePiHostAdapter> = {}) {
+  const commands: Array<{ command: string; payload: any }> = [];
+  const runtime = new KeystavePiAgentRuntime({
+    getVaultContext: () => ({
+      project_id: "p",
+      project_name: "P",
+      project_mode: "general",
+      active_file_path: "cases/w.md",
+      active_branch_id: "what-if/a",
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      focused_node_id: null,
+      pinned_node_ids: [],
+      nodes: [],
+      edges: [],
+    }),
+    executeUpsert: async () => ({ node_id: "n", node_type: "note", file_path: "cases/w.md", markdown_line: "" }),
+    runCommand: async (command, payload) => {
+      commands.push({ command, payload });
+    },
+    navigate: async () => {},
+    ...adapter,
+  });
+  return { runtime, commands };
+}
+
+/** Runs one gated call the way pi-agent-core does: the gate first, then the tool if allowed. */
+async function callGated(runtime: KeystavePiAgentRuntime, name: string, args: Record<string, unknown>, confirm?: (r: PiToolConfirmation) => Promise<boolean>) {
+  const tool = (runtime.agent.state.tools as any[]).find((t) => t.name === name);
+  const gate = await (runtime as any).gateToolCall({ toolCall: { id: "c1", name }, args }, undefined, confirm);
+  if (gate?.block) return { blocked: gate.reason as string };
+  return { result: await tool.execute("c1", args) };
+}
+
+test("the default level runs writes and asks before dangerous operations", async () => {
+  const { runtime, commands } = gatedRuntime();
+  const asked: PiToolConfirmation[] = [];
+  const write = await callGated(runtime, "keystave_create_document", { kind: "source", id: "s1", title: "T" }, async (r) => {
+    asked.push(r);
+    return true;
+  });
+  assert.ok(write.result);
+  assert.equal(asked.length, 0, "a reversible write does not ask");
+
+  const declined = await callGated(runtime, "keystave_manage_what_if", { action: "discard" }, async (r) => {
+    asked.push(r);
+    return false;
+  });
+  assert.equal(asked.at(-1)?.risk, "danger");
+  assert.equal(asked.at(-1)?.tool, "keystave_manage_what_if");
+  assert.match(declined.blocked!, /declined/);
+  assert.ok(!commands.some((c) => c.command === "discard_what_if_branch"), "a declined call never runs");
+
+  const approved = await callGated(runtime, "keystave_manage_what_if", { action: "discard" }, async () => true);
+  assert.ok(approved.result);
+  assert.deepEqual(commands.at(-1), { command: "discard_what_if_branch", payload: { branch_id: "what-if/a" } });
+});
+
+test("read-only blocks writes without asking, and no one to ask means no", async () => {
+  const { runtime } = gatedRuntime();
+  runtime.setPermissionLevel("read_only");
+  let asked = false;
+  const blocked = await callGated(runtime, "keystave_edit_document", { path: "cases/w.md" }, async () => (asked = true));
+  assert.match(blocked.blocked!, /read_only/);
+  assert.equal(asked, false);
+  assert.ok((await callGated(runtime, "keystave_navigate", { action: "focus_node", value: "n-1" })).result, "viewing is fine");
+
+  runtime.setPermissionLevel("confirm_writes");
+  const unattended = await callGated(runtime, "keystave_create_document", { kind: "case", id: "c", title: "C" });
+  assert.match(unattended.blocked!, /confirmation/);
+});
+
+test("user action tools send the workbench's own commands", async () => {
+  const sent: Array<[string, any]> = [];
+  const shown: Array<[string, string]> = [];
+  const tools = buildUserActionTools({
+    navigate: async (action, value) => void shown.push([action, value]),
+    runCommand: async (command, payload) => void sent.push([command, payload]),
+    activeBranch: () => "main",
+  });
+  const byName = (n: string) => tools.find((t) => t.name === n)!;
+  await byName("keystave_navigate").execute("1", { action: "switch_branch", value: " what-if/a " });
+  await byName("keystave_create_document").execute("2", { kind: "case", id: "c-1", title: "新案卷" });
+  await byName("keystave_extract_source").execute("3", { source_path: "sources/s.md", target_case_id: "c-1", excerpt: "一段" });
+  await byName("keystave_manage_what_if").execute("4", { action: "delete_step", branch_id: "what-if/a", node_id: "#w-1" });
+  await byName("keystave_undo").execute("5", { mutation_id: "mut-9" });
+  assert.deepEqual(shown, [["switch_branch", "what-if/a"]]);
+  assert.deepEqual(sent, [
+    ["create_markdown_file", { case_id: "c-1", title: "新案卷" }],
+    ["extract_from_source_to_case", { source_path: "sources/s.md", case_id: "c-1", raw_excerpt: "一段" }],
+    ["delete_what_if_node", { branch_id: "what-if/a", node_id: "w-1" }],
+    ["undo_last_mutation", { mutation_id: "mut-9" }],
+  ]);
+  await assert.rejects(byName("keystave_manage_what_if").execute("6", { action: "discard" }), /what-if/);
+});
+
+test("a declined call reaches the model as a refusal, and the turn goes on", async () => {
+  const bodies: any[] = [];
+  const chunks = (turn: number) =>
+    turn === 0
+      ? [
+          { choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "c1", function: { name: "keystave_manage_what_if", arguments: '{"action":"discard"}' } }] } }] },
+          { choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+        ]
+      : [
+          { choices: [{ index: 0, delta: { content: "好的，不丢弃。" } }] },
+          { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+        ];
+  const { runtime, commands } = gatedRuntime({
+    relayLlmStream: async (_api, body, onData) => {
+      const turn = bodies.push(body) - 1;
+      for (const chunk of chunks(turn)) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        onData(JSON.stringify(chunk));
+      }
+      return { status: 200, body: null };
+    },
+  });
+  runtime.setEndpointConfig({ provider: "openai", baseUrl: "https://llm.example/v1", modelId: "m", apiKeySet: true });
+  const asked: PiToolConfirmation[] = [];
+  const result = await runtime.runPrompt("把这个分支丢掉", {
+    confirmToolCall: async (request) => {
+      asked.push(request);
+      return false;
+    },
+  });
+  assert.equal(asked.length, 1);
+  assert.equal(commands.length, 0, "nothing ran");
+  const toolMessage = bodies[1].messages.find((m: any) => m.role === "tool");
+  assert.match(toolMessage.content, /declined/);
+  assert.match(bodies[0].messages[0].content, /Assistant permission level: confirm_risky/);
+  assert.equal(result.assistantMarkdown, "好的，不丢弃。");
+});

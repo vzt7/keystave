@@ -41,7 +41,8 @@ pub use mcp::{
 pub use mode::{LayerConfig, ModeSchema};
 pub use router::{StructurerRouter, StructuringContext};
 pub use vault::{
-    McpSection, RebuildStats, RouterSection, UndoResponse, UpsertCaseRequest, UpsertCaseResponse,
-    Vault, VaultConfigFile, VaultSection,
+    AgentSection, McpSection, RebuildStats, RouterSection, UndoResponse, UpsertCaseRequest,
+    UpsertCaseResponse, Vault, VaultConfigFile, VaultSection, AGENT_PERMISSION_LEVELS,
+    DEFAULT_AGENT_PERMISSION,
 };
 pub use watcher::VaultWatcher;

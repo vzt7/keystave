@@ -25,6 +25,51 @@ pub struct VaultConfigFile {
     pub router: RouterSection,
     #[serde(default, skip_serializing_if = "McpSection::is_empty")]
     pub mcp: McpSection,
+    #[serde(default, skip_serializing_if = "AgentSection::is_default")]
+    pub agent: AgentSection,
+}
+
+/// How far the built-in assistant may act without asking, weakest first: `read_only` (reads and
+/// navigates only), `confirm_writes` (asks before every write), `confirm_risky` (asks before
+/// irreversible or wide-reaching operations; the default) and `autonomous` (never asks).
+pub const AGENT_PERMISSION_LEVELS: [&str; 4] =
+    ["read_only", "confirm_writes", "confirm_risky", "autonomous"];
+pub const DEFAULT_AGENT_PERMISSION: &str = "confirm_risky";
+
+/// `[agent]` in `.keystave/config.toml` of the primary root (one setting for every project).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentSection {
+    /// One of [`AGENT_PERMISSION_LEVELS`]; anything else reads as the default, so a typo in a
+    /// hand-edited file never breaks the rest of the config.
+    #[serde(default = "default_agent_permission")]
+    pub permission: String,
+}
+
+impl Default for AgentSection {
+    fn default() -> Self {
+        Self {
+            permission: default_agent_permission(),
+        }
+    }
+}
+
+impl AgentSection {
+    pub fn is_default(&self) -> bool {
+        self.level() == DEFAULT_AGENT_PERMISSION
+    }
+
+    /// The effective level: the stored one when it is known, else the default.
+    pub fn level(&self) -> &'static str {
+        let raw = self.permission.trim();
+        AGENT_PERMISSION_LEVELS
+            .into_iter()
+            .find(|level| *level == raw)
+            .unwrap_or(DEFAULT_AGENT_PERMISSION)
+    }
+}
+
+fn default_agent_permission() -> String {
+    DEFAULT_AGENT_PERMISSION.to_string()
 }
 
 /// `[mcp]` in the gitignored `.keystave/config.toml`, alongside the BYOK `[router]` secrets.
@@ -362,9 +407,13 @@ impl Vault {
         let existing = fs::read_to_string(&config_path)
             .ok()
             .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok());
-        let (vault, mcp) = match existing {
-            Some(cfg) => (cfg.vault, cfg.mcp),
-            None => (vault_section.clone(), McpSection::default()),
+        let (vault, mcp, agent) = match existing {
+            Some(cfg) => (cfg.vault, cfg.mcp, cfg.agent),
+            None => (
+                vault_section.clone(),
+                McpSection::default(),
+                AgentSection::default(),
+            ),
         };
         Self::write_config_file(
             root,
@@ -372,6 +421,7 @@ impl Vault {
                 vault,
                 router: router.clone(),
                 mcp,
+                agent,
             },
         )
     }
@@ -389,6 +439,30 @@ impl Vault {
     pub fn write_mcp_http_token_to_root(root: &Path, token: &str) -> Result<()> {
         let mut cfg = Self::read_config_for_update(root)?;
         cfg.mcp.http_token = token.trim().to_string();
+        Self::write_config_file(root, &cfg)
+    }
+
+    /// The assistant's `[agent] permission` level in `<root>/.keystave/config.toml` (the default
+    /// when unset, unknown, or the file does not parse).
+    pub fn read_agent_permission_from_root(root: &Path) -> &'static str {
+        fs::read_to_string(root.join(".keystave").join("config.toml"))
+            .ok()
+            .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok())
+            .map(|cfg| cfg.agent.level())
+            .unwrap_or(DEFAULT_AGENT_PERMISSION)
+    }
+
+    /// Stores `[agent] permission`, keeping every other section; refuses unknown levels and, like
+    /// [`Self::write_mcp_http_token_to_root`], a `config.toml` that does not parse.
+    pub fn write_agent_permission_to_root(root: &Path, level: &str) -> Result<()> {
+        let level = level.trim();
+        if !AGENT_PERMISSION_LEVELS.contains(&level) {
+            return Err(KeystaveError::InvalidInput(format!(
+                "unknown assistant permission level '{level}'"
+            )));
+        }
+        let mut cfg = Self::read_config_for_update(root)?;
+        cfg.agent.permission = level.to_string();
         Self::write_config_file(root, &cfg)
     }
 
@@ -1247,6 +1321,43 @@ fn atomic_write_string(path: &Path, content: &str) -> Result<()> {
 #[cfg(test)]
 mod config_write_tests {
     use super::*;
+
+    #[test]
+    fn agent_permission_round_trips_and_tolerates_typos() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        Vault::init(tmp.path()).expect("init");
+        assert_eq!(
+            Vault::read_agent_permission_from_root(tmp.path()),
+            DEFAULT_AGENT_PERMISSION
+        );
+
+        Vault::write_mcp_http_token_to_root(tmp.path(), "tok-agent").expect("token");
+        Vault::write_agent_permission_to_root(tmp.path(), "confirm_writes").expect("write");
+        assert_eq!(
+            Vault::read_agent_permission_from_root(tmp.path()),
+            "confirm_writes"
+        );
+        assert_eq!(
+            Vault::read_mcp_http_token_from_root(tmp.path()).as_deref(),
+            Some("tok-agent"),
+            "other sections survive"
+        );
+        assert!(Vault::write_agent_permission_to_root(tmp.path(), "root").is_err());
+
+        let config = tmp.path().join(".keystave/config.toml");
+        let raw = fs::read_to_string(&config).unwrap();
+        fs::write(&config, raw.replace("confirm_writes", "confirm_writez")).unwrap();
+        assert_eq!(
+            Vault::read_agent_permission_from_root(tmp.path()),
+            DEFAULT_AGENT_PERMISSION,
+            "an unknown level reads as the default"
+        );
+        assert_eq!(
+            Vault::read_mcp_http_token_from_root(tmp.path()).as_deref(),
+            Some("tok-agent"),
+            "and does not break the rest of the file"
+        );
+    }
 
     #[test]
     fn default_theme_write_keeps_the_other_sections() {

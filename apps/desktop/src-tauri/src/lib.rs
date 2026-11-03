@@ -541,6 +541,14 @@ impl TauriHostBridge {
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "set_agent_permission" => {
+                let level = payload
+                    .get("level")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'level' string")?;
+                let snap = wb.set_agent_permission(level)?;
+                Ok(serde_json::to_value(snap)?)
+            }
             "agent_tool_call" => {
                 let tool = payload
                     .get("tool")
@@ -716,6 +724,28 @@ mod tests {
         assert!(std::fs::read_to_string(tmp.path().join(path))
             .unwrap()
             .contains("#n-950"));
+    }
+
+    #[test]
+    fn agent_permission_is_a_snapshot_field_saved_in_the_primary_config() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = TauriHostBridge::open_or_init(tmp.path(), 1280, 720).expect("init bridge");
+        let snap = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .expect("snapshot");
+        assert_eq!(snap["agent_permission"], "confirm_risky");
+        let snap = bridge
+            .dispatch_ipc_command("set_agent_permission", json!({ "level": "read_only" }))
+            .expect("set");
+        assert_eq!(snap["agent_permission"], "read_only");
+        let config = std::fs::read_to_string(tmp.path().join(".keystave/config.toml")).unwrap();
+        assert!(
+            config.contains("[agent]") && config.contains("read_only"),
+            "{config}"
+        );
+        assert!(bridge
+            .dispatch_ipc_command("set_agent_permission", json!({ "level": "sudo" }))
+            .is_err());
     }
 
     #[test]

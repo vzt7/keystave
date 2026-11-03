@@ -1042,6 +1042,22 @@
             </div>
           </div>
 
+          <!-- 4b. Assistant permissions (saved on change, [agent] permission in config.toml) -->
+          <div class="ks-settings-group" id="settings-agent-permission-group">
+            <div class="ks-settings-row">
+              <div class="ks-settings-label-col">
+                <span class="ks-settings-title" data-i18n="settings.agentPermissionLabel">助理操作权限</span>
+                <span class="ks-settings-desc" data-i18n="settings.agentPermissionDesc">助理可以做你在工作台里能做的操作；按这里的等级决定哪些需要你先确认。</span>
+              </div>
+              <select id="settings-agent-permission-select">
+                <option value="read_only" data-i18n="settings.agentPermReadOnly">只读：只查看和导航，不修改</option>
+                <option value="confirm_writes" data-i18n="settings.agentPermConfirmWrites">每次修改前确认</option>
+                <option value="confirm_risky" data-i18n="settings.agentPermConfirmRisky">仅高危操作确认（推荐）</option>
+                <option value="autonomous" data-i18n="settings.agentPermAutonomous">完全自主，不再确认</option>
+              </select>
+            </div>
+          </div>
+
           <!-- 5. Action Footer -->
           <div class="ks-byok-foot">
             <span class="ks-byok-target-path">

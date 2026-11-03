@@ -2,6 +2,7 @@
 // the static DOM is ready and re-exports the HUD's public API for index.ts and the tests. The
 // implementation lives in ./workbench/.
 import { registerPiWebUiCustomElements } from "./piWebUiComponents.ts";
+import { navigateForAgent } from "./workbench/agent/agentFeedActions.ts";
 import { initAgentPanelInteractions } from "./workbench/agent/agentInteractions.ts";
 import { renderAgentPanel } from "./workbench/agent/agentRender.ts";
 import { loadCustomNodePositionsFromStorage } from "./workbench/canvas/customPositions.ts";
@@ -402,7 +403,11 @@ export {
   type WhatIfViewStepResult,
 } from "./diffAndWhatIf.ts";
 
-installWorkbenchHooks({ onSnapshotApplied: applySnapshotToWorkspace, renderAgentPanel });
+installWorkbenchHooks({
+  onSnapshotApplied: applySnapshotToWorkspace,
+  renderAgentPanel,
+  runAgentNavigation: navigateForAgent,
+});
 
 // Boot runs once the static `index.html` DOM exists. Keep the order: it is the order in which
 // panels initialize and listeners register (several share `document` / `window` events).

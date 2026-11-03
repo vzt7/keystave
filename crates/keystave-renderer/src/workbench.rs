@@ -241,12 +241,16 @@ pub struct WorkbenchHudSnapshot {
     pub system_tray: SystemTrayStatusSnapshot,
     /// Built-in and vault canvas themes with their load diagnostics (`docs/modules/canvas-themes.md`).
     pub canvas_theme_catalog: CanvasThemeCatalog,
+    /// The assistant's `[agent] permission` level (one of `AGENT_PERMISSION_LEVELS`).
+    pub agent_permission: String,
 }
 
 /// High-level Workbench Controller bridging `keystave_core::Vault` and `KeystaveWgpuRenderer`.
 /// Powers both the Tauri v2 IPC commands (`apps/desktop/src-tauri`) and headless GPU integration tests.
 pub struct WorkbenchController {
     pub primary_root: std::path::PathBuf,
+    /// `[agent] permission` of the primary root, cached; `set_agent_permission` writes it.
+    pub agent_permission: String,
     pub active_project_id: String,
     pub vault: Vault,
     pub renderer: KeystaveWgpuRenderer,
@@ -292,6 +296,7 @@ impl WorkbenchController {
             read_tray_config_json(&primary_root);
 
         Ok(Self {
+            agent_permission: Vault::read_agent_permission_from_root(&primary_root).to_string(),
             primary_root,
             active_project_id: "proj-2025-venture".to_string(),
             vault,
@@ -587,6 +592,15 @@ impl WorkbenchController {
         self.active_file_path = rel_path.to_string();
         self.vault.sync_file(&abs_path)?;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.snapshot_state()
+    }
+
+    /// Sets how far the built-in assistant may act without asking (`[agent] permission` in the
+    /// primary root's `config.toml`; one setting for every project).
+    pub fn set_agent_permission(&mut self, level: &str) -> Result<WorkbenchHudSnapshot> {
+        Vault::write_agent_permission_to_root(&self.primary_root, level)?;
+        self.agent_permission =
+            Vault::read_agent_permission_from_root(&self.primary_root).to_string();
         self.snapshot_state()
     }
 
@@ -2053,6 +2067,7 @@ impl WorkbenchController {
             byok,
             system_tray,
             canvas_theme_catalog: self.canvas_themes.clone(),
+            agent_permission: self.agent_permission.clone(),
         })
     }
 }

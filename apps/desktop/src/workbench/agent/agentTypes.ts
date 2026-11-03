@@ -60,6 +60,15 @@ export interface AgentResultCard {
   branch?: { slug: string; pivot: string; hypothesis: string; decision: string };
 }
 
+/** A tool call that waited for the user's approval, and what they decided. */
+export interface AgentConfirmCard {
+  id: string;
+  risk: "write" | "danger";
+  title: string;
+  detail: string;
+  state: "pending" | "allowed" | "denied";
+}
+
 export interface AgentChatMessage {
   id: string;
   role: "agent" | "user";
@@ -74,6 +83,8 @@ export interface AgentChatMessage {
   streaming?: boolean;
   /** Why the turn failed or stopped, shown under any partial reply. */
   errorText?: string;
+  /** Approvals asked during the turn (pending ones carry allow / decline buttons). */
+  confirmations?: AgentConfirmCard[];
   thinkingText?: string;
   providerUsed?: string;
   modelUsed?: string;

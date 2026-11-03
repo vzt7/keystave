@@ -10,7 +10,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "node --test ./src/workbench.test.ts ./src/pluginSystem.test.ts ./src/reactHouseRules.test.ts ./src/piLlmStream.test.ts ./src/piAgentContext.test.ts ./src/piHostTools.test.ts ./src/workbench/agent/agentMarkdown.test.ts ./src/workbench/agent/agentTranscriptFeed.test.ts && vitest run",
+    "test": "node --test ./src/workbench.test.ts ./src/pluginSystem.test.ts ./src/reactHouseRules.test.ts ./src/piLlmStream.test.ts ./src/piAgentContext.test.ts ./src/piHostTools.test.ts ./src/piAgentPermissions.test.ts ./src/workbench/agent/agentMarkdown.test.ts ./src/workbench/agent/agentTranscriptFeed.test.ts ./src/workbench/agent/agentConfirm.test.ts && vitest run",
     "build": "esbuild workbench-bundle=./src/main.tsx --bundle --format=iife --target=es2022 --log-level=warning --define:process.env.NODE_ENV=\\\"production\\\" --alias:@earendil-works/pi-ai=./src/piAiBrowserShim.ts --outdir=./dist && tailwindcss -i ./src/styles/index.css -o ./dist/workbench-bundle.css && node ./scripts/copy-static.mjs",
     "dev": "node ./scripts/dev.mjs",
     "start": "pnpm --silent run build && cargo run -q --manifest-path ./src-tauri/Cargo.toml -- --vault ../../demo-vault",

@@ -1,0 +1,59 @@
+// What the built-in assistant may do without asking.
+//
+// Every tool call gets a risk from what it would do (its arguments included):
+//   read   - looks at the vault (recall, read a document, audit, a draft or proposal card)
+//   view   - changes what the workbench shows (open a document, focus a node, time slice, branch)
+//   write  - changes content in a way `mutation_log` can undo, or inside a what-if sandbox
+//   danger - cannot be undone or reaches beyond one change: discard a branch, delete a sandbox
+//            step, promote a branch into mainline documents, revert a recorded change
+// The `[agent] permission` level (host `config.toml`, Settings › Built-in model) maps each risk to
+// allow / confirm / block. This is a safety net for model-driven actions, not a security boundary
+// against the webview, which is the user's own interface.
+
+export type AgentPermissionLevel = "read_only" | "confirm_writes" | "confirm_risky" | "autonomous";
+export type ToolRisk = "read" | "view" | "write" | "danger";
+export type ToolGate = "allow" | "confirm" | "block";
+
+export const PERMISSION_LEVELS: AgentPermissionLevel[] = ["read_only", "confirm_writes", "confirm_risky", "autonomous"];
+export const DEFAULT_PERMISSION: AgentPermissionLevel = "confirm_risky";
+
+const READ_TOOLS = new Set(["keystave_recall", "keystave_overview", "keystave_read_document"]);
+const DANGER_TOOLS = new Set(["keystave_manage_what_if", "keystave_undo"]);
+
+const GATES: Record<AgentPermissionLevel, Record<ToolRisk, ToolGate>> = {
+  read_only: { read: "allow", view: "allow", write: "block", danger: "block" },
+  confirm_writes: { read: "allow", view: "allow", write: "confirm", danger: "confirm" },
+  confirm_risky: { read: "allow", view: "allow", write: "allow", danger: "confirm" },
+  autonomous: { read: "allow", view: "allow", write: "allow", danger: "allow" },
+};
+
+export function normalizePermission(raw: string | null | undefined): AgentPermissionLevel {
+  return PERMISSION_LEVELS.find((level) => level === raw) ?? DEFAULT_PERMISSION;
+}
+
+export function classifyToolCall(name: string, args: Record<string, unknown>): ToolRisk {
+  if (READ_TOOLS.has(name)) return "read";
+  if (name === "keystave_navigate") return "view";
+  if (DANGER_TOOLS.has(name)) return "danger";
+  if (name === "keystave_invalidate") return args.apply === true ? "write" : "read";
+  if (name === "keystave_branch_what_if") return args.auto_execute === true ? "write" : "read";
+  if (name === "keystave_distill_principle") return args.commit_immediately === true ? "write" : "read";
+  // Upsert, edit, create, extract, and any plugin tool (its effects are unknown here).
+  return "write";
+}
+
+export function gateFor(level: AgentPermissionLevel, risk: ToolRisk): ToolGate {
+  return GATES[level][risk];
+}
+
+const LEVEL_NOTES: Record<AgentPermissionLevel, string> = {
+  read_only: "you may read and navigate; every write is refused, so describe changes for the user to make",
+  confirm_writes: "every write waits for the user's approval",
+  confirm_risky: "reversible writes run directly; irreversible or wide-reaching operations wait for the user's approval",
+  autonomous: "every operation runs without asking",
+};
+
+/** One line for the system prompt, so the model knows what to expect before it acts. */
+export function describePermission(level: AgentPermissionLevel): string {
+  return `Assistant permission level: ${level} (${LEVEL_NOTES[level]}). A declined or refused operation must not be retried.`;
+}

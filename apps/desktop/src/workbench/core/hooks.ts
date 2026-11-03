@@ -9,12 +9,15 @@ export interface WorkbenchHooks {
   renderAgentPanel(): void;
   /** `mountPanels()` renders the React HUD root through this; `main.tsx` installs it. */
   mountHudRoot(): void;
+  /** The assistant's `keystave_navigate` runs the feed's own navigation handlers through this. */
+  runAgentNavigation(action: string, value: string): Promise<void>;
 }
 
 export const hooks: WorkbenchHooks = {
   onSnapshotApplied: () => {},
   renderAgentPanel: () => {},
   mountHudRoot: () => {},
+  runAgentNavigation: async () => {},
 };
 
 /**

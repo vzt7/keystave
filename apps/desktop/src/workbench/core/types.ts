@@ -93,6 +93,8 @@ export interface RuntimeSnapshot {
   vault_files: VaultFileEntry[];
   entity_names: string[];
   system_tray?: SystemTrayStatusSnapshot;
+  /** `[agent] permission`: read_only | confirm_writes | confirm_risky | autonomous. */
+  agent_permission?: string;
   byok?: {
     byok_configured?: boolean;
     global_config: RouterSectionSnapshot;

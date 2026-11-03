@@ -269,6 +269,12 @@ export function syncByokSettingsAndRuntimeUi(forceForm = false) {
 
   const hasStoredApiKey = Boolean(eff.api_key_set);
 
+  piAgentRuntime.setPermissionLevel(wb.SNAP.agent_permission);
+  const permissionSelect = document.getElementById("settings-agent-permission-select") as HTMLSelectElement | null;
+  if (permissionSelect && document.activeElement !== permissionSelect) {
+    permissionSelect.value = piAgentRuntime.getPermissionLevel();
+  }
+
   piAgentRuntime.setEndpointConfig({
     enabled: isByokConfigured,
     provider: providerKind,

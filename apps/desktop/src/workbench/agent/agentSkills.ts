@@ -10,7 +10,9 @@ import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { setSaveStatus } from "../editor/editorCore.ts";
 import { bumpAgentFeed, ensureCanvasStageForAgentAction, isAgentPanelVisible } from "./agentContext.ts";
+import { summarizeToolCall } from "./agentConfirm.ts";
 import {
+  askAgentConfirmation,
   patchStreamingAgentMessage,
   pushAgentMessage,
   renderAgentActivity,
@@ -105,6 +107,11 @@ async function runStreamingAgentTurn(
           thinkingText: thinking || undefined,
           trace: traces.map(toAgentToolTrace),
         }),
+      confirmToolCall: (request) =>
+        askAgentConfirmation(messageId, {
+          risk: request.risk === "danger" ? "danger" : "write",
+          ...summarizeToolCall(request.tool, request.args, wb.SNAP?.active_branch_id || "main"),
+        }),
     });
     return { piResult, messageId };
   } catch (err) {
@@ -121,7 +128,11 @@ function finishStreamingAgentTurn(
   turn: { piResult: PiTurn; messageId: string },
   followUps: AgentActionChip[] = [],
 ) {
-  replaceAgentMessage(turn.messageId, buildAgentMessageFromPiResult(turn.piResult, followUps));
+  const live = wb.agentChatHistory.find((m) => m.id === turn.messageId);
+  replaceAgentMessage(turn.messageId, {
+    ...buildAgentMessageFromPiResult(turn.piResult, followUps),
+    confirmations: live?.confirmations,
+  });
 }
 
 function buildAgentMessageFromPiResult(
@@ -340,28 +351,31 @@ export async function runAgentQuickSkill(skillId: string) {
 export async function answerAgentQuestion(question: string) {
   if (!wb.SNAP) return;
   const lower = question.toLowerCase();
+  // Keyword shortcuts serve only the embedded planner, which cannot read free text; a configured
+  // model gets the user's own words (a shortcut would replace them with a bare slash command).
+  const routeByKeyword = !piAgentRuntime.hasLlmProvider();
 
-  if (/stale|待复核|证伪|falsif|污染|为什么.*(失效|复核)/.test(lower)) {
+  if (routeByKeyword && /stale|待复核|证伪|falsif|污染|为什么.*(失效|复核)/.test(lower)) {
     await runAgentQuickSkill("inspect_stale");
     return;
   }
-  if (/what-if|what if|平行|如果|假设|反事实|分叉/.test(lower)) {
+  if (routeByKeyword && /what-if|what if|平行|如果|假设|反事实|分叉/.test(lower)) {
     await runAgentQuickSkill("propose_what_if");
     return;
   }
-  if (/原则|沉淀|教训|principle|lesson/.test(lower)) {
+  if (routeByKeyword && /原则|沉淀|教训|principle|lesson/.test(lower)) {
     await runAgentQuickSkill("distill_principle");
     return;
   }
-  if (/提炼|来源|随写|extract|source/.test(lower)) {
+  if (routeByKeyword && /提炼|来源|随写|extract|source/.test(lower)) {
     await runAgentQuickSkill("extract_source");
     return;
   }
-  if (/实体|entity|人物|轨迹|角色/.test(lower)) {
+  if (routeByKeyword && /实体|entity|人物|轨迹|角色/.test(lower)) {
     await runAgentQuickSkill("trace_entities");
     return;
   }
-  if (/总结|概览|主线|summar|overview/.test(lower)) {
+  if (routeByKeyword && /总结|概览|主线|summar|overview/.test(lower)) {
     await runAgentQuickSkill("audit_project");
     return;
   }

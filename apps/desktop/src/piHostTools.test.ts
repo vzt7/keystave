@@ -183,3 +183,10 @@ test("a branch switch during a running turn waits for the next prompt", async ()
   assert.equal(switchedTo, "p::main", "the running turn keeps its session");
   assert.equal(runtime.syncSessionBranch("p", "what-if/x").sessionKey, "p::what-if/x");
 });
+
+test("hasLlmProvider tells a configured model from the embedded planner", () => {
+  const runtime = runtimeOn({});
+  assert.equal(runtime.hasLlmProvider(), false);
+  runtime.setEndpointConfig({ provider: "openai", baseUrl: "https://llm.example/v1", modelId: "m" });
+  assert.equal(runtime.hasLlmProvider(), true);
+});

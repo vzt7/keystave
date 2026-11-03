@@ -17,6 +17,7 @@ import {
   slashToken,
 } from "./agentContext.ts";
 import {
+  answerAgentConfirmation,
   pushAgentMessage,
   renderAgentActivity,
   renderAgentChatFeed,
@@ -32,6 +33,7 @@ import {
   syncFollowSettingSelect,
 } from "./agentSkills.ts";
 import { AGENT_SLASH_COMMANDS, type AgentActionChip } from "./agentTypes.ts";
+import { applyViewPreset } from "../toolbar/viewControls.ts";
 
 export function onAgentContextBarClick(ev: MouseEvent) {
   const target = ev.target as HTMLElement;
@@ -80,6 +82,16 @@ export function onAgentContextBarClick(ev: MouseEvent) {
 
 export async function onAgentFeedClick(ev: MouseEvent) {
   const target = ev.target as HTMLElement;
+
+  const confirm = target.closest<HTMLElement>("[data-confirm-action]");
+  if (confirm) {
+    answerAgentConfirmation(
+      confirm.dataset.msgId ?? "",
+      confirm.dataset.confirmId ?? "",
+      confirm.dataset.confirmAction === "allow",
+    );
+    return;
+  }
 
   const suggest = target.closest<HTMLElement>("[data-suggest]");
   if (suggest) {
@@ -168,6 +180,21 @@ export function onAgentFeedHover(ev: MouseEvent, entering: boolean) {
 }
 
 // ── Actions ──
+
+/** The assistant's `keystave_navigate`: the same handlers as the feed's reference chips. */
+export async function navigateForAgent(action: string, value: string) {
+  if (action === "focus_node") return executeAgentActionChip("focus_node", value, "");
+  if (action === "set_time_slice") return executeAgentActionChip("scrub_time", value, "");
+  if (action === "switch_branch") return executeAgentActionChip("switch_branch", value, "");
+  if (action === "highlight_entity") return executeAgentActionChip("highlight_entity", value, "");
+  if (action === "open_document") return executeAgentActionChip("open_doc", value, "");
+  if (action === "set_view") {
+    if (value !== "2d" && value !== "3d") throw new Error("set_view takes 2d or 3d");
+    applyViewPreset(value === "2d" ? "2d_workflow" : "3d_iso");
+    return;
+  }
+  throw new Error(`Unknown navigation: ${action}`);
+}
 
 async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string, _extra: string) {
   if (kind === "focus_node") {

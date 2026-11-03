@@ -4,6 +4,7 @@ pub mod error;
 pub mod graph;
 pub mod layout;
 pub mod mcp;
+pub mod mcp_confirm;
 pub mod mode;
 pub mod router;
 pub mod templates;
@@ -35,9 +36,12 @@ pub use layout::{
 };
 pub use mcp::{
     dispatch_tool_call, dispatch_tool_call_with_channel, handle_rpc_request,
-    handle_rpc_request_with_channel, handle_rpc_value, mcp_tool_definitions, run_mcp_stdio,
-    JsonRpcError, JsonRpcRequest, JsonRpcResponse,
+    handle_rpc_request_with_channel, handle_rpc_request_with_options, handle_rpc_value,
+    handle_rpc_value_with_options, legacy_client_can_elicit, mcp_permission_of,
+    mcp_tool_definitions, run_mcp_stdio, serve_mcp_stdio, JsonRpcError, JsonRpcRequest,
+    JsonRpcResponse, McpCallOptions,
 };
+pub use mcp_confirm::{McpPermission, DEFAULT_MCP_PERMISSION, MCP_PERMISSION_LEVELS};
 pub use mode::{LayerConfig, ModeSchema};
 pub use router::{StructurerRouter, StructuringContext};
 pub use vault::{

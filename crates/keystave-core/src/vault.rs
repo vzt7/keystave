@@ -116,11 +116,22 @@ pub struct McpSection {
     /// Bearer token for the desktop host's loopback MCP-over-HTTP endpoint.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub http_token: String,
+    /// What external agents may change (`crate::MCP_PERMISSION_LEVELS`); empty or unknown reads
+    /// as `allow_writes`, so a typo never breaks the rest of the config.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub permission: String,
 }
 
 impl McpSection {
     pub fn is_empty(&self) -> bool {
-        self.http_token.trim().is_empty()
+        self.http_token.trim().is_empty() && self.permission.trim().is_empty()
+    }
+
+    /// The effective `[mcp] permission` level.
+    pub fn permission_level(&self) -> &'static str {
+        crate::McpPermission::parse(&self.permission)
+            .map(crate::McpPermission::as_str)
+            .unwrap_or(crate::DEFAULT_MCP_PERMISSION)
     }
 }
 
@@ -477,6 +488,29 @@ impl Vault {
     pub fn write_mcp_http_token_to_root(root: &Path, token: &str) -> Result<()> {
         let mut cfg = Self::read_config_for_update(root)?;
         cfg.mcp.http_token = token.trim().to_string();
+        Self::write_config_file(root, &cfg)
+    }
+
+    /// What external agents may change over MCP: `[mcp] permission` in
+    /// `<root>/.keystave/config.toml` (the default when unset, unknown, or unparsable).
+    pub fn read_mcp_permission_from_root(root: &Path) -> &'static str {
+        fs::read_to_string(root.join(".keystave").join("config.toml"))
+            .ok()
+            .and_then(|raw| toml::from_str::<VaultConfigFile>(&raw).ok())
+            .map(|cfg| cfg.mcp.permission_level())
+            .unwrap_or(crate::DEFAULT_MCP_PERMISSION)
+    }
+
+    /// Stores `[mcp] permission`, keeping every other section; refuses unknown levels.
+    pub fn write_mcp_permission_to_root(root: &Path, level: &str) -> Result<()> {
+        let level = level.trim();
+        if crate::McpPermission::parse(level).is_none() {
+            return Err(KeystaveError::InvalidInput(format!(
+                "unknown MCP permission level '{level}'"
+            )));
+        }
+        let mut cfg = Self::read_config_for_update(root)?;
+        cfg.mcp.permission = level.to_string();
         Self::write_config_file(root, &cfg)
     }
 

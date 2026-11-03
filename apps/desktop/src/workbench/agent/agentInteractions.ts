@@ -581,6 +581,18 @@ export function initAgentPanelInteractions() {
       showToast(permissionSel.selectedOptions[0]?.textContent ?? level, "AGENT");
     };
   }
+  const mcpPermissionSel = document.getElementById("settings-mcp-permission-select") as HTMLSelectElement | null;
+  if (mcpPermissionSel) {
+    mcpPermissionSel.onchange = async () => {
+      const { error } = await callIpcResult("set_mcp_permission", { level: mcpPermissionSel.value });
+      if (error) {
+        mcpPermissionSel.value = wb.SNAP?.mcp_permission ?? "allow_writes";
+        showToast(error, "MCP");
+        return;
+      }
+      showToast(mcpPermissionSel.selectedOptions[0]?.textContent ?? mcpPermissionSel.value, "MCP");
+    };
+  }
   const followSel = document.getElementById("settings-follow-select") as HTMLSelectElement | null;
   if (followSel) {
     followSel.onchange = () => {

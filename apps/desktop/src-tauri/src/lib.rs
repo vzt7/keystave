@@ -541,6 +541,14 @@ impl TauriHostBridge {
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "set_mcp_permission" => {
+                let level = payload
+                    .get("level")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'level' string")?;
+                let snap = wb.set_mcp_permission(level)?;
+                Ok(serde_json::to_value(snap)?)
+            }
             "set_agent_permission" => {
                 let level = payload
                     .get("level")
@@ -745,6 +753,43 @@ mod tests {
         );
         assert!(bridge
             .dispatch_ipc_command("set_agent_permission", json!({ "level": "sudo" }))
+            .is_err());
+    }
+
+    #[test]
+    fn mcp_permission_gates_external_agents_on_the_builtin_endpoint() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = TauriHostBridge::open_or_init(tmp.path(), 1280, 720).expect("init bridge");
+        let snap = bridge
+            .dispatch_ipc_command("snapshot_state", json!({}))
+            .expect("snapshot");
+        assert_eq!(snap["mcp_permission"], "allow_writes");
+        bridge
+            .dispatch_ipc_command("set_mcp_permission", json!({ "level": "read_only" }))
+            .expect("set");
+        let before =
+            std::fs::read_to_string(tmp.path().join("cases/2025-w-partnership.md")).unwrap();
+        let res = bridge
+            .dispatch_ipc_command(
+                "dispatch_builtin_mcp_rpc",
+                json!({
+                    "agent_name": "mcp:claude-code",
+                    "rpc": {
+                        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                        "params": { "name": "keystave_upsert", "arguments": {
+                            "case_id": "2025-w-partnership",
+                            "nodes": [{ "id": "n-960", "node_type": "note", "content": "x" }]
+                        } }
+                    }
+                }),
+            )
+            .expect("rpc");
+        assert_eq!(res["rpc_response"]["result"]["isError"], true, "{res}");
+        let after =
+            std::fs::read_to_string(tmp.path().join("cases/2025-w-partnership.md")).unwrap();
+        assert_eq!(before, after);
+        assert!(bridge
+            .dispatch_ipc_command("set_mcp_permission", json!({ "level": "root" }))
             .is_err());
     }
 

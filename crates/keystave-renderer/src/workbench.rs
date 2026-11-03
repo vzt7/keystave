@@ -5,11 +5,11 @@ use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
 use keystave_core::{
-    delete_vault_theme, dispatch_tool_call_with_channel, handle_rpc_value, rename_vault_theme,
-    save_vault_theme, themes_dir_signature, BranchWhatIfRequest, CanvasThemeCatalog,
-    CanvasThemeDraft, CanvasThemeName, InvalidateRequest, OverviewResponse, RouterSection,
-    SceneLayout, StructurerRouter, UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault,
-    ViewportDimension, DEFAULT_CANVAS_THEME_ID,
+    delete_vault_theme, dispatch_tool_call_with_channel, handle_rpc_value_with_options,
+    rename_vault_theme, save_vault_theme, themes_dir_signature, BranchWhatIfRequest,
+    CanvasThemeCatalog, CanvasThemeDraft, CanvasThemeName, InvalidateRequest, McpCallOptions,
+    McpPermission, OverviewResponse, RouterSection, SceneLayout, StructurerRouter, UndoResponse,
+    UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension, DEFAULT_CANVAS_THEME_ID,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -243,6 +243,8 @@ pub struct WorkbenchHudSnapshot {
     pub canvas_theme_catalog: CanvasThemeCatalog,
     /// The assistant's `[agent] permission` level (one of `AGENT_PERMISSION_LEVELS`).
     pub agent_permission: String,
+    /// What external agents may change over MCP (`[mcp] permission`, `MCP_PERMISSION_LEVELS`).
+    pub mcp_permission: String,
 }
 
 /// High-level Workbench Controller bridging `keystave_core::Vault` and `KeystaveWgpuRenderer`.
@@ -251,6 +253,8 @@ pub struct WorkbenchController {
     pub primary_root: std::path::PathBuf,
     /// `[agent] permission` of the primary root, cached; `set_agent_permission` writes it.
     pub agent_permission: String,
+    /// `[mcp] permission` of the primary root, cached; `set_mcp_permission` writes it.
+    pub mcp_permission: String,
     pub active_project_id: String,
     pub vault: Vault,
     pub renderer: KeystaveWgpuRenderer,
@@ -297,6 +301,7 @@ impl WorkbenchController {
 
         Ok(Self {
             agent_permission: Vault::read_agent_permission_from_root(&primary_root).to_string(),
+            mcp_permission: Vault::read_mcp_permission_from_root(&primary_root).to_string(),
             primary_root,
             active_project_id: "proj-2025-venture".to_string(),
             vault,
@@ -601,6 +606,14 @@ impl WorkbenchController {
         Vault::write_agent_permission_to_root(&self.primary_root, level)?;
         self.agent_permission =
             Vault::read_agent_permission_from_root(&self.primary_root).to_string();
+        self.snapshot_state()
+    }
+
+    /// Sets what external agents may change over MCP (`[mcp] permission` in the primary root's
+    /// `config.toml`; `ks mcp` reads the same file on every write).
+    pub fn set_mcp_permission(&mut self, level: &str) -> Result<WorkbenchHudSnapshot> {
+        Vault::write_mcp_permission_to_root(&self.primary_root, level)?;
+        self.mcp_permission = Vault::read_mcp_permission_from_root(&self.primary_root).to_string();
         self.snapshot_state()
     }
 
@@ -1946,7 +1959,15 @@ impl WorkbenchController {
             let _ = self.switch_project(&pinned);
         }
 
-        let mut resp = handle_rpc_value(&mut self.vault, &rpc_payload, &channel);
+        // One permission for every project (primary root); this endpoint cannot ask a legacy
+        // client mid-call, so `confirm_writes` reaches it only through modern round trips.
+        let mut opts = McpCallOptions {
+            channel: &channel,
+            permission: McpPermission::parse(&self.mcp_permission)
+                .unwrap_or(McpPermission::AllowWrites),
+            legacy_elicit: None,
+        };
+        let mut resp = handle_rpc_value_with_options(&mut self.vault, &rpc_payload, &mut opts);
 
         // Enrich `keystave_overview` with `mcp_project_scope`, `active_project_id`, and `available_projects`
         // so Agents can discover all projects when `mcp_project_scope == "all"`, or see only the pinned project.
@@ -2068,6 +2089,7 @@ impl WorkbenchController {
             system_tray,
             canvas_theme_catalog: self.canvas_themes.clone(),
             agent_permission: self.agent_permission.clone(),
+            mcp_permission: self.mcp_permission.clone(),
         })
     }
 }

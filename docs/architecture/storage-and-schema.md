@@ -8,7 +8,7 @@ Each project occupies an isolated `<project_id>/` directory:
 <workspace-root>/<project_id>/
 ├── .gitignore                   # Ignores .keystave/graph.sqlite*, .keystave/config.toml and .keystave/agent-sessions/
 ├── .keystave/
-│   ├── config.toml              # Optional BYOK fallback (`enabled`, `provider`, `model`, `models[]`, `base_url`, `api_key`), `[mcp] http_token` (desktop MCP-over-HTTP bearer token), default mode, theme (`[vault] default_theme`, written by `set_visual_theme` in the primary root), viewport, `[agent] permission` (how far the built-in assistant may act without asking; primary root only)
+│   ├── config.toml              # Optional BYOK fallback (`enabled`, `provider`, `model`, `models[]`, `base_url`, `api_key`), `[mcp] http_token` (desktop MCP-over-HTTP bearer token), default mode, theme (`[vault] default_theme`, written by `set_visual_theme` in the primary root), viewport, `[agent] permission` (how far the built-in assistant may act without asking) and `[mcp] permission` (what external agents may write over MCP; both primary root only)
 │   ├── graph.sqlite             # Derived bi-temporal graph & FTS5 index (rebuildable via `ks rebuild`)
 │   ├── agent-sessions/          # Built-in assistant transcripts, `<percent-encoded branch id>.jsonl` (`main.jsonl`, `what-if%2F<slug>.jsonl`); carries its own `.gitignore` (`*`)
 │   ├── modes/*.yml              # `decision_os.yml`, `narrative_engine.yml`, `adr_architect.yml`

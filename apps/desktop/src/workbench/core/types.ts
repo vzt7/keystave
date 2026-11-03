@@ -95,6 +95,8 @@ export interface RuntimeSnapshot {
   system_tray?: SystemTrayStatusSnapshot;
   /** `[agent] permission`: read_only | confirm_writes | confirm_risky | autonomous. */
   agent_permission?: string;
+  /** `[mcp] permission`: read_only | confirm_writes | allow_writes. */
+  mcp_permission?: string;
   byok?: {
     byok_configured?: boolean;
     global_config: RouterSectionSnapshot;

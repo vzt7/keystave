@@ -53,6 +53,17 @@ interface ProjectSummary {
   edge_count: number;
 }
 
+/** One models.dev entry the host's `byok_catalog_models` command returns. */
+export interface ByokCatalogModel {
+  id: string;
+  name: string;
+  reasoning: boolean;
+  tool_call?: boolean;
+  /** Context window in tokens, `0` when unknown. */
+  context: number;
+  release_date?: string;
+}
+
 export interface RouterSectionSnapshot {
   enabled?: boolean;
   provider: string;

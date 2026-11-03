@@ -7,6 +7,7 @@ fn main() {
             "byok_proxy_request",
             "byok_list_models",
             "byok_test_connection",
+            "byok_catalog_models",
         ]),
     ))
     .expect("failed to run tauri-build");

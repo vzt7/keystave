@@ -1,5 +1,5 @@
 // Pure BYOK HUD state derived from the snapshot, shared by the settings UI and the tests.
-import type { LangCode } from "../core/types.ts";
+import type { ByokCatalogModel, LangCode } from "../core/types.ts";
 
 /** The snapshot fields BYOK readiness depends on (runtime and IPC-client snapshots both fit). */
 export interface ByokReadinessInput {
@@ -112,4 +112,95 @@ export function reconcileByokModelsWithRemote(
 /** Identifies the endpoint a fetched model list belongs to; a list is stale once this changes. */
 export function byokDraftKey(scope: string, provider: string, baseUrl: string): string {
   return `${scope}|${provider}|${baseUrl.trim().replace(/\/+$/, "")}`;
+}
+
+/** Identifies the provider a models.dev catalog was matched for (it ignores scope and key). */
+export function byokCatalogKey(provider: string, baseUrl: string): string {
+  return `${provider}|${baseUrl.trim().replace(/\/+$/, "")}`;
+}
+
+/** Where a model picker entry came from: the endpoint's own list, models.dev, or the bundled catalog. */
+export type ByokModelSource = "provider" | "models.dev" | "bundled";
+
+export interface ByokModelOption {
+  id: string;
+  name: string;
+  reasoning: boolean;
+  context: number;
+  source: ByokModelSource;
+  /** Already in the form's model list. */
+  added: boolean;
+}
+
+export interface ByokModelOptionsInput {
+  /** What the endpoint lists (`byok_list_models`), or `null` before / without a successful fetch. */
+  live: readonly string[] | null;
+  /** The models.dev entries for this provider, or `null` when none matched / it is not loaded. */
+  catalog: readonly ByokCatalogModel[] | null;
+  /** The catalog bundled with the app, the last resort. */
+  bundled: readonly ByokCatalogModel[];
+  added: readonly string[];
+}
+
+/**
+ * The model picker's entries. The endpoint's own list is authoritative and gets models.dev names
+ * and traits where ids match; without it the models.dev catalog is offered, then the bundled one.
+ */
+export function buildByokModelOptions(input: ByokModelOptionsInput): ByokModelOption[] {
+  const added = new Set(input.added);
+  const toOption = (m: ByokCatalogModel, source: ByokModelSource): ByokModelOption => ({
+    id: m.id,
+    name: m.name || m.id,
+    reasoning: Boolean(m.reasoning),
+    context: m.context || 0,
+    source,
+    added: added.has(m.id),
+  });
+  if (input.live) {
+    const known = new Map([...input.bundled, ...(input.catalog ?? [])].map((m) => [m.id, m]));
+    return input.live.map((id) =>
+      toOption(known.get(id) ?? { id, name: id, reasoning: false, context: 0 }, "provider"),
+    );
+  }
+  if (input.catalog && input.catalog.length > 0) {
+    return input.catalog.map((m) => toOption(m, "models.dev"));
+  }
+  return input.bundled.map((m) => toOption(m, "bundled"));
+}
+
+/** Case-insensitive match on id or display name; ids that start with the query come first. */
+export function filterByokModelOptions(
+  options: readonly ByokModelOption[],
+  query: string,
+): ByokModelOption[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [...options];
+  const matches = options.filter(
+    (o) => o.id.toLowerCase().includes(q) || o.name.toLowerCase().includes(q),
+  );
+  const startsWith = (o: ByokModelOption) => (o.id.toLowerCase().startsWith(q) ? 0 : 1);
+  return matches
+    .map((o, index) => ({ o, index }))
+    .sort((a, b) => startsWith(a.o) - startsWith(b.o) || a.index - b.index)
+    .map(({ o }) => o);
+}
+
+/** `1048576` -> `1M`, `128000` -> `128K`, `0` -> `""`. */
+export function formatContextWindow(tokens: number): string {
+  if (!tokens) return "";
+  if (tokens >= 1_000_000) return `${Math.round(tokens / 100_000) / 10}M`;
+  return `${Math.round(tokens / 1000)}K`;
+}
+
+/**
+ * The status text for a failed host call. A dev host built before a command existed answers
+ * "command ... not found" (or the ACL's "not allowed"), which only a host rebuild fixes.
+ */
+export function describeByokHostError(raw: string, prefix: string, lang: LangCode): string {
+  if (/command .* not found|not allowed|unknown command/i.test(raw)) {
+    return lang === "zh"
+      ? `${prefix}：当前运行的桌面端还没有这个功能，请重新编译并重启（pnpm dev）后再试`
+      : `${prefix}: the running desktop host predates this feature; rebuild and restart it (pnpm dev)`;
+  }
+  return lang === "zh" ? `${prefix}：${raw}` : `${prefix}: ${raw}`;
 }

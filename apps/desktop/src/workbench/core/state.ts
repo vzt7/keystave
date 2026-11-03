@@ -34,6 +34,7 @@ import type { CanonicalSpatialLayoutCacheEntry } from "../layout/layoutTypes.ts"
 import { createInitialSystemTrayRuntimeState, type SystemTrayRuntimeUiState } from "../tray/trayModel.ts";
 import { SIDEBAR_DEFAULT_WIDTH, type BottomDockOpenState } from "./hudModels.ts";
 import type {
+  ByokCatalogModel,
   ByokProjectPolicyId,
   ByokScopeViewId,
   CanvasDocScopeMode,
@@ -234,6 +235,8 @@ export class WorkbenchState {
   editingActiveModel = "qwen2.5:14b";
   /** Models the settings form's provider listed (`byok_list_models`), keyed by `byokDraftKey`. */
   byokRemoteModels: { key: string; models: string[] } | null = null;
+  /** The models.dev catalog for the form's provider (`byok_catalog_models`), keyed by `byokCatalogKey`. */
+  byokCatalog: { key: string; providerName: string; models: ByokCatalogModel[] } | null = null;
 
   canonicalSpatialLayoutCache = new Map<string, CanonicalSpatialLayoutCacheEntry>();
 

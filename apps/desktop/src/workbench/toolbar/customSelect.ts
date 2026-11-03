@@ -38,27 +38,26 @@ export function snapMenuHoverPillToItem(menuEl: HTMLElement, itemEl: HTMLElement
   pill.style.transition = "";
 }
 
-function attachMenuHoverPill(menuEl: HTMLElement, itemSelector: string) {
+/** Glides the menu's hover pill onto `item` (keyboard highlight), or hides it for `null`. */
+export function glideMenuHoverPillToItem(menuEl: HTMLElement, item: HTMLElement | null) {
+  const pill = ensureMenuHoverPill(menuEl);
+  if (!item) {
+    pill.style.opacity = "0";
+    return;
+  }
+  pill.style.height = `${item.offsetHeight}px`;
+  pill.style.transform = `translate3d(0, ${item.offsetTop}px, 0)`;
+  pill.style.opacity = "1";
+}
+
+export function attachMenuHoverPill(menuEl: HTMLElement, itemSelector: string) {
   ensureMenuHoverPill(menuEl);
   menuEl.setAttribute("data-has-hover-pill", "true");
-
-  const movePillToItem = (item: HTMLElement | null) => {
-    const pill = ensureMenuHoverPill(menuEl);
-    if (!item) {
-      pill.style.opacity = "0";
-      return;
-    }
-    const top = item.offsetTop;
-    const h = item.offsetHeight;
-    pill.style.height = `${h}px`;
-    pill.style.transform = `translate3d(0, ${top}px, 0)`;
-    pill.style.opacity = "1";
-  };
 
   const handleHover = (ev: Event) => {
     const target = (ev.target as HTMLElement | null)?.closest<HTMLElement>(itemSelector);
     if (target && menuEl.contains(target)) {
-      movePillToItem(target);
+      glideMenuHoverPillToItem(menuEl, target);
     }
   };
 
@@ -66,7 +65,7 @@ function attachMenuHoverPill(menuEl: HTMLElement, itemSelector: string) {
   menuEl.addEventListener("mouseover", handleHover);
 
   menuEl.addEventListener("mouseleave", () => {
-    movePillToItem(null);
+    glideMenuHoverPillToItem(menuEl, null);
   });
 }
 
@@ -245,7 +244,6 @@ export function initCustomSelectsAndMenuHoverTransitions() {
     "theme-custom-mesh-family",
     "theme-custom-backdrop2d",
     "theme-custom-card-style",
-    "byok-catalog-model-select",
     "settings-follow-select",
     "source-extract-case-select",
   ];

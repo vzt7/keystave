@@ -41,9 +41,14 @@ import {
   WHAT_IF_BRANCH_PALETTES,
 } from "./index.ts";
 import {
+  buildByokModelOptions,
+  byokCatalogKey,
   byokDraftKey,
   describeByokConnectionTest,
+  describeByokHostError,
   describeByokModelList,
+  filterByokModelOptions,
+  formatContextWindow,
   isByokReady,
   reconcileByokModelsWithRemote,
   resolveByokApiKeyPlaceholder,
@@ -366,7 +371,8 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('id="agent-hijack-open-byok-btn"'));
   assert.ok(html.includes('id="agent-model-switcher-popover"'));
   assert.ok(html.includes('id="byok-models-chip-list"'));
-  assert.ok(html.includes('id="byok-catalog-model-select"'));
+  assert.ok(html.includes('id="byok-model-combobox"'));
+  assert.ok(!html.includes('id="byok-catalog-model-select"'));
   assert.ok(html.includes('id="settings-byok-apikey-input"'));
   assert.ok(html.includes('data-ui-library="shadcn-editorial-obsidian"'));
   assert.ok(html.includes('data-zero-left-border-highlight="true"'));
@@ -515,6 +521,7 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
     "allow-byok-proxy-request",
     "allow-byok-list-models",
     "allow-byok-test-connection",
+    "allow-byok-catalog-models",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
   ]);
@@ -1085,8 +1092,8 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
   // the model input's type-ahead; a custom model id can still be typed in.
   assert.ok(INDEX_HTML.includes('id="byok-fetch-models-btn"'));
   assert.ok(INDEX_HTML.includes('id="byok-test-connection-btn"'));
-  assert.ok(INDEX_HTML.includes('list="byok-remote-models-list"'));
-  assert.ok(INDEX_HTML.includes('<datalist id="byok-remote-models-list"></datalist>'));
+  assert.ok(INDEX_HTML.includes('<div class="ks-byok-model-combobox" id="byok-model-combobox">'));
+  assert.ok(INDEX_HTML.includes('id="byok-model-combobox-toggle"'));
   assert.ok(INDEX_HTML.includes('id="byok-probe-status" data-state="idle" role="status"'));
   assert.equal(
     byokDraftKey("global", "openai", " https://api.openai.com/v1/ "),
@@ -1119,6 +1126,56 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
     activeModel: "llama3",
   });
   assert.deepEqual(reconcileByokModelsWithRemote(["x"], "x", []), { models: ["x"], activeModel: "x" });
+
+  // Model picker: the endpoint's list wins and borrows models.dev traits; then models.dev; then bundled.
+  const catalog = [
+    { id: "deepseek-v4-pro", name: "DeepSeek V4 Pro", reasoning: true, context: 1048576 },
+    { id: "deepseek-chat", name: "DeepSeek Chat", reasoning: false, context: 128000 },
+  ];
+  const bundled = [{ id: "gpt-4.1", name: "GPT-4.1", reasoning: false, context: 1047576 }];
+  const fromLive = buildByokModelOptions({
+    live: ["deepseek-chat", "local-only"],
+    catalog,
+    bundled,
+    added: ["local-only"],
+  });
+  assert.deepEqual(
+    fromLive.map((o) => [o.id, o.name, o.source, o.added, o.context]),
+    [
+      ["deepseek-chat", "DeepSeek Chat", "provider", false, 128000],
+      ["local-only", "local-only", "provider", true, 0],
+    ],
+  );
+  const fromCatalog = buildByokModelOptions({ live: null, catalog, bundled, added: [] });
+  assert.deepEqual(fromCatalog.map((o) => [o.id, o.source, o.reasoning]), [
+    ["deepseek-v4-pro", "models.dev", true],
+    ["deepseek-chat", "models.dev", false],
+  ]);
+  assert.equal(buildByokModelOptions({ live: null, catalog: [], bundled, added: [] })[0].source, "bundled");
+  // Ids that start with the query rank before ids or names that merely contain it.
+  assert.deepEqual(
+    filterByokModelOptions(fromCatalog, "chat").map((o) => o.id),
+    ["deepseek-chat"],
+  );
+  assert.deepEqual(
+    filterByokModelOptions(
+      buildByokModelOptions({ live: ["my-qwen", "qwen3:32b"], catalog: null, bundled: [], added: [] }),
+      "QWEN",
+    ).map((o) => o.id),
+    ["qwen3:32b", "my-qwen"],
+  );
+  assert.equal(filterByokModelOptions(fromCatalog, "  ").length, 2);
+  assert.deepEqual([1048576, 2_000_000, 1_500_000, 128000, 0].map(formatContextWindow), ["1M", "2M", "1.5M", "128K", ""]);
+  assert.equal(
+    byokCatalogKey("openai-compatible", "https://api.deepseek.com/v1/"),
+    byokCatalogKey("openai-compatible", "https://api.deepseek.com/v1"),
+  );
+  // A dev host built before a command existed gets a rebuild hint instead of the raw IPC error.
+  assert.match(
+    describeByokHostError("Command byok_list_models not found", "获取模型列表失败", "zh"),
+    /重新编译并重启/,
+  );
+  assert.equal(describeByokHostError("HTTP 401: bad key", "Could not list models", "en"), "Could not list models: HTTP 401: bad key");
 
   // 3. Verify `@mariozechner/pi-ai` (`models.dev` catalog) supports the 3 providers (`openai-compatible`, `openai`, `anthropic`)
   const compatCatalog = getCatalogModelsForProvider("openai-compatible");

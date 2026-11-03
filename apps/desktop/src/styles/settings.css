@@ -991,24 +991,91 @@
   }
   .ks-byok-models-add-row {
     display: grid;
-    grid-template-columns: 1fr 1.15fr auto;
+    grid-template-columns: 1fr auto;
     gap: 8px;
     align-items: center;
   }
-  .ks-byok-models-add-row > input {
+  /* Model combobox: one input that filters the provider's models or takes a custom id */
+  .ks-byok-model-combobox {
+    position: relative;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+  }
+  .ks-byok-model-combobox > input {
     width: 100%;
     background: #060608;
     color: #f4f4f8;
     border: 1px solid #1e1e26;
     border-radius: 8px;
-    padding: 7.5px 11px;
+    padding: 7.5px 32px 7.5px 11px;
     font-family: var(--font-mono);
     font-size: 12.5px;
     outline: none;
   }
-  .ks-byok-models-add-row > input:focus {
+  .ks-byok-model-combobox > input:focus,
+  .ks-byok-model-combobox > input[aria-expanded="true"] {
     border-color: #30303d;
     background: #0c0c10;
+  }
+  .ks-byok-model-combobox-toggle {
+    position: absolute;
+    right: 4px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: #8f8d86;
+    cursor: pointer;
+  }
+  .ks-byok-model-combobox-toggle:hover {
+    color: #f4f4f8;
+  }
+  .ks-byok-model-combobox-toggle .ks-cs-chevron {
+    width: 13px;
+    height: 13px;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .ks-byok-model-combobox:has(input[aria-expanded="true"]) .ks-cs-chevron {
+    transform: rotate(180deg);
+  }
+  .ks-byok-model-portal {
+    max-height: 320px;
+  }
+  .ks-byok-model-portal-head {
+    position: relative;
+    z-index: 1;
+    padding: 5px 8px 6px;
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    color: #6c6a64;
+    letter-spacing: 0.02em;
+  }
+  .ks-byok-model-portal-empty {
+    padding: 8px;
+    font-size: 12px;
+    color: #8f8d86;
+  }
+  .ks-byok-model-option .ks-cs-option-label {
+    font-family: var(--font-mono);
+    font-size: 12px;
+  }
+  .ks-byok-model-option-meta {
+    flex-shrink: 0;
+    max-width: 48%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    color: #6c6a64;
+  }
+  .ks-byok-model-option.is-custom .ks-cs-option-label {
+    color: #d4d4df;
   }
   /* Fetch-models / test-connection buttons and the status line they report into */
   .ks-byok-probe-btn[aria-busy="true"] {

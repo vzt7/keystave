@@ -6,6 +6,7 @@ import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { ByokProjectPolicyId, ByokScopeViewId, SettingsModalTabId } from "../core/types.ts";
 import { closeRightDrawer, expandRightDrawer, syncDrawerViewSegSlider } from "../drawer/rightDrawer.ts";
+import { initByokModelCombobox } from "../settings/byokModelCombobox.ts";
 import { refreshByokModels, testByokConnection } from "../settings/byokProbe.ts";
 import {
   closeComposerModelSwitcherPopover,
@@ -19,7 +20,7 @@ import {
   syncProviderPresetCardsHighlight,
 } from "../settings/byokSettings.ts";
 import { openSettingsModalAtTab, setActiveSettingsTab } from "../settings/settingsModal.ts";
-import { closeActiveCustomSelect, refreshAllCustomSelects } from "../toolbar/customSelect.ts";
+import { closeActiveCustomSelect } from "../toolbar/customSelect.ts";
 import { computeHorizontalWheelTranslation } from "../workspaceSync.ts";
 import {
   autosizeAgentComposer,
@@ -286,9 +287,6 @@ export function initAgentPanelInteractions() {
   const byokModelInput = document.getElementById(
     "settings-byok-model-input",
   ) as HTMLInputElement | null;
-  const byokCatalogSelect = document.getElementById(
-    "byok-catalog-model-select",
-  ) as HTMLSelectElement | null;
   const byokBaseUrlInput = document.getElementById(
     "settings-byok-baseurl-input",
   ) as HTMLInputElement | null;
@@ -349,20 +347,8 @@ export function initAgentPanelInteractions() {
     addModelToChipList(byokModelInput?.value ?? "");
   });
 
-  byokModelInput?.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter") {
-      ev.preventDefault();
-      addModelToChipList(byokModelInput.value);
-    }
-  });
-
-  byokCatalogSelect?.addEventListener("change", () => {
-    const val = byokCatalogSelect.value.trim();
-    if (!val) return;
-    addModelToChipList(val);
-    byokCatalogSelect.value = "";
-    refreshAllCustomSelects();
-  });
+  // One input picks from the provider's models (endpoint list, models.dev, bundled) or takes any id.
+  initByokModelCombobox(addModelToChipList);
 
   document.getElementById("byok-models-chip-list")?.addEventListener("click", (ev) => {
     const target = ev.target as HTMLElement;
@@ -502,7 +488,7 @@ export function initAgentPanelInteractions() {
   byokApiKeyInput?.addEventListener("change", () => void refreshByokModels());
   document
     .getElementById("byok-fetch-models-btn")
-    ?.addEventListener("click", () => void refreshByokModels());
+    ?.addEventListener("click", () => void refreshByokModels({ explicit: true }));
   document
     .getElementById("byok-test-connection-btn")
     ?.addEventListener("click", () => void testByokConnection());

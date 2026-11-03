@@ -1004,11 +1004,14 @@
                 </div>
                 <div class="ks-byok-models-chips" id="byok-models-chip-list"></div>
                 <div class="ks-byok-models-add-row">
-                  <select id="byok-catalog-model-select" title="从服务商的模型列表中选择添加"></select>
-                  <input type="text" id="settings-byok-model-input" list="byok-remote-models-list" placeholder="输入模型名称，如 qwen2.5:14b / deepseek-chat / gpt-4.1" value="qwen2.5:14b" autocomplete="off" spellcheck="false" />
+                  <div class="ks-byok-model-combobox" id="byok-model-combobox">
+                    <input type="text" id="settings-byok-model-input" placeholder="搜索或输入模型 ID，如 qwen2.5:14b / deepseek-chat" value="qwen2.5:14b" autocomplete="off" spellcheck="false" />
+                    <button type="button" class="ks-byok-model-combobox-toggle" id="byok-model-combobox-toggle" tabindex="-1" aria-label="展开模型列表">
+                      <svg class="ks-cs-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                    </button>
+                  </div>
                   <button type="button" class="ks-btn" id="byok-add-model-btn"><span data-i18n="settings.byokAddModelBtn">+ 添加模型</span></button>
                 </div>
-                <datalist id="byok-remote-models-list"></datalist>
                 <div class="ks-byok-probe-row">
                   <span class="ks-byok-probe-status" id="byok-probe-status" data-state="idle" role="status" aria-live="polite"></span>
                   <button type="button" class="ks-btn ks-byok-probe-btn" id="byok-test-connection-btn" aria-busy="false">

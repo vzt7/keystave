@@ -20,6 +20,7 @@ mod desktop_shell;
 #[cfg(target_os = "macos")]
 mod macos_dock_icon;
 mod mcp_http;
+mod model_catalog;
 mod tray_menu;
 
 #[derive(Debug, Clone, PartialEq)]

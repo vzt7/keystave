@@ -30,7 +30,7 @@ The tray item `复制 MCP 接入配置` copies a client config with both transpo
 
 Implementation: [`apps/desktop/src-tauri/src/desktop_shell.rs`](../../apps/desktop/src-tauri/src/desktop_shell.rs) (Tauri commands) and [`apps/desktop/src-tauri/src/lib.rs`](../../apps/desktop/src-tauri/src/lib.rs) (`TauriHostBridge::dispatch_ipc_command`).
 
-The webview loads `tauri://localhost/index.html` (embedded `frontendDist`) and reaches the host through exactly four Tauri commands, all declared in `build.rs` (app ACL) and granted only to the `main` window by [`capabilities/main-window.json`](../../apps/desktop/src-tauri/capabilities/main-window.json); other windows and remote origins are denied:
+The webview loads `tauri://localhost/index.html` (embedded `frontendDist`) and reaches the host through exactly five Tauri commands, all declared in `build.rs` (app ACL) and granted only to the `main` window by [`capabilities/main-window.json`](../../apps/desktop/src-tauri/capabilities/main-window.json); other windows and remote origins are denied:
 
 | Tauri command | Args | Behavior |
 | :--- | :--- | :--- |
@@ -38,6 +38,7 @@ The webview loads `tauri://localhost/index.html` (embedded `frontendDist`) and r
 | `byok_proxy_request` | `{ api: 'openai_chat' \| 'anthropic_messages', body: object }` | Posts `body` to the effective BYOK endpoint (`<base_url>/chat/completions` or `.../v1/messages`) with the stored key attached host-side; returns `{ status, body }`. The URL never comes from the webview. |
 | `byok_list_models` | `{ draft: { scope: 'global' \| 'project', provider, base_url, api_key? } }` | Settings form probe: `GET <base_url>/models` (Anthropic: `/v1/models`) for the **unsaved** form and returns the sorted, de-duplicated model ids (`string[]`); a non-2xx answer errors with `HTTP <status>: <provider message>`. |
 | `byok_test_connection` | `{ draft, model: string }` | Settings form probe: sends a one-line chat turn (`max_tokens` 8; official OpenAI gets `max_completion_tokens` 16) to `model` and returns `{ ok, status, latency_ms, message }`. |
+| `byok_catalog_models` | `{ provider, baseUrl }` | Model picker catalog: fetches the public `https://models.dev/api.json` (fixed URL, no key; cached in memory for 6 h) and returns `{ provider_id, provider_name, models: [{ id, name, reasoning, tool_call, context, release_date }] }` for the form's provider: `openai` / `anthropic` by id, an OpenAI-compatible endpoint by matching its Base URL host against each provider's `api` URL (exact URL first). Loopback endpoints (Ollama, LM Studio) match nothing, so their models come only from `byok_list_models`. |
 
 Both probes take the endpoint from the form, so they never send the stored key anywhere new: a typed `api_key` is used as is, otherwise `WorkbenchController::draft_router_config` attaches the `scope`'s stored key (and its `api_key_env`) only while provider protocol and base URL equal the saved ones, the same rule `configure_byok_provider` uses to keep a key. They return model ids or a one-line status, never a raw provider body, and time out after 20 s.
 

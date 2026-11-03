@@ -20,6 +20,7 @@ use tauri::{LogicalPosition, TitleBarStyle};
 use crate::brand_icon_bitmaps;
 use crate::byok_proxy::{self, ConnectionTest, LlmApi, ProxyResponse};
 use crate::mcp_http::{self, McpHttpServer};
+use crate::model_catalog::{self, CatalogResult};
 use crate::tray_menu::{build_keystave_tray_icon, TrayMenuModel};
 
 pub const MAIN_WINDOW_LABEL: &str = "main";
@@ -87,7 +88,8 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             dispatch_ipc,
             byok_proxy_request,
             byok_list_models,
-            byok_test_connection
+            byok_test_connection,
+            byok_catalog_models
         ])
         .on_window_event(|window, event| {
             if window.label() != MAIN_WINDOW_LABEL {
@@ -276,6 +278,17 @@ async fn byok_test_connection(
         byok_proxy::test_connection(config, &model)
     })
     .await
+}
+
+/// The models.dev entries for the settings form's provider (matched by id or Base URL host).
+#[tauri::command]
+async fn byok_catalog_models(provider: String, base_url: String) -> Result<CatalogResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        model_catalog::catalog_models(&provider, &base_url)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Shell actions may create or destroy windows, which must not happen inside synchronous
@@ -547,7 +560,8 @@ mod tests {
                 dispatch_ipc,
                 byok_proxy_request,
                 byok_list_models,
-                byok_test_connection
+                byok_test_connection,
+                byok_catalog_models
             ])
             .build(tauri::generate_context!(test = true))
             .expect("mock app")

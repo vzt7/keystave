@@ -325,11 +325,11 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-drawer-shadow="hover-or-expanded-only"'));
   assert.ok(html.includes('class="drawer-seg-slider"'));
   assert.ok(html.includes('id="sidebar-resize-handle"'));
-  // Left sidebar and right drawer width resize dividers share identical rgba(255, 255, 255, 0.14) triggered highlight color
-  assert.ok(WORKBENCH_CSS.includes('.sidebar-resize-handle:hover::after'));
+  // Left sidebar and right drawer width resize dividers share identical rgba(255, 255, 255, 0.14) triggered highlight color and 1px border thickness
   assert.ok(WORKBENCH_CSS.includes('border-right-color: rgba(255, 255, 255, 0.14);'));
   assert.ok(WORKBENCH_CSS.includes('border-left-color: rgba(255, 255, 255, 0.14);'));
   assert.equal(WORKBENCH_CSS.includes('rgba(245, 166, 35, 0.65)'), false, "left sidebar resize divider no longer uses legacy sacred gold");
+  assert.equal(WORKBENCH_CSS.includes('.sidebar-resize-handle:hover::after'), false, "left sidebar resize divider uses 1px border without 2px pseudo-element overlay");
   // Left sidebar is an out-of-flow floating overlay (`position: absolute; left: 44px;`) that never squeezes canvas width
   assert.equal(WORKBENCH_CSS.includes("flex: 0 0 var(--sidebar-width"), false);
   assert.ok(WORKBENCH_CSS.includes(".ks-workspace[data-sidebar-state=\"pinned\"] .pane-tab-bar"));

@@ -129,23 +129,9 @@
     z-index: 92;
     background: transparent;
   }
-  .sidebar-resize-handle::after {
-    content: "";
-    position: absolute;
-    top: 0;
-    bottom: 0;
-    right: 0;
-    width: 2px;
-    background: transparent;
-    transition: background 0.15s ease;
-  }
   .ks-sidebar:has(> .sidebar-resize-handle:hover),
   .ks-workspace[data-sidebar-resizing="true"] .ks-sidebar {
     border-right-color: rgba(255, 255, 255, 0.14);
-  }
-  .sidebar-resize-handle:hover::after,
-  .ks-workspace[data-sidebar-resizing="true"] .sidebar-resize-handle::after {
-    background: rgba(255, 255, 255, 0.14);
   }
 
   /* Dedicated Full-Height Sidebar Panels switched via .ks-ribbon [data-sidebar-tab] */

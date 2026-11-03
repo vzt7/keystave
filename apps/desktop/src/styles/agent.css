@@ -21,7 +21,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 7px 14px;
+    padding: 8px 22px;
     background: var(--bg-drawer);
     border-bottom: 1px solid #1c1c23;
     flex-shrink: 0;
@@ -142,7 +142,7 @@
     min-width: 0;
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 16px 16px 20px;
+    padding: 18px 24px 24px;
     display: flex;
     flex-direction: column;
     gap: 18px;
@@ -812,7 +812,7 @@
     min-height: 0;
     min-width: 0;
     overflow-y: auto;
-    padding: 14px 16px;
+    padding: 16px 24px;
     display: none;
     flex-direction: column;
     gap: 8px;
@@ -927,7 +927,7 @@
   /* ── Composer & Slash / Mention Popover (.ap-composer) ── */
   .ap-composer {
     position: relative;
-    padding: 10px 14px 14px;
+    padding: 12px 22px 16px;
     background: var(--bg-drawer);
     border-top: 1px solid #1c1c23;
     flex-shrink: 0;
@@ -1271,7 +1271,7 @@
     position: absolute;
     inset: 0;
     z-index: 35;
-    padding: 24px 20px;
+    padding: 28px clamp(24px, 5.5vw, 40px) 36px;
     overflow-y: auto;
     background: var(--bg-drawer);
     flex-direction: column;
@@ -1282,11 +1282,11 @@
   .ap-hijack-sheet {
     margin: auto 0;
     width: 100%;
-    max-width: 560px;
+    max-width: 640px;
     align-self: center;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    gap: 14px;
   }
   .ap-hijack-badge-row {
     display: flex;
@@ -1324,62 +1324,175 @@
     color: #9696a3;
     line-height: 1.55;
   }
-  .ap-hijack-mcp-list {
-    display: flex;
-    flex-direction: column;
-    margin-top: 6px;
-    border-top: 1px solid #1c1c23;
-  }
-  .ap-hijack-mcp-item {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 12px 0;
-    border-bottom: 1px solid #1c1c23;
-  }
-  .ap-hijack-mcp-top {
+
+  /* ── Hijack Tool Tabs Switcher & Distinct Panels ── */
+  .ap-hijack-tabs {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
+    gap: 4px;
+    padding: 3px;
+    background: #09090d;
+    border: 1px solid #1c1c23;
+    border-radius: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    margin-top: 4px;
   }
-  .ap-hijack-mcp-top .ks-btn {
-    padding: 4px 10px;
-    font-size: 12px;
+  .ap-hijack-tabs::-webkit-scrollbar {
+    display: none;
   }
-  .ap-hijack-mcp-name {
+  .ap-hijack-tab-btn {
     display: inline-flex;
     align-items: center;
-    gap: 7px;
-    font-size: 13px;
-    font-weight: 600;
-    color: #f4f4f8;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #9696a3;
+    font-family: var(--font-sans);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    flex-shrink: 0;
   }
-  .ap-hijack-mcp-name i {
+  .ap-hijack-tab-btn:hover:not(.active) {
+    background: rgba(255, 255, 255, 0.04);
+    color: #d4d4df;
+  }
+  .ap-hijack-tab-btn.active {
+    background: #181820;
+    border-color: #2a2a36;
+    color: #f4f4f8;
+    font-weight: 600;
+  }
+  .ap-hijack-tab-btn .ap-tab-dot {
     width: 5px;
     height: 5px;
     border-radius: 50%;
     background: #10b981;
     display: inline-block;
   }
+  .ap-hijack-panels {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+  }
+  .ap-hijack-panel {
+    display: none;
+    flex-direction: column;
+    gap: 12px;
+    background: #0f0f14;
+    border: 1px solid #1c1c23;
+    border-radius: 10px;
+    padding: 16px 18px;
+    animation: apPanelFadeIn 0.18s ease-out;
+  }
+  .ap-hijack-panel.active {
+    display: flex;
+  }
+  @keyframes apPanelFadeIn {
+    from {
+      opacity: 0;
+      transform: translateY(3px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  .ap-hijack-panel-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .ap-hijack-panel-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+    flex: 1;
+  }
+  .ap-hijack-panel-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: #f4f4f8;
+    line-height: 1.35;
+  }
+  .ap-hijack-panel-name i {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #10b981;
+    display: inline-block;
+    flex-shrink: 0;
+  }
+  .ap-hijack-panel-hint {
+    font-size: 12px;
+    color: #9696a3;
+    line-height: 1.5;
+  }
+  .ap-hijack-panel-top .ks-btn {
+    padding: 5px 12px;
+    font-size: 12px;
+    gap: 6px;
+    flex-shrink: 0;
+    align-self: flex-start;
+  }
+  .ap-hijack-code-wrap {
+    position: relative;
+    border-radius: 8px;
+    background: #060608;
+    border: 1px solid #1c1c23;
+    overflow: hidden;
+  }
   .ap-hijack-mcp-cmd {
+    display: block;
     font-family: var(--font-mono);
     font-size: 11.5px;
     color: #d4d4df;
     background: #060608;
     border: 1px solid #1c1c23;
-    border-radius: 6px;
-    padding: 7px 10px;
+    border-radius: 7px;
+    padding: 10px 14px;
     overflow-x: auto;
     white-space: nowrap;
     scrollbar-width: thin;
+    line-height: 1.6;
+  }
+  .ap-hijack-prompt-pre {
+    margin: 0;
+    padding: 12px 14px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    line-height: 1.65;
+    color: #c8c8d4;
+    max-height: 220px;
+    overflow-y: auto;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .ap-prompt-preview {
+    color: #9696a3;
+    font-style: italic;
   }
   .ap-hijack-fallback-bar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding-top: 6px;
+    gap: 12px;
+    padding-top: 10px;
+    border-top: 1px solid #1c1c23;
     flex-wrap: wrap;
   }
   .ap-hijack-fallback-label {
@@ -1387,7 +1500,7 @@
     color: #9696a3;
     line-height: 1.5;
     flex: 1;
-    min-width: 160px;
+    min-width: 180px;
   }
   .ap-body .ap-error {
     color: #fb7185;

@@ -43,6 +43,25 @@ import { piAgentRuntime } from "./agentRuntime.ts";
 import { setAgentSubView, triggerSimulatedExternalAgent } from "./agentSkills.ts";
 import type { AgentPanelSubView } from "./agentTypes.ts";
 
+export const KEYSTAVE_VAULT_PROMPT = `# Keystave Bi-Temporal Vault Agent Prompt
+
+You are an AI assistant collaborating with the user inside a Keystave bi-temporal causal knowledge vault.
+
+## Vault Structure
+- cases/*.md: Bi-temporal causal case notes. Each file contains YAML frontmatter and structured causal nodes with inline @YYYY-MM-DD event times, @entity tags, - @source: sources/<file>.md#L<start>-L<end> citations, and polarized edges (--> causes, --[supports]--, -[falsifies]->, etc.).
+- principles/*.md: Distilled cross-case causal principles and heuristic rules.
+- sources/*.md: Free-form source notes, transcripts, and manuscript materials (excluded from canvas).
+
+## Core Rules & Invariants
+1. Ground in the Vault: Base all answers on vault documents. Never fabricate node IDs (#node-id), dates (@YYYY-MM-DD), or file paths.
+2. Bi-Temporal Non-Destructive Invalidation: Never delete an existing node. To invalidate or falsify, set status: 'falsified', record invalidated_at, insert a negative -[falsifies]-> edge, and note downstream positive dependencies as stale.
+3. Polarized Edges Only: Every causal edge must declare explicit direction and polarity: positive (causes, supports, depends_on) or negative (falsifies, supersedes). Never generate unpolarized bidirectional links.
+4. Lossless Markdown Round-Trip: Preserve YAML frontmatter order and inline tokens (@time, @entity, @source) exactly.
+5. CLI Integration: If the ks CLI is available in PATH:
+   - Run ks recall "<query>" to retrieve relevant nodes and subgraphs.
+   - Run ks status to verify vault integrity.
+   - Run ks rebuild to synchronize the SQLite cache.`;
+
 export function initAgentPanelInteractions() {
   const drawerViewSegEl =
     document.getElementById("drawer-view-seg") ??
@@ -120,6 +139,25 @@ export function initAgentPanelInteractions() {
     openSettingsModalAtTab("byok");
     wb.editingByokEnabled = true;
     syncByokEnableToggleUi();
+  });
+
+  // Hijack Onboarding View → Tool Tabs Switcher
+  const toolTabBtns = document.querySelectorAll<HTMLElement>(".ap-hijack-tab-btn[data-tool-tab]");
+  const toolPanels = document.querySelectorAll<HTMLElement>(".ap-hijack-panel[data-tool-panel]");
+  toolTabBtns.forEach((tabBtn) => {
+    tabBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const selected = tabBtn.dataset.toolTab;
+      if (!selected) return;
+      toolTabBtns.forEach((btn) => {
+        const isActive = btn.dataset.toolTab === selected;
+        btn.classList.toggle("active", isActive);
+        btn.setAttribute("aria-selected", isActive ? "true" : "false");
+      });
+      toolPanels.forEach((panel) => {
+        panel.classList.toggle("active", panel.dataset.toolPanel === selected);
+      });
+    });
   });
 
   document.getElementById("agent-new-thread-btn")?.addEventListener("click", (ev) => {
@@ -544,22 +582,33 @@ export function initAgentPanelInteractions() {
     );
   });
 
-  // Settings & Hijack View → Agent Integrations (MCP) 1-Click Copy
+  // Settings & Hijack View → Agent Integrations (MCP & Prompt) 1-Click Copy
   document.querySelectorAll<HTMLElement>("[data-copy-mcp]").forEach((btn) => {
     btn.onclick = async () => {
-      const kind = btn.dataset.copyMcp ?? "claude_code";
-      const snippet =
-        kind === "cursor" || kind === "pi"
-          ? `{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }`
-          : kind === "codex"
-            ? `codex --mcp "ks mcp --vault ./my-vault"`
-            : `claude mcp add keystave -- ks mcp --vault ./my-vault`;
+      const kind = btn.dataset.copyMcp ?? "prompt";
+      let snippet = "";
+      if (kind === "prompt") {
+        const promptEl =
+          document.getElementById("ap-hijack-prompt-snippet") ||
+          document.getElementById("settings-mcp-prompt-snippet");
+        snippet = promptEl?.textContent?.trim() ?? KEYSTAVE_VAULT_PROMPT;
+      } else if (kind === "cursor" || kind === "pi") {
+        snippet = `{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }`;
+      } else if (kind === "codex") {
+        snippet = `codex --mcp "ks mcp --vault ./my-vault"`;
+      } else if (kind === "dsh") {
+        snippet = `dsh mcp add keystave -- ks mcp --vault ./my-vault`;
+      } else if (kind === "opencode") {
+        snippet = `opencode mcp add keystave -- ks mcp --vault ./my-vault`;
+      } else {
+        snippet = `claude mcp add keystave -- ks mcp --vault ./my-vault`;
+      }
       try {
         await navigator.clipboard?.writeText(snippet);
       } catch {
         // Clipboard may be unavailable in headless environments
       }
-      showToast(t("agent.copied"), "MCP");
+      showToast(kind === "prompt" ? t("agent.copiedPrompt") : t("agent.copied"), kind === "prompt" ? "PROMPT" : "MCP");
     };
   });
   document.querySelectorAll<HTMLElement>("[data-sim-ext]").forEach((btn) => {

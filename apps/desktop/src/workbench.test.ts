@@ -54,6 +54,7 @@ import {
   resolveByokApiKeyPlaceholder,
 } from "./workbench/settings/byokModel.ts";
 import { isLightweightMcpMode } from "./workbench/tray/trayModel.ts";
+import { KEYSTAVE_VAULT_PROMPT } from "./workbench/agent/agentInteractions.ts";
 
 // The HUD markup and modular CSS Tauri serves. Markup tests assert against `index.html` directly;
 // CSS tests assert against `src/styles/*.css`; attributes the runtime derives from a snapshot are
@@ -374,6 +375,17 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-byok-hijack-view="mcp-first-onboarding"'));
   assert.ok(html.includes('id="agent-hijack-open-mcp-btn"'));
   assert.ok(html.includes('id="agent-hijack-open-byok-btn"'));
+  assert.ok(html.includes('data-tool-tab="prompt"'));
+  assert.ok(html.includes('data-tool-tab="claude_code"'));
+  assert.ok(html.includes('data-tool-tab="cursor"'));
+  assert.ok(html.includes('data-tool-tab="dsh"'));
+  assert.ok(html.includes('data-tool-tab="opencode"'));
+  assert.ok(html.includes('data-tool-tab="codex"'));
+  assert.ok(html.includes('data-tool-tab="pi"'));
+  assert.ok(html.includes('data-tool-panel="prompt"'));
+  assert.ok(html.includes('data-tool-panel="dsh"'));
+  assert.ok(html.includes('data-tool-panel="opencode"'));
+  assert.ok(!html.includes('Windsurf'));
   assert.ok(html.includes('id="agent-model-switcher-popover"'));
   assert.ok(html.includes('id="byok-models-chip-list"'));
   assert.ok(html.includes('id="byok-model-combobox"'));
@@ -1026,6 +1038,9 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
   assert.equal(isByokReady(unconfiguredByok), false);
   assert.ok(INDEX_HTML.includes('id="agent-panel-view" data-agent-subview="chat" data-byok-ready="false"'));
   assert.ok(INDEX_HTML.includes('id="agent-byok-hijack-view"'));
+  assert.ok(INDEX_HTML.includes('data-tool-tab="prompt"'));
+  assert.ok(INDEX_HTML.includes('data-tool-panel="prompt"'));
+  assert.ok(!INDEX_HTML.includes('Windsurf'));
 
   // 2. Configure BYOK with direct `api_key` in config.toml and multiple models (`models: [...]`)
   await client.configureByokProvider({
@@ -7316,3 +7331,39 @@ test("2D <-> 3D morph plan pins its anchor and starts every node under its 2D ca
   const orbited = resolveDimensionMorphCamera({ ...plan, endYaw: 2 * Math.PI + 0.3 }, 0);
   assert.ok(Math.abs(orbited.yaw - 2 * Math.PI) < 1e-12);
 });
+
+test("Right drawer assistant tab tool typography, tabs layout, and lateral spacing", () => {
+  // 1. Tool tabs presence: 7 tools (prompt, claude_code, cursor, dsh, opencode, codex, pi)
+  assert.ok(INDEX_HTML.includes('data-tool-tab="prompt"'));
+  assert.ok(INDEX_HTML.includes('data-tool-tab="claude_code"'));
+  assert.ok(INDEX_HTML.includes('data-tool-tab="cursor"'));
+  assert.ok(INDEX_HTML.includes('data-tool-tab="dsh"'));
+  assert.ok(INDEX_HTML.includes('data-tool-tab="opencode"'));
+  assert.ok(INDEX_HTML.includes('data-tool-tab="codex"'));
+  assert.ok(INDEX_HTML.includes('data-tool-tab="pi"'));
+
+  // 2. Default active tab is prompt, panel is active
+  assert.ok(INDEX_HTML.includes('<button type="button" class="ap-hijack-tab-btn active" data-tool-tab="prompt" role="tab" aria-selected="true">'));
+  assert.ok(INDEX_HTML.includes('<div class="ap-hijack-panel active" data-tool-panel="prompt" role="tabpanel">'));
+
+  // 3. New tools dsh and opencode panels exist with their copy targets
+  assert.ok(INDEX_HTML.includes('data-tool-panel="dsh"'));
+  assert.ok(INDEX_HTML.includes('data-copy-mcp="dsh"'));
+  assert.ok(INDEX_HTML.includes('data-tool-panel="opencode"'));
+  assert.ok(INDEX_HTML.includes('data-copy-mcp="opencode"'));
+
+  // 4. Windsurf is strictly removed from markup and options
+  assert.ok(!INDEX_HTML.includes("Windsurf"));
+
+  // 5. Default prompt content includes vault structure and rules
+  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("# Keystave Bi-Temporal Vault Agent Prompt"));
+  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("cases/*.md"));
+  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("Bi-Temporal Non-Destructive Invalidation"));
+  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("ks recall"));
+
+  // 6. Generous lateral spacing in CSS (avoiding cramped margins)
+  assert.ok(WORKBENCH_CSS.includes("padding: 28px clamp(24px, 5.5vw, 40px) 36px"));
+  assert.ok(WORKBENCH_CSS.includes(".ap-hijack-tabs"));
+  assert.ok(WORKBENCH_CSS.includes(".ap-hijack-panel"));
+});
+

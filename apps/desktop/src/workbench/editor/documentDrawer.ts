@@ -204,6 +204,8 @@ export function initPureDocumentDrawerInteractions() {
         target.closest(".ks-modal-backdrop") ||
         target.closest("#stage-toggle-preview") ||
         target.closest("#vault-file-list .tree-item") ||
+        target.closest("#vault-file-list .tree-folder-row") ||
+        target.closest("#vault-file-list .tree-vault-root") ||
         target.closest("#sidebar-mutation-list .mutation-card:not(.mut-undo-btn)") ||
         target.closest(".ks-plugin-list-card") ||
         target.closest("#aeon-scrubber-dock") ||

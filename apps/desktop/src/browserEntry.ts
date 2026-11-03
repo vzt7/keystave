@@ -342,6 +342,17 @@ export {
 } from "./workbench/project/projectModes.ts";
 export { renderSettingsPluginsManager } from "./workbench/settings/pluginManager.ts";
 export {
+  buildSidebarFileTreeGroups,
+  extractVaultFileBasename,
+  isSidebarFolderTier,
+  resolveVaultFileFolderTier,
+  SIDEBAR_FOLDER_TIERS,
+  toggleSidebarFolderCollapsed,
+  type SidebarFileTreeGroupView,
+  type SidebarFileTreeItemView,
+  type SidebarFolderTier,
+} from "./workbench/sidebar/fileTreeModel.ts";
+export {
   setActiveSidebarTab,
   setSidebarHoverState,
   setSidebarPinnedState,

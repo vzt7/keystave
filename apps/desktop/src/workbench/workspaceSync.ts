@@ -19,7 +19,7 @@ import { escapeHtml, hideSidebarHoverTooltip, showSidebarHoverTooltip, showToast
 import { t, tf } from "./core/i18n.ts";
 import { callIpc } from "./core/ipc.ts";
 import { wb } from "./core/state.ts";
-import type { RuntimeSnapshot, VaultFileEntry } from "./core/types.ts";
+import type { RuntimeSnapshot } from "./core/types.ts";
 import { renderAeonTimelineRuler } from "./dock/timeline.ts";
 import { renderWhatIfBottomDock } from "./dock/whatIfDock.ts";
 import { closeMutationDiffInDrawer, openMutationDiffInDrawer } from "./drawer/mutationDiff.ts";
@@ -29,6 +29,14 @@ import { renderObsidianPropertiesPanel } from "./editor/propertiesPanel.ts";
 import { renderProjectOverviewDrawer } from "./overview/projectOverview.ts";
 import { syncByokSettingsAndRuntimeUi } from "./settings/byokSettings.ts";
 import { syncCanvasThemeSettings } from "./settings/themeSettings.ts";
+import {
+  buildSidebarFileTreeGroups,
+  isSidebarFolderTier,
+  resolveVaultFileFolderTier,
+  type SidebarFileTreeItemView,
+  toggleSidebarFolderCollapsed,
+} from "./sidebar/fileTreeModel.ts";
+import { saveSidebarStateToStorage } from "./sidebar/leftSidebar.ts";
 import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
 import {
   getLayoutShortBadge,
@@ -44,6 +52,7 @@ let lastRenderedProjSelectHtml = "";
 let lastRenderedVaultFileListHtml = "";
 let lastRenderedEntityListHtml = "";
 let lastRenderedMutationListHtml = "";
+let lastTreeAutoExpandedFilePath = "";
 
 export function computeHorizontalWheelTranslation(
   deltaX: number,
@@ -126,10 +135,22 @@ export function syncWorkspaceUi() {
   const fileListEl = document.getElementById("vault-file-list");
   if (fileListEl) {
     const activeProjId = wb.SNAP.active_project_id || "proj-2025-venture";
-    const renderFileItem = (f: VaultFileEntry) => {
+    const activeFilePath = wb.SNAP.active_file_path || "";
+    if (activeFilePath && activeFilePath !== lastTreeAutoExpandedFilePath) {
+      lastTreeAutoExpandedFilePath = activeFilePath;
+      const activeEntry = wb.SNAP.vault_files.find((f) => f.rel_path === activeFilePath);
+      const activeTier = resolveVaultFileFolderTier(activeEntry?.kind ?? "", activeFilePath);
+      if (wb.collapsedSidebarFolders.has(activeTier)) {
+        wb.collapsedSidebarFolders.delete(activeTier);
+      }
+    }
+
+    const renderFileItem = (itemView: SidebarFileTreeItemView) => {
+      const f = itemView.entry;
       const isActive = f.rel_path === wb.SNAP?.active_file_path;
       const isSource = f.kind === "source";
-      const scopedPath = `${activeProjId}/${f.rel_path}`;
+      const scopedPath = itemView.scopedPath;
+      const basename = itemView.basename;
       const iconSvg =
         f.kind === "principle"
           ? Icons.scale
@@ -168,39 +189,57 @@ export function syncWorkspaceUi() {
           ? "is-principle-count"
           : "is-case-count";
 
-      return `<li class="tree-item kind-${escapeHtml(f.kind)} ${isActive ? "active" : ""}" title="${escapeHtml(f.title)} (${escapeHtml(scopedPath)})" data-rel-path="${escapeHtml(f.rel_path)}" data-scoped-path="${escapeHtml(scopedPath)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${escapeHtml(statsText)}">
+      return `<li class="tree-item kind-${escapeHtml(f.kind)} ${isActive ? "active" : ""}" title="${escapeHtml(f.title)} (${escapeHtml(scopedPath)})" data-rel-path="${escapeHtml(f.rel_path)}" data-scoped-path="${escapeHtml(scopedPath)}" data-file-name="${escapeHtml(basename)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${escapeHtml(statsText)}">
         <span class="tree-icon">${iconSvg}</span>
         <div class="tree-meta">
           <div class="tree-title-row">
             <div class="tree-title" title="${escapeHtml(f.title)}">${escapeHtml(f.title)}</div>
             <span class="tree-node-count ${countTierClass}">${countBadge}</span>
           </div>
-          <div class="tree-path">${escapeHtml(scopedPath)}</div>
+          <div class="tree-path" title="${escapeHtml(scopedPath)}">${escapeHtml(basename)}</div>
         </div>
       </li>`;
     };
 
-    const caseFiles = wb.SNAP.vault_files.filter((f) => f.kind === "case");
-    const sourceFiles = wb.SNAP.vault_files.filter((f) => f.kind === "source");
-    const principleFiles = wb.SNAP.vault_files.filter((f) => f.kind === "principle");
+    const folderHintByTier = {
+      cases: t("sidebar.groupCases"),
+      principles: t("sidebar.groupPrinciples"),
+      sources: t("sidebar.groupSources"),
+    } as const;
+    const treeGroups = buildSidebarFileTreeGroups(
+      wb.SNAP.vault_files,
+      activeProjId,
+      wb.collapsedSidebarFolders,
+    );
 
-    const groupsHtml: string[] = [];
-    if (caseFiles.length > 0) {
+    const groupsHtml: string[] = [
+      `<li class="tree-vault-root" data-project-root="${escapeHtml(activeProjId)}/">
+        <span class="tree-vault-root-left">
+          <span class="tree-vault-root-icon">${Icons.folder}</span>
+          <span class="tree-vault-root-path">${escapeHtml(activeProjId)}/</span>
+        </span>
+        <span class="tree-vault-root-badge">${escapeHtml(t("sidebar.localDir"))}</span>
+      </li>`,
+    ];
+
+    for (const group of treeGroups) {
+      const collapsedAttr = group.isCollapsed ? "true" : "false";
+      const expandedAttr = group.isCollapsed ? "false" : "true";
       groupsHtml.push(
-        `<li class="tree-group-header case-tier"><span>${escapeHtml(t("sidebar.groupCases"))}</span><span class="tree-group-count">${caseFiles.length}</span></li>`,
-        ...caseFiles.map(renderFileItem),
-      );
-    }
-    if (principleFiles.length > 0) {
-      groupsHtml.push(
-        `<li class="tree-group-header principle-tier"><span>${escapeHtml(t("sidebar.groupPrinciples"))}</span><span class="tree-group-count">${principleFiles.length}</span></li>`,
-        ...principleFiles.map(renderFileItem),
-      );
-    }
-    if (sourceFiles.length > 0) {
-      groupsHtml.push(
-        `<li class="tree-group-header source-tier"><span>${escapeHtml(t("sidebar.groupSources"))}</span><span class="tree-group-count">${sourceFiles.length}</span></li>`,
-        ...sourceFiles.map(renderFileItem),
+        `<li class="tree-folder-group ${group.tierCssClass}" data-folder-tier="${group.folderTier}" data-folder-collapsed="${collapsedAttr}">
+          <div class="tree-group-header tree-folder-row ${group.tierCssClass}" data-tree-folder="${group.folderTier}" data-folder-collapsed="${collapsedAttr}" role="button" tabindex="0" aria-expanded="${expandedAttr}">
+            <span class="tree-folder-left">
+              <svg class="ks-svg-icon tree-folder-chevron" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+              <span class="tree-folder-icon">${Icons.folder}</span>
+              <span class="tree-folder-name">${group.folderDirName}</span>
+              <span class="tree-folder-hint">${escapeHtml(folderHintByTier[group.folderTier])}</span>
+            </span>
+            <span class="tree-group-count">${group.items.length}</span>
+          </div>
+          <ul class="tree-folder-children"${group.isCollapsed ? " hidden" : ""}>
+            ${group.items.map(renderFileItem).join("")}
+          </ul>
+        </li>`,
       );
     }
 
@@ -208,6 +247,28 @@ export function syncWorkspaceUi() {
     if (nextVaultFilesHtml !== lastRenderedVaultFileListHtml) {
       lastRenderedVaultFileListHtml = nextVaultFilesHtml;
       fileListEl.innerHTML = nextVaultFilesHtml;
+
+      fileListEl.querySelectorAll<HTMLElement>(".tree-folder-row[data-tree-folder]").forEach((folderEl) => {
+        const toggleFolder = () => {
+          const tier = folderEl.dataset.treeFolder;
+          if (!isSidebarFolderTier(tier)) return;
+          hideSidebarHoverTooltip();
+          wb.collapsedSidebarFolders = toggleSidebarFolderCollapsed(wb.collapsedSidebarFolders, tier);
+          saveSidebarStateToStorage();
+          syncWorkspaceUi();
+        };
+        folderEl.onclick = (ev) => {
+          ev.stopPropagation();
+          toggleFolder();
+        };
+        folderEl.onkeydown = (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            ev.stopPropagation();
+            toggleFolder();
+          }
+        };
+      });
 
       fileListEl.querySelectorAll<HTMLElement>(".tree-item").forEach((el) => {
         el.onclick = () => {

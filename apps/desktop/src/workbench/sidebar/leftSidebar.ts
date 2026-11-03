@@ -5,10 +5,11 @@ import { wb } from "../core/state.ts";
 import type { SidebarTabId } from "../core/types.ts";
 import { syncCanvasDrawerWidth } from "../drawer/drawerMetrics.ts";
 import { syncStageToggleButtons } from "../drawer/rightDrawer.ts";
+import { isSidebarFolderTier } from "./fileTreeModel.ts";
 
 let isResizingSidebar = false;
 
-function saveSidebarStateToStorage() {
+export function saveSidebarStateToStorage() {
   try {
     if (typeof window === "undefined" || !window.localStorage) return;
     window.localStorage.setItem(
@@ -17,6 +18,7 @@ function saveSidebarStateToStorage() {
         widthPx: wb.sidebarWidth,
         pinnedOpen: wb.sidebarPinnedOpen,
         activeTab: wb.activeSidebarTab,
+        collapsedFolders: Array.from(wb.collapsedSidebarFolders),
       }),
     );
   } catch {
@@ -33,6 +35,7 @@ export function loadSidebarStateFromStorage() {
       widthPx?: number;
       pinnedOpen?: boolean;
       activeTab?: SidebarTabId;
+      collapsedFolders?: unknown[];
     };
     if (typeof parsed.widthPx === "number" && Number.isFinite(parsed.widthPx)) {
       setSidebarWidth(parsed.widthPx, false);
@@ -42,6 +45,11 @@ export function loadSidebarStateFromStorage() {
     }
     if (typeof parsed.pinnedOpen === "boolean") {
       setSidebarPinnedState(parsed.pinnedOpen, false);
+    }
+    if (Array.isArray(parsed.collapsedFolders)) {
+      wb.collapsedSidebarFolders = new Set(
+        parsed.collapsedFolders.filter(isSidebarFolderTier),
+      );
     }
   } catch {
     // Ignore storage read errors

@@ -166,6 +166,7 @@ export const I18N_ZH: Record<string, string> = {
   "sidebar.groupCases": "核心文档",
   "sidebar.groupSources": "随写与素材",
   "sidebar.groupPrinciples": "经验与原则",
+  "sidebar.localDir": "本地目录",
   "doc.sourceBadge": "随写与素材 · 自由记录（不在画布中展开）",
   "doc.extractToCase": "提炼为节点",
   "doc.returnToCase": "返回文档",

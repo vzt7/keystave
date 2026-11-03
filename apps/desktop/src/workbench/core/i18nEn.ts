@@ -180,6 +180,7 @@ export const I18N_EN: Record<string, string> = {
   "sidebar.groupCases": "CORE DOCUMENTS",
   "sidebar.groupSources": "NOTES & SOURCES",
   "sidebar.groupPrinciples": "PRINCIPLES",
+  "sidebar.localDir": "Local Dir",
   "doc.sourceBadge": "Notes & Sources · Free-form writing (excluded from canvas)",
   "doc.extractToCase": "Extract to Document",
   "doc.returnToCase": "Back to Document",

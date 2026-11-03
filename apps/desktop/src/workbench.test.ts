@@ -7384,3 +7384,57 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-code-wrap {\n    position: relative;\n    border-radius: 8px;\n    background: #060608;\n    border: none;"));
 });
 
+test("Sidebar local directory file tree model, collapsible folders, and basename display", async () => {
+  const {
+    buildSidebarFileTreeGroups,
+    extractVaultFileBasename,
+    isSidebarFolderTier,
+    resolveVaultFileFolderTier,
+    toggleSidebarFolderCollapsed,
+  } = await import("./browserEntry.ts");
+
+  assert.equal(extractVaultFileBasename("cases/2026-q2-search.md"), "2026-q2-search.md");
+  assert.equal(extractVaultFileBasename("principles/core-principles.md"), "core-principles.md");
+  assert.equal(extractVaultFileBasename("sources/2026-04-bench.md"), "2026-04-bench.md");
+
+  assert.equal(resolveVaultFileFolderTier("case", "cases/a.md"), "cases");
+  assert.equal(resolveVaultFileFolderTier("principle", "principles/b.md"), "principles");
+  assert.equal(resolveVaultFileFolderTier("source", "sources/c.md"), "sources");
+  assert.equal(isSidebarFolderTier("cases"), true);
+  assert.equal(isSidebarFolderTier("other"), false);
+
+  const initialCollapsed = new Set<"cases" | "principles" | "sources">();
+  const afterCollapseSources = toggleSidebarFolderCollapsed(initialCollapsed, "sources");
+  assert.equal(afterCollapseSources.has("sources"), true);
+  assert.equal(afterCollapseSources.has("cases"), false);
+  const afterReExpandSources = toggleSidebarFolderCollapsed(afterCollapseSources, "sources");
+  assert.equal(afterReExpandSources.has("sources"), false);
+
+  const groups = buildSidebarFileTreeGroups(
+    [
+      { rel_path: "sources/2026-04-bench.md", id: "2026-04-bench", title: "Benchmark Log", kind: "source" },
+      { rel_path: "cases/2026-q2-search.md", id: "2026-q2-search", title: "Q2 Search Migration", kind: "case" },
+      { rel_path: "principles/core-principles.md", id: "core-principles", title: "Core Principles", kind: "principle" },
+    ],
+    "proj-atlas",
+    afterCollapseSources,
+  );
+
+  assert.equal(groups.length, 3);
+  assert.deepEqual(
+    groups.map((g) => [g.folderTier, g.folderDirName, g.isCollapsed, g.items[0]?.basename, g.items[0]?.scopedPath]),
+    [
+      ["cases", "cases/", false, "2026-q2-search.md", "proj-atlas/cases/2026-q2-search.md"],
+      ["principles", "principles/", false, "core-principles.md", "proj-atlas/principles/core-principles.md"],
+      ["sources", "sources/", true, "2026-04-bench.md", "proj-atlas/sources/2026-04-bench.md"],
+    ],
+  );
+
+  assert.ok(WORKBENCH_CSS.includes(".tree-vault-root"));
+  assert.ok(WORKBENCH_CSS.includes(".tree-folder-row"));
+  assert.ok(WORKBENCH_CSS.includes(".tree-folder-children"));
+  assert.ok(WORKBENCH_CSS.includes(".tree-folder-children::before"));
+  assert.ok(WORKBENCH_CSS.includes('.tree-folder-row[data-folder-collapsed="true"] .tree-folder-chevron'));
+});
+
+

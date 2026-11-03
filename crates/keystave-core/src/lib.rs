@@ -37,9 +37,9 @@ pub use layout::{
 pub use mcp::{
     dispatch_tool_call, dispatch_tool_call_with_channel, handle_rpc_request,
     handle_rpc_request_with_channel, handle_rpc_request_with_options, handle_rpc_value,
-    handle_rpc_value_with_options, legacy_client_can_elicit, mcp_permission_of,
-    mcp_tool_definitions, run_mcp_stdio, serve_mcp_stdio, JsonRpcError, JsonRpcRequest,
-    JsonRpcResponse, McpCallOptions,
+    handle_rpc_value_with_options, mcp_permission_of, mcp_tool_definitions, run_mcp_stdio,
+    serve_mcp_stdio, JsonRpcError, JsonRpcRequest, JsonRpcResponse, McpCallOptions,
+    MCP_PROTOCOL_VERSION,
 };
 pub use mcp_confirm::{McpPermission, DEFAULT_MCP_PERMISSION, MCP_PERMISSION_LEVELS};
 pub use mode::{LayerConfig, ModeSchema};

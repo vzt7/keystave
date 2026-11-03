@@ -1,5 +1,5 @@
-//! MCP protocol behaviour: both eras, tool annotations, branch safety, and the `[mcp]
-//! permission` gate with its confirmation round trips.
+//! MCP protocol behaviour (2026-07-28 only): per-request `_meta`, tool annotations, and the
+//! `[mcp] permission` gate with its multi round-trip confirmation.
 
 use std::fs;
 use std::io::Cursor;
@@ -16,7 +16,7 @@ fn fresh_vault() -> (TempDir, Vault) {
     (tmp, vault)
 }
 
-fn modern_meta(capabilities: Value) -> Value {
+fn meta(capabilities: Value) -> Value {
     json!({
         "io.modelcontextprotocol/protocolVersion": "2026-07-28",
         "io.modelcontextprotocol/clientInfo": { "name": "test", "version": "1" },
@@ -24,21 +24,31 @@ fn modern_meta(capabilities: Value) -> Value {
     })
 }
 
-fn rpc(vault: &mut Vault, method: &str, params: Value) -> Value {
-    let response = handle_rpc_value(
-        vault,
-        &json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params }),
-        "mcp:test",
-    );
-    serde_json::to_value(response).expect("json")
+/// Sends a request; `params` without `_meta` get a client with no capabilities.
+fn rpc(vault: &mut Vault, method: &str, mut params: Value) -> Value {
+    if params.get("_meta").is_none() {
+        params["_meta"] = meta(json!({}));
+    }
+    raw(vault, method, params)
 }
 
-fn upsert_args(branch: &str) -> Value {
+fn raw(vault: &mut Vault, method: &str, params: Value) -> Value {
+    let request = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
+    serde_json::to_value(handle_rpc_value(vault, &request, "mcp:test")).expect("json")
+}
+
+fn upsert_args() -> Value {
     json!({
         "case_id": "2025-w-partnership",
-        "branch_id": branch,
         "nodes": [{ "id": "n-950", "node_type": "note", "content": "外部补充", "supports": ["d-401"] }]
     })
+}
+
+fn text(response: &Value) -> String {
+    response["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
 }
 
 #[test]
@@ -77,34 +87,14 @@ fn tools_carry_annotations_so_clients_can_tell_reads_from_writes() {
 }
 
 #[test]
-fn legacy_initialize_negotiates_a_supported_revision() {
+fn requests_are_stateless_and_versioned() {
     let (_tmp, mut vault) = fresh_vault();
-    let answer = |vault: &mut Vault, requested: &str| {
-        rpc(
-            vault,
-            "initialize",
-            json!({ "protocolVersion": requested, "capabilities": {} }),
-        )["result"]["protocolVersion"]
-            .clone()
-    };
-    assert_eq!(answer(&mut vault, "2025-06-18"), "2025-06-18");
-    assert_eq!(answer(&mut vault, "2024-11-05"), "2024-11-05");
-    assert_eq!(answer(&mut vault, "1999-01-01"), "2025-11-25");
-}
-
-#[test]
-fn modern_requests_are_stateless_and_versioned() {
-    let (_tmp, mut vault) = fresh_vault();
-    let discover = rpc(
-        &mut vault,
-        "server/discover",
-        json!({ "_meta": modern_meta(json!({})) }),
-    );
+    let discover = rpc(&mut vault, "server/discover", json!({}));
     assert_eq!(discover["result"]["resultType"], "complete");
-    assert!(discover["result"]["supportedVersions"]
-        .as_array()
-        .unwrap()
-        .contains(&json!("2026-07-28")));
+    assert_eq!(
+        discover["result"]["supportedVersions"],
+        json!(["2026-07-28"])
+    );
     assert_eq!(
         discover["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
         "keystave-mcp"
@@ -113,26 +103,50 @@ fn modern_requests_are_stateless_and_versioned() {
     let recall = rpc(
         &mut vault,
         "tools/call",
-        json!({ "name": "keystave_recall", "arguments": { "query": "失约" }, "_meta": modern_meta(json!({})) }),
+        json!({ "name": "keystave_recall", "arguments": { "query": "失约" } }),
     );
     assert_eq!(recall["result"]["resultType"], "complete");
     assert_eq!(recall["result"]["isError"], false);
 
-    let mut wrong = modern_meta(json!({}));
-    wrong["io.modelcontextprotocol/protocolVersion"] = json!("2030-01-01");
-    let refused = rpc(&mut vault, "tools/list", json!({ "_meta": wrong }));
+    let mut other = meta(json!({}));
+    other["io.modelcontextprotocol/protocolVersion"] = json!("2030-01-01");
+    let refused = rpc(&mut vault, "tools/list", json!({ "_meta": other }));
     assert_eq!(refused["error"]["code"], -32022);
-    assert_eq!(refused["error"]["data"]["requested"], "2030-01-01");
+    assert_eq!(refused["error"]["data"]["supported"], json!(["2026-07-28"]));
 
-    let mut missing = modern_meta(json!({}));
-    missing
+    let mut no_capabilities = meta(json!({}));
+    no_capabilities
         .as_object_mut()
         .unwrap()
         .remove("io.modelcontextprotocol/clientCapabilities");
     assert_eq!(
-        rpc(&mut vault, "tools/list", json!({ "_meta": missing }))["error"]["code"],
+        rpc(
+            &mut vault,
+            "tools/list",
+            json!({ "_meta": no_capabilities })
+        )["error"]["code"],
         -32602
     );
+}
+
+#[test]
+fn handshake_clients_are_told_which_version_to_speak() {
+    let (_tmp, mut vault) = fresh_vault();
+    let initialize = raw(
+        &mut vault,
+        "initialize",
+        json!({ "protocolVersion": "2025-11-25", "capabilities": {} }),
+    );
+    assert_eq!(initialize["error"]["code"], -32022);
+    assert_eq!(initialize["error"]["data"]["requested"], "2025-11-25");
+    assert!(initialize["error"]["message"]
+        .as_str()
+        .unwrap()
+        .contains("2026-07-28"));
+
+    let bare = raw(&mut vault, "tools/list", json!({}));
+    assert_eq!(bare["error"]["code"], -32602);
+    assert_eq!(bare["error"]["data"]["supported"], json!(["2026-07-28"]));
 }
 
 #[test]
@@ -143,13 +157,10 @@ fn read_only_refuses_writes_but_not_reads() {
     let write = rpc(
         &mut vault,
         "tools/call",
-        json!({ "name": "keystave_upsert", "arguments": upsert_args("main") }),
+        json!({ "name": "keystave_upsert", "arguments": upsert_args() }),
     );
     assert_eq!(write["result"]["isError"], true);
-    assert!(write["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .contains("read_only"));
+    assert!(text(&write).contains("read_only"));
     assert_eq!(fs::read_to_string(tmp.path().join(CASE)).unwrap(), before);
     let read = rpc(
         &mut vault,
@@ -160,20 +171,22 @@ fn read_only_refuses_writes_but_not_reads() {
 }
 
 #[test]
-fn confirm_writes_asks_modern_clients_through_a_signed_round_trip() {
+fn confirm_writes_asks_through_a_signed_round_trip() {
     let (tmp, mut vault) = fresh_vault();
     Vault::write_mcp_permission_to_root(tmp.path(), "confirm_writes").unwrap();
-    let call = |extra: Value, capabilities: Value| {
-        let mut params = json!({ "name": "keystave_upsert", "arguments": upsert_args("main"), "_meta": modern_meta(capabilities) });
+    let elicit = meta(json!({ "elicitation": { "form": {} } }));
+    let call = |extra: Value| {
+        let mut params = json!({ "name": "keystave_upsert", "arguments": upsert_args(), "_meta": elicit.clone() });
         params
             .as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
         params
     };
-    let elicit = json!({ "elicitation": { "form": {} } });
+    let accept =
+        json!({ "keystave_confirm": { "action": "accept", "content": { "confirm": true } } });
 
-    let asked = rpc(&mut vault, "tools/call", call(json!({}), elicit.clone()));
+    let asked = rpc(&mut vault, "tools/call", call(json!({})));
     let result = &asked["result"];
     assert_eq!(result["resultType"], "input_required");
     let request = &result["inputRequests"]["keystave_confirm"];
@@ -195,32 +208,22 @@ fn confirm_writes_asks_modern_clients_through_a_signed_round_trip() {
         "tools/call",
         call(
             json!({ "inputResponses": { "keystave_confirm": { "action": "decline" } }, "requestState": state }),
-            elicit.clone(),
         ),
     );
     assert_eq!(declined["result"]["isError"], true);
-    assert!(declined["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .contains("declined"));
+    assert!(text(&declined).contains("declined"));
 
     let tampered = rpc(
         &mut vault,
         "tools/call",
-        call(
-            json!({ "inputResponses": { "keystave_confirm": { "action": "accept", "content": { "confirm": true } } }, "requestState": format!("{state}0") }),
-            elicit.clone(),
-        ),
+        call(json!({ "inputResponses": accept, "requestState": format!("{state}0") })),
     );
     assert_eq!(tampered["error"]["code"], -32602);
 
     let approved = rpc(
         &mut vault,
         "tools/call",
-        call(
-            json!({ "inputResponses": { "keystave_confirm": { "action": "accept", "content": { "confirm": true } } }, "requestState": state }),
-            elicit,
-        ),
+        call(json!({ "inputResponses": accept, "requestState": state })),
     );
     assert_eq!(approved["result"]["resultType"], "complete");
     assert_eq!(approved["result"]["isError"], false, "{approved}");
@@ -228,20 +231,26 @@ fn confirm_writes_asks_modern_clients_through_a_signed_round_trip() {
         .unwrap()
         .contains("n-950"));
 
-    let cannot_ask = rpc(&mut vault, "tools/call", call(json!({}), json!({})));
+    let cannot_ask = rpc(
+        &mut vault,
+        "tools/call",
+        json!({ "name": "keystave_upsert", "arguments": upsert_args() }),
+    );
     assert_eq!(cannot_ask["error"]["code"], -32021);
+    assert_eq!(
+        cannot_ask["error"]["data"]["requiredCapabilities"]["elicitation"],
+        json!({ "form": {} })
+    );
 }
 
 #[test]
-fn confirm_writes_asks_legacy_stdio_clients_with_elicitation() {
-    let (tmp, mut vault) = fresh_vault();
-    Vault::write_mcp_permission_to_root(tmp.path(), "confirm_writes").unwrap();
-    let call = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": { "name": "keystave_upsert", "arguments": upsert_args("main") } });
+fn stdio_answers_requests_and_ignores_notifications_and_responses() {
+    let (_tmp, mut vault) = fresh_vault();
     let input = [
-        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-11-25", "capabilities": { "elicitation": {} } } }),
-        call.clone(),
-        json!({ "jsonrpc": "2.0", "id": 9, "method": "ping" }),
-        json!({ "jsonrpc": "2.0", "id": "keystave-elicit-1", "result": { "action": "accept", "content": { "confirm": true } } }),
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "server/discover", "params": { "_meta": meta(json!({})) } }),
+        json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 1 } }),
+        json!({ "jsonrpc": "2.0", "id": "stray", "result": {} }),
+        json!({ "jsonrpc": "2.0", "id": "two", "method": "tools/list", "params": { "_meta": meta(json!({})) } }),
     ]
     .iter()
     .map(|v| v.to_string())
@@ -254,43 +263,8 @@ fn confirm_writes_asks_legacy_stdio_clients_with_elicitation() {
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
-
-    assert_eq!(lines[0]["result"]["protocolVersion"], "2025-11-25");
-    assert_eq!(
-        lines[1]["method"], "elicitation/create",
-        "the server asks before writing"
-    );
-    assert_eq!(lines[2]["id"], 2);
-    assert_eq!(lines[2]["result"]["isError"], false, "{}", lines[2]);
-    assert_eq!(
-        lines[3]["id"], 9,
-        "a request that arrived while waiting is answered afterwards"
-    );
-    assert!(fs::read_to_string(tmp.path().join(CASE))
-        .unwrap()
-        .contains("n-950"));
-
-    // Without the capability there is no way to ask: refused, nothing written.
-    let (tmp, mut vault) = fresh_vault();
-    Vault::write_mcp_permission_to_root(tmp.path(), "confirm_writes").unwrap();
-    let input = [
-        json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-11-25", "capabilities": {} } }),
-        call,
-    ]
-    .iter()
-    .map(|v| v.to_string())
-    .collect::<Vec<_>>()
-    .join("\n");
-    let mut output = Vec::new();
-    serve_mcp_stdio(&mut vault, Cursor::new(input), &mut output).expect("serve");
-    let last: Value =
-        serde_json::from_str(String::from_utf8(output).unwrap().lines().last().unwrap()).unwrap();
-    assert_eq!(last["result"]["isError"], true);
-    assert!(last["result"]["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .contains("cannot show a confirmation"));
-    assert!(!fs::read_to_string(tmp.path().join(CASE))
-        .unwrap()
-        .contains("n-950"));
+    assert_eq!(lines.len(), 2);
+    assert_eq!(lines[0]["id"], 1);
+    assert_eq!(lines[1]["id"], "two");
+    assert_eq!(lines[1]["result"]["resultType"], "complete");
 }

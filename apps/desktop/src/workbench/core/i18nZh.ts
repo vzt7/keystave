@@ -137,7 +137,7 @@ export const I18N_ZH: Record<string, string> = {
   "agent.saveToSource": "保存为随写素材",
   "source.savedToast": "已保存到随写文档",
   "settings.mcpSection": "连接你正在使用的 AI 工具（推荐）",
-  "settings.mcpDesc": "无需在应用内重复填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目文档。",
+  "settings.mcpDesc": "无需在应用内重复填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目文档。需要客户端支持 MCP 2026-07-28 协议。",
   "settings.mcpHintClaude": "在终端运行以下命令完成连接",
   "settings.mcpHintCursor": "粘贴到 Cursor 或 Windsurf 的 mcp.json 配置文件中",
   "settings.mcpHintCodex": "在终端启动 Codex CLI 时附加此参数",

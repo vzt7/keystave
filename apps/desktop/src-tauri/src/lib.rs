@@ -638,6 +638,14 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    /// Per-request `_meta` of an MCP 2026-07-28 client.
+    fn mcp_meta() -> Value {
+        json!({
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {}
+        })
+    }
+
     fn agent_tool(bridge: &TauriHostBridge, tool: &str, arguments: Value) -> Result<Value> {
         bridge.dispatch_ipc_command(
             "agent_tool_call",
@@ -776,7 +784,7 @@ mod tests {
                     "agent_name": "mcp:claude-code",
                     "rpc": {
                         "jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                        "params": { "name": "keystave_upsert", "arguments": {
+                        "params": { "_meta": mcp_meta(), "name": "keystave_upsert", "arguments": {
                             "case_id": "2025-w-partnership",
                             "nodes": [{ "id": "n-960", "node_type": "note", "content": "x" }]
                         } }
@@ -1226,7 +1234,7 @@ mod tests {
                         "jsonrpc": "2.0",
                         "id": 101,
                         "method": "tools/list",
-                        "params": {}
+                        "params": { "_meta": mcp_meta() }
                     }
                 }),
             )
@@ -1251,6 +1259,7 @@ mod tests {
                         "id": 102,
                         "method": "tools/call",
                         "params": {
+                            "_meta": mcp_meta(),
                             "name": "keystave_upsert",
                             "arguments": {
                                 "case_id": "2025-w-partnership",

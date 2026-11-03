@@ -5,13 +5,10 @@
 //! elicitation, `allow_writes` (the default) lets writes run (MCP clients usually ask on their own
 //! side; every write is still undoable from `mutation_log`). Reads are never gated.
 //!
-//! Asking depends on the protocol era of the request:
-//! * modern (2026-07-28, stateless): the tool call answers with an `InputRequiredResult` holding an
-//!   `elicitation/create` form and a signed `requestState`; the client retries with the answer.
-//! * legacy (`initialize`-based) over stdio: the server sends `elicitation/create` itself and
-//!   waits for the answer (`run_mcp_stdio`).
-//! * anything that cannot be asked (no elicitation capability, the desktop's plain HTTP endpoint
-//!   for legacy clients) is refused with an explanation, never run unasked.
+//! Asking uses MCP 2026-07-28 multi round-trip requests: the tool call answers with an
+//! `InputRequiredResult` holding an `elicitation/create` form and a signed `requestState`; the
+//! client shows the form and retries with the answer. A client without the `elicitation`
+//! capability gets `MissingRequiredClientCapability`; nothing runs unasked.
 
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};

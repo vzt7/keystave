@@ -30,11 +30,11 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
         .expect("Failed to spawn ks mcp");
 
     let requests = vec![
-        // Step A: initialize
+        // Step A: server/discover (MCP 2026-07-28 has no initialize handshake)
         json!({
             "jsonrpc": "2.0",
             "id": 1,
-            "method": "initialize",
+            "method": "server/discover",
             "params": {}
         }),
         // Step B: tools/list
@@ -110,11 +110,21 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
         }),
     ];
 
+    // Every 2026-07-28 request carries its protocol version and client capabilities.
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { "name": "claude-code", "version": "test" },
+        "io.modelcontextprotocol/clientCapabilities": {}
+    });
+    let handshake = json!({ "jsonrpc": "2.0", "id": 99, "method": "initialize", "params": { "protocolVersion": "2025-11-25" } });
     {
         let stdin = child.stdin.as_mut().unwrap();
         for req in &requests {
-            writeln!(stdin, "{}", serde_json::to_string(req).unwrap()).unwrap();
+            let mut req = req.clone();
+            req["params"]["_meta"] = meta.clone();
+            writeln!(stdin, "{}", serde_json::to_string(&req).unwrap()).unwrap();
         }
+        writeln!(stdin, "{handshake}").unwrap();
     }
 
     let out = child.wait_with_output().unwrap();
@@ -127,7 +137,16 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
         .map(|l| serde_json::from_str(l).unwrap())
         .collect();
 
-    assert_eq!(lines.len(), 5);
+    assert_eq!(lines.len(), 6);
+    assert!(lines[0]["result"]["supportedVersions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("2026-07-28")));
+    assert_eq!(lines[1]["result"]["resultType"], "complete");
+    assert_eq!(
+        lines[5]["error"]["code"], -32022,
+        "a handshake client is told which version to speak"
+    );
 
     // Verify Step B: 5 MCP tools exposed
     let tools = lines[1]["result"]["tools"].as_array().unwrap();

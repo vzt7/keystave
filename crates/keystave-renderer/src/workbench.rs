@@ -1959,15 +1959,13 @@ impl WorkbenchController {
             let _ = self.switch_project(&pinned);
         }
 
-        // One permission for every project (primary root); this endpoint cannot ask a legacy
-        // client mid-call, so `confirm_writes` reaches it only through modern round trips.
-        let mut opts = McpCallOptions {
+        // One permission for every project (primary root).
+        let opts = McpCallOptions {
             channel: &channel,
             permission: McpPermission::parse(&self.mcp_permission)
                 .unwrap_or(McpPermission::AllowWrites),
-            legacy_elicit: None,
         };
-        let mut resp = handle_rpc_value_with_options(&mut self.vault, &rpc_payload, &mut opts);
+        let mut resp = handle_rpc_value_with_options(&mut self.vault, &rpc_payload, &opts);
 
         // Enrich `keystave_overview` with `mcp_project_scope`, `active_project_id`, and `available_projects`
         // so Agents can discover all projects when `mcp_project_scope == "all"`, or see only the pinned project.

@@ -151,7 +151,7 @@ export const I18N_EN: Record<string, string> = {
   "agent.saveToSource": "Save as Note",
   "source.savedToast": "Saved to source note",
   "settings.mcpSection": "Connect Your Existing AI Tools (Recommended)",
-  "settings.mcpDesc": "No in-app API key needed. Copy the command or config below so your external AI assistant can read and update project documents directly.",
+  "settings.mcpDesc": "No in-app API key needed. Copy the command or config below so your external AI assistant can read and update project documents directly. Requires a client that speaks MCP 2026-07-28.",
   "settings.mcpHintClaude": "Run this command in your terminal to connect",
   "settings.mcpHintCursor": "Paste into your Cursor or Windsurf mcp.json file",
   "settings.mcpHintCodex": "Pass this flag when launching Codex CLI",

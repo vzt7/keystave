@@ -347,6 +347,12 @@ export function initSystemTrayAndLightweightInteractions() {
         id: Date.now(),
         method: "tools/call",
         params: {
+          // MCP 2026-07-28: every request carries its version and client capabilities.
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": { name: "keystave-tray", version: "1" },
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
           name: "keystave_upsert",
           arguments: {
             case_id: caseId,

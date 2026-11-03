@@ -15,13 +15,13 @@ fn fresh_vault() -> (TempDir, Vault) {
     (tmp, vault)
 }
 
-fn rpc(vault: &mut Vault, method: &str, params: Value) -> Value {
-    let response = handle_rpc_value(
-        vault,
-        &json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params }),
-        "mcp:test",
-    );
-    serde_json::to_value(response).expect("json")
+fn rpc(vault: &mut Vault, method: &str, mut params: Value) -> Value {
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {}
+    });
+    let request = json!({ "jsonrpc": "2.0", "id": 7, "method": method, "params": params });
+    serde_json::to_value(handle_rpc_value(vault, &request, "mcp:test")).expect("json")
 }
 
 fn upsert_args(branch: &str) -> Value {

@@ -338,7 +338,7 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
         if (slashRes.error) {
           pushAgentMessage({
             role: "agent",
-            htmlBody: `<p style="color:#F43F5E;">Plugin command error: ${escapeHtml(slashRes.error)}</p>`,
+            htmlBody: `<p class="ap-error">Plugin command error: ${escapeHtml(slashRes.error)}</p>`,
           });
         } else {
           pushAgentMessage({
@@ -360,7 +360,7 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
           pushAgentMessage({
             role: "agent",
             htmlBody: toolResult.error
-              ? `<p style="color:#F43F5E;">Plugin tool error: ${escapeHtml(toolResult.error)}</p>`
+              ? `<p class="ap-error">Plugin tool error: ${escapeHtml(toolResult.error)}</p>`
               : `<div class="plugin-agent-response">${formatPluginAgentMarkdownToHtml(toolResult.output)}</div>`,
           });
           return;
@@ -374,7 +374,7 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
           pushAgentMessage({
             role: "agent",
             htmlBody: toolResult.error
-              ? `<p style="color:#F43F5E;">Plugin tool error: ${escapeHtml(toolResult.error)}</p>`
+              ? `<p class="ap-error">Plugin tool error: ${escapeHtml(toolResult.error)}</p>`
               : `<div class="plugin-agent-response">${formatPluginAgentMarkdownToHtml(toolResult.output)}</div>`,
           });
           return;

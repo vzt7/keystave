@@ -1164,7 +1164,7 @@
     color: var(--text-secondary);
   }
   .ap-subview-seg > button.active {
-    background: #1c1b19;
+    background: #16161e;
     border-color: transparent;
     color: var(--text-primary);
     font-weight: 600;

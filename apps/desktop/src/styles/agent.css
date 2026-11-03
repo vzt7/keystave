@@ -1327,12 +1327,13 @@
 
   /* ── Hijack Tool Tabs Switcher & Distinct Panels ── */
   .ap-hijack-tabs {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 4px;
     padding: 3px;
     background: #09090d;
-    border: 1px solid #1c1c23;
+    border: 1px solid rgba(255, 255, 255, 0.045);
     border-radius: 8px;
     overflow-x: auto;
     scrollbar-width: none;
@@ -1342,7 +1343,30 @@
   .ap-hijack-tabs::-webkit-scrollbar {
     display: none;
   }
+  .ap-hijack-tab-slider {
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 0;
+    width: var(--hijack-tab-w, 0px);
+    transform: translate3d(var(--hijack-tab-x, 3px), 0, 0);
+    border-radius: 6px;
+    background: #181820;
+    border: 1px solid rgba(255, 255, 255, 0.055);
+    opacity: 0;
+    transition:
+      transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      width 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 0.16s ease;
+    pointer-events: none;
+    z-index: 0;
+  }
+  .ap-hijack-tabs[data-slider-ready="true"] .ap-hijack-tab-slider {
+    opacity: 1;
+  }
   .ap-hijack-tab-btn {
+    position: relative;
+    z-index: 1;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -1356,25 +1380,27 @@
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
-    transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+    transition:
+      background 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
     flex-shrink: 0;
+  }
+  .ap-hijack-tab-btn:active {
+    transform: scale(0.97);
   }
   .ap-hijack-tab-btn:hover:not(.active) {
     background: rgba(255, 255, 255, 0.04);
     color: #d4d4df;
   }
   .ap-hijack-tab-btn.active {
-    background: #181820;
-    border-color: #2a2a36;
     color: #f4f4f8;
     font-weight: 600;
   }
-  .ap-hijack-tab-btn .ap-tab-dot {
-    width: 5px;
-    height: 5px;
-    border-radius: 50%;
-    background: #10b981;
-    display: inline-block;
+  .ap-hijack-tabs:not([data-slider-ready="true"]) .ap-hijack-tab-btn.active {
+    background: #181820;
+    border-color: rgba(255, 255, 255, 0.055);
   }
   .ap-hijack-panels {
     display: flex;
@@ -1387,10 +1413,10 @@
     flex-direction: column;
     gap: 12px;
     background: #0f0f14;
-    border: 1px solid #1c1c23;
+    border: none;
     border-radius: 10px;
     padding: 16px 18px;
-    animation: apPanelFadeIn 0.18s ease-out;
+    animation: apPanelFadeIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .ap-hijack-panel.active {
     display: flex;
@@ -1451,7 +1477,7 @@
     position: relative;
     border-radius: 8px;
     background: #060608;
-    border: 1px solid #1c1c23;
+    border: none;
     overflow: hidden;
   }
   .ap-hijack-mcp-cmd {
@@ -1460,7 +1486,7 @@
     font-size: 11.5px;
     color: #d4d4df;
     background: #060608;
-    border: 1px solid #1c1c23;
+    border: none;
     border-radius: 7px;
     padding: 10px 14px;
     overflow-x: auto;
@@ -1471,6 +1497,7 @@
   .ap-hijack-prompt-pre {
     margin: 0;
     padding: 12px 14px;
+    border: none;
     font-family: var(--font-mono);
     font-size: 11px;
     line-height: 1.65;
@@ -1491,8 +1518,8 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding-top: 10px;
-    border-top: 1px solid #1c1c23;
+    padding-top: 4px;
+    border-top: none;
     flex-wrap: wrap;
   }
   .ap-hijack-fallback-label {

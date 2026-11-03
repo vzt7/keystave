@@ -373,7 +373,7 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-byok-ready="false"'));
   assert.ok(html.includes('id="agent-byok-hijack-view"'));
   assert.ok(html.includes('data-byok-hijack-view="mcp-first-onboarding"'));
-  assert.ok(html.includes('id="agent-hijack-open-mcp-btn"'));
+  assert.ok(!html.includes('id="agent-hijack-open-mcp-btn"'));
   assert.ok(html.includes('id="agent-hijack-open-byok-btn"'));
   assert.ok(html.includes('data-tool-tab="prompt"'));
   assert.ok(html.includes('data-tool-tab="claude_code"'));
@@ -7342,11 +7342,15 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   assert.ok(INDEX_HTML.includes('data-tool-tab="codex"'));
   assert.ok(INDEX_HTML.includes('data-tool-tab="pi"'));
 
-  // 2. Default active tab is prompt, panel is active
+  // 2. Default active tab is prompt (without leading dot indicator), panel is active, and sliding tab pill exists
   assert.ok(INDEX_HTML.includes('<button type="button" class="ap-hijack-tab-btn active" data-tool-tab="prompt" role="tab" aria-selected="true">'));
+  assert.ok(!INDEX_HTML.includes('class="ap-tab-dot"'));
+  assert.ok(INDEX_HTML.includes('class="ap-hijack-tab-slider"'));
   assert.ok(INDEX_HTML.includes('<div class="ap-hijack-panel active" data-tool-panel="prompt" role="tabpanel">'));
 
-  // 3. New tools dsh and opencode panels exist with their copy targets
+  // 3. New tools DSH (uppercase) and OpenCode panels exist with their copy targets
+  assert.ok(INDEX_HTML.includes('<span>DSH</span>'));
+  assert.ok(INDEX_HTML.includes('<span>DSH (DeepSeek Harness)</span>'));
   assert.ok(INDEX_HTML.includes('data-tool-panel="dsh"'));
   assert.ok(INDEX_HTML.includes('data-copy-mcp="dsh"'));
   assert.ok(INDEX_HTML.includes('data-tool-panel="opencode"'));
@@ -7355,15 +7359,25 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   // 4. Windsurf is strictly removed from markup and options
   assert.ok(!INDEX_HTML.includes("Windsurf"));
 
-  // 5. Default prompt content includes vault structure and rules
-  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("# Keystave Bi-Temporal Vault Agent Prompt"));
-  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("cases/*.md"));
-  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("Bi-Temporal Non-Destructive Invalidation"));
-  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("ks recall"));
+  // 5. Default prompt is a direct conversational prompt for the agent to self-connect to MCP (not AGENTS.md)
+  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("ks mcp --vault ./my-vault"));
+  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("keystave_overview"));
+  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("keystave_recall"));
+  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("dsh mcp add keystave"));
+  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("opencode mcp add keystave"));
+  assert.ok(!KEYSTAVE_VAULT_PROMPT.includes("AGENTS.md"));
 
-  // 6. Generous lateral spacing in CSS (avoiding cramped margins)
+  // 6. Generous lateral spacing, faded tabs border, and smooth tab active transition
   assert.ok(WORKBENCH_CSS.includes("padding: 28px clamp(24px, 5.5vw, 40px) 36px"));
+  assert.ok(WORKBENCH_CSS.includes("border: 1px solid rgba(255, 255, 255, 0.045)"));
+  assert.ok(WORKBENCH_CSS.includes(".ap-hijack-tab-slider"));
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-tabs"));
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-panel"));
+
+  // 7. Divider removed and prompt area border removed; only one settings button retained
+  assert.ok(!INDEX_HTML.includes('id="agent-hijack-open-mcp-btn"'));
+  assert.ok(INDEX_HTML.includes('id="agent-hijack-open-byok-btn"'));
+  assert.ok(WORKBENCH_CSS.includes(".ap-hijack-fallback-bar {\n    display: flex;\n    align-items: center;\n    justify-content: space-between;\n    gap: 12px;\n    padding-top: 4px;\n    border-top: none;"));
+  assert.ok(WORKBENCH_CSS.includes(".ap-hijack-code-wrap {\n    position: relative;\n    border-radius: 8px;\n    background: #060608;\n    border: none;"));
 });
 

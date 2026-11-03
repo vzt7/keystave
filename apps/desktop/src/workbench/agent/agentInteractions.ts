@@ -43,24 +43,25 @@ import { piAgentRuntime } from "./agentRuntime.ts";
 import { setAgentSubView, triggerSimulatedExternalAgent } from "./agentSkills.ts";
 import type { AgentPanelSubView } from "./agentTypes.ts";
 
-export const KEYSTAVE_VAULT_PROMPT = `# Keystave Bi-Temporal Vault Agent Prompt
+export const KEYSTAVE_VAULT_PROMPT = `请帮我将当前工作区的 Keystave 知识库接入你的 MCP 工具中，并在接入后调用 MCP 工具读取当前项目上下文：
 
-You are an AI assistant collaborating with the user inside a Keystave bi-temporal causal knowledge vault.
+1. 自动接入 Keystave MCP 服务（stdio 模式）：
+   请根据你所处的运行环境，自动执行对应的配置命令或写入配置文件（将 \`./my-vault\` 替换为包含 \`.keystave/\` 的当前工作区路径）：
+   - Claude Code: 运行 \`claude mcp add keystave -- ks mcp --vault ./my-vault\`
+   - DSH (DeepSeek Harness): 运行 \`dsh mcp add keystave -- ks mcp --vault ./my-vault\`
+   - OpenCode: 运行 \`opencode mcp add keystave -- ks mcp --vault ./my-vault\`
+   - Codex CLI: 使用 \`codex --mcp "ks mcp --vault ./my-vault"\`
+   - Cursor / Pi 等配置文件客户端: 在 \`.cursor/mcp.json\` 或 \`~/.pi/agent/mcp.json\` 中写入：
+     \`{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }\`
 
-## Vault Structure
-- cases/*.md: Bi-temporal causal case notes. Each file contains YAML frontmatter and structured causal nodes with inline @YYYY-MM-DD event times, @entity tags, - @source: sources/<file>.md#L<start>-L<end> citations, and polarized edges (--> causes, --[supports]--, -[falsifies]->, etc.).
-- principles/*.md: Distilled cross-case causal principles and heuristic rules.
-- sources/*.md: Free-form source notes, transcripts, and manuscript materials (excluded from canvas).
+2. 接入后立即可用的 MCP 工具（MCP 2026-07-28 协议）：
+   - \`keystave_overview\`: 获取当前项目全貌、节点统计与最近变更
+   - \`keystave_recall\`: 按关键词与时间切片 (\`as_of_time\`) 检索因果案例 (\`cases/*.md\`)、原则 (\`principles/*.md\`) 与随写 (\`sources/*.md\`)
+   - \`keystave_upsert\`: 新增或更新带显式方向与极性的因果节点与边 (\`causes\` / \`supports\` / \`depends_on\` / \`falsifies\` / \`supersedes\`)
+   - \`keystave_invalidate\`: 非破坏性证伪节点 (\`status = 'falsified'\`) 并自动将下游依赖级联标记为 \`stale\`
+   - \`keystave_branch_what_if\`: 在 SQLite 沙箱分支 (\`what-if/<slug>\`) 中进行平行推演，不改动主线 \`.md\` 文件
 
-## Core Rules & Invariants
-1. Ground in the Vault: Base all answers on vault documents. Never fabricate node IDs (#node-id), dates (@YYYY-MM-DD), or file paths.
-2. Bi-Temporal Non-Destructive Invalidation: Never delete an existing node. To invalidate or falsify, set status: 'falsified', record invalidated_at, insert a negative -[falsifies]-> edge, and note downstream positive dependencies as stale.
-3. Polarized Edges Only: Every causal edge must declare explicit direction and polarity: positive (causes, supports, depends_on) or negative (falsifies, supersedes). Never generate unpolarized bidirectional links.
-4. Lossless Markdown Round-Trip: Preserve YAML frontmatter order and inline tokens (@time, @entity, @source) exactly.
-5. CLI Integration: If the ks CLI is available in PATH:
-   - Run ks recall "<query>" to retrieve relevant nodes and subgraphs.
-   - Run ks status to verify vault integrity.
-   - Run ks rebuild to synchronize the SQLite cache.`;
+现在请先检测当前目录的 \`.keystave/\` 路径，自动完成上述 MCP 接入，并调用 \`keystave_overview\` 向我汇报项目概况。`;
 
 export function initAgentPanelInteractions() {
   const drawerViewSegEl =
@@ -141,9 +142,37 @@ export function initAgentPanelInteractions() {
     syncByokEnableToggleUi();
   });
 
-  // Hijack Onboarding View → Tool Tabs Switcher
+  // Hijack Onboarding View → Tool Tabs Switcher & Sliding Pill
+  const toolTabsEl =
+    document.getElementById("agent-hijack-tool-tabs") ??
+    document.querySelector<HTMLElement>(".ap-hijack-tabs");
   const toolTabBtns = document.querySelectorAll<HTMLElement>(".ap-hijack-tab-btn[data-tool-tab]");
   const toolPanels = document.querySelectorAll<HTMLElement>(".ap-hijack-panel[data-tool-panel]");
+
+  const syncHijackToolTabSlider = (scrollActiveIntoView = false) => {
+    if (!toolTabsEl) return;
+    const activeBtn = toolTabsEl.querySelector<HTMLElement>(".ap-hijack-tab-btn.active");
+    if (!activeBtn || activeBtn.offsetWidth <= 0) return;
+    toolTabsEl.style.setProperty("--hijack-tab-w", `${activeBtn.offsetWidth}px`);
+    toolTabsEl.style.setProperty("--hijack-tab-x", `${activeBtn.offsetLeft}px`);
+    toolTabsEl.setAttribute("data-slider-ready", "true");
+    if (scrollActiveIntoView && toolTabsEl.scrollWidth > toolTabsEl.clientWidth) {
+      const btnLeft = activeBtn.offsetLeft;
+      const btnRight = btnLeft + activeBtn.offsetWidth;
+      const viewLeft = toolTabsEl.scrollLeft;
+      const viewRight = viewLeft + toolTabsEl.clientWidth;
+      const pad = 8;
+      if (btnLeft - pad < viewLeft) {
+        toolTabsEl.scrollLeft = Math.max(0, btnLeft - pad);
+      } else if (btnRight + pad > viewRight) {
+        toolTabsEl.scrollLeft = Math.min(
+          toolTabsEl.scrollWidth - toolTabsEl.clientWidth,
+          btnRight - toolTabsEl.clientWidth + pad,
+        );
+      }
+    }
+  };
+
   toolTabBtns.forEach((tabBtn) => {
     tabBtn.addEventListener("click", (ev) => {
       ev.stopPropagation();
@@ -157,8 +186,17 @@ export function initAgentPanelInteractions() {
       toolPanels.forEach((panel) => {
         panel.classList.toggle("active", panel.dataset.toolPanel === selected);
       });
+      syncHijackToolTabSlider(true);
     });
   });
+
+  if (toolTabsEl) {
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(() => syncHijackToolTabSlider(false));
+      ro.observe(toolTabsEl);
+    }
+    requestAnimationFrame(() => syncHijackToolTabSlider(false));
+  }
 
   document.getElementById("agent-new-thread-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();

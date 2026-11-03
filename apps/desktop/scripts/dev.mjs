@@ -471,7 +471,7 @@ async function runDevSupervisor() {
     logLevel: "warning",
     define: { "process.env.NODE_ENV": '"development"' },
     alias: {
-      "@mariozechner/pi-ai": "./src/piAiBrowserShim.ts",
+      "@earendil-works/pi-ai": "./src/piAiBrowserShim.ts",
     },
     outdir: "./dist",
     plugins: [hmrPlugin],

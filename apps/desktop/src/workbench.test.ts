@@ -528,7 +528,7 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
   ]);
 });
 
-test("KeystavePiAgentRuntime executes @mariozechner/pi-agent-core TypeBox tools and forks session branches", async () => {
+test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tools and forks session branches", async () => {
   let activeBranch = "main";
   const upsertedLines: string[] = [];
 
@@ -1178,7 +1178,7 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
   );
   assert.equal(describeByokHostError("HTTP 401: bad key", "Could not list models", "en"), "Could not list models: HTTP 401: bad key");
 
-  // 3. Verify `@mariozechner/pi-ai` (`models.dev` catalog) supports the 3 providers (`openai-compatible`, `openai`, `anthropic`)
+  // 3. Verify `@earendil-works/pi-ai` (`models.dev` catalog) supports the 3 providers (`openai-compatible`, `openai`, `anthropic`)
   const compatCatalog = getCatalogModelsForProvider("openai-compatible");
   const openaiCatalog = getCatalogModelsForProvider("openai");
   const anthropicCatalog = getCatalogModelsForProvider("anthropic");

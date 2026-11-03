@@ -1,30 +1,47 @@
+// Browser build of `@earendil-works/pi-ai` (esbuild and Vitest alias the package to this file).
+//
+// `pi-agent-core` runs in the webview, but pi-ai's root entry also loads every provider SDK and
+// reads process env. This module re-exports only what the agent loop and Keystave use, from the
+// package's public `./utils/*` subpaths and the plain-data model catalog. The paths are relative
+// because the alias would also capture `@earendil-works/pi-ai/<subpath>` imports.
 import { Type } from "typebox";
-import {
-  AssistantMessageEventStream,
-  EventStream,
-  createAssistantMessageEventStream,
-} from "../node_modules/@mariozechner/pi-ai/dist/utils/event-stream.js";
-import {
-  validateToolArguments,
-  validateToolCall,
-} from "../node_modules/@mariozechner/pi-ai/dist/utils/validation.js";
-import {
-  getModel,
-  getModels,
-  getProviders,
-} from "../node_modules/@mariozechner/pi-ai/dist/models.js";
+import { MODELS } from "../node_modules/@earendil-works/pi-ai/dist/models.generated.js";
 
+export { Type };
 export {
-  Type,
-  EventStream,
   AssistantMessageEventStream,
+  EventStream,
   createAssistantMessageEventStream,
+} from "../node_modules/@earendil-works/pi-ai/dist/utils/event-stream.js";
+export { parseStreamingJson } from "../node_modules/@earendil-works/pi-ai/dist/utils/json-parse.js";
+export {
+  createInitialSystemMessage,
+  getCurrentSystemMessage,
+  getCurrentSystemPrompt,
+  getCurrentTools,
+  getToolStateChanges,
+  normalizeContext,
+  toToolDeclaration,
+} from "../node_modules/@earendil-works/pi-ai/dist/utils/transcript.js";
+export {
   validateToolArguments,
   validateToolCall,
-  getModel,
-  getModels,
-  getProviders,
-};
+} from "../node_modules/@earendil-works/pi-ai/dist/utils/validation.js";
+
+type CatalogRecord = { id?: string; name?: string; provider?: string; reasoning?: boolean; contextWindow?: number };
+const CATALOG = MODELS as unknown as Record<string, Record<string, CatalogRecord>>;
+
+export function getProviders(): string[] {
+  return Object.keys(CATALOG);
+}
+
+export function getModels(provider: string): CatalogRecord[] {
+  return Object.values(CATALOG[provider] ?? {});
+}
+
+export function getModel(provider: string, modelId: string): CatalogRecord | undefined {
+  return CATALOG[provider]?.[modelId];
+}
 
 export interface CatalogModelEntry {
   id: string;
@@ -35,8 +52,8 @@ export interface CatalogModelEntry {
 }
 
 /**
- * Resolves curated model catalog entries powered by `@mariozechner/pi-ai` (`models.dev`,
- * the same model registry used by `yetone/magpie`) for a given Keystave provider preset.
+ * Resolves curated model catalog entries from pi-ai's bundled registry (`models.dev`, the same
+ * model registry used by `yetone/magpie`) for a given Keystave provider preset.
  */
 export function getCatalogModelsForProvider(providerPreset: string): CatalogModelEntry[] {
   const normalized = (providerPreset || "").toLowerCase();
@@ -65,7 +82,7 @@ export function getCatalogModelsForProvider(providerPreset: string): CatalogMode
   const seen = new Set<string>();
   for (const prov of catalogProviders) {
     try {
-      const list = (getModels as (p: any) => any[])(prov) ?? [];
+      const list = getModels(prov);
       for (const m of list.slice(-8).reverse()) {
         if (!m?.id || seen.has(m.id)) continue;
         seen.add(m.id);
@@ -82,48 +99,4 @@ export function getCatalogModelsForProvider(providerPreset: string): CatalogMode
     }
   }
   return out;
-}
-
-/**
- * Browser-safe default `streamSimple` implementation for `@mariozechner/pi-agent-core`.
- * `KeystavePiAgentRuntime` supplies its own `streamFn` (supporting live Ollama/OpenAI SSE
- * + deterministic local Bi-Temporal Causal Planner fallback), so this only serves as the
- * fallback if `Agent` is constructed without `streamFn`.
- */
-export function streamSimple(model: any): AssistantMessageEventStream {
-  const stream = new AssistantMessageEventStream();
-  queueMicrotask(() => {
-    const msg: any = {
-      role: "assistant",
-      content: [{ type: "text", text: "" }],
-      api: model?.api ?? "keystave-pi",
-      provider: model?.provider ?? "keystave",
-      model: model?.id ?? "keystave-bitemporal",
-      usage: {
-        input: 0,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        totalTokens: 0,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-      },
-      stopReason: "stop",
-      timestamp: Date.now(),
-    };
-    stream.push({ type: "start", partial: msg });
-    stream.push({ type: "done", reason: "stop", message: msg });
-    stream.end(msg);
-  });
-  return stream;
-}
-
-export function parseStreamingJson<T = Record<string, unknown>>(partialJson: string | undefined): T {
-  if (!partialJson || !partialJson.trim()) {
-    return {} as T;
-  }
-  try {
-    return JSON.parse(partialJson) as T;
-  } catch {
-    return {} as T;
-  }
 }

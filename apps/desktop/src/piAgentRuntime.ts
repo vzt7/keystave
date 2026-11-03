@@ -4,9 +4,15 @@ import {
   type AgentMessage,
   type AgentTool,
   type AgentToolResult,
-} from "@mariozechner/pi-agent-core";
+} from "@earendil-works/pi-agent-core";
+import type { ToolCall } from "@earendil-works/pi-ai";
 import { Type, type Static } from "typebox";
-import { AssistantMessageEventStream } from "../node_modules/@mariozechner/pi-ai/dist/utils/event-stream.js";
+import { AssistantMessageEventStream } from "../node_modules/@earendil-works/pi-ai/dist/utils/event-stream.js";
+import {
+  getCurrentSystemMessage,
+  getCurrentSystemPrompt,
+  getCurrentTools,
+} from "../node_modules/@earendil-works/pi-ai/dist/utils/transcript.js";
 import {
   AssistantStreamBuilder,
   createAnthropicDecoder,
@@ -234,6 +240,28 @@ function cleanId(id: string): string {
   return id.replace(/^#/, "");
 }
 
+/**
+ * pi-agent-core 1.x hands the stream function a transcript whose `system` messages carry the
+ * prompt and tool declarations; providers want them separately.
+ */
+function toProviderContext(context: { messages: any[] }): {
+  systemPrompt: string;
+  tools: Array<{ name: string; description: string; parameters: unknown }>;
+  messages: any[];
+} {
+  const messages = context.messages ?? [];
+  return {
+    systemPrompt: getCurrentSystemPrompt(messages),
+    tools: getCurrentTools(messages) as any[],
+    messages: messages.filter((m) => m.role !== "system"),
+  };
+}
+
+/** Tool-call arguments are JSON: optional fields are left out rather than set to `undefined`. */
+function jsonArgs(args: Record<string, string | boolean | null | undefined>): ToolCall["arguments"] {
+  return Object.fromEntries(Object.entries(args).filter(([, v]) => v !== undefined)) as ToolCall["arguments"];
+}
+
 /** Drops failed or aborted assistant turns, which providers reject or would misread on replay. */
 function replayableMessages(messages: any[] | undefined): any[] {
   return (messages ?? []).filter(
@@ -242,7 +270,7 @@ function replayableMessages(messages: any[] | undefined): any[] {
 }
 
 /**
- * Keystave × Pi Agent Runtime (`@mariozechner/pi-agent-core`).
+ * Keystave × Pi Agent Runtime (`@earendil-works/pi-agent-core`).
  *
  * Wraps Mario Zechner's `Agent` runtime with:
  * 1. The 5 TypeBox-validated Keystave Bi-Temporal Causal Tools (`keystave_recall`, `keystave_upsert`,
@@ -314,7 +342,7 @@ export class KeystavePiAgentRuntime {
   }
 
   /**
-   * Synchronizes dynamic plugin-registered `agent.tool` extensions into the `@mariozechner/pi-agent-core`
+   * Synchronizes dynamic plugin-registered `agent.tool` extensions into the `@earendil-works/pi-agent-core`
    * tool registry so both external LLM tool-calling and embedded Pi planning can invoke plugin tools.
    */
   public setDynamicPluginTools(specs: DynamicPluginToolSpec[]) {
@@ -394,7 +422,7 @@ export class KeystavePiAgentRuntime {
         targetMessages = mainMessages.slice();
         forkedFromMain = true;
       } else {
-        targetMessages = [];
+        targetMessages = this.systemBaseline();
       }
       this.branchSessionTree.set(nextKey, targetMessages);
     }
@@ -410,7 +438,16 @@ export class KeystavePiAgentRuntime {
 
   public resetCurrentBranchSession() {
     this.agent.reset();
-    this.branchSessionTree.set(this.activeSessionKey, []);
+    this.branchSessionTree.set(this.activeSessionKey, this.agent.state.messages.slice());
+  }
+
+  /**
+   * The leading system message (prompt + current tool declarations). A transcript without it would
+   * reach the model with no prompt, so every fresh branch session starts from it.
+   */
+  private systemBaseline(): AgentMessage[] {
+    const baseline = getCurrentSystemMessage(this.agent.state.messages);
+    return baseline ? [baseline] : [];
   }
 
   public resetActiveSession() {
@@ -427,7 +464,7 @@ export class KeystavePiAgentRuntime {
   }
 
   /**
-   * Runs a user prompt through `@mariozechner/pi-agent-core`'s `Agent.prompt()` loop,
+   * Runs a user prompt through `@earendil-works/pi-agent-core`'s `Agent.prompt()` loop,
    * collecting tool execution traces, structured tool details, and the final assistant markdown.
    */
   public async runPrompt(
@@ -781,9 +818,10 @@ export class KeystavePiAgentRuntime {
 
   // ── Pi Stream Function: Live Ollama/OpenAI/Anthropic Tool Calling + Embedded Bi-Temporal Engine ──
 
-  private streamResponse(model: any, context: any, options: any): AssistantMessageEventStream {
+  private streamResponse(model: any, transcript: any, options: any): AssistantMessageEventStream {
     const stream = new AssistantMessageEventStream();
     const api = this.resolveProviderApi();
+    const context = toProviderContext(transcript);
 
     void (async () => {
       if (api) {
@@ -992,7 +1030,7 @@ export class KeystavePiAgentRuntime {
   }
 
   /**
-   * Embedded 2-Turn Bi-Temporal Causal Engine using `@mariozechner/pi-agent-core`'s genuine
+   * Embedded 2-Turn Bi-Temporal Causal Engine using `@earendil-works/pi-agent-core`'s genuine
    * Tool Call -> Tool Execution -> Tool Result -> Assistant Synthesis loop.
    */
   private async runEmbeddedBiTemporalStream(
@@ -1101,12 +1139,7 @@ export class KeystavePiAgentRuntime {
     stream.end(finalMsg);
   }
 
-  private planToolCallsForUserPrompt(rawText: string): Array<{
-    type: "toolCall";
-    id: string;
-    name: string;
-    arguments: Record<string, unknown>;
-  }> {
+  private planToolCallsForUserPrompt(rawText: string): ToolCall[] {
     const vctx = this.adapter.getVaultContext();
     const lower = rawText.toLowerCase();
     const callId = () => `pi-tc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
@@ -1160,20 +1193,20 @@ export class KeystavePiAgentRuntime {
           type: "toolCall",
           id: callId(),
           name: "keystave_recall",
-          arguments: {
+          arguments: jsonArgs({
             query: rawText,
             seed_node_id: vctx.focused_node_id ?? undefined,
             include_principles: true,
-          },
+          }),
         },
         {
           type: "toolCall",
           id: callId(),
           name: "keystave_invalidate",
-          arguments: {
+          arguments: jsonArgs({
             target_node_id: vctx.focused_node_id ?? undefined,
             include_downstream_stale: true,
-          },
+          }),
         },
       ];
     }
@@ -1354,14 +1387,14 @@ export class KeystavePiAgentRuntime {
         type: "toolCall",
         id: callId(),
         name: "keystave_recall",
-        arguments: {
+        arguments: jsonArgs({
           query: rawText,
           seed_node_id: vctx.focused_node_id ?? undefined,
           entity: vctx.highlighted_entity ?? undefined,
           as_of_time: vctx.scrubber_timestamp ?? undefined,
           branch_id: vctx.active_branch_id,
           include_principles: true,
-        },
+        }),
       },
     ];
   }

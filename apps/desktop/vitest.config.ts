@@ -7,7 +7,7 @@ export default defineConfig({
   resolve: {
     // Same alias as the esbuild bundle, so components see the browser build of every dependency.
     alias: {
-      "@mariozechner/pi-ai": fileURLToPath(new URL("./src/piAiBrowserShim.ts", import.meta.url)),
+      "@earendil-works/pi-ai": fileURLToPath(new URL("./src/piAiBrowserShim.ts", import.meta.url)),
     },
   },
   test: {

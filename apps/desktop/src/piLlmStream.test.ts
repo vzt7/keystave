@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { AssistantMessageEventStream } from "../node_modules/@mariozechner/pi-ai/dist/utils/event-stream.js";
+import { AssistantMessageEventStream } from "../node_modules/@earendil-works/pi-ai/dist/utils/event-stream.js";
 import {
   KeystavePiAgentRuntime,
   type KeystavePiHostAdapter,
@@ -246,6 +246,14 @@ test("runPrompt streams partial Markdown through tool calls into the final reply
   assert.equal(requests.length, 2);
   assert.equal(requests[0].api, "openai_chat");
   assert.equal(requests[0].body.stream, true);
+  assert.equal(requests[0].body.messages[0].role, "system");
+  assert.match(requests[0].body.messages[0].content, /Keystave/);
+  assert.equal(
+    requests[0].body.messages.filter((m: any) => m.role === "system").length,
+    1,
+    "the transcript's system messages fold into one system prompt",
+  );
+  assert.ok(requests[0].body.tools.some((t: any) => t.function.name === "keystave_recall"));
   assert.deepEqual(
     requests[1].body.messages.slice(-2).map((m: any) => m.role),
     ["assistant", "tool"],
@@ -263,4 +271,13 @@ test("a failing configured provider reports its error instead of a canned answer
   assert.equal(result.assistantMarkdown, "");
   assert.equal(result.errorMessage, "HTTP 401: bad key");
   assert.equal(result.traces.length, 0);
+});
+
+test("a fresh branch session still sends the system prompt and tools", async () => {
+  const { requests, relayLlmStream } = sseResponder([[delta({ content: "ok" }), delta({}, "stop")]]);
+  const runtime = runtimeWith(relayLlmStream);
+  runtime.syncSessionBranch("another-project", "main");
+  await runtime.runPrompt("hi");
+  assert.match(requests[0].body.messages[0].content, /Keystave/);
+  assert.ok(requests[0].body.tools.length >= 5, "the five Keystave tools stay declared");
 });

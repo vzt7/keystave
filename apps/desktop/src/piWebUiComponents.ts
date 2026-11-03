@@ -13,7 +13,7 @@ export type PiToolCardRenderer = (ctx: PiToolRenderContext) => string;
 const toolRendererRegistry = new Map<string, PiToolCardRenderer>();
 
 /**
- * Registers a custom tool renderer following the `@mariozechner/pi-web-ui` `registerToolRenderer` contract.
+ * Registers a custom tool renderer following the `@earendil-works/pi-web-ui` `registerToolRenderer` contract.
  */
 export function registerToolRenderer(toolName: string, renderer: PiToolCardRenderer): void {
   toolRendererRegistry.set(toolName, renderer);
@@ -44,7 +44,7 @@ export function renderRegisteredToolCards(
 }
 
 /**
- * Renders a collapsible `<pi-thinking-block>` following `@mariozechner/pi-web-ui`'s `ThinkingBlock` pattern.
+ * Renders a collapsible `<pi-thinking-block>` following `@earendil-works/pi-web-ui`'s `ThinkingBlock` pattern.
  */
 export function renderPiThinkingBlockHtml(
   thinkingText: string | undefined,

@@ -2,10 +2,10 @@
 //
 // The host relay (or a direct keyless `fetch`) hands over one SSE `data:` payload at a time;
 // the decoders turn OpenAI chat-completion chunks and Anthropic message events into
-// `@mariozechner/pi-ai` assistant events, so `pi-agent-core` sees real incremental
+// `@earendil-works/pi-ai` assistant events, so `pi-agent-core` sees real incremental
 // `text_delta` / `thinking_delta` / `toolcall_delta` updates. A provider that ignores
 // `stream: true` answers with one JSON body, which `onJson` decodes through the same builder.
-import type { AssistantMessageEventStream } from "../node_modules/@mariozechner/pi-ai/dist/utils/event-stream.js";
+import type { AssistantMessageEventStream } from "../node_modules/@earendil-works/pi-ai/dist/utils/event-stream.js";
 
 export interface StreamTarget {
   api: string;

@@ -152,7 +152,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 
 ### [PIT-24] Inline handlers, `eval` or new origins silently broken in release builds
 - **Cause**: Release builds (default `custom-protocol` feature) enforce the CSP in [`tauri.conf.json`](../../apps/desktop/src-tauri/tauri.conf.json): `script-src 'self'` blocks inline `on*=` attributes, `eval` and `new Function`, and `connect-src` only allows Tauri IPC. `pnpm dev` (`cfg(dev)`) does not apply the CSP, so these regressions only show up in `cargo run` / packaged builds.
-- **Fix**: Bind events with `addEventListener` in TS, route network calls through host commands (e.g. `byok_proxy_request`), and add a CSP source only for static assets that genuinely need it. `brand_assets_and_frontend_entry` in `main.rs` fails on inline `onclick=` in `dist/index.html`.
+- **Fix**: Bind events with `addEventListener` in TS, route network calls through host commands (e.g. `byok_proxy_stream`), and add a CSP source only for static assets that genuinely need it. `brand_assets_and_frontend_entry` in `main.rs` fails on inline `onclick=` in `dist/index.html`.
 
 ### [PIT-25] Webview calls rejected with "not allowed by ACL"
 - **Cause**: `build.rs` declares the app commands, which enables ACL checks for them; a command that is not listed there or not granted in `capabilities/*.json` for the calling window label is rejected, as is any call from a remote origin.
@@ -187,3 +187,11 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   - Every collapsible trigger label carries `.ks-trigger-label` (plugin `canvas.toolbar` buttons only when they have an icon, so none goes blank) and is visually hidden, not `display: none`, so screen readers still read it.
   - A new toolbar trigger needs an icon and a `.ks-trigger-label` span, or it cannot collapse.
   - The expanded drawer's shown width is capped so at least `CANVAS_MIN_VISIBLE_WIDTH` (`280px`, `drawerModel.ts`) of canvas stays beside the pinned sidebar, enough for the `icons` density (~230px) plus padding; the dragged width stays the preference. Only a sidebar dragged near its `420px` maximum on a `960px` window, where the drawer's own `300px` minimum wins, still leaves less.
+
+### [PIT-30] Agent replies showing raw Markdown (`**`, `#`, run-on lines) or arriving all at once
+- **Cause**: The model's Markdown went straight into `htmlBody` and `innerHTML`, so nothing parsed it, newlines collapsed, and any HTML in the reply rendered live. Separately, every provider call sent `stream: false` through a one-shot `invoke`, and the runtime pushed the whole reply as a single `text_delta` after it arrived, and no caller passed `onStreamingDelta`.
+- **Fix**:
+  - A model reply is `markdownBody`, rendered only by `renderAgentMarkdown` (`workbench/agent/agentMarkdown.ts`: `marked` with GFM + line breaks). Raw HTML keeps only bare allowlisted tags (the embedded planner's `<p>` / `<code>` / `<ul>` output), and everything else is escaped. Images render as their alt text, because the URL could exfiltrate context. Links render as a non-navigating `.ap-link` with the URL in `title`, because a click would navigate the webview. `htmlBody` stays for trusted, escaped HTML built by workbench code.
+  - Requests set `stream: true` and go through `byok_proxy_stream`, which forwards each SSE event over a Tauri `Channel`. `piLlmStream.ts` decodes OpenAI chat chunks (including `reasoning_content` and a leading `<think>` block) and Anthropic events into pi-ai `text_delta` / `thinking_delta` / `toolcall_delta`.
+  - `runStreamingAgentTurn` (`agentSkills.ts`) pushes a placeholder message, `patchStreamingAgentMessage` redraws only that element once per animation frame (keeping `<details>` open state and the bottom pin), and `replaceAgentMessage` swaps in the finished message.
+  - A configured provider that fails ends the turn with its error (`errorText`), never the embedded planner's canned answer. Failed or aborted assistant turns are left out of the next request.

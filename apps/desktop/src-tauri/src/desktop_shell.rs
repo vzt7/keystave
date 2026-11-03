@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 use keystave_desktop_tauri::TauriHostBridge;
 use serde_json::{json, Value};
 use tauri::image::Image;
+use tauri::ipc::Channel;
 use tauri::tray::TrayIconBuilder;
 use tauri::webview::Color;
 use tauri::{
@@ -18,7 +19,7 @@ use tauri::{
 use tauri::{LogicalPosition, TitleBarStyle};
 
 use crate::brand_icon_bitmaps;
-use crate::byok_proxy::{self, ConnectionTest, LlmApi, ProxyResponse};
+use crate::byok_proxy::{self, ConnectionTest, LlmApi, RelayStreams, StreamOutcome};
 use crate::mcp_http::{self, McpHttpServer};
 use crate::model_catalog::{self, CatalogResult};
 use crate::tray_menu::{build_keystave_tray_icon, TrayMenuModel};
@@ -59,6 +60,8 @@ struct ShellState {
     tray_refresh_pending: AtomicBool,
     /// Last applied tray model; an unchanged model leaves the native menu (and an open menu) alone.
     last_tray_model: Mutex<Option<TrayMenuModel>>,
+    /// BYOK replies streaming to the webview, so `byok_proxy_cancel` can stop one.
+    relay_streams: Arc<RelayStreams>,
 }
 
 pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Result<()> {
@@ -83,10 +86,12 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             mcp_http_token: mcp_server.token().to_string(),
             tray_refresh_pending: AtomicBool::new(false),
             last_tray_model: Mutex::new(None),
+            relay_streams: Arc::default(),
         })
         .invoke_handler(tauri::generate_handler![
             dispatch_ipc,
-            byok_proxy_request,
+            byok_proxy_stream,
+            byok_proxy_cancel,
             byok_list_models,
             byok_test_connection,
             byok_catalog_models
@@ -206,22 +211,50 @@ async fn dispatch_ipc<R: Runtime>(
     })
 }
 
-/// Relays a BYOK LLM request through the host so the stored API key never enters the webview.
+/// One step of a streamed BYOK reply; the channel delivers them in order.
+#[derive(Clone, serde::Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum RelayEvent {
+    /// One SSE `data:` payload from the provider.
+    Data { data: String },
+    /// Nothing follows. Sent after the last `Data`, because the command's own reply can reach the
+    /// webview before the channel has drained.
+    End,
+}
+
+/// Relays a BYOK LLM request through the host so the stored API key never enters the webview,
+/// streaming each SSE event to `on_event`. Error responses and non-streamed answers come back whole.
 #[tauri::command]
-async fn byok_proxy_request(
+async fn byok_proxy_stream(
     state: State<'_, ShellState>,
     api: String,
     body: Value,
-) -> Result<ProxyResponse, String> {
+    request_id: String,
+    on_event: Channel<RelayEvent>,
+) -> Result<StreamOutcome, String> {
     let api = LlmApi::parse(&api).ok_or_else(|| format!("unsupported LLM api '{api}'"))?;
+    let streams = Arc::clone(&state.relay_streams);
+    let cancelled = streams.begin(&request_id).map_err(|e| e.to_string())?;
     let bridge = Arc::clone(&state.bridge);
-    tauri::async_runtime::spawn_blocking(move || {
+    let outcome = tauri::async_runtime::spawn_blocking(move || {
         let config = bridge.with_controller(|wb| Ok(wb.effective_router_config()))?;
-        byok_proxy::relay(&config, api, &body)
+        let outcome = byok_proxy::relay_stream(&config, api, &body, &cancelled, |data| {
+            on_event.send(RelayEvent::Data { data }).is_ok()
+        });
+        let _ = on_event.send(RelayEvent::End);
+        outcome
     })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| format!("{e:#}"))
+    .await;
+    streams.finish(&request_id);
+    outcome
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// Stops the stream started with `request_id` at its next event (the agent run was aborted).
+#[tauri::command]
+fn byok_proxy_cancel(state: State<'_, ShellState>, request_id: String) -> bool {
+    state.relay_streams.cancel(&request_id)
 }
 
 /// The unsaved settings form a model listing or connection test runs against.
@@ -555,10 +588,12 @@ mod tests {
                 mcp_http_token: "ks_test".into(),
                 tray_refresh_pending: AtomicBool::new(false),
                 last_tray_model: Mutex::new(None),
+                relay_streams: Arc::default(),
             })
             .invoke_handler(tauri::generate_handler![
                 dispatch_ipc,
-                byok_proxy_request,
+                byok_proxy_stream,
+                byok_proxy_cancel,
                 byok_list_models,
                 byok_test_connection,
                 byok_catalog_models
@@ -604,12 +639,25 @@ mod tests {
         let err = get_ipc_response(
             &main,
             invoke(
-                "byok_proxy_request",
-                json!({ "api": "https://evil.example", "body": {} }),
+                "byok_proxy_stream",
+                json!({
+                    "api": "https://evil.example",
+                    "body": {},
+                    "requestId": "req-1",
+                    "onEvent": "__CHANNEL__:1"
+                }),
             ),
         )
         .expect_err("unknown api rejected");
         assert!(err.to_string().contains("unsupported LLM api"), "{err}");
+        let cancelled = get_ipc_response(
+            &main,
+            invoke("byok_proxy_cancel", json!({ "requestId": "req-1" })),
+        )
+        .expect("byok_proxy_cancel allowed for the main window")
+        .deserialize::<bool>()
+        .expect("bool");
+        assert!(!cancelled, "nothing is streaming");
 
         // The settings probes are granted too; a non-http base URL fails before any request.
         let draft = json!({ "scope": "global", "provider": "openai", "base_url": "file:///etc" });

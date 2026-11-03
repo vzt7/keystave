@@ -3,12 +3,18 @@
 //! The webview builds a provider-shaped request body; the host attaches the stored API key and
 //! posts it to the endpoint from `.keystave/config.toml`. The key never reaches the webview, and
 //! the target URL is never taken from the webview, so the relay cannot be aimed elsewhere.
+//! Replies stream back one SSE `data:` payload at a time ([`relay_stream`]); an error response or
+//! a provider that ignores `stream: true` comes back as one body instead.
 //!
 //! The settings form can also list a provider's models and probe it before saving. Those calls
 //! take the unsaved endpoint from the form, so they only ever attach a key the user typed, or the
 //! stored key while the form still points at the endpoint it was saved for (`draft_router_config`
 //! on the workbench), and they hand back model ids or a status line, never a raw response body.
 
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
@@ -16,9 +22,14 @@ use keystave_core::{RouterSection, StructurerRouter};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-/// The only cap on a BYOK request's duration; the webview adds no timeout of its own, and the
-/// user's stop only releases the waiting turn (the host request then finishes and is discarded).
-const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
+/// How long a provider may take to send its response head. A provider that ignores
+/// `stream: true` only answers once the whole reply is generated, hence the generous bound.
+const RESPONSE_TIMEOUT: Duration = Duration::from_secs(120);
+/// Cap on one streamed reply; the webview adds no timeout of its own and stops a stream through
+/// [`RelayStreams::cancel`].
+const STREAM_TIMEOUT: Duration = Duration::from_secs(600);
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+const MAX_REQUEST_ID_CHARS: usize = 64;
 /// Listing models and the connection test are interactive, so they give up sooner.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_RESPONSE_BYTES: u64 = 16 * 1024 * 1024;
@@ -74,10 +85,11 @@ impl LlmApi {
 }
 
 #[derive(Debug, Serialize)]
-pub struct ProxyResponse {
+pub struct StreamOutcome {
     pub status: u16,
-    /// Parsed JSON when the provider answered with JSON, otherwise the raw text.
-    pub body: Value,
+    /// `None` when the reply streamed; otherwise the whole body (an error, or a provider that
+    /// answered without SSE): parsed JSON when it is JSON, else the raw text.
+    pub body: Option<Value>,
 }
 
 #[derive(Debug, Serialize)]
@@ -89,19 +101,115 @@ pub struct ConnectionTest {
     pub message: String,
 }
 
-pub fn relay(config: &RouterSection, api: LlmApi, body: &Value) -> Result<ProxyResponse> {
+/// Posts `body` to the effective endpoint and calls `on_data` with each SSE event's `data:` payload
+/// until the stream ends, `cancelled` is set, or `on_data` returns `false` (the webview is gone).
+pub fn relay_stream(
+    config: &RouterSection,
+    api: LlmApi,
+    body: &Value,
+    cancelled: &AtomicBool,
+    mut on_data: impl FnMut(String) -> bool,
+) -> Result<StreamOutcome> {
     if !config.enabled {
         bail!("BYOK provider is disabled");
     }
     let url = checked_url(api.endpoint_url(&config.base_url))?;
     let api_key = StructurerRouter::new(config.clone()).resolve_api_key();
-    let request = authorized(agent(REQUEST_TIMEOUT).post(&url), api, api_key.as_deref())?
-        .header("Content-Type", "application/json");
+    let request = authorized(stream_agent().post(&url), api, api_key.as_deref())?
+        .header("Content-Type", "application/json")
+        .header("Accept", "text/event-stream");
     let mut response = request.send(serde_json::to_vec(body)?)?;
     let status = response.status().as_u16();
-    let text = read_body(&mut response)?;
-    let body = serde_json::from_str(&text).unwrap_or(Value::String(text));
-    Ok(ProxyResponse { status, body })
+    let is_sse = response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.contains("text/event-stream"));
+    if !(200..300).contains(&status) || !is_sse {
+        let text = read_body(&mut response)?;
+        let body = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        return Ok(StreamOutcome {
+            status,
+            body: Some(body),
+        });
+    }
+    let reader = response
+        .body_mut()
+        .with_config()
+        .limit(MAX_RESPONSE_BYTES)
+        .reader();
+    for_each_sse_data(BufReader::new(reader), |data| {
+        !cancelled.load(Ordering::Relaxed) && on_data(data)
+    })?;
+    Ok(StreamOutcome { status, body: None })
+}
+
+/// Calls `on_data` with each event's joined `data:` lines until the input ends or it returns
+/// `false`. Lines are read whole, so a multi-byte character is never split.
+fn for_each_sse_data(
+    mut reader: impl BufRead,
+    mut on_data: impl FnMut(String) -> bool,
+) -> std::io::Result<()> {
+    let mut raw = Vec::new();
+    let mut data: Vec<String> = Vec::new();
+    loop {
+        raw.clear();
+        let n = reader.read_until(b'\n', &mut raw)?;
+        let line = String::from_utf8_lossy(&raw);
+        let line = line.trim_end_matches(['\n', '\r']);
+        if n == 0 || line.is_empty() {
+            if !data.is_empty() && !on_data(data.join("\n")) {
+                return Ok(());
+            }
+            data.clear();
+            if n == 0 {
+                return Ok(());
+            }
+        } else if let Some(rest) = line.strip_prefix("data:") {
+            data.push(rest.strip_prefix(' ').unwrap_or(rest).to_string());
+        }
+    }
+}
+
+/// Cancel flags of the streams in flight, keyed by the webview's request id.
+#[derive(Default)]
+pub struct RelayStreams {
+    cancels: Mutex<HashMap<String, Arc<AtomicBool>>>,
+}
+
+impl RelayStreams {
+    /// Registers a stream; `request_id` must be a short `[A-Za-z0-9_-]` token not already in flight.
+    pub fn begin(&self, request_id: &str) -> Result<Arc<AtomicBool>> {
+        let valid = !request_id.is_empty()
+            && request_id.len() <= MAX_REQUEST_ID_CHARS
+            && request_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+        if !valid {
+            bail!("invalid relay request id");
+        }
+        let mut cancels = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+        if cancels.contains_key(request_id) {
+            bail!("relay request '{request_id}' is already streaming");
+        }
+        let flag = Arc::new(AtomicBool::new(false));
+        cancels.insert(request_id.to_string(), Arc::clone(&flag));
+        Ok(flag)
+    }
+
+    /// Asks a stream to stop at its next event; `false` when no such stream is in flight.
+    pub fn cancel(&self, request_id: &str) -> bool {
+        let cancels = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+        cancels
+            .get(request_id)
+            .map(|flag| flag.store(true, Ordering::Relaxed))
+            .is_some()
+    }
+
+    pub fn finish(&self, request_id: &str) {
+        let mut cancels = self.cancels.lock().unwrap_or_else(|e| e.into_inner());
+        cancels.remove(request_id);
+    }
 }
 
 /// Lists the model ids the configured endpoint serves, sorted and de-duplicated.
@@ -158,6 +266,16 @@ pub fn test_connection(config: &RouterSection, model: &str) -> Result<Connection
 fn agent(timeout: Duration) -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(timeout))
+        .http_status_as_error(false)
+        .build()
+        .into()
+}
+
+fn stream_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(CONNECT_TIMEOUT))
+        .timeout_recv_response(Some(RESPONSE_TIMEOUT))
+        .timeout_recv_body(Some(STREAM_TIMEOUT))
         .http_status_as_error(false)
         .build()
         .into()
@@ -285,50 +403,104 @@ mod tests {
     }
 
     #[test]
-    fn relay_attaches_stored_key_and_returns_provider_json() {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        let port = listener.local_addr().expect("addr").port();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().expect("accept");
-            let mut buf = Vec::new();
-            let mut chunk = [0u8; 4096];
-            loop {
-                let n = stream.read(&mut chunk).expect("read");
-                buf.extend_from_slice(&chunk[..n]);
-                let text = String::from_utf8_lossy(&buf);
-                if let Some(idx) = text.find("\r\n\r\n") {
-                    if text[idx + 4..].contains("\"model\"") {
-                        break;
-                    }
-                }
-            }
-            let body = r#"{"choices":[{"message":{"content":"ok"}}]}"#;
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            )
-            .expect("write");
-            String::from_utf8_lossy(&buf).to_string()
-        });
-
+    fn relay_stream_forwards_each_sse_event_with_the_stored_key() {
+        let sse = "data: {\"a\":1}\n\n: keep-alive\nevent: delta\ndata: two\ndata: lines\r\n\r\ndata: [DONE]\n\n";
+        let (port, server) = serve_once_with("200 OK", "text/event-stream", sse);
         let cfg = RouterSection {
-            enabled: true,
-            provider: "openai".into(),
             model: "gpt-test".into(),
-            models: vec!["gpt-test".into()],
-            base_url: format!("http://127.0.0.1:{port}/v1"),
-            api_key: "sk-secret-1234".into(),
-            api_key_env: String::new(),
-            override_global: false,
+            ..draft("openai", port, "sk-secret-1234")
         };
-        let resp = relay(&cfg, LlmApi::OpenAiChat, &json!({ "model": "gpt-test" })).expect("relay");
-        assert_eq!(resp.status, 200);
-        assert_eq!(resp.body["choices"][0]["message"]["content"], "ok");
+        let mut events = Vec::new();
+        let outcome = relay_stream(
+            &cfg,
+            LlmApi::OpenAiChat,
+            &json!({ "model": "gpt-test", "stream": true }),
+            &AtomicBool::new(false),
+            |data| {
+                events.push(data);
+                true
+            },
+        )
+        .expect("relay");
+        assert_eq!(outcome.status, 200);
+        assert!(outcome.body.is_none());
+        assert_eq!(events, ["{\"a\":1}", "two\nlines", "[DONE]"]);
 
         let raw_request = server.join().expect("server").to_ascii_lowercase();
         assert!(raw_request.starts_with("post /v1/chat/completions "));
         assert!(raw_request.contains("authorization: bearer sk-secret-1234"));
+        assert!(raw_request.contains("accept: text/event-stream"));
+    }
+
+    #[test]
+    fn relay_stream_returns_errors_and_unstreamed_answers_whole() {
+        let (port, server) = serve_once("401 Unauthorized", r#"{"error":{"message":"bad key"}}"#);
+        let outcome = relay_stream(
+            &draft("openai", port, "sk-x"),
+            LlmApi::OpenAiChat,
+            &json!({ "model": "m" }),
+            &AtomicBool::new(false),
+            |_| panic!("an error response is not streamed"),
+        )
+        .expect("relay");
+        server.join().expect("server");
+        assert_eq!(outcome.status, 401);
+        assert_eq!(outcome.body.expect("body")["error"]["message"], "bad key");
+
+        let (port, server) = serve_once("200 OK", r#"{"content":[{"type":"text","text":"ok"}]}"#);
+        let outcome = relay_stream(
+            &draft("anthropic", port, "sk-ant"),
+            LlmApi::AnthropicMessages,
+            &json!({ "model": "m" }),
+            &AtomicBool::new(false),
+            |_| panic!("a JSON answer is not streamed"),
+        )
+        .expect("relay");
+        let raw_request = server.join().expect("server").to_ascii_lowercase();
+        assert!(raw_request.starts_with("post /v1/messages "));
+        assert!(raw_request.contains("x-api-key: sk-ant"));
+        assert_eq!(outcome.body.expect("body")["content"][0]["text"], "ok");
+    }
+
+    #[test]
+    fn sse_reading_stops_when_the_receiver_declines() {
+        let input = "data: one\n\ndata: two\n\ndata: three\n\n";
+        let mut seen = Vec::new();
+        for_each_sse_data(std::io::Cursor::new(input), |data| {
+            seen.push(data);
+            seen.len() < 2
+        })
+        .expect("read");
+        assert_eq!(seen, ["one", "two"]);
+
+        let mut tail = Vec::new();
+        for_each_sse_data(std::io::Cursor::new("data: 未完"), |data| {
+            tail.push(data);
+            true
+        })
+        .expect("read");
+        assert_eq!(tail, ["未完"], "an event cut off at EOF still dispatches");
+    }
+
+    #[test]
+    fn relay_streams_track_cancellation_by_request_id() {
+        let streams = RelayStreams::default();
+        let flag = streams.begin("req-1").expect("begin");
+        assert!(
+            streams.begin("req-1").is_err(),
+            "an id in flight is refused"
+        );
+        assert!(streams.begin("../etc").is_err());
+        assert!(streams.begin("").is_err());
+        assert!(!streams.cancel("req-2"));
+        assert!(streams.cancel("req-1"));
+        assert!(flag.load(Ordering::Relaxed));
+        streams.finish("req-1");
+        assert!(!streams.cancel("req-1"));
+        assert!(
+            streams.begin("req-1").is_ok(),
+            "a finished id can be reused"
+        );
     }
 
     #[test]
@@ -379,6 +551,14 @@ mod tests {
         status: &'static str,
         body: &'static str,
     ) -> (u16, std::thread::JoinHandle<String>) {
+        serve_once_with(status, "application/json", body)
+    }
+
+    fn serve_once_with(
+        status: &'static str,
+        content_type: &'static str,
+        body: &'static str,
+    ) -> (u16, std::thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("addr").port();
         let server = std::thread::spawn(move || {
@@ -404,7 +584,7 @@ mod tests {
             }
             write!(
                 stream,
-                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                "HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             )
             .expect("write");
@@ -472,6 +652,13 @@ mod tests {
     #[test]
     fn relay_refuses_disabled_provider() {
         let cfg = RouterSection::default();
-        assert!(relay(&cfg, LlmApi::OpenAiChat, &json!({})).is_err());
+        let refused = relay_stream(
+            &cfg,
+            LlmApi::OpenAiChat,
+            &json!({}),
+            &AtomicBool::new(false),
+            |_| true,
+        );
+        assert!(refused.is_err());
     }
 }

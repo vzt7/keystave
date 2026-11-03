@@ -13,7 +13,7 @@ Costs visible in the code today (baseline, non-test TS under `apps/desktop/src`)
 | Symptom | Evidence |
 | :--- | :--- |
 | Hand-written reconciliation | `workspaceSync.ts` pushes every snapshot into every panel and compares `lastRendered{ProjSelect,VaultFileList,EntityList,MutationList}Html` strings to avoid rebuilding DOM (lost focus and scroll). |
-| Injection surface | 78 `innerHTML =` assignments, 256 `escapeHtml` call sites. One missed escape is an XSS in a webview that can write the vault and call `byok_proxy_request`. |
+| Injection surface | 78 `innerHTML =` assignments, 256 `escapeHtml` call sites. One missed escape is an XSS in a webview that can write the vault and call `byok_proxy_stream`. |
 | Stringly-typed markup binding | 622 `getElementById` / `querySelector` calls; PIT-02 records a write to `.keystave-obsidian-ide`, which `index.html` does not contain, that type checking cannot catch. |
 | Shared mutable state | `wb` (`workbench/core/state.ts`) holds HUD and per-frame canvas state side by side; upward calls need `core/hooks.ts`; `bootWorkbench()` depends on listener registration order. |
 | Hand-built primitives | Custom select portal (PIT-03/04), modals (`core/modals.ts`), singleton tooltips, menu hover pill (PIT-13), toasts, each without focus trapping or full keyboard support. `shadcnPrimitives.ts` copies shadcn/ui's class conventions as HTML-string renderers but none of its components. |

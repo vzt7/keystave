@@ -234,7 +234,7 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
       wb.SNAP.vault_files.find((f) => f.kind === "case");
     const lastAgentMsg = [...wb.agentChatHistory].reverse().find((m) => m.role === "agent");
     const plainReply = lastAgentMsg
-      ? lastAgentMsg.htmlBody.replace(/<[^>]+>/g, "").trim()
+      ? (lastAgentMsg.markdownBody ?? lastAgentMsg.htmlBody).replace(/<[^>]+>/g, "").trim()
       : val;
     const body = `## 讨论摘录 (${dateStr})\n\n- **议题**：${val}\n- **要点记录**：${plainReply.slice(0, 320)}\n`;
     await callIpc("create_source_file", {

@@ -4,7 +4,8 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "dispatch_ipc",
-            "byok_proxy_request",
+            "byok_proxy_stream",
+            "byok_proxy_cancel",
             "byok_list_models",
             "byok_test_connection",
             "byok_catalog_models",

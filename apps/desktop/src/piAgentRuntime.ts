@@ -7,6 +7,13 @@ import {
 } from "@mariozechner/pi-agent-core";
 import { Type, type Static } from "typebox";
 import { AssistantMessageEventStream } from "../node_modules/@mariozechner/pi-ai/dist/utils/event-stream.js";
+import {
+  AssistantStreamBuilder,
+  createAnthropicDecoder,
+  createOpenAiChatDecoder,
+  describeHttpError,
+  fetchLlmStream,
+} from "./piLlmStream.ts";
 
 // ── Keystave Domain Types for Pi Agent Runtime ──
 
@@ -87,32 +94,24 @@ export interface KeystavePiHostAdapter {
     derived_from: string[];
   }) => Promise<PiDistillExecutionResult>;
   /**
-   * Host-side BYOK relay (`byok_proxy_request`): the host attaches the stored API key and posts to
-   * the configured endpoint. Without it, only keyless OpenAI-compatible endpoints are reachable.
+   * Host-side BYOK relay (`byok_proxy_stream`): the host attaches the stored API key, posts to the
+   * configured endpoint and hands back each SSE `data:` payload through `onData`. It resolves with
+   * `body: null` once a stream ends, or with the whole body for an error / non-streamed answer.
+   * Without it, only keyless OpenAI-compatible endpoints are reachable.
    */
-  relayLlmRequest?: (api: PiLlmApi, body: unknown) => Promise<{ status: number; body: unknown }>;
+  relayLlmStream?: (
+    api: PiLlmApi,
+    body: unknown,
+    onData: (data: string) => void,
+    signal?: AbortSignal,
+  ) => Promise<PiLlmStreamOutcome>;
 }
 
 export type PiLlmApi = "openai_chat" | "anthropic_messages";
 
-/** Settles with `promise`, or rejects with an `AbortError` as soon as `signal` aborts. */
-function rejectOnAbort<T>(promise: Promise<T>, signal: AbortSignal | undefined): Promise<T> {
-  if (!signal) return promise;
-  if (signal.aborted) return Promise.reject(new DOMException("Aborted", "AbortError"));
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(new DOMException("Aborted", "AbortError"));
-    signal.addEventListener("abort", onAbort, { once: true });
-    promise.then(
-      (value) => {
-        signal.removeEventListener("abort", onAbort);
-        resolve(value);
-      },
-      (err) => {
-        signal.removeEventListener("abort", onAbort);
-        reject(err);
-      },
-    );
-  });
+export interface PiLlmStreamOutcome {
+  status: number;
+  body: unknown | null;
 }
 
 export interface PiToolTraceEntry {
@@ -145,7 +144,16 @@ export interface PiTurnResult {
   messageCount: number;
   providerUsed?: string;
   modelUsed?: string;
+  /** Set when the provider request failed or was aborted; `assistantMarkdown` then holds any partial reply. */
+  errorMessage?: string;
 }
+
+/** Called as a turn streams: the reply so far, the finished tool traces, and the thinking so far. */
+export type PiStreamingDeltaListener = (
+  partialMarkdown: string,
+  activeTraces: PiToolTraceEntry[],
+  partialThinking: string,
+) => void;
 
 export interface PiEndpointConfig {
   enabled?: boolean;
@@ -226,6 +234,13 @@ function cleanId(id: string): string {
   return id.replace(/^#/, "");
 }
 
+/** Drops failed or aborted assistant turns, which providers reject or would misread on replay. */
+function replayableMessages(messages: any[] | undefined): any[] {
+  return (messages ?? []).filter(
+    (m) => !(m.role === "assistant" && (m.stopReason === "error" || m.stopReason === "aborted")),
+  );
+}
+
 /**
  * Keystave × Pi Agent Runtime (`@mariozechner/pi-agent-core`).
  *
@@ -234,8 +249,9 @@ function cleanId(id: string): string {
  *    `keystave_invalidate`, `keystave_branch_what_if`, `keystave_distill_principle`).
  * 2. Tree-structured branch sessions (`branchSessionTree`) that automatically fork/restore conversation
  *    state when switching between `main` and `what-if/*` branches.
- * 3. Dual-mode `StreamFn`: supports live Ollama / OpenAI-compatible SSE streaming (`fetch`) and
- *    deterministic zero-latency local Bi-Temporal Causal execution.
+ * 3. Dual-mode `StreamFn`: streams OpenAI-compatible / Anthropic SSE through the host relay
+ *    (`piLlmStream.ts` decodes it into pi-ai events), or runs the deterministic local
+ *    Bi-Temporal Causal planner when no provider is configured.
  */
 export class KeystavePiAgentRuntime {
   public readonly agent: Agent;
@@ -405,6 +421,11 @@ export class KeystavePiAgentRuntime {
     return this.agent.subscribe(listener);
   }
 
+  /** True while a prompt is running; `runPrompt` must not be called again until it settles. */
+  public isBusy(): boolean {
+    return this.agent.state.isStreaming;
+  }
+
   /**
    * Runs a user prompt through `@mariozechner/pi-agent-core`'s `Agent.prompt()` loop,
    * collecting tool execution traces, structured tool details, and the final assistant markdown.
@@ -412,11 +433,11 @@ export class KeystavePiAgentRuntime {
   public async runPrompt(
     userText: string,
     optionsOrCallback?:
-      | ((partialMarkdown: string, activeTraces: PiToolTraceEntry[]) => void)
+      | PiStreamingDeltaListener
       | {
           lang?: "zh" | "en";
           intentOverride?: "auto" | "ask" | "weave";
-          onStreamingDelta?: (partialMarkdown: string, activeTraces: PiToolTraceEntry[]) => void;
+          onStreamingDelta?: PiStreamingDeltaListener;
         },
   ): Promise<PiTurnResult> {
     const onStreamingDelta =
@@ -437,6 +458,7 @@ export class KeystavePiAgentRuntime {
     const toolStartMap = new Map<string, { startMs: number; args: any }>();
     let latestAssistantMarkdown = "";
     let latestThinkingText = "";
+    let latestErrorMessage = "";
     let latestProviderUsed: string = this.endpointConfig.provider;
     let latestModelUsed: string = this.endpointConfig.modelId;
 
@@ -474,7 +496,7 @@ export class KeystavePiAgentRuntime {
           toolName: event.toolName,
           details: detailsObj,
         });
-        onStreamingDelta?.(latestAssistantMarkdown, traces);
+        onStreamingDelta?.(latestAssistantMarkdown, traces, latestThinkingText);
       } else if (event.type === "message_update" || event.type === "message_end") {
         const msg = event.message as any;
         if (msg?.role === "assistant" && Array.isArray(msg.content)) {
@@ -493,7 +515,12 @@ export class KeystavePiAgentRuntime {
             .join("");
           if (textBlocks) {
             latestAssistantMarkdown = textBlocks;
-            onStreamingDelta?.(latestAssistantMarkdown, traces);
+          }
+          if (event.type === "message_end" && (msg.stopReason === "error" || msg.stopReason === "aborted")) {
+            latestErrorMessage = msg.errorMessage || msg.stopReason;
+          }
+          if (textBlocks || thinkingBlocks) {
+            onStreamingDelta?.(latestAssistantMarkdown, traces, latestThinkingText);
           }
         }
       }
@@ -519,6 +546,7 @@ export class KeystavePiAgentRuntime {
       messageCount: this.agent.state.messages.length,
       providerUsed: latestProviderUsed,
       modelUsed: latestModelUsed,
+      errorMessage: latestErrorMessage || undefined,
     };
   }
 
@@ -755,22 +783,14 @@ export class KeystavePiAgentRuntime {
 
   private streamResponse(model: any, context: any, options: any): AssistantMessageEventStream {
     const stream = new AssistantMessageEventStream();
+    const api = this.resolveProviderApi();
 
     void (async () => {
+      if (api) {
+        await this.streamFromProvider(api, model, context, options?.signal, stream);
+        return;
+      }
       try {
-        if (
-          this.endpointConfig.provider !== "embedded-pi" &&
-          typeof fetch === "function" &&
-          this.endpointConfig.baseUrl
-        ) {
-          if (this.endpointConfig.provider === "anthropic") {
-            const ok = await this.tryStreamAnthropic(model, context, options, stream);
-            if (ok) return;
-          } else {
-            const ok = await this.tryStreamOpenAICompatible(model, context, options, stream);
-            if (ok) return;
-          }
-        }
         await this.runEmbeddedBiTemporalStream(model, context, stream);
       } catch (err) {
         const errorMsg: any = {
@@ -793,43 +813,67 @@ export class KeystavePiAgentRuntime {
   }
 
   /**
-   * Sends a provider request through the host relay when available (it holds the API key and
-   * the endpoint URL); otherwise posts directly to `directUrl` without credentials.
-   *
-   * There is no client-side timeout: a request ends when it completes, when the agent run's
-   * `signal` aborts (the user pressed stop), or at the host relay's `REQUEST_TIMEOUT` (120s).
+   * The wire API of the configured endpoint, or `null` when the embedded planner answers instead
+   * (no endpoint, `embedded-pi`, or Anthropic without a key the host relay could attach).
    */
-  private async postLlmRequest(
-    api: PiLlmApi,
-    directUrl: string,
-    body: Record<string, unknown>,
-    signal: AbortSignal | undefined,
-  ): Promise<{ ok: boolean; body: unknown }> {
-    if (this.adapter.relayLlmRequest) {
-      // The host request cannot be cancelled from here, so stop releases the turn while the
-      // host finishes (and discards) the in-flight request.
-      const resp = await rejectOnAbort(this.adapter.relayLlmRequest(api, body), signal);
-      return { ok: resp.status >= 200 && resp.status < 300, body: resp.body };
+  private resolveProviderApi(): PiLlmApi | null {
+    const { provider, baseUrl, apiKeySet } = this.endpointConfig;
+    if (provider === "embedded-pi" || !baseUrl) return null;
+    if (provider === "anthropic") {
+      return apiKeySet && this.adapter.relayLlmStream ? "anthropic_messages" : null;
     }
-    const resp = await fetch(directUrl, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal,
-      body: JSON.stringify(body),
-    });
-    return { ok: resp.ok, body: resp.ok ? await resp.json() : null };
+    return this.adapter.relayLlmStream || typeof fetch === "function" ? "openai_chat" : null;
   }
 
-  private async tryStreamOpenAICompatible(
+  /**
+   * Streams one provider turn into `stream`. A configured provider that fails ends the turn with
+   * its error instead of falling back to the embedded planner, whose canned answer would hide it.
+   * There is no client-side timeout: a request ends when it completes, when the run's `signal`
+   * aborts (the relay then drops the connection), or at the host relay's limits.
+   */
+  private async streamFromProvider(
+    api: PiLlmApi,
     model: any,
     context: any,
-    options: any,
+    signal: AbortSignal | undefined,
     stream: AssistantMessageEventStream,
-  ): Promise<boolean> {
+  ): Promise<void> {
+    const builder = new AssistantStreamBuilder(stream, {
+      api: model?.api ?? "keystave-pi",
+      provider: this.endpointConfig.provider,
+      model: this.endpointConfig.modelId,
+    });
+    const decoder =
+      api === "anthropic_messages" ? createAnthropicDecoder(builder) : createOpenAiChatDecoder(builder);
     try {
-      const url = `${this.endpointConfig.baseUrl.replace(/\/$/, "")}/chat/completions`;
+      const body =
+        api === "anthropic_messages" ? this.buildAnthropicRequest(context) : this.buildOpenAiChatRequest(context);
+      const onData = (data: string) => decoder.onData(data);
+      const outcome = this.adapter.relayLlmStream
+        ? await this.adapter.relayLlmStream(api, body, onData, signal)
+        : await fetchLlmStream(
+            `${this.endpointConfig.baseUrl.replace(/\/$/, "")}/chat/completions`,
+            body,
+            onData,
+            signal,
+          );
+      if (signal?.aborted) {
+        builder.fail("Aborted", true);
+      } else if (outcome.status < 200 || outcome.status >= 300) {
+        builder.fail(describeHttpError(outcome.status, outcome.body));
+      } else {
+        if (outcome.body !== null) decoder.onJson(outcome.body);
+        decoder.finish();
+      }
+    } catch (err) {
+      const aborted = Boolean(signal?.aborted) || (err instanceof Error && err.name === "AbortError");
+      builder.fail(aborted ? "Aborted" : err instanceof Error ? err.message : String(err), aborted);
+    }
+  }
 
-      const openAiTools = Array.isArray(context.tools)
+  private buildOpenAiChatRequest(context: any): Record<string, unknown> {
+    const tools =
+      Array.isArray(context.tools) && context.tools.length > 0
         ? context.tools.map((t: any) => ({
             type: "function",
             function: {
@@ -840,185 +884,58 @@ export class KeystavePiAgentRuntime {
           }))
         : undefined;
 
-      const openAiMessages: any[] = [{ role: "system", content: context.systemPrompt }];
-      for (const m of context.messages ?? []) {
-        if (m.role === "toolResult") {
-          const textOut = Array.isArray(m.content)
-            ? m.content.map((c: any) => c.text ?? JSON.stringify(c)).join("\n")
-            : String(m.content ?? "");
-          openAiMessages.push({
-            role: "tool",
-            tool_call_id: m.toolCallId ?? "call_0",
-            content: textOut,
+    const messages: any[] = [{ role: "system", content: context.systemPrompt }];
+    for (const m of replayableMessages(context.messages)) {
+      if (m.role === "toolResult") {
+        const textOut = Array.isArray(m.content)
+          ? m.content.map((c: any) => c.text ?? JSON.stringify(c)).join("\n")
+          : String(m.content ?? "");
+        messages.push({
+          role: "tool",
+          tool_call_id: m.toolCallId ?? "call_0",
+          content: textOut,
+        });
+      } else if (m.role === "assistant" && Array.isArray(m.content)) {
+        const toolCalls = m.content.filter((c: any) => c.type === "toolCall");
+        const textParts = m.content
+          .filter((c: any) => c.type === "text")
+          .map((c: any) => c.text)
+          .join("\n");
+        if (toolCalls.length > 0) {
+          messages.push({
+            role: "assistant",
+            content: textParts || null,
+            tool_calls: toolCalls.map((tc: any) => ({
+              id: tc.id,
+              type: "function",
+              function: {
+                name: tc.name,
+                arguments: JSON.stringify(tc.arguments ?? {}),
+              },
+            })),
           });
-        } else if (m.role === "assistant" && Array.isArray(m.content)) {
-          const toolCalls = m.content.filter((c: any) => c.type === "toolCall");
-          const textParts = m.content
-            .filter((c: any) => c.type === "text")
-            .map((c: any) => c.text)
-            .join("\n");
-          if (toolCalls.length > 0) {
-            openAiMessages.push({
-              role: "assistant",
-              content: textParts || null,
-              tool_calls: toolCalls.map((tc: any) => ({
-                id: tc.id,
-                type: "function",
-                function: {
-                  name: tc.name,
-                  arguments: JSON.stringify(tc.arguments ?? {}),
-                },
-              })),
-            });
-          } else {
-            openAiMessages.push({ role: "assistant", content: textParts });
-          }
         } else {
-          openAiMessages.push({
-            role: m.role,
-            content:
-              typeof m.content === "string"
-                ? m.content
-                : Array.isArray(m.content)
-                  ? m.content.map((c: any) => c.text ?? JSON.stringify(c)).join("\n")
-                  : "",
-          });
+          messages.push({ role: "assistant", content: textParts });
         }
-      }
-
-      const result = await this.postLlmRequest(
-        "openai_chat",
-        url,
-        {
-          model: this.endpointConfig.modelId,
-          messages: openAiMessages,
-          tools: openAiTools && openAiTools.length > 0 ? openAiTools : undefined,
-          stream: false,
-        },
-        options?.signal,
-      );
-      if (!result.ok) return false;
-      const data: any = result.body;
-      const choiceMsg = data?.choices?.[0]?.message;
-      if (!choiceMsg) return false;
-
-      // Handle tool_calls returned by OpenAI / Ollama
-      if (Array.isArray(choiceMsg.tool_calls) && choiceMsg.tool_calls.length > 0) {
-        const parsedToolCalls = choiceMsg.tool_calls.map((tc: any, idx: number) => {
-          let parsedArgs: Record<string, unknown> = {};
-          try {
-            parsedArgs =
-              typeof tc.function?.arguments === "string"
-                ? JSON.parse(tc.function.arguments)
-                : tc.function?.arguments ?? {};
-          } catch {
-            parsedArgs = {};
-          }
-          return {
-            type: "toolCall" as const,
-            id: tc.id || `call_${Date.now()}_${idx}`,
-            name: tc.function?.name || "keystave_recall",
-            arguments: parsedArgs,
-          };
+      } else {
+        messages.push({
+          role: m.role,
+          content:
+            typeof m.content === "string"
+              ? m.content
+              : Array.isArray(m.content)
+                ? m.content.map((c: any) => c.text ?? JSON.stringify(c)).join("\n")
+                : "",
         });
-
-        const toolCallMsg: any = {
-          role: "assistant",
-          content: parsedToolCalls,
-          api: model.api,
-          provider: this.endpointConfig.provider,
-          model: this.endpointConfig.modelId,
-          usage: EMPTY_USAGE,
-          stopReason: "toolUse",
-          timestamp: Date.now(),
-        };
-        stream.push({ type: "start", partial: toolCallMsg });
-        parsedToolCalls.forEach((tc: any, idx: number) => {
-          stream.push({ type: "toolcall_start", contentIndex: idx, partial: toolCallMsg });
-          stream.push({
-            type: "toolcall_end",
-            contentIndex: idx,
-            toolCall: tc,
-            partial: toolCallMsg,
-          });
-        });
-        stream.push({ type: "done", reason: "toolUse", message: toolCallMsg });
-        stream.end(toolCallMsg);
-        return true;
       }
-
-      let rawText: string = typeof choiceMsg.content === "string" ? choiceMsg.content : "";
-      let reasoningText: string =
-        typeof choiceMsg.reasoning_content === "string" ? choiceMsg.reasoning_content.trim() : "";
-
-      const thinkMatch = rawText.match(/^<think>([\s\S]*?)<\/think>\s*/i);
-      if (thinkMatch) {
-        reasoningText = (reasoningText ? `${reasoningText}\n` : "") + thinkMatch[1].trim();
-        rawText = rawText.slice(thinkMatch[0].length);
-      }
-
-      if (!rawText.trim()) return false;
-
-      const contentBlocks: any[] = [];
-      if (reasoningText) {
-        contentBlocks.push({ type: "thinking", thinking: reasoningText });
-      }
-      contentBlocks.push({ type: "text", text: rawText });
-
-      const finalMsg: any = {
-        role: "assistant",
-        content: contentBlocks,
-        api: model.api,
-        provider: this.endpointConfig.provider,
-        model: this.endpointConfig.modelId,
-        usage: EMPTY_USAGE,
-        stopReason: "stop",
-        timestamp: Date.now(),
-      };
-      stream.push({ type: "start", partial: finalMsg });
-      const textIdx = reasoningText ? 1 : 0;
-      stream.push({
-        type: "text_start",
-        contentIndex: textIdx,
-        partial: finalMsg,
-      });
-      stream.push({
-        type: "text_delta",
-        contentIndex: textIdx,
-        delta: rawText,
-        partial: finalMsg,
-      });
-      stream.push({
-        type: "text_end",
-        contentIndex: textIdx,
-        content: rawText,
-        partial: finalMsg,
-      });
-      stream.push({ type: "done", reason: "stop", message: finalMsg });
-      stream.end(finalMsg);
-      return true;
-    } catch {
-      return false;
     }
+
+    return { model: this.endpointConfig.modelId, messages, tools, stream: true };
   }
 
-  private async tryStreamAnthropic(
-    model: any,
-    context: any,
-    options: any,
-    stream: AssistantMessageEventStream,
-  ): Promise<boolean> {
-    try {
-      // Anthropic always needs a key, which only the host relay can attach.
-      if (!this.endpointConfig.apiKeySet || !this.adapter.relayLlmRequest) return false;
-      const base = this.endpointConfig.baseUrl.replace(/\/$/, "");
-      const url = base.endsWith("/messages")
-        ? base
-        : base.endsWith("/v1")
-          ? `${base}/messages`
-          : `${base}/v1/messages`;
-
-      const anthropicTools = Array.isArray(context.tools)
+  private buildAnthropicRequest(context: any): Record<string, unknown> {
+    const tools =
+      Array.isArray(context.tools) && context.tools.length > 0
         ? context.tools.map((t: any) => ({
             name: t.name,
             description: t.description,
@@ -1026,132 +943,52 @@ export class KeystavePiAgentRuntime {
           }))
         : undefined;
 
-      const anthropicMessages: any[] = [];
-      for (const m of context.messages ?? []) {
-        if (m.role === "toolResult") {
-          const textOut = Array.isArray(m.content)
-            ? m.content.map((c: any) => c.text ?? JSON.stringify(c)).join("\n")
-            : String(m.content ?? "");
-          anthropicMessages.push({
-            role: "user",
-            content: [
-              {
-                type: "tool_result",
-                tool_use_id: m.toolCallId ?? "toolu_0",
-                content: textOut,
-              },
-            ],
-          });
-        } else if (m.role === "assistant" && Array.isArray(m.content)) {
-          const blocks = m.content.map((c: any) => {
-            if (c.type === "toolCall") {
-              return {
-                type: "tool_use",
-                id: c.id,
-                name: c.name,
-                input: c.arguments ?? {},
-              };
-            }
-            return { type: "text", text: c.text ?? "" };
-          });
-          anthropicMessages.push({ role: "assistant", content: blocks });
-        } else {
-          const text =
-            typeof m.content === "string"
-              ? m.content
-              : Array.isArray(m.content)
-                ? m.content.map((c: any) => c.text ?? "").join("\n")
-                : "";
-          anthropicMessages.push({ role: "user", content: text });
-        }
-      }
-
-      const result = await this.postLlmRequest(
-        "anthropic_messages",
-        url,
-        {
-          model: this.endpointConfig.modelId,
-          max_tokens: 4096,
-          system: context.systemPrompt,
-          messages: anthropicMessages,
-          tools: anthropicTools && anthropicTools.length > 0 ? anthropicTools : undefined,
-        },
-        options?.signal,
-      );
-      if (!result.ok) return false;
-      const data: any = result.body;
-      if (!Array.isArray(data?.content)) return false;
-
-      const toolUses = data.content.filter((b: any) => b.type === "tool_use");
-      if (toolUses.length > 0) {
-        const parsedToolCalls = toolUses.map((tu: any, idx: number) => ({
-          type: "toolCall" as const,
-          id: tu.id || `toolu_${Date.now()}_${idx}`,
-          name: tu.name,
-          arguments: tu.input ?? {},
-        }));
-        const toolCallMsg: any = {
-          role: "assistant",
-          content: parsedToolCalls,
-          api: model.api,
-          provider: "anthropic",
-          model: this.endpointConfig.modelId,
-          usage: EMPTY_USAGE,
-          stopReason: "toolUse",
-          timestamp: Date.now(),
-        };
-        stream.push({ type: "start", partial: toolCallMsg });
-        parsedToolCalls.forEach((tc: any, idx: number) => {
-          stream.push({ type: "toolcall_start", contentIndex: idx, partial: toolCallMsg });
-          stream.push({
-            type: "toolcall_end",
-            contentIndex: idx,
-            toolCall: tc,
-            partial: toolCallMsg,
-          });
+    const messages: any[] = [];
+    for (const m of replayableMessages(context.messages)) {
+      if (m.role === "toolResult") {
+        const textOut = Array.isArray(m.content)
+          ? m.content.map((c: any) => c.text ?? JSON.stringify(c)).join("\n")
+          : String(m.content ?? "");
+        messages.push({
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: m.toolCallId ?? "toolu_0",
+              content: textOut,
+            },
+          ],
         });
-        stream.push({ type: "done", reason: "toolUse", message: toolCallMsg });
-        stream.end(toolCallMsg);
-        return true;
+      } else if (m.role === "assistant" && Array.isArray(m.content)) {
+        // Thinking blocks are dropped: replaying them needs the signature, and the request never
+        // enables extended thinking. Anthropic rejects empty text blocks.
+        const blocks = m.content.flatMap((c: any) =>
+          c.type === "toolCall"
+            ? [{ type: "tool_use", id: c.id, name: c.name, input: c.arguments ?? {} }]
+            : c.type === "text" && c.text
+              ? [{ type: "text", text: c.text }]
+              : [],
+        );
+        if (blocks.length > 0) messages.push({ role: "assistant", content: blocks });
+      } else {
+        const text =
+          typeof m.content === "string"
+            ? m.content
+            : Array.isArray(m.content)
+              ? m.content.map((c: any) => c.text ?? "").join("\n")
+              : "";
+        messages.push({ role: "user", content: text });
       }
-
-      const thinkingText = data.content
-        .filter((b: any) => b.type === "thinking" && typeof b.thinking === "string")
-        .map((b: any) => b.thinking)
-        .join("\n");
-      const outText = data.content
-        .filter((b: any) => b.type === "text" && typeof b.text === "string")
-        .map((b: any) => b.text)
-        .join("\n");
-      if (!outText.trim()) return false;
-
-      const contentBlocks: any[] = [];
-      if (thinkingText) {
-        contentBlocks.push({ type: "thinking", thinking: thinkingText });
-      }
-      contentBlocks.push({ type: "text", text: outText });
-
-      const finalMsg: any = {
-        role: "assistant",
-        content: contentBlocks,
-        api: model.api,
-        provider: "anthropic",
-        model: this.endpointConfig.modelId,
-        usage: EMPTY_USAGE,
-        stopReason: "stop",
-        timestamp: Date.now(),
-      };
-      stream.push({ type: "start", partial: finalMsg });
-      const textIdx = thinkingText ? 1 : 0;
-      stream.push({ type: "text_start", contentIndex: textIdx, partial: finalMsg });
-      stream.push({ type: "text_delta", contentIndex: textIdx, delta: outText, partial: finalMsg });
-      stream.push({ type: "text_end", contentIndex: textIdx, content: outText, partial: finalMsg });
-      stream.push({ type: "done", reason: "stop", message: finalMsg });
-      stream.end(finalMsg);
-      return true;
-    } catch {
-      return false;
     }
+
+    return {
+      model: this.endpointConfig.modelId,
+      max_tokens: 4096,
+      system: context.systemPrompt,
+      messages,
+      tools,
+      stream: true,
+    };
   }
 
   /**

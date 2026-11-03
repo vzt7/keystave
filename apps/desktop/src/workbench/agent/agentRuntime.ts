@@ -1,25 +1,78 @@
 // The pi-agent runtime instance and its workbench bridge.
-import { KeystavePiAgentRuntime } from "../../piAgentRuntime.ts";
+import { KeystavePiAgentRuntime, type PiLlmApi, type PiLlmStreamOutcome } from "../../piAgentRuntime.ts";
 import { focusWhatIfScenarioOnCanvas } from "../canvas/cameraFocus.ts";
 import { findSnapNode } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
-import { callIpc, getTauriInvoke } from "../core/ipc.ts";
+import { callIpc, getTauriChannelCtor, getTauriInvoke } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { setSaveStatus } from "../editor/editorCore.ts";
 import { computeAgentContextItems, ensureCanvasStageForAgentAction } from "./agentContext.ts";
 
+type RelayEvent = { kind: "data"; data: string } | { kind: "end" };
+
+/**
+ * Streams a BYOK request through the host relay (`byok_proxy_stream`). It resolves once the
+ * channel's `end` arrives (the command's reply can overtake the last events), or right away when
+ * the host returns a whole body; an abort cancels the host stream and rejects with `AbortError`.
+ */
+function relayLlmStream(
+  api: PiLlmApi,
+  body: unknown,
+  onData: (data: string) => void,
+  signal?: AbortSignal,
+): Promise<PiLlmStreamOutcome> {
+  const invoke = getTauriInvoke()!;
+  const RelayChannel = getTauriChannelCtor()!;
+  const requestId = `llm-${crypto.randomUUID()}`;
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let ended = false;
+    let outcome: PiLlmStreamOutcome | null = null;
+    const settle = (finish: () => void) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      finish();
+    };
+    const resolveWhenDrained = () => {
+      if (outcome && (ended || outcome.body !== null)) settle(() => resolve(outcome!));
+    };
+    const onAbort = () => {
+      void invoke("byok_proxy_cancel", { requestId }).catch(() => undefined);
+      settle(() => reject(new DOMException("Aborted", "AbortError")));
+    };
+    if (signal?.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    const channel = new RelayChannel<RelayEvent>();
+    channel.onmessage = (ev) => {
+      if (settled) return;
+      if (ev.kind === "data") {
+        onData(ev.data);
+      } else {
+        ended = true;
+        resolveWhenDrained();
+      }
+    };
+    invoke("byok_proxy_stream", { api, body, requestId, onEvent: channel }).then(
+      (res) => {
+        outcome = res as PiLlmStreamOutcome;
+        resolveWhenDrained();
+      },
+      (err) => settle(() => reject(err instanceof Error ? err : new Error(String(err)))),
+    );
+  });
+}
+
 // ── Pi Agent Runtime (`@mariozechner/pi-agent-core` + 5 Bi-Temporal Causal Tools) ──
 export const piAgentRuntime = new KeystavePiAgentRuntime({
   // Inside the desktop shell the host attaches the BYOK key; the browser preview has no relay.
-  relayLlmRequest: getTauriInvoke()
-    ? async (api, body) =>
-        (await getTauriInvoke()!("byok_proxy_request", { api, body })) as {
-          status: number;
-          body: unknown;
-        }
-    : undefined,
+  relayLlmStream: getTauriInvoke() && getTauriChannelCtor() ? relayLlmStream : undefined,
   getVaultContext: () => {
     const activeProj =
       wb.SNAP?.projects.find((p) => p.project_id === wb.SNAP?.active_project_id) ?? wb.SNAP?.projects[0];

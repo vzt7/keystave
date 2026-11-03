@@ -64,7 +64,14 @@ export interface AgentChatMessage {
   id: string;
   role: "agent" | "user";
   timestamp: string;
+  /** Trusted HTML built by workbench code (every interpolated value escaped). */
   htmlBody: string;
+  /** Model reply; when set it is rendered through `renderAgentMarkdown` instead of `htmlBody`. */
+  markdownBody?: string;
+  /** The reply is still streaming in. */
+  streaming?: boolean;
+  /** Why the turn failed or stopped, shown under any partial reply. */
+  errorText?: string;
   thinkingText?: string;
   providerUsed?: string;
   modelUsed?: string;

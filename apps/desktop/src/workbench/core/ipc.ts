@@ -15,6 +15,20 @@ export function getTauriInvoke(): TauriInvokeHook | null {
   return w.__TAURI__?.core?.invoke ?? w.__TAURI_INTERNALS__?.invoke ?? null;
 }
 
+/** A Tauri IPC channel: passed as a command argument, it receives the host's messages in order. */
+export interface TauriChannel<T> {
+  onmessage: (message: T) => void;
+}
+
+/** The global `Channel` class (`withGlobalTauri`), or null outside the desktop shell. */
+export function getTauriChannelCtor(): (new <T>() => TauriChannel<T>) | null {
+  if (typeof window === "undefined") return null;
+  const w = window as unknown as {
+    __TAURI__?: { core?: { Channel?: new <T>() => TauriChannel<T> } };
+  };
+  return w.__TAURI__?.core?.Channel ?? null;
+}
+
 export function isNativeTauriWindow(): boolean {
   return getTauriInvoke() !== null;
 }

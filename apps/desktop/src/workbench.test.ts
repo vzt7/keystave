@@ -518,7 +518,8 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
   ) as { permissions: string[] };
   assert.deepEqual(capability.permissions, [
     "allow-dispatch-ipc",
-    "allow-byok-proxy-request",
+    "allow-byok-proxy-stream",
+    "allow-byok-proxy-cancel",
     "allow-byok-list-models",
     "allow-byok-test-connection",
     "allow-byok-catalog-models",

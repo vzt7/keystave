@@ -18,6 +18,7 @@ import {
   detectAgentIntent,
   findSlashCommand,
 } from "./agentContext.ts";
+import { renderAgentMarkdown } from "./agentMarkdown.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
 import { AGENT_SLASH_COMMANDS, type AgentActionChip, type AgentChatMessage } from "./agentTypes.ts";
 
@@ -330,34 +331,93 @@ export function renderAgentChatFeed(force = false) {
     return;
   }
 
-  feedEl.innerHTML = wb.agentChatHistory
-    .map((msg) => {
-      if (msg.role === "user") {
-        return `<pi-user-message class="ap-msg ap-user" data-pi-component="user-message"><div class="ap-bubble">${msg.htmlBody}</div></pi-user-message>`;
-      }
-      const thinkingHtml = renderPiThinkingBlockHtml(msg.thinkingText, wb.currentLang, escapeHtml);
-      const traceHtml = renderPiToolTraceBlockHtml(
-        {
-          traces: msg.trace,
-          traceSummary: msg.traceSummary,
-          traceMs: msg.traceMs,
-          providerUsed: msg.providerUsed,
-          modelUsed: msg.modelUsed,
-        },
-        escapeHtml,
-      );
-      const followHtml = renderChipButtons(msg.followUps);
-      return `<pi-assistant-message class="ap-msg ap-agent" data-pi-component="assistant-message" data-msg-id="${escapeHtml(msg.id)}" data-pi-provider="${escapeHtml(msg.providerUsed ?? "embedded-pi")}" data-pi-model="${escapeHtml(msg.modelUsed ?? "pi-bitemporal-local")}">
+  feedEl.innerHTML = wb.agentChatHistory.map(renderAgentMessageHtml).join("");
+
+  feedEl.scrollTop = feedEl.scrollHeight;
+}
+
+function renderAgentMessageHtml(msg: AgentChatMessage): string {
+  if (msg.role === "user") {
+    return `<pi-user-message class="ap-msg ap-user" data-pi-component="user-message"><div class="ap-bubble">${msg.htmlBody}</div></pi-user-message>`;
+  }
+  const thinkingHtml = renderPiThinkingBlockHtml(msg.thinkingText, wb.currentLang, escapeHtml);
+  const traceHtml = renderPiToolTraceBlockHtml(
+    {
+      traces: msg.trace,
+      traceSummary: msg.traceSummary,
+      traceMs: msg.traceMs,
+      providerUsed: msg.providerUsed,
+      modelUsed: msg.modelUsed,
+    },
+    escapeHtml,
+  );
+  const followHtml = renderChipButtons(msg.followUps);
+  return `<pi-assistant-message class="ap-msg ap-agent" data-pi-component="assistant-message" data-msg-id="${escapeHtml(msg.id)}" data-pi-provider="${escapeHtml(msg.providerUsed ?? "embedded-pi")}" data-pi-model="${escapeHtml(msg.modelUsed ?? "pi-bitemporal-local")}"${msg.streaming ? ' data-streaming="true"' : ""}>
         ${thinkingHtml}
         ${traceHtml}
-        <div class="ap-body">${linkifyAgentRefs(msg.htmlBody)}</div>
+        <div class="ap-body">${renderAgentBodyHtml(msg)}</div>
         ${renderAgentResultCard(msg)}
         ${followHtml ? `<div class="ap-followups">${followHtml}</div>` : ""}
       </pi-assistant-message>`;
-    })
-    .join("");
+}
 
-  feedEl.scrollTop = feedEl.scrollHeight;
+function renderAgentBodyHtml(msg: AgentChatMessage): string {
+  const body = msg.markdownBody !== undefined ? renderAgentMarkdown(msg.markdownBody) : msg.htmlBody;
+  const pending = msg.streaming
+    ? `<span class="ap-streaming" role="status" aria-label="${escapeHtml(t("agent.streaming"))}"><i></i><i></i><i></i></span>`
+    : "";
+  const error = msg.errorText ? `<p class="ap-error">${escapeHtml(msg.errorText)}</p>` : "";
+  return `${linkifyAgentRefs(body)}${pending}${error}`;
+}
+
+// ── Streaming: patch the live message in place, at most once per frame ──
+
+const pendingStreamPatches = new Set<string>();
+let streamPatchFrame = 0;
+
+/** Updates a streaming message and redraws only its element on the next animation frame. */
+export function patchStreamingAgentMessage(id: string, patch: Partial<AgentChatMessage>) {
+  const idx = wb.agentChatHistory.findIndex((m) => m.id === id);
+  if (idx < 0) return;
+  wb.agentChatHistory[idx] = { ...wb.agentChatHistory[idx], ...patch };
+  pendingStreamPatches.add(id);
+  if (!streamPatchFrame) streamPatchFrame = requestAnimationFrame(flushStreamPatches);
+}
+
+function flushStreamPatches() {
+  streamPatchFrame = 0;
+  const feedEl = document.getElementById("agent-chat-feed");
+  const ids = [...pendingStreamPatches];
+  pendingStreamPatches.clear();
+  if (!feedEl) return;
+  const pinnedToBottom = feedEl.scrollHeight - feedEl.scrollTop - feedEl.clientHeight < 48;
+  for (const id of ids) {
+    const msg = wb.agentChatHistory.find((m) => m.id === id);
+    const el = feedEl.querySelector(`pi-assistant-message[data-msg-id="${CSS.escape(id)}"]`);
+    if (!msg || !el) continue;
+    const tpl = document.createElement("template");
+    tpl.innerHTML = renderAgentMessageHtml(msg);
+    const next = tpl.content.firstElementChild;
+    if (!next) continue;
+    // Keep the thinking / trace disclosures as the user left them.
+    const wasOpen = [...el.querySelectorAll("details")].map((d) => d.open);
+    next.querySelectorAll("details").forEach((d, i) => {
+      if (i < wasOpen.length) d.open = wasOpen[i];
+    });
+    el.replaceWith(next);
+  }
+  if (pinnedToBottom) feedEl.scrollTop = feedEl.scrollHeight;
+}
+
+/** Swaps a message (a finished stream) in place; false when it is gone (the project changed). */
+export function replaceAgentMessage(id: string, msg: Omit<AgentChatMessage, "id" | "timestamp">): boolean {
+  const idx = wb.agentChatHistory.findIndex((m) => m.id === id);
+  if (idx < 0) return false;
+  pendingStreamPatches.delete(id);
+  wb.agentChatHistory[idx] = { ...msg, id, timestamp: wb.agentChatHistory[idx].timestamp };
+  bumpAgentFeed();
+  renderAgentChatFeed(true);
+  return true;
 }
 
 // ── Activity (External MCP Writes) — never interrupts the chat ──

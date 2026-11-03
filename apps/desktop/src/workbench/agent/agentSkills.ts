@@ -11,10 +11,12 @@ import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { setSaveStatus } from "../editor/editorCore.ts";
 import { bumpAgentFeed, ensureCanvasStageForAgentAction, isAgentPanelVisible } from "./agentContext.ts";
 import {
+  patchStreamingAgentMessage,
   pushAgentMessage,
   renderAgentActivity,
   renderAgentChatFeed,
   renderAgentContextBar,
+  replaceAgentMessage,
   syncAgentProjectScope,
   syncAgentUnreadBadge,
 } from "./agentRender.ts";
@@ -71,15 +73,62 @@ function getPrincipleCandidates(): AgentPrincipleDraft["candidates"] {
     .map((n) => ({ id: `#${cleanNodeIdOf(n.node_id)}`, label: n.content, status: n.status }));
 }
 
+type PiTurn = Awaited<ReturnType<typeof piAgentRuntime.runPrompt>>;
+
+const toAgentToolTrace = (tr: PiTurn["traces"][number]): AgentToolTrace => ({
+  tool: tr.tool,
+  detail: tr.detail,
+  result: tr.result,
+});
+
+/**
+ * Runs one pi turn behind a live placeholder message: the reply, thinking and tool traces fill
+ * in as they stream. Pass the result to `finishStreamingAgentTurn`. Returns null when the turn
+ * could not start (one is already running) or threw; the placeholder then shows why.
+ */
+async function runStreamingAgentTurn(
+  prompt: string,
+  options: { lang: "zh" | "en"; intentOverride: "ask" | "weave" },
+): Promise<{ piResult: PiTurn; messageId: string } | null> {
+  if (piAgentRuntime.isBusy()) {
+    pushAgentMessage({ role: "agent", htmlBody: `<p class="ap-error">${escapeHtml(t("agent.busy"))}</p>` });
+    return null;
+  }
+  const messageId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  pushAgentMessage({ id: messageId, role: "agent", htmlBody: "", markdownBody: "", streaming: true });
+  try {
+    const piResult = await piAgentRuntime.runPrompt(prompt, {
+      ...options,
+      onStreamingDelta: (markdown, traces, thinking) =>
+        patchStreamingAgentMessage(messageId, {
+          markdownBody: markdown,
+          thinkingText: thinking || undefined,
+          trace: traces.map(toAgentToolTrace),
+        }),
+    });
+    return { piResult, messageId };
+  } catch (err) {
+    replaceAgentMessage(messageId, {
+      role: "agent",
+      htmlBody: "",
+      errorText: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  }
+}
+
+function finishStreamingAgentTurn(
+  turn: { piResult: PiTurn; messageId: string },
+  followUps: AgentActionChip[] = [],
+) {
+  replaceAgentMessage(turn.messageId, buildAgentMessageFromPiResult(turn.piResult, followUps));
+}
+
 function buildAgentMessageFromPiResult(
-  piResult: Awaited<ReturnType<typeof piAgentRuntime.runPrompt>>,
+  piResult: PiTurn,
   followUps: AgentActionChip[] = [],
 ): Omit<AgentChatMessage, "id" | "timestamp"> {
-  const traces: AgentToolTrace[] = piResult.traces.map((tr) => ({
-    tool: tr.tool,
-    detail: tr.detail,
-    result: tr.result,
-  }));
+  const traces: AgentToolTrace[] = piResult.traces.map(toAgentToolTrace);
   const recallDet = piResult.toolDetails.find((d) => d.details?.kind === "recall")?.details;
   const writeDet = piResult.toolDetails.find((d) => d.details?.kind === "write_diff")?.details;
   const whatIfDet = piResult.toolDetails.find((d) => d.details?.kind === "what_if_proposal")?.details;
@@ -142,7 +191,9 @@ function buildAgentMessageFromPiResult(
     trace: traces,
     traceSummary,
     traceMs: Math.max(1, piResult.totalDurationMs),
-    htmlBody: piResult.assistantMarkdown,
+    htmlBody: "",
+    markdownBody: piResult.assistantMarkdown,
+    errorText: piResult.errorMessage,
     card,
     followUps,
   };
@@ -221,10 +272,11 @@ export async function runAgentQuickSkill(skillId: string) {
     distill_principle: "/沉淀",
   };
   const prompt = skillPromptMap[skillId] ?? `/${skillId}`;
-  const piResult = await piAgentRuntime.runPrompt(prompt, {
+  const turn = await runStreamingAgentTurn(prompt, {
     lang: wb.currentLang,
     intentOverride: "ask",
   });
+  if (!turn) return;
 
   const followUps: AgentActionChip[] = [];
   if (skillId === "audit_project") {
@@ -280,7 +332,7 @@ export async function runAgentQuickSkill(skillId: string) {
     }
   }
 
-  pushAgentMessage(buildAgentMessageFromPiResult(piResult, followUps));
+  finishStreamingAgentTurn(turn, followUps);
 }
 
 export async function answerAgentQuestion(question: string) {
@@ -313,28 +365,27 @@ export async function answerAgentQuestion(question: string) {
   }
 
   const zh = wb.currentLang === "zh";
-  const piResult = await piAgentRuntime.runPrompt(question, {
+  const turn = await runStreamingAgentTurn(question, {
     lang: wb.currentLang,
     intentOverride: "ask",
   });
+  if (!turn) return;
 
-  pushAgentMessage(
-    buildAgentMessageFromPiResult(piResult, [
-      {
-        kind: "exec_weave",
-        label: zh ? `织入 ${fileBaseName(wb.SNAP.active_file_path)}` : `Weave into ${fileBaseName(wb.SNAP.active_file_path)}`,
-        value: question,
-        accent: "gold",
-      },
-      {
-        kind: "save_to_source",
-        label: t("agent.saveToSource"),
-        value: question,
-        accent: "indigo",
-      },
-      { kind: "run_skill", label: zh ? "诊断待复核" : "Diagnose stale", value: "inspect_stale" },
-    ]),
-  );
+  finishStreamingAgentTurn(turn, [
+    {
+      kind: "exec_weave",
+      label: zh ? `织入 ${fileBaseName(wb.SNAP.active_file_path)}` : `Weave into ${fileBaseName(wb.SNAP.active_file_path)}`,
+      value: question,
+      accent: "gold",
+    },
+    {
+      kind: "save_to_source",
+      label: t("agent.saveToSource"),
+      value: question,
+      accent: "indigo",
+    },
+    { kind: "run_skill", label: zh ? "诊断待复核" : "Diagnose stale", value: "inspect_stale" },
+  ]);
 }
 
 export async function executeWhatIfBranch(msg: AgentChatMessage) {
@@ -408,30 +459,29 @@ export async function executeDistillPrincipleWrite(title: string, content: strin
 
 export async function executeSemanticWeaveToMarkdown(rawText: string) {
   if (!rawText.trim() || !wb.SNAP) return;
-  const piResult = await piAgentRuntime.runPrompt(rawText.trim(), {
+  const turn = await runStreamingAgentTurn(rawText.trim(), {
     lang: wb.currentLang,
     intentOverride: "weave",
   });
-  const writeDet = piResult.toolDetails.find((d) => d.details?.kind === "write_diff")?.details;
+  if (!turn) return;
+  const writeDet = turn.piResult.toolDetails.find((d) => d.details?.kind === "write_diff")?.details;
   const newNodeId = writeDet?.nodeId ?? "d-new";
   const filePath = writeDet?.filePath ?? wb.SNAP.active_file_path;
 
-  pushAgentMessage(
-    buildAgentMessageFromPiResult(piResult, [
-      {
-        kind: "focus_node",
-        label: wb.currentLang === "zh" ? `在画布定位 #${newNodeId}` : `Locate #${newNodeId}`,
-        value: newNodeId,
-        accent: "gold",
-      },
-      {
-        kind: "open_doc",
-        label: wb.currentLang === "zh" ? "查看文档" : "Open doc",
-        value: filePath,
-      },
-    ]),
-  );
-  showToast(`#${newNodeId} → ${fileBaseName(filePath)}`, "WEAVE");
+  finishStreamingAgentTurn(turn, [
+    {
+      kind: "focus_node",
+      label: wb.currentLang === "zh" ? `在画布定位 #${newNodeId}` : `Locate #${newNodeId}`,
+      value: newNodeId,
+      accent: "gold",
+    },
+    {
+      kind: "open_doc",
+      label: wb.currentLang === "zh" ? "查看文档" : "Open doc",
+      value: filePath,
+    },
+  ]);
+  if (writeDet) showToast(`#${newNodeId} → ${fileBaseName(filePath)}`, "WEAVE");
 }
 
 export function syncFollowSettingSelect() {

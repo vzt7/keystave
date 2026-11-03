@@ -1431,18 +1431,11 @@
       transform: translateY(0);
     }
   }
-  .ap-hijack-panel-top {
-    display: flex;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: 12px;
-  }
   .ap-hijack-panel-meta {
     display: flex;
     flex-direction: column;
     gap: 4px;
     min-width: 0;
-    flex: 1;
   }
   .ap-hijack-panel-name {
     display: inline-flex;
@@ -1465,13 +1458,26 @@
     font-size: 12px;
     color: #9696a3;
     line-height: 1.5;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
-  .ap-hijack-panel-top .ks-btn {
-    padding: 5px 12px;
+  .ap-hijack-cmd-row {
+    display: flex;
+    align-items: stretch;
+    gap: 8px;
+    min-width: 0;
+  }
+  .ap-hijack-cmd-row .ap-copy-btn {
+    height: 36px;
+    padding: 0 12px;
     font-size: 12px;
     gap: 6px;
     flex-shrink: 0;
-    align-self: flex-start;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
   }
   .ap-hijack-code-wrap {
     position: relative;
@@ -1481,18 +1487,26 @@
     overflow: hidden;
   }
   .ap-hijack-mcp-cmd {
-    display: block;
+    flex: 1 1 0%;
+    min-width: 0;
+    height: 36px;
+    display: flex;
+    align-items: center;
     font-family: var(--font-mono);
     font-size: 11.5px;
     color: #d4d4df;
     background: #060608;
     border: none;
     border-radius: 7px;
-    padding: 10px 14px;
+    padding: 0 12px;
     overflow-x: auto;
     white-space: nowrap;
-    scrollbar-width: thin;
-    line-height: 1.6;
+    scrollbar-width: none;
+    line-height: 1;
+    box-sizing: border-box;
+  }
+  .ap-hijack-mcp-cmd::-webkit-scrollbar {
+    display: none;
   }
   .ap-hijack-prompt-pre {
     margin: 0;

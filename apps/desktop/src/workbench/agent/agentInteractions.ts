@@ -43,25 +43,7 @@ import { piAgentRuntime } from "./agentRuntime.ts";
 import { setAgentSubView, triggerSimulatedExternalAgent } from "./agentSkills.ts";
 import type { AgentPanelSubView } from "./agentTypes.ts";
 
-export const KEYSTAVE_VAULT_PROMPT = `请帮我将当前工作区的 Keystave 知识库接入你的 MCP 工具中，并在接入后调用 MCP 工具读取当前项目上下文：
-
-1. 自动接入 Keystave MCP 服务（stdio 模式）：
-   请根据你所处的运行环境，自动执行对应的配置命令或写入配置文件（将 \`./my-vault\` 替换为包含 \`.keystave/\` 的当前工作区路径）：
-   - Claude Code: 运行 \`claude mcp add keystave -- ks mcp --vault ./my-vault\`
-   - DSH (DeepSeek Harness): 运行 \`dsh mcp add keystave -- ks mcp --vault ./my-vault\`
-   - OpenCode: 运行 \`opencode mcp add keystave -- ks mcp --vault ./my-vault\`
-   - Codex CLI: 使用 \`codex --mcp "ks mcp --vault ./my-vault"\`
-   - Cursor / Pi 等配置文件客户端: 在 \`.cursor/mcp.json\` 或 \`~/.pi/agent/mcp.json\` 中写入：
-     \`{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }\`
-
-2. 接入后立即可用的 MCP 工具（MCP 2026-07-28 协议）：
-   - \`keystave_overview\`: 获取当前项目全貌、节点统计与最近变更
-   - \`keystave_recall\`: 按关键词与时间切片 (\`as_of_time\`) 检索因果案例 (\`cases/*.md\`)、原则 (\`principles/*.md\`) 与随写 (\`sources/*.md\`)
-   - \`keystave_upsert\`: 新增或更新带显式方向与极性的因果节点与边 (\`causes\` / \`supports\` / \`depends_on\` / \`falsifies\` / \`supersedes\`)
-   - \`keystave_invalidate\`: 非破坏性证伪节点 (\`status = 'falsified'\`) 并自动将下游依赖级联标记为 \`stale\`
-   - \`keystave_branch_what_if\`: 在 SQLite 沙箱分支 (\`what-if/<slug>\`) 中进行平行推演，不改动主线 \`.md\` 文件
-
-现在请先检测当前目录的 \`.keystave/\` 路径，自动完成上述 MCP 接入，并调用 \`keystave_overview\` 向我汇报项目概况。`;
+export const KEYSTAVE_VAULT_PROMPT = `请将当前项目接入 Keystave MCP（命令：ks mcp --vault ./my-vault），并调用 keystave_overview 读取项目概况。`;
 
 export function initAgentPanelInteractions() {
   const drawerViewSegEl =

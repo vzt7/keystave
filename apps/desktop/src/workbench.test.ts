@@ -398,12 +398,12 @@ test("index.html HUD has the unified Preview/Canvas toggle, progressive Document
   assert.ok(html.includes('data-provider-preset="openai"'));
   assert.ok(html.includes('data-provider-preset="anthropic"'));
   assert.ok(html.includes('<span data-i18n="settings.tabWorkspace">通用</span>'));
-  assert.ok(html.includes('<span data-i18n="settings.tabMcp">MCP 接入 (推荐)</span>'));
+  assert.ok(html.includes('<span data-i18n="settings.tabMcp">MCP 接入</span>'));
   assert.ok(html.includes('<span data-i18n="settings.tabByok">内置模型 (BYOK)</span>'));
   assert.ok(
     html.indexOf('data-settings-tab="workspace"') < html.indexOf('data-settings-tab="mcp"') &&
       html.indexOf('data-settings-tab="mcp"') < html.indexOf('data-settings-tab="byok"'),
-    "Settings tabs must be ordered: 通用 -> MCP 接入 (推荐) -> 内置模型 (BYOK)",
+    "Settings tabs must be ordered: 通用 -> MCP 接入 -> 内置模型 (BYOK)",
   );
   assert.ok(
     html.indexOf('data-settings-pane="workspace"') < html.indexOf('data-settings-pane="mcp"') &&
@@ -7342,35 +7342,38 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   assert.ok(INDEX_HTML.includes('data-tool-tab="codex"'));
   assert.ok(INDEX_HTML.includes('data-tool-tab="pi"'));
 
-  // 2. Default active tab is prompt (without leading dot indicator), panel is active, and sliding tab pill exists
+  // 2. Default active tab is plain "Prompt" (no "(默认)" suffix or leading dot indicator), panel is active, and sliding tab pill exists
   assert.ok(INDEX_HTML.includes('<button type="button" class="ap-hijack-tab-btn active" data-tool-tab="prompt" role="tab" aria-selected="true">'));
+  assert.ok(INDEX_HTML.includes('<span data-i18n="agent.toolPrompt">Prompt</span>'));
+  assert.ok(!INDEX_HTML.includes('Prompt (默认)'));
   assert.ok(!INDEX_HTML.includes('class="ap-tab-dot"'));
   assert.ok(INDEX_HTML.includes('class="ap-hijack-tab-slider"'));
   assert.ok(INDEX_HTML.includes('<div class="ap-hijack-panel active" data-tool-panel="prompt" role="tabpanel">'));
 
-  // 3. New tools DSH (uppercase) and OpenCode panels exist with their copy targets
+  // 3. New tools DSH (uppercase) and OpenCode panels exist with their copy targets on the right of the command box
   assert.ok(INDEX_HTML.includes('<span>DSH</span>'));
   assert.ok(INDEX_HTML.includes('<span>DSH (DeepSeek Harness)</span>'));
   assert.ok(INDEX_HTML.includes('data-tool-panel="dsh"'));
   assert.ok(INDEX_HTML.includes('data-copy-mcp="dsh"'));
   assert.ok(INDEX_HTML.includes('data-tool-panel="opencode"'));
   assert.ok(INDEX_HTML.includes('data-copy-mcp="opencode"'));
+  assert.ok(INDEX_HTML.includes('class="ap-hijack-cmd-row"'));
 
-  // 4. Windsurf is strictly removed from markup and options
+  // 4. Windsurf and explicit MCP recommendation copy are strictly removed
   assert.ok(!INDEX_HTML.includes("Windsurf"));
+  assert.ok(!INDEX_HTML.includes("推荐使用外部 AI 工具"));
 
-  // 5. Default prompt is a direct conversational prompt for the agent to self-connect to MCP (not AGENTS.md)
+  // 5. Default prompt is a concise single-line conversational prompt for the agent to self-connect to MCP (not AGENTS.md)
   assert.ok(KEYSTAVE_VAULT_PROMPT.includes("ks mcp --vault ./my-vault"));
   assert.ok(KEYSTAVE_VAULT_PROMPT.includes("keystave_overview"));
-  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("keystave_recall"));
-  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("dsh mcp add keystave"));
-  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("opencode mcp add keystave"));
   assert.ok(!KEYSTAVE_VAULT_PROMPT.includes("AGENTS.md"));
+  assert.ok(!KEYSTAVE_VAULT_PROMPT.includes("\n"));
 
-  // 6. Generous lateral spacing, faded tabs border, and smooth tab active transition
+  // 6. Generous lateral spacing, equal-height cmd row, faded tabs border, and smooth tab active transition
   assert.ok(WORKBENCH_CSS.includes("padding: 28px clamp(24px, 5.5vw, 40px) 36px"));
   assert.ok(WORKBENCH_CSS.includes("border: 1px solid rgba(255, 255, 255, 0.045)"));
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-tab-slider"));
+  assert.ok(WORKBENCH_CSS.includes(".ap-hijack-cmd-row"));
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-tabs"));
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-panel"));
 

@@ -139,9 +139,13 @@
     background: transparent;
     transition: background 0.15s ease;
   }
+  .ks-sidebar:has(> .sidebar-resize-handle:hover),
+  .ks-workspace[data-sidebar-resizing="true"] .ks-sidebar {
+    border-right-color: rgba(255, 255, 255, 0.14);
+  }
   .sidebar-resize-handle:hover::after,
   .ks-workspace[data-sidebar-resizing="true"] .sidebar-resize-handle::after {
-    background: rgba(245, 166, 35, 0.65);
+    background: rgba(255, 255, 255, 0.14);
   }
 
   /* Dedicated Full-Height Sidebar Panels switched via .ks-ribbon [data-sidebar-tab] */

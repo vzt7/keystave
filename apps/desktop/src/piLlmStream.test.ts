@@ -207,7 +207,10 @@ function sseResponder(script: Array<Array<unknown>>) {
   return { requests, relayLlmStream };
 }
 
-function runtimeWith(relayLlmStream: KeystavePiHostAdapter["relayLlmStream"]) {
+function runtimeWith(
+  relayLlmStream: KeystavePiHostAdapter["relayLlmStream"],
+  vault: Partial<ReturnType<KeystavePiHostAdapter["getVaultContext"]>> = {},
+) {
   const runtime = new KeystavePiAgentRuntime({
     relayLlmStream,
     getVaultContext: () => ({
@@ -222,6 +225,7 @@ function runtimeWith(relayLlmStream: KeystavePiHostAdapter["relayLlmStream"]) {
       pinned_node_ids: [],
       nodes: [],
       edges: [],
+      ...vault,
     }),
     executeUpsert: async () => ({ node_id: "n", node_type: "note", file_path: "cases/a.md", markdown_line: "" }),
   });
@@ -280,4 +284,89 @@ test("a fresh branch session still sends the system prompt and tools", async () 
   await runtime.runPrompt("hi");
   assert.match(requests[0].body.messages[0].content, /Keystave/);
   assert.ok(requests[0].body.tools.length >= 5, "the five Keystave tools stay declared");
+});
+
+test("agent requests carry the canvas context the user is looking at", async () => {
+  const { requests, relayLlmStream } = sseResponder([[delta({ content: "ok" }), delta({}, "stop")]]);
+  const runtime = runtimeWith(relayLlmStream, {
+    focused_node_id: "#n-7",
+    scrubber_timestamp: "2026-05-01",
+    nodes: [
+      {
+        node_id: "n-7",
+        case_id: "a",
+        node_type: "decision",
+        layer: 3,
+        status: "stale",
+        event_time: "2026-04-02",
+        recorded_at: "2026-04-02",
+        invalidated_at: null,
+        entities: [],
+        branch_id: "main",
+        content: "继续追加投资",
+        line_number: 3,
+      },
+    ],
+  });
+  await runtime.runPrompt("这个决定还成立吗？");
+  const prompt: string = requests[0].body.messages[0].content;
+  assert.match(prompt, /<keystave_context>[\s\S]*Focused node: #n-7 \[decision, stale, @2026-04-02\] 继续追加投资/);
+  assert.match(prompt, /Time slice: 2026-05-01/);
+});
+
+/** Answers summary requests (no tools) with `summarize(body)` and agent turns with a long reply. */
+function conversationResponder(summarize: (body: any) => Array<unknown> | { status: number; body: unknown }) {
+  const agentRequests: any[] = [];
+  const summaryRequests: any[] = [];
+  const relayLlmStream: KeystavePiHostAdapter["relayLlmStream"] = async (_api, body: any, onData) => {
+    const isSummary = !body.tools;
+    (isSummary ? summaryRequests : agentRequests).push(body);
+    const reply = isSummary ? summarize(body) : [delta({ content: `答${agentRequests.length}：${"析".repeat(600)}` }), delta({}, "stop")];
+    if (!Array.isArray(reply)) return reply;
+    for (const chunk of reply) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      onData(JSON.stringify(chunk));
+    }
+    return { status: 200, body: null };
+  };
+  return { agentRequests, summaryRequests, relayLlmStream };
+}
+
+const requestText = (body: any) => body.messages.map((m: any) => (typeof m.content === "string" ? m.content : "")).join("\n");
+
+test("a long conversation is summarized, and the next summary only adds what aged out since", async () => {
+  let n = 0;
+  const { agentRequests, summaryRequests, relayLlmStream } = conversationResponder(() => [
+    delta({ content: `SUMMARY-${++n}` }),
+    delta({}, "stop"),
+  ]);
+  const runtime = runtimeWith(relayLlmStream);
+  runtime.setEndpointConfig({ contextWindow: 2000 });
+
+  for (const q of ["问题一", "问题二", "问题三"]) await runtime.runPrompt(q);
+  assert.equal(summaryRequests.length, 0, "short conversations are sent whole");
+
+  await runtime.runPrompt("问题四");
+  assert.equal(summaryRequests.length, 1);
+  assert.match(requestText(summaryRequests[0]), /问题一/);
+  const fourth = requestText(agentRequests[3]);
+  assert.match(fourth, /\[Summary of the earlier conversation\]\nSUMMARY-1/);
+  assert.doesNotMatch(fourth, /问题一/, "summarized turns leave the request");
+  assert.match(fourth, /问题三[\s\S]*问题四/, "the recent turns stay verbatim");
+
+  await runtime.runPrompt("问题五");
+  assert.equal(summaryRequests.length, 2);
+  const incremental = requestText(summaryRequests[1]);
+  assert.match(incremental, /SUMMARY-1/, "builds on the previous summary");
+  assert.doesNotMatch(incremental, /问题一/, "already summarized turns are not sent again");
+  assert.match(requestText(agentRequests[4]), /SUMMARY-2/);
+});
+
+test("a failed summary request leaves a gap note and the turn still runs", async () => {
+  const { agentRequests, relayLlmStream } = conversationResponder(() => ({ status: 500, body: "boom" }));
+  const runtime = runtimeWith(relayLlmStream);
+  runtime.setEndpointConfig({ contextWindow: 2000 });
+  for (const q of ["一", "二", "三", "四"]) await runtime.runPrompt(q);
+  assert.equal(agentRequests.length, 4);
+  assert.match(requestText(agentRequests[3]), /earlier messages were left out/);
 });

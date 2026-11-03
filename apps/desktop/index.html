@@ -803,55 +803,57 @@
               </select>
             </div>
           </div>
-          <div class="ks-mcp-intro">
-            <span class="ks-mcp-intro-title" data-i18n="settings.mcpSection">连接你正在使用的 AI 工具（推荐）</span>
-            <span class="ks-mcp-intro-desc" data-i18n="settings.mcpDesc">无需在应用内重复填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目文档。</span>
-          </div>
-          <div class="ks-mcp-row">
-            <div class="ks-mcp-row-head">
-              <div class="ks-mcp-meta">
-                <span class="ks-mcp-name">Claude Code</span>
-                <span class="ks-mcp-hint" data-i18n="settings.mcpHintClaude">在终端运行以下命令完成连接</span>
+          <div class="ks-settings-group" id="settings-mcp-connect-group">
+            <div class="ks-settings-group-head">
+              <span class="ks-settings-group-title" data-i18n="settings.mcpSection">连接你正在使用的 AI 工具（推荐）</span>
+              <span class="ks-settings-group-desc" data-i18n="settings.mcpDesc">无需在应用内重复填写 API Key，复制下方命令或配置即可让外部 AI 助手直接读写当前项目文档。</span>
+            </div>
+            <div class="ks-mcp-row">
+              <div class="ks-mcp-row-head">
+                <div class="ks-mcp-meta">
+                  <span class="ks-mcp-name">Claude Code</span>
+                  <span class="ks-mcp-hint" data-i18n="settings.mcpHintClaude">在终端运行以下命令完成连接</span>
+                </div>
+                <span class="ks-mcp-actions">
+                  <button type="button" class="ks-btn" data-copy-mcp="claude_code"><span data-i18n="agent.copyCmd">复制配置</span></button>
+                </span>
               </div>
-              <span class="ks-mcp-actions">
-                <button type="button" class="ks-btn" data-copy-mcp="claude_code"><span data-i18n="agent.copyCmd">复制配置</span></button>
-              </span>
+              <code class="ks-mcp-code">claude mcp add keystave -- ks mcp --vault ./my-vault</code>
             </div>
-            <code class="ks-mcp-code">claude mcp add keystave -- ks mcp --vault ./my-vault</code>
-          </div>
-          <div class="ks-mcp-row">
-            <div class="ks-mcp-row-head">
-              <div class="ks-mcp-meta">
-                <span class="ks-mcp-name">Cursor / Windsurf</span>
-                <span class="ks-mcp-hint" data-i18n="settings.mcpHintCursor">粘贴到 Cursor 或 Windsurf 的 mcp.json 配置文件中</span>
+            <div class="ks-mcp-row">
+              <div class="ks-mcp-row-head">
+                <div class="ks-mcp-meta">
+                  <span class="ks-mcp-name">Cursor / Windsurf</span>
+                  <span class="ks-mcp-hint" data-i18n="settings.mcpHintCursor">粘贴到 Cursor 或 Windsurf 的 mcp.json 配置文件中</span>
+                </div>
+                <span class="ks-mcp-actions">
+                  <button type="button" class="ks-btn" data-copy-mcp="cursor"><span data-i18n="agent.copyCmd">复制配置</span></button>
+                </span>
               </div>
-              <span class="ks-mcp-actions">
-                <button type="button" class="ks-btn" data-copy-mcp="cursor"><span data-i18n="agent.copyCmd">复制配置</span></button>
-              </span>
+              <code class="ks-mcp-code">{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }</code>
             </div>
-            <code class="ks-mcp-code">{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }</code>
-          </div>
-          <div class="ks-mcp-row">
-            <div class="ks-mcp-row-head">
-              <div class="ks-mcp-meta">
-                <span class="ks-mcp-name">Codex CLI</span>
-                <span class="ks-mcp-hint" data-i18n="settings.mcpHintCodex">在终端启动 Codex CLI 时附加此参数</span>
+            <div class="ks-mcp-row">
+              <div class="ks-mcp-row-head">
+                <div class="ks-mcp-meta">
+                  <span class="ks-mcp-name">Codex CLI</span>
+                  <span class="ks-mcp-hint" data-i18n="settings.mcpHintCodex">在终端启动 Codex CLI 时附加此参数</span>
+                </div>
+                <span class="ks-mcp-actions">
+                  <button type="button" class="ks-btn" data-copy-mcp="codex"><span data-i18n="agent.copyCmd">复制配置</span></button>
+                </span>
               </div>
-              <span class="ks-mcp-actions">
-                <button type="button" class="ks-btn" data-copy-mcp="codex"><span data-i18n="agent.copyCmd">复制配置</span></button>
-              </span>
+              <code class="ks-mcp-code">codex --mcp "ks mcp --vault ./my-vault"</code>
             </div>
-            <code class="ks-mcp-code">codex --mcp "ks mcp --vault ./my-vault"</code>
-          </div>
-          <div class="ks-settings-row">
-            <div class="ks-settings-label-col">
-              <span class="ks-settings-title" data-i18n="settings.followLabel">画布视角自动跟随</span>
-              <span class="ks-settings-desc" data-i18n="settings.followDesc">当外部 AI 工具新增或修改节点时，画布自动平滑聚焦到最新改动位置</span>
+            <div class="ks-settings-row">
+              <div class="ks-settings-label-col">
+                <span class="ks-settings-title" data-i18n="settings.followLabel">画布视角自动跟随</span>
+                <span class="ks-settings-desc" data-i18n="settings.followDesc">当外部 AI 工具新增或修改节点时，画布自动平滑聚焦到最新改动位置</span>
+              </div>
+              <select id="settings-follow-select">
+                <option value="on" data-i18n="settings.followOn">开启</option>
+                <option value="off" data-i18n="settings.followOff">关闭</option>
+              </select>
             </div>
-            <select id="settings-follow-select">
-              <option value="on" data-i18n="settings.followOn">开启</option>
-              <option value="off" data-i18n="settings.followOff">关闭</option>
-            </select>
           </div>
         </div>
 
@@ -1012,17 +1014,15 @@
               <span data-i18n="settings.byokTargetFile">所有设置与密钥仅保存在本机，不会上传云端</span>
               <code id="byok-target-file-code" class="ks-sr-only">.keystave/config.toml</code>
             </span>
-            <button type="button" class="ks-btn cmdk-trigger" id="settings-byok-save-btn"><span id="settings-byok-save-label" data-i18n="settings.byokSaveBtn">保存设置</span></button>
+            <button type="button" class="ks-modal-submit-btn" id="settings-byok-save-btn"><span id="settings-byok-save-label" data-i18n="settings.byokSaveBtn">保存设置</span></button>
           </div>
         </div>
 
         <!-- Pane 4: Bundled plugin registry -->
         <div class="ks-settings-pane ks-settings-section" id="settings-plugins-section" data-slot="tabs-content" data-settings-pane="plugins" data-plugin-manager="registry" hidden>
-          <div class="ks-byok-effective-strip ks-plugins-master-strip" id="plugins-master-strip">
-            <div class="ks-plugins-master-info">
-              <span class="ks-plugins-master-title" data-i18n="settings.pluginsTitle">内置插件</span>
-              <span class="ks-plugins-master-desc" data-i18n="settings.pluginsDesc">随应用打包的扩展模块，可按需启用或停用，并调整各自参数。</span>
-            </div>
+          <div class="ks-settings-group-head" id="plugins-master-strip">
+            <span class="ks-settings-group-title" data-i18n="settings.pluginsTitle">内置插件</span>
+            <span class="ks-settings-group-desc" data-i18n="settings.pluginsDesc">随应用打包的扩展模块，可按需启用或停用，并调整各自参数。</span>
           </div>
 
           <div class="ks-plugins-registry-list" id="settings-plugins-list"></div>
@@ -1045,8 +1045,22 @@
           <svg class="ks-svg-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
         </button>
       </div>
+      <div class="ks-form-row">
+        <label class="ks-form-field">
+          <span data-i18n="modal.projName">项目名称</span>
+          <input type="text" id="new-proj-name" placeholder="例如：2026 个人万象主库与人生复盘" value="2026 个人万象主库与人生复盘" required />
+        </label>
+        <label class="ks-form-field">
+          <span data-i18n="modal.projId">项目标识</span>
+          <input type="text" id="new-proj-id" placeholder="e.g. proj-2026-life-panorama" value="proj-2026-life-panorama" spellcheck="false" autocomplete="off" required />
+        </label>
+      </div>
+      <label class="ks-form-field">
+        <span data-i18n="modal.projDesc">项目简介</span>
+        <input type="text" id="new-proj-desc" placeholder="例如：不设限记录个人经历的所有重要事件、思考、关系与决策，沉淀长期经验准则" value="不设限记录个人经历的所有重要事件、思考、关系与决策，沉淀长期经验准则" />
+      </label>
       <div class="ks-form-field">
-        <span data-i18n="modal.projMode">适用场景（按主题分类选择思维脉络，通用场景支持混用全部标签与自由衍生）</span>
+        <span data-i18n="modal.projMode">适用场景</span>
         <div class="ks-proj-theme-tabs" id="new-proj-theme-tabs" role="tablist" aria-label="适用场景主题分类">
           <span class="ks-proj-theme-slider" aria-hidden="true"></span>
           <button type="button" class="ks-proj-theme-tab active" role="tab" aria-selected="true" data-proj-theme-tab="universal">
@@ -1256,37 +1270,25 @@
         </select>
       </div>
       <div class="ks-form-field" id="new-proj-import-md-field">
-        <span data-i18n="modal.projImportMdLabel">批量导入文件或目录（可选 · 支持多个 .md、文件夹及图片等附件兼容）</span>
+        <span data-i18n="modal.projImportMdLabel">导入已有文件（可选）</span>
         <div class="ks-import-md-bar" id="new-proj-import-md-zone" data-batch-import="files-and-directory" data-asset-compat="md,image,document,data,binary">
           <input type="file" id="new-proj-import-md-input" class="ks-sr-only" accept=".md,.markdown,.txt,.png,.jpg,.jpeg,.webp,.svg,.pdf,.csv,.json,text/markdown,text/plain,*/*" multiple tabindex="-1" aria-hidden="true" />
           <input type="file" id="new-proj-import-dir-input" class="ks-sr-only" webkitdirectory directory multiple tabindex="-1" aria-hidden="true" />
           <button type="button" class="ks-btn ks-import-md-btn" id="new-proj-import-md-btn">
             <svg class="ks-svg-icon" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>
-            <span data-i18n="modal.projImportMdBtn">选择多个文件</span>
+            <span data-i18n="modal.projImportMdBtn">选择文件</span>
           </button>
           <button type="button" class="ks-btn ks-import-md-btn" id="new-proj-import-dir-btn">
             <svg class="ks-svg-icon" width="13.5" height="13.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.5A2.5 2.5 0 0 1 5.5 4h3.8a2 2 0 0 1 1.6.8l1.2 1.6a1 1 0 0 0 .8.4h5.6A2.5 2.5 0 0 1 21 9.3v8.2a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-11Z"/></svg>
-            <span data-i18n="modal.projImportDirBtn">选择目录导入</span>
+            <span data-i18n="modal.projImportDirBtn">选择文件夹</span>
           </button>
-          <span class="ks-import-md-status" id="new-proj-import-md-status" data-i18n="modal.projImportMdEmpty">支持拖拽或选择多个 .md 文件 / 整个目录导入，应用内将使用 AI 自动转化为结构化卷宗（并兼容图片等非 MD 附件）</span>
+          <span class="ks-import-md-status" id="new-proj-import-md-status" data-i18n="modal.projImportMdEmpty">拖入 .md 文件、文件夹或图片等附件，源笔记会由 AI 转为结构化卷宗</span>
           <button type="button" class="ks-btn ks-import-md-clear-btn" id="new-proj-import-md-clear-btn" hidden>
             <span data-i18n="modal.projImportMdClear">清除</span>
           </button>
         </div>
         <div class="ks-import-file-list" id="new-proj-import-file-list" hidden></div>
       </div>
-      <label class="ks-form-field">
-        <span data-i18n="modal.projName">项目名称</span>
-        <input type="text" id="new-proj-name" placeholder="例如：2026 个人万象主库与人生复盘" value="2026 个人万象主库与人生复盘" required />
-      </label>
-      <label class="ks-form-field">
-        <span data-i18n="modal.projId">项目标识</span>
-        <input type="text" id="new-proj-id" placeholder="e.g. proj-2026-life-panorama" value="proj-2026-life-panorama" required />
-      </label>
-      <label class="ks-form-field">
-        <span data-i18n="modal.projDesc">项目简介</span>
-        <input type="text" id="new-proj-desc" placeholder="例如：不设限记录个人经历的所有重要事件、思考、关系与决策，沉淀长期经验准则" value="不设限记录个人经历的所有重要事件、思考、关系与决策，沉淀长期经验准则" />
-      </label>
       <div class="ks-modal-footer">
         <button type="button" class="ks-modal-cancel-btn" id="cancel-project-modal-btn"><span data-i18n="modal.cancelBtn">取消</span></button>
         <button type="submit" class="ks-modal-submit-btn"><span data-i18n="modal.createBtn">创建并进入项目</span></button>

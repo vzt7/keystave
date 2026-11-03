@@ -1,5 +1,5 @@
 import { resetCameraViewAndFit } from "../canvas/cameraFocus.ts";
-import { showToast } from "../core/dom.ts";
+import { escapeHtml, showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -101,26 +101,20 @@ export function wireCreateProjectModal(): void {
     if (importFileListEl) {
       const curMode = newProjModeSelect?.value || "universal_core";
       const plan = planBatchProjectImport(pendingBatchImportFiles, curMode);
+      const fileRow = (label: string, badgeClass: string, badgeKey: string) =>
+        `<div class="ks-import-file-row"><span class="ks-import-file-path">${escapeHtml(label)}</span><span class="ks-file-badge ${badgeClass}">${escapeHtml(t(badgeKey))}</span></div>`;
       const rows: string[] = [];
       for (const s of plan.sourceFiles) {
-        rows.push(
-          `<div class="ks-import-file-row"><span>${s.relPath} → cases/${s.slug}.md</span><span class="ks-file-badge is-source">源文件 · AI 自动转化</span></div>`,
-        );
+        rows.push(fileRow(`${s.relPath} → cases/${s.slug}.md`, "is-source", "modal.projImportBadgeSource"));
       }
       for (const c of plan.caseFiles.filter((x) => !x.aiConverted)) {
-        rows.push(
-          `<div class="ks-import-file-row"><span>${c.relPath}</span><span class="ks-file-badge is-case">结构化卷宗</span></div>`,
-        );
+        rows.push(fileRow(c.relPath, "is-case", "modal.projImportBadgeCase"));
       }
       for (const p of plan.principleFiles) {
-        rows.push(
-          `<div class="ks-import-file-row"><span>${p.relPath}</span><span class="ks-file-badge is-case">经验准则</span></div>`,
-        );
+        rows.push(fileRow(p.relPath, "is-case", "modal.projImportBadgePrinciple"));
       }
       for (const a of plan.assetFiles) {
-        rows.push(
-          `<div class="ks-import-file-row"><span>${a.relPath} (${a.mimeType})</span><span class="ks-file-badge is-asset">非MD资源兼容</span></div>`,
-        );
+        rows.push(fileRow(`${a.relPath} (${a.mimeType})`, "is-asset", "modal.projImportBadgeAsset"));
       }
       importFileListEl.innerHTML = rows.join("");
       importFileListEl.hidden = rows.length === 0;

@@ -188,7 +188,7 @@
     background-size: 12px 12px;
     color: #f4f4f8;
     border: 1px solid #1e1e26;
-    border-radius: 6px;
+    border-radius: 8px;
     padding: 6.5px 30px 6.5px 11px;
     font-size: 12.5px;
     font-family: var(--font-sans);
@@ -211,6 +211,15 @@
     font-size: 12px;
     font-weight: 500;
     color: #9696a3;
+  }
+  .ks-form-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+    gap: 12px;
+  }
+  #new-proj-id {
+    font-family: var(--font-mono);
+    font-size: 12.5px;
   }
   .ks-form-field-head {
     display: flex;
@@ -343,7 +352,7 @@
   .ks-settings-row .ks-custom-select .ks-custom-select-btn {
     background: #060608;
     border: 1px solid #1e1e26;
-    border-radius: 7px;
+    border-radius: 8px;
     padding: 7px 11px;
     font-size: 12.5px;
     gap: 10px;
@@ -666,7 +675,11 @@
     transition: opacity 0.18s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   }
   #create-project-modal .ks-modal-card {
-    width: min(700px, 94vw);
+    width: min(680px, 94vw);
+    max-height: 88vh;
+    overflow-y: auto;
+    padding: 22px 28px 20px;
+    gap: 16px;
   }
   .ks-proj-theme-tabs {
     position: relative;
@@ -674,10 +687,10 @@
     grid-template-columns: repeat(4, minmax(0, 1fr));
     align-items: center;
     background: #060608;
-    border: 1px solid #1e1e26;
+    border: 1px solid #1c1c23;
     border-radius: 8px;
     padding: 3px;
-    margin-bottom: 4px;
+    margin-bottom: 2px;
     isolation: isolate;
   }
   .ks-proj-theme-slider {
@@ -687,9 +700,9 @@
     left: 3px;
     width: calc((100% - 6px) / 4);
     border-radius: 6px;
-    background: #15151d;
-    border: 1px solid #2e2e3a;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.48);
+    background: #14141a;
+    border: 1px solid #282833;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
     transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
     pointer-events: none;
     z-index: 0;
@@ -709,14 +722,14 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 5px;
-    padding: 6.5px 10px;
+    gap: 6px;
+    padding: 7px 12px;
     border: none;
     border-radius: 6px;
     background: transparent;
     color: #9696a3;
     font-family: var(--font-sans);
-    font-size: 12px;
+    font-size: 12.5px;
     font-weight: 500;
     cursor: pointer;
     white-space: nowrap;
@@ -726,19 +739,11 @@
     color: #d4d4df;
   }
   .ks-proj-theme-tab.active {
-    color: #faf9f5;
+    color: #f4f4f8;
     font-weight: 600;
   }
   .ks-proj-theme-tab-icon {
-    color: #71717a;
     flex-shrink: 0;
-    transition: color 0.16s ease;
-  }
-  .ks-proj-theme-tab:hover .ks-proj-theme-tab-icon {
-    color: #a1a1aa;
-  }
-  .ks-proj-theme-tab.active .ks-proj-theme-tab-icon {
-    color: #10b981;
   }
   .ks-proj-mode-grid {
     display: grid;
@@ -755,11 +760,11 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 6px;
-    padding: 10px 11px;
+    gap: 5px;
+    padding: 10px 12px;
     border-radius: 8px;
-    border: 1px solid #22222b;
-    background: #0c0c10;
+    border: 1px solid #1e1e26;
+    background: transparent;
     color: #d4d4df;
     text-align: left;
     cursor: pointer;
@@ -770,18 +775,16 @@
       transform 0.14s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .ks-proj-mode-card:hover {
-    background: #121218;
+    background: #0e0e13;
     border-color: #30303d;
   }
   .ks-proj-mode-card:active {
     transform: scale(0.99);
   }
   .ks-proj-mode-card.active {
-    background: #15151d;
-    border-color: #46443e;
-    box-shadow:
-      0 6px 18px rgba(0, 0, 0, 0.42),
-      inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    background: #14141a;
+    border-color: #4a4a5a;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   }
   .ks-proj-mode-card-head {
     display: flex;
@@ -797,7 +800,7 @@
     min-width: 0;
   }
   .ks-proj-mode-card .ks-proj-mode-icon {
-    color: #71717a;
+    color: #70707c;
     flex-shrink: 0;
     transition: color 0.16s ease;
   }
@@ -818,11 +821,7 @@
   .ks-proj-mode-entity-pill {
     font-family: var(--font-mono);
     font-size: 10.5px;
-    color: #38bdf8;
-    background: rgba(56, 189, 248, 0.08);
-    border: 1px solid rgba(56, 189, 248, 0.22);
-    border-radius: 4px;
-    padding: 1px 5.5px;
+    color: #70707c;
     white-space: nowrap;
     flex-shrink: 0;
   }
@@ -839,23 +838,19 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 3px;
-    margin-top: 2px;
-    padding-top: 6px;
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
+    gap: 2px 6px;
+    margin-top: 1px;
   }
   .ks-mode-tag-pill {
     display: inline-flex;
     align-items: center;
-    gap: 3.5px;
-    padding: 1px 5px;
-    border-radius: 4px;
-    border: 1px solid #262522;
-    background: #141413;
-    font-family: var(--font-mono);
-    font-size: 10.5px;
-    color: #d4d2ca;
-    line-height: 1.35;
+    gap: 4px;
+    font-size: 11px;
+    color: #9696a3;
+    line-height: 1.4;
+  }
+  .ks-proj-mode-card.active .ks-mode-tag-pill {
+    color: #d4d4df;
   }
   .ks-mode-tag-pill::before {
     content: "";
@@ -883,54 +878,48 @@
   .ks-mode-chain-arrow {
     font-family: var(--font-mono);
     font-size: 10px;
-    color: #52525b;
+    color: #3f3f4a;
     user-select: none;
   }
   .ks-import-md-bar {
     display: flex;
     align-items: center;
     gap: 8px;
-    padding: 7px 10px;
+    padding: 6px 8px;
     border-radius: 8px;
-    border: 1px dashed #2e2e3a;
-    background: #0c0c10;
+    border: 1px dashed #26262f;
+    background: transparent;
     transition: border-color 0.16s ease, background 0.16s ease;
   }
-  .ks-import-md-bar.has-files,
-  .ks-import-md-bar.drag-over {
+  .ks-import-md-bar.has-files {
     border-style: solid;
-    border-color: rgba(16, 185, 129, 0.45);
-    background: rgba(16, 185, 129, 0.05);
+    border-color: #1e1e26;
+  }
+  .ks-import-md-bar.drag-over {
+    border-color: #4a4a5a;
+    background: #0e0e13;
   }
   .ks-import-md-btn {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     padding: 4.5px 9px;
-    font-size: 11.5px;
+    font-size: 12px;
     font-weight: 500;
     border-radius: 6px;
-    border: 1px solid #2b2b36;
-    background: #16161e;
-    color: #f4f4f8;
     flex-shrink: 0;
-  }
-  .ks-import-md-btn:hover {
-    background: #1f1f2a;
-    border-color: #3d3d4d;
   }
   .ks-import-md-status {
     flex: 1;
     min-width: 0;
-    font-size: 11.5px;
-    color: #9696a3;
+    font-size: 12px;
+    color: #70707c;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .ks-import-md-bar.has-files .ks-import-md-status {
-    color: #a7f3d0;
-    font-family: var(--font-mono);
+    color: #d4d4df;
   }
   .ks-import-md-clear-btn {
     padding: 3px 7px;
@@ -988,6 +977,28 @@
     background: #121218;
     border: 1px solid #1e1e26;
   }
+  .ks-import-file-list[hidden],
+  .ks-import-md-clear-btn[hidden] {
+    display: none;
+  }
+  .ks-import-file-list {
+    padding: 4px 0;
+    border-color: #1c1c23;
+    background: transparent;
+    gap: 0;
+  }
+  .ks-import-file-list .ks-import-file-row {
+    padding: 4px 10px;
+    border: none;
+    border-radius: 0;
+    background: transparent;
+  }
+  .ks-import-file-path {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   .ks-file-badge {
     font-size: 10px;
     padding: 1px 5px;
@@ -1016,6 +1027,34 @@
     color: #f59e0b;
     border-color: rgba(245, 158, 11, 0.32);
     background: rgba(245, 158, 11, 0.1);
+  }
+  .ks-import-file-list .ks-file-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: #9696a3;
+    font-family: var(--font-sans);
+    font-size: 11px;
+  }
+  .ks-import-file-list .ks-file-badge::before {
+    content: "";
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: #6c6a64;
+    flex-shrink: 0;
+  }
+  .ks-import-file-list .ks-file-badge.is-source::before {
+    background: #818cf8;
+  }
+  .ks-import-file-list .ks-file-badge.is-case::before {
+    background: #38bdf8;
+  }
+  .ks-import-file-list .ks-file-badge.is-asset::before {
+    background: #a78bfa;
   }
   .ks-ai-convert-warning {
     padding: 8px 11px;
@@ -1960,45 +1999,20 @@
     border-top: 1px solid #262522;
     cursor: default;
   }
-  .ks-plugins-master-strip {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 14px;
-    padding: 12px 14px;
-    border: 1px solid #262522;
-    border-radius: 8px;
-    background: #141413;
-    margin-bottom: 12px;
-  }
-  .ks-plugins-master-info {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    min-width: 0;
-  }
-  .ks-plugins-master-title {
-    font-size: 13px;
-    font-weight: 600;
-    color: #faf9f5;
-  }
-  .ks-plugins-master-desc {
-    font-size: 12px;
-    color: #a8a49c;
-  }
   .ks-plugins-registry-list {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    border-top: 1px solid #1c1c23;
   }
   .ks-plugin-card {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    padding: 11px 14px;
-    border: 1px solid #262522;
-    border-radius: 8px;
-    background: #141413;
+    padding: 13px 2px;
+    border-bottom: 1px solid #1c1c23;
+  }
+  .ks-plugin-card:last-child {
+    border-bottom: none;
   }
   .ks-plugin-card-head {
     display: flex;
@@ -2014,14 +2028,14 @@
     min-width: 0;
   }
   .ks-plugin-card-name {
-    font-size: 13px;
-    font-weight: 600;
-    color: #faf9f5;
+    font-size: 13.5px;
+    font-weight: 550;
+    color: #f4f4f8;
   }
   .ks-plugin-card-id {
     font-family: var(--font-mono);
     font-size: 11px;
-    color: #78756e;
+    color: #70707c;
   }
   .ks-plugin-tier-badge {
     display: inline-flex;
@@ -2029,11 +2043,10 @@
     gap: 4px;
     font-family: var(--font-mono);
     font-size: 10.5px;
-    padding: 1.5px 6px;
+    padding: 1px 6px;
     border-radius: 4px;
-    border: 1px solid #262522;
-    background: #0d0d0c;
-    color: #a8a49c;
+    border: 1px solid #22222b;
+    color: #9696a3;
   }
   .ks-plugin-card-actions {
     display: flex;
@@ -2043,8 +2056,44 @@
   }
   .ks-plugin-card-desc {
     font-size: 12px;
-    color: #a8a49c;
-    line-height: 1.45;
+    color: #9696a3;
+    line-height: 1.5;
+  }
+  .ks-plugin-card-settings {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    margin-top: 2px;
+  }
+  .ks-plugin-setting-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: #d4d4df;
+  }
+  .ks-plugin-setting-item > input[type="text"],
+  .ks-plugin-setting-item > input[type="number"],
+  .ks-plugin-setting-item > select {
+    background: #060608;
+    color: #f4f4f8;
+    border: 1px solid #1e1e26;
+    border-radius: 6px;
+    padding: 4px 8px;
+    font-family: var(--font-mono);
+    font-size: 12px;
+    outline: none;
+  }
+  .ks-plugin-setting-item > input:focus,
+  .ks-plugin-setting-item > select:focus {
+    border-color: #30303d;
+  }
+  .ks-plugin-setting-text {
+    width: 128px;
+  }
+  .ks-plugin-setting-number {
+    width: 72px;
   }
   .ks-plugin-card-slots {
     display: flex;
@@ -2055,12 +2104,13 @@
   }
   .ks-plugin-slot-pill {
     font-family: var(--font-mono);
-    font-size: 10px;
-    padding: 1px 6px;
-    border-radius: 4px;
-    border: 1px solid #262522;
-    background: #0d0d0c;
-    color: #78756e;
+    font-size: 10.5px;
+    color: #5c5c68;
+  }
+  .ks-plugin-slot-pill + .ks-plugin-slot-pill::before {
+    content: "·";
+    margin-right: 5px;
+    color: #3f3f4a;
   }
   .ks-plugin-card-error {
     font-family: var(--font-mono);
@@ -2410,30 +2460,20 @@
     flex-wrap: wrap;
     margin-top: 2px;
   }
-  .ks-mcp-runtime-strip {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 14px;
-    padding: 12px 14px;
-    border: 1px solid #262522;
-    border-radius: 8px;
-    background: #141413;
-    margin-bottom: 12px;
-  }
   .ks-mcp-runtime-info {
     display: flex;
+    flex: 1 1 320px;
     flex-direction: column;
-    gap: 3px;
+    gap: 3.5px;
     min-width: 0;
   }
   .ks-mcp-runtime-title {
-    font-size: 13px;
-    font-weight: 600;
-    color: #faf9f5;
+    font-size: 13.5px;
+    font-weight: 550;
+    color: #f4f4f8;
   }
   .ks-mcp-runtime-desc {
     font-size: 12px;
-    color: #a8a49c;
+    color: #9696a3;
     line-height: 1.45;
   }

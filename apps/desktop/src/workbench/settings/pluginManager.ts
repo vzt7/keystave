@@ -113,12 +113,12 @@ export function renderSettingsPluginsManager() {
                     );
                     return `<label class="ks-plugin-setting-item">
                       <span>${escapeHtml(fLabel)}</span>
-                      <input type="text" class="ks-input" style="width:128px;padding:2px 6px;" data-plugin-setting-plugin="${escapeHtml(def.id)}" data-plugin-setting-key="${escapeHtml(field.key)}" data-plugin-setting-type="string" value="${escapeHtml(String(curVal ?? field.default))}" ${ph ? `placeholder="${escapeHtml(ph)}"` : ""} />
+                      <input type="text" class="ks-input ks-plugin-setting-text" data-plugin-setting-plugin="${escapeHtml(def.id)}" data-plugin-setting-key="${escapeHtml(field.key)}" data-plugin-setting-type="string" value="${escapeHtml(String(curVal ?? field.default))}" ${ph ? `placeholder="${escapeHtml(ph)}"` : ""} />
                     </label>`;
                   }
                   return `<label class="ks-plugin-setting-item">
                     <span>${escapeHtml(fLabel)}</span>
-                    <input type="number" class="ks-input" style="width:68px;padding:2px 6px;" data-plugin-setting-plugin="${escapeHtml(def.id)}" data-plugin-setting-key="${escapeHtml(field.key)}" data-plugin-setting-type="number" value="${escapeHtml(String(curVal ?? field.default))}" ${typeof field.min === "number" ? `min="${field.min}"` : ""} ${typeof field.max === "number" ? `max="${field.max}"` : ""} ${typeof field.step === "number" ? `step="${field.step}"` : ""} />
+                    <input type="number" class="ks-input ks-plugin-setting-number" data-plugin-setting-plugin="${escapeHtml(def.id)}" data-plugin-setting-key="${escapeHtml(field.key)}" data-plugin-setting-type="number" value="${escapeHtml(String(curVal ?? field.default))}" ${typeof field.min === "number" ? `min="${field.min}"` : ""} ${typeof field.max === "number" ? `max="${field.max}"` : ""} ${typeof field.step === "number" ? `step="${field.step}"` : ""} />
                   </label>`;
                 })
                 .join("")}

@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::ast::{
-    parse_case_markdown, parse_principles_markdown, weave_invalidation_into_case_markdown,
-    weave_upsert_into_case_markdown, AstNode, CaseMetaPatch, UpsertNodeInput,
+    normalize_node_id, parse_case_markdown, parse_principles_markdown,
+    weave_invalidation_into_case_markdown, weave_upsert_into_case_markdown, AstNode, CaseMetaPatch,
+    UpsertNodeInput,
 };
 use crate::error::{KeystaveError, Result};
 use crate::graph::{
@@ -66,6 +67,43 @@ impl AgentSection {
             .find(|level| *level == raw)
             .unwrap_or(DEFAULT_AGENT_PERMISSION)
     }
+}
+
+/// An upsert rewrites an existing node's block whole, so a node sent without edges would lose the
+/// ones it has. Refuse that instead of dropping them silently.
+fn refuse_dropping_edges(existing_markdown: &str, nodes: &[UpsertNodeInput]) -> Result<()> {
+    let Ok(doc) = parse_case_markdown(existing_markdown) else {
+        return Ok(());
+    };
+    for node in nodes {
+        let lists_edges = [
+            &node.causes,
+            &node.supports,
+            &node.depends_on,
+            &node.links,
+            &node.falsifies,
+            &node.supersedes,
+        ]
+        .iter()
+        .any(|ids| !ids.is_empty());
+        if lists_edges {
+            continue;
+        }
+        let id = normalize_node_id(&node.id);
+        let existing_edges: usize = doc
+            .nodes
+            .iter()
+            .filter(|n| normalize_node_id(&n.id) == id)
+            .flat_map(|n| n.edge_groups.iter())
+            .map(|g| g.target_ids.len())
+            .sum();
+        if existing_edges > 0 {
+            return Err(KeystaveError::InvalidInput(format!(
+                "#{id} already exists with {existing_edges} edge(s); rewriting it without listing them would drop them. Repeat its edges, or edit its text in place."
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn default_agent_permission() -> String {
@@ -608,6 +646,11 @@ impl Vault {
         source_channel: &str,
     ) -> Result<UpsertCaseResponse> {
         let start = Instant::now();
+        let branch = req.branch_id.trim();
+        if !branch.is_empty() && branch != MAIN_BRANCH {
+            // A what-if branch lives only in SQLite: never weave its steps into mainline Markdown.
+            return self.upsert_into_what_if(req, branch, start);
+        }
         let case_file = self.root.join("cases").join(format!("{}.md", req.case_id));
         let rel_path = format!("cases/{}.md", req.case_id);
 
@@ -616,6 +659,9 @@ impl Vault {
         } else {
             None
         };
+        if let Some(raw) = previous_markdown.as_deref() {
+            refuse_dropping_edges(raw, &req.nodes)?;
+        }
 
         let mode_id = req
             .case_meta
@@ -821,6 +867,32 @@ impl Vault {
         let default_mode = self.config.vault.default_mode.clone();
         let mode_schema = self.get_mode_schema(&default_mode)?;
         self.db.branch_what_if(req, &mode_schema)
+    }
+
+    /// [`Self::upsert`] on a `what-if/*` branch: every node becomes a sandbox step (with all of
+    /// its edges). No Markdown is written, so there is no `mutation_log` entry either; the branch
+    /// is discarded or promoted as a whole.
+    fn upsert_into_what_if(
+        &mut self,
+        req: &UpsertCaseRequest,
+        branch: &str,
+        start: Instant,
+    ) -> Result<UpsertCaseResponse> {
+        let mut upserted_node_ids = Vec::with_capacity(req.nodes.len());
+        for node in &req.nodes {
+            upserted_node_ids.push(self.upsert_what_if_node(
+                branch,
+                Some(&req.case_id),
+                node.clone(),
+            )?);
+        }
+        Ok(UpsertCaseResponse {
+            case_id: req.case_id.clone(),
+            file_path: branch.to_string(),
+            upserted_node_ids,
+            mutation_id: String::new(),
+            sync_elapsed_micros: start.elapsed().as_micros(),
+        })
     }
 
     pub fn upsert_what_if_node(

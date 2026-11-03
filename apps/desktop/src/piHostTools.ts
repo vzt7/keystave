@@ -208,16 +208,6 @@ export async function hostUpsert(
     );
   }
 
-  for (const node of nodes) {
-    const existing = view.edges.filter((e) => cleanId(e.source_id) === node.id || cleanId(e.target_id) === node.id);
-    const listsEdges = EDGE_FIELDS.some((f) => node[f]?.length);
-    if (taken.has(node.id) && existing.length > 0 && !listsEdges) {
-      throw new Error(
-        `#${node.id} already exists with ${existing.length} edge(s); rewriting it without listing them would drop them. ` +
-          "Repeat its edges, or change its text with keystave_edit_document.",
-      );
-    }
-  }
   const caseId = params.case_id ?? caseOfActiveFile(view);
   if (!caseId) throw new Error("Pass case_id: no case document is open.");
   const result: any = await deps.callTool("keystave_upsert", {

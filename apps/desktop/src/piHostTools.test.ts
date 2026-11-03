@@ -70,17 +70,6 @@ test("upsert on main writes structured nodes into the open case", async () => {
   assert.equal(result.details.mutationId, "mut-1");
 });
 
-test("rewriting an existing node without its edges is refused instead of dropping them", async () => {
-  const { calls, deps } = fakeHost();
-  await assert.rejects(
-    hostUpsert(deps, { nodes: [{ id: "#d-401", node_type: "decision", content: "改写" }] }),
-    /already exists with 1 edge[\s\S]*keystave_edit_document/,
-  );
-  assert.equal(calls.length, 0);
-  await hostUpsert(deps, { nodes: [{ id: "d-401", node_type: "decision", content: "改写", causes: ["f-102"] }] });
-  assert.equal(calls[0].tool, "keystave_upsert");
-});
-
 test("on a what-if branch upsert writes sandbox steps and never mainline Markdown", async () => {
   const { calls, steps, deps } = fakeHost({ active_branch_id: "what-if/a" });
   const result = await hostUpsert(deps, {

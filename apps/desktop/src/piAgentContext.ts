@@ -181,3 +181,21 @@ export function renderTranscriptForSummary(messages: TranscriptMessage[]): strin
   }
   return lines.join("\n");
 }
+
+/**
+ * What a saved transcript keeps: no system messages (a restore uses the current prompt and
+ * tools), no tool `details` (UI-only payloads), and at most `maxMessages`, starting on a user turn.
+ */
+export function prepareTranscriptForSave(messages: TranscriptMessage[], maxMessages: number): TranscriptMessage[] {
+  const kept = messages
+    .filter((m) => m.role !== "system")
+    .map((m) => {
+      if (m.role !== "toolResult" || !("details" in m)) return m;
+      const { details: _details, ...rest } = m;
+      return rest;
+    });
+  if (kept.length <= maxMessages) return kept;
+  let start = kept.length - maxMessages;
+  while (start < kept.length && kept[start].role !== "user") start++;
+  return kept.slice(start);
+}

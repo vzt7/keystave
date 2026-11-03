@@ -83,6 +83,8 @@ export const I18N_EN: Record<string, string> = {
   "agent.emptyTip": "Type / for commands, @ to mention. Describing new progress records it into the current doc.",
   "agent.busy": "Still answering the previous message. Send again once it finishes.",
   "agent.streaming": "Answering",
+  "agent.sessionLoadFailed": "Could not read the conversation:",
+  "agent.sessionSaveFailed": "Could not save the conversation:",
   "agent.suggestStale": "{n} nodes need review — diagnose why",
   "agent.suggestSummary": "Summarize the core storyline",
   "agent.suggestWhatIf": "What if we took a different path at {id}?",

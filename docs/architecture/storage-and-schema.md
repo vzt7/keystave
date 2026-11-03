@@ -6,10 +6,11 @@ Each project occupies an isolated `<project_id>/` directory:
 
 ```text
 <workspace-root>/<project_id>/
-├── .gitignore                   # Ignores .keystave/graph.sqlite* and .keystave/config.toml
+├── .gitignore                   # Ignores .keystave/graph.sqlite*, .keystave/config.toml and .keystave/agent-sessions/
 ├── .keystave/
 │   ├── config.toml              # Optional BYOK fallback (`enabled`, `provider`, `model`, `models[]`, `base_url`, `api_key`), `[mcp] http_token` (desktop MCP-over-HTTP bearer token), default mode, theme (`[vault] default_theme`, written by `set_visual_theme` in the primary root), viewport
 │   ├── graph.sqlite             # Derived bi-temporal graph & FTS5 index (rebuildable via `ks rebuild`)
+│   ├── agent-sessions/          # Built-in assistant transcripts, `<percent-encoded branch id>.jsonl` (`main.jsonl`, `what-if%2F<slug>.jsonl`); carries its own `.gitignore` (`*`)
 │   ├── modes/*.yml              # `decision_os.yml`, `narrative_engine.yml`, `adr_architect.yml`
 │   └── themes/*.yml             # Canvas themes, schema 1 (`docs/modules/canvas-themes.md` §4); read from the primary root only, created empty by `Vault::init`
 ├── sources/*.md                 # Tier 1: Free-form notes/transcripts (excluded from canvas, cited via @source)
@@ -17,6 +18,7 @@ Each project occupies an isolated `<project_id>/` directory:
 └── principles/*.md              # Tier 3: Cross-case principles, lore, or guidelines
 ```
 
+- **Assistant transcripts** (`apps/desktop/src-tauri/src/agent_sessions.rs`) are local app state, not vault knowledge: one pi transcript message per JSONL line, saved after every turn by `agent_session_save` (atomic temp-file rename, at most 8 MB; the webview keeps the last ~400 messages, without system messages or tool `details`) and read once per branch and run by `agent_session_load`. They never feed `graph.sqlite`, `ks rebuild` ignores them, and deleting the folder only forgets conversations. The folder's own `.gitignore` keeps them out of git even in vaults whose root `.gitignore` predates it.
 - **Path contract**: UI displays `<active_project_id>/<rel_path>`; backend IPC (`rel_path`) accepts paths relative to the active project root (`cases/<slug>.md`, `sources/<slug>.md`, `principles/<slug>.md`).
 
 ---

@@ -69,6 +69,8 @@ export const I18N_ZH: Record<string, string> = {
   "agent.emptyTip": "输入 / 使用命令，@ 引用节点或文档；直接输入进展可自动记录到当前文档。",
   "agent.busy": "上一条还在回答中，请等它结束后再发送。",
   "agent.streaming": "正在回答",
+  "agent.sessionLoadFailed": "读取对话记录失败：",
+  "agent.sessionSaveFailed": "保存对话记录失败：",
   "agent.suggestStale": "{n} 个节点待复核，诊断原因",
   "agent.suggestSummary": "梳理当前项目的核心脉络",
   "agent.suggestWhatIf": "如果从 {id} 换一种方案会怎样？",

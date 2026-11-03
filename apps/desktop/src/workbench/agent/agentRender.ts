@@ -20,6 +20,7 @@ import {
 } from "./agentContext.ts";
 import { renderAgentMarkdown } from "./agentMarkdown.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
+import { buildFeedFromTranscript } from "./agentTranscriptFeed.ts";
 import { AGENT_SLASH_COMMANDS, type AgentActionChip, type AgentChatMessage } from "./agentTypes.ts";
 
 let agentLoadedProjectId = "";
@@ -56,10 +57,23 @@ export function syncAgentProjectScope() {
     wb.agentLockedNodeId = null;
     piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, activeBranch);
     bumpAgentFeed();
+    void restoreAgentFeed(wb.SNAP.active_project_id, activeBranch);
   } else if (agentLoadedBranchId !== activeBranch) {
     agentLoadedBranchId = activeBranch;
     piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, activeBranch);
   }
+}
+
+/**
+ * Shows the project's saved (or this run's) conversation after a project switch or a restart.
+ * Only into an empty feed of the same project: a turn started meanwhile owns the feed.
+ */
+async function restoreAgentFeed(projectId: string, branchId: string) {
+  const transcript = await piAgentRuntime.restoreSession(projectId, branchId);
+  if (agentLoadedProjectId !== projectId || wb.agentChatHistory.length > 0 || transcript.length === 0) return;
+  wb.agentChatHistory = buildFeedFromTranscript(transcript as Parameters<typeof buildFeedFromTranscript>[0]);
+  bumpAgentFeed();
+  renderAgentChatFeed(true);
 }
 
 export function renderAgentContextBar(force = false) {

@@ -7,6 +7,7 @@ import {
   estimateMessagesTokens,
   estimateTokens,
   findCompactionCut,
+  prepareTranscriptForSave,
   renderTranscriptForSummary,
   truncateOldToolResults,
 } from "./piAgentContext.ts";
@@ -144,4 +145,16 @@ test("the transcript rendered for summarizing names roles and tool calls", () =>
   assert.match(text, /Assistant called keystave_recall\(\{"query":"x"\}\)/);
   assert.match(text, /Tool keystave_recall: 召回 3 个节点/);
   assert.match(text, /Assistant: 答/);
+});
+
+test("a saved transcript drops system messages and tool details and keeps whole recent turns", () => {
+  const withDetails = { ...toolResult("c1", "召回"), details: { nodes: new Array(50).fill("n") } };
+  const messages = [system, user("一"), assistantCall("c1"), withDetails, assistantText("答一"), user("二"), assistantText("答二")];
+  const saved = prepareTranscriptForSave(messages as any[], 100);
+  assert.deepEqual(saved.map((m: any) => m.role), ["user", "assistant", "toolResult", "assistant", "user", "assistant"]);
+  assert.equal((saved[2] as any).details, undefined);
+  assert.equal((messages[3] as any).details.nodes.length, 50, "input is not mutated");
+
+  const capped = prepareTranscriptForSave(messages as any[], 3);
+  assert.deepEqual(capped.map((m: any) => (typeof m.content === "string" ? m.content : m.content[0].text)), ["二", "答二"]);
 });

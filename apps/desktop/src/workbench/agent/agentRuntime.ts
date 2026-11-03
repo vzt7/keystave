@@ -1,7 +1,12 @@
 // The pi-agent runtime instance and its workbench bridge.
-import { KeystavePiAgentRuntime, type PiLlmApi, type PiLlmStreamOutcome } from "../../piAgentRuntime.ts";
+import {
+  KeystavePiAgentRuntime,
+  type PiLlmApi,
+  type PiLlmStreamOutcome,
+  type PiSessionStore,
+} from "../../piAgentRuntime.ts";
 import { focusWhatIfScenarioOnCanvas } from "../canvas/cameraFocus.ts";
-import { findSnapNode } from "../core/dom.ts";
+import { findSnapNode, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc, getTauriChannelCtor, getTauriInvoke } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -69,10 +74,36 @@ function relayLlmStream(
   });
 }
 
+let sessionSaveFailing = false;
+
+/** Transcripts live host-side (`agent_session_load` / `agent_session_save`); failures toast once. */
+const sessionStore: PiSessionStore = {
+  load: async (projectId, branchId) => {
+    try {
+      return (await getTauriInvoke()!("agent_session_load", { projectId, branchId })) as Awaited<
+        ReturnType<PiSessionStore["load"]>
+      >;
+    } catch (err) {
+      showToast(`${t("agent.sessionLoadFailed")} ${String(err)}`, "AGENT");
+      return [];
+    }
+  },
+  save: async (projectId, branchId, messages) => {
+    try {
+      await getTauriInvoke()!("agent_session_save", { projectId, branchId, messages });
+      sessionSaveFailing = false;
+    } catch (err) {
+      if (!sessionSaveFailing) showToast(`${t("agent.sessionSaveFailed")} ${String(err)}`, "AGENT");
+      sessionSaveFailing = true;
+    }
+  },
+};
+
 // ── Pi Agent Runtime (`@earendil-works/pi-agent-core` + 5 Bi-Temporal Causal Tools) ──
 export const piAgentRuntime = new KeystavePiAgentRuntime({
   // Inside the desktop shell the host attaches the BYOK key; the browser preview has no relay.
   relayLlmStream: getTauriInvoke() && getTauriChannelCtor() ? relayLlmStream : undefined,
+  sessionStore: getTauriInvoke() ? sessionStore : undefined,
   getVaultContext: () => {
     const activeProj =
       wb.SNAP?.projects.find((p) => p.project_id === wb.SNAP?.active_project_id) ?? wb.SNAP?.projects[0];

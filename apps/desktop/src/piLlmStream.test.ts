@@ -370,3 +370,95 @@ test("a failed summary request leaves a gap note and the turn still runs", async
   assert.equal(agentRequests.length, 4);
   assert.match(requestText(agentRequests[3]), /earlier messages were left out/);
 });
+
+function memoryStore(initial: Record<string, any[]> = {}) {
+  const files = new Map(Object.entries(initial));
+  const saves: Array<{ key: string; messages: any[] }> = [];
+  const sessionStore: NonNullable<KeystavePiHostAdapter["sessionStore"]> = {
+    load: async (projectId, branchId) => structuredClone(files.get(`${projectId}::${branchId}`) ?? []),
+    save: async (projectId, branchId, messages) => {
+      const key = `${projectId}::${branchId}`;
+      files.set(key, structuredClone(messages));
+      saves.push({ key, messages: structuredClone(messages) });
+    },
+  };
+  return { files, saves, sessionStore };
+}
+
+function runtimeWithStore(relay: KeystavePiHostAdapter["relayLlmStream"], store: ReturnType<typeof memoryStore>) {
+  const runtime = runtimeWith(relay);
+  (runtime as any).adapter.sessionStore = store.sessionStore;
+  return runtime;
+}
+
+test("each finished turn is saved without system messages", async () => {
+  const { relayLlmStream } = sseResponder([[delta({ content: "答" }), delta({}, "stop")]]);
+  const store = memoryStore();
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.runPrompt("问");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const last = store.saves.at(-1)!;
+  assert.equal(last.key, "p::main");
+  assert.deepEqual(last.messages.map((m) => m.role), ["user", "assistant"]);
+});
+
+test("a restored transcript is replayed under the current system prompt", async () => {
+  const { requests, relayLlmStream } = sseResponder([[delta({ content: "继续" }), delta({}, "stop")]]);
+  const store = memoryStore({
+    "p::main": [
+      { role: "system", content: "an old prompt from a previous version" },
+      { role: "user", content: "上次的问题", timestamp: 1 },
+      { role: "assistant", content: [{ type: "text", text: "上次的回答" }], stopReason: "stop", timestamp: 2 },
+    ],
+  });
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  const restored = await runtime.restoreSession("p", "main");
+  assert.deepEqual(restored.map((m: any) => m.role), ["user", "assistant"]);
+
+  await runtime.runPrompt("接着说");
+  const sent = requests[0].body.messages;
+  assert.match(sent[0].content, /Keystave/);
+  assert.doesNotMatch(JSON.stringify(sent), /an old prompt/);
+  assert.deepEqual(sent.slice(1).map((m: any) => m.content), ["上次的问题", "上次的回答", "接着说"]);
+});
+
+test("a restore never overwrites a session already used in this run", async () => {
+  const { requests, relayLlmStream } = sseResponder([
+    [delta({ content: "一" }), delta({}, "stop")],
+    [delta({ content: "二" }), delta({}, "stop")],
+  ]);
+  const store = memoryStore();
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.runPrompt("先问");
+  store.files.set("p::main", [{ role: "user", content: "stale copy" }]);
+  await runtime.restoreSession("p", "main");
+  await runtime.runPrompt("再问");
+  assert.doesNotMatch(JSON.stringify(requests[1].body.messages), /stale copy/);
+});
+
+test("starting a new thread clears the saved transcript", async () => {
+  const { relayLlmStream } = sseResponder([[delta({ content: "答" }), delta({}, "stop")]]);
+  const store = memoryStore();
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.runPrompt("问");
+  runtime.resetActiveSession();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(store.files.get("p::main"), []);
+});
+
+test("a prompt sent while the saved transcript is loading waits for it instead of overwriting it", async () => {
+  const { requests, relayLlmStream } = sseResponder([[delta({ content: "好" }), delta({}, "stop")]]);
+  const store = memoryStore({ "p::main": [{ role: "user", content: "保存过的问题" }] });
+  const slowLoad = store.sessionStore.load;
+  store.sessionStore.load = async (...args) => {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return slowLoad(...args);
+  };
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  const restoring = runtime.restoreSession("p", "main");
+  await runtime.runPrompt("新问题");
+  await restoring;
+  assert.match(JSON.stringify(requests[0].body.messages), /保存过的问题/);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.match(JSON.stringify(store.files.get("p::main")), /保存过的问题[\s\S]*新问题/);
+});

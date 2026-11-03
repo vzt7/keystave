@@ -18,6 +18,7 @@ use tauri::{
 #[cfg(target_os = "macos")]
 use tauri::{LogicalPosition, TitleBarStyle};
 
+use crate::agent_sessions;
 use crate::brand_icon_bitmaps;
 use crate::byok_proxy::{self, ConnectionTest, LlmApi, RelayStreams, StreamOutcome};
 use crate::mcp_http::{self, McpHttpServer};
@@ -92,6 +93,8 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             dispatch_ipc,
             byok_proxy_stream,
             byok_proxy_cancel,
+            agent_session_load,
+            agent_session_save,
             byok_list_models,
             byok_test_connection,
             byok_catalog_models
@@ -247,6 +250,48 @@ async fn byok_proxy_stream(
     .await;
     streams.finish(&request_id);
     outcome
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// The active project's root, provided `project_id` is still the active project: a transcript
+/// saved after the user switched projects must not land in the new one.
+fn active_project_root(state: &ShellState, project_id: &str) -> Result<PathBuf, String> {
+    let (active_id, root) = state
+        .bridge
+        .with_controller(|wb| Ok((wb.active_project_id.clone(), wb.vault.root().to_path_buf())))
+        .map_err(|e| format!("{e:#}"))?;
+    if active_id != project_id {
+        return Err(format!("project '{project_id}' is not the active project"));
+    }
+    Ok(root)
+}
+
+/// The saved assistant transcript of a branch in the active project (`[]` when none).
+#[tauri::command]
+async fn agent_session_load(
+    state: State<'_, ShellState>,
+    project_id: String,
+    branch_id: String,
+) -> Result<Vec<Value>, String> {
+    let root = active_project_root(&state, &project_id)?;
+    tauri::async_runtime::spawn_blocking(move || agent_sessions::load(&root, &branch_id))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
+}
+
+/// Replaces the saved assistant transcript of a branch in the active project.
+#[tauri::command]
+async fn agent_session_save(
+    state: State<'_, ShellState>,
+    project_id: String,
+    branch_id: String,
+    messages: Vec<Value>,
+) -> Result<(), String> {
+    let root = active_project_root(&state, &project_id)?;
+    tauri::async_runtime::spawn_blocking(move || agent_sessions::save(&root, &branch_id, &messages))
+        .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("{e:#}"))
 }
@@ -594,6 +639,8 @@ mod tests {
                 dispatch_ipc,
                 byok_proxy_stream,
                 byok_proxy_cancel,
+                agent_session_load,
+                agent_session_save,
                 byok_list_models,
                 byok_test_connection,
                 byok_catalog_models
@@ -658,6 +705,41 @@ mod tests {
         .deserialize::<bool>()
         .expect("bool");
         assert!(!cancelled, "nothing is streaming");
+
+        // Transcripts: saved and loaded for the active project only.
+        let active = snapshot["active_project_id"]
+            .as_str()
+            .expect("project id")
+            .to_string();
+        let message = json!({ "role": "user", "content": "hi" });
+        get_ipc_response(
+            &main,
+            invoke(
+                "agent_session_save",
+                json!({ "projectId": active, "branchId": "main", "messages": [message] }),
+            ),
+        )
+        .expect("agent_session_save allowed for the main window");
+        let loaded = get_ipc_response(
+            &main,
+            invoke(
+                "agent_session_load",
+                json!({ "projectId": active, "branchId": "main" }),
+            ),
+        )
+        .expect("agent_session_load allowed")
+        .deserialize::<Vec<Value>>()
+        .expect("messages");
+        assert_eq!(loaded, vec![message]);
+        let err = get_ipc_response(
+            &main,
+            invoke(
+                "agent_session_load",
+                json!({ "projectId": "someone-else", "branchId": "main" }),
+            ),
+        )
+        .expect_err("another project is refused");
+        assert!(err.to_string().contains("not the active project"), "{err}");
 
         // The settings probes are granted too; a non-http base URL fails before any request.
         let draft = json!({ "scope": "global", "provider": "openai", "base_url": "file:///etc" });

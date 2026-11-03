@@ -1,10 +1,12 @@
-pub const VAULT_GITIGNORE: &str = r#"# Keystave derived SQLite index, WAL & local BYOK config files
+pub const VAULT_GITIGNORE: &str = r#"# Keystave derived SQLite index, WAL, local BYOK config & assistant transcripts
 .keystave/graph.sqlite
 .keystave/graph.sqlite-shm
 .keystave/graph.sqlite-wal
 .keystave/*.lock
 .keystave/config.toml
 .keystave/projects/*/.keystave/config.toml
+.keystave/agent-sessions/
+.keystave/projects/*/.keystave/agent-sessions/
 .DS_Store
 "#;
 

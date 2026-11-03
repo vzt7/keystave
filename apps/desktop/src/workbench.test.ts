@@ -520,6 +520,8 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
     "allow-dispatch-ipc",
     "allow-byok-proxy-stream",
     "allow-byok-proxy-cancel",
+    "allow-agent-session-load",
+    "allow-agent-session-save",
     "allow-byok-list-models",
     "allow-byok-test-connection",
     "allow-byok-catalog-models",

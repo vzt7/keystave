@@ -38,6 +38,7 @@
 
 ### 2.3 Menu Sliding Hover Pill (`.ks-menu-hover-pill`) & Unified Item Hover
 - Used identically across `#ks-custom-select-portal`, `#layout-droplist-menu`, and `#view-mode-droplist-menu`.
+- Inside `.ks-custom-select-portal` (custom selects and the BYOK model combobox, which sit on the cool settings / modal surface) the pill fill is `#181820` with the same `rgba(255, 255, 255, 0.06)` border, matching the other settings item hovers; the warm `#242320` pill stays on the toolbar droplists. `glideMenuHoverPillToItem` moves the pill for keyboard highlights.
 - `attachMenuHoverPill(menuEl, itemSelector)` resolves `:scope > .ks-menu-hover-pill` (`pointer-events: none; z-index: 0; background: #242320; border: 1px solid rgba(255, 255, 255, 0.06)`) dynamically via `ensureMenuHoverPill(menuEl)` on each hover event and glides to `offsetTop` / `offsetHeight` via `transform: translate3d(0, ${offsetTop}px, 0)` (`0.18s cubic-bezier(0.22, 1, 0.36, 1)`).
 - Pre-position the hidden pill (`opacity: 0; transition: none`) onto the `.active` / `.selected` item via `snapMenuHoverPillToItem` when opening so the first hover slides from the active item without jumping from `top: 0`.
 - Both `.ks-droplist-item` and `.ks-cs-option` use `:hover { color: var(--text-primary); }` (never indent/shift horizontally via `translateX`) and `.active / .selected` (`background: rgba(255, 255, 255, 0.045); border-color: rgba(255, 255, 255, 0.11); color: #faf9f5; font-weight: 600;`).

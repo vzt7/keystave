@@ -541,6 +541,18 @@ impl TauriHostBridge {
                 )?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "agent_tool_call" => {
+                let tool = payload
+                    .get("tool")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'tool' string")?;
+                let arguments = payload
+                    .get("arguments")
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                let res = wb.agent_tool_call(tool, arguments)?;
+                Ok(serde_json::to_value(res)?)
+            }
             "dispatch_builtin_mcp_rpc" => {
                 let agent_name = payload
                     .get("agent_name")
@@ -609,6 +621,156 @@ impl TauriHostBridge {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    fn agent_tool(bridge: &TauriHostBridge, tool: &str, arguments: Value) -> Result<Value> {
+        bridge.dispatch_ipc_command(
+            "agent_tool_call",
+            json!({ "tool": tool, "arguments": arguments }),
+        )
+    }
+
+    #[test]
+    fn agent_tools_recall_read_and_edit_the_active_project() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = TauriHostBridge::open_or_init(tmp.path(), 1280, 720).expect("init bridge");
+        let path = "cases/2025-w-partnership.md";
+
+        let recall =
+            agent_tool(&bridge, "keystave_recall", json!({ "query": "失约" })).expect("recall");
+        let recalled = recall["result"]["nodes"].as_array().expect("nodes");
+        assert!(
+            recalled.iter().any(|n| n.to_string().contains("f-102")),
+            "{recall}"
+        );
+        assert!(
+            recall["snapshot"]["active_project_id"].is_string(),
+            "a snapshot rides along"
+        );
+
+        let read =
+            agent_tool(&bridge, "keystave_read_document", json!({ "path": path })).expect("read");
+        assert!(read["result"]["content"]
+            .as_str()
+            .unwrap()
+            .contains("#d-401"));
+
+        let edit = agent_tool(
+            &bridge,
+            "keystave_edit_document",
+            json!({ "path": path, "old_text": "立即终止合作谈判止损", "new_text": "暂停合作谈判，保留复谈窗口" }),
+        )
+        .expect("edit");
+        let mutation_id = edit["result"]["mutation_id"]
+            .as_str()
+            .expect("mutation id")
+            .to_string();
+        let on_disk = std::fs::read_to_string(tmp.path().join(path)).unwrap();
+        assert!(on_disk.contains("暂停合作谈判，保留复谈窗口"));
+        assert!(edit["snapshot"]["overview"]["recent_mutations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["mutation_id"] == mutation_id.as_str() && m["source_channel"] == "agent"));
+
+        bridge
+            .dispatch_ipc_command("undo_last_mutation", json!({ "mutation_id": mutation_id }))
+            .expect("undo");
+        let restored = std::fs::read_to_string(tmp.path().join(path)).unwrap();
+        assert!(
+            restored.contains("立即终止合作谈判止损"),
+            "the edit is undoable"
+        );
+
+        for (args, expected) in [
+            (
+                json!({ "path": path, "old_text": "不存在的文字", "new_text": "x" }),
+                "not found",
+            ),
+            (
+                json!({ "path": path, "old_text": "@W女士", "new_text": "x" }),
+                "matches",
+            ),
+            (
+                json!({ "path": "../secret.md", "old_text": "a", "new_text": "b" }),
+                "Invalid vault markdown path",
+            ),
+            (
+                json!({ "path": path, "old_text": "---", "new_text": "" }),
+                "matches",
+            ),
+        ] {
+            let err = agent_tool(&bridge, "keystave_edit_document", args).expect_err("refused");
+            assert!(err.to_string().contains(expected), "{err}");
+        }
+
+        let upsert = agent_tool(
+            &bridge,
+            "keystave_upsert",
+            json!({
+                "case_id": "2025-w-partnership",
+                "nodes": [{ "id": "n-950", "node_type": "note", "content": "助理补充的复盘要点", "supports": ["d-401"] }]
+            }),
+        )
+        .expect("upsert");
+        assert_eq!(upsert["result"]["case_id"], "2025-w-partnership");
+        assert!(std::fs::read_to_string(tmp.path().join(path))
+            .unwrap()
+            .contains("#n-950"));
+    }
+
+    #[test]
+    fn agent_tools_keep_mainline_documents_read_only_on_a_what_if_branch() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = TauriHostBridge::open_or_init(tmp.path(), 1280, 720).expect("init bridge");
+        bridge
+            .dispatch_ipc_command(
+                "create_what_if_branch",
+                json!({
+                    "branch_slug": "keep-talking",
+                    "pivot_node_id": "d-401",
+                    "title": "继续谈",
+                    "hypothesis": "对方补偿",
+                    "decision_content": "接受 10% 占股"
+                }),
+            )
+            .expect("branch");
+        bridge
+            .dispatch_ipc_command(
+                "set_active_branch",
+                json!({ "branch_id": "what-if/keep-talking" }),
+            )
+            .expect("switch");
+        let before =
+            std::fs::read_to_string(tmp.path().join("cases/2025-w-partnership.md")).unwrap();
+
+        let err = agent_tool(
+            &bridge,
+            "keystave_edit_document",
+            json!({ "path": "cases/2025-w-partnership.md", "old_text": "立即终止合作谈判止损", "new_text": "x" }),
+        )
+        .expect_err("read-only");
+        assert!(
+            err.to_string().contains("read-only on what-if branch"),
+            "{err}"
+        );
+        let err = agent_tool(
+            &bridge,
+            "keystave_upsert",
+            json!({ "case_id": "2025-w-partnership", "nodes": [{ "id": "n-951", "node_type": "note", "content": "x" }] }),
+        )
+        .expect_err("refused");
+        assert!(err.to_string().contains("upsert_what_if_node"), "{err}");
+
+        agent_tool(
+            &bridge,
+            "keystave_read_document",
+            json!({ "path": "cases/2025-w-partnership.md" }),
+        )
+        .expect("reading is fine anywhere");
+        let after =
+            std::fs::read_to_string(tmp.path().join("cases/2025-w-partnership.md")).unwrap();
+        assert_eq!(before, after, "mainline Markdown is untouched");
+    }
 
     #[test]
     fn test_tauri_host_bridge_all_7_ipc_commands() {

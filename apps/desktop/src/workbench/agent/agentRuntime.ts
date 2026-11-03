@@ -8,7 +8,7 @@ import {
 import { focusWhatIfScenarioOnCanvas } from "../canvas/cameraFocus.ts";
 import { findSnapNode, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
-import { callIpc, getTauriChannelCtor, getTauriInvoke } from "../core/ipc.ts";
+import { callIpc, callIpcResult, getTauriChannelCtor, getTauriInvoke } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottomDock.ts";
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
@@ -104,6 +104,20 @@ export const piAgentRuntime = new KeystavePiAgentRuntime({
   // Inside the desktop shell the host attaches the BYOK key; the browser preview has no relay.
   relayLlmStream: getTauriInvoke() && getTauriChannelCtor() ? relayLlmStream : undefined,
   sessionStore: getTauriInvoke() ? sessionStore : undefined,
+  // Host tools apply their snapshot like any IPC call, so the canvas and docs follow the edit.
+  callTool: getTauriInvoke()
+    ? async (tool, args) => {
+        const { error, result } = await callIpcResult("agent_tool_call", { tool, arguments: args });
+        if (error) throw new Error(error);
+        return result;
+      }
+    : undefined,
+  upsertWhatIfNode: getTauriInvoke()
+    ? async (step) => {
+        const { error } = await callIpcResult("upsert_what_if_node", { ...step });
+        if (error) throw new Error(error);
+      }
+    : undefined,
   getVaultContext: () => {
     const activeProj =
       wb.SNAP?.projects.find((p) => p.project_id === wb.SNAP?.active_project_id) ?? wb.SNAP?.projects[0];

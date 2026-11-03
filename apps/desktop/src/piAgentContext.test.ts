@@ -158,3 +158,18 @@ test("a saved transcript drops system messages and tool details and keeps whole 
   const capped = prepareTranscriptForSave(messages as any[], 3);
   assert.deepEqual(capped.map((m: any) => (typeof m.content === "string" ? m.content : m.content[0].text)), ["二", "答二"]);
 });
+
+test("on a what-if branch the block counts that branch with main and marks it a sandbox", () => {
+  const block = describeCanvasContext(
+    canvas({
+      active_branch_id: "what-if/a",
+      nodes: [
+        node("n-1", "active", "主线"),
+        node("w-1", "active", "分支 a 的一步", { branch_id: "what-if/a" }),
+        node("w-2", "active", "分支 b 的一步", { branch_id: "what-if/b" }),
+      ],
+    }),
+  );
+  assert.match(block, /Branch: what-if\/a \(counterfactual sandbox[^)]*read-only here\)/);
+  assert.match(block, /Graph: 2 nodes/);
+});

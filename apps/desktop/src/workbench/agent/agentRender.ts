@@ -20,11 +20,13 @@ import {
 } from "./agentContext.ts";
 import { renderAgentMarkdown } from "./agentMarkdown.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
-import { buildFeedFromTranscript } from "./agentTranscriptFeed.ts";
+import { branchSwitchNotice, buildFeedFromTranscript } from "./agentTranscriptFeed.ts";
 import { AGENT_SLASH_COMMANDS, type AgentActionChip, type AgentChatMessage } from "./agentTypes.ts";
 
 let agentLoadedProjectId = "";
 let agentLoadedBranchId = "main";
+/** This run's feed of each branch of the loaded project (cards and follow-ups included). */
+const branchFeeds = new Map<string, AgentChatMessage[]>();
 
 export function pushAgentMessage(msg: Omit<AgentChatMessage, "id" | "timestamp"> & { id?: string }) {
   wb.agentChatHistory.push({
@@ -55,13 +57,37 @@ export function syncAgentProjectScope() {
     wb.agentPinnedContext = [];
     wb.agentDismissedContext.clear();
     wb.agentLockedNodeId = null;
+    branchFeeds.clear();
     piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, activeBranch);
     bumpAgentFeed();
     void restoreAgentFeed(wb.SNAP.active_project_id, activeBranch);
   } else if (agentLoadedBranchId !== activeBranch) {
+    // A running turn finishes in its own branch's feed; the switch lands right after it.
+    if (piAgentRuntime.isBusy()) return;
+    const from = agentLoadedBranchId;
+    branchFeeds.set(from, wb.agentChatHistory);
     agentLoadedBranchId = activeBranch;
-    piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, activeBranch);
+    const session = piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, activeBranch);
+    const notice = branchSwitchNotice(from, activeBranch, session.forkedFromMain);
+    const earlier = branchFeeds.get(activeBranch);
+    wb.agentChatHistory = [...(earlier ?? []), notice];
+    bumpAgentFeed();
+    if (!earlier) void restoreBranchFeed(wb.SNAP.active_project_id, activeBranch, notice.id);
   }
+}
+
+/** A branch first opened in this run shows its conversation (saved, or forked from main) above the notice. */
+async function restoreBranchFeed(projectId: string, branchId: string, noticeId: string) {
+  const transcript = await piAgentRuntime.restoreSession(projectId, branchId);
+  const untouched = wb.agentChatHistory.length === 1 && wb.agentChatHistory[0].id === noticeId;
+  if (agentLoadedProjectId !== projectId || agentLoadedBranchId !== branchId || !untouched) return;
+  if (transcript.length === 0) return;
+  wb.agentChatHistory = [
+    ...buildFeedFromTranscript(transcript as Parameters<typeof buildFeedFromTranscript>[0]),
+    ...wb.agentChatHistory,
+  ];
+  bumpAgentFeed();
+  renderAgentChatFeed(true);
 }
 
 /**
@@ -351,6 +377,9 @@ export function renderAgentChatFeed(force = false) {
 }
 
 function renderAgentMessageHtml(msg: AgentChatMessage): string {
+  if (msg.kind === "notice") {
+    return `<div class="ap-msg ap-notice" role="status" data-msg-id="${escapeHtml(msg.id)}">${Icons.gitBranch}<span>${msg.htmlBody}</span></div>`;
+  }
   if (msg.role === "user") {
     return `<pi-user-message class="ap-msg ap-user" data-pi-component="user-message"><div class="ap-bubble">${msg.htmlBody}</div></pi-user-message>`;
   }

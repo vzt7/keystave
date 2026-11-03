@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildFeedFromTranscript } from "./agentTranscriptFeed.ts";
+import { branchSwitchNotice, buildFeedFromTranscript } from "./agentTranscriptFeed.ts";
 
 const at = (h: number) => new Date(2026, 10, 3, h, 5, 9).getTime();
 
@@ -61,4 +61,12 @@ test("an aborted turn shows why, and a question without a reply stays alone", ()
   assert.deepEqual(feed.map((m) => m.role), ["user", "agent"]);
   assert.equal(feed[1].errorText, "aborted");
   assert.deepEqual(buildFeedFromTranscript([{ role: "user", content: "only" }] as any[]).length, 1);
+});
+
+test("a branch switch notice says which conversation continues", () => {
+  const fork = branchSwitchNotice("main", "what-if/a<b>", true);
+  assert.equal(fork.kind, "notice");
+  assert.match(fork.htmlBody, /what-if\/a&lt;b&gt;/, "the branch name is escaped");
+  assert.notEqual(fork.htmlBody, branchSwitchNotice("main", "what-if/a", false).htmlBody);
+  assert.match(branchSwitchNotice("what-if/a", "main", false).htmlBody, /what-if\/a/);
 });

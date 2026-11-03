@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { KeystavePiAgentRuntime, type KeystavePiHostAdapter } from "./piAgentRuntime.ts";
+import {
+  buildHostDocumentTools,
+  hostInvalidate,
+  hostRecall,
+  hostUpsert,
+  type HostToolDeps,
+  type HostVaultView,
+  type WhatIfStep,
+} from "./piHostTools.ts";
+
+const view = (over: Partial<HostVaultView> = {}): HostVaultView => ({
+  active_branch_id: "main",
+  active_file_path: "cases/w.md",
+  scrubber_timestamp: null,
+  nodes: [
+    { node_id: "d-401", case_id: "w", node_type: "decision", content: "终止谈判", branch_id: "main" },
+    { node_id: "f-102", case_id: "w", node_type: "fact", content: "关键节点失约", branch_id: "main" },
+  ],
+  edges: [{ source_id: "f-102", target_id: "d-401" }],
+  ...over,
+});
+
+function fakeHost(over: Partial<HostVaultView> = {}, results: Record<string, unknown> = {}) {
+  const calls: Array<{ tool: string; args: any }> = [];
+  const steps: WhatIfStep[] = [];
+  const deps: HostToolDeps = {
+    callTool: async (tool, args) => {
+      calls.push({ tool, args });
+      return results[tool] ?? {};
+    },
+    upsertWhatIfNode: async (step) => {
+      steps.push(step);
+    },
+    getVaultContext: () => view(over),
+  };
+  return { calls, steps, deps };
+}
+
+const text = (r: any) => r.content[0].text as string;
+
+test("recall asks the host for the active branch and the user's time slice", async () => {
+  const { calls, deps } = fakeHost(
+    { active_branch_id: "what-if/a", scrubber_timestamp: "2026-06-01" },
+    { keystave_recall: { nodes: [{ id: "f-102" }], matched_principles: [{}], filler: "x".repeat(20000) } },
+  );
+  const result = await hostRecall(deps, { seed_node_id: "#d-401" });
+  assert.equal(calls[0].tool, "keystave_recall");
+  assert.equal(calls[0].args.branch_id, "what-if/a");
+  assert.equal(calls[0].args.as_of_time, "2026-06-01");
+  assert.equal(calls[0].args.query, "终止谈判", "a seed node recalls around its text");
+  assert.match(text(result), /clipped/);
+  assert.equal(result.details.recalledCount, 1);
+  assert.equal(result.details.principlesRecalled, 1);
+});
+
+test("upsert on main writes structured nodes into the open case", async () => {
+  const { calls, deps } = fakeHost({}, { keystave_upsert: { file_path: "cases/w.md", mutation_id: "mut-1" } });
+  const result = await hostUpsert(deps, {
+    nodes: [{ node_type: "note", content: "补充复盘", supports: ["#d-401"] }],
+  });
+  const sent = calls[0].args;
+  assert.equal(calls[0].tool, "keystave_upsert");
+  assert.equal(sent.case_id, "w");
+  assert.match(sent.nodes[0].id, /^n-[0-9a-z]+$/);
+  assert.deepEqual(sent.nodes[0].supports, ["d-401"]);
+  assert.equal(result.details.kind, "write_diff");
+  assert.equal(result.details.mutationId, "mut-1");
+});
+
+test("rewriting an existing node without its edges is refused instead of dropping them", async () => {
+  const { calls, deps } = fakeHost();
+  await assert.rejects(
+    hostUpsert(deps, { nodes: [{ id: "#d-401", node_type: "decision", content: "改写" }] }),
+    /already exists with 1 edge[\s\S]*keystave_edit_document/,
+  );
+  assert.equal(calls.length, 0);
+  await hostUpsert(deps, { nodes: [{ id: "d-401", node_type: "decision", content: "改写", causes: ["f-102"] }] });
+  assert.equal(calls[0].tool, "keystave_upsert");
+});
+
+test("on a what-if branch upsert writes sandbox steps and never mainline Markdown", async () => {
+  const { calls, steps, deps } = fakeHost({ active_branch_id: "what-if/a" });
+  const result = await hostUpsert(deps, {
+    nodes: [{ id: "w-1", node_type: "decision", content: "接受占股", causes: ["d-401"], supports: ["f-102"] }],
+  });
+  assert.equal(calls.length, 0);
+  assert.deepEqual(steps[0], {
+    branch_id: "what-if/a",
+    case_id: "w",
+    node_id: "w-1",
+    node_type: "decision",
+    content: "接受占股",
+    target_node_id: "d-401",
+    relation: "causes",
+    event_time: undefined,
+    entities: undefined,
+  });
+  assert.match(text(result), /sandbox[\s\S]*one edge/);
+});
+
+test("invalidate finds the case of its target and reports the cascade", async () => {
+  const { calls, deps } = fakeHost({}, { keystave_invalidate: { stale_downstream_nodes: ["d-401"], mutation_id: "mut-2" } });
+  const result = await hostInvalidate(deps, { target_node_id: "#f-102", falsified_by_node_id: "#n-9" });
+  assert.deepEqual(calls[0].args, {
+    case_id: "w",
+    target_node_id: "f-102",
+    falsified_by_node_id: "n-9",
+    invalidated_at: undefined,
+  });
+  assert.match(result.details.diffCode, /! #f-102 falsified\n~ #d-401 stale/);
+  await assert.rejects(hostInvalidate(deps, { target_node_id: "x-1" }), /not in this project/);
+});
+
+test("document tools read, edit with an undoable diff, and give an overview", async () => {
+  const { calls, deps } = fakeHost({}, {
+    keystave_read_document: { content: "---\ntitle: W\n---\n- [fact] #f-102 失约", bytes: 40, truncated: false },
+    keystave_edit_document: { mutation_id: "mut-3", replacements: 1 },
+    keystave_overview: { cases: [{}, {}] },
+  });
+  const [read, edit, overview] = buildHostDocumentTools(deps);
+  assert.match(text(await read.execute("1", { path: "cases/w.md" })), /^cases\/w\.md \(40 bytes\)\n\n---/);
+  const edited = await edit.execute("2", { path: "cases/w.md", old_text: "失约", new_text: "延期" });
+  assert.equal(edited.details.mutationId, "mut-3");
+  assert.equal(edited.details.diffCode, "- 失约\n+ 延期");
+  assert.equal(calls[1].args.old_text, "失约");
+  assert.equal((await overview.execute("3", {})).details.traceResult, "2 cases");
+});
+
+function runtimeOn(adapter: Partial<KeystavePiHostAdapter>) {
+  return new KeystavePiAgentRuntime({
+    getVaultContext: () => ({
+      project_id: "p",
+      project_name: "P",
+      project_mode: "general",
+      active_file_path: "cases/w.md",
+      active_branch_id: "main",
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      focused_node_id: "d-401",
+      pinned_node_ids: [],
+      nodes: [],
+      edges: [],
+    }),
+    executeUpsert: async () => ({ node_id: "n", node_type: "note", file_path: "cases/w.md", markdown_line: "" }),
+    ...adapter,
+  });
+}
+
+const tool = (runtime: KeystavePiAgentRuntime, name: string) =>
+  (runtime.agent.state.tools as any[]).find((t) => t.name === name);
+
+test("with a host the agent gets document tools, and invalidate only writes when asked", async () => {
+  const calls: string[] = [];
+  const runtime = runtimeOn({ callTool: async (name) => (calls.push(name), {}) });
+  assert.ok(runtime.getRegisteredToolNames().includes("keystave_edit_document"));
+  assert.ok(!runtimeOn({}).getRegisteredToolNames().includes("keystave_edit_document"));
+
+  await tool(runtime, "keystave_invalidate").execute("1", { target_node_id: "d-401" });
+  assert.deepEqual(calls, [], "without apply it only audits");
+  await assert.rejects(
+    tool(runtime, "keystave_invalidate").execute("2", { target_node_id: "d-401", apply: true }),
+    /not in this project/,
+  );
+});
+
+test("a branch switch during a running turn waits for the next prompt", async () => {
+  let switchedTo = "";
+  const runtime = runtimeOn({});
+  runtime.setDynamicPluginTools([
+    {
+      name: "switch_probe",
+      description: "probe",
+      execute: () => {
+        switchedTo = runtime.syncSessionBranch("p", "what-if/x").sessionKey;
+        return "ok";
+      },
+    },
+  ]);
+  await runtime.runPrompt("run switch_probe now");
+  assert.equal(switchedTo, "p::main", "the running turn keeps its session");
+  assert.equal(runtime.syncSessionBranch("p", "what-if/x").sessionKey, "p::what-if/x");
+});

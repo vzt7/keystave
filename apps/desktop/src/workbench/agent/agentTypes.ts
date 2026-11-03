@@ -63,6 +63,8 @@ export interface AgentResultCard {
 export interface AgentChatMessage {
   id: string;
   role: "agent" | "user";
+  /** `notice`: a status line in the conversation (e.g. a branch switch), not a reply. */
+  kind?: "notice";
   timestamp: string;
   /** Trusted HTML built by workbench code (every interpolated value escaped). */
   htmlBody: string;

@@ -232,7 +232,7 @@ async function executeAgentActionChip(kind: AgentActionChip["kind"], val: string
     const linkedCase =
       wb.SNAP.vault_files.find((f) => f.rel_path === wb.SNAP?.active_file_path && f.kind === "case") ??
       wb.SNAP.vault_files.find((f) => f.kind === "case");
-    const lastAgentMsg = [...wb.agentChatHistory].reverse().find((m) => m.role === "agent");
+    const lastAgentMsg = [...wb.agentChatHistory].reverse().find((m) => m.role === "agent" && m.kind !== "notice");
     const plainReply = lastAgentMsg
       ? (lastAgentMsg.markdownBody ?? lastAgentMsg.htmlBody).replace(/<[^>]+>/g, "").trim()
       : val;

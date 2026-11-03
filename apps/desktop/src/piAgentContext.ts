@@ -15,6 +15,7 @@ interface CanvasNode {
   status: string;
   event_time: string | null;
   content: string;
+  branch_id?: string;
 }
 
 /** The parts of `PiRuntimeVaultContext` the block reads. */
@@ -57,7 +58,10 @@ function describeNode(node: CanvasNode): string {
 }
 
 export function describeCanvasContext(ctx: CanvasContextInput): string {
-  const byId = new Map(ctx.nodes.map((n) => [cleanId(n.node_id), n]));
+  const branch = ctx.active_branch_id || "main";
+  // What the user sees: mainline plus the active what-if branch, not other branches' steps.
+  const visible = ctx.nodes.filter((n) => !n.branch_id || n.branch_id === "main" || n.branch_id === branch);
+  const byId = new Map(visible.map((n) => [cleanId(n.node_id), n]));
   const focusedId = ctx.focused_node_id ? cleanId(ctx.focused_node_id) : null;
   const focused = focusedId ? byId.get(focusedId) : undefined;
   const pinned = [...new Set(ctx.pinned_node_ids.map(cleanId))]
@@ -65,17 +69,19 @@ export function describeCanvasContext(ctx: CanvasContextInput): string {
     .map((id) => byId.get(id))
     .filter((n): n is CanvasNode => Boolean(n))
     .slice(0, MAX_PINNED);
-  const count = (status: string) => ctx.nodes.filter((n) => n.status === status).length;
+  const count = (status: string) => visible.filter((n) => n.status === status).length;
 
   const lines = [
     `Project: ${quoteVaultText(ctx.project_name)} (${ctx.project_id}, mode ${ctx.project_mode})`,
-    `Branch: ${ctx.active_branch_id || "main"}`,
+    branch === "main"
+      ? "Branch: main"
+      : `Branch: ${branch} (counterfactual sandbox: its steps live only in SQLite; mainline documents are read-only here)`,
     `Time slice: ${ctx.scrubber_timestamp ?? "live"}`,
     `Active doc: ${ctx.active_file_path}`,
     ctx.highlighted_entity ? `Highlighted entity: @${quoteVaultText(ctx.highlighted_entity)}` : "",
     focused ? `Focused node: ${describeNode(focused)}` : "",
     ...pinned.map((n) => `Pinned: ${describeNode(n)}`),
-    `Graph: ${ctx.nodes.length} nodes (${count("active")} active, ${count("stale")} stale, ${count("falsified")} falsified), ${ctx.edges.length} edges`,
+    `Graph: ${visible.length} nodes (${count("active")} active, ${count("stale")} stale, ${count("falsified")} falsified), ${ctx.edges.length} edges`,
   ].filter(Boolean);
   return `<keystave_context>\n${lines.join("\n")}\n</keystave_context>`;
 }

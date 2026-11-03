@@ -2,7 +2,8 @@
 //
 // A saved transcript holds pi messages, not the feed's cards and follow-ups, so a restored turn
 // shows its question, the final reply (Markdown), thinking, tool traces and any error.
-import { escapeHtml } from "../core/dom.ts";
+import { escapeHtml, nowTimeHHMMSS } from "../core/dom.ts";
+import { tf } from "../core/i18n.ts";
 import type { AgentChatMessage, AgentToolTrace } from "./agentTypes.ts";
 
 type TranscriptMessage = { role: string; content?: unknown; [key: string]: unknown };
@@ -87,4 +88,24 @@ export function buildFeedFromTranscript(messages: TranscriptMessage[]): AgentCha
   }
   closeTurn();
   return feed;
+}
+
+/**
+ * The line shown where the conversation switches branch. Each branch keeps its own conversation
+ * (and the assistant its own memory), so the notice says which one continues and what it means.
+ */
+export function branchSwitchNotice(from: string, to: string, forkedFromMain: boolean): AgentChatMessage {
+  const key =
+    to === "main"
+      ? "agent.branchNoticeMain"
+      : forkedFromMain
+        ? "agent.branchNoticeFork"
+        : "agent.branchNoticeReturn";
+  return {
+    id: `notice-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    role: "agent",
+    kind: "notice",
+    timestamp: nowTimeHHMMSS(),
+    htmlBody: escapeHtml(tf(key, { from, branch: to })),
+  };
 }

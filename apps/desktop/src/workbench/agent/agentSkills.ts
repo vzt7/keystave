@@ -135,7 +135,7 @@ function buildAgentMessageFromPiResult(
   const distillDet = piResult.toolDetails.find((d) => d.details?.kind === "principle_draft")?.details;
 
   const traceSummary = writeDet
-    ? tf("agent.traceWrite", { id: `#${writeDet.nodeId}` })
+    ? tf("agent.traceWrite", { id: writeDet.nodeId ? `#${writeDet.nodeId}` : fileBaseName(writeDet.filePath) })
     : tf("agent.traceSummary", {
         n: recallDet?.recalledCount ?? wb.SNAP?.scene.nodes.length ?? 0,
         p: recallDet?.principlesRecalled ?? 1,
@@ -143,12 +143,14 @@ function buildAgentMessageFromPiResult(
 
   let card: AgentResultCard | undefined;
   if (writeDet) {
-    const newNode = findSnapNode(writeDet.nodeId);
+    const newNode = writeDet.nodeId ? findSnapNode(writeDet.nodeId) : undefined;
+    const target = String(writeDet.filePath ?? "");
     card = {
       kind: "write",
       tone: "gold",
-      title: `${t("agent.cardWritten")} ${fileBaseName(writeDet.filePath)}`,
-      meta: newNode ? `L${newNode.line_number}` : `#${writeDet.nodeId}`,
+      // A what-if write lands in the branch sandbox, not in a file.
+      title: `${t("agent.cardWritten")} ${target.startsWith("what-if/") ? target : fileBaseName(target)}`,
+      meta: newNode ? `L${newNode.line_number}` : writeDet.nodeId ? `#${writeDet.nodeId}` : undefined,
       mutationId: writeDet.mutationId,
       code: writeDet.diffCode,
     };

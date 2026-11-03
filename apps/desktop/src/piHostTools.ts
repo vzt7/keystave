@@ -1,0 +1,340 @@
+// Host-backed tools of the built-in assistant (`agent_tool_call`).
+//
+// Recall, upsert, invalidate and overview run the same `keystave-core` tools external agents
+// call over MCP, against the active project, and the assistant can read a project document and
+// edit it by exact-text replacement. Every write lands in `mutation_log`, so the feed's write card
+// can undo it. Branch rules: on a what-if branch documents are read-only and new or edited steps
+// go to `upsert_what_if_node` (SQLite only); the host refuses mainline writes there as well.
+import type { AgentTool, AgentToolResult } from "@earendil-works/pi-agent-core";
+import { Type, type Static } from "typebox";
+
+/** Model-visible tool output is clipped here; the request budget trims further if needed. */
+const RESULT_CHARS = 12000;
+const DOCUMENT_CHARS = 30000;
+const DIFF_LINE_CHARS = 160;
+const EDGE_FIELDS = ["causes", "supports", "depends_on", "links", "falsifies", "supersedes"] as const;
+const ID_PREFIX: Record<string, string> = { fact: "f", note: "n", idea: "i", decision: "d", outcome: "o" };
+
+interface HostNode {
+  node_id: string;
+  case_id: string;
+  node_type: string;
+  content: string;
+  branch_id: string;
+}
+
+interface HostEdge {
+  source_id: string;
+  target_id: string;
+}
+
+export interface HostVaultView {
+  active_branch_id: string;
+  active_file_path: string;
+  scrubber_timestamp: string | null;
+  nodes: HostNode[];
+  edges: HostEdge[];
+}
+
+/** One counterfactual step for `upsert_what_if_node` (one polarized edge per step). */
+export interface WhatIfStep {
+  branch_id: string;
+  case_id?: string;
+  node_id: string;
+  node_type: string;
+  content: string;
+  target_node_id?: string;
+  relation?: (typeof EDGE_FIELDS)[number];
+  event_time?: string;
+  entities?: string[];
+}
+
+export interface HostToolDeps {
+  callTool: (tool: string, args: Record<string, unknown>) => Promise<unknown>;
+  upsertWhatIfNode?: (step: WhatIfStep) => Promise<void>;
+  getVaultContext: () => HostVaultView;
+}
+
+const cleanId = (id: string) => id.trim().replace(/^#/, "");
+const isWhatIf = (branch: string) => Boolean(branch) && branch !== "main";
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}\n…[clipped ${text.length - max} characters]` : text;
+}
+
+const clipLine = (text: string) =>
+  text.replace(/\s+/g, " ").length > DIFF_LINE_CHARS
+    ? `${text.replace(/\s+/g, " ").slice(0, DIFF_LINE_CHARS)}…`
+    : text.replace(/\s+/g, " ");
+
+function textResult(text: string, details: Record<string, unknown>): AgentToolResult<any> {
+  return { content: [{ type: "text", text }], details };
+}
+
+function caseOfActiveFile(view: HostVaultView): string | undefined {
+  const match = /^cases\/(.+)\.md$/.exec(view.active_file_path);
+  return match?.[1];
+}
+
+export const HostRecallParamsSchema = Type.Object({
+  query: Type.Optional(Type.String({ description: "Keywords or a question (FTS5 + substring match)" })),
+  entities: Type.Optional(Type.Array(Type.String(), { description: "@entity names to follow across cases" })),
+  case_ids: Type.Optional(Type.Array(Type.String(), { description: "Limit to these case ids" })),
+  as_of_time: Type.Optional(
+    Type.String({ description: "ISO date to recall the graph as it was then; defaults to the user's time slice" }),
+  ),
+  hop_depth: Type.Optional(Type.Integer({ description: "Causal hops to expand (default 2)" })),
+  include_principles: Type.Optional(Type.Boolean({ description: "Include matching principles (default true)" })),
+});
+
+export async function hostRecall(
+  deps: HostToolDeps,
+  params: Static<typeof HostRecallParamsSchema> & { seed_node_id?: string; entity?: string },
+): Promise<AgentToolResult<any>> {
+  const view = deps.getVaultContext();
+  const seed = params.seed_node_id ? view.nodes.find((n) => cleanId(n.node_id) === cleanId(params.seed_node_id!)) : undefined;
+  const entities = params.entities ?? (params.entity ? [params.entity.replace(/^@/, "")] : []);
+  const args: Record<string, unknown> = {
+    query: params.query || seed?.content,
+    entities,
+    case_ids: params.case_ids ?? [],
+    as_of_time: params.as_of_time ?? view.scrubber_timestamp ?? undefined,
+    hop_depth: params.hop_depth ?? 2,
+    include_principles: params.include_principles ?? true,
+    branch_id: view.active_branch_id || "main",
+  };
+  const result: any = await deps.callTool("keystave_recall", args);
+  const nodes = Array.isArray(result?.nodes) ? result.nodes.length : 0;
+  const principles = Array.isArray(result?.matched_principles) ? result.matched_principles.length : 0;
+  const trace = [
+    args.query ? `query=${String(args.query).slice(0, 24)}` : "",
+    entities.length ? `entities=${entities.join(",")}` : "",
+    args.as_of_time ? `as_of=${args.as_of_time}` : "",
+    isWhatIf(String(args.branch_id)) ? `branch=${args.branch_id}` : "",
+  ].filter(Boolean);
+  return textResult(clip(JSON.stringify(result), RESULT_CHARS), {
+    kind: "recall",
+    traceDetail: trace.join(" ") || "vault",
+    traceResult: `${nodes} nodes · ${principles} principles`,
+    recalledCount: nodes,
+    principlesRecalled: principles,
+  });
+}
+
+const UpsertNodeSchema = Type.Object({
+  id: Type.Optional(
+    Type.String({ description: "An existing node id to rewrite that node, or a new id; generated when omitted" }),
+  ),
+  node_type: Type.String({ description: "fact, note, idea, decision, outcome, …" }),
+  content: Type.String({ description: "The node's text (one line)" }),
+  event_time: Type.Optional(Type.String({ description: "When it happened, YYYY-MM-DD" })),
+  entities: Type.Optional(Type.Array(Type.String(), { description: "@entity names, without @" })),
+  causes: Type.Optional(Type.Array(Type.String(), { description: "Ids of nodes that cause this one" })),
+  supports: Type.Optional(Type.Array(Type.String(), { description: "Ids of nodes that support this one" })),
+  depends_on: Type.Optional(Type.Array(Type.String(), { description: "Ids of nodes this one depends on" })),
+  links: Type.Optional(Type.Array(Type.String(), { description: "Ids of related nodes" })),
+  falsifies: Type.Optional(Type.Array(Type.String(), { description: "Ids of nodes this one falsifies" })),
+  supersedes: Type.Optional(Type.Array(Type.String(), { description: "Ids of nodes this one supersedes" })),
+});
+
+export type UpsertNodeInput = Static<typeof UpsertNodeSchema>;
+
+export const UpsertParamsSchema = Type.Object({
+  nodes: Type.Optional(
+    Type.Array(UpsertNodeSchema, {
+      description:
+        "Structured nodes to add, or to rewrite whole (an existing id keeps only the edges listed here). For a small change to existing text prefer keystave_edit_document.",
+    }),
+  ),
+  case_id: Type.Optional(Type.String({ description: "Target case id (cases/<case_id>.md); defaults to the open case" })),
+  section_heading: Type.Optional(Type.String({ description: "H2 section to group new nodes under" })),
+  raw_text: Type.Optional(
+    Type.String({ description: "Alternative to nodes: a plain-language note the workbench structures itself" }),
+  ),
+});
+
+function newNodeId(nodeType: string, taken: Set<string>): string {
+  const prefix = ID_PREFIX[nodeType] ?? "n";
+  for (let attempt = 0; ; attempt++) {
+    const id = `${prefix}-${(Date.now() + attempt).toString(36).slice(-5)}`;
+    if (!taken.has(id)) return id;
+  }
+}
+
+export async function hostUpsert(
+  deps: HostToolDeps,
+  params: Static<typeof UpsertParamsSchema>,
+): Promise<AgentToolResult<any>> {
+  const view = deps.getVaultContext();
+  const branch = view.active_branch_id || "main";
+  const taken = new Set(view.nodes.map((n) => cleanId(n.node_id)));
+  const nodes = (params.nodes ?? []).map((n) => ({
+    ...n,
+    id: n.id ? cleanId(n.id) : newNodeId(n.node_type, taken),
+    ...Object.fromEntries(EDGE_FIELDS.filter((f) => n[f]).map((f) => [f, n[f]!.map(cleanId)])),
+  }));
+  if (nodes.length === 0) throw new Error("Pass at least one node (or raw_text).");
+
+  if (isWhatIf(branch)) {
+    if (!deps.upsertWhatIfNode) throw new Error("What-if steps cannot be written here.");
+    const dropped: string[] = [];
+    for (const node of nodes) {
+      const edges = EDGE_FIELDS.flatMap((f) => (node[f] ?? []).map((target) => ({ relation: f, target })));
+      if (edges.length > 1) dropped.push(`#${node.id}`);
+      await deps.upsertWhatIfNode({
+        branch_id: branch,
+        case_id: params.case_id ?? view.nodes.find((n) => cleanId(n.node_id) === edges[0]?.target)?.case_id,
+        node_id: node.id,
+        node_type: node.node_type,
+        content: node.content,
+        target_node_id: edges[0]?.target,
+        relation: edges[0]?.relation,
+        event_time: node.event_time,
+        entities: node.entities,
+      });
+    }
+    const ids = nodes.map((n) => `#${n.id}`).join(", ");
+    return textResult(
+      `Wrote ${ids} into the ${branch} sandbox (SQLite only; main documents unchanged).` +
+        (dropped.length ? ` A sandbox step keeps one edge; extra edges of ${dropped.join(", ")} were not added.` : ""),
+      {
+        kind: "write_diff",
+        traceDetail: `${branch} · ${ids}`,
+        traceResult: `${nodes.length} sandbox step(s)`,
+        nodeId: nodes[0].id,
+        filePath: branch,
+        diffCode: nodes.map((n) => `+ - [${n.node_type}] #${n.id} ${clipLine(n.content)}`).join("\n"),
+      },
+    );
+  }
+
+  for (const node of nodes) {
+    const existing = view.edges.filter((e) => cleanId(e.source_id) === node.id || cleanId(e.target_id) === node.id);
+    const listsEdges = EDGE_FIELDS.some((f) => node[f]?.length);
+    if (taken.has(node.id) && existing.length > 0 && !listsEdges) {
+      throw new Error(
+        `#${node.id} already exists with ${existing.length} edge(s); rewriting it without listing them would drop them. ` +
+          "Repeat its edges, or change its text with keystave_edit_document.",
+      );
+    }
+  }
+  const caseId = params.case_id ?? caseOfActiveFile(view);
+  if (!caseId) throw new Error("Pass case_id: no case document is open.");
+  const result: any = await deps.callTool("keystave_upsert", {
+    case_id: caseId,
+    section_heading: params.section_heading,
+    nodes,
+  });
+  const filePath = String(result?.file_path ?? `cases/${caseId}.md`);
+  const ids = nodes.map((n) => `#${n.id}`).join(", ");
+  return textResult(`Wrote ${ids} into ${filePath}.`, {
+    kind: "write_diff",
+    traceDetail: `${filePath} · ${ids}`,
+    traceResult: `${nodes.length} node(s) woven · undoable`,
+    nodeId: nodes[0].id,
+    nodeType: nodes[0].node_type,
+    filePath,
+    mutationId: result?.mutation_id,
+    diffCode: nodes.map((n) => `+ - [${n.node_type}] #${n.id} ${clipLine(n.content)}`).join("\n"),
+  });
+}
+
+export async function hostInvalidate(
+  deps: HostToolDeps,
+  params: { target_node_id?: string; falsified_by_node_id?: string; invalidated_at?: string; case_id?: string },
+): Promise<AgentToolResult<any>> {
+  if (!params.target_node_id) throw new Error("Pass target_node_id: the node to falsify.");
+  const view = deps.getVaultContext();
+  const target = cleanId(params.target_node_id);
+  const caseId = params.case_id ?? view.nodes.find((n) => cleanId(n.node_id) === target)?.case_id;
+  if (!caseId) throw new Error(`#${target} is not in this project; pass case_id if it is new.`);
+  const result: any = await deps.callTool("keystave_invalidate", {
+    case_id: caseId,
+    target_node_id: target,
+    falsified_by_node_id: params.falsified_by_node_id ? cleanId(params.falsified_by_node_id) : undefined,
+    invalidated_at: params.invalidated_at,
+  });
+  const stale: string[] = Array.isArray(result?.stale_downstream_nodes) ? result.stale_downstream_nodes : [];
+  const branch = view.active_branch_id || "main";
+  return textResult(clip(JSON.stringify(result), RESULT_CHARS), {
+    kind: "write_diff",
+    traceDetail: `#${target} → falsified${isWhatIf(branch) ? ` · ${branch}` : ""}`,
+    traceResult: `${stale.length} downstream stale`,
+    nodeId: target,
+    filePath: isWhatIf(branch) ? branch : `cases/${caseId}.md`,
+    mutationId: result?.mutation_id,
+    diffCode: [`! #${target} falsified`, ...stale.map((id) => `~ #${cleanId(String(id))} stale`)].join("\n"),
+  });
+}
+
+const ReadDocumentParamsSchema = Type.Object({
+  path: Type.String({ description: "Project-relative path: cases/<id>.md, sources/<id>.md or principles/<id>.md" }),
+});
+
+const EditDocumentParamsSchema = Type.Object({
+  path: Type.String({ description: "Project-relative path of an existing document" }),
+  old_text: Type.String({ description: "Exact text to replace, copied from keystave_read_document; must match once" }),
+  new_text: Type.String({ description: "Replacement text" }),
+  replace_all: Type.Optional(Type.Boolean({ description: "Replace every occurrence instead of exactly one" })),
+});
+
+const OverviewParamsSchema = Type.Object({});
+
+/** Document and overview tools; offered only when a host can run them. */
+export function buildHostDocumentTools(deps: HostToolDeps): AgentTool<any, any>[] {
+  const readTool: AgentTool<typeof ReadDocumentParamsSchema, any> = {
+    name: "keystave_read_document",
+    label: "Read a project document",
+    description:
+      "Returns the full Markdown of a project document (case, source or principle), to answer from it or to quote text before editing it.",
+    parameters: ReadDocumentParamsSchema,
+    execute: async (_id, params) => {
+      const result: any = await deps.callTool("keystave_read_document", { path: params.path });
+      const content = String(result?.content ?? "");
+      const header = `${params.path} (${result?.bytes ?? content.length} bytes${result?.truncated ? ", truncated" : ""})`;
+      return textResult(`${header}\n\n${clip(content, DOCUMENT_CHARS)}`, {
+        kind: "read_document",
+        traceDetail: params.path,
+        traceResult: `${content.length} chars`,
+      });
+    },
+  };
+
+  const editTool: AgentTool<typeof EditDocumentParamsSchema, any> = {
+    name: "keystave_edit_document",
+    label: "Edit a project document",
+    description:
+      "Replaces exact text in an existing project document: node wording, dates, @entities, edge lines, prose or frontmatter. " +
+      "Read the document first and quote old_text exactly. Undoable. Main branch only; on a what-if branch documents are read-only.",
+    parameters: EditDocumentParamsSchema,
+    execute: async (_id, params) => {
+      const result: any = await deps.callTool("keystave_edit_document", { ...params });
+      const replaced = Number(result?.replacements ?? 1);
+      return textResult(`Edited ${params.path} (${replaced} replacement${replaced === 1 ? "" : "s"}).`, {
+        kind: "write_diff",
+        traceDetail: params.path,
+        traceResult: `${replaced} replacement(s) · undoable`,
+        filePath: params.path,
+        mutationId: result?.mutation_id,
+        diffCode: `- ${clipLine(params.old_text)}\n+ ${clipLine(params.new_text)}`,
+      });
+    },
+  };
+
+  const overviewTool: AgentTool<typeof OverviewParamsSchema, any> = {
+    name: "keystave_overview",
+    label: "Project overview",
+    description: "Lists the project's cases, tracks, top @entities, node counts by status and recent changes.",
+    parameters: OverviewParamsSchema,
+    execute: async () => {
+      const result: any = await deps.callTool("keystave_overview", {});
+      return textResult(clip(JSON.stringify(result), RESULT_CHARS), {
+        kind: "overview",
+        traceDetail: "project",
+        traceResult: `${Array.isArray(result?.cases) ? result.cases.length : 0} cases`,
+      });
+    },
+  };
+
+  return [readTool, editTool, overviewTool];
+}

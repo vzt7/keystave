@@ -5,11 +5,11 @@ use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
 use keystave_core::{
-    delete_vault_theme, handle_rpc_value, rename_vault_theme, save_vault_theme,
-    themes_dir_signature, BranchWhatIfRequest, CanvasThemeCatalog, CanvasThemeDraft,
-    CanvasThemeName, InvalidateRequest, OverviewResponse, RouterSection, SceneLayout,
-    StructurerRouter, UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
-    DEFAULT_CANVAS_THEME_ID,
+    delete_vault_theme, dispatch_tool_call_with_channel, handle_rpc_value, rename_vault_theme,
+    save_vault_theme, themes_dir_signature, BranchWhatIfRequest, CanvasThemeCatalog,
+    CanvasThemeDraft, CanvasThemeName, InvalidateRequest, OverviewResponse, RouterSection,
+    SceneLayout, StructurerRouter, UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault,
+    ViewportDimension, DEFAULT_CANVAS_THEME_ID,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -205,6 +205,18 @@ pub struct SystemTrayStatusSnapshot {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BuiltinMcpDispatchResult {
     pub rpc_response: Value,
+    pub snapshot: WorkbenchHudSnapshot,
+}
+
+/// Source channel of writes made by the built-in assistant; external agents write as `mcp:*`.
+pub const AGENT_CHANNEL: &str = "agent";
+/// A document read by the assistant is cut here (the request budget is smaller still).
+const AGENT_READ_LIMIT_BYTES: usize = 200 * 1024;
+const AGENT_DIFF_PREVIEW_CHARS: usize = 400;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AgentToolOutcome {
+    pub result: Value,
     pub snapshot: WorkbenchHudSnapshot,
 }
 
@@ -576,6 +588,158 @@ impl WorkbenchController {
         self.vault.sync_file(&abs_path)?;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
         self.snapshot_state()
+    }
+
+    /// The built-in assistant's tools, always against the active project and attributed to
+    /// [`AGENT_CHANNEL`]: the `keystave-core` tools external agents call over MCP
+    /// (`keystave_recall`, `keystave_overview`, `keystave_upsert`, `keystave_invalidate`) plus
+    /// `keystave_read_document` and `keystave_edit_document` (exact-text replacement).
+    ///
+    /// Mainline Markdown is written only on `main`: on a what-if branch, upserts and document edits
+    /// are refused (counterfactual steps go through `upsert_what_if_node`, SQLite only), and an
+    /// invalidation stays inside the branch.
+    pub fn agent_tool_call(&mut self, tool: &str, args: Value) -> Result<AgentToolOutcome> {
+        let on_what_if = self.active_branch_id != "main" && !self.active_branch_id.is_empty();
+        let result = match tool {
+            "keystave_recall" | "keystave_overview" => {
+                dispatch_tool_call_with_channel(&mut self.vault, tool, args, AGENT_CHANNEL)?
+            }
+            "keystave_invalidate" => {
+                let mut args = args;
+                if let Some(obj) = args.as_object_mut() {
+                    obj.insert(
+                        "branch_id".to_string(),
+                        Value::String(self.active_branch_id.clone()),
+                    );
+                }
+                dispatch_tool_call_with_channel(&mut self.vault, tool, args, AGENT_CHANNEL)?
+            }
+            "keystave_upsert" => {
+                let requested_branch = args
+                    .get("branch_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("main");
+                if on_what_if || (requested_branch != "main" && !requested_branch.is_empty()) {
+                    bail!("keystave_upsert writes mainline Markdown; on a what-if branch use upsert_what_if_node");
+                }
+                dispatch_tool_call_with_channel(&mut self.vault, tool, args, AGENT_CHANNEL)?
+            }
+            "keystave_read_document" => self.agent_read_document(&args)?,
+            "keystave_edit_document" => {
+                if on_what_if {
+                    bail!(
+                        "documents are read-only on what-if branch {}; switch to main to edit them",
+                        self.active_branch_id
+                    );
+                }
+                self.agent_edit_document(&args)?
+            }
+            other => bail!("unknown assistant tool: {other}"),
+        };
+        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        Ok(AgentToolOutcome {
+            result,
+            snapshot: self.snapshot_state()?,
+        })
+    }
+
+    fn agent_read_document(&self, args: &Value) -> Result<Value> {
+        let rel_path = args
+            .get("path")
+            .and_then(Value::as_str)
+            .context("Missing 'path' string")?;
+        validate_safe_rel_path(rel_path)?;
+        let text = fs::read_to_string(self.vault.root().join(rel_path))
+            .with_context(|| format!("{rel_path} does not exist"))?;
+        let truncated = text.len() > AGENT_READ_LIMIT_BYTES;
+        let mut end = text.len().min(AGENT_READ_LIMIT_BYTES);
+        while !text.is_char_boundary(end) {
+            end -= 1;
+        }
+        Ok(serde_json::json!({
+            "path": rel_path,
+            "content": &text[..end],
+            "truncated": truncated,
+            "bytes": text.len(),
+        }))
+    }
+
+    /// Replaces `old_text` (exactly once, or everywhere with `replace_all`) in an existing project
+    /// document. The edit is undoable (`mutation_log`) and is rolled back if the result no longer
+    /// syncs, so the assistant cannot leave a case file the index cannot read.
+    fn agent_edit_document(&mut self, args: &Value) -> Result<Value> {
+        let rel_path = args
+            .get("path")
+            .and_then(Value::as_str)
+            .context("Missing 'path' string")?;
+        let old_text = args
+            .get("old_text")
+            .and_then(Value::as_str)
+            .context("Missing 'old_text' string")?;
+        let new_text = args
+            .get("new_text")
+            .and_then(Value::as_str)
+            .context("Missing 'new_text' string")?;
+        let replace_all = args
+            .get("replace_all")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        validate_safe_rel_path(rel_path)?;
+        if old_text.is_empty() {
+            bail!("old_text is empty; quote the exact text to replace");
+        }
+        let abs_path = self.vault.root().join(rel_path);
+        let previous =
+            fs::read_to_string(&abs_path).with_context(|| format!("{rel_path} does not exist"))?;
+        let matches = previous.matches(old_text).count();
+        if matches == 0 {
+            bail!("old_text was not found in {rel_path}; read the document and quote it exactly");
+        }
+        if matches > 1 && !replace_all {
+            bail!("old_text matches {matches} places in {rel_path}; include more surrounding text or set replace_all");
+        }
+        let updated = if replace_all {
+            previous.replace(old_text, new_text)
+        } else {
+            previous.replacen(old_text, new_text, 1)
+        };
+        if updated == previous {
+            bail!("the edit changes nothing");
+        }
+
+        fs::write(&abs_path, updated.as_bytes())?;
+        if let Err(err) = self.vault.sync_file(&abs_path) {
+            fs::write(&abs_path, previous.as_bytes())?;
+            let _ = self.vault.sync_file(&abs_path);
+            bail!("the edited document no longer parses, so it was restored: {err:#}");
+        }
+        let case_id = Path::new(rel_path)
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("doc");
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or_default();
+        let mutation_id = format!("mut-agent-{stamp:x}");
+        let summary = format!("Assistant edited {rel_path}");
+        self.vault.db().record_mutation(
+            &mutation_id,
+            case_id,
+            rel_path,
+            AGENT_CHANNEL,
+            &summary,
+            &previous,
+            &format!("len-{}", updated.len()),
+        )?;
+        let clip = |text: &str| -> String { text.chars().take(AGENT_DIFF_PREVIEW_CHARS).collect() };
+        Ok(serde_json::json!({
+            "path": rel_path,
+            "mutation_id": mutation_id,
+            "replacements": if replace_all { matches } else { 1 },
+            "old_text": clip(old_text),
+            "new_text": clip(new_text),
+        }))
     }
 
     /// IPC 10 (Obsidian Split IDE): Creates a new Case `.md` file in `cases/<case_id>.md`.

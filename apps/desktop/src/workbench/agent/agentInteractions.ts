@@ -549,7 +549,7 @@ export function initAgentPanelInteractions() {
     btn.onclick = async () => {
       const kind = btn.dataset.copyMcp ?? "claude_code";
       const snippet =
-        kind === "cursor"
+        kind === "cursor" || kind === "pi"
           ? `{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }`
           : kind === "codex"
             ? `codex --mcp "ks mcp --vault ./my-vault"`

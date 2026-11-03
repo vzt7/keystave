@@ -515,7 +515,7 @@
                   <button type="button" class="ks-btn" id="agent-hijack-open-mcp-btn"><span data-i18n="agent.hijackOpenMcp">MCP 接入设置</span></button>
                 </div>
                 <div class="ap-hijack-title" data-i18n="agent.hijackTitle">连接你常用的 AI 工具，或开启内置对话模型</div>
-                <div class="ap-hijack-desc" data-i18n="agent.hijackDesc">推荐将 Claude Code、Cursor 或 Codex CLI 通过 MCP 直接连接到当前项目，无需重复配置密钥；也可以开启内置模型在右侧直接对话。</div>
+                <div class="ap-hijack-desc" data-i18n="agent.hijackDesc">推荐将 Claude Code、Cursor、Codex CLI 或 Pi 通过 MCP 直接连接到当前项目，无需重复配置密钥；也可以开启内置模型在右侧直接对话。</div>
                 <div class="ap-hijack-mcp-list">
                   <div class="ap-hijack-mcp-item">
                     <div class="ap-hijack-mcp-top">
@@ -537,6 +537,13 @@
                       <button type="button" class="ks-btn" data-copy-mcp="codex"><span data-i18n="agent.copyCmd">复制配置</span></button>
                     </div>
                     <code class="ap-hijack-mcp-cmd">codex --mcp "ks mcp --vault ./my-vault"</code>
+                  </div>
+                  <div class="ap-hijack-mcp-item">
+                    <div class="ap-hijack-mcp-top">
+                      <span class="ap-hijack-mcp-name"><i></i><span>Pi</span></span>
+                      <button type="button" class="ks-btn" data-copy-mcp="pi"><span data-i18n="agent.copyCmd">复制配置</span></button>
+                    </div>
+                    <code class="ap-hijack-mcp-cmd">{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }</code>
                   </div>
                 </div>
                 <div class="ap-hijack-fallback-bar">
@@ -843,6 +850,18 @@
                 </span>
               </div>
               <code class="ks-mcp-code">codex --mcp "ks mcp --vault ./my-vault"</code>
+            </div>
+            <div class="ks-mcp-row">
+              <div class="ks-mcp-row-head">
+                <div class="ks-mcp-meta">
+                  <span class="ks-mcp-name">Pi</span>
+                  <span class="ks-mcp-hint" data-i18n="settings.mcpHintPi">粘贴到 Pi 的 ~/.pi/agent/mcp.json 配置文件中</span>
+                </div>
+                <span class="ks-mcp-actions">
+                  <button type="button" class="ks-btn" data-copy-mcp="pi"><span data-i18n="agent.copyCmd">复制配置</span></button>
+                </span>
+              </div>
+              <code class="ks-mcp-code">{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }</code>
             </div>
             <div class="ks-settings-row">
               <div class="ks-settings-label-col">

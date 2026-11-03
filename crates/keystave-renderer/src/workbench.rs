@@ -1395,6 +1395,39 @@ impl WorkbenchController {
         self.resolve_router_sections().3
     }
 
+    /// The `[router]` section the unsaved settings form describes, for listing models and testing
+    /// the connection. A typed key wins; otherwise the stored key of `scope` (and its
+    /// `api_key_env`) comes along only while the endpoint is unchanged (see `retained_api_key`).
+    pub fn draft_router_config(
+        &self,
+        scope: &str,
+        provider: &str,
+        base_url: &str,
+        api_key: Option<&str>,
+    ) -> RouterSection {
+        let is_primary = self.vault.root() == self.primary_root;
+        let existing = if scope == "project" && !is_primary {
+            self.vault.config().router.clone()
+        } else {
+            Vault::read_router_config_from_root(&self.primary_root)
+        };
+        let api_key = api_key.filter(|key| !key.trim().is_empty());
+        let same_endpoint = provider_protocol(&existing.provider) == provider_protocol(provider)
+            && existing.base_url.trim() == base_url.trim();
+        RouterSection {
+            enabled: true,
+            provider: provider.trim().to_string(),
+            base_url: base_url.trim().to_string(),
+            api_key: retained_api_key(&existing, provider, base_url, api_key),
+            api_key_env: if api_key.is_none() && same_endpoint {
+                existing.api_key_env.clone()
+            } else {
+                String::new()
+            },
+            ..RouterSection::default()
+        }
+    }
+
     /// Returns `(global, project, project_override_enabled, effective)` router sections.
     fn resolve_router_sections(&self) -> (RouterSection, RouterSection, bool, RouterSection) {
         let mut global_config = Vault::read_router_config_from_root(&self.primary_root);
@@ -2197,6 +2230,40 @@ mod byok_redaction_tests {
             retained_api_key(&existing, "openai", "https://api.openai.com/v1", Some("")),
             ""
         );
+    }
+
+    #[test]
+    fn draft_config_only_reuses_the_stored_key_for_its_endpoint() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let vault = Vault::init(tmp.path()).expect("vault");
+        let mut wb = WorkbenchController::new(vault, 320, 240).expect("controller");
+        wb.configure_byok_provider(
+            "global",
+            false,
+            true,
+            "openai",
+            "gpt-4.1",
+            vec!["gpt-4.1".into()],
+            "https://api.openai.com/v1",
+            Some("sk-stored"),
+        )
+        .expect("configure");
+
+        let same = wb.draft_router_config("global", "openai", "https://api.openai.com/v1", None);
+        assert_eq!(same.api_key, "sk-stored");
+        let blank =
+            wb.draft_router_config("global", "openai", "https://api.openai.com/v1", Some(" "));
+        assert_eq!(blank.api_key, "sk-stored");
+        let moved = wb.draft_router_config("global", "openai", "https://evil.example/v1", None);
+        assert_eq!(moved.api_key, "");
+        let typed = wb.draft_router_config(
+            "global",
+            "anthropic",
+            "https://api.anthropic.com",
+            Some("sk-typed"),
+        );
+        assert_eq!(typed.api_key, "sk-typed");
+        assert_eq!(typed.provider, "anthropic");
     }
 
     #[test]

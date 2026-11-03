@@ -40,7 +40,14 @@ import {
   transformImportedMarkdownToProjectFiles,
   WHAT_IF_BRANCH_PALETTES,
 } from "./index.ts";
-import { isByokReady, resolveByokApiKeyPlaceholder } from "./workbench/settings/byokModel.ts";
+import {
+  byokDraftKey,
+  describeByokConnectionTest,
+  describeByokModelList,
+  isByokReady,
+  reconcileByokModelsWithRemote,
+  resolveByokApiKeyPlaceholder,
+} from "./workbench/settings/byokModel.ts";
 import { isLightweightMcpMode } from "./workbench/tray/trayModel.ts";
 
 // The HUD markup and modular CSS Tauri serves. Markup tests assert against `index.html` directly;
@@ -506,6 +513,8 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
   assert.deepEqual(capability.permissions, [
     "allow-dispatch-ipc",
     "allow-byok-proxy-request",
+    "allow-byok-list-models",
+    "allow-byok-test-connection",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
   ]);
@@ -1071,6 +1080,45 @@ test("MCP-first Hijack View dims AI Copilot when BYOK is unconfigured; direct co
     "Saved ••••toml (leave empty to keep)",
   );
   assert.equal(resolveByokApiKeyPlaceholder({ api_key_set: false }, "zh", "default"), "default");
+
+  // Fetch-models / test-connection controls: the provider's list feeds the quick-add select and
+  // the model input's type-ahead; a custom model id can still be typed in.
+  assert.ok(INDEX_HTML.includes('id="byok-fetch-models-btn"'));
+  assert.ok(INDEX_HTML.includes('id="byok-test-connection-btn"'));
+  assert.ok(INDEX_HTML.includes('list="byok-remote-models-list"'));
+  assert.ok(INDEX_HTML.includes('<datalist id="byok-remote-models-list"></datalist>'));
+  assert.ok(INDEX_HTML.includes('id="byok-probe-status" data-state="idle" role="status"'));
+  assert.equal(
+    byokDraftKey("global", "openai", " https://api.openai.com/v1/ "),
+    byokDraftKey("global", "openai", "https://api.openai.com/v1"),
+  );
+  assert.notEqual(
+    byokDraftKey("global", "openai", "https://api.openai.com/v1"),
+    byokDraftKey("project", "openai", "https://api.openai.com/v1"),
+  );
+  assert.deepEqual(describeByokModelList(["a", "b"], "a", "zh"), {
+    state: "ok",
+    text: "已从服务商获取 2 个模型",
+  });
+  assert.equal(describeByokModelList(["a"], "z", "en").state, "warn");
+  assert.deepEqual(
+    describeByokConnectionTest({ ok: true, status: 200, latency_ms: 312, message: "" }, "gpt-4.1", "en"),
+    { state: "ok", text: "Connected · gpt-4.1 · 312 ms" },
+  );
+  assert.deepEqual(
+    describeByokConnectionTest({ ok: false, status: 401, latency_ms: 80, message: "bad key" }, "m", "zh"),
+    { state: "error", text: "连接失败（HTTP 401）: bad key" },
+  );
+  // Switching presets drops guessed models the provider does not serve, never emptying the list.
+  assert.deepEqual(
+    reconcileByokModelsWithRemote(["gpt-4.1", "o4-mini", "gone"], "gone", ["o4-mini", "gpt-4.1"]),
+    { models: ["gpt-4.1", "o4-mini"], activeModel: "gpt-4.1" },
+  );
+  assert.deepEqual(reconcileByokModelsWithRemote(["qwen2.5:14b"], "qwen2.5:14b", ["llama3"]), {
+    models: ["llama3"],
+    activeModel: "llama3",
+  });
+  assert.deepEqual(reconcileByokModelsWithRemote(["x"], "x", []), { models: ["x"], activeModel: "x" });
 
   // 3. Verify `@mariozechner/pi-ai` (`models.dev` catalog) supports the 3 providers (`openai-compatible`, `openai`, `anthropic`)
   const compatCatalog = getCatalogModelsForProvider("openai-compatible");

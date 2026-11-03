@@ -6,11 +6,11 @@ import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import type { ByokProjectPolicyId, ByokScopeViewId, SettingsModalTabId } from "../core/types.ts";
 import { closeRightDrawer, expandRightDrawer, syncDrawerViewSegSlider } from "../drawer/rightDrawer.ts";
+import { refreshByokModels, testByokConnection } from "../settings/byokProbe.ts";
 import {
   closeComposerModelSwitcherPopover,
   normalizePiProvider,
   populateByokEditorFieldsFromConfig,
-  populateCatalogModelSelect,
   renderByokModelsChips,
   renderComposerModelSwitcherPopover,
   syncByokEnableToggleUi,
@@ -405,6 +405,7 @@ export function initAgentPanelInteractions() {
         nextScope === "global" ? wb.SNAP.byok.global_config : wb.SNAP.byok.project_config;
       populateByokEditorFieldsFromConfig(targetCfg);
       syncByokScopeViewChrome();
+      void refreshByokModels({ auto: true });
     });
   });
 
@@ -419,6 +420,7 @@ export function initAgentPanelInteractions() {
         populateByokEditorFieldsFromConfig(wb.SNAP.byok.project_config);
       }
       syncByokScopeViewChrome();
+      if (nextPolicy === "custom") void refreshByokModels({ auto: true });
     });
   });
 
@@ -427,11 +429,13 @@ export function initAgentPanelInteractions() {
     wb.activeByokScopeTab = "global";
     populateByokEditorFieldsFromConfig(wb.SNAP.byok.global_config);
     syncByokScopeViewChrome();
+    void refreshByokModels({ auto: true });
   });
 
   document.getElementById("byok-copy-from-global-btn")?.addEventListener("click", () => {
     if (!wb.SNAP?.byok) return;
     populateByokEditorFieldsFromConfig(wb.SNAP.byok.global_config);
+    void refreshByokModels({ auto: true });
     showToast(
       wb.currentLang === "zh"
         ? "已将全局默认参数复制到当前项目表单"
@@ -451,6 +455,7 @@ export function initAgentPanelInteractions() {
       populateByokEditorFieldsFromConfig(wb.SNAP.byok.global_config);
     }
     syncByokScopeViewChrome();
+    void refreshByokModels({ auto: true });
   });
 
   const applyProviderDefaultsToInputs = (prov: PiProviderKind) => {
@@ -474,8 +479,6 @@ export function initAgentPanelInteractions() {
     }
     if (byokModelInput) byokModelInput.value = wb.editingActiveModel;
     renderByokModelsChips();
-    populateCatalogModelSelect(prov);
-    refreshAllCustomSelects();
   };
 
   document
@@ -484,13 +487,25 @@ export function initAgentPanelInteractions() {
       btn.addEventListener("click", () => {
         const prov = normalizePiProvider(btn.dataset.providerPreset);
         applyProviderDefaultsToInputs(prov);
+        void refreshByokModels({ prunePresetModels: true });
       });
     });
 
   byokProviderSelect?.addEventListener("change", () => {
     const prov = normalizePiProvider(byokProviderSelect.value);
     applyProviderDefaultsToInputs(prov);
+    void refreshByokModels({ prunePresetModels: true });
   });
+
+  // A new endpoint or key may serve other models: re-list once the field is committed.
+  byokBaseUrlInput?.addEventListener("change", () => void refreshByokModels());
+  byokApiKeyInput?.addEventListener("change", () => void refreshByokModels());
+  document
+    .getElementById("byok-fetch-models-btn")
+    ?.addEventListener("click", () => void refreshByokModels());
+  document
+    .getElementById("byok-test-connection-btn")
+    ?.addEventListener("click", () => void testByokConnection());
 
   byokSaveBtn?.addEventListener("click", async () => {
     const provider = normalizePiProvider(byokProviderSelect?.value);

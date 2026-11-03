@@ -1,11 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-window",
-  "description": "Workbench window: HUD IPC, the host-side BYOK relay, and dragging / zooming the window from the top bar (data-tauri-drag-region); no other plugin APIs.",
+  "description": "Workbench window: HUD IPC, the host-side BYOK relay and its settings probes (model list, connection test), and dragging / zooming the window from the top bar (data-tauri-drag-region); no other plugin APIs.",
   "windows": ["main"],
   "permissions": [
     "allow-dispatch-ipc",
     "allow-byok-proxy-request",
+    "allow-byok-list-models",
+    "allow-byok-test-connection",
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize"
   ]

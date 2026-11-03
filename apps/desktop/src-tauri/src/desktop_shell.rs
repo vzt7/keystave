@@ -18,7 +18,7 @@ use tauri::{
 use tauri::{LogicalPosition, TitleBarStyle};
 
 use crate::brand_icon_bitmaps;
-use crate::byok_proxy::{self, LlmApi, ProxyResponse};
+use crate::byok_proxy::{self, ConnectionTest, LlmApi, ProxyResponse};
 use crate::mcp_http::{self, McpHttpServer};
 use crate::tray_menu::{build_keystave_tray_icon, TrayMenuModel};
 
@@ -83,7 +83,12 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             tray_refresh_pending: AtomicBool::new(false),
             last_tray_model: Mutex::new(None),
         })
-        .invoke_handler(tauri::generate_handler![dispatch_ipc, byok_proxy_request])
+        .invoke_handler(tauri::generate_handler![
+            dispatch_ipc,
+            byok_proxy_request,
+            byok_list_models,
+            byok_test_connection
+        ])
         .on_window_event(|window, event| {
             if window.label() != MAIN_WINDOW_LABEL {
                 return;
@@ -215,6 +220,62 @@ async fn byok_proxy_request(
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| format!("{e:#}"))
+}
+
+/// The unsaved settings form a model listing or connection test runs against.
+#[derive(Debug, serde::Deserialize)]
+struct ByokDraft {
+    scope: String,
+    provider: String,
+    base_url: String,
+    /// A key typed into the form; absent keeps the stored key while the endpoint is unchanged.
+    api_key: Option<String>,
+}
+
+fn run_with_draft<T: Send + 'static>(
+    state: &State<'_, ShellState>,
+    draft: ByokDraft,
+    task: impl FnOnce(&keystave_core::RouterSection) -> anyhow::Result<T> + Send + 'static,
+) -> impl std::future::Future<Output = Result<T, String>> {
+    let bridge = Arc::clone(&state.bridge);
+    async move {
+        tauri::async_runtime::spawn_blocking(move || {
+            let config = bridge.with_controller(|wb| {
+                Ok(wb.draft_router_config(
+                    &draft.scope,
+                    &draft.provider,
+                    &draft.base_url,
+                    draft.api_key.as_deref(),
+                ))
+            })?;
+            task(&config)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
+    }
+}
+
+/// Lists the models the settings form's provider serves.
+#[tauri::command]
+async fn byok_list_models(
+    state: State<'_, ShellState>,
+    draft: ByokDraft,
+) -> Result<Vec<String>, String> {
+    run_with_draft(&state, draft, byok_proxy::list_models).await
+}
+
+/// Sends a one-line turn to `model` through the settings form's provider.
+#[tauri::command]
+async fn byok_test_connection(
+    state: State<'_, ShellState>,
+    draft: ByokDraft,
+    model: String,
+) -> Result<ConnectionTest, String> {
+    run_with_draft(&state, draft, move |config| {
+        byok_proxy::test_connection(config, &model)
+    })
+    .await
 }
 
 /// Shell actions may create or destroy windows, which must not happen inside synchronous
@@ -482,7 +543,12 @@ mod tests {
                 tray_refresh_pending: AtomicBool::new(false),
                 last_tray_model: Mutex::new(None),
             })
-            .invoke_handler(tauri::generate_handler![dispatch_ipc, byok_proxy_request])
+            .invoke_handler(tauri::generate_handler![
+                dispatch_ipc,
+                byok_proxy_request,
+                byok_list_models,
+                byok_test_connection
+            ])
             .build(tauri::generate_context!(test = true))
             .expect("mock app")
     }
@@ -530,6 +596,19 @@ mod tests {
         )
         .expect_err("unknown api rejected");
         assert!(err.to_string().contains("unsupported LLM api"), "{err}");
+
+        // The settings probes are granted too; a non-http base URL fails before any request.
+        let draft = json!({ "scope": "global", "provider": "openai", "base_url": "file:///etc" });
+        for (cmd, body) in [
+            ("byok_list_models", json!({ "draft": draft })),
+            (
+                "byok_test_connection",
+                json!({ "draft": draft, "model": "gpt-4.1" }),
+            ),
+        ] {
+            let err = get_ipc_response(&main, invoke(cmd, body)).expect_err("bad url rejected");
+            assert!(err.to_string().contains("must be http(s)"), "{cmd}: {err}");
+        }
     }
 
     #[test]

@@ -9,7 +9,7 @@ import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import type { RouterSectionSnapshot } from "../core/types.ts";
 import { refreshAllCustomSelects } from "../toolbar/customSelect.ts";
-import { isByokReady, resolveByokApiKeyPlaceholder } from "./byokModel.ts";
+import { byokDraftKey, isByokReady, resolveByokApiKeyPlaceholder } from "./byokModel.ts";
 
 let lastSyncedProjectIdForByok = "";
 let lastByokFormSignature = "";
@@ -84,6 +84,12 @@ export function renderByokModelsChips() {
       });
     })
     .join("");
+  // The quick-add select tags models already in the list, so it follows every chip change.
+  const providerSelect = document.getElementById(
+    "settings-byok-provider-select",
+  ) as HTMLSelectElement | null;
+  populateCatalogModelSelect(normalizePiProvider(providerSelect?.value));
+  refreshAllCustomSelects();
 }
 
 function formatFriendlyProviderName(provRaw: string | undefined): string {
@@ -93,25 +99,53 @@ function formatFriendlyProviderName(provRaw: string | undefined): string {
   return wb.currentLang === "zh" ? "OpenAI 兼容服务" : "OpenAI-Compatible";
 }
 
+/**
+ * Fills the quick-add select (and the model input's type-ahead) with the models the provider
+ * listed for the form's current endpoint, or with the bundled catalog until a list is fetched.
+ */
 export function populateCatalogModelSelect(prov: PiProviderKind) {
   const catalogSelect = document.getElementById(
     "byok-catalog-model-select",
   ) as HTMLSelectElement | null;
   if (!catalogSelect) return;
-  const entries = getCatalogModelsForProvider(prov);
-  const placeholder =
-    wb.currentLang === "zh"
+  const remote = currentRemoteByokModels(prov);
+  const entries = remote
+    ? remote.map((id) => ({ id, reasoning: false }))
+    : getCatalogModelsForProvider(prov);
+  const placeholder = remote
+    ? wb.currentLang === "zh"
+      ? `从服务商的 ${remote.length} 个模型中选择…`
+      : `Pick from ${remote.length} provider models…`
+    : wb.currentLang === "zh"
       ? "从常用模型快速添加…"
       : "Quick-add a popular model…";
   const reasoningTag = wb.currentLang === "zh" ? " · 深度推理" : " · Reasoning";
+  const addedTag = wb.currentLang === "zh" ? " · 已添加" : " · Added";
   catalogSelect.innerHTML = [
     `<option value="">${escapeHtml(placeholder)}</option>`,
-    ...entries.map(
-      (entry) =>
-        `<option value="${escapeHtml(entry.id)}">${escapeHtml(entry.id)}${entry.reasoning ? reasoningTag : ""}</option>`,
-    ),
+    ...entries.map((entry) => {
+      const tags = `${entry.reasoning ? reasoningTag : ""}${wb.editingByokModels.includes(entry.id) ? addedTag : ""}`;
+      return `<option value="${escapeHtml(entry.id)}">${escapeHtml(entry.id)}${tags}</option>`;
+    }),
   ].join("");
   catalogSelect.value = "";
+
+  const suggestions = document.getElementById("byok-remote-models-list");
+  if (suggestions) {
+    suggestions.innerHTML = (remote ?? [])
+      .map((id) => `<option value="${escapeHtml(id)}"></option>`)
+      .join("");
+  }
+}
+
+/** The fetched model list, if it was fetched for the endpoint the form shows right now. */
+function currentRemoteByokModels(prov: PiProviderKind): string[] | null {
+  const baseUrl =
+    (document.getElementById("settings-byok-baseurl-input") as HTMLInputElement | null)?.value ?? "";
+  const scope =
+    wb.activeByokScopeTab === "project" && wb.activeProjectByokPolicy === "custom" ? "project" : "global";
+  const cached = wb.byokRemoteModels;
+  return cached && cached.key === byokDraftKey(scope, prov, baseUrl) ? cached.models : null;
 }
 
 export function populateByokEditorFieldsFromConfig(cfg: RouterSectionSnapshot) {
@@ -151,9 +185,7 @@ export function populateByokEditorFieldsFromConfig(cfg: RouterSectionSnapshot) {
 
   syncByokEnableToggleUi();
   renderByokModelsChips();
-  populateCatalogModelSelect(prov);
   syncProviderPresetCardsHighlight(prov);
-  refreshAllCustomSelects();
 }
 
 export function syncByokScopeViewChrome() {

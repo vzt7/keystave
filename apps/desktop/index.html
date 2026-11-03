@@ -996,13 +996,25 @@
               </div>
               <div class="ks-byok-field span-2">
                 <div class="ks-byok-field-head">
-                  <span class="ks-byok-field-label" data-i18n="settings.byokModel">可用模型（点击已添加的模型即可设为当前默认）</span>
+                  <span class="ks-byok-field-label" data-i18n="settings.byokModel">可用模型（点击已添加的模型即可设为当前默认，也可手动输入模型 ID）</span>
+                  <button type="button" class="ks-btn ks-byok-probe-btn" id="byok-fetch-models-btn" aria-busy="false">
+                    <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                    <span data-i18n="settings.byokFetchModelsBtn">获取模型列表</span>
+                  </button>
                 </div>
                 <div class="ks-byok-models-chips" id="byok-models-chip-list"></div>
                 <div class="ks-byok-models-add-row">
-                  <select id="byok-catalog-model-select" title="从常用模型列表快速选择添加"></select>
-                  <input type="text" id="settings-byok-model-input" placeholder="输入模型名称，如 qwen2.5:14b / deepseek-chat / gpt-4.1" value="qwen2.5:14b" />
+                  <select id="byok-catalog-model-select" title="从服务商的模型列表中选择添加"></select>
+                  <input type="text" id="settings-byok-model-input" list="byok-remote-models-list" placeholder="输入模型名称，如 qwen2.5:14b / deepseek-chat / gpt-4.1" value="qwen2.5:14b" autocomplete="off" spellcheck="false" />
                   <button type="button" class="ks-btn" id="byok-add-model-btn"><span data-i18n="settings.byokAddModelBtn">+ 添加模型</span></button>
+                </div>
+                <datalist id="byok-remote-models-list"></datalist>
+                <div class="ks-byok-probe-row">
+                  <span class="ks-byok-probe-status" id="byok-probe-status" data-state="idle" role="status" aria-live="polite"></span>
+                  <button type="button" class="ks-btn ks-byok-probe-btn" id="byok-test-connection-btn" aria-busy="false">
+                    <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3v5"/><path d="M15 3v5"/><path d="M6 8h12v4a6 6 0 0 1-6 6 6 6 0 0 1-6-6V8Z"/><path d="M12 18v3"/></svg>
+                    <span data-i18n="settings.byokTestBtn">测试连接</span>
+                  </button>
                 </div>
               </div>
             </div>

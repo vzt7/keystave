@@ -232,6 +232,8 @@ export class WorkbenchState {
   editingByokEnabled = false;
   editingByokModels: string[] = ["qwen2.5:14b", "qwen2.5:7b"];
   editingActiveModel = "qwen2.5:14b";
+  /** Models the settings form's provider listed (`byok_list_models`), keyed by `byokDraftKey`. */
+  byokRemoteModels: { key: string; models: string[] } | null = null;
 
   canonicalSpatialLayoutCache = new Map<string, CanonicalSpatialLayoutCacheEntry>();
 

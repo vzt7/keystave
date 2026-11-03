@@ -2,6 +2,7 @@
 import { wb } from "../core/state.ts";
 import type { SettingsModalTabId } from "../core/types.ts";
 import { closeActiveCustomSelect } from "../toolbar/customSelect.ts";
+import { refreshByokModels } from "./byokProbe.ts";
 import { syncByokSettingsAndRuntimeUi } from "./byokSettings.ts";
 import { renderSettingsPluginsManager } from "./pluginManager.ts";
 
@@ -19,12 +20,15 @@ export function setActiveSettingsTab(tab: SettingsModalTabId) {
   if (tab === "plugins") {
     renderSettingsPluginsManager();
   }
+  if (tab === "byok") {
+    void refreshByokModels({ auto: true });
+  }
 }
 
 export function openSettingsModalAtTab(tab: SettingsModalTabId) {
   const settingsModal = document.getElementById("ks-settings-modal");
   if (!settingsModal) return;
-  setActiveSettingsTab(tab);
+  // The BYOK form is filled first, so the pane's model fetch reads the scope it will show.
   if (tab === "byok") {
     if (wb.SNAP?.byok?.project_override_enabled) {
       wb.activeByokScopeTab = "project";
@@ -32,5 +36,6 @@ export function openSettingsModalAtTab(tab: SettingsModalTabId) {
     }
     syncByokSettingsAndRuntimeUi(true);
   }
+  setActiveSettingsTab(tab);
   settingsModal.classList.add("open");
 }

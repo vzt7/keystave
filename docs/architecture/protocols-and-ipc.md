@@ -30,12 +30,16 @@ The tray item `复制 MCP 接入配置` copies a client config with both transpo
 
 Implementation: [`apps/desktop/src-tauri/src/desktop_shell.rs`](../../apps/desktop/src-tauri/src/desktop_shell.rs) (Tauri commands) and [`apps/desktop/src-tauri/src/lib.rs`](../../apps/desktop/src-tauri/src/lib.rs) (`TauriHostBridge::dispatch_ipc_command`).
 
-The webview loads `tauri://localhost/index.html` (embedded `frontendDist`) and reaches the host through exactly two Tauri commands, both declared in `build.rs` (app ACL) and granted only to the `main` window by [`capabilities/main-window.json`](../../apps/desktop/src-tauri/capabilities/main-window.json); other windows and remote origins are denied:
+The webview loads `tauri://localhost/index.html` (embedded `frontendDist`) and reaches the host through exactly four Tauri commands, all declared in `build.rs` (app ACL) and granted only to the `main` window by [`capabilities/main-window.json`](../../apps/desktop/src-tauri/capabilities/main-window.json); other windows and remote origins are denied:
 
 | Tauri command | Args | Behavior |
 | :--- | :--- | :--- |
 | `dispatch_ipc` | `{ command: string, payload?: object }` | Runs one workbench command from the table below on a blocking worker, applies its shell side effects (lightweight release / wake / tray refresh), and returns the refreshed HUD snapshot. A failing command is logged host-side and answers `{ snapshot, error }` with the current snapshot and the error message; `callIpc` applies the snapshot either way and `callIpcResult` also returns the error. |
 | `byok_proxy_request` | `{ api: 'openai_chat' \| 'anthropic_messages', body: object }` | Posts `body` to the effective BYOK endpoint (`<base_url>/chat/completions` or `.../v1/messages`) with the stored key attached host-side; returns `{ status, body }`. The URL never comes from the webview. |
+| `byok_list_models` | `{ draft: { scope: 'global' \| 'project', provider, base_url, api_key? } }` | Settings form probe: `GET <base_url>/models` (Anthropic: `/v1/models`) for the **unsaved** form and returns the sorted, de-duplicated model ids (`string[]`); a non-2xx answer errors with `HTTP <status>: <provider message>`. |
+| `byok_test_connection` | `{ draft, model: string }` | Settings form probe: sends a one-line chat turn (`max_tokens` 8; official OpenAI gets `max_completion_tokens` 16) to `model` and returns `{ ok, status, latency_ms, message }`. |
+
+Both probes take the endpoint from the form, so they never send the stored key anywhere new: a typed `api_key` is used as is, otherwise `WorkbenchController::draft_router_config` attaches the `scope`'s stored key (and its `api_key_env`) only while provider protocol and base URL equal the saved ones, the same rule `configure_byok_provider` uses to keep a key. They return model ids or a one-line status, never a raw provider body, and time out after 20 s.
 
 Workbench commands accepted by `dispatch_ipc` (`callIpc` in [`workbench/core/ipc.ts`](../../apps/desktop/src/workbench/core/ipc.ts) falls back to `fetch("/api/ipc")` only outside the desktop shell, where no host route exists).
 

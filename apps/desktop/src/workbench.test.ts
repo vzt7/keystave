@@ -7409,12 +7409,15 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-code-wrap {\n    position: relative;\n    border-radius: 8px;\n    background: #060608;\n    border: none;"));
 });
 
-test("Sidebar local directory file tree model, collapsible folders, and basename display", async () => {
+test("Sidebar local directory filter pills and zero-indent flat file list (Option C)", async () => {
   const {
     buildSidebarFileTreeGroups,
     extractVaultFileBasename,
+    filterSidebarVaultFiles,
+    isSidebarFolderFilter,
     isSidebarFolderTier,
     resolveVaultFileFolderTier,
+    stepSidebarFolderFilter,
     toggleSidebarFolderCollapsed,
   } = await import("./browserEntry.ts");
 
@@ -7427,42 +7430,46 @@ test("Sidebar local directory file tree model, collapsible folders, and basename
   assert.equal(resolveVaultFileFolderTier("source", "sources/c.md"), "sources");
   assert.equal(isSidebarFolderTier("cases"), true);
   assert.equal(isSidebarFolderTier("other"), false);
+  assert.equal(isSidebarFolderFilter("all"), true);
+  assert.equal(isSidebarFolderFilter("sources"), true);
+  assert.equal(isSidebarFolderFilter("other"), false);
+
+  // Clicking a folder pill selects that folder; clicking the active folder pill again resets to "all"
+  assert.equal(stepSidebarFolderFilter("all", "cases"), "cases");
+  assert.equal(stepSidebarFolderFilter("cases", "cases"), "all");
+  assert.equal(stepSidebarFolderFilter("cases", "sources"), "sources");
+  assert.equal(stepSidebarFolderFilter("sources", "all"), "all");
+
+  const sampleFiles = [
+    { rel_path: "sources/2026-04-bench.md", id: "2026-04-bench", title: "Benchmark Log", kind: "source" },
+    { rel_path: "cases/2026-q2-search.md", id: "2026-q2-search", title: "Q2 Search Migration", kind: "case" },
+    { rel_path: "principles/core-principles.md", id: "core-principles", title: "Core Principles", kind: "principle" },
+  ];
+
+  const allItems = filterSidebarVaultFiles(sampleFiles, "proj-atlas", "all");
+  assert.deepEqual(
+    allItems.map((item) => [item.folderTier, item.relPath, item.scopedPath]),
+    [
+      ["cases", "cases/2026-q2-search.md", "proj-atlas/cases/2026-q2-search.md"],
+      ["principles", "principles/core-principles.md", "proj-atlas/principles/core-principles.md"],
+      ["sources", "sources/2026-04-bench.md", "proj-atlas/sources/2026-04-bench.md"],
+    ],
+  );
+
+  const onlySources = filterSidebarVaultFiles(sampleFiles, "proj-atlas", "sources");
+  assert.equal(onlySources.length, 1);
+  assert.equal(onlySources[0]?.relPath, "sources/2026-04-bench.md");
 
   const initialCollapsed = new Set<"cases" | "principles" | "sources">();
   const afterCollapseSources = toggleSidebarFolderCollapsed(initialCollapsed, "sources");
-  assert.equal(afterCollapseSources.has("sources"), true);
-  assert.equal(afterCollapseSources.has("cases"), false);
-  const afterReExpandSources = toggleSidebarFolderCollapsed(afterCollapseSources, "sources");
-  assert.equal(afterReExpandSources.has("sources"), false);
-
-  const groups = buildSidebarFileTreeGroups(
-    [
-      { rel_path: "sources/2026-04-bench.md", id: "2026-04-bench", title: "Benchmark Log", kind: "source" },
-      { rel_path: "cases/2026-q2-search.md", id: "2026-q2-search", title: "Q2 Search Migration", kind: "case" },
-      { rel_path: "principles/core-principles.md", id: "core-principles", title: "Core Principles", kind: "principle" },
-    ],
-    "proj-atlas",
-    afterCollapseSources,
-  );
-
+  const groups = buildSidebarFileTreeGroups(sampleFiles, "proj-atlas", afterCollapseSources);
   assert.equal(groups.length, 3);
-  assert.deepEqual(
-    groups.map((g) => [g.folderTier, g.folderDirName, g.isCollapsed, g.items[0]?.basename, g.items[0]?.scopedPath]),
-    [
-      ["cases", "cases/", false, "2026-q2-search.md", "proj-atlas/cases/2026-q2-search.md"],
-      ["principles", "principles/", false, "core-principles.md", "proj-atlas/principles/core-principles.md"],
-      ["sources", "sources/", true, "2026-04-bench.md", "proj-atlas/sources/2026-04-bench.md"],
-    ],
-  );
 
   assert.ok(!INDEX_HTML.includes('data-i18n="sidebar.docs"'));
   assert.ok(WORKBENCH_CSS.includes(".tree-vault-root"));
-  assert.ok(WORKBENCH_CSS.includes(".tree-vault-root {\n    display: flex;\n    align-items: center;\n    justify-content: space-between;\n    gap: 6px;\n    padding: 5px 6px 3px 6px;\n    margin-bottom: 1px;\n    background: transparent;\n    border: none;"));
-  assert.ok(WORKBENCH_CSS.includes(".tree-folder-row"));
-  assert.ok(WORKBENCH_CSS.includes(".tree-folder-children"));
-  assert.ok(WORKBENCH_CSS.includes(".tree-folder-children::before"));
-  assert.ok(WORKBENCH_CSS.includes("background: rgba(255, 255, 255, 0.038);"));
-  assert.ok(WORKBENCH_CSS.includes('.tree-folder-row[data-folder-collapsed="true"] .tree-folder-chevron'));
+  assert.ok(WORKBENCH_CSS.includes(".tree-scope-pills"));
+  assert.ok(WORKBENCH_CSS.includes(".tree-scope-pill"));
+  assert.ok(WORKBENCH_CSS.includes(".tree-scope-dot"));
 });
 
 

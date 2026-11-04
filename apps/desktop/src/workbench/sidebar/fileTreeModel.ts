@@ -1,7 +1,8 @@
-// Pure model for the left sidebar Local Directory File Tree (Option A: `cases/`, `principles/`, `sources/`).
+// Pure model for the left sidebar Local Directory Filter Pills & Flat File List (`cases/`, `principles/`, `sources/`).
 import type { VaultFileEntry } from "../core/types.ts";
 
 export type SidebarFolderTier = "cases" | "principles" | "sources";
+export type SidebarFolderFilter = "all" | SidebarFolderTier;
 
 export const SIDEBAR_FOLDER_TIERS: readonly SidebarFolderTier[] = [
   "cases",
@@ -11,7 +12,9 @@ export const SIDEBAR_FOLDER_TIERS: readonly SidebarFolderTier[] = [
 
 export interface SidebarFileTreeItemView {
   entry: VaultFileEntry;
+  folderTier: SidebarFolderTier;
   basename: string;
+  relPath: string;
   scopedPath: string;
 }
 
@@ -26,6 +29,18 @@ export interface SidebarFileTreeGroupView {
 
 export function isSidebarFolderTier(value: unknown): value is SidebarFolderTier {
   return value === "cases" || value === "principles" || value === "sources";
+}
+
+export function isSidebarFolderFilter(value: unknown): value is SidebarFolderFilter {
+  return value === "all" || isSidebarFolderTier(value);
+}
+
+export function stepSidebarFolderFilter(
+  current: SidebarFolderFilter,
+  clicked: SidebarFolderFilter,
+): SidebarFolderFilter {
+  if (clicked === "all") return "all";
+  return current === clicked ? "all" : clicked;
 }
 
 export function extractVaultFileBasename(relPath: string): string {
@@ -70,7 +85,9 @@ export function buildSidebarFileTreeGroups(
   const projId = activeProjectId || "proj-2025-venture";
   const toItemView = (entry: VaultFileEntry): SidebarFileTreeItemView => ({
     entry,
+    folderTier: resolveVaultFileFolderTier(entry.kind, entry.rel_path),
     basename: extractVaultFileBasename(entry.rel_path),
+    relPath: entry.rel_path,
     scopedPath: `${projId}/${entry.rel_path}`,
   });
 
@@ -110,4 +127,30 @@ export function buildSidebarFileTreeGroups(
     });
   }
   return groups;
+}
+
+export function filterSidebarVaultFiles(
+  vaultFiles: readonly VaultFileEntry[],
+  activeProjectId: string,
+  filter: SidebarFolderFilter,
+): SidebarFileTreeItemView[] {
+  const projId = activeProjectId || "proj-2025-venture";
+  const toItemView = (entry: VaultFileEntry): SidebarFileTreeItemView => ({
+    entry,
+    folderTier: resolveVaultFileFolderTier(entry.kind, entry.rel_path),
+    basename: extractVaultFileBasename(entry.rel_path),
+    relPath: entry.rel_path,
+    scopedPath: `${projId}/${entry.rel_path}`,
+  });
+
+  const ordered = [
+    ...vaultFiles.filter((f) => f.kind === "case").map(toItemView),
+    ...vaultFiles.filter((f) => f.kind === "principle").map(toItemView),
+    ...vaultFiles.filter((f) => f.kind === "source").map(toItemView),
+  ];
+
+  if (filter === "all") {
+    return ordered;
+  }
+  return ordered.filter((item) => item.folderTier === filter);
 }

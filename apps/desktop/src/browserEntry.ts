@@ -344,12 +344,16 @@ export { renderSettingsPluginsManager } from "./workbench/settings/pluginManager
 export {
   buildSidebarFileTreeGroups,
   extractVaultFileBasename,
+  filterSidebarVaultFiles,
+  isSidebarFolderFilter,
   isSidebarFolderTier,
   resolveVaultFileFolderTier,
   SIDEBAR_FOLDER_TIERS,
+  stepSidebarFolderFilter,
   toggleSidebarFolderCollapsed,
   type SidebarFileTreeGroupView,
   type SidebarFileTreeItemView,
+  type SidebarFolderFilter,
   type SidebarFolderTier,
 } from "./workbench/sidebar/fileTreeModel.ts";
 export {

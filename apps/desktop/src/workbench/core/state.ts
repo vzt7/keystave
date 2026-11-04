@@ -31,7 +31,7 @@ import { DEFAULT_CANVAS_THEME_ID } from "../canvas/theme/themeRegistry.ts";
 import { evaluateViewDimensionTransitionMetrics, type ViewDimensionTransitionState } from "../canvas/viewDimension.ts";
 import { DRAWER_DEFAULT_WIDTH, type RightDrawerOpenState } from "../drawer/drawerModel.ts";
 import type { CanonicalSpatialLayoutCacheEntry } from "../layout/layoutTypes.ts";
-import type { SidebarFolderTier } from "../sidebar/fileTreeModel.ts";
+import type { SidebarFolderFilter, SidebarFolderTier } from "../sidebar/fileTreeModel.ts";
 import { createInitialSystemTrayRuntimeState, type SystemTrayRuntimeUiState } from "../tray/trayModel.ts";
 import { SIDEBAR_DEFAULT_WIDTH, type BottomDockOpenState } from "./hudModels.ts";
 import type {
@@ -82,6 +82,7 @@ export class WorkbenchState {
   sidebarHoverOpen = false;
   sidebarWidth = SIDEBAR_DEFAULT_WIDTH;
   activeSidebarTab: SidebarTabId = "docs";
+  activeSidebarFolderFilter: SidebarFolderFilter = "all";
   collapsedSidebarFolders = new Set<SidebarFolderTier>();
 
   // ── Authoritative Zero-Gradient Chronograph Timeline State & Smooth Temporal Morph ──

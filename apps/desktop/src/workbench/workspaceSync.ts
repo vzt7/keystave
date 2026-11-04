@@ -58,6 +58,7 @@ import { syncSystemTrayAndLightweightUi } from "./tray/systemTray.ts";
 let lastLoadedFilePath = "";
 
 let lastRenderedProjSelectHtml = "";
+let lastRenderedVaultFileHeadHtml = "";
 let lastRenderedVaultFileListHtml = "";
 let lastRenderedEntityListHtml = "";
 let lastRenderedMutationListHtml = "";
@@ -243,24 +244,27 @@ export function syncWorkspaceUi() {
       };
     }
 
-    const groupsHtml: string[] = [
-      `<li class="tree-vault-root" data-project-root="${escapeHtml(activeProjId)}/">
+    const fileListHeadEl = document.getElementById("vault-file-list-head");
+    const headHtmlParts: string[] = [
+      `<div class="tree-vault-root" data-project-root="${escapeHtml(activeProjId)}/">
         <span class="tree-vault-root-left">
           <span class="tree-vault-root-icon">${Icons.folder}</span>
           <span class="tree-vault-root-path">${escapeHtml(activeProjId)}/</span>
         </span>
         <span class="tree-vault-root-badge" id="sidebar-doc-count-pill">${wb.SNAP.vault_files.length}</span>
-      </li>`,
+      </div>`,
     ];
 
+    const groupsHtml: string[] = [];
+
     if (activeDocsViewMode === "files") {
-      groupsHtml.push(
-        `<li class="tree-scope-pills" role="tablist" aria-label="${escapeHtml(t("sidebar.localDir"))}">
+      headHtmlParts.push(
+        `<div class="tree-scope-pills" role="tablist" aria-label="${escapeHtml(t("sidebar.localDir"))}">
           <button type="button" class="tree-scope-pill ${activeFilter === "all" ? "active" : ""}" data-folder-filter="all" aria-pressed="${activeFilter === "all" ? "true" : "false"}">${escapeHtml(t("sidebar.filterAll"))}</button>
           <button type="button" class="tree-scope-pill case-tier ${activeFilter === "cases" ? "active" : ""}" data-folder-filter="cases" title="${escapeHtml(folderHintByTier.cases)}" aria-pressed="${activeFilter === "cases" ? "true" : "false"}"><span class="tree-scope-dot"></span>cases/</button>
           <button type="button" class="tree-scope-pill principle-tier ${activeFilter === "principles" ? "active" : ""}" data-folder-filter="principles" title="${escapeHtml(folderHintByTier.principles)}" aria-pressed="${activeFilter === "principles" ? "true" : "false"}"><span class="tree-scope-dot"></span>principles/</button>
           <button type="button" class="tree-scope-pill source-tier ${activeFilter === "sources" ? "active" : ""}" data-folder-filter="sources" title="${escapeHtml(folderHintByTier.sources)}" aria-pressed="${activeFilter === "sources" ? "true" : "false"}"><span class="tree-scope-dot"></span>sources/</button>
-        </li>`,
+        </div>`,
       );
       if (filteredItems.length > 0) {
         groupsHtml.push(filteredItems.map(renderFileItem).join(""));
@@ -323,6 +327,30 @@ export function syncWorkspaceUi() {
           }
         }
       }
+    }
+
+    const nextVaultHeadHtml = headHtmlParts.join("");
+    if (fileListHeadEl) {
+      if (nextVaultHeadHtml !== lastRenderedVaultFileHeadHtml) {
+        lastRenderedVaultFileHeadHtml = nextVaultHeadHtml;
+        fileListHeadEl.innerHTML = nextVaultHeadHtml;
+        fileListHeadEl.querySelectorAll<HTMLButtonElement>(".tree-scope-pill[data-folder-filter]").forEach((pillEl) => {
+          pillEl.onclick = (ev) => {
+            ev.stopPropagation();
+            const rawFilter = pillEl.dataset.folderFilter;
+            if (!isSidebarFolderFilter(rawFilter)) return;
+            hideSidebarHoverTooltip();
+            wb.activeSidebarFolderFilter = stepSidebarFolderFilter(
+              wb.activeSidebarFolderFilter,
+              rawFilter,
+            );
+            saveSidebarStateToStorage();
+            syncWorkspaceUi();
+          };
+        });
+      }
+    } else {
+      groupsHtml.unshift(nextVaultHeadHtml);
     }
 
     const nextVaultFilesHtml = groupsHtml.join("");

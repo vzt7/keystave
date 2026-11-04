@@ -50,7 +50,9 @@ export function wireSidebarScrolling(aiConvert: AiConvertPopoverHandle): void {
 
   // Suppress sidebar hover tooltip layout thrashing while scrolling sidebar lists
   document
-    .querySelectorAll<HTMLElement>("#vault-file-list, #sidebar-entity-list, #sidebar-mutation-list")
+    .querySelectorAll<HTMLElement>(
+      "#vault-file-list, #sidebar-entity-list, #sidebar-mutation-list, .ks-plugin-sidebar-body",
+    )
     .forEach((listEl) => {
       listEl.addEventListener(
         "scroll",
@@ -60,4 +62,11 @@ export function wireSidebarScrolling(aiConvert: AiConvertPopoverHandle): void {
         { passive: true },
       );
     });
+  document.getElementById("ks-sidebar")?.addEventListener(
+    "scroll",
+    () => {
+      markSidebarScrolling();
+    },
+    { capture: true, passive: true },
+  );
 }

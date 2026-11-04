@@ -245,7 +245,54 @@
     overflow-y: auto;
     overflow-x: hidden;
     flex: 1;
-    padding-right: 2px;
+    min-height: 0;
+    padding: 0 8px 10px 8px;
+  }
+  /* ── Restrained Container-Level Sidebar Scrollbars (`#ks-sidebar` full-bleed lists) ── */
+  #vault-file-list,
+  #sidebar-entity-list,
+  #sidebar-mutation-list,
+  .ks-plugin-sidebar-body {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.08) transparent;
+  }
+  .ks-sidebar:hover #vault-file-list,
+  .ks-sidebar:hover #sidebar-entity-list,
+  .ks-sidebar:hover #sidebar-mutation-list,
+  .ks-sidebar:hover .ks-plugin-sidebar-body {
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  }
+  #vault-file-list::-webkit-scrollbar,
+  #sidebar-entity-list::-webkit-scrollbar,
+  #sidebar-mutation-list::-webkit-scrollbar,
+  .ks-plugin-sidebar-body::-webkit-scrollbar {
+    width: 4px;
+    height: 4px;
+  }
+  #vault-file-list::-webkit-scrollbar-track,
+  #sidebar-entity-list::-webkit-scrollbar-track,
+  #sidebar-mutation-list::-webkit-scrollbar-track,
+  .ks-plugin-sidebar-body::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  #vault-file-list::-webkit-scrollbar-thumb,
+  #sidebar-entity-list::-webkit-scrollbar-thumb,
+  #sidebar-mutation-list::-webkit-scrollbar-thumb,
+  .ks-plugin-sidebar-body::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.07);
+    border-radius: 999px;
+  }
+  .ks-sidebar:hover #vault-file-list::-webkit-scrollbar-thumb,
+  .ks-sidebar:hover #sidebar-entity-list::-webkit-scrollbar-thumb,
+  .ks-sidebar:hover #sidebar-mutation-list::-webkit-scrollbar-thumb,
+  .ks-sidebar:hover .ks-plugin-sidebar-body::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.16);
+  }
+  #vault-file-list::-webkit-scrollbar-thumb:hover,
+  #sidebar-entity-list::-webkit-scrollbar-thumb:hover,
+  #sidebar-mutation-list::-webkit-scrollbar-thumb:hover,
+  .ks-plugin-sidebar-body::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.28);
   }
   .tree-item {
     display: flex;
@@ -423,13 +470,17 @@
     text-overflow: ellipsis;
   }
   .tree-vault-root {
+    position: sticky;
+    top: 0;
+    z-index: 5;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    padding: 5px 6px 3px 6px;
-    margin-bottom: 1px;
-    background: transparent;
+    min-height: 26px;
+    padding: 5px 6px 4px 6px;
+    margin-bottom: 0;
+    background: var(--bg-sidebar);
     border: none;
     border-radius: 0;
     font-family: var(--font-mono);
@@ -505,13 +556,17 @@
     border-color: #363430;
   }
   .chronicle-date-group-header {
+    position: sticky;
+    top: 26px;
+    z-index: 3;
     list-style: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    padding: 7px 6px 3px 6px;
-    margin-top: 3px;
+    padding: 6px 6px 4px 6px;
+    margin-top: 2px;
+    background: var(--bg-sidebar);
     font-family: var(--font-mono);
     font-size: 10.5px;
     font-weight: 600;
@@ -639,11 +694,15 @@
     color: var(--text-faint);
   }
   .tree-scope-pills {
+    position: sticky;
+    top: 26px;
+    z-index: 4;
     list-style: none;
     display: flex;
     align-items: center;
     gap: 4px;
     padding: 2px 4px 6px 4px;
+    background: var(--bg-sidebar);
     overflow-x: auto;
     overflow-y: hidden;
     scrollbar-width: none;
@@ -820,7 +879,7 @@
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding: 2px 2px;
+    padding: 2px 8px 10px 8px;
     overflow-y: auto;
     overflow-x: hidden;
     flex: 1;
@@ -935,7 +994,8 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
-    padding: 2px 2px;
+    overflow-x: hidden;
+    padding: 2px 8px 10px 8px;
   }
   .mutation-card {
     background: #141413;

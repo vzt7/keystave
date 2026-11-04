@@ -334,8 +334,8 @@ test("All 5 newly wired extension slots (overview.kpi, doc.headerAction, sidebar
     "Risk Radar must register doc.headerAction",
   );
   assert.ok(
-    host.slots.map("sidebar.headerAction").has("ext.risk-radar.sidebar-action"),
-    "Risk Radar must register sidebar.headerAction",
+    !host.slots.map("sidebar.headerAction").has("ext.risk-radar.sidebar-action"),
+    "Risk Radar must not clutter docs header with a redundant风险扫描 button",
   );
 
   // 3. agent.tool

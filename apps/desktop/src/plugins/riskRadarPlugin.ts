@@ -43,7 +43,6 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
       trustTier: "official",
       slots: [
         "sidebar.tab",
-        "sidebar.headerAction",
         "bottomDock.tab",
         "rightDrawer.tab",
         "editor.headerAction",
@@ -1031,18 +1030,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         },
       });
 
-      // 10. Sidebar Header Action (`ext.risk-radar.sidebar-action`)
-      ctx.registerSidebarHeaderAction({
-        id: "ext.risk-radar.sidebar-action",
-        targetTabId: "docs",
-        label: { zh: "风险扫描", en: "Risk Scan" },
-        icon: "radar",
-        onClick: () => {
-          ctx.ui.activateSidebarTab("risk-radar");
-        },
-      });
-
-      // 11. AI Copilot `/risk` Slash Command, `audit_causal_risk` Tool & Global Command
+      // 10. AI Copilot `/risk` Slash Command, `audit_causal_risk` Tool & Global Command
       const runRiskAuditReport = (args: string, snap: WorkbenchSnapshot): string => {
         const lang = ctx.getLang();
         const assessments = evalRisks(snap, lang);

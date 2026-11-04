@@ -345,7 +345,7 @@ When `Copernicus` / `Tiempos Headline` or `StyreneB` are not locally installed, 
 ### Grid & Container
 - **Workbench 3-column shell:** `38px` far-left icon ribbon + resizable `180px–420px` left sidebar (`248px` default) + `1fr` unified main stage.
 - **Right pure-document drawer:** Drag-resizable `300px–920px` in Canvas mode (`560px` default, grabbed by the left edge grip). The shown width is capped at `72%` of the stage and always leaves `280px` of canvas beside the pinned sidebar, without changing the dragged width. Width lives in the `--drawer-w` custom property and is never transitioned, so rail animation still cannot re-wrap Markdown; `100%` full-bleed in Document Preview mode.
-- **Modal widths:** `460px` max-width (`92vw` on narrow viewports) for `#create-doc-modal`; `680px` for `#create-project-modal` (padding `22px 28px 20px`, scrolls past `88vh`); `860px` × `640px` for `#ks-settings-modal`, whose header, tab bar and body share the same `28px` side gutter.
+- **Modal widths:** `560px` max-width (`94vw` on narrow viewports) for `#create-doc-modal`; `780px` for `#create-project-modal` (padding `22px 28px 20px`, scrolls past `90vh`); `980px` × `740px` (`94vw` × `90vh`) for `#ks-settings-modal`, whose header, tab bar and body share the same `28px` side gutter.
 
 ### Whitespace Philosophy
 Information density in a workbench comes from eliminating redundant boxes, not from cramming elements together. Instead of stacking a bordered banner box under a bordered tab bar above a bordered path pill, Keystave uses a single recessed segmented control and a quiet 1-line subtitle (`{typography.body-sm}`) directly beneath the dialog title.

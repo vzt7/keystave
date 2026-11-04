@@ -7430,10 +7430,13 @@ test("Sidebar local directory file tree model, collapsible folders, and basename
     ],
   );
 
+  assert.ok(!INDEX_HTML.includes('data-i18n="sidebar.docs"'));
   assert.ok(WORKBENCH_CSS.includes(".tree-vault-root"));
+  assert.ok(WORKBENCH_CSS.includes(".tree-vault-root {\n    display: flex;\n    align-items: center;\n    justify-content: space-between;\n    gap: 6px;\n    padding: 5px 6px 3px 6px;\n    margin-bottom: 1px;\n    background: transparent;\n    border: none;"));
   assert.ok(WORKBENCH_CSS.includes(".tree-folder-row"));
   assert.ok(WORKBENCH_CSS.includes(".tree-folder-children"));
   assert.ok(WORKBENCH_CSS.includes(".tree-folder-children::before"));
+  assert.ok(WORKBENCH_CSS.includes("background: rgba(255, 255, 255, 0.038);"));
   assert.ok(WORKBENCH_CSS.includes('.tree-folder-row[data-folder-collapsed="true"] .tree-folder-chevron'));
 });
 

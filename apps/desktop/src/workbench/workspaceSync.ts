@@ -127,11 +127,6 @@ export function syncWorkspaceUi() {
   syncCanvasThemeSettings();
   refreshAllCustomSelects();
 
-  const docCountPill = document.getElementById("sidebar-doc-count-pill");
-  if (docCountPill) {
-    docCountPill.textContent = String(wb.SNAP.vault_files.length);
-  }
-
   const fileListEl = document.getElementById("vault-file-list");
   if (fileListEl) {
     const activeProjId = wb.SNAP.active_project_id || "proj-2025-venture";
@@ -218,7 +213,7 @@ export function syncWorkspaceUi() {
           <span class="tree-vault-root-icon">${Icons.folder}</span>
           <span class="tree-vault-root-path">${escapeHtml(activeProjId)}/</span>
         </span>
-        <span class="tree-vault-root-badge">${escapeHtml(t("sidebar.localDir"))}</span>
+        <span class="tree-vault-root-badge" id="sidebar-doc-count-pill">${escapeHtml(t("sidebar.localDir"))} · ${wb.SNAP.vault_files.length}</span>
       </li>`,
     ];
 

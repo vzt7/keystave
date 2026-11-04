@@ -16,6 +16,12 @@ export function isSidebarDocsViewMode(value: unknown): value is SidebarDocsViewM
   return value === "files" || value === "chronicle";
 }
 
+export function toggleSidebarChronicleViewMode(
+  current: SidebarDocsViewMode,
+): SidebarDocsViewMode {
+  return current === "chronicle" ? "files" : "chronicle";
+}
+
 /**
  * Extracts a normalized ISO date (`YYYY-MM-DD` or `YYYY-MM`) from a Markdown `##` section heading
  * when a node under that heading omits an explicit inline `@date` token.
@@ -212,7 +218,8 @@ export function buildSidebarChronicleGroups(
     });
   };
 
-  const sortedDateKeys = Array.from(datedBuckets.keys()).sort((a, b) => a.localeCompare(b));
+  // Reverse chronological order: most recent date groups appear first, undated group last
+  const sortedDateKeys = Array.from(datedBuckets.keys()).sort((a, b) => b.localeCompare(a));
   const groups: SidebarChronicleDateGroup[] = [];
   for (const dateKey of sortedDateKeys) {
     const items = datedBuckets.get(dateKey)!;

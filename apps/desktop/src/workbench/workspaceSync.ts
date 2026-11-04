@@ -38,11 +38,11 @@ import {
   buildSidebarChronicleGroups,
   extractSectionHeadingByNodeIdFromMarkdown,
   filterSidebarVaultFiles,
-  isSidebarDocsViewMode,
   isSidebarFolderFilter,
   resolveVaultFileFolderTier,
   type SidebarFileTreeItemView,
   stepSidebarFolderFilter,
+  toggleSidebarChronicleViewMode,
 } from "./sidebar/fileTreeModel.ts";
 import { saveSidebarStateToStorage } from "./sidebar/leftSidebar.ts";
 import { refreshAllCustomSelects } from "./toolbar/customSelect.ts";
@@ -217,22 +217,21 @@ export function syncWorkspaceUi() {
       activeFilter,
     );
 
-    const modeSwitchEl = document.getElementById("sidebar-docs-view-mode-switch");
-    if (modeSwitchEl) {
-      modeSwitchEl.querySelectorAll<HTMLButtonElement>(".tree-view-mode-btn[data-docs-view-mode]").forEach((modeBtn) => {
-        const isActiveMode = modeBtn.dataset.docsViewMode === activeDocsViewMode;
-        modeBtn.classList.toggle("active", isActiveMode);
-        modeBtn.setAttribute("aria-pressed", isActiveMode ? "true" : "false");
-        modeBtn.onclick = (ev) => {
-          ev.stopPropagation();
-          const rawMode = modeBtn.dataset.docsViewMode;
-          if (!isSidebarDocsViewMode(rawMode) || wb.activeSidebarDocsViewMode === rawMode) return;
-          hideSidebarHoverTooltip();
-          wb.activeSidebarDocsViewMode = rawMode;
-          saveSidebarStateToStorage();
-          syncWorkspaceUi();
-        };
-      });
+    const chronicleToggleBtn = document.getElementById(
+      "sidebar-chronicle-toggle-btn",
+    ) as HTMLButtonElement | null;
+    if (chronicleToggleBtn) {
+      const isChronicleActive = activeDocsViewMode === "chronicle";
+      chronicleToggleBtn.classList.toggle("active", isChronicleActive);
+      chronicleToggleBtn.setAttribute("aria-pressed", isChronicleActive ? "true" : "false");
+      chronicleToggleBtn.onclick = (ev) => {
+        ev.stopPropagation();
+        hideSidebarHoverTooltip();
+        wb.activeSidebarDocsViewMode = toggleSidebarChronicleViewMode(
+          wb.activeSidebarDocsViewMode,
+        );
+        syncWorkspaceUi();
+      };
     }
 
     const groupsHtml: string[] = [

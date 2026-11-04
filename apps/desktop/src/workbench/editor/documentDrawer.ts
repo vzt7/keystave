@@ -203,7 +203,7 @@ export function initPureDocumentDrawerInteractions() {
         target.closest("#ks-custom-select-portal") ||
         target.closest(".ks-modal-backdrop") ||
         target.closest("#stage-toggle-preview") ||
-        target.closest("#sidebar-docs-view-mode-switch") ||
+        target.closest("#sidebar-chronicle-toggle-btn") ||
         target.closest("#vault-file-list .tree-item") ||
         target.closest("#vault-file-list .tree-scope-pill") ||
         target.closest("#vault-file-list .tree-view-mode-btn") ||

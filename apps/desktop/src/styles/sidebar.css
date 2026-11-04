@@ -78,8 +78,9 @@
     display: flex;
     flex-direction: column;
     min-height: 0;
-    overflow: hidden;
-    padding: 10px 8px 8px 8px;
+    overflow-x: visible;
+    overflow-y: hidden;
+    padding: 10px 0 0 0;
     gap: 8px;
     z-index: 85;
     transform: translateX(0);
@@ -123,7 +124,7 @@
     position: absolute;
     top: 0;
     bottom: 0;
-    right: 0;
+    right: -3px;
     width: 6px;
     cursor: col-resize;
     z-index: 92;
@@ -178,7 +179,7 @@
     letter-spacing: 0.05em;
     color: var(--text-muted);
     text-transform: uppercase;
-    margin-bottom: 8px;
+    margin: 0 8px 8px 8px;
     padding: 2px 6px 6px 6px;
     border-bottom: 1px solid var(--border-hairline);
     white-space: nowrap;
@@ -203,13 +204,21 @@
     letter-spacing: 0;
   }
   .sidebar-primary-docs > .sidebar-section-header .ks-sidebar-action-group {
-    display: inline-flex;
+    display: flex;
+    width: 100%;
     align-items: center;
     gap: 4px;
   }
   .sidebar-primary-docs > .sidebar-section-header .ks-sidebar-action-btn {
-    padding: 2.5px 6.5px;
-    gap: 3.5px;
+    flex: 1;
+    justify-content: center;
+    padding: 2.5px 5.5px;
+    gap: 3px;
+  }
+  .sidebar-primary-docs > .sidebar-section-header .ks-sidebar-action-btn.tree-view-mode-btn.active {
+    color: #7dd3fc;
+    border-color: rgba(56, 189, 248, 0.38);
+    background: rgba(56, 189, 248, 0.09);
   }
   .sidebar-header-label {
     display: inline-flex;

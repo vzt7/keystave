@@ -360,6 +360,7 @@ export {
   resolveVaultFileFolderTier,
   SIDEBAR_FOLDER_TIERS,
   stepSidebarFolderFilter,
+  toggleSidebarChronicleViewMode,
   toggleSidebarFolderCollapsed,
   type SidebarChronicleDateGroup,
   type SidebarChronicleItemView,

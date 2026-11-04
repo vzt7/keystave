@@ -7493,7 +7493,7 @@ test("Sidebar local directory filter pills and zero-indent flat file list (Optio
 
   assert.ok(!INDEX_HTML.includes('data-i18n="sidebar.docs"'));
   assert.ok(!INDEX_HTML.includes('class="ks-sidebar-action-dot'));
-  assert.ok(INDEX_HTML.includes('id="sidebar-docs-view-mode-switch"'));
+  assert.ok(INDEX_HTML.includes('id="sidebar-chronicle-toggle-btn"'));
   assert.ok(WORKBENCH_CSS.includes(".tree-vault-root"));
   assert.ok(WORKBENCH_CSS.includes(".tree-scope-pills"));
   assert.ok(WORKBENCH_CSS.includes(".tree-scope-pill"));
@@ -7509,6 +7509,7 @@ test("Low-Intrusion Strong Timeline: section-heading date inheritance, chronolog
     formatTimeBandRangeLabel,
     isSidebarDocsViewMode,
     resolveEffectiveNodeEventTime,
+    toggleSidebarChronicleViewMode,
   } = await import("./browserEntry.ts");
 
   // 1. Section-heading date extraction & inheritance priority
@@ -7632,10 +7633,12 @@ test("Low-Intrusion Strong Timeline: section-heading date inheritance, chronolog
     isUndated: false,
   });
 
-  // 3. Sidebar Chronicle Stream grouping & view mode guard
+  // 3. Sidebar Chronicle Stream reverse-chronological grouping & standalone toggle
   assert.equal(isSidebarDocsViewMode("files"), true);
   assert.equal(isSidebarDocsViewMode("chronicle"), true);
   assert.equal(isSidebarDocsViewMode("other"), false);
+  assert.equal(toggleSidebarChronicleViewMode("files"), "chronicle");
+  assert.equal(toggleSidebarChronicleViewMode("chronicle"), "files");
 
   const chronicleNodes = [
     {
@@ -7652,10 +7655,10 @@ test("Low-Intrusion Strong Timeline: section-heading date inheritance, chronolog
     headingMap,
   );
   assert.equal(chronicleGroups.length, 3);
-  assert.equal(chronicleGroups[0]?.dateKey, "2026-06-18");
-  assert.equal(chronicleGroups[0]?.items[0]?.cleanId, "f-101");
-  assert.equal(chronicleGroups[1]?.dateKey, "2026-06-19");
-  assert.equal(chronicleGroups[1]?.items[0]?.cleanId, "n-201");
+  assert.equal(chronicleGroups[0]?.dateKey, "2026-06-19");
+  assert.equal(chronicleGroups[0]?.items[0]?.cleanId, "n-201");
+  assert.equal(chronicleGroups[1]?.dateKey, "2026-06-18");
+  assert.equal(chronicleGroups[1]?.items[0]?.cleanId, "f-101");
   assert.equal(chronicleGroups[2]?.isUndated, true);
   assert.equal(chronicleGroups[2]?.items[0]?.cleanId, "d-301");
 

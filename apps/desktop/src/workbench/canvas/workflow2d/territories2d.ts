@@ -246,40 +246,21 @@ export function drawWorkflowTerritories2D(
             ctx.restore();
           }
 
-          // Top Time-Axis Tick Label & Full-Width Span Rule aligned flush with the band's left/right bounds
+          // Bottom-Right Time Stamp Pill inside each chronological sub-zone (`band`)
           const tickLabelMaxW = Math.max(32, bw - 20);
           ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
           const fittedTick = truncateTextToWidth(ctx, band.label, tickLabelMaxW);
           const tickTextW = ctx.measureText(fittedTick).width;
           const pillW = Math.min(bw - 8, Math.ceil(tickTextW + 18));
-          const pillX = band.bandIndex === 0 ? band.minX : band.minX + 6;
-          const pillY = bandTopY + 3;
+          const pillH = 15;
+          const pillX = Math.max(band.minX + 4, band.maxX - pillW - 5);
+          const pillY = Math.max(bandTopY + 4, bandBottomY - pillH - 4);
 
           ctx.fillStyle = band.isUndated
             ? "rgba(148, 163, 184, 0.08)"
             : hexToRgba(accentHex, 0.11);
-          drawRoundedRect(ctx, pillX, pillY, pillW, 15, 4);
+          drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 4);
           ctx.fill();
-
-          const spanLineStartX = pillX + pillW + 6;
-          const spanLineEndX = band.bandIndex === timeBands.length - 1 ? band.maxX - 2 : band.maxX - 6;
-          if (spanLineEndX - spanLineStartX >= 12) {
-            const lineY = pillY + 7.5;
-            ctx.save();
-            ctx.beginPath();
-            ctx.strokeStyle = isOtherDoc
-              ? "rgba(148, 163, 184, 0.07)"
-              : band.isUndated
-                ? "rgba(148, 163, 184, 0.14)"
-                : hexToRgba(accentHex, 0.22);
-            ctx.lineWidth = 1;
-            ctx.moveTo(spanLineStartX, lineY);
-            ctx.lineTo(spanLineEndX, lineY);
-            ctx.moveTo(spanLineEndX, lineY - 2.5);
-            ctx.lineTo(spanLineEndX, lineY + 2.5);
-            ctx.stroke();
-            ctx.restore();
-          }
 
           ctx.fillStyle = band.isUndated ? "#71717A" : accentHex;
           ctx.beginPath();

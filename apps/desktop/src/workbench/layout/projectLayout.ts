@@ -17,7 +17,7 @@ function computeTerritoryIntrinsicBounds(
   offsets: Array<{ dx: number; dy: number }>,
   mode: "2d" | "3d",
   paddingPreset: "compact" | "standard" | "spacious",
-  extraTop = 0,
+  extraBottom = 0,
 ): TerritoryIntrinsicBounds {
   const padCfg = getTerritoryPaddingConfig(mode, paddingPreset);
   const CARD_W = 228;
@@ -36,14 +36,14 @@ function computeTerritoryIntrinsicBounds(
   for (const pt of offsets) {
     if (mode === "2d") {
       minX = Math.min(minX, pt.dx - padCfg.padX);
-      minY = Math.min(minY, pt.dy - padCfg.padTop - extraTop);
+      minY = Math.min(minY, pt.dy - padCfg.padTop);
       maxX = Math.max(maxX, pt.dx + CARD_W + padCfg.padX);
-      maxY = Math.max(maxY, pt.dy + CARD_H + padCfg.padBottom);
+      maxY = Math.max(maxY, pt.dy + CARD_H + padCfg.padBottom + extraBottom);
     } else {
       minX = Math.min(minX, pt.dx - 68 - padCfg.padX);
-      minY = Math.min(minY, pt.dy - 56 - padCfg.padTop - extraTop);
+      minY = Math.min(minY, pt.dy - 56 - padCfg.padTop);
       maxX = Math.max(maxX, pt.dx + 68 + padCfg.padX);
-      maxY = Math.max(maxY, pt.dy + 52 + padCfg.padBottom);
+      maxY = Math.max(maxY, pt.dy + 52 + padCfg.padBottom + extraBottom);
     }
   }
 
@@ -252,13 +252,13 @@ export function computeProjectSpatialLayout(options?: {
     for (const [k, pos] of terrNodeMap.entries()) {
       nodeOffsets.set(k, pos);
     }
-    const extraChronoTop =
-      algo === "chronological" && vf.kind !== "principle" ? 16 : 0;
+    const extraChronoBottom =
+      algo === "chronological" && vf.kind !== "principle" ? 18 : 0;
     const intrinsic = computeTerritoryIntrinsicBounds(
       Array.from(terrNodeMap.values()),
       mode,
       paddingPreset,
-      extraChronoTop,
+      extraChronoBottom,
     );
     territoryBounds.set(vf.id, intrinsic);
   }

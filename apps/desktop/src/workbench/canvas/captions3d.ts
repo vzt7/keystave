@@ -366,7 +366,7 @@ export function drawChronologicalTimeBands3D(
   if (bands.length === 0) return;
   const accentHex = statusAccentColor("active", "main", frame.blend("accent.primary"));
   const topLineY = minY + 46;
-  const bottomLineY = Math.max(topLineY + 44, maxY - 18);
+  const bottomLineY = Math.max(topLineY + 44, maxY - 12);
 
   ctx.save();
   ctx.globalAlpha = isDimmed ? 0.22 : 0.56 + focusAlpha * 0.34;
@@ -408,8 +408,14 @@ export function drawChronologicalTimeBands3D(
     }
 
     const labelSpanX = Math.max(64, Math.min(180, band.maxX - band.minX - 8));
-    const lblOriginX = band.minX + 4;
-    const lblOriginY = topLineY;
+    ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
+    const fitted = truncateTextToWidth(ctx, band.label, Math.max(36, labelSpanX - 18));
+    const textW = ctx.measureText(fitted).width;
+    const badgeTotalW = Math.ceil(12 + textW + 4);
+
+    // Anchor planar time stamp in the bottom-right corner of each 3D sub-zone (`band`)
+    const lblOriginX = Math.max(band.minX + 4, band.maxX - badgeTotalW - 6);
+    const lblOriginY = Math.max(topLineY + 4, bottomLineY - 18);
     const pOrigin = rig.projectPoint(lblOriginX, lblOriginY, 0.35);
     const pRight = rig.projectPoint(lblOriginX + labelSpanX, lblOriginY, 0.35);
     const pDown = rig.projectPoint(lblOriginX, lblOriginY + 18, 0.35);
@@ -421,8 +427,6 @@ export function drawChronologicalTimeBands3D(
     ctx.save();
     ctx.transform(tx, ty, bx, by, pOrigin.x, pOrigin.y);
     ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
-    const fitted = truncateTextToWidth(ctx, band.label, Math.max(36, labelSpanX - 18));
-    const textW = ctx.measureText(fitted).width;
 
     ctx.shadowColor = "rgba(0, 0, 0, 0.68)";
     ctx.shadowBlur = 3;
@@ -438,25 +442,6 @@ export function drawChronologicalTimeBands3D(
         : "rgba(226, 232, 240, 0.88)";
     ctx.fillText(fitted, 10, 12.2);
     ctx.restore();
-
-    const ruleStartX = lblOriginX + 14 + textW + 6;
-    const ruleEndX = band.maxX - 4;
-    if (ruleEndX - ruleStartX >= 14) {
-      const pR0 = rig.projectPoint(ruleStartX, lblOriginY + 9, 0.35);
-      const pR1 = rig.projectPoint(ruleEndX, lblOriginY + 9, 0.35);
-      ctx.save();
-      ctx.beginPath();
-      ctx.strokeStyle = isDimmed
-        ? "rgba(148, 163, 184, 0.08)"
-        : band.isUndated
-          ? "rgba(148, 163, 184, 0.16)"
-          : "rgba(226, 232, 240, 0.22)";
-      ctx.lineWidth = 1;
-      ctx.moveTo(pR0.x, pR0.y);
-      ctx.lineTo(pR1.x, pR1.y);
-      ctx.stroke();
-      ctx.restore();
-    }
   }
 
   ctx.restore();

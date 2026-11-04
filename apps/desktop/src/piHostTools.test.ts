@@ -10,6 +10,7 @@ import {
   type HostVaultView,
   type WhatIfStep,
 } from "./piHostTools.ts";
+import { buildSourceExtractionAgentPrompt } from "./workbench/agent/agentSkills.ts";
 
 const view = (over: Partial<HostVaultView> = {}): HostVaultView => ({
   active_branch_id: "main",
@@ -178,4 +179,51 @@ test("hasLlmProvider tells a configured model from the embedded planner", () => 
   assert.equal(runtime.hasLlmProvider(), false);
   runtime.setEndpointConfig({ provider: "openai", baseUrl: "https://llm.example/v1", modelId: "m" });
   assert.equal(runtime.hasLlmProvider(), true);
+});
+
+test("upsert preserves @source citations, normalizes case_id, and generates distinct ids for multiple nodes", async () => {
+  const { calls, deps } = fakeHost(
+    { active_file_path: "sources/2026-06-17-w-meeting.md" },
+    { keystave_upsert: { file_path: "cases/w-supply.md", mutation_id: "mut-9" } },
+  );
+  const result = await hostUpsert(deps, {
+    case_id: "cases/w-supply.md",
+    nodes: [
+      {
+        node_type: "fact",
+        content: "港口清关延误三天",
+        sources: ["@source: sources/2026-06-17-w-meeting.md#L4-L6 \"会议记录\""],
+      },
+      {
+        node_type: "decision",
+        content: "启用备选空运航线",
+        sources: ["sources/2026-06-17-w-meeting.md#L10-L12 \"会议记录\""],
+      },
+    ],
+  });
+  const sent = calls[0].args;
+  assert.equal(sent.case_id, "w-supply");
+  assert.notEqual(sent.nodes[0].id, sent.nodes[1].id);
+  assert.deepEqual(sent.nodes[0].sources, ['sources/2026-06-17-w-meeting.md#L4-L6 "会议记录"']);
+  assert.deepEqual(result.details.nodeIds, [sent.nodes[0].id, sent.nodes[1].id]);
+  assert.match(result.details.diffCode, /\+ {3}- @source: sources\/2026-06-17-w-meeting\.md#L4-L6/);
+});
+
+test("buildSourceExtractionAgentPrompt instructs AI to route across cases or create new ones", () => {
+  const fullPrompt = buildSourceExtractionAgentPrompt({
+    sourcePath: "sources/2026-06-17-w-meeting.md",
+    lang: "zh",
+  });
+  assert.ok(fullPrompt.includes("sources/2026-06-17-w-meeting.md"));
+  assert.ok(fullPrompt.includes("多篇不同的 `cases/*.md`"));
+  assert.ok(fullPrompt.includes("@source"));
+
+  const excerptPrompt = buildSourceExtractionAgentPrompt({
+    sourcePath: "sources/2026-06-17-w-meeting.md",
+    rawExcerpt: "发现二道贩子伪造报关单",
+    lineRange: "L6-L10",
+    lang: "zh",
+  });
+  assert.ok(excerptPrompt.includes("sources/2026-06-17-w-meeting.md#L6-L10"));
+  assert.ok(excerptPrompt.includes("发现二道贩子伪造报关单"));
 });

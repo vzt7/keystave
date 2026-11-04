@@ -175,6 +175,7 @@ export const I18N_ZH: Record<string, string> = {
   "timeline.undated": "未标注时间",
   "doc.sourceBadge": "随写与素材 · 自由记录（不在画布中展开）",
   "doc.extractToCase": "提炼为节点",
+  "doc.extractRequiresAi": "提炼节点需启用内置 AI 模型（BYOK），或通过外部 MCP Agent 执行提炼。",
   "doc.returnToCase": "返回文档",
   "doc.sourceCitations": "引用来源",
   "sidebar.entities": "关联对象",

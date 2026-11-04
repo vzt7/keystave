@@ -5,6 +5,7 @@ import { registerPiWebUiCustomElements } from "./piWebUiComponents.ts";
 import { navigateForAgent } from "./workbench/agent/agentFeedActions.ts";
 import { initAgentPanelInteractions } from "./workbench/agent/agentInteractions.ts";
 import { renderAgentPanel } from "./workbench/agent/agentRender.ts";
+import { runSourceExtractionViaAgent } from "./workbench/agent/agentSkills.ts";
 import { loadCustomNodePositionsFromStorage } from "./workbench/canvas/customPositions.ts";
 import { startDioramaAndBoardLoop } from "./workbench/canvas/renderLoop.ts";
 import {
@@ -67,9 +68,12 @@ export {
   toggleAgentPanel,
 } from "./workbench/agent/agentPanel.ts";
 export {
+  buildSourceExtractionAgentPrompt,
   runAgentQuickSkill,
+  runSourceExtractionViaAgent,
   setAgentSubView,
   triggerSimulatedExternalAgent,
+  type SourceExtractionPromptInput,
 } from "./workbench/agent/agentSkills.ts";
 export { type AgentPanelSubView, type RightPanelView } from "./workbench/agent/agentTypes.ts";
 export {
@@ -442,6 +446,7 @@ installWorkbenchHooks({
   onSnapshotApplied: applySnapshotToWorkspace,
   renderAgentPanel,
   runAgentNavigation: navigateForAgent,
+  extractSourceViaAgent: runSourceExtractionViaAgent,
 });
 
 // Boot runs once the static `index.html` DOM exists. Keep the order: it is the order in which

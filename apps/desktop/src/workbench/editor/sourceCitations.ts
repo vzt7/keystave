@@ -1,16 +1,16 @@
-// Opening source citations, extracting a source into a case, and the provenance bar.
+// Opening source citations, extracting a source via the AI assistant, and the provenance bar.
 import { EditorView } from "@codemirror/view";
 import { Icons } from "../../icons.ts";
 import { centerCameraOnNode, centerCameraOnTerritory } from "../canvas/cameraFocus.ts";
 import { cleanNodeIdOf, escapeHtml, fileBaseName, findSnapNode, showToast } from "../core/dom.ts";
+import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { evaluateSourceExtractionStatus } from "../sidebar/fileTreeModel.ts";
-import { upgradeSelectToCustomSelect } from "../toolbar/customSelect.ts";
 import { parseSourceCitationSpec } from "./citationModel.ts";
-import { jumpToEditorLine, setNewlyWovenLinesEffect, setSaveStatus } from "./editorCore.ts";
+import { jumpToEditorLine, setNewlyWovenLinesEffect } from "./editorCore.ts";
 
 export async function openSourceCitation(rawSourceRef: string, originNodeId?: string) {
   const spec = parseSourceCitationSpec(rawSourceRef);
@@ -62,23 +62,12 @@ export async function openSourceCitation(rawSourceRef: string, originNodeId?: st
   showToast(spec.label, "SOURCE");
 }
 
-export async function extractActiveSourceToCase(overrideCaseId?: string) {
+export async function extractActiveSourceToCase() {
   if (!wb.SNAP) return;
   const isViewingSource = wb.SNAP.active_file_path.startsWith("sources/");
   const sourcePath = isViewingSource
     ? wb.SNAP.active_file_path
-    : (wb.SNAP.vault_files.find((f) => f.kind === "source")?.rel_path ??
-        "sources/2026-06-17-w-meeting.md");
-
-  const caseSelectEl = document.getElementById(
-    "source-extract-case-select",
-  ) as HTMLSelectElement | null;
-  const targetCaseId =
-    overrideCaseId ||
-    caseSelectEl?.value ||
-    wb.sourceReturnBreadcrumb?.caseId ||
-    wb.SNAP.vault_files.find((f) => f.kind === "case")?.id ||
-    "2025-w-partnership";
+    : wb.SNAP.vault_files.find((f) => f.kind === "source")?.rel_path;
 
   let rawExcerpt: string | undefined;
   let lineRange: string | undefined;
@@ -94,48 +83,17 @@ export async function extractActiveSourceToCase(overrideCaseId?: string) {
         const endLine = state.doc.lineAt(sel.to).number + wb.currentFrontmatterLineCount;
         lineRange = startLine === endLine ? `L${startLine}` : `L${startLine}-L${endLine}`;
       }
-    } else {
-      const curLineObj = state.doc.lineAt(sel.head);
-      const curText = curLineObj.text.trim().replace(/^[-*>]\s*/, "").trim();
-      if (curText.length >= 6 && !curText.startsWith("#")) {
-        rawExcerpt = curText;
-        const fileLine = curLineObj.number + wb.currentFrontmatterLineCount;
-        lineRange = `L${fileLine}`;
-      }
     }
   }
 
-  setSaveStatus(t("top.syncing"), "syncing");
-  const snap = await callIpc("extract_from_source_to_case", {
-    source_path: sourcePath,
-    case_id: targetCaseId,
-    raw_excerpt: rawExcerpt,
-    line_range: lineRange,
+  await hooks.extractSourceViaAgent({
+    sourcePath,
+    rawExcerpt,
+    lineRange,
   });
-  setSaveStatus(t("top.synced"), "synced");
-
-  const latestMut = snap.overview.recent_mutations[0];
-  const nodeMatch = latestMut?.summary.match(/#([a-z0-9_-]+)/i);
-  const newNodeId = nodeMatch ? nodeMatch[1] : null;
-  if (newNodeId) {
-    wb.focusedNodeId = newNodeId;
-    centerCameraOnNode(newNodeId);
-    const nodeObj = findSnapNode(newNodeId);
-    if (nodeObj) {
-      jumpToEditorLine(nodeObj.line_number, newNodeId, false);
-    }
-  } else if (targetCaseId) {
-    centerCameraOnTerritory(targetCaseId);
-  }
-  showToast(
-    newNodeId
-      ? `#${newNodeId} ← ${fileBaseName(sourcePath)} (${targetCaseId})`
-      : `${fileBaseName(sourcePath)} → ${targetCaseId}`,
-    "EXTRACT",
-  );
 }
 
-export function renderSourceAndProvenanceBar(parsedProps?: Record<string, string | string[]>) {
+export function renderSourceAndProvenanceBar(_parsedProps?: Record<string, string | string[]>) {
   const barEl = document.getElementById("source-manuscript-bar");
   if (!barEl || !wb.SNAP) return;
 
@@ -153,22 +111,6 @@ export function renderSourceAndProvenanceBar(parsedProps?: Record<string, string
       wb.SNAP.scene.nodes,
       wb.SNAP.overview.recent_mutations,
     );
-    const caseFiles = wb.SNAP.vault_files.filter((f) => f.kind === "case");
-    const linkedCaseProp =
-      typeof parsedProps?.linked_case === "string" ? parsedProps.linked_case : undefined;
-    const defaultCaseId =
-      linkedCaseProp ||
-      wb.sourceReturnBreadcrumb?.caseId ||
-      extractionStatus.citedCaseIds[0] ||
-      caseFiles[0]?.id ||
-      "2025-w-partnership";
-
-    const caseOptionsHtml = caseFiles
-      .map(
-        (cf) =>
-          `<option value="${escapeHtml(cf.id)}" ${cf.id === defaultCaseId ? "selected" : ""}>${escapeHtml(cf.title)} (${escapeHtml(cf.id)})</option>`,
-      )
-      .join("");
 
     const returnBtnHtml = wb.sourceReturnBreadcrumb
       ? `<button type="button" class="source-return-btn" id="source-return-case-btn" title="${escapeHtml(wb.sourceReturnBreadcrumb.caseRelPath)}">
@@ -195,17 +137,12 @@ export function renderSourceAndProvenanceBar(parsedProps?: Record<string, string
         </span>
       </div>
       <div class="smb-right">
-        <select class="ks-select smb-case-select" id="source-extract-case-select" title="Target Case for Extraction">${caseOptionsHtml}</select>
         <button type="button" class="ks-btn smb-extract-btn" id="extract-source-to-case-btn">
           ${Icons.sparkles}
           <span>${escapeHtml(t("doc.extractToCase"))}</span>
         </button>
       </div>
     `;
-
-    upgradeSelectToCustomSelect(
-      document.getElementById("source-extract-case-select") as HTMLSelectElement | null,
-    );
 
     const retBtn = document.getElementById("source-return-case-btn");
     if (retBtn && wb.sourceReturnBreadcrumb) {

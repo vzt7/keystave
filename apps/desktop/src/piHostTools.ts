@@ -135,6 +135,13 @@ const UpsertNodeSchema = Type.Object({
   links: Type.Optional(Type.Array(Type.String(), { description: "Ids of related nodes" })),
   falsifies: Type.Optional(Type.Array(Type.String(), { description: "Ids of nodes this one falsifies" })),
   supersedes: Type.Optional(Type.Array(Type.String(), { description: "Ids of nodes this one supersedes" })),
+  sources: Type.Optional(
+    Type.Array(
+      Type.String({
+        description: 'Source citations, e.g. sources/<file>.md#L<start>-L<end> "<Title>"',
+      }),
+    ),
+  ),
 });
 
 export type UpsertNodeInput = Static<typeof UpsertNodeSchema>;
@@ -157,9 +164,14 @@ function newNodeId(nodeType: string, taken: Set<string>): string {
   const prefix = ID_PREFIX[nodeType] ?? "n";
   for (let attempt = 0; ; attempt++) {
     const id = `${prefix}-${(Date.now() + attempt).toString(36).slice(-5)}`;
-    if (!taken.has(id)) return id;
+    if (!taken.has(id)) {
+      taken.add(id);
+      return id;
+    }
   }
 }
+
+const cleanCaseId = (raw: string) => raw.trim().replace(/^cases\//, "").replace(/\.md$/, "");
 
 export async function hostUpsert(
   deps: HostToolDeps,
@@ -168,11 +180,19 @@ export async function hostUpsert(
   const view = deps.getVaultContext();
   const branch = view.active_branch_id || "main";
   const taken = new Set(view.nodes.map((n) => cleanId(n.node_id)));
-  const nodes = (params.nodes ?? []).map((n) => ({
-    ...n,
-    id: n.id ? cleanId(n.id) : newNodeId(n.node_type, taken),
-    ...Object.fromEntries(EDGE_FIELDS.filter((f) => n[f]).map((f) => [f, n[f]!.map(cleanId)])),
-  }));
+  const nodes = (params.nodes ?? []).map((n) => {
+    const id = n.id ? cleanId(n.id) : newNodeId(n.node_type, taken);
+    taken.add(id);
+    const cleanedSources = n.sources
+      ?.map((s) => s.trim().replace(/^-?\s*@source:\s*/i, ""))
+      .filter(Boolean);
+    return {
+      ...n,
+      id,
+      ...Object.fromEntries(EDGE_FIELDS.filter((f) => n[f]).map((f) => [f, n[f]!.map(cleanId)])),
+      ...(cleanedSources && cleanedSources.length > 0 ? { sources: cleanedSources } : {}),
+    };
+  });
   if (nodes.length === 0) throw new Error("Pass at least one node (or raw_text).");
 
   if (isWhatIf(branch)) {
@@ -183,7 +203,9 @@ export async function hostUpsert(
       if (edges.length > 1) dropped.push(`#${node.id}`);
       await deps.upsertWhatIfNode({
         branch_id: branch,
-        case_id: params.case_id ?? view.nodes.find((n) => cleanId(n.node_id) === edges[0]?.target)?.case_id,
+        case_id:
+          (params.case_id ? cleanCaseId(params.case_id) : undefined) ??
+          view.nodes.find((n) => cleanId(n.node_id) === edges[0]?.target)?.case_id,
         node_id: node.id,
         node_type: node.node_type,
         content: node.content,
@@ -202,14 +224,16 @@ export async function hostUpsert(
         traceDetail: `${branch} · ${ids}`,
         traceResult: `${nodes.length} sandbox step(s)`,
         nodeId: nodes[0].id,
+        nodeIds: nodes.map((n) => n.id),
         filePath: branch,
         diffCode: nodes.map((n) => `+ - [${n.node_type}] #${n.id} ${clipLine(n.content)}`).join("\n"),
       },
     );
   }
 
-  const caseId = params.case_id ?? caseOfActiveFile(view);
-  if (!caseId) throw new Error("Pass case_id: no case document is open.");
+  const rawCaseId = params.case_id ? cleanCaseId(params.case_id) : caseOfActiveFile(view);
+  if (!rawCaseId) throw new Error("Pass case_id: no case document is open.");
+  const caseId = rawCaseId;
   const result: any = await deps.callTool("keystave_upsert", {
     case_id: caseId,
     section_heading: params.section_heading,
@@ -222,10 +246,16 @@ export async function hostUpsert(
     traceDetail: `${filePath} · ${ids}`,
     traceResult: `${nodes.length} node(s) woven · undoable`,
     nodeId: nodes[0].id,
+    nodeIds: nodes.map((n) => n.id),
     nodeType: nodes[0].node_type,
     filePath,
     mutationId: result?.mutation_id,
-    diffCode: nodes.map((n) => `+ - [${n.node_type}] #${n.id} ${clipLine(n.content)}`).join("\n"),
+    diffCode: nodes
+      .flatMap((n) => [
+        `+ - [${n.node_type}] #${n.id} ${clipLine(n.content)}`,
+        ...(n.sources ?? []).map((s) => `+   - @source: ${clipLine(s)}`),
+      ])
+      .join("\n"),
   });
 }
 

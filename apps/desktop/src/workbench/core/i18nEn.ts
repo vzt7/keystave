@@ -189,6 +189,8 @@ export const I18N_EN: Record<string, string> = {
   "timeline.undated": "Undated",
   "doc.sourceBadge": "Notes & Sources · Free-form writing (excluded from canvas)",
   "doc.extractToCase": "Extract to Document",
+  "doc.extractRequiresAi":
+    "Extracting nodes requires enabling the built-in AI model (BYOK) or using an external MCP agent.",
   "doc.returnToCase": "Back to Document",
   "doc.sourceCitations": "Cited Sources",
   "sidebar.entities": "Entities",

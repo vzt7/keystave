@@ -245,7 +245,6 @@ export function initCustomSelectsAndMenuHoverTransitions() {
     "theme-custom-backdrop2d",
     "theme-custom-card-style",
     "settings-follow-select",
-    "source-extract-case-select",
   ];
 
   for (const id of selectIds) {

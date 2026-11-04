@@ -9,6 +9,7 @@ import { applyBottomDockOpenState, setActiveBottomDockTab } from "../dock/bottom
 import { renderWhatIfBottomDock } from "../dock/whatIfDock.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { setSaveStatus } from "../editor/editorCore.ts";
+import { isByokReady } from "../settings/byokModel.ts";
 import { bumpAgentFeed, ensureCanvasStageForAgentAction, isAgentPanelVisible } from "./agentContext.ts";
 import { summarizeToolCall } from "./agentConfirm.ts";
 import {
@@ -141,12 +142,38 @@ function buildAgentMessageFromPiResult(
 ): Omit<AgentChatMessage, "id" | "timestamp"> {
   const traces: AgentToolTrace[] = piResult.traces.map(toAgentToolTrace);
   const recallDet = piResult.toolDetails.find((d) => d.details?.kind === "recall")?.details;
-  const writeDet = piResult.toolDetails.find((d) => d.details?.kind === "write_diff")?.details;
+  const writeDets = piResult.toolDetails
+    .filter((d) => d.details?.kind === "write_diff")
+    .map((d) => d.details);
+  const writeDet = writeDets[0];
   const whatIfDet = piResult.toolDetails.find((d) => d.details?.kind === "what_if_proposal")?.details;
   const distillDet = piResult.toolDetails.find((d) => d.details?.kind === "principle_draft")?.details;
 
+  const writtenNodeIds = Array.from(
+    new Set(
+      writeDets.flatMap((w) =>
+        Array.isArray(w?.nodeIds)
+          ? w.nodeIds.map(String)
+          : w?.nodeId
+            ? [String(w.nodeId)]
+            : [],
+      ),
+    ),
+  );
+  const writtenTargets = Array.from(
+    new Set(writeDets.map((w) => String(w?.filePath ?? "")).filter(Boolean)),
+  );
+  const targetSummary = writtenTargets
+    .map((target) => (target.startsWith("what-if/") ? target : fileBaseName(target)))
+    .join(", ");
+
   const traceSummary = writeDet
-    ? tf("agent.traceWrite", { id: writeDet.nodeId ? `#${writeDet.nodeId}` : fileBaseName(writeDet.filePath) })
+    ? tf("agent.traceWrite", {
+        id:
+          writtenNodeIds.length > 0
+            ? writtenNodeIds.map((id) => `#${id}`).join(", ")
+            : targetSummary,
+      })
     : tf("agent.traceSummary", {
         n: recallDet?.recalledCount ?? wb.SNAP?.scene.nodes.length ?? 0,
         p: recallDet?.principlesRecalled ?? 1,
@@ -154,16 +181,35 @@ function buildAgentMessageFromPiResult(
 
   let card: AgentResultCard | undefined;
   if (writeDet) {
-    const newNode = writeDet.nodeId ? findSnapNode(writeDet.nodeId) : undefined;
-    const target = String(writeDet.filePath ?? "");
+    const newNode =
+      writtenNodeIds.length === 1 ? findSnapNode(writtenNodeIds[0]!) : undefined;
+    const lastMutationId = [...writeDets].reverse().find((w) => w?.mutationId)?.mutationId;
+    const combinedDiffCode =
+      writeDets.length > 1
+        ? writeDets
+            .map((w) => {
+              const fp = String(w?.filePath ?? "");
+              const code = String(w?.diffCode ?? "").trim();
+              return fp && code ? `# ${fp}\n${code}` : code;
+            })
+            .filter(Boolean)
+            .join("\n")
+        : writeDet.diffCode;
     card = {
       kind: "write",
       tone: "gold",
       // A what-if write lands in the branch sandbox, not in a file.
-      title: `${t("agent.cardWritten")} ${target.startsWith("what-if/") ? target : fileBaseName(target)}`,
-      meta: newNode ? `L${newNode.line_number}` : writeDet.nodeId ? `#${writeDet.nodeId}` : undefined,
-      mutationId: writeDet.mutationId,
-      code: writeDet.diffCode,
+      title: `${t("agent.cardWritten")} ${targetSummary}`,
+      meta:
+        writtenNodeIds.length > 1
+          ? writtenNodeIds.map((id) => `#${id}`).join(", ")
+          : newNode
+            ? `L${newNode.line_number}`
+            : writtenNodeIds[0]
+              ? `#${writtenNodeIds[0]}`
+              : undefined,
+      mutationId: lastMutationId,
+      code: combinedDiffCode,
     };
   } else if (whatIfDet) {
     const slug = `what-if/${whatIfDet.branchSlug}`;
@@ -212,63 +258,160 @@ function buildAgentMessageFromPiResult(
   };
 }
 
+export interface SourceExtractionPromptInput {
+  sourcePath: string;
+  rawExcerpt?: string;
+  lineRange?: string;
+  lang: "zh" | "en";
+}
+
+/**
+ * Builds the natural-language prompt sent to the built-in AI assistant when extracting a
+ * `sources/*.md` manuscript (or a selected passage of it) into structured causal nodes.
+ * The assistant inspects the project's `cases/*.md` documents, routes each distinct topic
+ * to the best-matching `cases/<id>.md` (splitting across multiple `cases/*.md` files when
+ * the note spans multiple topics, or creating a new case document when a topic is new),
+ * and attaches `- @source:` provenance citations.
+ */
+export function buildSourceExtractionAgentPrompt(input: SourceExtractionPromptInput): string {
+  const { sourcePath, rawExcerpt, lineRange, lang } = input;
+  const excerpt = rawExcerpt?.trim();
+  const anchor = lineRange?.trim().replace(/^#/, "");
+  if (excerpt) {
+    const loc = anchor ? `${sourcePath}#${anchor}` : sourcePath;
+    return lang === "zh"
+      ? `请将来源随写 \`${loc}\` 中的选中段落提炼为结构化节点，结合当前项目已有的因果文档自动判断归属（支持将不同议题的要点拆分投递到多篇不同的 \`cases/*.md\`，若属于新议题可新建 \`cases/*.md\` 文档），建立因果关联并挂载 \`@source: ${loc}\` 溯源引用：\n\n「${excerpt}」`
+      : `Extract the selected passage from \`${loc}\` into structured nodes, automatically determining the target \`cases/*.md\` document(s) (splitting points across multiple \`cases/*.md\` files by topic or creating a new case document if needed), wiring causal edges, and attaching \`@source: ${loc}\` citations:\n\n"${excerpt}"`;
+  }
+  return lang === "zh"
+    ? `请读取来源随写 \`${sourcePath}\` 并将其核心要点提炼为结构化节点，结合当前项目已有的因果文档自动判断每个要点的归属（支持将同一篇随写里的不同要点拆分投递到多篇不同的 \`cases/*.md\`，若属于新议题可新建 \`cases/*.md\` 文档），建立因果关联并挂载 \`@source\` 溯源引用。`
+    : `Read the source note \`${sourcePath}\` and extract its key points into structured nodes, automatically determining the target \`cases/*.md\` document for each topic (splitting points across multiple \`cases/*.md\` files or creating a new case document if needed), wiring causal edges, and attaching \`@source\` citations.`;
+}
+
+export async function runSourceExtractionViaAgent(opts?: {
+  sourcePath?: string;
+  rawExcerpt?: string;
+  lineRange?: string;
+}): Promise<void> {
+  if (!wb.SNAP) return;
+  expandRightDrawer({ view: "agent", exitPreviewToCanvas: true });
+  syncAgentProjectScope();
+  if (wb.agentSubView !== "chat") setAgentSubView("chat");
+
+  const requestedPath = opts?.sourcePath?.trim();
+  const sourceFile = requestedPath
+    ? wb.SNAP.vault_files.find((f) => f.rel_path === requestedPath) ?? {
+        id: requestedPath.replace(/^sources\//, "").replace(/\.md$/, ""),
+        title: fileBaseName(requestedPath),
+        rel_path: requestedPath,
+        kind: "source" as const,
+      }
+    : wb.SNAP.vault_files.find((f) => f.rel_path === wb.SNAP?.active_file_path && f.kind === "source") ??
+      wb.SNAP.vault_files.find((f) => f.kind === "source");
+
+  if (!sourceFile) {
+    pushAgentMessage({
+      role: "agent",
+      htmlBody:
+        wb.currentLang === "zh"
+          ? `<p>当前项目尚无来源随写文档（<code>sources/*.md</code>）。可先点击左侧 <b>+ 随写</b> 创建自由随写。</p>`
+          : `<p>No source manuscript found in <code>sources/*.md</code> yet.</p>`,
+    });
+    return;
+  }
+
+  const byokReady = Boolean(
+    wb.SNAP.byok && isByokReady(wb.SNAP.byok) && piAgentRuntime.hasLlmProvider(),
+  );
+  if (!byokReady) {
+    pushAgentMessage({
+      role: "agent",
+      htmlBody: `<p>${escapeHtml(t("doc.extractRequiresAi"))}</p>`,
+    });
+    showToast(t("doc.extractRequiresAi"), "AI EXTRACT");
+    return;
+  }
+
+  const prompt = buildSourceExtractionAgentPrompt({
+    sourcePath: sourceFile.rel_path,
+    rawExcerpt: opts?.rawExcerpt,
+    lineRange: opts?.lineRange,
+    lang: wb.currentLang,
+  });
+
+  pushAgentMessage({
+    role: "user",
+    htmlBody: `<p>${escapeHtml(prompt)}</p>`,
+  });
+
+  const turn = await runStreamingAgentTurn(prompt, {
+    lang: wb.currentLang,
+    intentOverride: "weave",
+  });
+  if (!turn) return;
+
+  const writeDets = turn.piResult.toolDetails
+    .filter((d) => d.details?.kind === "write_diff")
+    .map((d) => d.details);
+  const writtenNodeIds = Array.from(
+    new Set(
+      writeDets.flatMap((w) =>
+        Array.isArray(w?.nodeIds)
+          ? w.nodeIds.map(String)
+          : w?.nodeId
+            ? [String(w.nodeId)]
+            : [],
+      ),
+    ),
+  );
+  const writtenCaseFiles = Array.from(
+    new Set(
+      writeDets
+        .map((w) => String(w?.filePath ?? ""))
+        .filter((fp) => fp.startsWith("cases/")),
+    ),
+  );
+
+  const followUps: AgentActionChip[] = [
+    ...writtenNodeIds.slice(0, 4).map((nid) => ({
+      kind: "focus_node" as const,
+      label: wb.currentLang === "zh" ? `在画布定位 #${nid}` : `Locate #${nid}`,
+      value: nid,
+      accent: "indigo" as const,
+    })),
+    ...writtenCaseFiles.slice(0, 3).map((fp) => ({
+      kind: "open_doc" as const,
+      label: wb.currentLang === "zh" ? `查看 ${fileBaseName(fp)}` : `Open ${fileBaseName(fp)}`,
+      value: fp,
+    })),
+    {
+      kind: "open_doc",
+      label: wb.currentLang === "zh" ? "查看原随写" : "Open source note",
+      value: sourceFile.rel_path,
+    },
+  ];
+
+  finishStreamingAgentTurn(turn, followUps);
+
+  if (writtenNodeIds.length > 0) {
+    const lastId = writtenNodeIds[writtenNodeIds.length - 1]!;
+    wb.focusedNodeId = lastId;
+    centerCameraOnNode(lastId);
+    const targetNames = writtenCaseFiles.map((f) => fileBaseName(f)).join(", ");
+    showToast(
+      `#${writtenNodeIds.join(", #")} ← ${fileBaseName(sourceFile.rel_path)}${targetNames ? ` (${targetNames})` : ""}`,
+      "EXTRACT",
+    );
+  }
+}
+
 export async function runAgentQuickSkill(skillId: string) {
   if (!wb.SNAP) return;
   syncAgentProjectScope();
   if (wb.agentSubView !== "chat") setAgentSubView("chat");
 
   if (skillId === "extract_source") {
-    const sourceFile =
-      wb.SNAP.vault_files.find((f) => f.rel_path === wb.SNAP?.active_file_path && f.kind === "source") ??
-      wb.SNAP.vault_files.find((f) => f.kind === "source");
-    const targetCase =
-      wb.SNAP.vault_files.find((f) => f.rel_path === wb.SNAP?.active_file_path && f.kind === "case") ??
-      wb.SNAP.vault_files.find((f) => f.kind === "case");
-    if (!sourceFile) {
-      pushAgentMessage({
-        role: "agent",
-        htmlBody:
-          wb.currentLang === "zh"
-            ? `<p>当前项目尚无来源随写文档（<code>sources/*.md</code>）。可先点击左侧 <b>+ 随写</b> 创建自由随写。</p>`
-            : `<p>No source manuscript found in <code>sources/*.md</code> yet.</p>`,
-      });
-      return;
-    }
-    const snap = await callIpc("extract_from_source_to_case", {
-      source_path: sourceFile.rel_path,
-      case_id: targetCase?.id ?? "w-supply-crisis",
-    });
-    const latestMut = snap.overview.recent_mutations[0];
-    const nodeMatch = latestMut?.summary.match(/#([a-z0-9_-]+)/i);
-    const extractedId = nodeMatch ? nodeMatch[1] : "n-src";
-    pushAgentMessage({
-      role: "agent",
-      htmlBody:
-        wb.currentLang === "zh"
-          ? `<p>已从来源随写 <code>${escapeHtml(sourceFile.rel_path)}</code> 提炼结构化节点 <code>#${escapeHtml(extractedId)}</code> 并写入文档 <code>cases/${escapeHtml(targetCase?.id ?? "w-supply-crisis")}.md</code>，自动挂载 <code>@source</code> 溯源引用。</p>`
-          : `<p>Distilled node <code>#${escapeHtml(extractedId)}</code> from <code>${escapeHtml(sourceFile.rel_path)}</code> into <code>cases/${escapeHtml(targetCase?.id ?? "w-supply-crisis")}.md</code> with <code>@source</code> provenance.</p>`,
-      card: {
-        kind: "write",
-        tone: "indigo",
-        title: `${t("agent.cardWritten")} cases/${targetCase?.id ?? "w-supply-crisis"}.md`,
-        meta: `#${extractedId}`,
-        mutationId: latestMut?.mutation_id,
-        code: `+ - [note] #${extractedId} ...\n+   - @source: ${sourceFile.rel_path} "${sourceFile.title}"`,
-      },
-      followUps: [
-        {
-          kind: "focus_node",
-          label: wb.currentLang === "zh" ? `在画布定位 #${extractedId}` : `Locate #${extractedId}`,
-          value: extractedId,
-          accent: "indigo",
-        },
-        {
-          kind: "open_doc",
-          label: wb.currentLang === "zh" ? "查看原随写" : "Open source note",
-          value: sourceFile.rel_path,
-        },
-      ],
-    });
+    await runSourceExtractionViaAgent();
     return;
   }
 

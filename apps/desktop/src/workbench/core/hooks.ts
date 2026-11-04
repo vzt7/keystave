@@ -11,6 +11,12 @@ export interface WorkbenchHooks {
   mountHudRoot(): void;
   /** The assistant's `keystave_navigate` runs the feed's own navigation handlers through this. */
   runAgentNavigation(action: string, value: string): Promise<void>;
+  /** Routes source-to-node extraction from `#source-manuscript-bar` into the streaming AI assistant. */
+  extractSourceViaAgent(opts?: {
+    sourcePath?: string;
+    rawExcerpt?: string;
+    lineRange?: string;
+  }): Promise<void>;
 }
 
 export const hooks: WorkbenchHooks = {
@@ -18,6 +24,7 @@ export const hooks: WorkbenchHooks = {
   renderAgentPanel: () => {},
   mountHudRoot: () => {},
   runAgentNavigation: async () => {},
+  extractSourceViaAgent: async () => {},
 };
 
 /**

@@ -387,3 +387,109 @@ export function filterSidebarVaultFiles(
   }
   return ordered.filter((item) => item.folderTier === filter);
 }
+
+export type SourceExtractionState = "unextracted" | "extracted" | "updated_pending";
+
+export interface SourceExtractionStatusInfo {
+  state: SourceExtractionState;
+  citedCount: number;
+  citedCaseIds: string[];
+  badgeClass: "is-source-unextracted" | "is-source-ref" | "is-source-updated";
+  badgeText: { zh: string; en: string };
+  tooltipText: { zh: string; en: string };
+  bannerText: { zh: string; en: string };
+}
+
+export function evaluateSourceExtractionStatus(
+  sourceRelPath: string,
+  sourceId: string,
+  sceneNodes: readonly {
+    branch_id?: string;
+    case_id: string;
+    sources?: readonly string[] | null;
+  }[],
+  recentMutations?: readonly {
+    id?: number;
+    mutation_id?: string;
+    action?: string;
+    file_path: string;
+    created_at?: string;
+    undone?: boolean;
+  }[] | null,
+): SourceExtractionStatusInfo {
+  const citingNodes = sceneNodes.filter(
+    (n) =>
+      (!n.branch_id || n.branch_id === "main") &&
+      (n.sources ?? []).some((s) => s.includes(sourceRelPath) || (sourceId && s.includes(sourceId))),
+  );
+  const citedCount = citingNodes.length;
+  const citedCaseIds = Array.from(new Set(citingNodes.map((n) => n.case_id)));
+
+  if (citedCount === 0) {
+    return {
+      state: "unextracted",
+      citedCount: 0,
+      citedCaseIds: [],
+      badgeClass: "is-source-unextracted",
+      badgeText: { zh: "待提炼", en: "Unextracted" },
+      tooltipText: {
+        zh: "自由随写与参考资料 · 尚未提炼为画布节点（打开后可选中段落提炼）",
+        en: "Free-form Source Note · Not yet extracted into canvas nodes",
+      },
+      bannerText: {
+        zh: "尚未提炼为节点 · 可选中段落或点击右侧按钮提炼至目标文档",
+        en: "Not extracted yet · Select text or click Extract to create a node",
+      },
+    };
+  }
+
+  const citedCasePaths = new Set(citedCaseIds.map((cid) => `cases/${cid}.md`));
+  const mutList = recentMutations ?? [];
+  let latestSourceMutScore = 0;
+  let latestCitingCaseMutScore = 0;
+  for (let i = 0; i < mutList.length; i++) {
+    const mut = mutList[i]!;
+    if (mut.undone) continue;
+    const score = typeof mut.id === "number" ? mut.id : mutList.length - i;
+    if (mut.file_path === sourceRelPath && score > latestSourceMutScore) {
+      latestSourceMutScore = score;
+    }
+    if (citedCasePaths.has(mut.file_path) && score > latestCitingCaseMutScore) {
+      latestCitingCaseMutScore = score;
+    }
+  }
+
+  if (latestSourceMutScore > 0 && latestSourceMutScore > latestCitingCaseMutScore) {
+    return {
+      state: "updated_pending",
+      citedCount,
+      citedCaseIds,
+      badgeClass: "is-source-updated",
+      badgeText: { zh: `有更新 · @${citedCount}`, en: `Updated · @${citedCount}` },
+      tooltipText: {
+        zh: `随写已更新（待同步提炼）· 已被关联文档引用 ${citedCount} 处`,
+        en: `Source note updated since last extraction · Cited by ${citedCount} nodes`,
+      },
+      bannerText: {
+        zh: `随写内容已更新 · 建议继续提炼或同步至关联文档（已引用 ${citedCount} 处）`,
+        en: `Updated since last extraction · Re-extract to sync (${citedCount} citations)`,
+      },
+    };
+  }
+
+  return {
+    state: "extracted",
+    citedCount,
+    citedCaseIds,
+    badgeClass: "is-source-ref",
+    badgeText: { zh: `已提炼 · ${citedCount}`, en: `@${citedCount}` },
+    tooltipText: {
+      zh: `已提炼为画布节点 · 被文档引用 ${citedCount} 处（不在画布直接展开）`,
+      en: `Free-form Source Note · Cited by ${citedCount} nodes`,
+    },
+    bannerText: {
+      zh: `已提炼 ${citedCount} 处节点 · 自由随写（不在画布中直接展开）`,
+      en: `Extracted into ${citedCount} nodes · Free-form writing (excluded from canvas)`,
+    },
+  };
+}

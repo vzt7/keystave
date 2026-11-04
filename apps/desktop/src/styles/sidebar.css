@@ -215,6 +215,9 @@
     padding: 2.5px 5.5px;
     gap: 3px;
   }
+  #ai-convert-sources-btn[hidden] {
+    display: none !important;
+  }
   .sidebar-primary-docs > .sidebar-section-header .ks-sidebar-action-btn.tree-view-mode-btn.active {
     color: #7dd3fc;
     border-color: rgba(56, 189, 248, 0.38);
@@ -385,14 +388,24 @@
   }
   .tree-node-count.is-case-count,
   .tree-node-count.is-principle-count,
-  .tree-node-count.is-source-ref {
+  .tree-node-count.is-source-ref,
+  .tree-node-count.is-source-unextracted,
+  .tree-node-count.is-source-updated {
     color: #d4d2ca;
     border: none;
     background: transparent;
   }
+  .tree-node-count.is-source-unextracted {
+    color: var(--text-muted);
+  }
+  .tree-node-count.is-source-updated {
+    color: #fbbf24;
+  }
   .tree-node-count.is-case-count::before,
   .tree-node-count.is-principle-count::before,
-  .tree-node-count.is-source-ref::before {
+  .tree-node-count.is-source-ref::before,
+  .tree-node-count.is-source-unextracted::before,
+  .tree-node-count.is-source-updated::before {
     content: "";
     width: 4.5px;
     height: 4.5px;
@@ -407,6 +420,12 @@
   }
   .tree-node-count.is-source-ref::before {
     background: #818cf8;
+  }
+  .tree-node-count.is-source-unextracted::before {
+    background: rgba(160, 157, 150, 0.45);
+  }
+  .tree-node-count.is-source-updated::before {
+    background: #f59e0b;
   }
   .tree-group-header {
     display: flex;

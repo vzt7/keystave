@@ -7,6 +7,7 @@ import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
+import { evaluateSourceExtractionStatus } from "../sidebar/fileTreeModel.ts";
 import { upgradeSelectToCustomSelect } from "../toolbar/customSelect.ts";
 import { parseSourceCitationSpec } from "./citationModel.ts";
 import { jumpToEditorLine, setNewlyWovenLinesEffect, setSaveStatus } from "./editorCore.ts";
@@ -140,11 +141,27 @@ export function renderSourceAndProvenanceBar(parsedProps?: Record<string, string
 
   const isSourceDoc = wb.SNAP.active_file_path.startsWith("sources/");
   if (isSourceDoc) {
+    const activeSourceEntry = wb.SNAP.vault_files.find(
+      (f) => f.rel_path === wb.SNAP?.active_file_path,
+    );
+    const activeSourceId =
+      activeSourceEntry?.id ??
+      wb.SNAP.active_file_path.replace(/^sources\//, "").replace(/\.md$/, "");
+    const extractionStatus = evaluateSourceExtractionStatus(
+      wb.SNAP.active_file_path,
+      activeSourceId,
+      wb.SNAP.scene.nodes,
+      wb.SNAP.overview.recent_mutations,
+    );
     const caseFiles = wb.SNAP.vault_files.filter((f) => f.kind === "case");
     const linkedCaseProp =
       typeof parsedProps?.linked_case === "string" ? parsedProps.linked_case : undefined;
     const defaultCaseId =
-      linkedCaseProp || wb.sourceReturnBreadcrumb?.caseId || caseFiles[0]?.id || "2025-w-partnership";
+      linkedCaseProp ||
+      wb.sourceReturnBreadcrumb?.caseId ||
+      extractionStatus.citedCaseIds[0] ||
+      caseFiles[0]?.id ||
+      "2025-w-partnership";
 
     const caseOptionsHtml = caseFiles
       .map(
@@ -160,12 +177,22 @@ export function renderSourceAndProvenanceBar(parsedProps?: Record<string, string
         </button>`
       : "";
 
+    const bannerCopy =
+      wb.currentLang === "zh"
+        ? extractionStatus.bannerText.zh
+        : extractionStatus.bannerText.en;
+
     barEl.className = "source-manuscript-bar mode-source";
+    barEl.setAttribute("data-extraction-state", extractionStatus.state);
     barEl.style.display = "flex";
     barEl.innerHTML = `
       <div class="smb-left">
         ${returnBtnHtml}
-        <span class="smb-badge">${Icons.sourceNote}<span>${escapeHtml(t("doc.sourceBadge"))}</span></span>
+        <span class="smb-badge" data-extraction-state="${escapeHtml(extractionStatus.state)}">
+          <span class="smb-ext-dot" aria-hidden="true"></span>
+          ${Icons.sourceNote}
+          <span>${escapeHtml(bannerCopy)}</span>
+        </span>
       </div>
       <div class="smb-right">
         <select class="ks-select smb-case-select" id="source-extract-case-select" title="Target Case for Extraction">${caseOptionsHtml}</select>
@@ -238,6 +265,7 @@ export function renderSourceAndProvenanceBar(parsedProps?: Record<string, string
     }
   }
 
+  barEl.removeAttribute("data-extraction-state");
   if (citationEntries.length === 0) {
     barEl.style.display = "none";
     barEl.innerHTML = "";

@@ -349,6 +349,7 @@ export { renderSettingsPluginsManager } from "./workbench/settings/pluginManager
 export {
   buildSidebarChronicleGroups,
   buildSidebarFileTreeGroups,
+  evaluateSourceExtractionStatus,
   extractDateFromSectionHeading,
   extractSectionHeadingByNodeIdFromMarkdown,
   extractVaultFileBasename,
@@ -369,6 +370,8 @@ export {
   type SidebarFileTreeItemView,
   type SidebarFolderFilter,
   type SidebarFolderTier,
+  type SourceExtractionState,
+  type SourceExtractionStatusInfo,
 } from "./workbench/sidebar/fileTreeModel.ts";
 export {
   setActiveSidebarTab,

@@ -850,6 +850,26 @@
     font-size: var(--fs-2xs);
     font-weight: 500;
   }
+  .smb-ext-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: rgba(160, 157, 150, 0.48);
+    flex-shrink: 0;
+  }
+  .smb-badge[data-extraction-state="extracted"] .smb-ext-dot {
+    background: #818cf8;
+  }
+  .smb-badge[data-extraction-state="updated_pending"] {
+    color: #fbbf24;
+  }
+  .smb-badge[data-extraction-state="updated_pending"] .smb-ext-dot {
+    background: #f59e0b;
+  }
+  .source-manuscript-bar[data-extraction-state="updated_pending"] {
+    border-color: rgba(245, 158, 11, 0.34);
+    background: rgba(245, 158, 11, 0.05);
+  }
   .smb-link-chip,
   .smb-source-chip {
     display: inline-flex;

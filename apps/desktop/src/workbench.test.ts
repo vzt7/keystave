@@ -7498,6 +7498,43 @@ test("Sidebar local directory filter pills and zero-indent flat file list (Optio
   assert.ok(WORKBENCH_CSS.includes(".tree-scope-pills"));
   assert.ok(WORKBENCH_CSS.includes(".tree-scope-pill"));
   assert.ok(WORKBENCH_CSS.includes(".tree-scope-dot"));
+  assert.ok(WORKBENCH_CSS.includes(".is-source-unextracted"));
+  assert.ok(WORKBENCH_CSS.includes(".is-source-updated"));
+
+  const { evaluateSourceExtractionStatus } = await import("./browserEntry.ts");
+  // 1) Unextracted source (citedCount === 0)
+  const unext = evaluateSourceExtractionStatus("sources/2026-04-bench.md", "2026-04-bench", [], []);
+  assert.equal(unext.state, "unextracted");
+  assert.equal(unext.badgeClass, "is-source-unextracted");
+  assert.equal(unext.badgeText.zh, "待提炼");
+
+  // 2) Extracted source (citedCount > 0, no newer source mutation)
+  const ext = evaluateSourceExtractionStatus(
+    "sources/2026-04-bench.md",
+    "2026-04-bench",
+    [{ branch_id: "main", case_id: "2026-q2-search", sources: ["sources/2026-04-bench.md#L3-L8"] }],
+    [
+      { id: 12, file_path: "cases/2026-q2-search.md" },
+      { id: 10, file_path: "sources/2026-04-bench.md" },
+    ],
+  );
+  assert.equal(ext.state, "extracted");
+  assert.equal(ext.badgeClass, "is-source-ref");
+  assert.equal(ext.badgeText.zh, "已提炼 · 1");
+
+  // 3) Updated after extraction (source file mutated after latest citing case mutation)
+  const updated = evaluateSourceExtractionStatus(
+    "sources/2026-04-bench.md",
+    "2026-04-bench",
+    [{ branch_id: "main", case_id: "2026-q2-search", sources: ["sources/2026-04-bench.md#L3-L8"] }],
+    [
+      { id: 15, file_path: "sources/2026-04-bench.md" },
+      { id: 12, file_path: "cases/2026-q2-search.md" },
+    ],
+  );
+  assert.equal(updated.state, "updated_pending");
+  assert.equal(updated.badgeClass, "is-source-updated");
+  assert.equal(updated.badgeText.zh, "有更新 · @1");
 });
 
 test("Low-Intrusion Strong Timeline: section-heading date inheritance, chronological time bands, and sidebar Chronicle Stream", async () => {

@@ -36,6 +36,7 @@ import { syncByokSettingsAndRuntimeUi } from "./settings/byokSettings.ts";
 import { syncCanvasThemeSettings } from "./settings/themeSettings.ts";
 import {
   buildSidebarChronicleGroups,
+  evaluateSourceExtractionStatus,
   extractSectionHeadingByNodeIdFromMarkdown,
   filterSidebarVaultFiles,
   isSidebarFolderFilter,
@@ -167,37 +168,45 @@ export function syncWorkspaceUi() {
               n.branch_id === "main" &&
               (n.case_id === f.id || (f.kind === "principle" && n.layer === 5)),
           );
-      const citedCount = isSource
-        ? wb.SNAP!.scene.nodes.filter(
-            (n) =>
-              n.branch_id === "main" &&
-              (n.sources ?? []).some((s) => s.includes(f.rel_path) || s.includes(f.id)),
-          ).length
-        : 0;
+      const sourceExtraction = isSource
+        ? evaluateSourceExtractionStatus(
+            f.rel_path,
+            f.id,
+            wb.SNAP!.scene.nodes,
+            wb.SNAP!.overview.recent_mutations,
+          )
+        : null;
       const activeCount = docNodes.filter((n) => n.status === "active").length;
       const staleCount = docNodes.filter((n) => n.status === "stale").length;
       const falsifiedCount = docNodes.filter((n) => n.status === "falsified").length;
-      const countBadge = isSource ? `@${citedCount}` : `${docNodes.length}`;
-      const statsText = isSource
+      const countBadge = sourceExtraction
         ? wb.currentLang === "zh"
-          ? `自由随写与参考资料 · 被文档引用 ${citedCount} 次（不直接显示在画布）`
-          : `Free-form Source Note · Cited by ${citedCount} nodes`
+          ? sourceExtraction.badgeText.zh
+          : sourceExtraction.badgeText.en
+        : `${docNodes.length}`;
+      const statsText = sourceExtraction
+        ? wb.currentLang === "zh"
+          ? sourceExtraction.tooltipText.zh
+          : sourceExtraction.tooltipText.en
         : wb.currentLang === "zh"
           ? `${activeCount} 有效 · ${staleCount} 待复核 · ${falsifiedCount} 已失效`
           : `${activeCount} Active · ${staleCount} Stale · ${falsifiedCount} Falsified`;
 
-      const countTierClass = isSource
-        ? "is-source-ref"
+      const countTierClass = sourceExtraction
+        ? sourceExtraction.badgeClass
         : f.kind === "principle"
           ? "is-principle-count"
           : "is-case-count";
+      const extractionStateAttr = sourceExtraction
+        ? ` data-extraction-state="${escapeHtml(sourceExtraction.state)}"`
+        : "";
 
-      return `<li class="tree-item kind-${escapeHtml(f.kind)} ${isActive ? "active" : ""}" title="${escapeHtml(f.title)} (${escapeHtml(scopedPath)})" data-rel-path="${escapeHtml(f.rel_path)}" data-scoped-path="${escapeHtml(scopedPath)}" data-file-name="${escapeHtml(basename)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${escapeHtml(statsText)}">
+      return `<li class="tree-item kind-${escapeHtml(f.kind)} ${isActive ? "active" : ""}" title="${escapeHtml(f.title)} (${escapeHtml(scopedPath)})" data-rel-path="${escapeHtml(f.rel_path)}" data-scoped-path="${escapeHtml(scopedPath)}" data-file-name="${escapeHtml(basename)}" data-case-id="${escapeHtml(f.id)}" data-doc-title="${escapeHtml(f.title)}" data-doc-kind="${escapeHtml(f.kind)}" data-node-stats="${escapeHtml(statsText)}"${extractionStateAttr}>
         <span class="tree-icon">${iconSvg}</span>
         <div class="tree-meta">
           <div class="tree-title-row">
             <div class="tree-title" title="${escapeHtml(f.title)}">${escapeHtml(f.title)}</div>
-            <span class="tree-node-count ${countTierClass}">${countBadge}</span>
+            <span class="tree-node-count ${countTierClass}">${escapeHtml(countBadge)}</span>
           </div>
           <div class="tree-path" title="${escapeHtml(scopedPath)}">${escapeHtml(f.rel_path)}</div>
         </div>

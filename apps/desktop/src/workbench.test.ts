@@ -4234,6 +4234,8 @@ test("Canvas theme settings: static gallery cards and a customize panel that dra
     buildCanvasThemeDraft,
     CUSTOMIZABLE_NUMBER_TOKENS,
     CUSTOMIZABLE_THEME_MODULES,
+    resolveThemeCustomizeMode,
+    suggestCustomThemeId,
     themeDraftFormFromTheme,
     themeParamValues,
   } = await import("./workbench/settings/themeDraftModel.ts");
@@ -4249,10 +4251,17 @@ test("Canvas theme settings: static gallery cards and a customize panel that dra
   );
   assert.ok(INDEX_HTML.includes('id="canvas-theme-gallery-custom"'));
   for (const id of [
+    "theme-gallery-new-btn",
+    "theme-custom-title",
+    "theme-custom-mode-badge",
+    "theme-custom-new-btn",
+    "theme-custom-desc",
     "theme-custom-base",
+    "theme-custom-name-label",
     "theme-custom-name",
     "theme-custom-id",
     "theme-custom-save",
+    "theme-custom-save-label",
     "theme-custom-status",
     "theme-param-row-template",
     "theme-custom-manage",
@@ -4358,6 +4367,22 @@ test("Canvas theme settings: static gallery cards and a customize panel that dra
     buildCanvasThemeDraft({ ...vaultForm, name: "Desk" }, bilingual, listCanvasThemes()).draft?.name,
     { zh: "Desk", en: "Desk" },
   );
+
+  // 5. Mode resolution (create vs update vs fork) and auto-suggested IDs from name
+  assert.equal(resolveThemeCustomizeMode({ id: "" }, cosmos), "create");
+  assert.equal(resolveThemeCustomizeMode({ id: "night-desk" }, cosmos), "create");
+  assert.equal(resolveThemeCustomizeMode({ id: "" }, vaultBase), "create");
+  assert.equal(resolveThemeCustomizeMode({ id: "night-desk" }, vaultBase), "update");
+  assert.equal(resolveThemeCustomizeMode({ id: "night-desk-v2" }, vaultBase), "fork");
+
+  assert.equal(suggestCustomThemeId("  ", "cosmos", ["cosmos"]), "");
+  assert.equal(suggestCustomThemeId("Midnight Aurora", "cosmos", ["cosmos"]), "midnight-aurora");
+  assert.equal(suggestCustomThemeId("暗夜星河", "cosmos", ["cosmos"]), "cosmos-custom");
+  assert.equal(
+    suggestCustomThemeId("暗夜星河", "cosmos", ["cosmos", "cosmos-custom"]),
+    "cosmos-custom-2",
+  );
+  assert.equal(suggestCustomThemeId("深空 02", "cosmos", ["cosmos"]), "cosmos-02");
 });
 
 test("Canvas style modules: generated SDF shaders, plugin modules and props painters", async () => {

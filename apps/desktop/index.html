@@ -799,18 +799,28 @@
                 <span class="ks-theme-card-meta"><span class="ks-theme-card-name" data-i18n="theme.studio">石墨工作台</span></span>
               </button>
               <div class="ks-theme-gallery-custom" id="canvas-theme-gallery-custom"></div>
+              <button type="button" class="ks-theme-card ks-theme-card-new" id="theme-gallery-new-btn">
+                <span class="ks-theme-card-swatch ks-theme-card-swatch-new" aria-hidden="true">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                </span>
+                <span class="ks-theme-card-meta"><span class="ks-theme-card-name" data-i18n="themeCustom.newCard">新建主题</span></span>
+              </button>
             </div>
             <div class="ks-theme-customize" id="canvas-theme-customize">
               <div class="ks-theme-customize-head">
-                <span class="ks-settings-title" data-i18n="themeCustom.title">自定义主题</span>
-                <span class="ks-settings-desc" data-i18n="themeCustom.desc">以一个主题为基础修改颜色、模块与模块参数，保存为 .keystave/themes/ 下的主题文件并立即应用；基于自己保存的主题时，保持 ID 不变即为原地更新</span>
+                <div class="ks-theme-customize-title-row">
+                  <span class="ks-settings-title" id="theme-custom-title" data-i18n="themeCustom.title">新建自定义主题</span>
+                  <span class="ks-theme-mode-badge" id="theme-custom-mode-badge" data-mode="create" data-i18n="themeCustom.modeNew">新建模式</span>
+                  <button type="button" class="ks-btn ks-theme-reset-new-btn" id="theme-custom-new-btn" hidden><span data-i18n="themeCustom.switchToNew">新建其他主题</span></button>
+                </div>
+                <span class="ks-settings-desc" id="theme-custom-desc" data-i18n="themeCustom.desc">基于所选模板调整配色与 3D/2D 渲染模块，填写名称后即可保存为新主题并加入上方画廊。</span>
               </div>
               <div class="ks-theme-customize-grid">
-                <label class="ks-theme-field"><span data-i18n="themeCustom.base">基于主题</span><select id="theme-custom-base"></select></label>
-                <label class="ks-theme-field"><span data-i18n="themeCustom.name">名称</span><input type="text" id="theme-custom-name" maxlength="40" autocomplete="off" data-i18n-placeholder="themeCustom.namePlaceholder" placeholder="我的主题"></label>
-                <label class="ks-theme-field"><span data-i18n="themeCustom.id">文件 ID</span><input type="text" id="theme-custom-id" maxlength="40" autocomplete="off" spellcheck="false" placeholder="my-theme"></label>
-                <label class="ks-theme-field"><span data-i18n="themeCustom.accent">强调色</span><input type="color" id="theme-custom-accent" data-theme-token="accent.primary" value="#5ab8f5"></label>
-                <label class="ks-theme-field"><span data-i18n="themeCustom.ground">底色</span><input type="color" id="theme-custom-ground" data-theme-token="canvas.ground" value="#070b17"></label>
+                <label class="ks-theme-field ks-theme-field-identity"><span data-i18n="themeCustom.base">基底模板</span><select id="theme-custom-base"></select></label>
+                <label class="ks-theme-field ks-theme-field-identity"><span id="theme-custom-name-label" data-i18n="themeCustom.name">新主题名称</span><input type="text" id="theme-custom-name" maxlength="40" autocomplete="off" data-i18n-placeholder="themeCustom.namePlaceholder" placeholder="例如：暗夜星河"></label>
+                <label class="ks-theme-field ks-theme-field-identity"><span data-i18n="themeCustom.id">主题 ID（文件名）</span><input type="text" id="theme-custom-id" maxlength="40" autocomplete="off" spellcheck="false" data-i18n-placeholder="themeCustom.idPlaceholder" placeholder="输入名称自动生成，如 my-theme"></label>
+                <label class="ks-theme-field"><span data-i18n="themeCustom.accent">主强调色</span><input type="color" id="theme-custom-accent" data-theme-token="accent.primary" value="#5ab8f5"></label>
+                <label class="ks-theme-field"><span data-i18n="themeCustom.ground">画布底色</span><input type="color" id="theme-custom-ground" data-theme-token="canvas.ground" value="#070b17"></label>
                 <label class="ks-theme-field"><span data-i18n="themeCustom.card">卡片底色</span><input type="color" id="theme-custom-card" data-theme-token="surface.card" value="#0f1320"></label>
                 <label class="ks-theme-field"><span data-i18n="themeCustom.moduleBackdrop">3D 地面</span><select id="theme-custom-backdrop3d" data-theme-module="backdrop3d"></select></label>
                 <label class="ks-theme-field"><span data-i18n="themeCustom.moduleTerritory">3D 基座</span><select id="theme-custom-territory3d" data-theme-module="territory3d"></select></label>
@@ -824,7 +834,7 @@
                 <label class="ks-theme-field ks-theme-field-number"><span class="ks-theme-field-label"><span data-i18n="themeCustom.accentMix">状态色着色</span><span class="ks-theme-field-value" data-theme-number-value="material.accentMix"></span></span><input type="range" id="theme-custom-accent-mix" data-theme-number-token="material.accentMix" min="0" max="1" step="0.01" value="0.38"></label>
               </div>
               <div class="ks-theme-params" id="theme-custom-params">
-                <span class="ks-theme-params-title" data-i18n="themeCustom.params">模块参数</span>
+                <span class="ks-theme-params-title" data-i18n="themeCustom.params">当前模块细节参数（点击展开微调）</span>
                 <details class="ks-theme-param-group" data-theme-params="backdrop3d"><summary data-i18n="themeCustom.moduleBackdrop">3D 地面</summary><div class="ks-theme-param-rows"></div></details>
                 <details class="ks-theme-param-group" data-theme-params="territory3d"><summary data-i18n="themeCustom.moduleTerritory">3D 基座</summary><div class="ks-theme-param-rows"></div></details>
                 <details class="ks-theme-param-group" data-theme-params="sculpture3d"><summary data-i18n="themeCustom.moduleSculpture">3D 节点造型</summary><div class="ks-theme-param-rows"></div></details>
@@ -837,9 +847,9 @@
               </template>
               <div class="ks-theme-manage" id="theme-custom-manage" hidden>
                 <div class="ks-theme-manage-head">
-                  <span class="ks-theme-manage-label" data-i18n="themeCustom.manage">管理此主题文件</span>
-                  <button type="button" class="ks-btn" id="theme-custom-rename-btn"><span data-i18n="themeCustom.rename">修改文件 ID</span></button>
-                  <button type="button" class="ks-btn" id="theme-custom-delete-btn"><span data-i18n="themeCustom.delete">删除</span></button>
+                  <span class="ks-theme-manage-label" data-i18n="themeCustom.manage">当前自定义主题操作</span>
+                  <button type="button" class="ks-btn" id="theme-custom-rename-btn"><span data-i18n="themeCustom.rename">重命名文件 ID</span></button>
+                  <button type="button" class="ks-btn" id="theme-custom-delete-btn"><span data-i18n="themeCustom.delete">删除此主题</span></button>
                 </div>
                 <div class="ks-theme-manage-confirm" id="theme-custom-rename-row" hidden>
                   <input type="text" id="theme-custom-new-id" maxlength="40" autocomplete="off" spellcheck="false" placeholder="new-id">
@@ -854,7 +864,7 @@
               </div>
               <div class="ks-theme-customize-actions">
                 <span class="ks-theme-customize-status" id="theme-custom-status" role="status" aria-live="polite"></span>
-                <button type="button" class="ks-btn" id="theme-custom-save"><span data-i18n="themeCustom.save">保存并应用</span></button>
+                <button type="button" class="ks-btn" id="theme-custom-save"><span id="theme-custom-save-label" data-i18n="themeCustom.save">新建并应用主题</span></button>
               </div>
             </div>
           </div>

@@ -19,6 +19,8 @@ import {
   CUSTOMIZABLE_THEME_MODULES,
   CUSTOMIZABLE_THEME_TOKENS,
   type CustomizableThemeModule,
+  resolveThemeCustomizeMode,
+  suggestCustomThemeId,
   THEME_ID,
   type ThemeDraftForm,
   type ThemeFormParams,
@@ -29,6 +31,10 @@ import {
 let renderedKey = "";
 /** Set once the user edits the panel; until then it follows the active theme. */
 let formTouched = false;
+/** True once the user manually edits the file ID input in create mode. */
+let idTouched = false;
+/** True when the user explicitly clicked "New Theme" while a vault theme is selected as base. */
+let forceCreateMode = false;
 /** The theme the panel was last filled from. */
 let filledFromId = "";
 /** The vault theme id the panel filled into the id field (cleared again for a built-in base). */
@@ -64,7 +70,7 @@ function buildVaultCard(theme: CanvasThemeManifest): HTMLButtonElement {
   name.textContent = getCanvasThemeLabel(theme.id);
   const tag = document.createElement("span");
   tag.className = "ks-theme-card-tag";
-  tag.textContent = "VAULT";
+  tag.textContent = t("themeCustom.cardTag");
   meta.append(name, tag);
   card.append(swatch, meta);
   return card;
@@ -175,14 +181,74 @@ function readForm(): ThemeDraftForm {
   };
 }
 
+/** Syncs the customize panel's title, mode badge, description, field labels, action button and manage strip. */
+function syncCustomizeModeUi(base = getCanvasTheme(byId<HTMLSelectElement>("theme-custom-base")?.value)) {
+  const idInput = byId<HTMLInputElement>("theme-custom-id");
+  const currentId = idInput?.value ?? "";
+  const mode = forceCreateMode ? "create" : resolveThemeCustomizeMode({ id: currentId }, base);
+  const baseLabel = getCanvasThemeLabel(base.id);
+
+  const title = byId("theme-custom-title");
+  if (title) {
+    title.textContent =
+      mode === "update"
+        ? t("themeCustom.titleEdit")
+        : mode === "fork"
+          ? t("themeCustom.titleFork")
+          : t("themeCustom.title");
+  }
+  const badge = byId("theme-custom-mode-badge");
+  if (badge) {
+    badge.dataset.mode = mode;
+    badge.textContent =
+      mode === "update"
+        ? t("themeCustom.modeEdit")
+        : mode === "fork"
+          ? t("themeCustom.modeFork")
+          : t("themeCustom.modeNew");
+  }
+  const desc = byId("theme-custom-desc");
+  if (desc) {
+    desc.textContent =
+      mode === "update"
+        ? tf("themeCustom.descEdit", { name: baseLabel, id: base.id })
+        : mode === "fork"
+          ? tf("themeCustom.descFork", { name: baseLabel, id: currentId.trim() || "new-theme" })
+          : t("themeCustom.desc");
+  }
+  const nameLabel = byId("theme-custom-name-label");
+  if (nameLabel) {
+    nameLabel.textContent = mode === "update" ? t("themeCustom.nameEdit") : t("themeCustom.name");
+  }
+  const saveLabel = byId("theme-custom-save-label");
+  if (saveLabel) {
+    saveLabel.textContent =
+      mode === "update"
+        ? t("themeCustom.saveUpdate")
+        : mode === "fork"
+          ? t("themeCustom.saveFork")
+          : t("themeCustom.save");
+  }
+  const newBtn = byId("theme-custom-new-btn");
+  if (newBtn) newBtn.hidden = base.source !== "vault" || forceCreateMode;
+
+  const manage = byId("theme-custom-manage");
+  if (manage) manage.hidden = mode !== "update";
+  if (mode !== "update") {
+    for (const rowId of ["theme-custom-rename-row", "theme-custom-delete-row"]) {
+      const row = byId(rowId);
+      if (row) row.hidden = true;
+    }
+  }
+}
+
 /** Shows the manage strip for a vault base theme, with both confirmations closed. */
 function syncManageStrip(base: CanvasThemeManifest) {
-  const manage = byId("theme-custom-manage");
-  if (manage) manage.hidden = base.source !== "vault";
   for (const id of ["theme-custom-rename-row", "theme-custom-delete-row"]) {
     const row = byId(id);
     if (row) row.hidden = true;
   }
+  syncCustomizeModeUi(base);
 }
 
 /**
@@ -196,14 +262,16 @@ function applyBaseTheme(theme: CanvasThemeManifest) {
   if (base) base.value = theme.id;
   const name = byId<HTMLInputElement>("theme-custom-name");
   const id = byId<HTMLInputElement>("theme-custom-id");
-  if (theme.source === "vault") {
+  if (theme.source === "vault" && !forceCreateMode) {
     if (name) name.value = form.name;
     if (id) id.value = form.id;
     prefilledId = form.id;
+    idTouched = false;
   } else if (id && prefilledId && id.value === prefilledId) {
     id.value = "";
     if (name) name.value = "";
     prefilledId = "";
+    idTouched = false;
   }
   for (const token of CUSTOMIZABLE_THEME_TOKENS) {
     const input = inPanel<HTMLInputElement>(`[data-theme-token="${token}"]`);
@@ -223,6 +291,22 @@ function applyBaseTheme(theme: CanvasThemeManifest) {
   refreshAllCustomSelects();
 }
 
+/** Switches the panel into explicit "New Custom Theme" mode and focuses the name input. */
+function startNewCustomTheme() {
+  forceCreateMode = true;
+  formTouched = true;
+  idTouched = false;
+  prefilledId = "";
+  const nameInput = byId<HTMLInputElement>("theme-custom-name");
+  const idInput = byId<HTMLInputElement>("theme-custom-id");
+  if (nameInput) nameInput.value = "";
+  if (idInput) idInput.value = "";
+  setStatus("", "info");
+  syncCustomizeModeUi();
+  byId("canvas-theme-customize")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  nameInput?.focus();
+}
+
 function setStatus(message: string, tone: "info" | "error" | "ok") {
   const status = byId("theme-custom-status");
   if (!status) return;
@@ -233,6 +317,8 @@ function setStatus(message: string, tone: "info" | "error" | "ok") {
 /** After a write: the panel follows the (possibly new) active theme again. */
 function resetToActiveTheme() {
   formTouched = false;
+  idTouched = false;
+  forceCreateMode = false;
   filledFromId = "";
   syncCanvasThemeSettings();
 }
@@ -282,6 +368,7 @@ export function syncCanvasThemeSettings(): void {
     refreshAllCustomSelects();
   }
   if (!formTouched && active.id !== filledFromId) applyBaseTheme(active);
+  syncCustomizeModeUi();
   for (const card of gallery.querySelectorAll<HTMLElement>("[data-theme-card]")) {
     card.classList.toggle("active", card.dataset.themeCard === active.id);
   }
@@ -376,17 +463,45 @@ function wireManageStrip() {
 
 export function wireCanvasThemeSettings(): void {
   byId("canvas-theme-gallery")?.addEventListener("click", (ev) => {
-    const card = (ev.target as HTMLElement | null)?.closest<HTMLElement>("[data-theme-card]");
+    const target = ev.target as HTMLElement | null;
+    if (target?.closest("#theme-gallery-new-btn")) {
+      startNewCustomTheme();
+      return;
+    }
+    const card = target?.closest<HTMLElement>("[data-theme-card]");
     const themeId = card?.dataset.themeCard;
     if (!themeId) return;
+    forceCreateMode = false;
+    formTouched = false;
+    idTouched = false;
     applyVisualTheme(themeId, true);
     syncCanvasThemeSettings();
+  });
+  byId("theme-custom-new-btn")?.addEventListener("click", () => {
+    startNewCustomTheme();
   });
   const panel = byId("canvas-theme-customize");
   panel?.addEventListener("input", (ev) => {
     const target = ev.target as HTMLElement | null;
     if (target?.closest("#theme-custom-manage")) return;
     formTouched = true;
+    const base = getCanvasTheme(byId<HTMLSelectElement>("theme-custom-base")?.value);
+    if (target?.id === "theme-custom-name" && target instanceof HTMLInputElement) {
+      if ((base.source !== "vault" || forceCreateMode) && !idTouched) {
+        const idInput = byId<HTMLInputElement>("theme-custom-id");
+        if (idInput) {
+          const existingIds = listCanvasThemes().flatMap((th) => [th.id, ...th.aliases]);
+          idInput.value = suggestCustomThemeId(target.value, base.id, existingIds);
+        }
+      }
+      syncCustomizeModeUi(base);
+    } else if (target?.id === "theme-custom-id" && target instanceof HTMLInputElement) {
+      idTouched = target.value.trim().length > 0;
+      if (forceCreateMode && target.value.trim() === base.id && base.source === "vault") {
+        forceCreateMode = false;
+      }
+      syncCustomizeModeUi(base);
+    }
     showNumberTokenValues();
     const row = target?.closest<HTMLElement>("[data-theme-param-slot]");
     const valueText = row?.querySelector(".ks-theme-param-value");
@@ -399,7 +514,9 @@ export function wireCanvasThemeSettings(): void {
     if (target?.closest("#theme-custom-manage")) return;
     formTouched = true;
     if (target?.id === "theme-custom-base") {
-      applyBaseTheme(getCanvasTheme(byId<HTMLSelectElement>("theme-custom-base")?.value));
+      const nextBase = getCanvasTheme(byId<HTMLSelectElement>("theme-custom-base")?.value);
+      if (nextBase.source === "vault") forceCreateMode = false;
+      applyBaseTheme(nextBase);
       return;
     }
     // Another module: its rows start from the base theme's values when the base uses it, else its own.

@@ -59,6 +59,65 @@ export type ThemeDraftResult =
 export const THEME_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const MAX_NAME_CHARS = 40;
 
+/**
+ * Panel editing mode:
+ * - `"create"`: creating a brand-new theme (built-in base, or user cleared ID to start a new theme)
+ * - `"update"`: updating the selected vault theme in place (`id === base.id`)
+ * - `"fork"`: saving a modified vault theme under a different ID (`id !== base.id`)
+ */
+export type ThemeCustomizeMode = "create" | "update" | "fork";
+
+export function resolveThemeCustomizeMode(
+  form: { readonly id: string },
+  base: CanvasThemeManifest,
+): ThemeCustomizeMode {
+  if (base.source !== "vault") return "create";
+  const trimmedId = form.id.trim();
+  if (!trimmedId) return "create";
+  return trimmedId === base.id ? "update" : "fork";
+}
+
+/**
+ * Suggests a valid, non-colliding file ID when the user types a theme name without manually
+ * entering an ID. ASCII words are slugified; non-ASCII names (e.g. Chinese) fall back to
+ * `<baseId>-custom`, with `-2`, `-3`, ... appended when taken.
+ */
+export function suggestCustomThemeId(
+  name: string,
+  baseId: string,
+  existingIds: Iterable<string>,
+): string {
+  const trimmed = name.trim();
+  if (!trimmed) return "";
+  const taken = new Set(Array.from(existingIds, (id) => id.toLowerCase()));
+  const safeBase =
+    baseId
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^[^a-z0-9]+|[-_]+$/g, "")
+      .slice(0, 24) || "theme";
+  const asciiSlug = trimmed
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  let root: string;
+  if (!asciiSlug) {
+    root = `${safeBase}-custom`;
+  } else if (/^[0-9]+$/.test(asciiSlug)) {
+    root = `${safeBase}-${asciiSlug}`;
+  } else {
+    root = asciiSlug;
+  }
+  root = root.slice(0, MAX_NAME_CHARS).replace(/[-_]+$/g, "") || `${safeBase}-custom`;
+  if (!taken.has(root)) return root;
+  for (let n = 2; n < 1000; n++) {
+    const suffix = `-${n}`;
+    const candidate = `${root.slice(0, MAX_NAME_CHARS - suffix.length).replace(/[-_]+$/g, "")}${suffix}`;
+    if (!taken.has(candidate)) return candidate;
+  }
+  return root;
+}
+
 /** A number token of `theme` (decimal strings in the manifest); `fallback` when malformed. */
 function numberToken(theme: CanvasThemeManifest, token: CustomizableNumberToken, fallback: number): number {
   const value = Number.parseFloat(theme.tokens[token] ?? "");

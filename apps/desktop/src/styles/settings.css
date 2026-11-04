@@ -238,10 +238,38 @@
   }
   .ks-theme-card-tag {
     margin-left: auto;
-    font-family: var(--font-mono);
-    font-size: 9.5px;
-    letter-spacing: 0.04em;
-    color: #6c6a64;
+    font-family: var(--font-sans);
+    font-size: 10px;
+    letter-spacing: 0.02em;
+    color: #8a8880;
+    background: #14141a;
+    border: 1px solid #24242e;
+    border-radius: 4px;
+    padding: 0 5px;
+    line-height: 1.5;
+  }
+  .ks-theme-card-new {
+    border-style: dashed;
+    border-color: #292935;
+    background: rgba(10, 10, 14, 0.55);
+    color: #9696a3;
+  }
+  .ks-theme-card-new:hover {
+    border-color: #4a4a5a;
+    background: #0c0c10;
+    color: #f4f4f8;
+  }
+  .ks-theme-card-swatch-new {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-style: dashed;
+    border-color: #24242f;
+    background: #09090d;
+    color: inherit;
+  }
+  .ks-theme-card-new .ks-theme-card-meta::before {
+    display: none;
   }
   .ks-theme-customize {
     display: flex;
@@ -253,12 +281,56 @@
   .ks-theme-customize-head {
     display: flex;
     flex-direction: column;
-    gap: 3.5px;
+    gap: 4px;
+  }
+  .ks-theme-customize-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .ks-theme-mode-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 1.5px 8px;
+    font-size: 11px;
+    font-weight: 500;
+    color: #d4d2ca;
+    background: #101016;
+    border: 1px solid #262632;
+    border-radius: 999px;
+    line-height: 1.4;
+  }
+  .ks-theme-mode-badge::before {
+    content: "";
+    width: 4.5px;
+    height: 4.5px;
+    border-radius: 50%;
+    background: #5ab8f5;
+  }
+  .ks-theme-mode-badge[data-mode="update"]::before {
+    background: #d9c38c;
+  }
+  .ks-theme-mode-badge[data-mode="fork"]::before {
+    background: #5ccb8f;
+  }
+  .ks-theme-reset-new-btn {
+    margin-left: auto;
+    padding: 4px 10px;
+    font-size: 11.5px;
+  }
+  .ks-theme-reset-new-btn[hidden] {
+    display: none;
   }
   .ks-theme-customize-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 10px 12px;
+  }
+  .ks-theme-field-identity {
+    padding-bottom: 10px;
+    border-bottom: 1px solid #181820;
   }
   .ks-theme-field {
     display: flex;

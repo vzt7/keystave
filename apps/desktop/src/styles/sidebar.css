@@ -198,8 +198,9 @@
     height: 0;
   }
   .sidebar-primary-docs > .sidebar-section-header {
-    padding: 2px 4px 6px 4px;
-    gap: 5px;
+    margin-top: -4px;
+    padding: 0 2px 6px 2px;
+    gap: 4px;
     text-transform: none;
     letter-spacing: 0;
   }
@@ -209,19 +210,38 @@
     align-items: center;
     gap: 4px;
   }
-  .sidebar-primary-docs > .sidebar-section-header .ks-sidebar-action-btn {
+  .sidebar-primary-docs > .sidebar-section-header .ks-sidebar-action-btn,
+  .sidebar-primary-docs > .sidebar-section-header .ks-sidebar-action-btn.tree-view-mode-btn {
     flex: 1;
+    display: inline-flex;
+    align-items: center;
     justify-content: center;
-    padding: 2.5px 5.5px;
-    gap: 3px;
+    min-height: 28px;
+    padding: 5px 8px;
+    gap: 4px;
+    border-radius: 6px;
+    background: transparent;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    line-height: 1.35;
+  }
+  .sidebar-primary-docs > .sidebar-section-header .ks-sidebar-action-btn:hover:not(:disabled),
+  .sidebar-primary-docs > .sidebar-section-header .ks-sidebar-action-btn.tree-view-mode-btn:hover:not(:disabled) {
+    background: #1c1b19;
+    border-color: transparent;
+    color: var(--text-primary);
   }
   #ai-convert-sources-btn[hidden] {
     display: none !important;
   }
   .sidebar-primary-docs > .sidebar-section-header .ks-sidebar-action-btn.tree-view-mode-btn.active {
     color: #7dd3fc;
-    border-color: rgba(56, 189, 248, 0.38);
-    background: rgba(56, 189, 248, 0.09);
+    border-color: transparent;
+    background: rgba(56, 189, 248, 0.11);
+    font-weight: 600;
   }
   .sidebar-header-label {
     display: inline-flex;
@@ -558,26 +578,29 @@
     flex-shrink: 0;
   }
   .tree-view-mode-btn {
-    padding: 2px 6px;
-    border-radius: 3.5px;
+    min-height: 28px;
+    padding: 5px 8px;
+    border-radius: 6px;
     border: 1px solid transparent;
     background: transparent;
-    color: #8f8c84;
+    color: var(--text-secondary);
     font-family: var(--font-sans);
-    font-size: 10px;
+    font-size: var(--fs-xs);
     font-weight: 500;
-    line-height: 1.25;
+    line-height: 1.35;
     cursor: pointer;
     user-select: none;
     transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
   }
   .tree-view-mode-btn:hover {
+    background: #1c1b19;
     color: var(--text-primary);
   }
   .tree-view-mode-btn.active {
-    background: #22211e;
-    color: var(--text-primary);
-    border-color: #363430;
+    background: rgba(56, 189, 248, 0.11);
+    color: #7dd3fc;
+    border-color: transparent;
+    font-weight: 600;
   }
   .chronicle-date-group-header {
     position: sticky;

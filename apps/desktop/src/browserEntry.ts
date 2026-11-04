@@ -296,6 +296,11 @@ export {
 } from "./workbench/layout/layoutTypes.ts";
 export { computeProjectSpatialLayout } from "./workbench/layout/projectLayout.ts";
 export {
+  computeTerritoryChronologicalTimeBands,
+  formatTimeBandRangeLabel,
+  type ChronologicalTimeBand,
+} from "./workbench/layout/territoryNodeOffsets.ts";
+export {
   getKeystavePluginHost,
   initKeystavePluginSystem,
 } from "./workbench/pluginHostBootstrap.ts";
@@ -342,15 +347,23 @@ export {
 } from "./workbench/project/projectModes.ts";
 export { renderSettingsPluginsManager } from "./workbench/settings/pluginManager.ts";
 export {
+  buildSidebarChronicleGroups,
   buildSidebarFileTreeGroups,
+  extractDateFromSectionHeading,
+  extractSectionHeadingByNodeIdFromMarkdown,
   extractVaultFileBasename,
   filterSidebarVaultFiles,
+  isSidebarDocsViewMode,
   isSidebarFolderFilter,
   isSidebarFolderTier,
+  resolveEffectiveNodeEventTime,
   resolveVaultFileFolderTier,
   SIDEBAR_FOLDER_TIERS,
   stepSidebarFolderFilter,
   toggleSidebarFolderCollapsed,
+  type SidebarChronicleDateGroup,
+  type SidebarChronicleItemView,
+  type SidebarDocsViewMode,
   type SidebarFileTreeGroupView,
   type SidebarFileTreeItemView,
   type SidebarFolderFilter,

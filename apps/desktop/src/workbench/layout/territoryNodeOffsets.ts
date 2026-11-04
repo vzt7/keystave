@@ -293,13 +293,21 @@ export function computeTerritoryNodeOffsets(
     // - For larger territories (`> 5` nodes): partitions chronological nodes into Left -> Right Time Window Columns
     //   (`col = Math.floor(rank / rowsPerCol)`), stacking events within each time window vertically (`row = rank % rowsPerCol`)
     //   and aligning rows by barycenter so every cross-window edge flows strictly Left -> Right!
+    const normalizeNodeDate = (n: NodeSpatialLayout): string | null => {
+      const raw = String(n.event_time ?? "").trim().replace(/^@/, "").trim();
+      if (!raw || raw === "9999-99-99" || raw === "1970-01-01" || raw.startsWith("1970-01-01T")) {
+        return null;
+      }
+      return raw;
+    };
+
     const sorted = nodesInTerr
-      .map((n, docIdx) => ({ n, docIdx }))
+      .map((n, docIdx) => ({ n, docIdx, dateKey: normalizeNodeDate(n) }))
       .sort((a, b) => {
         const branchCmp = (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
         if (branchCmp !== 0) return branchCmp;
-        const etA = a.n.event_time ?? "9999-99-99";
-        const etB = b.n.event_time ?? "9999-99-99";
+        const etA = a.dateKey ?? "9999-99-99";
+        const etB = b.dateKey ?? "9999-99-99";
         if (etA !== etB) return etA.localeCompare(etB);
         if (a.n.recorded_at !== b.n.recorded_at) {
           return a.n.recorded_at.localeCompare(b.n.recorded_at);
@@ -330,20 +338,32 @@ export function computeTerritoryNodeOffsets(
       const numCols = Math.min(5, Math.max(3, Math.ceil(Math.sqrt(sorted.length * 1.6))));
       const rowsPerCol = Math.max(2, Math.ceil(sorted.length / numCols));
       const timeColumns: Array<Array<{ n: NodeSpatialLayout; docIdx: number; chronoRank: number }>> = [];
-      for (let start = 0; start < sorted.length; start += rowsPerCol) {
-        const slice = sorted.slice(start, start + rowsPerCol).map((it, idx) => ({
-          ...it,
-          chronoRank: start + idx,
-        }));
-        // Ensure any intra-column parent sits above its intra-column child
-        slice.sort((a, b) => {
-          const idA = cleanIdOf(a.n);
-          const idB = cleanIdOf(b.n);
-          if ((incomingInTerr.get(idB) ?? []).includes(idA)) return -1;
-          if ((incomingInTerr.get(idA) ?? []).includes(idB)) return 1;
-          return a.chronoRank - b.chronoRank;
-        });
-        timeColumns.push(slice);
+
+      const datedItems = sorted.filter((it) => it.dateKey !== null);
+      const undatedItems = sorted.filter((it) => it.dateKey === null);
+      const partitionGroups =
+        datedItems.length > 0 && undatedItems.length > 0
+          ? [datedItems, undatedItems]
+          : [sorted];
+
+      let globalRankOffset = 0;
+      for (const group of partitionGroups) {
+        for (let start = 0; start < group.length; start += rowsPerCol) {
+          const slice = group.slice(start, start + rowsPerCol).map((it, idx) => ({
+            ...it,
+            chronoRank: globalRankOffset + start + idx,
+          }));
+          // Ensure any intra-column parent sits above its intra-column child
+          slice.sort((a, b) => {
+            const idA = cleanIdOf(a.n);
+            const idB = cleanIdOf(b.n);
+            if ((incomingInTerr.get(idB) ?? []).includes(idA)) return -1;
+            if ((incomingInTerr.get(idA) ?? []).includes(idB)) return 1;
+            return a.chronoRank - b.chronoRank;
+          });
+          timeColumns.push(slice);
+        }
+        globalRankOffset += group.length;
       }
 
       const stepX = is3d ? 268 : 288;
@@ -721,4 +741,177 @@ export function computeTerritoryNodeOffsets(
     result.set(c.key, { dx: c.dx, dy: c.dy });
   }
   return result;
+}
+
+export interface ChronologicalTimeBand {
+  bandIndex: number;
+  label: string;
+  isUndated: boolean;
+  minX: number;
+  maxX: number;
+  centerX: number;
+  dividerX: number | null;
+  nodeCount: number;
+  dates: string[];
+}
+
+export function formatTimeBandRangeLabel(
+  dates: readonly string[],
+  undatedLabel = "未标注时间",
+): { label: string; isUndated: boolean } {
+  const validDates = Array.from(
+    new Set(
+      dates
+        .map((d) => String(d ?? "").trim().replace(/^@/, "").trim())
+        .filter(
+          (d) =>
+            Boolean(d) &&
+            d !== "9999-99-99" &&
+            d !== "1970-01-01" &&
+            !d.startsWith("1970-01-01T"),
+        ),
+    ),
+  ).sort((a, b) => a.localeCompare(b));
+
+  if (validDates.length === 0) {
+    return { label: undatedLabel, isUndated: true };
+  }
+  if (validDates.length === 1) {
+    return { label: validDates[0], isUndated: false };
+  }
+  const first = validDates[0];
+  const last = validDates[validDates.length - 1];
+  if (first.length >= 7 && last.length >= 7 && first.slice(0, 5) === last.slice(0, 5)) {
+    return { label: `${first} ~ ${last.slice(5)}`, isUndated: false };
+  }
+  return { label: `${first} ~ ${last}`, isUndated: false };
+}
+
+/**
+ * Computes Left-to-Right vertical time bands (`ChronologicalTimeBand[]`) and top time-axis labels
+ * for a territory when the canvas is in `chronological` (`TIME`) layout mode.
+ */
+export function computeTerritoryChronologicalTimeBands(
+  nodesWithCoords: ReadonlyArray<{ node: NodeSpatialLayout; wx: number; wy: number }>,
+  territoryBox: { minX: number; maxX: number },
+  mode: "2d" | "3d",
+  undatedLabel = "未标注时间",
+): ChronologicalTimeBand[] {
+  const mainItems = nodesWithCoords.filter(
+    (item) =>
+      (!item.node.branch_id || item.node.branch_id === "main") &&
+      Number.isFinite(item.wx) &&
+      Number.isFinite(item.wy),
+  );
+  if (mainItems.length === 0) return [];
+
+  const is3d = mode === "3d";
+  const entries = mainItems
+    .map((item) => {
+      const rawDate = String(item.node.event_time ?? "")
+        .trim()
+        .replace(/^@/, "")
+        .trim();
+      const dateKey =
+        rawDate &&
+        rawDate !== "9999-99-99" &&
+        rawDate !== "1970-01-01" &&
+        !rawDate.startsWith("1970-01-01T")
+          ? rawDate
+          : null;
+      const spanMinX = is3d ? item.wx - 84 : item.wx;
+      const spanMaxX = is3d ? item.wx + 84 : item.wx + 228;
+      const centerX = (spanMinX + spanMaxX) * 0.5;
+      return {
+        node: item.node,
+        dateKey,
+        isUndated: dateKey === null,
+        spanMinX,
+        spanMaxX,
+        centerX,
+      };
+    })
+    .sort((a, b) => {
+      if (Math.abs(a.centerX - b.centerX) > 1) return a.centerX - b.centerX;
+      if (a.isUndated !== b.isUndated) return a.isUndated ? 1 : -1;
+      return (a.dateKey ?? "").localeCompare(b.dateKey ?? "");
+    });
+
+  const clusterThreshold = is3d ? 155 : 175;
+  const clusters: Array<{
+    items: typeof entries;
+    rawMinX: number;
+    rawMaxX: number;
+    anchorCenterX: number;
+    hasDated: boolean;
+    hasUndated: boolean;
+  }> = [];
+
+  for (const entry of entries) {
+    const prev = clusters[clusters.length - 1];
+    const shouldSplitForUndated =
+      prev && prev.hasDated && entry.isUndated && entry.centerX - prev.anchorCenterX > 40;
+    if (
+      !prev ||
+      entry.centerX - prev.anchorCenterX > clusterThreshold ||
+      shouldSplitForUndated
+    ) {
+      clusters.push({
+        items: [entry],
+        rawMinX: entry.spanMinX,
+        rawMaxX: entry.spanMaxX,
+        anchorCenterX: entry.centerX,
+        hasDated: !entry.isUndated,
+        hasUndated: entry.isUndated,
+      });
+    } else {
+      prev.items.push(entry);
+      prev.rawMinX = Math.min(prev.rawMinX, entry.spanMinX);
+      prev.rawMaxX = Math.max(prev.rawMaxX, entry.spanMaxX);
+      prev.anchorCenterX =
+        prev.items.reduce((sum, it) => sum + it.centerX, 0) / prev.items.length;
+      if (!entry.isUndated) prev.hasDated = true;
+      if (entry.isUndated) prev.hasUndated = true;
+    }
+  }
+
+  return clusters.map((cluster, idx) => {
+    const prevCluster = idx > 0 ? clusters[idx - 1] : null;
+    const nextCluster = idx < clusters.length - 1 ? clusters[idx + 1] : null;
+    const dividerX = prevCluster
+      ? Math.round((prevCluster.rawMaxX + cluster.rawMinX) * 0.5)
+      : null;
+    const rightDividerX = nextCluster
+      ? Math.round((cluster.rawMaxX + nextCluster.rawMinX) * 0.5)
+      : null;
+
+    const minX =
+      dividerX !== null
+        ? dividerX + 3
+        : Math.max(territoryBox.minX + 10, Math.round(cluster.rawMinX - 16));
+    const maxX =
+      rightDividerX !== null
+        ? Math.max(minX + 64, rightDividerX - 3)
+        : Math.max(
+            minX + 64,
+            Math.min(territoryBox.maxX - 10, Math.round(cluster.rawMaxX + 16)),
+          );
+    const centerX = Math.round((minX + maxX) * 0.5);
+    const dates = cluster.items
+      .map((it) => it.dateKey)
+      .filter((d): d is string => d !== null);
+    const formatted = formatTimeBandRangeLabel(dates, undatedLabel);
+
+    return {
+      bandIndex: idx,
+      label: formatted.label,
+      isUndated: formatted.isUndated,
+      minX,
+      maxX,
+      centerX,
+      dividerX,
+      nodeCount: cluster.items.length,
+      dates: Array.from(new Set(dates)),
+    };
+  });
 }

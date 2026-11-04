@@ -1,13 +1,16 @@
 // 3D territory islands: depth-sorted layout, hit boxes, captions and what-if swimlanes.
 import { computeNodeBranchFocusProfile } from "../../../diffAndWhatIf.ts";
+import { t } from "../../core/i18n.ts";
 import { wb } from "../../core/state.ts";
 import { formatWhatIfFriendlyName, getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import type { TerritoryLayoutInfo } from "../../layout/layoutTypes.ts";
 import { getInterpolatedTerritoryBounds } from "../../layout/projectLayout.ts";
+import { computeTerritoryChronologicalTimeBands } from "../../layout/territoryNodeOffsets.ts";
 import type { WorldTerritoryHitBox } from "../canvasTypes.ts";
 import {
   computeSwimlaneCaptionLayout3D,
   computeTerritoryCaptionLayout3D,
+  drawChronologicalTimeBands3D,
   drawMinimalSwimlaneCaption3D,
   drawMinimalTerritoryCaption3D,
   type TerritoryCaptionLayout3D,
@@ -202,6 +205,7 @@ export function drawSandboxTerritoryCaptions3D(
   } = scene;
   const { preparedTerritories } = territoryLayout;
   const { gpuSlabsRendered, nextSwimlaneHeaderHitBoxes } = gpuPass;
+  const undatedLabel3d = t("timeline.undated");
   for (const t of preparedTerritories) {
     const clampedMaxX = t.clampedMaxX;
     const clampedMaxY = t.clampedMaxY;
@@ -236,6 +240,57 @@ export function drawSandboxTerritoryCaptions3D(
         t.isDimmed,
         isBeingDragged,
       );
+    }
+
+    if (
+      wb.activeLayoutAlgo === "chronological" &&
+      t.bnd.info.kind !== "principle" &&
+      t.bnd.nodeCount > 0
+    ) {
+      const terrMainNodes3d: Array<{
+        node: SandboxScene3D["mappedNodes"][number]["n"];
+        wx: number;
+        wy: number;
+      }> = [];
+      for (const m of scene.mappedNodes) {
+        if (m.territoryKey !== t.tid || (m.n.branch_id && m.n.branch_id !== "main")) continue;
+        const cleanId = m.n.node_id.replace(/^#/, "");
+        const sbNode =
+          scene.sandboxNodes.get(`${cleanId}::main`) ?? scene.sandboxNodes.get(cleanId);
+        if (sbNode) {
+          terrMainNodes3d.push({ node: m.n, wx: sbNode.wx, wy: sbNode.wy });
+        }
+      }
+      const timeBands3d = computeTerritoryChronologicalTimeBands(
+        terrMainNodes3d,
+        { minX: t.smoothBnd.minX, maxX: clampedMaxX },
+        "3d",
+        undatedLabel3d,
+      );
+      if (timeBands3d.length > 0) {
+        let minSwimlaneY3d = Number.POSITIVE_INFINITY;
+        const lanes3d = territoryWhatIfLanes3d.get(t.tid);
+        if (lanes3d && lanes3d.size > 0) {
+          for (const laneBnd of lanes3d.values()) {
+            if (Number.isFinite(laneBnd.minY)) {
+              minSwimlaneY3d = Math.min(minSwimlaneY3d, laneBnd.minY - 36);
+            }
+          }
+        }
+        const effectiveMaxY3d = Number.isFinite(minSwimlaneY3d)
+          ? Math.min(clampedMaxY, minSwimlaneY3d)
+          : clampedMaxY;
+        drawChronologicalTimeBands3D(
+          ctx,
+          frame,
+          timeBands3d,
+          t.smoothBnd.minY,
+          effectiveMaxY3d,
+          rig,
+          t.focusAlpha,
+          t.isDimmed,
+        );
+      }
     }
     const props = frame.theme.modules.territory_props;
     if (isModuleTransitioning(frame, "territory_props")) {

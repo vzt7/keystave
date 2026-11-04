@@ -2,6 +2,7 @@
 import type { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { wb } from "../core/state.ts";
 import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
+import type { ChronologicalTimeBand } from "../layout/territoryNodeOffsets.ts";
 import { drawRoundedRect, statusAccentColor, truncateTextToWidth } from "./drawPrimitives.ts";
 import type { FrameTheme } from "./theme/frameTheme.ts";
 
@@ -344,6 +345,78 @@ export function drawMinimalSwimlaneCaption3D(
   ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.65)" : wiToken.textHex;
   ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(layout.badgeText, 19 + layout.titleW, 16.5);
+
+  ctx.restore();
+}
+
+/**
+ * Projects chronological time band dividers and planar top time-axis labels onto the 3D territory slab (`Z = 0.35`)
+ * when `wb.activeLayoutAlgo === "chronological"`.
+ */
+export function drawChronologicalTimeBands3D(
+  ctx: CanvasRenderingContext2D,
+  frame: FrameTheme,
+  bands: readonly ChronologicalTimeBand[],
+  minY: number,
+  maxY: number,
+  rig: KeystaveCameraRig3D,
+  focusAlpha: number,
+  isDimmed = false,
+) {
+  if (bands.length === 0) return;
+  const accentHex = statusAccentColor("active", "main", frame.blend("accent.primary"));
+  const topLineY = minY + 46;
+  const bottomLineY = Math.max(topLineY + 44, maxY - 18);
+
+  ctx.save();
+  ctx.globalAlpha = isDimmed ? 0.22 : 0.56 + focusAlpha * 0.34;
+
+  for (const band of bands) {
+    if (band.dividerX !== null) {
+      const pTop = rig.projectPoint(band.dividerX, topLineY, 0.35);
+      const pBot = rig.projectPoint(band.dividerX, bottomLineY, 0.35);
+      ctx.save();
+      ctx.beginPath();
+      ctx.setLineDash([4, 5]);
+      ctx.strokeStyle = isDimmed ? "rgba(148, 163, 184, 0.08)" : "rgba(255, 255, 255, 0.14)";
+      ctx.lineWidth = 1;
+      ctx.moveTo(pTop.x, pTop.y);
+      ctx.lineTo(pBot.x, pBot.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    const labelSpanX = Math.max(64, Math.min(180, band.maxX - band.minX - 12));
+    const lblOriginX = band.minX + 12;
+    const lblOriginY = topLineY;
+    const pOrigin = rig.projectPoint(lblOriginX, lblOriginY, 0.35);
+    const pRight = rig.projectPoint(lblOriginX + labelSpanX, lblOriginY, 0.35);
+    const pDown = rig.projectPoint(lblOriginX, lblOriginY + 18, 0.35);
+    const tx = (pRight.x - pOrigin.x) / labelSpanX;
+    const ty = (pRight.y - pOrigin.y) / labelSpanX;
+    const bx = (pDown.x - pOrigin.x) / 18;
+    const by = (pDown.y - pOrigin.y) / 18;
+
+    ctx.save();
+    ctx.transform(tx, ty, bx, by, pOrigin.x, pOrigin.y);
+    ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
+    const fitted = truncateTextToWidth(ctx, band.label, Math.max(36, labelSpanX - 18));
+
+    ctx.shadowColor = "rgba(0, 0, 0, 0.68)";
+    ctx.shadowBlur = 3;
+    ctx.fillStyle = isDimmed ? "#52525B" : band.isUndated ? "#71717A" : accentHex;
+    ctx.beginPath();
+    ctx.arc(3.5, 9, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = isDimmed
+      ? "rgba(113, 113, 122, 0.65)"
+      : band.isUndated
+        ? "rgba(161, 161, 170, 0.78)"
+        : "rgba(226, 232, 240, 0.88)";
+    ctx.fillText(fitted, 10, 12.2);
+    ctx.restore();
+  }
 
   ctx.restore();
 }

@@ -1,8 +1,10 @@
 // 2D territory frames, headers and what-if swimlanes.
 import { computeNodeBranchFocusProfile } from "../../../diffAndWhatIf.ts";
+import { t } from "../../core/i18n.ts";
 import { wb } from "../../core/state.ts";
 import { formatWhatIfFriendlyName, getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import { getInterpolatedTerritoryBounds } from "../../layout/projectLayout.ts";
+import { computeTerritoryChronologicalTimeBands } from "../../layout/territoryNodeOffsets.ts";
 import type {
   WorldPluginChipHitBox,
   WorldSwimlaneHeaderHitBox,
@@ -179,8 +181,103 @@ export function drawWorkflowTerritories2D(
 
     ctx.restore();
 
-    // 4) Counterfactual Parallel Swimlane Sub-Zones (`what-if/*`) inside 2D Territory
+    // 3b) Chronological Time Bands & Top Axis Tick Labels (`wb.activeLayoutAlgo === "chronological"` only)
     const lanesForTerr = territoryWhatIfLanes.get(tid);
+    if (wb.activeLayoutAlgo === "chronological" && !isPrinciple && bnd.nodeCount > 0) {
+      const terrMainNodes: Array<{
+        node: WorkflowScene2D["mappedNodes"][number]["n"];
+        wx: number;
+        wy: number;
+      }> = [];
+      for (const m of scene.mappedNodes) {
+        if (m.territoryKey !== tid || (m.n.branch_id && m.n.branch_id !== "main")) continue;
+        const cleanId = m.n.node_id.replace(/^#/, "");
+        const coord =
+          scene.nodeWorkflowCoords.get(`${cleanId}::main`) ?? scene.nodeWorkflowCoords.get(cleanId);
+        if (coord) {
+          terrMainNodes.push({ node: m.n, wx: coord.nodeWx, wy: coord.nodeWy });
+        }
+      }
+
+      const timeBands = computeTerritoryChronologicalTimeBands(
+        terrMainNodes,
+        { minX: gx, maxX: gx + gw },
+        "2d",
+        t("timeline.undated"),
+      );
+      if (timeBands.length > 0) {
+        let minSwimlaneY = Number.POSITIVE_INFINITY;
+        if (lanesForTerr && lanesForTerr.size > 0) {
+          for (const laneBnd of lanesForTerr.values()) {
+            if (Number.isFinite(laneBnd.minY)) {
+              minSwimlaneY = Math.min(minSwimlaneY, laneBnd.minY - 42);
+            }
+          }
+        }
+        const bandTopY = hdrY + hdrH + 4;
+        const bandBottomY = Math.max(
+          bandTopY + 56,
+          Math.min(gy + gh - 8, Number.isFinite(minSwimlaneY) ? minSwimlaneY : gy + gh - 8),
+        );
+        const accentHex = frame.blend("accent.primary");
+
+        ctx.save();
+        ctx.globalAlpha = isOtherDoc ? 0.22 : 0.62 + focusAlpha * 0.34;
+        for (const band of timeBands) {
+          const bw = Math.max(44, band.maxX - band.minX);
+          const bh = Math.max(36, bandBottomY - bandTopY);
+          drawRoundedRect(ctx, band.minX, bandTopY, bw, bh, 6);
+          ctx.fillStyle = band.isUndated
+            ? "rgba(148, 163, 184, 0.022)"
+            : hexToRgba(accentHex, band.bandIndex % 2 === 0 ? 0.028 : 0.012);
+          ctx.fill();
+
+          if (band.dividerX !== null) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.setLineDash([3, 4]);
+            ctx.strokeStyle = isOtherDoc
+              ? "rgba(148, 163, 184, 0.06)"
+              : "rgba(255, 255, 255, 0.085)";
+            ctx.lineWidth = 1;
+            ctx.moveTo(band.dividerX, bandTopY + 2);
+            ctx.lineTo(band.dividerX, bandBottomY - 4);
+            ctx.stroke();
+            ctx.restore();
+          }
+
+          // Top Time-Axis Tick Label inside the band header corridor
+          const tickLabelMaxW = Math.max(32, bw - 22);
+          ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
+          const fittedTick = truncateTextToWidth(ctx, band.label, tickLabelMaxW);
+          const tickTextW = ctx.measureText(fittedTick).width;
+          const pillW = Math.min(bw - 8, Math.ceil(tickTextW + 18));
+          const pillX = band.minX + 6;
+          const pillY = bandTopY + 3;
+
+          ctx.fillStyle = band.isUndated
+            ? "rgba(148, 163, 184, 0.08)"
+            : hexToRgba(accentHex, 0.11);
+          drawRoundedRect(ctx, pillX, pillY, pillW, 15, 4);
+          ctx.fill();
+
+          ctx.fillStyle = band.isUndated ? "#71717A" : accentHex;
+          ctx.beginPath();
+          ctx.arc(pillX + 6, pillY + 7.5, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = isOtherDoc
+            ? "#64748B"
+            : band.isUndated
+              ? tokens["ink.faint"]
+              : tokens["ink.muted"];
+          ctx.fillText(fittedTick, pillX + 11.5, pillY + 10.8);
+        }
+        ctx.restore();
+      }
+    }
+
+    // 4) Counterfactual Parallel Swimlane Sub-Zones (`what-if/*`) inside 2D Territory
     if (lanesForTerr && lanesForTerr.size > 0) {
       for (const [branchId, laneBnd] of lanesForTerr.entries()) {
         if (!Number.isFinite(laneBnd.minX)) continue;

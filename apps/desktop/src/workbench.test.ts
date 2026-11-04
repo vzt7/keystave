@@ -7498,4 +7498,170 @@ test("Sidebar local directory filter pills and zero-indent flat file list (Optio
   assert.ok(WORKBENCH_CSS.includes(".tree-scope-dot"));
 });
 
+test("Low-Intrusion Strong Timeline: section-heading date inheritance, chronological time bands, and sidebar Chronicle Stream", async () => {
+  const {
+    buildSidebarChronicleGroups,
+    computeTerritoryChronologicalTimeBands,
+    extractDateFromSectionHeading,
+    extractSectionHeadingByNodeIdFromMarkdown,
+    formatTimeBandRangeLabel,
+    isSidebarDocsViewMode,
+    resolveEffectiveNodeEventTime,
+  } = await import("./browserEntry.ts");
+
+  // 1. Section-heading date extraction & inheritance priority
+  assert.equal(extractDateFromSectionHeading("2026-06-18 立项复盘"), "2026-06-18");
+  assert.equal(extractDateFromSectionHeading("2026/06/05 · 尽调纪要"), "2026-06-05");
+  assert.equal(extractDateFromSectionHeading("2026.07.12 阶段评审"), "2026-07-12");
+  assert.equal(extractDateFromSectionHeading("2026-08 架构演进"), "2026-08");
+  assert.equal(extractDateFromSectionHeading("2026年6月9日 关键决策"), "2026-06-09");
+  assert.equal(extractDateFromSectionHeading("2026年11月 里程碑"), "2026-11");
+  assert.equal(extractDateFromSectionHeading("核心问题与背景"), null);
+
+  // Priority: Explicit @date > Section Heading > null (never fake epoch 1970-01-01)
+  assert.equal(
+    resolveEffectiveNodeEventTime("2026-06-20", "2026-06-18 立项复盘"),
+    "2026-06-20",
+  );
+  assert.equal(
+    resolveEffectiveNodeEventTime("", "2026-06-18 立项复盘"),
+    "2026-06-18",
+  );
+  assert.equal(
+    resolveEffectiveNodeEventTime("1970-01-01", "2026-06-18 立项复盘"),
+    "2026-06-18",
+  );
+  assert.equal(resolveEffectiveNodeEventTime("", "无日期章节"), null);
+
+  const sampleMd = [
+    "## 2026-06-18 初始假设",
+    "- [fact] #f-101 尽调访谈记录",
+    "- [note] #n-201 @2026-06-19 显式日期覆盖章节日期",
+    "## 无时间锚点章节",
+    "- [decision] #d-301 待定时间动作",
+  ].join("\n");
+  const headingMap = extractSectionHeadingByNodeIdFromMarkdown(sampleMd);
+  assert.equal(headingMap.get("f-101"), "2026-06-18 初始假设");
+  assert.equal(headingMap.get("n-201"), "2026-06-18 初始假设");
+  assert.equal(headingMap.get("d-301"), "无时间锚点章节");
+
+  // 2. Chronological layout time bands & dedicated rightmost Undated column
+  const mockVec = { x: 0, y: 0, z: 0 };
+  const mockNodes = [
+    {
+      node_id: "#f-101",
+      case_id: "case-a",
+      branch_id: "main",
+      node_type: "fact",
+      layer: 1,
+      track: "Core",
+      status: "active",
+      content: "尽调访谈记录",
+      event_time: "2026-06-18",
+      recorded_at: "2026-06-18",
+      invalidated_at: null,
+      mesh_shape: "cube",
+      pos_2d: mockVec,
+      pos_2_5d: mockVec,
+      pos_3d: mockVec,
+      line_number: 2,
+      sources: [],
+    },
+    {
+      node_id: "#n-201",
+      case_id: "case-a",
+      branch_id: "main",
+      node_type: "note",
+      layer: 2,
+      track: "Core",
+      status: "active",
+      content: "显式日期覆盖章节日期",
+      event_time: "2026-06-19",
+      recorded_at: "2026-06-19",
+      invalidated_at: null,
+      mesh_shape: "cube",
+      pos_2d: mockVec,
+      pos_2_5d: mockVec,
+      pos_3d: mockVec,
+      line_number: 3,
+      sources: [],
+    },
+    {
+      node_id: "#d-301",
+      case_id: "case-a",
+      branch_id: "main",
+      node_type: "decision",
+      layer: 4,
+      track: "Core",
+      status: "stale",
+      content: "待定时间动作",
+      event_time: "",
+      recorded_at: "",
+      invalidated_at: null,
+      mesh_shape: "cube",
+      pos_2d: mockVec,
+      pos_2_5d: mockVec,
+      pos_3d: mockVec,
+      line_number: 5,
+      sources: [],
+    },
+  ];
+  const nodesWithCoords = [
+    { node: mockNodes[0]!, wx: -240, wy: -60 },
+    { node: mockNodes[1]!, wx: 60, wy: 20 },
+    { node: mockNodes[2]!, wx: 360, wy: 60 },
+  ];
+
+  const bands = computeTerritoryChronologicalTimeBands(
+    nodesWithCoords,
+    { minX: -320, maxX: 640 },
+    "2d",
+    "未标注时间",
+  );
+  assert.equal(bands.length, 3);
+  assert.equal(bands[0]?.label, "2026-06-18");
+  assert.equal(bands[0]?.isUndated, false);
+  assert.equal(bands[1]?.label, "2026-06-19");
+  assert.equal(bands[1]?.isUndated, false);
+  assert.equal(bands[2]?.label, "未标注时间");
+  assert.equal(bands[2]?.isUndated, true);
+  assert.deepEqual(formatTimeBandRangeLabel(["2026-06-01", "2026-06-15"], "未标注时间"), {
+    label: "2026-06-01 ~ 06-15",
+    isUndated: false,
+  });
+
+  // 3. Sidebar Chronicle Stream grouping & view mode guard
+  assert.equal(isSidebarDocsViewMode("files"), true);
+  assert.equal(isSidebarDocsViewMode("chronicle"), true);
+  assert.equal(isSidebarDocsViewMode("other"), false);
+
+  const chronicleNodes = [
+    {
+      ...mockNodes[0]!,
+      event_time: "", // inherits 2026-06-18 from headingMap!
+    },
+    mockNodes[1]!,
+    mockNodes[2]!,
+  ];
+  const chronicleGroups = buildSidebarChronicleGroups(
+    chronicleNodes,
+    [{ rel_path: "cases/case-a.md", id: "case-a", title: "Case A", kind: "case" }],
+    "main",
+    headingMap,
+  );
+  assert.equal(chronicleGroups.length, 3);
+  assert.equal(chronicleGroups[0]?.dateKey, "2026-06-18");
+  assert.equal(chronicleGroups[0]?.items[0]?.cleanId, "f-101");
+  assert.equal(chronicleGroups[1]?.dateKey, "2026-06-19");
+  assert.equal(chronicleGroups[1]?.items[0]?.cleanId, "n-201");
+  assert.equal(chronicleGroups[2]?.isUndated, true);
+  assert.equal(chronicleGroups[2]?.items[0]?.cleanId, "d-301");
+
+  assert.ok(WORKBENCH_CSS.includes(".tree-view-mode-switch"));
+  assert.ok(WORKBENCH_CSS.includes(".tree-view-mode-btn"));
+  assert.ok(WORKBENCH_CSS.includes(".chronicle-date-group-header"));
+  assert.ok(WORKBENCH_CSS.includes(".chronicle-node-item"));
+});
+
+
 

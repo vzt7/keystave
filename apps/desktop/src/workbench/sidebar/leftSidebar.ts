@@ -5,7 +5,11 @@ import { wb } from "../core/state.ts";
 import type { SidebarTabId } from "../core/types.ts";
 import { syncCanvasDrawerWidth } from "../drawer/drawerMetrics.ts";
 import { syncStageToggleButtons } from "../drawer/rightDrawer.ts";
-import { isSidebarFolderFilter, isSidebarFolderTier } from "./fileTreeModel.ts";
+import {
+  isSidebarDocsViewMode,
+  isSidebarFolderFilter,
+  isSidebarFolderTier,
+} from "./fileTreeModel.ts";
 
 let isResizingSidebar = false;
 
@@ -19,6 +23,7 @@ export function saveSidebarStateToStorage() {
         pinnedOpen: wb.sidebarPinnedOpen,
         activeTab: wb.activeSidebarTab,
         folderFilter: wb.activeSidebarFolderFilter,
+        docsViewMode: wb.activeSidebarDocsViewMode,
         collapsedFolders: Array.from(wb.collapsedSidebarFolders),
       }),
     );
@@ -37,6 +42,7 @@ export function loadSidebarStateFromStorage() {
       pinnedOpen?: boolean;
       activeTab?: SidebarTabId;
       folderFilter?: unknown;
+      docsViewMode?: unknown;
       collapsedFolders?: unknown[];
     };
     if (typeof parsed.widthPx === "number" && Number.isFinite(parsed.widthPx)) {
@@ -50,6 +56,9 @@ export function loadSidebarStateFromStorage() {
     }
     if (isSidebarFolderFilter(parsed.folderFilter)) {
       wb.activeSidebarFolderFilter = parsed.folderFilter;
+    }
+    if (isSidebarDocsViewMode(parsed.docsViewMode)) {
+      wb.activeSidebarDocsViewMode = parsed.docsViewMode;
     }
     if (Array.isArray(parsed.collapsedFolders)) {
       wb.collapsedSidebarFolders = new Set(

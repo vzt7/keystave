@@ -407,7 +407,7 @@ export function collectDeterministicSceneWorldGeometry(options?: {
     const resolvedGround = {
       minX: bnd.minX,
       minY: bnd.minY,
-      maxX: Math.max(bnd.minX + (mode === "3d" ? 220 : 280), bnd.maxX),
+      maxX: Math.max(bnd.minX + (mode === "3d" ? 168 : 244), bnd.maxX),
       maxY: Math.max(bnd.minY + (mode === "3d" ? 160 : 180), bnd.maxY),
     };
 

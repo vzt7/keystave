@@ -47,7 +47,7 @@ export function computeTerritoryCaptionLayout3D(
   title: string,
   nodeCount: number,
 ): TerritoryCaptionLayout3D {
-  const localW = Math.max(220, maxX - minX);
+  const localW = Math.max(168, maxX - minX);
   const hdrMinX = minX + 22;
   const hdrMinY = minY + 16;
   const hdrW = Math.max(120, localW - 44);
@@ -372,27 +372,6 @@ export function drawChronologicalTimeBands3D(
   ctx.globalAlpha = isDimmed ? 0.22 : 0.56 + focusAlpha * 0.34;
 
   for (const band of bands) {
-    const pNW = rig.projectPoint(band.minX, topLineY - 2, 0.32);
-    const pNE = rig.projectPoint(band.maxX, topLineY - 2, 0.32);
-    const pSE = rig.projectPoint(band.maxX, bottomLineY, 0.32);
-    const pSW = rig.projectPoint(band.minX, bottomLineY, 0.32);
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(pNW.x, pNW.y);
-    ctx.lineTo(pNE.x, pNE.y);
-    ctx.lineTo(pSE.x, pSE.y);
-    ctx.lineTo(pSW.x, pSW.y);
-    ctx.closePath();
-    ctx.fillStyle = isDimmed
-      ? "rgba(148, 163, 184, 0.015)"
-      : band.isUndated
-        ? "rgba(148, 163, 184, 0.025)"
-        : band.bandIndex % 2 === 0
-          ? "rgba(255, 255, 255, 0.028)"
-          : "rgba(255, 255, 255, 0.012)";
-    ctx.fill();
-    ctx.restore();
-
     if (band.dividerX !== null) {
       const pTop = rig.projectPoint(band.dividerX, topLineY - 2, 0.35);
       const pBot = rig.projectPoint(band.dividerX, bottomLineY, 0.35);

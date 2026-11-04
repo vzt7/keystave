@@ -53,8 +53,8 @@ export function renderSandboxGpuBase3D(
   const sdfSlabs: SdfTerritorySlabInput[] = preparedTerritories.map((t) => ({
     minX: t.smoothBnd.minX,
     minY: t.smoothBnd.minY,
-    maxX: Math.max(t.smoothBnd.minX + 220, t.smoothBnd.maxX),
-    maxY: Math.max(t.smoothBnd.minY + 160, t.smoothBnd.maxY),
+    maxX: t.clampedMaxX,
+    maxY: t.clampedMaxY,
     isPrinciple: t.bnd.info.kind === "principle",
     focusAlpha: t.focusAlpha,
     isDimmed: t.isDimmed,

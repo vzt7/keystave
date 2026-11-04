@@ -225,12 +225,6 @@ export function drawWorkflowTerritories2D(
         ctx.globalAlpha = isOtherDoc ? 0.22 : 0.62 + focusAlpha * 0.34;
         for (const band of timeBands) {
           const bw = Math.max(44, band.maxX - band.minX);
-          const bh = Math.max(36, bandBottomY - bandTopY);
-          drawRoundedRect(ctx, band.minX, bandTopY, bw, bh, 6);
-          ctx.fillStyle = band.isUndated
-            ? "rgba(148, 163, 184, 0.022)"
-            : hexToRgba(accentHex, band.bandIndex % 2 === 0 ? 0.028 : 0.012);
-          ctx.fill();
 
           if (band.dividerX !== null) {
             ctx.save();

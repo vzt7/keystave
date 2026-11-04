@@ -47,7 +47,7 @@ function computeTerritoryIntrinsicBounds(
     }
   }
 
-  const minSpanX = mode === "3d" ? 180 : 244;
+  const minSpanX = mode === "3d" ? 168 : 244;
   const minSpanY = mode === "3d" ? 160 : 180;
   if (maxX - minX < minSpanX) {
     const halfPadX = (minSpanX - (maxX - minX)) * 0.5;

@@ -217,19 +217,31 @@ export function syncWorkspaceUi() {
       activeFilter,
     );
 
+    const modeSwitchEl = document.getElementById("sidebar-docs-view-mode-switch");
+    if (modeSwitchEl) {
+      modeSwitchEl.querySelectorAll<HTMLButtonElement>(".tree-view-mode-btn[data-docs-view-mode]").forEach((modeBtn) => {
+        const isActiveMode = modeBtn.dataset.docsViewMode === activeDocsViewMode;
+        modeBtn.classList.toggle("active", isActiveMode);
+        modeBtn.setAttribute("aria-pressed", isActiveMode ? "true" : "false");
+        modeBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          const rawMode = modeBtn.dataset.docsViewMode;
+          if (!isSidebarDocsViewMode(rawMode) || wb.activeSidebarDocsViewMode === rawMode) return;
+          hideSidebarHoverTooltip();
+          wb.activeSidebarDocsViewMode = rawMode;
+          saveSidebarStateToStorage();
+          syncWorkspaceUi();
+        };
+      });
+    }
+
     const groupsHtml: string[] = [
       `<li class="tree-vault-root" data-project-root="${escapeHtml(activeProjId)}/">
         <span class="tree-vault-root-left">
           <span class="tree-vault-root-icon">${Icons.folder}</span>
           <span class="tree-vault-root-path">${escapeHtml(activeProjId)}/</span>
         </span>
-        <div class="tree-vault-root-right">
-          <span class="tree-vault-root-badge" id="sidebar-doc-count-pill">${escapeHtml(t("sidebar.localDir"))} · ${wb.SNAP.vault_files.length}</span>
-          <div class="tree-view-mode-switch" role="tablist" aria-label="${escapeHtml(t("sidebar.localDir"))}">
-            <button type="button" class="tree-view-mode-btn ${activeDocsViewMode === "files" ? "active" : ""}" data-docs-view-mode="files" aria-pressed="${activeDocsViewMode === "files" ? "true" : "false"}">${escapeHtml(t("sidebar.viewFiles"))}</button>
-            <button type="button" class="tree-view-mode-btn ${activeDocsViewMode === "chronicle" ? "active" : ""}" data-docs-view-mode="chronicle" aria-pressed="${activeDocsViewMode === "chronicle" ? "true" : "false"}">${escapeHtml(t("sidebar.viewChronicle"))}</button>
-          </div>
-        </div>
+        <span class="tree-vault-root-badge" id="sidebar-doc-count-pill">${wb.SNAP.vault_files.length}</span>
       </li>`,
     ];
 
@@ -309,18 +321,6 @@ export function syncWorkspaceUi() {
     if (nextVaultFilesHtml !== lastRenderedVaultFileListHtml) {
       lastRenderedVaultFileListHtml = nextVaultFilesHtml;
       fileListEl.innerHTML = nextVaultFilesHtml;
-
-      fileListEl.querySelectorAll<HTMLButtonElement>(".tree-view-mode-btn[data-docs-view-mode]").forEach((modeBtn) => {
-        modeBtn.onclick = (ev) => {
-          ev.stopPropagation();
-          const rawMode = modeBtn.dataset.docsViewMode;
-          if (!isSidebarDocsViewMode(rawMode) || wb.activeSidebarDocsViewMode === rawMode) return;
-          hideSidebarHoverTooltip();
-          wb.activeSidebarDocsViewMode = rawMode;
-          saveSidebarStateToStorage();
-          syncWorkspaceUi();
-        };
-      });
 
       fileListEl.querySelectorAll<HTMLButtonElement>(".tree-scope-pill[data-folder-filter]").forEach((pillEl) => {
         pillEl.onclick = (ev) => {

@@ -88,9 +88,13 @@
       <!-- Tab Panel 1: Full-Height Project Case Documents -->
       <section class="sidebar-tab-panel sidebar-primary-docs" data-tab-panel="docs">
         <div class="sidebar-section-header" data-overflow-x="scroll-hidden">
+          <div class="tree-view-mode-switch" id="sidebar-docs-view-mode-switch" role="tablist">
+            <button type="button" class="tree-view-mode-btn active" data-docs-view-mode="files" aria-pressed="true" data-i18n="sidebar.viewFiles">文件</button>
+            <button type="button" class="tree-view-mode-btn" data-docs-view-mode="chronicle" aria-pressed="false" data-i18n="sidebar.viewChronicle">脉络</button>
+          </div>
           <span class="ks-sidebar-action-group">
-            <button type="button" class="ks-sidebar-action-btn" id="new-source-btn" title="新建自由随写或参考资料 (sources/*.md)"><i class="ks-sidebar-action-dot source"></i><span data-i18n="sidebar.newSource">+ 随写</span></button>
-            <button type="button" class="ks-sidebar-action-btn" id="new-case-btn" title="新建结构化文档 (cases/*.md)"><i class="ks-sidebar-action-dot case"></i><span data-i18n="sidebar.newDoc">+ 文档</span></button>
+            <button type="button" class="ks-sidebar-action-btn" id="new-source-btn" title="新建自由随写或参考资料 (sources/*.md)"><span data-i18n="sidebar.newSource">+ 随写</span></button>
+            <button type="button" class="ks-sidebar-action-btn" id="new-case-btn" title="新建结构化文档 (cases/*.md)"><span data-i18n="sidebar.newDoc">+ 文档</span></button>
             <button type="button" class="ks-sidebar-action-btn ks-ai-convert-btn" id="ai-convert-sources-btn" data-action="ai-convert-sources" data-byok-ready="false" disabled aria-disabled="true" aria-expanded="false" aria-controls="ai-convert-confirm-popover" title="请先配置内置 AI 模型 (BYOK) 后使用 AI 转化">
               <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3L12 3Z"/></svg>
               <span data-i18n="sidebar.aiConvert">AI 转化</span>

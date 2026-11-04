@@ -7492,6 +7492,8 @@ test("Sidebar local directory filter pills and zero-indent flat file list (Optio
   assert.equal(groups.length, 3);
 
   assert.ok(!INDEX_HTML.includes('data-i18n="sidebar.docs"'));
+  assert.ok(!INDEX_HTML.includes('class="ks-sidebar-action-dot'));
+  assert.ok(INDEX_HTML.includes('id="sidebar-docs-view-mode-switch"'));
   assert.ok(WORKBENCH_CSS.includes(".tree-vault-root"));
   assert.ok(WORKBENCH_CSS.includes(".tree-scope-pills"));
   assert.ok(WORKBENCH_CSS.includes(".tree-scope-pill"));

@@ -52,7 +52,7 @@ summary: "Switched local recall index to SQLite FTS5 trigram after benchmark fal
 1. **Node line**: `- [<node_type>] #<node_id> [@<event_time>] [@<entity_name>...] [(<modifier>...)] <content>`
    - `[<node_type>]`: Case-insensitive type (`fact`, `note`, `idea`, `decision`, `outcome`, `canon`, `scene`, etc.), serialized lowercase, mapped to `Layer 1..5`.
    - `#<node_id>`: Node ID (`#f-101` or `#case_id/node_id`).
-   - `@<event_time>`: Token starting with a digit (ISO-8601 date/timestamp).
+   - `@<event_time>`: Token starting with a digit (ISO-8601 date/timestamp). When omitted on the node line, `AstNode::effective_event_time()` inherits a normalized ISO date (`YYYY-MM-DD` or `YYYY-MM`, extracted via `extract_date_from_section_heading` from `YYYY-MM-DD`, `YYYY/MM/DD`, `YYYY.MM.DD`, `YYYY-MM`, or `YYYY年M月(D日)?`) from the enclosing `## <heading>` section when indexing into SQLite (`nodes.event_time`, `node_entities.event_time`, and `recorded_at` fallback), without injecting `@date` tokens into the raw Markdown line (preserving 100% byte-exact round-trip). Priority: `explicit inline @date` > `enclosing ## YYYY-MM[-DD] section heading` > `None (Undated)`.
    - `@<entity_name>`: Token starting with a non-digit.
    - `(<modifier>, ...)`: Optional modifiers: `folded`, `recorded @YYYY-MM-DD`, `falsified @YYYY-MM-DD`, `stale`.
 2. **2-space indented sub-items**:

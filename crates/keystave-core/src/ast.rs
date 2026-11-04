@@ -186,7 +186,139 @@ pub struct AstNode {
     pub sources: Vec<String>,
 }
 
+/// Extracts a normalized ISO date (`YYYY-MM-DD` or `YYYY-MM`) from a Markdown `##` section heading
+/// when a node inside that section does not declare an inline `@date` token.
+/// Supports `YYYY-MM-DD`, `YYYY/MM/DD`, `YYYY.MM.DD`, `YYYY-MM`, `YYYY/MM`, `YYYY.MM`, and `YYYY年M月(D日)?`.
+pub fn extract_date_from_section_heading(section_heading: &str) -> Option<String> {
+    let trimmed = section_heading.trim().trim_start_matches('#').trim();
+    if trimmed.len() < 6 {
+        return None;
+    }
+
+    let chars: Vec<(usize, char)> = trimmed.char_indices().collect();
+    for idx in 0..chars.len() {
+        let (byte_pos, ch) = chars[idx];
+        if !ch.is_ascii_digit() {
+            continue;
+        }
+        if idx > 0 && chars[idx - 1].1.is_ascii_digit() {
+            continue;
+        }
+        let tail = &trimmed[byte_pos..];
+        if tail.len() < 6 {
+            continue;
+        }
+        let year_slice = tail.get(0..4)?;
+        if !year_slice.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let year: u16 = year_slice.parse().ok()?;
+        if !(1900..=2199).contains(&year) {
+            continue;
+        }
+
+        let after_year = &tail[4..];
+        if let Some(after_nian) = after_year.strip_prefix('年') {
+            let month_digits: String = after_nian
+                .chars()
+                .take(2)
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if month_digits.is_empty() {
+                continue;
+            }
+            let month: u8 = match month_digits.parse() {
+                Ok(m) if (1..=12).contains(&m) => m,
+                _ => continue,
+            };
+            let after_month = &after_nian[month_digits.len()..];
+            if let Some(after_yue) = after_month.strip_prefix('月') {
+                let day_digits: String = after_yue
+                    .chars()
+                    .take(2)
+                    .take_while(|c| c.is_ascii_digit())
+                    .collect();
+                if !day_digits.is_empty() {
+                    if let Ok(day) = day_digits.parse::<u8>() {
+                        let after_day = &after_yue[day_digits.len()..];
+                        if (1..=31).contains(&day)
+                            && (after_day.starts_with('日') || after_day.starts_with('号'))
+                        {
+                            return Some(format!("{year:04}-{month:02}-{day:02}"));
+                        }
+                    }
+                }
+                return Some(format!("{year:04}-{month:02}"));
+            }
+            continue;
+        }
+
+        let sep = match after_year.chars().next() {
+            Some(c @ ('-' | '/' | '.')) => c,
+            _ => continue,
+        };
+        let after_sep1 = &after_year[sep.len_utf8()..];
+        let month_digits: String = after_sep1
+            .chars()
+            .take(2)
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        if month_digits.is_empty() {
+            continue;
+        }
+        let month: u8 = match month_digits.parse() {
+            Ok(m) if (1..=12).contains(&m) => m,
+            _ => continue,
+        };
+        let after_month = &after_sep1[month_digits.len()..];
+        if let Some(after_sep2) = after_month.strip_prefix(sep) {
+            let day_digits: String = after_sep2
+                .chars()
+                .take(2)
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if !day_digits.is_empty() {
+                if let Ok(day) = day_digits.parse::<u8>() {
+                    let after_day = &after_sep2[day_digits.len()..];
+                    let next_is_digit = after_day
+                        .chars()
+                        .next()
+                        .map(|c| c.is_ascii_digit())
+                        .unwrap_or(false);
+                    if (1..=31).contains(&day) && !next_is_digit {
+                        return Some(format!("{year:04}-{month:02}-{day:02}"));
+                    }
+                }
+            }
+        }
+
+        let next_is_alnum = after_month
+            .chars()
+            .next()
+            .map(|c| c.is_ascii_alphanumeric())
+            .unwrap_or(false);
+        if !next_is_alnum {
+            return Some(format!("{year:04}-{month:02}"));
+        }
+    }
+    None
+}
+
 impl AstNode {
+    /// Returns the explicit inline `@event_time` if present, or inherits a normalized date (`YYYY-MM-DD` / `YYYY-MM`)
+    /// from the enclosing `##` `section_heading` without mutating the raw Markdown line.
+    pub fn effective_event_time(&self) -> Option<String> {
+        if let Some(ref et) = self.event_time {
+            let trimmed = et.trim().trim_start_matches('@').trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+        self.section_heading
+            .as_deref()
+            .and_then(extract_date_from_section_heading)
+    }
+
     /// Expands inline edge declarations on `self` into directed graph edges `(source_id, target_id, polarity, relation)`.
     pub fn resolved_edges(&self) -> Vec<ResolvedGraphEdge> {
         let mut out = Vec::new();
@@ -1100,5 +1232,71 @@ fn find_section_insert_index(lines: &[String], section_title: &str) -> Option<us
         Some(last_non_empty_in_section)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod section_date_tests {
+    use super::*;
+
+    #[test]
+    fn extracts_normalized_iso_dates_from_section_headings() {
+        assert_eq!(
+            extract_date_from_section_heading("2026-04-10 阶段复盘"),
+            Some("2026-04-10".to_string())
+        );
+        assert_eq!(
+            extract_date_from_section_heading("@2026-04-10 Benchmark & Root Cause"),
+            Some("2026-04-10".to_string())
+        );
+        assert_eq!(
+            extract_date_from_section_heading("2026/4/9 会议纪要"),
+            Some("2026-04-09".to_string())
+        );
+        assert_eq!(
+            extract_date_from_section_heading("[2026.04.12] 灰度验证"),
+            Some("2026-04-12".to_string())
+        );
+        assert_eq!(
+            extract_date_from_section_heading("2026-04 Benchmark & Root Cause"),
+            Some("2026-04".to_string())
+        );
+        assert_eq!(
+            extract_date_from_section_heading("2026年4月10日 复盘"),
+            Some("2026-04-10".to_string())
+        );
+        assert_eq!(
+            extract_date_from_section_heading("2026年11月 规划"),
+            Some("2026-11".to_string())
+        );
+        assert_eq!(extract_date_from_section_heading("2026-Q2 Search"), None);
+        assert_eq!(extract_date_from_section_heading("Phase 1 Kickoff"), None);
+    }
+
+    #[test]
+    fn inherits_section_date_without_mutating_markdown_round_trip() {
+        let raw = "---\ncase_id: \"c-1\"\ntitle: \"Case 1\"\nmode: \"decision_os\"\ntrack: \"main\"\ntags: []\nstatus: \"active\"\nsummary: \"\"\n---\n\n## 2026-04-12 阶段复盘\n- [fact] #f-101 @SearchService 未显式写日期的节点自动继承章节日期\n- [decision] #d-201 @2026-04-15 @SearchService 显式写了日期的节点优先使用行内日期\n## 未归档思考\n- [idea] #i-301 无日期章节下的节点保持未标注时间\n";
+        let parsed = parse_case_markdown(raw).unwrap();
+        assert_eq!(parsed.nodes.len(), 3);
+
+        // Node 0: no inline @date -> raw `event_time` is None, `effective_event_time()` inherits `2026-04-12`
+        assert_eq!(parsed.nodes[0].event_time, None);
+        assert_eq!(
+            parsed.nodes[0].effective_event_time(),
+            Some("2026-04-12".to_string())
+        );
+        assert_eq!(
+            parsed.nodes[0].to_markdown_lines(),
+            vec!["- [fact] #f-101 @SearchService 未显式写日期的节点自动继承章节日期".to_string()]
+        );
+
+        // Node 1: explicit @2026-04-15 overrides section heading `2026-04-12`
+        assert_eq!(
+            parsed.nodes[1].effective_event_time(),
+            Some("2026-04-15".to_string())
+        );
+
+        // Node 2: undated section and no inline @date -> stays None
+        assert_eq!(parsed.nodes[2].effective_event_time(), None);
     }
 }

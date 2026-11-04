@@ -12,10 +12,11 @@ pub mod vault;
 pub mod watcher;
 
 pub use ast::{
-    normalize_node_id, parse_case_markdown, parse_principles_markdown,
-    weave_invalidation_into_case_markdown, weave_upsert_into_case_markdown, AstNode,
-    CaseFrontmatter, CaseMetaPatch, EdgePolarity, EdgeRelation, InlineEdgeGroup, NodeStatus,
-    ParsedCaseDoc, ParsedPrinciplesDoc, PrincipleItem, ResolvedGraphEdge, UpsertNodeInput,
+    extract_date_from_section_heading, normalize_node_id, parse_case_markdown,
+    parse_principles_markdown, weave_invalidation_into_case_markdown,
+    weave_upsert_into_case_markdown, AstNode, CaseFrontmatter, CaseMetaPatch, EdgePolarity,
+    EdgeRelation, InlineEdgeGroup, NodeStatus, ParsedCaseDoc, ParsedPrinciplesDoc, PrincipleItem,
+    ResolvedGraphEdge, UpsertNodeInput,
 };
 pub use canvas_theme::{
     delete_vault_theme, rename_vault_theme, save_vault_theme, themes_dir_signature,

@@ -473,10 +473,11 @@ impl GraphDb {
         mode_schema: &ModeSchema,
     ) -> Result<()> {
         let (layer, _) = mode_schema.resolve_node_type(&node.node_type);
+        let effective_event_time = node.effective_event_time();
         let recorded_at = node
             .recorded_at
             .clone()
-            .or_else(|| node.event_time.clone())
+            .or_else(|| effective_event_time.clone())
             .unwrap_or_else(|| DETERMINISTIC_EPOCH.to_string());
 
         let layout_x = idx as f64 * 10.0;
@@ -500,7 +501,7 @@ impl GraphDb {
             case_id,
             layer,
             node.node_type,
-            node.event_time,
+            effective_event_time,
             recorded_at,
             node.invalidated_at,
             node.status.as_str(),
@@ -521,7 +522,13 @@ impl GraphDb {
                 VALUES (?1, ?2, ?3, ?4, ?5)
                 "#,
             )?
-            .execute(params![node.id, branch_id, entity, case_id, node.event_time])?;
+            .execute(params![
+                node.id,
+                branch_id,
+                entity,
+                case_id,
+                effective_event_time
+            ])?;
         }
 
         for edge in node.resolved_edges() {

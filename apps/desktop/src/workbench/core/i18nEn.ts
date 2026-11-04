@@ -189,6 +189,12 @@ export const I18N_EN: Record<string, string> = {
   "timeline.undated": "Undated",
   "doc.sourceBadge": "Notes & Sources · Free-form writing (excluded from canvas)",
   "doc.extractToCase": "Extract to Document",
+  "doc.extractConfirmTitle": "Extract into Structured Nodes?",
+  "doc.extractConfirmDesc":
+    "Opens the AI Copilot to analyze this note, automatically route points into one or more matching cases/*.md documents (or create a new case when needed), and attach @source citations.",
+  "doc.extractScopeSelection": "Selected · {range}",
+  "doc.extractScopeFull": "Full Note",
+  "doc.extractConfirmSubmit": "Extract Now",
   "doc.extractRequiresAi":
     "Extracting nodes requires enabling the built-in AI model (BYOK) or using an external MCP agent.",
   "doc.returnToCase": "Back to Document",

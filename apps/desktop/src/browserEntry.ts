@@ -286,8 +286,16 @@ export {
 } from "./workbench/editor/citationModel.ts";
 export { jumpToEditorLine, setSaveStatus } from "./workbench/editor/editorCore.ts";
 export {
+  closeSourceExtractConfirmPopover,
   extractActiveSourceToCase,
+  isSourceExtractConfirmPopoverOpen,
   openSourceCitation,
+  resolveActiveSourceExtractionSelection,
+  stepSourceExtractConfirmPopoverState,
+  toggleSourceExtractConfirmPopover,
+  type ActiveSourceExtractionSelection,
+  type SourceExtractConfirmPopoverAction,
+  type SourceExtractConfirmPopoverState,
 } from "./workbench/editor/sourceCitations.ts";
 export { applyLanguage } from "./workbench/language.ts";
 export {

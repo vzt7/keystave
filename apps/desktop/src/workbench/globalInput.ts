@@ -19,7 +19,11 @@ import {
   setRightPanelView,
   setStageMode,
 } from "./drawer/rightDrawer.ts";
-import { renderSourceAndProvenanceBar } from "./editor/sourceCitations.ts";
+import {
+  closeSourceExtractConfirmPopover,
+  isSourceExtractConfirmPopoverOpen,
+  renderSourceAndProvenanceBar,
+} from "./editor/sourceCitations.ts";
 import { applyProjectOverviewState } from "./overview/projectOverview.ts";
 import type { AiConvertPopoverHandle } from "./project/aiConvertModal.ts";
 import { syncSystemTrayAndLightweightUi } from "./tray/systemTray.ts";
@@ -34,6 +38,13 @@ export function wireOutsideClickDismissal(aiConvert: AiConvertPopoverHandle): vo
       const clickedAiTrigger = target?.closest("#ai-convert-sources-btn");
       if (target && !aiConvert.contains(target) && !clickedAiTrigger) {
         aiConvert.close("close");
+      }
+    }
+    if (isSourceExtractConfirmPopoverOpen()) {
+      const popEl = document.getElementById("source-extract-confirm-popover");
+      const clickedExtractTrigger = target?.closest("#extract-source-to-case-btn");
+      if (target && !popEl?.contains(target) && !clickedExtractTrigger) {
+        closeSourceExtractConfirmPopover("close");
       }
     }
     if (wb.whatIfConfirmPopoverState.isOpen) {
@@ -97,6 +108,10 @@ export function wireGlobalShortcuts(aiConvert: AiConvertPopoverHandle): void {
       }
       if (aiConvert.isOpen()) {
         aiConvert.close("close");
+        return;
+      }
+      if (isSourceExtractConfirmPopoverOpen()) {
+        closeSourceExtractConfirmPopover("close");
         return;
       }
       if (wb.whatIfConfirmPopoverState.isOpen) {

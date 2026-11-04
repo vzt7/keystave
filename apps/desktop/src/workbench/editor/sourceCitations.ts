@@ -62,8 +62,94 @@ export async function openSourceCitation(rawSourceRef: string, originNodeId?: st
   showToast(spec.label, "SOURCE");
 }
 
-export async function extractActiveSourceToCase() {
-  if (!wb.SNAP) return;
+export interface ActiveSourceExtractionSelection {
+  sourcePath?: string;
+  rawExcerpt?: string;
+  lineRange?: string;
+}
+
+export interface SourceExtractConfirmPopoverState {
+  isOpen: boolean;
+  sourcePath: string | null;
+  rawExcerpt: string | null;
+  lineRange: string | null;
+}
+
+export type SourceExtractConfirmPopoverAction =
+  | {
+      type: "toggle" | "open";
+      sourcePath: string;
+      rawExcerpt?: string;
+      lineRange?: string;
+    }
+  | {
+      type: "close" | "confirm" | "cancel";
+    };
+
+export function stepSourceExtractConfirmPopoverState(
+  prev: SourceExtractConfirmPopoverState,
+  action: SourceExtractConfirmPopoverAction,
+): SourceExtractConfirmPopoverState {
+  if (action.type !== "toggle" && action.type !== "open") {
+    return {
+      ...prev,
+      isOpen: false,
+    };
+  }
+  const nextSourcePath = action.sourcePath.trim();
+  if (!nextSourcePath) {
+    return {
+      isOpen: false,
+      sourcePath: null,
+      rawExcerpt: null,
+      lineRange: null,
+    };
+  }
+  const nextOpen =
+    action.type === "toggle"
+      ? !(prev.isOpen && prev.sourcePath === nextSourcePath)
+      : true;
+  return {
+    isOpen: nextOpen,
+    sourcePath: nextSourcePath,
+    rawExcerpt: action.rawExcerpt?.trim() || null,
+    lineRange: action.lineRange?.trim() || null,
+  };
+}
+
+let sourceExtractPopoverState: SourceExtractConfirmPopoverState = {
+  isOpen: false,
+  sourcePath: null,
+  rawExcerpt: null,
+  lineRange: null,
+};
+
+export function isSourceExtractConfirmPopoverOpen(): boolean {
+  return sourceExtractPopoverState.isOpen;
+}
+
+export function closeSourceExtractConfirmPopover(
+  reason: "close" | "confirm" | "cancel" = "close",
+): void {
+  sourceExtractPopoverState = stepSourceExtractConfirmPopoverState(sourceExtractPopoverState, {
+    type: reason,
+  });
+  const popEl = document.getElementById("source-extract-confirm-popover");
+  if (popEl) {
+    popEl.classList.remove("open", "visible");
+    popEl.setAttribute("data-confirm-open", "false");
+    popEl.hidden = true;
+  }
+  const extractBtn = document.getElementById("extract-source-to-case-btn");
+  if (extractBtn) {
+    extractBtn.classList.remove("active");
+    extractBtn.setAttribute("aria-expanded", "false");
+    extractBtn.setAttribute("data-confirm-active", "false");
+  }
+}
+
+export function resolveActiveSourceExtractionSelection(): ActiveSourceExtractionSelection {
+  if (!wb.SNAP) return {};
   const isViewingSource = wb.SNAP.active_file_path.startsWith("sources/");
   const sourcePath = isViewingSource
     ? wb.SNAP.active_file_path
@@ -86,11 +172,118 @@ export async function extractActiveSourceToCase() {
     }
   }
 
-  await hooks.extractSourceViaAgent({
+  return {
     sourcePath,
     rawExcerpt,
     lineRange,
+  };
+}
+
+export async function extractActiveSourceToCase(
+  override?: ActiveSourceExtractionSelection,
+): Promise<void> {
+  if (!wb.SNAP) return;
+  const resolved = override ?? resolveActiveSourceExtractionSelection();
+  await hooks.extractSourceViaAgent({
+    sourcePath: resolved.sourcePath,
+    rawExcerpt: resolved.rawExcerpt,
+    lineRange: resolved.lineRange,
   });
+}
+
+function renderAndOpenSourceExtractConfirmPopover(
+  selection: ActiveSourceExtractionSelection,
+): void {
+  const popEl = document.getElementById("source-extract-confirm-popover");
+  const extractBtn = document.getElementById("extract-source-to-case-btn");
+  if (!popEl || !extractBtn || !selection.sourcePath) return;
+
+  const rect = extractBtn.getBoundingClientRect();
+  const popW = 316;
+  const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.right - popW));
+  const top = Math.max(44, rect.bottom + 6);
+  popEl.style.left = `${Math.round(left)}px`;
+  popEl.style.top = `${Math.round(top)}px`;
+
+  const hasSelection = Boolean(selection.rawExcerpt && selection.rawExcerpt.trim().length > 0);
+  const scopeLabel = hasSelection
+    ? t("doc.extractScopeSelection").replace("{range}", selection.lineRange ?? "")
+    : t("doc.extractScopeFull");
+  const excerptPreview =
+    hasSelection && selection.rawExcerpt
+      ? selection.rawExcerpt.length > 96
+        ? `${selection.rawExcerpt.slice(0, 96)}…`
+        : selection.rawExcerpt
+      : "";
+
+  popEl.innerHTML = `
+    <div class="source-extract-confirm-top">
+      <div class="source-extract-confirm-head">
+        <span class="source-extract-confirm-dot" aria-hidden="true"></span>
+        <span class="source-extract-confirm-title">${escapeHtml(t("doc.extractConfirmTitle"))}</span>
+      </div>
+      <span class="source-extract-confirm-badge" data-extract-scope="${hasSelection ? "selection" : "full"}">${escapeHtml(scopeLabel)}</span>
+    </div>
+    <div class="source-extract-confirm-meta">
+      <code>${escapeHtml(selection.sourcePath)}</code>
+    </div>
+    ${
+      excerptPreview
+        ? `<div class="source-extract-confirm-excerpt">“${escapeHtml(excerptPreview)}”</div>`
+        : ""
+    }
+    <div class="source-extract-confirm-desc">${escapeHtml(t("doc.extractConfirmDesc"))}</div>
+    <div class="source-extract-confirm-actions">
+      <button type="button" class="source-extract-confirm-btn" data-extract-popover-action="cancel">${escapeHtml(t("modal.cancelBtn"))}</button>
+      <button type="button" class="source-extract-confirm-btn is-primary" data-extract-popover-action="confirm">${escapeHtml(t("doc.extractConfirmSubmit"))}</button>
+    </div>
+  `;
+
+  popEl.hidden = false;
+  popEl.setAttribute("data-confirm-open", "true");
+  popEl.classList.add("open", "visible");
+  extractBtn.classList.add("active");
+  extractBtn.setAttribute("aria-expanded", "true");
+  extractBtn.setAttribute("data-confirm-active", "true");
+
+  popEl
+    .querySelector('[data-extract-popover-action="cancel"]')
+    ?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      closeSourceExtractConfirmPopover("cancel");
+    });
+
+  popEl
+    .querySelector('[data-extract-popover-action="confirm"]')
+    ?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const captured: ActiveSourceExtractionSelection = {
+        sourcePath: sourceExtractPopoverState.sourcePath ?? selection.sourcePath,
+        rawExcerpt: sourceExtractPopoverState.rawExcerpt ?? undefined,
+        lineRange: sourceExtractPopoverState.lineRange ?? undefined,
+      };
+      closeSourceExtractConfirmPopover("confirm");
+      void extractActiveSourceToCase(captured);
+    });
+}
+
+export function toggleSourceExtractConfirmPopover(): void {
+  const selection = resolveActiveSourceExtractionSelection();
+  if (!selection.sourcePath) {
+    closeSourceExtractConfirmPopover("close");
+    return;
+  }
+  sourceExtractPopoverState = stepSourceExtractConfirmPopoverState(sourceExtractPopoverState, {
+    type: "toggle",
+    sourcePath: selection.sourcePath,
+    rawExcerpt: selection.rawExcerpt,
+    lineRange: selection.lineRange,
+  });
+  if (sourceExtractPopoverState.isOpen) {
+    renderAndOpenSourceExtractConfirmPopover(selection);
+  } else {
+    closeSourceExtractConfirmPopover("close");
+  }
 }
 
 export function renderSourceAndProvenanceBar(_parsedProps?: Record<string, string | string[]>) {
@@ -98,6 +291,12 @@ export function renderSourceAndProvenanceBar(_parsedProps?: Record<string, strin
   if (!barEl || !wb.SNAP) return;
 
   const isSourceDoc = wb.SNAP.active_file_path.startsWith("sources/");
+  if (
+    sourceExtractPopoverState.isOpen &&
+    (!isSourceDoc || sourceExtractPopoverState.sourcePath !== wb.SNAP.active_file_path)
+  ) {
+    closeSourceExtractConfirmPopover("close");
+  }
   if (isSourceDoc) {
     const activeSourceEntry = wb.SNAP.vault_files.find(
       (f) => f.rel_path === wb.SNAP?.active_file_path,
@@ -124,6 +323,10 @@ export function renderSourceAndProvenanceBar(_parsedProps?: Record<string, strin
         ? extractionStatus.bannerText.zh
         : extractionStatus.bannerText.en;
 
+    const isConfirmOpen =
+      sourceExtractPopoverState.isOpen &&
+      sourceExtractPopoverState.sourcePath === wb.SNAP.active_file_path;
+
     barEl.className = "source-manuscript-bar mode-source";
     barEl.setAttribute("data-extraction-state", extractionStatus.state);
     barEl.style.display = "flex";
@@ -137,7 +340,7 @@ export function renderSourceAndProvenanceBar(_parsedProps?: Record<string, strin
         </span>
       </div>
       <div class="smb-right">
-        <button type="button" class="ks-btn smb-extract-btn" id="extract-source-to-case-btn">
+        <button type="button" class="ks-btn smb-extract-btn${isConfirmOpen ? " active" : ""}" id="extract-source-to-case-btn" aria-haspopup="dialog" aria-expanded="${isConfirmOpen ? "true" : "false"}" data-confirm-active="${isConfirmOpen ? "true" : "false"}">
           ${Icons.sparkles}
           <span>${escapeHtml(t("doc.extractToCase"))}</span>
         </button>
@@ -162,9 +365,12 @@ export function renderSourceAndProvenanceBar(_parsedProps?: Record<string, strin
 
     const extractBtn = document.getElementById("extract-source-to-case-btn");
     if (extractBtn) {
+      extractBtn.onmousedown = (ev) => {
+        ev.preventDefault();
+      };
       extractBtn.onclick = (ev) => {
         ev.stopPropagation();
-        void extractActiveSourceToCase();
+        toggleSourceExtractConfirmPopover();
       };
     }
     return;

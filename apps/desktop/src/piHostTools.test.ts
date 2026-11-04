@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 import { KeystavePiAgentRuntime, type KeystavePiHostAdapter } from "./piAgentRuntime.ts";
 import {
@@ -11,6 +13,10 @@ import {
   type WhatIfStep,
 } from "./piHostTools.ts";
 import { buildSourceExtractionAgentPrompt } from "./workbench/agent/agentSkills.ts";
+import {
+  stepSourceExtractConfirmPopoverState,
+  type SourceExtractConfirmPopoverState,
+} from "./workbench/editor/sourceCitations.ts";
 
 const view = (over: Partial<HostVaultView> = {}): HostVaultView => ({
   active_branch_id: "main",
@@ -226,4 +232,56 @@ test("buildSourceExtractionAgentPrompt instructs AI to route across cases or cre
   });
   assert.ok(excerptPrompt.includes("sources/2026-06-17-w-meeting.md#L6-L10"));
   assert.ok(excerptPrompt.includes("发现二道贩子伪造报关单"));
+});
+
+test("source extraction secondary confirmation popover state machine and DOM container", () => {
+  const indexHtml = fs.readFileSync(
+    path.resolve(import.meta.dirname, "../index.html"),
+    "utf8",
+  );
+  assert.match(
+    indexHtml,
+    /id="source-extract-confirm-popover"[^>]*role="dialog"[^>]*aria-modal="false"[^>]*data-confirm-open="false"[^>]*hidden/,
+  );
+
+  let state: SourceExtractConfirmPopoverState = {
+    isOpen: false,
+    sourcePath: null,
+    rawExcerpt: null,
+    lineRange: null,
+  };
+
+  // First click on "提炼为节点" opens the confirmation popover with selection context
+  state = stepSourceExtractConfirmPopoverState(state, {
+    type: "toggle",
+    sourcePath: "sources/2026-06-17-w-meeting.md",
+    rawExcerpt: "关键节点失约",
+    lineRange: "L4-L6",
+  });
+  assert.deepEqual(state, {
+    isOpen: true,
+    sourcePath: "sources/2026-06-17-w-meeting.md",
+    rawExcerpt: "关键节点失约",
+    lineRange: "L4-L6",
+  });
+
+  // Second click on the same trigger button toggles it closed
+  state = stepSourceExtractConfirmPopoverState(state, {
+    type: "toggle",
+    sourcePath: "sources/2026-06-17-w-meeting.md",
+  });
+  assert.equal(state.isOpen, false);
+
+  // Reopen for full document and confirm closes the popover while retaining captured context
+  state = stepSourceExtractConfirmPopoverState(state, {
+    type: "open",
+    sourcePath: "sources/2026-06-17-w-meeting.md",
+  });
+  assert.equal(state.isOpen, true);
+  assert.equal(state.rawExcerpt, null);
+  assert.equal(state.lineRange, null);
+
+  state = stepSourceExtractConfirmPopoverState(state, { type: "confirm" });
+  assert.equal(state.isOpen, false);
+  assert.equal(state.sourcePath, "sources/2026-06-17-w-meeting.md");
 });

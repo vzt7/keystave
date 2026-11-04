@@ -175,6 +175,12 @@ export const I18N_ZH: Record<string, string> = {
   "timeline.undated": "未标注时间",
   "doc.sourceBadge": "随写与素材 · 自由记录（不在画布中展开）",
   "doc.extractToCase": "提炼为节点",
+  "doc.extractConfirmTitle": "确认提炼为节点？",
+  "doc.extractConfirmDesc":
+    "将唤起右侧 AI 助理语义分析当前随写内容，自动判断并归入匹配的现有核心文档（若包含多个独立主题将分别写入对应文档，新主题则自动新建 cases/*.md），同时附带 @source 溯源引用。",
+  "doc.extractScopeSelection": "选中段落 · {range}",
+  "doc.extractScopeFull": "整篇随写",
+  "doc.extractConfirmSubmit": "确认提炼",
   "doc.extractRequiresAi": "提炼节点需启用内置 AI 模型（BYOK），或通过外部 MCP Agent 执行提炼。",
   "doc.returnToCase": "返回文档",
   "doc.sourceCitations": "引用来源",

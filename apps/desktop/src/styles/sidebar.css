@@ -80,7 +80,7 @@
     min-height: 0;
     overflow-x: visible;
     overflow-y: hidden;
-    padding: 10px 0 0 0;
+    padding: 6px 0 0 0;
     gap: 8px;
     z-index: 85;
     transform: translateX(0);
@@ -198,8 +198,8 @@
     height: 0;
   }
   .sidebar-primary-docs > .sidebar-section-header {
-    margin-top: -4px;
-    padding: 0 2px 6px 2px;
+    margin-top: 0;
+    padding: 2px 2px 6px 2px;
     gap: 4px;
     text-transform: none;
     letter-spacing: 0;

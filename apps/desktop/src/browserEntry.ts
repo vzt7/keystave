@@ -93,6 +93,7 @@ export {
   type EdgeSplineOffsets2D,
   type NodeTemporalTransitionState,
   type SculptureObstacle3D,
+  type WorldCardTooltipHitBox,
   type WorldPluginChipHitBox,
   type WorldSourceChipHitBox,
   type WorldSwimlaneHeaderHitBox,
@@ -168,6 +169,11 @@ export {
   wrapTextToLines,
   type DetailCardLayout,
 } from "./workbench/canvas/detailCard/detailCardLayout.ts";
+export {
+  drawNodeDetailCardContent,
+  type DetailCardHitSink,
+} from "./workbench/canvas/detailCard/detailCardRenderer.ts";
+export { hitTestCardTooltip } from "./workbench/canvas/interaction/canvasHitTests.ts";
 export { DETAIL_CARD_MIN_FONT_PX } from "./workbench/canvas/detailCard/detailCardTokens.ts";
 export { setHeadlessTestSnapshot } from "./workbench/canvas/headlessSnapshot.ts";
 export {
@@ -213,8 +219,10 @@ export {
   saveCanvasViewportStateToStorage,
 } from "./workbench/canvas/viewport.ts";
 export {
+  hideCanvasHoverTooltip,
   hideSidebarHoverTooltip,
   markSidebarScrolling,
+  showCanvasHoverTooltip,
   showSidebarHoverTooltip,
   showToast,
 } from "./workbench/core/dom.ts";

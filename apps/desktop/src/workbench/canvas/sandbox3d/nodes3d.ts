@@ -3,7 +3,12 @@ import { resolveWhatIfBranchesByPivot } from "../../../diffAndWhatIf.ts";
 import { sharedSdfStudioRenderer } from "../../../sdfStudioRenderer.ts";
 import { wb } from "../../core/state.ts";
 import type { RuntimeSnapshot } from "../../core/types.ts";
-import type { WorldCardRelationHitBox, WorldNodeHitBox, WorldSourceChipHitBox } from "../canvasTypes.ts";
+import type {
+  WorldCardRelationHitBox,
+  WorldCardTooltipHitBox,
+  WorldNodeHitBox,
+  WorldSourceChipHitBox,
+} from "../canvasTypes.ts";
 import { DETAIL_CARD_WIDTH, interpolateDetailCardHeight } from "../detailCard/detailCardLayout.ts";
 import { resolveNodeDetailCard } from "../detailCard/detailCardRenderer.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../expandedCard.ts";
@@ -108,6 +113,7 @@ export function drawSandboxNodes3D(
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
   const nextCardRelationHitBoxes: WorldCardRelationHitBox[] = [];
+  const nextCardTooltipHitBoxes: WorldCardTooltipHitBox[] = [];
   const whatIfByPivotMap = resolveWhatIfBranchesByPivot(
     snap.overview.branches ?? [],
     snap.overview.what_if_details,
@@ -194,6 +200,7 @@ export function drawSandboxNodes3D(
         nextWhatIfChipHitBoxes,
         nextPluginChipHitBoxes,
         nextCardRelationHitBoxes,
+        nextCardTooltipHitBoxes,
       );
     } else {
       drawNodeSandboxCaption3D(
@@ -211,6 +218,7 @@ export function drawSandboxNodes3D(
         nextWhatIfChipHitBoxes,
         nextPluginChipHitBoxes,
         nextCardRelationHitBoxes,
+        nextCardTooltipHitBoxes,
       );
     }
 
@@ -221,6 +229,7 @@ export function drawSandboxNodes3D(
   wb.renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;
   wb.renderedPluginChipHitBoxes = nextPluginChipHitBoxes;
   wb.renderedCardRelationHitBoxes = nextCardRelationHitBoxes;
+  wb.renderedCardTooltipHitBoxes = nextCardTooltipHitBoxes;
   wb.renderedSwimlaneHeaderHitBoxes = nextSwimlaneHeaderHitBoxes;
 }
 

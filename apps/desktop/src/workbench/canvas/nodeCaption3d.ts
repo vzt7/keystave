@@ -5,6 +5,7 @@ import type { NodeSpatialLayout } from "../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
 import type {
   WorldCardRelationHitBox,
+  WorldCardTooltipHitBox,
   WorldPluginChipHitBox,
   WorldSourceChipHitBox,
   WorldWhatIfChipHitBox,
@@ -48,6 +49,7 @@ export function drawNodeSandboxCaption3D(
   targetWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [],
   targetPluginChipHitBoxes: WorldPluginChipHitBox[] = [],
   targetRelationHitBoxes: WorldCardRelationHitBox[] = [],
+  targetTooltipHitBoxes: WorldCardTooltipHitBox[] = [],
 ) {
   const accent = isDimmed
     ? "#52525B"
@@ -255,6 +257,7 @@ export function drawNodeSandboxCaption3D(
       whatIf: targetWhatIfChipHitBoxes,
       plugins: targetPluginChipHitBoxes,
       relations: targetRelationHitBoxes,
+      tooltips: targetTooltipHitBoxes,
     },
   });
 

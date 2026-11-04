@@ -11,6 +11,9 @@ export class CanvasPointerState {
   dragStartY = 0;
   orbitDownClientX = 0;
   orbitDownClientY = 0;
+  lastClientX = 0;
+  lastClientY = 0;
+  isPointerOnCanvas = false;
   // Item 4: Free Node & Territory Dragging State (works in both 2D and 2.5D/3D modes & auto-saves to localStorage)
   draggingNode: {
     nodeId: string;

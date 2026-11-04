@@ -13,6 +13,7 @@ import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
 import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
 import type {
   WorldCardRelationHitBox,
+  WorldCardTooltipHitBox,
   WorldPluginChipHitBox,
   WorldSourceChipHitBox,
   WorldWhatIfChipHitBox,
@@ -421,6 +422,7 @@ export function drawSkeuomorphicLowPolyNodeModel(
   targetWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [],
   targetPluginChipHitBoxes: WorldPluginChipHitBox[] = [],
   targetRelationHitBoxes: WorldCardRelationHitBox[] = [],
+  targetTooltipHitBoxes: WorldCardTooltipHitBox[] = [],
 ) {
   const { wx, wy, wz } = item;
   const phase = computeNodeAnimPhase(cleanId);
@@ -474,5 +476,6 @@ export function drawSkeuomorphicLowPolyNodeModel(
     targetWhatIfChipHitBoxes,
     targetPluginChipHitBoxes,
     targetRelationHitBoxes,
+    targetTooltipHitBoxes,
   );
 }

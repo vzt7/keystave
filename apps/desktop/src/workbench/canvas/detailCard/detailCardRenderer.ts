@@ -7,6 +7,7 @@ import type { NodeSpatialLayout } from "../../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import type {
   WorldCardRelationHitBox,
+  WorldCardTooltipHitBox,
   WorldPluginChipHitBox,
   WorldSourceChipHitBox,
   WorldWhatIfChipHitBox,
@@ -146,6 +147,7 @@ export interface DetailCardHitSink {
   whatIf: WorldWhatIfChipHitBox[];
   plugins: WorldPluginChipHitBox[];
   relations: WorldCardRelationHitBox[];
+  tooltips?: WorldCardTooltipHitBox[];
 }
 
 function drawRun(ctx: CanvasRenderingContext2D, r: DetailCardTextRun, alpha: number, color = r.color) {
@@ -252,6 +254,15 @@ export function drawNodeDetailCardContent(
     ww: w * hits.scale,
     wh: h * hits.scale,
   });
+  const pushRunTooltip = (key: string, r: DetailCardTextRun, visAlpha: number) => {
+    if (!hits.isInteractive || !hits.tooltips || !r.tooltip || visAlpha <= 0.5) return;
+    hits.tooltips.push({
+      key,
+      node_id: model.cleanId,
+      text: r.tooltip,
+      ...toWorld(r.x - 2, r.y - 9, r.width + 4, 18),
+    });
+  };
 
   // Header: status dot, type · status · plugin badges | branch badge + date (peek) / id (inspect)
   const { header } = layout;
@@ -260,9 +271,18 @@ export function drawNodeDetailCardContent(
   ctx.beginPath();
   ctx.arc(header.dot.x, header.dot.y, header.dot.r, 0, Math.PI * 2);
   ctx.fill();
-  for (const r of header.left) drawRun(ctx, r, alpha);
-  for (const r of header.peekRight) drawRun(ctx, r, peekAlpha);
-  for (const r of header.inspectRight) drawRun(ctx, r, inspectAlpha);
+  header.left.forEach((r, idx) => {
+    drawRun(ctx, r, alpha);
+    pushRunTooltip(`tip::hdr-left::${model.cleanId}::${idx}`, r, alpha);
+  });
+  header.peekRight.forEach((r, idx) => {
+    drawRun(ctx, r, peekAlpha);
+    pushRunTooltip(`tip::hdr-peek::${model.cleanId}::${idx}`, r, peekAlpha);
+  });
+  header.inspectRight.forEach((r, idx) => {
+    drawRun(ctx, r, inspectAlpha);
+    pushRunTooltip(`tip::hdr-inspect::${model.cleanId}::${idx}`, r, inspectAlpha);
+  });
 
   // Body: lines shared by both tiers stay put; only the lines that differ cross-fade
   const { peekLines, inspectLines } = layout.body;
@@ -276,11 +296,26 @@ export function drawNodeDetailCardContent(
       if (q) drawRun(ctx, q, inspectAlpha);
     }
   }
+  const activeBodyLines = m >= 0.5 ? inspectLines : peekLines;
+  const activeBodyAlpha = m >= 0.5 ? inspectAlpha : peekAlpha;
+  if (hits.isInteractive && hits.tooltips && activeBodyAlpha > 0.5 && activeBodyLines.length > 0 && activeBodyLines[0].tooltip) {
+    const topY = activeBodyLines[0].y - 10;
+    const bottomY = activeBodyLines[activeBodyLines.length - 1].y + 10;
+    hits.tooltips.push({
+      key: `tip::body::${model.cleanId}`,
+      node_id: model.cleanId,
+      text: activeBodyLines[0].tooltip,
+      ...toWorld(layout.padX - 2, topY, layout.width - layout.padX * 2 + 4, bottomY - topY),
+    });
+  }
 
   // Peek: entities + counters (← in, → out, sources, what-if pivots)
   if (layout.peekMeta && peekAlpha > 0.01) {
     drawDivider(ctx, layout, layout.peekMeta.dividerY, peekAlpha);
-    if (layout.peekMeta.left) drawRun(ctx, layout.peekMeta.left, peekAlpha);
+    if (layout.peekMeta.left) {
+      drawRun(ctx, layout.peekMeta.left, peekAlpha);
+      pushRunTooltip(`tip::peek-meta::${model.cleanId}`, layout.peekMeta.left, peekAlpha);
+    }
     for (const c of layout.peekMeta.counters) {
       drawCardIcon(ctx, c.icon, c.iconX + 5.5, c.run.y, DETAIL_CARD_COLORS.muted, peekAlpha);
       drawRun(ctx, c.run, peekAlpha);
@@ -308,6 +343,14 @@ export function drawNodeDetailCardContent(
         drawCardIcon(ctx, row.icon, layout.padX + 5, row.top + row.height / 2, row.iconColor, inspectAlpha);
         for (const r of row.runs) {
           drawRun(ctx, r, inspectAlpha, isHovered && r.color === DETAIL_CARD_COLORS.body ? DETAIL_CARD_COLORS.ink : r.color);
+        }
+        if (hits.isInteractive && hits.tooltips && inspectAlpha > 0.5 && row.tooltip) {
+          hits.tooltips.push({
+            key: `tip::${row.key}`,
+            node_id: model.cleanId,
+            text: row.tooltip,
+            ...toWorld(layout.padX - 5, row.top, layout.width - layout.padX * 2 + 10, row.height),
+          });
         }
         if (!interactive || !row.hit) continue;
         const box = toWorld(layout.padX - 5, row.top, layout.width - layout.padX * 2 + 10, row.height);
@@ -357,6 +400,14 @@ export function drawNodeDetailCardContent(
       ctx.arc(b.x + 12.5, b.y + b.h / 2, 2.5, 0, Math.PI * 2);
       ctx.fill();
       drawRun(ctx, b.label, inspectAlpha);
+      if (hits.isInteractive && hits.tooltips && inspectAlpha > 0.5 && b.tooltip) {
+        hits.tooltips.push({
+          key: `tip::${b.key}`,
+          node_id: model.cleanId,
+          text: b.tooltip,
+          ...toWorld(b.x, b.y, b.w, b.h),
+        });
+      }
       if (!interactive) continue;
       const box = toWorld(b.x, b.y, b.w, b.h);
       if (b.hit.kind === "what-if") {
@@ -368,7 +419,10 @@ export function drawNodeDetailCardContent(
         hits.plugins.push({ key: b.key, chip_id: action.key, node_id: model.cleanId, onActivate: action.onActivate, ...box });
       }
     }
-    if (layout.location) drawRun(ctx, layout.location, inspectAlpha);
+    if (layout.location) {
+      drawRun(ctx, layout.location, inspectAlpha);
+      pushRunTooltip(`tip::location::${model.cleanId}`, layout.location, inspectAlpha);
+    }
   }
   ctx.restore();
 }

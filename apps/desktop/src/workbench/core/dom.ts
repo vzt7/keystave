@@ -51,6 +51,46 @@ export function hideSidebarHoverTooltip() {
   }
 }
 
+export function showCanvasHoverTooltip(
+  canvas: HTMLCanvasElement,
+  text: string,
+  clientX: number,
+  clientY: number,
+) {
+  if (!text) {
+    hideCanvasHoverTooltip(canvas);
+    return;
+  }
+  if (canvas.title !== text) {
+    canvas.title = text;
+  }
+  if (typeof document === "undefined") return;
+  const tipEl = document.getElementById("ks-canvas-tooltip");
+  if (!tipEl) return;
+  if (tipEl.textContent !== text) {
+    tipEl.textContent = text;
+  }
+  const winW = typeof window !== "undefined" ? window.innerWidth || 1280 : 1280;
+  const winH = typeof window !== "undefined" ? window.innerHeight || 800 : 800;
+  const maxLeft = Math.max(56, winW - 336);
+  const leftX = Math.max(56, Math.min(maxLeft, Math.round(clientX + 12)));
+  const topY = Math.max(46, Math.min(winH - 72, Math.round(clientY + 16)));
+  tipEl.style.left = `${leftX}px`;
+  tipEl.style.top = `${topY}px`;
+  tipEl.classList.add("visible");
+}
+
+export function hideCanvasHoverTooltip(canvas?: HTMLCanvasElement | null) {
+  if (canvas && canvas.hasAttribute("title")) {
+    canvas.removeAttribute("title");
+  }
+  if (typeof document === "undefined") return;
+  const tipEl = document.getElementById("ks-canvas-tooltip");
+  if (tipEl) {
+    tipEl.classList.remove("visible");
+  }
+}
+
 export function showToast(message: string, badge = "KEYSTAVE") {
   if (typeof document === "undefined") return;
   const container = document.getElementById("ks-toast-container");

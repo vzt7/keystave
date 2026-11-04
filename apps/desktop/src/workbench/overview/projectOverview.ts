@@ -210,7 +210,7 @@ export function renderProjectOverviewDrawer(forceRebuild = false) {
                 return `<div class="proj-doc-node-preview">
                   <i class="proj-doc-node-dot ${dotCls}"></i>
                   <span class="proj-doc-node-id" title="#${escapeHtml(cleanPid)}">#${escapeHtml(cleanPid)}</span>
-                  <span class="proj-doc-node-text">${escapeHtml(pn.content)}</span>
+                  <span class="proj-doc-node-text" title="${escapeHtml(pn.content)}">${escapeHtml(pn.content)}</span>
                 </div>`;
               })
               .join("")

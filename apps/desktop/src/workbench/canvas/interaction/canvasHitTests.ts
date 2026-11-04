@@ -14,6 +14,7 @@ import {
 } from "../../layout/projectLayout.ts";
 import type {
   WorldCardRelationHitBox,
+  WorldCardTooltipHitBox,
   WorldPluginChipHitBox,
   WorldSourceChipHitBox,
   WorldSwimlaneHeaderHitBox,
@@ -276,6 +277,24 @@ export const hitTestCardRelation = (
       worldY <= row.wy + row.wh
     ) {
       return row;
+    }
+  }
+  return null;
+};
+
+export const hitTestCardTooltip = (
+  worldX: number,
+  worldY: number,
+): WorldCardTooltipHitBox | null => {
+  for (let i = wb.renderedCardTooltipHitBoxes.length - 1; i >= 0; i--) {
+    const tip = wb.renderedCardTooltipHitBoxes[i];
+    if (
+      worldX >= tip.wx &&
+      worldX <= tip.wx + tip.ww &&
+      worldY >= tip.wy &&
+      worldY <= tip.wy + tip.wh
+    ) {
+      return tip;
     }
   }
   return null;

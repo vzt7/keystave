@@ -64,6 +64,8 @@ export interface NodeCardRelations {
   downstream: NodeCardRelation[];
   upstreamTotal: number;
   downstreamTotal: number;
+  hiddenUpstream?: NodeCardRelation[];
+  hiddenDownstream?: NodeCardRelation[];
   falsifiedBy: NodeCardRelation | null;
 }
 
@@ -154,6 +156,8 @@ export function collectNodeCardRelations(
     downstream: outgoing.slice(0, limit),
     upstreamTotal: incoming.length,
     downstreamTotal: outgoing.length,
+    hiddenUpstream: incoming.slice(limit),
+    hiddenDownstream: outgoing.slice(limit),
     falsifiedBy: incoming.find((r) => r.relation === "falsifies") ?? null,
   };
 }

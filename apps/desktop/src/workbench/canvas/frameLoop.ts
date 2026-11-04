@@ -7,6 +7,7 @@ import {
 import { wb } from "../core/state.ts";
 import { resolveDimensionMorphCamera } from "./dimensionMorph.ts";
 import { drawScreenBackdrop } from "./drawPrimitives.ts";
+import { syncCanvasHoverTooltip } from "./interaction/pointerHover.ts";
 import type { CanvasPointerState } from "./interaction/pointerState.ts";
 import { render2DWorkflowScene } from "./render2d.ts";
 import { render3DIsometricSandboxScene } from "./render3d.ts";
@@ -24,6 +25,7 @@ function clearRenderedHitBoxes() {
   wb.renderedWhatIfChipHitBoxes = [];
   wb.renderedPluginChipHitBoxes = [];
   wb.renderedCardRelationHitBoxes = [];
+  wb.renderedCardTooltipHitBoxes = [];
   wb.renderedSwimlaneHeaderHitBoxes = [];
   wb.renderedTerritoryHitBoxes = [];
 }
@@ -341,6 +343,9 @@ export function startCanvasFrameLoop(
       }
     } else {
       renderModeLayerToCtx(ctx!, wb.activeViewMode, wb.panX, wb.panY, wb.zoom, wb.activeSandboxCameraRig);
+    }
+    if (pointer.isPointerOnCanvas && (wb.hoveredNodeId !== null || wb.hoveredCardTooltipKey !== null)) {
+      syncCanvasHoverTooltip(canvas!, pointer, rect);
     }
     requestAnimationFrame(renderFrame);
   }

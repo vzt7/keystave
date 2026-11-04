@@ -41,6 +41,8 @@ export interface DetailCardTextRun {
   color: string;
   /** Draw a 1px outlined tag around the run in this colour. */
   boxHex?: string;
+  /** Full untruncated text when the run was truncated with `…` or omitted. */
+  tooltip?: string;
 }
 
 export type DetailCardIcon = "in" | "out" | "source" | "time" | "falsified" | "people";
@@ -57,6 +59,8 @@ export interface DetailCardRow {
   iconColor: string;
   runs: DetailCardTextRun[];
   hit: DetailCardRowHit | null;
+  /** Full untruncated or omitted content for this row when truncated (`…`) or overflowed (`+N`). */
+  tooltip?: string;
 }
 
 export interface DetailCardSection {
@@ -80,6 +84,8 @@ export interface DetailCardButton {
   /** Status dot colour; `null` means the renderer resolves it (what-if branch accent). */
   dotHex: string | null;
   hit: DetailCardButtonHit;
+  /** Full untruncated button label when truncated with `…`. */
+  tooltip?: string;
 }
 
 export interface DetailCardCounter {
@@ -131,14 +137,13 @@ export function fitTextToWidth(
 
 const isCjk = (ch: string) => (ch.codePointAt(0) ?? 0) > 0x2e80;
 
-/** Wraps on CJK glyph boundaries and latin spaces; the last kept line ends with `…` when cut. */
-export function wrapTextToLines(
+function wrapTextToLinesInternal(
   text: string,
   maxW: number,
   font: string,
   maxLines: number,
   measure: DetailCardMeasure,
-): string[] {
+): { lines: string[]; truncated: boolean } {
   const lines: string[] = [];
   const paragraphs = text.split(/\n+/).map((p) => p.trim()).filter(Boolean);
   let truncated = false;
@@ -180,7 +185,18 @@ export function wrapTextToLines(
     lines[lines.length - 1] = fitTextToWidth(`${last}${ELLIPSIS}`, maxW, font, measure);
     if (!lines[lines.length - 1].endsWith(ELLIPSIS)) lines[lines.length - 1] += ELLIPSIS;
   }
-  return lines;
+  return { lines, truncated };
+}
+
+/** Wraps on CJK glyph boundaries and latin spaces; the last kept line ends with `…` when cut. */
+export function wrapTextToLines(
+  text: string,
+  maxW: number,
+  font: string,
+  maxLines: number,
+  measure: DetailCardMeasure,
+): string[] {
+  return wrapTextToLinesInternal(text, maxW, font, maxLines, measure).lines;
 }
 
 function run(
@@ -191,8 +207,18 @@ function run(
   color: string,
   measure: DetailCardMeasure,
   boxHex?: string,
+  tooltip?: string,
 ): DetailCardTextRun {
-  return { text, x, y, width: measure(text, font), font, color, ...(boxHex ? { boxHex } : {}) };
+  return {
+    text,
+    x,
+    y,
+    width: measure(text, font),
+    font,
+    color,
+    ...(boxHex ? { boxHex } : {}),
+    ...(tooltip ? { tooltip } : {}),
+  };
 }
 
 // ── Header ──
@@ -207,14 +233,16 @@ function layoutHeaderRight(
   if (tailText) {
     const text = fitTextToWidth(tailText, 104, DETAIL_CARD_FONTS.headerMono, measure);
     const w = measure(text, DETAIL_CARD_FONTS.headerMono);
-    runs.unshift(run(text, right - w, HEADER_CENTER_Y, DETAIL_CARD_FONTS.headerMono, DETAIL_CARD_COLORS.muted, measure));
+    const tip = text !== tailText ? tailText : undefined;
+    runs.unshift(run(text, right - w, HEADER_CENTER_Y, DETAIL_CARD_FONTS.headerMono, DETAIL_CARD_COLORS.muted, measure, undefined, tip));
     right -= w + GAP;
   }
   if (model.branchBadge) {
     const text = fitTextToWidth(model.branchBadge.text, 76, DETAIL_CARD_FONTS.badge, measure);
     const w = measure(text, DETAIL_CARD_FONTS.badge);
+    const tip = text !== model.branchBadge.text ? model.branchBadge.text : undefined;
     runs.unshift(
-      run(text, right - w - BADGE_PAD_X, HEADER_CENTER_Y, DETAIL_CARD_FONTS.badge, model.branchBadge.textHex, measure, model.branchBadge.accentHex),
+      run(text, right - w - BADGE_PAD_X, HEADER_CENTER_Y, DETAIL_CARD_FONTS.badge, model.branchBadge.textHex, measure, model.branchBadge.accentHex, tip),
     );
   }
   return runs;
@@ -245,12 +273,14 @@ function layoutHeaderLeft(
   const typeText = fitTextToWidth(model.typeLabel, Math.max(0, typeAvail), DETAIL_CARD_FONTS.headerType, measure);
   let x = startX;
   if (typeText) {
-    runs.push(run(typeText, x, HEADER_CENTER_Y, DETAIL_CARD_FONTS.headerType, DETAIL_CARD_COLORS.ink, measure));
+    const typeTip = typeText !== model.typeLabel ? model.typeLabel : undefined;
+    runs.push(run(typeText, x, HEADER_CENTER_Y, DETAIL_CARD_FONTS.headerType, DETAIL_CARD_COLORS.ink, measure, undefined, typeTip));
     x += runs[0].width + 5;
   }
   const fittedStatus = fitTextToWidth(statusText, Math.max(0, rightEdge - GAP - x), statusFont, measure);
   if (fittedStatus) {
-    runs.push(run(fittedStatus, x, HEADER_CENTER_Y, statusFont, statusColor, measure));
+    const statusTip = fittedStatus !== statusText ? model.statusLabel : undefined;
+    runs.push(run(fittedStatus, x, HEADER_CENTER_Y, statusFont, statusColor, measure, undefined, statusTip));
     x += runs[runs.length - 1].width + GAP;
   }
   for (const { badge, w } of badges) {
@@ -275,8 +305,10 @@ function layoutBodyLines(
 ): DetailCardTextRun[] {
   const innerW = DETAIL_CARD_WIDTH - PAD_X * 2;
   const color = model.isContentMuted ? DETAIL_CARD_COLORS.muted : DETAIL_CARD_COLORS.ink;
-  return wrapTextToLines(model.content, innerW, DETAIL_CARD_FONTS.body, maxLines, measure).map((text, i) =>
-    run(text, PAD_X, BODY_TOP + BODY_LINE_H * (i + 0.5), DETAIL_CARD_FONTS.body, color, measure),
+  const { lines, truncated } = wrapTextToLinesInternal(model.content, innerW, DETAIL_CARD_FONTS.body, maxLines, measure);
+  const tip = truncated ? model.content : undefined;
+  return lines.map((text, i) =>
+    run(text, PAD_X, BODY_TOP + BODY_LINE_H * (i + 0.5), DETAIL_CARD_FONTS.body, color, measure, undefined, tip),
   );
 }
 
@@ -313,8 +345,12 @@ function layoutPeekMeta(
   }
   let left: DetailCardTextRun | null = null;
   if (model.entities.length > 0) {
-    const text = fitTextToWidth(model.entities.join(" · "), right - PAD_X, DETAIL_CARD_FONTS.meta, measure);
-    if (text) left = run(text, PAD_X, centerY, DETAIL_CARD_FONTS.meta, DETAIL_CARD_COLORS.muted, measure);
+    const fullEntities = model.entities.join(" · ");
+    const text = fitTextToWidth(fullEntities, right - PAD_X, DETAIL_CARD_FONTS.meta, measure);
+    if (text) {
+      const tip = text !== fullEntities ? fullEntities : undefined;
+      left = run(text, PAD_X, centerY, DETAIL_CARD_FONTS.meta, DETAIL_CARD_COLORS.muted, measure, undefined, tip);
+    }
   }
   return { dividerY, left, counters };
 }
@@ -325,15 +361,23 @@ function sectionTitle(text: string, dividerY: number, measure: DetailCardMeasure
   return run(text, PAD_X, dividerY + 15, DETAIL_CARD_FONTS.sectionTitle, DETAIL_CARD_COLORS.muted, measure);
 }
 
-function moreRow(key: string, top: number, icon: DetailCardIcon, hidden: number, measure: DetailCardMeasure): DetailCardRow {
+function moreRow(
+  key: string,
+  top: number,
+  icon: DetailCardIcon,
+  hidden: number,
+  measure: DetailCardMeasure,
+  tooltip?: string,
+): DetailCardRow {
   return {
     key,
     top,
     height: ROW_H,
     icon,
     iconColor: DETAIL_CARD_COLORS.faint,
-    runs: [run(`+${hidden}`, PAD_X + ICON_COL_W, top + ROW_H / 2, DETAIL_CARD_FONTS.metaMono, DETAIL_CARD_COLORS.muted, measure)],
+    runs: [run(`+${hidden}`, PAD_X + ICON_COL_W, top + ROW_H / 2, DETAIL_CARD_FONTS.metaMono, DETAIL_CARD_COLORS.muted, measure, undefined, tooltip)],
     hit: null,
+    ...(tooltip ? { tooltip } : {}),
   };
 }
 
@@ -348,15 +392,24 @@ function textRow(
 ): DetailCardRow {
   const x = PAD_X + ICON_COL_W;
   const fitted = fitTextToWidth(text, DETAIL_CARD_WIDTH - PAD_X - x, DETAIL_CARD_FONTS.row, measure);
+  const tooltip = fitted !== text ? text : undefined;
   return {
     key,
     top,
     height: ROW_H,
     icon,
     iconColor: color === DETAIL_CARD_COLORS.danger ? color : DETAIL_CARD_COLORS.muted,
-    runs: [run(fitted, x, top + ROW_H / 2, DETAIL_CARD_FONTS.row, color, measure)],
+    runs: [run(fitted, x, top + ROW_H / 2, DETAIL_CARD_FONTS.row, color, measure, undefined, tooltip)],
     hit,
+    ...(tooltip ? { tooltip } : {}),
   };
+}
+
+function formatFullRelationText(rel: NodeCardRelation): string {
+  const fullRelLabel = formatCardRelationLabel(rel.relation);
+  return rel.peerSnippet === `#${rel.peerId}`
+    ? `${fullRelLabel} · #${rel.peerId}`
+    : `${fullRelLabel} · #${rel.peerId} ${rel.peerSnippet}`;
 }
 
 function layoutCausalSection(
@@ -374,13 +427,45 @@ function layoutCausalSection(
   const rows: DetailCardRow[] = [];
   let top = dividerY + 25;
 
-  const pushRelations = (list: NodeCardRelation[], total: number, icon: "in" | "out") => {
+  const pushRelations = (
+    list: NodeCardRelation[],
+    total: number,
+    icon: "in" | "out",
+    hiddenList?: NodeCardRelation[],
+  ) => {
     for (const rel of list) {
       const relColor = rel.isNegative ? DETAIL_CARD_COLORS.danger : DETAIL_CARD_COLORS.muted;
-      const relText = fitTextToWidth(formatCardRelationLabel(rel.relation), relColW, DETAIL_CARD_FONTS.rowRelation, measure);
+      const fullRelLabel = formatCardRelationLabel(rel.relation);
+      const relText = fitTextToWidth(fullRelLabel, relColW, DETAIL_CARD_FONTS.rowRelation, measure);
       const snippet = fitTextToWidth(rel.peerSnippet, DETAIL_CARD_WIDTH - PAD_X - snippetX, DETAIL_CARD_FONTS.row, measure);
-      const runs = [run(relText, relX, top + ROW_H / 2, DETAIL_CARD_FONTS.rowRelation, relColor, measure)];
-      if (snippet) runs.push(run(snippet, snippetX, top + ROW_H / 2, DETAIL_CARD_FONTS.row, DETAIL_CARD_COLORS.body, measure));
+      const isTruncated = relText !== fullRelLabel || snippet !== rel.peerSnippet;
+      const fullRowTip = isTruncated ? formatFullRelationText(rel) : undefined;
+      const runs = [
+        run(
+          relText,
+          relX,
+          top + ROW_H / 2,
+          DETAIL_CARD_FONTS.rowRelation,
+          relColor,
+          measure,
+          undefined,
+          relText !== fullRelLabel ? fullRelLabel : undefined,
+        ),
+      ];
+      if (snippet) {
+        runs.push(
+          run(
+            snippet,
+            snippetX,
+            top + ROW_H / 2,
+            DETAIL_CARD_FONTS.row,
+            DETAIL_CARD_COLORS.body,
+            measure,
+            undefined,
+            snippet !== rel.peerSnippet ? rel.peerSnippet : undefined,
+          ),
+        );
+      }
       rows.push({
         key: `relation::${model.cleanId}::${rel.direction}::${rel.peerId}::${rel.relation}`,
         top,
@@ -389,16 +474,22 @@ function layoutCausalSection(
         iconColor: relColor,
         runs,
         hit: { kind: "relation", relation: rel },
+        ...(fullRowTip ? { tooltip: fullRowTip } : {}),
       });
       top += ROW_H;
     }
     if (total > list.length) {
-      rows.push(moreRow(`more::${model.cleanId}::${icon}`, top, icon, total - list.length, measure));
+      const hiddenCount = total - list.length;
+      const hiddenTip =
+        hiddenList && hiddenList.length > 0
+          ? hiddenList.map(formatFullRelationText).join("\n")
+          : `${t("card.sectionCausal")} (+${hiddenCount})`;
+      rows.push(moreRow(`more::${model.cleanId}::${icon}`, top, icon, hiddenCount, measure, hiddenTip));
       top += ROW_H;
     }
   };
-  pushRelations(r.upstream, r.upstreamTotal, "in");
-  pushRelations(r.downstream, r.downstreamTotal, "out");
+  pushRelations(r.upstream, r.upstreamTotal, "in", r.hiddenUpstream);
+  pushRelations(r.downstream, r.downstreamTotal, "out", r.hiddenDownstream);
   return { id: "causal", dividerY, title: sectionTitle(t("card.sectionCausal"), dividerY, measure), rows };
 }
 
@@ -416,7 +507,11 @@ function layoutContextSection(
     top += ROW_H;
   }
   if (model.sources.length > MAX_SOURCE_ROWS) {
-    rows.push(moreRow(`more::${model.cleanId}::source`, top, "source", model.sources.length - MAX_SOURCE_ROWS, measure));
+    const hiddenSourcesTip = model.sources
+      .slice(MAX_SOURCE_ROWS)
+      .map((s) => s.label)
+      .join("\n");
+    rows.push(moreRow(`more::${model.cleanId}::source`, top, "source", model.sources.length - MAX_SOURCE_ROWS, measure, hiddenSourcesTip));
     top += ROW_H;
   }
   const timeParts: string[] = [];
@@ -466,6 +561,7 @@ function layoutButtons(
   for (const spec of specs) {
     const chromeW = BUTTON_PAD_X * 2 + BUTTON_DOT_W;
     const label = fitTextToWidth(spec.label, maxRowW - chromeW, DETAIL_CARD_FONTS.button, measure);
+    const tooltip = label !== spec.label ? spec.label : undefined;
     const w = chromeW + measure(label, DETAIL_CARD_FONTS.button);
     if (x > PAD_X && x + w > DETAIL_CARD_WIDTH - PAD_X) {
       x = PAD_X;
@@ -477,9 +573,10 @@ function layoutButtons(
       y,
       w,
       h: BUTTON_H,
-      label: run(label, x + BUTTON_PAD_X + BUTTON_DOT_W, y + BUTTON_H / 2, DETAIL_CARD_FONTS.button, DETAIL_CARD_COLORS.ink, measure),
+      label: run(label, x + BUTTON_PAD_X + BUTTON_DOT_W, y + BUTTON_H / 2, DETAIL_CARD_FONTS.button, DETAIL_CARD_COLORS.ink, measure, undefined, tooltip),
       dotHex: spec.dotHex,
       hit: spec.hit,
+      ...(tooltip ? { tooltip } : {}),
     });
     x += w + GAP;
   }
@@ -525,7 +622,8 @@ export function layoutNodeDetailCard(model: NodeDetailCardModel, measure: Detail
       location = run(model.locationLabel, DETAIL_CARD_WIDTH - PAD_X - fullW, lastRow[0].y + BUTTON_H / 2, font, DETAIL_CARD_COLORS.muted, measure);
     } else {
       const text = fitTextToWidth(model.locationLabel, DETAIL_CARD_WIDTH - PAD_X * 2, font, measure);
-      location = run(text, PAD_X, bottom + 14, font, DETAIL_CARD_COLORS.muted, measure);
+      const locTip = text !== model.locationLabel ? model.locationLabel : undefined;
+      location = run(text, PAD_X, bottom + 14, font, DETAIL_CARD_COLORS.muted, measure, undefined, locTip);
       bottom += 22;
     }
   }

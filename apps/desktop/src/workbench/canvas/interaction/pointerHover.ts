@@ -1,12 +1,13 @@
 // Canvas mouse move: drag updates, pan / orbit, and hover state for nodes, territories and chips.
 import { applySwimlaneDragDelta } from "../../../diffAndWhatIf.ts";
-import { cleanNodeIdOf } from "../../core/dom.ts";
+import { cleanNodeIdOf, hideCanvasHoverTooltip, showCanvasHoverTooltip } from "../../core/dom.ts";
 import { wb } from "../../core/state.ts";
 import { leftSidebarVisibleWidth } from "../../drawer/drawerMetrics.ts";
 import { applyTerritoryDragDelta, getCustomNodePosKey } from "../customPositions.ts";
 import { getVisibleCanvasCenterX } from "../sceneBounds.ts";
 import {
   hitTestCardRelation,
+  hitTestCardTooltip,
   hitTestPluginChip,
   hitTestSourceChip,
   hitTestSwimlaneHeader,
@@ -14,6 +15,50 @@ import {
   hitTestWhatIfChip,
 } from "./canvasHitTests.ts";
 import type { CanvasPointerState } from "./pointerState.ts";
+
+/** Syncs `#ks-canvas-tooltip` and `canvas.title` for truncated/omitted detail-card or header text under the pointer. */
+export function syncCanvasHoverTooltip(
+  canvas: HTMLCanvasElement,
+  pointer: CanvasPointerState,
+  rect = canvas.getBoundingClientRect(),
+) {
+  if (
+    !pointer.isPointerOnCanvas ||
+    pointer.isDragging ||
+    pointer.isOrbitDragging ||
+    pointer.draggingNode ||
+    pointer.draggingTerritory ||
+    pointer.draggingSwimlane
+  ) {
+    wb.hoveredCardTooltipKey = null;
+    hideCanvasHoverTooltip(canvas);
+    return;
+  }
+  const mx = pointer.lastClientX - rect.left;
+  const my = pointer.lastClientY - rect.top;
+  const worldMouseX = (mx - wb.panX) / wb.zoom;
+  const worldMouseY = (my - wb.panY) / wb.zoom;
+  const hitTooltip = hitTestCardTooltip(worldMouseX, worldMouseY);
+  if (hitTooltip) {
+    wb.hoveredCardTooltipKey = hitTooltip.key;
+    showCanvasHoverTooltip(canvas, hitTooltip.text, pointer.lastClientX, pointer.lastClientY);
+    return;
+  }
+  wb.hoveredCardTooltipKey = null;
+  if (!wb.hoveredNodeId) {
+    const hitSwimlaneHdr = hitTestSwimlaneHeader(worldMouseX, worldMouseY);
+    if (hitSwimlaneHdr?.titleTruncated && hitSwimlaneHdr.title) {
+      showCanvasHoverTooltip(canvas, hitSwimlaneHdr.title, pointer.lastClientX, pointer.lastClientY);
+      return;
+    }
+    const hitHeaderTb = hitTestTerritoryHeader(worldMouseX, worldMouseY);
+    if (hitHeaderTb?.titleTruncated && hitHeaderTb.title) {
+      showCanvasHoverTooltip(canvas, hitHeaderTb.title, pointer.lastClientX, pointer.lastClientY);
+      return;
+    }
+  }
+  hideCanvasHoverTooltip(canvas);
+}
 
 /** Mouse move applies the active drag / pan / orbit, or updates hover targets and the cursor. */
 export function wireCanvasMouseMove(
@@ -23,9 +68,19 @@ export function wireCanvasMouseMove(
 ) {
   window.addEventListener("mousemove", (e) => {
     const rect = canvas.getBoundingClientRect();
+    pointer.lastClientX = e.clientX;
+    pointer.lastClientY = e.clientY;
+    pointer.isPointerOnCanvas =
+      e.target === canvas &&
+      e.clientX >= rect.left &&
+      e.clientX <= rect.right &&
+      e.clientY >= rect.top &&
+      e.clientY <= rect.bottom;
 
     // Active What-If Swimlane Header Dragging (moves all counterfactual nodes in the swimlane together)
     if (pointer.draggingSwimlane) {
+      wb.hoveredCardTooltipKey = null;
+      hideCanvasHoverTooltip(canvas);
       syncCanvasCursor();
       let dxScreen = e.clientX - pointer.draggingSwimlane.startClientX;
       let dyScreen = e.clientY - pointer.draggingSwimlane.startClientY;
@@ -69,6 +124,8 @@ export function wireCanvasMouseMove(
 
     // Active Territory Header Dragging (moves the entire document territory and all nodes inside it)
     if (pointer.draggingTerritory) {
+      wb.hoveredCardTooltipKey = null;
+      hideCanvasHoverTooltip(canvas);
       syncCanvasCursor();
       let dxScreen = e.clientX - pointer.draggingTerritory.startClientX;
       let dyScreen = e.clientY - pointer.draggingTerritory.startClientY;
@@ -112,6 +169,8 @@ export function wireCanvasMouseMove(
 
     // Item 4: Active Free Node Dragging (1:1 cursor tracking in both 2D and 2.5D/3D; Shift locks dominant axis)
     if (pointer.draggingNode) {
+      wb.hoveredCardTooltipKey = null;
+      hideCanvasHoverTooltip(canvas);
       syncCanvasCursor();
       let dxScreen = e.clientX - pointer.draggingNode.startClientX;
       let dyScreen = e.clientY - pointer.draggingNode.startClientY;
@@ -163,6 +222,8 @@ export function wireCanvasMouseMove(
     }
 
     if (pointer.isOrbitDragging) {
+      wb.hoveredCardTooltipKey = null;
+      hideCanvasHoverTooltip(canvas);
       syncCanvasCursor();
       const totalDist = Math.hypot(e.clientX - pointer.orbitDownClientX, e.clientY - pointer.orbitDownClientY);
       // 5px deadzone from initial mousedown so `Shift + Click` on a node is never swallowed by micro-tremor
@@ -261,6 +322,8 @@ export function wireCanvasMouseMove(
     }
 
     if (pointer.isDragging) {
+      wb.hoveredCardTooltipKey = null;
+      hideCanvasHoverTooltip(canvas);
       syncCanvasCursor();
       const dx = e.clientX - pointer.dragStartX;
       const dy = e.clientY - pointer.dragStartY;
@@ -362,6 +425,7 @@ export function wireCanvasMouseMove(
     }
     wb.hoveredTerritoryId = foundTerritory;
     wb.hoveredTerritoryHeaderId = foundTerritoryHeader;
+    syncCanvasHoverTooltip(canvas, pointer, rect);
     syncCanvasCursor();
   });
 }

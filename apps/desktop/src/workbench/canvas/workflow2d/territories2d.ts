@@ -177,6 +177,10 @@ export function drawWorkflowTerritories2D(
     ctx.fillStyle = isOtherDoc ? "#71717A" : tokens["ink.primary"];
     ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
     const fittedTitle = truncateTextToWidth(ctx, bnd.info.title, maxTitleW);
+    if (bnd.nodeCount > 0 && nextTerritoryBoxes.length > 0) {
+      nextTerritoryBoxes[nextTerritoryBoxes.length - 1].titleTruncated =
+        fittedTitle !== bnd.info.title;
+    }
     ctx.fillText(fittedTitle, titleStartX, hdrY + 16.8);
 
     ctx.restore();
@@ -376,8 +380,9 @@ export function drawWorkflowTerritories2D(
         );
         ctx.fillStyle = isOtherDoc ? "#71717A" : isLaneHovered ? "#FFFFFF" : tokens["ink.primary"];
         ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+        const fittedLaneTitle = truncateTextToWidth(ctx, friendlyName, maxLaneTitleW);
         ctx.fillText(
-          truncateTextToWidth(ctx, friendlyName, maxLaneTitleW),
+          fittedLaneTitle,
           laneTitleStartX,
           laneHdrY + 15.8,
         );
@@ -388,6 +393,8 @@ export function drawWorkflowTerritories2D(
           case_id: tid,
           branch_id: branchId,
           pivot_node_id: pivotClean || "",
+          title: friendlyName,
+          titleTruncated: fittedLaneTitle !== friendlyName,
           wx: laneHdrX,
           wy: laneHdrY,
           ww: laneHdrW,

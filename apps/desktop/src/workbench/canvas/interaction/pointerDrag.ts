@@ -1,4 +1,5 @@
 // Canvas mouse down / up: starts and ends node, territory, swimlane, pan and orbit drags.
+import { hideCanvasHoverTooltip } from "../../core/dom.ts";
 import { callIpc } from "../../core/ipc.ts";
 import { wb } from "../../core/state.ts";
 import { saveCustomNodePositionsToStorage } from "../customPositions.ts";
@@ -22,6 +23,8 @@ export function wireCanvasMouseDown(
   pointer: CanvasPointerState,
 ) {
   canvas.addEventListener("mousedown", (e) => {
+    wb.hoveredCardTooltipKey = null;
+    hideCanvasHoverTooltip(canvas);
     const rect = canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
@@ -138,6 +141,9 @@ export function wireCanvasPointerRelease(
   pointer: CanvasPointerState,
 ) {
   canvas.addEventListener("mouseleave", () => {
+    pointer.isPointerOnCanvas = false;
+    wb.hoveredCardTooltipKey = null;
+    hideCanvasHoverTooltip(canvas);
     if (
       !pointer.isDragging &&
       !pointer.isOrbitDragging &&
@@ -196,6 +202,9 @@ export function wireCanvasPointerRelease(
   });
 
   window.addEventListener("blur", () => {
+    pointer.isPointerOnCanvas = false;
+    wb.hoveredCardTooltipKey = null;
+    hideCanvasHoverTooltip(canvas);
     pointer.draggingSwimlane = null;
     wb.activelyDraggedSwimlaneKey = null;
     pointer.draggingTerritory = null;

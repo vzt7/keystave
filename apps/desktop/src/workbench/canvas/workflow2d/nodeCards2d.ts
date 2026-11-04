@@ -9,6 +9,7 @@ import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import { resolveNodeLinkedSources } from "../../editor/citationModel.ts";
 import type {
   WorldCardRelationHitBox,
+  WorldCardTooltipHitBox,
   WorldNodeHitBox,
   WorldSourceChipHitBox,
   WorldWhatIfChipHitBox,
@@ -60,6 +61,7 @@ export function drawWorkflowNodeCards2D(
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
   const nextCardRelationHitBoxes: WorldCardRelationHitBox[] = [];
+  const nextCardTooltipHitBoxes: WorldCardTooltipHitBox[] = [];
   const whatIfByPivotMap = resolveWhatIfBranchesByPivot(
     snap.overview.branches ?? [],
     snap.overview.what_if_details,
@@ -299,6 +301,7 @@ export function drawWorkflowNodeCards2D(
           whatIf: nextWhatIfChipHitBoxes,
           plugins: nextPluginChipHitBoxes,
           relations: nextCardRelationHitBoxes,
+          tooltips: nextCardTooltipHitBoxes,
         },
       });
     }
@@ -323,6 +326,7 @@ export function drawWorkflowNodeCards2D(
   wb.renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;
   wb.renderedPluginChipHitBoxes = nextPluginChipHitBoxes;
   wb.renderedCardRelationHitBoxes = nextCardRelationHitBoxes;
+  wb.renderedCardTooltipHitBoxes = nextCardTooltipHitBoxes;
   wb.renderedSwimlaneHeaderHitBoxes = nextSwimlaneHeaderHitBoxes;
 }
 

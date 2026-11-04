@@ -82,11 +82,24 @@ export interface WorldCardRelationHitBox {
   wh: number;
 }
 
+/** Truncated (`…`) or omitted (`+N`) text region on a node detail card; hovering shows the full text. */
+export interface WorldCardTooltipHitBox {
+  key: string;
+  node_id: string;
+  text: string;
+  wx: number;
+  wy: number;
+  ww: number;
+  wh: number;
+}
+
 export interface WorldSwimlaneHeaderHitBox {
   key: string;
   case_id: string;
   branch_id: string;
   pivot_node_id: string;
+  title?: string;
+  titleTruncated?: boolean;
   wx: number;
   wy: number;
   ww: number;
@@ -108,6 +121,7 @@ export interface WorldTerritoryHitBox {
   case_id: string;
   rel_path: string;
   title: string;
+  titleTruncated?: boolean;
   wx: number;
   wy: number;
   ww: number;

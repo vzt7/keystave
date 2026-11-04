@@ -7306,6 +7306,92 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
   assert.ok(context!.rows.some((r) => r.icon === "falsified"));
   assert.ok(layout.buttons.some((b) => b.hit.kind === "what-if"));
 
+  // Truncated and omitted items carry full tooltip strings and emit WorldCardTooltipHitBox targets
+  assert.equal(layout.body.peekLines[0]?.tooltip, longModel.content);
+  assert.equal(layout.body.inspectLines[0]?.tooltip, longModel.content);
+  assert.equal(layout.header.inspectRight[0]?.tooltip, longModel.idLabel);
+  const hiddenCausalRow = causal!.rows.find((r) => r.runs.some((run) => run.text === "+1"));
+  assert.ok(hiddenCausalRow?.tooltip?.includes("#ghost-1"), "hidden causal row tooltip lists omitted relation");
+  const noopCtx = new Proxy(
+    { globalAlpha: 1 },
+    {
+      get(target, prop) {
+        if (prop === "globalAlpha") return target.globalAlpha;
+        if (prop === "measureText") {
+          return (text: string) => ({ width: measure(text, "500 12px x") });
+        }
+        return () => {};
+      },
+      set(target, prop, value) {
+        if (prop === "globalAlpha") target.globalAlpha = value;
+        return true;
+      },
+    },
+  ) as unknown as CanvasRenderingContext2D;
+  const peekTooltips: import("./index.ts").WorldCardTooltipHitBox[] = [];
+  const { drawNodeDetailCardContent } = await import("./index.ts");
+  drawNodeDetailCardContent(
+    noopCtx,
+    { model: longModel, layout },
+    {
+      left: 0,
+      top: 0,
+      alpha: 1,
+      inspectMix: 0,
+      accent: "#5AB8F5",
+      hits: {
+        originX: 100,
+        originY: 200,
+        scale: 1,
+        isInteractive: true,
+        sources: [],
+        relations: [],
+        whatIf: [],
+        plugins: [],
+        tooltips: peekTooltips,
+      },
+    },
+  );
+  assert.ok(
+    peekTooltips.some((t) => t.key.startsWith("tip::body::") && t.text === longModel.content),
+    "peek tier emits full body tooltip hit box when truncated",
+  );
+  const inspectTooltips: import("./index.ts").WorldCardTooltipHitBox[] = [];
+  drawNodeDetailCardContent(
+    noopCtx,
+    { model: longModel, layout },
+    {
+      left: 0,
+      top: 0,
+      alpha: 1,
+      inspectMix: 1,
+      accent: "#5AB8F5",
+      hits: {
+        originX: 100,
+        originY: 200,
+        scale: 1,
+        isInteractive: true,
+        sources: [],
+        relations: [],
+        whatIf: [],
+        plugins: [],
+        tooltips: inspectTooltips,
+      },
+    },
+  );
+  assert.ok(
+    inspectTooltips.some((t) => t.key.startsWith("tip::body::") && t.text === longModel.content),
+    "inspect tier emits full body tooltip hit box when truncated",
+  );
+  assert.ok(
+    inspectTooltips.some((t) => t.text.includes("#ghost-1")),
+    "inspect tier emits omitted causal relation tooltip hit box",
+  );
+  assert.ok(
+    inspectTooltips.some((t) => t.text === longModel.idLabel),
+    "inspect tier emits truncated header #id tooltip hit box",
+  );
+
   // A bare node gets no causal section, and its peek meta row stays inside the card
   const bare = layoutNodeDetailCard(
     buildNodeDetailCardModel({

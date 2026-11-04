@@ -7670,6 +7670,20 @@ test("Low-Intrusion Strong Timeline: section-heading date inheritance, chronolog
   assert.equal(bands[2]?.isUndated, true);
   assert.equal(bands[2]?.maxX, 632);
   assert.equal(bands[2]?.contentMinX, 360);
+
+  const sameDateBands3d = computeTerritoryChronologicalTimeBands(
+    [
+      { node: mockNodes[0]!, wx: 100, wy: 50 },
+      { node: { ...mockNodes[1]!, event_time: "2026-06-18" }, wx: 360, wy: 50 },
+    ],
+    { minX: 10, maxX: 450 },
+    "3d",
+    "未标注时间",
+  );
+  assert.equal(sameDateBands3d.length, 1);
+  assert.equal(sameDateBands3d[0]?.label, "2026-06-18");
+  assert.equal(sameDateBands3d[0]?.minX, 28);
+  assert.equal(sameDateBands3d[0]?.maxX, 432);
   assert.deepEqual(formatTimeBandRangeLabel(["2026-06-01", "2026-06-15"], "未标注时间"), {
     label: "2026-06-01 ~ 06-15",
     isUndated: false,

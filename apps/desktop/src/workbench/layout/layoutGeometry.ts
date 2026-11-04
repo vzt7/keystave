@@ -8,16 +8,16 @@ export function getTerritoryPaddingConfig(
   paddingPreset: "compact" | "standard" | "spacious" = wb.activeTerritoryPadding,
 ) {
   if (mode === "2d") {
-    return { padX: 18, padTop: 58, padBottom: 24 };
+    return { padX: 8, padTop: 58, padBottom: 20 };
   }
-  // Item 5: Balanced boundary clearance for 3D document islands without bloated left/right dead space
+  // Item 5: Balanced boundary clearance for 3D document islands (added to 68px node half-extent)
   if (paddingPreset === "compact") {
-    return { padX: 46, padTop: 72, padBottom: 56 };
+    return { padX: 16, padTop: 72, padBottom: 56 };
   }
   if (paddingPreset === "standard") {
-    return { padX: 60, padTop: 82, padBottom: 66 };
+    return { padX: 22, padTop: 82, padBottom: 66 };
   }
-  return { padX: 78, padTop: 94, padBottom: 78 };
+  return { padX: 28, padTop: 92, padBottom: 74 };
 }
 
 export function segmentsProperlyIntersect2D(

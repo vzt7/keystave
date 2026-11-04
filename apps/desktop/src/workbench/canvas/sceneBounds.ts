@@ -341,9 +341,9 @@ export function collectDeterministicSceneWorldGeometry(options?: {
         bnd.maxX = Math.max(bnd.maxX, wx + CARD_W + padCfg.padX);
         bnd.maxY = Math.max(bnd.maxY, wy + CARD_H + padCfg.padBottom);
       } else {
-        bnd.minX = Math.min(bnd.minX, wx - 84 - padCfg.padX);
+        bnd.minX = Math.min(bnd.minX, wx - 68 - padCfg.padX);
         bnd.minY = Math.min(bnd.minY, wy - 56 - padCfg.padTop);
-        bnd.maxX = Math.max(bnd.maxX, wx + 84 + padCfg.padX);
+        bnd.maxX = Math.max(bnd.maxX, wx + 68 + padCfg.padX);
         bnd.maxY = Math.max(bnd.maxY, wy + 52 + padCfg.padBottom);
       }
     }

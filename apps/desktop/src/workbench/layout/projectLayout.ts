@@ -40,14 +40,14 @@ function computeTerritoryIntrinsicBounds(
       maxX = Math.max(maxX, pt.dx + CARD_W + padCfg.padX);
       maxY = Math.max(maxY, pt.dy + CARD_H + padCfg.padBottom);
     } else {
-      minX = Math.min(minX, pt.dx - 84 - padCfg.padX);
+      minX = Math.min(minX, pt.dx - 68 - padCfg.padX);
       minY = Math.min(minY, pt.dy - 56 - padCfg.padTop - extraTop);
-      maxX = Math.max(maxX, pt.dx + 84 + padCfg.padX);
+      maxX = Math.max(maxX, pt.dx + 68 + padCfg.padX);
       maxY = Math.max(maxY, pt.dy + 52 + padCfg.padBottom);
     }
   }
 
-  const minSpanX = mode === "3d" ? 220 : 260;
+  const minSpanX = mode === "3d" ? 180 : 244;
   const minSpanY = mode === "3d" ? 160 : 180;
   if (maxX - minX < minSpanX) {
     const halfPadX = (minSpanX - (maxX - minX)) * 0.5;

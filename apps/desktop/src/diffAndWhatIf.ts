@@ -883,11 +883,15 @@ export function computeWhatIfSwimlaneOffsets(params: {
     }
 
     const pivotPos = pivotNodeId ? mainPosByCleanId.get(pivotNodeId) : undefined;
+    const maxAllowedStartX =
+      mainMaxX > mainMinX
+        ? Math.max(baseStartX, mainMaxX - Math.max(0, laneColumns.length - 1) * stepX)
+        : mainMaxX;
     const rawStartX = pivotPos
       ? Math.max(
           baseStartX,
           Math.min(
-            mainMaxX,
+            maxAllowedStartX,
             Math.round(pivotPos.dx + (mainMaxX > mainMinX ? stepX * 0.18 : 0)),
           ),
         )

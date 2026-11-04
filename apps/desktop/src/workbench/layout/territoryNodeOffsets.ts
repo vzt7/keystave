@@ -360,7 +360,7 @@ export function computeTerritoryNodeOffsets(
         });
       };
 
-      if (totalDistinctBuckets >= 2 && totalDistinctBuckets <= 5) {
+      if (totalDistinctBuckets >= 1 && totalDistinctBuckets <= 5) {
         // Group nodes of the exact same date into the same vertical time column
         const maxRowsPerDateCol = sorted.length <= 8 ? 3 : 4;
         let globalRankOffset = 0;
@@ -856,8 +856,8 @@ export function computeTerritoryChronologicalTimeBands(
         !rawDate.startsWith("1970-01-01T")
           ? rawDate
           : null;
-      const spanMinX = is3d ? item.wx - 84 : item.wx;
-      const spanMaxX = is3d ? item.wx + 84 : item.wx + 228;
+      const spanMinX = is3d ? item.wx - 68 : item.wx;
+      const spanMaxX = is3d ? item.wx + 68 : item.wx + 228;
       const centerX = (spanMinX + spanMaxX) * 0.5;
       return {
         node: item.node,
@@ -875,7 +875,7 @@ export function computeTerritoryChronologicalTimeBands(
     });
 
   const clusterThreshold = is3d ? 155 : 175;
-  const clusters: Array<{
+  const rawClusters: Array<{
     items: typeof entries;
     rawMinX: number;
     rawMaxX: number;
@@ -885,7 +885,7 @@ export function computeTerritoryChronologicalTimeBands(
   }> = [];
 
   for (const entry of entries) {
-    const prev = clusters[clusters.length - 1];
+    const prev = rawClusters[rawClusters.length - 1];
     const shouldSplitForUndated =
       prev && prev.hasDated && entry.isUndated && entry.centerX - prev.anchorCenterX > 40;
     if (
@@ -893,7 +893,7 @@ export function computeTerritoryChronologicalTimeBands(
       entry.centerX - prev.anchorCenterX > clusterThreshold ||
       shouldSplitForUndated
     ) {
-      clusters.push({
+      rawClusters.push({
         items: [entry],
         rawMinX: entry.spanMinX,
         rawMaxX: entry.spanMaxX,
@@ -912,6 +912,30 @@ export function computeTerritoryChronologicalTimeBands(
     }
   }
 
+  // Merge adjacent sub-columns that represent the exact same date bucket (e.g. a 6-node territory where all nodes share one date)
+  const clusters: typeof rawClusters = [];
+  const clusterSignature = (c: (typeof rawClusters)[number]): string => {
+    const dSet = Array.from(
+      new Set(c.items.map((it) => it.dateKey).filter((d): d is string => d !== null)),
+    ).sort();
+    if (dSet.length === 0) return "__undated__";
+    return dSet.join("|");
+  };
+  for (const c of rawClusters) {
+    const prev = clusters[clusters.length - 1];
+    if (prev && clusterSignature(prev) === clusterSignature(c)) {
+      prev.items.push(...c.items);
+      prev.rawMinX = Math.min(prev.rawMinX, c.rawMinX);
+      prev.rawMaxX = Math.max(prev.rawMaxX, c.rawMaxX);
+      prev.anchorCenterX =
+        prev.items.reduce((sum, it) => sum + it.centerX, 0) / prev.items.length;
+      prev.hasDated = prev.hasDated || c.hasDated;
+      prev.hasUndated = prev.hasUndated || c.hasUndated;
+    } else {
+      clusters.push(c);
+    }
+  }
+
   return clusters.map((cluster, idx) => {
     const prevCluster = idx > 0 ? clusters[idx - 1] : null;
     const nextCluster = idx < clusters.length - 1 ? clusters[idx + 1] : null;
@@ -922,19 +946,19 @@ export function computeTerritoryChronologicalTimeBands(
       ? Math.round((cluster.rawMaxX + nextCluster.rawMinX) * 0.5)
       : null;
 
-    const outerPad = is3d ? 14 : 8;
+    const outerPad = is3d ? 18 : 8;
     const contentMinX = Math.round(cluster.rawMinX);
     const contentMaxX = Math.round(cluster.rawMaxX);
     const minX =
       dividerX !== null
         ? dividerX + 3
-        : Math.min(contentMinX - 4, Math.round(territoryBox.minX + outerPad));
+        : Math.min(contentMinX, Math.round(territoryBox.minX + outerPad));
     const maxX =
       rightDividerX !== null
         ? Math.max(minX + 64, rightDividerX - 3)
         : Math.max(
             minX + 64,
-            contentMaxX + 4,
+            contentMaxX,
             Math.round(territoryBox.maxX - outerPad),
           );
     const centerX = Math.round((contentMinX + contentMaxX) * 0.5);

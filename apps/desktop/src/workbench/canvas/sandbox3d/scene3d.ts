@@ -389,12 +389,12 @@ export function placeSandboxNodes3D(
       const extraChronoTop3d =
         wb.activeLayoutAlgo === "chronological" && bnd.info.kind !== "principle" ? 16 : 0;
       const extraSwimlaneTop3d = n.branch_id && n.branch_id !== "main" ? 28 : 0;
-      bnd.minX = Math.min(bnd.minX, wx - 84 - padCfg.padX);
+      bnd.minX = Math.min(bnd.minX, wx - 68 - padCfg.padX);
       bnd.minY = Math.min(
         bnd.minY,
         wy - 56 - padCfg.padTop - extraChronoTop3d - extraSwimlaneTop3d,
       );
-      bnd.maxX = Math.max(bnd.maxX, wx + 84 + padCfg.padX);
+      bnd.maxX = Math.max(bnd.maxX, wx + 68 + padCfg.padX);
       bnd.maxY = Math.max(bnd.maxY, wy + 52 + padCfg.padBottom);
     }
 

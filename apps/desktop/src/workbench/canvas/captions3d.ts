@@ -372,8 +372,29 @@ export function drawChronologicalTimeBands3D(
   ctx.globalAlpha = isDimmed ? 0.22 : 0.56 + focusAlpha * 0.34;
 
   for (const band of bands) {
+    const pNW = rig.projectPoint(band.minX, topLineY - 2, 0.32);
+    const pNE = rig.projectPoint(band.maxX, topLineY - 2, 0.32);
+    const pSE = rig.projectPoint(band.maxX, bottomLineY, 0.32);
+    const pSW = rig.projectPoint(band.minX, bottomLineY, 0.32);
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(pNW.x, pNW.y);
+    ctx.lineTo(pNE.x, pNE.y);
+    ctx.lineTo(pSE.x, pSE.y);
+    ctx.lineTo(pSW.x, pSW.y);
+    ctx.closePath();
+    ctx.fillStyle = isDimmed
+      ? "rgba(148, 163, 184, 0.015)"
+      : band.isUndated
+        ? "rgba(148, 163, 184, 0.025)"
+        : band.bandIndex % 2 === 0
+          ? "rgba(255, 255, 255, 0.028)"
+          : "rgba(255, 255, 255, 0.012)";
+    ctx.fill();
+    ctx.restore();
+
     if (band.dividerX !== null) {
-      const pTop = rig.projectPoint(band.dividerX, topLineY, 0.35);
+      const pTop = rig.projectPoint(band.dividerX, topLineY - 2, 0.35);
       const pBot = rig.projectPoint(band.dividerX, bottomLineY, 0.35);
       ctx.save();
       ctx.beginPath();
@@ -386,11 +407,8 @@ export function drawChronologicalTimeBands3D(
       ctx.restore();
     }
 
-    const labelSpanX = Math.max(64, Math.min(180, band.maxX - band.minX - 12));
-    const lblOriginX = Math.max(
-      band.minX + 8,
-      Math.min(band.maxX - labelSpanX, band.contentMinX),
-    );
+    const labelSpanX = Math.max(64, Math.min(180, band.maxX - band.minX - 8));
+    const lblOriginX = band.minX + 4;
     const lblOriginY = topLineY;
     const pOrigin = rig.projectPoint(lblOriginX, lblOriginY, 0.35);
     const pRight = rig.projectPoint(lblOriginX + labelSpanX, lblOriginY, 0.35);
@@ -404,6 +422,7 @@ export function drawChronologicalTimeBands3D(
     ctx.transform(tx, ty, bx, by, pOrigin.x, pOrigin.y);
     ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
     const fitted = truncateTextToWidth(ctx, band.label, Math.max(36, labelSpanX - 18));
+    const textW = ctx.measureText(fitted).width;
 
     ctx.shadowColor = "rgba(0, 0, 0, 0.68)";
     ctx.shadowBlur = 3;
@@ -419,6 +438,25 @@ export function drawChronologicalTimeBands3D(
         : "rgba(226, 232, 240, 0.88)";
     ctx.fillText(fitted, 10, 12.2);
     ctx.restore();
+
+    const ruleStartX = lblOriginX + 14 + textW + 6;
+    const ruleEndX = band.maxX - 4;
+    if (ruleEndX - ruleStartX >= 14) {
+      const pR0 = rig.projectPoint(ruleStartX, lblOriginY + 9, 0.35);
+      const pR1 = rig.projectPoint(ruleEndX, lblOriginY + 9, 0.35);
+      ctx.save();
+      ctx.beginPath();
+      ctx.strokeStyle = isDimmed
+        ? "rgba(148, 163, 184, 0.08)"
+        : band.isUndated
+          ? "rgba(148, 163, 184, 0.16)"
+          : "rgba(226, 232, 240, 0.22)";
+      ctx.lineWidth = 1;
+      ctx.moveTo(pR0.x, pR0.y);
+      ctx.lineTo(pR1.x, pR1.y);
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   ctx.restore();

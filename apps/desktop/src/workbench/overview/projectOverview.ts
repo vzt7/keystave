@@ -1,19 +1,78 @@
 // Project overview drawer.
 import { centerCameraOnTerritory } from "../canvas/cameraFocus.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
-import { type ProjectOverviewOpenState, stepProjectOverviewOpenState } from "../core/hudModels.ts";
+import {
+  type ProjectOverviewOpenState,
+  resolveOverviewCardHoverPlacement,
+  stepProjectOverviewOpenState,
+} from "../core/hudModels.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 
 let lastOverviewRenderSignature = "";
+let overviewGridResizeObserver: ResizeObserver | null = null;
+let singleRowHoverLeaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 let projectOverviewState: ProjectOverviewOpenState = {
   hoverOpen: false,
   pinnedByClick: false,
   isOpen: false,
 };
+
+function estimateOverviewCardExpandedHeight(slot: HTMLElement): number {
+  const slotHeight = slot.offsetHeight || 94;
+  const titleEl = slot.querySelector<HTMLElement>(".proj-doc-title");
+  const expandInnerEl = slot.querySelector<HTMLElement>(".proj-doc-expand-inner");
+  const previewCount = slot.querySelectorAll(".proj-doc-node-preview").length;
+  const fallbackExpandInnerH = previewCount >= 2 ? 58 : 38;
+  const measuredExpandInnerH = Math.max(fallbackExpandInnerH, expandInnerEl?.scrollHeight ?? 0);
+  const titleWrapsOnHover =
+    titleEl && titleEl.clientWidth > 0 && titleEl.scrollWidth > titleEl.clientWidth + 1;
+  const extraTitleHeight = titleWrapsOnHover ? 18 : 0;
+  return Math.min(256, slotHeight + extraTitleHeight + 15 + measuredExpandInnerH);
+}
+
+export function syncOverviewGridLayoutAndSlotPlacements(drawerEl: HTMLElement | null): void {
+  const gridEl = drawerEl?.querySelector<HTMLElement>(".proj-doc-grid");
+  if (!gridEl) return;
+
+  const slots = Array.from(gridEl.querySelectorAll<HTMLElement>(".proj-doc-card-slot"));
+  if (slots.length === 0) {
+    gridEl.setAttribute("data-single-row", "true");
+    return;
+  }
+
+  let minOffsetTop = Number.POSITIVE_INFINITY;
+  let maxOffsetTop = Number.NEGATIVE_INFINITY;
+  for (const slot of slots) {
+    const top = slot.offsetTop;
+    if (top < minOffsetTop) minOffsetTop = top;
+    if (top > maxOffsetTop) maxOffsetTop = top;
+  }
+  const isSingleRow = slots.length <= 1 || maxOffsetTop - minOffsetTop < 24;
+  gridEl.setAttribute("data-single-row", isSingleRow ? "true" : "false");
+
+  const gridScrollTop = gridEl.scrollTop;
+  const gridClientHeight =
+    gridEl.clientHeight || Math.max(94, maxOffsetTop - minOffsetTop + 94 + 12);
+
+  for (const slot of slots) {
+    const expandedHeight = estimateOverviewCardExpandedHeight(slot);
+    const placement = resolveOverviewCardHoverPlacement({
+      slotTop: slot.offsetTop,
+      slotHeight: slot.offsetHeight || 94,
+      expandedHeight,
+      gridScrollTop,
+      gridClientHeight,
+      isSingleRow,
+    });
+    slot.style.setProperty("--card-hover-lift-y", `${placement.liftY}px`);
+    slot.setAttribute("data-expand-dir", placement.expandDirection);
+    slot.dataset.singleRowReserve = String(placement.singleRowBottomReservePx);
+  }
+}
 
 export function applyProjectOverviewState(
   action: "hover_enter" | "hover_leave_timeout" | "click_toggle" | "dismiss",
@@ -30,6 +89,9 @@ export function applyProjectOverviewState(
     );
   }
   renderProjectOverviewDrawer();
+  if (wb.showProjectOverviewDrawer) {
+    syncOverviewGridLayoutAndSlotPlacements(document.getElementById("project-overview-drawer"));
+  }
 }
 
 export function renderProjectOverviewDrawer(forceRebuild = false) {
@@ -146,7 +208,7 @@ export function renderProjectOverviewDrawer(forceRebuild = false) {
                       : "active";
                 return `<div class="proj-doc-node-preview">
                   <i class="proj-doc-node-dot ${dotCls}"></i>
-                  <span class="proj-doc-node-id">#${escapeHtml(cleanPid)}</span>
+                  <span class="proj-doc-node-id" title="#${escapeHtml(cleanPid)}">#${escapeHtml(cleanPid)}</span>
                   <span class="proj-doc-node-text">${escapeHtml(pn.content)}</span>
                 </div>`;
               })
@@ -191,11 +253,12 @@ export function renderProjectOverviewDrawer(forceRebuild = false) {
           ? "定位至画布 →"
           : "Locate →";
 
+      const scopedRelPath = `${wb.SNAP!.active_project_id}/${vf.rel_path}`;
       return `<div class="proj-doc-card-slot">
         <div class="proj-doc-card ${isCurrent ? "active" : ""} ${isDimmedDoc ? "is-dimmed-doc" : ""}" data-rel-path="${escapeHtml(vf.rel_path)}" data-case-id="${escapeHtml(vf.id)}" data-doc-kind="${escapeHtml(vf.kind)}">
           <div class="proj-doc-card-top">
             <span class="proj-doc-kind-badge ${vf.kind}">${badgeLabel}</span>
-            <span class="proj-doc-path">${escapeHtml(`${wb.SNAP!.active_project_id}/${vf.rel_path}`)}</span>
+            <span class="proj-doc-path" title="${escapeHtml(scopedRelPath)}">${escapeHtml(scopedRelPath)}</span>
           </div>
           <div class="proj-doc-title" title="${escapeHtml(vf.title)}">${escapeHtml(vf.title)}</div>
           <div class="proj-doc-stats">
@@ -214,7 +277,7 @@ export function renderProjectOverviewDrawer(forceRebuild = false) {
             <div class="proj-doc-expand-inner">
               ${previewRowsHtml}
               <div class="proj-doc-expand-footer">
-                <span>${escapeHtml(footerLeftText)}</span>
+                <span class="proj-doc-expand-left">${escapeHtml(footerLeftText)}</span>
                 <span class="proj-doc-expand-cta">${escapeHtml(footerCtaText)}</span>
               </div>
             </div>
@@ -262,14 +325,17 @@ export function renderProjectOverviewDrawer(forceRebuild = false) {
     })
     .join("");
 
+  const projTitle = activeProj?.name ?? "Project Panorama";
+  const projDesc = activeProj?.description ?? "";
+
   drawerEl.innerHTML = `
     <div class="proj-overview-header">
-      <div style="min-width:0">
+      <div class="proj-overview-meta" style="min-width:0">
         <div class="proj-overview-title-row">
           <span class="proj-mode-tag">${escapeHtml(projModeLabel)}</span>
-          <h3>${escapeHtml(activeProj?.name ?? "Project Panorama")}</h3>
+          <h3 title="${escapeHtml(projTitle)}">${escapeHtml(projTitle)}</h3>
         </div>
-        <p class="proj-overview-desc">${escapeHtml(activeProj?.description ?? "")}</p>
+        <p class="proj-overview-desc" title="${escapeHtml(projDesc)}">${escapeHtml(projDesc)}</p>
       </div>
       <div class="proj-kpi-strip">
         <div class="proj-kpi-box">
@@ -310,9 +376,49 @@ export function renderProjectOverviewDrawer(forceRebuild = false) {
     }
   });
 
+  const gridEl = drawerEl.querySelector<HTMLElement>(".proj-doc-grid");
+  if (gridEl) {
+    gridEl.addEventListener(
+      "scroll",
+      () => {
+        syncOverviewGridLayoutAndSlotPlacements(drawerEl);
+      },
+      { passive: true },
+    );
+    if (typeof ResizeObserver !== "undefined") {
+      overviewGridResizeObserver?.disconnect();
+      overviewGridResizeObserver = new ResizeObserver(() => {
+        syncOverviewGridLayoutAndSlotPlacements(drawerEl);
+      });
+      overviewGridResizeObserver.observe(gridEl);
+    }
+  }
+
   drawerEl.querySelectorAll<HTMLElement>(".proj-doc-card-slot").forEach((slot) => {
     const card = slot.querySelector<HTMLElement>(".proj-doc-card");
     if (!card) return;
+    slot.addEventListener("mouseenter", () => {
+      if (singleRowHoverLeaveTimer) {
+        clearTimeout(singleRowHoverLeaveTimer);
+        singleRowHoverLeaveTimer = null;
+      }
+      syncOverviewGridLayoutAndSlotPlacements(drawerEl);
+      if (gridEl && gridEl.getAttribute("data-single-row") === "true") {
+        const reservePx = Number(slot.dataset.singleRowReserve || "92") || 92;
+        gridEl.style.setProperty("--single-row-hover-pad", `${reservePx}px`);
+        gridEl.setAttribute("data-single-row-hover", "true");
+      }
+    });
+    slot.addEventListener("mouseleave", () => {
+      if (!gridEl) return;
+      if (singleRowHoverLeaveTimer) clearTimeout(singleRowHoverLeaveTimer);
+      singleRowHoverLeaveTimer = setTimeout(() => {
+        singleRowHoverLeaveTimer = null;
+        if (!gridEl.querySelector(".proj-doc-card-slot:hover")) {
+          gridEl.setAttribute("data-single-row-hover", "false");
+        }
+      }, 80);
+    });
     const handleActivate = () => {
       const relPath = card.dataset.relPath;
       const caseId = card.dataset.caseId;
@@ -337,4 +443,6 @@ export function renderProjectOverviewDrawer(forceRebuild = false) {
     slot.onclick = handleActivate;
     card.onclick = handleActivate;
   });
+
+  syncOverviewGridLayoutAndSlotPlacements(drawerEl);
 }

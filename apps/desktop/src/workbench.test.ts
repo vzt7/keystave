@@ -1376,7 +1376,9 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.ok(hudHtml.includes('data-card-hover="in-place-visual-expand"'));
   assert.equal(/class="[^"]*ks-trigger-chevron/.test(hudHtml), false);
 
-  const { stepProjectOverviewOpenState } = await import("./index.ts");
+  const { stepProjectOverviewOpenState, resolveOverviewCardHoverPlacement } = await import(
+    "./index.ts"
+  );
   let ovState = { hoverOpen: false, pinnedByClick: false, isOpen: false };
   ovState = stepProjectOverviewOpenState(ovState, "hover_enter");
   assert.deepEqual(ovState, { hoverOpen: true, pinnedByClick: false, isOpen: true });
@@ -1392,6 +1394,55 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.deepEqual(ovState, { hoverOpen: false, pinnedByClick: true, isOpen: true });
   ovState = stepProjectOverviewOpenState(ovState, "click_toggle");
   assert.deepEqual(ovState, { hoverOpen: false, pinnedByClick: false, isOpen: false });
+
+  // Project Overview overflow protection:
+  // - Single-row grid reserves bottom padding for downward hover expansion inside `.project-overview-drawer`
+  assert.deepEqual(
+    resolveOverviewCardHoverPlacement({
+      slotTop: 4,
+      slotHeight: 94,
+      expandedHeight: 178,
+      gridScrollTop: 0,
+      gridClientHeight: 106,
+      isSingleRow: true,
+    }),
+    {
+      liftY: -3,
+      expandDirection: "down",
+      singleRowBottomReservePx: 92,
+    },
+  );
+  // - Multi-row grid top row expands downward (`liftY: -3`) when room exists below
+  assert.deepEqual(
+    resolveOverviewCardHoverPlacement({
+      slotTop: 4,
+      slotHeight: 94,
+      expandedHeight: 180,
+      gridScrollTop: 0,
+      gridClientHeight: 212,
+      isSingleRow: false,
+    }),
+    {
+      liftY: -3,
+      expandDirection: "down",
+      singleRowBottomReservePx: 0,
+    },
+  );
+  // - Multi-row grid bottom row (or bottom visible row when scrolled) shifts upward so expanded card never overflows `.proj-doc-grid` or `.project-overview-drawer`
+  const bottomRowPlacement = resolveOverviewCardHoverPlacement({
+    slotTop: 110,
+    slotHeight: 94,
+    expandedHeight: 180,
+    gridScrollTop: 0,
+    gridClientHeight: 212,
+    isSingleRow: false,
+  });
+  assert.equal(bottomRowPlacement.expandDirection, "up");
+  assert.equal(bottomRowPlacement.liftY, -86);
+  assert.ok(110 + bottomRowPlacement.liftY >= 4);
+  assert.ok(110 + bottomRowPlacement.liftY + 180 <= 212 - 8);
+  assert.ok(WORKBENCH_CSS.includes("max-height: calc(100% - 38px - 36px)"));
+  assert.ok(WORKBENCH_CSS.includes("var(--card-hover-lift-y, -3px)"));
 
   // 6. Top-right persistent drawer toggle (`#toggle-right-drawer-btn`):
   //    - Supports hover preview when closed + auto-close on mouse leave (unless clicked inside during hover)

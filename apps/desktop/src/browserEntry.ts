@@ -218,11 +218,14 @@ export {
   evaluateCanvasDocScopeItem,
   resolveActiveCanvasDocMatch,
   resolveBottomDockTabSummary,
+  resolveOverviewCardHoverPlacement,
   stepBottomDockOpenState,
   stepProjectOverviewOpenState,
   toggleCanvasDocScope,
   type BottomDockOpenAction,
   type BottomDockOpenState,
+  type OverviewCardHoverPlacement,
+  type OverviewCardHoverPlacementInput,
   type ProjectOverviewOpenState,
 } from "./workbench/core/hudModels.ts";
 export { I18N } from "./workbench/core/i18n.ts";

@@ -53,6 +53,71 @@ export function stepProjectOverviewOpenState(
   };
 }
 
+export interface OverviewCardHoverPlacementInput {
+  slotTop: number;
+  slotHeight: number;
+  expandedHeight: number;
+  gridScrollTop: number;
+  gridClientHeight: number;
+  isSingleRow: boolean;
+  topInset?: number;
+  bottomInset?: number;
+}
+
+export interface OverviewCardHoverPlacement {
+  liftY: number;
+  expandDirection: "down" | "up";
+  singleRowBottomReservePx: number;
+}
+
+export function resolveOverviewCardHoverPlacement(
+  input: OverviewCardHoverPlacementInput,
+): OverviewCardHoverPlacement {
+  const topInset = input.topInset ?? 0;
+  const bottomInset = input.bottomInset ?? 8;
+  const slotHeight = Math.max(1, input.slotHeight);
+  const clampedExpandedHeight = Math.min(256, Math.max(slotHeight, input.expandedHeight));
+  const extraHeight = Math.max(0, clampedExpandedHeight - slotHeight);
+
+  if (input.isSingleRow) {
+    return {
+      liftY: -3,
+      expandDirection: "down",
+      singleRowBottomReservePx: Math.max(bottomInset, Math.ceil(extraHeight + bottomInset)),
+    };
+  }
+
+  const visibleTop = input.gridScrollTop + topInset;
+  const visibleBottom = Math.max(
+    visibleTop + slotHeight,
+    input.gridScrollTop + input.gridClientHeight - bottomInset,
+  );
+  const defaultLift = -3;
+  const bottomWithDefaultLift = input.slotTop + defaultLift + clampedExpandedHeight;
+
+  if (bottomWithDefaultLift <= visibleBottom) {
+    const topWithDefaultLift = input.slotTop + defaultLift;
+    const clampedTopLift =
+      topWithDefaultLift < visibleTop
+        ? Math.min(0, Math.max(defaultLift, Math.round(visibleTop - input.slotTop)))
+        : defaultLift;
+    return {
+      liftY: clampedTopLift,
+      expandDirection: "down",
+      singleRowBottomReservePx: 0,
+    };
+  }
+
+  const neededLift = visibleBottom - (input.slotTop + clampedExpandedHeight);
+  const minLift = visibleTop - input.slotTop;
+  const liftY = Math.round(Math.min(defaultLift, Math.max(minLift, neededLift)));
+  return {
+    liftY,
+    expandDirection: liftY < defaultLift ? "up" : "down",
+    singleRowBottomReservePx: 0,
+  };
+}
+
 export interface BottomDockOpenState {
   hoverOpen: boolean;
   pinnedByClick: boolean;

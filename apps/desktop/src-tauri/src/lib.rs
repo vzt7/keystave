@@ -907,9 +907,12 @@ mod tests {
         );
         let refused = bridge.dispatch_ipc_command(
             "save_canvas_theme",
-            json!({ "theme": { "id": "cosmos", "name": { "zh": "x", "en": "x" }, "extends": "cosmos" } }),
+            json!({ "theme": { "id": "cosmos", "name": { "zh": "x", "en": "x" }, "extends": "sky" } }),
         );
-        assert!(refused.is_err(), "a built-in id is refused");
+        assert!(
+            refused.is_err(),
+            "a built-in id cannot be overwritten with a different base"
+        );
         let renamed = bridge
             .dispatch_ipc_command(
                 "rename_canvas_theme",
@@ -927,11 +930,27 @@ mod tests {
             deleted["theme_id"], "cosmos",
             "deleting the active theme falls back to the default"
         );
+        let customized_builtin = bridge
+            .dispatch_ipc_command(
+                "save_canvas_theme",
+                json!({ "theme": {
+                    "id": "cosmos",
+                    "name": { "zh": "寰宇", "en": "Cosmos" },
+                    "extends": "cosmos",
+                    "tokens": { "accent.primary": "#7AA2F7" },
+                } }),
+            )
+            .expect("customize a built-in theme in place");
+        assert_eq!(customized_builtin["theme_id"], "cosmos");
+        let restored_builtin = bridge
+            .dispatch_ipc_command("delete_canvas_theme", json!({ "theme_id": "cosmos" }))
+            .expect("delete built-in override to restore default");
+        assert_eq!(restored_builtin["theme_id"], "cosmos");
         assert!(
             bridge
                 .dispatch_ipc_command("delete_canvas_theme", json!({ "theme_id": "cosmos" }))
                 .is_err(),
-            "a built-in has no file to delete"
+            "an unmodified built-in has no file to delete"
         );
 
         let r5 = bridge

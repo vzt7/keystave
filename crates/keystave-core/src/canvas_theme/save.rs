@@ -171,13 +171,20 @@ pub(super) fn write_theme_file(vault_root: &Path, id: &str, body: &str) -> Resul
 }
 
 /// Checks `draft` against the built-ins and the vault's other themes, then writes it and returns the
-/// file's path. Built-in ids and their former ids are refused, so a saved theme never silently
-/// replaces a built-in; a vault theme of the same id is overwritten, or updated in place when the
-/// draft extends its own id. Warnings the loader would only report (an unknown token or slot) are
-/// errors here, and a rejected draft writes nothing.
+/// file's path. Former built-in ids are refused, and a canonical built-in id is only accepted when
+/// the draft extends that same built-in id (customizing the built-in in place); a vault theme of the
+/// same id is overwritten, or updated in place when the draft extends its own id. Warnings the
+/// loader would only report (an unknown token or slot) are errors here, and a rejected draft writes
+/// nothing.
 pub fn save_vault_theme(vault_root: &Path, draft: &CanvasThemeDraft) -> Result<PathBuf, String> {
     let id = draft.id.as_str();
-    if is_builtin_id(id) {
+    if THEME_ID_ALIASES.iter().any(|(former, _)| *former == id) {
+        return Err(format!(
+            "`{id}` is a former built-in theme id; use `{}`",
+            canonical_canvas_theme_id(id)
+        ));
+    }
+    if is_builtin_id(id) && draft.extends.trim() != id {
         return Err(format!(
             "`{id}` is a built-in theme id; save the theme under another id"
         ));
@@ -301,7 +308,7 @@ mod tests {
     #[test]
     fn a_rejected_theme_writes_nothing() {
         let cases: [(CanvasThemeDraft, &str); 5] = [
-            (draft("cosmos", &[], &[]), "built-in"),
+            (draft("sky", &[], &[]), "built-in"),
             (draft("glass", &[], &[]), "built-in"),
             (draft("bad", &[("accent.primary", "#F59E0B")], &[]), "stale"),
             (
@@ -410,5 +417,27 @@ mod tests {
             !dune.module_params.contains_key("territory3d"),
             "params of the old module are dropped"
         );
+    }
+
+    #[test]
+    fn a_builtin_theme_can_be_customized_in_place_and_restored() {
+        let tmp = TempDir::new().expect("tempdir");
+        let mut customize = draft("cosmos", &[("accent.primary", "#7AA2F7")], &[]);
+        customize.name = CanvasThemeName {
+            zh: "深空星图".to_string(),
+            en: "Deep Cosmos".to_string(),
+        };
+        save_vault_theme(tmp.path(), &customize).expect("customize builtin in place");
+        let catalog = CanvasThemeCatalog::load(tmp.path());
+        assert!(catalog.diagnostics.is_empty(), "{:?}", catalog.diagnostics);
+        let cosmos = catalog.get("cosmos").expect("cosmos");
+        assert_eq!(cosmos.source, CanvasThemeSource::Vault);
+        assert_eq!(cosmos.token("accent.primary"), "#7AA2F7");
+
+        super::super::delete_vault_theme(tmp.path(), "cosmos").expect("restore default");
+        let restored = CanvasThemeCatalog::load(tmp.path());
+        let cosmos = restored.get("cosmos").expect("cosmos");
+        assert_eq!(cosmos.source, CanvasThemeSource::Builtin);
+        assert_eq!(cosmos.token("accent.primary"), "#5AB8F5");
     }
 }

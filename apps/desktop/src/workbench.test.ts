@@ -4252,14 +4252,25 @@ test("Canvas theme settings: static gallery cards and a customize panel that dra
   assert.ok(INDEX_HTML.includes('id="canvas-theme-gallery-custom"'));
   for (const id of [
     "theme-gallery-new-btn",
+    "canvas-theme-action-bar",
+    "theme-current-name",
+    "theme-current-badge",
+    "theme-action-reset-btn",
+    "theme-action-edit-btn",
+    "theme-action-edit-label",
+    "theme-action-new-btn",
     "theme-custom-title",
     "theme-custom-mode-badge",
     "theme-custom-new-btn",
     "theme-custom-desc",
+    "theme-custom-base-field",
     "theme-custom-base",
+    "theme-custom-name-field",
     "theme-custom-name-label",
     "theme-custom-name",
+    "theme-custom-id-field",
     "theme-custom-id",
+    "theme-custom-cancel-btn",
     "theme-custom-save",
     "theme-custom-save-label",
     "theme-custom-status",
@@ -4368,12 +4379,27 @@ test("Canvas theme settings: static gallery cards and a customize panel that dra
     { zh: "Desk", en: "Desk" },
   );
 
-  // 5. Mode resolution (create vs update vs fork) and auto-suggested IDs from name
+  // 5. Mode resolution (create vs update vs fork), in-place built-in customization, and auto-suggested IDs from name
   assert.equal(resolveThemeCustomizeMode({ id: "" }, cosmos), "create");
+  assert.equal(resolveThemeCustomizeMode({ id: "cosmos" }, cosmos), "update");
   assert.equal(resolveThemeCustomizeMode({ id: "night-desk" }, cosmos), "create");
   assert.equal(resolveThemeCustomizeMode({ id: "" }, vaultBase), "create");
   assert.equal(resolveThemeCustomizeMode({ id: "night-desk" }, vaultBase), "update");
   assert.equal(resolveThemeCustomizeMode({ id: "night-desk-v2" }, vaultBase), "fork");
+
+  const builtinEdit = buildCanvasThemeDraft(
+    { ...start, id: "cosmos", name: "深空星图", tokens: { ...start.tokens, "accent.primary": "#7aa2f7" } },
+    cosmos,
+    listCanvasThemes(),
+  );
+  assert.deepEqual(builtinEdit.draft, {
+    id: "cosmos",
+    name: { zh: "深空星图", en: "Deep Cosmos" },
+    extends: "cosmos",
+    tokens: { "accent.primary": "#7AA2F7" },
+    modules: {},
+    module_params: {},
+  });
 
   assert.equal(suggestCustomThemeId("  ", "cosmos", ["cosmos"]), "");
   assert.equal(suggestCustomThemeId("Midnight Aurora", "cosmos", ["cosmos"]), "midnight-aurora");

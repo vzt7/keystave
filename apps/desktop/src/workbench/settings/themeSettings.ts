@@ -19,6 +19,7 @@ import {
   CUSTOMIZABLE_THEME_MODULES,
   CUSTOMIZABLE_THEME_TOKENS,
   type CustomizableThemeModule,
+  isBuiltinThemeId,
   resolveThemeCustomizeMode,
   suggestCustomThemeId,
   THEME_ID,
@@ -29,15 +30,15 @@ import {
 } from "./themeDraftModel.ts";
 
 let renderedKey = "";
+/** Whether the customize panel is collapsed ("closed"), editing the current theme ("edit"), or creating a new one ("create"). */
+let panelState: "closed" | "edit" | "create" = "closed";
 /** Set once the user edits the panel; until then it follows the active theme. */
 let formTouched = false;
 /** True once the user manually edits the file ID input in create mode. */
 let idTouched = false;
-/** True when the user explicitly clicked "New Theme" while a vault theme is selected as base. */
-let forceCreateMode = false;
 /** The theme the panel was last filled from. */
 let filledFromId = "";
-/** The vault theme id the panel filled into the id field (cleared again for a built-in base). */
+/** The theme id the panel filled into the id field (cleared again in create mode). */
 let prefilledId = "";
 
 const byId = <T extends HTMLElement>(id: string) => document.getElementById(id) as T | null;
@@ -181,18 +182,54 @@ function readForm(): ThemeDraftForm {
   };
 }
 
-/** Syncs the customize panel's title, mode badge, description, field labels, action button and manage strip. */
+/** Syncs the compact Current Theme Action Bar directly below the gallery. */
+function syncActionBar(active = getCanvasTheme(wb.SNAP?.active_theme_id)) {
+  const currentName = byId("theme-current-name");
+  if (currentName) currentName.textContent = getCanvasThemeLabel(active.id);
+  const isBuiltin = isBuiltinThemeId(active.id);
+  const isModifiedBuiltin = isBuiltin && active.source === "vault";
+  const currentBadge = byId("theme-current-badge");
+  if (currentBadge) {
+    currentBadge.dataset.mode = isModifiedBuiltin ? "update" : isBuiltin ? "builtin" : "create";
+    currentBadge.textContent = isModifiedBuiltin
+      ? t("themeCustom.badgeModified")
+      : isBuiltin
+        ? t("themeCustom.badgeBuiltin")
+        : t("themeCustom.badgeCustom");
+  }
+  const resetBtn = byId("theme-action-reset-btn");
+  if (resetBtn) resetBtn.hidden = !isModifiedBuiltin;
+  const editLabel = byId("theme-action-edit-label");
+  if (editLabel) {
+    editLabel.textContent = panelState === "edit" ? t("themeCustom.closeEditor") : t("themeCustom.editCurrent");
+  }
+}
+
+/** Syncs the customize panel's visibility, title, mode badge, description, field visibility, action button and manage strip. */
 function syncCustomizeModeUi(base = getCanvasTheme(byId<HTMLSelectElement>("theme-custom-base")?.value)) {
+  const panel = byId("canvas-theme-customize");
+  if (panel) panel.hidden = panelState === "closed";
+  syncActionBar();
+
   const idInput = byId<HTMLInputElement>("theme-custom-id");
   const currentId = idInput?.value ?? "";
-  const mode = forceCreateMode ? "create" : resolveThemeCustomizeMode({ id: currentId }, base);
+  const isCreate = panelState === "create";
+  const mode = isCreate ? "create" : resolveThemeCustomizeMode({ id: currentId || base.id }, base);
   const baseLabel = getCanvasThemeLabel(base.id);
+  const isBuiltin = isBuiltinThemeId(base.id);
+
+  const nameField = byId("theme-custom-name-field");
+  const baseField = byId("theme-custom-base-field");
+  const idField = byId("theme-custom-id-field");
+  if (nameField) nameField.hidden = !isCreate && isBuiltin;
+  if (baseField) baseField.hidden = !isCreate;
+  if (idField) idField.hidden = true;
 
   const title = byId("theme-custom-title");
   if (title) {
     title.textContent =
       mode === "update"
-        ? t("themeCustom.titleEdit")
+        ? tf("themeCustom.titleEditNamed", { name: baseLabel })
         : mode === "fork"
           ? t("themeCustom.titleFork")
           : t("themeCustom.title");
@@ -211,7 +248,9 @@ function syncCustomizeModeUi(base = getCanvasTheme(byId<HTMLSelectElement>("them
   if (desc) {
     desc.textContent =
       mode === "update"
-        ? tf("themeCustom.descEdit", { name: baseLabel, id: base.id })
+        ? isBuiltin
+          ? tf("themeCustom.descEditBuiltin", { name: baseLabel })
+          : tf("themeCustom.descEdit", { name: baseLabel, id: base.id })
         : mode === "fork"
           ? tf("themeCustom.descFork", { name: baseLabel, id: currentId.trim() || "new-theme" })
           : t("themeCustom.desc");
@@ -230,11 +269,12 @@ function syncCustomizeModeUi(base = getCanvasTheme(byId<HTMLSelectElement>("them
           : t("themeCustom.save");
   }
   const newBtn = byId("theme-custom-new-btn");
-  if (newBtn) newBtn.hidden = base.source !== "vault" || forceCreateMode;
+  if (newBtn) newBtn.hidden = isCreate;
 
   const manage = byId("theme-custom-manage");
-  if (manage) manage.hidden = mode !== "update";
-  if (mode !== "update") {
+  const showCustomManage = mode === "update" && !isBuiltin;
+  if (manage) manage.hidden = !showCustomManage;
+  if (!showCustomManage) {
     for (const rowId of ["theme-custom-rename-row", "theme-custom-delete-row"]) {
       const row = byId(rowId);
       if (row) row.hidden = true;
@@ -242,7 +282,7 @@ function syncCustomizeModeUi(base = getCanvasTheme(byId<HTMLSelectElement>("them
   }
 }
 
-/** Shows the manage strip for a vault base theme, with both confirmations closed. */
+/** Shows the manage strip for a custom vault base theme, with both confirmations closed. */
 function syncManageStrip(base: CanvasThemeManifest) {
   for (const id of ["theme-custom-rename-row", "theme-custom-delete-row"]) {
     const row = byId(id);
@@ -252,17 +292,30 @@ function syncManageStrip(base: CanvasThemeManifest) {
 }
 
 /**
- * Fills the panel from `theme`. A vault theme also fills its name and id (saving then updates it in
- * place); a built-in clears a name and id that were filled that way, but keeps typed ones.
+ * Fills the panel from `theme`. In edit mode (`panelState === "edit"`), fills `name` and `id` for
+ * any theme (built-in or custom) so saving updates it in place; in create mode, clears `name` and `id`.
  */
 function applyBaseTheme(theme: CanvasThemeManifest) {
-  const form = themeDraftFormFromTheme(theme, getCanvasThemeLabel(theme.id));
+  const displayName = getCanvasThemeLabel(theme.id);
+  const form = themeDraftFormFromTheme(theme, displayName);
   filledFromId = theme.id;
   const base = byId<HTMLSelectElement>("theme-custom-base");
   if (base) base.value = theme.id;
   const name = byId<HTMLInputElement>("theme-custom-name");
   const id = byId<HTMLInputElement>("theme-custom-id");
-  if (theme.source === "vault" && !forceCreateMode) {
+  if (panelState === "edit") {
+    if (name) name.value = displayName;
+    if (id) id.value = theme.id;
+    prefilledId = theme.id;
+    idTouched = false;
+  } else if (panelState === "create") {
+    if (id && prefilledId && id.value === prefilledId) {
+      id.value = "";
+      if (name) name.value = "";
+      prefilledId = "";
+      idTouched = false;
+    }
+  } else if (theme.source === "vault") {
     if (name) name.value = form.name;
     if (id) id.value = form.id;
     prefilledId = form.id;
@@ -291,20 +344,44 @@ function applyBaseTheme(theme: CanvasThemeManifest) {
   refreshAllCustomSelects();
 }
 
-/** Switches the panel into explicit "New Custom Theme" mode and focuses the name input. */
+/** Opens the panel in "Edit Current Theme" mode for the active theme, or closes it if already open. */
+function toggleEditCurrentTheme() {
+  if (panelState === "edit") {
+    closeCustomizePanel();
+    return;
+  }
+  panelState = "edit";
+  formTouched = false;
+  idTouched = false;
+  setStatus("", "info");
+  applyBaseTheme(getCanvasTheme(wb.SNAP?.active_theme_id));
+  byId("canvas-theme-customize")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+/** Opens the panel in explicit "New Custom Theme" mode and focuses the name input. */
 function startNewCustomTheme() {
-  forceCreateMode = true;
+  panelState = "create";
   formTouched = true;
   idTouched = false;
   prefilledId = "";
+  const active = getCanvasTheme(wb.SNAP?.active_theme_id);
+  applyBaseTheme(active);
   const nameInput = byId<HTMLInputElement>("theme-custom-name");
   const idInput = byId<HTMLInputElement>("theme-custom-id");
   if (nameInput) nameInput.value = "";
   if (idInput) idInput.value = "";
   setStatus("", "info");
-  syncCustomizeModeUi();
+  syncCustomizeModeUi(active);
   byId("canvas-theme-customize")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
   nameInput?.focus();
+}
+
+function closeCustomizePanel() {
+  panelState = "closed";
+  formTouched = false;
+  idTouched = false;
+  setStatus("", "info");
+  syncCustomizeModeUi();
 }
 
 function setStatus(message: string, tone: "info" | "error" | "ok") {
@@ -314,13 +391,34 @@ function setStatus(message: string, tone: "info" | "error" | "ok") {
   status.dataset.tone = tone;
 }
 
-/** After a write: the panel follows the (possibly new) active theme again. */
+/** After a write: closes the editor panel and follows the (possibly new) active theme again. */
 function resetToActiveTheme() {
+  panelState = "closed";
   formTouched = false;
   idTouched = false;
-  forceCreateMode = false;
   filledFromId = "";
   syncCanvasThemeSettings();
+}
+
+/** Updates the "Modified" tag on static built-in cards when a vault override file exists for them. */
+function syncBuiltinCardTags(gallery: HTMLElement) {
+  for (const card of gallery.querySelectorAll<HTMLElement>(":scope > [data-theme-card]")) {
+    const id = card.dataset.themeCard ?? "";
+    const theme = getCanvasTheme(id);
+    const meta = card.querySelector(".ks-theme-card-meta");
+    if (!meta) continue;
+    let tag = meta.querySelector<HTMLElement>(".ks-theme-card-tag");
+    if (theme.source === "vault") {
+      if (!tag) {
+        tag = document.createElement("span");
+        tag.className = "ks-theme-card-tag";
+        meta.appendChild(tag);
+      }
+      tag.textContent = t("themeCustom.modifiedTag");
+    } else {
+      tag?.remove();
+    }
+  }
 }
 
 /**
@@ -336,7 +434,13 @@ export function syncCanvasThemeSettings(): void {
     wb.currentLang,
     getCanvasStyleRevision(),
     ...themes.map((theme) =>
-      [theme.id, theme.name.zh, theme.name.en, ...CUSTOMIZABLE_THEME_TOKENS.map((token) => theme.tokens[token])].join(":"),
+      [
+        theme.id,
+        theme.source,
+        theme.name.zh,
+        theme.name.en,
+        ...CUSTOMIZABLE_THEME_TOKENS.map((token) => theme.tokens[token]),
+      ].join(":"),
     ),
   ].join("|");
   if (key !== renderedKey) {
@@ -347,6 +451,7 @@ export function syncCanvasThemeSettings(): void {
     byId("canvas-theme-gallery-custom")?.replaceChildren(
       ...themes.filter((theme) => !staticIds.has(theme.id)).map(buildVaultCard),
     );
+    syncBuiltinCardTags(gallery);
     for (const card of gallery.querySelectorAll<HTMLElement>("[data-theme-card]")) {
       paintSwatch(card, getCanvasTheme(card.dataset.themeCard));
     }
@@ -471,14 +576,36 @@ export function wireCanvasThemeSettings(): void {
     const card = target?.closest<HTMLElement>("[data-theme-card]");
     const themeId = card?.dataset.themeCard;
     if (!themeId) return;
-    forceCreateMode = false;
     formTouched = false;
     idTouched = false;
     applyVisualTheme(themeId, true);
+    if (panelState === "edit") {
+      applyBaseTheme(getCanvasTheme(themeId));
+    }
     syncCanvasThemeSettings();
+  });
+  byId("theme-action-edit-btn")?.addEventListener("click", () => {
+    toggleEditCurrentTheme();
+  });
+  byId("theme-action-new-btn")?.addEventListener("click", () => {
+    startNewCustomTheme();
+  });
+  const resetActionBtn = byId<HTMLButtonElement>("theme-action-reset-btn");
+  resetActionBtn?.addEventListener("click", () => {
+    const active = getCanvasTheme(wb.SNAP?.active_theme_id);
+    if (!isBuiltinThemeId(active.id) || active.source !== "vault") return;
+    void runThemeCommand(
+      resetActionBtn,
+      "delete_canvas_theme",
+      { theme_id: active.id },
+      tf("themeCustom.restored", { id: getCanvasThemeLabel(active.id) }),
+    );
   });
   byId("theme-custom-new-btn")?.addEventListener("click", () => {
     startNewCustomTheme();
+  });
+  byId("theme-custom-cancel-btn")?.addEventListener("click", () => {
+    closeCustomizePanel();
   });
   const panel = byId("canvas-theme-customize");
   panel?.addEventListener("input", (ev) => {
@@ -487,7 +614,7 @@ export function wireCanvasThemeSettings(): void {
     formTouched = true;
     const base = getCanvasTheme(byId<HTMLSelectElement>("theme-custom-base")?.value);
     if (target?.id === "theme-custom-name" && target instanceof HTMLInputElement) {
-      if ((base.source !== "vault" || forceCreateMode) && !idTouched) {
+      if (panelState === "create" && !idTouched) {
         const idInput = byId<HTMLInputElement>("theme-custom-id");
         if (idInput) {
           const existingIds = listCanvasThemes().flatMap((th) => [th.id, ...th.aliases]);
@@ -497,9 +624,6 @@ export function wireCanvasThemeSettings(): void {
       syncCustomizeModeUi(base);
     } else if (target?.id === "theme-custom-id" && target instanceof HTMLInputElement) {
       idTouched = target.value.trim().length > 0;
-      if (forceCreateMode && target.value.trim() === base.id && base.source === "vault") {
-        forceCreateMode = false;
-      }
       syncCustomizeModeUi(base);
     }
     showNumberTokenValues();
@@ -515,8 +639,18 @@ export function wireCanvasThemeSettings(): void {
     formTouched = true;
     if (target?.id === "theme-custom-base") {
       const nextBase = getCanvasTheme(byId<HTMLSelectElement>("theme-custom-base")?.value);
-      if (nextBase.source === "vault") forceCreateMode = false;
+      const currentName = byId<HTMLInputElement>("theme-custom-name")?.value ?? "";
       applyBaseTheme(nextBase);
+      if (panelState === "create") {
+        const nameInput = byId<HTMLInputElement>("theme-custom-name");
+        const idInput = byId<HTMLInputElement>("theme-custom-id");
+        if (nameInput) nameInput.value = currentName;
+        if (idInput && !idTouched) {
+          const existingIds = listCanvasThemes().flatMap((th) => [th.id, ...th.aliases]);
+          idInput.value = suggestCustomThemeId(currentName, nextBase.id, existingIds);
+        }
+        syncCustomizeModeUi(nextBase);
+      }
       return;
     }
     // Another module: its rows start from the base theme's values when the base uses it, else its own.

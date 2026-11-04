@@ -1,5 +1,6 @@
 // Pure model of the canvas theme customize panel (`docs/modules/canvas-themes.md` §6.5): turns the
 // form into the `save_canvas_theme` draft. The runtime and `workbench.test.ts` both call it.
+import { BUILTIN_CANVAS_THEMES } from "../canvas/theme/builtinThemes.generated.ts";
 import { listModuleParamSpecs } from "../canvas/theme/moduleParams.ts";
 import type { CanvasThemeManifest, CanvasThemeModules, CanvasThemeParam } from "../canvas/theme/themeTypes.ts";
 
@@ -59,11 +60,19 @@ export type ThemeDraftResult =
 export const THEME_ID = /^[a-z0-9][a-z0-9_-]{0,39}$/;
 const MAX_NAME_CHARS = 40;
 
+export const BUILTIN_THEME_IDS: ReadonlySet<string> = new Set(
+  BUILTIN_CANVAS_THEMES.map((theme) => theme.id),
+);
+
+export function isBuiltinThemeId(id: string): boolean {
+  return BUILTIN_THEME_IDS.has(id);
+}
+
 /**
  * Panel editing mode:
- * - `"create"`: creating a brand-new theme (built-in base, or user cleared ID to start a new theme)
- * - `"update"`: updating the selected vault theme in place (`id === base.id`)
- * - `"fork"`: saving a modified vault theme under a different ID (`id !== base.id`)
+ * - `"create"`: creating a brand-new theme (`id` is empty, or extending a built-in under a new ID)
+ * - `"update"`: editing the selected theme in place (`id === base.id`, built-in or custom)
+ * - `"fork"`: saving a modified custom theme under a different ID (`id !== base.id`)
  */
 export type ThemeCustomizeMode = "create" | "update" | "fork";
 
@@ -71,10 +80,10 @@ export function resolveThemeCustomizeMode(
   form: { readonly id: string },
   base: CanvasThemeManifest,
 ): ThemeCustomizeMode {
-  if (base.source !== "vault") return "create";
   const trimmedId = form.id.trim();
   if (!trimmedId) return "create";
-  return trimmedId === base.id ? "update" : "fork";
+  if (trimmedId === base.id) return "update";
+  return isBuiltinThemeId(base.id) && base.source === "builtin" ? "create" : "fork";
 }
 
 /**
@@ -186,10 +195,10 @@ export function buildCanvasThemeDraft(
   if (name.length === 0 || [...name].length > MAX_NAME_CHARS) return { errorKey: "themeCustom.errorName" };
   const id = form.id.trim();
   if (!THEME_ID.test(id)) return { errorKey: "themeCustom.errorId" };
-  const builtin = catalog.find(
-    (theme) => theme.source === "builtin" && (theme.id === id || theme.aliases.includes(id)),
-  );
-  if (builtin) return { errorKey: "themeCustom.errorBuiltinId", errorVars: { id } };
+  const isAlias = catalog.some((theme) => theme.aliases.includes(id));
+  if (isAlias || (isBuiltinThemeId(id) && id !== base.id)) {
+    return { errorKey: "themeCustom.errorBuiltinId", errorVars: { id } };
+  }
 
   const tokens: Record<string, string> = {};
   for (const token of CUSTOMIZABLE_THEME_TOKENS) {
@@ -224,6 +233,6 @@ export function buildCanvasThemeDraft(
  */
 export function draftName(name: string, base: CanvasThemeManifest): { readonly zh: string; readonly en: string } {
   const trimmed = name.trim();
-  if (base.source === "vault" && (trimmed === base.name.zh || trimmed === base.name.en)) return base.name;
+  if (trimmed === base.name.zh || trimmed === base.name.en) return base.name;
   return { zh: trimmed, en: trimmed };
 }

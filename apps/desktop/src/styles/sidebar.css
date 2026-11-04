@@ -280,52 +280,6 @@
     min-height: 0;
     padding: 0 8px 10px 8px;
   }
-  /* ── Restrained Container-Level Sidebar Scrollbars (`#ks-sidebar` full-bleed lists) ── */
-  #vault-file-list,
-  #sidebar-entity-list,
-  #sidebar-mutation-list,
-  .ks-plugin-sidebar-body {
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.08) transparent;
-  }
-  .ks-sidebar:hover #vault-file-list,
-  .ks-sidebar:hover #sidebar-entity-list,
-  .ks-sidebar:hover #sidebar-mutation-list,
-  .ks-sidebar:hover .ks-plugin-sidebar-body {
-    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
-  }
-  #vault-file-list::-webkit-scrollbar,
-  #sidebar-entity-list::-webkit-scrollbar,
-  #sidebar-mutation-list::-webkit-scrollbar,
-  .ks-plugin-sidebar-body::-webkit-scrollbar {
-    width: 4px;
-    height: 4px;
-  }
-  #vault-file-list::-webkit-scrollbar-track,
-  #sidebar-entity-list::-webkit-scrollbar-track,
-  #sidebar-mutation-list::-webkit-scrollbar-track,
-  .ks-plugin-sidebar-body::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  #vault-file-list::-webkit-scrollbar-thumb,
-  #sidebar-entity-list::-webkit-scrollbar-thumb,
-  #sidebar-mutation-list::-webkit-scrollbar-thumb,
-  .ks-plugin-sidebar-body::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.07);
-    border-radius: 999px;
-  }
-  .ks-sidebar:hover #vault-file-list::-webkit-scrollbar-thumb,
-  .ks-sidebar:hover #sidebar-entity-list::-webkit-scrollbar-thumb,
-  .ks-sidebar:hover #sidebar-mutation-list::-webkit-scrollbar-thumb,
-  .ks-sidebar:hover .ks-plugin-sidebar-body::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.16);
-  }
-  #vault-file-list::-webkit-scrollbar-thumb:hover,
-  #sidebar-entity-list::-webkit-scrollbar-thumb:hover,
-  #sidebar-mutation-list::-webkit-scrollbar-thumb:hover,
-  .ks-plugin-sidebar-body::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.28);
-  }
   .tree-item {
     display: flex;
     align-items: flex-start;

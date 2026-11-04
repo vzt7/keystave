@@ -20,7 +20,7 @@
     backdrop-filter: blur(14px);
     -webkit-backdrop-filter: blur(14px);
     border-bottom: 1px solid #262522;
-    padding: 14px 16px 14px 16px;
+    padding: 14px 0 0 0;
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
@@ -69,8 +69,8 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 12px 16px;
+    margin: 0 16px;
     padding-bottom: 12px;
-    margin-bottom: 12px;
     border-bottom: 1px solid rgba(255, 255, 255, 0.06);
     flex-shrink: 0;
     min-width: 0;
@@ -171,41 +171,19 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(238px, 100%), 1fr));
     gap: 12px;
-    padding: 4px 2px 8px 2px;
-    margin: -4px -2px 0 -2px;
+    padding: 12px 16px 18px 16px;
+    margin: 0;
     position: relative;
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
     overscroll-behavior: contain;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.1) transparent;
     transition: padding-bottom 0.2s cubic-bezier(0.22, 1, 0.36, 1);
   }
   .proj-doc-grid[data-single-row="true"][data-single-row-hover="true"],
   .proj-doc-grid[data-single-row="true"]:has(.proj-doc-card-slot:hover) {
-    padding-bottom: var(--single-row-hover-pad, 92px);
-  }
-  .project-overview-drawer:hover .proj-doc-grid {
-    scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
-  }
-  .proj-doc-grid::-webkit-scrollbar {
-    width: 4px;
-    height: 4px;
-  }
-  .proj-doc-grid::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .proj-doc-grid::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.1);
-    border-radius: 999px;
-  }
-  .project-overview-drawer:hover .proj-doc-grid::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.18);
-  }
-  .proj-doc-grid::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.28);
+    padding-bottom: var(--single-row-hover-pad, 96px);
   }
   /* Fixed-footprint slot in grid so hovering/expanding a card never shifts layout or overlaps neighbors */
   .proj-doc-card-slot {

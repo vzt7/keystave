@@ -1443,6 +1443,12 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.ok(110 + bottomRowPlacement.liftY + 180 <= 212 - 8);
   assert.ok(WORKBENCH_CSS.includes("max-height: calc(100% - 38px - 36px)"));
   assert.ok(WORKBENCH_CSS.includes("var(--card-hover-lift-y, -3px)"));
+  // `.project-overview-drawer` uses zero horizontal/bottom padding (`padding: 14px 0 0 0`) and full-bleed `.proj-doc-grid` (`padding: 12px 16px 18px 16px; margin: 0`) so its scrollbar hugs the container edge
+  assert.ok(WORKBENCH_CSS.includes("padding: 14px 0 0 0;"));
+  assert.ok(WORKBENCH_CSS.includes("padding: 12px 16px 18px 16px;"));
+  // Global unified 4px scrollbar in `tokens.css` (`@layer base`)
+  assert.ok(WORKBENCH_CSS.includes("scrollbar-color: rgba(255, 255, 255, 0.08) transparent;"));
+  assert.ok(WORKBENCH_CSS.includes("background: rgba(255, 255, 255, 0.07);"));
 
   // 6. Top-right persistent drawer toggle (`#toggle-right-drawer-btn`):
   //    - Supports hover preview when closed + auto-close on mouse leave (unless clicked inside during hover)

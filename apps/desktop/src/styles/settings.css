@@ -83,22 +83,6 @@
     display: flex;
     flex-direction: column;
     gap: 0;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
-  }
-  .ks-settings-body::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-  .ks-settings-body::-webkit-scrollbar-track {
-    background: transparent;
-  }
-  .ks-settings-body::-webkit-scrollbar-thumb {
-    background: rgba(255, 255, 255, 0.14);
-    border-radius: 999px;
-  }
-  .ks-settings-body::-webkit-scrollbar-thumb:hover {
-    background: rgba(255, 255, 255, 0.26);
   }
   .ks-settings-pane {
     display: none !important;
@@ -1322,7 +1306,5 @@
     padding: 7.5px 11px;
     overflow-x: auto;
     white-space: nowrap;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
   }
 

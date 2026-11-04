@@ -56,7 +56,7 @@ export function syncOverviewGridLayoutAndSlotPlacements(drawerEl: HTMLElement | 
 
   const gridScrollTop = gridEl.scrollTop;
   const gridClientHeight =
-    gridEl.clientHeight || Math.max(94, maxOffsetTop - minOffsetTop + 94 + 12);
+    gridEl.clientHeight || Math.max(94, maxOffsetTop - minOffsetTop + 94 + 30);
 
   for (const slot of slots) {
     const expandedHeight = estimateOverviewCardExpandedHeight(slot);
@@ -67,6 +67,7 @@ export function syncOverviewGridLayoutAndSlotPlacements(drawerEl: HTMLElement | 
       gridScrollTop,
       gridClientHeight,
       isSingleRow,
+      bottomInset: 14,
     });
     slot.style.setProperty("--card-hover-lift-y", `${placement.liftY}px`);
     slot.setAttribute("data-expand-dir", placement.expandDirection);

@@ -1365,7 +1365,15 @@ modules:
 
     #[test]
     fn untouched_legacy_files_are_skipped() {
-        let names = ["maquette.yml", "glass.yml", "tabletop.yml", "terrain.yml"];
+        let names = [
+            "maquette.yml",
+            "glass.yml",
+            "tabletop.yml",
+            "terrain.yml",
+            "tva_timeline.yml",
+            "blueprint_cad.yml",
+            "outer_wilds_stars.yml",
+        ];
         let files: Vec<(&str, &str)> = names
             .into_iter()
             .zip(templates::LEGACY_V0_THEME_TEMPLATES)
@@ -1413,9 +1421,9 @@ modules:
 
     #[test]
     fn a_legacy_file_with_its_own_id_extends_the_nearest_ground_and_keeps_its_accent() {
-        // Two of the theme files the first `Vault::init` wrote.
-        let blueprint = "id: \"blueprint_cad\"\nname: \"Architectural Blueprint (工程蓝图)\"\nbackground_color: \"#0F2537\"\npositive_edge_color: \"#38BDF8\"\nnegative_edge_color: \"#FB7185\"\n";
-        let timeline = "id: \"tva_timeline\"\nname: \"TVA Sacred Timeline (暗黑金线)\"\nbackground_color: \"#0A0B0E\"\npositive_edge_color: \"#F5A623\"\nnegative_edge_color: \"#FF3B30\"\n";
+        // Edited legacy v0 theme files with non-built-in ids.
+        let blueprint = "id: \"blueprint_cad\"\nname: \"Custom Architectural Blueprint\"\nbackground_color: \"#0F2537\"\npositive_edge_color: \"#38BDF8\"\nnegative_edge_color: \"#FB7185\"\n";
+        let timeline = "id: \"tva_timeline\"\nname: \"Custom Sacred Timeline\"\nbackground_color: \"#0A0B0E\"\npositive_edge_color: \"#F5A623\"\nnegative_edge_color: \"#FF3B30\"\n";
         let tmp = vault_with(&[
             ("blueprint_cad.yml", blueprint),
             ("tva_timeline.yml", timeline),

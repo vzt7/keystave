@@ -487,12 +487,36 @@ structuring_guide: |
 
 /// Canvas theme files `Vault::init` wrote before theme schema 1. Existing vaults still contain them;
 /// the canvas theme catalog skips a byte-identical copy and migrates an edited one.
-pub const LEGACY_V0_THEME_TEMPLATES: [&str; 4] = [
+pub const LEGACY_V0_THEME_TEMPLATES: [&str; 7] = [
     THEME_MAQUETTE_YML,
     THEME_GLASS_YML,
     THEME_TABLETOP_YML,
     THEME_TERRAIN_YML,
+    THEME_TVA_TIMELINE_YML,
+    THEME_BLUEPRINT_CAD_YML,
+    THEME_OUTER_WILDS_STARS_YML,
 ];
+
+pub const THEME_TVA_TIMELINE_YML: &str = r##"id: "tva_timeline"
+name: "TVA Sacred Timeline (暗黑金线)"
+background_color: "#0A0B0E"
+positive_edge_color: "#F5A623"
+negative_edge_color: "#FF3B30"
+"##;
+
+pub const THEME_BLUEPRINT_CAD_YML: &str = r##"id: "blueprint_cad"
+name: "Architectural Blueprint (工程蓝图)"
+background_color: "#0F2537"
+positive_edge_color: "#38BDF8"
+negative_edge_color: "#FB7185"
+"##;
+
+pub const THEME_OUTER_WILDS_STARS_YML: &str = r##"id: "outer_wilds_stars"
+name: "Outer Wilds Rumor Map (深空星图)"
+background_color: "#090D16"
+positive_edge_color: "#34D399"
+negative_edge_color: "#F97316"
+"##;
 
 pub const THEME_MAQUETTE_YML: &str = r##"id: "maquette"
 name: "白膜建筑模型 (Plaster Maquette)"

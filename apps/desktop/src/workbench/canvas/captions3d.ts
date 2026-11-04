@@ -387,7 +387,10 @@ export function drawChronologicalTimeBands3D(
     }
 
     const labelSpanX = Math.max(64, Math.min(180, band.maxX - band.minX - 12));
-    const lblOriginX = band.minX + 12;
+    const lblOriginX = Math.max(
+      band.minX + 8,
+      Math.min(band.maxX - labelSpanX, band.contentMinX),
+    );
     const lblOriginY = topLineY;
     const pOrigin = rig.projectPoint(lblOriginX, lblOriginY, 0.35);
     const pRight = rig.projectPoint(lblOriginX + labelSpanX, lblOriginY, 0.35);

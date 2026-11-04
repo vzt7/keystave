@@ -315,8 +315,20 @@ export function computeTerritoryNodeOffsets(
         return a.docIdx - b.docIdx;
       });
 
-    if (sorted.length <= 5) {
-      const stepX = is3d ? 268 : 288;
+    const datedItems = sorted.filter((it) => it.dateKey !== null);
+    const undatedItems = sorted.filter((it) => it.dateKey === null);
+    const distinctDateBuckets = new Map<string, typeof sorted>();
+    for (const it of datedItems) {
+      const k = it.dateKey!;
+      const list = distinctDateBuckets.get(k) ?? [];
+      list.push(it);
+      distinctDateBuckets.set(k, list);
+    }
+    const totalDistinctBuckets =
+      distinctDateBuckets.size + (undatedItems.length > 0 ? 1 : 0);
+
+    if (sorted.length <= 5 && totalDistinctBuckets === sorted.length) {
+      const stepX = is3d ? 256 : 272;
       const tierStepY = is3d ? 44 : 38;
       const waveStepY = is3d ? 38 : 34;
       sorted.forEach((item, rank) => {
@@ -335,44 +347,67 @@ export function computeTerritoryNodeOffsets(
         });
       });
     } else {
-      const numCols = Math.min(5, Math.max(3, Math.ceil(Math.sqrt(sorted.length * 1.6))));
-      const rowsPerCol = Math.max(2, Math.ceil(sorted.length / numCols));
       const timeColumns: Array<Array<{ n: NodeSpatialLayout; docIdx: number; chronoRank: number }>> = [];
+      const sortIntraColumn = (
+        slice: Array<{ n: NodeSpatialLayout; docIdx: number; chronoRank: number }>,
+      ) => {
+        slice.sort((a, b) => {
+          const idA = cleanIdOf(a.n);
+          const idB = cleanIdOf(b.n);
+          if ((incomingInTerr.get(idB) ?? []).includes(idA)) return -1;
+          if ((incomingInTerr.get(idA) ?? []).includes(idB)) return 1;
+          return a.chronoRank - b.chronoRank;
+        });
+      };
 
-      const datedItems = sorted.filter((it) => it.dateKey !== null);
-      const undatedItems = sorted.filter((it) => it.dateKey === null);
-      const partitionGroups =
-        datedItems.length > 0 && undatedItems.length > 0
-          ? [datedItems, undatedItems]
-          : [sorted];
-
-      let globalRankOffset = 0;
-      for (const group of partitionGroups) {
-        for (let start = 0; start < group.length; start += rowsPerCol) {
-          const slice = group.slice(start, start + rowsPerCol).map((it, idx) => ({
-            ...it,
-            chronoRank: globalRankOffset + start + idx,
-          }));
-          // Ensure any intra-column parent sits above its intra-column child
-          slice.sort((a, b) => {
-            const idA = cleanIdOf(a.n);
-            const idB = cleanIdOf(b.n);
-            if ((incomingInTerr.get(idB) ?? []).includes(idA)) return -1;
-            if ((incomingInTerr.get(idA) ?? []).includes(idB)) return 1;
-            return a.chronoRank - b.chronoRank;
-          });
-          timeColumns.push(slice);
+      if (totalDistinctBuckets >= 2 && totalDistinctBuckets <= 5) {
+        // Group nodes of the exact same date into the same vertical time column
+        const maxRowsPerDateCol = sorted.length <= 8 ? 3 : 4;
+        let globalRankOffset = 0;
+        const bucketLists = [
+          ...Array.from(distinctDateBuckets.values()),
+          ...(undatedItems.length > 0 ? [undatedItems] : []),
+        ];
+        for (const bucket of bucketLists) {
+          for (let start = 0; start < bucket.length; start += maxRowsPerDateCol) {
+            const slice = bucket.slice(start, start + maxRowsPerDateCol).map((it, idx) => ({
+              ...it,
+              chronoRank: globalRankOffset + start + idx,
+            }));
+            sortIntraColumn(slice);
+            timeColumns.push(slice);
+          }
+          globalRankOffset += bucket.length;
         }
-        globalRankOffset += group.length;
+      } else {
+        const numCols = Math.min(5, Math.max(2, Math.ceil(Math.sqrt(sorted.length * 1.5))));
+        const rowsPerCol = Math.max(2, Math.ceil(sorted.length / numCols));
+        const partitionGroups =
+          datedItems.length > 0 && undatedItems.length > 0
+            ? [datedItems, undatedItems]
+            : [sorted];
+
+        let globalRankOffset = 0;
+        for (const group of partitionGroups) {
+          for (let start = 0; start < group.length; start += rowsPerCol) {
+            const slice = group.slice(start, start + rowsPerCol).map((it, idx) => ({
+              ...it,
+              chronoRank: globalRankOffset + start + idx,
+            }));
+            sortIntraColumn(slice);
+            timeColumns.push(slice);
+          }
+          globalRankOffset += group.length;
+        }
       }
 
-      const stepX = is3d ? 268 : 288;
-      const stepY = is3d ? 164 : 134;
+      const stepX = is3d ? 256 : 272;
+      const stepY = is3d ? 160 : 128;
       const maxRows = Math.max(1, ...timeColumns.map((c) => c.length));
 
       timeColumns.forEach((colItems, colIdx) => {
         const centerOffY = ((maxRows - colItems.length) * stepY) * 0.5;
-        const staggerY = (colIdx % 2) * (is3d ? 24 : 20);
+        const staggerY = maxRows === 1 ? (colIdx % 2) * (is3d ? 22 : 18) : 0;
         colItems.forEach((item, rowInCol) => {
           placedCoords.push({
             key: nodeKey(item.n),
@@ -749,6 +784,8 @@ export interface ChronologicalTimeBand {
   isUndated: boolean;
   minX: number;
   maxX: number;
+  contentMinX: number;
+  contentMaxX: number;
   centerX: number;
   dividerX: number | null;
   nodeCount: number;
@@ -885,18 +922,22 @@ export function computeTerritoryChronologicalTimeBands(
       ? Math.round((cluster.rawMaxX + nextCluster.rawMinX) * 0.5)
       : null;
 
+    const outerPad = is3d ? 14 : 8;
+    const contentMinX = Math.round(cluster.rawMinX);
+    const contentMaxX = Math.round(cluster.rawMaxX);
     const minX =
       dividerX !== null
         ? dividerX + 3
-        : Math.max(territoryBox.minX + 10, Math.round(cluster.rawMinX - 16));
+        : Math.min(contentMinX - 4, Math.round(territoryBox.minX + outerPad));
     const maxX =
       rightDividerX !== null
         ? Math.max(minX + 64, rightDividerX - 3)
         : Math.max(
             minX + 64,
-            Math.min(territoryBox.maxX - 10, Math.round(cluster.rawMaxX + 16)),
+            contentMaxX + 4,
+            Math.round(territoryBox.maxX - outerPad),
           );
-    const centerX = Math.round((minX + maxX) * 0.5);
+    const centerX = Math.round((contentMinX + contentMaxX) * 0.5);
     const dates = cluster.items
       .map((it) => it.dateKey)
       .filter((d): d is string => d !== null);
@@ -908,6 +949,8 @@ export function computeTerritoryChronologicalTimeBands(
       isUndated: formatted.isUndated,
       minX,
       maxX,
+      contentMinX,
+      contentMaxX,
       centerX,
       dividerX,
       nodeCount: cluster.items.length,

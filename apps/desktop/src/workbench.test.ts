@@ -7624,10 +7624,15 @@ test("Low-Intrusion Strong Timeline: section-heading date inheritance, chronolog
   assert.equal(bands.length, 3);
   assert.equal(bands[0]?.label, "2026-06-18");
   assert.equal(bands[0]?.isUndated, false);
+  assert.equal(bands[0]?.minX, -312);
+  assert.equal(bands[0]?.contentMinX, -240);
   assert.equal(bands[1]?.label, "2026-06-19");
   assert.equal(bands[1]?.isUndated, false);
+  assert.equal(bands[1]?.contentMinX, 60);
   assert.equal(bands[2]?.label, "未标注时间");
   assert.equal(bands[2]?.isUndated, true);
+  assert.equal(bands[2]?.maxX, 632);
+  assert.equal(bands[2]?.contentMinX, 360);
   assert.deepEqual(formatTimeBandRangeLabel(["2026-06-01", "2026-06-15"], "未标注时间"), {
     label: "2026-06-01 ~ 06-15",
     isUndated: false,

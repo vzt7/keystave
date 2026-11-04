@@ -246,13 +246,16 @@ export function drawWorkflowTerritories2D(
             ctx.restore();
           }
 
-          // Top Time-Axis Tick Label inside the band header corridor
-          const tickLabelMaxW = Math.max(32, bw - 22);
+          // Top Time-Axis Tick Label aligned flush with the column's node card left edge (`contentMinX`)
+          const tickLabelMaxW = Math.max(32, bw - 20);
           ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
           const fittedTick = truncateTextToWidth(ctx, band.label, tickLabelMaxW);
           const tickTextW = ctx.measureText(fittedTick).width;
           const pillW = Math.min(bw - 8, Math.ceil(tickTextW + 18));
-          const pillX = band.minX + 6;
+          const pillX = Math.max(
+            band.minX + 6,
+            Math.min(band.maxX - pillW - 6, band.contentMinX),
+          );
           const pillY = bandTopY + 3;
 
           ctx.fillStyle = band.isUndated

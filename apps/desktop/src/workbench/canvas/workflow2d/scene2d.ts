@@ -374,9 +374,14 @@ export function placeWorkflowNodes2D(
       if (isHovered || isSelected || temporalState.pulse > 0.25) {
         bnd.hasFocusedOrHoveredNode = true;
       }
+      const extraChronoTop2d =
+        wb.activeLayoutAlgo === "chronological" && bnd.info.kind !== "principle" ? 16 : 0;
       const extraSwimlaneTop2d = n.branch_id && n.branch_id !== "main" ? 24 : 0;
       bnd.minX = Math.min(bnd.minX, baseCardX - padCfg.padX);
-      bnd.minY = Math.min(bnd.minY, baseCardY - padCfg.padTop - extraSwimlaneTop2d);
+      bnd.minY = Math.min(
+        bnd.minY,
+        baseCardY - padCfg.padTop - extraChronoTop2d - extraSwimlaneTop2d,
+      );
       bnd.maxX = Math.max(bnd.maxX, baseCardX + CARD_W + padCfg.padX);
       bnd.maxY = Math.max(bnd.maxY, baseCardY + CARD_H + padCfg.padBottom);
     }

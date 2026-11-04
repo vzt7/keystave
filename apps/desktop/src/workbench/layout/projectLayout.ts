@@ -17,6 +17,7 @@ function computeTerritoryIntrinsicBounds(
   offsets: Array<{ dx: number; dy: number }>,
   mode: "2d" | "3d",
   paddingPreset: "compact" | "standard" | "spacious",
+  extraTop = 0,
 ): TerritoryIntrinsicBounds {
   const padCfg = getTerritoryPaddingConfig(mode, paddingPreset);
   const CARD_W = 228;
@@ -35,26 +36,34 @@ function computeTerritoryIntrinsicBounds(
   for (const pt of offsets) {
     if (mode === "2d") {
       minX = Math.min(minX, pt.dx - padCfg.padX);
-      minY = Math.min(minY, pt.dy - padCfg.padTop);
+      minY = Math.min(minY, pt.dy - padCfg.padTop - extraTop);
       maxX = Math.max(maxX, pt.dx + CARD_W + padCfg.padX);
       maxY = Math.max(maxY, pt.dy + CARD_H + padCfg.padBottom);
     } else {
       minX = Math.min(minX, pt.dx - 84 - padCfg.padX);
-      minY = Math.min(minY, pt.dy - 56 - padCfg.padTop);
+      minY = Math.min(minY, pt.dy - 56 - padCfg.padTop - extraTop);
       maxX = Math.max(maxX, pt.dx + 84 + padCfg.padX);
       maxY = Math.max(maxY, pt.dy + 52 + padCfg.padBottom);
     }
   }
 
-  const clampedMaxX = Math.max(minX + (mode === "3d" ? 220 : 280), maxX);
-  const clampedMaxY = Math.max(minY + (mode === "3d" ? 160 : 180), maxY);
+  const minSpanX = mode === "3d" ? 220 : 260;
+  const minSpanY = mode === "3d" ? 160 : 180;
+  if (maxX - minX < minSpanX) {
+    const halfPadX = (minSpanX - (maxX - minX)) * 0.5;
+    minX = Math.round(minX - halfPadX);
+    maxX = Math.round(maxX + halfPadX);
+  }
+  if (maxY - minY < minSpanY) {
+    maxY = minY + minSpanY;
+  }
   return {
     localMinX: minX,
     localMinY: minY,
-    localMaxX: clampedMaxX,
-    localMaxY: clampedMaxY,
-    width: clampedMaxX - minX,
-    height: clampedMaxY - minY,
+    localMaxX: maxX,
+    localMaxY: maxY,
+    width: maxX - minX,
+    height: maxY - minY,
   };
 }
 
@@ -243,10 +252,13 @@ export function computeProjectSpatialLayout(options?: {
     for (const [k, pos] of terrNodeMap.entries()) {
       nodeOffsets.set(k, pos);
     }
+    const extraChronoTop =
+      algo === "chronological" && vf.kind !== "principle" ? 16 : 0;
     const intrinsic = computeTerritoryIntrinsicBounds(
       Array.from(terrNodeMap.values()),
       mode,
       paddingPreset,
+      extraChronoTop,
     );
     territoryBounds.set(vf.id, intrinsic);
   }

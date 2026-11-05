@@ -183,7 +183,7 @@ export function buildMcpClientSnippet(kind: string, vaultPath = "./my-vault"): s
   const shellArg = formatShellVaultArg(cleanPath);
   switch (kind) {
     case "prompt":
-      return `请将当前项目接入 Keystave MCP（命令：ks mcp --vault ${shellArg}），并调用 keystave_overview 读取项目概况。`;
+      return `Connect to Keystave MCP (command: ks mcp --vault ${shellArg}) and call keystave_overview to inspect the workspace.`;
     case "cursor":
     case "pi":
       return `{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", ${JSON.stringify(cleanPath)}] } } }`;

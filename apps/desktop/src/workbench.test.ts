@@ -7561,7 +7561,8 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   assert.ok(!INDEX_HTML.includes("Windsurf"));
   assert.ok(!INDEX_HTML.includes("推荐使用外部 AI 工具"));
 
-  // 5. Default prompt is a concise single-line conversational prompt for the agent to self-connect to MCP (not AGENTS.md)
+  // 5. Default prompt is a concise single-line English conversational prompt for the agent to self-connect to MCP (not AGENTS.md)
+  assert.ok(KEYSTAVE_VAULT_PROMPT.startsWith("Connect to Keystave MCP"));
   assert.ok(KEYSTAVE_VAULT_PROMPT.includes("ks mcp --vault ./my-vault"));
   assert.ok(KEYSTAVE_VAULT_PROMPT.includes("keystave_overview"));
   assert.ok(!KEYSTAVE_VAULT_PROMPT.includes("AGENTS.md"));

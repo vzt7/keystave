@@ -178,3 +178,185 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
     let overview_data = &lines[4]["result"]["structuredContent"];
     assert_eq!(overview_data["total_cases"], 2);
 }
+
+#[test]
+fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
+    let tmp = TempDir::new().unwrap();
+    let vault_path = tmp.path();
+
+    let ks_bin = env!("CARGO_BIN_EXE_ks");
+
+    // 1. Initialize primary workspace project and a secondary project under `.keystave/projects/proj-supply-chain`
+    let init_primary = Command::new(ks_bin)
+        .arg("init")
+        .arg(vault_path)
+        .output()
+        .expect("Failed to execute ks init on primary");
+    assert!(init_primary.status.success());
+
+    let secondary_path = vault_path
+        .join(".keystave")
+        .join("projects")
+        .join("proj-supply-chain");
+    let init_secondary = Command::new(ks_bin)
+        .arg("init")
+        .arg(&secondary_path)
+        .output()
+        .expect("Failed to execute ks init on secondary");
+    assert!(init_secondary.status.success());
+
+    std::fs::write(
+        secondary_path.join(".keystave").join("project.json"),
+        serde_json::to_string_pretty(&json!({
+            "id": "proj-supply-chain",
+            "name": "全球供应链韧性决策",
+            "mode": "root_cause",
+            "description": "跨区域港口与芯片供应链风险研判"
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let meta = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { "name": "claude-code", "version": "test" },
+        "io.modelcontextprotocol/clientCapabilities": {}
+    });
+
+    // 2. Connect `ks mcp` once to the top-level workspace `vault_path`
+    let mut child = Command::new(ks_bin)
+        .arg("mcp")
+        .arg("--vault")
+        .arg(vault_path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("Failed to spawn ks mcp");
+
+    let requests = vec![
+        // (1) Overview on default workspace lists both projects and active_project_id
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "keystave_overview",
+                "arguments": {}
+            }
+        }),
+        // (2) Upsert into `proj-supply-chain` and switch active project to `proj-supply-chain`
+        json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": "keystave_upsert",
+                "arguments": {
+                    "project_id": "proj-supply-chain",
+                    "switch_project": true,
+                    "case_id": "2026-port-congestion",
+                    "case_meta": {
+                        "title": "鹿特丹港拥堵与备货调整",
+                        "track": "Supply-Ops",
+                        "tags": ["logistics", "chip"],
+                        "status": "active",
+                        "summary": "港口拥堵导致交期延误两周，老张协调启用空运备选航线"
+                    },
+                    "nodes": [
+                        {
+                            "id": "f-sc-101",
+                            "node_type": "fact",
+                            "event_time": "2026-11-02",
+                            "entities": ["W女士", "鹿特丹港"],
+                            "content": "鹿特丹港主航道检修导致集装箱滞留14天，W女士同步预警核心控制器库存不足"
+                        }
+                    ]
+                }
+            }
+        }),
+        // (3) Subsequent overview WITHOUT project_id now targets the switched active project (`proj-supply-chain`)
+        json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "keystave_overview",
+                "arguments": {}
+            }
+        }),
+        // (4) Cross-project recall (`project_id: "all"`) searches across all workspace projects
+        json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "keystave_recall",
+                "arguments": {
+                    "project_id": "all",
+                    "entities": ["W女士"],
+                    "include_principles": true
+                }
+            }
+        }),
+    ];
+
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        for req in &requests {
+            let mut req = req.clone();
+            req["params"]["_meta"] = meta.clone();
+            writeln!(stdin, "{}", serde_json::to_string(&req).unwrap()).unwrap();
+        }
+    }
+
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+
+    let stdout_str = String::from_utf8(out.stdout).unwrap();
+    let lines: Vec<Value> = stdout_str
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 4);
+
+    // Verify (1): Overview lists both projects
+    let ov1 = &lines[0]["result"]["structuredContent"];
+    assert_eq!(ov1["mcp_project_scope"], "all");
+    let avail = ov1["available_projects"].as_array().unwrap();
+    assert_eq!(avail.len(), 2);
+    assert!(avail.iter().any(|p| p["project_id"] == "proj-supply-chain"));
+
+    // Verify (2) & (3): Active project switched to `proj-supply-chain` and persisted in `.keystave/tray-config.json`
+    let ov2 = &lines[2]["result"]["structuredContent"];
+    assert_eq!(ov2["active_project_id"], "proj-supply-chain");
+    let cases_in_sc = ov2["cases"].as_array().unwrap();
+    assert!(cases_in_sc
+        .iter()
+        .any(|c| c["case_id"] == "2026-port-congestion"));
+    assert!(secondary_path
+        .join("cases/2026-port-congestion.md")
+        .exists());
+
+    // Verify (4): Cross-project recall returns nodes & trajectory points from BOTH projects with `project_id`
+    let cross_recall = &lines[3]["result"]["structuredContent"];
+    let searched = cross_recall["searched_projects"].as_array().unwrap();
+    assert_eq!(searched.len(), 2);
+    let recalled_nodes = cross_recall["nodes"].as_array().unwrap();
+    assert!(recalled_nodes
+        .iter()
+        .any(|n| n["project_id"] == "proj-supply-chain"
+            && (n["id"] == "f-sc-101" || n["id"] == "#f-sc-101")));
+    assert!(recalled_nodes
+        .iter()
+        .any(|n| n["project_id"] != "proj-supply-chain" && n["case_id"] == "2025-w-partnership"));
+    let w_traj = cross_recall["entity_trajectories"]["W女士"]
+        .as_array()
+        .unwrap();
+    assert!(w_traj
+        .iter()
+        .any(|pt| pt["project_id"] == "proj-supply-chain"));
+    assert!(w_traj
+        .iter()
+        .any(|pt| pt["project_id"] != "proj-supply-chain"));
+}

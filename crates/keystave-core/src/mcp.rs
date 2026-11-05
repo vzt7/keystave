@@ -5,8 +5,10 @@
 //! client capabilities in `_meta`; there is no `initialize` handshake (a client that sends one is
 //! told which version to use). Writes pass the `[mcp] permission` gate (`mcp_confirm.rs`).
 
+use std::collections::BTreeMap;
+use std::fs;
 use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -16,7 +18,10 @@ use crate::mcp_confirm::{
     confirm_elicitation, elicitation_approved, is_write_tool, sign_request_state,
     verify_request_state, McpPermission, CONFIRM_INPUT_KEY,
 };
-use crate::{BranchWhatIfRequest, InvalidateRequest, RecallRequest, UpsertCaseRequest, Vault};
+use crate::{
+    BranchWhatIfRequest, InvalidateRequest, ProjectSummary, RecallRequest, RecallResponse,
+    UpsertCaseRequest, Vault,
+};
 
 pub const MCP_PROTOCOL_VERSION: &str = "2026-07-28";
 const META_PROTOCOL_VERSION: &str = "io.modelcontextprotocol/protocolVersion";
@@ -24,7 +29,7 @@ const META_CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabiliti
 const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
 const UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
 const MISSING_CLIENT_CAPABILITY: i64 = -32021;
-const INSTRUCTIONS: &str = "Keystave is a bi-temporal causal notebook kept as Markdown. Recall before answering about the vault; writes are recorded and undoable, falsifying never deletes a node, and what-if branches are SQLite-only sandboxes.";
+const INSTRUCTIONS: &str = "Keystave is a bi-temporal causal notebook kept as Markdown. One workspace can host multiple projects: call keystave_overview to see available_projects and active_project_id, pass project_id (and optional switch_project) to target or switch projects, or pass project_id: 'all' / cross_project: true to keystave_recall for cross-project recall. Recall before answering about the vault; writes are recorded and undoable, falsifying never deletes a node, and what-if branches are SQLite-only sandboxes.";
 
 const READ_ONLY_REFUSAL: &str = "Refused: Keystave's MCP permission is read_only, so external agents cannot change the vault. Describe the change so the user can make it, or ask them to allow writes in Keystave › Settings › MCP.";
 const DECLINED: &str = "The user declined this change in Keystave's confirmation. Do not retry it; ask what they would like instead.";
@@ -83,18 +88,20 @@ pub struct McpCallOptions<'a> {
     pub permission: McpPermission,
 }
 
-/// `[mcp] permission` of the vault's root config (`allow_writes` when unset or unknown).
+/// `[mcp] permission` of the workspace's primary root config (`allow_writes` when unset or unknown).
 pub fn mcp_permission_of(vault: &Vault) -> McpPermission {
-    McpPermission::parse(Vault::read_mcp_permission_from_root(vault.root()))
+    let primary_root = resolve_workspace_primary_root(vault.root());
+    McpPermission::parse(Vault::read_mcp_permission_from_root(&primary_root))
         .unwrap_or(McpPermission::AllowWrites)
 }
 
 /// Runs the Keystave Headless MCP Server over `stdio` (JSON-RPC 2.0 line-delimited).
 pub fn run_mcp_stdio(vault_root: &Path) -> Result<()> {
-    let mut vault = if vault_root.join(".keystave").exists() {
-        Vault::open(vault_root)?
+    let primary_root = resolve_workspace_primary_root(vault_root);
+    let mut vault = if primary_root.join(".keystave").exists() {
+        Vault::open(&primary_root)?
     } else {
-        Vault::init(vault_root)?
+        Vault::init(&primary_root)?
     };
     vault.sync_all()?;
     let stdin = io::stdin();
@@ -394,29 +401,378 @@ pub fn handle_rpc_value_with_options(
     handle_rpc_request_with_options(vault, id, method, &params, opts)
 }
 
-pub fn dispatch_tool_call(vault: &mut Vault, tool_name: &str, args: Value) -> Result<Value> {
-    dispatch_tool_call_with_channel(vault, tool_name, args, "mcp")
+pub fn sanitize_project_slug(raw: &str, fallback: &str) -> String {
+    let clean: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = clean.trim_matches('-');
+    if trimmed.is_empty() {
+        fallback.to_string()
+    } else {
+        trimmed.to_string()
+    }
 }
 
-pub fn dispatch_tool_call_with_channel(
+/// Resolves the top-level workspace primary root given either the primary root itself or a
+/// secondary project directory at `<primary_root>/.keystave/projects/<project_id>`.
+pub fn resolve_workspace_primary_root(vault_root: &Path) -> PathBuf {
+    if let Some(projects_dir) = vault_root.parent() {
+        if projects_dir.file_name().and_then(|s| s.to_str()) == Some("projects") {
+            if let Some(ks_dir) = projects_dir.parent() {
+                if ks_dir.file_name().and_then(|s| s.to_str()) == Some(".keystave") {
+                    if let Some(primary) = ks_dir.parent() {
+                        if primary.join(".keystave").is_dir() {
+                            return primary.to_path_buf();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    vault_root.to_path_buf()
+}
+
+pub fn read_project_summary(
+    project_root: &Path,
+    default_id: &str,
+    default_name: &str,
+) -> ProjectSummary {
+    let meta_path = project_root.join(".keystave").join("project.json");
+    let (project_id, name, mode, description) = if let Ok(raw) = fs::read_to_string(&meta_path) {
+        if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+            (
+                val.get("project_id")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(default_id)
+                    .to_string(),
+                val.get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(default_name)
+                    .to_string(),
+                val.get("mode")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("decision_os")
+                    .to_string(),
+                val.get("description")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+            )
+        } else {
+            (
+                default_id.to_string(),
+                default_name.to_string(),
+                "decision_os".to_string(),
+                String::new(),
+            )
+        }
+    } else {
+        (
+            default_id.to_string(),
+            default_name.to_string(),
+            "decision_os".to_string(),
+            "双时态结构化案卷与跨文档因果网络".to_string(),
+        )
+    };
+
+    let (case_count, node_count, edge_count) = if let Ok(v) = Vault::open(project_root) {
+        if let Ok(ov) = v.overview() {
+            (
+                ov.total_cases,
+                ov.active_nodes + ov.falsified_nodes + ov.stale_nodes,
+                ov.total_edges,
+            )
+        } else {
+            (1, 0, 0)
+        }
+    } else {
+        (1, 0, 0)
+    };
+
+    ProjectSummary {
+        project_id,
+        name,
+        mode,
+        description,
+        case_count,
+        node_count,
+        edge_count,
+    }
+}
+
+pub fn list_workspace_projects(primary_root: &Path) -> Vec<ProjectSummary> {
+    let mut list = Vec::new();
+    list.push(read_project_summary(
+        primary_root,
+        "proj-2025-venture",
+        "2025 商业尽调与风控复盘",
+    ));
+
+    let sub_dir = primary_root.join(".keystave").join("projects");
+    if let Ok(rd) = fs::read_dir(&sub_dir) {
+        let mut dirs: Vec<_> = rd
+            .filter_map(|e| e.ok().map(|d| d.path()))
+            .filter(|p| p.is_dir() && p.join(".keystave").exists())
+            .collect();
+        dirs.sort();
+        for d in dirs {
+            let folder_name = d
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("project")
+                .to_string();
+            list.push(read_project_summary(&d, &folder_name, &folder_name));
+        }
+    }
+    list
+}
+
+pub fn resolve_project_vault_root(primary_root: &Path, project_id: &str) -> PathBuf {
+    let clean_id = sanitize_project_slug(project_id, "proj-2025-venture");
+    if clean_id == "proj-2025-venture" || clean_id == "default" {
+        primary_root.to_path_buf()
+    } else {
+        primary_root
+            .join(".keystave")
+            .join("projects")
+            .join(&clean_id)
+    }
+}
+
+pub fn resolve_vault_project_id(primary_root: &Path, vault_root: &Path) -> String {
+    let canon_primary =
+        fs::canonicalize(primary_root).unwrap_or_else(|_| primary_root.to_path_buf());
+    let canon_vault = fs::canonicalize(vault_root).unwrap_or_else(|_| vault_root.to_path_buf());
+    if canon_primary == canon_vault {
+        return "proj-2025-venture".to_string();
+    }
+    vault_root
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(|s| sanitize_project_slug(s, "proj-2025-venture"))
+        .unwrap_or_else(|| "proj-2025-venture".to_string())
+}
+
+pub fn read_workspace_mcp_tray_config(
+    primary_root: &Path,
+) -> (String, Option<String>, String, bool) {
+    let cfg_path = primary_root.join(".keystave").join("tray-config.json");
+    if let Ok(raw) = fs::read_to_string(&cfg_path) {
+        if let Ok(val) = serde_json::from_str::<Value>(&raw) {
+            let scope = val
+                .get("mcp_project_scope")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .unwrap_or("all")
+                .to_string();
+            let active_project_id = val
+                .get("active_project_id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty() && *s != "all")
+                .map(String::from);
+            let icon_mode = val
+                .get("tray_icon_status_mode")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim())
+                .filter(|s| {
+                    matches!(
+                        *s,
+                        "none" | "mode" | "mcp_calls" | "stale_nodes" | "project"
+                    )
+                })
+                .unwrap_or("none")
+                .to_string();
+            let menu_status = val
+                .get("tray_menu_show_status")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            return (scope, active_project_id, icon_mode, menu_status);
+        }
+    }
+    ("all".to_string(), None, "none".to_string(), false)
+}
+
+pub fn write_workspace_mcp_tray_config(
+    primary_root: &Path,
+    mcp_project_scope: &str,
+    active_project_id: Option<&str>,
+    tray_icon_status_mode: &str,
+    tray_menu_show_status: bool,
+) -> Result<()> {
+    let ks_dir = primary_root.join(".keystave");
+    fs::create_dir_all(&ks_dir)?;
+    let (_, prev_active, _, _) = read_workspace_mcp_tray_config(primary_root);
+    let effective_active = active_project_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "all")
+        .map(String::from)
+        .or(prev_active)
+        .unwrap_or_else(|| "proj-2025-venture".to_string());
+    let payload = json!({
+        "mcp_project_scope": mcp_project_scope,
+        "active_project_id": effective_active,
+        "tray_icon_status_mode": tray_icon_status_mode,
+        "tray_menu_show_status": tray_menu_show_status,
+    });
+    fs::write(
+        ks_dir.join("tray-config.json"),
+        serde_json::to_string_pretty(&payload)?,
+    )?;
+    Ok(())
+}
+
+pub fn update_workspace_active_project_id(
+    primary_root: &Path,
+    active_project_id: &str,
+) -> Result<()> {
+    let (scope, _, icon_mode, menu_status) = read_workspace_mcp_tray_config(primary_root);
+    write_workspace_mcp_tray_config(
+        primary_root,
+        &scope,
+        Some(active_project_id),
+        &icon_mode,
+        menu_status,
+    )
+}
+
+fn recall_across_projects(
+    primary_root: &Path,
+    req: &RecallRequest,
+    requested_project_ids: &[String],
+) -> Result<RecallResponse> {
+    let all_projects = list_workspace_projects(primary_root);
+    let filter_all = requested_project_ids.is_empty()
+        || requested_project_ids.iter().any(|p| p == "all" || p == "*");
+    let target_projects: Vec<ProjectSummary> = if filter_all {
+        all_projects
+    } else {
+        let mut selected = Vec::new();
+        for req_pid in requested_project_ids {
+            let clean = sanitize_project_slug(req_pid, "proj-2025-venture");
+            if let Some(found) = all_projects
+                .iter()
+                .find(|p| p.project_id == *req_pid || p.project_id == clean)
+            {
+                if !selected
+                    .iter()
+                    .any(|p: &ProjectSummary| p.project_id == found.project_id)
+                {
+                    selected.push(found.clone());
+                }
+            } else {
+                let available: Vec<String> =
+                    all_projects.iter().map(|p| p.project_id.clone()).collect();
+                anyhow::bail!(
+                    "Unknown project_id `{req_pid}`. Available projects: {}",
+                    available.join(", ")
+                );
+            }
+        }
+        selected
+    };
+
+    let mut searched_projects = Vec::new();
+    let mut matched_principles = Vec::new();
+    let mut entity_trajectories: BTreeMap<String, Vec<crate::EntityTrajectoryPoint>> =
+        BTreeMap::new();
+    let mut nodes = Vec::new();
+    let mut edges = Vec::new();
+    let mut related_cases = Vec::new();
+
+    for proj in target_projects {
+        let proj_root = resolve_project_vault_root(primary_root, &proj.project_id);
+        let Ok(mut proj_vault) = Vault::open(&proj_root) else {
+            continue;
+        };
+        let _ = proj_vault.sync_all();
+        let Ok(mut sub) = proj_vault.recall(req) else {
+            continue;
+        };
+        let pid = proj.project_id.clone();
+        searched_projects.push(pid.clone());
+        for p in &mut sub.matched_principles {
+            p.project_id = Some(pid.clone());
+        }
+        matched_principles.extend(sub.matched_principles);
+
+        for n in &mut sub.nodes {
+            n.project_id = Some(pid.clone());
+        }
+        nodes.extend(sub.nodes);
+
+        for e in &mut sub.edges {
+            e.project_id = Some(pid.clone());
+        }
+        edges.extend(sub.edges);
+
+        for c in &mut sub.related_cases {
+            c.project_id = Some(pid.clone());
+        }
+        related_cases.extend(sub.related_cases);
+
+        for (ent, mut pts) in sub.entity_trajectories {
+            for pt in &mut pts {
+                pt.project_id = Some(pid.clone());
+            }
+            entity_trajectories.entry(ent).or_default().extend(pts);
+        }
+    }
+
+    for pts in entity_trajectories.values_mut() {
+        pts.sort_by(|a, b| {
+            (
+                a.event_time.is_none(),
+                &a.event_time,
+                &a.project_id,
+                &a.case_id,
+                &a.node_id,
+            )
+                .cmp(&(
+                    b.event_time.is_none(),
+                    &b.event_time,
+                    &b.project_id,
+                    &b.case_id,
+                    &b.node_id,
+                ))
+        });
+    }
+
+    Ok(RecallResponse {
+        project_id: Some("all".to_string()),
+        searched_projects,
+        matched_principles,
+        entity_trajectories,
+        nodes,
+        edges,
+        related_cases,
+    })
+}
+
+fn execute_single_vault_tool(
     vault: &mut Vault,
     tool_name: &str,
     args: Value,
-    channel: &str,
+    effective_channel: &str,
+    project_context: Option<(String, String, Vec<ProjectSummary>)>,
 ) -> Result<Value> {
-    // Opportunistically refresh any modified .md files on disk (`<1ms` hash check)
     vault.sync_all()?;
-
-    let effective_channel = if channel.trim().is_empty() {
-        "mcp"
-    } else {
-        channel.trim()
-    };
-
     match tool_name {
         "keystave_recall" => {
             let req: RecallRequest = serde_json::from_value(args)?;
-            let res = vault.recall(&req)?;
+            let mut res = vault.recall(&req)?;
+            if let Some((_, ref active_pid, _)) = project_context {
+                res.project_id = Some(active_pid.clone());
+                res.searched_projects = vec![active_pid.clone()];
+            }
             Ok(serde_json::to_value(res)?)
         }
         "keystave_upsert" => {
@@ -435,11 +791,154 @@ pub fn dispatch_tool_call_with_channel(
             Ok(serde_json::to_value(res)?)
         }
         "keystave_overview" => {
-            let res = vault.overview()?;
+            let mut res = vault.overview()?;
+            if let Some((scope, active_pid, available_projects)) = project_context {
+                res.mcp_project_scope = Some(scope);
+                res.active_project_id = Some(active_pid);
+                res.available_projects = available_projects;
+            }
             Ok(serde_json::to_value(res)?)
         }
         _ => anyhow::bail!("Unknown MCP tool: {tool_name}"),
     }
+}
+
+pub fn dispatch_tool_call(vault: &mut Vault, tool_name: &str, args: Value) -> Result<Value> {
+    dispatch_tool_call_with_channel(vault, tool_name, args, "mcp")
+}
+
+pub fn dispatch_tool_call_with_channel(
+    vault: &mut Vault,
+    tool_name: &str,
+    args: Value,
+    channel: &str,
+) -> Result<Value> {
+    let effective_channel = if channel.trim().is_empty() {
+        "mcp"
+    } else {
+        channel.trim()
+    };
+
+    // Built-in assistant runs strictly against the active project's Vault passed by the host.
+    if effective_channel == "agent" {
+        return execute_single_vault_tool(vault, tool_name, args, effective_channel, None);
+    }
+
+    let primary_root = resolve_workspace_primary_root(vault.root());
+    let (mcp_project_scope, persisted_active_pid, _, _) =
+        read_workspace_mcp_tray_config(&primary_root);
+    let mut current_active_pid = if mcp_project_scope != "all" {
+        mcp_project_scope.clone()
+    } else if let Some(pid) = persisted_active_pid.filter(|pid| {
+        resolve_project_vault_root(&primary_root, pid)
+            .join(".keystave")
+            .exists()
+    }) {
+        pid
+    } else {
+        resolve_vault_project_id(&primary_root, vault.root())
+    };
+
+    let arg_project_id = args
+        .get("project_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let arg_project_ids: Vec<String> = args
+        .get("project_ids")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default();
+    let arg_cross_project = args
+        .get("cross_project")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let arg_switch_project = args.get("switch_project").and_then(Value::as_bool);
+
+    // Cross-project recall when scope is 'all' and requested via `project_id: "all" | "*"`,
+    // `cross_project: true`, or `project_ids: [...]`.
+    if tool_name == "keystave_recall"
+        && mcp_project_scope == "all"
+        && (arg_cross_project
+            || !arg_project_ids.is_empty()
+            || matches!(arg_project_id.as_deref(), Some("all" | "*")))
+    {
+        let req: RecallRequest = serde_json::from_value(args)?;
+        let res = recall_across_projects(&primary_root, &req, &arg_project_ids)?;
+        return Ok(serde_json::to_value(res)?);
+    }
+
+    let target_pid = if mcp_project_scope != "all" {
+        mcp_project_scope.clone()
+    } else if let Some(req_pid) = arg_project_id
+        .as_deref()
+        .filter(|p| *p != "all" && *p != "*")
+    {
+        let clean_pid = sanitize_project_slug(req_pid, "proj-2025-venture");
+        let candidate_root = resolve_project_vault_root(&primary_root, &clean_pid);
+        if !candidate_root.join(".keystave").exists() {
+            let available: Vec<String> = list_workspace_projects(&primary_root)
+                .into_iter()
+                .map(|p| p.project_id)
+                .collect();
+            anyhow::bail!(
+                "Unknown project_id `{req_pid}`. Available projects: {}",
+                available.join(", ")
+            );
+        }
+        if arg_switch_project != Some(false) {
+            let _ = update_workspace_active_project_id(&primary_root, &clean_pid);
+            current_active_pid = clean_pid.clone();
+        }
+        clean_pid
+    } else {
+        current_active_pid.clone()
+    };
+
+    let target_root = resolve_project_vault_root(&primary_root, &target_pid);
+    let canon_target = fs::canonicalize(&target_root).unwrap_or_else(|_| target_root.clone());
+    let canon_current =
+        fs::canonicalize(vault.root()).unwrap_or_else(|_| vault.root().to_path_buf());
+
+    let visible_projects = if tool_name == "keystave_overview" {
+        let all_projects = list_workspace_projects(&primary_root);
+        if mcp_project_scope == "all" {
+            all_projects
+        } else {
+            all_projects
+                .into_iter()
+                .filter(|p| p.project_id == mcp_project_scope)
+                .collect()
+        }
+    } else {
+        Vec::new()
+    };
+
+    let project_context = Some((mcp_project_scope, current_active_pid, visible_projects));
+
+    if canon_current != canon_target && target_root.join(".keystave").exists() {
+        if arg_switch_project == Some(false) {
+            let mut temp_vault = Vault::open(&target_root)?;
+            return execute_single_vault_tool(
+                &mut temp_vault,
+                tool_name,
+                args,
+                effective_channel,
+                project_context,
+            );
+        }
+        *vault = Vault::open(&target_root)?;
+    }
+
+    execute_single_vault_tool(vault, tool_name, args, effective_channel, project_context)
 }
 
 pub fn mcp_tool_definitions() -> Value {
@@ -447,12 +946,15 @@ pub fn mcp_tool_definitions() -> Value {
         {
             "name": "keystave_recall",
             "title": "Recall vault context",
-            "description": "High-SNR bi-temporal context recall across cases, @entity trajectories, causal edges, and principles.",
+            "description": "High-SNR bi-temporal context recall across cases, @entity trajectories, causal edges, and principles. Supports single-project recall as well as cross-project recall (via project_id: 'all', cross_project: true, or project_ids: [...]).",
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "project_id": { "type": "string", "description": "Optional target project ID when MCP project scope is 'all' (defaults to active or pinned project)" },
+                    "project_id": { "type": "string", "description": "Optional target project ID when MCP project scope is 'all' (defaults to active or pinned project; pass 'all' or '*' to recall across all projects)" },
+                    "project_ids": { "type": "array", "items": { "type": "string" }, "description": "Optional list of project IDs to recall across multiple projects simultaneously when MCP project scope is 'all'" },
+                    "cross_project": { "type": "boolean", "default": false, "description": "Set true to search across all projects in the workspace simultaneously when MCP project scope is 'all'" },
+                    "switch_project": { "type": "boolean", "description": "When a specific project_id is provided, whether to also switch the active default project to it (defaults to true; set false for a one-off read without switching)" },
                     "query": { "type": "string", "description": "Search keywords or topic phrase (FTS5 + substring match)" },
                     "entities": { "type": "array", "items": { "type": "string" }, "description": "Optional @entity names to recall cross-case trajectories, e.g. ['老张', 'W女士']" },
                     "case_ids": { "type": "array", "items": { "type": "string" }, "description": "Optional filter by case IDs" },
@@ -473,6 +975,7 @@ pub fn mcp_tool_definitions() -> Value {
                 "required": ["case_id", "nodes"],
                 "properties": {
                     "project_id": { "type": "string", "description": "Optional target project ID when MCP project scope is 'all' (defaults to active or pinned project)" },
+                    "switch_project": { "type": "boolean", "description": "When project_id is provided, whether to switch the workspace's active default project to it (defaults to true; set false to write without switching)" },
                     "case_id": { "type": "string", "description": "Target case ID (creates cases/<case_id>.md if missing)" },
                     "case_meta": {
                         "type": "object",
@@ -521,6 +1024,7 @@ pub fn mcp_tool_definitions() -> Value {
                 "required": ["case_id", "target_node_id"],
                 "properties": {
                     "project_id": { "type": "string", "description": "Optional target project ID when MCP project scope is 'all' (defaults to active or pinned project)" },
+                    "switch_project": { "type": "boolean", "description": "When project_id is provided, whether to switch the workspace's active default project to it (defaults to true; set false to falsify without switching)" },
                     "case_id": { "type": "string" },
                     "branch_id": { "type": "string", "default": "main" },
                     "target_node_id": { "type": "string", "description": "ID of the node being falsified (e.g. #n-301)" },
@@ -539,6 +1043,7 @@ pub fn mcp_tool_definitions() -> Value {
                 "required": ["branch_id", "pivot_node_id", "case_id", "title"],
                 "properties": {
                     "project_id": { "type": "string", "description": "Optional target project ID when MCP project scope is 'all' (defaults to active or pinned project)" },
+                    "switch_project": { "type": "boolean", "description": "When project_id is provided, whether to switch the workspace's active default project to it (defaults to true; set false to branch without switching)" },
                     "branch_id": { "type": "string", "description": "Branch slug, e.g. 'what-if/accept-offer'" },
                     "parent_branch_id": { "type": "string", "default": "main" },
                     "pivot_node_id": { "type": "string" },
@@ -553,11 +1058,12 @@ pub fn mcp_tool_definitions() -> Value {
             "name": "keystave_overview",
             "title": "Vault overview",
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
-            "description": "Return global Vault overview including available projects (when scope is 'all'), cases, tracks, top @entities, active/falsified/stale node counts, and recent mutations.",
+            "description": "Return global Vault overview including available projects (when scope is 'all'), active_project_id, mcp_project_scope, cases, tracks, top @entities, active/falsified/stale node counts, and recent mutations. Pass project_id (and optional switch_project) to inspect or switch the active project.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "project_id": { "type": "string", "description": "Optional target project ID when MCP project scope is 'all'" }
+                    "project_id": { "type": "string", "description": "Optional target project ID to inspect or switch to when MCP project scope is 'all'" },
+                    "switch_project": { "type": "boolean", "description": "When project_id is provided, whether to switch the workspace's active default project to it (defaults to true; set false to inspect without switching)" }
                 }
             }
         }

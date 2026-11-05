@@ -1,12 +1,42 @@
 // System tray and lightweight-mode UI sync and interactions.
-import type { TrayIconStatusMode } from "../../types.ts";
+import type { SystemTrayStatusSnapshot, TrayIconStatusMode } from "../../types.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { setActiveSettingsTab } from "../settings/settingsModal.ts";
 import { refreshAllCustomSelects } from "../toolbar/customSelect.ts";
-import { isLightweightMcpMode, stepSystemTrayRuntimeState } from "./trayModel.ts";
+import {
+  buildMcpClientSnippet,
+  isLightweightMcpMode,
+  resolveMcpWorkspaceVaultPath,
+  stepSystemTrayRuntimeState,
+} from "./trayModel.ts";
+
+export function syncMcpConnectionSnippetsDom(
+  snap?: { system_tray?: Partial<SystemTrayStatusSnapshot> | null } | null,
+) {
+  const vaultPath = resolveMcpWorkspaceVaultPath(snap);
+  const kinds = ["prompt", "claude_code", "cursor", "dsh", "opencode", "codex", "pi"] as const;
+  for (const kind of kinds) {
+    const snippet = buildMcpClientSnippet(kind, vaultPath);
+    const hijackCode = document.querySelector<HTMLElement>(
+      `#agent-byok-hijack-view [data-tool-panel="${kind}"] .ap-hijack-mcp-cmd`,
+    );
+    if (hijackCode) {
+      hijackCode.textContent = snippet;
+    }
+    const settingsBtn = document.querySelector<HTMLElement>(
+      `#settings-mcp-connect-group [data-copy-mcp="${kind}"]`,
+    );
+    const settingsCode = settingsBtn
+      ?.closest(".ks-mcp-row")
+      ?.querySelector<HTMLElement>(".ks-mcp-code");
+    if (settingsCode) {
+      settingsCode.textContent = snippet;
+    }
+  }
+}
 
 export function syncSystemTrayAndLightweightUi() {
   if (!wb.SNAP) return;
@@ -189,6 +219,7 @@ export function syncSystemTrayAndLightweightUi() {
   if (lwStdioCode) {
     lwStdioCode.textContent = stdioCmd;
   }
+  syncMcpConnectionSnippetsDom(wb.SNAP);
 }
 
 export function initSystemTrayAndLightweightInteractions() {

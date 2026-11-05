@@ -61,8 +61,21 @@ impl Default for RecallRequest {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectSummary {
+    pub project_id: String,
+    pub name: String,
+    pub mode: String,
+    pub description: String,
+    pub case_count: usize,
+    pub node_count: usize,
+    pub edge_count: usize,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MatchedPrinciple {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     pub id: String,
     pub title: String,
     pub content: String,
@@ -72,6 +85,8 @@ pub struct MatchedPrinciple {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecalledNode {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     pub id: String,
     pub case_id: String,
     pub branch_id: String,
@@ -90,6 +105,8 @@ pub struct RecalledNode {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecalledEdge {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     pub source_id: String,
     pub target_id: String,
     pub polarity: String,
@@ -98,6 +115,8 @@ pub struct RecalledEdge {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntityTrajectoryPoint {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     pub case_id: String,
     pub node_id: String,
     pub node_type: String,
@@ -110,6 +129,8 @@ pub struct EntityTrajectoryPoint {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RelatedCaseSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     pub case_id: String,
     pub title: String,
     pub track: String,
@@ -120,6 +141,10 @@ pub struct RelatedCaseSummary {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RecallResponse {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub searched_projects: Vec<String>,
     pub matched_principles: Vec<MatchedPrinciple>,
     pub entity_trajectories: BTreeMap<String, Vec<EntityTrajectoryPoint>>,
     pub nodes: Vec<RecalledNode>,
@@ -218,6 +243,12 @@ pub struct OverviewResponse {
     #[serde(default)]
     pub what_if_details: Vec<WhatIfBranchDetail>,
     pub recent_mutations: Vec<MutationRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mcp_project_scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub available_projects: Vec<ProjectSummary>,
 }
 
 pub struct GraphDb {
@@ -883,6 +914,7 @@ impl GraphDb {
                 };
                 seed_node_ids.insert(node_id.clone());
                 points.push(EntityTrajectoryPoint {
+                    project_id: None,
                     case_id,
                     node_id,
                     node_type,
@@ -1109,6 +1141,7 @@ impl GraphDb {
                 touched_case_ids.insert(case_id.clone());
 
                 recalled_nodes.push(RecalledNode {
+                    project_id: None,
                     id,
                     case_id,
                     branch_id: b_id,
@@ -1163,6 +1196,7 @@ impl GraphDb {
         for src_id in &visible_node_ids {
             let rows = edge_stmt.query_map(params![branch_id, src_id], |r| {
                 Ok(RecalledEdge {
+                    project_id: None,
                     source_id: r.get(0)?,
                     target_id: r.get(1)?,
                     polarity: r.get(2)?,
@@ -1191,6 +1225,7 @@ impl GraphDb {
                         let tags_str: String = row.get(3)?;
                         let tags: Vec<String> = serde_json::from_str(&tags_str).unwrap_or_default();
                         Ok(RelatedCaseSummary {
+                            project_id: None,
                             case_id: row.get(0)?,
                             title: row.get(1)?,
                             track: row.get(2)?,
@@ -1222,6 +1257,7 @@ impl GraphDb {
                 let tags_str: String = row.get(3)?;
                 let df_str: String = row.get(4)?;
                 Ok(MatchedPrinciple {
+                    project_id: None,
                     id: row.get(0)?,
                     title: row.get(1)?,
                     content: row.get(2)?,
@@ -1268,6 +1304,8 @@ impl GraphDb {
         }
 
         Ok(RecallResponse {
+            project_id: None,
+            searched_projects: Vec::new(),
             matched_principles,
             entity_trajectories,
             nodes: recalled_nodes,
@@ -1600,6 +1638,7 @@ impl GraphDb {
             .query_map([], |row| {
                 let tags_str: String = row.get(3)?;
                 Ok(RelatedCaseSummary {
+                    project_id: None,
                     case_id: row.get(0)?,
                     title: row.get(1)?,
                     track: row.get(2)?,
@@ -1710,6 +1749,9 @@ impl GraphDb {
             branches,
             what_if_details,
             recent_mutations,
+            mcp_project_scope: None,
+            active_project_id: None,
+            available_projects: Vec::new(),
         })
     }
 

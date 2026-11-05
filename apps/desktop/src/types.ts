@@ -90,6 +90,7 @@ export interface SystemTrayStatusSnapshot {
   tray_menu_show_status?: boolean;
   gpu_rendering_suspended: boolean;
   builtin_mcp_active: boolean;
+  mcp_vault_path?: string;
   builtin_mcp_stdio_cmd: string;
   builtin_mcp_http_endpoint: string;
   mcp_call_count: number;

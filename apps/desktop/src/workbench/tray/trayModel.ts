@@ -146,3 +146,55 @@ export function stepSystemTrayRuntimeState(
 export function isLightweightMcpMode(state: SystemTrayRuntimeUiState): boolean {
   return state.runtimeMode === "headless_mcp";
 }
+
+/**
+ * Resolves the top-level workspace Vault path for MCP client configs from the current HUD snapshot.
+ * Connecting once to the primary workspace root grants access to all projects hosted under it.
+ */
+export function resolveMcpWorkspaceVaultPath(
+  snap?: { system_tray?: Partial<SystemTrayStatusSnapshot> | null } | null,
+): string {
+  const explicit = snap?.system_tray?.mcp_vault_path?.trim();
+  if (explicit) {
+    return explicit;
+  }
+  const cmd = snap?.system_tray?.builtin_mcp_stdio_cmd?.trim() ?? "";
+  const quotedMatch = cmd.match(/--vault\s+"([^"]+)"/);
+  if (quotedMatch?.[1]?.trim()) {
+    return quotedMatch[1].trim();
+  }
+  const bareMatch = cmd.match(/--vault\s+(\S+)/);
+  if (bareMatch?.[1]?.trim()) {
+    return bareMatch[1].trim();
+  }
+  return "./my-vault";
+}
+
+function formatShellVaultArg(vaultPath: string): string {
+  const clean = vaultPath.trim() || "./my-vault";
+  return /\s/.test(clean) ? `"${clean.replace(/"/g, '\\"')}"` : clean;
+}
+
+/**
+ * Builds the 1-click MCP integration snippet or prompt for a given client and workspace Vault path.
+ */
+export function buildMcpClientSnippet(kind: string, vaultPath = "./my-vault"): string {
+  const cleanPath = vaultPath.trim() || "./my-vault";
+  const shellArg = formatShellVaultArg(cleanPath);
+  switch (kind) {
+    case "prompt":
+      return `请将当前项目接入 Keystave MCP（命令：ks mcp --vault ${shellArg}），并调用 keystave_overview 读取项目概况。`;
+    case "cursor":
+    case "pi":
+      return `{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", ${JSON.stringify(cleanPath)}] } } }`;
+    case "codex":
+      return `codex --mcp "ks mcp --vault ${cleanPath.replace(/"/g, '\\"')}"`;
+    case "dsh":
+      return `dsh mcp add keystave -- ks mcp --vault ${shellArg}`;
+    case "opencode":
+      return `opencode mcp add keystave -- ks mcp --vault ${shellArg}`;
+    case "claude_code":
+    default:
+      return `claude mcp add keystave -- ks mcp --vault ${shellArg}`;
+  }
+}

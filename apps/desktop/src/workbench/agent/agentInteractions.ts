@@ -42,8 +42,11 @@ import { renderAgentActivity, renderAgentIntentHint, renderAgentPanel } from "./
 import { piAgentRuntime } from "./agentRuntime.ts";
 import { setAgentSubView, triggerSimulatedExternalAgent } from "./agentSkills.ts";
 import type { AgentPanelSubView } from "./agentTypes.ts";
+import { buildMcpClientSnippet, resolveMcpWorkspaceVaultPath } from "../tray/trayModel.ts";
 
-export const KEYSTAVE_VAULT_PROMPT = `请将当前项目接入 Keystave MCP（命令：ks mcp --vault ./my-vault），并调用 keystave_overview 读取项目概况。`;
+export { buildMcpClientSnippet, resolveMcpWorkspaceVaultPath };
+
+export const KEYSTAVE_VAULT_PROMPT = buildMcpClientSnippet("prompt", "./my-vault");
 
 export function initAgentPanelInteractions() {
   const drawerViewSegEl =
@@ -606,23 +609,7 @@ export function initAgentPanelInteractions() {
   document.querySelectorAll<HTMLElement>("[data-copy-mcp]").forEach((btn) => {
     btn.onclick = async () => {
       const kind = btn.dataset.copyMcp ?? "prompt";
-      let snippet = "";
-      if (kind === "prompt") {
-        const promptEl =
-          document.getElementById("ap-hijack-prompt-snippet") ||
-          document.getElementById("settings-mcp-prompt-snippet");
-        snippet = promptEl?.textContent?.trim() ?? KEYSTAVE_VAULT_PROMPT;
-      } else if (kind === "cursor" || kind === "pi") {
-        snippet = `{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }`;
-      } else if (kind === "codex") {
-        snippet = `codex --mcp "ks mcp --vault ./my-vault"`;
-      } else if (kind === "dsh") {
-        snippet = `dsh mcp add keystave -- ks mcp --vault ./my-vault`;
-      } else if (kind === "opencode") {
-        snippet = `opencode mcp add keystave -- ks mcp --vault ./my-vault`;
-      } else {
-        snippet = `claude mcp add keystave -- ks mcp --vault ./my-vault`;
-      }
+      const snippet = buildMcpClientSnippet(kind, resolveMcpWorkspaceVaultPath(wb.SNAP));
       try {
         await navigator.clipboard?.writeText(snippet);
       } catch {

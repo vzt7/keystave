@@ -53,7 +53,11 @@ import {
   reconcileByokModelsWithRemote,
   resolveByokApiKeyPlaceholder,
 } from "./workbench/settings/byokModel.ts";
-import { isLightweightMcpMode } from "./workbench/tray/trayModel.ts";
+import {
+  buildMcpClientSnippet,
+  isLightweightMcpMode,
+  resolveMcpWorkspaceVaultPath,
+} from "./workbench/tray/trayModel.ts";
 import { KEYSTAVE_VAULT_PROMPT } from "./workbench/agent/agentInteractions.ts";
 
 // The HUD markup and modular CSS Tauri serves. Markup tests assert against `index.html` directly;
@@ -7562,6 +7566,33 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   assert.ok(KEYSTAVE_VAULT_PROMPT.includes("keystave_overview"));
   assert.ok(!KEYSTAVE_VAULT_PROMPT.includes("AGENTS.md"));
   assert.ok(!KEYSTAVE_VAULT_PROMPT.includes("\n"));
+
+  // 5b. Dynamic workspace vault path resolution & MCP client snippet builder
+  assert.equal(resolveMcpWorkspaceVaultPath(null), "./my-vault");
+  assert.equal(
+    resolveMcpWorkspaceVaultPath({
+      system_tray: { mcp_vault_path: "/Users/alice/KeystaveVault" },
+    } as never),
+    "/Users/alice/KeystaveVault",
+  );
+  assert.ok(
+    buildMcpClientSnippet("prompt", "/Users/alice/KeystaveVault").includes(
+      "ks mcp --vault /Users/alice/KeystaveVault",
+    ),
+  );
+  assert.equal(
+    buildMcpClientSnippet("claude_code", "/Users/alice/My Vault"),
+    'claude mcp add keystave -- ks mcp --vault "/Users/alice/My Vault"',
+  );
+  assert.ok(
+    buildMcpClientSnippet("cursor", "/Users/alice/KeystaveVault").includes(
+      '"/Users/alice/KeystaveVault"',
+    ),
+  );
+  assert.equal(
+    buildMcpClientSnippet("codex", "/Users/alice/KeystaveVault"),
+    'codex --mcp "ks mcp --vault /Users/alice/KeystaveVault"',
+  );
 
   // 6. Generous lateral spacing, equal-height cmd row, faded tabs border, and smooth tab active transition
   assert.ok(WORKBENCH_CSS.includes("padding: 28px clamp(24px, 5.5vw, 40px) 36px"));

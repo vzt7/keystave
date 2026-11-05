@@ -417,7 +417,9 @@ export {
   VIEW_PRESET_CYCLE_ORDER,
 } from "./workbench/toolbar/viewControls.ts";
 export {
+  buildMcpClientSnippet,
   createInitialSystemTrayRuntimeState,
+  resolveMcpWorkspaceVaultPath,
   stepSystemTrayRuntimeState,
   type SystemTrayRuntimeAction,
   type SystemTrayRuntimeUiState,

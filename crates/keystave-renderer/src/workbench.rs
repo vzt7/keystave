@@ -4,11 +4,15 @@ use std::path::Path;
 use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
+pub use keystave_core::ProjectSummary;
 use keystave_core::{
     delete_vault_theme, dispatch_tool_call_with_channel, handle_rpc_value_with_options,
-    rename_vault_theme, save_vault_theme, themes_dir_signature, BranchWhatIfRequest,
-    CanvasThemeCatalog, CanvasThemeDraft, CanvasThemeName, InvalidateRequest, McpCallOptions,
-    McpPermission, OverviewResponse, RouterSection, SceneLayout, StructurerRouter, UndoResponse,
+    list_workspace_projects, read_project_summary, read_workspace_mcp_tray_config,
+    rename_vault_theme, resolve_project_vault_root, resolve_vault_project_id,
+    resolve_workspace_primary_root, sanitize_project_slug as sanitize_slug, save_vault_theme,
+    themes_dir_signature, write_workspace_mcp_tray_config, BranchWhatIfRequest, CanvasThemeCatalog,
+    CanvasThemeDraft, CanvasThemeName, InvalidateRequest, McpCallOptions, McpPermission,
+    OverviewResponse, RouterSection, SceneLayout, StructurerRouter, UndoResponse,
     UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension, DEFAULT_CANVAS_THEME_ID,
 };
 use serde::{Deserialize, Serialize};
@@ -54,17 +58,6 @@ pub struct VaultFileEntry {
     pub id: String,
     pub title: String,
     pub kind: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ProjectSummary {
-    pub project_id: String,
-    pub name: String,
-    pub mode: String,
-    pub description: String,
-    pub case_count: usize,
-    pub node_count: usize,
-    pub edge_count: usize,
 }
 
 /// Redacted view of a `[router]` section for the HUD snapshot: the API key itself never leaves
@@ -195,6 +188,8 @@ pub struct SystemTrayStatusSnapshot {
     pub tray_menu_show_status: bool,
     pub gpu_rendering_suspended: bool,
     pub builtin_mcp_active: bool,
+    #[serde(default)]
+    pub mcp_vault_path: String,
     pub builtin_mcp_stdio_cmd: String,
     pub builtin_mcp_http_endpoint: String,
     pub mcp_call_count: usize,
@@ -279,7 +274,7 @@ pub struct WorkbenchController {
 
 impl WorkbenchController {
     pub fn new(mut vault: Vault, width: u32, height: u32) -> Result<Self> {
-        let primary_root = vault.root().to_path_buf();
+        let primary_root = resolve_workspace_primary_root(vault.root());
         let mut renderer = KeystaveWgpuRenderer::new_offscreen(width, height)?;
         let canvas_themes_signature = themes_dir_signature(&primary_root);
         let canvas_themes = CanvasThemeCatalog::load(&primary_root);
@@ -296,8 +291,8 @@ impl WorkbenchController {
             .map(|f| f.rel_path.clone())
             .unwrap_or_else(|| "cases/2025-w-partnership.md".to_string());
 
-        let (persisted_scope, persisted_icon_mode, persisted_menu_status) =
-            read_tray_config_json(&primary_root);
+        let (persisted_scope, _, persisted_icon_mode, persisted_menu_status) =
+            read_workspace_mcp_tray_config(&primary_root);
 
         Ok(Self {
             agent_permission: Vault::read_agent_permission_from_root(&primary_root).to_string(),
@@ -819,14 +814,7 @@ impl WorkbenchController {
     /// IPC 11: Switches the active Project in the workspace and reloads its multi-document Vault and SceneLayout.
     pub fn switch_project(&mut self, project_id: &str) -> Result<WorkbenchHudSnapshot> {
         let clean_id = sanitize_slug(project_id, "proj-2025-venture");
-        let target_root = if clean_id == "proj-2025-venture" || clean_id == "default" {
-            self.primary_root.clone()
-        } else {
-            self.primary_root
-                .join(".keystave")
-                .join("projects")
-                .join(&clean_id)
-        };
+        let target_root = resolve_project_vault_root(&self.primary_root, &clean_id);
 
         let mut next_vault = if target_root.join(".keystave").exists() {
             Vault::open(&target_root)?
@@ -847,6 +835,13 @@ impl WorkbenchController {
         self.active_file_path = default_file;
         self.renderer.set_scrubber_timestamp(None);
         self.renderer.set_highlighted_entity(None);
+        let _ = write_workspace_mcp_tray_config(
+            &self.primary_root,
+            &self.mcp_project_scope,
+            Some(&self.active_project_id),
+            &self.tray_icon_status_mode,
+            self.tray_menu_show_status,
+        );
         self.snapshot_state()
     }
 
@@ -1766,7 +1761,9 @@ impl WorkbenchController {
     }
 
     pub fn resolve_system_tray_snapshot(&self) -> SystemTrayStatusSnapshot {
-        let vault_path_str = self.vault.root().to_string_lossy();
+        let canon_primary =
+            fs::canonicalize(&self.primary_root).unwrap_or_else(|_| self.primary_root.clone());
+        let vault_path_str = canon_primary.to_string_lossy().to_string();
         let is_headless = self.runtime_mode == AppRuntimeMode::HeadlessMcp;
         SystemTrayStatusSnapshot {
             tray_icon_visible: true,
@@ -1779,6 +1776,7 @@ impl WorkbenchController {
             tray_menu_show_status: self.tray_menu_show_status,
             gpu_rendering_suspended: is_headless,
             builtin_mcp_active: true,
+            mcp_vault_path: vault_path_str.clone(),
             builtin_mcp_stdio_cmd: format!(
                 "keystave-desktop-tauri --mcp --vault \"{vault_path_str}\""
             ),
@@ -1861,9 +1859,10 @@ impl WorkbenchController {
                 let _ = self.switch_project(trimmed);
             }
         }
-        let _ = write_tray_config_json(
+        let _ = write_workspace_mcp_tray_config(
             &self.primary_root,
             &self.mcp_project_scope,
+            Some(&self.active_project_id),
             &self.tray_icon_status_mode,
             self.tray_menu_show_status,
         );
@@ -1899,9 +1898,10 @@ impl WorkbenchController {
                 }
             }
         }
-        let _ = write_tray_config_json(
+        let _ = write_workspace_mcp_tray_config(
             &self.primary_root,
             &self.mcp_project_scope,
+            Some(&self.active_project_id),
             &self.tray_icon_status_mode,
             self.tray_menu_show_status,
         );
@@ -1936,28 +1936,13 @@ impl WorkbenchController {
             method.clone()
         };
 
-        // Route project according to `mcp_project_scope`:
-        // - If `"all"` (default), allow the external Agent to pass `arguments.project_id` to select any project.
-        // - If pinned to a specific `<project_id>`, strictly enforce that project Vault.
-        if self.mcp_project_scope == "all" {
-            if method == "tools/call" {
-                if let Some(requested_pid) = rpc_payload
-                    .get("params")
-                    .and_then(|p| p.get("arguments"))
-                    .and_then(|a| a.get("project_id"))
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.trim())
-                    .filter(|s| !s.is_empty() && *s != "all")
-                {
-                    if requested_pid != self.active_project_id {
-                        let _ = self.switch_project(requested_pid);
-                    }
-                }
-            }
-        } else if self.active_project_id != self.mcp_project_scope {
-            let pinned = self.mcp_project_scope.clone();
-            let _ = self.switch_project(&pinned);
-        }
+        let _ = write_workspace_mcp_tray_config(
+            &self.primary_root,
+            &self.mcp_project_scope,
+            Some(&self.active_project_id),
+            &self.tray_icon_status_mode,
+            self.tray_menu_show_status,
+        );
 
         // One permission for every project (primary root).
         let opts = McpCallOptions {
@@ -1965,45 +1950,18 @@ impl WorkbenchController {
             permission: McpPermission::parse(&self.mcp_permission)
                 .unwrap_or(McpPermission::AllowWrites),
         };
-        let mut resp = handle_rpc_value_with_options(&mut self.vault, &rpc_payload, &opts);
+        let resp = handle_rpc_value_with_options(&mut self.vault, &rpc_payload, &opts);
 
-        // Enrich `keystave_overview` with `mcp_project_scope`, `active_project_id`, and `available_projects`
-        // so Agents can discover all projects when `mcp_project_scope == "all"`, or see only the pinned project.
-        if tool_label == "keystave_overview" {
-            if let Ok(ov) = self.vault.overview() {
-                let all_projects = list_projects_in_workspace(&self.primary_root, &ov);
-                let visible_projects: Vec<ProjectSummary> = if self.mcp_project_scope == "all" {
-                    all_projects
-                } else {
-                    all_projects
-                        .into_iter()
-                        .filter(|p| p.project_id == self.mcp_project_scope)
-                        .collect()
-                };
-                if let Some(result_obj) = resp.result.as_mut().and_then(|v| v.as_object_mut()) {
-                    if let Some(structured) = result_obj.get_mut("structuredContent") {
-                        if let Some(s_obj) = structured.as_object_mut() {
-                            s_obj.insert(
-                                "mcp_project_scope".to_string(),
-                                serde_json::json!(self.mcp_project_scope),
-                            );
-                            s_obj.insert(
-                                "active_project_id".to_string(),
-                                serde_json::json!(self.active_project_id),
-                            );
-                            s_obj.insert(
-                                "available_projects".to_string(),
-                                serde_json::to_value(&visible_projects).unwrap_or_default(),
-                            );
-                        }
-                        let pretty = serde_json::to_string_pretty(structured).unwrap_or_default();
-                        result_obj.insert(
-                            "content".to_string(),
-                            serde_json::json!([{ "type": "text", "text": pretty }]),
-                        );
-                    }
-                }
-            }
+        let vault_pid = resolve_vault_project_id(&self.primary_root, self.vault.root());
+        if vault_pid != self.active_project_id {
+            self.active_project_id = vault_pid;
+            self.active_branch_id = "main".to_string();
+            self.active_file_path = list_markdown_files_in_vault(&self.vault)
+                .first()
+                .map(|f| f.rel_path.clone())
+                .unwrap_or_else(|| "cases/initial-case.md".to_string());
+            self.renderer.set_scrubber_timestamp(None);
+            self.renderer.set_highlighted_entity(None);
         }
 
         self.mcp_call_count += 1;
@@ -2033,6 +1991,31 @@ impl WorkbenchController {
 
     pub fn snapshot_state(&mut self) -> Result<WorkbenchHudSnapshot> {
         self.refresh_canvas_themes();
+        let (_, persisted_active_pid, _, _) = read_workspace_mcp_tray_config(&self.primary_root);
+        if let Some(ext_pid) = persisted_active_pid {
+            if ext_pid != self.active_project_id {
+                let ext_root = resolve_project_vault_root(&self.primary_root, &ext_pid);
+                if ext_root.join(".keystave").exists() {
+                    if let Ok(mut next_vault) = Vault::open(&ext_root) {
+                        let _ = next_vault.sync_all();
+                        if let Ok(next_scene) =
+                            next_vault.compute_layout(self.show_what_if_overlay, true)
+                        {
+                            self.active_project_id = ext_pid;
+                            self.active_file_path = list_markdown_files_in_vault(&next_vault)
+                                .first()
+                                .map(|f| f.rel_path.clone())
+                                .unwrap_or_else(|| "cases/initial-case.md".to_string());
+                            self.vault = next_vault;
+                            self.current_scene = next_scene;
+                            self.active_branch_id = "main".to_string();
+                            self.renderer.set_scrubber_timestamp(None);
+                            self.renderer.set_highlighted_entity(None);
+                        }
+                    }
+                }
+            }
+        }
         if let Ok((c_changed, p_changed)) = self.vault.sync_all() {
             if c_changed > 0 || p_changed > 0 {
                 self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
@@ -2063,7 +2046,7 @@ impl WorkbenchController {
             self.last_rendered_frame = frame.clone();
             frame
         };
-        let projects = list_projects_in_workspace(&self.primary_root, &overview);
+        let projects = list_workspace_projects(&self.primary_root);
         let byok = self.resolve_byok_snapshot();
         let system_tray = self.resolve_system_tray_snapshot();
 
@@ -2092,25 +2075,6 @@ impl WorkbenchController {
     }
 }
 
-fn sanitize_slug(raw: &str, fallback: &str) -> String {
-    let clean: String = raw
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
-                c.to_ascii_lowercase()
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let trimmed = clean.trim_matches('-');
-    if trimmed.is_empty() {
-        fallback.to_string()
-    } else {
-        trimmed.to_string()
-    }
-}
-
 pub fn write_project_meta_json(
     project_root: &Path,
     project_id: &str,
@@ -2131,157 +2095,6 @@ pub fn write_project_meta_json(
         serde_json::to_string_pretty(&meta)?,
     )?;
     Ok(())
-}
-
-fn read_tray_config_json(primary_root: &Path) -> (String, String, bool) {
-    let cfg_path = primary_root.join(".keystave").join("tray-config.json");
-    if let Ok(raw) = fs::read_to_string(&cfg_path) {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-            let scope = val
-                .get("mcp_project_scope")
-                .and_then(|v| v.as_str())
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .unwrap_or("all")
-                .to_string();
-            let icon_mode = val
-                .get("tray_icon_status_mode")
-                .and_then(|v| v.as_str())
-                .map(|s| s.trim())
-                .filter(|s| {
-                    matches!(
-                        *s,
-                        "none" | "mode" | "mcp_calls" | "stale_nodes" | "project"
-                    )
-                })
-                .unwrap_or("none")
-                .to_string();
-            let menu_status = val
-                .get("tray_menu_show_status")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            return (scope, icon_mode, menu_status);
-        }
-    }
-    ("all".to_string(), "none".to_string(), false)
-}
-
-fn write_tray_config_json(
-    primary_root: &Path,
-    mcp_project_scope: &str,
-    tray_icon_status_mode: &str,
-    tray_menu_show_status: bool,
-) -> Result<()> {
-    let ks_dir = primary_root.join(".keystave");
-    fs::create_dir_all(&ks_dir)?;
-    let payload = serde_json::json!({
-        "mcp_project_scope": mcp_project_scope,
-        "tray_icon_status_mode": tray_icon_status_mode,
-        "tray_menu_show_status": tray_menu_show_status,
-    });
-    fs::write(
-        ks_dir.join("tray-config.json"),
-        serde_json::to_string_pretty(&payload)?,
-    )?;
-    Ok(())
-}
-
-fn read_project_summary(
-    project_root: &Path,
-    default_id: &str,
-    default_name: &str,
-) -> ProjectSummary {
-    let meta_path = project_root.join(".keystave").join("project.json");
-    let (project_id, name, mode, description) = if let Ok(raw) = fs::read_to_string(&meta_path) {
-        if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-            (
-                val.get("project_id")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(default_id)
-                    .to_string(),
-                val.get("name")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(default_name)
-                    .to_string(),
-                val.get("mode")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("decision_os")
-                    .to_string(),
-                val.get("description")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("")
-                    .to_string(),
-            )
-        } else {
-            (
-                default_id.to_string(),
-                default_name.to_string(),
-                "decision_os".to_string(),
-                String::new(),
-            )
-        }
-    } else {
-        (
-            default_id.to_string(),
-            default_name.to_string(),
-            "decision_os".to_string(),
-            "双时态结构化案卷与跨文档因果网络".to_string(),
-        )
-    };
-
-    let (case_count, node_count, edge_count) = if let Ok(v) = Vault::open(project_root) {
-        if let Ok(ov) = v.overview() {
-            (
-                ov.total_cases,
-                ov.active_nodes + ov.falsified_nodes + ov.stale_nodes,
-                ov.total_edges,
-            )
-        } else {
-            (1, 0, 0)
-        }
-    } else {
-        (1, 0, 0)
-    };
-
-    ProjectSummary {
-        project_id,
-        name,
-        mode,
-        description,
-        case_count,
-        node_count,
-        edge_count,
-    }
-}
-
-fn list_projects_in_workspace(
-    primary_root: &Path,
-    _active_overview: &OverviewResponse,
-) -> Vec<ProjectSummary> {
-    let mut list = Vec::new();
-    list.push(read_project_summary(
-        primary_root,
-        "proj-2025-venture",
-        "2025 商业尽调与风控复盘",
-    ));
-
-    let sub_dir = primary_root.join(".keystave").join("projects");
-    if let Ok(rd) = fs::read_dir(&sub_dir) {
-        let mut dirs: Vec<_> = rd
-            .filter_map(|e| e.ok().map(|d| d.path()))
-            .filter(|p| p.is_dir() && p.join(".keystave").exists())
-            .collect();
-        dirs.sort();
-        for d in dirs {
-            let folder_name = d
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("project")
-                .to_string();
-            list.push(read_project_summary(&d, &folder_name, &folder_name));
-        }
-    }
-    list
 }
 
 fn validate_safe_rel_path(rel_path: &str) -> Result<()> {

@@ -1139,6 +1139,7 @@ export function createDefaultSystemTraySnapshot(): SystemTrayStatusSnapshot {
     tray_menu_show_status: false,
     gpu_rendering_suspended: false,
     builtin_mcp_active: true,
+    mcp_vault_path: "./my-universe",
     builtin_mcp_stdio_cmd: 'keystave-desktop-tauri --mcp --vault "./my-universe"',
     builtin_mcp_http_endpoint: "http://127.0.0.1:4319/api/mcp",
     mcp_call_count: 1,

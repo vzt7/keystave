@@ -1,9 +1,9 @@
 # Protocols & IPC Specification
 
-## 1. External & Built-in Headless MCP Tools (`ks mcp`, `keystave-desktop-tauri --mcp`, and `POST /api/mcp`)
+## 1. External & Built-in Headless MCP Tools (`keystave mcp`, `keystave-desktop-tauri --mcp`, and `POST /api/mcp`)
 
 Implementation: [`crates/keystave-core/src/mcp.rs`](../../crates/keystave-core/src/mcp.rs), [`crates/ks/src/main.rs`](../../crates/ks/src/main.rs), and [`apps/desktop/src-tauri/src/mcp_http.rs`](../../apps/desktop/src-tauri/src/mcp_http.rs).
-The headless MCP JSON-RPC 2.0 dispatcher lives in `keystave-core` and is shared across the CLI (`ks mcp`) and the desktop host: `keystave-desktop-tauri --mcp` over stdio, `POST /api/mcp` over loopback HTTP (default port `4319`, falling back to the next free port), and `dispatch_builtin_mcp_rpc` over IPC.
+The headless MCP JSON-RPC 2.0 dispatcher lives in `keystave-core` and is shared across the CLI (`keystave mcp`) and the desktop host: `keystave-desktop-tauri --mcp` over stdio, `POST /api/mcp` over loopback HTTP (default port `4319`, falling back to the next free port), and `dispatch_builtin_mcp_rpc` over IPC.
 
 **MCP over HTTP access control** (`POST /api/mcp`, the only TCP route the host serves):
 

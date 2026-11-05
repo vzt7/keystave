@@ -3,7 +3,7 @@ use thiserror::Error;
 
 #[derive(Debug, Error)]
 pub enum KeystaveError {
-    #[error("Vault not initialized at {0}. Run `ks init` first.")]
+    #[error("Vault not initialized at {0}. Run `keystave init` first.")]
     VaultNotInitialized(PathBuf),
 
     #[error("IO error: {0}")]

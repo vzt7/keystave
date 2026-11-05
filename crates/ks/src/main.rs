@@ -8,7 +8,7 @@ use keystave_core::Vault;
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "ks",
+    name = "keystave",
     version,
     about = "Keystave CLI & Bi-Temporal Case Vault MCP Server"
 )]

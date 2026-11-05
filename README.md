@@ -33,10 +33,10 @@ Instead of burying reasoning inside ephemeral chat logs or overwriting past docs
   - Switch across four deterministic layout engines (**Layered Causal DAG**, **Chronological Timeline**, **Radial Hub**, and **Compact Matrix**) and five built-in canvas themes (**Cosmos**, **Sky**, **Metropolis**, **Oasis**, and **Studio**), or define custom themes in `.keystave/themes/*.yml`.
   - Audit graph health with the built-in **Risk Radar** (cascade blast radius, unverified claims, and stale dependencies), edit Markdown live in CodeMirror 6, and inspect or revert any change via the **Mutation Diff & Undo** history.
 - **MCP-First External Agent Integration + Built-in Assistant**:
-  - **External Agents (MCP)**: Connect **Claude Code**, **Cursor**, **Codex CLI**, **OpenCode**, **DSH**, **Pi**, or any MCP 2026-07-28 client over stdio (`ks mcp`) or loopback HTTP (`http://127.0.0.1:4319/api/mcp`). Control external agent writes with configurable permissions (`read_only`, `confirm_writes`, or `allow_writes`).
+  - **External Agents (MCP)**: Connect **Claude Code**, **Cursor**, **Codex CLI**, **OpenCode**, **DSH**, **Pi**, or any MCP 2026-07-28 client over stdio (`keystave mcp`) or loopback HTTP (`http://127.0.0.1:4319/api/mcp`). Control external agent writes with configurable permissions (`read_only`, `confirm_writes`, or `allow_writes`).
   - **Built-in Causal Assistant (Optional BYOK)**: Connect OpenAI, Anthropic, or any OpenAI-compatible local/cloud endpoint (Ollama, LM Studio, etc.). API keys remain strictly in local `.keystave/config.toml` and stream through the native host proxy. The assistant can query the graph, read and edit documents, weave causal nodes, manage What-If branches, and navigate the canvas under four permission levels (`read_only`, `confirm_writes`, `confirm_risky`, `autonomous`).
 - **Local-First Sovereignty & Lightweight Tray Mode**:
-  - Each project lives in an isolated Vault directory. Plain `.md` files are the single source of truth; `.keystave/graph.sqlite` is a derived cache that can be rebuilt from Markdown at any time via `ks rebuild`.
+  - Each project lives in an isolated Vault directory. Plain `.md` files are the single source of truth; `.keystave/graph.sqlite` is a derived cache that can be rebuilt from Markdown at any time via `keystave rebuild`.
   - Close the workbench window or start with `--lightweight` to release the WebView and GPU renderer completely while staying resident in the OS system tray as a near-zero-memory background MCP server.
 
 ---
@@ -120,9 +120,9 @@ cargo run -p ks -- undo --vault ./my-vault
 
 Keystave supports two MCP transports out of the box:
 
-1. **Stdio MCP Server (`ks mcp`)**:
+1. **Stdio MCP Server (`keystave mcp`)**:
    ```bash
-   cargo run -p ks -- mcp --vault ./my-vault
+   keystave mcp
    ```
 2. **Desktop Loopback HTTP (`http://127.0.0.1:4319/api/mcp`)**:
    Running the desktop app (in full or `--lightweight` tray mode) automatically hosts `POST http://127.0.0.1:4319/api/mcp` authenticated via `Authorization: Bearer <token>`, where `<token>` is `[mcp] http_token` in `<vault>/.keystave/config.toml`.

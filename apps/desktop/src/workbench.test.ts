@@ -7563,7 +7563,7 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
 
   // 5. Default prompt is a concise single-line English conversational prompt for the agent to self-connect to MCP (not AGENTS.md)
   assert.ok(KEYSTAVE_VAULT_PROMPT.startsWith("Connect to Keystave MCP"));
-  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("command: ks mcp)"));
+  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("command: keystave mcp)"));
   assert.ok(!KEYSTAVE_VAULT_PROMPT.includes("./my-vault"));
   assert.ok(KEYSTAVE_VAULT_PROMPT.includes("keystave_overview"));
   assert.ok(!KEYSTAVE_VAULT_PROMPT.includes("AGENTS.md"));
@@ -7572,13 +7572,13 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   // 5b. Zero-flag global workspace snippet by default & optional explicit vault path support
   assert.equal(
     buildMcpClientSnippet("claude_code"),
-    "claude mcp add keystave -- ks mcp",
+    "claude mcp add keystave -- keystave mcp",
   );
   assert.equal(
     buildMcpClientSnippet("cursor"),
-    '{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp"] } } }',
+    '{ "mcpServers": { "keystave": { "command": "keystave", "args": ["mcp"] } } }',
   );
-  assert.equal(buildMcpClientSnippet("codex"), 'codex --mcp "ks mcp"');
+  assert.equal(buildMcpClientSnippet("codex"), 'codex --mcp "keystave mcp"');
   assert.equal(resolveMcpWorkspaceVaultPath(null), "./my-vault");
   assert.equal(
     resolveMcpWorkspaceVaultPath({
@@ -7588,12 +7588,12 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   );
   assert.ok(
     buildMcpClientSnippet("prompt", "/Users/alice/KeystaveVault").includes(
-      "ks mcp --vault /Users/alice/KeystaveVault",
+      "keystave mcp --vault /Users/alice/KeystaveVault",
     ),
   );
   assert.equal(
     buildMcpClientSnippet("claude_code", "/Users/alice/My Vault"),
-    'claude mcp add keystave -- ks mcp --vault "/Users/alice/My Vault"',
+    'claude mcp add keystave -- keystave mcp --vault "/Users/alice/My Vault"',
   );
   assert.ok(
     buildMcpClientSnippet("cursor", "/Users/alice/KeystaveVault").includes(
@@ -7602,7 +7602,7 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   );
   assert.equal(
     buildMcpClientSnippet("codex", "/Users/alice/KeystaveVault"),
-    'codex --mcp "ks mcp --vault /Users/alice/KeystaveVault"',
+    'codex --mcp "keystave mcp --vault /Users/alice/KeystaveVault"',
   );
 
   // 6. Generous lateral spacing, equal-height cmd row, faded tabs border, and smooth tab active transition

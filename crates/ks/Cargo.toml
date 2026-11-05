@@ -7,7 +7,7 @@ authors.workspace = true
 description = "Keystave CLI & Headless MCP Server"
 
 [[bin]]
-name = "ks"
+name = "keystave"
 path = "src/main.rs"
 
 [dependencies]

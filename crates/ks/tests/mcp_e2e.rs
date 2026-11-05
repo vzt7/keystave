@@ -9,7 +9,7 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
     let tmp = TempDir::new().unwrap();
     let vault_path = tmp.path();
 
-    let ks_bin = env!("CARGO_BIN_EXE_ks");
+    let ks_bin = env!("CARGO_BIN_EXE_keystave");
 
     // 1. Run `ks init <vault>`
     let init_out = Command::new(ks_bin)
@@ -184,7 +184,7 @@ fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
     let tmp = TempDir::new().unwrap();
     let vault_path = tmp.path();
 
-    let ks_bin = env!("CARGO_BIN_EXE_ks");
+    let ks_bin = env!("CARGO_BIN_EXE_keystave");
 
     // 1. Initialize primary workspace project and a secondary project under `.keystave/projects/proj-supply-chain`
     let pointer_file = tmp.path().join("active-workspace-pointer.txt");

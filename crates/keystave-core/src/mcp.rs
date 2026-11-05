@@ -439,6 +439,73 @@ pub fn resolve_workspace_primary_root(vault_root: &Path) -> PathBuf {
     vault_root.to_path_buf()
 }
 
+fn default_workspace_pointer_file() -> Option<PathBuf> {
+    if let Some(custom) = std::env::var_os("KEYSTAVE_WORKSPACE_POINTER_FILE") {
+        let p = PathBuf::from(custom);
+        if !p.as_os_str().is_empty() {
+            return Some(p);
+        }
+    }
+    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"))?;
+    Some(PathBuf::from(home).join(".keystave").join("workspace_path"))
+}
+
+/// Records the active top-level workspace root so `ks mcp` (without `--vault`) can connect to it
+/// automatically from any working directory.
+pub fn record_default_workspace_vault_path(vault_root: &Path) {
+    let primary_root = resolve_workspace_primary_root(vault_root);
+    let canon = fs::canonicalize(&primary_root).unwrap_or(primary_root);
+    if std::env::var_os("KEYSTAVE_WORKSPACE_POINTER_FILE").is_none() {
+        let temp_dir = std::env::temp_dir();
+        let canon_str = canon.to_string_lossy();
+        if canon.starts_with(&temp_dir)
+            || canon_str.contains("/var/folders/")
+            || canon_str.starts_with("/tmp/")
+            || canon_str.starts_with("/private/tmp/")
+        {
+            return;
+        }
+    }
+    let Some(pointer_file) = default_workspace_pointer_file() else {
+        return;
+    };
+    if let Some(parent) = pointer_file.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(pointer_file, format!("{}\n", canon.display()));
+}
+
+/// Resolves the workspace root when `--vault` is omitted (`ks mcp`).
+pub fn resolve_default_workspace_vault_path(explicit_vault: Option<&Path>) -> PathBuf {
+    if let Some(v) = explicit_vault.filter(|p| !p.as_os_str().is_empty()) {
+        return v.to_path_buf();
+    }
+    if let Some(env_vault) = std::env::var_os("KEYSTAVE_VAULT") {
+        let p = PathBuf::from(env_vault);
+        if !p.as_os_str().is_empty() {
+            return p;
+        }
+    }
+    if Path::new(".keystave").is_dir() {
+        return PathBuf::from(".");
+    }
+    if let Some(pointer_file) = default_workspace_pointer_file() {
+        if let Ok(raw) = fs::read_to_string(pointer_file) {
+            let trimmed = raw.trim();
+            if !trimmed.is_empty() {
+                let candidate = PathBuf::from(trimmed);
+                if candidate.join(".keystave").is_dir() {
+                    return candidate;
+                }
+            }
+        }
+    }
+    if Path::new("./demo-vault/.keystave").is_dir() {
+        return PathBuf::from("./demo-vault");
+    }
+    PathBuf::from(".")
+}
+
 pub fn read_project_summary(
     project_root: &Path,
     default_id: &str,

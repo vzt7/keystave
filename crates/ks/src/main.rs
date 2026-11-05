@@ -27,27 +27,27 @@ enum Commands {
     },
     /// Show global Vault status, case counts, @entity trajectories, and recent mutations
     Status {
-        /// Path to the Keystave Vault
-        #[arg(long, default_value = ".")]
-        vault: PathBuf,
+        /// Optional path to the Keystave Workspace Vault (defaults to active Keystave workspace)
+        #[arg(long)]
+        vault: Option<PathBuf>,
     },
     /// Cold-rebuild .keystave/graph.sqlite 100% deterministically from Markdown files
     Rebuild {
-        /// Path to the Keystave Vault
-        #[arg(long, default_value = ".")]
-        vault: PathBuf,
+        /// Optional path to the Keystave Workspace Vault (defaults to active Keystave workspace)
+        #[arg(long)]
+        vault: Option<PathBuf>,
     },
     /// Revert the most recent mutation from mutation_log byte-for-byte
     Undo {
-        /// Path to the Keystave Vault
-        #[arg(long, default_value = ".")]
-        vault: PathBuf,
+        /// Optional path to the Keystave Workspace Vault (defaults to active Keystave workspace)
+        #[arg(long)]
+        vault: Option<PathBuf>,
     },
     /// Start the headless MCP server over stdio
     Mcp {
-        /// Path to the Keystave Vault
-        #[arg(long, default_value = ".")]
-        vault: PathBuf,
+        /// Optional path to the Keystave Workspace Vault (defaults to active Keystave workspace)
+        #[arg(long)]
+        vault: Option<PathBuf>,
     },
 }
 
@@ -57,6 +57,7 @@ fn main() -> Result<()> {
     match cli.command {
         Commands::Init { path } => {
             let vault = Vault::init(&path)?;
+            keystave_core::record_default_workspace_vault_path(vault.root());
             let overview = vault.overview()?;
             println!(
                 "Initialized Keystave Vault at {}\n  Cases: {}, Active Nodes: {}, Falsified: {}, Principles: {}",
@@ -68,23 +69,30 @@ fn main() -> Result<()> {
             );
         }
         Commands::Status { vault } => {
-            let mut v = Vault::open(&vault)?;
+            let vault_path = keystave_core::resolve_default_workspace_vault_path(vault.as_deref());
+            let mut v = Vault::open(&vault_path)?;
             v.sync_all()?;
             let overview = v.overview()?;
             println!("{}", serde_json::to_string_pretty(&overview)?);
         }
         Commands::Rebuild { vault } => {
-            let mut v = Vault::open(&vault)?;
+            let vault_path = keystave_core::resolve_default_workspace_vault_path(vault.as_deref());
+            let mut v = Vault::open(&vault_path)?;
             let stats = v.rebuild()?;
             println!("{}", serde_json::to_string_pretty(&stats)?);
         }
         Commands::Undo { vault } => {
-            let mut v = Vault::open(&vault)?;
+            let vault_path = keystave_core::resolve_default_workspace_vault_path(vault.as_deref());
+            let mut v = Vault::open(&vault_path)?;
             let undone = v.undo()?;
             println!("{}", serde_json::to_string_pretty(&undone)?);
         }
         Commands::Mcp { vault } => {
-            mcp::run_mcp_stdio(&vault)?;
+            if let Some(explicit) = vault.as_deref() {
+                keystave_core::record_default_workspace_vault_path(explicit);
+            }
+            let vault_path = keystave_core::resolve_default_workspace_vault_path(vault.as_deref());
+            mcp::run_mcp_stdio(&vault_path)?;
         }
     }
 

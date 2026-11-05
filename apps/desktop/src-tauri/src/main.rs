@@ -91,6 +91,7 @@ fn main() -> Result<()> {
     }
     let vault_display =
         std::fs::canonicalize(&cli.vault_path).unwrap_or_else(|_| cli.vault_path.clone());
+    keystave_core::record_default_workspace_vault_path(&vault_display);
 
     if cli.run_once {
         let summary = bridge.status_summary()?;

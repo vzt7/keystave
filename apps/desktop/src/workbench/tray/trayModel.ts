@@ -176,25 +176,33 @@ function formatShellVaultArg(vaultPath: string): string {
 }
 
 /**
- * Builds the 1-click MCP integration snippet or prompt for a given client and workspace Vault path.
+ * Builds the 1-click MCP integration snippet or prompt for a given client.
+ * When `vaultPath` is omitted or empty, emits the zero-flag `ks mcp` command (which automatically
+ * connects to the active Keystave workspace and all its projects); when an explicit `vaultPath` is
+ * passed, appends `--vault <path>`.
  */
-export function buildMcpClientSnippet(kind: string, vaultPath = "./my-vault"): string {
-  const cleanPath = vaultPath.trim() || "./my-vault";
-  const shellArg = formatShellVaultArg(cleanPath);
+export function buildMcpClientSnippet(kind: string, vaultPath?: string): string {
+  const cleanPath = vaultPath?.trim() ?? "";
+  const hasExplicitVault = cleanPath.length > 0;
+  const shellSuffix = hasExplicitVault ? ` --vault ${formatShellVaultArg(cleanPath)}` : "";
   switch (kind) {
     case "prompt":
-      return `Connect to Keystave MCP (command: ks mcp --vault ${shellArg}) and call keystave_overview to inspect the workspace.`;
+      return `Connect to Keystave MCP (command: ks mcp${shellSuffix}) and call keystave_overview to inspect all projects in the workspace.`;
     case "cursor":
     case "pi":
-      return `{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", ${JSON.stringify(cleanPath)}] } } }`;
+      return hasExplicitVault
+        ? `{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", ${JSON.stringify(cleanPath)}] } } }`
+        : `{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp"] } } }`;
     case "codex":
-      return `codex --mcp "ks mcp --vault ${cleanPath.replace(/"/g, '\\"')}"`;
+      return hasExplicitVault
+        ? `codex --mcp "ks mcp --vault ${cleanPath.replace(/"/g, '\\"')}"`
+        : `codex --mcp "ks mcp"`;
     case "dsh":
-      return `dsh mcp add keystave -- ks mcp --vault ${shellArg}`;
+      return `dsh mcp add keystave -- ks mcp${shellSuffix}`;
     case "opencode":
-      return `opencode mcp add keystave -- ks mcp --vault ${shellArg}`;
+      return `opencode mcp add keystave -- ks mcp${shellSuffix}`;
     case "claude_code":
     default:
-      return `claude mcp add keystave -- ks mcp --vault ${shellArg}`;
+      return `claude mcp add keystave -- ks mcp${shellSuffix}`;
   }
 }

@@ -514,7 +514,7 @@
                   <span class="ap-hijack-status-tag" id="agent-hijack-status-tag" data-i18n="agent.hijackBadge">内置对话模型尚未开启</span>
                 </div>
                 <div class="ap-hijack-title" data-i18n="agent.hijackTitle">连接外部 AI 工具，或开启内置对话模型</div>
-                <div class="ap-hijack-desc" data-i18n="agent.hijackDesc">可将 Claude Code、Cursor、DSH、OpenCode、Codex CLI 等外部工具连接到当前项目，或配置内置模型在右侧直接对话。</div>
+                <div class="ap-hijack-desc" data-i18n="agent.hijackDesc">一次连接 Claude Code、Cursor、DSH、OpenCode、Codex CLI 等外部工具即可访问工作区全部项目，或配置内置模型在右侧直接对话。</div>
 
                 <div class="ap-hijack-tabs" id="agent-hijack-tool-tabs" role="tablist" aria-label="Tool Integrations">
                   <span class="ap-hijack-tab-slider" aria-hidden="true"></span>
@@ -549,7 +549,7 @@
                       <span class="ap-hijack-panel-hint" data-i18n="agent.toolPromptHint">直接发送给你的 AI Agent，让其自动完成 Keystave MCP 接入</span>
                     </div>
                     <div class="ap-hijack-cmd-row">
-                      <code class="ap-hijack-mcp-cmd" id="ap-hijack-prompt-snippet">Connect to Keystave MCP (command: ks mcp --vault ./my-vault) and call keystave_overview to inspect the workspace.</code>
+                      <code class="ap-hijack-mcp-cmd" id="ap-hijack-prompt-snippet">Connect to Keystave MCP (command: ks mcp) and call keystave_overview to inspect all projects in the workspace.</code>
                       <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="prompt">
                         <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                         <span data-i18n="agent.copyPrompt">复制 Prompt</span>
@@ -561,10 +561,10 @@
                   <div class="ap-hijack-panel" data-tool-panel="claude_code" role="tabpanel">
                     <div class="ap-hijack-panel-meta">
                       <span class="ap-hijack-panel-name"><i></i><span>Claude Code</span></span>
-                      <span class="ap-hijack-panel-hint" data-i18n="agent.toolClaudeHint">在项目根目录或终端运行以下命令完成 MCP 连接</span>
+                      <span class="ap-hijack-panel-hint" data-i18n="agent.toolClaudeHint">在任意终端运行一次以下命令即可接入工作区全部项目</span>
                     </div>
                     <div class="ap-hijack-cmd-row">
-                      <code class="ap-hijack-mcp-cmd">claude mcp add keystave -- ks mcp --vault ./my-vault</code>
+                      <code class="ap-hijack-mcp-cmd">claude mcp add keystave -- ks mcp</code>
                       <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="claude_code">
                         <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                         <span data-i18n="agent.copyCmd">复制配置</span>
@@ -576,10 +576,10 @@
                   <div class="ap-hijack-panel" data-tool-panel="cursor" role="tabpanel">
                     <div class="ap-hijack-panel-meta">
                       <span class="ap-hijack-panel-name"><i></i><span>Cursor</span></span>
-                      <span class="ap-hijack-panel-hint" data-i18n="agent.toolCursorHint">粘贴到项目目录的 .cursor/mcp.json 或全局 Cursor MCP 配置文件中</span>
+                      <span class="ap-hijack-panel-hint" data-i18n="agent.toolCursorHint">粘贴到全局 ~/.cursor/mcp.json 或项目 .cursor/mcp.json 配置文件中</span>
                     </div>
                     <div class="ap-hijack-cmd-row">
-                      <code class="ap-hijack-mcp-cmd">{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }</code>
+                      <code class="ap-hijack-mcp-cmd">{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp"] } } }</code>
                       <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="cursor">
                         <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                         <span data-i18n="agent.copyCmd">复制配置</span>
@@ -594,7 +594,7 @@
                       <span class="ap-hijack-panel-hint" data-i18n="agent.toolDshHint">在终端运行以下命令将 Keystave 添加到 DSH (DeepSeek Harness)</span>
                     </div>
                     <div class="ap-hijack-cmd-row">
-                      <code class="ap-hijack-mcp-cmd">dsh mcp add keystave -- ks mcp --vault ./my-vault</code>
+                      <code class="ap-hijack-mcp-cmd">dsh mcp add keystave -- ks mcp</code>
                       <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="dsh">
                         <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                         <span data-i18n="agent.copyCmd">复制配置</span>
@@ -609,7 +609,7 @@
                       <span class="ap-hijack-panel-hint" data-i18n="agent.toolOpenCodeHint">在终端运行以下命令将 Keystave 添加到 OpenCode</span>
                     </div>
                     <div class="ap-hijack-cmd-row">
-                      <code class="ap-hijack-mcp-cmd">opencode mcp add keystave -- ks mcp --vault ./my-vault</code>
+                      <code class="ap-hijack-mcp-cmd">opencode mcp add keystave -- ks mcp</code>
                       <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="opencode">
                         <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                         <span data-i18n="agent.copyCmd">复制配置</span>
@@ -621,10 +621,10 @@
                   <div class="ap-hijack-panel" data-tool-panel="codex" role="tabpanel">
                     <div class="ap-hijack-panel-meta">
                       <span class="ap-hijack-panel-name"><i></i><span>Codex CLI</span></span>
-                      <span class="ap-hijack-panel-hint" data-i18n="agent.toolCodexHint">在终端启动 Codex CLI 时附加此参数直接连接当前项目</span>
+                      <span class="ap-hijack-panel-hint" data-i18n="agent.toolCodexHint">在终端启动 Codex CLI 时附加此参数即可接入工作区全部项目</span>
                     </div>
                     <div class="ap-hijack-cmd-row">
-                      <code class="ap-hijack-mcp-cmd">codex --mcp "ks mcp --vault ./my-vault"</code>
+                      <code class="ap-hijack-mcp-cmd">codex --mcp "ks mcp"</code>
                       <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="codex">
                         <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                         <span data-i18n="agent.copyCmd">复制配置</span>
@@ -639,7 +639,7 @@
                       <span class="ap-hijack-panel-hint" data-i18n="agent.toolPiHint">粘贴到 Pi 的 ~/.pi/agent/mcp.json 配置文件中</span>
                     </div>
                     <div class="ap-hijack-cmd-row">
-                      <code class="ap-hijack-mcp-cmd">{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }</code>
+                      <code class="ap-hijack-mcp-cmd">{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp"] } } }</code>
                       <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="pi">
                         <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                         <span data-i18n="agent.copyCmd">复制配置</span>
@@ -949,7 +949,7 @@
           <div class="ks-settings-group" id="settings-mcp-connect-group">
             <div class="ks-settings-group-head">
               <span class="ks-settings-group-title" data-i18n="settings.mcpSection">连接外部 AI 工具</span>
-              <span class="ks-settings-group-desc" data-i18n="settings.mcpDesc">无需在应用内重复填写 API Key，通过 Prompt 指令或复制下方命令/配置即可让外部 AI 助手直接读写当前项目文档。需要客户端支持 MCP 2026-07-28 协议。</span>
+              <span class="ks-settings-group-desc" data-i18n="settings.mcpDesc">无需在应用内重复填写 API Key，通过 Prompt 指令或复制下方配置一次接入，即可让外部 AI 助手跨项目检索或读写工作区全部项目（可在上方切换托管范围）。需要客户端支持 MCP 2026-07-28 协议。</span>
             </div>
             <div class="ks-mcp-row">
               <div class="ks-mcp-row-head">
@@ -961,7 +961,7 @@
                   <button type="button" class="ks-btn" data-copy-mcp="prompt"><span data-i18n="agent.copyPrompt">复制 Prompt</span></button>
                 </span>
               </div>
-              <code class="ks-mcp-code">Connect to Keystave MCP (command: ks mcp --vault ./my-vault) and call keystave_overview to inspect the workspace.</code>
+              <code class="ks-mcp-code">Connect to Keystave MCP (command: ks mcp) and call keystave_overview to inspect all projects in the workspace.</code>
             </div>
             <div class="ks-mcp-row">
               <div class="ks-mcp-row-head">
@@ -973,7 +973,7 @@
                   <button type="button" class="ks-btn" data-copy-mcp="claude_code"><span data-i18n="agent.copyCmd">复制配置</span></button>
                 </span>
               </div>
-              <code class="ks-mcp-code">claude mcp add keystave -- ks mcp --vault ./my-vault</code>
+              <code class="ks-mcp-code">claude mcp add keystave -- ks mcp</code>
             </div>
             <div class="ks-mcp-row">
               <div class="ks-mcp-row-head">
@@ -985,7 +985,7 @@
                   <button type="button" class="ks-btn" data-copy-mcp="cursor"><span data-i18n="agent.copyCmd">复制配置</span></button>
                 </span>
               </div>
-              <code class="ks-mcp-code">{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }</code>
+              <code class="ks-mcp-code">{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp"] } } }</code>
             </div>
             <div class="ks-mcp-row">
               <div class="ks-mcp-row-head">
@@ -997,7 +997,7 @@
                   <button type="button" class="ks-btn" data-copy-mcp="dsh"><span data-i18n="agent.copyCmd">复制配置</span></button>
                 </span>
               </div>
-              <code class="ks-mcp-code">dsh mcp add keystave -- ks mcp --vault ./my-vault</code>
+              <code class="ks-mcp-code">dsh mcp add keystave -- ks mcp</code>
             </div>
             <div class="ks-mcp-row">
               <div class="ks-mcp-row-head">
@@ -1009,7 +1009,7 @@
                   <button type="button" class="ks-btn" data-copy-mcp="opencode"><span data-i18n="agent.copyCmd">复制配置</span></button>
                 </span>
               </div>
-              <code class="ks-mcp-code">opencode mcp add keystave -- ks mcp --vault ./my-vault</code>
+              <code class="ks-mcp-code">opencode mcp add keystave -- ks mcp</code>
             </div>
             <div class="ks-mcp-row">
               <div class="ks-mcp-row-head">
@@ -1021,7 +1021,7 @@
                   <button type="button" class="ks-btn" data-copy-mcp="codex"><span data-i18n="agent.copyCmd">复制配置</span></button>
                 </span>
               </div>
-              <code class="ks-mcp-code">codex --mcp "ks mcp --vault ./my-vault"</code>
+              <code class="ks-mcp-code">codex --mcp "ks mcp"</code>
             </div>
             <div class="ks-mcp-row">
               <div class="ks-mcp-row-head">
@@ -1033,7 +1033,7 @@
                   <button type="button" class="ks-btn" data-copy-mcp="pi"><span data-i18n="agent.copyCmd">复制配置</span></button>
                 </span>
               </div>
-              <code class="ks-mcp-code">{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp", "--vault", "./my-vault"] } } }</code>
+              <code class="ks-mcp-code">{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp"] } } }</code>
             </div>
             <div class="ks-settings-row">
               <div class="ks-settings-label-col">

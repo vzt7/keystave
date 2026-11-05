@@ -46,7 +46,7 @@ import { buildMcpClientSnippet, resolveMcpWorkspaceVaultPath } from "../tray/tra
 
 export { buildMcpClientSnippet, resolveMcpWorkspaceVaultPath };
 
-export const KEYSTAVE_VAULT_PROMPT = buildMcpClientSnippet("prompt", "./my-vault");
+export const KEYSTAVE_VAULT_PROMPT = buildMcpClientSnippet("prompt");
 
 export function initAgentPanelInteractions() {
   const drawerViewSegEl =
@@ -609,7 +609,7 @@ export function initAgentPanelInteractions() {
   document.querySelectorAll<HTMLElement>("[data-copy-mcp]").forEach((btn) => {
     btn.onclick = async () => {
       const kind = btn.dataset.copyMcp ?? "prompt";
-      const snippet = buildMcpClientSnippet(kind, resolveMcpWorkspaceVaultPath(wb.SNAP));
+      const snippet = buildMcpClientSnippet(kind);
       try {
         await navigator.clipboard?.writeText(snippet);
       } catch {

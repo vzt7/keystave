@@ -7563,12 +7563,22 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
 
   // 5. Default prompt is a concise single-line English conversational prompt for the agent to self-connect to MCP (not AGENTS.md)
   assert.ok(KEYSTAVE_VAULT_PROMPT.startsWith("Connect to Keystave MCP"));
-  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("ks mcp --vault ./my-vault"));
+  assert.ok(KEYSTAVE_VAULT_PROMPT.includes("command: ks mcp)"));
+  assert.ok(!KEYSTAVE_VAULT_PROMPT.includes("./my-vault"));
   assert.ok(KEYSTAVE_VAULT_PROMPT.includes("keystave_overview"));
   assert.ok(!KEYSTAVE_VAULT_PROMPT.includes("AGENTS.md"));
   assert.ok(!KEYSTAVE_VAULT_PROMPT.includes("\n"));
 
-  // 5b. Dynamic workspace vault path resolution & MCP client snippet builder
+  // 5b. Zero-flag global workspace snippet by default & optional explicit vault path support
+  assert.equal(
+    buildMcpClientSnippet("claude_code"),
+    "claude mcp add keystave -- ks mcp",
+  );
+  assert.equal(
+    buildMcpClientSnippet("cursor"),
+    '{ "mcpServers": { "keystave": { "command": "ks", "args": ["mcp"] } } }',
+  );
+  assert.equal(buildMcpClientSnippet("codex"), 'codex --mcp "ks mcp"');
   assert.equal(resolveMcpWorkspaceVaultPath(null), "./my-vault");
   assert.equal(
     resolveMcpWorkspaceVaultPath({

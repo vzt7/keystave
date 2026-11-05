@@ -187,7 +187,9 @@ fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
     let ks_bin = env!("CARGO_BIN_EXE_ks");
 
     // 1. Initialize primary workspace project and a secondary project under `.keystave/projects/proj-supply-chain`
+    let pointer_file = tmp.path().join("active-workspace-pointer.txt");
     let init_primary = Command::new(ks_bin)
+        .env("KEYSTAVE_WORKSPACE_POINTER_FILE", &pointer_file)
         .arg("init")
         .arg(vault_path)
         .output()
@@ -199,6 +201,7 @@ fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
         .join("projects")
         .join("proj-supply-chain");
     let init_secondary = Command::new(ks_bin)
+        .env("KEYSTAVE_WORKSPACE_POINTER_FILE", &pointer_file)
         .arg("init")
         .arg(&secondary_path)
         .output()
@@ -223,11 +226,13 @@ fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
         "io.modelcontextprotocol/clientCapabilities": {}
     });
 
-    // 2. Connect `ks mcp` once to the top-level workspace `vault_path`
+    // 2. Connect `ks mcp` WITHOUT `--vault` from a completely unrelated working directory;
+    //    it automatically resolves the recorded workspace primary root and exposes all projects!
+    let external_cwd = TempDir::new().unwrap();
     let mut child = Command::new(ks_bin)
+        .current_dir(external_cwd.path())
+        .env("KEYSTAVE_WORKSPACE_POINTER_FILE", &pointer_file)
         .arg("mcp")
-        .arg("--vault")
-        .arg(vault_path)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()

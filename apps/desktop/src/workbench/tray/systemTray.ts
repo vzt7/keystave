@@ -9,17 +9,15 @@ import { refreshAllCustomSelects } from "../toolbar/customSelect.ts";
 import {
   buildMcpClientSnippet,
   isLightweightMcpMode,
-  resolveMcpWorkspaceVaultPath,
   stepSystemTrayRuntimeState,
 } from "./trayModel.ts";
 
 export function syncMcpConnectionSnippetsDom(
-  snap?: { system_tray?: Partial<SystemTrayStatusSnapshot> | null } | null,
+  _snap?: { system_tray?: Partial<SystemTrayStatusSnapshot> | null } | null,
 ) {
-  const vaultPath = resolveMcpWorkspaceVaultPath(snap);
   const kinds = ["prompt", "claude_code", "cursor", "dsh", "opencode", "codex", "pi"] as const;
   for (const kind of kinds) {
-    const snippet = buildMcpClientSnippet(kind, vaultPath);
+    const snippet = buildMcpClientSnippet(kind);
     const hijackCode = document.querySelector<HTMLElement>(
       `#agent-byok-hijack-view [data-tool-panel="${kind}"] .ap-hijack-mcp-cmd`,
     );

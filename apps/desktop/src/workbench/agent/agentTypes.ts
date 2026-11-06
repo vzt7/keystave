@@ -93,6 +93,8 @@ export interface AgentChatMessage {
   traceMs?: number;
   card?: AgentResultCard;
   followUps?: AgentActionChip[];
+  /** A user message: the context chips in the composer when it was sent. */
+  context?: AgentContextItem[];
 }
 
 export interface AgentContextItem {

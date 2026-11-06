@@ -6,7 +6,7 @@ import { formatPluginAgentMarkdownToHtml } from "../../pluginSystem.ts";
 import { cleanNodeIdOf, escapeHtml, fileBaseName, getAgentComposerInput } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
-import { detectAgentIntent, findSlashCommand, slashToken } from "./agentContext.ts";
+import { computeAgentContextItems, detectAgentIntent, findSlashCommand, slashToken } from "./agentContext.ts";
 import { pushAgentMessage, renderAgentContextBar, renderAgentIntentHint } from "./agentRender.ts";
 import {
   answerAgentQuestion,
@@ -374,7 +374,11 @@ export async function submitAgentPrompt(rawText: string, override: AgentIntent |
   if (!trimmed || !wb.SNAP) return;
   if (wb.agentSubView !== "chat") setAgentSubView("chat");
 
-  pushAgentMessage({ role: "user", htmlBody: `<p>${escapeHtml(trimmed)}</p>` });
+  pushAgentMessage({
+    role: "user",
+    htmlBody: `<p>${escapeHtml(trimmed)}</p>`,
+    context: computeAgentContextItems().map((it) => ({ ...it })),
+  });
 
   if (trimmed.startsWith("/")) {
     const [tokenWithSlash, ...rest] = trimmed.split(/\s+/);

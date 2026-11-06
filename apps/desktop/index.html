@@ -508,7 +508,6 @@
               <button type="button" class="ap-conv-switcher" id="agent-conversations-btn" title="对话记录" aria-haspopup="menu" aria-expanded="false" aria-controls="agent-conversation-menu"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_time_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg><span class="ap-conv-current" id="agent-conversation-title">新对话</span><svg class="ks-svg-icon mgc-icon ap-conv-chevron" data-mgc="mgc_down_line" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg></button>
               <button type="button" class="ap-conv-new-btn" id="agent-conv-new-btn" title="新对话" data-i18n-title="agent.newConversation"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_add_circle_line" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v8"/><path d="M8 12h8"/></svg><span data-i18n="agent.newConversation">新对话</span></button>
             </div>
-            <div class="ap-context-bar" id="agent-context-bar"></div>
             <div class="ap-feed" id="agent-chat-feed"></div>
 
             <!-- Onboarding View when BYOK is Unconfigured -->
@@ -668,11 +667,13 @@
             <div class="ap-composer">
               <div class="ap-popover" id="agent-composer-popover"></div>
               <div class="ap-composer-box">
+                <div class="ap-context-bar empty" id="agent-context-bar" role="group"></div>
                 <textarea id="agent-composer-input" rows="1" data-i18n-placeholder="agent.composerPlaceholder" placeholder="问点什么，或直接描述发生的事…"></textarea>
                 <div class="ap-composer-foot">
                   <div class="ap-composer-tools">
                     <button type="button" class="ap-tool-btn" id="agent-slash-btn" title="/"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_command_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="m14.5 7.5-5 9"/></svg></button>
                     <button type="button" class="ap-tool-btn" id="agent-mention-btn" title="@"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_at_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"/></svg></button>
+                    <button type="button" class="ap-tool-btn ap-follow-canvas active" id="agent-follow-canvas-btn" aria-pressed="true" title="开启后，画布中选中的节点会自动成为对话上下文" data-i18n-title="agent.followCanvasTip"><svg class="ks-svg-icon mgc-icon" data-mgc="mgc_target_line" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="M2 12h2"/><path d="M20 12h2"/></svg></button>
                     <span class="ap-intent-hint intent-ask" id="agent-intent-hint"></span>
                   </div>
                   <div class="ap-composer-right">

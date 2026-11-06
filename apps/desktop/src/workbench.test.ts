@@ -7979,7 +7979,7 @@ test("HUD runtime code never falls back to the starter sample's ids (PIT-37)", (
 test("agent conversation bar and menu: one switcher, one new button, a body-level menu", async () => {
   const { I18N } = await import("./browserEntry.ts");
   const panelStart = INDEX_HTML.indexOf('id="agent-panel-view"');
-  const bar = INDEX_HTML.slice(INDEX_HTML.indexOf('id="agent-conversation-bar"'), INDEX_HTML.indexOf('id="agent-context-bar"'));
+  const bar = INDEX_HTML.slice(INDEX_HTML.indexOf('id="agent-conversation-bar"'), INDEX_HTML.indexOf('id="agent-chat-feed"'));
   assert.ok(panelStart > 0 && INDEX_HTML.indexOf('id="agent-conversation-bar"') > panelStart, "the bar sits inside the agent panel");
   assert.match(bar, /id="agent-conversations-btn"[^>]*aria-haspopup="menu"[^>]*aria-controls="agent-conversation-menu"/);
   assert.match(bar, /id="agent-conversation-title"/);
@@ -8059,4 +8059,23 @@ test("switching to the assistant view does not rebuild the feed or move its scro
   const feed = render.slice(render.indexOf("export function renderAgentChatFeed"), render.indexOf("function renderAgentMessageHtml"));
   assert.match(feed, /feedScrollAfterRender\(/);
   assert.doesNotMatch(feed, /\n\s*feedEl\.scrollTop = feedEl\.scrollHeight;/, "never an unconditional jump to the bottom");
+});
+
+test("context chips live in the composer box, where @ adds them, with follow-canvas as a composer tool", async () => {
+  const box = INDEX_HTML.slice(INDEX_HTML.indexOf('class="ap-composer-box"'), INDEX_HTML.indexOf('id="agent-composer-input"'));
+  assert.match(box, /id="agent-context-bar"/, "the chips row is the first row of the composer box");
+  const head = INDEX_HTML.slice(INDEX_HTML.indexOf('id="agent-panel-view"'), INDEX_HTML.indexOf('id="agent-chat-feed"'));
+  assert.doesNotMatch(head, /id="agent-context-bar"/, "no context bar above the feed any more");
+  const tools = INDEX_HTML.slice(INDEX_HTML.indexOf('class="ap-composer-tools"'), INDEX_HTML.indexOf('class="ap-composer-right"'));
+  assert.match(tools, /id="agent-mention-btn"[\s\S]*id="agent-follow-canvas-btn"[^>]*aria-pressed=/);
+  assert.match(WORKBENCH_CSS, /\.ap-ctx-chip\.pinned \{[^}]*border-color:/, "pinned chips stand out from followed ones");
+  assert.match(WORKBENCH_CSS, /\.ap-ctx-chip\.is-new \{[^}]*animation: ap-ctx-enter 0\.15s/);
+  assert.match(WORKBENCH_CSS, /prefers-reduced-motion: reduce\) \{\s*#agent-panel-view \.ap-ctx-chip\.is-new \{\s*animation: none;/);
+  assert.doesNotMatch(WORKBENCH_CSS, /\.ap-ctx-[a-z-]+[^{]*\{[^}]*border-left:/, "no left-edge highlight on chips");
+  const { I18N } = await import("./browserEntry.ts");
+  for (const key of ["agent.contextLabel", "agent.ctxMore", "agent.ctxLess", "agent.ctxSent"]) {
+    assert.ok(I18N.zh[key] && I18N.en[key], `${key} is translated`);
+  }
+  const composerSrc = readFileSync(new URL("./workbench/agent/agentComposer.ts", import.meta.url), "utf8");
+  assert.match(composerSrc, /role: "user",[\s\S]{0,80}context: computeAgentContextItems\(\)/, "a sent question keeps its context");
 });

@@ -18,6 +18,7 @@ import {
   detectAgentIntent,
   findSlashCommand,
 } from "./agentContext.ts";
+import { CONTEXT_CHIP_LIMIT, layoutContextChips } from "./agentContextChipsModel.ts";
 import { feedScrollAfterRender } from "./agentConversationModel.ts";
 import { renderAgentMarkdown } from "./agentMarkdown.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
@@ -27,6 +28,7 @@ import {
   type AgentActionChip,
   type AgentChatMessage,
   type AgentConfirmCard,
+  type AgentContextItem,
 } from "./agentTypes.ts";
 
 let agentLoadedProjectId = "";
@@ -129,36 +131,61 @@ async function restoreAgentFeed(projectId: string, branchId: string) {
   renderAgentChatFeed(true);
 }
 
+/** Keys of the chips in the last render: a chip not among them plays the enter animation. */
+let renderedContextKeys: ReadonlySet<string> = new Set();
+/** The `+N` button unfolds every chip; the row folds again once it fits under the limit. */
+let contextChipsExpanded = false;
+
+export function toggleAgentContextExpanded() {
+  contextChipsExpanded = !contextChipsExpanded;
+  renderAgentContextBar(true);
+}
+
+/** One context chip: `pinned` (added with `@`) or following the canvas; `removable` adds the × button. */
+export function renderContextChipHtml(it: AgentContextItem, extraClass = "", removable = it.removable): string {
+  const node = it.kind === "node" ? findSnapNode(it.value) : undefined;
+  const statusCls = node ? ` st-${node.status}` : "";
+  const origin = it.pinned ? "pinned" : "followed";
+  return `<span class="ap-ctx-chip kind-${it.kind}${statusCls} ${origin}${extraClass}" data-ctx-key="${escapeHtml(it.key)}" title="${escapeHtml(it.kind === "node" && node ? node.content : it.value)}">
+        ${contextChipIcon(it.kind)}
+        <span class="ap-ctx-chip-text">${escapeHtml(it.label)}</span>
+        ${removable ? `<button type="button" class="ap-ctx-remove" data-ctx-remove="${escapeHtml(it.key)}" aria-label="remove">${Icons.close}</button>` : ""}
+      </span>`;
+}
+
+/** The context chips row at the top of the composer box, right where `@` adds to it. */
 export function renderAgentContextBar(force = false) {
+  const followBtn = document.getElementById("agent-follow-canvas-btn");
+  if (followBtn) {
+    followBtn.classList.toggle("active", wb.agentFollowCanvas);
+    followBtn.setAttribute("aria-pressed", wb.agentFollowCanvas ? "true" : "false");
+  }
   const bar = document.getElementById("agent-context-bar");
   if (!bar || !wb.SNAP) return;
   const items = computeAgentContextItems();
-  const sig = `${wb.currentLang}|${wb.agentFollowCanvas}|${items.map((i) => i.key).join(",")}`;
+  if (items.length <= CONTEXT_CHIP_LIMIT) contextChipsExpanded = false;
+  const sig = `${wb.currentLang}|${contextChipsExpanded}|${items.map((i) => i.key).join(",")}`;
   if (!force && sig === wb.agentContextSignature) return;
   wb.agentContextSignature = sig;
 
+  const layout = layoutContextChips(items, renderedContextKeys, contextChipsExpanded);
+  renderedContextKeys = new Set(items.map((it) => it.key));
   bar.classList.toggle("empty", items.length === 0);
+  bar.classList.toggle("expanded", contextChipsExpanded);
+  bar.setAttribute("aria-label", t("agent.contextLabel"));
   if (items.length === 0) {
     bar.innerHTML = "";
     return;
   }
 
-  const chips = items
-    .map((it) => {
-      const node = it.kind === "node" ? findSnapNode(it.value) : undefined;
-      const statusCls = node ? ` st-${node.status}` : "";
-      return `<span class="ap-ctx-chip kind-${it.kind}${statusCls}${it.pinned ? " pinned" : ""}" data-ctx-key="${escapeHtml(it.key)}" title="${escapeHtml(it.kind === "node" && node ? node.content : it.value)}">
-        ${contextChipIcon(it.kind)}
-        <span class="ap-ctx-chip-text">${escapeHtml(it.label)}</span>
-        ${it.removable ? `<button type="button" class="ap-ctx-remove" data-ctx-remove="${escapeHtml(it.key)}" aria-label="remove">${Icons.close}</button>` : ""}
-      </span>`;
-    })
-    .join("");
-
-  bar.innerHTML = `<div class="ap-ctx-chips">${chips}</div>
-    <button type="button" class="ap-follow-toggle ${wb.agentFollowCanvas ? "active" : ""}" id="agent-follow-canvas-btn" title="${escapeHtml(t("agent.followCanvasTip"))}">
-      ${Icons.target}<span>${escapeHtml(t("agent.followCanvas"))}</span>
-    </button>`;
+  const chips = layout.visible.map(({ item, isNew }) => renderContextChipHtml(item, isNew ? " is-new" : "")).join("");
+  const toggle =
+    layout.hiddenCount > 0
+      ? `<button type="button" class="ap-ctx-more" data-ctx-more aria-expanded="false" title="${escapeHtml(t("agent.ctxMore"))}">+${layout.hiddenCount}</button>`
+      : contextChipsExpanded
+        ? `<button type="button" class="ap-ctx-more" data-ctx-more aria-expanded="true" title="${escapeHtml(t("agent.ctxLess"))}">${Icons.close}</button>`
+        : "";
+  bar.innerHTML = `<div class="ap-ctx-chips">${chips}${toggle}</div>`;
 }
 
 export function renderAgentIntentHint() {
@@ -443,7 +470,10 @@ function renderAgentMessageHtml(msg: AgentChatMessage): string {
     return `<div class="ap-msg ap-notice" role="status" data-msg-id="${escapeHtml(msg.id)}">${Icons.gitBranch}<span>${msg.htmlBody}</span></div>`;
   }
   if (msg.role === "user") {
-    return `<pi-user-message class="ap-msg ap-user" data-pi-component="user-message"><div class="ap-bubble">${msg.htmlBody}</div></pi-user-message>`;
+    const ctx = msg.context?.length
+      ? `<div class="ap-user-ctx" role="group" aria-label="${escapeHtml(t("agent.ctxSent"))}">${msg.context.map((it) => renderContextChipHtml(it, "", false)).join("")}</div>`
+      : "";
+    return `<pi-user-message class="ap-msg ap-user" data-pi-component="user-message">${ctx}<div class="ap-bubble">${msg.htmlBody}</div></pi-user-message>`;
   }
   const thinkingHtml = renderPiThinkingBlockHtml(msg.thinkingText, wb.currentLang, escapeHtml);
   const traceHtml = renderPiToolTraceBlockHtml(

@@ -44,6 +44,7 @@ import {
   onAgentFeedClick,
   onAgentFeedHover,
   onAgentFeedInput,
+  toggleAgentFollowCanvas,
 } from "./agentFeedActions.ts";
 import { toggleAgentFocusMode } from "./agentPanel.ts";
 import { renderAgentActivity, renderAgentIntentHint, renderAgentPanel } from "./agentRender.ts";
@@ -219,6 +220,7 @@ export function initAgentPanelInteractions() {
   });
 
   document.getElementById("agent-context-bar")?.addEventListener("click", (ev) => onAgentContextBarClick(ev));
+  document.getElementById("agent-follow-canvas-btn")?.addEventListener("click", () => toggleAgentFollowCanvas());
 
   const feed = document.getElementById("agent-chat-feed");
   if (feed) {

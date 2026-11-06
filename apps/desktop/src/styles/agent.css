@@ -15,17 +15,14 @@
   /* Same palette and rules as the settings / new-project dialogs: one border per card,
      wells without borders, status as dot + text, lists divided by hairlines. */
 
-  /* ── Context Chips Bar (#agent-context-bar) — hidden when empty ── */
+  /* ── Context chips (#agent-context-bar) — first row of the composer box, hidden when empty ──
+     Chips sit where `@` adds them. Pinned (`@`) chips are solid and bright; chips that follow
+     the canvas are quieter. Past three chips the rest fold into `+N`. */
   .ap-context-bar {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 8px 22px;
-    background: var(--bg-drawer);
-    border-bottom: 1px solid #1c1c23;
-    flex-shrink: 0;
     min-width: 0;
+    margin: -2px 0 0 -3px;
   }
   .ap-context-bar.empty,
   .ap-context-bar:empty {
@@ -37,12 +34,10 @@
     gap: 5px;
     flex: 1;
     min-width: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
+    overflow: hidden;
   }
-  .ap-ctx-chips::-webkit-scrollbar {
-    display: none;
+  .ap-context-bar.expanded .ap-ctx-chips {
+    flex-wrap: wrap;
   }
   .ap-ctx-chip {
     display: inline-flex;
@@ -50,22 +45,44 @@
     gap: 5px;
     padding: 2px 6px 2px 7px;
     border-radius: 6px;
-    border: 1px solid #22222b;
-    color: #d4d4df;
+    border: 1px solid #1c1c23;
+    background: transparent;
+    color: #9696a3;
     font-family: var(--font-mono);
     font-size: var(--fs-2xs);
-    max-width: 188px;
-    flex-shrink: 0;
+    max-width: 160px;
+    min-width: 0;
+    flex-shrink: 1;
     white-space: nowrap;
+    cursor: pointer;
     transition: border-color 0.14s ease, color 0.14s ease;
   }
-  .ap-ctx-chip:hover {
-    border-color: #30303d;
+  .ap-ctx-chip.pinned {
+    border-color: #34343f;
+    background: #111117;
     color: #f4f4f8;
+  }
+  .ap-ctx-chip:hover {
+    border-color: #3a3a48;
+    color: #f4f4f8;
+  }
+  .ap-ctx-chip.is-new {
+    animation: ap-ctx-enter 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  @keyframes ap-ctx-enter {
+    from {
+      opacity: 0;
+      transform: translateY(3px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
   }
   .ap-ctx-chip > svg {
     width: 11px;
     height: 11px;
+    flex-shrink: 0;
     color: #70707c;
   }
   .ap-ctx-chip.kind-node > svg {
@@ -74,7 +91,7 @@
   .ap-ctx-chip.kind-entity > svg {
     color: #38bdf8;
   }
-  .ap-ctx-chip.kind-time > svg {
+  .ap-ctx-chip.kind-slice > svg {
     color: #eab308;
   }
   .ap-ctx-chip.kind-branch > svg {
@@ -108,6 +125,36 @@
     color: #f4f4f8;
     background: #1c1c24;
   }
+  .ap-ctx-more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 22px;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 6px;
+    border: 1px solid #1c1c23;
+    background: transparent;
+    color: #9696a3;
+    font-family: var(--font-mono);
+    font-size: var(--fs-2xs);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: border-color 0.14s ease, color 0.14s ease;
+  }
+  .ap-ctx-more:hover {
+    border-color: #3a3a48;
+    color: #f4f4f8;
+  }
+  .ap-ctx-more > svg {
+    width: 10px;
+    height: 10px;
+  }
+  /* The follow-canvas switch is a composer tool button; on, its target icon turns emerald. */
+  .ap-tool-btn.ap-follow-canvas.active {
+    color: #10b981;
+  }
   .ap-follow-toggle {
     display: inline-flex;
     align-items: center;
@@ -133,6 +180,29 @@
   }
   .ap-follow-toggle.active > svg {
     color: #10b981;
+  }
+  /* A sent question keeps the context it was asked with, quiet and read-only, above its bubble. */
+  .ap-user-ctx {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+    max-width: 88%;
+  }
+  .ap-user-ctx .ap-ctx-chip {
+    cursor: default;
+    color: #70707c;
+    background: transparent;
+    border-color: #1c1c23;
+  }
+  .ap-user-ctx .ap-ctx-chip:hover {
+    color: #70707c;
+    border-color: #1c1c23;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #agent-panel-view .ap-ctx-chip.is-new {
+      animation: none;
+    }
   }
 
   /* ── Conversation Thread & Empty State (#agent-chat-feed) ── */
@@ -1261,7 +1331,6 @@
     color: #6c6a64;
   }
   #agent-panel-view[data-byok-ready="false"][data-agent-subview="chat"] > .ap-conv-bar,
-  #agent-panel-view[data-byok-ready="false"][data-agent-subview="chat"] > .ap-context-bar,
   #agent-panel-view[data-byok-ready="false"][data-agent-subview="chat"] > #agent-chat-feed,
   #agent-panel-view[data-byok-ready="false"][data-agent-subview="chat"] > .ap-composer {
     opacity: 0.24;

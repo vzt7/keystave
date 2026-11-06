@@ -22,6 +22,7 @@ import {
   renderAgentActivity,
   renderAgentChatFeed,
   renderAgentContextBar,
+  toggleAgentContextExpanded,
 } from "./agentRender.ts";
 import {
   executeDistillPrincipleWrite,
@@ -34,6 +35,13 @@ import {
 } from "./agentSkills.ts";
 import { AGENT_SLASH_COMMANDS, type AgentActionChip } from "./agentTypes.ts";
 import { applyViewPreset } from "../toolbar/viewControls.ts";
+
+/** The composer's follow-canvas button: canvas selection becomes context, or the current node stays. */
+export function toggleAgentFollowCanvas() {
+  wb.agentFollowCanvas = !wb.agentFollowCanvas;
+  wb.agentLockedNodeId = wb.agentFollowCanvas ? null : wb.focusedNodeId;
+  renderAgentContextBar(true);
+}
 
 export function onAgentContextBarClick(ev: MouseEvent) {
   const target = ev.target as HTMLElement;
@@ -60,10 +68,8 @@ export function onAgentContextBarClick(ev: MouseEvent) {
     }
     return;
   }
-  if (target.closest("#agent-follow-canvas-btn")) {
-    wb.agentFollowCanvas = !wb.agentFollowCanvas;
-    wb.agentLockedNodeId = wb.agentFollowCanvas ? null : wb.focusedNodeId;
-    renderAgentContextBar(true);
+  if (target.closest("[data-ctx-more]")) {
+    toggleAgentContextExpanded();
     return;
   }
   const chip = target.closest<HTMLElement>("[data-ctx-key]");

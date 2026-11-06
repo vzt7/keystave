@@ -73,6 +73,12 @@ export function autosizeAgentComposer(
 ) {
   const expanded = composerShouldExpand(focused, input.value);
   const target = composerTargetHeight(measureComposerContent(input), expanded);
+  // Until the first resize the height is `auto`, and `auto` → px does not transition: pin the
+  // rendered height and flush it, so the first focus animates like every later one.
+  if (!input.style.height && input.offsetHeight > 0) {
+    input.style.height = `${input.offsetHeight}px`;
+    void input.offsetHeight;
+  }
   if (input.style.height !== `${target}px`) input.style.height = `${target}px`;
   input.style.overflowY = target >= COMPOSER_MAX_PX ? "auto" : "hidden";
   input.closest(".ap-composer-box")?.setAttribute("data-expanded", expanded ? "true" : "false");

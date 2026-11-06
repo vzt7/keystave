@@ -8088,3 +8088,15 @@ test("composer: no divider above it, the feed fades out instead; the conversatio
   );
   assert.match(WORKBENCH_CSS, /\.ap-conv-bar \{[^}]*padding: 6px 14px 6px 16px;/);
 });
+
+test("composer: the first focus animates too (no auto height to transition from); the switcher shows a chats icon", () => {
+  const src = readFileSync(new URL("./workbench/agent/agentComposer.ts", import.meta.url), "utf8");
+  assert.match(
+    src,
+    /if \(!input\.style\.height && input\.offsetHeight > 0\) \{\s*input\.style\.height = `\$\{input\.offsetHeight\}px`;\s*void input\.offsetHeight;/,
+    "the rendered height is pinned and flushed before the first resize",
+  );
+  const btn = INDEX_HTML.slice(INDEX_HTML.indexOf('id="agent-conversations-btn"'), INDEX_HTML.indexOf('id="agent-conversation-title"'));
+  assert.match(btn, /data-mgc="mgc_chats_line"/);
+  assert.doesNotMatch(btn, /mgc_time_line/, "a clock reads as the timeline, not a conversation list");
+});

@@ -173,16 +173,20 @@ async fn dispatch_ipc<R: Runtime>(
     let bridge = Arc::clone(&state.bridge);
     let payload = payload.unwrap_or_else(|| json!({}));
     let (cmd, args) = (command.clone(), payload.clone());
-    let (snapshot, error) = tauri::async_runtime::spawn_blocking(move || {
+    let (snapshot, answer, error) = tauri::async_runtime::spawn_blocking(move || {
         // Like the former `/api/ipc` route, a failed command still answers with the current
         // snapshot so the HUD re-syncs; the failure is logged host-side and sent along as
         // `{ snapshot, error }` for callers that report it (`callIpcResult`).
-        let error = bridge.dispatch_ipc_command(&cmd, args).err().map(|err| {
-            eprintln!("[keystave] ipc command '{cmd}' failed: {err:#}");
-            format!("{err:#}")
-        });
+        let (answer, error) = match bridge.dispatch_ipc_command(&cmd, args) {
+            Ok(value) => (Some(value), None),
+            Err(err) => {
+                eprintln!("[keystave] ipc command '{cmd}' failed: {err:#}");
+                (None, Some(format!("{err:#}")))
+            }
+        };
         (
             bridge.dispatch_ipc_command("snapshot_state", json!({})),
+            answer,
             error,
         )
     })
@@ -208,10 +212,31 @@ async fn dispatch_ipc<R: Runtime>(
         _ => request_tray_refresh(app),
     }
     let snapshot = snapshot.map_err(|e| e.to_string())?;
-    Ok(match error {
-        Some(error) => json!({ "snapshot": snapshot, "error": error }),
-        None => snapshot,
-    })
+    Ok(ipc_reply(snapshot, answer.as_ref(), error))
+}
+
+/// What `dispatch_ipc` answers: the fresh snapshot alone, or `{ snapshot, result?, error? }`.
+/// `result` is the command's own answer when it returns one next to a snapshot
+/// (`agent_tool_call` → `AgentToolOutcome::result`, `dispatch_builtin_mcp_rpc` →
+/// `BuiltinMcpDispatchResult::rpc_response`); `callIpcResult` reads it back.
+fn ipc_reply(snapshot: Value, answer: Option<&Value>, error: Option<String>) -> Value {
+    let result = answer
+        .and_then(Value::as_object)
+        .filter(|fields| fields.contains_key("snapshot"))
+        .and_then(|fields| fields.get("result").or_else(|| fields.get("rpc_response")))
+        .cloned();
+    if result.is_none() && error.is_none() {
+        return snapshot;
+    }
+    let mut reply = serde_json::Map::new();
+    reply.insert("snapshot".into(), snapshot);
+    if let Some(result) = result {
+        reply.insert("result".into(), result);
+    }
+    if let Some(error) = error {
+        reply.insert("error".into(), Value::String(error));
+    }
+    Value::Object(reply)
 }
 
 /// One step of a streamed BYOK reply; the channel delivers them in order.
@@ -631,7 +656,9 @@ mod tests {
                 vault_root: vault.to_path_buf(),
                 mcp_http_endpoint: "http://127.0.0.1:4319/api/mcp".into(),
                 mcp_http_token: "ks_test".into(),
-                tray_refresh_pending: AtomicBool::new(false),
+                // Pretend a refresh is queued, so commands never build a native tray menu off
+                // the main thread (muda panics there under the mock runtime).
+                tray_refresh_pending: AtomicBool::new(true),
                 last_tray_model: Mutex::new(None),
                 relay_streams: Arc::default(),
             })
@@ -659,6 +686,61 @@ mod tests {
             headers: Default::default(),
             invoke_key: INVOKE_KEY.to_string(),
         }
+    }
+
+    /// A command that answers next to its snapshot (`agent_tool_call`, `dispatch_builtin_mcp_rpc`)
+    /// must reach the webview with that answer as `result`; plain commands answer the snapshot alone.
+    #[test]
+    fn dispatch_ipc_returns_command_results_next_to_the_snapshot() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app = mock_shell_app(tmp.path());
+        let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
+            .build()
+            .expect("main window");
+        let call = |command: &str, payload: Value| {
+            get_ipc_response(
+                &main,
+                invoke(
+                    "dispatch_ipc",
+                    json!({ "command": command, "payload": payload }),
+                ),
+            )
+            .expect("dispatch_ipc")
+            .deserialize::<Value>()
+            .expect("json")
+        };
+
+        let tool = call(
+            "agent_tool_call",
+            json!({ "tool": "keystave_overview", "arguments": {} }),
+        );
+        assert!(tool["snapshot"].get("system_tray").is_some(), "{tool}");
+        assert!(tool["result"].is_object(), "tool result lost: {tool}");
+        assert!(tool.get("error").is_none(), "{tool}");
+
+        let rpc = call(
+            "dispatch_builtin_mcp_rpc",
+            json!({ "rpc": {
+                "jsonrpc": "2.0", "id": 7, "method": "tools/list",
+                "params": { "_meta": {
+                    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities": {}
+                } }
+            } }),
+        );
+        assert_eq!(rpc["result"]["id"], 7, "rpc response lost: {rpc}");
+        assert!(rpc["result"]["result"]["tools"].is_array(), "{rpc}");
+
+        let plain = call("snapshot_state", json!({}));
+        assert!(plain.get("system_tray").is_some(), "{plain}");
+        assert!(plain.get("result").is_none(), "{plain}");
+
+        let failed = call("agent_tool_call", json!({}));
+        assert!(
+            failed["error"].as_str().is_some_and(|e| e.contains("tool")),
+            "{failed}"
+        );
+        assert!(failed.get("result").is_none(), "{failed}");
     }
 
     #[test]

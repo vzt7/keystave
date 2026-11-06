@@ -88,6 +88,8 @@ export const I18N_EN: Record<string, string> = {
   "agent.conversations": "Conversations",
   "agent.newConversation": "New conversation",
   "agent.conversationsEmpty": "No saved conversations yet",
+  "agent.conversationSearch": "Search conversation titles…",
+  "agent.conversationSearchEmpty": "No matching conversations",
   "agent.conversationUntitled": "Untitled conversation",
   "agent.conversationCurrent": "Current",
   "agent.conversationDelete": "Delete this conversation",

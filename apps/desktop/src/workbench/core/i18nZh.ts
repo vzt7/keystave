@@ -74,6 +74,8 @@ export const I18N_ZH: Record<string, string> = {
   "agent.conversations": "对话记录",
   "agent.newConversation": "新对话",
   "agent.conversationsEmpty": "还没有保存的对话",
+  "agent.conversationSearch": "搜索对话标题…",
+  "agent.conversationSearchEmpty": "没有匹配的对话",
   "agent.conversationUntitled": "未命名对话",
   "agent.conversationCurrent": "当前",
   "agent.conversationDelete": "删除这段对话",

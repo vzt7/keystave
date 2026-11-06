@@ -61,3 +61,15 @@ export function extractionSourceLabel(sourcePath: string, lineRange?: string): s
   const anchor = lineRange?.trim().replace(/^#/, "");
   return anchor ? `${name}#${anchor}` : name;
 }
+
+const normalizeForSearch = (text: string) => text.normalize("NFKC").toLowerCase();
+
+/** Rows whose shown label contains every space-separated term of `query` (case- and width-insensitive). */
+export function filterConversationMenuItems(items: ConversationMenuItem[], query: string): ConversationMenuItem[] {
+  const terms = normalizeForSearch(query).split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return items;
+  return items.filter((item) => {
+    const label = normalizeForSearch(item.label);
+    return terms.every((term) => label.includes(term));
+  });
+}

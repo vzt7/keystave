@@ -34,6 +34,7 @@ import {
   closeAgentConversationMenu,
   onAgentConversationMenuClick,
   onAgentConversationMenuKeydown,
+  onAgentConversationSearchInput,
   startAgentConversation,
   toggleAgentConversationMenu,
 } from "./agentConversations.ts";
@@ -211,6 +212,7 @@ export function initAgentPanelInteractions() {
     setAgentSubView("chat");
   });
   conversationMenu?.addEventListener("keydown", (ev) => onAgentConversationMenuKeydown(ev));
+  conversationMenu?.addEventListener("input", () => onAgentConversationSearchInput());
   window.addEventListener("click", () => closeAgentConversationMenu());
   // The menu is placed once, under its trigger; a resize would leave it stranded.
   window.addEventListener("resize", () => closeAgentConversationMenu());

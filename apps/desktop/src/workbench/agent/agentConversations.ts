@@ -10,7 +10,13 @@ import { escapeHtml, showToast } from "../core/dom.ts";
 import { t, tf } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
 import { bumpAgentFeed } from "./agentContext.ts";
-import { buildConversationMenuItems, relativeTime, type RelativeTime } from "./agentConversationModel.ts";
+import {
+  buildConversationMenuItems,
+  type ConversationMenuItem,
+  filterConversationMenuItems,
+  relativeTime,
+  type RelativeTime,
+} from "./agentConversationModel.ts";
 import {
   forgetAgentConversationFeed,
   renderAgentChatFeed,
@@ -29,6 +35,8 @@ const MENU_MARGIN = 12;
 const DELETE_CONFIRM_MS = 3000;
 
 let menuRenderToken = 0;
+/** The branch's conversations from the last listing; the search box filters these. */
+let menuItems: ConversationMenuItem[] = [];
 let pendingDelete: { id: string; timer: ReturnType<typeof setTimeout> } | null = null;
 
 function scope(): { projectId: string; branchId: string } | null {
@@ -112,7 +120,13 @@ export function isAgentConversationMenuOpen(): boolean {
 }
 
 export function closeAgentConversationMenu(): void {
-  document.getElementById(MENU_ID)?.classList.remove("open");
+  const menu = document.getElementById(MENU_ID);
+  if (menu?.classList.contains("open")) {
+    // The next opening starts with an empty search.
+    menu.innerHTML = "";
+    menuItems = [];
+  }
+  menu?.classList.remove("open");
   document.getElementById(TRIGGER_ID)?.setAttribute("aria-expanded", "false");
   clearPendingDelete();
 }
@@ -132,7 +146,9 @@ export function toggleAgentConversationMenu(): void {
   menu.style.top = `${Math.round(rect.bottom + 6)}px`;
   menu.classList.add("open");
   document.getElementById(TRIGGER_ID)?.setAttribute("aria-expanded", "true");
-  void renderAgentConversationMenu();
+  void renderAgentConversationMenu().then(() =>
+    menu.querySelector<HTMLInputElement>(".ap-conv-search-input")?.focus({ preventScroll: true }),
+  );
 }
 
 /** Fills the menu from the host listing; a slower earlier render never overwrites a later one. */
@@ -144,27 +160,51 @@ export async function renderAgentConversationMenu(): Promise<void> {
   const rows = await piAgentRuntime.listConversations(s.projectId, s.branchId);
   if (token !== menuRenderToken) return;
   const activeId = piAgentRuntime.getActiveConversationId(s.projectId, s.branchId);
-  const items = buildConversationMenuItems(rows, activeId, t("agent.conversationUntitled"));
+  menuItems = buildConversationMenuItems(rows, activeId, t("agent.conversationUntitled"));
+  // The head and the search box are drawn once per opening, so typing never loses focus.
+  if (!menu.querySelector(".ap-conv-search")) {
+    menu.setAttribute("aria-label", t("agent.conversations"));
+    menu.innerHTML = `<div class="ap-conv-head">
+      <span class="ap-conv-head-label">${escapeHtml(t("agent.conversations"))}</span>
+      <button type="button" class="ap-conv-new" data-conv-new="true">${Icons.newChat}<span>${escapeHtml(t("agent.newConversation"))}</span></button>
+    </div>
+    <label class="ap-conv-search">
+      ${Icons.search}
+      <input type="search" class="ap-conv-search-input" id="agent-conversation-search" autocomplete="off" spellcheck="false" placeholder="${escapeHtml(t("agent.conversationSearch"))}" aria-label="${escapeHtml(t("agent.conversationSearch"))}">
+    </label>
+    <div class="ap-conv-list" role="group"></div>`;
+  }
+  renderConversationList();
+}
+
+/** Redraws the rows that match the search box (only the list, never the box). */
+function renderConversationList(): void {
+  const menu = document.getElementById(MENU_ID);
+  const listEl = menu?.querySelector<HTMLElement>(".ap-conv-list");
+  if (!listEl) return;
+  clearPendingDelete();
+  const query = menu?.querySelector<HTMLInputElement>(".ap-conv-search-input")?.value ?? "";
+  const shown = filterConversationMenuItems(menuItems, query);
   const now = Date.now();
-  const list =
-    items.length === 0
-      ? `<div class="ap-conv-empty">${escapeHtml(t("agent.conversationsEmpty"))}</div>`
-      : items
-          .map(
-            (item) => `<div class="ap-conv-item${item.active ? " active" : ""}" role="menuitem" tabindex="0" data-conv-id="${escapeHtml(item.id)}" title="${escapeHtml(item.label)}">
+  if (shown.length === 0) {
+    const key = menuItems.length === 0 ? "agent.conversationsEmpty" : "agent.conversationSearchEmpty";
+    listEl.innerHTML = `<div class="ap-conv-empty">${escapeHtml(t(key))}</div>`;
+    return;
+  }
+  listEl.innerHTML = shown
+    .map(
+      (item) => `<div class="ap-conv-item${item.active ? " active" : ""}" role="menuitem" tabindex="0" data-conv-id="${escapeHtml(item.id)}" title="${escapeHtml(item.label)}">
           <span class="ap-conv-dot" aria-hidden="true"></span>
           <span class="ap-conv-title">${escapeHtml(item.label)}</span>
           <span class="ap-conv-time">${escapeHtml(item.active ? t("agent.conversationCurrent") : timeLabel(relativeTime(item.updatedAtMs, now)))}</span>
           <button type="button" class="ap-conv-delete" data-conv-delete="${escapeHtml(item.id)}" data-confirm="false" title="${escapeHtml(t("agent.conversationDelete"))}" aria-label="${escapeHtml(t("agent.conversationDelete"))}">${Icons.close}</button>
         </div>`,
-          )
-          .join("");
-  menu.setAttribute("aria-label", t("agent.conversations"));
-  menu.innerHTML = `<div class="ap-conv-head">
-      <span class="ap-conv-head-label">${escapeHtml(t("agent.conversations"))}</span>
-      <button type="button" class="ap-conv-new" data-conv-new="true">${Icons.newChat}<span>${escapeHtml(t("agent.newConversation"))}</span></button>
-    </div>
-    <div class="ap-conv-list">${list}</div>`;
+    )
+    .join("");
+}
+
+export function onAgentConversationSearchInput(): void {
+  renderConversationList();
 }
 
 function clearPendingDelete(): void {
@@ -206,6 +246,30 @@ export function onAgentConversationMenuClick(ev: MouseEvent): void {
 }
 
 export function onAgentConversationMenuKeydown(ev: KeyboardEvent): void {
+  const target = ev.target as HTMLElement;
+  if (target.classList.contains("ap-conv-search-input")) {
+    const first = filterConversationMenuItems(menuItems, (target as HTMLInputElement).value)[0];
+    if (ev.key === "Enter" && first) {
+      ev.preventDefault();
+      void switchAgentConversation(first.id);
+    } else if (ev.key === "ArrowDown") {
+      ev.preventDefault();
+      document.getElementById(MENU_ID)?.querySelector<HTMLElement>(".ap-conv-item")?.focus();
+    }
+    return;
+  }
+  if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+    const row = target.closest<HTMLElement>(".ap-conv-item");
+    const next = ev.key === "ArrowDown" ? row?.nextElementSibling : row?.previousElementSibling;
+    if (next instanceof HTMLElement) {
+      ev.preventDefault();
+      next.focus();
+    } else if (ev.key === "ArrowUp" && row) {
+      ev.preventDefault();
+      document.getElementById(MENU_ID)?.querySelector<HTMLElement>(".ap-conv-search-input")?.focus();
+    }
+    return;
+  }
   if (ev.key !== "Enter" && ev.key !== " ") return;
   const row = (ev.target as HTMLElement).closest<HTMLElement>("[data-conv-id]");
   if (!row?.dataset.convId || (ev.target as HTMLElement).closest("[data-conv-delete]")) return;

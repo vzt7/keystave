@@ -1661,6 +1661,45 @@
     border-color: #30303d;
     color: #f4f4f8;
   }
+  .ap-conv-search {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0 4px 4px;
+    padding: 0 8px;
+    height: 28px;
+    border-radius: 6px;
+    border: 1px solid #23232c;
+    background: #08080b;
+    color: #70707c;
+    flex-shrink: 0;
+    transition: border-color 0.12s ease;
+  }
+  .ap-conv-search:focus-within {
+    border-color: #3a3a46;
+  }
+  .ap-conv-search svg {
+    flex-shrink: 0;
+    width: 12px;
+    height: 12px;
+  }
+  .ap-conv-search-input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: #f4f4f8;
+    font-family: var(--font-sans);
+    font-size: var(--fs-xs);
+  }
+  .ap-conv-search-input::placeholder {
+    color: #5c5c68;
+  }
+  .ap-conv-search-input::-webkit-search-cancel-button {
+    filter: grayscale(1) brightness(0.7);
+  }
   .ap-conv-list {
     display: flex;
     flex-direction: column;

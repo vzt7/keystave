@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildConversationMenuItems, extractionSourceLabel, relativeTime } from "./agentConversationModel.ts";
+import {
+  buildConversationMenuItems,
+  extractionSourceLabel,
+  filterConversationMenuItems,
+  relativeTime,
+} from "./agentConversationModel.ts";
 
 test("conversation times read as minutes, hours and days, then a date", () => {
   const now = Date.UTC(2026, 10, 6, 12, 0, 0);
@@ -38,4 +43,24 @@ test("an extraction's conversation is named after the source and the selected li
   );
   assert.equal(extractionSourceLabel("sources/a.md", "#L3-L9"), "a.md#L3-L9");
   assert.equal(extractionSourceLabel("sources/a.md"), "a.md");
+});
+
+test("the conversation search keeps rows whose title has every term, ignoring case and width", () => {
+  const items = buildConversationMenuItems(
+    [
+      { id: "a", title: "提炼 · 2026-06-26-due-diligence-raw.md#L1", updatedAtMs: 3 },
+      { id: "b", title: "Bridge Loan 风险复盘", updatedAtMs: 2 },
+      { id: "c", title: "", updatedAtMs: 1 },
+    ],
+    "b",
+    "未命名对话",
+  );
+  const ids = (q: string) => filterConversationMenuItems(items, q).map((i) => i.id);
+  assert.deepEqual(ids(""), ["a", "b", "c"], "an empty query keeps everything");
+  assert.deepEqual(ids("   "), ["a", "b", "c"]);
+  assert.deepEqual(ids("提炼"), ["a"]);
+  assert.deepEqual(ids("bridge 复盘"), ["b"], "every term must match, in any order");
+  assert.deepEqual(ids("ＢＲＩＤＧＥ"), ["b"], "full-width and case fold");
+  assert.deepEqual(ids("未命名"), ["c"], "an untitled row matches its shown label");
+  assert.deepEqual(ids("bridge diligence"), []);
 });

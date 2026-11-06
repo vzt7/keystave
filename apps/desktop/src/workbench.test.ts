@@ -7990,6 +7990,7 @@ test("agent conversation bar and menu: one switcher, one new button, a body-leve
   const menuAt = INDEX_HTML.indexOf('id="agent-conversation-menu"');
   assert.ok(menuAt > INDEX_HTML.indexOf("</main>"), "the menu is outside the drawer");
   assert.match(WORKBENCH_CSS, /\.ap-conv-menu \{[^}]*position: fixed;/);
+  assert.match(WORKBENCH_CSS, /\.ap-conv-search:focus-within \{[^}]*border-color:/);
   assert.match(WORKBENCH_CSS, /\.ap-conv-dot \{[^}]*width: 5px;[^}]*height: 5px;/);
   assert.doesNotMatch(WORKBENCH_CSS, /\.ap-conv-[a-z-]+[^{]*\{[^}]*border-left:/, "no left-edge highlight on conversation rows");
   assert.match(WORKBENCH_CSS, /#agent-panel-view\[data-byok-ready="false"\]\[data-agent-subview="chat"\] > \.ap-conv-bar,/);

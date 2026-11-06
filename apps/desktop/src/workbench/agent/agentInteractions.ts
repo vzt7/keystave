@@ -233,13 +233,27 @@ export function initAgentPanelInteractions() {
   if (input) {
     input.addEventListener("input", () => onAgentComposerInput());
     input.addEventListener("keydown", (ev) => onAgentComposerKeydown(ev));
-    input.addEventListener("blur", () => {
-      autosizeAgentComposer(input, false);
-      setTimeout(() => closeAgentPopover(), 160);
+    input.addEventListener("blur", (ev) => {
+      // Focus moving into the composer itself (a popover field, the model switcher) keeps it open.
+      const next = ev.relatedTarget as Node | null;
+      const composer = input.closest(".ap-composer");
+      autosizeAgentComposer(input, !!next && !!composer?.contains(next));
+      // The input may have taken focus back by then (a composer button reopened a popover).
+      setTimeout(() => {
+        if (document.activeElement !== input) closeAgentPopover();
+      }, 160);
     });
-    // Focus opens the box to about three lines; blur folds it back to its text.
+    // Focus opens the box to about three lines; blur folds an empty box back to one line.
     input.addEventListener("focus", () => autosizeAgentComposer(input, true));
   }
+  // Pressing a composer button (`/`, `@`, intent hint, model pill, send, popover rows) must not
+  // blur the input: the blur would fold the box mid-click, shift the button out from under the
+  // pointer and close the popover the click is about to open.
+  document.querySelector(".ap-composer")?.addEventListener("mousedown", (ev) => {
+    const target = ev.target as HTMLElement;
+    if (target.closest("textarea, input, select, [contenteditable='true']")) return;
+    if (document.activeElement === input) ev.preventDefault();
+  });
   document.getElementById("agent-composer-popover")?.addEventListener("mousedown", (ev) => {
     const item = (ev.target as HTMLElement).closest<HTMLElement>("[data-pop-idx]");
     if (!item) return;

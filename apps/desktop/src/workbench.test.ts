@@ -8026,7 +8026,21 @@ test("composer: no default ask label, and focus opens the box with an animated h
   assert.match(WORKBENCH_CSS, /#agent-composer-input \{[^}]*max-height: 168px;[^}]*transition: height/);
   const wiring = readFileSync(new URL("./workbench/agent/agentInteractions.ts", import.meta.url), "utf8");
   assert.match(wiring, /addEventListener\("focus", \(\) => autosizeAgentComposer\(input, true\)\)/);
-  assert.match(wiring, /autosizeAgentComposer\(input, false\)/, "blur folds the box back");
+  assert.match(wiring, /addEventListener\("blur", \(ev\) => \{[^}]*autosizeAgentComposer\(input, /, "blur re-fits the box");
+});
+
+test("composer: pressing its buttons keeps the input focused, and a refocused input keeps its popover", () => {
+  const wiring = readFileSync(new URL("./workbench/agent/agentInteractions.ts", import.meta.url), "utf8");
+  assert.match(
+    wiring,
+    /querySelector\("\.ap-composer"\)\?\.addEventListener\("mousedown"[\s\S]{0,240}ev\.preventDefault\(\)/,
+    "a mousedown on a composer button must not blur the input (the fold would interrupt / and @ popovers)",
+  );
+  assert.match(
+    wiring,
+    /if \(document\.activeElement !== input\) closeAgentPopover\(\)/,
+    "the delayed blur close must not shut a popover the input reopened",
+  );
 });
 
 test("switching to the assistant view does not focus the composer", () => {

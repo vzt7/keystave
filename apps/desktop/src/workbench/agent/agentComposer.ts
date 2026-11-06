@@ -1,5 +1,5 @@
 // Agent composer: input, slash/mention popovers and prompt submission.
-import { COMPOSER_MAX_PX, composerTargetHeight } from "./agentComposerModel.ts";
+import { COMPOSER_MAX_PX, composerShouldExpand, composerTargetHeight } from "./agentComposerModel.ts";
 import { renderEntityGazeAvatarHtml } from "../../entityAvatar.ts";
 import { Icons } from "../../icons.ts";
 import { formatPluginAgentMarkdownToHtml } from "../../pluginSystem.ts";
@@ -63,17 +63,19 @@ function measureComposerContent(input: HTMLTextAreaElement): number {
 }
 
 /**
- * Fits the composer to its text; while it has focus it keeps about three lines open. The focus
- * and blur handlers pass `focused`, since `document.activeElement` is not settled inside them.
+ * Fits the composer to its text; while it has focus or holds a draft it keeps about three lines
+ * open. The focus and blur handlers pass `focused`, since `document.activeElement` is not settled
+ * inside them.
  */
 export function autosizeAgentComposer(
   input: HTMLTextAreaElement,
   focused: boolean = document.activeElement === input,
 ) {
-  const target = composerTargetHeight(measureComposerContent(input), focused);
-  input.style.height = `${target}px`;
+  const expanded = composerShouldExpand(focused, input.value);
+  const target = composerTargetHeight(measureComposerContent(input), expanded);
+  if (input.style.height !== `${target}px`) input.style.height = `${target}px`;
   input.style.overflowY = target >= COMPOSER_MAX_PX ? "auto" : "hidden";
-  input.closest(".ap-composer-box")?.setAttribute("data-expanded", focused ? "true" : "false");
+  input.closest(".ap-composer-box")?.setAttribute("data-expanded", expanded ? "true" : "false");
 }
 
 export function onAgentComposerInput() {

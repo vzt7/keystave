@@ -4,6 +4,7 @@ import {
   COMPOSER_FOCUSED_MIN_PX,
   COMPOSER_MAX_PX,
   COMPOSER_MIN_PX,
+  composerShouldExpand,
   composerTargetHeight,
 } from "./agentComposerModel.ts";
 
@@ -18,4 +19,11 @@ test("longer text grows the composer either way, up to the cap", () => {
   assert.equal(composerTargetHeight(90, true), 90);
   assert.equal(composerTargetHeight(900, true), COMPOSER_MAX_PX);
   assert.equal(composerTargetHeight(Number.NaN, false), COMPOSER_MIN_PX);
+});
+
+test("a draft keeps the composer open after blur; an empty or blank box folds", () => {
+  assert.equal(composerShouldExpand(true, ""), true);
+  assert.equal(composerShouldExpand(false, "draft"), true);
+  assert.equal(composerShouldExpand(false, ""), false);
+  assert.equal(composerShouldExpand(false, "  \n "), false);
 });

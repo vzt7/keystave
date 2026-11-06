@@ -8107,3 +8107,9 @@ test("composer: the first focus animates too (no auto height to transition from)
   assert.match(btn, /data-mgc="mgc_chats_line"/);
   assert.doesNotMatch(btn, /mgc_time_line/, "a clock reads as the timeline, not a conversation list");
 });
+
+test("the model pill shows a processor chip, not the assistant's robot face", () => {
+  const pill = INDEX_HTML.slice(INDEX_HTML.indexOf('id="agent-model-pill"'), INDEX_HTML.indexOf('id="agent-model-pill-label"'));
+  assert.match(pill, /data-mgc="mgc_chip_line"/);
+  assert.doesNotMatch(pill, /mgc_bot_line/);
+});

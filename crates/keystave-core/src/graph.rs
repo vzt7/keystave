@@ -787,8 +787,11 @@ impl GraphDb {
         let target_id = normalize_node_id(&req.target_node_id);
         let invalidated_at = req
             .invalidated_at
-            .clone()
-            .unwrap_or_else(|| "2026-10-15".to_string());
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(crate::clock::local_today);
 
         let exists: bool = self.conn.query_row(
             "SELECT EXISTS(SELECT 1 FROM nodes WHERE id = ?1 AND branch_id = ?2)",

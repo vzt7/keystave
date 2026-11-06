@@ -1,5 +1,6 @@
 pub mod ast;
 pub mod canvas_theme;
+pub mod clock;
 pub mod error;
 pub mod graph;
 pub mod layout;
@@ -24,6 +25,7 @@ pub use canvas_theme::{
     CanvasThemeDraft, CanvasThemeFx, CanvasThemeModuleParams, CanvasThemeModules, CanvasThemeName,
     CanvasThemeParam, CanvasThemeSource, ResolvedCanvasTheme, DEFAULT_CANVAS_THEME_ID,
 };
+pub use clock::local_today;
 pub use error::{KeystaveError, Result};
 pub use graph::{
     BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint, GraphDb,

@@ -7,7 +7,7 @@ use anyhow::{bail, Context, Result};
 pub use keystave_core::ProjectSummary;
 use keystave_core::{
     delete_vault_theme, dispatch_tool_call_with_channel, handle_rpc_value_with_options,
-    list_workspace_projects, read_project_summary, read_workspace_mcp_tray_config,
+    list_workspace_projects, local_today, read_project_summary, read_workspace_mcp_tray_config,
     rename_vault_theme, resolve_project_vault_root, resolve_vault_project_id,
     resolve_workspace_primary_root, sanitize_project_slug as sanitize_slug, save_vault_theme,
     themes_dir_signature, write_workspace_mcp_tray_config, BranchWhatIfRequest, CanvasThemeCatalog,
@@ -504,7 +504,7 @@ impl WorkbenchController {
             &target_case,
             Some("Cmd+K Captures".to_string()),
             raw_text,
-            "2026-10-15",
+            &local_today(),
             "gui-cmd-k",
         )?;
 
@@ -805,8 +805,9 @@ impl WorkbenchController {
             "narrative_engine" => ("Main-Storyline", "设定", "初始时代背景与正史设定记录"),
             _ => ("Core-Track", "痛点", "初始关键痛点与经历记录"),
         };
+        let today = local_today();
         let template = format!(
-            "---\ncase_id: {slug}\ntitle: \"{title}\"\nmode: {active_mode}\ntrack: {track}\ntags: [draft]\nstatus: active\n---\n\n# {title}\n\n## 核心脉络\n- [{first_tag}] #f-001 @2026-10-15 {first_text}\n"
+            "---\ncase_id: {slug}\ntitle: \"{title}\"\nmode: {active_mode}\ntrack: {track}\ntags: [draft]\nstatus: active\n---\n\n# {title}\n\n## 核心脉络\n- [{first_tag}] #f-001 @{today} {first_text}\n"
         );
         self.save_markdown_file(&rel_path, &template)
     }
@@ -1232,7 +1233,7 @@ impl WorkbenchController {
 
         let ts = event_time
             .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| "2026-06-28".to_string());
+            .unwrap_or_else(local_today);
 
         let input = UpsertNodeInput {
             id: resolved_id,
@@ -1432,7 +1433,7 @@ impl WorkbenchController {
             Some("从来源手稿提炼 (Distilled from Sources)".to_string()),
             &excerpt_text,
             &citation,
-            "2026-06-28",
+            &local_today(),
             "source-distiller",
         )?;
 
@@ -1505,7 +1506,7 @@ impl WorkbenchController {
                             branch_id: "main".to_string(),
                             target_node_id,
                             falsified_by_node_id: None,
-                            invalidated_at: Some("2026-06-30".to_string()),
+                            invalidated_at: None,
                         },
                         agent_source,
                     );
@@ -1529,7 +1530,7 @@ impl WorkbenchController {
                     &target_case,
                     Some("External Agent MCP Stream".to_string()),
                     &dump_text,
-                    "2026-06-30",
+                    &local_today(),
                     agent_source,
                 )?;
                 self.active_file_path = upsert.file_path;

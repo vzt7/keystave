@@ -1096,7 +1096,7 @@ pub fn mcp_tool_definitions() -> Value {
                     "branch_id": { "type": "string", "default": "main" },
                     "target_node_id": { "type": "string", "description": "ID of the node being falsified (e.g. #n-301)" },
                     "falsified_by_node_id": { "type": "string", "description": "ID of the new evidence/note node that falsifies target_node_id" },
-                    "invalidated_at": { "type": "string", "description": "ISO-8601 date when falsification occurred" }
+                    "invalidated_at": { "type": "string", "description": "ISO-8601 date when falsification occurred (defaults to today's local date)" }
                 }
             }
         },

@@ -18,4 +18,5 @@ serde_yaml.workspace = true
 wgpu.workspace = true
 
 [dev-dependencies]
+chrono.workspace = true
 tempfile.workspace = true

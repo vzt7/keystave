@@ -1140,13 +1140,14 @@ test("Round 3.7: Risk Radar plugin resets closure state on deactivate and resync
     forceEnable: true,
   });
 
-  const toolbarExt = host.slots.map("canvas.toolbar").get("ext.risk-radar.toolbar")?.ext;
-  assert.ok(toolbarExt, "Risk Radar toolbar item must be registered");
-  assert.strictEqual(toolbarExt?.active?.(), false);
+  assert.strictEqual(
+    host.slots.map("canvas.toolbar").get("ext.risk-radar.toolbar"),
+    undefined,
+    "Risk Radar must not register a canvas toolbar button (the dock tab and command cover it)",
+  );
 
-  // Click toolbar button to activate Risk Radar spotlight
-  toolbarExt!.onClick();
-  assert.strictEqual(toolbarExt?.active?.(), true);
+  // Toggle the Risk Radar spotlight on through its command
+  host.executeCommand("ext.risk-radar.toggle-spotlight");
   assert.strictEqual(host.getSpotlightOwnerPluginId(), "ext.risk-radar");
 
   // Another plugin steals the spotlight
@@ -1172,11 +1173,13 @@ test("Round 3.7: Risk Radar plugin resets closure state on deactivate and resync
   host.executeCommand("ext.steal-spot");
   assert.strictEqual(host.getSpotlightOwnerPluginId(), "ext.spotlight-stealer");
 
-  // Risk Radar's active() check must immediately recognize it no longer owns the spotlight
+  // Risk Radar must recognize it no longer owns the spotlight: toggling turns it back on
+  // instead of clearing the other plugin's spotlight
+  host.executeCommand("ext.risk-radar.toggle-spotlight");
   assert.strictEqual(
-    toolbarExt?.active?.(),
-    false,
-    "Risk Radar toolbar active() must return false when another plugin steals spotlight ownership",
+    host.getSpotlightOwnerPluginId(),
+    "ext.risk-radar",
+    "Risk Radar toggle must re-activate when another plugin stole spotlight ownership",
   );
 });
 

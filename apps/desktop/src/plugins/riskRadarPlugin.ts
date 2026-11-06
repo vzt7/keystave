@@ -48,7 +48,6 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         "editor.headerAction",
         "canvas.decorator",
         "canvas.cardChip",
-        "canvas.toolbar",
         "overview.kpi",
         "editor.tokenRule",
         "agent.slashCommand",
@@ -946,43 +945,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         },
       });
 
-      // 6. Canvas Top Toolbar Quick Spotlight Button (`ext.risk-radar.toolbar`)
-      ctx.registerCanvasToolbarItem({
-        id: "ext.risk-radar.toolbar",
-        label: { zh: "风险聚光", en: "Risk Radar" },
-        icon: "spotlight",
-        active: () => isRadarSpotlightCurrentlyActive(),
-        onClick: () => {
-          if (isRadarSpotlightCurrentlyActive()) {
-            radarSpotlightActive = false;
-            activeRiskFilter = "all";
-            ctx.canvas.setSpotlight(null);
-            ctx.ui.refreshPanels();
-            ctx.ui.showToast(
-              ctx.getLang() === "zh" ? "已关闭风险雷达聚光" : "Risk Radar spotlight cleared",
-              "RADAR",
-            );
-          } else {
-            const snap = ctx.getSnapshot();
-            const assessments = evalRisks(snap, ctx.getLang());
-            const highRiskIds = Array.from(assessments.values())
-              .filter((a) => a.level !== "healthy")
-              .map((a) => a.cleanId);
-            radarSpotlightActive = true;
-            ctx.canvas.setSpotlight(highRiskIds);
-            ctx.canvas.pulseNodes(highRiskIds, "#F43F5E");
-            ctx.ui.refreshPanels();
-            ctx.ui.showToast(
-              ctx.getLang() === "zh"
-                ? `已聚光高亮 ${highRiskIds.length} 个风险与脆弱枢纽节点`
-                : `Spotlighted ${highRiskIds.length} risk & hub nodes`,
-              "RADAR",
-            );
-          }
-        },
-      });
-
-      // 7. Project Overview KPI Card (`ext.risk-radar.kpi`)
+      // 6. Project Overview KPI Card (`ext.risk-radar.kpi`)
       ctx.registerOverviewKpi({
         id: "ext.risk-radar.kpi",
         label: { zh: "图谱健康度", en: "Causal Health" },
@@ -1011,7 +974,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         },
       });
 
-      // 8. Editor Inline Token Rule (`@risk(high|medium|low)`)
+      // 7. Editor Inline Token Rule (`@risk(high|medium|low)`)
       ctx.registerEditorTokenRule({
         id: "ext.risk-radar.token",
         regex: /@risk\((high|medium|low|critical)\)/gi,
@@ -1020,7 +983,7 @@ export function createRiskRadarExtensionPlugin(): KeystavePluginDefinition {
         formatLabel: (m) => `RISK · ${m[1].toUpperCase()}`,
       });
 
-      // 9. Document Header Action (`ext.risk-radar.doc-action`)
+      // 8. Document Header Action (`ext.risk-radar.doc-action`)
       ctx.registerDocHeaderAction({
         id: "ext.risk-radar.doc-action",
         label: { zh: "审计当前卷宗", en: "Audit Doc" },

@@ -63,16 +63,9 @@ export function initAgentPanelInteractions() {
 
   const handleRightViewBtnActivate = (btn: HTMLElement) => {
     const viewAttr = btn.dataset.rightViewBtn;
-    if (viewAttr) {
-      expandRightDrawer({ view: viewAttr });
-      if (
-        viewAttr === "agent" &&
-        wb.SNAP?.byok?.byok_configured &&
-        (wb.activeStageMode === "preview" || wb.canvasDrawerState === "expanded")
-      ) {
-        requestAnimationFrame(() => getAgentComposerInput()?.focus());
-      }
-    }
+    // Switching to the assistant never focuses the composer: focus would open it and shift the
+    // feed the user had scrolled to. Clicking the composer (or Cmd+J) focuses it.
+    if (viewAttr) expandRightDrawer({ view: viewAttr });
   };
 
   if (drawerViewSegEl) {

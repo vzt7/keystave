@@ -26,7 +26,7 @@ export function openAgentPanel(
         input.value = opts.prefill;
         onAgentComposerInput();
       }
-      input.focus();
+      input.focus({ preventScroll: true });
       input.setSelectionRange(input.value.length, input.value.length);
     }
   });

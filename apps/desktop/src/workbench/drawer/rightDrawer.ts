@@ -1,7 +1,6 @@
 // Right drawer shell: open/close/hover state, toggle button, persisted state, stage mode
 // and drawer view switching.
 import type { RightPanelView } from "../agent/agentTypes.ts";
-import { getAgentComposerInput } from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
 import { wb } from "../core/state.ts";
@@ -280,11 +279,8 @@ export function setStageMode(mode: "canvas" | "preview") {
   if (mode === "preview") {
     requestAnimationFrame(() => {
       wb.editorView?.requestMeasure();
-      if (wb.rightPanelView === "doc") {
-        wb.editorView?.focus();
-      } else {
-        getAgentComposerInput()?.focus();
-      }
+      // The assistant keeps its scroll position; only the document editor takes focus.
+      if (wb.rightPanelView === "doc") wb.editorView?.focus();
     });
   } else {
     requestAnimationFrame(() => {

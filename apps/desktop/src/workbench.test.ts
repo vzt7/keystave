@@ -8028,3 +8028,12 @@ test("composer: no default ask label, and focus opens the box with an animated h
   assert.match(wiring, /addEventListener\("focus", \(\) => autosizeAgentComposer\(input, true\)\)/);
   assert.match(wiring, /autosizeAgentComposer\(input, false\)/, "blur folds the box back");
 });
+
+test("switching to the assistant view does not focus the composer", () => {
+  const wiring = readFileSync(new URL("./workbench/agent/agentInteractions.ts", import.meta.url), "utf8");
+  const tabSwitch = wiring.slice(wiring.indexOf("const handleRightViewBtnActivate"), wiring.indexOf("if (drawerViewSegEl)"));
+  assert.ok(tabSwitch.includes("expandRightDrawer"));
+  assert.doesNotMatch(tabSwitch, /\.focus\(/);
+  const drawer = readFileSync(new URL("./workbench/drawer/rightDrawer.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(drawer, /getAgentComposerInput\(\)\?\.focus\(/);
+});

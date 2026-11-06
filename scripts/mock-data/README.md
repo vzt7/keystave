@@ -37,5 +37,5 @@ Notes:
 
 - `what-if/*` branches live only in SQLite, so they are **not** part of the fixtures — use the UI
   (`#layout-*` / branch selector) or the MCP `keystave_branch_what_if` tool if you need branch data.
-- The `Vault::init` starter files (`cases/2025-w-partnership.md`, `sources/2026-06-17-w-meeting.md`)
-  are intentionally excluded; a fresh mock project contains only the fixture content above.
+- `Vault::init` writes only a tutorial case (`cases/getting-started.md`) into the primary root, and
+  nothing into these projects; a fresh mock project contains only the fixture content above.

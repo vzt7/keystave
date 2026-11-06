@@ -4,7 +4,7 @@
 use std::fs;
 use std::io::Cursor;
 
-use keystave_core::{handle_rpc_value, serve_mcp_stdio, Vault};
+use keystave_core::{fixtures, handle_rpc_value, serve_mcp_stdio, Vault};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
@@ -12,7 +12,7 @@ const CASE: &str = "cases/2025-w-partnership.md";
 
 fn fresh_vault() -> (TempDir, Vault) {
     let tmp = TempDir::new().expect("tempdir");
-    let vault = Vault::init(tmp.path()).expect("init");
+    let vault = fixtures::init_with_w_partnership_sample(tmp.path()).expect("init");
     (tmp, vault)
 }
 

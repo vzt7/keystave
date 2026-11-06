@@ -1,6 +1,6 @@
 //! A workbench write whose caller names no case, pivot or derivation picks one from the vault,
-//! never from the starter sample: once the user deletes `cases/2025-w-partnership.md`, nothing
-//! may write into it, link to `#prin-001` or branch from `#f-101` again.
+//! never from the former starter sample: nothing may write into `2025-w-partnership`, link to
+//! `#prin-001` or branch from `#f-101` in a vault that has none of them.
 
 use std::fs;
 
@@ -15,13 +15,12 @@ fn today() -> String {
     Local::now().format("%Y-%m-%d").to_string()
 }
 
-/// A vault with no case left: the starter sample's case and source are deleted and the index is
-/// rebuilt from what is on disk.
+/// A vault with no case left: the tutorial case is deleted and the index is rebuilt from what is
+/// on disk.
 fn workbench_without_cases(also_remove_principles: bool) -> (TempDir, WorkbenchController) {
     let tmp = TempDir::new().expect("tempdir");
     drop(Vault::init(tmp.path()).expect("init vault"));
-    fs::remove_file(tmp.path().join("cases/2025-w-partnership.md")).expect("rm case");
-    fs::remove_file(tmp.path().join("sources/2026-06-17-w-meeting.md")).expect("rm source");
+    fs::remove_file(tmp.path().join("cases/getting-started.md")).expect("rm tutorial");
     if also_remove_principles {
         fs::remove_file(tmp.path().join("principles/core-principles.md")).expect("rm principles");
     }

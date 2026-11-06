@@ -2,15 +2,15 @@ use std::fs;
 use std::time::Instant;
 
 use keystave_core::{
-    BranchWhatIfRequest, CaseMetaPatch, InvalidateRequest, RecallRequest, UpsertCaseRequest,
-    UpsertNodeInput, Vault,
+    fixtures, BranchWhatIfRequest, CaseMetaPatch, InvalidateRequest, RecallRequest,
+    UpsertCaseRequest, UpsertNodeInput,
 };
 use tempfile::TempDir;
 
 #[test]
 fn test_m1_exit_gate_1_round_trip_and_byte_exact_undo() {
     let tmp = TempDir::new().unwrap();
-    let mut vault = Vault::init(tmp.path()).unwrap();
+    let mut vault = fixtures::init_with_w_partnership_sample(tmp.path()).unwrap();
 
     let case_path = tmp.path().join("cases/2025-w-partnership.md");
     let original_bytes = fs::read(&case_path).unwrap();
@@ -62,7 +62,7 @@ fn test_m1_exit_gate_1_round_trip_and_byte_exact_undo() {
 #[test]
 fn test_m1_exit_gate_2_sync_and_1000_node_recall_performance() {
     let tmp = TempDir::new().unwrap();
-    let mut vault = Vault::init(tmp.path()).unwrap();
+    let mut vault = fixtures::init_with_w_partnership_sample(tmp.path()).unwrap();
 
     // 1. Measure single-case incremental sync (<5ms requirement)
     let case_path = tmp.path().join("cases/2025-w-partnership.md");
@@ -187,7 +187,7 @@ fn test_m1_exit_gate_2_sync_and_1000_node_recall_performance() {
 #[test]
 fn test_m1_exit_gate_3_rebuild_idempotency() {
     let tmp = TempDir::new().unwrap();
-    let mut vault = Vault::init(tmp.path()).unwrap();
+    let mut vault = fixtures::init_with_w_partnership_sample(tmp.path()).unwrap();
 
     let hash_before = vault.snapshot_hash().unwrap();
     let stats_1 = vault.rebuild().unwrap();
@@ -203,7 +203,7 @@ fn test_m1_exit_gate_3_rebuild_idempotency() {
 #[test]
 fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
     let tmp = TempDir::new().unwrap();
-    let mut vault = Vault::init(tmp.path()).unwrap();
+    let mut vault = fixtures::init_with_w_partnership_sample(tmp.path()).unwrap();
 
     // Create a case where hypothesis #h-01 @2026-06-20 leads to decision #d-01 @2026-06-21
     vault
@@ -372,7 +372,7 @@ fn test_bitemporal_invalidation_cascade_and_time_travel_scrubber() {
 #[test]
 fn test_sources_provenance_round_trip_and_extract() {
     let tmp = TempDir::new().unwrap();
-    let mut vault = Vault::init(tmp.path()).unwrap();
+    let mut vault = fixtures::init_with_w_partnership_sample(tmp.path()).unwrap();
 
     // Verify sample source file was created in `sources/`
     assert!(tmp.path().join("sources/2026-06-17-w-meeting.md").exists());

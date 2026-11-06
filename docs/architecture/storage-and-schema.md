@@ -21,6 +21,7 @@ Each project occupies an isolated directory. The workspace's **primary root** (t
 └── principles/*.md              # Tier 3: Cross-case principles, lore, or guidelines
 ```
 
+- **Starter content**: `Vault::init` writes the mode files, `config.toml`, an empty `principles/core-principles.md` and, in a vault without cases, one tutorial case `cases/getting-started.md` dated the day of the init (a premise that new evidence `! falsifies`, and the decision that `<- depends_on:` it and goes `stale`). `Vault::init_bare` writes everything but the tutorial (`create_project` adds its own `cases/01-kickoff.md`). Nothing else is seeded.
 - **Assistant transcripts** (`apps/desktop/src-tauri/src/agent_sessions.rs`) are local app state, not vault knowledge: one pi transcript message per JSONL line, saved after every turn by `agent_session_save` (atomic temp-file rename, at most 8 MB; the webview keeps the last ~400 messages, without system messages or tool `details`) and read once per branch and run by `agent_session_load`. They never feed `graph.sqlite`, `keystave rebuild` ignores them, and deleting the folder only forgets conversations. The folder's own `.gitignore` keeps them out of git even in vaults whose root `.gitignore` predates it.
 - **Path contract**: UI displays `<active_project_id>/<rel_path>`; backend IPC (`rel_path`) accepts paths relative to the active project root (`cases/<slug>.md`, `sources/<slug>.md`, `principles/<slug>.md`).
 

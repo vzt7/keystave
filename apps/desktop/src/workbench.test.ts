@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -7941,4 +7941,31 @@ test("the HUD offers no simulated external-agent write", () => {
   assert.ok(!html.includes("模拟外部 Agent 写入"));
   const tray = readFileSync(new URL("./workbench/tray/systemTray.ts", import.meta.url), "utf8");
   assert.ok(!tray.includes('name: "keystave_upsert"'), "the tray check must not write to the vault");
+});
+
+test("HUD runtime code never falls back to the starter sample's ids (PIT-37)", () => {
+  // `ipc.ts` keeps its browser-preview mock snapshot; tests and comments may name sample ids.
+  const SAMPLE_LITERALS = ['"f-101"', '"#f-101"', '"#d-401"', '"#prin-001"', '"2025-w-partnership"', '"sources/2026-06-17-w-meeting.md"'];
+  const root = new URL("./", import.meta.url);
+  const offenders: string[] = [];
+  const walk = (dir: URL) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        walk(new URL(`${entry.name}/`, dir));
+        continue;
+      }
+      if (!/\.tsx?$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name) || entry.name === "ipc.ts") continue;
+      const fileUrl = new URL(entry.name, dir);
+      const code = readFileSync(fileUrl, "utf8")
+        .replace(/\/\*[\s\S]*?\*\//g, "")
+        .replace(/(^|[^:])\/\/.*$/gm, "$1");
+      for (const literal of SAMPLE_LITERALS) {
+        if (code.includes(literal) || code.includes(literal.replace(/"/g, "`"))) {
+          offenders.push(`${fileUrl.pathname.split("/src/")[1]}: ${literal}`);
+        }
+      }
+    }
+  };
+  walk(root);
+  assert.deepEqual(offenders, []);
 });

@@ -20,5 +20,12 @@ thiserror.workspace = true
 toml.workspace = true
 uuid.workspace = true
 
+[features]
+# The former starter sample (`fixtures`), for tests only. Enable it from `[dev-dependencies]`
+# so it never reaches a shipped binary.
+test-fixtures = []
+
 [dev-dependencies]
+# Integration tests (`tests/*.rs`) link the library without `cfg(test)`.
+keystave-core = { path = ".", features = ["test-fixtures"] }
 tempfile.workspace = true

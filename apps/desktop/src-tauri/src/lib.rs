@@ -613,6 +613,12 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    /// A bridge over a vault as `Vault::init` used to leave it: the W partnership sample, no tutorial.
+    fn sample_bridge(root: &std::path::Path) -> TauriHostBridge {
+        drop(keystave_core::fixtures::init_with_w_partnership_sample(root).expect("sample vault"));
+        TauriHostBridge::open_or_init(root, 1280, 720).expect("init bridge")
+    }
+
     /// Per-request `_meta` of an MCP 2026-07-28 client.
     fn mcp_meta() -> Value {
         json!({
@@ -631,7 +637,7 @@ mod tests {
     #[test]
     fn agent_tools_recall_read_and_edit_the_active_project() {
         let tmp = TempDir::new().expect("tempdir");
-        let bridge = TauriHostBridge::open_or_init(tmp.path(), 1280, 720).expect("init bridge");
+        let bridge = sample_bridge(tmp.path());
         let path = "cases/2025-w-partnership.md";
 
         let recall =
@@ -720,7 +726,7 @@ mod tests {
     #[test]
     fn agent_permission_is_a_snapshot_field_saved_in_the_primary_config() {
         let tmp = TempDir::new().expect("tempdir");
-        let bridge = TauriHostBridge::open_or_init(tmp.path(), 1280, 720).expect("init bridge");
+        let bridge = sample_bridge(tmp.path());
         let snap = bridge
             .dispatch_ipc_command("snapshot_state", json!({}))
             .expect("snapshot");
@@ -742,7 +748,7 @@ mod tests {
     #[test]
     fn mcp_permission_gates_external_agents_on_the_builtin_endpoint() {
         let tmp = TempDir::new().expect("tempdir");
-        let bridge = TauriHostBridge::open_or_init(tmp.path(), 1280, 720).expect("init bridge");
+        let bridge = sample_bridge(tmp.path());
         let snap = bridge
             .dispatch_ipc_command("snapshot_state", json!({}))
             .expect("snapshot");
@@ -779,7 +785,7 @@ mod tests {
     #[test]
     fn agent_tools_keep_mainline_documents_read_only_on_a_what_if_branch() {
         let tmp = TempDir::new().expect("tempdir");
-        let bridge = TauriHostBridge::open_or_init(tmp.path(), 1280, 720).expect("init bridge");
+        let bridge = sample_bridge(tmp.path());
         bridge
             .dispatch_ipc_command(
                 "create_what_if_branch",
@@ -833,7 +839,7 @@ mod tests {
     #[test]
     fn test_tauri_host_bridge_all_7_ipc_commands() {
         let tmp = TempDir::new().expect("tempdir");
-        let bridge = TauriHostBridge::open_or_init(tmp.path(), 1280, 720).expect("init bridge");
+        let bridge = sample_bridge(tmp.path());
 
         let r1 = bridge
             .dispatch_ipc_command("set_viewport_dimension", json!({ "dimension": "3d" }))
@@ -1320,7 +1326,7 @@ mod tests {
     #[test]
     fn test_tauri_what_if_multi_step_sandbox_cascade_and_promote_round_trip() {
         let tmp = TempDir::new().expect("tempdir");
-        let bridge = TauriHostBridge::open_or_init(tmp.path(), 1280, 720).expect("init bridge");
+        let bridge = sample_bridge(tmp.path());
 
         // Create a dedicated case with a clean 3-node positive causal chain: `#f-501 -> #d-502 -> #o-503`
         let case_md = "---\ncase_id: 2026-sandbox-deduction\ntitle: \"平行推演沙盒试算验证\"\nmode: decision_os\ntrack: Core-Business\ntags: [what-if]\nstatus: active\n---\n\n# 核心链路\n- [fact] #f-501 @2026-08-01 @老张 供应商提交首版排期承诺\n- [decision] #d-502 @2026-08-03 批准一次性预付 60% 研发款\n  - <- causes: #f-501\n- [outcome] #o-503 @2026-08-15 现金流承压且缺乏里程碑约束\n  - <- causes: #d-502\n";

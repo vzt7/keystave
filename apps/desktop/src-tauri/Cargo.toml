@@ -23,5 +23,6 @@ default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
 
 [dev-dependencies]
+keystave-core = { path = "../../../crates/keystave-core", features = ["test-fixtures"] }
 tauri = { version = "2.12", features = ["test"] }
 tempfile.workspace = true

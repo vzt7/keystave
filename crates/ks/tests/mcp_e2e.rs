@@ -4,6 +4,20 @@ use std::process::{Command, Stdio};
 use serde_json::{json, Value};
 use tempfile::TempDir;
 
+/// Replaces the tutorial case `keystave init` writes with the W partnership sample these tests
+/// were written against, and drops the index so the server rebuilds it from the files.
+fn swap_tutorial_for_sample(vault: &std::path::Path) {
+    assert!(
+        vault.join("cases/getting-started.md").is_file(),
+        "keystave init writes the tutorial case"
+    );
+    std::fs::remove_file(vault.join("cases/getting-started.md")).expect("rm tutorial");
+    for name in ["graph.sqlite", "graph.sqlite-wal", "graph.sqlite-shm"] {
+        let _ = std::fs::remove_file(vault.join(".keystave").join(name));
+    }
+    keystave_core::fixtures::write_w_partnership_sample(vault).expect("write sample");
+}
+
 #[test]
 fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
     let tmp = TempDir::new().unwrap();
@@ -18,6 +32,7 @@ fn test_m1_exit_gate_4_mcp_stdio_end_to_end_closed_loop() {
         .output()
         .expect("Failed to execute ks init");
     assert!(init_out.status.success());
+    swap_tutorial_for_sample(vault_path);
 
     // 2. Spawn `ks mcp --vault <vault>` over stdio and simulate Claude Code (`cc`) E2E session
     let mut child = Command::new(ks_bin)
@@ -195,6 +210,7 @@ fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
         .output()
         .expect("Failed to execute ks init on primary");
     assert!(init_primary.status.success());
+    swap_tutorial_for_sample(vault_path);
 
     let secondary_path = vault_path
         .join(".keystave")
@@ -207,6 +223,7 @@ fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
         .output()
         .expect("Failed to execute ks init on secondary");
     assert!(init_secondary.status.success());
+    swap_tutorial_for_sample(&secondary_path);
 
     std::fs::write(
         secondary_path.join(".keystave").join("project.json"),

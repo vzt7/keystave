@@ -1533,7 +1533,7 @@ export class KeystavePiAgentRuntime {
       const staleNodes = vctx.nodes.filter((n) => n.status === "stale");
       const decisions = vctx.nodes.filter((n) => n.node_type === "decision");
       const pivot = focusNode ?? staleNodes[0] ?? decisions[0] ?? vctx.nodes[0];
-      const pivotId = pivot ? `#${cleanId(pivot.node_id)}` : "#d-401";
+      const pivotId = pivot ? `#${cleanId(pivot.node_id)}` : "";
       const isZh = this.lang === "zh";
       const pid = vctx.project_id;
       const slug =
@@ -1822,22 +1822,22 @@ export class KeystavePiAgentRuntime {
       lower.includes("summary") ||
       lower.includes("overview")
     ) {
-      const fRef = facts[0] ? `<code>#${cleanId(facts[0].node_id)}</code>` : `<code>#f-101</code>`;
-      const dRef = decisions[0] ? `<code>#${cleanId(decisions[0].node_id)}</code>` : `<code>#d-401</code>`;
+      const fRef = facts[0] ? `<code>#${cleanId(facts[0].node_id)}</code>` : "";
+      const dRef = decisions[0] ? `<code>#${cleanId(decisions[0].node_id)}</code>` : "";
       const xRef = falsified[0] ? `<code>#${cleanId(falsified[0].node_id)}</code>` : "";
       const xDate = falsified[0]?.invalidated_at ? ` <code>@${falsified[0].invalidated_at}</code>` : "";
       const sRef = stale[0] ? `<code>#${cleanId(stale[0].node_id)}</code>` : "";
-      const pRef = principles[0] ? `<code>#${cleanId(principles[0].node_id)}</code>` : `<code>#prin-001</code>`;
+      const pRef = principles[0] ? `<code>#${cleanId(principles[0].node_id)}</code>` : "";
 
       return isZh
         ? `<p><b>${vctx.project_name}</b> 因果脉络巡检：</p><ul>` +
-            `<li><b>关键事实与决策</b>：共 ${facts.length} 条事实（始于 ${fRef}）与 ${decisions.length} 项决策（核心锚点 ${dRef}）。</li>` +
+            `<li><b>关键事实与决策</b>：共 ${facts.length} 条事实${fRef ? `（始于 ${fRef}）` : ""}与 ${decisions.length} 项决策${dRef ? `（核心锚点 ${dRef}）` : ""}。</li>` +
             `<li><b>双时态证伪传导</b>：${falsified.length} 个假说被非破坏性证伪 ${xRef}${xDate}，传导产生 <b>${stale.length}</b> 个待复核节点 ${sRef}。</li>` +
-            `<li><b>原则沉淀</b>：关联 ${principles.length} 条长期原则（${pRef}）。</li></ul>`
+            `<li><b>原则沉淀</b>：关联 ${principles.length} 条长期原则${pRef ? `（${pRef}）` : ""}。</li></ul>`
         : `<p><b>${vctx.project_name}</b> Causal Synthesis:</p><ul>` +
-            `<li><b>Facts &amp; Decisions</b>: ${facts.length} facts (from ${fRef}) and ${decisions.length} decisions (anchor ${dRef}).</li>` +
+            `<li><b>Facts &amp; Decisions</b>: ${facts.length} facts${fRef ? ` (from ${fRef})` : ""} and ${decisions.length} decisions${dRef ? ` (anchor ${dRef})` : ""}.</li>` +
             `<li><b>Bi-Temporal Invalidation</b>: ${falsified.length} falsified ${xRef}${xDate}, cascading to <b>${stale.length}</b> stale nodes ${sRef}.</li>` +
-            `<li><b>Principles</b>: ${principles.length} reusable principles (${pRef}).</li></ul>`;
+            `<li><b>Principles</b>: ${principles.length} reusable principles${pRef ? ` (${pRef})` : ""}.</li></ul>`;
     }
 
     // Focused node / general contextual Q&A

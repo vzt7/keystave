@@ -546,62 +546,48 @@ positive_edge_color: "#38BDF8"
 negative_edge_color: "#F97316"
 "##;
 
-pub const SAMPLE_PRINCIPLES_MD: &str = r##"---
+/// The principles file `Vault::init` writes: the set's frontmatter and title, no principle yet.
+/// `distill_principle` appends to it.
+pub const EMPTY_PRINCIPLES_MD: &str = r##"---
 principles_set: "core-principles"
 mode: "decision_os"
 ---
 
 # 核心经验与决策原则库
-
-## [principle] #prin-001 主权与书面协议先行
-- tags: ["partnership", "equity", "contract", "prototype"]
-- derived_from: ["2025-w-partnership"]
-- content: 在未签署具备法律效力的书面合伙、权属或保密协议前，不提前交付核心代码、架构原型或商业核心资源。
-
-## [principle] #prin-002 重大合作提议 48 小时冷却期
-- tags: ["partnership", "equity", "decision"]
-- derived_from: ["2025-w-partnership"]
-- content: 收到外部口头期权、干股或重大利益提议时，至少留出 48 小时冷却期核实对方过往履约记录，不在当天做实质性投入承诺。
 "##;
 
-pub const SAMPLE_CASE_W_PARTNERSHIP_MD: &str = r##"---
-case_id: "2025-w-partnership"
-title: "W 合伙立项与止损复盘"
-mode: "decision_os"
-track: "Track-A-Venture"
-tags: ["partnership", "equity", "contract"]
-status: "closed"
-summary: "口头承诺阶段先行投入精力，对方关键节点失约后及时拒绝10%占股提议并止损退出"
+/// The one starter case `Vault::init` writes into a new workspace: a premise that a decision
+/// depends on, then evidence that falsifies it, with the resulting `falsified` / `stale` statuses
+/// already applied (the same ones `keystave_invalidate` would write). `{{TODAY}}` becomes the
+/// local date of the init and `{{MODE}}` the vault's default mode; the English node types resolve
+/// in every built-in mode.
+pub const TUTORIAL_CASE_ID: &str = "getting-started";
+pub const TUTORIAL_CASE_MD: &str = r##"---
+case_id: "getting-started"
+title: "上手示例：前提被推翻之后"
+mode: "{{MODE}}"
+track: "Getting-Started"
+tags: ["tutorial"]
+status: "active"
+summary: "一条决策依赖的前提被新证据证伪后，前提标为 falsified，决策自动变为 stale（待复核）。读完可直接删除本文件。"
 ---
 
-# W 合伙立项与止损复盘
+# 上手示例：前提被推翻之后
 
-## 2026-06 早期接洽与信号
-- [fact] #f-101 @2026-06-17 @W女士 对方口头承诺共同出资并约定线上关键节点
-- [idea] #n-301 @2026-06-20 @W女士 (folded, falsified @2026-06-26) 她平时沟通很热情，应该会按时推进
-- [fact] #f-102 @2026-06-26 @W女士 关键节点失约，且事后 9 天内零主动解释或补偿动作
-- [note] #i-201 @2026-06-26 @W女士 合作优先级极低，属于典型的低成本社交承诺
-  - <- causes: #f-101, #f-102
-  - ! falsifies: #n-301
+每个 `- [类型] #编号` 行是画布上的一个节点；缩进的 `<- supports:`、`<- depends_on:`、`! falsifies:` 是带方向和极性的因果边。
 
-## 2026-07 决策与经验沉淀
-- [decision] #d-401 @2026-06-27 @W女士 拒绝 10% 占股提议，立即终止合作谈判止损
-  - <- causes: #i-201
-  - -> links: #prin-001, #prin-002
-"##;
+## 一条决策和它依赖的前提
+- [fact] #gs-quote @{{TODAY}} @供应商 报价每月 2 万元，承诺下周交付
+- [idea] #gs-premise @{{TODAY}} @供应商 (falsified @{{TODAY}}) 前提：供应商能按期交付
+  - <- supports: #gs-quote
+- [decision] #gs-plan @{{TODAY}} (stale) 决定：按下周交付排上线计划
+  - <- depends_on: #gs-premise
 
-pub const SAMPLE_SOURCE_W_MEETING_MD: &str = r##"# 2026-06-17 W女士合作接洽原始随记与会议摘录
+## 新证据推翻了前提
+- [fact] #gs-delay @{{TODAY}} @供应商 来信：交付推迟一个月
+  - ! falsifies: #gs-premise
 
-> 类型：自由随写 / 原始沟通记录（未提炼手稿）
-> 关联卷宗：`cases/2025-w-partnership.md`
+前提 `#gs-premise` 没有被删除，而是标为 falsified；依赖它的决策 `#gs-plan` 随之变为 stale，等你复核。拖动底部时间轴可以回看证伪之前的状态。外部 Agent 通过 MCP 调用 `keystave_invalidate` 会得到同样的结果。
 
-## 6月17日 晚间语音通话随记
-- W女士在电话中非常热情，反复强调她手头有现成的行业渠道资源，提出双方共同出资成立新项目组。
-- 口头约定 **6月26日 20:00** 进行第一次线上产品原型与出资比例对齐会，她承诺会提前发一份渠道清单。
-- 当时的直观感受：她沟通反馈很快，看似推进意愿很强（事后复盘发现这只是低成本的社交寒暄）。
-
-## 6月26日 失约与次日10%干股提议原话记录
-- 6月26日当晚未上线，未提前请假；此后连续 9 天没有任何主动解释或交付动作。
-- 6月27日对方突然发来消息：“最近太忙忘了，我看你原型做得差不多了，要不我直接拿 10% 干股帮你对接资源，协议后面再补？”
-- 结论：直接触碰“未签书面协议不交付核心资产”红线，当场回绝并终止合作。
+这是示例文件，可以随时删除。
 "##;

@@ -94,7 +94,7 @@ cargo test --workspace
 
 ### Mock data (one-shot script)
 
-The fixture projects are **not** compiled into the app and never seeded on startup. `Vault::init` (run by `keystave init`, and by the desktop host on an empty folder) writes only the mode files, config and a one-case starter sample (`cases/2025-w-partnership.md`, `sources/2026-06-17-w-meeting.md`, `principles/core-principles.md`). [`scripts/seed-mock-data.py`](scripts/seed-mock-data.py) copies the Markdown fixtures in [`scripts/mock-data/`](scripts/mock-data/README.md) into `<vault>/.keystave/projects/<project_id>/`:
+The fixture projects are **not** compiled into the app and never seeded on startup. `Vault::init` (run by `keystave init`, and by the desktop host on an empty folder) writes only the mode files, config, an empty `principles/core-principles.md` and, when the vault has no case yet, the tutorial case `cases/getting-started.md` (`templates::TUTORIAL_CASE_MD`, dated the day of the init: a premise falsified by new evidence and the decision that goes `stale`). `Vault::init_bare` skips the tutorial; `create_project` uses it and writes the mode-matched `cases/01-kickoff.md`. The former "W partnership" sample is test-only: `keystave_core::fixtures` (`init_with_w_partnership_sample`, `write_w_partnership_sample`) exists only for tests and for crates that enable the `test-fixtures` feature from `[dev-dependencies]`, so no shipped binary contains it. [`scripts/seed-mock-data.py`](scripts/seed-mock-data.py) copies the Markdown fixtures in [`scripts/mock-data/`](scripts/mock-data/README.md) into `<vault>/.keystave/projects/<project_id>/`:
 
 ```bash
 cargo run -p ks -- init ./demo-vault                # once, if the vault is still empty

@@ -22,7 +22,7 @@ export function openCreateWhatIfModal(defaultPivotNodeId?: string) {
   const decInput = document.getElementById("whatif-decision-input") as HTMLInputElement | null;
 
   const mainNodes = wb.SNAP.scene.nodes.filter((n) => n.branch_id === "main");
-  const targetCleanPivot = (defaultPivotNodeId || wb.focusedNodeId || mainNodes[0]?.node_id || "f-101")
+  const targetCleanPivot = (defaultPivotNodeId || wb.focusedNodeId || mainNodes[0]?.node_id || "")
     .replace(/^#/, "");
 
   if (pivotSelect) {
@@ -147,7 +147,7 @@ export function openWhatIfStepModal(options?: {
     latestBranchStep?.node_id ||
     detail?.pivot_node_id ||
     mainCandidates[0]?.node_id ||
-    "f-101"
+    ""
   ).replace(/^#/, "");
 
   if (targetSelect) {

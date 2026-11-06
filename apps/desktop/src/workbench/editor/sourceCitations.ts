@@ -14,6 +14,7 @@ import { jumpToEditorLine, setNewlyWovenLinesEffect } from "./editorCore.ts";
 
 export async function openSourceCitation(rawSourceRef: string, originNodeId?: string) {
   const spec = parseSourceCitationSpec(rawSourceRef);
+  if (!spec.relPath) return;
   expandRightDrawer({ view: "doc" });
   if (!wb.SNAP) return;
   const currentNodeId = originNodeId ? cleanNodeIdOf(originNodeId) : wb.focusedNodeId;

@@ -303,7 +303,30 @@ pub struct Vault {
 impl Vault {
     /// Initializes a new Keystave Vault at `root` with default modes, an empty `themes/` folder for
     /// canvas themes, sample principles, and sample case.
+    /// Initializes a workspace vault at `root`: modes, config, themes, an empty principles file and
+    /// one tutorial case (`cases/getting-started.md`, dated today) that shows a falsified premise
+    /// and its stale decision. Existing files are never overwritten, and a vault that already has
+    /// any case gets no tutorial.
     pub fn init(root: impl AsRef<Path>) -> Result<Self> {
+        let mut vault = Self::init_bare(root)?;
+        let cases_dir = vault.root.join("cases");
+        let has_case = fs::read_dir(&cases_dir)?
+            .filter_map(|e| e.ok())
+            .any(|e| e.path().extension().is_some_and(|x| x == "md"));
+        if !has_case {
+            let tutorial = templates::TUTORIAL_CASE_MD
+                .replace("{{TODAY}}", &crate::clock::local_today())
+                .replace("{{MODE}}", &vault.config.vault.default_mode);
+            let path = cases_dir.join(format!("{}.md", templates::TUTORIAL_CASE_ID));
+            atomic_write_string(&path, &tutorial)?;
+            vault.sync_file(&path)?;
+        }
+        Ok(vault)
+    }
+
+    /// [`Self::init`] without the tutorial case: modes, config, themes and an empty principles
+    /// file. `create_project` uses it and writes its own mode-matched starter case.
+    pub fn init_bare(root: impl AsRef<Path>) -> Result<Self> {
         let raw_root = root.as_ref().to_path_buf();
         fs::create_dir_all(&raw_root)?;
         let root = fs::canonicalize(&raw_root).unwrap_or(raw_root);
@@ -366,15 +389,7 @@ impl Vault {
 
         write_if_missing(
             &principles_dir.join("core-principles.md"),
-            templates::SAMPLE_PRINCIPLES_MD,
-        )?;
-        write_if_missing(
-            &cases_dir.join("2025-w-partnership.md"),
-            templates::SAMPLE_CASE_W_PARTNERSHIP_MD,
-        )?;
-        write_if_missing(
-            &sources_dir.join("2026-06-17-w-meeting.md"),
-            templates::SAMPLE_SOURCE_W_MEETING_MD,
+            templates::EMPTY_PRINCIPLES_MD,
         )?;
 
         let mut vault = Self::open(&root)?;

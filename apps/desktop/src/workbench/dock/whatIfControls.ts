@@ -181,12 +181,16 @@ export function wireCreateWhatIfModal(): void {
         whatifPivotSelect?.value ||
         wb.focusedNodeId ||
         wb.SNAP?.scene.nodes[0]?.node_id ||
-        "f-101";
+        "";
       const hypothesis =
         whatifHypothesisInput?.value.trim() ||
         (wb.currentLang === "zh"
-          ? `围绕 [${pivotNodeId}] 的平行推演假设`
-          : `What-If hypothesis anchored on [${pivotNodeId}]`);
+          ? pivotNodeId
+            ? `围绕 [${pivotNodeId}] 的平行推演假设`
+            : "平行推演假设"
+          : pivotNodeId
+            ? `What-If hypothesis anchored on [${pivotNodeId}]`
+            : "What-If hypothesis");
       const decisionContent =
         whatifDecisionInput?.value.trim() ||
         (wb.currentLang === "zh"
@@ -269,7 +273,7 @@ export function wireWhatIfStepModal(): void {
         detail?.pivot_node_id ||
         wb.focusedNodeId ||
         wb.SNAP?.scene.nodes[0]?.node_id ||
-        "f-101";
+        "";
       const relation = (relationSelect?.value.trim() || "causes") as WhatIfStepRelationKind;
       const nodeType = typeSelect?.value.trim() || "outcome";
       const content =

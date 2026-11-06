@@ -24,7 +24,7 @@ export function parseSourceCitationSpec(raw: string): {
   );
   if (!m) {
     const fallbackPath =
-      cleaned.split(/\s+/)[0]?.split("#")[0] || "sources/2026-06-17-w-meeting.md";
+      cleaned.split(/\s+/)[0]?.split("#")[0] || "";
     return {
       relPath: fallbackPath,
       startLine: null,

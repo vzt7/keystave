@@ -201,7 +201,7 @@ export function wireCreateDocModal(): void {
         const linkedCaseId =
           docLinkedCaseSelect?.value ||
           wb.SNAP?.vault_files.find((f) => f.kind === "case")?.id ||
-          "2025-w-partnership";
+          undefined;
         const rawBody = docBodyTextarea?.value.trim();
         await callIpc("create_source_file", {
           source_id: slug,

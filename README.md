@@ -84,7 +84,7 @@ summary: "Switched local recall index to SQLite FTS5 trigram after benchmarks fa
 Initialize a demo vault (optionally seeded with sample projects) and start the desktop app:
 
 ```bash
-# Initialize a vault (modes, config and a one-case starter sample)
+# Initialize a vault (modes, config and a short tutorial case you can delete)
 cargo run -p ks -- init ./demo-vault
 
 # (Optional) Seed sample projects to explore 2D/3D layouts and stale cascades

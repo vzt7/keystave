@@ -5,6 +5,8 @@ pub mod ast;
 pub mod canvas_theme;
 pub mod clock;
 pub mod error;
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod fixtures;
 pub mod graph;
 pub mod layout;
 pub mod mcp;

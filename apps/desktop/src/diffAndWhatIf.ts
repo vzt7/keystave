@@ -250,14 +250,14 @@ export function resolveWhatIfBranchesByPivot(
       }
       if (!pivotId) {
         const firstMain = sceneNodes.find((n) => !n.branch_id || n.branch_id === "main");
-        pivotId = firstMain ? firstMain.node_id.replace(/^#/, "") : "f-101";
+        pivotId = firstMain ? firstMain.node_id.replace(/^#/, "") : "";
       }
       const firstNode = branchNodes[0];
       detailMap.set(branchId, {
         branch_id: branchId,
         parent_branch_id: "main",
         pivot_node_id: pivotId,
-        case_id: firstNode?.case_id ?? "2025-w-partnership",
+        case_id: firstNode?.case_id ?? "",
         title: branchId.replace(/^what-if\//, ""),
         hypothesis: firstNode?.content ?? `Counterfactual branch ${branchId}`,
         node_count: Math.max(1, branchNodes.length),

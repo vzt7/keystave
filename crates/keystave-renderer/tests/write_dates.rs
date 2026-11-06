@@ -167,5 +167,18 @@ fn a_new_project_starts_with_nodes_dated_today() {
             3,
             "{mode} starter nodes should be dated today:\n{md}"
         );
+        // Only the mode-matched kickoff: no workspace tutorial, no sample, no dangling link.
+        let project = tmp.path().join(".keystave/projects").join(slug);
+        let mut cases: Vec<String> = fs::read_dir(project.join("cases"))
+            .expect("cases dir")
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        cases.sort();
+        assert_eq!(cases, vec!["01-kickoff.md"], "{mode}");
+        assert!(
+            !md.contains("prin-001"),
+            "{mode} starter links a missing principle:\n{md}"
+        );
     }
 }

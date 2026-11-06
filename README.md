@@ -150,7 +150,7 @@ Keystave supports two MCP transports out of the box:
 keystave/
 ├── crates/
 │   ├── keystave-core/        # Headless Rust engine: Markdown AST, SQLite DAG/FTS5, 3D layout, modes, MCP
-│   ├── keystave-renderer/    # Multi-project workbench state machine (+ offscreen wgpu renderer for the M3 gate)
+│   ├── keystave-renderer/    # Multi-project workbench state machine + host-side canvas state (no GPU)
 │   └── ks/                   # `keystave` CLI and stdio MCP server binary (`init`, `status`, `rebuild`, `undo`, `mcp`)
 ├── apps/
 │   └── desktop/              # Tauri v2 desktop workbench (TypeScript/React HUD + Rust host)

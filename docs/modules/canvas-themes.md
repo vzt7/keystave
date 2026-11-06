@@ -31,7 +31,7 @@ A theme was the string id `maquette | glass | tabletop | terrain`, passed as a p
 | Rust data | [`theme.rs:36`](../../crates/keystave-renderer/src/theme.rs) `VisualTheme::builtin`, `theme_code` (`:92`) | 4 palettes named after the HUD concepts (Deep Cosmos, Celestial Sky, ...) |
 | Vault template | [`templates.rs:486`](../../crates/keystave-core/src/templates.rs) `THEME_*_YML`, written by `Vault::init` | 4 YAML files with **different names and colors** for the same ids (Plaster Maquette, Frosted Glass, ...) |
 | Vault config | [`vault.rs:319`](../../crates/keystave-core/src/vault.rs) | `default_theme` whitelist of the 4 ids; anything else resets to `maquette` |
-| Rust renderer | [`renderer.rs:644`](../../crates/keystave-renderer/src/renderer.rs) slab color, `:1033` node body | `match theme.id` per theme; node height/radius from English `node_type` strings (`:1024`) |
+| Rust renderer | `renderer.rs:644` slab color, `:1033` node body (the offscreen renderer has since been deleted) | `match theme.id` per theme; node height/radius from English `node_type` strings (`:1024`) |
 | GLSL | [`sdfStudioRenderer.ts`](../../apps/desktop/src/sdfStudioRenderer.ts) `evalBackdropForTheme` (`:179`), `evalSlabForTheme` (`:523`), `mapSculptureForTheme` (`:1070`), `getThemeNodeMaterials` (`:1138`), `themeToCode` (`:1486`) | 3 uber-shaders, 14 `theme == N` branches, all colors as literals |
 | Canvas2D fallback meshes | [`meshes3d.ts:899`](../../apps/desktop/src/meshes3d.ts) `resolveThemeNodeMesh`, `:954` `resolveMeshMaterialPalette` | 4 mesh families for a different concept set (plaster, frosted glass, board game, contour) |
 | Canvas2D props | [`sandboxProps3d.ts:47`](../../apps/desktop/src/workbench/canvas/sandboxProps3d.ts) `drawTerritorySceneProps3D`, `:269` island, `:405` node model | per-theme corner props, wall/deck colors |
@@ -110,8 +110,8 @@ crates/keystave-core/assets/canvas-themes/*.yml   (built-in presets, include_str
          keystave-core::canvas_theme    load · alias · legacy map · extends · validate · resolve
                          │ ResolvedCanvasTheme (pure data, serde)
               ┌──────────┴────────────┐
-   keystave-renderer (wgpu)     snapshot.canvas_theme → HUD
-   reads tokens only                  │
+   keystave-renderer SceneView  snapshot.canvas_theme → HUD
+   theme id, no GPU                   │
                          apps/desktop/src/workbench/canvas/theme/
                            themeRegistry.ts  manifests by id (P1: built-ins only)
                            styleRegistry.ts  style modules per slot (P3)
@@ -171,7 +171,7 @@ modules:
   card: { use: outline, params: { radius: 2 } }   # obsidian | outline; params per §5.6
   # or `sdf_world: oasis` for all three WebGL slots of one world
 fx:
-  bloom: 0.40               # offscreen wgpu renderer only for now
+  bloom: 0.40               # validated and carried in the snapshot; no canvas pass reads it yet
 ```
 
 The built-in presets in `crates/keystave-core/assets/canvas-themes/` are complete examples. Plugin modules are named the same way. P4a added `canvas.grid`, `surface.card` and `surface.cardRaised`; P4b grew the token set to the catalog below; P5 added the number tokens and module params: any `modules` entry may be `{ use: <module>, params: {...} }`, or `{ params: {...} }` to tune the module the theme inherits (§5.6).
@@ -441,7 +441,7 @@ P0 can ship on its own. P1 does most of the decoupling, and each later phase dep
 
 ## 9. Open Questions
 
-1. **Native wgpu underlay**: build a real surface (transparent window + `present_to_surface_view`) or retire the HUD's underlay assumption for good? P0 assumes "retire for now"; the renderer keeps consuming tokens for offscreen telemetry and the M3 gate.
+1. **Native wgpu underlay**: *answered: retired.* The offscreen `wgpu` renderer was deleted; `keystave-renderer` keeps only `SceneView` (camera, theme id, scrubber, CPU scene counts) and depends on no GPU crate (M3 gate 4). The webview is the only renderer.
 2. **Per-project override**: should a project be able to pin a theme? Today switching projects keeps the vault-wide theme ([`domain-modes.md`](domain-modes.md) §2, "Visual Theme Decoupling").
 3. **Light canvas** (`paper`): needs a light ink ladder and contrast checks against the dark HUD frame.
 4. **Alternate mesh families**: keep `mesh.frosted`, `mesh.boardgame` and `mesh.contour` as optional modules (proposed), or delete them to cut about 600 lines?

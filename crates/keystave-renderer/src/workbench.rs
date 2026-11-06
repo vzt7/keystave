@@ -18,7 +18,7 @@ use keystave_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::renderer::{FrameRenderTelemetry, KeystaveWgpuRenderer};
+use crate::scene_view::{FrameTelemetry, SceneView};
 use crate::theme::VisualTheme;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -27,7 +27,7 @@ pub struct ThemeSwitchTelemetry {
     pub theme_name: String,
     pub uniform_apply_micros: u128,
     pub total_frame_micros: u128,
-    pub frame: FrameRenderTelemetry,
+    pub frame: FrameTelemetry,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,21 +35,21 @@ pub struct LiveGrowthTelemetry {
     pub synced_file: String,
     pub newly_grown_node_ids: Vec<String>,
     pub total_elapsed_micros: u128,
-    pub frame: FrameRenderTelemetry,
+    pub frame: FrameTelemetry,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CmdKDumpResult {
     pub upsert: UpsertCaseResponse,
     pub total_elapsed_micros: u128,
-    pub frame: FrameRenderTelemetry,
+    pub frame: FrameTelemetry,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UndoRefreshResult {
     pub undo: UndoResponse,
     pub total_elapsed_micros: u128,
-    pub frame: FrameRenderTelemetry,
+    pub frame: FrameTelemetry,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -234,7 +234,7 @@ pub struct WorkbenchHudSnapshot {
     pub vault_files: Vec<VaultFileEntry>,
     pub overview: OverviewResponse,
     pub entity_names: Vec<String>,
-    pub latest_frame: FrameRenderTelemetry,
+    pub latest_frame: FrameTelemetry,
     pub scene: SceneLayout,
     pub byok: ByokConfigSnapshot,
     pub system_tray: SystemTrayStatusSnapshot,
@@ -246,8 +246,9 @@ pub struct WorkbenchHudSnapshot {
     pub mcp_permission: String,
 }
 
-/// High-level Workbench Controller bridging `keystave_core::Vault` and `KeystaveWgpuRenderer`.
-/// Powers both the Tauri v2 IPC commands (`apps/desktop/src-tauri`) and headless GPU integration tests.
+/// High-level Workbench Controller bridging `keystave_core::Vault` and the host-side canvas state
+/// ([`SceneView`]). Powers the Tauri v2 IPC commands (`apps/desktop/src-tauri`); the canvas itself
+/// renders in the webview, so the controller holds no GPU resources.
 pub struct WorkbenchController {
     pub primary_root: std::path::PathBuf,
     /// `[agent] permission` of the primary root, cached; `set_agent_permission` writes it.
@@ -256,7 +257,7 @@ pub struct WorkbenchController {
     pub mcp_permission: String,
     pub active_project_id: String,
     pub vault: Vault,
-    pub renderer: KeystaveWgpuRenderer,
+    pub view: SceneView,
     pub current_scene: SceneLayout,
     pub active_branch_id: String,
     pub show_what_if_overlay: bool,
@@ -270,7 +271,7 @@ pub struct WorkbenchController {
     pub mcp_call_count: usize,
     pub last_mcp_tool: Option<String>,
     pub last_mcp_agent: Option<String>,
-    pub last_rendered_frame: FrameRenderTelemetry,
+    pub last_frame: FrameTelemetry,
     /// Canvas themes from the primary root's `.keystave/themes/`, shared by every project.
     pub canvas_themes: CanvasThemeCatalog,
     canvas_themes_signature: String,
@@ -279,16 +280,16 @@ pub struct WorkbenchController {
 impl WorkbenchController {
     pub fn new(mut vault: Vault, width: u32, height: u32) -> Result<Self> {
         let primary_root = resolve_workspace_primary_root(vault.root());
-        let mut renderer = KeystaveWgpuRenderer::new_offscreen(width, height)?;
+        let mut view = SceneView::new(width, height);
         let canvas_themes_signature = themes_dir_signature(&primary_root);
         let canvas_themes = CanvasThemeCatalog::load(&primary_root);
-        renderer.apply_theme(VisualTheme::from_canvas_theme(
+        view.apply_theme(VisualTheme::from_canvas_theme(
             canvas_themes.resolve_or_default(&vault.config().vault.default_theme),
         ));
 
         let show_what_if_overlay = true;
         let current_scene = vault.compute_layout(show_what_if_overlay, true)?;
-        let last_rendered_frame = renderer.render_frame(&current_scene, 0.0)?;
+        let last_frame = view.step(&current_scene, 0.0);
 
         let default_file = list_markdown_files_in_vault(&vault)
             .first()
@@ -304,7 +305,7 @@ impl WorkbenchController {
             primary_root,
             active_project_id: "proj-2025-venture".to_string(),
             vault,
-            renderer,
+            view,
             current_scene,
             active_branch_id: "main".to_string(),
             show_what_if_overlay,
@@ -318,7 +319,7 @@ impl WorkbenchController {
             mcp_call_count: 0,
             last_mcp_tool: None,
             last_mcp_agent: None,
-            last_rendered_frame,
+            last_frame,
             canvas_themes,
             canvas_themes_signature,
         })
@@ -344,12 +345,10 @@ impl WorkbenchController {
     fn load_canvas_themes(&mut self, signature: String) {
         self.canvas_themes_signature = signature;
         self.canvas_themes = CanvasThemeCatalog::load(&self.primary_root);
-        let active = self
-            .canvas_themes
-            .resolve_or_default(&self.renderer.theme.id);
+        let active = self.canvas_themes.resolve_or_default(&self.view.theme.id);
         let next = VisualTheme::from_canvas_theme(active);
-        if next != self.renderer.theme {
-            self.renderer.apply_theme(next);
+        if next != self.view.theme {
+            self.view.apply_theme(next);
         }
     }
 
@@ -357,33 +356,30 @@ impl WorkbenchController {
     pub fn set_viewport_dimension(
         &mut self,
         dimension: ViewportDimension,
-    ) -> Result<FrameRenderTelemetry> {
-        self.renderer.camera.set_dimension(dimension);
-        self.renderer.render_frame(&self.current_scene, 1.0 / 120.0)
+    ) -> Result<FrameTelemetry> {
+        self.view.camera.set_dimension(dimension);
+        Ok(self.view.step(&self.current_scene, 1.0 / 120.0))
     }
 
     /// IPC 1B: `set_camera_orbit({ yaw: f32, pitch: f32 })`
-    pub fn set_camera_orbit(&mut self, yaw: f32, pitch: f32) -> Result<FrameRenderTelemetry> {
-        self.renderer.camera.set_orbit(yaw, pitch);
-        self.renderer.render_frame(&self.current_scene, 1.0 / 120.0)
+    pub fn set_camera_orbit(&mut self, yaw: f32, pitch: f32) -> Result<FrameTelemetry> {
+        self.view.camera.set_orbit(yaw, pitch);
+        Ok(self.view.step(&self.current_scene, 1.0 / 120.0))
     }
 
     /// IPC 2: `set_scrubber_timestamp({ timestamp: string | null })`
-    pub fn set_scrubber_timestamp(
-        &mut self,
-        timestamp: Option<String>,
-    ) -> Result<FrameRenderTelemetry> {
-        self.renderer.set_scrubber_timestamp(timestamp);
-        self.renderer.render_frame(&self.current_scene, 0.0)
+    pub fn set_scrubber_timestamp(&mut self, timestamp: Option<String>) -> Result<FrameTelemetry> {
+        self.view.set_scrubber_timestamp(timestamp);
+        Ok(self.view.step(&self.current_scene, 0.0))
     }
 
     /// IPC 3: `highlight_entity_thread({ entity_name: string | null })`
     pub fn highlight_entity_thread(
         &mut self,
         entity_name: Option<String>,
-    ) -> Result<FrameRenderTelemetry> {
-        self.renderer.set_highlighted_entity(entity_name);
-        self.renderer.render_frame(&self.current_scene, 0.0)
+    ) -> Result<FrameTelemetry> {
+        self.view.set_highlighted_entity(entity_name);
+        Ok(self.view.step(&self.current_scene, 0.0))
     }
 
     /// IPC 4: `set_visual_theme({ theme_id: string })`
@@ -395,21 +391,21 @@ impl WorkbenchController {
     /// switch and its frame, not that write.
     pub fn set_visual_theme(&mut self, theme_id: &str) -> Result<ThemeSwitchTelemetry> {
         let start = Instant::now();
-        let previous_theme_id = self.renderer.theme.id.clone();
+        let previous_theme_id = self.view.theme.id.clone();
         let Some(canvas_theme) = self.canvas_themes.get(theme_id) else {
             bail!("unknown canvas theme `{theme_id}`");
         };
         let theme = VisualTheme::from_canvas_theme(canvas_theme);
         let theme_name = theme.name.clone();
-        let uniform_apply_micros = self.renderer.apply_theme(theme);
-        let frame = self.renderer.render_frame(&self.current_scene, 0.0)?;
+        let uniform_apply_micros = self.view.apply_theme(theme);
+        let frame = self.view.step(&self.current_scene, 0.0);
         let total_frame_micros = start.elapsed().as_micros();
-        if self.renderer.theme.id != previous_theme_id {
-            Vault::write_default_theme_to_root(&self.primary_root, &self.renderer.theme.id)
+        if self.view.theme.id != previous_theme_id {
+            Vault::write_default_theme_to_root(&self.primary_root, &self.view.theme.id)
                 .context("store the theme choice as [vault] default_theme")?;
         }
         Ok(ThemeSwitchTelemetry {
-            theme_id: self.renderer.theme.id.clone(),
+            theme_id: self.view.theme.id.clone(),
             theme_name,
             uniform_apply_micros,
             total_frame_micros,
@@ -436,7 +432,7 @@ impl WorkbenchController {
         delete_vault_theme(&self.primary_root, theme_id)
             .map_err(|message| anyhow::anyhow!("theme `{theme_id}` was not deleted: {message}"))?;
         // Read before the reload, which falls back to the default theme for a vanished id.
-        let active = self.renderer.theme.id.clone();
+        let active = self.view.theme.id.clone();
         self.reload_canvas_themes();
         let next = if self.canvas_themes.get(&active).is_some() {
             active
@@ -459,7 +455,7 @@ impl WorkbenchController {
         rename_vault_theme(&self.primary_root, theme_id, new_id, name)
             .map_err(|message| anyhow::anyhow!("theme `{theme_id}` was not renamed: {message}"))?;
         // Read before the reload, which falls back to the default theme for a vanished id.
-        let active = self.renderer.theme.id.clone();
+        let active = self.view.theme.id.clone();
         self.reload_canvas_themes();
         let next = if active == theme_id {
             new_id.trim().to_string()
@@ -474,11 +470,11 @@ impl WorkbenchController {
         &mut self,
         branch_id: String,
         show_what_if_overlay: bool,
-    ) -> Result<FrameRenderTelemetry> {
+    ) -> Result<FrameTelemetry> {
         self.active_branch_id = branch_id;
         self.show_what_if_overlay = show_what_if_overlay;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
-        self.renderer.render_frame(&self.current_scene, 0.0)
+        Ok(self.view.step(&self.current_scene, 0.0))
     }
 
     /// The case id of the document open in the editor, when it is a case.
@@ -533,14 +529,12 @@ impl WorkbenchController {
                 .iter()
                 .find(|n| &n.node_id == last_id)
             {
-                let pos = self.renderer.camera.interpolate_node(node);
-                self.renderer.camera.fly_to_position(pos);
+                let pos = self.view.camera.interpolate_node(node);
+                self.view.camera.fly_to_position(pos);
             }
         }
 
-        let frame = self
-            .renderer
-            .render_frame(&self.current_scene, 1.0 / 120.0)?;
+        let frame = self.view.step(&self.current_scene, 1.0 / 120.0);
         Ok(CmdKDumpResult {
             upsert,
             total_elapsed_micros: start.elapsed().as_micros(),
@@ -554,9 +548,7 @@ impl WorkbenchController {
         let undo = self.vault.undo_mutation(mutation_id.as_deref())?;
         self.show_what_if_overlay = true;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
-        let frame = self
-            .renderer
-            .render_frame(&self.current_scene, 1.0 / 120.0)?;
+        let frame = self.view.step(&self.current_scene, 1.0 / 120.0);
         Ok(UndoRefreshResult {
             undo,
             total_elapsed_micros: start.elapsed().as_micros(),
@@ -850,8 +842,8 @@ impl WorkbenchController {
         self.current_scene = next_scene;
         self.active_branch_id = "main".to_string();
         self.active_file_path = default_file;
-        self.renderer.set_scrubber_timestamp(None);
-        self.renderer.set_highlighted_entity(None);
+        self.view.set_scrubber_timestamp(None);
+        self.view.set_highlighted_entity(None);
         let _ = write_workspace_mcp_tray_config(
             &self.primary_root,
             &self.mcp_project_scope,
@@ -1418,8 +1410,8 @@ impl WorkbenchController {
                 .iter()
                 .find(|n| &n.node_id == last_id)
             {
-                let pos = self.renderer.camera.interpolate_node(node);
-                self.renderer.camera.fly_to_position(pos);
+                let pos = self.view.camera.interpolate_node(node);
+                self.view.camera.fly_to_position(pos);
             }
         }
         self.snapshot_state()
@@ -1445,14 +1437,12 @@ impl WorkbenchController {
         for node in &self.current_scene.nodes {
             if !before_ids.contains(&node.node_id) {
                 newly_grown_node_ids.push(node.node_id.clone());
-                let pos = self.renderer.camera.interpolate_node(node);
-                self.renderer.camera.fly_to_position(pos);
+                let pos = self.view.camera.interpolate_node(node);
+                self.view.camera.fly_to_position(pos);
             }
         }
 
-        let frame = self
-            .renderer
-            .render_frame(&self.current_scene, 1.0 / 120.0)?;
+        let frame = self.view.step(&self.current_scene, 1.0 / 120.0);
         Ok(LiveGrowthTelemetry {
             synced_file: rel_path.to_string_lossy().to_string(),
             newly_grown_node_ids,
@@ -1845,8 +1835,8 @@ impl WorkbenchController {
                 .first()
                 .map(|f| f.rel_path.clone())
                 .unwrap_or_else(|| "cases/initial-case.md".to_string());
-            self.renderer.set_scrubber_timestamp(None);
-            self.renderer.set_highlighted_entity(None);
+            self.view.set_scrubber_timestamp(None);
+            self.view.set_highlighted_entity(None);
         }
 
         self.mcp_call_count += 1;
@@ -1861,16 +1851,14 @@ impl WorkbenchController {
         })
     }
 
-    pub fn step_frame(&mut self, dt_seconds: f32) -> Result<FrameRenderTelemetry> {
+    pub fn step_frame(&mut self, dt_seconds: f32) -> Result<FrameTelemetry> {
         if self.runtime_mode == AppRuntimeMode::HeadlessMcp {
-            let mut suspended_frame = self.last_rendered_frame.clone();
+            let mut suspended_frame = self.last_frame.clone();
             suspended_frame.frame_time_micros = 0;
             return Ok(suspended_frame);
         }
-        let frame = self
-            .renderer
-            .render_frame(&self.current_scene, dt_seconds)?;
-        self.last_rendered_frame = frame.clone();
+        let frame = self.view.step(&self.current_scene, dt_seconds);
+        self.last_frame = frame.clone();
         Ok(frame)
     }
 
@@ -1894,8 +1882,8 @@ impl WorkbenchController {
                             self.vault = next_vault;
                             self.current_scene = next_scene;
                             self.active_branch_id = "main".to_string();
-                            self.renderer.set_scrubber_timestamp(None);
-                            self.renderer.set_highlighted_entity(None);
+                            self.view.set_scrubber_timestamp(None);
+                            self.view.set_highlighted_entity(None);
                         }
                     }
                 }
@@ -1921,14 +1909,14 @@ impl WorkbenchController {
         let overview = self.vault.overview()?;
         let entity_names = self.current_scene.entity_ribbons.keys().cloned().collect();
         let latest_frame = if self.runtime_mode == AppRuntimeMode::HeadlessMcp {
-            let mut suspended = self.last_rendered_frame.clone();
+            let mut suspended = self.last_frame.clone();
             suspended.frame_time_micros = 0;
             suspended.node_count = self.current_scene.nodes.len();
             suspended.edge_count = self.current_scene.edges.len();
             suspended
         } else {
-            let frame = self.renderer.render_frame(&self.current_scene, 0.0)?;
-            self.last_rendered_frame = frame.clone();
+            let frame = self.view.step(&self.current_scene, 0.0);
+            self.last_frame = frame.clone();
             frame
         };
         let projects = list_workspace_projects(&self.primary_root);
@@ -1938,12 +1926,12 @@ impl WorkbenchController {
         Ok(WorkbenchHudSnapshot {
             active_project_id: self.active_project_id.clone(),
             projects,
-            active_dimension: self.renderer.camera.active_dimension,
-            active_theme_id: self.renderer.theme.id.clone(),
+            active_dimension: self.view.camera.active_dimension,
+            active_theme_id: self.view.theme.id.clone(),
             active_branch_id: self.active_branch_id.clone(),
             show_what_if_overlay: self.show_what_if_overlay,
-            scrubber_timestamp: self.renderer.scrubber_timestamp.clone(),
-            highlighted_entity: self.renderer.highlighted_entity.clone(),
+            scrubber_timestamp: self.view.scrubber_timestamp.clone(),
+            highlighted_entity: self.view.highlighted_entity.clone(),
             active_file_path: self.active_file_path.clone(),
             active_file_content,
             vault_files,

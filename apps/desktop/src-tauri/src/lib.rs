@@ -458,7 +458,7 @@ impl TauriHostBridge {
                 }
                 Ok(json!({
                     "ok": true,
-                    "active_theme_id": wb.renderer.theme.id,
+                    "active_theme_id": wb.view.theme.id,
                 }))
             }
             "set_app_runtime_mode" => {

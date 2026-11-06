@@ -624,7 +624,6 @@ export function syncWorkspaceUi() {
     telemetryEl.innerHTML = `
       <span class="telemetry-chip">${Icons.layers} <strong>${modeTag}</strong></span>
       <span class="telemetry-chip">${wb.SNAP.vault_files.length} Docs · ${f.active_visible_nodes_at_scrubber}/${f.node_count} Nodes · ${f.edge_count} Edges${restoredBadge}</span>
-      <span class="telemetry-muted">${(f.frame_time_micros / 1000).toFixed(2)}ms</span>
     `;
   }
 

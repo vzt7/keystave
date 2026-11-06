@@ -1225,8 +1225,6 @@ status: active
       frame_time_micros: 1420,
       node_count: 12,
       edge_count: 15,
-      vertex_count: 492,
-      max_anchor_drift_error: 0.0,
       active_visible_nodes_at_scrubber: 12,
       restored_falsified_nodes_at_scrubber: 0,
       active_theme_id: DEFAULT_CANVAS_THEME_ID,

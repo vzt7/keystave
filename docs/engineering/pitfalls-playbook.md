@@ -178,6 +178,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 - **Cause**: `drawScreenBackdrop` and `renderSandboxGpuBase3D` skipped their ground under Tauri (`isNativeTauriWindow()`), assuming a native wgpu surface was rendered behind a transparent webview. The host never presents one (the window is opaque and `present_to_surface_view` has no caller), so the desktop canvas showed `.ks-graph-pane`'s flat `#070709` in every theme: no SDF world floor in 3D, and a different 2D ground than the browser build.
 - **Fix**:
   - Both canvas passes always paint their own ground; `workbench.test.ts` ("Canvas backdrop paints the theme ground inside the Tauri window") fails if any file under `workbench/canvas/` references `isNativeTauriWindow`.
+  - The offscreen `wgpu` renderer is gone too: the host requested a HighPerformance adapter at startup (and failed without one), rendered an unseen frame on every snapshot, and kept the device through lightweight mode. `keystave-renderer` now holds only `SceneView`; M3 gate 4 fails if the crate depends on `wgpu`, `pollster` or `bytemuck`.
   - Only add an underlay assumption together with the host code that presents the surface, and test both.
 
 ### [PIT-29] Canvas toolbar buttons cut off beside the pinned sidebar and the expanded drawer

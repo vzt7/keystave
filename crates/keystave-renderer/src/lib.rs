@@ -1,18 +1,14 @@
-pub mod atlas;
+//! The Keystave desktop host's workbench: the multi-project state machine
+//! ([`WorkbenchController`]) the Tauri IPC commands drive, and the host-side canvas state it
+//! reports ([`SceneView`]). Rendering happens in the webview; this crate holds no GPU resources.
+
 pub mod camera;
-pub mod renderer;
-pub mod shaders;
+pub mod scene_view;
 pub mod theme;
 pub mod workbench;
 
-pub use atlas::{
-    CardAtlasSlot, CardTextureAtlas, ATLAS_COLS, ATLAS_HEIGHT, ATLAS_ROWS, ATLAS_WIDTH,
-    CARD_SLOT_HEIGHT, CARD_SLOT_WIDTH,
-};
 pub use camera::CameraRig;
-pub use renderer::{
-    date_to_day_index, FrameRenderTelemetry, GpuVertex, KeystaveWgpuRenderer, SceneUniforms,
-};
+pub use scene_view::{date_to_day_index, FrameTelemetry, SceneView};
 pub use theme::VisualTheme;
 pub use workbench::{
     write_project_meta_json, AppRuntimeMode, BuiltinMcpDispatchResult, ByokConfigSnapshot,

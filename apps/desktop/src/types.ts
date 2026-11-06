@@ -3,12 +3,14 @@ export type ViewportDimension = "2d" | "2.5d" | "3d";
 /** A canvas theme id; the HUD resolves it through `workbench/canvas/theme/themeRegistry.ts`. */
 export type VisualThemeId = string;
 
-export interface FrameRenderTelemetry {
+/**
+ * The host's per-step scene counts (`keystave_renderer::FrameTelemetry`). The host renders
+ * nothing: `frame_time_micros` is its CPU scene step, not a frame of the canvas.
+ */
+export interface FrameTelemetry {
   frame_time_micros: number;
   node_count: number;
   edge_count: number;
-  vertex_count: number;
-  max_anchor_drift_error: number;
   active_visible_nodes_at_scrubber: number;
   restored_falsified_nodes_at_scrubber: number;
   active_theme_id: VisualThemeId | string;
@@ -115,7 +117,7 @@ export interface WorkbenchHudSnapshot {
   entity_names: string[];
   cases: CaseDrawerItem[];
   recent_mutations: RecentMutationItem[];
-  latest_frame: FrameRenderTelemetry;
+  latest_frame: FrameTelemetry;
   byok?: ByokConfigSnapshot;
   system_tray?: SystemTrayStatusSnapshot;
 }

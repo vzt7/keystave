@@ -4,18 +4,15 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "Pure Rust wgpu 120fps 2D/2.5D/3D Bi-Temporal Timeline Renderer for Keystave"
+description = "Keystave desktop workbench state machine and host-side canvas state (no GPU)"
 
 [dependencies]
 anyhow.workspace = true
-bytemuck.workspace = true
 glam.workspace = true
 keystave-core = { path = "../keystave-core" }
-pollster.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true
-wgpu.workspace = true
 
 [dev-dependencies]
 chrono.workspace = true

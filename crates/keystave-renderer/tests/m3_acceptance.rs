@@ -97,7 +97,8 @@ fn m3_exit_gate_1_120fps_rigid_sync_300_nodes_500_edges() {
         wb.current_scene.edges.len()
     );
 
-    // Morph 2.5D -> 3D -> 2D while measuring 120fps frame time (< 8,333µs) and 0.0 anchor drift
+    // Morph 2.5D -> 3D while the host-side scene step (camera + scrubber counts, no rendering;
+    // the webview draws the canvas) stays within a 120fps budget (< 8,333µs).
     wb.set_viewport_dimension(ViewportDimension::D3)
         .expect("switch to 3D");
 
@@ -105,17 +106,13 @@ fn m3_exit_gate_1_120fps_rigid_sync_300_nodes_500_edges() {
     let frames = 30usize;
     for _ in 0..frames {
         let telemetry = wb.step_frame(1.0 / 120.0).expect("step frame");
-        assert!(
-            telemetry.max_anchor_drift_error < 1e-4,
-            "Card quad and 3D curve anchor drifted by {}",
-            telemetry.max_anchor_drift_error
-        );
+        assert_eq!(telemetry.node_count, wb.current_scene.nodes.len());
         total_frame_micros += telemetry.frame_time_micros;
     }
 
     // After 30 frames at 120fps (250ms < 300ms), camera morphing must be settled!
     assert!(
-        wb.renderer.camera.is_morph_settled(),
+        wb.view.camera.is_morph_settled(),
         "Camera morphing must settle within <300ms"
     );
 
@@ -270,7 +267,7 @@ fn theme_choice_survives_restart_and_project_switch() {
 
     let restarted = WorkbenchController::new(Vault::open(tmp.path()).expect("reopen"), 640, 360)
         .expect("restart workbench");
-    assert_eq!(restarted.renderer.theme.id, "sky");
+    assert_eq!(restarted.view.theme.id, "sky");
 }
 
 #[test]
@@ -281,7 +278,7 @@ fn former_theme_ids_select_the_renamed_themes() {
     Vault::write_default_theme_to_root(tmp.path(), "glass").expect("write old id");
     let mut wb = WorkbenchController::new(Vault::open(tmp.path()).expect("open"), 640, 360)
         .expect("init workbench");
-    assert_eq!(wb.renderer.theme.id, "sky");
+    assert_eq!(wb.view.theme.id, "sky");
 
     let sw = wb.set_visual_theme("terrain").expect("switch by former id");
     assert_eq!(sw.theme_id, "oasis");
@@ -326,9 +323,9 @@ fn vault_canvas_themes_load_live_and_unknown_ids_are_rejected() {
 
     wb.set_visual_theme("my-night")
         .expect("switch to the vault theme");
-    let edge_before = wb.renderer.theme.positive_edge_color;
+    let edge_before = wb.view.theme.positive_edge_color;
 
-    // An edit to the active theme's file reaches the renderer on the next snapshot.
+    // An edit to the active theme's file reaches the scene view on the next snapshot.
     std::fs::write(
         themes_dir.join("my-night.yml"),
         night("#8BB4FF", "Night two"),
@@ -336,7 +333,7 @@ fn vault_canvas_themes_load_live_and_unknown_ids_are_rejected() {
     .expect("edit theme");
     let snap = wb.snapshot_state().expect("snapshot after edit");
     assert_eq!(snap.active_theme_id, "my-night");
-    assert_ne!(wb.renderer.theme.positive_edge_color, edge_before);
+    assert_ne!(wb.view.theme.positive_edge_color, edge_before);
     assert_eq!(
         snap.canvas_theme_catalog
             .themes
@@ -363,5 +360,23 @@ fn vault_canvas_themes_load_live_and_unknown_ids_are_rejected() {
     drop(wb);
     let restarted = WorkbenchController::new(Vault::open(tmp.path()).expect("reopen"), 640, 360)
         .expect("restart workbench");
-    assert_eq!(restarted.renderer.theme.id, "my-night");
+    assert_eq!(restarted.view.theme.id, "my-night");
+}
+
+/// The desktop host must start without a usable GPU adapter and hold no GPU resources in
+/// lightweight mode: the canvas renders in the webview, so this crate never depends on wgpu.
+#[test]
+fn m3_exit_gate_4_the_host_holds_no_gpu() {
+    let manifest = include_str!("../Cargo.toml");
+    for gpu_crate in ["wgpu", "pollster", "bytemuck"] {
+        assert!(
+            !manifest.contains(gpu_crate),
+            "keystave-renderer must not depend on {gpu_crate}"
+        );
+    }
+    let tmp = TempDir::new().expect("tempdir");
+    let vault = Vault::init(tmp.path()).expect("init vault");
+    let mut wb = WorkbenchController::new(vault, 640, 360).expect("controller without a GPU");
+    let snap = wb.snapshot_state().expect("snapshot");
+    assert_eq!(snap.latest_frame.node_count, wb.current_scene.nodes.len());
 }

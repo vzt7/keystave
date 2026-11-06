@@ -30,8 +30,29 @@ import {
 
 let agentLoadedProjectId = "";
 let agentLoadedBranchId = "main";
-/** This run's feed of each branch of the loaded project (cards and follow-ups included). */
+/** This run's feed of each conversation of the loaded project (cards and follow-ups included). */
 const branchFeeds = new Map<string, AgentChatMessage[]>();
+const feedKey = (branchId: string, conversationId: string) => `${branchId}::${conversationId}`;
+
+type TranscriptMessages = Parameters<typeof buildFeedFromTranscript>[0];
+
+/** Keeps the open conversation's feed for when the user comes back to it in this run. */
+export function stashAgentConversationFeed() {
+  const conversation = piAgentRuntime.getActiveConversationId(agentLoadedProjectId, agentLoadedBranchId);
+  branchFeeds.set(feedKey(agentLoadedBranchId, conversation), wb.agentChatHistory);
+}
+
+/** Shows a conversation just opened: this run's feed of it, else one rebuilt from its transcript. */
+export function showAgentConversationFeed(conversationId: string, transcript: unknown[]) {
+  const earlier = branchFeeds.get(feedKey(agentLoadedBranchId, conversationId));
+  wb.agentChatHistory = earlier ?? buildFeedFromTranscript(transcript as TranscriptMessages);
+  bumpAgentFeed();
+  renderAgentChatFeed(true);
+}
+
+export function forgetAgentConversationFeed(conversationId: string) {
+  branchFeeds.delete(feedKey(agentLoadedBranchId, conversationId));
+}
 
 export function pushAgentMessage(msg: Omit<AgentChatMessage, "id" | "timestamp"> & { id?: string }) {
   wb.agentChatHistory.push({
@@ -70,11 +91,11 @@ export function syncAgentProjectScope() {
     // A running turn finishes in its own branch's feed; the switch lands right after it.
     if (piAgentRuntime.isBusy()) return;
     const from = agentLoadedBranchId;
-    branchFeeds.set(from, wb.agentChatHistory);
+    stashAgentConversationFeed();
     agentLoadedBranchId = activeBranch;
     const session = piAgentRuntime.syncSessionBranch(wb.SNAP.active_project_id, activeBranch);
     const notice = branchSwitchNotice(from, activeBranch, session.forkedFromMain);
-    const earlier = branchFeeds.get(activeBranch);
+    const earlier = branchFeeds.get(feedKey(activeBranch, session.conversationId));
     wb.agentChatHistory = [...(earlier ?? []), notice];
     bumpAgentFeed();
     if (!earlier) void restoreBranchFeed(wb.SNAP.active_project_id, activeBranch, notice.id);
@@ -88,7 +109,7 @@ async function restoreBranchFeed(projectId: string, branchId: string, noticeId: 
   if (agentLoadedProjectId !== projectId || agentLoadedBranchId !== branchId || !untouched) return;
   if (transcript.length === 0) return;
   wb.agentChatHistory = [
-    ...buildFeedFromTranscript(transcript as Parameters<typeof buildFeedFromTranscript>[0]),
+    ...buildFeedFromTranscript(transcript as TranscriptMessages),
     ...wb.agentChatHistory,
   ];
   bumpAgentFeed();
@@ -96,13 +117,13 @@ async function restoreBranchFeed(projectId: string, branchId: string, noticeId: 
 }
 
 /**
- * Shows the project's saved (or this run's) conversation after a project switch or a restart.
- * Only into an empty feed of the same project: a turn started meanwhile owns the feed.
+ * Shows the project's most recent saved (or this run's) conversation after a project switch or a
+ * restart. Only into an empty feed of the same project: a turn started meanwhile owns the feed.
  */
 async function restoreAgentFeed(projectId: string, branchId: string) {
-  const transcript = await piAgentRuntime.restoreSession(projectId, branchId);
+  const transcript = await piAgentRuntime.openLatestConversation(projectId, branchId);
   if (agentLoadedProjectId !== projectId || wb.agentChatHistory.length > 0 || transcript.length === 0) return;
-  wb.agentChatHistory = buildFeedFromTranscript(transcript as Parameters<typeof buildFeedFromTranscript>[0]);
+  wb.agentChatHistory = buildFeedFromTranscript(transcript as TranscriptMessages);
   bumpAgentFeed();
   renderAgentChatFeed(true);
 }
@@ -359,10 +380,26 @@ function renderAgentEmptyState(): string {
   </div>`;
 }
 
+let conversationBarSignature = "";
+
+/** Names the open conversation in `#agent-conversation-bar` (`agent.newConversation` until it has a title). */
+export function renderAgentConversationBar() {
+  const titleEl = document.getElementById("agent-conversation-title");
+  if (!titleEl || !wb.SNAP) return;
+  const branch = wb.SNAP.active_branch_id || "main";
+  const title = piAgentRuntime.getActiveConversationTitle(wb.SNAP.active_project_id, branch) || t("agent.newConversation");
+  const sig = `${wb.currentLang}|${title}`;
+  if (sig === conversationBarSignature) return;
+  conversationBarSignature = sig;
+  titleEl.textContent = title;
+  titleEl.closest("button")?.setAttribute("title", `${t("agent.conversations")} · ${title}`);
+}
+
 export function renderAgentChatFeed(force = false) {
   const feedEl = document.getElementById("agent-chat-feed");
   if (!feedEl || !wb.SNAP) return;
   syncAgentProjectScope();
+  renderAgentConversationBar();
   const emptySig =
     wb.agentChatHistory.length === 0
       ? `${wb.SNAP.active_project_id}:${wb.SNAP.overview.stale_nodes}:${wb.SNAP.overview.falsified_nodes}:${wb.SNAP.overview.active_nodes}`

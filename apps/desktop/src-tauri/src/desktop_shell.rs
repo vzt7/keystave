@@ -98,8 +98,10 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
             dispatch_ipc,
             byok_proxy_stream,
             byok_proxy_cancel,
+            agent_session_list,
             agent_session_load,
             agent_session_save,
+            agent_session_delete,
             byok_list_models,
             byok_test_connection,
             byok_catalog_models
@@ -297,33 +299,82 @@ fn active_project_root(state: &ShellState, project_id: &str) -> Result<PathBuf, 
     Ok(root)
 }
 
-/// The saved assistant transcript of a branch in the active project (`[]` when none).
+/// The assistant conversations of a branch in the active project, most recent first.
 #[tauri::command]
-async fn agent_session_load(
+async fn agent_session_list(
     state: State<'_, ShellState>,
     project_id: String,
     branch_id: String,
-) -> Result<Vec<Value>, String> {
+) -> Result<Vec<agent_sessions::ConversationSummary>, String> {
     let root = active_project_root(&state, &project_id)?;
-    tauri::async_runtime::spawn_blocking(move || agent_sessions::load(&root, &branch_id))
+    tauri::async_runtime::spawn_blocking(move || agent_sessions::list(&root, &branch_id))
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| format!("{e:#}"))
 }
 
-/// Replaces the saved assistant transcript of a branch in the active project.
+/// The saved transcript of one conversation of a branch in the active project (`[]` when none);
+/// without `conversation_id`, the branch's `default` conversation.
+#[tauri::command]
+async fn agent_session_load(
+    state: State<'_, ShellState>,
+    project_id: String,
+    branch_id: String,
+    conversation_id: Option<String>,
+) -> Result<Vec<Value>, String> {
+    let root = active_project_root(&state, &project_id)?;
+    let conversation =
+        conversation_id.unwrap_or_else(|| agent_sessions::DEFAULT_CONVERSATION.into());
+    tauri::async_runtime::spawn_blocking(move || {
+        agent_sessions::load(&root, &branch_id, &conversation)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))
+}
+
+/// Replaces the transcript (and, when given, the title) of one conversation in the active project.
 #[tauri::command]
 async fn agent_session_save(
     state: State<'_, ShellState>,
     project_id: String,
     branch_id: String,
+    conversation_id: Option<String>,
+    title: Option<String>,
     messages: Vec<Value>,
 ) -> Result<(), String> {
     let root = active_project_root(&state, &project_id)?;
-    tauri::async_runtime::spawn_blocking(move || agent_sessions::save(&root, &branch_id, &messages))
-        .await
-        .map_err(|e| e.to_string())?
-        .map_err(|e| format!("{e:#}"))
+    let conversation =
+        conversation_id.unwrap_or_else(|| agent_sessions::DEFAULT_CONVERSATION.into());
+    tauri::async_runtime::spawn_blocking(move || {
+        agent_sessions::save(
+            &root,
+            &branch_id,
+            &conversation,
+            title.as_deref(),
+            &messages,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))
+}
+
+/// Deletes one conversation of a branch in the active project.
+#[tauri::command]
+async fn agent_session_delete(
+    state: State<'_, ShellState>,
+    project_id: String,
+    branch_id: String,
+    conversation_id: String,
+) -> Result<(), String> {
+    let root = active_project_root(&state, &project_id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        agent_sessions::delete(&root, &branch_id, &conversation_id)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| format!("{e:#}"))
 }
 
 /// Stops the stream started with `request_id` at its next event (the agent run was aborted).
@@ -671,8 +722,10 @@ mod tests {
                 dispatch_ipc,
                 byok_proxy_stream,
                 byok_proxy_cancel,
+                agent_session_list,
                 agent_session_load,
                 agent_session_save,
+                agent_session_delete,
                 byok_list_models,
                 byok_test_connection,
                 byok_catalog_models
@@ -817,7 +870,7 @@ mod tests {
         .expect("agent_session_load allowed")
         .deserialize::<Vec<Value>>()
         .expect("messages");
-        assert_eq!(loaded, vec![message]);
+        assert_eq!(loaded, vec![message.clone()]);
         let err = get_ipc_response(
             &main,
             invoke(
@@ -827,6 +880,55 @@ mod tests {
         )
         .expect_err("another project is refused");
         assert!(err.to_string().contains("not the active project"), "{err}");
+
+        // Conversations: a second, titled one is listed next to the default, then deleted.
+        get_ipc_response(
+            &main,
+            invoke(
+                "agent_session_save",
+                json!({
+                    "projectId": active, "branchId": "main", "conversationId": "c-extract",
+                    "title": "提炼 · notes.md", "messages": [message],
+                }),
+            ),
+        )
+        .expect("a titled conversation saves");
+        let listed = get_ipc_response(
+            &main,
+            invoke(
+                "agent_session_list",
+                json!({ "projectId": active, "branchId": "main" }),
+            ),
+        )
+        .expect("agent_session_list allowed")
+        .deserialize::<Vec<Value>>()
+        .expect("summaries");
+        let titles: Vec<_> = listed
+            .iter()
+            .map(|c| (c["id"].as_str().unwrap(), c["title"].as_str().unwrap()))
+            .collect();
+        assert!(
+            titles.contains(&("c-extract", "提炼 · notes.md")),
+            "{titles:?}"
+        );
+        assert!(titles.contains(&("default", "hi")), "{titles:?}");
+        get_ipc_response(
+            &main,
+            invoke(
+                "agent_session_delete",
+                json!({ "projectId": active, "branchId": "main", "conversationId": "c-extract" }),
+            ),
+        )
+        .expect("agent_session_delete allowed");
+        let err = get_ipc_response(
+            &main,
+            invoke(
+                "agent_session_delete",
+                json!({ "projectId": active, "branchId": "main", "conversationId": "../x" }),
+            ),
+        )
+        .expect_err("a path is not a conversation id");
+        assert!(err.to_string().contains("invalid conversation id"), "{err}");
 
         // The settings probes are granted too; a non-http base URL fails before any request.
         let draft = json!({ "scope": "global", "provider": "openai", "base_url": "file:///etc" });

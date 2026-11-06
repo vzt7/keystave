@@ -1,4 +1,5 @@
 // Document-level input: outside-click dismissal and global keyboard shortcuts.
+import { closeAgentConversationMenu, isAgentConversationMenuOpen } from "./agent/agentConversations.ts";
 import { toggleAgentPanel } from "./agent/agentPanel.ts";
 import { renderAgentContextBar } from "./agent/agentRender.ts";
 import { resetCameraViewAndFit } from "./canvas/cameraFocus.ts";
@@ -108,6 +109,10 @@ export function wireGlobalShortcuts(aiConvert: AiConvertPopoverHandle): void {
       }
       if (aiConvert.isOpen()) {
         aiConvert.close("close");
+        return;
+      }
+      if (isAgentConversationMenuOpen()) {
+        closeAgentConversationMenu();
         return;
       }
       if (isSourceExtractConfirmPopoverOpen()) {

@@ -1,0 +1,41 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildConversationMenuItems, extractionSourceLabel, relativeTime } from "./agentConversationModel.ts";
+
+test("conversation times read as minutes, hours and days, then a date", () => {
+  const now = Date.UTC(2026, 10, 6, 12, 0, 0);
+  assert.deepEqual(relativeTime(now - 20_000, now), { unit: "now" });
+  assert.deepEqual(relativeTime(now + 5_000, now), { unit: "now" }, "a clock skew is not negative");
+  assert.deepEqual(relativeTime(now - 5 * 60_000, now), { unit: "minutes", n: 5 });
+  assert.deepEqual(relativeTime(now - 3 * 3_600_000, now), { unit: "hours", n: 3 });
+  assert.deepEqual(relativeTime(now - 2 * 86_400_000, now), { unit: "days", n: 2 });
+  const old = relativeTime(now - 30 * 86_400_000, now);
+  assert.equal(old.unit, "date");
+  assert.match((old as { date: string }).date, /^2026-10-0[67]$/);
+});
+
+test("menu rows mark the open conversation, name untitled ones and drop duplicates", () => {
+  const rows = [
+    { id: "c-2", title: "提炼 · notes.md#L1", updatedAtMs: 2 },
+    { id: "default", title: "  ", updatedAtMs: 1 },
+    { id: "c-2", title: "dup", updatedAtMs: 0 },
+  ];
+  assert.deepEqual(buildConversationMenuItems(rows, "default", "未命名对话"), [
+    { id: "c-2", label: "提炼 · notes.md#L1", updatedAtMs: 2, active: false },
+    { id: "default", label: "未命名对话", updatedAtMs: 1, active: true },
+  ]);
+  assert.equal(
+    buildConversationMenuItems(rows, "c-new", "x").some((i) => i.active),
+    false,
+    "a new empty conversation is not listed",
+  );
+});
+
+test("an extraction's conversation is named after the source and the selected lines", () => {
+  assert.equal(
+    extractionSourceLabel("sources/2026-06-26-due-diligence-raw.md", "L1"),
+    "2026-06-26-due-diligence-raw.md#L1",
+  );
+  assert.equal(extractionSourceLabel("sources/a.md", "#L3-L9"), "a.md#L3-L9");
+  assert.equal(extractionSourceLabel("sources/a.md"), "a.md");
+});

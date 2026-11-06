@@ -1,0 +1,63 @@
+// Pure helpers for the agent panel's conversation menu (no DOM, no workbench state).
+
+export interface ConversationRow {
+  id: string;
+  title: string;
+  updatedAtMs: number;
+}
+
+export interface ConversationMenuItem {
+  id: string;
+  /** The conversation's title, or `untitled` when it has none. */
+  label: string;
+  updatedAtMs: number;
+  active: boolean;
+}
+
+export type RelativeTime =
+  | { unit: "now" }
+  | { unit: "minutes" | "hours" | "days"; n: number }
+  | { unit: "date"; date: string };
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+/** How long ago a conversation was written: minutes, hours and days up to a week, then its date. */
+export function relativeTime(updatedAtMs: number, nowMs: number): RelativeTime {
+  const age = Math.max(0, nowMs - updatedAtMs);
+  if (age < MINUTE) return { unit: "now" };
+  if (age < HOUR) return { unit: "minutes", n: Math.floor(age / MINUTE) };
+  if (age < DAY) return { unit: "hours", n: Math.floor(age / HOUR) };
+  if (age < 7 * DAY) return { unit: "days", n: Math.floor(age / DAY) };
+  const d = new Date(updatedAtMs);
+  const pad = (v: number) => String(v).padStart(2, "0");
+  return { unit: "date", date: `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}` };
+}
+
+/**
+ * The menu rows: every listed conversation, the open one marked. An open conversation that is
+ * not listed yet (new and still empty) is left out; the menu's "new conversation" row stands for it.
+ */
+export function buildConversationMenuItems(
+  rows: ConversationRow[],
+  activeId: string,
+  untitled: string,
+): ConversationMenuItem[] {
+  const seen = new Set<string>();
+  return rows
+    .filter((r) => !seen.has(r.id) && seen.add(r.id))
+    .map((r) => ({
+      id: r.id,
+      label: r.title.trim() || untitled,
+      updatedAtMs: r.updatedAtMs,
+      active: r.id === activeId,
+    }));
+}
+
+/** `<file name>#L<start>[-L<end>]` for the conversation an extraction opens. */
+export function extractionSourceLabel(sourcePath: string, lineRange?: string): string {
+  const name = sourcePath.split("/").pop() || sourcePath;
+  const anchor = lineRange?.trim().replace(/^#/, "");
+  return anchor ? `${name}#${anchor}` : name;
+}

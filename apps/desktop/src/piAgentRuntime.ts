@@ -169,13 +169,61 @@ export type PiConfirmHandler = (request: PiToolConfirmation) => Promise<boolean>
 
 export type PiLlmApi = "openai_chat" | "anthropic_messages";
 
+/** One saved conversation of a branch, newest first in a listing. */
+export interface PiConversationSummary {
+  id: string;
+  /** The stored title, else the first question; empty when neither exists. */
+  title: string;
+  updatedAtMs: number;
+}
+
 /**
- * Host-side transcript store (`agent_session_load` / `agent_session_save`), one transcript per
- * project branch. The adapter reports failures itself; a failed load reads as no transcript.
+ * Host-side conversation store (`agent_session_list` / `_load` / `_save` / `_delete`): any number
+ * of conversations per project branch. The adapter reports failures itself; a failed load reads
+ * as no transcript and a failed listing as no conversations.
  */
 export interface PiSessionStore {
-  load: (projectId: string, branchId: string) => Promise<AgentMessage[]>;
-  save: (projectId: string, branchId: string, messages: AgentMessage[]) => Promise<void>;
+  load: (projectId: string, branchId: string, conversationId: string) => Promise<AgentMessage[]>;
+  /** `title` replaces the stored title; without it the host keeps the one it has. */
+  save: (
+    projectId: string,
+    branchId: string,
+    conversationId: string,
+    messages: AgentMessage[],
+    title?: string,
+  ) => Promise<void>;
+  list?: (projectId: string, branchId: string) => Promise<PiConversationSummary[]>;
+  remove?: (projectId: string, branchId: string, conversationId: string) => Promise<void>;
+}
+
+/** The conversation a branch starts with; a transcript saved before conversations existed is this one. */
+export const DEFAULT_CONVERSATION_ID = "default";
+
+interface SessionRef {
+  projectId: string;
+  branchId: string;
+  conversationId: string;
+}
+
+const sessionKeyOf = (ref: SessionRef) => `${ref.projectId}::${ref.branchId}::${ref.conversationId}`;
+const branchKeyOf = (projectId: string, branchId: string) => `${projectId}::${branchId || "main"}`;
+
+/** A short id the host accepts as a conversation file name (`[A-Za-z0-9_-]{1,64}`). */
+export function newConversationId(now = Date.now()): string {
+  return `c-${now.toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function firstUserText(messages: AgentMessage[]): string {
+  const first = messages.find((m: any) => m.role === "user") as any;
+  if (!first) return "";
+  const content = first.content;
+  const text =
+    typeof content === "string"
+      ? content
+      : Array.isArray(content)
+        ? content.map((c: any) => (typeof c?.text === "string" ? c.text : "")).join(" ")
+        : "";
+  return text.replace(/\s+/g, " ").trim();
 }
 
 export interface PiLlmStreamOutcome {
@@ -395,7 +443,15 @@ export class KeystavePiAgentRuntime {
     baseUrl: "http://127.0.0.1:11434/v1",
     modelId: "pi-bitemporal-local",
   };
+  /** Each session's transcript in this run, keyed `project::branch::conversation`. */
   private branchSessionTree = new Map<string, AgentMessage[]>();
+  private sessionRefs = new Map<string, SessionRef>();
+  /** The open conversation of each `project::branch`; a branch never opened uses the default. */
+  private activeConversations = new Map<string, string>();
+  /** Titles given in this run (an extraction names its conversation); saved with the transcript. */
+  private conversationTitles = new Map<string, string>();
+  /** Titles the host listed, so the open conversation can be named without another listing. */
+  private listedTitles = new Map<string, string>();
   /** Per session: how many non-system messages the summary covers, and the summary. */
   private compactions = new Map<string, { covered: number; summary: string }>();
   /** One read of each session's saved transcript per run (concurrent callers share it). */
@@ -405,7 +461,7 @@ export class KeystavePiAgentRuntime {
   private permission: AgentPermissionLevel = DEFAULT_PERMISSION;
   /** The running turn's way to ask the user; none means a gated call is refused. */
   private activeConfirm?: PiConfirmHandler;
-  private activeSessionKey = "default::main";
+  private activeSessionKey = sessionKeyOf({ projectId: "default", branchId: "main", conversationId: DEFAULT_CONVERSATION_ID });
   private lang: "zh" | "en" = "zh";
   private forceIntentOverride: "auto" | "ask" | "weave" = "auto";
   private dynamicPluginTools: DynamicPluginToolSpec[] = [];
@@ -570,21 +626,46 @@ export class KeystavePiAgentRuntime {
     return (this.agent.state.tools ?? []).map((t: any) => String(t.name));
   }
 
+  /** The session of `(projectId, branchId)`'s open conversation, registered for saving. */
+  private sessionFor(projectId: string, branchId: string, conversationId?: string): { key: string; ref: SessionRef } {
+    const branch = branchId || "main";
+    const ref: SessionRef = {
+      projectId,
+      branchId: branch,
+      conversationId:
+        conversationId ?? this.activeConversations.get(branchKeyOf(projectId, branch)) ?? DEFAULT_CONVERSATION_ID,
+    };
+    const key = sessionKeyOf(ref);
+    this.sessionRefs.set(key, ref);
+    return { key, ref };
+  }
+
+  /** Makes `key` the session the agent talks in, keeping the one it leaves in the tree. */
+  private activateSession(key: string, messages: AgentMessage[]) {
+    this.branchSessionTree.set(this.activeSessionKey, this.agent.state.messages.slice());
+    this.branchSessionTree.set(key, messages);
+    this.activeSessionKey = key;
+    this.agent.state.messages = messages.slice();
+  }
+
   /**
-   * Synchronizes the active `pi-agent-core` transcript with `(project_id, branch_id)`.
-   * When switching to a `what-if/*` branch for the first time, forks the transcript from `main`
-   * so counterfactual reasoning inherits prior context without polluting `main`.
+   * Synchronizes the active `pi-agent-core` transcript with `(project_id, branch_id)` and that
+   * branch's open conversation. When switching to a `what-if/*` branch for the first time, forks
+   * main's open conversation so counterfactual reasoning inherits prior context without
+   * polluting `main`.
    */
   public syncSessionBranch(projectId: string, branchId: string): {
     sessionKey: string;
+    conversationId: string;
     forkedFromMain: boolean;
     messageCount: number;
   } {
-    const nextKey = `${projectId}::${branchId || "main"}`;
+    const { key: nextKey, ref } = this.sessionFor(projectId, branchId);
     // A running turn keeps its transcript; the next prompt syncs to the then-active branch.
     if (nextKey === this.activeSessionKey || this.isBusy()) {
       return {
         sessionKey: this.activeSessionKey,
+        conversationId: this.sessionRefs.get(this.activeSessionKey)?.conversationId ?? ref.conversationId,
         forkedFromMain: false,
         messageCount: this.agent.state.messages.length,
       };
@@ -596,24 +677,148 @@ export class KeystavePiAgentRuntime {
     let forkedFromMain = false;
     let targetMessages = this.branchSessionTree.get(nextKey);
     if (!targetMessages) {
-      const mainKey = `${projectId}::main`;
+      const mainKey = this.sessionFor(projectId, "main").key;
       const mainMessages = this.branchSessionTree.get(mainKey);
-      if (branchId !== "main" && mainMessages && mainMessages.length > 0) {
+      if (ref.branchId !== "main" && mainMessages && mainMessages.length > 0) {
         targetMessages = mainMessages.slice();
         forkedFromMain = true;
       } else {
         targetMessages = this.systemBaseline();
       }
-      this.branchSessionTree.set(nextKey, targetMessages);
     }
 
-    this.activeSessionKey = nextKey;
-    this.agent.state.messages = targetMessages.slice();
+    this.activateSession(nextKey, targetMessages);
     return {
       sessionKey: nextKey,
+      conversationId: ref.conversationId,
       forkedFromMain,
       messageCount: this.agent.state.messages.length,
     };
+  }
+
+  /**
+   * The open conversation's title: one given in this run, else the host's, else its first
+   * question; empty for a new conversation nobody has written in yet.
+   */
+  public getActiveConversationTitle(projectId: string, branchId: string): string {
+    const { key } = this.sessionFor(projectId, branchId);
+    const messages = (key === this.activeSessionKey ? this.agent.state.messages : this.branchSessionTree.get(key)) ?? [];
+    return this.conversationTitles.get(key) ?? this.listedTitles.get(key) ?? firstUserText(messages);
+  }
+
+  /** The open conversation of `(projectId, branchId)`. */
+  public getActiveConversationId(projectId: string, branchId: string): string {
+    return this.activeConversations.get(branchKeyOf(projectId, branchId)) ?? DEFAULT_CONVERSATION_ID;
+  }
+
+  /**
+   * Opens a new, empty conversation on `(projectId, branchId)` and makes it the one the next
+   * prompt goes to. It reaches the host with its first turn. Refused while a turn runs.
+   */
+  public startConversation(projectId: string, branchId: string, title?: string): string {
+    if (this.isBusy()) throw new Error("the assistant is still replying");
+    const conversationId = newConversationId();
+    this.activeConversations.set(branchKeyOf(projectId, branchId), conversationId);
+    const { key } = this.sessionFor(projectId, branchId, conversationId);
+    const cleanTitle = title?.replace(/\s+/g, " ").trim();
+    if (cleanTitle) this.conversationTitles.set(key, cleanTitle);
+    this.promptedSessionKeys.add(key);
+    this.activateSession(key, this.systemBaseline());
+    return conversationId;
+  }
+
+  /**
+   * Opens a saved (or this run's) conversation of `(projectId, branchId)` and returns its
+   * messages without system messages. Refused while a turn runs.
+   */
+  public async switchConversation(projectId: string, branchId: string, conversationId: string): Promise<AgentMessage[]> {
+    if (this.isBusy()) throw new Error("the assistant is still replying");
+    this.activeConversations.set(branchKeyOf(projectId, branchId), conversationId);
+    const { key } = this.sessionFor(projectId, branchId, conversationId);
+    if (key !== this.activeSessionKey) {
+      this.activateSession(key, this.branchSessionTree.get(key) ?? this.systemBaseline());
+    }
+    return this.restoreSession(projectId, branchId, conversationId);
+  }
+
+  /**
+   * The conversations of `(projectId, branchId)`, newest first: the host's listing plus any of
+   * this run's that hold messages but are not saved yet (or when there is no store).
+   */
+  public async listConversations(projectId: string, branchId: string): Promise<PiConversationSummary[]> {
+    const branch = branchId || "main";
+    let stored: PiConversationSummary[] = [];
+    try {
+      stored = (await this.adapter.sessionStore?.list?.(projectId, branch)) ?? [];
+    } catch {
+      // The adapter already reported it; list what this run knows.
+    }
+    const known = new Set(stored.map((c) => c.id));
+    const live: PiConversationSummary[] = [];
+    for (const [key, ref] of this.sessionRefs) {
+      if (ref.projectId !== projectId || ref.branchId !== branch || known.has(ref.conversationId)) continue;
+      const messages = (key === this.activeSessionKey ? this.agent.state.messages : this.branchSessionTree.get(key)) ?? [];
+      if (!messages.some((m) => m.role !== "system")) continue;
+      live.push({
+        id: ref.conversationId,
+        title: this.conversationTitles.get(key) ?? firstUserText(messages),
+        updatedAtMs: Date.now(),
+      });
+    }
+    // A title given in this run wins over a listing that predates its first save.
+    const withTitles = stored.map((c) => {
+      const key = sessionKeyOf({ projectId, branchId: branch, conversationId: c.id });
+      if (c.title) this.listedTitles.set(key, c.title);
+      const title = this.conversationTitles.get(key);
+      return title ? { ...c, title } : c;
+    });
+    return [...live, ...withTitles];
+  }
+
+  /**
+   * Deletes a conversation of `(projectId, branchId)`. Deleting the open one leaves a new, empty
+   * conversation open. Refused while a turn runs.
+   */
+  public async deleteConversation(projectId: string, branchId: string, conversationId: string): Promise<void> {
+    if (this.isBusy()) throw new Error("the assistant is still replying");
+    const { key } = this.sessionFor(projectId, branchId, conversationId);
+    await this.adapter.sessionStore?.remove?.(projectId, branchId || "main", conversationId);
+    const wasActive = key === this.activeSessionKey;
+    this.branchSessionTree.delete(key);
+    this.compactions.delete(key);
+    this.conversationTitles.delete(key);
+    this.listedTitles.delete(key);
+    this.sessionRefs.delete(key);
+    // A later restore must not bring the deleted transcript back.
+    this.promptedSessionKeys.add(key);
+    if (wasActive) {
+      const fresh = newConversationId();
+      this.activeConversations.set(branchKeyOf(projectId, branchId), fresh);
+      const next = this.sessionFor(projectId, branchId, fresh).key;
+      const baseline = this.systemBaseline();
+      this.promptedSessionKeys.add(next);
+      this.branchSessionTree.set(next, baseline);
+      this.activeSessionKey = next;
+      this.agent.state.messages = baseline.slice();
+    }
+  }
+
+  /**
+   * Opens the most recently written conversation of `(projectId, branchId)` when the branch has
+   * not chosen one in this run and its open conversation is still empty (after a restart or a
+   * project switch). Returns the open conversation's messages without system messages.
+   */
+  public async openLatestConversation(projectId: string, branchId: string): Promise<AgentMessage[]> {
+    const branchKey = branchKeyOf(projectId, branchId);
+    if (!this.activeConversations.has(branchKey) && !this.isBusy()) {
+      const [latest] = await this.listConversations(projectId, branchId);
+      const { key } = this.sessionFor(projectId, branchId);
+      const untouched = !this.promptedSessionKeys.has(key) && !this.activeConversations.has(branchKey);
+      if (latest && untouched && !this.isBusy()) {
+        return this.switchConversation(projectId, branchId, latest.id);
+      }
+    }
+    return this.restoreSession(projectId, branchId);
   }
 
   public resetCurrentBranchSession() {
@@ -625,18 +830,18 @@ export class KeystavePiAgentRuntime {
   }
 
   /**
-   * Reads the saved transcript of `(projectId, branchId)` once per run, unless that session was
-   * already used, and returns the session's conversation (without system messages). A restored
-   * transcript is replayed under the current prompt and tools, never the saved ones.
+   * Reads the saved transcript of `(projectId, branchId)`'s open conversation (or of
+   * `conversationId`) once per run, unless that session was already used, and returns the
+   * session's conversation (without system messages). A restored transcript is replayed under
+   * the current prompt and tools, never the saved ones.
    */
-  public async restoreSession(projectId: string, branchId: string): Promise<AgentMessage[]> {
-    const branch = branchId || "main";
-    const key = `${projectId}::${branch}`;
+  public async restoreSession(projectId: string, branchId: string, conversationId?: string): Promise<AgentMessage[]> {
+    const { key, ref } = this.sessionFor(projectId, branchId, conversationId);
     const store = this.adapter.sessionStore;
     if (store) {
       let load = this.sessionLoads.get(key);
       if (!load) {
-        load = this.loadSavedSession(store, projectId, branch, key);
+        load = this.loadSavedSession(store, ref, key);
         this.sessionLoads.set(key, load);
       }
       await load;
@@ -645,10 +850,10 @@ export class KeystavePiAgentRuntime {
     return current.filter((m) => m.role !== "system");
   }
 
-  private async loadSavedSession(store: PiSessionStore, projectId: string, branch: string, key: string) {
+  private async loadSavedSession(store: PiSessionStore, ref: SessionRef, key: string) {
     let stored: AgentMessage[] = [];
     try {
-      stored = (await store.load(projectId, branch)).filter((m) => m && m.role !== "system");
+      stored = (await store.load(ref.projectId, ref.branchId, ref.conversationId)).filter((m) => m && m.role !== "system");
     } catch {
       // The adapter already reported it; carry on without the saved transcript.
     }
@@ -660,11 +865,13 @@ export class KeystavePiAgentRuntime {
 
   private persistSession(key: string) {
     const store = this.adapter.sessionStore;
-    if (!store) return;
-    const split = key.indexOf("::");
+    const ref = this.sessionRefs.get(key);
+    if (!store || !ref) return;
     const messages = prepareTranscriptForSave((this.branchSessionTree.get(key) ?? []) as any[], MAX_SAVED_MESSAGES);
     // The adapter reports failures; an unsaved turn stays in memory for this run.
-    void store.save(key.slice(0, split), key.slice(split + 2), messages as AgentMessage[]).catch(() => undefined);
+    void store
+      .save(ref.projectId, ref.branchId, ref.conversationId, messages as AgentMessage[], this.conversationTitles.get(key))
+      .catch(() => undefined);
   }
 
   private contextWindow(): number {

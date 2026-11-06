@@ -12,6 +12,8 @@ import { setSaveStatus } from "../editor/editorCore.ts";
 import { isByokReady } from "../settings/byokModel.ts";
 import { bumpAgentFeed, ensureCanvasStageForAgentAction, isAgentPanelVisible } from "./agentContext.ts";
 import { summarizeToolCall } from "./agentConfirm.ts";
+import { extractionSourceLabel } from "./agentConversationModel.ts";
+import { startAgentConversation } from "./agentConversations.ts";
 import {
   askAgentConfirmation,
   patchStreamingAgentMessage,
@@ -338,6 +340,13 @@ export async function runSourceExtractionViaAgent(opts?: {
     lineRange: opts?.lineRange,
     lang: wb.currentLang,
   });
+
+  // Each extraction is its own conversation, named after the passage it reads; the one open
+  // before stays in the conversation menu. While a turn runs nothing starts (a toast says why).
+  const title = tf("agent.extractConversationTitle", {
+    source: extractionSourceLabel(sourceFile.rel_path, opts?.rawExcerpt ? opts?.lineRange : undefined),
+  });
+  if (!startAgentConversation(title)) return;
 
   pushAgentMessage({
     role: "user",

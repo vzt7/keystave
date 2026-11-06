@@ -1,14 +1,16 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-window",
-  "description": "Workbench window: HUD IPC, the host-side streaming BYOK relay (and its cancel), assistant transcripts, and the BYOK settings probes (model list, connection test, models.dev catalog), and dragging / zooming the window from the top bar (data-tauri-drag-region); no other plugin APIs.",
+  "description": "Workbench window: HUD IPC, the host-side streaming BYOK relay (and its cancel), assistant conversations (list, load, save, delete), and the BYOK settings probes (model list, connection test, models.dev catalog), and dragging / zooming the window from the top bar (data-tauri-drag-region); no other plugin APIs.",
   "windows": ["main"],
   "permissions": [
     "allow-dispatch-ipc",
     "allow-byok-proxy-stream",
     "allow-byok-proxy-cancel",
+    "allow-agent-session-list",
     "allow-agent-session-load",
     "allow-agent-session-save",
+    "allow-agent-session-delete",
     "allow-byok-list-models",
     "allow-byok-test-connection",
     "allow-byok-catalog-models",

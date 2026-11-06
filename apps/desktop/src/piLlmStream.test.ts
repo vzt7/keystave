@@ -473,16 +473,30 @@ test("a failed summary request leaves a gap note and the turn still runs", async
 
 function memoryStore(initial: Record<string, any[]> = {}) {
   const files = new Map(Object.entries(initial));
-  const saves: Array<{ key: string; messages: any[] }> = [];
+  const titles = new Map<string, string>();
+  const saves: Array<{ key: string; messages: any[]; title?: string }> = [];
   const sessionStore: NonNullable<KeystavePiHostAdapter["sessionStore"]> = {
-    load: async (projectId, branchId) => structuredClone(files.get(`${projectId}::${branchId}`) ?? []),
-    save: async (projectId, branchId, messages) => {
-      const key = `${projectId}::${branchId}`;
+    load: async (projectId, branchId, conversationId) =>
+      structuredClone(files.get(`${projectId}::${branchId}::${conversationId}`) ?? []),
+    save: async (projectId, branchId, conversationId, messages, title) => {
+      const key = `${projectId}::${branchId}::${conversationId}`;
       files.set(key, structuredClone(messages));
-      saves.push({ key, messages: structuredClone(messages) });
+      if (title) titles.set(key, title);
+      saves.push({ key, messages: structuredClone(messages), title });
+    },
+    list: async (projectId, branchId) =>
+      [...files.entries()]
+        .filter(([key, messages]) => key.startsWith(`${projectId}::${branchId}::`) && messages.length > 0)
+        .map(([key, messages], i) => ({
+          id: key.split("::")[2],
+          title: titles.get(key) ?? String(messages.find((m: any) => m.role === "user")?.content ?? ""),
+          updatedAtMs: 1000 - i,
+        })),
+    remove: async (projectId, branchId, conversationId) => {
+      files.delete(`${projectId}::${branchId}::${conversationId}`);
     },
   };
-  return { files, saves, sessionStore };
+  return { files, titles, saves, sessionStore };
 }
 
 function runtimeWithStore(relay: KeystavePiHostAdapter["relayLlmStream"], store: ReturnType<typeof memoryStore>) {
@@ -498,14 +512,14 @@ test("each finished turn is saved without system messages", async () => {
   await runtime.runPrompt("问");
   await new Promise((resolve) => setTimeout(resolve, 0));
   const last = store.saves.at(-1)!;
-  assert.equal(last.key, "p::main");
+  assert.equal(last.key, "p::main::default");
   assert.deepEqual(last.messages.map((m) => m.role), ["user", "assistant"]);
 });
 
 test("a restored transcript is replayed under the current system prompt", async () => {
   const { requests, relayLlmStream } = sseResponder([[delta({ content: "继续" }), delta({}, "stop")]]);
   const store = memoryStore({
-    "p::main": [
+    "p::main::default": [
       { role: "system", content: "an old prompt from a previous version" },
       { role: "user", content: "上次的问题", timestamp: 1 },
       { role: "assistant", content: [{ type: "text", text: "上次的回答" }], stopReason: "stop", timestamp: 2 },
@@ -530,7 +544,7 @@ test("a restore never overwrites a session already used in this run", async () =
   const store = memoryStore();
   const runtime = runtimeWithStore(relayLlmStream, store);
   await runtime.runPrompt("先问");
-  store.files.set("p::main", [{ role: "user", content: "stale copy" }]);
+  store.files.set("p::main::default", [{ role: "user", content: "stale copy" }]);
   await runtime.restoreSession("p", "main");
   await runtime.runPrompt("再问");
   assert.doesNotMatch(JSON.stringify(requests[1].body.messages), /stale copy/);
@@ -543,12 +557,12 @@ test("starting a new thread clears the saved transcript", async () => {
   await runtime.runPrompt("问");
   runtime.resetActiveSession();
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.deepEqual(store.files.get("p::main"), []);
+  assert.deepEqual(store.files.get("p::main::default"), []);
 });
 
 test("a prompt sent while the saved transcript is loading waits for it instead of overwriting it", async () => {
   const { requests, relayLlmStream } = sseResponder([[delta({ content: "好" }), delta({}, "stop")]]);
-  const store = memoryStore({ "p::main": [{ role: "user", content: "保存过的问题" }] });
+  const store = memoryStore({ "p::main::default": [{ role: "user", content: "保存过的问题" }] });
   const slowLoad = store.sessionStore.load;
   store.sessionStore.load = async (...args) => {
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -560,5 +574,121 @@ test("a prompt sent while the saved transcript is loading waits for it instead o
   await restoring;
   assert.match(JSON.stringify(requests[0].body.messages), /保存过的问题/);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.match(JSON.stringify(store.files.get("p::main")), /保存过的问题[\s\S]*新问题/);
+  assert.match(JSON.stringify(store.files.get("p::main::default")), /保存过的问题[\s\S]*新问题/);
+});
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+test("a new conversation starts empty, saves under its own id and title, and the old one stays", async () => {
+  const { requests, relayLlmStream } = sseResponder([
+    [delta({ content: "旧答" }), delta({}, "stop")],
+    [delta({ content: "新答" }), delta({}, "stop")],
+  ]);
+  const store = memoryStore();
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.runPrompt("旧问题");
+
+  const id = runtime.startConversation("p", "main", "提炼 · notes.md#L1");
+  assert.match(id, /^c-[a-z0-9]+-[a-z0-9]+$/);
+  assert.equal(runtime.getActiveConversationId("p", "main"), id);
+  await runtime.runPrompt("新问题");
+  await settle();
+
+  assert.doesNotMatch(JSON.stringify(requests[1].body.messages), /旧问题/, "a new conversation has no history");
+  assert.match(requests[1].body.messages[0].content, /Keystave/, "but keeps the system prompt");
+  const saved = store.saves.at(-1)!;
+  assert.equal(saved.key, `p::main::${id}`);
+  assert.equal(saved.title, "提炼 · notes.md#L1");
+  assert.match(JSON.stringify(store.files.get("p::main::default")), /旧问题/);
+
+  const listed = await runtime.listConversations("p", "main");
+  assert.deepEqual(listed.map((c) => c.id).sort(), [id, "default"].sort());
+  assert.equal(listed.find((c) => c.id === id)?.title, "提炼 · notes.md#L1");
+});
+
+test("switching conversations restores each transcript and continues it", async () => {
+  const { requests, relayLlmStream } = sseResponder([[delta({ content: "接着" }), delta({}, "stop")]]);
+  const store = memoryStore({
+    "p::main::default": [{ role: "user", content: "默认里的问题" }],
+    "p::main::c-old": [
+      { role: "user", content: "另一个对话" },
+      { role: "assistant", content: [{ type: "text", text: "答过" }], stopReason: "stop" },
+    ],
+  });
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  const restored = await runtime.switchConversation("p", "main", "c-old");
+  assert.deepEqual(restored.map((m: any) => m.role), ["user", "assistant"]);
+
+  await runtime.runPrompt("继续");
+  const sent = JSON.stringify(requests[0].body.messages);
+  assert.match(sent, /另一个对话[\s\S]*继续/);
+  assert.doesNotMatch(sent, /默认里的问题/);
+  await settle();
+  assert.match(JSON.stringify(store.files.get("p::main::c-old")), /继续/);
+});
+
+test("the latest saved conversation opens after a restart, unless one was already chosen", async () => {
+  const store = memoryStore({
+    "p::main::c-new": [{ role: "user", content: "最近的" }],
+    "p::main::default": [{ role: "user", content: "早先的" }],
+  });
+  const runtime = runtimeWithStore(async () => ({ status: 200, body: null }), store);
+  const opened = await runtime.openLatestConversation("p", "main");
+  assert.equal(runtime.getActiveConversationId("p", "main"), "c-new");
+  assert.match(JSON.stringify(opened), /最近的/);
+
+  const chosen = runtimeWithStore(async () => ({ status: 200, body: null }), store);
+  await chosen.switchConversation("p", "main", "default");
+  await chosen.openLatestConversation("p", "main");
+  assert.equal(chosen.getActiveConversationId("p", "main"), "default");
+});
+
+test("deleting the open conversation removes it and leaves a new empty one open", async () => {
+  const { requests, relayLlmStream } = sseResponder([
+    [delta({ content: "一" }), delta({}, "stop")],
+    [delta({ content: "二" }), delta({}, "stop")],
+  ]);
+  const store = memoryStore();
+  const runtime = runtimeWithStore(relayLlmStream, store);
+  await runtime.runPrompt("要删的问题");
+  await settle();
+  await runtime.deleteConversation("p", "main", "default");
+  assert.equal(store.files.has("p::main::default"), false);
+  assert.notEqual(runtime.getActiveConversationId("p", "main"), "default");
+  assert.deepEqual(await runtime.listConversations("p", "main"), []);
+
+  await runtime.runPrompt("新的问题");
+  assert.doesNotMatch(JSON.stringify(requests[1].body.messages), /要删的问题/);
+});
+
+test("conversations cannot change while a turn is running", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => (release = resolve));
+  const runtime = runtimeWith(async (_api, _body, onData) => {
+    await gate;
+    onData(JSON.stringify(delta({ content: "好" })));
+    onData(JSON.stringify(delta({}, "stop")));
+    return { status: 200, body: null };
+  });
+  const running = runtime.runPrompt("慢问题");
+  await settle();
+  assert.throws(() => runtime.startConversation("p", "main"), /still replying/);
+  await assert.rejects(runtime.switchConversation("p", "main", "default"), /still replying/);
+  release();
+  await running;
+});
+
+test("a what-if branch forks main's open conversation", async () => {
+  const { requests, relayLlmStream } = sseResponder([
+    [delta({ content: "主线答" }), delta({}, "stop")],
+    [delta({ content: "推演答" }), delta({}, "stop")],
+  ]);
+  const runtime = runtimeWith(relayLlmStream);
+  runtime.startConversation("p", "main", "主线");
+  await runtime.runPrompt("主线问题");
+  const forked = runtime.syncSessionBranch("p", "what-if/x");
+  assert.equal(forked.forkedFromMain, true);
+  assert.equal(forked.conversationId, "default");
+  assert.match(JSON.stringify(await runtime.restoreSession("p", "what-if/x")), /主线问题/);
+  void requests;
 });

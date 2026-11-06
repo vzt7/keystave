@@ -1257,6 +1257,7 @@
   #open-cmdk-btn:not(.active)[data-byok-ready="false"] {
     color: #6c6a64;
   }
+  #agent-panel-view[data-byok-ready="false"][data-agent-subview="chat"] > .ap-conv-bar,
   #agent-panel-view[data-byok-ready="false"][data-agent-subview="chat"] > .ap-context-bar,
   #agent-panel-view[data-byok-ready="false"][data-agent-subview="chat"] > #agent-chat-feed,
   #agent-panel-view[data-byok-ready="false"][data-agent-subview="chat"] > .ap-composer {
@@ -1545,4 +1546,213 @@
   }
   .ap-body .ap-error {
     color: #fb7185;
+  }
+
+  /* Conversation bar at the top of the agent panel: the open conversation (opens the menu) + new. */
+  .ap-conv-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 14px 0 16px;
+    min-width: 0;
+    flex-shrink: 0;
+  }
+  #agent-panel-view[data-agent-subview="activity"] .ap-conv-bar {
+    display: none;
+  }
+  .ap-conv-switcher,
+  .ap-conv-new-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+    font-family: var(--font-sans);
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease;
+  }
+  .ap-conv-switcher:hover,
+  .ap-conv-switcher[aria-expanded="true"],
+  .ap-conv-new-btn:hover {
+    background: #1c1b19;
+    color: var(--text-primary);
+  }
+  .ap-conv-switcher {
+    flex: 0 1 auto;
+  }
+  .ap-conv-new-btn {
+    flex-shrink: 0;
+  }
+  .ap-conv-current {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--text-secondary);
+  }
+  .ap-conv-switcher:hover .ap-conv-current,
+  .ap-conv-switcher[aria-expanded="true"] .ap-conv-current {
+    color: var(--text-primary);
+  }
+  .ap-conv-switcher svg,
+  .ap-conv-new-btn svg {
+    flex-shrink: 0;
+  }
+  .ap-conv-chevron {
+    opacity: 0.7;
+  }
+
+  /* Agent conversation menu (`#agent-conversation-menu`): body-level, fixed under its drawer-head trigger. */
+  .ap-conv-menu {
+    position: fixed;
+    top: 44px;
+    left: 0;
+    width: 300px;
+    max-height: min(420px, 70vh);
+    background: #0d0d12;
+    border: 1px solid #23232c;
+    border-radius: 10px;
+    box-shadow: 0 18px 46px rgba(0, 0, 0, 0.72);
+    padding: 4px;
+    display: none;
+    flex-direction: column;
+    gap: 2px;
+    z-index: 80;
+  }
+  .ap-conv-menu.open {
+    display: flex;
+  }
+  .ap-conv-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 4px 4px 8px;
+  }
+  .ap-conv-head-label {
+    font-size: var(--fs-2xs);
+    font-weight: 600;
+    color: #70707c;
+  }
+  .ap-conv-new {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    border: 1px solid #23232c;
+    background: transparent;
+    color: #d4d4df;
+    font-family: var(--font-sans);
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+  }
+  .ap-conv-new:hover {
+    background: #16161e;
+    border-color: #30303d;
+    color: #f4f4f8;
+  }
+  .ap-conv-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+  .ap-conv-empty {
+    padding: 10px 8px;
+    font-size: var(--fs-xs);
+    color: #70707c;
+  }
+  .ap-conv-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 4px 6px 8px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    color: #d4d4df;
+    font-size: var(--fs-xs);
+    cursor: pointer;
+    min-width: 0;
+    transition: background 0.12s ease, color 0.12s ease;
+  }
+  .ap-conv-item:hover,
+  .ap-conv-item:focus-visible {
+    background: #16161e;
+    color: #f4f4f8;
+    outline: none;
+  }
+  .ap-conv-item.active {
+    background: #13131a;
+    border-color: #23232c;
+    color: #f4f4f8;
+  }
+  .ap-conv-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #3a3a46;
+    flex-shrink: 0;
+  }
+  .ap-conv-item.active .ap-conv-dot {
+    background: #10b981;
+  }
+  .ap-conv-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ap-conv-item.active .ap-conv-title {
+    font-weight: 600;
+  }
+  .ap-conv-time {
+    flex-shrink: 0;
+    font-size: var(--fs-2xs);
+    color: #70707c;
+    font-variant-numeric: tabular-nums;
+  }
+  .ap-conv-delete {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: #5c5c68;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease, border-color 0.12s ease;
+  }
+  .ap-conv-delete svg {
+    width: 11px;
+    height: 11px;
+  }
+  .ap-conv-item:hover .ap-conv-delete,
+  .ap-conv-item:focus-within .ap-conv-delete,
+  .ap-conv-delete[data-confirm="true"] {
+    opacity: 1;
+  }
+  .ap-conv-delete:hover {
+    color: #fb7185;
+    background: #1c1416;
+  }
+  .ap-conv-delete[data-confirm="true"] {
+    color: #fb7185;
+    background: #1c1416;
+    border-color: #4a2329;
   }

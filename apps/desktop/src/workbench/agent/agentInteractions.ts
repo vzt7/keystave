@@ -29,7 +29,14 @@ import {
   onAgentComposerKeydown,
   submitAgentPrompt,
 } from "./agentComposer.ts";
-import { bumpAgentFeed, detectAgentIntent } from "./agentContext.ts";
+import { detectAgentIntent } from "./agentContext.ts";
+import {
+  closeAgentConversationMenu,
+  onAgentConversationMenuClick,
+  onAgentConversationMenuKeydown,
+  startAgentConversation,
+  toggleAgentConversationMenu,
+} from "./agentConversations.ts";
 import {
   onAgentActivityClick,
   onAgentContextBarClick,
@@ -183,19 +190,30 @@ export function initAgentPanelInteractions() {
     requestAnimationFrame(() => syncHijackToolTabSlider(false));
   }
 
-  document.getElementById("agent-new-thread-btn")?.addEventListener("click", (ev) => {
+  // Conversations (`#agent-conversation-bar`): a new one from the bar or the menu; the menu
+  // lists, switches and deletes.
+  document.getElementById("agent-conv-new-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
-    wb.agentChatHistory = [];
-    wb.agentPinnedContext = [];
-    wb.agentDismissedContext.clear();
-    piAgentRuntime.resetActiveSession();
-    bumpAgentFeed();
+    if (!startAgentConversation()) return;
     setAgentSubView("chat");
     renderAgentPanel();
     if (wb.SNAP?.byok?.byok_configured) {
       getAgentComposerInput()?.focus();
     }
   });
+  document.getElementById("agent-conversations-btn")?.addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    toggleAgentConversationMenu();
+  });
+  const conversationMenu = document.getElementById("agent-conversation-menu");
+  conversationMenu?.addEventListener("click", (ev) => {
+    onAgentConversationMenuClick(ev);
+    setAgentSubView("chat");
+  });
+  conversationMenu?.addEventListener("keydown", (ev) => onAgentConversationMenuKeydown(ev));
+  window.addEventListener("click", () => closeAgentConversationMenu());
+  // The menu is placed once, under its trigger; a resize would leave it stranded.
+  window.addEventListener("resize", () => closeAgentConversationMenu());
   document.getElementById("agent-focus-mode-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     toggleAgentFocusMode();

@@ -77,11 +77,11 @@ function relayLlmStream(
 
 let sessionSaveFailing = false;
 
-/** Transcripts live host-side (`agent_session_load` / `agent_session_save`); failures toast once. */
+/** Conversations live host-side (`agent_session_list` / `_load` / `_save` / `_delete`); failures toast. */
 const sessionStore: PiSessionStore = {
-  load: async (projectId, branchId) => {
+  load: async (projectId, branchId, conversationId) => {
     try {
-      return (await getTauriInvoke()!("agent_session_load", { projectId, branchId })) as Awaited<
+      return (await getTauriInvoke()!("agent_session_load", { projectId, branchId, conversationId })) as Awaited<
         ReturnType<PiSessionStore["load"]>
       >;
     } catch (err) {
@@ -89,14 +89,30 @@ const sessionStore: PiSessionStore = {
       return [];
     }
   },
-  save: async (projectId, branchId, messages) => {
+  save: async (projectId, branchId, conversationId, messages, title) => {
     try {
-      await getTauriInvoke()!("agent_session_save", { projectId, branchId, messages });
+      await getTauriInvoke()!("agent_session_save", { projectId, branchId, conversationId, title, messages });
       sessionSaveFailing = false;
     } catch (err) {
       if (!sessionSaveFailing) showToast(`${t("agent.sessionSaveFailed")} ${String(err)}`, "AGENT");
       sessionSaveFailing = true;
     }
+  },
+  list: async (projectId, branchId) => {
+    try {
+      const rows = (await getTauriInvoke()!("agent_session_list", { projectId, branchId })) as Array<{
+        id: string;
+        title: string;
+        updated_at_ms: number;
+      }>;
+      return rows.map((r) => ({ id: r.id, title: r.title, updatedAtMs: r.updated_at_ms }));
+    } catch (err) {
+      showToast(`${t("agent.conversationListFailed")} ${String(err)}`, "AGENT");
+      return [];
+    }
+  },
+  remove: async (projectId, branchId, conversationId) => {
+    await getTauriInvoke()!("agent_session_delete", { projectId, branchId, conversationId });
   },
 };
 

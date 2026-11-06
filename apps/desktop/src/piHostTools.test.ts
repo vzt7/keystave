@@ -176,8 +176,8 @@ test("a branch switch during a running turn waits for the next prompt", async ()
     },
   ]);
   await runtime.runPrompt("run switch_probe now");
-  assert.equal(switchedTo, "p::main", "the running turn keeps its session");
-  assert.equal(runtime.syncSessionBranch("p", "what-if/x").sessionKey, "p::what-if/x");
+  assert.equal(switchedTo, "p::main::default", "the running turn keeps its session");
+  assert.equal(runtime.syncSessionBranch("p", "what-if/x").sessionKey, "p::what-if/x::default");
 });
 
 test("hasLlmProvider tells a configured model from the embedded planner", () => {

@@ -540,8 +540,10 @@ test("macOS top bar merges with the window title bar: overlay traffic lights, dr
     "allow-dispatch-ipc",
     "allow-byok-proxy-stream",
     "allow-byok-proxy-cancel",
+    "allow-agent-session-list",
     "allow-agent-session-load",
     "allow-agent-session-save",
+    "allow-agent-session-delete",
     "allow-byok-list-models",
     "allow-byok-test-connection",
     "allow-byok-catalog-models",
@@ -662,7 +664,8 @@ test("KeystavePiAgentRuntime executes @earendil-works/pi-agent-core TypeBox tool
   // 3. Fork session to `what-if/escrow-milestone-audit` and weave a new node (`/织入`)
   activeBranch = "what-if/escrow-milestone-audit";
   const branchInfo = runtime.syncSessionBranch("2025-risk-audit", activeBranch);
-  assert.equal(branchInfo.sessionKey, "2025-risk-audit::what-if/escrow-milestone-audit");
+  assert.equal(branchInfo.sessionKey, "2025-risk-audit::what-if/escrow-milestone-audit::default");
+  assert.equal(branchInfo.conversationId, "default");
   assert.equal(branchInfo.forkedFromMain, true);
 
   const weaveTurn = await runtime.runPrompt("2026-06-29 决定与 @W女士 启动共管账户止损交割", {
@@ -1640,6 +1643,9 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(hudHtml.includes('id="drawer-full-preview-btn"'), false);
   assert.equal(hudHtml.includes('id="drawer-collapse-peek-btn"'), false);
   assert.equal(hudHtml.includes('id="agent-new-thread-btn"'), false);
+  // Conversations live in the panel's own bar, not in the drawer head.
+  const drawerHead = hudHtml.slice(hudHtml.indexOf('<header class="drawer-head">'), hudHtml.indexOf("</header>", hudHtml.indexOf('<header class="drawer-head">')));
+  assert.equal(drawerHead.includes("agent-conversations-btn"), false);
   assert.equal(hudHtml.includes('id="agent-focus-mode-btn"'), false);
   assert.equal(hudHtml.includes('id="agent-collapse-btn"'), false);
 
@@ -7968,4 +7974,36 @@ test("HUD runtime code never falls back to the starter sample's ids (PIT-37)", (
   };
   walk(root);
   assert.deepEqual(offenders, []);
+});
+
+test("agent conversation bar and menu: one switcher, one new button, a body-level menu", async () => {
+  const { I18N } = await import("./browserEntry.ts");
+  const panelStart = INDEX_HTML.indexOf('id="agent-panel-view"');
+  const bar = INDEX_HTML.slice(INDEX_HTML.indexOf('id="agent-conversation-bar"'), INDEX_HTML.indexOf('id="agent-context-bar"'));
+  assert.ok(panelStart > 0 && INDEX_HTML.indexOf('id="agent-conversation-bar"') > panelStart, "the bar sits inside the agent panel");
+  assert.match(bar, /id="agent-conversations-btn"[^>]*aria-haspopup="menu"[^>]*aria-controls="agent-conversation-menu"/);
+  assert.match(bar, /id="agent-conversation-title"/);
+  assert.match(bar, /id="agent-conv-new-btn"[^>]*data-i18n-title="agent.newConversation"/);
+  assert.doesNotMatch(bar, /data-i18n="[^"]*"[^>]*id="agent-conversation-title"|id="agent-conversation-title"[^>]*data-i18n=/, "the title is rendered, not translated over");
+
+  // The drawer translates its views, so a fixed menu inside it would be misplaced: it lives at body level.
+  const menuAt = INDEX_HTML.indexOf('id="agent-conversation-menu"');
+  assert.ok(menuAt > INDEX_HTML.indexOf("</main>"), "the menu is outside the drawer");
+  assert.match(WORKBENCH_CSS, /\.ap-conv-menu \{[^}]*position: fixed;/);
+  assert.match(WORKBENCH_CSS, /\.ap-conv-dot \{[^}]*width: 5px;[^}]*height: 5px;/);
+  assert.doesNotMatch(WORKBENCH_CSS, /\.ap-conv-[a-z-]+[^{]*\{[^}]*border-left:/, "no left-edge highlight on conversation rows");
+  assert.match(WORKBENCH_CSS, /#agent-panel-view\[data-byok-ready="false"\]\[data-agent-subview="chat"\] > \.ap-conv-bar,/);
+
+  for (const key of [
+    "agent.conversations",
+    "agent.newConversation",
+    "agent.conversationsEmpty",
+    "agent.conversationUntitled",
+    "agent.conversationDelete",
+    "agent.conversationDeleteConfirm",
+    "agent.conversationBusy",
+    "agent.extractConversationTitle",
+  ]) {
+    assert.ok(I18N.zh[key] && I18N.en[key], `${key} in both languages`);
+  }
 });

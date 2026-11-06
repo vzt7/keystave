@@ -8079,3 +8079,12 @@ test("context chips live in the composer box, where @ adds them, with follow-can
   const composerSrc = readFileSync(new URL("./workbench/agent/agentComposer.ts", import.meta.url), "utf8");
   assert.match(composerSrc, /role: "user",[\s\S]{0,80}context: computeAgentContextItems\(\)/, "a sent question keeps its context");
 });
+
+test("composer: no divider above it, the feed fades out instead; the conversation bar has even padding", () => {
+  assert.doesNotMatch(WORKBENCH_CSS, /\.ap-composer \{[^}]*border-top:/, "no hairline over the composer");
+  assert.match(
+    WORKBENCH_CSS,
+    /\.ap-composer::before \{[^}]*bottom: 100%;[^}]*linear-gradient\(to top, var\(--bg-drawer\), transparent\);[^}]*pointer-events: none;/,
+  );
+  assert.match(WORKBENCH_CSS, /\.ap-conv-bar \{[^}]*padding: 6px 14px 6px 16px;/);
+});

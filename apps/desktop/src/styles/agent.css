@@ -999,9 +999,20 @@
     position: relative;
     padding: 12px 22px 16px;
     background: var(--bg-drawer);
-    border-top: 1px solid #1c1c23;
     flex-shrink: 0;
     min-width: 0;
+  }
+  /* No divider: the feed fades out above the composer as it scrolls under it. */
+  .ap-composer::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: 28px;
+    background: linear-gradient(to top, var(--bg-drawer), transparent);
+    pointer-events: none;
+    z-index: 1;
   }
   .ap-popover,
   .ap-model-switcher-popover {
@@ -1626,7 +1637,8 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 6px 14px 0 16px;
+    /* Same space above and below the switcher row. */
+    padding: 6px 14px 6px 16px;
     min-width: 0;
     flex-shrink: 0;
   }

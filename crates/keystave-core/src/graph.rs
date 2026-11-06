@@ -250,6 +250,17 @@ pub struct OverviewResponse {
     pub active_project_id: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub available_projects: Vec<ProjectSummary>,
+    /// Cases whose frontmatter names a mode the vault cannot load (neither built-in nor a
+    /// `.keystave/modes/<id>.yml`); they are indexed as `decision_os`. Filled by `Vault::overview`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unknown_modes: Vec<UnknownModeUse>,
+}
+
+/// A case that names a domain mode the vault does not know (see [`OverviewResponse::unknown_modes`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnknownModeUse {
+    pub case_id: String,
+    pub mode: String,
 }
 
 pub struct GraphDb {
@@ -1770,6 +1781,7 @@ impl GraphDb {
             mcp_project_scope: None,
             active_project_id: None,
             available_projects: Vec::new(),
+            unknown_modes: Vec::new(),
         })
     }
 

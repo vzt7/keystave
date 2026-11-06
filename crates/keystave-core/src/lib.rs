@@ -34,7 +34,7 @@ pub use graph::{
     BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint, GraphDb,
     InvalidateRequest, InvalidateResponse, MatchedPrinciple, MutationRecord, OverviewResponse,
     ProjectSummary, RecallRequest, RecallResponse, RecalledEdge, RecalledNode, RelatedCaseSummary,
-    WhatIfBranchDetail, MAIN_BRANCH,
+    UnknownModeUse, WhatIfBranchDetail, MAIN_BRANCH,
 };
 pub use layout::{
     CubicBezier3D, EdgeCurveLayout, EntityThreadRibbon, NodeSpatialLayout, SceneLayout, Vec3,
@@ -52,7 +52,7 @@ pub use mcp::{
     MCP_PROTOCOL_VERSION,
 };
 pub use mcp_confirm::{McpPermission, DEFAULT_MCP_PERMISSION, MCP_PERMISSION_LEVELS};
-pub use mode::{LayerConfig, ModeSchema};
+pub use mode::{LayerConfig, ModeSchema, BUILTIN_MODE_IDS};
 pub use router::{StructurerRouter, StructuringContext};
 pub use vault::{
     AgentSection, McpSection, RebuildStats, RouterSection, UndoResponse, UpsertCaseRequest,

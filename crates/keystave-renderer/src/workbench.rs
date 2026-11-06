@@ -11,7 +11,7 @@ use keystave_core::{
     rename_vault_theme, resolve_project_vault_root, resolve_vault_project_id,
     resolve_workspace_primary_root, sanitize_project_slug as sanitize_slug, save_vault_theme,
     themes_dir_signature, write_workspace_mcp_tray_config, BranchWhatIfRequest, CanvasThemeCatalog,
-    CanvasThemeDraft, CanvasThemeName, McpCallOptions, McpPermission, OverviewResponse,
+    CanvasThemeDraft, CanvasThemeName, McpCallOptions, McpPermission, ModeSchema, OverviewResponse,
     RouterSection, SceneLayout, StructurerRouter, UndoResponse, UpsertCaseResponse,
     UpsertNodeInput, Vault, ViewportDimension, DEFAULT_CANVAS_THEME_ID,
 };
@@ -863,12 +863,9 @@ impl WorkbenchController {
         description: &str,
     ) -> Result<WorkbenchHudSnapshot> {
         let slug = sanitize_slug(project_id, "new-project");
-        let valid_mode = match mode {
-            "universal_core" | "self_mastery" | "decision_os" | "relationship_bond"
-            | "kinship_chronicle" | "venture_decision" | "research_inquiry"
-            | "knowledge_inquiry" | "narrative_engine" | "adr_architect" => mode,
-            _ => "universal_core",
-        };
+        // A new project has only the built-in modes until the user adds a file.
+        let valid_mode = mode.trim();
+        ModeSchema::require_builtin(valid_mode)?;
         let target_root = self
             .primary_root
             .join(".keystave")
@@ -1691,16 +1688,12 @@ impl WorkbenchController {
         self.snapshot_state()
     }
 
-    /// IPC 19E: Switches the active project's epistemic domain mode (`decision_os`, `kinship_chronicle`, `knowledge_inquiry`, `narrative_engine`, `adr_architect`, `root_cause`) from the System Tray.
+    /// IPC 19E: Switches the active project's epistemic domain mode to a built-in
+    /// (`keystave_core::BUILTIN_MODE_IDS`) or a custom `.keystave/modes/<id>.yml`; any other id is
+    /// refused rather than stored as a different mode.
     pub fn set_active_project_mode(&mut self, mode: &str) -> Result<WorkbenchHudSnapshot> {
-        let valid_mode = match mode.trim() {
-            "universal_core" | "self_mastery" | "decision_os" | "relationship_bond"
-            | "kinship_chronicle" | "venture_decision" | "research_inquiry"
-            | "knowledge_inquiry" | "narrative_engine" | "adr_architect" | "root_cause" => {
-                mode.trim()
-            }
-            _ => "decision_os",
-        };
+        let valid_mode = mode.trim();
+        ModeSchema::require_known(self.vault.root(), valid_mode)?;
         let meta = read_project_summary(
             self.vault.root(),
             &self.active_project_id,

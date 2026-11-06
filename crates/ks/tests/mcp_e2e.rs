@@ -213,7 +213,7 @@ fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
         serde_json::to_string_pretty(&json!({
             "id": "proj-supply-chain",
             "name": "全球供应链韧性决策",
-            "mode": "root_cause",
+            "mode": "research_inquiry",
             "description": "跨区域港口与芯片供应链风险研判"
         }))
         .unwrap(),

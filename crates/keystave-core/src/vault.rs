@@ -14,7 +14,7 @@ use crate::clock::resolve_recorded_at;
 use crate::error::{KeystaveError, Result};
 use crate::graph::{
     BranchWhatIfRequest, BranchWhatIfResponse, GraphDb, InvalidateRequest, InvalidateResponse,
-    OverviewResponse, RecallRequest, RecallResponse, MAIN_BRANCH,
+    OverviewResponse, RecallRequest, RecallResponse, UnknownModeUse, MAIN_BRANCH,
 };
 use crate::mode::ModeSchema;
 use crate::templates;
@@ -708,6 +708,9 @@ impl Vault {
             .or_else(|| previous_doc.as_ref().map(|d| d.frontmatter.mode.clone()))
             .unwrap_or_else(|| self.config.vault.default_mode.clone());
 
+        if let Some(requested) = req.case_meta.as_ref().and_then(|m| m.mode.as_deref()) {
+            ModeSchema::require_known(&self.root, requested)?;
+        }
         let mode_schema = self.get_mode_schema(&mode_id)?;
 
         // Transaction time: a new node is recorded today, a rewritten one keeps its first date.
@@ -1420,7 +1423,26 @@ impl Vault {
     }
 
     pub fn overview(&self) -> Result<OverviewResponse> {
-        self.db.overview()
+        let overview = self.db.overview()?;
+        let mut stmt = self
+            .db
+            .connection()
+            .prepare_cached("SELECT case_id, mode FROM cases ORDER BY case_id")?;
+        let unknown_modes = stmt
+            .query_map([], |r| {
+                Ok(UnknownModeUse {
+                    case_id: r.get(0)?,
+                    mode: r.get(1)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?
+            .into_iter()
+            .filter(|u| !ModeSchema::is_known(&self.root, &u.mode))
+            .collect();
+        Ok(OverviewResponse {
+            unknown_modes,
+            ..overview
+        })
     }
 
     pub fn snapshot_hash(&self) -> Result<String> {

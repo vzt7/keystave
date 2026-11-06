@@ -4,8 +4,23 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::Result;
+use crate::error::{KeystaveError, Result};
 use crate::templates;
+
+/// The built-in domain modes: `ModeSchema::builtin` knows them and `Vault::init` writes each to
+/// `.keystave/modes/<id>.yml`. A vault may add its own modes as further files there.
+pub const BUILTIN_MODE_IDS: [&str; 10] = [
+    "universal_core",
+    "self_mastery",
+    "decision_os",
+    "relationship_bond",
+    "kinship_chronicle",
+    "venture_decision",
+    "research_inquiry",
+    "knowledge_inquiry",
+    "narrative_engine",
+    "adr_architect",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LayerConfig {
@@ -37,6 +52,13 @@ pub struct ModeSchema {
     pub layers: BTreeMap<u8, LayerConfig>,
     #[serde(default)]
     pub structuring_guide: String,
+}
+
+fn unknown_mode_error(mode_id: &str) -> KeystaveError {
+    KeystaveError::InvalidInput(format!(
+        "unknown domain mode \"{mode_id}\"; use one of {} or add .keystave/modes/{mode_id}.yml",
+        BUILTIN_MODE_IDS.join(", ")
+    ))
 }
 
 impl ModeSchema {
@@ -80,6 +102,41 @@ impl ModeSchema {
             | "guideline" => (5, false),
             _ => infer_custom_tag_layer(&lower),
         }
+    }
+
+    /// Whether `mode_id` names a mode `vault_root` can load: a built-in, or a custom
+    /// `.keystave/modes/<id>.yml`. Ids are `[a-z0-9_-]`, so a path never counts.
+    pub fn is_known(vault_root: &Path, mode_id: &str) -> bool {
+        let valid_id = !mode_id.is_empty()
+            && mode_id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-');
+        valid_id
+            && (BUILTIN_MODE_IDS.contains(&mode_id)
+                || vault_root
+                    .join(".keystave")
+                    .join("modes")
+                    .join(format!("{mode_id}.yml"))
+                    .is_file())
+    }
+
+    /// Refuses a mode a write names when [`Self::is_known`] does not know it, listing the
+    /// built-ins. Reads never call this: a hand-written unknown mode still loads (as
+    /// `decision_os`) and `Vault::overview` reports it in `unknown_modes`.
+    pub fn require_known(vault_root: &Path, mode_id: &str) -> Result<()> {
+        if Self::is_known(vault_root, mode_id) {
+            return Ok(());
+        }
+        Err(unknown_mode_error(mode_id))
+    }
+
+    /// Like [`Self::require_known`] for a vault that does not exist yet (a new project), which can
+    /// only use the built-ins.
+    pub fn require_builtin(mode_id: &str) -> Result<()> {
+        if BUILTIN_MODE_IDS.contains(&mode_id) {
+            return Ok(());
+        }
+        Err(unknown_mode_error(mode_id))
     }
 
     pub fn load_from_vault(vault_root: &Path, mode_id: &str) -> Result<Self> {

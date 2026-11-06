@@ -230,6 +230,7 @@ function runtimeWith(
     executeUpsert: async () => ({ node_id: "n", node_type: "note", file_path: "cases/a.md", markdown_line: "" }),
   });
   runtime.setEndpointConfig({ provider: "openai", baseUrl: "https://llm.example/v1", modelId: "gpt-test", apiKeySet: true });
+  runtime.setRetryDelays([0, 0]);
   return runtime;
 }
 
@@ -275,6 +276,105 @@ test("a failing configured provider reports its error instead of a canned answer
   assert.equal(result.assistantMarkdown, "");
   assert.equal(result.errorMessage, "HTTP 401: bad key");
   assert.equal(result.traces.length, 0);
+});
+
+test("a thinking model's reasoning is sent back with its tool call (DeepSeek thinking mode)", async () => {
+  const { requests, relayLlmStream } = sseResponder([
+    [
+      delta({ reasoning_content: "先读来源随写" }),
+      delta({ tool_calls: [{ index: 0, id: "c1", function: { name: "keystave_recall", arguments: '{"query":"x"}' } }] }),
+      delta({}, "tool_calls"),
+    ],
+    [delta({ reasoning_content: "再下结论" }), delta({ content: "好" }), delta({}, "stop")],
+    [delta({ content: "嗯" }), delta({}, "stop")],
+  ]);
+  const runtime = runtimeWith(relayLlmStream);
+  await runtime.runPrompt("提炼");
+  const toolTurn = requests[1].body.messages.find((m: any) => m.role === "assistant");
+  assert.equal(toolTurn.reasoning_content, "先读来源随写");
+  assert.equal(toolTurn.tool_calls[0].id, "c1");
+
+  await runtime.runPrompt("继续");
+  const replies = requests[2].body.messages.filter((m: any) => m.role === "assistant");
+  assert.deepEqual(
+    replies.map((m: any) => m.reasoning_content),
+    ["先读来源随写", "再下结论"],
+    "every earlier reply keeps its reasoning",
+  );
+});
+
+test("a reply without reasoning sends no reasoning_content field", async () => {
+  const { requests, relayLlmStream } = sseResponder([
+    [delta({ content: "一" }), delta({}, "stop")],
+    [delta({ content: "二" }), delta({}, "stop")],
+  ]);
+  const runtime = runtimeWith(relayLlmStream);
+  await runtime.runPrompt("问一");
+  await runtime.runPrompt("问二");
+  const reply = requests[1].body.messages.find((m: any) => m.role === "assistant");
+  assert.equal("reasoning_content" in reply, false);
+});
+
+/** Answers each request with the next scripted outcome: an HTTP error, SSE chunks, or a thrown error. */
+function flakyResponder(script: Array<{ status: number; body: unknown } | unknown[] | Error>) {
+  let n = 0;
+  const relayLlmStream: KeystavePiHostAdapter["relayLlmStream"] = async (_api, _body, onData) => {
+    const step = script[n++] ?? [];
+    if (step instanceof Error) throw step;
+    if (!Array.isArray(step)) return step as PiLlmStreamOutcome;
+    for (const chunk of step) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      onData(typeof chunk === "string" ? chunk : JSON.stringify(chunk));
+    }
+    return { status: 200, body: null };
+  };
+  return { relayLlmStream, calls: () => n };
+}
+
+test("an overloaded provider is retried before anything streamed", async () => {
+  const flaky = flakyResponder([
+    { status: 529, body: { error: { message: "Overloaded" } } },
+    [{ error: { message: "OpenCode Go: Upstream request failed: [overloaded] the server is overloaded; retry shortly" } }],
+    [delta({ content: "终于" }), delta({}, "stop")],
+  ]);
+  const runtime = runtimeWith(flaky.relayLlmStream);
+  runtime.setRetryDelays([0, 0]);
+  const result = await runtime.runPrompt("你好");
+  assert.equal(flaky.calls(), 3);
+  assert.equal(result.errorMessage, undefined);
+  assert.equal(result.assistantMarkdown, "终于");
+});
+
+test("a dropped connection is retried, but a refused request and a half-streamed reply are not", async () => {
+  const dropped = flakyResponder([new Error("connection lost mid-reply (unexpected EOF)"), [delta({ content: "好" }), delta({}, "stop")]]);
+  const runtime = runtimeWith(dropped.relayLlmStream);
+  runtime.setRetryDelays([0, 0]);
+  assert.equal((await runtime.runPrompt("一")).assistantMarkdown, "好");
+  assert.equal(dropped.calls(), 2);
+
+  const refused = flakyResponder([{ status: 400, body: { error: { message: "reasoning_content must be passed back" } } }]);
+  const strict = runtimeWith(refused.relayLlmStream);
+  strict.setRetryDelays([0, 0]);
+  assert.match((await strict.runPrompt("二")).errorMessage ?? "", /HTTP 400/);
+  assert.equal(refused.calls(), 1, "a client error is reported at once");
+
+  const halfway = flakyResponder([[delta({ content: "写到一半" }), { error: { message: "connection lost mid-reply" } }]]);
+  const partial = runtimeWith(halfway.relayLlmStream);
+  partial.setRetryDelays([0, 0]);
+  const cut = await partial.runPrompt("三");
+  assert.equal(halfway.calls(), 1, "output already shown is never repeated");
+  assert.match(cut.errorMessage ?? "", /connection lost/);
+  assert.equal(cut.assistantMarkdown, "写到一半");
+});
+
+test("retries give up after the last attempt and report the provider's error", async () => {
+  const busy = { status: 503, body: { error: { message: "busy" } } };
+  const flaky = flakyResponder([busy, busy, busy, busy]);
+  const runtime = runtimeWith(flaky.relayLlmStream);
+  runtime.setRetryDelays([0, 0]);
+  const result = await runtime.runPrompt("你好");
+  assert.equal(flaky.calls(), 3);
+  assert.equal(result.errorMessage, "HTTP 503: busy");
 });
 
 test("a fresh branch session still sends the system prompt and tools", async () => {

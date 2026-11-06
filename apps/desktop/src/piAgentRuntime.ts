@@ -19,6 +19,7 @@ import {
   createOpenAiChatDecoder,
   describeHttpError,
   fetchLlmStream,
+  isTransientProviderError,
 } from "./piLlmStream.ts";
 import {
   applySummary,
@@ -349,6 +350,25 @@ function jsonArgs(args: Record<string, string | boolean | null | undefined>): To
 }
 
 /** Drops failed or aborted assistant turns, which providers reject or would misread on replay. */
+/** Two retries, 1.5 s and 4 s apart, cover a provider that is briefly overloaded. */
+const PROVIDER_RETRY_DELAYS_MS = [1500, 4000] as const;
+
+/** Resolves `true` after `ms`, or `false` as soon as `signal` aborts. */
+function waitUnlessAborted(ms: number, signal: AbortSignal | undefined): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 function replayableMessages(messages: any[] | undefined): any[] {
   return (messages ?? []).filter(
     (m) => !(m.role === "assistant" && (m.stopReason === "error" || m.stopReason === "aborted")),
@@ -389,6 +409,8 @@ export class KeystavePiAgentRuntime {
   private lang: "zh" | "en" = "zh";
   private forceIntentOverride: "auto" | "ask" | "weave" = "auto";
   private dynamicPluginTools: DynamicPluginToolSpec[] = [];
+  /** Waits before each retry of a request that failed transiently (overloaded, dropped). */
+  private retryDelaysMs: readonly number[] = PROVIDER_RETRY_DELAYS_MS;
 
   constructor(adapter: KeystavePiHostAdapter) {
     this.adapter = adapter;
@@ -475,6 +497,11 @@ export class KeystavePiAgentRuntime {
     return approved
       ? undefined
       : { block: true, reason: "The user declined this operation. Do not retry it; ask what they would like instead." };
+  }
+
+  /** How long to wait before each retry of a transient provider failure; `[]` turns retries off. */
+  public setRetryDelays(delaysMs: readonly number[]) {
+    this.retryDelaysMs = delaysMs.slice();
   }
 
   public setEndpointConfig(cfg: Partial<PiEndpointConfig>) {
@@ -1188,11 +1215,32 @@ export class KeystavePiAgentRuntime {
       provider: this.endpointConfig.provider,
       model: this.endpointConfig.modelId,
     });
+    let attempt = 1;
+    // Only a failure before anything streamed is retried: a repeat would duplicate shown output.
+    builder.retryEarlyFailure = (message) =>
+      attempt <= this.retryDelaysMs.length && isTransientProviderError(message);
+    const body =
+      api === "anthropic_messages" ? this.buildAnthropicRequest(context) : this.buildOpenAiChatRequest(context);
+    for (; ; attempt++) {
+      await this.sendProviderRequest(api, body, builder, signal);
+      if (builder.takeHeldFailure() === null) return;
+      if (!(await waitUnlessAborted(this.retryDelaysMs[attempt - 1] ?? 0, signal))) {
+        builder.fail("Aborted", true);
+        return;
+      }
+    }
+  }
+
+  /** One request to the provider, decoded into `builder` (which may hold a failure back for a retry). */
+  private async sendProviderRequest(
+    api: PiLlmApi,
+    body: Record<string, unknown>,
+    builder: AssistantStreamBuilder,
+    signal: AbortSignal | undefined,
+  ): Promise<void> {
     const decoder =
       api === "anthropic_messages" ? createAnthropicDecoder(builder) : createOpenAiChatDecoder(builder);
     try {
-      const body =
-        api === "anthropic_messages" ? this.buildAnthropicRequest(context) : this.buildOpenAiChatRequest(context);
       const onData = (data: string) => decoder.onData(data);
       const outcome = this.adapter.relayLlmStream
         ? await this.adapter.relayLlmStream(api, body, onData, signal)
@@ -1246,10 +1294,18 @@ export class KeystavePiAgentRuntime {
           .filter((c: any) => c.type === "text")
           .map((c: any) => c.text)
           .join("\n");
+        // Thinking models (DeepSeek, Kimi, Qwen) refuse a tool-call history whose reasoning was
+        // dropped, so it goes back as `reasoning_content`; replies without reasoning send none.
+        const reasoning = m.content
+          .filter((c: any) => c.type === "thinking" && typeof c.thinking === "string")
+          .map((c: any) => c.thinking)
+          .join("\n");
+        const withReasoning = reasoning ? { reasoning_content: reasoning } : {};
         if (toolCalls.length > 0) {
           messages.push({
             role: "assistant",
             content: textParts || null,
+            ...withReasoning,
             tool_calls: toolCalls.map((tc: any) => ({
               id: tc.id,
               type: "function",
@@ -1260,7 +1316,7 @@ export class KeystavePiAgentRuntime {
             })),
           });
         } else {
-          messages.push({ role: "assistant", content: textParts });
+          messages.push({ role: "assistant", content: textParts, ...withReasoning });
         }
       } else {
         messages.push({

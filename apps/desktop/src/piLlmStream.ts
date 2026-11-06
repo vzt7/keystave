@@ -61,6 +61,19 @@ export function describeHttpError(status: number, body: unknown): string {
   return detail ? `HTTP ${status}: ${detail}` : `HTTP ${status}`;
 }
 
+const TRANSIENT_STATUS = /^HTTP (408|409|425|429|500|502|503|504|520|522|524|529)\b/;
+const TRANSIENT_TEXT =
+  /overload|rate[ _-]?limit|too many requests|temporarily|unavailable|try again|retry shortly|timed out|timeout|connection (?:lost|reset|closed|refused)|unexpected eof|econnreset|socket hang up/i;
+
+/**
+ * True for a provider failure worth trying again: a busy or rate-limited server, a gateway error,
+ * or a dropped connection. A refused request (bad key, malformed body) is reported at once.
+ */
+export function isTransientProviderError(message: string): boolean {
+  if (/^HTTP 4\d\d\b/.test(message) && !TRANSIENT_STATUS.test(message)) return false;
+  return TRANSIENT_STATUS.test(message) || TRANSIENT_TEXT.test(message);
+}
+
 /**
  * Builds the partial assistant message and pushes the matching pi-ai events. Like pi-ai's own
  * providers it updates the partial in place, so every `message_update` carries the text so far.
@@ -70,8 +83,15 @@ export class AssistantStreamBuilder {
   private readonly message: any;
   private started = false;
   private settled = false;
+  /** A failure held back because nothing streamed yet and the caller will retry. */
+  private heldFailure: string | null = null;
   private openIndex: number | null = null;
   private readonly toolArgs = new Map<string, { index: number; raw: string }>();
+  /**
+   * Asked when the request fails before any event reached the stream; `true` holds the failure
+   * back (see `takeHeldFailure`) instead of ending the stream, so the request can be sent again.
+   */
+  retryEarlyFailure?: (errorMessage: string) => boolean;
 
   constructor(stream: AssistantMessageEventStream, target: StreamTarget) {
     this.stream = stream;
@@ -95,14 +115,14 @@ export class AssistantStreamBuilder {
   }
 
   appendText(delta: string) {
-    if (!delta || this.settled) return;
+    if (!delta || this.closed) return;
     const index = this.openBlock("text", () => ({ type: "text", text: "" }));
     this.message.content[index].text += delta;
     this.push({ type: "text_delta", contentIndex: index, delta });
   }
 
   appendThinking(delta: string) {
-    if (!delta || this.settled) return;
+    if (!delta || this.closed) return;
     const index = this.openBlock("thinking", () => ({ type: "thinking", thinking: "" }));
     this.message.content[index].thinking += delta;
     this.push({ type: "thinking_delta", contentIndex: index, delta });
@@ -113,7 +133,7 @@ export class AssistantStreamBuilder {
   }
 
   startToolCall(key: string, id: string, name: string) {
-    if (this.settled || this.toolArgs.has(key)) return;
+    if (this.closed || this.toolArgs.has(key)) return;
     this.ensureStarted();
     this.closeOpenBlock();
     const index = this.message.content.length;
@@ -132,7 +152,7 @@ export class AssistantStreamBuilder {
 
   appendToolArguments(key: string, delta: string) {
     const entry = this.toolArgs.get(key);
-    if (!entry || !delta || this.settled) return;
+    if (!entry || !delta || this.closed) return;
     entry.raw += delta;
     const parsed = parseJsonObject(entry.raw);
     if (parsed) this.message.content[entry.index].arguments = parsed;
@@ -149,7 +169,7 @@ export class AssistantStreamBuilder {
   }
 
   finish(reason: StreamStopReason = "stop") {
-    if (this.settled) return;
+    if (this.closed) return;
     this.closeOpenBlock();
     if (this.message.content.length === 0) {
       this.fail("The model returned an empty reply.");
@@ -163,12 +183,27 @@ export class AssistantStreamBuilder {
   }
 
   fail(errorMessage: string, aborted = false) {
-    if (this.settled) return;
+    if (this.closed) return;
+    if (!aborted && !this.started && this.retryEarlyFailure?.(errorMessage)) {
+      this.heldFailure = errorMessage;
+      return;
+    }
     this.message.stopReason = aborted ? "aborted" : "error";
     this.message.errorMessage = errorMessage;
     this.settled = true;
     this.stream.push({ type: "error", reason: this.message.stopReason, error: this.message });
     this.stream.end(this.message);
+  }
+
+  /** The failure held back for a retry, if any; taking it reopens the builder for the next attempt. */
+  takeHeldFailure(): string | null {
+    const held = this.heldFailure;
+    this.heldFailure = null;
+    return held;
+  }
+
+  private get closed(): boolean {
+    return this.settled || this.heldFailure !== null;
   }
 
   private ensureStarted() {
@@ -205,7 +240,7 @@ export class AssistantStreamBuilder {
   }
 
   private push(event: Record<string, unknown>) {
-    if (this.settled) return;
+    if (this.closed) return;
     this.stream.push({ ...event, partial: this.message } as any);
   }
 }

@@ -8082,14 +8082,15 @@ test("context chips live in the composer box, where @ adds them, with follow-can
 
 test("composer: no divider above it, the feed fades out instead; the conversation bar has even padding", () => {
   assert.doesNotMatch(WORKBENCH_CSS, /\.ap-composer \{[^}]*border-top:/, "no hairline over the composer");
+  assert.match(WORKBENCH_CSS, /\.ap-composer \{[^}]*padding: 0 22px 16px;/, "the fade sits right on the input box");
   assert.match(
     WORKBENCH_CSS,
-    /\.ap-composer::before \{[^}]*bottom: 100%;[^}]*linear-gradient\(to top, var\(--bg-drawer\), transparent\);[^}]*pointer-events: none;/,
+    /\.ap-composer::before \{[^}]*bottom: calc\(100% - 1px\);[^}]*height: 25px;[^}]*linear-gradient\(to top, var\(--bg-drawer\) 2px, transparent\);[^}]*pointer-events: none;/,
   );
   assert.match(WORKBENCH_CSS, /\.ap-conv-bar \{[^}]*padding: 6px 14px 6px 16px;/);
   assert.match(
     WORKBENCH_CSS,
-    /\.ap-conv-bar::after \{[^}]*top: 100%;[^}]*height: 20px;[^}]*linear-gradient\(to bottom, var\(--bg-drawer\), transparent\);[^}]*pointer-events: none;/,
+    /\.ap-conv-bar::after \{[^}]*top: calc\(100% - 1px\);[^}]*height: 21px;[^}]*linear-gradient\(to bottom, var\(--bg-drawer\) 2px, transparent\);[^}]*pointer-events: none;/,
     "the feed fades out under the conversation bar as well",
   );
   assert.match(WORKBENCH_CSS, /\.ap-feed \{[^}]*padding: 20px 24px 24px;/, "the feed's top padding clears the fade");

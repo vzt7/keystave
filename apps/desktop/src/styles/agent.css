@@ -996,22 +996,25 @@
   }
 
   /* ── Composer & Slash / Mention Popover (.ap-composer) ── */
+  /* No top padding: the fade above sits right on the input box, not 12px over it. */
   .ap-composer {
     position: relative;
-    padding: 12px 22px 16px;
+    padding: 0 22px 16px;
     background: var(--bg-drawer);
     flex-shrink: 0;
     min-width: 0;
   }
-  /* No divider: the feed fades out above the composer as it scrolls under it. */
+  /* No divider: the feed fades out right above the input box as it scrolls under it. It is as
+     tall as the feed's bottom padding, so the last message at rest is not dimmed, and it overlaps
+     the composer by 1px with a solid first 2px, so a fractional edge never leaves a bright seam. */
   .ap-composer::before {
     content: "";
     position: absolute;
     left: 0;
     right: 0;
-    bottom: 100%;
-    height: 28px;
-    background: linear-gradient(to top, var(--bg-drawer), transparent);
+    bottom: calc(100% - 1px);
+    height: 25px;
+    background: linear-gradient(to top, var(--bg-drawer) 2px, transparent);
     pointer-events: none;
     z-index: 1;
   }
@@ -1646,14 +1649,16 @@
     z-index: 1;
   }
   /* The feed fades out under the bar too, matching the fade above the composer. */
+  /* Starts 1px inside the bar with a solid first 2px: the bar's height is fractional, and a fade
+     starting exactly at its edge left a sliver of the feed showing at full brightness. */
   .ap-conv-bar::after {
     content: "";
     position: absolute;
     left: 0;
     right: 0;
-    top: 100%;
-    height: 20px;
-    background: linear-gradient(to bottom, var(--bg-drawer), transparent);
+    top: calc(100% - 1px);
+    height: 21px;
+    background: linear-gradient(to bottom, var(--bg-drawer) 2px, transparent);
     pointer-events: none;
   }
   #agent-panel-view[data-agent-subview="activity"] .ap-conv-bar {

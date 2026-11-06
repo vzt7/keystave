@@ -240,7 +240,12 @@ export function initAgentPanelInteractions() {
   if (input) {
     input.addEventListener("input", () => onAgentComposerInput());
     input.addEventListener("keydown", (ev) => onAgentComposerKeydown(ev));
-    input.addEventListener("blur", () => setTimeout(() => closeAgentPopover(), 160));
+    input.addEventListener("blur", () => {
+      autosizeAgentComposer(input, false);
+      setTimeout(() => closeAgentPopover(), 160);
+    });
+    // Focus opens the box to about three lines; blur folds it back to its text.
+    input.addEventListener("focus", () => autosizeAgentComposer(input, true));
   }
   document.getElementById("agent-composer-popover")?.addEventListener("mousedown", (ev) => {
     const item = (ev.target as HTMLElement).closest<HTMLElement>("[data-pop-idx]");

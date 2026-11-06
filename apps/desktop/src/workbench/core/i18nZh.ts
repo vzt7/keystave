@@ -54,7 +54,6 @@ export const I18N_ZH: Record<string, string> = {
   "agent.followCanvasTip": "开启后，画布中选中的节点会自动成为对话上下文",
   "agent.composerPlaceholder": "问点什么，或直接描述发生的事…",
   "agent.hintWeave": "将写入",
-  "agent.hintAsk": "仅讨论，不写入",
   "agent.hintSlash": "输入命令",
   "agent.hintToggle": "点击切换：讨论 / 写入",
   "agent.slashBtn": "命令",

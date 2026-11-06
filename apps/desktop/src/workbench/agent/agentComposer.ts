@@ -1,4 +1,5 @@
 // Agent composer: input, slash/mention popovers and prompt submission.
+import { COMPOSER_MAX_PX, composerTargetHeight } from "./agentComposerModel.ts";
 import { renderEntityGazeAvatarHtml } from "../../entityAvatar.ts";
 import { Icons } from "../../icons.ts";
 import { formatPluginAgentMarkdownToHtml } from "../../pluginSystem.ts";
@@ -23,9 +24,56 @@ import {
 let agentPopoverMode: "slash" | "mention" | null = null;
 let agentPopoverIndex = 0;
 
-export function autosizeAgentComposer(input: HTMLTextAreaElement) {
-  input.style.height = "auto";
-  input.style.height = `${Math.min(168, Math.max(22, input.scrollHeight))}px`;
+let composerMirror: HTMLTextAreaElement | null = null;
+
+/**
+ * The height `input`'s text needs, read from an offscreen copy with the same width and type, so
+ * the visible textarea never collapses to `auto` mid-transition (it can then animate both ways).
+ */
+function measureComposerContent(input: HTMLTextAreaElement): number {
+  if (!composerMirror) {
+    composerMirror = document.createElement("textarea");
+    composerMirror.setAttribute("aria-hidden", "true");
+    composerMirror.tabIndex = -1;
+    Object.assign(composerMirror.style, {
+      position: "fixed",
+      left: "-9999px",
+      top: "0",
+      visibility: "hidden",
+      height: "0",
+      minHeight: "0",
+      overflow: "hidden",
+      pointerEvents: "none",
+    });
+    document.body.appendChild(composerMirror);
+  }
+  const cs = getComputedStyle(input);
+  Object.assign(composerMirror.style, {
+    width: `${input.clientWidth}px`,
+    boxSizing: cs.boxSizing,
+    padding: cs.padding,
+    font: cs.font,
+    lineHeight: cs.lineHeight,
+    letterSpacing: cs.letterSpacing,
+    whiteSpace: cs.whiteSpace,
+    wordBreak: cs.wordBreak,
+  });
+  composerMirror.value = input.value || " ";
+  return composerMirror.scrollHeight;
+}
+
+/**
+ * Fits the composer to its text; while it has focus it keeps about three lines open. The focus
+ * and blur handlers pass `focused`, since `document.activeElement` is not settled inside them.
+ */
+export function autosizeAgentComposer(
+  input: HTMLTextAreaElement,
+  focused: boolean = document.activeElement === input,
+) {
+  const target = composerTargetHeight(measureComposerContent(input), focused);
+  input.style.height = `${target}px`;
+  input.style.overflowY = target >= COMPOSER_MAX_PX ? "auto" : "hidden";
+  input.closest(".ap-composer-box")?.setAttribute("data-expanded", focused ? "true" : "false");
 }
 
 export function onAgentComposerInput() {

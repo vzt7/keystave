@@ -1030,7 +1030,10 @@
   #agent-composer-input {
     width: 100%;
     min-height: 22px;
-    max-height: 132px;
+    max-height: 168px;
+    overflow-y: hidden;
+    /* autosizeAgentComposer sets the height; focus opens ~3 lines, blur folds back. */
+    transition: height 0.2s cubic-bezier(0.22, 1, 0.36, 1);
     background: transparent;
     border: none;
     outline: none;
@@ -1794,4 +1797,9 @@
     color: #fb7185;
     background: #1c1416;
     border-color: #4a2329;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    #agent-composer-input {
+      transition: none;
+    }
   }

@@ -8016,3 +8016,15 @@ test("assistant messages keep their flex gap: no inline display on the pi-* ligh
   assert.doesNotMatch(src, /\.style\.display\s*=/, "an inline display would beat .ap-msg and remove the spacing");
   assert.match(WORKBENCH_CSS, /\.ap-msg \{[^}]*display: flex;[^}]*gap: 10px;/);
 });
+
+test("composer: no default ask label, and focus opens the box with an animated height", async () => {
+  const { I18N } = await import("./browserEntry.ts");
+  assert.equal(I18N.zh["agent.hintAsk"], undefined, "the 仅讨论，不写入 label is gone");
+  const renderSrc = readFileSync(new URL("./workbench/agent/agentRender.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(renderSrc, /agent\.hintAsk/);
+  assert.match(WORKBENCH_CSS, /\.ap-intent-hint:not\(:empty\)/, "an empty hint stays hidden");
+  assert.match(WORKBENCH_CSS, /#agent-composer-input \{[^}]*max-height: 168px;[^}]*transition: height/);
+  const wiring = readFileSync(new URL("./workbench/agent/agentInteractions.ts", import.meta.url), "utf8");
+  assert.match(wiring, /addEventListener\("focus", \(\) => autosizeAgentComposer\(input, true\)\)/);
+  assert.match(wiring, /autosizeAgentComposer\(input, false\)/, "blur folds the box back");
+});

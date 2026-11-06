@@ -181,8 +181,10 @@ export function renderAgentIntentHint() {
     hint.className = "ap-intent-hint intent-weave";
     hint.innerHTML = `${Icons.edit}<span>${escapeHtml(t("agent.hintWeave"))} ${escapeHtml(fileBaseName(wb.SNAP.active_file_path))}</span>`;
   } else {
+    // Discussing is the default and needs no label; the empty hint hides itself (`:not(:empty)`).
     hint.className = "ap-intent-hint intent-ask";
-    hint.innerHTML = `${Icons.chat}<span>${escapeHtml(t("agent.hintAsk"))}</span>`;
+    hint.innerHTML = "";
+    hint.removeAttribute("title");
   }
 }
 

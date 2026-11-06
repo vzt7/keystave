@@ -68,7 +68,6 @@ export const I18N_EN: Record<string, string> = {
   "agent.followCanvasTip": "When on, the node selected on the canvas becomes chat context",
   "agent.composerPlaceholder": "Ask anything, or describe what happened…",
   "agent.hintWeave": "Will write to",
-  "agent.hintAsk": "Discuss only",
   "agent.hintSlash": "Type a command",
   "agent.hintToggle": "Click to switch: discuss / write",
   "agent.slashBtn": "Commands",

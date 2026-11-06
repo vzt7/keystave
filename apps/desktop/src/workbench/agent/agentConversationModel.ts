@@ -73,3 +73,28 @@ export function filterConversationMenuItems(items: ConversationMenuItem[], query
     return terms.every((term) => label.includes(term));
   });
 }
+
+/** What the feed showed before a full re-render, and what it shows after. */
+export interface FeedRenderChange {
+  scrollTop: number;
+  scrollHeight: number;
+  clientHeight: number;
+  prevFirstId: string | undefined;
+  nextFirstId: string | undefined;
+  prevLength: number;
+  nextLength: number;
+}
+
+/** Within this many pixels of the end the user is reading the latest message. */
+const FEED_BOTTOM_SLACK_PX = 48;
+
+/**
+ * Where a full feed re-render leaves the scroll: at the bottom when the user was already there,
+ * when messages were added, or when another conversation is shown; otherwise where it was.
+ */
+export function feedScrollAfterRender(change: FeedRenderChange): "bottom" | "keep" {
+  const atBottom = change.scrollHeight - change.scrollTop - change.clientHeight < FEED_BOTTOM_SLACK_PX;
+  const otherConversation = change.prevFirstId !== change.nextFirstId;
+  const grew = change.nextLength > change.prevLength;
+  return atBottom || otherConversation || grew ? "bottom" : "keep";
+}

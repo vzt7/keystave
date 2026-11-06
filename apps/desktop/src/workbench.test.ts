@@ -8037,3 +8037,12 @@ test("switching to the assistant view does not focus the composer", () => {
   const drawer = readFileSync(new URL("./workbench/drawer/rightDrawer.ts", import.meta.url), "utf8");
   assert.doesNotMatch(drawer, /getAgentComposerInput\(\)\?\.focus\(/);
 });
+
+test("switching to the assistant view does not rebuild the feed or move its scroll", () => {
+  const drawer = readFileSync(new URL("./workbench/drawer/rightDrawer.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(drawer, /agentFeedSignature\s*=\s*""/, "a tab switch must not force a feed re-render");
+  const render = readFileSync(new URL("./workbench/agent/agentRender.ts", import.meta.url), "utf8");
+  const feed = render.slice(render.indexOf("export function renderAgentChatFeed"), render.indexOf("function renderAgentMessageHtml"));
+  assert.match(feed, /feedScrollAfterRender\(/);
+  assert.doesNotMatch(feed, /\n\s*feedEl\.scrollTop = feedEl\.scrollHeight;/, "never an unconditional jump to the bottom");
+});

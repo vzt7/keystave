@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildConversationMenuItems,
   extractionSourceLabel,
+  feedScrollAfterRender,
   filterConversationMenuItems,
   relativeTime,
 } from "./agentConversationModel.ts";
@@ -63,4 +64,13 @@ test("the conversation search keeps rows whose title has every term, ignoring ca
   assert.deepEqual(ids("ＢＲＩＤＧＥ"), ["b"], "full-width and case fold");
   assert.deepEqual(ids("未命名"), ["c"], "an untitled row matches its shown label");
   assert.deepEqual(ids("bridge diligence"), []);
+});
+
+test("a feed re-render keeps a scrolled-up reader in place and follows new messages", () => {
+  const base = { scrollHeight: 2000, clientHeight: 400, prevFirstId: "m1", nextFirstId: "m1", prevLength: 6, nextLength: 6 };
+  assert.equal(feedScrollAfterRender({ ...base, scrollTop: 300 }), "keep", "same content, scrolled up");
+  assert.equal(feedScrollAfterRender({ ...base, scrollTop: 1580 }), "bottom", "already at the end");
+  assert.equal(feedScrollAfterRender({ ...base, scrollTop: 300, nextLength: 7 }), "bottom", "a new message arrived");
+  assert.equal(feedScrollAfterRender({ ...base, scrollTop: 300, nextFirstId: "x1" }), "bottom", "another conversation");
+  assert.equal(feedScrollAfterRender({ ...base, scrollTop: 300, nextLength: 5 }), "keep", "a message replaced or removed");
 });

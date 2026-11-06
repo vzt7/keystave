@@ -376,7 +376,8 @@ export function setRightPanelView(view: RightPanelView) {
   syncStageToggleButtons();
   saveRightDrawerStateToStorage();
   if (view === "agent") {
-    wb.agentFeedSignature = "";
+    // The feed's signature (language, content version, message count) already says whether it
+    // changed while hidden; clearing it here rebuilt the feed and jumped it to the bottom.
     wb.agentContextSignature = "";
     hooks.renderAgentPanel();
   } else if (view === "doc") {

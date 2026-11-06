@@ -18,6 +18,7 @@ import {
   detectAgentIntent,
   findSlashCommand,
 } from "./agentContext.ts";
+import { feedScrollAfterRender } from "./agentConversationModel.ts";
 import { renderAgentMarkdown } from "./agentMarkdown.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
 import { branchSwitchNotice, buildFeedFromTranscript } from "./agentTranscriptFeed.ts";
@@ -383,6 +384,8 @@ function renderAgentEmptyState(): string {
 }
 
 let conversationBarSignature = "";
+/** What the feed showed at its last full render, to tell a re-render from new content. */
+let lastRenderedFeed: { firstId: string | undefined; length: number } = { firstId: undefined, length: 0 };
 
 /** Names the open conversation in `#agent-conversation-bar` (`agent.newConversation` until it has a title). */
 export function renderAgentConversationBar() {
@@ -412,12 +415,27 @@ export function renderAgentChatFeed(force = false) {
 
   if (wb.agentChatHistory.length === 0) {
     feedEl.innerHTML = renderAgentEmptyState();
+    lastRenderedFeed = { firstId: undefined, length: 0 };
     return;
   }
 
+  const before = {
+    scrollTop: feedEl.scrollTop,
+    scrollHeight: feedEl.scrollHeight,
+    clientHeight: feedEl.clientHeight,
+  };
+  const next = { firstId: wb.agentChatHistory[0]?.id, length: wb.agentChatHistory.length };
   feedEl.innerHTML = wb.agentChatHistory.map(renderAgentMessageHtml).join("");
-
-  feedEl.scrollTop = feedEl.scrollHeight;
+  // A re-render (language switch, a card updated) leaves a scrolled-up reader where they were.
+  const where = feedScrollAfterRender({
+    ...before,
+    prevFirstId: lastRenderedFeed.firstId,
+    nextFirstId: next.firstId,
+    prevLength: lastRenderedFeed.length,
+    nextLength: next.length,
+  });
+  feedEl.scrollTop = where === "bottom" ? feedEl.scrollHeight : before.scrollTop;
+  lastRenderedFeed = next;
 }
 
 function renderAgentMessageHtml(msg: AgentChatMessage): string {

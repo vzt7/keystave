@@ -363,31 +363,6 @@ impl TauriHostBridge {
                 let snap = wb.delete_what_if_node(branch_id, node_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
-            "simulate_external_agent_trigger" => {
-                let agent_source = payload
-                    .get("agent_source")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("mcp:claude-code");
-                let trigger_kind = payload
-                    .get("trigger_kind")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or("upsert");
-                let case_id = payload
-                    .get("case_id")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let payload_text = payload
-                    .get("payload_text")
-                    .and_then(|v| v.as_str())
-                    .map(|s| s.to_string());
-                let snap = wb.simulate_external_agent_trigger(
-                    agent_source,
-                    trigger_kind,
-                    case_id,
-                    payload_text,
-                )?;
-                Ok(serde_json::to_value(snap)?)
-            }
             "create_source_file" => {
                 let source_id = payload
                     .get("source_id")
@@ -1118,22 +1093,6 @@ mod tests {
             .unwrap()
             .iter()
             .any(|b| b.as_str() == Some("what-if/temp-sandbox")));
-
-        let r15 = bridge
-            .dispatch_ipc_command(
-                "simulate_external_agent_trigger",
-                json!({
-                    "agent_source": "mcp:claude-code",
-                    "trigger_kind": "upsert",
-                    "payload_text": "2026-06-30 @老张 在 Claude Code 中完成跨案卷复盘并归档风控结论"
-                }),
-            )
-            .expect("ipc 15 simulate_external_agent_trigger");
-        assert!(r15["overview"]["recent_mutations"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|m| m["source_channel"] == "mcp:claude-code"));
 
         let r16 = bridge
             .dispatch_ipc_command(

@@ -55,6 +55,8 @@ import {
 } from "./workbench/settings/byokModel.ts";
 import {
   buildMcpClientSnippet,
+  buildMcpSelfCheckRpc,
+  summarizeMcpSelfCheck,
   isLightweightMcpMode,
   resolveMcpWorkspaceVaultPath,
 } from "./workbench/tray/trayModel.ts";
@@ -216,7 +218,7 @@ test("KeystaveWorkbenchIpcClient dispatches all IPC commands and Obsidian file o
   await client.saveMarkdownFile("principles/core-principles.md", "# Updated Principles\n");
   assert.equal(client.getSnapshot().active_file_content, "# Updated Principles\n");
 
-  // 9. distill_principle, create_what_if_branch, and simulate_external_agent_trigger
+  // 9. distill_principle and create_what_if_branch
   const beforePrinNodes = client.getSnapshot().latest_frame.node_count;
   await client.distillPrinciple("双重穿透核验原则", "涉及大额资金前置锁定必须穿透核验底层资质", ["#f-102"]);
   assert.equal(client.getSnapshot().latest_frame.node_count, beforePrinNodes + 1);
@@ -231,9 +233,6 @@ test("KeystaveWorkbenchIpcClient dispatches all IPC commands and Obsidian file o
   assert.equal(client.getSnapshot().active_branch_id, "what-if/escrow-account");
   assert.ok(client.getSnapshot().what_if_branches.includes("what-if/escrow-account"));
 
-  await client.simulateExternalAgentTrigger("claude-code", "upsert");
-  assert.equal(client.getSnapshot().recent_mutations[0].source_channel, "mcp:claude-code");
-
   const cmdNames = invokedCalls.map((c) => c.cmd);
   assert.ok(cmdNames.includes("set_viewport_dimension"));
   assert.ok(cmdNames.includes("set_scrubber_timestamp"));
@@ -246,7 +245,7 @@ test("KeystaveWorkbenchIpcClient dispatches all IPC commands and Obsidian file o
   assert.ok(cmdNames.includes("save_markdown_file"));
   assert.ok(cmdNames.includes("distill_principle"));
   assert.ok(cmdNames.includes("create_what_if_branch"));
-  assert.ok(cmdNames.includes("simulate_external_agent_trigger"));
+  assert.ok(!cmdNames.includes("simulate_external_agent_trigger"));
 });
 
 test("index.html HUD has the unified Preview/Canvas toggle, progressive Document Drawer, two-layer bottom dock, and settings panes", async () => {
@@ -7911,3 +7910,35 @@ test("Low-Intrusion Strong Timeline: section-heading date inheritance, chronolog
 
 
 
+
+test("the tray's MCP check is a read-only tools/list and reports what the server answered", () => {
+  const rpc = buildMcpSelfCheckRpc(42) as {
+    id: number;
+    method: string;
+    params: { _meta: Record<string, unknown>; name?: string };
+  };
+  assert.equal(rpc.id, 42);
+  assert.equal(rpc.method, "tools/list");
+  assert.equal(rpc.params.name, undefined, "the check must not call a tool");
+  assert.equal(rpc.params._meta["io.modelcontextprotocol/protocolVersion"], "2026-07-28");
+  assert.ok(rpc.params._meta["io.modelcontextprotocol/clientCapabilities"]);
+
+  assert.deepEqual(
+    summarizeMcpSelfCheck({ jsonrpc: "2.0", id: 42, result: { tools: [{ name: "a" }, { name: "b" }] } }, null),
+    { ok: true, toolCount: 2 },
+  );
+  assert.deepEqual(
+    summarizeMcpSelfCheck({ jsonrpc: "2.0", id: 42, error: { code: -32022, message: "Unsupported protocol version" } }, null),
+    { ok: false, message: "Unsupported protocol version" },
+  );
+  assert.deepEqual(summarizeMcpSelfCheck(null, "bridge down"), { ok: false, message: "bridge down" });
+  assert.equal(summarizeMcpSelfCheck(null, null).ok, false);
+});
+
+test("the HUD offers no simulated external-agent write", () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  assert.ok(!html.includes("data-sim-ext"));
+  assert.ok(!html.includes("模拟外部 Agent 写入"));
+  const tray = readFileSync(new URL("./workbench/tray/systemTray.ts", import.meta.url), "utf8");
+  assert.ok(!tray.includes('name: "keystave_upsert"'), "the tray check must not write to the vault");
+});

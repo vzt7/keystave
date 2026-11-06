@@ -72,7 +72,6 @@ export {
   runAgentQuickSkill,
   runSourceExtractionViaAgent,
   setAgentSubView,
-  triggerSimulatedExternalAgent,
   type SourceExtractionPromptInput,
 } from "./workbench/agent/agentSkills.ts";
 export { type AgentPanelSubView, type RightPanelView } from "./workbench/agent/agentTypes.ts";

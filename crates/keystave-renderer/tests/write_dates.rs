@@ -1,5 +1,5 @@
 //! Workbench writes that name no date (a new case's first node, a Cmd+K capture, a source
-//! extraction, a simulated external-agent invalidation) are dated today, never a fixed day.
+//! extraction, a what-if step) are dated today, never a fixed day.
 
 use std::fs;
 
@@ -107,19 +107,6 @@ fn an_undated_what_if_step_is_dated_today() {
         .expect("step row");
     assert_eq!(event_time, today());
     assert_eq!(recorded_at, today());
-}
-
-#[test]
-fn a_simulated_agent_invalidation_is_dated_today() {
-    let (tmp, mut wb) = workbench();
-    wb.simulate_external_agent_trigger("cursor", "invalidate", Some(SAMPLE_CASE.to_string()), None)
-        .expect("simulate");
-
-    let md = read_case(&tmp, SAMPLE_CASE);
-    assert!(
-        md.contains(&format!("falsified @{}", today())),
-        "simulated invalidation should be dated today:\n{md}"
-    );
 }
 
 #[test]

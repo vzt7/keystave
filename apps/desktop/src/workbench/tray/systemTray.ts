@@ -2,14 +2,16 @@
 import type { SystemTrayStatusSnapshot, TrayIconStatusMode } from "../../types.ts";
 import { escapeHtml, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
-import { callIpc } from "../core/ipc.ts";
+import { callIpc, callIpcResult } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { setActiveSettingsTab } from "../settings/settingsModal.ts";
 import { refreshAllCustomSelects } from "../toolbar/customSelect.ts";
 import {
   buildMcpClientSnippet,
+  buildMcpSelfCheckRpc,
   isLightweightMcpMode,
   stepSystemTrayRuntimeState,
+  summarizeMcpSelfCheck,
 } from "./trayModel.ts";
 
 export function syncMcpConnectionSnippetsDom(
@@ -359,63 +361,36 @@ export function initSystemTrayAndLightweightInteractions() {
     };
   }
 
-  const executeBuiltinMcpWriteTest = async () => {
-    const activeCaseFile =
-      wb.SNAP?.vault_files.find((f) => f.kind === "case") ?? wb.SNAP?.vault_files[0];
-    const caseId = activeCaseFile?.id ?? "w-supply-crisis";
-    const nodeId = `f-tray-${Date.now().toString(36).slice(-4)}`;
+  // A read-only check (`tools/list`): it proves the built-in server answers without writing
+  // anything to the vault or signing a write as an external agent.
+  const checkBuiltinMcpConnection = async () => {
     wb.systemTrayUiState = stepSystemTrayRuntimeState(wb.systemTrayUiState, {
       type: "record_mcp_call",
-      tool: "keystave_upsert",
-      agent: "mcp:tray-agent",
+      tool: "tools/list",
+      agent: "mcp:tray-check",
     });
-    await callIpc("dispatch_builtin_mcp_rpc", {
-      agent_name: "mcp:tray-agent",
-      rpc: {
-        jsonrpc: "2.0",
-        id: Date.now(),
-        method: "tools/call",
-        params: {
-          // MCP 2026-07-28: every request carries its version and client capabilities.
-          _meta: {
-            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-            "io.modelcontextprotocol/clientInfo": { name: "keystave-tray", version: "1" },
-            "io.modelcontextprotocol/clientCapabilities": {},
-          },
-          name: "keystave_upsert",
-          arguments: {
-            case_id: caseId,
-            title: activeCaseFile?.title ?? caseId,
-            nodes: [
-              {
-                id: nodeId,
-                node_type: "fact",
-                content:
-                  wb.currentLang === "zh"
-                    ? `由内置 Headless MCP 写入的外部 Agent 事实节点 (${nodeId})`
-                    : `External Agent fact written via built-in Headless MCP (${nodeId})`,
-                event_time: new Date().toISOString().slice(0, 10),
-                entities: ["TrayAgent"],
-              },
-            ],
-            edges: [],
-          },
-        },
-      },
+    const { error, result } = await callIpcResult("dispatch_builtin_mcp_rpc", {
+      agent_name: "mcp:tray-check",
+      rpc: buildMcpSelfCheckRpc(Date.now()),
     });
-    showToast(t("tray.mcpTestedToast"), "MCP · UPSERT");
+    const outcome = summarizeMcpSelfCheck(result, error);
+    if (outcome.ok) {
+      showToast(t("tray.mcpCheckOkToast").replace("{count}", String(outcome.toolCount)), "MCP · OK");
+    } else {
+      showToast(`${t("tray.mcpCheckFailedToast")}: ${outcome.message}`, "MCP · ERROR");
+    }
   };
 
   if (trayTestMcpBtn) {
     trayTestMcpBtn.onclick = (ev) => {
       ev.stopPropagation();
-      void executeBuiltinMcpWriteTest();
+      void checkBuiltinMcpConnection();
     };
   }
   if (lwTestMcpBtn) {
     lwTestMcpBtn.onclick = (ev) => {
       ev.stopPropagation();
-      void executeBuiltinMcpWriteTest();
+      void checkBuiltinMcpConnection();
     };
   }
 

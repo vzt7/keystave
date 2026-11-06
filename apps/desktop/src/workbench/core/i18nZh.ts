@@ -567,7 +567,7 @@ export const I18N_ZH: Record<string, string> = {
   "tray.scopeAll": "全部项目 (默认 · Agent 自选)",
   "tray.mcpCallsLabel": "MCP 调用",
   "tray.lastCallPrefix": "最近调用：",
-  "tray.testMcpCall": "模拟外部 Agent 写入",
+  "tray.testMcpCall": "测试 MCP 连接",
   "tray.copyMcpCmd": "复制 MCP 接入配置",
   "tray.undoLastWrite": "撤回最近一次 MCP 写入",
   "tray.openMcpSettings": "打开设置...",
@@ -579,7 +579,8 @@ export const I18N_ZH: Record<string, string> = {
   "tray.lwStdioLabel": "内置 Headless MCP 命令",
   "tray.enteredLightweightToast": "已释放桌面窗口并转入系统托盘轻量后台模式（纯 MCP）",
   "tray.wokeWorkbenchToast": "已从系统托盘重新挂载并唤起完整桌面工作台",
-  "tray.mcpTestedToast": "已通过内置 Headless MCP 写入新事实",
+  "tray.mcpCheckOkToast": "内置 MCP 连接正常 · {count} 个工具（只读检查，未写入）",
+  "tray.mcpCheckFailedToast": "内置 MCP 检查失败",
   "settings.mcpBuiltinTitle": "内置 Headless MCP 服务与系统托盘轻量模式",
   "settings.mcpBuiltinDesc":
     "桌面端常驻系统托盘图标并内置完整 Headless MCP 引擎；切换至轻量模式或关闭窗口时将彻底释放 Desktop 窗口与 WebView 资源，仅保留后台 MCP 服务。",

@@ -206,3 +206,40 @@ export function buildMcpClientSnippet(kind: string, vaultPath?: string): string 
       return `claude mcp add keystave -- keystave mcp${shellSuffix}`;
   }
 }
+
+/** The MCP revision the built-in server speaks; the tray's self-check names it on its request. */
+export const MCP_SELF_CHECK_PROTOCOL = "2026-07-28";
+
+/**
+ * The request the tray and lightweight HUD send to check the built-in MCP server: a `tools/list`,
+ * which reads the tool catalog and writes nothing to the vault.
+ */
+export function buildMcpSelfCheckRpc(id: number): Record<string, unknown> {
+  return {
+    jsonrpc: "2.0",
+    id,
+    method: "tools/list",
+    params: {
+      _meta: {
+        "io.modelcontextprotocol/protocolVersion": MCP_SELF_CHECK_PROTOCOL,
+        "io.modelcontextprotocol/clientInfo": { name: "keystave-tray", version: "1" },
+        "io.modelcontextprotocol/clientCapabilities": {},
+      },
+    },
+  };
+}
+
+export type McpSelfCheckOutcome = { ok: true; toolCount: number } | { ok: false; message: string };
+
+/** Reads the self-check answer: how many tools the server lists, or why the check failed. */
+export function summarizeMcpSelfCheck(rpcResponse: unknown, ipcError: string | null): McpSelfCheckOutcome {
+  if (ipcError) return { ok: false, message: ipcError };
+  const reply = rpcResponse && typeof rpcResponse === "object" ? (rpcResponse as Record<string, unknown>) : null;
+  const rpcError = reply?.error as { message?: unknown } | undefined;
+  if (rpcError) {
+    return { ok: false, message: typeof rpcError.message === "string" ? rpcError.message : "MCP error" };
+  }
+  const tools = (reply?.result as { tools?: unknown } | undefined)?.tools;
+  if (Array.isArray(tools)) return { ok: true, toolCount: tools.length };
+  return { ok: false, message: "No answer from the built-in MCP server" };
+}

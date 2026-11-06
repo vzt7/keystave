@@ -662,40 +662,6 @@ export class KeystaveWorkbenchIpcClient {
   }
 
   /**
-   * IPC 12: `simulate_external_agent_trigger({ agent_name, action_kind })`
-   */
-  public async simulateExternalAgentTrigger(
-    agent_name: string,
-    action_kind: "upsert" | "invalidate" | "what_if",
-  ): Promise<WorkbenchHudSnapshot> {
-    if (this.invokeFn) {
-      await this.invokeFn("simulate_external_agent_trigger", { agent_name, action_kind });
-    }
-    const mutationId = `mut-ext-${Date.now()}`;
-    this.state = {
-      ...this.state,
-      recent_mutations: [
-        {
-          mutation_id: mutationId,
-          case_id: this.state.cases[0]?.case_id ?? "2025-w-partnership",
-          source_channel: `mcp:${agent_name}`,
-          created_at: new Date().toISOString(),
-          summary: `[${agent_name}] ${action_kind}`,
-        },
-        ...this.state.recent_mutations,
-      ],
-      latest_frame: {
-        ...this.state.latest_frame,
-        node_count:
-          action_kind === "invalidate"
-            ? this.state.latest_frame.node_count
-            : this.state.latest_frame.node_count + 1,
-      },
-    };
-    return this.state;
-  }
-
-  /**
    * IPC 13: `create_source_file({ source_id, title, content?, linked_case_id? })`
    */
   public async createSourceFile(

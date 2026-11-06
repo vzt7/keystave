@@ -11,9 +11,9 @@ use keystave_core::{
     rename_vault_theme, resolve_project_vault_root, resolve_vault_project_id,
     resolve_workspace_primary_root, sanitize_project_slug as sanitize_slug, save_vault_theme,
     themes_dir_signature, write_workspace_mcp_tray_config, BranchWhatIfRequest, CanvasThemeCatalog,
-    CanvasThemeDraft, CanvasThemeName, InvalidateRequest, McpCallOptions, McpPermission,
-    OverviewResponse, RouterSection, SceneLayout, StructurerRouter, UndoResponse,
-    UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension, DEFAULT_CANVAS_THEME_ID,
+    CanvasThemeDraft, CanvasThemeName, McpCallOptions, McpPermission, OverviewResponse,
+    RouterSection, SceneLayout, StructurerRouter, UndoResponse, UpsertCaseResponse,
+    UpsertNodeInput, Vault, ViewportDimension, DEFAULT_CANVAS_THEME_ID,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1422,80 +1422,6 @@ impl WorkbenchController {
                 self.renderer.camera.fly_to_position(pos);
             }
         }
-        self.snapshot_state()
-    }
-
-    /// IPC 15: Simulates or handles an inbound External Agent (`mcp:claude-code` / `mcp:cursor` / `mcp:codex-cli`)
-    /// tool call that mutates the Vault and triggers real-time Workbench focus & discussion sync.
-    pub fn simulate_external_agent_trigger(
-        &mut self,
-        agent_source: &str,
-        trigger_kind: &str,
-        case_id: Option<String>,
-        payload_text: Option<String>,
-    ) -> Result<WorkbenchHudSnapshot> {
-        let target_case = case_id.unwrap_or_else(|| self.implicit_target_case());
-
-        match trigger_kind {
-            "invalidate" => {
-                let candidate = self
-                    .current_scene
-                    .nodes
-                    .iter()
-                    .find(|n| {
-                        n.case_id == target_case
-                            && n.branch_id == "main"
-                            && n.status == "active"
-                            && (n.node_type == "note" || n.node_type == "idea")
-                    })
-                    .or_else(|| {
-                        self.current_scene.nodes.iter().find(|n| {
-                            n.case_id == target_case
-                                && n.branch_id == "main"
-                                && n.status == "active"
-                        })
-                    })
-                    .map(|n| format!("#{}", n.node_id.trim_start_matches('#')));
-
-                if let Some(target_node_id) = candidate {
-                    let _ = self.vault.invalidate(
-                        &InvalidateRequest {
-                            case_id: target_case.clone(),
-                            branch_id: "main".to_string(),
-                            target_node_id,
-                            falsified_by_node_id: None,
-                            invalidated_at: None,
-                        },
-                        agent_source,
-                    );
-                }
-            }
-            "what_if" => {
-                return self.create_what_if_branch(
-                    "ext-agent-plan",
-                    Some(target_case),
-                    None,
-                    "外部 Agent 反事实推演分支：分阶段对赌与里程碑验收",
-                    "外部 Agent (MCP) 推演假说：将一次性投入拆分为 2 周技术验证对赌条款",
-                    "外部 Agent 推演结论：即使合作方违约，最大风险敞口控制在 8% 以内",
-                );
-            }
-            _ => {
-                let dump_text = payload_text.unwrap_or_else(|| {
-                    "2026-06-30 外部 Agent 归档：@老张 完成跨案卷风控审计，决定将第三方共管条款纳入标准立项模板".to_string()
-                });
-                let upsert = self.vault.submit_natural_language_dump(
-                    &target_case,
-                    Some("External Agent MCP Stream".to_string()),
-                    &dump_text,
-                    &local_today(),
-                    agent_source,
-                )?;
-                self.active_file_path = upsert.file_path;
-            }
-        }
-
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
         self.snapshot_state()
     }
 

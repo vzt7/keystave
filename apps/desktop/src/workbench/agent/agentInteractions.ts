@@ -40,7 +40,7 @@ import {
 import { toggleAgentFocusMode } from "./agentPanel.ts";
 import { renderAgentActivity, renderAgentIntentHint, renderAgentPanel } from "./agentRender.ts";
 import { piAgentRuntime } from "./agentRuntime.ts";
-import { setAgentSubView, triggerSimulatedExternalAgent } from "./agentSkills.ts";
+import { setAgentSubView } from "./agentSkills.ts";
 import type { AgentPanelSubView } from "./agentTypes.ts";
 import { buildMcpClientSnippet, resolveMcpWorkspaceVaultPath } from "../tray/trayModel.ts";
 
@@ -616,11 +616,6 @@ export function initAgentPanelInteractions() {
         // Clipboard may be unavailable in headless environments
       }
       showToast(kind === "prompt" ? t("agent.copiedPrompt") : t("agent.copied"), kind === "prompt" ? "PROMPT" : "MCP");
-    };
-  });
-  document.querySelectorAll<HTMLElement>("[data-sim-ext]").forEach((btn) => {
-    btn.onclick = async () => {
-      await triggerSimulatedExternalAgent(btn.dataset.simExt ?? "claude_code");
     };
   });
   const permissionSel = document.getElementById("settings-agent-permission-select") as HTMLSelectElement | null;

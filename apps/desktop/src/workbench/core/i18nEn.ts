@@ -569,7 +569,7 @@ export const I18N_EN: Record<string, string> = {
   "tray.scopeAll": "All Projects (Default · Agent Chooses)",
   "tray.mcpCallsLabel": "MCP Calls",
   "tray.lastCallPrefix": "Last call: ",
-  "tray.testMcpCall": "Test External Agent Write",
+  "tray.testMcpCall": "Test MCP Connection",
   "tray.copyMcpCmd": "Copy MCP Config",
   "tray.undoLastWrite": "Undo Last MCP Write",
   "tray.openMcpSettings": "Open Settings...",
@@ -581,7 +581,8 @@ export const I18N_EN: Record<string, string> = {
   "tray.lwStdioLabel": "Built-in Headless MCP Command",
   "tray.enteredLightweightToast": "Released Desktop Window and switched to System Tray Lightweight MCP Mode",
   "tray.wokeWorkbenchToast": "Remounted and woke Full Desktop Workbench from System Tray",
-  "tray.mcpTestedToast": "Executed built-in Headless MCP write",
+  "tray.mcpCheckOkToast": "Built-in MCP answered · {count} tools (read-only check, nothing written)",
+  "tray.mcpCheckFailedToast": "Built-in MCP check failed",
   "settings.mcpBuiltinTitle": "Built-in Headless MCP & System Tray Lightweight Mode",
   "settings.mcpBuiltinDesc":
     "Desktop app displays a persistent OS system tray icon and embeds a Headless MCP server; switching to lightweight mode releases the entire Desktop window & WebView.",

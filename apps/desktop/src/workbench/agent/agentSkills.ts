@@ -686,15 +686,3 @@ export function detectExternalAgentMutationAndFollow() {
     }
   }
 }
-
-export async function triggerSimulatedExternalAgent(simKind: string) {
-  setSaveStatus(t("top.syncing"), "syncing");
-  const map: Record<string, { agent_name: string; action_kind: string }> = {
-    claude_code: { agent_name: "claude-code", action_kind: "upsert" },
-    cursor: { agent_name: "cursor", action_kind: "invalidate" },
-    codex: { agent_name: "codex-cli", action_kind: "what_if" },
-  };
-  const payload = map[simKind] ?? map.claude_code;
-  await callIpc("simulate_external_agent_trigger", payload);
-  setSaveStatus(t("top.synced"), "synced");
-}

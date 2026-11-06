@@ -363,6 +363,13 @@ impl GraphDb {
 
             CREATE INDEX IF NOT EXISTS idx_entities_lookup ON node_entities(entity_name, branch_id, event_time);
 
+            -- One row per principles file, so a file with no principle still records its hash.
+            CREATE TABLE IF NOT EXISTS principle_docs (
+                file_path TEXT PRIMARY KEY,
+                principles_set TEXT NOT NULL,
+                content_hash TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS principles (
                 id TEXT PRIMARY KEY,
                 principles_set TEXT NOT NULL,
@@ -613,6 +620,63 @@ impl GraphDb {
     }
 
     /// Synchronizes a parsed `principles/*.md` file into SQLite.
+    /// The file path of every indexed case and principles document (`cases/<id>.md`, `principles/<set>.md`).
+    pub fn indexed_document_paths(&self) -> Result<Vec<String>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT file_path FROM cases UNION SELECT file_path FROM principle_docs ORDER BY 1",
+        )?;
+        let paths = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(paths)
+    }
+
+    /// Drops the main-branch index rows of the document at `rel_file_path` (a case or a principles
+    /// file) once the file is gone. What-if steps live only in SQLite and stay. Returns whether the
+    /// document was indexed.
+    pub fn forget_document(&mut self, rel_file_path: &str) -> Result<bool> {
+        let tx = self.conn.transaction()?;
+        let case_id: Option<String> = tx
+            .query_row(
+                "SELECT case_id FROM cases WHERE file_path = ?1",
+                params![rel_file_path],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let principles_set: Option<String> = tx
+            .query_row(
+                "SELECT principles_set FROM principle_docs WHERE file_path = ?1",
+                params![rel_file_path],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(case_id) = &case_id {
+            tx.execute("DELETE FROM cases WHERE case_id = ?1", params![case_id])?;
+            for table in ["nodes", "edges", "node_entities", "nodes_fts"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE case_id = ?1 AND branch_id = ?2"),
+                    params![case_id, MAIN_BRANCH],
+                )?;
+            }
+        }
+        if let Some(set) = &principles_set {
+            for table in ["principles", "principle_docs"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE file_path = ?1"),
+                    params![rel_file_path],
+                )?;
+            }
+            for table in ["nodes", "nodes_fts"] {
+                tx.execute(
+                    &format!("DELETE FROM {table} WHERE case_id = ?1 AND branch_id = ?2"),
+                    params![set, MAIN_BRANCH],
+                )?;
+            }
+        }
+        tx.commit()?;
+        Ok(case_id.is_some() || principles_set.is_some())
+    }
+
     pub fn sync_principles_doc(
         &mut self,
         rel_file_path: &str,
@@ -622,7 +686,7 @@ impl GraphDb {
         let existing_hash: Option<String> = self
             .conn
             .query_row(
-                "SELECT content_hash FROM principles WHERE file_path = ?1 LIMIT 1",
+                "SELECT content_hash FROM principle_docs WHERE file_path = ?1",
                 params![rel_file_path],
                 |row| row.get(0),
             )
@@ -717,6 +781,10 @@ impl GraphDb {
             )?;
         }
 
+        tx.execute(
+            "INSERT OR REPLACE INTO principle_docs (file_path, principles_set, content_hash) VALUES (?1, ?2, ?3)",
+            params![rel_file_path, doc.frontmatter.principles_set, content_hash],
+        )?;
         tx.commit()?;
         Ok(true)
     }

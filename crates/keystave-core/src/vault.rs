@@ -594,8 +594,22 @@ impl Vault {
     }
 
     /// Synchronizes all `principles/*.md` and `cases/*.md` files in deterministic alphabetical order.
+    /// Re-indexes every changed `cases/*.md` / `principles/*.md` file (BLAKE3 hash against the index)
+    /// and forgets documents whose file is gone, e.g. deleted in another app. Returns how many case
+    /// and principles documents changed, deletions included.
     pub fn sync_all(&mut self) -> Result<(usize, usize)> {
-        let mut principles_synced = 0;
+        let (mut cases_forgotten, mut principles_forgotten) = (0usize, 0usize);
+        for rel_path in self.db.indexed_document_paths()? {
+            if !self.root.join(&rel_path).exists() && self.db.forget_document(&rel_path)? {
+                if rel_path.starts_with("principles/") {
+                    principles_forgotten += 1;
+                } else {
+                    cases_forgotten += 1;
+                }
+            }
+        }
+
+        let mut principles_synced = principles_forgotten;
         let principles_dir = self.root.join("principles");
         if principles_dir.exists() {
             let mut entries: Vec<PathBuf> = fs::read_dir(&principles_dir)?
@@ -610,7 +624,7 @@ impl Vault {
             }
         }
 
-        let mut cases_synced = 0;
+        let mut cases_synced = cases_forgotten;
         let cases_dir = self.root.join("cases");
         if cases_dir.exists() {
             let mut entries: Vec<PathBuf> = fs::read_dir(&cases_dir)?

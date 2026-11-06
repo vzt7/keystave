@@ -79,6 +79,11 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
         mcp_listener,
         ..
     } = options;
+    // Lives until `run` returns: edits made in other editors keep reaching the index.
+    let _vault_watcher = bridge
+        .watch_vault()
+        .map_err(|err| eprintln!("[keystave] vault watcher not started: {err:#}"))
+        .ok();
     let app = tauri::Builder::default()
         .manage(ShellState {
             bridge,

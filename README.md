@@ -38,7 +38,8 @@ Instead of burying reasoning inside ephemeral chat logs or overwriting past docs
   - **Built-in Causal Assistant (Optional BYOK)**: Connect OpenAI, Anthropic, or any OpenAI-compatible local/cloud endpoint (Ollama, LM Studio, etc.). API keys remain strictly in local `.keystave/config.toml` and stream through the native host proxy. The assistant can query the graph, read and edit documents, weave causal nodes, manage What-If branches, and navigate the canvas under four permission levels (`read_only`, `confirm_writes`, `confirm_risky`, `autonomous`).
 - **Local-First Sovereignty & Lightweight Tray Mode**:
   - Each project lives in an isolated Vault directory. Plain `.md` files are the single source of truth; `.keystave/graph.sqlite` is a derived cache that can be rebuilt from Markdown at any time via `keystave rebuild`.
-  - Close the workbench window or start with `--lightweight` to release the WebView and GPU renderer completely while staying resident in the OS system tray as a near-zero-memory background MCP server.
+  - Edit the Markdown in any editor or pull it with Git: the workbench re-indexes saved, new and deleted files within a couple of seconds.
+  - Close the workbench window or start with `--lightweight` to release the WebView and its canvas completely while staying resident in the OS system tray as a near-zero-memory background MCP server.
 
 ---
 

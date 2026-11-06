@@ -61,4 +61,4 @@ pub use vault::{
     UpsertCaseResponse, Vault, VaultConfigFile, VaultSection, AGENT_PERMISSION_LEVELS,
     DEFAULT_AGENT_PERMISSION,
 };
-pub use watcher::VaultWatcher;
+pub use watcher::{is_vault_document, VaultWatcher};

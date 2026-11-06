@@ -1,18 +1,35 @@
 use std::path::Path;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{bail, Context, Result};
-use keystave_core::{Vault, ViewportDimension};
+use keystave_core::{Vault, VaultWatcher, ViewportDimension};
 use keystave_renderer::WorkbenchController;
 use serde_json::{json, Value};
 
-/// Tauri v2 Host Bridge mounting `keystave-renderer` (`wgpu`) and bridging the 7 IPC commands
-/// between the React HTML HUD (`apps/desktop/src`) and `keystave-core`.
+/// Tauri v2 Host Bridge owning the `keystave-renderer` workbench controller and bridging the HUD's
+/// IPC commands (`apps/desktop/src`) to `keystave-core`.
 pub struct TauriHostBridge {
     controller: Mutex<WorkbenchController>,
 }
 
 impl TauriHostBridge {
+    /// Watches the workspace for Markdown edited outside Keystave and syncs each debounced batch
+    /// into the controller (`WorkbenchController::sync_external_changes`); the HUD's snapshot poll
+    /// then shows it. Keep the returned watcher alive for as long as edits should be picked up.
+    pub fn watch_vault(self: &Arc<Self>) -> Result<VaultWatcher> {
+        let root = self.with_controller(|wb| Ok(wb.primary_root.clone()))?;
+        let bridge = Arc::downgrade(self);
+        let watcher = VaultWatcher::start(&root, move |batch| {
+            let Some(bridge) = bridge.upgrade() else {
+                return;
+            };
+            if let Err(err) = bridge.with_controller(|wb| wb.sync_external_changes(&batch)) {
+                eprintln!("[keystave] syncing external edits failed: {err:#}");
+            }
+        })?;
+        Ok(watcher)
+    }
+
     pub fn open_or_init(vault_root: impl AsRef<Path>, width: u32, height: u32) -> Result<Self> {
         let root = vault_root.as_ref();
         let vault = if root.join(".keystave").exists() {
@@ -617,6 +634,41 @@ mod tests {
     fn sample_bridge(root: &std::path::Path) -> TauriHostBridge {
         drop(keystave_core::fixtures::init_with_w_partnership_sample(root).expect("sample vault"));
         TauriHostBridge::open_or_init(root, 1280, 720).expect("init bridge")
+    }
+
+    #[test]
+    fn a_case_saved_in_another_editor_reaches_the_snapshot() {
+        let tmp = TempDir::new().expect("tempdir");
+        let bridge = Arc::new(TauriHostBridge::open_or_init(tmp.path(), 640, 360).expect("bridge"));
+        let _watcher = bridge.watch_vault().expect("watch");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+
+        let root = bridge
+            .with_controller(|wb| Ok(wb.primary_root.clone()))
+            .expect("root");
+        std::fs::write(
+            root.join("cases/from-editor.md"),
+            "---\ncase_id: \"from-editor\"\ntitle: \"From editor\"\nmode: \"decision_os\"\n---\n\n- [fact] #ed-01 @2026-01-05 Saved in another editor\n",
+        )
+        .expect("write");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut seen = false;
+        while !seen && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            let snap = bridge
+                .dispatch_ipc_command("snapshot_state", json!({}))
+                .expect("snapshot");
+            seen = snap["scene"]["nodes"].as_array().is_some_and(|nodes| {
+                nodes
+                    .iter()
+                    .any(|n| n["node_id"] == "ed-01" || n["node_id"] == "#ed-01")
+            });
+        }
+        assert!(
+            seen,
+            "the watcher should sync the external edit into the scene"
+        );
     }
 
     /// Per-request `_meta` of an MCP 2026-07-28 client.

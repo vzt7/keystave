@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
@@ -1413,6 +1413,48 @@ impl WorkbenchController {
             }
         }
         self.snapshot_state()
+    }
+
+    /// Brings edits made outside Keystave (another editor, `git pull`, a file manager) into the
+    /// workbench. `paths` come from `keystave_core::VaultWatcher`; when one is a document of the
+    /// active project, re-indexes the project (`Vault::sync_all`, which also forgets deleted
+    /// documents), recomputes the scene, and moves off an open document that was deleted. Other
+    /// projects sync when they are switched to, and `sources/` notes are read from disk by every
+    /// snapshot. Returns whether the index changed; the HUD's 2 s snapshot poll shows it.
+    pub fn sync_external_changes(&mut self, paths: &[PathBuf]) -> Result<bool> {
+        let root = self.vault.root().to_path_buf();
+        let indexed_dirs = ["cases", "principles"];
+        let touches_active_index = paths.iter().any(|path| {
+            // The file may be gone; resolve its folder, which still exists for a deletion.
+            let resolved = path
+                .parent()
+                .and_then(|dir| fs::canonicalize(dir).ok())
+                .zip(path.file_name())
+                .map(|(dir, name)| dir.join(name))
+                .unwrap_or_else(|| path.clone());
+            resolved
+                .strip_prefix(&root)
+                .ok()
+                .and_then(|rel| rel.components().next())
+                .and_then(|first| first.as_os_str().to_str())
+                .is_some_and(|first| indexed_dirs.contains(&first))
+        });
+        if !touches_active_index {
+            return Ok(false);
+        }
+
+        let (cases, principles) = self.vault.sync_all()?;
+        if cases + principles == 0 {
+            return Ok(false);
+        }
+        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        if !root.join(&self.active_file_path).exists() {
+            self.active_file_path = list_markdown_files_in_vault(&self.vault)
+                .first()
+                .map(|f| f.rel_path.clone())
+                .unwrap_or_else(|| format!("cases/{INBOX_CASE_ID}.md"));
+        }
+        Ok(true)
     }
 
     /// Dual-End Live Growth Linkage (`<100ms`):

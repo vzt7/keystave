@@ -8003,7 +8003,15 @@ test("agent conversation bar and menu: one switcher, one new button, a body-leve
     "agent.conversationDeleteConfirm",
     "agent.conversationBusy",
     "agent.extractConversationTitle",
+    "agent.conversationSearch",
+    "agent.conversationSearchEmpty",
   ]) {
     assert.ok(I18N.zh[key] && I18N.en[key], `${key} in both languages`);
   }
+});
+
+test("assistant messages keep their flex gap: no inline display on the pi-* light elements", () => {
+  const src = readFileSync(new URL("./piWebUiComponents.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(src, /\.style\.display\s*=/, "an inline display would beat .ap-msg and remove the spacing");
+  assert.match(WORKBENCH_CSS, /\.ap-msg \{[^}]*display: flex;[^}]*gap: 10px;/);
 });

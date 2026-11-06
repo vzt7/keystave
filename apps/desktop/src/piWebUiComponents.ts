@@ -146,13 +146,10 @@ export function registerPiWebUiCustomElements(): void {
 
   const defineLightTag = (tagName: string) => {
     if (customElements.get(tagName)) return;
-    class PiLightElement extends HTMLElement {
-      connectedCallback() {
-        if (!this.style.display) {
-          this.style.display = "block";
-        }
-      }
-    }
+    // Display comes from agent.css only (`pi-* { display: block }`, `.ap-msg` flex column with
+    // its gap): an inline style here would beat `.ap-msg` and stack the reply, its cards and its
+    // follow-ups with no spacing.
+    class PiLightElement extends HTMLElement {}
     customElements.define(tagName, PiLightElement);
   };
 

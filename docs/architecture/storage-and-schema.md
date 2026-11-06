@@ -2,23 +2,26 @@
 
 ## 1. Multi-Project Vault Layout
 
-Each project occupies an isolated `<project_id>/` directory:
+Each project occupies an isolated directory. The workspace's **primary root** (the folder `keystave init` / `--vault` points at) is the first project, with id `proj-2025-venture` (`default` is accepted as an alias; `resolve_vault_project_id`, `resolve_project_vault_root` in [`mcp.rs`](../../crates/keystave-core/src/mcp.rs)). Every other project lives under the primary root at `.keystave/projects/<project_id>/` with the same layout:
 
 ```text
-<workspace-root>/<project_id>/
+<primary_root>/                  # Project `proj-2025-venture`; every project directory has this layout
 ├── .gitignore                   # Ignores .keystave/graph.sqlite*, .keystave/config.toml and .keystave/agent-sessions/
 ├── .keystave/
+│   ├── projects/<project_id>/   # Primary root only: the other projects (own .keystave/, sources/, cases/, principles/)
+│   ├── tray-config.json         # Primary root only: `mcp_project_scope`, `active_project_id`, tray display settings
+│   ├── project.json             # Project name, mode and description (`write_project_meta_json`)
 │   ├── config.toml              # Optional BYOK fallback (`enabled`, `provider`, `model`, `models[]`, `base_url`, `api_key`), `[mcp] http_token` (desktop MCP-over-HTTP bearer token), default mode, theme (`[vault] default_theme`, written by `set_visual_theme` in the primary root), viewport, `[agent] permission` (how far the built-in assistant may act without asking) and `[mcp] permission` (what external agents may write over MCP; both primary root only)
-│   ├── graph.sqlite             # Derived bi-temporal graph & FTS5 index (rebuildable via `ks rebuild`)
+│   ├── graph.sqlite             # Derived bi-temporal graph & FTS5 index (rebuildable via `keystave rebuild`)
 │   ├── agent-sessions/          # Built-in assistant transcripts, `<percent-encoded branch id>.jsonl` (`main.jsonl`, `what-if%2F<slug>.jsonl`); carries its own `.gitignore` (`*`)
-│   ├── modes/*.yml              # `decision_os.yml`, `narrative_engine.yml`, `adr_architect.yml`
+│   ├── modes/*.yml              # Written by `Vault::init`: `universal_core`, `self_mastery`, `decision_os`, `relationship_bond`, `kinship_chronicle`, `venture_decision`, `research_inquiry`, `knowledge_inquiry`, `narrative_engine`, `adr_architect` ([`domain-modes.md`](../modules/domain-modes.md))
 │   └── themes/*.yml             # Canvas themes, schema 1 (`docs/modules/canvas-themes.md` §4); read from the primary root only, created empty by `Vault::init`
 ├── sources/*.md                 # Tier 1: Free-form notes/transcripts (excluded from canvas, cited via @source)
 ├── cases/*.md                   # Tier 2: Structured bi-temporal causal cases (rendered on canvas)
 └── principles/*.md              # Tier 3: Cross-case principles, lore, or guidelines
 ```
 
-- **Assistant transcripts** (`apps/desktop/src-tauri/src/agent_sessions.rs`) are local app state, not vault knowledge: one pi transcript message per JSONL line, saved after every turn by `agent_session_save` (atomic temp-file rename, at most 8 MB; the webview keeps the last ~400 messages, without system messages or tool `details`) and read once per branch and run by `agent_session_load`. They never feed `graph.sqlite`, `ks rebuild` ignores them, and deleting the folder only forgets conversations. The folder's own `.gitignore` keeps them out of git even in vaults whose root `.gitignore` predates it.
+- **Assistant transcripts** (`apps/desktop/src-tauri/src/agent_sessions.rs`) are local app state, not vault knowledge: one pi transcript message per JSONL line, saved after every turn by `agent_session_save` (atomic temp-file rename, at most 8 MB; the webview keeps the last ~400 messages, without system messages or tool `details`) and read once per branch and run by `agent_session_load`. They never feed `graph.sqlite`, `keystave rebuild` ignores them, and deleting the folder only forgets conversations. The folder's own `.gitignore` keeps them out of git even in vaults whose root `.gitignore` predates it.
 - **Path contract**: UI displays `<active_project_id>/<rel_path>`; backend IPC (`rel_path`) accepts paths relative to the active project root (`cases/<slug>.md`, `sources/<slug>.md`, `principles/<slug>.md`).
 
 ---
@@ -55,6 +58,8 @@ summary: "Switched local recall index to SQLite FTS5 trigram after benchmark fal
    - `@<event_time>`: Token starting with a digit (ISO-8601 date/timestamp). When omitted on the node line, `AstNode::effective_event_time()` inherits a normalized ISO date (`YYYY-MM-DD` or `YYYY-MM`, extracted via `extract_date_from_section_heading` from `YYYY-MM-DD`, `YYYY/MM/DD`, `YYYY.MM.DD`, `YYYY-MM`, or `YYYY年M月(D日)?`) from the enclosing `## <heading>` section when indexing into SQLite (`nodes.event_time`, `node_entities.event_time`, and `recorded_at` fallback), without injecting `@date` tokens into the raw Markdown line (preserving 100% byte-exact round-trip). Priority: `explicit inline @date` > `enclosing ## YYYY-MM[-DD] section heading` > `None (Undated)`.
    - `@<entity_name>`: Token starting with a non-digit.
    - `(<modifier>, ...)`: Optional modifiers: `folded`, `recorded @YYYY-MM-DD`, `falsified @YYYY-MM-DD`, `stale`.
+     - `recorded @…` is the node's transaction time (`nodes.recorded_at`). Without it, indexing uses the effective event time, then `1970-01-01T00:00:00Z` (`sync_case_doc` in [`graph.rs`](../../crates/keystave-core/src/graph.rs)). Writes do not add it, so a node's transaction time equals its event time unless it is recorded explicitly; it is written only when it differs from `@<event_time>`.
+     - `falsified @…` is `nodes.invalidated_at`. `keystave_invalidate` without `invalidated_at` writes today's local date (`keystave_core::local_today()`), as do the other writes that name no date (Cmd+K capture, source extraction, what-if step, a new case's starter node).
 2. **2-space indented sub-items**:
    - Positive edges: `- <- causes: #id1, #id2`, `- <- supports: #id1`, `- <- depends_on: #id1`, `- -> links: #prin-001`
    - Negative edges: `- ! falsifies: #target1`, `- ! supersedes: #old1`
@@ -86,5 +91,5 @@ Connection pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys 
 ## 4. Sync & Undo Protocol
 
 1. **Write (`keystave_upsert` / `keystave_invalidate`)**: Save original `.md` to `mutation_log.previous_markdown`, weave AST into `.md` atomically, and update SQLite tables + 3D layout coordinates in a single `<5ms` transaction.
-2. **File Watcher**: Compute `BLAKE3` hash on external `.md` save and incrementally sync SQLite in `<5ms`.
+2. **External edits**: there is no resident file watcher (`VaultWatcher` in [`watcher.rs`](../../crates/keystave-core/src/watcher.rs) has no caller). `Vault::sync_all` compares each `cases/*.md` / `principles/*.md` file's `BLAKE3` hash with `cases.content_hash` and re-indexes only changed files. It runs before every MCP tool call (`keystave mcp`, `POST /api/mcp`, and the built-in assistant's `keystave_recall` / `keystave_overview` / `keystave_upsert` / `keystave_invalidate` through `agent_tool_call`), when `keystave mcp` or `keystave status` starts, when a vault opens without `graph.sqlite`, on project switch, and when the workbench wakes from lightweight mode. A file saved in another editor therefore reaches the canvas on the next of these, not on the HUD's 2 s snapshot poll.
 3. **Undo**: Restore latest `undone = 0` `previous_markdown` from `mutation_log` and re-sync SQLite.

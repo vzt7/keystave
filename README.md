@@ -23,7 +23,7 @@ Instead of burying reasoning inside ephemeral chat logs or overwriting past docs
   - **`cases/*.md` (Causal Graph)**: Structured bi-temporal nodes (`[fact]`, `[idea]`, `[note]`, `[decision]`, `[outcome]`), `@entity` trajectories, and polarized directed edges (`<- causes`, `<- supports`, `<- depends_on`, `-> links`, `! falsifies`, `! supersedes`).
   - **`principles/*.md` (Distilled Rules)**: Cross-case guidelines, architectural invariants, and domain lore automatically surfaced when recalling related cases.
 - **Bi-Temporal Non-Destructive Invalidation & Time-Travel**:
-  - Invalidating a past hypothesis or decision never deletes history. Keystave marks the node `falsified`, records `invalidated_at`, links the counter-evidence via a `--[FALSIFIES]->` edge, and automatically cascades `stale` status to downstream dependent conclusions.
+  - Invalidating a past hypothesis or decision never deletes history. Keystave marks the node `falsified`, records `invalidated_at` (today's date unless you give one), links the counter-evidence via a `--[FALSIFIES]->` edge, and automatically cascades `stale` status to downstream dependent conclusions.
   - Drag the bottom **Timeline Scrubber** to inspect the exact state of knowledge at any historical `as_of_time` snapshot.
 - **Counterfactual What-If Sandbox (`what-if/*`)**:
   - Fork any node into an isolated counterfactual branch stored strictly in SQLite without modifying mainline `.md` files.
@@ -82,7 +82,7 @@ summary: "Switched local recall index to SQLite FTS5 trigram after benchmarks fa
 Initialize a demo vault (optionally seeded with sample projects) and start the desktop app:
 
 ```bash
-# Initialize an empty vault
+# Initialize a vault (modes, config and a one-case starter sample)
 cargo run -p ks -- init ./demo-vault
 
 # (Optional) Seed sample projects to explore 2D/3D layouts and stale cascades
@@ -100,7 +100,9 @@ Desktop runtime modes:
 - **Lightweight Tray Mode (`--lightweight`)**: Starts resident in the OS system tray with no window or WebView mounted; wake the full workbench anytime from the tray menu.
 - **Headless HTTP Mode (`--headless-http`)**: Serves only the loopback HTTP MCP endpoint with no window or tray.
 
-### 2. Manage Vaults via CLI (`ks`)
+### 2. Manage Vaults via CLI (`keystave`)
+
+`ks` is the Cargo package; it builds the `keystave` binary (`cargo install --path crates/ks` puts it on your `PATH`).
 
 ```bash
 # Initialize a new vault
@@ -146,8 +148,8 @@ Keystave supports two MCP transports out of the box:
 keystave/
 ├── crates/
 │   ├── keystave-core/        # Headless Rust engine: Markdown AST, SQLite DAG/FTS5, 3D layout, modes, MCP
-│   ├── keystave-renderer/    # Native wgpu renderer and multi-project workbench state machine
-│   └── ks/                   # CLI and stdio MCP server binary (`init`, `status`, `rebuild`, `undo`, `mcp`)
+│   ├── keystave-renderer/    # Multi-project workbench state machine (+ offscreen wgpu renderer for the M3 gate)
+│   └── ks/                   # `keystave` CLI and stdio MCP server binary (`init`, `status`, `rebuild`, `undo`, `mcp`)
 ├── apps/
 │   └── desktop/              # Tauri v2 desktop workbench (TypeScript/React HUD + Rust host)
 └── scripts/

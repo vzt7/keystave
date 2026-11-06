@@ -8087,6 +8087,12 @@ test("composer: no divider above it, the feed fades out instead; the conversatio
     /\.ap-composer::before \{[^}]*bottom: 100%;[^}]*linear-gradient\(to top, var\(--bg-drawer\), transparent\);[^}]*pointer-events: none;/,
   );
   assert.match(WORKBENCH_CSS, /\.ap-conv-bar \{[^}]*padding: 6px 14px 6px 16px;/);
+  assert.match(
+    WORKBENCH_CSS,
+    /\.ap-conv-bar::after \{[^}]*top: 100%;[^}]*height: 20px;[^}]*linear-gradient\(to bottom, var\(--bg-drawer\), transparent\);[^}]*pointer-events: none;/,
+    "the feed fades out under the conversation bar as well",
+  );
+  assert.match(WORKBENCH_CSS, /\.ap-feed \{[^}]*padding: 20px 24px 24px;/, "the feed's top padding clears the fade");
 });
 
 test("composer: the first focus animates too (no auto height to transition from); the switcher shows a chats icon", () => {

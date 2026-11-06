@@ -1065,7 +1065,8 @@ pub fn mcp_tool_definitions() -> Value {
                             "properties": {
                                 "id": { "type": "string" },
                                 "node_type": { "type": "string", "description": "fact, note, idea, decision, outcome, canon, scene, etc." },
-                                "event_time": { "type": "string" },
+                                "event_time": { "type": "string", "description": "ISO-8601 date the event happened" },
+                                "recorded_at": { "type": "string", "description": "ISO-8601 date the vault learned it. Omit it: a new node is recorded today and a rewritten one keeps its first date. Set it only when importing notes that were known earlier" },
                                 "entities": { "type": "array", "items": { "type": "string" } },
                                 "is_folded": { "type": "boolean" },
                                 "content": { "type": "string" },

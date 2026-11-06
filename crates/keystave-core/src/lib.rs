@@ -1,3 +1,6 @@
+// `mcp_tool_definitions` is one `serde_json::json!` literal deeper than the default limit of 128.
+#![recursion_limit = "256"]
+
 pub mod ast;
 pub mod canvas_theme;
 pub mod clock;
@@ -25,7 +28,7 @@ pub use canvas_theme::{
     CanvasThemeDraft, CanvasThemeFx, CanvasThemeModuleParams, CanvasThemeModules, CanvasThemeName,
     CanvasThemeParam, CanvasThemeSource, ResolvedCanvasTheme, DEFAULT_CANVAS_THEME_ID,
 };
-pub use clock::local_today;
+pub use clock::{local_today, resolve_recorded_at};
 pub use error::{KeystaveError, Result};
 pub use graph::{
     BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint, GraphDb,

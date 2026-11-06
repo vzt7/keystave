@@ -5,6 +5,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
 use crate::ast::{normalize_node_id, AstNode, ParsedCaseDoc, ParsedPrinciplesDoc, UpsertNodeInput};
+use crate::clock::resolve_recorded_at;
 use crate::error::{KeystaveError, Result};
 use crate::mode::ModeSchema;
 
@@ -1392,7 +1393,9 @@ impl GraphDb {
         )?;
 
         let mut inserted_ids = Vec::new();
-        for (idx, input) in req.nodes.iter().cloned().enumerate() {
+        for (idx, mut input) in req.nodes.iter().cloned().enumerate() {
+            // Seed steps of a new branch are new nodes: recorded today unless the caller says.
+            input.recorded_at = resolve_recorded_at(input.recorded_at.take(), None);
             let (_, default_folded) = mode_schema.resolve_node_type(&input.node_type);
             let ast_node = input.into_ast_node(default_folded, None);
             inserted_ids.push(ast_node.id.clone());
@@ -1479,6 +1482,18 @@ impl GraphDb {
             clean_id = format!("w-{clean_id}");
         }
         input.id = clean_id.clone();
+
+        // Transaction time: a new step is recorded today, a rewritten one keeps its first date.
+        let existing_recorded: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT recorded_at FROM nodes WHERE branch_id = ?1 AND id = ?2",
+                params![branch_id, clean_id],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            .map(|rec| (rec != DETERMINISTIC_EPOCH).then_some(rec));
+        input.recorded_at = resolve_recorded_at(input.recorded_at.take(), existing_recorded);
 
         let existing_line: Option<i64> = self
             .conn

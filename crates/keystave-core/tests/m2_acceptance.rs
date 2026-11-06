@@ -575,7 +575,16 @@ fn test_m2_exit_gate_3_offline_ollama_and_three_builtin_modes() {
     assert_eq!(offline_res.upserted_node_ids.len(), 3);
 
     let offline_md = fs::read_to_string(tmp.path().join("cases/2026-offline-dump.md")).unwrap();
-    assert!(offline_md.contains("- [fact] #f-auto-01 @2026-10-15 @老张"));
-    assert!(offline_md.contains("- [idea] #i-auto-02 @2026-10-15 @老张 (folded)"));
-    assert!(offline_md.contains("- [decision] #d-auto-03 @2026-10-15 @老张"));
+    // The capture is about 2026-10-15 but written today, so each new node also carries today's
+    // transaction time (PIT-35).
+    let recorded = format!("recorded @{}", keystave_core::local_today());
+    assert!(offline_md.contains(&format!(
+        "- [fact] #f-auto-01 @2026-10-15 @老张 ({recorded})"
+    )));
+    assert!(offline_md.contains(&format!(
+        "- [idea] #i-auto-02 @2026-10-15 @老张 (folded, {recorded})"
+    )));
+    assert!(offline_md.contains(&format!(
+        "- [decision] #d-auto-03 @2026-10-15 @老张 ({recorded})"
+    )));
 }

@@ -10,7 +10,7 @@
 
 **Local-First Bi-Temporal Case Vault & Causal Memory for Agents, with a 2D / 2.5D / 3D Spatial Timeline Workbench.**
 
-Keystave turns long-running engineering decisions, root-cause investigations, and multi-thread narratives into plain local Markdown files backed by a `<5ms` derived SQLite causal graph (`WAL` + `FTS5`) and a 120fps interactive spatial canvas.
+Keystave turns long-running engineering decisions, root-cause investigations, and multi-thread narratives into plain local Markdown files backed by a `<5ms` derived SQLite causal graph (`WAL` + `FTS5`) and an interactive 2D / 3D spatial canvas.
 
 Instead of burying reasoning inside ephemeral chat logs or overwriting past docs when assumptions change, Keystave records **what was known**, **when it happened**, **why a decision was made**, and **what becomes stale when an earlier premise is falsified**—giving both humans and AI agents a durable, verifiable memory.
 
@@ -23,8 +23,9 @@ Instead of burying reasoning inside ephemeral chat logs or overwriting past docs
   - **`cases/*.md` (Causal Graph)**: Structured bi-temporal nodes (`[fact]`, `[idea]`, `[note]`, `[decision]`, `[outcome]`), `@entity` trajectories, and polarized directed edges (`<- causes`, `<- supports`, `<- depends_on`, `-> links`, `! falsifies`, `! supersedes`).
   - **`principles/*.md` (Distilled Rules)**: Cross-case guidelines, architectural invariants, and domain lore automatically surfaced when recalling related cases.
 - **Bi-Temporal Non-Destructive Invalidation & Time-Travel**:
+  - Every node carries two times: when it happened (`@<event_time>`) and when the vault learned it (`recorded @<date>`). Each write stamps the second: a new node is recorded today, a rewritten one keeps its first date.
   - Invalidating a past hypothesis or decision never deletes history. Keystave marks the node `falsified`, records `invalidated_at` (today's date unless you give one), links the counter-evidence via a `--[FALSIFIES]->` edge, and automatically cascades `stale` status to downstream dependent conclusions.
-  - Drag the bottom **Timeline Scrubber** to inspect the exact state of knowledge at any historical `as_of_time` snapshot.
+  - Drag the bottom **Timeline Scrubber** to inspect the state of knowledge at any historical `as_of_time` snapshot: a fact learned today about last January is not there in February. Hand-written nodes without `recorded @` count as known since they happened.
 - **Counterfactual What-If Sandbox (`what-if/*`)**:
   - Fork any node into an isolated counterfactual branch stored strictly in SQLite without modifying mainline `.md` files.
   - Simulate alternative decisions, inspect downstream `falsified` and `stale` blast radii in dedicated parallel swimlanes, compare multiple branches side by side, and either **Promote** a validated branch into mainline Markdown or **Discard** it.
@@ -69,6 +70,7 @@ summary: "Switched local recall index to SQLite FTS5 trigram after benchmarks fa
 ```
 
 - **Node syntax**: `- [<node_type>] #<node_id> [@<event_time>] [@<entity>...] [(<modifiers>)] <content>`
+- **Modifiers**: `folded`, `recorded @<date>` (when the vault learned it; written by Keystave when it differs from the event time), `falsified @<date>`, `stale`
 - **Positive edges**: `<- causes`, `<- supports`, `<- depends_on`, `-> links`
 - **Negative edges**: `! falsifies` (triggers non-destructive invalidation and downstream `stale` cascade), `! supersedes`
 - **Provenance**: `@source: sources/<file>.md#L<start>-L<end> "<optional label>"`

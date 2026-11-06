@@ -10,6 +10,7 @@ use crate::ast::{
     weave_invalidation_into_case_markdown, weave_upsert_into_case_markdown, AstNode, CaseMetaPatch,
     UpsertNodeInput,
 };
+use crate::clock::resolve_recorded_at;
 use crate::error::{KeystaveError, Result};
 use crate::graph::{
     BranchWhatIfRequest, BranchWhatIfResponse, GraphDb, InvalidateRequest, InvalidateResponse,
@@ -696,25 +697,39 @@ impl Vault {
         if let Some(raw) = previous_markdown.as_deref() {
             refuse_dropping_edges(raw, &req.nodes)?;
         }
+        let previous_doc = previous_markdown
+            .as_deref()
+            .and_then(|raw| parse_case_markdown(raw).ok());
 
         let mode_id = req
             .case_meta
             .as_ref()
             .and_then(|m| m.mode.clone())
-            .or_else(|| {
-                previous_markdown
-                    .as_deref()
-                    .and_then(|raw| parse_case_markdown(raw).ok().map(|d| d.frontmatter.mode))
-            })
+            .or_else(|| previous_doc.as_ref().map(|d| d.frontmatter.mode.clone()))
             .unwrap_or_else(|| self.config.vault.default_mode.clone());
 
         let mode_schema = self.get_mode_schema(&mode_id)?;
+
+        // Transaction time: a new node is recorded today, a rewritten one keeps its first date.
+        let previous_recorded: std::collections::HashMap<String, Option<String>> = previous_doc
+            .as_ref()
+            .map(|d| {
+                d.nodes
+                    .iter()
+                    .map(|n| (normalize_node_id(&n.id), n.recorded_at.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
 
         let ast_nodes: Vec<AstNode> = req
             .nodes
             .iter()
             .cloned()
-            .map(|input| {
+            .map(|mut input| {
+                let existing = previous_recorded
+                    .get(&normalize_node_id(&input.id))
+                    .cloned();
+                input.recorded_at = resolve_recorded_at(input.recorded_at.take(), existing);
                 let (_, default_folded) = mode_schema.resolve_node_type(&input.node_type);
                 input.into_ast_node(default_folded, req.section_heading.clone())
             })

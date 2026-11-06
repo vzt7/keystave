@@ -957,6 +957,11 @@ impl Vault {
         };
         let (resolved_case_id, _) =
             self.extract_what_if_counterfactual_nodes(&normalized_branch, case_id_filter)?;
+        if resolved_case_id.is_empty() {
+            return Err(KeystaveError::InvalidInput(format!(
+                "{normalized_branch} has no case to attach the step to; name a case_id"
+            )));
+        }
         let default_mode = self.config.vault.default_mode.clone();
         let mode_schema = self.get_mode_schema(&default_mode)?;
         self.db
@@ -1005,7 +1010,8 @@ impl Vault {
                         |r| r.get::<_, String>(0),
                     )
                 })
-                .unwrap_or_else(|_| "2025-w-partnership".to_string())
+                // No case anywhere: callers that need one refuse an empty id.
+                .unwrap_or_default()
         };
 
         let mut stmt = self.db.connection().prepare(
@@ -1172,7 +1178,7 @@ impl Vault {
                     .causes
                     .first()
                     .map(|c| c.trim_start_matches('#').to_string())
-                    .unwrap_or_else(|| "f-101".to_string()),
+                    .unwrap_or_default(),
                 case_id,
                 title: branch_id.trim_start_matches("what-if/").to_string(),
                 hypothesis: nodes[0].content.clone(),

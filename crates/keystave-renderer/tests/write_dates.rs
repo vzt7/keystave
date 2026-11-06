@@ -121,3 +121,64 @@ fn a_simulated_agent_invalidation_is_dated_today() {
         "simulated invalidation should be dated today:\n{md}"
     );
 }
+
+#[test]
+fn a_new_what_if_branch_seeds_steps_dated_today() {
+    let (tmp, mut wb) = workbench();
+    wb.create_what_if_branch(
+        "seed-dates",
+        Some(SAMPLE_CASE.to_string()),
+        Some("#d-401".to_string()),
+        "Seed dates",
+        "What if we had waited",
+        "Sign later",
+    )
+    .expect("branch");
+
+    let vault = Vault::open(tmp.path()).expect("reopen");
+    let conn = vault.db().connection();
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, event_time, recorded_at FROM nodes WHERE branch_id = 'what-if/seed-dates' AND (id LIKE 'w-hyp-%' OR id LIKE 'w-dec-%')",
+        )
+        .expect("prepare");
+    let rows: Vec<(String, String, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    assert_eq!(rows.len(), 2, "hypothesis and decision seeds: {rows:?}");
+    for (id, event_time, recorded_at) in rows {
+        assert_eq!(event_time, today(), "{id} event_time");
+        assert_eq!(recorded_at, today(), "{id} recorded_at");
+    }
+}
+
+#[test]
+fn a_new_project_starts_with_nodes_dated_today() {
+    let (tmp, mut wb) = workbench();
+    for (slug, mode) in [
+        ("p-universal", "universal_core"),
+        ("p-venture", "venture_decision"),
+        ("p-story", "narrative_engine"),
+    ] {
+        wb.create_project(slug, "Starter", mode, "starter dates")
+            .expect("create project");
+        let md = fs::read_to_string(
+            tmp.path()
+                .join(".keystave/projects")
+                .join(slug)
+                .join("cases/01-kickoff.md"),
+        )
+        .expect("read starter case");
+        assert!(
+            !md.contains("@2026-06-1"),
+            "{mode} starter keeps a fixed date:\n{md}"
+        );
+        assert_eq!(
+            md.matches(&format!("@{} ", today())).count(),
+            3,
+            "{mode} starter nodes should be dated today:\n{md}"
+        );
+    }
+}

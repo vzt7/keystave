@@ -1525,7 +1525,7 @@ impl GraphDb {
         tx.execute(
             r#"
             INSERT OR IGNORE INTO branches (branch_id, parent_branch_id, pivot_node_id, title, hypothesis, created_at)
-            VALUES (?1, 'main', '#f-101', ?2, '', ?3)
+            VALUES (?1, 'main', NULL, ?2, '', ?3)
             "#,
             params![
                 branch_id,
@@ -1704,7 +1704,7 @@ impl GraphDb {
             r#"
             SELECT b.branch_id,
                    b.parent_branch_id,
-                   COALESCE(b.pivot_node_id, '#f-101'),
+                   COALESCE(b.pivot_node_id, ''),
                    COALESCE((SELECT n.case_id FROM nodes n WHERE n.branch_id = b.branch_id LIMIT 1), ''),
                    b.title,
                    COALESCE(b.hypothesis, ''),

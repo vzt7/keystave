@@ -206,6 +206,10 @@ pub struct BuiltinMcpDispatchResult {
 /// Source channel of writes made by the built-in assistant; external agents write as `mcp:*`.
 pub const AGENT_CHANNEL: &str = "agent";
 /// A document read by the assistant is cut here (the request budget is smaller still).
+/// The case a GUI write lands in when its caller names none and the vault has no case yet. The
+/// write creates it; nothing ever falls back to the starter sample `2025-w-partnership`.
+const INBOX_CASE_ID: &str = "inbox-dump";
+
 const AGENT_READ_LIMIT_BYTES: usize = 200 * 1024;
 const AGENT_DIFF_PREVIEW_CHARS: usize = 400;
 
@@ -289,7 +293,7 @@ impl WorkbenchController {
         let default_file = list_markdown_files_in_vault(&vault)
             .first()
             .map(|f| f.rel_path.clone())
-            .unwrap_or_else(|| "cases/2025-w-partnership.md".to_string());
+            .unwrap_or_else(|| format!("cases/{INBOX_CASE_ID}.md"));
 
         let (persisted_scope, _, persisted_icon_mode, persisted_menu_status) =
             read_workspace_mcp_tray_config(&primary_root);
@@ -477,6 +481,32 @@ impl WorkbenchController {
         self.renderer.render_frame(&self.current_scene, 0.0)
     }
 
+    /// The case id of the document open in the editor, when it is a case.
+    fn open_case_id(&self) -> Option<String> {
+        self.active_file_path
+            .strip_prefix("cases/")
+            .and_then(|rel| Path::new(rel).file_stem())
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.is_empty())
+            .map(str::to_string)
+    }
+
+    /// The vault's first case, if it has any.
+    fn first_case_id(&self) -> Option<String> {
+        self.vault
+            .overview()
+            .ok()
+            .and_then(|ov| ov.cases.first().map(|c| c.case_id.clone()))
+    }
+
+    /// The case a write targets when its caller names none: the open case, else the vault's
+    /// first case, else [`INBOX_CASE_ID`] (which the write creates).
+    fn implicit_target_case(&self) -> String {
+        self.open_case_id()
+            .or_else(|| self.first_case_id())
+            .unwrap_or_else(|| INBOX_CASE_ID.to_string())
+    }
+
     /// IPC 6: `submit_cmd_k_dump({ case_id?: string, raw_text: string })`
     pub fn submit_cmd_k_dump(
         &mut self,
@@ -484,21 +514,7 @@ impl WorkbenchController {
         raw_text: &str,
     ) -> Result<CmdKDumpResult> {
         let start = Instant::now();
-        let target_case = case_id.unwrap_or_else(|| {
-            if self.active_file_path.starts_with("cases/") {
-                Path::new(&self.active_file_path)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("2025-w-partnership")
-                    .to_string()
-            } else {
-                self.vault
-                    .overview()
-                    .ok()
-                    .and_then(|ov| ov.cases.first().map(|c| c.case_id.clone()))
-                    .unwrap_or_else(|| "inbox-dump".to_string())
-            }
-        });
+        let target_case = case_id.unwrap_or_else(|| self.implicit_target_case());
 
         let upsert = self.vault.submit_natural_language_dump(
             &target_case,
@@ -878,30 +894,32 @@ impl WorkbenchController {
         // Seed a mode-matched initial Case if no custom case exists
         let starter_case = target_root.join("cases").join("01-kickoff.md");
         if !starter_case.exists() {
+            // Dated the day the project is created (PIT-35), not a fixed calendar day.
+            let today = local_today();
             let md = match valid_mode {
                 "universal_core" => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 万象事件脉络\"\nmode: {valid_mode}\ntrack: Universal-Life\ntags: [universal, life]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 万象事件脉络\n\n## 核心事件与因果复盘\n- [记录] #f-101 @2026-06-17 @自己 记录真实发生的客观事件、见闻或关键节点\n  -> links: #prin-001\n- [剖析] #n-102 @2026-06-18 @自己 归因剖析：梳理事件背后的深层原因与脉络连接\n  <- causes: #f-101\n- [定夺] #d-103 @2026-06-19 @自己 关键定夺：明确下一步行动方向并沉淀个人经验准则\n  <- causes: #n-102\n"
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 万象事件脉络\"\nmode: {valid_mode}\ntrack: Universal-Life\ntags: [universal, life]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 万象事件脉络\n\n## 核心事件与因果复盘\n- [记录] #f-101 @{today} @自己 记录真实发生的客观事件、见闻或关键节点\n  -> links: #prin-001\n- [剖析] #n-102 @{today} @自己 归因剖析：梳理事件背后的深层原因与脉络连接\n  <- causes: #f-101\n- [定夺] #d-103 @{today} @自己 关键定夺：明确下一步行动方向并沉淀个人经验准则\n  <- causes: #n-102\n"
                 ),
                 "relationship_bond" => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 观人于微与关系经营\"\nmode: {valid_mode}\ntrack: Trust-Network\ntags: [relationship, trust]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 观人于微与关系经营\n\n## 言行细节与交往分寸\n- [言行] #f-101 @2026-06-17 @关键人物 记录对方在具体事项中的言行表现与履约细节\n  -> links: #prin-001\n- [底色] #n-102 @2026-06-18 @关键人物 品性底色：从言行细节洞察其真实诉求与性格边界\n  <- causes: #f-101\n- [分寸] #d-103 @2026-06-19 @关键人物 交往分寸：明确双方后续合作的信任边界与默契准则\n  <- causes: #n-102\n"
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 观人于微与关系经营\"\nmode: {valid_mode}\ntrack: Trust-Network\ntags: [relationship, trust]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 观人于微与关系经营\n\n## 言行细节与交往分寸\n- [言行] #f-101 @{today} @关键人物 记录对方在具体事项中的言行表现与履约细节\n  -> links: #prin-001\n- [底色] #n-102 @{today} @关键人物 品性底色：从言行细节洞察其真实诉求与性格边界\n  <- causes: #f-101\n- [分寸] #d-103 @{today} @关键人物 交往分寸：明确双方后续合作的信任边界与默契准则\n  <- causes: #n-102\n"
                 ),
                 "kinship_chronicle" => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 家族口述与岁月立传\"\nmode: {valid_mode}\ntrack: Kinship-Lineage\ntags: [family, heritage]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 家族口述与岁月立传\n\n## 长辈口述与世系考证\n- [口述] #f-101 @2026-06-17 @长辈 记录长辈亲口讲述的家族旧事与老物件史料\n  -> links: #prin-001\n- [渊源] #n-102 @2026-06-18 @长辈 世系渊源：梳理家族迁徙脉络与人物关系来龙去脉\n  <- causes: #f-101\n- [考证] #d-103 @2026-06-19 @长辈 史实考证：交叉印证后确认家族关键历史转折点\n  <- causes: #n-102\n"
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 家族口述与岁月立传\"\nmode: {valid_mode}\ntrack: Kinship-Lineage\ntags: [family, heritage]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 家族口述与岁月立传\n\n## 长辈口述与世系考证\n- [口述] #f-101 @{today} @长辈 记录长辈亲口讲述的家族旧事与老物件史料\n  -> links: #prin-001\n- [渊源] #n-102 @{today} @长辈 世系渊源：梳理家族迁徙脉络与人物关系来龙去脉\n  <- causes: #f-101\n- [考证] #d-103 @{today} @长辈 史实考证：交叉印证后确认家族关键历史转折点\n  <- causes: #n-102\n"
                 ),
                 "venture_decision" => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 筹划博弈与操盘推演\"\nmode: {valid_mode}\ntrack: Venture-Strategy\ntags: [venture, strategy]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 筹划博弈与操盘推演\n\n## 局势筹码与下注拍板\n- [局势] #f-101 @2026-06-17 @核心项目 盘点当前市场客观信号、对手方动态与自身筹码\n  -> links: #prin-001\n- [推演] #n-102 @2026-06-18 @核心项目 博弈推演：测算潜在赔率胜率与各方核心利益诉求\n  <- causes: #f-101\n- [拍板] #d-103 @2026-06-19 @核心项目 关键拍板：敲定资源投入上限与明确止损红线\n  <- causes: #n-102\n"
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 筹划博弈与操盘推演\"\nmode: {valid_mode}\ntrack: Venture-Strategy\ntags: [venture, strategy]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 筹划博弈与操盘推演\n\n## 局势筹码与下注拍板\n- [局势] #f-101 @{today} @核心项目 盘点当前市场客观信号、对手方动态与自身筹码\n  -> links: #prin-001\n- [推演] #n-102 @{today} @核心项目 博弈推演：测算潜在赔率胜率与各方核心利益诉求\n  <- causes: #f-101\n- [拍板] #d-103 @{today} @核心项目 关键拍板：敲定资源投入上限与明确止损红线\n  <- causes: #n-102\n"
                 ),
                 "research_inquiry" => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 抽丝剥茧与深度求真\"\nmode: {valid_mode}\ntrack: Deep-Probe\ntags: [investigation, truth]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 抽丝剥茧与深度求真\n\n## 一手线索与交叉验证\n- [线索] #f-101 @2026-06-17 @核心主体 汇总一手访谈、实测数据与客观反常现象\n  -> links: #prin-001\n- [推论] #n-102 @2026-06-18 @核心主体 因果推论：顺着一手线索推导背后的真实运行机制\n  <- causes: #f-101\n- [定论] #d-103 @2026-06-19 @核心主体 核实定论：排除伪命题干扰后得出经得起检验的结论\n  <- causes: #n-102\n"
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 抽丝剥茧与深度求真\"\nmode: {valid_mode}\ntrack: Deep-Probe\ntags: [investigation, truth]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 抽丝剥茧与深度求真\n\n## 一手线索与交叉验证\n- [线索] #f-101 @{today} @核心主体 汇总一手访谈、实测数据与客观反常现象\n  -> links: #prin-001\n- [推论] #n-102 @{today} @核心主体 因果推论：顺着一手线索推导背后的真实运行机制\n  <- causes: #f-101\n- [定论] #d-103 @{today} @核心主体 核实定论：排除伪命题干扰后得出经得起检验的结论\n  <- causes: #n-102\n"
                 ),
                 "knowledge_inquiry" => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 阅读与思辨札记\"\nmode: {valid_mode}\ntrack: Inquiry-Stream\ntags: [reading, philosophy]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 阅读与思辨札记\n\n## 原典摘录与认知迭代\n- [摘录] #f-101 @2026-06-17 @核心命题 记录触动思考的原典段落或现实见闻\n  -> links: #prin-001\n- [思辨] #n-102 @2026-06-18 @核心命题 跨书联结：将书中洞见与过往经验对照印证\n  <- causes: #f-101\n- [新解] #d-103 @2026-06-19 @核心命题 认知更新：修正旧有偏见并沉淀阶段性定论\n  <- causes: #n-102\n"
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 阅读与思辨札记\"\nmode: {valid_mode}\ntrack: Inquiry-Stream\ntags: [reading, philosophy]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 阅读与思辨札记\n\n## 原典摘录与认知迭代\n- [摘录] #f-101 @{today} @核心命题 记录触动思考的原典段落或现实见闻\n  -> links: #prin-001\n- [思辨] #n-102 @{today} @核心命题 跨书联结：将书中洞见与过往经验对照印证\n  <- causes: #f-101\n- [新解] #d-103 @{today} @核心命题 认知更新：修正旧有偏见并沉淀阶段性定论\n  <- causes: #n-102\n"
                 ),
                 "narrative_engine" => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 序章与命运脉络\"\nmode: {valid_mode}\ntrack: Main-Storyline\ntags: [story, worldbuilding]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 序章与命运脉络\n\n## 时代背景与暗线铺陈\n- [设定] #f-101 @2026-06-17 @主角 确立故事开篇的时代背景与核心人物处境\n  -> links: #prin-001\n- [伏笔] #n-102 @2026-06-18 @主角 埋下影响后续命运走向的关键悬念与暗线\n  <- causes: #f-101\n- [名场面] #d-103 @2026-06-19 @主角 第一幕高潮：主角做出无法回头的宿命抉择\n  <- causes: #n-102\n"
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 序章与命运脉络\"\nmode: {valid_mode}\ntrack: Main-Storyline\ntags: [story, worldbuilding]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 序章与命运脉络\n\n## 时代背景与暗线铺陈\n- [设定] #f-101 @{today} @主角 确立故事开篇的时代背景与核心人物处境\n  -> links: #prin-001\n- [伏笔] #n-102 @{today} @主角 埋下影响后续命运走向的关键悬念与暗线\n  <- causes: #f-101\n- [名场面] #d-103 @{today} @主角 第一幕高潮：主角做出无法回头的宿命抉择\n  <- causes: #n-102\n"
                 ),
                 _ => format!(
-                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 知行破局与心智重塑\"\nmode: {valid_mode}\ntrack: Self-Mastery\ntags: [mastery, growth]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 知行破局与心智重塑\n\n## 痛点盲区与破局验证\n- [痛点] #f-101 @2026-06-17 @核心习惯 捕捉反复出现的行为卡点或情绪失控触发场景\n  -> links: #prin-001\n- [盲区] #n-102 @2026-06-18 @核心习惯 认知盲区：剖析逃避行为背后的底层恐惧与惯性假设\n  <- causes: #f-101\n- [验证] #d-103 @2026-06-19 @核心习惯 最小验证：执行微习惯破局实验并记录真实正反馈\n  <- causes: #n-102\n"
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 知行破局与心智重塑\"\nmode: {valid_mode}\ntrack: Self-Mastery\ntags: [mastery, growth]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 知行破局与心智重塑\n\n## 痛点盲区与破局验证\n- [痛点] #f-101 @{today} @核心习惯 捕捉反复出现的行为卡点或情绪失控触发场景\n  -> links: #prin-001\n- [盲区] #n-102 @{today} @核心习惯 认知盲区：剖析逃避行为背后的底层恐惧与惯性假设\n  <- causes: #f-101\n- [验证] #d-103 @{today} @核心习惯 最小验证：执行微习惯破局实验并记录真实正反馈\n  <- causes: #n-102\n"
                 ),
             };
             fs::write(&starter_case, md.as_bytes())?;
@@ -944,11 +962,7 @@ impl WorkbenchController {
             tags
         };
         let derived_list = if derived_from.is_empty() {
-            self.vault
-                .overview()
-                .ok()
-                .and_then(|ov| ov.cases.first().map(|c| vec![c.case_id.clone()]))
-                .unwrap_or_else(|| vec!["2025-w-partnership".to_string()])
+            self.first_case_id().into_iter().collect()
         } else {
             derived_from
         };
@@ -1009,35 +1023,22 @@ impl WorkbenchController {
             format!("what-if/{slug}")
         };
 
-        let target_case = case_id.unwrap_or_else(|| {
-            if self.active_file_path.starts_with("cases/") {
-                Path::new(&self.active_file_path)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("2025-w-partnership")
-                    .to_string()
-            } else {
-                self.vault
-                    .overview()
-                    .ok()
-                    .and_then(|ov| ov.cases.first().map(|c| c.case_id.clone()))
-                    .unwrap_or_else(|| "2025-w-partnership".to_string())
-            }
-        });
+        let target_case = case_id.unwrap_or_else(|| self.implicit_target_case());
 
-        let pivot = pivot_node_id.unwrap_or_else(|| {
-            self.current_scene
-                .nodes
-                .iter()
-                .find(|n| n.case_id == target_case && n.branch_id == "main")
-                .map(|n| format!("#{}", n.node_id.trim_start_matches('#')))
-                .unwrap_or_else(|| "#f-101".to_string())
-        });
-        let pivot_formatted = if pivot.starts_with('#') {
-            pivot
-        } else {
-            format!("#{pivot}")
-        };
+        // The node the branch forks from: the caller's, else the case's first mainline node. A
+        // case without nodes has no pivot, and the hypothesis then hangs off nothing.
+        let pivot: Option<String> = pivot_node_id
+            .map(|p| p.trim().trim_start_matches('#').to_string())
+            .filter(|p| !p.is_empty())
+            .or_else(|| {
+                self.current_scene
+                    .nodes
+                    .iter()
+                    .find(|n| n.case_id == target_case && n.branch_id == "main")
+                    .map(|n| n.node_id.trim_start_matches('#').to_string())
+            })
+            .map(|p| format!("#{p}"));
+        let today = local_today();
 
         let suffix = self
             .current_scene
@@ -1052,7 +1053,7 @@ impl WorkbenchController {
         let _ = self.vault.branch_what_if(&BranchWhatIfRequest {
             branch_id: branch_id.clone(),
             parent_branch_id: "main".to_string(),
-            pivot_node_id: pivot_formatted.clone(),
+            pivot_node_id: pivot.clone().unwrap_or_default(),
             case_id: target_case,
             title: title.to_string(),
             hypothesis: hypothesis.to_string(),
@@ -1060,16 +1061,16 @@ impl WorkbenchController {
                 UpsertNodeInput {
                     id: note_id.clone(),
                     node_type: "note".to_string(),
-                    event_time: Some("2026-06-20".to_string()),
+                    event_time: Some(today.clone()),
                     entities: vec![],
                     is_folded: Some(false),
-                    recorded_at: Some("2026-06-20".to_string()),
+                    recorded_at: None,
                     invalidated_at: None,
                     content: hypothesis.to_string(),
-                    causes: vec![pivot_formatted],
+                    causes: pivot.into_iter().collect(),
                     supports: vec![],
                     depends_on: vec![],
-                    links: vec!["#prin-001".to_string()],
+                    links: vec![],
                     falsifies: vec![],
                     supersedes: vec![],
                     sources: vec![],
@@ -1077,10 +1078,10 @@ impl WorkbenchController {
                 UpsertNodeInput {
                     id: dec_id,
                     node_type: "decision".to_string(),
-                    event_time: Some("2026-06-25".to_string()),
+                    event_time: Some(today),
                     entities: vec![],
                     is_folded: Some(false),
-                    recorded_at: Some("2026-06-25".to_string()),
+                    recorded_at: None,
                     invalidated_at: None,
                     content: decision_content.to_string(),
                     causes: vec![format!("#{note_id}")],
@@ -1120,17 +1121,7 @@ impl WorkbenchController {
                     .find(|n| n.branch_id == normalized_branch)
                     .map(|n| n.case_id.clone())
             })
-            .unwrap_or_else(|| {
-                if self.active_file_path.starts_with("cases/") {
-                    Path::new(&self.active_file_path)
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("2025-w-partnership")
-                        .to_string()
-                } else {
-                    "2025-w-partnership".to_string()
-                }
-            });
+            .unwrap_or_else(|| self.implicit_target_case());
 
         let upsert = self.vault.promote_what_if_branch(
             &normalized_branch,
@@ -1242,10 +1233,11 @@ impl WorkbenchController {
             } else {
                 node_type.trim().to_string()
             },
-            event_time: Some(ts.clone()),
+            event_time: Some(ts),
             entities: vec![],
             is_folded: Some(false),
-            recorded_at: Some(ts),
+            // keystave-core records a new step today and keeps a rewritten step's first date.
+            recorded_at: None,
             invalidated_at: None,
             content: content.trim().to_string(),
             causes,
@@ -1295,25 +1287,19 @@ impl WorkbenchController {
     ) -> Result<WorkbenchHudSnapshot> {
         let slug = sanitize_slug(source_id, "source-note");
         let rel_path = format!("sources/{slug}.md");
-        let target_case = linked_case_id.unwrap_or_else(|| {
-            if self.active_file_path.starts_with("cases/") {
-                Path::new(&self.active_file_path)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("2025-w-partnership")
-                    .to_string()
-            } else {
-                self.vault
-                    .overview()
-                    .ok()
-                    .and_then(|ov| ov.cases.first().map(|c| c.case_id.clone()))
-                    .unwrap_or_else(|| "2025-w-partnership".to_string())
-            }
-        });
+        // Link the note to a case only when one exists; a vault without cases links none.
+        let linked_case = linked_case_id
+            .filter(|c| !c.trim().is_empty())
+            .or_else(|| self.open_case_id())
+            .or_else(|| self.first_case_id());
 
         let body = content.filter(|c| !c.trim().is_empty()).unwrap_or_else(|| {
+            let link_line = linked_case
+                .map(|case| format!("> 关联卷宗：`cases/{case}.md`\n"))
+                .unwrap_or_default();
+            let today = local_today();
             format!(
-                "# {title}\n\n> 类型：自由随写 / 原始事实来源（未提炼手稿）\n> 关联卷宗：`cases/{target_case}.md`\n\n## 原始记录与随笔\n- 2026-06-28 在此自由记录会议原话、调研摘录、脑暴草稿或 Agent 讨论纪要。\n- 核心事实与结论可通过右上角「✦ 提炼入卷」一键萃取为结构化卷宗节点并自动挂载 `@source` 溯源锚点。\n"
+                "# {title}\n\n> 类型：自由随写 / 原始事实来源（未提炼手稿）\n{link_line}\n## 原始记录与随笔\n- {today} 在此自由记录会议原话、调研摘录、脑暴草稿或 Agent 讨论纪要。\n- 核心事实与结论可通过来源顶栏的「提炼为节点」萃取为结构化卷宗节点，并自动挂载 `@source` 溯源锚点。\n"
             )
         });
 
@@ -1375,21 +1361,7 @@ impl WorkbenchController {
         let target_case = case_id
             .filter(|s| !s.trim().is_empty())
             .or(inferred_case_from_source)
-            .unwrap_or_else(|| {
-                if self.active_file_path.starts_with("cases/") {
-                    Path::new(&self.active_file_path)
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("2025-w-partnership")
-                        .to_string()
-                } else {
-                    self.vault
-                        .overview()
-                        .ok()
-                        .and_then(|ov| ov.cases.first().map(|c| c.case_id.clone()))
-                        .unwrap_or_else(|| "2025-w-partnership".to_string())
-                }
-            });
+            .unwrap_or_else(|| self.implicit_target_case());
 
         let excerpt_text = raw_excerpt
             .filter(|s| !s.trim().is_empty())
@@ -1462,21 +1434,7 @@ impl WorkbenchController {
         case_id: Option<String>,
         payload_text: Option<String>,
     ) -> Result<WorkbenchHudSnapshot> {
-        let target_case = case_id.unwrap_or_else(|| {
-            if self.active_file_path.starts_with("cases/") {
-                Path::new(&self.active_file_path)
-                    .file_stem()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("2025-w-partnership")
-                    .to_string()
-            } else {
-                self.vault
-                    .overview()
-                    .ok()
-                    .and_then(|ov| ov.cases.first().map(|c| c.case_id.clone()))
-                    .unwrap_or_else(|| "2025-w-partnership".to_string())
-            }
-        });
+        let target_case = case_id.unwrap_or_else(|| self.implicit_target_case());
 
         match trigger_kind {
             "invalidate" => {

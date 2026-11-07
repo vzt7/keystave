@@ -2,7 +2,7 @@
 
 | Item | Value |
 | :--- | :--- |
-| Status | Reviewed spec, **not implemented yet** (code changes start only when scheduled) |
+| Status | P0 (stress generator, profiler, perf HUD, scenarios, [baseline report](perf-reports/2026-11-07-baseline.md)) done; P1 in progress |
 | Scope | `apps/desktop/src/workbench/canvas/**`, [`sdfStudioRenderer.ts`](../../apps/desktop/src/sdfStudioRenderer.ts), `apps/desktop/src/workbench/layout/**`, the snapshot channel ([`ipc.ts`](../../apps/desktop/src/workbench/core/ipc.ts), [`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts), `WorkbenchController::snapshot_state` in [`workbench.rs`](../../crates/keystave-renderer/src/workbench.rs)) |
 | Tasks | [`canvas-performance-tasks.md`](canvas-performance-tasks.md) |
 

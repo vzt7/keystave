@@ -39,3 +39,10 @@ Notes:
   (`#layout-*` / branch selector) or the MCP `keystave_branch_what_if` tool if you need branch data.
 - `Vault::init` writes only a tutorial case (`cases/getting-started.md`) into the primary root, and
   nothing into these projects; a fresh mock project contains only the fixture content above.
+- For large-scale canvas performance benchmarks (`stress-1k`, `stress-3k`, `stress-10k`), use
+  [`scripts/gen-stress-project.py`](../gen-stress-project.py), which generates deterministic stress
+  projects directly into `<vault>/.keystave/projects/<project_id>/` without committing them:
+  ```bash
+  python3 scripts/gen-stress-project.py --vault ./demo-vault --preset stress-3k --force
+  python3 scripts/gen-stress-project.py --self-check
+  ```

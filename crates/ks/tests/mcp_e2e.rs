@@ -382,3 +382,98 @@ fn test_mcp_multi_project_discovery_switching_and_cross_project_recall() {
         .iter()
         .any(|pt| pt["project_id"] != "proj-supply-chain"));
 }
+
+#[test]
+fn test_gen_stress_project_200_nodes_rebuild_and_determinism() {
+    let tmp = TempDir::new().unwrap();
+    let vault_path = tmp.path();
+    let ks_bin = env!("CARGO_BIN_EXE_keystave");
+
+    let init_out = Command::new(ks_bin)
+        .arg("init")
+        .arg(vault_path)
+        .output()
+        .expect("Failed to execute ks init");
+    assert!(init_out.status.success());
+
+    let repo_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .parent()
+        .unwrap();
+    let script_path = repo_root.join("scripts/gen-stress-project.py");
+
+    let gen1 = Command::new("python3")
+        .arg(&script_path)
+        .arg("--vault")
+        .arg(vault_path)
+        .arg("--nodes")
+        .arg("200")
+        .arg("--edges")
+        .arg("400")
+        .arg("--cases")
+        .arg("6")
+        .arg("--seed")
+        .arg("42")
+        .arg("--project-id")
+        .arg("proj-stress-smoke")
+        .arg("--force")
+        .output()
+        .expect("Failed to execute gen-stress-project.py");
+    assert!(
+        gen1.status.success(),
+        "gen-stress-project failed: {}",
+        String::from_utf8_lossy(&gen1.stderr)
+    );
+
+    let proj_dir = vault_path.join(".keystave/projects/proj-stress-smoke");
+    let first_case = std::fs::read_to_string(proj_dir.join("cases/stress-case-001.md")).unwrap();
+
+    // Run a second time with the same seed and verify identical output
+    let gen2 = Command::new("python3")
+        .arg(&script_path)
+        .arg("--vault")
+        .arg(vault_path)
+        .arg("--nodes")
+        .arg("200")
+        .arg("--edges")
+        .arg("400")
+        .arg("--cases")
+        .arg("6")
+        .arg("--seed")
+        .arg("42")
+        .arg("--project-id")
+        .arg("proj-stress-smoke")
+        .arg("--force")
+        .output()
+        .expect("Failed to execute gen-stress-project.py second run");
+    assert!(gen2.status.success());
+    let second_case = std::fs::read_to_string(proj_dir.join("cases/stress-case-001.md")).unwrap();
+    assert_eq!(first_case, second_case);
+
+    // Cold rebuild and verify counts via `ks status`
+    let rebuild_out = Command::new(ks_bin)
+        .arg("rebuild")
+        .arg("--vault")
+        .arg(&proj_dir)
+        .output()
+        .expect("Failed to execute ks rebuild");
+    assert!(rebuild_out.status.success());
+
+    let status_out = Command::new(ks_bin)
+        .arg("status")
+        .arg("--vault")
+        .arg(&proj_dir)
+        .output()
+        .expect("Failed to execute ks status");
+    assert!(status_out.status.success());
+    let ov: Value = serde_json::from_slice(&status_out.stdout).unwrap();
+    let total_nodes = ov["active_nodes"].as_u64().unwrap()
+        + ov["falsified_nodes"].as_u64().unwrap()
+        + ov["stale_nodes"].as_u64().unwrap();
+    assert_eq!(total_nodes, 200);
+    assert_eq!(ov["total_edges"].as_u64().unwrap(), 400);
+    assert_eq!(ov["total_cases"].as_u64().unwrap(), 6);
+    assert_eq!(ov["falsified_nodes"].as_u64().unwrap(), 4);
+    assert!(ov["stale_nodes"].as_u64().unwrap() >= 4);
+}

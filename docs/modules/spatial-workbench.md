@@ -1,6 +1,6 @@
 # Module: Spatial Workbench & HUD
 
-> For IPC payloads, see [`docs/architecture/protocols-and-ipc.md`](../architecture/protocols-and-ipc.md). For motion curves and custom selects, see [`docs/design/motion-and-interactions.md`](../design/motion-and-interactions.md).
+> For IPC payloads, see [`docs/architecture/protocols-and-ipc.md`](../architecture/protocols-and-ipc.md). For motion curves and custom selects, see [`docs/design/motion-and-interactions.md`](../design/motion-and-interactions.md). For the canvas's limits at 1k–10k nodes and the planned optimizations (culling, LOD, scene cache, instanced WebGL2 passes), see [`docs/engineering/canvas-performance.md`](../engineering/canvas-performance.md); check it before changing the frame loop or the 2D / 3D renderers.
 
 ---
 

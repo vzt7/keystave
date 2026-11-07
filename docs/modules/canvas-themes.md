@@ -285,6 +285,8 @@ Registries: [`src/sdf/styleRegistry.ts`](../../apps/desktop/src/sdf/styleRegistr
 
 Verified in a real WebGL2 context (the built-in browser): for 4 worlds × settled / two mid-transitions, the backdrop, slab and sculpture passes are byte-identical before and after the split, a plugin chunk that copies `basin` draws `basin`'s exact pixels, and a broken plugin chunk falls back to the built-ins with the same pixels.
 
+*Planned* ([`canvas-performance.md`](../engineering/canvas-performance.md) §5.6): the scene arrays `u_slabBounds[16]`, `u_nodePosType[96]` and `u_nodeColorFocus[96]` and the 256-sculpture / 64-slab instance caps go away; contact AO and the island clear zone move to low-resolution textures, so chunks that read them change with that work.
+
 ### 5.4 Archetypes come from the mode
 
 Sculpture and mesh modules implement the mode's 5 layer shapes plus a status override, instead of matching `node_type` strings (F5):

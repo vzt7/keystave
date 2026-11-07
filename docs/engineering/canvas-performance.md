@@ -6,7 +6,7 @@
 | Scope | `apps/desktop/src/workbench/canvas/**`, [`sdfStudioRenderer.ts`](../../apps/desktop/src/sdfStudioRenderer.ts), `apps/desktop/src/workbench/layout/**`, the snapshot channel ([`ipc.ts`](../../apps/desktop/src/workbench/core/ipc.ts), [`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts), `WorkbenchController::snapshot_state` in [`workbench.rs`](../../crates/keystave-renderer/src/workbench.rs)) |
 | Tasks | [`canvas-performance-tasks.md`](canvas-performance-tasks.md) |
 
-The canvas stays in the webview (TypeScript + WebGL2, WebGPU as a later optional accelerator). Rust/WASM, a native wgpu canvas and a native rewrite were evaluated and set aside: in the macOS Tauri window WKWebView caps `requestAnimationFrame` near 60Hz whatever the graphics API, so the goal here is a stable 60fps at large graph sizes.
+The canvas stays in the webview (TypeScript + WebGL2, WebGPU as a later optional accelerator). Rust/WASM, a native wgpu canvas and a native rewrite were evaluated and set aside ([Appendix A](#appendix-a-alternatives-considered-2026-11)): in the macOS Tauri window WKWebView caps `requestAnimationFrame` near 60Hz whatever the graphics API, so the goal here is a stable 60fps at large graph sizes.
 
 ---
 
@@ -245,3 +245,23 @@ flowchart TB
 | P3 | §5.9 (optional) | no canvas frame drops during S11 |
 
 Each task ends with the `AGENTS.md` §4 verification commands and an automatic commit (one change per commit).
+
+---
+
+## Appendix A. Alternatives considered (2026-11)
+
+Before this spec, three ways of moving the canvas to Rust were evaluated. They are recorded here so the decision is not re-litigated without new facts.
+
+| Route | What it is | Canvas result | Cost (one person) | Why not now |
+| :--- | :--- | :--- | :--- | :--- |
+| **A. Rust → WASM, wgpu in the webview** | the same engine compiled to `wasm32`, drawing through WebGPU (macOS 26+) or WebGL2 | 10k nodes reachable; still capped near 60Hz and sharing the main thread with React | 11–13 weeks | the bottlenecks are architectural (§1), so TypeScript reaches the same throughput; needs `'wasm-unsafe-eval'` in the CSP and a wasm build chain |
+| **B. Native wgpu canvas + webview HUD** | a `CAMetalLayer` view under a transparent WKWebView, a host render thread driven by a display link, native input through a hit-test router view | 120Hz, unaffected by JS jank, native input | 18–22 weeks | needs `macOSPrivateApi` (transparent webview, so no Mac App Store), changes the "host holds no GPU" rule (see [PIT-28](pitfalls-playbook.md)), moves canvas state ownership to Rust, macOS-only at first |
+| **C. Full native Rust app** | HUD, editor and assistant rewritten in a Rust GUI framework (iced or gpui) | 120Hz everywhere | 40–46 person-weeks | rewrites about 53k lines of TypeScript and 11k lines of CSS, including the Markdown editor with CJK IME and the agent runtime |
+
+Facts behind the choice:
+
+- WKWebView caps `requestAnimationFrame` near 60Hz on ProMotion displays by default (WebKit's "Prefer Page Rendering Updates near 60fps"), whatever the graphics API. Lifting it needs a private WebKit preference.
+- WebGPU is available in WKWebView only from macOS 26; WebGL2 everywhere.
+- With instancing, culling and LOD, a frame is about ten to fifteen draw calls, so WebGPU's lower per-call overhead barely matters; GPU cost is dominated by SDF fill rate, which is the same hardware on every API.
+
+**Revisit B when** a 120Hz canvas or a canvas isolated from webview jank becomes a hard requirement and the app ships outside the Mac App Store. **Revisit A when** P1/P2 leave a CPU hotspot (for example edge routing) that TypeScript cannot bring under budget; port only that hotspot to WASM.

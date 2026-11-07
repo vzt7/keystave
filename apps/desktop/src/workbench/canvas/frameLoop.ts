@@ -11,6 +11,8 @@ import { syncCanvasHoverTooltip } from "./interaction/pointerHover.ts";
 import type { CanvasPointerState } from "./interaction/pointerState.ts";
 import { render2DWorkflowScene } from "./render2d.ts";
 import { render3DIsometricSandboxScene } from "./render3d.ts";
+import { beginFrame, endFrame, markFramePhase } from "./perf/frameProfiler.ts";
+import { tickPerfHudIfMounted } from "./perf/perfHud.ts";
 import { getVisibleCanvasCenterX } from "./sceneBounds.ts";
 import { stepFrameTheme } from "./theme/frameTheme.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "./theme/themeRegistry.ts";
@@ -51,6 +53,7 @@ export function startCanvasFrameLoop(
         : 1 / 60;
     lastFrameTimeMs = nowMs;
     animTick += dt;
+    beginFrame(nowMs);
 
     const dpr = window.devicePixelRatio || 1;
     const rect = canvas!.getBoundingClientRect();
@@ -239,6 +242,7 @@ export function startCanvasFrameLoop(
         targetCtx.save();
         targetCtx.scale(dpr, dpr);
         drawScreenBackdrop(targetCtx, w, h, frameTheme, mode, animTick);
+        markFramePhase("gpuBase");
         targetCtx.save();
         targetCtx.translate(layerPanX, layerPanY);
         targetCtx.scale(layerZoom, layerZoom);
@@ -347,6 +351,8 @@ export function startCanvasFrameLoop(
     if (pointer.isPointerOnCanvas && (wb.hoveredNodeId !== null || wb.hoveredCardTooltipKey !== null)) {
       syncCanvasHoverTooltip(canvas!, pointer, rect);
     }
+    endFrame();
+    tickPerfHudIfMounted(nowMs);
     requestAnimationFrame(renderFrame);
   }
 

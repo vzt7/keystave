@@ -7,6 +7,7 @@ import { initAgentPanelInteractions } from "./workbench/agent/agentInteractions.
 import { renderAgentPanel } from "./workbench/agent/agentRender.ts";
 import { runSourceExtractionViaAgent } from "./workbench/agent/agentSkills.ts";
 import { loadCustomNodePositionsFromStorage } from "./workbench/canvas/customPositions.ts";
+import { initCanvasPerfHudAndScenarios } from "./workbench/canvas/perf/perfScenarios.ts";
 import { startDioramaAndBoardLoop } from "./workbench/canvas/renderLoop.ts";
 import {
   loadCanvasViewportStateFromStorage,
@@ -543,6 +544,7 @@ function wireHudControls(): void {
   setActiveBottomDockTab(wb.activeBottomDockTab);
   wireTimelineControls();
   wireGlobalShortcuts(aiConvert);
+  initCanvasPerfHudAndScenarios();
 }
 
 function startWorkbench(): void {

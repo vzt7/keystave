@@ -1,5 +1,6 @@
 // 3D isometric sandbox scene renderer.
 import { wb } from "../core/state.ts";
+import { markFramePhase, setFrameSceneCounts } from "./perf/frameProfiler.ts";
 import {
   drawSandboxEdges3D,
   drawWhatIfPlinthRings3D,
@@ -34,7 +35,9 @@ export function render3DIsometricSandboxScene(
 ) {
   if (!wb.SNAP) return;
   const scene = prepareSandboxScene3D(wb.SNAP);
+  markFramePhase("prepare");
   placeSandboxNodes3D(frame, activelyDraggedNodeId, activelyDraggedTerritoryId, scene);
+  markFramePhase("place");
   const territoryLayout = layoutSandboxTerritories3D(
     ctx,
     viewportW,
@@ -43,6 +46,7 @@ export function render3DIsometricSandboxScene(
     activelyDraggedTerritoryId,
     scene,
   );
+  markFramePhase("layout");
   const gpuPass = renderSandboxGpuBase3D(
     ctx,
     frame,
@@ -52,6 +56,7 @@ export function render3DIsometricSandboxScene(
     scene,
     territoryLayout,
   );
+  markFramePhase("gpuBase");
   drawSandboxTerritoryCaptions3D(
     ctx,
     frame,
@@ -62,9 +67,13 @@ export function render3DIsometricSandboxScene(
     gpuPass,
   );
   drawWhatIfPlinthRings3D(ctx, scene, gpuPass);
+  markFramePhase("captions");
   const edgeRoutes = routeSandboxEdges3D(wb.SNAP, scene, gpuPass);
+  markFramePhase("route");
   drawSandboxEdges3D(wb.SNAP, ctx, frame, animTick, scene, edgeRoutes);
+  markFramePhase("edges");
   const captionPass = drawUnderNodeOverlays3D(wb.SNAP, ctx, animTick, scene, gpuPass);
+  markFramePhase("captions");
   drawSandboxNodes3D(
     wb.SNAP,
     ctx,
@@ -76,5 +85,13 @@ export function render3DIsometricSandboxScene(
     gpuPass,
     captionPass,
   );
+  markFramePhase("nodes");
   drawOverNodeOverlays3D(wb.SNAP, ctx, animTick, scene, captionPass);
+  markFramePhase("overlay");
+  setFrameSceneCounts(
+    scene.sandboxNodes.size,
+    edgeRoutes.preparedEdges3d.length,
+    scene.filteredScene3d.renderableNodes.length,
+    scene.filteredScene3d.renderableEdges.length,
+  );
 }

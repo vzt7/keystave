@@ -28,12 +28,14 @@ import {
 } from "./toolbarUi.ts";
 
 export function applyVisualTheme(themeId: string, announce = true) {
-  const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
-  if (themeSelect) themeSelect.value = themeId;
-  const settingsThemeSelect = document.getElementById(
-    "settings-theme-select",
-  ) as HTMLSelectElement | null;
-  if (settingsThemeSelect) settingsThemeSelect.value = themeId;
+  if (typeof document !== "undefined") {
+    const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
+    if (themeSelect) themeSelect.value = themeId;
+    const settingsThemeSelect = document.getElementById(
+      "settings-theme-select",
+    ) as HTMLSelectElement | null;
+    if (settingsThemeSelect) settingsThemeSelect.value = themeId;
+  }
   if (wb.SNAP) {
     wb.SNAP.active_theme_id = themeId;
     hudStore.getState().patchSnapshot({ active_theme_id: themeId });
@@ -43,13 +45,13 @@ export function applyVisualTheme(themeId: string, announce = true) {
     if (graphPane) {
       graphPane.setAttribute("data-world-sim", themeId);
     }
-  }
-  void callIpc("set_visual_theme", { theme_id: themeId });
-  syncUnifiedToolbarDropdownUi();
-  syncSettingsSummaryPill();
-  refreshAllCustomSelects();
-  if (announce) {
-    showToast(getCanvasThemeLabel(themeId), "THEME");
+    void callIpc("set_visual_theme", { theme_id: themeId });
+    syncUnifiedToolbarDropdownUi();
+    syncSettingsSummaryPill();
+    refreshAllCustomSelects();
+    if (announce) {
+      showToast(getCanvasThemeLabel(themeId), "THEME");
+    }
   }
 }
 

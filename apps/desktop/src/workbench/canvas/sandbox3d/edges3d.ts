@@ -24,8 +24,11 @@ import {
   sampleEdgeParticleWeightAtT,
 } from "../edgeStyling.ts";
 import { resolveEdgeLodTier } from "../lod.ts";
+import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { type GlEdgeInstanceInput, sharedCanvasEdgePass } from "../gl/edgePass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
+import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
+import { resolveTextZoomBucket, sharedCanvasTextAtlas } from "../gl/textAtlas.ts";
 import { sculptureObstacleBounds3D, UniformSpatialGrid } from "../spatialGrid.ts";
 import type { SandboxGpuPass3D } from "./gpuScene3d.ts";
 import type { EdgeStaticMeta } from "../sceneStatic.ts";
@@ -48,7 +51,8 @@ export function drawWhatIfPlinthRings3D(
   gpuPass: SandboxGpuPass3D,
 ) {
   const { isoProject } = scene;
-  const { visibleModels } = gpuPass;
+  const { sdfScene, visibleModels } = gpuPass;
+  const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
   // Draw Dashed 3D Counterfactual Plinth Ring on slab floor beneath visible `what-if/*` sculptures
   for (const [, item] of visibleModels) {
     if (!item.node.branch_id || item.node.branch_id === "main" || item.temporalPresence < 0.15) {
@@ -56,13 +60,33 @@ export function drawWhatIfPlinthRings3D(
     }
     const wiToken = getWhatIfBranchVisualToken(item.node.branch_id);
     const rWorld = 30 * item.scale3d;
-    ctx.save();
-    ctx.globalAlpha =
+    const ringAlpha =
       (item.isSelectable ? 0.68 + item.emphMix * 0.30 : 0.22) *
       item.temporalPresence *
       item.branchFocus.alphaMultiplier;
+    const ringLineW = 1.25 + item.emphMix * 0.55;
+    if (gl) {
+      const center = isoProject(item.wx, item.wy, 1.5);
+      const ptA = isoProject(item.wx + rWorld, item.wy, 1.5);
+      const ptB = isoProject(item.wx, item.wy + rWorld, 1.5);
+      sharedCanvasGlyphPass.enqueueAffineDashedRing({
+        centerX: center.x,
+        centerY: center.y,
+        semiAxisAx: ptA.x - center.x,
+        semiAxisAy: ptA.y - center.y,
+        semiAxisBx: ptB.x - center.x,
+        semiAxisBy: ptB.y - center.y,
+        strokeColor: wiToken.accentHex,
+        lineWidthPx: ringLineW * (sdfScene.dpr || 1),
+        dashDuty: 5.0 / 8.5,
+        alpha: ringAlpha,
+      });
+      continue;
+    }
+    ctx.save();
+    ctx.globalAlpha = ringAlpha;
     ctx.strokeStyle = wiToken.accentHex;
-    ctx.lineWidth = 1.25 + item.emphMix * 0.55;
+    ctx.lineWidth = ringLineW;
     ctx.setLineDash([5, 3.5]);
     ctx.beginPath();
     for (let sIdx = 0; sIdx <= 24; sIdx++) {
@@ -79,6 +103,16 @@ export function drawWhatIfPlinthRings3D(
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
+  }
+  if (gl && sharedCanvasGlyphPass.getQueuedCount() > 0) {
+    sharedCanvasGlyphPass.flush(gl, {
+      pixelWidth: sdfScene.pixelWidth,
+      pixelHeight: sdfScene.pixelHeight,
+      dpr: sdfScene.dpr || 1,
+      panX: sdfScene.panX,
+      panY: sdfScene.panY,
+      zoom: sdfScene.zoom,
+    });
   }
 }
 
@@ -508,6 +542,11 @@ export function drawSandboxEdges3D(
   const gl = glRuntime?.getGlContext() ?? null;
   if (gl) {
     reusableGlEdges3d.length = 0;
+    sharedCanvasCardPass2D.clearQueue();
+    sharedCanvasGlyphPass.clearQueue();
+    sharedCanvasTextAtlas.beginFrame();
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const zoomBucket = resolveTextZoomBucket(wb.zoom, dpr);
     const { edgeStyle } = frame;
     const mainlineAccentHex = frame.blend("accent.primary");
     for (let i = 0; i < preparedEdges3d.length; i++) {
@@ -637,29 +676,49 @@ export function drawSandboxEdges3D(
             : e.relation;
         const midWeight =
           fadeProfile.fadesTowardSource || fadeProfile.fadesTowardTarget ? 0.72 : 1.0;
-        ctx.save();
-        ctx.globalAlpha =
+        const pillAlpha =
           Math.min(0.95, (smoothHighlight - 0.56) * 2.2) * edgeTemporalPresence * midWeight;
-        ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+        const relFont = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+        ctx.font = relFont;
         const tw = ctx.measureText(relLabel).width + 10;
-        ctx.fillStyle = "rgba(10, 14, 26, 0.90)";
-        ctx.strokeStyle = edgeColors.midHex;
-        ctx.lineWidth = 0.95;
-        drawRoundedRect(ctx, mid.x - tw * 0.5, mid.y - 7, tw, 14, 4);
-        ctx.fill();
-        ctx.stroke();
-        ctx.fillStyle = isNeg ? "#FDA4AF" : wiEdgeToken ? wiEdgeToken.textHex : "#F1F5F9";
-        ctx.fillText(relLabel, mid.x - tw * 0.5 + 5, mid.y + 2.8);
-        ctx.restore();
+        sharedCanvasCardPass2D.enqueueBox({
+          wx: mid.x - tw * 0.5,
+          wy: mid.y - 7,
+          ww: tw,
+          wh: 14,
+          radius: 4,
+          fillColor: "rgba(10, 14, 26, 0.90)",
+          borderColor: edgeColors.midHex,
+          borderWidth: 0.95,
+          alpha: pillAlpha,
+        });
+        const lookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
+          text: relLabel,
+          font: relFont,
+          fontSizePx: 8.5,
+          maxWidth: Math.max(24, tw),
+          maxLines: 1,
+          bucket: zoomBucket,
+        });
+        sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
+          x: mid.x - tw * 0.5 + 5,
+          y: mid.y - 4.2,
+          w: lookup.logicalW,
+          h: lookup.logicalH,
+          lookup,
+          primaryColor: isNeg ? "#FDA4AF" : wiEdgeToken ? wiEdgeToken.textHex : "#F1F5F9",
+          primaryAlpha: pillAlpha,
+        });
       }
     }
 
-    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const pixelWidth = glRuntime!.mainCanvas.width || 1280;
+    const pixelHeight = glRuntime!.mainCanvas.height || 800;
     if (
       sharedCanvasEdgePass.renderEdges(gl, {
         mode: "3d",
-        pixelWidth: glRuntime!.mainCanvas.width || 1280,
-        pixelHeight: glRuntime!.mainCanvas.height || 800,
+        pixelWidth,
+        pixelHeight,
         dpr,
         panX: wb.panX,
         panY: wb.panY,
@@ -668,8 +727,28 @@ export function drawSandboxEdges3D(
         edges: reusableGlEdges3d,
       })
     ) {
+      if (sharedCanvasCardPass2D.getQueuedCount() > 0 || sharedCanvasGlyphPass.getQueuedCount() > 0) {
+        sharedCanvasCardPass2D.flush(gl, {
+          viewportW: pixelWidth / dpr,
+          viewportH: pixelHeight / dpr,
+          dpr,
+          panX: wb.panX,
+          panY: wb.panY,
+          zoom: wb.zoom,
+        });
+        sharedCanvasGlyphPass.flush(gl, {
+          pixelWidth,
+          pixelHeight,
+          dpr,
+          panX: wb.panX,
+          panY: wb.panY,
+          zoom: wb.zoom,
+        });
+      }
       return;
     }
+    sharedCanvasCardPass2D.clearQueue();
+    sharedCanvasGlyphPass.clearQueue();
   }
 
   for (const item of preparedEdges3d) {

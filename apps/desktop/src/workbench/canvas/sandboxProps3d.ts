@@ -20,6 +20,9 @@ import type {
 } from "./canvasTypes.ts";
 import { drawMinimalTerritoryCaption3D } from "./captions3d.ts";
 import { computeNodeAnimPhase } from "./drawPrimitives.ts";
+import { sharedCanvasCardPass2D } from "./gl/cardPass.ts";
+import { getActiveCanvasGlRuntime } from "./gl/glContext.ts";
+import { sharedCanvasGlyphPass } from "./gl/glyphPass.ts";
 import { drawNodeSandboxCaption3D } from "./nodeCaption3d.ts";
 import type { FrameTheme } from "./theme/frameTheme.ts";
 import { getTerritoryPropsPainter } from "./theme/styleRegistry.ts";
@@ -58,10 +61,20 @@ export function drawTerritorySceneProps3D(
   focusAlpha: number,
   animTick: number,
   isDimmed = false,
+  alphaScale = 1.0,
 ) {
-  const { baseAlpha: propAlpha } = computeTerritoryCornerPropAlpha(focusAlpha, isDimmed);
-  ctx.save();
-  ctx.globalAlpha *= propAlpha;
+  if (alphaScale <= 0.01) return;
+  const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
+  if (props === "none") {
+    if (!gl) {
+      ctx.save();
+      ctx.restore();
+    }
+    return;
+  }
+  const { baseAlpha, topRightNeAlpha } = computeTerritoryCornerPropAlpha(focusAlpha, isDimmed);
+  const propAlpha = baseAlpha * alphaScale;
+  const neAlpha = topRightNeAlpha * alphaScale;
 
   const neX = maxX - 34;
   const neY = minY + 30;
@@ -69,6 +82,156 @@ export function drawTerritorySceneProps3D(
   const swY = maxY - 30;
   const seX = maxX - 36;
   const seY = maxY - 32;
+
+  if (gl && (props === "bonsai" || props === "helipad" || props === "courtyard" || props === "astrolabe" || !getTerritoryPropsPainter(props))) {
+    if (props === "bonsai") {
+      const enqueueCloud = (wx: number, wy: number, wz: number, scale: number, a: number) => {
+        const c0 = rig.projectPoint(wx, wy, wz);
+        const cL = rig.projectPoint(wx - 10 * scale, wy + 3 * scale, wz - 1);
+        const cR = rig.projectPoint(wx + 11 * scale, wy - 2.5 * scale, wz - 0.5);
+        sharedCanvasCardPass2D.enqueueCircle({
+          cx: c0.x,
+          cy: c0.y,
+          r: 8.8 * scale,
+          fillColor: "rgba(136, 184, 196, 0.46)",
+          alpha: a,
+        });
+        sharedCanvasCardPass2D.enqueueCircle({
+          cx: cL.x,
+          cy: cL.y,
+          r: 6.6 * scale,
+          fillColor: "rgba(136, 184, 196, 0.46)",
+          alpha: a,
+        });
+        sharedCanvasCardPass2D.enqueueCircle({
+          cx: cR.x,
+          cy: cR.y,
+          r: 7.0 * scale,
+          fillColor: "rgba(136, 184, 196, 0.46)",
+          alpha: a,
+        });
+      };
+      const bob1 = Math.sin(animTick * 0.9 + minX * 0.01) * 1.5;
+      const bob2 = Math.cos(animTick * 0.8 + minY * 0.01) * 1.5;
+      enqueueCloud(neX, neY, 2 + bob1, 0.72, neAlpha);
+      enqueueCloud(swX, swY, 2 + bob2, 0.76, propAlpha);
+      const bCanopy1 = rig.projectPoint(seX + 3.5, seY - 2, 8);
+      const bCanopy2 = rig.projectPoint(seX - 3, seY + 1.5, 6);
+      sharedCanvasCardPass2D.enqueueCircle({
+        cx: bCanopy1.x,
+        cy: bCanopy1.y,
+        r: 6.4,
+        fillColor: "rgba(16, 148, 120, 0.55)",
+        alpha: propAlpha,
+      });
+      sharedCanvasCardPass2D.enqueueCircle({
+        cx: bCanopy2.x,
+        cy: bCanopy2.y,
+        r: 5.1,
+        fillColor: "rgba(16, 148, 120, 0.55)",
+        alpha: propAlpha,
+      });
+      return;
+    }
+    if (props === "helipad") {
+      const padR = 9.5;
+      const ne0 = rig.projectPoint(neX - padR, neY - padR, 0.8);
+      const ne1 = rig.projectPoint(neX + padR, neY - padR, 0.8);
+      const ne3 = rig.projectPoint(neX - padR, neY + padR, 0.8);
+      sharedCanvasGlyphPass.enqueueAffineQuad({
+        originX: ne0.x,
+        originY: ne0.y,
+        axisXx: ne1.x - ne0.x,
+        axisXy: ne1.y - ne0.y,
+        axisYx: ne3.x - ne0.x,
+        axisYy: ne3.y - ne0.y,
+        fillColor: "rgba(15, 23, 42, 0.55)",
+        borderColor: "rgba(6, 182, 212, 0.42)",
+        borderWidth: 0.85,
+        alpha: neAlpha,
+      });
+      const hp0 = rig.projectPoint(swX - 10, swY - 10, 0.6);
+      const hp1 = rig.projectPoint(swX + 10, swY - 10, 0.6);
+      const hp3 = rig.projectPoint(swX - 10, swY + 10, 0.6);
+      sharedCanvasGlyphPass.enqueueAffineQuad({
+        originX: hp0.x,
+        originY: hp0.y,
+        axisXx: hp1.x - hp0.x,
+        axisXy: hp1.y - hp0.y,
+        axisYx: hp3.x - hp0.x,
+        axisYy: hp3.y - hp0.y,
+        fillColor: "rgba(15, 23, 42, 0.18)",
+        borderColor: "rgba(6, 182, 212, 0.45)",
+        borderWidth: 0.9,
+        alpha: propAlpha,
+      });
+      return;
+    }
+    if (props === "courtyard") {
+      const enqueueTier = (wx: number, wy: number, r: number, z0: number, z1: number, color: string, a: number) => {
+        const p0 = rig.projectPoint(wx - r, wy - r, z1);
+        const p1 = rig.projectPoint(wx + r, wy - r, z1);
+        const p3 = rig.projectPoint(wx - r, wy + r, z0);
+        sharedCanvasGlyphPass.enqueueAffineQuad({
+          originX: p0.x,
+          originY: p0.y,
+          axisXx: p1.x - p0.x,
+          axisXy: p1.y - p0.y,
+          axisYx: p3.x - p0.x,
+          axisYy: p3.y - p0.y,
+          fillColor: color,
+          alpha: a,
+        });
+      };
+      enqueueTier(neX, neY, 10, 0, 2.2, "rgba(110, 66, 54, 0.62)", neAlpha);
+      enqueueTier(neX, neY, 6.2, 2.2, 4.2, "rgba(133, 82, 67, 0.68)", neAlpha);
+      const bp0 = rig.projectPoint(swX, swY - 9, 0.5);
+      const bp1 = rig.projectPoint(swX + 9, swY, 0.5);
+      const bp3 = rig.projectPoint(swX - 9, swY, 0.5);
+      sharedCanvasGlyphPass.enqueueAffineQuad({
+        originX: bp0.x,
+        originY: bp0.y,
+        axisXx: bp1.x - bp0.x,
+        axisXy: bp1.y - bp0.y,
+        axisYx: bp3.x - bp0.x,
+        axisYy: bp3.y - bp0.y,
+        fillColor: "rgba(20, 184, 166, 0.22)",
+        borderColor: "rgba(45, 212, 191, 0.50)",
+        borderWidth: 0.95,
+        alpha: propAlpha,
+      });
+      return;
+    }
+    // Default `astrolabe` (Deep Cosmos)
+    const dialCenter = rig.projectPoint(neX, neY, 1.2);
+    sharedCanvasCardPass2D.enqueueBox({
+      wx: dialCenter.x - 8.5,
+      wy: dialCenter.y - 4.6,
+      ww: 17,
+      wh: 9.2,
+      radius: 4.6,
+      fillColor: "rgba(30, 41, 59, 0.58)",
+      borderColor: "rgba(100, 116, 139, 0.52)",
+      borderWidth: 0.9,
+      alpha: neAlpha,
+    });
+    const floatZ = 4.5 + Math.sin(animTick * 1.1 + minX * 0.02) * 1.2;
+    const ast1 = rig.projectPoint(swX, swY, floatZ);
+    sharedCanvasGlyphPass.enqueueAffineQuad({
+      originX: ast1.x,
+      originY: ast1.y - 4.5,
+      axisXx: 3.8,
+      axisXy: 4.5,
+      axisYx: -3.8,
+      axisYy: 4.5,
+      fillColor: "rgba(56, 189, 248, 0.48)",
+      alpha: propAlpha,
+    });
+    return;
+  }
+
+  ctx.save();
+  ctx.globalAlpha *= propAlpha;
 
   if (props === "bonsai") {
     // ── 天空浮岛 (Celestial Sky Sanctuary): Whisper-faint Mist Wisp & Low Terrace Bonsai (zero bright floating lantern) ──

@@ -1,6 +1,10 @@
 // WebGL2 instanced text-block / placeholder quad pass backed by `sharedCanvasTextAtlas` (T2.3, T2.4, T2.5).
 import { nextPowerOfTwoCapacity, sharedSdfStudioRenderer } from "../../../sdfStudioRenderer.ts";
-import { parseCssColorToRgb01, registerGlContextLifecycleListener } from "./glContext.ts";
+import {
+  parseCssColorToRgb01,
+  parseCssColorToRgba01,
+  registerGlContextLifecycleListener,
+} from "./glContext.ts";
 import { sharedCanvasTextAtlas, type TextBlockLookupResult } from "./textAtlas.ts";
 
 const GLYPH_VERTEX_SHADER = `#version 300 es
@@ -14,7 +18,7 @@ layout(location = 0) in vec2 a_uvQuad;
 layout(location = 1) in vec4 a_originAxisX;
 // a_axisYUv0: (axisYx, axisYy, u0, v0)
 layout(location = 2) in vec4 a_axisYUv0;
-// a_uv1Mode: (u1, v1, isPlaceholder, cornerRadiusPx)
+// a_uv1Mode: (u1, v1, mode, extra)
 layout(location = 3) in vec4 a_uv1Mode;
 // a_primaryColor: (r, g, b, alpha)
 layout(location = 4) in vec4 a_primaryColor;
@@ -28,7 +32,8 @@ uniform float u_zoom;
 
 out vec2 v_uv;
 out vec2 v_local01;
-flat out float v_isPlaceholder;
+flat out vec4 v_procParams;
+flat out vec2 v_modeExtra;
 flat out vec4 v_primaryColor;
 flat out vec4 v_secondaryColor;
 
@@ -50,7 +55,8 @@ void main() {
   gl_Position = vec4(ndc, 0.0, 1.0);
   v_uv = mix(uv0, uv1, a_uvQuad);
   v_local01 = a_uvQuad;
-  v_isPlaceholder = a_uv1Mode.z;
+  v_procParams = vec4(uv0, uv1);
+  v_modeExtra = a_uv1Mode.zw;
   v_primaryColor = a_primaryColor;
   v_secondaryColor = a_secondaryColor;
 }
@@ -61,7 +67,8 @@ precision highp float;
 
 in vec2 v_uv;
 in vec2 v_local01;
-flat in float v_isPlaceholder;
+flat in vec4 v_procParams;
+flat in vec2 v_modeExtra;
 flat in vec4 v_primaryColor;
 flat in vec4 v_secondaryColor;
 
@@ -69,9 +76,78 @@ uniform sampler2D u_atlasTex;
 
 out vec4 fragColor;
 
+float computeQuadPerimeterCoord(vec2 p, vec2 span) {
+  float dTop = p.y;
+  float dBot = span.y - p.y;
+  float dLeft = p.x;
+  float dRight = span.x - p.x;
+  float minD = min(min(dTop, dBot), min(dLeft, dRight));
+  if (dTop <= minD + 0.01) return p.x;
+  if (dRight <= minD + 0.01) return span.x + p.y;
+  if (dBot <= minD + 0.01) return span.x + span.y + (span.x - p.x);
+  return 2.0 * span.x + span.y + (span.y - p.y);
+}
+
 void main() {
-  if (v_isPlaceholder > 0.5) {
-    // Greyed placeholder bar while text block waits for rasterization budget (T2.3)
+  float mode = v_modeExtra.x;
+  if (mode > 2.5) {
+    // Mode 3.0: Procedural affine dashed ellipse ring (3D what-if plinth rings at Z = 1.5)
+    vec2 q = (v_local01 - 0.5) * 2.30;
+    float rNorm = length(q);
+    float dr = max(1e-4, fwidth(rNorm));
+    float dPx = abs(rNorm - 1.0) / dr;
+    float halfStrokePx = max(0.65, v_procParams.z * 0.5);
+    float ringMask = 1.0 - smoothstep(halfStrokePx - 0.65, halfStrokePx + 0.65, dPx);
+    float ang = atan(q.y, q.x) + 3.14159265;
+    float dashPhase = fract(ang * (24.0 / 6.2831853));
+    float duty = clamp(v_procParams.w, 0.2, 0.9);
+    ringMask *= 1.0 - smoothstep(duty - 0.06, duty + 0.06, dashPhase);
+    float outA = v_primaryColor.a * ringMask;
+    if (outA < 0.004) discard;
+    fragColor = vec4(v_primaryColor.rgb * outA, outA);
+    return;
+  }
+
+  if (mode > 1.5) {
+    // Mode 2.0: Procedural affine parallelogram quad or dashed line (3D swimlanes & time-band dividers)
+    vec2 spanWorld = max(vec2(0.5), v_procParams.xy);
+    vec2 pWorld = v_local01 * spanWorld;
+    float dEdge = min(min(pWorld.x, spanWorld.x - pWorld.x), min(pWorld.y, spanWorld.y - pWorld.y));
+    float edgeAa = max(0.35, fwidth(dEdge));
+    float borderW = v_procParams.z;
+    float dashOn = v_procParams.w;
+    float dashOff = v_modeExtra.y;
+
+    float fillMask = 1.0 - smoothstep(-edgeAa, 0.0, -dEdge);
+    if (borderW <= 0.001 && dashOn > 0.01) {
+      float axisCoord = spanWorld.x >= spanWorld.y ? pWorld.x : pWorld.y;
+      float period = max(1.0, dashOn + max(0.5, dashOff));
+      float phase = mod(axisCoord, period);
+      fillMask *= 1.0 - smoothstep(dashOn - 0.4, dashOn + 0.4, phase);
+    }
+
+    float strokeMask = 0.0;
+    if (borderW > 0.001 && v_secondaryColor.a > 0.001) {
+      strokeMask = (1.0 - smoothstep(borderW - edgeAa * 0.5, borderW + edgeAa * 0.5, dEdge)) * fillMask;
+      if (dashOn > 0.01) {
+        float s = computeQuadPerimeterCoord(pWorld, spanWorld);
+        float period = max(1.0, dashOn + max(0.5, dashOff));
+        float phase = mod(s, period);
+        strokeMask *= 1.0 - smoothstep(dashOn - 0.4, dashOn + 0.4, phase);
+      }
+    }
+
+    float aFill = fillMask * v_primaryColor.a;
+    float aStroke = strokeMask * v_secondaryColor.a;
+    float outA = aStroke + aFill * (1.0 - aStroke);
+    if (outA < 0.003) discard;
+    vec3 outRgb = (v_secondaryColor.rgb * aStroke + v_primaryColor.rgb * aFill * (1.0 - aStroke)) / max(outA, 1e-4);
+    fragColor = vec4(outRgb * outA, outA);
+    return;
+  }
+
+  if (mode > 0.5) {
+    // Mode 1.0: Greyed placeholder bar while text block waits for rasterization budget (T2.3)
     vec2 dEdge = min(v_local01, 1.0 - v_local01);
     float edgeMask = smoothstep(0.0, 0.12, min(dEdge.x, dEdge.y));
     float barAlpha = v_primaryColor.a * 0.28 * edgeMask;
@@ -289,6 +365,127 @@ export class CanvasGlGlyphPass {
       secondaryHex: params.secondaryHex ?? params.secondaryColor,
       secondaryAlpha: params.secondaryAlpha,
     });
+  }
+
+  /**
+   * Enqueues a procedural affine parallelogram (or dashed line segment) in world coordinates
+   * (`mode = 2.0`), used for 3D `what-if/*` swimlane decks (`Z = 1.2`) and 3D chronological
+   * time-band divider lines (`Z = 0.35`).
+   */
+  public enqueueAffineQuad(params: {
+    originX: number;
+    originY: number;
+    axisXx: number;
+    axisXy: number;
+    axisYx: number;
+    axisYy: number;
+    fillColor: string;
+    borderColor?: string;
+    borderWidth?: number;
+    dashOn?: number;
+    dashOff?: number;
+    alpha?: number;
+  }): void {
+    const idx = this.instanceCount;
+    if (idx + 1 > this.capacity) {
+      const nextCap = nextPowerOfTwoCapacity(this.capacity, idx + 1);
+      const nextBuf = new Float32Array(nextCap * GLYPH_FLOATS_PER_INSTANCE);
+      nextBuf.set(this.instanceData);
+      this.capacity = nextCap;
+      this.instanceData = nextBuf;
+    }
+
+    const alpha = params.alpha ?? 1.0;
+    const fillRgba = parseCssColorToRgba01(params.fillColor, alpha);
+    const borderRgba = params.borderColor
+      ? parseCssColorToRgba01(params.borderColor, alpha)
+      : ([0, 0, 0, 0] as const);
+    const spanX = Math.max(0.5, Math.hypot(params.axisXx, params.axisXy));
+    const spanY = Math.max(0.5, Math.hypot(params.axisYx, params.axisYy));
+
+    const data = this.instanceData;
+    const off = idx * GLYPH_FLOATS_PER_INSTANCE;
+    data[off + 0] = params.originX;
+    data[off + 1] = params.originY;
+    data[off + 2] = params.axisXx;
+    data[off + 3] = params.axisXy;
+    data[off + 4] = params.axisYx;
+    data[off + 5] = params.axisYy;
+    data[off + 6] = spanX;
+    data[off + 7] = spanY;
+    data[off + 8] = params.borderWidth ?? 0;
+    data[off + 9] = params.dashOn ?? 0;
+    data[off + 10] = 2.0;
+    data[off + 11] = params.dashOff ?? 0;
+    data[off + 12] = fillRgba[0];
+    data[off + 13] = fillRgba[1];
+    data[off + 14] = fillRgba[2];
+    data[off + 15] = fillRgba[3];
+    data[off + 16] = borderRgba[0];
+    data[off + 17] = borderRgba[1];
+    data[off + 18] = borderRgba[2];
+    data[off + 19] = borderRgba[3];
+    this.instanceCount = idx + 1;
+  }
+
+  /**
+   * Enqueues a procedural affine dashed ellipse ring (`mode = 3.0`), used for 3D `what-if/*`
+   * counterfactual plinth rings on the slab floor (`Z = 1.5`) beneath sculptures.
+   */
+  public enqueueAffineDashedRing(params: {
+    centerX: number;
+    centerY: number;
+    semiAxisAx: number;
+    semiAxisAy: number;
+    semiAxisBx: number;
+    semiAxisBy: number;
+    strokeColor: string;
+    lineWidthPx: number;
+    dashDuty?: number;
+    alpha?: number;
+  }): void {
+    const idx = this.instanceCount;
+    if (idx + 1 > this.capacity) {
+      const nextCap = nextPowerOfTwoCapacity(this.capacity, idx + 1);
+      const nextBuf = new Float32Array(nextCap * GLYPH_FLOATS_PER_INSTANCE);
+      nextBuf.set(this.instanceData);
+      this.capacity = nextCap;
+      this.instanceData = nextBuf;
+    }
+
+    const alpha = params.alpha ?? 1.0;
+    const strokeRgba = parseCssColorToRgba01(params.strokeColor, alpha);
+    const pad = 1.15;
+    const originX = params.centerX - (params.semiAxisAx + params.semiAxisBx) * pad;
+    const originY = params.centerY - (params.semiAxisAy + params.semiAxisBy) * pad;
+    const axisXx = params.semiAxisAx * 2.0 * pad;
+    const axisXy = params.semiAxisAy * 2.0 * pad;
+    const axisYx = params.semiAxisBx * 2.0 * pad;
+    const axisYy = params.semiAxisBy * 2.0 * pad;
+
+    const data = this.instanceData;
+    const off = idx * GLYPH_FLOATS_PER_INSTANCE;
+    data[off + 0] = originX;
+    data[off + 1] = originY;
+    data[off + 2] = axisXx;
+    data[off + 3] = axisXy;
+    data[off + 4] = axisYx;
+    data[off + 5] = axisYy;
+    data[off + 6] = 1.0;
+    data[off + 7] = 1.0;
+    data[off + 8] = Math.max(1.0, params.lineWidthPx);
+    data[off + 9] = params.dashDuty ?? 5.0 / 8.5;
+    data[off + 10] = 3.0;
+    data[off + 11] = 0;
+    data[off + 12] = strokeRgba[0];
+    data[off + 13] = strokeRgba[1];
+    data[off + 14] = strokeRgba[2];
+    data[off + 15] = strokeRgba[3];
+    data[off + 16] = 0;
+    data[off + 17] = 0;
+    data[off + 18] = 0;
+    data[off + 19] = 0;
+    this.instanceCount = idx + 1;
   }
 
   public flush(

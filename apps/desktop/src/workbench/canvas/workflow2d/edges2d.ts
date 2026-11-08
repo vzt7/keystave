@@ -26,9 +26,12 @@ import {
   sampleEdgeParticleWeightAtT,
 } from "../edgeStyling.ts";
 import { resolveEdgeLodTier } from "../lod.ts";
+import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { type GlEdgeInstanceInput, sharedCanvasEdgePass } from "../gl/edgePass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
+import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
 import { sharedCanvasOverlayTexturePass } from "../gl/overlayTexturePass.ts";
+import { resolveTextZoomBucket, sharedCanvasTextAtlas } from "../gl/textAtlas.ts";
 import { cardObstacleBounds2D, UniformSpatialGrid } from "../spatialGrid.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import {
@@ -832,30 +835,52 @@ export function drawWorkflowEdges2D(
             : e.relation;
         const midWeight =
           fadeProfile.fadesTowardSource || fadeProfile.fadesTowardTarget ? 0.72 : 1.0;
-        ctx.save();
-        ctx.globalAlpha =
+        const pillAlpha =
           Math.min(1.0, (smoothHighlight - 0.52) * 2.1) * edgeTemporalPresence * midWeight;
-        ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
+        const relFont = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
+        ctx.font = relFont;
         const tw = ctx.measureText(relLabel).width + 10;
-        ctx.fillStyle = "#0D0D12";
-        ctx.strokeStyle = edgeColors.midHex;
-        ctx.lineWidth = 1;
-        drawRoundedRect(ctx, mid.x - tw * 0.5, mid.y - 7.5, tw, 15, 4);
-        ctx.fill();
-        ctx.stroke();
-
-        ctx.fillStyle = isNeg ? "#FDA4AF" : wiEdgeToken ? wiEdgeToken.textHex : "#E4E4E7";
-        ctx.fillText(relLabel, mid.x - tw * 0.5 + 5, mid.y + 3);
-        ctx.restore();
+        const dprForRel = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+        const bucket = resolveTextZoomBucket(wb.zoom, dprForRel);
+        sharedCanvasCardPass2D.enqueueBox({
+          wx: mid.x - tw * 0.5,
+          wy: mid.y - 7.5,
+          ww: tw,
+          wh: 15,
+          radius: 4,
+          fillColor: "#0D0D12",
+          borderColor: edgeColors.midHex,
+          borderWidth: 1,
+          alpha: pillAlpha,
+        });
+        const lookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
+          text: relLabel,
+          font: relFont,
+          fontSizePx: 9.5,
+          maxWidth: Math.max(24, tw),
+          maxLines: 1,
+          bucket,
+        });
+        sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
+          x: mid.x - tw * 0.5 + 5 - 1,
+          y: mid.y + 3 - 9.5,
+          w: lookup.logicalW,
+          h: lookup.logicalH,
+          lookup,
+          primaryColor: isNeg ? "#FDA4AF" : wiEdgeToken ? wiEdgeToken.textHex : "#E4E4E7",
+          primaryAlpha: pillAlpha,
+        });
       }
     }
 
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const pxW = glRuntime!.mainCanvas.width || 1280;
+    const pxH = glRuntime!.mainCanvas.height || 800;
     if (
       sharedCanvasEdgePass.renderEdges(gl, {
         mode: "2d",
-        pixelWidth: glRuntime!.mainCanvas.width || 1280,
-        pixelHeight: glRuntime!.mainCanvas.height || 800,
+        pixelWidth: pxW,
+        pixelHeight: pxH,
         dpr,
         panX: wb.panX,
         panY: wb.panY,
@@ -864,8 +889,28 @@ export function drawWorkflowEdges2D(
         edges: reusableGlEdges2d,
       })
     ) {
+      if (sharedCanvasCardPass2D.getQueuedCount() > 0 || sharedCanvasGlyphPass.getQueuedCount() > 0) {
+        sharedCanvasCardPass2D.flush(gl, {
+          viewportW: pxW / dpr,
+          viewportH: pxH / dpr,
+          dpr,
+          panX: wb.panX,
+          panY: wb.panY,
+          zoom: wb.zoom,
+        });
+        sharedCanvasGlyphPass.flush(gl, {
+          pixelWidth: pxW,
+          pixelHeight: pxH,
+          dpr,
+          panX: wb.panX,
+          panY: wb.panY,
+          zoom: wb.zoom,
+        });
+      }
       return;
     }
+    sharedCanvasCardPass2D.clearQueue();
+    sharedCanvasGlyphPass.clearQueue();
   }
 
   for (const item of preparedEdges2d) {

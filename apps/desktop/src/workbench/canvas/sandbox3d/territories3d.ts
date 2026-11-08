@@ -323,29 +323,47 @@ export function drawSandboxTerritoryCaptions3D(
         );
       }
     }
-    const props = frame.theme.modules.territory_props;
-    if (isModuleTransitioning(frame, "territory_props")) {
-      const smoothMix = frame.mix * frame.mix * (3.0 - 2.0 * frame.mix);
-      if (1.0 - smoothMix > 0.02) {
-        ctx.save();
-        ctx.globalAlpha = 1.0 - smoothMix;
-        drawTerritorySceneProps3D(
-          ctx,
-          frame.previous.modules.territory_props,
-          t.smoothBnd.minX,
-          t.smoothBnd.minY,
-          clampedMaxX,
-          clampedMaxY,
-          rig,
-          t.focusAlpha,
-          animTick,
-          t.isDimmed,
-        );
-        ctx.restore();
-      }
-      if (smoothMix > 0.02) {
-        ctx.save();
-        ctx.globalAlpha = smoothMix;
+    if (terrLod.fullAlpha > 0.01) {
+      const props = frame.theme.modules.territory_props;
+      if (isModuleTransitioning(frame, "territory_props")) {
+        const smoothMix = frame.mix * frame.mix * (3.0 - 2.0 * frame.mix);
+        if (1.0 - smoothMix > 0.02) {
+          ctx.save();
+          ctx.globalAlpha = 1.0 - smoothMix;
+          drawTerritorySceneProps3D(
+            ctx,
+            frame.previous.modules.territory_props,
+            t.smoothBnd.minX,
+            t.smoothBnd.minY,
+            clampedMaxX,
+            clampedMaxY,
+            rig,
+            t.focusAlpha,
+            animTick,
+            t.isDimmed,
+            (1.0 - smoothMix) * terrLod.fullAlpha,
+          );
+          ctx.restore();
+        }
+        if (smoothMix > 0.02) {
+          ctx.save();
+          ctx.globalAlpha = smoothMix;
+          drawTerritorySceneProps3D(
+            ctx,
+            props,
+            t.smoothBnd.minX,
+            t.smoothBnd.minY,
+            clampedMaxX,
+            clampedMaxY,
+            rig,
+            t.focusAlpha,
+            animTick,
+            t.isDimmed,
+            smoothMix * terrLod.fullAlpha,
+          );
+          ctx.restore();
+        }
+      } else {
         drawTerritorySceneProps3D(
           ctx,
           props,
@@ -357,26 +375,14 @@ export function drawSandboxTerritoryCaptions3D(
           t.focusAlpha,
           animTick,
           t.isDimmed,
+          terrLod.fullAlpha,
         );
-        ctx.restore();
       }
-    } else {
-      drawTerritorySceneProps3D(
-        ctx,
-        props,
-        t.smoothBnd.minX,
-        t.smoothBnd.minY,
-        clampedMaxX,
-        clampedMaxY,
-        rig,
-        t.focusAlpha,
-        animTick,
-        t.isDimmed,
-      );
     }
 
     // ── Layer 1.5: 3D Counterfactual Parallel Swimlane Zones (`what-if/*`) on Territory Slab Deck ──
     const lanes3d = territoryWhatIfLanes3d.get(t.tid);
+    const glActiveForTerr = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
     if (lanes3d && lanes3d.size > 0) {
       for (const [branchId, laneBnd] of lanes3d.entries()) {
         if (!Number.isFinite(laneBnd.minX)) continue;
@@ -400,27 +406,48 @@ export function drawSandboxTerritoryCaptions3D(
         const p1 = isoProject(lx1, ly0, 1.2);
         const p2 = isoProject(lx1, ly1, 1.2);
         const p3 = isoProject(lx0, ly1, 1.2);
-
-        ctx.save();
-        ctx.globalAlpha = (t.isDimmed ? 0.22 : 0.88) * laneFocusProfile.alphaMultiplier;
-        ctx.fillStyle = t.isDimmed ? "rgba(18, 18, 26, 0.22)" : wiToken.laneFill;
-        ctx.strokeStyle = t.isDimmed
+        const laneDeckAlpha = (t.isDimmed ? 0.22 : 0.88) * laneFocusProfile.alphaMultiplier;
+        const laneFillColor = t.isDimmed ? "rgba(18, 18, 26, 0.22)" : wiToken.laneFill;
+        const laneStrokeColor = t.isDimmed
           ? "rgba(148, 163, 184, 0.14)"
           : isLaneHovered
             ? wiToken.accentHex
             : wiToken.laneBorder;
-        ctx.lineWidth = isLaneHovered ? 1.45 : 1.15;
-        ctx.setLineDash([7, 4]);
-        ctx.beginPath();
-        ctx.moveTo(p0.x, p0.y);
-        ctx.lineTo(p1.x, p1.y);
-        ctx.lineTo(p2.x, p2.y);
-        ctx.lineTo(p3.x, p3.y);
-        ctx.closePath();
-        ctx.fill();
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.restore();
+        const laneBorderW = isLaneHovered ? 1.45 : 1.15;
+
+        if (glActiveForTerr) {
+          sharedCanvasGlyphPass.enqueueAffineQuad({
+            originX: p0.x,
+            originY: p0.y,
+            axisXx: p1.x - p0.x,
+            axisXy: p1.y - p0.y,
+            axisYx: p3.x - p0.x,
+            axisYy: p3.y - p0.y,
+            fillColor: laneFillColor,
+            borderColor: laneStrokeColor,
+            borderWidth: laneBorderW,
+            dashOn: 7,
+            dashOff: 4,
+            alpha: laneDeckAlpha,
+          });
+        } else {
+          ctx.save();
+          ctx.globalAlpha = laneDeckAlpha;
+          ctx.fillStyle = laneFillColor;
+          ctx.strokeStyle = laneStrokeColor;
+          ctx.lineWidth = laneBorderW;
+          ctx.setLineDash([7, 4]);
+          ctx.beginPath();
+          ctx.moveTo(p0.x, p0.y);
+          ctx.lineTo(p1.x, p1.y);
+          ctx.lineTo(p2.x, p2.y);
+          ctx.lineTo(p3.x, p3.y);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.restore();
+        }
 
         // Planar 3D Swimlane Title projected onto the tilted `Z = 1.2` swimlane deck (0.00px drift, visual parity with Territory Captions)
         const friendlyName = formatWhatIfFriendlyName(branchId, wiDetail?.title);

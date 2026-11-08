@@ -2300,6 +2300,150 @@ describe("T2.9 P2 default renderer & O(1) what-if branch token lookup", () => {
       setHeadlessTestSnapshot(null);
     }
   });
+
+  it("renders 3D what-if swimlanes, plinth rings, territory props and highlighted edge pills in WebGL2 without overlay Canvas 2D strokes", () => {
+    const nodes = [
+      {
+        node_id: "#f-100",
+        branch_id: "main",
+        case_id: "c-0",
+        track: "core",
+        layer: 1,
+        node_type: "fact",
+        status: "active",
+        recorded_at: "2026-01-01",
+        valid_from: "2026-01-01",
+        invalidated_at: null,
+        content: "Mainline pivot @Atlas",
+        entities: ["Atlas"],
+        source_refs: [],
+        position: [0, 0, 0],
+      },
+      {
+        node_id: "#f-101",
+        branch_id: "what-if/alt",
+        case_id: "c-0",
+        track: "core",
+        layer: 2,
+        node_type: "decision",
+        status: "active",
+        recorded_at: "2026-01-02",
+        valid_from: "2026-01-02",
+        invalidated_at: null,
+        content: "Counterfactual decision @Atlas",
+        entities: ["Atlas"],
+        source_refs: [],
+        position: [4, 2, 0],
+      },
+    ];
+    const edges = [
+      {
+        source_id: "#f-100",
+        target_id: "#f-101",
+        branch_id: "what-if/alt",
+        relation: "causes",
+        polarity: "positive",
+      },
+    ];
+    const snap = {
+      active_project_id: "proj-1",
+      active_dimension: "3d",
+      active_theme_id: "obsidian-studio",
+      active_branch_id: "what-if/alt",
+      show_what_if_overlay: true,
+      scrubber_timestamp: null,
+      highlighted_entity: "Atlas",
+      active_file_path: "cases/c-0.md",
+      active_file_content: "",
+      vault_files: [{ rel_path: "cases/c-0.md", case_id: "c-0", title: "Case 0", node_count: 2 }],
+      overview: {
+        branches: ["main", "what-if/alt"],
+        what_if_details: [{ branch_id: "what-if/alt", pivot_node_id: "#f-100", node_count: 1 }],
+      },
+      scene: {
+        nodes,
+        edges,
+        camera: {
+          mode: "sandbox_3d",
+          zoom: 1,
+          pan: [0, 0],
+          orbit_yaw: 0.78,
+          orbit_pitch: 0.55,
+          transition_progress: 1,
+        },
+      },
+    } as never;
+
+    setHeadlessTestSnapshot(snap);
+    wb.zoom = 1.1;
+    wb.panX = 640;
+    wb.panY = 400;
+    wb.selectedNodeIds.clear();
+    wb.selectedNodeIds.add("#f-100");
+
+    const mockGl = createMockWebGL2Context();
+    (mockGl as unknown as { bufferSubData: () => void }).bufferSubData = () => {};
+    (mockGl as unknown as { texSubImage2D: () => void }).texSubImage2D = () => {};
+    (mockGl as unknown as { pixelStorei: () => void }).pixelStorei = () => {};
+    (mockGl as unknown as { getError: () => number }).getError = () => 0;
+
+    const mainCanvas = {
+      width: 1280,
+      height: 800,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getContext: (type: string) => (type === "webgl2" ? mockGl : null),
+    } as unknown as HTMLCanvasElement;
+    setCanvasRendererMode("gl");
+    const runtime = initCanvasGlRuntime(mainCanvas, null);
+    try {
+      let overlayStrokes = 0;
+      let overlayFills = 0;
+      const overlayCtx = {
+        canvas: { width: 1280, height: 800 },
+        save: () => {},
+        restore: () => {},
+        beginPath: () => {},
+        closePath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        arc: () => {},
+        ellipse: () => {},
+        quadraticCurveTo: () => {},
+        bezierCurveTo: () => {},
+        setLineDash: () => {},
+        fill: () => {
+          overlayFills += 1;
+        },
+        stroke: () => {
+          overlayStrokes += 1;
+        },
+        fillText: () => {},
+        measureText: (s: string) => ({ width: s.length * 6 }),
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+      } as unknown as CanvasRenderingContext2D;
+
+      const frame = stepFrameTheme("obsidian-studio", 0.016);
+      // Run multiple frames so edge & node highlight springs warm up > 0.56
+      for (let i = 0; i < 12; i++) {
+        overlayStrokes = 0;
+        overlayFills = 0;
+        render3DIsometricSandboxScene(overlayCtx, frame, 1.0, 1280, 800, null, null);
+      }
+      assert.equal(overlayStrokes, 0, "3D GL mode must not stroke on overlay Canvas 2D");
+      assert.equal(overlayFills, 0, "3D GL mode must not fill on overlay Canvas 2D");
+    } finally {
+      wb.selectedNodeIds.clear();
+      runtime.setRequestedMode("canvas2d");
+      sharedCanvasCardPass2D.resetGlHandles();
+      sharedCanvasTerritoryPass2D.resetGlHandles();
+      sharedCanvasGlyphPass.resetGlHandles();
+      sharedCanvasEdgePass.resetGlHandles();
+      setCanvasRendererMode(DEFAULT_CANVAS_RENDERER_MODE);
+      setHeadlessTestSnapshot(null);
+    }
+  });
 });
 
 

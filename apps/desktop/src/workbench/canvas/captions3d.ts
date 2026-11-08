@@ -510,18 +510,41 @@ export function drawChronologicalTimeBands3D(
   ctx.globalAlpha = bandAlpha;
 
   for (const band of bands) {
-    if (band.dividerX !== null && !gl) {
+    if (band.dividerX !== null) {
       const pTop = rig.projectPoint(band.dividerX, topLineY - 2, 0.35);
       const pBot = rig.projectPoint(band.dividerX, bottomLineY, 0.35);
-      ctx.save();
-      ctx.beginPath();
-      ctx.setLineDash([4, 5]);
-      ctx.strokeStyle = isDimmed ? "rgba(148, 163, 184, 0.08)" : "rgba(255, 255, 255, 0.14)";
-      ctx.lineWidth = 1;
-      ctx.moveTo(pTop.x, pTop.y);
-      ctx.lineTo(pBot.x, pBot.y);
-      ctx.stroke();
-      ctx.restore();
+      if (gl) {
+        const dx = pBot.x - pTop.x;
+        const dy = pBot.y - pTop.y;
+        const segLen = Math.hypot(dx, dy);
+        if (segLen > 1) {
+          const halfThick = 0.65 / Math.max(0.25, wb.zoom);
+          const nx = (-dy / segLen) * halfThick;
+          const ny = (dx / segLen) * halfThick;
+          sharedCanvasGlyphPass.enqueueAffineQuad({
+            originX: pTop.x - nx,
+            originY: pTop.y - ny,
+            axisXx: nx * 2,
+            axisXy: ny * 2,
+            axisYx: dx,
+            axisYy: dy,
+            fillColor: isDimmed ? "rgba(148, 163, 184, 0.08)" : "rgba(255, 255, 255, 0.14)",
+            dashOn: 4,
+            dashOff: 5,
+            alpha: bandAlpha,
+          });
+        }
+      } else {
+        ctx.save();
+        ctx.beginPath();
+        ctx.setLineDash([4, 5]);
+        ctx.strokeStyle = isDimmed ? "rgba(148, 163, 184, 0.08)" : "rgba(255, 255, 255, 0.14)";
+        ctx.lineWidth = 1;
+        ctx.moveTo(pTop.x, pTop.y);
+        ctx.lineTo(pBot.x, pBot.y);
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     const labelSpanX = Math.max(64, Math.min(180, band.maxX - band.minX - 8));

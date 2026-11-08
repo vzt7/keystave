@@ -1,6 +1,6 @@
 # Canvas Performance: Tasks
 
-Spec: [`canvas-performance.md`](canvas-performance.md). Status: **P0 & P1 done ([baseline](perf-reports/2026-11-07-baseline.md), [P1 report](perf-reports/2026-11-07-p1.md)); P2 in progress**.
+Spec: [`canvas-performance.md`](canvas-performance.md). Status: **P0–P2 done ([baseline](perf-reports/2026-11-07-baseline.md), [P1 report](perf-reports/2026-11-07-p1.md), [P2 report](perf-reports/2026-11-08-p2.md)); P3 optional**.
 
 **Every task**: after changing `apps/desktop/src/*`, run `pnpm --filter @keystave/desktop run build`, then `typecheck` and `test`, plus `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`; when all pass, commit automatically with a Conventional Commit that includes `dist/workbench-bundle.js` and the related docs (`AGENTS.md` §3 / §4). Add new test files to the `test` script in `apps/desktop/package.json`.
 
@@ -117,7 +117,7 @@ Estimates are for one person. "→" lists tasks that must land first.
 
 ---
 
-## P2 Bulk drawing on the GPU (about 4–6 weeks)
+## P2 Bulk drawing on the GPU (about 4–6 weeks) — done (`abd2458`)
 
 ### T2.1 One WebGL2 context and the overlay canvas → T1.7 — done
 - **Files**: `index.html` (new `#ks-canvas-overlay`, with the matching `workbench.test.ts` structure assertions), `frameLoop.ts`, `renderLoop.ts`, new `workbench/canvas/gl/glContext.ts`, `sdfStudioRenderer.ts` (draw to the screen).

@@ -3,6 +3,7 @@ import { hideCanvasHoverTooltip } from "../../core/dom.ts";
 import { callIpc } from "../../core/ipc.ts";
 import { wb } from "../../core/state.ts";
 import { saveCustomNodePositionsToStorage } from "../customPositions.ts";
+import { getCachedCanvasBoundingRect } from "../sceneBounds.ts";
 import { saveCanvasViewportStateToStorage } from "../viewport.ts";
 import {
   collectSwimlaneDragSnapshot,
@@ -25,7 +26,7 @@ export function wireCanvasMouseDown(
   canvas.addEventListener("mousedown", (e) => {
     wb.hoveredCardTooltipKey = null;
     hideCanvasHoverTooltip(canvas);
-    const rect = canvas.getBoundingClientRect();
+    const rect = getCachedCanvasBoundingRect(canvas);
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
     const worldMouseX = (mx - wb.panX) / wb.zoom;

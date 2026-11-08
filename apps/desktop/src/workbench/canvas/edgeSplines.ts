@@ -12,9 +12,33 @@ import type {
   EdgeArchState3D,
   EdgeSplineOffsets2D,
   EdgeSplineSolveMemo2D,
+  EdgeSplineSolveMemo3D,
   SculptureObstacle3D,
 } from "./canvasTypes.ts";
 import { evalCubicBezier } from "./drawPrimitives.ts";
+
+/** Per-frame wall-clock budget (ms) for solving unsettled visible edge routes. */
+export const ROUTE_BUDGET_MS = 3;
+
+let routeBudgetOverrideMs: number | null = null;
+let edgeRoutingObstacleCheckCount = 0;
+
+export function getEffectiveRouteBudgetMs(): number {
+  return routeBudgetOverrideMs !== null ? routeBudgetOverrideMs : ROUTE_BUDGET_MS;
+}
+
+export function setRouteBudgetMsForTest(budgetMs: number | null): void {
+  routeBudgetOverrideMs = budgetMs;
+}
+
+export function getEdgeRoutingObstacleCheckCount(): number {
+  return edgeRoutingObstacleCheckCount;
+}
+
+export function resetEdgeRoutingObstacleCheckCount(): void {
+  edgeRoutingObstacleCheckCount = 0;
+}
+
 
 /**
  * Smoothly damps 3D world-space arch parameters (`archLiftZ` and `lateralShift`) across frames
@@ -52,15 +76,7 @@ export function stepEdgeSplineOffsets3D(
   };
 }
 
-/**
- * Computes a perspective-correct 3D elevated arch spline between two 3D node sculpture crowns:
- * - Constructs control points in 3D world space `(wx, wy, wz + archLiftZ)` and projects them through
- *   the active 3D camera rig so arches rotate and foreshorten naturally across all camera yaw/pitch angles
- *   and across all 4 layout algorithms (`dag_layered`, `chronological`, `radial_hub`, `compact_matrix`).
- * - Uses C1-continuous `smoothstep` longitudinal and radial clearance windows plus hysteresis-stabilized
- *   `tanh` lateral repulsion so intermediate 3D sculptures never trigger 1-frame step jumps or left/right flips.
- */
-export function compute3DElevatedArchSpline(params: {
+export interface ElevatedArch3DSolveParams {
   sourceId: string;
   targetId: string;
   sWx: number;
@@ -76,27 +92,17 @@ export function compute3DElevatedArchSpline(params: {
   backboneWeight?: number;
   obstacles3d?: ReadonlyArray<SculptureObstacle3D>;
   prevState?: EdgeArchState3D;
-  dtSeconds?: number;
-  projectPoint: (wx: number, wy: number, wz: number) => { x: number; y: number };
-}): {
-  startX: number;
-  startY: number;
-  c1x: number;
-  c1y: number;
-  c2x: number;
-  c2y: number;
-  endX: number;
-  endY: number;
-  archLiftZ: number;
-  lateralShift: number;
-} {
+}
+
+/**
+ * Solves the target 3D world-space arch lift and lateral shift (`EdgeArchState3D`) for one 3D edge
+ * against intermediate sculpture obstacles.
+ */
+export function solve3DElevatedArchTarget(params: ElevatedArch3DSolveParams): EdgeArchState3D {
   const sScale = params.sScale3d ?? 1.0;
   const tScale = params.tScale3d ?? 1.0;
   const sCrownWz = params.sWz + 32 * sScale;
   const tCrownWz = params.tWz + 32 * tScale;
-
-  const startPt = params.projectPoint(params.sWx, params.sWy, sCrownWz);
-  const endPt = params.projectPoint(params.tWx, params.tWy, tCrownWz);
 
   const dWx = params.tWx - params.sWx;
   const dWy = params.tWy - params.sWy;
@@ -117,6 +123,7 @@ export function compute3DElevatedArchSpline(params: {
     const prevLat = params.prevState?.lateralShift ?? baseLateralShift;
     for (const ob of params.obstacles3d) {
       if (ob.id === params.sourceId || ob.id === params.targetId) continue;
+      edgeRoutingObstacleCheckCount += 1;
       const tProj =
         ((ob.wx - params.sWx) * dWx + (ob.wy - params.sWy) * dWy) / (worldDist * worldDist);
       const longW =
@@ -155,13 +162,53 @@ export function compute3DElevatedArchSpline(params: {
     }
   }
 
-  const smoothedState = params.prevState
-    ? stepEdgeSplineOffsets3D(
-        params.prevState,
-        { archLiftZ: targetArchLiftZ, lateralShift: targetLateralShift },
-        params.dtSeconds ?? 1 / 60,
-      )
-    : { archLiftZ: targetArchLiftZ, lateralShift: targetLateralShift };
+  return {
+    archLiftZ: targetArchLiftZ,
+    lateralShift: targetLateralShift,
+  };
+}
+
+/**
+ * Projects a smoothed 3D elevated arch state (`archLiftZ`, `lateralShift`) into 2D canvas control points.
+ */
+export function project3DElevatedArchSpline(
+  params: {
+    sWx: number;
+    sWy: number;
+    sWz: number;
+    sScale3d?: number;
+    tWx: number;
+    tWy: number;
+    tWz: number;
+    tScale3d?: number;
+    projectPoint: (wx: number, wy: number, wz: number) => { x: number; y: number };
+  },
+  smoothedState: EdgeArchState3D,
+): {
+  startX: number;
+  startY: number;
+  c1x: number;
+  c1y: number;
+  c2x: number;
+  c2y: number;
+  endX: number;
+  endY: number;
+  archLiftZ: number;
+  lateralShift: number;
+} {
+  const sScale = params.sScale3d ?? 1.0;
+  const tScale = params.tScale3d ?? 1.0;
+  const sCrownWz = params.sWz + 32 * sScale;
+  const tCrownWz = params.tWz + 32 * tScale;
+
+  const startPt = params.projectPoint(params.sWx, params.sWy, sCrownWz);
+  const endPt = params.projectPoint(params.tWx, params.tWy, tCrownWz);
+
+  const dWx = params.tWx - params.sWx;
+  const dWy = params.tWy - params.sWy;
+  const worldDist = Math.hypot(dWx, dWy);
+  const nx = worldDist > 1e-3 ? -dWy / worldDist : 0;
+  const ny = worldDist > 1e-3 ? dWx / worldDist : -1;
 
   const archLiftZ = smoothedState.archLiftZ;
   const lateralShift = smoothedState.lateralShift;
@@ -192,6 +239,38 @@ export function compute3DElevatedArchSpline(params: {
     archLiftZ,
     lateralShift,
   };
+}
+
+/**
+ * Computes a perspective-correct 3D elevated arch spline between two 3D node sculpture crowns:
+ * - Constructs control points in 3D world space `(wx, wy, wz + archLiftZ)` and projects them through
+ *   the active 3D camera rig so arches rotate and foreshorten naturally across all camera yaw/pitch angles
+ *   and across all 4 layout algorithms (`dag_layered`, `chronological`, `radial_hub`, `compact_matrix`).
+ * - Uses C1-continuous `smoothstep` longitudinal and radial clearance windows plus hysteresis-stabilized
+ *   `tanh` lateral repulsion so intermediate 3D sculptures never trigger 1-frame step jumps or left/right flips.
+ */
+export function compute3DElevatedArchSpline(
+  params: ElevatedArch3DSolveParams & {
+    dtSeconds?: number;
+    projectPoint: (wx: number, wy: number, wz: number) => { x: number; y: number };
+  },
+): {
+  startX: number;
+  startY: number;
+  c1x: number;
+  c1y: number;
+  c2x: number;
+  c2y: number;
+  endX: number;
+  endY: number;
+  archLiftZ: number;
+  lateralShift: number;
+} {
+  const target = solve3DElevatedArchTarget(params);
+  const smoothedState = params.prevState
+    ? stepEdgeSplineOffsets3D(params.prevState, target, params.dtSeconds ?? 1 / 60)
+    : target;
+  return project3DElevatedArchSpline(params, smoothedState);
 }
 
 /**
@@ -410,9 +489,20 @@ export function computeObstacleAware2DSpline(params: {
   const allObstacles = params.obstacles ?? [];
   const sBox = params.sourceBox ?? allObstacles.find((b) => b.id === params.sourceId);
   const tBox = params.targetBox ?? allObstacles.find((b) => b.id === params.targetId);
+  const envMinX = Math.min(sx, tx, baseC1x, baseC2x) - 132;
+  const envMaxX = Math.max(sx, tx, baseC1x, baseC2x) + 132;
+  const envMinY = Math.min(sy, ty, baseC1y, baseC2y) - 222;
+  const envMaxY = Math.max(sy, ty, baseC1y, baseC2y) + 222;
   const otherBoxes = allObstacles.filter(
-    (b) => b.id !== params.sourceId && b.id !== params.targetId,
+    (b) =>
+      b.id !== params.sourceId &&
+      b.id !== params.targetId &&
+      b.x + b.w >= envMinX &&
+      b.x <= envMaxX &&
+      b.y + b.h >= envMinY &&
+      b.y <= envMaxY,
   );
+  edgeRoutingObstacleCheckCount += otherBoxes.length;
 
   if (otherBoxes.length === 0 && !sBox && !tBox) {
     return { c1x: baseC1x, c1y: baseC1y, c2x: baseC2x, c2y: baseC2y };
@@ -658,8 +748,9 @@ type ObstacleAware2DSplineParams = Parameters<typeof computeObstacleAware2DSplin
 // The candidate search moves control points at most ~196px vertically and ~108px past a port
 // horizontally, so obstacles beyond this pad around the endpoints and the solved control hull
 // cannot steer the route.
-const EDGE_ROUTE_WINDOW_PAD_X = 200;
-const EDGE_ROUTE_WINDOW_PAD_Y = 240;
+export const EDGE_ROUTE_WINDOW_PAD_X = 200;
+export const EDGE_ROUTE_WINDOW_PAD_Y = 240;
+export const EDGE_ROUTE_3D_WINDOW_PAD = 104;
 
 // 0.5px buckets: sub-pixel easing (hover lift tails, layout lerps) does not re-run the solver.
 const quantizeRoutePx = (v: number) => Math.round(v * 2);
@@ -735,16 +826,30 @@ function haveOffsetsReachedRoute2D(
  * `computeObstacleAware2DSpline` behind a per-edge memo. The candidate search costs
  * O(candidates × obstacles) per edge, so once an edge's route is settled it re-runs only when the
  * routing signature changes, and a settled 2D graph spends no frame time routing. Until then it
- * re-solves every frame exactly as before: the solver's `prevOffsets` hysteresis can walk the
- * target over several frames, so a route counts as settled only when the eased offsets have
- * reached it and solving again from there returns the same control points.
+ * re-solves every frame: the solver's `prevOffsets` hysteresis can walk the target over several
+ * frames, so a route counts as settled only when the eased offsets have reached it and solving
+ * again from there returns the same control points. When `budgetExceeded` is true, unsettled edges
+ * retain their previous route target (`settled: false`) and are solved on subsequent frames.
  */
 export function resolveObstacleAware2DSplineMemoized(
   memo: EdgeSplineSolveMemo2D | undefined,
   params: ObstacleAware2DSplineParams,
+  budgetExceeded = false,
 ): EdgeSplineSolveMemo2D {
   if (memo?.settled && computeEdgeRouteSignature2D(params, memo.ctrl) === memo.signature) {
     return memo;
+  }
+  if (budgetExceeded) {
+    if (memo) {
+      return memo.settled ? { signature: memo.signature, ctrl: memo.ctrl, settled: false } : memo;
+    }
+    const baseCtrl = computeObstacleAware2DSpline({
+      ...params,
+      obstacles: undefined,
+      sourceBox: undefined,
+      targetBox: undefined,
+    });
+    return { signature: "", ctrl: baseCtrl, settled: false };
   }
   const ctrl = computeObstacleAware2DSpline(params);
   const signature = computeEdgeRouteSignature2D(params, ctrl);
@@ -758,3 +863,100 @@ export function resolveObstacleAware2DSplineMemoized(
     haveOffsetsReachedRoute2D(params, ctrl);
   return { signature, ctrl, settled };
 }
+
+/**
+ * Signature of everything `solve3DElevatedArchTarget` routes against: quantized 3D endpoints,
+ * sculpture scales, layout algorithm, cross-doc flag, backbone weight, and every sculpture obstacle
+ * inside the edge's ground-plane routing window.
+ */
+export function computeEdgeRouteSignature3D(params: ElevatedArch3DSolveParams): string {
+  const { sWx, sWy, sWz, tWx, tWy, tWz } = params;
+  const minX = Math.min(sWx, tWx) - EDGE_ROUTE_3D_WINDOW_PAD;
+  const maxX = Math.max(sWx, tWx) + EDGE_ROUTE_3D_WINDOW_PAD;
+  const minY = Math.min(sWy, tWy) - EDGE_ROUTE_3D_WINDOW_PAD;
+  const maxY = Math.max(sWy, tWy) + EDGE_ROUTE_3D_WINDOW_PAD;
+
+  let h = 0x811c9dc5;
+  const feed = (v: number) => {
+    h = Math.imul(h ^ v, 0x01000193);
+  };
+  let nearbyCount = 0;
+  for (const ob of params.obstacles3d ?? []) {
+    if (ob.id === params.sourceId || ob.id === params.targetId) continue;
+    const obScale = ob.scale3d ?? 1.0;
+    const r = 88 * obScale;
+    if (ob.wx + r < minX || ob.wx - r > maxX || ob.wy + r < minY || ob.wy - r > maxY) continue;
+    for (let i = 0; i < ob.id.length; i++) feed(ob.id.charCodeAt(i));
+    feed(quantizeRoutePx(ob.wx));
+    feed(quantizeRoutePx(ob.wy));
+    feed(quantizeRoutePx(ob.wz));
+    feed(Math.round(obScale * 100));
+    nearbyCount++;
+  }
+
+  return [
+    params.sourceId,
+    params.targetId,
+    params.algo,
+    params.isCrossDoc ? 1 : 0,
+    quantizeRoutePx(sWx),
+    quantizeRoutePx(sWy),
+    quantizeRoutePx(sWz),
+    Math.round((params.sScale3d ?? 1.0) * 100),
+    quantizeRoutePx(tWx),
+    quantizeRoutePx(tWy),
+    quantizeRoutePx(tWz),
+    Math.round((params.tScale3d ?? 1.0) * 100),
+    Math.round((params.backboneWeight ?? 0) * 100),
+    nearbyCount,
+    (h >>> 0).toString(16),
+  ].join("|");
+}
+
+function haveOffsetsReachedRoute3D(
+  prevState: EdgeArchState3D | undefined,
+  target: EdgeArchState3D,
+): boolean {
+  if (!prevState) return false;
+  return (
+    Math.abs(prevState.archLiftZ - target.archLiftZ) <= EDGE_ROUTE_SETTLE_EPS_PX &&
+    Math.abs(prevState.lateralShift - target.lateralShift) <= EDGE_ROUTE_SETTLE_EPS_PX
+  );
+}
+
+/**
+ * `solve3DElevatedArchTarget` behind a per-edge memo. Once an edge's eased `archLiftZ` and
+ * `lateralShift` have reached `target` and re-solving returns the same target for the same
+ * `computeEdgeRouteSignature3D`, the route is marked `settled` and reused without scanning
+ * obstacles until endpoints, nearby sculptures, or layout change. When `budgetExceeded` is true,
+ * unsettled edges keep their previous target (`settled: false`) and are solved on subsequent frames.
+ */
+export function resolveElevatedArch3DMemoized(
+  memo: EdgeSplineSolveMemo3D | undefined,
+  params: ElevatedArch3DSolveParams,
+  budgetExceeded = false,
+): EdgeSplineSolveMemo3D {
+  if (memo?.settled && computeEdgeRouteSignature3D(params) === memo.signature) {
+    return memo;
+  }
+  if (budgetExceeded) {
+    if (memo) {
+      return memo.settled ? { signature: memo.signature, target: memo.target, settled: false } : memo;
+    }
+    const baseTarget = solve3DElevatedArchTarget({
+      ...params,
+      obstacles3d: undefined,
+    });
+    return { signature: "", target: baseTarget, settled: false };
+  }
+  const target = solve3DElevatedArchTarget(params);
+  const signature = computeEdgeRouteSignature3D(params);
+  const settled =
+    memo !== undefined &&
+    memo.signature === signature &&
+    Math.abs(memo.target.archLiftZ - target.archLiftZ) <= 1e-3 &&
+    Math.abs(memo.target.lateralShift - target.lateralShift) <= 1e-3 &&
+    haveOffsetsReachedRoute3D(params.prevState, target);
+  return { signature, target, settled };
+}
+

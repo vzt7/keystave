@@ -13,23 +13,41 @@ import { render2DWorkflowScene } from "./render2d.ts";
 import { render3DIsometricSandboxScene } from "./render3d.ts";
 import { beginFrame, endFrame, markFramePhase } from "./perf/frameProfiler.ts";
 import { tickPerfHudIfMounted } from "./perf/perfHud.ts";
-import { getVisibleCanvasCenterX } from "./sceneBounds.ts";
+import {
+  getCachedCanvasBoundingRect,
+  getVisibleCanvasCenterX,
+  observeCanvasBoundingRect,
+} from "./sceneBounds.ts";
 import { stepFrameTheme } from "./theme/frameTheme.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "./theme/themeRegistry.ts";
 import { stepViewDimensionTransition } from "./viewDimension.ts";
 
 let offscreenTransitionCanvas: HTMLCanvasElement | null = null;
 let offscreenTransitionCtx: CanvasRenderingContext2D | null = null;
+const reusableSpringState: ZoomDampingSpringState = {
+  zoom: 0.92,
+  targetZoom: 0.92,
+  logZoomVelocity: 0,
+  panX: 54,
+  panY: 38,
+  targetPanX: 54,
+  targetPanY: 38,
+  panVelX: 0,
+  panVelY: 0,
+  anchorScreenX: 640,
+  anchorScreenY: 400,
+  pivotAroundAnchor: true,
+};
 
 function clearRenderedHitBoxes() {
-  wb.renderedNodeHitBoxes = [];
-  wb.renderedSourceChipHitBoxes = [];
-  wb.renderedWhatIfChipHitBoxes = [];
-  wb.renderedPluginChipHitBoxes = [];
-  wb.renderedCardRelationHitBoxes = [];
-  wb.renderedCardTooltipHitBoxes = [];
-  wb.renderedSwimlaneHeaderHitBoxes = [];
-  wb.renderedTerritoryHitBoxes = [];
+  wb.renderedNodeHitBoxes.length = 0;
+  wb.renderedSourceChipHitBoxes.length = 0;
+  wb.renderedWhatIfChipHitBoxes.length = 0;
+  wb.renderedPluginChipHitBoxes.length = 0;
+  wb.renderedCardRelationHitBoxes.length = 0;
+  wb.renderedCardTooltipHitBoxes.length = 0;
+  wb.renderedSwimlaneHeaderHitBoxes.length = 0;
+  wb.renderedTerritoryHitBoxes.length = 0;
 }
 
 /** Starts the requestAnimationFrame loop that advances the camera and renders the 2D / 3D scene. */
@@ -40,6 +58,7 @@ export function startCanvasFrameLoop(
 ) {
   let animTick = 0;
   let lastFrameTimeMs = 0;
+  observeCanvasBoundingRect(canvas);
 
   function renderFrame(nowMs = performance.now()) {
     if (wb.systemTrayUiState.runtimeMode === "headless_mcp") {
@@ -56,7 +75,7 @@ export function startCanvasFrameLoop(
     beginFrame(nowMs);
 
     const dpr = window.devicePixelRatio || 1;
-    const rect = canvas!.getBoundingClientRect();
+    const rect = getCachedCanvasBoundingRect(canvas);
     if (
       canvas!.width !== Math.floor(rect.width * dpr) ||
       canvas!.height !== Math.floor(rect.height * dpr)
@@ -82,20 +101,19 @@ export function startCanvasFrameLoop(
     }
 
     // Step critically-damped log-zoom spring & focal-anchor pan pivot (`ζ = 1.0`, zero cursor drift!)
-    const springState: ZoomDampingSpringState = {
-      zoom: wb.zoom,
-      targetZoom: wb.targetZoom,
-      logZoomVelocity: wb.logZoomVelocity,
-      panX: wb.panX,
-      panY: wb.panY,
-      targetPanX: wb.targetPanX,
-      targetPanY: wb.targetPanY,
-      panVelX: wb.panVelX,
-      panVelY: wb.panVelY,
-      anchorScreenX: wb.zoomAnchorScreenX,
-      anchorScreenY: wb.zoomAnchorScreenY,
-      pivotAroundAnchor: wb.zoomPivotAroundCursor,
-    };
+    const springState = reusableSpringState;
+    springState.zoom = wb.zoom;
+    springState.targetZoom = wb.targetZoom;
+    springState.logZoomVelocity = wb.logZoomVelocity;
+    springState.panX = wb.panX;
+    springState.panY = wb.panY;
+    springState.targetPanX = wb.targetPanX;
+    springState.targetPanY = wb.targetPanY;
+    springState.panVelX = wb.panVelX;
+    springState.panVelY = wb.panVelY;
+    springState.anchorScreenX = wb.zoomAnchorScreenX;
+    springState.anchorScreenY = wb.zoomAnchorScreenY;
+    springState.pivotAroundAnchor = wb.zoomPivotAroundCursor;
     const prevZoomBeforeStep = wb.zoom;
     const { isZooming } = stepCriticallyDampedZoomSpring(springState, dt, 14.5, 16.0);
     wb.zoom = springState.zoom;

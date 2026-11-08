@@ -20,7 +20,7 @@ import type {
   RuntimeSnapshot,
   TerritoryPaddingMode,
 } from "../core/types.ts";
-import { getResolvedWhatIfDetails } from "../dock/whatIfModel.ts";
+import { getResolvedWhatIfDetails, getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
 import { type LinkedSourceChipSpec, resolveNodeLinkedSources } from "../editor/citationModel.ts";
 import {
   type ProjectSpatialLayoutResult,
@@ -55,6 +55,24 @@ export interface MappedSceneNodeEntry {
   isReachedAtScrubber: boolean;
 }
 
+export interface EdgeStaticMeta {
+  edge: EdgeCurveLayout;
+  orderIdx: number;
+  sClean: string;
+  tClean: string;
+  sourceBranchKey: string;
+  targetBranchKey: string;
+  fanEdgeId: string;
+  edgeKey2d: string;
+  edgeKey3d: string;
+  ctrlCacheKey2d: string;
+  ctrlCacheKey3d: string;
+  isBranchVisible: boolean;
+  isNeg: boolean;
+  isWhatIf: boolean;
+  wiEdgeToken: ReturnType<typeof getWhatIfBranchVisualToken> | null;
+}
+
 export interface ModeSceneStatic {
   mode: "2d" | "3d";
   spatialLayout: ProjectSpatialLayoutResult;
@@ -72,6 +90,7 @@ export interface SceneStatic {
   snap: RuntimeSnapshot;
   activeProjectMode: string;
   filteredScene: FilteredCounterfactualSceneResult<NodeSpatialLayout, EdgeCurveLayout>;
+  staticEdges: EdgeStaticMeta[];
   nodeWeightsMap: Map<string, NodeStructuralWeightProfile>;
   nodeByCleanId: Map<string, NodeSpatialLayout>;
   nodeStaticByKey: Map<string, NodeStaticMeta>;
@@ -320,12 +339,41 @@ export function getOrBuildSceneStatic(
       snap.overview?.what_if_details,
       snap.scene.nodes,
     ).byPivotNodeId;
+    const projectPrefix = `${snap.active_project_id ?? "default"}::`;
+    const staticEdges: EdgeStaticMeta[] = filteredScene.renderableEdges.map((e, orderIdx) => {
+      const sClean = e.source_id.replace(/^#/, "");
+      const tClean = e.target_id.replace(/^#/, "");
+      const fanEdgeId = `${sClean}->${tClean}::${e.branch_id}`;
+      const edgeKey2d = `2d::${fanEdgeId}`;
+      const edgeKey3d = `3d::${fanEdgeId}`;
+      const isWhatIf = e.branch_id !== "main";
+      return {
+        edge: e,
+        orderIdx,
+        sClean,
+        tClean,
+        sourceBranchKey: `${sClean}::${e.branch_id}`,
+        targetBranchKey: `${tClean}::${e.branch_id}`,
+        fanEdgeId,
+        edgeKey2d,
+        edgeKey3d,
+        ctrlCacheKey2d: `${projectPrefix}${edgeKey2d}`,
+        ctrlCacheKey3d: `${projectPrefix}${edgeKey3d}`,
+        isBranchVisible:
+          !isWhatIf ||
+          shouldShowNodeInBranchView(e.branch_id, snap.active_branch_id, wb.showAllWhatIfBranches),
+        isNeg: e.polarity === "negative" || e.polarity === "-",
+        isWhatIf,
+        wiEdgeToken: isWhatIf ? getWhatIfBranchVisualToken(e.branch_id) : null,
+      };
+    });
 
     cachedSceneStatic = {
       key,
       snap,
       activeProjectMode,
       filteredScene,
+      staticEdges,
       nodeWeightsMap,
       nodeByCleanId,
       nodeStaticByKey: new Map(),

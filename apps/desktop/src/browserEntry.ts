@@ -125,12 +125,26 @@ export { statusAccentColor } from "./workbench/canvas/drawPrimitives.ts";
 export {
   compute3DElevatedArchSpline,
   computeEdgeRouteSignature2D,
+  computeEdgeRouteSignature3D,
   computeObstacleAware2DSpline,
   doesCubicBezierIntersectCardBox2D,
+  getEdgeRoutingObstacleCheckCount,
+  resetEdgeRoutingObstacleCheckCount,
+  resolveElevatedArch3DMemoized,
   resolveObstacleAware2DSplineMemoized,
+  ROUTE_BUDGET_MS,
+  setRouteBudgetMsForTest,
+  solve3DElevatedArchTarget,
   stepEdgeSplineOffsets2D,
   stepEdgeSplineOffsets3D,
 } from "./workbench/canvas/edgeSplines.ts";
+export {
+  cardObstacleBounds2D,
+  DEFAULT_SPATIAL_GRID_CELL_SIZE,
+  sculptureObstacleBounds3D,
+  UniformSpatialGrid,
+  type SpatialBounds2D,
+} from "./workbench/canvas/spatialGrid.ts";
 export {
   computeEdgeEndpointFadeProfile,
   computeEdgeWeightSalience,

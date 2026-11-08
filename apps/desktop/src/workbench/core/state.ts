@@ -17,6 +17,7 @@ import type {
   EdgeArchState3D,
   EdgeSplineOffsets2D,
   EdgeSplineSolveMemo2D,
+  EdgeSplineSolveMemo3D,
   NodeTemporalTransitionState,
   WorldCardRelationHitBox,
   WorldCardTooltipHitBox,
@@ -254,6 +255,8 @@ export class WorkbenchState {
   canonicalSpatialLayoutCache = new Map<string, CanonicalSpatialLayoutCacheEntry>();
 
   edgeSplineControlCache3D = new Map<string, EdgeArchState3D>();
+
+  edgeSplineSolveCache3D = new Map<string, EdgeSplineSolveMemo3D>();
 
   edgeSplineControlCache2D = new Map<string, EdgeSplineOffsets2D>();
 

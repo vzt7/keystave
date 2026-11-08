@@ -8114,3 +8114,18 @@ test("the model pill shows a processor chip, not the assistant's robot face", ()
   assert.match(pill, /data-mgc="mgc_chip_line"/);
   assert.doesNotMatch(pill, /mgc_bot_line/);
 });
+
+test("frameLoop.ts reads cached canvas bounds and never calls getBoundingClientRect per frame (T1.6)", () => {
+  const frameLoopSrc = readFileSync(
+    new URL("./workbench/canvas/frameLoop.ts", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    frameLoopSrc,
+    /getBoundingClientRect/,
+    "frameLoop.ts must not call getBoundingClientRect inside the requestAnimationFrame loop",
+  );
+  assert.match(frameLoopSrc, /getCachedCanvasBoundingRect/);
+  assert.match(frameLoopSrc, /observeCanvasBoundingRect/);
+});
+

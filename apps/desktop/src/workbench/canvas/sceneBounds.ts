@@ -28,6 +28,84 @@ export interface SettledCanvasViewportMetrics {
   bottomDockInset: number;
 }
 
+export interface CachedCanvasRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+const cachedCanvasRect: CachedCanvasRect = {
+  left: 0,
+  top: 0,
+  right: 1280,
+  bottom: 800,
+  width: 1280,
+  height: 800,
+};
+let observedCanvasEl: HTMLCanvasElement | null = null;
+let canvasResizeObserver: ResizeObserver | null = null;
+let windowResizeListenerBound = false;
+
+function refreshCachedCanvasRect(canvas: HTMLCanvasElement | null = observedCanvasEl): void {
+  if (!canvas || typeof canvas.getBoundingClientRect !== "function") return;
+  const r = canvas.getBoundingClientRect();
+  cachedCanvasRect.left = r.left;
+  cachedCanvasRect.top = r.top;
+  cachedCanvasRect.right = r.right;
+  cachedCanvasRect.bottom = r.bottom;
+  cachedCanvasRect.width = r.width;
+  cachedCanvasRect.height = r.height;
+}
+
+/**
+ * Attaches a `ResizeObserver` (and window resize listener) to cache `<canvas>` bounding metrics
+ * so the requestAnimationFrame loop and pointer handlers never trigger synchronous layout reflows.
+ */
+export function observeCanvasBoundingRect(canvas: HTMLCanvasElement): void {
+  if (observedCanvasEl === canvas && canvasResizeObserver !== null) {
+    refreshCachedCanvasRect(canvas);
+    return;
+  }
+  observedCanvasEl = canvas;
+  refreshCachedCanvasRect(canvas);
+  if (typeof ResizeObserver !== "undefined") {
+    canvasResizeObserver?.disconnect();
+    canvasResizeObserver = new ResizeObserver(() => {
+      refreshCachedCanvasRect(observedCanvasEl);
+    });
+    canvasResizeObserver.observe(canvas);
+    const stageEl =
+      typeof document !== "undefined" ? document.getElementById("unified-main-stage") : null;
+    if (stageEl) {
+      canvasResizeObserver.observe(stageEl);
+    }
+  }
+  if (!windowResizeListenerBound && typeof window !== "undefined") {
+    windowResizeListenerBound = true;
+    window.addEventListener(
+      "resize",
+      () => {
+        refreshCachedCanvasRect(observedCanvasEl);
+      },
+      { passive: true },
+    );
+  }
+}
+
+/** Returns the ResizeObserver-cached bounding rect for `canvas`, refreshing on first access if needed. */
+export function getCachedCanvasBoundingRect(
+  canvas?: HTMLCanvasElement | null,
+): CachedCanvasRect {
+  if (canvas && (observedCanvasEl !== canvas || cachedCanvasRect.width <= 0)) {
+    refreshCachedCanvasRect(canvas);
+  }
+  return cachedCanvasRect;
+}
+
+
 const BOTTOM_DOCK_OPEN_INSET_PX = 68;
 
 // `.ks-graph-pane` and `.ks-editor-pane` are flex siblings inside `#unified-main-stage`, so `<canvas>`

@@ -4,7 +4,11 @@ import { cleanNodeIdOf, hideCanvasHoverTooltip, showCanvasHoverTooltip } from ".
 import { wb } from "../../core/state.ts";
 import { leftSidebarVisibleWidth } from "../../drawer/drawerMetrics.ts";
 import { applyTerritoryDragDelta, getCustomNodePosKey } from "../customPositions.ts";
-import { getVisibleCanvasCenterX } from "../sceneBounds.ts";
+import {
+  type CachedCanvasRect,
+  getCachedCanvasBoundingRect,
+  getVisibleCanvasCenterX,
+} from "../sceneBounds.ts";
 import {
   hitTestCardRelation,
   hitTestCardTooltip,
@@ -20,7 +24,7 @@ import type { CanvasPointerState } from "./pointerState.ts";
 export function syncCanvasHoverTooltip(
   canvas: HTMLCanvasElement,
   pointer: CanvasPointerState,
-  rect = canvas.getBoundingClientRect(),
+  rect: CachedCanvasRect = getCachedCanvasBoundingRect(canvas),
 ) {
   if (
     !pointer.isPointerOnCanvas ||
@@ -67,7 +71,7 @@ export function wireCanvasMouseMove(
   pointer: CanvasPointerState,
 ) {
   window.addEventListener("mousemove", (e) => {
-    const rect = canvas.getBoundingClientRect();
+    const rect = getCachedCanvasBoundingRect(canvas);
     pointer.lastClientX = e.clientX;
     pointer.lastClientY = e.clientY;
     pointer.isPointerOnCanvas =

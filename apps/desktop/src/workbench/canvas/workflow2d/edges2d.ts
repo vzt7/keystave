@@ -1,13 +1,18 @@
 // 2D edge routing (ports, fan-out, obstacle-aware splines) and edge drawing.
-import { shouldShowNodeInBranchView } from "../../../diffAndWhatIf.ts";
 import { wb } from "../../core/state.ts";
 import type { EdgeCurveLayout, RuntimeSnapshot } from "../../core/types.ts";
-import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
+import type { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import { resolveAdaptive2DEdgePorts } from "../../layout/layoutGeometry.ts";
 import type { AdaptiveEdgePortPair2D } from "../../layout/layoutTypes.ts";
 import type { CardObstacleBox2D } from "../canvasTypes.ts";
 import { drawRoundedRect, evalCubicBezier, lerpHexColor } from "../drawPrimitives.ts";
-import { resolveObstacleAware2DSplineMemoized, stepEdgeSplineOffsets2D } from "../edgeSplines.ts";
+import {
+  EDGE_ROUTE_WINDOW_PAD_X,
+  EDGE_ROUTE_WINDOW_PAD_Y,
+  getEffectiveRouteBudgetMs,
+  resolveObstacleAware2DSplineMemoized,
+  stepEdgeSplineOffsets2D,
+} from "../edgeSplines.ts";
 import {
   type CanvasEdgeHighlightProfileResult,
   computeEdgeWeightSalience,
@@ -21,6 +26,7 @@ import {
   sampleEdgeParticleWeightAtT,
 } from "../edgeStyling.ts";
 import { resolveEdgeLodTier } from "../lod.ts";
+import { cardObstacleBounds2D, UniformSpatialGrid } from "../spatialGrid.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import {
   computeVisibleWorldRect2D,
@@ -28,6 +34,23 @@ import {
   isEdgeSpanRoughlyVisible,
 } from "../viewCulling.ts";
 import type { WorkflowScene2D } from "./scene2d.ts";
+
+const obstacleGrid2d = new UniformSpatialGrid<CardObstacleBox2D>();
+const reusableLocalObstacles2d: CardObstacleBox2D[] = [];
+const reusableSceneCardObstacles2D: CardObstacleBox2D[] = [];
+const reusableCardObstacleByCleanId = new Map<string, CardObstacleBox2D>();
+const reusableResolvedPortPairByEdge = new Map<string, AdaptiveEdgePortPair2D>();
+const reusableOutgoingEdgesByNodePort = new Map<
+  string,
+  Array<{ edgeId: string; sortCoord: number }>
+>();
+const reusableIncomingEdgesByNodePort = new Map<
+  string,
+  Array<{ edgeId: string; sortCoord: number }>
+>();
+const reusableOutFanOffsetMap = new Map<string, number>();
+const reusableInFanOffsetMap = new Map<string, number>();
+
 
 /** Collects node world positions and draws plugin `under-nodes` overlays. */
 export function drawUnderNodeOverlays2D(
@@ -62,7 +85,7 @@ export type WorkflowOverlayPass2D = ReturnType<typeof drawUnderNodeOverlays2D>;
 
 /** Resolves edge ports, fan-out offsets, card obstacles and draw order for this frame's edges. */
 export function routeWorkflowEdges2D(
-  snap: RuntimeSnapshot,
+  _snap: RuntimeSnapshot,
   scene: WorkflowScene2D,
   viewportW = 1280,
   viewportH = 800,
@@ -70,18 +93,23 @@ export function routeWorkflowEdges2D(
   const {
     CARD_H,
     CARD_W,
-    filteredScene2d,
     hasSelection,
     isNodeSelected,
     nodeWorkflowCoords,
     primaryWorkflowEntries,
+    sceneStatic,
     selectedCleanId,
     spotlightSet,
   } = scene;
   const viewRect2d = computeVisibleWorldRect2D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
+  const viewCenterWx = (viewRect2d.minX + viewRect2d.maxX) * 0.5;
+  const viewCenterWy = (viewRect2d.minY + viewRect2d.maxY) * 0.5;
+
   // 2. Render Obstacle-Aware & Port-Fanned 2D Workflow Splines (Zero Card Body Pass-Through)
-  const sceneCardObstacles2D: CardObstacleBox2D[] = [];
-  const cardObstacleByCleanId = new Map<string, CardObstacleBox2D>();
+  const sceneCardObstacles2D = reusableSceneCardObstacles2D;
+  sceneCardObstacles2D.length = 0;
+  const cardObstacleByCleanId = reusableCardObstacleByCleanId;
+  cardObstacleByCleanId.clear();
   for (const [, item] of primaryWorkflowEntries) {
     if (item.temporalPresence < 0.15) continue;
     const cleanId = item.cleanId;
@@ -99,28 +127,28 @@ export function routeWorkflowEdges2D(
       cardObstacleByCleanId.set(cleanId, box);
     }
   }
+  obstacleGrid2d.rebuild(sceneCardObstacles2D, cardObstacleBounds2D);
 
   // Precompute canonical Left-Input / Right-Output edge port pairs and per-port tangent fan-out offsets
-  const resolvedPortPairByEdge = new Map<string, AdaptiveEdgePortPair2D>();
-  const outgoingEdgesByNodePort = new Map<string, Array<{ edgeId: string; sortCoord: number }>>();
-  const incomingEdgesByNodePort = new Map<string, Array<{ edgeId: string; sortCoord: number }>>();
+  const resolvedPortPairByEdge = reusableResolvedPortPairByEdge;
+  resolvedPortPairByEdge.clear();
+  const outgoingEdgesByNodePort = reusableOutgoingEdgesByNodePort;
+  outgoingEdgesByNodePort.clear();
+  const incomingEdgesByNodePort = reusableIncomingEdgesByNodePort;
+  incomingEdgesByNodePort.clear();
 
-  for (const e of filteredScene2d.renderableEdges) {
-    const sClean = e.source_id.replace(/^#/, "");
-    const tClean = e.target_id.replace(/^#/, "");
+  for (const edgeMeta of sceneStatic.staticEdges) {
+    const { sClean, tClean, sourceBranchKey, targetBranchKey, fanEdgeId, isBranchVisible } = edgeMeta;
     if (
-      e.branch_id !== "main" &&
-      !shouldShowNodeInBranchView(e.branch_id, snap.active_branch_id, wb.showAllWhatIfBranches) &&
-      !nodeWorkflowCoords.has(`${sClean}::${e.branch_id}`) &&
-      !nodeWorkflowCoords.has(`${tClean}::${e.branch_id}`)
+      !isBranchVisible &&
+      !nodeWorkflowCoords.has(sourceBranchKey) &&
+      !nodeWorkflowCoords.has(targetBranchKey)
     ) {
       continue;
     }
-    const s = nodeWorkflowCoords.get(`${sClean}::${e.branch_id}`) ?? nodeWorkflowCoords.get(sClean);
-    const tNode =
-      nodeWorkflowCoords.get(`${tClean}::${e.branch_id}`) ?? nodeWorkflowCoords.get(tClean);
+    const s = nodeWorkflowCoords.get(sourceBranchKey) ?? nodeWorkflowCoords.get(sClean);
+    const tNode = nodeWorkflowCoords.get(targetBranchKey) ?? nodeWorkflowCoords.get(tClean);
     if (!s || !tNode) continue;
-    const edgeId = `${sClean}->${tClean}::${e.branch_id}`;
     const sBox = cardObstacleByCleanId.get(sClean) ?? {
       id: sClean,
       x: s.wx + (CARD_W - s.restCardW) * 0.5,
@@ -136,20 +164,21 @@ export function routeWorkflowEdges2D(
       h: tNode.restCardH,
     };
     const portPair = resolveAdaptive2DEdgePorts(sBox, tBox, wb.activeLayoutAlgo);
-    resolvedPortPairByEdge.set(edgeId, portPair);
+    resolvedPortPairByEdge.set(fanEdgeId, portPair);
 
     const outKey = `${sClean}::${portPair.sourceSide}`;
     const outList = outgoingEdgesByNodePort.get(outKey) ?? [];
-    outList.push({ edgeId, sortCoord: portPair.ty });
+    outList.push({ edgeId: fanEdgeId, sortCoord: portPair.ty });
     outgoingEdgesByNodePort.set(outKey, outList);
 
     const inKey = `${tClean}::${portPair.targetSide}`;
     const inList = incomingEdgesByNodePort.get(inKey) ?? [];
-    inList.push({ edgeId, sortCoord: portPair.sy });
+    inList.push({ edgeId: fanEdgeId, sortCoord: portPair.sy });
     incomingEdgesByNodePort.set(inKey, inList);
   }
 
-  const outFanOffsetMap = new Map<string, number>();
+  const outFanOffsetMap = reusableOutFanOffsetMap;
+  outFanOffsetMap.clear();
   for (const [, list] of outgoingEdgesByNodePort.entries()) {
     if (list.length <= 1) continue;
     list.sort((a, b) => a.sortCoord - b.sortCoord);
@@ -158,7 +187,8 @@ export function routeWorkflowEdges2D(
       outFanOffsetMap.set(item.edgeId, Math.max(-22, Math.min(22, rankOffset * 12)));
     });
   }
-  const inFanOffsetMap = new Map<string, number>();
+  const inFanOffsetMap = reusableInFanOffsetMap;
+  inFanOffsetMap.clear();
   for (const [, list] of incomingEdgesByNodePort.entries()) {
     if (list.length <= 1) continue;
     list.sort((a, b) => a.sortCoord - b.sortCoord);
@@ -170,14 +200,27 @@ export function routeWorkflowEdges2D(
 
   const effectiveSelectedCount2d =
     wb.selectedNodeIds.size > 0 ? wb.selectedNodeIds.size : selectedCleanId ? 1 : 0;
-  const preparedEdges2d: Array<{
+  type PreparedEdge2D = {
     orderIdx: number;
     drawRank: number;
+    isEdgeHighlighted: boolean;
+    hasSolvedRoute: boolean;
+    distToCenter: number;
     e: EdgeCurveLayout;
     s: NonNullable<ReturnType<typeof nodeWorkflowCoords.get>>;
     tNode: NonNullable<ReturnType<typeof nodeWorkflowCoords.get>>;
     sClean: string;
     tClean: string;
+    fanEdgeId: string;
+    ctrlCacheKey: string;
+    sx: number;
+    sy: number;
+    tx: number;
+    ty: number;
+    c1x: number;
+    c1y: number;
+    c2x: number;
+    c2y: number;
     touchesOtherDoc: boolean;
     isNeg: boolean;
     isWhatIf: boolean;
@@ -186,29 +229,38 @@ export function routeWorkflowEdges2D(
     edgeSalience: ReturnType<typeof computeEdgeWeightSalience>;
     edgeKey: string;
     edgeProfile: CanvasEdgeHighlightProfileResult;
-  }> = [];
+  };
+  const candidates2d: PreparedEdge2D[] = [];
 
-  filteredScene2d.renderableEdges.forEach((e, orderIdx) => {
-    const sClean = e.source_id.replace(/^#/, "");
-    const tClean = e.target_id.replace(/^#/, "");
+  for (const edgeMeta of sceneStatic.staticEdges) {
+    const {
+      edge: e,
+      orderIdx,
+      sClean,
+      tClean,
+      sourceBranchKey,
+      targetBranchKey,
+      fanEdgeId,
+      edgeKey2d: edgeKey,
+      ctrlCacheKey2d: ctrlCacheKey,
+      isBranchVisible,
+      isNeg,
+      isWhatIf,
+      wiEdgeToken,
+    } = edgeMeta;
     if (
-      e.branch_id !== "main" &&
-      !shouldShowNodeInBranchView(e.branch_id, wb.SNAP!.active_branch_id, wb.showAllWhatIfBranches) &&
-      !nodeWorkflowCoords.has(`${sClean}::${e.branch_id}`) &&
-      !nodeWorkflowCoords.has(`${tClean}::${e.branch_id}`)
+      !isBranchVisible &&
+      !nodeWorkflowCoords.has(sourceBranchKey) &&
+      !nodeWorkflowCoords.has(targetBranchKey)
     ) {
-      return;
+      continue;
     }
-    const s = nodeWorkflowCoords.get(`${sClean}::${e.branch_id}`) ?? nodeWorkflowCoords.get(sClean);
-    const tNode =
-      nodeWorkflowCoords.get(`${tClean}::${e.branch_id}`) ?? nodeWorkflowCoords.get(tClean);
-    if (!s || !tNode) return;
+    const s = nodeWorkflowCoords.get(sourceBranchKey) ?? nodeWorkflowCoords.get(sClean);
+    const tNode = nodeWorkflowCoords.get(targetBranchKey) ?? nodeWorkflowCoords.get(tClean);
+    if (!s || !tNode) continue;
 
     const touchesOtherDoc = s.isOtherDoc || tNode.isOtherDoc;
     const bothOtherDoc = s.isOtherDoc && tNode.isOtherDoc;
-    const isNeg = e.polarity === "negative" || e.polarity === "-";
-    const isWhatIf = e.branch_id !== "main";
-    const wiEdgeToken = isWhatIf ? getWhatIfBranchVisualToken(e.branch_id) : null;
     const isCrossDoc = s.node.case_id !== tNode.node.case_id;
     const isSourceSelected = isNodeSelected(sClean);
     const isTargetSelected = isNodeSelected(tClean);
@@ -220,7 +272,6 @@ export function routeWorkflowEdges2D(
       tNode.branchFocus.alphaMultiplier,
     );
     const edgeSalience = computeEdgeWeightSalience(s.nodeWeight, tNode.nodeWeight);
-    const edgeKey = `2d::${sClean}->${tClean}::${e.branch_id}`;
     const edgeProfile = evaluateCanvasEdgeHighlightProfile({
       mode: "2d",
       isDimmedOtherDoc: touchesOtherDoc,
@@ -255,20 +306,23 @@ export function routeWorkflowEdges2D(
     wb.edgeHighlightMixMap.set(edgeKey, edgeProfile.smoothHighlight);
     wb.edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
 
+    const portPair = resolvedPortPairByEdge.get(fanEdgeId);
+    const sx = portPair ? portPair.sx : s.outPortX;
+    const sy = portPair ? portPair.sy : s.outPortY;
+    const tx = portPair ? portPair.tx : tNode.inPortX;
+    const ty = portPair ? portPair.ty : tNode.inPortY;
+    const isEdgeHighlighted =
+      edgeProfile.isDirectSelected ||
+      edgeProfile.isDirectHovered ||
+      (Boolean(spotlightSet) && edgeProfile.anyInSpotlight) ||
+      edgeProfile.smoothHighlight > 0.56;
     const forceKeepEdge =
       isSourceSelected ||
       isTargetSelected ||
       isSourceHovered ||
       isTargetHovered ||
-      edgeProfile.smoothHighlight > 0.22;
+      isEdgeHighlighted;
     if (!forceKeepEdge) {
-      const fanEdgeId = `${sClean}->${tClean}::${e.branch_id}`;
-      const portPair = resolvedPortPairByEdge.get(fanEdgeId);
-      const sx = portPair ? portPair.sx : s.outPortX;
-      const sy = portPair ? portPair.sy : s.outPortY;
-      const tx = portPair ? portPair.tx : tNode.inPortX;
-      const ty = portPair ? portPair.ty : tNode.inPortY;
-      const ctrlCacheKey = `${snap.active_project_id ?? "default"}::${edgeKey}`;
       const prevOffsets = wb.edgeSplineControlCache2D.get(ctrlCacheKey);
       const isVisible = prevOffsets
         ? isBezierControlPolygonVisible(
@@ -285,18 +339,34 @@ export function routeWorkflowEdges2D(
           )
         : isEdgeSpanRoughlyVisible(sx, sy, tx, ty, viewRect2d, 160);
       if (!isVisible) {
-        return;
+        continue;
       }
     }
 
-    preparedEdges2d.push({
+    const distToCenter = Math.hypot((sx + tx) * 0.5 - viewCenterWx, (sy + ty) * 0.5 - viewCenterWy);
+    const existingMemo = wb.edgeSplineSolveCache2D.get(ctrlCacheKey);
+    const hasSolvedRoute = Boolean(existingMemo && existingMemo.signature !== "");
+    candidates2d.push({
       orderIdx,
       drawRank: edgeProfile.drawRank,
+      isEdgeHighlighted,
+      hasSolvedRoute,
+      distToCenter,
       e,
       s,
       tNode,
       sClean,
       tClean,
+      fanEdgeId,
+      ctrlCacheKey,
+      sx,
+      sy,
+      tx,
+      ty,
+      c1x: sx,
+      c1y: sy,
+      c2x: tx,
+      c2y: ty,
       touchesOtherDoc,
       isNeg,
       isWhatIf,
@@ -306,7 +376,141 @@ export function routeWorkflowEdges2D(
       edgeKey,
       edgeProfile,
     });
-  });
+  }
+
+  // Solve splines in priority order: highlighted edges first, unsolved edges next, then closest to viewport center
+  candidates2d.sort(
+    (a, b) =>
+      (b.isEdgeHighlighted ? 1 : 0) - (a.isEdgeHighlighted ? 1 : 0) ||
+      (a.hasSolvedRoute ? 1 : 0) - (b.hasSolvedRoute ? 1 : 0) ||
+      a.distToCenter - b.distToCenter ||
+      a.orderIdx - b.orderIdx,
+  );
+
+  const routeBudgetMs = getEffectiveRouteBudgetMs();
+  const routeStartMs = performance.now();
+  let solvedUnsettledCount = 0;
+  const preparedEdges2d: PreparedEdge2D[] = [];
+
+  for (const item of candidates2d) {
+    const {
+      sClean,
+      tClean,
+      fanEdgeId,
+      ctrlCacheKey,
+      sx,
+      sy,
+      tx,
+      ty,
+      isEdgeHighlighted,
+    } = item;
+    const portPair = resolvedPortPairByEdge.get(fanEdgeId);
+    const prevOffsets = wb.edgeSplineControlCache2D.get(ctrlCacheKey);
+    const prevMemo = wb.edgeSplineSolveCache2D.get(ctrlCacheKey);
+
+    const hullMinX =
+      Math.min(
+        sx,
+        tx,
+        prevOffsets ? Math.min(sx + prevOffsets.dC1x, tx + prevOffsets.dC2x) : sx,
+        prevMemo ? Math.min(prevMemo.ctrl.c1x, prevMemo.ctrl.c2x) : sx,
+      ) - EDGE_ROUTE_WINDOW_PAD_X;
+    const hullMaxX =
+      Math.max(
+        sx,
+        tx,
+        prevOffsets ? Math.max(sx + prevOffsets.dC1x, tx + prevOffsets.dC2x) : tx,
+        prevMemo ? Math.max(prevMemo.ctrl.c1x, prevMemo.ctrl.c2x) : tx,
+      ) + EDGE_ROUTE_WINDOW_PAD_X;
+    const hullMinY =
+      Math.min(
+        sy,
+        ty,
+        prevOffsets ? Math.min(sy + prevOffsets.dC1y, ty + prevOffsets.dC2y) : sy,
+        prevMemo ? Math.min(prevMemo.ctrl.c1y, prevMemo.ctrl.c2y) : sy,
+      ) - EDGE_ROUTE_WINDOW_PAD_Y;
+    const hullMaxY =
+      Math.max(
+        sy,
+        ty,
+        prevOffsets ? Math.max(sy + prevOffsets.dC1y, ty + prevOffsets.dC2y) : ty,
+        prevMemo ? Math.max(prevMemo.ctrl.c1y, prevMemo.ctrl.c2y) : ty,
+      ) + EDGE_ROUTE_WINDOW_PAD_Y;
+
+    const localObstacles = obstacleGrid2d.queryRect(
+      hullMinX,
+      hullMinY,
+      hullMaxX,
+      hullMaxY,
+      reusableLocalObstacles2d,
+    );
+    const budgetExceeded =
+      !isEdgeHighlighted &&
+      solvedUnsettledCount > 0 &&
+      performance.now() - routeStartMs >= routeBudgetMs;
+
+    const solveMemo = resolveObstacleAware2DSplineMemoized(
+      prevMemo,
+      {
+        sourceId: sClean,
+        targetId: tClean,
+        sx,
+        sy,
+        tx,
+        ty,
+        algo: wb.activeLayoutAlgo,
+        sourceSide: portPair?.sourceSide ?? "right",
+        targetSide: portPair?.targetSide ?? "left",
+        obstacles: localObstacles,
+        sourceBox: cardObstacleByCleanId.get(sClean),
+        targetBox: cardObstacleByCleanId.get(tClean),
+        outFanOffsetY: outFanOffsetMap.get(fanEdgeId) ?? 0,
+        inFanOffsetY: inFanOffsetMap.get(fanEdgeId) ?? 0,
+        prevOffsets,
+      },
+      budgetExceeded,
+    );
+    if (!budgetExceeded && (!prevMemo?.settled || solveMemo !== prevMemo)) {
+      solvedUnsettledCount += 1;
+    }
+    wb.edgeSplineSolveCache2D.set(ctrlCacheKey, solveMemo);
+
+    const smoothedCtrl = stepEdgeSplineOffsets2D(
+      prevOffsets,
+      { sx, sy, tx, ty },
+      solveMemo.ctrl,
+      wb.lastFrameDt,
+    );
+    wb.edgeSplineControlCache2D.set(ctrlCacheKey, {
+      dC1x: smoothedCtrl.dC1x,
+      dC1y: smoothedCtrl.dC1y,
+      dC2x: smoothedCtrl.dC2x,
+      dC2y: smoothedCtrl.dC2y,
+    });
+    item.c1x = smoothedCtrl.c1x;
+    item.c1y = smoothedCtrl.c1y;
+    item.c2x = smoothedCtrl.c2x;
+    item.c2y = smoothedCtrl.c2y;
+
+    if (
+      !isEdgeHighlighted &&
+      !isBezierControlPolygonVisible(
+        sx,
+        sy,
+        item.c1x,
+        item.c1y,
+        item.c2x,
+        item.c2y,
+        tx,
+        ty,
+        viewRect2d,
+        24,
+      )
+    ) {
+      continue;
+    }
+    preparedEdges2d.push(item);
+  }
 
   // Sort edges so highlighted incident edges draw cleanly above dimmed background crossings
   preparedEdges2d.sort((a, b) => a.drawRank - b.drawRank || a.orderIdx - b.orderIdx);
@@ -324,20 +528,13 @@ export type WorkflowEdgeRoutes2D = ReturnType<typeof routeWorkflowEdges2D>;
 
 /** Draws the prepared edges (splines, endpoint fades, highlight particles). */
 export function drawWorkflowEdges2D(
-  snap: RuntimeSnapshot,
+  _snap: RuntimeSnapshot,
   ctx: CanvasRenderingContext2D,
   frame: FrameTheme,
   animTick: number,
   edgeRoutes: WorkflowEdgeRoutes2D,
 ) {
-  const {
-    inFanOffsetMap,
-    outFanOffsetMap,
-    preparedEdges2d,
-    resolvedPortPairByEdge,
-    sceneCardObstacles2D,
-    viewRect2d,
-  } = edgeRoutes;
+  const { preparedEdges2d } = edgeRoutes;
   for (const item of preparedEdges2d) {
     const {
       e,
@@ -345,18 +542,25 @@ export function drawWorkflowEdges2D(
       tNode,
       sClean,
       tClean,
+      sx,
+      sy,
+      tx,
+      ty,
+      c1x,
+      c1y,
+      c2x,
+      c2y,
       touchesOtherDoc,
       isNeg,
       isWhatIf,
       wiEdgeToken,
       isCrossDoc,
       edgeSalience,
-      edgeKey,
       edgeProfile,
+      isEdgeHighlighted,
     } = item;
     const { smoothHighlight, smoothParticle, edgeTemporalPresence, fadeProfile } = edgeProfile;
     const { edgeStyle } = frame;
-    const isEdgeHighlighted = smoothHighlight > 0.22;
     const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
 
     const edgeColors = resolveEdgeEndpointColors({
@@ -370,51 +574,6 @@ export function drawWorkflowEdges2D(
     });
     const wireColor = edgeColors.midHex;
 
-    const fanEdgeId = `${sClean}->${tClean}::${e.branch_id}`;
-    const portPair = resolvedPortPairByEdge.get(fanEdgeId);
-    const sx = portPair ? portPair.sx : s.outPortX;
-    const sy = portPair ? portPair.sy : s.outPortY;
-    const tx = portPair ? portPair.tx : tNode.inPortX;
-    const ty = portPair ? portPair.ty : tNode.inPortY;
-
-    const ctrlCacheKey = `${snap.active_project_id ?? "default"}::${edgeKey}`;
-    const prevOffsets = wb.edgeSplineControlCache2D.get(ctrlCacheKey);
-    const solveMemo = resolveObstacleAware2DSplineMemoized(wb.edgeSplineSolveCache2D.get(ctrlCacheKey), {
-      sourceId: sClean,
-      targetId: tClean,
-      sx,
-      sy,
-      tx,
-      ty,
-      algo: wb.activeLayoutAlgo,
-      sourceSide: portPair?.sourceSide ?? "right",
-      targetSide: portPair?.targetSide ?? "left",
-      obstacles: sceneCardObstacles2D,
-      outFanOffsetY: outFanOffsetMap.get(fanEdgeId) ?? 0,
-      inFanOffsetY: inFanOffsetMap.get(fanEdgeId) ?? 0,
-      prevOffsets,
-    });
-    wb.edgeSplineSolveCache2D.set(ctrlCacheKey, solveMemo);
-    const smoothedCtrl = stepEdgeSplineOffsets2D(
-      prevOffsets,
-      { sx, sy, tx, ty },
-      solveMemo.ctrl,
-      wb.lastFrameDt,
-    );
-    const { c1x, c1y, c2x, c2y } = smoothedCtrl;
-    wb.edgeSplineControlCache2D.set(ctrlCacheKey, {
-      dC1x: smoothedCtrl.dC1x,
-      dC1y: smoothedCtrl.dC1y,
-      dC2x: smoothedCtrl.dC2x,
-      dC2y: smoothedCtrl.dC2y,
-    });
-
-    if (
-      !isEdgeHighlighted &&
-      !isBezierControlPolygonVisible(sx, sy, c1x, c1y, c2x, c2y, tx, ty, viewRect2d, 24)
-    ) {
-      continue;
-    }
 
     ctx.save();
     ctx.globalAlpha = 1.0;

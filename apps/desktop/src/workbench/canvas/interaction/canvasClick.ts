@@ -13,6 +13,7 @@ import { openSourceCitation, renderSourceAndProvenanceBar } from "../../editor/s
 import { updateFloatingNodeInspector } from "../../toolbar/toolbarUi.ts";
 import { centerCameraOnNode, focusWhatIfScenarioOnCanvas } from "../cameraFocus.ts";
 import { selectNodeOnCanvas } from "../canvasNavigation.ts";
+import { getCachedCanvasBoundingRect } from "../sceneBounds.ts";
 import {
   applyCanvasNodeSelection,
   getCurrentCanvasSelectionState,
@@ -33,7 +34,7 @@ import type { CanvasPointerState } from "./pointerState.ts";
 export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointerState) {
   canvas.addEventListener("click", (e) => {
     if (pointer.dragMoved) return;
-    const rect = canvas.getBoundingClientRect();
+    const rect = getCachedCanvasBoundingRect(canvas);
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
 

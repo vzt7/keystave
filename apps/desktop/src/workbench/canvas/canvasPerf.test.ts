@@ -8,6 +8,14 @@ import {
 import { wb } from "../core/state.ts";
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { orderItemsByCanvasLayerRank } from "./drawOrder.ts";
+import {
+  computeEdgeRouteSignature3D,
+  getEdgeRoutingObstacleCheckCount,
+  resetEdgeRoutingObstacleCheckCount,
+  resolveElevatedArch3DMemoized,
+  setRouteBudgetMsForTest,
+  solve3DElevatedArchTarget,
+} from "./edgeSplines.ts";
 import { setHeadlessTestSnapshot } from "./headlessSnapshot.ts";
 import {
   resetLodAlphaState,
@@ -25,6 +33,11 @@ import {
   resetSceneStaticCache,
 } from "./sceneStatic.ts";
 import { prepareSandboxScene3D } from "./sandbox3d/scene3d.ts";
+import {
+  cardObstacleBounds2D,
+  sculptureObstacleBounds3D,
+  UniformSpatialGrid,
+} from "./spatialGrid.ts";
 import { stepFrameTheme } from "./theme/frameTheme.ts";
 import {
   computeVisibleCanvasRect3D,
@@ -722,3 +735,286 @@ describe("Viewport culling & LOD tiers (T1.2 / T1.3)", () => {
     resetLodAlphaState();
   });
 });
+
+describe("Spatial obstacle grid, 3D route memoization & solve budget (T1.4)", () => {
+  it("matches brute-force AABB queries on random 2D card and 3D sculpture obstacles", () => {
+    let seed = 42;
+    const nextRand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    const boxes = Array.from({ length: 300 }, (_, i) => ({
+      id: `card-${i}`,
+      x: (nextRand() - 0.5) * 6000,
+      y: (nextRand() - 0.5) * 4000,
+      w: 160 + nextRand() * 120,
+      h: 64 + nextRand() * 60,
+    }));
+    const grid2d = new UniformSpatialGrid<(typeof boxes)[number]>();
+    grid2d.rebuild(boxes, cardObstacleBounds2D);
+
+    for (let q = 0; q < 50; q += 1) {
+      const x1 = (nextRand() - 0.5) * 6000;
+      const y1 = (nextRand() - 0.5) * 4000;
+      const minX = x1 - 400;
+      const maxX = x1 + 400;
+      const minY = y1 - 300;
+      const maxY = y1 + 300;
+      const brute = boxes.filter(
+        (b) => b.x + b.w >= minX && b.x <= maxX && b.y + b.h >= minY && b.y <= maxY,
+      );
+      const queried = grid2d.queryRect(minX, minY, maxX, maxY);
+      assert.deepEqual(
+        queried.map((b) => b.id),
+        brute.map((b) => b.id),
+      );
+    }
+
+    const sculptures = Array.from({ length: 200 }, (_, i) => ({
+      id: `sc-${i}`,
+      wx: (nextRand() - 0.5) * 5000,
+      wy: (nextRand() - 0.5) * 5000,
+      wz: 0,
+      scale3d: 0.8 + nextRand() * 0.5,
+    }));
+    const grid3d = new UniformSpatialGrid<(typeof sculptures)[number]>();
+    grid3d.rebuild(sculptures, sculptureObstacleBounds3D);
+
+    for (let q = 0; q < 30; q += 1) {
+      const minX = (nextRand() - 0.5) * 4000;
+      const minY = (nextRand() - 0.5) * 4000;
+      const maxX = minX + 500;
+      const maxY = minY + 500;
+      const brute = sculptures.filter((ob) => {
+        const r = 88 * (ob.scale3d ?? 1);
+        return ob.wx + r >= minX && ob.wx - r <= maxX && ob.wy + r >= minY && ob.wy - r <= maxY;
+      });
+      const queried = grid3d.queryRect(minX, minY, maxX, maxY);
+      assert.deepEqual(
+        queried.map((ob) => ob.id),
+        brute.map((ob) => ob.id),
+      );
+    }
+  });
+
+  it("memoizes 3D arch routes and invalidates on endpoint, nearby obstacle, or layout changes", () => {
+    const midOb = { id: "mid", wx: 350, wy: 200, wz: 0, scale3d: 1.0 };
+    const farOb = { id: "far", wx: 2800, wy: 1900, wz: 0, scale3d: 1.0 };
+    const params = {
+      sourceId: "a",
+      targetId: "b",
+      sWx: 100,
+      sWy: 200,
+      sWz: 0,
+      sScale3d: 1.0,
+      tWx: 600,
+      tWy: 200,
+      tWz: 0,
+      tScale3d: 1.0,
+      algo: "dag_layered" as const,
+      isCrossDoc: false,
+      backboneWeight: 0.5,
+      obstacles3d: [midOb, farOb],
+    };
+
+    const first = resolveElevatedArch3DMemoized(undefined, params);
+    assert.deepEqual(first.target, solve3DElevatedArchTarget(params));
+    assert.equal(first.settled, false);
+
+    // Mid-flight damping is not settled yet
+    const midFlight = resolveElevatedArch3DMemoized(first, {
+      ...params,
+      prevState: { archLiftZ: 20, lateralShift: 0 },
+    });
+    assert.equal(midFlight.settled, false);
+
+    // Once prevState reaches target and re-solving returns the same target, route is settled
+    const arrived = { ...params, prevState: { ...first.target } };
+    const settled = resolveElevatedArch3DMemoized(first, arrived);
+    assert.equal(settled.settled, true);
+    assert.strictEqual(resolveElevatedArch3DMemoized(settled, arrived), settled);
+    // Sub-0.5px jitter stays cached
+    assert.strictEqual(
+      resolveElevatedArch3DMemoized(settled, { ...arrived, sWy: 200.1 }),
+      settled,
+    );
+    // Far obstacle moving outside window stays cached
+    assert.strictEqual(
+      resolveElevatedArch3DMemoized(settled, {
+        ...arrived,
+        obstacles3d: [midOb, { ...farOb, wy: 2400 }],
+      }),
+      settled,
+    );
+
+    // Changing endpoint, nearby obstacle, or layout invalidates signature and re-solves
+    for (const changed of [
+      { ...arrived, tWy: 320 },
+      { ...arrived, obstacles3d: [{ ...midOb, wy: 240 }, farOb] },
+      { ...arrived, algo: "radial_hub" as const },
+    ]) {
+      assert.notEqual(
+        computeEdgeRouteSignature3D(changed),
+        computeEdgeRouteSignature3D(arrived),
+      );
+      const next = resolveElevatedArch3DMemoized(settled, changed);
+      assert.notStrictEqual(next, settled);
+      assert.equal(next.settled, false);
+    }
+  });
+
+  it("bounds obstacle checks to < E * 64 via spatial grid and defers unsettled edges past ROUTE_BUDGET_MS", () => {
+    const nodeCount = 240;
+    const edgeCount = 320;
+    const nodes = [];
+    for (let i = 0; i < nodeCount; i += 1) {
+      const col = i % 16;
+      const row = Math.floor(i / 16);
+      nodes.push({
+        node_id: `#n-${i}`,
+        branch_id: "main",
+        case_id: `c-${Math.floor(i / 40)}`,
+        track: "core",
+        layer: (i % 5) + 1,
+        node_type: "fact",
+        status: "active",
+        mesh_shape: "cube",
+        event_time: "2026-03-10",
+        recorded_at: "2026-03-10",
+        invalidated_at: null,
+        content: `Node ${i}`,
+        line_number: i + 1,
+        pos_2d: { x: col * 320, y: row * 160, z: 0 },
+        pos_2_5d: { x: col * 320, y: row * 160, z: 0 },
+        pos_3d: { x: col * 320, y: row * 160, z: 0 },
+      });
+    }
+    const edges = [];
+    for (let e = 0; e < edgeCount; e += 1) {
+      const src = e % (nodeCount - 1);
+      const dst = Math.min(nodeCount - 1, src + 1 + (e % 4));
+      edges.push({
+        source_id: `#n-${src}`,
+        target_id: `#n-${dst}`,
+        branch_id: "main",
+        relation_type: "causes",
+        polarity: "+",
+        weight: 1,
+      });
+    }
+    const vaultFiles = Array.from({ length: 6 }, (_, c) => ({
+      rel_path: `cases/c-${c}.md`,
+      id: `c-${c}`,
+      title: `Case ${c}`,
+      kind: "case",
+    }));
+    const snap = {
+      revisions: { scene: 1, files: 1, mutations: 1, config: 1, tray: 1 },
+      active_project_id: "proj-route-test",
+      projects: [{ project_id: "proj-route-test", name: "Route", mode: "decision_os", case_count: 6 }],
+      active_dimension: "2d" as const,
+      active_theme_id: "cosmos",
+      active_branch_id: "main",
+      show_what_if_overlay: true,
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      active_file_path: "cases/c-0.md",
+      active_file_content: "# C0",
+      vault_files: vaultFiles,
+      entity_names: [],
+      overview: {
+        total_cases: 6,
+        active_nodes: nodeCount,
+        falsified_nodes: 0,
+        stale_nodes: 0,
+        total_edges: edgeCount,
+        total_principles: 0,
+        branches: ["main"],
+        recent_mutations: [],
+      },
+      latest_frame: {
+        frame_time_micros: 100,
+        node_count: nodeCount,
+        edge_count: edgeCount,
+        active_visible_nodes_at_scrubber: nodeCount,
+        restored_falsified_nodes_at_scrubber: 0,
+      },
+      scene: { nodes, edges },
+    };
+
+    wb.edgeSplineControlCache2D.clear();
+    wb.edgeSplineSolveCache2D.clear();
+    setHeadlessTestSnapshot(snap as never, { viewMode: "2d" });
+    wb.panX = 200;
+    wb.panY = 120;
+    wb.zoom = 0.25;
+
+    const mockCtx = {
+      canvas: { width: 1600, height: 1000 },
+      save() {},
+      restore() {},
+      scale() {},
+      translate() {},
+      transform() {},
+      setTransform() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      bezierCurveTo() {},
+      quadraticCurveTo() {},
+      arcTo() {},
+      arc() {},
+      rect() {},
+      clip() {},
+      fill() {},
+      stroke() {},
+      fillText() {},
+      setLineDash() {},
+      measureText(txt: string) {
+        return { width: txt.length * 7 };
+      },
+      createLinearGradient() {
+        return { addColorStop() {} };
+      },
+    } as unknown as CanvasRenderingContext2D;
+
+    const frameTheme = stepFrameTheme("cosmos", 1 / 60);
+    setRouteBudgetMsForTest(1000);
+    resetEdgeRoutingObstacleCheckCount();
+    render2DWorkflowScene(mockCtx, frameTheme, 1.0, null, 1600, 1000, null);
+    const firstFrameChecks = getEdgeRoutingObstacleCheckCount();
+    assert.ok(
+      firstFrameChecks < edgeCount * 64,
+      `expected spatial grid obstacle checks < ${edgeCount * 64}, got ${firstFrameChecks}`,
+    );
+
+    // Budget deferral test: setting budget to 0ms solves 1 non-highlighted unsettled edge per frame
+    wb.edgeSplineControlCache2D.clear();
+    wb.edgeSplineSolveCache2D.clear();
+    setRouteBudgetMsForTest(0);
+    render2DWorkflowScene(mockCtx, frameTheme, 1.02, null, 1600, 1000, null);
+    const deferredCountAfterFrame1 = Array.from(wb.edgeSplineSolveCache2D.values()).filter(
+      (m) => m.signature === "",
+    ).length;
+    assert.ok(
+      deferredCountAfterFrame1 > 0,
+      "expected edges past the 0ms budget to defer full obstacle solving",
+    );
+
+    render2DWorkflowScene(mockCtx, frameTheme, 1.04, null, 1600, 1000, null);
+    const deferredCountAfterFrame2 = Array.from(wb.edgeSplineSolveCache2D.values()).filter(
+      (m) => m.signature === "",
+    ).length;
+    assert.ok(
+      deferredCountAfterFrame2 < deferredCountAfterFrame1,
+      "expected deferred edges to make forward progress on subsequent frames",
+    );
+
+    setRouteBudgetMsForTest(null);
+    setHeadlessTestSnapshot(null);
+    resetSceneStaticCache();
+  });
+});
+

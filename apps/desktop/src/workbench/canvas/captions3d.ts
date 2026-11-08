@@ -4,7 +4,15 @@ import { wb } from "../core/state.ts";
 import type { TerritoryLayoutInfo } from "../layout/layoutTypes.ts";
 import type { ChronologicalTimeBand } from "../layout/territoryNodeOffsets.ts";
 import { drawRoundedRect, statusAccentColor, truncateTextToWidth } from "./drawPrimitives.ts";
+import { sharedCanvasCardPass2D } from "./gl/cardPass.ts";
+import { getActiveCanvasGlRuntime } from "./gl/glContext.ts";
+import { sharedCanvasGlyphPass } from "./gl/glyphPass.ts";
+import { resolveTextZoomBucket, sharedCanvasTextAtlas } from "./gl/textAtlas.ts";
 import type { FrameTheme } from "./theme/frameTheme.ts";
+
+const CAPTION_FONT_TITLE_3D = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+const CAPTION_FONT_BADGE_3D = `500 10px "JetBrains Mono", "SF Mono", monospace`;
+const CAPTION_FONT_TICK_3D = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
 
 export interface TerritoryCaptionLayout3D {
   hdrMinX: number;
@@ -170,10 +178,65 @@ export function drawMinimalTerritoryCaption3D(
 
   const isHeaderHovered =
     !isDimmed && (wb.hoveredTerritoryHeaderId === info.case_id || isBeingDragged);
-  ctx.save();
-  ctx.transform(layout.tx, layout.ty, layout.bx, layout.by, layout.originX, layout.originY);
   const baseAlpha =
     (isDimmed ? 0.28 : isHeaderHovered ? 1.0 : 0.68 + focusAlpha * 0.32) * reducedAlpha;
+  const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
+  if (gl) {
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const bucket = resolveTextZoomBucket(wb.zoom, dpr);
+    if (isHeaderHovered) {
+      sharedCanvasCardPass2D.enqueueBox({
+        wx: layout.headerWx,
+        wy: layout.headerWy,
+        ww: layout.headerWw,
+        wh: layout.headerWh,
+        radius: 5,
+        fillColor: "rgba(255, 255, 255, 0.08)",
+        borderColor: "rgba(255, 255, 255, 0.22)",
+        borderWidth: 0.85,
+        alpha: baseAlpha,
+      });
+    }
+    const dotScale = Math.max(0.5, Math.hypot(layout.tx, layout.ty));
+    sharedCanvasCardPass2D.enqueueCircle({
+      cx: layout.originX + layout.tx * 4 + layout.bx * 13,
+      cy: layout.originY + layout.ty * 4 + layout.by * 13,
+      r: 2.6 * dotScale,
+      fillColor: dotColor,
+      alpha: baseAlpha,
+    });
+    const lookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
+      text: layout.fittedTitle,
+      font: CAPTION_FONT_TITLE_3D,
+      fontSizePx: 12,
+      maxWidth: Math.max(48, layout.titleW + layout.badgeW + 18),
+      maxLines: 1,
+      bucket,
+      secondaryText: fullAlpha > 0.01 ? layout.badgeText : undefined,
+      secondaryFont: CAPTION_FONT_BADGE_3D,
+      secondaryOffsetX: 1 + 6 + layout.titleW,
+      secondaryOffsetY: 11.5,
+    });
+    const localX = 12;
+    const localY = 5;
+    sharedCanvasGlyphPass.enqueueAffineGlyph({
+      originX: layout.originX + layout.tx * localX + layout.bx * localY,
+      originY: layout.originY + layout.ty * localX + layout.by * localY,
+      axisXx: layout.tx * lookup.logicalW,
+      axisXy: layout.ty * lookup.logicalW,
+      axisYx: layout.bx * lookup.logicalH,
+      axisYy: layout.by * lookup.logicalH,
+      lookup,
+      primaryHex: isDimmed ? "#71717A" : isHeaderHovered ? "#FFFFFF" : "#FAF9F5",
+      primaryAlpha: baseAlpha,
+      secondaryHex: isDimmed ? "#71717A" : "#E2E8F0",
+      secondaryAlpha: fullAlpha > 0.01 ? baseAlpha * fullAlpha * (isDimmed ? 0.65 : 0.82) : 0,
+    });
+    return;
+  }
+
+  ctx.save();
+  ctx.transform(layout.tx, layout.ty, layout.bx, layout.by, layout.originX, layout.originY);
   ctx.globalAlpha = baseAlpha;
 
   if (isHeaderHovered) {
@@ -324,11 +387,69 @@ export function drawMinimalSwimlaneCaption3D(
   isHovered = false,
   isDimmed = false,
   isBeingDragged = false,
+  alphaMultiplier = 1,
 ) {
   const isHeaderActive = !isDimmed && (isHovered || isBeingDragged);
+  const baseAlpha =
+    (isDimmed ? 0.28 : isHeaderActive ? 1.0 : 0.72 + focusAlpha * 0.28) * alphaMultiplier;
+  const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
+  if (gl) {
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    const bucket = resolveTextZoomBucket(wb.zoom, dpr);
+    if (isHeaderActive) {
+      sharedCanvasCardPass2D.enqueueBox({
+        wx: layout.headerWx,
+        wy: layout.headerWy,
+        ww: layout.headerWw,
+        wh: layout.headerWh,
+        radius: 5,
+        fillColor: wiToken.badgeBg,
+        borderColor: wiToken.accentHex,
+        borderWidth: 0.9,
+        alpha: baseAlpha,
+      });
+    }
+    const dotScale = Math.max(0.5, Math.hypot(layout.tx, layout.ty));
+    sharedCanvasCardPass2D.enqueueCircle({
+      cx: layout.originX + layout.tx * 4 + layout.bx * 13,
+      cy: layout.originY + layout.ty * 4 + layout.by * 13,
+      r: 2.6 * dotScale,
+      fillColor: isDimmed ? "#52525B" : wiToken.accentHex,
+      alpha: baseAlpha,
+    });
+    const lookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
+      text: layout.fittedTitle,
+      font: CAPTION_FONT_TITLE_3D,
+      fontSizePx: 12,
+      maxWidth: Math.max(48, layout.titleW + layout.badgeW + 18),
+      maxLines: 1,
+      bucket,
+      secondaryText: layout.badgeText,
+      secondaryFont: CAPTION_FONT_BADGE_3D,
+      secondaryOffsetX: 1 + 6 + layout.titleW,
+      secondaryOffsetY: 11.5,
+    });
+    const localX = 12;
+    const localY = 5;
+    sharedCanvasGlyphPass.enqueueAffineGlyph({
+      originX: layout.originX + layout.tx * localX + layout.bx * localY,
+      originY: layout.originY + layout.ty * localX + layout.by * localY,
+      axisXx: layout.tx * lookup.logicalW,
+      axisXy: layout.ty * lookup.logicalW,
+      axisYx: layout.bx * lookup.logicalH,
+      axisYy: layout.by * lookup.logicalH,
+      lookup,
+      primaryHex: isDimmed ? "#71717A" : isHeaderActive ? "#FFFFFF" : "#FAF9F5",
+      primaryAlpha: baseAlpha,
+      secondaryHex: isDimmed ? "#71717A" : wiToken.textHex,
+      secondaryAlpha: baseAlpha * (isDimmed ? 0.65 : 1.0),
+    });
+    return;
+  }
+
   ctx.save();
   ctx.transform(layout.tx, layout.ty, layout.bx, layout.by, layout.originX, layout.originY);
-  ctx.globalAlpha = isDimmed ? 0.28 : isHeaderActive ? 1.0 : 0.72 + focusAlpha * 0.28;
+  ctx.globalAlpha = baseAlpha;
 
   if (isHeaderActive) {
     ctx.save();
@@ -380,11 +501,16 @@ export function drawChronologicalTimeBands3D(
   const topLineY = minY + 46;
   const bottomLineY = Math.max(topLineY + 44, maxY - 12);
 
+  const bandAlpha = isDimmed ? 0.22 : 0.56 + focusAlpha * 0.34;
+  const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
+  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  const bucket = resolveTextZoomBucket(wb.zoom, dpr);
+
   ctx.save();
-  ctx.globalAlpha = isDimmed ? 0.22 : 0.56 + focusAlpha * 0.34;
+  ctx.globalAlpha = bandAlpha;
 
   for (const band of bands) {
-    if (band.dividerX !== null) {
+    if (band.dividerX !== null && !gl) {
       const pTop = rig.projectPoint(band.dividerX, topLineY - 2, 0.35);
       const pBot = rig.projectPoint(band.dividerX, bottomLineY, 0.35);
       ctx.save();
@@ -399,7 +525,7 @@ export function drawChronologicalTimeBands3D(
     }
 
     const labelSpanX = Math.max(64, Math.min(180, band.maxX - band.minX - 8));
-    ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.font = CAPTION_FONT_TICK_3D;
     const fitted = truncateTextToWidth(ctx, band.label, Math.max(36, labelSpanX - 18));
     const textW = ctx.measureText(fitted).width;
     const badgeTotalW = Math.ceil(12 + textW + 4);
@@ -415,9 +541,42 @@ export function drawChronologicalTimeBands3D(
     const bx = (pDown.x - pOrigin.x) / 18;
     const by = (pDown.y - pOrigin.y) / 18;
 
+    if (gl) {
+      const dotScale = Math.max(0.5, Math.hypot(tx, ty));
+      sharedCanvasCardPass2D.enqueueCircle({
+        cx: pOrigin.x + tx * 3.5 + bx * 9,
+        cy: pOrigin.y + ty * 3.5 + by * 9,
+        r: 2.1 * dotScale,
+        fillColor: isDimmed ? "#52525B" : band.isUndated ? "#71717A" : accentHex,
+        alpha: bandAlpha,
+      });
+      const lookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
+        text: fitted,
+        font: CAPTION_FONT_TICK_3D,
+        fontSizePx: 9.5,
+        maxWidth: Math.max(36, textW + 8),
+        maxLines: 1,
+        bucket,
+      });
+      const localX = 9;
+      const localY = 2.7;
+      sharedCanvasGlyphPass.enqueueAffineGlyph({
+        originX: pOrigin.x + tx * localX + bx * localY,
+        originY: pOrigin.y + ty * localX + by * localY,
+        axisXx: tx * lookup.logicalW,
+        axisXy: ty * lookup.logicalW,
+        axisYx: bx * lookup.logicalH,
+        axisYy: by * lookup.logicalH,
+        lookup,
+        primaryHex: isDimmed ? "#71717A" : band.isUndated ? "#A1A1AA" : "#E2E8F0",
+        primaryAlpha: bandAlpha * (isDimmed ? 0.65 : band.isUndated ? 0.78 : 0.88),
+      });
+      continue;
+    }
+
     ctx.save();
     ctx.transform(tx, ty, bx, by, pOrigin.x, pOrigin.y);
-    ctx.font = `500 9.5px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.font = CAPTION_FONT_TICK_3D;
 
     ctx.shadowColor = "rgba(0, 0, 0, 0.68)";
     ctx.shadowBlur = 3;

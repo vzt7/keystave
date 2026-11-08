@@ -16,6 +16,9 @@ import {
   type TerritoryCaptionLayout3D,
 } from "../captions3d.ts";
 import { drawLowPolySandboxIsland, drawTerritorySceneProps3D } from "../sandboxProps3d.ts";
+import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
+import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
+import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
 import { resolveTerritoryCaptionLodTier, stepLodDetailAlphas } from "../lod.ts";
 import { getVisibleCanvasCenterX } from "../sceneBounds.ts";
 import { type FrameTheme, isModuleTransitioning } from "../theme/frameTheme.ts";
@@ -445,6 +448,7 @@ export function drawSandboxTerritoryCaptions3D(
           isLaneHovered,
           t.isDimmed,
           isLaneBeingDragged,
+          laneFocusProfile.alphaMultiplier,
         );
         ctx.restore();
 
@@ -473,5 +477,24 @@ export function drawSandboxTerritoryCaptions3D(
         });
       }
     }
+  }
+  const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
+  if (gl) {
+    const { sdfScene } = gpuPass;
+    const dpr = sdfScene.dpr || 1;
+    const viewportW = Math.max(1, sdfScene.pixelWidth / dpr);
+    const viewportH = Math.max(1, sdfScene.pixelHeight / dpr);
+    const flushParams = {
+      viewportW,
+      viewportH,
+      pixelWidth: sdfScene.pixelWidth,
+      pixelHeight: sdfScene.pixelHeight,
+      dpr,
+      panX: sdfScene.panX,
+      panY: sdfScene.panY,
+      zoom: sdfScene.zoom,
+    };
+    sharedCanvasCardPass2D.flush(gl, flushParams);
+    sharedCanvasGlyphPass.flush(gl, flushParams);
   }
 }

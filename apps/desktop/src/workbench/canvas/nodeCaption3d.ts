@@ -16,6 +16,10 @@ import { detailCardPlateSurface3D } from "./detailCard/detailCardTokens.ts";
 import { drawRoundedRect, statusAccentColor, wrapCjkTextCached } from "./drawPrimitives.ts";
 import { hexToRgba } from "./edgeStyling.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "./expandedCard.ts";
+import { sharedCanvasCardPass2D } from "./gl/cardPass.ts";
+import { getActiveCanvasGlRuntime } from "./gl/glContext.ts";
+import { sharedCanvasGlyphPass } from "./gl/glyphPass.ts";
+import { resolveTextZoomBucket, sharedCanvasTextAtlas } from "./gl/textAtlas.ts";
 import { resolve3DCaptionLodTier, stepLodDetailAlphas } from "./lod.ts";
 import type { FrameTheme } from "./theme/frameTheme.ts";
 
@@ -38,6 +42,7 @@ export function drawNodeSandboxCaption3D(
     expandMix?: number;
     inspectMix?: number;
     nodeWeight?: number;
+    visualOpacity?: number;
   },
   cleanId: string,
   isFocused: boolean,
@@ -85,9 +90,11 @@ export function drawNodeSandboxCaption3D(
 
     let shortLine = "";
     let pillW = Math.round(68 + nodeW * 18);
+    const fontSizePx = Number((10.3 + nodeW * 0.8).toFixed(1));
+    const pillFont = `${nodeW > 0.55 ? 600 : 500} ${fontSizePx}px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
     if (lodAlphas.fullAlpha > 0.01) {
       const maxRestTextW = Math.round(104 + nodeW * 24);
-      ctx.font = `${nodeW > 0.55 ? 600 : 500} ${(10.3 + nodeW * 0.8).toFixed(1)}px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+      ctx.font = pillFont;
       shortLine = wrapCjkTextCached(ctx, item.node.content, maxRestTextW, 1)[0] ?? `#${cleanId}`;
       const textW = Math.min(maxRestTextW, ctx.measureText(shortLine).width);
       const wiBadgeExtraW = isWhatIfNode ? 52 : pivotBranches.length > 0 ? 32 : 0;
@@ -97,11 +104,8 @@ export function drawNodeSandboxCaption3D(
     // Whisper-quiet floating museum pill at rest (weighted by structural centrality)
     const pillX = bx - pillW * 0.5;
     const pillY = by + 13;
-
-    ctx.save();
-    ctx.globalAlpha *= lodAlphas.reducedAlpha;
-    ctx.fillStyle = isDimmed ? "rgba(12, 12, 16, 0.68)" : frame.theme.tokens["caption.pillFill"];
-    ctx.strokeStyle = isDimmed
+    const pillFill = isDimmed ? "rgba(12, 12, 16, 0.68)" : frame.theme.tokens["caption.pillFill"];
+    const pillStroke = isDimmed
       ? "rgba(113, 113, 122, 0.14)"
       : isWhatIfNode && wiToken
         ? wiToken.badgeBorder
@@ -109,7 +113,179 @@ export function drawNodeSandboxCaption3D(
           ? hexToRgba(accent, 0.28 + nodeW * 0.26)
           : (frame.theme.tokens["caption.pillStroke"] ??
             `rgba(255, 255, 255, ${(0.09 + nodeW * 0.12).toFixed(3)})`);
-    ctx.lineWidth = isWhatIfNode ? 1.15 : 0.82 + nodeW * 0.45;
+    const pillBorderW = isWhatIfNode ? 1.15 : 0.82 + nodeW * 0.45;
+    const baseAlpha = (item.visualOpacity ?? 1.0) * lodAlphas.reducedAlpha;
+
+    const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
+    if (gl) {
+      const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+      const bucket = resolveTextZoomBucket(wb.zoom, dpr);
+      if (!isDimmed && isWhatIfNode && wiToken) {
+        sharedCanvasCardPass2D.enqueueBox({
+          wx: pillX,
+          wy: pillY,
+          ww: pillW,
+          wh: pillH,
+          radius: pillH * 0.5,
+          fillColor: pillFill,
+          alpha: baseAlpha,
+        });
+        sharedCanvasCardPass2D.enqueueBox({
+          wx: pillX,
+          wy: pillY,
+          ww: pillW,
+          wh: pillH,
+          radius: pillH * 0.5,
+          fillColor: wiToken.laneFill,
+          borderColor: pillStroke,
+          borderWidth: pillBorderW,
+          dashOn: 4.5,
+          dashOff: 2.5,
+          alpha: baseAlpha,
+        });
+      } else {
+        sharedCanvasCardPass2D.enqueueBox({
+          wx: pillX,
+          wy: pillY,
+          ww: pillW,
+          wh: pillH,
+          radius: pillH * 0.5,
+          fillColor: pillFill,
+          borderColor: pillStroke,
+          borderWidth: pillBorderW,
+          alpha: baseAlpha,
+        });
+      }
+
+      sharedCanvasCardPass2D.enqueueCircle({
+        cx: pillX + 9,
+        cy: pillY + pillH * 0.5,
+        r: 2.4 + nodeW * 1.35,
+        fillColor: accent,
+        alpha: baseAlpha,
+      });
+
+      if (lodAlphas.fullAlpha < 0.99) {
+        sharedCanvasCardPass2D.enqueueBox({
+          wx: pillX + 16,
+          wy: pillY + pillH * 0.5 - 2.1,
+          ww: Math.max(18, pillW - 24),
+          wh: 4.2,
+          radius: 2.1,
+          fillColor: isDimmed ? "rgba(113, 113, 122, 0.35)" : "rgba(148, 163, 184, 0.38)",
+          alpha: baseAlpha * (1.0 - lodAlphas.fullAlpha),
+        });
+      }
+
+      if (lodAlphas.fullAlpha > 0.01) {
+        const fullAlpha = baseAlpha * lodAlphas.fullAlpha;
+        const maxRestTextW = Math.round(104 + nodeW * 24);
+        const textLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
+          text: shortLine,
+          font: pillFont,
+          fontSizePx,
+          maxWidth: maxRestTextW,
+          maxLines: 1,
+          bucket,
+        });
+        sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
+          x: pillX + 16 - 1,
+          y: pillY + pillH * 0.68 - fontSizePx,
+          w: textLookup.logicalW,
+          h: textLookup.logicalH,
+          lookup: textLookup,
+          primaryColor: isDimmed
+            ? "#71717A"
+            : item.effectiveStatus === "falsified"
+              ? "#94A3B8"
+              : "#F8FAFC",
+          primaryAlpha: fullAlpha * (isDimmed ? 1.0 : 0.84 + nodeW * 0.16),
+        });
+
+        if (isWhatIfNode && wiToken) {
+          const wiW = 46;
+          const wiX = pillX + pillW - wiW - 5;
+          const wiY = pillY + (pillH - 13) * 0.5;
+          sharedCanvasCardPass2D.enqueueBox({
+            wx: wiX,
+            wy: wiY,
+            ww: wiW,
+            wh: 13,
+            radius: 4,
+            fillColor: isDimmed ? "rgba(113, 113, 122, 0.16)" : wiToken.badgeBg,
+            alpha: fullAlpha,
+          });
+          const badgeFont = `600 8px "JetBrains Mono", "SF Mono", monospace`;
+          const badgeLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
+            text: wiSelfBadgeText,
+            font: badgeFont,
+            fontSizePx: 8,
+            maxWidth: wiW,
+            maxLines: 1,
+            bucket,
+          });
+          sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
+            x: wiX + 3.5 - 1,
+            y: wiY + 9.5 - 8,
+            w: badgeLookup.logicalW,
+            h: badgeLookup.logicalH,
+            lookup: badgeLookup,
+            primaryColor: isDimmed ? "#71717A" : wiToken.textHex,
+            primaryAlpha: fullAlpha,
+          });
+        } else if (pivotBranches.length > 0) {
+          const firstToken = getWhatIfBranchVisualToken(pivotBranches[0]!.branch_id);
+          const wiX = pillX + pillW - 31;
+          const wiY = pillY + (pillH - 13) * 0.5;
+          sharedCanvasCardPass2D.enqueueBox({
+            wx: wiX,
+            wy: wiY,
+            ww: 26,
+            wh: 13,
+            radius: 4,
+            fillColor: isDimmed ? "rgba(113, 113, 122, 0.16)" : firstToken.badgeBg,
+            alpha: fullAlpha,
+          });
+          const pivotFont = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+          const pivotLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, ctx, {
+            text: `⑂ ${pivotBranches.length}`,
+            font: pivotFont,
+            fontSizePx: 8.5,
+            maxWidth: 26,
+            maxLines: 1,
+            bucket,
+          });
+          sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
+            x: wiX + 4 - 1,
+            y: wiY + 9.5 - 8.5,
+            w: pivotLookup.logicalW,
+            h: pivotLookup.logicalH,
+            lookup: pivotLookup,
+            primaryColor: isDimmed ? "#71717A" : firstToken.textHex,
+            primaryAlpha: fullAlpha,
+          });
+          if (!isDimmed && lodAlphas.fullAlpha > 0.5) {
+            targetWhatIfChipHitBoxes.push({
+              key: `whatif-pill-3d::${cleanId}`,
+              node_id: cleanId,
+              branch_id: pivotBranches[0]!.branch_id,
+              action: "switch-branch",
+              wx: wiX,
+              wy: wiY,
+              ww: 26,
+              wh: 13,
+            });
+          }
+        }
+      }
+      return;
+    }
+
+    ctx.save();
+    ctx.globalAlpha *= lodAlphas.reducedAlpha;
+    ctx.fillStyle = pillFill;
+    ctx.strokeStyle = pillStroke;
+    ctx.lineWidth = pillBorderW;
     drawRoundedRect(ctx, pillX, pillY, pillW, pillH, pillH * 0.5);
     ctx.fill();
     if (!isDimmed && isWhatIfNode && wiToken) {

@@ -60,6 +60,7 @@ import {
 } from "./lod.ts";
 import { computeNodeCanvasLayerRank } from "./nodeRenderModel.ts";
 import { render2DWorkflowScene } from "./render2d.ts";
+import { render3DIsometricSandboxScene } from "./render3d.ts";
 import {
   getOrBuildSceneStatic,
   getSceneStaticBuildCount,
@@ -1699,6 +1700,7 @@ describe("Instanced 2D cards and territories (T2.4)", () => {
         quadraticCurveTo() {},
         arcTo() {},
         arc() {},
+        ellipse() {},
         rect() {},
         clip() {},
         fill() {
@@ -1800,6 +1802,188 @@ describe("Instanced 2D cards and territories (T2.4)", () => {
     }
   });
 });
+
+describe("3D captions through the atlas (T2.5)", () => {
+  it("renders 3D territory captions and node rest caption pills through the atlas while preserving PIT-19 affine hit boxes", () => {
+    resetSceneStaticCache();
+    resetLodAlphaState();
+    const nodes = [];
+    for (let i = 0; i < 8; i += 1) {
+      nodes.push({
+        node_id: `#n3d-${i}`,
+        branch_id: "main",
+        case_id: `c3d-${Math.floor(i / 4)}`,
+        track: "core",
+        layer: (i % 4) + 1,
+        node_type: "fact",
+        status: "active",
+        mesh_shape: "cube",
+        event_time: "2026-03-10",
+        recorded_at: "2026-03-10",
+        invalidated_at: null,
+        content: `3D Node ${i} caption`,
+        line_number: i + 1,
+        pos_2d: { x: (i % 4) * 200, y: Math.floor(i / 4) * 200, z: 0 },
+        pos_2_5d: { x: (i % 4) * 200, y: Math.floor(i / 4) * 200, z: 0 },
+        pos_3d: { x: (i % 4) * 200, y: Math.floor(i / 4) * 200, z: 0 },
+      });
+    }
+    const snap = {
+      revisions: { scene: 3, files: 2, mutations: 1, config: 1, tray: 1 },
+      active_project_id: "proj-t25-test",
+      projects: [{ project_id: "proj-t25-test", name: "T25", mode: "decision_os", case_count: 2 }],
+      active_dimension: "3d" as const,
+      active_theme_id: "obsidian-studio",
+      active_branch_id: "main",
+      show_what_if_overlay: true,
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      active_file_path: "cases/c3d-0.md",
+      active_file_content: "# C0",
+      vault_files: [
+        { rel_path: "cases/c3d-0.md", id: "c3d-0", title: "3D Case 0", kind: "case" },
+        { rel_path: "cases/c3d-1.md", id: "c3d-1", title: "3D Case 1", kind: "case" },
+      ],
+      entity_names: [],
+      overview: {
+        total_cases: 2,
+        active_nodes: 8,
+        falsified_nodes: 0,
+        stale_nodes: 0,
+        total_edges: 0,
+        total_principles: 0,
+        branches: ["main"],
+        recent_mutations: [],
+      },
+      latest_frame: {
+        frame_time_micros: 100,
+        node_count: 8,
+        edge_count: 0,
+        active_visible_nodes_at_scrubber: 8,
+        restored_falsified_nodes_at_scrubber: 0,
+      },
+      scene: { nodes, edges: [] },
+    };
+    setHeadlessTestSnapshot(snap as never, { viewMode: "3d" });
+    wb.activeViewMode = "3d";
+    wb.activeLayoutAlgo = "chronological";
+    wb.panX = 640;
+    wb.panY = 400;
+    wb.zoom = 1.0;
+
+    const makeMock2D = () => {
+      let fillTexts = 0;
+      const ctx = {
+        canvas: { width: 1280, height: 800 },
+        save() {},
+        restore() {},
+        scale() {},
+        translate() {},
+        transform() {},
+        setTransform() {},
+        beginPath() {},
+        closePath() {},
+        moveTo() {},
+        lineTo() {},
+        bezierCurveTo() {},
+        quadraticCurveTo() {},
+        arcTo() {},
+        arc() {},
+        ellipse() {},
+        rect() {},
+        clip() {},
+        fill() {},
+        stroke() {},
+        fillText() {
+          fillTexts++;
+        },
+        strokeText() {},
+        measureText(t: string) {
+          return { width: t.length * 6 };
+        },
+        setLineDash() {},
+        clearRect() {},
+        fillRect() {},
+        strokeRect() {},
+        drawImage() {},
+        createLinearGradient() {
+          return { addColorStop() {} };
+        },
+        createRadialGradient() {
+          return { addColorStop() {} };
+        },
+        getFillTexts: () => fillTexts,
+      };
+      return ctx as unknown as CanvasRenderingContext2D & { getFillTexts: () => number };
+    };
+
+    const frame = stepFrameTheme("obsidian-studio", 0.016);
+    setCanvasRendererMode("canvas2d");
+    const refCtx2d = makeMock2D();
+    render3DIsometricSandboxScene(refCtx2d, frame, 1.0, 1280, 800, null, null);
+    assert.ok(refCtx2d.getFillTexts() > 0);
+    const expectedNodeHits = wb.renderedNodeHitBoxes.map((b) => b.node_id);
+    const expectedTerrHits = wb.renderedTerritoryHitBoxes.map((t) => ({
+      case_id: t.case_id,
+      headerOriginX: Math.round(t.headerOriginX ?? 0),
+      headerOriginY: Math.round(t.headerOriginY ?? 0),
+    }));
+    assert.ok(expectedNodeHits.length > 0);
+    assert.equal(expectedTerrHits.length, 2);
+
+    const mockGl = createMockWebGL2Context();
+    (mockGl as unknown as { bufferSubData: () => void }).bufferSubData = () => {};
+    (mockGl as unknown as { texSubImage2D: () => void }).texSubImage2D = () => {};
+    (mockGl as unknown as { pixelStorei: () => void }).pixelStorei = () => {};
+    (mockGl as unknown as { getError: () => number }).getError = () => 0;
+    let instancedCalls = 0;
+    mockGl.drawArraysInstanced = (() => {
+      instancedCalls++;
+    }) as typeof mockGl.drawArraysInstanced;
+
+    const mainCanvas = {
+      width: 1280,
+      height: 800,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getContext: (type: string) => (type === "webgl2" ? mockGl : null),
+    } as unknown as HTMLCanvasElement;
+    setCanvasRendererMode("gl");
+    const runtime = initCanvasGlRuntime(mainCanvas, null);
+    try {
+      const overlayCtx = makeMock2D();
+      render3DIsometricSandboxScene(overlayCtx, frame, 1.0, 1280, 800, null, null);
+      assert.ok(instancedCalls >= 4, `expected >= 4 instanced calls in 3D GL mode, got ${instancedCalls}`);
+      // Overlay Canvas 2D should not call fillText for 3D territory captions or rest node caption pills
+      assert.equal(overlayCtx.getFillTexts(), 0);
+      assert.deepEqual(
+        wb.renderedTerritoryHitBoxes.map((t) => ({
+          case_id: t.case_id,
+          headerOriginX: Math.round(t.headerOriginX ?? 0),
+          headerOriginY: Math.round(t.headerOriginY ?? 0),
+        })),
+        expectedTerrHits,
+      );
+      for (const th of wb.renderedTerritoryHitBoxes) {
+        assert.ok(Number.isFinite(th.headerOriginX));
+        assert.ok(Number.isFinite(th.headerTx));
+        assert.ok(Number.isFinite(th.headerBy));
+      }
+      assert.deepEqual(
+        wb.renderedNodeHitBoxes.map((b) => b.node_id),
+        expectedNodeHits,
+      );
+    } finally {
+      runtime.setRequestedMode("canvas2d");
+      sharedCanvasCardPass2D.resetGlHandles();
+      sharedCanvasTerritoryPass2D.resetGlHandles();
+      sharedCanvasGlyphPass.resetGlHandles();
+      sharedCanvasEdgePass.resetGlHandles();
+      setCanvasRendererMode("canvas2d");
+    }
+  });
+});
+
 
 
 

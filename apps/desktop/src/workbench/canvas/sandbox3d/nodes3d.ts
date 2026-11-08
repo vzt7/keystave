@@ -12,6 +12,9 @@ import { DETAIL_CARD_WIDTH, interpolateDetailCardHeight } from "../detailCard/de
 import { resolveNodeDetailCard } from "../detailCard/detailCardRenderer.ts";
 import { orderItemsByCanvasLayerRank } from "../drawOrder.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../expandedCard.ts";
+import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
+import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
+import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
 import { drawNodeSandboxCaption3D } from "../nodeCaption3d.ts";
 import { drawSkeuomorphicLowPolyNodeModel } from "../sandboxProps3d.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
@@ -99,6 +102,24 @@ export function drawSandboxNodes3D(
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
   const nextCardRelationHitBoxes: WorldCardRelationHitBox[] = [];
   const nextCardTooltipHitBoxes: WorldCardTooltipHitBox[] = [];
+  const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
+  const flushGlCaptionBatch = () => {
+    if (!gl) return;
+    const dpr = sdfScene.dpr || 1;
+    const flushParams = {
+      viewportW,
+      viewportH,
+      pixelWidth: sdfScene.pixelWidth,
+      pixelHeight: sdfScene.pixelHeight,
+      dpr,
+      panX: sdfScene.panX,
+      panY: sdfScene.panY,
+      zoom: sdfScene.zoom,
+    };
+    sharedCanvasCardPass2D.flush(gl, flushParams);
+    sharedCanvasGlyphPass.flush(gl, flushParams);
+  };
+  let flushedBackgroundRestCaptions = false;
 
   for (const [, item] of captionModels) {
     const cleanId = item.cleanId;
@@ -112,6 +133,10 @@ export function drawSandboxNodes3D(
         item.temporalPulse > 0.28 ||
         (Boolean(spotlightSet) && item.inSpotlight));
     const isHighlightedEntity = !isOtherDoc && item.meta.inHighlightedEntity;
+    if (gl && (isEmphasized || isHighlightedEntity) && !flushedBackgroundRestCaptions) {
+      flushGlCaptionBatch();
+      flushedBackgroundRestCaptions = true;
+    }
 
     const smoothExpand = item.expandMix * item.expandMix * (3 - 2 * item.expandMix);
     const localScale = computeAdaptiveDetailCardScale(wb.zoom, smoothExpand);
@@ -202,6 +227,7 @@ export function drawSandboxNodes3D(
 
     ctx.restore();
   }
+  flushGlCaptionBatch();
   wb.renderedNodeHitBoxes = nextHitBoxes;
   wb.renderedSourceChipHitBoxes = nextSourceChipHitBoxes;
   wb.renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;

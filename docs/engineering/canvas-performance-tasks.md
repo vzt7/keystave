@@ -145,7 +145,7 @@ Estimates are for one person. "→" lists tasks that must land first.
 - **Acceptance**: 2D screenshots at SSIM ≥ 0.98; `stress-10k` in 2D holds S1–S6 p95 ≤ 16.6ms.
 - **Estimate**: 4 days
 
-### T2.5 3D captions through the atlas → T2.3
+### T2.5 3D captions through the atlas → T2.3 — done
 - **Files**: `captions3d.ts`, `nodeCaption3d.ts`, `gl/glyphPass.ts`.
 - **Content**: territory and swimlane captions projected affinely onto `Z = 0.5` / `1.2` (sharing `computeTerritoryCaptionLayout3D`); node caption pills; hit boxes unchanged ([PIT-19](pitfalls-playbook.md)).
 - **Acceptance**: 3D screenshots match; caption drag hit areas do not drift.

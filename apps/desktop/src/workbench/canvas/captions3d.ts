@@ -143,16 +143,23 @@ export function drawMinimalTerritoryCaption3D(
   focusAlpha: number,
   isDimmed = false,
   isBeingDragged = false,
+  precomputedLayout?: TerritoryCaptionLayout3D,
+  lodAlphas?: { reducedAlpha: number; fullAlpha: number },
 ) {
-  const layout = computeTerritoryCaptionLayout3D(
-    ctx,
-    minX,
-    minY,
-    maxX,
-    rig,
-    info.title,
-    nodeCount,
-  );
+  const reducedAlpha = lodAlphas ? lodAlphas.reducedAlpha : 1.0;
+  const fullAlpha = lodAlphas ? lodAlphas.fullAlpha : 1.0;
+  if (reducedAlpha <= 0.01) return;
+  const layout =
+    precomputedLayout ??
+    computeTerritoryCaptionLayout3D(
+      ctx,
+      minX,
+      minY,
+      maxX,
+      rig,
+      info.title,
+      nodeCount,
+    );
 
   const isPrinciple = info.kind === "principle";
   const dotColor = isDimmed
@@ -165,7 +172,9 @@ export function drawMinimalTerritoryCaption3D(
     !isDimmed && (wb.hoveredTerritoryHeaderId === info.case_id || isBeingDragged);
   ctx.save();
   ctx.transform(layout.tx, layout.ty, layout.bx, layout.by, layout.originX, layout.originY);
-  ctx.globalAlpha = isDimmed ? 0.28 : isHeaderHovered ? 1.0 : 0.68 + focusAlpha * 0.32;
+  const baseAlpha =
+    (isDimmed ? 0.28 : isHeaderHovered ? 1.0 : 0.68 + focusAlpha * 0.32) * reducedAlpha;
+  ctx.globalAlpha = baseAlpha;
 
   if (isHeaderHovered) {
     ctx.save();
@@ -191,9 +200,12 @@ export function drawMinimalTerritoryCaption3D(
   ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
   ctx.fillText(layout.fittedTitle, 13, 17);
 
-  ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.65)" : "rgba(226, 232, 240, 0.82)";
-  ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
-  ctx.fillText(layout.badgeText, 19 + layout.titleW, 16.5);
+  if (fullAlpha > 0.01) {
+    ctx.globalAlpha = baseAlpha * fullAlpha;
+    ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.65)" : "rgba(226, 232, 240, 0.82)";
+    ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
+    ctx.fillText(layout.badgeText, 19 + layout.titleW, 16.5);
+  }
 
   ctx.restore();
 }

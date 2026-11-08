@@ -27,9 +27,9 @@ export function drawUnderNodeOverlays3D(
   gpuPass: SandboxGpuPass3D,
 ) {
   const { isNodeSelected, rig, selectedCleanId } = scene;
-  const { sortedModels } = gpuPass;
+  const { sortedModels, visibleModels } = gpuPass;
   // Order caption pass so focused/selected/hovered cards always draw on the highest z-layer above overlapping cards
-  const captionModels = orderItemsByCanvasLayerRank(sortedModels, ([, entry]) => {
+  const captionModels = orderItemsByCanvasLayerRank(visibleModels, ([, entry]) => {
     const cleanId = entry.cleanId;
     return {
       isSelectable: entry.isSelectable,
@@ -45,7 +45,7 @@ export function drawUnderNodeOverlays3D(
     };
   });
   const nodePos3d = new Map<string, { wx: number; wy: number; wz: number }>();
-  for (const [, item] of captionModels) {
+  for (const [, item] of sortedModels) {
     const cleanId = item.cleanId;
     if (!nodePos3d.has(cleanId) || item.node.branch_id === "main") {
       nodePos3d.set(cleanId, { wx: item.wx, wy: item.wy, wz: item.wz });
@@ -203,6 +203,7 @@ export function drawSandboxNodes3D(
   wb.renderedCardRelationHitBoxes = nextCardRelationHitBoxes;
   wb.renderedCardTooltipHitBoxes = nextCardTooltipHitBoxes;
   wb.renderedSwimlaneHeaderHitBoxes = nextSwimlaneHeaderHitBoxes;
+  return { visibleNodeCount: captionModels.length };
 }
 
 /** Draws plugin `over-nodes` overlays. */

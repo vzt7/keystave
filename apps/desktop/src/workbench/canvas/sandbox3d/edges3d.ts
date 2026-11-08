@@ -12,13 +12,16 @@ import {
   createEdgeGradientOrColor,
   edgeParticlePhaseAt,
   evaluateCanvasEdgeHighlightProfile,
+  hexToRgba,
   packetEdgeColors,
   resolveEdgeEndpointColors,
   sampleEdgeFadeAlphaAtT,
   sampleEdgeParticleWeightAtT,
 } from "../edgeStyling.ts";
+import { resolveEdgeLodTier } from "../lod.ts";
 import type { SandboxGpuPass3D } from "./gpuScene3d.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
+import { isBezierControlPolygonVisible, isEdgeSpanRoughlyVisible } from "../viewCulling.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
 
 /** Draws the dashed counterfactual plinth rings under `what-if/*` sculptures. */
@@ -28,9 +31,9 @@ export function drawWhatIfPlinthRings3D(
   gpuPass: SandboxGpuPass3D,
 ) {
   const { isoProject } = scene;
-  const { sortedModels } = gpuPass;
-  // Draw Dashed 3D Counterfactual Plinth Ring on slab floor beneath `what-if/*` sculptures
-  for (const [, item] of sortedModels) {
+  const { visibleModels } = gpuPass;
+  // Draw Dashed 3D Counterfactual Plinth Ring on slab floor beneath visible `what-if/*` sculptures
+  for (const [, item] of visibleModels) {
     if (!item.node.branch_id || item.node.branch_id === "main" || item.temporalPresence < 0.15) {
       continue;
     }
@@ -76,7 +79,7 @@ export function routeSandboxEdges3D(
     selectedCleanId,
     spotlightSet,
   } = scene;
-  const { sortedModels } = gpuPass;
+  const { canvasRect3d, sortedModels } = gpuPass;
   // ── Layer 2: Shadowless 3D Causal Light-Threads (无地面投影 · 纯净悬空流光能量弧) ──
   const sceneSculptureObstacles3D: SculptureObstacle3D[] = sortedModels
     .filter(([, item]) => item.temporalPresence >= 0.15)
@@ -177,6 +180,22 @@ export function routeSandboxEdges3D(
     wb.edgeHighlightMixMap.set(edgeKey, edgeProfile.smoothHighlight);
     wb.edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
 
+    const forceKeepEdge =
+      isSourceSelected ||
+      isTargetSelected ||
+      isSourceHovered ||
+      isTargetHovered ||
+      edgeProfile.smoothHighlight > 0.22;
+    if (!forceKeepEdge) {
+      const spanDist = Math.hypot(tNode.roofX - s.roofX, tNode.roofY - s.roofY);
+      const archMargin = Math.max(128, spanDist * 0.42);
+      if (
+        !isEdgeSpanRoughlyVisible(s.roofX, s.roofY, tNode.roofX, tNode.roofY, canvasRect3d, archMargin)
+      ) {
+        continue;
+      }
+    }
+
     preparedEdges3d.push({
       edgeIdx: rawEdgeIdx,
       drawRank: edgeProfile.drawRank,
@@ -198,7 +217,7 @@ export function routeSandboxEdges3D(
 
   // Sort 3D elevated arch edges so highlighted incident arches draw above dimmed background arches
   preparedEdges3d.sort((a, b) => a.drawRank - b.drawRank || a.edgeIdx - b.edgeIdx);
-  return { preparedEdges3d, sceneSculptureObstacles3D };
+  return { canvasRect3d, preparedEdges3d, sceneSculptureObstacles3D };
 }
 
 export type SandboxEdgeRoutes3D = ReturnType<typeof routeSandboxEdges3D>;
@@ -213,7 +232,7 @@ export function drawSandboxEdges3D(
   edgeRoutes: SandboxEdgeRoutes3D,
 ) {
   const { isoProject } = scene;
-  const { preparedEdges3d, sceneSculptureObstacles3D } = edgeRoutes;
+  const { canvasRect3d, preparedEdges3d, sceneSculptureObstacles3D } = edgeRoutes;
   for (const item of preparedEdges3d) {
     const {
       edgeIdx,
@@ -233,6 +252,8 @@ export function drawSandboxEdges3D(
     } = item;
     const { smoothHighlight, smoothParticle, edgeTemporalPresence, fadeProfile } = edgeProfile;
     const { edgeStyle } = frame;
+    const isEdgeHighlighted = smoothHighlight > 0.22;
+    const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
 
     const edgeColors = resolveEdgeEndpointColors({
       mainlineAccentHex: frame.blend("accent.primary"),
@@ -244,8 +265,6 @@ export function drawSandboxEdges3D(
       targetAccentHex: tNode.smoothAccent,
     });
     const pipeColor = edgeColors.midHex;
-
-    ctx.save();
 
     // Pure Elevated 3D World-Space Arch Spline between Sculpture Crowns (roofX, roofY) — Zero Ground Projection & Zero Intermediate Sculpture Pierce!
     const startX = s.roofX;
@@ -278,8 +297,34 @@ export function drawSandboxEdges3D(
       lateralShift: roofSpline.lateralShift,
     });
 
+    if (
+      !isEdgeHighlighted &&
+      !isBezierControlPolygonVisible(
+        startX,
+        startY,
+        roofSpline.c1x,
+        roofSpline.c1y,
+        roofSpline.c2x,
+        roofSpline.c2y,
+        endX,
+        endY,
+        canvasRect3d,
+        24,
+      )
+    ) {
+      continue;
+    }
+
+    ctx.save();
+
     // Pass 0: the edge style's translucent band under positive mainline wires (`ribbon`)
-    if (edgeStyle.ribbonWidth > 0.05 && !isNeg && !wiEdgeToken && edgeTemporalPresence > 0.05) {
+    if (
+      edgeLodTier === "full" &&
+      edgeStyle.ribbonWidth > 0.05 &&
+      !isNeg &&
+      !wiEdgeToken &&
+      edgeTemporalPresence > 0.05
+    ) {
       ctx.globalAlpha = 1.0;
       ctx.strokeStyle = createEdgeGradientOrColor(
         ctx,
@@ -300,43 +345,50 @@ export function drawSandboxEdges3D(
     }
 
     // Pass 1: Soft Optical Bloom Halo (fades out toward unhighlighted endpoint)
-    ctx.globalAlpha = 1.0;
-    ctx.strokeStyle = createEdgeGradientOrColor(
-      ctx,
-      startX,
-      startY,
-      endX,
-      endY,
-      edgeColors,
-      fadeProfile,
-      0.18 + smoothHighlight * 0.10,
-    );
-    ctx.lineWidth =
-      2.3 + edgeSalience.widthBoost3d * 1.6 + smoothHighlight * 2.5 + (isCrossDoc ? 0.6 : 0);
-    ctx.beginPath();
-    ctx.moveTo(startX, startY);
-    ctx.bezierCurveTo(
-      roofSpline.c1x,
-      roofSpline.c1y,
-      roofSpline.c2x,
-      roofSpline.c2y,
-      endX,
-      endY,
-    );
-    ctx.stroke();
+    if (edgeLodTier === "full") {
+      ctx.globalAlpha = 1.0;
+      ctx.strokeStyle = createEdgeGradientOrColor(
+        ctx,
+        startX,
+        startY,
+        endX,
+        endY,
+        edgeColors,
+        fadeProfile,
+        0.18 + smoothHighlight * 0.10,
+      );
+      ctx.lineWidth =
+        2.3 + edgeSalience.widthBoost3d * 1.6 + smoothHighlight * 2.5 + (isCrossDoc ? 0.6 : 0);
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.bezierCurveTo(
+        roofSpline.c1x,
+        roofSpline.c1y,
+        roofSpline.c2x,
+        roofSpline.c2y,
+        endX,
+        endY,
+      );
+      ctx.stroke();
+    }
 
     // Pass 2: Crisp Luminous Core Energy Filament (fades out toward unhighlighted endpoint)
     ctx.globalAlpha = 1.0;
-    ctx.strokeStyle = createEdgeGradientOrColor(
-      ctx,
-      startX,
-      startY,
-      endX,
-      endY,
-      edgeColors,
-      fadeProfile,
-      1.0,
-    );
+    ctx.strokeStyle =
+      edgeLodTier === "minimal"
+        ? hexToRgba(pipeColor, fadeProfile.midAlpha * 0.82)
+        : edgeLodTier === "reduced" && !isEdgeHighlighted
+          ? hexToRgba(pipeColor, fadeProfile.midAlpha)
+          : createEdgeGradientOrColor(
+              ctx,
+              startX,
+              startY,
+              endX,
+              endY,
+              edgeColors,
+              fadeProfile,
+              1.0,
+            );
     ctx.lineWidth =
       (1.1 + edgeSalience.widthBoost3d + smoothHighlight * 0.90 + (isCrossDoc ? 0.25 : 0)) *
       edgeStyle.coreWidth;
@@ -360,6 +412,12 @@ export function drawSandboxEdges3D(
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.lineDashOffset = 0;
+
+    if (edgeLodTier === "minimal") {
+      ctx.restore();
+      continue;
+    }
+    const allowParticles = edgeLodTier === "full" || isEdgeHighlighted;
 
     // Fork Origin Ring (`◎`) on mainline pivot sculpture crown when a counterfactual edge diverges
     if (wiEdgeToken && s.node.branch_id === "main" && edgeTemporalPresence > 0.15) {
@@ -464,7 +522,12 @@ export function drawSandboxEdges3D(
     }
 
     // Pass 4a: `packet` edge style, square data packets marching along the wire
-    if (edgeStyle.particle === "packet" && smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
+    if (
+      allowParticles &&
+      edgeStyle.particle === "packet" &&
+      smoothParticle > 0.03 &&
+      edgeTemporalPresence > 0.05
+    ) {
       ctx.save();
       ctx.globalAlpha = 1.0;
       ctx.strokeStyle = createEdgeGradientOrColor(
@@ -489,7 +552,12 @@ export function drawSandboxEdges3D(
     }
 
     // Pass 4: Graduated Multi-Sample Comet Pulse Stream (smoothly fades out toward unhighlighted endpoint)
-    if (edgeStyle.particle === "comet" && smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
+    if (
+      allowParticles &&
+      edgeStyle.particle === "comet" &&
+      smoothParticle > 0.03 &&
+      edgeTemporalPresence > 0.05
+    ) {
       const particleAlpha = Math.min(0.96, smoothParticle * 0.96) * edgeTemporalPresence;
       const headPhase = edgeParticlePhaseAt(animTick, edgeIdx * 0.19);
 

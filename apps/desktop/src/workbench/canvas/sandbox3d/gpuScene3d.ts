@@ -13,6 +13,11 @@ import type {
 } from "../canvasTypes.ts";
 import { computeNodeAnimPhase } from "../drawPrimitives.ts";
 import { type FrameTheme, sdfStyleInputs } from "../theme/frameTheme.ts";
+import {
+  computeVisibleCanvasRect3D,
+  is3DNodeVisible,
+  shouldKeepNodeUnculled,
+} from "../viewCulling.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
 import type { SandboxTerritoryLayout3D } from "./territories3d.ts";
 
@@ -25,11 +30,25 @@ export function renderSandboxGpuBase3D(
   viewportH: number,
   scene: SandboxScene3D,
   territoryLayout: SandboxTerritoryLayout3D,
+  activelyDraggedNodeId: string | null = null,
 ) {
-  const { isNodeSelected, primarySandboxEntries, rig } = scene;
+  const { isNodeSelected, primarySandboxEntries, rig, selectedCleanId } = scene;
   const { preparedTerritories } = territoryLayout;
+  const canvasRect3d = computeVisibleCanvasRect3D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
   // Prepare sorted 3D node models and GPU SDF input descriptors
   const sortedModels = primarySandboxEntries.slice().sort((a, b) => b[1].depth - a[1].depth);
+  const visibleModels = sortedModels.filter(([, item]) => {
+    const cleanId = item.cleanId;
+    const isOtherDoc = item.isDimmedOtherDoc;
+    const forceKeep = shouldKeepNodeUnculled({
+      isSelected: !isOtherDoc && isNodeSelected(cleanId),
+      isHovered: !isOtherDoc && wb.hoveredNodeId === cleanId,
+      isFocused: !isOtherDoc && cleanId === selectedCleanId,
+      expandMix: item.expandMix,
+      isActivelyDragged: activelyDraggedNodeId === cleanId,
+    });
+    return is3DNodeVisible(rig, item, canvasRect3d, undefined, forceKeep);
+  });
 
   const hexToRgb01 = (hex: string): [number, number, number] => {
     const c = hex.replace("#", "").trim();
@@ -51,7 +70,7 @@ export function renderSandboxGpuBase3D(
     isDimmed: t.isDimmed,
   }));
 
-  const sdfNodes: SdfNodeSculptureInput[] = sortedModels.map(([, item]) => {
+  const sdfNodes: SdfNodeSculptureInput[] = visibleModels.map(([, item]) => {
     const cleanId = item.cleanId;
     const isOtherDoc = item.isDimmedOtherDoc;
     const branchAlpha = item.branchFocus.alphaMultiplier;
@@ -116,12 +135,14 @@ export function renderSandboxGpuBase3D(
   const nextSwimlaneHeaderHitBoxes: WorldSwimlaneHeaderHitBox[] = [];
   const gpuSlabsRendered = sharedSdfStudioRenderer.renderSlabsPass(ctx, sdfScene);
   return {
+    canvasRect3d,
     gpuSlabsRendered,
     nextPluginChipHitBoxes,
     nextSwimlaneHeaderHitBoxes,
     nextWhatIfChipHitBoxes,
     sdfScene,
     sortedModels,
+    visibleModels,
   };
 }
 

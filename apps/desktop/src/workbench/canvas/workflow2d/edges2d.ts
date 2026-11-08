@@ -14,12 +14,19 @@ import {
   createEdgeGradientOrColor,
   edgeParticlePhaseAt,
   evaluateCanvasEdgeHighlightProfile,
+  hexToRgba,
   packetEdgeColors,
   resolveEdgeEndpointColors,
   sampleEdgeFadeAlphaAtT,
   sampleEdgeParticleWeightAtT,
 } from "../edgeStyling.ts";
+import { resolveEdgeLodTier } from "../lod.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
+import {
+  computeVisibleWorldRect2D,
+  isBezierControlPolygonVisible,
+  isEdgeSpanRoughlyVisible,
+} from "../viewCulling.ts";
 import type { WorkflowScene2D } from "./scene2d.ts";
 
 /** Collects node world positions and draws plugin `under-nodes` overlays. */
@@ -54,7 +61,12 @@ export function drawUnderNodeOverlays2D(
 export type WorkflowOverlayPass2D = ReturnType<typeof drawUnderNodeOverlays2D>;
 
 /** Resolves edge ports, fan-out offsets, card obstacles and draw order for this frame's edges. */
-export function routeWorkflowEdges2D(snap: RuntimeSnapshot, scene: WorkflowScene2D) {
+export function routeWorkflowEdges2D(
+  snap: RuntimeSnapshot,
+  scene: WorkflowScene2D,
+  viewportW = 1280,
+  viewportH = 800,
+) {
   const {
     CARD_H,
     CARD_W,
@@ -66,6 +78,7 @@ export function routeWorkflowEdges2D(snap: RuntimeSnapshot, scene: WorkflowScene
     selectedCleanId,
     spotlightSet,
   } = scene;
+  const viewRect2d = computeVisibleWorldRect2D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
   // 2. Render Obstacle-Aware & Port-Fanned 2D Workflow Splines (Zero Card Body Pass-Through)
   const sceneCardObstacles2D: CardObstacleBox2D[] = [];
   const cardObstacleByCleanId = new Map<string, CardObstacleBox2D>();
@@ -242,6 +255,40 @@ export function routeWorkflowEdges2D(snap: RuntimeSnapshot, scene: WorkflowScene
     wb.edgeHighlightMixMap.set(edgeKey, edgeProfile.smoothHighlight);
     wb.edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
 
+    const forceKeepEdge =
+      isSourceSelected ||
+      isTargetSelected ||
+      isSourceHovered ||
+      isTargetHovered ||
+      edgeProfile.smoothHighlight > 0.22;
+    if (!forceKeepEdge) {
+      const fanEdgeId = `${sClean}->${tClean}::${e.branch_id}`;
+      const portPair = resolvedPortPairByEdge.get(fanEdgeId);
+      const sx = portPair ? portPair.sx : s.outPortX;
+      const sy = portPair ? portPair.sy : s.outPortY;
+      const tx = portPair ? portPair.tx : tNode.inPortX;
+      const ty = portPair ? portPair.ty : tNode.inPortY;
+      const ctrlCacheKey = `${snap.active_project_id ?? "default"}::${edgeKey}`;
+      const prevOffsets = wb.edgeSplineControlCache2D.get(ctrlCacheKey);
+      const isVisible = prevOffsets
+        ? isBezierControlPolygonVisible(
+            sx,
+            sy,
+            sx + prevOffsets.dC1x,
+            sy + prevOffsets.dC1y,
+            tx + prevOffsets.dC2x,
+            ty + prevOffsets.dC2y,
+            tx,
+            ty,
+            viewRect2d,
+            32,
+          )
+        : isEdgeSpanRoughlyVisible(sx, sy, tx, ty, viewRect2d, 160);
+      if (!isVisible) {
+        return;
+      }
+    }
+
     preparedEdges2d.push({
       orderIdx,
       drawRank: edgeProfile.drawRank,
@@ -269,6 +316,7 @@ export function routeWorkflowEdges2D(snap: RuntimeSnapshot, scene: WorkflowScene
     preparedEdges2d,
     resolvedPortPairByEdge,
     sceneCardObstacles2D,
+    viewRect2d,
   };
 }
 
@@ -288,6 +336,7 @@ export function drawWorkflowEdges2D(
     preparedEdges2d,
     resolvedPortPairByEdge,
     sceneCardObstacles2D,
+    viewRect2d,
   } = edgeRoutes;
   for (const item of preparedEdges2d) {
     const {
@@ -307,6 +356,8 @@ export function drawWorkflowEdges2D(
     } = item;
     const { smoothHighlight, smoothParticle, edgeTemporalPresence, fadeProfile } = edgeProfile;
     const { edgeStyle } = frame;
+    const isEdgeHighlighted = smoothHighlight > 0.22;
+    const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
 
     const edgeColors = resolveEdgeEndpointColors({
       mainlineAccentHex: frame.blend("accent.primary"),
@@ -358,11 +409,24 @@ export function drawWorkflowEdges2D(
       dC2y: smoothedCtrl.dC2y,
     });
 
+    if (
+      !isEdgeHighlighted &&
+      !isBezierControlPolygonVisible(sx, sy, c1x, c1y, c2x, c2y, tx, ty, viewRect2d, 24)
+    ) {
+      continue;
+    }
+
     ctx.save();
     ctx.globalAlpha = 1.0;
 
     // Pass 0: the edge style's translucent band under positive mainline wires (`ribbon`)
-    if (edgeStyle.ribbonWidth > 0.05 && !isNeg && !wiEdgeToken && edgeTemporalPresence > 0.05) {
+    if (
+      edgeLodTier === "full" &&
+      edgeStyle.ribbonWidth > 0.05 &&
+      !isNeg &&
+      !wiEdgeToken &&
+      edgeTemporalPresence > 0.05
+    ) {
       ctx.strokeStyle = createEdgeGradientOrColor(
         ctx,
         sx,
@@ -382,7 +446,7 @@ export function drawWorkflowEdges2D(
     }
 
     // Pass 1: Soft Optical Bloom Halo when edge is highlighted (selected, spotlighted, or hovered)
-    if (smoothHighlight > 0.18 && edgeTemporalPresence > 0.08) {
+    if (edgeLodTier === "full" && smoothHighlight > 0.18 && edgeTemporalPresence > 0.08) {
       ctx.strokeStyle = createEdgeGradientOrColor(
         ctx,
         sx,
@@ -405,16 +469,21 @@ export function drawWorkflowEdges2D(
     }
 
     // Pass 2: Crisp Luminous Core Wire
-    ctx.strokeStyle = createEdgeGradientOrColor(
-      ctx,
-      sx,
-      sy,
-      tx,
-      ty,
-      edgeColors,
-      fadeProfile,
-      1.0,
-    );
+    ctx.strokeStyle =
+      edgeLodTier === "minimal"
+        ? hexToRgba(wireColor, fadeProfile.midAlpha * 0.82)
+        : edgeLodTier === "reduced" && !isEdgeHighlighted
+          ? hexToRgba(wireColor, fadeProfile.midAlpha)
+          : createEdgeGradientOrColor(
+              ctx,
+              sx,
+              sy,
+              tx,
+              ty,
+              edgeColors,
+              fadeProfile,
+              1.0,
+            );
     ctx.lineWidth =
       (1.15 +
         edgeSalience.widthBoost2d +
@@ -434,6 +503,12 @@ export function drawWorkflowEdges2D(
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.lineDashOffset = 0;
+
+    if (edgeLodTier === "minimal") {
+      ctx.restore();
+      continue;
+    }
+    const allowParticles = edgeLodTier === "full" || isEdgeHighlighted;
 
     // Directional Chevron on highlighted 2D splines (respecting endpoint fade profile)
     if (smoothHighlight > 0.25 && edgeTemporalPresence > 0.1) {
@@ -471,7 +546,12 @@ export function drawWorkflowEdges2D(
       ctx.restore();
     }
 
-    if (edgeStyle.particle === "packet" && smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
+    if (
+      allowParticles &&
+      edgeStyle.particle === "packet" &&
+      smoothParticle > 0.03 &&
+      edgeTemporalPresence > 0.05
+    ) {
       // `packet`: square data packets marching along the wire
       ctx.save();
       ctx.strokeStyle = createEdgeGradientOrColor(
@@ -495,7 +575,12 @@ export function drawWorkflowEdges2D(
       ctx.restore();
     }
 
-    if (edgeStyle.particle === "comet" && smoothParticle > 0.03 && edgeTemporalPresence > 0.05) {
+    if (
+      allowParticles &&
+      edgeStyle.particle === "comet" &&
+      smoothParticle > 0.03 &&
+      edgeTemporalPresence > 0.05
+    ) {
       const tPulse = edgeParticlePhaseAt(animTick);
       const pWeight = sampleEdgeParticleWeightAtT(fadeProfile, tPulse);
       const particleAlpha =

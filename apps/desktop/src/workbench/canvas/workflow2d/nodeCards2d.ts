@@ -17,9 +17,15 @@ import { orderItemsByCanvasLayerRank } from "../drawOrder.ts";
 import { drawRoundedRect, truncateTextToWidth, wrapCjkTextCached } from "../drawPrimitives.ts";
 import { hexToRgba } from "../edgeStyling.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../expandedCard.ts";
+import { type LodDetailAlphas, resolve2DCardLodTier, stepLodDetailAlphas } from "../lod.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import { lerpHexColor } from "../theme/themeColor.ts";
 import type { CanvasThemeTokens } from "../theme/themeTypes.ts";
+import {
+  computeVisibleWorldRect2D,
+  isRectOverlapping,
+  shouldKeepNodeUnculled,
+} from "../viewCulling.ts";
 import type { WorkflowScene2D } from "./scene2d.ts";
 import type { WorkflowTerritoryPass2D } from "./territories2d.ts";
 
@@ -32,6 +38,7 @@ export function drawWorkflowNodeCards2D(
   viewportH: number,
   scene: WorkflowScene2D,
   territoryPass: WorkflowTerritoryPass2D,
+  activelyDraggedNodeId: string | null = null,
 ) {
   const {
     CARD_H,
@@ -55,6 +62,12 @@ export function drawWorkflowNodeCards2D(
   const cardFill = (hex: string) => (card.bodyAlpha >= 0.999 ? hex : hexToRgba(hex, card.bodyAlpha));
   const headerFill =
     card.headerBand <= 0.001 ? "rgba(0, 0, 0, 0)" : cardFill(lerpHexColor(cardHex, cardRaisedHex, card.headerBand));
+  const viewRect2d = computeVisibleWorldRect2D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
+  const baseCardLodAlphas = stepLodDetailAlphas(
+    "card-2d::base",
+    resolve2DCardLodTier(wb.zoom, CARD_W, false),
+    wb.lastFrameDt,
+  );
   // 3. Render 2D Workflow Node Cards with Smooth Full-Info Expansion & Top-Layer Focus Ordering
   const nextHitBoxes: WorldNodeHitBox[] = [];
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
@@ -79,15 +92,31 @@ export function drawWorkflowNodeCards2D(
     },
   );
 
+  let visibleNodeCount = 0;
   for (const [, item] of orderedWorkflowEntries) {
     const cleanId = item.cleanId;
-    const nodeBranchToken = getWhatIfBranchVisualToken(item.node.branch_id);
-    const pivotBranches =
-      item.node.branch_id === "main" ? (whatIfByPivotMap.get(cleanId) ?? []) : [];
     const isOtherDoc = item.isOtherDoc;
     const isSelected = !isOtherDoc && isNodeSelected(cleanId);
     const isHovered = !isOtherDoc && wb.hoveredNodeId === cleanId;
+    const isFocused = !isOtherDoc && cleanId === selectedCleanId;
     const isEmphasized = isSelected || isHovered || item.emphMix > 0.35;
+    const forceKeep = shouldKeepNodeUnculled({
+      isSelected,
+      isHovered,
+      isFocused,
+      expandMix: item.expandMix,
+      isActivelyDragged: activelyDraggedNodeId === cleanId,
+    });
+    if (
+      !forceKeep &&
+      !isRectOverlapping(item.wx, item.wy, item.wx + CARD_W, item.wy + CARD_H, viewRect2d)
+    ) {
+      continue;
+    }
+
+    const nodeBranchToken = getWhatIfBranchVisualToken(item.node.branch_id);
+    const pivotBranches =
+      item.node.branch_id === "main" ? (whatIfByPivotMap.get(cleanId) ?? []) : [];
     const accent = isOtherDoc ? "#52525B" : item.smoothAccent;
 
     const smoothExpand = item.expandMix * item.expandMix * (3 - 2 * item.expandMix);
@@ -125,6 +154,11 @@ export function drawWorkflowNodeCards2D(
     const hitMaxX = Math.max(item.wx + CARD_W, worldBoxX + worldCardW);
     const hitMaxY = Math.max(item.wy + CARD_H, worldBoxY + worldCardH);
 
+    if (!forceKeep && !isRectOverlapping(hitMinX, hitMinY, hitMaxX, hitMaxY, viewRect2d)) {
+      continue;
+    }
+    visibleNodeCount++;
+
     if (item.temporalPresence > 0.45) {
       nextHitBoxes.push({
         node_id: cleanId,
@@ -142,6 +176,12 @@ export function drawWorkflowNodeCards2D(
       });
     }
 
+    const isHighlightedOrExpanding =
+      isEmphasized || smoothExpand > 0.01 || (!isOtherDoc && item.meta.inHighlightedEntity);
+    const cardLodAlphas: LodDetailAlphas = isHighlightedOrExpanding
+      ? { tier: "full", reducedAlpha: 1, fullAlpha: 1 }
+      : baseCardLodAlphas;
+
     ctx.save();
     // Smooth spotlight, counterfactual branch focus & temporal presence alpha transition
     // Selected/focused nodes always render at 100% full opacity on the top z-layer
@@ -157,20 +197,25 @@ export function drawWorkflowNodeCards2D(
       item.temporalPresence *
       item.branchFocus.alphaMultiplier;
 
-    // Left Input Port Handle (○) & Right Output Port Handle (●) anchored to workflow spline ports
-    const portR = 4.2 + item.nodeWeight * 1.5;
-    ctx.fillStyle = groundHex;
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 1.6 + item.nodeWeight * 0.5;
-    ctx.beginPath();
-    ctx.arc(item.inPortX, item.inPortY, portR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
+    // Left Input Port Handle (○) & Right Output Port Handle (●) anchored to workflow spline ports (full LOD tier)
+    if (cardLodAlphas.fullAlpha > 0.01) {
+      const portR = 4.2 + item.nodeWeight * 1.5;
+      ctx.save();
+      ctx.globalAlpha *= cardLodAlphas.fullAlpha;
+      ctx.fillStyle = groundHex;
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.6 + item.nodeWeight * 0.5;
+      ctx.beginPath();
+      ctx.arc(item.inPortX, item.inPortY, portR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
 
-    ctx.fillStyle = accent;
-    ctx.beginPath();
-    ctx.arc(item.outPortX, item.outPortY, portR, 0, Math.PI * 2);
-    ctx.fill();
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(item.outPortX, item.outPortY, portR, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
 
     // Apply zoom-matched local scale so expanded detail card is always clear and legible at any zoom level
     ctx.save();
@@ -179,10 +224,14 @@ export function drawWorkflowNodeCards2D(
     const drawX = -drawW * 0.5;
     const drawY = 0;
 
-    // Subtle elevation drop shadow when a single node is hovered or selected
-    if (!isOtherDoc && (item.hoverLift > 0.4 || smoothExpand > 0.05 || item.nodeWeight > 0.55)) {
+    // Subtle elevation drop shadow when a single node is hovered or selected (skipped in reduced/minimal LOD)
+    if (
+      cardLodAlphas.fullAlpha > 0.01 &&
+      !isOtherDoc &&
+      (item.hoverLift > 0.4 || smoothExpand > 0.05 || item.nodeWeight > 0.55)
+    ) {
       ctx.save();
-      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.76, item.hoverLift * 0.08 + smoothExpand * 0.34 + item.nodeWeight * 0.16).toFixed(3)})`;
+      ctx.fillStyle = `rgba(0, 0, 0, ${Math.min(0.76, (item.hoverLift * 0.08 + smoothExpand * 0.34 + item.nodeWeight * 0.16) * cardLodAlphas.fullAlpha).toFixed(3)})`;
       drawRoundedRect(ctx, drawX + 2, drawY + 5, drawW, drawH, card.radius);
       ctx.fill();
       ctx.restore();
@@ -214,11 +263,13 @@ export function drawWorkflowNodeCards2D(
     } else {
       ctx.strokeStyle = isOtherDoc
         ? "rgba(255, 255, 255, 0.06)"
-        : item.emphMix > 0.15
-          ? accent
-          : item.nodeWeight > 0.55
-            ? hexToRgba(accent, 0.28 + item.nodeWeight * 0.28)
-            : `rgba(255, 255, 255, ${(card.borderAlpha + item.nodeWeight * 0.14).toFixed(3)})`;
+        : cardLodAlphas.reducedAlpha <= 0.01
+          ? hexToRgba(accent, 0.55 + item.nodeWeight * 0.25)
+          : item.emphMix > 0.15
+            ? accent
+            : item.nodeWeight > 0.55
+              ? hexToRgba(accent, 0.28 + item.nodeWeight * 0.28)
+              : `rgba(255, 255, 255, ${(card.borderAlpha + item.nodeWeight * 0.14).toFixed(3)})`;
       ctx.lineWidth = 1 + item.nodeWeight * 0.42 + item.emphMix * 0.9;
       ctx.stroke();
     }
@@ -228,7 +279,8 @@ export function drawWorkflowNodeCards2D(
     ctx.clip();
 
     // The compact rest card fades out as the card expands; the shared detail card fades in over it.
-    const nodeDecorators = resolveNodeDecorators(item.node);
+    const nodeDecorators =
+      cardLodAlphas.fullAlpha > 0.01 ? resolveNodeDecorators(item.node) : [];
     const restAlpha = Math.max(0, 1 - smoothExpand * 2.4);
     if (restAlpha > 0.01) {
       ctx.save();
@@ -246,8 +298,9 @@ export function drawWorkflowNodeCards2D(
         originX: clampedBox.centerX,
         originY: clampedBox.topY,
         previewW: CARD_W - 22,
-        allowBadgeHits: item.isSelectable && smoothExpand <= 0.45,
+        allowBadgeHits: item.isSelectable && smoothExpand <= 0.45 && cardLodAlphas.fullAlpha > 0.5,
         whatIfHits: nextWhatIfChipHitBoxes,
+        lodAlphas: cardLodAlphas,
       });
       ctx.restore();
     }
@@ -294,6 +347,7 @@ export function drawWorkflowNodeCards2D(
   wb.renderedCardRelationHitBoxes = nextCardRelationHitBoxes;
   wb.renderedCardTooltipHitBoxes = nextCardTooltipHitBoxes;
   wb.renderedSwimlaneHeaderHitBoxes = nextSwimlaneHeaderHitBoxes;
+  return { visibleNodeCount };
 }
 
 type WorkflowCardItem2D =
@@ -325,9 +379,11 @@ function drawRestCardContent2D(
     originY: number;
     allowBadgeHits: boolean;
     whatIfHits: WorldWhatIfChipHitBox[];
+    lodAlphas: LodDetailAlphas;
   },
 ) {
-  const { cleanId, accent, isOtherDoc, pivotBranches, localScale, originX, originY } = opts;
+  const { cleanId, accent, isOtherDoc, pivotBranches, localScale, originX, originY, lodAlphas } =
+    opts;
   const nodeBranchToken = getWhatIfBranchVisualToken(item.node.branch_id);
   const w = item.restCardW;
   const h = item.restCardH;
@@ -344,12 +400,18 @@ function drawRestCardContent2D(
   drawRoundedRect(ctx, x + 1, y + 1, w - 2, hdrH, Math.max(0, opts.cornerRadius - 1));
   ctx.fill();
 
-  // Category Color Dot + #ID + Type + Date
+  // Category Color Dot (always drawn in minimal, reduced, and full tiers)
   ctx.fillStyle = accent;
   ctx.beginPath();
   ctx.arc(x + 11.5, y + hdrH * 0.5 + 0.5, 3.3 + item.nodeWeight * 1.1, 0, Math.PI * 2);
   ctx.fill();
 
+  if (lodAlphas.reducedAlpha <= 0.01) {
+    return;
+  }
+
+  ctx.save();
+  ctx.globalAlpha *= lodAlphas.reducedAlpha;
   ctx.fillStyle = isOtherDoc ? "#71717A" : opts.ink["ink.primary"];
   ctx.font = `600 10.8px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(`#${cleanId}`, x + 20, y + 16);
@@ -366,11 +428,22 @@ function drawRestCardContent2D(
   ctx.fillText(resolvedType2d, x + 26 + idTextW, y + 16);
 
   const dateLabel = item.meta.dateLabel;
-  if (dateLabel) {
+  if (dateLabel && lodAlphas.fullAlpha > 0.01) {
+    ctx.save();
+    ctx.globalAlpha *= lodAlphas.fullAlpha;
     ctx.fillStyle = opts.ink["ink.muted"];
     const dw = ctx.measureText(dateLabel).width;
     ctx.fillText(dateLabel, x + w - dw - 9, y + 16);
+    ctx.restore();
   }
+  ctx.restore();
+
+  if (lodAlphas.fullAlpha <= 0.01) {
+    return;
+  }
+
+  ctx.save();
+  ctx.globalAlpha *= lodAlphas.fullAlpha;
 
   // Body Text: 2-line preview
   ctx.fillStyle =
@@ -483,4 +556,5 @@ function drawRestCardContent2D(
   ctx.fillStyle = opts.ink["ink.muted"];
   ctx.font = `600 9.8px "JetBrains Mono", "SF Mono", monospace`;
   ctx.fillText(`L${item.node.line_number}`, x + w - 30, y + h - 6.5);
+  ctx.restore();
 }

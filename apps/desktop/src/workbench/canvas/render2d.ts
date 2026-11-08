@@ -43,16 +43,25 @@ export function render2DWorkflowScene(
   markFramePhase("layout");
   const overlayPass = drawUnderNodeOverlays2D(wb.SNAP, ctx, animTick, scene);
   markFramePhase("overlay");
-  const edgeRoutes = routeWorkflowEdges2D(wb.SNAP, scene);
+  const edgeRoutes = routeWorkflowEdges2D(wb.SNAP, scene, viewportW, viewportH);
   markFramePhase("route");
   drawWorkflowEdges2D(wb.SNAP, ctx, frame, animTick, edgeRoutes);
   markFramePhase("edges");
-  drawWorkflowNodeCards2D(wb.SNAP, ctx, frame, viewportW, viewportH, scene, territoryPass);
+  const nodePass = drawWorkflowNodeCards2D(
+    wb.SNAP,
+    ctx,
+    frame,
+    viewportW,
+    viewportH,
+    scene,
+    territoryPass,
+    activelyDraggedNodeId,
+  );
   markFramePhase("nodes");
   drawOverNodeOverlays2D(wb.SNAP, ctx, animTick, overlayPass);
   markFramePhase("overlay");
   setFrameSceneCounts(
-    scene.nodeWorkflowCoords.size,
+    nodePass.visibleNodeCount,
     edgeRoutes.preparedEdges2d.length,
     scene.filteredScene2d.renderableNodes.length,
     scene.filteredScene2d.renderableEdges.length,

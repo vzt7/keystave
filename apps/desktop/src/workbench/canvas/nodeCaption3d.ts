@@ -16,6 +16,7 @@ import { detailCardPlateSurface3D } from "./detailCard/detailCardTokens.ts";
 import { drawRoundedRect, statusAccentColor, wrapCjkTextCached } from "./drawPrimitives.ts";
 import { hexToRgba } from "./edgeStyling.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "./expandedCard.ts";
+import { resolve3DCaptionLodTier, stepLodDetailAlphas } from "./lod.ts";
 import type { FrameTheme } from "./theme/frameTheme.ts";
 
 /**
@@ -66,21 +67,39 @@ export function drawNodeSandboxCaption3D(
   const isWhatIfNode = item.node.branch_id !== "main";
   const wiToken = isWhatIfNode ? getWhatIfBranchVisualToken(item.node.branch_id) : null;
   const wiSelfBadgeText = wiToken ? `⑂ ${wiToken.shortLabel.slice(0, 8)}` : "";
-
-  // Measure rest pill dimensions
-  const maxRestTextW = Math.round(104 + nodeW * 24);
-  ctx.font = `${nodeW > 0.55 ? 600 : 500} ${(10.3 + nodeW * 0.8).toFixed(1)}px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-  const shortLine = wrapCjkTextCached(ctx, item.node.content, maxRestTextW, 1)[0] ?? `#${cleanId}`;
-  const textW = Math.min(maxRestTextW, ctx.measureText(shortLine).width);
-  const wiBadgeExtraW = isWhatIfNode ? 52 : pivotBranches.length > 0 ? 32 : 0;
-  const pillW = Math.max(58, textW + 24 + wiBadgeExtraW);
   const pillH = Math.round(20.5 + nodeW * 2.0);
 
   if (smoothExpand <= 0.01) {
+    const lodTier = resolve3DCaptionLodTier(wb.zoom, nodeW, isFocused || isHighlightedEntity);
+    const lodAlphas =
+      isFocused || isHighlightedEntity
+        ? { tier: "full" as const, reducedAlpha: 1, fullAlpha: 1 }
+        : stepLodDetailAlphas(
+            nodeW > 0.55 ? "caption-3d::hub" : "caption-3d::base",
+            lodTier,
+            wb.lastFrameDt,
+          );
+    if (lodAlphas.reducedAlpha <= 0.01) {
+      return;
+    }
+
+    let shortLine = "";
+    let pillW = Math.round(68 + nodeW * 18);
+    if (lodAlphas.fullAlpha > 0.01) {
+      const maxRestTextW = Math.round(104 + nodeW * 24);
+      ctx.font = `${nodeW > 0.55 ? 600 : 500} ${(10.3 + nodeW * 0.8).toFixed(1)}px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+      shortLine = wrapCjkTextCached(ctx, item.node.content, maxRestTextW, 1)[0] ?? `#${cleanId}`;
+      const textW = Math.min(maxRestTextW, ctx.measureText(shortLine).width);
+      const wiBadgeExtraW = isWhatIfNode ? 52 : pivotBranches.length > 0 ? 32 : 0;
+      pillW = Math.max(58, textW + 24 + wiBadgeExtraW);
+    }
+
     // Whisper-quiet floating museum pill at rest (weighted by structural centrality)
     const pillX = bx - pillW * 0.5;
     const pillY = by + 13;
 
+    ctx.save();
+    ctx.globalAlpha *= lodAlphas.reducedAlpha;
     ctx.fillStyle = isDimmed ? "rgba(12, 12, 16, 0.68)" : frame.theme.tokens["caption.pillFill"];
     ctx.strokeStyle = isDimmed
       ? "rgba(113, 113, 122, 0.14)"
@@ -109,48 +128,78 @@ export function drawNodeSandboxCaption3D(
     ctx.arc(pillX + 9, pillY + pillH * 0.5, 2.4 + nodeW * 1.35, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = isDimmed
-      ? "#71717A"
-      : item.effectiveStatus === "falsified"
-        ? "#94A3B8"
-        : `rgba(248, 250, 252, ${(0.84 + nodeW * 0.16).toFixed(3)})`;
-    ctx.fillText(shortLine, pillX + 16, pillY + pillH * 0.68);
-
-    if (isWhatIfNode && wiToken) {
-      const wiW = 46;
-      const wiX = pillX + pillW - wiW - 5;
-      const wiY = pillY + (pillH - 13) * 0.5;
-      ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.16)" : wiToken.badgeBg;
-      drawRoundedRect(ctx, wiX, wiY, wiW, 13, 4);
+    if (lodAlphas.fullAlpha < 0.99) {
+      ctx.save();
+      ctx.globalAlpha *= 1.0 - lodAlphas.fullAlpha;
+      ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.35)" : "rgba(148, 163, 184, 0.38)";
+      drawRoundedRect(
+        ctx,
+        pillX + 16,
+        pillY + pillH * 0.5 - 2.1,
+        Math.max(18, pillW - 24),
+        4.2,
+        2.1,
+      );
       ctx.fill();
-      ctx.fillStyle = isDimmed ? "#71717A" : wiToken.textHex;
-      ctx.font = `600 8px "JetBrains Mono", "SF Mono", monospace`;
-      ctx.fillText(wiSelfBadgeText, wiX + 3.5, wiY + 9.5);
-    } else if (pivotBranches.length > 0) {
-      const firstToken = getWhatIfBranchVisualToken(pivotBranches[0].branch_id);
-      const wiX = pillX + pillW - 31;
-      const wiY = pillY + (pillH - 13) * 0.5;
-      ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.16)" : firstToken.badgeBg;
-      drawRoundedRect(ctx, wiX, wiY, 26, 13, 4);
-      ctx.fill();
-      ctx.fillStyle = isDimmed ? "#71717A" : firstToken.textHex;
-      ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
-      ctx.fillText(`⑂ ${pivotBranches.length}`, wiX + 4, wiY + 9.5);
-      if (!isDimmed) {
-        targetWhatIfChipHitBoxes.push({
-          key: `whatif-pill-3d::${cleanId}`,
-          node_id: cleanId,
-          branch_id: pivotBranches[0].branch_id,
-          action: "switch-branch",
-          wx: wiX,
-          wy: wiY,
-          ww: 26,
-          wh: 13,
-        });
-      }
+      ctx.restore();
     }
+
+    if (lodAlphas.fullAlpha > 0.01) {
+      ctx.save();
+      ctx.globalAlpha *= lodAlphas.fullAlpha;
+      ctx.fillStyle = isDimmed
+        ? "#71717A"
+        : item.effectiveStatus === "falsified"
+          ? "#94A3B8"
+          : `rgba(248, 250, 252, ${(0.84 + nodeW * 0.16).toFixed(3)})`;
+      ctx.fillText(shortLine, pillX + 16, pillY + pillH * 0.68);
+
+      if (isWhatIfNode && wiToken) {
+        const wiW = 46;
+        const wiX = pillX + pillW - wiW - 5;
+        const wiY = pillY + (pillH - 13) * 0.5;
+        ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.16)" : wiToken.badgeBg;
+        drawRoundedRect(ctx, wiX, wiY, wiW, 13, 4);
+        ctx.fill();
+        ctx.fillStyle = isDimmed ? "#71717A" : wiToken.textHex;
+        ctx.font = `600 8px "JetBrains Mono", "SF Mono", monospace`;
+        ctx.fillText(wiSelfBadgeText, wiX + 3.5, wiY + 9.5);
+      } else if (pivotBranches.length > 0) {
+        const firstToken = getWhatIfBranchVisualToken(pivotBranches[0].branch_id);
+        const wiX = pillX + pillW - 31;
+        const wiY = pillY + (pillH - 13) * 0.5;
+        ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.16)" : firstToken.badgeBg;
+        drawRoundedRect(ctx, wiX, wiY, 26, 13, 4);
+        ctx.fill();
+        ctx.fillStyle = isDimmed ? "#71717A" : firstToken.textHex;
+        ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+        ctx.fillText(`⑂ ${pivotBranches.length}`, wiX + 4, wiY + 9.5);
+        if (!isDimmed && lodAlphas.fullAlpha > 0.5) {
+          targetWhatIfChipHitBoxes.push({
+            key: `whatif-pill-3d::${cleanId}`,
+            node_id: cleanId,
+            branch_id: pivotBranches[0].branch_id,
+            action: "switch-branch",
+            wx: wiX,
+            wy: wiY,
+            ww: 26,
+            wh: 13,
+          });
+        }
+      }
+      ctx.restore();
+    }
+    ctx.restore();
     return;
   }
+
+  // Measure rest pill dimensions for smooth expansion interpolation
+  const maxRestTextW = Math.round(104 + nodeW * 24);
+  ctx.font = `${nodeW > 0.55 ? 600 : 500} ${(10.3 + nodeW * 0.8).toFixed(1)}px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+  const shortLine = wrapCjkTextCached(ctx, item.node.content, maxRestTextW, 1)[0] ?? `#${cleanId}`;
+  const textW = Math.min(maxRestTextW, ctx.measureText(shortLine).width);
+  const wiBadgeExtraW = isWhatIfNode ? 52 : pivotBranches.length > 0 ? 32 : 0;
+  const pillW = Math.max(58, textW + 24 + wiBadgeExtraW);
 
   // Shared peek / inspect detail card (fixed logical width, so expanding never re-wraps text)
   const card = resolveNodeDetailCard(ctx, item.node, item.effectiveStatus, pivotBranches);

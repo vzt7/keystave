@@ -55,6 +55,7 @@ export function render3DIsometricSandboxScene(
     viewportH,
     scene,
     territoryLayout,
+    activelyDraggedNodeId,
   );
   markFramePhase("gpuBase");
   drawSandboxTerritoryCaptions3D(
@@ -74,7 +75,7 @@ export function render3DIsometricSandboxScene(
   markFramePhase("edges");
   const captionPass = drawUnderNodeOverlays3D(wb.SNAP, ctx, animTick, scene, gpuPass);
   markFramePhase("captions");
-  drawSandboxNodes3D(
+  const nodePass = drawSandboxNodes3D(
     wb.SNAP,
     ctx,
     frame,
@@ -89,7 +90,7 @@ export function render3DIsometricSandboxScene(
   drawOverNodeOverlays3D(wb.SNAP, ctx, animTick, scene, captionPass);
   markFramePhase("overlay");
   setFrameSceneCounts(
-    scene.sandboxNodes.size,
+    nodePass.visibleNodeCount,
     edgeRoutes.preparedEdges3d.length,
     scene.filteredScene3d.renderableNodes.length,
     scene.filteredScene3d.renderableEdges.length,

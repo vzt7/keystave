@@ -13,7 +13,9 @@ import type {
 } from "../canvasTypes.ts";
 import { drawRoundedRect, lerpHexColor, truncateTextToWidth } from "../drawPrimitives.ts";
 import { hexToRgba } from "../edgeStyling.ts";
+import { resolveTerritoryCaptionLodTier, stepLodDetailAlphas } from "../lod.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
+import { computeVisibleWorldRect2D, isBoxVisible } from "../viewCulling.ts";
 import type { WorkflowScene2D } from "./scene2d.ts";
 
 /** Draws territory frames, headers and what-if swimlanes; records territory / swimlane hit boxes. */
@@ -40,6 +42,12 @@ export function drawWorkflowTerritories2D(
   const tierHex = tokens["tier.principle"];
   const viewCenterWorldX = (viewportW * 0.44 - wb.panX) / wb.zoom;
   const viewCenterWorldY = (viewportH * 0.48 - wb.panY) / wb.zoom;
+  const viewRect2d = computeVisibleWorldRect2D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
+  const baseTerrLodAlphas = stepLodDetailAlphas(
+    "terr-caption-2d::base",
+    resolveTerritoryCaptionLodTier(wb.zoom, false),
+    wb.lastFrameDt,
+  );
 
   // 1. Render 2D Document Territory Ranges (Item 3: Faded by default, Highlighted on Focus, Zero Header Overflow)
   const nextTerritoryBoxes: WorldTerritoryHitBox[] = [];
@@ -83,6 +91,15 @@ export function drawWorkflowTerritories2D(
     const targetFocus = isOtherDoc ? 0.0 : isTerritoryFocused ? 1.0 : isActiveDoc ? 0.25 : 0.0;
     const focusAlpha = prevFocus + (targetFocus - prevFocus) * 0.16;
     wb.territoryFocusAlphaMap.set(`2d::${tid}`, focusAlpha);
+
+    const isTerritoryKeep =
+      bnd.hasFocusedOrHoveredNode ||
+      wb.hoveredTerritoryId === tid ||
+      wb.hoveredTerritoryHeaderId === tid ||
+      activelyDraggedTerritoryId === tid;
+    if (!isTerritoryKeep && !isBoxVisible(gx, gy, gw, gh, viewRect2d)) {
+      continue;
+    }
 
     if (bnd.nodeCount > 0) {
       nextTerritoryBoxes.push({
@@ -128,6 +145,10 @@ export function drawWorkflowTerritories2D(
     const hdrH = 26;
     const isHeaderActive =
       !isOtherDoc && (wb.hoveredTerritoryHeaderId === tid || activelyDraggedTerritoryId === tid);
+    const terrLod =
+      isTerritoryFocused || isHeaderActive
+        ? { tier: "full" as const, reducedAlpha: 1, fullAlpha: 1 }
+        : baseTerrLodAlphas;
 
     ctx.fillStyle = isOtherDoc
       ? "rgba(18, 19, 25, 0.12)"
@@ -142,52 +163,65 @@ export function drawWorkflowTerritories2D(
       ctx.stroke();
     }
 
-    const contentAlpha = isOtherDoc ? 0.24 : 0.42 + focusAlpha * 0.52;
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(hdrX + 4, hdrY, hdrW - 8, hdrH);
-    ctx.clip();
-    ctx.globalAlpha = contentAlpha;
+    if (terrLod.reducedAlpha > 0.01) {
+      const contentAlpha = (isOtherDoc ? 0.24 : 0.42 + focusAlpha * 0.52) * terrLod.reducedAlpha;
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(hdrX + 4, hdrY, hdrW - 8, hdrH);
+      ctx.clip();
+      ctx.globalAlpha = contentAlpha;
 
-    // 1) Compact Left Kind Badge Pill
-    const badgeLabel = isPrinciple ? "PRINCIPLE" : "CASE";
-    ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
-    const badgeW = ctx.measureText(badgeLabel).width + 12;
-    ctx.fillStyle = isOtherDoc
-      ? "rgba(148, 163, 184, 0.08)"
-      : isPrinciple
-        ? hexToRgba(tierHex, 0.18)
-        : "rgba(255, 255, 255, 0.07)";
-    drawRoundedRect(ctx, hdrX + 6, hdrY + 5, badgeW, 16, 4);
-    ctx.fill();
-    ctx.fillStyle = isOtherDoc ? "#64748B" : isPrinciple ? tierHex : tokens["ink.muted"];
-    ctx.fillText(badgeLabel, hdrX + 12, hdrY + 16);
+      // 1) Compact Left Kind Badge Pill
+      const badgeLabel = isPrinciple ? "PRINCIPLE" : "CASE";
+      ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
+      const badgeW = ctx.measureText(badgeLabel).width + 12;
+      ctx.fillStyle = isOtherDoc
+        ? "rgba(148, 163, 184, 0.08)"
+        : isPrinciple
+          ? hexToRgba(tierHex, 0.18)
+          : "rgba(255, 255, 255, 0.07)";
+      drawRoundedRect(ctx, hdrX + 6, hdrY + 5, badgeW, 16, 4);
+      ctx.fill();
+      ctx.fillStyle = isOtherDoc ? "#64748B" : isPrinciple ? tierHex : tokens["ink.muted"];
+      ctx.fillText(badgeLabel, hdrX + 12, hdrY + 16);
 
-    // 2) Right Metadata (only show path if territory is wide enough, otherwise compact node count)
-    const rightMetaText =
-      hdrW > 430 ? `${bnd.info.rel_path} · ${bnd.nodeCount}` : `${bnd.nodeCount}N`;
-    ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
-    const rightMetaW = ctx.measureText(rightMetaText).width;
-    ctx.fillStyle = tokens["ink.faint"];
-    ctx.fillText(rightMetaText, hdrX + hdrW - rightMetaW - 8, hdrY + 16.5);
+      // 2) Right Metadata (only show in full LOD tier)
+      let rightMetaW = 0;
+      if (terrLod.fullAlpha > 0.01) {
+        const rightMetaText =
+          hdrW > 430 ? `${bnd.info.rel_path} · ${bnd.nodeCount}` : `${bnd.nodeCount}N`;
+        ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
+        rightMetaW = ctx.measureText(rightMetaText).width;
+        ctx.save();
+        ctx.globalAlpha = contentAlpha * terrLod.fullAlpha;
+        ctx.fillStyle = tokens["ink.faint"];
+        ctx.fillText(rightMetaText, hdrX + hdrW - rightMetaW - 8, hdrY + 16.5);
+        ctx.restore();
+      }
 
-    // 3) Truncated Document Title in between (guaranteed zero overlap / zero overflow)
-    const titleStartX = hdrX + 6 + badgeW + 8;
-    const maxTitleW = Math.max(24, hdrX + hdrW - rightMetaW - 18 - titleStartX);
-    ctx.fillStyle = isOtherDoc ? "#71717A" : tokens["ink.primary"];
-    ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
-    const fittedTitle = truncateTextToWidth(ctx, bnd.info.title, maxTitleW);
-    if (bnd.nodeCount > 0 && nextTerritoryBoxes.length > 0) {
-      nextTerritoryBoxes[nextTerritoryBoxes.length - 1].titleTruncated =
-        fittedTitle !== bnd.info.title;
+      // 3) Truncated Document Title in between (guaranteed zero overlap / zero overflow)
+      const titleStartX = hdrX + 6 + badgeW + 8;
+      const maxTitleW = Math.max(24, hdrX + hdrW - rightMetaW - 18 - titleStartX);
+      ctx.fillStyle = isOtherDoc ? "#71717A" : tokens["ink.primary"];
+      ctx.font = `600 12px "Plus Jakarta Sans", "Inter", -apple-system, "PingFang SC", sans-serif`;
+      const fittedTitle = truncateTextToWidth(ctx, bnd.info.title, maxTitleW);
+      if (bnd.nodeCount > 0 && nextTerritoryBoxes.length > 0) {
+        nextTerritoryBoxes[nextTerritoryBoxes.length - 1].titleTruncated =
+          fittedTitle !== bnd.info.title;
+      }
+      ctx.fillText(fittedTitle, titleStartX, hdrY + 16.8);
+
+      ctx.restore();
     }
-    ctx.fillText(fittedTitle, titleStartX, hdrY + 16.8);
-
-    ctx.restore();
 
     // 3b) Chronological Time Bands & Top Axis Tick Labels (`wb.activeLayoutAlgo === "chronological"` only)
     const lanesForTerr = territoryWhatIfLanes.get(tid);
-    if (wb.activeLayoutAlgo === "chronological" && !isPrinciple && bnd.nodeCount > 0) {
+    if (
+      terrLod.fullAlpha > 0.01 &&
+      wb.activeLayoutAlgo === "chronological" &&
+      !isPrinciple &&
+      bnd.nodeCount > 0
+    ) {
       const terrMainNodes: Array<{
         node: WorkflowScene2D["mappedNodes"][number]["n"];
         wx: number;

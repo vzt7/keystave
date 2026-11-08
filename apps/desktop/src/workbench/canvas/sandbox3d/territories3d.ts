@@ -16,8 +16,10 @@ import {
   type TerritoryCaptionLayout3D,
 } from "../captions3d.ts";
 import { drawLowPolySandboxIsland, drawTerritorySceneProps3D } from "../sandboxProps3d.ts";
+import { resolveTerritoryCaptionLodTier, stepLodDetailAlphas } from "../lod.ts";
 import { getVisibleCanvasCenterX } from "../sceneBounds.ts";
 import { type FrameTheme, isModuleTransitioning } from "../theme/frameTheme.ts";
+import { computeVisibleCanvasRect3D, isBoxVisible } from "../viewCulling.ts";
 import type { SandboxGpuPass3D } from "./gpuScene3d.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
 
@@ -34,6 +36,7 @@ export function layoutSandboxTerritories3D(
   // World-space center of the current visible viewport
   const viewCenterWorldX = (getVisibleCanvasCenterX(viewportW) - wb.panX) / wb.zoom;
   const viewCenterWorldY = (viewportH * 0.48 - wb.panY) / wb.zoom;
+  const canvasRect3d = computeVisibleCanvasRect3D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
 
   // ── Layer 1: Draw True 3D Rounded-Slab Territory Islands (Sorted Back-to-Front by 3D View Depth) ──
   const nextTerritoryBoxes: WorldTerritoryHitBox[] = [];
@@ -91,16 +94,6 @@ export function layoutSandboxTerritories3D(
     const boxWw = Math.max(pNW.x, pNE.x, pSE.x, pSW.x) - boxWx;
     const boxWh = Math.max(pNW.y, pNE.y, pSE.y, pSW.y) - boxWy;
 
-    const captionLayout = computeTerritoryCaptionLayout3D(
-      ctx,
-      smoothBnd.minX,
-      smoothBnd.minY,
-      clampedMaxX,
-      rig,
-      bnd.info.title,
-      bnd.nodeCount,
-    );
-
     const docScopeState = getTerritoryScope(bnd.info);
     const isActiveDoc = docScopeState.isActiveDoc;
     const isTerritorySelectable = docScopeState.isSelectable;
@@ -127,6 +120,25 @@ export function layoutSandboxTerritories3D(
     const targetFocus = isOtherDocDimmed ? 0.0 : isTerritoryFocused ? 1.0 : isActiveDoc ? 0.25 : 0.0;
     const focusAlpha = prevFocus + (targetFocus - prevFocus) * 0.16;
     wb.territoryFocusAlphaMap.set(`3d::${tid}`, focusAlpha);
+
+    const isTerritoryKeep =
+      bnd.hasFocusedOrHoveredNode ||
+      wb.hoveredTerritoryId === tid ||
+      wb.hoveredTerritoryHeaderId === tid ||
+      activelyDraggedTerritoryId === tid;
+    if (!isTerritoryKeep && !isBoxVisible(boxWx, boxWy, boxWw, boxWh, canvasRect3d)) {
+      continue;
+    }
+
+    const captionLayout = computeTerritoryCaptionLayout3D(
+      ctx,
+      smoothBnd.minX,
+      smoothBnd.minY,
+      clampedMaxX,
+      rig,
+      bnd.info.title,
+      bnd.nodeCount,
+    );
 
     preparedTerritories.push({
       tid,
@@ -207,10 +219,23 @@ export function drawSandboxTerritoryCaptions3D(
   const { preparedTerritories } = territoryLayout;
   const { gpuSlabsRendered, nextSwimlaneHeaderHitBoxes } = gpuPass;
   const undatedLabel3d = t("timeline.undated");
+  const baseTerrLodAlphas = stepLodDetailAlphas(
+    "terr-caption-3d::base",
+    resolveTerritoryCaptionLodTier(wb.zoom, false),
+    wb.lastFrameDt,
+  );
   for (const t of preparedTerritories) {
     const clampedMaxX = t.clampedMaxX;
     const clampedMaxY = t.clampedMaxY;
     const isBeingDragged = activelyDraggedTerritoryId === t.bnd.info.case_id;
+    const isTerrFocusedOrHovered =
+      t.focusAlpha > 0.5 ||
+      wb.hoveredTerritoryId === t.tid ||
+      wb.hoveredTerritoryHeaderId === t.tid ||
+      isBeingDragged;
+    const terrLod = isTerrFocusedOrHovered
+      ? { tier: "full" as const, reducedAlpha: 1, fullAlpha: 1 }
+      : baseTerrLodAlphas;
     if (!gpuSlabsRendered) {
       drawLowPolySandboxIsland(
         ctx,
@@ -240,10 +265,13 @@ export function drawSandboxTerritoryCaptions3D(
         t.focusAlpha,
         t.isDimmed,
         isBeingDragged,
+        t.captionLayout,
+        terrLod,
       );
     }
 
     if (
+      terrLod.fullAlpha > 0.01 &&
       wb.activeLayoutAlgo === "chronological" &&
       t.bnd.info.kind !== "principle" &&
       t.bnd.nodeCount > 0

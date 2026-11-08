@@ -6,15 +6,36 @@ import {
   pollSnapshotIfChanged,
 } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
+import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { orderItemsByCanvasLayerRank } from "./drawOrder.ts";
 import { setHeadlessTestSnapshot } from "./headlessSnapshot.ts";
+import {
+  resetLodAlphaState,
+  resolve2DCardLodTier,
+  resolve3DCaptionLodTier,
+  resolveEdgeLodTier,
+  resolveTerritoryCaptionLodTier,
+  stepLodDetailAlphas,
+} from "./lod.ts";
 import { computeNodeCanvasLayerRank } from "./nodeRenderModel.ts";
+import { render2DWorkflowScene } from "./render2d.ts";
 import {
   getOrBuildSceneStatic,
   getSceneStaticBuildCount,
   resetSceneStaticCache,
 } from "./sceneStatic.ts";
 import { prepareSandboxScene3D } from "./sandbox3d/scene3d.ts";
+import { stepFrameTheme } from "./theme/frameTheme.ts";
+import {
+  computeVisibleCanvasRect3D,
+  computeVisibleGroundQuad3D,
+  computeVisibleWorldRect2D,
+  is3DNodeVisible,
+  isBezierControlPolygonVisible,
+  isBoxVisible,
+  isPointBeyondHorizon3D,
+  shouldKeepNodeUnculled,
+} from "./viewCulling.ts";
 import { prepareWorkflowScene2D } from "./workflow2d/scene2d.ts";
 import {
   beginFrame,
@@ -472,5 +493,232 @@ describe("SceneStatic per-snapshot cache & layered draw order (T1.1 / T1.5)", ()
       actual.map((x) => x.id),
       expected.map((x) => x.id),
     );
+  });
+});
+
+describe("Viewport culling & LOD tiers (T1.2 / T1.3)", () => {
+  it("culls 2D boxes, screen-crossing Bezier edges, and 3D near-horizon nodes while keeping selected/expanding nodes", () => {
+    const rect2d = computeVisibleWorldRect2D(1280, 800, 0, 0, 1.0, 100);
+    assert.equal(rect2d.minX, -100);
+    assert.equal(rect2d.minY, -100);
+    assert.equal(rect2d.maxX, 1380);
+    assert.equal(rect2d.maxY, 900);
+
+    // Inside vs outside 2D box
+    assert.equal(isBoxVisible(200, 200, 228, 82, rect2d), true);
+    assert.equal(isBoxVisible(3000, 200, 228, 82, rect2d), false);
+
+    // Screen-crossing edge whose endpoints are both off-screen (left & right) must stay visible
+    assert.equal(
+      isBezierControlPolygonVisible(-600, 400, 100, 350, 900, 450, 2200, 400, rect2d, 24),
+      true,
+    );
+    // Edge completely below the viewport is culled
+    assert.equal(
+      isBezierControlPolygonVisible(-600, 1800, 100, 1850, 900, 1850, 2200, 1800, rect2d, 24),
+      false,
+    );
+
+    // Selected, hovered, focused, or expanding nodes are always kept
+    assert.equal(shouldKeepNodeUnculled({ isSelected: true }), true);
+    assert.equal(shouldKeepNodeUnculled({ expandMix: 0.25 }), true);
+    assert.equal(shouldKeepNodeUnculled({ isSelected: false, expandMix: 0 }), false);
+
+    // 3D ground quad and near-horizon wClip cut (PIT-16)
+    const rig = new KeystaveCameraRig3D({
+      yaw: 0.42,
+      pitch: 0.56,
+      lookAtX: 400,
+      lookAtY: 300,
+      orthoBlend: 0.42,
+      aspectRatio: 16 / 10,
+    });
+    const canvasRect3d = computeVisibleCanvasRect3D(1280, 800, 0, 0, 1.0, 180);
+    const groundQuad = computeVisibleGroundQuad3D(rig, 1280, 800, 0, 0, 1.0);
+    assert.equal(groundQuad.corners.length, 4);
+
+    const visibleProj = rig.projectPoint(400, 300, 0);
+    assert.equal(
+      is3DNodeVisible(
+        rig,
+        {
+          wx: 400,
+          wy: 300,
+          wz: 0,
+          topX: visibleProj.x,
+          topY: visibleProj.y,
+          roofX: visibleProj.x,
+          roofY: visibleProj.y - 28,
+          scale3d: 1,
+        },
+        canvasRect3d,
+        groundQuad,
+      ),
+      true,
+    );
+
+    // Point far behind camera optical axis triggers horizon wClip cut
+    const farBehindX = 400 - rig.depthAxis[0] * 4500;
+    const farBehindY = 300 - rig.depthAxis[1] * 4500;
+    const farBehindZ = -rig.depthAxis[2] * 4500;
+    assert.equal(isPointBeyondHorizon3D(rig, farBehindX, farBehindY, farBehindZ), true);
+  });
+
+  it("publishes hit boxes and draws rounded rects only for visible nodes on close-up viewport", () => {
+    const nodes = [];
+    for (let i = 0; i < 60; i += 1) {
+      nodes.push({
+        node_id: `#n-${i}`,
+        branch_id: "main",
+        case_id: `c-${Math.floor(i / 6)}`,
+        track: "core",
+        layer: (i % 5) + 1,
+        node_type: "fact",
+        status: "active",
+        mesh_shape: "cube",
+        event_time: "2026-03-10",
+        recorded_at: "2026-03-10",
+        invalidated_at: null,
+        content: `Node ${i}`,
+        line_number: i + 1,
+        pos_2d: { x: i * 500, y: i * 400, z: 0 },
+        pos_2_5d: { x: i * 500, y: i * 400, z: 0 },
+        pos_3d: { x: i * 500, y: i * 400, z: 0 },
+      });
+    }
+    const vaultFiles = [];
+    for (let c = 0; c < 10; c += 1) {
+      vaultFiles.push({ rel_path: `cases/c-${c}.md`, id: `c-${c}`, title: `Case ${c}`, kind: "case" });
+    }
+    const snap = {
+      revisions: { scene: 1, files: 1, mutations: 1, config: 1, tray: 1 },
+      active_project_id: "proj-cull-test",
+      projects: [{ project_id: "proj-cull-test", name: "Cull", mode: "decision_os", case_count: 10 }],
+      active_dimension: "2d" as const,
+      active_theme_id: "cosmos",
+      active_branch_id: "main",
+      show_what_if_overlay: true,
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      active_file_path: "cases/c-0.md",
+      active_file_content: "# C0",
+      vault_files: vaultFiles,
+      entity_names: [],
+      overview: {
+        total_cases: 10,
+        active_nodes: 60,
+        falsified_nodes: 0,
+        stale_nodes: 0,
+        total_edges: 0,
+        total_principles: 0,
+        branches: ["main"],
+        recent_mutations: [],
+      },
+      latest_frame: {
+        frame_time_micros: 100,
+        node_count: 60,
+        edge_count: 0,
+        active_visible_nodes_at_scrubber: 60,
+        restored_falsified_nodes_at_scrubber: 0,
+      },
+      scene: { nodes, edges: [] },
+    };
+    setHeadlessTestSnapshot(snap as never, { viewMode: "2d" });
+
+    // Pan far to one corner at high zoom so only a small subset of the 60 nodes is in view
+    wb.panX = 0;
+    wb.panY = 0;
+    wb.zoom = 1.5;
+
+    let arcCalls = 0;
+    const mockCtx = {
+      canvas: { width: 800, height: 600 },
+      save() {},
+      restore() {},
+      scale() {},
+      translate() {},
+      transform() {},
+      setTransform() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      bezierCurveTo() {},
+      quadraticCurveTo() {},
+      arcTo() {},
+      arc() {
+        arcCalls += 1;
+      },
+      rect() {},
+      clip() {},
+      fill() {},
+      stroke() {},
+      fillText() {},
+      setLineDash() {},
+      measureText(txt: string) {
+        return { width: txt.length * 7 };
+      },
+      createLinearGradient() {
+        return { addColorStop() {} };
+      },
+    } as unknown as CanvasRenderingContext2D;
+
+    const frameTheme = stepFrameTheme("cosmos", 1 / 60);
+    render2DWorkflowScene(mockCtx, frameTheme, 1.0, null, 800, 600, null);
+
+    assert.ok(
+      wb.renderedNodeHitBoxes.length > 0 && wb.renderedNodeHitBoxes.length < 25,
+      `expected only visible subset of 60 nodes in hitBoxes, got ${wb.renderedNodeHitBoxes.length}`,
+    );
+    // Each visible card draws at most 3 arcs (2 ports + 1 status dot); unculled 60 nodes would be >= 180
+    assert.ok(
+      arcCalls <= wb.renderedNodeHitBoxes.length * 4 + 10,
+      `expected arc calls bounded by visible nodes, got ${arcCalls}`,
+    );
+
+    setHeadlessTestSnapshot(null);
+    resetSceneStaticCache();
+  });
+
+  it("resolves LOD tiers and steps 0.15s smooth cross-fade without downgrading highlighted elements", () => {
+    resetLodAlphaState();
+
+    // 2D card LOD tiers
+    assert.equal(resolve2DCardLodTier(1.0, 228, false), "full");
+    assert.equal(resolve2DCardLodTier(0.35, 228, false), "reduced");
+    assert.equal(resolve2DCardLodTier(0.15, 228, false), "minimal");
+    assert.equal(resolve2DCardLodTier(0.15, 228, true), "full");
+
+    // 3D caption pill LOD tiers
+    assert.equal(resolve3DCaptionLodTier(1.0, 0, false), "full");
+    assert.equal(resolve3DCaptionLodTier(0.55, 0, false), "reduced");
+    assert.equal(resolve3DCaptionLodTier(0.3, 0, false), "minimal");
+    assert.equal(resolve3DCaptionLodTier(0.3, 0, true), "full");
+
+    // Edge & territory caption LOD tiers
+    assert.equal(resolveEdgeLodTier(0.8, false), "full");
+    assert.equal(resolveEdgeLodTier(0.5, false), "reduced");
+    assert.equal(resolveEdgeLodTier(0.2, false), "minimal");
+    assert.equal(resolveEdgeLodTier(0.2, true), "full");
+
+    assert.equal(resolveTerritoryCaptionLodTier(0.7, false), "full");
+    assert.equal(resolveTerritoryCaptionLodTier(0.4, false), "reduced");
+    assert.equal(resolveTerritoryCaptionLodTier(0.2, false), "minimal");
+    assert.equal(resolveTerritoryCaptionLodTier(0.2, true), "full");
+
+    // 0.15s smooth alpha fade between tiers
+    const init = stepLodDetailAlphas("test-lod", "full", 0.016, true);
+    assert.equal(init.reducedAlpha, 1);
+    assert.equal(init.fullAlpha, 1);
+
+    const mid = stepLodDetailAlphas("test-lod", "minimal", 0.075);
+    assert.ok(mid.reducedAlpha > 0.45 && mid.reducedAlpha < 0.55);
+    assert.ok(mid.fullAlpha > 0.45 && mid.fullAlpha < 0.55);
+
+    const done = stepLodDetailAlphas("test-lod", "minimal", 0.08);
+    assert.equal(done.reducedAlpha, 0);
+    assert.equal(done.fullAlpha, 0);
+
+    resetLodAlphaState();
   });
 });

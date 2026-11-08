@@ -13,8 +13,8 @@ import {
 } from "../edgeSplines.ts";
 import {
   type CanvasEdgeHighlightProfileResult,
-  computeEdgeWeightSalience,
   createEdgeGradientOrColor,
+  type EdgeWeightSalienceProfile,
   edgeParticlePhaseAt,
   evaluateCanvasEdgeHighlightProfile,
   hexToRgba,
@@ -26,6 +26,7 @@ import {
 import { resolveEdgeLodTier } from "../lod.ts";
 import { sculptureObstacleBounds3D, UniformSpatialGrid } from "../spatialGrid.ts";
 import type { SandboxGpuPass3D } from "./gpuScene3d.ts";
+import type { EdgeStaticMeta } from "../sceneStatic.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import { isBezierControlPolygonVisible, isEdgeSpanRoughlyVisible } from "../viewCulling.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
@@ -33,6 +34,8 @@ import type { SandboxScene3D } from "./scene3d.ts";
 const obstacleGrid3d = new UniformSpatialGrid<SculptureObstacle3D>();
 const reusableLocalObstacles3d: SculptureObstacle3D[] = [];
 const reusableSceneSculptureObstacles3D: SculptureObstacle3D[] = [];
+let lastSceneStatic3d: SandboxScene3D["sceneStatic"] | null = null;
+let lastGeometryDigest3d = 0;
 
 
 /** Draws the dashed counterfactual plinth rings under `what-if/*` sculptures. */
@@ -86,34 +89,65 @@ export function routeSandboxEdges3D(
     hasSelection,
     isNodeSelected,
     isoProject,
-    sandboxNodes,
+    placedNodesByMappedIdx,
+    primarySandboxEntries,
     sceneStatic,
     selectedCleanId,
     spotlightSet,
   } = scene;
-  const { canvasRect3d, sortedModels } = gpuPass;
+  const { edgeSourceNodeIdx, edgeTargetNodeIdx } = sceneStatic.activeModeStatic;
+  const staticEdges = sceneStatic.staticEdges;
+  const edgeCount = staticEdges.length;
+  const { canvasRect3d } = gpuPass;
   const viewCenterCx = (canvasRect3d.minX + canvasRect3d.maxX) * 0.5;
   const viewCenterCy = (canvasRect3d.minY + canvasRect3d.maxY) * 0.5;
 
   // ── Layer 2: Shadowless 3D Causal Light-Threads (无地面投影 · 纯净悬空流光能量弧) ──
-  const sceneSculptureObstacles3D = reusableSceneSculptureObstacles3D;
-  sceneSculptureObstacles3D.length = 0;
-  for (const [, item] of sortedModels) {
-    if (item.temporalPresence < 0.15) continue;
-    sceneSculptureObstacles3D.push({
-      id: item.cleanId,
-      wx: item.wx,
-      wy: item.wy,
-      wz: item.wz,
-      scale3d: item.scale3d,
-    });
+  let geometryDigest3d = 0x811c9dc5;
+  const feedGeom3d = (v: number) => {
+    geometryDigest3d = Math.imul(geometryDigest3d ^ v, 0x01000193);
+  };
+  for (let i = 0; i < wb.activeLayoutAlgo.length; i++) {
+    feedGeom3d(wb.activeLayoutAlgo.charCodeAt(i));
   }
-  obstacleGrid3d.rebuild(sceneSculptureObstacles3D, sculptureObstacleBounds3D);
+  feedGeom3d(primarySandboxEntries.length);
+  for (let i = 0; i < primarySandboxEntries.length; i++) {
+    const item = primarySandboxEntries[i][1];
+    if (item.temporalPresence < 0.15) continue;
+    feedGeom3d(Math.round(item.wx * 2));
+    feedGeom3d(Math.round(item.wy * 2));
+    feedGeom3d(Math.round(item.wz * 2));
+    feedGeom3d(Math.round(item.scale3d * 100));
+  }
+  geometryDigest3d >>>= 0;
+
+  const sceneSculptureObstacles3D = reusableSceneSculptureObstacles3D;
+  if (lastSceneStatic3d !== sceneStatic || lastGeometryDigest3d !== geometryDigest3d) {
+    lastSceneStatic3d = sceneStatic;
+    lastGeometryDigest3d = geometryDigest3d;
+    sceneSculptureObstacles3D.length = 0;
+    for (let i = 0; i < primarySandboxEntries.length; i++) {
+      const item = primarySandboxEntries[i][1];
+      if (item.temporalPresence < 0.15) continue;
+      sceneSculptureObstacles3D.push({
+        id: item.cleanId,
+        wx: item.wx,
+        wy: item.wy,
+        wz: item.wz,
+        scale3d: item.scale3d,
+      });
+    }
+    obstacleGrid3d.rebuild(sceneSculptureObstacles3D, sculptureObstacleBounds3D);
+  }
+
+  const solveCache3dEmpty = wb.edgeSplineSolveCache3D.size === 0;
+  const controlCache3dEmpty = wb.edgeSplineControlCache3D.size === 0;
 
   const effectiveSelectedCount3d =
     wb.selectedNodeIds.size > 0 ? wb.selectedNodeIds.size : selectedCleanId ? 1 : 0;
   type PreparedEdge3D = {
     edgeIdx: number;
+    edgeMeta: EdgeStaticMeta;
     drawRank: number;
     isEdgeHighlighted: boolean;
     hasSolvedRoute: boolean;
@@ -121,8 +155,8 @@ export function routeSandboxEdges3D(
     ctrlCacheKey3D: string;
     roofSpline: ReturnType<typeof project3DElevatedArchSpline>;
     e: EdgeCurveLayout;
-    s: NonNullable<ReturnType<typeof sandboxNodes.get>>;
-    tNode: NonNullable<ReturnType<typeof sandboxNodes.get>>;
+    s: NonNullable<typeof placedNodesByMappedIdx[number]>;
+    tNode: NonNullable<typeof placedNodesByMappedIdx[number]>;
     sClean: string;
     tClean: string;
     isEdgeOutsideActiveFile: boolean;
@@ -130,43 +164,48 @@ export function routeSandboxEdges3D(
     isWhatIf: boolean;
     wiEdgeToken: ReturnType<typeof getWhatIfBranchVisualToken> | null;
     isCrossDoc: boolean;
-    edgeSalience: ReturnType<typeof computeEdgeWeightSalience>;
+    edgeSalience: EdgeWeightSalienceProfile;
     edgeKey: string;
     edgeProfile: CanvasEdgeHighlightProfileResult;
   };
   const candidates3d: PreparedEdge3D[] = [];
 
-  for (const edgeMeta of sceneStatic.staticEdges) {
+  for (let orderIdx = 0; orderIdx < edgeCount; orderIdx++) {
+    const sIdx = edgeSourceNodeIdx[orderIdx];
+    const tIdx = edgeTargetNodeIdx[orderIdx];
+    if (sIdx < 0 || tIdx < 0) continue;
+    const s = placedNodesByMappedIdx[sIdx];
+    const tNode = placedNodesByMappedIdx[tIdx];
+    if (!s || !tNode) continue;
+
+    const edgeMeta = staticEdges[orderIdx];
     const {
       edge: e,
-      orderIdx,
       sClean,
       tClean,
-      sourceBranchKey,
-      targetBranchKey,
       edgeKey3d: edgeKey,
       ctrlCacheKey3d: ctrlCacheKey3D,
-      isBranchVisible,
       isNeg,
       isWhatIf,
       wiEdgeToken,
+      edgeSalience,
+      anim3d,
     } = edgeMeta;
     const rawEdgeIdx = orderIdx + 1;
-    if (
-      !isBranchVisible &&
-      !sandboxNodes.has(sourceBranchKey) &&
-      !sandboxNodes.has(targetBranchKey)
-    ) {
-      continue;
-    }
-    const s = sandboxNodes.get(sourceBranchKey) ?? sandboxNodes.get(sClean);
-    const tNode = sandboxNodes.get(targetBranchKey) ?? sandboxNodes.get(tClean);
-    if (!s || !tNode) continue;
 
-    const edgeBranchAlpha = Math.min(
-      s.branchFocus.alphaMultiplier,
-      tNode.branchFocus.alphaMultiplier,
-    );
+    if (!anim3d.initialized) {
+      anim3d.highlight = wb.edgeHighlightMixMap.get(edgeKey);
+      anim3d.particle = wb.edgeParticleMixMap.get(edgeKey);
+      anim3d.arch = controlCache3dEmpty
+        ? undefined
+        : wb.edgeSplineControlCache3D.get(ctrlCacheKey3D);
+      anim3d.memo = solveCache3dEmpty ? undefined : wb.edgeSplineSolveCache3D.get(ctrlCacheKey3D);
+      anim3d.initialized = true;
+    } else {
+      if (controlCache3dEmpty) anim3d.arch = undefined;
+      if (solveCache3dEmpty) anim3d.memo = undefined;
+    }
+
     const isCrossDoc = s.node.case_id !== tNode.node.case_id;
     const isEdgeOutsideActiveFile =
       wb.canvasScope === "file" && (!s.isSelectable || !tNode.isSelectable);
@@ -177,7 +216,34 @@ export function routeSandboxEdges3D(
     const isTargetHovered =
       !isEdgeOutsideActiveFile && wb.hoveredNodeId !== null && tClean === wb.hoveredNodeId;
 
-    const edgeSalience = computeEdgeWeightSalience(s.nodeWeight, tNode.nodeWeight);
+    const prevHighlight = anim3d.highlight;
+    const preForceKeep =
+      isSourceSelected ||
+      isTargetSelected ||
+      isSourceHovered ||
+      isTargetHovered ||
+      (Boolean(spotlightSet) && (s.inSpotlight || tNode.inSpotlight)) ||
+      (prevHighlight !== undefined && prevHighlight > 0.56);
+    if (!preForceKeep) {
+      const spanDist = Math.hypot(tNode.roofX - s.roofX, tNode.roofY - s.roofY);
+      const archMargin = Math.max(128, spanDist * 0.42);
+      if (
+        !isEdgeSpanRoughlyVisible(s.roofX, s.roofY, tNode.roofX, tNode.roofY, canvasRect3d, archMargin)
+      ) {
+        if (prevHighlight !== undefined && prevHighlight > 0.3) {
+          const decayed = prevHighlight * 0.78;
+          anim3d.highlight = decayed;
+          wb.edgeHighlightMixMap.set(edgeKey, decayed);
+        }
+        continue;
+      }
+    }
+
+    const edgeBranchAlpha = Math.min(
+      s.branchFocus.alphaMultiplier,
+      tNode.branchFocus.alphaMultiplier,
+    );
+    const prevParticle = anim3d.particle;
     const edgeProfile = evaluateCanvasEdgeHighlightProfile({
       mode: "3d",
       isDimmedOtherDoc: isEdgeOutsideActiveFile,
@@ -205,41 +271,33 @@ export function routeSandboxEdges3D(
       edgeIntensity: wb.activeEdgeIntensity,
       sourceNodeWeight: s.nodeWeight,
       targetNodeWeight: tNode.nodeWeight,
-      prevHighlight: wb.edgeHighlightMixMap.get(edgeKey),
-      prevParticle: wb.edgeParticleMixMap.get(edgeKey),
+      prevHighlight,
+      prevParticle,
     });
-    wb.edgeHighlightMixMap.set(edgeKey, edgeProfile.smoothHighlight);
-    wb.edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
+    if (prevHighlight === undefined || Math.abs(edgeProfile.smoothHighlight - prevHighlight) > 1e-4) {
+      anim3d.highlight = edgeProfile.smoothHighlight;
+      wb.edgeHighlightMixMap.set(edgeKey, edgeProfile.smoothHighlight);
+    }
+    if (prevParticle === undefined || Math.abs(edgeProfile.smoothParticle - prevParticle) > 1e-4) {
+      anim3d.particle = edgeProfile.smoothParticle;
+      wb.edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
+    }
 
     const isEdgeHighlighted =
       edgeProfile.isDirectSelected ||
       edgeProfile.isDirectHovered ||
       (Boolean(spotlightSet) && edgeProfile.anyInSpotlight) ||
       edgeProfile.smoothHighlight > 0.56;
-    const forceKeepEdge =
-      isSourceSelected ||
-      isTargetSelected ||
-      isSourceHovered ||
-      isTargetHovered ||
-      isEdgeHighlighted;
-    if (!forceKeepEdge) {
-      const spanDist = Math.hypot(tNode.roofX - s.roofX, tNode.roofY - s.roofY);
-      const archMargin = Math.max(128, spanDist * 0.42);
-      if (
-        !isEdgeSpanRoughlyVisible(s.roofX, s.roofY, tNode.roofX, tNode.roofY, canvasRect3d, archMargin)
-      ) {
-        continue;
-      }
-    }
 
     const distToCenter = Math.hypot(
       (s.roofX + tNode.roofX) * 0.5 - viewCenterCx,
       (s.roofY + tNode.roofY) * 0.5 - viewCenterCy,
     );
-    const existingMemo3d = wb.edgeSplineSolveCache3D.get(ctrlCacheKey3D);
+    const existingMemo3d = anim3d.memo;
     const hasSolvedRoute = Boolean(existingMemo3d && existingMemo3d.signature !== "");
     candidates3d.push({
       edgeIdx: rawEdgeIdx,
+      edgeMeta,
       drawRank: edgeProfile.drawRank,
       isEdgeHighlighted,
       hasSolvedRoute,
@@ -285,10 +343,12 @@ export function routeSandboxEdges3D(
   const routeBudgetMs = getEffectiveRouteBudgetMs();
   const routeStartMs = performance.now();
   let solvedUnsettledCount = 0;
+  let isBudgetExceeded = false;
   const preparedEdges3d: PreparedEdge3D[] = [];
 
   for (const item of candidates3d) {
     const {
+      edgeMeta,
       s,
       tNode,
       sClean,
@@ -298,56 +358,95 @@ export function routeSandboxEdges3D(
       ctrlCacheKey3D,
       isEdgeHighlighted,
     } = item;
-    const prevArch3D = wb.edgeSplineControlCache3D.get(ctrlCacheKey3D);
-    const prevMemo3D = wb.edgeSplineSolveCache3D.get(ctrlCacheKey3D);
+    const { anim3d } = edgeMeta;
+    const prevArch3D = anim3d.arch;
+    const prevMemo3D = anim3d.memo;
 
-    const minWx = Math.min(s.wx, tNode.wx) - EDGE_ROUTE_3D_WINDOW_PAD;
-    const maxWx = Math.max(s.wx, tNode.wx) + EDGE_ROUTE_3D_WINDOW_PAD;
-    const minWy = Math.min(s.wy, tNode.wy) - EDGE_ROUTE_3D_WINDOW_PAD;
-    const maxWy = Math.max(s.wy, tNode.wy) + EDGE_ROUTE_3D_WINDOW_PAD;
-    const localObstacles3d = obstacleGrid3d.queryRect(
-      minWx,
-      minWy,
-      maxWx,
-      maxWy,
-      reusableLocalObstacles3d,
-    );
+    let smoothedArch3D = prevMemo3D?.target;
+    if (!prevMemo3D?.settled || prevMemo3D.geometryDigest !== geometryDigest3d || !smoothedArch3D) {
+      const budgetExceeded =
+        !isEdgeHighlighted &&
+        solvedUnsettledCount > 0 &&
+        (isBudgetExceeded ||
+          (isBudgetExceeded = performance.now() - routeStartMs >= routeBudgetMs));
 
-    const budgetExceeded =
-      !isEdgeHighlighted &&
-      solvedUnsettledCount > 0 &&
-      performance.now() - routeStartMs >= routeBudgetMs;
+      const canReuseInFlightMemo3D =
+        prevMemo3D !== undefined &&
+        prevMemo3D.geometryDigest === geometryDigest3d &&
+        (budgetExceeded ||
+          (prevMemo3D.signature !== "" &&
+            prevArch3D !== undefined &&
+            (Math.abs(prevArch3D.archLiftZ - prevMemo3D.target.archLiftZ) > 0.1 ||
+              Math.abs(prevArch3D.lateralShift - prevMemo3D.target.lateralShift) > 0.1)));
 
-    const solveMemo3D = resolveElevatedArch3DMemoized(
-      prevMemo3D,
-      {
-        sourceId: sClean,
-        targetId: tClean,
-        sWx: s.wx,
-        sWy: s.wy,
-        sWz: s.wz,
-        sScale3d: s.scale3d,
-        tWx: tNode.wx,
-        tWy: tNode.wy,
-        tWz: tNode.wz,
-        tScale3d: tNode.scale3d,
-        algo: wb.activeLayoutAlgo,
-        isCrossDoc,
-        backboneWeight: edgeSalience.backboneWeight,
-        obstacles3d: localObstacles3d,
-        prevState: prevArch3D,
-      },
-      budgetExceeded,
-    );
-    if (!budgetExceeded && (!prevMemo3D?.settled || solveMemo3D !== prevMemo3D)) {
-      solvedUnsettledCount += 1;
+      let solveMemo3D = prevMemo3D;
+      if (!canReuseInFlightMemo3D || !solveMemo3D) {
+        let localObstacles3d: ReadonlyArray<SculptureObstacle3D> = reusableLocalObstacles3d;
+        if (budgetExceeded) {
+          reusableLocalObstacles3d.length = 0;
+        } else {
+          const minWx = Math.min(s.wx, tNode.wx) - EDGE_ROUTE_3D_WINDOW_PAD;
+          const maxWx = Math.max(s.wx, tNode.wx) + EDGE_ROUTE_3D_WINDOW_PAD;
+          const minWy = Math.min(s.wy, tNode.wy) - EDGE_ROUTE_3D_WINDOW_PAD;
+          const maxWy = Math.max(s.wy, tNode.wy) + EDGE_ROUTE_3D_WINDOW_PAD;
+          localObstacles3d = obstacleGrid3d.queryCorridor(
+            s.wx,
+            s.wy,
+            tNode.wx,
+            tNode.wy,
+            minWx,
+            minWy,
+            maxWx,
+            maxWy,
+            EDGE_ROUTE_3D_WINDOW_PAD + 48,
+            EDGE_ROUTE_3D_WINDOW_PAD + 48,
+            reusableLocalObstacles3d,
+          );
+        }
+
+        solveMemo3D = resolveElevatedArch3DMemoized(
+          prevMemo3D,
+          {
+            sourceId: sClean,
+            targetId: tClean,
+            sWx: s.wx,
+            sWy: s.wy,
+            sWz: s.wz,
+            sScale3d: s.scale3d,
+            tWx: tNode.wx,
+            tWy: tNode.wy,
+            tWz: tNode.wz,
+            tScale3d: tNode.scale3d,
+            algo: wb.activeLayoutAlgo,
+            isCrossDoc,
+            backboneWeight: edgeSalience.backboneWeight,
+            obstacles3d: localObstacles3d,
+            prevState: prevArch3D,
+          },
+          budgetExceeded,
+        );
+        if (!budgetExceeded && (!prevMemo3D?.settled || solveMemo3D !== prevMemo3D)) {
+          solvedUnsettledCount += 1;
+        }
+        solveMemo3D.geometryDigest = geometryDigest3d;
+        if (solveMemo3D !== prevMemo3D) {
+          anim3d.memo = solveMemo3D;
+          wb.edgeSplineSolveCache3D.set(ctrlCacheKey3D, solveMemo3D);
+        }
+      }
+
+      smoothedArch3D = prevArch3D
+        ? stepEdgeSplineOffsets3D(prevArch3D, solveMemo3D.target, wb.lastFrameDt)
+        : solveMemo3D.target;
+      if (
+        !prevArch3D ||
+        Math.abs(prevArch3D.archLiftZ - smoothedArch3D.archLiftZ) > 1e-3 ||
+        Math.abs(prevArch3D.lateralShift - smoothedArch3D.lateralShift) > 1e-3
+      ) {
+        anim3d.arch = smoothedArch3D;
+        wb.edgeSplineControlCache3D.set(ctrlCacheKey3D, smoothedArch3D);
+      }
     }
-    wb.edgeSplineSolveCache3D.set(ctrlCacheKey3D, solveMemo3D);
-
-    const smoothedArch3D = prevArch3D
-      ? stepEdgeSplineOffsets3D(prevArch3D, solveMemo3D.target, wb.lastFrameDt)
-      : solveMemo3D.target;
-    wb.edgeSplineControlCache3D.set(ctrlCacheKey3D, smoothedArch3D);
 
     const roofSpline = project3DElevatedArchSpline(
       {

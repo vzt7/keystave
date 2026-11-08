@@ -4,8 +4,10 @@
 // the snapshot or view configuration changes instead of rebuilding them on every rAF tick.
 import { resolveChineseNodeTypeLabel } from "../../codemirrorKeystavePlugin.ts";
 import {
+  computeNodeBranchFocusProfile,
   type FilteredCounterfactualSceneResult,
   filterAndOverlayCounterfactualScene,
+  type NodeBranchFocusProfile,
   resolveWhatIfBranchesByPivot,
   shouldShowNodeInBranchView,
 } from "../../diffAndWhatIf.ts";
@@ -20,15 +22,32 @@ import type {
   RuntimeSnapshot,
   TerritoryPaddingMode,
 } from "../core/types.ts";
-import { getResolvedWhatIfDetails, getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
+import {
+  buildBranchFocusContext,
+  getResolvedWhatIfDetails,
+  getWhatIfBranchVisualToken,
+} from "../dock/whatIfModel.ts";
 import { type LinkedSourceChipSpec, resolveNodeLinkedSources } from "../editor/citationModel.ts";
 import {
   type ProjectSpatialLayoutResult,
   type TerritoryLayoutInfo,
 } from "../layout/layoutTypes.ts";
-import { computeProjectSpatialLayout } from "../layout/projectLayout.ts";
 import {
+  computeProjectSpatialLayout,
+  computeTargetNodeOffsetInTerritory,
+} from "../layout/projectLayout.ts";
+import { getCustomNodePosKey } from "./customPositions.ts";
+import type {
+  EdgeArchState3D,
+  EdgeSplineOffsets2D,
+  EdgeSplineSolveMemo2D,
+  EdgeSplineSolveMemo3D,
+} from "./canvasTypes.ts";
+import { statusAccentColor } from "./drawPrimitives.ts";
+import {
+  computeEdgeWeightSalience,
   computeSceneNodeWeights,
+  type EdgeWeightSalienceProfile,
   type NodeStructuralWeightProfile,
 } from "./edgeStyling.ts";
 
@@ -48,11 +67,54 @@ export interface NodeStaticMeta {
   inHighlightedEntity: boolean;
 }
 
+export interface MappedNodeAnimCache {
+  initialized: boolean;
+  lift: number;
+  spotMix: number;
+  emphMix: number;
+  expandMix: number;
+  inspectMix: number;
+  smoothPosRef: { wx: number; wy: number } | null;
+  lastAccentPrimary: string;
+  cachedTargetAccentHex: string;
+  placedEntry?: unknown;
+  placedPair?: [string, unknown];
+}
+
 export interface MappedSceneNodeEntry {
   n: NodeSpatialLayout;
   meta: NodeStaticMeta;
   territoryKey: string;
   isReachedAtScrubber: boolean;
+  tinfo: TerritoryLayoutInfo;
+  scopeInfo: ReturnType<typeof evaluateCanvasDocScopeItem>;
+  branchFocus: NodeBranchFocusProfile;
+  baseTargetOriginX: number;
+  baseTargetOriginY: number;
+  nodeWeight: number;
+  scale2d: number;
+  scale3d: number;
+  restCardW: number;
+  restCardH: number;
+  mixKey: string;
+  customKey: string;
+  animCache: MappedNodeAnimCache;
+}
+
+export interface EdgeAnimCache2D {
+  initialized: boolean;
+  highlight: number | undefined;
+  particle: number | undefined;
+  offsets: EdgeSplineOffsets2D | undefined;
+  memo: EdgeSplineSolveMemo2D | undefined;
+}
+
+export interface EdgeAnimCache3D {
+  initialized: boolean;
+  highlight: number | undefined;
+  particle: number | undefined;
+  arch: EdgeArchState3D | undefined;
+  memo: EdgeSplineSolveMemo3D | undefined;
 }
 
 export interface EdgeStaticMeta {
@@ -71,6 +133,9 @@ export interface EdgeStaticMeta {
   isNeg: boolean;
   isWhatIf: boolean;
   wiEdgeToken: ReturnType<typeof getWhatIfBranchVisualToken> | null;
+  edgeSalience: EdgeWeightSalienceProfile;
+  anim2d: EdgeAnimCache2D;
+  anim3d: EdgeAnimCache3D;
 }
 
 export interface ModeSceneStatic {
@@ -83,6 +148,8 @@ export interface ModeSceneStatic {
   >;
   mappedNodes: MappedSceneNodeEntry[];
   territoryTotals: Map<string, number>;
+  edgeSourceNodeIdx: Int32Array;
+  edgeTargetNodeIdx: Int32Array;
 }
 
 export interface SceneStatic {
@@ -273,7 +340,86 @@ function buildModeSceneStatic(
       meta,
       territoryKey,
       isReachedAtScrubber,
+      tinfo: territories.get(territoryKey)!,
+      scopeInfo: territoryScopeById.get(territoryKey)!,
+      branchFocus: null as unknown as NodeBranchFocusProfile,
+      baseTargetOriginX: 0,
+      baseTargetOriginY: 0,
+      nodeWeight: 0,
+      scale2d: 1,
+      scale3d: 1,
+      restCardW: 228,
+      restCardH: 80,
+      mixKey: `${mode}::${nodeKey}`,
+      customKey: getCustomNodePosKey(cleanId, n.branch_id, mode),
+      animCache: {
+        initialized: false,
+        lift: 0,
+        spotMix: 1,
+        emphMix: 0,
+        expandMix: 0,
+        inspectMix: 0,
+        smoothPosRef: null,
+        lastAccentPrimary: "",
+        cachedTargetAccentHex: "",
+      },
     });
+  }
+
+  const branchFocusCtx = buildBranchFocusContext();
+  const nodeIdxByKey = new Map<string, number>();
+  for (let i = 0; i < mappedNodes.length; i++) {
+    const item = mappedNodes[i];
+    const { n, meta, territoryKey, tinfo } = item;
+    const totalInTerritory = territoryTotals.get(territoryKey) ?? 1;
+    const offset = computeTargetNodeOffsetInTerritory(
+      n,
+      meta.localIdx,
+      totalInTerritory,
+      i,
+      mode,
+      spatialLayout.nodeOffsets,
+    );
+    item.baseTargetOriginX = tinfo.originX + offset.dx;
+    item.baseTargetOriginY = tinfo.originY + offset.dy;
+    item.branchFocus = computeNodeBranchFocusProfile(meta.cleanId, n.branch_id, branchFocusCtx);
+    const wp = base.nodeWeightsMap.get(meta.cleanId);
+    const nodeWeight = wp?.weight ?? 0;
+    const scale2d = wp?.scale2d ?? 1.0;
+    const scale3d = wp?.scale3d ?? 1.0;
+    item.nodeWeight = nodeWeight;
+    item.scale2d = scale2d;
+    item.scale3d = scale3d;
+    item.restCardW = Math.round(228 * scale2d);
+    item.restCardH = Math.round(82 * (0.97 + 0.08 * nodeWeight));
+    const initAccent = statusAccentColor(meta.effectiveStatus, n.branch_id, "#10b981");
+    item.animCache.lastAccentPrimary = "#10b981";
+    item.animCache.cachedTargetAccentHex = initAccent;
+
+    nodeIdxByKey.set(meta.nodeKey, i);
+    if (!nodeIdxByKey.has(meta.cleanId) || n.branch_id === "main") {
+      nodeIdxByKey.set(meta.cleanId, i);
+    }
+  }
+
+  const edgeCount = base.staticEdges.length;
+  const edgeSourceNodeIdx = new Int32Array(edgeCount);
+  const edgeTargetNodeIdx = new Int32Array(edgeCount);
+  for (let i = 0; i < edgeCount; i++) {
+    const em = base.staticEdges[i];
+    if (
+      !em.isBranchVisible &&
+      !nodeIdxByKey.has(em.sourceBranchKey) &&
+      !nodeIdxByKey.has(em.targetBranchKey)
+    ) {
+      edgeSourceNodeIdx[i] = -1;
+      edgeTargetNodeIdx[i] = -1;
+      continue;
+    }
+    edgeSourceNodeIdx[i] =
+      nodeIdxByKey.get(em.sourceBranchKey) ?? nodeIdxByKey.get(em.sClean) ?? -1;
+    edgeTargetNodeIdx[i] =
+      nodeIdxByKey.get(em.targetBranchKey) ?? nodeIdxByKey.get(em.tClean) ?? -1;
   }
 
   return {
@@ -283,6 +429,8 @@ function buildModeSceneStatic(
     territoryScopeById,
     mappedNodes,
     territoryTotals,
+    edgeSourceNodeIdx,
+    edgeTargetNodeIdx,
   };
 }
 
@@ -365,6 +513,24 @@ export function getOrBuildSceneStatic(
         isNeg: e.polarity === "negative" || e.polarity === "-",
         isWhatIf,
         wiEdgeToken: isWhatIf ? getWhatIfBranchVisualToken(e.branch_id) : null,
+        edgeSalience: computeEdgeWeightSalience(
+          nodeWeightsMap.get(sClean)?.weight ?? 0,
+          nodeWeightsMap.get(tClean)?.weight ?? 0,
+        ),
+        anim2d: {
+          initialized: false,
+          highlight: undefined,
+          particle: undefined,
+          offsets: undefined,
+          memo: undefined,
+        },
+        anim3d: {
+          initialized: false,
+          highlight: undefined,
+          particle: undefined,
+          arch: undefined,
+          memo: undefined,
+        },
       };
     });
 

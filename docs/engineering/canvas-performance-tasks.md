@@ -1,6 +1,6 @@
 # Canvas Performance: Tasks
 
-Spec: [`canvas-performance.md`](canvas-performance.md). Status: **planned, not started**; code tasks begin only when scheduled.
+Spec: [`canvas-performance.md`](canvas-performance.md). Status: **P0 & P1 done ([baseline](perf-reports/2026-11-07-baseline.md), [P1 report](perf-reports/2026-11-07-p1.md)); P2 in progress**.
 
 **Every task**: after changing `apps/desktop/src/*`, run `pnpm --filter @keystave/desktop run build`, then `typecheck` and `test`, plus `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`; when all pass, commit automatically with a Conventional Commit that includes `dist/workbench-bundle.js` and the related docs (`AGENTS.md` §3 / §4). Add new test files to the `test` script in `apps/desktop/package.json`.
 
@@ -8,12 +8,12 @@ Estimates are for one person. "→" lists tasks that must land first.
 
 ---
 
-## P0 Baseline (about 3–4 days)
+## P0 Baseline (about 3–4 days) — done
 
 ### T0.0 Land the spec — done
 - **Files**: [`canvas-performance.md`](canvas-performance.md), this file, `AGENTS.md` §2 Intent Router row.
 
-### T0.1 Stress project generator
+### T0.1 Stress project generator — done (`ce8c994`)
 - **Files**: new `scripts/gen-stress-project.py`; update `scripts/mock-data/README.md` and the Mock data section of `AGENTS.md` §4.
 - **Content**:
   - Arguments: `--vault <dir> --preset stress-1k|stress-3k|stress-10k`, or `--nodes N --edges E --cases C --seed S`.
@@ -24,14 +24,14 @@ Estimates are for one person. "→" lists tasks that must land first.
 - **Tests**: a small (200-node) generate → rebuild smoke test under `crates/ks/tests/`, or a `--self-check` flag that compares counts through `keystave status`.
 - **Estimate**: 1 day
 
-### T0.2 Frame profiler
+### T0.2 Frame profiler — done (`f6326c4`)
 - **Files**: new `workbench/canvas/perf/frameProfiler.ts`; `mark` calls only in `frameLoop.ts`, `render2d.ts`, `render3d.ts`, `sandbox3d/*`, `workflow2d/*`.
 - **Content**: `beginFrame()` / `mark(phase)` / `endFrame()` with a 600-frame ring buffer and p50/p95/p99; phases `prepare`, `place`, `layout`, `route`, `gpuBase`, `edges`, `nodes`, `captions`, `overlay`, `total`; visible node / edge counts. All calls are no-ops when off. Long tasks through `PerformanceObserver`, falling back to counting rAF gaps > 50ms.
 - **Acceptance**: profiler overhead < 0.05ms per frame (on vs off on `stress-1k`).
 - **Tests**: `canvasPerf.test.ts`: percentiles, ring buffer, no-op when off.
 - **Estimate**: 0.5 day
 
-### T0.3 Dev perf HUD and `__ksPerf`
+### T0.3 Dev perf HUD and `__ksPerf` — done (`f6326c4`)
 - **Files**: new `workbench/canvas/perf/perfHud.ts`, `perf/perfScenarios.ts`; mounted from `bootWorkbench()` behind the dev switch.
 - **Content**:
   - `#ks-perf-hud`, pinned top right of the canvas, toggled by `Cmd+Shift+P`, styled per `DESIGN.md` (monochrome, 4-sided 1px border). Mounted only in dev builds or with `?perf=1`, never as static markup in `index.html` (keeps [PIT-02](pitfalls-playbook.md)'s single source).
@@ -39,79 +39,79 @@ Estimates are for one person. "→" lists tasks that must land first.
 - **Acceptance**: S1–S12 run on `stress-1k` and export a complete JSON report.
 - **Estimate**: 1 day
 
-### T0.4 Baseline report
+### T0.4 Baseline report — done (`91da73d`)
 - **Content**: run S1–S12 on `stress-1k` / `3k` / `10k` in the Tauri window (and the Chrome browser preview when available); log `snapshot_state` time and JSON size on the host.
-- **Output**: `docs/engineering/perf-reports/<date>-baseline.md` (summary table, per-phase breakdown, long tasks). **Revise** spec §3.4 targets and §5.3 LOD thresholds from the results.
+- **Output**: [`docs/engineering/perf-reports/2026-11-07-baseline.md`](perf-reports/2026-11-07-baseline.md) (summary table, per-phase breakdown, long tasks). **Revise** spec §3.4 targets and §5.3 LOD thresholds from the results.
 - **Estimate**: 0.5–1 day
 
 ---
 
-## P1 Cheap, high-yield (about 1.5–2 weeks)
+## P1 Cheap, high-yield (about 1.5–2 weeks) — done
 
-### T1.1 `SceneStatic` per-snapshot cache → T0.2
+### T1.1 `SceneStatic` per-snapshot cache → T0.2 — done (`55d19dd`)
 - **Files**: new `workbench/canvas/sceneStatic.ts`; `sandbox3d/scene3d.ts`, `workflow2d/scene2d.ts`, `nodes3d.ts`, `nodeCards2d.ts`, `edges2d.ts`, `edges3d.ts`.
 - **Content**: invalidation keys and fields per spec §5.1. `prepare*Scene*` read from the cache; every `node_id.replace(/^#/, "")`, `${id}::${branch}` key, per-node `evaluateCanvasDocScopeItem`, `content.includes(entity)`, `resolveWhatIfBranchesByPivot` and `snap.scene.nodes.find` leaves the frame loop.
 - **Acceptance**: `prepare` + `place` time on `stress-3k` drops ≥ 70% from baseline; visuals and interactions unchanged.
 - **Tests**: each invalidation key alone triggers a recompute; unchanged references hit; a synthetic 3k snapshot over 120 frames calls `computeSceneNodeWeights` and `filterAndOverlayCounterfactualScene` once each (counting spies).
 - **Estimate**: 2 days
 
-### T1.2 Viewport culling → T1.1
+### T1.2 Viewport culling → T1.1 — done (`caf52cf`)
 - **Files**: new `workbench/canvas/viewCulling.ts`; the node, territory, edge, caption and what-if ring loops in 2D and 3D.
 - **Content**: spec §5.2: 2D rect and padded 3D ground quad; edges culled by control-polygon bounds; expanding cards and selected nodes always kept; animation state steps for every node; hit boxes only for visible elements.
 - **Acceptance**: on `stress-3k` at 100% zoom, `nodes` + `edges` time drops ≥ 80%; panning at the screen edge never pops elements.
 - **Tests**: culling unit tests (inside / outside / screen-crossing edge / 3D near the horizon); count test: close-up `drawRoundedRect` calls ≤ visible × constant.
 - **Estimate**: 1.5 days
 
-### T1.3 LOD tiers → T1.2
+### T1.3 LOD tiers → T1.2 — done (`caf52cf`)
 - **Files**: new `workbench/canvas/lod.ts`; `nodeCards2d.ts`, `nodeCaption3d.ts`, `captions3d.ts`, `territories2d.ts`, `edges2d.ts`, `edges3d.ts`.
 - **Content**: spec §5.3 thresholds (as revised by T0.4); highlighted, selected, hovered and expanding elements always full; 0.15s alpha fade between tiers.
 - **Acceptance**: `stress-3k` at 10% zoom holds S1 p95 ≤ 16.6ms; no popping while zooming 10% → 120%.
 - **Tests**: tier function unit tests, including no downgrade for highlighted elements and the fade at boundaries.
 - **Estimate**: 1.5 days
 
-### T1.4 Spatial grid, 3D route cache and solve budget → T1.1
+### T1.4 Spatial grid, 3D route cache and solve budget → T1.1 — done (`035fd7f`)
 - **Files**: new `workbench/canvas/spatialGrid.ts`; `edgeSplines.ts`, `edges2d.ts`, `edges3d.ts`.
 - **Content**: spec §5.4: both routers query only obstacles in the window bounds; new `computeEdgeRouteSignature3D` and `resolveElevatedArch3DMemoized`; `ROUTE_BUDGET_MS = 3`, highlighted edges first, then by distance to the viewport center; visible edges only.
 - **Acceptance**: 3D `route` time on `stress-3k` at rest < 0.5ms; S9 longest frame ≤ 50ms.
 - **Tests**: grid queries equal brute force on random data; the 3D signature changes with endpoints, obstacles and layout; count test: obstacle checks < `E × 64`; past the budget, previous routes are kept and solved on later frames.
 - **Estimate**: 2 days
 
-### T1.5 Layered draw order instead of a full sort → T1.1
+### T1.5 Layered draw order instead of a full sort → T1.1 — done (`55d19dd`)
 - **Files**: `nodeCards2d.ts`, `nodes3d.ts`; new `workbench/canvas/drawOrder.ts`.
 - **Content**: spec §5.5: static depth order in `SceneStatic`; only raised nodes are sorted each frame and drawn last.
 - **Acceptance**: the order equals the old full sort (same inputs: raised nodes keep their relative order, the rest keep depth order).
 - **Tests**: random selection / hover / expand states compared against the old comparator.
 - **Estimate**: 0.5 day
 
-### T1.6 Per-frame allocations and forced layout
+### T1.6 Per-frame allocations and forced layout — done (`035fd7f`)
 - **Files**: `frameLoop.ts`, `interaction/*.ts`, `sceneBounds.ts`.
 - **Content**: reuse module-level arrays and Maps across frames; cache the canvas rect with a `ResizeObserver` (except `resolveSettledCanvasViewportMetrics`, which must read the settled layout).
 - **Acceptance**: fewer GC pauses on `stress-3k` at rest in Safari Web Inspector; no `getBoundingClientRect` in the frame loop.
 - **Tests**: a source-scan assertion in `workbench.test.ts`: `frameLoop.ts` contains no `getBoundingClientRect`.
 - **Estimate**: 0.5 day
 
-### T1.7 SDF renderer: no caps, AO and clear zone as textures, cached uniforms
+### T1.7 SDF renderer: no caps, AO and clear zone as textures, cached uniforms — done (`979ba56`)
 - **Files**: `sdfStudioRenderer.ts`, `src/sdf/*.ts` (where chunks read AO and the clear zone), `sandbox3d/gpuScene3d.ts`; docs: `canvas-themes.md` §5.3.
 - **Content**: spec §5.6: power-of-two instance buffers; new `ao_splat` (half-res R8) and `territory_field` (quarter-res R16F, RGBA8 fallback) passes; remove `u_slabBounds[16]`, `u_nodePosType[96]`, `u_nodeColorFocus[96]`; cache every location after linking.
 - **Acceptance**: every sculpture shows on `stress-3k` in 3D; scenes within the old caps render pixel-identical to before (AO and clear zone ≤ 1/255), checked for all 5 themes; a broken plugin chunk still falls back to the built-ins.
 - **Tests**: source-scan assertions in `workbench.test.ts`: no fixed-length scene arrays such as `[16]` / `[96]` in the shaders, and the `Math.min(..., 256)` clamp is gone. Visual check through the browser build and chrome-devtools screenshots.
 - **Estimate**: 2.5 days
 
-### T1.8 Sculpture LOD → T1.7
+### T1.8 Sculpture LOD → T1.7 — done (`979ba56`)
 - **Files**: `sdfStudioRenderer.ts` (`NODE_VERTEX_SHADER` / `NODE_FRAGMENT_SHADER`).
 - **Content**: the vertex shader passes the screen radius; disc impostor below 4px, point below 1.5px; raymarch step limit scales with the radius.
 - **Acceptance**: on `stress-10k` at 10% zoom, 3D `gpuBase` + `nodes` time drops ≥ 50%; unchanged visuals at 100% zoom.
 - **Estimate**: 1 day
 
-### T1.9 Revision-based polling (webview + minimal host change)
+### T1.9 Revision-based polling (webview + minimal host change) — done (`ef8772f`)
 - **Files**: `crates/keystave-renderer/src/workbench.rs` (`revisions`, `snapshot_revisions`), `apps/desktop/src-tauri/src/desktop_shell.rs` (command registration), `build.rs` and `capabilities/*.json` ([PIT-25](pitfalls-playbook.md)), `workbench/core/ipc.ts`, `browserEntry.ts`; docs: `protocols-and-ipc.md`.
 - **Content**: spec §5.8: the host keeps revisions and bumps them on every write, sync, undo and project-switch path; the poll checks `snapshot_revisions` and fetches `snapshot_state` only on change; no `vault.sync_all()` on the poll path, a 30s safety sync instead; `computeSnapshotUiDigest` compares revisions.
 - **Acceptance**: no long task > 50ms during S11 on `stress-10k`; after an MCP write, an external edit or an undo the canvas updates within 2s (S12).
 - **Tests**: Rust: new `keystave-renderer/tests/revisions.rs`, every write path bumps its revision and reads do not; host: `desktop_shell::tests` cover the new command's ACL; webview: unchanged revisions do not trigger `onSnapshotApplied`.
 - **Estimate**: 2 days
 
-### T1.10 P1 acceptance and docs → T1.1–T1.9
-- **Content**: S1–S12 on `stress-3k`, report `perf-reports/<date>-p1.md`; PIT entries for whole-scene work per frame and for long tasks from snapshot polling; LOD and culling notes in `spatial-workbench.md`.
+### T1.10 P1 acceptance and docs → T1.1–T1.9 — done
+- **Content**: S1–S12 on `stress-3k`, report [`perf-reports/2026-11-07-p1.md`](perf-reports/2026-11-07-p1.md); PIT entries (`PIT-41`, `PIT-42`) for whole-scene work per frame and for long tasks from snapshot polling; LOD and culling notes in `spatial-workbench.md`.
 - **Acceptance**: all P1 targets in spec §3.4 met; any miss is explained and turned into a P2 task.
 - **Estimate**: 0.5 day
 

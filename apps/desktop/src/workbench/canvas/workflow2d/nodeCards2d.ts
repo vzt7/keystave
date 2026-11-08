@@ -74,8 +74,28 @@ export function drawWorkflowNodeCards2D(
   const nextCardRelationHitBoxes: WorldCardRelationHitBox[] = [];
   const nextCardTooltipHitBoxes: WorldCardTooltipHitBox[] = [];
   const resolveNodeDecorators = wb.pluginHost?.createNodeDecoratorResolver() ?? (() => []);
+  const visibleWorkflowEntries: typeof primaryWorkflowEntries = [];
+  for (let i = 0; i < primaryWorkflowEntries.length; i++) {
+    const pair = primaryWorkflowEntries[i];
+    const item = pair[1];
+    const cleanId = item.cleanId;
+    const isOtherDoc = item.isOtherDoc;
+    const forceKeep = shouldKeepNodeUnculled({
+      isSelected: !isOtherDoc && isNodeSelected(cleanId),
+      isHovered: !isOtherDoc && wb.hoveredNodeId === cleanId,
+      isFocused: !isOtherDoc && cleanId === selectedCleanId,
+      expandMix: item.expandMix,
+      isActivelyDragged: activelyDraggedNodeId === cleanId,
+    });
+    if (
+      forceKeep ||
+      isRectOverlapping(item.wx, item.wy, item.wx + CARD_W, item.wy + CARD_H, viewRect2d)
+    ) {
+      visibleWorkflowEntries.push(pair);
+    }
+  }
   const orderedWorkflowEntries = orderItemsByCanvasLayerRank(
-    primaryWorkflowEntries,
+    visibleWorkflowEntries,
     ([, entry]) => {
       const cleanId = entry.cleanId;
       return {
@@ -107,12 +127,6 @@ export function drawWorkflowNodeCards2D(
       expandMix: item.expandMix,
       isActivelyDragged: activelyDraggedNodeId === cleanId,
     });
-    if (
-      !forceKeep &&
-      !isRectOverlapping(item.wx, item.wy, item.wx + CARD_W, item.wy + CARD_H, viewRect2d)
-    ) {
-      continue;
-    }
 
     const nodeBranchToken = getWhatIfBranchVisualToken(item.node.branch_id);
     const pivotBranches =

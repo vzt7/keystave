@@ -182,6 +182,8 @@ export interface EdgeSplineSolveMemo2D {
   ctrl: { c1x: number; c1y: number; c2x: number; c2y: number };
   /** The eased offsets reached `ctrl` and re-solving from there returned `ctrl` again (a fixed point). */
   settled: boolean;
+  /** Optional scene geometry digest when `settled` was last verified. */
+  geometryDigest?: number;
 }
 
 /** Elevated 3D arch target last solved for one 3D edge and the routing signature it was solved against. */
@@ -190,5 +192,7 @@ export interface EdgeSplineSolveMemo3D {
   target: EdgeArchState3D;
   /** The eased arch state reached `target` and re-solving from there returned `target` again. */
   settled: boolean;
+  /** Optional scene geometry digest when `settled` was last verified. */
+  geometryDigest?: number;
 }
 

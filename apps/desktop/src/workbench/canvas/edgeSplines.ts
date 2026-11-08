@@ -412,6 +412,16 @@ export function doesCubicBezierIntersectCardBox2D(
   return false;
 }
 
+const reusableBezierPts2D: Array<{ x: number; y: number }> = Array.from({ length: 17 }, () => ({
+  x: 0,
+  y: 0,
+}));
+
+function evalCubicBezierScalar(p0: number, p1: number, p2: number, p3: number, t: number): number {
+  const mt = 1 - t;
+  return mt * mt * mt * p0 + 3 * mt * mt * t * p1 + 3 * mt * t * t * p2 + t * t * t * p3;
+}
+
 /**
  * Computes obstacle-avoiding cubic Bezier control points `(c1x, c1y, c2x, c2y)` for a 2D workflow edge:
  * 1. Guarantees right-facing departure (`c1x > sx`) and left-facing arrival (`c2x < tx`) so backward or
@@ -486,6 +496,15 @@ export function computeObstacleAware2DSpline(params: {
   const baseC2x = backC2x + (fwdC2x - backC2x) * fwdMix;
   const baseC2y = backC2y + (fwdC2y - backC2y) * fwdMix;
 
+  const prevC1x = prevOffsets ? sx + prevOffsets.dC1x : baseC1x;
+  const prevC1y = prevOffsets ? sy + prevOffsets.dC1y : baseC1y;
+  const prevC2x = prevOffsets ? tx + prevOffsets.dC2x : baseC2x;
+  const prevC2y = prevOffsets ? ty + prevOffsets.dC2y : baseC2y;
+  const prevDeflectionMag = prevOffsets
+    ? Math.hypot(prevC1y - baseC1y, prevC2y - baseC2y) +
+      0.45 * Math.hypot(prevC1x - baseC1x, prevC2x - baseC2x)
+    : 0;
+
   const allObstacles = params.obstacles ?? [];
   const sBox = params.sourceBox ?? allObstacles.find((b) => b.id === params.sourceId);
   const tBox = params.targetBox ?? allObstacles.find((b) => b.id === params.targetId);
@@ -493,15 +512,46 @@ export function computeObstacleAware2DSpline(params: {
   const envMaxX = Math.max(sx, tx, baseC1x, baseC2x) + 132;
   const envMinY = Math.min(sy, ty, baseC1y, baseC2y) - 222;
   const envMaxY = Math.max(sy, ty, baseC1y, baseC2y) + 222;
-  const otherBoxes = allObstacles.filter(
-    (b) =>
-      b.id !== params.sourceId &&
-      b.id !== params.targetId &&
-      b.x + b.w >= envMinX &&
-      b.x <= envMaxX &&
-      b.y + b.h >= envMinY &&
-      b.y <= envMaxY,
+  const prevShiftAllowanceY = Math.max(
+    0,
+    Math.abs(prevC1y - baseC1y) - 190,
+    Math.abs(prevC2y - baseC2y) - 190,
   );
+  const otherBoxes: CardObstacleBox2D[] = [];
+  for (const b of allObstacles) {
+    if (
+      b.id === params.sourceId ||
+      b.id === params.targetId ||
+      b.x + b.w < envMinX ||
+      b.x > envMaxX ||
+      b.y + b.h < envMinY ||
+      b.y > envMaxY
+    ) {
+      continue;
+    }
+    if (dx >= 48) {
+      const obCenterX = b.x + b.w * 0.5;
+      const obCenterY = b.y + b.h * 0.5;
+      const tOb = Math.max(0, Math.min(1, (obCenterX - sx) / dx));
+      const basePtY = evalCubicBezierScalar(sy, baseC1y, baseC2y, ty, tOb);
+      const slopeAllowance = Math.abs(dy) * ((b.w * 0.5 + 24) / dx) * 1.35;
+      const corridorHalfH = b.h * 0.5 + 224 + prevShiftAllowanceY + slopeAllowance;
+      if (Math.abs(obCenterY - basePtY) > corridorHalfH) {
+        continue;
+      }
+    }
+    otherBoxes.push(b);
+  }
+  if (otherBoxes.length > 28 && dx >= 48) {
+    otherBoxes.sort((a, b) => {
+      const ta = Math.max(0, Math.min(1, (a.x + a.w * 0.5 - sx) / dx));
+      const tb = Math.max(0, Math.min(1, (b.x + b.w * 0.5 - sx) / dx));
+      const da = Math.abs(a.y + a.h * 0.5 - evalCubicBezierScalar(sy, baseC1y, baseC2y, ty, ta));
+      const db = Math.abs(b.y + b.h * 0.5 - evalCubicBezierScalar(sy, baseC1y, baseC2y, ty, tb));
+      return da - db;
+    });
+    otherBoxes.length = 28;
+  }
   edgeRoutingObstacleCheckCount += otherBoxes.length;
 
   if (otherBoxes.length === 0 && !sBox && !tBox) {
@@ -520,9 +570,11 @@ export function computeObstacleAware2DSpline(params: {
     const maxY = Math.max(sy, ty, c1y, c2y) + 26;
 
     const steps = 16;
-    const pts: Array<{ x: number; y: number }> = [];
+    const pts = reusableBezierPts2D;
     for (let k = 0; k <= steps; k++) {
-      pts.push(evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, k / steps));
+      const t = k / steps;
+      pts[k].x = evalCubicBezierScalar(sx, c1x, c2x, tx, t);
+      pts[k].y = evalCubicBezierScalar(sy, c1y, c2y, ty, t);
     }
 
     let hitCount = 0;
@@ -593,15 +645,6 @@ export function computeObstacleAware2DSpline(params: {
     return { hitCount, penDepth, softProxCost };
   };
 
-  const prevC1x = prevOffsets ? sx + prevOffsets.dC1x : baseC1x;
-  const prevC1y = prevOffsets ? sy + prevOffsets.dC1y : baseC1y;
-  const prevC2x = prevOffsets ? tx + prevOffsets.dC2x : baseC2x;
-  const prevC2y = prevOffsets ? ty + prevOffsets.dC2y : baseC2y;
-  const prevDeflectionMag = prevOffsets
-    ? Math.hypot(prevC1y - baseC1y, prevC2y - baseC2y) +
-      0.45 * Math.hypot(prevC1x - baseC1x, prevC2x - baseC2x)
-    : 0;
-
   const baseEval = scoreCandidate(baseC1x, baseC1y, baseC2x, baseC2y);
   if (baseEval.hitCount === 0 && (prevDeflectionMag < 8 || baseEval.softProxCost === 0)) {
     return { c1x: baseC1x, c1y: baseC1y, c2x: baseC2x, c2y: baseC2y };
@@ -622,12 +665,22 @@ export function computeObstacleAware2DSpline(params: {
   // 1. Obstacle-targeted top & bottom clearance arches (bounded to [-196, +196] to prevent extreme loops)
   const spanMinX = Math.min(sx, tx) - 80;
   const spanMaxX = Math.max(sx, tx) + 80;
+  let targetedObstacleCount = 0;
   for (const ob of otherBoxes) {
     if (ob.x + ob.w < spanMinX || ob.x > spanMaxX) continue;
     const obCenterX = ob.x + ob.w * 0.5;
     const rawT = Math.abs(dx) > 24 ? (obCenterX - sx) / dx : 0.5;
     const tOb = Math.max(0.20, Math.min(0.80, rawT));
     const basePt = evalCubicBezier(sx, sy, baseC1x, baseC1y, baseC2x, baseC2y, tx, ty, tOb);
+    const slopeMargin =
+      Math.abs(dy) > 24 && Math.abs(dx) > 24
+        ? Math.min(48, Math.abs(dy / dx) * (ob.w * 0.5))
+        : 0;
+    if (basePt.y < ob.y - 32 - slopeMargin || basePt.y > ob.y + ob.h + 32 + slopeMargin) {
+      continue;
+    }
+    targetedObstacleCount += 1;
+    if (targetedObstacleCount > 8) break;
     const basisSum = Math.max(0.32, 3 * tOb * (1 - tOb));
 
     const targetTopY = ob.y - 20;
@@ -781,8 +834,22 @@ export function computeEdgeRouteSignature2D(
     feed(quantizeRoutePx(b.h));
   };
   let nearbyCount = 0;
+  const dx = tx - sx;
+  const dy = ty - sy;
   for (const b of params.obstacles ?? []) {
     if (b.x + b.w < minX || b.x > maxX || b.y + b.h < minY || b.y > maxY) continue;
+    if (dx >= 48) {
+      const obCenterX = b.x + b.w * 0.5;
+      const obCenterY = b.y + b.h * 0.5;
+      const tOb = Math.max(0, Math.min(1, (obCenterX - sx) / dx));
+      const curveY = evalCubicBezierScalar(sy, ctrl.c1y, ctrl.c2y, ty, tOb);
+      const chordY = sy + dy * tOb;
+      const refMinY = Math.min(curveY, chordY);
+      const refMaxY = Math.max(curveY, chordY);
+      const slopeAllowance = Math.abs(dy) * ((b.w * 0.5 + 24) / dx) * 1.35;
+      const padH = b.h * 0.5 + EDGE_ROUTE_WINDOW_PAD_Y + slopeAllowance;
+      if (obCenterY < refMinY - padH || obCenterY > refMaxY + padH) continue;
+    }
     feedBox(b);
     nearbyCount++;
   }
@@ -881,11 +948,20 @@ export function computeEdgeRouteSignature3D(params: ElevatedArch3DSolveParams): 
     h = Math.imul(h ^ v, 0x01000193);
   };
   let nearbyCount = 0;
+  const dWx = tWx - sWx;
+  const dWy = tWy - sWy;
+  const lenSq = dWx * dWx + dWy * dWy;
   for (const ob of params.obstacles3d ?? []) {
     if (ob.id === params.sourceId || ob.id === params.targetId) continue;
     const obScale = ob.scale3d ?? 1.0;
     const r = 88 * obScale;
     if (ob.wx + r < minX || ob.wx - r > maxX || ob.wy + r < minY || ob.wy - r > maxY) continue;
+    if (lenSq > 576) {
+      const tProj = Math.max(0, Math.min(1, ((ob.wx - sWx) * dWx + (ob.wy - sWy) * dWy) / lenSq));
+      const cx = sWx + dWx * tProj;
+      const cy = sWy + dWy * tProj;
+      if (Math.hypot(ob.wx - cx, ob.wy - cy) > r + 16) continue;
+    }
     for (let i = 0; i < ob.id.length; i++) feed(ob.id.charCodeAt(i));
     feed(quantizeRoutePx(ob.wx));
     feed(quantizeRoutePx(ob.wy));

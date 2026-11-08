@@ -281,11 +281,10 @@ export function drawSandboxTerritoryCaptions3D(
         wx: number;
         wy: number;
       }> = [];
-      for (const m of scene.mappedNodes) {
+      for (let i = 0; i < scene.mappedNodes.length; i++) {
+        const m = scene.mappedNodes[i];
         if (m.territoryKey !== t.tid || (m.n.branch_id && m.n.branch_id !== "main")) continue;
-        const cleanId = m.n.node_id.replace(/^#/, "");
-        const sbNode =
-          scene.sandboxNodes.get(`${cleanId}::main`) ?? scene.sandboxNodes.get(cleanId);
+        const sbNode = scene.placedNodesByMappedIdx[i];
         if (sbNode) {
           terrMainNodes3d.push({ node: m.n, wx: sbNode.wx, wy: sbNode.wy });
         }

@@ -144,6 +144,7 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
 
   const nodeWorkflowCoords = new Map<string, WorkflowNodeEntry2D>();
   const primaryWorkflowEntries: Array<[string, WorkflowNodeEntry2D]> = [];
+  const placedNodesByMappedIdx = new Array<WorkflowNodeEntry2D | undefined>(mappedNodes.length);
 
   const territoryCounter = new Map<string, number>();
   const territoryBounds = new Map<
@@ -190,6 +191,7 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
     nodeWeightsMap,
     nodeWorkflowCoords,
     padCfg,
+    placedNodesByMappedIdx,
     primaryWorkflowEntries,
     sceneStatic,
     scrubDate,
@@ -208,7 +210,7 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
 
 export type WorkflowScene2D = ReturnType<typeof prepareWorkflowScene2D>;
 
-/** Places every node card inside its territory (fills `nodeWorkflowCoords` and territory bounds). */
+/** Places every node card inside its territory (fills `placedNodesByMappedIdx` and territory bounds). */
 export function placeWorkflowNodes2D(
   frame: FrameTheme,
   activelyDraggedNodeId: string | null,
@@ -218,82 +220,111 @@ export function placeWorkflowNodes2D(
   const {
     CARD_H,
     CARD_W,
-    branchFocusCtx,
-    getTerritoryScope,
     isNodeSelected,
     mappedNodes,
-    nodeWeightsMap,
-    nodeWorkflowCoords,
     padCfg,
+    placedNodesByMappedIdx,
     primaryWorkflowEntries,
-    spatialLayout2d,
     spotlightSet,
-    territories,
     territoryBounds,
-    territoryTotals,
     territoryWhatIfLanes,
   } = scene;
   const accentPrimary = frame.blend("accent.primary");
   const hasHighlightedEntity = Boolean(wb.SNAP?.highlighted_entity);
-  mappedNodes.forEach(({ n, meta, territoryKey, isReachedAtScrubber }, globalIdx) => {
-    const tinfo = territories.get(territoryKey)!;
-    const scopeInfo = getTerritoryScope(tinfo);
+  const hasCustomNodePos = wb.customNodePosMap.size > 0;
+  for (let globalIdx = 0; globalIdx < mappedNodes.length; globalIdx++) {
+    const mapped = mappedNodes[globalIdx];
+    const {
+      n,
+      meta,
+      territoryKey,
+      isReachedAtScrubber,
+      scopeInfo,
+      branchFocus,
+      baseTargetOriginX,
+      baseTargetOriginY,
+      nodeWeight,
+      scale2d,
+      restCardW,
+      restCardH,
+      mixKey,
+      customKey,
+      animCache,
+    } = mapped;
     const isOtherDoc = scopeInfo.isDimmedOtherDoc;
-    const localIdx = meta.localIdx;
-    const totalInTerritory = territoryTotals.get(territoryKey) ?? 1;
     const effectiveStatus = meta.effectiveStatus;
 
     const cleanId = meta.cleanId;
     const temporalKey = meta.nodeKey;
-    const mixKey = `2d::${temporalKey}`;
-    const branchFocus = computeNodeBranchFocusProfile(cleanId, n.branch_id, branchFocusCtx);
-    const targetAccentHex = statusAccentColor(effectiveStatus, n.branch_id, accentPrimary);
+    if (animCache.lastAccentPrimary !== accentPrimary) {
+      animCache.lastAccentPrimary = accentPrimary;
+      animCache.cachedTargetAccentHex = statusAccentColor(effectiveStatus, n.branch_id, accentPrimary);
+    }
+    const targetAccentHex = animCache.cachedTargetAccentHex;
+    const prevTemporal = wb.nodeTemporalStateMap.get(temporalKey);
     const temporalState = stepNodeTemporalTransition(
-      wb.nodeTemporalStateMap.get(temporalKey),
+      prevTemporal,
       isReachedAtScrubber,
       targetAccentHex,
       wb.lastFrameDt,
     );
-    wb.nodeTemporalStateMap.set(temporalKey, temporalState);
+    if (temporalState !== prevTemporal) {
+      wb.nodeTemporalStateMap.set(temporalKey, temporalState);
+    }
     if (temporalState.presence < 0.012 && !isReachedAtScrubber) {
-      return;
+      continue;
     }
     const smoothPresence =
-      temporalState.presence * temporalState.presence * (3 - 2 * temporalState.presence);
-    const slicePulseLift = Math.sin(temporalState.pulse * Math.PI) * 4.5;
+      temporalState.presence === 1.0
+        ? 1.0
+        : temporalState.presence * temporalState.presence * (3 - 2 * temporalState.presence);
+    const slicePulseLift = temporalState.pulse > 0 ? Math.sin(temporalState.pulse * Math.PI) * 4.5 : 0;
     const entranceLift = (1.0 - smoothPresence) * 9.0;
 
     const isHovered = !isOtherDoc && isReachedAtScrubber && cleanId === wb.hoveredNodeId;
     const isSelected = !isOtherDoc && isReachedAtScrubber && isNodeSelected(cleanId);
     const isShiftPinned = !isOtherDoc && isReachedAtScrubber && wb.pinnedDetailNodeIds.has(cleanId);
 
+    if (!animCache.initialized) {
+      animCache.lift = wb.nodeHoverLiftMap.get(mixKey) ?? 0;
+      animCache.spotMix = wb.nodeSpotlightMixMap.get(mixKey) ?? 1.0;
+      animCache.emphMix = wb.nodeEmphasisMixMap.get(mixKey) ?? 0.0;
+      animCache.expandMix = wb.nodeInfoExpandMap.get(mixKey) ?? 0.0;
+      animCache.inspectMix = wb.nodeInspectMixMap.get(mixKey) ?? 0.0;
+      animCache.initialized = true;
+    }
+
     // Item 5: Single-node hover lift animation (only the hovered node itself floats upward!)
-    const curLift = wb.nodeHoverLiftMap.get(mixKey) ?? 0;
+    const curLift = animCache.lift;
     const targetLift = isHovered ? 6.5 : isSelected ? 3.0 : 0;
-    const nextLift = curLift + (targetLift - curLift) * 0.24;
-    wb.nodeHoverLiftMap.set(mixKey, nextLift);
+    const nextLift = Math.abs(targetLift - curLift) < 1e-4 ? targetLift : curLift + (targetLift - curLift) * 0.24;
+    if (nextLift !== curLift) {
+      animCache.lift = nextLift;
+      wb.nodeHoverLiftMap.set(mixKey, nextLift);
+    }
 
     // Item 4: Check custom dragged node position first; otherwise use layout algorithm position
-    const customKey = getCustomNodePosKey(cleanId, n.branch_id, "2d");
-    const customPos = wb.customNodePosMap.get(customKey);
-    const offset = computeTargetNodeOffsetInTerritory(
-      n,
-      localIdx,
-      totalInTerritory,
-      globalIdx,
-      "2d",
-      spatialLayout2d.nodeOffsets,
-    );
-    const targetCardX = customPos ? customPos.wx : tinfo.originX + offset.dx;
-    const targetCardY = customPos ? customPos.wy : tinfo.originY + offset.dy;
+    const customPos = hasCustomNodePos ? wb.customNodePosMap.get(customKey) : undefined;
+    const targetCardX = customPos ? customPos.wx : baseTargetOriginX;
+    const targetCardY = customPos ? customPos.wy : baseTargetOriginY;
     const isBeingDragged =
       activelyDraggedNodeId === cleanId || activelyDraggedTerritoryId === territoryKey;
-    const smoothPos = getInterpolatedNodeWorldPos(
-      mixKey,
-      targetCardX,
-      targetCardY,
-      isBeingDragged,
-    );
+    let smoothPos = animCache.smoothPosRef;
+    if (!smoothPos || isBeingDragged) {
+      smoothPos = getInterpolatedNodeWorldPos(
+        mixKey,
+        targetCardX,
+        targetCardY,
+        isBeingDragged,
+      );
+      animCache.smoothPosRef = smoothPos;
+    } else if (
+      Math.abs(targetCardX - smoothPos.wx) > 1e-3 ||
+      Math.abs(targetCardY - smoothPos.wy) > 1e-3
+    ) {
+      smoothPos.wx += (targetCardX - smoothPos.wx) * 0.18;
+      smoothPos.wy += (targetCardY - smoothPos.wy) * 0.18;
+    }
     const baseCardX = smoothPos.wx;
     const baseCardY = smoothPos.wy;
     const cardX = baseCardX;
@@ -340,12 +371,18 @@ export function placeWorkflowNodes2D(
 
     const inSpotlight = !isOtherDoc && (!spotlightSet || spotlightSet.has(cleanId));
     const isHighlightedEntity = !isOtherDoc && meta.inHighlightedEntity;
-    const prevSpotMix = wb.nodeSpotlightMixMap.get(mixKey) ?? 1.0;
+    const prevSpotMix = animCache.spotMix;
     const targetSpotMix = isOtherDoc ? 0.0 : inSpotlight ? 1.0 : 0.0;
-    const nextSpotMix = prevSpotMix + (targetSpotMix - prevSpotMix) * 0.20;
-    wb.nodeSpotlightMixMap.set(mixKey, nextSpotMix);
+    const nextSpotMix =
+      Math.abs(targetSpotMix - prevSpotMix) < 1e-4
+        ? targetSpotMix
+        : prevSpotMix + (targetSpotMix - prevSpotMix) * 0.20;
+    if (nextSpotMix !== prevSpotMix) {
+      animCache.spotMix = nextSpotMix;
+      wb.nodeSpotlightMixMap.set(mixKey, nextSpotMix);
+    }
 
-    const prevEmphMix = wb.nodeEmphasisMixMap.get(mixKey) ?? 0.0;
+    const prevEmphMix = animCache.emphMix;
     const baseTargetEmph = isSelected
       ? 1.0
       : isHovered
@@ -356,8 +393,14 @@ export function placeWorkflowNodes2D(
             ? 0.80
             : branchFocus.emphasisBoost;
     const targetEmphMix = Math.max(baseTargetEmph, isOtherDoc ? 0.0 : temporalState.pulse * 0.72);
-    const nextEmphMix = prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
-    wb.nodeEmphasisMixMap.set(mixKey, nextEmphMix);
+    const nextEmphMix =
+      Math.abs(targetEmphMix - prevEmphMix) < 1e-4
+        ? targetEmphMix
+        : prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
+    if (nextEmphMix !== prevEmphMix) {
+      animCache.emphMix = nextEmphMix;
+      wb.nodeEmphasisMixMap.set(mixKey, nextEmphMix);
+    }
 
     const detailTier = resolveNodeDetailCardTier({
       isSelectable: scopeInfo.isSelectable,
@@ -367,56 +410,103 @@ export function placeWorkflowNodes2D(
       isHighlightedEntity,
       isEntityFocusSelected: hasHighlightedEntity && isSelected,
     });
-    const prevExpandMix = wb.nodeInfoExpandMap.get(mixKey) ?? 0.0;
-    const nextExpandMix = prevExpandMix + ((detailTier === "none" ? 0.0 : 1.0) - prevExpandMix) * 0.20;
-    wb.nodeInfoExpandMap.set(mixKey, nextExpandMix);
-    const prevInspectMix = wb.nodeInspectMixMap.get(mixKey) ?? 0.0;
-    const nextInspectMix = prevInspectMix + ((detailTier === "inspect" ? 1.0 : 0.0) - prevInspectMix) * 0.20;
-    wb.nodeInspectMixMap.set(mixKey, nextInspectMix);
-
-    const weightProfile = nodeWeightsMap.get(cleanId);
-    const nodeWeight = weightProfile?.weight ?? 0;
-    const scale2d = weightProfile?.scale2d ?? 1.0;
-    const restCardW = Math.round(CARD_W * scale2d);
-    const restCardH = Math.round(CARD_H * (0.97 + 0.08 * nodeWeight));
-    const restOffsetX = (CARD_W - restCardW) * 0.5;
-
-    const entry = {
-      cleanId,
-      meta,
-      nodeWx: baseCardX,
-      nodeWy: baseCardY,
-      wx: cardX,
-      wy: cardY,
-      restCardW,
-      restCardH,
-      nodeWeight,
-      scale2d,
-      inPortX: cardX + restOffsetX,
-      inPortY: cardY + CARD_H * 0.5,
-      outPortX: cardX + restOffsetX + restCardW,
-      outPortY: cardY + CARD_H * 0.5,
-      node: n,
-      effectiveStatus,
-      smoothAccent: temporalState.accentHex,
-      temporalPresence: smoothPresence,
-      temporalPulse: temporalState.pulse,
-      branchFocus,
-      inSpotlight,
-      spotMix: nextSpotMix,
-      emphMix: nextEmphMix,
-      expandMix: nextExpandMix,
-      inspectMix: nextInspectMix,
-      hoverLift: nextLift + slicePulseLift,
-      isActiveDoc: scopeInfo.isActiveDoc,
-      isOtherDoc,
-      isSelectable: scopeInfo.isSelectable && smoothPresence > 0.45,
-    };
-
-    nodeWorkflowCoords.set(temporalKey, entry);
-    primaryWorkflowEntries.push([temporalKey, entry]);
-    if (n.branch_id === "main") {
-      nodeWorkflowCoords.set(cleanId, entry);
+    const prevExpandMix = animCache.expandMix;
+    const targetExpandMix = detailTier === "none" ? 0.0 : 1.0;
+    const nextExpandMix =
+      Math.abs(targetExpandMix - prevExpandMix) < 1e-4
+        ? targetExpandMix
+        : prevExpandMix + (targetExpandMix - prevExpandMix) * 0.20;
+    if (nextExpandMix !== prevExpandMix) {
+      animCache.expandMix = nextExpandMix;
+      wb.nodeInfoExpandMap.set(mixKey, nextExpandMix);
     }
-  });
+    const prevInspectMix = animCache.inspectMix;
+    const targetInspectMix = detailTier === "inspect" ? 1.0 : 0.0;
+    const nextInspectMix =
+      Math.abs(targetInspectMix - prevInspectMix) < 1e-4
+        ? targetInspectMix
+        : prevInspectMix + (targetInspectMix - prevInspectMix) * 0.20;
+    if (nextInspectMix !== prevInspectMix) {
+      animCache.inspectMix = nextInspectMix;
+      wb.nodeInspectMixMap.set(mixKey, nextInspectMix);
+    }
+
+    const restOffsetX = (CARD_W - restCardW) * 0.5;
+    const inPortX = cardX + restOffsetX;
+    const inPortY = cardY + CARD_H * 0.5;
+    const outPortX = cardX + restOffsetX + restCardW;
+    const outPortY = cardY + CARD_H * 0.5;
+    const hoverLift = nextLift + slicePulseLift;
+    const isSelectable = scopeInfo.isSelectable && smoothPresence > 0.45;
+
+    type PlacedEntry2D = NonNullable<(typeof placedNodesByMappedIdx)[number]>;
+    let entry = animCache.placedEntry as PlacedEntry2D | undefined;
+    let pair = animCache.placedPair as [string, PlacedEntry2D] | undefined;
+    if (!entry || !pair) {
+      entry = {
+        cleanId,
+        meta,
+        nodeWx: baseCardX,
+        nodeWy: baseCardY,
+        wx: cardX,
+        wy: cardY,
+        restCardW,
+        restCardH,
+        nodeWeight,
+        scale2d,
+        inPortX,
+        inPortY,
+        outPortX,
+        outPortY,
+        node: n,
+        effectiveStatus,
+        smoothAccent: temporalState.accentHex,
+        temporalPresence: smoothPresence,
+        temporalPulse: temporalState.pulse,
+        branchFocus,
+        inSpotlight,
+        spotMix: nextSpotMix,
+        emphMix: nextEmphMix,
+        expandMix: nextExpandMix,
+        inspectMix: nextInspectMix,
+        hoverLift,
+        isActiveDoc: scopeInfo.isActiveDoc,
+        isOtherDoc,
+        isSelectable,
+      };
+      pair = [temporalKey, entry];
+      animCache.placedEntry = entry;
+      animCache.placedPair = pair;
+    } else {
+      entry.nodeWx = baseCardX;
+      entry.nodeWy = baseCardY;
+      entry.wx = cardX;
+      entry.wy = cardY;
+      entry.restCardW = restCardW;
+      entry.restCardH = restCardH;
+      entry.nodeWeight = nodeWeight;
+      entry.scale2d = scale2d;
+      entry.inPortX = inPortX;
+      entry.inPortY = inPortY;
+      entry.outPortX = outPortX;
+      entry.outPortY = outPortY;
+      entry.effectiveStatus = effectiveStatus;
+      entry.smoothAccent = temporalState.accentHex;
+      entry.temporalPresence = smoothPresence;
+      entry.temporalPulse = temporalState.pulse;
+      entry.branchFocus = branchFocus;
+      entry.inSpotlight = inSpotlight;
+      entry.spotMix = nextSpotMix;
+      entry.emphMix = nextEmphMix;
+      entry.expandMix = nextExpandMix;
+      entry.inspectMix = nextInspectMix;
+      entry.hoverLift = hoverLift;
+      entry.isActiveDoc = scopeInfo.isActiveDoc;
+      entry.isOtherDoc = isOtherDoc;
+      entry.isSelectable = isSelectable;
+    }
+
+    placedNodesByMappedIdx[globalIdx] = entry;
+    primaryWorkflowEntries.push(pair);
+  }
 }

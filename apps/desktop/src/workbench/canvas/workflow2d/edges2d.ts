@@ -15,8 +15,8 @@ import {
 } from "../edgeSplines.ts";
 import {
   type CanvasEdgeHighlightProfileResult,
-  computeEdgeWeightSalience,
   createEdgeGradientOrColor,
+  type EdgeWeightSalienceProfile,
   edgeParticlePhaseAt,
   evaluateCanvasEdgeHighlightProfile,
   hexToRgba,
@@ -33,23 +33,28 @@ import {
   isBezierControlPolygonVisible,
   isEdgeSpanRoughlyVisible,
 } from "../viewCulling.ts";
+import type { EdgeStaticMeta } from "../sceneStatic.ts";
 import type { WorkflowScene2D } from "./scene2d.ts";
 
 const obstacleGrid2d = new UniformSpatialGrid<CardObstacleBox2D>();
 const reusableLocalObstacles2d: CardObstacleBox2D[] = [];
 const reusableSceneCardObstacles2D: CardObstacleBox2D[] = [];
 const reusableCardObstacleByCleanId = new Map<string, CardObstacleBox2D>();
-const reusableResolvedPortPairByEdge = new Map<string, AdaptiveEdgePortPair2D>();
+const reusableCardObstacleByMappedIdx: Array<CardObstacleBox2D | undefined> = [];
+const reusableResolvedPortPairByEdgeIdx: Array<AdaptiveEdgePortPair2D | undefined> = [];
 const reusableOutgoingEdgesByNodePort = new Map<
   string,
-  Array<{ edgeId: string; sortCoord: number }>
+  Array<{ orderIdx: number; sortCoord: number }>
 >();
 const reusableIncomingEdgesByNodePort = new Map<
   string,
-  Array<{ edgeId: string; sortCoord: number }>
+  Array<{ orderIdx: number; sortCoord: number }>
 >();
-const reusableOutFanOffsetMap = new Map<string, number>();
-const reusableInFanOffsetMap = new Map<string, number>();
+let reusableOutFanOffsetByEdgeIdx = new Float32Array(0);
+let reusableInFanOffsetByEdgeIdx = new Float32Array(0);
+let lastSceneStatic2d: WorkflowScene2D["sceneStatic"] | null = null;
+let lastGeometryDigest2d = 0;
+const reusableNodePos2d = new Map<string, { wx: number; wy: number; wz: number }>();
 
 
 /** Collects node world positions and draws plugin `under-nodes` overlays. */
@@ -59,25 +64,29 @@ export function drawUnderNodeOverlays2D(
   animTick: number,
   scene: WorkflowScene2D,
 ) {
-  const { primaryWorkflowEntries } = scene;
-  const nodePos2d = new Map<string, { wx: number; wy: number; wz: number }>();
-  for (const [, item] of primaryWorkflowEntries) {
-    const cleanId = item.cleanId;
-    if (!nodePos2d.has(cleanId) || item.node.branch_id === "main") {
-      nodePos2d.set(cleanId, { wx: item.wx, wy: item.wy, wz: 0 });
+  const nodePos2d = reusableNodePos2d;
+  if (wb.pluginHost) {
+    const { primaryWorkflowEntries } = scene;
+    nodePos2d.clear();
+    for (let i = 0; i < primaryWorkflowEntries.length; i++) {
+      const item = primaryWorkflowEntries[i][1];
+      const cleanId = item.cleanId;
+      if (!nodePos2d.has(cleanId) || item.node.branch_id === "main") {
+        nodePos2d.set(cleanId, { wx: item.wx, wy: item.wy, wz: 0 });
+      }
     }
+    wb.pluginHost.drawCanvasOverlays("under-nodes", {
+      ctx,
+      mode: "2d",
+      zoom: wb.zoom,
+      panX: wb.panX,
+      panY: wb.panY,
+      animTick,
+      snapshot: snap,
+      nodePositions: nodePos2d,
+      projectPoint: (wx, wy) => ({ x: wx, y: wy }),
+    });
   }
-  wb.pluginHost?.drawCanvasOverlays("under-nodes", {
-    ctx,
-    mode: "2d",
-    zoom: wb.zoom,
-    panX: wb.panX,
-    panY: wb.panY,
-    animTick,
-    snapshot: snap,
-    nodePositions: nodePos2d,
-    projectPoint: (wx, wy) => ({ x: wx, y: wy }),
-  });
   return { nodePos2d };
 }
 
@@ -95,120 +104,179 @@ export function routeWorkflowEdges2D(
     CARD_W,
     hasSelection,
     isNodeSelected,
-    nodeWorkflowCoords,
+    placedNodesByMappedIdx,
     primaryWorkflowEntries,
     sceneStatic,
     selectedCleanId,
     spotlightSet,
   } = scene;
+  const { edgeSourceNodeIdx, edgeTargetNodeIdx, mappedNodes } = sceneStatic.activeModeStatic;
+  const staticEdges = sceneStatic.staticEdges;
+  const edgeCount = staticEdges.length;
   const viewRect2d = computeVisibleWorldRect2D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
   const viewCenterWx = (viewRect2d.minX + viewRect2d.maxX) * 0.5;
   const viewCenterWy = (viewRect2d.minY + viewRect2d.maxY) * 0.5;
 
   // 2. Render Obstacle-Aware & Port-Fanned 2D Workflow Splines (Zero Card Body Pass-Through)
-  const sceneCardObstacles2D = reusableSceneCardObstacles2D;
-  sceneCardObstacles2D.length = 0;
-  const cardObstacleByCleanId = reusableCardObstacleByCleanId;
-  cardObstacleByCleanId.clear();
-  for (const [, item] of primaryWorkflowEntries) {
+  let geometryDigest2d = 0x811c9dc5;
+  const feedGeom2d = (v: number) => {
+    geometryDigest2d = Math.imul(geometryDigest2d ^ v, 0x01000193);
+  };
+  for (let i = 0; i < wb.activeLayoutAlgo.length; i++) {
+    feedGeom2d(wb.activeLayoutAlgo.charCodeAt(i));
+  }
+  feedGeom2d(primaryWorkflowEntries.length);
+  for (let i = 0; i < primaryWorkflowEntries.length; i++) {
+    const item = primaryWorkflowEntries[i][1];
     if (item.temporalPresence < 0.15) continue;
-    const cleanId = item.cleanId;
-    const restOffsetX = (CARD_W - item.restCardW) * 0.5;
-    const restOffsetY = (CARD_H - item.restCardH) * 0.5;
-    const box: CardObstacleBox2D = {
-      id: cleanId,
-      x: item.wx + restOffsetX,
-      y: item.wy + restOffsetY,
-      w: item.restCardW,
-      h: item.restCardH,
-    };
-    sceneCardObstacles2D.push(box);
-    if (!cardObstacleByCleanId.has(cleanId) || item.node.branch_id === "main") {
-      cardObstacleByCleanId.set(cleanId, box);
+    feedGeom2d(Math.round(item.wx * 2));
+    feedGeom2d(Math.round(item.wy * 2));
+    feedGeom2d(item.restCardW);
+    feedGeom2d(item.restCardH);
+  }
+  geometryDigest2d >>>= 0;
+
+  const sceneCardObstacles2D = reusableSceneCardObstacles2D;
+  const cardObstacleByCleanId = reusableCardObstacleByCleanId;
+  const cardObstacleByMappedIdx = reusableCardObstacleByMappedIdx;
+  const resolvedPortPairByEdgeIdx = reusableResolvedPortPairByEdgeIdx;
+
+  if (lastSceneStatic2d !== sceneStatic || lastGeometryDigest2d !== geometryDigest2d) {
+    lastSceneStatic2d = sceneStatic;
+    lastGeometryDigest2d = geometryDigest2d;
+
+    sceneCardObstacles2D.length = 0;
+    cardObstacleByCleanId.clear();
+    cardObstacleByMappedIdx.length = mappedNodes.length;
+    for (let i = 0; i < mappedNodes.length; i++) {
+      const item = placedNodesByMappedIdx[i];
+      if (!item || item.temporalPresence < 0.15) {
+        cardObstacleByMappedIdx[i] = undefined;
+        continue;
+      }
+      const cleanId = item.cleanId;
+      const restOffsetX = (CARD_W - item.restCardW) * 0.5;
+      const restOffsetY = (CARD_H - item.restCardH) * 0.5;
+      const box: CardObstacleBox2D = {
+        id: cleanId,
+        x: item.wx + restOffsetX,
+        y: item.wy + restOffsetY,
+        w: item.restCardW,
+        h: item.restCardH,
+      };
+      sceneCardObstacles2D.push(box);
+      cardObstacleByMappedIdx[i] = box;
+      if (!cardObstacleByCleanId.has(cleanId) || item.node.branch_id === "main") {
+        cardObstacleByCleanId.set(cleanId, box);
+      }
+    }
+    obstacleGrid2d.rebuild(sceneCardObstacles2D, cardObstacleBounds2D);
+
+    // Precompute canonical Left-Input / Right-Output edge port pairs and per-port tangent fan-out offsets
+    resolvedPortPairByEdgeIdx.length = edgeCount;
+    if (reusableOutFanOffsetByEdgeIdx.length < edgeCount) {
+      reusableOutFanOffsetByEdgeIdx = new Float32Array(edgeCount);
+      reusableInFanOffsetByEdgeIdx = new Float32Array(edgeCount);
+    } else {
+      reusableOutFanOffsetByEdgeIdx.fill(0, 0, edgeCount);
+      reusableInFanOffsetByEdgeIdx.fill(0, 0, edgeCount);
+    }
+    const outgoingEdgesByNodePort = reusableOutgoingEdgesByNodePort;
+    outgoingEdgesByNodePort.clear();
+    const incomingEdgesByNodePort = reusableIncomingEdgesByNodePort;
+    incomingEdgesByNodePort.clear();
+
+    for (let orderIdx = 0; orderIdx < edgeCount; orderIdx++) {
+      const sIdx = edgeSourceNodeIdx[orderIdx];
+      const tIdx = edgeTargetNodeIdx[orderIdx];
+      if (sIdx < 0 || tIdx < 0) {
+        resolvedPortPairByEdgeIdx[orderIdx] = undefined;
+        continue;
+      }
+      const s = placedNodesByMappedIdx[sIdx];
+      const tNode = placedNodesByMappedIdx[tIdx];
+      if (!s || !tNode) {
+        resolvedPortPairByEdgeIdx[orderIdx] = undefined;
+        continue;
+      }
+      const { sClean, tClean } = staticEdges[orderIdx];
+      const sBox = cardObstacleByMappedIdx[sIdx] ?? {
+        id: sClean,
+        x: s.wx + (CARD_W - s.restCardW) * 0.5,
+        y: s.wy + (CARD_H - s.restCardH) * 0.5,
+        w: s.restCardW,
+        h: s.restCardH,
+      };
+      const tBox = cardObstacleByMappedIdx[tIdx] ?? {
+        id: tClean,
+        x: tNode.wx + (CARD_W - tNode.restCardW) * 0.5,
+        y: tNode.wy + (CARD_H - tNode.restCardH) * 0.5,
+        w: tNode.restCardW,
+        h: tNode.restCardH,
+      };
+      const portPair = resolveAdaptive2DEdgePorts(sBox, tBox, wb.activeLayoutAlgo);
+      resolvedPortPairByEdgeIdx[orderIdx] = portPair;
+
+      const outKey = `${sClean}::${portPair.sourceSide}`;
+      let outList = outgoingEdgesByNodePort.get(outKey);
+      if (!outList) {
+        outList = [];
+        outgoingEdgesByNodePort.set(outKey, outList);
+      }
+      outList.push({ orderIdx, sortCoord: portPair.ty });
+
+      const inKey = `${tClean}::${portPair.targetSide}`;
+      let inList = incomingEdgesByNodePort.get(inKey);
+      if (!inList) {
+        inList = [];
+        incomingEdgesByNodePort.set(inKey, inList);
+      }
+      inList.push({ orderIdx, sortCoord: portPair.sy });
+    }
+
+    for (const [, list] of outgoingEdgesByNodePort.entries()) {
+      if (list.length <= 1) continue;
+      list.sort((a, b) => a.sortCoord - b.sortCoord);
+      for (let idx = 0; idx < list.length; idx++) {
+        const rankOffset = idx - (list.length - 1) * 0.5;
+        reusableOutFanOffsetByEdgeIdx[list[idx].orderIdx] = Math.max(
+          -22,
+          Math.min(22, rankOffset * 12),
+        );
+      }
+    }
+    for (const [, list] of incomingEdgesByNodePort.entries()) {
+      if (list.length <= 1) continue;
+      list.sort((a, b) => a.sortCoord - b.sortCoord);
+      for (let idx = 0; idx < list.length; idx++) {
+        const rankOffset = idx - (list.length - 1) * 0.5;
+        reusableInFanOffsetByEdgeIdx[list[idx].orderIdx] = Math.max(
+          -22,
+          Math.min(22, rankOffset * 12),
+        );
+      }
     }
   }
-  obstacleGrid2d.rebuild(sceneCardObstacles2D, cardObstacleBounds2D);
+  const outFanOffsetByEdgeIdx = reusableOutFanOffsetByEdgeIdx;
+  const inFanOffsetByEdgeIdx = reusableInFanOffsetByEdgeIdx;
 
-  // Precompute canonical Left-Input / Right-Output edge port pairs and per-port tangent fan-out offsets
-  const resolvedPortPairByEdge = reusableResolvedPortPairByEdge;
-  resolvedPortPairByEdge.clear();
-  const outgoingEdgesByNodePort = reusableOutgoingEdgesByNodePort;
-  outgoingEdgesByNodePort.clear();
-  const incomingEdgesByNodePort = reusableIncomingEdgesByNodePort;
-  incomingEdgesByNodePort.clear();
-
-  for (const edgeMeta of sceneStatic.staticEdges) {
-    const { sClean, tClean, sourceBranchKey, targetBranchKey, fanEdgeId, isBranchVisible } = edgeMeta;
-    if (
-      !isBranchVisible &&
-      !nodeWorkflowCoords.has(sourceBranchKey) &&
-      !nodeWorkflowCoords.has(targetBranchKey)
-    ) {
-      continue;
-    }
-    const s = nodeWorkflowCoords.get(sourceBranchKey) ?? nodeWorkflowCoords.get(sClean);
-    const tNode = nodeWorkflowCoords.get(targetBranchKey) ?? nodeWorkflowCoords.get(tClean);
-    if (!s || !tNode) continue;
-    const sBox = cardObstacleByCleanId.get(sClean) ?? {
-      id: sClean,
-      x: s.wx + (CARD_W - s.restCardW) * 0.5,
-      y: s.wy + (CARD_H - s.restCardH) * 0.5,
-      w: s.restCardW,
-      h: s.restCardH,
-    };
-    const tBox = cardObstacleByCleanId.get(tClean) ?? {
-      id: tClean,
-      x: tNode.wx + (CARD_W - tNode.restCardW) * 0.5,
-      y: tNode.wy + (CARD_H - tNode.restCardH) * 0.5,
-      w: tNode.restCardW,
-      h: tNode.restCardH,
-    };
-    const portPair = resolveAdaptive2DEdgePorts(sBox, tBox, wb.activeLayoutAlgo);
-    resolvedPortPairByEdge.set(fanEdgeId, portPair);
-
-    const outKey = `${sClean}::${portPair.sourceSide}`;
-    const outList = outgoingEdgesByNodePort.get(outKey) ?? [];
-    outList.push({ edgeId: fanEdgeId, sortCoord: portPair.ty });
-    outgoingEdgesByNodePort.set(outKey, outList);
-
-    const inKey = `${tClean}::${portPair.targetSide}`;
-    const inList = incomingEdgesByNodePort.get(inKey) ?? [];
-    inList.push({ edgeId: fanEdgeId, sortCoord: portPair.sy });
-    incomingEdgesByNodePort.set(inKey, inList);
-  }
-
-  const outFanOffsetMap = reusableOutFanOffsetMap;
-  outFanOffsetMap.clear();
-  for (const [, list] of outgoingEdgesByNodePort.entries()) {
-    if (list.length <= 1) continue;
-    list.sort((a, b) => a.sortCoord - b.sortCoord);
-    list.forEach((item, idx) => {
-      const rankOffset = idx - (list.length - 1) * 0.5;
-      outFanOffsetMap.set(item.edgeId, Math.max(-22, Math.min(22, rankOffset * 12)));
-    });
-  }
-  const inFanOffsetMap = reusableInFanOffsetMap;
-  inFanOffsetMap.clear();
-  for (const [, list] of incomingEdgesByNodePort.entries()) {
-    if (list.length <= 1) continue;
-    list.sort((a, b) => a.sortCoord - b.sortCoord);
-    list.forEach((item, idx) => {
-      const rankOffset = idx - (list.length - 1) * 0.5;
-      inFanOffsetMap.set(item.edgeId, Math.max(-22, Math.min(22, rankOffset * 12)));
-    });
-  }
+  const solveCache2dEmpty = wb.edgeSplineSolveCache2D.size === 0;
+  const controlCache2dEmpty = wb.edgeSplineControlCache2D.size === 0;
 
   const effectiveSelectedCount2d =
     wb.selectedNodeIds.size > 0 ? wb.selectedNodeIds.size : selectedCleanId ? 1 : 0;
   type PreparedEdge2D = {
     orderIdx: number;
+    sIdx: number;
+    tIdx: number;
+    edgeMeta: EdgeStaticMeta;
     drawRank: number;
     isEdgeHighlighted: boolean;
     hasSolvedRoute: boolean;
     distToCenter: number;
     e: EdgeCurveLayout;
-    s: NonNullable<ReturnType<typeof nodeWorkflowCoords.get>>;
-    tNode: NonNullable<ReturnType<typeof nodeWorkflowCoords.get>>;
+    s: NonNullable<typeof placedNodesByMappedIdx[number]>;
+    tNode: NonNullable<typeof placedNodesByMappedIdx[number]>;
     sClean: string;
     tClean: string;
     fanEdgeId: string;
@@ -226,52 +294,103 @@ export function routeWorkflowEdges2D(
     isWhatIf: boolean;
     wiEdgeToken: ReturnType<typeof getWhatIfBranchVisualToken> | null;
     isCrossDoc: boolean;
-    edgeSalience: ReturnType<typeof computeEdgeWeightSalience>;
+    edgeSalience: EdgeWeightSalienceProfile;
     edgeKey: string;
     edgeProfile: CanvasEdgeHighlightProfileResult;
   };
   const candidates2d: PreparedEdge2D[] = [];
 
-  for (const edgeMeta of sceneStatic.staticEdges) {
+  for (let orderIdx = 0; orderIdx < edgeCount; orderIdx++) {
+    const sIdx = edgeSourceNodeIdx[orderIdx];
+    const tIdx = edgeTargetNodeIdx[orderIdx];
+    if (sIdx < 0 || tIdx < 0) continue;
+    const s = placedNodesByMappedIdx[sIdx];
+    const tNode = placedNodesByMappedIdx[tIdx];
+    if (!s || !tNode) continue;
+
+    const edgeMeta = staticEdges[orderIdx];
     const {
       edge: e,
-      orderIdx,
       sClean,
       tClean,
-      sourceBranchKey,
-      targetBranchKey,
       fanEdgeId,
       edgeKey2d: edgeKey,
       ctrlCacheKey2d: ctrlCacheKey,
-      isBranchVisible,
       isNeg,
       isWhatIf,
       wiEdgeToken,
+      edgeSalience,
+      anim2d,
     } = edgeMeta;
-    if (
-      !isBranchVisible &&
-      !nodeWorkflowCoords.has(sourceBranchKey) &&
-      !nodeWorkflowCoords.has(targetBranchKey)
-    ) {
-      continue;
+
+    if (!anim2d.initialized) {
+      anim2d.highlight = wb.edgeHighlightMixMap.get(edgeKey);
+      anim2d.particle = wb.edgeParticleMixMap.get(edgeKey);
+      anim2d.offsets = controlCache2dEmpty
+        ? undefined
+        : wb.edgeSplineControlCache2D.get(ctrlCacheKey);
+      anim2d.memo = solveCache2dEmpty ? undefined : wb.edgeSplineSolveCache2D.get(ctrlCacheKey);
+      anim2d.initialized = true;
+    } else {
+      if (controlCache2dEmpty) anim2d.offsets = undefined;
+      if (solveCache2dEmpty) anim2d.memo = undefined;
     }
-    const s = nodeWorkflowCoords.get(sourceBranchKey) ?? nodeWorkflowCoords.get(sClean);
-    const tNode = nodeWorkflowCoords.get(targetBranchKey) ?? nodeWorkflowCoords.get(tClean);
-    if (!s || !tNode) continue;
 
     const touchesOtherDoc = s.isOtherDoc || tNode.isOtherDoc;
     const bothOtherDoc = s.isOtherDoc && tNode.isOtherDoc;
     const isCrossDoc = s.node.case_id !== tNode.node.case_id;
     const isSourceSelected = isNodeSelected(sClean);
     const isTargetSelected = isNodeSelected(tClean);
-    const isSourceHovered = !touchesOtherDoc && wb.hoveredNodeId !== null && sClean === wb.hoveredNodeId;
-    const isTargetHovered = !touchesOtherDoc && wb.hoveredNodeId !== null && tClean === wb.hoveredNodeId;
+    const isSourceHovered =
+      !touchesOtherDoc && wb.hoveredNodeId !== null && sClean === wb.hoveredNodeId;
+    const isTargetHovered =
+      !touchesOtherDoc && wb.hoveredNodeId !== null && tClean === wb.hoveredNodeId;
+
+    const portPair = resolvedPortPairByEdgeIdx[orderIdx];
+    const sx = portPair ? portPair.sx : s.outPortX;
+    const sy = portPair ? portPair.sy : s.outPortY;
+    const tx = portPair ? portPair.tx : tNode.inPortX;
+    const ty = portPair ? portPair.ty : tNode.inPortY;
+
+    const prevHighlight = anim2d.highlight;
+    const preForceKeep =
+      isSourceSelected ||
+      isTargetSelected ||
+      isSourceHovered ||
+      isTargetHovered ||
+      (Boolean(spotlightSet) && (s.inSpotlight || tNode.inSpotlight)) ||
+      (prevHighlight !== undefined && prevHighlight > 0.56);
+    if (!preForceKeep) {
+      const prevOffsets = anim2d.offsets;
+      const isVisible = prevOffsets
+        ? isBezierControlPolygonVisible(
+            sx,
+            sy,
+            sx + prevOffsets.dC1x,
+            sy + prevOffsets.dC1y,
+            tx + prevOffsets.dC2x,
+            ty + prevOffsets.dC2y,
+            tx,
+            ty,
+            viewRect2d,
+            32,
+          )
+        : isEdgeSpanRoughlyVisible(sx, sy, tx, ty, viewRect2d, 160);
+      if (!isVisible) {
+        if (prevHighlight !== undefined && prevHighlight > 0.3) {
+          const decayed = prevHighlight * 0.78;
+          anim2d.highlight = decayed;
+          wb.edgeHighlightMixMap.set(edgeKey, decayed);
+        }
+        continue;
+      }
+    }
 
     const edgeBranchAlpha = Math.min(
       s.branchFocus.alphaMultiplier,
       tNode.branchFocus.alphaMultiplier,
     );
-    const edgeSalience = computeEdgeWeightSalience(s.nodeWeight, tNode.nodeWeight);
+    const prevParticle = anim2d.particle;
     const edgeProfile = evaluateCanvasEdgeHighlightProfile({
       mode: "2d",
       isDimmedOtherDoc: touchesOtherDoc,
@@ -300,54 +419,32 @@ export function routeWorkflowEdges2D(
       edgeIntensity: wb.activeEdgeIntensity,
       sourceNodeWeight: s.nodeWeight,
       targetNodeWeight: tNode.nodeWeight,
-      prevHighlight: wb.edgeHighlightMixMap.get(edgeKey),
-      prevParticle: wb.edgeParticleMixMap.get(edgeKey),
+      prevHighlight,
+      prevParticle,
     });
-    wb.edgeHighlightMixMap.set(edgeKey, edgeProfile.smoothHighlight);
-    wb.edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
+    if (prevHighlight === undefined || Math.abs(edgeProfile.smoothHighlight - prevHighlight) > 1e-4) {
+      anim2d.highlight = edgeProfile.smoothHighlight;
+      wb.edgeHighlightMixMap.set(edgeKey, edgeProfile.smoothHighlight);
+    }
+    if (prevParticle === undefined || Math.abs(edgeProfile.smoothParticle - prevParticle) > 1e-4) {
+      anim2d.particle = edgeProfile.smoothParticle;
+      wb.edgeParticleMixMap.set(edgeKey, edgeProfile.smoothParticle);
+    }
 
-    const portPair = resolvedPortPairByEdge.get(fanEdgeId);
-    const sx = portPair ? portPair.sx : s.outPortX;
-    const sy = portPair ? portPair.sy : s.outPortY;
-    const tx = portPair ? portPair.tx : tNode.inPortX;
-    const ty = portPair ? portPair.ty : tNode.inPortY;
     const isEdgeHighlighted =
       edgeProfile.isDirectSelected ||
       edgeProfile.isDirectHovered ||
       (Boolean(spotlightSet) && edgeProfile.anyInSpotlight) ||
       edgeProfile.smoothHighlight > 0.56;
-    const forceKeepEdge =
-      isSourceSelected ||
-      isTargetSelected ||
-      isSourceHovered ||
-      isTargetHovered ||
-      isEdgeHighlighted;
-    if (!forceKeepEdge) {
-      const prevOffsets = wb.edgeSplineControlCache2D.get(ctrlCacheKey);
-      const isVisible = prevOffsets
-        ? isBezierControlPolygonVisible(
-            sx,
-            sy,
-            sx + prevOffsets.dC1x,
-            sy + prevOffsets.dC1y,
-            tx + prevOffsets.dC2x,
-            ty + prevOffsets.dC2y,
-            tx,
-            ty,
-            viewRect2d,
-            32,
-          )
-        : isEdgeSpanRoughlyVisible(sx, sy, tx, ty, viewRect2d, 160);
-      if (!isVisible) {
-        continue;
-      }
-    }
 
     const distToCenter = Math.hypot((sx + tx) * 0.5 - viewCenterWx, (sy + ty) * 0.5 - viewCenterWy);
-    const existingMemo = wb.edgeSplineSolveCache2D.get(ctrlCacheKey);
+    const existingMemo = anim2d.memo;
     const hasSolvedRoute = Boolean(existingMemo && existingMemo.signature !== "");
     candidates2d.push({
       orderIdx,
+      sIdx,
+      tIdx,
+      edgeMeta,
       drawRank: edgeProfile.drawRank,
       isEdgeHighlighted,
       hasSolvedRoute,
@@ -390,13 +487,17 @@ export function routeWorkflowEdges2D(
   const routeBudgetMs = getEffectiveRouteBudgetMs();
   const routeStartMs = performance.now();
   let solvedUnsettledCount = 0;
+  let isBudgetExceeded = false;
   const preparedEdges2d: PreparedEdge2D[] = [];
 
   for (const item of candidates2d) {
     const {
+      orderIdx,
+      sIdx,
+      tIdx,
+      edgeMeta,
       sClean,
       tClean,
-      fanEdgeId,
       ctrlCacheKey,
       sx,
       sy,
@@ -404,93 +505,151 @@ export function routeWorkflowEdges2D(
       ty,
       isEdgeHighlighted,
     } = item;
-    const portPair = resolvedPortPairByEdge.get(fanEdgeId);
-    const prevOffsets = wb.edgeSplineControlCache2D.get(ctrlCacheKey);
-    const prevMemo = wb.edgeSplineSolveCache2D.get(ctrlCacheKey);
+    const { anim2d } = edgeMeta;
+    const portPair = resolvedPortPairByEdgeIdx[orderIdx];
+    const prevOffsets = anim2d.offsets;
+    const prevMemo = anim2d.memo;
 
-    const hullMinX =
-      Math.min(
-        sx,
-        tx,
-        prevOffsets ? Math.min(sx + prevOffsets.dC1x, tx + prevOffsets.dC2x) : sx,
-        prevMemo ? Math.min(prevMemo.ctrl.c1x, prevMemo.ctrl.c2x) : sx,
-      ) - EDGE_ROUTE_WINDOW_PAD_X;
-    const hullMaxX =
-      Math.max(
-        sx,
-        tx,
-        prevOffsets ? Math.max(sx + prevOffsets.dC1x, tx + prevOffsets.dC2x) : tx,
-        prevMemo ? Math.max(prevMemo.ctrl.c1x, prevMemo.ctrl.c2x) : tx,
-      ) + EDGE_ROUTE_WINDOW_PAD_X;
-    const hullMinY =
-      Math.min(
-        sy,
-        ty,
-        prevOffsets ? Math.min(sy + prevOffsets.dC1y, ty + prevOffsets.dC2y) : sy,
-        prevMemo ? Math.min(prevMemo.ctrl.c1y, prevMemo.ctrl.c2y) : sy,
-      ) - EDGE_ROUTE_WINDOW_PAD_Y;
-    const hullMaxY =
-      Math.max(
-        sy,
-        ty,
-        prevOffsets ? Math.max(sy + prevOffsets.dC1y, ty + prevOffsets.dC2y) : ty,
-        prevMemo ? Math.max(prevMemo.ctrl.c1y, prevMemo.ctrl.c2y) : ty,
-      ) + EDGE_ROUTE_WINDOW_PAD_Y;
+    if (prevMemo?.settled && prevMemo.geometryDigest === geometryDigest2d) {
+      item.c1x = prevMemo.ctrl.c1x;
+      item.c1y = prevMemo.ctrl.c1y;
+      item.c2x = prevMemo.ctrl.c2x;
+      item.c2y = prevMemo.ctrl.c2y;
+    } else {
+      const budgetExceeded =
+        !isEdgeHighlighted &&
+        solvedUnsettledCount > 0 &&
+        (isBudgetExceeded ||
+          (isBudgetExceeded = performance.now() - routeStartMs >= routeBudgetMs));
 
-    const localObstacles = obstacleGrid2d.queryRect(
-      hullMinX,
-      hullMinY,
-      hullMaxX,
-      hullMaxY,
-      reusableLocalObstacles2d,
-    );
-    const budgetExceeded =
-      !isEdgeHighlighted &&
-      solvedUnsettledCount > 0 &&
-      performance.now() - routeStartMs >= routeBudgetMs;
+      const canReuseInFlightMemo =
+        prevMemo !== undefined &&
+        prevMemo.geometryDigest === geometryDigest2d &&
+        (budgetExceeded ||
+          (prevMemo.signature !== "" &&
+            prevOffsets !== undefined &&
+            (Math.abs(prevOffsets.dC1x - (prevMemo.ctrl.c1x - sx)) > 0.1 ||
+              Math.abs(prevOffsets.dC1y - (prevMemo.ctrl.c1y - sy)) > 0.1 ||
+              Math.abs(prevOffsets.dC2x - (prevMemo.ctrl.c2x - tx)) > 0.1 ||
+              Math.abs(prevOffsets.dC2y - (prevMemo.ctrl.c2y - ty)) > 0.1)));
 
-    const solveMemo = resolveObstacleAware2DSplineMemoized(
-      prevMemo,
-      {
-        sourceId: sClean,
-        targetId: tClean,
-        sx,
-        sy,
-        tx,
-        ty,
-        algo: wb.activeLayoutAlgo,
-        sourceSide: portPair?.sourceSide ?? "right",
-        targetSide: portPair?.targetSide ?? "left",
-        obstacles: localObstacles,
-        sourceBox: cardObstacleByCleanId.get(sClean),
-        targetBox: cardObstacleByCleanId.get(tClean),
-        outFanOffsetY: outFanOffsetMap.get(fanEdgeId) ?? 0,
-        inFanOffsetY: inFanOffsetMap.get(fanEdgeId) ?? 0,
+      let solveMemo = prevMemo;
+      if (!canReuseInFlightMemo || !solveMemo) {
+        let localObstacles: ReadonlyArray<CardObstacleBox2D> = reusableLocalObstacles2d;
+        if (budgetExceeded) {
+          reusableLocalObstacles2d.length = 0;
+        } else {
+          const hullMinX =
+            Math.min(
+              sx,
+              tx,
+              prevOffsets ? Math.min(sx + prevOffsets.dC1x, tx + prevOffsets.dC2x) : sx,
+              prevMemo ? Math.min(prevMemo.ctrl.c1x, prevMemo.ctrl.c2x) : sx,
+            ) - EDGE_ROUTE_WINDOW_PAD_X;
+          const hullMaxX =
+            Math.max(
+              sx,
+              tx,
+              prevOffsets ? Math.max(sx + prevOffsets.dC1x, tx + prevOffsets.dC2x) : tx,
+              prevMemo ? Math.max(prevMemo.ctrl.c1x, prevMemo.ctrl.c2x) : tx,
+            ) + EDGE_ROUTE_WINDOW_PAD_X;
+          const hullMinY =
+            Math.min(
+              sy,
+              ty,
+              prevOffsets ? Math.min(sy + prevOffsets.dC1y, ty + prevOffsets.dC2y) : sy,
+              prevMemo ? Math.min(prevMemo.ctrl.c1y, prevMemo.ctrl.c2y) : sy,
+            ) - EDGE_ROUTE_WINDOW_PAD_Y;
+          const hullMaxY =
+            Math.max(
+              sy,
+              ty,
+              prevOffsets ? Math.max(sy + prevOffsets.dC1y, ty + prevOffsets.dC2y) : ty,
+              prevMemo ? Math.max(prevMemo.ctrl.c1y, prevMemo.ctrl.c2y) : ty,
+            ) + EDGE_ROUTE_WINDOW_PAD_Y;
+
+          const extraDeflectY = Math.max(
+            0,
+            prevOffsets
+              ? Math.max(Math.abs(prevOffsets.dC1y), Math.abs(prevOffsets.dC2y))
+              : 0,
+            prevMemo
+              ? Math.max(Math.abs(prevMemo.ctrl.c1y - sy), Math.abs(prevMemo.ctrl.c2y - ty))
+              : 0,
+          );
+          localObstacles = obstacleGrid2d.queryCorridor(
+            sx,
+            sy,
+            tx,
+            ty,
+            hullMinX,
+            hullMinY,
+            hullMaxX,
+            hullMaxY,
+            EDGE_ROUTE_WINDOW_PAD_X + 64,
+            EDGE_ROUTE_WINDOW_PAD_Y + extraDeflectY + 64,
+            reusableLocalObstacles2d,
+          );
+        }
+
+        solveMemo = resolveObstacleAware2DSplineMemoized(
+          prevMemo,
+          {
+            sourceId: sClean,
+            targetId: tClean,
+            sx,
+            sy,
+            tx,
+            ty,
+            algo: wb.activeLayoutAlgo,
+            sourceSide: portPair?.sourceSide ?? "right",
+            targetSide: portPair?.targetSide ?? "left",
+            obstacles: localObstacles,
+            sourceBox: cardObstacleByMappedIdx[sIdx] ?? cardObstacleByCleanId.get(sClean),
+            targetBox: cardObstacleByMappedIdx[tIdx] ?? cardObstacleByCleanId.get(tClean),
+            outFanOffsetY: outFanOffsetByEdgeIdx[orderIdx] ?? 0,
+            inFanOffsetY: inFanOffsetByEdgeIdx[orderIdx] ?? 0,
+            prevOffsets,
+          },
+          budgetExceeded,
+        );
+        if (!budgetExceeded && (!prevMemo?.settled || solveMemo !== prevMemo)) {
+          solvedUnsettledCount += 1;
+        }
+        solveMemo.geometryDigest = geometryDigest2d;
+        if (solveMemo !== prevMemo) {
+          anim2d.memo = solveMemo;
+          wb.edgeSplineSolveCache2D.set(ctrlCacheKey, solveMemo);
+        }
+      }
+
+      const smoothedCtrl = stepEdgeSplineOffsets2D(
         prevOffsets,
-      },
-      budgetExceeded,
-    );
-    if (!budgetExceeded && (!prevMemo?.settled || solveMemo !== prevMemo)) {
-      solvedUnsettledCount += 1;
+        { sx, sy, tx, ty },
+        solveMemo.ctrl,
+        wb.lastFrameDt,
+      );
+      if (
+        !prevOffsets ||
+        Math.abs(prevOffsets.dC1x - smoothedCtrl.dC1x) > 1e-3 ||
+        Math.abs(prevOffsets.dC1y - smoothedCtrl.dC1y) > 1e-3 ||
+        Math.abs(prevOffsets.dC2x - smoothedCtrl.dC2x) > 1e-3 ||
+        Math.abs(prevOffsets.dC2y - smoothedCtrl.dC2y) > 1e-3
+      ) {
+        const nextOffsets = {
+          dC1x: smoothedCtrl.dC1x,
+          dC1y: smoothedCtrl.dC1y,
+          dC2x: smoothedCtrl.dC2x,
+          dC2y: smoothedCtrl.dC2y,
+        };
+        anim2d.offsets = nextOffsets;
+        wb.edgeSplineControlCache2D.set(ctrlCacheKey, nextOffsets);
+      }
+      item.c1x = smoothedCtrl.c1x;
+      item.c1y = smoothedCtrl.c1y;
+      item.c2x = smoothedCtrl.c2x;
+      item.c2y = smoothedCtrl.c2y;
     }
-    wb.edgeSplineSolveCache2D.set(ctrlCacheKey, solveMemo);
-
-    const smoothedCtrl = stepEdgeSplineOffsets2D(
-      prevOffsets,
-      { sx, sy, tx, ty },
-      solveMemo.ctrl,
-      wb.lastFrameDt,
-    );
-    wb.edgeSplineControlCache2D.set(ctrlCacheKey, {
-      dC1x: smoothedCtrl.dC1x,
-      dC1y: smoothedCtrl.dC1y,
-      dC2x: smoothedCtrl.dC2x,
-      dC2y: smoothedCtrl.dC2y,
-    });
-    item.c1x = smoothedCtrl.c1x;
-    item.c1y = smoothedCtrl.c1y;
-    item.c2x = smoothedCtrl.c2x;
-    item.c2y = smoothedCtrl.c2y;
 
     if (
       !isEdgeHighlighted &&
@@ -515,10 +674,10 @@ export function routeWorkflowEdges2D(
   // Sort edges so highlighted incident edges draw cleanly above dimmed background crossings
   preparedEdges2d.sort((a, b) => a.drawRank - b.drawRank || a.orderIdx - b.orderIdx);
   return {
-    inFanOffsetMap,
-    outFanOffsetMap,
+    inFanOffsetByEdgeIdx,
+    outFanOffsetByEdgeIdx,
     preparedEdges2d,
-    resolvedPortPairByEdge,
+    resolvedPortPairByEdgeIdx,
     sceneCardObstacles2D,
     viewRect2d,
   };

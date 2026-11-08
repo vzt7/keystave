@@ -18,6 +18,8 @@ import type { FrameTheme } from "../theme/frameTheme.ts";
 import type { SandboxGpuPass3D } from "./gpuScene3d.ts";
 import type { SandboxScene3D } from "./scene3d.ts";
 
+const reusableNodePos3d = new Map<string, { wx: number; wy: number; wz: number }>();
+
 /** Orders node captions, collects node world positions and draws plugin `under-nodes` overlays. */
 export function drawUnderNodeOverlays3D(
   snap: RuntimeSnapshot,
@@ -44,24 +46,28 @@ export function drawUnderNodeOverlays3D(
       depth: entry.depth,
     };
   });
-  const nodePos3d = new Map<string, { wx: number; wy: number; wz: number }>();
-  for (const [, item] of sortedModels) {
-    const cleanId = item.cleanId;
-    if (!nodePos3d.has(cleanId) || item.node.branch_id === "main") {
-      nodePos3d.set(cleanId, { wx: item.wx, wy: item.wy, wz: item.wz });
+  const nodePos3d = reusableNodePos3d;
+  if (wb.pluginHost) {
+    nodePos3d.clear();
+    for (let i = 0; i < sortedModels.length; i++) {
+      const item = sortedModels[i][1];
+      const cleanId = item.cleanId;
+      if (!nodePos3d.has(cleanId) || item.node.branch_id === "main") {
+        nodePos3d.set(cleanId, { wx: item.wx, wy: item.wy, wz: item.wz });
+      }
     }
+    wb.pluginHost.drawCanvasOverlays("under-nodes", {
+      ctx,
+      mode: "3d",
+      zoom: wb.zoom,
+      panX: wb.panX,
+      panY: wb.panY,
+      animTick,
+      snapshot: snap,
+      nodePositions: nodePos3d,
+      projectPoint: (wx, wy, wz = 0) => rig.projectPoint(wx, wy, wz),
+    });
   }
-  wb.pluginHost?.drawCanvasOverlays("under-nodes", {
-    ctx,
-    mode: "3d",
-    zoom: wb.zoom,
-    panX: wb.panX,
-    panY: wb.panY,
-    animTick,
-    snapshot: snap,
-    nodePositions: nodePos3d,
-    projectPoint: (wx, wy, wz = 0) => rig.projectPoint(wx, wy, wz),
-  });
   return { captionModels, nodePos3d };
 }
 

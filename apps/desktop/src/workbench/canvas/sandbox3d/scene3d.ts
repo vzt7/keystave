@@ -144,6 +144,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
 
   const sandboxNodes = new Map<string, SandboxNodeEntry3D>();
   const primarySandboxEntries: Array<[string, SandboxNodeEntry3D]> = [];
+  const placedNodesByMappedIdx = new Array<SandboxNodeEntry3D | undefined>(mappedNodes.length);
 
   const territoryCounter = new Map<string, number>();
   const territoryBounds = new Map<
@@ -188,6 +189,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     mappedNodes,
     nodeWeightsMap,
     padCfg,
+    placedNodesByMappedIdx,
     primarySandboxEntries,
     rig,
     sandboxNodes,
@@ -208,7 +210,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
 
 export type SandboxScene3D = ReturnType<typeof prepareSandboxScene3D>;
 
-/** Places every node sculpture inside its territory island (fills `sandboxNodes` and territory bounds). */
+/** Places every node sculpture inside its territory island (fills `placedNodesByMappedIdx` and territory bounds). */
 export function placeSandboxNodes3D(
   frame: FrameTheme,
   activelyDraggedNodeId: string | null,
@@ -216,49 +218,65 @@ export function placeSandboxNodes3D(
   scene: SandboxScene3D,
 ) {
   const {
-    branchFocusCtx3d,
-    getTerritoryScope,
     hasSelection,
     isNodeSelected,
     isoProject,
     mappedNodes,
-    nodeWeightsMap,
     padCfg,
+    placedNodesByMappedIdx,
     primarySandboxEntries,
-    sandboxNodes,
-    spatialLayout3d,
     spotlightSet,
-    territories,
     territoryBounds,
-    territoryTotals,
     territoryWhatIfLanes3d,
   } = scene;
   const accentPrimary = frame.blend("accent.primary");
   const hasHighlightedEntity = Boolean(wb.SNAP?.highlighted_entity);
-  mappedNodes.forEach(({ n, meta, territoryKey, isReachedAtScrubber }, globalIdx) => {
-    const tinfo = territories.get(territoryKey)!;
-    const localIdx = meta.localIdx;
-    const totalInTerritory = territoryTotals.get(territoryKey) ?? 1;
+  const hasCustomNodePos = wb.customNodePosMap.size > 0;
+  const morphFrame = wb.dimensionMorphFrame;
+  for (let globalIdx = 0; globalIdx < mappedNodes.length; globalIdx++) {
+    const mapped = mappedNodes[globalIdx];
+    const {
+      n,
+      meta,
+      territoryKey,
+      isReachedAtScrubber,
+      scopeInfo: docScopeState,
+      branchFocus,
+      baseTargetOriginX,
+      baseTargetOriginY,
+      nodeWeight,
+      scale3d,
+      mixKey,
+      customKey,
+      animCache,
+    } = mapped;
     const effectiveStatus = meta.effectiveStatus;
 
-    const docScopeState = getTerritoryScope(tinfo);
     const cleanId = meta.cleanId;
     const temporalKey = meta.nodeKey;
-    const branchFocus = computeNodeBranchFocusProfile(cleanId, n.branch_id, branchFocusCtx3d);
-    const targetAccentHex = statusAccentColor(effectiveStatus, n.branch_id, accentPrimary);
+    if (animCache.lastAccentPrimary !== accentPrimary) {
+      animCache.lastAccentPrimary = accentPrimary;
+      animCache.cachedTargetAccentHex = statusAccentColor(effectiveStatus, n.branch_id, accentPrimary);
+    }
+    const targetAccentHex = animCache.cachedTargetAccentHex;
+    const prevTemporal = wb.nodeTemporalStateMap.get(temporalKey);
     const temporalState = stepNodeTemporalTransition(
-      wb.nodeTemporalStateMap.get(temporalKey),
+      prevTemporal,
       isReachedAtScrubber,
       targetAccentHex,
       wb.lastFrameDt,
     );
-    wb.nodeTemporalStateMap.set(temporalKey, temporalState);
+    if (temporalState !== prevTemporal) {
+      wb.nodeTemporalStateMap.set(temporalKey, temporalState);
+    }
     if (temporalState.presence < 0.012 && !isReachedAtScrubber) {
-      return;
+      continue;
     }
     const smoothPresence =
-      temporalState.presence * temporalState.presence * (3 - 2 * temporalState.presence);
-    const slicePulseLift = Math.sin(temporalState.pulse * Math.PI) * 9.5;
+      temporalState.presence === 1.0
+        ? 1.0
+        : temporalState.presence * temporalState.presence * (3 - 2 * temporalState.presence);
+    const slicePulseLift = temporalState.pulse > 0 ? Math.sin(temporalState.pulse * Math.PI) * 9.5 : 0;
     const entranceLift = (1.0 - smoothPresence) * -14.0;
 
     const isHovered = docScopeState.isSelectable && isReachedAtScrubber && cleanId === wb.hoveredNodeId;
@@ -267,44 +285,52 @@ export function placeSandboxNodes3D(
     const isShiftPinned =
       docScopeState.isSelectable && isReachedAtScrubber && wb.pinnedDetailNodeIds.has(cleanId);
 
+    if (!animCache.initialized) {
+      animCache.lift = wb.nodeHoverLiftMap.get(temporalKey) ?? 0;
+      animCache.spotMix = wb.nodeSpotlightMixMap.get(mixKey) ?? 1.0;
+      animCache.emphMix = wb.nodeEmphasisMixMap.get(mixKey) ?? 0.0;
+      animCache.expandMix = wb.nodeInfoExpandMap.get(mixKey) ?? 0.0;
+      animCache.inspectMix = wb.nodeInspectMixMap.get(mixKey) ?? 0.0;
+      animCache.initialized = true;
+    }
+
     // Item 5: Hovering a single node lifts ONLY that node (`+14px`); selecting lifts `+7px`
-    const curLift = wb.nodeHoverLiftMap.get(temporalKey) ?? 0;
+    const curLift = animCache.lift;
     const targetLift = isHovered ? 14 : isSelected ? 7 : 0;
-    const nextLift = curLift + (targetLift - curLift) * 0.22;
-    wb.nodeHoverLiftMap.set(temporalKey, nextLift);
+    const nextLift = Math.abs(targetLift - curLift) < 1e-4 ? targetLift : curLift + (targetLift - curLift) * 0.22;
+    if (nextLift !== curLift) {
+      animCache.lift = nextLift;
+      wb.nodeHoverLiftMap.set(temporalKey, nextLift);
+    }
 
     // Item 4: Check custom dragged node position first; otherwise use layout algorithm position
-    const customKey = getCustomNodePosKey(cleanId, n.branch_id, "3d");
-    const customPos = wb.customNodePosMap.get(customKey);
-    const offset = computeTargetNodeOffsetInTerritory(
-      n,
-      localIdx,
-      totalInTerritory,
-      globalIdx,
-      "3d",
-      spatialLayout3d.nodeOffsets,
-    );
-    const targetWx = customPos ? customPos.wx : tinfo.originX + offset.dx;
-    const targetWy = customPos ? customPos.wy : tinfo.originY + offset.dy;
+    const customPos = hasCustomNodePos ? wb.customNodePosMap.get(customKey) : undefined;
+    const targetWx = customPos ? customPos.wx : baseTargetOriginX;
+    const targetWy = customPos ? customPos.wy : baseTargetOriginY;
     const isBeingDragged =
       activelyDraggedNodeId === cleanId || activelyDraggedTerritoryId === territoryKey;
     // A 2D <-> 3D morph owns node motion: snap the layout lerp and blend from the node's spot under its 2D card
-    const morphFrame = wb.dimensionMorphFrame;
-    const mixKey = `3d::${temporalKey}`;
-    const smoothPos = getInterpolatedNodeWorldPos(
-      mixKey,
-      targetWx,
-      targetWy,
-      isBeingDragged || morphFrame !== null,
-    );
+    const instantSnap = isBeingDragged || morphFrame !== null;
+    let smoothPos = animCache.smoothPosRef;
+    if (!smoothPos || instantSnap) {
+      smoothPos = getInterpolatedNodeWorldPos(
+        mixKey,
+        targetWx,
+        targetWy,
+        instantSnap,
+      );
+      animCache.smoothPosRef = smoothPos;
+    } else if (
+      Math.abs(targetWx - smoothPos.wx) > 1e-3 ||
+      Math.abs(targetWy - smoothPos.wy) > 1e-3
+    ) {
+      smoothPos.wx += (targetWx - smoothPos.wx) * 0.18;
+      smoothPos.wy += (targetWy - smoothPos.wy) * 0.18;
+    }
     const planPos = morphFrame?.planNodePositions.get(temporalKey);
     const wx = planPos ? planPos.wx + (smoothPos.wx - planPos.wx) * morphFrame!.mix : smoothPos.wx;
     const wy = planPos ? planPos.wy + (smoothPos.wy - planPos.wy) * morphFrame!.mix : smoothPos.wy;
     const wz = nextLift + slicePulseLift + entranceLift;
-
-    const weightProfile = nodeWeightsMap.get(cleanId);
-    const nodeWeight = weightProfile?.weight ?? 0;
-    const scale3d = weightProfile?.scale3d ?? 1.0;
 
     const tilePt = isoProject(wx, wy, 0);
     const topPt = isoProject(wx, wy, wz);
@@ -353,12 +379,18 @@ export function placeSandboxNodes3D(
     const inSpotlight = docScopeState.isSelectable && (!spotlightSet || spotlightSet.has(cleanId));
     const isHighlightedEntity = docScopeState.isSelectable && meta.inHighlightedEntity;
 
-    const prevSpotMix = wb.nodeSpotlightMixMap.get(mixKey) ?? 1.0;
+    const prevSpotMix = animCache.spotMix;
     const targetSpotMix = !docScopeState.isSelectable ? 0.0 : inSpotlight ? 1.0 : 0.0;
-    const nextSpotMix = prevSpotMix + (targetSpotMix - prevSpotMix) * 0.20;
-    wb.nodeSpotlightMixMap.set(mixKey, nextSpotMix);
+    const nextSpotMix =
+      Math.abs(targetSpotMix - prevSpotMix) < 1e-4
+        ? targetSpotMix
+        : prevSpotMix + (targetSpotMix - prevSpotMix) * 0.20;
+    if (nextSpotMix !== prevSpotMix) {
+      animCache.spotMix = nextSpotMix;
+      wb.nodeSpotlightMixMap.set(mixKey, nextSpotMix);
+    }
 
-    const prevEmphMix = wb.nodeEmphasisMixMap.get(mixKey) ?? 0.0;
+    const prevEmphMix = animCache.emphMix;
     const baseTargetEmph = isSelected
       ? 1.0
       : isHovered
@@ -372,8 +404,14 @@ export function placeSandboxNodes3D(
       baseTargetEmph,
       docScopeState.isSelectable ? temporalState.pulse * 0.76 : 0.0,
     );
-    const nextEmphMix = prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
-    wb.nodeEmphasisMixMap.set(mixKey, nextEmphMix);
+    const nextEmphMix =
+      Math.abs(targetEmphMix - prevEmphMix) < 1e-4
+        ? targetEmphMix
+        : prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
+    if (nextEmphMix !== prevEmphMix) {
+      animCache.emphMix = nextEmphMix;
+      wb.nodeEmphasisMixMap.set(mixKey, nextEmphMix);
+    }
 
     const detailTier = resolveNodeDetailCardTier({
       isSelectable: docScopeState.isSelectable,
@@ -383,12 +421,26 @@ export function placeSandboxNodes3D(
       isHighlightedEntity,
       isEntityFocusSelected: hasHighlightedEntity && isSelected,
     });
-    const prevExpandMix = wb.nodeInfoExpandMap.get(mixKey) ?? 0.0;
-    const nextExpandMix = prevExpandMix + ((detailTier === "none" ? 0.0 : 1.0) - prevExpandMix) * 0.20;
-    wb.nodeInfoExpandMap.set(mixKey, nextExpandMix);
-    const prevInspectMix = wb.nodeInspectMixMap.get(mixKey) ?? 0.0;
-    const nextInspectMix = prevInspectMix + ((detailTier === "inspect" ? 1.0 : 0.0) - prevInspectMix) * 0.20;
-    wb.nodeInspectMixMap.set(mixKey, nextInspectMix);
+    const prevExpandMix = animCache.expandMix;
+    const targetExpandMix = detailTier === "none" ? 0.0 : 1.0;
+    const nextExpandMix =
+      Math.abs(targetExpandMix - prevExpandMix) < 1e-4
+        ? targetExpandMix
+        : prevExpandMix + (targetExpandMix - prevExpandMix) * 0.20;
+    if (nextExpandMix !== prevExpandMix) {
+      animCache.expandMix = nextExpandMix;
+      wb.nodeInfoExpandMap.set(mixKey, nextExpandMix);
+    }
+    const prevInspectMix = animCache.inspectMix;
+    const targetInspectMix = detailTier === "inspect" ? 1.0 : 0.0;
+    const nextInspectMix =
+      Math.abs(targetInspectMix - prevInspectMix) < 1e-4
+        ? targetInspectMix
+        : prevInspectMix + (targetInspectMix - prevInspectMix) * 0.20;
+    if (nextInspectMix !== prevInspectMix) {
+      animCache.inspectMix = nextInspectMix;
+      wb.nodeInspectMixMap.set(mixKey, nextInspectMix);
+    }
 
     const isDimmedOtherDoc = docScopeState.isDimmedOtherDoc;
     const visualOpacity = compute3DNodeVisualOpacity({
@@ -402,42 +454,75 @@ export function placeSandboxNodes3D(
       branchAlphaMultiplier: branchFocus.alphaMultiplier,
     });
 
-    const entry = {
-      cleanId,
-      meta,
-      wx,
-      wy,
-      wz,
-      nodeWeight,
-      scale3d,
-      depth: topPt.depth,
-      tileX: tilePt.x,
-      tileY: tilePt.y,
-      topX: topPt.x,
-      topY: topPt.y,
-      roofX: roofPt.x,
-      roofY: roofPt.y,
-      node: n,
-      effectiveStatus,
-      smoothAccent: temporalState.accentHex,
-      temporalPresence: smoothPresence,
-      temporalPulse: temporalState.pulse,
-      branchFocus,
-      inSpotlight,
-      spotMix: nextSpotMix,
-      emphMix: nextEmphMix,
-      expandMix: nextExpandMix,
-      inspectMix: nextInspectMix,
-      visualOpacity,
-      isDimmedOtherDoc,
-      isActiveDoc: docScopeState.isActiveDoc,
-      isSelectable: docScopeState.isSelectable && smoothPresence > 0.45,
-    };
-
-    sandboxNodes.set(temporalKey, entry);
-    primarySandboxEntries.push([temporalKey, entry]);
-    if (n.branch_id === "main") {
-      sandboxNodes.set(cleanId, entry);
+    const isSelectable = docScopeState.isSelectable && smoothPresence > 0.45;
+    type PlacedEntry3D = NonNullable<(typeof placedNodesByMappedIdx)[number]>;
+    let entry = animCache.placedEntry as PlacedEntry3D | undefined;
+    let pair = animCache.placedPair as [string, PlacedEntry3D] | undefined;
+    if (!entry || !pair) {
+      entry = {
+        cleanId,
+        meta,
+        wx,
+        wy,
+        wz,
+        nodeWeight,
+        scale3d,
+        depth: topPt.depth,
+        tileX: tilePt.x,
+        tileY: tilePt.y,
+        topX: topPt.x,
+        topY: topPt.y,
+        roofX: roofPt.x,
+        roofY: roofPt.y,
+        node: n,
+        effectiveStatus,
+        smoothAccent: temporalState.accentHex,
+        temporalPresence: smoothPresence,
+        temporalPulse: temporalState.pulse,
+        branchFocus,
+        inSpotlight,
+        spotMix: nextSpotMix,
+        emphMix: nextEmphMix,
+        expandMix: nextExpandMix,
+        inspectMix: nextInspectMix,
+        visualOpacity,
+        isDimmedOtherDoc,
+        isActiveDoc: docScopeState.isActiveDoc,
+        isSelectable,
+      };
+      pair = [temporalKey, entry];
+      animCache.placedEntry = entry;
+      animCache.placedPair = pair;
+    } else {
+      entry.wx = wx;
+      entry.wy = wy;
+      entry.wz = wz;
+      entry.nodeWeight = nodeWeight;
+      entry.scale3d = scale3d;
+      entry.depth = topPt.depth;
+      entry.tileX = tilePt.x;
+      entry.tileY = tilePt.y;
+      entry.topX = topPt.x;
+      entry.topY = topPt.y;
+      entry.roofX = roofPt.x;
+      entry.roofY = roofPt.y;
+      entry.effectiveStatus = effectiveStatus;
+      entry.smoothAccent = temporalState.accentHex;
+      entry.temporalPresence = smoothPresence;
+      entry.temporalPulse = temporalState.pulse;
+      entry.branchFocus = branchFocus;
+      entry.inSpotlight = inSpotlight;
+      entry.spotMix = nextSpotMix;
+      entry.emphMix = nextEmphMix;
+      entry.expandMix = nextExpandMix;
+      entry.inspectMix = nextInspectMix;
+      entry.visualOpacity = visualOpacity;
+      entry.isDimmedOtherDoc = isDimmedOtherDoc;
+      entry.isActiveDoc = docScopeState.isActiveDoc;
+      entry.isSelectable = isSelectable;
     }
-  });
+
+    placedNodesByMappedIdx[globalIdx] = entry;
+    primarySandboxEntries.push(pair);
+  }
 }

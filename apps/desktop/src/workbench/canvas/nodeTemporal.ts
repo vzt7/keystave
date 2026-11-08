@@ -18,6 +18,13 @@ export function stepNodeTemporalTransition(
       accentHex: targetAccentHex,
     };
   }
+  if (
+    prev.presence === targetPresence &&
+    prev.pulse === 0.0 &&
+    prev.accentHex === targetAccentHex
+  ) {
+    return prev;
+  }
   const safeDt = Math.max(0.001, Math.min(0.08, Number.isFinite(dt) ? dt : 1 / 60));
   const alpha = Math.min(1.0, 1.0 - Math.exp(-13.5 * safeDt));
   const nextPresence = prev.presence + (targetPresence - prev.presence) * alpha;

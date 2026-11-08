@@ -151,6 +151,96 @@ export class UniformSpatialGrid<T> {
     }
     return out;
   }
+
+  /**
+   * Queries items overlapping the diagonal corridor around `(sx, sy) -> (tx, ty)` within the
+   * bounding envelope `[minX, minY, maxX, maxY]`, visiting only the grid rows in each column
+   * that lie within `padY` of the chord when the span is large in both X and Y.
+   */
+  queryCorridor(
+    sx: number,
+    sy: number,
+    tx: number,
+    ty: number,
+    minX: number,
+    minY: number,
+    maxX: number,
+    maxY: number,
+    padX: number,
+    padY: number,
+    out: T[] = [],
+  ): T[] {
+    const dx = tx - sx;
+    const dy = ty - sy;
+    if (
+      Math.abs(dx) <= this.cellSize * 3 ||
+      Math.abs(dy) <= this.cellSize * 3 ||
+      maxX - minX <= this.cellSize * 3 ||
+      maxY - minY <= this.cellSize * 3
+    ) {
+      return this.queryRect(minX, minY, maxX, maxY, out);
+    }
+
+    out.length = 0;
+    const n = this.items.length;
+    if (n === 0 || maxX < minX || maxY < minY) {
+      return out;
+    }
+
+    let stamp = (this.currentStamp + 1) | 0;
+    if (stamp <= 0) {
+      this.seenStamp.fill(0);
+      stamp = 1;
+    }
+    this.currentStamp = stamp;
+
+    const cMinX = Math.floor(minX * this.invCellSize);
+    const cMaxX = Math.floor(maxX * this.invCellSize);
+    const cMinY = Math.floor(minY * this.invCellSize);
+    const cMaxY = Math.floor(maxY * this.invCellSize);
+
+    const matched = this.matchedIndices;
+    matched.length = 0;
+
+    for (let cx = cMinX; cx <= cMaxX; cx++) {
+      const colX0 = cx * this.cellSize - padX;
+      const colX1 = (cx + 1) * this.cellSize + padX;
+      const t0 = Math.max(0, Math.min(1, (colX0 - sx) / dx));
+      const t1 = Math.max(0, Math.min(1, (colX1 - sx) / dx));
+      const y0 = sy + dy * t0;
+      const y1 = sy + dy * t1;
+      const colMinY = Math.max(minY, Math.min(y0, y1) - padY);
+      const colMaxY = Math.min(maxY, Math.max(y0, y1) + padY);
+      const rowMin = Math.max(cMinY, Math.floor(colMinY * this.invCellSize));
+      const rowMax = Math.min(cMaxY, Math.floor(colMaxY * this.invCellSize));
+
+      for (let cy = rowMin; cy <= rowMax; cy++) {
+        const bucket = this.cells.get(packCellKey(cx, cy));
+        if (!bucket) continue;
+        for (let k = 0; k < bucket.length; k++) {
+          const idx = bucket[k];
+          if (this.seenStamp[idx] === stamp) continue;
+          this.seenStamp[idx] = stamp;
+          if (
+            this.boundsMaxX[idx] >= minX &&
+            this.boundsMinX[idx] <= maxX &&
+            this.boundsMaxY[idx] >= colMinY &&
+            this.boundsMinY[idx] <= colMaxY
+          ) {
+            matched.push(idx);
+          }
+        }
+      }
+    }
+
+    if (matched.length > 1) {
+      matched.sort((a, b) => a - b);
+    }
+    for (let i = 0; i < matched.length; i++) {
+      out.push(this.items[matched[i]]);
+    }
+    return out;
+  }
 }
 
 export function cardObstacleBounds2D(box: CardObstacleBox2D): SpatialBounds2D {

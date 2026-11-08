@@ -164,9 +164,10 @@ Estimates are for one person. "→" lists tasks that must land first.
 - **Acceptance**: S8 / S10 longest frame ≤ 33ms, visuals match P1.
 - **Estimate**: 2 days
 
-### T2.8 Slimmer host snapshots → T1.9
-- **Files**: `workbench.rs`, `desktop_shell.rs` (`dispatch_ipc`), `workbench/core/ipc.ts`.
-- **Content**: `dispatch_ipc` attaches the full snapshot only when revisions changed (`snapshot_omitted` flag); assess clipping `content` to a summary with full text on demand (search, sidebar, expanded cards) and **decide from the assessment before building it**.
+### T2.8 Slimmer host snapshots → T1.9 — done
+- **Files**: `workbench.rs`, `lib.rs`, `desktop_shell.rs` (`dispatch_ipc`), `workbench/core/ipc.ts`.
+- **Content**: `dispatch_ipc` attaches the full snapshot only when revisions changed (`snapshot_omitted` flag), and reuses command-returned snapshots instead of building a second `snapshot_state()` on mutating commands; assess clipping `content` to a summary with full text on demand (search, sidebar, expanded cards) and **decide from the assessment before building it**.
+- **Assessment (Content on demand)**: across `stress-10k`, `scene.nodes[].content` averages ~120 bytes (~1.2 MB total, ~17% of the snapshot JSON) and is read synchronously on the client by `cardPass.ts` / `nodeCards2d.ts`, `detailCardRenderer.ts`, `searchModal.ts`, `riskRadarPlugin.ts` (`@source` citation checks & ranking cards), `vaultGraphIndex.ts`, and `piAgentContext.ts`. With `T1.9` (`snapshot_revisions` polling) and `T2.8` (`snapshot_omitted: true` when `known_revisions` match on view/camera/theme/scrubber/highlight commands and read-only `agent_tool_call`s, plus removing duplicate `snapshot_state()` calls), full snapshots are transferred only on actual vault writes, undo, or project/branch switches. **Decision**: keep full `content` in `SceneLayout` rather than clipping and fetching on demand.
 - **Acceptance**: on `stress-10k`, plain interaction commands (select, switch view) round-trip in < 5ms.
 - **Estimate**: 2 days (without content on demand)
 

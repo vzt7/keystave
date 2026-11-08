@@ -208,7 +208,67 @@ export async function callIpcResult(
   const isLightweightViewportOrThemeCmd =
     command === "set_visual_theme" ||
     command === "set_viewport_dimension" ||
-    command === "set_camera_orbit";
+    command === "set_camera_orbit" ||
+    command === "wgpu_update_viewport_state";
+
+  const knownRevisions =
+    command !== "snapshot_state" && wb.SNAP && wb.lastSyncedRevisions
+      ? { ...wb.lastSyncedRevisions }
+      : undefined;
+
+  const isSlimSnapshotResponse = (raw: unknown): raw is Record<string, unknown> =>
+    Boolean(
+      raw &&
+        typeof raw === "object" &&
+        (raw as { snapshot_omitted?: unknown }).snapshot_omitted === true,
+    );
+
+  const applySlimSnapshot = (slim: Record<string, unknown>): RuntimeSnapshot => {
+    if (!wb.SNAP) {
+      return wb.SNAP as unknown as RuntimeSnapshot;
+    }
+    if (slim.latest_frame && typeof slim.latest_frame === "object") {
+      wb.SNAP.latest_frame = slim.latest_frame as RuntimeSnapshot["latest_frame"];
+    }
+    if (slim.revisions && typeof slim.revisions === "object") {
+      const rev = slim.revisions as WorkbenchRevisions;
+      wb.SNAP.revisions = { ...rev };
+      wb.lastSyncedRevisions = { ...rev };
+    }
+    if (typeof slim.active_dimension === "string") {
+      wb.SNAP.active_dimension = slim.active_dimension as RuntimeSnapshot["active_dimension"];
+    }
+    if (typeof slim.active_theme_id === "string") {
+      wb.SNAP.active_theme_id = slim.active_theme_id;
+    }
+    let uiFieldChanged = false;
+    if ("scrubber_timestamp" in slim) {
+      const nextTs =
+        typeof slim.scrubber_timestamp === "string" ? slim.scrubber_timestamp : null;
+      if ((wb.SNAP.scrubber_timestamp ?? null) !== nextTs) {
+        uiFieldChanged = true;
+      }
+      wb.SNAP.scrubber_timestamp = nextTs;
+    }
+    if ("highlighted_entity" in slim) {
+      const nextEntity =
+        typeof slim.highlighted_entity === "string" ? slim.highlighted_entity : null;
+      if ((wb.SNAP.highlighted_entity ?? null) !== nextEntity) {
+        uiFieldChanged = true;
+      }
+      wb.SNAP.highlighted_entity = nextEntity;
+    }
+    if (
+      uiFieldChanged ||
+      command === "set_scrubber_timestamp" ||
+      command === "highlight_entity_thread"
+    ) {
+      lastSyncedSnapshotDigest = computeSnapshotUiDigest(wb.SNAP);
+      hudStore.getState().setSnapshot(wb.SNAP);
+      hooks.onSnapshotApplied(wb.SNAP, command);
+    }
+    return wb.SNAP;
+  };
 
   const unwrapSnapshot = (raw: unknown): RuntimeSnapshot => {
     if (
@@ -262,7 +322,17 @@ export async function callIpcResult(
 
   const tauriInvoke = getTauriInvoke();
   if (tauriInvoke) {
-    const rawData = await tauriInvoke("dispatch_ipc", { command, payload });
+    const invokeArgs = knownRevisions
+      ? { command, payload, knownRevisions }
+      : { command, payload };
+    const rawData = await tauriInvoke("dispatch_ipc", invokeArgs);
+    if (isSlimSnapshotResponse(rawData)) {
+      return {
+        snapshot: applySlimSnapshot(rawData),
+        error: ipcErrorOf(rawData),
+        result: ipcValueOf(rawData),
+      };
+    }
     const data = unwrapSnapshot(rawData);
     return { snapshot: applyReceivedSnapshot(data), error: ipcErrorOf(rawData), result: ipcValueOf(rawData) };
   }
@@ -270,9 +340,18 @@ export async function callIpcResult(
   const res = await fetch("/api/ipc", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ command, payload }),
+    body: JSON.stringify(
+      knownRevisions ? { command, payload, knownRevisions } : { command, payload },
+    ),
   });
   const rawData = await res.json();
+  if (isSlimSnapshotResponse(rawData)) {
+    return {
+      snapshot: applySlimSnapshot(rawData),
+      error: ipcErrorOf(rawData),
+      result: ipcValueOf(rawData),
+    };
+  }
   const data = unwrapSnapshot(rawData);
   return { snapshot: applyReceivedSnapshot(data), error: ipcErrorOf(rawData), result: ipcValueOf(rawData) };
 }

@@ -395,13 +395,17 @@ impl WorkbenchController {
             self.revisions.scene += 1;
         }
         self.view.camera.set_dimension(dimension);
-        Ok(self.view.step(&self.current_scene, 1.0 / 120.0))
+        let frame = self.view.step(&self.current_scene, 1.0 / 120.0);
+        self.last_frame = frame.clone();
+        Ok(frame)
     }
 
     /// IPC 1B: `set_camera_orbit({ yaw: f32, pitch: f32 })`
     pub fn set_camera_orbit(&mut self, yaw: f32, pitch: f32) -> Result<FrameTelemetry> {
         self.view.camera.set_orbit(yaw, pitch);
-        Ok(self.view.step(&self.current_scene, 1.0 / 120.0))
+        let frame = self.view.step(&self.current_scene, 1.0 / 120.0);
+        self.last_frame = frame.clone();
+        Ok(frame)
     }
 
     /// IPC 2: `set_scrubber_timestamp({ timestamp: string | null })`
@@ -410,7 +414,9 @@ impl WorkbenchController {
             self.revisions.scene += 1;
         }
         self.view.set_scrubber_timestamp(timestamp);
-        Ok(self.view.step(&self.current_scene, 0.0))
+        let frame = self.view.step(&self.current_scene, 0.0);
+        self.last_frame = frame.clone();
+        Ok(frame)
     }
 
     /// IPC 3: `highlight_entity_thread({ entity_name: string | null })`
@@ -422,7 +428,9 @@ impl WorkbenchController {
             self.revisions.scene += 1;
         }
         self.view.set_highlighted_entity(entity_name);
-        Ok(self.view.step(&self.current_scene, 0.0))
+        let frame = self.view.step(&self.current_scene, 0.0);
+        self.last_frame = frame.clone();
+        Ok(frame)
     }
 
     /// IPC 4: `set_visual_theme({ theme_id: string })`
@@ -442,6 +450,7 @@ impl WorkbenchController {
         let theme_name = theme.name.clone();
         let uniform_apply_micros = self.view.apply_theme(theme);
         let frame = self.view.step(&self.current_scene, 0.0);
+        self.last_frame = frame.clone();
         let total_frame_micros = start.elapsed().as_micros();
         if self.view.theme.id != previous_theme_id {
             Vault::write_default_theme_to_root(&self.primary_root, &self.view.theme.id)
@@ -739,6 +748,53 @@ impl WorkbenchController {
             result,
             snapshot: self.snapshot_state()?,
         })
+    }
+
+    /// Variant of [`Self::agent_tool_call`] that omits building the full `WorkbenchHudSnapshot`
+    /// when a read-only tool is invoked and the caller's `known_revisions` already match `self.revisions`.
+    pub fn agent_tool_call_with_known_revisions(
+        &mut self,
+        tool: &str,
+        args: Value,
+        known_revisions: Option<WorkbenchRevisions>,
+    ) -> Result<Value> {
+        let is_write_tool = matches!(
+            tool,
+            "keystave_invalidate" | "keystave_upsert" | "keystave_edit_document"
+        );
+        if !is_write_tool && known_revisions == Some(self.revisions) {
+            let result = match tool {
+                "keystave_recall" | "keystave_overview" => {
+                    dispatch_tool_call_with_channel(&mut self.vault, tool, args, AGENT_CHANNEL)?
+                }
+                "keystave_read_document" => self.agent_read_document(&args)?,
+                other => bail!("unknown assistant tool: {other}"),
+            };
+            return Ok(serde_json::json!({
+                "snapshot_omitted": true,
+                "revisions": self.revisions,
+                "result": result,
+            }));
+        }
+        let outcome = self.agent_tool_call(tool, args)?;
+        Ok(serde_json::to_value(outcome)?)
+    }
+
+    /// O(1) slim delta payload for view/camera/theme/scrubber/highlight commands (`snapshot_omitted: true`).
+    pub fn slim_view_snapshot(&self) -> Value {
+        serde_json::json!({
+            "snapshot_omitted": true,
+            "revisions": self.revisions,
+            "latest_frame": self.last_frame,
+            "active_dimension": self.view.camera.active_dimension,
+            "active_theme_id": self.view.theme.id,
+            "scrubber_timestamp": self.view.scrubber_timestamp,
+            "highlighted_entity": self.view.highlighted_entity,
+        })
+    }
+
+    pub fn revisions(&self) -> WorkbenchRevisions {
+        self.revisions
     }
 
     fn agent_read_document(&self, args: &Value) -> Result<Value> {

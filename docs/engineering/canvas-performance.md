@@ -193,8 +193,8 @@ flowchart TB
 - **Host**: `WorkbenchController` keeps `revisions { scene, files, mutations, config, tray }`, bumped by every write, external sync, undo and project switch. New O(1) command `snapshot_revisions`.
 - **Polling**: the 2-second poll calls `snapshot_revisions` and fetches `snapshot_state` only on change. External edits already arrive through `VaultWatcher` ([PIT-38](pitfalls-playbook.md)), so the poll path **no longer runs `vault.sync_all()`**; a low-frequency (30s) safety sync remains.
 - **Digest**: `computeSnapshotUiDigest` compares revisions instead of joining every node's content.
-- **`dispatch_ipc` replies** carry the full snapshot only when revisions changed (P2; a `snapshot_omitted: true` flag keeps callers compatible).
-- **Content on demand (P2, optional)**: `scene.nodes[].content` becomes a clipped summary and full text is fetched when a card expands or a document opens. This touches HUD search and sidebar data and is assessed separately.
+- **`dispatch_ipc` replies** carry the full snapshot only when revisions changed (P2; a `snapshot_omitted: true` flag when `knownRevisions` matches keeps callers compatible, and commands that already build a `WorkbenchHudSnapshot` reuse it instead of calling `snapshot_state` twice).
+- **Content on demand (P2, assessed — not built)**: across `stress-10k`, `scene.nodes[].content` averages ~120 bytes (~1.2 MB total, ~17% of the snapshot JSON) and is read synchronously by `cardPass.ts` / `nodeCards2d.ts`, `detailCardRenderer.ts`, `searchModal.ts`, `riskRadarPlugin.ts` (`@source` citation checks), `vaultGraphIndex.ts`, and `piAgentContext.ts`. Once `snapshot_revisions` polling (`T1.9`) and `snapshot_omitted: true` deltas (`T2.8`) are active, full snapshots cross IPC only on actual vault writes, undo, or project/branch switches, so `content` stays inline in `SceneLayout`.
 
 ### 5.9 Main-thread protection (P3, optional)
 

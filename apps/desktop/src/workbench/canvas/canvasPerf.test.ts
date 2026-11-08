@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   areRevisionsEqual,
+  callIpcResult,
   computeSnapshotUiDigest,
   pollSnapshotIfChanged,
 } from "../core/ipc.ts";
@@ -2185,6 +2186,83 @@ describe("Morph and theme transitions through FBOs (T2.7)", () => {
     }
   });
 });
+
+describe("Slimmer host snapshots (T2.8)", () => {
+  it("passes knownRevisions to dispatch_ipc and patches wb.SNAP in place when snapshot_omitted is true", async () => {
+    const rev1 = { scene: 7, files: 3, mutations: 2, config: 1, tray: 1 };
+    const sceneRef = { nodes: [{ id: "#f-101", content: "Existing node" }], edges: [] };
+    setHeadlessTestSnapshot({
+      revisions: rev1,
+      active_project_id: "proj-1",
+      active_dimension: "2d",
+      active_theme_id: "obsidian-studio",
+      active_branch_id: "main",
+      show_what_if_overlay: true,
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      active_file_path: "cases/c1.md",
+      active_file_content: "# Title",
+      vault_files: [],
+      scene: sceneRef,
+    } as never);
+    wb.lastSyncedRevisions = { ...rev1 };
+
+    const g = globalThis as Record<string, unknown>;
+    const prevWindow = g.window;
+    const invokeCalls: Array<{ cmd: string; args?: Record<string, unknown> }> = [];
+    g.window = {
+      __TAURI_INTERNALS__: {
+        invoke: async (cmd: string, args?: Record<string, unknown>) => {
+          invokeCalls.push({ cmd, args });
+          if (args?.command === "agent_tool_call") {
+            return {
+              snapshot_omitted: true,
+              revisions: rev1,
+              result: { recalled_nodes: 4 },
+            };
+          }
+          if (args?.command === "set_scrubber_timestamp") {
+            return {
+              snapshot_omitted: true,
+              revisions: rev1,
+              scrubber_timestamp: "2026-04-01",
+              highlighted_entity: "Atlas",
+            };
+          }
+          return wb.SNAP;
+        },
+      },
+    };
+
+    try {
+      const toolOut = await callIpcResult("agent_tool_call", {
+        tool: "keystave_recall",
+        arguments: { query: "Atlas" },
+      });
+      assert.equal(invokeCalls.length, 1);
+      assert.deepEqual(invokeCalls[0].args?.knownRevisions, rev1);
+      assert.deepEqual(toolOut.result, { recalled_nodes: 4 });
+      assert.equal(toolOut.snapshot.scene, sceneRef, "scene reference must remain untouched");
+
+      const scrubOut = await callIpcResult("set_scrubber_timestamp", {
+        timestamp: "2026-04-01",
+      });
+      assert.equal(invokeCalls.length, 2);
+      assert.deepEqual(invokeCalls[1].args?.knownRevisions, rev1);
+      assert.equal(scrubOut.snapshot.scrubber_timestamp, "2026-04-01");
+      assert.equal(scrubOut.snapshot.highlighted_entity, "Atlas");
+      assert.equal(scrubOut.snapshot.scene, sceneRef, "scene reference must remain untouched");
+    } finally {
+      if (prevWindow === undefined) {
+        delete g.window;
+      } else {
+        g.window = prevWindow;
+      }
+      setHeadlessTestSnapshot(null);
+    }
+  });
+});
+
 
 
 

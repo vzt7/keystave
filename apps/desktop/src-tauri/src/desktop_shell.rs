@@ -170,13 +170,15 @@ fn apply_dev_url(_context: &mut tauri::Context, dev_url: &str) -> anyhow::Result
 }
 
 /// Front-end IPC entry point: runs a workbench command, applies its shell side effects and
-/// returns the refreshed HUD snapshot (the contract `callIpc` in `browserEntry.ts` expects).
+/// returns the refreshed HUD snapshot (the contract `callIpc` in `browserEntry.ts` expects),
+/// or an `O(1)` slim payload (`"snapshot_omitted": true`) when `known_revisions` matches.
 #[tauri::command]
 async fn dispatch_ipc<R: Runtime>(
     app: AppHandle<R>,
     state: State<'_, ShellState>,
     command: String,
     payload: Option<Value>,
+    known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
 ) -> Result<Value, String> {
     let bridge = Arc::clone(&state.bridge);
     let payload = payload.unwrap_or_else(|| json!({}));
@@ -191,18 +193,23 @@ async fn dispatch_ipc<R: Runtime>(
         // Like the former `/api/ipc` route, a failed command still answers with the current
         // snapshot so the HUD re-syncs; the failure is logged host-side and sent along as
         // `{ snapshot, error }` for callers that report it (`callIpcResult`).
-        let (answer, error) = match bridge.dispatch_ipc_command(&cmd, args) {
-            Ok(value) => (Some(value), None),
-            Err(err) => {
-                eprintln!("[keystave] ipc command '{cmd}' failed: {err:#}");
-                (None, Some(format!("{err:#}")))
+        let (answer, error) =
+            match bridge.dispatch_ipc_command_with_revisions(&cmd, args, known_revisions) {
+                Ok(value) => (Some(value), None),
+                Err(err) => {
+                    eprintln!("[keystave] ipc command '{cmd}' failed: {err:#}");
+                    (None, Some(format!("{err:#}")))
+                }
+            };
+        let snapshot = match answer.as_ref() {
+            Some(val) if val.get("snapshot_omitted") == Some(&Value::Bool(true)) => Ok(val.clone()),
+            Some(val) if val.get("scene").is_some() && val.get("revisions").is_some() => {
+                Ok(val.clone())
             }
+            Some(val) if val.get("snapshot").is_some() => Ok(val["snapshot"].clone()),
+            _ => bridge.dispatch_ipc_command("snapshot_state", json!({})),
         };
-        (
-            bridge.dispatch_ipc_command("snapshot_state", json!({})),
-            answer,
-            error,
-        )
+        (snapshot, answer, error)
     })
     .await
     .map_err(|e| e.to_string())?;
@@ -240,11 +247,14 @@ async fn snapshot_revisions(state: State<'_, ShellState>) -> Result<Value, Strin
         .map_err(|e| format!("{e:#}"))
 }
 
-/// What `dispatch_ipc` answers: the fresh snapshot alone, or `{ snapshot, result?, error? }`.
-/// `result` is the command's own answer when it returns one next to a snapshot
-/// (`agent_tool_call` → `AgentToolOutcome::result`, `dispatch_builtin_mcp_rpc` →
+/// What `dispatch_ipc` answers: the fresh snapshot alone, `{ snapshot_omitted: true, ... }`, or
+/// `{ snapshot, result?, error? }`. `result` is the command's own answer when it returns one next
+/// to a snapshot (`agent_tool_call` → `AgentToolOutcome::result`, `dispatch_builtin_mcp_rpc` →
 /// `BuiltinMcpDispatchResult::rpc_response`); `callIpcResult` reads it back.
 fn ipc_reply(snapshot: Value, answer: Option<&Value>, error: Option<String>) -> Value {
+    if snapshot.get("snapshot_omitted") == Some(&Value::Bool(true)) && error.is_none() {
+        return snapshot;
+    }
     let result = answer
         .and_then(Value::as_object)
         .filter(|fields| fields.contains_key("snapshot"))
@@ -811,6 +821,50 @@ mod tests {
         let plain = call("snapshot_state", json!({}));
         assert!(plain.get("system_tray").is_some(), "{plain}");
         assert!(plain.get("result").is_none(), "{plain}");
+
+        // T2.8: when `knownRevisions` matches `plain.revisions`, view-only commands and read-only
+        // assistant tools answer `{ snapshot_omitted: true, revisions, ... }` without building a
+        // full `WorkbenchHudSnapshot`.
+        let known_revisions = plain["revisions"].clone();
+        let call_with_rev = |command: &str, payload: Value, rev: Value| {
+            get_ipc_response(
+                &main,
+                invoke(
+                    "dispatch_ipc",
+                    json!({ "command": command, "payload": payload, "knownRevisions": rev }),
+                ),
+            )
+            .expect("dispatch_ipc with knownRevisions")
+            .deserialize::<Value>()
+            .expect("json")
+        };
+
+        let slim_view = call_with_rev(
+            "set_scrubber_timestamp",
+            json!({ "timestamp": "2026-04-01" }),
+            known_revisions.clone(),
+        );
+        assert_eq!(slim_view["snapshot_omitted"], true, "{slim_view}");
+        assert_eq!(slim_view["scrubber_timestamp"], "2026-04-01");
+        assert!(slim_view.get("scene").is_none(), "{slim_view}");
+
+        let slim_tool = call_with_rev(
+            "agent_tool_call",
+            json!({ "tool": "keystave_overview", "arguments": {} }),
+            slim_view["revisions"].clone(),
+        );
+        assert_eq!(slim_tool["snapshot_omitted"], true, "{slim_tool}");
+        assert!(slim_tool["result"].is_object(), "{slim_tool}");
+        assert!(slim_tool.get("snapshot").is_none(), "{slim_tool}");
+
+        let stale_rev = json!({ "scene": 0, "files": 0, "mutations": 0, "config": 0, "tray": 0 });
+        let full_view = call_with_rev(
+            "set_scrubber_timestamp",
+            json!({ "timestamp": null }),
+            stale_rev,
+        );
+        assert!(full_view.get("scene").is_some(), "{full_view}");
+        assert!(full_view.get("snapshot_omitted").is_none(), "{full_view}");
 
         let failed = call("agent_tool_call", json!({}));
         assert!(

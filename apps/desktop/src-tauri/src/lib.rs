@@ -43,12 +43,32 @@ impl TauriHostBridge {
         })
     }
 
-    /// Dispatches any of the 7 Tauri v2 IPC commands defined in `docs/gui-workbench.md` Section 5.
+    /// Dispatches any of the Tauri v2 IPC commands defined in `docs/architecture/protocols-and-ipc.md`.
     pub fn dispatch_ipc_command(&self, command: &str, payload: Value) -> Result<Value> {
+        self.dispatch_ipc_command_with_revisions(command, payload, None)
+    }
+
+    /// Dispatches an IPC command, optionally taking the HUD's last synced `WorkbenchRevisions`.
+    /// When `known_revisions` matches `wb.revisions()` before a view-only command or read-only
+    /// `agent_tool_call`, returns an `O(1)` slim payload (`"snapshot_omitted": true`) instead of
+    /// building or serialising a full `WorkbenchHudSnapshot`.
+    pub fn dispatch_ipc_command_with_revisions(
+        &self,
+        command: &str,
+        payload: Value,
+        known_revisions: Option<keystave_renderer::WorkbenchRevisions>,
+    ) -> Result<Value> {
         let mut wb = self
             .controller
             .lock()
             .map_err(|_| anyhow::anyhow!("WorkbenchController mutex poisoned"))?;
+        let known_revisions = known_revisions.or_else(|| {
+            payload
+                .get("_known_revisions")
+                .and_then(|v| serde_json::from_value(v.clone()).ok())
+        });
+        let before_revisions = wb.revisions();
+        let can_omit = known_revisions.is_some_and(|known| known == before_revisions);
 
         match command {
             "set_viewport_dimension" => {
@@ -63,6 +83,9 @@ impl TauriHostBridge {
                     other => bail!("Unsupported viewport dimension: {other}"),
                 };
                 let frame = wb.set_viewport_dimension(dim)?;
+                if can_omit {
+                    return Ok(wb.slim_view_snapshot());
+                }
                 Ok(serde_json::to_value(frame)?)
             }
             "set_camera_orbit" => {
@@ -72,6 +95,9 @@ impl TauriHostBridge {
                     .and_then(|v| v.as_f64())
                     .unwrap_or(0.72) as f32;
                 let frame = wb.set_camera_orbit(yaw, pitch)?;
+                if can_omit {
+                    return Ok(wb.slim_view_snapshot());
+                }
                 Ok(serde_json::to_value(frame)?)
             }
             "set_scrubber_timestamp" => {
@@ -80,6 +106,9 @@ impl TauriHostBridge {
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string());
                 let frame = wb.set_scrubber_timestamp(ts)?;
+                if can_omit {
+                    return Ok(wb.slim_view_snapshot());
+                }
                 Ok(serde_json::to_value(frame)?)
             }
             "highlight_entity_thread" => {
@@ -88,6 +117,9 @@ impl TauriHostBridge {
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string());
                 let frame = wb.highlight_entity_thread(entity)?;
+                if can_omit {
+                    return Ok(wb.slim_view_snapshot());
+                }
                 Ok(serde_json::to_value(frame)?)
             }
             "set_visual_theme" => {
@@ -96,6 +128,9 @@ impl TauriHostBridge {
                     .and_then(|v| v.as_str())
                     .context("Missing 'theme_id' string")?;
                 let res = wb.set_visual_theme(theme_id)?;
+                if can_omit {
+                    return Ok(wb.slim_view_snapshot());
+                }
                 Ok(serde_json::to_value(res)?)
             }
             "save_canvas_theme" => {
@@ -473,6 +508,9 @@ impl TauriHostBridge {
                 if let Some(theme) = payload.get("theme").and_then(|v| v.as_str()) {
                     let _ = wb.set_visual_theme(theme);
                 }
+                if can_omit {
+                    return Ok(wb.slim_view_snapshot());
+                }
                 Ok(json!({
                     "ok": true,
                     "active_theme_id": wb.view.theme.id,
@@ -558,8 +596,16 @@ impl TauriHostBridge {
                     .get("arguments")
                     .cloned()
                     .unwrap_or_else(|| json!({}));
-                let res = wb.agent_tool_call(tool, arguments)?;
-                Ok(serde_json::to_value(res)?)
+                let res = wb.agent_tool_call_with_known_revisions(
+                    tool,
+                    arguments,
+                    if can_omit {
+                        Some(before_revisions)
+                    } else {
+                        None
+                    },
+                )?;
+                Ok(res)
             }
             "dispatch_builtin_mcp_rpc" => {
                 let agent_name = payload

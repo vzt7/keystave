@@ -577,8 +577,16 @@ impl TauriHostBridge {
                 let snap = wb.snapshot_state()?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "snapshot_revisions" => {
+                let rev = wb.snapshot_revisions()?;
+                Ok(serde_json::to_value(rev)?)
+            }
             other => bail!("Unknown IPC command: {other}"),
         }
+    }
+
+    pub fn snapshot_revisions(&self) -> Result<Value> {
+        self.dispatch_ipc_command("snapshot_revisions", json!({}))
     }
 
     pub fn with_controller<F, R>(&self, f: F) -> Result<R>
@@ -603,7 +611,7 @@ impl TauriHostBridge {
             .controller
             .lock()
             .map_err(|_| anyhow::anyhow!("WorkbenchController mutex poisoned"))?;
-        wb.http_port = port;
+        wb.set_http_port(port);
         Ok(())
     }
 

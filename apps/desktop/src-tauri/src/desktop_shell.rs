@@ -96,6 +96,7 @@ pub fn run(bridge: Arc<TauriHostBridge>, options: ShellOptions) -> anyhow::Resul
         })
         .invoke_handler(tauri::generate_handler![
             dispatch_ipc,
+            snapshot_revisions,
             byok_proxy_stream,
             byok_proxy_cancel,
             agent_session_list,
@@ -179,6 +180,12 @@ async fn dispatch_ipc<R: Runtime>(
 ) -> Result<Value, String> {
     let bridge = Arc::clone(&state.bridge);
     let payload = payload.unwrap_or_else(|| json!({}));
+    if command == "snapshot_revisions" {
+        return tauri::async_runtime::spawn_blocking(move || bridge.snapshot_revisions())
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("{e:#}"));
+    }
     let (cmd, args) = (command.clone(), payload.clone());
     let (snapshot, answer, error) = tauri::async_runtime::spawn_blocking(move || {
         // Like the former `/api/ipc` route, a failed command still answers with the current
@@ -220,6 +227,17 @@ async fn dispatch_ipc<R: Runtime>(
     }
     let snapshot = snapshot.map_err(|e| e.to_string())?;
     Ok(ipc_reply(snapshot, answer.as_ref(), error))
+}
+
+/// Returns the tiny monotonic domain revision counters (`{ scene, files, mutations, config, tray }`)
+/// without building or serialising the full `WorkbenchHudSnapshot`.
+#[tauri::command]
+async fn snapshot_revisions(state: State<'_, ShellState>) -> Result<Value, String> {
+    let bridge = Arc::clone(&state.bridge);
+    tauri::async_runtime::spawn_blocking(move || bridge.snapshot_revisions())
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))
 }
 
 /// What `dispatch_ipc` answers: the fresh snapshot alone, or `{ snapshot, result?, error? }`.
@@ -720,6 +738,7 @@ mod tests {
             })
             .invoke_handler(tauri::generate_handler![
                 dispatch_ipc,
+                snapshot_revisions,
                 byok_proxy_stream,
                 byok_proxy_cancel,
                 agent_session_list,
@@ -821,6 +840,15 @@ mod tests {
             "unexpected snapshot: {snapshot}"
         );
         assert_eq!(snapshot["byok"]["effective_config"].get("api_key"), None);
+
+        let revisions = get_ipc_response(&main, invoke("snapshot_revisions", json!({})))
+            .expect("snapshot_revisions allowed for the main window")
+            .deserialize::<Value>()
+            .expect("json");
+        assert!(
+            revisions["scene"].as_u64().is_some_and(|n| n >= 1),
+            "unexpected revisions: {revisions}"
+        );
 
         // The relay validates its target API before touching the network.
         let err = get_ipc_response(
@@ -956,6 +984,11 @@ mod tests {
             invoke("dispatch_ipc", json!({ "command": "snapshot_state" })),
         );
         assert!(denied.is_err(), "non-main window must be denied by the ACL");
+        let denied_rev = get_ipc_response(&other, invoke("snapshot_revisions", json!({})));
+        assert!(
+            denied_rev.is_err(),
+            "non-main window must be denied snapshot_revisions by the ACL"
+        );
 
         let main = WebviewWindowBuilder::new(&app, MAIN_WINDOW_LABEL, Default::default())
             .build()

@@ -219,6 +219,27 @@ pub struct AgentToolOutcome {
     pub snapshot: WorkbenchHudSnapshot,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkbenchRevisions {
+    pub scene: u64,
+    pub files: u64,
+    pub mutations: u64,
+    pub config: u64,
+    pub tray: u64,
+}
+
+impl Default for WorkbenchRevisions {
+    fn default() -> Self {
+        Self {
+            scene: 1,
+            files: 1,
+            mutations: 1,
+            config: 1,
+            tray: 1,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkbenchHudSnapshot {
     pub active_project_id: String,
@@ -244,7 +265,12 @@ pub struct WorkbenchHudSnapshot {
     pub agent_permission: String,
     /// What external agents may change over MCP (`[mcp] permission`, `MCP_PERMISSION_LEVELS`).
     pub mcp_permission: String,
+    /// Monotonic domain revisions (`snapshot_revisions` polls these before fetching the full snapshot).
+    #[serde(default)]
+    pub revisions: WorkbenchRevisions,
 }
+
+const SAFETY_SYNC_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// High-level Workbench Controller bridging `keystave_core::Vault` and the host-side canvas state
 /// ([`SceneView`]). Powers the Tauri v2 IPC commands (`apps/desktop/src-tauri`); the canvas itself
@@ -275,6 +301,8 @@ pub struct WorkbenchController {
     /// Canvas themes from the primary root's `.keystave/themes/`, shared by every project.
     pub canvas_themes: CanvasThemeCatalog,
     canvas_themes_signature: String,
+    pub revisions: WorkbenchRevisions,
+    last_safety_sync: Instant,
 }
 
 impl WorkbenchController {
@@ -322,6 +350,8 @@ impl WorkbenchController {
             last_frame,
             canvas_themes,
             canvas_themes_signature,
+            revisions: WorkbenchRevisions::default(),
+            last_safety_sync: Instant::now(),
         })
     }
 
@@ -333,6 +363,8 @@ impl WorkbenchController {
             return false;
         }
         self.load_canvas_themes(signature);
+        self.revisions.config += 1;
+        self.revisions.scene += 1;
         true
     }
 
@@ -340,6 +372,8 @@ impl WorkbenchController {
     /// within the same second, or the last file deleted).
     fn reload_canvas_themes(&mut self) {
         self.load_canvas_themes(themes_dir_signature(&self.primary_root));
+        self.revisions.config += 1;
+        self.revisions.scene += 1;
     }
 
     fn load_canvas_themes(&mut self, signature: String) {
@@ -357,6 +391,9 @@ impl WorkbenchController {
         &mut self,
         dimension: ViewportDimension,
     ) -> Result<FrameTelemetry> {
+        if self.view.camera.active_dimension != dimension {
+            self.revisions.scene += 1;
+        }
         self.view.camera.set_dimension(dimension);
         Ok(self.view.step(&self.current_scene, 1.0 / 120.0))
     }
@@ -369,6 +406,9 @@ impl WorkbenchController {
 
     /// IPC 2: `set_scrubber_timestamp({ timestamp: string | null })`
     pub fn set_scrubber_timestamp(&mut self, timestamp: Option<String>) -> Result<FrameTelemetry> {
+        if self.view.scrubber_timestamp != timestamp {
+            self.revisions.scene += 1;
+        }
         self.view.set_scrubber_timestamp(timestamp);
         Ok(self.view.step(&self.current_scene, 0.0))
     }
@@ -378,6 +418,9 @@ impl WorkbenchController {
         &mut self,
         entity_name: Option<String>,
     ) -> Result<FrameTelemetry> {
+        if self.view.highlighted_entity != entity_name {
+            self.revisions.scene += 1;
+        }
         self.view.set_highlighted_entity(entity_name);
         Ok(self.view.step(&self.current_scene, 0.0))
     }
@@ -404,6 +447,8 @@ impl WorkbenchController {
             Vault::write_default_theme_to_root(&self.primary_root, &self.view.theme.id)
                 .context("store the theme choice as [vault] default_theme")?;
         }
+        self.revisions.config += 1;
+        self.revisions.scene += 1;
         Ok(ThemeSwitchTelemetry {
             theme_id: self.view.theme.id.clone(),
             theme_name,
@@ -474,6 +519,7 @@ impl WorkbenchController {
         self.active_branch_id = branch_id;
         self.show_what_if_overlay = show_what_if_overlay;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.revisions.scene += 1;
         Ok(self.view.step(&self.current_scene, 0.0))
     }
 
@@ -522,6 +568,9 @@ impl WorkbenchController {
 
         self.active_file_path = upsert.file_path.clone();
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
         if let Some(last_id) = upsert.upserted_node_ids.last() {
             if let Some(node) = self
                 .current_scene
@@ -548,6 +597,9 @@ impl WorkbenchController {
         let undo = self.vault.undo_mutation(mutation_id.as_deref())?;
         self.show_what_if_overlay = true;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
         let frame = self.view.step(&self.current_scene, 1.0 / 120.0);
         Ok(UndoRefreshResult {
             undo,
@@ -560,6 +612,7 @@ impl WorkbenchController {
     pub fn open_markdown_file(&mut self, rel_path: &str) -> Result<WorkbenchHudSnapshot> {
         validate_safe_rel_path(rel_path)?;
         self.active_file_path = rel_path.to_string();
+        self.revisions.files += 1;
         self.snapshot_state()
     }
 
@@ -600,6 +653,9 @@ impl WorkbenchController {
         self.active_file_path = rel_path.to_string();
         self.vault.sync_file(&abs_path)?;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
         self.snapshot_state()
     }
 
@@ -609,6 +665,7 @@ impl WorkbenchController {
         Vault::write_agent_permission_to_root(&self.primary_root, level)?;
         self.agent_permission =
             Vault::read_agent_permission_from_root(&self.primary_root).to_string();
+        self.revisions.config += 1;
         self.snapshot_state()
     }
 
@@ -617,6 +674,8 @@ impl WorkbenchController {
     pub fn set_mcp_permission(&mut self, level: &str) -> Result<WorkbenchHudSnapshot> {
         Vault::write_mcp_permission_to_root(&self.primary_root, level)?;
         self.mcp_permission = Vault::read_mcp_permission_from_root(&self.primary_root).to_string();
+        self.revisions.config += 1;
+        self.revisions.tray += 1;
         self.snapshot_state()
     }
 
@@ -630,6 +689,10 @@ impl WorkbenchController {
     /// invalidation stays inside the branch.
     pub fn agent_tool_call(&mut self, tool: &str, args: Value) -> Result<AgentToolOutcome> {
         let on_what_if = self.active_branch_id != "main" && !self.active_branch_id.is_empty();
+        let is_write_tool = matches!(
+            tool,
+            "keystave_invalidate" | "keystave_upsert" | "keystave_edit_document"
+        );
         let result = match tool {
             "keystave_recall" | "keystave_overview" => {
                 dispatch_tool_call_with_channel(&mut self.vault, tool, args, AGENT_CHANNEL)?
@@ -666,7 +729,12 @@ impl WorkbenchController {
             }
             other => bail!("unknown assistant tool: {other}"),
         };
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        if is_write_tool {
+            self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+            self.revisions.scene += 1;
+            self.revisions.files += 1;
+            self.revisions.mutations += 1;
+        }
         Ok(AgentToolOutcome {
             result,
             snapshot: self.snapshot_state()?,
@@ -851,6 +919,7 @@ impl WorkbenchController {
             &self.tray_icon_status_mode,
             self.tray_menu_show_status,
         );
+        self.bump_all_revisions();
         self.snapshot_state()
     }
 
@@ -993,6 +1062,9 @@ impl WorkbenchController {
 
         let _ = self.vault.sync_file(&abs_path);
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
         self.snapshot_state()
     }
 
@@ -1088,6 +1160,9 @@ impl WorkbenchController {
         self.active_branch_id = branch_id;
         self.show_what_if_overlay = true;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
         self.snapshot_state()
     }
 
@@ -1122,6 +1197,9 @@ impl WorkbenchController {
         self.active_branch_id = "main".to_string();
         self.show_what_if_overlay = true;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
         self.snapshot_state()
     }
 
@@ -1137,6 +1215,9 @@ impl WorkbenchController {
             self.active_branch_id = "main".to_string();
         }
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
         self.snapshot_state()
     }
 
@@ -1245,6 +1326,9 @@ impl WorkbenchController {
         self.active_branch_id = normalized_branch;
         self.show_what_if_overlay = true;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
         self.snapshot_state()
     }
 
@@ -1263,6 +1347,9 @@ impl WorkbenchController {
             .vault
             .delete_what_if_node(&normalized_branch, node_id)?;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
         self.snapshot_state()
     }
 
@@ -1401,6 +1488,9 @@ impl WorkbenchController {
 
         self.active_file_path = upsert.file_path;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
         if let Some(last_id) = upsert.upserted_node_ids.last() {
             if let Some(node) = self
                 .current_scene
@@ -1424,6 +1514,7 @@ impl WorkbenchController {
     pub fn sync_external_changes(&mut self, paths: &[PathBuf]) -> Result<bool> {
         let root = self.vault.root().to_path_buf();
         let indexed_dirs = ["cases", "principles"];
+        let mut touches_active_sources = false;
         let touches_active_index = paths.iter().any(|path| {
             // The file may be gone; resolve its folder, which still exists for a deletion.
             let resolved = path
@@ -1432,13 +1523,19 @@ impl WorkbenchController {
                 .zip(path.file_name())
                 .map(|(dir, name)| dir.join(name))
                 .unwrap_or_else(|| path.clone());
-            resolved
+            let first = resolved
                 .strip_prefix(&root)
                 .ok()
                 .and_then(|rel| rel.components().next())
-                .and_then(|first| first.as_os_str().to_str())
-                .is_some_and(|first| indexed_dirs.contains(&first))
+                .and_then(|first| first.as_os_str().to_str());
+            if first == Some("sources") {
+                touches_active_sources = true;
+            }
+            first.is_some_and(|f| indexed_dirs.contains(&f))
         });
+        if touches_active_sources {
+            self.revisions.files += 1;
+        }
         if !touches_active_index {
             return Ok(false);
         }
@@ -1454,6 +1551,9 @@ impl WorkbenchController {
                 .map(|f| f.rel_path.clone())
                 .unwrap_or_else(|| format!("cases/{INBOX_CASE_ID}.md"));
         }
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
         Ok(true)
     }
 
@@ -1472,6 +1572,9 @@ impl WorkbenchController {
 
         self.vault.sync_file(rel_path)?;
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
 
         let mut newly_grown_node_ids = Vec::new();
         for node in &self.current_scene.nodes {
@@ -1672,6 +1775,7 @@ impl WorkbenchController {
             }
         }
 
+        self.revisions.config += 1;
         self.snapshot_state()
     }
 
@@ -1708,9 +1812,13 @@ impl WorkbenchController {
         let next_mode = AppRuntimeMode::from_input(mode);
         let was_headless = self.runtime_mode == AppRuntimeMode::HeadlessMcp;
         self.runtime_mode = next_mode;
+        self.revisions.tray += 1;
         if was_headless && next_mode == AppRuntimeMode::Workbench {
             let _ = self.vault.sync_all();
             self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+            self.revisions.scene += 1;
+            self.revisions.files += 1;
+            self.revisions.mutations += 1;
         }
         self.snapshot_state()
     }
@@ -1728,6 +1836,7 @@ impl WorkbenchController {
     /// IPC 19D: Configures whether closing the Desktop Window (`×`) releases it into the System Tray (`headless_mcp`) instead of quitting.
     pub fn set_close_to_tray_enabled(&mut self, enabled: bool) -> Result<WorkbenchHudSnapshot> {
         self.close_to_tray_enabled = enabled;
+        self.revisions.tray += 1;
         self.snapshot_state()
     }
 
@@ -1749,6 +1858,8 @@ impl WorkbenchController {
             valid_mode,
             &meta.description,
         );
+        self.revisions.config += 1;
+        self.revisions.files += 1;
         self.snapshot_state()
     }
 
@@ -1756,6 +1867,9 @@ impl WorkbenchController {
     pub fn rebuild_active_vault_index(&mut self) -> Result<WorkbenchHudSnapshot> {
         let _ = self.vault.rebuild();
         self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
         self.snapshot_state()
     }
 
@@ -1777,6 +1891,8 @@ impl WorkbenchController {
             &self.tray_icon_status_mode,
             self.tray_menu_show_status,
         );
+        self.revisions.tray += 1;
+        self.revisions.config += 1;
         self.snapshot_state()
     }
 
@@ -1816,6 +1932,8 @@ impl WorkbenchController {
             &self.tray_icon_status_mode,
             self.tray_menu_show_status,
         );
+        self.revisions.tray += 1;
+        self.revisions.config += 1;
         self.snapshot_state()
     }
 
@@ -1873,18 +1991,35 @@ impl WorkbenchController {
                 .unwrap_or_else(|| "cases/initial-case.md".to_string());
             self.view.set_scrubber_timestamp(None);
             self.view.set_highlighted_entity(None);
+            self.bump_all_revisions();
         }
+
+        let is_write_mcp_tool = method == "tools/call"
+            && !matches!(tool_label.as_str(), "keystave_recall" | "keystave_overview");
 
         self.mcp_call_count += 1;
         self.last_mcp_tool = Some(tool_label);
         self.last_mcp_agent = Some(channel);
-        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.revisions.tray += 1;
+        if is_write_mcp_tool {
+            self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+            self.revisions.scene += 1;
+            self.revisions.files += 1;
+            self.revisions.mutations += 1;
+        }
         let snapshot = self.snapshot_state()?;
 
         Ok(BuiltinMcpDispatchResult {
             rpc_response: serde_json::to_value(resp)?,
             snapshot,
         })
+    }
+
+    pub fn set_http_port(&mut self, port: u16) {
+        if self.http_port != port {
+            self.http_port = port;
+            self.revisions.tray += 1;
+        }
     }
 
     pub fn step_frame(&mut self, dt_seconds: f32) -> Result<FrameTelemetry> {
@@ -1898,7 +2033,15 @@ impl WorkbenchController {
         Ok(frame)
     }
 
-    pub fn snapshot_state(&mut self) -> Result<WorkbenchHudSnapshot> {
+    fn bump_all_revisions(&mut self) {
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.revisions.config += 1;
+        self.revisions.tray += 1;
+    }
+
+    fn sync_external_project_and_safety(&mut self) -> Result<()> {
         self.refresh_canvas_themes();
         let (_, persisted_active_pid, _, _) = read_workspace_mcp_tray_config(&self.primary_root);
         if let Some(ext_pid) = persisted_active_pid {
@@ -1920,16 +2063,37 @@ impl WorkbenchController {
                             self.active_branch_id = "main".to_string();
                             self.view.set_scrubber_timestamp(None);
                             self.view.set_highlighted_entity(None);
+                            self.last_safety_sync = Instant::now();
+                            self.bump_all_revisions();
                         }
                     }
                 }
             }
         }
-        if let Ok((c_changed, p_changed)) = self.vault.sync_all() {
-            if c_changed > 0 || p_changed > 0 {
-                self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        // Low-frequency 30s safety sync (external edits arrive via VaultWatcher; poll path never runs sync_all every 2s).
+        if self.last_safety_sync.elapsed() >= SAFETY_SYNC_INTERVAL {
+            self.last_safety_sync = Instant::now();
+            if let Ok((c_changed, p_changed)) = self.vault.sync_all() {
+                if c_changed > 0 || p_changed > 0 {
+                    self.current_scene =
+                        self.vault.compute_layout(self.show_what_if_overlay, true)?;
+                    self.revisions.scene += 1;
+                    self.revisions.files += 1;
+                    self.revisions.mutations += 1;
+                }
             }
         }
+        Ok(())
+    }
+
+    /// Lightweight O(1) poll endpoint returning monotonic domain revisions without serializing the scene.
+    pub fn snapshot_revisions(&mut self) -> Result<WorkbenchRevisions> {
+        self.sync_external_project_and_safety()?;
+        Ok(self.revisions)
+    }
+
+    pub fn snapshot_state(&mut self) -> Result<WorkbenchHudSnapshot> {
+        self.sync_external_project_and_safety()?;
         let vault_files = list_markdown_files_in_vault(&self.vault);
         if !vault_files
             .iter()
@@ -1980,6 +2144,7 @@ impl WorkbenchController {
             canvas_theme_catalog: self.canvas_themes.clone(),
             agent_permission: self.agent_permission.clone(),
             mcp_permission: self.mcp_permission.clone(),
+            revisions: self.revisions,
         })
     }
 }

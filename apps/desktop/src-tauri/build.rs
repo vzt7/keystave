@@ -4,6 +4,7 @@ fn main() {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "dispatch_ipc",
+            "snapshot_revisions",
             "byok_proxy_stream",
             "byok_proxy_cancel",
             "agent_session_list",

@@ -30,6 +30,11 @@ export function setHeadlessTestSnapshot(
   bottomDockOpen: boolean;
 } {
   wb.SNAP = snap;
+  if (snap?.revisions) {
+    wb.lastSyncedRevisions = { ...snap.revisions };
+  } else if (snap === null) {
+    wb.lastSyncedRevisions = null;
+  }
   if (options?.clearPersistedProjectId) {
     wb.persistedProjectViewportMap.delete(options.clearPersistedProjectId);
     if (wb.lastRestoredViewportProjectId === options.clearPersistedProjectId) {

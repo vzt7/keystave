@@ -79,7 +79,16 @@ export interface RouterSectionSnapshot {
   override_global?: boolean;
 }
 
+export interface WorkbenchRevisions {
+  scene: number;
+  files: number;
+  mutations: number;
+  config: number;
+  tray: number;
+}
+
 export interface RuntimeSnapshot {
+  revisions?: WorkbenchRevisions;
   active_project_id: string;
   projects: ProjectSummary[];
   active_dimension: "2d" | "2.5d" | "3d";

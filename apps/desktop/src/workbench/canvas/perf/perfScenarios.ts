@@ -1,7 +1,7 @@
 // Automated canvas benchmark scenario runner (`window.__ksPerf`).
 // Drives camera, hover, selection, layout/theme switches and polling for S1..S12.
 
-import { callIpc } from "../../core/ipc.ts";
+import { callIpc, pollSnapshotIfChanged } from "../../core/ipc.ts";
 import { wb } from "../../core/state.ts";
 import type { LayoutAlgorithmId } from "../../core/types.ts";
 import {
@@ -283,7 +283,7 @@ export async function runPerfScenario(
       const total = options?.frames ?? 120;
       await stepFrames(total, (i) => {
         if (i === Math.floor(total * 0.5)) {
-          void callIpc("snapshot_state", {});
+          void pollSnapshotIfChanged();
         }
       });
       break;

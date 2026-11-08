@@ -2,7 +2,7 @@
 import { hooks } from "./hooks.ts";
 import { hudStore } from "./hudStore.ts";
 import { wb } from "./state.ts";
-import type { RuntimeSnapshot } from "./types.ts";
+import type { RuntimeSnapshot, WorkbenchRevisions } from "./types.ts";
 
 type TauriInvokeHook = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
 
@@ -33,10 +33,41 @@ export function isNativeTauriWindow(): boolean {
   return getTauriInvoke() !== null;
 }
 
+export function areRevisionsEqual(
+  a: WorkbenchRevisions | null | undefined,
+  b: WorkbenchRevisions | null | undefined,
+): boolean {
+  if (!a || !b) return false;
+  return (
+    a.scene === b.scene &&
+    a.files === b.files &&
+    a.mutations === b.mutations &&
+    a.config === b.config &&
+    a.tray === b.tray
+  );
+}
+
 let lastSyncedSnapshotDigest = "";
 
 export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | undefined): string {
   if (!snap) return "";
+  const r = snap.revisions;
+  if (r) {
+    return [
+      `${r.scene}:${r.files}:${r.mutations}:${r.config}:${r.tray}`,
+      `${snap.agent_permission ?? ""}:${snap.mcp_permission ?? ""}`,
+      snap.active_project_id ?? "",
+      snap.active_dimension ?? "",
+      snap.active_theme_id ?? "",
+      snap.canvas_theme_catalog?.revision ?? "",
+      snap.active_branch_id ?? "",
+      snap.show_what_if_overlay ? "1" : "0",
+      snap.scrubber_timestamp ?? "LIVE",
+      snap.highlighted_entity ?? "",
+      snap.active_file_path ?? "",
+      String((snap.active_file_content ?? "").length),
+    ].join("||");
+  }
   const projSig = (snap.projects ?? [])
     .map((p) => `${p.project_id}:${p.name}:${p.case_count}:${p.mode}`)
     .join(",");
@@ -88,6 +119,60 @@ export function computeSnapshotUiDigest(snap: Partial<RuntimeSnapshot> | null | 
   ].join("||");
 }
 
+export async function fetchSnapshotRevisions(): Promise<WorkbenchRevisions | null> {
+  if (typeof window === "undefined") {
+    return wb.SNAP?.revisions ? { ...wb.SNAP.revisions } : wb.lastSyncedRevisions;
+  }
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    try {
+      const raw = await tauriInvoke("snapshot_revisions", {});
+      if (raw && typeof raw === "object" && "scene" in raw) {
+        return raw as WorkbenchRevisions;
+      }
+    } catch {
+      const raw = await tauriInvoke("dispatch_ipc", {
+        command: "snapshot_revisions",
+        payload: {},
+      });
+      if (raw && typeof raw === "object" && "scene" in raw) {
+        return raw as WorkbenchRevisions;
+      }
+    }
+    return null;
+  }
+  const res = await fetch("/api/ipc", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ command: "snapshot_revisions", payload: {} }),
+  });
+  const raw = await res.json();
+  if (raw && typeof raw === "object" && "scene" in raw) {
+    return raw as WorkbenchRevisions;
+  }
+  return null;
+}
+
+/**
+ * Polls the host's 5-field `WorkbenchRevisions` first and only fetches `snapshot_state` when any
+ * domain revision counter changed.
+ */
+export async function pollSnapshotIfChanged(): Promise<{
+  changed: boolean;
+  snapshot: RuntimeSnapshot | null;
+}> {
+  if (!wb.SNAP || !wb.lastSyncedRevisions) {
+    const snap = await callIpc("snapshot_state", {});
+    return { changed: true, snapshot: snap };
+  }
+  const nextRevisions = await fetchSnapshotRevisions();
+  if (nextRevisions && areRevisionsEqual(wb.lastSyncedRevisions, nextRevisions)) {
+    return { changed: false, snapshot: wb.SNAP };
+  }
+  const snap = await callIpc("snapshot_state", {});
+  return { changed: true, snapshot: snap };
+}
+
 export async function callIpc(
   command: string,
   payload: Record<string, unknown> = {},
@@ -115,6 +200,9 @@ export async function callIpcResult(
   payload: Record<string, unknown> = {},
 ): Promise<{ snapshot: RuntimeSnapshot; error: string | null; result: unknown }> {
   if (typeof window === "undefined") {
+    if (wb.SNAP?.revisions) {
+      wb.lastSyncedRevisions = { ...wb.SNAP.revisions };
+    }
     return { snapshot: wb.SNAP as unknown as RuntimeSnapshot, error: null, result: null };
   }
   const isLightweightViewportOrThemeCmd =
@@ -139,6 +227,10 @@ export async function callIpcResult(
       if (data?.latest_frame) {
         wb.SNAP.latest_frame = data.latest_frame;
       }
+      if (data?.revisions) {
+        wb.SNAP.revisions = { ...data.revisions };
+        wb.lastSyncedRevisions = { ...data.revisions };
+      }
       return wb.SNAP;
     }
     const nextDigest = computeSnapshotUiDigest(data);
@@ -151,9 +243,16 @@ export async function callIpcResult(
       if (data?.latest_frame) {
         wb.SNAP.latest_frame = data.latest_frame;
       }
+      if (data?.revisions) {
+        wb.SNAP.revisions = { ...data.revisions };
+        wb.lastSyncedRevisions = { ...data.revisions };
+      }
       return wb.SNAP;
     }
     wb.SNAP = data;
+    if (data?.revisions) {
+      wb.lastSyncedRevisions = { ...data.revisions };
+    }
     lastSyncedSnapshotDigest = nextDigest;
     // Behind the digest gate, so polls that change only `latest_frame` never re-render React panels.
     hudStore.getState().setSnapshot(data);

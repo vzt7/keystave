@@ -123,7 +123,10 @@ export {
   isAiConversionReady,
   stepAiConvertConfirmPopoverState,
   computeHorizontalWheelTranslation,
+  areRevisionsEqual,
   computeSnapshotUiDigest,
+  fetchSnapshotRevisions,
+  pollSnapshotIfChanged,
   buildProjectExportPackage,
   buildProjectExportMarkdown,
   getProjectAssets,
@@ -188,5 +191,6 @@ export {
   type SettledCanvasViewportMetrics,
   type WhatIfFocusTarget,
   type RuntimeSnapshot,
+  type WorkbenchRevisions,
 } from "./browserEntry.ts";
 

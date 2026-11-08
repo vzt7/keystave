@@ -14,7 +14,7 @@ import {
   saveCanvasViewportStateToStorage,
 } from "./workbench/canvas/viewport.ts";
 import { hooks, installWorkbenchHooks } from "./workbench/core/hooks.ts";
-import { callIpc } from "./workbench/core/ipc.ts";
+import { callIpc, pollSnapshotIfChanged } from "./workbench/core/ipc.ts";
 import { wireModalBackdrops } from "./workbench/core/modals.ts";
 import { wb } from "./workbench/core/state.ts";
 import { setActiveBottomDockTab } from "./workbench/dock/bottomDock.ts";
@@ -241,7 +241,13 @@ export {
   type ProjectOverviewOpenState,
 } from "./workbench/core/hudModels.ts";
 export { I18N } from "./workbench/core/i18n.ts";
-export { computeSnapshotUiDigest, isNativeTauriWindow } from "./workbench/core/ipc.ts";
+export {
+  areRevisionsEqual,
+  computeSnapshotUiDigest,
+  fetchSnapshotRevisions,
+  isNativeTauriWindow,
+  pollSnapshotIfChanged,
+} from "./workbench/core/ipc.ts";
 export {
   type ByokProjectPolicyId,
   type ByokScopeViewId,
@@ -253,6 +259,7 @@ export {
   type SidebarTabId,
   type TerritoryPaddingMode,
   type ViewPresetId,
+  type WorkbenchRevisions,
 } from "./workbench/core/types.ts";
 export { setActiveBottomDockTab } from "./workbench/dock/bottomDock.ts";
 export { syncBottomDockTabSlider } from "./workbench/dock/dockTabSlider.ts";
@@ -553,7 +560,7 @@ function startWorkbench(): void {
   void callIpc("snapshot_state", {});
   setInterval(() => {
     if (!wb.saveDebounceTimer && !wb.timelinePlaying) {
-      void callIpc("snapshot_state", {});
+      void pollSnapshotIfChanged();
     }
   }, 2000);
 }

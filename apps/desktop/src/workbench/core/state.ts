@@ -53,12 +53,14 @@ import type {
   TerritoryPaddingMode,
   TimelineKeyframePoint,
   ViewPresetId,
+  WorkbenchRevisions,
 } from "./types.ts";
 
 export class WorkbenchState {
   currentLang: LangCode = "zh";
 
   SNAP: RuntimeSnapshot | null = null;
+  lastSyncedRevisions: WorkbenchRevisions | null = null;
   editorView: EditorView | null = null;
   isApplyingRemoteDoc = false;
   lastLoadedFullContent = "";

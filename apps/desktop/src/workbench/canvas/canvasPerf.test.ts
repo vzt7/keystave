@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import {
+  areRevisionsEqual,
+  computeSnapshotUiDigest,
+  pollSnapshotIfChanged,
+} from "../core/ipc.ts";
+import { wb } from "../core/state.ts";
 import { setHeadlessTestSnapshot } from "./headlessSnapshot.ts";
 import {
   beginFrame,
@@ -168,5 +174,69 @@ describe("Canvas performance profiler & scenarios (T0.2 / T0.3)", () => {
     setHeadlessTestSnapshot(null);
     setFrameProfilerEnabled(false);
     resetFrameProfiler();
+  });
+});
+
+describe("Revision-based snapshot polling (T1.9)", () => {
+  it("compares WorkbenchRevisions in O(1) and skips snapshot_state when revisions match", async () => {
+    const rev1 = { scene: 4, files: 2, mutations: 3, config: 1, tray: 1 };
+    const rev2 = { scene: 4, files: 2, mutations: 3, config: 1, tray: 1 };
+    const rev3 = { scene: 5, files: 2, mutations: 3, config: 1, tray: 1 };
+    assert.equal(areRevisionsEqual(rev1, rev2), true);
+    assert.equal(areRevisionsEqual(rev1, rev3), false);
+    assert.equal(areRevisionsEqual(rev1, null), false);
+
+    // Verify computeSnapshotUiDigest uses revisions without scanning scene.nodes when revisions exist
+    let nodeAccessCount = 0;
+    const lazyScene = {
+      get nodes() {
+        nodeAccessCount += 1;
+        return [];
+      },
+      edges: [],
+    };
+    const snapWithRev = {
+      revisions: rev1,
+      active_project_id: "proj-1",
+      active_dimension: "3d" as const,
+      active_theme_id: "cosmos",
+      active_branch_id: "main",
+      show_what_if_overlay: true,
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      active_file_path: "cases/c1.md",
+      active_file_content: "# Title",
+      scene: lazyScene,
+    };
+    const d1 = computeSnapshotUiDigest(snapWithRev);
+    const d2 = computeSnapshotUiDigest({ ...snapWithRev, revisions: rev2 });
+    const d3 = computeSnapshotUiDigest({ ...snapWithRev, revisions: rev3 });
+    assert.equal(d1, d2);
+    assert.notEqual(d1, d3);
+    assert.equal(nodeAccessCount, 0, "digest with revisions must not scan scene.nodes/edges");
+
+    // Verify pollSnapshotIfChanged skips snapshot_state when revisions match
+    setHeadlessTestSnapshot({
+      revisions: rev1,
+      active_project_id: "proj-1",
+      active_branch_id: "main",
+      active_theme_id: "cosmos",
+      active_file_path: "cases/c1.md",
+      vault_files: [],
+      scene: { nodes: [], edges: [] },
+    } as never);
+
+    const unchanged = await pollSnapshotIfChanged();
+    assert.equal(unchanged.changed, false);
+
+    // Mutate host revisions and verify pollSnapshotIfChanged detects the change
+    if (wb.SNAP) {
+      wb.SNAP.revisions = rev3;
+    }
+    const changed = await pollSnapshotIfChanged();
+    assert.equal(changed.changed, true);
+    assert.deepEqual(wb.lastSyncedRevisions, rev3);
+
+    setHeadlessTestSnapshot(null);
   });
 });

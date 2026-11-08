@@ -19,12 +19,14 @@ import {
   CANVAS_PASS_ORDER_2D,
   CANVAS_PASS_ORDER_3D,
   CanvasGlRuntime,
+  DEFAULT_CANVAS_RENDERER_MODE,
   getCanvasRendererMode,
   initCanvasGlRuntime,
   parseCssColorToRgb01,
   runScheduledCanvasPasses,
   setCanvasRendererMode,
 } from "./gl/glContext.ts";
+import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
 import {
   encodeCometSpriteExtra,
   evaluateGpuCometParticlePhase,
@@ -1804,7 +1806,7 @@ describe("Instanced 2D cards and territories (T2.4)", () => {
       sharedCanvasTerritoryPass2D.resetGlHandles();
       sharedCanvasGlyphPass.resetGlHandles();
       sharedCanvasEdgePass.resetGlHandles();
-      setCanvasRendererMode("canvas2d");
+      setCanvasRendererMode(DEFAULT_CANVAS_RENDERER_MODE);
     }
   });
 });
@@ -1985,7 +1987,7 @@ describe("3D captions through the atlas (T2.5)", () => {
       sharedCanvasTerritoryPass2D.resetGlHandles();
       sharedCanvasGlyphPass.resetGlHandles();
       sharedCanvasEdgePass.resetGlHandles();
-      setCanvasRendererMode("canvas2d");
+      setCanvasRendererMode(DEFAULT_CANVAS_RENDERER_MODE);
     }
   });
 });
@@ -2182,7 +2184,7 @@ describe("Morph and theme transitions through FBOs (T2.7)", () => {
       sharedCanvasTerritoryPass2D.resetGlHandles();
       sharedCanvasGlyphPass.resetGlHandles();
       sharedCanvasEdgePass.resetGlHandles();
-      setCanvasRendererMode("canvas2d");
+      setCanvasRendererMode(DEFAULT_CANVAS_RENDERER_MODE);
     }
   });
 });
@@ -2258,6 +2260,43 @@ describe("Slimmer host snapshots (T2.8)", () => {
       } else {
         g.window = prevWindow;
       }
+      setHeadlessTestSnapshot(null);
+    }
+  });
+});
+
+describe("T2.9 P2 default renderer & O(1) what-if branch token lookup", () => {
+  it("defaults to the single-context WebGL2 renderer and resolves mainline what-if tokens in O(1)", () => {
+    assert.equal(DEFAULT_CANVAS_RENDERER_MODE, "gl");
+    assert.equal(getCanvasRendererMode(), "gl");
+
+    let nodeAccessCount = 0;
+    const lazyScene = {
+      get nodes() {
+        nodeAccessCount += 1;
+        return [];
+      },
+      edges: [],
+    };
+    setHeadlessTestSnapshot({
+      active_project_id: "proj-1",
+      active_branch_id: "main",
+      active_theme_id: "cosmos",
+      overview: { branches: ["main"], what_if_details: [] },
+      scene: lazyScene,
+    } as never);
+    try {
+      nodeAccessCount = 0;
+      for (let i = 0; i < 1000; i++) {
+        const tok = getWhatIfBranchVisualToken("main");
+        assert.equal(tok.isWhatIf, false);
+      }
+      assert.equal(
+        nodeAccessCount,
+        0,
+        "getWhatIfBranchVisualToken('main') must not scan scene.nodes",
+      );
+    } finally {
       setHeadlessTestSnapshot(null);
     }
   });

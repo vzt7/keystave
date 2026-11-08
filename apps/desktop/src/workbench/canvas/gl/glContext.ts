@@ -6,7 +6,7 @@ import type { FrameTheme } from "../theme/frameTheme.ts";
 export const CANVAS_RENDERER_STORAGE_KEY = "keystave_canvas_renderer_v1";
 export type CanvasRendererMode = "gl" | "canvas2d";
 
-export const DEFAULT_CANVAS_RENDERER_MODE: CanvasRendererMode = "canvas2d";
+export const DEFAULT_CANVAS_RENDERER_MODE: CanvasRendererMode = "gl";
 
 export const CANVAS_PASS_ORDER_3D = [
   "territory_field",

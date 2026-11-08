@@ -239,9 +239,9 @@ flowchart TB
 
 | Phase | Content | Exit |
 | :--- | :--- | :--- |
-| P0 | stress projects, instrumentation, baseline report | baseline reports for 1k / 3k / 10k |
-| P1 | §5.1–§5.6 + the webview side of §5.8 | P1 targets in §3.4 |
-| P2 | §5.7 + the host side of §5.8 | P2 targets in §3.4 |
+| P0 | stress projects, instrumentation, baseline report | baseline reports for 1k / 3k / 10k ([`2026-11-07-baseline.md`](perf-reports/2026-11-07-baseline.md)) — **done** |
+| P1 | §5.1–§5.6 + the webview side of §5.8 | P1 targets in §3.4 ([`2026-11-07-p1.md`](perf-reports/2026-11-07-p1.md)) — **done** |
+| P2 | §5.7 + the host side of §5.8 | P2 targets in §3.4 ([`2026-11-08-p2.md`](perf-reports/2026-11-08-p2.md)) — **done** |
 | P3 | §5.9 (optional) | no canvas frame drops during S11 |
 
 Each task ends with the `AGENTS.md` §4 verification commands and an automatic commit (one change per commit).

@@ -171,9 +171,9 @@ Estimates are for one person. "→" lists tasks that must land first.
 - **Acceptance**: on `stress-10k`, plain interaction commands (select, switch view) round-trip in < 5ms.
 - **Estimate**: 2 days (without content on demand)
 
-### T2.9 P2 acceptance and docs → T2.1–T2.8
-- **Content**: S1–S12 on `stress-10k` and `stress-3k`, report `perf-reports/<date>-p2.md`; PIT entry for WebGL2 hard caps and uniform arrays; render pipeline and overlay notes in `spatial-workbench.md`; `canvas-themes.md` update; default switch becomes `gl`.
-- **Acceptance**: all P2 targets in spec §3.4 met.
+### T2.9 P2 acceptance and docs → T2.1–T2.8 — done ([`2026-11-08-p2.md`](perf-reports/2026-11-08-p2.md))
+- **Content**: S1–S12 on `stress-10k` and `stress-3k`, report [`perf-reports/2026-11-08-p2.md`](perf-reports/2026-11-08-p2.md); PIT entry (`[PIT-43]`) for WebGL2 hard caps, offscreen `drawImage` readbacks, and immediate-mode 2D draw calls; render pipeline and overlay notes in `spatial-workbench.md`; `canvas-themes.md` update; default switch becomes `gl` (`DEFAULT_CANVAS_RENDERER_MODE = "gl"`), plus $O(1)$ mainline fast-path and snapshot-memoized branch list in `whatIfModel.ts`.
+- **Acceptance**: all P2 targets in spec §3.4 met (`stress-10k` 3D close `3.95 ms` mean / `6.83 ms` p95, 3D overview `4.56 ms` mean / `6.23 ms` p95, 2D close `8.08 ms` mean / `15.43 ms` p95, 2D overview `8.75 ms` mean / `10.25 ms` p95, FBO morph `13.48 ms` mean / `13.94 ms` max, draw calls `5–12`).
 - **Estimate**: 1 day
 
 ---

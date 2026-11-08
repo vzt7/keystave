@@ -19,27 +19,45 @@ export function getResolvedWhatIfDetails(): WhatIfBranchDetail[] {
   ).details;
 }
 
+let cachedOrderedBranchesSnap: unknown = null;
+let cachedOrderedBranchesKey = "";
+let cachedOrderedBranchesList: string[] = [];
+const MAINLINE_VISUAL_TOKEN: WhatIfBranchVisualToken = resolveWhatIfBranchVisualToken("main");
+
 export function getOrderedWhatIfBranchIds(): string[] {
   if (!wb.SNAP) return [];
   const raw = wb.SNAP.overview?.branches ?? [];
+  const details = wb.SNAP.overview?.what_if_details ?? [];
+  const nodes = wb.SNAP.scene?.nodes ?? [];
+  const lastNodeBranch = nodes.length > 0 ? (nodes[nodes.length - 1]?.branch_id ?? "") : "";
+  const cacheKey = `${wb.SNAP.revisions?.scene ?? -1}|${raw.length}|${details.length}|${nodes.length}|${lastNodeBranch}`;
+  if (cachedOrderedBranchesSnap === wb.SNAP && cachedOrderedBranchesKey === cacheKey) {
+    return cachedOrderedBranchesList;
+  }
   const list: string[] = [];
   for (const b of raw) {
     if (b && b !== "main" && !list.includes(b)) list.push(b);
   }
-  for (const d of wb.SNAP.overview?.what_if_details ?? []) {
+  for (const d of details) {
     if (d?.branch_id && d.branch_id !== "main" && !list.includes(d.branch_id)) {
       list.push(d.branch_id);
     }
   }
-  for (const n of wb.SNAP.scene?.nodes ?? []) {
+  for (const n of nodes) {
     if (n.branch_id && n.branch_id !== "main" && !list.includes(n.branch_id)) {
       list.push(n.branch_id);
     }
   }
+  cachedOrderedBranchesSnap = wb.SNAP;
+  cachedOrderedBranchesKey = cacheKey;
+  cachedOrderedBranchesList = list;
   return list;
 }
 
 export function getWhatIfBranchVisualToken(branchId: string | undefined): WhatIfBranchVisualToken {
+  if (!branchId || branchId === "main" || branchId.trim() === "" || branchId.trim() === "main") {
+    return MAINLINE_VISUAL_TOKEN;
+  }
   return resolveWhatIfBranchVisualToken(
     branchId,
     getOrderedWhatIfBranchIds(),

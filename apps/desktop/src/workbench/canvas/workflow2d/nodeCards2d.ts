@@ -1,12 +1,9 @@
 // 2D node cards: compact rest cards that expand into the shared peek / inspect detail card.
-import { resolveChineseNodeTypeLabel } from "../../../codemirrorKeystavePlugin.ts";
-import { resolveWhatIfBranchesByPivot } from "../../../diffAndWhatIf.ts";
 import type { CanvasNodeDecoratorResult } from "../../../plugins/pluginContracts.ts";
 import type { WhatIfBranchDetail } from "../../../types.ts";
 import { wb } from "../../core/state.ts";
 import type { RuntimeSnapshot } from "../../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
-import { resolveNodeLinkedSources } from "../../editor/citationModel.ts";
 import type {
   WorldCardRelationHitBox,
   WorldCardTooltipHitBox,
@@ -16,10 +13,10 @@ import type {
 } from "../canvasTypes.ts";
 import { DETAIL_CARD_WIDTH, interpolateDetailCardHeight } from "../detailCard/detailCardLayout.ts";
 import { drawNodeDetailCardContent, resolveNodeDetailCard } from "../detailCard/detailCardRenderer.ts";
+import { orderItemsByCanvasLayerRank } from "../drawOrder.ts";
 import { drawRoundedRect, truncateTextToWidth, wrapCjkTextCached } from "../drawPrimitives.ts";
 import { hexToRgba } from "../edgeStyling.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../expandedCard.ts";
-import { computeNodeCanvasLayerRank } from "../nodeRenderModel.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import { lerpHexColor } from "../theme/themeColor.ts";
 import type { CanvasThemeTokens } from "../theme/themeTypes.ts";
@@ -41,8 +38,9 @@ export function drawWorkflowNodeCards2D(
     CARD_W,
     hasSelection,
     isNodeSelected,
-    nodeWorkflowCoords,
+    primaryWorkflowEntries,
     selectedCleanId,
+    whatIfByPivotMap,
   } = scene;
   const {
     nextPluginChipHitBoxes,
@@ -62,59 +60,27 @@ export function drawWorkflowNodeCards2D(
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
   const nextCardRelationHitBoxes: WorldCardRelationHitBox[] = [];
   const nextCardTooltipHitBoxes: WorldCardTooltipHitBox[] = [];
-  const whatIfByPivotMap = resolveWhatIfBranchesByPivot(
-    snap.overview.branches ?? [],
-    snap.overview.what_if_details,
-    snap.scene.nodes,
-  ).byPivotNodeId;
   const resolveNodeDecorators = wb.pluginHost?.createNodeDecoratorResolver() ?? (() => []);
-  const orderedWorkflowEntries = Array.from(nodeWorkflowCoords.entries())
-    .filter(
-      ([key, item]) =>
-        !(
-          item.node.branch_id === "main" &&
-          key === item.node.node_id.replace(/^#/, "") &&
-          nodeWorkflowCoords.has(`${key}::main`)
-        ),
-    )
-    .sort((a, b) => {
-      const aClean = a[1].node.node_id.replace(/^#/, "");
-      const bClean = b[1].node.node_id.replace(/^#/, "");
-      const rankA = computeNodeCanvasLayerRank({
-        isSelectable: a[1].isSelectable,
-        isOtherDoc: a[1].isOtherDoc,
-        isSelected: !a[1].isOtherDoc && isNodeSelected(aClean),
-        isFocused: !a[1].isOtherDoc && aClean === selectedCleanId,
-        isHovered: !a[1].isOtherDoc && aClean === wb.hoveredNodeId,
-        isHighlightedEntity: Boolean(
-          !a[1].isOtherDoc &&
-            wb.SNAP?.highlighted_entity &&
-            a[1].node.content.includes(wb.SNAP.highlighted_entity),
-        ),
-        inSpotlight: a[1].inSpotlight,
-        expandMix: a[1].expandMix,
-        spotMix: a[1].spotMix,
-      });
-      const rankB = computeNodeCanvasLayerRank({
-        isSelectable: b[1].isSelectable,
-        isOtherDoc: b[1].isOtherDoc,
-        isSelected: !b[1].isOtherDoc && isNodeSelected(bClean),
-        isFocused: !b[1].isOtherDoc && bClean === selectedCleanId,
-        isHovered: !b[1].isOtherDoc && bClean === wb.hoveredNodeId,
-        isHighlightedEntity: Boolean(
-          !b[1].isOtherDoc &&
-            wb.SNAP?.highlighted_entity &&
-            b[1].node.content.includes(wb.SNAP.highlighted_entity),
-        ),
-        inSpotlight: b[1].inSpotlight,
-        expandMix: b[1].expandMix,
-        spotMix: b[1].spotMix,
-      });
-      return rankA - rankB;
-    });
+  const orderedWorkflowEntries = orderItemsByCanvasLayerRank(
+    primaryWorkflowEntries,
+    ([, entry]) => {
+      const cleanId = entry.cleanId;
+      return {
+        isSelectable: entry.isSelectable,
+        isOtherDoc: entry.isOtherDoc,
+        isSelected: !entry.isOtherDoc && isNodeSelected(cleanId),
+        isFocused: !entry.isOtherDoc && cleanId === selectedCleanId,
+        isHovered: !entry.isOtherDoc && cleanId === wb.hoveredNodeId,
+        isHighlightedEntity: !entry.isOtherDoc && entry.meta.inHighlightedEntity,
+        inSpotlight: entry.inSpotlight,
+        expandMix: entry.expandMix,
+        spotMix: entry.spotMix,
+      };
+    },
+  );
 
   for (const [, item] of orderedWorkflowEntries) {
-    const cleanId = item.node.node_id.replace(/^#/, "");
+    const cleanId = item.cleanId;
     const nodeBranchToken = getWhatIfBranchVisualToken(item.node.branch_id);
     const pivotBranches =
       item.node.branch_id === "main" ? (whatIfByPivotMap.get(cleanId) ?? []) : [];
@@ -395,15 +361,11 @@ function drawRestCardContent2D(
       ? nodeBranchToken.textHex
       : opts.ink["ink.body"];
   ctx.font = `500 9.8px "JetBrains Mono", "SF Mono", "PingFang SC", monospace`;
-  const activeProjMode2d =
-    snap.projects.find((p) => p.project_id === wb.SNAP?.active_project_id)?.mode ?? "decision_os";
   const resolvedType2d =
-    wb.currentLang === "zh"
-      ? resolveChineseNodeTypeLabel(item.node.node_type, activeProjMode2d)
-      : item.node.node_type.toUpperCase();
+    wb.currentLang === "zh" ? item.meta.resolvedTypeZh : item.meta.resolvedTypeEn;
   ctx.fillText(resolvedType2d, x + 26 + idTextW, y + 16);
 
-  const dateLabel = item.node.event_time ? item.node.event_time.slice(5) : "";
+  const dateLabel = item.meta.dateLabel;
   if (dateLabel) {
     ctx.fillStyle = opts.ink["ink.muted"];
     const dw = ctx.measureText(dateLabel).width;
@@ -447,7 +409,7 @@ function drawRestCardContent2D(
   ctx.fillText(item.effectiveStatus.toUpperCase(), x + 12, y + h - 6.5);
 
   let footerRightTagX = x + w - 36;
-  const srcCount = resolveNodeLinkedSources(item.node).length;
+  const srcCount = item.meta.linkedSourceCount;
   if (srcCount > 0) {
     const srcTag = srcCount > 1 ? `SRC×${srcCount}` : "SRC";
     footerRightTagX -= 38;

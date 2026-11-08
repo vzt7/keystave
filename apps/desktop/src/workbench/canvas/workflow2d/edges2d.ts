@@ -29,10 +29,10 @@ export function drawUnderNodeOverlays2D(
   animTick: number,
   scene: WorkflowScene2D,
 ) {
-  const { nodeWorkflowCoords } = scene;
+  const { primaryWorkflowEntries } = scene;
   const nodePos2d = new Map<string, { wx: number; wy: number; wz: number }>();
-  for (const [, item] of nodeWorkflowCoords.entries()) {
-    const cleanId = item.node.node_id.replace(/^#/, "");
+  for (const [, item] of primaryWorkflowEntries) {
+    const cleanId = item.cleanId;
     if (!nodePos2d.has(cleanId) || item.node.branch_id === "main") {
       nodePos2d.set(cleanId, { wx: item.wx, wy: item.wy, wz: 0 });
     }
@@ -62,18 +62,16 @@ export function routeWorkflowEdges2D(snap: RuntimeSnapshot, scene: WorkflowScene
     hasSelection,
     isNodeSelected,
     nodeWorkflowCoords,
+    primaryWorkflowEntries,
     selectedCleanId,
     spotlightSet,
   } = scene;
   // 2. Render Obstacle-Aware & Port-Fanned 2D Workflow Splines (Zero Card Body Pass-Through)
   const sceneCardObstacles2D: CardObstacleBox2D[] = [];
   const cardObstacleByCleanId = new Map<string, CardObstacleBox2D>();
-  const seenObstacleKeys = new Set<string>();
-  for (const [, item] of nodeWorkflowCoords.entries()) {
-    const cleanId = item.node.node_id.replace(/^#/, "");
-    const dedupKey = `${cleanId}::${item.node.branch_id}`;
-    if (seenObstacleKeys.has(dedupKey) || item.temporalPresence < 0.15) continue;
-    seenObstacleKeys.add(dedupKey);
+  for (const [, item] of primaryWorkflowEntries) {
+    if (item.temporalPresence < 0.15) continue;
+    const cleanId = item.cleanId;
     const restOffsetX = (CARD_W - item.restCardW) * 0.5;
     const restOffsetY = (CARD_H - item.restCardH) * 0.5;
     const box: CardObstacleBox2D = {

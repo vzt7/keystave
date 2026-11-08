@@ -26,19 +26,10 @@ export function renderSandboxGpuBase3D(
   scene: SandboxScene3D,
   territoryLayout: SandboxTerritoryLayout3D,
 ) {
-  const { isNodeSelected, rig, sandboxNodes } = scene;
+  const { isNodeSelected, primarySandboxEntries, rig } = scene;
   const { preparedTerritories } = territoryLayout;
   // Prepare sorted 3D node models and GPU SDF input descriptors
-  const sortedModels = Array.from(sandboxNodes.entries())
-    .filter(
-      ([key, item]) =>
-        !(
-          item.node.branch_id === "main" &&
-          key === item.node.node_id.replace(/^#/, "") &&
-          sandboxNodes.has(`${key}::main`)
-        ),
-    )
-    .sort((a, b) => b[1].depth - a[1].depth);
+  const sortedModels = primarySandboxEntries.slice().sort((a, b) => b[1].depth - a[1].depth);
 
   const hexToRgb01 = (hex: string): [number, number, number] => {
     const c = hex.replace("#", "").trim();
@@ -61,7 +52,7 @@ export function renderSandboxGpuBase3D(
   }));
 
   const sdfNodes: SdfNodeSculptureInput[] = sortedModels.map(([, item]) => {
-    const cleanId = item.node.node_id.replace(/^#/, "");
+    const cleanId = item.cleanId;
     const isOtherDoc = item.isDimmedOtherDoc;
     const branchAlpha = item.branchFocus.alphaMultiplier;
     const archetype = selectNodeMeshArchetype(

@@ -1,37 +1,49 @@
 // 3D sandbox frame preparation: layout, scope dimming, selection and node placement.
 import {
   computeNodeBranchFocusProfile,
-  filterAndOverlayCounterfactualScene,
   type NodeBranchFocusProfile,
-  shouldShowNodeInBranchView,
 } from "../../../diffAndWhatIf.ts";
 import { evaluateCanvasDocScopeItem } from "../../core/hudModels.ts";
 import { wb } from "../../core/state.ts";
 import type { NodeSpatialLayout, RuntimeSnapshot } from "../../core/types.ts";
-import { buildBranchFocusContext, getResolvedWhatIfDetails } from "../../dock/whatIfModel.ts";
+import { buildBranchFocusContext } from "../../dock/whatIfModel.ts";
 import { getTerritoryPaddingConfig } from "../../layout/layoutGeometry.ts";
 import type { TerritoryLayoutInfo } from "../../layout/layoutTypes.ts";
 import {
-  computeProjectSpatialLayout,
   computeTargetNodeOffsetInTerritory,
   getInterpolatedNodeWorldPos,
 } from "../../layout/projectLayout.ts";
 import { getCustomNodePosKey } from "../customPositions.ts";
 import { resolveNodeDetailCardTier } from "../detailCard/detailCardModel.ts";
 import { statusAccentColor } from "../drawPrimitives.ts";
-import { computeSceneNodeWeights } from "../edgeStyling.ts";
 import { compute3DNodeVisualOpacity, computeActiveSpotlightSet } from "../nodeRenderModel.ts";
 import { stepNodeTemporalTransition } from "../nodeTemporal.ts";
+import { getOrBuildSceneStatic, type NodeStaticMeta } from "../sceneStatic.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 
 /** Builds this frame's 3D scene: territories, scope, selection, filtered nodes/edges and weights. */
 export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
   const scrubDate = snap.scrubber_timestamp;
-  const spatialLayout3d = computeProjectSpatialLayout({ mode: "3d" });
-  const territories = spatialLayout3d.territories;
+  const sceneStatic = getOrBuildSceneStatic(snap, "3d");
+  const {
+    activeModeStatic,
+    filteredScene: filteredScene3d,
+    nodeWeightsMap,
+    nodeByCleanId,
+    whatIfDetailsByBranch: whatIfDetailsByBranch3d,
+    whatIfByPivotMap,
+  } = sceneStatic;
+  const {
+    spatialLayout: spatialLayout3d,
+    territories,
+    territoryScopeById,
+    mappedNodes,
+    territoryTotals,
+  } = activeModeStatic;
   const rig = wb.activeSandboxCameraRig;
 
   const getTerritoryScope = (tinfo: TerritoryLayoutInfo) =>
+    territoryScopeById.get(tinfo.case_id) ??
     evaluateCanvasDocScopeItem(
       wb.canvasScope,
       tinfo.case_id,
@@ -41,38 +53,31 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
       wb.sourceReturnBreadcrumb?.caseId,
     );
 
+  const isCaseSelectableInFileScope = (caseId: string): boolean => {
+    const tinfo = territories.get(caseId);
+    if (tinfo) return getTerritoryScope(tinfo).isSelectable;
+    return evaluateCanvasDocScopeItem(
+      wb.canvasScope,
+      caseId,
+      undefined,
+      snap.active_file_path,
+      snap.vault_files,
+      wb.sourceReturnBreadcrumb?.caseId,
+    ).isSelectable;
+  };
+
   if (wb.canvasScope === "file") {
     for (const selId of Array.from(wb.selectedNodeIds)) {
-      const sNode = snap.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === selId);
-      if (
-        sNode &&
-        !evaluateCanvasDocScopeItem(
-          wb.canvasScope,
-          sNode.case_id,
-          undefined,
-          snap.active_file_path,
-          snap.vault_files,
-          wb.sourceReturnBreadcrumb?.caseId,
-        ).isSelectable
-      ) {
+      const sNode = nodeByCleanId.get(selId);
+      if (sNode && !isCaseSelectableInFileScope(sNode.case_id)) {
         wb.selectedNodeIds.delete(selId);
         wb.pinnedDetailNodeIds.delete(selId);
       }
     }
     if (wb.focusedNodeId) {
       const cleanFocus = wb.focusedNodeId.replace(/^#/, "");
-      const fNode = snap.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === cleanFocus);
-      if (
-        fNode &&
-        !evaluateCanvasDocScopeItem(
-          wb.canvasScope,
-          fNode.case_id,
-          undefined,
-          snap.active_file_path,
-          snap.vault_files,
-          wb.sourceReturnBreadcrumb?.caseId,
-        ).isSelectable
-      ) {
+      const fNode = nodeByCleanId.get(cleanFocus);
+      if (fNode && !isCaseSelectableInFileScope(fNode.case_id)) {
         const remaining = Array.from(wb.selectedNodeIds);
         wb.focusedNodeId = remaining.length > 0 ? remaining[remaining.length - 1] : null;
         wb.focusedChainMode = wb.pinnedDetailNodeIds.size > 0;
@@ -80,18 +85,8 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     }
     if (wb.hoveredNodeId) {
       const cleanHover = wb.hoveredNodeId.replace(/^#/, "");
-      const hNode = snap.scene.nodes.find((nd) => nd.node_id.replace(/^#/, "") === cleanHover);
-      if (
-        hNode &&
-        !evaluateCanvasDocScopeItem(
-          wb.canvasScope,
-          hNode.case_id,
-          undefined,
-          snap.active_file_path,
-          snap.vault_files,
-          wb.sourceReturnBreadcrumb?.caseId,
-        ).isSelectable
-      ) {
+      const hNode = nodeByCleanId.get(cleanHover);
+      if (hNode && !isCaseSelectableInFileScope(hNode.case_id)) {
         wb.hoveredNodeId = null;
       }
     }
@@ -114,51 +109,42 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
   const padCfg = getTerritoryPaddingConfig("3d");
 
   const isoProject = (wx: number, wy: number, wz: number) => rig.projectPoint(wx, wy, wz);
-  const filteredScene3d = filterAndOverlayCounterfactualScene(
-    snap.scene.nodes,
-    snap.scene.edges,
-    snap.active_branch_id,
-    wb.showAllWhatIfBranches,
-  );
-  const nodeWeightsMap = computeSceneNodeWeights(
-    filteredScene3d.renderableNodes,
-    filteredScene3d.renderableEdges,
-  );
 
-  const sandboxNodes = new Map<
-    string,
-    {
-      wx: number;
-      wy: number;
-      wz: number;
-      nodeWeight: number;
-      scale3d: number;
-      depth: number;
-      tileX: number;
-      tileY: number;
-      topX: number;
-      topY: number;
-      roofX: number;
-      roofY: number;
-      node: NodeSpatialLayout;
-      effectiveStatus: string;
-      smoothAccent: string;
-      temporalPresence: number;
-      temporalPulse: number;
-      branchFocus: NodeBranchFocusProfile;
-      inSpotlight: boolean;
-      spotMix: number;
-      emphMix: number;
-      expandMix: number;
-      inspectMix: number;
-      visualOpacity: number;
-      isDimmedOtherDoc: boolean;
-      isActiveDoc: boolean;
-      isSelectable: boolean;
-    }
-  >();
+  type SandboxNodeEntry3D = {
+    cleanId: string;
+    meta: NodeStaticMeta;
+    wx: number;
+    wy: number;
+    wz: number;
+    nodeWeight: number;
+    scale3d: number;
+    depth: number;
+    tileX: number;
+    tileY: number;
+    topX: number;
+    topY: number;
+    roofX: number;
+    roofY: number;
+    node: NodeSpatialLayout;
+    effectiveStatus: string;
+    smoothAccent: string;
+    temporalPresence: number;
+    temporalPulse: number;
+    branchFocus: NodeBranchFocusProfile;
+    inSpotlight: boolean;
+    spotMix: number;
+    emphMix: number;
+    expandMix: number;
+    inspectMix: number;
+    visualOpacity: number;
+    isDimmedOtherDoc: boolean;
+    isActiveDoc: boolean;
+    isSelectable: boolean;
+  };
 
-  const territoryTotals = new Map<string, number>();
+  const sandboxNodes = new Map<string, SandboxNodeEntry3D>();
+  const primarySandboxEntries: Array<[string, SandboxNodeEntry3D]> = [];
+
   const territoryCounter = new Map<string, number>();
   const territoryBounds = new Map<
     string,
@@ -187,47 +173,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     });
   }
 
-  const mappedNodes: Array<{
-    n: NodeSpatialLayout;
-    territoryKey: string;
-    isReachedAtScrubber: boolean;
-  }> = [];
-  for (const n of filteredScene3d.renderableNodes) {
-    let territoryKey = n.case_id;
-    if (!territories.has(territoryKey)) {
-      const matched = Array.from(territories.values()).find(
-        (tItem) =>
-          tItem.case_id === n.case_id ||
-          (tItem.kind === "principle" && (n.layer === 5 || n.node_type === "principle")),
-      );
-      if (matched) {
-        territoryKey = matched.case_id;
-      }
-    }
-    if (!territories.has(territoryKey)) continue;
-    const isBranchVisible = shouldShowNodeInBranchView(
-      n.branch_id,
-      snap.active_branch_id,
-      wb.showAllWhatIfBranches,
-    );
-    const isReachedAtScrubber =
-      isBranchVisible &&
-      !(
-        scrubDate &&
-        n.event_time &&
-        n.event_time > scrubDate &&
-        n.recorded_at > scrubDate
-      );
-    mappedNodes.push({ n, territoryKey, isReachedAtScrubber });
-    if (isBranchVisible) {
-      territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);
-    }
-  }
-
   const branchFocusCtx3d = buildBranchFocusContext();
-  const whatIfDetailsByBranch3d = new Map(
-    getResolvedWhatIfDetails().map((d) => [d.branch_id, d]),
-  );
   const territoryWhatIfLanes3d = new Map<
     string,
     Map<string, { minX: number; minY: number; maxX: number; maxY: number; count: number }>
@@ -242,8 +188,10 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     mappedNodes,
     nodeWeightsMap,
     padCfg,
+    primarySandboxEntries,
     rig,
     sandboxNodes,
+    sceneStatic,
     scrubDate,
     selectedCleanId,
     spatialLayout3d,
@@ -253,6 +201,7 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
     territoryCounter,
     territoryTotals,
     territoryWhatIfLanes3d,
+    whatIfByPivotMap,
     whatIfDetailsByBranch3d,
   };
 }
@@ -275,44 +224,28 @@ export function placeSandboxNodes3D(
     mappedNodes,
     nodeWeightsMap,
     padCfg,
+    primarySandboxEntries,
     sandboxNodes,
-    scrubDate,
     spatialLayout3d,
     spotlightSet,
     territories,
     territoryBounds,
-    territoryCounter,
     territoryTotals,
     territoryWhatIfLanes3d,
   } = scene;
-  mappedNodes.forEach(({ n, territoryKey, isReachedAtScrubber }, globalIdx) => {
+  const accentPrimary = frame.blend("accent.primary");
+  const hasHighlightedEntity = Boolean(wb.SNAP?.highlighted_entity);
+  mappedNodes.forEach(({ n, meta, territoryKey, isReachedAtScrubber }, globalIdx) => {
     const tinfo = territories.get(territoryKey)!;
-    const isBranchVisible = shouldShowNodeInBranchView(
-      n.branch_id,
-      wb.SNAP?.active_branch_id,
-      wb.showAllWhatIfBranches,
-    );
-    const localIdx = territoryCounter.get(territoryKey) ?? 0;
-    if (isBranchVisible) {
-      territoryCounter.set(territoryKey, localIdx + 1);
-    }
+    const localIdx = meta.localIdx;
     const totalInTerritory = territoryTotals.get(territoryKey) ?? 1;
-
-    let effectiveStatus = n.status;
-    if (
-      scrubDate &&
-      n.status === "falsified" &&
-      n.invalidated_at &&
-      n.invalidated_at > scrubDate
-    ) {
-      effectiveStatus = "active";
-    }
+    const effectiveStatus = meta.effectiveStatus;
 
     const docScopeState = getTerritoryScope(tinfo);
-    const cleanId = n.node_id.replace(/^#/, "");
+    const cleanId = meta.cleanId;
+    const temporalKey = meta.nodeKey;
     const branchFocus = computeNodeBranchFocusProfile(cleanId, n.branch_id, branchFocusCtx3d);
-    const targetAccentHex = statusAccentColor(effectiveStatus, n.branch_id, frame.blend("accent.primary"));
-    const temporalKey = `${cleanId}::${n.branch_id}`;
+    const targetAccentHex = statusAccentColor(effectiveStatus, n.branch_id, accentPrimary);
     const temporalState = stepNodeTemporalTransition(
       wb.nodeTemporalStateMap.get(temporalKey),
       isReachedAtScrubber,
@@ -335,10 +268,10 @@ export function placeSandboxNodes3D(
       docScopeState.isSelectable && isReachedAtScrubber && wb.pinnedDetailNodeIds.has(cleanId);
 
     // Item 5: Hovering a single node lifts ONLY that node (`+14px`); selecting lifts `+7px`
-    const curLift = wb.nodeHoverLiftMap.get(`${cleanId}::${n.branch_id}`) ?? 0;
+    const curLift = wb.nodeHoverLiftMap.get(temporalKey) ?? 0;
     const targetLift = isHovered ? 14 : isSelected ? 7 : 0;
     const nextLift = curLift + (targetLift - curLift) * 0.22;
-    wb.nodeHoverLiftMap.set(`${cleanId}::${n.branch_id}`, nextLift);
+    wb.nodeHoverLiftMap.set(temporalKey, nextLift);
 
     // Item 4: Check custom dragged node position first; otherwise use layout algorithm position
     const customKey = getCustomNodePosKey(cleanId, n.branch_id, "3d");
@@ -357,13 +290,14 @@ export function placeSandboxNodes3D(
       activelyDraggedNodeId === cleanId || activelyDraggedTerritoryId === territoryKey;
     // A 2D <-> 3D morph owns node motion: snap the layout lerp and blend from the node's spot under its 2D card
     const morphFrame = wb.dimensionMorphFrame;
+    const mixKey = `3d::${temporalKey}`;
     const smoothPos = getInterpolatedNodeWorldPos(
-      `3d::${cleanId}::${n.branch_id}`,
+      mixKey,
       targetWx,
       targetWy,
       isBeingDragged || morphFrame !== null,
     );
-    const planPos = morphFrame?.planNodePositions.get(`${cleanId}::${n.branch_id}`);
+    const planPos = morphFrame?.planNodePositions.get(temporalKey);
     const wx = planPos ? planPos.wx + (smoothPos.wx - planPos.wx) * morphFrame!.mix : smoothPos.wx;
     const wy = planPos ? planPos.wy + (smoothPos.wy - planPos.wy) * morphFrame!.mix : smoothPos.wy;
     const wz = nextLift + slicePulseLift + entranceLift;
@@ -417,16 +351,14 @@ export function placeSandboxNodes3D(
     }
 
     const inSpotlight = docScopeState.isSelectable && (!spotlightSet || spotlightSet.has(cleanId));
-    const isHighlightedEntity =
-      docScopeState.isSelectable &&
-      Boolean(wb.SNAP?.highlighted_entity && n.content.includes(wb.SNAP.highlighted_entity));
+    const isHighlightedEntity = docScopeState.isSelectable && meta.inHighlightedEntity;
 
-    const prevSpotMix = wb.nodeSpotlightMixMap.get(`3d::${cleanId}::${n.branch_id}`) ?? 1.0;
+    const prevSpotMix = wb.nodeSpotlightMixMap.get(mixKey) ?? 1.0;
     const targetSpotMix = !docScopeState.isSelectable ? 0.0 : inSpotlight ? 1.0 : 0.0;
     const nextSpotMix = prevSpotMix + (targetSpotMix - prevSpotMix) * 0.20;
-    wb.nodeSpotlightMixMap.set(`3d::${cleanId}::${n.branch_id}`, nextSpotMix);
+    wb.nodeSpotlightMixMap.set(mixKey, nextSpotMix);
 
-    const prevEmphMix = wb.nodeEmphasisMixMap.get(`3d::${cleanId}::${n.branch_id}`) ?? 0.0;
+    const prevEmphMix = wb.nodeEmphasisMixMap.get(mixKey) ?? 0.0;
     const baseTargetEmph = isSelected
       ? 1.0
       : isHovered
@@ -441,7 +373,7 @@ export function placeSandboxNodes3D(
       docScopeState.isSelectable ? temporalState.pulse * 0.76 : 0.0,
     );
     const nextEmphMix = prevEmphMix + (targetEmphMix - prevEmphMix) * 0.22;
-    wb.nodeEmphasisMixMap.set(`3d::${cleanId}::${n.branch_id}`, nextEmphMix);
+    wb.nodeEmphasisMixMap.set(mixKey, nextEmphMix);
 
     const detailTier = resolveNodeDetailCardTier({
       isSelectable: docScopeState.isSelectable,
@@ -449,9 +381,8 @@ export function placeSandboxNodes3D(
       isSelected,
       isShiftPinned,
       isHighlightedEntity,
-      isEntityFocusSelected: Boolean(wb.SNAP?.highlighted_entity) && isSelected,
+      isEntityFocusSelected: hasHighlightedEntity && isSelected,
     });
-    const mixKey = `3d::${cleanId}::${n.branch_id}`;
     const prevExpandMix = wb.nodeInfoExpandMap.get(mixKey) ?? 0.0;
     const nextExpandMix = prevExpandMix + ((detailTier === "none" ? 0.0 : 1.0) - prevExpandMix) * 0.20;
     wb.nodeInfoExpandMap.set(mixKey, nextExpandMix);
@@ -464,7 +395,7 @@ export function placeSandboxNodes3D(
       isOtherDoc: isDimmedOtherDoc,
       isSelected,
       hasSelection,
-      hasHighlightedEntity: Boolean(wb.SNAP?.highlighted_entity),
+      hasHighlightedEntity,
       spotMix: nextSpotMix,
       expandMix: nextExpandMix,
       temporalPresence: smoothPresence,
@@ -472,6 +403,8 @@ export function placeSandboxNodes3D(
     });
 
     const entry = {
+      cleanId,
+      meta,
       wx,
       wy,
       wz,
@@ -501,7 +434,8 @@ export function placeSandboxNodes3D(
       isSelectable: docScopeState.isSelectable && smoothPresence > 0.45,
     };
 
-    sandboxNodes.set(`${cleanId}::${n.branch_id}`, entry);
+    sandboxNodes.set(temporalKey, entry);
+    primarySandboxEntries.push([temporalKey, entry]);
     if (n.branch_id === "main") {
       sandboxNodes.set(cleanId, entry);
     }

@@ -81,7 +81,7 @@ export function routeSandboxEdges3D(
   const sceneSculptureObstacles3D: SculptureObstacle3D[] = sortedModels
     .filter(([, item]) => item.temporalPresence >= 0.15)
     .map(([, item]) => ({
-      id: item.node.node_id.replace(/^#/, ""),
+      id: item.cleanId,
       wx: item.wx,
       wy: item.wy,
       wz: item.wz,

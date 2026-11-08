@@ -6,7 +6,16 @@ import {
   pollSnapshotIfChanged,
 } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
+import { orderItemsByCanvasLayerRank } from "./drawOrder.ts";
 import { setHeadlessTestSnapshot } from "./headlessSnapshot.ts";
+import { computeNodeCanvasLayerRank } from "./nodeRenderModel.ts";
+import {
+  getOrBuildSceneStatic,
+  getSceneStaticBuildCount,
+  resetSceneStaticCache,
+} from "./sceneStatic.ts";
+import { prepareSandboxScene3D } from "./sandbox3d/scene3d.ts";
+import { prepareWorkflowScene2D } from "./workflow2d/scene2d.ts";
 import {
   beginFrame,
   computePercentilesFromSamples,
@@ -238,5 +247,230 @@ describe("Revision-based snapshot polling (T1.9)", () => {
     assert.deepEqual(wb.lastSyncedRevisions, rev3);
 
     setHeadlessTestSnapshot(null);
+  });
+});
+
+describe("SceneStatic per-snapshot cache & layered draw order (T1.1 / T1.5)", () => {
+  it("builds SceneStatic once across 100 frames and invalidates on view/snapshot changes", () => {
+    resetSceneStaticCache();
+    const snap = {
+      revisions: { scene: 10, files: 4, mutations: 6, config: 1, tray: 1 },
+      active_project_id: "proj-static",
+      projects: [{ project_id: "proj-static", name: "Static", mode: "decision_os", case_count: 1 }],
+      active_dimension: "3d" as const,
+      active_theme_id: "cosmos",
+      active_branch_id: "main",
+      show_what_if_overlay: true,
+      scrubber_timestamp: null as string | null,
+      highlighted_entity: null as string | null,
+      active_file_path: "cases/c1.md",
+      active_file_content: "# C1",
+      vault_files: [{ rel_path: "cases/c1.md", id: "c1", title: "C1", kind: "case" }],
+      entity_names: ["Alice"],
+      overview: {
+        total_cases: 1,
+        active_nodes: 2,
+        falsified_nodes: 0,
+        stale_nodes: 0,
+        total_edges: 1,
+        total_principles: 0,
+        branches: ["main"],
+        recent_mutations: [],
+      },
+      latest_frame: {
+        frame_time_micros: 100,
+        node_count: 2,
+        edge_count: 1,
+        active_visible_nodes_at_scrubber: 2,
+        restored_falsified_nodes_at_scrubber: 0,
+      },
+      scene: {
+        nodes: [
+          {
+            node_id: "#f-01",
+            branch_id: "main",
+            case_id: "c1",
+            track: "core",
+            layer: 1,
+            node_type: "fact",
+            status: "active",
+            mesh_shape: "cube",
+            event_time: "2026-03-10",
+            recorded_at: "2026-03-10",
+            invalidated_at: null,
+            content: "Fact 1 @Alice",
+            line_number: 10,
+            pos_2d: { x: 100, y: 100, z: 0 },
+            pos_2_5d: { x: 100, y: 100, z: 0 },
+            pos_3d: { x: 100, y: 100, z: 0 },
+          },
+          {
+            node_id: "#d-02",
+            branch_id: "main",
+            case_id: "c1",
+            track: "core",
+            layer: 4,
+            node_type: "decision",
+            status: "active",
+            mesh_shape: "Archway",
+            event_time: "2026-03-12",
+            recorded_at: "2026-03-12",
+            invalidated_at: null,
+            content: "Decision 2",
+            line_number: 20,
+            pos_2d: { x: 300, y: 140, z: 0 },
+            pos_2_5d: { x: 300, y: 140, z: 0 },
+            pos_3d: { x: 300, y: 140, z: 0 },
+          },
+        ],
+        edges: [
+          {
+            source_id: "#f-01",
+            target_id: "#d-02",
+            branch_id: "main",
+            polarity: "positive",
+            relation: "CAUSES",
+          },
+        ],
+      },
+    };
+    setHeadlessTestSnapshot(snap as never);
+
+    for (let i = 0; i < 100; i += 1) {
+      prepareSandboxScene3D(snap as never);
+      prepareWorkflowScene2D(snap as never);
+    }
+    assert.equal(
+      getSceneStaticBuildCount(),
+      1,
+      "100 consecutive 3D+2D frames with unchanged snapshot must build SceneStatic only once",
+    );
+
+    // Highlighted entity change invalidates SceneStatic and populates entityHighlightSet
+    snap.highlighted_entity = "@Alice";
+    const sAfterEntity = getOrBuildSceneStatic(snap as never, "3d");
+    assert.equal(getSceneStaticBuildCount(), 2);
+    assert.equal(sAfterEntity.entityHighlightSet.has("f-01"), true);
+    assert.equal(sAfterEntity.entityHighlightSet.has("d-02"), false);
+
+    // Scrubber timestamp change invalidates SceneStatic
+    snap.scrubber_timestamp = "2026-03-11";
+    const sAfterScrub = getOrBuildSceneStatic(snap as never, "3d");
+    assert.equal(getSceneStaticBuildCount(), 3);
+    assert.equal(sAfterScrub.nodeStaticByKey.get("f-01::main")?.isReachedAtScrubber, true);
+    assert.equal(sAfterScrub.nodeStaticByKey.get("d-02::main")?.isReachedAtScrubber, false);
+
+    setHeadlessTestSnapshot(null);
+    resetSceneStaticCache();
+  });
+
+  it("orders items identically to full computeNodeCanvasLayerRank sort without O(V log V) rest comparisons", () => {
+    const items = [
+      {
+        id: "n-rest-1",
+        isSelectable: true,
+        isOtherDoc: false,
+        isSelected: false,
+        isFocused: false,
+        isHovered: false,
+        isHighlightedEntity: false,
+        inSpotlight: true,
+        expandMix: 0,
+        spotMix: 1,
+        depth: 50,
+      },
+      {
+        id: "n-focused",
+        isSelectable: true,
+        isOtherDoc: false,
+        isSelected: true,
+        isFocused: true,
+        isHovered: false,
+        isHighlightedEntity: false,
+        inSpotlight: true,
+        expandMix: 1,
+        spotMix: 1,
+        depth: 90,
+      },
+      {
+        id: "n-dimmed",
+        isSelectable: false,
+        isOtherDoc: true,
+        isSelected: false,
+        isFocused: false,
+        isHovered: false,
+        isHighlightedEntity: false,
+        inSpotlight: false,
+        expandMix: 0,
+        spotMix: 0,
+        depth: 20,
+      },
+      {
+        id: "n-hovered",
+        isSelectable: true,
+        isOtherDoc: false,
+        isSelected: false,
+        isFocused: false,
+        isHovered: true,
+        isHighlightedEntity: false,
+        inSpotlight: true,
+        expandMix: 0.6,
+        spotMix: 1,
+        depth: 40,
+      },
+      {
+        id: "n-entity",
+        isSelectable: true,
+        isOtherDoc: false,
+        isSelected: false,
+        isFocused: false,
+        isHovered: false,
+        isHighlightedEntity: true,
+        inSpotlight: true,
+        expandMix: 0.8,
+        spotMix: 1,
+        depth: 30,
+      },
+      {
+        id: "n-outside-spot",
+        isSelectable: true,
+        isOtherDoc: false,
+        isSelected: false,
+        isFocused: false,
+        isHovered: false,
+        isHighlightedEntity: false,
+        inSpotlight: false,
+        expandMix: 0,
+        spotMix: 0,
+        depth: 60,
+      },
+      {
+        id: "n-rest-2",
+        isSelectable: true,
+        isOtherDoc: false,
+        isSelected: false,
+        isFocused: false,
+        isHovered: false,
+        isHighlightedEntity: false,
+        inSpotlight: true,
+        expandMix: 0,
+        spotMix: 1,
+        depth: 10,
+      },
+    ];
+
+    // Pre-sort by descending depth like 3D sortedModels
+    const byDepth = items.slice().sort((a, b) => b.depth - a.depth);
+    const expected = byDepth
+      .slice()
+      .sort(
+        (a, b) =>
+          computeNodeCanvasLayerRank(a) - computeNodeCanvasLayerRank(b) || b.depth - a.depth,
+      );
+    const actual = orderItemsByCanvasLayerRank(byDepth, (item) => item);
+    assert.deepEqual(
+      actual.map((x) => x.id),
+      expected.map((x) => x.id),
+    );
   });
 });

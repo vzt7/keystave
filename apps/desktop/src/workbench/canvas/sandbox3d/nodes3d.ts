@@ -1,5 +1,4 @@
 // 3D node sculptures, captions, plugin overlays and node hit boxes.
-import { resolveWhatIfBranchesByPivot } from "../../../diffAndWhatIf.ts";
 import { sharedSdfStudioRenderer } from "../../../sdfStudioRenderer.ts";
 import { wb } from "../../core/state.ts";
 import type { RuntimeSnapshot } from "../../core/types.ts";
@@ -11,9 +10,9 @@ import type {
 } from "../canvasTypes.ts";
 import { DETAIL_CARD_WIDTH, interpolateDetailCardHeight } from "../detailCard/detailCardLayout.ts";
 import { resolveNodeDetailCard } from "../detailCard/detailCardRenderer.ts";
+import { orderItemsByCanvasLayerRank } from "../drawOrder.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../expandedCard.ts";
 import { drawNodeSandboxCaption3D } from "../nodeCaption3d.ts";
-import { computeNodeCanvasLayerRank } from "../nodeRenderModel.ts";
 import { drawSkeuomorphicLowPolyNodeModel } from "../sandboxProps3d.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import type { SandboxGpuPass3D } from "./gpuScene3d.ts";
@@ -30,44 +29,24 @@ export function drawUnderNodeOverlays3D(
   const { isNodeSelected, rig, selectedCleanId } = scene;
   const { sortedModels } = gpuPass;
   // Order caption pass so focused/selected/hovered cards always draw on the highest z-layer above overlapping cards
-  const captionModels = [...sortedModels].sort((a, b) => {
-    const aClean = a[1].node.node_id.replace(/^#/, "");
-    const bClean = b[1].node.node_id.replace(/^#/, "");
-    const rankA = computeNodeCanvasLayerRank({
-      isSelectable: a[1].isSelectable,
-      isOtherDoc: a[1].isDimmedOtherDoc,
-      isSelected: a[1].isSelectable && isNodeSelected(aClean),
-      isFocused: a[1].isSelectable && aClean === selectedCleanId,
-      isHovered: a[1].isSelectable && aClean === wb.hoveredNodeId,
-      isHighlightedEntity: Boolean(
-        a[1].isSelectable &&
-          wb.SNAP?.highlighted_entity &&
-          a[1].node.content.includes(wb.SNAP.highlighted_entity),
-      ),
-      inSpotlight: a[1].inSpotlight,
-      expandMix: a[1].expandMix,
-      spotMix: a[1].spotMix,
-    });
-    const rankB = computeNodeCanvasLayerRank({
-      isSelectable: b[1].isSelectable,
-      isOtherDoc: b[1].isDimmedOtherDoc,
-      isSelected: b[1].isSelectable && isNodeSelected(bClean),
-      isFocused: b[1].isSelectable && bClean === selectedCleanId,
-      isHovered: b[1].isSelectable && bClean === wb.hoveredNodeId,
-      isHighlightedEntity: Boolean(
-        b[1].isSelectable &&
-          wb.SNAP?.highlighted_entity &&
-          b[1].node.content.includes(wb.SNAP.highlighted_entity),
-      ),
-      inSpotlight: b[1].inSpotlight,
-      expandMix: b[1].expandMix,
-      spotMix: b[1].spotMix,
-    });
-    return rankA - rankB || b[1].depth - a[1].depth;
+  const captionModels = orderItemsByCanvasLayerRank(sortedModels, ([, entry]) => {
+    const cleanId = entry.cleanId;
+    return {
+      isSelectable: entry.isSelectable,
+      isOtherDoc: entry.isDimmedOtherDoc,
+      isSelected: entry.isSelectable && isNodeSelected(cleanId),
+      isFocused: entry.isSelectable && cleanId === selectedCleanId,
+      isHovered: entry.isSelectable && cleanId === wb.hoveredNodeId,
+      isHighlightedEntity: entry.isSelectable && entry.meta.inHighlightedEntity,
+      inSpotlight: entry.inSpotlight,
+      expandMix: entry.expandMix,
+      spotMix: entry.spotMix,
+      depth: entry.depth,
+    };
   });
   const nodePos3d = new Map<string, { wx: number; wy: number; wz: number }>();
   for (const [, item] of captionModels) {
-    const cleanId = item.node.node_id.replace(/^#/, "");
+    const cleanId = item.cleanId;
     if (!nodePos3d.has(cleanId) || item.node.branch_id === "main") {
       nodePos3d.set(cleanId, { wx: item.wx, wy: item.wy, wz: item.wz });
     }
@@ -100,7 +79,7 @@ export function drawSandboxNodes3D(
   gpuPass: SandboxGpuPass3D,
   captionPass: SandboxCaptionPass3D,
 ) {
-  const { isNodeSelected, rig, spotlightSet } = scene;
+  const { isNodeSelected, rig, spotlightSet, whatIfByPivotMap } = scene;
   const {
     nextPluginChipHitBoxes,
     nextSwimlaneHeaderHitBoxes,
@@ -114,14 +93,9 @@ export function drawSandboxNodes3D(
   const nextSourceChipHitBoxes: WorldSourceChipHitBox[] = [];
   const nextCardRelationHitBoxes: WorldCardRelationHitBox[] = [];
   const nextCardTooltipHitBoxes: WorldCardTooltipHitBox[] = [];
-  const whatIfByPivotMap = resolveWhatIfBranchesByPivot(
-    snap.overview.branches ?? [],
-    snap.overview.what_if_details,
-    snap.scene.nodes,
-  ).byPivotNodeId;
 
   for (const [, item] of captionModels) {
-    const cleanId = item.node.node_id.replace(/^#/, "");
+    const cleanId = item.cleanId;
     const pivotBranches =
       item.node.branch_id === "main" ? (whatIfByPivotMap.get(cleanId) ?? []) : [];
     const isOtherDoc = item.isDimmedOtherDoc;
@@ -131,9 +105,7 @@ export function drawSandboxNodes3D(
         wb.hoveredNodeId === cleanId ||
         item.temporalPulse > 0.28 ||
         (Boolean(spotlightSet) && item.inSpotlight));
-    const isHighlightedEntity =
-      !isOtherDoc &&
-      Boolean(snap.highlighted_entity && item.node.content.includes(snap.highlighted_entity));
+    const isHighlightedEntity = !isOtherDoc && item.meta.inHighlightedEntity;
 
     const smoothExpand = item.expandMix * item.expandMix * (3 - 2 * item.expandMix);
     const localScale = computeAdaptiveDetailCardScale(wb.zoom, smoothExpand);

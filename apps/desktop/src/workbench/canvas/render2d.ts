@@ -51,7 +51,7 @@ export function render2DWorkflowScene(
       markFramePhase("layout");
     },
     under_node_overlays: () => {
-      overlayPass = drawUnderNodeOverlays2D(snap, ctx, animTick, scene);
+      overlayPass = drawUnderNodeOverlays2D(snap, ctx, animTick, scene, viewportW, viewportH);
       markFramePhase("overlay");
     },
     edges: () => {

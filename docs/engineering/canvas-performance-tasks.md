@@ -151,7 +151,7 @@ Estimates are for one person. "→" lists tasks that must land first.
 - **Acceptance**: 3D screenshots match; caption drag hit areas do not drift.
 - **Estimate**: 2 days
 
-### T2.6 Plugin under-nodes texture path → T2.1
+### T2.6 Plugin under-nodes texture path → T2.1 — done
 - **Files**: `pluginHostKernel.ts` (how `drawCanvasOverlays` is called), new `gl/overlayTexturePass.ts`.
 - **Content**: with a registered under-nodes overlay, draw it into an offscreen Canvas 2D, upload it and composite it at its layer; over-nodes draws on the overlay; plugin API unchanged.
 - **Acceptance**: `riskRadarPlugin` renders correctly in 2D / 3D; no cost when no plugin registers one.

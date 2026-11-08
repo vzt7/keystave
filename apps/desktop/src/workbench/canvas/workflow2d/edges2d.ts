@@ -28,6 +28,7 @@ import {
 import { resolveEdgeLodTier } from "../lod.ts";
 import { type GlEdgeInstanceInput, sharedCanvasEdgePass } from "../gl/edgePass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
+import { sharedCanvasOverlayTexturePass } from "../gl/overlayTexturePass.ts";
 import { cardObstacleBounds2D, UniformSpatialGrid } from "../spatialGrid.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import {
@@ -66,9 +67,11 @@ export function drawUnderNodeOverlays2D(
   ctx: CanvasRenderingContext2D,
   animTick: number,
   scene: WorkflowScene2D,
+  viewportW = 1280,
+  viewportH = 800,
 ) {
   const nodePos2d = reusableNodePos2d;
-  if (wb.pluginHost) {
+  if (wb.pluginHost && wb.pluginHost.hasCanvasOverlays()) {
     const { primaryWorkflowEntries } = scene;
     nodePos2d.clear();
     for (let i = 0; i < primaryWorkflowEntries.length; i++) {
@@ -78,14 +81,13 @@ export function drawUnderNodeOverlays2D(
         nodePos2d.set(cleanId, { wx: item.wx, wy: item.wy, wz: 0 });
       }
     }
-    wb.pluginHost.drawCanvasOverlays("under-nodes", {
-      ctx,
+    sharedCanvasOverlayTexturePass.drawUnderNodeOverlays({
+      snap,
+      fallbackCtx: ctx,
       mode: "2d",
-      zoom: wb.zoom,
-      panX: wb.panX,
-      panY: wb.panY,
       animTick,
-      snapshot: snap,
+      viewportW,
+      viewportH,
       nodePositions: nodePos2d,
       projectPoint: (wx, wy) => ({ x: wx, y: wy }),
     });
@@ -1136,8 +1138,9 @@ export function drawOverNodeOverlays2D(
   animTick: number,
   overlayPass: WorkflowOverlayPass2D,
 ) {
+  if (!wb.pluginHost?.hasCanvasOverlays("over-nodes")) return;
   const { nodePos2d } = overlayPass;
-  wb.pluginHost?.drawCanvasOverlays("over-nodes", {
+  wb.pluginHost.drawCanvasOverlays("over-nodes", {
     ctx,
     mode: "2d",
     zoom: wb.zoom,

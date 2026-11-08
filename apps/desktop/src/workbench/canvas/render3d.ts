@@ -89,7 +89,15 @@ export function render3DIsometricSandboxScene(
       markFramePhase("edges");
     },
     under_node_overlays: () => {
-      captionPass = drawUnderNodeOverlays3D(snap, ctx, animTick, scene, gpuPass);
+      captionPass = drawUnderNodeOverlays3D(
+        snap,
+        ctx,
+        animTick,
+        scene,
+        gpuPass,
+        viewportW,
+        viewportH,
+      );
       markFramePhase("captions");
     },
     sculptures: () => {

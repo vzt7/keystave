@@ -934,19 +934,29 @@ export class KeystavePluginHost {
     return false;
   }
 
-  drawCanvasOverlays(layer: "under-nodes" | "over-nodes", params: CanvasOverlayDrawParams): void {
+  hasCanvasOverlays(layer?: "under-nodes" | "over-nodes"): boolean {
+    for (const { ext } of this.slots.entries("canvas.overlay")) {
+      if (!layer || ext.layer === layer) return true;
+    }
+    return false;
+  }
+
+  drawCanvasOverlays(layer: "under-nodes" | "over-nodes", params: CanvasOverlayDrawParams): number {
+    let drawnCount = 0;
     for (const { pluginId, ext } of this.slots.entries("canvas.overlay")) {
       if (ext.layer !== layer) continue;
       params.ctx.save();
       try {
         ext.draw(params);
         this.hookSucceeded(pluginId, "canvas.overlay");
+        drawnCount++;
       } catch (err) {
         this.recordHookError(pluginId, "canvas.overlay", err);
       } finally {
         params.ctx.restore();
       }
     }
+    return drawnCount;
   }
 
   // ── DOM slot mounting delegation ──

@@ -15,6 +15,7 @@ import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../
 import { sharedCanvasCardPass2D } from "../gl/cardPass.ts";
 import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
 import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
+import { sharedCanvasOverlayTexturePass } from "../gl/overlayTexturePass.ts";
 import { drawNodeSandboxCaption3D } from "../nodeCaption3d.ts";
 import { drawSkeuomorphicLowPolyNodeModel } from "../sandboxProps3d.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
@@ -30,6 +31,8 @@ export function drawUnderNodeOverlays3D(
   animTick: number,
   scene: SandboxScene3D,
   gpuPass: SandboxGpuPass3D,
+  viewportW = 1280,
+  viewportH = 800,
 ) {
   const { isNodeSelected, rig, selectedCleanId } = scene;
   const { sortedModels, visibleModels } = gpuPass;
@@ -50,7 +53,7 @@ export function drawUnderNodeOverlays3D(
     };
   });
   const nodePos3d = reusableNodePos3d;
-  if (wb.pluginHost) {
+  if (wb.pluginHost && wb.pluginHost.hasCanvasOverlays()) {
     nodePos3d.clear();
     for (let i = 0; i < sortedModels.length; i++) {
       const item = sortedModels[i][1];
@@ -59,14 +62,13 @@ export function drawUnderNodeOverlays3D(
         nodePos3d.set(cleanId, { wx: item.wx, wy: item.wy, wz: item.wz });
       }
     }
-    wb.pluginHost.drawCanvasOverlays("under-nodes", {
-      ctx,
+    sharedCanvasOverlayTexturePass.drawUnderNodeOverlays({
+      snap,
+      fallbackCtx: ctx,
       mode: "3d",
-      zoom: wb.zoom,
-      panX: wb.panX,
-      panY: wb.panY,
       animTick,
-      snapshot: snap,
+      viewportW,
+      viewportH,
       nodePositions: nodePos3d,
       projectPoint: (wx, wy, wz = 0) => rig.projectPoint(wx, wy, wz),
     });
@@ -246,9 +248,10 @@ export function drawOverNodeOverlays3D(
   scene: SandboxScene3D,
   captionPass: SandboxCaptionPass3D,
 ) {
+  if (!wb.pluginHost?.hasCanvasOverlays("over-nodes")) return;
   const { rig } = scene;
   const { nodePos3d } = captionPass;
-  wb.pluginHost?.drawCanvasOverlays("over-nodes", {
+  wb.pluginHost.drawCanvasOverlays("over-nodes", {
     ctx,
     mode: "3d",
     zoom: wb.zoom,

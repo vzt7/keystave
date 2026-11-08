@@ -174,6 +174,7 @@ export function drawSandboxNodes3D(
         line_number: item.node.line_number,
         nodeWx: item.wx,
         nodeWy: item.wy,
+        nodeWz: item.wz,
         wx: hitMinX,
         wy: hitMinY,
         ww: hitMaxX - hitMinX,

@@ -2,7 +2,7 @@
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
 import { filterAndOverlayCounterfactualScene, shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
 import { evaluateCanvasDocScopeItem } from "../core/hudModels.ts";
-import { wb } from "../core/state.ts";
+import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import type { NodeSpatialLayout } from "../core/types.ts";
 import { canvasDrawerVisibleWidth, leftSidebarVisibleWidth } from "../drawer/drawerMetrics.ts";
 import { getTerritoryPaddingConfig } from "../layout/layoutGeometry.ts";
@@ -416,7 +416,15 @@ export function collectDeterministicSceneWorldGeometry(options?: {
   const territoryCounter = new Map<string, number>();
   const territoryGroundBounds = new Map<
     string,
-    { minX: number; minY: number; maxX: number; maxY: number; info: TerritoryLayoutInfo }
+    {
+      minX: number;
+      minY: number;
+      maxX: number;
+      maxY: number;
+      minZ: number;
+      maxZ: number;
+      info: TerritoryLayoutInfo;
+    }
   >();
 
   for (const [tid, tinfo] of territories.entries()) {
@@ -425,6 +433,8 @@ export function collectDeterministicSceneWorldGeometry(options?: {
       minY: Number.POSITIVE_INFINITY,
       maxX: Number.NEGATIVE_INFINITY,
       maxY: Number.NEGATIVE_INFINITY,
+      minZ: Number.POSITIVE_INFINITY,
+      maxZ: Number.NEGATIVE_INFINITY,
       info: tinfo,
     });
   }
@@ -459,6 +469,7 @@ export function collectDeterministicSceneWorldGeometry(options?: {
     territoryTotals.set(territoryKey, (territoryTotals.get(territoryKey) ?? 0) + 1);
   }
 
+  const volActive = isVolumetric3DSceneActive();
   const targetRig =
     mode === "3d"
       ? new KeystaveCameraRig3D({
@@ -466,8 +477,10 @@ export function collectDeterministicSceneWorldGeometry(options?: {
           pitch: targetPitch,
           lookAtX: wb.activeSandboxLookAtX,
           lookAtY: wb.activeSandboxLookAtY,
-          orthoBlend: 0.42,
+          lookAtZ: wb.activeSandboxLookAtZ,
+          orthoBlend: volActive ? 0.18 : 0.42,
           aspectRatio,
+          allowVolumetricPitch: volActive,
         })
       : null;
 
@@ -493,6 +506,12 @@ export function collectDeterministicSceneWorldGeometry(options?: {
     );
     const wx = customPos ? customPos.wx : tinfo.originX + offset.dx;
     const wy = customPos ? customPos.wy : tinfo.originY + offset.dy;
+    const wz =
+      mode === "3d" && volActive
+        ? customPos?.wz !== undefined
+          ? customPos.wz
+          : (tinfo.originZ ?? 0) + (offset.dz ?? 0)
+        : 0;
     const bnd = territoryGroundBounds.get(territoryKey);
     if (bnd) {
       if (mode === "2d") {
@@ -500,11 +519,15 @@ export function collectDeterministicSceneWorldGeometry(options?: {
         bnd.minY = Math.min(bnd.minY, wy - padCfg.padTop);
         bnd.maxX = Math.max(bnd.maxX, wx + CARD_W + padCfg.padX);
         bnd.maxY = Math.max(bnd.maxY, wy + CARD_H + padCfg.padBottom);
+        bnd.minZ = 0;
+        bnd.maxZ = 0;
       } else {
         bnd.minX = Math.min(bnd.minX, wx - 68 - padCfg.padX);
         bnd.minY = Math.min(bnd.minY, wy - 56 - padCfg.padTop);
         bnd.maxX = Math.max(bnd.maxX, wx + 68 + padCfg.padX);
         bnd.maxY = Math.max(bnd.maxY, wy + 52 + padCfg.padBottom);
+        bnd.minZ = Math.min(bnd.minZ, wz);
+        bnd.maxZ = Math.max(bnd.maxZ, wz);
       }
     }
 
@@ -519,15 +542,15 @@ export function collectDeterministicSceneWorldGeometry(options?: {
         centerY: wy + CARD_H * 0.5,
       };
     } else {
-      const anchor = targetRig.projectPoint(wx, wy, 0);
+      const anchor = targetRig.projectPoint(wx, wy, wz);
       const pts = [
-        targetRig.projectPoint(wx - 92, wy - 58, 0),
-        targetRig.projectPoint(wx + 92, wy - 58, 0),
-        targetRig.projectPoint(wx + 92, wy + 58, 0),
-        targetRig.projectPoint(wx - 92, wy + 58, 0),
-        targetRig.projectPoint(wx - 56, wy - 40, 36),
-        targetRig.projectPoint(wx + 56, wy + 40, 36),
-        targetRig.projectPoint(wx, wy + 58, -10),
+        targetRig.projectPoint(wx - 92, wy - 58, wz),
+        targetRig.projectPoint(wx + 92, wy - 58, wz),
+        targetRig.projectPoint(wx + 92, wy + 58, wz),
+        targetRig.projectPoint(wx - 92, wy + 58, wz),
+        targetRig.projectPoint(wx - 56, wy - 40, wz + 36),
+        targetRig.projectPoint(wx + 56, wy + 40, wz + 36),
+        targetRig.projectPoint(wx, wy + 58, wz - 10),
       ];
       let nMinX = Number.POSITIVE_INFINITY;
       let nMinY = Number.POSITIVE_INFINITY;
@@ -582,15 +605,18 @@ export function collectDeterministicSceneWorldGeometry(options?: {
         centerY: (resolvedGround.minY + resolvedGround.maxY) * 0.5,
       };
     } else {
+      const zLow = volActive && Number.isFinite(bnd.minZ) ? bnd.minZ - 12 : -12;
+      const zBase = volActive && Number.isFinite(bnd.minZ) ? bnd.minZ : 0;
+      const zHigh = volActive && Number.isFinite(bnd.maxZ) ? bnd.maxZ + 36 : 36;
       const corners = [
-        targetRig.projectPoint(resolvedGround.minX, resolvedGround.minY, 0),
-        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.minY, 0),
-        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.maxY, 0),
-        targetRig.projectPoint(resolvedGround.minX, resolvedGround.maxY, 0),
-        targetRig.projectPoint(resolvedGround.minX, resolvedGround.minY, 36),
-        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.minY, 36),
-        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.maxY, -12),
-        targetRig.projectPoint(resolvedGround.minX, resolvedGround.maxY, -12),
+        targetRig.projectPoint(resolvedGround.minX, resolvedGround.minY, zBase),
+        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.minY, zBase),
+        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.maxY, zBase),
+        targetRig.projectPoint(resolvedGround.minX, resolvedGround.maxY, zBase),
+        targetRig.projectPoint(resolvedGround.minX, resolvedGround.minY, zHigh),
+        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.minY, zHigh),
+        targetRig.projectPoint(resolvedGround.maxX, resolvedGround.maxY, zLow),
+        targetRig.projectPoint(resolvedGround.minX, resolvedGround.maxY, zLow),
       ];
       let tMinX = Number.POSITIVE_INFINITY;
       let tMinY = Number.POSITIVE_INFINITY;

@@ -29,6 +29,41 @@ export interface CameraRig3DConfig {
   orthoBlend?: number;
   focalDistance?: number;
   aspectRatio?: number;
+  /** When true, permits full volumetric pitch range `[-0.45, 0.98]` (upward, eye-level, zenith). */
+  allowVolumetricPitch?: boolean;
+}
+
+/**
+ * Exact 3D Ray-AABB slab intersection matching `NODE_FRAGMENT_TEMPLATE` in `sdfStudioRenderer.ts`.
+ * Safe at all camera pitch angles including horizontal (`raySlope.z = 0`) and upward (`raySlope.z > 0`).
+ */
+export function computeRayAabbSlabInterval(
+  pPlane: Vec3,
+  raySlope: Vec3,
+  boxMin: Vec3,
+  boxMax: Vec3,
+): { tStart: number; tEnd: number; hit: boolean } {
+  const safeSx = Math.abs(raySlope[0]) > 1e-5 ? raySlope[0] : raySlope[0] >= 0 ? 1e-5 : -1e-5;
+  const safeSy = Math.abs(raySlope[1]) > 1e-5 ? raySlope[1] : raySlope[1] >= 0 ? 1e-5 : -1e-5;
+  const safeSz = Math.abs(raySlope[2]) > 1e-5 ? raySlope[2] : raySlope[2] >= 0 ? 1e-5 : -1e-5;
+
+  const tx0 = (boxMin[0] - pPlane[0]) / safeSx;
+  const tx1 = (boxMax[0] - pPlane[0]) / safeSx;
+  const ty0 = (boxMin[1] - pPlane[1]) / safeSy;
+  const ty1 = (boxMax[1] - pPlane[1]) / safeSy;
+  const tz0 = (boxMin[2] - pPlane[2]) / safeSz;
+  const tz1 = (boxMax[2] - pPlane[2]) / safeSz;
+
+  const tNearX = Math.min(tx0, tx1);
+  const tFarX = Math.max(tx0, tx1);
+  const tNearY = Math.min(ty0, ty1);
+  const tFarY = Math.max(ty0, ty1);
+  const tNearZ = Math.min(tz0, tz1);
+  const tFarZ = Math.max(tz0, tz1);
+
+  const tStart = Math.max(tNearX, tNearY, tNearZ);
+  const tEnd = Math.min(tFarX, tFarY, tFarZ);
+  return { tStart, tEnd, hit: tEnd >= tStart };
 }
 
 export function mat4Identity(): Mat4 {
@@ -188,7 +223,9 @@ export class KeystaveCameraRig3D {
 
   constructor(cfg: CameraRig3DConfig) {
     this.yaw = cfg.yaw;
-    this.pitch = Math.max(0.35, Math.min(0.96, cfg.pitch));
+    const minPitch = cfg.allowVolumetricPitch || cfg.pitch < 0.35 ? -0.45 : 0.35;
+    const maxPitch = cfg.allowVolumetricPitch ? 0.98 : 0.96;
+    this.pitch = Math.max(minPitch, Math.min(maxPitch, cfg.pitch));
     this.sinPitch = this.pitch;
     this.cosPitch = Math.sqrt(Math.max(0.04, 1.0 - this.sinPitch * this.sinPitch));
     this.cosYaw = Math.cos(this.yaw);
@@ -295,6 +332,8 @@ export class KeystaveCameraRig3D {
    * Unprojects an absolute 2D world-canvas coordinate `(cx, cy)` to its exact `(wx, wy)` point
    * on the horizontal plane `Z = targetZ` (`0` by default), inverting the perspective-blended
    * projection in `projectPoint` (`wClip = clamp(1 + perspK * camDepth, 0.42, 2.2)`).
+   * At grazing/horizon camera pitch (`|depthAxis[2]| < 0.18`), falls back smoothly to the
+   * camera-facing plane passing through `(lookAtX, lookAtY, targetZ)` to avoid horizon blowup.
    */
   unprojectPointToGround(cx: number, cy: number, targetZ = 0): { wx: number; wy: number } {
     const uvX = cx - this.lookAtX;
@@ -305,6 +344,15 @@ export class KeystaveCameraRig3D {
 
     const perspK = (1.0 - this.orthoBlend) / this.focalDistance;
     const dzTarget = targetZ - this.lookAtZ;
+    if (Math.abs(this.depthAxis[2]) < 0.18) {
+      const camDepth = dzTarget * this.depthAxis[2];
+      const clampedWClip = Math.max(0.42, Math.min(2.2, 1.0 + perspK * camDepth));
+      return {
+        wx: this.lookAtX + clampedWClip * offX + camDepth * this.depthAxis[0],
+        wy: this.lookAtY + clampedWClip * offY + camDepth * this.depthAxis[1],
+      };
+    }
+
     const denom = this.depthAxis[2] + perspK * offZ;
     const safeDenom =
       Math.abs(denom) > 1e-6 ? denom : denom >= 0 ? 1e-6 : -1e-6;
@@ -321,6 +369,50 @@ export class KeystaveCameraRig3D {
     return {
       wx: this.lookAtX + clampedWClip * offX + camDepth * this.depthAxis[0],
       wy: this.lookAtY + clampedWClip * offY + camDepth * this.depthAxis[1],
+    };
+  }
+
+  /**
+   * Unprojects a 2D canvas delta `(dxCanvas, dyCanvas)` at a 3D world point `(wx, wy, wz)`.
+   * - When `altVerticalMode` is true (`Alt + Drag` in 3D space), vertical pointer motion maps
+   *   directly to world `dWz` and horizontal pointer motion maps along the camera right axis.
+   * - Otherwise, unprojects onto the horizontal plane at `Z = wz` when `|depthAxis[2]| >= 0.32`,
+   *   or onto the camera-facing plane at grazing/horizon angles (`|depthAxis[2]| < 0.32`).
+   */
+  unprojectScreenDeltaAt3DPoint(
+    dxCanvas: number,
+    dyCanvas: number,
+    wx: number,
+    wy: number,
+    wz: number,
+    altVerticalMode = false,
+  ): { dWx: number; dWy: number; dWz: number } {
+    const proj = this.projectPoint(wx, wy, wz);
+    const invScale = 1.0 / Math.max(0.25, proj.scale);
+    if (altVerticalMode) {
+      const dWz = (-dyCanvas * invScale) / Math.max(0.35, this.cosPitch) || 0;
+      return {
+        dWx: dxCanvas * invScale * this.rightAxis[0] || 0,
+        dWy: dxCanvas * invScale * this.rightAxis[1] || 0,
+        dWz,
+      };
+    }
+    if (Math.abs(this.depthAxis[2]) >= 0.32) {
+      const ux = this.rightAxis[0];
+      const uy = this.screenDownAxis[0];
+      const vx = this.rightAxis[1];
+      const vy = this.screenDownAxis[1];
+      const det = ux * vy - vx * uy || 1;
+      return {
+        dWx: ((vy * dxCanvas - vx * dyCanvas) * invScale) / det,
+        dWy: ((-uy * dxCanvas + ux * dyCanvas) * invScale) / det,
+        dWz: 0,
+      };
+    }
+    return {
+      dWx: (dxCanvas * this.rightAxis[0] + dyCanvas * this.screenDownAxis[0]) * invScale,
+      dWy: (dxCanvas * this.rightAxis[1] + dyCanvas * this.screenDownAxis[1]) * invScale,
+      dWz: (dxCanvas * this.rightAxis[2] + dyCanvas * this.screenDownAxis[2]) * invScale,
     };
   }
 }

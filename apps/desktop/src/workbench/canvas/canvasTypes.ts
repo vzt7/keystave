@@ -25,6 +25,7 @@ export interface WorldNodeHitBox {
   line_number: number;
   nodeWx: number;
   nodeWy: number;
+  nodeWz?: number;
   wx: number;
   wy: number;
   ww: number;

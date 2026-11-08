@@ -40,21 +40,23 @@ import type {
 } from "../sidebar/fileTreeModel.ts";
 import { createInitialSystemTrayRuntimeState, type SystemTrayRuntimeUiState } from "../tray/trayModel.ts";
 import { SIDEBAR_DEFAULT_WIDTH, type BottomDockOpenState } from "./hudModels.ts";
-import type {
-  ByokCatalogModel,
-  ByokProjectPolicyId,
-  ByokScopeViewId,
-  CanvasDocScopeMode,
-  EdgeIntensityMode,
-  LangCode,
-  LayoutAlgorithmId,
-  RuntimeSnapshot,
-  SettingsModalTabId,
-  SidebarTabId,
-  TerritoryPaddingMode,
-  TimelineKeyframePoint,
-  ViewPresetId,
-  WorkbenchRevisions,
+import {
+  isVolumetric3DLayoutAlgo,
+  isVolumetric3DViewPreset,
+  type ByokCatalogModel,
+  type ByokProjectPolicyId,
+  type ByokScopeViewId,
+  type CanvasDocScopeMode,
+  type EdgeIntensityMode,
+  type LangCode,
+  type LayoutAlgorithmId,
+  type RuntimeSnapshot,
+  type SettingsModalTabId,
+  type SidebarTabId,
+  type TerritoryPaddingMode,
+  type TimelineKeyframePoint,
+  type ViewPresetId,
+  type WorkbenchRevisions,
 } from "./types.ts";
 
 export class WorkbenchState {
@@ -130,8 +132,8 @@ export class WorkbenchState {
   activeLayoutAlgo: LayoutAlgorithmId = "dag_layered";
   activeEdgeIntensity: EdgeIntensityMode = "focus_reactive";
   activeTerritoryPadding: TerritoryPaddingMode = "spacious";
-  customNodePosMap = new Map<string, { wx: number; wy: number }>();
-  customTerritoryOffsetMap = new Map<string, { dx: number; dy: number }>();
+  customNodePosMap = new Map<string, { wx: number; wy: number; wz?: number }>();
+  customTerritoryOffsetMap = new Map<string, { dx: number; dy: number; dz?: number }>();
 
   // Camera-motion energy [0.0 .. 1.0] for 3D camera-reactive edge & particle reveal/fade micro-animation
   cameraMotionEnergy = 0.0;
@@ -273,11 +275,15 @@ export class WorkbenchState {
 
   activeSandboxLookAtX = 620;
   activeSandboxLookAtY = 320;
+  activeSandboxLookAtZ = 0;
+  targetSandboxLookAtZ = 0;
+  volumetric3DMix = 0.0;
   activeSandboxCameraRig = new KeystaveCameraRig3D({
     yaw: this.cameraYaw,
     pitch: this.cameraPitch,
     lookAtX: this.activeSandboxLookAtX,
     lookAtY: this.activeSandboxLookAtY,
+    lookAtZ: this.activeSandboxLookAtZ,
     orthoBlend: 0.42,
   });
 
@@ -291,3 +297,15 @@ export class WorkbenchState {
 
 /** The workbench's one shared mutable state instance. */
 export const wb = new WorkbenchState();
+
+/**
+ * Returns `true` when the active 3D scene uses true volumetric `(wx, wy, wz)` space
+ * (either via a `3d_space_*` view preset or a `3d_*` volumetric layout algorithm).
+ */
+export function isVolumetric3DSceneActive(): boolean {
+  return (
+    wb.activeViewMode === "3d" &&
+    (isVolumetric3DViewPreset(wb.activeViewPreset) ||
+      isVolumetric3DLayoutAlgo(wb.activeLayoutAlgo))
+  );
+}

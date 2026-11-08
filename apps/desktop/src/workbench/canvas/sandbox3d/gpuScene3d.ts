@@ -5,7 +5,7 @@ import {
   type SdfTerritorySlabInput,
   sharedSdfStudioRenderer,
 } from "../../../sdfStudioRenderer.ts";
-import { wb } from "../../core/state.ts";
+import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import type {
   WorldPluginChipHitBox,
   WorldSwimlaneHeaderHitBox,
@@ -114,6 +114,7 @@ export function renderSandboxGpuBase3D(
   });
 
   const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  const volumetricMix = isVolumetric3DSceneActive() ? 1.0 : wb.volumetric3DMix;
   const sdfScene = {
     pixelWidth: ctx.canvas.width || Math.round(viewportW * dpr),
     pixelHeight: ctx.canvas.height || Math.round(viewportH * dpr),
@@ -122,6 +123,7 @@ export function renderSandboxGpuBase3D(
     panY: wb.panY,
     zoom: wb.zoom,
     ...sdfStyleInputs(frame),
+    volumetricMix,
     rig,
     animTick,
     slabs: sdfSlabs,

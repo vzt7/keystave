@@ -3,11 +3,12 @@ import {
   filterAndOverlayCounterfactualScene,
   shouldShowNodeInBranchView,
 } from "../../../diffAndWhatIf.ts";
-import type {
-  EdgeCurveLayout,
-  LayoutAlgorithmId,
-  NodeSpatialLayout,
-  VaultFileEntry,
+import {
+  isVolumetric3DLayoutAlgo,
+  type EdgeCurveLayout,
+  type LayoutAlgorithmId,
+  type NodeSpatialLayout,
+  type VaultFileEntry,
 } from "../../core/types.ts";
 import { resolveAdaptive2DEdgePorts } from "../../layout/layoutGeometry.ts";
 import type { TerritoryIntrinsicBounds, TerritoryLayoutInfo } from "../../layout/layoutTypes.ts";
@@ -48,8 +49,8 @@ export interface WorkerLayoutAndRouteJobPayload {
   vaultFiles: VaultFileEntry[];
   sceneNodes: NodeSpatialLayout[];
   sceneEdges: EdgeCurveLayout[];
-  territoryOffsets: Array<[string, { dx: number; dy: number }]>;
-  customNodePositions: Array<[string, { wx: number; wy: number }]>;
+  territoryOffsets: Array<[string, { dx: number; dy: number; dz?: number }]>;
+  customNodePositions: Array<[string, { wx: number; wy: number; wz?: number }]>;
   /** Optional wall-clock cap (ms) for 2D route pre-solving inside the Worker (`default = 180`). */
   maxRouteSolveMs?: number;
 }
@@ -64,9 +65,10 @@ export interface WorkerLayoutAndRouteJobResult {
     id: string;
     originX: number;
     originY: number;
+    originZ?: number;
     bounds: TerritoryIntrinsicBounds;
   }>;
-  nodeOffsets: Array<[string, { dx: number; dy: number }]>;
+  nodeOffsets: Array<[string, { dx: number; dy: number; dz?: number }]>;
   territoryBounds: Array<[string, TerritoryIntrinsicBounds]>;
   solvedRoutes2D: Array<[string, EdgeSplineSolveMemo2D]>;
   solvedRoutes3D: Array<[string, EdgeSplineSolveMemo3D]>;
@@ -117,10 +119,10 @@ export function batchPreSolveEdgeRoutes(params: {
   activeBranchId: string;
   includeAllWhatIfBranches: boolean;
   territories: ReadonlyMap<string, TerritoryLayoutInfo>;
-  nodeOffsets: ReadonlyMap<string, { dx: number; dy: number }>;
+  nodeOffsets: ReadonlyMap<string, { dx: number; dy: number; dz?: number }>;
   sceneNodes: NodeSpatialLayout[];
   sceneEdges: EdgeCurveLayout[];
-  customNodePositions?: ReadonlyMap<string, { wx: number; wy: number }>;
+  customNodePositions?: ReadonlyMap<string, { wx: number; wy: number; wz?: number }>;
   maxRouteSolveMs?: number;
 }): {
   solvedRoutes2D: Array<[string, EdgeSplineSolveMemo2D]>;
@@ -232,6 +234,12 @@ export function batchPreSolveEdgeRoutes(params: {
     const customPos = customNodePositions?.get(customKey);
     const wx = customPos ? customPos.wx : tinfo.originX + offset.dx;
     const wy = customPos ? customPos.wy : tinfo.originY + offset.dy;
+    const isVolAlgo = isVolumetric3DLayoutAlgo(algo);
+    const wz = customPos && typeof customPos.wz === "number"
+      ? customPos.wz
+      : isVolAlgo
+        ? (tinfo.originZ ?? 0) + (offset.dz ?? 0)
+        : 0;
     const wp = nodeWeightsMap.get(cleanId);
     const nodeWeight = wp?.weight ?? 0;
     const scale2d = wp?.scale2d ?? 1.0;
@@ -255,7 +263,7 @@ export function batchPreSolveEdgeRoutes(params: {
       nodeKey,
       wx,
       wy,
-      wz: 0,
+      wz,
       nodeWeight,
       scale2d,
       scale3d,
@@ -549,6 +557,7 @@ export function executeWorkerLayoutAndRouteJob(
       kind: item.vf.kind,
       originX: item.originX + (customOffset?.dx ?? 0),
       originY: item.originY + (customOffset?.dy ?? 0),
+      originZ: (item.originZ ?? 0) + (customOffset?.dz ?? 0),
     });
   }
 

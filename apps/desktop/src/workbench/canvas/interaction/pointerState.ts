@@ -24,6 +24,7 @@ export class CanvasPointerState {
     startClientY: number;
     startNodeWx: number;
     startNodeWy: number;
+    startNodeWz: number;
     moved: boolean;
   } | null = null;
   draggingTerritory: {

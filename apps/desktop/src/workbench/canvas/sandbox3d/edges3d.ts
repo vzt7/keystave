@@ -65,10 +65,11 @@ export function drawWhatIfPlinthRings3D(
       item.temporalPresence *
       item.branchFocus.alphaMultiplier;
     const ringLineW = 1.25 + item.emphMix * 0.55;
+    const ringZ = Math.abs(item.wz) > 16 ? item.wz - 6 : 1.5;
     if (gl) {
-      const center = isoProject(item.wx, item.wy, 1.5);
-      const ptA = isoProject(item.wx + rWorld, item.wy, 1.5);
-      const ptB = isoProject(item.wx, item.wy + rWorld, 1.5);
+      const center = isoProject(item.wx, item.wy, ringZ);
+      const ptA = isoProject(item.wx + rWorld, item.wy, ringZ);
+      const ptB = isoProject(item.wx, item.wy + rWorld, ringZ);
       sharedCanvasGlyphPass.enqueueAffineDashedRing({
         centerX: center.x,
         centerY: center.y,
@@ -94,7 +95,7 @@ export function drawWhatIfPlinthRings3D(
       const pt = isoProject(
         item.wx + Math.cos(ang) * rWorld,
         item.wy + Math.sin(ang) * rWorld,
-        1.5,
+        ringZ,
       );
       if (sIdx === 0) ctx.moveTo(pt.x, pt.y);
       else ctx.lineTo(pt.x, pt.y);

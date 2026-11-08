@@ -1,6 +1,7 @@
 // Per-project canvas viewport persistence (localStorage) and restore.
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
-import { wb } from "../core/state.ts";
+import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
+import { isBuiltinLayoutAlgo, isVolumetric3DLayoutAlgo, isVolumetric3DViewPreset } from "../core/types.ts";
 import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
 import type { CanvasViewportPersistedState } from "./canvasTypes.ts";
 import { evaluateViewDimensionTransitionMetrics, type ViewDimensionTransitionState } from "./viewDimension.ts";
@@ -32,9 +33,10 @@ export function getCurrentSettledCanvasViewportState(): CanvasViewportPersistedS
     settledPanX = wb.zoomAnchorScreenX - (wb.zoomAnchorScreenX - settledPanX) * ratio;
     settledPanY = wb.zoomAnchorScreenY - (wb.zoomAnchorScreenY - settledPanY) * ratio;
   }
+  const allowVolPitch = isVolumetric3DSceneActive();
   const safePitch = Math.max(
-    0.38,
-    Math.min(0.95, Number.isFinite(wb.targetCameraPitch) ? wb.targetCameraPitch : 0.72),
+    allowVolPitch ? -0.45 : 0.38,
+    Math.min(allowVolPitch ? 0.98 : 0.95, Number.isFinite(wb.targetCameraPitch) ? wb.targetCameraPitch : 0.72),
   );
   const safeYaw = Number.isFinite(wb.targetCameraYaw) ? wb.targetCameraYaw : -0.14;
   return {
@@ -72,11 +74,6 @@ export function applyPersistedCanvasViewportState(
     wb.cameraYaw = state.cameraYaw;
     wb.targetCameraYaw = state.cameraYaw;
   }
-  if (typeof state.cameraPitch === "number" && Number.isFinite(state.cameraPitch)) {
-    const clampedPitch = Math.max(0.38, Math.min(0.95, state.cameraPitch));
-    wb.cameraPitch = clampedPitch;
-    wb.targetCameraPitch = clampedPitch;
-  }
   if (state.viewMode === "2d" || state.viewMode === "3d") {
     wb.activeViewMode = state.viewMode;
     wb.modeMorph = wb.activeViewMode === "3d" ? 1.0 : 0.0;
@@ -92,16 +89,14 @@ export function applyPersistedCanvasViewportState(
     state.viewPreset === "3d_iso" ||
     state.viewPreset === "3d_low" ||
     state.viewPreset === "3d_west" ||
-    state.viewPreset === "3d_top"
+    state.viewPreset === "3d_top" ||
+    isVolumetric3DViewPreset(state.viewPreset ?? "")
   ) {
-    wb.activeViewPreset = state.viewPreset;
+    wb.activeViewPreset = state.viewPreset!;
   }
   if (state.layoutAlgo) {
     if (
-      state.layoutAlgo === "dag_layered" ||
-      state.layoutAlgo === "chronological" ||
-      state.layoutAlgo === "radial_hub" ||
-      state.layoutAlgo === "compact_matrix" ||
+      isBuiltinLayoutAlgo(state.layoutAlgo) ||
       Boolean(wb.pluginHost?.slots.map("canvas.layout").has(state.layoutAlgo))
     ) {
       wb.activeLayoutAlgo = state.layoutAlgo;
@@ -110,6 +105,17 @@ export function applyPersistedCanvasViewportState(
       wb.pendingPersistedPluginLayoutAlgo = state.layoutAlgo;
     }
   }
+  const allowVolPitch =
+    isVolumetric3DViewPreset(wb.activeViewPreset) || isVolumetric3DLayoutAlgo(wb.activeLayoutAlgo);
+  if (typeof state.cameraPitch === "number" && Number.isFinite(state.cameraPitch)) {
+    const clampedPitch = Math.max(
+      allowVolPitch ? -0.45 : 0.38,
+      Math.min(allowVolPitch ? 0.98 : 0.95, state.cameraPitch),
+    );
+    wb.cameraPitch = clampedPitch;
+    wb.targetCameraPitch = clampedPitch;
+  }
+  wb.volumetric3DMix = allowVolPitch && wb.activeViewMode === "3d" ? 1.0 : 0.0;
   wb.orbitPivotLock = null;
   wb.isCameraResettingOrbit = false;
   wb.activeSandboxCameraRig = new KeystaveCameraRig3D({
@@ -117,8 +123,10 @@ export function applyPersistedCanvasViewportState(
     pitch: wb.cameraPitch,
     lookAtX: wb.activeSandboxLookAtX,
     lookAtY: wb.activeSandboxLookAtY,
-    orthoBlend: 0.42,
+    lookAtZ: wb.activeSandboxLookAtZ,
+    orthoBlend: allowVolPitch ? 0.18 : 0.42,
     aspectRatio: 16 / 9,
+    allowVolumetricPitch: allowVolPitch,
   });
 
   if (typeof document !== "undefined") {

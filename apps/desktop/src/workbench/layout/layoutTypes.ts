@@ -10,6 +10,7 @@ export interface TerritoryLayoutInfo {
   kind: string;
   originX: number;
   originY: number;
+  originZ?: number;
 }
 
 export interface TerritoryIntrinsicBounds {
@@ -23,7 +24,7 @@ export interface TerritoryIntrinsicBounds {
 
 export interface ProjectSpatialLayoutResult {
   territories: Map<string, TerritoryLayoutInfo>;
-  nodeOffsets: Map<string, { dx: number; dy: number }>;
+  nodeOffsets: Map<string, { dx: number; dy: number; dz?: number }>;
   territoryBounds: Map<string, TerritoryIntrinsicBounds>;
 }
 
@@ -50,8 +51,9 @@ export interface CanonicalSpatialLayoutCacheEntry {
     id: string;
     originX: number;
     originY: number;
+    originZ?: number;
     bounds: TerritoryIntrinsicBounds;
   }>;
-  nodeOffsets: Map<string, { dx: number; dy: number }>;
+  nodeOffsets: Map<string, { dx: number; dy: number; dz?: number }>;
   territoryBounds: Map<string, TerritoryIntrinsicBounds>;
 }

@@ -41,7 +41,10 @@ export function isBuiltinLayoutAlgo(algo: string): boolean {
     algo === "dag_layered" ||
     algo === "chronological" ||
     algo === "radial_hub" ||
-    algo === "compact_matrix"
+    algo === "compact_matrix" ||
+    algo === "3d_stratified" ||
+    algo === "3d_force_galaxy" ||
+    algo === "3d_chronos_helix"
   );
 }
 
@@ -49,6 +52,9 @@ function getLayoutI18nKey(algo: LayoutAlgorithmId): string {
   if (algo === "dag_layered") return "layout.dag";
   if (algo === "chronological") return "layout.chrono";
   if (algo === "radial_hub") return "layout.radial";
+  if (algo === "3d_stratified") return "layout.3dStratified";
+  if (algo === "3d_force_galaxy") return "layout.3dGalaxy";
+  if (algo === "3d_chronos_helix") return "layout.3dHelix";
   return "layout.matrix";
 }
 
@@ -250,6 +256,9 @@ export function syncUnifiedToolbarDropdownUi() {
       "3d_low": "Low 33°",
       "3d_west": "West -18°",
       "3d_top": "Top 50°",
+      "3d_space_iso": "3D Space",
+      "3d_space_horizon": "Horizon 14°",
+      "3d_space_zenith": "Zenith 72°",
     };
     viewBadgeEl.textContent = badgeMap[wb.activeViewPreset] ?? "2.5D Iso";
   }

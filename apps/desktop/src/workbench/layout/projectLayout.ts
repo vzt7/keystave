@@ -18,7 +18,7 @@ import type {
 import { computeTerritoryNodeOffsets } from "./territoryNodeOffsets.ts";
 
 // Smoothly interpolated world-space positions for nodes and territories when switching layout algorithms
-const animatedNodePosMap = new Map<string, { wx: number; wy: number }>();
+const animatedNodePosMap = new Map<string, { wx: number; wy: number; wz: number }>();
 const animatedTerritoryBoundsMap = new Map<
   string,
   { minX: number; minY: number; maxX: number; maxY: number }
@@ -148,9 +148,10 @@ export interface CanonicalSpatialLayoutCoreResult {
     id: string;
     originX: number;
     originY: number;
+    originZ?: number;
     bounds: TerritoryIntrinsicBounds;
   }>;
-  nodeOffsets: Map<string, { dx: number; dy: number }>;
+  nodeOffsets: Map<string, { dx: number; dy: number; dz?: number }>;
   territoryBounds: Map<string, TerritoryIntrinsicBounds>;
 }
 
@@ -190,7 +191,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
   const sceneNodes = filteredScene.renderableNodes;
   const sceneEdges = filteredScene.renderableEdges;
 
-  const nodeOffsets = new Map<string, { dx: number; dy: number }>();
+  const nodeOffsets = new Map<string, { dx: number; dy: number; dz?: number }>();
   const territoryBounds = new Map<string, TerritoryIntrinsicBounds>();
 
   const fileById = new Map<string, VaultFileEntry>();
@@ -308,6 +309,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
     id: string;
     originX: number;
     originY: number;
+    originZ?: number;
     bounds: TerritoryIntrinsicBounds;
   }> = [];
 
@@ -346,6 +348,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
         id: vf.id,
         originX: Math.round(colLeftX[col] - bnd.localMinX),
         originY: Math.round(rowTopY[row] - bnd.localMinY),
+        originZ: (row - (caseRows - 1) * 0.5) * 85 + (col % 2 === 0 ? -35 : 35),
         bounds: bnd,
       });
     });
@@ -373,6 +376,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
           id: pf.id,
           originX: Math.round(govLeftX - bnd.localMinX),
           originY: Math.round(curGovTopY - bnd.localMinY),
+          originZ: 180,
           bounds: bnd,
         });
         curGovTopY += bnd.height + interGapY;
@@ -428,11 +432,16 @@ export function solveCanonicalSpatialLayoutCore(params: {
       const col = idx % timeCols;
       const row = Math.floor(idx / timeCols);
       const bnd = territoryBounds.get(vf.id)!;
+      const normIdx =
+        chronoOrderedFiles.length <= 1
+          ? 0
+          : idx / (chronoOrderedFiles.length - 1) - 0.5;
       placedTerritories.push({
         vf,
         id: vf.id,
         originX: Math.round(colLeftX[col] - bnd.localMinX),
         originY: Math.round(rowTopY[row] + col * stepStaggerY - bnd.localMinY),
+        originZ: vf.kind === "principle" ? 210 : Math.round(normIdx * 240),
         bounds: bnd,
       });
     });
@@ -483,6 +492,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
       id: hubVf.id,
       originX: Math.round(hubCenterX - (hubBnd.localMinX + hubBnd.width * 0.5)),
       originY: Math.round(hubCenterY - (hubBnd.localMinY + hubBnd.height * 0.5)),
+      originZ: 0,
       bounds: hubBnd,
     });
 
@@ -536,6 +546,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
             id: satVf.id,
             originX: Math.round(cx - (sb.localMinX + sb.width * 0.5)),
             originY: Math.round(cy - (sb.localMinY + sb.height * 0.5)),
+            originZ: satVf.kind === "principle" ? 210 : Math.round(sideSign * 110 + normIdx * 95),
             bounds: sb,
           });
           curTopY += sb.height + interGapY;
@@ -545,6 +556,156 @@ export function solveCanonicalSpatialLayoutCore(params: {
       placeSatelliteArc(leftSats, -1);
       placeSatelliteArc(rightSats, 1);
     }
+  } else if (algo === "3d_stratified") {
+    // ── Volumetric 3D Inter-Territory Layout 1: Stratified Epistemic Tower Ring (`3d_stratified`) ──
+    // - Places Case pillars on a spacious horizontal orbital ring around the central axis `(620, 360)`.
+    // - Elevates Principle files into the central Apex Sanctuary (`originZ = +180`) so `derives_from`
+    //   arcs ascend from the surrounding case towers into the apex.
+    const caseFiles = populatedFiles.filter((f) => f.kind !== "principle");
+    const principleFiles = populatedFiles.filter((f) => f.kind === "principle");
+    const ringCenterX = 620;
+    const ringCenterY = 360;
+    const avgW =
+      caseFiles.length > 0
+        ? caseFiles.reduce((s, f) => s + territoryBounds.get(f.id)!.width, 0) / caseFiles.length
+        : 640;
+    const avgH =
+      caseFiles.length > 0
+        ? caseFiles.reduce((s, f) => s + territoryBounds.get(f.id)!.height, 0) / caseFiles.length
+        : 420;
+    const ringRadiusX =
+      caseFiles.length <= 1 ? 0 : Math.max(avgW * 0.72 + interGapX, (caseFiles.length * (avgW + interGapX)) / (Math.PI * 1.65));
+    const ringRadiusY =
+      caseFiles.length <= 1 ? 0 : Math.max(avgH * 0.72 + interGapY, (caseFiles.length * (avgH + interGapY)) / (Math.PI * 1.65));
+
+    caseFiles.forEach((vf, idx) => {
+      const bnd = territoryBounds.get(vf.id)!;
+      const angle =
+        caseFiles.length <= 1 ? 0 : -Math.PI * 0.5 + (idx / caseFiles.length) * Math.PI * 2;
+      const cx = ringCenterX + Math.cos(angle) * ringRadiusX;
+      const cy = ringCenterY + Math.sin(angle) * ringRadiusY;
+      placedTerritories.push({
+        vf,
+        id: vf.id,
+        originX: Math.round(cx - (bnd.localMinX + bnd.width * 0.5)),
+        originY: Math.round(cy - (bnd.localMinY + bnd.height * 0.5)),
+        originZ: Math.round(Math.sin(angle * 2) * 36),
+        bounds: bnd,
+      });
+    });
+
+    principleFiles.forEach((pf, idx) => {
+      const bnd = territoryBounds.get(pf.id)!;
+      const offsetX =
+        principleFiles.length <= 1
+          ? 0
+          : (idx - (principleFiles.length - 1) * 0.5) * (bnd.width + interGapX);
+      placedTerritories.push({
+        vf: pf,
+        id: pf.id,
+        originX: Math.round(ringCenterX + offsetX - (bnd.localMinX + bnd.width * 0.5)),
+        originY: Math.round(ringCenterY - (bnd.localMinY + bnd.height * 0.5)),
+        originZ: 180 + idx * 70,
+        bounds: bnd,
+      });
+    });
+  } else if (algo === "3d_force_galaxy") {
+    // ── Volumetric 3D Inter-Territory Layout 2: 3D Force Constellation / Fibonacci Sphere (`3d_force_galaxy`) ──
+    // - Places Principle files at the Galactic Core `(620, 360, originZ = +160)`.
+    // - Distributes Case nebulae on a 3D Golden Fibonacci Sphere around `(620, 360, 0)` with distinct
+    //   3D elevations `originZ in [-320, +320]`.
+    const caseFiles = populatedFiles.filter((f) => f.kind !== "principle");
+    const principleFiles = populatedFiles.filter((f) => f.kind === "principle");
+    const coreX = 620;
+    const coreY = 360;
+    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+
+    principleFiles.forEach((pf, idx) => {
+      const bnd = territoryBounds.get(pf.id)!;
+      const shiftX =
+        principleFiles.length <= 1
+          ? 0
+          : (idx - (principleFiles.length - 1) * 0.5) * (bnd.width + interGapX);
+      placedTerritories.push({
+        vf: pf,
+        id: pf.id,
+        originX: Math.round(coreX + shiftX - (bnd.localMinX + bnd.width * 0.5)),
+        originY: Math.round(coreY - (bnd.localMinY + bnd.height * 0.5)),
+        originZ: 180 + idx * 80,
+        bounds: bnd,
+      });
+    });
+
+    const totalCases = Math.max(1, caseFiles.length);
+    caseFiles.forEach((vf, idx) => {
+      const bnd = territoryBounds.get(vf.id)!;
+      const u = totalCases <= 1 ? 0 : 1 - (2 * (idx + 0.5)) / totalCases;
+      const rSphereXY = Math.sqrt(Math.max(0.22, 1 - u * u * 0.65));
+      const theta = idx * goldenAngle;
+      const shellDistX = Math.max(540, bnd.width * 0.85 + interGapX * 1.4) * (1 + Math.floor(idx / 6) * 0.45);
+      const shellDistY = Math.max(420, bnd.height * 0.85 + interGapY * 1.4) * (1 + Math.floor(idx / 6) * 0.45);
+      const cx = totalCases <= 1 && principleFiles.length === 0
+        ? coreX
+        : coreX + Math.cos(theta) * rSphereXY * shellDistX;
+      const cy = totalCases <= 1 && principleFiles.length === 0
+        ? coreY
+        : coreY + Math.sin(theta) * rSphereXY * shellDistY;
+      const cz = Math.round(u * 320);
+      placedTerritories.push({
+        vf,
+        id: vf.id,
+        originX: Math.round(cx - (bnd.localMinX + bnd.width * 0.5)),
+        originY: Math.round(cy - (bnd.localMinY + bnd.height * 0.5)),
+        originZ: cz,
+        bounds: bnd,
+      });
+    });
+  } else if (algo === "3d_chronos_helix") {
+    // ── Volumetric 3D Inter-Territory Layout 3: 3D Chronos Helix (`3d_chronos_helix`) ──
+    // - Orders territories chronologically by earliest `@event_time` and places them along an
+    //   ascending 3D helical spine (`originX` forward, `originY` wave, `originZ` climbing `-240 -> +280`).
+    const chronoOrderedFiles = [...populatedFiles].sort((a, b) => {
+      if (a.kind !== b.kind) {
+        return a.kind === "principle" ? 1 : -1;
+      }
+      const nodesA = nodesByTerritory.get(a.id) ?? [];
+      const nodesB = nodesByTerritory.get(b.id) ?? [];
+      const earliestOf = (list: NodeSpatialLayout[]): string => {
+        let minT = "9999-99-99";
+        for (const n of list) {
+          const t = (n.event_time || n.recorded_at || "9999-99-99").trim();
+          if (t && t < minT) minT = t;
+        }
+        return minT;
+      };
+      const tA = earliestOf(nodesA);
+      const tB = earliestOf(nodesB);
+      if (tA !== tB) return tA.localeCompare(tB);
+      return populatedFiles.indexOf(a) - populatedFiles.indexOf(b);
+    });
+
+    let cursorX = 0;
+    const total = Math.max(1, chronoOrderedFiles.length);
+    chronoOrderedFiles.forEach((vf, idx) => {
+      const bnd = territoryBounds.get(vf.id)!;
+      const helixPhase = idx * 1.15;
+      const waveY = Math.round(Math.sin(helixPhase) * (bnd.height * 0.48 + interGapY * 0.6));
+      const climbZ =
+        vf.kind === "principle"
+          ? 320
+          : total <= 1
+            ? 0
+            : Math.round((idx / (total - 1) - 0.5) * 480 + Math.cos(helixPhase) * 75);
+      placedTerritories.push({
+        vf,
+        id: vf.id,
+        originX: Math.round(cursorX - bnd.localMinX),
+        originY: Math.round(320 + waveY - (bnd.localMinY + bnd.height * 0.5)),
+        originZ: climbZ,
+        bounds: bnd,
+      });
+      cursorX += Math.round(bnd.width * 0.78 + interGapX);
+    });
   } else {
     // `compact_matrix`: Left -> Right, Top -> Bottom Bento Matrix with balanced column centering
     const gridCols = populatedFiles.length <= 1 ? 1 : populatedFiles.length <= 5 ? 2 : 3;
@@ -579,6 +740,7 @@ export function solveCanonicalSpatialLayoutCore(params: {
         id: vf.id,
         originX: Math.round(colLeftX[col] + cellCenterOffsetX - bnd.localMinX),
         originY: Math.round(rowTopY[row] - bnd.localMinY),
+        originZ: vf.kind === "principle" ? 200 : Math.round((row - (gridRows - 1) * 0.5) * 110 + (col - (gridCols - 1) * 0.5) * 65),
         bounds: bnd,
       });
     });
@@ -599,7 +761,7 @@ function materializeSpatialLayoutFromCacheEntry(
   projectId: string,
   algo: LayoutAlgorithmId,
   mode: "2d" | "3d",
-  territoryOffsetMap: Map<string, { dx: number; dy: number }>,
+  territoryOffsetMap: Map<string, { dx: number; dy: number; dz?: number }>,
 ): ProjectSpatialLayoutResult {
   const territories = new Map<string, TerritoryLayoutInfo>();
   for (const item of entry.placedTerritories) {
@@ -612,6 +774,7 @@ function materializeSpatialLayoutFromCacheEntry(
       kind: item.vf.kind,
       originX: item.originX + (customOffset?.dx ?? 0),
       originY: item.originY + (customOffset?.dy ?? 0),
+      originZ: (item.originZ ?? 0) + (customOffset?.dz ?? 0),
     });
   }
   return {
@@ -641,7 +804,7 @@ export function computeProjectSpatialLayout(options?: {
   paddingPreset?: "compact" | "standard" | "spacious";
   activeBranchId?: string;
   includeAllWhatIfBranches?: boolean;
-  territoryOffsetMap?: Map<string, { dx: number; dy: number }>;
+  territoryOffsetMap?: Map<string, { dx: number; dy: number; dz?: number }>;
   projectId?: string;
   orderedBranchIds?: ReadonlyArray<string>;
 }): ProjectSpatialLayoutResult {
@@ -766,8 +929,8 @@ export function computeTargetNodeOffsetInTerritory(
   totalInTerritory: number,
   _globalChronoRank: number,
   mode: "2d" | "3d",
-  precomputedOffsets?: Map<string, { dx: number; dy: number }>,
-): { dx: number; dy: number } {
+  precomputedOffsets?: Map<string, { dx: number; dy: number; dz?: number }>,
+): { dx: number; dy: number; dz?: number } {
   const cleanId = n.node_id.replace(/^#/, "");
   const lookupKey = `${cleanId}::${n.branch_id}`;
   const hit = precomputedOffsets?.get(lookupKey);
@@ -790,6 +953,7 @@ export function computeTargetNodeOffsetInTerritory(
   return {
     dx: (is3d ? 148 : 38) + col * stepX,
     dy: (is3d ? 118 : 58) + row * stepY,
+    dz: 0,
   };
 }
 
@@ -798,16 +962,18 @@ export function getInterpolatedNodeWorldPos(
   targetWx: number,
   targetWy: number,
   instantSnap = false,
-): { wx: number; wy: number } {
+  targetWz = 0,
+): { wx: number; wy: number; wz: number } {
   const scopedKey = `${wb.SNAP?.active_project_id ?? "default"}::${key}`;
   const prev = animatedNodePosMap.get(scopedKey);
   if (!prev || instantSnap) {
-    const init = { wx: targetWx, wy: targetWy };
+    const init = { wx: targetWx, wy: targetWy, wz: targetWz };
     animatedNodePosMap.set(scopedKey, init);
     return init;
   }
   prev.wx += (targetWx - prev.wx) * 0.18;
   prev.wy += (targetWy - prev.wy) * 0.18;
+  prev.wz += (targetWz - prev.wz) * 0.18;
   return prev;
 }
 

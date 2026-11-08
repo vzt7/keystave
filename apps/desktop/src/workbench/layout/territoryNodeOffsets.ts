@@ -9,14 +9,38 @@ import {
   resolveSemanticCausalTier,
 } from "./layoutCost.ts";
 
+/**
+ * Maps a node's 5-layer epistemic tier (`Layer 1..5`) to a vertical 3D world-space altitude `Z`:
+ * - Layer 1 (`fact`, `canon`, `pain_point`, `evidence`, `clue`): `-220`
+ * - Layer 2 (`hypothesis`, `note`, `blind_spot`, `foreshadow`, `world_lore`): `-40`
+ * - Layer 3 (`derivation`, `idea`, `draft`, `experiment`): `+140`
+ * - Layer 4 (`decision`, `scene`, `action`, `validation`): `+320`
+ * - Layer 5 (`principle`, `outcome`, `payoff`, `habit`): `+500`
+ */
+export function resolveNodeLayerAltitudeZ(n: NodeSpatialLayout, localRank = 0): number {
+  const rawLayer = Number.isFinite(n.layer) && n.layer >= 1 && n.layer <= 5
+    ? Math.round(n.layer)
+    : Math.min(5, Math.max(1, resolveSemanticCausalTier(n) + 1));
+  const baseAltitudes: Record<number, number> = {
+    1: -220,
+    2: -40,
+    3: 140,
+    4: 320,
+    5: 500,
+  };
+  const baseZ = baseAltitudes[rawLayer] ?? 0;
+  const microStep = ((localRank % 3) - 1) * 24;
+  return baseZ + microStep;
+}
+
 export function computeTerritoryNodeOffsets(
   nodesInTerr: NodeSpatialLayout[],
   sceneEdges: EdgeCurveLayout[],
   algo: LayoutAlgorithmId,
   mode: "2d" | "3d",
   orderedBranchIds?: ReadonlyArray<string>,
-): Map<string, { dx: number; dy: number }> {
-  const result = new Map<string, { dx: number; dy: number }>();
+): Map<string, { dx: number; dy: number; dz?: number }> {
+  const result = new Map<string, { dx: number; dy: number; dz?: number }>();
   if (nodesInTerr.length === 0) return result;
 
   // Partition Mainline (`main`) baseline nodes from Counterfactual (`what-if/*`) nodes:
@@ -121,6 +145,7 @@ export function computeTerritoryNodeOffsets(
     colGroup: number;
     dx: number;
     dy: number;
+    dz: number;
     pinOrder: number;
   }> = [];
 
@@ -280,6 +305,7 @@ export function computeTerritoryNodeOffsets(
       colItems.forEach((item, rowInCol) => {
         const dx = Math.round(baseStartX + colIdx * stepX);
         const dy = Math.round(baseStartY + centerOffY + rowInCol * stepY + staggerY);
+        const dz = resolveNodeLayerAltitudeZ(item.n, colIdx + rowInCol);
         placedCoords.push({
           key: nodeKey(item.n),
           cleanId: cleanIdOf(item.n),
@@ -287,6 +313,7 @@ export function computeTerritoryNodeOffsets(
           colGroup: colIdx,
           dx,
           dy,
+          dz,
           pinOrder: colIdx * 100 + rowInCol,
         });
       });
@@ -343,6 +370,7 @@ export function computeTerritoryNodeOffsets(
         const wave = (rank % 2 === 0 ? 0 : 1) * waveStepY + (rank % 3 === 2 ? -18 : 0);
         const dx = Math.round(baseStartX + rank * stepX);
         const dy = Math.round(baseStartY + tier * tierStepY + wave);
+        const dz = Math.round(-160 + rank * 76 + (tier - 1.5) * 42);
         placedCoords.push({
           key: nodeKey(item.n),
           cleanId: cleanIdOf(item.n),
@@ -350,6 +378,7 @@ export function computeTerritoryNodeOffsets(
           colGroup: rank,
           dx,
           dy,
+          dz,
           pinOrder: rank,
         });
       });
@@ -416,6 +445,8 @@ export function computeTerritoryNodeOffsets(
         const centerOffY = ((maxRows - colItems.length) * stepY) * 0.5;
         const staggerY = maxRows === 1 ? (colIdx % 2) * (is3d ? 22 : 18) : 0;
         colItems.forEach((item, rowInCol) => {
+          const tier = resolveSemanticCausalTier(item.n);
+          const dz = Math.round(-180 + colIdx * 82 + (rowInCol - (colItems.length - 1) * 0.5) * 48 + tier * 24);
           placedCoords.push({
             key: nodeKey(item.n),
             cleanId: cleanIdOf(item.n),
@@ -423,6 +454,7 @@ export function computeTerritoryNodeOffsets(
             colGroup: colIdx,
             dx: Math.round(baseStartX + colIdx * stepX),
             dy: Math.round(baseStartY + centerOffY + rowInCol * stepY + staggerY),
+            dz,
             pinOrder: item.chronoRank,
           });
         });
@@ -457,6 +489,7 @@ export function computeTerritoryNodeOffsets(
         colGroup: 0,
         dx: baseStartX + (is3d ? 110 : 80),
         dy: baseStartY + (is3d ? 70 : 50),
+        dz: resolveNodeLayerAltitudeZ(degreeSorted[0].n, 0),
         pinOrder: 0,
       });
     } else {
@@ -473,6 +506,7 @@ export function computeTerritoryNodeOffsets(
         colGroup: 0,
         dx: 0,
         dy: 0,
+        dz: 0,
         pinOrder: 0,
       });
 
@@ -577,6 +611,11 @@ export function computeTerritoryNodeOffsets(
             const staggerY = count === 1 ? (ringIdx % 2 === 1 ? -18 : 18) : 0;
             const dx = sideSign * (baseRx + curvePullX);
             const dy = Math.round((idxInArc - halfSpan) * stepY + staggerY);
+            const dz = Math.round(
+              sideSign * (95 + (ringIdx - 1) * 65) +
+                Math.sin(idxInArc * 1.45 + ringIdx) * 72 +
+                (resolveSemanticCausalTier(item.n) - hubTier) * 44,
+            );
             placedCoords.push({
               key: nodeKey(item.n),
               cleanId: cleanIdOf(item.n),
@@ -584,6 +623,7 @@ export function computeTerritoryNodeOffsets(
               colGroup: sideSign * ringIdx,
               dx,
               dy,
+              dz,
               pinOrder: baseOrderOffset + ringIdx * 100 + idxInArc + 1,
             });
           });
@@ -605,6 +645,260 @@ export function computeTerritoryNodeOffsets(
         c.dx = Math.round(c.dx - minDx + baseStartX);
         c.dy = Math.round(c.dy - minDy + baseStartY);
       }
+    }
+  } else if (algo === "3d_stratified") {
+    // ── Volumetric 3D Layout 1: 5-Layer Stratified Epistemic Tower (`3d_stratified`) ──
+    // - Maps vertical world `Z` strictly to the 5 epistemic layers (`L1 = -220` -> `L5 = +500`).
+    // - Within each layer, distributes sibling nodes around a circular horizontal orbital deck
+    //   with golden-angle phase offset per layer so inter-layer vertical causal links form a
+    //   clean 3D open-sightline lattice without vertical self-occlusion.
+    const byLayer = new Map<number, Array<{ n: NodeSpatialLayout; docIdx: number }>>();
+    nodesInTerr.forEach((n, docIdx) => {
+      const layerNum =
+        Number.isFinite(n.layer) && n.layer >= 1 && n.layer <= 5
+          ? Math.round(n.layer)
+          : Math.min(5, Math.max(1, resolveSemanticCausalTier(n) + 1));
+      const list = byLayer.get(layerNum) ?? [];
+      list.push({ n, docIdx });
+      byLayer.set(layerNum, list);
+    });
+
+    const sortedLayers = Array.from(byLayer.keys()).sort((a, b) => a - b);
+    const towerCenterX = baseStartX + 280;
+    const towerCenterY = baseStartY + 210;
+
+    sortedLayers.forEach((layerNum, layerOrderIdx) => {
+      const items = byLayer.get(layerNum)!;
+      const count = items.length;
+      const layerPhase = layerNum * 1.18 + layerOrderIdx * 0.45;
+      const ringRadiusX = count <= 1 ? 0 : Math.max(178, count * 68);
+      const ringRadiusY = count <= 1 ? 0 : Math.max(142, count * 54);
+
+      items.forEach((item, idxInLayer) => {
+        const angle =
+          count <= 1
+            ? layerPhase
+            : layerPhase + (idxInLayer / count) * Math.PI * 2;
+        const radialShift = count <= 1 ? (layerOrderIdx - (sortedLayers.length - 1) * 0.5) * 64 : 0;
+        const dx = Math.round(
+          towerCenterX +
+            (count <= 1 ? radialShift : Math.cos(angle) * ringRadiusX),
+        );
+        const dy = Math.round(
+          towerCenterY +
+            (count <= 1 ? (layerOrderIdx % 2 === 0 ? -42 : 42) : Math.sin(angle) * ringRadiusY),
+        );
+        const dz = resolveNodeLayerAltitudeZ(item.n, idxInLayer);
+        placedCoords.push({
+          key: nodeKey(item.n),
+          cleanId: cleanIdOf(item.n),
+          branchId: item.n.branch_id,
+          colGroup: layerNum,
+          dx,
+          dy,
+          dz,
+          pinOrder: layerNum * 100 + idxInLayer,
+        });
+      });
+    });
+
+    let minDx = Number.POSITIVE_INFINITY;
+    let minDy = Number.POSITIVE_INFINITY;
+    for (const c of placedCoords) {
+      minDx = Math.min(minDx, c.dx);
+      minDy = Math.min(minDy, c.dy);
+    }
+    for (const c of placedCoords) {
+      c.dx = Math.round(c.dx - minDx + baseStartX);
+      c.dy = Math.round(c.dy - minDy + baseStartY);
+    }
+  } else if (algo === "3d_force_galaxy") {
+    // ── Volumetric 3D Layout 2: 3D Force Constellation / Galaxy (`3d_force_galaxy`) ──
+    // - Places the highest-degree Hub node at the cluster's 3D center of gravity `(0, 0, 0)`.
+    // - Places satellite nodes on concentric 3D Fibonacci spherical shells (`R1 = 230`, `R2 = 380`),
+    //   followed by 20 deterministic iterations of 3D spring-electric relaxation.
+    const degreeSorted = nodesInTerr
+      .map((n, docIdx) => ({
+        n,
+        docIdx,
+        deg: degreeMap.get(cleanIdOf(n)) ?? 0,
+      }))
+      .sort((a, b) => {
+        const branchCmp = (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
+        if (branchCmp !== 0) return branchCmp;
+        if (b.deg !== a.deg) return b.deg - a.deg;
+        if (b.n.layer !== a.n.layer) return b.n.layer - a.n.layer;
+        return a.docIdx - b.docIdx;
+      });
+
+    const pts3d: Array<{
+      item: (typeof degreeSorted)[number];
+      x: number;
+      y: number;
+      z: number;
+      pinned: boolean;
+    }> = [];
+
+    const hub = degreeSorted[0];
+    const hubId = cleanIdOf(hub.n);
+    const hubNeighbors = new Set(neighborsInTerr.get(hubId) ?? []);
+    pts3d.push({ item: hub, x: 0, y: 0, z: 0, pinned: true });
+
+    const sats = degreeSorted.slice(1);
+    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+    sats.forEach((sat, idx) => {
+      const sid = cleanIdOf(sat.n);
+      const isDirect = hubNeighbors.has(sid);
+      const shellR = isDirect ? 255 : 395;
+      const u = sats.length <= 1 ? 0 : 1 - (2 * (idx + 0.5)) / sats.length;
+      const tierBias = (resolveSemanticCausalTier(sat.n) - 1.5) * 0.28;
+      const zNorm = Math.max(-0.92, Math.min(0.92, u * 0.72 + tierBias));
+      const rXY = Math.sqrt(Math.max(0.08, 1 - zNorm * zNorm));
+      const theta = idx * goldenAngle;
+      pts3d.push({
+        item: sat,
+        x: Math.cos(theta) * rXY * shellR,
+        y: Math.sin(theta) * rXY * shellR * 0.86,
+        z: zNorm * 260,
+        pinned: false,
+      });
+    });
+
+    // 3D Force-Directed Spring-Electric Relaxation (deterministic)
+    const idxByCleanId = new Map<string, number>();
+    pts3d.forEach((p, idx) => idxByCleanId.set(cleanIdOf(p.item.n), idx));
+
+    for (let iter = 0; iter < 20 && pts3d.length > 2; iter++) {
+      const fx = new Float64Array(pts3d.length);
+      const fy = new Float64Array(pts3d.length);
+      const fz = new Float64Array(pts3d.length);
+
+      // Pairwise 3D Coulomb repulsion
+      for (let i = 0; i < pts3d.length; i++) {
+        for (let j = i + 1; j < pts3d.length; j++) {
+          const dx = pts3d[j].x - pts3d[i].x;
+          const dy = pts3d[j].y - pts3d[i].y;
+          const dz = pts3d[j].z - pts3d[i].z;
+          const dSq = dx * dx + dy * dy + dz * dz + 900;
+          const d = Math.sqrt(dSq);
+          const rep = 420000 / dSq;
+          const rx = (dx / d) * rep;
+          const ry = (dy / d) * rep;
+          const rz = (dz / d) * rep;
+          fx[i] -= rx;
+          fy[i] -= ry;
+          fz[i] -= rz;
+          fx[j] += rx;
+          fy[j] += ry;
+          fz[j] += rz;
+        }
+      }
+
+      // Intra-territory 3D Hooke spring attraction along causal edges
+      for (const edge of intraEdges) {
+        const ia = idxByCleanId.get(edge.s);
+        const ib = idxByCleanId.get(edge.t);
+        if (ia === undefined || ib === undefined) continue;
+        const dx = pts3d[ib].x - pts3d[ia].x;
+        const dy = pts3d[ib].y - pts3d[ia].y;
+        const dz = pts3d[ib].z - pts3d[ia].z;
+        const d = Math.hypot(dx, dy, dz) || 1;
+        const idealLen = 250;
+        const springF = (d - idealLen) * 0.08;
+        const sx = (dx / d) * springF;
+        const sy = (dy / d) * springF;
+        const sz = (dz / d) * springF;
+        fx[ia] += sx;
+        fy[ia] += sy;
+        fz[ia] += sz;
+        fx[ib] -= sx;
+        fy[ib] -= sy;
+        fz[ib] -= sz;
+      }
+
+      const damping = 0.22 * (1 - iter / 28);
+      for (let i = 1; i < pts3d.length; i++) {
+        if (pts3d[i].pinned) continue;
+        pts3d[i].x += Math.max(-36, Math.min(36, fx[i] * damping));
+        pts3d[i].y += Math.max(-36, Math.min(36, fy[i] * damping));
+        pts3d[i].z += Math.max(-28, Math.min(28, fz[i] * damping));
+      }
+    }
+
+    let minDx = Number.POSITIVE_INFINITY;
+    let minDy = Number.POSITIVE_INFINITY;
+    for (const p of pts3d) {
+      minDx = Math.min(minDx, p.x);
+      minDy = Math.min(minDy, p.y);
+    }
+    pts3d.forEach((p, idx) => {
+      placedCoords.push({
+        key: nodeKey(p.item.n),
+        cleanId: cleanIdOf(p.item.n),
+        branchId: p.item.n.branch_id,
+        colGroup: idx === 0 ? 0 : 1,
+        dx: Math.round(p.x - minDx + baseStartX),
+        dy: Math.round(p.y - minDy + baseStartY),
+        dz: Math.round(p.z),
+        pinOrder: idx,
+      });
+    });
+  } else if (algo === "3d_chronos_helix") {
+    // ── Volumetric 3D Layout 3: 3D Chronos Helix (`3d_chronos_helix`) ──
+    // - Sorts nodes chronologically by `@event_time` -> `recorded_at` -> `docIdx`.
+    // - Advances nodes along a 3D ascending helical DNA/time corridor (`+X` forward, `Y/Z` spiral).
+    const normalizeNodeDate = (n: NodeSpatialLayout): string | null => {
+      const raw = String(n.event_time ?? "").trim().replace(/^@/, "").trim();
+      if (!raw || raw === "9999-99-99" || raw === "1970-01-01" || raw.startsWith("1970-01-01T")) {
+        return null;
+      }
+      return raw;
+    };
+
+    const sorted = nodesInTerr
+      .map((n, docIdx) => ({ n, docIdx, dateKey: normalizeNodeDate(n) }))
+      .sort((a, b) => {
+        const branchCmp = (a.n.branch_id === "main" ? 0 : 1) - (b.n.branch_id === "main" ? 0 : 1);
+        if (branchCmp !== 0) return branchCmp;
+        const etA = a.dateKey ?? "9999-99-99";
+        const etB = b.dateKey ?? "9999-99-99";
+        if (etA !== etB) return etA.localeCompare(etB);
+        if (a.n.recorded_at !== b.n.recorded_at) {
+          return a.n.recorded_at.localeCompare(b.n.recorded_at);
+        }
+        return a.docIdx - b.docIdx;
+      });
+
+    const total = Math.max(1, sorted.length);
+    sorted.forEach((item, rank) => {
+      const tier = resolveSemanticCausalTier(item.n);
+      const theta = rank * 1.05 + tier * 0.22;
+      const radiusY = 175 + (tier % 2) * 36;
+      const zProgress = total <= 1 ? 0 : (rank / (total - 1) - 0.5) * 440;
+      const dx = Math.round(baseStartX + rank * 218 + Math.cos(theta) * 46);
+      const dy = Math.round(baseStartY + 190 + Math.sin(theta) * radiusY);
+      const dz = Math.round(zProgress + Math.cos(theta) * 95 + (tier - 1.5) * 32);
+      placedCoords.push({
+        key: nodeKey(item.n),
+        cleanId: cleanIdOf(item.n),
+        branchId: item.n.branch_id,
+        colGroup: rank,
+        dx,
+        dy,
+        dz,
+        pinOrder: rank,
+      });
+    });
+
+    let minDx = Number.POSITIVE_INFINITY;
+    let minDy = Number.POSITIVE_INFINITY;
+    for (const c of placedCoords) {
+      minDx = Math.min(minDx, c.dx);
+      minDy = Math.min(minDy, c.dy);
+    }
+    for (const c of placedCoords) {
+      c.dx = Math.round(c.dx - minDx + baseStartX);
+      c.dy = Math.round(c.dy - minDy + baseStartY);
     }
   } else {
     // `compact_matrix` (`GRID`): Left -> Right, Top -> Bottom Corridor Matrix
@@ -682,6 +976,7 @@ export function computeTerritoryNodeOffsets(
 
       rowSlice.forEach((item, colIdx) => {
         const staggerY = (colIdx % 2) * (is3d ? 18 : 14);
+        const dz = resolveNodeLayerAltitudeZ(item.n, rowIdx + colIdx);
         placedCoords.push({
           key: nodeKey(item.n),
           cleanId: cleanIdOf(item.n),
@@ -689,6 +984,7 @@ export function computeTerritoryNodeOffsets(
           colGroup: rowIdx + 1,
           dx: Math.round(baseStartX + colIdx * stepX),
           dy: Math.round(baseStartY + rowIdx * stepY + staggerY),
+          dz,
           pinOrder: rowStart + colIdx,
         });
       });
@@ -780,7 +1076,7 @@ export function computeTerritoryNodeOffsets(
   enforceMinNodeSeparation(placedCoords, minGapX, minGapY, baseStartX, baseStartY);
 
   for (const c of placedCoords) {
-    result.set(c.key, { dx: c.dx, dy: c.dy });
+    result.set(c.key, { dx: c.dx, dy: c.dy, dz: c.dz });
   }
   return result;
 }

@@ -6,6 +6,7 @@ import {
   CARD_SLOT_HEIGHT,
   CARD_SLOT_WIDTH,
   HUMANISTIC_PROJECT_MODES,
+  KeystaveCameraRig3D,
   KeystavePiAgentRuntime,
   KeystaveWorkbenchIpcClient,
   applyCreateProjectModeSelection,
@@ -17,17 +18,22 @@ import {
   computeNodeBranchFocusProfile,
   computeNodeCanvasLayerRank,
   computeProjectSpatialLayout,
+  computeRayAabbSlabInterval,
   computeSnapshotUiDigest,
   computeWhatIfSwimlaneOffsets,
   evaluateAiConversionPlan,
   extractNodeIdAtCursorLine,
   isAiConversionReady,
+  isVolumetric3DLayoutAlgo,
+  isVolumetric3DSceneActive,
+  isVolumetric3DViewPreset,
   planBatchProjectImport,
   rasterizeNodeCardToRgba8,
   reassembleMarkdownFrontmatterAndBody,
   registerProjectAssets,
   resolveChineseNodeTypeLabel,
   resolveMutationBeforeAfterMarkdown,
+  resolveNodeLayerAltitudeZ,
   resolveWhatIfBranchesByPivot,
   resolveWhatIfBranchVisualToken,
   scanKeystaveLineTokens,
@@ -2534,13 +2540,16 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(loadCanvasViewportStateFromStorage("proj-orion-lore")?.zoom, 0.68);
 
   // (i) View Preset Cycle Order (`cycleViewPresetOrMode`):
-  //     - Cycles strictly in the top-to-bottom droplist order: `2d_workflow -> 3d_iso -> 3d_low -> 3d_west -> 3d_top -> 2d_workflow`
+  //     - Cycles strictly in the top-to-bottom droplist order: `2d_workflow -> 3d_iso -> 3d_low -> 3d_west -> 3d_top -> 3d_space_iso -> 3d_space_horizon -> 3d_space_zenith -> 2d_workflow`
   assert.deepEqual(VIEW_PRESET_CYCLE_ORDER, [
     "2d_workflow",
     "3d_iso",
     "3d_low",
     "3d_west",
     "3d_top",
+    "3d_space_iso",
+    "3d_space_horizon",
+    "3d_space_zenith",
   ]);
   const droplistPresetMatches = Array.from(
     hudHtml.matchAll(/data-view-preset="([^"]+)"/g),
@@ -2552,6 +2561,9 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
     "3d_low",
     "3d_west",
     "3d_top",
+    "3d_space_iso",
+    "3d_space_horizon",
+    "3d_space_zenith",
   ]);
   applyViewPreset("2d_workflow", false);
   assert.equal(getCurrentSettledCanvasViewportState().viewPreset, "2d_workflow");
@@ -2559,7 +2571,84 @@ test("Unified #scope-toggle-btn toggles project vs file scope and dims/disables 
   assert.equal(cycleViewPresetOrMode(), "3d_low");
   assert.equal(cycleViewPresetOrMode(), "3d_west");
   assert.equal(cycleViewPresetOrMode(), "3d_top");
+  assert.equal(cycleViewPresetOrMode(), "3d_space_iso");
+  assert.equal(isVolumetric3DViewPreset("3d_space_iso"), true);
+  assert.equal(isVolumetric3DSceneActive(), true);
+  assert.equal(cycleViewPresetOrMode(), "3d_space_horizon");
+  assert.equal(cycleViewPresetOrMode(), "3d_space_zenith");
   assert.equal(cycleViewPresetOrMode(), "2d_workflow");
+
+  // (i.2) Volumetric 3D Layouts (`3d_stratified`, `3d_force_galaxy`, `3d_chronos_helix`) & 3D Camera / Ray-AABB Slab Math:
+  const volumetricAlgos = ["3d_stratified", "3d_force_galaxy", "3d_chronos_helix"] as const;
+  for (const volAlgo of volumetricAlgos) {
+    assert.equal(isVolumetric3DLayoutAlgo(volAlgo), true);
+    const volRes = computeProjectSpatialLayout({
+      mode: "3d",
+      algo: volAlgo,
+      vaultFiles: layoutTestFiles,
+      sceneNodes: layoutTestNodes,
+      sceneEdges: layoutTestEdges,
+      paddingPreset: "spacious",
+      activeBranchId: "main",
+      includeAllWhatIfBranches: false,
+      territoryOffsetMap: new Map(),
+      projectId: "test-proj",
+    });
+    const zValues = new Set<number>();
+    for (const vf of layoutTestFiles) {
+      const tInfo = volRes.territories.get(vf.id)!;
+      const nodesInVf = layoutTestNodes.filter((n) => n.case_id === vf.id);
+      for (let i = 0; i < nodesInVf.length; i++) {
+        const kA = `${nodesInVf[i].node_id.replace(/^#/, "")}::main`;
+        const pA = volRes.nodeOffsets.get(kA)!;
+        assert.ok(pA, `Missing node offset in volumetric ${volAlgo} for ${kA}`);
+        const wzA = (tInfo.originZ ?? 0) + (pA.dz ?? 0);
+        zValues.add(Math.round(wzA));
+        for (let j = i + 1; j < nodesInVf.length; j++) {
+          const kB = `${nodesInVf[j].node_id.replace(/^#/, "")}::main`;
+          const pB = volRes.nodeOffsets.get(kB)!;
+          const dist3d = Math.hypot(
+            pA.dx - pB.dx,
+            pA.dy - pB.dy,
+            (pA.dz ?? 0) - (pB.dz ?? 0),
+          );
+          assert.ok(
+            dist3d >= 120,
+            `3D node collision in ${volAlgo} inside ${vf.id}: ${kA} vs ${kB} (dist3d=${dist3d})`,
+          );
+        }
+      }
+    }
+    assert.ok(
+      zValues.size >= 3,
+      `Expected multi-layer vertical Z stratification in ${volAlgo}, got Z set: ${Array.from(zValues).join(",")}`,
+    );
+  }
+  assert.ok(
+    resolveNodeLayerAltitudeZ(makeNode("p-1", "principles-core", "principle", 5, 0)) >
+      resolveNodeLayerAltitudeZ(makeNode("f-1", "case-pricing", "fact", 1, 0)),
+  );
+  const horizonRig = new KeystaveCameraRig3D({
+    yaw: 0.42,
+    pitch: -0.25,
+    lookAtX: 0,
+    lookAtY: 0,
+    allowVolumetricPitch: true,
+  });
+  assert.ok(horizonRig.pitch < 0, "Volumetric camera rig must allow negative (upward) pitch");
+  const unprojHorizon = horizonRig.unprojectPointToGround(120, -40, 0);
+  assert.ok(Number.isFinite(unprojHorizon.wx) && Number.isFinite(unprojHorizon.wy));
+  const vertDrag = horizonRig.unprojectScreenDeltaAt3DPoint(0, -48, 100, 200, 50, true);
+  assert.equal(vertDrag.dWx, 0);
+  assert.equal(vertDrag.dWy, 0);
+  assert.ok(vertDrag.dWz > 20, `Expected upward Alt+Drag to increase wz, got ${vertDrag.dWz}`);
+  const rayHit = computeRayAabbSlabInterval(
+    [0, 0, 24],
+    [1.2, 0.2, 0.0],
+    [-40, -40, -10],
+    [40, 40, 80],
+  );
+  assert.ok(rayHit.hit && rayHit.tEnd > rayHit.tStart, "Horizontal ray must hit 3D sculpture AABB");
 
   // (j) 2D <-> 3D morph (`stepViewDimensionTransition`): one time-symmetric `dimensionPhase`
   //     (0 = 2D blueprint, 1 = settled 3D diorama) drives both directions

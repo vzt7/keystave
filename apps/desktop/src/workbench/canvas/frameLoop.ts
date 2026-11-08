@@ -4,7 +4,7 @@ import {
   stepCriticallyDampedZoomSpring,
   type ZoomDampingSpringState,
 } from "../../cameraRig3d.ts";
-import { wb } from "../core/state.ts";
+import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import { resolveDimensionMorphCamera } from "./dimensionMorph.ts";
 import { drawScreenBackdrop } from "./drawPrimitives.ts";
 import { getActiveCanvasGlRuntime } from "./gl/glContext.ts";
@@ -177,6 +177,13 @@ export function startCanvasFrameLoop(
     const prevYaw = wb.cameraYaw;
     const prevPitch = wb.cameraPitch;
     const orbitAlpha = 1 - Math.exp(-10.5 * dt);
+    const volActive = isVolumetric3DSceneActive();
+    const targetVolMix = volActive ? 1.0 : 0.0;
+    wb.volumetric3DMix += (targetVolMix - wb.volumetric3DMix) * orbitAlpha;
+    if (Math.abs(targetVolMix - wb.volumetric3DMix) < 1e-4) {
+      wb.volumetric3DMix = targetVolMix;
+    }
+    wb.activeSandboxLookAtZ += (wb.targetSandboxLookAtZ - wb.activeSandboxLookAtZ) * orbitAlpha;
     wb.cameraYaw = isMorphDrivingCamera
       ? morphCamera.yaw
       : wb.cameraYaw + (wb.targetCameraYaw - wb.cameraYaw) * orbitAlpha;
@@ -191,8 +198,10 @@ export function startCanvasFrameLoop(
           pitch: wb.cameraPitch,
           lookAtX: wb.activeSandboxLookAtX,
           lookAtY: wb.activeSandboxLookAtY,
-          orthoBlend: 0.42,
+          lookAtZ: wb.activeSandboxLookAtZ,
+          orthoBlend: 0.42 - wb.volumetric3DMix * 0.24,
           aspectRatio: w / Math.max(1, h),
+          allowVolumetricPitch: volActive || wb.volumetric3DMix > 0.02,
         });
 
     const isOrbitMoving =

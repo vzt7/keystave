@@ -78,6 +78,7 @@ export function wireCanvasMouseDown(
             startClientY: e.clientY,
             startNodeWx: b.nodeWx,
             startNodeWy: b.nodeWy,
+            startNodeWz: b.nodeWz ?? 0,
             moved: false,
           };
           pointer.dragMoved = false;

@@ -4,7 +4,7 @@ import {
   type NodeBranchFocusProfile,
 } from "../../../diffAndWhatIf.ts";
 import { evaluateCanvasDocScopeItem } from "../../core/hudModels.ts";
-import { wb } from "../../core/state.ts";
+import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import type { NodeSpatialLayout, RuntimeSnapshot } from "../../core/types.ts";
 import { buildBranchFocusContext } from "../../dock/whatIfModel.ts";
 import { getTerritoryPaddingConfig } from "../../layout/layoutGeometry.ts";
@@ -154,6 +154,10 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
       minY: number;
       maxX: number;
       maxY: number;
+      minZ: number;
+      maxZ: number;
+      sumZ: number;
+      zCount: number;
       info: TerritoryLayoutInfo;
       nodeCount: number;
       maxNodePresence: number;
@@ -167,6 +171,10 @@ export function prepareSandboxScene3D(snap: RuntimeSnapshot) {
       minY: Number.POSITIVE_INFINITY,
       maxX: Number.NEGATIVE_INFINITY,
       maxY: Number.NEGATIVE_INFINITY,
+      minZ: Number.POSITIVE_INFINITY,
+      maxZ: Number.NEGATIVE_INFINITY,
+      sumZ: 0,
+      zCount: 0,
       info: tinfo,
       nodeCount: 0,
       maxNodePresence: 0,
@@ -233,6 +241,7 @@ export function placeSandboxNodes3D(
   const hasHighlightedEntity = Boolean(wb.SNAP?.highlighted_entity);
   const hasCustomNodePos = wb.customNodePosMap.size > 0;
   const morphFrame = wb.dimensionMorphFrame;
+  const volumetricTargetMix = isVolumetric3DSceneActive() ? 1.0 : wb.volumetric3DMix;
   for (let globalIdx = 0; globalIdx < mappedNodes.length; globalIdx++) {
     const mapped = mappedNodes[globalIdx];
     const {
@@ -244,6 +253,7 @@ export function placeSandboxNodes3D(
       branchFocus,
       baseTargetOriginX,
       baseTargetOriginY,
+      baseTargetOriginZ,
       nodeWeight,
       scale3d,
       mixKey,
@@ -307,6 +317,10 @@ export function placeSandboxNodes3D(
     const customPos = hasCustomNodePos ? wb.customNodePosMap.get(customKey) : undefined;
     const targetWx = customPos ? customPos.wx : baseTargetOriginX;
     const targetWy = customPos ? customPos.wy : baseTargetOriginY;
+    const targetWz =
+      customPos?.wz !== undefined
+        ? customPos.wz * volumetricTargetMix
+        : baseTargetOriginZ * volumetricTargetMix;
     const isBeingDragged =
       activelyDraggedNodeId === cleanId || activelyDraggedTerritoryId === territoryKey;
     // A 2D <-> 3D morph owns node motion: snap the layout lerp and blend from the node's spot under its 2D card
@@ -318,21 +332,25 @@ export function placeSandboxNodes3D(
         targetWx,
         targetWy,
         instantSnap,
+        targetWz,
       );
       animCache.smoothPosRef = smoothPos;
     } else if (
       Math.abs(targetWx - smoothPos.wx) > 1e-3 ||
-      Math.abs(targetWy - smoothPos.wy) > 1e-3
+      Math.abs(targetWy - smoothPos.wy) > 1e-3 ||
+      Math.abs(targetWz - smoothPos.wz) > 1e-3
     ) {
       smoothPos.wx += (targetWx - smoothPos.wx) * 0.18;
       smoothPos.wy += (targetWy - smoothPos.wy) * 0.18;
+      smoothPos.wz += (targetWz - smoothPos.wz) * 0.18;
     }
     const planPos = morphFrame?.planNodePositions.get(temporalKey);
     const wx = planPos ? planPos.wx + (smoothPos.wx - planPos.wx) * morphFrame!.mix : smoothPos.wx;
     const wy = planPos ? planPos.wy + (smoothPos.wy - planPos.wy) * morphFrame!.mix : smoothPos.wy;
-    const wz = nextLift + slicePulseLift + entranceLift;
+    const baseWz = planPos ? smoothPos.wz * morphFrame!.mix : smoothPos.wz;
+    const wz = baseWz + nextLift + slicePulseLift + entranceLift;
 
-    const tilePt = isoProject(wx, wy, 0);
+    const tilePt = isoProject(wx, wy, baseWz);
     const topPt = isoProject(wx, wy, wz);
     const roofPt = isoProject(wx, wy, wz + 32 * scale3d);
 
@@ -353,6 +371,10 @@ export function placeSandboxNodes3D(
       bnd.minY = Math.min(bnd.minY, wy - 56 - padCfg.padTop - extraSwimlaneTop3d);
       bnd.maxX = Math.max(bnd.maxX, wx + 68 + padCfg.padX);
       bnd.maxY = Math.max(bnd.maxY, wy + 52 + padCfg.padBottom + extraChronoBottom3d);
+      bnd.minZ = Math.min(bnd.minZ, baseWz);
+      bnd.maxZ = Math.max(bnd.maxZ, baseWz);
+      bnd.sumZ += baseWz;
+      bnd.zCount += 1;
     }
 
     if (n.branch_id && n.branch_id !== "main" && isReachedAtScrubber) {

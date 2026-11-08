@@ -170,6 +170,9 @@ export type LayoutAlgorithmId =
   | "chronological"
   | "radial_hub"
   | "compact_matrix"
+  | "3d_stratified"
+  | "3d_force_galaxy"
+  | "3d_chronos_helix"
   | (string & {});
 
 export function isBuiltinLayoutAlgo(algo: string): boolean {
@@ -177,10 +180,38 @@ export function isBuiltinLayoutAlgo(algo: string): boolean {
     algo === "dag_layered" ||
     algo === "chronological" ||
     algo === "radial_hub" ||
-    algo === "compact_matrix"
+    algo === "compact_matrix" ||
+    algo === "3d_stratified" ||
+    algo === "3d_force_galaxy" ||
+    algo === "3d_chronos_helix"
   );
 }
-export type ViewPresetId = "2d_workflow" | "3d_iso" | "3d_low" | "3d_west" | "3d_top";
+
+export function isVolumetric3DLayoutAlgo(algo: string): boolean {
+  return (
+    algo === "3d_stratified" ||
+    algo === "3d_force_galaxy" ||
+    algo === "3d_chronos_helix"
+  );
+}
+
+export type ViewPresetId =
+  | "2d_workflow"
+  | "3d_iso"
+  | "3d_low"
+  | "3d_west"
+  | "3d_top"
+  | "3d_space_iso"
+  | "3d_space_horizon"
+  | "3d_space_zenith";
+
+export function isVolumetric3DViewPreset(preset: string): boolean {
+  return (
+    preset === "3d_space_iso" ||
+    preset === "3d_space_horizon" ||
+    preset === "3d_space_zenith"
+  );
+}
 export type EdgeIntensityMode = "focus_reactive" | "minimal" | "full";
 export type TerritoryPaddingMode = "spacious" | "standard" | "compact";
 

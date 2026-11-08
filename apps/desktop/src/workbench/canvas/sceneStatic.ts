@@ -74,7 +74,7 @@ export interface MappedNodeAnimCache {
   emphMix: number;
   expandMix: number;
   inspectMix: number;
-  smoothPosRef: { wx: number; wy: number } | null;
+  smoothPosRef: { wx: number; wy: number; wz: number } | null;
   lastAccentPrimary: string;
   cachedTargetAccentHex: string;
   placedEntry?: unknown;
@@ -91,6 +91,7 @@ export interface MappedSceneNodeEntry {
   branchFocus: NodeBranchFocusProfile;
   baseTargetOriginX: number;
   baseTargetOriginY: number;
+  baseTargetOriginZ: number;
   nodeWeight: number;
   scale2d: number;
   scale3d: number;
@@ -184,7 +185,7 @@ function computeCustomOffsetsSignature(): string {
   if (wb.customTerritoryOffsetMap.size === 0) return "";
   const parts: string[] = [];
   for (const [k, v] of wb.customTerritoryOffsetMap.entries()) {
-    parts.push(`${k}:${Math.round(v.dx)},${Math.round(v.dy)}`);
+    parts.push(`${k}:${Math.round(v.dx)},${Math.round(v.dy)},${Math.round(v.dz ?? 0)}`);
   }
   return parts.join("|");
 }
@@ -346,6 +347,7 @@ function buildModeSceneStatic(
       branchFocus: null as unknown as NodeBranchFocusProfile,
       baseTargetOriginX: 0,
       baseTargetOriginY: 0,
+      baseTargetOriginZ: 0,
       nodeWeight: 0,
       scale2d: 1,
       scale3d: 1,
@@ -383,6 +385,7 @@ function buildModeSceneStatic(
     );
     item.baseTargetOriginX = tinfo.originX + offset.dx;
     item.baseTargetOriginY = tinfo.originY + offset.dy;
+    item.baseTargetOriginZ = (tinfo.originZ ?? 0) + (offset.dz ?? 0);
     item.branchFocus = computeNodeBranchFocusProfile(meta.cleanId, n.branch_id, branchFocusCtx);
     const wp = base.nodeWeightsMap.get(meta.cleanId);
     const nodeWeight = wp?.weight ?? 0;

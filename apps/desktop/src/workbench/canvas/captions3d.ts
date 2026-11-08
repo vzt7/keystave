@@ -54,6 +54,7 @@ export function computeTerritoryCaptionLayout3D(
   rig: KeystaveCameraRig3D,
   title: string,
   nodeCount: number,
+  options?: { baseZ?: number; billboard?: boolean },
 ): TerritoryCaptionLayout3D {
   const localW = Math.max(168, maxX - minX);
   const hdrMinX = minX + 22;
@@ -79,14 +80,22 @@ export function computeTerritoryCaptionLayout3D(
 
   const pillW = Math.min(hdrW + 8, Math.max(64, Math.ceil(19 + titleW + badgeW + 12)));
   const basisSpanX = Math.max(80, Math.min(hdrW, pillW));
+  const baseZ = options?.baseZ ?? 0.5;
+  const billboard = options?.billboard ?? false;
 
-  const pOrigin = rig.projectPoint(hdrMinX, hdrMinY, 0.5);
-  const pRight = rig.projectPoint(hdrMinX + basisSpanX, hdrMinY, 0.5);
-  const pDown = rig.projectPoint(hdrMinX, hdrMinY + hdrH, 0.5);
-  const tx = (pRight.x - pOrigin.x) / basisSpanX;
-  const ty = (pRight.y - pOrigin.y) / basisSpanX;
-  const bx = (pDown.x - pOrigin.x) / hdrH;
-  const by = (pDown.y - pOrigin.y) / hdrH;
+  const pOrigin = rig.projectPoint(hdrMinX, hdrMinY, baseZ);
+  let tx = 1;
+  let ty = 0;
+  let bx = 0;
+  let by = 1;
+  if (!billboard) {
+    const pRight = rig.projectPoint(hdrMinX + basisSpanX, hdrMinY, baseZ);
+    const pDown = rig.projectPoint(hdrMinX, hdrMinY + hdrH, baseZ);
+    tx = (pRight.x - pOrigin.x) / basisSpanX;
+    ty = (pRight.y - pOrigin.y) / basisSpanX;
+    bx = (pDown.x - pOrigin.x) / hdrH;
+    by = (pDown.y - pOrigin.y) / hdrH;
+  }
 
   const localMinX = -7;
   const localMaxX = -4 + pillW + 3;

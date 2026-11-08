@@ -12,19 +12,27 @@ export function loadCustomNodePositionsFromStorage() {
     if (typeof window === "undefined" || !window.localStorage) return;
     const raw = window.localStorage.getItem(CUSTOM_POS_STORAGE_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Record<string, { wx: number; wy: number }>;
+      const parsed = JSON.parse(raw) as Record<string, { wx: number; wy: number; wz?: number }>;
       for (const [k, v] of Object.entries(parsed)) {
         if (v && typeof v.wx === "number" && typeof v.wy === "number") {
-          wb.customNodePosMap.set(k, { wx: v.wx, wy: v.wy });
+          wb.customNodePosMap.set(k, {
+            wx: v.wx,
+            wy: v.wy,
+            ...(typeof v.wz === "number" && Number.isFinite(v.wz) ? { wz: v.wz } : {}),
+          });
         }
       }
     }
     const rawTerr = window.localStorage.getItem(CUSTOM_TERRITORY_OFFSET_STORAGE_KEY);
     if (rawTerr) {
-      const parsedTerr = JSON.parse(rawTerr) as Record<string, { dx: number; dy: number }>;
+      const parsedTerr = JSON.parse(rawTerr) as Record<string, { dx: number; dy: number; dz?: number }>;
       for (const [k, v] of Object.entries(parsedTerr)) {
         if (v && typeof v.dx === "number" && typeof v.dy === "number") {
-          wb.customTerritoryOffsetMap.set(k, { dx: v.dx, dy: v.dy });
+          wb.customTerritoryOffsetMap.set(k, {
+            dx: v.dx,
+            dy: v.dy,
+            ...(typeof v.dz === "number" && Number.isFinite(v.dz) ? { dz: v.dz } : {}),
+          });
         }
       }
     }
@@ -36,13 +44,13 @@ export function loadCustomNodePositionsFromStorage() {
 export function saveCustomNodePositionsToStorage() {
   try {
     if (typeof window === "undefined" || !window.localStorage) return;
-    const obj: Record<string, { wx: number; wy: number }> = {};
+    const obj: Record<string, { wx: number; wy: number; wz?: number }> = {};
     for (const [k, v] of wb.customNodePosMap.entries()) {
       obj[k] = v;
     }
     window.localStorage.setItem(CUSTOM_POS_STORAGE_KEY, JSON.stringify(obj));
 
-    const terrObj: Record<string, { dx: number; dy: number }> = {};
+    const terrObj: Record<string, { dx: number; dy: number; dz?: number }> = {};
     for (const [k, v] of wb.customTerritoryOffsetMap.entries()) {
       terrObj[k] = v;
     }

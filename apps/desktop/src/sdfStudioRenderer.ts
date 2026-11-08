@@ -134,6 +134,8 @@ export interface SdfStudioSceneInput {
   animTick: number;
   slabs: SdfTerritorySlabInput[];
   nodes: SdfNodeSculptureInput[];
+  /** `0.0` in 2.5D tabletop mode; `1.0` in true volumetric 3D space (fades tabletop slabs & enables 360° sky projection). */
+  volumetricMix?: number;
 }
 
 // ============================================================================
@@ -293,6 +295,7 @@ uniform vec3 u_backdropPalette[20]; // active module's palette [0..9], previous 
 uniform float u_time;
 
 uniform int u_slabCount;
+uniform float u_volumetricMix;
 uniform sampler2D u_territoryFieldTex;
 uniform vec2 u_territoryFieldTexelSize;
 
@@ -405,11 +408,15 @@ void main() {
   vec2 uvCam = canvasWorld - u_lookAt.xy;
   vec3 pPlane = u_lookAt + uvCam.x * u_rightAxis + uvCam.y * u_screenDownAxis;
   vec3 raySlope = u_depthAxis + u_perspK * (uvCam.x * u_rightAxis + uvCam.y * u_screenDownAxis);
-  float slopeZ = abs(raySlope.z) > 1e-4 ? raySlope.z : -1e-4;
+  vec3 rd = normalize(raySlope);
 
-  // Intersect ray with the Unified 3D World Stage Plane (Z = -22.0)
-  vec3 pFloor = pPlane + raySlope * ((-22.0 - pPlane.z) / slopeZ);
-  vec2 wPos = pFloor.xy;
+  // Intersect ray with the Unified 3D World Stage Plane (Z = -22.0) in 2.5D tabletop mode,
+  // and blend smoothly into a 360-degree celestial sky dome when u_volumetricMix > 0 or near horizon.
+  float floorValid = smoothstep(-0.04, -0.24, rd.z) * (1.0 - clamp(u_volumetricMix, 0.0, 1.0) * 0.88);
+  float safeSlopeZ = min(raySlope.z, -0.18);
+  vec3 pFloor = pPlane + raySlope * clamp((-22.0 - pPlane.z) / safeSlopeZ, -3600.0, 4800.0);
+  vec2 wPosSky = u_lookAt.xy + rd.xy / max(abs(rd.z) + 0.38, 0.38) * 1450.0;
+  vec2 wPos = mix(wPosSky, pFloor.xy, floorValid);
 
   // Sample signed distance to the Territory Island Archipelago from the quarter-res territory_field texture
   float dArchipelago = 1e5;
@@ -435,7 +442,9 @@ void main() {
   vec3 dFromLook = pFloor - u_lookAt;
   float camDepth = dot(dFromLook, u_depthAxis);
   float radialDist = length(wPos - u_lookAt.xy);
-  float horizonMix = clamp(smoothstep(900.0, 3400.0, radialDist) + smoothstep(450.0, 2200.0, camDepth) * 0.45, 0.0, 1.0);
+  float floorHorizon = clamp(smoothstep(900.0, 3400.0, radialDist) + smoothstep(450.0, 2200.0, camDepth) * 0.45, 0.0, 1.0);
+  float skyHorizon = clamp(0.28 + (1.0 - abs(rd.z)) * 0.46, 0.0, 0.85);
+  float horizonMix = mix(skyHorizon, floorHorizon, floorValid);
 
   vec3 col = evalBackdrop(u_backdropCode, 0, wPos, dArchipelago, dSmoothArch, horizonMix);
   if (u_backdropMix < 0.999 && u_prevBackdropCode != u_backdropCode) {
@@ -864,7 +873,7 @@ void main() {
   float zMax = 58.0 * nodeScale;
 
   vec2 centerCW = projectWorldToCanvas(basePos + vec3(0.0, 0.0, 16.0 * nodeScale));
-  vec2 edgeCW = projectWorldToCanvas(basePos + vec3(22.0 * nodeScale, 0.0, 16.0 * nodeScale));
+  vec2 edgeCW = projectWorldToCanvas(basePos + u_rightAxis * (22.0 * nodeScale) + vec3(0.0, 0.0, 16.0 * nodeScale));
   float screenRadius = length(edgeCW - centerCW) * u_zoom;
 
   vec2 minP;
@@ -1109,11 +1118,24 @@ void main() {
   vec3 pPlane = u_lookAt + uv.x * u_rightAxis + uv.y * u_screenDownAxis;
   vec3 raySlope = u_depthAxis + u_perspK * (uv.x * u_rightAxis + uv.y * u_screenDownAxis);
 
-  float slopeZ = abs(raySlope.z) > 1e-4 ? raySlope.z : -1e-4;
-  float t0 = (nodeBase.z + 52.0 * nodeScale - pPlane.z) / slopeZ;
-  float t1 = (nodeBase.z - 4.0 * nodeScale - pPlane.z) / slopeZ;
-  float tStart = min(t0, t1);
-  float tEnd = max(t0, t1);
+  // Full 3D Ray-AABB slab intersection so raymarching is tight at all camera pitches (including pitch <= 0)
+  vec3 boxMin = nodeBase + vec3(-42.0, -42.0, -6.0) * nodeScale;
+  vec3 boxMax = nodeBase + vec3( 42.0,  42.0, 56.0) * nodeScale;
+  vec3 safeSlope = vec3(
+    abs(raySlope.x) > 1e-5 ? raySlope.x : (raySlope.x >= 0.0 ? 1e-5 : -1e-5),
+    abs(raySlope.y) > 1e-5 ? raySlope.y : (raySlope.y >= 0.0 ? 1e-5 : -1e-5),
+    abs(raySlope.z) > 1e-5 ? raySlope.z : (raySlope.z >= 0.0 ? 1e-5 : -1e-5)
+  );
+  vec3 invSlope = 1.0 / safeSlope;
+  vec3 t0 = (boxMin - pPlane) * invSlope;
+  vec3 t1 = (boxMax - pPlane) * invSlope;
+  vec3 tNear3 = min(t0, t1);
+  vec3 tFar3  = max(t0, t1);
+  float tStart = max(max(tNear3.x, tNear3.y), tNear3.z);
+  float tEnd   = min(min(tFar3.x, tFar3.y), tFar3.z);
+  if (tEnd < tStart) {
+    discard;
+  }
 
   float rayLen = length(raySlope);
   vec3 rd = raySlope / max(rayLen, 1e-4);
@@ -1333,6 +1355,7 @@ interface SdfBackdropProgram {
   u_prevBackdropCode: WebGLUniformLocation | null;
   u_backdropMix: WebGLUniformLocation | null;
   u_slabCount: WebGLUniformLocation | null;
+  u_volumetricMix: WebGLUniformLocation | null;
   u_territoryFieldTex: WebGLUniformLocation | null;
   u_territoryFieldTexelSize: WebGLUniformLocation | null;
 }
@@ -1857,6 +1880,7 @@ export class KeystaveSdfStudioRenderer {
         u_prevBackdropCode: gl.getUniformLocation(backdropProg, "u_prevBackdropCode"),
         u_backdropMix: gl.getUniformLocation(backdropProg, "u_backdropMix"),
         u_slabCount: gl.getUniformLocation(backdropProg, "u_slabCount"),
+        u_volumetricMix: gl.getUniformLocation(backdropProg, "u_volumetricMix"),
         u_territoryFieldTex: gl.getUniformLocation(backdropProg, "u_territoryFieldTex"),
         u_territoryFieldTexelSize: gl.getUniformLocation(backdropProg, "u_territoryFieldTexelSize"),
       },
@@ -2018,12 +2042,13 @@ export class KeystaveSdfStudioRenderer {
     gl.uniform1i(slab.u_prevSlabCode, this.chunkCode(programs, prev));
     gl.uniform1f(slab.u_slabMix, prev === cur ? 1.0 : this.styleMix(scene));
     gl.uniform3fv(slab.u_slabColors, this.slabColorUniformData);
+    const slabFade = Math.max(0, Math.min(1, 1.0 - (scene.volumetricMix ?? 0)));
     gl.uniform4f(
       slab.u_slabWeights,
       curStyle.patternWeight,
-      curStyle.deckOpacity,
+      curStyle.deckOpacity * slabFade,
       prevStyle.patternWeight,
-      prevStyle.deckOpacity,
+      prevStyle.deckOpacity * slabFade,
     );
   }
 
@@ -2126,7 +2151,11 @@ export class KeystaveSdfStudioRenderer {
     const directMode = this.isDirectScreenMode();
     if (!gl || (!directMode && !this.canvas) || !programs || !this.backdropVao) return false;
 
-    this.renderTerritoryFieldPass(gl, programs, scene);
+    const volumetricMix = Math.max(0, Math.min(1, scene.volumetricMix ?? 0));
+    const effectiveSlabCount = volumetricMix >= 0.999 ? 0 : scene.slabs.length;
+    if (effectiveSlabCount > 0) {
+      this.renderTerritoryFieldPass(gl, programs, scene);
+    }
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.targetFramebuffer);
     gl.viewport(0, 0, scene.pixelWidth, scene.pixelHeight);
@@ -2137,8 +2166,9 @@ export class KeystaveSdfStudioRenderer {
     gl.useProgram(programs.backdrop.program);
     this.bindCameraUniforms(gl, programs.backdrop.camera, scene);
     this.bindBackdropStyleUniforms(gl, programs, scene);
-    gl.uniform1i(programs.backdrop.u_slabCount, scene.slabs.length);
-    if (this.territoryFieldTex) {
+    gl.uniform1i(programs.backdrop.u_slabCount, effectiveSlabCount);
+    gl.uniform1f(programs.backdrop.u_volumetricMix, volumetricMix);
+    if (this.territoryFieldTex && effectiveSlabCount > 0) {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, this.territoryFieldTex);
       gl.uniform1i(programs.backdrop.u_territoryFieldTex, 0);
@@ -2166,7 +2196,7 @@ export class KeystaveSdfStudioRenderer {
     targetCtx: CanvasRenderingContext2D,
     scene: SdfStudioSceneInput,
   ): boolean {
-    if (scene.slabs.length === 0) return true;
+    if (scene.slabs.length === 0 || (scene.volumetricMix ?? 0) >= 0.999) return true;
     const gl = this.ensureContext(scene.pixelWidth, scene.pixelHeight);
     const programs = this.programs;
     const directMode = this.isDirectScreenMode();

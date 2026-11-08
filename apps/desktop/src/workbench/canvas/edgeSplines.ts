@@ -139,10 +139,19 @@ export function solve3DElevatedArchTarget(params: ElevatedArch3DSolveParams): Ed
 
       const u = Math.max(0, 1 - perpDist / clearRadius);
       const radW = u * u * (3 - 2 * u);
-      const obsW = longW * radW;
 
       const obCrownWz = ob.wz + 42 * obScale;
       const chordWz = sCrownWz + (tCrownWz - sCrownWz) * tProj;
+      const isVolumetricSpan =
+        Math.abs(tCrownWz - sCrownWz) > 36 ||
+        Math.abs(params.sWz) > 20 ||
+        Math.abs(params.tWz) > 20;
+      const zProxW = isVolumetricSpan
+        ? 1 - smoothstep01(48, 128, Math.abs(obCrownWz - chordWz))
+        : 1.0;
+      if (zProxW <= 1e-4) continue;
+      const obsW = longW * radW * zProxW;
+
       const extraClearanceZ = Math.max(0, obCrownWz - chordWz) + 56;
       const neededLift = baseArchLiftZ + obsW * extraClearanceZ;
       targetArchLiftZ = Math.max(targetArchLiftZ, neededLift);
@@ -212,28 +221,33 @@ export function project3DElevatedArchSpline(
 
   const archLiftZ = smoothedState.archLiftZ;
   const lateralShift = smoothedState.lateralShift;
+  const dWz = tCrownWz - sCrownWz;
+  const vertSpanMix = smoothstep01(36, 110, Math.abs(dWz));
+  const effArchLift = archLiftZ * (1 - vertSpanMix * 0.52);
 
   const c1Wx = params.sWx + dWx * 0.33 + nx * lateralShift;
   const c1Wy = params.sWy + dWy * 0.33 + ny * lateralShift;
-  const c1Wz = sCrownWz + (tCrownWz - sCrownWz) * 0.33 + archLiftZ;
+  const c1Wz = sCrownWz + dWz * (0.33 - vertSpanMix * 0.05) + effArchLift;
 
   const c2Wx = params.sWx + dWx * 0.67 + nx * lateralShift;
   const c2Wy = params.sWy + dWy * 0.67 + ny * lateralShift;
-  const c2Wz = sCrownWz + (tCrownWz - sCrownWz) * 0.67 + archLiftZ;
+  const c2Wz = sCrownWz + dWz * (0.67 + vertSpanMix * 0.05) + effArchLift;
 
   const c1Pt = params.projectPoint(c1Wx, c1Wy, c1Wz);
   const c2Pt = params.projectPoint(c2Wx, c2Wy, c2Wz);
 
   const chordY1 = startPt.y + (endPt.y - startPt.y) * 0.33;
   const chordY2 = startPt.y + (endPt.y - startPt.y) * 0.67;
+  const clampedC1y = smoothMinScalar(c1Pt.y, chordY1 - 12, 8);
+  const clampedC2y = smoothMinScalar(c2Pt.y, chordY2 - 12, 8);
 
   return {
     startX: startPt.x,
     startY: startPt.y,
     c1x: c1Pt.x,
-    c1y: smoothMinScalar(c1Pt.y, chordY1 - 12, 8),
+    c1y: clampedC1y + (c1Pt.y - clampedC1y) * vertSpanMix,
     c2x: c2Pt.x,
-    c2y: smoothMinScalar(c2Pt.y, chordY2 - 12, 8),
+    c2y: clampedC2y + (c2Pt.y - clampedC2y) * vertSpanMix,
     endX: endPt.x,
     endY: endPt.y,
     archLiftZ,

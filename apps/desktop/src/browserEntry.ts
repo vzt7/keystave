@@ -16,7 +16,7 @@ import {
 import { hooks, installWorkbenchHooks } from "./workbench/core/hooks.ts";
 import { callIpc, pollSnapshotIfChanged } from "./workbench/core/ipc.ts";
 import { wireModalBackdrops } from "./workbench/core/modals.ts";
-import { wb } from "./workbench/core/state.ts";
+import { isVolumetric3DSceneActive, wb } from "./workbench/core/state.ts";
 import { setActiveBottomDockTab } from "./workbench/dock/bottomDock.ts";
 import { wireBottomDock } from "./workbench/dock/bottomDockControls.ts";
 import { wireTimelineControls } from "./workbench/dock/timelineControls.ts";
@@ -262,7 +262,10 @@ export {
   isNativeTauriWindow,
   pollSnapshotIfChanged,
 } from "./workbench/core/ipc.ts";
+export { isVolumetric3DSceneActive };
 export {
+  isVolumetric3DLayoutAlgo,
+  isVolumetric3DViewPreset,
   type ByokProjectPolicyId,
   type ByokScopeViewId,
   type CanvasDocScopeMode,
@@ -342,6 +345,7 @@ export { computeProjectSpatialLayout } from "./workbench/layout/projectLayout.ts
 export {
   computeTerritoryChronologicalTimeBands,
   formatTimeBandRangeLabel,
+  resolveNodeLayerAltitudeZ,
   type ChronologicalTimeBand,
 } from "./workbench/layout/territoryNodeOffsets.ts";
 export {

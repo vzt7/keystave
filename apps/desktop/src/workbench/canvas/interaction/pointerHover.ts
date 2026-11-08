@@ -1,7 +1,7 @@
 // Canvas mouse move: drag updates, pan / orbit, and hover state for nodes, territories and chips.
 import { applySwimlaneDragDelta } from "../../../diffAndWhatIf.ts";
 import { cleanNodeIdOf, hideCanvasHoverTooltip, showCanvasHoverTooltip } from "../../core/dom.ts";
-import { wb } from "../../core/state.ts";
+import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import { leftSidebarVisibleWidth } from "../../drawer/drawerMetrics.ts";
 import { applyTerritoryDragDelta, getCustomNodePosKey } from "../customPositions.ts";
 import {
@@ -195,31 +195,58 @@ export function wireCanvasMouseMove(
         const py = dyScreen / wb.zoom;
         let dWx = px;
         let dWy = py;
-        if (wb.activeViewMode === "3d") {
-          // Invert the exact 3D perspective-blended ground projection so the 3D node slides 1:1 under cursor
-          const startWorldX = (pointer.draggingNode.startClientX - rect.left - wb.panX) / wb.zoom;
-          const startWorldY = (pointer.draggingNode.startClientY - rect.top - wb.panY) / wb.zoom;
-          const startGround = wb.activeSandboxCameraRig.unprojectPointToGround(
-            startWorldX,
-            startWorldY,
-            0,
-          );
-          const curGround = wb.activeSandboxCameraRig.unprojectPointToGround(
-            startWorldX + px,
-            startWorldY + py,
-            0,
-          );
-          dWx = curGround.wx - startGround.wx;
-          dWy = curGround.wy - startGround.wy;
-        }
-        const nextWx = Math.round(pointer.draggingNode.startNodeWx + dWx);
-        const nextWy = Math.round(pointer.draggingNode.startNodeWy + dWy);
+        let dWz = 0;
         const customKey = getCustomNodePosKey(
           pointer.draggingNode.nodeId,
           pointer.draggingNode.branchId,
           wb.activeViewMode,
         );
-        wb.customNodePosMap.set(customKey, { wx: nextWx, wy: nextWy });
+        if (wb.activeViewMode === "3d") {
+          const volDrag =
+            isVolumetric3DSceneActive() ||
+            e.altKey ||
+            Math.abs(pointer.draggingNode.startNodeWz) > 1;
+          if (volDrag) {
+            const delta3d = wb.activeSandboxCameraRig.unprojectScreenDeltaAt3DPoint(
+              px,
+              py,
+              pointer.draggingNode.startNodeWx,
+              pointer.draggingNode.startNodeWy,
+              pointer.draggingNode.startNodeWz,
+              e.altKey,
+            );
+            dWx = delta3d.dWx;
+            dWy = delta3d.dWy;
+            dWz = delta3d.dWz;
+          } else {
+            // Invert the exact 3D perspective-blended ground projection so the 3D node slides 1:1 under cursor
+            const startWorldX = (pointer.draggingNode.startClientX - rect.left - wb.panX) / wb.zoom;
+            const startWorldY = (pointer.draggingNode.startClientY - rect.top - wb.panY) / wb.zoom;
+            const startGround = wb.activeSandboxCameraRig.unprojectPointToGround(
+              startWorldX,
+              startWorldY,
+              0,
+            );
+            const curGround = wb.activeSandboxCameraRig.unprojectPointToGround(
+              startWorldX + px,
+              startWorldY + py,
+              0,
+            );
+            dWx = curGround.wx - startGround.wx;
+            dWy = curGround.wy - startGround.wy;
+          }
+        }
+        const nextWx = Math.round(pointer.draggingNode.startNodeWx + dWx);
+        const nextWy = Math.round(pointer.draggingNode.startNodeWy + dWy);
+        const nextWz = Math.round(pointer.draggingNode.startNodeWz + dWz);
+        if (
+          wb.activeViewMode === "3d" &&
+          (isVolumetric3DSceneActive() || e.altKey || Math.abs(nextWz) > 0)
+        ) {
+          wb.customNodePosMap.set(customKey, { wx: nextWx, wy: nextWy, wz: nextWz });
+        } else {
+          wb.customNodePosMap.set(customKey, { wx: nextWx, wy: nextWy });
+        }
         wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.35);
       }
       return;
@@ -248,10 +275,11 @@ export function wireCanvasMouseMove(
             const cleanFocus = wb.focusedNodeId.replace(/^#/, "");
             const focusBox = wb.renderedNodeHitBoxes.find((b) => b.node_id === cleanFocus);
             if (focusBox) {
+              const focusWz = focusBox.nodeWz ?? 0;
               const proj = wb.activeSandboxCameraRig.projectPoint(
                 focusBox.nodeWx,
                 focusBox.nodeWy,
-                0,
+                focusWz,
               );
               const sx = proj.x * wb.zoom + wb.panX;
               const sy = proj.y * wb.zoom + wb.panY;
@@ -264,7 +292,7 @@ export function wireCanvasMouseMove(
                 wb.orbitPivotLock = {
                   wx: focusBox.nodeWx,
                   wy: focusBox.nodeWy,
-                  wz: 0,
+                  wz: focusWz,
                   anchorScreenX: sx,
                   anchorScreenY: sy,
                 };
@@ -314,11 +342,14 @@ export function wireCanvasMouseMove(
 
       // Direct Turntable Manipulation (Three.js OrbitControls / Blender / Sketchfab convention):
       // - Horizontal (`-dx`): front/near side of the 3D turntable moves WITH the cursor (right drag -> front moves right).
-      // - Vertical (`+dy` in elevation radians): uniform angular tilt speed across the entire [22°..72°] elevation range.
+      // - Vertical (`+dy` in elevation radians): uniform angular tilt speed across the elevation range.
       wb.targetCameraYaw -= dx * 0.0055;
-      const minElev = Math.asin(0.38);
-      const maxElev = Math.asin(0.95);
-      const curElev = Math.asin(Math.max(0.38, Math.min(0.95, wb.targetCameraPitch)));
+      const volActive = isVolumetric3DSceneActive();
+      const minPitchSin = volActive ? -0.42 : 0.38;
+      const maxPitchSin = volActive ? 0.96 : 0.95;
+      const minElev = Math.asin(minPitchSin);
+      const maxElev = Math.asin(maxPitchSin);
+      const curElev = Math.asin(Math.max(minPitchSin, Math.min(maxPitchSin, wb.targetCameraPitch)));
       const nextElev = Math.max(minElev, Math.min(maxElev, curElev + dy * 0.0046));
       wb.targetCameraPitch = Math.sin(nextElev);
       wb.cameraMotionEnergy = Math.min(1.0, wb.cameraMotionEnergy + Math.hypot(dx, dy) * 0.032);

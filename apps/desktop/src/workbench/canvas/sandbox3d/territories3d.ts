@@ -1,7 +1,7 @@
 // 3D territory islands: depth-sorted layout, hit boxes, captions and what-if swimlanes.
 import { computeNodeBranchFocusProfile } from "../../../diffAndWhatIf.ts";
 import { t } from "../../core/i18n.ts";
-import { wb } from "../../core/state.ts";
+import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import { formatWhatIfFriendlyName, getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import type { TerritoryLayoutInfo } from "../../layout/layoutTypes.ts";
 import { getInterpolatedTerritoryBounds } from "../../layout/projectLayout.ts";
@@ -43,6 +43,7 @@ export function layoutSandboxTerritories3D(
 
   // ── Layer 1: Draw True 3D Rounded-Slab Territory Islands (Sorted Back-to-Front by 3D View Depth) ──
   const nextTerritoryBoxes: WorldTerritoryHitBox[] = [];
+  const volumetricActive = isVolumetric3DSceneActive() || wb.volumetric3DMix > 0.05;
   const preparedTerritories: Array<{
     tid: string;
     bnd: {
@@ -50,12 +51,17 @@ export function layoutSandboxTerritories3D(
       minY: number;
       maxX: number;
       maxY: number;
+      minZ: number;
+      maxZ: number;
+      sumZ: number;
+      zCount: number;
       info: TerritoryLayoutInfo;
       nodeCount: number;
       maxNodePresence: number;
       hasFocusedOrHoveredNode: boolean;
     };
     smoothBnd: { minX: number; minY: number; maxX: number; maxY: number };
+    centerZ: number;
     focusAlpha: number;
     centerDepth: number;
     isDimmed: boolean;
@@ -86,16 +92,23 @@ export function layoutSandboxTerritories3D(
     );
     const clampedMaxX = Math.max(smoothBnd.minX + 168, smoothBnd.maxX);
     const clampedMaxY = Math.max(smoothBnd.minY + 160, smoothBnd.maxY);
+    const centerZ = bnd.zCount > 0 ? bnd.sumZ / bnd.zCount : 0;
+    const zLow = volumetricActive && Number.isFinite(bnd.minZ) ? bnd.minZ - 24 : 0;
+    const zHigh = volumetricActive && Number.isFinite(bnd.maxZ) ? bnd.maxZ + 48 : 0;
 
-    const pNW = isoProject(smoothBnd.minX, smoothBnd.minY, 0);
-    const pNE = isoProject(clampedMaxX, smoothBnd.minY, 0);
-    const pSE = isoProject(clampedMaxX, clampedMaxY, 0);
-    const pSW = isoProject(smoothBnd.minX, clampedMaxY, 0);
+    const pNW = isoProject(smoothBnd.minX, smoothBnd.minY, zLow);
+    const pNE = isoProject(clampedMaxX, smoothBnd.minY, zLow);
+    const pSE = isoProject(clampedMaxX, clampedMaxY, zLow);
+    const pSW = isoProject(smoothBnd.minX, clampedMaxY, zLow);
+    const pNWT = volumetricActive ? isoProject(smoothBnd.minX, smoothBnd.minY, zHigh) : pNW;
+    const pNET = volumetricActive ? isoProject(clampedMaxX, smoothBnd.minY, zHigh) : pNE;
+    const pSET = volumetricActive ? isoProject(clampedMaxX, clampedMaxY, zHigh) : pSE;
+    const pSWT = volumetricActive ? isoProject(smoothBnd.minX, clampedMaxY, zHigh) : pSW;
 
-    const boxWx = Math.min(pNW.x, pNE.x, pSE.x, pSW.x);
-    const boxWy = Math.min(pNW.y, pNE.y, pSE.y, pSW.y);
-    const boxWw = Math.max(pNW.x, pNE.x, pSE.x, pSW.x) - boxWx;
-    const boxWh = Math.max(pNW.y, pNE.y, pSE.y, pSW.y) - boxWy;
+    const boxWx = Math.min(pNW.x, pNE.x, pSE.x, pSW.x, pNWT.x, pNET.x, pSET.x, pSWT.x);
+    const boxWy = Math.min(pNW.y, pNE.y, pSE.y, pSW.y, pNWT.y, pNET.y, pSET.y, pSWT.y);
+    const boxWw = Math.max(pNW.x, pNE.x, pSE.x, pSW.x, pNWT.x, pNET.x, pSET.x, pSWT.x) - boxWx;
+    const boxWh = Math.max(pNW.y, pNE.y, pSE.y, pSW.y, pNWT.y, pNET.y, pSET.y, pSWT.y) - boxWy;
 
     const docScopeState = getTerritoryScope(bnd.info);
     const isActiveDoc = docScopeState.isActiveDoc;
@@ -105,7 +118,7 @@ export function layoutSandboxTerritories3D(
     const centerPt = isoProject(
       (smoothBnd.minX + clampedMaxX) * 0.5,
       (smoothBnd.minY + clampedMaxY) * 0.5,
-      0,
+      centerZ,
     );
     const centerDist = Math.hypot(
       centerPt.x - viewCenterWorldX,
@@ -133,6 +146,11 @@ export function layoutSandboxTerritories3D(
       continue;
     }
 
+    const captionZ = volumetricActive
+      ? Number.isFinite(bnd.maxZ)
+        ? bnd.maxZ + 38
+        : centerZ + 38
+      : 0.5;
     const captionLayout = computeTerritoryCaptionLayout3D(
       ctx,
       smoothBnd.minX,
@@ -141,12 +159,14 @@ export function layoutSandboxTerritories3D(
       rig,
       bnd.info.title,
       bnd.nodeCount,
+      { baseZ: captionZ, billboard: volumetricActive },
     );
 
     preparedTerritories.push({
       tid,
       bnd,
       smoothBnd,
+      centerZ,
       focusAlpha,
       centerDepth: centerPt.depth,
       isDimmed: isOtherDocDimmed,
@@ -220,7 +240,9 @@ export function drawSandboxTerritoryCaptions3D(
     whatIfDetailsByBranch3d,
   } = scene;
   const { preparedTerritories } = territoryLayout;
-  const { gpuSlabsRendered, nextSwimlaneHeaderHitBoxes } = gpuPass;
+  const { gpuSlabsRendered, nextSwimlaneHeaderHitBoxes, sdfScene } = gpuPass;
+  const volMix = isVolumetric3DSceneActive() ? 1.0 : wb.volumetric3DMix;
+  const glForOrbit = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
   const undatedLabel3d = t("timeline.undated");
   const baseTerrLodAlphas = stepLodDetailAlphas(
     "terr-caption-3d::base",
@@ -239,7 +261,94 @@ export function drawSandboxTerritoryCaptions3D(
     const terrLod = isTerrFocusedOrHovered
       ? { tier: "full" as const, reducedAlpha: 1, fullAlpha: 1 }
       : baseTerrLodAlphas;
-    if (!gpuSlabsRendered) {
+    if (volMix > 0.02) {
+      // Draw lightweight 3D Orbital Cluster Ring & Vertical Altitude Tethers in Volumetric 3D Space
+      const cxWorld = (t.smoothBnd.minX + clampedMaxX) * 0.5;
+      const cyWorld = (t.smoothBnd.minY + clampedMaxY) * 0.5;
+      const rxWorld = Math.max(96, (clampedMaxX - t.smoothBnd.minX) * 0.44);
+      const ryWorld = Math.max(88, (clampedMaxY - t.smoothBnd.minY) * 0.44);
+      const isPrinciple = t.bnd.info.kind === "principle";
+      const ringColor = t.isDimmed
+        ? "#52525B"
+        : isPrinciple
+          ? frame.theme.tokens["tier.principle"]
+          : frame.blend("accent.primary");
+      const ringAlpha = volMix * (t.isDimmed ? 0.14 : 0.24 + t.focusAlpha * 0.36);
+      if (glForOrbit) {
+        const cPt = isoProject(cxWorld, cyWorld, t.centerZ);
+        const aPt = isoProject(cxWorld + rxWorld, cyWorld, t.centerZ);
+        const bPt = isoProject(cxWorld, cyWorld + ryWorld, t.centerZ);
+        sharedCanvasGlyphPass.enqueueAffineDashedRing({
+          centerX: cPt.x,
+          centerY: cPt.y,
+          semiAxisAx: aPt.x - cPt.x,
+          semiAxisAy: aPt.y - cPt.y,
+          semiAxisBx: bPt.x - cPt.x,
+          semiAxisBy: bPt.y - cPt.y,
+          strokeColor: ringColor,
+          lineWidthPx: (isTerrFocusedOrHovered ? 1.45 : 1.05) * (sdfScene.dpr || 1),
+          dashDuty: 6.0 / 11.0,
+          alpha: ringAlpha,
+        });
+      } else {
+        ctx.save();
+        ctx.globalAlpha = ringAlpha;
+        ctx.strokeStyle = ringColor;
+        ctx.lineWidth = isTerrFocusedOrHovered ? 1.45 : 1.05;
+        ctx.setLineDash([6, 5]);
+        ctx.beginPath();
+        for (let sIdx = 0; sIdx <= 32; sIdx++) {
+          const ang = (sIdx / 32) * Math.PI * 2;
+          const pt = isoProject(
+            cxWorld + Math.cos(ang) * rxWorld,
+            cyWorld + Math.sin(ang) * ryWorld,
+            t.centerZ,
+          );
+          if (sIdx === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+      if (terrLod.reducedAlpha > 0.05) {
+        for (let i = 0; i < scene.mappedNodes.length; i++) {
+          const m = scene.mappedNodes[i];
+          if (m.territoryKey !== t.tid) continue;
+          const sbNode = scene.placedNodesByMappedIdx[i];
+          if (!sbNode || Math.abs(sbNode.wz - t.centerZ) < 10) continue;
+          const anchorPt = isoProject(sbNode.wx, sbNode.wy, t.centerZ);
+          const tetherAlpha =
+            volMix *
+            terrLod.reducedAlpha *
+            sbNode.visualOpacity *
+            (t.isDimmed ? 0.14 : 0.28 + sbNode.emphMix * 0.34);
+          if (glForOrbit) {
+            sharedCanvasCardPass2D.enqueueCircle({
+              cx: anchorPt.x,
+              cy: anchorPt.y,
+              r: 2.2,
+              fillColor: sbNode.smoothAccent,
+              alpha: tetherAlpha * 1.15,
+            });
+          } else {
+            ctx.save();
+            ctx.globalAlpha = tetherAlpha;
+            ctx.strokeStyle = sbNode.smoothAccent;
+            ctx.lineWidth = 1;
+            ctx.setLineDash([3, 3]);
+            ctx.beginPath();
+            ctx.moveTo(anchorPt.x, anchorPt.y);
+            ctx.lineTo(sbNode.topX, sbNode.topY);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.restore();
+          }
+        }
+      }
+    }
+    if (!gpuSlabsRendered && volMix < 0.98) {
       drawLowPolySandboxIsland(
         ctx,
         frame,
@@ -323,7 +432,7 @@ export function drawSandboxTerritoryCaptions3D(
         );
       }
     }
-    if (terrLod.fullAlpha > 0.01) {
+    if (terrLod.fullAlpha > 0.01 && volMix < 0.98) {
       const props = frame.theme.modules.territory_props;
       if (isModuleTransitioning(frame, "territory_props")) {
         const smoothMix = frame.mix * frame.mix * (3.0 - 2.0 * frame.mix);

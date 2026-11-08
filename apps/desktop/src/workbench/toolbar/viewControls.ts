@@ -18,7 +18,7 @@ import { hudStore } from "../core/hudStore.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
-import type { LayoutAlgorithmId, ViewPresetId } from "../core/types.ts";
+import { isVolumetric3DLayoutAlgo, type LayoutAlgorithmId, type ViewPresetId } from "../core/types.ts";
 import { refreshAllCustomSelects } from "./customSelect.ts";
 import {
   getLayoutDisplayLabel,
@@ -186,15 +186,31 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
     if (preset === "3d_iso") {
       wb.targetCameraYaw = -0.14;
       wb.targetCameraPitch = 0.72;
+      wb.targetSandboxLookAtZ = 0;
     } else if (preset === "3d_low") {
       wb.targetCameraYaw = 0.22;
       wb.targetCameraPitch = 0.56;
+      wb.targetSandboxLookAtZ = 0;
     } else if (preset === "3d_west") {
       wb.targetCameraYaw = -0.32;
       wb.targetCameraPitch = 0.66;
+      wb.targetSandboxLookAtZ = 0;
     } else if (preset === "3d_top") {
       wb.targetCameraYaw = 0.0;
       wb.targetCameraPitch = 0.88;
+      wb.targetSandboxLookAtZ = 0;
+    } else if (preset === "3d_space_iso") {
+      wb.targetCameraYaw = -0.28;
+      wb.targetCameraPitch = 0.48;
+      wb.targetSandboxLookAtZ = 90;
+    } else if (preset === "3d_space_horizon") {
+      wb.targetCameraYaw = 0.18;
+      wb.targetCameraPitch = 0.24;
+      wb.targetSandboxLookAtZ = 110;
+    } else if (preset === "3d_space_zenith") {
+      wb.targetCameraYaw = 0.0;
+      wb.targetCameraPitch = 0.92;
+      wb.targetSandboxLookAtZ = 60;
     }
     if (typeof document !== "undefined") {
       void callIpc("set_viewport_dimension", { dimension: "3d" });
@@ -220,6 +236,9 @@ export function applyViewPreset(preset: ViewPresetId, announce = true) {
       "3d_low": t("view.opt3dLow"),
       "3d_west": t("view.opt3dWest"),
       "3d_top": t("view.opt3dTop"),
+      "3d_space_iso": t("view.opt3dSpaceIso"),
+      "3d_space_horizon": t("view.opt3dSpaceHorizon"),
+      "3d_space_zenith": t("view.opt3dSpaceZenith"),
     };
     showToast(labelMap[preset], "VIEW");
   }
@@ -231,6 +250,9 @@ export const VIEW_PRESET_CYCLE_ORDER: readonly ViewPresetId[] = [
   "3d_low",
   "3d_west",
   "3d_top",
+  "3d_space_iso",
+  "3d_space_horizon",
+  "3d_space_zenith",
 ];
 
 export function cycleViewPresetOrMode(): ViewPresetId {
@@ -246,7 +268,10 @@ export function cycleViewPresetOrMode(): ViewPresetId {
               v === "3d_iso" ||
               v === "3d_low" ||
               v === "3d_west" ||
-              v === "3d_top",
+              v === "3d_top" ||
+              v === "3d_space_iso" ||
+              v === "3d_space_horizon" ||
+              v === "3d_space_zenith",
           )
       : [];
   const order: readonly ViewPresetId[] =
@@ -258,16 +283,22 @@ export function cycleViewPresetOrMode(): ViewPresetId {
 }
 
 export function cycleSpatialLayoutAlgorithm(): LayoutAlgorithmId {
-  const builtinOrder: LayoutAlgorithmId[] = [
+  const coreOrder: LayoutAlgorithmId[] = [
     "dag_layered",
     "chronological",
     "radial_hub",
     "compact_matrix",
   ];
+  const volumetricOrder: LayoutAlgorithmId[] = [
+    "3d_stratified",
+    "3d_force_galaxy",
+    "3d_chronos_helix",
+  ];
   const pluginOrder = wb.pluginHost ? Array.from(wb.pluginHost.slots.map("canvas.layout").keys()) : [];
   const order: LayoutAlgorithmId[] = [
-    ...builtinOrder,
-    ...pluginOrder.filter((id) => !builtinOrder.includes(id)),
+    ...coreOrder,
+    ...pluginOrder.filter((id) => !coreOrder.includes(id) && !volumetricOrder.includes(id)),
+    ...volumetricOrder,
   ];
   const idx = order.indexOf(wb.activeLayoutAlgo);
   const nextAlgo = order[(idx + 1) % order.length];
@@ -281,6 +312,9 @@ export function setSpatialLayoutAlgorithm(
 ): { switched: boolean; resetPositions: boolean; activeAlgo: LayoutAlgorithmId } {
   const isReclickActive = algo === wb.activeLayoutAlgo;
   wb.activeLayoutAlgo = algo;
+  if (announce && isVolumetric3DLayoutAlgo(algo) && wb.activeViewMode === "2d") {
+    applyViewPreset("3d_space_iso", false);
+  }
   if (typeof document !== "undefined") {
     const settingsLayoutSelect = document.getElementById(
       "settings-layout-select",

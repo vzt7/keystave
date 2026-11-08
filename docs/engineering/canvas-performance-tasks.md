@@ -158,7 +158,7 @@ Estimates are for one person. "→" lists tasks that must land first.
 - **Tests**: overlay layering cases in `pluginSystem.test.ts`.
 - **Estimate**: 1.5 days
 
-### T2.7 Morph and theme transitions through FBOs → T2.2–T2.5
+### T2.7 Morph and theme transitions through FBOs → T2.2–T2.5 — done
 - **Files**: `frameLoop.ts`, new `gl/transitionPass.ts`.
 - **Content**: during the 2D ↔ 3D morph and theme cross-dissolve, both scenes render into FBOs and are composited; `offscreenTransitionCanvas` is removed.
 - **Acceptance**: S8 / S10 longest frame ≤ 33ms, visuals match P1.

@@ -8,6 +8,10 @@ import { wb } from "../core/state.ts";
 import { resolveDimensionMorphCamera } from "./dimensionMorph.ts";
 import { drawScreenBackdrop } from "./drawPrimitives.ts";
 import { getActiveCanvasGlRuntime } from "./gl/glContext.ts";
+import {
+  isThemeCrossDissolveActive,
+  sharedCanvasTransitionPass,
+} from "./gl/transitionPass.ts";
 import { syncCanvasHoverTooltip } from "./interaction/pointerHover.ts";
 import type { CanvasPointerState } from "./interaction/pointerState.ts";
 import { render2DWorkflowScene } from "./render2d.ts";
@@ -19,12 +23,10 @@ import {
   getVisibleCanvasCenterX,
   observeCanvasBoundingRect,
 } from "./sceneBounds.ts";
-import { stepFrameTheme } from "./theme/frameTheme.ts";
+import { type FrameTheme, resolveFrameTheme, stepFrameTheme } from "./theme/frameTheme.ts";
 import { DEFAULT_CANVAS_THEME_ID } from "./theme/themeRegistry.ts";
 import { stepViewDimensionTransition } from "./viewDimension.ts";
 
-let offscreenTransitionCanvas: HTMLCanvasElement | null = null;
-let offscreenTransitionCtx: CanvasRenderingContext2D | null = null;
 const reusableSpringState: ZoomDampingSpringState = {
   zoom: 0.92,
   targetZoom: 0.92,
@@ -247,6 +249,7 @@ export function startCanvasFrameLoop(
       layerPanY: number,
       layerZoom: number,
       layerRig: KeystaveCameraRig3D,
+      layerTheme: FrameTheme = frameTheme,
     ) => {
       const savedPanX = wb.panX;
       const savedPanY = wb.panY;
@@ -263,7 +266,7 @@ export function startCanvasFrameLoop(
       try {
         targetCtx.save();
         targetCtx.scale(dpr, dpr);
-        drawScreenBackdrop(targetCtx, w, h, frameTheme, mode, animTick);
+        drawScreenBackdrop(targetCtx, w, h, layerTheme, mode, animTick);
         markFramePhase("gpuBase");
         targetCtx.save();
         targetCtx.translate(layerPanX, layerPanY);
@@ -272,7 +275,7 @@ export function startCanvasFrameLoop(
           if (mode === "2d") {
             render2DWorkflowScene(
               targetCtx,
-              frameTheme,
+              layerTheme,
               animTick,
               pointer.draggingNode?.nodeId ?? null,
               w,
@@ -282,7 +285,7 @@ export function startCanvasFrameLoop(
           } else {
             render3DIsometricSandboxScene(
               targetCtx,
-              frameTheme,
+              layerTheme,
               animTick,
               w,
               h,
@@ -303,9 +306,21 @@ export function startCanvasFrameLoop(
     };
 
     // The layer of the active mode renders from the live camera; the other one from the morph plan
-    const renderTransitionLayer = (targetCtx: CanvasRenderingContext2D, mode: "2d" | "3d") => {
+    const renderTransitionLayer = (
+      targetCtx: CanvasRenderingContext2D,
+      mode: "2d" | "3d",
+      layerTheme: FrameTheme = frameTheme,
+    ) => {
       if (mode === wb.activeViewMode || !morphPlan) {
-        renderModeLayerToCtx(targetCtx, mode, wb.panX, wb.panY, wb.zoom, wb.activeSandboxCameraRig);
+        renderModeLayerToCtx(
+          targetCtx,
+          mode,
+          wb.panX,
+          wb.panY,
+          wb.zoom,
+          wb.activeSandboxCameraRig,
+          layerTheme,
+        );
       } else if (mode === "3d" && morphCamera) {
         renderModeLayerToCtx(
           targetCtx,
@@ -314,6 +329,7 @@ export function startCanvasFrameLoop(
           morphCamera.panY,
           morphPlan.zoom,
           morphCamera.rig,
+          layerTheme,
         );
       } else {
         renderModeLayerToCtx(
@@ -323,10 +339,13 @@ export function startCanvasFrameLoop(
           morphPlan.pan2D.y,
           morphPlan.zoom,
           wb.activeSandboxCameraRig,
+          layerTheme,
         );
       }
     };
 
+    const pxW = canvas!.width || Math.round(w * dpr);
+    const pxH = canvas!.height || Math.round(h * dpr);
     const isDimensionMorphing =
       dimTransition.isTransitioning && dimTransition.fromMode !== dimTransition.toMode;
     if (isDimensionMorphing && dimTransition.toAlpha >= 0.999) {
@@ -338,35 +357,45 @@ export function startCanvasFrameLoop(
       renderTransitionLayer(ctx!, dimTransition.fromMode);
       clearRenderedHitBoxes();
     } else if (isDimensionMorphing) {
-      // Dissolve: outgoing layer on the main canvas, incoming layer composited over it
-      renderTransitionLayer(ctx!, dimTransition.fromMode);
-
-      if (!offscreenTransitionCanvas && typeof document !== "undefined") {
-        offscreenTransitionCanvas = document.createElement("canvas");
-        offscreenTransitionCtx = offscreenTransitionCanvas.getContext("2d");
-      }
-      if (offscreenTransitionCanvas && offscreenTransitionCtx) {
-        const pxW = canvas!.width || Math.round(w * dpr);
-        const pxH = canvas!.height || Math.round(h * dpr);
-        if (
-          offscreenTransitionCanvas.width !== pxW ||
-          offscreenTransitionCanvas.height !== pxH
-        ) {
-          offscreenTransitionCanvas.width = pxW;
-          offscreenTransitionCanvas.height = pxH;
-        }
-        offscreenTransitionCtx.setTransform(1, 0, 0, 1, 0, 0);
-        offscreenTransitionCtx.clearRect(0, 0, pxW, pxH);
-        renderTransitionLayer(offscreenTransitionCtx, dimTransition.toMode);
-
-        ctx!.save();
-        ctx!.setTransform(1, 0, 0, 1, 0, 0);
-        ctx!.globalAlpha = dimTransition.toAlpha;
-        ctx!.drawImage(offscreenTransitionCanvas, 0, 0);
-        ctx!.restore();
-      } else {
-        renderTransitionLayer(ctx!, dimTransition.toMode);
-      }
+      // Dissolve: outgoing and incoming scenes render into FBOs and are composited
+      sharedCanvasTransitionPass.renderCrossDissolveTransition({
+        ctx: ctx!,
+        pixelWidth: pxW,
+        pixelHeight: pxH,
+        alpha: dimTransition.toAlpha,
+        renderFrom: (targetCtx) => renderTransitionLayer(targetCtx, dimTransition.fromMode),
+        renderTo: (targetCtx) => renderTransitionLayer(targetCtx, dimTransition.toMode),
+      });
+    } else if (glRuntime?.isGlActive() && isThemeCrossDissolveActive(frameTheme)) {
+      const fromTheme = resolveFrameTheme(frameTheme.previous.id, frameTheme.previous.id, 1.0);
+      const toTheme = resolveFrameTheme(frameTheme.theme.id, frameTheme.theme.id, 1.0);
+      const smoothMix = frameTheme.mix * frameTheme.mix * (3 - 2 * frameTheme.mix);
+      sharedCanvasTransitionPass.renderCrossDissolveTransition({
+        ctx: ctx!,
+        pixelWidth: pxW,
+        pixelHeight: pxH,
+        alpha: smoothMix,
+        renderFrom: (targetCtx) =>
+          renderModeLayerToCtx(
+            targetCtx,
+            wb.activeViewMode,
+            wb.panX,
+            wb.panY,
+            wb.zoom,
+            wb.activeSandboxCameraRig,
+            fromTheme,
+          ),
+        renderTo: (targetCtx) =>
+          renderModeLayerToCtx(
+            targetCtx,
+            wb.activeViewMode,
+            wb.panX,
+            wb.panY,
+            wb.zoom,
+            wb.activeSandboxCameraRig,
+            toTheme,
+          ),
+      });
     } else {
       renderModeLayerToCtx(ctx!, wb.activeViewMode, wb.panX, wb.panY, wb.zoom, wb.activeSandboxCameraRig);
     }

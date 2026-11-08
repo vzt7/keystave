@@ -34,6 +34,10 @@ import { sharedCanvasCardPass2D } from "./gl/cardPass.ts";
 import { sharedCanvasGlyphPass } from "./gl/glyphPass.ts";
 import { sharedCanvasTerritoryPass2D } from "./gl/territoryPass2d.ts";
 import {
+  isThemeCrossDissolveActive,
+  sharedCanvasTransitionPass,
+} from "./gl/transitionPass.ts";
+import {
   buildTextAtlasKey,
   CanvasTextAtlas,
   MAX_NEW_TEXT_BLOCKS_PER_FRAME,
@@ -73,6 +77,7 @@ import {
   UniformSpatialGrid,
 } from "./spatialGrid.ts";
 import { sdfStyleInputs, stepFrameTheme } from "./theme/frameTheme.ts";
+import { listCanvasThemes } from "./theme/themeRegistry.ts";
 import {
   computeVisibleCanvasRect3D,
   computeVisibleGroundQuad3D,
@@ -1974,6 +1979,203 @@ describe("3D captions through the atlas (T2.5)", () => {
         expectedNodeHits,
       );
     } finally {
+      runtime.setRequestedMode("canvas2d");
+      sharedCanvasCardPass2D.resetGlHandles();
+      sharedCanvasTerritoryPass2D.resetGlHandles();
+      sharedCanvasGlyphPass.resetGlHandles();
+      sharedCanvasEdgePass.resetGlHandles();
+      setCanvasRendererMode("canvas2d");
+    }
+  });
+});
+
+describe("Morph and theme transitions through FBOs (T2.7)", () => {
+  it("renders 2D <-> 3D morphs and theme cross-dissolves into two WebGL2 FBOs and composites without offscreenTransitionCanvas", () => {
+    const nodes = [];
+    for (let i = 0; i < 6; i += 1) {
+      nodes.push({
+        node_id: `#nt-${i}`,
+        branch_id: "main",
+        case_id: "c-0",
+        track: "core",
+        layer: (i % 3) + 1,
+        node_type: "fact",
+        status: "active",
+        mesh_shape: "cube",
+        event_time: "2026-03-10",
+        recorded_at: "2026-03-10",
+        invalidated_at: null,
+        content: `Transition Node ${i}`,
+        line_number: i + 1,
+        pos_2d: { x: (i % 3) * 260, y: Math.floor(i / 3) * 140, z: 0 },
+        pos_2_5d: { x: (i % 3) * 260, y: Math.floor(i / 3) * 140, z: 0 },
+        pos_3d: { x: (i % 3) * 260, y: Math.floor(i / 3) * 140, z: 0 },
+      });
+    }
+    const snap = {
+      revisions: { scene: 4, files: 2, mutations: 1, config: 1, tray: 1 },
+      active_project_id: "proj-t27-test",
+      projects: [{ project_id: "proj-t27-test", name: "T27", mode: "decision_os", case_count: 1 }],
+      active_dimension: "3d" as const,
+      active_theme_id: "obsidian-studio",
+      active_branch_id: "main",
+      show_what_if_overlay: true,
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      active_file_path: "cases/c-0.md",
+      active_file_content: "# C0",
+      vault_files: [{ rel_path: "cases/c-0.md", id: "c-0", title: "Case 0", kind: "case" }],
+      entity_names: [],
+      overview: {
+        total_cases: 1,
+        active_nodes: 6,
+        falsified_nodes: 0,
+        stale_nodes: 0,
+        total_edges: 0,
+        total_principles: 0,
+        branches: ["main"],
+        recent_mutations: [],
+      },
+      latest_frame: {
+        frame_time_micros: 100,
+        node_count: 6,
+        edge_count: 0,
+        active_visible_nodes_at_scrubber: 6,
+        restored_falsified_nodes_at_scrubber: 0,
+      },
+      scene: { nodes, edges: [] },
+    };
+    setHeadlessTestSnapshot(snap as never, { viewMode: "3d" });
+
+    const fboBindings: Array<unknown> = [];
+    const mockGl = createMockWebGL2Context();
+    (mockGl as unknown as { TEXTURE1: number }).TEXTURE1 = 0x84c1;
+    (mockGl as unknown as { TRIANGLE_STRIP: number }).TRIANGLE_STRIP = 0x0005;
+    (mockGl as unknown as { DEPTH_TEST: number }).DEPTH_TEST = 0x0b71;
+    (mockGl as unknown as { bufferSubData: () => void }).bufferSubData = () => {};
+    (mockGl as unknown as { texSubImage2D: () => void }).texSubImage2D = () => {};
+    (mockGl as unknown as { pixelStorei: () => void }).pixelStorei = () => {};
+    (mockGl as unknown as { getError: () => number }).getError = () => 0;
+    let nextFboId = 1;
+    mockGl.createFramebuffer = (() => ({ fboId: nextFboId++ })) as typeof mockGl.createFramebuffer;
+    mockGl.bindFramebuffer = ((_target: number, fbo: WebGLFramebuffer | null) => {
+      fboBindings.push(fbo);
+    }) as typeof mockGl.bindFramebuffer;
+
+    const mainCanvas = {
+      width: 1280,
+      height: 800,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getContext: (type: string) => (type === "webgl2" ? mockGl : null),
+    } as unknown as HTMLCanvasElement;
+    setCanvasRendererMode("gl");
+    const runtime = initCanvasGlRuntime(mainCanvas, null);
+    sharedCanvasTransitionPass.resetDiagnostics();
+    sharedCanvasTransitionPass.resetGlHandles();
+
+    const makeOverlayCtx = () => {
+      let drawImageCalls = 0;
+      const ctx = {
+        canvas: { width: 1280, height: 800 },
+        save() {},
+        restore() {},
+        scale() {},
+        translate() {},
+        rotate() {},
+        transform() {},
+        setTransform() {},
+        clearRect() {},
+        fillRect() {},
+        strokeRect() {},
+        beginPath() {},
+        closePath() {},
+        moveTo() {},
+        lineTo() {},
+        bezierCurveTo() {},
+        quadraticCurveTo() {},
+        arc() {},
+        ellipse() {},
+        rect() {},
+        clip() {},
+        fill() {},
+        stroke() {},
+        fillText() {},
+        strokeText() {},
+        measureText(t: string) {
+          return { width: t.length * 6 };
+        },
+        setLineDash() {},
+        createLinearGradient() {
+          return { addColorStop() {} };
+        },
+        createRadialGradient() {
+          return { addColorStop() {} };
+        },
+        drawImage() {
+          drawImageCalls++;
+        },
+        getDrawImageCalls: () => drawImageCalls,
+      };
+      return ctx as unknown as CanvasRenderingContext2D & { getDrawImageCalls: () => number };
+    };
+
+    try {
+      const overlayCtx = makeOverlayCtx();
+      const settledFrame = stepFrameTheme("obsidian-studio", 0.016);
+      assert.equal(isThemeCrossDissolveActive(settledFrame), false);
+
+      // 1. 2D <-> 3D morph cross-dissolve through FBO 0 and FBO 1
+      sharedCanvasTransitionPass.renderCrossDissolveTransition({
+        ctx: overlayCtx,
+        pixelWidth: 1280,
+        pixelHeight: 800,
+        alpha: 0.45,
+        renderFrom: (targetCtx) => {
+          render2DWorkflowScene(targetCtx, settledFrame, 1.0, null, 1280, 800, null);
+        },
+        renderTo: (targetCtx) => {
+          render3DIsometricSandboxScene(targetCtx, settledFrame, 1.0, 1280, 800, null, null);
+        },
+      });
+
+      const diagMorph = sharedCanvasTransitionPass.getDiagnostics();
+      assert.equal(diagMorph.fboPassCount, 2, "must render both outgoing 2D and incoming 3D scenes into FBOs");
+      assert.equal(diagMorph.compositeCount, 1, "must composite both FBOs once in GL");
+      assert.equal(diagMorph.fallback2dCount, 0, "must not use 2D fallback canvas when GL is active");
+      assert.equal(overlayCtx.getDrawImageCalls(), 0, "must never call ctx.drawImage in GL transition pass");
+      assert.equal(sharedSdfStudioRenderer.getTargetFramebuffer(), null, "target FBO must restore to null after composite");
+
+      // 2. Theme cross-dissolve detection and FBO compositing
+      const secondThemeId = listCanvasThemes()[1]?.id ?? "ivory-archive";
+      wb.themeTransitionFrom = "obsidian-studio";
+      wb.themeTransitionMix = 0.0;
+      const dissolvingTheme = stepFrameTheme(secondThemeId, 0.05);
+      assert.equal(isThemeCrossDissolveActive(dissolvingTheme), true);
+
+      sharedCanvasTransitionPass.renderCrossDissolveTransition({
+        ctx: overlayCtx,
+        pixelWidth: 1280,
+        pixelHeight: 800,
+        alpha: dissolvingTheme.mix,
+        renderFrom: (targetCtx) => {
+          render2DWorkflowScene(targetCtx, settledFrame, 1.1, null, 1280, 800, null);
+        },
+        renderTo: (targetCtx) => {
+          render2DWorkflowScene(targetCtx, dissolvingTheme, 1.1, null, 1280, 800, null);
+        },
+      });
+
+      const diagTheme = sharedCanvasTransitionPass.getDiagnostics();
+      assert.equal(diagTheme.fboPassCount, 4);
+      assert.equal(diagTheme.compositeCount, 2);
+      assert.equal(diagTheme.fallback2dCount, 0);
+      assert.ok(fboBindings.some((b) => b !== null), "must bind non-null scene FBOs during transitions");
+    } finally {
+      wb.themeTransitionMix = 1.0;
+      stepFrameTheme("obsidian-studio", 1.0);
+      sharedCanvasTransitionPass.resetDiagnostics();
+      sharedCanvasTransitionPass.resetGlHandles();
       runtime.setRequestedMode("canvas2d");
       sharedCanvasCardPass2D.resetGlHandles();
       sharedCanvasTerritoryPass2D.resetGlHandles();

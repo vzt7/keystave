@@ -7,6 +7,12 @@ import {
 } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { KeystaveCameraRig3D } from "../../cameraRig3d.ts";
+import { listSdfStyleModules } from "../../sdf/styleRegistry.ts";
+import {
+  buildSdfFragmentShaders,
+  computeSculptureLodStepLimit,
+  nextPowerOfTwoCapacity,
+} from "../../sdfStudioRenderer.ts";
 import { orderItemsByCanvasLayerRank } from "./drawOrder.ts";
 import {
   computeEdgeRouteSignature3D,
@@ -1017,4 +1023,46 @@ describe("Spatial obstacle grid, 3D route memoization & solve budget (T1.4)", ()
     resetSceneStaticCache();
   });
 });
+
+describe("SDF renderer cap removal, texture passes & sculpture LOD (T1.7, T1.8)", () => {
+  it("grows instance buffer capacities by powers of two without hard caps", () => {
+    assert.equal(nextPowerOfTwoCapacity(64, 12), 64);
+    assert.equal(nextPowerOfTwoCapacity(64, 64), 64);
+    assert.equal(nextPowerOfTwoCapacity(64, 65), 128);
+    assert.equal(nextPowerOfTwoCapacity(256, 257), 512);
+    assert.equal(nextPowerOfTwoCapacity(256, 3000), 4096);
+    assert.equal(nextPowerOfTwoCapacity(256, 10000), 16384);
+  });
+
+  it("classifies sculpture screen radius into point, disc, and scaled raymarch LOD tiers", () => {
+    assert.deepEqual(computeSculptureLodStepLimit(0.8), { mode: "point", maxSteps: 0 });
+    assert.deepEqual(computeSculptureLodStepLimit(1.49), { mode: "point", maxSteps: 0 });
+    assert.deepEqual(computeSculptureLodStepLimit(1.5), { mode: "disc", maxSteps: 0 });
+    assert.deepEqual(computeSculptureLodStepLimit(3.99), { mode: "disc", maxSteps: 0 });
+    assert.deepEqual(computeSculptureLodStepLimit(4.0), { mode: "raymarch", maxSteps: 10 });
+    assert.deepEqual(computeSculptureLodStepLimit(8.0), { mode: "raymarch", maxSteps: 18 });
+    assert.deepEqual(computeSculptureLodStepLimit(22.0), { mode: "raymarch", maxSteps: 40 });
+  });
+
+  it("generates territory_field and ao_splat shaders and removes fixed-size scene uniform arrays", () => {
+    const modules = [
+      ...listSdfStyleModules("backdrop3d"),
+      ...listSdfStyleModules("territory3d"),
+      ...listSdfStyleModules("sculpture3d"),
+    ];
+    const shaders = buildSdfFragmentShaders(modules);
+    assert.match(shaders.territoryField, /sdRoundBox2D/);
+    assert.match(shaders.aoSplat, /v_shadowRadius/);
+    assert.match(shaders.backdrop, /uniform sampler2D u_territoryFieldTex;/);
+    assert.match(shaders.slab, /uniform sampler2D u_aoTex;/);
+    assert.doesNotMatch(shaders.backdrop, /u_slabBounds\s*\[/);
+    assert.doesNotMatch(shaders.backdrop, /u_nodePosType\s*\[/);
+    assert.doesNotMatch(shaders.slab, /u_nodePosType\s*\[/);
+    assert.doesNotMatch(shaders.slab, /u_nodeColorFocus\s*\[/);
+    assert.match(shaders.node, /v_screenRadius < 1\.5/);
+    assert.match(shaders.node, /v_screenRadius < 4\.0/);
+    assert.match(shaders.node, /int maxSteps = clamp\(int\(v_screenRadius \* 2\.25\), 10, 40\);/);
+  });
+});
+
 

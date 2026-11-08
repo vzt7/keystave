@@ -8129,3 +8129,15 @@ test("frameLoop.ts reads cached canvas bounds and never calls getBoundingClientR
   assert.match(frameLoopSrc, /observeCanvasBoundingRect/);
 });
 
+test("sdfStudioRenderer.ts has no fixed-length scene uniform arrays ([16] / [96]) or instance count clamps (64 / 256) (T1.7, T1.8)", () => {
+  const sdfSrc = readFileSync(new URL("./sdfStudioRenderer.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(sdfSrc, /\[\s*16\s*\]/, "no [16] slab uniform arrays in SDF shaders");
+  assert.doesNotMatch(sdfSrc, /\[\s*96\s*\]/, "no [96] node uniform arrays in SDF shaders");
+  assert.doesNotMatch(sdfSrc, /Math\.min\([^)]*,\s*256\s*\)/, "no 256-sculpture instance cap");
+  assert.doesNotMatch(sdfSrc, /Math\.min\([^)]*,\s*64\s*\)/, "no 64-slab instance cap");
+  assert.match(sdfSrc, /renderTerritoryFieldPass/);
+  assert.match(sdfSrc, /renderAoSplatPass/);
+  assert.match(sdfSrc, /v_screenRadius/);
+});
+
+

@@ -35,20 +35,22 @@ export function renderSandboxGpuBase3D(
   const { isNodeSelected, primarySandboxEntries, rig, selectedCleanId } = scene;
   const { preparedTerritories } = territoryLayout;
   const canvasRect3d = computeVisibleCanvasRect3D(viewportW, viewportH, wb.panX, wb.panY, wb.zoom);
-  // Prepare sorted 3D node models and GPU SDF input descriptors
-  const sortedModels = primarySandboxEntries.slice().sort((a, b) => b[1].depth - a[1].depth);
-  const visibleModels = sortedModels.filter(([, item]) => {
-    const cleanId = item.cleanId;
-    const isOtherDoc = item.isDimmedOtherDoc;
-    const forceKeep = shouldKeepNodeUnculled({
-      isSelected: !isOtherDoc && isNodeSelected(cleanId),
-      isHovered: !isOtherDoc && wb.hoveredNodeId === cleanId,
-      isFocused: !isOtherDoc && cleanId === selectedCleanId,
-      expandMix: item.expandMix,
-      isActivelyDragged: activelyDraggedNodeId === cleanId,
-    });
-    return is3DNodeVisible(rig, item, canvasRect3d, undefined, forceKeep);
-  });
+  // Filter visible 3D node models first, then depth-sort only the visible subset
+  const sortedModels = primarySandboxEntries;
+  const visibleModels = primarySandboxEntries
+    .filter(([, item]) => {
+      const cleanId = item.cleanId;
+      const isOtherDoc = item.isDimmedOtherDoc;
+      const forceKeep = shouldKeepNodeUnculled({
+        isSelected: !isOtherDoc && isNodeSelected(cleanId),
+        isHovered: !isOtherDoc && wb.hoveredNodeId === cleanId,
+        isFocused: !isOtherDoc && cleanId === selectedCleanId,
+        expandMix: item.expandMix,
+        isActivelyDragged: activelyDraggedNodeId === cleanId,
+      });
+      return is3DNodeVisible(rig, item, canvasRect3d, undefined, forceKeep);
+    })
+    .sort((a, b) => b[1].depth - a[1].depth);
 
   const hexToRgb01 = (hex: string): [number, number, number] => {
     const c = hex.replace("#", "").trim();

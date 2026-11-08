@@ -65,6 +65,37 @@ export function encodeSdfNodeOpacityAttribute(
 }
 
 /**
+ * Pure power-of-two capacity growth helper for dynamic instance buffers (`T1.7`).
+ */
+export function nextPowerOfTwoCapacity(current: number, required: number): number {
+  let cap = Math.max(16, Math.trunc(current) || 16);
+  const target = Math.max(0, Math.trunc(required) || 0);
+  while (cap < target) {
+    cap *= 2;
+  }
+  return cap;
+}
+
+/**
+ * Pure 3D sculpture screen-radius LOD classifier matching `NODE_VERTEX_SHADER` /
+ * `NODE_FRAGMENT_TEMPLATE` (`T1.8`).
+ */
+export function computeSculptureLodStepLimit(screenRadiusPx: number): {
+  mode: "point" | "disc" | "raymarch";
+  maxSteps: number;
+} {
+  const r = Number.isFinite(screenRadiusPx) ? Math.max(0, screenRadiusPx) : 0;
+  if (r < 1.5) {
+    return { mode: "point", maxSteps: 0 };
+  }
+  if (r < 4.0) {
+    return { mode: "disc", maxSteps: 0 };
+  }
+  const maxSteps = Math.max(10, Math.min(40, Math.floor(r * 2.25)));
+  return { mode: "raymarch", maxSteps };
+}
+
+/**
  * Style module ids per slot (`sdf/styleRegistry.ts`); an unknown id draws the slot's first module.
  * Each slot cross-dissolves on its own when its previous module differs.
  */
@@ -106,11 +137,128 @@ export interface SdfStudioSceneInput {
 }
 
 // ============================================================================
-// PASS 0: UNIFIED 3D WORLD-SPACE STAGE FLOOR & ARCHIPELAGO ENVIRONMENT SHADER
+// PASS 0A: QUARTER-RES TERRITORY FIELD TEXTURE (`territory_field`, MIN blend)
+// - Evaluates each territory slab's dual-plane (`Z = -22.0` floor & `Z = 0.0` top deck)
+//   rounded-box SDF instanced across all slabs (no 16-slab cap) and blends via `gl.MIN`
+//   into a quarter-resolution texture (`RG16F` when float FBOs are supported, `RGBA8` fallback).
+// ============================================================================
+
+const TERRITORY_FIELD_VERTEX_SHADER = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 a_corner;
+layout(location = 1) in vec4 a_bounds; // minX, minY, maxX, maxY
+layout(location = 2) in vec2 a_meta;   // isPrinciple, focusAlpha
+
+uniform vec2 u_viewport;
+uniform float u_dpr;
+uniform vec2 u_pan;
+uniform float u_zoom;
+uniform vec3 u_lookAt;
+uniform vec3 u_rightAxis;
+uniform vec3 u_screenDownAxis;
+uniform vec3 u_depthAxis;
+uniform float u_perspK;
+
+out vec2 v_canvasWorld;
+flat out vec4 v_bounds;
+
+vec2 projectWorldToCanvas(vec3 w) {
+  vec3 d = w - u_lookAt;
+  float cx = dot(d, u_rightAxis);
+  float cy = dot(d, u_screenDownAxis);
+  float cz = dot(d, u_depthAxis);
+  float wClip = clamp(1.0 + u_perspK * cz, 0.42, 2.2);
+  float s = 1.0 / wClip;
+  return u_lookAt.xy + vec2(cx * s, cy * s);
+}
+
+void main() {
+  float pad = 720.0;
+  vec3 c0 = vec3(a_bounds.x - pad, a_bounds.y - pad, -22.0);
+  vec3 c1 = vec3(a_bounds.z + pad, a_bounds.y - pad, -22.0);
+  vec3 c2 = vec3(a_bounds.z + pad, a_bounds.w + pad, -22.0);
+  vec3 c3 = vec3(a_bounds.x - pad, a_bounds.w + pad, -22.0);
+  vec3 c4 = vec3(a_bounds.x - pad, a_bounds.y - pad, 16.0);
+  vec3 c5 = vec3(a_bounds.z + pad, a_bounds.y - pad, 16.0);
+  vec3 c6 = vec3(a_bounds.z + pad, a_bounds.w + pad, 16.0);
+  vec3 c7 = vec3(a_bounds.x - pad, a_bounds.w + pad, 16.0);
+
+  vec2 p0 = projectWorldToCanvas(c0);
+  vec2 p1 = projectWorldToCanvas(c1);
+  vec2 p2 = projectWorldToCanvas(c2);
+  vec2 p3 = projectWorldToCanvas(c3);
+  vec2 p4 = projectWorldToCanvas(c4);
+  vec2 p5 = projectWorldToCanvas(c5);
+  vec2 p6 = projectWorldToCanvas(c6);
+  vec2 p7 = projectWorldToCanvas(c7);
+
+  vec2 minP = min(min(min(p0, p1), min(p2, p3)), min(min(p4, p5), min(p6, p7)));
+  vec2 maxP = max(max(max(p0, p1), max(p2, p3)), max(max(p4, p5), max(p6, p7)));
+
+  vec2 cwPos = mix(minP, maxP, a_corner * 0.5 + 0.5);
+  v_canvasWorld = cwPos;
+  v_bounds = a_bounds;
+  // Touch a_meta so attribute layout matches slabVao
+  float metaGuard = a_meta.x * 0.0;
+
+  vec2 logicalScreen = u_pan + cwPos * u_zoom;
+  vec2 physPos = logicalScreen * u_dpr;
+  vec2 ndc = vec2(
+    (physPos.x / u_viewport.x) * 2.0 - 1.0,
+    1.0 - (physPos.y / u_viewport.y) * 2.0
+  );
+  gl_Position = vec4(ndc, 0.5 + metaGuard, 1.0);
+}
+`;
+
+const TERRITORY_FIELD_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+
+in vec2 v_canvasWorld;
+flat in vec4 v_bounds;
+
+uniform vec3 u_lookAt;
+uniform vec3 u_rightAxis;
+uniform vec3 u_screenDownAxis;
+uniform vec3 u_depthAxis;
+uniform float u_perspK;
+
+out vec4 fragColor;
+
+float sdRoundBox2D(vec2 p, vec2 b, float r) {
+  vec2 q = abs(p) - b + vec2(r);
+  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+}
+
+void main() {
+  vec2 uvCam = v_canvasWorld - u_lookAt.xy;
+  vec3 pPlane = u_lookAt + uvCam.x * u_rightAxis + uvCam.y * u_screenDownAxis;
+  vec3 raySlope = u_depthAxis + u_perspK * (uvCam.x * u_rightAxis + uvCam.y * u_screenDownAxis);
+  float slopeZ = abs(raySlope.z) > 1e-4 ? raySlope.z : -1e-4;
+
+  vec3 pFloor = pPlane + raySlope * ((-22.0 - pPlane.z) / slopeZ);
+  vec3 pTopDeck = pPlane + raySlope * ((0.0 - pPlane.z) / slopeZ);
+
+  vec2 sc = 0.5 * (v_bounds.xy + v_bounds.zw);
+  vec2 sh = max(vec2(110.0, 80.0), 0.5 * (v_bounds.zw - v_bounds.xy));
+  float dFloor = sdRoundBox2D(pFloor.xy - sc, sh, 18.0);
+  float dTop = sdRoundBox2D(pTopDeck.xy - sc, sh, 18.0);
+  float d = min(dFloor, dTop);
+
+  // Channel R encodes near-field [-24, +136] for crisp clear-zone & contact AO;
+  // Channel G encodes wide-field [-160, +720] for outer cloud-sea terraces.
+  float encodedNear = clamp((d + 24.0) / 160.0, 0.0, 1.0);
+  float encodedWide = clamp((d + 160.0) / 880.0, 0.0, 1.0);
+  fragColor = vec4(encodedNear, encodedWide, encodedWide, 1.0);
+}
+`;
+
+// ============================================================================
+// PASS 0B: UNIFIED 3D WORLD-SPACE STAGE FLOOR & ARCHIPELAGO ENVIRONMENT SHADER
 // - Projects every screen pixel onto the exact 3D World Stage Plane (Z = -22.0)
 //   using KeystaveCameraRig3D inverse ray math (0.00px drift against slabs/nodes).
-// - Zero circular halo/ring clutter; uses linear/directional world micro-animations
-//   and cross-dissolves between two `backdrop3d` modules (u_prevBackdropCode -> u_backdropCode).
+// - Samples `u_territoryFieldTex` (`territory_field` pass) for `dArchipelago` / `dSmoothArch`.
 // - Module functions are generated in at /*KS_BACKDROP_CHUNKS*/ (`buildSdfFragmentShaders`).
 // ============================================================================
 
@@ -145,12 +293,8 @@ uniform vec3 u_backdropPalette[20]; // active module's palette [0..9], previous 
 uniform float u_time;
 
 uniform int u_slabCount;
-uniform vec4 u_slabBounds[16]; // minX, minY, maxX, maxY
-uniform vec2 u_slabMeta[16];   // isPrinciple, focusAlpha
-
-uniform int u_nodeCount;
-uniform vec4 u_nodePosType[96];
-uniform vec4 u_nodeColorFocus[96];
+uniform sampler2D u_territoryFieldTex;
+uniform vec2 u_territoryFieldTexelSize;
 
 out vec4 fragColor;
 
@@ -263,27 +407,27 @@ void main() {
   vec3 raySlope = u_depthAxis + u_perspK * (uvCam.x * u_rightAxis + uvCam.y * u_screenDownAxis);
   float slopeZ = abs(raySlope.z) > 1e-4 ? raySlope.z : -1e-4;
 
-  // Intersect ray with both the Unified 3D World Stage Plane (Z = -22.0) and the Island Top Deck Plane (Z = 0.0)
-  // so the Intra-Island Clear Zone covers both the screen-space island deck and its floor projection with 0 parallax leak.
+  // Intersect ray with the Unified 3D World Stage Plane (Z = -22.0)
   vec3 pFloor = pPlane + raySlope * ((-22.0 - pPlane.z) / slopeZ);
-  vec3 pTopDeck = pPlane + raySlope * ((0.0 - pPlane.z) / slopeZ);
   vec2 wPos = pFloor.xy;
 
-  // Evaluate exact signed distance to the Territory Island Archipelago
+  // Sample signed distance to the Territory Island Archipelago from the quarter-res territory_field texture
   float dArchipelago = 1e5;
   float dSmoothArch = 1e5;
-
-  for (int i = 0; i < 16; i++) {
-    if (i >= u_slabCount) break;
-    vec4 sb = u_slabBounds[i];
-    vec2 sc = 0.5 * (sb.xy + sb.zw);
-    vec2 sh = max(vec2(110.0, 80.0), 0.5 * (sb.zw - sb.xy));
-    float dFloor = sdRoundBox2D(wPos - sc, sh, 18.0);
-    float dTop = sdRoundBox2D(pTopDeck.xy - sc, sh, 18.0);
-    float d = min(dFloor, dTop);
-    dSmoothArch = (i == 0) ? d : opSmoothUnion(dSmoothArch, d, 54.0);
-    if (d < dArchipelago) {
-      dArchipelago = d;
+  if (u_slabCount > 0) {
+    vec2 fieldUv = v_ndc * 0.5 + 0.5;
+    vec2 centerField = texture(u_territoryFieldTex, fieldUv).rg;
+    if (centerField.g < 0.999) {
+      vec2 tOff = u_territoryFieldTexelSize * 0.75;
+      vec2 f0 = texture(u_territoryFieldTex, fieldUv + vec2(-tOff.x, -tOff.y)).rg;
+      vec2 f1 = texture(u_territoryFieldTex, fieldUv + vec2( tOff.x, -tOff.y)).rg;
+      vec2 f2 = texture(u_territoryFieldTex, fieldUv + vec2(-tOff.x,  tOff.y)).rg;
+      vec2 f3 = texture(u_territoryFieldTex, fieldUv + vec2( tOff.x,  tOff.y)).rg;
+      vec2 avgField = centerField * 0.40 + (f0 + f1 + f2 + f3) * 0.15;
+      float dWide = avgField.g * 880.0 - 160.0;
+      float dNear = avgField.r * 160.0 - 24.0;
+      dArchipelago = (avgField.r < 0.98) ? dNear : dWide;
+      dSmoothArch = dWide;
     }
   }
 
@@ -309,9 +453,120 @@ void main() {
 `;
 
 // ============================================================================
-// PASS 1: SEMI-TRANSLUCENT ARCHITECTURAL 3D TERRITORY ISLANDS
+// PASS 1A: HALF-RES CONTACT AO TEXTURE (`ao_splat`, MAX blend)
+// - Splat-renders soft contact AO penumbras under every 3D sculpture onto the Z = 0.0
+//   slab top deck plane in one instanced draw (no 96-node cap).
+// ============================================================================
+
+const AO_SPLAT_VERTEX_SHADER = `#version 300 es
+precision highp float;
+
+layout(location = 0) in vec2 a_corner;
+layout(location = 1) in vec4 a_posType;    // wx, wy, wz, archetypeCode
+layout(location = 2) in vec4 a_colorFocus; // r, g, b, emphasisMix
+layout(location = 3) in vec3 a_extra;      // encodedOpacity, animPhase, sculptureScale
+
+uniform vec2 u_viewport;
+uniform float u_dpr;
+uniform vec2 u_pan;
+uniform float u_zoom;
+uniform vec3 u_lookAt;
+uniform vec3 u_rightAxis;
+uniform vec3 u_screenDownAxis;
+uniform vec3 u_depthAxis;
+uniform float u_perspK;
+
+out vec2 v_canvasWorld;
+flat out vec2 v_shadowCenter;
+flat out float v_shadowRadius;
+flat out float v_nodeAlphaWeight;
+
+vec2 projectWorldToCanvas(vec3 w) {
+  vec3 d = w - u_lookAt;
+  float cx = dot(d, u_rightAxis);
+  float cy = dot(d, u_screenDownAxis);
+  float cz = dot(d, u_depthAxis);
+  float wClip = clamp(1.0 + u_perspK * cz, 0.42, 2.2);
+  float s = 1.0 / wClip;
+  return u_lookAt.xy + vec2(cx * s, cy * s);
+}
+
+void main() {
+  vec3 np = a_posType.xyz;
+  float lift = max(0.0, np.z);
+  float rawOpacity = a_extra.x;
+  float nodeAlphaWeight = clamp(rawOpacity < 0.0 ? (-rawOpacity - 0.001) : rawOpacity, 0.0, 1.0);
+  vec2 shadowCenter = np.xy + vec2(2.5 + lift * 0.2, 3.8 + lift * 0.25);
+  float shadowRadius = 16.0 + lift * 0.35;
+  float pad = shadowRadius * 2.6;
+
+  vec2 p0 = projectWorldToCanvas(vec3(shadowCenter.x - pad, shadowCenter.y - pad, 0.0));
+  vec2 p1 = projectWorldToCanvas(vec3(shadowCenter.x + pad, shadowCenter.y - pad, 0.0));
+  vec2 p2 = projectWorldToCanvas(vec3(shadowCenter.x + pad, shadowCenter.y + pad, 0.0));
+  vec2 p3 = projectWorldToCanvas(vec3(shadowCenter.x - pad, shadowCenter.y + pad, 0.0));
+
+  vec2 minP = min(min(p0, p1), min(p2, p3));
+  vec2 maxP = max(max(p0, p1), max(p2, p3));
+
+  vec2 cwPos = mix(minP, maxP, a_corner * 0.5 + 0.5);
+  v_canvasWorld = cwPos;
+  v_shadowCenter = shadowCenter;
+  v_shadowRadius = shadowRadius;
+  v_nodeAlphaWeight = nodeAlphaWeight;
+  // Touch a_colorFocus so attribute layout matches nodeVao
+  float colorGuard = a_colorFocus.x * 0.0;
+
+  vec2 logicalScreen = u_pan + cwPos * u_zoom;
+  vec2 physPos = logicalScreen * u_dpr;
+  vec2 ndc = vec2(
+    (physPos.x / u_viewport.x) * 2.0 - 1.0,
+    1.0 - (physPos.y / u_viewport.y) * 2.0
+  );
+  gl_Position = vec4(ndc, 0.5 + colorGuard, 1.0);
+}
+`;
+
+const AO_SPLAT_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+
+in vec2 v_canvasWorld;
+flat in vec2 v_shadowCenter;
+flat in float v_shadowRadius;
+flat in float v_nodeAlphaWeight;
+
+uniform vec3 u_lookAt;
+uniform vec3 u_rightAxis;
+uniform vec3 u_screenDownAxis;
+uniform vec3 u_depthAxis;
+uniform float u_perspK;
+
+out vec4 fragColor;
+
+void main() {
+  if (v_nodeAlphaWeight < 0.003) {
+    discard;
+  }
+  vec2 uv = v_canvasWorld - u_lookAt.xy;
+  vec3 pPlane = u_lookAt + uv.x * u_rightAxis + uv.y * u_screenDownAxis;
+  vec3 raySlope = u_depthAxis + u_perspK * (uv.x * u_rightAxis + uv.y * u_screenDownAxis);
+  float slopeZ = abs(raySlope.z) > 1e-4 ? raySlope.z : -1e-4;
+
+  vec3 pTop = pPlane + raySlope * ((0.0 - pPlane.z) / slopeZ);
+  float distS = length(pTop.xy - v_shadowCenter);
+  float softPenumbra = exp(-(distS * distS) / (2.0 * v_shadowRadius * v_shadowRadius * 0.36));
+  float ao = clamp(softPenumbra * 0.28 * v_nodeAlphaWeight, 0.0, 0.42);
+  if (ao < 0.002) {
+    discard;
+  }
+  fragColor = vec4(ao, ao, ao, 1.0);
+}
+`;
+
+// ============================================================================
+// PASS 1B: SEMI-TRANSLUCENT ARCHITECTURAL 3D TERRITORY ISLANDS
 // - Lightweight, low-opacity by default (0.24..0.52 alpha) so territory blocks
 //   never overpower the 3D scene or nodes; brightens smoothly on hover/focus.
+// - Samples `u_aoTex` (`ao_splat` pass) in O(1) for contact AO under sculptures.
 // ============================================================================
 
 const SLAB_VERTEX_SHADER = `#version 300 es
@@ -334,6 +589,7 @@ uniform float u_perspK;
 out vec2 v_canvasWorld;
 out vec4 v_bounds;
 out vec2 v_meta;
+out vec2 v_screenUv;
 
 vec2 projectWorldToCanvas(vec3 w) {
   vec3 d = w - u_lookAt;
@@ -379,6 +635,7 @@ void main() {
     (physPos.x / u_viewport.x) * 2.0 - 1.0,
     1.0 - (physPos.y / u_viewport.y) * 2.0
   );
+  v_screenUv = ndc * 0.5 + 0.5;
   gl_Position = vec4(ndc, 0.5, 1.0);
 }
 `;
@@ -389,6 +646,7 @@ precision highp float;
 in vec2 v_canvasWorld;
 in vec4 v_bounds;
 in vec2 v_meta;
+in vec2 v_screenUv;
 
 uniform vec3 u_lookAt;
 uniform vec3 u_rightAxis;
@@ -401,9 +659,7 @@ uniform float u_slabMix;         // 0.0 -> 1.0 transition progress; 1.0 when the
 uniform vec3 u_slabColors[10];   // active SlabStyle colors [0..4], previous [5..9]
 uniform vec4 u_slabWeights;      // active patternWeight, deckOpacity, previous patternWeight, deckOpacity
 uniform float u_time;
-uniform int u_nodeCount;
-uniform vec4 u_nodePosType[96];    // xyz = world pos, w = archetype
-uniform vec4 u_nodeColorFocus[96]; // rgb = status color, w = focus/hover boost
+uniform sampler2D u_aoTex;
 
 out vec4 fragColor;
 
@@ -506,25 +762,8 @@ void main() {
     discard;
   }
 
-  // Soft contact AO under each 3D node
-  float nodeAO = 0.0;
-  for (int i = 0; i < 96; i++) {
-    if (i >= u_nodeCount) break;
-    vec3 np = u_nodePosType[i].xyz;
-    if (
-      np.x < v_bounds.x - 40.0 || np.x > v_bounds.z + 40.0 ||
-      np.y < v_bounds.y - 40.0 || np.y > v_bounds.w + 40.0
-    ) {
-      continue;
-    }
-    float lift = max(0.0, np.z);
-    float nodeAlphaWeight = clamp(u_nodeColorFocus[i].w, 0.0, 1.0);
-    vec2 shadowCenter = np.xy + vec2(2.5 + lift * 0.2, 3.8 + lift * 0.25);
-    float distS = length(pTop.xy - shadowCenter);
-    float shadowRadius = 16.0 + lift * 0.35;
-    float softPenumbra = exp(- (distS * distS) / (2.0 * shadowRadius * shadowRadius * 0.36));
-    nodeAO = max(nodeAO, clamp(softPenumbra * 0.28 * nodeAlphaWeight, 0.0, 0.42));
-  }
+  // Soft contact AO under each 3D node sampled in O(1) from the half-res ao_splat texture
+  float nodeAO = clamp(texture(u_aoTex, v_screenUv).r, 0.0, 0.42);
 
   float tilePitch = 56.0;
   vec2 tileCell = floor(pTop.xy / tilePitch + 0.5);
@@ -577,7 +816,7 @@ void main() {
 `;
 
 // ============================================================================
-// PASS 2: 3D NODE SCULPTURES (one `sculpture3d` module per draw + PBR + MORPH)
+// PASS 2: 3D NODE SCULPTURES (one `sculpture3d` module per draw + PBR + MORPH + LOD)
 // Built-in modules (`sdf/sculptureModules.ts`): `orrery`, `cloud`, `mainframe`, `obelisk`.
 // ============================================================================
 
@@ -603,6 +842,8 @@ out vec2 v_canvasWorld;
 flat out vec4 v_posType;
 flat out vec4 v_colorFocus;
 flat out vec3 v_extra;
+flat out vec2 v_impostorCenterCW;
+flat out float v_screenRadius;
 
 vec2 projectWorldToCanvas(vec3 w) {
   vec3 d = w - u_lookAt;
@@ -622,32 +863,46 @@ void main() {
   float zMin = -4.0 * nodeScale;
   float zMax = 58.0 * nodeScale;
 
-  vec3 c0 = basePos + vec3(-rx, -ry, zMin);
-  vec3 c1 = basePos + vec3( rx, -ry, zMin);
-  vec3 c2 = basePos + vec3( rx,  ry, zMin);
-  vec3 c3 = basePos + vec3(-rx,  ry, zMin);
-  vec3 c4 = basePos + vec3(-rx, -ry, zMax);
-  vec3 c5 = basePos + vec3( rx, -ry, zMax);
-  vec3 c6 = basePos + vec3( rx,  ry, zMax);
-  vec3 c7 = basePos + vec3(-rx,  ry, zMax);
+  vec2 centerCW = projectWorldToCanvas(basePos + vec3(0.0, 0.0, 16.0 * nodeScale));
+  vec2 edgeCW = projectWorldToCanvas(basePos + vec3(22.0 * nodeScale, 0.0, 16.0 * nodeScale));
+  float screenRadius = length(edgeCW - centerCW) * u_zoom;
 
-  vec2 p0 = projectWorldToCanvas(c0);
-  vec2 p1 = projectWorldToCanvas(c1);
-  vec2 p2 = projectWorldToCanvas(c2);
-  vec2 p3 = projectWorldToCanvas(c3);
-  vec2 p4 = projectWorldToCanvas(c4);
-  vec2 p5 = projectWorldToCanvas(c5);
-  vec2 p6 = projectWorldToCanvas(c6);
-  vec2 p7 = projectWorldToCanvas(c7);
+  vec2 minP;
+  vec2 maxP;
+  if (screenRadius < 4.0) {
+    float impostorPadCW = (max(screenRadius, 1.5) + 1.5) / max(u_zoom, 0.01);
+    minP = centerCW - vec2(impostorPadCW);
+    maxP = centerCW + vec2(impostorPadCW);
+  } else {
+    vec3 c0 = basePos + vec3(-rx, -ry, zMin);
+    vec3 c1 = basePos + vec3( rx, -ry, zMin);
+    vec3 c2 = basePos + vec3( rx,  ry, zMin);
+    vec3 c3 = basePos + vec3(-rx,  ry, zMin);
+    vec3 c4 = basePos + vec3(-rx, -ry, zMax);
+    vec3 c5 = basePos + vec3( rx, -ry, zMax);
+    vec3 c6 = basePos + vec3( rx,  ry, zMax);
+    vec3 c7 = basePos + vec3(-rx,  ry, zMax);
 
-  vec2 minP = min(min(min(p0, p1), min(p2, p3)), min(min(p4, p5), min(p6, p7)));
-  vec2 maxP = max(max(max(p0, p1), max(p2, p3)), max(max(p4, p5), max(p6, p7)));
+    vec2 p0 = projectWorldToCanvas(c0);
+    vec2 p1 = projectWorldToCanvas(c1);
+    vec2 p2 = projectWorldToCanvas(c2);
+    vec2 p3 = projectWorldToCanvas(c3);
+    vec2 p4 = projectWorldToCanvas(c4);
+    vec2 p5 = projectWorldToCanvas(c5);
+    vec2 p6 = projectWorldToCanvas(c6);
+    vec2 p7 = projectWorldToCanvas(c7);
+
+    minP = min(min(min(p0, p1), min(p2, p3)), min(min(p4, p5), min(p6, p7)));
+    maxP = max(max(max(p0, p1), max(p2, p3)), max(max(p4, p5), max(p6, p7)));
+  }
 
   vec2 cwPos = mix(minP, maxP, a_corner * 0.5 + 0.5);
   v_canvasWorld = cwPos;
   v_posType = a_posType;
   v_colorFocus = a_colorFocus;
   v_extra = a_extra;
+  v_impostorCenterCW = centerCW;
+  v_screenRadius = screenRadius;
 
   vec2 logicalScreen = u_pan + cwPos * u_zoom;
   vec2 physPos = logicalScreen * u_dpr;
@@ -666,7 +921,10 @@ in vec2 v_canvasWorld;
 flat in vec4 v_posType;
 flat in vec4 v_colorFocus;
 flat in vec3 v_extra;
+flat in vec2 v_impostorCenterCW;
+flat in float v_screenRadius;
 
+uniform float u_zoom;
 uniform vec3 u_lookAt;
 uniform vec3 u_rightAxis;
 uniform vec3 u_screenDownAxis;
@@ -798,6 +1056,53 @@ void main() {
   float invScale = 1.0 / nodeScale;
   float effTime = isDimmedDoc ? 0.0 : u_time;
 
+  float em = clamp(emphasisMix, 0.0, 1.0);
+  vec3 bodyAlbedo = mix(u_sculptureColors[0], u_sculptureColors[1], em);
+  bodyAlbedo = mix(bodyAlbedo, statusCol * (0.54 + 0.16 * emphasisMix), u_accentMix);
+
+  // Screen-radius sculpture LOD (T1.8): point impostor (< 1.5px) & disc impostor (< 4.0px)
+  if (v_screenRadius < 1.5) {
+    float dPx = length((v_canvasWorld - v_impostorCenterCW) * u_zoom);
+    float ptMask = 1.0 - smoothstep(0.35, 1.45, dPx);
+    if (ptMask < 0.01) {
+      discard;
+    }
+    vec3 ptCol = mix(bodyAlbedo, statusCol, 0.55 + 0.30 * em);
+    if (isDimmedDoc) {
+      float luma = dot(ptCol, vec3(0.299, 0.587, 0.114));
+      ptCol = mix(ptCol, vec3(luma) * vec3(0.74, 0.77, 0.82), 0.90) * 0.78;
+    }
+    ptCol = acesFilm(ptCol);
+    float ptAlpha = ptMask * nodeOpacity;
+    fragColor = vec4(ptCol * ptAlpha, ptAlpha);
+    return;
+  }
+
+  if (v_screenRadius < 4.0) {
+    vec2 deltaPx = (v_canvasWorld - v_impostorCenterCW) * u_zoom;
+    float rPx = length(deltaPx);
+    float discMask = 1.0 - smoothstep(v_screenRadius - 0.65, v_screenRadius + 0.65, rPx);
+    if (discMask < 0.01) {
+      discard;
+    }
+    vec2 uvDisc = deltaPx / max(v_screenRadius, 1.0);
+    float zDisc = sqrt(max(0.0, 1.0 - dot(uvDisc, uvDisc)));
+    vec3 nDisc = normalize(vec3(uvDisc.x, uvDisc.y, zDisc));
+    vec3 lKey = normalize(vec3(-0.48, -0.58, 0.66));
+    float diff = max(dot(nDisc, lKey), 0.0);
+    float coreMask = 1.0 - smoothstep(0.18, 0.55, length(uvDisc));
+    vec3 discAlbedo = mix(bodyAlbedo, mix(statusCol, vec3(1.0), 0.16), coreMask);
+    vec3 discCol = discAlbedo * (0.42 + 0.78 * diff) + statusCol * coreMask * (0.38 + 0.36 * em);
+    if (isDimmedDoc) {
+      float luma = dot(discCol, vec3(0.299, 0.587, 0.114));
+      discCol = mix(discCol, vec3(luma) * vec3(0.74, 0.77, 0.82), 0.90) * 0.78;
+    }
+    discCol = acesFilm(discCol);
+    float discAlpha = discMask * nodeOpacity;
+    fragColor = vec4(discCol * discAlpha, discAlpha);
+    return;
+  }
+
   vec2 uv = v_canvasWorld - u_lookAt.xy;
   vec3 pPlane = u_lookAt + uv.x * u_rightAxis + uv.y * u_screenDownAxis;
   vec3 raySlope = u_depthAxis + u_perspK * (uv.x * u_rightAxis + uv.y * u_screenDownAxis);
@@ -817,8 +1122,10 @@ void main() {
   float minDist = 1e5;
   float hitMat = 1.0;
   bool hit = false;
+  int maxSteps = clamp(int(v_screenRadius * 2.25), 10, 40);
 
   for (int i = 0; i < 40; i++) {
+    if (i >= maxSteps) break;
     vec3 p = ro + rd * t;
     vec2 res = mapSculpture(p * invScale, arch, effTime, animPhase);
     float scaledDist = res.x * nodeScale;
@@ -846,17 +1153,11 @@ void main() {
   vec3 Hkey = normalize(V + Lkey);
   float ao = calcSoftAO(pLocal, N, arch, effTime, animPhase);
 
-  float em = clamp(emphasisMix, 0.0, 1.0);
-  vec3 bodyAlbedo = mix(u_sculptureColors[0], u_sculptureColors[1], em);
   vec3 skyColor = u_sculptureColors[2];
   vec3 groundColor = u_sculptureColors[3];
   float roughness = u_sculptureSurface.x;
   float metallic = u_sculptureSurface.y;
   float sssStrength = u_sculptureSurface.z;
-
-  // Harmonize sculpture body albedo with the node's live status/theme accent color so 3D node body,
-  // glowing core, caption badge dot, and connected causal edges always share one visual identity
-  bodyAlbedo = mix(bodyAlbedo, statusCol * (0.54 + 0.16 * emphasisMix), u_accentMix);
 
   bool isAccentPart = hitMat > 1.5;
   vec3 albedo = isAccentPart ? mix(statusCol, vec3(1.0), 0.16) : bodyAlbedo;
@@ -915,7 +1216,9 @@ const SLOT_FUNCTION_PREFIX: Readonly<Record<SdfStyleSlot, string>> = {
 };
 
 export interface SdfShaderSet {
+  territoryField: string;
   backdrop: string;
+  aoSplat: string;
   slab: string;
   node: string;
   /** Chunk code per chunk key, per slot (the value of `u_backdropCode`, `u_slabCode`, `u_sculptureCode`). */
@@ -949,7 +1252,7 @@ function dispatchByCode(count: number, statement: (functionName: string) => stri
   return branches.join(`\n${indent}`);
 }
 
-/** The three fragment shaders for `modules` (normally every registered module). */
+/** The fragment shaders for `modules` (normally every registered module). */
 export function buildSdfFragmentShaders(modules: readonly SdfStyleModule[]): SdfShaderSet {
   const backdrop = assembleSlotChunks(modules, "backdrop3d");
   const territory = assembleSlotChunks(modules, "territory3d");
@@ -957,6 +1260,7 @@ export function buildSdfFragmentShaders(modules: readonly SdfStyleModule[]): Sdf
   const territoryArgs =
     "style, pTop, center, dTop, topMask, sideMask, slabMask, shadowAlpha, isPrinciple, focusAlpha, nodeAO, seam, fiducialCross, cellBreathe, outerChamfer, perimFlow";
   return {
+    territoryField: TERRITORY_FIELD_FRAGMENT_SHADER,
     backdrop: BACKDROP_FRAGMENT_TEMPLATE.replace("/*KS_BACKDROP_CHUNKS*/", backdrop.glsl).replace(
       "/*KS_BACKDROP_DISPATCH*/",
       dispatchByCode(
@@ -966,6 +1270,7 @@ export function buildSdfFragmentShaders(modules: readonly SdfStyleModule[]): Sdf
         "  ",
       ),
     ),
+    aoSplat: AO_SPLAT_FRAGMENT_SHADER,
     slab: SLAB_FRAGMENT_TEMPLATE.replace("/*KS_TERRITORY_CHUNKS*/", territory.glsl).replace(
       "/*KS_TERRITORY_DISPATCH*/",
       dispatchByCode(
@@ -1000,12 +1305,87 @@ function listRegisteredSdfStyleModules(): SdfStyleModule[] {
   ];
 }
 
+interface SdfCameraUniformLocations {
+  u_viewport: WebGLUniformLocation | null;
+  u_dpr: WebGLUniformLocation | null;
+  u_pan: WebGLUniformLocation | null;
+  u_zoom: WebGLUniformLocation | null;
+  u_lookAt: WebGLUniformLocation | null;
+  u_rightAxis: WebGLUniformLocation | null;
+  u_screenDownAxis: WebGLUniformLocation | null;
+  u_depthAxis: WebGLUniformLocation | null;
+  u_perspK: WebGLUniformLocation | null;
+  u_time: WebGLUniformLocation | null;
+}
+
+interface SdfTerritoryFieldProgram {
+  program: WebGLProgram;
+  camera: SdfCameraUniformLocations;
+}
+
+interface SdfBackdropProgram {
+  program: WebGLProgram;
+  camera: SdfCameraUniformLocations;
+  u_backdropPalette: WebGLUniformLocation | null;
+  u_backdropCode: WebGLUniformLocation | null;
+  u_prevBackdropCode: WebGLUniformLocation | null;
+  u_backdropMix: WebGLUniformLocation | null;
+  u_slabCount: WebGLUniformLocation | null;
+  u_territoryFieldTex: WebGLUniformLocation | null;
+  u_territoryFieldTexelSize: WebGLUniformLocation | null;
+}
+
+interface SdfAoSplatProgram {
+  program: WebGLProgram;
+  camera: SdfCameraUniformLocations;
+}
+
+interface SdfSlabProgram {
+  program: WebGLProgram;
+  camera: SdfCameraUniformLocations;
+  u_slabCode: WebGLUniformLocation | null;
+  u_prevSlabCode: WebGLUniformLocation | null;
+  u_slabMix: WebGLUniformLocation | null;
+  u_slabColors: WebGLUniformLocation | null;
+  u_slabWeights: WebGLUniformLocation | null;
+  u_aoTex: WebGLUniformLocation | null;
+}
+
+interface SdfNodeProgram {
+  program: WebGLProgram;
+  camera: SdfCameraUniformLocations;
+  u_accentMix: WebGLUniformLocation | null;
+  u_sculptureCode: WebGLUniformLocation | null;
+  u_sculptureColors: WebGLUniformLocation | null;
+  u_sculptureSurface: WebGLUniformLocation | null;
+}
+
 interface SdfProgramSet {
   revision: number;
-  backdrop: WebGLProgram;
-  slab: WebGLProgram;
-  node: WebGLProgram;
+  territoryField: SdfTerritoryFieldProgram;
+  backdrop: SdfBackdropProgram;
+  aoSplat: SdfAoSplatProgram;
+  slab: SdfSlabProgram;
+  node: SdfNodeProgram;
   codes: SdfShaderSet["codes"];
+}
+
+function cacheCameraUniforms(
+  gl: WebGL2RenderingContext,
+  prog: WebGLProgram,
+): SdfCameraUniformLocations {
+  return {
+    u_viewport: gl.getUniformLocation(prog, "u_viewport"),
+    u_dpr: gl.getUniformLocation(prog, "u_dpr"),
+    u_pan: gl.getUniformLocation(prog, "u_pan"),
+    u_zoom: gl.getUniformLocation(prog, "u_zoom"),
+    u_lookAt: gl.getUniformLocation(prog, "u_lookAt"),
+    u_rightAxis: gl.getUniformLocation(prog, "u_rightAxis"),
+    u_screenDownAxis: gl.getUniformLocation(prog, "u_screenDownAxis"),
+    u_depthAxis: gl.getUniformLocation(prog, "u_depthAxis"),
+    u_perspK: gl.getUniformLocation(prog, "u_perspK"),
+    u_time: gl.getUniformLocation(prog, "u_time"),
+  };
 }
 
 // ============================================================================
@@ -1020,6 +1400,7 @@ export class KeystaveSdfStudioRenderer {
   private shaderError: string | null = null;
   private slabColorUniformData = new Float32Array(10 * 3);
   private backdropPaletteUniformData = new Float32Array(SDF_PALETTE_SIZE * 2 * 3);
+  private sculptureColorUniformData = new Float32Array(4 * 3);
 
   private backdropVao: WebGLVertexArrayObject | null = null;
   private slabVao: WebGLVertexArrayObject | null = null;
@@ -1028,12 +1409,23 @@ export class KeystaveSdfStudioRenderer {
   private nodeVao: WebGLVertexArrayObject | null = null;
   private nodeInstanceBuffer: WebGLBuffer | null = null;
 
+  private slabCapacity = 64;
+  private nodeCapacity = 256;
   private slabInstanceData = new Float32Array(64 * 6);
   private nodeInstanceData = new Float32Array(256 * 11);
-  private slabBoundsUniformData = new Float32Array(16 * 4);
-  private slabMetaUniformData = new Float32Array(16 * 2);
-  private nodePosUniformData = new Float32Array(96 * 4);
-  private nodeColUniformData = new Float32Array(96 * 4);
+  private lastUploadedSlabsRef: readonly SdfTerritorySlabInput[] | null = null;
+  private lastUploadedNodesRef: readonly SdfNodeSculptureInput[] | null = null;
+
+  private territoryFieldFbo: WebGLFramebuffer | null = null;
+  private territoryFieldTex: WebGLTexture | null = null;
+  private territoryFieldWidth = 0;
+  private territoryFieldHeight = 0;
+  private floatFboSupported = false;
+
+  private aoFbo: WebGLFramebuffer | null = null;
+  private aoTex: WebGLTexture | null = null;
+  private aoWidth = 0;
+  private aoHeight = 0;
 
   private initAttempted = false;
 
@@ -1051,6 +1443,10 @@ export class KeystaveSdfStudioRenderer {
           powerPreference: "high-performance",
         });
         if (!gl) return null;
+        this.floatFboSupported =
+          gl.getExtension("EXT_color_buffer_float") !== null &&
+          gl.getExtension("EXT_float_blend") !== null &&
+          gl.getExtension("OES_texture_float_linear") !== null;
         if (!this.buildPrograms(gl)) {
           return null;
         }
@@ -1071,7 +1467,7 @@ export class KeystaveSdfStudioRenderer {
         gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
         this.backdropVao = bVao;
 
-        // Slab VAO
+        // Slab VAO (shared by territory_field and slab passes)
         const sVao = gl.createVertexArray();
         gl.bindVertexArray(sVao);
         gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
@@ -1091,7 +1487,7 @@ export class KeystaveSdfStudioRenderer {
         this.slabVao = sVao;
         this.slabInstanceBuffer = sInstBuf;
 
-        // Node VAO
+        // Node VAO (shared by ao_splat and node passes)
         const nVao = gl.createVertexArray();
         gl.bindVertexArray(nVao);
         gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
@@ -1133,8 +1529,184 @@ export class KeystaveSdfStudioRenderer {
     return this.gl;
   }
 
+  private ensureSlabCapacity(gl: WebGL2RenderingContext, requiredCount: number): void {
+    if (requiredCount <= this.slabCapacity) return;
+    const nextCap = nextPowerOfTwoCapacity(this.slabCapacity, requiredCount);
+    this.slabCapacity = nextCap;
+    this.slabInstanceData = new Float32Array(nextCap * 6);
+    this.lastUploadedSlabsRef = null;
+    if (this.slabInstanceBuffer) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.slabInstanceBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, this.slabInstanceData.byteLength, gl.DYNAMIC_DRAW);
+    }
+  }
+
+  private ensureNodeCapacity(gl: WebGL2RenderingContext, requiredCount: number): void {
+    if (requiredCount <= this.nodeCapacity) return;
+    const nextCap = nextPowerOfTwoCapacity(this.nodeCapacity, requiredCount);
+    this.nodeCapacity = nextCap;
+    this.nodeInstanceData = new Float32Array(nextCap * 11);
+    this.lastUploadedNodesRef = null;
+    if (this.nodeInstanceBuffer) {
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.nodeInstanceBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, this.nodeInstanceData.byteLength, gl.DYNAMIC_DRAW);
+    }
+  }
+
+  private uploadSlabInstances(gl: WebGL2RenderingContext, slabs: readonly SdfTerritorySlabInput[]): number {
+    const slabCount = slabs.length;
+    if (slabCount === 0 || !this.slabInstanceBuffer) return 0;
+    this.ensureSlabCapacity(gl, slabCount);
+    if (this.lastUploadedSlabsRef === slabs) {
+      return slabCount;
+    }
+    for (let i = 0; i < slabCount; i++) {
+      const s = slabs[i]!;
+      const off = i * 6;
+      this.slabInstanceData[off + 0] = s.minX;
+      this.slabInstanceData[off + 1] = s.minY;
+      this.slabInstanceData[off + 2] = s.maxX;
+      this.slabInstanceData[off + 3] = s.maxY;
+      this.slabInstanceData[off + 4] = s.isPrinciple ? 1.0 : 0.0;
+      this.slabInstanceData[off + 5] = s.isDimmed ? -1.0 : s.focusAlpha;
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.slabInstanceBuffer);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.slabInstanceData.subarray(0, slabCount * 6));
+    this.lastUploadedSlabsRef = slabs;
+    return slabCount;
+  }
+
+  private uploadNodeInstances(gl: WebGL2RenderingContext, nodes: readonly SdfNodeSculptureInput[]): number {
+    const nodeCount = nodes.length;
+    if (nodeCount === 0 || !this.nodeInstanceBuffer) return 0;
+    this.ensureNodeCapacity(gl, nodeCount);
+    if (this.lastUploadedNodesRef === nodes) {
+      return nodeCount;
+    }
+    for (let i = 0; i < nodeCount; i++) {
+      const n = nodes[i]!;
+      const off = i * 11;
+      const { encodedExtraX } = encodeSdfNodeOpacityAttribute(n);
+      this.nodeInstanceData[off + 0] = n.wx;
+      this.nodeInstanceData[off + 1] = n.wy;
+      this.nodeInstanceData[off + 2] = n.wz;
+      this.nodeInstanceData[off + 3] = n.archetypeCode;
+      this.nodeInstanceData[off + 4] = n.statusRgb[0];
+      this.nodeInstanceData[off + 5] = n.statusRgb[1];
+      this.nodeInstanceData[off + 6] = n.statusRgb[2];
+      this.nodeInstanceData[off + 7] =
+        n.emphasisMix !== undefined ? n.emphasisMix : n.isFocused || n.isHovered ? 1.0 : 0.0;
+      this.nodeInstanceData[off + 8] = encodedExtraX;
+      this.nodeInstanceData[off + 9] = n.animPhase;
+      this.nodeInstanceData[off + 10] = n.sculptureScale ?? 1.0;
+    }
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.nodeInstanceBuffer);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.nodeInstanceData.subarray(0, nodeCount * 11));
+    this.lastUploadedNodesRef = nodes;
+    return nodeCount;
+  }
+
+  private ensureTerritoryFieldTarget(
+    gl: WebGL2RenderingContext,
+    pixelWidth: number,
+    pixelHeight: number,
+  ): boolean {
+    const tfW = Math.max(1, pixelWidth >> 2);
+    const tfH = Math.max(1, pixelHeight >> 2);
+    if (
+      this.territoryFieldFbo &&
+      this.territoryFieldTex &&
+      this.territoryFieldWidth === tfW &&
+      this.territoryFieldHeight === tfH
+    ) {
+      return true;
+    }
+    if (!this.territoryFieldTex) {
+      this.territoryFieldTex = gl.createTexture();
+    }
+    if (!this.territoryFieldFbo) {
+      this.territoryFieldFbo = gl.createFramebuffer();
+    }
+    if (!this.territoryFieldTex || !this.territoryFieldFbo) return false;
+
+    gl.bindTexture(gl.TEXTURE_2D, this.territoryFieldTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.territoryFieldFbo);
+    let allocated = false;
+    if (this.floatFboSupported) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG16F, tfW, tfH, 0, gl.RG, gl.HALF_FLOAT, null);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        this.territoryFieldTex,
+        0,
+      );
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+        allocated = true;
+      }
+    }
+    if (!allocated) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, tfW, tfH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.framebufferTexture2D(
+        gl.FRAMEBUFFER,
+        gl.COLOR_ATTACHMENT0,
+        gl.TEXTURE_2D,
+        this.territoryFieldTex,
+        0,
+      );
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.territoryFieldWidth = tfW;
+    this.territoryFieldHeight = tfH;
+    return true;
+  }
+
+  private ensureAoTarget(
+    gl: WebGL2RenderingContext,
+    pixelWidth: number,
+    pixelHeight: number,
+  ): boolean {
+    const aoW = Math.max(1, pixelWidth >> 1);
+    const aoH = Math.max(1, pixelHeight >> 1);
+    if (this.aoFbo && this.aoTex && this.aoWidth === aoW && this.aoHeight === aoH) {
+      return true;
+    }
+    if (!this.aoTex) {
+      this.aoTex = gl.createTexture();
+    }
+    if (!this.aoFbo) {
+      this.aoFbo = gl.createFramebuffer();
+    }
+    if (!this.aoTex || !this.aoFbo) return false;
+
+    gl.bindTexture(gl.TEXTURE_2D, this.aoTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, aoW, aoH, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.aoFbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.aoTex, 0);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, aoW, aoH, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.aoTex, 0);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.aoWidth = aoW;
+    this.aoHeight = aoH;
+    return true;
+  }
+
   /**
-   * Compiles the three programs for every registered module. If a plugin chunk breaks the build, it
+   * Compiles the five programs for every registered module. If a plugin chunk breaks the build, it
    * falls back to the built-in modules and keeps the error in `getShaderError()`.
    */
   private buildPrograms(gl: WebGL2RenderingContext): boolean {
@@ -1148,9 +1720,11 @@ export class KeystaveSdfStudioRenderer {
     }
     if (!next) return false;
     if (this.programs) {
-      gl.deleteProgram(this.programs.backdrop);
-      gl.deleteProgram(this.programs.slab);
-      gl.deleteProgram(this.programs.node);
+      gl.deleteProgram(this.programs.territoryField.program);
+      gl.deleteProgram(this.programs.backdrop.program);
+      gl.deleteProgram(this.programs.aoSplat.program);
+      gl.deleteProgram(this.programs.slab.program);
+      gl.deleteProgram(this.programs.node.program);
     }
     this.programs = next;
     return true;
@@ -1167,16 +1741,62 @@ export class KeystaveSdfStudioRenderer {
     } catch {
       return null;
     }
-    const backdrop = this.createProgram(gl, BACKDROP_VERTEX_SHADER, shaders.backdrop);
-    const slab = this.createProgram(gl, SLAB_VERTEX_SHADER, shaders.slab);
-    const node = this.createProgram(gl, NODE_VERTEX_SHADER, shaders.node);
-    if (!backdrop || !slab || !node) {
-      for (const program of [backdrop, slab, node]) {
+    const territoryFieldProg = this.createProgram(
+      gl,
+      TERRITORY_FIELD_VERTEX_SHADER,
+      shaders.territoryField,
+    );
+    const backdropProg = this.createProgram(gl, BACKDROP_VERTEX_SHADER, shaders.backdrop);
+    const aoSplatProg = this.createProgram(gl, AO_SPLAT_VERTEX_SHADER, shaders.aoSplat);
+    const slabProg = this.createProgram(gl, SLAB_VERTEX_SHADER, shaders.slab);
+    const nodeProg = this.createProgram(gl, NODE_VERTEX_SHADER, shaders.node);
+    if (!territoryFieldProg || !backdropProg || !aoSplatProg || !slabProg || !nodeProg) {
+      for (const program of [territoryFieldProg, backdropProg, aoSplatProg, slabProg, nodeProg]) {
         if (program) gl.deleteProgram(program);
       }
       return null;
     }
-    return { revision, backdrop, slab, node, codes: shaders.codes };
+    return {
+      revision,
+      territoryField: {
+        program: territoryFieldProg,
+        camera: cacheCameraUniforms(gl, territoryFieldProg),
+      },
+      backdrop: {
+        program: backdropProg,
+        camera: cacheCameraUniforms(gl, backdropProg),
+        u_backdropPalette: gl.getUniformLocation(backdropProg, "u_backdropPalette"),
+        u_backdropCode: gl.getUniformLocation(backdropProg, "u_backdropCode"),
+        u_prevBackdropCode: gl.getUniformLocation(backdropProg, "u_prevBackdropCode"),
+        u_backdropMix: gl.getUniformLocation(backdropProg, "u_backdropMix"),
+        u_slabCount: gl.getUniformLocation(backdropProg, "u_slabCount"),
+        u_territoryFieldTex: gl.getUniformLocation(backdropProg, "u_territoryFieldTex"),
+        u_territoryFieldTexelSize: gl.getUniformLocation(backdropProg, "u_territoryFieldTexelSize"),
+      },
+      aoSplat: {
+        program: aoSplatProg,
+        camera: cacheCameraUniforms(gl, aoSplatProg),
+      },
+      slab: {
+        program: slabProg,
+        camera: cacheCameraUniforms(gl, slabProg),
+        u_slabCode: gl.getUniformLocation(slabProg, "u_slabCode"),
+        u_prevSlabCode: gl.getUniformLocation(slabProg, "u_prevSlabCode"),
+        u_slabMix: gl.getUniformLocation(slabProg, "u_slabMix"),
+        u_slabColors: gl.getUniformLocation(slabProg, "u_slabColors"),
+        u_slabWeights: gl.getUniformLocation(slabProg, "u_slabWeights"),
+        u_aoTex: gl.getUniformLocation(slabProg, "u_aoTex"),
+      },
+      node: {
+        program: nodeProg,
+        camera: cacheCameraUniforms(gl, nodeProg),
+        u_accentMix: gl.getUniformLocation(nodeProg, "u_accentMix"),
+        u_sculptureCode: gl.getUniformLocation(nodeProg, "u_sculptureCode"),
+        u_sculptureColors: gl.getUniformLocation(nodeProg, "u_sculptureColors"),
+        u_sculptureSurface: gl.getUniformLocation(nodeProg, "u_sculptureSurface"),
+      },
+      codes: shaders.codes,
+    };
   }
 
   public getShaderError(): string | null {
@@ -1225,39 +1845,38 @@ export class KeystaveSdfStudioRenderer {
 
   private bindCameraUniforms(
     gl: WebGL2RenderingContext,
-    prog: WebGLProgram,
+    camera: SdfCameraUniformLocations,
     scene: SdfStudioSceneInput,
   ) {
     const { rig } = scene;
-
-    gl.uniform2f(gl.getUniformLocation(prog, "u_viewport"), scene.pixelWidth, scene.pixelHeight);
-    gl.uniform1f(gl.getUniformLocation(prog, "u_dpr"), scene.dpr);
-    gl.uniform2f(gl.getUniformLocation(prog, "u_pan"), scene.panX, scene.panY);
-    gl.uniform1f(gl.getUniformLocation(prog, "u_zoom"), scene.zoom);
-    gl.uniform3f(gl.getUniformLocation(prog, "u_lookAt"), rig.lookAtX, rig.lookAtY, rig.lookAtZ);
+    gl.uniform2f(camera.u_viewport, scene.pixelWidth, scene.pixelHeight);
+    gl.uniform1f(camera.u_dpr, scene.dpr);
+    gl.uniform2f(camera.u_pan, scene.panX, scene.panY);
+    gl.uniform1f(camera.u_zoom, scene.zoom);
+    gl.uniform3f(camera.u_lookAt, rig.lookAtX, rig.lookAtY, rig.lookAtZ);
     gl.uniform3f(
-      gl.getUniformLocation(prog, "u_rightAxis"),
+      camera.u_rightAxis,
       rig.rightAxis[0],
       rig.rightAxis[1],
       rig.rightAxis[2],
     );
     gl.uniform3f(
-      gl.getUniformLocation(prog, "u_screenDownAxis"),
+      camera.u_screenDownAxis,
       rig.screenDownAxis[0],
       rig.screenDownAxis[1],
       rig.screenDownAxis[2],
     );
     gl.uniform3f(
-      gl.getUniformLocation(prog, "u_depthAxis"),
+      camera.u_depthAxis,
       rig.depthAxis[0],
       rig.depthAxis[1],
       rig.depthAxis[2],
     );
     gl.uniform1f(
-      gl.getUniformLocation(prog, "u_perspK"),
+      camera.u_perspK,
       (1.0 - rig.orthoBlend) / Math.max(200.0, rig.focalDistance),
     );
-    gl.uniform1f(gl.getUniformLocation(prog, "u_time"), scene.animTick);
+    gl.uniform1f(camera.u_time, scene.animTick);
   }
 
   private styleMix(scene: SdfStudioSceneInput): number {
@@ -1265,7 +1884,11 @@ export class KeystaveSdfStudioRenderer {
     return mix !== undefined ? Math.max(0, Math.min(1, mix)) : 1.0;
   }
 
-  private bindBackdropStyleUniforms(gl: WebGL2RenderingContext, programs: SdfProgramSet, scene: SdfStudioSceneInput) {
+  private bindBackdropStyleUniforms(
+    gl: WebGL2RenderingContext,
+    programs: SdfProgramSet,
+    scene: SdfStudioSceneInput,
+  ) {
     const { styles } = scene;
     const cur = resolveSdfStyleModule("backdrop3d", styles.backdrop3d);
     const prev = resolveSdfStyleModule("backdrop3d", styles.prevBackdrop3d ?? styles.backdrop3d);
@@ -1277,14 +1900,18 @@ export class KeystaveSdfStudioRenderer {
     };
     writePalette(styles.backdropPalette, cur, 0);
     writePalette(styles.prevBackdropPalette, prev, SDF_PALETTE_SIZE * 3);
-    const prog = programs.backdrop;
-    gl.uniform3fv(gl.getUniformLocation(prog, "u_backdropPalette"), this.backdropPaletteUniformData);
-    gl.uniform1i(gl.getUniformLocation(prog, "u_backdropCode"), this.chunkCode(programs, cur));
-    gl.uniform1i(gl.getUniformLocation(prog, "u_prevBackdropCode"), this.chunkCode(programs, prev));
-    gl.uniform1f(gl.getUniformLocation(prog, "u_backdropMix"), this.styleMix(scene));
+    const backdrop = programs.backdrop;
+    gl.uniform3fv(backdrop.u_backdropPalette, this.backdropPaletteUniformData);
+    gl.uniform1i(backdrop.u_backdropCode, this.chunkCode(programs, cur));
+    gl.uniform1i(backdrop.u_prevBackdropCode, this.chunkCode(programs, prev));
+    gl.uniform1f(backdrop.u_backdropMix, this.styleMix(scene));
   }
 
-  private bindSlabStyleUniforms(gl: WebGL2RenderingContext, programs: SdfProgramSet, scene: SdfStudioSceneInput) {
+  private bindSlabStyleUniforms(
+    gl: WebGL2RenderingContext,
+    programs: SdfProgramSet,
+    scene: SdfStudioSceneInput,
+  ) {
     const { styles } = scene;
     const cur = resolveSdfStyleModule("territory3d", styles.territory3d);
     const prev = resolveSdfStyleModule("territory3d", styles.prevTerritory3d ?? styles.territory3d);
@@ -1298,13 +1925,13 @@ export class KeystaveSdfStudioRenderer {
     };
     writeStyle(curStyle, 0);
     writeStyle(prevStyle, 15);
-    const prog = programs.slab;
-    gl.uniform1i(gl.getUniformLocation(prog, "u_slabCode"), this.chunkCode(programs, cur));
-    gl.uniform1i(gl.getUniformLocation(prog, "u_prevSlabCode"), this.chunkCode(programs, prev));
-    gl.uniform1f(gl.getUniformLocation(prog, "u_slabMix"), prev === cur ? 1.0 : this.styleMix(scene));
-    gl.uniform3fv(gl.getUniformLocation(prog, "u_slabColors"), this.slabColorUniformData);
+    const slab = programs.slab;
+    gl.uniform1i(slab.u_slabCode, this.chunkCode(programs, cur));
+    gl.uniform1i(slab.u_prevSlabCode, this.chunkCode(programs, prev));
+    gl.uniform1f(slab.u_slabMix, prev === cur ? 1.0 : this.styleMix(scene));
+    gl.uniform3fv(slab.u_slabColors, this.slabColorUniformData);
     gl.uniform4f(
-      gl.getUniformLocation(prog, "u_slabWeights"),
+      slab.u_slabWeights,
       curStyle.patternWeight,
       curStyle.deckOpacity,
       prevStyle.patternWeight,
@@ -1320,78 +1947,84 @@ export class KeystaveSdfStudioRenderer {
     accentMix: number,
   ) {
     const { bodyIdle, bodyEmphasis, sky, ground, roughness, metallic, subsurface } = material;
-    const prog = programs.node;
-    gl.uniform1f(gl.getUniformLocation(prog, "u_accentMix"), accentMix);
-    gl.uniform1i(gl.getUniformLocation(prog, "u_sculptureCode"), this.chunkCode(programs, module));
-    gl.uniform3fv(gl.getUniformLocation(prog, "u_sculptureColors"), [...bodyIdle, ...bodyEmphasis, ...sky, ...ground]);
-    gl.uniform3f(gl.getUniformLocation(prog, "u_sculptureSurface"), roughness, metallic, subsurface);
-  }
-
-  private bindSceneEntitiesUniforms(
-    gl: WebGL2RenderingContext,
-    prog: WebGLProgram,
-    scene: SdfStudioSceneInput,
-  ) {
-    const slabUniCount = Math.min(scene.slabs.length, 16);
-    for (let i = 0; i < slabUniCount; i++) {
-      const s = scene.slabs[i]!;
-      const bOff = i * 4;
-      this.slabBoundsUniformData[bOff + 0] = s.minX;
-      this.slabBoundsUniformData[bOff + 1] = s.minY;
-      this.slabBoundsUniformData[bOff + 2] = s.maxX;
-      this.slabBoundsUniformData[bOff + 3] = s.maxY;
-      const mOff = i * 2;
-      this.slabMetaUniformData[mOff + 0] = s.isPrinciple ? 1.0 : 0.0;
-      this.slabMetaUniformData[mOff + 1] = s.isDimmed ? -1.0 : s.focusAlpha;
-    }
-    const locSlabCount = gl.getUniformLocation(prog, "u_slabCount");
-    if (locSlabCount !== null) {
-      gl.uniform1i(locSlabCount, slabUniCount);
-      if (slabUniCount > 0) {
-        gl.uniform4fv(
-          gl.getUniformLocation(prog, "u_slabBounds"),
-          this.slabBoundsUniformData.subarray(0, slabUniCount * 4),
-        );
-        gl.uniform2fv(
-          gl.getUniformLocation(prog, "u_slabMeta"),
-          this.slabMetaUniformData.subarray(0, slabUniCount * 2),
-        );
-      }
-    }
-
-    const nodeUniCount = Math.min(scene.nodes.length, 96);
-    for (let i = 0; i < nodeUniCount; i++) {
-      const n = scene.nodes[i]!;
-      const base = i * 4;
-      const { resolvedOpacity } = encodeSdfNodeOpacityAttribute(n);
-      this.nodePosUniformData[base + 0] = n.wx;
-      this.nodePosUniformData[base + 1] = n.wy;
-      this.nodePosUniformData[base + 2] = n.wz;
-      this.nodePosUniformData[base + 3] = n.archetypeCode;
-      this.nodeColUniformData[base + 0] = n.statusRgb[0];
-      this.nodeColUniformData[base + 1] = n.statusRgb[1];
-      this.nodeColUniformData[base + 2] = n.statusRgb[2];
-      this.nodeColUniformData[base + 3] = resolvedOpacity;
-    }
-    const locNodeCount = gl.getUniformLocation(prog, "u_nodeCount");
-    if (locNodeCount !== null) {
-      gl.uniform1i(locNodeCount, nodeUniCount);
-      if (nodeUniCount > 0) {
-        gl.uniform4fv(
-          gl.getUniformLocation(prog, "u_nodePosType"),
-          this.nodePosUniformData.subarray(0, nodeUniCount * 4),
-        );
-        gl.uniform4fv(
-          gl.getUniformLocation(prog, "u_nodeColorFocus"),
-          this.nodeColUniformData.subarray(0, nodeUniCount * 4),
-        );
-      }
-    }
+    this.sculptureColorUniformData.set(bodyIdle, 0);
+    this.sculptureColorUniformData.set(bodyEmphasis, 3);
+    this.sculptureColorUniformData.set(sky, 6);
+    this.sculptureColorUniformData.set(ground, 9);
+    const node = programs.node;
+    gl.uniform1f(node.u_accentMix, accentMix);
+    gl.uniform1i(node.u_sculptureCode, this.chunkCode(programs, module));
+    gl.uniform3fv(node.u_sculptureColors, this.sculptureColorUniformData);
+    gl.uniform3f(node.u_sculptureSurface, roughness, metallic, subsurface);
   }
 
   /** Creates the WebGL2 context and compiles the SDF programs ahead of the first 3D frame. */
   public prewarm(): boolean {
     return this.ensureContext(1, 1) !== null;
+  }
+
+  private renderTerritoryFieldPass(
+    gl: WebGL2RenderingContext,
+    programs: SdfProgramSet,
+    scene: SdfStudioSceneInput,
+  ): void {
+    if (!this.ensureTerritoryFieldTarget(gl, scene.pixelWidth, scene.pixelHeight)) return;
+    if (!this.territoryFieldFbo || !this.slabVao) return;
+
+    const slabCount = this.uploadSlabInstances(gl, scene.slabs);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.territoryFieldFbo);
+    gl.viewport(0, 0, this.territoryFieldWidth, this.territoryFieldHeight);
+    gl.clearColor(1.0, 1.0, 1.0, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    if (slabCount > 0) {
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.MIN);
+      gl.blendFunc(gl.ONE, gl.ONE);
+
+      gl.useProgram(programs.territoryField.program);
+      this.bindCameraUniforms(gl, programs.territoryField.camera, scene);
+      gl.bindVertexArray(this.slabVao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, slabCount);
+      gl.bindVertexArray(null);
+
+      gl.blendEquation(gl.FUNC_ADD);
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+
+  private renderAoSplatPass(
+    gl: WebGL2RenderingContext,
+    programs: SdfProgramSet,
+    scene: SdfStudioSceneInput,
+  ): void {
+    if (!this.ensureAoTarget(gl, scene.pixelWidth, scene.pixelHeight)) return;
+    if (!this.aoFbo || !this.nodeVao) return;
+
+    const nodeCount = this.uploadNodeInstances(gl, scene.nodes);
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.aoFbo);
+    gl.viewport(0, 0, this.aoWidth, this.aoHeight);
+    gl.clearColor(0.0, 0.0, 0.0, 0.0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+
+    if (nodeCount > 0) {
+      gl.enable(gl.BLEND);
+      gl.blendEquation(gl.MAX);
+      gl.blendFunc(gl.ONE, gl.ONE);
+
+      gl.useProgram(programs.aoSplat.program);
+      this.bindCameraUniforms(gl, programs.aoSplat.camera, scene);
+      gl.bindVertexArray(this.nodeVao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
+      gl.bindVertexArray(null);
+
+      gl.blendEquation(gl.FUNC_ADD);
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
   public renderBackdropPass(
@@ -1402,15 +2035,27 @@ export class KeystaveSdfStudioRenderer {
     const programs = this.programs;
     if (!gl || !this.canvas || !programs || !this.backdropVao) return false;
 
+    this.renderTerritoryFieldPass(gl, programs, scene);
+
     gl.viewport(0, 0, scene.pixelWidth, scene.pixelHeight);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.disable(gl.BLEND);
 
-    gl.useProgram(programs.backdrop);
-    this.bindCameraUniforms(gl, programs.backdrop, scene);
+    gl.useProgram(programs.backdrop.program);
+    this.bindCameraUniforms(gl, programs.backdrop.camera, scene);
     this.bindBackdropStyleUniforms(gl, programs, scene);
-    this.bindSceneEntitiesUniforms(gl, programs.backdrop, scene);
+    gl.uniform1i(programs.backdrop.u_slabCount, scene.slabs.length);
+    if (this.territoryFieldTex) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.territoryFieldTex);
+      gl.uniform1i(programs.backdrop.u_territoryFieldTex, 0);
+      gl.uniform2f(
+        programs.backdrop.u_territoryFieldTexelSize,
+        1.0 / Math.max(1, this.territoryFieldWidth),
+        1.0 / Math.max(1, this.territoryFieldHeight),
+      );
+    }
 
     gl.bindVertexArray(this.backdropVao);
     gl.drawArrays(gl.TRIANGLES, 0, 6);
@@ -1434,32 +2079,26 @@ export class KeystaveSdfStudioRenderer {
       return false;
     }
 
-    const slabCount = Math.min(scene.slabs.length, 64);
-    for (let i = 0; i < slabCount; i++) {
-      const s = scene.slabs[i]!;
-      const off = i * 6;
-      this.slabInstanceData[off + 0] = s.minX;
-      this.slabInstanceData[off + 1] = s.minY;
-      this.slabInstanceData[off + 2] = s.maxX;
-      this.slabInstanceData[off + 3] = s.maxY;
-      this.slabInstanceData[off + 4] = s.isPrinciple ? 1.0 : 0.0;
-      this.slabInstanceData[off + 5] = s.isDimmed ? -1.0 : s.focusAlpha;
-    }
+    this.renderAoSplatPass(gl, programs, scene);
+    const slabCount = this.uploadSlabInstances(gl, scene.slabs);
 
     gl.viewport(0, 0, scene.pixelWidth, scene.pixelHeight);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-    gl.useProgram(programs.slab);
-    this.bindCameraUniforms(gl, programs.slab, scene);
+    gl.useProgram(programs.slab.program);
+    this.bindCameraUniforms(gl, programs.slab.camera, scene);
     this.bindSlabStyleUniforms(gl, programs, scene);
-    this.bindSceneEntitiesUniforms(gl, programs.slab, scene);
+    if (this.aoTex) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.aoTex);
+      gl.uniform1i(programs.slab.u_aoTex, 0);
+    }
 
     gl.bindVertexArray(this.slabVao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.slabInstanceBuffer);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.slabInstanceData.subarray(0, slabCount * 6));
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, slabCount);
     gl.bindVertexArray(null);
 
@@ -1481,33 +2120,15 @@ export class KeystaveSdfStudioRenderer {
       return false;
     }
 
-    const nodeCount = Math.min(scene.nodes.length, 256);
-    for (let i = 0; i < nodeCount; i++) {
-      const n = scene.nodes[i]!;
-      const off = i * 11;
-      const { encodedExtraX } = encodeSdfNodeOpacityAttribute(n);
-      this.nodeInstanceData[off + 0] = n.wx;
-      this.nodeInstanceData[off + 1] = n.wy;
-      this.nodeInstanceData[off + 2] = n.wz;
-      this.nodeInstanceData[off + 3] = n.archetypeCode;
-      this.nodeInstanceData[off + 4] = n.statusRgb[0];
-      this.nodeInstanceData[off + 5] = n.statusRgb[1];
-      this.nodeInstanceData[off + 6] = n.statusRgb[2];
-      this.nodeInstanceData[off + 7] =
-        n.emphasisMix !== undefined ? n.emphasisMix : n.isFocused || n.isHovered ? 1.0 : 0.0;
-      this.nodeInstanceData[off + 8] = encodedExtraX;
-      this.nodeInstanceData[off + 9] = n.animPhase;
-      this.nodeInstanceData[off + 10] = n.sculptureScale ?? 1.0;
-    }
+    const nodeCount = this.uploadNodeInstances(gl, scene.nodes);
 
     gl.viewport(0, 0, scene.pixelWidth, scene.pixelHeight);
     gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-    gl.useProgram(programs.node);
+    gl.useProgram(programs.node.program);
     gl.bindVertexArray(this.nodeVao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, this.nodeInstanceBuffer);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, this.nodeInstanceData.subarray(0, nodeCount * 11));
 
     const rawMix = this.styleMix(scene);
     const curSculpture = resolveSdfStyleModule("sculpture3d", scene.styles.sculpture3d);
@@ -1523,7 +2144,7 @@ export class KeystaveSdfStudioRenderer {
       if (smoothMix < 0.995) {
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
-        this.bindCameraUniforms(gl, programs.node, scene);
+        this.bindCameraUniforms(gl, programs.node.camera, scene);
         this.bindSculptureStyleUniforms(
           gl,
           programs,
@@ -1543,7 +2164,7 @@ export class KeystaveSdfStudioRenderer {
       if (smoothMix > 0.005) {
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
-        this.bindCameraUniforms(gl, programs.node, scene);
+        this.bindCameraUniforms(gl, programs.node.camera, scene);
         this.bindSculptureStyleUniforms(gl, programs, curSculpture, curMaterial, accentMix);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
 
@@ -1559,7 +2180,7 @@ export class KeystaveSdfStudioRenderer {
 
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    this.bindCameraUniforms(gl, programs.node, scene);
+    this.bindCameraUniforms(gl, programs.node.camera, scene);
     this.bindSculptureStyleUniforms(gl, programs, curSculpture, curMaterial, accentMix);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
     gl.bindVertexArray(null);

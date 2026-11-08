@@ -1,6 +1,7 @@
 // Canvas pointer/wheel interaction and the requestAnimationFrame render loop.
 import { wb } from "../core/state.ts";
 import { startCanvasFrameLoop } from "./frameLoop.ts";
+import { initCanvasGlRuntime } from "./gl/glContext.ts";
 import { wireCanvasClick } from "./interaction/canvasClick.ts";
 import { wireCanvasWheel } from "./interaction/canvasWheel.ts";
 import { wireCanvasMouseDown, wireCanvasPointerRelease } from "./interaction/pointerDrag.ts";
@@ -17,7 +18,9 @@ import { resolveCanvasCursorStyle } from "./nodeRenderModel.ts";
 export function startDioramaAndBoardLoop() {
   const canvas = document.getElementById("bitemporal-graph-canvas") as HTMLCanvasElement | null;
   if (!canvas) return;
-  const ctx = canvas.getContext("2d");
+  const overlayCanvas = document.getElementById("ks-canvas-overlay") as HTMLCanvasElement | null;
+  const glRuntime = initCanvasGlRuntime(canvas, overlayCanvas);
+  const ctx = glRuntime.overlayCtx;
   if (!ctx) return;
 
   const pointer = new CanvasPointerState();

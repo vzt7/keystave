@@ -12,7 +12,17 @@ import {
   buildSdfFragmentShaders,
   computeSculptureLodStepLimit,
   nextPowerOfTwoCapacity,
+  sharedSdfStudioRenderer,
 } from "../../sdfStudioRenderer.ts";
+import {
+  CANVAS_PASS_ORDER_2D,
+  CANVAS_PASS_ORDER_3D,
+  CanvasGlRuntime,
+  getCanvasRendererMode,
+  parseCssColorToRgb01,
+  runScheduledCanvasPasses,
+  setCanvasRendererMode,
+} from "./gl/glContext.ts";
 import { orderItemsByCanvasLayerRank } from "./drawOrder.ts";
 import {
   computeEdgeRouteSignature3D,
@@ -44,7 +54,7 @@ import {
   sculptureObstacleBounds3D,
   UniformSpatialGrid,
 } from "./spatialGrid.ts";
-import { stepFrameTheme } from "./theme/frameTheme.ts";
+import { sdfStyleInputs, stepFrameTheme } from "./theme/frameTheme.ts";
 import {
   computeVisibleCanvasRect3D,
   computeVisibleGroundQuad3D,
@@ -1064,5 +1074,225 @@ describe("SDF renderer cap removal, texture passes & sculpture LOD (T1.7, T1.8)"
     assert.match(shaders.node, /int maxSteps = clamp\(int\(v_screenRadius \* 2\.25\), 10, 40\);/);
   });
 });
+
+function createMockWebGL2Context(): WebGL2RenderingContext {
+  const mockgl = {
+    VERTEX_SHADER: 0x8b31,
+    FRAGMENT_SHADER: 0x8b30,
+    COMPILE_STATUS: 0x8b81,
+    LINK_STATUS: 0x8b82,
+    ARRAY_BUFFER: 0x8892,
+    STATIC_DRAW: 0x88e4,
+    DYNAMIC_DRAW: 0x88e8,
+    FLOAT: 0x1406,
+    TEXTURE_2D: 0x0de1,
+    TEXTURE0: 0x84c0,
+    TEXTURE_MIN_FILTER: 0x2801,
+    TEXTURE_MAG_FILTER: 0x2800,
+    TEXTURE_WRAP_S: 0x2802,
+    TEXTURE_WRAP_T: 0x2803,
+    LINEAR: 0x2601,
+    CLAMP_TO_EDGE: 0x812f,
+    FRAMEBUFFER: 0x8d40,
+    COLOR_ATTACHMENT0: 0x8ce0,
+    FRAMEBUFFER_COMPLETE: 0x8cd5,
+    RG16F: 0x822f,
+    RG: 0x8227,
+    HALF_FLOAT: 0x140b,
+    RGBA8: 0x8058,
+    RGBA: 0x1908,
+    UNSIGNED_BYTE: 0x1401,
+    R8: 0x8229,
+    RED: 0x1903,
+    COLOR_BUFFER_BIT: 0x4000,
+    BLEND: 0x0be2,
+    MIN: 0x8007,
+    MAX: 0x8008,
+    FUNC_ADD: 0x8006,
+    ONE: 1,
+    ONE_MINUS_SRC_ALPHA: 0x0303,
+    TRIANGLES: 0x0004,
+    getExtension: () => ({}),
+    createShader: () => ({}),
+    shaderSource: () => {},
+    compileShader: () => {},
+    getShaderParameter: () => true,
+    deleteShader: () => {},
+    createProgram: () => ({}),
+    attachShader: () => {},
+    linkProgram: () => {},
+    getProgramParameter: () => true,
+    deleteProgram: () => {},
+    getUniformLocation: () => ({}),
+    createBuffer: () => ({}),
+    bindBuffer: () => {},
+    bufferData: () => {},
+    bufferSubData: () => {},
+    createVertexArray: () => ({}),
+    bindVertexArray: () => {},
+    enableVertexAttribArray: () => {},
+    vertexAttribPointer: () => {},
+    vertexAttribDivisor: () => {},
+    createTexture: () => ({}),
+    bindTexture: () => {},
+    texParameteri: () => {},
+    texImage2D: () => {},
+    createFramebuffer: () => ({}),
+    bindFramebuffer: () => {},
+    framebufferTexture2D: () => {},
+    checkFramebufferStatus: () => 0x8cd5,
+    viewport: () => {},
+    clearColor: () => {},
+    clear: () => {},
+    enable: () => {},
+    disable: () => {},
+    blendEquation: () => {},
+    blendFunc: () => {},
+    useProgram: () => {},
+    uniform1f: () => {},
+    uniform1i: () => {},
+    uniform2f: () => {},
+    uniform3f: () => {},
+    uniform4f: () => {},
+    uniform3fv: () => {},
+    activeTexture: () => {},
+    drawArrays: () => {},
+    drawArraysInstanced: () => {},
+  };
+  return mockgl as unknown as WebGL2RenderingContext;
+}
+
+describe("Single WebGL2 context, #ks-canvas-overlay & webglcontextlost fallback (T2.1)", () => {
+  it("runs §5.7 pass scheduler in canonical 3D and 2D pass order", () => {
+    const executed3d = runScheduledCanvasPasses("3d", {
+      overlay: () => {},
+      sculptures: () => {},
+      backdrop: () => {},
+      edges: () => {},
+      slabs: () => {},
+    });
+    assert.deepEqual(executed3d, ["backdrop", "slabs", "edges", "sculptures", "overlay"]);
+    assert.equal(CANVAS_PASS_ORDER_3D[0], "territory_field");
+    assert.equal(CANVAS_PASS_ORDER_3D[CANVAS_PASS_ORDER_3D.length - 1], "overlay");
+
+    const executed2d = runScheduledCanvasPasses("2d", {
+      overlay: () => {},
+      cards2d: () => {},
+      edges: () => {},
+      territories2d: () => {},
+      backdrop2d: () => {},
+    });
+    assert.deepEqual(executed2d, [
+      "backdrop2d",
+      "territories2d",
+      "edges",
+      "cards2d",
+      "overlay",
+    ]);
+    assert.equal(CANVAS_PASS_ORDER_2D[0], "backdrop2d");
+  });
+
+  it("acquires WebGL2 on #bitemporal-graph-canvas without drawImage copies and falls back to canvas2d on webglcontextlost", () => {
+    const mockGl = createMockWebGL2Context();
+    let drawImageCalls = 0;
+    const mock2d = {
+      canvas: { width: 1280, height: 800 },
+      save: () => {},
+      restore: () => {},
+      setTransform: () => {},
+      clearRect: () => {},
+      drawImage: () => {
+        drawImageCalls++;
+      },
+    } as unknown as CanvasRenderingContext2D;
+
+    const listeners = new Map<string, (ev: { preventDefault: () => void }) => void>();
+    const mainCanvas = {
+      width: 1280,
+      height: 800,
+      addEventListener: (type: string, cb: (ev: { preventDefault: () => void }) => void) => {
+        listeners.set(type, cb);
+      },
+      getContext: (kind: string) => (kind === "webgl2" ? mockGl : null),
+    } as unknown as HTMLCanvasElement;
+
+    const overlayCanvas = {
+      width: 1280,
+      height: 800,
+      getContext: (kind: string) => (kind === "2d" ? mock2d : null),
+    } as unknown as HTMLCanvasElement;
+
+    setCanvasRendererMode("gl");
+    assert.equal(getCanvasRendererMode(), "gl");
+    const runtime = new CanvasGlRuntime(mainCanvas, overlayCanvas, "gl");
+    assert.equal(runtime.getEffectiveMode(), "gl");
+    assert.equal(runtime.isGlActive(), true);
+    assert.equal(sharedSdfStudioRenderer.isDirectScreenMode(), true);
+
+    const frame = stepFrameTheme("obsidian-studio", 1 / 60);
+    const rig = new KeystaveCameraRig3D({ yaw: -0.62, pitch: 0.58, lookAtX: 0, lookAtY: 0 });
+    const sdfScene = {
+      pixelWidth: 1280,
+      pixelHeight: 800,
+      dpr: 1,
+      panX: 0,
+      panY: 0,
+      zoom: 1,
+      ...sdfStyleInputs(frame),
+      rig,
+      animTick: 0,
+      slabs: [
+        { minX: -100, minY: -100, maxX: 100, maxY: 100, isPrinciple: false, focusAlpha: 1, isDimmed: false },
+      ],
+      nodes: [
+        {
+          wx: 0,
+          wy: 0,
+          wz: 0,
+          archetypeCode: 0,
+          statusRgb: [0.1, 0.8, 0.5] as [number, number, number],
+          isFocused: false,
+          isHovered: false,
+          isStale: false,
+          inSpotlight: false,
+          animPhase: 0,
+        },
+      ],
+    };
+
+    assert.equal(sharedSdfStudioRenderer.renderBackdropPass(mock2d, sdfScene), true);
+    assert.equal(sharedSdfStudioRenderer.renderSlabsPass(mock2d, sdfScene), true);
+    assert.equal(sharedSdfStudioRenderer.renderNodesPass(mock2d, sdfScene), true);
+    // Zero drawImage calls in direct screen WebGL2 mode!
+    assert.equal(drawImageCalls, 0);
+    assert.equal(runtime.renderBackdrop2DPass(1280, 800, 1, 0, 0, 1, frame), true);
+
+    // Simulate webglcontextlost -> must preventDefault and fall back to canvas2d
+    let prevented = false;
+    listeners.get("webglcontextlost")?.({
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    assert.equal(prevented, true);
+    assert.equal(runtime.isContextLost(), true);
+    assert.equal(runtime.getEffectiveMode(), "canvas2d");
+    assert.equal(runtime.isGlActive(), false);
+    assert.equal(sharedSdfStudioRenderer.isDirectScreenMode(), false);
+
+    // Simulate webglcontextrestored -> restores gl mode
+    listeners.get("webglcontextrestored")?.({ preventDefault: () => {} });
+    assert.equal(runtime.isContextLost(), false);
+    assert.equal(runtime.getEffectiveMode(), "gl");
+    assert.equal(sharedSdfStudioRenderer.isDirectScreenMode(), true);
+
+    // Reset to default canvas2d mode for subsequent tests
+    setCanvasRendererMode("canvas2d");
+    runtime.setRequestedMode("canvas2d");
+    assert.equal(sharedSdfStudioRenderer.isDirectScreenMode(), false);
+    assert.deepEqual(parseCssColorToRgb01("#ff0080"), [1, 0, 128 / 255]);
+  });
+});
+
 
 

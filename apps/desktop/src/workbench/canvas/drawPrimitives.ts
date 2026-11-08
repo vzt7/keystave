@@ -2,6 +2,7 @@
 import { sharedSdfStudioRenderer } from "../../sdfStudioRenderer.ts";
 import { wb } from "../core/state.ts";
 import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
+import { getActiveCanvasGlRuntime } from "./gl/glContext.ts";
 import { type FrameTheme, sdfStyleInputs } from "./theme/frameTheme.ts";
 import { DEFAULT_CANVAS_THEME_ID, getCanvasTheme } from "./theme/themeRegistry.ts";
 
@@ -39,6 +40,39 @@ export function drawScreenBackdrop(
   viewMode: "2d" | "3d",
   animTick = 0,
 ) {
+  const glRuntime = getActiveCanvasGlRuntime();
+  const directGl = sharedSdfStudioRenderer.isDirectScreenMode();
+
+  // When WebGL2 renders directly to `#bitemporal-graph-canvas`, `ctx` is `#ks-canvas-overlay` on top,
+  // so it must clear to transparent rather than painting an opaque `canvas.ground` over the GL layer.
+  if (directGl) {
+    ctx.clearRect(0, 0, w, h);
+    if (viewMode === "2d" && glRuntime?.isGlActive()) {
+      const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+      glRuntime.renderBackdrop2DPass(w, h, dpr, wb.panX, wb.panY, wb.zoom, frame);
+      return;
+    }
+    if (viewMode === "3d") {
+      if (!wb.SNAP || !wb.SNAP.scene) {
+        const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+        sharedSdfStudioRenderer.renderBackdropPass(ctx, {
+          pixelWidth: ctx.canvas.width || Math.round(w * dpr),
+          pixelHeight: ctx.canvas.height || Math.round(h * dpr),
+          dpr,
+          panX: wb.panX,
+          panY: wb.panY,
+          zoom: wb.zoom,
+          ...sdfStyleInputs(frame),
+          rig: wb.activeSandboxCameraRig,
+          animTick,
+          slabs: [],
+          nodes: [],
+        });
+      }
+      return;
+    }
+  }
+
   // The Tauri host presents no native wgpu surface behind the webview, so both modes always paint
   // their own ground here (PIT-28).
   if (viewMode === "2d") {

@@ -1,5 +1,6 @@
 // 2D workflow scene renderer.
 import { wb } from "../core/state.ts";
+import { runScheduledCanvasPasses } from "./gl/glContext.ts";
 import { markFramePhase, setFrameSceneCounts } from "./perf/frameProfiler.ts";
 import type { FrameTheme } from "./theme/frameTheme.ts";
 import {
@@ -27,39 +28,56 @@ export function render2DWorkflowScene(
   activelyDraggedTerritoryId: string | null = null,
 ) {
   if (!wb.SNAP) return;
-  const scene = prepareWorkflowScene2D(wb.SNAP);
+  const snap = wb.SNAP;
+  const scene = prepareWorkflowScene2D(snap);
   markFramePhase("prepare");
   placeWorkflowNodes2D(frame, activelyDraggedNodeId, activelyDraggedTerritoryId, scene);
   markFramePhase("place");
-  const territoryPass = drawWorkflowTerritories2D(
-    ctx,
-    frame,
-    activelyDraggedNodeId,
-    viewportW,
-    viewportH,
-    activelyDraggedTerritoryId,
-    scene,
-  );
-  markFramePhase("layout");
-  const overlayPass = drawUnderNodeOverlays2D(wb.SNAP, ctx, animTick, scene);
-  markFramePhase("overlay");
-  const edgeRoutes = routeWorkflowEdges2D(wb.SNAP, scene, viewportW, viewportH);
-  markFramePhase("route");
-  drawWorkflowEdges2D(wb.SNAP, ctx, frame, animTick, edgeRoutes);
-  markFramePhase("edges");
-  const nodePass = drawWorkflowNodeCards2D(
-    wb.SNAP,
-    ctx,
-    frame,
-    viewportW,
-    viewportH,
-    scene,
-    territoryPass,
-    activelyDraggedNodeId,
-  );
-  markFramePhase("nodes");
-  drawOverNodeOverlays2D(wb.SNAP, ctx, animTick, overlayPass);
-  markFramePhase("overlay");
+  let territoryPass!: ReturnType<typeof drawWorkflowTerritories2D>;
+  let overlayPass!: ReturnType<typeof drawUnderNodeOverlays2D>;
+  let edgeRoutes!: ReturnType<typeof routeWorkflowEdges2D>;
+  let nodePass!: ReturnType<typeof drawWorkflowNodeCards2D>;
+  runScheduledCanvasPasses("2d", {
+    territories2d: () => {
+      territoryPass = drawWorkflowTerritories2D(
+        ctx,
+        frame,
+        activelyDraggedNodeId,
+        viewportW,
+        viewportH,
+        activelyDraggedTerritoryId,
+        scene,
+      );
+      markFramePhase("layout");
+    },
+    under_node_overlays: () => {
+      overlayPass = drawUnderNodeOverlays2D(snap, ctx, animTick, scene);
+      markFramePhase("overlay");
+    },
+    edges: () => {
+      edgeRoutes = routeWorkflowEdges2D(snap, scene, viewportW, viewportH);
+      markFramePhase("route");
+      drawWorkflowEdges2D(snap, ctx, frame, animTick, edgeRoutes);
+      markFramePhase("edges");
+    },
+    cards2d: () => {
+      nodePass = drawWorkflowNodeCards2D(
+        snap,
+        ctx,
+        frame,
+        viewportW,
+        viewportH,
+        scene,
+        territoryPass,
+        activelyDraggedNodeId,
+      );
+      markFramePhase("nodes");
+    },
+    overlay: () => {
+      drawOverNodeOverlays2D(snap, ctx, animTick, overlayPass);
+      markFramePhase("overlay");
+    },
+  });
   setFrameSceneCounts(
     nodePass.visibleNodeCount,
     edgeRoutes.preparedEdges2d.length,

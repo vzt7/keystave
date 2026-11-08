@@ -934,6 +934,7 @@ uniform int u_sculptureCode;          // chunk index of the sculpture3d module b
 uniform vec3 u_sculptureColors[4];    // material bodyIdle, bodyEmphasis, sky, ground
 uniform vec3 u_sculptureSurface;      // material roughness, metallic, subsurface
 uniform float u_accentMix;            // material.accentMix: status color share of the body albedo
+uniform float u_passAlpha;            // pass-level alpha multiplier for direct GL cross-dissolves
 uniform float u_time;
 
 out vec4 fragColor;
@@ -1047,7 +1048,8 @@ void main() {
   float emphasisMix = clamp(v_colorFocus.w, 0.0, 1.0);
   float rawOpacity = v_extra.x;
   bool isDimmedDoc = rawOpacity < 0.0;
-  float nodeOpacity = clamp(isDimmedDoc ? (-rawOpacity - 0.001) : rawOpacity, 0.0, 1.0);
+  float passAlpha = u_passAlpha > 0.0 ? clamp(u_passAlpha, 0.0, 1.0) : 1.0;
+  float nodeOpacity = clamp(isDimmedDoc ? (-rawOpacity - 0.001) : rawOpacity, 0.0, 1.0) * passAlpha;
   if (nodeOpacity < 0.003) {
     discard;
   }
@@ -1355,6 +1357,7 @@ interface SdfNodeProgram {
   program: WebGLProgram;
   camera: SdfCameraUniformLocations;
   u_accentMix: WebGLUniformLocation | null;
+  u_passAlpha: WebGLUniformLocation | null;
   u_sculptureCode: WebGLUniformLocation | null;
   u_sculptureColors: WebGLUniformLocation | null;
   u_sculptureSurface: WebGLUniformLocation | null;
@@ -1395,6 +1398,8 @@ function cacheCameraUniforms(
 export class KeystaveSdfStudioRenderer {
   private canvas: HTMLCanvasElement | null = null;
   private gl: WebGL2RenderingContext | null = null;
+  private screenGl: WebGL2RenderingContext | null = null;
+  private targetFramebuffer: WebGLFramebuffer | null = null;
   private programs: SdfProgramSet | null = null;
   /** Why the last program build left out registered (plugin) modules, if it did. */
   private shaderError: string | null = null;
@@ -1429,7 +1434,153 @@ export class KeystaveSdfStudioRenderer {
 
   private initAttempted = false;
 
+  private resetGlResources(): void {
+    this.programs = null;
+    this.backdropVao = null;
+    this.slabVao = null;
+    this.slabInstanceBuffer = null;
+    this.nodeVao = null;
+    this.nodeInstanceBuffer = null;
+    this.territoryFieldFbo = null;
+    this.territoryFieldTex = null;
+    this.territoryFieldWidth = 0;
+    this.territoryFieldHeight = 0;
+    this.aoFbo = null;
+    this.aoTex = null;
+    this.aoWidth = 0;
+    this.aoHeight = 0;
+    this.lastUploadedSlabsRef = null;
+    this.lastUploadedNodesRef = null;
+  }
+
+  private initGlBuffersAndPrograms(gl: WebGL2RenderingContext): boolean {
+    try {
+      this.floatFboSupported =
+        gl.getExtension("EXT_color_buffer_float") !== null &&
+        gl.getExtension("EXT_float_blend") !== null &&
+        gl.getExtension("OES_texture_float_linear") !== null;
+      if (!this.buildPrograms(gl)) {
+        return false;
+      }
+
+      const quadVerts = new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]);
+      const quadVbo = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, quadVerts, gl.STATIC_DRAW);
+
+      // Backdrop VAO
+      const bVao = gl.createVertexArray();
+      gl.bindVertexArray(bVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+      this.backdropVao = bVao;
+
+      // Slab VAO (shared by territory_field and slab passes)
+      const sVao = gl.createVertexArray();
+      gl.bindVertexArray(sVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+      const sInstBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, sInstBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, this.slabInstanceData.byteLength, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 24, 0);
+      gl.vertexAttribDivisor(1, 1);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 24, 16);
+      gl.vertexAttribDivisor(2, 1);
+
+      this.slabVao = sVao;
+      this.slabInstanceBuffer = sInstBuf;
+
+      // Node VAO (shared by ao_splat and node passes)
+      const nVao = gl.createVertexArray();
+      gl.bindVertexArray(nVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+      const nInstBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, nInstBuf);
+      gl.bufferData(gl.ARRAY_BUFFER, this.nodeInstanceData.byteLength, gl.DYNAMIC_DRAW);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 44, 0);
+      gl.vertexAttribDivisor(1, 1);
+      gl.enableVertexAttribArray(2);
+      gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 44, 16);
+      gl.vertexAttribDivisor(2, 1);
+      gl.enableVertexAttribArray(3);
+      gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 44, 32);
+      gl.vertexAttribDivisor(3, 1);
+
+      this.nodeVao = nVao;
+      this.nodeInstanceBuffer = nInstBuf;
+
+      gl.bindVertexArray(null);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Attaches the shared on-screen WebGL2 context (`#bitemporal-graph-canvas`) so passes draw
+   * directly to the screen / active FBO without an offscreen canvas or `ctx.drawImage` copies (T2.1).
+   * Pass `null` to detach (e.g. on `webglcontextlost` or when falling back to `canvas2d`).
+   */
+  public attachScreenGlContext(gl: WebGL2RenderingContext | null): boolean {
+    if (this.screenGl === gl) {
+      return gl !== null && this.programs !== null;
+    }
+    this.resetGlResources();
+    this.screenGl = null;
+    this.gl = null;
+    this.canvas = null;
+    this.targetFramebuffer = null;
+    if (!gl) {
+      this.initAttempted = false;
+      return false;
+    }
+    if (!this.initGlBuffersAndPrograms(gl)) {
+      this.initAttempted = false;
+      return false;
+    }
+    this.screenGl = gl;
+    this.gl = gl;
+    this.initAttempted = true;
+    return true;
+  }
+
+  public isDirectScreenMode(): boolean {
+    return this.screenGl !== null && this.gl === this.screenGl;
+  }
+
+  public getActiveGlContext(): WebGL2RenderingContext | null {
+    return this.gl;
+  }
+
+  public setTargetFramebuffer(fbo: WebGLFramebuffer | null): void {
+    this.targetFramebuffer = fbo;
+  }
+
+  public getTargetFramebuffer(): WebGLFramebuffer | null {
+    return this.targetFramebuffer;
+  }
+
   private ensureContext(pixelWidth: number, pixelHeight: number): WebGL2RenderingContext | null {
+    if (this.screenGl) {
+      if (
+        this.programs?.revision !== getSdfStyleRevision() &&
+        !this.buildPrograms(this.screenGl)
+      ) {
+        return null;
+      }
+      return this.screenGl;
+    }
+
     if (typeof document === "undefined") return null;
 
     if (!this.initAttempted) {
@@ -1442,75 +1593,11 @@ export class KeystaveSdfStudioRenderer {
           premultipliedAlpha: true,
           powerPreference: "high-performance",
         });
-        if (!gl) return null;
-        this.floatFboSupported =
-          gl.getExtension("EXT_color_buffer_float") !== null &&
-          gl.getExtension("EXT_float_blend") !== null &&
-          gl.getExtension("OES_texture_float_linear") !== null;
-        if (!this.buildPrograms(gl)) {
+        if (!gl || !this.initGlBuffersAndPrograms(gl)) {
           return null;
         }
-
         this.canvas = c;
         this.gl = gl;
-
-        const quadVerts = new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]);
-        const quadVbo = gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
-        gl.bufferData(gl.ARRAY_BUFFER, quadVerts, gl.STATIC_DRAW);
-
-        // Backdrop VAO
-        const bVao = gl.createVertexArray();
-        gl.bindVertexArray(bVao);
-        gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
-        gl.enableVertexAttribArray(0);
-        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-        this.backdropVao = bVao;
-
-        // Slab VAO (shared by territory_field and slab passes)
-        const sVao = gl.createVertexArray();
-        gl.bindVertexArray(sVao);
-        gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
-        gl.enableVertexAttribArray(0);
-        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-
-        const sInstBuf = gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, sInstBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, this.slabInstanceData.byteLength, gl.DYNAMIC_DRAW);
-        gl.enableVertexAttribArray(1);
-        gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 24, 0);
-        gl.vertexAttribDivisor(1, 1);
-        gl.enableVertexAttribArray(2);
-        gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 24, 16);
-        gl.vertexAttribDivisor(2, 1);
-
-        this.slabVao = sVao;
-        this.slabInstanceBuffer = sInstBuf;
-
-        // Node VAO (shared by ao_splat and node passes)
-        const nVao = gl.createVertexArray();
-        gl.bindVertexArray(nVao);
-        gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
-        gl.enableVertexAttribArray(0);
-        gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-
-        const nInstBuf = gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, nInstBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, this.nodeInstanceData.byteLength, gl.DYNAMIC_DRAW);
-        gl.enableVertexAttribArray(1);
-        gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 44, 0);
-        gl.vertexAttribDivisor(1, 1);
-        gl.enableVertexAttribArray(2);
-        gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 44, 16);
-        gl.vertexAttribDivisor(2, 1);
-        gl.enableVertexAttribArray(3);
-        gl.vertexAttribPointer(3, 3, gl.FLOAT, false, 44, 32);
-        gl.vertexAttribDivisor(3, 1);
-
-        this.nodeVao = nVao;
-        this.nodeInstanceBuffer = nInstBuf;
-
-        gl.bindVertexArray(null);
       } catch {
         return null;
       }
@@ -1791,6 +1878,7 @@ export class KeystaveSdfStudioRenderer {
         program: nodeProg,
         camera: cacheCameraUniforms(gl, nodeProg),
         u_accentMix: gl.getUniformLocation(nodeProg, "u_accentMix"),
+        u_passAlpha: gl.getUniformLocation(nodeProg, "u_passAlpha"),
         u_sculptureCode: gl.getUniformLocation(nodeProg, "u_sculptureCode"),
         u_sculptureColors: gl.getUniformLocation(nodeProg, "u_sculptureColors"),
         u_sculptureSurface: gl.getUniformLocation(nodeProg, "u_sculptureSurface"),
@@ -1945,6 +2033,7 @@ export class KeystaveSdfStudioRenderer {
     module: SdfStyleModuleOf<"sculpture3d">,
     material: SdfSculptureMaterial,
     accentMix: number,
+    passAlpha = 1.0,
   ) {
     const { bodyIdle, bodyEmphasis, sky, ground, roughness, metallic, subsurface } = material;
     this.sculptureColorUniformData.set(bodyIdle, 0);
@@ -1953,6 +2042,7 @@ export class KeystaveSdfStudioRenderer {
     this.sculptureColorUniformData.set(ground, 9);
     const node = programs.node;
     gl.uniform1f(node.u_accentMix, accentMix);
+    gl.uniform1f(node.u_passAlpha, passAlpha);
     gl.uniform1i(node.u_sculptureCode, this.chunkCode(programs, module));
     gl.uniform3fv(node.u_sculptureColors, this.sculptureColorUniformData);
     gl.uniform3f(node.u_sculptureSurface, roughness, metallic, subsurface);
@@ -1992,7 +2082,7 @@ export class KeystaveSdfStudioRenderer {
       gl.blendEquation(gl.FUNC_ADD);
     }
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.targetFramebuffer);
   }
 
   private renderAoSplatPass(
@@ -2024,7 +2114,7 @@ export class KeystaveSdfStudioRenderer {
       gl.blendEquation(gl.FUNC_ADD);
     }
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.targetFramebuffer);
   }
 
   public renderBackdropPass(
@@ -2033,10 +2123,12 @@ export class KeystaveSdfStudioRenderer {
   ): boolean {
     const gl = this.ensureContext(scene.pixelWidth, scene.pixelHeight);
     const programs = this.programs;
-    if (!gl || !this.canvas || !programs || !this.backdropVao) return false;
+    const directMode = this.isDirectScreenMode();
+    if (!gl || (!directMode && !this.canvas) || !programs || !this.backdropVao) return false;
 
     this.renderTerritoryFieldPass(gl, programs, scene);
 
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.targetFramebuffer);
     gl.viewport(0, 0, scene.pixelWidth, scene.pixelHeight);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
@@ -2061,10 +2153,12 @@ export class KeystaveSdfStudioRenderer {
     gl.drawArrays(gl.TRIANGLES, 0, 6);
     gl.bindVertexArray(null);
 
-    targetCtx.save();
-    targetCtx.setTransform(1, 0, 0, 1, 0, 0);
-    targetCtx.drawImage(this.canvas, 0, 0);
-    targetCtx.restore();
+    if (!directMode && this.canvas) {
+      targetCtx.save();
+      targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+      targetCtx.drawImage(this.canvas, 0, 0);
+      targetCtx.restore();
+    }
     return true;
   }
 
@@ -2075,16 +2169,26 @@ export class KeystaveSdfStudioRenderer {
     if (scene.slabs.length === 0) return true;
     const gl = this.ensureContext(scene.pixelWidth, scene.pixelHeight);
     const programs = this.programs;
-    if (!gl || !this.canvas || !programs || !this.slabVao || !this.slabInstanceBuffer) {
+    const directMode = this.isDirectScreenMode();
+    if (
+      !gl ||
+      (!directMode && !this.canvas) ||
+      !programs ||
+      !this.slabVao ||
+      !this.slabInstanceBuffer
+    ) {
       return false;
     }
 
     this.renderAoSplatPass(gl, programs, scene);
     const slabCount = this.uploadSlabInstances(gl, scene.slabs);
 
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.targetFramebuffer);
     gl.viewport(0, 0, scene.pixelWidth, scene.pixelHeight);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (!directMode) {
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
@@ -2102,10 +2206,12 @@ export class KeystaveSdfStudioRenderer {
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, slabCount);
     gl.bindVertexArray(null);
 
-    targetCtx.save();
-    targetCtx.setTransform(1, 0, 0, 1, 0, 0);
-    targetCtx.drawImage(this.canvas, 0, 0);
-    targetCtx.restore();
+    if (!directMode && this.canvas) {
+      targetCtx.save();
+      targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+      targetCtx.drawImage(this.canvas, 0, 0);
+      targetCtx.restore();
+    }
     return true;
   }
 
@@ -2116,12 +2222,20 @@ export class KeystaveSdfStudioRenderer {
     if (scene.nodes.length === 0) return true;
     const gl = this.ensureContext(scene.pixelWidth, scene.pixelHeight);
     const programs = this.programs;
-    if (!gl || !this.canvas || !programs || !this.nodeVao || !this.nodeInstanceBuffer) {
+    const directMode = this.isDirectScreenMode();
+    if (
+      !gl ||
+      (!directMode && !this.canvas) ||
+      !programs ||
+      !this.nodeVao ||
+      !this.nodeInstanceBuffer
+    ) {
       return false;
     }
 
     const nodeCount = this.uploadNodeInstances(gl, scene.nodes);
 
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.targetFramebuffer);
     gl.viewport(0, 0, scene.pixelWidth, scene.pixelHeight);
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
@@ -2142,8 +2256,10 @@ export class KeystaveSdfStudioRenderer {
     if (rawMix < 0.999 && prevSculpture !== curSculpture) {
       const smoothMix = rawMix * rawMix * (3 - 2 * rawMix);
       if (smoothMix < 0.995) {
-        gl.clearColor(0, 0, 0, 0);
-        gl.clear(gl.COLOR_BUFFER_BIT);
+        if (!directMode) {
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+        }
         this.bindCameraUniforms(gl, programs.node.camera, scene);
         this.bindSculptureStyleUniforms(
           gl,
@@ -2151,44 +2267,62 @@ export class KeystaveSdfStudioRenderer {
           prevSculpture,
           scene.styles.prevMaterial ?? prevSculpture.material,
           accentMix,
+          directMode ? 1.0 - smoothMix : 1.0,
         );
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
 
-        targetCtx.save();
-        targetCtx.setTransform(1, 0, 0, 1, 0, 0);
-        targetCtx.globalAlpha = 1.0 - smoothMix;
-        targetCtx.drawImage(this.canvas, 0, 0);
-        targetCtx.restore();
+        if (!directMode && this.canvas) {
+          targetCtx.save();
+          targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+          targetCtx.globalAlpha = 1.0 - smoothMix;
+          targetCtx.drawImage(this.canvas, 0, 0);
+          targetCtx.restore();
+        }
       }
 
       if (smoothMix > 0.005) {
-        gl.clearColor(0, 0, 0, 0);
-        gl.clear(gl.COLOR_BUFFER_BIT);
+        if (!directMode) {
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+        }
         this.bindCameraUniforms(gl, programs.node.camera, scene);
-        this.bindSculptureStyleUniforms(gl, programs, curSculpture, curMaterial, accentMix);
+        this.bindSculptureStyleUniforms(
+          gl,
+          programs,
+          curSculpture,
+          curMaterial,
+          accentMix,
+          directMode ? smoothMix : 1.0,
+        );
         gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
 
-        targetCtx.save();
-        targetCtx.setTransform(1, 0, 0, 1, 0, 0);
-        targetCtx.globalAlpha = smoothMix;
-        targetCtx.drawImage(this.canvas, 0, 0);
-        targetCtx.restore();
+        if (!directMode && this.canvas) {
+          targetCtx.save();
+          targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+          targetCtx.globalAlpha = smoothMix;
+          targetCtx.drawImage(this.canvas, 0, 0);
+          targetCtx.restore();
+        }
       }
       gl.bindVertexArray(null);
       return true;
     }
 
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (!directMode) {
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
     this.bindCameraUniforms(gl, programs.node.camera, scene);
-    this.bindSculptureStyleUniforms(gl, programs, curSculpture, curMaterial, accentMix);
+    this.bindSculptureStyleUniforms(gl, programs, curSculpture, curMaterial, accentMix, 1.0);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, nodeCount);
     gl.bindVertexArray(null);
 
-    targetCtx.save();
-    targetCtx.setTransform(1, 0, 0, 1, 0, 0);
-    targetCtx.drawImage(this.canvas, 0, 0);
-    targetCtx.restore();
+    if (!directMode && this.canvas) {
+      targetCtx.save();
+      targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+      targetCtx.drawImage(this.canvas, 0, 0);
+      targetCtx.restore();
+    }
     return true;
   }
 }

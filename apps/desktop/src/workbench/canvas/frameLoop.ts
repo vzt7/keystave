@@ -7,6 +7,7 @@ import {
 import { wb } from "../core/state.ts";
 import { resolveDimensionMorphCamera } from "./dimensionMorph.ts";
 import { drawScreenBackdrop } from "./drawPrimitives.ts";
+import { getActiveCanvasGlRuntime } from "./gl/glContext.ts";
 import { syncCanvasHoverTooltip } from "./interaction/pointerHover.ts";
 import type { CanvasPointerState } from "./interaction/pointerState.ts";
 import { render2DWorkflowScene } from "./render2d.ts";
@@ -76,7 +77,10 @@ export function startCanvasFrameLoop(
 
     const dpr = window.devicePixelRatio || 1;
     const rect = getCachedCanvasBoundingRect(canvas);
-    if (
+    const glRuntime = getActiveCanvasGlRuntime();
+    if (glRuntime) {
+      glRuntime.syncCanvasDimensions(rect.width * dpr, rect.height * dpr);
+    } else if (
       canvas!.width !== Math.floor(rect.width * dpr) ||
       canvas!.height !== Math.floor(rect.height * dpr)
     ) {

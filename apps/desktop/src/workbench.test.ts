@@ -8140,4 +8140,18 @@ test("sdfStudioRenderer.ts has no fixed-length scene uniform arrays ([16] / [96]
   assert.match(sdfSrc, /v_screenRadius/);
 });
 
+test("index.html and canvas-stage.css declare #ks-canvas-overlay with pointer-events: none above #bitemporal-graph-canvas (T2.1)", () => {
+  const indexHtml = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const canvasStageCss = readFileSync(
+    new URL("./styles/canvas-stage.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    indexHtml,
+    /<canvas id="bitemporal-graph-canvas"><\/canvas>\s*<canvas id="ks-canvas-overlay" class="ks-canvas-overlay" aria-hidden="true"><\/canvas>/,
+  );
+  assert.match(canvasStageCss, /#ks-canvas-overlay[\s\S]*?pointer-events:\s*none/);
+});
+
+
 

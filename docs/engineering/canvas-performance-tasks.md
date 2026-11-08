@@ -119,7 +119,7 @@ Estimates are for one person. "→" lists tasks that must land first.
 
 ## P2 Bulk drawing on the GPU (about 4–6 weeks)
 
-### T2.1 One WebGL2 context and the overlay canvas → T1.7
+### T2.1 One WebGL2 context and the overlay canvas → T1.7 — done
 - **Files**: `index.html` (new `#ks-canvas-overlay`, with the matching `workbench.test.ts` structure assertions), `frameLoop.ts`, `renderLoop.ts`, new `workbench/canvas/gl/glContext.ts`, `sdfStudioRenderer.ts` (draw to the screen).
 - **Content**: `#bitemporal-graph-canvas` becomes a WebGL2 context (`premultipliedAlpha: true`) without the offscreen canvas and the three `drawImage` calls; the overlay is Canvas 2D with `pointer-events: none`; a pass scheduler runs the spec §5.7 order; 2D content not migrated yet draws on the overlay meanwhile (only with the switch on).
 - **Acceptance**: with the switch on `gl`, 3D base passes look the same as P1; `webglcontextlost` falls back to `canvas2d`.

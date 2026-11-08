@@ -1,5 +1,6 @@
 // 3D isometric sandbox scene renderer.
 import { wb } from "../core/state.ts";
+import { runScheduledCanvasPasses } from "./gl/glContext.ts";
 import { markFramePhase, setFrameSceneCounts } from "./perf/frameProfiler.ts";
 import {
   drawSandboxEdges3D,
@@ -34,7 +35,8 @@ export function render3DIsometricSandboxScene(
   activelyDraggedTerritoryId: string | null = null,
 ) {
   if (!wb.SNAP) return;
-  const scene = prepareSandboxScene3D(wb.SNAP);
+  const snap = wb.SNAP;
+  const scene = prepareSandboxScene3D(snap);
   markFramePhase("prepare");
   placeSandboxNodes3D(frame, activelyDraggedNodeId, activelyDraggedTerritoryId, scene);
   markFramePhase("place");
@@ -47,48 +49,68 @@ export function render3DIsometricSandboxScene(
     scene,
   );
   markFramePhase("layout");
-  const gpuPass = renderSandboxGpuBase3D(
-    ctx,
-    frame,
-    animTick,
-    viewportW,
-    viewportH,
-    scene,
-    territoryLayout,
-    activelyDraggedNodeId,
-  );
-  markFramePhase("gpuBase");
-  drawSandboxTerritoryCaptions3D(
-    ctx,
-    frame,
-    animTick,
-    activelyDraggedTerritoryId,
-    scene,
-    territoryLayout,
-    gpuPass,
-  );
-  drawWhatIfPlinthRings3D(ctx, scene, gpuPass);
-  markFramePhase("captions");
-  const edgeRoutes = routeSandboxEdges3D(wb.SNAP, scene, gpuPass);
-  markFramePhase("route");
-  drawSandboxEdges3D(wb.SNAP, ctx, frame, animTick, scene, edgeRoutes);
-  markFramePhase("edges");
-  const captionPass = drawUnderNodeOverlays3D(wb.SNAP, ctx, animTick, scene, gpuPass);
-  markFramePhase("captions");
-  const nodePass = drawSandboxNodes3D(
-    wb.SNAP,
-    ctx,
-    frame,
-    animTick,
-    viewportW,
-    viewportH,
-    scene,
-    gpuPass,
-    captionPass,
-  );
-  markFramePhase("nodes");
-  drawOverNodeOverlays3D(wb.SNAP, ctx, animTick, scene, captionPass);
-  markFramePhase("overlay");
+  let gpuPass!: ReturnType<typeof renderSandboxGpuBase3D>;
+  let edgeRoutes!: ReturnType<typeof routeSandboxEdges3D>;
+  let captionPass!: ReturnType<typeof drawUnderNodeOverlays3D>;
+  let nodePass!: ReturnType<typeof drawSandboxNodes3D>;
+  runScheduledCanvasPasses("3d", {
+    slabs: () => {
+      gpuPass = renderSandboxGpuBase3D(
+        ctx,
+        frame,
+        animTick,
+        viewportW,
+        viewportH,
+        scene,
+        territoryLayout,
+        activelyDraggedNodeId,
+      );
+      markFramePhase("gpuBase");
+    },
+    territory_captions: () => {
+      drawSandboxTerritoryCaptions3D(
+        ctx,
+        frame,
+        animTick,
+        activelyDraggedTerritoryId,
+        scene,
+        territoryLayout,
+        gpuPass,
+      );
+    },
+    what_if_rings: () => {
+      drawWhatIfPlinthRings3D(ctx, scene, gpuPass);
+      markFramePhase("captions");
+    },
+    edges: () => {
+      edgeRoutes = routeSandboxEdges3D(snap, scene, gpuPass);
+      markFramePhase("route");
+      drawSandboxEdges3D(snap, ctx, frame, animTick, scene, edgeRoutes);
+      markFramePhase("edges");
+    },
+    under_node_overlays: () => {
+      captionPass = drawUnderNodeOverlays3D(snap, ctx, animTick, scene, gpuPass);
+      markFramePhase("captions");
+    },
+    sculptures: () => {
+      nodePass = drawSandboxNodes3D(
+        snap,
+        ctx,
+        frame,
+        animTick,
+        viewportW,
+        viewportH,
+        scene,
+        gpuPass,
+        captionPass,
+      );
+      markFramePhase("nodes");
+    },
+    overlay: () => {
+      drawOverNodeOverlays3D(snap, ctx, animTick, scene, captionPass);
+      markFramePhase("overlay");
+    },
+  });
   setFrameSceneCounts(
     nodePass.visibleNodeCount,
     edgeRoutes.preparedEdges3d.length,

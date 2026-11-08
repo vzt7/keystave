@@ -132,7 +132,7 @@ Estimates are for one person. "→" lists tasks that must land first.
 - **Tests**: particle phase unit test (GPU and CPU share the function, parameters compared); source scan: particle speed does not depend on highlight.
 - **Estimate**: 4 days
 
-### T2.3 Text atlas → T2.1
+### T2.3 Text atlas → T2.1 — done
 - **Files**: new `workbench/canvas/gl/textAtlas.ts`, `gl/glyphPass.ts`.
 - **Content**: whole text blocks rasterized through OffscreenCanvas into RG8 tiles; key `text::font::maxWidth::maxLines::bucket`; buckets {0.5, 1, 2} × dpr; shelf packing with LRU eviction; at most 48 new blocks per frame, greyed placeholder until rasterized; layout keeps `wrapCjkTextCached` / `truncateTextToWidth`.
 - **Acceptance**: no text jitter while zooming ([PIT-08](pitfalls-playbook.md)); text screenshots against the Canvas 2D version at SSIM ≥ 0.97.

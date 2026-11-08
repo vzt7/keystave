@@ -29,6 +29,13 @@ import {
   resolveEdgeSegmentTier,
   sharedCanvasEdgePass,
 } from "./gl/edgePass.ts";
+import { sharedCanvasGlyphPass } from "./gl/glyphPass.ts";
+import {
+  buildTextAtlasKey,
+  CanvasTextAtlas,
+  MAX_NEW_TEXT_BLOCKS_PER_FRAME,
+  resolveTextZoomBucket,
+} from "./gl/textAtlas.ts";
 import { edgeParticlePhaseAt } from "./edgeStyling.ts";
 import { orderItemsByCanvasLayerRank } from "./drawOrder.ts";
 import {
@@ -1434,6 +1441,175 @@ describe("Instanced edges, comet particles & chevrons (T2.2)", () => {
     sharedCanvasEdgePass.resetGlHandles();
   });
 });
+
+describe("RG8 Text Atlas shelf packing, LRU eviction & 48-block frame cap (T2.3)", () => {
+  it("builds distinct keys across font size, maxWidth, maxLines, and zoom*dpr buckets", () => {
+    assert.equal(resolveTextZoomBucket(0.4, 2), 1.0);
+    assert.equal(resolveTextZoomBucket(1.0, 2), 2.0);
+    assert.equal(resolveTextZoomBucket(1.8, 2), 4.0);
+
+    const k1 = buildTextAtlasKey({
+      text: "Hello Keystave",
+      font: '600 11px "Inter"',
+      maxWidth: 180,
+      maxLines: 2,
+      bucket: 1.0,
+    });
+    const kFontChanged = buildTextAtlasKey({
+      text: "Hello Keystave",
+      font: '600 12px "Inter"',
+      maxWidth: 180,
+      maxLines: 2,
+      bucket: 1.0,
+    });
+    const kWidthChanged = buildTextAtlasKey({
+      text: "Hello Keystave",
+      font: '600 11px "Inter"',
+      maxWidth: 200,
+      maxLines: 2,
+      bucket: 1.0,
+    });
+    const kBucketChanged = buildTextAtlasKey({
+      text: "Hello Keystave",
+      font: '600 11px "Inter"',
+      maxWidth: 180,
+      maxLines: 2,
+      bucket: 2.0,
+    });
+
+    assert.notEqual(k1, kFontChanged);
+    assert.notEqual(k1, kWidthChanged);
+    assert.notEqual(k1, kBucketChanged);
+  });
+
+  it("packs tiles into shelves, evicts the least-recently-used shelf when full, and caps new blocks at 48/frame", () => {
+    const smallAtlas = new CanvasTextAtlas(128, MAX_NEW_TEXT_BLOCKS_PER_FRAME);
+    const measureCtx = {
+      font: "",
+      measureText: (s: string) => ({ width: s.length * 6.5 }),
+    } as unknown as CanvasRenderingContext2D;
+
+    // Fill first shelf and second shelf in a 128x128 atlas
+    smallAtlas.beginFrame();
+    const s1 = smallAtlas.allocateSlot("k-shelf0-a", 50, 48, 50, 48);
+    const s2 = smallAtlas.allocateSlot("k-shelf0-b", 50, 48, 50, 48);
+    const s3 = smallAtlas.allocateSlot("k-shelf1-a", 50, 48, 50, 48);
+    assert.ok(s1 && s2 && s3);
+    assert.equal(s1.shelfIdx, 0);
+    assert.equal(s2.shelfIdx, 0);
+    assert.equal(s3.shelfIdx, 1);
+
+    // Advance frame and touch shelf 0 so shelf 1 becomes the least-recently-used shelf
+    smallAtlas.beginFrame();
+    const hit0 = smallAtlas.getOrRasterizeBlock(null, measureCtx, {
+      text: "k",
+      font: "10px monospace",
+      fontSizePx: 10,
+      maxWidth: 100,
+      bucket: 1,
+    });
+    assert.equal(hit0.isPlaceholder, false);
+
+    // Touch k-shelf0-a explicitly by re-allocating on a fresh small atlas to test deterministic LRU shelf eviction
+    const lruAtlas = new CanvasTextAtlas(100, 100);
+    lruAtlas.beginFrame();
+    const a0 = lruAtlas.allocateSlot("old-shelf-key", 80, 40, 80, 40);
+    assert.ok(a0);
+    assert.equal(a0.shelfIdx, 0);
+
+    lruAtlas.beginFrame();
+    const a1 = lruAtlas.allocateSlot("newer-shelf-key", 80, 40, 80, 40);
+    assert.ok(a1);
+    assert.equal(a1.shelfIdx, 1);
+
+    // Atlas (100x100) cannot open a third 42px-tall shelf -> must evict shelf 0 ("old-shelf-key")
+    lruAtlas.beginFrame();
+    const a2 = lruAtlas.allocateSlot("evicting-key", 80, 40, 80, 40);
+    assert.ok(a2);
+    assert.equal(a2.shelfIdx, 0);
+    assert.equal(lruAtlas.getEntryCount(), 2);
+
+    // Verify 48 new blocks per frame cap & greyed placeholder fallback
+    const cappedAtlas = new CanvasTextAtlas(4096, MAX_NEW_TEXT_BLOCKS_PER_FRAME);
+    cappedAtlas.beginFrame();
+    for (let i = 0; i < MAX_NEW_TEXT_BLOCKS_PER_FRAME; i++) {
+      const res = cappedAtlas.getOrRasterizeBlock(null, measureCtx, {
+        text: `Node title #${i}`,
+        font: '600 11px "Inter"',
+        fontSizePx: 11,
+        maxWidth: 180,
+        maxLines: 1,
+        bucket: 1,
+      });
+      assert.equal(res.isPlaceholder, false);
+      assert.ok(res.entry !== null);
+    }
+    assert.equal(cappedAtlas.getNewBlocksThisFrame(), MAX_NEW_TEXT_BLOCKS_PER_FRAME);
+
+    // 49th distinct block in the same frame returns a placeholder without rasterizing
+    const overflowRes = cappedAtlas.getOrRasterizeBlock(null, measureCtx, {
+      text: "Node title #48 (overflow)",
+      font: '600 11px "Inter"',
+      fontSizePx: 11,
+      maxWidth: 180,
+      maxLines: 1,
+      bucket: 1,
+    });
+    assert.equal(overflowRes.isPlaceholder, true);
+    assert.equal(overflowRes.entry, null);
+
+    // Next frame resets the budget and rasterizes the previously deferred block
+    cappedAtlas.beginFrame();
+    const nextFrameRes = cappedAtlas.getOrRasterizeBlock(null, measureCtx, {
+      text: "Node title #48 (overflow)",
+      font: '600 11px "Inter"',
+      fontSizePx: 11,
+      maxWidth: 180,
+      maxLines: 1,
+      bucket: 1,
+    });
+    assert.equal(nextFrameRes.isPlaceholder, false);
+    assert.ok(nextFrameRes.entry !== null);
+
+    // Enqueue both rasterized and placeholder blocks into sharedCanvasGlyphPass and flush
+    const mockGl = createMockWebGL2Context();
+    let glyphInstancedCount = 0;
+    mockGl.drawArraysInstanced = ((_mode: number, _first: number, _count: number, primCount: number) => {
+      glyphInstancedCount = primCount;
+    }) as typeof mockGl.drawArraysInstanced;
+
+    sharedCanvasGlyphPass.clearQueue();
+    sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
+      wx: 10,
+      wy: 20,
+      lookup: nextFrameRes,
+      primaryHex: "#FAF9F5",
+      primaryAlpha: 1.0,
+    });
+    sharedCanvasGlyphPass.enqueueAxisAlignedGlyph({
+      wx: 10,
+      wy: 40,
+      lookup: overflowRes,
+      primaryHex: "#71717A",
+      primaryAlpha: 0.8,
+    });
+    assert.equal(sharedCanvasGlyphPass.getQueuedCount(), 2);
+    assert.equal(
+      sharedCanvasGlyphPass.flush(mockGl, {
+        pixelWidth: 1280,
+        pixelHeight: 800,
+        dpr: 1,
+        panX: 0,
+        panY: 0,
+        zoom: 1,
+      }),
+      true,
+    );
+    assert.equal(glyphInstancedCount, 2);
+    sharedCanvasGlyphPass.resetGlHandles();
+  });
+});
+
 
 
 

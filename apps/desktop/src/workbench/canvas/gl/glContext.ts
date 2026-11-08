@@ -40,16 +40,20 @@ export type CanvasPassName = CanvasPass3DName | CanvasPass2DName;
 let fallbackMemoryRendererMode: CanvasRendererMode | null = null;
 const contextLostListeners = new Set<() => void>();
 const contextRestoredListeners = new Set<(gl: WebGL2RenderingContext) => void>();
+const frameStartListeners = new Set<() => void>();
 
 export function registerGlContextLifecycleListener(handlers: {
   onLost?: () => void;
   onRestored?: (gl: WebGL2RenderingContext) => void;
+  onFrameStart?: () => void;
 }): () => void {
   if (handlers.onLost) contextLostListeners.add(handlers.onLost);
   if (handlers.onRestored) contextRestoredListeners.add(handlers.onRestored);
+  if (handlers.onFrameStart) frameStartListeners.add(handlers.onFrameStart);
   return () => {
     if (handlers.onLost) contextLostListeners.delete(handlers.onLost);
     if (handlers.onRestored) contextRestoredListeners.delete(handlers.onRestored);
+    if (handlers.onFrameStart) frameStartListeners.delete(handlers.onFrameStart);
   };
 }
 
@@ -320,6 +324,9 @@ export class CanvasGlRuntime {
   }
 
   public syncCanvasDimensions(pixelWidth: number, pixelHeight: number): void {
+    for (const fn of frameStartListeners) {
+      fn();
+    }
     const w = Math.max(1, Math.floor(pixelWidth));
     const h = Math.max(1, Math.floor(pixelHeight));
     if (this.mainCanvas.width !== w || this.mainCanvas.height !== h) {

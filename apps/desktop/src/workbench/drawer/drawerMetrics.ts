@@ -59,6 +59,7 @@ export function canvasDrawerMaxWidth(stageWidth: number = liveStageWidth(), side
 export function syncCanvasDrawerWidth() {
   const host = document.getElementById("unified-main-stage") ?? document.documentElement;
   host.style.setProperty("--drawer-w", `${canvasDrawerVisibleWidth("expanded")}px`);
+  wb.canvasRectNeedsSync = true;
 }
 
 /** Commit a drag-resizable document drawer width preference, then show it within the current cap. */

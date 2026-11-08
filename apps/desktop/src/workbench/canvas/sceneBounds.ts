@@ -45,11 +45,22 @@ const cachedCanvasRect: CachedCanvasRect = {
   width: 1280,
   height: 800,
 };
+const cachedTransitionRect: CachedCanvasRect = {
+  left: 0,
+  top: 0,
+  right: 1280,
+  bottom: 800,
+  width: 1280,
+  height: 800,
+};
+let cachedStageWidth = 0;
 let observedCanvasEl: HTMLCanvasElement | null = null;
 let canvasResizeObserver: ResizeObserver | null = null;
 let windowResizeListenerBound = false;
+let boundDrawerTransitionPane: HTMLElement | null = null;
 
 function refreshCachedCanvasRect(canvas: HTMLCanvasElement | null = observedCanvasEl): void {
+  wb.canvasRectNeedsSync = false;
   if (!canvas || typeof canvas.getBoundingClientRect !== "function") return;
   const r = canvas.getBoundingClientRect();
   cachedCanvasRect.left = r.left;
@@ -58,6 +69,52 @@ function refreshCachedCanvasRect(canvas: HTMLCanvasElement | null = observedCanv
   cachedCanvasRect.bottom = r.bottom;
   cachedCanvasRect.width = r.width;
   cachedCanvasRect.height = r.height;
+  const stageEl =
+    typeof document !== "undefined" ? document.getElementById("unified-main-stage") : null;
+  if (stageEl && typeof stageEl.getBoundingClientRect === "function") {
+    const sr = stageEl.getBoundingClientRect();
+    if (sr.width > 0) {
+      cachedStageWidth = sr.width;
+    }
+  }
+}
+
+/**
+ * Synchronously refreshes the cached `<canvas>` and `#unified-main-stage` bounding rect metrics.
+ * Called after interactive grip drags or drawer transition completion so the next `requestAnimationFrame`
+ * never sees a 1-frame-stale `ResizeObserver` width.
+ */
+export function refreshCachedCanvasRectNow(): void {
+  refreshCachedCanvasRect(observedCanvasEl);
+}
+
+/**
+ * Marks the start of a right-drawer open/close CSS `width` transition (`0.24s`).
+ * While the transition is in flight, `getCachedCanvasBoundingRect` holds the canvas backing width
+ * at the full stage width (`Math.max(cachedCanvasRect.width, cachedStageWidth)`) so `#bitemporal-graph-canvas`
+ * and `#ks-canvas-overlay` do not reallocate their WebGL2/2D framebuffers on every frame or suffer
+ * 1-frame `ResizeObserver` vs CSS `width: 100%` horizontal stretching jitter.
+ */
+export function notifyCanvasDrawerTransitionStart(durationMs = 260): void {
+  const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+  wb.drawerTransitionHoldUntilMs = Math.max(wb.drawerTransitionHoldUntilMs, now + durationMs);
+  if (cachedStageWidth <= 0 && observedCanvasEl) {
+    refreshCachedCanvasRect(observedCanvasEl);
+  }
+}
+
+function bindEditorPaneTransitionEndListener(): void {
+  if (typeof document === "undefined") return;
+  const pane = document.getElementById("ks-editor-pane");
+  if (!pane || boundDrawerTransitionPane === pane) return;
+  boundDrawerTransitionPane = pane;
+  pane.addEventListener("transitionend", (ev) => {
+    const prop = (ev as TransitionEvent).propertyName;
+    if (!prop || prop === "width" || prop === "flex-basis") {
+      wb.drawerTransitionHoldUntilMs = 0;
+      refreshCachedCanvasRect(observedCanvasEl);
+    }
+  });
 }
 
 /**
@@ -65,6 +122,7 @@ function refreshCachedCanvasRect(canvas: HTMLCanvasElement | null = observedCanv
  * so the requestAnimationFrame loop and pointer handlers never trigger synchronous layout reflows.
  */
 export function observeCanvasBoundingRect(canvas: HTMLCanvasElement): void {
+  bindEditorPaneTransitionEndListener();
   if (observedCanvasEl === canvas && canvasResizeObserver !== null) {
     refreshCachedCanvasRect(canvas);
     return;
@@ -88,6 +146,7 @@ export function observeCanvasBoundingRect(canvas: HTMLCanvasElement): void {
     window.addEventListener(
       "resize",
       () => {
+        wb.drawerTransitionHoldUntilMs = 0;
         refreshCachedCanvasRect(observedCanvasEl);
       },
       { passive: true },
@@ -99,8 +158,31 @@ export function observeCanvasBoundingRect(canvas: HTMLCanvasElement): void {
 export function getCachedCanvasBoundingRect(
   canvas?: HTMLCanvasElement | null,
 ): CachedCanvasRect {
-  if (canvas && (observedCanvasEl !== canvas || cachedCanvasRect.width <= 0)) {
-    refreshCachedCanvasRect(canvas);
+  if (
+    wb.canvasRectNeedsSync ||
+    (canvas && (observedCanvasEl !== canvas || cachedCanvasRect.width <= 0))
+  ) {
+    refreshCachedCanvasRect(canvas ?? observedCanvasEl);
+  }
+  if (wb.drawerTransitionHoldUntilMs > 0) {
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (cachedStageWidth <= 0 && (canvas || observedCanvasEl)) {
+      refreshCachedCanvasRect(canvas ?? observedCanvasEl);
+    }
+    const targetStageW = Math.max(cachedCanvasRect.width, cachedStageWidth);
+    if (now < wb.drawerTransitionHoldUntilMs && targetStageW > cachedCanvasRect.width) {
+      cachedTransitionRect.left = cachedCanvasRect.left;
+      cachedTransitionRect.top = cachedCanvasRect.top;
+      cachedTransitionRect.width = targetStageW;
+      cachedTransitionRect.height = cachedCanvasRect.height;
+      cachedTransitionRect.right = cachedCanvasRect.left + targetStageW;
+      cachedTransitionRect.bottom = cachedCanvasRect.bottom;
+      return cachedTransitionRect;
+    }
+    if (now >= wb.drawerTransitionHoldUntilMs) {
+      wb.drawerTransitionHoldUntilMs = 0;
+      refreshCachedCanvasRect(canvas ?? observedCanvasEl);
+    }
   }
   return cachedCanvasRect;
 }

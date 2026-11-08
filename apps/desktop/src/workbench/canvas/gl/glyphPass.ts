@@ -515,9 +515,13 @@ export class CanvasGlGlyphPass {
     const count = this.instanceCount;
     this.instanceCount = 0;
     const physW =
-      params.pixelWidth ?? Math.max(1, Math.floor((params.viewportW ?? 1) * params.dpr));
+      params.pixelWidth !== undefined
+        ? Math.max(1, Math.round(params.pixelWidth))
+        : Math.max(1, Math.round((params.viewportW ?? 1) * params.dpr));
     const physH =
-      params.pixelHeight ?? Math.max(1, Math.floor((params.viewportH ?? 1) * params.dpr));
+      params.pixelHeight !== undefined
+        ? Math.max(1, Math.round(params.pixelHeight))
+        : Math.max(1, Math.round((params.viewportH ?? 1) * params.dpr));
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, sharedSdfStudioRenderer.getTargetFramebuffer());
     gl.viewport(0, 0, physW, physH);

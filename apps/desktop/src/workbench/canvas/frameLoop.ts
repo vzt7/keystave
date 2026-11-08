@@ -81,17 +81,24 @@ export function startCanvasFrameLoop(
     const rect = getCachedCanvasBoundingRect(canvas);
     const glRuntime = getActiveCanvasGlRuntime();
     if (glRuntime) {
-      glRuntime.syncCanvasDimensions(rect.width * dpr, rect.height * dpr);
-    } else if (
-      canvas!.width !== Math.floor(rect.width * dpr) ||
-      canvas!.height !== Math.floor(rect.height * dpr)
-    ) {
-      canvas!.width = Math.floor(rect.width * dpr);
-      canvas!.height = Math.floor(rect.height * dpr);
+      glRuntime.syncCanvasDimensions(rect.width * dpr, rect.height * dpr, dpr);
+    } else {
+      const pxW = Math.max(1, Math.round(rect.width * dpr));
+      const pxH = Math.max(1, Math.round(rect.height * dpr));
+      if (canvas!.width !== pxW || canvas!.height !== pxH) {
+        canvas!.width = pxW;
+        canvas!.height = pxH;
+      }
+      if (canvas!.style) {
+        const cssW = `${pxW / dpr}px`;
+        const cssH = `${pxH / dpr}px`;
+        if (canvas!.style.width !== cssW) canvas!.style.width = cssW;
+        if (canvas!.style.height !== cssH) canvas!.style.height = cssH;
+      }
     }
 
-    const w = rect.width;
-    const h = rect.height;
+    const w = (canvas!.width || Math.round(rect.width * dpr)) / dpr;
+    const h = (canvas!.height || Math.round(rect.height * dpr)) / dpr;
     const visCenterX = getVisibleCanvasCenterX(w);
     const visCenterY = h * 0.48;
 

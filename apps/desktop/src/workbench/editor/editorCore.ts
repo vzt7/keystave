@@ -94,7 +94,7 @@ export function jumpToEditorLine(fileLineNumber: number, nodeId?: string, focusE
       setNewlyWovenLinesEffect.of([clampedLine]),
     ],
   });
-  if (focusEditor || wb.activeStageMode === "preview" || wb.canvasDrawerState === "expanded") {
+  if (focusEditor || wb.activeStageMode === "preview") {
     wb.editorView.focus();
   }
 

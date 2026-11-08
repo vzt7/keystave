@@ -1,6 +1,6 @@
 // Expanded node detail card placement: zoom-compensated card scale and viewport clamping.
 import { wb } from "../core/state.ts";
-import { leftSidebarVisibleWidth } from "../drawer/drawerMetrics.ts";
+import { canvasDrawerVisibleWidth, leftSidebarVisibleWidth } from "../drawer/drawerMetrics.ts";
 
 /**
  * Computes a zoom-compensated local world-space scale factor for an expanding node detail card:
@@ -39,12 +39,21 @@ export function clampExpandedCardBoxInWorld(
     return { centerX: anchorCenterX, topY: anchorTopY };
   }
   const safeZoom = Math.max(0.1, overrideZoom);
-  // `<canvas>` sits inside `.ks-graph-pane`, which already excludes `.ks-editor-pane` width;
-  // `#ks-sidebar` floats over the left edge of `<canvas>` when pinned or hover-expanded.
+  // `<canvas>` sits inside `.ks-graph-pane`, which already excludes `.ks-editor-pane` width once settled;
+  // while the drawer open transition holds `<canvas>` at full stage width, subtract the target drawer width
+  // immediately so `effectiveViewportW` is identical before and after `transitionend`.
+  const drawerHoldInset =
+    typeof document !== "undefined" &&
+    wb.drawerTransitionHoldUntilMs > 0 &&
+    wb.canvasDrawerState === "expanded"
+      ? canvasDrawerVisibleWidth("expanded", viewportW)
+      : 0;
+  const effectiveViewportW = Math.max(320, viewportW - drawerHoldInset);
   const resolvedLeftInset =
-    leftSidebarInset ?? (typeof document !== "undefined" ? leftSidebarVisibleWidth(viewportW) : 0);
+    leftSidebarInset ??
+    (typeof document !== "undefined" ? leftSidebarVisibleWidth(effectiveViewportW) : 0);
   const minScreenX = resolvedLeftInset + 14;
-  const maxScreenX = Math.max(minScreenX + 260, viewportW - 14);
+  const maxScreenX = Math.max(minScreenX + 260, effectiveViewportW - 14);
   const dockInset = wb.bottomDockOpenState.isOpen && viewportH > 180 ? 68 : 0;
   const minScreenY = 14;
   const maxScreenY = Math.max(minScreenY + 160, viewportH - dockInset - 44);

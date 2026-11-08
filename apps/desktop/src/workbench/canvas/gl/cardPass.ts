@@ -360,8 +360,8 @@ export class CanvasGlSdfBoxPass {
     }
 
     const count = this.instanceCount;
-    const physW = Math.max(1, Math.floor(params.viewportW * params.dpr));
-    const physH = Math.max(1, Math.floor(params.viewportH * params.dpr));
+    const physW = Math.max(1, Math.round(params.viewportW * params.dpr));
+    const physH = Math.max(1, Math.round(params.viewportH * params.dpr));
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, sharedSdfStudioRenderer.getTargetFramebuffer());
     gl.viewport(0, 0, physW, physH);

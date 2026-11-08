@@ -27,6 +27,12 @@ import {
   setCanvasRendererMode,
 } from "./gl/glContext.ts";
 import { getWhatIfBranchVisualToken } from "../dock/whatIfModel.ts";
+import { applyRightDrawerState } from "../drawer/rightDrawer.ts";
+import {
+  getCachedCanvasBoundingRect,
+  notifyCanvasDrawerTransitionStart,
+  observeCanvasBoundingRect,
+} from "./sceneBounds.ts";
 import {
   encodeCometSpriteExtra,
   evaluateGpuCometParticlePhase,
@@ -2442,6 +2448,99 @@ describe("T2.9 P2 default renderer & O(1) what-if branch token lookup", () => {
       sharedCanvasEdgePass.resetGlHandles();
       setCanvasRendererMode(DEFAULT_CANVAS_RENDERER_MODE);
       setHeadlessTestSnapshot(null);
+    }
+  });
+});
+
+describe("Right drawer transition canvas jitter prevention (PIT-44)", () => {
+  it("rounds physical canvas dimensions consistently, locks CSS style.width 1:1 to buffer width / dpr, and holds stage width during drawer transitions", () => {
+    const mainCanvas = {
+      width: 0,
+      height: 0,
+      style: { width: "", height: "" },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getContext: () => null,
+      getBoundingClientRect: () => ({
+        left: 44,
+        top: 82,
+        right: 924,
+        bottom: 882,
+        width: 880.35,
+        height: 800,
+      }),
+    } as unknown as HTMLCanvasElement;
+    const overlayCanvas = {
+      width: 0,
+      height: 0,
+      style: { width: "", height: "" },
+      getContext: () => null,
+    } as unknown as HTMLCanvasElement;
+
+    const runtime = new CanvasGlRuntime(mainCanvas, overlayCanvas, "canvas2d");
+    // Fractional pixelWidth (e.g. 880.35 * 2 = 1760.7) must round to 1761 (matching SdfStudioRenderer.ensureContext)
+    // and lock style.width to `1761 / 2 = 880.5px` so CSS never stretches the bitmap.
+    runtime.syncCanvasDimensions(880.35 * 2, 800 * 2, 2);
+    assert.equal(mainCanvas.width, 1761);
+    assert.equal(mainCanvas.height, 1600);
+    assert.equal(mainCanvas.style.width, "880.5px");
+    assert.equal(mainCanvas.style.height, "800px");
+    assert.equal(overlayCanvas.width, 1761);
+    assert.equal(overlayCanvas.style.width, "880.5px");
+
+    const g = globalThis as Record<string, unknown>;
+    const prevDoc = g.document;
+    g.document = {
+      getElementById: (id: string) => {
+        if (id === "unified-main-stage") {
+          return {
+            setAttribute: () => {},
+            getBoundingClientRect: () => ({
+              left: 44,
+              top: 44,
+              right: 1484,
+              bottom: 882,
+              width: 1440,
+              height: 838,
+            }),
+          };
+        }
+        return null;
+      },
+    };
+    try {
+      wb.drawerTransitionHoldUntilMs = 0;
+      observeCanvasBoundingRect(mainCanvas);
+      const settledRect = getCachedCanvasBoundingRect(mainCanvas);
+      assert.equal(settledRect.width, 880.35);
+
+      // Toggling right drawer state in canvas mode arms wb.drawerTransitionHoldUntilMs
+      wb.activeStageMode = "canvas";
+      wb.canvasDrawerState = "closed";
+      applyRightDrawerState("expand_from_other", false);
+      assert.equal(wb.canvasDrawerState, "expanded");
+      assert.ok(wb.drawerTransitionHoldUntilMs > 0);
+
+      // During the hold, getCachedCanvasBoundingRect returns the full stage width (1440) instead of
+      // the mid-transition flex width (880.35), avoiding 15x WebGL2 backbuffer/FBO reallocations.
+      const heldRect = getCachedCanvasBoundingRect(mainCanvas);
+      assert.equal(heldRect.width, 1440);
+
+      // Once the transition finishes (or hold expires), it returns the settled canvas width (880.35).
+      wb.drawerTransitionHoldUntilMs = 0;
+      assert.equal(getCachedCanvasBoundingRect(mainCanvas).width, 880.35);
+
+      notifyCanvasDrawerTransitionStart(100);
+      assert.equal(getCachedCanvasBoundingRect(mainCanvas).width, 1440);
+      wb.drawerTransitionHoldUntilMs = 0;
+    } finally {
+      wb.drawerTransitionHoldUntilMs = 0;
+      wb.canvasDrawerState = "closed";
+      if (prevDoc === undefined) {
+        delete g.document;
+      } else {
+        g.document = prevDoc;
+      }
     }
   });
 });

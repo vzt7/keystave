@@ -275,6 +275,11 @@ export class WorkbenchState {
     orthoBlend: 0.42,
   });
 
+  /** Timestamp until which the canvas backing buffer holds the full stage width during a right-drawer open/close CSS transition. */
+  drawerTransitionHoldUntilMs = 0;
+  /** Set when `--drawer-w` or `--sidebar-width` changes via live drag so `getCachedCanvasBoundingRect` refreshes before the next frame. */
+  canvasRectNeedsSync = false;
+
   createProjFieldsManuallyEdited = false;
 }
 

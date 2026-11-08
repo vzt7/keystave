@@ -33,11 +33,11 @@ export async function selectNodeOnCanvas(
     }
   }
 
-  jumpToEditorLine(fileLineNumber, nodeId, expandImmediately);
-  renderSourceAndProvenanceBar();
   if (expandImmediately) {
     expandRightDrawer();
   }
+  jumpToEditorLine(fileLineNumber, nodeId, expandImmediately);
+  renderSourceAndProvenanceBar();
   updateFloatingNodeInspector();
 }
 

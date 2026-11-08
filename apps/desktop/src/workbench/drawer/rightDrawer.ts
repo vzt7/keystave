@@ -145,7 +145,12 @@ export function applyRightDrawerState(
       syncStageToggleButtons();
     }
   }
+  const prevDrawerState = wb.canvasDrawerState;
   wb.canvasDrawerState = wb.rightDrawerState.drawerState;
+  if (prevDrawerState !== wb.canvasDrawerState && wb.activeStageMode === "canvas") {
+    const now = typeof performance !== "undefined" ? performance.now() : Date.now();
+    wb.drawerTransitionHoldUntilMs = Math.max(wb.drawerTransitionHoldUntilMs, now + 260);
+  }
   if (typeof document !== "undefined") {
     const editorPane = document.getElementById("ks-editor-pane");
     if (editorPane) {

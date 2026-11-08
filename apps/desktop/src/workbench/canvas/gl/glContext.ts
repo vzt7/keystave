@@ -341,22 +341,32 @@ export class CanvasGlRuntime {
     return true;
   }
 
-  public syncCanvasDimensions(pixelWidth: number, pixelHeight: number): void {
+  public syncCanvasDimensions(pixelWidth: number, pixelHeight: number, dpr = 1): void {
     for (const fn of frameStartListeners) {
       fn();
     }
-    const w = Math.max(1, Math.floor(pixelWidth));
-    const h = Math.max(1, Math.floor(pixelHeight));
+    const w = Math.max(1, Math.round(pixelWidth));
+    const h = Math.max(1, Math.round(pixelHeight));
+    const safeDpr = dpr > 0 ? dpr : 1;
+    const cssW = `${w / safeDpr}px`;
+    const cssH = `${h / safeDpr}px`;
     if (this.mainCanvas.width !== w || this.mainCanvas.height !== h) {
       this.mainCanvas.width = w;
       this.mainCanvas.height = h;
     }
-    if (
-      this.overlayCanvas &&
-      (this.overlayCanvas.width !== w || this.overlayCanvas.height !== h)
-    ) {
-      this.overlayCanvas.width = w;
-      this.overlayCanvas.height = h;
+    if (this.mainCanvas.style) {
+      if (this.mainCanvas.style.width !== cssW) this.mainCanvas.style.width = cssW;
+      if (this.mainCanvas.style.height !== cssH) this.mainCanvas.style.height = cssH;
+    }
+    if (this.overlayCanvas) {
+      if (this.overlayCanvas.width !== w || this.overlayCanvas.height !== h) {
+        this.overlayCanvas.width = w;
+        this.overlayCanvas.height = h;
+      }
+      if (this.overlayCanvas.style) {
+        if (this.overlayCanvas.style.width !== cssW) this.overlayCanvas.style.width = cssW;
+        if (this.overlayCanvas.style.height !== cssH) this.overlayCanvas.style.height = cssH;
+      }
     }
     const mode = getCanvasRendererMode();
     if (mode !== this.requestedMode) {

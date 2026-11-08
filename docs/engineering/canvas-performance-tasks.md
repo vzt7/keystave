@@ -139,7 +139,7 @@ Estimates are for one person. "→" lists tasks that must land first.
 - **Tests**: packing and LRU unit tests; the key changes with font size or width.
 - **Estimate**: 4 days
 
-### T2.4 Instanced 2D cards and territories → T2.3
+### T2.4 Instanced 2D cards and territories → T2.3 — done
 - **Files**: new `gl/cardPass.ts`, `gl/territoryPass2d.ts`; `nodeCards2d.ts` / `territories2d.ts` keep only instance data and hit boxes.
 - **Content**: SDF rounded rects with 4-sided 1px borders, header band, category band, status dot, what-if dash `[6, 3.5]` and branch tint, decorator glow rings and badges (badge text through the atlas); expanded cards still draw on the overlay through `drawNodeDetailCardContent`.
 - **Acceptance**: 2D screenshots at SSIM ≥ 0.98; `stress-10k` in 2D holds S1–S6 p95 ≤ 16.6ms.

@@ -256,31 +256,37 @@ export class CanvasGlGlyphPass {
   }
 
   public enqueueAxisAlignedGlyph(params: {
-    wx: number;
-    wy: number;
+    wx?: number;
+    wy?: number;
     ww?: number;
     wh?: number;
+    x?: number;
+    y?: number;
+    w?: number;
+    h?: number;
     scale?: number;
     lookup: TextBlockLookupResult;
-    primaryHex: string;
+    primaryHex?: string;
+    primaryColor?: string;
     primaryAlpha: number;
     secondaryHex?: string;
+    secondaryColor?: string;
     secondaryAlpha?: number;
   }): void {
     const scale = params.scale ?? 1.0;
-    const w = (params.ww ?? params.lookup.logicalW) * scale;
-    const h = (params.wh ?? params.lookup.logicalH) * scale;
+    const w = (params.ww ?? params.w ?? params.lookup.logicalW) * scale;
+    const h = (params.wh ?? params.h ?? params.lookup.logicalH) * scale;
     this.enqueueAffineGlyph({
-      originX: params.wx,
-      originY: params.wy,
+      originX: params.wx ?? params.x ?? 0,
+      originY: params.wy ?? params.y ?? 0,
       axisXx: w,
       axisXy: 0,
       axisYx: 0,
       axisYy: h,
       lookup: params.lookup,
-      primaryHex: params.primaryHex,
+      primaryHex: params.primaryHex ?? params.primaryColor ?? "#FAF9F5",
       primaryAlpha: params.primaryAlpha,
-      secondaryHex: params.secondaryHex,
+      secondaryHex: params.secondaryHex ?? params.secondaryColor,
       secondaryAlpha: params.secondaryAlpha,
     });
   }
@@ -288,8 +294,10 @@ export class CanvasGlGlyphPass {
   public flush(
     gl: WebGL2RenderingContext,
     params: {
-      pixelWidth: number;
-      pixelHeight: number;
+      pixelWidth?: number;
+      pixelHeight?: number;
+      viewportW?: number;
+      viewportH?: number;
       dpr: number;
       panX: number;
       panY: number;
@@ -309,15 +317,19 @@ export class CanvasGlGlyphPass {
 
     const count = this.instanceCount;
     this.instanceCount = 0;
+    const physW =
+      params.pixelWidth ?? Math.max(1, Math.floor((params.viewportW ?? 1) * params.dpr));
+    const physH =
+      params.pixelHeight ?? Math.max(1, Math.floor((params.viewportH ?? 1) * params.dpr));
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, sharedSdfStudioRenderer.getTargetFramebuffer());
-    gl.viewport(0, 0, params.pixelWidth, params.pixelHeight);
+    gl.viewport(0, 0, physW, physH);
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.FUNC_ADD);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
     gl.useProgram(this.handles.program);
-    gl.uniform2f(this.handles.u_viewport, params.pixelWidth, params.pixelHeight);
+    gl.uniform2f(this.handles.u_viewport, physW, physH);
     gl.uniform1f(this.handles.u_dpr, params.dpr);
     gl.uniform2f(this.handles.u_pan, params.panX, params.panY);
     gl.uniform1f(this.handles.u_zoom, params.zoom);

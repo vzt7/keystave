@@ -164,7 +164,18 @@ interface Backdrop2DGlProgram {
 }
 
 export function parseCssColorToRgb01(color: string): [number, number, number] {
+  const [r, g, b] = parseCssColorToRgba01(color, 1);
+  return [r, g, b];
+}
+
+export function parseCssColorToRgba01(
+  color: string,
+  alphaMultiplier = 1,
+): [number, number, number, number] {
   const trimmed = color.trim();
+  if (!trimmed || trimmed === "transparent") {
+    return [0, 0, 0, 0];
+  }
   if (trimmed.startsWith("#")) {
     const hex = trimmed.slice(1);
     if (hex.length === 3) {
@@ -172,25 +183,32 @@ export function parseCssColorToRgb01(color: string): [number, number, number] {
         parseInt(hex[0]! + hex[0]!, 16) / 255,
         parseInt(hex[1]! + hex[1]!, 16) / 255,
         parseInt(hex[2]! + hex[2]!, 16) / 255,
+        Math.max(0, Math.min(1, alphaMultiplier)),
       ];
     }
     if (hex.length >= 6) {
+      const aHex = hex.length >= 8 ? parseInt(hex.slice(6, 8), 16) / 255 : 1;
       return [
         parseInt(hex.slice(0, 2), 16) / 255,
         parseInt(hex.slice(2, 4), 16) / 255,
         parseInt(hex.slice(4, 6), 16) / 255,
+        Math.max(0, Math.min(1, aHex * alphaMultiplier)),
       ];
     }
   }
-  const rgbMatch = trimmed.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
-  if (rgbMatch) {
+  const rgbaMatch = trimmed.match(
+    /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i,
+  );
+  if (rgbaMatch) {
+    const intrinsicA = rgbaMatch[4] !== undefined ? Number(rgbaMatch[4]) : 1;
     return [
-      Math.max(0, Math.min(255, Number(rgbMatch[1]))) / 255,
-      Math.max(0, Math.min(255, Number(rgbMatch[2]))) / 255,
-      Math.max(0, Math.min(255, Number(rgbMatch[3]))) / 255,
+      Math.max(0, Math.min(255, Number(rgbaMatch[1]))) / 255,
+      Math.max(0, Math.min(255, Number(rgbaMatch[2]))) / 255,
+      Math.max(0, Math.min(255, Number(rgbaMatch[3]))) / 255,
+      Math.max(0, Math.min(1, intrinsicA * alphaMultiplier)),
     ];
   }
-  return [0.05, 0.05, 0.05];
+  return [0.05, 0.05, 0.05, Math.max(0, Math.min(1, alphaMultiplier))];
 }
 
 export class CanvasGlRuntime {

@@ -17,6 +17,9 @@ import { orderItemsByCanvasLayerRank } from "../drawOrder.ts";
 import { drawRoundedRect, truncateTextToWidth, wrapCjkTextCached } from "../drawPrimitives.ts";
 import { hexToRgba } from "../edgeStyling.ts";
 import { clampExpandedCardBoxInWorld, computeAdaptiveDetailCardScale } from "../expandedCard.ts";
+import { enqueueRestNodeCardGl2D, sharedCanvasCardPass2D } from "../gl/cardPass.ts";
+import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
+import { sharedCanvasGlyphPass } from "../gl/glyphPass.ts";
 import { type LodDetailAlphas, resolve2DCardLodTier, stepLodDetailAlphas } from "../lod.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import { lerpHexColor } from "../theme/themeColor.ts";
@@ -112,6 +115,23 @@ export function drawWorkflowNodeCards2D(
     },
   );
 
+  const glRuntime = getActiveCanvasGlRuntime();
+  const gl = glRuntime?.getGlContext() ?? null;
+  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  const flushGlCardBatch = () => {
+    if (!gl) return;
+    const flushParams = {
+      viewportW,
+      viewportH,
+      dpr,
+      panX: wb.panX,
+      panY: wb.panY,
+      zoom: wb.zoom,
+    };
+    sharedCanvasCardPass2D.flush(gl, flushParams);
+    sharedCanvasGlyphPass.flush(gl, flushParams);
+  };
+  let flushedBackgroundRestCards = false;
   let visibleNodeCount = 0;
   for (const [, item] of orderedWorkflowEntries) {
     const cleanId = item.cleanId;
@@ -195,11 +215,7 @@ export function drawWorkflowNodeCards2D(
     const cardLodAlphas: LodDetailAlphas = isHighlightedOrExpanding
       ? { tier: "full", reducedAlpha: 1, fullAlpha: 1 }
       : baseCardLodAlphas;
-
-    ctx.save();
-    // Smooth spotlight, counterfactual branch focus & temporal presence alpha transition
-    // Selected/focused nodes always render at 100% full opacity on the top z-layer
-    ctx.globalAlpha =
+    const baseAlpha =
       (isOtherDoc
         ? 0.28
         : isSelected
@@ -210,6 +226,63 @@ export function drawWorkflowNodeCards2D(
             )) *
       item.temporalPresence *
       item.branchFocus.alphaMultiplier;
+    const nodeDecorators =
+      cardLodAlphas.fullAlpha > 0.01 ? resolveNodeDecorators(item.node) : [];
+
+    // In WebGL2 mode, rest cards (`smoothExpand <= 0.01`) render via instanced SDF + glyph passes;
+    // expanding detail cards (`smoothExpand > 0.01`) draw on `#ks-canvas-overlay`.
+    if (gl && smoothExpand <= 0.01) {
+      const isForegroundCard =
+        isSelected || isHovered || isFocused || activelyDraggedNodeId === cleanId || item.inSpotlight;
+      if (isForegroundCard && !flushedBackgroundRestCards) {
+        flushGlCardBatch();
+        flushedBackgroundRestCards = true;
+      }
+      enqueueRestNodeCardGl2D(
+        gl,
+        ctx,
+        {
+          cleanId,
+          node: item.node,
+          effectiveStatus: item.effectiveStatus,
+          meta: item.meta,
+          inPortX: item.inPortX,
+          inPortY: item.inPortY,
+          outPortX: item.outPortX,
+          outPortY: item.outPortY,
+          nodeWeight: item.nodeWeight,
+          hoverLift: item.hoverLift,
+          emphMix: item.emphMix,
+          restCardW: item.restCardW,
+          restCardH: item.restCardH,
+          worldBoxX,
+          worldBoxY,
+          baseAlpha,
+          isOtherDoc,
+          isEmphasized,
+          accent,
+          groundHex,
+          cardFillHex: isEmphasized ? cardFill(cardRaisedHex) : cardFill(cardHex),
+          headerFillHex: headerFill,
+          cornerRadius: card.radius,
+          borderAlpha: card.borderAlpha,
+          ink: frame.theme.tokens,
+          pivotBranches,
+          decorators: nodeDecorators,
+          previewW: CARD_W - 22,
+          allowBadgeHits: item.isSelectable && cardLodAlphas.fullAlpha > 0.5,
+          whatIfHits: nextWhatIfChipHitBoxes,
+          lodAlphas: cardLodAlphas,
+        },
+        dpr,
+      );
+      continue;
+    }
+
+    ctx.save();
+    // Smooth spotlight, counterfactual branch focus & temporal presence alpha transition
+    // Selected/focused nodes always render at 100% full opacity on the top z-layer
+    ctx.globalAlpha = baseAlpha;
 
     // Left Input Port Handle (○) & Right Output Port Handle (●) anchored to workflow spline ports (full LOD tier)
     if (cardLodAlphas.fullAlpha > 0.01) {
@@ -293,8 +366,6 @@ export function drawWorkflowNodeCards2D(
     ctx.clip();
 
     // The compact rest card fades out as the card expands; the shared detail card fades in over it.
-    const nodeDecorators =
-      cardLodAlphas.fullAlpha > 0.01 ? resolveNodeDecorators(item.node) : [];
     const restAlpha = Math.max(0, 1 - smoothExpand * 2.4);
     if (restAlpha > 0.01) {
       ctx.save();
@@ -354,6 +425,7 @@ export function drawWorkflowNodeCards2D(
     ctx.restore();
     ctx.restore();
   }
+  flushGlCardBatch();
   wb.renderedNodeHitBoxes = nextHitBoxes;
   wb.renderedSourceChipHitBoxes = nextSourceChipHitBoxes;
   wb.renderedWhatIfChipHitBoxes = nextWhatIfChipHitBoxes;

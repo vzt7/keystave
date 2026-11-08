@@ -19,6 +19,7 @@ import {
   CANVAS_PASS_ORDER_3D,
   CanvasGlRuntime,
   getCanvasRendererMode,
+  initCanvasGlRuntime,
   parseCssColorToRgb01,
   runScheduledCanvasPasses,
   setCanvasRendererMode,
@@ -29,7 +30,9 @@ import {
   resolveEdgeSegmentTier,
   sharedCanvasEdgePass,
 } from "./gl/edgePass.ts";
+import { sharedCanvasCardPass2D } from "./gl/cardPass.ts";
 import { sharedCanvasGlyphPass } from "./gl/glyphPass.ts";
+import { sharedCanvasTerritoryPass2D } from "./gl/territoryPass2d.ts";
 import {
   buildTextAtlasKey,
   CanvasTextAtlas,
@@ -1609,6 +1612,195 @@ describe("RG8 Text Atlas shelf packing, LRU eviction & 48-block frame cap (T2.3)
     sharedCanvasGlyphPass.resetGlHandles();
   });
 });
+
+describe("Instanced 2D cards and territories (T2.4)", () => {
+  it("renders 2D territories and rest cards via WebGL2 instanced SDF boxes + glyphs while preserving hit boxes", () => {
+    resetSceneStaticCache();
+    resetLodAlphaState();
+    const nodes = [];
+    for (let i = 0; i < 12; i += 1) {
+      nodes.push({
+        node_id: `#n-${i}`,
+        branch_id: "main",
+        case_id: `c-${Math.floor(i / 6)}`,
+        track: "core",
+        layer: (i % 5) + 1,
+        node_type: "fact",
+        status: "active",
+        mesh_shape: "cube",
+        event_time: "2026-03-10",
+        recorded_at: "2026-03-10",
+        invalidated_at: null,
+        content: `Node ${i} preview text`,
+        line_number: i + 1,
+        pos_2d: { x: (i % 4) * 260, y: Math.floor(i / 4) * 140, z: 0 },
+        pos_2_5d: { x: (i % 4) * 260, y: Math.floor(i / 4) * 140, z: 0 },
+        pos_3d: { x: (i % 4) * 260, y: Math.floor(i / 4) * 140, z: 0 },
+      });
+    }
+    const snap = {
+      revisions: { scene: 2, files: 2, mutations: 1, config: 1, tray: 1 },
+      active_project_id: "proj-t24-test",
+      projects: [{ project_id: "proj-t24-test", name: "T24", mode: "decision_os", case_count: 2 }],
+      active_dimension: "2d" as const,
+      active_theme_id: "obsidian-studio",
+      active_branch_id: "main",
+      show_what_if_overlay: true,
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      active_file_path: "cases/c-0.md",
+      active_file_content: "# C0",
+      vault_files: [
+        { rel_path: "cases/c-0.md", id: "c-0", title: "Case 0", kind: "case" },
+        { rel_path: "cases/c-1.md", id: "c-1", title: "Case 1", kind: "case" },
+      ],
+      entity_names: [],
+      overview: {
+        total_cases: 2,
+        active_nodes: 12,
+        falsified_nodes: 0,
+        stale_nodes: 0,
+        total_edges: 0,
+        total_principles: 0,
+        branches: ["main"],
+        recent_mutations: [],
+      },
+      latest_frame: {
+        frame_time_micros: 100,
+        node_count: 12,
+        edge_count: 0,
+        active_visible_nodes_at_scrubber: 12,
+        restored_falsified_nodes_at_scrubber: 0,
+      },
+      scene: { nodes, edges: [] },
+    };
+    setHeadlessTestSnapshot(snap as never, { viewMode: "2d" });
+    wb.activeViewMode = "2d";
+    wb.activeLayoutAlgo = "chronological";
+    wb.panX = 200;
+    wb.panY = 180;
+    wb.zoom = 1.0;
+
+    const makeMock2D = () => {
+      let fills = 0;
+      const ctx = {
+        canvas: { width: 1280, height: 800 },
+        save() {},
+        restore() {},
+        scale() {},
+        translate() {},
+        transform() {},
+        setTransform() {},
+        beginPath() {},
+        closePath() {},
+        moveTo() {},
+        lineTo() {},
+        bezierCurveTo() {},
+        quadraticCurveTo() {},
+        arcTo() {},
+        arc() {},
+        rect() {},
+        clip() {},
+        fill() {
+          fills++;
+        },
+        stroke() {},
+        fillText() {},
+        strokeText() {},
+        measureText(t: string) {
+          return { width: t.length * 6 };
+        },
+        setLineDash() {},
+        clearRect() {},
+        fillRect() {},
+        strokeRect() {},
+        createLinearGradient() {
+          return { addColorStop() {} };
+        },
+        createRadialGradient() {
+          return { addColorStop() {} };
+        },
+        getFills: () => fills,
+      };
+      return ctx as unknown as CanvasRenderingContext2D & { getFills: () => number };
+    };
+
+    const frame = stepFrameTheme("obsidian-studio", 0.016);
+    const ctx2d = makeMock2D();
+    setCanvasRendererMode("canvas2d");
+    render2DWorkflowScene(ctx2d, frame, 1.0, null, 1280, 800, null);
+    assert.ok(ctx2d.getFills() > 0);
+    const expectedNodeHits = wb.renderedNodeHitBoxes.map((b) => ({
+      node_id: b.node_id,
+      wx: Math.round(b.wx),
+      wy: Math.round(b.wy),
+    }));
+    const expectedTerrHits = wb.renderedTerritoryHitBoxes.map((t) => ({
+      case_id: t.case_id,
+      wx: Math.round(t.wx),
+      wy: Math.round(t.wy),
+    }));
+    assert.ok(expectedNodeHits.length > 0);
+    assert.ok(expectedTerrHits.length > 0);
+
+    // Switch to WebGL2 mode and verify instanced passes execute and hit boxes match identically
+    let instancedCalls = 0;
+    let totalInstancedQuads = 0;
+    const mockGl = createMockWebGL2Context();
+    (mockGl as unknown as { bufferSubData: () => void }).bufferSubData = () => {};
+    (mockGl as unknown as { texSubImage2D: () => void }).texSubImage2D = () => {};
+    (mockGl as unknown as { pixelStorei: () => void }).pixelStorei = () => {};
+    (mockGl as unknown as { getError: () => number }).getError = () => 0;
+    mockGl.drawArraysInstanced = ((
+      _mode: number,
+      _first: number,
+      _count: number,
+      primCount: number,
+    ) => {
+      instancedCalls++;
+      totalInstancedQuads += primCount;
+    }) as typeof mockGl.drawArraysInstanced;
+
+    const mainCanvas = {
+      width: 1280,
+      height: 800,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      getContext: (type: string) => (type === "webgl2" ? mockGl : null),
+    } as unknown as HTMLCanvasElement;
+    setCanvasRendererMode("gl");
+    const runtime = initCanvasGlRuntime(mainCanvas, null);
+    try {
+      const overlayCtx = makeMock2D();
+      render2DWorkflowScene(overlayCtx, frame, 1.0, null, 1280, 800, null);
+      assert.ok(instancedCalls >= 3, `expected >= 3 instanced draws, got ${instancedCalls}`);
+      assert.ok(totalInstancedQuads >= 20, `expected >= 20 instanced quads, got ${totalInstancedQuads}`);
+      // Overlay Canvas 2D should not draw any rounded rects for rest cards or territories in GL mode
+      assert.equal(overlayCtx.getFills(), 0);
+
+      const glNodeHits = wb.renderedNodeHitBoxes.map((b) => ({
+        node_id: b.node_id,
+        wx: Math.round(b.wx),
+        wy: Math.round(b.wy),
+      }));
+      const glTerrHits = wb.renderedTerritoryHitBoxes.map((t) => ({
+        case_id: t.case_id,
+        wx: Math.round(t.wx),
+        wy: Math.round(t.wy),
+      }));
+      assert.deepEqual(glNodeHits, expectedNodeHits);
+      assert.deepEqual(glTerrHits, expectedTerrHits);
+    } finally {
+      runtime.setRequestedMode("canvas2d");
+      sharedCanvasCardPass2D.resetGlHandles();
+      sharedCanvasTerritoryPass2D.resetGlHandles();
+      sharedCanvasGlyphPass.resetGlHandles();
+      sharedCanvasEdgePass.resetGlHandles();
+      setCanvasRendererMode("canvas2d");
+    }
+  });
+});
+
 
 
 

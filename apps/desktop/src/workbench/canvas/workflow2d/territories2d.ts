@@ -13,6 +13,8 @@ import type {
 } from "../canvasTypes.ts";
 import { drawRoundedRect, lerpHexColor, truncateTextToWidth } from "../drawPrimitives.ts";
 import { hexToRgba } from "../edgeStyling.ts";
+import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
+import { enqueueTerritoryGl2D, flushTerritoryPass2D } from "../gl/territoryPass2d.ts";
 import { resolveTerritoryCaptionLodTier, stepLodDetailAlphas } from "../lod.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import { computeVisibleWorldRect2D, isBoxVisible } from "../viewCulling.ts";
@@ -50,6 +52,10 @@ export function drawWorkflowTerritories2D(
   );
 
   // 1. Render 2D Document Territory Ranges (Item 3: Faded by default, Highlighted on Focus, Zero Header Overflow)
+  const glRuntime = getActiveCanvasGlRuntime();
+  const gl = glRuntime?.getGlContext() ?? null;
+  const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+  const accentHex = frame.blend("accent.primary");
   const nextTerritoryBoxes: WorldTerritoryHitBox[] = [];
   const nextWhatIfChipHitBoxes: WorldWhatIfChipHitBox[] = [];
   const nextPluginChipHitBoxes: WorldPluginChipHitBox[] = [];
@@ -119,26 +125,8 @@ export function drawWorkflowTerritories2D(
       });
     }
 
-    ctx.save();
-    ctx.globalAlpha = bnd.nodeCount > 0 ? 1.0 : bnd.maxNodePresence;
-    // Clip to territory rounded rect so nothing ever bleeds outside the doc range
-    drawRoundedRect(ctx, gx, gy, gw, gh, 10);
-    ctx.fillStyle = isOtherDoc
-      ? "rgba(12, 13, 18, 0.07)"
-      : hexToRgba(cardHex, 0.12 + focusAlpha * 0.28);
-    ctx.fill();
-
+    const baseAlpha = bnd.nodeCount > 0 ? 1.0 : bnd.maxNodePresence;
     const isPrinciple = bnd.info.kind === "principle";
-    ctx.strokeStyle = isOtherDoc
-      ? "rgba(148, 163, 184, 0.032)"
-      : isPrinciple
-        ? hexToRgba(tierHex, 0.07 + focusAlpha * 0.26)
-        : `rgba(255, 255, 255, ${(0.038 + focusAlpha * 0.14).toFixed(3)})`;
-    ctx.lineWidth = isOtherDoc ? 1 : 1 + focusAlpha * 0.4;
-    ctx.stroke();
-    ctx.clip();
-
-    // Top Info Bar inside 2D Doc Territory (strictly clipped & dynamically truncated -> zero overflow!)
     const hdrX = gx + 8;
     const hdrY = gy + 8;
     const hdrW = Math.max(80, gw - 16);
@@ -150,6 +138,143 @@ export function drawWorkflowTerritories2D(
         ? { tier: "full" as const, reducedAlpha: 1, fullAlpha: 1 }
         : baseTerrLodAlphas;
 
+    if (gl) {
+      const lanesForTerr = territoryWhatIfLanes.get(tid);
+      let timeBands: ReturnType<typeof computeTerritoryChronologicalTimeBands> = [];
+      let bandTopY = hdrY + hdrH + 4;
+      let bandBottomY = gy + gh - 8;
+      if (
+        terrLod.fullAlpha > 0.01 &&
+        wb.activeLayoutAlgo === "chronological" &&
+        !isPrinciple &&
+        bnd.nodeCount > 0
+      ) {
+        const terrMainNodes: Array<{
+          node: WorkflowScene2D["mappedNodes"][number]["n"];
+          wx: number;
+          wy: number;
+        }> = [];
+        for (let i = 0; i < scene.mappedNodes.length; i++) {
+          const m = scene.mappedNodes[i];
+          if (m.territoryKey !== tid || (m.n.branch_id && m.n.branch_id !== "main")) continue;
+          const coord = scene.placedNodesByMappedIdx[i];
+          if (coord) {
+            terrMainNodes.push({ node: m.n, wx: coord.nodeWx, wy: coord.nodeWy });
+          }
+        }
+        timeBands = computeTerritoryChronologicalTimeBands(
+          terrMainNodes,
+          { minX: gx, maxX: gx + gw },
+          "2d",
+          t("timeline.undated"),
+        );
+        if (timeBands.length > 0) {
+          let minSwimlaneY = Number.POSITIVE_INFINITY;
+          if (lanesForTerr && lanesForTerr.size > 0) {
+            for (const laneBnd of lanesForTerr.values()) {
+              if (Number.isFinite(laneBnd.minY)) {
+                minSwimlaneY = Math.min(minSwimlaneY, laneBnd.minY - 42);
+              }
+            }
+          }
+          bandBottomY = Math.max(
+            bandTopY + 56,
+            Math.min(gy + gh - 8, Number.isFinite(minSwimlaneY) ? minSwimlaneY : gy + gh - 8),
+          );
+        }
+      }
+
+      const swimlanes: Parameters<typeof enqueueTerritoryGl2D>[2]["swimlanes"] = [];
+      if (lanesForTerr && lanesForTerr.size > 0) {
+        for (const [branchId, laneBnd] of lanesForTerr.entries()) {
+          if (!Number.isFinite(laneBnd.minX)) continue;
+          const wiToken = getWhatIfBranchVisualToken(branchId);
+          const wiDetail = whatIfDetailsByBranch.get(branchId);
+          const laneHeaderKey = `whatif-lane-2d::${tid}::${branchId}`;
+          const isLaneHovered =
+            wb.hoveredWhatIfBranchId === branchId ||
+            wb.hoveredSwimlaneHeaderKey === laneHeaderKey ||
+            wb.hoveredWhatIfChipKey === laneHeaderKey ||
+            wb.activelyDraggedSwimlaneKey === laneHeaderKey;
+          const laneFocusProfile = computeNodeBranchFocusProfile("", branchId, branchFocusCtx);
+          const lx = Math.max(gx + 8, laneBnd.minX - 14);
+          const ly = Math.max(gy + 40, laneBnd.minY - 38);
+          const lw = Math.min(gx + gw - 8 - lx, Math.max(236, laneBnd.maxX - laneBnd.minX + 28));
+          const lh = Math.min(gy + gh - 8 - ly, Math.max(124, laneBnd.maxY - laneBnd.minY + 50));
+          swimlanes.push({
+            branchId,
+            laneHeaderKey,
+            lx,
+            ly,
+            lw,
+            lh,
+            count: laneBnd.count,
+            isLaneHovered,
+            alphaMultiplier: laneFocusProfile.alphaMultiplier,
+            wiToken,
+            wiTitle: wiDetail?.title,
+            pivotNodeId: wiDetail?.pivot_node_id,
+            isSelectable: scopeInfo.isSelectable,
+          });
+        }
+      }
+
+      enqueueTerritoryGl2D(
+        gl,
+        ctx,
+        {
+          tid,
+          gx,
+          gy,
+          gw,
+          gh,
+          baseAlpha,
+          focusAlpha,
+          isOtherDoc,
+          isPrinciple,
+          isHeaderActive,
+          cardHex,
+          cardRaisedHex,
+          tierHex,
+          accentHex,
+          tokens,
+          info: bnd.info,
+          nodeCount: bnd.nodeCount,
+          terrLod,
+          lastTerritoryHitBox:
+            bnd.nodeCount > 0 && nextTerritoryBoxes.length > 0
+              ? nextTerritoryBoxes[nextTerritoryBoxes.length - 1]!
+              : null,
+          timeBands,
+          bandTopY,
+          bandBottomY,
+          swimlanes,
+          nextSwimlaneHeaderHitBoxes,
+        },
+        dpr,
+      );
+      continue;
+    }
+
+    ctx.save();
+    ctx.globalAlpha = baseAlpha;
+    // Clip to territory rounded rect so nothing ever bleeds outside the doc range
+    drawRoundedRect(ctx, gx, gy, gw, gh, 10);
+    ctx.fillStyle = isOtherDoc
+      ? "rgba(12, 13, 18, 0.07)"
+      : hexToRgba(cardHex, 0.12 + focusAlpha * 0.28);
+    ctx.fill();
+
+    ctx.strokeStyle = isOtherDoc
+      ? "rgba(148, 163, 184, 0.032)"
+      : isPrinciple
+        ? hexToRgba(tierHex, 0.07 + focusAlpha * 0.26)
+        : `rgba(255, 255, 255, ${(0.038 + focusAlpha * 0.14).toFixed(3)})`;
+    ctx.lineWidth = isOtherDoc ? 1 : 1 + focusAlpha * 0.4;
+    ctx.stroke();
+    ctx.clip();
+
+    // Top Info Bar inside 2D Doc Territory (strictly clipped & dynamically truncated -> zero overflow!)
     ctx.fillStyle = isOtherDoc
       ? "rgba(18, 19, 25, 0.12)"
       : isHeaderActive
@@ -256,7 +381,6 @@ export function drawWorkflowTerritories2D(
           bandTopY + 56,
           Math.min(gy + gh - 8, Number.isFinite(minSwimlaneY) ? minSwimlaneY : gy + gh - 8),
         );
-        const accentHex = frame.blend("accent.primary");
 
         ctx.save();
         ctx.globalAlpha = isOtherDoc ? 0.22 : 0.62 + focusAlpha * 0.34;
@@ -439,6 +563,16 @@ export function drawWorkflowTerritories2D(
     }
 
     ctx.restore();
+  }
+  if (gl) {
+    flushTerritoryPass2D(gl, {
+      viewportW,
+      viewportH,
+      dpr,
+      panX: wb.panX,
+      panY: wb.panY,
+      zoom: wb.zoom,
+    });
   }
   wb.renderedTerritoryHitBoxes = nextTerritoryBoxes;
   return { nextPluginChipHitBoxes, nextSwimlaneHeaderHitBoxes, nextWhatIfChipHitBoxes };

@@ -24,6 +24,8 @@ import {
   sampleEdgeParticleWeightAtT,
 } from "../edgeStyling.ts";
 import { resolveEdgeLodTier } from "../lod.ts";
+import { type GlEdgeInstanceInput, sharedCanvasEdgePass } from "../gl/edgePass.ts";
+import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
 import { sculptureObstacleBounds3D, UniformSpatialGrid } from "../spatialGrid.ts";
 import type { SandboxGpuPass3D } from "./gpuScene3d.ts";
 import type { EdgeStaticMeta } from "../sceneStatic.ts";
@@ -36,6 +38,7 @@ const reusableLocalObstacles3d: SculptureObstacle3D[] = [];
 const reusableSceneSculptureObstacles3D: SculptureObstacle3D[] = [];
 let lastSceneStatic3d: SandboxScene3D["sceneStatic"] | null = null;
 let lastGeometryDigest3d = 0;
+const reusableGlEdges3d: GlEdgeInstanceInput[] = [];
 
 
 /** Draws the dashed counterfactual plinth rings under `what-if/*` sculptures. */
@@ -501,6 +504,174 @@ export function drawSandboxEdges3D(
   edgeRoutes: SandboxEdgeRoutes3D,
 ) {
   const { preparedEdges3d } = edgeRoutes;
+  const glRuntime = getActiveCanvasGlRuntime();
+  const gl = glRuntime?.getGlContext() ?? null;
+  if (gl) {
+    reusableGlEdges3d.length = 0;
+    const { edgeStyle } = frame;
+    const mainlineAccentHex = frame.blend("accent.primary");
+    for (let i = 0; i < preparedEdges3d.length; i++) {
+      const item = preparedEdges3d[i]!;
+      const {
+        edgeIdx,
+        e,
+        s,
+        tNode,
+        isEdgeOutsideActiveFile,
+        isNeg,
+        isWhatIf,
+        wiEdgeToken,
+        isCrossDoc,
+        edgeSalience,
+        edgeProfile,
+        isEdgeHighlighted,
+        roofSpline,
+      } = item;
+      const { smoothHighlight, smoothParticle, edgeTemporalPresence, fadeProfile } = edgeProfile;
+      const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
+      const edgeColors = resolveEdgeEndpointColors({
+        mainlineAccentHex,
+        isDimmed: isEdgeOutsideActiveFile,
+        isNeg,
+        isWhatIf,
+        branchId: e.branch_id,
+        sourceAccentHex: s.smoothAccent,
+        targetAccentHex: tNode.smoothAccent,
+      });
+
+      const startX = s.roofX;
+      const startY = s.roofY;
+      const endX = tNode.roofX;
+      const endY = tNode.roofY;
+
+      const hasRibbon =
+        edgeLodTier === "full" &&
+        edgeStyle.ribbonWidth > 0.05 &&
+        !isNeg &&
+        !wiEdgeToken &&
+        edgeTemporalPresence > 0.05;
+      const hasAura = edgeLodTier === "full";
+      const coreWidth =
+        (1.1 + edgeSalience.widthBoost3d + smoothHighlight * 0.9 + (isCrossDoc ? 0.25 : 0)) *
+        edgeStyle.coreWidth;
+
+      let dashPeriod = 0;
+      let dashDuty = 0;
+      let dashPhase = 0;
+      if (isNeg) {
+        dashPeriod = 10.0;
+        dashDuty = 6.0 / 10.0;
+        dashPhase = animTick * 22;
+      } else if (wiEdgeToken) {
+        const d0 = wiEdgeToken.edgeDashPattern[0] ?? 6;
+        const d1 = wiEdgeToken.edgeDashPattern[1] ?? 4;
+        dashPeriod = Math.max(1, d0 + d1);
+        dashDuty = d0 / dashPeriod;
+        dashPhase = animTick * 18;
+      }
+
+      const allowParticles =
+        edgeLodTier !== "minimal" && (edgeLodTier === "full" || isEdgeHighlighted);
+      const hasHighlightExtras =
+        edgeLodTier !== "minimal" && smoothHighlight > 0.2 && edgeTemporalPresence > 0.1;
+
+      reusableGlEdges3d.push({
+        sx: startX,
+        sy: startY,
+        c1x: roofSpline.c1x,
+        c1y: roofSpline.c1y,
+        c2x: roofSpline.c2x,
+        c2y: roofSpline.c2y,
+        tx: endX,
+        ty: endY,
+        colors: edgeColors,
+        fadeProfile,
+        coreWidth,
+        coreAlphaScale: edgeLodTier === "minimal" ? 0.82 : 1.0,
+        auraWidth: hasAura
+          ? 2.3 + edgeSalience.widthBoost3d * 1.6 + smoothHighlight * 2.5 + (isCrossDoc ? 0.6 : 0)
+          : 0,
+        auraAlpha: hasAura ? 0.18 + smoothHighlight * 0.1 : 0,
+        ribbonWidth: hasRibbon ? edgeStyle.ribbonWidth + edgeSalience.widthBoost3d * 2 : 0,
+        ribbonAlpha: hasRibbon ? edgeStyle.ribbonAlpha * (1 + smoothHighlight * 0.6) : 0,
+        dashPeriod,
+        dashDuty,
+        dashPhase,
+        smoothHighlight,
+        smoothParticle,
+        edgeTemporalPresence,
+        allowParticles,
+        particleStyle: edgeStyle.particle,
+        particleTintHex: wiEdgeToken ? wiEdgeToken.textHex : undefined,
+        phaseOffset: edgeIdx * 0.19,
+        showChevron: hasHighlightExtras,
+        chevronLen: 3.8 + smoothHighlight * 1.5,
+        chevronStrokeWidth: 1.1 + smoothHighlight * 0.45,
+        showForkOriginRing: Boolean(
+          edgeLodTier !== "minimal" &&
+            wiEdgeToken &&
+            s.node.branch_id === "main" &&
+            edgeTemporalPresence > 0.15,
+        ),
+        forkRingRadius: 5.8,
+        show3dTerminals: hasHighlightExtras,
+        terminalRadius: 1.6 + smoothHighlight * 0.75,
+      });
+
+      if (hasHighlightExtras && smoothHighlight > 0.56) {
+        const mid = evalCubicBezier(
+          startX,
+          startY,
+          roofSpline.c1x,
+          roofSpline.c1y,
+          roofSpline.c2x,
+          roofSpline.c2y,
+          endX,
+          endY,
+          0.5,
+        );
+        const relLabel = isNeg
+          ? `! ${e.relation}`
+          : wiEdgeToken
+            ? `⑂ ${e.relation}`
+            : e.relation;
+        const midWeight =
+          fadeProfile.fadesTowardSource || fadeProfile.fadesTowardTarget ? 0.72 : 1.0;
+        ctx.save();
+        ctx.globalAlpha =
+          Math.min(0.95, (smoothHighlight - 0.56) * 2.2) * edgeTemporalPresence * midWeight;
+        ctx.font = `600 8.5px "JetBrains Mono", "SF Mono", monospace`;
+        const tw = ctx.measureText(relLabel).width + 10;
+        ctx.fillStyle = "rgba(10, 14, 26, 0.90)";
+        ctx.strokeStyle = edgeColors.midHex;
+        ctx.lineWidth = 0.95;
+        drawRoundedRect(ctx, mid.x - tw * 0.5, mid.y - 7, tw, 14, 4);
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = isNeg ? "#FDA4AF" : wiEdgeToken ? wiEdgeToken.textHex : "#F1F5F9";
+        ctx.fillText(relLabel, mid.x - tw * 0.5 + 5, mid.y + 2.8);
+        ctx.restore();
+      }
+    }
+
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    if (
+      sharedCanvasEdgePass.renderEdges(gl, {
+        mode: "3d",
+        pixelWidth: glRuntime!.mainCanvas.width || 1280,
+        pixelHeight: glRuntime!.mainCanvas.height || 800,
+        dpr,
+        panX: wb.panX,
+        panY: wb.panY,
+        zoom: wb.zoom,
+        animTick,
+        edges: reusableGlEdges3d,
+      })
+    ) {
+      return;
+    }
+  }
+
   for (const item of preparedEdges3d) {
     const {
       edgeIdx,

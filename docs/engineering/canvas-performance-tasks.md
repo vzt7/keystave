@@ -125,7 +125,7 @@ Estimates are for one person. "→" lists tasks that must land first.
 - **Acceptance**: with the switch on `gl`, 3D base passes look the same as P1; `webglcontextlost` falls back to `canvas2d`.
 - **Estimate**: 3 days
 
-### T2.2 Instanced edges, particles and chevrons → T2.1, T1.4
+### T2.2 Instanced edges, particles and chevrons → T2.1, T1.4 — done
 - **Files**: new `workbench/canvas/gl/edgePass.ts`, `gl/shaders/edge.*.glsl.ts`; `edges2d.ts` / `edges3d.ts` keep only routing and instance data.
 - **Content**: spec §5.7 instance layout, three segment tiers, aura and core in one pass, fade parameters, what-if dashes, particle phase ([PIT-26](pitfalls-playbook.md)), chevron at `t = 0.82`.
 - **Acceptance**: 2D / 3D edge screenshots against P1 at SSIM ≥ 0.98; `edges` time on `stress-10k` < 1.5ms.

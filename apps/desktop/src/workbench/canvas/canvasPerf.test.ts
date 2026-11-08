@@ -23,6 +23,13 @@ import {
   runScheduledCanvasPasses,
   setCanvasRendererMode,
 } from "./gl/glContext.ts";
+import {
+  encodeCometSpriteExtra,
+  evaluateGpuCometParticlePhase,
+  resolveEdgeSegmentTier,
+  sharedCanvasEdgePass,
+} from "./gl/edgePass.ts";
+import { edgeParticlePhaseAt } from "./edgeStyling.ts";
 import { orderItemsByCanvasLayerRank } from "./drawOrder.ts";
 import {
   computeEdgeRouteSignature3D,
@@ -1293,6 +1300,141 @@ describe("Single WebGL2 context, #ks-canvas-overlay & webglcontextlost fallback 
     assert.deepEqual(parseCssColorToRgb01("#ff0080"), [1, 0, 128 / 255]);
   });
 });
+
+describe("Instanced edges, comet particles & chevrons (T2.2)", () => {
+  it("buckets edges into 8 / 16 / 32 segment tiers and matches CPU edgeParticlePhaseAt (PIT-26)", () => {
+    assert.equal(resolveEdgeSegmentTier(45), 8);
+    assert.equal(resolveEdgeSegmentTier(119.9), 8);
+    assert.equal(resolveEdgeSegmentTier(120), 16);
+    assert.equal(resolveEdgeSegmentTier(359.9), 16);
+    assert.equal(resolveEdgeSegmentTier(360), 32);
+    assert.equal(resolveEdgeSegmentTier(900), 32);
+
+    for (const tick of [0, 0.42, 1.85, 12.7, 99.13]) {
+      for (const offset of [0, 0.19, 0.57, 1.33]) {
+        const cpuPhase = edgeParticlePhaseAt(tick, offset);
+        const gpuPhase0 = evaluateGpuCometParticlePhase(tick, offset, 0);
+        assert.ok(Math.abs(cpuPhase - gpuPhase0) < 1e-9);
+        const gpuPhase1 = evaluateGpuCometParticlePhase(tick, offset, 1);
+        const expected1 = (cpuPhase - 0.026 + 1.0) % 1.0;
+        assert.ok(Math.abs(gpuPhase1 - expected1) < 1e-9);
+      }
+    }
+
+    const extra = encodeCometSpriteExtra(2, 0.75, true);
+    assert.equal(extra % 4, 2);
+  });
+
+  it("renders instanced Bezier strips, comet particles, chevrons, and fork rings via WebGL2", () => {
+    const mockGl = createMockWebGL2Context();
+    let instancedDraws = 0;
+    mockGl.drawArraysInstanced = (() => {
+      instancedDraws++;
+    }) as typeof mockGl.drawArraysInstanced;
+
+    const ok = sharedCanvasEdgePass.renderEdges(mockGl, {
+      mode: "3d",
+      pixelWidth: 1280,
+      pixelHeight: 800,
+      dpr: 1,
+      panX: 0,
+      panY: 0,
+      zoom: 1,
+      animTick: 2.5,
+      edges: [
+        {
+          sx: 0,
+          sy: 0,
+          c1x: 20,
+          c1y: -10,
+          c2x: 60,
+          c2y: -10,
+          tx: 80,
+          ty: 0,
+          colors: { startHex: "#10B981", midHex: "#10B981", endHex: "#38BDF8" },
+          fadeProfile: {
+            startAlpha: 0.9,
+            midAlpha: 0.85,
+            endAlpha: 0.8,
+            sourceParticleWeight: 1,
+            targetParticleWeight: 1,
+            fadesTowardSource: false,
+            fadesTowardTarget: false,
+          },
+          coreWidth: 1.8,
+          coreAlphaScale: 1.0,
+          auraWidth: 4.2,
+          auraAlpha: 0.24,
+          ribbonWidth: 6.0,
+          ribbonAlpha: 0.12,
+          dashPeriod: 0,
+          dashDuty: 0,
+          dashPhase: 0,
+          smoothHighlight: 0.85,
+          smoothParticle: 0.9,
+          edgeTemporalPresence: 1.0,
+          allowParticles: true,
+          particleStyle: "comet",
+          phaseOffset: 0.19,
+          showChevron: true,
+          chevronLen: 5.0,
+          chevronStrokeWidth: 1.4,
+          showForkOriginRing: true,
+          forkRingRadius: 5.8,
+          show3dTerminals: true,
+          terminalRadius: 2.2,
+        },
+        {
+          sx: 0,
+          sy: 0,
+          c1x: 150,
+          c1y: -60,
+          c2x: 350,
+          c2y: -60,
+          tx: 500,
+          ty: 0,
+          colors: { startHex: "#F43F5E", midHex: "#F43F5E", endHex: "#F43F5E" },
+          fadeProfile: {
+            startAlpha: 0.7,
+            midAlpha: 0.7,
+            endAlpha: 0.7,
+            sourceParticleWeight: 1,
+            targetParticleWeight: 0.5,
+            fadesTowardSource: false,
+            fadesTowardTarget: true,
+          },
+          coreWidth: 1.5,
+          coreAlphaScale: 1.0,
+          auraWidth: 0,
+          auraAlpha: 0,
+          ribbonWidth: 0,
+          ribbonAlpha: 0,
+          dashPeriod: 10,
+          dashDuty: 0.6,
+          dashPhase: 12,
+          smoothHighlight: 0.4,
+          smoothParticle: 0.6,
+          edgeTemporalPresence: 1.0,
+          allowParticles: true,
+          particleStyle: "packet",
+          phaseOffset: 0.38,
+          showChevron: false,
+          chevronLen: 0,
+          chevronStrokeWidth: 0,
+          showForkOriginRing: false,
+          forkRingRadius: 0,
+          show3dTerminals: false,
+          terminalRadius: 0,
+        },
+      ],
+    });
+    assert.equal(ok, true);
+    // Tier 8 strip + Tier 32 strip + 1 sprite batch = 3 instanced draw calls total!
+    assert.equal(instancedDraws, 3);
+    sharedCanvasEdgePass.resetGlHandles();
+  });
+});
+
 
 
 

@@ -8153,5 +8153,24 @@ test("index.html and canvas-stage.css declare #ks-canvas-overlay with pointer-ev
   assert.match(canvasStageCss, /#ks-canvas-overlay[\s\S]*?pointer-events:\s*none/);
 });
 
+test("edge shaders and edgePass keep particle speed independent of highlight (PIT-26, T2.2)", () => {
+  const edgeVertSrc = readFileSync(
+    new URL("./workbench/canvas/gl/shaders/edge.vert.glsl.ts", import.meta.url),
+    "utf8",
+  );
+  const edgePassSrc = readFileSync(
+    new URL("./workbench/canvas/gl/edgePass.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(edgeVertSrc, /fract\(u_time \* PARTICLE_SPEED \+ a_spriteParams\.y\)/);
+  assert.doesNotMatch(
+    edgeVertSrc,
+    /u_time\s*\*[^;]*highlight/i,
+    "particle phase in vertex shader must not multiply u_time by highlight",
+  );
+  assert.match(edgePassSrc, /0\.82/);
+});
+
+
 
 

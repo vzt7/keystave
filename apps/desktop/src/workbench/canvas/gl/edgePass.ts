@@ -1,0 +1,726 @@
+// WebGL2 instanced edge strip and particle / chevron / ring sprite pass (T2.2).
+import { nextPowerOfTwoCapacity, sharedSdfStudioRenderer } from "../../../sdfStudioRenderer.ts";
+import {
+  EDGE_PARTICLE_SPEED,
+  type EdgeEndpointColorPair,
+  type EdgeEndpointFadeProfile,
+  edgeParticlePhaseAt,
+  packetEdgeColors,
+  sampleEdgeFadeAlphaAtT,
+} from "../edgeStyling.ts";
+import { parseCssColorToRgb01, registerGlContextLifecycleListener } from "./glContext.ts";
+import {
+  EDGE_SPRITE_FRAGMENT_SHADER,
+  EDGE_STRIP_FRAGMENT_SHADER,
+} from "./shaders/edge.frag.glsl.ts";
+import {
+  EDGE_SPRITE_VERTEX_SHADER,
+  EDGE_STRIP_VERTEX_SHADER,
+} from "./shaders/edge.vert.glsl.ts";
+
+export type EdgeSegmentTier = 8 | 16 | 32;
+
+/**
+ * Selects the cubic Bezier tessellation tier (8 / 16 / 32 segments) from the edge's approximate
+ * screen-space length (`px`).
+ */
+export function resolveEdgeSegmentTier(screenLengthPx: number): EdgeSegmentTier {
+  if (screenLengthPx < 120) return 8;
+  if (screenLengthPx < 360) return 16;
+  return 32;
+}
+
+/**
+ * Evaluates the exact GPU vertex-shader comet particle phase (`t` in `[0, 1)`), matching
+ * `edgeParticlePhaseAt(animTick, phaseOffset)` on the CPU (PIT-26).
+ */
+export function evaluateGpuCometParticlePhase(
+  animTick: number,
+  phaseOffset = 0,
+  trailIdx = 0,
+): number {
+  const headPhase = edgeParticlePhaseAt(animTick, phaseOffset);
+  const trailOff = trailIdx * 0.026;
+  const p = (headPhase - trailOff) % 1.0;
+  return p < 0 ? p + 1.0 : p;
+}
+
+export function encodeCometSpriteExtra(
+  trailIdx: number,
+  targetParticleWeight: number,
+  is3dMode: boolean,
+): number {
+  const clampedTrail = Math.max(0, Math.min(3, Math.round(trailIdx)));
+  const quantizedTargetW = Math.max(0, Math.min(100, Math.round(targetParticleWeight * 100)));
+  const modeBit = is3dMode ? 128 : 0;
+  return clampedTrail + 4 * (quantizedTargetW + modeBit);
+}
+
+export interface GlEdgeInstanceInput {
+  sx: number;
+  sy: number;
+  c1x: number;
+  c1y: number;
+  c2x: number;
+  c2y: number;
+  tx: number;
+  ty: number;
+  colors: EdgeEndpointColorPair;
+  fadeProfile: EdgeEndpointFadeProfile;
+  coreWidth: number;
+  coreAlphaScale: number;
+  auraWidth: number;
+  auraAlpha: number;
+  ribbonWidth: number;
+  ribbonAlpha: number;
+  dashPeriod: number;
+  dashDuty: number;
+  dashPhase: number;
+  smoothHighlight: number;
+  smoothParticle: number;
+  edgeTemporalPresence: number;
+  allowParticles: boolean;
+  particleStyle: "comet" | "packet" | "none";
+  particleTintHex?: string;
+  phaseOffset: number;
+  showChevron: boolean;
+  chevronLen: number;
+  chevronStrokeWidth: number;
+  showForkOriginRing: boolean;
+  forkRingRadius: number;
+  show3dTerminals: boolean;
+  terminalRadius: number;
+}
+
+const STRIP_FLOATS_PER_INSTANCE = 28;
+const SPRITE_FLOATS_PER_INSTANCE = 20;
+
+interface EdgeStripProgramHandles {
+  program: WebGLProgram;
+  vaoByTier: Record<EdgeSegmentTier, WebGLVertexArrayObject>;
+  instanceBufferByTier: Record<EdgeSegmentTier, WebGLBuffer>;
+  u_viewport: WebGLUniformLocation | null;
+  u_dpr: WebGLUniformLocation | null;
+  u_pan: WebGLUniformLocation | null;
+  u_zoom: WebGLUniformLocation | null;
+}
+
+interface EdgeSpriteProgramHandles {
+  program: WebGLProgram;
+  vao: WebGLVertexArrayObject;
+  instanceBuffer: WebGLBuffer;
+  u_viewport: WebGLUniformLocation | null;
+  u_dpr: WebGLUniformLocation | null;
+  u_pan: WebGLUniformLocation | null;
+  u_zoom: WebGLUniformLocation | null;
+  u_time: WebGLUniformLocation | null;
+}
+
+function buildStripVertices(segments: EdgeSegmentTier): Float32Array {
+  // Triangle strip with (segments + 1) * 2 vertices -> 6 * segments triangles (TRIANGLES)
+  const out = new Float32Array(segments * 6 * 2);
+  let ptr = 0;
+  for (let i = 0; i < segments; i++) {
+    const t0 = i / segments;
+    const t1 = (i + 1) / segments;
+    // Triangle 1: (t0, -1), (t0, +1), (t1, -1)
+    out[ptr++] = t0;
+    out[ptr++] = -1;
+    out[ptr++] = t0;
+    out[ptr++] = 1;
+    out[ptr++] = t1;
+    out[ptr++] = -1;
+    // Triangle 2: (t1, -1), (t0, +1), (t1, +1)
+    out[ptr++] = t1;
+    out[ptr++] = -1;
+    out[ptr++] = t0;
+    out[ptr++] = 1;
+    out[ptr++] = t1;
+    out[ptr++] = 1;
+  }
+  return out;
+}
+
+export class CanvasGlEdgePass {
+  private boundGl: WebGL2RenderingContext | null = null;
+  private stripHandles: EdgeStripProgramHandles | null = null;
+  private spriteHandles: EdgeSpriteProgramHandles | null = null;
+
+  private stripCapByTier: Record<EdgeSegmentTier, number> = { 8: 256, 16: 256, 32: 128 };
+  private stripDataByTier: Record<EdgeSegmentTier, Float32Array> = {
+    8: new Float32Array(256 * STRIP_FLOATS_PER_INSTANCE),
+    16: new Float32Array(256 * STRIP_FLOATS_PER_INSTANCE),
+    32: new Float32Array(128 * STRIP_FLOATS_PER_INSTANCE),
+  };
+  private stripCountByTier: Record<EdgeSegmentTier, number> = { 8: 0, 16: 0, 32: 0 };
+
+  private spriteCapacity = 512;
+  private spriteData = new Float32Array(512 * SPRITE_FLOATS_PER_INSTANCE);
+  private spriteCount = 0;
+
+  public constructor() {
+    registerGlContextLifecycleListener({
+      onLost: () => this.resetGlHandles(),
+    });
+  }
+
+  public resetGlHandles(): void {
+    this.boundGl = null;
+    this.stripHandles = null;
+    this.spriteHandles = null;
+  }
+
+  private compileProgram(
+    gl: WebGL2RenderingContext,
+    vsSource: string,
+    fsSource: string,
+  ): WebGLProgram | null {
+    const compile = (type: number, src: string): WebGLShader | null => {
+      const sh = gl.createShader(type);
+      if (!sh) return null;
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        gl.deleteShader(sh);
+        return null;
+      }
+      return sh;
+    };
+    const vs = compile(gl.VERTEX_SHADER, vsSource);
+    const fs = compile(gl.FRAGMENT_SHADER, fsSource);
+    if (!vs || !fs) return null;
+    const prog = gl.createProgram();
+    if (!prog) return null;
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      return null;
+    }
+    return prog;
+  }
+
+  private ensureInitialized(gl: WebGL2RenderingContext): boolean {
+    if (this.boundGl === gl && this.stripHandles && this.spriteHandles) {
+      return true;
+    }
+    this.resetGlHandles();
+    const stripProg = this.compileProgram(
+      gl,
+      EDGE_STRIP_VERTEX_SHADER,
+      EDGE_STRIP_FRAGMENT_SHADER,
+    );
+    const spriteProg = this.compileProgram(
+      gl,
+      EDGE_SPRITE_VERTEX_SHADER,
+      EDGE_SPRITE_FRAGMENT_SHADER,
+    );
+    if (!stripProg || !spriteProg) return false;
+
+    const tiers: EdgeSegmentTier[] = [8, 16, 32];
+    const vaoByTier = {} as Record<EdgeSegmentTier, WebGLVertexArrayObject>;
+    const instanceBufferByTier = {} as Record<EdgeSegmentTier, WebGLBuffer>;
+    const strideBytes = STRIP_FLOATS_PER_INSTANCE * 4;
+
+    for (const tier of tiers) {
+      const vao = gl.createVertexArray();
+      const geomVbo = gl.createBuffer();
+      const instVbo = gl.createBuffer();
+      if (!vao || !geomVbo || !instVbo) return false;
+
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, geomVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, buildStripVertices(tier), gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, instVbo);
+      gl.bufferData(gl.ARRAY_BUFFER, this.stripDataByTier[tier].byteLength, gl.DYNAMIC_DRAW);
+      for (let attr = 0; attr < 7; attr++) {
+        const loc = 1 + attr;
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, strideBytes, attr * 16);
+        gl.vertexAttribDivisor(loc, 1);
+      }
+      gl.bindVertexArray(null);
+      vaoByTier[tier] = vao;
+      instanceBufferByTier[tier] = instVbo;
+    }
+
+    const spriteVao = gl.createVertexArray();
+    const quadVbo = gl.createBuffer();
+    const spriteInstVbo = gl.createBuffer();
+    if (!spriteVao || !quadVbo || !spriteInstVbo) return false;
+
+    gl.bindVertexArray(spriteVao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, quadVbo);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+      gl.STATIC_DRAW,
+    );
+    gl.enableVertexAttribArray(0);
+    gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+    const spriteStrideBytes = SPRITE_FLOATS_PER_INSTANCE * 4;
+    gl.bindBuffer(gl.ARRAY_BUFFER, spriteInstVbo);
+    gl.bufferData(gl.ARRAY_BUFFER, this.spriteData.byteLength, gl.DYNAMIC_DRAW);
+    for (let attr = 0; attr < 5; attr++) {
+      const loc = 1 + attr;
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 4, gl.FLOAT, false, spriteStrideBytes, attr * 16);
+      gl.vertexAttribDivisor(loc, 1);
+    }
+    gl.bindVertexArray(null);
+
+    this.boundGl = gl;
+    this.stripHandles = {
+      program: stripProg,
+      vaoByTier,
+      instanceBufferByTier,
+      u_viewport: gl.getUniformLocation(stripProg, "u_viewport"),
+      u_dpr: gl.getUniformLocation(stripProg, "u_dpr"),
+      u_pan: gl.getUniformLocation(stripProg, "u_pan"),
+      u_zoom: gl.getUniformLocation(stripProg, "u_zoom"),
+    };
+    this.spriteHandles = {
+      program: spriteProg,
+      vao: spriteVao,
+      instanceBuffer: spriteInstVbo,
+      u_viewport: gl.getUniformLocation(spriteProg, "u_viewport"),
+      u_dpr: gl.getUniformLocation(spriteProg, "u_dpr"),
+      u_pan: gl.getUniformLocation(spriteProg, "u_pan"),
+      u_zoom: gl.getUniformLocation(spriteProg, "u_zoom"),
+      u_time: gl.getUniformLocation(spriteProg, "u_time"),
+    };
+    return true;
+  }
+
+  private pushStripInstance(
+    gl: WebGL2RenderingContext,
+    tier: EdgeSegmentTier,
+    sx: number,
+    sy: number,
+    c1x: number,
+    c1y: number,
+    c2x: number,
+    c2y: number,
+    tx: number,
+    ty: number,
+    startRgb: [number, number, number],
+    endRgb: [number, number, number],
+    startAlpha: number,
+    midAlpha: number,
+    endAlpha: number,
+    coreWidth: number,
+    auraWidth: number,
+    ribbonWidth: number,
+    auraAlpha: number,
+    ribbonAlpha: number,
+    dashPeriod: number,
+    dashDuty: number,
+    dashPhase: number,
+    coreAlphaScale: number,
+    approxLen: number,
+  ): void {
+    const idx = this.stripCountByTier[tier];
+    if (idx + 1 > this.stripCapByTier[tier]) {
+      const nextCap = nextPowerOfTwoCapacity(this.stripCapByTier[tier], idx + 1);
+      const nextBuf = new Float32Array(nextCap * STRIP_FLOATS_PER_INSTANCE);
+      nextBuf.set(this.stripDataByTier[tier]);
+      this.stripCapByTier[tier] = nextCap;
+      this.stripDataByTier[tier] = nextBuf;
+      if (this.stripHandles) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.stripHandles.instanceBufferByTier[tier]);
+        gl.bufferData(gl.ARRAY_BUFFER, nextBuf.byteLength, gl.DYNAMIC_DRAW);
+      }
+    }
+    const data = this.stripDataByTier[tier];
+    const off = idx * STRIP_FLOATS_PER_INSTANCE;
+    data[off + 0] = sx;
+    data[off + 1] = sy;
+    data[off + 2] = c1x;
+    data[off + 3] = c1y;
+    data[off + 4] = c2x;
+    data[off + 5] = c2y;
+    data[off + 6] = tx;
+    data[off + 7] = ty;
+    data[off + 8] = startRgb[0];
+    data[off + 9] = startRgb[1];
+    data[off + 10] = startRgb[2];
+    data[off + 11] = startAlpha;
+    data[off + 12] = endRgb[0];
+    data[off + 13] = endRgb[1];
+    data[off + 14] = endRgb[2];
+    data[off + 15] = endAlpha;
+    data[off + 16] = coreWidth;
+    data[off + 17] = auraWidth;
+    data[off + 18] = ribbonWidth;
+    data[off + 19] = midAlpha;
+    data[off + 20] = auraAlpha;
+    data[off + 21] = ribbonAlpha;
+    data[off + 22] = dashPeriod;
+    data[off + 23] = dashDuty;
+    data[off + 24] = dashPhase;
+    data[off + 25] = coreAlphaScale;
+    data[off + 26] = approxLen;
+    data[off + 27] = 0;
+    this.stripCountByTier[tier] = idx + 1;
+  }
+
+  private pushSpriteInstance(
+    gl: WebGL2RenderingContext,
+    sx: number,
+    sy: number,
+    c1x: number,
+    c1y: number,
+    c2x: number,
+    c2y: number,
+    tx: number,
+    ty: number,
+    startRgb: [number, number, number],
+    endRgb: [number, number, number],
+    baseAlpha: number,
+    sWeight: number,
+    kind: 0 | 1 | 2 | 3,
+    phaseOrT: number,
+    sizeWorld: number,
+    extra: number,
+  ): void {
+    const idx = this.spriteCount;
+    if (idx + 1 > this.spriteCapacity) {
+      const nextCap = nextPowerOfTwoCapacity(this.spriteCapacity, idx + 1);
+      const nextBuf = new Float32Array(nextCap * SPRITE_FLOATS_PER_INSTANCE);
+      nextBuf.set(this.spriteData);
+      this.spriteCapacity = nextCap;
+      this.spriteData = nextBuf;
+      if (this.spriteHandles) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, this.spriteHandles.instanceBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, nextBuf.byteLength, gl.DYNAMIC_DRAW);
+      }
+    }
+    const data = this.spriteData;
+    const off = idx * SPRITE_FLOATS_PER_INSTANCE;
+    data[off + 0] = sx;
+    data[off + 1] = sy;
+    data[off + 2] = c1x;
+    data[off + 3] = c1y;
+    data[off + 4] = c2x;
+    data[off + 5] = c2y;
+    data[off + 6] = tx;
+    data[off + 7] = ty;
+    data[off + 8] = startRgb[0];
+    data[off + 9] = startRgb[1];
+    data[off + 10] = startRgb[2];
+    data[off + 11] = baseAlpha;
+    data[off + 12] = endRgb[0];
+    data[off + 13] = endRgb[1];
+    data[off + 14] = endRgb[2];
+    data[off + 15] = sWeight;
+    data[off + 16] = kind;
+    data[off + 17] = phaseOrT;
+    data[off + 18] = sizeWorld;
+    data[off + 19] = extra;
+    this.spriteCount = idx + 1;
+  }
+
+  public renderEdges(
+    gl: WebGL2RenderingContext,
+    params: {
+      mode: "2d" | "3d";
+      pixelWidth: number;
+      pixelHeight: number;
+      dpr: number;
+      panX: number;
+      panY: number;
+      zoom: number;
+      animTick: number;
+      edges: readonly GlEdgeInstanceInput[];
+    },
+  ): boolean {
+    if (params.edges.length === 0) return true;
+    if (!this.ensureInitialized(gl) || !this.stripHandles || !this.spriteHandles) {
+      return false;
+    }
+
+    this.stripCountByTier[8] = 0;
+    this.stripCountByTier[16] = 0;
+    this.stripCountByTier[32] = 0;
+    this.spriteCount = 0;
+
+    const { zoom, animTick, mode } = params;
+    const is3d = mode === "3d";
+
+    for (let i = 0; i < params.edges.length; i++) {
+      const e = params.edges[i]!;
+      const chordLen = Math.hypot(e.tx - e.sx, e.ty - e.sy);
+      const ctrlLen =
+        Math.hypot(e.c1x - e.sx, e.c1y - e.sy) +
+        Math.hypot(e.c2x - e.c1x, e.c2y - e.c1y) +
+        Math.hypot(e.tx - e.c2x, e.ty - e.c2y);
+      const approxLen = Math.max(1, (chordLen + ctrlLen) * 0.5);
+      const screenLen = approxLen * zoom;
+      const tier = resolveEdgeSegmentTier(screenLen);
+
+      const startRgb = parseCssColorToRgb01(e.colors.startHex);
+      const endRgb = parseCssColorToRgb01(e.colors.endHex);
+
+      this.pushStripInstance(
+        gl,
+        tier,
+        e.sx,
+        e.sy,
+        e.c1x,
+        e.c1y,
+        e.c2x,
+        e.c2y,
+        e.tx,
+        e.ty,
+        startRgb,
+        endRgb,
+        e.fadeProfile.startAlpha,
+        e.fadeProfile.midAlpha,
+        e.fadeProfile.endAlpha,
+        e.coreWidth,
+        e.auraWidth,
+        e.ribbonWidth,
+        e.auraAlpha,
+        e.ribbonAlpha,
+        e.dashPeriod,
+        e.dashDuty,
+        e.dashPhase,
+        e.coreAlphaScale,
+        approxLen,
+      );
+
+      // Packet particle mode: second dashed strip pass along the same Bezier curve
+      if (
+        e.allowParticles &&
+        e.particleStyle === "packet" &&
+        e.smoothParticle > 0.03 &&
+        e.edgeTemporalPresence > 0.05
+      ) {
+        const pktColors = e.particleTintHex
+          ? {
+              startHex: e.particleTintHex,
+              midHex: e.particleTintHex,
+              endHex: e.particleTintHex,
+            }
+          : packetEdgeColors(e.colors);
+        const pktStartRgb = parseCssColorToRgb01(pktColors.startHex);
+        const pktEndRgb = parseCssColorToRgb01(pktColors.endHex);
+        const pktAlphaScale = Math.min(0.96, e.smoothParticle * 0.96) * e.edgeTemporalPresence;
+        const pktPeriod = is3d ? 11.5 : 12.2;
+        const pktDuty = (is3d ? 3.0 : 3.2) / pktPeriod;
+        const pktPhase = animTick * 34 + e.phaseOffset * 25;
+        this.pushStripInstance(
+          gl,
+          tier,
+          e.sx,
+          e.sy,
+          e.c1x,
+          e.c1y,
+          e.c2x,
+          e.c2y,
+          e.tx,
+          e.ty,
+          pktStartRgb,
+          pktEndRgb,
+          e.fadeProfile.startAlpha,
+          e.fadeProfile.midAlpha,
+          e.fadeProfile.endAlpha,
+          (is3d ? 2.4 : 2.6) + e.smoothHighlight * (is3d ? 1.1 : 1.2),
+          0,
+          0,
+          0,
+          0,
+          pktPeriod,
+          pktDuty,
+          pktPhase,
+          pktAlphaScale,
+          approxLen,
+        );
+      }
+
+      // Fork origin ring (◎) at t = 0
+      if (e.showForkOriginRing) {
+        this.pushSpriteInstance(
+          gl,
+          e.sx,
+          e.sy,
+          e.c1x,
+          e.c1y,
+          e.c2x,
+          e.c2y,
+          e.tx,
+          e.ty,
+          startRgb,
+          endRgb,
+          Math.min(0.95, e.fadeProfile.startAlpha * 1.25),
+          1.0,
+          2,
+          0.0,
+          e.forkRingRadius,
+          1.35,
+        );
+      }
+
+      // 3D emitter / receiver terminal discs
+      if (e.show3dTerminals) {
+        this.pushSpriteInstance(
+          gl,
+          e.sx,
+          e.sy,
+          e.c1x,
+          e.c1y,
+          e.c2x,
+          e.c2y,
+          e.tx,
+          e.ty,
+          startRgb,
+          endRgb,
+          e.fadeProfile.startAlpha,
+          1.0,
+          3,
+          0.0,
+          e.terminalRadius,
+          0.0,
+        );
+        this.pushSpriteInstance(
+          gl,
+          e.sx,
+          e.sy,
+          e.c1x,
+          e.c1y,
+          e.c2x,
+          e.c2y,
+          e.tx,
+          e.ty,
+          endRgb,
+          endRgb,
+          e.fadeProfile.endAlpha,
+          1.0,
+          3,
+          1.0,
+          e.terminalRadius,
+          0.0,
+        );
+      }
+
+      // Directional chevron at t = 0.82
+      if (e.showChevron) {
+        this.pushSpriteInstance(
+          gl,
+          e.sx,
+          e.sy,
+          e.c1x,
+          e.c1y,
+          e.c2x,
+          e.c2y,
+          e.tx,
+          e.ty,
+          startRgb,
+          endRgb,
+          sampleEdgeFadeAlphaAtT(e.fadeProfile, 0.82),
+          1.0,
+          1,
+          0.82,
+          e.chevronLen,
+          e.chevronStrokeWidth,
+        );
+      }
+
+      // Comet particles (3 trail samples in 3D, 1 head sample in 2D)
+      if (
+        e.allowParticles &&
+        e.particleStyle === "comet" &&
+        e.smoothParticle > 0.03 &&
+        e.edgeTemporalPresence > 0.05
+      ) {
+        const particleAlpha = Math.min(0.96, e.smoothParticle * 0.96) * e.edgeTemporalPresence;
+        const pStartRgb = e.particleTintHex
+          ? parseCssColorToRgb01(e.particleTintHex)
+          : startRgb;
+        const pEndRgb = e.particleTintHex ? parseCssColorToRgb01(e.particleTintHex) : endRgb;
+        const baseRadius = is3d
+          ? 1.75 + e.smoothHighlight * 0.8
+          : 2.0 + e.smoothHighlight * 1.15;
+        const sampleCount = is3d ? 3 : 1;
+        for (let tIdx = 0; tIdx < sampleCount; tIdx++) {
+          this.pushSpriteInstance(
+            gl,
+            e.sx,
+            e.sy,
+            e.c1x,
+            e.c1y,
+            e.c2x,
+            e.c2y,
+            e.tx,
+            e.ty,
+            pStartRgb,
+            pEndRgb,
+            particleAlpha,
+            e.fadeProfile.sourceParticleWeight,
+            0,
+            e.phaseOffset,
+            baseRadius,
+            encodeCometSpriteExtra(tIdx, e.fadeProfile.targetParticleWeight, is3d),
+          );
+        }
+      }
+    }
+
+    gl.bindFramebuffer(gl.FRAMEBUFFER, sharedSdfStudioRenderer.getTargetFramebuffer());
+    gl.viewport(0, 0, params.pixelWidth, params.pixelHeight);
+    gl.enable(gl.BLEND);
+    gl.blendEquation(gl.FUNC_ADD);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+    // Draw instanced Bezier strips by segment tier (8 / 16 / 32)
+    gl.useProgram(this.stripHandles.program);
+    gl.uniform2f(this.stripHandles.u_viewport, params.pixelWidth, params.pixelHeight);
+    gl.uniform1f(this.stripHandles.u_dpr, params.dpr);
+    gl.uniform2f(this.stripHandles.u_pan, params.panX, params.panY);
+    gl.uniform1f(this.stripHandles.u_zoom, params.zoom);
+
+    const tiers: EdgeSegmentTier[] = [8, 16, 32];
+    for (const tier of tiers) {
+      const count = this.stripCountByTier[tier];
+      if (count === 0) continue;
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.stripHandles.instanceBufferByTier[tier]);
+      gl.bufferSubData(
+        gl.ARRAY_BUFFER,
+        0,
+        this.stripDataByTier[tier].subarray(0, count * STRIP_FLOATS_PER_INSTANCE),
+      );
+      gl.bindVertexArray(this.stripHandles.vaoByTier[tier]);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, tier * 6, count);
+    }
+
+    // Draw instanced particles, chevrons, fork rings, and terminal discs
+    if (this.spriteCount > 0) {
+      gl.useProgram(this.spriteHandles.program);
+      gl.uniform2f(this.spriteHandles.u_viewport, params.pixelWidth, params.pixelHeight);
+      gl.uniform1f(this.spriteHandles.u_dpr, params.dpr);
+      gl.uniform2f(this.spriteHandles.u_pan, params.panX, params.panY);
+      gl.uniform1f(this.spriteHandles.u_zoom, params.zoom);
+      gl.uniform1f(this.spriteHandles.u_time, params.animTick);
+
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.spriteHandles.instanceBuffer);
+      gl.bufferSubData(
+        gl.ARRAY_BUFFER,
+        0,
+        this.spriteData.subarray(0, this.spriteCount * SPRITE_FLOATS_PER_INSTANCE),
+      );
+      gl.bindVertexArray(this.spriteHandles.vao);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.spriteCount);
+    }
+
+    gl.bindVertexArray(null);
+    return true;
+  }
+}
+
+export const sharedCanvasEdgePass = new CanvasGlEdgePass();
+export { EDGE_PARTICLE_SPEED };

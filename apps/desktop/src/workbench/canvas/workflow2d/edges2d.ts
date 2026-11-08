@@ -26,6 +26,8 @@ import {
   sampleEdgeParticleWeightAtT,
 } from "../edgeStyling.ts";
 import { resolveEdgeLodTier } from "../lod.ts";
+import { type GlEdgeInstanceInput, sharedCanvasEdgePass } from "../gl/edgePass.ts";
+import { getActiveCanvasGlRuntime } from "../gl/glContext.ts";
 import { cardObstacleBounds2D, UniformSpatialGrid } from "../spatialGrid.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
 import {
@@ -55,6 +57,7 @@ let reusableInFanOffsetByEdgeIdx = new Float32Array(0);
 let lastSceneStatic2d: WorkflowScene2D["sceneStatic"] | null = null;
 let lastGeometryDigest2d = 0;
 const reusableNodePos2d = new Map<string, { wx: number; wy: number; wz: number }>();
+const reusableGlEdges2d: GlEdgeInstanceInput[] = [];
 
 
 /** Collects node world positions and draws plugin `under-nodes` overlays. */
@@ -694,6 +697,175 @@ export function drawWorkflowEdges2D(
   edgeRoutes: WorkflowEdgeRoutes2D,
 ) {
   const { preparedEdges2d } = edgeRoutes;
+  const glRuntime = getActiveCanvasGlRuntime();
+  const gl = glRuntime?.getGlContext() ?? null;
+  if (gl) {
+    reusableGlEdges2d.length = 0;
+    const { edgeStyle } = frame;
+    const mainlineAccentHex = frame.blend("accent.primary");
+    for (let i = 0; i < preparedEdges2d.length; i++) {
+      const item = preparedEdges2d[i]!;
+      const {
+        e,
+        s,
+        tNode,
+        sx,
+        sy,
+        tx,
+        ty,
+        c1x,
+        c1y,
+        c2x,
+        c2y,
+        touchesOtherDoc,
+        isNeg,
+        isWhatIf,
+        wiEdgeToken,
+        isCrossDoc,
+        edgeSalience,
+        edgeProfile,
+        isEdgeHighlighted,
+      } = item;
+      const { smoothHighlight, smoothParticle, edgeTemporalPresence, fadeProfile } = edgeProfile;
+      const edgeLodTier = resolveEdgeLodTier(wb.zoom, isEdgeHighlighted);
+      const edgeColors = resolveEdgeEndpointColors({
+        mainlineAccentHex,
+        isDimmed: touchesOtherDoc,
+        isNeg,
+        isWhatIf,
+        branchId: e.branch_id,
+        sourceAccentHex: s.smoothAccent,
+        targetAccentHex: tNode.smoothAccent,
+      });
+
+      const hasRibbon =
+        edgeLodTier === "full" &&
+        edgeStyle.ribbonWidth > 0.05 &&
+        !isNeg &&
+        !wiEdgeToken &&
+        edgeTemporalPresence > 0.05;
+      const hasAura =
+        edgeLodTier === "full" && smoothHighlight > 0.18 && edgeTemporalPresence > 0.08;
+      const coreWidth =
+        (1.15 +
+          edgeSalience.widthBoost2d +
+          smoothHighlight * 1.15 +
+          (isCrossDoc ? 0.25 : 0) +
+          (isWhatIf ? 0.2 : 0)) *
+        edgeStyle.coreWidth;
+
+      let dashPeriod = 0;
+      let dashDuty = 0;
+      let dashPhase = 0;
+      if (isNeg) {
+        dashPeriod = 9.0;
+        dashDuty = 5.0 / 9.0;
+      } else if (wiEdgeToken) {
+        const d0 = wiEdgeToken.edgeDashPattern[0] ?? 6;
+        const d1 = wiEdgeToken.edgeDashPattern[1] ?? 4;
+        dashPeriod = Math.max(1, d0 + d1);
+        dashDuty = d0 / dashPeriod;
+        dashPhase = animTick * 18;
+      }
+
+      const allowParticles =
+        edgeLodTier !== "minimal" && (edgeLodTier === "full" || isEdgeHighlighted);
+      reusableGlEdges2d.push({
+        sx,
+        sy,
+        c1x,
+        c1y,
+        c2x,
+        c2y,
+        tx,
+        ty,
+        colors: edgeColors,
+        fadeProfile,
+        coreWidth,
+        coreAlphaScale: edgeLodTier === "minimal" ? 0.82 : 1.0,
+        auraWidth: hasAura
+          ? 2.8 +
+            edgeSalience.widthBoost2d * 1.5 +
+            smoothHighlight * 2.5 +
+            (isCrossDoc ? 0.5 : 0)
+          : 0,
+        auraAlpha: hasAura ? 0.14 + smoothHighlight * 0.14 : 0,
+        ribbonWidth: hasRibbon ? edgeStyle.ribbonWidth + edgeSalience.widthBoost2d * 2 : 0,
+        ribbonAlpha: hasRibbon ? edgeStyle.ribbonAlpha * (1 + smoothHighlight * 0.6) : 0,
+        dashPeriod,
+        dashDuty,
+        dashPhase,
+        smoothHighlight,
+        smoothParticle,
+        edgeTemporalPresence,
+        allowParticles,
+        particleStyle: edgeStyle.particle,
+        particleTintHex: wiEdgeToken ? wiEdgeToken.textHex : undefined,
+        phaseOffset: 0,
+        showChevron:
+          edgeLodTier !== "minimal" && smoothHighlight > 0.25 && edgeTemporalPresence > 0.1,
+        chevronLen: 4.0 + smoothHighlight * 1.6,
+        chevronStrokeWidth: 1.15 + smoothHighlight * 0.45,
+        showForkOriginRing: Boolean(
+          edgeLodTier !== "minimal" &&
+            wiEdgeToken &&
+            s.node.branch_id === "main" &&
+            edgeTemporalPresence > 0.15,
+        ),
+        forkRingRadius: 6.2,
+        show3dTerminals: false,
+        terminalRadius: 0,
+      });
+
+      if (
+        edgeLodTier !== "minimal" &&
+        smoothHighlight > 0.52 &&
+        edgeTemporalPresence > 0.15
+      ) {
+        const mid = evalCubicBezier(sx, sy, c1x, c1y, c2x, c2y, tx, ty, 0.5);
+        const relLabel = isNeg
+          ? `! ${e.relation}`
+          : wiEdgeToken
+            ? `⑂ ${e.relation}`
+            : e.relation;
+        const midWeight =
+          fadeProfile.fadesTowardSource || fadeProfile.fadesTowardTarget ? 0.72 : 1.0;
+        ctx.save();
+        ctx.globalAlpha =
+          Math.min(1.0, (smoothHighlight - 0.52) * 2.1) * edgeTemporalPresence * midWeight;
+        ctx.font = `600 9.5px "JetBrains Mono", "SF Mono", monospace`;
+        const tw = ctx.measureText(relLabel).width + 10;
+        ctx.fillStyle = "#0D0D12";
+        ctx.strokeStyle = edgeColors.midHex;
+        ctx.lineWidth = 1;
+        drawRoundedRect(ctx, mid.x - tw * 0.5, mid.y - 7.5, tw, 15, 4);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = isNeg ? "#FDA4AF" : wiEdgeToken ? wiEdgeToken.textHex : "#E4E4E7";
+        ctx.fillText(relLabel, mid.x - tw * 0.5 + 5, mid.y + 3);
+        ctx.restore();
+      }
+    }
+
+    const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+    if (
+      sharedCanvasEdgePass.renderEdges(gl, {
+        mode: "2d",
+        pixelWidth: glRuntime!.mainCanvas.width || 1280,
+        pixelHeight: glRuntime!.mainCanvas.height || 800,
+        dpr,
+        panX: wb.panX,
+        panY: wb.panY,
+        zoom: wb.zoom,
+        animTick,
+        edges: reusableGlEdges2d,
+      })
+    ) {
+      return;
+    }
+  }
+
   for (const item of preparedEdges2d) {
     const {
       e,

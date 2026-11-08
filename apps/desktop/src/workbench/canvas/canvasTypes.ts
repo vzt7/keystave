@@ -184,6 +184,10 @@ export interface EdgeSplineSolveMemo2D {
   settled: boolean;
   /** Optional scene geometry digest when `settled` was last verified. */
   geometryDigest?: number;
+  /** Layout algorithm under which a Worker pre-solved this route (`T3.3`). */
+  workerAlgo?: LayoutAlgorithmId;
+  /** Relative control offsets (`c1 - s`, `c2 - t`) from a Worker pre-solve (`T3.3`). */
+  workerOffsets?: EdgeSplineOffsets2D;
 }
 
 /** Elevated 3D arch target last solved for one 3D edge and the routing signature it was solved against. */
@@ -194,5 +198,7 @@ export interface EdgeSplineSolveMemo3D {
   settled: boolean;
   /** Optional scene geometry digest when `settled` was last verified. */
   geometryDigest?: number;
+  /** Layout algorithm under which a Worker pre-solved this route (`T3.3`). */
+  workerAlgo?: LayoutAlgorithmId;
 }
 

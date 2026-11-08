@@ -253,6 +253,12 @@ export class WorkbenchState {
   byokCatalog: { key: string; providerName: string; models: ByokCatalogModel[] } | null = null;
 
   canonicalSpatialLayoutCache = new Map<string, CanonicalSpatialLayoutCacheEntry>();
+  /** Last settled spatial layout per `${projectId}::${mode}`, kept on screen while a Worker cold layout solve is in flight (`T3.2`). */
+  lastSettledSpatialLayoutByMode = new Map<string, CanonicalSpatialLayoutCacheEntry>();
+  /** Cache key of the cold layout solve currently running in the background Worker (`T3.2`), or `null`. */
+  pendingWorkerLayoutKey: string | null = null;
+  /** Monotonic counter bumped when a background Worker layout/routing solve completes (`T3.2`/`T3.3`). */
+  layoutSolveGeneration = 0;
 
   edgeSplineControlCache3D = new Map<string, EdgeArchState3D>();
 

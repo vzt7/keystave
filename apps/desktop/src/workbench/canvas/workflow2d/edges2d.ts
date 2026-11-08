@@ -517,12 +517,58 @@ export function routeWorkflowEdges2D(
     const portPair = resolvedPortPairByEdgeIdx[orderIdx];
     const prevOffsets = anim2d.offsets;
     const prevMemo = anim2d.memo;
+    if (prevMemo?.workerAlgo && (wb.customNodePosMap.size > 0 || wb.customTerritoryOffsetMap.size > 0)) {
+      prevMemo.workerAlgo = undefined;
+      prevMemo.workerOffsets = undefined;
+    }
 
     if (prevMemo?.settled && prevMemo.geometryDigest === geometryDigest2d) {
       item.c1x = prevMemo.ctrl.c1x;
       item.c1y = prevMemo.ctrl.c1y;
       item.c2x = prevMemo.ctrl.c2x;
       item.c2y = prevMemo.ctrl.c2y;
+    } else if (
+      prevMemo?.settled &&
+      prevMemo.workerAlgo === wb.activeLayoutAlgo &&
+      prevMemo.workerOffsets !== undefined
+    ) {
+      // P3 (`T3.3`): Route target was pre-solved in the Worker for `wb.activeLayoutAlgo`;
+      // the frame loop only reads the cached relative control offsets and steps spring damping.
+      const targetCtrl = {
+        c1x: sx + prevMemo.workerOffsets.dC1x,
+        c1y: sy + prevMemo.workerOffsets.dC1y,
+        c2x: tx + prevMemo.workerOffsets.dC2x,
+        c2y: ty + prevMemo.workerOffsets.dC2y,
+      };
+      const smoothedCtrl = stepEdgeSplineOffsets2D(
+        prevOffsets,
+        { sx, sy, tx, ty },
+        targetCtrl,
+        wb.lastFrameDt,
+      );
+      if (
+        !prevOffsets ||
+        Math.abs(prevOffsets.dC1x - smoothedCtrl.dC1x) > 1e-3 ||
+        Math.abs(prevOffsets.dC1y - smoothedCtrl.dC1y) > 1e-3 ||
+        Math.abs(prevOffsets.dC2x - smoothedCtrl.dC2x) > 1e-3 ||
+        Math.abs(prevOffsets.dC2y - smoothedCtrl.dC2y) > 1e-3
+      ) {
+        const nextOffsets = {
+          dC1x: smoothedCtrl.dC1x,
+          dC1y: smoothedCtrl.dC1y,
+          dC2x: smoothedCtrl.dC2x,
+          dC2y: smoothedCtrl.dC2y,
+        };
+        anim2d.offsets = nextOffsets;
+        wb.edgeSplineControlCache2D.set(ctrlCacheKey, nextOffsets);
+      } else {
+        prevMemo.ctrl = targetCtrl;
+        prevMemo.geometryDigest = geometryDigest2d;
+      }
+      item.c1x = smoothedCtrl.c1x;
+      item.c1y = smoothedCtrl.c1y;
+      item.c2x = smoothedCtrl.c2x;
+      item.c2y = smoothedCtrl.c2y;
     } else {
       const budgetExceeded =
         !isEdgeHighlighted &&

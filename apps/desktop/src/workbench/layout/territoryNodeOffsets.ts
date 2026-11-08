@@ -14,6 +14,7 @@ export function computeTerritoryNodeOffsets(
   sceneEdges: EdgeCurveLayout[],
   algo: LayoutAlgorithmId,
   mode: "2d" | "3d",
+  orderedBranchIds?: ReadonlyArray<string>,
 ): Map<string, { dx: number; dy: number }> {
   const result = new Map<string, { dx: number; dy: number }>();
   if (nodesInTerr.length === 0) return result;
@@ -25,13 +26,19 @@ export function computeTerritoryNodeOffsets(
   const whatIfNodes = nodesInTerr.filter((n) => Boolean(n.branch_id && n.branch_id !== "main"));
   if (whatIfNodes.length > 0 && mainNodes.length > 0) {
     const mainEdges = sceneEdges.filter((e) => !e.branch_id || e.branch_id === "main");
-    const mainOffsets = computeTerritoryNodeOffsets(mainNodes, mainEdges, algo, mode);
+    const mainOffsets = computeTerritoryNodeOffsets(
+      mainNodes,
+      mainEdges,
+      algo,
+      mode,
+      orderedBranchIds,
+    );
     const swimlaneRes = computeWhatIfSwimlaneOffsets({
       mainOffsets,
       whatIfNodes,
       edges: sceneEdges,
       mode,
-      orderedBranchIds: getOrderedWhatIfBranchIds(),
+      orderedBranchIds: orderedBranchIds ?? getOrderedWhatIfBranchIds(),
     });
     for (const [k, pos] of mainOffsets.entries()) {
       result.set(k, pos);

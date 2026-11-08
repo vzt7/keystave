@@ -33,6 +33,19 @@ import {
   notifyCanvasDrawerTransitionStart,
   observeCanvasBoundingRect,
 } from "./sceneBounds.ts";
+import { computeProjectSpatialLayout } from "../layout/projectLayout.ts";
+import { setSpatialLayoutAlgorithm } from "../toolbar/viewControls.ts";
+import { batchPreSolveEdgeRoutes } from "./worker/canvasComputeCore.ts";
+import {
+  getWorkerComputeStats,
+  probeOffscreenCanvasWorkerSupport,
+  resetWorkerComputeStatsForTest,
+  scheduleWorkerLayoutAndRoutingSolve,
+  setWorkerLayoutNodeThresholdForTest,
+  shouldOffloadLayoutSolveToWorker,
+  waitForPendingWorkerLayoutSolve,
+} from "./worker/canvasComputeWorker.ts";
+import { runWorkerSideOffscreenProbe } from "./worker/offscreenSpike.ts";
 import {
   encodeCometSpriteExtra,
   evaluateGpuCometParticlePhase,
@@ -2544,6 +2557,294 @@ describe("Right drawer transition canvas jitter prevention (PIT-44)", () => {
     }
   });
 });
+
+describe("P3 Main-Thread Protection: OffscreenCanvas Spike & Worker Layout/Routing Offload (T3.1–T3.3)", () => {
+  function buildP3TestSnapshot(nodeCount = 36, edgeCount = 54, caseCount = 3) {
+    const vaultFiles = Array.from({ length: caseCount }, (_, idx) => ({
+      rel_path: `cases/p3-c${idx + 1}.md`,
+      id: `p3-c${idx + 1}`,
+      title: `P3 Case ${idx + 1}`,
+      kind: "case",
+    }));
+    const nodes = Array.from({ length: nodeCount }, (_, idx) => ({
+      node_id: `#p3-n${idx + 1}`,
+      branch_id: "main",
+      case_id: `p3-c${(idx % caseCount) + 1}`,
+      track: "main",
+      layer: (idx % 4) + 1,
+      node_type: idx % 3 === 0 ? "fact" : idx % 3 === 1 ? "hypothesis" : "decision",
+      status: "active",
+      mesh_shape: "prism",
+      event_time: `2026-01-${String((idx % 28) + 1).padStart(2, "0")}`,
+      recorded_at: "2026-01-01",
+      invalidated_at: null,
+      content: `Node ${idx + 1} content`,
+      line_number: idx * 3 + 1,
+      pos_2d: { x: 0, y: 0, z: 0 },
+      pos_2_5d: { x: 0, y: 0, z: 0 },
+      pos_3d: { x: 0, y: 0, z: 0 },
+    }));
+    const edges = Array.from({ length: edgeCount }, (_, idx) => {
+      const s = (idx % nodeCount) + 1;
+      const offset = ((idx * 5 + 3 + Math.floor(idx / nodeCount) * 7) % (nodeCount - 1)) + 1;
+      const t = ((s - 1 + offset) % nodeCount) + 1;
+      return {
+        source_id: `#p3-n${s}`,
+        target_id: `#p3-n${t}`,
+        branch_id: "main",
+        polarity: "positive",
+        relation: "causes",
+      };
+    });
+    return {
+      revisions: { scene: 1, files: 1, mutations: 1, config: 1, tray: 1 },
+      active_project_id: "proj-p3-test",
+      active_dimension: "2d" as const,
+      active_theme_id: "cosmos",
+      active_branch_id: "main",
+      show_what_if_overlay: false,
+      scrubber_timestamp: null,
+      highlighted_entity: null,
+      active_file_path: "cases/p3-c1.md",
+      active_file_content: "# P3 Case 1",
+      byok_configured: false,
+      byok_provider: "openai",
+      byok_endpoint: "",
+      byok_models: [],
+      byok_active_model: "",
+      byok_api_key_set: false,
+      byok_api_key_hint: "",
+      mcp_http_port: 0,
+      mcp_http_url: "",
+      mcp_http_token_hint: "",
+      mcp_permission: "read_only" as const,
+      agent_permission: "confirm_writes" as const,
+      projects: [],
+      vault_files: vaultFiles,
+      entity_names: [],
+      overview: {
+        total_cases: caseCount,
+        active_nodes: nodeCount,
+        falsified_nodes: 0,
+        stale_nodes: 0,
+        total_edges: edgeCount,
+        total_principles: 0,
+        branches: ["main"],
+        recent_mutations: [],
+      },
+      latest_frame: {
+        frame_time_micros: 100,
+        node_count: nodeCount,
+        edge_count: edgeCount,
+        active_visible_nodes_at_scrubber: nodeCount,
+        restored_falsified_nodes_at_scrubber: 0,
+      },
+      scene: { nodes, edges },
+    };
+  }
+
+  function buildP3MockCtx2D(): CanvasRenderingContext2D {
+    return {
+      canvas: { width: 1440, height: 900 },
+      save() {},
+      restore() {},
+      scale() {},
+      translate() {},
+      transform() {},
+      setTransform() {},
+      beginPath() {},
+      closePath() {},
+      moveTo() {},
+      lineTo() {},
+      bezierCurveTo() {},
+      quadraticCurveTo() {},
+      arcTo() {},
+      arc() {},
+      rect() {},
+      clip() {},
+      fill() {},
+      stroke() {},
+      fillText() {},
+      setLineDash() {},
+      measureText(txt: string) {
+        return { width: txt.length * 7 };
+      },
+      createLinearGradient() {
+        return { addColorStop() {} };
+      },
+    } as unknown as CanvasRenderingContext2D;
+  }
+
+  it("T3.1: probes OffscreenCanvas, transferControlToOffscreen, WebGL2 and Worker rAF support", async () => {
+    const report = await probeOffscreenCanvasWorkerSupport();
+    assert.equal(typeof report.mainThread.hasOffscreenCanvas, "boolean");
+    assert.equal(typeof report.mainThread.hasTransferControlToOffscreen, "boolean");
+    assert.equal(typeof report.canMoveRenderLoopToWorker, "boolean");
+    assert.ok(report.summary.includes("canMoveRenderLoop="));
+
+    const sideProbe = await runWorkerSideOffscreenProbe(null);
+    assert.equal(typeof sideProbe.hasOffscreenCanvas, "boolean");
+    assert.equal(typeof sideProbe.hasWorkerRequestAnimationFrame, "boolean");
+  });
+
+  it("T3.2: keeps plugin layouts on main thread and offloads cold built-in layout switches while holding previous layout until Worker completion", async () => {
+    setWorkerLayoutNodeThresholdForTest(20);
+    resetWorkerComputeStatsForTest();
+    wb.canonicalSpatialLayoutCache.clear();
+    wb.lastSettledSpatialLayoutByMode.clear();
+    wb.edgeSplineSolveCache2D.clear();
+    wb.edgeSplineSolveCache3D.clear();
+
+    try {
+      assert.equal(shouldOffloadLayoutSolveToWorker("dag_layered", 10), false);
+      assert.equal(shouldOffloadLayoutSolveToWorker("dag_layered", 24), true);
+      assert.equal(shouldOffloadLayoutSolveToWorker("custom_plugin_layout", 5000), false);
+
+      const snap = buildP3TestSnapshot(36, 54, 3);
+      setHeadlessTestSnapshot(snap as never);
+      wb.activeViewMode = "2d";
+      wb.activeLayoutAlgo = "dag_layered";
+
+      // 1. Seed initial settled `dag_layered` layout
+      const initialLayout = computeProjectSpatialLayout({ mode: "2d", algo: "dag_layered" });
+      assert.ok(initialLayout.nodeOffsets.size >= 36);
+      const sampleNodeKey = Array.from(initialLayout.nodeOffsets.keys())[0];
+      const dagPos = initialLayout.nodeOffsets.get(sampleNodeKey)!;
+
+      // 2. Switch to cold `radial_hub` layout — Worker job is scheduled and `pendingWorkerLayoutKey` is armed
+      const genBefore = wb.layoutSolveGeneration;
+      setSpatialLayoutAlgorithm("radial_hub", false);
+      assert.ok(
+        wb.pendingWorkerLayoutKey !== null,
+        "Cold built-in layout switch above threshold must arm pendingWorkerLayoutKey",
+      );
+
+      // 3. While the Worker is in flight, `computeProjectSpatialLayout` returns the previous settled
+      //    `dag_layered` coordinates in O(1) without blocking the main thread!
+      const inFlightLayout = computeProjectSpatialLayout({ mode: "2d", algo: "radial_hub" });
+      assert.deepEqual(
+        inFlightLayout.nodeOffsets.get(sampleNodeKey),
+        dagPos,
+        "In-flight layout read must return the previous settled layout while Worker is solving",
+      );
+
+      // 4. Await Worker completion: `canonicalSpatialLayoutCache` and route caches are populated
+      const workerRes = await waitForPendingWorkerLayoutSolve();
+      assert.ok(workerRes !== null, "Worker layout solve must resolve with a result");
+      assert.equal(wb.pendingWorkerLayoutKey, null);
+      assert.ok(wb.layoutSolveGeneration > genBefore);
+
+      const settledRadialLayout = computeProjectSpatialLayout({ mode: "2d", algo: "radial_hub" });
+      assert.equal(settledRadialLayout.nodeOffsets.size, initialLayout.nodeOffsets.size);
+
+      // Verify Worker-computed coordinates match a fresh synchronous solve bit-for-bit
+      wb.canonicalSpatialLayoutCache.clear();
+      const syncRadialLayout = computeProjectSpatialLayout({ mode: "2d", algo: "radial_hub" });
+      assert.deepEqual(
+        Array.from(settledRadialLayout.nodeOffsets.entries()),
+        Array.from(syncRadialLayout.nodeOffsets.entries()),
+      );
+    } finally {
+      setWorkerLayoutNodeThresholdForTest(null);
+      resetWorkerComputeStatsForTest();
+      setHeadlessTestSnapshot(null);
+      wb.activeLayoutAlgo = "dag_layered";
+    }
+  });
+
+  it("T3.3: pre-solves 2D and 3D obstacle-avoiding routes in Worker so frame loop performs zero obstacle checks on layout switch", async () => {
+    setWorkerLayoutNodeThresholdForTest(20);
+    resetWorkerComputeStatsForTest();
+    wb.canonicalSpatialLayoutCache.clear();
+    wb.lastSettledSpatialLayoutByMode.clear();
+    wb.edgeSplineSolveCache2D.clear();
+    wb.edgeSplineSolveCache3D.clear();
+    wb.edgeSplineControlCache2D.clear();
+    wb.edgeSplineControlCache3D.clear();
+    wb.customNodePosMap.clear();
+    wb.customTerritoryOffsetMap.clear();
+    resetSceneStaticCache();
+
+    try {
+      const snap = buildP3TestSnapshot(36, 54, 3);
+      setHeadlessTestSnapshot(snap as never);
+
+      // Test 2D Worker layout + route pre-solve
+      wb.activeViewMode = "2d";
+      wb.activeLayoutAlgo = "chronological";
+      const job2d = scheduleWorkerLayoutAndRoutingSolve({
+        mode: "2d",
+        algo: "chronological",
+      });
+      assert.equal(job2d.scheduled, true);
+      const res2d = await job2d.promise;
+      assert.ok(res2d !== null);
+      assert.equal(res2d!.solvedRoutes2D.length, 54);
+      assert.ok(wb.edgeSplineSolveCache2D.size >= 54);
+
+      const statsAfter2d = getWorkerComputeStats();
+      assert.equal(statsAfter2d.lastSolvedRoutes2DCount, 54);
+
+      // Render a 2D frame on the new layout: all 54 routes are read from the Worker cache and damped
+      // with zero main-thread obstacle checks!
+      const ctx2d = buildP3MockCtx2D();
+      const frameTheme = stepFrameTheme("cosmos", 1 / 60);
+      resetEdgeRoutingObstacleCheckCount();
+      render2DWorkflowScene(ctx2d, frameTheme, 1.0, null, 1440, 900, null);
+      assert.equal(
+        getEdgeRoutingObstacleCheckCount(),
+        0,
+        "2D frame loop must perform 0 main-thread obstacle checks when Worker pre-solved routes",
+      );
+
+      // Test 3D Worker layout + route pre-solve
+      wb.activeViewMode = "3d";
+      wb.activeLayoutAlgo = "compact_matrix";
+      const job3d = scheduleWorkerLayoutAndRoutingSolve({
+        mode: "3d",
+        algo: "compact_matrix",
+      });
+      assert.equal(job3d.scheduled, true);
+      const res3d = await job3d.promise;
+      assert.ok(res3d !== null);
+      assert.equal(res3d!.solvedRoutes3D.length, 54);
+      assert.ok(wb.edgeSplineSolveCache3D.size >= 54);
+
+      resetEdgeRoutingObstacleCheckCount();
+      render3DIsometricSandboxScene(ctx2d, frameTheme, 1.0, 1440, 900, null, null);
+      assert.equal(
+        getEdgeRoutingObstacleCheckCount(),
+        0,
+        "3D frame loop must perform 0 main-thread obstacle checks when Worker pre-solved routes",
+      );
+
+      // Direct `batchPreSolveEdgeRoutes` invocation check
+      const directLayout = computeProjectSpatialLayout({ mode: "2d", algo: "dag_layered" });
+      const directRoutes = batchPreSolveEdgeRoutes({
+        projectId: snap.active_project_id,
+        mode: "2d",
+        algo: "dag_layered",
+        activeBranchId: "main",
+        includeAllWhatIfBranches: false,
+        territories: directLayout.territories,
+        nodeOffsets: directLayout.nodeOffsets,
+        sceneNodes: snap.scene.nodes,
+        sceneEdges: snap.scene.edges,
+      });
+      assert.equal(directRoutes.solvedRoutes2D.length, 54);
+      assert.equal(directRoutes.solvedRoutes2D[0][1].settled, true);
+      assert.equal(directRoutes.solvedRoutes2D[0][1].workerAlgo, "dag_layered");
+      assert.ok(directRoutes.solvedRoutes2D[0][1].workerOffsets !== undefined);
+    } finally {
+      setWorkerLayoutNodeThresholdForTest(null);
+      resetWorkerComputeStatsForTest();
+      setHeadlessTestSnapshot(null);
+      wb.activeViewMode = "3d";
+      wb.activeLayoutAlgo = "dag_layered";
+    }
+  });
+});
+
 
 
 

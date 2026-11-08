@@ -398,9 +398,32 @@ export function routeSandboxEdges3D(
     const { anim3d } = edgeMeta;
     const prevArch3D = anim3d.arch;
     const prevMemo3D = anim3d.memo;
+    if (prevMemo3D?.workerAlgo && (wb.customNodePosMap.size > 0 || wb.customTerritoryOffsetMap.size > 0)) {
+      prevMemo3D.workerAlgo = undefined;
+    }
 
     let smoothedArch3D = prevMemo3D?.target;
-    if (!prevMemo3D?.settled || prevMemo3D.geometryDigest !== geometryDigest3d || !smoothedArch3D) {
+    if (
+      prevMemo3D?.settled &&
+      prevMemo3D.workerAlgo === wb.activeLayoutAlgo &&
+      smoothedArch3D
+    ) {
+      // P3 (`T3.3`): 3D arch target was pre-solved in the Worker for `wb.activeLayoutAlgo`;
+      // the frame loop only reads the cached target and steps damping.
+      smoothedArch3D = prevArch3D
+        ? stepEdgeSplineOffsets3D(prevArch3D, prevMemo3D.target, wb.lastFrameDt)
+        : prevMemo3D.target;
+      if (
+        !prevArch3D ||
+        Math.abs(prevArch3D.archLiftZ - smoothedArch3D.archLiftZ) > 1e-3 ||
+        Math.abs(prevArch3D.lateralShift - smoothedArch3D.lateralShift) > 1e-3
+      ) {
+        anim3d.arch = smoothedArch3D;
+        wb.edgeSplineControlCache3D.set(ctrlCacheKey3D, smoothedArch3D);
+      } else {
+        prevMemo3D.geometryDigest = geometryDigest3d;
+      }
+    } else if (!prevMemo3D?.settled || prevMemo3D.geometryDigest !== geometryDigest3d || !smoothedArch3D) {
       const budgetExceeded =
         !isEdgeHighlighted &&
         solvedUnsettledCount > 0 &&

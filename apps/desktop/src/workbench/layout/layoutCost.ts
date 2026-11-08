@@ -81,6 +81,10 @@ export function evaluateIntraTerritoryLayoutCost(
   const cardH = is3d ? 108 : 82;
   const padX = is3d ? 4 : 8;
   const padY = is3d ? 4 : 10;
+  const rw = cardW + padX * 2;
+  const rh = cardH + padY * 2;
+  const boxOffsetX = is3d ? -cardW * 0.5 - padX : -padX;
+  const boxOffsetY = is3d ? -cardH * 0.5 - padY : -padY;
 
   const segments: Array<{
     s: string;
@@ -89,10 +93,16 @@ export function evaluateIntraTerritoryLayoutCost(
     y1: number;
     x2: number;
     y2: number;
+    minX: number;
+    maxX: number;
+    minY: number;
+    maxY: number;
   }> = [];
 
   let occlusions = 0;
   let spanCost = 0;
+  const backwardWeight = algo === "dag_layered" || algo === "chronological" ? 420 : 280;
+  const sameColWeight = algo === "dag_layered" ? 110 : 45;
 
   for (const e of intraEdges) {
     const pS = coordByCleanId.get(e.s);
@@ -114,22 +124,24 @@ export function evaluateIntraTerritoryLayoutCost(
       x2 = pT.dx;
       y2 = pT.dy + cardH * 0.5;
     }
-    segments.push({ s: e.s, t: e.t, x1, y1, x2, y2 });
+    const minX = x1 < x2 ? x1 : x2;
+    const maxX = x1 > x2 ? x1 : x2;
+    const minY = y1 < y2 ? y1 : y2;
+    const maxY = y1 > y2 ? y1 : y2;
+    segments.push({ s: e.s, t: e.t, x1, y1, x2, y2, minX, maxX, minY, maxY });
 
     const dy = Math.abs(pT.dy - pS.dy);
     const dx = Math.abs(pT.dx - pS.dx);
-    const backwardWeight = algo === "dag_layered" || algo === "chronological" ? 420 : 280;
-    const sameColWeight = algo === "dag_layered" ? 110 : 45;
     const backwardPenalty =
       pS.dx > pT.dx + 12 ? backwardWeight : pS.dx >= pT.dx - 12 ? sameColWeight : 0;
     spanCost += dy * 0.9 + dx * 0.22 + backwardPenalty;
 
     for (const [otherId, pO] of coordByCleanId.entries()) {
       if (otherId === e.s || otherId === e.t) continue;
-      const rx = is3d ? pO.dx - cardW * 0.5 - padX : pO.dx - padX;
-      const ry = is3d ? pO.dy - cardH * 0.5 - padY : pO.dy - padY;
-      const rw = cardW + padX * 2;
-      const rh = cardH + padY * 2;
+      const rx = pO.dx + boxOffsetX;
+      if (rx > maxX || rx + rw < minX) continue;
+      const ry = pO.dy + boxOffsetY;
+      if (ry > maxY || ry + rh < minY) continue;
       if (segmentIntersectsCardBox2D(x1, y1, x2, y2, rx, ry, rw, rh)) {
         occlusions++;
       }
@@ -141,6 +153,7 @@ export function evaluateIntraTerritoryLayoutCost(
     const a = segments[i];
     for (let j = i + 1; j < segments.length; j++) {
       const b = segments[j];
+      if (a.maxX < b.minX || b.maxX < a.minX || a.maxY < b.minY || b.maxY < a.minY) continue;
       if (a.s === b.s || a.s === b.t || a.t === b.s || a.t === b.t) continue;
       if (segmentsProperlyIntersect2D(a.x1, a.y1, a.x2, a.y2, b.x1, b.y1, b.x2, b.y2)) {
         crossings++;

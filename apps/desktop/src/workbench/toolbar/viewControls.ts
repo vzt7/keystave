@@ -4,6 +4,7 @@ import { resetCameraViewAndFit } from "../canvas/cameraFocus.ts";
 import { resetCustomDraggedPositions } from "../canvas/customPositions.ts";
 import { buildDimensionMorphPlan, resolveDimensionMorphCamera } from "../canvas/dimensionMorph.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "../canvas/dimensionPrewarm.ts";
+import { scheduleWorkerLayoutAndRoutingSolve } from "../canvas/worker/canvasComputeWorker.ts";
 import {
   collectDeterministicSceneWorldGeometry,
   computeSceneTargetWorldBounds,
@@ -304,11 +305,27 @@ export function setSpatialLayoutAlgorithm(
   // Trigger a gentle camera motion pulse and re-fit the newly arranged layout inside the settled viewport
   wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.75);
   if (wb.SNAP && wb.SNAP.scene) {
-    resetCameraViewAndFit(false);
+    const workerJob = scheduleWorkerLayoutAndRoutingSolve({
+      mode: wb.activeViewMode,
+      algo,
+      onSettled: () => {
+        wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.75);
+        if (wb.SNAP && wb.SNAP.scene) {
+          resetCameraViewAndFit(false);
+        }
+        scheduleInactiveViewDimensionPrewarm();
+      },
+    });
+    if (!workerJob.scheduled) {
+      resetCameraViewAndFit(false);
+      scheduleInactiveViewDimensionPrewarm();
+    } else {
+      saveCanvasViewportStateToStorage();
+    }
   } else {
     saveCanvasViewportStateToStorage();
+    scheduleInactiveViewDimensionPrewarm();
   }
-  scheduleInactiveViewDimensionPrewarm();
   if (typeof document !== "undefined") {
     syncSettingsSummaryPill();
     syncUnifiedToolbarDropdownUi();

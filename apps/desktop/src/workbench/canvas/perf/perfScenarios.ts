@@ -24,6 +24,12 @@ import {
   type FrameProfilerReport,
 } from "./frameProfiler.ts";
 import { wirePerfHudShortcut } from "./perfHud.ts";
+import {
+  getWorkerComputeStats,
+  probeOffscreenCanvasWorkerSupport,
+  type OffscreenCanvasSpikeReport,
+  type WorkerComputeStats,
+} from "../worker/canvasComputeWorker.ts";
 
 export type PerfScenarioId =
   | "S1"
@@ -73,6 +79,8 @@ export interface KsPerfGlobalApi {
   report: () => FrameProfilerReport;
   reset: () => void;
   enable: (enabled?: boolean) => void;
+  probeOffscreenWorker: () => Promise<OffscreenCanvasSpikeReport>;
+  workerStats: () => WorkerComputeStats;
 }
 
 function nextAnimationFrame(): Promise<number> {
@@ -326,6 +334,8 @@ export function initCanvasPerfHudAndScenarios(): void {
       report: getFrameProfilerReport,
       reset: resetFrameProfiler,
       enable: (enabled = true) => setFrameProfilerEnabled(enabled),
+      probeOffscreenWorker: probeOffscreenCanvasWorkerSupport,
+      workerStats: getWorkerComputeStats,
     };
     (window as unknown as { __ksPerf?: KsPerfGlobalApi }).__ksPerf = api;
   }

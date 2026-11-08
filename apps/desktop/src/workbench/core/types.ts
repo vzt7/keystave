@@ -171,6 +171,15 @@ export type LayoutAlgorithmId =
   | "radial_hub"
   | "compact_matrix"
   | (string & {});
+
+export function isBuiltinLayoutAlgo(algo: string): boolean {
+  return (
+    algo === "dag_layered" ||
+    algo === "chronological" ||
+    algo === "radial_hub" ||
+    algo === "compact_matrix"
+  );
+}
 export type ViewPresetId = "2d_workflow" | "3d_iso" | "3d_low" | "3d_west" | "3d_top";
 export type EdgeIntensityMode = "focus_reactive" | "minimal" | "full";
 export type TerritoryPaddingMode = "spacious" | "standard" | "compact";

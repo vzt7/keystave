@@ -224,6 +224,7 @@ export function computeSceneStaticKey(
     pad,
     `${wiCount}:${branchCount}`,
     computeCustomOffsetsSignature(),
+    `${wb.layoutSolveGeneration}:${wb.pendingWorkerLayoutKey ?? ""}`,
   ].join("||");
 }
 

@@ -464,7 +464,13 @@ async function runDevSupervisor() {
 
   esbuildCtx = await esbuild.context({
     absWorkingDir: DESKTOP_DIR,
-    entryPoints: [{ in: "./src/main.tsx", out: "workbench-bundle" }],
+    entryPoints: [
+      { in: "./src/main.tsx", out: "workbench-bundle" },
+      {
+        in: "./src/workbench/canvas/worker/canvasComputeWorkerEntry.ts",
+        out: "canvas-compute-worker",
+      },
+    ],
     bundle: true,
     format: "iife",
     target: "es2022",

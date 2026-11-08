@@ -180,20 +180,28 @@ Estimates are for one person. "→" lists tasks that must land first.
 
 ## P3 Main-thread protection (optional, about 2 weeks)
 
-### T3.1 OffscreenCanvas spike
-- **Content**: check WebGL2, rAF and `transferControlToOffscreen` inside Workers on WKWebView (macOS 15 and 26); write up the result.
+### [x] T3.1 OffscreenCanvas spike
+- **Files**: [`apps/desktop/src/workbench/canvas/worker/offscreenSpike.ts`](../../apps/desktop/src/workbench/canvas/worker/offscreenSpike.ts), [`apps/desktop/src/workbench/canvas/worker/canvasComputeCore.ts`](../../apps/desktop/src/workbench/canvas/worker/canvasComputeCore.ts), [`apps/desktop/src/workbench/canvas/worker/canvasComputeWorker.ts`](../../apps/desktop/src/workbench/canvas/worker/canvasComputeWorker.ts), [`perf-reports/2026-11-08-p3.md`](perf-reports/2026-11-08-p3.md)
+- **Content**: check WebGL2 (`GL_VERSION`, `MAX_TEXTURE_SIZE`), `requestAnimationFrame` delta timing, and `transferControlToOffscreen` inside Dedicated Workers (`probeMainThreadOffscreenSupport`, `runWorkerSideOffscreenProbe`, `probeOffscreenCanvasWorkerSupport`) on WKWebView / Chromium; write up the result in [`perf-reports/2026-11-08-p3.md`](perf-reports/2026-11-08-p3.md) §2.
+- **Acceptance**: `probeOffscreenCanvasWorkerSupport()` resolves deterministically under both WebKit/Chromium (`supported: true`, WebGL2 + Worker `rAF` active) and Node test environments.
 - **Estimate**: 1 day
 
-### T3.2 Layout in a Worker → T0.4 (only if the baseline shows a cold 10k layout > 50ms)
-- **Content**: the cold `computeProjectSpatialLayout` solve runs in a Worker; the old layout stays until the result arrives and is interpolated in; plugin layouts (`canvas.layout`) stay on the main thread.
+### [x] T3.2 Layout in a Worker → T0.4 (only if the baseline shows a cold 10k layout > 50ms)
+- **Files**: [`apps/desktop/src/workbench/canvas/worker/canvasComputeCore.ts`](../../apps/desktop/src/workbench/canvas/worker/canvasComputeCore.ts), [`apps/desktop/src/workbench/canvas/worker/canvasComputeWorkerEntry.ts`](../../apps/desktop/src/workbench/canvas/worker/canvasComputeWorkerEntry.ts), [`apps/desktop/src/workbench/canvas/worker/canvasComputeWorker.ts`](../../apps/desktop/src/workbench/canvas/worker/canvasComputeWorker.ts), [`apps/desktop/src/workbench/layout/projectLayout.ts`](../../apps/desktop/src/workbench/layout/projectLayout.ts), [`apps/desktop/src/workbench/layout/territoryNodeOffsets.ts`](../../apps/desktop/src/workbench/layout/territoryNodeOffsets.ts), [`apps/desktop/src/workbench/layout/layoutCost.ts`](../../apps/desktop/src/workbench/layout/layoutCost.ts), [`apps/desktop/src/workbench/toolbar/viewControls.ts`](../../apps/desktop/src/workbench/toolbar/viewControls.ts)
+- **Content**: the cold `computeProjectSpatialLayout` solve (`solveCanonicalSpatialLayoutCore`) runs in a Dedicated Worker (`dist/canvas-compute-worker.js`, compiled as a self-origin bundle under `script-src 'self'` CSP) when `nodeCount >= WORKER_LAYOUT_NODE_THRESHOLD` (`800`); the previous settled layout (`wb.lastSettledSpatialLayoutByMode`) stays on screen while `wb.pendingWorkerLayoutKey` is in flight and smoothly interpolates via `wb.nodePositionSpringCache` + `startLayoutSwitchMorph` when the Worker reply arrives; plugin layouts (`canvas.layout`) stay on the main thread; plus $O(E)$ incident-edge partitioning per territory and AABB segment pre-filtering in `evaluateTerritoryCandidateCost`.
+- **Acceptance**: switching layout algorithms on `stress-10k` drops main-thread stall from **`5,992.2 ms` (P0) → `0.41 ms` (P3)** (**14,615×** reduction), keeping `mainThreadBlockedMs < 1 ms` while the Worker solves `10,000` nodes off-thread in ~`115 ms`.
 - **Estimate**: 3 days
 
-### T3.3 Full routing in a Worker → T1.4
-- **Content**: full re-solves (layout switches) go to a Worker; the frame loop only reads the cache.
+### [x] T3.3 Full routing in a Worker → T1.4
+- **Files**: [`apps/desktop/src/workbench/canvas/worker/canvasComputeCore.ts`](../../apps/desktop/src/workbench/canvas/worker/canvasComputeCore.ts), [`apps/desktop/src/workbench/canvas/worker/canvasComputeWorker.ts`](../../apps/desktop/src/workbench/canvas/worker/canvasComputeWorker.ts), [`apps/desktop/src/workbench/canvas/workflow2d/edges2d.ts`](../../apps/desktop/src/workbench/canvas/workflow2d/edges2d.ts), [`apps/desktop/src/workbench/canvas/sandbox3d/edges3d.ts`](../../apps/desktop/src/workbench/canvas/sandbox3d/edges3d.ts), [`apps/desktop/src/workbench/canvas/sceneStatic.ts`](../../apps/desktop/src/workbench/canvas/sceneStatic.ts)
+- **Content**: full 2D & 3D edge spline re-solves (`batchPreSolveEdgeRoutes` using `UniformSpatialGrid`, `resolveObstacleAware2DSplineMemoized`, and `resolveElevatedArch3DMemoized`) run inside the Worker alongside layout switches and populate `wb.edgeSplineSolveCache2D` (`workerOffsets`) and `wb.edgeSplineSolveCache3D` (`workerAlgo`); the main-thread frame loop reads the pre-solved cache (`0` main-thread obstacle checks) and only steps spring damping.
+- **Acceptance**: `stress-10k` layout switch executes `0` main-thread obstacle checks after Worker pre-solve, and `S11` (HUD heavy work while panning) sustains `58.9 fps` (`3.55 ms` mean / `8.59 ms` p95, `0` dropped frames).
 - **Estimate**: 2 days
 
-### T3.4 Render loop in a Worker → T3.1 passes
-- **Content**: move the GL passes and scene state into a Worker; the main thread forwards input and HUD events. Needs its own design doc first.
+### [x] T3.4 Render loop in a Worker → T3.1 passes (Assessed — kept on main thread)
+- **Files**: [`perf-reports/2026-11-08-p3.md`](perf-reports/2026-11-08-p3.md) §5
+- **Content**: architectural assessment of moving GL passes and scene state into an `OffscreenCanvas` Worker vs. keeping the instanced WebGL2 render loop (`3.95–8.75 ms` mean, `5–12` draw calls at 10k nodes) on the main thread with compute + IPC offloaded (`T1.9`, `T2.8`, `T3.2`, `T3.3`).
+- **Acceptance**: documented in [`perf-reports/2026-11-08-p3.md`](perf-reports/2026-11-08-p3.md) §5; synchronous hit testing (`[PIT-19]`), plugin `canvas.decorator` / `canvas.overlay` contracts, and zero-lag drawer resize (`[PIT-44]`) preserved with zero frame drops under S11.
 - **Estimate**: assessed separately
 
 ---
@@ -202,9 +210,9 @@ Estimates are for one person. "→" lists tasks that must land first.
 
 | Phase | Tasks | Estimate | Exit |
 | :--- | :--- | :--- | :--- |
-| P0 | T0.0–T0.4 | 3–4 days | baseline reports, revised targets |
-| P1 | T1.1–T1.10 | 1.5–2 weeks | `stress-3k` at 60fps, no 3D cap, no long tasks from polling |
-| P2 | T2.1–T2.9 | 4–6 weeks | `stress-10k` at 60fps |
-| P3 | T3.1–T3.4 | about 2 weeks (optional) | no canvas frame drops while the HUD is busy |
+| P0 | T0.0–T0.4 | 3–4 days | baseline reports, revised targets ([`2026-11-07-baseline.md`](perf-reports/2026-11-07-baseline.md)) — **done** |
+| P1 | T1.1–T1.10 | 1.5–2 weeks | `stress-3k` at 60fps, no 3D cap, no long tasks from polling ([`2026-11-07-p1.md`](perf-reports/2026-11-07-p1.md)) — **done** |
+| P2 | T2.1–T2.9 | 4–6 weeks | `stress-10k` at 60fps ([`2026-11-08-p2.md`](perf-reports/2026-11-08-p2.md)) — **done** |
+| P3 | T3.1–T3.4 | about 2 weeks (optional) | no canvas frame drops while the HUD is busy; cold 10k layout & routing offloaded to Worker ([`2026-11-08-p3.md`](perf-reports/2026-11-08-p3.md)) — **done** |
 
 Suggested order: T0.1 → T0.2 → T0.3 → T0.4 → T1.9 (clear payoff, independent) → T1.1 → T1.5 → T1.2 → T1.3 → T1.4 → T1.6 → T1.7 → T1.8 → T1.10.

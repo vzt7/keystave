@@ -1,9 +1,20 @@
 // Project-wide spatial layout (territories + nodes), cached per snapshot, with interpolation.
 import { filterAndOverlayCounterfactualScene, shouldShowNodeInBranchView } from "../../diffAndWhatIf.ts";
 import { wb } from "../core/state.ts";
-import type { EdgeCurveLayout, LayoutAlgorithmId, NodeSpatialLayout, VaultFileEntry } from "../core/types.ts";
+import {
+  type EdgeCurveLayout,
+  isBuiltinLayoutAlgo,
+  type LayoutAlgorithmId,
+  type NodeSpatialLayout,
+  type VaultFileEntry,
+} from "../core/types.ts";
 import { getTerritoryPaddingConfig } from "./layoutGeometry.ts";
-import type { ProjectSpatialLayoutResult, TerritoryIntrinsicBounds, TerritoryLayoutInfo } from "./layoutTypes.ts";
+import type {
+  CanonicalSpatialLayoutCacheEntry,
+  ProjectSpatialLayoutResult,
+  TerritoryIntrinsicBounds,
+  TerritoryLayoutInfo,
+} from "./layoutTypes.ts";
 import { computeTerritoryNodeOffsets } from "./territoryNodeOffsets.ts";
 
 // Smoothly interpolated world-space positions for nodes and territories when switching layout algorithms
@@ -120,80 +131,55 @@ function enforceTerritoryAABBNonOverlap(
   }
 }
 
+export function computeCanonicalSpatialLayoutCacheKey(params: {
+  projectId: string;
+  mode: "2d" | "3d";
+  algo: LayoutAlgorithmId;
+  paddingPreset: "compact" | "standard" | "spacious";
+  activeBranchId: string;
+  includeAllWhatIfBranches: boolean;
+}): string {
+  return `${params.projectId}::${params.mode}::${params.algo}::${params.paddingPreset}::${params.activeBranchId}::${params.includeAllWhatIfBranches ? 1 : 0}`;
+}
+
+export interface CanonicalSpatialLayoutCoreResult {
+  placedTerritories: Array<{
+    vf: VaultFileEntry;
+    id: string;
+    originX: number;
+    originY: number;
+    bounds: TerritoryIntrinsicBounds;
+  }>;
+  nodeOffsets: Map<string, { dx: number; dy: number }>;
+  territoryBounds: Map<string, TerritoryIntrinsicBounds>;
+}
+
 /**
- * Unified, deterministic multi-algorithm spatial layout solver (`dag_layered`, `chronological`,
- * `radial_hub`, `compact_matrix`) for both `2d` and `3d` modes:
- * 1. Solves intra-territory node offsets (`nodeOffsets`) with full awareness of sibling nodes,
- *    causal edges, semantic layers, and minimum AABB clearance (zero node-on-node overlap).
- * 2. Computes each territory's exact intrinsic bounding box (`territoryBounds`) from its nodes + padding.
- * 3. Positions territory islands (`territories`) using their true dimensions and an AABB separation
- *    pass so no two territories ever overlap in any layout mode.
- * 4. Memoizes canonical layout results by `(projectId, mode, algo, paddingPreset, activeBranchId, includeAllWhatIfBranches)`
- *    so 60–120fps render frames are O(1) cache hits when scene topology is unchanged.
+ * Pure canonical layout solver (`dag_layered`, `chronological`, `radial_hub`, `compact_matrix`,
+ * or main-thread plugin layout) used by both synchronous main-thread calls and the P3 Web Worker (`T3.2`).
  */
-export function computeProjectSpatialLayout(options?: {
-  mode?: "2d" | "3d";
-  algo?: LayoutAlgorithmId;
-  vaultFiles?: VaultFileEntry[];
-  sceneNodes?: NodeSpatialLayout[];
-  sceneEdges?: EdgeCurveLayout[];
-  paddingPreset?: "compact" | "standard" | "spacious";
-  activeBranchId?: string;
-  includeAllWhatIfBranches?: boolean;
-  territoryOffsetMap?: Map<string, { dx: number; dy: number }>;
-  projectId?: string;
-}): ProjectSpatialLayoutResult {
-  const mode = options?.mode ?? wb.activeViewMode;
-  const algo = options?.algo ?? wb.activeLayoutAlgo;
-  const vaultFiles = options?.vaultFiles ?? wb.SNAP?.vault_files ?? [];
-  const rawSceneNodes = options?.sceneNodes ?? wb.SNAP?.scene?.nodes ?? [];
-  const rawSceneEdges = options?.sceneEdges ?? wb.SNAP?.scene?.edges ?? [];
-  const paddingPreset = options?.paddingPreset ?? wb.activeTerritoryPadding;
-  const activeBranchId = options?.activeBranchId ?? wb.SNAP?.active_branch_id ?? "main";
-  const includeAllWhatIfBranches = options?.includeAllWhatIfBranches ?? wb.showAllWhatIfBranches;
-  const territoryOffsetMap = options?.territoryOffsetMap ?? wb.customTerritoryOffsetMap;
-  const projectId = options?.projectId ?? wb.SNAP?.active_project_id ?? "default";
-
-  const territories = new Map<string, TerritoryLayoutInfo>();
-
-  const files = vaultFiles.filter((f) => f.kind !== "source");
-  if (files.length === 0) {
-    return {
-      territories,
-      nodeOffsets: new Map<string, { dx: number; dy: number }>(),
-      territoryBounds: new Map<string, TerritoryIntrinsicBounds>(),
-    };
-  }
-
-  const cacheKey = `${projectId}::${mode}::${algo}::${paddingPreset}::${activeBranchId}::${includeAllWhatIfBranches ? 1 : 0}`;
-  const cached = wb.canonicalSpatialLayoutCache.get(cacheKey);
-  if (
-    cached &&
-    cached.vaultFilesRef === vaultFiles &&
-    cached.sceneNodesRef === rawSceneNodes &&
-    cached.sceneEdgesRef === rawSceneEdges &&
-    cached.fileCount === files.length &&
-    cached.nodeCount === rawSceneNodes.length &&
-    cached.edgeCount === rawSceneEdges.length
-  ) {
-    for (const item of cached.placedTerritories) {
-      const customKey = `${projectId}::${algo}::${mode}::${item.vf.id}`;
-      const customOffset = territoryOffsetMap.get(customKey);
-      territories.set(item.vf.id, {
-        case_id: item.vf.id,
-        rel_path: item.vf.rel_path,
-        title: item.vf.title,
-        kind: item.vf.kind,
-        originX: item.originX + (customOffset?.dx ?? 0),
-        originY: item.originY + (customOffset?.dy ?? 0),
-      });
-    }
-    return {
-      territories,
-      nodeOffsets: cached.nodeOffsets,
-      territoryBounds: cached.territoryBounds,
-    };
-  }
+export function solveCanonicalSpatialLayoutCore(params: {
+  mode: "2d" | "3d";
+  algo: LayoutAlgorithmId;
+  files: VaultFileEntry[];
+  rawSceneNodes: NodeSpatialLayout[];
+  rawSceneEdges: EdgeCurveLayout[];
+  paddingPreset: "compact" | "standard" | "spacious";
+  activeBranchId: string;
+  includeAllWhatIfBranches: boolean;
+  orderedBranchIds?: ReadonlyArray<string>;
+}): CanonicalSpatialLayoutCoreResult {
+  const {
+    mode,
+    algo,
+    files,
+    rawSceneNodes,
+    rawSceneEdges,
+    paddingPreset,
+    activeBranchId,
+    includeAllWhatIfBranches,
+    orderedBranchIds,
+  } = params;
 
   const filteredScene = filterAndOverlayCounterfactualScene(
     rawSceneNodes,
@@ -239,16 +225,66 @@ export function computeProjectSpatialLayout(options?: {
   const populatedFiles = files.filter((vf) => (nodesByTerritory.get(vf.id)?.length ?? 0) > 0);
   if (populatedFiles.length === 0) {
     return {
-      territories,
-      nodeOffsets: new Map<string, { dx: number; dy: number }>(),
-      territoryBounds: new Map<string, TerritoryIntrinsicBounds>(),
+      placedTerritories: [],
+      nodeOffsets,
+      territoryBounds,
     };
+  }
+
+  // Pre-partition incident edges per territory in a single O(E) pass for built-in algorithms so
+  // multi-territory scenes (e.g. 250 territories × 20,000 edges) do not scan all 20k edges 250 times.
+  const useIncidentEdgePartition = isBuiltinLayoutAlgo(algo) || !wb.pluginHost;
+  const incidentEdgesByTerritory = new Map<string, EdgeCurveLayout[]>();
+  if (useIncidentEdgePartition) {
+    const cleanIdToTerritories = new Map<string, string[]>();
+    for (const vf of populatedFiles) {
+      incidentEdgesByTerritory.set(vf.id, []);
+      for (const n of nodesByTerritory.get(vf.id) ?? []) {
+        const cleanId = n.node_id.replace(/^#/, "");
+        let list = cleanIdToTerritories.get(cleanId);
+        if (!list) {
+          list = [];
+          cleanIdToTerritories.set(cleanId, list);
+        }
+        if (!list.includes(vf.id)) {
+          list.push(vf.id);
+        }
+      }
+    }
+    for (const e of sceneEdges) {
+      const sClean = e.source_id.replace(/^#/, "");
+      const tClean = e.target_id.replace(/^#/, "");
+      const sTerrs = cleanIdToTerritories.get(sClean);
+      const tTerrs = cleanIdToTerritories.get(tClean);
+      if (sTerrs) {
+        for (let i = 0; i < sTerrs.length; i++) {
+          incidentEdgesByTerritory.get(sTerrs[i])?.push(e);
+        }
+      }
+      if (tTerrs) {
+        for (let i = 0; i < tTerrs.length; i++) {
+          const tid = tTerrs[i];
+          if (!sTerrs || !sTerrs.includes(tid)) {
+            incidentEdgesByTerritory.get(tid)?.push(e);
+          }
+        }
+      }
+    }
   }
 
   // 1. Solve intra-territory node positions and intrinsic bounding box for each populated territory
   for (const vf of populatedFiles) {
     const terrNodes = nodesByTerritory.get(vf.id) ?? [];
-    const terrNodeMap = computeTerritoryNodeOffsets(terrNodes, sceneEdges, algo, mode);
+    const terrEdges = useIncidentEdgePartition
+      ? (incidentEdgesByTerritory.get(vf.id) ?? [])
+      : sceneEdges;
+    const terrNodeMap = computeTerritoryNodeOffsets(
+      terrNodes,
+      terrEdges,
+      algo,
+      mode,
+      orderedBranchIds,
+    );
     for (const [k, pos] of terrNodeMap.entries()) {
       nodeOffsets.set(k, pos);
     }
@@ -551,19 +587,22 @@ export function computeProjectSpatialLayout(options?: {
   // Guarantee zero canonical territory-to-territory overlap across all layout algorithms
   enforceTerritoryAABBNonOverlap(placedTerritories, interGapX, interGapY);
 
-  wb.canonicalSpatialLayoutCache.set(cacheKey, {
-    vaultFilesRef: vaultFiles,
-    sceneNodesRef: rawSceneNodes,
-    sceneEdgesRef: rawSceneEdges,
-    nodeCount: rawSceneNodes.length,
-    edgeCount: rawSceneEdges.length,
-    fileCount: files.length,
+  return {
     placedTerritories,
     nodeOffsets,
     territoryBounds,
-  });
+  };
+}
 
-  for (const item of placedTerritories) {
+function materializeSpatialLayoutFromCacheEntry(
+  entry: CanonicalSpatialLayoutCacheEntry,
+  projectId: string,
+  algo: LayoutAlgorithmId,
+  mode: "2d" | "3d",
+  territoryOffsetMap: Map<string, { dx: number; dy: number }>,
+): ProjectSpatialLayoutResult {
+  const territories = new Map<string, TerritoryLayoutInfo>();
+  for (const item of entry.placedTerritories) {
     const customKey = `${projectId}::${algo}::${mode}::${item.vf.id}`;
     const customOffset = territoryOffsetMap.get(customKey);
     territories.set(item.vf.id, {
@@ -575,8 +614,141 @@ export function computeProjectSpatialLayout(options?: {
       originY: item.originY + (customOffset?.dy ?? 0),
     });
   }
+  return {
+    territories,
+    nodeOffsets: entry.nodeOffsets,
+    territoryBounds: entry.territoryBounds,
+  };
+}
 
-  return { territories, nodeOffsets, territoryBounds };
+/**
+ * Unified, deterministic multi-algorithm spatial layout solver (`dag_layered`, `chronological`,
+ * `radial_hub`, `compact_matrix`) for both `2d` and `3d` modes:
+ * 1. Solves intra-territory node offsets (`nodeOffsets`) with full awareness of sibling nodes,
+ *    causal edges, semantic layers, and minimum AABB clearance (zero node-on-node overlap).
+ * 2. Computes each territory's exact intrinsic bounding box (`territoryBounds`) from its nodes + padding.
+ * 3. Positions territory islands (`territories`) using their true dimensions and an AABB separation
+ *    pass so no two territories ever overlap in any layout mode.
+ * 4. Memoizes canonical layout results by `(projectId, mode, algo, paddingPreset, activeBranchId, includeAllWhatIfBranches)`
+ *    so 60–120fps render frames are O(1) cache hits when scene topology is unchanged.
+ */
+export function computeProjectSpatialLayout(options?: {
+  mode?: "2d" | "3d";
+  algo?: LayoutAlgorithmId;
+  vaultFiles?: VaultFileEntry[];
+  sceneNodes?: NodeSpatialLayout[];
+  sceneEdges?: EdgeCurveLayout[];
+  paddingPreset?: "compact" | "standard" | "spacious";
+  activeBranchId?: string;
+  includeAllWhatIfBranches?: boolean;
+  territoryOffsetMap?: Map<string, { dx: number; dy: number }>;
+  projectId?: string;
+  orderedBranchIds?: ReadonlyArray<string>;
+}): ProjectSpatialLayoutResult {
+  const mode = options?.mode ?? wb.activeViewMode;
+  const algo = options?.algo ?? wb.activeLayoutAlgo;
+  const vaultFiles = options?.vaultFiles ?? wb.SNAP?.vault_files ?? [];
+  const rawSceneNodes = options?.sceneNodes ?? wb.SNAP?.scene?.nodes ?? [];
+  const rawSceneEdges = options?.sceneEdges ?? wb.SNAP?.scene?.edges ?? [];
+  const paddingPreset = options?.paddingPreset ?? wb.activeTerritoryPadding;
+  const activeBranchId = options?.activeBranchId ?? wb.SNAP?.active_branch_id ?? "main";
+  const includeAllWhatIfBranches = options?.includeAllWhatIfBranches ?? wb.showAllWhatIfBranches;
+  const territoryOffsetMap = options?.territoryOffsetMap ?? wb.customTerritoryOffsetMap;
+  const projectId = options?.projectId ?? wb.SNAP?.active_project_id ?? "default";
+
+  const files = vaultFiles.filter((f) => f.kind !== "source");
+  if (files.length === 0) {
+    return {
+      territories: new Map<string, TerritoryLayoutInfo>(),
+      nodeOffsets: new Map<string, { dx: number; dy: number }>(),
+      territoryBounds: new Map<string, TerritoryIntrinsicBounds>(),
+    };
+  }
+
+  const cacheKey = computeCanonicalSpatialLayoutCacheKey({
+    projectId,
+    mode,
+    algo,
+    paddingPreset,
+    activeBranchId,
+    includeAllWhatIfBranches,
+  });
+  const modeSettledKey = `${projectId}::${mode}`;
+  const cached = wb.canonicalSpatialLayoutCache.get(cacheKey);
+  if (
+    cached &&
+    cached.vaultFilesRef === vaultFiles &&
+    cached.sceneNodesRef === rawSceneNodes &&
+    cached.sceneEdgesRef === rawSceneEdges &&
+    cached.fileCount === files.length &&
+    cached.nodeCount === rawSceneNodes.length &&
+    cached.edgeCount === rawSceneEdges.length
+  ) {
+    wb.lastSettledSpatialLayoutByMode.set(modeSettledKey, cached);
+    return materializeSpatialLayoutFromCacheEntry(
+      cached,
+      projectId,
+      algo,
+      mode,
+      territoryOffsetMap,
+    );
+  }
+
+  // P3 (`T3.2`): While a cold built-in layout solve for `cacheKey` is in flight on the background Worker,
+  // keep the previous settled layout on screen so the main thread never stalls on 10k-node cold solves.
+  if (wb.pendingWorkerLayoutKey === cacheKey && isBuiltinLayoutAlgo(algo)) {
+    const prevSettled = wb.lastSettledSpatialLayoutByMode.get(modeSettledKey);
+    if (
+      prevSettled &&
+      prevSettled.vaultFilesRef === vaultFiles &&
+      prevSettled.sceneNodesRef === rawSceneNodes &&
+      prevSettled.sceneEdgesRef === rawSceneEdges
+    ) {
+      return materializeSpatialLayoutFromCacheEntry(
+        prevSettled,
+        projectId,
+        algo,
+        mode,
+        territoryOffsetMap,
+      );
+    }
+  }
+
+  const solved = solveCanonicalSpatialLayoutCore({
+    mode,
+    algo,
+    files,
+    rawSceneNodes,
+    rawSceneEdges,
+    paddingPreset,
+    activeBranchId,
+    includeAllWhatIfBranches,
+    orderedBranchIds: options?.orderedBranchIds,
+  });
+
+  if (solved.placedTerritories.length === 0) {
+    return {
+      territories: new Map<string, TerritoryLayoutInfo>(),
+      nodeOffsets: new Map<string, { dx: number; dy: number }>(),
+      territoryBounds: new Map<string, TerritoryIntrinsicBounds>(),
+    };
+  }
+
+  const entry: CanonicalSpatialLayoutCacheEntry = {
+    vaultFilesRef: vaultFiles,
+    sceneNodesRef: rawSceneNodes,
+    sceneEdgesRef: rawSceneEdges,
+    nodeCount: rawSceneNodes.length,
+    edgeCount: rawSceneEdges.length,
+    fileCount: files.length,
+    placedTerritories: solved.placedTerritories,
+    nodeOffsets: solved.nodeOffsets,
+    territoryBounds: solved.territoryBounds,
+  };
+  wb.canonicalSpatialLayoutCache.set(cacheKey, entry);
+  wb.lastSettledSpatialLayoutByMode.set(modeSettledKey, entry);
+
+  return materializeSpatialLayoutFromCacheEntry(entry, projectId, algo, mode, territoryOffsetMap);
 }
 
 export function computeProjectTerritories(mode: "2d" | "3d" = wb.activeViewMode): Map<string, TerritoryLayoutInfo> {

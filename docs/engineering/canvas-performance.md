@@ -196,11 +196,11 @@ flowchart TB
 - **`dispatch_ipc` replies** carry the full snapshot only when revisions changed (P2; a `snapshot_omitted: true` flag when `knownRevisions` matches keeps callers compatible, and commands that already build a `WorkbenchHudSnapshot` reuse it instead of calling `snapshot_state` twice).
 - **Content on demand (P2, assessed — not built)**: across `stress-10k`, `scene.nodes[].content` averages ~120 bytes (~1.2 MB total, ~17% of the snapshot JSON) and is read synchronously by `cardPass.ts` / `nodeCards2d.ts`, `detailCardRenderer.ts`, `searchModal.ts`, `riskRadarPlugin.ts` (`@source` citation checks), `vaultGraphIndex.ts`, and `piAgentContext.ts`. Once `snapshot_revisions` polling (`T1.9`) and `snapshot_omitted: true` deltas (`T2.8`) are active, full snapshots cross IPC only on actual vault writes, undo, or project/branch switches, so `content` stays inline in `SceneLayout`.
 
-### 5.9 Main-thread protection (P3, optional)
+### 5.9 Main-thread protection (P3)
 
-- **Layout in a Worker**: if the cold `computeProjectSpatialLayout` solve exceeds 50ms at 10k nodes, it moves to a Worker; the previous layout stays until the result arrives and is interpolated in.
-- **Routing in a Worker**: full re-solves (layout switches) go to a Worker; the frame loop only reads the cache and steps damping.
-- **OffscreenCanvas rendering (spike)**: check whether WKWebView supports WebGL2 and rAF in Workers before deciding to move the render loop there.
+- **Layout in a Worker (`T3.2`)**: when `nodeCount >= WORKER_LAYOUT_NODE_THRESHOLD` (`800`) and no `canvas.layout` plugin override is active, cold `computeProjectSpatialLayout` solves (`solveCanonicalSpatialLayoutCore`, with $O(E)$ incident-edge partitioning per territory and AABB segment pre-filtering) run inside a self-origin Dedicated Worker (`dist/canvas-compute-worker.js`, compliant with `script-src 'self'` CSP); the previous settled layout (`wb.lastSettledSpatialLayoutByMode`) stays on screen while `wb.pendingWorkerLayoutKey` is in flight and interpolates via `wb.nodePositionSpringCache` + `startLayoutSwitchMorph` when the Worker finishes (`stress-10k` layout-switch main-thread stall: `5,992.2 ms` → `0.41 ms`).
+- **Routing in a Worker (`T3.3`)**: full 2D (`resolveObstacleAware2DSplineMemoized` + `UniformSpatialGrid`) and 3D (`resolveElevatedArch3DMemoized`) spline re-solves run inside the Worker alongside layout switches (`batchPreSolveEdgeRoutes`) and populate `wb.edgeSplineSolveCache2D` (`workerOffsets`) and `wb.edgeSplineSolveCache3D` (`workerAlgo`); the main-thread frame loop reads the pre-solved cache (`0` obstacle checks) and only steps spring damping.
+- **OffscreenCanvas spike & render-loop assessment (`T3.1`, `T3.4`)**: `probeOffscreenCanvasWorkerSupport()` verifies `OffscreenCanvas`, `transferControlToOffscreen()`, WebGL2, and `requestAnimationFrame` inside Workers on WKWebView/Chromium; because steady-state `stress-10k` rendering is `3.95–8.75 ms` (`5–12` draw calls) and all cold CPU/IPC spikes are offloaded (`T1.9`, `T2.8`, `T3.2`, `T3.3`), the render loop remains on the main thread to preserve synchronous pointer hit-testing (`[PIT-19]`), synchronous `canvas.decorator` / `canvas.overlay` plugins, and zero-lag drawer transitions (`[PIT-44]`; see [`perf-reports/2026-11-08-p3.md`](perf-reports/2026-11-08-p3.md)).
 
 ## 6. Invariants to keep
 
@@ -242,7 +242,7 @@ flowchart TB
 | P0 | stress projects, instrumentation, baseline report | baseline reports for 1k / 3k / 10k ([`2026-11-07-baseline.md`](perf-reports/2026-11-07-baseline.md)) — **done** |
 | P1 | §5.1–§5.6 + the webview side of §5.8 | P1 targets in §3.4 ([`2026-11-07-p1.md`](perf-reports/2026-11-07-p1.md)) — **done** |
 | P2 | §5.7 + the host side of §5.8 | P2 targets in §3.4 ([`2026-11-08-p2.md`](perf-reports/2026-11-08-p2.md)) — **done** |
-| P3 | §5.9 (optional) | no canvas frame drops during S11 |
+| P3 | §5.9 (Worker layout/routing offload & OffscreenCanvas spike) | no canvas frame drops during S11; cold 10k layout stall `<1 ms` ([`2026-11-08-p3.md`](perf-reports/2026-11-08-p3.md)) — **done** |
 
 Each task ends with the `AGENTS.md` §4 verification commands and an automatic commit (one change per commit).
 

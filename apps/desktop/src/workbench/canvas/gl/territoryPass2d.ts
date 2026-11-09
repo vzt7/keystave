@@ -140,8 +140,8 @@ export function enqueueTerritoryGl2D(
       : hexToRgba(cardRaisedHex, 0.18 + focusAlpha * 0.42);
   const hdrStroke = isHeaderActive
     ? isPrinciple
-      ? hexToRgba(tierHex, 0.38)
-      : "rgba(255, 255, 255, 0.20)"
+      ? hexToRgba(tierHex, 0.72)
+      : hexToRgba(accentHex, 0.72)
     : undefined;
   sharedCanvasTerritoryPass2D.enqueueBox({
     wx: hdrX,
@@ -151,7 +151,7 @@ export function enqueueTerritoryGl2D(
     radius: 6,
     fillColor: hdrFill,
     borderColor: hdrStroke,
-    borderWidth: isHeaderActive ? 1 : 0,
+    borderWidth: isHeaderActive ? 1.25 : 0,
     alpha: baseAlpha,
   });
 

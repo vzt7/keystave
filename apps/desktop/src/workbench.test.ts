@@ -17,6 +17,7 @@ import {
   computeMarkdownLineDiff,
   computeNodeBranchFocusProfile,
   computeNodeCanvasLayerRank,
+  computeActiveSpotlightSet,
   computeProjectSpatialLayout,
   computeRayAabbSlabInterval,
   computeSnapshotUiDigest,
@@ -31,6 +32,7 @@ import {
   rasterizeNodeCardToRgba8,
   reassembleMarkdownFrontmatterAndBody,
   registerProjectAssets,
+  resolveActiveTerritorySpotlightId,
   resolveCanvasBackgroundDragKind,
   resolveChineseNodeTypeLabel,
   resolveMutationBeforeAfterMarkdown,
@@ -8285,6 +8287,36 @@ test("resolveCanvasBackgroundDragKind maps left/right/shift+left across 2D, 2.5D
   assert.ok(INDEX_HTML.includes('data-i18n="help.panZoom"'));
   assert.ok(INDEX_HTML.includes('data-i18n="help.panZoomKey"'));
 });
+
+test("territory title hover spotlight (Scheme A) isolates all nodes in the hovered territory and overrides prior node selection", async () => {
+  const { setHeadlessTestSnapshot } = await import("./browserEntry.ts");
+  setHeadlessTestSnapshot({
+    scene: {
+      nodes: [
+        { node_id: "#f-101", case_id: "case-alpha", branch_id: "main", node_type: "fact", status: "active", content: "A1", line_number: 1, layer: 1, x: 0, y: 0, z: 0 },
+        { node_id: "#h-102", case_id: "case-alpha", branch_id: "main", node_type: "hypothesis", status: "active", content: "A2", line_number: 2, layer: 2, x: 10, y: 0, z: 0 },
+        { node_id: "#g-201", case_id: "case-beta", branch_id: "main", node_type: "fact", status: "active", content: "B1", line_number: 1, layer: 1, x: 100, y: 0, z: 0 },
+      ],
+      edges: [],
+      entity_ribbons: [],
+    },
+  } as unknown as Parameters<typeof setHeadlessTestSnapshot>[0]);
+
+  assert.equal(resolveActiveTerritorySpotlightId(null, null), null);
+  assert.equal(resolveActiveTerritorySpotlightId(null, "case-alpha"), "case-alpha");
+  assert.equal(resolveActiveTerritorySpotlightId("case-beta", "case-alpha"), "case-beta");
+
+  // Even when a node in case-beta (#g-201) is selected, hovering case-alpha's title spotlights only case-alpha's nodes
+  const alphaSet = computeActiveSpotlightSet("#g-201", "case-alpha");
+  assert.ok(alphaSet);
+  assert.deepEqual(Array.from(alphaSet).sort(), ["f-101", "h-102"]);
+
+  // Leaving the territory title restores the selected node spotlight (#g-201)
+  const fallbackSet = computeActiveSpotlightSet("#g-201", null);
+  assert.ok(fallbackSet);
+  assert.deepEqual(Array.from(fallbackSet), ["g-201"]);
+});
+
 
 
 

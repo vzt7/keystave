@@ -86,15 +86,24 @@ export function drawWorkflowTerritories2D(
       gy + gh * 0.5 - viewCenterWorldY,
     );
     const isViewportFocused = centerDist < 420 && wb.zoom >= 0.85;
+    const activeTerritorySpotlightId = activelyDraggedTerritoryId || wb.hoveredTerritoryHeaderId;
     const isTerritoryFocused =
       !isOtherDoc &&
-      (bnd.hasFocusedOrHoveredNode ||
-        wb.hoveredTerritoryId === tid ||
-        activelyDraggedTerritoryId === tid ||
-        (wb.hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused));
+      (activeTerritorySpotlightId !== null
+        ? activeTerritorySpotlightId === tid
+        : bnd.hasFocusedOrHoveredNode ||
+          wb.hoveredTerritoryId === tid ||
+          (wb.hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused));
 
     const prevFocus = wb.territoryFocusAlphaMap.get(`2d::${tid}`) ?? 0.15;
-    const targetFocus = isOtherDoc ? 0.0 : isTerritoryFocused ? 1.0 : isActiveDoc ? 0.25 : 0.0;
+    const targetFocus =
+      isOtherDoc || (activeTerritorySpotlightId !== null && activeTerritorySpotlightId !== tid)
+        ? 0.0
+        : isTerritoryFocused
+          ? 1.0
+          : isActiveDoc
+            ? 0.25
+            : 0.0;
     const focusAlpha = prevFocus + (targetFocus - prevFocus) * 0.16;
     wb.territoryFocusAlphaMap.set(`2d::${tid}`, focusAlpha);
 
@@ -125,7 +134,10 @@ export function drawWorkflowTerritories2D(
       });
     }
 
-    const baseAlpha = bnd.nodeCount > 0 ? 1.0 : bnd.maxNodePresence;
+    const isOtherTerritorySpotlighted =
+      !isOtherDoc && activeTerritorySpotlightId !== null && activeTerritorySpotlightId !== tid;
+    const baseAlpha =
+      (bnd.nodeCount > 0 ? 1.0 : bnd.maxNodePresence) * (isOtherTerritorySpotlighted ? 0.36 : 1.0);
     const isPrinciple = bnd.info.kind === "principle";
     const hdrX = gx + 8;
     const hdrY = gy + 8;
@@ -283,8 +295,8 @@ export function drawWorkflowTerritories2D(
     drawRoundedRect(ctx, hdrX, hdrY, hdrW, hdrH, 6);
     ctx.fill();
     if (isHeaderActive) {
-      ctx.strokeStyle = isPrinciple ? hexToRgba(tierHex, 0.38) : "rgba(255, 255, 255, 0.20)";
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = isPrinciple ? hexToRgba(tierHex, 0.72) : hexToRgba(accentHex, 0.72);
+      ctx.lineWidth = 1.25;
       ctx.stroke();
     }
 

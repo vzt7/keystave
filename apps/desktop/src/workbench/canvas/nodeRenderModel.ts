@@ -2,14 +2,50 @@
 import { wb } from "../core/state.ts";
 import { resolveNodeDetailCardTier } from "./detailCard/detailCardModel.ts";
 
+let cachedTerritorySpotlightCaseId: string | null = null;
+let cachedTerritorySpotlightNodesRef: unknown = null;
+let cachedTerritorySpotlightSet: Set<string> = new Set();
+
+/**
+ * Resolves the case/territory ID currently receiving a Territory Spotlight (`方案 A`) when the user
+ * hovers a territory's title header (`wb.hoveredTerritoryHeaderId`) or drags a territory (`activelyDraggedTerritoryId`).
+ */
+export function resolveActiveTerritorySpotlightId(
+  activelyDraggedTerritoryId: string | null = null,
+  hoveredTerritoryHeaderId: string | null = wb.hoveredTerritoryHeaderId,
+): string | null {
+  return activelyDraggedTerritoryId || hoveredTerritoryHeaderId || null;
+}
+
 /**
  * Active spotlight set:
- * Returns ONLY the explicitly selected nodes (`selectedNodeIds`, or `[seedNodeId]` if passed).
+ * - When a territory title header is hovered (`territorySpotlightId` is non-null), returns all nodes
+ *   belonging to that territory (`方案 A：区域聚光灯`), taking precedence over any prior node selection.
+ * - Otherwise returns ONLY the explicitly selected nodes (`selectedNodeIds`, or `[seedNodeId]` if passed).
  * Never runs a whole-graph BFS so `Shift + Click` multi-selection never lights up unselected nodes across the graph!
  */
 export function computeActiveSpotlightSet(
   seedNodeId: string | null = wb.focusedNodeId,
+  territorySpotlightId: string | null = wb.hoveredTerritoryHeaderId,
 ): Set<string> | null {
+  if (territorySpotlightId && wb.SNAP) {
+    const nodesRef = wb.SNAP.scene.nodes;
+    if (
+      cachedTerritorySpotlightCaseId !== territorySpotlightId ||
+      cachedTerritorySpotlightNodesRef !== nodesRef
+    ) {
+      const nextSet = new Set<string>();
+      for (const n of nodesRef) {
+        if (n.case_id === territorySpotlightId) {
+          nextSet.add(n.node_id.replace(/^#/, ""));
+        }
+      }
+      cachedTerritorySpotlightCaseId = territorySpotlightId;
+      cachedTerritorySpotlightNodesRef = nodesRef;
+      cachedTerritorySpotlightSet = nextSet;
+    }
+    return cachedTerritorySpotlightSet;
+  }
   if (wb.pluginSpotlightSet !== null) {
     return new Set<string>(wb.pluginSpotlightSet);
   }

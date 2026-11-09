@@ -125,15 +125,24 @@ export function layoutSandboxTerritories3D(
       centerPt.y - viewCenterWorldY,
     );
     const isViewportFocused = centerDist < 520 && wb.zoom >= 0.8;
+    const activeTerritorySpotlightId = activelyDraggedTerritoryId || wb.hoveredTerritoryHeaderId;
     const isTerritoryFocused =
       !isOtherDocDimmed &&
-      (bnd.hasFocusedOrHoveredNode ||
-        wb.hoveredTerritoryId === tid ||
-        activelyDraggedTerritoryId === tid ||
-        (wb.hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused));
+      (activeTerritorySpotlightId !== null
+        ? activeTerritorySpotlightId === tid
+        : bnd.hasFocusedOrHoveredNode ||
+          wb.hoveredTerritoryId === tid ||
+          (wb.hoveredTerritoryId === null && selectedCleanId === null && isActiveDoc && isViewportFocused));
 
     const prevFocus = wb.territoryFocusAlphaMap.get(`3d::${tid}`) ?? 0.15;
-    const targetFocus = isOtherDocDimmed ? 0.0 : isTerritoryFocused ? 1.0 : isActiveDoc ? 0.25 : 0.0;
+    const targetFocus =
+      isOtherDocDimmed || (activeTerritorySpotlightId !== null && activeTerritorySpotlightId !== tid)
+        ? 0.0
+        : isTerritoryFocused
+          ? 1.0
+          : isActiveDoc
+            ? 0.25
+            : 0.0;
     const focusAlpha = prevFocus + (targetFocus - prevFocus) * 0.16;
     wb.territoryFocusAlphaMap.set(`3d::${tid}`, focusAlpha);
 

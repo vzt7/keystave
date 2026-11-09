@@ -30,6 +30,11 @@ export function setHeadlessTestSnapshot(
   bottomDockOpen: boolean;
 } {
   wb.SNAP = snap;
+  wb.pluginSpotlightSet = null;
+  wb.hoveredTerritoryHeaderId = null;
+  wb.selectedNodeIds.clear();
+  wb.pinnedDetailNodeIds.clear();
+  wb.focusedNodeId = null;
   if (snap?.revisions) {
     wb.lastSyncedRevisions = { ...snap.revisions };
   } else if (snap === null) {

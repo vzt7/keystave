@@ -16,7 +16,7 @@ import {
 import { getCustomNodePosKey } from "../customPositions.ts";
 import { resolveNodeDetailCardTier } from "../detailCard/detailCardModel.ts";
 import { statusAccentColor } from "../drawPrimitives.ts";
-import { computeActiveSpotlightSet } from "../nodeRenderModel.ts";
+import { computeActiveSpotlightSet, resolveActiveTerritorySpotlightId } from "../nodeRenderModel.ts";
 import { stepNodeTemporalTransition } from "../nodeTemporal.ts";
 import { getOrBuildSceneStatic, type NodeStaticMeta } from "../sceneStatic.ts";
 import type { FrameTheme } from "../theme/frameTheme.ts";
@@ -95,6 +95,12 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
         wb.hoveredTerritoryId = null;
       }
     }
+    if (wb.hoveredTerritoryHeaderId) {
+      const hHdrTerr = territories.get(wb.hoveredTerritoryHeaderId);
+      if (hHdrTerr && !getTerritoryScope(hHdrTerr).isSelectable) {
+        wb.hoveredTerritoryHeaderId = null;
+      }
+    }
   }
 
   // Normal Click (`!shiftKey`) selects ONLY the clicked node (`selectedNodeIds = {id}`, unpinned detail card).
@@ -104,7 +110,8 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
   const hasSelection = wb.selectedNodeIds.size > 0 || selectedCleanId !== null;
   const isNodeSelected = (cleanId: string) =>
     wb.selectedNodeIds.has(cleanId) || cleanId === selectedCleanId;
-  const spotlightSet = computeActiveSpotlightSet(selectedCleanId);
+  const territorySpotlightId = resolveActiveTerritorySpotlightId(null, wb.hoveredTerritoryHeaderId);
+  const spotlightSet = computeActiveSpotlightSet(selectedCleanId, territorySpotlightId);
   const padCfg = getTerritoryPaddingConfig("2d");
 
   const CARD_W = 228;
@@ -201,6 +208,7 @@ export function prepareWorkflowScene2D(snap: RuntimeSnapshot) {
     territories,
     territoryBounds,
     territoryCounter,
+    territorySpotlightId,
     territoryTotals,
     territoryWhatIfLanes,
     whatIfByPivotMap,
@@ -227,8 +235,13 @@ export function placeWorkflowNodes2D(
     primaryWorkflowEntries,
     spotlightSet,
     territoryBounds,
+    territorySpotlightId,
     territoryWhatIfLanes,
   } = scene;
+  const activeTerritorySpotlightId = resolveActiveTerritorySpotlightId(
+    activelyDraggedTerritoryId,
+    territorySpotlightId,
+  );
   const accentPrimary = frame.blend("accent.primary");
   const hasHighlightedEntity = Boolean(wb.SNAP?.highlighted_entity);
   const hasCustomNodePos = wb.customNodePosMap.size > 0;
@@ -294,9 +307,16 @@ export function placeWorkflowNodes2D(
       animCache.initialized = true;
     }
 
-    // Item 5: Single-node hover lift animation (only the hovered node itself floats upward!)
+    const inTerritorySpotlight =
+      !isOtherDoc &&
+      activeTerritorySpotlightId !== null &&
+      territoryKey === activeTerritorySpotlightId;
+    const isOutsideTerritorySpotlight =
+      activeTerritorySpotlightId !== null && territoryKey !== activeTerritorySpotlightId;
+
+    // Item 5: Single-node hover lift animation (and subtle group lift when territory title is hovered)
     const curLift = animCache.lift;
-    const targetLift = isHovered ? 6.5 : isSelected ? 3.0 : 0;
+    const targetLift = isHovered ? 6.5 : isSelected ? 3.0 : inTerritorySpotlight ? 2.5 : 0;
     const nextLift = Math.abs(targetLift - curLift) < 1e-4 ? targetLift : curLift + (targetLift - curLift) * 0.24;
     if (nextLift !== curLift) {
       animCache.lift = nextLift;
@@ -369,7 +389,11 @@ export function placeWorkflowNodes2D(
       byBranch.set(n.branch_id, laneBnd);
     }
 
-    const inSpotlight = !isOtherDoc && (!spotlightSet || spotlightSet.has(cleanId));
+    const inSpotlight =
+      !isOtherDoc &&
+      (activeTerritorySpotlightId !== null
+        ? inTerritorySpotlight
+        : !spotlightSet || spotlightSet.has(cleanId));
     const isHighlightedEntity = !isOtherDoc && meta.inHighlightedEntity;
     const prevSpotMix = animCache.spotMix;
     const targetSpotMix = isOtherDoc ? 0.0 : inSpotlight ? 1.0 : 0.0;
@@ -383,15 +407,17 @@ export function placeWorkflowNodes2D(
     }
 
     const prevEmphMix = animCache.emphMix;
-    const baseTargetEmph = isSelected
-      ? 1.0
-      : isHovered
-        ? 0.85
-        : Boolean(spotlightSet) && inSpotlight
-          ? 0.86
-          : isHighlightedEntity
-            ? 0.80
-            : branchFocus.emphasisBoost;
+    const baseTargetEmph = isOutsideTerritorySpotlight
+      ? 0.0
+      : isSelected
+        ? 1.0
+        : isHovered || inTerritorySpotlight
+          ? 0.85
+          : Boolean(spotlightSet) && inSpotlight
+            ? 0.86
+            : isHighlightedEntity
+              ? 0.80
+              : branchFocus.emphasisBoost;
     const targetEmphMix = Math.max(baseTargetEmph, isOtherDoc ? 0.0 : temporalState.pulse * 0.72);
     const nextEmphMix =
       Math.abs(targetEmphMix - prevEmphMix) < 1e-4

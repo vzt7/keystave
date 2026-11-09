@@ -403,7 +403,7 @@ export function routeWorkflowEdges2D(
       mode: "2d",
       isDimmedOtherDoc: touchesOtherDoc,
       bothOtherDoc,
-      hasSelection,
+      hasSelection: hasSelection && !scene.territorySpotlightId,
       selectedCount: effectiveSelectedCount2d,
       isSourceSelected,
       isTargetSelected,

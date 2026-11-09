@@ -288,7 +288,7 @@ export function routeSandboxEdges3D(
     const edgeProfile = evaluateCanvasEdgeHighlightProfile({
       mode: "3d",
       isDimmedOtherDoc: isEdgeOutsideActiveFile,
-      hasSelection,
+      hasSelection: hasSelection && !scene.territorySpotlightId,
       selectedCount: effectiveSelectedCount3d,
       isSourceSelected,
       isTargetSelected,

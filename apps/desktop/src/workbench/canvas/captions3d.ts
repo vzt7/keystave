@@ -187,8 +187,19 @@ export function drawMinimalTerritoryCaption3D(
 
   const isHeaderHovered =
     !isDimmed && (wb.hoveredTerritoryHeaderId === info.case_id || isBeingDragged);
+  const isOtherTerritorySpotlighted =
+    !isDimmed &&
+    !isHeaderHovered &&
+    wb.hoveredTerritoryHeaderId !== null &&
+    wb.hoveredTerritoryHeaderId !== info.case_id;
   const baseAlpha =
-    (isDimmed ? 0.28 : isHeaderHovered ? 1.0 : 0.68 + focusAlpha * 0.32) * reducedAlpha;
+    (isDimmed
+      ? 0.28
+      : isHeaderHovered
+        ? 1.0
+        : isOtherTerritorySpotlighted
+          ? 0.28
+          : 0.68 + focusAlpha * 0.32) * reducedAlpha;
   const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
   if (gl) {
     const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
@@ -199,10 +210,10 @@ export function drawMinimalTerritoryCaption3D(
         wy: layout.headerWy,
         ww: layout.headerWw,
         wh: layout.headerWh,
-        radius: 5,
-        fillColor: "rgba(255, 255, 255, 0.08)",
-        borderColor: "rgba(255, 255, 255, 0.22)",
-        borderWidth: 0.85,
+        radius: 6,
+        fillColor: "rgba(18, 26, 40, 0.88)",
+        borderColor: dotColor,
+        borderWidth: 1.35,
         alpha: baseAlpha,
       });
     }
@@ -210,7 +221,7 @@ export function drawMinimalTerritoryCaption3D(
     sharedCanvasCardPass2D.enqueueCircle({
       cx: layout.originX + layout.tx * 4 + layout.bx * 13,
       cy: layout.originY + layout.ty * 4 + layout.by * 13,
-      r: 2.6 * dotScale,
+      r: (isHeaderHovered ? 3.0 : 2.6) * dotScale,
       fillColor: dotColor,
       alpha: baseAlpha,
     });
@@ -238,8 +249,8 @@ export function drawMinimalTerritoryCaption3D(
       lookup,
       primaryHex: isDimmed ? "#71717A" : isHeaderHovered ? "#FFFFFF" : "#FAF9F5",
       primaryAlpha: baseAlpha,
-      secondaryHex: isDimmed ? "#71717A" : "#E2E8F0",
-      secondaryAlpha: fullAlpha > 0.01 ? baseAlpha * fullAlpha * (isDimmed ? 0.65 : 0.82) : 0,
+      secondaryHex: isDimmed ? "#71717A" : isHeaderHovered ? dotColor : "#E2E8F0",
+      secondaryAlpha: fullAlpha > 0.01 ? baseAlpha * fullAlpha * (isDimmed ? 0.65 : isHeaderHovered ? 1.0 : 0.82) : 0,
     });
     return;
   }
@@ -251,10 +262,10 @@ export function drawMinimalTerritoryCaption3D(
   if (isHeaderHovered) {
     ctx.save();
     ctx.shadowBlur = 0;
-    ctx.fillStyle = "rgba(255, 255, 255, 0.08)";
-    ctx.strokeStyle = "rgba(255, 255, 255, 0.22)";
-    ctx.lineWidth = 0.85;
-    drawRoundedRect(ctx, -4, 1.5, layout.pillW, 23, 5);
+    ctx.fillStyle = "rgba(18, 26, 40, 0.88)";
+    ctx.strokeStyle = dotColor;
+    ctx.lineWidth = 1.35;
+    drawRoundedRect(ctx, -4, 1.5, layout.pillW, 23, 6);
     ctx.fill();
     ctx.stroke();
     ctx.restore();
@@ -265,7 +276,7 @@ export function drawMinimalTerritoryCaption3D(
 
   ctx.fillStyle = dotColor;
   ctx.beginPath();
-  ctx.arc(4, 13, 2.6, 0, Math.PI * 2);
+  ctx.arc(4, 13, isHeaderHovered ? 3.0 : 2.6, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = isDimmed ? "#71717A" : isHeaderHovered ? "#FFFFFF" : "#FAF9F5";
@@ -274,7 +285,11 @@ export function drawMinimalTerritoryCaption3D(
 
   if (fullAlpha > 0.01) {
     ctx.globalAlpha = baseAlpha * fullAlpha;
-    ctx.fillStyle = isDimmed ? "rgba(113, 113, 122, 0.65)" : "rgba(226, 232, 240, 0.82)";
+    ctx.fillStyle = isDimmed
+      ? "rgba(113, 113, 122, 0.65)"
+      : isHeaderHovered
+        ? dotColor
+        : "rgba(226, 232, 240, 0.82)";
     ctx.font = `500 10px "JetBrains Mono", "SF Mono", monospace`;
     ctx.fillText(layout.badgeText, 19 + layout.titleW, 16.5);
   }

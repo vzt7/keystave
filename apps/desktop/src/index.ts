@@ -54,6 +54,8 @@ export {
   resolveSettledCanvasViewportMetrics,
   resolveCanvasBackgroundDragKind,
   type CanvasBackgroundDragKind,
+  computeActiveSpotlightSet,
+  resolveActiveTerritorySpotlightId,
   computeFitCameraTargetForBounds,
   computeSceneTargetWorldBounds,
   resetCameraViewAndFit,

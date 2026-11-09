@@ -210,6 +210,8 @@ export function drawWorkflowNodeCards2D(
       });
     }
 
+    const isOutsideTerritorySpotlight =
+      scene.territorySpotlightId !== null && item.node.case_id !== scene.territorySpotlightId;
     const isHighlightedOrExpanding =
       isEmphasized || smoothExpand > 0.01 || (!isOtherDoc && item.meta.inHighlightedEntity);
     const cardLodAlphas: LodDetailAlphas = isHighlightedOrExpanding
@@ -218,7 +220,7 @@ export function drawWorkflowNodeCards2D(
     const baseAlpha =
       (isOtherDoc
         ? 0.28
-        : isSelected
+        : isSelected && !isOutsideTerritorySpotlight
           ? 1.0
           : Math.max(
               (hasSelection && snap?.highlighted_entity ? 0.12 : 0.18) + item.spotMix * 0.82,

@@ -41,6 +41,8 @@ export function drawNodeSandboxCaption3D(
     smoothAccent?: string;
     expandMix?: number;
     inspectMix?: number;
+    emphMix?: number;
+    inSpotlight?: boolean;
     nodeWeight?: number;
     visualOpacity?: number;
   },
@@ -73,17 +75,22 @@ export function drawNodeSandboxCaption3D(
   const wiToken = isWhatIfNode ? getWhatIfBranchVisualToken(item.node.branch_id) : null;
   const wiSelfBadgeText = wiToken ? `⑂ ${wiToken.shortLabel.slice(0, 8)}` : "";
   const pillH = Math.round(20.5 + nodeW * 2.0);
+  const isTerritorySpotlighted =
+    !isDimmed &&
+    Boolean(wb.hoveredTerritoryHeaderId || wb.activelyDraggedSwimlaneKey) &&
+    item.inSpotlight === true;
+  const emph = Math.max(0, Math.min(1, item.emphMix ?? 0));
 
   if (smoothExpand <= 0.01) {
-    const lodTier = resolve3DCaptionLodTier(wb.zoom, nodeW, isFocused || isHighlightedEntity);
-    const lodAlphas =
-      isFocused || isHighlightedEntity
-        ? { tier: "full" as const, reducedAlpha: 1, fullAlpha: 1 }
-        : stepLodDetailAlphas(
-            nodeW > 0.55 ? "caption-3d::hub" : "caption-3d::base",
-            lodTier,
-            wb.lastFrameDt,
-          );
+    const forceFullLod = isFocused || isHighlightedEntity || isTerritorySpotlighted;
+    const lodTier = resolve3DCaptionLodTier(wb.zoom, nodeW, forceFullLod);
+    const lodAlphas = forceFullLod
+      ? { tier: "full" as const, reducedAlpha: 1, fullAlpha: 1 }
+      : stepLodDetailAlphas(
+          nodeW > 0.55 ? "caption-3d::hub" : "caption-3d::base",
+          lodTier,
+          wb.lastFrameDt,
+        );
     if (lodAlphas.reducedAlpha <= 0.01) {
       return;
     }
@@ -101,7 +108,7 @@ export function drawNodeSandboxCaption3D(
       pillW = Math.max(58, textW + 24 + wiBadgeExtraW);
     }
 
-    // Whisper-quiet floating museum pill at rest (weighted by structural centrality)
+    // Whisper-quiet floating museum pill at rest (weighted by structural centrality, brightened under territory spotlight)
     const pillX = bx - pillW * 0.5;
     const pillY = by + 13;
     const pillFill = isDimmed ? "rgba(12, 12, 16, 0.68)" : frame.theme.tokens["caption.pillFill"];
@@ -109,11 +116,15 @@ export function drawNodeSandboxCaption3D(
       ? "rgba(113, 113, 122, 0.14)"
       : isWhatIfNode && wiToken
         ? wiToken.badgeBorder
-        : nodeW > 0.55
-          ? hexToRgba(accent, 0.28 + nodeW * 0.26)
+        : isTerritorySpotlighted || emph > 0.45 || nodeW > 0.55
+          ? hexToRgba(accent, Math.max(0.28 + nodeW * 0.26, isTerritorySpotlighted ? 0.68 : emph * 0.56))
           : (frame.theme.tokens["caption.pillStroke"] ??
             `rgba(255, 255, 255, ${(0.09 + nodeW * 0.12).toFixed(3)})`);
-    const pillBorderW = isWhatIfNode ? 1.15 : 0.82 + nodeW * 0.45;
+    const pillBorderW = isWhatIfNode
+      ? 1.15
+      : isTerritorySpotlighted
+        ? Math.max(1.15, 0.82 + nodeW * 0.45)
+        : 0.82 + nodeW * 0.45;
     const baseAlpha = (item.visualOpacity ?? 1.0) * lodAlphas.reducedAlpha;
 
     const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;

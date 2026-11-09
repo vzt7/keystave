@@ -196,7 +196,9 @@ export { DETAIL_CARD_MIN_FONT_PX } from "./workbench/canvas/detailCard/detailCar
 export { setHeadlessTestSnapshot } from "./workbench/canvas/headlessSnapshot.ts";
 export {
   compute3DNodeVisualOpacity,
+  computeActiveSpotlightSet,
   computeNodeCanvasLayerRank,
+  resolveActiveTerritorySpotlightId,
   resolveCanvasCursorStyle,
   shouldExpandNodeDetailCard,
   type Node3DVisualOpacityInput,

@@ -120,3 +120,4 @@ All `rel_path` arguments are relative to the active project's Vault root (`cases
      - Follow `e.source_id -> e.target_id` when `e.relation IN ('CAUSES', 'SUPPORTS')`.
      - Follow `e.target_id -> e.source_id` when `e.relation = 'DEPENDS_ON'`.
    - Set `status = 'falsified'` and `invalidated_at = :invalidated_at` on `:target_id`; set `status = 'stale'` on all other visited nodes.
+   - A new invalidation (`keystave_invalidate`, `invalidate_node`) clears `revalidated_at` on every node it marks, so a fresh falsification asks for review again. Recomputing statuses on sync (`sync_case_doc`, `keystave rebuild`, what-if branches) instead stops at a revalidated node (`status = 'active' AND revalidated_at IS NOT NULL`): neither it nor the nodes reached only through it go `stale` (`find_unrevalidated_downstream_nodes` in [`graph.rs`](../../crates/keystave-core/src/graph.rs)).

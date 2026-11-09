@@ -51,7 +51,7 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
 - **Cause**: Adding raw screen delta `(dx, dy)` to world `(wx, wy)` ignores isometric rotation/pitch; linear zoom interpolation shifts the cursor anchor.
 - **Fix**:
   - Invert the $2 \times 2$ isometric Jacobian $\begin{bmatrix}\cos\theta & -\sin\theta\cdot 0.48 \\ \sin\theta\cdot 0.28\cdot\text{pitch} & \cos\theta\cdot\text{pitch}\end{bmatrix}$ to map `(dx, dy)` to `(dWx, dWy)` and persist to `localStorage` (`keystave_custom_node_positions_v1`).
-  - Step zoom via `stepLogZoomSpring` first, then compute `panX = anchorScreenX - anchorWorldX * zoom`.
+  - Step zoom via `stepCriticallyDampedZoomSpring` first, then pivot pan around the cursor anchor by that frame's zoom ratio (`panX = anchorScreenX - (anchorScreenX - panX) * zoomRatio`).
 
 ### [PIT-11] Transparent or inset CodeMirror gutter letting scrolled text bleed through
 - **Cause**: `.cm-gutters` is `position: sticky; left: 0; z-index: 200` while `.cm-scroller` scrolls horizontally beneath it. A transparent background or any left padding/inset outside `.cm-gutters` leaves a strip where scrolled text shows through.

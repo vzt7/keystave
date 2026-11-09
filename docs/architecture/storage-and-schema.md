@@ -81,14 +81,14 @@ Connection pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys 
 | Table | Primary Key | Key Columns & Constraints |
 | :--- | :--- | :--- |
 | `cases` | `case_id` | `title`, `file_path UNIQUE`, `content_hash` (BLAKE3), `mode`, `track`, `tags_json`, `status`, `summary` |
-| `nodes` | `(id, branch_id)` | `case_id`, `sources_json` (the node's `@source` citations), `layer (1..5)`, `node_type`, `event_time`, `recorded_at`, `invalidated_at`, `status IN ('active','falsified','stale')`, `is_folded`, `content`, `section_heading`, `line_number`, `layout_x/y/z` |
+| `nodes` | `(id, branch_id)` | `case_id`, `sources_json` (the node's `@source` citations), `layer (1..5)`, `node_type`, `event_time`, `recorded_at`, `invalidated_at`, `revalidated_at`, `status IN ('active','falsified','stale')`, `is_folded`, `content`, `section_heading`, `line_number`, `layout_x/y/z` |
 | `edges` | `(source_id, target_id, relation, branch_id)` | `polarity IN ('positive','negative')`, `relation IN ('CAUSES','SUPPORTS','DEPENDS_ON','LINKS','FALSIFIES','SUPERSEDES')` |
 | `node_entities` | `(node_id, branch_id, entity_name)` | `case_id`, `event_time` (indexed by `(entity_name, branch_id, event_time)`) |
 | `nodes_fts` | Virtual `fts5` | `tokenize = 'trigram'` over `case_id`, `node_type`, `entities`, `tags`, `content` (`node_id`, `branch_id` unindexed) |
 | `principles` | `id` | `principles_set`, `file_path`, `content_hash`, `mode`, `node_type`, `title`, `tags_json`, ... (one row per principle) |
 | `principle_docs` | `file_path` | `principles_set`, `content_hash`: one row per principles file, so a file without principles still records its hash for `sync_all` |
 | `branches` | `branch_id` | `parent_branch_id`, `pivot_node_id`, `title`, `hypothesis` (`main` or `what-if/<slug>`) |
-| `mutation_log` | `mutation_id` | `case_id`, `file_path`, `source_channel`, `summary`, `previous_markdown` (full snapshot), `after_hash`, `undone` |
+| `mutation_log` | `mutation_id` | `case_id`, `file_path`, `source_channel`, `summary`, `previous_markdown` (full snapshot), `after_hash`, `what_if_snapshot_json` (the `what-if/*` branch a promote or discard removed, so undo restores it in SQLite), `undone` |
 
 ---
 
@@ -96,4 +96,4 @@ Connection pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys 
 
 1. **Write (`keystave_upsert` / `keystave_invalidate`)**: Save original `.md` to `mutation_log.previous_markdown`, weave AST into `.md` atomically, and update SQLite tables + 3D layout coordinates in a single `<5ms` transaction.
 2. **External edits**: the desktop host runs `keystave_core::VaultWatcher` on the primary root (recursive, so every project under `.keystave/projects/` too; started by `TauriHostBridge::watch_vault` in `desktop_shell::run`). It reports `.md` files directly inside `cases/`, `principles/` or `sources/` (`is_vault_document`) that were created, changed or removed, in batches debounced by `VaultWatcher::DEBOUNCE` (200 ms). `WorkbenchController::sync_external_changes` re-indexes only when a batch touches the active project's `cases/` or `principles/`: `Vault::sync_all` compares each file's `BLAKE3` hash with the index (cases in `cases.content_hash`, principles files in `principle_docs`, so a file without principles still records its hash), re-indexes changed files and forgets documents whose file is gone (`GraphDb::forget_document`, main branch only; what-if steps stay). The controller then recomputes the scene and moves off an open document that was deleted; the HUD's 2 s snapshot poll shows the result, and the editor reloads the open document when it changed on disk (the poll pauses while you type). Writes Keystave makes itself come back as hash-equal no-ops. Other projects sync when switched to; `sync_all` also runs before every MCP tool call, when `keystave mcp` or `keystave status` starts, and when a vault opens without `graph.sqlite`.
-3. **Undo**: Restore latest `undone = 0` `previous_markdown` from `mutation_log` and re-sync SQLite.
+3. **Undo**: Restore latest `undone = 0` `previous_markdown` from `mutation_log` and re-sync SQLite; a promote or discard also restores its `what-if/*` branch from `what_if_snapshot_json`.

@@ -15,7 +15,7 @@ python3 scripts/seed-mock-data.py --vault ./demo-vault
 | `proj-supply-chain` | `decision_os` | Dual sourcing, chip stockpile counterfactual, factory quality incident with a `stale` cascade, logistics reroute, tariff compliance |
 | `proj-mobile-platform` | `adr_architect` | ADR-101..105: state management, offline sync, crash budget, package slimming, release train |
 | `proj-orion-lore` | `narrative_engine` | Narrative bible: canon, foreshadowing, payoff and continuity corrections |
-| `proj-stress-mesh` | `decision_os` | Generated 120-node / 141-edge chain spread across 2026 with a real `stale` cascade, for layout, FPS and scrubber passes |
+| `proj-stress-mesh` | `decision_os` | Generated 120-node / 135-edge chain spread across 2026 with a real `stale` cascade, for layout, FPS and scrubber passes |
 
 ## Layout of a fixture project
 

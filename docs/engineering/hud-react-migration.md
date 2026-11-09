@@ -234,4 +234,4 @@ Decided 2026-11-02:
 5. **Shortcuts behind a modal (§4.9)**: ignored while any modal is open, legacy modals included.
 6. **Markup-source rule (D10)**: approved; the `AGENTS.md` and PIT-02 changes land with Phase 0.
 
-No questions are open. Phase 0 (foundation) and Phase 1 (pilot islands) are complete; see Status at top of file.
+No questions are open. Phase 0 (foundation) is complete; Phase 1 (the two pilot islands) has not started, so no panel carries `data-react-island` yet. See Status at top of file.

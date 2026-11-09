@@ -43,9 +43,9 @@
 - Pre-position the hidden pill (`opacity: 0; transition: none`) onto the `.active` / `.selected` item via `snapMenuHoverPillToItem` when opening so the first hover slides from the active item without jumping from `top: 0`.
 - Both `.ks-droplist-item` and `.ks-cs-option` use `:hover { color: var(--text-primary); }` (never indent/shift horizontally via `translateX`) and `.active / .selected` (`background: rgba(255, 255, 255, 0.045); border-color: rgba(255, 255, 255, 0.11); color: #faf9f5; font-weight: 600;`).
 
-### 2.4 Critically-Damped Log-Zoom Spring (`stepLogZoomSpring`)
-- Integrate zoom in logarithmic space $u = \ln(z)$, $u_{\text{target}} = \ln(z_{\text{target}})$ with $\zeta = 1.0, \omega_0 = 26\text{ rad/s}$ and `16ms` max substep. The zoom range is `10%–210%` (`ZOOM_MIN = 0.1` / `ZOOM_MAX = 2.1`), clamped in log space with a soft boundary cushion so the approach to 10% decelerates instead of snapping.
-- Compute $z_{\text{next}} = e^{u_{\text{next}}}$ first, then derive `panX / panY` from the locked cursor world anchor so the point under the cursor never drifts.
+### 2.4 Critically-Damped Log-Zoom Spring (`stepCriticallyDampedZoomSpring`)
+- Integrate zoom in logarithmic space $u = \ln(z)$, $u_{\text{target}} = \ln(z_{\text{target}})$ with the closed-form critically-damped step ($\zeta = 1.0$, $\omega_{\text{zoom}} = 14.5\text{ rad/s}$, `frameLoop.ts`), the frame `dt` clamped to `1–50ms`. The zoom range is `10%–210%` (`ZOOM_MIN = 0.1` / `ZOOM_MAX = 2.1`, [`cameraRig3d.ts`](../../apps/desktop/src/cameraRig3d.ts)); `applyWheelZoomImpulse` clamps the target in log space with a soft boundary cushion so the approach to 10% decelerates instead of snapping.
+- Compute $z_{\text{next}} = e^{u_{\text{next}}}$ first, then pivot `panX / panY` (and their targets) around the cursor anchor by that frame's zoom ratio so the point under the cursor never drifts (skipped when `pivotAroundAnchor === false`, as in camera reset and fit). Any remaining pan offset settles on its own critically-damped spring ($\omega_{\text{pan}} = 16\text{ rad/s}$).
 
 ### 2.5 Homologous `box-shadow` Interpolation
 - Containers that fade shadows in/out (such as `#ks-editor-pane`) must keep the exact same 4-shadow structure (2 outer + 2 `inset`) across rest and active states, setting outer shadow `rgba` alpha to `0` at rest. Never transition from/to `box-shadow: none`.

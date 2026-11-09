@@ -90,7 +90,8 @@ How the HUD uses it:
 - `applySnapshotToWorkspace` installs the catalog; when it changed and a file failed to load, a toast names the first error (`theme.loadError`). `computeSnapshotUiDigest` includes the catalog `revision`, so a theme file edit alone re-syncs the HUD.
 - Tokens that cross-fade during a switch (`canvas.ground`, `canvas.grid`, `accent.primary`, the wall, deck and card surfaces) are read through `frame.blend(token)`; the others switch instantly through `frame.theme.tokens`.
 - `modules` names one style module per slot (§5): `backdrop3d`, `territory3d` and `sculpture3d` feed `SdfStudioSceneInput.styles` (`sdfStyleInputs(frame)`, with the floor palette, slab style, material and `material.accentMix`), `mesh_family` picks the Canvas2D fallback meshes, `territory_props` the corner scenery, and `edge`, `backdrop2d` and `card` are read as `frame.edgeStyle`, `frame.backdrop2d` and `frame.cardStyle`. The registries in §5.2 own those vocabularies; render code never sees a theme id.
-- `statusAccentColor(status, branchId, mainlineAccentHex)` and `resolveEdgeEndpointColors({ mainlineAccentHex, ... })` take the accent color instead of a theme id.
+- `statusAccentColor(status, branchId, mainlineAccentHex, layerOrType?)` and `resolveEdgeEndpointColors({ mainlineAccentHex, ... })` take the accent color instead of a theme id.
+- **Cognitive layer colors** ([`drawPrimitives.ts`](../../apps/desktop/src/workbench/canvas/drawPrimitives.ts)): `falsified`, `stale` and what-if branch colors still win, but an active mainline node whose scene builder passes its `layer` (or `node_type`) no longer takes `accent.primary` as is. `resolveCognitiveLayerAccentColor` gives each of the five layers its own hue, blended 18% toward the theme's `accent.primary`: Layer 1 fact `#10B981`, Layer 2 note `#38BDF8`, Layer 3 idea `#A78BFA`, Layer 4 decision `#818CF8`, and Layer 5 principle `#D9C38C`, blended 35% toward `tier.principle`. `normalizeCognitiveLayerRank` maps a layer number or an English type (`decision`, `adr`, `hypothesis`, `guideline`, ...) to a rank, and anything else to Layer 1. The 2D rest cards (`workflow2d/scene2d.ts`, `sceneStatic.ts`), the 3D scene (`sandbox3d/scene3d.ts`), node captions and sandbox props pass the layer; the timeline, plugin decorators and territory captions keep the plain accent.
 - The toolbar label is the I18N string of a built-in or the vault theme's own `name`; vault themes get runtime rows in `#theme-droplist-custom` (built with `textContent`); the telemetry title is the escaped upper-case id; clicks on the droplist are delegated.
 
 Adding a theme:
@@ -188,7 +189,7 @@ Nothing else is accepted, so a token can never carry CSS or markup. References (
 | :--- | :--- | :--- |
 | `canvas.ground` **P1** | color | `getThemeFallbackBgHex`, 2D `#090B12` (**P4a**), Rust `background_color` |
 | `canvas.grid` **P4a** | color, drawn opaque | 2D dot grid `rgba(255,255,255,0.055)`; Rust `grid_color` still derives from the accent |
-| `accent.primary` **P1** | color | `statusAccentColor` main branch, mesh/GLSL accent tint, toolbar dot |
+| `accent.primary` **P1** | color | `statusAccentColor` main branch (and the 18% blend target of the cognitive layer colors, §2.4), mesh/GLSL accent tint, toolbar dot |
 | `accent.core` **P1** | color | Canvas2D fallback mesh inner glow / crown |
 | `status.falsified` / `status.stale` / `status.dimmed` | *not a token (decided in P4b)* | `#F43F5E`, `#F59E0B`, `#52525B` stay fixed: they mean the same thing in every theme, and every other rule is measured against them. A light theme (§9) would revisit this |
 | `tier.principle` **P4b** | color, shared default `#D9C38C` | principle territory label, tint and 3D caption dot (formerly `#FBBF24`) |

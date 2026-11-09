@@ -7583,6 +7583,36 @@ test("Node detail card: peek/inspect tiers, causal + entity model, and collision
   assert.equal(bare.sections.some((s) => s.id === "causal"), false);
   assert.ok(bare.peekHeight >= 60 && bare.peekHeight < bare.inspectHeight);
 
+  // Stale nodes expose 1-click "Re-validate" (`#10b981`) and "Invalidate" (`#f43f5e`) actions on live head
+  const staleNode = { ...mk("stale-1", "待复核决策节点"), status: "stale" };
+  const staleModel = buildNodeDetailCardModel({
+    node: staleNode,
+    effectiveStatus: "stale",
+    projectMode: "decision_os",
+    scene: { nodes: [staleNode], edges: [] },
+    pivotBranches: [],
+    activeSimBranchId: null,
+    fileRelPath: "cases/2026-q1-pricing-reset.md",
+  });
+  assert.deepEqual(
+    staleModel.pluginActions.map((a) => [a.key, a.accentHex]),
+    [
+      ["revalidate-stale", "#10b981"],
+      ["cascade-invalidate", "#f43f5e"],
+    ],
+  );
+  const staleScrubbedModel = buildNodeDetailCardModel({
+    node: staleNode,
+    effectiveStatus: "stale",
+    projectMode: "decision_os",
+    scene: { nodes: [staleNode], edges: [] },
+    pivotBranches: [],
+    activeSimBranchId: null,
+    fileRelPath: "cases/2026-q1-pricing-reset.md",
+    isHistoricalScrub: true,
+  });
+  assert.equal(staleScrubbedModel.pluginActions.length, 0);
+
   // Text helpers
   assert.equal(fitTextToWidth("abcdef", 1000, "12px x", measure), "abcdef");
   const fitted = fitTextToWidth("abcdefghijklmnop", 40, "12px x", measure);

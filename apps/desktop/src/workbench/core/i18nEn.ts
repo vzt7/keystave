@@ -657,4 +657,8 @@ export const I18N_EN: Record<string, string> = {
   "card.whatIfCreate": "Branch a what-if",
   "card.whatIfSwitch": "Open what-if",
   "card.whatIfStep": "Add what-if step",
+  "card.revalidateStale": "Re-validate",
+  "card.cascadeInvalidate": "Invalidate",
+  "card.revalidatedToast": "Confirmed {id} remains valid",
+  "card.invalidatedToast": "Marked {id} as falsified",
 };

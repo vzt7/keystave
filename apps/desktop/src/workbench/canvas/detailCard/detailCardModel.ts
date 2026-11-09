@@ -2,7 +2,9 @@
 // and the human-readable labels the peek / inspect card shows.
 import { resolveChineseNodeTypeLabel } from "../../../codemirrorKeystavePlugin.ts";
 import type { WhatIfBranchDetail } from "../../../types.ts";
+import { showToast } from "../../core/dom.ts";
 import { t } from "../../core/i18n.ts";
+import { callIpc } from "../../core/ipc.ts";
 import { wb } from "../../core/state.ts";
 import type { NodeSpatialLayout } from "../../core/types.ts";
 import { type LinkedSourceChipSpec, resolveNodeLinkedSources } from "../../editor/citationModel.ts";
@@ -340,10 +342,59 @@ export interface NodeDetailCardModelInput {
   pivotBranches: ReadonlyArray<WhatIfBranchDetail>;
   activeSimBranchId: string | null;
   fileRelPath: string | null;
+  isHistoricalScrub?: boolean;
   sources?: LinkedSourceChipSpec[];
   branchBadge?: DetailCardBranchBadge | null;
   badges?: DetailCardBadge[];
   pluginActions?: CardPluginAction[];
+}
+
+export function resolveStaleReviewActions(params: {
+  cleanId: string;
+  caseId: string;
+  branchId: string;
+}): CardPluginAction[] {
+  const { cleanId, caseId, branchId } = params;
+  return [
+    {
+      key: "revalidate-stale",
+      label: t("card.revalidateStale"),
+      accentHex: "#10b981",
+      onActivate: async () => {
+        if (wb.SNAP?.scene?.nodes) {
+          const target = wb.SNAP.scene.nodes.find(
+            (n) => cleanNodeId(n.node_id) === cleanId && normalizeBranch(n.branch_id) === branchId,
+          );
+          if (target) target.status = "active";
+        }
+        await callIpc("revalidate_stale_node", {
+          case_id: caseId,
+          node_id: cleanId,
+          branch_id: branchId,
+        });
+        showToast(t("card.revalidatedToast").replace("{id}", `#${cleanId}`));
+      },
+    },
+    {
+      key: "cascade-invalidate",
+      label: t("card.cascadeInvalidate"),
+      accentHex: "#f43f5e",
+      onActivate: async () => {
+        if (wb.SNAP?.scene?.nodes) {
+          const target = wb.SNAP.scene.nodes.find(
+            (n) => cleanNodeId(n.node_id) === cleanId && normalizeBranch(n.branch_id) === branchId,
+          );
+          if (target) target.status = "falsified";
+        }
+        await callIpc("invalidate_node", {
+          case_id: caseId,
+          target_node_id: cleanId,
+          branch_id: branchId,
+        });
+        showToast(t("card.invalidatedToast").replace("{id}", `#${cleanId}`));
+      },
+    },
+  ];
 }
 
 export function buildNodeDetailCardModel(input: NodeDetailCardModelInput): NodeDetailCardModel {
@@ -351,6 +402,13 @@ export function buildNodeDetailCardModel(input: NodeDetailCardModelInput): NodeD
   const cleanId = cleanNodeId(node.node_id);
   const branchId = normalizeBranch(node.branch_id);
   const status = resolveStatus(input.effectiveStatus);
+  const staleActions =
+    input.effectiveStatus === "stale" && !input.isHistoricalScrub
+      ? resolveStaleReviewActions({ cleanId, caseId: node.case_id, branchId })
+      : [];
+  const customActions = (input.pluginActions ?? []).filter(
+    (a) => !staleActions.some((s) => s.key === a.key),
+  );
   return {
     cleanId,
     idLabel: `#${cleanId}`,
@@ -377,7 +435,7 @@ export function buildNodeDetailCardModel(input: NodeDetailCardModelInput): NodeD
       pivotBranches: input.pivotBranches,
       activeSimBranchId: input.activeSimBranchId,
     }),
-    pluginActions: input.pluginActions ?? [],
+    pluginActions: [...staleActions, ...customActions],
     locationLabel: input.fileRelPath ? `${fileBaseName(input.fileRelPath)} · L${node.line_number}` : null,
   };
 }

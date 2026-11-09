@@ -415,6 +415,60 @@ impl TauriHostBridge {
                 let snap = wb.delete_what_if_node(branch_id, node_id)?;
                 Ok(serde_json::to_value(snap)?)
             }
+            "revalidate_stale_node" => {
+                let case_id = payload
+                    .get("case_id")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'case_id' string")?;
+                let node_id = payload
+                    .get("node_id")
+                    .or_else(|| payload.get("target_node_id"))
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'node_id' string")?;
+                let branch_id = payload
+                    .get("branch_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let revalidated_at = payload
+                    .get("revalidated_at")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let snap = wb.revalidate_stale_node(case_id, node_id, branch_id, revalidated_at)?;
+                Ok(serde_json::to_value(snap)?)
+            }
+            "invalidate_node" => {
+                let case_id = payload
+                    .get("case_id")
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'case_id' string")?;
+                let target_node_id = payload
+                    .get("target_node_id")
+                    .or_else(|| payload.get("node_id"))
+                    .and_then(|v| v.as_str())
+                    .context("Missing 'target_node_id' string")?;
+                let falsified_by_node_id = payload
+                    .get("falsified_by_node_id")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| s.to_string());
+                let invalidated_at = payload
+                    .get("invalidated_at")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| s.to_string());
+                let branch_id = payload
+                    .get("branch_id")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                let snap = wb.invalidate_node_from_hud(
+                    case_id,
+                    target_node_id,
+                    falsified_by_node_id,
+                    invalidated_at,
+                    branch_id,
+                )?;
+                Ok(serde_json::to_value(snap)?)
+            }
             "create_source_file" => {
                 let source_id = payload
                     .get("source_id")
@@ -1636,5 +1690,53 @@ mod tests {
             .unwrap()
             .iter()
             .any(|b| b.as_str() == Some("what-if/escrow-circuit-breaker")));
+
+        // 5. Inspect-card stale resolution loop: `invalidate_node` cascades `#d-502` -> `#o-503` (stale),
+        // and `revalidate_stale_node` confirms `#o-503` remains active (`revalidated @...`).
+        let base_falsified = after_undo_snap["overview"]["falsified_nodes"]
+            .as_u64()
+            .unwrap();
+        let base_stale = after_undo_snap["overview"]["stale_nodes"].as_u64().unwrap();
+        let after_inv = bridge
+            .dispatch_ipc_command(
+                "invalidate_node",
+                json!({
+                    "case_id": "2026-sandbox-deduction",
+                    "target_node_id": "#d-502",
+                    "invalidated_at": "2026-11-09"
+                }),
+            )
+            .expect("invalidate_node from hud");
+        assert_eq!(
+            after_inv["overview"]["falsified_nodes"].as_u64().unwrap(),
+            base_falsified + 1
+        );
+        assert_eq!(
+            after_inv["overview"]["stale_nodes"].as_u64().unwrap(),
+            base_stale + 1
+        );
+
+        let after_rev = bridge
+            .dispatch_ipc_command(
+                "revalidate_stale_node",
+                json!({
+                    "case_id": "2026-sandbox-deduction",
+                    "node_id": "#o-503",
+                    "revalidated_at": "2026-11-09"
+                }),
+            )
+            .expect("revalidate_stale_node from hud");
+        assert_eq!(
+            after_rev["overview"]["falsified_nodes"].as_u64().unwrap(),
+            base_falsified + 1
+        );
+        assert_eq!(
+            after_rev["overview"]["stale_nodes"].as_u64().unwrap(),
+            base_stale
+        );
+        assert!(after_rev["active_file_content"]
+            .as_str()
+            .unwrap()
+            .contains("revalidated @2026-11-09"));
     }
 }

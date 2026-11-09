@@ -176,6 +176,25 @@ pub struct InvalidateResponse {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RevalidateRequest {
+    pub case_id: String,
+    #[serde(default = "default_main_branch")]
+    pub branch_id: String,
+    pub target_node_id: String,
+    #[serde(default)]
+    pub revalidated_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RevalidateResponse {
+    pub case_id: String,
+    pub branch_id: String,
+    pub target_node_id: String,
+    pub revalidated_at: String,
+    pub cleared_downstream_nodes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BranchWhatIfRequest {
     pub branch_id: String,
     #[serde(default = "default_main_branch")]
@@ -319,6 +338,7 @@ impl GraphDb {
                 event_time DATETIME,
                 recorded_at DATETIME NOT NULL DEFAULT '1970-01-01T00:00:00Z',
                 invalidated_at DATETIME,
+                revalidated_at DATETIME,
                 status TEXT NOT NULL DEFAULT 'active'
                     CHECK (status IN ('active', 'falsified', 'stale')),
                 is_folded INTEGER NOT NULL DEFAULT 0,
@@ -425,6 +445,9 @@ impl GraphDb {
             "ALTER TABLE nodes ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'",
             [],
         );
+        let _ = self
+            .conn
+            .execute("ALTER TABLE nodes ADD COLUMN revalidated_at DATETIME", []);
         let _ = self.conn.execute(
             "ALTER TABLE mutation_log ADD COLUMN what_if_snapshot_json TEXT NOT NULL DEFAULT ''",
             [],
@@ -539,10 +562,10 @@ impl GraphDb {
             r#"
             INSERT OR REPLACE INTO nodes (
                 id, branch_id, case_id, layer, node_type,
-                event_time, recorded_at, invalidated_at, status, is_folded,
+                event_time, recorded_at, invalidated_at, revalidated_at, status, is_folded,
                 content, section_heading, line_number, sources_json,
                 layout_x, layout_y, layout_z
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
             "#,
         )?
         .execute(params![
@@ -554,6 +577,7 @@ impl GraphDb {
             effective_event_time,
             recorded_at,
             node.invalidated_at,
+            node.revalidated_at,
             node.status.as_str(),
             if node.is_folded { 1 } else { 0 },
             node.content,
@@ -808,21 +832,64 @@ impl GraphDb {
             .collect::<std::result::Result<Vec<_>, _>>()?;
 
         for fid in falsified_ids {
-            let downstream = self.find_downstream_dependent_nodes(branch_id, &fid)?;
+            let downstream = self.find_unrevalidated_downstream_nodes(branch_id, &fid)?;
             self.conn.execute(
-                "UPDATE nodes SET status = 'falsified' WHERE branch_id = ?1 AND id = ?2",
+                "UPDATE nodes SET status = 'falsified', revalidated_at = NULL WHERE branch_id = ?1 AND id = ?2",
                 params![branch_id, fid],
             )?;
             for dep_id in downstream {
                 if dep_id != fid {
                     self.conn.execute(
-                        "UPDATE nodes SET status = 'stale' WHERE branch_id = ?1 AND id = ?2 AND status = 'active'",
+                        "UPDATE nodes SET status = 'stale' WHERE branch_id = ?1 AND id = ?2 AND status = 'active' AND revalidated_at IS NULL",
                         params![branch_id, dep_id],
                     )?;
                 }
             }
         }
         Ok(())
+    }
+
+    /// Finds downstream dependent nodes reachable from `target_id` without passing through any
+    /// explicitly revalidated (`status = 'active' AND revalidated_at IS NOT NULL`) node.
+    fn find_unrevalidated_downstream_nodes(
+        &self,
+        branch_id: &str,
+        target_id: &str,
+    ) -> Result<Vec<String>> {
+        let norm_target = normalize_node_id(target_id);
+        let mut stmt = self.conn.prepare(
+            r#"
+            WITH RECURSIVE downstream_chain(node_id) AS (
+                SELECT ?1
+                UNION
+                SELECT
+                    CASE
+                        WHEN e.relation IN ('CAUSES', 'SUPPORTS') THEN e.target_id
+                        WHEN e.relation = 'DEPENDS_ON' THEN e.source_id
+                    END AS next_node_id
+                FROM edges e
+                JOIN downstream_chain dc ON (
+                    (e.relation IN ('CAUSES', 'SUPPORTS') AND e.source_id = dc.node_id)
+                    OR (e.relation = 'DEPENDS_ON' AND e.target_id = dc.node_id)
+                )
+                JOIN nodes n_next ON n_next.branch_id = e.branch_id AND n_next.id = (
+                    CASE
+                        WHEN e.relation IN ('CAUSES', 'SUPPORTS') THEN e.target_id
+                        WHEN e.relation = 'DEPENDS_ON' THEN e.source_id
+                    END
+                )
+                WHERE e.branch_id = ?2
+                  AND e.polarity = 'positive'
+                  AND NOT (n_next.status = 'active' AND n_next.revalidated_at IS NOT NULL)
+            )
+            SELECT node_id FROM downstream_chain WHERE node_id != ?1 ORDER BY node_id
+            "#,
+        )?;
+
+        let rows = stmt
+            .query_map(params![norm_target, branch_id], |row| row.get(0))?
+            .collect::<std::result::Result<Vec<String>, _>>()?;
+        Ok(rows)
     }
 
     /// Finds all downstream nodes that depend on `target_id` via positive `CAUSES`, `SUPPORTS`, or `DEPENDS_ON` edges.
@@ -886,7 +953,7 @@ impl GraphDb {
 
         let tx = self.conn.transaction()?;
         tx.execute(
-            "UPDATE nodes SET status = 'falsified', invalidated_at = ?1 WHERE id = ?2 AND branch_id = ?3",
+            "UPDATE nodes SET status = 'falsified', invalidated_at = ?1, revalidated_at = NULL WHERE id = ?2 AND branch_id = ?3",
             params![invalidated_at, target_id, req.branch_id],
         )?;
 
@@ -911,7 +978,7 @@ impl GraphDb {
 
         for dep_id in &downstream {
             tx.execute(
-                "UPDATE nodes SET status = 'stale' WHERE id = ?1 AND branch_id = ?2 AND status = 'active'",
+                "UPDATE nodes SET status = 'stale', revalidated_at = NULL WHERE id = ?1 AND branch_id = ?2 AND status = 'active'",
                 params![dep_id, req.branch_id],
             )?;
         }
@@ -924,6 +991,75 @@ impl GraphDb {
             target_node_id: target_id,
             invalidated_at,
             stale_downstream_nodes: downstream,
+        })
+    }
+
+    /// Confirms that a `stale` node remains valid (`status = 'active'`, `revalidated_at = date`),
+    /// stopping the upstream `stale` cascade through `target_node_id` and clearing `stale` on
+    /// downstream dependents that were only stale through this node.
+    pub fn revalidate_node(&mut self, req: &RevalidateRequest) -> Result<RevalidateResponse> {
+        let target_id = normalize_node_id(&req.target_node_id);
+        let branch_id = if req.branch_id.trim().is_empty() {
+            MAIN_BRANCH.to_string()
+        } else {
+            req.branch_id.trim().to_string()
+        };
+        let revalidated_at = req
+            .revalidated_at
+            .as_deref()
+            .map(str::trim)
+            .map(|s| s.trim_start_matches('@').trim())
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(crate::clock::local_today);
+
+        let exists: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM nodes WHERE id = ?1 AND branch_id = ?2)",
+            params![target_id, branch_id],
+            |row| row.get(0),
+        )?;
+        if !exists {
+            return Err(KeystaveError::NodeNotFound(target_id));
+        }
+
+        let candidate_downstream = self.find_downstream_dependent_nodes(&branch_id, &target_id)?;
+
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE nodes SET status = 'active', invalidated_at = NULL, revalidated_at = ?1 WHERE id = ?2 AND branch_id = ?3",
+            params![revalidated_at, target_id, branch_id],
+        )?;
+        for dep_id in &candidate_downstream {
+            tx.execute(
+                "UPDATE nodes SET status = 'active' WHERE id = ?1 AND branch_id = ?2 AND status = 'stale'",
+                params![dep_id, branch_id],
+            )?;
+        }
+        tx.commit()?;
+
+        self.recompute_falsification_cascades(&branch_id)?;
+
+        let mut cleared_downstream_nodes = Vec::new();
+        for dep_id in candidate_downstream {
+            let status: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT status FROM nodes WHERE id = ?1 AND branch_id = ?2",
+                    params![dep_id, branch_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if status.as_deref() == Some("active") {
+                cleared_downstream_nodes.push(dep_id);
+            }
+        }
+
+        Ok(RevalidateResponse {
+            case_id: req.case_id.clone(),
+            branch_id,
+            target_node_id: target_id,
+            revalidated_at,
+            cleared_downstream_nodes,
         })
     }
 
@@ -1436,13 +1572,13 @@ impl GraphDb {
             r#"
             INSERT OR REPLACE INTO nodes (
                 id, branch_id, case_id, layer, node_type,
-                event_time, recorded_at, invalidated_at, status, is_folded,
+                event_time, recorded_at, invalidated_at, revalidated_at, status, is_folded,
                 content, section_heading, line_number, sources_json,
                 layout_x, layout_y, layout_z
             )
             SELECT
                 id, ?1, case_id, layer, node_type,
-                event_time, recorded_at, invalidated_at, status, is_folded,
+                event_time, recorded_at, invalidated_at, revalidated_at, status, is_folded,
                 content, section_heading, line_number, COALESCE(sources_json, '[]'),
                 layout_x, layout_y, 15.0
             FROM nodes

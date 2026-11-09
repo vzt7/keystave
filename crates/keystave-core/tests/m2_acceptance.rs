@@ -420,6 +420,79 @@ fn test_m2_exit_gate_2_bitemporal_cascade_and_what_if_promote() {
             .contains(&"what-if/cancel-server-order".to_string()),
         "Undo of discard restores the what-if branch in SQLite"
     );
+
+    // Re-validate stale node B on main: B becomes 'active' (`(revalidated @2026-06-27)`),
+    // `undo()` restores the prior `(stale)` Markdown byte-for-byte, and re-validating + `rebuild()`
+    // preserves `active` status from `.md` alone.
+    let rev = vault
+        .revalidate(
+            &keystave_core::RevalidateRequest {
+                case_id: "2026-m2-bitemporal".to_string(),
+                branch_id: "main".to_string(),
+                target_node_id: "#B".to_string(),
+                revalidated_at: Some("2026-06-27".to_string()),
+            },
+            "hud-inspect",
+        )
+        .unwrap();
+    assert_eq!(rev.target_node_id, "B");
+    assert_eq!(rev.revalidated_at, "2026-06-27");
+    let md_after_revalidate =
+        fs::read_to_string(tmp.path().join("cases/2026-m2-bitemporal.md")).unwrap();
+    assert!(md_after_revalidate.contains("revalidated @2026-06-27"));
+    assert!(!md_after_revalidate.contains("(stale)"));
+
+    vault.undo().unwrap();
+    let md_after_undo_revalidate =
+        fs::read_to_string(tmp.path().join("cases/2026-m2-bitemporal.md")).unwrap();
+    assert_eq!(md_after_undo_revalidate, md_before_promote);
+    let snap_after_undo_revalidate = vault
+        .recall(&RecallRequest {
+            case_ids: vec!["2026-m2-bitemporal".to_string()],
+            as_of_time: None,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        snap_after_undo_revalidate
+            .nodes
+            .iter()
+            .find(|n| n.id == "B")
+            .unwrap()
+            .status,
+        "stale",
+        "Undo of revalidation restores B to stale"
+    );
+
+    vault
+        .revalidate(
+            &keystave_core::RevalidateRequest {
+                case_id: "2026-m2-bitemporal".to_string(),
+                branch_id: "main".to_string(),
+                target_node_id: "#B".to_string(),
+                revalidated_at: Some("2026-06-27".to_string()),
+            },
+            "hud-inspect",
+        )
+        .unwrap();
+    vault.rebuild().unwrap();
+    let snap_after_rebuild = vault
+        .recall(&RecallRequest {
+            case_ids: vec!["2026-m2-bitemporal".to_string()],
+            as_of_time: None,
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(
+        snap_after_rebuild
+            .nodes
+            .iter()
+            .find(|n| n.id == "B")
+            .unwrap()
+            .status,
+        "active",
+        "Revalidated node B remains active across full SQLite rebuild"
+    );
 }
 
 #[test]

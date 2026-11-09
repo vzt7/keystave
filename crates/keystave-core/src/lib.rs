@@ -20,9 +20,9 @@ pub mod watcher;
 pub use ast::{
     extract_date_from_section_heading, normalize_node_id, parse_case_markdown,
     parse_principles_markdown, weave_invalidation_into_case_markdown,
-    weave_upsert_into_case_markdown, AstNode, CaseFrontmatter, CaseMetaPatch, EdgePolarity,
-    EdgeRelation, InlineEdgeGroup, NodeStatus, ParsedCaseDoc, ParsedPrinciplesDoc, PrincipleItem,
-    ResolvedGraphEdge, UpsertNodeInput,
+    weave_revalidation_into_case_markdown, weave_upsert_into_case_markdown, AstNode,
+    CaseFrontmatter, CaseMetaPatch, EdgePolarity, EdgeRelation, InlineEdgeGroup, NodeStatus,
+    ParsedCaseDoc, ParsedPrinciplesDoc, PrincipleItem, ResolvedGraphEdge, UpsertNodeInput,
 };
 pub use canvas_theme::{
     delete_vault_theme, rename_vault_theme, save_vault_theme, themes_dir_signature,
@@ -36,7 +36,7 @@ pub use graph::{
     BranchWhatIfRequest, BranchWhatIfResponse, EntityStat, EntityTrajectoryPoint, GraphDb,
     InvalidateRequest, InvalidateResponse, MatchedPrinciple, MutationRecord, OverviewResponse,
     ProjectSummary, RecallRequest, RecallResponse, RecalledEdge, RecalledNode, RelatedCaseSummary,
-    UnknownModeUse, WhatIfBranchDetail, MAIN_BRANCH,
+    RevalidateRequest, RevalidateResponse, UnknownModeUse, WhatIfBranchDetail, MAIN_BRANCH,
 };
 pub use layout::{
     CubicBezier3D, EdgeCurveLayout, EntityThreadRibbon, NodeSpatialLayout, SceneLayout, Vec3,

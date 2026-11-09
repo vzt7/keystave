@@ -177,6 +177,8 @@ pub struct AstNode {
     pub is_folded: bool,
     pub recorded_at: Option<String>,
     pub invalidated_at: Option<String>,
+    #[serde(default)]
+    pub revalidated_at: Option<String>,
     pub status: NodeStatus,
     pub content: String,
     pub section_heading: Option<String>,
@@ -403,7 +405,16 @@ impl AstNode {
             NodeStatus::Stale => {
                 modifiers.push("stale".to_string());
             }
-            NodeStatus::Active => {}
+            NodeStatus::Active => {
+                if let Some(ref rev) = self.revalidated_at {
+                    let rev_trimmed = rev.trim().trim_start_matches('@');
+                    if !rev_trimmed.is_empty() {
+                        modifiers.push(format!("revalidated @{rev_trimmed}"));
+                    } else {
+                        modifiers.push("revalidated".to_string());
+                    }
+                }
+            }
         }
 
         if !modifiers.is_empty() {
@@ -571,6 +582,7 @@ fn parse_node_declaration_line(
     let mut is_folded = false;
     let mut recorded_at: Option<String> = None;
     let mut invalidated_at: Option<String> = None;
+    let mut revalidated_at: Option<String> = None;
     let mut status = NodeStatus::Active;
 
     // Loop over leading `@...` tokens and `(...)` modifier groups
@@ -599,6 +611,7 @@ fn parse_node_declaration_line(
                     &mut is_folded,
                     &mut recorded_at,
                     &mut invalidated_at,
+                    &mut revalidated_at,
                     &mut status,
                 ) {
                     cursor = &cursor[close_paren + 1..];
@@ -620,6 +633,7 @@ fn parse_node_declaration_line(
         is_folded,
         recorded_at,
         invalidated_at,
+        revalidated_at,
         status,
         content,
         section_heading,
@@ -634,6 +648,7 @@ fn try_parse_modifiers(
     is_folded: &mut bool,
     recorded_at: &mut Option<String>,
     invalidated_at: &mut Option<String>,
+    revalidated_at: &mut Option<String>,
     status: &mut NodeStatus,
 ) -> bool {
     let parts: Vec<&str> = inside.split(',').map(|s| s.trim()).collect();
@@ -644,6 +659,7 @@ fn try_parse_modifiers(
     let mut temp_folded = *is_folded;
     let mut temp_recorded = recorded_at.clone();
     let mut temp_invalidated = invalidated_at.clone();
+    let mut temp_revalidated = revalidated_at.clone();
     let mut temp_status = *status;
 
     for part in parts {
@@ -652,14 +668,32 @@ fn try_parse_modifiers(
         } else if part.eq_ignore_ascii_case("stale") {
             if temp_status != NodeStatus::Falsified {
                 temp_status = NodeStatus::Stale;
+                temp_revalidated = None;
+            }
+        } else if part.eq_ignore_ascii_case("revalidated") {
+            if temp_status != NodeStatus::Falsified {
+                temp_status = NodeStatus::Active;
+                temp_revalidated = Some(String::new());
+            }
+        } else if let Some(date_part) = part.strip_prefix("revalidated") {
+            let date_part = date_part.trim();
+            if let Some(ts) = date_part.strip_prefix('@') {
+                if temp_status != NodeStatus::Falsified {
+                    temp_status = NodeStatus::Active;
+                    temp_revalidated = Some(ts.trim().to_string());
+                }
+            } else {
+                return false;
             }
         } else if part.eq_ignore_ascii_case("falsified") {
             temp_status = NodeStatus::Falsified;
+            temp_revalidated = None;
         } else if let Some(date_part) = part.strip_prefix("falsified") {
             let date_part = date_part.trim();
             if let Some(ts) = date_part.strip_prefix('@') {
                 temp_status = NodeStatus::Falsified;
                 temp_invalidated = Some(ts.trim().to_string());
+                temp_revalidated = None;
             } else {
                 return false;
             }
@@ -678,6 +712,7 @@ fn try_parse_modifiers(
     *is_folded = temp_folded;
     *recorded_at = temp_recorded;
     *invalidated_at = temp_invalidated;
+    *revalidated_at = temp_revalidated;
     *status = temp_status;
     true
 }
@@ -918,6 +953,7 @@ impl UpsertNodeInput {
             is_folded: self.is_folded.unwrap_or(default_folded),
             recorded_at: self.recorded_at,
             invalidated_at: self.invalidated_at,
+            revalidated_at: None,
             status,
             content: self.content,
             section_heading,
@@ -1103,6 +1139,7 @@ pub fn weave_invalidation_into_case_markdown(
         if let Some(mut node) = parse_node_block(&body_lines[start_idx..end_idx])? {
             node.status = NodeStatus::Falsified;
             node.invalidated_at = Some(invalidated_at.trim().trim_start_matches('@').to_string());
+            node.revalidated_at = None;
             let replaced = node.to_markdown_lines();
             body_lines.splice(start_idx..end_idx, replaced);
         }
@@ -1150,7 +1187,55 @@ pub fn weave_invalidation_into_case_markdown(
             if let Some(mut stale_node) = parse_node_block(&body_lines[start_idx..end_idx])? {
                 if stale_node.status == NodeStatus::Active {
                     stale_node.status = NodeStatus::Stale;
+                    stale_node.revalidated_at = None;
                     let replaced = stale_node.to_markdown_lines();
+                    body_lines.splice(start_idx..end_idx, replaced);
+                }
+            }
+        }
+    }
+
+    let mut out = format!("---\n{orig_yaml}\n---\n{}", body_lines.join("\n"));
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    Ok(out)
+}
+
+/// Losslessly weaves `(revalidated @date)` onto `target_node_id` (clearing `(stale)`)
+/// and clears `(stale)` on any `cleared_downstream_ids` that are no longer stale after revalidation.
+pub fn weave_revalidation_into_case_markdown(
+    existing_raw: &str,
+    target_node_id: &str,
+    revalidated_at: &str,
+    cleared_downstream_ids: &[String],
+) -> Result<String> {
+    let (orig_yaml, _, body) = split_frontmatter(existing_raw)?;
+    let mut body_lines: Vec<String> = body.lines().map(|l| l.to_string()).collect();
+
+    let norm_target = normalize_node_id(target_node_id);
+    let clean_date = revalidated_at.trim().trim_start_matches('@').to_string();
+
+    if let Some((start_idx, end_idx)) = find_node_line_span(&body_lines, &norm_target) {
+        if let Some(mut node) = parse_node_block(&body_lines[start_idx..end_idx])? {
+            node.status = NodeStatus::Active;
+            node.invalidated_at = None;
+            node.revalidated_at = Some(clean_date);
+            let replaced = node.to_markdown_lines();
+            body_lines.splice(start_idx..end_idx, replaced);
+        }
+    }
+
+    for cid in cleared_downstream_ids {
+        let norm_cid = normalize_node_id(cid);
+        if norm_cid == norm_target {
+            continue;
+        }
+        if let Some((start_idx, end_idx)) = find_node_line_span(&body_lines, &norm_cid) {
+            if let Some(mut child_node) = parse_node_block(&body_lines[start_idx..end_idx])? {
+                if child_node.status == NodeStatus::Stale {
+                    child_node.status = NodeStatus::Active;
+                    let replaced = child_node.to_markdown_lines();
                     body_lines.splice(start_idx..end_idx, replaced);
                 }
             }

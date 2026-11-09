@@ -11,9 +11,10 @@ use keystave_core::{
     rename_vault_theme, resolve_project_vault_root, resolve_vault_project_id,
     resolve_workspace_primary_root, sanitize_project_slug as sanitize_slug, save_vault_theme,
     themes_dir_signature, write_workspace_mcp_tray_config, BranchWhatIfRequest, CanvasThemeCatalog,
-    CanvasThemeDraft, CanvasThemeName, McpCallOptions, McpPermission, ModeSchema, OverviewResponse,
-    RouterSection, SceneLayout, StructurerRouter, UndoResponse, UpsertCaseResponse,
-    UpsertNodeInput, Vault, ViewportDimension, DEFAULT_CANVAS_THEME_ID,
+    CanvasThemeDraft, CanvasThemeName, InvalidateRequest, McpCallOptions, McpPermission,
+    ModeSchema, OverviewResponse, RevalidateRequest, RouterSection, SceneLayout, StructurerRouter,
+    UndoResponse, UpsertCaseResponse, UpsertNodeInput, Vault, ViewportDimension,
+    DEFAULT_CANVAS_THEME_ID,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -615,6 +616,64 @@ impl WorkbenchController {
             total_elapsed_micros: start.elapsed().as_micros(),
             frame,
         })
+    }
+
+    /// Confirms that a `stale` node remains valid (`(revalidated @date)`), weaves the revalidation
+    /// into `cases/<case_id>.md` with an Undo snapshot, and refreshes the 3D scene and HUD state.
+    pub fn revalidate_stale_node(
+        &mut self,
+        case_id: &str,
+        node_id: &str,
+        branch_id: Option<String>,
+        revalidated_at: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let resolved_branch = branch_id
+            .filter(|b| !b.trim().is_empty())
+            .unwrap_or_else(|| self.active_branch_id.clone());
+        self.vault.revalidate(
+            &RevalidateRequest {
+                case_id: case_id.trim().to_string(),
+                branch_id: resolved_branch,
+                target_node_id: node_id.trim().to_string(),
+                revalidated_at,
+            },
+            "hud-inspect",
+        )?;
+        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
+    }
+
+    /// Non-destructively invalidates a node (`(falsified @date)`) from the HUD inspect card,
+    /// cascading `(stale)` to downstream dependents, recording an Undo snapshot, and refreshing the scene.
+    pub fn invalidate_node_from_hud(
+        &mut self,
+        case_id: &str,
+        target_node_id: &str,
+        falsified_by_node_id: Option<String>,
+        invalidated_at: Option<String>,
+        branch_id: Option<String>,
+    ) -> Result<WorkbenchHudSnapshot> {
+        let resolved_branch = branch_id
+            .filter(|b| !b.trim().is_empty())
+            .unwrap_or_else(|| self.active_branch_id.clone());
+        self.vault.invalidate(
+            &InvalidateRequest {
+                case_id: case_id.trim().to_string(),
+                branch_id: resolved_branch,
+                target_node_id: target_node_id.trim().to_string(),
+                falsified_by_node_id,
+                invalidated_at,
+            },
+            "hud-inspect",
+        )?;
+        self.current_scene = self.vault.compute_layout(self.show_what_if_overlay, true)?;
+        self.revisions.scene += 1;
+        self.revisions.files += 1;
+        self.revisions.mutations += 1;
+        self.snapshot_state()
     }
 
     /// IPC 8 (Obsidian Split IDE): Opens a Markdown file (`cases/*.md` or `principles/*.md`) in the active CodeMirror 6 tab.

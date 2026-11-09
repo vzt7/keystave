@@ -7,14 +7,15 @@ use uuid::Uuid;
 
 use crate::ast::{
     normalize_node_id, parse_case_markdown, parse_principles_markdown,
-    weave_invalidation_into_case_markdown, weave_upsert_into_case_markdown, AstNode, CaseMetaPatch,
-    UpsertNodeInput,
+    weave_invalidation_into_case_markdown, weave_revalidation_into_case_markdown,
+    weave_upsert_into_case_markdown, AstNode, CaseMetaPatch, UpsertNodeInput,
 };
 use crate::clock::resolve_recorded_at;
 use crate::error::{KeystaveError, Result};
 use crate::graph::{
     BranchWhatIfRequest, BranchWhatIfResponse, GraphDb, InvalidateRequest, InvalidateResponse,
-    OverviewResponse, RecallRequest, RecallResponse, UnknownModeUse, MAIN_BRANCH,
+    OverviewResponse, RecallRequest, RecallResponse, RevalidateRequest, RevalidateResponse,
+    UnknownModeUse, MAIN_BRANCH,
 };
 use crate::mode::ModeSchema;
 use crate::templates;
@@ -847,6 +848,58 @@ impl Vault {
                 res.target_node_id,
                 res.invalidated_at,
                 res.stale_downstream_nodes.len()
+            );
+
+            self.db.record_mutation(
+                &mutation_id,
+                &req.case_id,
+                &rel_path,
+                source_channel,
+                &summary,
+                &previous_markdown,
+                &after_hash,
+            )?;
+
+            let parsed_doc = parse_case_markdown(&updated_markdown)?;
+            let mode_schema = self.get_mode_schema(&parsed_doc.frontmatter.mode)?;
+            self.db
+                .sync_case_doc(&rel_path, &after_hash, &parsed_doc, &mode_schema)?;
+        }
+
+        Ok(res)
+    }
+
+    /// Confirms that a `stale` node remains valid (`(revalidated @date)`), weaves the revalidation
+    /// (and cleared downstream `(stale)` modifiers) into `cases/<case_id>.md`, and records an Undo snapshot.
+    pub fn revalidate(
+        &mut self,
+        req: &RevalidateRequest,
+        source_channel: &str,
+    ) -> Result<RevalidateResponse> {
+        let res = self.db.revalidate_node(req)?;
+
+        if req.branch_id == MAIN_BRANCH || req.branch_id.trim().is_empty() {
+            let case_file = self.root.join("cases").join(format!("{}.md", req.case_id));
+            let rel_path = format!("cases/{}.md", req.case_id);
+            if !case_file.exists() {
+                return Err(KeystaveError::CaseNotFound(req.case_id.clone()));
+            }
+            let previous_markdown = fs::read_to_string(&case_file)?;
+            let updated_markdown = weave_revalidation_into_case_markdown(
+                &previous_markdown,
+                &res.target_node_id,
+                &res.revalidated_at,
+                &res.cleared_downstream_nodes,
+            )?;
+
+            atomic_write_string(&case_file, &updated_markdown)?;
+            let after_hash = blake3::hash(updated_markdown.as_bytes())
+                .to_hex()
+                .to_string();
+            let mutation_id = format!("mut-{}", Uuid::new_v4().simple());
+            let summary = format!(
+                "Re-validated #{} (@{}) as still active",
+                res.target_node_id, res.revalidated_at
             );
 
             self.db.record_mutation(

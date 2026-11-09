@@ -652,4 +652,8 @@ export const I18N_ZH: Record<string, string> = {
   "card.whatIfCreate": "从这里分叉推演",
   "card.whatIfSwitch": "打开平行推演",
   "card.whatIfStep": "继续推演",
+  "card.revalidateStale": "复核仍成立",
+  "card.cascadeInvalidate": "跟随证伪",
+  "card.revalidatedToast": "已复核确认 {id} 仍成立",
+  "card.invalidatedToast": "已将 {id} 标记为已证伪",
 };

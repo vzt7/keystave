@@ -6,6 +6,7 @@ export type ProjectThemeTabId = "universal" | "humanistic" | "strategy" | "creat
 export interface HumanisticProjectModePreset {
   modeId:
     | "universal_core"
+    | "adr_architect"
     | "decision_os"
     | "self_mastery"
     | "relationship_bond"
@@ -41,43 +42,17 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     sampleDescEn: "Record any life event, reflection, relationship, or decision into a unified personal vault",
   },
   {
-    modeId: "decision_os",
-    themeTab: "humanistic",
-    titleKey: "mode.decisionOs",
-    descKey: "mode.decisionOsDesc",
-    entityScopeKey: "mode.decisionOsEntity",
-    tagsZh: ["痛点", "盲区", "实验", "验证", "内化"],
-    sampleNameZh: "2026 知行破局与心智习惯重塑",
-    sampleNameEn: "2026 Habit & Mindset Breakthrough",
-    sampleSlug: "proj-2026-self-mastery",
-    sampleDescZh: "捕捉反复出现的行为卡点与认知盲区，通过最小破局实验完成知行内化",
-    sampleDescEn: "Overcome behavioral blind spots through micro-experiments and habit internalization",
-  },
-  {
-    modeId: "relationship_bond",
-    themeTab: "humanistic",
-    titleKey: "mode.relationshipBond",
-    descKey: "mode.relationshipDesc",
-    entityScopeKey: "mode.relationshipEntity",
-    tagsZh: ["言行", "底色", "磨合", "分寸", "识人经"],
-    sampleNameZh: "核心人际观察与亲密关系经营",
-    sampleNameEn: "Core Relationships & People Insight",
-    sampleSlug: "proj-relationship-trust",
-    sampleDescZh: "通过具体言行细节看清品性底色，把控伴侣、挚友与重要合作者的交往边界与默契",
-    sampleDescEn: "Discern character through deeds and words to cultivate healthy boundaries and deep trust",
-  },
-  {
-    modeId: "kinship_chronicle",
-    themeTab: "humanistic",
-    titleKey: "mode.kinshipChronicle",
-    descKey: "mode.kinshipDesc",
-    entityScopeKey: "mode.kinshipEntity",
-    tagsZh: ["口述", "渊源", "疑云", "考证", "家训"],
-    sampleNameZh: "三代家族口述史与世系寻根",
-    sampleNameEn: "Three-Generation Family Oral Chronicle",
-    sampleSlug: "proj-family-chronicle",
-    sampleDescZh: "抢救式记录长辈口述往事、核实家族迁徙疑云，传承世代门风与家训",
-    sampleDescEn: "Preserve elders' oral histories, verify family lore, and pass down multi-generation heritage",
+    modeId: "adr_architect",
+    themeTab: "strategy",
+    titleKey: "mode.adrArchitect",
+    descKey: "mode.adrDesc",
+    entityScopeKey: "mode.adrEntity",
+    tagsZh: ["现象", "根因", "排查", "决议", "规范"],
+    sampleNameZh: "核心系统架构演进与排障复盘",
+    sampleNameEn: "Core System Architecture & Root-Cause Vault",
+    sampleSlug: "proj-system-architecture",
+    sampleDescZh: "梳理架构选型决议（ADR）、压测指标与线上故障根因排查（RCA），当早期假设被推翻时自动预警下游模块",
+    sampleDescEn: "Track architectural decisions (ADRs), benchmarks, and incident root-cause analysis with stale cascades",
   },
   {
     modeId: "venture_decision",
@@ -94,7 +69,7 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
   },
   {
     modeId: "research_inquiry",
-    themeTab: "strategy",
+    themeTab: "humanistic",
     titleKey: "mode.researchInquiry",
     descKey: "mode.researchDesc",
     entityScopeKey: "mode.researchEntity",
@@ -104,6 +79,19 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     sampleSlug: "proj-deep-investigation",
     sampleDescZh: "汇总一手访谈与实证线索，交叉排查逻辑疑点，用硬核证据链得出可靠定论",
     sampleDescEn: "Cross-check primary clues, expose anomalies, and establish verified conclusions",
+  },
+  {
+    modeId: "decision_os",
+    themeTab: "humanistic",
+    titleKey: "mode.decisionOs",
+    descKey: "mode.decisionOsDesc",
+    entityScopeKey: "mode.decisionOsEntity",
+    tagsZh: ["痛点", "盲区", "实验", "验证", "内化"],
+    sampleNameZh: "2026 知行破局与心智习惯重塑",
+    sampleNameEn: "2026 Habit & Mindset Breakthrough",
+    sampleSlug: "proj-2026-self-mastery",
+    sampleDescZh: "捕捉反复出现的行为卡点与认知盲区，通过最小破局实验完成知行内化",
+    sampleDescEn: "Overcome behavioral blind spots through micro-experiments and habit internalization",
   },
   {
     modeId: "knowledge_inquiry",
@@ -132,6 +120,44 @@ export const HUMANISTIC_PROJECT_MODES: readonly HumanisticProjectModePreset[] = 
     sampleDescEn: "Weave character arcs, canon lore, foreshadowing, and climax scenes without continuity holes",
   },
 ];
+
+export const LEGACY_PROJECT_MODE_PRESETS: readonly HumanisticProjectModePreset[] = [
+  {
+    modeId: "relationship_bond",
+    themeTab: "humanistic",
+    titleKey: "mode.relationshipBond",
+    descKey: "mode.relationshipDesc",
+    entityScopeKey: "mode.relationshipEntity",
+    tagsZh: ["言行", "底色", "磨合", "分寸", "识人经"],
+    sampleNameZh: "核心人际观察与亲密关系经营",
+    sampleNameEn: "Core Relationships & People Insight",
+    sampleSlug: "proj-relationship-trust",
+    sampleDescZh: "通过具体言行细节看清品性底色，把控伴侣、挚友与重要合作者的交往边界与默契",
+    sampleDescEn: "Discern character through deeds and words to cultivate healthy boundaries and deep trust",
+  },
+  {
+    modeId: "kinship_chronicle",
+    themeTab: "humanistic",
+    titleKey: "mode.kinshipChronicle",
+    descKey: "mode.kinshipDesc",
+    entityScopeKey: "mode.kinshipEntity",
+    tagsZh: ["口述", "渊源", "疑云", "考证", "家训"],
+    sampleNameZh: "三代家族口述史与世系寻根",
+    sampleNameEn: "Three-Generation Family Oral Chronicle",
+    sampleSlug: "proj-family-chronicle",
+    sampleDescZh: "抢救式记录长辈口述往事、核实家族迁徙疑云，传承世代门风与家训",
+    sampleDescEn: "Preserve elders' oral histories, verify family lore, and pass down multi-generation heritage",
+  },
+];
+
+export function resolveProjectModePreset(modeId: string): HumanisticProjectModePreset {
+  const normalizedId = modeId === "self_mastery" ? "decision_os" : modeId;
+  return (
+    HUMANISTIC_PROJECT_MODES.find((m) => m.modeId === normalizedId) ??
+    LEGACY_PROJECT_MODE_PRESETS.find((m) => m.modeId === normalizedId) ??
+    HUMANISTIC_PROJECT_MODES[0]
+  );
+}
 
 export function switchCreateProjectThemeTab(
   tabId: ProjectThemeTabId,
@@ -174,9 +200,7 @@ export function applyCreateProjectModeSelection(
   modeId: string,
   updateSampleInputs = false,
 ): HumanisticProjectModePreset {
-  const normalizedId = modeId === "self_mastery" ? "decision_os" : modeId;
-  const preset =
-    HUMANISTIC_PROJECT_MODES.find((m) => m.modeId === normalizedId) ?? HUMANISTIC_PROJECT_MODES[0];
+  const preset = resolveProjectModePreset(modeId);
   if (typeof document === "undefined") {
     return preset;
   }

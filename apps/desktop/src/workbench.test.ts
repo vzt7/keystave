@@ -5072,11 +5072,10 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
     'id="export-include-derived-cb"',
     'id="export-include-assets-cb"',
     'data-proj-mode-card="universal_core"',
-    'data-proj-mode-card="decision_os"',
-    'data-proj-mode-card="relationship_bond"',
-    'data-proj-mode-card="kinship_chronicle"',
+    'data-proj-mode-card="adr_architect"',
     'data-proj-mode-card="venture_decision"',
     'data-proj-mode-card="research_inquiry"',
+    'data-proj-mode-card="decision_os"',
     'data-proj-mode-card="knowledge_inquiry"',
     'data-proj-mode-card="narrative_engine"',
   ]) {
@@ -5085,36 +5084,39 @@ test("Built-in Headless MCP Server, Lightweight Background Mode (headless_mcp), 
   assert.equal(indexHtml.includes('id="new-proj-mode-hint-bar"'), false);
 });
 
-test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 8 scenario cards, sharp Chinese semantic tags, and custom tag derivation", () => {
-  // 1. Verify the 8 scenarios across 4 theme tabs and their sharp 5-layer Chinese semantic tag chains
-  assert.equal(HUMANISTIC_PROJECT_MODES.length, 8);
+test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 7 focused scenario cards, sharp Chinese semantic tags, and custom tag derivation", () => {
+  // 1. Verify the 7 core scenarios across 4 theme tabs and their sharp 5-layer Chinese semantic tag chains
+  assert.equal(HUMANISTIC_PROJECT_MODES.length, 7);
   assert.deepEqual(
     HUMANISTIC_PROJECT_MODES.map((m) => m.modeId),
     [
       "universal_core",
-      "decision_os",
-      "relationship_bond",
-      "kinship_chronicle",
+      "adr_architect",
       "venture_decision",
       "research_inquiry",
+      "decision_os",
       "knowledge_inquiry",
       "narrative_engine",
     ],
   );
   assert.deepEqual(HUMANISTIC_PROJECT_MODES[0].tagsZh, ["记录", "剖析", "灵感", "定夺", "准则"]);
-  assert.deepEqual(HUMANISTIC_PROJECT_MODES[1].tagsZh, ["痛点", "盲区", "实验", "验证", "内化"]);
-  assert.deepEqual(HUMANISTIC_PROJECT_MODES[2].tagsZh, ["言行", "底色", "磨合", "分寸", "识人经"]);
-  assert.deepEqual(HUMANISTIC_PROJECT_MODES[3].tagsZh, ["口述", "渊源", "疑云", "考证", "家训"]);
-  assert.deepEqual(HUMANISTIC_PROJECT_MODES[4].tagsZh, ["局势", "推演", "变数", "拍板", "纪律"]);
-  assert.deepEqual(HUMANISTIC_PROJECT_MODES[5].tagsZh, ["线索", "推论", "疑点", "定论", "模型"]);
-  assert.deepEqual(HUMANISTIC_PROJECT_MODES[6].tagsZh, ["摘录", "思辨", "存疑", "新解", "通识"]);
-  assert.deepEqual(HUMANISTIC_PROJECT_MODES[7].tagsZh, ["设定", "伏笔", "脑洞", "名场面", "法则"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[1].tagsZh, ["现象", "根因", "排查", "决议", "规范"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[2].tagsZh, ["局势", "推演", "变数", "拍板", "纪律"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[3].tagsZh, ["线索", "推论", "疑点", "定论", "模型"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[4].tagsZh, ["痛点", "盲区", "实验", "验证", "内化"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[5].tagsZh, ["摘录", "思辨", "存疑", "新解", "通识"]);
+  assert.deepEqual(HUMANISTIC_PROJECT_MODES[6].tagsZh, ["设定", "伏笔", "脑洞", "名场面", "法则"]);
 
-  // 2. Verify applyCreateProjectModeSelection returns the matched preset and supports self_mastery alias
+  // 2. Verify applyCreateProjectModeSelection returns the matched preset and supports legacy aliases
   const universalPreset = applyCreateProjectModeSelection("universal_core", false);
   assert.equal(universalPreset.modeId, "universal_core");
   assert.equal(universalPreset.themeTab, "universal");
   assert.equal(universalPreset.sampleSlug, "proj-2026-life-panorama");
+
+  const adrPreset = applyCreateProjectModeSelection("adr_architect", false);
+  assert.equal(adrPreset.modeId, "adr_architect");
+  assert.equal(adrPreset.themeTab, "strategy");
+  assert.equal(adrPreset.sampleSlug, "proj-system-architecture");
 
   const selfMasteryPreset = applyCreateProjectModeSelection("self_mastery", false);
   assert.equal(selfMasteryPreset.modeId, "decision_os");
@@ -5134,7 +5136,7 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 8 scenario cards, s
 
   const researchPreset = applyCreateProjectModeSelection("research_inquiry", false);
   assert.equal(researchPreset.modeId, "research_inquiry");
-  assert.equal(researchPreset.themeTab, "strategy");
+  assert.equal(researchPreset.themeTab, "humanistic");
 
   const inquiryPreset = applyCreateProjectModeSelection("knowledge_inquiry", false);
   assert.equal(inquiryPreset.modeId, "knowledge_inquiry");
@@ -5146,6 +5148,12 @@ test("Humanistic & Universal Domain Scenarios: 4 theme tabs, 8 scenario cards, s
   assert.equal(resolveChineseNodeTypeLabel("idea", "universal_core"), "灵感");
   assert.equal(resolveChineseNodeTypeLabel("decision", "universal_core"), "定夺");
   assert.equal(resolveChineseNodeTypeLabel("principle", "universal_core"), "准则");
+
+  assert.equal(resolveChineseNodeTypeLabel("incident", "adr_architect"), "现象");
+  assert.equal(resolveChineseNodeTypeLabel("hypothesis", "adr_architect"), "根因");
+  assert.equal(resolveChineseNodeTypeLabel("workaround", "adr_architect"), "排查");
+  assert.equal(resolveChineseNodeTypeLabel("milestone", "adr_architect"), "决议");
+  assert.equal(resolveChineseNodeTypeLabel("guideline", "adr_architect"), "规范");
 
   assert.equal(resolveChineseNodeTypeLabel("fact", "decision_os"), "痛点");
   assert.equal(resolveChineseNodeTypeLabel("note", "decision_os"), "盲区");

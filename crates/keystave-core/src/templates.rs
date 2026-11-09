@@ -33,31 +33,31 @@ entity_label: "人物/地点/领域"
 layers:
   1:
     label: "客观记录 (Record)"
-    node_types: ["记录", "经历", "事实", "fact", "trigger", "event"]
+    node_types: ["记录", "经历", "事实", "现象", "指标", "故障", "fact", "trigger", "event", "metric", "incident"]
     default_folded: false
     mesh_shape: "sphere"
     elevation_offset: 0.0
   2:
     label: "归因剖析 (Analysis)"
-    node_types: ["剖析", "觉察", "思考", "note", "reflection", "analysis"]
+    node_types: ["剖析", "觉察", "思考", "根因", "假说", "note", "reflection", "analysis", "hypothesis"]
     default_folded: false
     mesh_shape: "octahedron"
     elevation_offset: 1.0
   3:
     label: "闪念与存疑 (Spark)"
-    node_types: ["灵感", "闪念", "纠结", "idea", "impulse"]
+    node_types: ["灵感", "闪念", "纠结", "排查", "权宜", "idea", "impulse", "workaround"]
     default_folded: true
     mesh_shape: "capsule"
     elevation_offset: -0.5
   4:
     label: "关键定夺 (Resolution)"
-    node_types: ["定夺", "抉择", "蜕变", "决定", "结果", "decision", "outcome"]
+    node_types: ["定夺", "抉择", "蜕变", "决定", "结果", "决议", "里程碑", "修复", "decision", "outcome", "milestone"]
     default_folded: false
     mesh_shape: "monolith"
     elevation_offset: 2.0
   5:
     label: "经验准则 (Principle)"
-    node_types: ["准则", "心法", "原则", "principle", "mindset"]
+    node_types: ["准则", "心法", "原则", "规范", "红线", "principle", "mindset", "guideline"]
     default_folded: false
     mesh_shape: "hex_prism"
     elevation_offset: 3.0
@@ -440,49 +440,49 @@ structuring_guide: |
 "#;
 
 pub const MODE_ADR_ARCHITECT_YML: &str = r#"id: "adr_architect"
-name: "ADR Architect (系统架构与技术演进)"
-description: "梳理线上故障时间线、根因分析推演、架构选型决议与技术规范。"
-entity_label: "微服务/系统组件"
+name: "系统架构 · 决策与排障复盘 (System Architecture & Root-Cause)"
+description: "梳理系统架构选型（ADR）、线上故障根因排查（RCA）与性能演进；当压测或故障推翻早期假设时，自动预警受影响的下游模块决议。"
+entity_label: "服务/模块/指标"
 
 layers:
   1:
-    label: "Metric & Incident (监控与故障事实)"
-    node_types: ["metric", "incident"]
+    label: "现象与指标 (Symptom & Metric)"
+    node_types: ["现象", "指标", "故障", "metric", "incident", "fact"]
     default_folded: false
     mesh_shape: "sphere"
     elevation_offset: 0.0
   2:
-    label: "Hypothesis (根因与瓶颈推演)"
-    node_types: ["hypothesis"]
+    label: "根因与推演 (Root-Cause & Hypothesis)"
+    node_types: ["根因", "假说", "推演", "hypothesis", "note"]
     default_folded: false
     mesh_shape: "octahedron"
     elevation_offset: 1.0
   3:
-    label: "Workaround (临时备选猜想)"
-    node_types: ["workaround"]
+    label: "排查与权宜 (Workaround & Probe)"
+    node_types: ["排查", "权宜", "实验", "workaround", "idea"]
     default_folded: true
     mesh_shape: "capsule"
     elevation_offset: -0.5
   4:
-    label: "Decision & Milestone (架构决议与里程碑)"
-    node_types: ["decision", "milestone"]
+    label: "架构决议 (ADR & Milestone)"
+    node_types: ["决议", "里程碑", "修复", "decision", "milestone", "outcome"]
     default_folded: false
     mesh_shape: "monolith"
     elevation_offset: 2.0
   5:
-    label: "Guideline (架构规范库)"
-    node_types: ["guideline"]
+    label: "架构规范 (Architectural Invariant)"
+    node_types: ["规范", "红线", "铁律", "guideline", "principle"]
     default_folded: false
     mesh_shape: "hex_prism"
     elevation_offset: 3.0
 
 structuring_guide: |
-  将技术讨论、ADR 或故障复盘归类为：
-  - [metric] / [incident] (Layer 1): 压测指标、线上故障时间线与客观现象。
-  - [hypothesis] (Layer 2): 根因分析（RCA）与架构演进推演。
-  - [workaround] (Layer 3): 临时绕过方案或待验证设想（默认 folded）。
-  - [decision] / [milestone] (Layer 4): 正式敲定的架构决议与上线里程碑。
-  - [guideline] (Layer 5): 团队长期遵守的工程与架构准则（存入 principles/*.md）。
+  将技术讨论、系统架构选型（ADR）或线上故障根因排查（RCA）归类为以下中文语义节点（同时兼容英文标签）：
+  - [现象] / [指标] / [故障] / [metric] / [incident] (Layer 1): 压测指标、线上故障时间线与客观监控现象。
+  - [根因] / [假说] / [hypothesis] (Layer 2): 根因分析（RCA）、瓶颈归因与架构演进推演。
+  - [排查] / [权宜] / [workaround] (Layer 3): 临时绕过方案、排查路径或待压测设想（默认标记为 folded）。
+  - [决议] / [里程碑] / [decision] / [milestone] (Layer 4): 正式敲定的架构决议、修复方案与上线里程碑。
+  - [规范] / [红线] / [guideline] / [principle] (Layer 5): 团队长期遵守的架构红线与工程规范（存入 principles/*.md）。
 "#;
 
 /// Canvas theme files `Vault::init` wrote before theme schema 1. Existing vaults still contain them;

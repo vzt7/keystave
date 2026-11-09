@@ -6,7 +6,7 @@ import {
   type ProjectAssetDescriptor,
   type ProjectExportSnapshotInput,
 } from "./projectAssets.ts";
-import { HUMANISTIC_PROJECT_MODES } from "./projectModes.ts";
+import { resolveProjectModePreset } from "./projectModes.ts";
 
 export type ImportedFileCategory =
   | "keystave_case"
@@ -258,9 +258,7 @@ export function transformImportedMarkdownToProjectFiles(
 
   // Raw source Markdown: preserve verbatim in sources/<slug>.md and run AI semantic structuring into cases/<slug>.md
   const sourcePath = `sources/${slug}.md`;
-  const preset =
-    HUMANISTIC_PROJECT_MODES.find((m) => m.modeId === (modeId === "self_mastery" ? "decision_os" : modeId)) ??
-    HUMANISTIC_PROJECT_MODES[0];
+  const preset = resolveProjectModePreset(modeId);
   const [l1Tag, l2Tag, l3Tag, l4Tag, l5Tag] = preset.tagsZh;
 
   // Detect any inline Markdown image/attachment links ![alt](path) for non-MD asset compatibility

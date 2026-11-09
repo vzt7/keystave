@@ -464,8 +464,13 @@ fn test_m2_exit_gate_3_offline_ollama_and_three_builtin_modes() {
     assert_eq!(m_narrative.resolve_node_type("scene"), (4, false));
 
     assert_eq!(m_adr.resolve_node_type("incident"), (1, false));
+    assert_eq!(m_adr.resolve_node_type("现象"), (1, false));
     assert_eq!(m_adr.resolve_node_type("hypothesis"), (2, false));
+    assert_eq!(m_adr.resolve_node_type("根因"), (2, false));
     assert_eq!(m_adr.resolve_node_type("workaround"), (3, true));
+    assert_eq!(m_adr.resolve_node_type("排查"), (3, true));
+    assert_eq!(m_adr.resolve_node_type("决议"), (4, false));
+    assert_eq!(m_adr.resolve_node_type("规范"), (5, false));
 
     // 2. Test local Ollama HTTP endpoint (spinning up a local mock Ollama server on 127.0.0.1)
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();

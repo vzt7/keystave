@@ -928,6 +928,11 @@ impl WorkbenchController {
         };
         let (track, first_tag, first_text) = match active_mode {
             "universal_core" => ("Universal-Life", "记录", "初始客观事件与见闻记录"),
+            "adr_architect" => (
+                "System-Architecture",
+                "现象",
+                "初始系统现象、压测指标与故障现场记录",
+            ),
             "self_mastery" => ("Self-Mastery", "痛点", "初始行为痛点与触发场景记录"),
             "relationship_bond" => ("Trust-Network", "言行", "初始关键言行细节与相处记录"),
             "kinship_chronicle" => ("Kinship-Lineage", "口述", "初始长辈口述往事与史料记录"),
@@ -1014,6 +1019,9 @@ impl WorkbenchController {
             let md = match valid_mode {
                 "universal_core" => format!(
                     "---\ncase_id: 01-kickoff\ntitle: \"{name} · 万象事件脉络\"\nmode: {valid_mode}\ntrack: Universal-Life\ntags: [universal, life]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 万象事件脉络\n\n## 核心事件与因果复盘\n- [记录] #f-101 @{today} @自己 记录真实发生的客观事件、见闻或关键节点\n- [剖析] #n-102 @{today} @自己 归因剖析：梳理事件背后的深层原因与脉络连接\n  <- causes: #f-101\n- [定夺] #d-103 @{today} @自己 关键定夺：明确下一步行动方向并沉淀个人经验准则\n  <- causes: #n-102\n"
+                ),
+                "adr_architect" => format!(
+                    "---\ncase_id: 01-kickoff\ntitle: \"{name} · 架构选型与排障复盘\"\nmode: {valid_mode}\ntrack: System-Architecture\ntags: [architecture, rca]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 架构选型与排障复盘\n\n## 现象指标与架构决议\n- [现象] #f-101 @{today} @核心服务 记录压测基线指标、线上异常现象或架构演进背景\n- [根因] #n-102 @{today} @核心服务 根因推演：定位系统瓶颈机制与关键技术约束\n  <- causes: #f-101\n- [决议] #d-103 @{today} @核心服务 架构决议：敲定技术改造方案并明确架构红线\n  <- causes: #n-102\n"
                 ),
                 "relationship_bond" => format!(
                     "---\ncase_id: 01-kickoff\ntitle: \"{name} · 观人于微与关系经营\"\nmode: {valid_mode}\ntrack: Trust-Network\ntags: [relationship, trust]\nstatus: active\nsummary: \"{description}\"\n---\n\n# {name} · 观人于微与关系经营\n\n## 言行细节与交往分寸\n- [言行] #f-101 @{today} @关键人物 记录对方在具体事项中的言行表现与履约细节\n- [底色] #n-102 @{today} @关键人物 品性底色：从言行细节洞察其真实诉求与性格边界\n  <- causes: #f-101\n- [分寸] #d-103 @{today} @关键人物 交往分寸：明确双方后续合作的信任边界与默契准则\n  <- causes: #n-102\n"

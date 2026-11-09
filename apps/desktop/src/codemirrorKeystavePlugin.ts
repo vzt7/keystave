@@ -108,6 +108,12 @@ export function resolveChineseNodeTypeLabel(
     if (lower === "decision" || lower === "synthesis" || lower === "conclusion") return "新解";
     if (lower === "outcome") return "定论";
     if (lower === "principle" || lower === "wisdom" || lower === "framework") return "通识";
+  } else if (modeId === "adr_architect") {
+    if (lower === "fact" || lower === "metric" || lower === "incident") return "现象";
+    if (lower === "note" || lower === "hypothesis") return "根因";
+    if (lower === "idea" || lower === "workaround") return "排查";
+    if (lower === "decision" || lower === "milestone" || lower === "outcome") return "决议";
+    if (lower === "principle" || lower === "guideline") return "规范";
   } else if (modeId === "narrative_engine") {
     if (lower === "fact" || lower === "canon") return "设定";
     if (lower === "note" || lower === "foreshadow" || lower === "thread" || lower === "clue") return "伏笔";
@@ -127,9 +133,14 @@ export function resolveChineseNodeTypeLabel(
       return "摘录";
     case "canon":
       return "设定";
+    case "metric":
+    case "incident":
+      return "现象";
     case "note":
     case "reflection":
       return "觉察";
+    case "hypothesis":
+      return "根因";
     case "bond":
       return "心结";
     case "insight":
@@ -141,6 +152,8 @@ export function resolveChineseNodeTypeLabel(
     case "idea":
     case "impulse":
       return "闪念";
+    case "workaround":
+      return "排查";
     case "memory":
       return "轶事";
     case "question":
@@ -151,6 +164,8 @@ export function resolveChineseNodeTypeLabel(
     case "practice":
     case "action":
       return "抉择";
+    case "milestone":
+      return "决议";
     case "turning_point":
       return "转折";
     case "synthesis":
@@ -165,6 +180,8 @@ export function resolveChineseNodeTypeLabel(
     case "principle":
     case "mindset":
       return "心法";
+    case "guideline":
+      return "规范";
     case "heritage":
       return "家风";
     case "wisdom":
@@ -201,6 +218,9 @@ export function classifyNodeTagSubkind(rawTag: string): string {
       "见闻",
       "设定",
       "正史",
+      "现象",
+      "指标",
+      "故障",
       "fact",
       "canon",
       "event",
@@ -218,6 +238,7 @@ export function classifyNodeTagSubkind(rawTag: string): string {
       "剖析",
       "盲区",
       "归因",
+      "根因",
       "底色",
       "诉求",
       "渊源",
@@ -253,6 +274,8 @@ export function classifyNodeTagSubkind(rawTag: string): string {
       "灵感",
       "实验",
       "尝试",
+      "排查",
+      "权宜",
       "磨合",
       "试探",
       "疑云",
@@ -284,6 +307,9 @@ export function classifyNodeTagSubkind(rawTag: string): string {
       "定夺",
       "验证",
       "复盘",
+      "决议",
+      "里程碑",
+      "修复",
       "分寸",
       "边界",
       "默契",
@@ -319,6 +345,8 @@ export function classifyNodeTagSubkind(rawTag: string): string {
     [
       "准则",
       "内化",
+      "规范",
+      "红线",
       "识人经",
       "家训",
       "纪律",
@@ -344,10 +372,10 @@ export function classifyNodeTagSubkind(rawTag: string): string {
   ) {
     return "principle";
   }
-  if (/(准则|心法|原则|家训|家风|纪律|铁律|法则|之道|经|模型|通识|定律)/.test(raw)) {
+  if (/(准则|心法|原则|规范|红线|家训|家风|纪律|铁律|法则|之道|经|模型|通识|定律)/.test(raw)) {
     return "principle";
   }
-  if (/(定夺|抉择|决定|拍板|定论|验证|考证|分寸|边界|转折|突破|蜕变|结果|方案|操作|行动)/.test(raw)) {
+  if (/(定夺|抉择|决定|决议|里程碑|修复|拍板|定论|验证|考证|分寸|边界|转折|突破|蜕变|结果|方案|操作|行动)/.test(raw)) {
     return "decision";
   }
   if (/(灵感|闪念|实验|尝试|试探|磨合|疑云|疑点|变数|风险|存疑|脑洞|猜想|梦境)/.test(raw)) {

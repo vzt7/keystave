@@ -1,6 +1,7 @@
 // `mcp_tool_definitions` is one `serde_json::json!` literal deeper than the default limit of 128.
 #![recursion_limit = "256"]
 
+pub mod agent_rules;
 pub mod ast;
 pub mod canvas_theme;
 pub mod clock;

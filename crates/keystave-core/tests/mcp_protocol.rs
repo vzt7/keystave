@@ -87,6 +87,86 @@ fn tools_carry_annotations_so_clients_can_tell_reads_from_writes() {
 }
 
 #[test]
+fn discovery_tells_agents_when_to_use_each_tool() {
+    let (_tmp, mut vault) = fresh_vault();
+    let discover = rpc(&mut vault, "server/discover", json!({}));
+    let instructions = discover["result"]["instructions"].as_str().unwrap();
+    assert_eq!(
+        instructions,
+        keystave_core::agent_rules::mcp_server_instructions()
+    );
+    for trigger in [
+        "Before acting",
+        "After deciding",
+        "When disproven",
+        "keystave_recall",
+        "keystave_upsert",
+        "keystave_invalidate",
+        "keystave_branch_what_if",
+        "switch_project: false",
+        "only after they agree",
+    ] {
+        assert!(
+            instructions.contains(trigger),
+            "instructions miss `{trigger}`"
+        );
+    }
+
+    let tools = rpc(&mut vault, "tools/list", json!({}))["result"]["tools"].clone();
+    let tools = tools.as_array().unwrap();
+    for tool in tools {
+        let description = tool["description"].as_str().unwrap();
+        assert!(
+            description.starts_with("Call "),
+            "{}: the first words say when to call it",
+            tool["name"]
+        );
+    }
+    let description_of = |name: &str| {
+        tools.iter().find(|t| t["name"] == name).unwrap()["description"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert!(description_of("keystave_invalidate").contains("only after the user agrees"));
+
+    let upsert = tools
+        .iter()
+        .find(|t| t["name"] == "keystave_upsert")
+        .unwrap();
+    let node = &upsert["inputSchema"]["properties"]["nodes"]["items"]["properties"];
+    assert_eq!(
+        node["sources"]["type"], "array",
+        "upsert advertises sources"
+    );
+}
+
+#[test]
+fn upsert_writes_the_advertised_sources_as_citations() {
+    let (tmp, mut vault) = fresh_vault();
+    let reply = rpc(
+        &mut vault,
+        "tools/call",
+        json!({
+            "name": "keystave_upsert",
+            "arguments": {
+                "case_id": "2025-w-partnership",
+                "nodes": [{
+                    "id": "n-951",
+                    "node_type": "note",
+                    "content": "访谈记录佐证",
+                    "supports": ["d-401"],
+                    "sources": ["sources/interview.md#L1-L2"]
+                }]
+            }
+        }),
+    );
+    assert_eq!(reply["result"]["isError"], false, "{}", text(&reply));
+    let case = fs::read_to_string(tmp.path().join(CASE)).unwrap();
+    assert!(case.contains("@source: sources/interview.md#L1-L2"));
+}
+
+#[test]
 fn requests_are_stateless_and_versioned() {
     let (_tmp, mut vault) = fresh_vault();
     let discover = rpc(&mut vault, "server/discover", json!({}));

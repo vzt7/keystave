@@ -29,7 +29,6 @@ const META_CLIENT_CAPABILITIES: &str = "io.modelcontextprotocol/clientCapabiliti
 const META_SERVER_INFO: &str = "io.modelcontextprotocol/serverInfo";
 const UNSUPPORTED_PROTOCOL_VERSION: i64 = -32022;
 const MISSING_CLIENT_CAPABILITY: i64 = -32021;
-const INSTRUCTIONS: &str = "Keystave is a bi-temporal causal notebook kept as Markdown. One workspace can host multiple projects: call keystave_overview to see available_projects and active_project_id, pass project_id (and optional switch_project) to target or switch projects, or pass project_id: 'all' / cross_project: true to keystave_recall for cross-project recall. Recall before answering about the vault; writes are recorded and undoable, falsifying never deletes a node, and what-if branches are SQLite-only sandboxes.";
 
 const READ_ONLY_REFUSAL: &str = "Refused: Keystave's MCP permission is read_only, so external agents cannot change the vault. Describe the change so the user can make it, or ask them to allow writes in Keystave › Settings › MCP.";
 const DECLINED: &str = "The user declined this change in Keystave's confirmation. Do not retry it; ask what they would like instead.";
@@ -253,7 +252,7 @@ fn serve(
         "server/discover" => json!({
             "supportedVersions": [MCP_PROTOCOL_VERSION],
             "capabilities": { "tools": {} },
-            "instructions": INSTRUCTIONS
+            "instructions": crate::agent_rules::mcp_server_instructions()
         }),
         "ping" => json!({}),
         "tools/list" => json!({ "tools": mcp_tool_definitions() }),
@@ -1013,7 +1012,7 @@ pub fn mcp_tool_definitions() -> Value {
         {
             "name": "keystave_recall",
             "title": "Recall vault context",
-            "description": "High-SNR bi-temporal context recall across cases, @entity trajectories, causal edges, and principles. Supports single-project recall as well as cross-project recall (via project_id: 'all', cross_project: true, or project_ids: [...]).",
+            "description": "Call before acting on a task that touches what the vault records (a design change, a choice between options, a recurring failure, an earlier decision). Returns the matching nodes with their causal neighbours, @entity trajectories and principles, each with its status (active, stale, falsified): follow the principles and do not retry falsified approaches. Recalls one project, or several with project_id: 'all', cross_project: true or project_ids: [...].",
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
             "inputSchema": {
                 "type": "object",
@@ -1035,7 +1034,7 @@ pub fn mcp_tool_definitions() -> Value {
         {
             "name": "keystave_upsert",
             "title": "Write nodes into a case",
-            "description": "Directly weave structured bi-temporal nodes (@time, @entity, polarized causal edges) into local cases/<case_id>.md and sync to SQLite in <5ms. An existing id is rewritten whole, so list its edges (a rewrite that would drop them is refused). With a what-if/* branch_id the nodes become sandbox steps in SQLite and no Markdown changes. Recorded in the mutation log (undoable).",
+            "description": "Call when the user settles a decision or a root cause is confirmed, to record the conclusion with the nodes it rests on. Writes bi-temporal nodes (@time, @entity, polarized causal edges, @source citations) into cases/<case_id>.md and syncs SQLite in <5ms. An existing id is rewritten whole, so list its edges (a rewrite that would drop them is refused). With a what-if/* branch_id the nodes become sandbox steps in SQLite and no Markdown changes. Recorded in the mutation log (undoable).",
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
             "inputSchema": {
                 "type": "object",
@@ -1075,7 +1074,8 @@ pub fn mcp_tool_definitions() -> Value {
                                 "depends_on": { "type": "array", "items": { "type": "string" } },
                                 "links": { "type": "array", "items": { "type": "string" } },
                                 "falsifies": { "type": "array", "items": { "type": "string" } },
-                                "supersedes": { "type": "array", "items": { "type": "string" } }
+                                "supersedes": { "type": "array", "items": { "type": "string" } },
+                                "sources": { "type": "array", "items": { "type": "string" }, "description": "Notes in the project's sources/ folder this node rests on, as sources/<file>.md#L<start>-L<end> (optionally followed by a quoted title). Cite code, logs or tests in content instead" }
                             }
                         }
                     }
@@ -1086,7 +1086,7 @@ pub fn mcp_tool_definitions() -> Value {
             "name": "keystave_invalidate",
             "title": "Falsify a node",
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
-            "description": "Non-destructively falsify a hypothesis/decision node (recording invalidated_at and ! falsifies edge) and cascade 'stale' status to downstream dependents.",
+            "description": "Call only after the user agrees that evidence disproves a node; record that evidence as a node with keystave_upsert first. Marks the node falsified (never deleted), records invalidated_at and a falsifies edge from the evidence node, and marks every node that depends on it stale.",
             "inputSchema": {
                 "type": "object",
                 "required": ["case_id", "target_node_id"],
@@ -1105,7 +1105,7 @@ pub fn mcp_tool_definitions() -> Value {
             "name": "keystave_branch_what_if",
             "title": "Create a what-if branch",
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
-            "description": "Create an isolated what-if/<slug> counterfactual sandbox branch in SQLite from a pivot node without modifying main .md files.",
+            "description": "Call when the user weighs two or more options, to explore one without changing the Markdown. Creates an isolated what-if/<slug> counterfactual branch in SQLite from a pivot node.",
             "inputSchema": {
                 "type": "object",
                 "required": ["branch_id", "pivot_node_id", "case_id", "title"],
@@ -1126,7 +1126,7 @@ pub fn mcp_tool_definitions() -> Value {
             "name": "keystave_overview",
             "title": "Vault overview",
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
-            "description": "Return global Vault overview including available projects (when scope is 'all'), active_project_id, mcp_project_scope, cases, tracks, top @entities, active/falsified/stale node counts, and recent mutations. Pass project_id (and optional switch_project) to inspect or switch the active project.",
+            "description": "Call when you do not yet know what the vault holds. Returns the overview: available projects (when scope is 'all'), active_project_id, mcp_project_scope, cases, tracks, top @entities, active/falsified/stale node counts, and recent mutations. Pass project_id (and optional switch_project) to inspect or switch the active project.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

@@ -16,7 +16,7 @@
 import { type KeystaveCameraRig3D, type ProjectedVertex3D } from "./cameraRig3d.ts";
 import { resolveWhatIfBranchVisualToken } from "./diffAndWhatIf.ts";
 
-export type MeshMaterialSlot = "plinth" | "body" | "crown" | "core";
+export type MeshMaterialSlot = "plinth" | "frame" | "body" | "cowl" | "crown" | "core";
 
 export type NodeMeshArchetypeId =
   | "fact_monolith"
@@ -51,15 +51,15 @@ export interface Prebuilt3DMeshAsset {
  * Family `plaster`: Architectural White Plaster Maquette Primitives
  */
 export const MAQUETTE_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMeshAsset> = {
-  // 1. FACT: Slender Square Architectural Column + Single Status Accent Cap
+  // 1. FACT: Precision Faceted Column + Collar Frame + Overhanging Cowl + Status Accent Cap
   fact_monolith: {
     id: "fact_monolith",
     label: "Plaster Square Column",
     parts: [
       {
         slot: "plinth",
-        sides: 4,
-        baseAngleRad: Math.PI / 4,
+        sides: 8,
+        baseAngleRad: Math.PI / 8,
         floatWeight: 0,
         rotWeight: 0,
         capTop: true,
@@ -69,27 +69,51 @@ export const MAQUETTE_3D_NODE_MESHES: Record<NodeMeshArchetypeId, Prebuilt3DMesh
         ],
       },
       {
+        slot: "frame",
+        sides: 6,
+        baseAngleRad: 0,
+        floatWeight: 0.05,
+        rotWeight: 0,
+        capTop: true,
+        rings: [
+          { z: 0, r: 16.2 },
+          { z: 6.5, r: 14.2 },
+        ],
+      },
+      {
         slot: "body",
-        sides: 4,
-        baseAngleRad: Math.PI / 4,
+        sides: 8,
+        baseAngleRad: Math.PI / 8,
         floatWeight: 0.15,
         rotWeight: 0,
         capTop: false,
         rings: [
-          { z: 0, r: 13.5 },
-          { z: 29, r: 12.2 },
+          { z: 6.5, r: 13.2 },
+          { z: 25.5, r: 12.0 },
         ],
       },
       {
-        slot: "crown",
-        sides: 4,
-        baseAngleRad: Math.PI / 4,
+        slot: "cowl",
+        sides: 8,
+        baseAngleRad: Math.PI / 8,
         floatWeight: 0.15,
         rotWeight: 0,
         capTop: true,
         rings: [
-          { z: 29, r: 12.6 },
-          { z: 33.5, r: 12.0 },
+          { z: 25.5, r: 14.4 },
+          { z: 29.0, r: 11.4 },
+        ],
+      },
+      {
+        slot: "crown",
+        sides: 6,
+        baseAngleRad: 0,
+        floatWeight: 0.25,
+        rotWeight: 0,
+        capTop: true,
+        rings: [
+          { z: 29.0, r: 9.8 },
+          { z: 33.8, r: 7.2 },
         ],
       },
     ],
@@ -1126,6 +1150,20 @@ export function renderPrebuilt3DMesh(
 
   const slotColor = (slot: MeshMaterialSlot): [number, number, number] => {
     if (slot === "plinth") return palette.plinthBase;
+    if (slot === "frame") {
+      return [
+        Math.round(palette.plinthBase[0] * 0.65 + palette.bodyBase[0] * 0.35),
+        Math.round(palette.plinthBase[1] * 0.65 + palette.bodyBase[1] * 0.35),
+        Math.round(palette.plinthBase[2] * 0.65 + palette.bodyBase[2] * 0.35),
+      ];
+    }
+    if (slot === "cowl") {
+      return [
+        Math.round(palette.bodyBase[0] * 0.78 + palette.crownBase[0] * 0.22),
+        Math.round(palette.bodyBase[1] * 0.78 + palette.crownBase[1] * 0.22),
+        Math.round(palette.bodyBase[2] * 0.78 + palette.crownBase[2] * 0.22),
+      ];
+    }
     if (slot === "crown") return palette.crownBase;
     if (slot === "core") return palette.coreBase;
     return palette.bodyBase;

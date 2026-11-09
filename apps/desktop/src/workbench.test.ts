@@ -4585,7 +4585,7 @@ test("Canvas style modules: generated SDF shaders, plugin modules and props pain
   const { KeystaveCameraRig3D } = await import("./cameraRig3d.ts");
 
   // 1. Each slot's chunks are inlined once and dispatched by code; the 5 plinth looks share one function,
-  //    and so do the `orrery` and `plaster` sculptures
+  //    while all 5 Polyfork sculpture kits (`orrery`, `cloud`, `mainframe`, `obelisk`, `plaster`) compile distinct chunks
   const allModules = [
     ...listSdfStyleModules("backdrop3d"),
     ...listSdfStyleModules("territory3d"),
@@ -4594,14 +4594,79 @@ test("Canvas style modules: generated SDF shaders, plugin modules and props pain
   const shaders = buildSdfFragmentShaders(allModules);
   assert.deepEqual([...shaders.codes.backdrop3d.values()], [0, 1, 2, 3, 4]);
   assert.deepEqual([...shaders.codes.territory3d.entries()], [["territory.plinth", 0]]);
-  assert.equal(shaders.codes.sculpture3d.size, 4);
+  assert.equal(shaders.codes.sculpture3d.size, 5);
   for (const source of [shaders.backdrop, shaders.slab, shaders.node]) {
     assert.ok(!source.includes("KS_FN") && !source.includes("/*KS_"), "every placeholder is filled");
   }
   assert.ok(shaders.backdrop.includes("void ks_backdrop_3(") && shaders.backdrop.includes("if (code == 2)"));
   assert.equal(shaders.slab.match(/vec4 ks_territory_\d+\(/g)?.length, 1);
   assert.ok(shaders.node.includes("float sdCloudCushion("), "a chunk brings its own helpers");
+  assert.ok(
+    shaders.node.includes("vec2 composePolyforkZones(") &&
+      shaders.node.includes("float sdTripodStruts(") &&
+      shaders.node.includes("float sdChamferBox("),
+    "node shader includes Polyfork 6-zone composer and faceted low-poly primitives",
+  );
   assert.equal(resolveSdfStyleModule("backdrop3d", "no-such-module").id, "starchart");
+
+  // 1b. Polyfork 25-miniature catalog, 6-zone material albedos & parametric knobs
+  const {
+    POLYFORK_KIT_CATALOG,
+    POLYFORK_MATERIAL_ZONE_BY_CODE,
+    listPolyforkMiniatureSpecs,
+    resolvePolyforkMiniatureSpec,
+    resolvePolyforkNodeKnobs,
+    resolvePolyforkZoneAlbedos,
+  } = await import("./polyforkCatalog.ts");
+  const allMiniatures = listPolyforkMiniatureSpecs();
+  assert.equal(allMiniatures.length, 25, "5 sculpture modules × 5 archetypes = 25 Polyfork miniatures");
+  for (const spec of allMiniatures) {
+    assert.ok(spec.assetId.length > 6 && spec.credit.includes("CC BY 4.0"), `valid attribution for ${spec.assetId}`);
+    assert.equal(spec.palette.length, 6, `6 semantic zones for ${spec.assetId}`);
+  }
+  assert.equal(POLYFORK_KIT_CATALOG.orrery.kitId, "space-base-kit-cf65de");
+  assert.equal(POLYFORK_KIT_CATALOG.plaster.kitId, "3d-ui-kit-5635f7");
+  assert.equal(resolvePolyforkMiniatureSpec("orrery", "fact_monolith").assetId, "landing-beacon-389372");
+  assert.equal(resolvePolyforkMiniatureSpec("cloud", "decision_citadel").assetId, "tiered-pagoda-f4ade0");
+  assert.equal(resolvePolyforkMiniatureSpec("plaster", "principle_sanctuary").assetId, "axis-triad-187443");
+  assert.equal(POLYFORK_MATERIAL_ZONE_BY_CODE[1], "body");
+  assert.equal(POLYFORK_MATERIAL_ZONE_BY_CODE[2], "lens");
+  assert.equal(POLYFORK_MATERIAL_ZONE_BY_CODE[3], "fittings");
+  assert.equal(POLYFORK_MATERIAL_ZONE_BY_CODE[4], "frame");
+  assert.equal(POLYFORK_MATERIAL_ZONE_BY_CODE[5], "cowl");
+  assert.equal(POLYFORK_MATERIAL_ZONE_BY_CODE[6], "mount");
+
+  const activeKnobs = resolvePolyforkNodeKnobs({
+    degree: 6,
+    sourceCount: 3,
+    layer: 4,
+    effectiveStatus: "active",
+  });
+  assert.equal(activeKnobs.state, "on");
+  assert.ok(activeKnobs.clamps >= 2);
+  assert.ok(activeKnobs.sculptureScale > 1.1);
+
+  const falsifiedKnobs = resolvePolyforkNodeKnobs({
+    degree: 0,
+    sourceCount: 0,
+    layer: 1,
+    effectiveStatus: "falsified",
+  });
+  assert.equal(falsifiedKnobs.state, "off");
+  assert.equal(falsifiedKnobs.clamps, 1);
+
+  const zoneAlbedos = resolvePolyforkZoneAlbedos({
+    bodyIdle: [0.38, 0.45, 0.56],
+    bodyEmphasis: [0.58, 0.65, 0.75],
+    sky: [0.46, 0.78, 0.98],
+    ground: [0.16, 0.2, 0.28],
+    statusCol: [0.31, 0.78, 0.82],
+    emphasisMix: 0.5,
+    accentMix: 0.38,
+  });
+  assert.ok(zoneAlbedos.fittings[0] < zoneAlbedos.frame[0], "fittings darker than frame");
+  assert.ok(zoneAlbedos.frame[0] < zoneAlbedos.body[0], "frame darker than primary body");
+  assert.ok(zoneAlbedos.mount[0] > zoneAlbedos.body[0], "mount collar brighter than primary body");
 
   // 2. A plugin backdrop: added to the generated shader, named by a theme, removed again
   const nebula = {

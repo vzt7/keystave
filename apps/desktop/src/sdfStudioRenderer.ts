@@ -983,6 +983,86 @@ mat2 rot2D(float a) {
   return mat2(c, -s, s, c);
 }
 
+vec2 opMatMin(vec2 a, vec2 b) {
+  return (a.x < b.x) ? a : b;
+}
+
+vec2 composePolyforkZones(
+  float dBody,
+  float dLens,
+  float dFittings,
+  float dFrame,
+  float dCowl,
+  float dMount
+) {
+  vec2 res = vec2(dBody, 1.0);
+  res = opMatMin(res, vec2(dFittings, 3.0));
+  res = opMatMin(res, vec2(dFrame, 4.0));
+  res = opMatMin(res, vec2(dCowl, 5.0));
+  res = opMatMin(res, vec2(dMount, 6.0));
+  res = opMatMin(res, vec2(dLens, 2.0));
+  return res;
+}
+
+float sdHexPrism(vec3 p, vec2 h) {
+  const vec3 k = vec3(-0.8660254, 0.5, 0.57735027);
+  p = abs(p);
+  p.xy -= 2.0 * min(dot(k.xy, p.xy), 0.0) * k.xy;
+  vec2 d = vec2(
+    length(p.xy - vec2(clamp(p.x, -k.z * h.x, k.z * h.x), h.x)) * sign(p.y - h.x),
+    p.z - h.y
+  );
+  return min(max(d.x, d.y), 0.0) + length(max(d, 0.0));
+}
+
+float sdOctPrism(vec3 p, float r, float h) {
+  const vec3 k = vec3(-0.92387953, 0.38268343, 0.41421356);
+  p = abs(p);
+  p.xy -= 2.0 * min(dot(vec2(k.x, k.y), p.xy), 0.0) * vec2(k.x, k.y);
+  p.xy -= 2.0 * min(dot(vec2(-k.x, k.y), p.xy), 0.0) * vec2(-k.x, k.y);
+  vec2 d = vec2(
+    length(p.xy - vec2(clamp(p.x, -k.z * r, k.z * r), r)) * sign(p.y - r),
+    p.z - h
+  );
+  return min(max(d.x, d.y), 0.0) + length(max(d, 0.0));
+}
+
+float sdCappedCone(vec3 p, float h, float r1, float r2) {
+  vec2 q = vec2(length(p.xy), p.z);
+  vec2 k1 = vec2(r2, h);
+  vec2 k2 = vec2(r2 - r1, 2.0 * h);
+  vec2 ca = vec2(q.x - min(q.x, (q.y < 0.0) ? r1 : r2), abs(q.y) - h);
+  vec2 cb = q - k1 + k2 * clamp(dot(k1 - q, k2) / max(dot(k2, k2), 0.0001), 0.0, 1.0);
+  float s = (cb.x < 0.0 && ca.y < 0.0) ? -1.0 : 1.0;
+  return s * sqrt(max(min(dot(ca, ca), dot(cb, cb)), 0.0));
+}
+
+float sdChamferBox(vec3 p, vec3 b, float ch) {
+  vec3 q = abs(p) - b;
+  float box = length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+  float cut = (q.x + q.y + q.z - ch) * 0.57735027;
+  return max(box, cut);
+}
+
+float sdCapsuleSeg(vec3 p, vec3 a, vec3 b, float r) {
+  vec3 pa = p - a;
+  vec3 ba = b - a;
+  float h = clamp(dot(pa, ba) / max(dot(ba, ba), 0.0001), 0.0, 1.0);
+  return length(pa - ba * h) - r;
+}
+
+float sdTripodStruts(vec3 p, float botZ, float topZ, float botR, float topR, float strutR) {
+  float d0 = sdCapsuleSeg(p, vec3(botR, 0.0, botZ), vec3(topR, 0.0, topZ), strutR);
+  float d1 = sdCapsuleSeg(p, vec3(-0.5 * botR, 0.8660254 * botR, botZ), vec3(-0.5 * topR, 0.8660254 * topR, topZ), strutR);
+  float d2 = sdCapsuleSeg(p, vec3(-0.5 * botR, -0.8660254 * botR, botZ), vec3(-0.5 * topR, -0.8660254 * topR, topZ), strutR);
+  return min(d0, min(d1, d2));
+}
+
+float ksNodeKnobWeight() {
+  float s = v_extra.z > 0.1 ? v_extra.z : 1.0;
+  return clamp((s - 0.85) / 0.55, 0.0, 1.0);
+}
+
 /*KS_SCULPTURE_CHUNKS*/
 
 vec2 mapSculptureForCode(vec3 p, int code, int arch, float time, float phase) {
@@ -1068,8 +1148,8 @@ void main() {
   float effTime = isDimmedDoc ? 0.0 : u_time;
 
   float em = clamp(emphasisMix, 0.0, 1.0);
-  vec3 bodyAlbedo = mix(u_sculptureColors[0], u_sculptureColors[1], em);
-  bodyAlbedo = mix(bodyAlbedo, statusCol * (0.54 + 0.16 * emphasisMix), u_accentMix);
+  vec3 rawShell = mix(u_sculptureColors[0], u_sculptureColors[1], em);
+  vec3 bodyAlbedo = mix(rawShell, statusCol * (0.72 + 0.18 * emphasisMix), u_accentMix * 0.14);
 
   // Screen-radius sculpture LOD (T1.8): point impostor (< 1.5px) & disc impostor (< 4.0px)
   if (v_screenRadius < 1.5) {
@@ -1183,11 +1263,36 @@ void main() {
   float metallic = u_sculptureSurface.y;
   float sssStrength = u_sculptureSurface.z;
 
-  bool isAccentPart = hitMat > 1.5;
-  vec3 albedo = isAccentPart ? mix(statusCol, vec3(1.0), 0.16) : bodyAlbedo;
+  bool isAccentPart = hitMat > 1.5 && hitMat < 2.5;
+  bool isFittingsPart = hitMat >= 2.5 && hitMat < 3.5;
+  bool isFramePart = hitMat >= 3.5 && hitMat < 4.5;
+  bool isCowlPart = hitMat >= 4.5 && hitMat < 5.5;
+  bool isMountPart = hitMat >= 5.5;
+
+  vec3 albedo = bodyAlbedo;
   if (isAccentPart) {
+    albedo = mix(statusCol, vec3(1.0), 0.20);
+    roughness = 0.14;
+    metallic = 0.24;
+  } else if (isFittingsPart) {
+    albedo = mix(bodyAlbedo * 0.42, groundColor, 0.28);
+    roughness = clamp(roughness + 0.24, 0.30, 0.86);
+    metallic = clamp(metallic * 0.55, 0.05, 0.45);
+  } else if (isFramePart) {
+    albedo = mix(bodyAlbedo * 0.62, skyColor * 0.52, 0.26);
+    roughness = clamp(roughness * 0.85, 0.18, 0.52);
+    metallic = clamp(metallic + 0.26, 0.32, 0.86);
+  } else if (isCowlPart) {
+    albedo = mix(
+      mix(bodyAlbedo * 0.74, mix(groundColor, skyColor, 0.38), 0.30),
+      statusCol,
+      u_accentMix * 0.22
+    );
+    roughness = clamp(roughness + 0.06, 0.20, 0.68);
+  } else if (isMountPart) {
+    albedo = mix(clamp(bodyAlbedo * 1.26, 0.0, 1.0), skyColor, 0.42);
     roughness = 0.16;
-    metallic = 0.25;
+    metallic = clamp(metallic + 0.34, 0.45, 0.90);
   }
 
   vec3 F0 = mix(vec3(0.04), albedo, metallic);
@@ -1200,21 +1305,23 @@ void main() {
   vec3 specular = (NDF * G * F) / max(4.0 * max(dot(N, V), 0.0) * NdotL, 0.001);
 
   float hemi = 0.5 + 0.5 * N.z;
-  vec3 ambientGI = mix(groundColor, skyColor, hemi) * albedo * 0.48 * ao;
+  vec3 ambientGI = mix(groundColor, skyColor, hemi) * albedo * 0.60 * ao;
 
-  float wrapNdotL = max(0.0, (dot(N, Lkey) + 0.45) / 1.45);
-  vec3 sssCol = statusCol * wrapNdotL * sssStrength * (isAccentPart ? 0.85 : 0.40);
+  float wrapNdotL = max(0.0, (dot(N, Lkey) + 0.42) / 1.42);
+  vec3 sssCol = statusCol * wrapNdotL * sssStrength * (isAccentPart ? 0.85 : (isMountPart || isCowlPart ? 0.28 : 0.18));
 
-  float fresnelRim = pow(1.0 - max(dot(N, V), 0.0), 3.0);
-  vec3 rimLight = mix(vec3(0.92, 0.95, 1.0), statusCol, 0.55) * fresnelRim * (0.40 + 0.44 * emphasisMix);
+  float fresnelRim = pow(1.0 - max(dot(N, V), 0.0), 2.8);
+  vec3 rimLight = mix(vec3(0.94, 0.96, 1.0), statusCol, isAccentPart ? 0.75 : 0.38) * fresnelRim * (0.42 + 0.44 * emphasisMix);
   float backLight = max(dot(N, Lrim), 0.0);
-  rimLight += statusCol * backLight * 0.22 * ao;
+  rimLight += mix(skyColor, statusCol, 0.45) * backLight * 0.26 * ao;
 
   vec3 emissive = isAccentPart
-    ? statusCol * (0.58 + 0.42 * emphasisMix + 0.14 * sin(effTime * 3.0 + animPhase))
-    : statusCol * smoothstep(10.0, 0.0, pHit.z) * (0.14 + 0.12 * emphasisMix);
+    ? statusCol * (0.76 + 0.46 * emphasisMix + 0.15 * sin(effTime * 3.0 + animPhase))
+    : (isMountPart
+        ? statusCol * (0.08 + 0.10 * emphasisMix)
+        : statusCol * smoothstep(9.0, 0.0, pHit.z) * (0.10 + 0.10 * emphasisMix));
 
-  vec3 color = ambientGI + (kD * albedo / 3.14159265 + specular * 1.40) * NdotL * 1.42 * ao + sssCol + rimLight + emissive;
+  vec3 color = ambientGI + (kD * albedo / 3.14159265 + specular * 1.45) * NdotL * 1.56 * ao + sssCol + rimLight + emissive;
   if (isDimmedDoc) {
     float luma = dot(color, vec3(0.299, 0.587, 0.114));
     color = mix(color, vec3(luma) * vec3(0.74, 0.77, 0.82), 0.90) * 0.78;

@@ -1596,6 +1596,22 @@
   .ap-hijack-mcp-cmd::-webkit-scrollbar {
     display: none;
   }
+  /* Multi-line variant for the external-agent rules block: copy button stays at the top. */
+  .ap-hijack-cmd-row-block {
+    align-items: flex-start;
+  }
+  .ap-hijack-rules-code {
+    display: block;
+    height: auto;
+    max-height: 220px;
+    padding: 10px 12px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.6;
+    font-size: 11px;
+    scrollbar-width: thin;
+  }
   .ap-hijack-prompt-pre {
     margin: 0;
     padding: 12px 14px;

@@ -552,6 +552,9 @@
                   <button type="button" class="ap-hijack-tab-btn active" data-tool-tab="prompt" role="tab" aria-selected="true">
                     <span data-i18n="agent.toolPrompt">Prompt</span>
                   </button>
+                  <button type="button" class="ap-hijack-tab-btn" data-tool-tab="rules" role="tab" aria-selected="false">
+                    <span data-i18n="agent.toolRules">项目规则</span>
+                  </button>
                   <button type="button" class="ap-hijack-tab-btn" data-tool-tab="claude_code" role="tab" aria-selected="false">
                     <span>Claude Code</span>
                   </button>
@@ -584,6 +587,21 @@
                       <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="prompt">
                         <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                         <span data-i18n="agent.copyPrompt">复制 Prompt</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  <!-- Tab: Project rules (host-rendered, see keystave_core::agent_rules) -->
+                  <div class="ap-hijack-panel" data-tool-panel="rules" role="tabpanel">
+                    <div class="ap-hijack-panel-meta">
+                      <span class="ap-hijack-panel-name"><i></i><span data-i18n="agent.toolRules">项目规则</span></span>
+                      <span class="ap-hijack-panel-hint" data-i18n="agent.toolRulesHint">粘贴到仓库的 AGENTS.md、CLAUDE.md 或 .cursor/rules，外部 Agent 每次对话都会照此检索与记录</span>
+                    </div>
+                    <div class="ap-hijack-cmd-row ap-hijack-cmd-row-block">
+                      <code class="ap-hijack-mcp-cmd ap-hijack-rules-code">keystave rules --write AGENTS.md</code>
+                      <button type="button" class="ks-btn ap-copy-btn" data-copy-mcp="rules">
+                        <svg class="ks-svg-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                        <span data-i18n="agent.copyRules">复制规则</span>
                       </button>
                     </div>
                   </div>
@@ -998,6 +1016,18 @@
                 </span>
               </div>
               <code class="ks-mcp-code">Connect to Keystave MCP (command: keystave mcp) and call keystave_overview to inspect all projects in the workspace.</code>
+            </div>
+            <div class="ks-mcp-row">
+              <div class="ks-mcp-row-head">
+                <div class="ks-mcp-meta">
+                  <span class="ks-mcp-name" data-i18n="settings.mcpRulesName">项目规则</span>
+                  <span class="ks-mcp-hint" data-i18n="settings.mcpHintRules">粘贴到仓库的 AGENTS.md、CLAUDE.md 或 .cursor/rules，外部 Agent 每次对话都知道何时检索、记录与证伪；也可运行 keystave rules --write AGENTS.md</span>
+                </div>
+                <span class="ks-mcp-actions">
+                  <button type="button" class="ks-btn" data-copy-mcp="rules"><span data-i18n="agent.copyRules">复制规则</span></button>
+                </span>
+              </div>
+              <code class="ks-mcp-code ks-mcp-code-block">keystave rules --write AGENTS.md</code>
             </div>
             <div class="ks-mcp-row">
               <div class="ks-mcp-row-head">

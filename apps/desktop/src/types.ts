@@ -98,6 +98,8 @@ export interface SystemTrayStatusSnapshot {
   mcp_call_count: number;
   last_mcp_tool: string | null;
   last_mcp_agent: string | null;
+  /** External-agent rules block for AGENTS.md / CLAUDE.md, rendered by the host for the project MCP reaches. */
+  mcp_agent_rules?: string;
 }
 
 export interface WorkbenchHudSnapshot {

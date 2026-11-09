@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
+use keystave_core::agent_rules::{render_agent_rules, RulesFormat};
 pub use keystave_core::ProjectSummary;
 use keystave_core::{
     delete_vault_theme, dispatch_tool_call_with_channel, handle_rpc_value_with_options,
@@ -196,6 +197,10 @@ pub struct SystemTrayStatusSnapshot {
     pub mcp_call_count: usize,
     pub last_mcp_tool: Option<String>,
     pub last_mcp_agent: Option<String>,
+    /// The rules block external agents follow (`keystave rules`), for the project MCP reaches by
+    /// default: the pinned scope, else the active project.
+    #[serde(default)]
+    pub mcp_agent_rules: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1907,6 +1912,11 @@ impl WorkbenchController {
             fs::canonicalize(&self.primary_root).unwrap_or_else(|_| self.primary_root.clone());
         let vault_path_str = canon_primary.to_string_lossy().to_string();
         let is_headless = self.runtime_mode == AppRuntimeMode::HeadlessMcp;
+        let rules_project = if self.mcp_project_scope == "all" {
+            &self.active_project_id
+        } else {
+            &self.mcp_project_scope
+        };
         SystemTrayStatusSnapshot {
             tray_icon_visible: true,
             runtime_mode: self.runtime_mode,
@@ -1926,6 +1936,7 @@ impl WorkbenchController {
             mcp_call_count: self.mcp_call_count,
             last_mcp_tool: self.last_mcp_tool.clone(),
             last_mcp_agent: self.last_mcp_agent.clone(),
+            mcp_agent_rules: render_agent_rules(rules_project, RulesFormat::Markdown),
         }
     }
 

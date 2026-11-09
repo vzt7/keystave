@@ -207,6 +207,23 @@ export function buildMcpClientSnippet(kind: string, vaultPath?: string): string 
   }
 }
 
+/** Copied for `rules` when no host supplies the rules text: the CLI that writes the same block. */
+export const MCP_RULES_CLI_FALLBACK = "keystave rules --write AGENTS.md";
+
+/**
+ * The text a `data-copy-mcp` button copies. `rules` is the external-agent rules block the host
+ * renders (`system_tray.mcp_agent_rules`, from `keystave_core::agent_rules`), so the HUD keeps no
+ * copy of its own; every other kind is the client snippet.
+ */
+export function resolveMcpCopyText(
+  kind: string,
+  snap?: { system_tray?: Partial<SystemTrayStatusSnapshot> | null } | null,
+): string {
+  if (kind !== "rules") return buildMcpClientSnippet(kind);
+  const rules = snap?.system_tray?.mcp_agent_rules ?? "";
+  return rules.trim() ? rules : MCP_RULES_CLI_FALLBACK;
+}
+
 /** The MCP revision the built-in server speaks; the tray's self-check names it on its request. */
 export const MCP_SELF_CHECK_PROTOCOL = "2026-07-28";
 

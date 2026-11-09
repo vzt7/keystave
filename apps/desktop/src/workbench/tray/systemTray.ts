@@ -7,19 +7,19 @@ import { wb } from "../core/state.ts";
 import { setActiveSettingsTab } from "../settings/settingsModal.ts";
 import { refreshAllCustomSelects } from "../toolbar/customSelect.ts";
 import {
-  buildMcpClientSnippet,
   buildMcpSelfCheckRpc,
   isLightweightMcpMode,
+  resolveMcpCopyText,
   stepSystemTrayRuntimeState,
   summarizeMcpSelfCheck,
 } from "./trayModel.ts";
 
 export function syncMcpConnectionSnippetsDom(
-  _snap?: { system_tray?: Partial<SystemTrayStatusSnapshot> | null } | null,
+  snap?: { system_tray?: Partial<SystemTrayStatusSnapshot> | null } | null,
 ) {
-  const kinds = ["prompt", "claude_code", "cursor", "dsh", "opencode", "codex", "pi"] as const;
+  const kinds = ["prompt", "rules", "claude_code", "cursor", "dsh", "opencode", "codex", "pi"] as const;
   for (const kind of kinds) {
-    const snippet = buildMcpClientSnippet(kind);
+    const snippet = resolveMcpCopyText(kind, snap);
     const hijackCode = document.querySelector<HTMLElement>(
       `#agent-byok-hijack-view [data-tool-panel="${kind}"] .ap-hijack-mcp-cmd`,
     );

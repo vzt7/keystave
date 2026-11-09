@@ -68,6 +68,8 @@ import {
   buildMcpSelfCheckRpc,
   summarizeMcpSelfCheck,
   isLightweightMcpMode,
+  MCP_RULES_CLI_FALLBACK,
+  resolveMcpCopyText,
   resolveMcpWorkspaceVaultPath,
 } from "./workbench/tray/trayModel.ts";
 import { KEYSTAVE_VAULT_PROMPT } from "./workbench/agent/agentInteractions.ts";
@@ -7820,6 +7822,28 @@ test("Right drawer assistant tab tool typography, tabs layout, and lateral spaci
   assert.ok(INDEX_HTML.includes('id="agent-hijack-open-byok-btn"'));
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-fallback-bar {\n    display: flex;\n    align-items: center;\n    justify-content: space-between;\n    gap: 12px;\n    padding-top: 4px;\n    border-top: none;"));
   assert.ok(WORKBENCH_CSS.includes(".ap-hijack-code-wrap {\n    position: relative;\n    border-radius: 8px;\n    background: #060608;\n    border: none;"));
+});
+
+test("External-agent project rules come from the host snapshot and sit next to the MCP snippets", () => {
+  // The host renders the rules (keystave_core::agent_rules); the HUD never keeps its own copy.
+  const rules = "<!-- keystave:rules:begin -->\n## Keystave\n<!-- keystave:rules:end -->\n";
+  assert.equal(resolveMcpCopyText("rules", { system_tray: { mcp_agent_rules: rules } } as never), rules);
+  // Without a host (browser preview) the copy is the CLI that writes the same block.
+  assert.equal(resolveMcpCopyText("rules", null), MCP_RULES_CLI_FALLBACK);
+  assert.equal(resolveMcpCopyText("rules", { system_tray: { mcp_agent_rules: "  " } } as never), MCP_RULES_CLI_FALLBACK);
+  assert.ok(MCP_RULES_CLI_FALLBACK.startsWith("keystave rules --write "));
+  // Every other kind is still the client snippet.
+  assert.equal(resolveMcpCopyText("claude_code", null), buildMcpClientSnippet("claude_code"));
+  assert.equal(resolveMcpCopyText("prompt", null), buildMcpClientSnippet("prompt"));
+
+  // Settings › MCP and the hijack view both offer the rules, each with one copy target.
+  assert.ok(INDEX_HTML.includes('data-tool-tab="rules"'));
+  assert.ok(INDEX_HTML.includes('<div class="ap-hijack-panel" data-tool-panel="rules" role="tabpanel">'));
+  assert.equal(INDEX_HTML.match(/data-copy-mcp="rules"/g)?.length, 2);
+  assert.ok(INDEX_HTML.includes('class="ap-hijack-mcp-cmd ap-hijack-rules-code"'));
+  assert.ok(INDEX_HTML.includes('class="ks-mcp-code ks-mcp-code-block"'));
+  assert.ok(WORKBENCH_CSS.includes(".ap-hijack-rules-code {"));
+  assert.ok(WORKBENCH_CSS.includes(".ks-mcp-code-block {"));
 });
 
 test("Sidebar local directory filter pills and zero-indent flat file list (Option C)", async () => {

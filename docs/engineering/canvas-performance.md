@@ -2,9 +2,9 @@
 
 | Item | Value |
 | :--- | :--- |
-| Status | P0–P3 done ([baseline report](perf-reports/2026-11-07-baseline.md), [P1 report](perf-reports/2026-11-07-p1.md), [P2 report](perf-reports/2026-11-08-p2.md), [P3 report](perf-reports/2026-11-08-p3.md)) |
+| Status | P0–P3 done ([baseline report](../archive/perf-reports/2026-11-07-baseline.md), [P1 report](../archive/perf-reports/2026-11-07-p1.md), [P2 report](../archive/perf-reports/2026-11-08-p2.md), [P3 report](../archive/perf-reports/2026-11-08-p3.md)) |
 | Scope | `apps/desktop/src/workbench/canvas/**`, [`sdfStudioRenderer.ts`](../../apps/desktop/src/sdfStudioRenderer.ts), `apps/desktop/src/workbench/layout/**`, the snapshot channel ([`ipc.ts`](../../apps/desktop/src/workbench/core/ipc.ts), [`browserEntry.ts`](../../apps/desktop/src/browserEntry.ts), `WorkbenchController::snapshot_state` in [`workbench.rs`](../../crates/keystave-renderer/src/workbench.rs)) |
-| Tasks | [`canvas-performance-tasks.md`](canvas-performance-tasks.md) |
+| Tasks | [`canvas-performance-tasks.md`](../archive/canvas-performance-tasks.md) |
 
 The canvas stays in the webview (TypeScript + WebGL2, WebGPU as a later optional accelerator). Rust/WASM, a native wgpu canvas and a native rewrite were evaluated and set aside ([Appendix A](#appendix-a-alternatives-considered-2026-11)): in the macOS Tauri window WKWebView caps `requestAnimationFrame` near 60Hz whatever the graphics API, so the goal here is a stable 60fps at large graph sizes.
 
@@ -194,13 +194,13 @@ flowchart TB
 - **Polling**: the 2-second poll calls `snapshot_revisions` and fetches `snapshot_state` only on change. External edits already arrive through `VaultWatcher` ([PIT-38](pitfalls-playbook.md)), so the poll path **no longer runs `vault.sync_all()`**; a low-frequency (30s) safety sync remains.
 - **Digest**: `computeSnapshotUiDigest` compares revisions instead of joining every node's content.
 - **`dispatch_ipc` replies** carry the full snapshot only when revisions changed (P2; a `snapshot_omitted: true` flag when `knownRevisions` matches keeps callers compatible, and commands that already build a `WorkbenchHudSnapshot` reuse it instead of calling `snapshot_state` twice).
-- **Content on demand (P2, assessed — not built)**: across `stress-10k`, `scene.nodes[].content` averages ~120 bytes (~1.2 MB total, ~17% of the snapshot JSON) and is read synchronously by `cardPass.ts` / `nodeCards2d.ts`, `detailCardRenderer.ts`, `searchModal.ts`, `riskRadarPlugin.ts` (`@source` citation checks), `vaultGraphIndex.ts`, and `piAgentContext.ts`. Once `snapshot_revisions` polling (`T1.9`) and `snapshot_omitted: true` deltas (`T2.8`) are active, full snapshots cross IPC only on actual vault writes, undo, or project/branch switches, so `content` stays inline in `SceneLayout`.
+- **Content on demand (P2, assessed — not built)**: across `stress-10k`, `scene.nodes[].content` averages ~120 bytes (~1.2 MB total, ~17% of the snapshot JSON) and is read synchronously by `cardPass.ts` / `nodeCards2d.ts`, `detailCardRenderer.ts`, `riskRadarPlugin.ts` (`@source` citation checks), `vaultGraphIndex.ts`, and `piAgentContext.ts`. Once `snapshot_revisions` polling (`T1.9`) and `snapshot_omitted: true` deltas (`T2.8`) are active, full snapshots cross IPC only on actual vault writes, undo, or project/branch switches, so `content` stays inline in `SceneLayout`.
 
 ### 5.9 Main-thread protection (P3)
 
 - **Layout in a Worker (`T3.2`)**: when `nodeCount >= WORKER_LAYOUT_NODE_THRESHOLD` (`800`) and no `canvas.layout` plugin override is active, cold `computeProjectSpatialLayout` solves (`solveCanonicalSpatialLayoutCore`, with $O(E)$ incident-edge partitioning per territory and AABB segment pre-filtering) run inside a self-origin Dedicated Worker (`dist/canvas-compute-worker.js`, compliant with `script-src 'self'` CSP); the previous settled layout (`wb.lastSettledSpatialLayoutByMode`) stays on screen while `wb.pendingWorkerLayoutKey` is in flight and interpolates via `wb.nodePositionSpringCache` + `startLayoutSwitchMorph` when the Worker finishes (`stress-10k` layout-switch main-thread stall: `5,992.2 ms` → `0.41 ms`).
 - **Routing in a Worker (`T3.3`)**: full 2D (`resolveObstacleAware2DSplineMemoized` + `UniformSpatialGrid`) and 3D (`resolveElevatedArch3DMemoized`) spline re-solves run inside the Worker alongside layout switches (`batchPreSolveEdgeRoutes`) and populate `wb.edgeSplineSolveCache2D` (`workerOffsets`) and `wb.edgeSplineSolveCache3D` (`workerAlgo`); the main-thread frame loop reads the pre-solved cache (`0` obstacle checks) and only steps spring damping.
-- **OffscreenCanvas spike & render-loop assessment (`T3.1`, `T3.4`)**: `probeOffscreenCanvasWorkerSupport()` verifies `OffscreenCanvas`, `transferControlToOffscreen()`, WebGL2, and `requestAnimationFrame` inside Workers on WKWebView/Chromium; because steady-state `stress-10k` rendering is `3.95–8.75 ms` (`5–12` draw calls) and all cold CPU/IPC spikes are offloaded (`T1.9`, `T2.8`, `T3.2`, `T3.3`), the render loop remains on the main thread to preserve synchronous pointer hit-testing (`[PIT-19]`), synchronous `canvas.decorator` / `canvas.overlay` plugins, and zero-lag drawer transitions (`[PIT-44]`; see [`perf-reports/2026-11-08-p3.md`](perf-reports/2026-11-08-p3.md)).
+- **OffscreenCanvas spike & render-loop assessment (`T3.1`, `T3.4`)**: `probeOffscreenCanvasWorkerSupport()` verifies `OffscreenCanvas`, `transferControlToOffscreen()`, WebGL2, and `requestAnimationFrame` inside Workers on WKWebView/Chromium; because steady-state `stress-10k` rendering is `3.95–8.75 ms` (`5–12` draw calls) and all cold CPU/IPC spikes are offloaded (`T1.9`, `T2.8`, `T3.2`, `T3.3`), the render loop remains on the main thread to preserve synchronous pointer hit-testing (`[PIT-19]`), synchronous `canvas.decorator` / `canvas.overlay` plugins, and zero-lag drawer transitions (`[PIT-44]`; see [`perf-reports/2026-11-08-p3.md`](../archive/perf-reports/2026-11-08-p3.md)).
 
 ## 6. Invariants to keep
 
@@ -224,12 +224,12 @@ flowchart TB
 | Unit | `SceneStatic` recomputes on each invalidation key and hits on unchanged references; culling (2D rect, 3D quad, screen-crossing edges, expanding cards and selected nodes kept); LOD tiers; spatial grid queries; 3D route signature; layered draw order equals the old sort | new `src/workbench/canvas/canvasPerf.test.ts` (**add it to the `test` script in `package.json`**) |
 | Operation counts (CI performance guard) | a synthetic 3k snapshot over N frames: `computeSceneNodeWeights` and `filterAndOverlayCounterfactualScene` called once; routing obstacle checks < `E × 64`; close-up `drawRoundedRect` calls ≤ visible × constant | same file, through [`headlessSnapshot.ts`](../../apps/desktop/src/workbench/canvas/headlessSnapshot.ts) |
 | Visual regression | screenshots before / after cap removal and the single GL context: 5 themes × 5 view presets (browser build + chrome-devtools MCP) | manual, with a script |
-| Performance acceptance | §3.3 scenarios, `__ksPerf` JSON reports saved under `docs/engineering/perf-reports/<date>-<preset>.json` | end of each phase |
+| Performance acceptance | §3.3 scenarios, `__ksPerf` JSON reports saved under `docs/archive/perf-reports/<date>-<preset>.json` | end of each phase |
 | Existing | `workbench.test.ts` HUD and canvas assertions, M1 / M2 / M3 / MCP E2E stay green | — |
 
 ## 8. Documentation
 
-- This file is the spec; [`canvas-performance-tasks.md`](canvas-performance-tasks.md) holds the tasks.
+- This file is the spec; [`canvas-performance-tasks.md`](../archive/canvas-performance-tasks.md) holds the tasks.
 - [`pitfalls-playbook.md`](pitfalls-playbook.md) gains: whole-scene work per frame and invalidation keys; WebGL2 hard caps and uniform arrays; long tasks from snapshot polling.
 - [`spatial-workbench.md`](../modules/spatial-workbench.md): 2D / 3D render pipeline, overlay canvas, LOD.
 - [`canvas-themes.md`](../modules/canvas-themes.md) §5.3: AO and clear zone move to textures.
@@ -239,10 +239,10 @@ flowchart TB
 
 | Phase | Content | Exit |
 | :--- | :--- | :--- |
-| P0 | stress projects, instrumentation, baseline report | baseline reports for 1k / 3k / 10k ([`2026-11-07-baseline.md`](perf-reports/2026-11-07-baseline.md)) — **done** |
-| P1 | §5.1–§5.6 + the webview side of §5.8 | P1 targets in §3.4 ([`2026-11-07-p1.md`](perf-reports/2026-11-07-p1.md)) — **done** |
-| P2 | §5.7 + the host side of §5.8 | P2 targets in §3.4 ([`2026-11-08-p2.md`](perf-reports/2026-11-08-p2.md)) — **done** |
-| P3 | §5.9 (Worker layout/routing offload & OffscreenCanvas spike) | no canvas frame drops during S11; cold 10k layout stall `<1 ms` ([`2026-11-08-p3.md`](perf-reports/2026-11-08-p3.md)) — **done** |
+| P0 | stress projects, instrumentation, baseline report | baseline reports for 1k / 3k / 10k ([`2026-11-07-baseline.md`](../archive/perf-reports/2026-11-07-baseline.md)) — **done** |
+| P1 | §5.1–§5.6 + the webview side of §5.8 | P1 targets in §3.4 ([`2026-11-07-p1.md`](../archive/perf-reports/2026-11-07-p1.md)) — **done** |
+| P2 | §5.7 + the host side of §5.8 | P2 targets in §3.4 ([`2026-11-08-p2.md`](../archive/perf-reports/2026-11-08-p2.md)) — **done** |
+| P3 | §5.9 (Worker layout/routing offload & OffscreenCanvas spike) | no canvas frame drops during S11; cold 10k layout stall `<1 ms` ([`2026-11-08-p3.md`](../archive/perf-reports/2026-11-08-p3.md)) — **done** |
 
 Each task ends with the `AGENTS.md` §4 verification commands and an automatic commit (one change per commit).
 

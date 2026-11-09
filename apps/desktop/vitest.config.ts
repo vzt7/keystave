@@ -1,5 +1,5 @@
 // Component tests (`src/**/*.test.tsx`) run under Vitest with happy-dom; pure `.ts` models stay on
-// `node --test` (docs/engineering/hud-react-migration.md D5).
+// `node --test` (docs/plans/hud-react-migration.md D5).
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
 

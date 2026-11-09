@@ -1,5 +1,5 @@
 // Renders one of the trusted SVG constants in `icons.ts`. Generated shadcn/ui components use it instead
-// of lucide-react, so the HUD keeps one icon set (docs/engineering/hud-react-migration.md §8).
+// of lucide-react, so the HUD keeps one icon set (docs/plans/hud-react-migration.md §8).
 import { cn } from "cn";
 import type { ComponentProps } from "react";
 import { Icons } from "../icons.ts";

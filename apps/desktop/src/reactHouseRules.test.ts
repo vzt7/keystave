@@ -1,4 +1,4 @@
-// Static guards for the React migration (docs/engineering/hud-react-migration.md §3.1, §4.5, §4.8).
+// Static guards for the React migration (docs/plans/hud-react-migration.md §3.1, §4.5, §4.8).
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";

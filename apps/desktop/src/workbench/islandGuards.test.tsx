@@ -1,4 +1,4 @@
-// Document-wide legacy walkers must leave React-owned DOM alone (docs/engineering/hud-react-migration.md §4.2).
+// Document-wide legacy walkers must leave React-owned DOM alone (docs/plans/hud-react-migration.md §4.2).
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { afterEach, expect, test } from "vitest";
 import { hudStore } from "./core/hudStore.ts";

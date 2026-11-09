@@ -1,6 +1,6 @@
 # Canvas Performance: Tasks
 
-Spec: [`canvas-performance.md`](canvas-performance.md). Status: **P0–P3 done ([baseline](perf-reports/2026-11-07-baseline.md), [P1 report](perf-reports/2026-11-07-p1.md), [P2 report](perf-reports/2026-11-08-p2.md), [P3 report](perf-reports/2026-11-08-p3.md))**.
+Spec: [`canvas-performance.md`](../engineering/canvas-performance.md). Status: **P0–P3 done ([baseline](perf-reports/2026-11-07-baseline.md), [P1 report](perf-reports/2026-11-07-p1.md), [P2 report](perf-reports/2026-11-08-p2.md), [P3 report](perf-reports/2026-11-08-p3.md))**.
 
 **Every task**: after changing `apps/desktop/src/*`, run `pnpm --filter @keystave/desktop run build`, then `typecheck` and `test`, plus `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`; when all pass, commit automatically with a Conventional Commit that includes `dist/workbench-bundle.js` and the related docs (`AGENTS.md` §3 / §4). Add new test files to the `test` script in `apps/desktop/package.json`.
 
@@ -11,7 +11,7 @@ Estimates are for one person. "→" lists tasks that must land first.
 ## P0 Baseline (about 3–4 days) — done
 
 ### T0.0 Land the spec — done
-- **Files**: [`canvas-performance.md`](canvas-performance.md), this file, `AGENTS.md` §2 Intent Router row.
+- **Files**: [`canvas-performance.md`](../engineering/canvas-performance.md), this file, `AGENTS.md` §2 Intent Router row.
 
 ### T0.1 Stress project generator — done (`ce8c994`)
 - **Files**: new `scripts/gen-stress-project.py`; update `scripts/mock-data/README.md` and the Mock data section of `AGENTS.md` §4.
@@ -34,14 +34,14 @@ Estimates are for one person. "→" lists tasks that must land first.
 ### T0.3 Dev perf HUD and `__ksPerf` — done (`f6326c4`)
 - **Files**: new `workbench/canvas/perf/perfHud.ts`, `perf/perfScenarios.ts`; mounted from `bootWorkbench()` behind the dev switch.
 - **Content**:
-  - `#ks-perf-hud`, pinned top right of the canvas, toggled by `Cmd+Shift+P`, styled per `DESIGN.md` (monochrome, 4-sided 1px border). Mounted only in dev builds or with `?perf=1`, never as static markup in `index.html` (keeps [PIT-02](pitfalls-playbook.md)'s single source).
+  - `#ks-perf-hud`, pinned top right of the canvas, toggled by `Cmd+Shift+P`, styled per `DESIGN.md` (monochrome, 4-sided 1px border). Mounted only in dev builds or with `?perf=1`, never as static markup in `index.html` (keeps [PIT-02](../engineering/pitfalls-playbook.md)'s single source).
   - `window.__ksPerf`: `runScenario("S1"…"S12")` drives the camera and pointer through `wb.target*` and the existing framing / selection functions, then returns JSON; `report()`, `reset()`.
 - **Acceptance**: S1–S12 run on `stress-1k` and export a complete JSON report.
 - **Estimate**: 1 day
 
 ### T0.4 Baseline report — done (`91da73d`)
 - **Content**: run S1–S12 on `stress-1k` / `3k` / `10k` in the Tauri window (and the Chrome browser preview when available); log `snapshot_state` time and JSON size on the host.
-- **Output**: [`docs/engineering/perf-reports/2026-11-07-baseline.md`](perf-reports/2026-11-07-baseline.md) (summary table, per-phase breakdown, long tasks). **Revise** spec §3.4 targets and §5.3 LOD thresholds from the results.
+- **Output**: [`docs/archive/perf-reports/2026-11-07-baseline.md`](perf-reports/2026-11-07-baseline.md) (summary table, per-phase breakdown, long tasks). **Revise** spec §3.4 targets and §5.3 LOD thresholds from the results.
 - **Estimate**: 0.5–1 day
 
 ---
@@ -104,7 +104,7 @@ Estimates are for one person. "→" lists tasks that must land first.
 - **Estimate**: 1 day
 
 ### T1.9 Revision-based polling (webview + minimal host change) — done (`ef8772f`)
-- **Files**: `crates/keystave-renderer/src/workbench.rs` (`revisions`, `snapshot_revisions`), `apps/desktop/src-tauri/src/desktop_shell.rs` (command registration), `build.rs` and `capabilities/*.json` ([PIT-25](pitfalls-playbook.md)), `workbench/core/ipc.ts`, `browserEntry.ts`; docs: `protocols-and-ipc.md`.
+- **Files**: `crates/keystave-renderer/src/workbench.rs` (`revisions`, `snapshot_revisions`), `apps/desktop/src-tauri/src/desktop_shell.rs` (command registration), `build.rs` and `capabilities/*.json` ([PIT-25](../engineering/pitfalls-playbook.md)), `workbench/core/ipc.ts`, `browserEntry.ts`; docs: `protocols-and-ipc.md`.
 - **Content**: spec §5.8: the host keeps revisions and bumps them on every write, sync, undo and project-switch path; the poll checks `snapshot_revisions` and fetches `snapshot_state` only on change; no `vault.sync_all()` on the poll path, a 30s safety sync instead; `computeSnapshotUiDigest` compares revisions.
 - **Acceptance**: no long task > 50ms during S11 on `stress-10k`; after an MCP write, an external edit or an undo the canvas updates within 2s (S12).
 - **Tests**: Rust: new `keystave-renderer/tests/revisions.rs`, every write path bumps its revision and reads do not; host: `desktop_shell::tests` cover the new command's ACL; webview: unchanged revisions do not trigger `onSnapshotApplied`.
@@ -127,7 +127,7 @@ Estimates are for one person. "→" lists tasks that must land first.
 
 ### T2.2 Instanced edges, particles and chevrons → T2.1, T1.4 — done
 - **Files**: new `workbench/canvas/gl/edgePass.ts`, `gl/shaders/edge.*.glsl.ts`; `edges2d.ts` / `edges3d.ts` keep only routing and instance data.
-- **Content**: spec §5.7 instance layout, three segment tiers, aura and core in one pass, fade parameters, what-if dashes, particle phase ([PIT-26](pitfalls-playbook.md)), chevron at `t = 0.82`.
+- **Content**: spec §5.7 instance layout, three segment tiers, aura and core in one pass, fade parameters, what-if dashes, particle phase ([PIT-26](../engineering/pitfalls-playbook.md)), chevron at `t = 0.82`.
 - **Acceptance**: 2D / 3D edge screenshots against P1 at SSIM ≥ 0.98; `edges` time on `stress-10k` < 1.5ms.
 - **Tests**: particle phase unit test (GPU and CPU share the function, parameters compared); source scan: particle speed does not depend on highlight.
 - **Estimate**: 4 days
@@ -135,7 +135,7 @@ Estimates are for one person. "→" lists tasks that must land first.
 ### T2.3 Text atlas → T2.1 — done
 - **Files**: new `workbench/canvas/gl/textAtlas.ts`, `gl/glyphPass.ts`.
 - **Content**: whole text blocks rasterized through OffscreenCanvas into RG8 tiles; key `text::font::maxWidth::maxLines::bucket`; buckets {0.5, 1, 2} × dpr; shelf packing with LRU eviction; at most 48 new blocks per frame, greyed placeholder until rasterized; layout keeps `wrapCjkTextCached` / `truncateTextToWidth`.
-- **Acceptance**: no text jitter while zooming ([PIT-08](pitfalls-playbook.md)); text screenshots against the Canvas 2D version at SSIM ≥ 0.97.
+- **Acceptance**: no text jitter while zooming ([PIT-08](../engineering/pitfalls-playbook.md)); text screenshots against the Canvas 2D version at SSIM ≥ 0.97.
 - **Tests**: packing and LRU unit tests; the key changes with font size or width.
 - **Estimate**: 4 days
 
@@ -147,7 +147,7 @@ Estimates are for one person. "→" lists tasks that must land first.
 
 ### T2.5 3D captions through the atlas → T2.3 — done
 - **Files**: `captions3d.ts`, `nodeCaption3d.ts`, `gl/glyphPass.ts`.
-- **Content**: territory and swimlane captions projected affinely onto `Z = 0.5` / `1.2` (sharing `computeTerritoryCaptionLayout3D`); node caption pills; hit boxes unchanged ([PIT-19](pitfalls-playbook.md)).
+- **Content**: territory and swimlane captions projected affinely onto `Z = 0.5` / `1.2` (sharing `computeTerritoryCaptionLayout3D`); node caption pills; hit boxes unchanged ([PIT-19](../engineering/pitfalls-playbook.md)).
 - **Acceptance**: 3D screenshots match; caption drag hit areas do not drift.
 - **Estimate**: 2 days
 

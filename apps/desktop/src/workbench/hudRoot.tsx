@@ -1,4 +1,4 @@
-// The single React root of the HUD (docs/engineering/hud-react-migration.md D4). <HudRoot> portals each
+// The single React root of the HUD (docs/plans/hud-react-migration.md D4). <HudRoot> portals each
 // migrated panel into its container in index.html; no panel is migrated yet, so it renders nothing.
 import { type ReactNode, StrictMode } from "react";
 import { flushSync } from "react-dom";

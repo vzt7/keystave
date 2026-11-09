@@ -2,7 +2,11 @@
 import { computeMarkdownLineDiff, resolveMutationBeforeAfterMarkdown } from "../../diffAndWhatIf.ts";
 import { centerCameraOnNode, centerCameraOnTerritory, focusWhatIfScenarioOnCanvas } from "../canvas/cameraFocus.ts";
 import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
-import { escapeHtml } from "../core/dom.ts";
+import {
+  escapeHtml,
+  formatDocHumanTitle,
+  formatMutationHumanSummary,
+} from "../core/dom.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { expandRightDrawer } from "./rightDrawer.ts";
@@ -50,13 +54,18 @@ export async function openMutationDiffInDrawer(mutationId: string) {
 
   const titleEl = document.getElementById("diff-mut-title");
   if (titleEl) {
-    titleEl.textContent = mut.summary;
+    titleEl.textContent = formatMutationHumanSummary(mut.summary, wb.currentLang);
     titleEl.title = mut.summary;
   }
   const metaEl = document.getElementById("diff-mut-meta");
   if (metaEl) {
     const projId = wb.SNAP.active_project_id || "proj-2025-venture";
-    metaEl.textContent = `${projId}/${mut.file_path} · ${mut.source_channel} · ${mut.created_at}`;
+    const docTitle = formatDocHumanTitle(mut.file_path);
+    const fileLabel =
+      docTitle && docTitle !== mut.file_path
+        ? `${docTitle} (${projId}/${mut.file_path})`
+        : `${projId}/${mut.file_path}`;
+    metaEl.textContent = `${fileLabel} · ${mut.source_channel} · ${mut.created_at}`;
   }
   const statsEl = document.getElementById("diff-mut-stats");
   if (statsEl) {

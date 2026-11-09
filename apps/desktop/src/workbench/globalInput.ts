@@ -3,6 +3,7 @@ import { closeAgentConversationMenu, isAgentConversationMenuOpen } from "./agent
 import { toggleAgentPanel } from "./agent/agentPanel.ts";
 import { renderAgentContextBar } from "./agent/agentRender.ts";
 import { resetCameraViewAndFit } from "./canvas/cameraFocus.ts";
+import { popJumpReturnPoint } from "./canvas/canvasNavigation.ts";
 import {
   applyCanvasNodeSelection,
   getCurrentCanvasSelectionState,
@@ -98,6 +99,15 @@ export function wireGlobalShortcuts(aiConvert: AiConvertPopoverHandle): void {
     ) {
       ev.preventDefault();
       resetCameraViewAndFit(true);
+    } else if (
+      ev.altKey &&
+      !mod &&
+      ev.key === "ArrowLeft" &&
+      wb.jumpReturnStack.length > 0 &&
+      !(ev.target as HTMLElement | null)?.closest("input, textarea")
+    ) {
+      ev.preventDefault();
+      void popJumpReturnPoint();
     } else if (ev.key === "Escape") {
       hideSidebarHoverTooltip();
       if (wb.systemTrayUiState.trayMenuOpen) {

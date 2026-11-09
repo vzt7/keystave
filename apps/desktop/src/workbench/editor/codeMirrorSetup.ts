@@ -11,8 +11,9 @@ import {
 import { reassembleMarkdownFrontmatterAndBody } from "../../frontmatterParser.ts";
 import { openAgentPanel, toggleAgentPanel } from "../agent/agentPanel.ts";
 import { centerCameraOnNode, focusEntityThreadOnCanvas } from "../canvas/cameraFocus.ts";
+import { pushJumpReturnPoint } from "../canvas/canvasNavigation.ts";
 import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
-import { escapeHtml, showToast } from "../core/dom.ts";
+import { escapeHtml, formatNodeHumanBadge, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -123,7 +124,8 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
             wb.focusedNodeId = cleanId;
             const statusEl = document.getElementById("cursor-node-indicator");
             if (statusEl) {
-              statusEl.textContent = `#${cleanId}`;
+              statusEl.textContent = formatNodeHumanBadge(cleanId, 16);
+              statusEl.title = `#${cleanId}`;
             }
             updateFloatingNodeInspector();
             renderSourceAndProvenanceBar();
@@ -292,11 +294,13 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
       showToast(next ? `@${entityName}` : "All Entities", "ENTITY");
     } else if (kind === "node_id") {
       const cleanNodeId = raw.replace(/^#/, "");
+      pushJumpReturnPoint();
       setSingleCanvasNodeSelection(cleanNodeId, false);
       centerCameraOnNode(cleanNodeId);
       updateFloatingNodeInspector();
       renderSourceAndProvenanceBar();
     } else if (kind === "source_ref") {
+      pushJumpReturnPoint();
       void openSourceCitation(raw, wb.focusedNodeId ?? undefined);
     }
   });

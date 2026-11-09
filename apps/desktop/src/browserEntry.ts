@@ -85,7 +85,14 @@ export {
   restoreOrFitProjectCanvasViewport,
   type WhatIfFocusTarget,
 } from "./workbench/canvas/cameraFocus.ts";
-export { jumpToNodeInProject, selectNodeOnCanvas } from "./workbench/canvas/canvasNavigation.ts";
+export {
+  clearJumpReturnStack,
+  jumpToNodeInProject,
+  popJumpReturnPoint,
+  pushJumpReturnPoint,
+  renderJumpReturnBar,
+  selectNodeOnCanvas,
+} from "./workbench/canvas/canvasNavigation.ts";
 export {
   type CanvasViewportPersistedState,
   type CardObstacleBox2D,
@@ -125,7 +132,18 @@ export {
   type CanvasBackgroundDragKind,
 } from "./workbench/canvas/interaction/pointerDrag.ts";
 export { prewarmInactiveViewDimension } from "./workbench/canvas/dimensionPrewarm.ts";
-export { statusAccentColor } from "./workbench/canvas/drawPrimitives.ts";
+export {
+  normalizeCognitiveLayerRank,
+  resolveCognitiveLayerAccentColor,
+  statusAccentColor,
+} from "./workbench/canvas/drawPrimitives.ts";
+export {
+  formatDocHumanTitle,
+  formatMutationHumanSummary,
+  formatNodeHumanBadge,
+  formatNodeHumanSummary,
+  formatNodeStatusHumanLabel,
+} from "./workbench/core/dom.ts";
 export {
   compute3DElevatedArchSpline,
   computeEdgeRouteSignature2D,

@@ -14,7 +14,12 @@ import {
   getCurrentCanvasSelectionState,
   syncCanvasSelectionState,
 } from "../canvas/selection.ts";
-import { escapeHtml, showToast } from "../core/dom.ts";
+import { resolveChineseNodeTypeLabel } from "../../codemirrorKeystavePlugin.ts";
+import {
+  escapeHtml,
+  formatNodeHumanSummary,
+  showToast,
+} from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -164,6 +169,7 @@ function syncWhatIfConfirmPopoverDom(anchorBtn?: HTMLElement | null) {
     syncWhatIfConfirmPopoverDom(null);
     if (!targetBranch || !targetAction) return;
     const branchDetail = getResolvedWhatIfDetails().find((d) => d.branch_id === targetBranch);
+    const toastBranchName = formatWhatIfFriendlyName(targetBranch, branchDetail?.title);
     if (targetAction === "promote") {
       wb.hoveredWhatIfBranchId = null;
       wb.showAllWhatIfBranches = false;
@@ -173,7 +179,7 @@ function syncWhatIfConfirmPopoverDom(anchorBtn?: HTMLElement | null) {
         kind: "main",
         pivotNodeId: branchDetail?.pivot_node_id,
       });
-      showToast(`${targetBranch} · ${t("whatif.promotedToast")}`, "PROMOTED");
+      showToast(`${toastBranchName} · ${t("whatif.promotedToast")}`, "PROMOTED");
     } else {
       if (wb.hoveredWhatIfBranchId === targetBranch) wb.hoveredWhatIfBranchId = null;
       await callIpc("discard_what_if_branch", { branch_id: targetBranch });
@@ -189,7 +195,7 @@ function syncWhatIfConfirmPopoverDom(anchorBtn?: HTMLElement | null) {
           pivotNodeId: branchDetail?.pivot_node_id,
         });
       }
-      showToast(`${targetBranch} · ${t("whatif.discardedToast")}`, "DISCARDED");
+      showToast(`${toastBranchName} · ${t("whatif.discardedToast")}`, "DISCARDED");
     }
   });
 }
@@ -365,11 +371,14 @@ export function renderWhatIfBottomDock(forceRebuild = false) {
       const isActive = !wb.showAllWhatIfBranches && d.branch_id === activeBranch;
       const token = getWhatIfBranchVisualToken(d.branch_id);
       const cleanPivot = `#${d.pivot_node_id.replace(/^#/, "")}`;
+      const pivotSummary = formatNodeHumanSummary(cleanPivot, 11);
+      const pivotDisplay = pivotSummary.startsWith("#") ? cleanPivot : `「${pivotSummary}」`;
       const friendlyTitle = formatWhatIfFriendlyName(d.branch_id, d.title);
       const pivotMeta =
         wb.currentLang === "zh"
-          ? `自 ${cleanPivot} 分叉 · ${d.node_count} 项`
-          : `From ${cleanPivot} · ${d.node_count}`;
+          ? `自 ${pivotDisplay} 分叉 · ${d.node_count} 项`
+          : `From ${pivotDisplay} · ${d.node_count}`;
+      const pivotTooltip = `${pivotMeta} (${cleanPivot})`;
       const bodyText = d.hypothesis || d.title || friendlyTitle;
       const cardStyle = `--wi-branch-accent:${token.accentHex};--wi-branch-text:${token.textHex};--wi-branch-bg:${token.badgeBg};--wi-branch-border:${token.badgeBorder};`;
       return `<div class="whatif-branch-card ${isActive ? "active" : ""}" style="${cardStyle}" data-whatif-branch="${escapeHtml(d.branch_id)}" data-whatif-pivot="${escapeHtml(cleanPivot)}">
@@ -378,7 +387,7 @@ export function renderWhatIfBottomDock(forceRebuild = false) {
             <span class="whatif-card-dot" style="background:${token.accentHex}"></span>
             <span class="whatif-card-name" style="color:${token.textHex}" title="${escapeHtml(d.branch_id)}">${escapeHtml(friendlyTitle)}</span>
           </div>
-          <span class="whatif-card-pivot-tag" title="${escapeHtml(pivotMeta)}">${Icons.gitBranch}<span>${escapeHtml(pivotMeta)}</span></span>
+          <span class="whatif-card-pivot-tag" title="${escapeHtml(pivotTooltip)}">${Icons.gitBranch}<span>${escapeHtml(pivotMeta)}</span></span>
         </div>
         <div class="whatif-card-hypo" title="${escapeHtml(bodyText)}">${escapeHtml(bodyText)}</div>
         <div class="whatif-card-footer">
@@ -479,7 +488,11 @@ export function renderWhatIfBottomDock(forceRebuild = false) {
         pivotNodeId: pivotId,
       });
       wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.72);
-      showToast(`${t("whatif.branchSummaryPrefix")}${bid}`, "WHAT-IF");
+      const clickedDetail = getResolvedWhatIfDetails().find((d) => d.branch_id === bid);
+      showToast(
+        `${t("whatif.branchSummaryPrefix")}${formatWhatIfFriendlyName(bid, clickedDetail?.title)}`,
+        "WHAT-IF",
+      );
     };
   });
 }
@@ -528,23 +541,34 @@ function renderWhatIfSandboxDrawerBar() {
   const stepsHtml = branchSteps
     .map((step) => {
       const cid = step.node_id.replace(/^#/, "");
+      const typeLabel =
+        wb.currentLang === "zh" ? resolveChineseNodeTypeLabel(step.node_type) : step.node_type;
       const relInfo = resolveCounterfactualStepRelation(cid, activeBranch, wb.SNAP?.scene.edges ?? []);
       const isNegative =
         relInfo.relation === "falsifies" || relInfo.relation === "supersedes";
+      const targetHuman = relInfo.targetNodeId
+        ? formatNodeHumanSummary(relInfo.targetNodeId, 10)
+        : "";
+      const targetDisplay =
+        targetHuman && !targetHuman.startsWith("#")
+          ? `「${targetHuman}」`
+          : relInfo.targetNodeId
+            ? `#${relInfo.targetNodeId}`
+            : "";
       const relPrefix =
         relInfo.relation === "falsifies"
-          ? `! #${relInfo.targetNodeId}`
+          ? `! ${targetDisplay}`
           : relInfo.relation === "supersedes"
-            ? `~ #${relInfo.targetNodeId}`
+            ? `~ ${targetDisplay}`
             : relInfo.relation === "depends_on"
-              ? `-> #${relInfo.targetNodeId}`
-              : relInfo.targetNodeId
-                ? `<- #${relInfo.targetNodeId}`
+              ? `-> ${targetDisplay}`
+              : targetDisplay
+                ? `<- ${targetDisplay}`
                 : "";
       return `<div class="wi-sb-step-item" data-wi-focus-node="${escapeHtml(cid)}">
         <div class="wi-sb-step-main">
-          <span class="wi-sb-step-tag">[${escapeHtml(step.node_type)}] #${escapeHtml(cid)}</span>
-          ${relPrefix ? `<span class="wi-sb-step-rel ${isNegative ? "is-negative" : ""}">${escapeHtml(relPrefix)}</span>` : ""}
+          <span class="wi-sb-step-tag" title="[${escapeHtml(step.node_type)}] #${escapeHtml(cid)}">[${escapeHtml(typeLabel)}] #${escapeHtml(cid)}</span>
+          ${relPrefix ? `<span class="wi-sb-step-rel ${isNegative ? "is-negative" : ""}" title="#${escapeHtml(relInfo.targetNodeId ?? "")}">${escapeHtml(relPrefix)}</span>` : ""}
           <span class="wi-sb-step-text" title="${escapeHtml(step.content)}">${escapeHtml(step.content)}</span>
         </div>
         <div class="wi-sb-step-btns">
@@ -591,7 +615,7 @@ function renderWhatIfSandboxDrawerBar() {
     });
     wb.showAllWhatIfBranches = false;
     renderWhatIfBottomDock(true);
-    showToast(`${activeBranch} · ${t("whatif.promotedToast")}`, "PROMOTED");
+    showToast(`${friendlyName} · ${t("whatif.promotedToast")}`, "PROMOTED");
   });
 
   barEl.querySelector<HTMLElement>('[data-wi-sb-action="return-main"]')?.addEventListener("click", async (ev) => {

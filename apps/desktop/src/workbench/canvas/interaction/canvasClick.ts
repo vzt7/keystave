@@ -7,12 +7,12 @@ import { wb } from "../../core/state.ts";
 import { applyBottomDockOpenState, setActiveBottomDockTab } from "../../dock/bottomDock.ts";
 import { renderWhatIfBottomDock } from "../../dock/whatIfDock.ts";
 import { openCreateWhatIfModal, openWhatIfStepModal } from "../../dock/whatIfModals.ts";
-import { getResolvedWhatIfDetails } from "../../dock/whatIfModel.ts";
+import { formatWhatIfFriendlyName, getResolvedWhatIfDetails } from "../../dock/whatIfModel.ts";
 import { expandRightDrawer } from "../../drawer/rightDrawer.ts";
 import { openSourceCitation, renderSourceAndProvenanceBar } from "../../editor/sourceCitations.ts";
 import { updateFloatingNodeInspector } from "../../toolbar/toolbarUi.ts";
 import { centerCameraOnNode, focusWhatIfScenarioOnCanvas } from "../cameraFocus.ts";
-import { selectNodeOnCanvas } from "../canvasNavigation.ts";
+import { pushJumpReturnPoint, selectNodeOnCanvas } from "../canvasNavigation.ts";
 import { getCachedCanvasBoundingRect } from "../sceneBounds.ts";
 import {
   applyCanvasNodeSelection,
@@ -45,6 +45,7 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
     const hitChip = hitTestSourceChip(worldMouseX, worldMouseY);
     if (hitChip) {
       e.stopPropagation();
+      pushJumpReturnPoint();
       void openSourceCitation(hitChip.raw_source, hitChip.node_id);
       return;
     }
@@ -101,7 +102,7 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
         showToast(
           nextBranch === "main"
             ? t("whatif.mainBranch")
-            : `${t("whatif.branchSummaryPrefix")}${nextBranch}`,
+            : `${t("whatif.branchSummaryPrefix")}${formatWhatIfFriendlyName(nextBranch)}`,
           "WHAT-IF",
         );
       }
@@ -121,6 +122,7 @@ export function wireCanvasClick(canvas: HTMLCanvasElement, pointer: CanvasPointe
     if (hitRelation) {
       e.stopPropagation();
       wb.hoveredCardRelationKey = null;
+      pushJumpReturnPoint();
       void selectNodeOnCanvas(hitRelation.peer_case_id, hitRelation.peer_line_number, hitRelation.peer_id);
       centerCameraOnNode(hitRelation.peer_id, { branchId: hitRelation.peer_branch_id });
       wb.cameraMotionEnergy = Math.max(wb.cameraMotionEnergy, 0.85);

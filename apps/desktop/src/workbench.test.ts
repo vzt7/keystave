@@ -8494,6 +8494,188 @@ test("resolveKeystaveEditorCompletions suggests mode-aware node tags, polarized 
   assert.equal(indentedAt[0].insertText, "@source: sources/");
 });
 
+test("Default 2.5D per-project config persistence, 5-layer cognitive colors, human-readable labels, and jump return history", async () => {
+  const {
+    applyPersistedCanvasViewportState,
+    saveCanvasViewportStateToStorage,
+    restoreOrFitProjectCanvasViewport,
+    setHeadlessTestSnapshot,
+    normalizeCognitiveLayerRank,
+    resolveCognitiveLayerAccentColor,
+    statusAccentColor,
+    formatNodeHumanSummary,
+    formatNodeHumanBadge,
+    formatDocHumanTitle,
+    formatNodeStatusHumanLabel,
+    formatMutationHumanSummary,
+    pushJumpReturnPoint,
+    popJumpReturnPoint,
+    clearJumpReturnStack,
+  } = await import("./index.ts");
+
+  setHeadlessTestSnapshot({
+    active_project_id: "proj-alpha",
+    projects: [],
+    active_dimension: "2.5d",
+    active_theme_id: "sky",
+    active_branch_id: "main",
+    show_what_if_overlay: false,
+    scrubber_timestamp: null,
+    highlighted_entity: null,
+    active_file_path: "cases/01-gateway-outage.md",
+    active_file_content: "",
+    entity_names: [],
+    overview: {
+      total_cases: 1,
+      active_nodes: 1,
+      falsified_nodes: 0,
+      stale_nodes: 1,
+      total_edges: 0,
+      total_principles: 0,
+      branches: ["main"],
+      recent_mutations: [],
+    },
+    latest_frame: {
+      frame_time_micros: 0,
+      node_count: 2,
+      edge_count: 0,
+      active_visible_nodes_at_scrubber: 2,
+      restored_falsified_nodes_at_scrubber: 0,
+    },
+    vault_files: [
+      {
+        id: "01-gateway-outage",
+        rel_path: "cases/01-gateway-outage.md",
+        title: "API 网关连接池耗尽复盘",
+        kind: "case",
+      },
+      {
+        id: "core-principles",
+        rel_path: "principles/core-principles.md",
+        title: "分布式韧性核心准则",
+        kind: "principle",
+      },
+    ],
+    scene: {
+      nodes: [
+        {
+          node_id: "#f-101",
+          case_id: "01-gateway-outage",
+          branch_id: "main",
+          track: "main",
+          node_type: "fact",
+          layer: 1,
+          content: "上游重试风暴导致连接池在 12 秒内打满",
+          status: "active",
+          event_time: "2026-11-08",
+          recorded_at: "2026-11-08T10:00:00Z",
+          invalidated_at: null,
+          mesh_shape: "cube",
+          line_number: 8,
+          pos_2d: { x: -120, y: -40, z: 0 },
+          pos_2_5d: { x: -120, y: -40, z: 0 },
+          pos_3d: { x: -120, y: -40, z: 0 },
+        },
+        {
+          node_id: "#d-202",
+          case_id: "01-gateway-outage",
+          branch_id: "main",
+          track: "main",
+          node_type: "decision",
+          layer: 4,
+          content: "接入自适应熔断与指数退避限流策略",
+          status: "stale",
+          event_time: "2026-11-09",
+          recorded_at: "2026-11-09T10:00:00Z",
+          invalidated_at: null,
+          mesh_shape: "citadel",
+          line_number: 18,
+          pos_2d: { x: 140, y: 60, z: 0 },
+          pos_2_5d: { x: 140, y: 60, z: 0 },
+          pos_3d: { x: 140, y: 60, z: 0 },
+        },
+      ],
+      edges: [],
+      entity_ribbons: {},
+    },
+  });
+
+  // 1. Per-project config remembers `themeId`, `canvasScope`, `viewMode`, `viewPreset`, and `layoutAlgo`;
+  //    switching to a brand-new unvisited project resets cleanly to the 2.5D defaults (`3d_iso` + `dag_layered` + `project`).
+  applyPersistedCanvasViewportState({
+    panX: 120,
+    panY: -60,
+    zoom: 1.15,
+    cameraYaw: 0.22,
+    cameraPitch: 0.56,
+    viewMode: "2d",
+    viewPreset: "2d_workflow",
+    layoutAlgo: "chronological",
+    themeId: "sky",
+    canvasScope: "file",
+  });
+  const savedAlpha = saveCanvasViewportStateToStorage("proj-alpha");
+  assert.equal(savedAlpha.viewMode, "2d");
+  assert.equal(savedAlpha.layoutAlgo, "chronological");
+  assert.equal(savedAlpha.themeId, "sky");
+  assert.equal(savedAlpha.canvasScope, "file");
+
+  const freshBeta = restoreOrFitProjectCanvasViewport("proj-brand-new-unvisited", 1280, 800);
+  assert.equal(freshBeta.viewMode, "3d");
+  assert.equal(freshBeta.viewPreset, "3d_iso");
+  assert.equal(freshBeta.layoutAlgo, "dag_layered");
+  assert.equal(freshBeta.canvasScope, "project");
+
+  const restoredAlpha = restoreOrFitProjectCanvasViewport("proj-alpha", 1280, 800);
+  assert.equal(restoredAlpha.viewMode, "2d");
+  assert.equal(restoredAlpha.viewPreset, "2d_workflow");
+  assert.equal(restoredAlpha.layoutAlgo, "chronological");
+  assert.equal(restoredAlpha.themeId, "sky");
+  assert.equal(restoredAlpha.canvasScope, "file");
+
+  // 2. All 5 cognitive layers (`1..5`: Fact, Note, Idea, Decision, Principle) resolve to distinct semantic colors
+  assert.equal(normalizeCognitiveLayerRank("fact"), 1);
+  assert.equal(normalizeCognitiveLayerRank("note"), 2);
+  assert.equal(normalizeCognitiveLayerRank("idea"), 3);
+  assert.equal(normalizeCognitiveLayerRank("decision"), 4);
+  assert.equal(normalizeCognitiveLayerRank("principle"), 5);
+
+  const layerColors = [1, 2, 3, 4, 5].map((layer) =>
+    resolveCognitiveLayerAccentColor(layer, "#5AB8F5", "#D9C38C"),
+  );
+  assert.equal(new Set(layerColors).size, 5, "Each cognitive layer 1..5 must have a distinct accent color");
+  assert.equal(statusAccentColor("active", "main", "#5AB8F5", 1), layerColors[0]);
+  assert.equal(statusAccentColor("active", "main", "#5AB8F5", 5), layerColors[4]);
+  assert.equal(statusAccentColor("stale", "main", "#5AB8F5", 1), "#F59E0B");
+  assert.equal(statusAccentColor("falsified", "main", "#5AB8F5", 4), "#F43F5E");
+
+  // 3. Human-readable formatters replace opaque `#id` / English log strings with natural titles & snippets
+  assert.equal(formatNodeHumanSummary("#f-101", 10), "上游重试风暴导致连接…");
+  assert.equal(formatNodeHumanBadge("#f-101", 10), "「上游重试风暴导致连接…」· #f-101");
+  assert.equal(formatDocHumanTitle("cases/01-gateway-outage.md"), "API 网关连接池耗尽复盘");
+  assert.equal(formatNodeStatusHumanLabel("active", "zh"), "有效");
+  assert.equal(formatNodeStatusHumanLabel("stale", "zh"), "待复核");
+  assert.equal(formatNodeStatusHumanLabel("falsified", "zh"), "已证伪");
+  assert.equal(formatNodeStatusHumanLabel("stale", "en"), "STALE");
+
+  const humanMut = formatMutationHumanSummary("Invalidate node #f-101", "zh");
+  assert.ok(humanMut.includes("证伪节点"));
+  assert.ok(humanMut.includes("「上游重试风暴导致连接池在"));
+  assert.ok(humanMut.includes("(#f-101)"));
+
+  // 4. Multi-step jump return stack records and pops navigation history
+  clearJumpReturnStack();
+  pushJumpReturnPoint("「上游重试风暴」· #f-101");
+  pushJumpReturnPoint("「自适应熔断」· #d-202");
+  const poppedLast = await popJumpReturnPoint();
+  assert.equal(poppedLast?.label, "「自适应熔断」· #d-202");
+  const poppedFirst = await popJumpReturnPoint();
+  assert.equal(poppedFirst?.label, "「上游重试风暴」· #f-101");
+  const poppedEmpty = await popJumpReturnPoint();
+  assert.equal(poppedEmpty, null);
+});
+
+
 
 
 

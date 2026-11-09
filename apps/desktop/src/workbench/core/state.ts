@@ -219,6 +219,18 @@ export class WorkbenchState {
     lineNumber: number;
   } | null = null;
 
+  jumpReturnStack: Array<{
+    label: string;
+    caseId: string;
+    fileRelPath: string;
+    nodeId: string | null;
+    lineNumber: number;
+    branchId: string;
+    panX: number;
+    panY: number;
+    zoom: number;
+  }> = [];
+
   // ── Mutation History Diff View in Right Document Drawer & Bottom Dock What-If Sandbox ──
   activeDiffMutationId: string | null = null;
   fileContentByRelPathCache = new Map<string, string>();

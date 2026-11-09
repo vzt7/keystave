@@ -133,18 +133,125 @@ export function computeNodeAnimPhase(cleanId: string): number {
   return ((h >>> 0) % 628) * 0.01;
 }
 
+function blendHexRgb(baseHex: string, targetHex: string, mix: number): string {
+  const parse = (hex: string, fallback: [number, number, number]): [number, number, number] => {
+    const clean = hex.replace(/^#/, "").trim();
+    if (clean.length !== 6) return fallback;
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return fallback;
+    return [r, g, b];
+  };
+  const [r1, g1, b1] = parse(baseHex, [90, 184, 245]);
+  const [r2, g2, b2] = parse(targetHex, [90, 184, 245]);
+  const t = Math.max(0, Math.min(1, mix));
+  const r = Math.round(r1 + (r2 - r1) * t);
+  const g = Math.round(g1 + (g2 - g1) * t);
+  const b = Math.round(b1 + (b2 - b1) * t);
+  return `#${r.toString(16).padStart(2, "0")}${g.toString(16).padStart(2, "0")}${b.toString(16).padStart(2, "0")}`.toUpperCase();
+}
+
+export function normalizeCognitiveLayerRank(
+  layerOrType: number | string | null | undefined,
+): 1 | 2 | 3 | 4 | 5 {
+  if (typeof layerOrType === "number" && Number.isFinite(layerOrType)) {
+    const clamped = Math.max(1, Math.min(5, Math.round(layerOrType)));
+    return clamped as 1 | 2 | 3 | 4 | 5;
+  }
+  const token = String(layerOrType ?? "")
+    .trim()
+    .toLowerCase();
+  if (
+    token === "5" ||
+    token === "principle" ||
+    token === "invariant" ||
+    token === "axiom" ||
+    token === "guardrail" ||
+    token === "rule"
+  ) {
+    return 5;
+  }
+  if (
+    token === "4" ||
+    token === "decision" ||
+    token === "commitment" ||
+    token === "fix" ||
+    token === "conclusion" ||
+    token === "adr"
+  ) {
+    return 4;
+  }
+  if (
+    token === "3" ||
+    token === "idea" ||
+    token === "hypothesis" ||
+    token === "option" ||
+    token === "proposal" ||
+    token === "experiment"
+  ) {
+    return 3;
+  }
+  if (
+    token === "2" ||
+    token === "note" ||
+    token === "reference" ||
+    token === "constraint" ||
+    token === "context" ||
+    token === "log"
+  ) {
+    return 2;
+  }
+  return 1;
+}
+
 /**
- * Node accent: status and what-if branch colors win, an active mainline node takes the theme's
- * `accent.primary` (pass `frame.blend("accent.primary")` from a render pass).
+ * Semantic accent color for each of the 5 cognitive layers (`1..5`: Fact, Note, Idea, Decision, Principle),
+ * lightly harmonized (`20%`) with the active theme's primary accent while keeping each layer unmistakably distinct.
+ */
+export function resolveCognitiveLayerAccentColor(
+  layerOrType: number | string,
+  mainlineAccentHex = getCanvasTheme(DEFAULT_CANVAS_THEME_ID).tokens["accent.primary"],
+  principleTierHex = getCanvasTheme(DEFAULT_CANVAS_THEME_ID).tokens["tier.principle"],
+): string {
+  const rank = normalizeCognitiveLayerRank(layerOrType);
+  if (rank === 1) {
+    // Layer 1 (Fact / Empirical Observation): Emerald
+    return blendHexRgb("#10B981", mainlineAccentHex, 0.18);
+  }
+  if (rank === 2) {
+    // Layer 2 (Note / Evidence / Context): Sky Cyan
+    return blendHexRgb("#38BDF8", mainlineAccentHex, 0.18);
+  }
+  if (rank === 3) {
+    // Layer 3 (Idea / Hypothesis / Proposal): Iris Violet
+    return blendHexRgb("#A78BFA", mainlineAccentHex, 0.18);
+  }
+  if (rank === 4) {
+    // Layer 4 (Decision / Commitment): Royal Indigo
+    return blendHexRgb("#818CF8", mainlineAccentHex, 0.18);
+  }
+  // Layer 5 (Principle / Invariant): Champagne Gold
+  return blendHexRgb("#D9C38C", principleTierHex, 0.35);
+}
+
+/**
+ * Node accent: status and what-if branch colors win; when `layerOrType` is supplied by the scene builder,
+ * active mainline nodes differentiate cognitive layers (`1..5`) by color while harmonizing with the theme's
+ * `accent.primary` (falls back to `mainlineAccentHex` when `layerOrType` is omitted).
  */
 export function statusAccentColor(
   status: string,
   branchId: string,
   mainlineAccentHex = getCanvasTheme(DEFAULT_CANVAS_THEME_ID).tokens["accent.primary"],
+  layerOrType?: number | string,
 ): string {
   if (status === "falsified") return "#F43F5E";
   if (status === "stale") return "#F59E0B";
   if (branchId && branchId !== "main") return getWhatIfBranchVisualToken(branchId).accentHex;
+  if (layerOrType !== undefined && layerOrType !== null && layerOrType !== "") {
+    return resolveCognitiveLayerAccentColor(layerOrType, mainlineAccentHex);
+  }
   return mainlineAccentHex;
 }
 

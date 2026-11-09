@@ -271,7 +271,12 @@ export function placeWorkflowNodes2D(
     const temporalKey = meta.nodeKey;
     if (animCache.lastAccentPrimary !== accentPrimary) {
       animCache.lastAccentPrimary = accentPrimary;
-      animCache.cachedTargetAccentHex = statusAccentColor(effectiveStatus, n.branch_id, accentPrimary);
+      animCache.cachedTargetAccentHex = statusAccentColor(
+        effectiveStatus,
+        n.branch_id,
+        accentPrimary,
+        n.layer || n.node_type,
+      );
     }
     const targetAccentHex = animCache.cachedTargetAccentHex;
     const prevTemporal = wb.nodeTemporalStateMap.get(temporalKey);

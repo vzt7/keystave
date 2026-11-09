@@ -4,6 +4,7 @@ import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import { isBuiltinLayoutAlgo, isVolumetric3DLayoutAlgo, isVolumetric3DViewPreset } from "../core/types.ts";
 import { syncUnifiedToolbarDropdownUi } from "../toolbar/toolbarUi.ts";
 import type { CanvasViewportPersistedState } from "./canvasTypes.ts";
+import { DEFAULT_CANVAS_THEME_ID } from "./theme/themeRegistry.ts";
 import { evaluateViewDimensionTransitionMetrics, type ViewDimensionTransitionState } from "./viewDimension.ts";
 
 export function getCurrentViewDimensionTransitionState(): ViewDimensionTransitionState {
@@ -48,6 +49,8 @@ export function getCurrentSettledCanvasViewportState(): CanvasViewportPersistedS
     viewMode: wb.activeViewMode,
     viewPreset: wb.activeViewPreset,
     layoutAlgo: wb.activeLayoutAlgo,
+    themeId: wb.SNAP?.active_theme_id || DEFAULT_CANVAS_THEME_ID,
+    canvasScope: wb.canvasScope,
   };
 }
 
@@ -103,6 +106,27 @@ export function applyPersistedCanvasViewportState(
       wb.pendingPersistedPluginLayoutAlgo = null;
     } else {
       wb.pendingPersistedPluginLayoutAlgo = state.layoutAlgo;
+    }
+  }
+  if (state.canvasScope === "project" || state.canvasScope === "file") {
+    wb.canvasScope = state.canvasScope;
+  }
+  if (typeof state.themeId === "string" && state.themeId.trim().length > 0) {
+    const nextThemeId = state.themeId.trim();
+    if (wb.SNAP && wb.SNAP.active_theme_id !== nextThemeId) {
+      wb.SNAP.active_theme_id = nextThemeId;
+    }
+    if (typeof document !== "undefined") {
+      const themeSelect = document.getElementById("theme-select") as HTMLSelectElement | null;
+      if (themeSelect) themeSelect.value = nextThemeId;
+      const settingsThemeSelect = document.getElementById(
+        "settings-theme-select",
+      ) as HTMLSelectElement | null;
+      if (settingsThemeSelect) settingsThemeSelect.value = nextThemeId;
+      const graphPane = document.getElementById("ks-graph-pane");
+      if (graphPane) {
+        graphPane.setAttribute("data-world-sim", nextThemeId);
+      }
     }
   }
   const allowVolPitch =
@@ -192,6 +216,8 @@ export function loadCanvasViewportStateFromStorage(
                 viewMode: v.viewMode === "2d" ? "2d" : "3d",
                 viewPreset: v.viewPreset ?? "3d_iso",
                 layoutAlgo: v.layoutAlgo ?? "dag_layered",
+                themeId: typeof v.themeId === "string" ? v.themeId : undefined,
+                canvasScope: v.canvasScope === "file" ? "file" : "project",
               });
             }
           }

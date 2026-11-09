@@ -126,6 +126,110 @@ export function findSnapNode(id: string): NodeSpatialLayout | undefined {
   return wb.SNAP?.scene.nodes.find((n) => cleanNodeIdOf(n.node_id) === clean);
 }
 
+/**
+ * Returns a concise human-readable text snippet for `nodeId` from the active scene,
+ * falling back to `#<id>` only when the node is not present in the current snapshot.
+ */
+export function formatNodeHumanSummary(nodeId: string, maxChars = 18): string {
+  const clean = cleanNodeIdOf(nodeId);
+  if (!clean) return "";
+  const node = findSnapNode(clean);
+  const raw = node?.content?.replace(/\s+/g, " ").trim() ?? "";
+  if (!raw) return `#${clean}`;
+  if (raw.length <= maxChars) return raw;
+  return `${raw.slice(0, Math.max(4, maxChars))}…`;
+}
+
+/**
+ * Formats a node reference with its human-readable content snippet primary and `#id` secondary
+ * (`「<节点摘要>」· #id`), so users never have to memorize opaque IDs.
+ */
+export function formatNodeHumanBadge(nodeId: string, maxChars = 16): string {
+  const clean = cleanNodeIdOf(nodeId);
+  if (!clean) return "";
+  const node = findSnapNode(clean);
+  const raw = node?.content?.replace(/\s+/g, " ").trim() ?? "";
+  if (!raw) return `#${clean}`;
+  const snippet = raw.length <= maxChars ? raw : `${raw.slice(0, Math.max(4, maxChars))}…`;
+  return `「${snippet}」· #${clean}`;
+}
+
+/**
+ * Resolves the human-readable title of a vault document (`cases/*.md`, `principles/*.md`, `sources/*.md`)
+ * from `wb.SNAP.vault_files`, falling back to a clean filename stem.
+ */
+export function formatDocHumanTitle(relPathOrCaseId: string): string {
+  const raw = (relPathOrCaseId || "").trim();
+  if (!raw) return "";
+  const cleanStem = raw
+    .replace(/^(cases|principles|sources)\//, "")
+    .replace(/\.(md|markdown)$/i, "");
+  const matched = wb.SNAP?.vault_files.find(
+    (f) =>
+      f.rel_path === raw ||
+      f.id === raw ||
+      f.id === cleanStem ||
+      f.rel_path === `cases/${cleanStem}.md` ||
+      f.rel_path === `principles/${cleanStem}.md` ||
+      f.rel_path === `sources/${cleanStem}.md`,
+  );
+  if (matched?.title?.trim()) {
+    return matched.title.trim();
+  }
+  return cleanStem || raw;
+}
+
+/**
+ * Localized human-readable node status label (`有效` / `待复核` / `已证伪` in `zh`;
+ * `ACTIVE` / `STALE` / `FALSIFIED` in `en`).
+ */
+export function formatNodeStatusHumanLabel(
+  status: string,
+  lang: "zh" | "en" = wb.currentLang,
+): string {
+  const norm = (status || "active").trim().toLowerCase();
+  if (lang === "zh") {
+    if (norm === "falsified") return "已证伪";
+    if (norm === "stale") return "待复核";
+    return "有效";
+  }
+  if (norm === "falsified") return "FALSIFIED";
+  if (norm === "stale") return "STALE";
+  return "ACTIVE";
+}
+
+/**
+ * Enriches raw mutation log summaries (`Upsert node #f-101`, `Invalidate #d-01`, etc.) with
+ * localized action verbs and human-readable node snippets.
+ */
+export function formatMutationHumanSummary(
+  summary: string,
+  lang: "zh" | "en" = wb.currentLang,
+): string {
+  let text = (summary || "").trim();
+  if (!text) return "";
+  if (lang === "zh") {
+    text = text
+      .replace(/^Upsert node\s+/i, "写入节点 ")
+      .replace(/^Invalidate node\s+/i, "证伪节点 ")
+      .replace(/^Invalidate\s+/i, "证伪节点 ")
+      .replace(/^Revalidate stale node\s+/i, "复核确认节点 ")
+      .replace(/^Promote what-if branch\s+/i, "合入推演分支 ")
+      .replace(/^Discard what-if branch\s+/i, "放弃推演分支 ")
+      .replace(/^Save markdown\s+/i, "保存文档 ");
+  }
+  // Annotate bare `#id` tokens with their human snippet when available in the current snapshot
+  return text.replace(/#([a-zA-Z0-9_-]+)/g, (fullMatch, cleanId: string, offset: number) => {
+    const before = text.slice(Math.max(0, offset - 4), offset);
+    if (before.includes("」") || before.includes("·")) return fullMatch;
+    const node = findSnapNode(cleanId);
+    const rawContent = node?.content?.replace(/\s+/g, " ").trim() ?? "";
+    if (!rawContent) return fullMatch;
+    const snippet = rawContent.length <= 14 ? rawContent : `${rawContent.slice(0, 14)}…`;
+    return `「${snippet}」(${fullMatch})`;
+  });
+}
+
 // ── Composer: Intent Detection, Slash Commands & @ Mentions ──
 
 export function getAgentComposerInput(): HTMLTextAreaElement | null {

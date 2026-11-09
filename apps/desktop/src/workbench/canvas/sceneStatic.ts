@@ -396,7 +396,12 @@ function buildModeSceneStatic(
     item.scale3d = scale3d;
     item.restCardW = Math.round(228 * scale2d);
     item.restCardH = Math.round(82 * (0.97 + 0.08 * nodeWeight));
-    const initAccent = statusAccentColor(meta.effectiveStatus, n.branch_id, "#10b981");
+    const initAccent = statusAccentColor(
+      meta.effectiveStatus,
+      n.branch_id,
+      "#10b981",
+      n.layer || n.node_type,
+    );
     item.animCache.lastAccentPrimary = "#10b981";
     item.animCache.cachedTargetAccentHex = initAccent;
 

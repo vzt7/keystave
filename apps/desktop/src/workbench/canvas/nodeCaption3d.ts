@@ -62,7 +62,12 @@ export function drawNodeSandboxCaption3D(
   const accent = isDimmed
     ? "#52525B"
     : (item.smoothAccent ??
-      statusAccentColor(item.effectiveStatus, item.node.branch_id, frame.theme.tokens["accent.primary"]));
+      statusAccentColor(
+        item.effectiveStatus,
+        item.node.branch_id,
+        frame.theme.tokens["accent.primary"],
+        item.node.layer || item.node.node_type,
+      ));
   const bx = item.topX;
   const by = item.topY;
   const nodeW = Math.max(0, Math.min(1, item.nodeWeight ?? 0));

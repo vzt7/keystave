@@ -233,14 +233,12 @@ export function wireCanvasControls(): void {
   ) as HTMLSelectElement | null;
   if (themeSelect) {
     themeSelect.onchange = () => {
-      if (settingsThemeSelect) settingsThemeSelect.value = themeSelect.value;
-      void callIpc("set_visual_theme", { theme_id: themeSelect.value });
+      applyVisualTheme(themeSelect.value, false);
     };
   }
   if (settingsThemeSelect) {
     settingsThemeSelect.onchange = () => {
-      if (themeSelect) themeSelect.value = settingsThemeSelect.value;
-      void callIpc("set_visual_theme", { theme_id: settingsThemeSelect.value });
+      applyVisualTheme(settingsThemeSelect.value, false);
     };
   }
 }

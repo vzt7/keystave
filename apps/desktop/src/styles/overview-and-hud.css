@@ -658,3 +658,91 @@
     flex-shrink: 0;
   }
 
+  /* ── Floating Jump Return Pill (#ks-jump-return-pill) — Uniform 4-Sided Border + Status Dot ── */
+  .ks-jump-return-pill {
+    position: absolute;
+    top: 52px;
+    left: 14px;
+    z-index: 44;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 999px;
+    background: rgba(15, 19, 32, 0.92);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+    backdrop-filter: blur(12px);
+    opacity: 0;
+    pointer-events: none;
+    transform: translateY(-4px);
+    transition:
+      opacity 0.16s ease,
+      transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 0.16s ease;
+  }
+  .ks-jump-return-pill.visible {
+    opacity: 1;
+    pointer-events: auto;
+    transform: translateY(0);
+  }
+  .ks-jump-return-pill:hover {
+    border-color: rgba(90, 184, 245, 0.38);
+  }
+  .ks-jump-return-main {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px 4px 8px;
+    border: none;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: var(--fs-2xs);
+    font-weight: 500;
+    cursor: pointer;
+    max-width: 280px;
+  }
+  .ks-jump-return-main:hover {
+    background: rgba(255, 255, 255, 0.06);
+  }
+  .ks-jump-return-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: #38bdf8;
+    flex-shrink: 0;
+  }
+  .ks-jump-return-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ks-jump-return-depth {
+    font-family: var(--font-mono);
+    font-size: 9.5px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.16);
+    border: 1px solid rgba(56, 189, 248, 0.32);
+    color: #9dd3fa;
+    flex-shrink: 0;
+  }
+  .ks-jump-return-clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+  }
+  .ks-jump-return-clear:hover {
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--text-primary);
+  }
+
+

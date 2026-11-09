@@ -19,7 +19,7 @@ import type {
   WorldWhatIfChipHitBox,
 } from "./canvasTypes.ts";
 import { drawMinimalTerritoryCaption3D } from "./captions3d.ts";
-import { computeNodeAnimPhase } from "./drawPrimitives.ts";
+import { computeNodeAnimPhase, statusAccentColor } from "./drawPrimitives.ts";
 import { sharedCanvasCardPass2D } from "./gl/cardPass.ts";
 import { getActiveCanvasGlRuntime } from "./gl/glContext.ts";
 import { sharedCanvasGlyphPass } from "./gl/glyphPass.ts";
@@ -596,9 +596,15 @@ export function drawSkeuomorphicLowPolyNodeModel(
   );
   const meshFamily = frame.theme.modules.mesh_family;
   const asset = resolveNodeMesh(meshFamily, archetype) ?? PREBUILT_3D_NODE_MESHES[archetype];
+  const layerAccentHex = statusAccentColor(
+    item.effectiveStatus,
+    item.node.branch_id,
+    frame.theme.tokens["accent.primary"],
+    item.node.layer || item.node.node_type,
+  );
   const palette = resolveMeshMaterialPalette(
     meshFamily,
-    { accentHex: frame.theme.tokens["accent.primary"], coreHex: frame.theme.tokens["accent.core"] },
+    { accentHex: layerAccentHex, coreHex: frame.theme.tokens["accent.core"] },
     archetype,
     item.effectiveStatus,
     item.node.branch_id,

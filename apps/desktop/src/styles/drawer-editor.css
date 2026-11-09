@@ -755,11 +755,17 @@
   .cm-ks-type-fact::before {
     background: #10b981;
   }
-  .cm-ks-type-note::before, .cm-ks-type-idea::before {
+  .cm-ks-type-note::before {
     background: #38bdf8;
+  }
+  .cm-ks-type-idea::before {
+    background: #a78bfa;
   }
   .cm-ks-type-decision::before {
     background: #818cf8;
+  }
+  .cm-ks-type-principle::before {
+    background: #d9c38c;
   }
   .cm-ks-node_id {
     color: #faf9f5;

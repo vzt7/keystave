@@ -1,5 +1,5 @@
 // Canvas hit-box, viewport, spline and temporal-transition types.
-import type { LayoutAlgorithmId, ViewPresetId } from "../core/types.ts";
+import type { CanvasDocScopeMode, LayoutAlgorithmId, ViewPresetId } from "../core/types.ts";
 
 export interface NodeTemporalTransitionState {
   presence: number;
@@ -16,6 +16,8 @@ export interface CanvasViewportPersistedState {
   viewMode: "2d" | "3d";
   viewPreset: ViewPresetId;
   layoutAlgo: LayoutAlgorithmId;
+  themeId?: string;
+  canvasScope?: CanvasDocScopeMode;
 }
 
 export interface WorldNodeHitBox {

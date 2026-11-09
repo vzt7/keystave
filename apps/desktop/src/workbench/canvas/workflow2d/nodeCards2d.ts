@@ -1,6 +1,7 @@
 // 2D node cards: compact rest cards that expand into the shared peek / inspect detail card.
 import type { CanvasNodeDecoratorResult } from "../../../plugins/pluginContracts.ts";
 import type { WhatIfBranchDetail } from "../../../types.ts";
+import { formatNodeStatusHumanLabel } from "../../core/dom.ts";
 import { wb } from "../../core/state.ts";
 import type { RuntimeSnapshot } from "../../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
@@ -567,7 +568,7 @@ function drawRestCardContent2D(
   // Footer Status, @source Provenance Indicator, What-If Pill & Line Number
   ctx.fillStyle = accent;
   ctx.font = `600 9.8px "JetBrains Mono", "SF Mono", monospace`;
-  ctx.fillText(item.effectiveStatus.toUpperCase(), x + 12, y + h - 6.5);
+  ctx.fillText(formatNodeStatusHumanLabel(item.effectiveStatus, wb.currentLang), x + 12, y + h - 6.5);
 
   let footerRightTagX = x + w - 36;
   const srcCount = item.meta.linkedSourceCount;

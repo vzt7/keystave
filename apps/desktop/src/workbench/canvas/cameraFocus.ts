@@ -19,6 +19,7 @@ import {
   loadCanvasViewportStateFromStorage,
   saveCanvasViewportStateToStorage,
 } from "./viewport.ts";
+import { evaluateViewDimensionTransitionMetrics } from "./viewDimension.ts";
 
 export function restoreOrFitProjectCanvasViewport(
   projectId: string,
@@ -32,7 +33,29 @@ export function restoreOrFitProjectCanvasViewport(
     return applyPersistedCanvasViewportState(existing);
   }
   wb.lastRestoredViewportProjectId = projectId;
-  resetCameraViewAndFit(true, overrideViewportW, overrideViewportH);
+  // Unvisited projects default to 2.5D Sandbox (`3d_iso` + `dag_layered` + all-documents scope)
+  wb.activeViewMode = "3d";
+  wb.activeViewPreset = "3d_iso";
+  wb.activeLayoutAlgo = "dag_layered";
+  wb.canvasScope = "project";
+  wb.modeMorph = 1.0;
+  wb.volumetric3DMix = 0.0;
+  wb.cameraYaw = -0.14;
+  wb.targetCameraYaw = -0.14;
+  wb.cameraPitch = 0.72;
+  wb.targetCameraPitch = 0.72;
+  wb.viewDimTransitionState = evaluateViewDimensionTransitionMetrics("3d", "3d", 1.0);
+  const prevSnapProjId = wb.SNAP?.active_project_id;
+  if (wb.SNAP) {
+    wb.SNAP.active_project_id = projectId;
+  }
+  try {
+    resetCameraViewAndFit(true, overrideViewportW, overrideViewportH);
+  } finally {
+    if (wb.SNAP && prevSnapProjId !== undefined) {
+      wb.SNAP.active_project_id = prevSnapProjId;
+    }
+  }
   // Snap immediately on first project visit so saved state reflects the centered fit
   wb.panX = wb.targetPanX;
   wb.panY = wb.targetPanY;

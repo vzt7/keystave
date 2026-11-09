@@ -2,7 +2,16 @@
 import { EditorView } from "@codemirror/view";
 import { Icons } from "../../icons.ts";
 import { centerCameraOnNode, centerCameraOnTerritory } from "../canvas/cameraFocus.ts";
-import { cleanNodeIdOf, escapeHtml, fileBaseName, findSnapNode, showToast } from "../core/dom.ts";
+import {
+  cleanNodeIdOf,
+  escapeHtml,
+  fileBaseName,
+  findSnapNode,
+  formatDocHumanTitle,
+  formatNodeHumanBadge,
+  formatNodeHumanSummary,
+  showToast,
+} from "../core/dom.ts";
 import { hooks } from "../core/hooks.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
@@ -342,10 +351,16 @@ export function renderSourceAndProvenanceBar(_parsedProps?: Record<string, strin
       wb.SNAP.overview.recent_mutations,
     );
 
+    const returnTargetLabel = wb.sourceReturnBreadcrumb
+      ? wb.sourceReturnBreadcrumb.nodeId
+        ? formatNodeHumanBadge(wb.sourceReturnBreadcrumb.nodeId, 14)
+        : formatDocHumanTitle(wb.sourceReturnBreadcrumb.caseRelPath) ||
+          fileBaseName(wb.sourceReturnBreadcrumb.caseRelPath)
+      : "";
     const returnBtnHtml = wb.sourceReturnBreadcrumb
       ? `<button type="button" class="source-return-btn" id="source-return-case-btn" title="${escapeHtml(wb.sourceReturnBreadcrumb.caseRelPath)}">
           ${Icons.arrowLeft}
-          <span>${escapeHtml(t("doc.returnToCase"))} ${wb.sourceReturnBreadcrumb.nodeId ? `#${escapeHtml(wb.sourceReturnBreadcrumb.nodeId)}` : escapeHtml(fileBaseName(wb.sourceReturnBreadcrumb.caseRelPath))}</span>
+          <span>${escapeHtml(t("doc.returnToCase"))} ${escapeHtml(returnTargetLabel)}</span>
         </button>`
       : "";
 
@@ -450,9 +465,10 @@ export function renderSourceAndProvenanceBar(_parsedProps?: Record<string, strin
     .slice(0, 4)
     .map((entry) => {
       const spec = parseSourceCitationSpec(entry.raw);
-      return `<button type="button" class="smb-source-chip" data-source-raw="${escapeHtml(entry.raw)}" data-source-node="${escapeHtml(entry.nodeId)}" title="${escapeHtml(spec.relPath)}">
+      const nodeLabel = formatNodeHumanSummary(entry.nodeId, 12);
+      return `<button type="button" class="smb-source-chip" data-source-raw="${escapeHtml(entry.raw)}" data-source-node="${escapeHtml(entry.nodeId)}" title="#${escapeHtml(entry.nodeId)} · ${escapeHtml(spec.relPath)}">
         ${Icons.paperclip}
-        <span class="smb-chip-node">#${escapeHtml(entry.nodeId)}</span>
+        <span class="smb-chip-node">${escapeHtml(nodeLabel)}</span>
         <span class="smb-chip-label">${escapeHtml(spec.label)}</span>
       </button>`;
     })

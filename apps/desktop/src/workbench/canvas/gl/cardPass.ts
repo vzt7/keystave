@@ -2,6 +2,7 @@
 import type { CanvasNodeDecoratorResult } from "../../../plugins/pluginContracts.ts";
 import { nextPowerOfTwoCapacity, sharedSdfStudioRenderer } from "../../../sdfStudioRenderer.ts";
 import type { WhatIfBranchDetail } from "../../../types.ts";
+import { formatNodeStatusHumanLabel } from "../../core/dom.ts";
 import { wb } from "../../core/state.ts";
 import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import type { WorldWhatIfChipHitBox } from "../canvasTypes.ts";
@@ -752,7 +753,7 @@ export function enqueueRestNodeCardGl2D(
   }
 
   // Footer Status
-  const statusText = effectiveStatus.toUpperCase();
+  const statusText = formatNodeStatusHumanLabel(effectiveStatus, wb.currentLang);
   const statusLookup = sharedCanvasTextAtlas.getOrRasterizeBlock(gl, measureCtx, {
     text: statusText,
     font: MONO_FONT_FOOTER,

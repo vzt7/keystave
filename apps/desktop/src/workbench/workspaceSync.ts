@@ -13,14 +13,21 @@ import {
   focusEntityThreadOnCanvas,
   restoreOrFitProjectCanvasViewport,
 } from "./canvas/cameraFocus.ts";
-import { selectNodeOnCanvas } from "./canvas/canvasNavigation.ts";
+import { pushJumpReturnPoint, renderJumpReturnBar, selectNodeOnCanvas } from "./canvas/canvasNavigation.ts";
 import { scheduleInactiveViewDimensionPrewarm } from "./canvas/dimensionPrewarm.ts";
 import {
   applyCanvasThemeCatalog,
   getCanvasTheme,
   getCanvasThemeDiagnostics,
 } from "./canvas/theme/themeRegistry.ts";
-import { escapeHtml, hideSidebarHoverTooltip, showSidebarHoverTooltip, showToast } from "./core/dom.ts";
+import {
+  escapeHtml,
+  formatDocHumanTitle,
+  formatMutationHumanSummary,
+  hideSidebarHoverTooltip,
+  showSidebarHoverTooltip,
+  showToast,
+} from "./core/dom.ts";
 import { t, tf } from "./core/i18n.ts";
 import { callIpc } from "./core/ipc.ts";
 import { wb } from "./core/state.ts";
@@ -380,6 +387,7 @@ export function syncWorkspaceUi() {
           const lineNumber = Number(el.dataset.lineNumber ?? "1") || 1;
           const nodeId = el.dataset.chronicleNodeId ?? "";
           const cleanId = el.dataset.cleanId ?? "";
+          pushJumpReturnPoint();
           if (caseId && nodeId) {
             void selectNodeOnCanvas(caseId, lineNumber, nodeId, false);
           }
@@ -458,7 +466,12 @@ export function syncWorkspaceUi() {
 
   const tabTitleEl = document.getElementById("active-tab-filename");
   if (tabTitleEl) {
-    tabTitleEl.textContent = `${wb.SNAP.active_project_id}/${wb.SNAP.active_file_path}`;
+    const docHumanTitle = formatDocHumanTitle(wb.SNAP.active_file_path);
+    const fullScopedPath = `${wb.SNAP.active_project_id}/${wb.SNAP.active_file_path}`;
+    tabTitleEl.textContent = docHumanTitle
+      ? `${docHumanTitle} · ${wb.SNAP.active_file_path}`
+      : fullScopedPath;
+    tabTitleEl.title = fullScopedPath;
   }
 
   if (wb.SNAP.active_file_path && typeof wb.SNAP.active_file_content === "string") {
@@ -654,19 +667,23 @@ export function syncWorkspaceUi() {
   if (mutList) {
     const diffHintLabel = wb.currentLang === "zh" ? "点击对比 Diff" : "View Diff";
     const nextMutListHtml = recentMuts
-      .map(
-        (m) => `<li class="mutation-card ${m.mutation_id === wb.activeDiffMutationId ? "active-diff" : ""}" data-mut-id="${escapeHtml(m.mutation_id)}">
-          <div class="mut-summary" title="${escapeHtml(m.summary)}">${escapeHtml(m.summary)}</div>
+      .map((m) => {
+        const humanSummary = formatMutationHumanSummary(m.summary, wb.currentLang);
+        const docTitle = formatDocHumanTitle(m.file_path);
+        const fileDisplay =
+          docTitle && docTitle !== m.file_path ? `${docTitle} (${m.file_path})` : m.file_path;
+        return `<li class="mutation-card ${m.mutation_id === wb.activeDiffMutationId ? "active-diff" : ""}" data-mut-id="${escapeHtml(m.mutation_id)}">
+          <div class="mut-summary" title="${escapeHtml(m.summary)}">${escapeHtml(humanSummary)}</div>
           <div class="mut-file-line">
-            <span>${escapeHtml(m.file_path)}</span>
+            <span title="${escapeHtml(m.file_path)}">${escapeHtml(fileDisplay)}</span>
             <span class="mut-diff-hint">${Icons.code}<span>${escapeHtml(diffHintLabel)}</span></span>
           </div>
           <div class="mut-meta">
             <span>${escapeHtml(m.source_channel)}</span>
             <button type="button" class="mut-undo-btn" data-mut-id="${escapeHtml(m.mutation_id)}">${Icons.undo} ${escapeHtml(t("top.undo"))}</button>
           </div>
-        </li>`,
-      )
+        </li>`;
+      })
       .join("");
     if (nextMutListHtml !== lastRenderedMutationListHtml) {
       lastRenderedMutationListHtml = nextMutListHtml;
@@ -696,6 +713,7 @@ export function syncWorkspaceUi() {
   }
 
   detectExternalAgentMutationAndFollow();
+  renderJumpReturnBar();
   syncSystemTrayAndLightweightUi();
   syncAgentWorkbenchUi();
   wb.pluginHost?.syncDynamicDomSlots();

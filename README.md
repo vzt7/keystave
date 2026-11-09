@@ -1,4 +1,4 @@
-<p>
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/design/keystave-wordmark-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="docs/design/keystave-wordmark-light.svg" />
@@ -6,11 +6,22 @@
   </picture>
 </p>
 
-# Keystave
+<p align="center">
+  <strong>Local-first causal memory and 2D / 3D spatial timeline workbench for humans and AI agents.</strong>
+</p>
 
-**Local-first causal memory and 2D / 3D spatial timeline workbench for humans and AI agents.**
+<p align="center">
+  Keystave keeps your notes, decisions, and reasoning in plain local Markdown files—and turns them into a live causal graph that tracks what happened, when you learned it, why a decision was made, and what needs review when an earlier assumption turns out to be wrong.
+</p>
 
-Keystave keeps your notes, decisions, and reasoning in plain local Markdown files—and turns them into a live causal graph that tracks **what happened**, **when you learned it**, **why a decision was made**, and **what needs review when an earlier assumption turns out to be wrong**.
+<p align="center">
+  <a href="#highlights">Highlights</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#markdown-format-at-a-glance">Markdown Format</a> ·
+  <a href="#license">License</a>
+</p>
+
+<br/>
 
 ---
 
@@ -94,11 +105,6 @@ status: "active"
 
 ---
 
-## Documentation
+## License
 
-Architecture, design tokens, and contributor guides live in [`docs/`](docs/):
-
-- **Design System**: [`DESIGN.md`](DESIGN.md) · [`Motion & Interactions`](docs/design/motion-and-interactions.md)
-- **Architecture**: [`Storage & Schema`](docs/architecture/storage-and-schema.md) · [`Protocols & IPC`](docs/architecture/protocols-and-ipc.md)
-- **Modules**: [`Spatial Workbench`](docs/modules/spatial-workbench.md) · [`Domain Modes`](docs/modules/domain-modes.md) · [`Canvas Themes`](docs/modules/canvas-themes.md) · [`Plugin Kernel`](docs/modules/plugin-kernel.md)
-- **Engineering**: [`Canvas Performance`](docs/engineering/canvas-performance.md) · [`HUD React Migration`](docs/engineering/hud-react-migration.md) · [`Pitfalls Playbook`](docs/engineering/pitfalls-playbook.md)
+[AGPL-3.0-only](LICENSE)

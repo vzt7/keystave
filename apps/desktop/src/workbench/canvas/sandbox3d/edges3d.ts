@@ -1,5 +1,5 @@
 // 3D what-if plinth rings, elevated edge arches and their routing.
-import { wb } from "../../core/state.ts";
+import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import type { EdgeCurveLayout, RuntimeSnapshot } from "../../core/types.ts";
 import { getWhatIfBranchVisualToken } from "../../dock/whatIfModel.ts";
 import type { SculptureObstacle3D } from "../canvasTypes.ts";
@@ -50,6 +50,9 @@ export function drawWhatIfPlinthRings3D(
   scene: SandboxScene3D,
   gpuPass: SandboxGpuPass3D,
 ) {
+  if (isVolumetric3DSceneActive() || wb.volumetric3DMix > 0.5) {
+    return;
+  }
   const { isoProject } = scene;
   const { sdfScene, visibleModels } = gpuPass;
   const gl = getActiveCanvasGlRuntime()?.getGlContext() ?? null;

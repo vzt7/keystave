@@ -240,9 +240,8 @@ export function drawSandboxTerritoryCaptions3D(
     whatIfDetailsByBranch3d,
   } = scene;
   const { preparedTerritories } = territoryLayout;
-  const { gpuSlabsRendered, nextSwimlaneHeaderHitBoxes, sdfScene } = gpuPass;
+  const { gpuSlabsRendered, nextSwimlaneHeaderHitBoxes } = gpuPass;
   const volMix = isVolumetric3DSceneActive() ? 1.0 : wb.volumetric3DMix;
-  const glForOrbit = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
   const undatedLabel3d = t("timeline.undated");
   const baseTerrLodAlphas = stepLodDetailAlphas(
     "terr-caption-3d::base",
@@ -261,93 +260,6 @@ export function drawSandboxTerritoryCaptions3D(
     const terrLod = isTerrFocusedOrHovered
       ? { tier: "full" as const, reducedAlpha: 1, fullAlpha: 1 }
       : baseTerrLodAlphas;
-    if (volMix > 0.02) {
-      // Draw lightweight 3D Orbital Cluster Ring & Vertical Altitude Tethers in Volumetric 3D Space
-      const cxWorld = (t.smoothBnd.minX + clampedMaxX) * 0.5;
-      const cyWorld = (t.smoothBnd.minY + clampedMaxY) * 0.5;
-      const rxWorld = Math.max(96, (clampedMaxX - t.smoothBnd.minX) * 0.44);
-      const ryWorld = Math.max(88, (clampedMaxY - t.smoothBnd.minY) * 0.44);
-      const isPrinciple = t.bnd.info.kind === "principle";
-      const ringColor = t.isDimmed
-        ? "#52525B"
-        : isPrinciple
-          ? frame.theme.tokens["tier.principle"]
-          : frame.blend("accent.primary");
-      const ringAlpha = volMix * (t.isDimmed ? 0.14 : 0.24 + t.focusAlpha * 0.36);
-      if (glForOrbit) {
-        const cPt = isoProject(cxWorld, cyWorld, t.centerZ);
-        const aPt = isoProject(cxWorld + rxWorld, cyWorld, t.centerZ);
-        const bPt = isoProject(cxWorld, cyWorld + ryWorld, t.centerZ);
-        sharedCanvasGlyphPass.enqueueAffineDashedRing({
-          centerX: cPt.x,
-          centerY: cPt.y,
-          semiAxisAx: aPt.x - cPt.x,
-          semiAxisAy: aPt.y - cPt.y,
-          semiAxisBx: bPt.x - cPt.x,
-          semiAxisBy: bPt.y - cPt.y,
-          strokeColor: ringColor,
-          lineWidthPx: (isTerrFocusedOrHovered ? 1.45 : 1.05) * (sdfScene.dpr || 1),
-          dashDuty: 6.0 / 11.0,
-          alpha: ringAlpha,
-        });
-      } else {
-        ctx.save();
-        ctx.globalAlpha = ringAlpha;
-        ctx.strokeStyle = ringColor;
-        ctx.lineWidth = isTerrFocusedOrHovered ? 1.45 : 1.05;
-        ctx.setLineDash([6, 5]);
-        ctx.beginPath();
-        for (let sIdx = 0; sIdx <= 32; sIdx++) {
-          const ang = (sIdx / 32) * Math.PI * 2;
-          const pt = isoProject(
-            cxWorld + Math.cos(ang) * rxWorld,
-            cyWorld + Math.sin(ang) * ryWorld,
-            t.centerZ,
-          );
-          if (sIdx === 0) ctx.moveTo(pt.x, pt.y);
-          else ctx.lineTo(pt.x, pt.y);
-        }
-        ctx.closePath();
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.restore();
-      }
-      if (terrLod.reducedAlpha > 0.05) {
-        for (let i = 0; i < scene.mappedNodes.length; i++) {
-          const m = scene.mappedNodes[i];
-          if (m.territoryKey !== t.tid) continue;
-          const sbNode = scene.placedNodesByMappedIdx[i];
-          if (!sbNode || Math.abs(sbNode.wz - t.centerZ) < 10) continue;
-          const anchorPt = isoProject(sbNode.wx, sbNode.wy, t.centerZ);
-          const tetherAlpha =
-            volMix *
-            terrLod.reducedAlpha *
-            sbNode.visualOpacity *
-            (t.isDimmed ? 0.14 : 0.28 + sbNode.emphMix * 0.34);
-          if (glForOrbit) {
-            sharedCanvasCardPass2D.enqueueCircle({
-              cx: anchorPt.x,
-              cy: anchorPt.y,
-              r: 2.2,
-              fillColor: sbNode.smoothAccent,
-              alpha: tetherAlpha * 1.15,
-            });
-          } else {
-            ctx.save();
-            ctx.globalAlpha = tetherAlpha;
-            ctx.strokeStyle = sbNode.smoothAccent;
-            ctx.lineWidth = 1;
-            ctx.setLineDash([3, 3]);
-            ctx.beginPath();
-            ctx.moveTo(anchorPt.x, anchorPt.y);
-            ctx.lineTo(sbNode.topX, sbNode.topY);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.restore();
-          }
-        }
-      }
-    }
     if (!gpuSlabsRendered && volMix < 0.98) {
       drawLowPolySandboxIsland(
         ctx,
@@ -492,7 +404,7 @@ export function drawSandboxTerritoryCaptions3D(
     // ── Layer 1.5: 3D Counterfactual Parallel Swimlane Zones (`what-if/*`) on Territory Slab Deck ──
     const lanes3d = territoryWhatIfLanes3d.get(t.tid);
     const glActiveForTerr = getActiveCanvasGlRuntime()?.getGlContext() ?? null;
-    if (lanes3d && lanes3d.size > 0) {
+    if (lanes3d && lanes3d.size > 0 && volMix < 0.5) {
       for (const [branchId, laneBnd] of lanes3d.entries()) {
         if (!Number.isFinite(laneBnd.minX)) continue;
         const wiToken = getWhatIfBranchVisualToken(branchId);

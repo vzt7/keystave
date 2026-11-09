@@ -71,7 +71,7 @@ All four were fixed in P0.
 
 ### 2.4 Theme system after P5
 
-**Host** ([`crates/keystave-core/src/canvas_theme.rs`](../../crates/keystave-core/src/canvas_theme.rs)): the built-in presets in [`crates/keystave-core/assets/canvas-themes/*.yml`](../../crates/keystave-core/assets/canvas-themes) (`cosmos`, the default; `sky`; `metropolis`; `oasis`; `studio`) are the single source of every built-in value; the ids from before P4a (`maquette`, `glass`, `tabletop`, `terrain`) are aliases (§4.4). `CanvasThemeCatalog::load` layers the primary root's `.keystave/themes/*.yml` over them (§4), validates them (§6.2), and never fails: a broken file becomes a diagnostic and the built-in it would have replaced stays. `WorkbenchController` holds the catalog, reloads it from `snapshot_state` when the folder's file signature changes, re-applies the active theme (or the default, if its file is gone or broken), and sends `canvas_theme_catalog` in every snapshot. The offscreen wgpu renderer builds its uniforms from the resolved tokens (`VisualTheme::from_canvas_theme`); nothing in Rust matches a theme id.
+**Host** ([`crates/keystave-core/src/canvas_theme.rs`](../../crates/keystave-core/src/canvas_theme.rs)): the built-in presets in [`crates/keystave-core/assets/canvas-themes/*.yml`](../../crates/keystave-core/assets/canvas-themes) (`cosmos`, the default; `sky`; `metropolis`; `oasis`; `studio`) are the single source of every built-in value; the ids from before P4a (`maquette`, `glass`, `tabletop`, `terrain`) are aliases (§4.4). `CanvasThemeCatalog::load` layers the primary root's `.keystave/themes/*.yml` over them (§4), validates them (§6.2), and never fails: a broken file becomes a diagnostic and the built-in it would have replaced stays. `WorkbenchController` holds the catalog, reloads it from `snapshot_state` when the folder's file signature changes, re-applies the active theme (or the default, if its file is gone or broken), and sends `canvas_theme_catalog` in every snapshot. `SceneView` reports the resolved `VisualTheme` (`VisualTheme::from_canvas_theme`) with zero GPU state on the host; nothing in Rust matches a theme id.
 
 **HUD** ([`apps/desktop/src/workbench/canvas/theme/`](../../apps/desktop/src/workbench/canvas/theme)) is the only place the HUD names a theme:
 
@@ -127,7 +127,7 @@ crates/keystave-core/assets/canvas-themes/*.yml   (built-in presets, include_str
 | Manifest schema, loader, validator (*P2*) | `crates/keystave-core/src/canvas_theme.rs` | parsing, `extends` merge, legacy v0 mapping, id aliases, validation, auto branch palette, `ResolvedCanvasTheme` |
 | Built-in presets (*P2*) | `crates/keystave-core/assets/canvas-themes/*.yml` | the only place built-in values are written |
 | Host bridge (*P2*) | `keystave-renderer::workbench` | resolve on open / switch / file change, persist the choice, put `canvas_theme_catalog` in the snapshot |
-| Rust renderer (*P2*) | `keystave-renderer::renderer` | consumes `ResolvedCanvasTheme` tokens; no id matching |
+| Host scene state (*P2*) | `keystave-renderer::scene_view` / `theme` | consumes `ResolvedCanvasTheme` tokens (`VisualTheme::from_canvas_theme`, no GPU); no id matching |
 | HUD theme runtime (*P1–P2*) | `apps/desktop/src/workbench/canvas/theme/` | transition, token lookup, painter selection, module-ref validation |
 | Style modules (*P3*) | `apps/desktop/src/sdf/`, `canvas/theme/styleRegistry.ts`, `sandboxProps3d.ts` | GLSL chunks with params, props painters, registries (§5) |
 
@@ -359,7 +359,7 @@ Moved from P2 to P4: it changes the built-ins' branch colors, so it ships with t
 - `frameTheme.ts` (`stepFrameTheme`) keeps the previous and active resolved themes and a mix that reaches 1 after the target theme's `motion.transitionSec` (P5; the fixed rate was `2.25/s`). Colors interpolate in OKLab (`lerpHexColorOklab`, P4b; P1 kept the sRGB smoothstep to stay pixel-identical), numbers linearly. The gain is even lightness: an sRGB midpoint dips darker (`metropolis` → `oasis` accents: OKLab L 0.687 instead of the endpoints' mean 0.705), the OKLab one does not. It is not more saturated in general.
 - Painters cross-dissolve only for slots whose module differs between the two themes.
 - `FrameTheme` is built once per frame; token lookups are plain property reads from a frozen object, with no per-node string parsing.
-- M3 budget: the Rust `apply_theme` stays a uniform upload. HUD program compiles happen outside the frame loop (§5.3).
+- M3 budget: the Rust `apply_theme` updates `SceneView`'s `VisualTheme` in memory (`<16ms` gate). HUD program compiles happen outside the frame loop (§5.3).
 
 ### 6.5 IPC, snapshot and persistence
 

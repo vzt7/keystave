@@ -1,6 +1,6 @@
 # Canvas Performance: Tasks
 
-Spec: [`canvas-performance.md`](canvas-performance.md). Status: **P0–P2 done ([baseline](perf-reports/2026-11-07-baseline.md), [P1 report](perf-reports/2026-11-07-p1.md), [P2 report](perf-reports/2026-11-08-p2.md)); P3 optional**.
+Spec: [`canvas-performance.md`](canvas-performance.md). Status: **P0–P3 done ([baseline](perf-reports/2026-11-07-baseline.md), [P1 report](perf-reports/2026-11-07-p1.md), [P2 report](perf-reports/2026-11-08-p2.md), [P3 report](perf-reports/2026-11-08-p3.md))**.
 
 **Every task**: after changing `apps/desktop/src/*`, run `pnpm --filter @keystave/desktop run build`, then `typecheck` and `test`, plus `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`; when all pass, commit automatically with a Conventional Commit that includes `dist/workbench-bundle.js` and the related docs (`AGENTS.md` §3 / §4). Add new test files to the `test` script in `apps/desktop/package.json`.
 

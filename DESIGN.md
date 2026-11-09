@@ -247,7 +247,8 @@ components:
     backgroundColor: "{colors.surface-dark-soft}"
     textColor: "{colors.on-dark}"
     typography: "{typography.code}"
-    height: 68px
+    height: 36px
+    drawerHeight: 66px
 ---
 
 ## Overview
@@ -343,8 +344,8 @@ When `Copernicus` / `Tiempos Headline` or `StyreneB` are not locally installed, 
 - **Field label-to-input gap:** `6px` (`1.5×` base unit).
 
 ### Grid & Container
-- **Workbench 3-column shell:** `38px` far-left icon ribbon + resizable `180px–420px` left sidebar (`248px` default) + `1fr` unified main stage.
-- **Right pure-document drawer:** Drag-resizable `300px–920px` in Canvas mode (`560px` default, grabbed by the left edge grip). The shown width is capped at `72%` of the stage and always leaves `280px` of canvas beside the pinned sidebar, without changing the dragged width. Width lives in the `--drawer-w` custom property and is never transitioned, so rail animation still cannot re-wrap Markdown; `100%` full-bleed in Document Preview mode.
+- **Workbench 3-column shell:** `44px` far-left icon ribbon + resizable `180px–420px` out-of-flow floating left sidebar (`248px` default) + `1fr` unified main stage.
+- **Right pure-document drawer:** Real-width flex sibling (`0px` when closed, drag-resizable `300px–920px` in Canvas mode, `560px` default, grabbed by the left edge grip). The shown width is capped at `72%` of the stage and always leaves `280px` of canvas beside the pinned sidebar, without changing the dragged width. Expanded width lives in the `--drawer-w` custom property while `.drawer-head` and `.drawer-full-body` lock `min-width: var(--drawer-w)` so open/close transitions never re-wrap Markdown; `100%` full-bleed in Document Preview mode.
 - **Modal widths:** `560px` max-width (`94vw` on narrow viewports) for `#create-doc-modal`; `780px` for `#create-project-modal` (padding `22px 28px 20px`, scrolls past `90vh`); `980px` × `740px` (`94vw` × `90vh`) for `#ks-settings-modal`, whose header, tab bar and body share the same `28px` side gutter.
 
 ### Whitespace Philosophy
@@ -398,7 +399,7 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 
 ### Top Navigation & Sidebar Actions
 
-**`sidebar-action-button`** (`.ks-sidebar-action-btn`) — Used for `+ 随写` (`#new-source-btn`) and `+ 卷宗` (`#new-case-btn`) in the left sidebar header. Both buttons share the exact same quiet surface (`{colors.surface-dark}`, `1px` `{colors.hairline}` border, `{colors.on-dark-soft}` label, `{rounded.sm}` `6px` radius) and differentiate their target tier solely via a `5px` circular dot (`.ks-sidebar-action-dot.source` in `{colors.accent-indigo}`, `.ks-sidebar-action-dot.case` in `{colors.success}`).
+**`sidebar-action-button`** (`.ks-sidebar-action-btn`) — Used for `+ 随写` (`#new-source-btn`), `+ 文档` (`#new-case-btn`), and `时间流` (`#sidebar-chronicle-toggle-btn`) in the left sidebar header. All three buttons share the same dot-free quiet surface (`{colors.surface-dark}`, `1px` `{colors.hairline}` border, `{colors.on-dark-soft}` label, `{rounded.sm}` `6px` radius), while document-tier dots (`cases/` `#38bdf8`, `principles/` `#f59e0b`, `sources/` `#818cf8`) live in `.tree-scope-pills` and `.tree-item` rows below.
 
 ### Buttons
 
@@ -416,7 +417,7 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 
 **`modal-card`** (`.ks-modal-card`) — Floating dialog container over a blurred scrim (`.ks-modal-backdrop`). Background `{colors.surface-dark-elevated}`, `1px` border in `{colors.hairline}`, rounded `{rounded.xl}` (`14px`), padding `20px 22px`. Header (`.ks-modal-header`) pairs `.ks-modal-title` (`{typography.title-md}`) and a single-line `.ks-modal-subtitle` (`{typography.body-sm}`) on the left with `{component.button-icon-close}` on the right.
 
-**`settings-row-card`** (`.ks-settings-row`) — Flat horizontal preference row inside `#ks-settings-modal`. Sits directly on the `{colors.surface-dark-elevated}` (`#1c1b19`) modal surface with `background: transparent`, zero outer card borders, and a `1px solid {colors.hairline-soft}` (`#242320`) bottom hairline divider (`padding: 10px 2px`). Only interactive controls inside the row (selects, text inputs, segmented tracks, and code wells) have recessed `{colors.surface-input}` (`#0d0d0c`) borders. `#ks-settings-modal` organizes preferences into 3 top-level tabs (`通用` with zero AI settings, `内置模型 (BYOK)` with 3 providers `openai-compatible` / `openai` / `anthropic`, and `MCP 接入 (推荐)`).
+**`settings-row-card`** (`.ks-settings-row`) — Flat horizontal preference row inside `#ks-settings-modal`. Sits directly on the `{colors.surface-dark-elevated}` (`#1c1b19`) modal surface with `background: transparent`, zero outer card borders, and a `1px solid {colors.hairline-soft}` (`#242320`) bottom hairline divider (`padding: 10px 2px`). Only interactive controls inside the row (selects, text inputs, segmented tracks, and code wells) have recessed `{colors.surface-input}` (`#0d0d0c`) borders. `#ks-settings-modal` organizes preferences into 4 top-level tabs (`通用` `workspace` with zero AI settings, `MCP 接入 (推荐)` `mcp`, `内置模型 (BYOK)` `byok` with 3 providers `openai-compatible` / `openai` / `anthropic`, and `扩展插件` `plugins`).
 
 **`settings-group-head`** (`.ks-settings-group-head` > `.ks-settings-group-title` + `.ks-settings-group-desc`) — The one section header used by every settings pane (tray, MCP connections, plugins) and matched by the field labels of `#create-project-modal`: `12px / 600` muted title with an optional `12px` faint one-line description, no box. Sections are separated by `.ks-settings-group + .ks-settings-group` (`20px` gap + hairline), never by bordered strips. Lists inside a pane (MCP clients, plugin registry, theme module parameters) are hairline-divided rows; parameter groups are `<details>` rows with a rotating chevron, not stacked boxes.
 
@@ -440,9 +441,9 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 
 **`node-detail-card`** (canvas-drawn, `canvas/detailCard/*`) — The 2D/3D node detail card, `288px` logical width under the zoom-compensating card scale. Tokens live in `detailCardTokens.ts`: type scale `11px` minimum (`DETAIL_CARD_MIN_FONT_PX`) — header type `12px / 500`, status `12px`, body `13px` on a `20px` line, section titles and meta `11px`, buttons `12px / 500`; ink ladder `{colors.ink}` (prose, labels) → `{colors.body}` (row text) → `{colors.muted}` (status, meta, section titles) → `{colors.muted-soft}` (`+N`); status tones only for `stale` (amber) and `falsified` (rose); hairline dividers `rgba(250, 249, 245, 0.08)`; rows highlight on hover with a `rgba(250, 249, 245, 0.06)` wash; buttons are `26px` tall, `1px` outlined, `6px` radius, with a `5px` status dot; badges are `1px` outlined tags with no tinted fill; icons are `1.5px` stroke glyphs. The plate surface keeps each theme's hue (`detailCardPlateSurface3D`).
 
-**`doc-drawer`** (`#ks-editor-pane`) — Right-hand pure document container, drag-resizable `300px–920px` in Canvas mode (`560px` default; `closed` / `peek` are `18px` / `76px` rails) and `100%` width in Preview mode. The left edge carries an `8px` `col-resize` grip whose `2px` pill only surfaces — faded (`opacity: 0.28`) — while the drawer is expanded, brightening on grip hover or during an active width drag.
+**`doc-drawer`** (`#ks-editor-pane`) — Right-hand document and assistant flex sibling, drag-resizable `300px–920px` in Canvas mode (`560px` default; `0px` when closed, with `temporary` and `pinned` expand modes) and `100%` width in Preview mode. The left edge carries an `8px` `col-resize` grip whose `2px` pill only surfaces — faded (`opacity: 0.28`) — while the drawer is expanded, brightening on grip hover or during an active width drag.
 
-**`timeline-dock`** (`#aeon-scrubber-dock`) — Bottom `68px` zero-gradient chronograph ruler dock on `{colors.surface-dark-soft}`.
+**`timeline-dock`** (`#aeon-scrubber-dock`) — Bottom two-layer zero-gradient dock on `{colors.surface-dark-soft}`: a permanent `36px` Layer 1 header bar (`timeline` / `what-if` tabs + summary strip) and a `66px` slide-up Layer 2 content drawer (`.aeon-dock-sheet`).
 
 ## Do's and Don'ts
 
@@ -453,9 +454,9 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 - Use `{component.button-primary}` (warm ivory `#faf9f5` fill with `#141413` ink) for primary modal submit actions so the CTA is unmistakable without relying on neon colors.
 - Keep UI chrome quiet and neutral; express document-tier semantics (`case` vs `source`) through `5px–6px` indicator dots (`{colors.success}` vs `{colors.accent-indigo}`).
 - Embed path prefixes (`cases/`, `sources/`) and extensions (`.md`) inside `{component.input-affix-group}` so users see the exact disk path inline where they type.
-- Keep `#ks-editor-pane` width in the `--drawer-w` custom property with **no `width` transition**: opening, closing, and rail-peeking the drawer must never animate a Markdown re-wrap, and only a deliberate width drag may re-wrap text live.
+- Keep `#ks-editor-pane` expanded width in the `--drawer-w` custom property and lock `.drawer-head` and `.drawer-full-body` to `min-width: var(--drawer-w)` so opening and closing the drawer (`0px ⇄ var(--drawer-w)`) never animates a Markdown re-wrap; only a deliberate width drag may re-wrap text live.
 - Keep the CodeMirror gutter opaque with `var(--bg-drawer)` (never `transparent`): it is a sticky, `z-index: 200` column that horizontally scrolled lines pass beneath. It must also run flush against the drawer's left border (`padding-left: 0` on `.cm-scroller`, `.drawer-view-doc { inset: 0 }`), because any strip left of the gutter keeps showing scrolled lines.
-- Give every floating panel a way out: `Esc`, a canvas background click, a click on the expanded left drag grip, and `Cmd+K` / `⌘J` toggles collapse the drawer to its `peek` rail instead of leaving it stuck open.
+- Give temporary panels a way out: in `temporary` expand mode, `Esc`, a canvas background click, a click on the expanded left drag grip, and `Cmd+K` / `⌘J` toggles close the drawer (`0px`), whereas `pinned` mode keeps it open until `#toggle-right-drawer-btn` is clicked.
 
 ### Don't
 - **Never use left-border highlights (`border-left: 2px solid ...` or left-edge active indicator bars) anywhere in the UI**; always use uniform 4-sided `1px solid` borders paired with circular indicator dots or subtle surface/border shifts.
@@ -474,7 +475,7 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 
 | Name | Width | Key Changes |
 |---|---|---|
-| Compact Window | < 960px | Left sidebar collapses to out-of-flow hover overlay (`data-sidebar-state="collapsed"`); right document drawer defaults to `peek` (`76px` visible strip); modals cap at `92vw` |
+| Compact Window | < 960px | Left sidebar collapses to out-of-flow hover overlay (`data-sidebar-state="collapsed"`); right document drawer defaults to `closed` (`0px`) or caps at `72%` width while leaving at least `280px` of canvas; modals cap at `92vw` |
 | Standard Desktop | 960–1440px | Pinned `248px` left sidebar + fluid central WebGL2 canvas + drag-resizable (`560px` default, up to `920px`) right document drawer |
 | Wide Studio | > 1440px | Full 3-column workbench with generous canvas breathing room; left sidebar resizable up to `420px` |
 
@@ -484,8 +485,8 @@ All chips, tags, status badges, AST pills, entity filters, context tokens, and m
 - `{component.text-input}` and `{component.input-affix-group}` are `36px` tall.
 
 ### Collapsing Strategy
-- Left sidebar (`#ks-sidebar`) collapses into the `38px` icon ribbon (`#ks-ribbon`) and peeks out-of-flow on ribbon hover without resizing the central canvas.
-- Right document drawer (`#ks-editor-pane`) translates horizontally via GPU `translateX(...)` across `closed` (`18px`) and `peek` (`76px`) rail states, and shows the dragged `--drawer-w` width (`560px` default, `300px–920px`) when expanded. Dragging a rail past `360px` expands it live; dragging an expanded drawer below `300px` (and `48px` for the deep `closed` rail) collapses it live — no separate "apply" step.
+- Left sidebar (`#ks-sidebar`) collapses into the `44px` icon ribbon (`#ks-ribbon`) and peeks out-of-flow on ribbon hover without resizing the central canvas.
+- Right document drawer (`#ks-editor-pane`) transitions its flex width (`0px ⇄ var(--drawer-w)`, `560px` default, `300px–920px`) while `.drawer-head` and `.drawer-full-body` maintain `min-width: var(--drawer-w)` to prevent text reflow. Clicking `#toggle-right-drawer-btn` cycles `closed → temporary → pinned → closed`, and dragging `.drawer-edge-grip` resizes `--drawer-w` live.
 
 ## Iteration Guide
 

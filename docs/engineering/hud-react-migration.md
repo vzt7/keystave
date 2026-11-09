@@ -234,4 +234,4 @@ Decided 2026-11-02:
 5. **Shortcuts behind a modal (§4.9)**: ignored while any modal is open, legacy modals included.
 6. **Markup-source rule (D10)**: approved; the `AGENTS.md` and PIT-02 changes land with Phase 0.
 
-No questions are open. Starting Phase 0 still needs the owner's go-ahead.
+No questions are open. Phase 0 (foundation) and Phase 1 (pilot islands) are complete; see Status at top of file.

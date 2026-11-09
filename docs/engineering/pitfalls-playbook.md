@@ -30,8 +30,8 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   - Backend IPC (`open_markdown_file`, `save_markdown_file`, `create_markdown_file`, `create_source_file`): pass relative `cases/<slug>.md` or `sources/<slug>.md` (stored in `data-doc-path`).
 
 ### [PIT-06] Right drawer text re-wrapping jitter during open/close transitions
-- **Cause**: Animating `width` on `#ks-editor-pane` forces Markdown headings, property tables, and CodeMirror lines to re-wrap every frame.
-- **Fix**: Store drawer width in `--drawer-w` (`560px` default, `300px–920px` drag range) on `#unified-main-stage`. Animate rail states (`closed: 18px`, `peek: 76px`, `expanded`) strictly via `transform: translateX(calc(100% - Npx))`. Never include `width` in `transition`. Only live pointer dragging on `.drawer-edge-grip` updates `--drawer-w` (snapping states at `360px` / `300px` / `48px` and swallowing trailing `click` if drag distance `> 3px`).
+- **Cause**: Animating `width` on `#ks-editor-pane` without locking the inner content width forces Markdown headings, property tables, and CodeMirror lines to re-wrap every frame as the flex container expands or collapses (`0px ⇄ var(--drawer-w)`).
+- **Fix**: Store the expanded drawer width in `--drawer-w` (`560px` default, `300px–920px` drag range) on `#unified-main-stage`. While `#ks-editor-pane` transitions `width` and `flex-basis` (`0px ⇄ var(--drawer-w)`) with `overflow: hidden`, lock `.drawer-head` and `.drawer-full-body` to `min-width: var(--drawer-w, 560px)` so inner text layout stays constant throughout open/close transitions (and hold the canvas backing rect via `wb.drawerTransitionHoldUntilMs`, see [PIT-44](#pit-44-canvas-horizontal-jitter-and-framebuffer-thrashing-during-right-drawer-openclose-transitions)). Only live pointer dragging on `.drawer-edge-grip` updates `--drawer-w` (swallowing trailing `click` if drag distance `> 3px`).
 
 ### [PIT-07] `box-shadow: none` transition jump with `inset` shadows
 - **Cause**: CSS cannot interpolate between `none` and a shadow list containing `inset`.
@@ -59,11 +59,11 @@ Format for new entries: `### [PIT-XX] <Title>` followed by `- **Cause**: ...` an
   - Paint `.cm-gutters` with opaque `background: var(--bg-drawer) !important` (shared with `#ks-editor-pane`).
   - Keep `.cm-scroller { padding-left: 0 }` and `.drawer-view-doc { inset: 0 }` in canvas mode so `.cm-gutters` sits flush against the drawer's left border; put any horizontal breathing room inside `.cm-gutters` (`padding-left: 14px` in `preview`).
 
-### [PIT-12] Floating drawer with no click-away or shortcut exit
-- **Cause**: Calling `openAgentPanel()` on `Cmd+K` made the shortcut open-only, and clicking the canvas background or left drag grip kept the drawer expanded.
+### [PIT-12] Right drawer with no click-away or shortcut exit in temporary mode
+- **Cause**: Calling `openAgentPanel()` on `Cmd+K` made the shortcut open-only, and clicking the canvas background or left drag grip kept a temporary drawer expanded.
 - **Fix** (`data-drawer-dismiss="esc,canvas-background-click,cmd-k-toggle,grip-click"`):
-  - Bind `Cmd+K` and `Cmd+J` to `toggleAgentPanel()` (matching `#cmd-k-trigger-btn`).
-  - Collapse an expanded floating drawer to `peek` on canvas background click (`canvas` stage mode only, after the `dragMoved` guard; node/territory hits return early) and on clicking within `8px` (`DRAWER_GRIP_HIT_ZONE`) of the expanded left edge (trailing `click` of a width drag is swallowed).
+  - Bind `Cmd+K` and `Cmd+J` to `toggleAgentPanel()`.
+  - When expanded in `temporary` (`临时展开`) mode, close the drawer (`data-drawer-state="closed"`, `0px` width) on `Esc`, on canvas background click (`canvas` stage mode only, after the `dragMoved` guard; node/territory hits return early), and on clicking within `8px` (`DRAWER_GRIP_HIT_ZONE`) of the expanded left edge (trailing `click` of a width drag is swallowed). When expanded in `pinned` (`固定展开`) mode via `#toggle-right-drawer-btn`, outside clicks, `Esc`, and grip clicks keep the drawer open until `#toggle-right-drawer-btn` is clicked again (`drawerModel.ts`).
 
 ### [PIT-13] Detached `.ks-menu-hover-pill` closure after portal `innerHTML` re-render
 - **Cause**: Capturing `const pill = ...` once when binding `attachMenuHoverPill(sharedSelectPortalEl, ".ks-cs-option")` holds a reference to the initial DOM node. Subsequent `sharedSelectPortalEl.innerHTML = ...` calls on open replace all children, detaching the closure's `pill` so hover events update an invisible detached node.

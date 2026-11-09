@@ -6,11 +6,11 @@
 
 ## 1. Easing & Transition Tokens
 
-- **GPU-only rule**: Animate `transform` (`translate3d`, `scale`, `rotate`) and `opacity`. Use `grid-template-rows: 0fr -> 1fr` for height collapse. Never animate `width` on containers holding wrapping text.
+- **GPU & layout-isolated rule**: Animate `transform` (`translate3d`, `scale`, `rotate`) and `opacity`. Use `grid-template-rows: 0fr -> 1fr` for height collapse. When transitioning a flex sibling's outer width (`#ks-editor-pane` `0px ⇄ var(--drawer-w)`), lock inner content containers (`.drawer-head`, `.drawer-full-body`) to `min-width: var(--drawer-w)` so wrapping text never reflows mid-transition ([PIT-06](../engineering/pitfalls-playbook.md), [PIT-44](../engineering/pitfalls-playbook.md)).
 - **Standard curves**:
   - Spatial slide / popover: `cubic-bezier(0.22, 1, 0.36, 1)` (`180ms–260ms`)
   - Color / border / chevron fade: `ease` or `cubic-bezier(0.4, 0, 0.2, 1)` (`140ms–160ms`)
-  - Drawer rail slide (`#ks-editor-pane`): `transform 240ms cubic-bezier(0.22, 1, 0.36, 1)`
+  - Right content drawer expand/collapse (`#ks-editor-pane`): `width 240ms cubic-bezier(0.22, 1, 0.36, 1), flex-basis 240ms cubic-bezier(0.22, 1, 0.36, 1)` (with inner `.drawer-head` / `.drawer-full-body` locked to `min-width: var(--drawer-w, 560px)`)
   - Camera log-zoom spring: Critically damped 2nd-order ODE ($\zeta = 1.0, \omega_0 = 26\text{ rad/s}$) in [`apps/desktop/src/cameraRig3d.ts`](../../apps/desktop/src/cameraRig3d.ts)
 
 ---

@@ -9,6 +9,8 @@ Exit status 1 lists every problem as `file:line: message`. Checks:
 - paths: every file path written in backticks exists (vault paths and build outputs excepted).
 - router: every doc under docs/ outside archive/ and plans/ is linked from AGENTS.md §2,
   and every doc that §2 links exists.
+- registries: lists the code defines (MCP tools, Tauri commands, dispatch_ipc commands, built-in
+  modes, built-in canvas themes) match the doc that owns them.
 
 docs/archive/ and docs/plans/ are records, not specs: only their links are checked.
 """
@@ -18,6 +20,7 @@ from __future__ import annotations
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -163,6 +166,90 @@ def check_router(docs: list[str]) -> list[Problem]:
     return problems
 
 
+# ── Registries: lists the code defines, and the doc that owns each list ──────────────────────
+
+
+def read(path: str) -> str:
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+def mcp_tool_names() -> list[str]:
+    return re.findall(r'"name":\s*"(keystave_[a-z_]+)"', read("crates/keystave-core/src/mcp.rs"))
+
+
+def tauri_command_names() -> list[str]:
+    source = read("apps/desktop/src-tauri/build.rs")
+    listed = re.search(r"\.commands\(&\[(.*?)\]\)", source, flags=re.S)
+    return re.findall(r'"([a-z_]+)"', listed.group(1)) if listed else []
+
+
+def dispatch_ipc_command_names() -> list[str]:
+    source = read("apps/desktop/src-tauri/src/lib.rs")
+    start = source.index("match command {", source.index("fn dispatch_ipc_command_with_revisions"))
+    arms = re.findall(r'^ {12}((?:"[a-z_0-9]+"\s*\|?\s*)+)=>', source[start:], flags=re.M)
+    return [name for arm in arms for name in re.findall(r'"([a-z_0-9]+)"', arm)]
+
+
+def builtin_mode_ids() -> list[str]:
+    listed = re.search(r"BUILTIN_MODE_IDS: \[&str; \d+\] = \[(.*?)\];", read("crates/keystave-core/src/mode.rs"), flags=re.S)
+    return re.findall(r'"([a-z_]+)"', listed.group(1)) if listed else []
+
+
+def builtin_theme_ids() -> list[str]:
+    listed = re.search(r"BUILTIN_THEME_FILES: .*?= \[(.*?)\n\];", read("crates/keystave-core/src/canvas_theme.rs"), flags=re.S)
+    return re.findall(r'\(\s*"([a-z_]+)",', listed.group(1)) if listed else []
+
+
+@dataclass(frozen=True)
+class Registry:
+    what: str
+    owner: str
+    code_ids: Callable[[], list[str]]
+    # Heading prefix of the owner section whose table lists exactly the code's ids (first column);
+    # None: the owner only has to name every id somewhere.
+    table_section: str | None = None
+
+
+REGISTRIES = (
+    Registry("MCP tools", "docs/architecture/mcp.md", mcp_tool_names, "## 3."),
+    Registry("Tauri commands", "docs/architecture/host-and-ipc.md", tauri_command_names, "## 2."),
+    Registry("dispatch_ipc commands", "docs/architecture/host-and-ipc.md", dispatch_ipc_command_names, "## 3."),
+    Registry("built-in modes", "docs/modules/domain-modes.md", builtin_mode_ids),
+    Registry("built-in canvas themes", "docs/modules/canvas-themes.md", builtin_theme_ids),
+)
+
+
+def section_text(text: str, heading_prefix: str) -> tuple[str, int] | None:
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines) if line.startswith(heading_prefix)), None)
+    if start is None:
+        return None
+    level = len(heading_prefix) - len(heading_prefix.lstrip("#"))
+    end = next(
+        (i for i in range(start + 1, len(lines)) if re.match(rf"^#{{1,{level}}} ", lines[i])),
+        len(lines),
+    )
+    return "\n".join(lines[start:end]), start + 1
+
+
+def check_registry(registry: Registry) -> list[Problem]:
+    code = set(registry.code_ids())
+    if not code:
+        return [Problem("scripts/check-docs.py", 1, f"could not read the {registry.what} from the code")]
+    text = read(registry.owner)
+    if registry.table_section is None:
+        named = set(re.findall(r"`([a-z_]+)`", text))
+        return [Problem(registry.owner, 1, f"{registry.what}: `{name}` is not described") for name in sorted(code - named)]
+    found = section_text(text, registry.table_section)
+    if found is None:
+        return [Problem(registry.owner, 1, f"no section '{registry.table_section}' listing the {registry.what}")]
+    section, line = found
+    documented = set(re.findall(r"^\| `([a-z_0-9]+)`", section, flags=re.M))
+    problems = [Problem(registry.owner, line, f"{registry.what}: `{name}` is missing from the table") for name in sorted(code - documented)]
+    problems += [Problem(registry.owner, line, f"{registry.what}: `{name}` is not in the code") for name in sorted(documented - code)]
+    return problems
+
+
 def main() -> int:
     files = tracked_files()
     basenames = {Path(f).name for f in files}
@@ -174,6 +261,8 @@ def main() -> int:
         if not is_unrouted(doc):
             problems += check_code_paths(doc, text, files, basenames)
     problems += check_router(docs)
+    for registry in REGISTRIES:
+        problems += check_registry(registry)
 
     for problem in problems:
         print(problem)

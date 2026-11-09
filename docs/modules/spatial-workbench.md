@@ -1,6 +1,6 @@
 # Module: Spatial Workbench & HUD
 
-> For IPC payloads, see [`docs/architecture/protocols-and-ipc.md`](../architecture/protocols-and-ipc.md). For motion curves and custom selects, see [`docs/design/motion-and-interactions.md`](../design/motion-and-interactions.md). For the canvas's 1k–10k node architecture (single-context WebGL2 pipeline, `#ks-canvas-overlay`, culling, LOD, scene cache, instanced GL passes, FBO transitions), see [`docs/engineering/canvas-performance.md`](../engineering/canvas-performance.md); check it before changing the frame loop or the 2D / 3D renderers.
+> For IPC payloads, see [`host-and-ipc.md`](../architecture/host-and-ipc.md). For motion curves and custom selects, see [`docs/design/motion-and-interactions.md`](../design/motion-and-interactions.md). For the canvas's 1k–10k node architecture (single-context WebGL2 pipeline, `#ks-canvas-overlay`, culling, LOD, scene cache, instanced GL passes, FBO transitions), see [`docs/engineering/canvas-performance.md`](../engineering/canvas-performance.md); check it before changing the frame loop or the 2D / 3D renderers.
 
 ---
 

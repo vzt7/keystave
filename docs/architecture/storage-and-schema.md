@@ -14,7 +14,7 @@ Each project occupies an isolated directory. The workspace's **primary root** (t
 │   ├── config.toml              # Optional BYOK fallback (`enabled`, `provider`, `model`, `models[]`, `base_url`, `api_key`), `[mcp] http_token` (desktop MCP-over-HTTP bearer token), default mode, theme (`[vault] default_theme`, written by `set_visual_theme` in the primary root), viewport, `[agent] permission` (how far the built-in assistant may act without asking) and `[mcp] permission` (what external agents may write over MCP; both primary root only)
 │   ├── graph.sqlite             # Derived bi-temporal graph & FTS5 index (rebuildable via `keystave rebuild`)
 │   ├── agent-sessions/          # Built-in assistant conversations, `<percent-encoded branch id>/<conversation id>.jsonl` (`main/default.jsonl`, `what-if%2F<slug>/c-….jsonl`); carries its own `.gitignore` (`*`)
-│   ├── modes/*.yml              # Written by `Vault::init`: `universal_core`, `self_mastery`, `decision_os`, `relationship_bond`, `kinship_chronicle`, `venture_decision`, `research_inquiry`, `knowledge_inquiry`, `narrative_engine`, `adr_architect` ([`domain-modes.md`](../modules/domain-modes.md))
+│   ├── modes/*.yml              # Written by `Vault::init`: the built-in domain modes (docs/modules/domain-modes.md)
 │   └── themes/*.yml             # Canvas themes, schema 1 (`docs/modules/canvas-themes.md` §4); read from the primary root only, created empty by `Vault::init`
 ├── sources/*.md                 # Tier 1: Free-form notes/transcripts (excluded from canvas, cited via @source)
 ├── cases/*.md                   # Tier 2: Structured bi-temporal causal cases (rendered on canvas)
@@ -97,3 +97,18 @@ Connection pragmas: `journal_mode = WAL`, `synchronous = NORMAL`, `foreign_keys 
 1. **Write (`keystave_upsert` / `keystave_invalidate`)**: Save original `.md` to `mutation_log.previous_markdown`, weave AST into `.md` atomically, and update SQLite tables + 3D layout coordinates in a single `<5ms` transaction.
 2. **External edits**: the desktop host runs `keystave_core::VaultWatcher` on the primary root (recursive, so every project under `.keystave/projects/` too; started by `TauriHostBridge::watch_vault` in `desktop_shell::run`). It reports `.md` files directly inside `cases/`, `principles/` or `sources/` (`is_vault_document`) that were created, changed or removed, in batches debounced by `VaultWatcher::DEBOUNCE` (200 ms). `WorkbenchController::sync_external_changes` re-indexes only when a batch touches the active project's `cases/` or `principles/`: `Vault::sync_all` compares each file's `BLAKE3` hash with the index (cases in `cases.content_hash`, principles files in `principle_docs`, so a file without principles still records its hash), re-indexes changed files and forgets documents whose file is gone (`GraphDb::forget_document`, main branch only; what-if steps stay). The controller then recomputes the scene and moves off an open document that was deleted; the HUD's 2 s snapshot poll shows the result, and the editor reloads the open document when it changed on disk (the poll pauses while you type). Writes Keystave makes itself come back as hash-equal no-ops. Other projects sync when switched to; `sync_all` also runs before every MCP tool call, when `keystave mcp` or `keystave status` starts, and when a vault opens without `graph.sqlite`.
 3. **Undo**: Restore latest `undone = 0` `previous_markdown` from `mutation_log` and re-sync SQLite; a promote or discard also restores its `what-if/*` branch from `what_if_snapshot_json`.
+
+---
+
+## 5. Bi-Temporal Queries & `stale` Cascade
+
+1. **Historical `as_of_time` predicate (`:scrubber_time`)**:
+   - Filter: `recorded_at <= :scrubber_time AND (event_time IS NULL OR event_time <= :scrubber_time)`.
+   - Effective status: `CASE WHEN invalidated_at IS NOT NULL AND invalidated_at <= :scrubber_time THEN 'falsified' ELSE 'active' END` (a node invalidated *after* `:scrubber_time` remains `'active'` at `:scrubber_time`).
+   - `recorded_at` is the `(recorded @…)` modifier when present, else the node's effective event time, else `1970-01-01T00:00:00Z` (§2.1). Writes through Keystave record a new node today, so a snapshot before that day does not show it even when its `event_time` is earlier: the scrubber shows what the vault knew then, not only what had happened by then. `invalidated_at` defaults to the day of the invalidation.
+2. **Recursive downstream `stale` cascade**:
+   - Starting from `:target_id`, traverse positive edges (`polarity = 'positive'`) up to depth `32` with cycle detection:
+     - Follow `e.source_id -> e.target_id` when `e.relation IN ('CAUSES', 'SUPPORTS')`.
+     - Follow `e.target_id -> e.source_id` when `e.relation = 'DEPENDS_ON'`.
+   - Set `status = 'falsified'` and `invalidated_at = :invalidated_at` on `:target_id`; set `status = 'stale'` on all other visited nodes.
+   - A new invalidation (`keystave_invalidate`, `invalidate_node`) clears `revalidated_at` on every node it marks, so a fresh falsification asks for review again. Recomputing statuses on sync (`sync_case_doc`, `keystave rebuild`, what-if branches) instead stops at a revalidated node (`status = 'active' AND revalidated_at IS NOT NULL`): neither it nor the nodes reached only through it go `stale` (`find_unrevalidated_downstream_nodes` in [`graph.rs`](../../crates/keystave-core/src/graph.rs)).

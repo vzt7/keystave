@@ -43,7 +43,7 @@ impl TauriHostBridge {
         })
     }
 
-    /// Dispatches any of the Tauri v2 IPC commands defined in `docs/architecture/protocols-and-ipc.md`.
+    /// Dispatches any of the Tauri v2 IPC commands defined in `docs/architecture/host-and-ipc.md` §3.
     pub fn dispatch_ipc_command(&self, command: &str, payload: Value) -> Result<Value> {
         self.dispatch_ipc_command_with_revisions(command, payload, None)
     }

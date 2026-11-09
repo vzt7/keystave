@@ -1,7 +1,7 @@
 // Canvas mouse down / up: starts and ends node, territory, swimlane, pan and orbit drags.
 import { hideCanvasHoverTooltip } from "../../core/dom.ts";
 import { callIpc } from "../../core/ipc.ts";
-import { wb } from "../../core/state.ts";
+import { isVolumetric3DSceneActive, wb } from "../../core/state.ts";
 import { saveCustomNodePositionsToStorage } from "../customPositions.ts";
 import { getCachedCanvasBoundingRect } from "../sceneBounds.ts";
 import { saveCanvasViewportStateToStorage } from "../viewport.ts";
@@ -17,7 +17,35 @@ import {
 } from "./canvasHitTests.ts";
 import type { CanvasPointerState } from "./pointerState.ts";
 
-/** Mouse down starts a node, territory or swimlane drag, a pan, or (right/alt) a 3D orbit. */
+export type CanvasBackgroundDragKind = "pan" | "orbit";
+
+/**
+ * Resolves whether a background canvas drag gesture pans the viewport or orbits the 3D camera.
+ * - `2d` mode: Left-drag, Right-drag, and `Shift + Left-drag` all pan the canvas (`"pan"`).
+ * - `3d` volumetric space (`isVolumetric3D === true`):
+ *   - Primary (`button === 0 && !shiftKey`) on empty canvas orbits the 3D camera (`"orbit"`).
+ *   - Secondary (`button === 2 || shiftKey`) pans the canvas (`"pan"`).
+ * - `2.5d` tabletop (`viewMode === "3d" && !isVolumetric3D`):
+ *   - Primary (`button === 0 && !shiftKey`) pans the canvas (`"pan"`).
+ *   - Secondary (`button === 2 || shiftKey`) orbits the camera (`"orbit"`).
+ */
+export function resolveCanvasBackgroundDragKind(
+  button: number,
+  shiftKey: boolean,
+  viewMode: "2d" | "3d",
+  isVolumetric3D: boolean,
+): CanvasBackgroundDragKind {
+  if (viewMode === "2d") {
+    return "pan";
+  }
+  const isSecondaryGesture = button === 2 || (button === 0 && shiftKey);
+  if (isVolumetric3D) {
+    return isSecondaryGesture ? "pan" : "orbit";
+  }
+  return isSecondaryGesture ? "orbit" : "pan";
+}
+
+/** Mouse down starts a node, territory or swimlane drag, a pan, or a 3D orbit. */
 export function wireCanvasMouseDown(
   canvas: HTMLCanvasElement,
   syncCanvasCursor: () => void,
@@ -46,20 +74,8 @@ export function wireCanvasMouseDown(
       return;
     }
 
-    if (e.button === 2 || e.shiftKey) {
-      pointer.isOrbitDragging = true;
-      pointer.dragMoved = false;
-      pointer.orbitDownClientX = e.clientX;
-      pointer.orbitDownClientY = e.clientY;
-      pointer.dragStartX = e.clientX;
-      pointer.dragStartY = e.clientY;
-      wb.orbitPivotLock = null;
-      syncCanvasCursor();
-      return;
-    }
-
-    // Check if pointer pressed down on a node for free node dragging (Item 4)
-    if (e.button === 0) {
+    // Check if primary unmodified left-click pressed down on a node, swimlane header, or territory header
+    if (e.button === 0 && !e.shiftKey) {
       for (let i = wb.renderedNodeHitBoxes.length - 1; i >= 0; i--) {
         const b = wb.renderedNodeHitBoxes[i];
         if (!b.isSelectable) continue;
@@ -128,10 +144,25 @@ export function wireCanvasMouseDown(
       }
     }
 
-    pointer.isDragging = true;
+    const dragKind = resolveCanvasBackgroundDragKind(
+      e.button,
+      e.shiftKey,
+      wb.activeViewMode,
+      isVolumetric3DSceneActive(),
+    );
     pointer.dragMoved = false;
+    pointer.orbitDownClientX = e.clientX;
+    pointer.orbitDownClientY = e.clientY;
     pointer.dragStartX = e.clientX;
     pointer.dragStartY = e.clientY;
+    if (dragKind === "orbit") {
+      pointer.isOrbitDragging = true;
+      pointer.isDragging = false;
+      wb.orbitPivotLock = null;
+    } else {
+      pointer.isDragging = true;
+      pointer.isOrbitDragging = false;
+    }
     syncCanvasCursor();
   });
 }

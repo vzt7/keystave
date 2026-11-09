@@ -323,23 +323,6 @@ export function wireCanvasMouseMove(
       pointer.dragStartX = e.clientX;
       pointer.dragStartY = e.clientY;
 
-      if (wb.activeViewMode === "2d" && e.shiftKey && e.button === 0) {
-        // In 2D workflow mode, Shift + Left Drag pans locked to the dominant orthogonal axis
-        const totalDx = Math.abs(e.clientX - pointer.orbitDownClientX);
-        const totalDy = Math.abs(e.clientY - pointer.orbitDownClientY);
-        if (totalDx >= totalDy) {
-          wb.panX += dx;
-          wb.targetPanX = wb.panX;
-        } else {
-          wb.panY += dy;
-          wb.targetPanY = wb.panY;
-        }
-        wb.panVelX = 0;
-        wb.panVelY = 0;
-        wb.cameraMotionEnergy = Math.min(1.0, wb.cameraMotionEnergy + Math.hypot(dx, dy) * 0.025);
-        return;
-      }
-
       // Direct Turntable Manipulation (Three.js OrbitControls / Blender / Sketchfab convention):
       // - Horizontal (`-dx`): front/near side of the 3D turntable moves WITH the cursor (right drag -> front moves right).
       // - Vertical (`+dy` in elevation radians): uniform angular tilt speed across the elevation range.
@@ -360,11 +343,19 @@ export function wireCanvasMouseMove(
       wb.hoveredCardTooltipKey = null;
       hideCanvasHoverTooltip(canvas);
       syncCanvasCursor();
-      const dx = e.clientX - pointer.dragStartX;
-      const dy = e.clientY - pointer.dragStartY;
-      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+      const totalDist = Math.hypot(
+        e.clientX - pointer.orbitDownClientX,
+        e.clientY - pointer.orbitDownClientY,
+      );
+      const deadzone = e.shiftKey || e.buttons === 2 ? 5 : 3;
+      if (!pointer.dragMoved && totalDist <= deadzone) {
+        return;
+      }
+      if (!pointer.dragMoved) {
         pointer.dragMoved = true;
       }
+      const dx = e.clientX - pointer.dragStartX;
+      const dy = e.clientY - pointer.dragStartY;
       wb.panX += dx;
       wb.panY += dy;
       wb.targetPanX = wb.panX;

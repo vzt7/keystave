@@ -7,7 +7,7 @@ import {
 } from "../canvas/theme/themeRegistry.ts";
 import type { CanvasThemeManifest } from "../canvas/theme/themeTypes.ts";
 import { t } from "../core/i18n.ts";
-import { wb } from "../core/state.ts";
+import { isVolumetric3DSceneActive, wb } from "../core/state.ts";
 import type { LayoutAlgorithmId, ViewPresetId } from "../core/types.ts";
 import { snapMenuHoverPillToItem } from "./customSelect.ts";
 
@@ -26,7 +26,12 @@ export function updateLegendHintText() {
   if (typeof document === "undefined") return;
   const hintEl = document.querySelector<HTMLElement>('[data-i18n^="legend.hint"]');
   if (hintEl) {
-    const key = wb.activeViewMode === "3d" ? "legend.hint3d" : "legend.hint2d";
+    const key =
+      wb.activeViewMode === "3d"
+        ? isVolumetric3DSceneActive()
+          ? "legend.hint3dSpace"
+          : "legend.hint3d"
+        : "legend.hint2d";
     hintEl.setAttribute("data-i18n", key);
     hintEl.textContent = t(key);
   }

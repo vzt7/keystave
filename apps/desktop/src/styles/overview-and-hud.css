@@ -569,7 +569,7 @@
     position: absolute;
     bottom: calc(100% + 8px);
     right: 0;
-    width: 308px;
+    width: 356px;
     background: #101016;
     border: 1px solid var(--border-strong);
     border-radius: 10px;

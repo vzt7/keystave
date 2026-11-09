@@ -52,6 +52,8 @@ export {
   type DetailCardHitSink,
   type WorldCardTooltipHitBox,
   resolveSettledCanvasViewportMetrics,
+  resolveCanvasBackgroundDragKind,
+  type CanvasBackgroundDragKind,
   computeFitCameraTargetForBounds,
   computeSceneTargetWorldBounds,
   resetCameraViewAndFit,

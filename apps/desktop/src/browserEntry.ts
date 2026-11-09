@@ -120,6 +120,10 @@ export {
   resolveDimensionMorphCamera,
   type DimensionMorphPlan,
 } from "./workbench/canvas/dimensionMorph.ts";
+export {
+  resolveCanvasBackgroundDragKind,
+  type CanvasBackgroundDragKind,
+} from "./workbench/canvas/interaction/pointerDrag.ts";
 export { prewarmInactiveViewDimension } from "./workbench/canvas/dimensionPrewarm.ts";
 export { statusAccentColor } from "./workbench/canvas/drawPrimitives.ts";
 export {

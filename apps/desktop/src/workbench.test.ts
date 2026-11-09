@@ -31,6 +31,7 @@ import {
   rasterizeNodeCardToRgba8,
   reassembleMarkdownFrontmatterAndBody,
   registerProjectAssets,
+  resolveCanvasBackgroundDragKind,
   resolveChineseNodeTypeLabel,
   resolveMutationBeforeAfterMarkdown,
   resolveNodeLayerAltitudeZ,
@@ -8259,6 +8260,32 @@ test("edge shaders and edgePass keep particle speed independent of highlight (PI
   );
   assert.match(edgePassSrc, /0\.82/);
 });
+
+test("resolveCanvasBackgroundDragKind maps left/right/shift+left across 2D, 2.5D tabletop, and 3D volumetric space and updates #canvas-help-popover", () => {
+  // 1. 2D planar mode: left-drag, right-drag, and shift+left-drag all pan identically
+  assert.equal(resolveCanvasBackgroundDragKind(0, false, "2d", false), "pan");
+  assert.equal(resolveCanvasBackgroundDragKind(2, false, "2d", false), "pan");
+  assert.equal(resolveCanvasBackgroundDragKind(0, true, "2d", false), "pan");
+
+  // 2. 2.5D tabletop diorama: left-drag pans, right-drag and shift+left-drag orbit
+  assert.equal(resolveCanvasBackgroundDragKind(0, false, "3d", false), "pan");
+  assert.equal(resolveCanvasBackgroundDragKind(2, false, "3d", false), "orbit");
+  assert.equal(resolveCanvasBackgroundDragKind(0, true, "3d", false), "orbit");
+
+  // 3. 3D volumetric space (3D 全维空间): left-drag orbits, right-drag and shift+left-drag pan
+  assert.equal(resolveCanvasBackgroundDragKind(0, false, "3d", true), "orbit");
+  assert.equal(resolveCanvasBackgroundDragKind(2, false, "3d", true), "pan");
+  assert.equal(resolveCanvasBackgroundDragKind(0, true, "3d", true), "pan");
+
+  // 4. Bottom-right help popover (#canvas-help-popover) documents all 3 modes
+  assert.ok(INDEX_HTML.includes('data-i18n="help.space3d"'));
+  assert.ok(INDEX_HTML.includes('data-i18n="help.space3dKey"'));
+  assert.ok(INDEX_HTML.includes('data-i18n="help.rotate3d"'));
+  assert.ok(INDEX_HTML.includes('data-i18n="help.rotate3dKey"'));
+  assert.ok(INDEX_HTML.includes('data-i18n="help.panZoom"'));
+  assert.ok(INDEX_HTML.includes('data-i18n="help.panZoomKey"'));
+});
+
 
 
 

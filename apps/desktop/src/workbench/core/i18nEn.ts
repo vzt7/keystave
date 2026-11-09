@@ -228,6 +228,8 @@ export const I18N_EN: Record<string, string> = {
   "doc.extractScopeSelection": "Selected · {range}",
   "doc.extractScopeFull": "Full Note",
   "doc.extractConfirmSubmit": "Extract Now",
+  "doc.extractCopyMcpPrompt": "Copy MCP Prompt",
+  "doc.extractCopiedMcpToast": "Copied extraction prompt for external MCP Agent",
   "doc.extractRequiresAi":
     "Extracting nodes requires enabling the built-in AI model (BYOK) or using an external MCP agent.",
   "doc.returnToCase": "Back to Document",

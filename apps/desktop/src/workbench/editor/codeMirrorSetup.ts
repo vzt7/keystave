@@ -3,12 +3,16 @@ import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { EditorState } from "@codemirror/state";
 import { drawSelection, dropCursor, EditorView, highlightActiveLine, keymap, lineNumbers } from "@codemirror/view";
-import { createKeystaveLivePreviewExtension } from "../../codemirrorKeystavePlugin.ts";
+import {
+  createKeystaveLivePreviewExtension,
+  type KeystaveCompletionItem,
+  resolveKeystaveEditorCompletions,
+} from "../../codemirrorKeystavePlugin.ts";
 import { reassembleMarkdownFrontmatterAndBody } from "../../frontmatterParser.ts";
 import { openAgentPanel, toggleAgentPanel } from "../agent/agentPanel.ts";
 import { centerCameraOnNode, focusEntityThreadOnCanvas } from "../canvas/cameraFocus.ts";
 import { setSingleCanvasNodeSelection } from "../canvas/selection.ts";
-import { showToast } from "../core/dom.ts";
+import { escapeHtml, showToast } from "../core/dom.ts";
 import { t } from "../core/i18n.ts";
 import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
@@ -17,6 +21,89 @@ import { newlyWovenLinesField, saveMarkdownNow, setSaveStatus } from "./editorCo
 import { openSourceCitation, renderSourceAndProvenanceBar } from "./sourceCitations.ts";
 
 export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: string) {
+  let acMenuEl: HTMLElement | null = null;
+  let acItems: KeystaveCompletionItem[] = [];
+  let acActiveIndex = 0;
+  let acLineFrom = 0;
+  let acHead = 0;
+
+  function closeAutocompleteMenu() {
+    acItems = [];
+    acActiveIndex = 0;
+    if (acMenuEl) {
+      acMenuEl.hidden = true;
+      acMenuEl.classList.remove("open");
+    }
+  }
+
+  function applyAutocompleteItem(view: EditorView, index: number): boolean {
+    const item = acItems[index];
+    if (!item) return false;
+    const from = acLineFrom + item.replaceFromOffset;
+    const to = acHead;
+    closeAutocompleteMenu();
+    view.dispatch({
+      changes: { from, to, insert: item.insertText },
+      selection: { anchor: from + item.insertText.length },
+    });
+    view.focus();
+    return true;
+  }
+
+  function renderAutocompleteMenu(view: EditorView) {
+    if (acItems.length === 0) {
+      closeAutocompleteMenu();
+      return;
+    }
+    if (!acMenuEl) {
+      acMenuEl = document.createElement("div");
+      acMenuEl.className = "cm-ks-autocomplete-menu";
+      acMenuEl.setAttribute("role", "listbox");
+      document.body.appendChild(acMenuEl);
+    }
+    const anchorPos = acLineFrom + acItems[0].replaceFromOffset;
+    const coords = view.coordsAtPos(anchorPos) ?? view.coordsAtPos(acHead);
+    if (coords) {
+      const menuW = 284;
+      const left = Math.max(12, Math.min(window.innerWidth - menuW - 12, coords.left));
+      const top = Math.min(window.innerHeight - 240, coords.bottom + 5);
+      acMenuEl.style.left = `${Math.round(left)}px`;
+      acMenuEl.style.top = `${Math.round(top)}px`;
+    }
+    acMenuEl.innerHTML = acItems
+      .map(
+        (item, idx) => `
+        <button
+          type="button"
+          class="cm-ks-ac-item${idx === acActiveIndex ? " active" : ""}"
+          data-ac-index="${idx}"
+          data-ac-kind="${escapeHtml(item.kind)}"
+          role="option"
+          aria-selected="${idx === acActiveIndex ? "true" : "false"}"
+        >
+          <span class="cm-ks-ac-left">
+            <span class="cm-ks-ac-dot" data-ac-kind="${escapeHtml(item.kind)}" aria-hidden="true"></span>
+            <span class="cm-ks-ac-label">${escapeHtml(item.label)}</span>
+          </span>
+          <span class="cm-ks-ac-detail">${escapeHtml(item.detail)}</span>
+        </button>`,
+      )
+      .join("");
+    acMenuEl.hidden = false;
+    acMenuEl.classList.add("open");
+
+    acMenuEl.querySelectorAll<HTMLElement>("[data-ac-index]").forEach((btn) => {
+      btn.addEventListener("mousedown", (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        const idx = Number(btn.dataset.acIndex ?? "0");
+        if (wb.editorView) {
+          applyAutocompleteItem(wb.editorView, idx);
+        }
+      });
+    });
+  }
+
   const startState = EditorState.create({
     doc: initialBodyDoc,
     extensions: [
@@ -44,6 +131,46 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
         },
       }),
       keymap.of([
+        {
+          key: "ArrowDown",
+          run: (view) => {
+            if (acItems.length === 0) return false;
+            acActiveIndex = (acActiveIndex + 1) % acItems.length;
+            renderAutocompleteMenu(view);
+            return true;
+          },
+        },
+        {
+          key: "ArrowUp",
+          run: (view) => {
+            if (acItems.length === 0) return false;
+            acActiveIndex = (acActiveIndex - 1 + acItems.length) % acItems.length;
+            renderAutocompleteMenu(view);
+            return true;
+          },
+        },
+        {
+          key: "Enter",
+          run: (view) => {
+            if (acItems.length === 0) return false;
+            return applyAutocompleteItem(view, acActiveIndex);
+          },
+        },
+        {
+          key: "Tab",
+          run: (view) => {
+            if (acItems.length === 0) return false;
+            return applyAutocompleteItem(view, acActiveIndex);
+          },
+        },
+        {
+          key: "Escape",
+          run: () => {
+            if (acItems.length === 0) return false;
+            closeAutocompleteMenu();
+            return true;
+          },
+        },
         ...defaultKeymap,
         ...historyKeymap,
         {
@@ -76,6 +203,41 @@ export function initCodeMirrorEditor(mountEl: HTMLElement, initialBodyDoc: strin
         },
       ]),
       EditorView.updateListener.of((update) => {
+        if (
+          (update.docChanged || update.selectionSet) &&
+          !wb.isApplyingRemoteDoc &&
+          wb.SNAP &&
+          !wb.SNAP.active_file_path.startsWith("sources/")
+        ) {
+          const sel = update.state.selection.main;
+          if (!update.view.hasFocus || sel.from !== sel.to) {
+            closeAutocompleteMenu();
+          } else if (update.docChanged || acItems.length > 0) {
+            const line = update.state.doc.lineAt(sel.head);
+            const linePrefix = line.text.slice(0, sel.head - line.from);
+            const activeMode = wb.SNAP.projects.find(
+              (p) => p.project_id === wb.SNAP?.active_project_id,
+            )?.mode;
+            const nextItems = resolveKeystaveEditorCompletions({
+              linePrefix,
+              modeId: activeMode,
+              nodes: wb.SNAP.scene.nodes.map((n) => ({
+                id: n.node_id,
+                node_type: n.node_type,
+                content: n.content,
+              })),
+              entities: wb.SNAP.entity_names,
+            });
+            acLineFrom = line.from;
+            acHead = sel.head;
+            acItems = nextItems;
+            acActiveIndex = Math.min(acActiveIndex, Math.max(0, nextItems.length - 1));
+            renderAutocompleteMenu(update.view);
+          }
+        } else if (wb.isApplyingRemoteDoc || wb.SNAP?.active_file_path.startsWith("sources/")) {
+          closeAutocompleteMenu();
+        }
+
         if (update.docChanged && !wb.isApplyingRemoteDoc && wb.SNAP) {
           const fileToSave = wb.SNAP.active_file_path;
           const fullMd = reassembleMarkdownFrontmatterAndBody(

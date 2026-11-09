@@ -210,6 +210,8 @@ export const I18N_ZH: Record<string, string> = {
   "doc.extractScopeSelection": "选中段落 · {range}",
   "doc.extractScopeFull": "整篇随写",
   "doc.extractConfirmSubmit": "确认提炼",
+  "doc.extractCopyMcpPrompt": "复制 MCP 指令",
+  "doc.extractCopiedMcpToast": "已复制提炼指令，可发送给外部 MCP Agent",
   "doc.extractRequiresAi": "提炼节点需启用内置 AI 模型（BYOK），或通过外部 MCP Agent 执行提炼。",
   "doc.returnToCase": "返回文档",
   "doc.sourceCitations": "引用来源",

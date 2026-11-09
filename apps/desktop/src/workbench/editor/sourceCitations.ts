@@ -9,7 +9,7 @@ import { callIpc } from "../core/ipc.ts";
 import { wb } from "../core/state.ts";
 import { expandRightDrawer } from "../drawer/rightDrawer.ts";
 import { evaluateSourceExtractionStatus } from "../sidebar/fileTreeModel.ts";
-import { parseSourceCitationSpec } from "./citationModel.ts";
+import { buildSourceExtractionAgentPrompt, parseSourceCitationSpec } from "./citationModel.ts";
 import { jumpToEditorLine, setNewlyWovenLinesEffect } from "./editorCore.ts";
 
 export async function openSourceCitation(rawSourceRef: string, originNodeId?: string) {
@@ -192,6 +192,22 @@ export async function extractActiveSourceToCase(
   });
 }
 
+export async function copySourceExtractMcpPrompt(
+  override?: ActiveSourceExtractionSelection,
+): Promise<string> {
+  const resolved = override ?? resolveActiveSourceExtractionSelection();
+  if (!resolved.sourcePath) return "";
+  const prompt = buildSourceExtractionAgentPrompt({
+    sourcePath: resolved.sourcePath,
+    rawExcerpt: resolved.rawExcerpt,
+    lineRange: resolved.lineRange,
+    lang: wb.currentLang,
+  });
+  await navigator.clipboard?.writeText(prompt);
+  showToast(t("doc.extractCopiedMcpToast"), "MCP PROMPT");
+  return prompt;
+}
+
 function renderAndOpenSourceExtractConfirmPopover(
   selection: ActiveSourceExtractionSelection,
 ): void {
@@ -236,6 +252,7 @@ function renderAndOpenSourceExtractConfirmPopover(
     <div class="source-extract-confirm-desc">${escapeHtml(t("doc.extractConfirmDesc"))}</div>
     <div class="source-extract-confirm-actions">
       <button type="button" class="source-extract-confirm-btn" data-extract-popover-action="cancel">${escapeHtml(t("modal.cancelBtn"))}</button>
+      <button type="button" class="source-extract-confirm-btn" data-extract-popover-action="copy-mcp-prompt">${escapeHtml(t("doc.extractCopyMcpPrompt"))}</button>
       <button type="button" class="source-extract-confirm-btn is-primary" data-extract-popover-action="confirm">${escapeHtml(t("doc.extractConfirmSubmit"))}</button>
     </div>
   `;
@@ -252,6 +269,19 @@ function renderAndOpenSourceExtractConfirmPopover(
     ?.addEventListener("click", (ev) => {
       ev.stopPropagation();
       closeSourceExtractConfirmPopover("cancel");
+    });
+
+  popEl
+    .querySelector('[data-extract-popover-action="copy-mcp-prompt"]')
+    ?.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const captured: ActiveSourceExtractionSelection = {
+        sourcePath: sourceExtractPopoverState.sourcePath ?? selection.sourcePath,
+        rawExcerpt: sourceExtractPopoverState.rawExcerpt ?? undefined,
+        lineRange: sourceExtractPopoverState.lineRange ?? undefined,
+      };
+      closeSourceExtractConfirmPopover("confirm");
+      void copySourceExtractMcpPrompt(captured);
     });
 
   popEl

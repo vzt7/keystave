@@ -35,6 +35,7 @@ import {
   resolveActiveTerritorySpotlightId,
   resolveCanvasBackgroundDragKind,
   resolveChineseNodeTypeLabel,
+  resolveKeystaveEditorCompletions,
   resolveMutationBeforeAfterMarkdown,
   resolveNodeLayerAltitudeZ,
   resolveWhatIfBranchesByPivot,
@@ -8419,6 +8420,80 @@ test("territory title hover spotlight (Scheme A) isolates all nodes in the hover
   assert.ok(fallbackSet);
   assert.deepEqual(Array.from(fallbackSet), ["g-201"]);
 });
+
+test("resolveKeystaveEditorCompletions suggests mode-aware node tags, polarized edge relations, #node-ids, and @entities/@today", () => {
+  // 1. Node type tag completion after `- [`
+  const adrTags = resolveKeystaveEditorCompletions({
+    linePrefix: "- [",
+    modeId: "adr_architect",
+  });
+  assert.equal(adrTags.length, 5);
+  assert.equal(adrTags[0].label, "[fact]");
+  assert.equal(adrTags[0].detail, "现象");
+  assert.equal(adrTags[0].insertText, "[fact] ");
+  assert.equal(adrTags[0].replaceFromOffset, 2);
+
+  const filteredTag = resolveKeystaveEditorCompletions({
+    linePrefix: "- [dec",
+    modeId: "adr_architect",
+  });
+  assert.equal(filteredTag.length, 1);
+  assert.equal(filteredTag[0].label, "[decision]");
+  assert.equal(filteredTag[0].detail, "决议");
+
+  // 2. Indented edge relation completion after `  - <-` or `  !`
+  const posEdges = resolveKeystaveEditorCompletions({
+    linePrefix: "  - <-",
+  });
+  assert.ok(posEdges.some((e) => e.insertText === "<- causes: #"));
+  assert.ok(posEdges.some((e) => e.insertText === "<- depends_on: #"));
+  assert.equal(posEdges[0].replaceFromOffset, 4);
+
+  const negEdges = resolveKeystaveEditorCompletions({
+    linePrefix: "  ! fal",
+  });
+  assert.equal(negEdges.length, 1);
+  assert.equal(negEdges[0].insertText, "! falsifies: #");
+
+  // 3. Target `#node-id` completion after `#`
+  const nodeItems = resolveKeystaveEditorCompletions({
+    linePrefix: "  - <- depends_on: #f-",
+    nodes: [
+      { id: "#f-101", node_type: "fact", content: "Redis 集群连接池峰值达到 98%" },
+      { id: "#d-202", node_type: "decision", content: "扩容代理层并启用读写分离" },
+    ],
+  });
+  assert.equal(nodeItems.length, 1);
+  assert.equal(nodeItems[0].label, "#f-101");
+  assert.equal(nodeItems[0].insertText, "#f-101");
+  assert.ok(nodeItems[0].detail.includes("Redis"));
+
+  // Exact single match closes the completion list automatically
+  const exactNodeMatch = resolveKeystaveEditorCompletions({
+    linePrefix: "  - <- depends_on: #f-101",
+    nodes: [{ id: "#f-101", node_type: "fact", content: "Redis 集群连接池峰值达到 98%" }],
+  });
+  assert.equal(exactNodeMatch.length, 0);
+
+  // 4. `@entity`, `@today`, and indented `@source:` completion
+  const atItems = resolveKeystaveEditorCompletions({
+    linePrefix: "- [fact] #f-102 @",
+    entities: ["网关服务", "DBA团队"],
+    today: "2026-11-09",
+  });
+  assert.equal(atItems[0].label, "@2026-11-09");
+  assert.ok(atItems.some((i) => i.label === "@网关服务"));
+  assert.ok(atItems.some((i) => i.label === "@DBA团队"));
+
+  const indentedAt = resolveKeystaveEditorCompletions({
+    linePrefix: "  - @sou",
+    entities: ["网关服务"],
+    today: "2026-11-09",
+  });
+  assert.equal(indentedAt.length, 1);
+  assert.equal(indentedAt[0].insertText, "@source: sources/");
+});
+
 
 
 

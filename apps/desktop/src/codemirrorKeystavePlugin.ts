@@ -709,3 +709,184 @@ export function createKeystaveLivePreviewExtension(options?: {
     },
   );
 }
+
+export interface KeystaveCompletionItem {
+  kind: "node_type" | "edge_rel" | "node_id" | "entity_or_date";
+  label: string;
+  detail: string;
+  insertText: string;
+  /** Character offset from the start of `linePrefix` where replacement begins. */
+  replaceFromOffset: number;
+}
+
+export interface KeystaveCompletionContext {
+  linePrefix: string;
+  modeId?: string;
+  nodes?: ReadonlyArray<{
+    id: string;
+    node_type?: string;
+    content?: string;
+  }>;
+  entities?: ReadonlyArray<string>;
+  today?: string;
+}
+
+const EDGE_RELATION_COMPLETIONS: ReadonlyArray<{
+  rel: string;
+  label: string;
+  detail: string;
+}> = [
+  { rel: "<- causes: #", label: "<- causes:", detail: "正向因果 · 导致" },
+  { rel: "<- supports: #", label: "<- supports:", detail: "正向支撑 · 印证" },
+  { rel: "<- depends_on: #", label: "<- depends_on:", detail: "正向依赖 · 前提" },
+  { rel: "-> links: #", label: "-> links:", detail: "正向关联 · 延伸" },
+  { rel: "! falsifies: #", label: "! falsifies:", detail: "反向证伪 · 推翻" },
+  { rel: "! supersedes: #", label: "! supersedes:", detail: "反向迭代 · 取代" },
+];
+
+/**
+ * Pure AST completion resolver for Keystave Markdown (`cases/*.md` and `principles/*.md`).
+ * Suggests:
+ * 1. Mode-aware node type tags (`[fact]`, `[note]`, `[idea]`, `[decision]`, `[outcome]`) after `- [`
+ * 2. Polarized edge relations (`<- causes: #`, `! falsifies: #`, ...) on indented lines
+ * 3. Existing project `#node-id`s with content snippets after `#`
+ * 4. `@YYYY-MM-DD` (today), `@source:`, and existing `@entity` names after `@`
+ */
+export function resolveKeystaveEditorCompletions(
+  ctx: KeystaveCompletionContext,
+): KeystaveCompletionItem[] {
+  const { linePrefix } = ctx;
+  const modeId = ctx.modeId || activeEditorDomainMode;
+
+  // 1. Node type tag at start of bullet: `- [fa`
+  const nodeTypeMatch = linePrefix.match(/^(\s*-\s*)\[([^\][\s]*)$/);
+  if (nodeTypeMatch) {
+    const replaceFromOffset = nodeTypeMatch[1].length;
+    const rawQuery = nodeTypeMatch[2];
+    const query = rawQuery.toLowerCase();
+    const baseTags = ["fact", "note", "idea", "decision", "outcome"];
+    return baseTags
+      .map((tag) => {
+        const zhLabel = resolveChineseNodeTypeLabel(tag, modeId);
+        return {
+          kind: "node_type" as const,
+          label: `[${tag}]`,
+          detail: zhLabel,
+          insertText: `[${tag}] `,
+          replaceFromOffset,
+          tag,
+          zhLabel,
+        };
+      })
+      .filter(
+        (item) =>
+          !query || item.tag.startsWith(query) || item.zhLabel.includes(rawQuery),
+      )
+      .map(({ tag: _tag, zhLabel: _zh, ...rest }) => rest);
+  }
+
+  // 2. Indented causal edge relation: `  - <-` or `  !`
+  const edgeRelMatch = linePrefix.match(
+    /^(\s{2,}(?:-\s*)?)((?:<-|->|!)\s*[a-zA-Z_]*)$/,
+  );
+  if (edgeRelMatch) {
+    const replaceFromOffset = edgeRelMatch[1].length;
+    const rawQuery = edgeRelMatch[2].replace(/\s+/g, " ").trim().toLowerCase();
+    return EDGE_RELATION_COMPLETIONS.filter(
+      (c) =>
+        c.rel.toLowerCase().startsWith(rawQuery) ||
+        c.label.toLowerCase().includes(rawQuery),
+    ).map((c) => ({
+      kind: "edge_rel" as const,
+      label: c.label,
+      detail: c.detail,
+      insertText: c.rel,
+      replaceFromOffset,
+    }));
+  }
+
+  // 3. Target `#node-id` after whitespace, `:`, or `(`
+  const nodeIdMatch = linePrefix.match(/([\s:(])#([a-zA-Z0-9_-]*)$/);
+  if (nodeIdMatch) {
+    const replaceFromOffset = linePrefix.lastIndexOf("#");
+    const rawQuery = nodeIdMatch[2];
+    const query = rawQuery.toLowerCase();
+    const nodes = ctx.nodes ?? [];
+    const matched = nodes
+      .map((n) => {
+        const cleanId = n.id.replace(/^#/, "");
+        const rawContent = (n.content ?? "").trim().replace(/\s+/g, " ");
+        const detail =
+          rawContent.length > 34
+            ? `${rawContent.slice(0, 34)}…`
+            : rawContent || (n.node_type ?? "node");
+        return {
+          kind: "node_id" as const,
+          label: `#${cleanId}`,
+          detail,
+          insertText: `#${cleanId}`,
+          replaceFromOffset,
+          cleanId,
+          rawContent,
+        };
+      })
+      .filter(
+        (item) =>
+          !query ||
+          item.cleanId.toLowerCase().includes(query) ||
+          item.rawContent.toLowerCase().includes(query),
+      )
+      .slice(0, 8);
+    if (matched.length === 1 && matched[0].cleanId === rawQuery) {
+      return [];
+    }
+    return matched.map(({ cleanId: _c, rawContent: _r, ...rest }) => rest);
+  }
+
+  // 4. `@entity`, `@today`, or `@source:` after whitespace, `(`, or bullet prefix
+  const atMatch = linePrefix.match(/(?:[\s(]|^\s*-\s*)@([^\s@#()[\]]*)$/);
+  if (atMatch) {
+    const replaceFromOffset = linePrefix.lastIndexOf("@");
+    const rawQuery = atMatch[1];
+    const query = rawQuery.toLowerCase();
+    const today = ctx.today || new Date().toISOString().slice(0, 10);
+    const candidates: KeystaveCompletionItem[] = [
+      {
+        kind: "entity_or_date",
+        label: `@${today}`,
+        detail: "今日日期 · @time",
+        insertText: `@${today} `,
+        replaceFromOffset,
+      },
+    ];
+    if (/^\s{2,}(?:-\s*)?@[^\s]*$/.test(linePrefix)) {
+      candidates.push({
+        kind: "entity_or_date",
+        label: "@source:",
+        detail: "来源溯源引用",
+        insertText: "@source: sources/",
+        replaceFromOffset,
+      });
+    }
+    for (const ent of ctx.entities ?? []) {
+      const cleanEnt = ent.replace(/^@/, "").trim();
+      if (!cleanEnt) continue;
+      candidates.push({
+        kind: "entity_or_date",
+        label: `@${cleanEnt}`,
+        detail: "实体锚点 · @entity",
+        insertText: `@${cleanEnt} `,
+        replaceFromOffset,
+      });
+    }
+    const filtered = candidates
+      .filter((item) => !query || item.label.slice(1).toLowerCase().includes(query))
+      .slice(0, 8);
+    if (filtered.length === 1 && filtered[0].label === `@${rawQuery}`) {
+      return [];
+    }
+    return filtered;
+  }
+
+  return [];
+}
